@@ -125,6 +125,8 @@ rm -f /tmp/luci-indexcache /tmp/ark-*.cache /tmp/ark-*-cache.json /tmp/ark-*-cac
 rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
 [ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history restart >/dev/null 2>&1 || true
+[ -x /etc/init.d/ark-netwatch ] && /etc/init.d/ark-netwatch enable >/dev/null 2>&1 || true
+[ -x /usr/sbin/equipe-dashboard-control ] && /usr/sbin/equipe-dashboard-control netwatch-status >/dev/null 2>&1 || true
 [ -x /usr/sbin/equipe-dashboard-control ] && /usr/sbin/equipe-dashboard-control feature-enforce-policies >/dev/null 2>&1 || true
 [ -x /usr/sbin/ark-doctor ] && (/usr/sbin/ark-doctor --auto >/dev/null 2>&1 &) || true
 [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
@@ -146,7 +148,7 @@ exit 0
         pre_deinstall = os.path.join(temp_dir, "pre-deinstall")
         with open(pre_deinstall, "w", encoding="utf-8") as f:
             f.write("""#!/bin/sh
-for svc in ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-zerotier-ram ark-safe-shutdown starlink-telemetry; do
+for svc in ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" stop >/dev/null 2>&1 || true
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable >/dev/null 2>&1 || true
 done

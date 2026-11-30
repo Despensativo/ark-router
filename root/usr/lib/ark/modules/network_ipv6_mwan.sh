@@ -616,15 +616,55 @@ enable_ipv6_dual_stack() {
 	sync_adguard_ipv6 true
 }
 
-ark_has_per_device_ipv6_only() {
-	local eq_file sections s
-	eq_file="${ARK_ROOT:-}/etc/config/equipe_devices"
-	[ -f "$eq_file" ] || [ -f /etc/config/equipe_devices ] || return 1
-	sections="$(uci -q show equipe_devices 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1)"
-	for s in $sections; do
-		if [ "$(uci -q get "equipe_devices.$s.ip_protocol" || true)" = "ipv6_only" ]; then
-			return 0
+ark_reconcile_dhcp_v6only_devices() {
+	local cur_mode cfg_dir h_sec h_tags h_mac h_name dev_sec cur_proto changed=0
+	cur_mode="$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || echo dual_stack)"
+	[ "$cur_mode" = "ipv4_only" ] && return 0
+	cfg_dir="${UCI_CONFIG_DIR:-${ARK_ROOT:-}/etc/config}"
+	for h_sec in $(uci -q show dhcp 2>/dev/null | grep '=host$' | cut -d. -f2 | cut -d= -f1); do
+		h_tags="$(uci -q get "dhcp.$h_sec.tag" 2>/dev/null || true)"
+		case " $h_tags " in
+			*" ark_v6only "*) ;;
+			*) continue ;;
+		esac
+		h_mac="$(uci -q get "dhcp.$h_sec.mac" 2>/dev/null | awk '{print toupper($1)}')"
+		[ -n "$h_mac" ] || continue
+		dev_sec="device_$(printf '%s' "$h_mac" | tr -d ':')"
+		cur_proto="$(uci -q get "equipe_devices.$dev_sec.ip_protocol" 2>/dev/null || true)"
+		if [ -z "$cur_proto" ]; then
+			mkdir -p "$cfg_dir" 2>/dev/null || true
+			[ -f "$cfg_dir/equipe_devices" ] || touch "$cfg_dir/equipe_devices" 2>/dev/null || true
+			h_name="$(uci -q get "dhcp.$h_sec.name" 2>/dev/null || true)"
+			uci -q set "equipe_devices.$dev_sec=device"
+			uci -q set "equipe_devices.$dev_sec.mac=$h_mac"
+			if [ -n "$h_name" ] && [ -z "$(uci -q get "equipe_devices.$dev_sec.name" 2>/dev/null || true)" ]; then
+				uci -q set "equipe_devices.$dev_sec.name=$h_name"
+			fi
+			uci -q set "equipe_devices.$dev_sec.ipv6_allowed=1"
+			uci -q set "equipe_devices.$dev_sec.ip_protocol=ipv6_only"
+			changed=1
 		fi
+	done
+	[ "$changed" = 1 ] && uci -q commit equipe_devices 2>/dev/null || true
+	return 0
+}
+
+ark_has_per_device_ipv6_only() {
+	local eq_file sections s h_sec h_tags
+	eq_file="${ARK_ROOT:-}/etc/config/equipe_devices"
+	if [ -f "$eq_file" ] || [ -f /etc/config/equipe_devices ]; then
+		sections="$(uci -q show equipe_devices 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1)"
+		for s in $sections; do
+			if [ "$(uci -q get "equipe_devices.$s.ip_protocol" || true)" = "ipv6_only" ]; then
+				return 0
+			fi
+		done
+	fi
+	for h_sec in $(uci -q show dhcp 2>/dev/null | grep '=host$' | cut -d. -f2 | cut -d= -f1); do
+		h_tags="$(uci -q get "dhcp.$h_sec.tag" 2>/dev/null || true)"
+		case " $h_tags " in
+			*" ark_v6only "*) return 0 ;;
+		esac
 	done
 	return 1
 }
@@ -925,6 +965,7 @@ sync_ipv6_selective_firewall() {
 	allowed_macs=""
 	blocked_macs=""
 	ipv6_only_macs=""
+	ark_reconcile_dhcp_v6only_devices || true
 	eq_file="${ARK_ROOT:-}/etc/config/equipe_devices"
 	if [ -f "$eq_file" ] || [ -f /etc/config/equipe_devices ]; then
 		sections="$(uci -q show equipe_devices 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1)"

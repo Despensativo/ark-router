@@ -1,0 +1,85 @@
+#!/bin/sh
+# /usr/sbin/ark-netwatchd - Daemon leve de monitoramento contínuo ICMP/UDP, Jitter e Quedas
+# 100% POSIX /bin/sh compatível com BusyBox ash.
+
+set -u
+
+[ -n "${ARK_ROOT:-}" ] || ARK_ROOT=""
+if [ -z "${ARK_LIB_DIR:-}" ]; then
+	if [ -n "$ARK_ROOT" ] && [ -d "${ARK_ROOT}/usr/lib/ark" ]; then
+		ARK_LIB_DIR="${ARK_ROOT}/usr/lib/ark"
+	elif [ -d "/usr/lib/ark" ]; then
+		ARK_LIB_DIR="/usr/lib/ark"
+	else
+		ARK_LIB_DIR="$(dirname "$0")/../lib/ark"
+	fi
+fi
+
+. "${ARK_LIB_DIR}/common.sh"
+. "${ARK_LIB_DIR}/logging.sh"
+. "${ARK_LIB_DIR}/validation.sh"
+. "${ARK_LIB_DIR}/modules/netwatch.sh"
+
+RAM_DIR="$(_netwatch_ram_dir)"
+PID_FILE="/var/run/ark-netwatchd.pid"
+[ -n "$ARK_ROOT" ] && PID_FILE="${RAM_DIR}/daemon.pid"
+
+_nw_daemon_exit() {
+	netwatch_flush_persist >/dev/null 2>&1 || true
+	rm -f "$PID_FILE" 2>/dev/null || true
+	exit 0
+}
+
+case "${1:-run}" in
+	once)
+		netwatch_collect_tick
+		exit 0
+		;;
+	flush)
+		netwatch_flush_persist
+		exit 0
+		;;
+	run)
+		netwatch_ensure_config
+		en="$(_netwatch_uci_get enabled '0')"
+		[ "$en" = "1" ] || exit 0
+		mkdir -p "$RAM_DIR" "${RAM_DIR}/state" 2>/dev/null || true
+		if [ -f "$PID_FILE" ]; then
+			old_pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+			case "$old_pid" in ''|*[!0-9]*) old_pid="" ;; esac
+			if [ -n "$old_pid" ] && [ "$old_pid" != "$$" ] && kill -0 "$old_pid" 2>/dev/null; then
+				exit 0
+			fi
+		fi
+		printf '%s\n' "$$" > "$PID_FILE"
+		trap '_nw_daemon_exit' INT TERM HUP EXIT
+		netwatch_restore_persist
+
+		tick=0
+		while true; do
+			en="$(_netwatch_uci_get enabled '0')"
+			[ "$en" = "1" ] || break
+			t0_ms="$(_netwatch_now_ms)"
+			netwatch_collect_tick
+			en="$(_netwatch_uci_get enabled '0')"
+			[ "$en" = "1" ] || break
+			tick=$((tick + 1))
+			if [ $((tick % 300)) -eq 0 ]; then
+				netwatch_flush_persist >/dev/null 2>&1 || true
+			fi
+			t1_ms="$(_netwatch_now_ms)"
+			rem_ms=$((1000 - (t1_ms - t0_ms)))
+			if [ "$rem_ms" -gt 20 ] 2>/dev/null; then
+				if [ -z "${ARK_ROOT:-}" ] && command -v ucode >/dev/null 2>&1; then
+					ucode -e 'let u = require("uloop"); u.init(); u.timer(int(ARGV[0]), () => u.end()); u.run();' "$rem_ms" 2>/dev/null || sleep 1
+				elif [ "$rem_ms" -ge 500 ]; then
+					sleep 1
+				fi
+			fi
+		done
+		;;
+	*)
+		echo "Uso: $0 {run|once|flush}" >&2
+		exit 1
+		;;
+esac

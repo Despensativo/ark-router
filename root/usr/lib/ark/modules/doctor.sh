@@ -1373,10 +1373,25 @@ ark_doctor_audit() {
 
 		# 11c.2 Integridade Inteligente de Fallback NAT64 / DNS64 (Jool para IPv6 Puro)
 		nat64_per_dev_cnt=0
+		nat64_orphan_dhcp_cnt=0
 		for nat64_s in $($uci_cmd show equipe_devices 2>/dev/null | sed -n 's/^equipe_devices\.\([a-zA-Z0-9_]*\)=device$/\1/p'); do
 			if [ "$($uci_cmd get "equipe_devices.$nat64_s.ip_protocol" 2>/dev/null || echo '')" = "ipv6_only" ]; then
 				nat64_per_dev_cnt=$((nat64_per_dev_cnt + 1))
 			fi
+		done
+		for nat64_h in $($uci_cmd show dhcp 2>/dev/null | sed -n 's/^dhcp\.\([a-zA-Z0-9_]*\)=host$/\1/p'); do
+			case " $($uci_cmd get "dhcp.$nat64_h.tag" 2>/dev/null || echo '') " in
+				*" ark_v6only "*)
+					nat64_hmac="$($uci_cmd get "dhcp.$nat64_h.mac" 2>/dev/null | awk '{print toupper($1)}')"
+					if [ -n "$nat64_hmac" ]; then
+						nat64_dsec="device_$(printf '%s' "$nat64_hmac" | tr -d ':')"
+						if [ "$($uci_cmd get "equipe_devices.$nat64_dsec.ip_protocol" 2>/dev/null || echo '')" != "ipv6_only" ]; then
+							nat64_orphan_dhcp_cnt=$((nat64_orphan_dhcp_cnt + 1))
+							nat64_per_dev_cnt=$((nat64_per_dev_cnt + 1))
+						fi
+					fi
+					;;
+			esac
 		done
 		nat64_required=0
 		nat64_scope=""
@@ -1395,6 +1410,7 @@ ark_doctor_audit() {
 
 		if [ "$nat64_required" = "1" ]; then
 			nat64_issues=""
+			[ "$nat64_orphan_dhcp_cnt" -gt 0 ] && nat64_issues="tag ark_v6only ativo no DHCP sem sincronia em equipe_devices (${nat64_orphan_dhcp_cnt})"
 			if [ -z "$root_prefix" ]; then
 				if [ "$nat64_jool_bin" = "0" ]; then
 					nat64_issues="pacotes Jool NAT64 ausentes (kmod-jool-netfilter / jool-tools-netfilter)"
@@ -1421,6 +1437,7 @@ ark_doctor_audit() {
 					if ! command -v ark_sync_nat64_jool >/dev/null 2>&1; then
 						[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/modules/network_ipv6_mwan.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/modules/network_ipv6_mwan.sh"
 					fi
+					command -v ark_reconcile_dhcp_v6only_devices >/dev/null 2>&1 && ark_reconcile_dhcp_v6only_devices || true
 					command -v ark_sync_nat64_jool >/dev/null 2>&1 && ark_sync_nat64_jool || true
 					command -v sync_ipv6_selective_firewall >/dev/null 2>&1 && sync_ipv6_selective_firewall || true
 					command -v ark_sync_lan_ipv6_dns >/dev/null 2>&1 && ark_sync_lan_ipv6_dns no_restart || true
@@ -1454,6 +1471,7 @@ ark_doctor_audit() {
 					if ! command -v ark_sync_nat64_jool >/dev/null 2>&1; then
 						[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/modules/network_ipv6_mwan.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/modules/network_ipv6_mwan.sh"
 					fi
+					command -v ark_reconcile_dhcp_v6only_devices >/dev/null 2>&1 && ark_reconcile_dhcp_v6only_devices || true
 					command -v ark_sync_nat64_jool >/dev/null 2>&1 && ark_sync_nat64_jool || true
 					fixes_applied=$((fixes_applied + 1))
 					add_check "NAT64 / DNS64 (Jool IPv6 Puro)" "FIXED" "Instância/script residual do Jool NAT64 desativado (nenhum cenário IPv6 Puro ativo)."

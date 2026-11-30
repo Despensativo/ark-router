@@ -1,0 +1,1879 @@
+// /src/modules/netwatch.js - ARK Router Monitor Contínuo 1s ICMP/UDP, Jitter & Quedas
+const netwatchMethods = {
+	_netwatchParseTargets: function(raw) {
+		if (!raw) return [
+			{ host: '1.1.1.1', label: 'Cloudflare', proto: 'both', port: 53 },
+			{ host: '8.8.8.8', label: 'Google DNS', proto: 'both', port: 53 }
+		];
+		return String(raw).split(';').filter(Boolean).map(function(entry) {
+			const p = entry.split('|');
+			return {
+				host: (p[0] || '').trim(),
+				label: (p[1] || p[0] || '').trim(),
+				proto: (p[2] || 'both').trim(),
+				port: Number(p[3] || 53) || 53
+			};
+		}).filter(function(t) { return !!t.host; });
+	},
+	_netwatchSerializeTargets: function(list) {
+		return (list || []).map(function(t) {
+			return [
+				String(t.host || '').trim(),
+				String(t.label || t.host || '').replace(/[|;\r\n"]/g, ' ').trim(),
+				String(t.proto || 'both').trim(),
+				String(Number(t.port) || 53)
+			].join('|');
+		}).join(';');
+	},
+	_netwatchFmtSec: function(sec) {
+		const s = Math.max(0, Math.round(Number(sec) || 0));
+		if (s < 60) return s + 's';
+		if (s < 3600) {
+			const m = Math.floor(s / 60), r = s % 60;
+			return r ? (m + 'm ' + r + 's') : (m + 'm');
+		}
+		const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+		return m ? (h + 'h ' + m + 'm') : (h + 'h');
+	},
+	_netwatchVerdictMeta: function(code, totalIncidents, running) {
+		const map = {
+			'LOCAL_LINK_FLAP': { cls: 'danger', icon: '🔌', badge: 'FALHA FÍSICA' },
+			'PPPOE_SESSION_RESET': { cls: 'danger', icon: '🔄', badge: 'QUEDA SESSÃO' },
+			'ONT_GATEWAY_DOWN': { cls: 'danger', icon: '📡', badge: 'FALHA ONT/MODEM' },
+			'ISP_OUTAGE': { cls: 'danger', icon: '🔴', badge: 'QUEDA OPERADORA' },
+			'UDP_THROTTLE_CGNAT': { cls: 'warn', icon: '🟠', badge: 'GARGALO UDP' },
+			'LOCAL_BUFFERBLOAT': { cls: 'warn', icon: '🔵', badge: 'SATURAÇÃO LOCAL' },
+			'ROUTE_SHIFT': { cls: 'warn', icon: '🔀', badge: 'DESVIO DE ROTA' },
+			'TARGET_ONLY': { cls: 'warn', icon: '🟡', badge: 'FALHA NO SERVIDOR' },
+			'DEGRADED': { cls: 'warn', icon: '⚠️', badge: 'INSTABILIDADE' },
+			'HEALTHY': { cls: 'ok', icon: '🟢', badge: running ? 'MONITORANDO 1s' : 'ESTÁVEL' },
+			'IDLE': { cls: 'idle', icon: '⏸️', badge: 'PRONTO' }
+		};
+		const meta = map[code] || map.IDLE;
+		if (code === 'HEALTHY' && Number(totalIncidents) > 0 && !running) {
+			return { cls: 'warn', icon: '📊', badge: totalIncidents + (totalIncidents === 1 ? ' EVENTO' : ' EVENTOS') };
+		}
+		return meta;
+	},
+	_netwatchComputeAppProfiles: function(targets) {
+		const externals = (targets || []).filter(function(t) { return !t.is_gateway; });
+		const ref = externals.length ? externals : (targets || []);
+		if (!ref.length || ref.every(function(t) { return !t.samples; })) {
+			return [
+				{ id: 'gaming', label: '🎮 Jogos', cls: 'standby', state: 'Aguardando' },
+				{ id: 'calls', label: '🎙️ Chamadas', cls: 'standby', state: 'Aguardando' },
+				{ id: 'stream', label: '📺 Streaming', cls: 'standby', state: 'Aguardando' }
+			];
+		}
+		let maxLat = 0, maxJit = 0, maxLoss = 0;
+		ref.forEach(function(t) {
+			const lat = Math.max(Number(t.icmp_ms) || 0, Number(t.udp_ms) || 0);
+			const jit = Number(t.jitter_ms) || 0;
+			const loss = Math.max(Number(t.icmp_loss_pct) || 0, Number(t.udp_loss_pct) || 0);
+			if (lat > maxLat) maxLat = lat;
+			if (jit > maxJit) maxJit = jit;
+			if (loss > maxLoss) maxLoss = loss;
+		});
+		const gamingOk = (maxLoss === 0 && maxJit <= 12 && maxLat <= 65);
+		const gamingWarn = (maxLoss <= 1 && maxJit <= 25 && maxLat <= 110);
+		const callsOk = (maxLoss <= 0.5 && maxJit <= 20 && maxLat <= 120);
+		const callsWarn = (maxLoss <= 2 && maxJit <= 40);
+		const streamOk = (maxLoss <= 1 && maxLat <= 180);
+		return [
+			{ id: 'gaming', label: '🎮 Jogos', cls: gamingOk ? 'online' : (gamingWarn ? 'standby' : 'offline'), state: gamingOk ? 'Ótimo' : (gamingWarn ? 'Oscilando' : 'Ruim') },
+			{ id: 'calls', label: '🎙️ Chamadas', cls: callsOk ? 'online' : (callsWarn ? 'standby' : 'offline'), state: callsOk ? 'Liso' : (callsWarn ? 'Instável' : 'Cortando') },
+			{ id: 'stream', label: '📺 Streaming', cls: streamOk ? 'online' : 'offline', state: streamOk ? 'Fluido' : 'Travando' }
+		];
+	},
+	_netwatchAnalyzeDrops: function(points, incidents) {
+		const pts = Array.isArray(points) ? points : [];
+		const clusters = [];
+		let cur = null;
+		let totalDrops = 0;
+		let activeSamples = 0;
+		let activeSlots = 0;
+		let lastDropLabel = '';
+
+		pts.forEach(function(pt, idx) {
+			const code = String(pt.code || 'HEALTHY');
+			if (code === 'NO_DATA') return;
+			const scnt = Number(pt.samples);
+			if (scnt === 0) return;
+			activeSlots += 1;
+			activeSamples += (scnt > 0 ? scnt : 1);
+
+			const loss = Number(pt.loss_pct) || 0;
+			const drp = (pt.drops !== undefined) ? (Number(pt.drops) || 0) : (loss > 0 ? 1 : 0);
+			totalDrops += drp;
+			const isDrop = (drp > 0 || loss > 0 || (code !== 'HEALTHY' && code !== 'IDLE'));
+			if (isDrop) {
+				lastDropLabel = pt.label || lastDropLabel;
+				if (!cur) {
+					cur = {
+						startIdx: idx,
+						endIdx: idx,
+						startTs: Number(pt.ts) || 0,
+						startLabel: pt.label || '—',
+						maxLoss: loss,
+						drops: drp,
+						worstCode: code
+					};
+				} else {
+					cur.endIdx = idx;
+					cur.drops += drp;
+					if (loss > cur.maxLoss) cur.maxLoss = loss;
+				}
+			} else if (cur) {
+				clusters.push(cur);
+				cur = null;
+			}
+		});
+		if (cur) clusters.push(cur);
+
+		// Compute true 1s incident cadence from incidents list when available; fallback to micro-clusters
+		const gaps = [];
+		const incArr = Array.isArray(incidents) ? incidents.slice().filter(function(e) { return Number(e.start_ts) > 0; }).sort(function(a, b) { return a.start_ts - b.start_ts; }) : [];
+		if (incArr.length >= 2) {
+			for (let i = 1; i < incArr.length; i++) {
+				const dt = Number(incArr[i].start_ts) - Number(incArr[i - 1].start_ts);
+				if (dt > 0) gaps.push(dt);
+			}
+		} else {
+			for (let i = 1; i < clusters.length; i++) {
+				const dt = (clusters[i].startTs || 0) - (clusters[i - 1].startTs || 0);
+				if (dt > 0) {
+					clusters[i].gapFromPrevSec = dt;
+					gaps.push(dt);
+				}
+			}
+		}
+		for (let i = 1; i < clusters.length; i++) {
+			const dt = (clusters[i].startTs || 0) - (clusters[i - 1].startTs || 0);
+			if (dt > 0) clusters[i].gapFromPrevSec = dt;
+		}
+		let medianGapSec = 0;
+		if (gaps.length) {
+			const sorted = gaps.slice().sort(function(a, b) { return a - b; });
+			medianGapSec = sorted[Math.floor(sorted.length / 2)];
+		}
+		return {
+			totalClusters: clusters.length,
+			clusters: clusters,
+			totalDrops: totalDrops,
+			activeSamples: activeSamples,
+			activeSlots: activeSlots,
+			lastLabel: lastDropLabel || (clusters.length ? clusters[clusters.length - 1].startLabel : ''),
+			medianGapSec: medianGapSec
+		};
+	},
+	_netwatchRenderTimelineSvg: function(points, inspectEl) {
+		const pts = Array.isArray(points) ? points : [];
+		if (!pts.length) {
+			return E('div', { class: 'ex-netwatch-empty-chart' }, ['Aguardando amostras em 1s para desenhar a linha do tempo de interrupções.']);
+		}
+		const W = 760, H = 58, topPad = 6, plotH = 36, n = pts.length, segW = W / n;
+		const ns = 'http://www.w3.org/2000/svg';
+		const svg = document.createElementNS(ns, 'svg');
+		svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+		svg.setAttribute('class', 'ex-netwatch-timeline-svg');
+
+		const dropMap = {};
+		const analysis = this._netwatchAnalyzeDrops(pts);
+		analysis.clusters.forEach(function(c) {
+			for (let k = c.startIdx; k <= c.endIdx; k++) {
+				dropMap[k] = c;
+			}
+		});
+
+		pts.forEach(function(pt, idx) {
+			const code = String(pt.code || 'HEALTHY');
+			const loss = Number(pt.loss_pct) || 0;
+			const jit = Number(pt.jitter_ms) || 0;
+			const drp = (pt.drops !== undefined) ? (Number(pt.drops) || 0) : (loss > 0 ? 1 : 0);
+			const isNoData = (code === 'NO_DATA' || Number(pt.samples) === 0);
+			const isDrop = (!isNoData && (drp > 0 || loss > 0 || code === 'ISP_OUTAGE' || code === 'ONT_GATEWAY_DOWN' || code === 'LOCAL_LINK_FLAP' || code === 'PPPOE_SESSION_RESET'));
+			const isWarn = (!isNoData && !isDrop && (code !== 'HEALTHY' || jit >= 25));
+
+			let fill = '#10b981';
+			let barH = Math.round(plotH * 0.44);
+			let barW = Math.max(2, segW - 0.8);
+			let barX = idx * segW;
+			let op = '0.78';
+
+			if (isNoData) {
+				fill = 'rgba(148,163,184,0.22)';
+				barH = Math.round(plotH * 0.22);
+				barW = Math.max(1.5, segW - 0.8);
+				op = '0.55';
+			} else if (isDrop) {
+				fill = '#ef4444';
+				barH = (drp >= 2 || loss >= 25) ? plotH : Math.round(plotH * 0.80);
+				barW = Math.min(Math.max(2.6, segW - 0.5), Math.max(4.5, segW * 1.15));
+				barX = Math.min(W - barW, Math.max(0, idx * segW - (barW - segW) * 0.5));
+				op = '1';
+			} else if (isWarn) {
+				fill = '#f59e0b';
+				barH = Math.round(plotH * 0.72);
+				barW = Math.max(2.4, segW - 0.6);
+				op = '0.96';
+			}
+
+			const barY = topPad + (plotH - barH);
+			const rect = document.createElementNS(ns, 'rect');
+			rect.setAttribute('x', barX.toFixed(2));
+			rect.setAttribute('y', String(barY));
+			rect.setAttribute('width', barW.toFixed(2));
+			rect.setAttribute('height', String(barH));
+			rect.setAttribute('rx', isDrop ? '1' : '0.8');
+			rect.setAttribute('fill', fill);
+			rect.setAttribute('opacity', op);
+
+			if (isDrop && (drp >= 2 || loss >= 25)) {
+				const cap = document.createElementNS(ns, 'rect');
+				cap.setAttribute('x', barX.toFixed(2));
+				cap.setAttribute('y', '2');
+				cap.setAttribute('width', barW.toFixed(2));
+				cap.setAttribute('height', '2.5');
+				cap.setAttribute('rx', '1');
+				cap.setAttribute('fill', '#fca5a5');
+				svg.appendChild(cap);
+			}
+
+			const i2Part = (Number(pt.icmp2_ms) > 0) ? (' • 8.8.8.8 ' + Number(pt.icmp2_ms).toFixed(1) + 'ms') : '';
+			const uPart = (Number(pt.udp_ms) > 0) ? (' • UDP ' + Number(pt.udp_ms).toFixed(1) + 'ms') : '';
+			const drpPart = drp > 0 ? (' (' + drp + 's perdidos)') : '';
+			const desc = isNoData
+				? ((pt.label || '—') + ' • Sem coleta neste horário')
+				: ((pt.label || '—') + ' • ' + code + ' • 1.1.1.1 ' + (Number(pt.icmp_ms) || 0).toFixed(1) + 'ms' + i2Part + uPart + ' • Jitter ' + jit.toFixed(1) + 'ms • Perda ' + loss + '%' + drpPart);
+			const titleEl = document.createElementNS(ns, 'title');
+			titleEl.textContent = desc;
+			rect.appendChild(titleEl);
+			const showInspect = function() {
+				if (inspectEl) inspectEl.textContent = desc;
+			};
+			rect.addEventListener('mouseenter', showInspect);
+			rect.addEventListener('click', showInspect);
+			svg.appendChild(rect);
+		});
+
+		// 5 evenly spaced time labels
+		[0, 0.25, 0.5, 0.75, 1].forEach(function(frac, ti) {
+			const idx = Math.min(n - 1, Math.round(frac * (n - 1)));
+			if (!pts[idx]) return;
+			const lbl = document.createElementNS(ns, 'text');
+			const xPos = (idx / Math.max(1, n - 1)) * (W - 20) + 10;
+			lbl.setAttribute('x', xPos.toFixed(1));
+			lbl.setAttribute('y', String(H - 3));
+			lbl.setAttribute('text-anchor', ti === 0 ? 'start' : (ti === 4 ? 'end' : 'middle'));
+			lbl.setAttribute('fill', '#94a3b8');
+			lbl.setAttribute('font-size', '9.5');
+			lbl.textContent = pts[idx].label || '';
+			svg.appendChild(lbl);
+		});
+
+		return svg;
+	},
+	_netwatchRenderChartSvg: function(points, mode, probeMode, inspectEl) {
+		const pts = Array.isArray(points) ? points : [];
+		const activePts = pts.filter(function(p) { return p.code !== 'NO_DATA' && Number(p.samples) !== 0; });
+		if (pts.length < 2 || activePts.length < 2) {
+			return E('div', { class: 'ex-netwatch-empty-chart' }, ['Colete ao menos 2 amostras para visualizar o gráfico de latência e perdas.']);
+		}
+		const W = 760, H = 250, padL = 44, padR = 16, padT = 26, band1H = 140;
+		const b2Top = 178, b2H = 44, b2Bot = b2Top + b2H;
+		const plotW = W - padL - padR;
+		const ns = 'http://www.w3.org/2000/svg';
+		const svg = document.createElementNS(ns, 'svg');
+		svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+		svg.setAttribute('class', 'ex-netwatch-chart-svg');
+
+		// Smart P98 Y-axis ceiling for Band 1 (Latency / Jitter)
+		const vals = [];
+		activePts.forEach(function(pt) {
+			if (mode === 'jitter') {
+				const j = Number(pt.jitter_ms) || 0;
+				if (j > 0) vals.push(j);
+			} else {
+				const i1 = Number(pt.icmp_ms) || 0;
+				const i2 = Number(pt.icmp2_ms) || 0;
+				const u = Number(pt.udp_ms) || 0;
+				if (i1 > 0) vals.push(i1);
+				if (i2 > 0) vals.push(i2);
+				if (probeMode !== 'icmp' && u > 0) vals.push(u);
+			}
+		});
+		vals.sort(function(a, b) { return a - b; });
+		const p98 = vals.length ? vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.98))] : 25;
+		const trueMax = vals.length ? vals[vals.length - 1] : 25;
+		let maxVal = Math.ceil((p98 * 1.35) / 5) * 5;
+		if (maxVal < 25) maxVal = 25;
+
+		[0, 0.5, 1].forEach(function(frac) {
+			const y = padT + band1H * (1 - frac);
+			const line = document.createElementNS(ns, 'line');
+			line.setAttribute('x1', String(padL));
+			line.setAttribute('x2', String(W - padR));
+			line.setAttribute('y1', y.toFixed(1));
+			line.setAttribute('y2', y.toFixed(1));
+			line.setAttribute('stroke', 'rgba(148,163,184,0.16)');
+			line.setAttribute('stroke-dasharray', '3 3');
+			svg.appendChild(line);
+
+			const lbl = document.createElementNS(ns, 'text');
+			lbl.setAttribute('x', String(padL - 6));
+			lbl.setAttribute('y', (y + 3).toFixed(1));
+			lbl.setAttribute('text-anchor', 'end');
+			lbl.setAttribute('fill', '#94a3b8');
+			lbl.setAttribute('font-size', '10');
+			lbl.textContent = Math.round(maxVal * frac) + 'ms';
+			svg.appendChild(lbl);
+		});
+
+		const n = pts.length;
+		const xFor = function(i) { return padL + (i / Math.max(1, n - 1)) * plotW; };
+		const yFor = function(v) {
+			const clamped = Math.max(0, Math.min(maxVal, Number(v) || 0));
+			return padT + band1H * (1 - clamped / maxVal);
+		};
+
+		// Unmonitored NO_DATA shading
+		pts.forEach(function(pt, idx) {
+			if (pt.code === 'NO_DATA' || Number(pt.samples) === 0) {
+				const sw = plotW / Math.max(1, n - 1);
+				const nr = document.createElementNS(ns, 'rect');
+				nr.setAttribute('x', Math.max(padL, xFor(idx) - sw * 0.5).toFixed(1));
+				nr.setAttribute('y', String(padT));
+				nr.setAttribute('width', Math.max(2, sw).toFixed(1));
+				nr.setAttribute('height', String(band1H));
+				nr.setAttribute('fill', 'rgba(15,23,42,0.42)');
+				svg.appendChild(nr);
+			}
+		});
+
+		const analysis = this._netwatchAnalyzeDrops(pts);
+		const showBand1PillOverlay = (analysis.clusters.length <= 6);
+		let lastBadgeRightPx = -999;
+
+		analysis.clusters.forEach(function(cl) {
+			const xStart = xFor(cl.startIdx);
+			const xEnd = xFor(cl.endIdx);
+			const xMid = (xStart + xEnd) * 0.5;
+			const bw = Math.max(6, (xEnd - xStart) + Math.max(4, plotW / n));
+			const isSevere = (cl.maxLoss >= 50 || cl.worstCode === 'ISP_OUTAGE' || cl.worstCode === 'ONT_GATEWAY_DOWN');
+
+			if (showBand1PillOverlay || isSevere) {
+				const band = document.createElementNS(ns, 'rect');
+				band.setAttribute('x', Math.max(padL, xMid - bw * 0.5).toFixed(1));
+				band.setAttribute('y', String(padT));
+				band.setAttribute('width', bw.toFixed(1));
+				band.setAttribute('height', String(band1H));
+				band.setAttribute('fill', isSevere ? 'rgba(239,68,68,0.22)' : 'rgba(245,158,11,0.16)');
+				svg.appendChild(band);
+			}
+
+			if (showBand1PillOverlay) {
+				const vLine = document.createElementNS(ns, 'line');
+				vLine.setAttribute('x1', xMid.toFixed(1));
+				vLine.setAttribute('x2', xMid.toFixed(1));
+				vLine.setAttribute('y1', String(padT - 5));
+				vLine.setAttribute('y2', String(padT + band1H));
+				vLine.setAttribute('stroke', isSevere ? '#ef4444' : '#f59e0b');
+				vLine.setAttribute('stroke-width', '1.6');
+				vLine.setAttribute('stroke-dasharray', '4 2');
+				svg.appendChild(vLine);
+
+				const badgeTxt = '✕ ' + cl.startLabel + (cl.gapFromPrevSec ? (' (Δ' + cl.gapFromPrevSec + 's)') : '');
+				const txtW = Math.min(136, badgeTxt.length * 5.8 + 12);
+				const bx = Math.min(W - padR - txtW, Math.max(padL, xMid - txtW * 0.5));
+				if (bx >= lastBadgeRightPx + 12) {
+					const pill = document.createElementNS(ns, 'rect');
+					pill.setAttribute('x', bx.toFixed(1));
+					pill.setAttribute('y', '3');
+					pill.setAttribute('width', txtW.toFixed(1));
+					pill.setAttribute('height', '16');
+					pill.setAttribute('rx', '4');
+					pill.setAttribute('fill', isSevere ? 'rgba(239,68,68,0.94)' : 'rgba(245,158,11,0.92)');
+					svg.appendChild(pill);
+
+					const pTxt = document.createElementNS(ns, 'text');
+					pTxt.setAttribute('x', (bx + txtW * 0.5).toFixed(1));
+					pTxt.setAttribute('y', '14');
+					pTxt.setAttribute('text-anchor', 'middle');
+					pTxt.setAttribute('fill', '#ffffff');
+					pTxt.setAttribute('font-size', '9');
+					pTxt.setAttribute('font-weight', '700');
+					pTxt.textContent = badgeTxt;
+					svg.appendChild(pTxt);
+					lastBadgeRightPx = bx + txtW;
+				}
+			}
+		});
+
+		const addPath = function(key, stroke, width, dashed, breakOnOutage) {
+			let d = '';
+			let openSeg = false;
+			pts.forEach(function(pt, i) {
+				if (pt.code === 'NO_DATA' || Number(pt.samples) === 0) {
+					openSeg = false;
+					return;
+				}
+				const v = Number(pt[key]) || 0;
+				const loss = Number(pt.loss_pct) || 0;
+				if (breakOnOutage && v <= 0 && (loss >= 50 || pt.code === 'ISP_OUTAGE' || pt.code === 'ONT_GATEWAY_DOWN' || i > 0)) {
+					openSeg = false;
+					return;
+				}
+				d += (openSeg ? ' L' : ' M') + xFor(i).toFixed(1) + ',' + yFor(v).toFixed(1);
+				openSeg = true;
+			});
+			if (!d) return;
+			const path = document.createElementNS(ns, 'path');
+			path.setAttribute('d', d.trim());
+			path.setAttribute('fill', 'none');
+			path.setAttribute('stroke', stroke);
+			path.setAttribute('stroke-width', String(width || 2));
+			path.setAttribute('stroke-linecap', 'round');
+			path.setAttribute('stroke-linejoin', 'round');
+			if (dashed) path.setAttribute('stroke-dasharray', '5 4');
+			svg.appendChild(path);
+		};
+
+		if (mode === 'jitter') {
+			addPath('jitter_ms', '#f59e0b', 2.2, false, false);
+		} else {
+			addPath('icmp_ms', '#38bdf8', 2.2, false, true);
+			if (activePts.some(function(p) { return (Number(p.icmp2_ms) || 0) > 0; })) {
+				addPath('icmp2_ms', '#34d399', 1.8, false, true);
+			}
+			if (probeMode !== 'icmp' && activePts.some(function(p) { return (Number(p.udp_ms) || 0) > 0; })) {
+				addPath('udp_ms', '#a855f7', 1.7, true, true);
+			}
+		}
+
+		// Band 2: Synchronized Loss Spike Histogram (y = 178 .. 222)
+		const sep = document.createElementNS(ns, 'line');
+		sep.setAttribute('x1', String(padL));
+		sep.setAttribute('x2', String(W - padR));
+		sep.setAttribute('y1', String(b2Top - 4));
+		sep.setAttribute('y2', String(b2Top - 4));
+		sep.setAttribute('stroke', 'rgba(148,163,184,0.22)');
+		svg.appendChild(sep);
+
+		const b2Base = document.createElementNS(ns, 'line');
+		b2Base.setAttribute('x1', String(padL));
+		b2Base.setAttribute('x2', String(W - padR));
+		b2Base.setAttribute('y1', String(b2Bot));
+		b2Base.setAttribute('y2', String(b2Bot));
+		b2Base.setAttribute('stroke', 'rgba(148,163,184,0.28)');
+		svg.appendChild(b2Base);
+
+		const b2Lbl = document.createElementNS(ns, 'text');
+		b2Lbl.setAttribute('x', String(padL - 6));
+		b2Lbl.setAttribute('y', String(b2Top + 26));
+		b2Lbl.setAttribute('text-anchor', 'end');
+		b2Lbl.setAttribute('fill', '#f87171');
+		b2Lbl.setAttribute('font-size', '9.5');
+		b2Lbl.setAttribute('font-weight', '600');
+		b2Lbl.textContent = 'Perdas';
+		svg.appendChild(b2Lbl);
+
+		const spikeW = Math.max(2.2, Math.min(7.5, (plotW / n) - 0.8));
+		pts.forEach(function(pt, i) {
+			if (pt.code === 'NO_DATA' || Number(pt.samples) === 0) return;
+			const loss = Number(pt.loss_pct) || 0;
+			const drp = (pt.drops !== undefined) ? (Number(pt.drops) || 0) : (loss > 0 ? 1 : 0);
+			if (drp <= 0 && loss <= 0) return;
+			const hLog = 10 + Math.log(1 + drp) / Math.LN2 * 9;
+			const hPct = (loss / 100) * 40 + 10;
+			const sh = Math.max(11, Math.min(b2H - 2, Math.max(hLog, hPct)));
+			const sx = Math.min(W - padR - spikeW, Math.max(padL, xFor(i) - spikeW * 0.5));
+			const sy = b2Bot - sh;
+			const sRect = document.createElementNS(ns, 'rect');
+			sRect.setAttribute('x', sx.toFixed(1));
+			sRect.setAttribute('y', sy.toFixed(1));
+			sRect.setAttribute('width', spikeW.toFixed(1));
+			sRect.setAttribute('height', sh.toFixed(1));
+			sRect.setAttribute('rx', '1');
+			sRect.setAttribute('fill', (drp >= 2 || loss >= 25) ? '#ef4444' : '#fb7185');
+			svg.appendChild(sRect);
+		});
+
+		if (trueMax > maxVal) {
+			const clipNote = document.createElementNS(ns, 'text');
+			clipNote.setAttribute('x', String(W - padR));
+			clipNote.setAttribute('y', String(padT - 10));
+			clipNote.setAttribute('text-anchor', 'end');
+			clipNote.setAttribute('fill', '#94a3b8');
+			clipNote.setAttribute('font-size', '9');
+			clipNote.textContent = 'Escala P98 (pico máx: ' + Math.round(trueMax) + 'ms)';
+			svg.appendChild(clipNote);
+		}
+
+		// 5 evenly spaced X-axis clock ticks
+		[0, 0.25, 0.5, 0.75, 1].forEach(function(frac, ti) {
+			const idx = Math.min(n - 1, Math.round(frac * (n - 1)));
+			if (!pts[idx]) return;
+			const tx = document.createElementNS(ns, 'text');
+			tx.setAttribute('x', xFor(idx).toFixed(1));
+			tx.setAttribute('y', String(H - 6));
+			tx.setAttribute('text-anchor', ti === 0 ? 'start' : (ti === 4 ? 'end' : 'middle'));
+			tx.setAttribute('fill', '#94a3b8');
+			tx.setAttribute('font-size', '10');
+			tx.textContent = pts[idx].label || '';
+			svg.appendChild(tx);
+		});
+
+		// Interactive crosshair overlay
+		const guide = document.createElementNS(ns, 'line');
+		guide.setAttribute('y1', String(padT));
+		guide.setAttribute('y2', String(b2Bot));
+		guide.setAttribute('stroke', 'rgba(226,232,240,0.55)');
+		guide.setAttribute('stroke-width', '1');
+		guide.setAttribute('stroke-dasharray', '3 3');
+		guide.style.display = 'none';
+		svg.appendChild(guide);
+
+		const hit = document.createElementNS(ns, 'rect');
+		hit.setAttribute('x', String(padL));
+		hit.setAttribute('y', String(padT));
+		hit.setAttribute('width', String(plotW));
+		hit.setAttribute('height', String(b2Bot - padT));
+		hit.setAttribute('fill', 'transparent');
+		hit.style.cursor = 'crosshair';
+		const onMove = function(ev) {
+			const rectBox = svg.getBoundingClientRect();
+			if (!rectBox || !rectBox.width) return;
+			const clientX = (ev.touches && ev.touches[0]) ? ev.touches[0].clientX : ev.clientX;
+			const svgX = ((clientX - rectBox.left) / rectBox.width) * W;
+			const frac = Math.max(0, Math.min(1, (svgX - padL) / plotW));
+			const idx = Math.min(n - 1, Math.round(frac * (n - 1)));
+			const pt = pts[idx];
+			if (!pt) return;
+			const gx = xFor(idx);
+			guide.setAttribute('x1', gx.toFixed(1));
+			guide.setAttribute('x2', gx.toFixed(1));
+			guide.style.display = '';
+			if (inspectEl) {
+				if (pt.code === 'NO_DATA' || Number(pt.samples) === 0) {
+					inspectEl.textContent = (pt.label || '—') + ' • Sem coleta neste período';
+				} else {
+					const drp = Number(pt.drops) || 0;
+					const i2 = Number(pt.icmp2_ms) > 0 ? (' • 8.8.8.8 ' + Number(pt.icmp2_ms).toFixed(1) + 'ms') : '';
+					const ud = Number(pt.udp_ms) > 0 ? (' • UDP ' + Number(pt.udp_ms).toFixed(1) + 'ms') : '';
+					inspectEl.textContent = (pt.label || '—') + ' • ' + pt.code + ' • 1.1.1.1 ' + Number(pt.icmp_ms || 0).toFixed(1) + 'ms' + i2 + ud +
+						' • Jitter ' + Number(pt.jitter_ms || 0).toFixed(1) + 'ms • Perda ' + Number(pt.loss_pct || 0).toFixed(1) + '%' +
+						(drp > 0 ? (' (' + drp + 's perdidos)') : '');
+				}
+			}
+		};
+		hit.addEventListener('mousemove', onMove);
+		hit.addEventListener('touchstart', onMove, { passive: true });
+		hit.addEventListener('mouseleave', function() { guide.style.display = 'none'; });
+		svg.appendChild(hit);
+
+		return svg;
+	},
+	_netwatchSyncLiveTimer: function(running) {
+		const self = this;
+		if (running && !this._netwatchLiveTimer) {
+			this._netwatchLiveTimer = window.setInterval(function() {
+				const card = document.getElementById('ex-netwatch-section');
+				if (!card || !document.body.contains(card) || !self._netwatchLastStatus || !self._netwatchLastStatus.running) {
+					window.clearInterval(self._netwatchLiveTimer);
+					self._netwatchLiveTimer = null;
+					return;
+				}
+				const isExpanded = !card.classList.contains('is-collapsed') && !card.classList.contains('ark-v2-panel-hidden');
+				if (isExpanded) {
+					self.refreshNetwatchSummary(self.currentData, true);
+				}
+			}, 3000);
+		} else if (!running && this._netwatchLiveTimer) {
+			window.clearInterval(this._netwatchLiveTimer);
+			this._netwatchLiveTimer = null;
+		}
+	},
+	_netwatchRenderDashboardState: function(statusObj, historyObj) {
+		if (!statusObj) return;
+		this._netwatchLastStatus = statusObj;
+		if (historyObj) this._netwatchLastHistory = historyObj;
+		const hist = historyObj || this._netwatchLastHistory || { points: [], outages: [] };
+
+		const verdict = statusObj.verdict || {};
+		const hw = statusObj.hardware || {};
+		const summary = statusObj.summary || {};
+		const targets = Array.isArray(statusObj.targets) ? statusObj.targets : [];
+		const incidents = Array.isArray(statusObj.incidents) ? statusObj.incidents : [];
+		const running = !!statusObj.running;
+		const completed = !!statusObj.completed;
+		const probeMode = statusObj.probe_mode || 'both';
+		const totalInc = Number(summary.total_incidents) || 0;
+		const vMeta = this._netwatchVerdictMeta(verdict.code || (running ? 'HEALTHY' : 'IDLE'), totalInc, running);
+
+		this._netwatchSyncLiveTimer(running);
+
+		const topPill = document.getElementById('ex-v2-pill-netwatch');
+		if (topPill) {
+			if (running) {
+				topPill.textContent = totalInc > 0 ? ('⚠️ ' + totalInc + (totalInc === 1 ? ' queda' : ' quedas')) : '🟢 Online 1s';
+			} else if (completed) {
+				topPill.textContent = 'Concluído (' + totalInc + ')';
+			} else {
+				topPill.textContent = totalInc > 0 ? (totalInc + ' reg.') : 'Pronto';
+			}
+		}
+
+		const cardPill = document.getElementById('ex-netwatch-status-pill');
+		if (cardPill) {
+			cardPill.className = 'ex-pill ' + (vMeta.cls === 'danger' ? 'offline' : (vMeta.cls === 'ok' ? 'online' : 'standby'));
+			cardPill.textContent = completed && !running ? 'CONCLUÍDO' : vMeta.badge;
+		}
+		const hwBadge = document.getElementById('ex-netwatch-hw-badge');
+		if (hwBadge) {
+			const ramKb = Math.round((Number(hw.ram_bytes) || 0) / 1024);
+			hwBadge.textContent = (hw.label || 'RAM Circular') + (ramKb > 0 ? (' • ' + ramKb + ' KB') : '');
+		}
+
+		const banner = document.getElementById('ex-netwatch-verdict-banner');
+		if (banner) {
+			banner.className = 'ex-netwatch-verdict is-' + vMeta.cls;
+			const remStr = (running && Number(statusObj.remaining_sec) > 0) ? (' • Resta ' + this._netwatchFmtSec(statusObj.remaining_sec)) : '';
+			const wanTraffic = (verdict.wan_rx_mbps !== undefined) ? (' • WAN: ↓' + Number(verdict.wan_rx_mbps || 0).toFixed(1) + ' / ↑' + Number(verdict.wan_tx_mbps || 0).toFixed(1) + ' Mbps') : '';
+			const traceText = verdict.trace_hint ? (' • ' + verdict.trace_hint) : '';
+			banner.replaceChildren(
+				E('div', { class: 'ex-netwatch-verdict-main' }, [
+					E('span', { class: 'ex-netwatch-verdict-icon' }, [vMeta.icon]),
+					E('div', { style: 'min-width:0;' }, [
+						E('strong', { style: 'display:block;font-size:13.5px;' }, [verdict.text || 'Aguardando início ou primeira sonda']),
+						E('small', { class: 'ex-muted' }, [
+							'Amostras: ' + (summary.total_samples || 0) +
+							' • Incidentes: ' + totalInc +
+							' • Pior vácuo: ' + this._netwatchFmtSec(summary.worst_gap_sec || 0) +
+							' • Jitter médio: ' + Number(summary.avg_jitter_ms || 0).toFixed(1) + ' ms' +
+							remStr + wanTraffic + traceText
+						])
+					])
+				]),
+				E('div', { class: 'ex-netwatch-profiles' }, this._netwatchComputeAppProfiles(targets).map(function(p) {
+					return E('span', { class: 'ex-pill ' + p.cls + ' ex-netwatch-profile-pill' }, [p.label + ': ' + p.state]);
+				}))
+			);
+		}
+
+		const toggleBtn = document.getElementById('ex-netwatch-toggle-btn');
+		if (toggleBtn) {
+			toggleBtn.className = 'btn cbi-button ' + (running ? 'cbi-button-negative' : 'cbi-button-positive');
+			toggleBtn.textContent = running ? '⏹ Parar Monitoramento' : '▶ Iniciar Monitoramento';
+		}
+
+		const modeSel = document.getElementById('ex-netwatch-mode-sel');
+		const durInput = document.getElementById('ex-netwatch-duration-input');
+		const probeModeSel = document.getElementById('ex-netwatch-probemode-sel');
+		if (modeSel && document.activeElement !== modeSel && statusObj.mode) modeSel.value = statusObj.mode;
+		if (durInput && document.activeElement !== durInput && statusObj.duration_value) {
+			durInput.value = String(statusObj.duration_value);
+			durInput.style.display = (statusObj.mode === 'continuous') ? 'none' : '';
+		}
+		if (probeModeSel && document.activeElement !== probeModeSel && statusObj.probe_mode) {
+			probeModeSel.value = statusObj.probe_mode;
+		}
+
+		// Render targets table
+		const tbody = document.getElementById('ex-netwatch-targets-tbody');
+		if (tbody) {
+			if (!targets.length) {
+				const parsed = this._netwatchParseTargets(statusObj.targets_raw);
+				tbody.replaceChildren.apply(tbody, parsed.map(function(t) {
+					return E('tr', { class: 'tr cbi-section-table-row' }, [
+						E('td', { class: 'td' }, [E('strong', {}, [t.label]), E('small', { class: 'ex-muted', style: 'display:block;' }, [t.host])]),
+						E('td', { class: 'td' }, [E('span', { class: 'ex-pill standby' }, ['AGUARDANDO'])]),
+						E('td', { class: 'td' }, ['—']),
+						E('td', { class: 'td' }, ['—']),
+						E('td', { class: 'td' }, ['—']),
+						E('td', { class: 'td' }, ['0%']),
+						E('td', { class: 'td' }, ['—'])
+					]);
+				}));
+			} else {
+				tbody.replaceChildren.apply(tbody, targets.map(function(t) {
+					const stCls = t.state === 'online' ? 'online' : (t.state === 'down' ? 'offline' : 'standby');
+					const stLbl = t.state === 'online' ? 'ONLINE' : (t.state === 'down' ? 'QUEDA' : 'OSCILANDO');
+					const icmpStr = (t.proto === 'udp') ? 'N/A' : (Number(t.icmp_ms) > 0 ? (Number(t.icmp_ms).toFixed(1) + ' ms (P95 ' + Number(t.p95_ms || 0).toFixed(0) + ')') : 'FALHA');
+					const udpStr = (t.proto === 'icmp') ? 'N/A' : (Number(t.udp_ms) > 0 ? (Number(t.udp_ms).toFixed(1) + ' ms (:' + t.port + (t.udp_detail && t.udp_detail !== 'OK' ? ' ' + t.udp_detail : '') + ')') : ('TIMEOUT (:' + t.port + ')'));
+					const lossStr = 'ICMP ' + Number(t.icmp_loss_pct || 0).toFixed(1) + '%' + (t.proto === 'icmp' ? '' : (' • UDP ' + Number(t.udp_loss_pct || 0).toFixed(1) + '%'));
+					const ttlStr = (Number(t.ttl) > 0 ? ('TTL ' + t.ttl) : '—') + (Number(t.ttl_shifts) > 0 ? (' (' + t.ttl_shifts + ' desvios)') : '');
+					return E('tr', { class: 'tr cbi-section-table-row' }, [
+						E('td', { class: 'td' }, [
+							E('strong', {}, [t.label || t.host]),
+							E('small', { class: 'ex-muted', style: 'display:block;' }, [t.host + (t.is_gateway ? ' • Gateway/ONT' : '')])
+						]),
+						E('td', { class: 'td' }, [E('span', { class: 'ex-pill ' + stCls }, [stLbl])]),
+						E('td', { class: 'td' }, [icmpStr]),
+						E('td', { class: 'td' }, [udpStr]),
+						E('td', { class: 'td' }, [Number(t.jitter_ms || 0).toFixed(1) + ' ms']),
+						E('td', { class: 'td' }, [lossStr + (Number(t.max_gap_sec) > 0 ? (' • Gap ' + t.max_gap_sec + 's') : '')]),
+						E('td', { class: 'td' }, [ttlStr])
+					]);
+				}));
+			}
+		}
+
+		// Pattern cadence & accurate window stats strip
+		const pts = hist.points || [];
+		const dropInfo = this._netwatchAnalyzeDrops(pts, incidents);
+		const patBar = document.getElementById('ex-netwatch-pattern-bar');
+		if (patBar) {
+			const spanLabel = this._netwatchFmtSec(dropInfo.activeSamples || 0);
+			const lossPctWin = dropInfo.activeSamples > 0 ? ((dropInfo.totalDrops * 100) / dropInfo.activeSamples).toFixed(2) : '0.00';
+			if (dropInfo.totalDrops > 0) {
+				patBar.className = 'ex-netwatch-pattern-bar has-drops';
+				patBar.textContent = '🔴 ' + dropInfo.totalDrops + 's com perda na janela (' + lossPctWin + '% de ' + spanLabel + ' monitorados)' +
+					(dropInfo.medianGapSec ? (' • Ritmo médio entre quedas: ~' + dropInfo.medianGapSec + 's') : '') +
+					(dropInfo.lastLabel ? (' • Última: ' + dropInfo.lastLabel) : '');
+			} else if (dropInfo.activeSamples > 0) {
+				patBar.className = 'ex-netwatch-pattern-bar is-clean';
+				patBar.textContent = '🟢 Zero perdas em ' + spanLabel + ' monitorados nesta janela (100% entregue)';
+			} else {
+				patBar.className = 'ex-netwatch-pattern-bar';
+				patBar.textContent = '⏳ Aguardando amostras em 1s para análise de ritmo e quedas.';
+			}
+		}
+
+		// Render timeline & latency SVG charts
+		const timelineWrap = document.getElementById('ex-netwatch-timeline-wrap');
+		const inspectEl = document.getElementById('ex-netwatch-timeline-inspect');
+		if (timelineWrap) {
+			timelineWrap.replaceChildren(this._netwatchRenderTimelineSvg(pts, inspectEl));
+		}
+		const chartWrap = document.getElementById('ex-netwatch-chart-wrap');
+		if (chartWrap) {
+			chartWrap.replaceChildren(this._netwatchRenderChartSvg(pts, this._netwatchChartMode || 'latency', probeMode, inspectEl));
+		}
+
+		// Render incidents table
+		const incBody = document.getElementById('ex-netwatch-incidents-tbody');
+		if (incBody) {
+			if (!incidents.length) {
+				incBody.replaceChildren(E('tr', { class: 'tr' }, [
+					E('td', { class: 'td', colspan: '6', style: 'text-align:center;color:var(--text-muted);padding:14px;' }, [
+						'Nenhuma interrupção ou perda relevante registrada até o momento.'
+					])
+				]));
+			} else {
+				incBody.replaceChildren.apply(incBody, incidents.slice(0, 20).map(L.bind(function(ev) {
+					const sevCls = (ev.code === 'ISP_OUTAGE' || ev.code === 'ONT_GATEWAY_DOWN' || ev.code === 'LOCAL_LINK_FLAP' || ev.code === 'PPPOE_SESSION_RESET') ? 'offline' : 'standby';
+					return E('tr', { class: 'tr cbi-section-table-row' }, [
+						E('td', { class: 'td' }, [
+							E('strong', {}, [(ev.start_iso || '—') + ' → ' + (ev.ongoing ? 'AGORA' : (ev.end_iso || '—'))]),
+							E('small', { class: 'ex-muted', style: 'display:block;' }, ['Duração: ' + this._netwatchFmtSec(ev.duration_sec || 0)])
+						]),
+						E('td', { class: 'td' }, [E('span', { class: 'ex-pill ' + sevCls }, [ev.code || 'EVENTO'])]),
+						E('td', { class: 'td' }, [(ev.affected || '—') + ' (' + (ev.proto || 'ICMP') + ')']),
+						E('td', { class: 'td' }, [Number(ev.loss_pct || 0) + '% • Pico ' + Number(ev.peak_ms || 0).toFixed(0) + 'ms / Jit ' + Number(ev.max_jitter_ms || 0).toFixed(1) + 'ms']),
+						E('td', { class: 'td' }, [ev.wan_mbps || '—']),
+						E('td', { class: 'td' }, [
+							E('span', {}, [ev.summary || '—']),
+							ev.trace_hint ? E('small', { class: 'ex-muted', style: 'display:block;' }, [ev.trace_hint]) : ''
+						])
+					]);
+				}, this)));
+			}
+		}
+	},
+	refreshNetwatchSummary: function(data, forceHistory) {
+		const self = this;
+		const nowMs = Date.now();
+		const card = document.getElementById('ex-netwatch-section');
+		const isExpanded = card && !card.classList.contains('is-collapsed') && !card.classList.contains('ark-v2-panel-hidden');
+		const running = !!(this._netwatchLastStatus && this._netwatchLastStatus.running);
+		const minGap = isExpanded ? (running ? 2500 : 3000) : 12000;
+		if (!forceHistory && this._netwatchLastFetchTs && (nowMs - this._netwatchLastFetchTs) < minGap) return Promise.resolve();
+		if (this._netwatchFetchInFlight) return Promise.resolve();
+		this._netwatchFetchInFlight = true;
+		this._netwatchLastFetchTs = nowMs;
+
+		const win = this._netwatchWindow || '5m';
+		const reqs = [
+			safe(fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-status']), {})
+		];
+		if (isExpanded || forceHistory) {
+			reqs.push(safe(fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-history', win]), {}));
+		}
+		return Promise.all(reqs).then(function(res) {
+			let st = null, hist = null;
+			try { st = JSON.parse((res[0] && res[0].stdout) || '{}'); } catch(e) {}
+			if (res[1]) {
+				try { hist = JSON.parse((res[1] && res[1].stdout) || '{}'); } catch(e) {}
+			}
+			if (st && st.timestamp !== undefined) {
+				self._netwatchRenderDashboardState(st, hist);
+			}
+		}).finally(function() {
+			self._netwatchFetchInFlight = false;
+		});
+	},
+	_netwatchToggleMonitoring: function(btn) {
+		const self = this;
+		const running = !!(this._netwatchLastStatus && this._netwatchLastStatus.running);
+		if (btn) btn.disabled = true;
+		if (running) {
+			return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-stop']).then(function(r) {
+				let st = {};
+				try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
+				self._netwatchRenderDashboardState(st, null);
+				ui.addNotification(null, E('p', {}, ['Monitoramento de estabilidade pausado. Histórico e incidentes preservados.']), 'info');
+			}).catch(function(e) {
+				ui.addNotification(null, E('p', {}, ['Erro ao parar monitoramento: ' + (e.message || e)]), 'danger');
+			}).finally(function() { if (btn) btn.disabled = false; });
+		}
+		const modeEl = document.getElementById('ex-netwatch-mode-sel');
+		const durEl = document.getElementById('ex-netwatch-duration-input');
+		const pModeEl = document.getElementById('ex-netwatch-probemode-sel');
+		const wanEl = document.getElementById('ex-netwatch-wan-sel');
+		const mode = (modeEl && modeEl.value) || 'continuous';
+		const dur = (durEl && durEl.value) ? String(Math.max(1, parseInt(durEl.value, 10) || 60)) : '60';
+		const wanIf = (wanEl && wanEl.value) || 'auto';
+		const pMode = (pModeEl && pModeEl.value) || 'both';
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-start', mode, dur, '1', wanIf, pMode]).then(function(r) {
+			let st = {};
+			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
+			self._netwatchRenderDashboardState(st, null);
+			self.refreshNetwatchSummary(self.currentData, true);
+			ui.addNotification(null, E('p', {}, ['Monitoramento contínuo 1s iniciado com sucesso!']), 'info');
+		}).catch(function(e) {
+			ui.addNotification(null, E('p', {}, ['Erro ao iniciar monitoramento: ' + (e.message || e)]), 'danger');
+		}).finally(function() { if (btn) btn.disabled = false; });
+	},
+	_netwatchProbeOnce: function(btn) {
+		const self = this;
+		if (btn) { btn.disabled = true; btn.textContent = 'Sondando…'; }
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-probe-once']).then(function(r) {
+			let st = {};
+			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
+			self._netwatchRenderDashboardState(st, null);
+			return self.refreshNetwatchSummary(self.currentData, true);
+		}).catch(function(e) {
+			ui.addNotification(null, E('p', {}, ['Falha na sonda imediata: ' + (e.message || e)]), 'danger');
+		}).finally(function() {
+			if (btn) { btn.disabled = false; btn.textContent = '⚡ Sondar Agora (1x)'; }
+		});
+	},
+	_netwatchCopyIspReport: function() {
+		const st = this._netwatchLastStatus || {};
+		const sum = st.summary || {};
+		const incs = Array.isArray(st.incidents) ? st.incidents : [];
+		const lines = [
+			'=== RELATORIO TECNICO DE ESTABILIDADE (ARK ROUTER) ===',
+			'Data/Hora: ' + new Date().toLocaleString(),
+			'Cadencia: 1s fixo | Amostras coletadas: ' + (sum.total_samples || 0) + ' | Incidentes: ' + (sum.total_incidents || 0),
+			'Pior periodo sem resposta: ' + this._netwatchFmtSec(sum.worst_gap_sec || 0) + ' | Jitter medio: ' + Number(sum.avg_jitter_ms || 0).toFixed(1) + ' ms',
+			''
+		];
+		if (!incs.length) {
+			lines.push('Nenhuma queda registrada na janela atual.');
+		} else {
+			lines.push('--- Ocorrencias Registradas ---');
+			incs.slice(0, 20).forEach(function(ev) {
+				lines.push('[' + (ev.start_iso || '') + ' -> ' + (ev.end_iso || '') + ' | ' + (ev.duration_sec || 0) + 's] ' +
+					(ev.code || '') + ' | Alvos: ' + (ev.affected || '') + ' (' + (ev.proto || '') + ') | Perda: ' + (ev.loss_pct || 0) + '% | ' + (ev.summary || ''));
+			});
+		}
+		const txt = lines.join('\n');
+		if (navigator.clipboard && navigator.clipboard.writeText) {
+			navigator.clipboard.writeText(txt).then(function() {
+				ui.addNotification(null, E('p', {}, ['Resumo diagnóstico copiado para enviar ao suporte ou operadora!']), 'info');
+			}, function() {
+				ui.addNotification(null, E('p', {}, ['Resumo pronto — selecione e copie manualmente no modal expandido.']), 'warning');
+			});
+		} else {
+			ui.addNotification(null, E('p', {}, ['Clipboard indisponível neste navegador; use Exportar Excel (.xlsx).']), 'warning');
+		}
+	},
+	_netwatchParseCsvLine: function(line) {
+		const out = [];
+		let cur = '';
+		let inQ = false;
+		for (let i = 0; i < line.length; i++) {
+			const ch = line.charAt(i);
+			if (inQ) {
+				if (ch === '"') {
+					if (i + 1 < line.length && line.charAt(i + 1) === '"') {
+						cur += '"';
+						i++;
+					} else {
+						inQ = false;
+					}
+				} else {
+					cur += ch;
+				}
+			} else if (ch === '"') {
+				inQ = true;
+			} else if (ch === ',') {
+				out.push(cur);
+				cur = '';
+			} else {
+				cur += ch;
+			}
+		}
+		out.push(cur);
+		return out;
+	},
+	_netwatchFmtDateTime: function(epoch, fallbackHms) {
+		const ep = Number(epoch);
+		if (!Number.isFinite(ep) || ep <= 0) return fallbackHms || '—';
+		const d = new Date(ep * 1000);
+		if (Number.isNaN(d.getTime())) return fallbackHms || String(epoch);
+		const pad = function(n) { return n < 10 ? '0' + n : String(n); };
+		return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' +
+			pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+	},
+	_netwatchXmlEsc: function(val) {
+		return String(val == null ? '' : val)
+			.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
+			.replace(/&/g, '&amp;')
+			.replace(/</g, '&lt;')
+			.replace(/>/g, '&gt;')
+			.replace(/"/g, '&quot;')
+			.replace(/'/g, '&apos;');
+	},
+	_netwatchUtf8Bytes: function(str) {
+		if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str);
+		const bytes = [];
+		for (let i = 0; i < str.length; i++) {
+			let c = str.charCodeAt(i);
+			if (c < 0x80) {
+				bytes.push(c);
+			} else if (c < 0x800) {
+				bytes.push(0xC0 | (c >> 6), 0x80 | (c & 0x3F));
+			} else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < str.length) {
+				const c2 = str.charCodeAt(++i);
+				const cp = 0x10000 + (((c & 0x3FF) << 10) | (c2 & 0x3FF));
+				bytes.push(0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3F), 0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F));
+			} else {
+				bytes.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));
+			}
+		}
+		return new Uint8Array(bytes);
+	},
+	_netwatchZipStore: function(entries) {
+		const self = this;
+		if (!this._netwatchCrcTable) {
+			const tbl = new Uint32Array(256);
+			for (let n = 0; n < 256; n++) {
+				let c = n;
+				for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+				tbl[n] = c >>> 0;
+			}
+			this._netwatchCrcTable = tbl;
+		}
+		const tbl = this._netwatchCrcTable;
+		const crc32 = function(u8) {
+			let c = 0xFFFFFFFF;
+			for (let i = 0; i < u8.length; i++) c = tbl[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+			return (c ^ 0xFFFFFFFF) >>> 0;
+		};
+		const now = new Date();
+		const dosTime = ((now.getHours() & 0x1F) << 11) | ((now.getMinutes() & 0x3F) << 5) | ((now.getSeconds() >> 1) & 0x1F);
+		const dosDate = (((Math.max(1980, now.getFullYear()) - 1980) & 0x7F) << 9) | (((now.getMonth() + 1) & 0x0F) << 5) | (now.getDate() & 0x1F);
+
+		const recs = [];
+		let offset = 0;
+		let cdSize = 0;
+		for (let i = 0; i < entries.length; i++) {
+			const nameU8 = self._netwatchUtf8Bytes(entries[i].name);
+			const dataU8 = self._netwatchUtf8Bytes(entries[i].data);
+			const crc = crc32(dataU8);
+			recs.push({ nameU8: nameU8, dataU8: dataU8, crc: crc, offset: offset });
+			offset += 30 + nameU8.length + dataU8.length;
+			cdSize += 46 + nameU8.length;
+		}
+		const out = new Uint8Array(offset + cdSize + 22);
+		const dv = new DataView(out.buffer);
+		let pos = 0;
+		for (let i = 0; i < recs.length; i++) {
+			const r = recs[i];
+			dv.setUint32(pos, 0x04034B50, true);
+			dv.setUint16(pos + 4, 20, true);
+			dv.setUint16(pos + 6, 0x0800, true);
+			dv.setUint16(pos + 8, 0, true);
+			dv.setUint16(pos + 10, dosTime, true);
+			dv.setUint16(pos + 12, dosDate, true);
+			dv.setUint32(pos + 14, r.crc, true);
+			dv.setUint32(pos + 18, r.dataU8.length, true);
+			dv.setUint32(pos + 22, r.dataU8.length, true);
+			dv.setUint16(pos + 26, r.nameU8.length, true);
+			dv.setUint16(pos + 28, 0, true);
+			out.set(r.nameU8, pos + 30);
+			out.set(r.dataU8, pos + 30 + r.nameU8.length);
+			pos += 30 + r.nameU8.length + r.dataU8.length;
+		}
+		const cdStart = pos;
+		for (let i = 0; i < recs.length; i++) {
+			const r = recs[i];
+			dv.setUint32(pos, 0x02014B50, true);
+			dv.setUint16(pos + 4, 20, true);
+			dv.setUint16(pos + 6, 20, true);
+			dv.setUint16(pos + 8, 0x0800, true);
+			dv.setUint16(pos + 10, 0, true);
+			dv.setUint16(pos + 12, dosTime, true);
+			dv.setUint16(pos + 14, dosDate, true);
+			dv.setUint32(pos + 16, r.crc, true);
+			dv.setUint32(pos + 20, r.dataU8.length, true);
+			dv.setUint32(pos + 24, r.dataU8.length, true);
+			dv.setUint16(pos + 28, r.nameU8.length, true);
+			dv.setUint16(pos + 30, 0, true);
+			dv.setUint16(pos + 32, 0, true);
+			dv.setUint16(pos + 34, 0, true);
+			dv.setUint16(pos + 36, 0, true);
+			dv.setUint32(pos + 38, 0, true);
+			dv.setUint32(pos + 42, r.offset, true);
+			out.set(r.nameU8, pos + 46);
+			pos += 46 + r.nameU8.length;
+		}
+		dv.setUint32(pos, 0x06054B50, true);
+		dv.setUint16(pos + 4, 0, true);
+		dv.setUint16(pos + 6, 0, true);
+		dv.setUint16(pos + 8, recs.length, true);
+		dv.setUint16(pos + 10, recs.length, true);
+		dv.setUint32(pos + 12, cdSize, true);
+		dv.setUint32(pos + 16, cdStart, true);
+		dv.setUint16(pos + 20, 0, true);
+		return out;
+	},
+	_netwatchBuildXlsx: function(csvText, statusObj) {
+		const self = this;
+		const st = statusObj || {};
+		const sum = st.summary || {};
+		const lines = String(csvText || '').split(/\r?\n/);
+		let exportedAt = '';
+		let evTotalCount = null;
+		let fnTotalCount = null;
+		let section = '';
+		const evRows = [];
+		const fnRows = [];
+
+		for (let i = 0; i < lines.length; i++) {
+			const ln = lines[i];
+			if (!ln) continue;
+			if (ln.charAt(0) === '#') {
+				const mExp = ln.match(/Forensic Export \(([^)]+)\)/);
+				if (mExp) exportedAt = mExp[1];
+				if (ln.indexOf('INCIDENTES DE QUEDA') !== -1) {
+					section = 'events';
+					const mEv = ln.match(/de\s+(\d+)\)/);
+					if (mEv) evTotalCount = Number(mEv[1]);
+				} else if (ln.indexOf('SERIE TEMPORAL') !== -1) {
+					section = 'fine';
+					const mFn = ln.match(/de\s+(\d+)\)/);
+					if (mFn) fnTotalCount = Number(mFn[1]);
+				}
+				continue;
+			}
+			if (ln.indexOf('inicio_epoch,') === 0 || ln.indexOf('epoch,') === 0) continue;
+			const cols = self._netwatchParseCsvLine(ln);
+			if (section === 'events' && cols.length >= 6) evRows.push(cols);
+			else if (section === 'fine' && cols.length >= 5) fnRows.push(cols);
+		}
+		if (evTotalCount === null) evTotalCount = evRows.length;
+		if (fnTotalCount === null) fnTotalCount = fnRows.length;
+
+		const colRef = function(idx0) {
+			let n = idx0 + 1;
+			let s = '';
+			while (n > 0) {
+				const r = (n - 1) % 26;
+				s = String.fromCharCode(65 + r) + s;
+				n = Math.floor((n - 1) / 26);
+			}
+			return s;
+		};
+		const cellStr = function(r, c, val, styleIdx) {
+			return '<c r="' + colRef(c) + r + '" t="inlineStr" s="' + styleIdx + '"><is><t xml:space="preserve">' +
+				self._netwatchXmlEsc(val) + '</t></is></c>';
+		};
+		const cellNum = function(r, c, val, styleIdx, fallbackStr) {
+			const n = Number(val);
+			if (val === '' || val == null || !Number.isFinite(n)) {
+				return cellStr(r, c, fallbackStr != null ? fallbackStr : '—', styleIdx);
+			}
+			return '<c r="' + colRef(c) + r + '" s="' + styleIdx + '"><v>' + n + '</v></c>';
+		};
+		const codeStyle = function(code) {
+			if (code === 'HEALTHY') return 11;
+			if (code === 'ISP_OUTAGE' || code === 'ONT_GATEWAY_DOWN' || code === 'LOCAL_LINK_FLAP' || code === 'PPPOE_SESSION_RESET') return 9;
+			if (code === 'IDLE' || code === 'NO_DATA') return 20;
+			return 10;
+		};
+		const codeDesc = function(code) {
+			const map = {
+				ISP_OUTAGE: 'Queda simultânea de alvos externos (Operadora/ISP)',
+				ONT_GATEWAY_DOWN: 'Sem resposta do Gateway/ONT local e internet',
+				LOCAL_LINK_FLAP: 'Oscilação física na porta WAN / cabo',
+				PPPOE_SESSION_RESET: 'Reinício ou queda de sessão PPPoE',
+				UDP_THROTTLE_CGNAT: 'Perda ou bloqueio seletivo em UDP (:53 / CGNAT)',
+				LOCAL_BUFFERBLOAT: 'Latência elevada sob saturação local da WAN',
+				ROUTE_SHIFT: 'Alteração de salto/TTL durante pico de latência',
+				TARGET_ONLY: 'Falha isolada em um servidor específico',
+				DEGRADED: 'Oscilação parcial ou perda moderada de pacotes',
+				HEALTHY: 'Conexão estável sem perdas',
+				IDLE: 'Monitor em pausa / aguardando coleta'
+			};
+			return map[code] || code || 'Ocorrência registrada';
+		};
+		const buildSheet = function(opts) {
+			const colsXml = opts.widths.map(function(w, idx) {
+				return '<col min="' + (idx + 1) + '" max="' + (idx + 1) + '" width="' + w + '" customWidth="1"/>';
+			}).join('');
+			const paneXml = opts.freezeTop
+				? '<sheetViews><sheetView workbookViewId="0"' + (opts.selected ? ' tabSelected="1"' : '') + '><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+				: '<sheetViews><sheetView workbookViewId="0"' + (opts.selected ? ' tabSelected="1"' : '') + '/></sheetViews>';
+			const filterXml = opts.autoFilter ? '<autoFilter ref="' + opts.autoFilter + '"/>' : '';
+			const mergesXml = opts.merges && opts.merges.length
+				? '<mergeCells count="' + opts.merges.length + '">' + opts.merges.map(function(m) { return '<mergeCell ref="' + m + '"/>'; }).join('') + '</mergeCells>'
+				: '';
+			return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+				'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+				paneXml +
+				'<sheetFormatPr defaultRowHeight="20"/>' +
+				'<cols>' + colsXml + '</cols>' +
+				'<sheetData>' + opts.rowsXml.join('') + '</sheetData>' +
+				filterXml + mergesXml +
+				'</worksheet>';
+		};
+
+		// --- Sheet 1: Resumo ---
+		const causeMap = {};
+		for (let i = 0; i < evRows.length; i++) {
+			const ev = evRows[i];
+			const code = ev[5] || 'UNKNOWN';
+			const dur = Number(ev[4]) || 0;
+			const loss = Number(ev[8]) || 0;
+			if (!causeMap[code]) causeMap[code] = { code: code, count: 0, totalDur: 0, maxDur: 0, lossSum: 0 };
+			const cObj = causeMap[code];
+			cObj.count++;
+			cObj.totalDur += dur;
+			if (dur > cObj.maxDur) cObj.maxDur = dur;
+			cObj.lossSum += loss;
+		}
+		const causeList = Object.keys(causeMap).map(function(k) { return causeMap[k]; }).sort(function(a, b) {
+			return b.count - a.count || b.totalDur - a.totalDur;
+		});
+
+		const targetsLabel = self._netwatchParseTargets(st.targets_raw).map(function(t) {
+			return (t.label || t.host) + ' (' + t.host + ')';
+		}).join(' • ') || '1.1.1.1 • 8.8.8.8';
+		const verdictCode = (st.verdict && st.verdict.code) ? st.verdict.code : (evRows.length ? evRows[evRows.length - 1][5] : 'HEALTHY');
+		const sumRows = [];
+		sumRows.push('<row r="1" ht="30" customHeight="1">' +
+			cellStr(1, 0, 'ARK Router NetWatch — Relatório Forense de Estabilidade', 1) +
+			cellStr(1, 1, '', 1) + cellStr(1, 2, '', 1) + cellStr(1, 3, '', 1) + cellStr(1, 4, '', 1) + cellStr(1, 5, '', 1) +
+			'</row>');
+		sumRows.push('<row r="2" ht="20" customHeight="1">' +
+			cellStr(2, 0, 'Exportado em: ' + (exportedAt || self._netwatchFmtDateTime(Math.floor(Date.now() / 1000))) + '  |  Cadência fixa: 1 segundo', 19) +
+			cellStr(2, 1, '', 19) + cellStr(2, 2, '', 19) + cellStr(2, 3, '', 19) + cellStr(2, 4, '', 19) + cellStr(2, 5, '', 19) +
+			'</row>');
+		sumRows.push('<row r="3" ht="10" customHeight="1"/>');
+		sumRows.push('<row r="4" ht="24" customHeight="1">' +
+			cellStr(4, 0, 'Indicadores da Coleta e Exportação', 2) +
+			cellStr(4, 1, '', 2) + cellStr(4, 2, '', 2) + cellStr(4, 3, '', 2) + cellStr(4, 4, '', 2) + cellStr(4, 5, '', 2) +
+			'</row>');
+		const kv = [
+			['Diagnóstico Atual', verdictCode, codeStyle(verdictCode), 'Descrição', codeDesc(verdictCode), 5],
+			['Incidentes Exportados', evRows.length, 12, 'Total no Histórico (RAM)', evTotalCount, 12],
+			['Amostras 1s Exportadas', fnRows.length, 12, 'Total na Janela (RAM)', fnTotalCount, 12],
+			['Pior Período Sem Resposta', Number(sum.worst_gap_sec || 0), 13, 'Jitter Médio Atual', Number(Number(sum.avg_jitter_ms || 0).toFixed(1)), 15],
+			['Alvos Monitorados', targetsLabel, 5, 'Observação', (evRows.length < evTotalCount || fnRows.length < fnTotalCount) ? 'Recorte mais recente otimizado para entrega rápida via RPC' : 'Histórico completo incluído nas abas', 5]
+		];
+		for (let i = 0; i < kv.length; i++) {
+			const rn = 5 + i;
+			const item = kv[i];
+			const cVal1 = typeof item[1] === 'number' ? cellNum(rn, 1, item[1], item[2]) : cellStr(rn, 1, item[1], item[2]);
+			const cVal2 = typeof item[4] === 'number' ? cellNum(rn, 4, item[4], item[5]) : cellStr(rn, 4, item[4], item[5]);
+			sumRows.push('<row r="' + rn + '" ht="22" customHeight="1">' +
+				cellStr(rn, 0, item[0], 4) + cVal1 +
+				cellStr(rn, 2, '', 5) + cellStr(rn, 3, item[3], 4) +
+				cVal2 + cellStr(rn, 5, '', 5) +
+				'</row>');
+		}
+		sumRows.push('<row r="10" ht="12" customHeight="1"/>');
+		sumRows.push('<row r="11" ht="24" customHeight="1">' +
+			cellStr(11, 0, 'Distribuição de Incidentes Exportados por Causa', 2) +
+			cellStr(11, 1, '', 2) + cellStr(11, 2, '', 2) + cellStr(11, 3, '', 2) + cellStr(11, 4, '', 2) + cellStr(11, 5, '', 2) +
+			'</row>');
+		sumRows.push('<row r="12" ht="24" customHeight="1">' +
+			cellStr(12, 0, 'Classificação', 3) +
+			cellStr(12, 1, 'Descrição Técnica', 3) +
+			cellStr(12, 2, 'Ocorrências', 3) +
+			cellStr(12, 3, 'Duração Total', 3) +
+			cellStr(12, 4, 'Pior Queda', 3) +
+			cellStr(12, 5, 'Perda Média', 3) +
+			'</row>');
+		if (!causeList.length) {
+			sumRows.push('<row r="13" ht="22" customHeight="1">' +
+				cellStr(13, 0, 'HEALTHY', 11) +
+				cellStr(13, 1, 'Nenhuma queda ou oscilação registrada na janela exportada.', 5) +
+				cellNum(13, 2, 0, 12) + cellNum(13, 3, 0, 13) + cellNum(13, 4, 0, 13) + cellNum(13, 5, 0, 17) +
+				'</row>');
+		} else {
+			for (let i = 0; i < causeList.length; i++) {
+				const rn = 13 + i;
+				const c = causeList[i];
+				const z = i % 2 === 1;
+				sumRows.push('<row r="' + rn + '" ht="21" customHeight="1">' +
+					cellStr(rn, 0, c.code, codeStyle(c.code)) +
+					cellStr(rn, 1, codeDesc(c.code), z ? 6 : 5) +
+					cellNum(rn, 2, c.count, 12) +
+					cellNum(rn, 3, c.totalDur, z ? 14 : 13) +
+					cellNum(rn, 4, c.maxDur, z ? 14 : 13) +
+					cellNum(rn, 5, Math.round(c.lossSum / c.count), z ? 18 : 17) +
+					'</row>');
+			}
+		}
+		const sheet1Xml = buildSheet({
+			selected: true,
+			freezeTop: false,
+			widths: [26, 44, 15, 24, 24, 24],
+			merges: ['A1:F1', 'A2:F2', 'A4:F4', 'B5:C5', 'E5:F5', 'B6:C6', 'E6:F6', 'B7:C7', 'E7:F7', 'B8:C8', 'E8:F8', 'B9:C9', 'E9:F9', 'A11:F11'],
+			rowsXml: sumRows
+		});
+
+		// --- Sheet 2: Incidentes (mais recentes primeiro) ---
+		const incHeaders = ['Data/Hora Início', 'Data/Hora Fim', 'Duração', 'Classificação', 'Alvos Afetados', 'Protocolo', 'Perda', 'Pico', 'Jitter', 'Tráfego WAN', 'Diagnóstico', 'Traceroute'];
+		const incRowsXml = [
+			'<row r="1" ht="26" customHeight="1">' + incHeaders.map(function(h, idx) { return cellStr(1, idx, h, 3); }).join('') + '</row>'
+		];
+		const evDesc = evRows.slice().reverse();
+		for (let i = 0; i < evDesc.length; i++) {
+			const rn = 2 + i;
+			const ev = evDesc[i];
+			const z = i % 2 === 1;
+			const ts = z ? 6 : 5;
+			const cs = z ? 21 : 20;
+			const ws = z ? 8 : 7;
+			incRowsXml.push('<row r="' + rn + '" ht="28" customHeight="1">' +
+				cellStr(rn, 0, self._netwatchFmtDateTime(ev[0], ev[2]), cs) +
+				cellStr(rn, 1, self._netwatchFmtDateTime(ev[1], ev[3]), cs) +
+				cellNum(rn, 2, ev[4], z ? 14 : 13) +
+				cellStr(rn, 3, ev[5] || '', codeStyle(ev[5])) +
+				cellStr(rn, 4, ev[6] || '', ts) +
+				cellStr(rn, 5, ev[7] || '', cs) +
+				cellNum(rn, 6, ev[8], z ? 18 : 17) +
+				cellNum(rn, 7, ev[9], z ? 16 : 15) +
+				cellNum(rn, 8, ev[10], z ? 16 : 15) +
+				cellStr(rn, 9, ev[11] || '', cs) +
+				cellStr(rn, 10, ev[12] || '', ws) +
+				cellStr(rn, 11, ev[13] || '', ws) +
+				'</row>');
+		}
+		const sheet2Xml = buildSheet({
+			selected: false,
+			freezeTop: true,
+			widths: [20, 20, 11, 22, 24, 11, 10, 11, 11, 22, 48, 46],
+			autoFilter: 'A1:L' + Math.max(1, incRowsXml.length),
+			rowsXml: incRowsXml
+		});
+
+		// --- Sheet 3: Série Temporal (cronológica, pronta para gráfico) ---
+		const tsHeaders = ['Data/Hora', 'Estado', 'Ping 1.1.1.1', 'Ping 8.8.8.8', 'Ping UDP', 'Jitter', 'Perda'];
+		const tsRowsXml = [
+			'<row r="1" ht="26" customHeight="1">' + tsHeaders.map(function(h, idx) { return cellStr(1, idx, h, 3); }).join('') + '</row>'
+		];
+		for (let i = 0; i < fnRows.length; i++) {
+			const rn = 2 + i;
+			const fn = fnRows[i];
+			const z = i % 2 === 1;
+			const msStyle = z ? 16 : 15;
+			const pctStyle = z ? 18 : 17;
+			const cs = z ? 21 : 20;
+			tsRowsXml.push('<row r="' + rn + '">' +
+				cellStr(rn, 0, self._netwatchFmtDateTime(fn[0], fn[1]), cs) +
+				cellStr(rn, 1, fn[2] || '', codeStyle(fn[2])) +
+				cellNum(rn, 2, fn[3], msStyle) +
+				cellNum(rn, 3, fn[4], msStyle) +
+				cellNum(rn, 4, fn[5], msStyle) +
+				cellNum(rn, 5, fn[6], msStyle) +
+				cellNum(rn, 6, fn[7], pctStyle) +
+				'</row>');
+		}
+		const sheet3Xml = buildSheet({
+			selected: false,
+			freezeTop: true,
+			widths: [20, 22, 14, 14, 14, 12, 11],
+			autoFilter: 'A1:G' + Math.max(1, tsRowsXml.length),
+			rowsXml: tsRowsXml
+		});
+
+		const contentTypesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+			'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+			'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+			'<Default Extension="xml" ContentType="application/xml"/>' +
+			'<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+			'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+			'<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+			'<Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+			'<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+			'</Types>';
+
+		const rootRelsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+			'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+			'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+			'</Relationships>';
+
+		const workbookXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+			'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+			'<bookViews><workbookView xWindow="0" yWindow="0" windowWidth="24000" windowHeight="14000"/></bookViews>' +
+			'<sheets>' +
+			'<sheet name="Resumo" sheetId="1" r:id="rId1"/>' +
+			'<sheet name="Incidentes" sheetId="2" r:id="rId2"/>' +
+			'<sheet name="Série Temporal" sheetId="3" r:id="rId3"/>' +
+			'</sheets>' +
+			'</workbook>';
+
+		const wbRelsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+			'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+			'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+			'<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>' +
+			'<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>' +
+			'<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+			'</Relationships>';
+
+		const stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+			'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+			'<numFmts count="4">' +
+			'<numFmt numFmtId="164" formatCode="0.0&quot; ms&quot;"/>' +
+			'<numFmt numFmtId="165" formatCode="0&quot;%&quot;"/>' +
+			'<numFmt numFmtId="166" formatCode="0&quot; s&quot;"/>' +
+			'<numFmt numFmtId="167" formatCode="#,##0"/>' +
+			'</numFmts>' +
+			'<fonts count="9">' +
+			'<font><sz val="10.5"/><color rgb="FF0F172A"/><name val="Calibri"/></font>' +
+			'<font><b/><sz val="13"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>' +
+			'<font><b/><sz val="10.5"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>' +
+			'<font><b/><sz val="11"/><color rgb="FF0F172A"/><name val="Calibri"/></font>' +
+			'<font><b/><sz val="10.5"/><color rgb="FF1E293B"/><name val="Calibri"/></font>' +
+			'<font><b/><sz val="10"/><color rgb="FF991B1B"/><name val="Calibri"/></font>' +
+			'<font><b/><sz val="10"/><color rgb="FF92400E"/><name val="Calibri"/></font>' +
+			'<font><b/><sz val="10"/><color rgb="FF166534"/><name val="Calibri"/></font>' +
+			'<font><sz val="10"/><color rgb="FF475569"/><name val="Calibri"/></font>' +
+			'</fonts>' +
+			'<fills count="9">' +
+			'<fill><patternFill patternType="none"/></fill>' +
+			'<fill><patternFill patternType="gray125"/></fill>' +
+			'<fill><patternFill patternType="solid"><fgColor rgb="FF0F172A"/></patternFill></fill>' +
+			'<fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill>' +
+			'<fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>' +
+			'<fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill>' +
+			'<fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/></patternFill></fill>' +
+			'<fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill>' +
+			'<fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill>' +
+			'</fills>' +
+			'<borders count="2">' +
+			'<border><left/><right/><top/><bottom/><diagonal/></border>' +
+			'<border>' +
+			'<left style="thin"><color rgb="FFCBD5E1"/></left>' +
+			'<right style="thin"><color rgb="FFCBD5E1"/></right>' +
+			'<top style="thin"><color rgb="FFCBD5E1"/></top>' +
+			'<bottom style="thin"><color rgb="FFCBD5E1"/></bottom>' +
+			'<diagonal/>' +
+			'</border>' +
+			'</borders>' +
+			'<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+			'<cellXfs count="22">' +
+			'<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>' +
+			'<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>' +
+			'<xf numFmtId="0" fontId="3" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>' +
+			'<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>' +
+			'<xf numFmtId="0" fontId="4" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>' +
+			'<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>' +
+			'<xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>' +
+			'<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="top" wrapText="1"/></xf>' +
+			'<xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="top" wrapText="1"/></xf>' +
+			'<xf numFmtId="0" fontId="5" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
+			'<xf numFmtId="0" fontId="6" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
+			'<xf numFmtId="0" fontId="7" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
+			'<xf numFmtId="167" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>' +
+			'<xf numFmtId="166" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>' +
+			'<xf numFmtId="166" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>' +
+			'<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>' +
+			'<xf numFmtId="164" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>' +
+			'<xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>' +
+			'<xf numFmtId="165" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>' +
+			'<xf numFmtId="0" fontId="8" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>' +
+			'<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
+			'<xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
+			'</cellXfs>' +
+			'<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+			'<dxfs count="0"/>' +
+			'<tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/>' +
+			'</styleSheet>';
+
+		return self._netwatchZipStore([
+			{ name: '[Content_Types].xml', data: contentTypesXml },
+			{ name: '_rels/.rels', data: rootRelsXml },
+			{ name: 'xl/workbook.xml', data: workbookXml },
+			{ name: 'xl/_rels/workbook.xml.rels', data: wbRelsXml },
+			{ name: 'xl/styles.xml', data: stylesXml },
+			{ name: 'xl/worksheets/sheet1.xml', data: sheet1Xml },
+			{ name: 'xl/worksheets/sheet2.xml', data: sheet2Xml },
+			{ name: 'xl/worksheets/sheet3.xml', data: sheet3Xml }
+		]);
+	},
+	_netwatchExportCsv: function(btn) {
+		const self = this;
+		if (btn) btn.disabled = true;
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-export']).then(function(r) {
+			const csv = r.stdout || '';
+			if (!csv) throw new Error('Sem dados coletados para exportar.');
+			const urlApi = window.URL || window.webkitURL;
+			if (!urlApi || typeof urlApi.createObjectURL !== 'function') {
+				throw new Error('URL.createObjectURL unavailable');
+			}
+			const xlsxBytes = self._netwatchBuildXlsx(csv, self._netwatchLastStatus || {});
+			const blob = new Blob([xlsxBytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+			const url = urlApi.createObjectURL(blob);
+			const now = new Date();
+			const pad = function(n) { return n < 10 ? '0' + n : String(n); };
+			const stamp = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) + '_' + pad(now.getHours()) + '-' + pad(now.getMinutes());
+			const a = document.createElement('a');
+			a.href = url;
+			a.download = 'ark-netwatch-relatorio-' + stamp + '.xlsx';
+			document.body.appendChild(a);
+			a.click();
+			document.body.removeChild(a);
+			window.setTimeout(function() {
+				if (typeof urlApi.revokeObjectURL === 'function') urlApi.revokeObjectURL(url);
+			}, 1000);
+			ui.addNotification(null, E('p', {}, ['Planilha Excel (.xlsx) de quedas e latência baixada com sucesso!']), 'info');
+		}).catch(function(e) {
+			ui.addNotification(null, E('p', {}, ['Falha ao exportar planilha: ' + (e.message || e)]), 'danger');
+		}).finally(function() { if (btn) btn.disabled = false; });
+	},
+	openNetwatchConfigModal: function() {
+		const self = this;
+		const st = this._netwatchLastStatus || {};
+		const targets = this._netwatchParseTargets(st.targets_raw);
+		let autoGw = (st.auto_gateway !== false);
+		let onDropTr = (st.on_drop_traceroute !== false);
+		let storagePolicy = st.storage_policy || 'auto';
+
+		const listWrap = E('div', { style: 'display:grid;gap:8px;margin:10px 0;' }, []);
+		const renderRows = function() {
+			listWrap.replaceChildren.apply(listWrap, targets.map(function(t, idx) {
+				const hostInp = E('input', { class: 'cbi-input-text', value: t.host, placeholder: 'IP ou domínio (ex: 1.1.1.1)', style: 'min-height:40px;flex:1.2;min-width:120px;' });
+				const lblInp = E('input', { class: 'cbi-input-text', value: t.label, placeholder: 'Apelido', style: 'min-height:40px;flex:1;min-width:100px;' });
+				const protoSel = E('select', { class: 'cbi-input-select', style: 'min-height:40px;flex:0.9;min-width:110px;' }, [
+					E('option', { value: 'both' }, ['ICMP + UDP']),
+					E('option', { value: 'icmp' }, ['Apenas ICMP']),
+					E('option', { value: 'udp' }, ['Apenas UDP'])
+				]);
+				protoSel.value = t.proto || 'both';
+				const portInp = E('input', { class: 'cbi-input-text', type: 'number', min: '1', max: '65535', value: String(t.port || 53), placeholder: 'Porta UDP', style: 'min-height:40px;width:82px;' });
+				portInp.disabled = (protoSel.value === 'icmp');
+
+				hostInp.addEventListener('input', function() { t.host = hostInp.value.trim(); });
+				lblInp.addEventListener('input', function() { t.label = lblInp.value; });
+				protoSel.addEventListener('change', function() {
+					t.proto = protoSel.value;
+					portInp.disabled = (t.proto === 'icmp');
+				});
+				portInp.addEventListener('input', function() { t.port = parseInt(portInp.value, 10) || 53; });
+
+				const delBtn = E('button', {
+					type: 'button',
+					class: 'btn cbi-button cbi-button-negative',
+					style: 'min-height:40px;padding:0 12px;',
+					disabled: targets.length <= 1,
+					click: function() {
+						if (targets.length <= 1) return;
+						targets.splice(idx, 1);
+						renderRows();
+					}
+				}, ['Remover']);
+
+				return E('div', { class: 'ex-netwatch-cfg-row' }, [hostInp, lblInp, protoSel, portInp, delBtn]);
+			}));
+		};
+		renderRows();
+
+		const addBtn = E('button', {
+			type: 'button',
+			class: 'btn cbi-button cbi-button-action',
+			style: 'min-height:40px;',
+			click: function() {
+				if (targets.length >= 8) {
+					ui.addNotification(null, E('p', {}, ['Limite máximo de 8 endereços simultâneos para proteger a CPU do roteador.']), 'warning');
+					return;
+				}
+				targets.push({ host: '', label: '', proto: 'both', port: 53 });
+				renderRows();
+			}
+		}, ['+ Adicionar Endereço']);
+
+		const resetBtn = E('button', {
+			type: 'button',
+			class: 'btn cbi-button cbi-button-neutral',
+			style: 'min-height:40px;',
+			click: function() {
+				targets.splice(0, targets.length,
+					{ host: '1.1.1.1', label: 'Cloudflare', proto: 'both', port: 53 },
+					{ host: '8.8.8.8', label: 'Google DNS', proto: 'both', port: 53 }
+				);
+				renderRows();
+			}
+		}, ['Restaurar Padrão (1.1.1.1 + 8.8.8.8)']);
+
+		const gwChk = E('input', { type: 'checkbox' });
+		gwChk.checked = autoGw;
+		gwChk.addEventListener('change', function() { autoGw = gwChk.checked; });
+
+		const trChk = E('input', { type: 'checkbox' });
+		trChk.checked = onDropTr;
+		trChk.addEventListener('change', function() { onDropTr = trChk.checked; });
+
+		const polSel = E('select', { class: 'cbi-input-select', style: 'min-height:40px;' }, [
+			E('option', { value: 'auto' }, ['Automático pelo Hardware (RAM/Flash/USB)']),
+			E('option', { value: 'ram' }, ['Somente RAM (Zero desgaste na Flash)']),
+			E('option', { value: 'persist' }, ['Preferir Persistência Segura (USB/Flash)'])
+		]);
+		polSel.value = storagePolicy;
+		polSel.addEventListener('change', function() { storagePolicy = polSel.value; });
+
+		const saveBtn = E('button', {
+			type: 'button',
+			class: 'btn cbi-button cbi-button-positive',
+			style: 'min-height:40px;padding:0 18px;',
+			click: function() {
+				const validList = targets.filter(function(t) { return !!String(t.host || '').trim(); });
+				if (!validList.length) {
+					ui.addNotification(null, E('p', {}, ['Informe pelo menos 1 endereço IP ou domínio válido.']), 'warning');
+					return;
+				}
+				saveBtn.disabled = true;
+				saveBtn.textContent = 'Salvando…';
+				const ser = self._netwatchSerializeTargets(validList);
+				fs.exec('/usr/sbin/equipe-dashboard-control', [
+					'netwatch-config-set',
+					'targets=' + ser,
+					'auto_gateway=' + (autoGw ? '1' : '0'),
+					'on_drop_traceroute=' + (onDropTr ? '1' : '0'),
+					'storage_policy=' + storagePolicy
+				]).then(function(r) {
+					if (r.code) throw new Error(r.stderr || 'Parâmetros inválidos');
+					let nextSt = {};
+					try { nextSt = JSON.parse(r.stdout || '{}'); } catch(e) {}
+					self._netwatchRenderDashboardState(nextSt, null);
+					ui.hideModal();
+					ui.addNotification(null, E('p', {}, ['Parâmetros e endereços do monitor salvos com sucesso!']), 'info');
+				}).catch(function(e) {
+					ui.addNotification(null, E('p', {}, ['Erro ao salvar: ' + (e.message || e)]), 'danger');
+				}).finally(function() {
+					saveBtn.disabled = false;
+					saveBtn.textContent = 'Salvar Configurações';
+				});
+			}
+		}, ['Salvar Configurações']);
+
+		ui.showModal('⚙️ Configurar Endereços & Sondas (1s ICMP / UDP)', [
+			E('p', { class: 'ex-muted', style: 'margin-bottom:8px;' }, [
+				'Por padrão o monitor testa 1.1.1.1 e 8.8.8.8 simultaneamente a cada 1s. Adicione o IP de um servidor de jogo, VPS ou domínio para saber se a falha foi na sua internet ou apenas no servidor.'
+			]),
+			listWrap,
+			E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;' }, [addBtn, resetBtn]),
+			E('div', { style: 'display:grid;gap:10px;padding:10px;border-radius:10px;background:rgba(15,23,42,0.35);border:1px solid rgba(148,163,184,0.18);' }, [
+				E('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:12px;' }, [
+					E('div', {}, [
+						E('strong', {}, ['Monitorar Gateway / ONT automaticamente']),
+						E('small', { class: 'ex-muted', style: 'display:block;' }, ['Ajuda a separar queda do cabo/modem local de falha externa na operadora.'])
+					]),
+					E('label', { class: 'ex-switch' }, [gwChk, E('span', { class: 'ex-switch-slider' })])
+				]),
+				E('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:12px;' }, [
+					E('div', {}, [
+						E('strong', {}, ['Capturar Traceroute automático nas quedas']),
+						E('small', { class: 'ex-muted', style: 'display:block;' }, ['Registra em qual salto a rota parou durante quedas contínuas (máx. 1x a cada 10 min).'])
+					]),
+					E('label', { class: 'ex-switch' }, [trChk, E('span', { class: 'ex-switch-slider' })])
+				]),
+				E('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;' }, [
+					E('div', {}, [
+						E('strong', {}, ['Política de Retenção & Logs (Hardware)']),
+						E('small', { class: 'ex-muted', style: 'display:block;' }, ['Ajusta automaticamente o tamanho do histórico conforme RAM, Flash ou USB.'])
+					]),
+					polSel
+				])
+			]),
+			E('div', { style: 'display:flex;justify-content:flex-end;gap:10px;margin-top:16px;' }, [
+				E('button', { type: 'button', class: 'btn cbi-button cbi-button-neutral', style: 'min-height:40px;', click: function() { ui.hideModal(); } }, ['Cancelar']),
+				saveBtn
+			])
+		]);
+	},
+	openNetwatchFullModal: function() {
+		const st = this._netwatchLastStatus || {};
+		const hist = this._netwatchLastHistory || { points: [] };
+		const probeMode = st.probe_mode || 'both';
+		const inspectEl = E('small', { class: 'ex-muted', style: 'display:block;margin-top:6px;' }, ['Passe o mouse ou toque em uma barra para ver o horário exato.']);
+		ui.showModal('📡 Painel Detalhado — Interrupções 1s, Ping ICMP/UDP & Jitter', [
+			E('div', { style: 'display:grid;gap:12px;' }, [
+				E('div', {}, [
+					E('strong', { style: 'display:block;margin-bottom:6px;' }, ['Linha do Tempo de Quedas (Precisão 1s)']),
+					this._netwatchRenderTimelineSvg(hist.points || [], inspectEl),
+					inspectEl
+				]),
+				E('div', {}, [
+					E('strong', { style: 'display:block;margin-bottom:6px;' }, ['Curvas de Latência (1.1.1.1 / 8.8.8.8 / UDP)']),
+					this._netwatchRenderChartSvg(hist.points || [], 'latency', probeMode)
+				]),
+				E('div', {}, [
+					E('strong', { style: 'display:block;margin-bottom:6px;' }, ['Curva de Jitter (Estabilidade VoIP/Jogos)']),
+					this._netwatchRenderChartSvg(hist.points || [], 'jitter', probeMode)
+				]),
+				E('div', { style: 'display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;' }, [
+					E('button', { type: 'button', class: 'btn cbi-button cbi-button-action', style: 'min-height:40px;', click: L.bind(this._netwatchCopyIspReport, this) }, ['📋 Copiar Resumo p/ Operadora']),
+					E('button', { type: 'button', class: 'btn cbi-button cbi-button-neutral', style: 'min-height:40px;', click: function() { ui.hideModal(); } }, ['Fechar'])
+				])
+			])
+		]);
+		if (!hist.points || !hist.points.length) {
+			this.refreshNetwatchSummary(this.currentData, true);
+		}
+	},
+	netwatchCard: function(data) {
+		const self = this;
+		const eqCfg = (data && data.equipeDashboardConfig && data.equipeDashboardConfig.values && data.equipeDashboardConfig.values.netwatch) || {};
+		const initialMode = eqCfg.mode || 'continuous';
+		const initialDur = eqCfg.duration_value || '60';
+		const initialProbeMode = eqCfg.probe_mode || 'both';
+		const initialWan = eqCfg.wan_iface || 'auto';
+		const activeWans = getActiveWanList(data);
+
+		const statusPill = E('span', { id: 'ex-netwatch-status-pill', class: 'ex-pill standby' }, ['PRONTO']);
+		const hwBadge = E('span', { id: 'ex-netwatch-hw-badge', class: 'ex-netwatch-hw-badge' }, ['Auto por Hardware']);
+		const titleActions = E('div', { class: 'ex-card-title-actions' }, [hwBadge, statusPill]);
+
+		const titleEl = E('div', { class: 'ex-card-title' }, [
+			E('div', {}, [
+				E('span', { class: 'ex-kicker' }, ['MONITOR DE QUEDAS 1s, PING ICMP/UDP & JITTER']),
+				E('h3', {}, ['📡 Monitor de Estabilidade da Internet & Servidores'])
+			]),
+			titleActions
+		]);
+
+		const modeSel = E('select', { id: 'ex-netwatch-mode-sel', class: 'cbi-input-select', 'aria-label': 'Modo de duração' }, [
+			E('option', { value: 'continuous' }, ['Contínuo (24/7)']),
+			E('option', { value: 'seconds' }, ['Por Segundos']),
+			E('option', { value: 'hours' }, ['Por Horas'])
+		]);
+		modeSel.value = initialMode;
+
+		const durInput = E('input', {
+			id: 'ex-netwatch-duration-input',
+			class: 'cbi-input-text',
+			type: 'number',
+			min: '1',
+			max: '86400',
+			value: String(initialDur),
+			'aria-label': 'Valor da duração',
+			style: (initialMode === 'continuous' ? 'display:none;' : '') + 'width:84px;'
+		});
+
+		modeSel.addEventListener('change', function() {
+			durInput.style.display = (modeSel.value === 'continuous') ? 'none' : '';
+			if (modeSel.value === 'hours' && Number(durInput.value) > 24) durInput.value = '6';
+			if (modeSel.value === 'seconds' && Number(durInput.value) < 10) durInput.value = '60';
+		});
+
+		const precisionPill = E('span', {
+			class: 'ex-netwatch-precision-pill',
+			title: 'Sondas paralelas sincronizadas a cada 1 segundo'
+		}, ['⏱ Cadência Fixa: 1s']);
+
+		const probeModeSel = E('select', { id: 'ex-netwatch-probemode-sel', class: 'cbi-input-select', 'aria-label': 'Tipo de sonda' }, [
+			E('option', { value: 'both' }, ['ICMP + UDP (:53)']),
+			E('option', { value: 'icmp' }, ['Só Ping Simples (ICMP)'])
+		]);
+		probeModeSel.value = initialProbeMode;
+		probeModeSel.addEventListener('change', function() {
+			const val = probeModeSel.value;
+			probeModeSel.disabled = true;
+			fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-config-set', 'probe_mode=' + val]).then(function(r) {
+				let nextSt = {};
+				try { nextSt = JSON.parse(r.stdout || '{}'); } catch(e) {}
+				self._netwatchRenderDashboardState(nextSt, null);
+				ui.addNotification(null, E('p', {}, [val === 'icmp' ? 'Modo alterado para Ping Simples (ICMP 1s).' : 'Modo alterado para ICMP + UDP simultâneo (1s).']), 'info');
+			}).finally(function() {
+				probeModeSel.disabled = false;
+			});
+		});
+
+		const wanOpts = [E('option', { value: 'auto' }, ['WAN Automática'])].concat(activeWans.map(function(w) {
+			return E('option', { value: w.iface }, [w.label || w.iface.toUpperCase()]);
+		}));
+		const wanSel = E('select', { id: 'ex-netwatch-wan-sel', class: 'cbi-input-select', 'aria-label': 'Interface WAN testada' }, wanOpts);
+		wanSel.value = initialWan;
+
+		const toggleBtn = E('button', {
+			id: 'ex-netwatch-toggle-btn',
+			type: 'button',
+			class: 'btn cbi-button cbi-button-positive',
+			click: function() { self._netwatchToggleMonitoring(toggleBtn); }
+		}, ['▶ Iniciar Monitoramento']);
+
+		const probeBtn = E('button', {
+			type: 'button',
+			class: 'btn cbi-button cbi-button-action',
+			click: function() { self._netwatchProbeOnce(probeBtn); }
+		}, ['⚡ Sondar Agora (1x)']);
+
+		const cfgBtn = E('button', {
+			type: 'button',
+			class: 'btn cbi-button cbi-button-neutral',
+			click: function() { self.openNetwatchConfigModal(); }
+		}, ['⚙️ Configurar Endereços']);
+
+		const fullBtn = E('button', {
+			type: 'button',
+			class: 'btn cbi-button cbi-button-neutral',
+			click: function() { self.openNetwatchFullModal(); }
+		}, ['🔍 Expandir Gráficos']);
+
+		if (!this._netwatchWindow) this._netwatchWindow = '5m';
+		const winSelect = E('select', { class: 'cbi-input-select', 'aria-label': 'Janela do gráfico' }, [
+			E('option', { value: '5m' }, ['Últimos 5 min (1s)']),
+			E('option', { value: '15m' }, ['Últimos 15 min']),
+			E('option', { value: '1h' }, ['Última 1 hora']),
+			E('option', { value: '6h' }, ['Últimas 6 horas']),
+			E('option', { value: '24h' }, ['Últimas 24 horas'])
+		]);
+		winSelect.value = this._netwatchWindow;
+		winSelect.addEventListener('change', function() {
+			self._netwatchWindow = winSelect.value;
+			self.refreshNetwatchSummary(self.currentData, true);
+		});
+
+		const chartModeBtn = E('button', {
+			type: 'button',
+			class: 'ex-mini-button',
+			click: function() {
+				self._netwatchChartMode = (self._netwatchChartMode === 'jitter') ? 'latency' : 'jitter';
+				chartModeBtn.textContent = self._netwatchChartMode === 'jitter' ? 'Ver Latência ICMP/UDP' : 'Ver Curva de Jitter';
+				if (self._netwatchLastStatus) self._netwatchRenderDashboardState(self._netwatchLastStatus, null);
+			}
+		}, ['Ver Curva de Jitter']);
+
+		const clearBtn = E('button', {
+			type: 'button',
+			class: 'btn cbi-button cbi-button-neutral',
+			click: function() {
+				clearBtn.disabled = true;
+				fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-clear']).then(function(r) {
+					let st = {};
+					try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
+					self._netwatchRenderDashboardState(st, { points: [], outages: [] });
+					ui.addNotification(null, E('p', {}, ['Histórico e incidentes do monitor limpos com sucesso.']), 'info');
+				}).finally(function() { clearBtn.disabled = false; });
+			}
+		}, ['🗑️ Limpar Dados']);
+
+		const csvBtn = E('button', {
+			type: 'button',
+			class: 'btn cbi-button cbi-button-neutral',
+			click: function() { self._netwatchExportCsv(csvBtn); }
+		}, ['📥 Exportar Excel (.xlsx)']);
+
+		const bodyEl = E('div', { class: 'ex-card-collapse-body' }, [
+			E('div', { class: 'ex-card-collapse-inner ex-netwatch-inner' }, [
+				E('div', { id: 'ex-netwatch-verdict-banner', class: 'ex-netwatch-verdict is-idle' }, [
+					E('div', { class: 'ex-netwatch-verdict-main' }, [
+						E('span', { class: 'ex-netwatch-verdict-icon' }, ['📡']),
+						E('div', {}, [
+							E('strong', { style: 'display:block;font-size:13.5px;' }, ['Monitor pronto para investigar quedas e oscilações']),
+							E('small', { class: 'ex-muted' }, ['Padrão: 1.1.1.1 (Cloudflare) + 8.8.8.8 (Google DNS) + Gateway/ONT em cadência fixa de 1s.'])
+						])
+					])
+				]),
+				E('div', { class: 'ex-netwatch-controls' }, [
+					E('div', { class: 'ex-netwatch-ctrl-group' }, [modeSel, durInput, precisionPill, probeModeSel, wanSel]),
+					E('div', { class: 'ex-netwatch-ctrl-actions' }, [toggleBtn, probeBtn, cfgBtn, fullBtn])
+				]),
+				E('div', { class: 'ark-table-responsive ex-netwatch-table-wrap' }, [
+					E('div', { class: 'ark-table-swipe-hint' }, ['↔ Deslize a tabela para ver ICMP, UDP, Jitter, Perdas e TTL']),
+					E('table', { class: 'table cbi-section-table ex-netwatch-table' }, [
+						E('thead', {}, [
+							E('tr', { class: 'tr cbi-section-table-titles' }, [
+								E('th', { class: 'th' }, ['Alvo']),
+								E('th', { class: 'th' }, ['Status']),
+								E('th', { class: 'th' }, ['Ping ICMP']),
+								E('th', { class: 'th' }, ['Ping UDP']),
+								E('th', { class: 'th' }, ['Jitter']),
+								E('th', { class: 'th' }, ['Perdas / Vácuo']),
+								E('th', { class: 'th' }, ['Rota (TTL)'])
+							])
+						]),
+						E('tbody', { id: 'ex-netwatch-targets-tbody' }, [])
+					])
+				]),
+				E('div', { class: 'ex-netwatch-charts-box' }, [
+					E('div', { class: 'ex-netwatch-charts-head' }, [
+						E('div', {}, [
+							E('strong', {}, ['Linha do Tempo de Interrupções & Latência']),
+							E('small', { id: 'ex-netwatch-timeline-inspect', class: 'ex-muted', style: 'display:block;' }, ['Barras verdes baixas: estável • Amarelo: oscilação • Barras vermelhas altas (✕): queda/perda 1s'])
+						]),
+						E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;' }, [winSelect, chartModeBtn])
+					]),
+					E('div', { id: 'ex-netwatch-pattern-bar', class: 'ex-netwatch-pattern-bar' }, ['⏳ Aguardando amostras em 1s para análise de ritmo e quedas.']),
+					E('div', { id: 'ex-netwatch-timeline-wrap', class: 'ex-netwatch-timeline-wrap' }, []),
+					E('div', { id: 'ex-netwatch-chart-wrap', class: 'ex-netwatch-chart-wrap' }, []),
+					E('div', { class: 'ex-netwatch-legend' }, [
+						E('span', { style: 'color:#38bdf8;' }, ['━━ 1.1.1.1 ICMP']),
+						E('span', { style: 'color:#34d399;' }, ['━━ 8.8.8.8 ICMP']),
+						E('span', { style: 'color:#a855f7;' }, ['╌╌ UDP (:53)']),
+						E('span', { style: 'color:#f87171;' }, ['▮ Barra Vermelha (eixo Perdas): Segundos perdidos no intervalo'])
+					])
+				]),
+				E('div', { class: 'ex-netwatch-incidents-box' }, [
+					E('div', { class: 'ex-netwatch-charts-head' }, [
+						E('strong', {}, ['Registro Forense de Quedas & Oscilações']),
+						E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;' }, [
+							E('button', { type: 'button', class: 'btn cbi-button cbi-button-action', click: function() { self._netwatchCopyIspReport(); } }, ['📋 Copiar Resumo p/ Operadora']),
+							csvBtn,
+							clearBtn
+						])
+					]),
+					E('div', { class: 'ark-table-responsive' }, [
+						E('table', { class: 'table cbi-section-table ex-netwatch-table' }, [
+							E('thead', {}, [
+								E('tr', { class: 'tr cbi-section-table-titles' }, [
+									E('th', { class: 'th' }, ['Janela / Duração']),
+									E('th', { class: 'th' }, ['Diagnóstico']),
+									E('th', { class: 'th' }, ['Alvos / Protocolo']),
+									E('th', { class: 'th' }, ['Perda / Latência']),
+									E('th', { class: 'th' }, ['Uso WAN']),
+									E('th', { class: 'th' }, ['Detalhes & Salto'])
+								])
+							]),
+							E('tbody', { id: 'ex-netwatch-incidents-tbody' }, [])
+						])
+					])
+				])
+			])
+		]);
+
+		const card = E('section', { id: 'ex-netwatch-section', class: 'ex-card ex-netwatch-card' }, [titleEl, bodyEl]);
+		const accordion = setupCardAccordion({
+			id: 'netwatch',
+			cardEl: card,
+			titleEl: titleEl,
+			bodyEl: bodyEl,
+			isActive: true,
+			onToggle: function(expanded) {
+				if (expanded) self.refreshNetwatchSummary(self.currentData, true);
+			}
+		});
+		titleActions.appendChild(accordion.expandBtn);
+		window.setTimeout(function() {
+			self.refreshNetwatchSummary(data, true);
+		}, 120);
+		return card;
+	}
+};

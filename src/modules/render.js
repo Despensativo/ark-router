@@ -966,6 +966,7 @@ const renderMethods = {
 				mwanTitleActions.appendChild(mwanAccordion.expandBtn);
 				return mwanCard;
 			})(),
+			this.netwatchCard(data),
 			(function(){
 				const isSatNode = isSatelliteOrAp(data);
 				const sqmVals = values(data.sqm);
@@ -2384,6 +2385,7 @@ const renderMethods = {
 		}, [
 			makePill('🛡️', 'AdBlock', 'ex-v2-pill-adblock', 'Ativo', L.bind(function() { self.switchV2Panel('adblock', 'ex-adblock-section'); }, self), 'adblock'),
 			makePill('⚡', 'QoS SQM', 'ex-v2-pill-sqm', 'Ativo', L.bind(function() { self.switchV2Panel('sqm_perf', 'ex-qos-section'); }, self), 'sqm'),
+			makePill('📡', 'Estabilidade', 'ex-v2-pill-netwatch', 'Pronto', L.bind(function() { self.switchV2Panel('wan', 'ex-netwatch-section'); }, self), null),
 			makePill('🧠', 'Cache DNS', 'ex-v2-pill-dns', 'RAM 0ms', L.bind(function() { self.openDnsTurboModal(); }, self), null),
 			makePill('🔒', 'WireGuard', 'ex-v2-pill-wg', 'Standby', L.bind(function() { self.switchV2Panel('wireguard', 'ex-wireguard-section'); }, self), 'wireguard'),
 			makePill('🗄️', 'USB KSMBD', 'ex-v2-pill-ksmbd', 'Pronto', L.bind(function() { self.switchV2Panel('ksmbd', 'ex-ksmbd-section'); }, self), 'ksmbd'),
@@ -2658,6 +2660,9 @@ const renderMethods = {
 				panels = 'wan all';
 				assignId = 'ex-mwan-section';
 				featureKey = 'mwan3';
+			} else if (el.id === 'ex-netwatch-section' || el.classList.contains('ex-netwatch-card')) {
+				panels = 'wan all';
+				assignId = 'ex-netwatch-section';
 			} else if (el.id === 'ex-qos-section' || el.classList.contains('ex-qos-card')) {
 				panels = 'sqm_perf all';
 				assignId = 'ex-qos-section';

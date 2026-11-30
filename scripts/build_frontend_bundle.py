@@ -41,6 +41,7 @@ MODULE_FILES = [
     ("ezsetup.js", "ezsetupMethods"),
     ("doctor_perf.js", "doctorPerfMethods"),
     ("storage_wol.js", "storageWolMethods"),
+    ("netwatch.js", "netwatchMethods"),
     ("render.js", "renderMethods"),
 ]
 

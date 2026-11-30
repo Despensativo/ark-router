@@ -2,7 +2,7 @@
 
 > Este catálogo descreve contratos. Contagens e texto gerado não comprovam reboot, idempotência, RF ou aprovação operacional.
 > **Documento Vivo Oficial**: Atualizado obrigatoriamente a cada adição, alteração, remoção ou correção funcional.
-> Versão declarada: `2.2.1` (alterações locais; evidências por lote) | Repositório Canônico: `GitHub/luci-app-ark-router` | Total de Funcionalidades: `74`
+> Versão declarada: `2.2.1` (alterações locais; evidências por lote) | Repositório Canônico: `GitHub/luci-app-ark-router` | Total de Funcionalidades: `75`
 
 ---
 
@@ -47,7 +47,7 @@ flowchart TD
 
 ---
 
-## 2. Inventário Completo e Enumerado de Funcionalidades (74 Recursos)
+## 2. Inventário Completo e Enumerado de Funcionalidades (75 Recursos)
 
 ### `ARK-UI-001` — Painel LuCI Overview e Telemetria em Tempo Real
 - **1. Identificador**: `ARK-UI-001`
@@ -1603,7 +1603,30 @@ flowchart TD
 - **22. Testes Relacionados**: `tests/test_wan_matrix.py`
 - **23. Necessidade de Validação em Hardware Real**: `Não (validável integralmente no laboratório virtual)`
 
-### `ARK-SYS-001` — Gerenciador de Nomes Amigáveis de Dispositivos (Aliases)
+### `ARK-DIAG-004` — Monitor Contínuo de Estabilidade, Ping ICMP/UDP, Jitter e Quedas (NetWatch)
+- **1. Identificador**: `ARK-DIAG-004`
+- **2. Nome**: Monitor Contínuo de Estabilidade, Ping ICMP/UDP, Jitter e Quedas (NetWatch)
+- **3. Objetivo**: Monitorar continuamente ou por janela temporizada (segundos/horas) alvos padrão (`1.1.1.1`, `8.8.8.8`, Gateway/ONT) e servidores customizados via ICMP e UDP, calculando Jitter RFC 3550, desvios de rota TTL, correlação de banda WAN/cabo/PPPoE e gráfico visual de interrupções.
+- **4. Estado Atual**: `funcional`
+- **5. Arquivos Responsáveis**: `root/usr/lib/ark/modules/netwatch.sh`, `root/usr/sbin/ark-netwatchd`, `root/etc/init.d/ark-netwatch`, `root/etc/config/equipe_dashboard`, `root/usr/sbin/equipe-dashboard-control`, `src/modules/netwatch.js`, `src/modules/render.js`, `src/modules/lifecycle.js`
+- **6. Comandos e Ações**: `netwatch-status`, `netwatch-history`, `netwatch-config-set`, `netwatch-start`, `netwatch-stop`, `netwatch-probe-once`, `netwatch-clear`, `netwatch-export`, `netwatch-flush`
+- **7. Endpoints RPC**: `/usr/sbin/equipe-dashboard-control netwatch-*`
+- **8. ACLs Necessárias**: `luci-app-equipe-dashboard`
+- **9. Dependências e Pacotes**: `ucode` ou `ping`/`nslookup`/`traceroute`
+- **10. Configurações UCI**: `equipe_dashboard`
+- **11. Serviços e Daemons**: `ark-netwatch` (`/usr/sbin/ark-netwatchd`)
+- **12. Dados Persistentes**: `/etc/config/equipe_dashboard`, `/etc/ark_netwatch/snapshot.tar.gz` (somente tiers intermediário/alto com margem em `/overlay`)
+- **13. Dados Temporários em /tmp ou Memória**: `/tmp/ark-netwatch/status.json`, `/tmp/ark-netwatch/fine.csv`, `/tmp/ark-netwatch/minute.csv`, `/tmp/ark-netwatch/events.tsv`
+- **14. Comportamento no Boot**: Inicia no boot (`START=97`) apenas quando `equipe_dashboard.netwatch.enabled='1'` e o prazo `stop_at` não expirou; restaura snapshot em RAM quando disponível.
+- **15. Recursos que Pode Alterar**: `equipe_dashboard.netwatch`, `/tmp/ark-netwatch/*`, `/etc/ark_netwatch/snapshot.tar.gz`
+- **16. Recursos que NÃO Pode Alterar**: regras de firewall `fw4`/`fw3`, configurações de rede WAN/LAN ou SQM
+- **17. Relações e Dependências**: `ARK-DIAG-001`, `ARK-DIAG-002`, `ARK-WAN-001`
+- **18. Limitações por Hardware**: Roteadores compactos (`<= 128 MB` RAM / `16 MB` Flash) retêm dados exclusivamente em RAM (`/tmp/ark-netwatch/`) sem gravação em `/etc` e com piso de 2s quando há 4+ alvos.
+- **19. Limitações por Versão do OpenWrt**: Compatível com OpenWrt 19.07 a 25.x+ (caminho `ucode socket` e fallback universal POSIX `ping`/`nslookup`/`traceroute`).
+- **20. Disponibilidade nos Perfis**: `lite`, `full`
+- **21. Versão de Criação/Alteração**: `2.2.18`
+- **22. Testes Relacionados**: `tests/test_netwatch.py`
+- **23. Necessidade de Validação em Hardware Real**: `Não (validável integralmente no laboratório virtual)`
 - **1. Identificador**: `ARK-SYS-001`
 - **2. Nome**: Gerenciador de Nomes Amigáveis de Dispositivos (Aliases)
 - **3. Objetivo**: 'Atribuir apelidos customizados (ex: ''TV Sala'', ''Celular João'') aos endereços MAC para fácil identificação visual em todo o sistema.'
@@ -1977,6 +2000,7 @@ flowchart TD
 | `ARK-DIAG-001` | ARK Doctor — Diagnóstico Observacional e Reparo Manual Legado | `validação operacional pendente` | Regressões sandbox no lote 021; sem VM/reboot nesta revisão |
 | `ARK-DIAG-002` | Testador de Desconexão e Resiliência em Alta Resolução (Probe Disconnect) | `configuração persistente com estado temporário esperado` | Estado recriado dinamicamente em /tmp sem vazamento em flash |
 | `ARK-DIAG-003` | Medidor de Velocidade Integrado da WAN (Speedtest) | `persistência declarada; reboot não comprovado aqui` | Exige evidência por revisão em docs/audit/STATUS.md |
+| `ARK-DIAG-004` | Monitor Contínuo de Estabilidade, Ping ICMP/UDP, Jitter e Quedas (NetWatch) | `configuração persistente com adaptação automática por hardware` | Compactos (128 MB/16 MB) mantêm logs estritamente em /tmp RAM; tiers superiores gravam snapshot .tar.gz seguro |
 | `ARK-SYS-001` | Gerenciador de Nomes Amigáveis de Dispositivos (Aliases) | `persistência declarada; reboot não comprovado aqui` | Exige evidência por revisão em docs/audit/STATUS.md |
 | `ARK-SYS-002` | Reinicialização Segura em Duas Fases com Trava Visual | `configuração persistente com estado temporário esperado` | Estado recriado dinamicamente em /tmp sem vazamento em flash |
 | `ARK-SYS-003` | Assistente de Instalação e Configuração Rápida (EZ-Setup) | `persistência declarada; reboot não comprovado aqui` | Exige evidência por revisão em docs/audit/STATUS.md |
@@ -2068,6 +2092,7 @@ As linhas abaixo descrevem requisitos de idempotência. A evidência executada p
 | `95` | `ark-autowan` | Daemon de detecção de portas e conversão automática |
 | `96` | `equipe-traffic-history` | Daemon de contabilidade de tráfego em tempo real |
 | `96` | `starlink-telemetry` | Daemon de amostragem de dados da antena Starlink |
+| `97` | `ark-netwatch` | Daemon contínuo/temporizado de monitoramento ICMP/UDP, Jitter e quedas |
 | `98` | `ark-speedify` | Inicialização do agregador Speedify com atraso de estabilização |
 
 ---
@@ -2076,6 +2101,7 @@ As linhas abaixo descrevem requisitos de idempotência. A evidência executada p
 
 Os seguintes diretórios residem estritamente em memória RAM para prevenir desgaste da memória flash SPI NOR/NAND:
 - `/tmp/starlink_telemetry/`: Amostragens instantâneas gRPC da Starlink (sincronizadas para flash apenas no shutdown/flush periódico).
+- `/tmp/ark-netwatch/`: Série temporal circular, status e incidentes de estabilidade ICMP/UDP (sincronização compactada apenas quando o tier de hardware/USB permite).
 - `/tmp/equipe-traffic-history.csv`: Amostragem de largura de banda e consumo a cada 2 segundos.
 - `/tmp/dhcp.leases`: Tabela dinâmica de leases de clientes conectados.
 - `/tmp/luci-indexcache` e `/tmp/luci-modulecache/`: Caches voláteis da interface web LuCI.
@@ -2101,11 +2127,11 @@ Os seguintes diretórios residem estritamente em memória RAM para prevenir desg
 
 | Categoria de Status | Quantidade de Funcionalidades | Percentual |
 | :--- | :---: | :---: |
-| **Aprovadas e Funcionais no Lab Virtual** | **71** | **95.9%** |
-| **Corrigidas durante a Auditoria e Aprovadas** | **2** | **2,9%** |
-| **Simuladas (Aguardando Validação em Hardware Real)** | **3** (`ARK-WIFI-006`, `ARK-WIFI-009`, `ARK-HW-001`) | **4.1%** |
+| **Aprovadas e Funcionais no Lab Virtual** | **72** | **96.0%** |
+| **Corrigidas durante a Auditoria e Aprovadas** | **2** | **2,7%** |
+| **Simuladas (Aguardando Validação em Hardware Real)** | **3** (`ARK-WIFI-006`, `ARK-WIFI-009`, `ARK-HW-001`) | **4.0%** |
 | **Falhas Não Resolvidas** | **0** | **0,0%** |
-| **Total Auditado** | **74** | **100,0%** |
+| **Total Auditado** | **75** | **100,0%** |
 
 > [!IMPORTANT]
 > A aprovação no laboratório virtual não autoriza automaticamente deploy em roteador físico.

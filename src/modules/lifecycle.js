@@ -902,6 +902,7 @@ const lifecycleMethods = {
 		this.updateWifi(data); this.updateMwanMode(data); this.updateHistory(data.history); this.renderDevices(data,dr);
 		this.updateClockAndDate();
 		if (typeof this.updateV2CockpitStatus === 'function') this.updateV2CockpitStatus(data);
+		if (typeof this.refreshNetwatchSummary === 'function') this.refreshNetwatchSummary(data);
 	},
 	updateClockAndDate: function() {
 		const clockEl = document.getElementById('ex-clock');

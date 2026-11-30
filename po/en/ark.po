@@ -15442,3 +15442,255 @@ msgstr "🔒 Blocked / Commercial VPN (Outbound Only — blocks all inbound tunn
 msgid "🛡️ Permissão de Entrada pelo Túnel VPN (O que liberar?)"
 msgstr "🛡️ VPN Tunnel Inbound Permission (What to allow?)"
 
+msgid "+ Adicionar Endereço"
+msgstr "+ Add Address"
+
+msgid "Aguardando amostras para desenhar a linha do tempo de interrupções."
+msgstr "Waiting for samples to draw the outage timeline."
+
+msgid "Ajuda a separar queda do cabo/modem local de falha externa na operadora."
+msgstr "Helps separate local cable/modem drops from external ISP failures."
+
+msgid "Ajusta automaticamente o tamanho do histórico conforme RAM, Flash ou USB."
+msgstr "Automatically adjusts history retention size based on RAM, Flash, or USB."
+
+msgid "Automático pelo Hardware (RAM/Flash/USB)"
+msgstr "Automatic by Hardware (RAM/Flash/USB)"
+
+msgid "Capturar Traceroute automático nas quedas"
+msgstr "Capture automatic Traceroute on drops"
+
+msgid "Colete ao menos 2 amostras para visualizar o gráfico de latência e perdas."
+msgstr "Collect at least 2 samples to view the latency and packet loss chart."
+
+msgid "Contínuo (24/7)"
+msgstr "Continuous (24/7)"
+
+msgid "Curvas de Latência (ICMP sólido / UDP tracejado)"
+msgstr "Latency Curves (ICMP solid / UDP dashed)"
+
+msgid "Detalhes & Salto"
+msgstr "Details & Hop"
+
+msgid "Duração:"
+msgstr "Duration:"
+
+msgid "Erro ao iniciar monitoramento:"
+msgstr "Error starting monitoring:"
+
+msgid "Erro ao parar monitoramento:"
+msgstr "Error stopping monitoring:"
+
+msgid "Erro ao salvar:"
+msgstr "Error saving:"
+
+msgid "Falha ao exportar CSV:"
+msgstr "Failed to export CSV:"
+
+msgid "Falha na sonda imediata:"
+msgstr "Immediate probe failed:"
+
+msgid "Histórico e incidentes do monitor limpos com sucesso."
+msgstr "Monitor history and incidents cleared successfully."
+
+msgid "IP ou domínio (ex: 1.1.1.1)"
+msgstr "IP or domain (e.g. 1.1.1.1)"
+
+msgid "Informe pelo menos 1 endereço IP ou domínio válido."
+msgstr "Enter at least 1 valid IP address or domain."
+
+msgid "Janela / Duração"
+msgstr "Window / Duration"
+
+msgid "Janela do gráfico"
+msgstr "Chart time window"
+
+msgid "Limite máximo de 8 endereços simultâneos para proteger a CPU do roteador."
+msgstr "Maximum limit of 8 simultaneous addresses to protect the router CPU."
+
+msgid "Linha do Tempo de Interrupções & Latência"
+msgstr "Outage Timeline & Latency"
+
+msgid "MONITOR DE QUEDAS, PING ICMP/UDP & JITTER"
+msgstr "OUTAGE, ICMP/UDP PING & JITTER MONITOR"
+
+msgid "Modo de duração"
+msgstr "Duration mode"
+
+msgid "Monitor pronto para investigar quedas e oscilações"
+msgstr "Monitor ready to investigate drops and fluctuations"
+
+msgid "Monitoramento contínuo ICMP/UDP iniciado com sucesso!"
+msgstr "Continuous ICMP/UDP monitoring started successfully!"
+
+msgid "Monitoramento de estabilidade pausado. Histórico e incidentes preservados."
+msgstr "Stability monitoring paused. History and incidents preserved."
+
+msgid "Nenhuma interrupção ou perda relevante registrada até o momento."
+msgstr "No outages or significant packet loss recorded so far."
+
+msgid "Padrão: 1.1.1.1 (Cloudflare) + 8.8.8.8 (Google DNS) + Gateway/ONT em ICMP e UDP."
+msgstr "Default: 1.1.1.1 (Cloudflare) + 8.8.8.8 (Google DNS) + Gateway/ONT over ICMP and UDP."
+
+msgid "Parâmetros e endereços do monitor salvos com sucesso!"
+msgstr "Monitor parameters and addresses saved successfully!"
+
+msgid "Passe o mouse ou toque em um bloco colorido para ver o horário exato."
+msgstr "Hover or tap a colored block to see the exact timestamp."
+
+msgid "Perda / Latência"
+msgstr "Loss / Latency"
+
+msgid "Perdas / Vácuo"
+msgstr "Loss / Gap"
+
+msgid "Planilha CSV de quedas e latência baixada com sucesso!"
+msgstr "Outage and latency CSV spreadsheet downloaded successfully!"
+
+msgid "Política de Retenção & Logs (Hardware)"
+msgstr "Retention & Log Policy (Hardware)"
+
+msgid "Por Horas"
+msgstr "By Hours"
+
+msgid "Por Segundos"
+msgstr "By Seconds"
+
+msgid "Por padrão o monitor testa 1.1.1.1 e 8.8.8.8. Adicione o IP de um servidor de jogo, VPS ou domínio para saber se a falha foi na sua internet ou apenas no servidor."
+msgstr "By default the monitor probes 1.1.1.1 and 8.8.8.8. Add a game server IP, VPS, or domain to isolate whether a failure is your internet or just that server."
+
+msgid "Porta UDP"
+msgstr "UDP Port"
+
+msgid "Preferir Persistência Segura (USB/Flash)"
+msgstr "Prefer Safe Persistence (USB/Flash)"
+
+msgid "Registra em qual salto a rota parou durante quedas contínuas (máx. 1x a cada 10 min)."
+msgstr "Records which hop the route stopped at during sustained drops (max 1x every 10 min)."
+
+msgid "Registro Forense de Quedas & Oscilações"
+msgstr "Forensic Log of Drops & Fluctuations"
+
+msgid "Remover"
+msgstr "Remove"
+
+msgid "Restaurar Padrão (1.1.1.1 + 8.8.8.8)"
+msgstr "Restore Default (1.1.1.1 + 8.8.8.8)"
+
+msgid "Resumo diagnóstico copiado para enviar ao suporte ou operadora!"
+msgstr "Diagnostic summary copied to send to support or your ISP!"
+
+msgid "Resumo pronto — selecione e copie manualmente no modal expandido."
+msgstr "Summary ready — select and copy manually in the expanded modal."
+
+msgid "Salvar Configurações"
+msgstr "Save Settings"
+
+msgid "Valor da duração"
+msgstr "Duration value"
+
+msgid "Verde: estável • Amarelo: oscilação/alvo isolado • Vermelho: queda/perda severa"
+msgstr "Green: stable • Yellow: fluctuation/single target • Red: outage/severe loss"
+
+msgid "WAN Automática"
+msgstr "Automatic WAN"
+
+msgid "Última 1 hora"
+msgstr "Last 1 hour"
+
+msgid "Últimas 24 horas"
+msgstr "Last 24 hours"
+
+msgid "Últimas 6 horas"
+msgstr "Last 6 hours"
+
+msgid "Últimos 5 min"
+msgstr "Last 5 min"
+
+msgid "⚙️ Configurar Endereços"
+msgstr "⚙️ Configure Addresses"
+
+msgid "⚙️ Configurar Endereços & Sondas (ICMP + UDP)"
+msgstr "⚙️ Configure Addresses & Probes (ICMP + UDP)"
+
+msgid "📡 Monitor de Estabilidade da Internet & Servidores"
+msgstr "📡 Internet & Server Stability Monitor"
+
+msgid "📡 Painel Detalhado — Interrupções, Ping ICMP/UDP & Jitter"
+msgstr "📡 Detailed Panel — Outages, ICMP/UDP Ping & Jitter"
+
+msgid "📥 Exportar CSV"
+msgstr "📥 Export CSV"
+
+msgid "🔍 Expandir Gráficos"
+msgstr "🔍 Expand Charts"
+
+msgid "🗑️ Limpar Dados"
+msgstr "🗑️ Clear Data"
+
+
+msgid "Aguardando amostras em 1s para desenhar a linha do tempo de interrupções."
+msgstr "Waiting for 1s samples to draw the outage timeline."
+
+msgid "Barras verdes baixas: estável • Amarelo: oscilação • Barras vermelhas altas (✕): queda/perda 1s"
+msgstr "Low green bars: healthy • Yellow: jitter/warn • Tall red bars (✕): 1s drop/loss"
+
+msgid "Curvas de Latência (1.1.1.1 / 8.8.8.8 / UDP)"
+msgstr "Latency Curves (1.1.1.1 / 8.8.8.8 / UDP)"
+
+msgid "Linha do Tempo de Quedas (Precisão 1s)"
+msgstr "Outage Timeline (1s Precision)"
+
+msgid "MONITOR DE QUEDAS 1s, PING ICMP/UDP & JITTER"
+msgstr "1s OUTAGE MONITOR, ICMP/UDP PING & JITTER"
+
+msgid "Monitoramento contínuo 1s iniciado com sucesso!"
+msgstr "Continuous 1s monitoring started successfully!"
+
+msgid "Padrão: 1.1.1.1 (Cloudflare) + 8.8.8.8 (Google DNS) + Gateway/ONT em cadência fixa de 1s."
+msgstr "Default: 1.1.1.1 (Cloudflare) + 8.8.8.8 (Google DNS) + Gateway/ONT at fixed 1s cadence."
+
+msgid "Passe o mouse ou toque em uma barra para ver o horário exato."
+msgstr "Hover or tap a bar to inspect the exact timestamp."
+
+msgid "Por padrão o monitor testa 1.1.1.1 e 8.8.8.8 simultaneamente a cada 1s. Adicione o IP de um servidor de jogo, VPS ou domínio para saber se a falha foi na sua internet ou apenas no servidor."
+msgstr "By default the monitor probes 1.1.1.1 and 8.8.8.8 simultaneously every 1s. Add a game server, VPS, or domain IP to separate ISP drops from server-only outages."
+
+msgid "Sondas paralelas sincronizadas a cada 1 segundo"
+msgstr "Parallel probes synchronized every 1 second"
+
+msgid "Só Ping Simples (ICMP)"
+msgstr "Simple Ping Only (ICMP)"
+
+msgid "Últimos 15 min"
+msgstr "Last 15 min"
+
+msgid "Últimos 5 min (1s)"
+msgstr "Last 5 min (1s)"
+
+msgid "⏱ Cadência Fixa: 1s"
+msgstr "⏱ Fixed Cadence: 1s"
+
+msgid "⏳ Aguardando amostras em 1s para análise de ritmo e quedas."
+msgstr "⏳ Waiting for 1s samples to analyze drop cadence and outages."
+
+msgid "⚙️ Configurar Endereços & Sondas (1s ICMP / UDP)"
+msgstr "⚙️ Configure Targets & Probes (1s ICMP / UDP)"
+
+msgid "📡 Painel Detalhado — Interrupções 1s, Ping ICMP/UDP & Jitter"
+msgstr "📡 Detailed Panel — 1s Outages, ICMP/UDP Ping & Jitter"
+
+msgid "▮ Barra Vermelha (eixo Perdas): Segundos perdidos no intervalo"
+msgstr "▮ Red Bar (Losses axis): Lost seconds in slot"
+
+msgid "📥 Exportar Excel (.xlsx)"
+msgstr "📥 Export Excel (.xlsx)"
+
+msgid "Planilha Excel (.xlsx) de quedas e latência baixada com sucesso!"
+msgstr "Outages and latency Excel (.xlsx) spreadsheet downloaded successfully!"
+
+msgid "Falha ao exportar planilha:"
+msgstr "Failed to export spreadsheet:"
+
+msgid "Clipboard indisponível neste navegador; use Exportar Excel (.xlsx)."
+msgstr "Clipboard unavailable in this browser; use Export Excel (.xlsx)."

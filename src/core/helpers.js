@@ -437,7 +437,7 @@ function deviceLimitsMap(config) {
 	});
 	return out;
 }
-function deviceIpProtocolMap(config, globalIpv6Mode) {
+function deviceIpProtocolMap(config, globalIpv6Mode, dhcpConfig) {
 	const out = {};
 	const v = values(config);
 	const isSelective = (globalIpv6Mode === 'selective');
@@ -454,10 +454,24 @@ function deviceIpProtocolMap(config, globalIpv6Mode) {
 			}
 		}
 	});
+	if (dhcpConfig && globalIpv6Mode !== 'ipv4_only') {
+		const dv = values(dhcpConfig);
+		Object.keys(dv).forEach(function(k) {
+			const h = dv[k];
+			if (!h || h['.type'] !== 'host' || !h.mac || !h.tag) return;
+			const tags = Array.isArray(h.tag) ? h.tag : String(h.tag).split(/\s+/);
+			if (tags.indexOf('ark_v6only') < 0) return;
+			const macs = Array.isArray(h.mac) ? h.mac : String(h.mac).split(/\s+/);
+			macs.forEach(function(m) {
+				const u = String(m || '').toUpperCase();
+				if (u && !out[u]) out[u] = 'ipv6_only';
+			});
+		});
+	}
 	return out;
 }
-function deviceIpv6Map(config, globalIpv6Mode) {
-	const protoMap = deviceIpProtocolMap(config, globalIpv6Mode);
+function deviceIpv6Map(config, globalIpv6Mode, dhcpConfig) {
+	const protoMap = deviceIpProtocolMap(config, globalIpv6Mode, dhcpConfig);
 	const out = {};
 	Object.keys(protoMap).forEach(function(mac) {
 		out[mac] = (protoMap[mac] === 'dual_stack' || protoMap[mac] === 'ipv6_only');
@@ -745,8 +759,12 @@ function wifiBand(radioName, radio) {
 function wifiTopology(status, wirelessUci) {
 	const topo={ mainIfnames:[], guestIfnames:[], ifaceMeta:{}, survey2:'phy0-ap0', survey5:'phy1-ap0', scan2:'phy0-ap0', scan5:'phy1-ap0', dynamic:false };
 	const uciMeta = {};
+	let hasWirelessUci = false;
+	let hasGuestUci = false, guestHas2g = false, guestHas5g = false;
 	if (wirelessUci) {
 		try {
+			const wUciVals = values(wirelessUci);
+			hasWirelessUci = Object.keys(wUciVals).length > 0;
 			const w = wifiConfig(wirelessUci);
 			if (w.r2g && w.r2g.ssid) uciMeta['2g_main'] = w.r2g.ssid;
 			if (w.r5g && w.r5g.ssid) uciMeta['5g_main'] = w.r5g.ssid;
@@ -754,12 +772,20 @@ function wifiTopology(status, wirelessUci) {
 			if (w.main && w.main.ssid5) uciMeta['5g_main'] = w.main.ssid5;
 			if (w.guest && w.guest.ssid) uciMeta['guest'] = w.guest.ssid;
 
-			Object.keys(wirelessUci).forEach(function(k) {
-				const ifc = wirelessUci[k];
+			Object.keys(wUciVals).forEach(function(k) {
+				const ifc = wUciVals[k];
 				if (!ifc || ifc['.type'] !== 'wifi-iface') return;
+				const nets = Array.isArray(ifc.network) ? ifc.network : String(ifc.network || '').split(/\s+/).filter(Boolean);
+				const isG = (nets.indexOf('guest') >= 0);
+				if (isG && String(ifc.disabled || '0') !== '1' && ifc.mode === 'ap') {
+					hasGuestUci = true;
+					const devSec = (ifc.device && wUciVals[ifc.device]) || {};
+					const b = String(devSec.band || '').toLowerCase();
+					if (b.indexOf('2') === 0 || ifc.device === w.dev2g) guestHas2g = true;
+					else if (b.indexOf('5') === 0 || ifc.device === w.dev5g) guestHas5g = true;
+				}
 				const ifn = ifc.ifname;
 				if (ifn && typeof ifn === 'string') {
-					const isG = (ifc.network === 'guest' || (Array.isArray(ifc.network) && ifc.network.indexOf('guest') >= 0));
 					if (isG && topo.guestIfnames.indexOf(ifn) < 0) topo.guestIfnames.push(ifn);
 					else if (!isG && topo.mainIfnames.indexOf(ifn) < 0) topo.mainIfnames.push(ifn);
 				}
@@ -795,8 +821,15 @@ function wifiTopology(status, wirelessUci) {
 		if (firstAp && band === '5g') topo.survey5=topo.scan5=firstAp;
 	});
 	topo.dynamic = topo.mainIfnames.length > 0 || topo.guestIfnames.length > 0;
-	if (!topo.mainIfnames.length) topo.mainIfnames=['wlan0','wlan1','phy0-ap0','phy1-ap0'];
-	if (!topo.guestIfnames.length) topo.guestIfnames=['wlan0-1','wlan1-1','phy0-ap1','phy1-ap1'];
+	if (!topo.mainIfnames.length) {
+		topo.mainIfnames=['wlan0','wlan1','phy0-ap0','phy1-ap0'].filter(function(n) { return topo.guestIfnames.indexOf(n) < 0; });
+	}
+	if (!topo.guestIfnames.length && (!hasWirelessUci || hasGuestUci)) {
+		const candGuest = [];
+		if (!hasWirelessUci || guestHas2g || (!guestHas2g && !guestHas5g)) candGuest.push('wlan0-1', 'phy0-ap1');
+		if (!hasWirelessUci || guestHas5g || (!guestHas2g && !guestHas5g)) candGuest.push('wlan1-1', 'phy1-ap1');
+		topo.guestIfnames = candGuest.filter(function(n) { return topo.mainIfnames.indexOf(n) < 0; });
+	}
 
 	['wlan0', 'wlan1', 'phy0-ap0', 'phy1-ap0'].forEach(function(name, idx) {
 		if (!topo.ifaceMeta[name]) {
@@ -805,7 +838,7 @@ function wifiTopology(status, wirelessUci) {
 		}
 	});
 	['wlan0-1', 'wlan1-1', 'phy0-ap1', 'phy1-ap1'].forEach(function(name, idx) {
-		if (!topo.ifaceMeta[name]) {
+		if (!topo.ifaceMeta[name] && topo.guestIfnames.indexOf(name) >= 0) {
 			const is5g = (idx % 2 === 1);
 			topo.ifaceMeta[name] = { ifname: name, radio: is5g ? 'radio1' : 'radio0', band: is5g ? '5g' : '2g', bandLabel: is5g ? '5 GHz' : '2,4 GHz', ssid: uciMeta['guest'] || '', isGuest: true };
 		}

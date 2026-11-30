@@ -38,8 +38,8 @@ const devicesMethods = {
 
 		const limitsMap = deviceLimitsMap(data.names);
 		const globalIpv6Mode = (values(data.equipeDashboardConfig).ipv6||{}).mode || 'dual_stack';
-		const ipProtoMap = deviceIpProtocolMap(data.names, globalIpv6Mode);
-		const ipv6Map = deviceIpv6Map(data.names, globalIpv6Mode);
+		const ipProtoMap = deviceIpProtocolMap(data.names, globalIpv6Mode, data.dhcpConfig);
+		const ipv6Map = deviceIpv6Map(data.names, globalIpv6Mode, data.dhcpConfig);
 		const parentalMap = deviceParentalMap(data.names);
 		const dhcp6Leases = (data.leases && data.leases.dhcp6_leases) || [];
 		const dhcp6ActiveMap = {};
@@ -55,7 +55,8 @@ const devicesMethods = {
 			const m = String(k || '').toUpperCase();
 			const h = hostHints[k];
 			if (!m || !h || dhcp6IpMap[m]) return;
-			const a6 = Array.isArray(h.ip6addrs) ? h.ip6addrs.find(function(x){ return x && String(x).indexOf('fe80:') !== 0; }) : '';
+			const a6List = Array.isArray(h.ip6addrs) ? h.ip6addrs : [];
+			const a6 = a6List.find(function(x){ return x && String(x).indexOf('fe80:') !== 0; }) || a6List[0] || '';
 			if (a6) dhcp6IpMap[m] = String(a6).split('/')[0];
 		});
 
@@ -275,7 +276,7 @@ const devicesMethods = {
 
 			if (reservedIp) {
 				b.push(E('span', { class: 'ex-device-badge badge-reserved', style: 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'IP Fixo Reservado no DHCP: ' + reservedIp }, [ '🔒 IP Fixo' ]));
-			} else {
+			} else if (ipProtoMap[d.mac] !== 'ipv6_only' && (!d.ip || d.ip.indexOf(':') < 0)) {
 				const isFixedRecommend = (d.category === 'iot' || d.category === 'printer' || d.category === 'tv' || d.category === 'console');
 				if (isFixedRecommend) {
 					let tip = 'Recomendado fixar o IP deste aparelho para evitar perdas de conexão e comandos.';
@@ -285,7 +286,7 @@ const devicesMethods = {
 					else if (d.category === 'console') tip = 'Console sem IP fixo. Recomendado fixar para facilitar NAT Aberto / Tipo 2 e direcionamento de portas.';
 
 					b.push(E('span', { class: 'ex-device-badge badge-unreserved', style: 'background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: tip }, [ '⚠️ IP Dinâmico' ]));
-					if (d.ip && d.ip !== '—') {
+					if (d.ip && d.ip !== '—' && d.ip !== 'IPv6 Puro' && d.ip.indexOf(':') < 0) {
 						b.push(E('button', { class: 'ex-mini-button', style: 'background:#eab308;color:#0f172a;border-color:#ca8a04;font-weight:750;font-size:0.68rem;padding:2px 7px;border-radius:6px;cursor:pointer;line-height:1;', title: 'Fixar este IP (' + d.ip + ') no DHCP permanentemente', click: L.bind(function(ev) { ev.stopPropagation(); quickReserveFn('iot', d); }, this) }, ['🔒 Fixar IP']));
 					}
 				}
@@ -566,25 +567,34 @@ const devicesMethods = {
 			});
 		});
 
-		// Include active wired devices discovered via deviceStations telemetry
+		// Include active wired devices discovered via deviceStations telemetry (IPv4 ARP + IPv6 SLAAC/NDP)
 		devStationsWired.forEach(function(d) {
 			const uMac = String(d.mac || '').toUpperCase();
 			if (!uMac || seen[uMac]) return;
+			const rawIp = String(d.ip || '');
+			const isV6Addr = rawIp.indexOf(':') >= 0;
+			if (!isV6Addr && rawIp && lanPrefix && rawIp.indexOf(lanPrefix) !== 0 && (!guestPrefix || rawIp.indexOf(guestPrefix) !== 0) && d.device !== 'br-lan' && d.device !== 'br-guest') return;
 			seen[uMac] = 1;
+			if (isV6Addr) {
+				dhcp6ActiveMap[uMac] = true;
+				if (!dhcp6IpMap[uMac]) dhcp6IpMap[uMac] = rawIp.split('/')[0];
+			}
 			const hint = hostHints[uMac] || {};
-			const devName = names[uMac] || hint.name || reservedNameMap[uMac] || d.name || 'Aparelho Cabeado';
-			const w = deviceWifiInfo(uMac, d.ip);
+			const cleanHintName = String(hint.name || '').replace(/\.lan$/i, '');
+			const devName = names[uMac] || reservedNameMap[uMac] || cleanHintName || d.name || 'Aparelho Cabeado';
+			const dispIp = (ipProtoMap[uMac] === 'ipv6_only') ? (dhcp6IpMap[uMac] || (isV6Addr ? rawIp : 'IPv6 Puro')) : (rawIp || dhcp6IpMap[uMac] || '—');
+			const w = deviceWifiInfo(uMac, dispIp);
 			devices.push({
 				mac: uMac,
-				ip: d.ip || '—',
+				ip: dispIp,
 				name: devName,
-				hostname: hint.name || '',
+				hostname: cleanHintName || '',
 				network: w.network,
 				ssid: w.ssid,
 				band: w.band,
 				bandLabel: w.bandLabel,
 				isWifi: false,
-				guest: false,
+				guest: !!d.is_guest,
 				signal: null,
 				generation: '',
 				generationLabel: '',

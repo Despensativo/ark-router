@@ -170,6 +170,10 @@ case "$action" in
 		. "${ARK_LIB_DIR}/modules/storage_wol.sh"
 		handle_storage_wol "$@"
 		;;
+	netwatch-*)
+		. "${ARK_LIB_DIR}/modules/netwatch.sh"
+		handle_netwatch "$@"
+		;;
 	*)
 		[ "$_ark_has_mut_lock" = "1" ] && ark_release_mutation_lock
 		echo "Comando desconhecido: $action" >&2

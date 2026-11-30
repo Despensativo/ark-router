@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.19
+
+- **Atualização Incremental v2.2.19 (30/11/2026)**:
+  - Monitor NetWatch 1s (ARK-DIAG-004) com sondas paralelas ICMP+UDP, gráficos multi-escala (5m–7d), exportação nativa Excel (.xlsx) em 3 abas estilizadas (Resumo, Incidentes e Série Temporal) sem aviso CSV e backend netwatch-export otimizado em único awk compatível com teto 256 KiB do rpcd/ubus.
+
+## 2.2.18
+
+- **Atualização Incremental v2.2.18 (25/11/2026)**:
+  - Isolamento da topologia Wi-Fi entre SSIDs extras LAN (phy0-ap1) e Visitantes, descoberta nativa de dispositivos cabeados/bridge em IPv6 Puro (SLAAC/NDP via ip -6 neigh) sem falsos positivos de WAN e reconciliação automática de tags DHCP ark_v6only com equipe_devices e Jool NAT64 no Ark Doctor.
+
 ## 2.2.17
 
 - **Atualização Incremental v2.2.17 (25/11/2026)**:

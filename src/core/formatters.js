@@ -289,6 +289,7 @@ function classifyArkMutation(cmd, args) {
 		!act ||
 		/(-status|-status-.*|-get|-list|-check|-audit|-info|-discover|-fingerprints|-stations|-processes|-logs|-log|-telemetry|-qr)$/.test(act) ||
 		/^(features|fast-targets|doctor-run|card-state-save|starlink-telemetry|autowan-can-convert|autowan-can-convert-wan|speedify-user|led-detect-topology|led-calibrate-curves|update-wan-led|update-led-alert)$/.test(act) ||
+		/^netwatch-(status|history|export|probe-once|start|stop|clear|config-set|flush)$/.test(act) ||
 		/^speedtest-(status|result|start|stop)$/.test(act) ||
 		/^(status|get|list|check|scan|discover|audit|info)$/.test(sub)
 	) {

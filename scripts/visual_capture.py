@@ -644,6 +644,98 @@ class RealOfflineLuciServer:
                 "doctor-log": "[2026-11-24 15:40:00] Ark Doctor Audit: STATUS=OK (Erros=0, Avisos=0, Reparos=0, AutoFix=0)\n",
                 "dns-turbo-status": {"active": True, "servers": ["1.1.1.1", "8.8.8.8"], "cache_size": 10000, "doh_enabled": False},
                 "network-capacity-status": {"conntrack_count": 1428, "conntrack_max": 65536, "ppe_bound_flows": 412},
+                "netwatch-status": {
+                    "enabled": True,
+                    "running": True,
+                    "completed": False,
+                    "timestamp": now_ts,
+                    "mode": "continuous",
+                    "duration_value": 60,
+                    "interval_sec": 1,
+                    "probe_mode": "both",
+                    "wan_iface": "wan",
+                    "auto_gateway": True,
+                    "on_drop_traceroute": True,
+                    "storage_policy": "auto",
+                    "started_at": now_ts - 1800,
+                    "stop_at": 0,
+                    "remaining_sec": 0,
+                    "targets_raw": "1.1.1.1|Cloudflare|both|53;8.8.8.8|Google DNS|both|53;203.0.113.50|Servidor Jogo SP|both|9999",
+                    "hardware": {
+                        "tier": "high",
+                        "label": "RAM + Flash Compactada (7 dias)",
+                        "persist_dir": "/etc/ark_netwatch",
+                        "can_persist": True,
+                        "mem_kb": 1048576,
+                        "overlay_kb": 122880,
+                        "ram_bytes": 49152,
+                        "fine_max": 3600,
+                        "minute_max": 10080,
+                        "events_max": 2000,
+                    },
+                    "verdict": {
+                        "code": "HEALTHY",
+                        "text": "Internet Estável • Sem quedas ou oscilações relevantes",
+                        "wan_rx_mbps": 42.6,
+                        "wan_tx_mbps": 11.4,
+                        "trace_hint": "Último salto responsivo até 1.1.1.1: salto 4 (200.160.2.1)",
+                    },
+                    "summary": {
+                        "total_samples": 180,
+                        "total_incidents": 2,
+                        "worst_gap_sec": 2,
+                        "avg_jitter_ms": 0.8,
+                    },
+                    "targets": [
+                        {"host": "1.1.1.1", "label": "Cloudflare", "proto": "both", "port": 53, "is_gateway": False, "is_anchor": True, "state": "online", "icmp_ms": 5.2, "udp_ms": 11.8, "udp_detail": "OK", "jitter_ms": 0.4, "p95_ms": 6.1, "icmp_loss_pct": 1.1, "udp_loss_pct": 1.1, "ttl": 59, "ttl_shifts": 0, "max_gap_sec": 2, "samples": 180},
+                        {"host": "8.8.8.8", "label": "Google DNS", "proto": "both", "port": 53, "is_gateway": False, "is_anchor": True, "state": "online", "icmp_ms": 15.1, "udp_ms": 23.0, "udp_detail": "OK", "jitter_ms": 0.6, "p95_ms": 16.4, "icmp_loss_pct": 1.1, "udp_loss_pct": 1.1, "ttl": 117, "ttl_shifts": 0, "max_gap_sec": 2, "samples": 180},
+                        {"host": "203.0.113.50", "label": "Servidor Jogo SP", "proto": "both", "port": 9999, "is_gateway": False, "is_anchor": False, "state": "degraded", "icmp_ms": 18.6, "udp_ms": 21.4, "udp_detail": "ICMP_UNREACH", "jitter_ms": 1.9, "p95_ms": 28.0, "icmp_loss_pct": 1.1, "udp_loss_pct": 1.4, "ttl": 54, "ttl_shifts": 0, "max_gap_sec": 2, "samples": 180},
+                        {"host": "192.168.18.1", "label": "Gateway / ONT", "proto": "icmp", "port": 53, "is_gateway": True, "is_anchor": False, "state": "online", "icmp_ms": 0.8, "udp_ms": 0.0, "udp_detail": "SKIP", "jitter_ms": 0.1, "p95_ms": 1.1, "icmp_loss_pct": 0.0, "udp_loss_pct": 0.0, "ttl": 64, "ttl_shifts": 0, "max_gap_sec": 0, "samples": 180},
+                    ],
+                    "incidents": [
+                        {"start_ts": now_ts - 36, "end_ts": now_ts - 35, "start_iso": time.strftime("%H:%M:%S", time.localtime(now_ts - 36)), "end_iso": time.strftime("%H:%M:%S", time.localtime(now_ts - 35)), "duration_sec": 2, "code": "ISP_OUTAGE", "affected": "Cloudflare, Google DNS", "proto": "BOTH", "loss_pct": 100, "peak_ms": 0.0, "max_jitter_ms": 2.4, "wan_mbps": "↓1.2 / ↑0.3 Mbps", "summary": "Queda ou Perda na Operadora (ISP) — múltiplos alvos externos falharam juntos", "trace_hint": "Último salto responsivo até 1.1.1.1: salto 4 (200.160.2.1)", "ongoing": False},
+                        {"start_ts": now_ts - 129, "end_ts": now_ts - 128, "start_iso": time.strftime("%H:%M:%S", time.localtime(now_ts - 129)), "end_iso": time.strftime("%H:%M:%S", time.localtime(now_ts - 128)), "duration_sec": 2, "code": "ISP_OUTAGE", "affected": "Cloudflare, Google DNS", "proto": "BOTH", "loss_pct": 100, "peak_ms": 0.0, "max_jitter_ms": 2.1, "wan_mbps": "↓1.4 / ↑0.4 Mbps", "summary": "Queda ou Perda na Operadora (ISP) — múltiplos alvos externos falharam juntos", "trace_hint": "", "ongoing": False},
+                    ],
+                },
+                "netwatch-history": {
+                    "window": "1h",
+                    "window_sec": 3600,
+                    "slot_sec": 30,
+                    "active_samples": 1800,
+                    "total_drops": 19,
+                    "timestamp": now_ts,
+                    "points": [
+                        (
+                            {
+                                "ts": now_ts - (119 - i) * 30,
+                                "label": time.strftime("%H:%M", time.localtime(now_ts - (119 - i) * 30)),
+                                "code": "NO_DATA",
+                                "icmp_ms": 0.0,
+                                "icmp2_ms": 0.0,
+                                "udp_ms": 0.0,
+                                "jitter_ms": 0.0,
+                                "loss_pct": 0.0,
+                                "samples": 0,
+                                "drops": 0,
+                            }
+                            if i < 60
+                            else {
+                                "ts": now_ts - (119 - i) * 30,
+                                "label": time.strftime("%H:%M", time.localtime(now_ts - (119 - i) * 30)),
+                                "code": "ISP_OUTAGE" if ((i - 60) % 3 == 1) else "HEALTHY",
+                                "icmp_ms": round(5.2 + 0.6 * math.sin(i / 4.0), 1),
+                                "icmp2_ms": round(15.2 + 0.7 * math.cos(i / 4.5), 1),
+                                "udp_ms": round(12.2 + 1.2 * math.cos(i / 3.3), 1),
+                                "jitter_ms": round(0.4 + 0.2 * abs(math.sin(i / 3.0)), 1),
+                                "loss_pct": 3.3 if ((i - 60) % 3 == 1) else 0.0,
+                                "samples": 30,
+                                "drops": 1 if ((i - 60) % 3 == 1) else 0,
+                            }
+                        )
+                        for i in range(120)
+                    ],
+                    "outages": [],
+                },
             }
             payload = mapping.get(sub, {})
             if isinstance(payload, str):

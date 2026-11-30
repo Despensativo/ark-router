@@ -63,26 +63,58 @@ wait_serial() {
     printf "Aguardando inicializacao do console serial..."
     "$PYTHON_BIN" -c "
 import socket, time, sys
-try:
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.connect('$SERIAL_SOCK')
-    s.settimeout(1.0)
-    start = time.time()
-    while time.time() - start < 35:
-        s.sendall(b'\n')
-        try:
-            buf = s.recv(4096).decode('utf-8', errors='ignore')
-            if any(k in buf for k in ('root@', 'OpenWrt', 'BusyBox', 'login:', 'Enter to activate', '# ')):
+s = None
+for _ in range(30):
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.connect('$SERIAL_SOCK')
+        break
+    except Exception:
+        if s is not None:
+            try:
                 s.close()
-                sys.exit(0)
+            except Exception:
+                pass
+            s = None
+        time.sleep(0.2)
+if s is None:
+    sys.exit(1)
+try:
+    s.settimeout(0.5)
+    start = time.time()
+    buf_acc = ''
+    sent_enter = False
+    sent_enter_at = None
+    while time.time() - start < 120:
+        try:
+            chunk = s.recv(4096).decode('utf-8', errors='ignore')
+            if chunk:
+                buf_acc = (buf_acc + chunk)[-8192:]
         except Exception:
             pass
-        time.sleep(1.0)
+        if ('Please press Enter' in buf_acc or 'procd: - init complete -' in buf_acc) and not sent_enter:
+            s.sendall(b'\n')
+            sent_enter = True
+            sent_enter_at = time.time()
+        elif 'Linux version' in buf_acc and (time.time() - start) > 60 and not sent_enter:
+            s.sendall(b'\n')
+            sent_enter = True
+            sent_enter_at = time.time()
+        if sent_enter and (
+            'br-lan: link becomes ready' in buf_acc
+            or 'procd: - init complete -' in buf_acc
+            or 'root@' in buf_acc
+            or (sent_enter_at is not None and (time.time() - sent_enter_at) >= 12.0)
+        ):
+            time.sleep(1.5)
+            s.close()
+            sys.exit(0)
+        time.sleep(0.5)
     s.close()
-    sys.exit(0)
+    sys.exit(1)
 except Exception:
     sys.exit(1)
-" 2>/dev/null && echo " [OK]" || echo " [TIMEOUT]"
+" 2>/dev/null && echo " [OK]" || { echo " [TIMEOUT]"; return 1; }
 }
 
 bootstrap_vm_auth() {
@@ -98,7 +130,7 @@ try:
         time.sleep(0.3)
     time.sleep(0.5)
     cmds = [
-        b"ip route add default via 192.168.1.2 dev br-lan\n",
+        b"ip route add default via 192.168.1.2 dev br-lan 2>/dev/null || true\n",
         b"(echo '$VM_PASS'; sleep 1; echo '$VM_PASS') | passwd root\n",
         b"uci set dropbear.@dropbear[0].RootPasswordAuth='on'\n",
         b"uci set dropbear.@dropbear[0].PasswordAuth='on'\n",
@@ -114,15 +146,26 @@ except Exception:
     pass
 EOF
     printf "Aguardando Dropbear aceitar conexoes SSH..."
-    for i in $(seq 1 15); do
-        if nc -z 127.0.0.1 "$SSH_PORT" 2>/dev/null; then
-            echo " [OK]"
-            return 0
-        fi
-        sleep 1
-        printf "."
-    done
-    echo ""
+    if "$PYTHON_BIN" -c "
+import socket, time, sys
+for _ in range(30):
+    try:
+        s = socket.create_connection(('127.0.0.1', int('$SSH_PORT')), timeout=1.5)
+        s.settimeout(1.5)
+        banner = s.recv(64)
+        s.close()
+        if banner.startswith(b'SSH-2.0-'):
+            sys.exit(0)
+    except Exception:
+        pass
+    time.sleep(1.0)
+sys.exit(1)
+" 2>/dev/null; then
+        echo " [OK]"
+        return 0
+    fi
+    echo " [TIMEOUT]"
+    return 1
 }
 
 cmd_start() {
@@ -182,21 +225,39 @@ cmd_start() {
     echo "  Modo de protecao: -snapshot (alteracoes descartadas ao desligar)"
     echo "  Portas: LuCI http://localhost:$HTTP_PORT | SSH porta $SSH_PORT"
 
+    local ovmf_path=""
+    local net_dev="virtio-net-pci"
+    case "$target_type" in
+        modern*|*24*)
+            for cand_fw in /opt/homebrew/share/qemu/edk2-x86_64-code.fd /usr/local/share/qemu/edk2-x86_64-code.fd; do
+                if [ -r "$cand_fw" ]; then
+                    ovmf_path="$cand_fw"
+                    break
+                fi
+            done
+            ;;
+        legacy*|*19*)
+            net_dev="e1000"
+            ;;
+    esac
+
     local vm_pid
     vm_pid="$("$PYTHON_BIN" -c '
 import subprocess, sys
-p = subprocess.Popen([
-    "'"$qemu_bin"'",
-    "-m", "512M",
-    "-smp", "2",
+cmd = ["'"$qemu_bin"'", "-m", "512M", "-smp", "2"]
+ovmf = "'"$ovmf_path"'"
+if ovmf:
+    cmd.extend(["-drive", "if=pflash,format=raw,readonly=on,file=" + ovmf])
+cmd.extend([
     "-drive", "file='"$img_path"',format=raw,if=virtio",
     "-snapshot",
     "-display", "none",
     "-netdev", "user,id=net0,net=192.168.1.0/24,dhcpstart=192.168.1.50,host=192.168.1.2,hostfwd=tcp::'"$HTTP_PORT"'-192.168.1.1:80,hostfwd=tcp::'"$SSH_PORT"'-192.168.1.1:22",
-    "-device", "virtio-net-pci,netdev=net0",
+    "-device", "'"$net_dev"',netdev=net0",
     "-chardev", "socket,id=char0,path='"$SERIAL_SOCK"',server=on,wait=off",
     "-serial", "chardev:char0"
-], stdin=subprocess.DEVNULL, stdout=open("'"$LOG_FILE"'", "w"), stderr=subprocess.STDOUT, start_new_session=True)
+])
+p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=open("'"$LOG_FILE"'", "w"), stderr=subprocess.STDOUT, start_new_session=True)
 with open("'"$PID_FILE"'", "w") as f:
     f.write(str(p.pid))
 print(p.pid)
@@ -291,7 +352,7 @@ cmd_shell() {
 cmd_deploy() {
     if ! is_running; then
         echo "A VM nao esta rodando. Iniciando VM primeiro..."
-        cmd_start modern
+        cmd_start "${ARK_VM_DEFAULT_TYPE:-legacy}"
     fi
     echo "Executando deploy direto do ARK Router na VM..."
     ARK_ROUTER_IP="127.0.0.1" \
@@ -304,7 +365,7 @@ cmd_deploy() {
 cmd_test() {
     if ! is_running; then
         echo "A VM nao esta rodando. Iniciando VM primeiro..."
-        cmd_start modern
+        cmd_start "${ARK_VM_DEFAULT_TYPE:-legacy}"
     fi
 
     cmd_deploy

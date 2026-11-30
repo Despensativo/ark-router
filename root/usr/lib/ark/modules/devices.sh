@@ -174,18 +174,38 @@ device_get_stations_raw() {
 		local if_ssid="$main_ssid"
 		local if_band="2g"
 		local if_band_label="2,4 GHz"
+		local iw_ssid=""
+
+		case "$wif" in
+			*5g*|*phy1*|*wlan1*|*ath1*|*rai0*) if_band="5g"; if_band_label="5 GHz" ;;
+			*6g*|*phy2*|*wlan2*|*ath2*) if_band="6g"; if_band_label="6 GHz" ;;
+		esac
+
+		if command -v iw >/dev/null 2>&1; then
+			iw_ssid="$(iw dev "$wif" info 2>/dev/null | awk '/^[[:space:]]*ssid /{sub(/^[[:space:]]*ssid /,""); print; exit}')"
+			[ -n "$iw_ssid" ] && if_ssid="$iw_ssid"
+		fi
 
 		for s in $(uci -q show wireless 2>/dev/null | grep '=wifi-iface' | cut -d. -f2 | cut -d= -f1); do
+			[ "$(uci -q get "wireless.$s.disabled" || echo 0)" = "1" ] && continue
 			local cur_ifname="$(uci -q get "wireless.$s.ifname" || true)"
+			local s_ssid="$(uci -q get "wireless.$s.ssid" || true)"
+			local dev="$(uci -q get "wireless.$s.device" || true)"
+			local b="$(uci -q get "wireless.$dev.band" || true)"
+			local match_sec=0
 			if [ "$cur_ifname" = "$wif" ] || [ "$s" = "$wif" ]; then
+				match_sec=1
+			elif [ -n "$iw_ssid" ] && [ "$s_ssid" = "$iw_ssid" ]; then
+				if [ -z "$b" ] || [ "$b" = "$if_band" ]; then
+					match_sec=1
+				fi
+			fi
+			if [ "$match_sec" = 1 ]; then
 				local s_net="$(uci -q get "wireless.$s.network" || true)"
 				case "$s_net" in
-					*guest*) is_guest=1; if_ssid="$guest_ssid" ;;
+					*guest*) is_guest=1; if_ssid="${s_ssid:-$guest_ssid}" ;;
+					*) [ -n "$s_ssid" ] && if_ssid="$s_ssid" ;;
 				esac
-				local s_ssid="$(uci -q get "wireless.$s.ssid" || true)"
-				[ -n "$s_ssid" ] && if_ssid="$s_ssid"
-				local dev="$(uci -q get "wireless.$s.device" || true)"
-				local b="$(uci -q get "wireless.$dev.band" || true)"
 				if [ "$b" = "5g" ] || [ "$b" = "6g" ]; then
 					if_band="$b"
 					[ "$b" = "5g" ] && if_band_label="5 GHz"
@@ -194,11 +214,6 @@ device_get_stations_raw() {
 				break
 			fi
 		done
-
-		case "$wif" in
-			*5g*|*phy1*|*wlan1*|*ath1*|*rai0*) if_band="5g"; if_band_label="5 GHz" ;;
-			*6g*|*phy2*|*wlan2*|*ath2*) if_band="6g"; if_band_label="6 GHz" ;;
-		esac
 
 		local dump_output=""
 		if command -v iw >/dev/null 2>&1; then
@@ -467,14 +482,32 @@ device_get_stations_raw() {
 	local wired_json=""
 	local wired_count=0
 	local first_wired=1
+	local local_macs="" _m_f _m_v
+	local sys_net_dir="${ARK_ROOT:-}/sys/class/net"
+	[ -d "$sys_net_dir" ] || sys_net_dir="/sys/class/net"
+	for _m_f in "$sys_net_dir"/*/address; do
+		[ -r "$_m_f" ] || continue
+		read -r _m_v < "$_m_f" 2>/dev/null || _m_v=""
+		[ -n "$_m_v" ] && local_macs="$local_macs $(printf '%s' "$_m_v" | tr 'a-f' 'A-F')"
+	done
+	local wan_devs="" _ws _wd
+	for _ws in wan wan2 wan6 wan2_6 wwan modem; do
+		for _wd in $(uci -q get "network.$_ws.device" 2>/dev/null || true) $(uci -q get "network.$_ws.ifname" 2>/dev/null || true); do
+			[ -n "$_wd" ] && wan_devs="$wan_devs $_wd"
+		done
+	done
+
 	local arp_file="/proc/net/arp"
 	[ -n "${ARK_ROOT}" ] && [ -f "${ARK_ROOT}/proc/net/arp" ] && arp_file="${ARK_ROOT}/proc/net/arp"
 	if [ -f "$arp_file" ]; then
 		while read -r a_ip a_hw a_flags a_mac a_mask a_dev; do
 			[ "$a_ip" = "IP" ] && continue
 			[ "$a_flags" = "0x2" ] || continue
+			case " $wan_devs " in *" $a_dev "*) continue ;; esac
+			case "$a_dev" in pppoe-*|wan*|wg*|zt*) continue ;; esac
 			local u_mac="$(printf '%s' "$a_mac" | tr 'a-f' 'A-F')"
 			[ "$u_mac" = "00:00:00:00:00:00" ] && continue
+			case " $local_macs " in *" $u_mac "*) continue ;; esac
 			case " $seen_macs " in
 				*" $u_mac "*) ;;
 				*)
@@ -486,11 +519,66 @@ device_get_stations_raw() {
 					[ -z "$dev_name" ] || [ "$dev_name" = "*" ] && dev_name="Aparelho Cabeado"
 
 					[ "$first_wired" = 1 ] && first_wired=0 || wired_json="${wired_json},"
-					wired_json="${wired_json}{\"mac\":\"$u_mac\",\"ip\":\"$a_ip\",\"name\":\"$dev_name\",\"device\":\"$a_dev\",\"is_guest\":false}"
+					wired_json="${wired_json}{\"mac\":\"$u_mac\",\"ip\":\"$a_ip\",\"name\":\"$(json_escape "$dev_name")\",\"device\":\"$a_dev\",\"is_guest\":false}"
 					wired_count=$((wired_count + 1))
 					;;
 			esac
 		done < "$arp_file"
+	fi
+
+	# Descoberta complementar de dispositivos cabeados / bridge operando em IPv6 Puro (SLAAC / NDP sem IPv4 ARP)
+	local lan_br="$(uci -q get network.lan.device 2>/dev/null || echo br-lan)"
+	[ -n "$lan_br" ] || lan_br="br-lan"
+	local v6_neigh_out=""
+	if [ -n "${ARK_ROOT:-}" ] && [ -f "${ARK_ROOT}/tmp/ark_mock_ip6neigh.txt" ]; then
+		v6_neigh_out="$(cat "${ARK_ROOT}/tmp/ark_mock_ip6neigh.txt" 2>/dev/null || true)"
+	elif [ -z "${ARK_ROOT:-}" ] && command -v ip >/dev/null 2>&1; then
+		v6_neigh_out="$(ip -6 neigh show dev "$lan_br" 2>/dev/null || true)"
+	fi
+	if [ -n "$v6_neigh_out" ]; then
+		local v6_candidates="" v6_line v6_mac v6_ip v6_name v6_sec
+		v6_candidates="$(printf '%s\n' "$v6_neigh_out" | awk '
+			/(REACHABLE|STALE|DELAY|PROBE)[[:space:]]*$/ && !/ router / {
+				addr = $1; mac = "";
+				for (i = 2; i <= NF; i++) {
+					if ($i == "lladdr" && i < NF) { mac = toupper($(i+1)); break }
+				}
+				if (mac == "" || mac == "00:00:00:00:00:00") next;
+				al = tolower(addr);
+				rk = (index(al, "fe80:") == 1) ? 1 : ((index(al, "fc") == 1 || index(al, "fd") == 1) ? 2 : 3);
+				if (rk > best_rk[mac]) { best_rk[mac] = rk; best_ip[mac] = addr; order[++n] = mac }
+			}
+			END {
+				for (j = 1; j <= n; j++) {
+					m = order[j];
+					if (!printed[m]++) print m " " best_ip[m];
+				}
+			}
+		')"
+		while read -r v6_mac v6_ip; do
+			[ -n "$v6_mac" ] && [ -n "$v6_ip" ] || continue
+			case " $local_macs " in *" $v6_mac "*) continue ;; esac
+			case " $seen_macs " in *" $v6_mac "*) continue ;; esac
+			seen_macs="$seen_macs $v6_mac"
+			v6_name=""
+			v6_sec="device_$(printf '%s' "$v6_mac" | tr -d ':')"
+			v6_name="$(uci -q get "equipe_devices.$v6_sec.name" 2>/dev/null || true)"
+			if [ -z "$v6_name" ]; then
+				local _dh_sec
+				for _dh_sec in $(uci -q show dhcp 2>/dev/null | grep '=host$' | cut -d. -f2 | cut -d= -f1); do
+					if [ "$(uci -q get "dhcp.$_dh_sec.mac" 2>/dev/null | tr 'a-f' 'A-F')" = "$v6_mac" ]; then
+						v6_name="$(uci -q get "dhcp.$_dh_sec.name" 2>/dev/null || true)"
+						break
+					fi
+				done
+			fi
+			[ -z "$v6_name" ] || [ "$v6_name" = "*" ] && v6_name="Dispositivo IPv6"
+			[ "$first_wired" = 1 ] && first_wired=0 || wired_json="${wired_json},"
+			wired_json="${wired_json}{\"mac\":\"$v6_mac\",\"ip\":\"$(json_escape "$v6_ip")\",\"name\":\"$(json_escape "$v6_name")\",\"device\":\"$lan_br\",\"is_guest\":false}"
+			wired_count=$((wired_count + 1))
+		done <<EOF_V6N
+$v6_candidates
+EOF_V6N
 	fi
 
 	local total_wifi=$((main_count + guest_count))
@@ -1649,6 +1737,8 @@ handle_devices() {
 				ip_protocol="ipv4_only"; ipv6_allowed=false
 			elif [ "$saved_ip_proto" = "dual_stack" ]; then
 				ip_protocol="dual_stack"; ipv6_allowed=true
+			elif [ -n "$host" ] && [ "$cur_ipv6_mode" != "ipv4_only" ] && printf ' %s ' "$(uci -q get "dhcp.$host.tag" 2>/dev/null || true)" | grep -q ' ark_v6only '; then
+				ip_protocol="ipv6_only"; ipv6_allowed=true
 			elif [ "$cur_ipv6_mode" = "selective" ]; then
 				ipv6_allowed=false; ip_protocol="ipv4_only"
 				[ "$saved_ipv6_allowed" = "1" ] && { ipv6_allowed=true; ip_protocol="dual_stack"; }

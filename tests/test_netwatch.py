@@ -1,0 +1,604 @@
+#!/usr/bin/env python3
+"""
+ARK Router Automated Test Suite - NetWatch (ICMP/UDP Stability, Jitter & Outage Forensics)
+"""
+import json
+import os
+import subprocess
+import time
+import unittest
+
+from test_harness import RouterSandbox, _CACHED_CONTROL_SCRIPT
+
+
+class TestNetwatch(unittest.TestCase):
+    def setUp(self):
+        self.sb = RouterSandbox()
+
+    def tearDown(self):
+        self.sb.cleanup()
+
+    def _run_nw(self, *args, env_vars=None):
+        env_prefix = ""
+        if env_vars:
+            env_prefix = " ".join(f"{k}='{v}'" for k, v in env_vars.items()) + " "
+        quoted_args = " ".join(f"'{a}'" for a in args)
+        return self.sb.run_sh(f'{env_prefix}/bin/sh "{_CACHED_CONTROL_SCRIPT}" {quoted_args}')
+
+    def _write_mock_env(self, gw_ip="192.168.18.1", rx_bytes=1000000, tx_bytes=200000,
+                        carrier=1, carrier_changes=0, crc_errors=0, wan_ip="198.51.100.2",
+                        wan_uptime=300, sqm_dl=0, sqm_ul=0):
+        p = os.path.join(self.sb.temp_dir, "tmp", "ark_netwatch_mock_env.sh")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(
+                f'nw_wan_iface="wan"\n'
+                f'nw_l3_dev="eth1"\n'
+                f'nw_phys_dev="eth1"\n'
+                f'nw_wan_ip="{wan_ip}"\n'
+                f'nw_wan_uptime="{wan_uptime}"\n'
+                f'nw_gw_ip="{gw_ip}"\n'
+                f'nw_rx_bytes="{rx_bytes}"\n'
+                f'nw_tx_bytes="{tx_bytes}"\n'
+                f'nw_carrier="{carrier}"\n'
+                f'nw_carrier_changes="{carrier_changes}"\n'
+                f'nw_rx_crc_errors="{crc_errors}"\n'
+                f'nw_link_speed="1000"\n'
+                f'nw_sqm_dl_kbps="{sqm_dl}"\n'
+                f'nw_sqm_ul_kbps="{sqm_ul}"\n'
+            )
+
+    def _write_probe_mocks(self, icmp_map, udp_map, trace_text="Último salto responsivo até 1.1.1.1: salto 4 (200.160.2.1)"):
+        icmp_p = os.path.join(self.sb.temp_dir, "tmp", "ark_mock_icmp_probe")
+        udp_p = os.path.join(self.sb.temp_dir, "tmp", "ark_mock_udp_probe")
+        tr_p = os.path.join(self.sb.temp_dir, "tmp", "ark_mock_traceroute")
+        os.makedirs(os.path.dirname(icmp_p), exist_ok=True)
+
+        icmp_cases = "\n".join(f'  "{k}") echo "{v}" ;;' for k, v in icmp_map.items())
+        with open(icmp_p, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\ncase "$1" in\n{icmp_cases}\n  *) echo "OK|10.0|64" ;;\nesac\n')
+        os.chmod(icmp_p, 0o755)
+
+        udp_cases = "\n".join(f'  "{k}") echo "{v}" ;;' for k, v in udp_map.items())
+        with open(udp_p, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\ncase "$1:$2" in\n{udp_cases}\n  *) echo "OK|11.0|OK" ;;\nesac\n')
+        os.chmod(udp_p, 0o755)
+
+        with open(tr_p, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\necho "{trace_text}"\n')
+        os.chmod(tr_p, 0o755)
+
+    def test_01_default_config_initialization(self):
+        res = self._run_nw("netwatch-status")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        data = json.loads(res.stdout)
+        self.assertIn("1.1.1.1|Cloudflare|both|53", data["targets_raw"])
+        self.assertIn("8.8.8.8|Google DNS|both|53", data["targets_raw"])
+        self.assertTrue(data["auto_gateway"])
+        self.assertFalse(data["running"])
+
+    def test_02_hardware_storage_tiers_and_usb(self):
+        # 128 MB RAM -> compact, zero files in /etc/ark_netwatch
+        self._write_mock_env()
+        self._write_probe_mocks({"1.1.1.1": "OK|8.0|58", "8.8.8.8": "OK|11.0|117", "192.168.18.1": "OK|0.8|64"}, {})
+        res = self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_MEM_KB": "131072", "ARK_NETWATCH_OVERLAY_KB": "3500"})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        d128 = json.loads(res.stdout)
+        self.assertEqual(d128["hardware"]["tier"], "compact")
+        self.assertFalse(d128["hardware"]["can_persist"])
+        self.assertEqual(d128["hardware"]["events_max"], 200)
+        self._run_nw("netwatch-flush", env_vars={"ARK_NETWATCH_MEM_KB": "131072", "ARK_NETWATCH_OVERLAY_KB": "3500"})
+        self.assertFalse(os.path.exists(os.path.join(self.sb.temp_dir, "etc", "ark_netwatch", "snapshot.tar.gz")))
+
+        # 256 MB RAM -> mid
+        res = self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_MEM_KB": "262144", "ARK_NETWATCH_OVERLAY_KB": "8192"})
+        d256 = json.loads(res.stdout)
+        self.assertEqual(d256["hardware"]["tier"], "mid")
+        self.assertTrue(d256["hardware"]["can_persist"])
+
+        # 512+ MB RAM -> high & flush creates snapshot
+        res = self._run_nw("netwatch-flush", env_vars={"ARK_NETWATCH_MEM_KB": "524288", "ARK_NETWATCH_OVERLAY_KB": "20480"})
+        self.assertEqual(res.returncode, 0)
+        self.assertTrue(os.path.isfile(os.path.join(self.sb.temp_dir, "etc", "ark_netwatch", "snapshot.tar.gz")))
+
+        # USB external mount -> usb tier
+        usb_dir = os.path.join(self.sb.temp_dir, "mnt", "sda1")
+        os.makedirs(usb_dir, exist_ok=True)
+        res = self._run_nw("netwatch-flush", env_vars={"ARK_NETWATCH_MEM_KB": "131072", "ARK_NETWATCH_OVERLAY_KB": "3500", "ARK_NETWATCH_USB_DIR": usb_dir})
+        self.assertEqual(res.returncode, 0)
+        self.assertTrue(os.path.isfile(os.path.join(usb_dir, "ark-netwatch", "snapshot.tar.gz")))
+
+    def test_03_timed_modes_seconds_hours_continuous(self):
+        self._write_mock_env()
+        self._write_probe_mocks({"1.1.1.1": "OK|8.0|58", "8.8.8.8": "OK|10.0|117", "192.168.18.1": "OK|0.8|64"}, {})
+
+        # Start 30 seconds mode at t=1000
+        res = self._run_nw("netwatch-start", "seconds", "30", "2", "wan", env_vars={"ARK_NETWATCH_NOW_EPOCH": "1000"})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        st = json.loads(res.stdout)
+        self.assertTrue(st["running"])
+        self.assertEqual(st["mode"], "seconds")
+        self.assertEqual(st["stop_at"], 1030)
+        self.assertEqual(st["remaining_sec"], 30)
+
+        # At t=1030, next tick automatically stops and marks completed
+        res = self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "1030"})
+        st_end = json.loads(res.stdout)
+        self.assertFalse(st_end["running"])
+        self.assertTrue(st_end["completed"])
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.netwatch.enabled"), "0")
+
+        # Hours mode -> +2h = +7200s
+        res = self._run_nw("netwatch-start", "hours", "2", "5", "wan", env_vars={"ARK_NETWATCH_NOW_EPOCH": "2000"})
+        st_hr = json.loads(res.stdout)
+        self.assertEqual(st_hr["stop_at"], 9200)
+        self.assertEqual(st_hr["remaining_sec"], 7200)
+
+        # Continuous mode -> stop_at=0
+        res = self._run_nw("netwatch-start", "continuous", "60", "2", "wan", env_vars={"ARK_NETWATCH_NOW_EPOCH": "3000"})
+        st_cont = json.loads(res.stdout)
+        self.assertEqual(st_cont["stop_at"], 0)
+        self.assertTrue(st_cont["running"])
+
+    def test_04_forensic_root_cause_classifier(self):
+        self._write_mock_env()
+        # Configure 3rd custom target
+        res = self._run_nw(
+            "netwatch-config-set",
+            "targets=1.1.1.1|Cloudflare|both|53;8.8.8.8|Google DNS|both|53;203.0.113.50|Game Server|both|9999",
+            "interval_sec=2"
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+        # Case A: ISP_OUTAGE (Gateway OK, both anchors down)
+        self._write_probe_mocks(
+            {"192.168.18.1": "OK|0.8|64", "1.1.1.1": "DOWN|0|0", "8.8.8.8": "DOWN|0|0", "203.0.113.50": "DOWN|0|0"},
+            {"1.1.1.1:53": "DOWN|0|TIMEOUT", "8.8.8.8:53": "DOWN|0|TIMEOUT", "203.0.113.50:9999": "DOWN|0|TIMEOUT"}
+        )
+        st = json.loads(self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "5000"}).stdout)
+        self.assertEqual(st["verdict"]["code"], "ISP_OUTAGE")
+
+        # Case B: ONT_GATEWAY_DOWN (Gateway + anchors down)
+        self._write_probe_mocks(
+            {"192.168.18.1": "DOWN|0|0", "1.1.1.1": "DOWN|0|0", "8.8.8.8": "DOWN|0|0", "203.0.113.50": "DOWN|0|0"},
+            {"1.1.1.1:53": "DOWN|0|TIMEOUT", "8.8.8.8:53": "DOWN|0|TIMEOUT", "203.0.113.50:9999": "DOWN|0|TIMEOUT"}
+        )
+        st = json.loads(self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "5002"}).stdout)
+        self.assertEqual(st["verdict"]["code"], "ONT_GATEWAY_DOWN")
+
+        # Case C: TARGET_ONLY (1.1.1.1 & 8.8.8.8 healthy, Game Server down)
+        self._write_probe_mocks(
+            {"192.168.18.1": "OK|0.8|64", "1.1.1.1": "OK|8.0|58", "8.8.8.8": "OK|11.0|117", "203.0.113.50": "DOWN|0|0"},
+            {"1.1.1.1:53": "OK|9.0|OK", "8.8.8.8:53": "OK|12.0|OK", "203.0.113.50:9999": "DOWN|0|TIMEOUT"}
+        )
+        st = json.loads(self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "5004"}).stdout)
+        self.assertEqual(st["verdict"]["code"], "TARGET_ONLY")
+
+        # Case D: UDP_THROTTLE_CGNAT (ICMP OK, UDP timeout on 1.1.1.1)
+        self._write_probe_mocks(
+            {"192.168.18.1": "OK|0.8|64", "1.1.1.1": "OK|8.0|58", "8.8.8.8": "OK|11.0|117", "203.0.113.50": "OK|22.0|54"},
+            {"1.1.1.1:53": "DOWN|0|TIMEOUT", "8.8.8.8:53": "OK|12.0|OK", "203.0.113.50:9999": "OK|24.0|OK"}
+        )
+        st = json.loads(self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "5006"}).stdout)
+        self.assertEqual(st["verdict"]["code"], "UDP_THROTTLE_CGNAT")
+
+        # Case E: LOCAL_BUFFERBLOAT (WAN saturated + high latency)
+        self._write_mock_env(rx_bytes=1000000, sqm_dl=100000, sqm_ul=50000)
+        self._write_probe_mocks(
+            {"192.168.18.1": "OK|1.0|64", "1.1.1.1": "OK|160.0|58", "8.8.8.8": "OK|155.0|117", "203.0.113.50": "OK|170.0|54"},
+            {"1.1.1.1:53": "OK|165.0|OK", "8.8.8.8:53": "OK|160.0|OK", "203.0.113.50:9999": "OK|175.0|OK"}
+        )
+        # Baseline WAN counters at t=6000 then +25MB in 2s = 100Mbps (100% of 100Mbps SQM)
+        self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "6000"})
+        self._write_mock_env(rx_bytes=26000000, sqm_dl=100000, sqm_ul=50000)
+        st = json.loads(self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "6002"}).stdout)
+        self.assertEqual(st["verdict"]["code"], "LOCAL_BUFFERBLOAT")
+
+        # Case F: ROUTE_SHIFT (TTL changes from 117 to 112 during latency spike)
+        self._write_mock_env(rx_bytes=26000000, sqm_dl=100000, sqm_ul=50000)
+        self._write_probe_mocks(
+            {"192.168.18.1": "OK|0.8|64", "1.1.1.1": "OK|10.0|58", "8.8.8.8": "OK|130.0|112", "203.0.113.50": "OK|22.0|54"},
+            {"1.1.1.1:53": "OK|11.0|OK", "8.8.8.8:53": "OK|132.0|OK", "203.0.113.50:9999": "OK|23.0|OK"}
+        )
+        st = json.loads(self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "6010"}).stdout)
+        self.assertEqual(st["verdict"]["code"], "ROUTE_SHIFT")
+        g8 = [t for t in st["targets"] if t["host"] == "8.8.8.8"][0]
+        self.assertGreaterEqual(g8["ttl_shifts"], 1)
+
+    def test_05_jitter_burst_export_and_clear(self):
+        self._write_mock_env()
+        self._write_probe_mocks({"192.168.18.1": "OK|0.8|64", "1.1.1.1": "OK|10.0|58", "8.8.8.8": "OK|12.0|117"}, {})
+        self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "7000"})
+
+        self._write_probe_mocks({"192.168.18.1": "OK|0.8|64", "1.1.1.1": "OK|42.0|58", "8.8.8.8": "OK|14.0|117"}, {})
+        self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "7002"})
+
+        # Two consecutive losses -> max_gap_sec = 4s
+        self._write_probe_mocks({"192.168.18.1": "OK|0.8|64", "1.1.1.1": "DOWN|0|0", "8.8.8.8": "DOWN|0|0"},
+                                {"1.1.1.1:53": "DOWN|0|TIMEOUT", "8.8.8.8:53": "DOWN|0|TIMEOUT"})
+        self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "7004"})
+        self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "7006"})
+
+        # Recover to close incident
+        self._write_probe_mocks({"192.168.18.1": "OK|0.8|64", "1.1.1.1": "OK|10.0|58", "8.8.8.8": "OK|12.0|117"}, {})
+        st = json.loads(self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "7008"}).stdout)
+        cf = [t for t in st["targets"] if t["host"] == "1.1.1.1"][0]
+        self.assertGreater(cf["jitter_ms"], 0.0)
+        self.assertGreaterEqual(cf["max_gap_sec"], 2)
+        self.assertGreaterEqual(st["summary"]["total_incidents"], 1)
+
+        # History & Export
+        hist = json.loads(self._run_nw("netwatch-history", "1h", env_vars={"ARK_NETWATCH_NOW_EPOCH": "7010"}).stdout)
+        self.assertGreaterEqual(len(hist["points"]), 5)
+        exp = self._run_nw("netwatch-export", env_vars={"ARK_NETWATCH_NOW_EPOCH": "7010"})
+        self.assertEqual(exp.returncode, 0)
+        self.assertIn("ISP_OUTAGE", exp.stdout)
+
+        # Clear
+        st_clr = json.loads(self._run_nw("netwatch-clear").stdout)
+        self.assertEqual(st_clr["summary"]["total_samples"], 0)
+        self.assertEqual(st_clr["summary"]["total_incidents"], 0)
+
+    def test_08_fixed_1s_probemode_and_loss_preserving_history(self):
+        self._write_mock_env()
+        self._write_probe_mocks({"192.168.18.1": "OK|0.8|64", "1.1.1.1": "OK|5.1|59", "8.8.8.8": "OK|15.2|117"}, {})
+
+        # Pre-populate status.json via clear, then ensure netwatch-config-set updates it immediately
+        self._run_nw("netwatch-clear")
+        st = json.loads(self._run_nw("netwatch-config-set", "interval_sec=5", "probe_mode=icmp").stdout)
+        self.assertEqual(st["interval_sec"], 1)
+        self.assertEqual(st["probe_mode"], "icmp")
+
+        probe = json.loads(self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "8000"}).stdout)
+        self.assertEqual(probe["probe_mode"], "icmp")
+        for tgt in probe["targets"]:
+            self.assertEqual(tgt["proto"], "icmp")
+            self.assertEqual(tgt["udp_detail"], "SKIP")
+
+        # 400-row 1s series (>180 bucket threshold) with two 1s drops 93s apart -> both must survive downsampling!
+        ram_dir = os.path.join(self.sb.temp_dir, "tmp", "ark-netwatch")
+        os.makedirs(ram_dir, exist_ok=True)
+        fine_path = os.path.join(ram_dir, "fine.csv")
+        base_ts = 10000
+        drop_offsets = {150, 243}  # 243 - 150 = 93s apart
+        with open(fine_path, "w", encoding="utf-8") as f:
+            for off in range(400):
+                ts = base_ts + off
+                if off in drop_offsets:
+                    f.write(f"{ts},ISP_OUTAGE,0,0,0.4,100,0\n")
+                else:
+                    f.write(f"{ts},HEALTHY,5.2,12.0,0.2,0,15.3\n")
+
+        hist = json.loads(self._run_nw("netwatch-history", "1h", env_vars={"ARK_NETWATCH_NOW_EPOCH": str(base_ts + 401)}).stdout)
+        pts = hist["points"]
+        self.assertEqual(len(pts), 120)
+        drops = [p for p in pts if p.get("drops", 0) >= 1 and p["loss_pct"] > 0]
+        self.assertEqual(len(drops), 2, f"Expected both 1s drops preserved after bucketing, got {drops}")
+        self.assertEqual(drops[1]["ts"] - drops[0]["ts"], 93)
+        self.assertTrue(any(p.get("icmp2_ms", 0) > 10 for p in pts))
+
+    def test_09_frontend_tx_classifier_marks_netwatch_readonly(self):
+        fmt_js = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src", "core", "formatters.js"))
+        with open(fmt_js, "r", encoding="utf-8") as f:
+            src = f.read()
+        script = src + """
+const roActs = [
+  'netwatch-status', 'netwatch-history', 'netwatch-export',
+  'netwatch-probe-once', 'netwatch-start', 'netwatch-stop',
+  'netwatch-clear', 'netwatch-config-set', 'netwatch-flush'
+];
+for (const a of roActs) {
+  const res = classifyArkMutation('/usr/sbin/equipe-dashboard-control', [a]);
+  if (!res || res.readOnly !== true) {
+    throw new Error('Expected readOnly=true for ' + a + ', got ' + JSON.stringify(res));
+  }
+}
+const mutRes = classifyArkMutation('/usr/sbin/equipe-dashboard-control', ['sqm-enable']);
+if (!mutRes || mutRes.readOnly !== false) {
+  throw new Error('Expected readOnly=false for sqm-enable');
+}
+console.log('NETWATCH_RO_OK');
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("NETWATCH_RO_OK", proc.stdout)
+
+    def test_10_multiscale_minute_rollup_and_fixed_slots(self):
+        # Verify _netwatch_append_minute computes true loss (~1.7% for 1 drop in 60s), NOT 100%
+        ram_dir = os.path.join(self.sb.temp_dir, "tmp", "ark-netwatch")
+        os.makedirs(ram_dir, exist_ok=True)
+        nw_sh = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "root", "usr", "lib", "ark", "modules", "netwatch.sh"))
+        sh_cmd = (
+            f'ARK_ROOT="{self.sb.temp_dir}" . "{nw_sh}"; '
+            'i=0; while [ $i -lt 59 ]; do '
+            '_netwatch_append_minute "' + ram_dir + '" 10080 $((12000 + i)) "HEALTHY" "5.0" "12.0" "0.3" "0" "15.0"; '
+            'i=$((i + 1)); done; '
+            '_netwatch_append_minute "' + ram_dir + '" 10080 12059 "ISP_OUTAGE" "0" "0" "0.6" "100" "0"'
+        )
+        res = self.sb.run_sh(sh_cmd)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        min_csv = os.path.join(ram_dir, "minute.csv")
+        with open(min_csv, "r", encoding="utf-8") as f:
+            row = f.read().strip().split(",")
+        self.assertEqual(len(row), 9, f"Expected 9-column minute.csv, got {row}")
+        self.assertEqual(row[1], "ISP_OUTAGE")
+        self.assertAlmostEqual(float(row[5]), 1.7, delta=0.2)
+        self.assertAlmostEqual(float(row[6]), 15.0, delta=0.2)
+        self.assertEqual(int(row[7]), 60)
+        self.assertEqual(int(row[8]), 1)
+
+        # Verify 1h, 6h, 24h return fixed 120-slot grids with NO_DATA prefix + accurate drops
+        for win, expected_sec in [("1h", 3600), ("6h", 21600), ("24h", 86400)]:
+            h = json.loads(self._run_nw("netwatch-history", win, env_vars={"ARK_NETWATCH_NOW_EPOCH": "12059"}).stdout)
+            self.assertEqual(h["window_sec"], expected_sec)
+            self.assertEqual(len(h["points"]), 120)
+            no_data = [p for p in h["points"] if p["code"] == "NO_DATA"]
+            active = [p for p in h["points"] if p["code"] != "NO_DATA"]
+            self.assertGreater(len(no_data), 100)
+            self.assertEqual(len(active), 1)
+            self.assertEqual(active[0]["samples"], 60)
+            self.assertEqual(active[0]["drops"], 1)
+            self.assertLess(active[0]["loss_pct"], 5.0)
+            self.assertAlmostEqual(active[0]["icmp2_ms"], 15.0, delta=0.2)
+
+    def test_06_input_validation_and_injection_rejection(self):
+        bad_targets = [
+            "targets=1.1.1.1;rm -rf /|Evil|both|53",
+            "targets=$(id)|Evil|both|53",
+            "targets=1.1.1.1|Ok|both|99999",
+            "targets=" + ";".join(f"1.1.1.{i}|T{i}|icmp|53" for i in range(1, 10)),
+        ]
+        for expr in bad_targets:
+            res = self._run_nw("netwatch-config-set", expr)
+            self.assertNotEqual(res.returncode, 0, f"Accepted invalid input: {expr}")
+
+        res_bad_mode = self._run_nw("netwatch-config-set", "mode=invalid")
+        self.assertNotEqual(res_bad_mode.returncode, 0)
+
+    def test_07_readonly_nonblocking_with_mutation_lock(self):
+        lock_dir = os.path.join(self.sb.temp_dir, "tmp", "ark_mutation.lock")
+        os.makedirs(lock_dir, exist_ok=True)
+        # Spawn a live sleep process as lock owner
+        proc = subprocess.Popen(["sleep", "5"])
+        try:
+            with open(os.path.join(lock_dir, "pid"), "w", encoding="utf-8") as f:
+                f.write(str(proc.pid))
+            t0 = time.time()
+            res_st = self._run_nw("netwatch-status")
+            res_hi = self._run_nw("netwatch-history", "1h")
+            elapsed = time.time() - t0
+            self.assertEqual(res_st.returncode, 0, res_st.stderr)
+            self.assertEqual(res_hi.returncode, 0, res_hi.stderr)
+            self.assertLess(elapsed, 4.0)
+        finally:
+            proc.terminate()
+            proc.wait(timeout=3)
+
+    def test_11_export_csv_frontend_uses_window_url(self):
+        import re
+        import zipfile
+        import xml.etree.ElementTree as ET
+
+        nw_js = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src", "modules", "netwatch.js"))
+        with open(nw_js, "r", encoding="utf-8") as f:
+            src = f.read()
+        self.assertIsNone(re.search(r"(?<![A-Za-z0-9_])L\.createObjectURL\b", src))
+        self.assertIsNone(re.search(r"(?<![A-Za-z0-9_])L\.revokeObjectURL\b", src))
+        self.assertIn("window.URL || window.webkitURL", src)
+
+        xlsx_out = os.path.join(self.sb.temp_dir, "tmp", "netwatch_test.xlsx")
+        os.makedirs(os.path.dirname(xlsx_out), exist_ok=True)
+
+        node_script = """
+const fsMod = require('fs');
+const src = fsMod.readFileSync(process.argv[1], 'utf8');
+const outPath = process.argv[2];
+const parseStart = src.indexOf('_netwatchParseTargets: function(raw)');
+const parseEnd = src.indexOf('\\t_netwatchSerializeTargets: function(list)', parseStart);
+const exportStart = src.indexOf('_netwatchParseCsvLine: function(line)');
+const exportEnd = src.indexOf('\\topenNetwatchConfigModal: function()', exportStart);
+const methodSrc = src.slice(parseStart, parseEnd).trim() + '\\n' + src.slice(exportStart, exportEnd).trim().replace(/,\\s*$/, '');
+
+const sampleCsv = [
+  '# ARK Router NetWatch Forensic Export (2026-11-30 16:25:00)',
+  '# === INCIDENTES DE QUEDA E OSCILACAO (ultimos 2 de 10) ===',
+  'inicio_epoch,fim_epoch,inicio_hora,fim_hora,duracao_seg,codigo,alvos_afetados,protocolo,perda_pct,pico_ms,jitter_ms,trafego_wan,diagnostico,traceroute',
+  '1796065000,1796065003,16:16:40,16:16:43,3,ISP_OUTAGE,"Cloudflare, Google DNS",BOTH,100,1.2,0.9,"↓0.1 / ↑0.2 Mbps","Queda ""ISP"" externa","Salto 4"',
+  '1796065100,1796065105,16:18:20,16:18:25,5,TARGET_ONLY,"Game Server",UDP,50,22.4,1.1,"↓1.0 / ↑0.5 Mbps","Alvo isolado","Salto 8"',
+  '# === SERIE TEMPORAL RECENTE (ultimos 3 de 30) ===',
+  'epoch,hora,estado,icmp_ms,icmp2_ms,udp_ms,jitter_ms,perda_pct',
+  '1796065000,16:16:40,HEALTHY,5.1,0,12.0,0.2,0',
+  '1796065001,16:16:41,ISP_OUTAGE,0,19.4,0,0.4,100',
+  '1796065100,16:18:20,HEALTHY,5.8,21.2,14.1,0.3,0'
+].join('\\n') + '\\n';
+
+async function runCase(useWebkit) {
+  let createdBlob = null;
+  let revokedUrl = null;
+  let clicked = false;
+  let removed = false;
+  let anchor = null;
+  const notes = [];
+  const timeouts = [];
+  const api = {
+    createObjectURL: (b) => { createdBlob = b; return 'blob:ark-test-1'; },
+    revokeObjectURL: (u) => { revokedUrl = u; }
+  };
+  global.L = {};
+  global.Blob = function(parts, opts) { this.parts = parts; this.type = opts && opts.type; };
+  global.window = {
+    URL: useWebkit ? undefined : api,
+    webkitURL: useWebkit ? api : undefined,
+    setTimeout: (fn, ms) => { timeouts.push({ fn, ms }); return 1; }
+  };
+  global.document = {
+    createElement: (tag) => {
+      anchor = { tag, href: '', download: '', click: () => { clicked = true; } };
+      return anchor;
+    },
+    body: {
+      appendChild: () => {},
+      removeChild: (el) => { if (el === anchor) removed = true; }
+    }
+  };
+  global.fs = {
+    exec: () => Promise.resolve({ stdout: sampleCsv })
+  };
+  global.E = (tag, attrs, children) => ({ tag, attrs, children });
+  global.ui = {
+    addNotification: (_t, content, level) => { notes.push({ level, content }); }
+  };
+  const obj = eval('({' + methodSrc + '})');
+  obj._netwatchLastStatus = {
+    targets_raw: '1.1.1.1|Cloudflare|both|53;8.8.8.8|Google DNS|both|53',
+    verdict: { code: 'HEALTHY' },
+    summary: { worst_gap_sec: 5, avg_jitter_ms: 0.7 }
+  };
+  const btn = { disabled: false };
+  await obj._netwatchExportCsv(btn);
+  if (btn.disabled !== false) throw new Error('Button stayed disabled');
+  if (!createdBlob || createdBlob.type !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
+    throw new Error('Bad XLSX MIME: ' + (createdBlob && createdBlob.type));
+  }
+  if (!anchor || !/^ark-netwatch-relatorio-.*\\.xlsx$/.test(anchor.download) || anchor.href !== 'blob:ark-test-1') {
+    throw new Error('Bad anchor: ' + JSON.stringify(anchor));
+  }
+  if (!clicked || !removed) throw new Error('Anchor not clicked/removed');
+  if (!notes.length || notes[0].level !== 'info') throw new Error('Expected info notification: ' + JSON.stringify(notes));
+  if (!timeouts.length) throw new Error('Expected revoke timeout');
+  timeouts[0].fn();
+  if (revokedUrl !== 'blob:ark-test-1') throw new Error('URL not revoked');
+  if (!useWebkit) {
+    fsMod.writeFileSync(outPath, Buffer.from(createdBlob.parts[0]));
+  }
+}
+
+(async () => {
+  await runCase(false);
+  await runCase(true);
+  console.log('EXPORT_FRONTEND_OK');
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+        proc = subprocess.run(["node", "-e", node_script, nw_js, xlsx_out], capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("EXPORT_FRONTEND_OK", proc.stdout)
+
+        expected_entries = {
+            "[Content_Types].xml",
+            "_rels/.rels",
+            "xl/workbook.xml",
+            "xl/_rels/workbook.xml.rels",
+            "xl/styles.xml",
+            "xl/worksheets/sheet1.xml",
+            "xl/worksheets/sheet2.xml",
+            "xl/worksheets/sheet3.xml",
+        }
+        with zipfile.ZipFile(xlsx_out, "r") as zf:
+            self.assertIsNone(zf.testzip(), "Corrupt ZIP CRC in generated .xlsx")
+            self.assertEqual(set(zf.namelist()), expected_entries)
+            for name in expected_entries:
+                ET.fromstring(zf.read(name))
+
+            wb = ET.fromstring(zf.read("xl/workbook.xml"))
+            ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+            sheet_names = [el.attrib["name"] for el in wb.findall(".//s:sheet", ns)]
+            self.assertEqual(sheet_names, ["Resumo", "Incidentes", "Série Temporal"])
+
+            for sname in ("xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml", "xl/worksheets/sheet3.xml"):
+                root = ET.fromstring(zf.read(sname))
+                tags = [ch.tag.split("}")[-1] for ch in root]
+                self.assertIn("sheetData", tags)
+                if "autoFilter" in tags:
+                    self.assertGreater(tags.index("autoFilter"), tags.index("sheetData"))
+                if "mergeCells" in tags:
+                    self.assertGreater(tags.index("mergeCells"), tags.index("sheetData"))
+
+            s2_xml = zf.read("xl/worksheets/sheet2.xml").decode("utf-8")
+            self.assertIn('Queda &quot;ISP&quot; externa', s2_xml)
+            self.assertIn("Cloudflare, Google DNS", s2_xml)
+            # Incidentes sorted newest-first: TARGET_ONLY (1796065100) appears before ISP_OUTAGE (1796065000)
+            self.assertLess(s2_xml.index("TARGET_ONLY"), s2_xml.index("ISP_OUTAGE"))
+
+            s3_xml = zf.read("xl/worksheets/sheet3.xml").decode("utf-8")
+            self.assertIn("<v>19.4</v>", s3_xml)
+            self.assertIn("<v>21.2</v>", s3_xml)
+
+    def test_12_export_csv_format_performance_and_ubus_budget(self):
+        import csv
+        import io
+
+        ram_dir = os.path.join(self.sb.temp_dir, "tmp", "ark-netwatch")
+        os.makedirs(ram_dir, exist_ok=True)
+        events_path = os.path.join(ram_dir, "events.tsv")
+        fine_path = os.path.join(ram_dir, "fine.csv")
+
+        # 1) Small dataset: verify exact format, quote escaping, legacy 6-col fallback & icmp2_ms
+        t1, t2 = 1796065000, 1796065005
+        with open(events_path, "w", encoding="utf-8") as f:
+            f.write(
+                f'{t1}\t{t1 + 3}\t3\tISP_OUTAGE\tCloudflare, Google DNS\tBOTH\t100\t1.2\t0.9\t↓0.1 / ↑0.2 Mbps\tQueda "ISP" externa\tSalto 4\n'
+            )
+            f.write(
+                f'{t2}\t{t2 + 2}\t2\tTARGET_ONLY\tGame Server\tUDP\t50\t22.4\t1.1\t↓1.0 / ↑0.5 Mbps\tAlvo isolado\tSalto 8\n'
+            )
+        with open(fine_path, "w", encoding="utf-8") as f:
+            f.write(f"{t1},HEALTHY,5.1,12.0,0.2,0\n")
+            f.write(f"{t1 + 1},ISP_OUTAGE,0,0,0.4,100,19.4\n")
+            f.write(f"{t2},HEALTHY,5.8,14.1,0.3,0,21.2\n")
+
+        exp_small = self._run_nw("netwatch-export", env_vars={"ARK_NETWATCH_NOW_EPOCH": str(t2 + 10)})
+        self.assertEqual(exp_small.returncode, 0, exp_small.stderr)
+        out_s = exp_small.stdout
+        self.assertIn("# === INCIDENTES DE QUEDA E OSCILACAO ===", out_s)
+        self.assertIn("# === SERIE TEMPORAL RECENTE ===", out_s)
+        self.assertIn('""ISP""', out_s)
+
+        lines = [ln for ln in out_s.splitlines() if ln and not ln.startswith("#")]
+        ev_hdr_idx = lines.index("inicio_epoch,fim_epoch,inicio_hora,fim_hora,duracao_seg,codigo,alvos_afetados,protocolo,perda_pct,pico_ms,jitter_ms,trafego_wan,diagnostico,traceroute")
+        fn_hdr_idx = lines.index("epoch,hora,estado,icmp_ms,icmp2_ms,udp_ms,jitter_ms,perda_pct")
+        ev_rows = list(csv.reader(io.StringIO("\n".join(lines[ev_hdr_idx + 1:fn_hdr_idx]))))
+        fn_rows = list(csv.reader(io.StringIO("\n".join(lines[fn_hdr_idx + 1:]))))
+        self.assertEqual(len(ev_rows), 2)
+        self.assertEqual(len(ev_rows[0]), 14)
+        self.assertEqual(ev_rows[0][12], 'Queda "ISP" externa')
+        self.assertEqual(ev_rows[0][2], time.strftime("%H:%M:%S", time.localtime(t1)))
+        self.assertEqual(len(fn_rows), 3)
+        self.assertEqual(len(fn_rows[0]), 8)
+        self.assertEqual(fn_rows[0][4], "0")
+        self.assertEqual(fn_rows[1][4], "19.4")
+        self.assertEqual(fn_rows[2][4], "21.2")
+        self.assertEqual(fn_rows[2][1], time.strftime("%H:%M:%S", time.localtime(t2)))
+
+        # 2) Large dataset (2000 events + 3600 fine rows): fast single-awk & safe for rpcd/ubus (<200KB)
+        base = 1796000000
+        with open(events_path, "w", encoding="utf-8") as f:
+            for i in range(2000):
+                ts = base + i * 30
+                f.write(
+                    f"{ts}\t{ts + 3}\t3\tISP_OUTAGE\tCloudflare, Google DNS\tBOTH\t100\t2.1\t0.8\t↓0.10 / ↑0.20 Mbps\tQueda na Operadora (ISP) — múltiplos alvos falharam\tÚltimo salto responsivo até 1.1.1.1: salto 6 (1.1.1.1)\n"
+                )
+        with open(fine_path, "w", encoding="utf-8") as f:
+            for i in range(3600):
+                ts = base + 50000 + i
+                f.write(f"{ts},HEALTHY,5.678,15.1,0.62,0,21.456\n")
+
+        t0 = time.time()
+        exp_big = self._run_nw("netwatch-export", env_vars={"ARK_NETWATCH_NOW_EPOCH": str(base + 54000)})
+        elapsed = time.time() - t0
+        self.assertEqual(exp_big.returncode, 0, exp_big.stderr)
+        self.assertLess(elapsed, 2.0, f"Export took too long: {elapsed:.2f}s")
+        payload_bytes = len(exp_big.stdout.encode("utf-8"))
+        self.assertLessEqual(payload_bytes, 200000, f"Payload exceeds ubus safety budget: {payload_bytes}")
+        self.assertGreater(payload_bytes, 100000)
+        self.assertIn("de 2000) ===", exp_big.stdout)
+        self.assertIn("de 3600) ===", exp_big.stdout)
+
+        last_ev_ts = str(base + 1999 * 30)
+        last_fn_ts = str(base + 50000 + 3599)
+        self.assertIn(f"{last_ev_ts},", exp_big.stdout)
+        self.assertIn(f"{last_fn_ts},", exp_big.stdout)
+        self.assertIn(",21.456,", exp_big.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

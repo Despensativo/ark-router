@@ -5,7 +5,7 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.17"
+ARK_ROUTER_VERSION="2.2.19"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
@@ -1189,11 +1189,14 @@ ark_safe_storage_reboot() {
 		fi
 	done
 
-	# 3. Flush de telemetria Starlink e parada de daemons de rede com escrita em disco (ksmbd, Samba, FTP, DLNA)
+	# 3. Flush de telemetria Starlink, NetWatch e parada de daemons de rede com escrita em disco (ksmbd, Samba, FTP, DLNA)
 	if [ -z "$root_prefix" ] && [ -x /usr/sbin/starlink-telemetry-daemon ]; then
 		/usr/sbin/starlink-telemetry-daemon flush >/dev/null 2>&1 || true
 	fi
-	for srv in ksmbd smbd nmbd samba samba4 vsftpd minidlna gerbera starlink-telemetry; do
+	if [ -z "$root_prefix" ] && [ -x /usr/sbin/ark-netwatchd ]; then
+		/usr/sbin/ark-netwatchd flush >/dev/null 2>&1 || true
+	fi
+	for srv in ksmbd smbd nmbd samba samba4 vsftpd minidlna gerbera starlink-telemetry ark-netwatch; do
 		if [ -x "${root_prefix}/etc/init.d/$srv" ]; then
 			"${root_prefix}/etc/init.d/$srv" stop >/dev/null 2>&1 || true
 		fi
@@ -2935,7 +2938,7 @@ ark_is_readonly_action() {
 		doctor-run|doctor-status|doctor-log|update-wan-led|update-led-alert|led-detect-topology|led-calibrate-curves)
 			return 0
 			;;
-		sqm-resource-plan|dns-turbo-benchmark|wireguard-client-conf-get|*-status|*-status-*|*-get|*-list|*-check|*-audit|*-info|*-discover|*-fingerprints|*-stations|*-processes|*-logs|*-log|*-telemetry|*-qr|features|fast-targets|speedtest-result|autowan-can-convert|autowan-can-convert-wan|speedify-user)
+		sqm-resource-plan|dns-turbo-benchmark|wireguard-client-conf-get|netwatch-history|netwatch-export|netwatch-probe-once|*-status|*-status-*|*-get|*-list|*-check|*-audit|*-info|*-discover|*-fingerprints|*-stations|*-processes|*-logs|*-log|*-telemetry|*-qr|features|fast-targets|speedtest-result|autowan-can-convert|autowan-can-convert-wan|speedify-user)
 			return 0
 			;;
 		profile|feature-dev-mode|feature-menu-policy|ksmbd-control|nlbwmon-action)

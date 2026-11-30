@@ -1,7 +1,7 @@
 metadata:
-  version: 2.2.17
+  version: 2.2.19
   schema_version: '1.0'
-  total_features: 74
+  total_features: 75
   canonical_repo: GitHub/luci-app-ark-router
 features:
 - id: ARK-UI-001
@@ -2957,6 +2957,71 @@ features:
   version: 1.5.2
   tests:
   - tests/test_wan_matrix.py
+  real_hw_required: false
+- id: ARK-DIAG-004
+  name: Monitor Contínuo de Estabilidade, Ping ICMP/UDP, Jitter e Quedas (NetWatch)
+  purpose: Monitorar continuamente ou por tempo definido (segundos/horas) alvos padrão (1.1.1.1, 8.8.8.8, Gateway/ONT) e endereços customizados via ICMP e UDP com medição de Jitter RFC 3550, detecção de desvios de rota TTL, correlação de saturação WAN/PPPoE/cabo e gráfico visual de interrupções.
+  state: funcional
+  files:
+  - root/usr/lib/ark/modules/netwatch.sh
+  - root/usr/sbin/ark-netwatchd
+  - root/etc/init.d/ark-netwatch
+  - root/etc/config/equipe_dashboard
+  - root/usr/sbin/equipe-dashboard-control
+  - src/modules/netwatch.js
+  - src/modules/render.js
+  - src/modules/lifecycle.js
+  actions:
+  - netwatch-status
+  - netwatch-history
+  - netwatch-config-set
+  - netwatch-start
+  - netwatch-stop
+  - netwatch-probe-once
+  - netwatch-clear
+  - netwatch-export
+  - netwatch-flush
+  rpc_endpoints:
+  - /usr/sbin/equipe-dashboard-control netwatch-*
+  acls:
+  - luci-app-equipe-dashboard
+  dependencies:
+  - ucode ou ping/nslookup/traceroute
+  uci_configs:
+  - package: equipe_dashboard
+    sections:
+    - netwatch
+  services:
+  - ark-netwatch
+  persistent_data:
+  - /etc/config/equipe_dashboard
+  - /etc/ark_netwatch/snapshot.tar.gz
+  temp_data:
+  - /tmp/ark-netwatch/status.json
+  - /tmp/ark-netwatch/fine.csv
+  - /tmp/ark-netwatch/minute.csv
+  - /tmp/ark-netwatch/events.tsv
+  boot_behavior: Inicia via procd (START=97) apenas se equipe_dashboard.netwatch.enabled=1 e stop_at não expirado; restaura snapshot seguro em RAM quando permitido pelo perfil de hardware.
+  can_modify:
+  - equipe_dashboard.netwatch
+  - /tmp/ark-netwatch/*
+  - /etc/ark_netwatch/snapshot.tar.gz
+  cannot_modify:
+  - regras de firewall fw4/fw3
+  - interfaces de rede WAN/LAN
+  - arquivos em /etc/config/network ou /etc/config/sqm
+  relations:
+  - ARK-DIAG-001
+  - ARK-DIAG-002
+  - ARK-WAN-001
+  hw_limitations: Em roteadores compactos (<= 128 MB RAM / 16 MB Flash), retém histórico estritamente em /tmp RAM sem gravação em /etc/ark_netwatch e piso de 2s para >= 4 alvos.
+  openwrt_limitations: Suporta OpenWrt 19.07 a 25.x+ com fallback POSIX ping/nslookup/traceroute quando ucode-mod-socket não está presente.
+  profiles:
+  - lite
+  - full
+  version: 2.2.18
+  tests:
+  - tests/test_netwatch.py
   real_hw_required: false
 - id: ARK-SYS-001
   name: Gerenciador de Nomes Amigáveis de Dispositivos (Aliases)
