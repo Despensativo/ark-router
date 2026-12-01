@@ -599,6 +599,140 @@ async function runCase(useWebkit) {
         self.assertIn(f"{last_fn_ts},", exp_big.stdout)
         self.assertIn(",21.456,", exp_big.stdout)
 
+    def test_13_multiscale_chart_readability_large_windows(self):
+        # 0) Verify backend netwatch-history returns compact "events" tuples [ts, dur, "I"|"W"]
+        ram_dir = os.path.join(self.sb.temp_dir, "tmp", "ark-netwatch")
+        os.makedirs(ram_dir, exist_ok=True)
+        now_ep = 1796086400
+        ev_tsv = os.path.join(ram_dir, "events.tsv")
+        with open(ev_tsv, "w", encoding="utf-8") as f:
+            ts = now_ep - 930
+            for k in range(10):
+                f.write(f"{ts}\t{ts + 3}\t3\tISP_OUTAGE\tCloudflare, Google DNS\tBOTH\t100\t1.2\t0.8\t↓0.1 / ↑0.1 Mbps\tQueda ISP\tSalto 6\n")
+                if k == 4:
+                    f.write(f"{ts + 36}\t{ts + 38}\t2\tUDP_THROTTLE_CGNAT\tCloudflare\tUDP\t50\t2.0\t1.0\t↓0.1 / ↑0.1 Mbps\tUDP\tSalto 6\n")
+                ts += 93
+        h_ev = json.loads(self._run_nw("netwatch-history", "24h", env_vars={"ARK_NETWATCH_NOW_EPOCH": str(now_ep)}).stdout)
+        self.assertIn("events", h_ev)
+        self.assertEqual(len(h_ev["events"]), 11)
+        self.assertEqual(h_ev["events"][0][1:], [3, "I"])
+        self.assertEqual(h_ev["events"][5][1:], [2, "W"])
+
+        nw_js = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src", "modules", "netwatch.js"))
+        node_script = """
+const fsMod = require('fs');
+const src = fsMod.readFileSync(process.argv[1], 'utf8');
+const sStart = src.indexOf('_netwatchAnalyzeDrops: function(points, incidents)');
+const sEnd = src.indexOf('\\t_netwatchSyncLiveTimer: function(running)', sStart);
+const blockSrc = src.slice(sStart, sEnd).trim().replace(/,\\s*$/, '');
+
+function makeEl(tag) {
+  const el = {
+    tagName: tag,
+    attrs: {},
+    children: [],
+    style: {},
+    textContent: '',
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    appendChild(ch) { this.children.push(ch); return ch; },
+    addEventListener() {}
+  };
+  return el;
+}
+global.document = { createElementNS: (_ns, tag) => makeEl(tag) };
+global.E = (tag, attrs, children) => ({ tag, attrs, children });
+
+const obj = eval('({' + blockSrc + '})');
+
+// Scenario 1: 24h (120 slots x 720s) with 93s ISP_OUTAGE cadence + intermediate W events + one 12.4% outlier
+const base24 = 1796000000;
+const end24 = base24 + 86400;
+const pts24 = [];
+for (let i = 0; i < 120; i++) {
+  pts24.push({
+    ts: base24 + i * 720,
+    label: String(Math.floor(i / 5)).padStart(2, '0') + ':00',
+    code: 'ISP_OUTAGE',
+    icmp_ms: 5.8,
+    icmp2_ms: 15.6,
+    udp_ms: 16.5,
+    jitter_ms: 1.2,
+    loss_pct: i === 62 ? 12.4 : (i % 3 === 0 ? 1.7 : 1.3),
+    samples: 720,
+    drops: i === 62 ? 89 : (i % 3 === 0 ? 12 : 9)
+  });
+}
+const ev24 = [];
+for (let t = base24 + 93; t < end24; t += 93) {
+  ev24.push([t, 3, 'I']);
+  if (((t - base24) / 93) % 10 === 0) ev24.push([t + 36, 2, 'W']); // intermediate UDP event splitting 36+57=93
+}
+const hist24 = { window: '24h', window_sec: 86400, slot_sec: 720, timestamp: end24, points: pts24, events: ev24 };
+
+const cad = obj._netwatchAnalyzeCadence(ev24, []);
+if (cad.medianDt !== 93) throw new Error('Expected medianDt=93 even with W events, got ' + cad.medianDt);
+if (cad.periodicLockPct < 95) throw new Error('Expected periodicLockPct >= 95, got ' + cad.periodicLockPct);
+
+// 1a) Loupe 1s timeline must show red #ef4444 pillars and 93s dimension pills
+const tlLoupe = obj._netwatchRenderTimelineSvg(pts24, null, 720, hist24);
+const tlLoupeRects = tlLoupe.children.filter((c) => c.tagName === 'rect' && c.attrs.fill !== 'transparent');
+const tlLoupeTexts = tlLoupe.children.filter((c) => c.tagName === 'text').map((t) => t.textContent);
+if (!tlLoupeTexts.some((t) => t.includes('Lupa 1s'))) throw new Error('Expected Lupa 1s header');
+if (!tlLoupeRects.some((r) => r.attrs.fill === '#ef4444')) throw new Error('Expected red 1s pillars in Loupe');
+if (!tlLoupeTexts.includes('93s')) throw new Error('Expected 93s interval callout pills in Loupe');
+
+// 1b) 3-track Macro chart: Track 2 cadence dots + Track 3 P95 ceiling (3%) + outlier badge ▲12.4%
+const ch24 = obj._netwatchRenderChartSvg(pts24, 'latency', 'both', null, 720, hist24);
+const ch24Texts = ch24.children.filter((c) => c.tagName === 'text').map((t) => t.textContent);
+const ch24Circles = ch24.children.filter((c) => c.tagName === 'circle' && c.attrs.display !== 'none');
+const ch24Rects = ch24.children.filter((c) => c.tagName === 'rect' && c.attrs.fill !== 'transparent');
+if (!ch24Texts.includes('93s')) throw new Error('Expected Track 2 93s reference label');
+if (ch24Circles.length < 800) throw new Error('Expected >= 800 cadence dots in Track 2, got ' + ch24Circles.length);
+if (!ch24Texts.includes('3%') || !ch24Texts.includes('0%')) {
+  throw new Error('Expected P95 Track 3 axis 3% and 0% (not crushed by 12.4% spike), got ' + JSON.stringify(ch24Texts));
+}
+if (!ch24Texts.includes('▲12.4%')) throw new Error('Expected outlier badge ▲12.4% on clamped bar');
+const baseBars = ch24Rects.filter((r) => Number(r.attrs.y) >= 240 && r.attrs.fill === '#f59e0b');
+if (baseBars.length !== 119) throw new Error('Expected 119 amber baseline bars in Track 3, got ' + baseBars.length);
+if (baseBars.some((r) => Number(r.attrs.height) < 18)) {
+  throw new Error('Baseline 1.3% bars on P95 3% axis must be clearly visible (>=18px)');
+}
+
+// Scenario 2: Fallback 2-track aggregated mode (no events array) with 40% severe outage slot
+const ptsPeak = pts24.map((p, idx) => idx === 60 ? Object.assign({}, p, { loss_pct: 40, drops: 288 }) : p);
+const chPeak = obj._netwatchRenderChartSvg(ptsPeak, 'latency', 'both', null, 720);
+const chPeakRects = chPeak.children.filter((c) => c.tagName === 'rect' && c.attrs.fill !== 'transparent');
+const b1Severe = chPeakRects.filter((r) => Number(r.attrs.y) === 24 && String(r.attrs.fill).includes('239,68,68'));
+if (b1Severe.length !== 1) throw new Error('Expected 1 Band 1 severe shade for 40% slot, got ' + b1Severe.length);
+
+// Scenario 3: 5m fine mode (150 slots x 2s) keeps 1s drop sensitivity and Δ92s pill
+const pts5m = [];
+for (let i = 0; i < 150; i++) {
+  const drop = (i === 40 || i === 86); // 92s apart
+  pts5m.push({
+    ts: 1796050000 + i * 2,
+    label: '18:0' + Math.floor(i / 30) + ':00',
+    code: drop ? 'ISP_OUTAGE' : 'HEALTHY',
+    icmp_ms: drop ? 0 : 5.5,
+    icmp2_ms: drop ? 0 : 15.0,
+    udp_ms: drop ? 0 : 16.0,
+    jitter_ms: 0.5,
+    loss_pct: drop ? 50 : 0,
+    samples: 2,
+    drops: drop ? 1 : 0
+  });
+}
+const ch5m = obj._netwatchRenderChartSvg(pts5m, 'latency', 'both', null, 2);
+const ch5mTexts = ch5m.children.filter((c) => c.tagName === 'text').map((t) => t.textContent);
+if (!ch5mTexts.some((t) => t.includes('Δ92s'))) {
+  throw new Error('Expected fine-mode Δ92s pill in 5m window, got ' + JSON.stringify(ch5mTexts));
+}
+console.log('MULTISCALE_READABILITY_OK');
+"""
+        proc = subprocess.run(["node", "-e", node_script, nw_js], capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("MULTISCALE_READABILITY_OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

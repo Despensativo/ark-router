@@ -160,6 +160,11 @@ ark_promote_cake_mq() {
 		fi
 	fi
 
+	if ! command -v ark_sync_packet_steering >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
+	fi
+	command -v ark_sync_packet_steering >/dev/null 2>&1 && ark_sync_packet_steering
+
 	if ! uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
 		ark_sync_gaming_ports_and_bql
 		return 0
@@ -526,14 +531,23 @@ get_system_hardware_sqm_audit() {
 	if [ -s "${ARK_ROOT:-}/tmp/ark_sqm_gaming_ports.state" ] || [ -s "/tmp/ark_sqm_gaming_ports.state" ]; then
 		gaming_ports_active=1
 	fi
+	if ! command -v ark_is_packet_steering_enabled >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
+	fi
+	local packet_steering_enabled=0
+	command -v ark_is_packet_steering_enabled >/dev/null 2>&1 && ark_is_packet_steering_enabled && packet_steering_enabled=1
+	local packet_steering_active=0
+	if [ "$cpu_cores" -gt 1 ] && [ "$(uci -q get network.globals.packet_steering 2>/dev/null || echo 0)" = "1" ]; then
+		packet_steering_active=1
+	fi
 	local bql_tuned=0
 	if [ -s "${ARK_ROOT:-}/tmp/ark_sqm_bql.state" ] || [ -s "/tmp/ark_sqm_bql.state" ]; then
 		bql_tuned=1
 	fi
 	local ipv6_mode="$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || echo 'dual_stack')"
 
-	printf '{"is_low_end_mips":%s,"cpu_arch":"%s","cpu_cores":%d,"cpu_model":"%s","suggested_cut_off_mbps":%d,"fastpath_active":%s,"hw_flowoffload_capable":%s,"hw_flowoffload_active":%s,"cake_memlimit":"%s","waveform_aplus_mode":%s,"cake_mq_capable":%s,"cake_mq_active":%s,"auto_dscp_active":%s,"ctinfo_capable":%s,"l4s_active":%s,"autorate_enabled":%s,"sqm_engine":"%s","gaming_ports_enabled":%s,"gaming_ports_active":%s,"bql_tuned":%s,"ipv6_mode":"%s"}\n' \
-		"$(bool "$is_low_end_mips")" "$cpu_arch" "$cpu_cores" "$(json_escape "$cpu_model")" "$suggested_cut_off_mbps" "$fastpath_active" "$(bool "$hw_flowoffload_capable")" "$(bool "$hw_flowoffload_active")" "$cake_memlimit" "$(bool "$waveform_aplus")" "$(bool "$cake_mq_capable")" "$(bool "$cake_mq_active")" "$(bool "$auto_dscp_active")" "$(bool "$ctinfo_capable")" "$(bool "$l4s_active")" "$(bool "$autorate_enabled")" "$sqm_engine" "$(bool "$gaming_ports_enabled")" "$(bool "$gaming_ports_active")" "$(bool "$bql_tuned")" "$(json_escape "$ipv6_mode")"
+	printf '{"is_low_end_mips":%s,"cpu_arch":"%s","cpu_cores":%d,"cpu_model":"%s","suggested_cut_off_mbps":%d,"fastpath_active":%s,"hw_flowoffload_capable":%s,"hw_flowoffload_active":%s,"cake_memlimit":"%s","waveform_aplus_mode":%s,"cake_mq_capable":%s,"cake_mq_active":%s,"auto_dscp_active":%s,"ctinfo_capable":%s,"l4s_active":%s,"autorate_enabled":%s,"sqm_engine":"%s","gaming_ports_enabled":%s,"gaming_ports_active":%s,"packet_steering_enabled":%s,"packet_steering_active":%s,"bql_tuned":%s,"ipv6_mode":"%s"}\n' \
+		"$(bool "$is_low_end_mips")" "$cpu_arch" "$cpu_cores" "$(json_escape "$cpu_model")" "$suggested_cut_off_mbps" "$fastpath_active" "$(bool "$hw_flowoffload_capable")" "$(bool "$hw_flowoffload_active")" "$cake_memlimit" "$(bool "$waveform_aplus")" "$(bool "$cake_mq_capable")" "$(bool "$cake_mq_active")" "$(bool "$auto_dscp_active")" "$(bool "$ctinfo_capable")" "$(bool "$l4s_active")" "$(bool "$autorate_enabled")" "$sqm_engine" "$(bool "$gaming_ports_enabled")" "$(bool "$gaming_ports_active")" "$(bool "$packet_steering_enabled")" "$(bool "$packet_steering_active")" "$(bool "$bql_tuned")" "$(json_escape "$ipv6_mode")"
 }
 
 sqm_apply_upload_only() {
@@ -664,6 +678,7 @@ ensure_sqm_section() {
 	uci -q set "sqm.$section.qdisc_really_really_advanced=1"
 	[ -n "$(uci -q get "sqm.$section.waveform_aplus")" ] || uci -q set "sqm.$section.waveform_aplus=1"
 	[ -n "$(uci -q get "sqm.$section.gaming_ports")" ] || uci -q set "sqm.$section.gaming_ports=1"
+	[ -n "$(uci -q get "sqm.$section.packet_steering")" ] || uci -q set "sqm.$section.packet_steering=1"
 	[ -n "$(uci -q get "sqm.$section.squash_dscp")" ] || uci -q set "sqm.$section.squash_dscp=1"
 	[ -n "$(uci -q get "sqm.$section.squash_ingress")" ] || uci -q set "sqm.$section.squash_ingress=1"
 	[ -n "$(uci -q get "sqm.$section.ingress_ecn")" ] || uci -q set "sqm.$section.ingress_ecn=ECN"
@@ -848,8 +863,21 @@ ark_sqm_save_offload_state() {
 	local opt val stop_file snapshot_changed=0
 	if [ "$(uci -q get sqm.ark_offload_snapshot)" = "state" ]; then
 		[ "$(uci -q get sqm.ark_offload_snapshot.ready)" = "1" ] || return 1
+		if [ "$(uci -q get sqm.ark_offload_snapshot.enabled)" != "0" ]; then
+			uci -q set sqm.ark_offload_snapshot.enabled=0 || return 1
+			snapshot_changed=1
+		fi
 		for opt in flow_offloading flow_offloading_hw ecm_ipv4 ecm_ipv6; do
 			val="$(uci -q get "sqm.ark_offload_snapshot.saved_$opt")"
+			if [ -z "$val" ]; then
+				case "$opt" in
+					ecm_*)
+						val=__unset__
+						uci -q set "sqm.ark_offload_snapshot.saved_$opt=$val" || return 1
+						snapshot_changed=1
+						;;
+				esac
+			fi
 			case "$val" in 0|1|__unset__) ;; *) return 1 ;; esac
 			case "$opt:$val" in
 				ecm_*:__unset__)
@@ -868,6 +896,7 @@ ark_sqm_save_offload_state() {
 		return 0
 	fi
 	uci -q set sqm.ark_offload_snapshot=state || return 1
+	uci -q set sqm.ark_offload_snapshot.enabled=0 || return 1
 	for opt in flow_offloading flow_offloading_hw; do
 		val="$(uci -q get "firewall.@defaults[0].$opt" || printf '__unset__')"
 		case "$val" in 0|1|__unset__) ;; *) return 1 ;; esac
@@ -1239,6 +1268,10 @@ ark_sqm_verify_queues() {
 
 ark_sqm_sync_memory_limits() {
 	local sec script engine option current updated limit changed=0
+	if [ "$(uci -q get sqm.ark_offload_snapshot)" = "state" ] && [ "$(uci -q get sqm.ark_offload_snapshot.enabled)" != "0" ]; then
+		uci -q set sqm.ark_offload_snapshot.enabled=0 || return 1
+		changed=1
+	fi
 	limit="$(ark_cake_memlimit)" || return 1
 	for sec in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
 		[ "$(uci -q get "sqm.$sec.enabled")" = "1" ] || continue
@@ -1334,7 +1367,7 @@ ark_sqm_select_engine() {
 }
 
 handle_sqm() {
-	local wan_count submitted_sections waveform_aplus_override sqm_engine_override gaming_ports_override key value pair
+	local wan_count submitted_sections waveform_aplus_override sqm_engine_override gaming_ports_override packet_steering_override key value pair
 	local section network_section device enabled download upload linklayer overhead eqdisc_opts iqdisc_opts target_sqm_dev
 	case "$1" in
 	sqm-toggle)
@@ -1478,6 +1511,29 @@ handle_sqm() {
 		fi
 		echo ok
 		;;
+	sqm-packet-steering)
+		case "$2" in 0|1) ;; *) echo 'Estado Packet Steering invalido' >&2; exit 2 ;; esac
+		uci -q set equipe_dashboard.settings=dashboard
+		uci -q set "equipe_dashboard.settings.sqm_packet_steering=$2"
+		uci commit equipe_dashboard 2>/dev/null || return 1
+		if [ -f "${ARK_ROOT}/etc/config/sqm" ] || [ -f /etc/config/sqm ]; then
+			for network_section in $(active_wan_networks); do
+				sqm_section="$(sqm_section_for_network "$network_section")" || continue
+				wan_device="$(sqm_device_for_network "$network_section")"
+				valid_net_device "$wan_device" || continue
+				ensure_sqm_section "$sqm_section" "$wan_device"
+				uci -q set "sqm.$sqm_section.packet_steering=$2"
+			done
+			for existing_section in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\(wan[0-9]*\)=queue$/\1/p'); do
+				uci -q set "sqm.$existing_section.packet_steering=$2"
+			done
+			uci commit sqm 2>/dev/null || true
+		fi
+		[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
+		command -v ark_sync_packet_steering >/dev/null 2>&1 && ark_sync_packet_steering
+		ark_sync_gaming_ports_and_bql
+		echo ok
+		;;
 	sqm-save-v2)
 		[ -f "${ARK_ROOT}/etc/config/sqm" ] || [ -f /etc/config/sqm ] || { echo 'SQM nao instalado' >&2; exit 3; }
 		shift
@@ -1486,6 +1542,7 @@ handle_sqm() {
 		waveform_aplus_override=""
 		sqm_engine_override=""
 		gaming_ports_override=""
+		packet_steering_override=""
 		for pair in "$@"; do
 			key="${pair%%=*}"; value="${pair#*=}"
 			case "$key" in
@@ -1526,6 +1583,9 @@ handle_sqm() {
 				gaming_ports)
 					case "$value" in 0|1) gaming_ports_override="$value" ;; *) echo 'Estado Gaming Ports invalido' >&2; exit 2 ;; esac
 					;;
+				packet_steering)
+					case "$value" in 0|1) packet_steering_override="$value" ;; *) echo 'Estado Packet Steering invalido' >&2; exit 2 ;; esac
+					;;
 				*) echo "Campo SQM invalido: $key" >&2; exit 2 ;;
 			esac
 		done
@@ -1543,6 +1603,11 @@ handle_sqm() {
 		if [ -n "$gaming_ports_override" ]; then
 			uci -q set equipe_dashboard.settings=dashboard
 			uci -q set "equipe_dashboard.settings.sqm_gaming_ports=$gaming_ports_override"
+			uci commit equipe_dashboard 2>/dev/null || return 1
+		fi
+		if [ -n "$packet_steering_override" ]; then
+			uci -q set equipe_dashboard.settings=dashboard
+			uci -q set "equipe_dashboard.settings.sqm_packet_steering=$packet_steering_override"
 			uci commit equipe_dashboard 2>/dev/null || return 1
 		fi
 		# Disable stale queues that belonged to WANs removed or converted back
@@ -1593,6 +1658,9 @@ handle_sqm() {
 					fi
 					if [ -n "$gaming_ports_override" ]; then
 						uci -q set "sqm.$section.gaming_ports=$gaming_ports_override"
+					fi
+					if [ -n "$packet_steering_override" ]; then
+						uci -q set "sqm.$section.packet_steering=$packet_steering_override"
 					fi
 					if [ "$waveform_aplus_override" = "1" ]; then
 						local mlim_save="$(ark_cake_memlimit)"

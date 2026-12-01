@@ -629,6 +629,40 @@ const networkMethods = {
 				ui.addNotification(null, E('p', {}, [e.message || String(e)]), 'danger');
 			});
 	},
+	togglePacketSteering: function(input) {
+		if (isSatelliteOrAp(this.currentData)) {
+			if (input) input.checked = false;
+			return Promise.resolve();
+		}
+		const desired = !!(input && input.checked);
+		const stateEl = document.getElementById('ex-qos-packet-steering-state');
+		if (input) input.disabled = true;
+		if (stateEl) stateEl.textContent = 'Aplicando…';
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['sqm-packet-steering', desired ? '1' : '0'])
+			.then(L.bind(function(res) {
+				if (res.code) throw new Error(res.stderr || 'Falha ao alternar Packet Steering Multi-Core');
+				if (input) input.disabled = false;
+				if (stateEl) {
+					stateEl.textContent = desired ? 'ATIVO (RPS Multi-Core)' : 'Desativado';
+					stateEl.style.color = desired ? '#2dd4bf' : '#94a3b8';
+				}
+				const msg = desired
+					? '⚡ Packet Steering Multi-Core ativado (network.globals.packet_steering=1)! Recepção física distribuída entre os núcleos da CPU para máximo throughput Gigabit e menor latência.'
+					: '⏸️ Packet Steering Multi-Core desativado (network.globals.packet_steering=0). Filas RPS físicas retornadas à afinidade manual.';
+				this.triggerImmediateRefresh(msg, 'info');
+			}, this))
+			.catch(function(e) {
+				if (input) {
+					input.disabled = false;
+					input.checked = !desired;
+				}
+				if (stateEl) {
+					stateEl.textContent = !desired ? 'ATIVO (RPS Multi-Core)' : 'Desativado';
+					stateEl.style.color = !desired ? '#2dd4bf' : '#94a3b8';
+				}
+				ui.addNotification(null, E('p', {}, [e.message || String(e)]), 'danger');
+			});
+	},
 	editSqmLimits: function(presetDown, presetUp){
 		if (isSatelliteOrAp(this.currentData)) {
 			ui.showModal(_t('Blindagem de Ponto de Acesso'), [
@@ -666,6 +700,9 @@ const networkMethods = {
 			});
 			const initialGamingPorts = (audit.gaming_ports_enabled !== false) && !profiles.some(function(p) {
 				return sqm[p.section] && sqm[p.section].gaming_ports === '0';
+			});
+			const initialPacketSteering = (audit.packet_steering_enabled !== false) && !profiles.some(function(p) {
+				return sqm[p.section] && sqm[p.section].packet_steering === '0';
 			});
 			let selectedModalEngine = (audit.sqm_engine === 'hfsc_fq_codel' || profiles.some(function(p) {
 				const q = sqm[p.section];
@@ -913,6 +950,7 @@ const networkMethods = {
 					editors.forEach(function(ed) { ed.applyAplusLock(on); });
 				}
 			});
+			modalWaveformInput.checked = !!initialWaveformAplus;
 			const modalWaveformState = E('strong', {
 				class: 'ex-device-switch-state',
 				style: 'color: ' + (initialWaveformAplus ? '#34d399' : '#94a3b8') + '; font-size: 12px;'
@@ -1143,6 +1181,7 @@ const networkMethods = {
 					modalGamingPortsState.style.color = on ? '#38bdf8' : '#94a3b8';
 				}
 			});
+			modalGamingPortsInput.checked = !!initialGamingPorts;
 			const modalGamingPortsState = E('strong', {
 				class: 'ex-device-switch-state',
 				style: 'color: ' + (initialGamingPorts ? '#38bdf8' : '#94a3b8') + '; font-size: 12px;'
@@ -1166,6 +1205,43 @@ const networkMethods = {
 					E('div', { class: 'ex-device-switch-control' }, [
 						modalGamingPortsState,
 						E('label', { class: 'ex-switch' }, [modalGamingPortsInput, E('span', { class: 'ex-switch-slider' })])
+					])
+				])
+			]);
+
+			const modalPacketSteeringInput = E('input', {
+				type: 'checkbox',
+				checked: initialPacketSteering ? '' : null,
+				change: function(ev) {
+					const on = !!ev.currentTarget.checked;
+					modalPacketSteeringState.textContent = on ? 'ATIVO (RPS Multi-Core)' : 'Desativado';
+					modalPacketSteeringState.style.color = on ? '#2dd4bf' : '#94a3b8';
+				}
+			});
+			modalPacketSteeringInput.checked = !!initialPacketSteering;
+			const modalPacketSteeringState = E('strong', {
+				class: 'ex-device-switch-state',
+				style: 'color: ' + (initialPacketSteering ? '#2dd4bf' : '#94a3b8') + '; font-size: 12px;'
+			}, [initialPacketSteering ? 'ATIVO (RPS Multi-Core)' : 'Desativado']);
+
+			const packetSteeringBanner = E('div', {
+				style: 'margin-bottom: 14px; padding: 12px 14px; border-radius: 12px; background: linear-gradient(135deg, rgba(20, 184, 166, 0.12), rgba(56, 189, 248, 0.08)); border: 1px solid rgba(45, 212, 191, 0.35);'
+			}, [
+				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;' }, [
+					E('div', { style: 'flex: 1 1 260px; min-width: 0;' }, [
+						E('div', { style: 'display: flex; align-items: center; flex-wrap: wrap; gap: 8px;' }, [
+							E('strong', { style: 'color: #2dd4bf; font-size: 13.5px;' }, ['⚡ Packet Steering Multi-Core (RPS Físico WAN/LAN)']),
+							E('span', {
+								style: 'font-size: 10.5px; font-weight: 700; color: #99f6e4; padding: 2px 8px; border-radius: 6px; background: rgba(20, 184, 166, 0.18); border: 1px solid rgba(45, 212, 191, 0.38);'
+							}, ['network.globals.packet_steering=1'])
+						]),
+						E('small', { class: 'ex-muted', style: 'display: block; margin-top: 3px; line-height: 1.4;' }, [
+							'Distribui a recepção física (eth0/eth1 e portas LAN) entre os múltiplos núcleos da CPU antes do desencapsulamento VLAN/PPPoE, destravando o download Gigabit e reduzindo a latência sob carga. Ativo por padrão.'
+						])
+					]),
+					E('div', { class: 'ex-device-switch-control' }, [
+						modalPacketSteeringState,
+						E('label', { class: 'ex-switch' }, [modalPacketSteeringInput, E('span', { class: 'ex-switch-slider' })])
 					])
 				])
 			]);
@@ -1256,6 +1332,7 @@ const networkMethods = {
 				modalEngineBanner,
 				waveformAplusBanner,
 				gamingPortsBanner,
+				packetSteeringBanner,
 				dscpMatrixBanner,
 				speedtestBanner,
 				flowOffloadNotice,
@@ -1264,7 +1341,7 @@ const networkMethods = {
 				guestSection,
 				E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(ev){
 			const btn = ev.currentTarget;
-			const args=['sqm-save-v2', 'waveform_aplus=' + (modalWaveformInput.checked ? '1' : '0'), 'sqm_engine=' + selectedModalEngine, 'gaming_ports=' + (modalGamingPortsInput.checked ? '1' : '0')];let invalid=false;
+			const args=['sqm-save-v2', 'waveform_aplus=' + (modalWaveformInput.checked ? '1' : '0'), 'sqm_engine=' + selectedModalEngine, 'gaming_ports=' + (modalGamingPortsInput.checked ? '1' : '0'), 'packet_steering=' + (modalPacketSteeringInput.checked ? '1' : '0')];let invalid=false;
 			editors.forEach(function(editor){
 				const profile=editor.profile;
 				const dRaw=String(editor.download.node.value||'').trim();
@@ -1342,8 +1419,40 @@ const networkMethods = {
 			const whichNum = which.replace(/\D/g,'') || '1';
 			const whichLabel = 'WAN' + whichNum;
 			const makeSelect=function(value,items){const s=E('select',{class:'cbi-input-select'},items.map(function(i){return E('option',{value:i[0]},[i[1]]);}));s.value=value;return s;};
-			const detectedDev=cfg.device||((iface((this.currentData||{}).interfaces,which)||{}).l3_device)||((iface((this.currentData||{}).interfaces,which)||{}).device)||'';
-			const targetDev=(!isPrimary&&preferredDevice)?preferredDevice:detectedDev;
+			const rawDev=cfg.device||cfg.ifname||((iface((this.currentData||{}).interfaces,which)||{}).device)||((iface((this.currentData||{}).interfaces,which)||{}).l3_device)||'';
+			const hasSwitchVlan = Object.keys(net).some(function(k){ return net[k] && net[k]['.type'] === 'switch_vlan'; });
+			let vlanDevSec = null;
+			for (let k in net) {
+				const sec = net[k];
+				if (sec && sec['.type'] === 'device' && sec.type === '8021q' && sec.name === rawDev) {
+					vlanDevSec = sec;
+					break;
+				}
+			}
+			const isSwconfigVlan = hasSwitchVlan && /^eth0\.[0-9]+$/.test(rawDev) && !vlanDevSec;
+			let currentVlan = '';
+			if (cfg && /^[1-9][0-9]*$/.test(String(cfg.ark_vlan || ''))) {
+				currentVlan = String(cfg.ark_vlan);
+			} else if (vlanDevSec && /^[1-9][0-9]*$/.test(String(vlanDevSec.vid || ''))) {
+				currentVlan = String(vlanDevSec.vid);
+			} else if (!isSwconfigVlan && /^[^.]+\.([1-9][0-9]*)$/.test(rawDev)) {
+				currentVlan = rawDev.split('.')[1];
+			}
+			let basePhysDev = '';
+			if (!isPrimary && preferredDevice) {
+				basePhysDev = preferredDevice;
+			} else if (cfg && cfg.saved_vlan_base_dev) {
+				basePhysDev = cfg.saved_vlan_base_dev;
+			} else if (vlanDevSec && vlanDevSec.ifname) {
+				basePhysDev = vlanDevSec.ifname;
+			} else if (cfg && cfg.ark_phys_port) {
+				basePhysDev = (!isSwconfigVlan && /^([^.]+)\.[0-9]+$/.test(cfg.ark_phys_port)) ? cfg.ark_phys_port.split('.')[0] : cfg.ark_phys_port;
+			} else if (!isSwconfigVlan && /^([^.]+)\.[0-9]+$/.test(rawDev)) {
+				basePhysDev = rawDev.split('.')[0];
+			} else {
+				basePhysDev = rawDev;
+			}
+			const targetDev = basePhysDev;
 			const chosenPortLabel = portLabel(targetDev || (!isPrimary ? 'lan1' : 'eth1'));
 			const isPrimaryOnLanPort = isPrimary && /^lan[1-4]$/i.test(String(targetDev || ''));
 			const nativeWanPort = (function(d) {
@@ -1384,6 +1493,15 @@ const networkMethods = {
 			const dnsList=Array.isArray(cfg.dns)?cfg.dns:String(cfg.dns||'1.1.1.1 8.8.8.8').split(/\s+/);
 			const dns1=E('input',{class:'cbi-input-text',value:dnsList[0]||'1.1.1.1'}), dns2=E('input',{class:'cbi-input-text',value:dnsList[1]||'8.8.8.8'}), dns3=E('input',{class:'cbi-input-text',value:dnsList[2]||'',placeholder:'opcional'});
 			let clonedMac=cfg.macaddr||'';
+			if(!clonedMac && rawDev) {
+				for(let k in net) {
+					const sec = net[k];
+					if(sec && (sec['.type'] === 'device' || sec.name) && sec.name === rawDev && sec.macaddr) {
+						clonedMac = sec.macaddr;
+						break;
+					}
+				}
+			}
 			if(!clonedMac && targetDev) {
 				for(let k in net) {
 					const sec = net[k];
@@ -1656,27 +1774,10 @@ const networkMethods = {
 				savePromptBox
 			]);
 
-			let currentVlan = (cfg && (cfg.ark_vlan || (cfg.device && cfg.device.indexOf('.') !== -1 && cfg.device.split('.')[1]))) || '';
-			const vlanPreset = E('select', {
-				class: 'cbi-input-select',
-				'aria-label': 'Tag de VLAN da Operadora / Fibra',
-				change: function() {
-					if (vlanPreset.value === 'custom') {
-						vlanCustomWrap.style.display = 'block';
-						vlanCustomInput.focus();
-					} else {
-						vlanCustomWrap.style.display = 'none';
-						vlanCustomInput.value = vlanPreset.value;
-					}
-				}
-			}, [
-				E('option', { value: '' }, ['Nenhuma (Sem VLAN • Padrão)']),
-				E('option', { value: '10' }, ['Vivo Fibra (VLAN 10)']),
-				E('option', { value: '35' }, ['Claro / NET Fibra (VLAN 35)']),
-				E('option', { value: '85' }, ['Oi Fibra (VLAN 85)']),
-				E('option', { value: '40' }, ['TIM Live Fibra (VLAN 40)']),
-				E('option', { value: 'custom' }, ['Outra VLAN personalizada (1-4094)…'])
-			]);
+			const activeVlanDev = (cfg && cfg.ark_vlan_device) || (currentVlan ? ((rawDev && rawDev.indexOf('.') !== -1) ? rawDev : ((targetDev || (!isPrimary ? 'lan1' : 'eth1')) + '.' + currentVlan)) : '');
+			const vlanRemoveNotice = E('small', {
+				style: 'display: none; margin-top: 6px; color: #f59e0b; line-height: 1.35;'
+			}, [currentVlan ? _t('Ao salvar, a VLAN %s (%s) será removida.').replace('%s', currentVlan).replace('%s', activeVlanDev) : '']);
 
 			const vlanCustomInput = E('input', {
 				type: 'number',
@@ -1695,17 +1796,37 @@ const networkMethods = {
 				vlanCustomInput
 			]);
 
-			if (currentVlan) {
-				if (['10', '35', '85', '40'].indexOf(String(currentVlan)) !== -1) {
-					vlanPreset.value = String(currentVlan);
-				} else {
-					vlanPreset.value = 'custom';
-					vlanCustomWrap.style.display = 'block';
+			const vlanPreset = E('select', {
+				class: 'cbi-input-select',
+				'aria-label': 'Tag de VLAN da Operadora / Fibra'
+			}, [
+				E('option', { value: '' }, ['Desativado']),
+				E('option', { value: 'custom' }, ['Personalizado'])
+			]);
+
+			const syncVlanControls = function() {
+				const isCustom = (vlanPreset.value === 'custom');
+				vlanCustomWrap.style.display = isCustom ? 'block' : 'none';
+				vlanRemoveNotice.style.display = (!isCustom && currentVlan) ? 'block' : 'none';
+			};
+
+			vlanPreset.addEventListener('change', function() {
+				syncVlanControls();
+				if (vlanPreset.value === 'custom') {
+					vlanCustomInput.focus();
 				}
+			});
+
+			if (currentVlan) {
+				vlanPreset.value = 'custom';
+				vlanCustomInput.value = currentVlan;
+			} else {
+				vlanPreset.value = '';
 			}
+			syncVlanControls();
 
 			const field=function(label,node,hint,extraClass){return E('label',{class:'ex-wan-edit-field'+(extraClass?(' '+extraClass):'')},[E('span',{},[label]),node,(hint instanceof Node)?hint:(hint?E('small',{class:'ex-muted'},[hint]):'')]);};
-			const vlanField = field('VLAN de Internet (Operadora)', E('div', {}, [vlanPreset, vlanCustomWrap]), 'Necessário em conexões de fibra com modem em Bridge (ex: Vivo VLAN 10, Claro VLAN 35).');
+			const vlanField = field('VLAN de Internet (Operadora)', E('div', {}, [vlanPreset, vlanCustomWrap, vlanRemoveNotice]), 'Necessário em conexões de fibra com modem em Bridge quando a operadora exige tag VLAN.');
 			const pppoeBlock=E('div',{class:'ex-wan-proto-block'},[
 				pppoeProfileBar,
 				field('Usuário PPPoE',username),
@@ -1737,6 +1858,8 @@ const networkMethods = {
 					}
 				}
 				proto.disabled=lanMode;
+				vlanPreset.disabled=lanMode;
+				vlanCustomInput.disabled=lanMode;
 				pppoeBlock.style.display=(!lanMode&&proto.value==='pppoe')?'contents':'none';
 				staticBlock.style.display=(!lanMode&&proto.value==='static')?'contents':'none';
 				const optWrap = document.querySelector('.ex-wan-opt-wrap');
@@ -1806,17 +1929,19 @@ const networkMethods = {
 						}
 						const chosenIpv6 = ipv6Input.checked ? '1' : '0';
 						const chosenDelegate = (ipv6Input.checked && delegateInput.checked) ? '1' : '0';
-						const chosenVlan = (vlanPreset.value === 'custom' ? vlanCustomInput.value.trim() : vlanPreset.value.trim());
-						if (chosenVlan) {
-							const vNum = parseInt(chosenVlan, 10);
+						let chosenVlan = '';
+						if (vlanPreset.value === 'custom') {
+							const rawVlan = vlanCustomInput.value.trim();
+							const vNum = /^[1-9][0-9]*$/.test(rawVlan) ? parseInt(rawVlan, 10) : 0;
 							if (!vNum || vNum < 1 || vNum > 4094) {
 								if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = 'Confirmar alteração'; }
 								ui.addNotification(null, E('p', {}, ['VLAN ID inválido. Deve ser um número entre 1 e 4094.']), 'warning');
 								return;
 							}
+							chosenVlan = String(vNum);
 						}
 						const dns = [dns1.value.trim(), dns2.value.trim(), dns3.value.trim()].filter(Boolean).join(' ');
-						const args = ['wan-save', 'iface=' + which, 'mode=' + role.value, 'device=' + device.value, 'proto=' + proto.value, 'metric=' + chosenMetric, 'ipv6=' + chosenIpv6, 'delegate=' + chosenDelegate, 'username=' + username.value, 'password=' + password.value, 'ipaddr=' + ipaddr.value, 'netmask=' + netmask.value, 'gateway=' + gateway.value, 'dns=' + dns, 'macaddr=' + macaddr.value.trim(), 'modem_ip=' + modemIp.value.trim(), 'vlan=' + (chosenVlan || '')];
+						const args = ['wan-save', 'iface=' + which, 'mode=' + role.value, 'device=' + device.value, 'proto=' + proto.value, 'metric=' + chosenMetric, 'ipv6=' + chosenIpv6, 'delegate=' + chosenDelegate, 'username=' + username.value, 'password=' + password.value, 'ipaddr=' + ipaddr.value, 'netmask=' + netmask.value, 'gateway=' + gateway.value, 'dns=' + dns, 'macaddr=' + macaddr.value.trim(), 'modem_ip=' + modemIp.value.trim(), 'vlan=' + chosenVlan];
 						return fs.exec('/usr/sbin/equipe-dashboard-control', args)
 							.then(checkControlResult)
 							.then(function(r) {

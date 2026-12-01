@@ -652,6 +652,44 @@ echo "8c_wifi_pppoe=$(ark_hw_compute_rps_target pppoe-wan 8 1 "$wlist")"
         with open(os.path.join(pppoe_dir, "mtu")) as f:
             self.assertEqual(f.read().strip(), "1492")
 
+    def test_19_sqm_packet_steering_default_on_and_toggle(self):
+        """Valida Packet Steering Multi-Core ativo por padrao no SQM, toggle sqm-packet-steering e persistencia em sqm-save-v2"""
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1")
+
+        # 1. Padrao sem configuracao explicita: packet_steering_enabled=True
+        res_audit = self.sb.run_control("system-hardware-sqm-audit")
+        self.assertEqual(res_audit.returncode, 0, res_audit.stderr)
+        audit = json.loads(res_audit.stdout)
+        self.assertTrue(audit.get("packet_steering_enabled"))
+
+        # 2. Toggle OFF via sqm-packet-steering 0
+        res_off = self.sb.run_control("sqm-packet-steering", "0")
+        self.assertEqual(res_off.returncode, 0, res_off.stderr)
+        self.assertEqual(res_off.stdout.strip(), "ok")
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.settings.sqm_packet_steering"), "0")
+        self.assertEqual(self.sb.uci_get("sqm.wan1.packet_steering"), "0")
+        self.assertEqual(self.sb.uci_get("network.globals.packet_steering"), "0")
+
+        res_audit_off = self.sb.run_control("system-hardware-sqm-audit")
+        self.assertEqual(res_audit_off.returncode, 0, res_audit_off.stderr)
+        self.assertFalse(json.loads(res_audit_off.stdout).get("packet_steering_enabled"))
+
+        # 3. Restaurar ON via sqm-save-v2 packet_steering=1
+        res_save = self.sb.run_control(
+            "sqm-save-v2",
+            "waveform_aplus=1",
+            "sqm_engine=hfsc_fq_codel",
+            "gaming_ports=1",
+            "packet_steering=1",
+            "wan=wan1|wan|pppoe-wan|1|0|520000|ethernet|44"
+        )
+        self.assertEqual(res_save.returncode, 0, res_save.stderr)
+        self.assertEqual(res_save.stdout.strip(), "ok")
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.settings.sqm_packet_steering"), "1")
+        self.assertEqual(self.sb.uci_get("sqm.wan1.packet_steering"), "1")
+        self.assertEqual(self.sb.uci_get("network.globals.packet_steering"), "1")
+
 
 if __name__ == "__main__":
     unittest.main()

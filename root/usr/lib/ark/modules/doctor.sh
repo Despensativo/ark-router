@@ -2342,17 +2342,24 @@ EOF
 	fi
 	cpu_cores_chk="$(ark_cpu_cores)"
 
-	# Prevent OpenWrt packet_steering (1000ms trigger) from clobbering ark-hardware-tune RPS masks with 'f'
+	# Synchronize OpenWrt packet_steering with user SQM preference (enabled by default on multi-core)
 	if [ -z "${ARK_ROOT}" ] && [ "$cpu_cores_chk" -gt 1 ]; then
+		[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
 		local cur_ps="$($uci_cmd get network.globals.packet_steering 2>/dev/null || echo '0')"
-		if [ "$cur_ps" != "0" ] || [ -L /etc/rc.d/S25packet_steering ]; then
-			if [ "$auto_fix" = 1 ]; then
-				$uci_cmd set network.globals.packet_steering='0'
-				$uci_cmd commit network 2>/dev/null || true
-				[ -x /etc/init.d/packet_steering ] && /etc/init.d/packet_steering stop >/dev/null 2>&1 || true
-				[ -x /etc/init.d/packet_steering ] && /etc/init.d/packet_steering disable >/dev/null 2>&1 || true
-				[ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune reload </dev/null >/dev/null 2>&1 || true
-				fixes_applied=$((fixes_applied + 1))
+		if command -v ark_is_packet_steering_enabled >/dev/null 2>&1 && ark_is_packet_steering_enabled; then
+			if [ "$cur_ps" != "1" ] || { [ -x /etc/init.d/packet_steering ] && [ ! -L /etc/rc.d/S25packet_steering ]; }; then
+				if [ "$auto_fix" = 1 ]; then
+					ark_sync_packet_steering
+					fixes_applied=$((fixes_applied + 1))
+				fi
+			fi
+		else
+			if [ "$cur_ps" != "0" ] || [ -L /etc/rc.d/S25packet_steering ]; then
+				if [ "$auto_fix" = 1 ]; then
+					command -v ark_sync_packet_steering >/dev/null 2>&1 && ark_sync_packet_steering
+					[ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune reload </dev/null >/dev/null 2>&1 || true
+					fixes_applied=$((fixes_applied + 1))
+				fi
 			fi
 		fi
 		# Ensure raw PPPoE physical interface (eth1 / wan_modem) has stray Link-Local IPv6 disabled

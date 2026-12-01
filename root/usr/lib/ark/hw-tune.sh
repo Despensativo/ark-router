@@ -696,3 +696,65 @@ ark_hw_collect_offload_telemetry() {
 		[ "$ARK_HW_OFFLOAD_ENABLED" != "true" ] && ARK_WED_MISSING_HW_OFFLOAD=true
 	fi
 }
+
+# Returns 0 (enabled, default) unless user explicitly disabled sqm_packet_steering in UCI
+ark_is_packet_steering_enabled() {
+	local ps
+	ps="$(_ark_hw_uci get equipe_dashboard.settings.sqm_packet_steering 2>/dev/null || echo '')"
+	if [ "$ps" = "0" ]; then
+		return 1
+	elif [ "$ps" = "1" ]; then
+		return 0
+	fi
+	if _ark_hw_uci show sqm 2>/dev/null | grep -q "\.packet_steering='0'"; then
+		return 1
+	fi
+	return 0
+}
+
+# Synchronizes network.globals.packet_steering and /etc/init.d/packet_steering with user preference
+ark_sync_packet_steering() {
+	local root_prefix="${ARK_ROOT:-}"
+	local cores ps_want=0 cur_ps q eth_d
+	if [ -f "${root_prefix}/proc/cpuinfo" ]; then
+		cores="$(grep -c '^processor' "${root_prefix}/proc/cpuinfo" 2>/dev/null || echo 1)"
+	else
+		cores=2
+	fi
+	case "$cores" in ''|*[!0-9]*) cores=1 ;; esac
+	if [ "$cores" -gt 1 ] && ark_is_packet_steering_enabled; then
+		ps_want=1
+	fi
+	cur_ps="$(_ark_hw_uci get network.globals.packet_steering 2>/dev/null || echo '')"
+	if [ "$ps_want" = "1" ]; then
+		if [ "$cur_ps" != "1" ]; then
+			_ark_hw_uci set network.globals=globals 2>/dev/null || true
+			_ark_hw_uci set "network.globals.packet_steering=$ps_want"
+			_ark_hw_uci commit network 2>/dev/null || true
+		fi
+		if [ -z "$root_prefix" ] && [ -x /etc/init.d/packet_steering ]; then
+			/etc/init.d/packet_steering enable >/dev/null 2>&1 || true
+			/etc/init.d/packet_steering reload >/dev/null 2>&1 || /etc/init.d/packet_steering restart >/dev/null 2>&1 || true
+		fi
+	else
+		if [ "$cur_ps" != "0" ]; then
+			_ark_hw_uci set network.globals=globals 2>/dev/null || true
+			_ark_hw_uci set "network.globals.packet_steering=$ps_want"
+			_ark_hw_uci commit network 2>/dev/null || true
+		fi
+		if [ -z "$root_prefix" ]; then
+			if [ -x /etc/init.d/packet_steering ]; then
+				if /etc/init.d/packet_steering enabled >/dev/null 2>&1 || [ -L /etc/rc.d/S25packet_steering ]; then
+					/etc/init.d/packet_steering stop >/dev/null 2>&1 || true
+					/etc/init.d/packet_steering disable >/dev/null 2>&1 || true
+				fi
+			fi
+			for eth_d in /sys/class/net/eth*; do
+				[ -d "$eth_d" ] || continue
+				for q in "$eth_d"/queues/rx-*/rps_cpus; do
+					[ -w "$q" ] && echo 0 > "$q" 2>/dev/null || true
+				done
+			done
+		fi
+	fi
+}

@@ -127,7 +127,7 @@ flowchart TD
 ### `ARK-WAN-001` — Configuração da Porta WAN Física Primária
 - **1. Identificador**: `ARK-WAN-001`
 - **2. Nome**: Configuração da Porta WAN Física Primária
-- **3. Objetivo**: Configurar protocolo (DHCP, PPPoE ou IP Estático), gateway, máscara, DNS e clonagem de MAC na interface wan primária.
+- **3. Objetivo**: Configurar protocolo (DHCP, PPPoE ou IP Estático), tag VLAN 802.1Q personalizada/desativada (com limpeza segura dos dispositivos criados pelo ARK), gateway, máscara, DNS e clonagem de MAC na interface wan primária.
 - **4. Estado Atual**: `funcional`
 - **5. Arquivos Responsáveis**: `root/usr/lib/ark/modules/network.sh`, `src/modules/network.js`
 - **6. Comandos e Ações**: `wan-save`

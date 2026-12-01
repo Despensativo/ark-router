@@ -110,6 +110,34 @@ class SqmReliability(unittest.TestCase):
         self.sync()
         self.assertEqual((ecm / 'front_end_ipv4_stop').read_text().strip(), '0')
 
+    def test_legacy_snapshot_without_ecm_or_enabled_migrates_cleanly(self):
+        self.sb.uci_set('sqm.ark_offload_snapshot=state')
+        self.sb.uci_set('sqm.ark_offload_snapshot.saved_flow_offloading=1')
+        self.sb.uci_set('sqm.ark_offload_snapshot.saved_flow_offloading_hw=1')
+        self.sb.uci_set('sqm.ark_offload_snapshot.ready=1')
+        self.sb.uci_set('sqm.wan1.enabled=1')
+        self.sync()
+        self.assertEqual(self.sb.uci_get('sqm.ark_offload_snapshot.enabled'), '0')
+        self.assertEqual(self.sb.uci_get('sqm.ark_offload_snapshot.saved_ecm_ipv4'), '__unset__')
+        self.assertEqual(self.sb.uci_get('sqm.ark_offload_snapshot.saved_ecm_ipv6'), '__unset__')
+        self.sb.uci_set('sqm.wan1.enabled=0')
+        self.sync()
+        self.assertEqual(self.sb.uci_get('firewall.@defaults[0].flow_offloading'), '1')
+        self.assertEqual(self.sb.uci_get('firewall.@defaults[0].flow_offloading_hw'), '1')
+        self.assertIsNone(self.sb.uci_get('sqm.ark_offload_snapshot'))
+
+    def test_offload_snapshot_prevents_sqm_run_sh_out_of_range(self):
+        self.sb.uci_set('sqm.ark_offload_snapshot=state')
+        self.sb.uci_set('sqm.ark_offload_snapshot.saved_flow_offloading=1')
+        self.sb.uci_set('sqm.ark_offload_snapshot.saved_flow_offloading_hw=1')
+        self.sb.uci_set('sqm.ark_offload_snapshot.ready=1')
+        r_sync = self.sb.run_sh('. "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_sync_memory_limits')
+        self.assertEqual(r_sync.returncode, 0, r_sync.stderr)
+        self.assertEqual(self.sb.uci_get('sqm.ark_offload_snapshot.enabled'), '0')
+        r_chk = self.sb.run_sh('[ "$(uci -q get sqm.ark_offload_snapshot.enabled)" -eq 1 ] || true')
+        self.assertEqual(r_chk.returncode, 0, r_chk.stderr)
+        self.assertEqual(r_chk.stderr.strip(), '')
+
     def test_tune_preserves_sqm_device_even_before_qdisc_exists(self):
         tune = shlex.quote(str(REPO / 'root/etc/init.d/ark-hardware-tune'))
         self.sb.uci_set('sqm.wan1.interface=eth1')

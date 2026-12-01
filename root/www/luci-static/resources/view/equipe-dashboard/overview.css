@@ -3706,6 +3706,11 @@ body:has(.ex-v2-cockpit-layout) .ark-mobile-bar {
 	border-color: rgba(239, 68, 68, 0.42);
 	color: #fecaca;
 }
+.ex-netwatch-pattern-bar.has-warn {
+	background: rgba(245, 158, 11, 0.12);
+	border-color: rgba(245, 158, 11, 0.40);
+	color: #fde68a;
+}
 .ex-netwatch-pattern-bar.is-clean {
 	background: rgba(16, 185, 129, 0.10);
 	border-color: rgba(16, 185, 129, 0.28);
@@ -3758,7 +3763,8 @@ body:has(.ex-v2-cockpit-layout) .ark-mobile-bar {
 }
 .ex-netwatch-timeline-svg {
 	width: 100%;
-	height: 58px;
+	height: auto;
+	max-height: 82px;
 	display: block;
 	border-radius: 8px;
 	background: rgba(15, 23, 42, 0.72);
@@ -3767,7 +3773,7 @@ body:has(.ex-v2-cockpit-layout) .ark-mobile-bar {
 .ex-netwatch-chart-svg {
 	width: 100%;
 	height: auto;
-	max-height: 270px;
+	max-height: 345px;
 	display: block;
 	border-radius: 8px;
 	background: rgba(15, 23, 42, 0.42);

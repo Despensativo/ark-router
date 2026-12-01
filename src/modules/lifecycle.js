@@ -821,6 +821,8 @@ const lifecycleMethods = {
 		const isWfAplus=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].waveform_aplus==='0');});
 		const gpToggle=document.getElementById('ex-qos-gaming-ports-toggle'), gpToggleState=document.getElementById('ex-qos-gaming-ports-state');
 		const isGamingPorts=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].gaming_ports==='0');})&&!((data.equipeDashboardConfig&&data.equipeDashboardConfig.settings&&data.equipeDashboardConfig.settings.sqm_gaming_ports==='0'));
+		const psToggle=document.getElementById('ex-qos-packet-steering-toggle'), psToggleState=document.getElementById('ex-qos-packet-steering-state');
+		const isPacketSteering=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].packet_steering==='0');})&&!((data.equipeDashboardConfig&&data.equipeDashboardConfig.settings&&data.equipeDashboardConfig.settings.sqm_packet_steering==='0'));
 		const clatWarnEl=document.getElementById('ex-qos-clat-warning');
 		const curIpv6Mode=(data.equipeDashboardConfig&&data.equipeDashboardConfig.ipv6&&data.equipeDashboardConfig.ipv6.mode)||'';
 		if(clatWarnEl)clatWarnEl.style.display=(!isSatelliteOrAp(data)&&curIpv6Mode==='ipv6_clat')?'flex':'none';
@@ -833,18 +835,24 @@ const lifecycleMethods = {
 			if (qosToggleState) qosToggleState.textContent = 'MESTRE GERENCIA';
 			if (wfToggle) { wfToggle.checked = false; wfToggle.disabled = true; }
 			if (gpToggle) { gpToggle.checked = false; gpToggle.disabled = true; }
+			if (psToggle) { psToggle.checked = false; psToggle.disabled = true; }
 		} else {
 			setPill('ex-qos-status',qe?'online':'standby',qe?(isHfscEngine?'ATIVO • HFSC + FQ-CoDel':'ATIVO • CAKE'):'DESLIGADO');
 			const qosCardHeading=document.getElementById('ex-qos-card-heading');
 			if(qosCardHeading)qosCardHeading.textContent=isHfscEngine?'SQM / QoS (HFSC + FQ-CoDel Turbo)':'SQM / QoS (CAKE Layer Cake)';
 			if(qosToggle){qosToggle.checked=qe;qosToggle.disabled=false;}
-			if(qosToggleState)qosToggleState.textContent=qe?'Ligado':'Desligado';
+			if(qosToggleState)qosToggleState.textContent=qe?'Ligado':'Desativado';
 			if(wfToggle&&!wfToggle.disabled){wfToggle.checked=isWfAplus;}
 			if(wfToggleState){wfToggleState.textContent=isWfAplus?'Sobrepõe Ajustes':'Manual';wfToggleState.style.color=isWfAplus?'#34d399':'#94a3b8';}
 			if(gpToggle&&!gpToggle.disabled){gpToggle.checked=isGamingPorts;}
 			if(gpToggleState){
 				gpToggleState.textContent=isGamingPorts?(qe?'ATIVO (Fila < 1 ms)':'Lembrado (Standby)'):'Desativado';
 				gpToggleState.style.color=isGamingPorts?(qe?'#38bdf8':'#fbbf24'):'#94a3b8';
+			}
+			if(psToggle&&!psToggle.disabled){psToggle.checked=isPacketSteering;}
+			if(psToggleState){
+				psToggleState.textContent=isPacketSteering?'ATIVO (RPS Multi-Core)':'Desativado';
+				psToggleState.style.color=isPacketSteering?'#2dd4bf':'#94a3b8';
 			}
 			if(engBtnCake&&engBtnCake.getAttribute('data-busy')!=='1'){
 				engBtnCake.style.background=!isHfscEngine?'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 78, 59, 0.25))':'rgba(15, 23, 42, 0.45)';

@@ -1,5 +1,5 @@
 metadata:
-  version: 2.2.19
+  version: 2.2.20
   schema_version: '1.0'
   total_features: 75
   canonical_repo: GitHub/luci-app-ark-router
@@ -186,7 +186,7 @@ features:
   real_hw_required: false
 - id: ARK-WAN-001
   name: Configuração da Porta WAN Física Primária
-  purpose: Configurar protocolo (DHCP, PPPoE ou IP Estático), gateway, máscara, DNS e clonagem de MAC na interface wan primária.
+  purpose: Configurar protocolo (DHCP, PPPoE ou IP Estático), tag VLAN 802.1Q personalizada/desativada (com limpeza segura dos dispositivos criados pelo ARK), gateway, máscara, DNS e clonagem de MAC na interface wan primária.
   state: funcional
   files:
   - root/usr/lib/ark/modules/network.sh
@@ -1346,17 +1346,23 @@ features:
   files:
   - root/usr/lib/ark/modules/sqm.sh
   - root/usr/lib/ark/common.sh
+  - root/usr/lib/ark/hw-tune.sh
   - root/usr/lib/ark/qos-resources.sh
   - root/usr/lib/ark/qos-ingress.sh
   - root/etc/init.d/ark-hardware-tune
   - root/usr/lib/sqm/ark_hfsc_fqcodel.qos
   - src/modules/network.js
+  - src/modules/render.js
+  - src/modules/lifecycle.js
   actions:
   - sqm-toggle
   - sqm-save
   - sqm-save-v2
   - sqm-apply-upload-only
   - sqm-engine-select
+  - sqm-waveform-aplus
+  - sqm-gaming-ports
+  - sqm-packet-steering
   - sqm-resource-plan
   - sqm-autorate-toggle
   - sqm-autorate-step
@@ -1394,6 +1400,8 @@ features:
   boot_behavior: Serviço SQM inicializa o motor selecionado na WAN após a interface obter IP; persistência e reboot exigem validação operacional.
   can_modify:
   - equipe_dashboard.settings.sqm_autorate
+  - equipe_dashboard.settings.sqm_packet_steering
+  - network.globals.packet_steering
   - sqm.wan1
   - sqm.wan2
   - sqm.ark_offload_snapshot

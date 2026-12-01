@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.20
+
+- **Atualização Incremental v2.2.20 (01/12/2026)**:
+  - Ciclo de vida da VLAN WAN (apenas Desativado e Personalizado 1-4094 com rastreamento e remocao segura de devices 802.1Q criados pelo ARK), NetWatch multi-escala (Lupa 1s e 3 pistas 1h-7d) e ajustes de hardware-tune, SQM e Doctor.
+
 ## 2.2.19
 
 - **Atualização Incremental v2.2.19 (30/11/2026)**:

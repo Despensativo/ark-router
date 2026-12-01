@@ -153,6 +153,91 @@ apply_wan_modem_access() {
 	fi
 }
 
+ark_wan_base_phys_dev() {
+	local dev_name="$1" ds d_name d_type d_ifname
+	[ -n "$dev_name" ] || return 0
+	if ! is_swconfig; then
+		case "$dev_name" in
+			*.*)
+				for ds in $(uci -q show network 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
+					d_name="$(uci -q get "network.$ds.name" || true)"
+					d_type="$(uci -q get "network.$ds.type" || true)"
+					if [ "$d_name" = "$dev_name" ] && [ "$d_type" = "8021q" ]; then
+						d_ifname="$(uci -q get "network.$ds.ifname" || true)"
+						if [ -n "$d_ifname" ]; then
+							printf '%s' "$d_ifname"
+							return 0
+						fi
+					fi
+				done
+				printf '%s' "${dev_name%%.*}"
+				return 0
+				;;
+		esac
+	fi
+	printf '%s' "$dev_name"
+}
+
+ark_cleanup_wan_vlan_device() {
+	local iface="$1" old_vlan_dev="$2" new_effective_dev="$3" prev_created="$4" prev_ark_vlan="$5" prev_phys_raw="$6"
+	local s s_dev s_ifname ds managed owner can_delete found_one pass=0
+
+	[ -n "$old_vlan_dev" ] || return 0
+	[ "$old_vlan_dev" = "$new_effective_dev" ] && return 0
+	is_swconfig && return 0
+	case "$old_vlan_dev" in
+		*.[0-9]*) ;;
+		*) return 0 ;;
+	esac
+
+	for s in $(uci -q show network 2>/dev/null | grep '=interface$' | cut -d. -f2 | cut -d= -f1); do
+		[ "$s" != "$iface" ] && [ "$s" != "${iface}_modem" ] || continue
+		s_dev="$(uci -q get "network.$s.device" || true)"
+		s_ifname="$(uci -q get "network.$s.ifname" || true)"
+		if [ "$s_dev" = "$old_vlan_dev" ] || [ "$s_ifname" = "$old_vlan_dev" ]; then
+			return 0
+		fi
+	done
+
+	for ds in $(uci -q show network 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
+		[ "$(uci -q get "network.$ds.type" || true)" = "bridge" ] || continue
+		if bridge_has_port "$ds" "$old_vlan_dev"; then
+			return 0
+		fi
+	done
+
+	while [ "$pass" -lt 8 ]; do
+		pass=$((pass + 1))
+		found_one=0
+		for ds in $(uci -q show network 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
+			[ "$(uci -q get "network.$ds.name" || true)" = "$old_vlan_dev" ] || continue
+			[ "$(uci -q get "network.$ds.type" || true)" = "8021q" ] || continue
+			managed="$(uci -q get "network.$ds.ark_managed" || true)"
+			owner="$(uci -q get "network.$ds.ark_owner" || true)"
+			can_delete=0
+			if [ "$managed" = "1" ]; then
+				if [ -z "$owner" ] || [ "$owner" = "$iface" ]; then
+					can_delete=1
+				fi
+			elif [ "$prev_created" != "0" ]; then
+				if [ -n "$prev_ark_vlan" ] || [ "$prev_phys_raw" = "$old_vlan_dev" ]; then
+					case "$ds" in
+						cfg*|@device\[*\]) can_delete=1 ;;
+					esac
+				fi
+			fi
+			if [ "$can_delete" = "1" ]; then
+				uci -q delete "network.$ds" 2>/dev/null || true
+				ARK_CLEANED_VLAN_DEV="$old_vlan_dev"
+				found_one=1
+				break
+			fi
+		done
+		[ "$found_one" = "1" ] || break
+	done
+	return 0
+}
+
 bind_uhttpd_to_lan_ip() {
 	configure_uhttpd_listeners
 	return 0
@@ -278,15 +363,18 @@ handle_network() {
 		;;
 	wan-save)
 		iface='' mode='wan' device='' proto='dhcp' username='' password='' ipaddr='' netmask='' gateway='' dns='' macaddr='' modem_ip='' metric='' ipv6='' delegate='' vlan=''
+		vlan_specified=0
+		ARK_CLEANED_VLAN_DEV=''
 		shift
 		for pair in "$@"; do
 			key="${pair%%=*}"; value="${pair#*=}"
 			case "$key" in
 				vlan)
 					case "$value" in
-						''|0) vlan='' ;;
+						''|0|none|off|disabled) vlan=''; vlan_specified=1 ;;
 						[1-9]|[1-9][0-9]|[1-9][0-9][0-9]|[1-3][0-9][0-9][0-9]|40[0-8][0-9]|409[0-4])
 							vlan="$value"
+							vlan_specified=1
 							;;
 						*) echo 'VLAN ID invalido (deve ser entre 1 e 4094)' >&2; exit 2 ;;
 					esac
@@ -341,11 +429,23 @@ handle_network() {
 			esac
 		done
 		[ -n "$iface" ] || { echo 'WAN ausente' >&2; exit 2; }
-		[ -n "$device" ] || device="$(uci -q get "network.$iface.device" || uci -q get "network.$iface.ifname")"
+		prev_dev="$(uci -q get "network.$iface.device" || uci -q get "network.$iface.ifname" || true)"
+		prev_phys_raw="$(uci -q get "network.$iface.ark_phys_port" || printf '%s' "$prev_dev")"
+		prev_ark_vlan="$(uci -q get "network.$iface.ark_vlan" || true)"
+		prev_ark_vlan_dev="$(uci -q get "network.$iface.ark_vlan_device" || true)"
+		prev_ark_vlan_created="$(uci -q get "network.$iface.ark_vlan_created" || true)"
+		prev_saved_base="$(uci -q get "network.$iface.saved_vlan_base_dev" || true)"
+		old_vlan_dev="$prev_ark_vlan_dev"
+		if [ -z "$old_vlan_dev" ] && ! is_swconfig; then
+			case "$prev_dev" in
+				*.[0-9]*) old_vlan_dev="$prev_dev" ;;
+			esac
+		fi
+		[ -n "$device" ] || device="$prev_dev"
 		if [ "$iface" = wan ] && [ "$mode" = lan ]; then
 			native_wan_dev="$(get_physical_wan_dev)"
 			[ "$native_wan_dev" = "5" ] && native_wan_dev="eth0.2"
-			cur_wan_dev="$(uci -q get network.wan.ark_phys_port || uci -q get network.wan.device || uci -q get network.wan.ifname || true)"
+			cur_wan_dev="$(ark_wan_base_phys_dev "$prev_phys_raw")"
 			if [ -n "$cur_wan_dev" ] && [ "$cur_wan_dev" != "$native_wan_dev" ] && [ "$cur_wan_dev" != "wan" ] && [ "$cur_wan_dev" != "eth0.2" ]; then
 				mode=wan
 				device="$native_wan_dev"
@@ -356,11 +456,11 @@ handle_network() {
 		fi
 		ez_backup >/dev/null || { echo 'Falha ao criar backup antes da alteracao WAN' >&2; exit 3; }
 		if [ "$iface" != wan ] && [ "$mode" = lan ]; then
-			old="$(uci -q get "network.$iface.ark_phys_port" || uci -q get "network.$iface.device" || uci -q get "network.$iface.ifname")"
-			if [ -n "$old" ] && [ "$old" != wan ] && [ "$old" != "eth0.2" ]; then
-				ark_ensure_phys_device_mtu "$old" 1500 >/dev/null 2>&1 || true
-				ark_ensure_phys_device_mac "$old" "" >/dev/null 2>&1 || true
-				add_lan_port "$old"
+			old_phys="$(ark_wan_base_phys_dev "$prev_phys_raw")"
+			if [ -n "$old_phys" ] && [ "$old_phys" != wan ] && [ "$old_phys" != "eth0.2" ]; then
+				ark_ensure_phys_device_mtu "$old_phys" 1500 >/dev/null 2>&1 || true
+				ark_ensure_phys_device_mac "$old_phys" "" >/dev/null 2>&1 || true
+				add_lan_port "$old_phys"
 			fi
 			if is_swconfig; then
 				sw_ifname="$(uci -q get "network.$iface.ifname")"
@@ -376,6 +476,7 @@ handle_network() {
 			uci -q delete "network.${iface}_6" 2>/dev/null || true
 			uci -q delete "network.${iface}6" 2>/dev/null || true
 			uci -q delete "network.$iface"
+			ark_cleanup_wan_vlan_device "$iface" "$old_vlan_dev" "" "$prev_ark_vlan_created" "$prev_ark_vlan" "$prev_phys_raw"
 			sqm_del_sec="$(sqm_section_for_network "$iface" 2>/dev/null || printf '%s' "$iface")"
 			uci -q set "sqm.$sqm_del_sec.enabled=0" 2>/dev/null || true
 			uci -q delete "sqm.$sqm_del_sec" 2>/dev/null || true
@@ -395,6 +496,9 @@ handle_network() {
 			uci commit sqm 2>/dev/null || true
 			uci commit mwan3 2>/dev/null || true
 			/etc/init.d/network reload >/dev/null 2>&1 || true
+			if [ -n "$ARK_CLEANED_VLAN_DEV" ] && [ -z "${ARK_ROOT:-}" ] && [ -e "/sys/class/net/$ARK_CLEANED_VLAN_DEV" ]; then
+				ip link del "$ARK_CLEANED_VLAN_DEV" 2>/dev/null || true
+			fi
 			/etc/init.d/firewall reload >/dev/null 2>&1 || true
 			[ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart </dev/null >/dev/null 2>&1 &
 			mwan3_sync_lifecycle </dev/null >/dev/null 2>&1 &
@@ -403,13 +507,26 @@ handle_network() {
 			exit 0
 		fi
 
-		old="$(uci -q get "network.$iface.ark_phys_port" || uci -q get "network.$iface.device" || uci -q get "network.$iface.ifname")"
-		if [ -n "$old" ] && [ "$old" != "$device" ] && [ "$old" != wan ] && [ "$old" != "eth0.2" ]; then
-			ark_ensure_phys_device_mtu "$old" 1500 >/dev/null 2>&1 || true
-			ark_ensure_phys_device_mac "$old" "" >/dev/null 2>&1 || true
-			add_lan_port "$old"
+		old_phys="$(ark_wan_base_phys_dev "$prev_phys_raw")"
+		new_phys="$(ark_wan_base_phys_dev "$device")"
+		if [ "$vlan_specified" = "1" ] && [ -z "$vlan" ] && [ -n "$prev_saved_base" ]; then
+			if [ "$device" = "$prev_dev" ] || [ "$new_phys" = "$prev_saved_base" ]; then
+				new_phys="$prev_saved_base"
+			fi
 		fi
-		[ "$device" != wan ] && remove_lan_port "$device"
+		if ! is_swconfig; then
+			if [ "$new_phys" = "wan" ] && [ ! -e "/sys/class/net/wan" ]; then
+				if [ -e "/sys/class/net/eth1" ]; then
+					new_phys="eth1"
+				fi
+			fi
+		fi
+		if [ -n "$old_phys" ] && [ "$old_phys" != "$new_phys" ] && [ "$old_phys" != wan ] && [ "$old_phys" != "eth0.2" ]; then
+			ark_ensure_phys_device_mtu "$old_phys" 1500 >/dev/null 2>&1 || true
+			ark_ensure_phys_device_mac "$old_phys" "" >/dev/null 2>&1 || true
+			add_lan_port "$old_phys"
+		fi
+		[ -n "$new_phys" ] && [ "$new_phys" != wan ] && remove_lan_port "$new_phys"
 
 		effective_dev="$device"
 		if is_swconfig; then
@@ -440,30 +557,59 @@ handle_network() {
 					effective_dev="eth1"
 				fi
 			fi
-			if [ -n "$vlan" ] && [ "$vlan" -ge 1 ] && [ "$vlan" -le 4094 ] 2>/dev/null; then
-				base_phys="$device"
-				case "$base_phys" in
-					*.*) base_phys="${base_phys%%.*}" ;;
-				esac
-				effective_dev="${base_phys}.${vlan}"
-				existing_vlan_sec=""
-				for ds in $(uci -q show network 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
-					if [ "$(uci -q get "network.$ds.name")" = "$effective_dev" ]; then
-						existing_vlan_sec="$ds"
-						break
+			if [ "$vlan_specified" = "1" ]; then
+				if [ -n "$vlan" ] && [ "$vlan" -ge 1 ] && [ "$vlan" -le 4094 ] 2>/dev/null; then
+					base_phys="$new_phys"
+					effective_dev="${base_phys}.${vlan}"
+					[ -n "$prev_saved_base" ] || uci -q set "network.$iface.saved_vlan_base_dev=$base_phys"
+					existing_vlan_sec=""
+					for ds in $(uci -q show network 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
+						if [ "$(uci -q get "network.$ds.name")" = "$effective_dev" ]; then
+							existing_vlan_sec="$ds"
+							break
+						fi
+					done
+					if [ -z "$existing_vlan_sec" ]; then
+						new_dev_sec="$(uci -q add network device)"
+						uci -q set "network.$new_dev_sec.type=8021q"
+						uci -q set "network.$new_dev_sec.ifname=$base_phys"
+						uci -q set "network.$new_dev_sec.vid=$vlan"
+						uci -q set "network.$new_dev_sec.name=$effective_dev"
+						uci -q set "network.$new_dev_sec.ark_managed=1"
+						uci -q set "network.$new_dev_sec.ark_owner=$iface"
+						uci -q set "network.$iface.ark_vlan_created=1"
+					else
+						[ -n "$(uci -q get "network.$existing_vlan_sec.type" || true)" ] || uci -q set "network.$existing_vlan_sec.type=8021q"
+						[ -n "$(uci -q get "network.$existing_vlan_sec.ifname" || true)" ] || uci -q set "network.$existing_vlan_sec.ifname=$base_phys"
+						[ -n "$(uci -q get "network.$existing_vlan_sec.vid" || true)" ] || uci -q set "network.$existing_vlan_sec.vid=$vlan"
+						if [ "$(uci -q get "network.$existing_vlan_sec.ark_managed" || true)" = "1" ]; then
+							uci -q set "network.$iface.ark_vlan_created=1"
+						else
+							uci -q set "network.$iface.ark_vlan_created=0"
+						fi
 					fi
-				done
-				if [ -z "$existing_vlan_sec" ]; then
-					new_dev_sec="$(uci -q add network device)"
-					uci -q set "network.$new_dev_sec.type=8021q"
-					uci -q set "network.$new_dev_sec.ifname=$base_phys"
-					uci -q set "network.$new_dev_sec.vid=$vlan"
-					uci -q set "network.$new_dev_sec.name=$effective_dev"
+					uci -q set "network.$iface.ark_vlan=$vlan"
+					uci -q set "network.$iface.ark_vlan_device=$effective_dev"
+				else
+					effective_dev="$new_phys"
+					uci -q delete "network.$iface.ark_vlan" 2>/dev/null || true
+					uci -q delete "network.$iface.ark_vlan_device" 2>/dev/null || true
+					uci -q delete "network.$iface.ark_vlan_created" 2>/dev/null || true
+					uci -q delete "network.$iface.saved_vlan_base_dev" 2>/dev/null || true
 				fi
-				uci -q set "network.$iface.ark_vlan=$vlan"
-			else
-				uci -q delete "network.$iface.ark_vlan" 2>/dev/null || true
 			fi
+		fi
+
+		if [ -n "$old_vlan_dev" ] && [ "$old_vlan_dev" != "$effective_dev" ]; then
+			for comp_v6 in $([ "$iface" = wan ] && printf 'wan6 ') "${iface}6" "${iface}_6"; do
+				[ "$(uci -q get "network.$comp_v6")" = "interface" ] || continue
+				comp_dev="$(uci -q get "network.$comp_v6.device" || true)"
+				comp_ifn="$(uci -q get "network.$comp_v6.ifname" || true)"
+				if [ "$comp_dev" = "$old_vlan_dev" ] || [ "$comp_ifn" = "$old_vlan_dev" ]; then
+					[ "$comp_dev" = "$old_vlan_dev" ] && uci -q set "network.$comp_v6.device=$effective_dev"
+					[ "$comp_ifn" = "$old_vlan_dev" ] && uci -q set "network.$comp_v6.ifname=$effective_dev"
+				fi
+			done
 		fi
 
 		uci -q set "network.$iface=interface"
@@ -473,7 +619,11 @@ handle_network() {
 			uci -q set "network.$iface.device=$effective_dev"
 		fi
 		uci -q set "network.$iface.ifname=$effective_dev"
-		[ -n "$device" ] && uci -q set "network.$iface.ark_phys_port=$device"
+		if is_swconfig; then
+			[ -n "$device" ] && uci -q set "network.$iface.ark_phys_port=$device"
+		else
+			[ -n "$new_phys" ] && uci -q set "network.$iface.ark_phys_port=$new_phys"
+		fi
 
 		idx="$(printf '%s' "$iface" | sed 's/[^0-9]//g')"
 		[ -n "$idx" ] || idx=1
@@ -570,8 +720,14 @@ handle_network() {
 			ensure_mwan3_ark_config
 			uci commit mwan3
 		}
+		if [ "$vlan_specified" = "1" ] || [ "$old_phys" != "$new_phys" ]; then
+			ark_cleanup_wan_vlan_device "$iface" "$old_vlan_dev" "$effective_dev" "$prev_ark_vlan_created" "$prev_ark_vlan" "$prev_phys_raw"
+		fi
 		uci commit network
 		/etc/init.d/network reload >/dev/null 2>&1 || true
+		if [ -n "$ARK_CLEANED_VLAN_DEV" ] && [ -z "${ARK_ROOT:-}" ] && [ -e "/sys/class/net/$ARK_CLEANED_VLAN_DEV" ]; then
+			ip link del "$ARK_CLEANED_VLAN_DEV" 2>/dev/null || true
+		fi
 		/etc/init.d/firewall reload >/dev/null 2>&1 || true
 		mwan3_sync_lifecycle </dev/null >/dev/null 2>&1 &
 		starlink_setup_policy_routing >/dev/null 2>&1 || true

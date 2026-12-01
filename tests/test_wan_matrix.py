@@ -1801,6 +1801,140 @@ exit 0
                 txt = fh.read()
             self.assertNotIn("jool -i ark_nat64 instance status >/dev/null", txt, f"Checagem insegura em {path}")
 
+    def test_43_wan_vlan_lifecycle_and_safe_cleanup(self):
+        """[WAN-VLAN] Ciclo de vida completo da VLAN WAN: criacao, troca, desativacao, legado, protecao manual e mode=lan"""
+        def find_8021q_sections(dev_name):
+            out = self.sb.run_sh("uci -q show network").stdout
+            secs = []
+            for line in out.splitlines():
+                if line.endswith("=device"):
+                    sec = line.split(".", 1)[1].split("=", 1)[0]
+                    name = self.sb.uci_get(f"network.{sec}.name")
+                    dtype = self.sb.uci_get(f"network.{sec}.type")
+                    if name == dev_name and dtype == "8021q":
+                        secs.append(sec)
+            return secs
+
+        # Prepara bridge LAN padrao para validar retorno limpo de porta e nao-poluicao com subinterface VLAN
+        self.sb.run_sh(
+            "uci -q set network.br_lan=device && "
+            "uci -q set network.br_lan.type=bridge && "
+            "uci -q set network.br_lan.name=br-lan && "
+            "uci -q add_list network.br_lan.ports=lan1 && "
+            "uci -q add_list network.br_lan.ports=lan2 && "
+            "uci -q set network.lan.device=br-lan && "
+            "uci commit network"
+        )
+
+        # 1. Criacao de VLAN personalizada (eth1 + vlan=100)
+        r1 = self.sb.run_control("wan-save", "iface=wan", "mode=wan", "device=eth1", "proto=dhcp", "metric=10", "vlan=100")
+        self.assertEqual(r1.returncode, 0, f"Falha ao criar VLAN 100: {r1.stderr}")
+        self.assertEqual(self.sb.uci_get("network.wan.device"), "eth1.100")
+        self.assertEqual(self.sb.uci_get("network.wan.ark_phys_port"), "eth1")
+        self.assertEqual(self.sb.uci_get("network.wan.ark_vlan"), "100")
+        self.assertEqual(self.sb.uci_get("network.wan.ark_vlan_device"), "eth1.100")
+        self.assertEqual(self.sb.uci_get("network.wan.ark_vlan_created"), "1")
+        self.assertEqual(self.sb.uci_get("network.wan.saved_vlan_base_dev"), "eth1")
+        secs100 = find_8021q_sections("eth1.100")
+        self.assertEqual(len(secs100), 1, f"Esperado 1 device 8021q eth1.100, achado: {secs100}")
+        self.assertEqual(self.sb.uci_get(f"network.{secs100[0]}.ifname"), "eth1")
+        self.assertEqual(self.sb.uci_get(f"network.{secs100[0]}.vid"), "100")
+        self.assertEqual(self.sb.uci_get(f"network.{secs100[0]}.ark_managed"), "1")
+        self.assertEqual(self.sb.uci_get(f"network.{secs100[0]}.ark_owner"), "wan")
+
+        # 2. Idempotencia (reaplicar vlan=100 sem device_mtu=1508 nao duplica nem apaga secao 8021q)
+        r2 = self.sb.run_control("wan-save", "iface=wan", "mode=wan", "device=eth1", "proto=dhcp", "metric=10", "vlan=100")
+        self.assertEqual(r2.returncode, 0, f"Falha na idempotencia VLAN 100: {r2.stderr}")
+        secs100_2 = find_8021q_sections("eth1.100")
+        self.assertEqual(len(secs100_2), 1)
+        self.assertEqual(self.sb.uci_get(f"network.{secs100_2[0]}.ark_managed"), "1")
+        self.assertEqual(self.sb.uci_get(f"network.{secs100_2[0]}.ark_owner"), "wan")
+
+        # 3. Troca de VLAN ID (100 -> 200) cria eth1.200 e apaga eth1.100 criada pelo ARK
+        r3 = self.sb.run_control("wan-save", "iface=wan", "mode=wan", "device=eth1", "proto=dhcp", "metric=10", "vlan=200")
+        self.assertEqual(r3.returncode, 0, f"Falha ao trocar VLAN 100->200: {r3.stderr}")
+        self.assertEqual(self.sb.uci_get("network.wan.device"), "eth1.200")
+        self.assertEqual(self.sb.uci_get("network.wan.ark_vlan"), "200")
+        self.assertEqual(find_8021q_sections("eth1.100"), [], "VLAN antiga eth1.100 deveria ter sido removida!")
+        self.assertEqual(len(find_8021q_sections("eth1.200")), 1)
+
+        # 4. Desativar VLAN (vlan=), inclusive quando device ainda vier como eth1.200 (payload legado)
+        r4 = self.sb.run_control("wan-save", "iface=wan", "mode=wan", "device=eth1.200", "proto=dhcp", "metric=10", "vlan=")
+        self.assertEqual(r4.returncode, 0, f"Falha ao desativar VLAN 200: {r4.stderr}")
+        self.assertEqual(self.sb.uci_get("network.wan.device"), "eth1")
+        self.assertEqual(self.sb.uci_get("network.wan.ifname"), "eth1")
+        self.assertEqual(self.sb.uci_get("network.wan.ark_phys_port"), "eth1")
+        self.assertIsNone(self.sb.uci_get("network.wan.ark_vlan"))
+        self.assertIsNone(self.sb.uci_get("network.wan.ark_vlan_device"))
+        self.assertIsNone(self.sb.uci_get("network.wan.ark_vlan_created"))
+        self.assertIsNone(self.sb.uci_get("network.wan.saved_vlan_base_dev"))
+        self.assertEqual(find_8021q_sections("eth1.200"), [], "VLAN desativada eth1.200 deveria ter sido apagada!")
+        br_ports = self.sb.uci_get("network.br_lan.ports") or ""
+        self.assertNotIn("eth1.200", br_ports, "Subinterface VLAN jamais deve entrar na bridge LAN!")
+
+        # 5. Limpeza de VLAN legada criada por versao anterior do ARK (anonima sem ark_managed/ark_vlan_created, mas com ark_vlan/ark_phys_port)
+        self.sb.run_sh(
+            "sec=$(uci -q add network device) && "
+            "uci -q set network.$sec.type=8021q && "
+            "uci -q set network.$sec.ifname=eth1 && "
+            "uci -q set network.$sec.vid=300 && "
+            "uci -q set network.$sec.name=eth1.300 && "
+            "uci -q set network.wan.device=eth1.300 && "
+            "uci -q set network.wan.ifname=eth1.300 && "
+            "uci -q set network.wan.ark_phys_port=eth1.300 && "
+            "uci -q set network.wan.ark_vlan=300 && "
+            "uci commit network"
+        )
+        r5 = self.sb.run_control("wan-save", "iface=wan", "mode=wan", "device=eth1", "proto=dhcp", "metric=10", "vlan=")
+        self.assertEqual(r5.returncode, 0, f"Falha ao limpar VLAN legada: {r5.stderr}")
+        self.assertEqual(self.sb.uci_get("network.wan.device"), "eth1")
+        self.assertEqual(self.sb.uci_get("network.wan.ark_phys_port"), "eth1")
+        self.assertEqual(find_8021q_sections("eth1.300"), [], "VLAN legada eth1.300 criada anteriormente deveria ser removida!")
+
+        # 6a. Protecao de device manual pre-existente (nao criado pelo ARK -> ark_vlan_created=0 e NAO deve ser deletado)
+        self.sb.run_sh(
+            "uci -q set network.manual_vlan_50=device && "
+            "uci -q set network.manual_vlan_50.type=8021q && "
+            "uci -q set network.manual_vlan_50.ifname=eth1 && "
+            "uci -q set network.manual_vlan_50.vid=50 && "
+            "uci -q set network.manual_vlan_50.name=eth1.50 && "
+            "uci commit network"
+        )
+        r6a = self.sb.run_control("wan-save", "iface=wan", "mode=wan", "device=eth1", "proto=dhcp", "metric=10", "vlan=50")
+        self.assertEqual(r6a.returncode, 0)
+        self.assertEqual(self.sb.uci_get("network.wan.ark_vlan_created"), "0")
+        r6b = self.sb.run_control("wan-save", "iface=wan", "mode=wan", "device=eth1", "proto=dhcp", "metric=10", "vlan=")
+        self.assertEqual(r6b.returncode, 0)
+        self.assertEqual(self.sb.uci_get("network.wan.device"), "eth1")
+        self.assertEqual(self.sb.uci_get("network.manual_vlan_50.name"), "eth1.50", "Device manual pre-existente nao deve ser apagado!")
+
+        # 6b. Protecao por referencia compartilhada (outra interface usando eth1.150)
+        r6c = self.sb.run_control("wan-save", "iface=wan", "mode=wan", "device=eth1", "proto=dhcp", "metric=10", "vlan=150")
+        self.assertEqual(r6c.returncode, 0)
+        self.sb.run_sh("uci -q set network.iptv=interface && uci -q set network.iptv.proto=dhcp && uci -q set network.iptv.device=eth1.150 && uci commit network")
+        r6d = self.sb.run_control("wan-save", "iface=wan", "mode=wan", "device=eth1", "proto=dhcp", "metric=10", "vlan=")
+        self.assertEqual(r6d.returncode, 0)
+        self.assertEqual(self.sb.uci_get("network.wan.device"), "eth1")
+        self.assertEqual(len(find_8021q_sections("eth1.150")), 1, "Device eth1.150 referenciado por outra interface deve ser preservado!")
+        self.sb.run_sh("uci -q delete network.iptv && uci commit network")
+
+        # 7. Conversao de WAN2 com VLAN ativa (lan4.100) de volta para LAN apaga device e retorna porta limpa lan4 para br-lan
+        r7a = self.sb.run_control("wan-save", "iface=wan2", "mode=wan", "device=lan4", "proto=dhcp", "metric=20", "vlan=100")
+        self.assertEqual(r7a.returncode, 0)
+        self.assertEqual(len(find_8021q_sections("lan4.100")), 1)
+        r7b = self.sb.run_control("wan-save", "iface=wan2", "mode=lan")
+        self.assertEqual(r7b.returncode, 0, f"Falha ao voltar wan2 com VLAN para LAN: {r7b.stderr}")
+        self.assertIsNone(self.sb.uci_get("network.wan2"))
+        self.assertEqual(find_8021q_sections("lan4.100"), [], "Device lan4.100 deveria ter sido apagado ao voltar WAN2 para LAN!")
+        br_ports2 = (self.sb.uci_get("network.br_lan.ports") or "").split()
+        self.assertIn("lan4", br_ports2, "Porta fisica limpa lan4 deveria voltar para br-lan!")
+        self.assertNotIn("lan4.100", br_ports2, "Subinterface lan4.100 nao pode ir para br-lan!")
+
+        # 8. Retrocompatibilidade CLI quando argumento vlan= nao e informado
+        r8 = self.sb.run_control("wan-save", "iface=wan", "proto=dhcp", "device=eth1.10", "metric=10")
+        self.assertEqual(r8.returncode, 0)
+        self.assertEqual(self.sb.uci_get("network.wan.device"), "eth1.10")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 

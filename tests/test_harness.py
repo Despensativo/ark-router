@@ -133,7 +133,7 @@ static int try_fast_uci_get(const char *cfg_dir, int argc, char **argv) {
             while (pl > 0 && (p[pl-1] == '\'' || p[pl-1] == '"')) p[--pl] = '\0';
             int match = 0;
             if (is_anon_target) {
-                if (strcmp(stype, anon_stype) == 0 && *p == '\0') {
+                if (strcmp(stype, anon_stype) == 0) {
                     if (cur_anon_count == anon_target_idx) match = 1;
                     cur_anon_count++;
                 }

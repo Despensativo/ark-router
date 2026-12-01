@@ -5,7 +5,7 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.19"
+ARK_ROUTER_VERSION="2.2.20"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
@@ -2174,7 +2174,9 @@ ark_ensure_phys_device_mac() {
 			# Se a secao device nao tiver outras configuracoes alem de name, limpa secao orfa
 			local dev_mtu="$($uci_cmd get "network.$primary_sec.mtu")"
 			local dev_ports="$($uci_cmd get "network.$primary_sec.ports")"
-			if [ -z "$dev_mtu" ] && [ -z "$dev_ports" ]; then
+			local dev_type="$($uci_cmd get "network.$primary_sec.type")"
+			local dev_vid="$($uci_cmd get "network.$primary_sec.vid")"
+			if [ -z "$dev_mtu" ] && [ -z "$dev_ports" ] && [ -z "$dev_type" ] && [ -z "$dev_vid" ]; then
 				$uci_cmd delete "network.$primary_sec"
 			fi
 		fi

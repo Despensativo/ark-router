@@ -151,20 +151,6 @@ ark_hardware_tune_apply() {
 		[ -x /etc/init.d/cron ] && /etc/init.d/cron reload >/dev/null 2>&1 || true
 	fi
 
-	# Disable OpenWrt's native packet_steering service (which otherwise runs 1000ms after
-	# any interface.* event and overwrites eth0/eth1/phy* rps_cpus with 'f', causing
-	# double-RPS on PPPoE download and invading the dedicated Wi-Fi Core 2).
-	if [ "$(uci -q get network.globals.packet_steering 2>/dev/null)" != "0" ]; then
-		uci -q set network.globals.packet_steering='0'
-		uci commit network 2>/dev/null || true
-	fi
-	if [ -x /etc/init.d/packet_steering ]; then
-		if /etc/init.d/packet_steering enabled >/dev/null 2>&1 || [ -L /etc/rc.d/S25packet_steering ]; then
-			/etc/init.d/packet_steering stop >/dev/null 2>&1 || true
-			/etc/init.d/packet_steering disable >/dev/null 2>&1 || true
-		fi
-	fi
-
 	# Suppress stray Link-Local IPv6 (fe80::) on raw physical/VLAN PPPoE ports (e.g. eth1 / eth1.10 / wan_modem)
 	# so MLD/RS/ICMPv6 multicast never leaks outside the pppoe-wan tunnel toward the ONT.
 	local _w_ifc _w_proto _w_dev _w_parent _net_dirty=0
@@ -419,6 +405,7 @@ ark_hardware_tune_apply() {
 		done
 		ark_hw_apply_iface_latency "$ifname"
 	done
+	command -v ark_sync_packet_steering >/dev/null 2>&1 && ark_sync_packet_steering
 
 	local iface_path iface subq
 	for iface_path in /sys/class/net/*; do

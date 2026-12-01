@@ -1433,8 +1433,9 @@ netwatch_history_json() {
 	netwatch_ensure_config
 	local window="${1:-5m}"
 	local ram_dir now win_sec num_slots slot_sec win_start lbl_mode src_file
-	local tz_off=0 points_json="" outages_json="" first_p=1 first_o=1
+	local tz_off=0 points_json="" outages_json="" events_arr_json="" first_p=1 first_o=1
 	local total_active_samples=0 total_window_drops=0
+	local ev_file open_file ev_arg="" op_arg=""
 	ram_dir="$(_netwatch_ram_dir)"
 	now="$(_netwatch_now)"
 	case "$window" in
@@ -1539,8 +1540,53 @@ netwatch_history_json() {
 		done < "$sampled"
 		rm -f "$sampled" 2>/dev/null || true
 	fi
-	printf '{"window":"%s","window_sec":%s,"slot_sec":%s,"active_samples":%s,"total_drops":%s,"timestamp":%s,"points":[%s],"outages":[%s]}\n' \
-		"$(json_escape "$window")" "$win_sec" "$slot_sec" "$total_active_samples" "$total_window_drops" "$now" "$points_json" "$outages_json"
+	ev_file="${ram_dir}/events.tsv"
+	open_file="${ram_dir}/state/open_incident"
+	[ -s "$ev_file" ] && ev_arg="$ev_file"
+	[ -s "$open_file" ] && op_arg="$open_file"
+	if [ -n "$ev_arg" ] || [ -n "$op_arg" ]; then
+		events_arr_json="$(LC_ALL=C awk -v ws="$win_start" -v now_ts="$now" -v ev_file="$ev_arg" -v op_file="$op_arg" '
+		function ev_type(c) {
+			if (c == "ISP_OUTAGE" || c == "ONT_GATEWAY_DOWN" || c == "LOCAL_LINK_FLAP" || c == "PPPOE_SESSION_RESET") return "I";
+			return "W";
+		}
+		BEGIN {
+			cnt = 0;
+			if (ev_file != "") {
+				while ((getline line < ev_file) > 0) {
+					n = split(line, f, "\t");
+					if (n < 4) continue;
+					sts = f[1] + 0; ets = f[2] + 0; dur = f[3] + 0;
+					if (sts <= 0 || ets < ws || sts > now_ts) continue;
+					if (dur < 1) dur = 1;
+					cnt++;
+					items[cnt] = sprintf("[%d,%d,\"%s\"]", sts, dur, ev_type(f[4]));
+				}
+				close(ev_file);
+			}
+			if (op_file != "") {
+				if ((getline line < op_file) > 0) {
+					n = split(line, f, "|");
+					if (n >= 3) {
+						sts = f[1] + 0;
+						dur = (now_ts - sts + 1);
+						if (dur < 1) dur = 1;
+						if (sts > 0 && now_ts >= ws && sts <= now_ts) {
+							cnt++;
+							items[cnt] = sprintf("[%d,%d,\"%s\"]", sts, dur, ev_type(f[3]));
+						}
+					}
+				}
+				close(op_file);
+			}
+			start_i = (cnt > 2000) ? (cnt - 2000 + 1) : 1;
+			for (i = start_i; i <= cnt; i++) {
+				printf "%s%s", (i == start_i ? "" : ","), items[i];
+			}
+		}' </dev/null 2>/dev/null || true)"
+	fi
+	printf '{"window":"%s","window_sec":%s,"slot_sec":%s,"active_samples":%s,"total_drops":%s,"timestamp":%s,"points":[%s],"outages":[%s],"events":[%s]}\n' \
+		"$(json_escape "$window")" "$win_sec" "$slot_sec" "$total_active_samples" "$total_window_drops" "$now" "$points_json" "$outages_json" "$events_arr_json"
 }
 
 netwatch_config_set() {

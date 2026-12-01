@@ -27,7 +27,7 @@ if (typeof dom !== 'undefined' && dom) {
 	}
 }
 
-const ARK_BUILD_VERSION = '2.2.19';
+const ARK_BUILD_VERSION = '2.2.20';
 if (typeof window !== 'undefined') {
 	window.ARK_BUILD_VERSION = ARK_BUILD_VERSION;
 	window.ARK_VERSION = ARK_BUILD_VERSION;
@@ -126,7 +126,7 @@ function loadDashboardLanguage(lang) {
 		if (typeof document === 'undefined') return resolve();
 		const s = document.createElement('script');
 		s.type = 'text/javascript';
-		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (window.ARK_BUILD_VERSION || '2.2.19'));
+		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (window.ARK_BUILD_VERSION || '2.2.20'));
 		s.src = L.resource('view/equipe-dashboard/i18n.' + targetLang + '.js') + '?v=' + ver;
 		s.onload = function() {
 			if (targetLang === 'en' && window.ARK_I18N_EN) Object.assign(EN, window.ARK_I18N_EN);
@@ -2850,6 +2850,8 @@ const lifecycleMethods = {
 		const isWfAplus=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].waveform_aplus==='0');});
 		const gpToggle=document.getElementById('ex-qos-gaming-ports-toggle'), gpToggleState=document.getElementById('ex-qos-gaming-ports-state');
 		const isGamingPorts=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].gaming_ports==='0');})&&!((data.equipeDashboardConfig&&data.equipeDashboardConfig.settings&&data.equipeDashboardConfig.settings.sqm_gaming_ports==='0'));
+		const psToggle=document.getElementById('ex-qos-packet-steering-toggle'), psToggleState=document.getElementById('ex-qos-packet-steering-state');
+		const isPacketSteering=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].packet_steering==='0');})&&!((data.equipeDashboardConfig&&data.equipeDashboardConfig.settings&&data.equipeDashboardConfig.settings.sqm_packet_steering==='0'));
 		const clatWarnEl=document.getElementById('ex-qos-clat-warning');
 		const curIpv6Mode=(data.equipeDashboardConfig&&data.equipeDashboardConfig.ipv6&&data.equipeDashboardConfig.ipv6.mode)||'';
 		if(clatWarnEl)clatWarnEl.style.display=(!isSatelliteOrAp(data)&&curIpv6Mode==='ipv6_clat')?'flex':'none';
@@ -2862,18 +2864,24 @@ const lifecycleMethods = {
 			if (qosToggleState) qosToggleState.textContent = 'MESTRE GERENCIA';
 			if (wfToggle) { wfToggle.checked = false; wfToggle.disabled = true; }
 			if (gpToggle) { gpToggle.checked = false; gpToggle.disabled = true; }
+			if (psToggle) { psToggle.checked = false; psToggle.disabled = true; }
 		} else {
 			setPill('ex-qos-status',qe?'online':'standby',qe?(isHfscEngine?'ATIVO • HFSC + FQ-CoDel':'ATIVO • CAKE'):'DESLIGADO');
 			const qosCardHeading=document.getElementById('ex-qos-card-heading');
 			if(qosCardHeading)qosCardHeading.textContent=isHfscEngine?'SQM / QoS (HFSC + FQ-CoDel Turbo)':'SQM / QoS (CAKE Layer Cake)';
 			if(qosToggle){qosToggle.checked=qe;qosToggle.disabled=false;}
-			if(qosToggleState)qosToggleState.textContent=qe?'Ligado':'Desligado';
+			if(qosToggleState)qosToggleState.textContent=qe?'Ligado':'Desativado';
 			if(wfToggle&&!wfToggle.disabled){wfToggle.checked=isWfAplus;}
 			if(wfToggleState){wfToggleState.textContent=isWfAplus?'Sobrepõe Ajustes':'Manual';wfToggleState.style.color=isWfAplus?'#34d399':'#94a3b8';}
 			if(gpToggle&&!gpToggle.disabled){gpToggle.checked=isGamingPorts;}
 			if(gpToggleState){
 				gpToggleState.textContent=isGamingPorts?(qe?'ATIVO (Fila < 1 ms)':'Lembrado (Standby)'):'Desativado';
 				gpToggleState.style.color=isGamingPorts?(qe?'#38bdf8':'#fbbf24'):'#94a3b8';
+			}
+			if(psToggle&&!psToggle.disabled){psToggle.checked=isPacketSteering;}
+			if(psToggleState){
+				psToggleState.textContent=isPacketSteering?'ATIVO (RPS Multi-Core)':'Desativado';
+				psToggleState.style.color=isPacketSteering?'#2dd4bf':'#94a3b8';
 			}
 			if(engBtnCake&&engBtnCake.getAttribute('data-busy')!=='1'){
 				engBtnCake.style.background=!isHfscEngine?'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 78, 59, 0.25))':'rgba(15, 23, 42, 0.45)';
@@ -5724,6 +5732,40 @@ const networkMethods = {
 				ui.addNotification(null, E('p', {}, [e.message || String(e)]), 'danger');
 			});
 	},
+	togglePacketSteering: function(input) {
+		if (isSatelliteOrAp(this.currentData)) {
+			if (input) input.checked = false;
+			return Promise.resolve();
+		}
+		const desired = !!(input && input.checked);
+		const stateEl = document.getElementById('ex-qos-packet-steering-state');
+		if (input) input.disabled = true;
+		if (stateEl) stateEl.textContent = 'Aplicando…';
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['sqm-packet-steering', desired ? '1' : '0'])
+			.then(L.bind(function(res) {
+				if (res.code) throw new Error(res.stderr || 'Falha ao alternar Packet Steering Multi-Core');
+				if (input) input.disabled = false;
+				if (stateEl) {
+					stateEl.textContent = desired ? 'ATIVO (RPS Multi-Core)' : 'Desativado';
+					stateEl.style.color = desired ? '#2dd4bf' : '#94a3b8';
+				}
+				const msg = desired
+					? '⚡ Packet Steering Multi-Core ativado (network.globals.packet_steering=1)! Recepção física distribuída entre os núcleos da CPU para máximo throughput Gigabit e menor latência.'
+					: '⏸️ Packet Steering Multi-Core desativado (network.globals.packet_steering=0). Filas RPS físicas retornadas à afinidade manual.';
+				this.triggerImmediateRefresh(msg, 'info');
+			}, this))
+			.catch(function(e) {
+				if (input) {
+					input.disabled = false;
+					input.checked = !desired;
+				}
+				if (stateEl) {
+					stateEl.textContent = !desired ? 'ATIVO (RPS Multi-Core)' : 'Desativado';
+					stateEl.style.color = !desired ? '#2dd4bf' : '#94a3b8';
+				}
+				ui.addNotification(null, E('p', {}, [e.message || String(e)]), 'danger');
+			});
+	},
 	editSqmLimits: function(presetDown, presetUp){
 		if (isSatelliteOrAp(this.currentData)) {
 			ui.showModal(_t('Blindagem de Ponto de Acesso'), [
@@ -5761,6 +5803,9 @@ const networkMethods = {
 			});
 			const initialGamingPorts = (audit.gaming_ports_enabled !== false) && !profiles.some(function(p) {
 				return sqm[p.section] && sqm[p.section].gaming_ports === '0';
+			});
+			const initialPacketSteering = (audit.packet_steering_enabled !== false) && !profiles.some(function(p) {
+				return sqm[p.section] && sqm[p.section].packet_steering === '0';
 			});
 			let selectedModalEngine = (audit.sqm_engine === 'hfsc_fq_codel' || profiles.some(function(p) {
 				const q = sqm[p.section];
@@ -6008,6 +6053,7 @@ const networkMethods = {
 					editors.forEach(function(ed) { ed.applyAplusLock(on); });
 				}
 			});
+			modalWaveformInput.checked = !!initialWaveformAplus;
 			const modalWaveformState = E('strong', {
 				class: 'ex-device-switch-state',
 				style: 'color: ' + (initialWaveformAplus ? '#34d399' : '#94a3b8') + '; font-size: 12px;'
@@ -6238,6 +6284,7 @@ const networkMethods = {
 					modalGamingPortsState.style.color = on ? '#38bdf8' : '#94a3b8';
 				}
 			});
+			modalGamingPortsInput.checked = !!initialGamingPorts;
 			const modalGamingPortsState = E('strong', {
 				class: 'ex-device-switch-state',
 				style: 'color: ' + (initialGamingPorts ? '#38bdf8' : '#94a3b8') + '; font-size: 12px;'
@@ -6261,6 +6308,43 @@ const networkMethods = {
 					E('div', { class: 'ex-device-switch-control' }, [
 						modalGamingPortsState,
 						E('label', { class: 'ex-switch' }, [modalGamingPortsInput, E('span', { class: 'ex-switch-slider' })])
+					])
+				])
+			]);
+
+			const modalPacketSteeringInput = E('input', {
+				type: 'checkbox',
+				checked: initialPacketSteering ? '' : null,
+				change: function(ev) {
+					const on = !!ev.currentTarget.checked;
+					modalPacketSteeringState.textContent = on ? 'ATIVO (RPS Multi-Core)' : 'Desativado';
+					modalPacketSteeringState.style.color = on ? '#2dd4bf' : '#94a3b8';
+				}
+			});
+			modalPacketSteeringInput.checked = !!initialPacketSteering;
+			const modalPacketSteeringState = E('strong', {
+				class: 'ex-device-switch-state',
+				style: 'color: ' + (initialPacketSteering ? '#2dd4bf' : '#94a3b8') + '; font-size: 12px;'
+			}, [initialPacketSteering ? 'ATIVO (RPS Multi-Core)' : 'Desativado']);
+
+			const packetSteeringBanner = E('div', {
+				style: 'margin-bottom: 14px; padding: 12px 14px; border-radius: 12px; background: linear-gradient(135deg, rgba(20, 184, 166, 0.12), rgba(56, 189, 248, 0.08)); border: 1px solid rgba(45, 212, 191, 0.35);'
+			}, [
+				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;' }, [
+					E('div', { style: 'flex: 1 1 260px; min-width: 0;' }, [
+						E('div', { style: 'display: flex; align-items: center; flex-wrap: wrap; gap: 8px;' }, [
+							E('strong', { style: 'color: #2dd4bf; font-size: 13.5px;' }, ['⚡ Packet Steering Multi-Core (RPS Físico WAN/LAN)']),
+							E('span', {
+								style: 'font-size: 10.5px; font-weight: 700; color: #99f6e4; padding: 2px 8px; border-radius: 6px; background: rgba(20, 184, 166, 0.18); border: 1px solid rgba(45, 212, 191, 0.38);'
+							}, ['network.globals.packet_steering=1'])
+						]),
+						E('small', { class: 'ex-muted', style: 'display: block; margin-top: 3px; line-height: 1.4;' }, [
+							'Distribui a recepção física (eth0/eth1 e portas LAN) entre os múltiplos núcleos da CPU antes do desencapsulamento VLAN/PPPoE, destravando o download Gigabit e reduzindo a latência sob carga. Ativo por padrão.'
+						])
+					]),
+					E('div', { class: 'ex-device-switch-control' }, [
+						modalPacketSteeringState,
+						E('label', { class: 'ex-switch' }, [modalPacketSteeringInput, E('span', { class: 'ex-switch-slider' })])
 					])
 				])
 			]);
@@ -6351,6 +6435,7 @@ const networkMethods = {
 				modalEngineBanner,
 				waveformAplusBanner,
 				gamingPortsBanner,
+				packetSteeringBanner,
 				dscpMatrixBanner,
 				speedtestBanner,
 				flowOffloadNotice,
@@ -6359,7 +6444,7 @@ const networkMethods = {
 				guestSection,
 				E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(ev){
 			const btn = ev.currentTarget;
-			const args=['sqm-save-v2', 'waveform_aplus=' + (modalWaveformInput.checked ? '1' : '0'), 'sqm_engine=' + selectedModalEngine, 'gaming_ports=' + (modalGamingPortsInput.checked ? '1' : '0')];let invalid=false;
+			const args=['sqm-save-v2', 'waveform_aplus=' + (modalWaveformInput.checked ? '1' : '0'), 'sqm_engine=' + selectedModalEngine, 'gaming_ports=' + (modalGamingPortsInput.checked ? '1' : '0'), 'packet_steering=' + (modalPacketSteeringInput.checked ? '1' : '0')];let invalid=false;
 			editors.forEach(function(editor){
 				const profile=editor.profile;
 				const dRaw=String(editor.download.node.value||'').trim();
@@ -6437,8 +6522,40 @@ const networkMethods = {
 			const whichNum = which.replace(/\D/g,'') || '1';
 			const whichLabel = 'WAN' + whichNum;
 			const makeSelect=function(value,items){const s=E('select',{class:'cbi-input-select'},items.map(function(i){return E('option',{value:i[0]},[i[1]]);}));s.value=value;return s;};
-			const detectedDev=cfg.device||((iface((this.currentData||{}).interfaces,which)||{}).l3_device)||((iface((this.currentData||{}).interfaces,which)||{}).device)||'';
-			const targetDev=(!isPrimary&&preferredDevice)?preferredDevice:detectedDev;
+			const rawDev=cfg.device||cfg.ifname||((iface((this.currentData||{}).interfaces,which)||{}).device)||((iface((this.currentData||{}).interfaces,which)||{}).l3_device)||'';
+			const hasSwitchVlan = Object.keys(net).some(function(k){ return net[k] && net[k]['.type'] === 'switch_vlan'; });
+			let vlanDevSec = null;
+			for (let k in net) {
+				const sec = net[k];
+				if (sec && sec['.type'] === 'device' && sec.type === '8021q' && sec.name === rawDev) {
+					vlanDevSec = sec;
+					break;
+				}
+			}
+			const isSwconfigVlan = hasSwitchVlan && /^eth0\.[0-9]+$/.test(rawDev) && !vlanDevSec;
+			let currentVlan = '';
+			if (cfg && /^[1-9][0-9]*$/.test(String(cfg.ark_vlan || ''))) {
+				currentVlan = String(cfg.ark_vlan);
+			} else if (vlanDevSec && /^[1-9][0-9]*$/.test(String(vlanDevSec.vid || ''))) {
+				currentVlan = String(vlanDevSec.vid);
+			} else if (!isSwconfigVlan && /^[^.]+\.([1-9][0-9]*)$/.test(rawDev)) {
+				currentVlan = rawDev.split('.')[1];
+			}
+			let basePhysDev = '';
+			if (!isPrimary && preferredDevice) {
+				basePhysDev = preferredDevice;
+			} else if (cfg && cfg.saved_vlan_base_dev) {
+				basePhysDev = cfg.saved_vlan_base_dev;
+			} else if (vlanDevSec && vlanDevSec.ifname) {
+				basePhysDev = vlanDevSec.ifname;
+			} else if (cfg && cfg.ark_phys_port) {
+				basePhysDev = (!isSwconfigVlan && /^([^.]+)\.[0-9]+$/.test(cfg.ark_phys_port)) ? cfg.ark_phys_port.split('.')[0] : cfg.ark_phys_port;
+			} else if (!isSwconfigVlan && /^([^.]+)\.[0-9]+$/.test(rawDev)) {
+				basePhysDev = rawDev.split('.')[0];
+			} else {
+				basePhysDev = rawDev;
+			}
+			const targetDev = basePhysDev;
 			const chosenPortLabel = portLabel(targetDev || (!isPrimary ? 'lan1' : 'eth1'));
 			const isPrimaryOnLanPort = isPrimary && /^lan[1-4]$/i.test(String(targetDev || ''));
 			const nativeWanPort = (function(d) {
@@ -6479,6 +6596,15 @@ const networkMethods = {
 			const dnsList=Array.isArray(cfg.dns)?cfg.dns:String(cfg.dns||'1.1.1.1 8.8.8.8').split(/\s+/);
 			const dns1=E('input',{class:'cbi-input-text',value:dnsList[0]||'1.1.1.1'}), dns2=E('input',{class:'cbi-input-text',value:dnsList[1]||'8.8.8.8'}), dns3=E('input',{class:'cbi-input-text',value:dnsList[2]||'',placeholder:'opcional'});
 			let clonedMac=cfg.macaddr||'';
+			if(!clonedMac && rawDev) {
+				for(let k in net) {
+					const sec = net[k];
+					if(sec && (sec['.type'] === 'device' || sec.name) && sec.name === rawDev && sec.macaddr) {
+						clonedMac = sec.macaddr;
+						break;
+					}
+				}
+			}
 			if(!clonedMac && targetDev) {
 				for(let k in net) {
 					const sec = net[k];
@@ -6751,27 +6877,10 @@ const networkMethods = {
 				savePromptBox
 			]);
 
-			let currentVlan = (cfg && (cfg.ark_vlan || (cfg.device && cfg.device.indexOf('.') !== -1 && cfg.device.split('.')[1]))) || '';
-			const vlanPreset = E('select', {
-				class: 'cbi-input-select',
-				'aria-label': 'Tag de VLAN da Operadora / Fibra',
-				change: function() {
-					if (vlanPreset.value === 'custom') {
-						vlanCustomWrap.style.display = 'block';
-						vlanCustomInput.focus();
-					} else {
-						vlanCustomWrap.style.display = 'none';
-						vlanCustomInput.value = vlanPreset.value;
-					}
-				}
-			}, [
-				E('option', { value: '' }, ['Nenhuma (Sem VLAN • Padrão)']),
-				E('option', { value: '10' }, ['Vivo Fibra (VLAN 10)']),
-				E('option', { value: '35' }, ['Claro / NET Fibra (VLAN 35)']),
-				E('option', { value: '85' }, ['Oi Fibra (VLAN 85)']),
-				E('option', { value: '40' }, ['TIM Live Fibra (VLAN 40)']),
-				E('option', { value: 'custom' }, ['Outra VLAN personalizada (1-4094)…'])
-			]);
+			const activeVlanDev = (cfg && cfg.ark_vlan_device) || (currentVlan ? ((rawDev && rawDev.indexOf('.') !== -1) ? rawDev : ((targetDev || (!isPrimary ? 'lan1' : 'eth1')) + '.' + currentVlan)) : '');
+			const vlanRemoveNotice = E('small', {
+				style: 'display: none; margin-top: 6px; color: #f59e0b; line-height: 1.35;'
+			}, [currentVlan ? _t('Ao salvar, a VLAN %s (%s) será removida.').replace('%s', currentVlan).replace('%s', activeVlanDev) : '']);
 
 			const vlanCustomInput = E('input', {
 				type: 'number',
@@ -6790,17 +6899,37 @@ const networkMethods = {
 				vlanCustomInput
 			]);
 
-			if (currentVlan) {
-				if (['10', '35', '85', '40'].indexOf(String(currentVlan)) !== -1) {
-					vlanPreset.value = String(currentVlan);
-				} else {
-					vlanPreset.value = 'custom';
-					vlanCustomWrap.style.display = 'block';
+			const vlanPreset = E('select', {
+				class: 'cbi-input-select',
+				'aria-label': 'Tag de VLAN da Operadora / Fibra'
+			}, [
+				E('option', { value: '' }, ['Desativado']),
+				E('option', { value: 'custom' }, ['Personalizado'])
+			]);
+
+			const syncVlanControls = function() {
+				const isCustom = (vlanPreset.value === 'custom');
+				vlanCustomWrap.style.display = isCustom ? 'block' : 'none';
+				vlanRemoveNotice.style.display = (!isCustom && currentVlan) ? 'block' : 'none';
+			};
+
+			vlanPreset.addEventListener('change', function() {
+				syncVlanControls();
+				if (vlanPreset.value === 'custom') {
+					vlanCustomInput.focus();
 				}
+			});
+
+			if (currentVlan) {
+				vlanPreset.value = 'custom';
+				vlanCustomInput.value = currentVlan;
+			} else {
+				vlanPreset.value = '';
 			}
+			syncVlanControls();
 
 			const field=function(label,node,hint,extraClass){return E('label',{class:'ex-wan-edit-field'+(extraClass?(' '+extraClass):'')},[E('span',{},[label]),node,(hint instanceof Node)?hint:(hint?E('small',{class:'ex-muted'},[hint]):'')]);};
-			const vlanField = field('VLAN de Internet (Operadora)', E('div', {}, [vlanPreset, vlanCustomWrap]), 'Necessário em conexões de fibra com modem em Bridge (ex: Vivo VLAN 10, Claro VLAN 35).');
+			const vlanField = field('VLAN de Internet (Operadora)', E('div', {}, [vlanPreset, vlanCustomWrap, vlanRemoveNotice]), 'Necessário em conexões de fibra com modem em Bridge quando a operadora exige tag VLAN.');
 			const pppoeBlock=E('div',{class:'ex-wan-proto-block'},[
 				pppoeProfileBar,
 				field('Usuário PPPoE',username),
@@ -6832,6 +6961,8 @@ const networkMethods = {
 					}
 				}
 				proto.disabled=lanMode;
+				vlanPreset.disabled=lanMode;
+				vlanCustomInput.disabled=lanMode;
 				pppoeBlock.style.display=(!lanMode&&proto.value==='pppoe')?'contents':'none';
 				staticBlock.style.display=(!lanMode&&proto.value==='static')?'contents':'none';
 				const optWrap = document.querySelector('.ex-wan-opt-wrap');
@@ -6901,17 +7032,19 @@ const networkMethods = {
 						}
 						const chosenIpv6 = ipv6Input.checked ? '1' : '0';
 						const chosenDelegate = (ipv6Input.checked && delegateInput.checked) ? '1' : '0';
-						const chosenVlan = (vlanPreset.value === 'custom' ? vlanCustomInput.value.trim() : vlanPreset.value.trim());
-						if (chosenVlan) {
-							const vNum = parseInt(chosenVlan, 10);
+						let chosenVlan = '';
+						if (vlanPreset.value === 'custom') {
+							const rawVlan = vlanCustomInput.value.trim();
+							const vNum = /^[1-9][0-9]*$/.test(rawVlan) ? parseInt(rawVlan, 10) : 0;
 							if (!vNum || vNum < 1 || vNum > 4094) {
 								if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = 'Confirmar alteração'; }
 								ui.addNotification(null, E('p', {}, ['VLAN ID inválido. Deve ser um número entre 1 e 4094.']), 'warning');
 								return;
 							}
+							chosenVlan = String(vNum);
 						}
 						const dns = [dns1.value.trim(), dns2.value.trim(), dns3.value.trim()].filter(Boolean).join(' ');
-						const args = ['wan-save', 'iface=' + which, 'mode=' + role.value, 'device=' + device.value, 'proto=' + proto.value, 'metric=' + chosenMetric, 'ipv6=' + chosenIpv6, 'delegate=' + chosenDelegate, 'username=' + username.value, 'password=' + password.value, 'ipaddr=' + ipaddr.value, 'netmask=' + netmask.value, 'gateway=' + gateway.value, 'dns=' + dns, 'macaddr=' + macaddr.value.trim(), 'modem_ip=' + modemIp.value.trim(), 'vlan=' + (chosenVlan || '')];
+						const args = ['wan-save', 'iface=' + which, 'mode=' + role.value, 'device=' + device.value, 'proto=' + proto.value, 'metric=' + chosenMetric, 'ipv6=' + chosenIpv6, 'delegate=' + chosenDelegate, 'username=' + username.value, 'password=' + password.value, 'ipaddr=' + ipaddr.value, 'netmask=' + netmask.value, 'gateway=' + gateway.value, 'dns=' + dns, 'macaddr=' + macaddr.value.trim(), 'modem_ip=' + modemIp.value.trim(), 'vlan=' + chosenVlan];
 						return fs.exec('/usr/sbin/equipe-dashboard-control', args)
 							.then(checkControlResult)
 							.then(function(r) {
@@ -23716,77 +23849,429 @@ const netwatchMethods = {
 			medianGapSec: medianGapSec
 		};
 	},
-	_netwatchRenderTimelineSvg: function(points, inspectEl) {
+	_netwatchIsAggregated: function(pts, slotSec) {
+		if (Number(slotSec) >= 15) return true;
+		return Array.isArray(pts) && pts.some(function(p) { return (Number(p.samples) || 0) >= 15; });
+	},
+	_netwatchLossColor: function(loss) {
+		const l = Number(loss) || 0;
+		if (l >= 15) return '#ef4444';
+		if (l >= 3) return '#f97316';
+		return '#f59e0b';
+	},
+	_netwatchFmtClock: function(epoch, withSec) {
+		const ep = Number(epoch);
+		if (!Number.isFinite(ep) || ep <= 0) return '—';
+		const d = new Date(ep * 1000);
+		if (Number.isNaN(d.getTime())) return '—';
+		const pad = function(n) { return n < 10 ? '0' + n : String(n); };
+		return pad(d.getHours()) + ':' + pad(d.getMinutes()) + (withSec ? (':' + pad(d.getSeconds())) : '');
+	},
+	_netwatchAnalyzeCadence: function(rawEvents, fallbackIncidents) {
+		const evList = [];
+		const pushEv = function(ts, dur, tp) {
+			const t = Number(ts);
+			if (!Number.isFinite(t) || t <= 0) return;
+			evList.push({ ts: t, dur: Math.max(1, Number(dur) || 1), type: tp === 'I' ? 'I' : 'W' });
+		};
+		if (Array.isArray(rawEvents) && rawEvents.length) {
+			rawEvents.forEach(function(e) {
+				if (Array.isArray(e)) pushEv(e[0], e[1], e[2]);
+				else if (e && typeof e === 'object') {
+					const tp = (e.type === 'I' || e.code === 'ISP_OUTAGE' || e.code === 'ONT_GATEWAY_DOWN' || e.code === 'LOCAL_LINK_FLAP' || e.code === 'PPPOE_SESSION_RESET') ? 'I' : 'W';
+					pushEv(e.ts || e.start_ts, e.dur || e.duration_sec, tp);
+				}
+			});
+		} else if (Array.isArray(fallbackIncidents) && fallbackIncidents.length) {
+			fallbackIncidents.forEach(function(e) {
+				const tp = (e.code === 'ISP_OUTAGE' || e.code === 'ONT_GATEWAY_DOWN' || e.code === 'LOCAL_LINK_FLAP' || e.code === 'PPPOE_SESSION_RESET') ? 'I' : 'W';
+				pushEv(e.start_ts, e.duration_sec, tp);
+			});
+		}
+		evList.sort(function(a, b) { return a.ts - b.ts; });
+		const sevEvents = evList.filter(function(e) { return e.type === 'I'; });
+		const cadenceEvents = sevEvents.length >= 2 ? sevEvents : evList;
+		const intervals = [];
+		const durs = cadenceEvents.map(function(e) { return e.dur; }).sort(function(a, b) { return a - b; });
+		for (let i = 1; i < cadenceEvents.length; i++) {
+			const dt = cadenceEvents[i].ts - cadenceEvents[i - 1].ts;
+			if (dt > 0) intervals.push(dt);
+		}
+		let medianDt = 0;
+		if (intervals.length) {
+			const sInt = intervals.slice().sort(function(a, b) { return a - b; });
+			medianDt = sInt[Math.floor(sInt.length / 2)];
+		}
+		const typicalDurSec = durs.length ? durs[Math.floor(durs.length / 2)] : 0;
+		const tol1 = Math.max(5, medianDt * 0.08);
+		const tol2 = Math.max(8, medianDt * 0.10);
+		let fundamentalHits = 0;
+		let harmonic2Hits = 0;
+		const dtPoints = [];
+		for (let i = 1; i < cadenceEvents.length; i++) {
+			const dt = cadenceEvents[i].ts - cadenceEvents[i - 1].ts;
+			if (dt <= 0) continue;
+			const isFund = medianDt > 0 && Math.abs(dt - medianDt) <= tol1;
+			const isHarmonic = medianDt > 0 && Math.abs(dt - 2 * medianDt) <= tol2;
+			if (isFund) fundamentalHits++;
+			else if (isHarmonic) harmonic2Hits++;
+			dtPoints.push({
+				ts: cadenceEvents[i].ts,
+				dt: dt,
+				dur: cadenceEvents[i].dur,
+				isFund: isFund,
+				isHarmonic: isHarmonic
+			});
+		}
+		const periodicLockPct = intervals.length ? Math.round(((fundamentalHits + harmonic2Hits) * 100) / intervals.length) : 0;
+		return {
+			evList: evList,
+			sevEvents: sevEvents,
+			cadenceEvents: cadenceEvents,
+			dtPoints: dtPoints,
+			totalEvents: cadenceEvents.length,
+			totalIntervals: intervals.length,
+			medianDt: medianDt,
+			typicalDurSec: typicalDurSec,
+			fundamentalHits: fundamentalHits,
+			harmonic2Hits: harmonic2Hits,
+			periodicLockPct: periodicLockPct
+		};
+	},
+	_netwatchGetLoupeRange: function(pts, cadence, histObj) {
+		const winSec = Number(histObj && histObj.window_sec) || 3600;
+		const loupeSpan = (winSec <= 3600) ? 300 : 600;
+		const dataEndTs = Number(histObj && histObj.timestamp) || (pts.length ? Number(pts[pts.length - 1].ts) : 0);
+		const dataStartTs = dataEndTs - winSec;
+		let zoomEnd = dataEndTs;
+		let zoomStart = Math.max(dataStartTs, dataEndTs - loupeSpan);
+		let isCustom = false;
+		const zc = Number(this._netwatchZoomCenterTs) || 0;
+		if (zc > 0 && zc >= dataStartTs && zc <= dataEndTs) {
+			isCustom = true;
+			zoomStart = Math.max(dataStartTs, Math.round(zc - loupeSpan * 0.5));
+			zoomEnd = Math.min(dataEndTs, zoomStart + loupeSpan);
+			if (zoomEnd - zoomStart < loupeSpan) zoomStart = Math.max(dataStartTs, zoomEnd - loupeSpan);
+		} else if (cadence && cadence.cadenceEvents && cadence.cadenceEvents.length) {
+			const hasRecent = cadence.cadenceEvents.some(function(e) { return e.ts >= zoomStart && e.ts <= zoomEnd; });
+			if (!hasRecent) {
+				const lastEvTs = cadence.cadenceEvents[cadence.cadenceEvents.length - 1].ts;
+				zoomEnd = Math.min(dataEndTs, lastEvTs + Math.round(loupeSpan * 0.15));
+				zoomStart = Math.max(dataStartTs, zoomEnd - loupeSpan);
+			}
+		}
+		return {
+			dataStartTs: dataStartTs,
+			dataEndTs: dataEndTs,
+			winSpan: Math.max(1, dataEndTs - dataStartTs),
+			zoomStart: zoomStart,
+			zoomEnd: zoomEnd,
+			loupeSpan: Math.max(1, zoomEnd - zoomStart),
+			isCustom: isCustom
+		};
+	},
+	_netwatchRenderTimelineSvg: function(points, inspectEl, slotSec, histObj) {
 		const pts = Array.isArray(points) ? points : [];
 		if (!pts.length) {
 			return E('div', { class: 'ex-netwatch-empty-chart' }, ['Aguardando amostras em 1s para desenhar a linha do tempo de interrupções.']);
 		}
-		const W = 760, H = 58, topPad = 6, plotH = 36, n = pts.length, segW = W / n;
+		const W = 760, padL = 48, padR = 18;
+		const plotW = W - padL - padR, n = pts.length;
+		const isAgg = this._netwatchIsAggregated(pts, slotSec);
+		const rawEvents = (histObj && Array.isArray(histObj.events)) ? histObj.events : [];
+		const fallbackInc = (this._netwatchLastStatus && Array.isArray(this._netwatchLastStatus.incidents)) ? this._netwatchLastStatus.incidents : [];
+		const cadence = this._netwatchAnalyzeCadence(rawEvents, fallbackInc);
+		const useLoupe = (isAgg && cadence.evList.length > 0 && (Number(histObj && histObj.timestamp) > 0 || pts.length > 0));
 		const ns = 'http://www.w3.org/2000/svg';
 		const svg = document.createElementNS(ns, 'svg');
-		svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
 		svg.setAttribute('class', 'ex-netwatch-timeline-svg');
 
-		const dropMap = {};
-		const analysis = this._netwatchAnalyzeDrops(pts);
-		analysis.clusters.forEach(function(c) {
-			for (let k = c.startIdx; k <= c.endIdx; k++) {
-				dropMap[k] = c;
+		if (useLoupe) {
+			const H = 82, topPad = 20, plotH = 38, baseY = topPad + plotH;
+			svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+			const rng = this._netwatchGetLoupeRange(pts, cadence, histObj);
+			const span = rng.loupeSpan;
+			const inLoupe = cadence.evList.filter(function(e) { return e.ts + e.dur >= rng.zoomStart && e.ts <= rng.zoomEnd; });
+			const inLoupeSev = inLoupe.filter(function(e) { return e.type === 'I'; });
+			const calloutEvs = inLoupeSev.length >= 2 ? inLoupeSev : inLoupe;
+
+			const hdrL = document.createElementNS(ns, 'text');
+			hdrL.setAttribute('x', String(padL));
+			hdrL.setAttribute('y', '12');
+			hdrL.setAttribute('fill', '#38bdf8');
+			hdrL.setAttribute('font-size', '10');
+			hdrL.setAttribute('font-weight', '700');
+			hdrL.textContent = '🔍 Lupa 1s (' + this._netwatchFmtClock(rng.zoomStart, false) + '–' + this._netwatchFmtClock(rng.zoomEnd, false) + ')' +
+				(rng.isCustom ? ' • Horário selecionado' : ' • Recorte ao vivo');
+			svg.appendChild(hdrL);
+
+			const hdrR = document.createElementNS(ns, 'text');
+			hdrR.setAttribute('x', String(W - padR));
+			hdrR.setAttribute('y', '12');
+			hdrR.setAttribute('text-anchor', 'end');
+			hdrR.setAttribute('fill', '#fde68a');
+			hdrR.setAttribute('font-size', '9.5');
+			hdrR.setAttribute('font-weight', '600');
+			hdrR.textContent = calloutEvs.length + ' pausa(s) no recorte' + (cadence.medianDt ? (' • intervalo ~' + cadence.medianDt + 's') : '');
+			svg.appendChild(hdrR);
+
+			const g1 = document.createElementNS(ns, 'text');
+			g1.setAttribute('x', String(padL - 6));
+			g1.setAttribute('y', String(topPad + 17));
+			g1.setAttribute('text-anchor', 'end');
+			g1.setAttribute('fill', '#38bdf8');
+			g1.setAttribute('font-size', '9');
+			g1.setAttribute('font-weight', '700');
+			g1.textContent = 'Lupa';
+			svg.appendChild(g1);
+
+			const g2 = document.createElementNS(ns, 'text');
+			g2.setAttribute('x', String(padL - 6));
+			g2.setAttribute('y', String(topPad + 29));
+			g2.setAttribute('text-anchor', 'end');
+			g2.setAttribute('fill', '#94a3b8');
+			g2.setAttribute('font-size', '9');
+			g2.textContent = '1s';
+			svg.appendChild(g2);
+
+			// Continuous 1s healthy green baseline
+			const baseBar = document.createElementNS(ns, 'rect');
+			baseBar.setAttribute('x', String(padL));
+			baseBar.setAttribute('y', String(topPad + 19));
+			baseBar.setAttribute('width', String(plotW));
+			baseBar.setAttribute('height', String(plotH - 19));
+			baseBar.setAttribute('rx', '2');
+			baseBar.setAttribute('fill', 'rgba(16,185,129,0.36)');
+			svg.appendChild(baseBar);
+
+			const self = this;
+			// Dimension callouts between consecutive drops (drawn before pillars so pillars stay crisp on top)
+			for (let i = 1; i < calloutEvs.length; i++) {
+				const prevEv = calloutEvs[i - 1];
+				const curEv = calloutEvs[i];
+				const dt = curEv.ts - prevEv.ts;
+				const x1 = padL + ((prevEv.ts - rng.zoomStart) / span) * plotW;
+				const x2 = padL + ((curEv.ts - rng.zoomStart) / span) * plotW;
+				const gapPx = x2 - x1;
+				if (gapPx < 28 || dt <= 0) continue;
+
+				const line = document.createElementNS(ns, 'line');
+				line.setAttribute('x1', Math.max(padL, x1 + 4).toFixed(1));
+				line.setAttribute('x2', Math.min(W - padR, x2 - 4).toFixed(1));
+				line.setAttribute('y1', String(topPad + 10));
+				line.setAttribute('y2', String(topPad + 10));
+				line.setAttribute('stroke', '#f59e0b');
+				line.setAttribute('stroke-width', '1.1');
+				line.setAttribute('stroke-dasharray', '3 2');
+				svg.appendChild(line);
+
+				const lblStr = dt + 's';
+				const pw = Math.max(24, lblStr.length * 5.8 + 8);
+				const xm = (x1 + x2) * 0.5;
+				const px = Math.min(W - padR - pw, Math.max(padL, xm - pw * 0.5));
+				const pill = document.createElementNS(ns, 'rect');
+				pill.setAttribute('x', px.toFixed(1));
+				pill.setAttribute('y', String(topPad + 3));
+				pill.setAttribute('width', pw.toFixed(1));
+				pill.setAttribute('height', '13');
+				pill.setAttribute('rx', '3.5');
+				pill.setAttribute('fill', 'rgba(15,23,42,0.92)');
+				pill.setAttribute('stroke', '#f59e0b');
+				pill.setAttribute('stroke-width', '0.9');
+				svg.appendChild(pill);
+
+				const ptTxt = document.createElementNS(ns, 'text');
+				ptTxt.setAttribute('x', (px + pw * 0.5).toFixed(1));
+				ptTxt.setAttribute('y', String(topPad + 12.5));
+				ptTxt.setAttribute('text-anchor', 'middle');
+				ptTxt.setAttribute('fill', '#fde68a');
+				ptTxt.setAttribute('font-size', '8.5');
+				ptTxt.setAttribute('font-weight', '700');
+				ptTxt.textContent = lblStr;
+				svg.appendChild(ptTxt);
 			}
-		});
+
+			// Draw individual 1s event pillars + exact timestamps
+			let lastClkRight = padL + 42;
+			inLoupe.forEach(function(ev) {
+				const rawX = padL + ((ev.ts - rng.zoomStart) / span) * plotW;
+				const barW = Math.max(ev.type === 'I' ? 4.5 : 3.0, (ev.dur / span) * plotW);
+				const barX = Math.min(W - padR - barW, Math.max(padL, rawX));
+				const barH = ev.type === 'I' ? plotH : Math.round(plotH * 0.58);
+				const barY = baseY - barH;
+				const rect = document.createElementNS(ns, 'rect');
+				rect.setAttribute('x', barX.toFixed(2));
+				rect.setAttribute('y', String(barY));
+				rect.setAttribute('width', barW.toFixed(2));
+				rect.setAttribute('height', String(barH));
+				rect.setAttribute('rx', '1');
+				rect.setAttribute('fill', ev.type === 'I' ? '#ef4444' : '#f59e0b');
+				svg.appendChild(rect);
+
+				const clk = self._netwatchFmtClock(ev.ts, true);
+				const desc = clk + ' • ' + (ev.type === 'I' ? 'Queda total/ISP' : 'Oscilação/UDP') + ' • Duração: ' + ev.dur + 's';
+				const titleEl = document.createElementNS(ns, 'title');
+				titleEl.textContent = desc;
+				rect.appendChild(titleEl);
+				const showInspect = function() {
+					if (inspectEl) inspectEl.textContent = desc;
+				};
+				rect.addEventListener('mouseenter', showInspect);
+				rect.addEventListener('click', showInspect);
+
+				if (ev.type === 'I' && barX >= lastClkRight && barX <= (W - padR - 46)) {
+					const tLbl = document.createElementNS(ns, 'text');
+					tLbl.setAttribute('x', (barX + barW * 0.5).toFixed(1));
+					tLbl.setAttribute('y', String(H - 6));
+					tLbl.setAttribute('text-anchor', 'middle');
+					tLbl.setAttribute('fill', '#fca5a5');
+					tLbl.setAttribute('font-size', '8.5');
+					tLbl.setAttribute('font-weight', '600');
+					tLbl.textContent = clk;
+					svg.appendChild(tLbl);
+					lastClkRight = barX + 54;
+				}
+			});
+
+			// Corner start/end exact clocks
+			[
+				{ x: padL, anchor: 'start', txt: this._netwatchFmtClock(rng.zoomStart, true) },
+				{ x: W - padR, anchor: 'end', txt: this._netwatchFmtClock(rng.zoomEnd, true) }
+			].forEach(function(c) {
+				const lbl = document.createElementNS(ns, 'text');
+				lbl.setAttribute('x', String(c.x));
+				lbl.setAttribute('y', String(H - 6));
+				lbl.setAttribute('text-anchor', c.anchor);
+				lbl.setAttribute('fill', '#94a3b8');
+				lbl.setAttribute('font-size', '9');
+				lbl.textContent = c.txt;
+				svg.appendChild(lbl);
+			});
+
+			return svg;
+		}
+
+		// Fallback / Fine mode (5m / 15m or aggregated with zero events)
+		const H = 62, topPad = 8, plotH = 34, segW = plotW / n;
+		const lossColor = this._netwatchLossColor;
+		svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+
+		const gutLbl = document.createElementNS(ns, 'text');
+		gutLbl.setAttribute('x', String(padL - 6));
+		gutLbl.setAttribute('y', String(topPad + Math.round(plotH * 0.5) + 3));
+		gutLbl.setAttribute('text-anchor', 'end');
+		gutLbl.setAttribute('fill', '#94a3b8');
+		gutLbl.setAttribute('font-size', '9.5');
+		gutLbl.setAttribute('font-weight', '600');
+		gutLbl.textContent = isAgg ? 'Uptime' : '1s';
+		svg.appendChild(gutLbl);
+
+		let avgLossAgg = 0;
+		if (isAgg) {
+			let sumL = 0, cntL = 0;
+			pts.forEach(function(p) {
+				if (p.code === 'NO_DATA' || Number(p.samples) === 0) return;
+				sumL += Number(p.loss_pct) || 0;
+				cntL += 1;
+			});
+			avgLossAgg = cntL ? (sumL / cntL) : 0;
+		}
 
 		pts.forEach(function(pt, idx) {
 			const code = String(pt.code || 'HEALTHY');
 			const loss = Number(pt.loss_pct) || 0;
 			const jit = Number(pt.jitter_ms) || 0;
+			const scnt = Number(pt.samples) || 0;
 			const drp = (pt.drops !== undefined) ? (Number(pt.drops) || 0) : (loss > 0 ? 1 : 0);
-			const isNoData = (code === 'NO_DATA' || Number(pt.samples) === 0);
-			const isDrop = (!isNoData && (drp > 0 || loss > 0 || code === 'ISP_OUTAGE' || code === 'ONT_GATEWAY_DOWN' || code === 'LOCAL_LINK_FLAP' || code === 'PPPOE_SESSION_RESET'));
-			const isWarn = (!isNoData && !isDrop && (code !== 'HEALTHY' || jit >= 25));
-
-			let fill = '#10b981';
-			let barH = Math.round(plotH * 0.44);
-			let barW = Math.max(2, segW - 0.8);
-			let barX = idx * segW;
-			let op = '0.78';
+			const isNoData = (code === 'NO_DATA' || scnt === 0);
+			const xSlot = padL + idx * segW;
+			const baseW = Math.max(1.8, segW - 0.8);
 
 			if (isNoData) {
-				fill = 'rgba(148,163,184,0.22)';
-				barH = Math.round(plotH * 0.22);
-				barW = Math.max(1.5, segW - 0.8);
-				op = '0.55';
-			} else if (isDrop) {
-				fill = '#ef4444';
-				barH = (drp >= 2 || loss >= 25) ? plotH : Math.round(plotH * 0.80);
-				barW = Math.min(Math.max(2.6, segW - 0.5), Math.max(4.5, segW * 1.15));
-				barX = Math.min(W - barW, Math.max(0, idx * segW - (barW - segW) * 0.5));
-				op = '1';
-			} else if (isWarn) {
-				fill = '#f59e0b';
-				barH = Math.round(plotH * 0.72);
-				barW = Math.max(2.4, segW - 0.6);
-				op = '0.96';
-			}
-
-			const barY = topPad + (plotH - barH);
-			const rect = document.createElementNS(ns, 'rect');
-			rect.setAttribute('x', barX.toFixed(2));
-			rect.setAttribute('y', String(barY));
-			rect.setAttribute('width', barW.toFixed(2));
-			rect.setAttribute('height', String(barH));
-			rect.setAttribute('rx', isDrop ? '1' : '0.8');
-			rect.setAttribute('fill', fill);
-			rect.setAttribute('opacity', op);
-
-			if (isDrop && (drp >= 2 || loss >= 25)) {
-				const cap = document.createElementNS(ns, 'rect');
-				cap.setAttribute('x', barX.toFixed(2));
-				cap.setAttribute('y', '2');
-				cap.setAttribute('width', barW.toFixed(2));
-				cap.setAttribute('height', '2.5');
-				cap.setAttribute('rx', '1');
-				cap.setAttribute('fill', '#fca5a5');
-				svg.appendChild(cap);
+				const nr = document.createElementNS(ns, 'rect');
+				const nh = Math.round(plotH * 0.24);
+				nr.setAttribute('x', xSlot.toFixed(2));
+				nr.setAttribute('y', String(topPad + (plotH - nh)));
+				nr.setAttribute('width', Math.max(1.5, segW - 0.8).toFixed(2));
+				nr.setAttribute('height', String(nh));
+				nr.setAttribute('rx', '0.8');
+				nr.setAttribute('fill', 'rgba(148,163,184,0.20)');
+				nr.setAttribute('opacity', '0.55');
+				svg.appendChild(nr);
+			} else if (isAgg) {
+				if (loss <= 0 && drp <= 0) {
+					const gh = Math.round(plotH * 0.62);
+					const gr = document.createElementNS(ns, 'rect');
+					gr.setAttribute('x', xSlot.toFixed(2));
+					gr.setAttribute('y', String(topPad + (plotH - gh)));
+					gr.setAttribute('width', baseW.toFixed(2));
+					gr.setAttribute('height', String(gh));
+					gr.setAttribute('rx', '0.8');
+					gr.setAttribute('fill', '#10b981');
+					gr.setAttribute('opacity', '0.80');
+					svg.appendChild(gr);
+				} else {
+					const lossBandH = Math.max(5, Math.min(plotH, Math.round((Math.min(100, Math.max(loss, 0.5)) / 100) * plotH) + 4));
+					const okH = plotH - lossBandH;
+					if (okH >= 3) {
+						const okRect = document.createElementNS(ns, 'rect');
+						okRect.setAttribute('x', xSlot.toFixed(2));
+						okRect.setAttribute('y', String(topPad + lossBandH));
+						okRect.setAttribute('width', baseW.toFixed(2));
+						okRect.setAttribute('height', String(okH));
+						okRect.setAttribute('rx', '0.6');
+						okRect.setAttribute('fill', loss < 15 ? 'rgba(16,185,129,0.42)' : 'rgba(16,185,129,0.22)');
+						svg.appendChild(okRect);
+					}
+					const lRect = document.createElementNS(ns, 'rect');
+					lRect.setAttribute('x', xSlot.toFixed(2));
+					lRect.setAttribute('y', String(topPad));
+					lRect.setAttribute('width', baseW.toFixed(2));
+					lRect.setAttribute('height', String(lossBandH));
+					lRect.setAttribute('rx', '0.8');
+					lRect.setAttribute('fill', lossColor(loss));
+					lRect.setAttribute('opacity', (avgLossAgg > 0 && loss >= avgLossAgg * 1.5) ? '1' : '0.88');
+					svg.appendChild(lRect);
+				}
+			} else {
+				const isDrop = (drp > 0 || loss > 0 || code === 'ISP_OUTAGE' || code === 'ONT_GATEWAY_DOWN' || code === 'LOCAL_LINK_FLAP' || code === 'PPPOE_SESSION_RESET');
+				const isWarn = (!isDrop && (code !== 'HEALTHY' || jit >= 25));
+				let fill = '#10b981';
+				let barH = Math.round(plotH * 0.44);
+				let barW = Math.max(2, segW - 0.8);
+				let barX = xSlot;
+				let op = '0.78';
+				if (isDrop) {
+					fill = '#ef4444';
+					barH = (drp >= 2 || loss >= 25) ? plotH : Math.round(plotH * 0.80);
+					barW = Math.min(Math.max(2.6, segW - 0.5), Math.max(4.5, segW * 1.15));
+					barX = Math.min(W - padR - barW, Math.max(padL, xSlot - (barW - segW) * 0.5));
+					op = '1';
+				} else if (isWarn) {
+					fill = '#f59e0b';
+					barH = Math.round(plotH * 0.72);
+					barW = Math.max(2.4, segW - 0.6);
+					op = '0.96';
+				}
+				const rect = document.createElementNS(ns, 'rect');
+				rect.setAttribute('x', barX.toFixed(2));
+				rect.setAttribute('y', String(topPad + (plotH - barH)));
+				rect.setAttribute('width', barW.toFixed(2));
+				rect.setAttribute('height', String(barH));
+				rect.setAttribute('rx', isDrop ? '1' : '0.8');
+				rect.setAttribute('fill', fill);
+				rect.setAttribute('opacity', op);
+				svg.appendChild(rect);
+				if (isDrop && (drp >= 2 || loss >= 25)) {
+					const cap = document.createElementNS(ns, 'rect');
+					cap.setAttribute('x', barX.toFixed(2));
+					cap.setAttribute('y', '3');
+					cap.setAttribute('width', barW.toFixed(2));
+					cap.setAttribute('height', '2.5');
+					cap.setAttribute('rx', '1');
+					cap.setAttribute('fill', '#fca5a5');
+					svg.appendChild(cap);
+				}
 			}
 
 			const i2Part = (Number(pt.icmp2_ms) > 0) ? (' • 8.8.8.8 ' + Number(pt.icmp2_ms).toFixed(1) + 'ms') : '';
@@ -23795,25 +24280,66 @@ const netwatchMethods = {
 			const desc = isNoData
 				? ((pt.label || '—') + ' • Sem coleta neste horário')
 				: ((pt.label || '—') + ' • ' + code + ' • 1.1.1.1 ' + (Number(pt.icmp_ms) || 0).toFixed(1) + 'ms' + i2Part + uPart + ' • Jitter ' + jit.toFixed(1) + 'ms • Perda ' + loss + '%' + drpPart);
+			const hitSlot = document.createElementNS(ns, 'rect');
+			hitSlot.setAttribute('x', xSlot.toFixed(2));
+			hitSlot.setAttribute('y', '0');
+			hitSlot.setAttribute('width', Math.max(2, segW).toFixed(2));
+			hitSlot.setAttribute('height', String(topPad + plotH + 4));
+			hitSlot.setAttribute('fill', 'transparent');
 			const titleEl = document.createElementNS(ns, 'title');
 			titleEl.textContent = desc;
-			rect.appendChild(titleEl);
+			hitSlot.appendChild(titleEl);
 			const showInspect = function() {
 				if (inspectEl) inspectEl.textContent = desc;
 			};
-			rect.addEventListener('mouseenter', showInspect);
-			rect.addEventListener('click', showInspect);
-			svg.appendChild(rect);
+			hitSlot.addEventListener('mouseenter', showInspect);
+			hitSlot.addEventListener('click', showInspect);
+			svg.appendChild(hitSlot);
 		});
 
-		// 5 evenly spaced time labels
+		// Fine mode Δt callouts between drop clusters
+		if (!isAgg) {
+			const fineAnalysis = this._netwatchAnalyzeDrops(pts);
+			for (let i = 1; i < fineAnalysis.clusters.length; i++) {
+				const cPrev = fineAnalysis.clusters[i - 1];
+				const cCur = fineAnalysis.clusters[i];
+				const dt = cCur.gapFromPrevSec;
+				if (!dt) continue;
+				const x1 = padL + (((cPrev.startIdx + cPrev.endIdx) * 0.5) / Math.max(1, n - 1)) * plotW;
+				const x2 = padL + (((cCur.startIdx + cCur.endIdx) * 0.5) / Math.max(1, n - 1)) * plotW;
+				if (x2 - x1 < 34) continue;
+				const lblStr = dt + 's';
+				const pw = Math.max(24, lblStr.length * 5.8 + 8);
+				const xm = (x1 + x2) * 0.5;
+				const pill = document.createElementNS(ns, 'rect');
+				pill.setAttribute('x', (xm - pw * 0.5).toFixed(1));
+				pill.setAttribute('y', '4');
+				pill.setAttribute('width', pw.toFixed(1));
+				pill.setAttribute('height', '13');
+				pill.setAttribute('rx', '3.5');
+				pill.setAttribute('fill', 'rgba(15,23,42,0.90)');
+				pill.setAttribute('stroke', '#f59e0b');
+				pill.setAttribute('stroke-width', '0.9');
+				svg.appendChild(pill);
+				const ptTxt = document.createElementNS(ns, 'text');
+				ptTxt.setAttribute('x', xm.toFixed(1));
+				ptTxt.setAttribute('y', '13.5');
+				ptTxt.setAttribute('text-anchor', 'middle');
+				ptTxt.setAttribute('fill', '#fde68a');
+				ptTxt.setAttribute('font-size', '8.5');
+				ptTxt.setAttribute('font-weight', '700');
+				ptTxt.textContent = lblStr;
+				svg.appendChild(ptTxt);
+			}
+		}
+
 		[0, 0.25, 0.5, 0.75, 1].forEach(function(frac, ti) {
 			const idx = Math.min(n - 1, Math.round(frac * (n - 1)));
 			if (!pts[idx]) return;
 			const lbl = document.createElementNS(ns, 'text');
-			const xPos = (idx / Math.max(1, n - 1)) * (W - 20) + 10;
+			const xPos = padL + (idx / Math.max(1, n - 1)) * plotW;
 			lbl.setAttribute('x', xPos.toFixed(1));
-			lbl.setAttribute('y', String(H - 3));
+			lbl.setAttribute('y', String(H - 4));
 			lbl.setAttribute('text-anchor', ti === 0 ? 'start' : (ti === 4 ? 'end' : 'middle'));
 			lbl.setAttribute('fill', '#94a3b8');
 			lbl.setAttribute('font-size', '9.5');
@@ -23823,15 +24349,30 @@ const netwatchMethods = {
 
 		return svg;
 	},
-	_netwatchRenderChartSvg: function(points, mode, probeMode, inspectEl) {
+	_netwatchRenderChartSvg: function(points, mode, probeMode, inspectEl, slotSec, histObj, onSelectTs) {
 		const pts = Array.isArray(points) ? points : [];
 		const activePts = pts.filter(function(p) { return p.code !== 'NO_DATA' && Number(p.samples) !== 0; });
 		if (pts.length < 2 || activePts.length < 2) {
 			return E('div', { class: 'ex-netwatch-empty-chart' }, ['Colete ao menos 2 amostras para visualizar o gráfico de latência e perdas.']);
 		}
-		const W = 760, H = 250, padL = 44, padR = 16, padT = 26, band1H = 140;
-		const b2Top = 178, b2H = 44, b2Bot = b2Top + b2H;
+		const W = 760, padL = 48, padR = 18;
 		const plotW = W - padL - padR;
+		const isAgg = this._netwatchIsAggregated(pts, slotSec);
+		const lossColor = this._netwatchLossColor;
+		const rawEvents = (histObj && Array.isArray(histObj.events)) ? histObj.events : [];
+		const fallbackInc = (this._netwatchLastStatus && Array.isArray(this._netwatchLastStatus.incidents)) ? this._netwatchLastStatus.incidents : [];
+		const cadence = this._netwatchAnalyzeCadence(rawEvents, fallbackInc);
+		const hasCadenceTrack = (isAgg && cadence.dtPoints.length >= 2);
+		const loupeRng = (isAgg && (hasCadenceTrack || cadence.evList.length > 0)) ? this._netwatchGetLoupeRange(pts, cadence, histObj) : null;
+
+		const H = hasCadenceTrack ? 324 : 266;
+		const padT = hasCadenceTrack ? 22 : 24;
+		const band1H = hasCadenceTrack ? 114 : 138;
+		const bDtTop = 156, bDtH = 62, bDtBot = bDtTop + bDtH;
+		const b2Top = hasCadenceTrack ? 240 : 180;
+		const b2H = hasCadenceTrack ? 54 : 56;
+		const b2Bot = b2Top + b2H;
+
 		const ns = 'http://www.w3.org/2000/svg';
 		const svg = document.createElementNS(ns, 'svg');
 		svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
@@ -23885,6 +24426,11 @@ const netwatchMethods = {
 			const clamped = Math.max(0, Math.min(maxVal, Number(v) || 0));
 			return padT + band1H * (1 - clamped / maxVal);
 		};
+		const xForTs = function(ts) {
+			if (!loupeRng) return padL;
+			const f = Math.max(0, Math.min(1, (ts - loupeRng.dataStartTs) / loupeRng.winSpan));
+			return padL + f * plotW;
+		};
 
 		// Unmonitored NO_DATA shading
 		pts.forEach(function(pt, idx) {
@@ -23900,11 +24446,35 @@ const netwatchMethods = {
 			}
 		});
 
-		const analysis = this._netwatchAnalyzeDrops(pts);
-		const showBand1PillOverlay = (analysis.clusters.length <= 6);
+		// Band 1 severe-outage highlights
+		const band1Clusters = [];
+		if (isAgg) {
+			let curSev = null;
+			pts.forEach(function(pt, idx) {
+				const scnt = Number(pt.samples) || 0;
+				const loss = Number(pt.loss_pct) || 0;
+				const isSevSlot = (pt.code !== 'NO_DATA' && scnt > 0 && loss >= 20);
+				if (isSevSlot) {
+					if (!curSev) {
+						curSev = { startIdx: idx, endIdx: idx, startTs: Number(pt.ts) || 0, startLabel: pt.label || '—', maxLoss: loss, worstCode: pt.code };
+					} else {
+						curSev.endIdx = idx;
+						if (loss > curSev.maxLoss) curSev.maxLoss = loss;
+					}
+				} else if (curSev) {
+					band1Clusters.push(curSev);
+					curSev = null;
+				}
+			});
+			if (curSev) band1Clusters.push(curSev);
+		} else {
+			const analysis = this._netwatchAnalyzeDrops(pts);
+			analysis.clusters.forEach(function(c) { band1Clusters.push(c); });
+		}
+		const showBand1PillOverlay = (band1Clusters.length > 0 && band1Clusters.length <= 6);
 		let lastBadgeRightPx = -999;
 
-		analysis.clusters.forEach(function(cl) {
+		band1Clusters.forEach(function(cl) {
 			const xStart = xFor(cl.startIdx);
 			const xEnd = xFor(cl.endIdx);
 			const xMid = (xStart + xEnd) * 0.5;
@@ -23940,14 +24510,14 @@ const netwatchMethods = {
 					pill.setAttribute('x', bx.toFixed(1));
 					pill.setAttribute('y', '3');
 					pill.setAttribute('width', txtW.toFixed(1));
-					pill.setAttribute('height', '16');
+					pill.setAttribute('height', '15');
 					pill.setAttribute('rx', '4');
 					pill.setAttribute('fill', isSevere ? 'rgba(239,68,68,0.94)' : 'rgba(245,158,11,0.92)');
 					svg.appendChild(pill);
 
 					const pTxt = document.createElementNS(ns, 'text');
 					pTxt.setAttribute('x', (bx + txtW * 0.5).toFixed(1));
-					pTxt.setAttribute('y', '14');
+					pTxt.setAttribute('y', '13.5');
 					pTxt.setAttribute('text-anchor', 'middle');
 					pTxt.setAttribute('fill', '#ffffff');
 					pTxt.setAttribute('font-size', '9');
@@ -23988,26 +24558,215 @@ const netwatchMethods = {
 			svg.appendChild(path);
 		};
 
+		const hasIcmp2 = activePts.some(function(p) { return (Number(p.icmp2_ms) || 0) > 0; });
+		const hasUdp = (probeMode !== 'icmp' && activePts.some(function(p) { return (Number(p.udp_ms) || 0) > 0; }));
 		if (mode === 'jitter') {
 			addPath('jitter_ms', '#f59e0b', 2.2, false, false);
 		} else {
 			addPath('icmp_ms', '#38bdf8', 2.2, false, true);
-			if (activePts.some(function(p) { return (Number(p.icmp2_ms) || 0) > 0; })) {
-				addPath('icmp2_ms', '#34d399', 1.8, false, true);
-			}
-			if (probeMode !== 'icmp' && activePts.some(function(p) { return (Number(p.udp_ms) || 0) > 0; })) {
-				addPath('udp_ms', '#a855f7', 1.7, true, true);
-			}
+			if (hasIcmp2) addPath('icmp2_ms', '#34d399', 1.8, false, true);
+			if (hasUdp) addPath('udp_ms', '#a855f7', 1.7, true, true);
 		}
 
-		// Band 2: Synchronized Loss Spike Histogram (y = 178 .. 222)
+		// Cyan Loupe Lens showing active 10m slice on Band 1
+		let lensLabelLeftX = W - padR;
+		if (loupeRng && cadence.evList.length > 0) {
+			const lx1 = xForTs(loupeRng.zoomStart);
+			const lx2 = xForTs(loupeRng.zoomEnd);
+			const lw = Math.max(8, lx2 - lx1);
+			const lx = Math.min(W - padR - lw, Math.max(padL, lx1));
+			const lensRect = document.createElementNS(ns, 'rect');
+			lensRect.setAttribute('x', lx.toFixed(1));
+			lensRect.setAttribute('y', String(padT));
+			lensRect.setAttribute('width', lw.toFixed(1));
+			lensRect.setAttribute('height', String(band1H));
+			lensRect.setAttribute('fill', 'rgba(56,189,248,0.09)');
+			lensRect.setAttribute('stroke', 'rgba(56,189,248,0.58)');
+			lensRect.setAttribute('stroke-width', '1');
+			lensRect.setAttribute('stroke-dasharray', '3 2');
+			svg.appendChild(lensRect);
+
+			const lensLbl = document.createElementNS(ns, 'text');
+			const nearRight = (lx + lw * 0.5 > W - padR - 36);
+			const lblX = nearRight ? (W - padR) : Math.max(padL + 22, lx + lw * 0.5);
+			lensLbl.setAttribute('x', lblX.toFixed(1));
+			lensLbl.setAttribute('y', String(padT - 6));
+			lensLbl.setAttribute('text-anchor', nearRight ? 'end' : 'middle');
+			lensLbl.setAttribute('fill', '#38bdf8');
+			lensLbl.setAttribute('font-size', '8.5');
+			lensLbl.setAttribute('font-weight', '700');
+			lensLbl.textContent = '🔍 Lupa';
+			svg.appendChild(lensLbl);
+			lensLabelLeftX = nearRight ? (lblX - 48) : (lblX - 24);
+		}
+
+		// Track 2: Cadence Δt (s) scatter plot across the whole window
+		if (hasCadenceTrack) {
+			const med = cadence.medianDt || 93;
+			const targetDtCeil = Math.max(120, med * 2.2);
+			const dtSteps = [120, 150, 200, 250, 300, 400, 600, 900, 1200, 1800, 3600];
+			let dtAxisMax = 3600;
+			for (let si = 0; si < dtSteps.length; si++) {
+				if (dtSteps[si] >= targetDtCeil) { dtAxisMax = dtSteps[si]; break; }
+			}
+			const yForDt = function(v) {
+				const c = Math.max(0, Math.min(dtAxisMax, Number(v) || 0));
+				return bDtBot - (c / dtAxisMax) * (bDtH - 4);
+			};
+
+			const dtSep = document.createElementNS(ns, 'line');
+			dtSep.setAttribute('x1', String(padL));
+			dtSep.setAttribute('x2', String(W - padR));
+			dtSep.setAttribute('y1', String(bDtTop - 4));
+			dtSep.setAttribute('y2', String(bDtTop - 4));
+			dtSep.setAttribute('stroke', 'rgba(148,163,184,0.18)');
+			svg.appendChild(dtSep);
+
+			const dtTopLine = document.createElementNS(ns, 'line');
+			dtTopLine.setAttribute('x1', String(padL));
+			dtTopLine.setAttribute('x2', String(W - padR));
+			dtTopLine.setAttribute('y1', String(bDtTop));
+			dtTopLine.setAttribute('y2', String(bDtTop));
+			dtTopLine.setAttribute('stroke', 'rgba(148,163,184,0.12)');
+			dtTopLine.setAttribute('stroke-dasharray', '3 3');
+			svg.appendChild(dtTopLine);
+
+			const dtBaseLine = document.createElementNS(ns, 'line');
+			dtBaseLine.setAttribute('x1', String(padL));
+			dtBaseLine.setAttribute('x2', String(W - padR));
+			dtBaseLine.setAttribute('y1', String(bDtBot));
+			dtBaseLine.setAttribute('y2', String(bDtBot));
+			dtBaseLine.setAttribute('stroke', 'rgba(148,163,184,0.25)');
+			svg.appendChild(dtBaseLine);
+
+			const yMed = yForDt(med);
+			const medLine = document.createElementNS(ns, 'line');
+			medLine.setAttribute('x1', String(padL));
+			medLine.setAttribute('x2', String(W - padR));
+			medLine.setAttribute('y1', yMed.toFixed(1));
+			medLine.setAttribute('y2', yMed.toFixed(1));
+			medLine.setAttribute('stroke', '#f59e0b');
+			medLine.setAttribute('stroke-width', '1.1');
+			medLine.setAttribute('stroke-dasharray', '4 3');
+			medLine.setAttribute('opacity', '0.68');
+			svg.appendChild(medLine);
+
+			if (med * 2 < dtAxisMax) {
+				const y2Med = yForDt(med * 2);
+				const h2Line = document.createElementNS(ns, 'line');
+				h2Line.setAttribute('x1', String(padL));
+				h2Line.setAttribute('x2', String(W - padR));
+				h2Line.setAttribute('y1', y2Med.toFixed(1));
+				h2Line.setAttribute('y2', y2Med.toFixed(1));
+				h2Line.setAttribute('stroke', 'rgba(56,189,248,0.28)');
+				h2Line.setAttribute('stroke-dasharray', '3 4');
+				svg.appendChild(h2Line);
+			}
+
+			const dtMaxLbl = document.createElementNS(ns, 'text');
+			dtMaxLbl.setAttribute('x', String(padL - 6));
+			dtMaxLbl.setAttribute('y', String(bDtTop + 7));
+			dtMaxLbl.setAttribute('text-anchor', 'end');
+			dtMaxLbl.setAttribute('fill', '#94a3b8');
+			dtMaxLbl.setAttribute('font-size', '9');
+			dtMaxLbl.textContent = dtAxisMax + 's';
+			svg.appendChild(dtMaxLbl);
+
+			const dtMedLbl = document.createElementNS(ns, 'text');
+			dtMedLbl.setAttribute('x', String(padL - 6));
+			dtMedLbl.setAttribute('y', (yMed + 3).toFixed(1));
+			dtMedLbl.setAttribute('text-anchor', 'end');
+			dtMedLbl.setAttribute('fill', '#fde68a');
+			dtMedLbl.setAttribute('font-size', '9.5');
+			dtMedLbl.setAttribute('font-weight', '700');
+			dtMedLbl.textContent = med + 's';
+			svg.appendChild(dtMedLbl);
+
+			if (yMed < bDtBot - 13) {
+				const dtBotLbl = document.createElementNS(ns, 'text');
+				dtBotLbl.setAttribute('x', String(padL - 6));
+				dtBotLbl.setAttribute('y', String(bDtBot + 2));
+				dtBotLbl.setAttribute('text-anchor', 'end');
+				dtBotLbl.setAttribute('fill', '#cbd5e1');
+				dtBotLbl.setAttribute('font-size', '8.5');
+				dtBotLbl.setAttribute('font-weight', '600');
+				dtBotLbl.textContent = 'Ritmo';
+				svg.appendChild(dtBotLbl);
+			}
+
+			const dtHdr = document.createElementNS(ns, 'text');
+			dtHdr.setAttribute('x', String(W - padR));
+			dtHdr.setAttribute('y', String(bDtTop - 6));
+			dtHdr.setAttribute('text-anchor', 'end');
+			dtHdr.setAttribute('fill', '#fde68a');
+			dtHdr.setAttribute('font-size', '9');
+			dtHdr.setAttribute('font-weight', '600');
+			dtHdr.textContent = 'Ciclo ~' + med + 's (' + cadence.periodicLockPct + '% regular • ' + cadence.totalEvents + ' quedas)';
+			svg.appendChild(dtHdr);
+
+			cadence.dtPoints.forEach(function(dp) {
+				const cx = xForTs(dp.ts);
+				const cy = yForDt(dp.dt);
+				const dot = document.createElementNS(ns, 'circle');
+				dot.setAttribute('cx', cx.toFixed(1));
+				dot.setAttribute('cy', cy.toFixed(1));
+				dot.setAttribute('r', dp.isFund ? '2.1' : '2.0');
+				dot.setAttribute('fill', dp.isFund ? '#f59e0b' : (dp.isHarmonic ? '#38bdf8' : '#94a3b8'));
+				dot.setAttribute('opacity', dp.isFund ? '0.90' : '0.78');
+				svg.appendChild(dot);
+			});
+		}
+
+		// Track 3 (or Band 2): P95 Linear Loss Histogram (prevents single spike from crushing 1.3% baseline bars)
+		let trueMaxLoss = 0;
+		let sumSlotLoss = 0;
+		const lossArr = [];
+		activePts.forEach(function(pt) {
+			const l = Number(pt.loss_pct) || 0;
+			if (l > trueMaxLoss) trueMaxLoss = l;
+			sumSlotLoss += l;
+			lossArr.push(l);
+		});
+		lossArr.sort(function(a, b) { return a - b; });
+		const p95Loss = lossArr.length ? lossArr[Math.min(lossArr.length - 1, Math.floor((lossArr.length - 1) * 0.95))] : 0;
+		const avgLoss = activePts.length ? (sumSlotLoss / activePts.length) : 0;
+		let maxLossAxis = 100;
+		if (isAgg) {
+			const refLoss = p95Loss > 0 ? p95Loss : trueMaxLoss;
+			const targetCeil = Math.max(2, refLoss * 1.45);
+			const steps = [2, 3, 5, 10, 20, 50, 100];
+			for (let si = 0; si < steps.length; si++) {
+				if (steps[si] >= targetCeil) { maxLossAxis = steps[si]; break; }
+			}
+		} else {
+			maxLossAxis = trueMaxLoss <= 25 ? 25 : (trueMaxLoss <= 50 ? 50 : 100);
+		}
+
 		const sep = document.createElementNS(ns, 'line');
 		sep.setAttribute('x1', String(padL));
 		sep.setAttribute('x2', String(W - padR));
-		sep.setAttribute('y1', String(b2Top - 4));
-		sep.setAttribute('y2', String(b2Top - 4));
-		sep.setAttribute('stroke', 'rgba(148,163,184,0.22)');
+		sep.setAttribute('y1', String(b2Top - 2));
+		sep.setAttribute('y2', String(b2Top - 2));
+		sep.setAttribute('stroke', 'rgba(148,163,184,0.18)');
 		svg.appendChild(sep);
+
+		const b2TopLine = document.createElementNS(ns, 'line');
+		b2TopLine.setAttribute('x1', String(padL));
+		b2TopLine.setAttribute('x2', String(W - padR));
+		b2TopLine.setAttribute('y1', String(b2Top));
+		b2TopLine.setAttribute('y2', String(b2Top));
+		b2TopLine.setAttribute('stroke', 'rgba(148,163,184,0.14)');
+		b2TopLine.setAttribute('stroke-dasharray', '3 3');
+		svg.appendChild(b2TopLine);
+
+		const b2MidLine = document.createElementNS(ns, 'line');
+		b2MidLine.setAttribute('x1', String(padL));
+		b2MidLine.setAttribute('x2', String(W - padR));
+		b2MidLine.setAttribute('y1', String(b2Top + Math.round(b2H * 0.5)));
+		b2MidLine.setAttribute('y2', String(b2Top + Math.round(b2H * 0.5)));
+		b2MidLine.setAttribute('stroke', 'rgba(148,163,184,0.10)');
+		b2MidLine.setAttribute('stroke-dasharray', '3 3');
+		svg.appendChild(b2MidLine);
 
 		const b2Base = document.createElementNS(ns, 'line');
 		b2Base.setAttribute('x1', String(padL));
@@ -24017,25 +24776,48 @@ const netwatchMethods = {
 		b2Base.setAttribute('stroke', 'rgba(148,163,184,0.28)');
 		svg.appendChild(b2Base);
 
+		const b2MaxLbl = document.createElementNS(ns, 'text');
+		b2MaxLbl.setAttribute('x', String(padL - 6));
+		b2MaxLbl.setAttribute('y', String(b2Top + 6));
+		b2MaxLbl.setAttribute('text-anchor', 'end');
+		b2MaxLbl.setAttribute('fill', '#94a3b8');
+		b2MaxLbl.setAttribute('font-size', '9');
+		b2MaxLbl.textContent = maxLossAxis + '%';
+		svg.appendChild(b2MaxLbl);
+
 		const b2Lbl = document.createElementNS(ns, 'text');
 		b2Lbl.setAttribute('x', String(padL - 6));
-		b2Lbl.setAttribute('y', String(b2Top + 26));
+		b2Lbl.setAttribute('y', String(b2Top + Math.round(b2H * 0.5) + 3));
 		b2Lbl.setAttribute('text-anchor', 'end');
-		b2Lbl.setAttribute('fill', '#f87171');
+		b2Lbl.setAttribute('fill', '#cbd5e1');
 		b2Lbl.setAttribute('font-size', '9.5');
 		b2Lbl.setAttribute('font-weight', '600');
-		b2Lbl.textContent = 'Perdas';
+		b2Lbl.textContent = 'Perda';
 		svg.appendChild(b2Lbl);
 
+		const b2ZeroLbl = document.createElementNS(ns, 'text');
+		b2ZeroLbl.setAttribute('x', String(padL - 6));
+		b2ZeroLbl.setAttribute('y', String(b2Bot + 3));
+		b2ZeroLbl.setAttribute('text-anchor', 'end');
+		b2ZeroLbl.setAttribute('fill', '#94a3b8');
+		b2ZeroLbl.setAttribute('font-size', '9');
+		b2ZeroLbl.textContent = '0%';
+		svg.appendChild(b2ZeroLbl);
+
 		const spikeW = Math.max(2.2, Math.min(7.5, (plotW / n) - 0.8));
+		let lastOutlierRightPx = -999;
 		pts.forEach(function(pt, i) {
 			if (pt.code === 'NO_DATA' || Number(pt.samples) === 0) return;
 			const loss = Number(pt.loss_pct) || 0;
 			const drp = (pt.drops !== undefined) ? (Number(pt.drops) || 0) : (loss > 0 ? 1 : 0);
 			if (drp <= 0 && loss <= 0) return;
-			const hLog = 10 + Math.log(1 + drp) / Math.LN2 * 9;
-			const hPct = (loss / 100) * 40 + 10;
-			const sh = Math.max(11, Math.min(b2H - 2, Math.max(hLog, hPct)));
+			let sh;
+			if (isAgg) {
+				sh = Math.max(3, Math.min(b2H - 2, (loss / maxLossAxis) * (b2H - 2)));
+			} else {
+				const effLoss = Math.max(loss, drp > 0 ? 15 : 0);
+				sh = Math.max(6, Math.min(b2H - 2, (effLoss / maxLossAxis) * (b2H - 2)));
+			}
 			const sx = Math.min(W - padR - spikeW, Math.max(padL, xFor(i) - spikeW * 0.5));
 			const sy = b2Bot - sh;
 			const sRect = document.createElementNS(ns, 'rect');
@@ -24044,14 +24826,53 @@ const netwatchMethods = {
 			sRect.setAttribute('width', spikeW.toFixed(1));
 			sRect.setAttribute('height', sh.toFixed(1));
 			sRect.setAttribute('rx', '1');
-			sRect.setAttribute('fill', (drp >= 2 || loss >= 25) ? '#ef4444' : '#fb7185');
+			sRect.setAttribute('fill', isAgg ? lossColor(loss) : ((drp >= 2 || loss >= 25) ? '#ef4444' : '#fb7185'));
+			sRect.setAttribute('opacity', (isAgg && avgLoss > 0 && loss >= avgLoss * 1.4) ? '1' : '0.88');
 			svg.appendChild(sRect);
+
+			if (isAgg && loss > maxLossAxis && sx >= lastOutlierRightPx + 6) {
+				const outLbl = document.createElementNS(ns, 'text');
+				const ox = Math.min(W - padR - 20, Math.max(padL + 20, sx + spikeW * 0.5));
+				outLbl.setAttribute('x', ox.toFixed(1));
+				outLbl.setAttribute('y', String(b2Top + 9));
+				outLbl.setAttribute('text-anchor', 'middle');
+				outLbl.setAttribute('fill', '#fca5a5');
+				outLbl.setAttribute('font-size', '8.5');
+				outLbl.setAttribute('font-weight', '700');
+				outLbl.textContent = '▲' + loss.toFixed(1) + '%';
+				svg.appendChild(outLbl);
+				lastOutlierRightPx = ox + 22;
+			}
 		});
+
+		if (isAgg && avgLoss > 0) {
+			const yAvg = b2Bot - Math.min(b2H - 2, (avgLoss / maxLossAxis) * (b2H - 2));
+			const avgLine = document.createElementNS(ns, 'line');
+			avgLine.setAttribute('x1', String(padL));
+			avgLine.setAttribute('x2', String(W - padR));
+			avgLine.setAttribute('y1', yAvg.toFixed(1));
+			avgLine.setAttribute('y2', yAvg.toFixed(1));
+			avgLine.setAttribute('stroke', '#fde68a');
+			avgLine.setAttribute('stroke-width', '1.2');
+			avgLine.setAttribute('stroke-dasharray', '4 3');
+			avgLine.setAttribute('opacity', '0.72');
+			svg.appendChild(avgLine);
+
+			const avgNote = document.createElementNS(ns, 'text');
+			avgNote.setAttribute('x', String(W - padR));
+			avgNote.setAttribute('y', String(b2Top - 6));
+			avgNote.setAttribute('text-anchor', 'end');
+			avgNote.setAttribute('fill', '#cbd5e1');
+			avgNote.setAttribute('font-size', '9');
+			avgNote.textContent = 'Média ' + avgLoss.toFixed(1) + '% • Pico ' + trueMaxLoss.toFixed(1) + '%';
+			svg.appendChild(avgNote);
+		}
 
 		if (trueMax > maxVal) {
 			const clipNote = document.createElementNS(ns, 'text');
-			clipNote.setAttribute('x', String(W - padR));
-			clipNote.setAttribute('y', String(padT - 10));
+			const clipX = (lensLabelLeftX < W - padR && lensLabelLeftX > padL + 135) ? (lensLabelLeftX - 8) : (W - padR);
+			clipNote.setAttribute('x', String(Math.round(clipX)));
+			clipNote.setAttribute('y', String(padT - 6));
 			clipNote.setAttribute('text-anchor', 'end');
 			clipNote.setAttribute('fill', '#94a3b8');
 			clipNote.setAttribute('font-size', '9');
@@ -24065,7 +24886,7 @@ const netwatchMethods = {
 			if (!pts[idx]) return;
 			const tx = document.createElementNS(ns, 'text');
 			tx.setAttribute('x', xFor(idx).toFixed(1));
-			tx.setAttribute('y', String(H - 6));
+			tx.setAttribute('y', String(H - 8));
 			tx.setAttribute('text-anchor', ti === 0 ? 'start' : (ti === 4 ? 'end' : 'middle'));
 			tx.setAttribute('fill', '#94a3b8');
 			tx.setAttribute('font-size', '10');
@@ -24073,15 +24894,31 @@ const netwatchMethods = {
 			svg.appendChild(tx);
 		});
 
-		// Interactive crosshair overlay
+		// Interactive crosshair overlay + cursor point dots + click-to-zoom into 1s Loupe
 		const guide = document.createElementNS(ns, 'line');
 		guide.setAttribute('y1', String(padT));
 		guide.setAttribute('y2', String(b2Bot));
 		guide.setAttribute('stroke', 'rgba(226,232,240,0.55)');
 		guide.setAttribute('stroke-width', '1');
 		guide.setAttribute('stroke-dasharray', '3 3');
+		guide.setAttribute('display', 'none');
 		guide.style.display = 'none';
 		svg.appendChild(guide);
+
+		const makeDot = function(fill) {
+			const c = document.createElementNS(ns, 'circle');
+			c.setAttribute('r', '3.4');
+			c.setAttribute('fill', fill);
+			c.setAttribute('stroke', '#0f172a');
+			c.setAttribute('stroke-width', '1.4');
+			c.setAttribute('display', 'none');
+			c.style.display = 'none';
+			svg.appendChild(c);
+			return c;
+		};
+		const dotPrimary = makeDot(mode === 'jitter' ? '#f59e0b' : '#38bdf8');
+		const dotIcmp2 = (mode !== 'jitter' && hasIcmp2) ? makeDot('#34d399') : null;
+		const dotUdp = (mode !== 'jitter' && hasUdp) ? makeDot('#a855f7') : null;
 
 		const hit = document.createElementNS(ns, 'rect');
 		hit.setAttribute('x', String(padL));
@@ -24089,7 +24926,18 @@ const netwatchMethods = {
 		hit.setAttribute('width', String(plotW));
 		hit.setAttribute('height', String(b2Bot - padT));
 		hit.setAttribute('fill', 'transparent');
-		hit.style.cursor = 'crosshair';
+		hit.style.cursor = (isAgg && typeof onSelectTs === 'function') ? 'pointer' : 'crosshair';
+		const setVis = function(el, show) {
+			if (!el) return;
+			el.setAttribute('display', show ? 'inline' : 'none');
+			el.style.display = show ? '' : 'none';
+		};
+		const hideHover = function() {
+			setVis(guide, false);
+			setVis(dotPrimary, false);
+			setVis(dotIcmp2, false);
+			setVis(dotUdp, false);
+		};
 		const onMove = function(ev) {
 			const rectBox = svg.getBoundingClientRect();
 			if (!rectBox || !rectBox.width) return;
@@ -24102,23 +24950,70 @@ const netwatchMethods = {
 			const gx = xFor(idx);
 			guide.setAttribute('x1', gx.toFixed(1));
 			guide.setAttribute('x2', gx.toFixed(1));
-			guide.style.display = '';
+			setVis(guide, true);
+			const scnt = Number(pt.samples) || 0;
+			const isNoData = (pt.code === 'NO_DATA' || scnt === 0);
+			if (isNoData) {
+				setVis(dotPrimary, false);
+				setVis(dotIcmp2, false);
+				setVis(dotUdp, false);
+			} else {
+				const pv = mode === 'jitter' ? (Number(pt.jitter_ms) || 0) : (Number(pt.icmp_ms) || 0);
+				if (pv > 0) {
+					dotPrimary.setAttribute('cx', gx.toFixed(1));
+					dotPrimary.setAttribute('cy', yFor(pv).toFixed(1));
+					setVis(dotPrimary, true);
+				} else {
+					setVis(dotPrimary, false);
+				}
+				if (dotIcmp2) {
+					const i2v = Number(pt.icmp2_ms) || 0;
+					if (i2v > 0) {
+						dotIcmp2.setAttribute('cx', gx.toFixed(1));
+						dotIcmp2.setAttribute('cy', yFor(i2v).toFixed(1));
+						setVis(dotIcmp2, true);
+					} else {
+						setVis(dotIcmp2, false);
+					}
+				}
+				if (dotUdp) {
+					const uv = Number(pt.udp_ms) || 0;
+					if (uv > 0) {
+						dotUdp.setAttribute('cx', gx.toFixed(1));
+						dotUdp.setAttribute('cy', yFor(uv).toFixed(1));
+						setVis(dotUdp, true);
+					} else {
+						setVis(dotUdp, false);
+					}
+				}
+			}
 			if (inspectEl) {
-				if (pt.code === 'NO_DATA' || Number(pt.samples) === 0) {
+				if (isNoData) {
 					inspectEl.textContent = (pt.label || '—') + ' • Sem coleta neste período';
 				} else {
 					const drp = Number(pt.drops) || 0;
+					const loss = Number(pt.loss_pct || 0);
 					const i2 = Number(pt.icmp2_ms) > 0 ? (' • 8.8.8.8 ' + Number(pt.icmp2_ms).toFixed(1) + 'ms') : '';
 					const ud = Number(pt.udp_ms) > 0 ? (' • UDP ' + Number(pt.udp_ms).toFixed(1) + 'ms') : '';
-					inspectEl.textContent = (pt.label || '—') + ' • ' + pt.code + ' • 1.1.1.1 ' + Number(pt.icmp_ms || 0).toFixed(1) + 'ms' + i2 + ud +
-						' • Jitter ' + Number(pt.jitter_ms || 0).toFixed(1) + 'ms • Perda ' + Number(pt.loss_pct || 0).toFixed(1) + '%' +
-						(drp > 0 ? (' (' + drp + 's perdidos)') : '');
+					const availPart = isAgg ? (' • ' + Math.max(0, 100 - loss).toFixed(loss > 0 && loss < 1 ? 2 : 1) + '% online') : (' • ' + pt.code);
+					const drpPart = drp > 0 ? (scnt > 1 ? (' (' + drp + 's/' + scnt + 's)') : (' (' + drp + 's perdidos)')) : '';
+					inspectEl.textContent = (pt.label || '—') + availPart + ' • 1.1.1.1 ' + Number(pt.icmp_ms || 0).toFixed(1) + 'ms' + i2 + ud +
+						' • Jitter ' + Number(pt.jitter_ms || 0).toFixed(1) + 'ms • Perda ' + loss.toFixed(1) + '%' + drpPart;
 				}
 			}
 		};
 		hit.addEventListener('mousemove', onMove);
 		hit.addEventListener('touchstart', onMove, { passive: true });
-		hit.addEventListener('mouseleave', function() { guide.style.display = 'none'; });
+		hit.addEventListener('mouseleave', hideHover);
+		if (isAgg && typeof onSelectTs === 'function' && loupeRng) {
+			hit.addEventListener('click', function(ev) {
+				const rectBox = svg.getBoundingClientRect();
+				if (!rectBox || !rectBox.width) return;
+				const svgX = ((ev.clientX - rectBox.left) / rectBox.width) * W;
+				const frac = Math.max(0, Math.min(1, (svgX - padL) / plotW));
+				onSelectTs(Math.round(loupeRng.dataStartTs + frac * loupeRng.winSpan));
+			});
+		}
 		svg.appendChild(hit);
 
 		return svg;
@@ -24269,17 +25164,50 @@ const netwatchMethods = {
 		}
 
 		// Pattern cadence & accurate window stats strip
+		const self = this;
 		const pts = hist.points || [];
+		const isAgg = this._netwatchIsAggregated(pts, hist.slot_sec);
 		const dropInfo = this._netwatchAnalyzeDrops(pts, incidents);
+		const rawEvents = Array.isArray(hist.events) ? hist.events : [];
+		const cadence = this._netwatchAnalyzeCadence(rawEvents, incidents);
 		const patBar = document.getElementById('ex-netwatch-pattern-bar');
 		if (patBar) {
 			const spanLabel = this._netwatchFmtSec(dropInfo.activeSamples || 0);
-			const lossPctWin = dropInfo.activeSamples > 0 ? ((dropInfo.totalDrops * 100) / dropInfo.activeSamples).toFixed(2) : '0.00';
-			if (dropInfo.totalDrops > 0) {
-				patBar.className = 'ex-netwatch-pattern-bar has-drops';
-				patBar.textContent = '🔴 ' + dropInfo.totalDrops + 's com perda na janela (' + lossPctWin + '% de ' + spanLabel + ' monitorados)' +
-					(dropInfo.medianGapSec ? (' • Ritmo médio entre quedas: ~' + dropInfo.medianGapSec + 's') : '') +
-					(dropInfo.lastLabel ? (' • Última: ' + dropInfo.lastLabel) : '');
+			const lossPctNum = dropInfo.activeSamples > 0 ? ((dropInfo.totalDrops * 100) / dropInfo.activeSamples) : 0;
+			const lossPctWin = lossPctNum.toFixed(2);
+			const effMedDt = cadence.medianDt || dropInfo.medianGapSec;
+			if (cadence.periodicLockPct >= 60 && cadence.totalIntervals >= 3 && effMedDt > 0) {
+				const availPct = Math.max(0, 100 - lossPctNum).toFixed(2);
+				patBar.className = 'ex-netwatch-pattern-bar ' + (lossPctNum < 5.0 ? 'has-warn' : 'has-drops');
+				const patSpan = E('span', {}, []);
+				patSpan.textContent = '⏱ PAUSA PERIÓDICA A CADA ~' + effMedDt + 's: ' + cadence.totalEvents + ' quedas (~' + (cadence.typicalDurSec || 3) +
+					's cada, ' + cadence.periodicLockPct + '% no ciclo de ' + effMedDt + 's) em ' + spanLabel + ' • ' + availPct +
+					'% online • Clique no gráfico para mover a Lupa 1s';
+				patBar.replaceChildren(patSpan);
+				if (this._netwatchZoomCenterTs) {
+					patBar.appendChild(E('button', {
+						type: 'button',
+						class: 'ex-mini-button',
+						style: 'padding:2px 8px;min-height:24px;font-size:11px;',
+						click: function() {
+							self._netwatchZoomCenterTs = 0;
+							self._netwatchRenderDashboardState(self._netwatchLastStatus, self._netwatchLastHistory);
+						}
+					}, ['↺ Voltar ao vivo']));
+				}
+			} else if (dropInfo.totalDrops > 0) {
+				if (isAgg && lossPctNum < 5.0) {
+					const availPct = Math.max(0, 100 - lossPctNum).toFixed(2);
+					patBar.className = 'ex-netwatch-pattern-bar has-warn';
+					patBar.textContent = '🟠 ' + availPct + '% online • ' + dropInfo.totalDrops + 's com perda (' + lossPctWin + '% de ' + spanLabel + ' monitorados)' +
+						(effMedDt ? (' • Ritmo médio: ~' + effMedDt + 's') : '') +
+						(dropInfo.lastLabel ? (' • Última: ' + dropInfo.lastLabel) : '');
+				} else {
+					patBar.className = 'ex-netwatch-pattern-bar has-drops';
+					patBar.textContent = '🔴 ' + dropInfo.totalDrops + 's com perda na janela (' + lossPctWin + '% de ' + spanLabel + ' monitorados)' +
+						(effMedDt ? (' • Ritmo médio entre quedas: ~' + effMedDt + 's') : '') +
+						(dropInfo.lastLabel ? (' • Última: ' + dropInfo.lastLabel) : '');
+				}
 			} else if (dropInfo.activeSamples > 0) {
 				patBar.className = 'ex-netwatch-pattern-bar is-clean';
 				patBar.textContent = '🟢 Zero perdas em ' + spanLabel + ' monitorados nesta janela (100% entregue)';
@@ -24292,12 +25220,16 @@ const netwatchMethods = {
 		// Render timeline & latency SVG charts
 		const timelineWrap = document.getElementById('ex-netwatch-timeline-wrap');
 		const inspectEl = document.getElementById('ex-netwatch-timeline-inspect');
-		if (timelineWrap) {
-			timelineWrap.replaceChildren(this._netwatchRenderTimelineSvg(pts, inspectEl));
-		}
 		const chartWrap = document.getElementById('ex-netwatch-chart-wrap');
+		const onSelectZoomTs = function(ts) {
+			self._netwatchZoomCenterTs = ts;
+			self._netwatchRenderDashboardState(self._netwatchLastStatus, self._netwatchLastHistory);
+		};
+		if (timelineWrap) {
+			timelineWrap.replaceChildren(this._netwatchRenderTimelineSvg(pts, inspectEl, hist.slot_sec, hist));
+		}
 		if (chartWrap) {
-			chartWrap.replaceChildren(this._netwatchRenderChartSvg(pts, this._netwatchChartMode || 'latency', probeMode, inspectEl));
+			chartWrap.replaceChildren(this._netwatchRenderChartSvg(pts, this._netwatchChartMode || 'latency', probeMode, inspectEl, hist.slot_sec, hist, onSelectZoomTs));
 		}
 
 		// Render incidents table
@@ -25167,16 +26099,16 @@ const netwatchMethods = {
 			E('div', { style: 'display:grid;gap:12px;' }, [
 				E('div', {}, [
 					E('strong', { style: 'display:block;margin-bottom:6px;' }, ['Linha do Tempo de Quedas (Precisão 1s)']),
-					this._netwatchRenderTimelineSvg(hist.points || [], inspectEl),
+					this._netwatchRenderTimelineSvg(hist.points || [], inspectEl, hist.slot_sec, hist),
 					inspectEl
 				]),
 				E('div', {}, [
 					E('strong', { style: 'display:block;margin-bottom:6px;' }, ['Curvas de Latência (1.1.1.1 / 8.8.8.8 / UDP)']),
-					this._netwatchRenderChartSvg(hist.points || [], 'latency', probeMode)
+					this._netwatchRenderChartSvg(hist.points || [], 'latency', probeMode, inspectEl, hist.slot_sec, hist)
 				]),
 				E('div', {}, [
 					E('strong', { style: 'display:block;margin-bottom:6px;' }, ['Curva de Jitter (Estabilidade VoIP/Jogos)']),
-					this._netwatchRenderChartSvg(hist.points || [], 'jitter', probeMode)
+					this._netwatchRenderChartSvg(hist.points || [], 'jitter', probeMode, inspectEl, hist.slot_sec, hist)
 				]),
 				E('div', { style: 'display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;' }, [
 					E('button', { type: 'button', class: 'btn cbi-button cbi-button-action', style: 'min-height:40px;', click: L.bind(this._netwatchCopyIspReport, this) }, ['📋 Copiar Resumo p/ Operadora']),
@@ -25298,6 +26230,7 @@ const netwatchMethods = {
 		winSelect.value = this._netwatchWindow;
 		winSelect.addEventListener('change', function() {
 			self._netwatchWindow = winSelect.value;
+			self._netwatchZoomCenterTs = 0;
 			self.refreshNetwatchSummary(self.currentData, true);
 		});
 
@@ -25367,7 +26300,7 @@ const netwatchMethods = {
 					E('div', { class: 'ex-netwatch-charts-head' }, [
 						E('div', {}, [
 							E('strong', {}, ['Linha do Tempo de Interrupções & Latência']),
-							E('small', { id: 'ex-netwatch-timeline-inspect', class: 'ex-muted', style: 'display:block;' }, ['Barras verdes baixas: estável • Amarelo: oscilação • Barras vermelhas altas (✕): queda/perda 1s'])
+							E('small', { id: 'ex-netwatch-timeline-inspect', class: 'ex-muted', style: 'display:block;' }, ['Verde: estável • Âmbar/Laranja: microquedas • Vermelho (✕): queda severa (passe o mouse para inspecionar)'])
 						]),
 						E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;' }, [winSelect, chartModeBtn])
 					]),
@@ -25378,7 +26311,8 @@ const netwatchMethods = {
 						E('span', { style: 'color:#38bdf8;' }, ['━━ 1.1.1.1 ICMP']),
 						E('span', { style: 'color:#34d399;' }, ['━━ 8.8.8.8 ICMP']),
 						E('span', { style: 'color:#a855f7;' }, ['╌╌ UDP (:53)']),
-						E('span', { style: 'color:#f87171;' }, ['▮ Barra Vermelha (eixo Perdas): Segundos perdidos no intervalo'])
+						E('span', { style: 'color:#f59e0b;' }, ['● Ritmo Δt (ciclo)']),
+						E('span', { style: 'color:#fbbf24;' }, ['▮ Perdas: Âmbar <3% • Laranja 3–15% • Vermelho ≥15%'])
 					])
 				]),
 				E('div', { class: 'ex-netwatch-incidents-box' }, [
@@ -26422,11 +27356,16 @@ const renderMethods = {
 				const isGamingPortsInit = !isSatNode && !qosWanProfiles.some(function(profile){
 					return !!(sqmVals[profile.section] && sqmVals[profile.section].gaming_ports === '0');
 				}) && !((data.equipeDashboardConfig && data.equipeDashboardConfig.settings && data.equipeDashboardConfig.settings.sqm_gaming_ports === '0'));
+				const isPacketSteeringInit = !isSatNode && !qosWanProfiles.some(function(profile){
+					return !!(sqmVals[profile.section] && sqmVals[profile.section].packet_steering === '0');
+				}) && !((data.equipeDashboardConfig && data.equipeDashboardConfig.settings && data.equipeDashboardConfig.settings.sqm_packet_steering === '0'));
 				const ipv6ModeInit = (data.equipeDashboardConfig && data.equipeDashboardConfig.ipv6 && data.equipeDashboardConfig.ipv6.mode) || '';
 				const waveformToggleInput = E('input',{id:'ex-qos-waveform-aplus-toggle',type:'checkbox','change':L.bind(function(ev){self.toggleWaveformAplus(ev.currentTarget);},self)});
 				waveformToggleInput.checked = isWaveformAplusInit;
 				const gamingPortsToggleInput = E('input',{id:'ex-qos-gaming-ports-toggle',type:'checkbox','change':L.bind(function(ev){self.toggleGamingPorts(ev.currentTarget);},self)});
 				gamingPortsToggleInput.checked = isGamingPortsInit;
+				const packetSteeringToggleInput = E('input',{id:'ex-qos-packet-steering-toggle',type:'checkbox','change':L.bind(function(ev){self.togglePacketSteering(ev.currentTarget);},self)});
+				packetSteeringToggleInput.checked = isPacketSteeringInit;
 				if (isSatNode) {
 					sqmToggleInput.disabled = true;
 					sqmToggleInput.checked = false;
@@ -26435,6 +27374,8 @@ const renderMethods = {
 					waveformToggleInput.checked = false;
 					gamingPortsToggleInput.disabled = true;
 					gamingPortsToggleInput.checked = false;
+					packetSteeringToggleInput.disabled = true;
+					packetSteeringToggleInput.checked = false;
 				}
 				const sqmBody = E('div', { class: 'ex-card-collapse-body' }, [
 					E('div', { class: 'ex-card-collapse-inner' }, [
@@ -26721,6 +27662,32 @@ const renderMethods = {
 										E('strong', { style: 'display: block; color: #c4b5fd; margin-bottom: 2px;' }, ['2. NAT Aberto Assistido, RPS Multi-Core 7/3 & BQL Físico abaixo do PPPoE (512 KB + quantum 1514):']),
 										'Acelera o retorno de pacotes UDP de jogos no Firewall (ark_gaming_forward), amplia o timeout de sessões UDP de jogos para 180s (evitando quedas de lobby/party), distribui o tráfego bidirecional entre os núcleos (RPS LAN=7 / WAN=3 + NAPI 256/1200), isola Pause Frames IEEE 802.3x e calibra o Byte Queue Limits (BQL) das portas físicas eth0/eth1 em 512 KB com target 50ms e quantum 1514, zerando descartes secundários e o atraso oculto abaixo do PPPoE.'
 									])
+								])
+							])
+						]) : '',
+						!isSatNode ? E('div', {
+							class: 'ex-qos-packet-steering-box',
+							style: 'margin: 0 0 12px; padding: 12px 14px; border-radius: 12px; background: linear-gradient(135deg, rgba(20, 184, 166, 0.12), rgba(56, 189, 248, 0.08)); border: 1px solid rgba(45, 212, 191, 0.35);'
+						}, [
+							E('div', { class: 'ex-qos-toggle-row', style: 'padding: 0; border: 0; background: transparent;' }, [
+								E('div', { style: 'flex: 1 1 240px; min-width: 0;' }, [
+									E('div', { style: 'display: flex; align-items: center; flex-wrap: wrap; gap: 8px;' }, [
+										E('strong', { style: 'color: #2dd4bf; font-size: 13.5px;' }, ['⚡ Packet Steering Multi-Core (RPS Físico WAN/LAN)']),
+										E('span', {
+											style: 'font-size: 10.5px; font-weight: 700; color: #99f6e4; padding: 2px 8px; border-radius: 6px; background: rgba(20, 184, 166, 0.18); border: 1px solid rgba(45, 212, 191, 0.38);'
+										}, ['network.globals.packet_steering=1'])
+									]),
+									E('small', { class: 'ex-muted', style: 'display: block; margin-top: 3px; line-height: 1.4;' }, [
+										'Distribui a recepção física (eth0/eth1 e portas LAN) entre os múltiplos núcleos da CPU antes do desencapsulamento VLAN/PPPoE, destravando o download Gigabit e reduzindo a latência sob carga. Ativo por padrão.'
+									])
+								]),
+								E('div', { class: 'ex-device-switch-control' }, [
+									E('strong', {
+										id: 'ex-qos-packet-steering-state',
+										class: 'ex-device-switch-state',
+										style: 'color: ' + (isPacketSteeringInit ? '#2dd4bf' : '#94a3b8') + ';'
+									}, [isPacketSteeringInit ? 'ATIVO (RPS Multi-Core)' : 'Desativado']),
+									E('label', { class: 'ex-switch' }, [packetSteeringToggleInput, E('span', { class: 'ex-switch-slider' })])
 								])
 							])
 						]) : '',

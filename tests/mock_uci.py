@@ -123,9 +123,7 @@ class UciFile:
             m = re.match(r"^@([a-zA-Z0-9_-]+)\[(-?[0-9]+)\]$", target)
             if m:
                 stype, idx_str = m.group(1), int(m.group(2))
-                matches = [s for s in self.sections if s.stype == stype and not s.name]
-                if not matches:
-                    matches = [s for s in self.sections if s.stype == stype]
+                matches = [s for s in self.sections if s.stype == stype]
                 if idx_str < 0:
                     idx_str = len(matches) + idx_str
                 if 0 <= idx_str < len(matches):
@@ -254,7 +252,7 @@ def main():
         cfg_name = subargs[0]
         stype = subargs[1]
         uf = get_uci_file(cfg_name)
-        anon_count = sum(1 for s in uf.sections if s.stype == stype and not s.name)
+        anon_count = sum(1 for s in uf.sections if s.stype == stype)
         sec = Section(stype, None, anon_count)
         uf.sections.append(sec)
         uf.save()

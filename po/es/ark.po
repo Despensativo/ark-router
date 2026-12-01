@@ -15694,3 +15694,39 @@ msgstr "Error al exportar la hoja de cálculo:"
 
 msgid "Clipboard indisponível neste navegador; use Exportar Excel (.xlsx)."
 msgstr "Portapapeles no disponible en este navegador; use Exportar Excel (.xlsx)."
+
+msgid "Verde: estável • Âmbar/Laranja: microquedas • Vermelho (✕): queda severa (passe o mouse para inspecionar)"
+msgstr "Verde: estable • Ámbar/Naranja: microcortes • Rojo (✕): caída severa (pase el ratón para inspeccionar)"
+
+msgid "▮ Perdas: Âmbar <3% • Laranja 3–15% • Vermelho ≥15%"
+msgstr "▮ Pérdidas: Ámbar <3% • Naranja 3–15% • Rojo ≥15%"
+
+msgid "● Ritmo Δt (ciclo)"
+msgstr "● Ritmo Δt (ciclo)"
+
+msgid "↺ Voltar ao vivo"
+msgstr "↺ Volver en vivo"
+
+msgid "Ao salvar, a VLAN %s (%s) será removida."
+msgstr "Al guardar, se eliminará la VLAN %s (%s)."
+
+msgid "Necessário em conexões de fibra com modem em Bridge quando a operadora exige tag VLAN."
+msgstr "Necesario en conexiones de fibra con módem en Bridge cuando el operador exige etiqueta VLAN."
+
+msgid "⚡ Packet Steering Multi-Core (RPS Físico WAN/LAN)"
+msgstr "⚡ Packet Steering Multi-Core (RPS Físico WAN/LAN)"
+
+msgid "Distribui a recepção física (eth0/eth1 e portas LAN) entre os múltiplos núcleos da CPU antes do desencapsulamento VLAN/PPPoE, destravando o download Gigabit e reduzindo a latência sob carga. Ativo por padrão."
+msgstr "Distribuye la recepción física (eth0/eth1 y puertos LAN) entre múltiples núcleos de CPU antes del desencapsulado VLAN/PPPoE, desbloqueando descargas Gigabit y reduciendo la latencia bajo carga. Activado por defecto."
+
+msgid "ATIVO (RPS Multi-Core)"
+msgstr "ACTIVO (RPS Multi-Core)"
+
+msgid "Falha ao alternar Packet Steering Multi-Core"
+msgstr "Error al alternar Packet Steering Multi-Core"
+
+msgid "⚡ Packet Steering Multi-Core ativado (network.globals.packet_steering=1)! Recepção física distribuída entre os núcleos da CPU para máximo throughput Gigabit e menor latência."
+msgstr "⚡ ¡Packet Steering Multi-Core activado (network.globals.packet_steering=1)! Recepción física distribuida entre los núcleos de la CPU para máximo rendimiento Gigabit y menor latencia."
+
+msgid "⏸️ Packet Steering Multi-Core desativado (network.globals.packet_steering=0). Filas RPS físicas retornadas à afinidade manual."
+msgstr "⏸️ Packet Steering Multi-Core desactivado (network.globals.packet_steering=0). Colas RPS físicas devueltas a la afinidad manual."

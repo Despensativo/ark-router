@@ -15442,3 +15442,27 @@ msgstr "🔒 Bloqueado / VPN Comercial (Só Saída — bloqueia qualquer entrada
 msgid "🛡️ Permissão de Entrada pelo Túnel VPN (O que liberar?)"
 msgstr "🛡️ Permissão de Entrada pelo Túnel VPN (O que liberar?)"
 
+
+msgid "Ao salvar, a VLAN %s (%s) será removida."
+msgstr "Ao salvar, a VLAN %s (%s) será removida."
+
+msgid "Necessário em conexões de fibra com modem em Bridge quando a operadora exige tag VLAN."
+msgstr "Necessário em conexões de fibra com modem em Bridge quando a operadora exige tag VLAN."
+
+msgid "⚡ Packet Steering Multi-Core (RPS Físico WAN/LAN)"
+msgstr "⚡ Packet Steering Multi-Core (RPS Físico WAN/LAN)"
+
+msgid "Distribui a recepção física (eth0/eth1 e portas LAN) entre os múltiplos núcleos da CPU antes do desencapsulamento VLAN/PPPoE, destravando o download Gigabit e reduzindo a latência sob carga. Ativo por padrão."
+msgstr "Distribui a recepção física (eth0/eth1 e portas LAN) entre os múltiplos núcleos da CPU antes do desencapsulamento VLAN/PPPoE, destravando o download Gigabit e reduzindo a latência sob carga. Ativo por padrão."
+
+msgid "ATIVO (RPS Multi-Core)"
+msgstr "ATIVO (RPS Multi-Core)"
+
+msgid "Falha ao alternar Packet Steering Multi-Core"
+msgstr "Falha ao alternar Packet Steering Multi-Core"
+
+msgid "⚡ Packet Steering Multi-Core ativado (network.globals.packet_steering=1)! Recepção física distribuída entre os núcleos da CPU para máximo throughput Gigabit e menor latência."
+msgstr "⚡ Packet Steering Multi-Core ativado (network.globals.packet_steering=1)! Recepção física distribuída entre os núcleos da CPU para máximo throughput Gigabit e menor latência."
+
+msgid "⏸️ Packet Steering Multi-Core desativado (network.globals.packet_steering=0). Filas RPS físicas retornadas à afinidade manual."
+msgstr "⏸️ Packet Steering Multi-Core desativado (network.globals.packet_steering=0). Filas RPS físicas retornadas à afinidade manual."

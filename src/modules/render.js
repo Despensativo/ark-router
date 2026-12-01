@@ -992,11 +992,16 @@ const renderMethods = {
 				const isGamingPortsInit = !isSatNode && !qosWanProfiles.some(function(profile){
 					return !!(sqmVals[profile.section] && sqmVals[profile.section].gaming_ports === '0');
 				}) && !((data.equipeDashboardConfig && data.equipeDashboardConfig.settings && data.equipeDashboardConfig.settings.sqm_gaming_ports === '0'));
+				const isPacketSteeringInit = !isSatNode && !qosWanProfiles.some(function(profile){
+					return !!(sqmVals[profile.section] && sqmVals[profile.section].packet_steering === '0');
+				}) && !((data.equipeDashboardConfig && data.equipeDashboardConfig.settings && data.equipeDashboardConfig.settings.sqm_packet_steering === '0'));
 				const ipv6ModeInit = (data.equipeDashboardConfig && data.equipeDashboardConfig.ipv6 && data.equipeDashboardConfig.ipv6.mode) || '';
 				const waveformToggleInput = E('input',{id:'ex-qos-waveform-aplus-toggle',type:'checkbox','change':L.bind(function(ev){self.toggleWaveformAplus(ev.currentTarget);},self)});
 				waveformToggleInput.checked = isWaveformAplusInit;
 				const gamingPortsToggleInput = E('input',{id:'ex-qos-gaming-ports-toggle',type:'checkbox','change':L.bind(function(ev){self.toggleGamingPorts(ev.currentTarget);},self)});
 				gamingPortsToggleInput.checked = isGamingPortsInit;
+				const packetSteeringToggleInput = E('input',{id:'ex-qos-packet-steering-toggle',type:'checkbox','change':L.bind(function(ev){self.togglePacketSteering(ev.currentTarget);},self)});
+				packetSteeringToggleInput.checked = isPacketSteeringInit;
 				if (isSatNode) {
 					sqmToggleInput.disabled = true;
 					sqmToggleInput.checked = false;
@@ -1005,6 +1010,8 @@ const renderMethods = {
 					waveformToggleInput.checked = false;
 					gamingPortsToggleInput.disabled = true;
 					gamingPortsToggleInput.checked = false;
+					packetSteeringToggleInput.disabled = true;
+					packetSteeringToggleInput.checked = false;
 				}
 				const sqmBody = E('div', { class: 'ex-card-collapse-body' }, [
 					E('div', { class: 'ex-card-collapse-inner' }, [
@@ -1291,6 +1298,32 @@ const renderMethods = {
 										E('strong', { style: 'display: block; color: #c4b5fd; margin-bottom: 2px;' }, ['2. NAT Aberto Assistido, RPS Multi-Core 7/3 & BQL Físico abaixo do PPPoE (512 KB + quantum 1514):']),
 										'Acelera o retorno de pacotes UDP de jogos no Firewall (ark_gaming_forward), amplia o timeout de sessões UDP de jogos para 180s (evitando quedas de lobby/party), distribui o tráfego bidirecional entre os núcleos (RPS LAN=7 / WAN=3 + NAPI 256/1200), isola Pause Frames IEEE 802.3x e calibra o Byte Queue Limits (BQL) das portas físicas eth0/eth1 em 512 KB com target 50ms e quantum 1514, zerando descartes secundários e o atraso oculto abaixo do PPPoE.'
 									])
+								])
+							])
+						]) : '',
+						!isSatNode ? E('div', {
+							class: 'ex-qos-packet-steering-box',
+							style: 'margin: 0 0 12px; padding: 12px 14px; border-radius: 12px; background: linear-gradient(135deg, rgba(20, 184, 166, 0.12), rgba(56, 189, 248, 0.08)); border: 1px solid rgba(45, 212, 191, 0.35);'
+						}, [
+							E('div', { class: 'ex-qos-toggle-row', style: 'padding: 0; border: 0; background: transparent;' }, [
+								E('div', { style: 'flex: 1 1 240px; min-width: 0;' }, [
+									E('div', { style: 'display: flex; align-items: center; flex-wrap: wrap; gap: 8px;' }, [
+										E('strong', { style: 'color: #2dd4bf; font-size: 13.5px;' }, ['⚡ Packet Steering Multi-Core (RPS Físico WAN/LAN)']),
+										E('span', {
+											style: 'font-size: 10.5px; font-weight: 700; color: #99f6e4; padding: 2px 8px; border-radius: 6px; background: rgba(20, 184, 166, 0.18); border: 1px solid rgba(45, 212, 191, 0.38);'
+										}, ['network.globals.packet_steering=1'])
+									]),
+									E('small', { class: 'ex-muted', style: 'display: block; margin-top: 3px; line-height: 1.4;' }, [
+										'Distribui a recepção física (eth0/eth1 e portas LAN) entre os múltiplos núcleos da CPU antes do desencapsulamento VLAN/PPPoE, destravando o download Gigabit e reduzindo a latência sob carga. Ativo por padrão.'
+									])
+								]),
+								E('div', { class: 'ex-device-switch-control' }, [
+									E('strong', {
+										id: 'ex-qos-packet-steering-state',
+										class: 'ex-device-switch-state',
+										style: 'color: ' + (isPacketSteeringInit ? '#2dd4bf' : '#94a3b8') + ';'
+									}, [isPacketSteeringInit ? 'ATIVO (RPS Multi-Core)' : 'Desativado']),
+									E('label', { class: 'ex-switch' }, [packetSteeringToggleInput, E('span', { class: 'ex-switch-slider' })])
 								])
 							])
 						]) : '',
