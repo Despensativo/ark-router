@@ -690,6 +690,69 @@ echo "8c_wifi_pppoe=$(ark_hw_compute_rps_target pppoe-wan 8 1 "$wlist")"
         self.assertEqual(self.sb.uci_get("sqm.wan1.packet_steering"), "1")
         self.assertEqual(self.sb.uci_get("network.globals.packet_steering"), "1")
 
+    def test_20_quadcore_irq_rx_cpu3_and_rps_all_no_eth_clobber(self):
+        """Valida IRQ Ethernet RX DMA no CPU3 (0x8) / TX no CPU1 (0x2), limpeza global de eth* em ark_hw_apply_rps_all e ark_hw_has_ingress_sqm"""
+        proc_dir = os.path.join(self.sb.temp_dir, "proc")
+        os.makedirs(proc_dir, exist_ok=True)
+        with open(os.path.join(proc_dir, "cpuinfo"), "w") as f:
+            for c in range(4):
+                f.write(f"processor\t: {c}\n")
+        with open(os.path.join(proc_dir, "interrupts"), "w") as f:
+            f.write("           CPU0       CPU1       CPU2       CPU3\n")
+            f.write(" 122:          0          0          0          0     GICv3 229 Level     15100000.ethernet\n")
+            f.write(" 123:          0          0          0          0     GICv3 230 Level     15100000.ethernet\n")
+            f.write(" 130:          0          0          0          0     GICv3 245 Level     mt7915e\n")
+        for irq in (122, 123, 130):
+            irq_dir = os.path.join(proc_dir, "irq", str(irq))
+            os.makedirs(irq_dir, exist_ok=True)
+            with open(os.path.join(irq_dir, "smp_affinity"), "w") as af:
+                af.write("f\n")
+
+        res_irq = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_tune_irq_affinity 4')
+        self.assertEqual(res_irq.returncode, 0, res_irq.stderr)
+        aff = {}
+        for irq in (122, 123, 130):
+            with open(os.path.join(proc_dir, "irq", str(irq), "smp_affinity")) as af:
+                aff[irq] = af.read().strip()
+        self.assertEqual(aff[122], "2")
+        self.assertEqual(aff[123], "8")
+        self.assertEqual(aff[130], "4")
+
+        # Simula packet_steering nativo sujando eth0=4, eth1=4, eth1.100=4 antes de ark_hw_apply_rps_all
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1.100")
+        for dev, dirty in (("eth0", "4"), ("eth1", "4"), ("eth1.100", "4"), ("pppoe-wan", "0"), ("lan1", "0"), ("phy1-ap0", "0")):
+            q_dir = os.path.join(self.sb.sys_net, dev, "queues", "rx-0")
+            os.makedirs(q_dir, exist_ok=True)
+            with open(os.path.join(q_dir, "rps_cpus"), "w") as rf:
+                rf.write(f"{dirty}\n")
+
+        res_rps = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_apply_rps_all')
+        self.assertEqual(res_rps.returncode, 0, res_rps.stderr)
+        rps_got = {}
+        for dev in ("eth0", "eth1", "eth1.100", "pppoe-wan", "lan1", "phy1-ap0"):
+            with open(os.path.join(self.sb.sys_net, dev, "queues", "rx-0", "rps_cpus")) as rf:
+                rps_got[dev] = rf.read().strip()
+        self.assertEqual(rps_got["eth0"], "0")
+        self.assertEqual(rps_got["eth1"], "0")
+        self.assertEqual(rps_got["eth1.100"], "0")
+        self.assertEqual(rps_got["pppoe-wan"], "3")
+        self.assertEqual(rps_got["lan1"], "7")
+        self.assertEqual(rps_got["phy1-ap0"], "3")
+
+        # Valida ark_hw_has_ingress_sqm com download=0 vs download>0
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.download=0")
+        res_ing0 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; if ark_hw_has_ingress_sqm; then echo 1; else echo 0; fi')
+        self.assertEqual(res_ing0.returncode, 0, res_ing0.stderr)
+        self.assertEqual(res_ing0.stdout.strip(), "0")
+
+        self.sb.uci_set("sqm.wan1.download=500000")
+        res_ing1 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; if ark_hw_has_ingress_sqm; then echo 1; else echo 0; fi')
+        self.assertEqual(res_ing1.returncode, 0, res_ing1.stderr)
+        self.assertEqual(res_ing1.stdout.strip(), "1")
+
 
 if __name__ == "__main__":
     unittest.main()

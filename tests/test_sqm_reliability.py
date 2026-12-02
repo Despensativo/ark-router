@@ -220,6 +220,60 @@ handle_sqm sqm-toggle 0
         self.assertNotEqual(result.returncode, 0)
         self.assertNotEqual(result.stdout.strip(), 'ok')
 
+    def test_feature_toggle_sqm_disables_orphan_wan2_queue(self):
+        self.sb.run_sh("uci -q delete network.wan2 || true")
+        self.sb.uci_set('network.wan.proto=pppoe')
+        self.sb.uci_set('network.wan.device=eth1.100')
+        self.sb.uci_set('sqm.wan2=queue')
+        self.sb.uci_set('sqm.wan2.interface=wan2')
+        self.sb.uci_set('sqm.wan2.enabled=1')
+        self.sb.uci_set('equipe_dashboard.sqm=feature')
+        self.sb.uci_set('equipe_dashboard.sqm.enabled=0')
+        self.sb.uci_set('equipe_dashboard.sqm.user_disabled=1')
+        res = self.sb.run_control('feature-toggle', 'sqm', '1')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.sb.uci_get('sqm.wan1.enabled'), '1')
+        self.assertEqual(self.sb.uci_get('sqm.wan2.enabled'), '0')
+        self.assertEqual(self.sb.uci_get('equipe_dashboard.sqm.enabled'), '1')
+        self.assertEqual(self.sb.uci_get('equipe_dashboard.sqm.user_disabled'), '0')
+
+    def test_sqm_toggle_disables_stale_wan2_and_syncs_feature_state(self):
+        self.sb.run_sh("uci -q delete network.wan2 || true")
+        self.sb.uci_set('sqm.wan2=queue')
+        self.sb.uci_set('sqm.wan2.interface=wan2')
+        self.sb.uci_set('sqm.wan2.enabled=1')
+        self.sb.uci_set('equipe_dashboard.sqm=feature')
+        self.sb.uci_set('equipe_dashboard.sqm.enabled=0')
+        self.sb.uci_set('equipe_dashboard.sqm.user_disabled=1')
+        r_on = self.sb.run_control('sqm-toggle', '1')
+        self.assertEqual(r_on.returncode, 0, r_on.stderr)
+        self.assertEqual(self.sb.uci_get('sqm.wan1.enabled'), '1')
+        self.assertEqual(self.sb.uci_get('sqm.wan2.enabled'), '0')
+        self.assertEqual(self.sb.uci_get('equipe_dashboard.sqm.enabled'), '1')
+        self.assertEqual(self.sb.uci_get('equipe_dashboard.sqm.user_disabled'), '0')
+        r_off = self.sb.run_control('sqm-toggle', '0')
+        self.assertEqual(r_off.returncode, 0, r_off.stderr)
+        self.assertEqual(self.sb.uci_get('sqm.wan1.enabled'), '0')
+        self.assertEqual(self.sb.uci_get('equipe_dashboard.sqm.enabled'), '0')
+        self.assertEqual(self.sb.uci_get('equipe_dashboard.sqm.user_disabled'), '1')
+
+    def test_waveform_aplus_single_restart_and_legacy_sqm_save_no_orphan_wan2(self):
+        self.sb.run_sh("uci -q delete network.wan2 || true; uci -q delete sqm.wan2 || true")
+        self.sb.uci_set('sqm.wan1.enabled=1')
+        self.sb.uci_set('sqm.wan1.download=500000')
+        self.sb.uci_set('sqm.wan1.upload=250000')
+        sqm_log = Path(self.sb.temp_dir) / 'sqm_calls.log'
+        service = Path(self.sb.temp_dir) / 'etc/init.d/sqm'
+        service.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(str(sqm_log))}\nexit 0\n')
+        service.chmod(0o755)
+        r_ap = self.sb.run_control('sqm-waveform-aplus', '1')
+        self.assertEqual(r_ap.returncode, 0, r_ap.stderr)
+        calls = sqm_log.read_text().strip().splitlines() if sqm_log.exists() else []
+        self.assertEqual(calls, ['restart'])
+        r_save = self.sb.run_control('sqm-save', 'wan1_enabled=1', 'wan1_download=500000', 'wan1_upload=250000')
+        self.assertEqual(r_save.returncode, 0, r_save.stderr)
+        self.assertIsNone(self.sb.uci_get('sqm.wan2'))
+
 
 class HfscInstallation(unittest.TestCase):
     def run_tree(self, fail_pattern='', entry='tree', strict=False, memory_kb=None):

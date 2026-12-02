@@ -4,9 +4,14 @@
 
 [ "$ACTION" = "ifup" ] || exit 0
 
-# Ignora loopback, pppoe e interfaces virtuais/tuneis/alias IPv6 (para nao causar recalibracoes redundantes no boot)
+# Ignora loopback, pppoe e interfaces virtuais/tuneis/alias IPv6 (para nao causar recalibracoes redundantes no boot),
+# aplicando apenas sintonia leve de RPS/GRO quando pppoe* sobe.
 case "${INTERFACE}:${DEVICE}" in
-	loopback:*|pppoe*:*|*:pppoe*|wan6*:*|wg*:*|*:wg*|zt*:*|*:zt*|tun*:*|*:tun*|tap*:*|*:tap*) exit 0 ;;
+	pppoe*:*|*:pppoe*)
+		( [ -f /usr/lib/ark/hw-tune.sh ] && . /usr/lib/ark/hw-tune.sh && ark_hw_apply_iface_latency "${DEVICE:-$INTERFACE}" && ark_hw_apply_rps_all ) >/dev/null 2>&1 &
+		exit 0
+		;;
+	loopback:*|wan6*:*|wg*:*|*:wg*|zt*:*|*:zt*|tun*:*|*:tun*|tap*:*|*:tap*) exit 0 ;;
 esac
 
 # Verifica se a sintonia esta habilitada no sistema

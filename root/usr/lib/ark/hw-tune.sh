@@ -172,6 +172,19 @@ ark_hw_detect_wifi_active() {
 # Unified Latency / NAPI / GRO / GSO Profile (Single Source of Truth)
 # -----------------------------------------------------------------------------
 
+# Returns 0 if any enabled SQM queue actively shapes ingress (download > 0), else 1
+ark_hw_has_ingress_sqm() {
+	local sec en dl
+	for sec in $(_ark_hw_uci show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
+		en="$(_ark_hw_uci get "sqm.${sec}.enabled" || echo '0')"
+		[ "$en" = "1" ] || continue
+		dl="$(_ark_hw_uci get "sqm.${sec}.download" || echo '0')"
+		case "$dl" in ''|*[!0-9]*) dl=0 ;; esac
+		[ "$dl" -gt 0 ] 2>/dev/null && return 0
+	done
+	return 1
+}
+
 # Computes ARK_LAT_MODE, ARK_GRO_CAP, ARK_GRO_TO, ARK_NAPI_DEF, ARK_BUDGET_USECS
 ark_hw_latency_profile() {
 	local sqm_on=0 hw_offload_on=0
@@ -231,9 +244,17 @@ ark_hw_apply_iface_latency() {
 	local iface="$1"
 	local root_prefix="${ARK_ROOT:-}"
 	local iface_dir="${root_prefix}/sys/class/net/${iface}"
+	local eff_gro eff_gso
 
 	[ -d "$iface_dir" ] || return 0
 	[ -n "${ARK_GRO_CAP:-}" ] || ark_hw_latency_profile
+
+	eff_gro="$ARK_GRO_CAP"
+	eff_gso="$ARK_GRO_CAP"
+	if [ "${ARK_LAT_MODE:-}" = "sqm" ] && ! ark_hw_has_ingress_sqm; then
+		# Keep TX GSO capped at 8KB for smooth egress shaping, while allowing 64KB RX GRO when ingress SQM is off
+		eff_gro=65536
+	fi
 
 	case "$iface" in
 		pppoe*)
@@ -244,8 +265,8 @@ ark_hw_apply_iface_latency() {
 				ethtool -K "$iface" rx-gro-list off 2>/dev/null || true
 				ethtool -K "$iface" rx-udp-gro-forwarding on 2>/dev/null || true
 				ip link set dev "$iface" txqueuelen 128 \
-					gro_max_size "$ARK_GRO_CAP" gro_ipv4_max_size "$ARK_GRO_CAP" \
-					gso_max_size "$ARK_GRO_CAP" gso_ipv4_max_size "$ARK_GRO_CAP" 2>/dev/null || true
+					gro_max_size "$eff_gro" gro_ipv4_max_size "$eff_gro" \
+					gso_max_size "$eff_gso" gso_ipv4_max_size "$eff_gso" 2>/dev/null || true
 			fi
 			;;
 		ifb*)
@@ -264,8 +285,8 @@ ark_hw_apply_iface_latency() {
 				ethtool -K "$iface" rx-gro-list off 2>/dev/null || true
 				ethtool -K "$iface" rx-udp-gro-forwarding on 2>/dev/null || true
 				ip link set dev "$iface" \
-					gro_max_size "$ARK_GRO_CAP" gro_ipv4_max_size "$ARK_GRO_CAP" \
-					gso_max_size "$ARK_GRO_CAP" gso_ipv4_max_size "$ARK_GRO_CAP" 2>/dev/null || true
+					gro_max_size "$eff_gro" gro_ipv4_max_size "$eff_gro" \
+					gso_max_size "$eff_gso" gso_ipv4_max_size "$eff_gso" 2>/dev/null || true
 			fi
 			;;
 	esac
@@ -506,12 +527,10 @@ ark_hw_tune_irq_affinity() {
 						else
 							taskset -p "$eth_alt_mask" "$npid" >/dev/null 2>&1 || true
 						fi
-						command -v chrt >/dev/null 2>&1 && chrt -f -p 1 "$npid" >/dev/null 2>&1 || true
 						napi_eth_idx=$((napi_eth_idx + 1))
 						;;
 					*phy*|*mt76*|*ath*|*wlan*|*wifi*)
 						taskset -p "$wifi_mask" "$npid" >/dev/null 2>&1 || true
-						command -v chrt >/dev/null 2>&1 && chrt -f -p 1 "$npid" >/dev/null 2>&1 || true
 						;;
 				esac
 			done
@@ -712,6 +731,41 @@ ark_is_packet_steering_enabled() {
 	return 0
 }
 
+# Applies the unified CPU-topology RPS bitmasks across all interfaces (zeroing eth*/ifb* cleanly)
+ark_hw_apply_rps_all() {
+	local root_prefix="${ARK_ROOT:-}"
+	local net_base="${root_prefix}/sys/class/net"
+	local cores wifi_on=0 wan_devs="" ps_on=0 ifd ifn rps_v q
+
+	[ -d "$net_base" ] || return 0
+	if [ -f "${root_prefix}/proc/cpuinfo" ]; then
+		cores="$(grep -c '^processor' "${root_prefix}/proc/cpuinfo" 2>/dev/null || echo 1)"
+	else
+		cores=2
+	fi
+	case "$cores" in ''|*[!0-9]*) cores=1 ;; esac
+
+	if [ "$cores" -gt 1 ] && ark_is_packet_steering_enabled; then
+		ps_on=1
+		ark_hw_detect_wifi_active && wifi_on=1
+		wan_devs="$(ark_hw_list_wan_phys_devs)"
+	fi
+
+	for ifd in "$net_base"/*; do
+		[ -d "$ifd" ] || continue
+		ifn="${ifd##*/}"
+		[ "$ifn" = "lo" ] && continue
+		if [ "$ps_on" = "1" ]; then
+			rps_v="$(ark_hw_compute_rps_target "$ifn" "$cores" "$wifi_on" "$wan_devs")"
+		else
+			rps_v="0"
+		fi
+		for q in "$ifd"/queues/rx-*/rps_cpus; do
+			[ -w "$q" ] && echo "$rps_v" > "$q" 2>/dev/null || true
+		done
+	done
+}
+
 # Synchronizes network.globals.packet_steering and /etc/init.d/packet_steering with user preference
 ark_sync_packet_steering() {
 	local root_prefix="${ARK_ROOT:-}"
@@ -732,10 +786,20 @@ ark_sync_packet_steering() {
 			_ark_hw_uci set "network.globals.packet_steering=$ps_want"
 			_ark_hw_uci commit network 2>/dev/null || true
 		fi
-		if [ -z "$root_prefix" ] && [ -x /etc/init.d/packet_steering ]; then
-			/etc/init.d/packet_steering enable >/dev/null 2>&1 || true
-			/etc/init.d/packet_steering reload >/dev/null 2>&1 || /etc/init.d/packet_steering restart >/dev/null 2>&1 || true
+		if [ -z "$root_prefix" ]; then
+			if [ -x /etc/init.d/ark-hardware-tune ]; then
+				if [ -x /etc/init.d/packet_steering ]; then
+					if /etc/init.d/packet_steering enabled >/dev/null 2>&1 || [ -L /etc/rc.d/S25packet_steering ]; then
+						/etc/init.d/packet_steering stop >/dev/null 2>&1 || true
+						/etc/init.d/packet_steering disable >/dev/null 2>&1 || true
+					fi
+				fi
+			elif [ -x /etc/init.d/packet_steering ]; then
+				/etc/init.d/packet_steering enable >/dev/null 2>&1 || true
+				/etc/init.d/packet_steering reload >/dev/null 2>&1 || /etc/init.d/packet_steering restart >/dev/null 2>&1 || true
+			fi
 		fi
+		ark_hw_apply_rps_all
 	else
 		if [ "$cur_ps" != "0" ]; then
 			_ark_hw_uci set network.globals=globals 2>/dev/null || true
@@ -756,5 +820,6 @@ ark_sync_packet_steering() {
 				done
 			done
 		fi
+		ark_hw_apply_rps_all
 	fi
 }

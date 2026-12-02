@@ -405,7 +405,7 @@ _netwatch_probe_udp() {
 					let out_f = "/tmp/nw_u53_" + safe_h + "_" + t0[0] + "_" + t0[1] + ".tmp";
 					let timed_out = false;
 					uloop.init();
-					let proc = uloop.process("/bin/sh", ["-c", "exec nslookup cloudflare.com " + host + " >" + out_f + " 2>&1"], null, (rc) => {
+					let proc = uloop.process("/bin/sh", ["-c", "exec nslookup -type=A cloudflare.com " + host + " >" + out_f + " 2>&1"], null, (rc) => {
 						uloop.end();
 					});
 					let c_pid = (proc && type(proc.pid) == "function") ? proc.pid() : 0;
@@ -871,7 +871,7 @@ netwatch_collect_tick() {
 	local all_list entry host label proto port is_gw eff_proto
 	local targets_json="" first_t=1
 	local anchor_total=0 anchor_down=0 custom_down=0 gw_down=0 udp_only_issue=0 route_shift_tick=0 any_issue=0
-	local affected_list="" proto_affected="" tick_peak_ms="0.0" tick_max_jit="0.0" tick_loss_pct="0"
+	local affected_list="" proto_affected="" udp_affected_list="" udp_proto_affected="" tick_peak_ms="0.0" tick_max_jit="0.0" tick_loss_pct="0"
 	local primary_icmp="0.0" secondary_icmp="0.0" primary_udp="0.0" primary_jit="0.0"
 	local ext_count=0 ext_loss_sum=0
 	local verdict_code="HEALTHY" verdict_text="Internet Estável • Sem quedas ou oscilações relevantes"
@@ -1118,7 +1118,8 @@ EOF
 				elif [ "$icmp_st" = "OK" ]; then
 					udp_only_issue=1
 					any_issue=1
-					proto_affected="UDP:${port}"
+					udp_affected_list="${udp_affected_list:+${udp_affected_list}, }${label}"
+					[ -z "$udp_proto_affected" ] && udp_proto_affected="UDP:${port}"
 				fi
 			fi
 		fi
@@ -1225,7 +1226,7 @@ EOF
 	elif [ "$t_count" -gt 0 ]; then
 		tick_loss_pct=$((t_loss_sum / t_count))
 	fi
-	[ "$gw_down" = "1" ] && tick_loss_pct=100
+	[ "$gw_down" = "1" ] && [ "$anchor_down" -gt 0 ] && tick_loss_pct=100
 	local avg_jit="0.0"
 	[ "$t_count" -gt 0 ] && avg_jit="$(awk -v s="$t_jit_sum" -v c="$t_count" 'BEGIN{printf "%.1f", s/c}')"
 
@@ -1242,12 +1243,16 @@ EOF
 	elif [ "$anchor_total" -gt 0 ] && [ "$anchor_down" -eq "$anchor_total" ]; then
 		verdict_code="ISP_OUTAGE"
 		verdict_text="Queda ou Perda na Operadora (ISP) — múltiplos alvos externos falharam juntos"
-	elif [ "$udp_only_issue" = "1" ] && [ "$anchor_down" -eq 0 ]; then
+	elif [ "$udp_only_issue" = "1" ] && [ "$anchor_down" -eq 0 ] && [ "$wan_saturated" != "1" ]; then
 		verdict_code="UDP_THROTTLE_CGNAT"
 		verdict_text="Gargalo ou Bloqueio UDP/CGNAT (ICMP passou, mas UDP sofreu perda)"
+		affected_list="$udp_affected_list"
+		proto_affected="${udp_proto_affected:-UDP}"
 	elif [ "$any_issue" = "1" ] && [ "$wan_saturated" = "1" ]; then
 		verdict_code="LOCAL_BUFFERBLOAT"
 		verdict_text="Oscilação por Saturação Local de Banda (RX ${wan_rx_mbps} / TX ${wan_tx_mbps} Mbps)"
+		[ -z "$affected_list" ] && affected_list="$udp_affected_list"
+		[ -z "$proto_affected" ] && proto_affected="$udp_proto_affected"
 	elif [ "$any_issue" = "1" ] && [ "$route_shift_tick" = "1" ]; then
 		verdict_code="ROUTE_SHIFT"
 		verdict_text="Desvio de Rota na Operadora detectado (alteração de saltos TTL durante oscilação)"
@@ -1256,6 +1261,8 @@ EOF
 		verdict_text="Sua Internet está OK • Perda isolada apenas no servidor (${affected_list})"
 	elif [ "$any_issue" = "1" ]; then
 		verdict_code="DEGRADED"
+		[ -z "$affected_list" ] && affected_list="$udp_affected_list"
+		[ -z "$proto_affected" ] && proto_affected="$udp_proto_affected"
 		verdict_text="Oscilação ou perda parcial detectada (${affected_list:-latência elevada})"
 	fi
 

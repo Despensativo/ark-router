@@ -255,7 +255,7 @@ feature_active() {
 }
 
 ark_feature_toggle_internal() {
-	local key="$1" desired="$2" s dev pref
+	local key="$1" desired="$2" s dev pref active_sections network_section sqm_section wan_device wan_count
 	case "$desired" in 0|1) ;; *) echo 'Estado de recurso invalido' >&2; return 2 ;; esac
 	feature_package "$key" >/dev/null || { echo 'Recurso desconhecido' >&2; return 2; }
 	# SQM confirma o servico antes de anunciar a nova preferencia ao painel.
@@ -321,9 +321,19 @@ ark_feature_toggle_internal() {
 		sqm)
 			if [ "$desired" = "1" ]; then
 				[ -x "${ARK_ROOT}/etc/init.d/sqm" ] || { echo 'Servico SQM indisponivel' >&2; return 3; }
-				for s in $(uci -q show sqm 2>/dev/null | awk -F'[.=]' '$3=="queue"{print $2}'); do
-					uci -q set "sqm.${s}.enabled=1" || return 1
+				active_sections=' '
+				wan_count=0
+				for network_section in $(active_wan_networks); do
+					sqm_section="$(sqm_section_for_network "$network_section")" || continue
+					wan_device="$(sqm_device_for_network "$network_section")"
+					valid_net_device "$wan_device" || { echo "Dispositivo SQM invalido para $network_section" >&2; return 2; }
+					ensure_sqm_section "$sqm_section" "$wan_device" || return 1
+					uci -q set "sqm.${sqm_section}.enabled=1" || return 1
+					active_sections="${active_sections}${sqm_section} "
+					wan_count=$((wan_count + 1))
 				done
+				[ "$wan_count" -gt 0 ] || { echo 'Nenhuma WAN ativa encontrada' >&2; return 3; }
+				ark_sqm_disable_stale_queues "$active_sections"
 				uci commit sqm || return 1
 				"${ARK_ROOT}/etc/init.d/sqm" enable >/dev/null 2>&1 || return 1
 				ark_sqm_restart_checked || return 1
@@ -342,10 +352,7 @@ ark_feature_toggle_internal() {
 				# ingress/qdiscs/IFBs: podem pertencer a VPN, QoS ou terceiros.
 				sync_sqm_flow_offload 2>/dev/null || true
 			fi
-			uci -q set equipe_dashboard.sqm=feature || return 1
-			uci -q set "equipe_dashboard.sqm.enabled=$desired" || return 1
-			uci -q set "equipe_dashboard.sqm.user_disabled=$((1 - desired))" || return 1
-			uci commit equipe_dashboard || return 1
+			ark_sqm_sync_feature_state "$desired" || return 1
 			;;
 		mwan3)
 			if [ "$desired" = "1" ]; then

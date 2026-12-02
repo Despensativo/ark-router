@@ -733,6 +733,92 @@ console.log('MULTISCALE_READABILITY_OK');
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("MULTISCALE_READABILITY_OK", proc.stdout)
 
+    def test_14_forensic_udp_gateway_and_saturation_isolation(self):
+        # 1) UDP-only failure without WAN saturation + Gateway ICMP down:
+        # Must classify as UDP_THROTTLE_CGNAT, list Cloudflare (not Gateway / ONT), and report 25% loss (not 100%)
+        self._run_nw("netwatch-clear")
+        self._write_mock_env(gw_ip="10.230.16.205", rx_bytes=1000000, tx_bytes=200000, sqm_dl=875000, sqm_ul=470000)
+        self._write_probe_mocks(
+            {"10.230.16.205": "OK|2.0|64", "1.1.1.1": "OK|8.0|58", "8.8.8.8": "OK|11.0|117"},
+            {"1.1.1.1:53": "OK|9.0|OK", "8.8.8.8:53": "OK|12.0|OK"}
+        )
+        self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "9000"})
+
+        self._write_mock_env(gw_ip="10.230.16.205", rx_bytes=1100000, tx_bytes=220000, sqm_dl=875000, sqm_ul=470000)
+        self._write_probe_mocks(
+            {"10.230.16.205": "DOWN|0|0", "1.1.1.1": "OK|8.0|58", "8.8.8.8": "OK|11.0|117"},
+            {"1.1.1.1:53": "DOWN|0|TIMEOUT", "8.8.8.8:53": "OK|12.0|OK"}
+        )
+        st_udp = json.loads(self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "9001"}).stdout)
+        self.assertEqual(st_udp["verdict"]["code"], "UDP_THROTTLE_CGNAT")
+
+        # Recover to flush incident to events.tsv
+        self._write_mock_env(gw_ip="10.230.16.205", rx_bytes=1200000, tx_bytes=240000, sqm_dl=875000, sqm_ul=470000)
+        self._write_probe_mocks(
+            {"10.230.16.205": "OK|2.0|64", "1.1.1.1": "OK|8.0|58", "8.8.8.8": "OK|11.0|117"},
+            {"1.1.1.1:53": "OK|9.0|OK", "8.8.8.8:53": "OK|12.0|OK"}
+        )
+        self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "9002"})
+
+        events_path = os.path.join(self.sb.temp_dir, "tmp", "ark-netwatch", "events.tsv")
+        with open(events_path, "r", encoding="utf-8") as f:
+            lines = [ln.strip().split("\t") for ln in f if ln.strip()]
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0][3], "UDP_THROTTLE_CGNAT")
+        self.assertEqual(lines[0][4], "Cloudflare")
+        self.assertEqual(lines[0][5], "UDP:53")
+        self.assertEqual(lines[0][6], "25")
+
+        # 2) UDP-only timeout while WAN is saturated -> must classify as LOCAL_BUFFERBLOAT, NOT UDP_THROTTLE_CGNAT
+        self._run_nw("netwatch-clear")
+        self._write_mock_env(gw_ip="10.230.16.205", rx_bytes=1000000, tx_bytes=200000, sqm_dl=100000, sqm_ul=50000)
+        self._write_probe_mocks(
+            {"10.230.16.205": "OK|2.0|64", "1.1.1.1": "OK|8.0|58", "8.8.8.8": "OK|11.0|117"},
+            {"1.1.1.1:53": "OK|9.0|OK", "8.8.8.8:53": "OK|12.0|OK"}
+        )
+        self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "9100"})
+
+        # +25 MB in 2s = 100 Mbps (100% of 100 Mbps SQM)
+        self._write_mock_env(gw_ip="10.230.16.205", rx_bytes=26000000, tx_bytes=200000, sqm_dl=100000, sqm_ul=50000)
+        self._write_probe_mocks(
+            {"10.230.16.205": "OK|12.0|64", "1.1.1.1": "OK|44.0|58", "8.8.8.8": "OK|46.0|117"},
+            {"1.1.1.1:53": "DOWN|0|TIMEOUT", "8.8.8.8:53": "OK|48.0|OK"}
+        )
+        st_sat = json.loads(self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "9102"}).stdout)
+        self.assertEqual(st_sat["verdict"]["code"], "LOCAL_BUFFERBLOAT")
+
+        self._write_probe_mocks(
+            {"10.230.16.205": "OK|2.0|64", "1.1.1.1": "OK|8.0|58", "8.8.8.8": "OK|11.0|117"},
+            {"1.1.1.1:53": "OK|9.0|OK", "8.8.8.8:53": "OK|12.0|OK"}
+        )
+        self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "9104"})
+        with open(events_path, "r", encoding="utf-8") as f:
+            lines = [ln.strip().split("\t") for ln in f if ln.strip()]
+        self.assertEqual(lines[-1][3], "LOCAL_BUFFERBLOAT")
+        self.assertEqual(lines[-1][4], "Cloudflare")
+        self.assertEqual(lines[-1][5], "UDP:53")
+
+        # 3) Gateway ICMP-only drop while external anchors are 100% OK -> fine.csv reports 0% external loss and NOT ONT_GATEWAY_DOWN
+        self._run_nw("netwatch-clear")
+        self._write_mock_env(gw_ip="10.230.16.205", rx_bytes=1000000, tx_bytes=200000, sqm_dl=875000, sqm_ul=470000)
+        self._write_probe_mocks(
+            {"10.230.16.205": "OK|2.0|64", "1.1.1.1": "OK|8.0|58", "8.8.8.8": "OK|11.0|117"},
+            {"1.1.1.1:53": "OK|9.0|OK", "8.8.8.8:53": "OK|12.0|OK"}
+        )
+        self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "9200"})
+
+        self._write_mock_env(gw_ip="10.230.16.205", rx_bytes=1050000, tx_bytes=210000, sqm_dl=875000, sqm_ul=470000)
+        self._write_probe_mocks(
+            {"10.230.16.205": "DOWN|0|0", "1.1.1.1": "OK|8.0|58", "8.8.8.8": "OK|11.0|117"},
+            {"1.1.1.1:53": "OK|9.0|OK", "8.8.8.8:53": "OK|12.0|OK"}
+        )
+        st_gw = json.loads(self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "9201"}).stdout)
+        self.assertNotEqual(st_gw["verdict"]["code"], "ONT_GATEWAY_DOWN")
+        fine_path = os.path.join(self.sb.temp_dir, "tmp", "ark-netwatch", "fine.csv")
+        with open(fine_path, "r", encoding="utf-8") as f:
+            last_fine = [ln.strip().split(",") for ln in f if ln.strip()][-1]
+        self.assertEqual(last_fine[5], "0")
+
 
 if __name__ == "__main__":
     unittest.main()

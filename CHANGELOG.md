@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.21
+
+- **Atualização Incremental v2.2.21 (01/12/2026)**:
+  - SQM orphan wan2 & single-restart guard, quad-core RX/TX NAPI+RPS isolation, eth0 LAN fq_codel/BQL tuning & NetWatch UDP/saturation forensic fix
+
 ## 2.2.20
 
 - **Atualização Incremental v2.2.20 (01/12/2026)**:

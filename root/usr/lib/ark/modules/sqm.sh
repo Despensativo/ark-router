@@ -132,7 +132,9 @@ ark_promote_cake_mq() {
 		if ! command -v ark_hw_compute_rps_target >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
 			. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
 		fi
-		if command -v ark_hw_compute_rps_target >/dev/null 2>&1; then
+		if command -v ark_hw_apply_rps_all >/dev/null 2>&1; then
+			ark_hw_apply_rps_all
+		elif command -v ark_hw_compute_rps_target >/dev/null 2>&1; then
 			local _wifi_on=0 _wan_devs="" _ifd _ifn _rps_v
 			cpu_cores="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)"
 			ark_hw_detect_wifi_active && _wifi_on=1
@@ -179,9 +181,13 @@ ark_promote_cake_mq() {
 		iface="$(uci -q get "sqm.$sec.interface")"
 		[ -n "$iface" ] || continue
 		if [ -z "${ARK_ROOT:-}" ]; then
+			local _sqm_dl_val _rx_gro_sz=65536
+			_sqm_dl_val="$(uci -q get "sqm.$sec.download" || echo 0)"
+			case "$_sqm_dl_val" in ''|*[!0-9]*) _sqm_dl_val=0 ;; esac
+			[ "$_sqm_dl_val" -gt 0 ] 2>/dev/null && _rx_gro_sz=8192
 			case "$iface" in
-				pppoe*) ip link set dev "$iface" txqueuelen 128 gro_max_size 8192 gro_ipv4_max_size 8192 gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true ;;
-				*) ip link set dev "$iface" txqueuelen 1000 gro_max_size 8192 gro_ipv4_max_size 8192 gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true ;;
+				pppoe*) ip link set dev "$iface" txqueuelen 128 gro_max_size "$_rx_gro_sz" gro_ipv4_max_size "$_rx_gro_sz" gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true ;;
+				*) ip link set dev "$iface" txqueuelen 1000 gro_max_size "$_rx_gro_sz" gro_ipv4_max_size "$_rx_gro_sz" gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true ;;
 			esac
 			ip link set dev "ifb4${iface}" txqueuelen 1000 gro_max_size 8192 gro_ipv4_max_size 8192 gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true
 		fi
@@ -289,7 +295,7 @@ ark_sync_gaming_ports_and_bql() {
 			sysctl -w net.core.dev_weight=256 net.core.netdev_budget=1200 >/dev/null 2>&1 || true
 			local _g_wan_list=""
 			command -v ark_hw_list_wan_phys_devs >/dev/null 2>&1 && _g_wan_list="$(ark_hw_list_wan_phys_devs)"
-			for pdev in eth0 eth1 wan $_g_wan_list; do
+			for pdev in wan $_g_wan_list; do
 				[ -d "/sys/class/net/$pdev" ] || continue
 				command -v ethtool >/dev/null 2>&1 && ethtool -A "$pdev" autoneg off rx off tx off 2>/dev/null || true
 				for bql_f in "/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_max; do
@@ -304,8 +310,30 @@ ark_sync_gaming_ports_and_bql() {
 					done
 				fi
 			done
-			# Re-sync decoupled RPS topology (preserves wired-only 4-core CPU2 unlock & multi-queue RSS)
-			if command -v ark_hw_compute_rps_target >/dev/null 2>&1; then
+			# LAN switch master (eth0 when not WAN): keep tight 5ms fq_codel + 256KB BQL ceiling so 2.5G->1G bursts cannot build LAN queue latency
+			case " $_g_wan_list " in
+				*" eth0 "*) ;;
+				*)
+					if [ -d "/sys/class/net/eth0" ]; then
+						command -v ethtool >/dev/null 2>&1 && ethtool -A eth0 autoneg off rx off tx off 2>/dev/null || true
+						for bql_f in /sys/class/net/eth0/queues/tx-*/byte_queue_limits/limit_max; do
+							[ -w "$bql_f" ] && echo 262144 > "$bql_f" 2>/dev/null || true
+						done
+						for bql_f in /sys/class/net/eth0/queues/tx-*/byte_queue_limits/limit_min; do
+							[ -w "$bql_f" ] && echo 0 > "$bql_f" 2>/dev/null || true
+						done
+						if tc qdisc show dev eth0 2>/dev/null | grep -q "qdisc mq"; then
+							for fq_parent in $(tc qdisc show dev eth0 2>/dev/null | awk '/qdisc fq_codel/ {for(i=1;i<=NF;i++) if($i=="parent") print $(i+1)}'); do
+								tc qdisc replace dev eth0 parent "$fq_parent" fq_codel limit 10240 quantum 1514 target 5ms interval 100ms ecn 2>/dev/null || true
+							done
+						fi
+					fi
+					;;
+			esac
+			# Re-sync decoupled RPS topology (preserves wired-only 4-core CPU2 unlock & multi-queue RSS, zeroes eth*/ifb*)
+			if command -v ark_hw_apply_rps_all >/dev/null 2>&1; then
+				ark_hw_apply_rps_all
+			elif command -v ark_hw_compute_rps_target >/dev/null 2>&1; then
 				local _cores _wifi_on=0 _ifd _ifn _rps_v _rq
 				_cores="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)"
 				ark_hw_detect_wifi_active && _wifi_on=1
@@ -380,6 +408,9 @@ ark_sync_gaming_ports_and_bql() {
 table inet fw4 {
 	chain ark_gaming_ports {
 		type filter hook prerouting priority mangle - 4; policy accept;
+		iifname != { "br-*", "lan*", "phy*" } return comment "ARK: Skip WAN download in LAN gaming chain"
+		meta length > 512 return comment "ARK: Skip bulk packets > 512B"
+		ct mark & 0x00000080 != 0x00000000 return comment "ARK: Fast-path already-classified flow"
 		iifname { "br-*", "lan*", "phy*" } udp dport { 88, 500, 1119, 3074-3079, 3544, 3658-3659, 4379-4380, 4500, 5000-5500, 5060-5062, 6000-6190, 6672, 7000-8100, 9000-9100, 9295-9308, 9987, 10000-10612, 11000-11500, 12000-14100, 17000-41640, 41642-51412, 51414-51819, 51821-65535 } meta length <= 512 ip dscp set cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 comment "ARK: BufferSpeed 80+ Games UDP IPv4 Priority"
 		iifname { "br-*", "lan*", "phy*" } udp dport { 88, 500, 1119, 3074-3079, 3544, 3658-3659, 4379-4380, 4500, 5000-5500, 5060-5062, 6000-6190, 6672, 7000-8100, 9000-9100, 9295-9308, 9987, 10000-10612, 11000-11500, 12000-14100, 17000-41640, 41642-51412, 51414-51819, 51821-65535 } meta length <= 512 ip6 dscp set cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 comment "ARK: BufferSpeed 80+ Games UDP IPv6 Priority"
 		iifname { "br-*", "lan*", "phy*" } udp dport != { 53, 67, 68, 80, 123, 443, 546, 547, 853, 1900, 3478-3497, 5349, 5353, 6881-6889, 8801-8810, 41641, 51413, 51820 } meta length <= 512 ip dscp set cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 comment "ARK: Universal Dynamic Relay UDP Gaming IPv4 Priority"
@@ -1366,23 +1397,45 @@ ark_sqm_select_engine() {
 	echo ok
 }
 
+ark_sqm_disable_stale_queues() {
+	local active_sections=" $1 " existing_section
+	for existing_section in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
+		case "$active_sections" in
+			*" $existing_section "*) ;;
+			*) uci -q set "sqm.$existing_section.enabled=0" ;;
+		esac
+	done
+}
+
+ark_sqm_sync_feature_state() {
+	local desired="$1"
+	case "$desired" in 0|1) ;; *) return 1 ;; esac
+	uci -q set equipe_dashboard.sqm=feature || return 1
+	uci -q set "equipe_dashboard.sqm.enabled=$desired" || return 1
+	uci -q set "equipe_dashboard.sqm.user_disabled=$((1 - desired))" || return 1
+	uci commit equipe_dashboard || return 1
+}
+
 handle_sqm() {
-	local wan_count submitted_sections waveform_aplus_override sqm_engine_override gaming_ports_override packet_steering_override key value pair
+	local wan_count submitted_sections active_sections waveform_aplus_override sqm_engine_override gaming_ports_override packet_steering_override key value pair has_wan2_arg sqm_any_on
 	local section network_section device enabled download upload linklayer overhead eqdisc_opts iqdisc_opts target_sqm_dev
 	case "$1" in
 	sqm-toggle)
 		case "$2" in 0|1) ;; *) echo 'Estado SQM invalido' >&2; exit 2 ;; esac
 		[ -f "${ARK_ROOT}/etc/config/sqm" ] || [ -f /etc/config/sqm ] || { echo 'SQM nao instalado' >&2; exit 3; }
 		wan_count=0
+		active_sections=' '
 		for network_section in $(active_wan_networks); do
 			sqm_section="$(sqm_section_for_network "$network_section")" || continue
 			wan_device="$(sqm_device_for_network "$network_section")"
 			valid_net_device "$wan_device" || { echo "Dispositivo SQM invalido para $network_section" >&2; exit 2; }
 			ensure_sqm_section "$sqm_section" "$wan_device"
 			uci -q set "sqm.$sqm_section.enabled=$2"
+			active_sections="${active_sections}${sqm_section} "
 			wan_count=$((wan_count + 1))
 		done
 		[ "$wan_count" -gt 0 ] || { echo 'Nenhuma WAN ativa encontrada' >&2; exit 3; }
+		ark_sqm_disable_stale_queues "$active_sections"
 		uci commit sqm || return 1
 		if [ "$2" = 1 ]; then
 			"${ARK_ROOT:-}/etc/init.d/sqm" enable >/dev/null 2>&1 || return 1
@@ -1393,6 +1446,7 @@ handle_sqm() {
 		fi
 		sync_sqm_flow_offload || return 1
 		ark_promote_cake_mq
+		ark_sqm_sync_feature_state "$2" || return 1
 		echo ok
 		;;
 	sqm-engine-select)
@@ -1481,7 +1535,6 @@ handle_sqm() {
 			/etc/init.d/ark-hardware-tune reload >/dev/null 2>&1 || true
 		fi
 		if uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
-			"${ARK_ROOT:-}/etc/init.d/sqm" stop >/dev/null 2>&1 || return 1
 			ark_sqm_restart_checked >/dev/null 2>&1 || return 1
 		fi
 		ark_promote_cake_mq
@@ -1802,25 +1855,35 @@ handle_sqm() {
 			uci commit qos_equipe || return 1
 		fi
 		if uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
+			sqm_any_on=1
 			"${ARK_ROOT:-}/etc/init.d/sqm" enable >/dev/null 2>&1 || return 1
 			ark_sqm_restart_checked || return 1
 		else
+			sqm_any_on=0
 			"${ARK_ROOT:-}/etc/init.d/sqm" stop >/dev/null 2>&1 || return 1
 			"${ARK_ROOT:-}/etc/init.d/sqm" disable >/dev/null 2>&1 || return 1
 		fi
 		sync_sqm_flow_offload || return 1
 		ark_promote_cake_mq
+		ark_sqm_sync_feature_state "$sqm_any_on" || return 1
 		apply_guest_tc_limit >/dev/null 2>&1 || true
 		echo ok
 		;;
 	sqm-save)
 		[ -f "${ARK_ROOT}/etc/config/sqm" ] || [ -f /etc/config/sqm ] || { echo 'SQM nao instalado' >&2; exit 3; }
 		shift
+		has_wan2_arg=0
 		for pair in "$@"; do
 			key="${pair%%=*}"; value="${pair#*=}"
 			case "$key" in
-				wan1_enabled|wan2_enabled) case "$value" in 0|1) ;; *) echo 'Estado SQM invalido' >&2; exit 2 ;; esac ;;
-				wan1_download|wan1_upload|wan2_download|wan2_upload|guest_download|guest_upload)
+				wan1_enabled) case "$value" in 0|1) ;; *) echo 'Estado SQM invalido' >&2; exit 2 ;; esac ;;
+				wan2_enabled) has_wan2_arg=1; case "$value" in 0|1) ;; *) echo 'Estado SQM invalido' >&2; exit 2 ;; esac ;;
+				wan1_download|wan1_upload|guest_download|guest_upload)
+					[ -n "$value" ] || value=0
+					valid_sqm_rate "$value" || { echo 'Velocidade SQM invalida' >&2; exit 2; }
+					;;
+				wan2_download|wan2_upload)
+					has_wan2_arg=1
 					[ -n "$value" ] || value=0
 					valid_sqm_rate "$value" || { echo 'Velocidade SQM invalida' >&2; exit 2; }
 					;;
@@ -1829,8 +1892,10 @@ handle_sqm() {
 		done
 		wan1_dev="$(sqm_device_for_network wan 2>/dev/null || printf wan)"
 		ensure_sqm_section wan1 "$wan1_dev"
-		wan2_dev="$(sqm_device_for_network wan2 2>/dev/null || uci -q get network.wan2.device || printf lan1)"
-		ensure_sqm_section wan2 "$wan2_dev"
+		if [ "$has_wan2_arg" = "1" ] || [ "$(uci -q get network.wan2 2>/dev/null || true)" = "interface" ]; then
+			wan2_dev="$(sqm_device_for_network wan2 2>/dev/null || uci -q get network.wan2.device || printf lan1)"
+			ensure_sqm_section wan2 "$wan2_dev"
+		fi
 		for pair in "$@"; do
 			key="${pair%%=*}"; value="${pair#*=}"
 			case "$key" in
