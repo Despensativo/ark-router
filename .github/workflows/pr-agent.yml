@@ -28,10 +28,13 @@ jobs:
         ))
       ) }}
     runs-on: ubuntu-latest
+    env:
+      HAS_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY != '' }}
+      HAS_OPENAI_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
 
     steps:
       - name: Run PR-Agent with Gemini
-        if: ${{ secrets.GEMINI_API_KEY != '' }}
+        if: ${{ env.HAS_GEMINI_KEY == 'true' }}
         uses: qodo-ai/pr-agent@eb4cdbb115dfb711375a24eccc75e3ef73ec03bc # v0.30
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -53,7 +56,7 @@ jobs:
             5. Frontend architecture: edits must target src/core/ or src/modules/ (never overview.js directly or overview_v2.*), keep theme minified assets under 60 KB, and avoid duplicating theme JS handlers across footer.ut/footer.htm and ark-theme.js.
 
       - name: Run PR-Agent with OpenAI
-        if: ${{ secrets.GEMINI_API_KEY == '' && secrets.OPENAI_API_KEY != '' }}
+        if: ${{ env.HAS_GEMINI_KEY != 'true' && env.HAS_OPENAI_KEY == 'true' }}
         uses: qodo-ai/pr-agent@eb4cdbb115dfb711375a24eccc75e3ef73ec03bc # v0.30
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -73,7 +76,7 @@ jobs:
             5. Frontend architecture: edits must target src/core/ or src/modules/ (never overview.js directly or overview_v2.*), keep theme minified assets under 60 KB, and avoid duplicating theme JS handlers across footer.ut/footer.htm and ark-theme.js.
 
       - name: Notify missing AI API secret
-        if: ${{ secrets.GEMINI_API_KEY == '' && secrets.OPENAI_API_KEY == '' }}
+        if: ${{ env.HAS_GEMINI_KEY != 'true' && env.HAS_OPENAI_KEY != 'true' }}
         run: |
           {
             echo "### PR-Agent skipped (no API key configured)"
