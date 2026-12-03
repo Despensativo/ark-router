@@ -15,6 +15,19 @@ _netwatch_now() {
 	fi
 }
 
+_netwatch_sys_uptime_sec() {
+	local up=""
+	if [ -n "${ARK_NETWATCH_UPTIME_SEC:-}" ]; then
+		up="$ARK_NETWATCH_UPTIME_SEC"
+	elif [ -n "${ARK_ROOT:-}" ]; then
+		up="9999"
+	elif [ -r /proc/uptime ]; then
+		up="$(awk '{print int($1)}' /proc/uptime 2>/dev/null || printf '9999')"
+	fi
+	case "$up" in ''|*[!0-9]*) up="9999" ;; esac
+	printf '%s' "$up"
+}
+
 _netwatch_fmt_ts() {
 	local epoch="$1"
 	local fmt="${2:-%Y-%m-%d %H:%M:%S}"
@@ -292,8 +305,8 @@ _netwatch_resolve_wan() {
 	if [ -f "${ARK_ROOT:-}/tmp/ark_netwatch_mock_env.sh" ]; then
 		. "${ARK_ROOT:-}/tmp/ark_netwatch_mock_env.sh"
 		printf '%s|%s|%s|%s|%s|%s\n' \
-			"${nw_wan_iface:-wan}" "${nw_l3_dev:-eth1}" "${nw_phys_dev:-eth1}" \
-			"${nw_wan_ip:-198.51.100.2}" "${nw_wan_uptime:-120}" "${nw_gw_ip:-192.168.18.1}"
+			"${nw_wan_iface-wan}" "${nw_l3_dev-eth1}" "${nw_phys_dev-eth1}" \
+			"${nw_wan_ip-198.51.100.2}" "${nw_wan_uptime-120}" "${nw_gw_ip-192.168.18.1}"
 		return 0
 	fi
 
@@ -887,7 +900,7 @@ netwatch_collect_tick() {
 	_tab="$(printf '\t')"
 	int_sec="1"
 
-	if [ -z "${ARK_ROOT:-}" ] && [ -s "$env_cache" ]; then
+	if { [ -z "${ARK_ROOT:-}" ] || [ "${ARK_NETWATCH_TEST_ENV_CACHE:-0}" = "1" ]; } && [ -s "$env_cache" ]; then
 		local cache_ts=0 c_en c_md c_sa c_pm c_wr c_ag c_ot c_fm c_mm c_em c_wi c_l3 c_ph c_ip c_up c_gw c_dl c_ul c_tr c_ti
 		{
 			IFS="$_tab" read -r cache_ts c_en c_md c_sa c_pm c_wr c_ag c_ot c_fm c_mm c_em c_wi c_l3 c_ph c_ip c_up c_gw c_dl c_ul
@@ -895,7 +908,7 @@ netwatch_collect_tick() {
 			IFS= read -r c_ti
 		} < "$env_cache" 2>/dev/null || cache_ts=0
 		case "$cache_ts" in ''|*[!0-9]*) cache_ts=0 ;; esac
-		if [ "$cache_ts" -gt 0 ] && [ $((now - cache_ts)) -lt 15 ] && [ $((now - cache_ts)) -ge 0 ] && [ -n "$c_tr" ] && [ -n "$c_ti" ]; then
+		if [ "$cache_ts" -gt 0 ] && [ $((now - cache_ts)) -lt 15 ] && [ $((now - cache_ts)) -ge 0 ] && [ -n "$c_tr" ] && [ -n "$c_ti" ] && [ -n "$c_l3" ] && { [ -n "$c_ip" ] || [ -n "$c_gw" ]; }; then
 			enabled="$c_en"; mode="$c_md"; stop_at="$c_sa"; probe_mode="$c_pm"
 			wan_req="$c_wr"; auto_gw="$c_ag"; on_drop_tr="$c_ot"
 			fine_max="$c_fm"; min_max="$c_mm"; evt_max="$c_em"
@@ -927,12 +940,26 @@ EOF
 $wan_info
 EOF
 
+		local sys_up
+		sys_up="$(_netwatch_sys_uptime_sec)"
+		if [ "$sys_up" -lt 90 ] && [ -z "$wan_ip" ] && [ -z "$gw_ip" ]; then
+			_netwatch_invalidate_env_cache
+			if [ "$enabled" = "1" ] || _netwatch_daemon_running; then
+				running="1"
+			fi
+			if [ ! -s "${ram_dir}/status.json" ]; then
+				_netwatch_write_status_json "$ram_dir" "$tier_info" "$now" "$running" "0" "IDLE" \
+					"Aguardando conexão inicial da WAN (PPPoE/DHCP) pós-boot..." "$wan_iface" "0.00" "0.00" "" ""
+			fi
+			return 0
+		fi
+
 		sqm_info="$(_netwatch_sqm_limits_kbps "$wan_iface")"
 		IFS='|' read -r sqm_dl sqm_ul <<EOF
 $sqm_info
 EOF
 
-		if [ -z "${ARK_ROOT:-}" ]; then
+		if { [ -z "${ARK_ROOT:-}" ] || [ "${ARK_NETWATCH_TEST_ENV_CACHE:-0}" = "1" ]; } && [ -n "$l3_dev" ] && { [ -n "$wan_ip" ] || [ -n "$gw_ip" ]; }; then
 			{
 				printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
 					"$now" "$enabled" "$mode" "$stop_at" "$probe_mode" "$wan_req" "$auto_gw" "$on_drop_tr" \
@@ -1048,10 +1075,11 @@ EOF
 		win_file="${state_dir}/t_${tkey}.win"
 
 		local s_total=0 s_icmp_ok=0 s_icmp_fail=0 s_udp_ok=0 s_udp_fail=0 s_streak=0 s_max_streak=0
-		local s_last_rtt="0.0" s_jit="0.0" s_last_ttl="0" s_ttl_shifts=0 s_sum_rtt="0.0"
+		local s_last_rtt="0.0" s_jit="0.0" s_last_ttl="0" s_ttl_shifts=0 s_sum_rtt="0.0" s_rwin=""
 		if [ -s "$st_file" ]; then
-			IFS='|' read -r s_total s_icmp_ok s_icmp_fail s_udp_ok s_udp_fail s_streak s_max_streak s_last_rtt s_jit s_last_ttl s_ttl_shifts s_sum_rtt < "$st_file"
+			IFS='|' read -r s_total s_icmp_ok s_icmp_fail s_udp_ok s_udp_fail s_streak s_max_streak s_last_rtt s_jit s_last_ttl s_ttl_shifts s_sum_rtt s_rwin < "$st_file"
 		fi
+		case "$s_rwin" in *[!0123]*) s_rwin="" ;; esac
 		s_total=$((s_total + 1))
 
 		local icmp_st="SKIP" icmp_ms="0.0" ttl="0"
@@ -1194,9 +1222,33 @@ EOF
 		[ "$tick_failed" = "1" ] && t_loss_sum=$((t_loss_sum + 100))
 		t_jit_sum="$(awk -v a="$t_jit_sum" -v b="$s_jit" 'BEGIN{printf "%.2f", a+b}')"
 
-		printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
+		local r_ch="0"
+		if [ "$tick_failed" = "1" ] && [ "$udp_st" = "DOWN" ]; then
+			r_ch="3"
+		elif [ "$tick_failed" = "1" ]; then
+			r_ch="1"
+		elif [ "$udp_st" = "DOWN" ]; then
+			r_ch="2"
+		fi
+		local rwin_stats recent_samples=0 recent_drops=0 recent_loss_pct="0.0"
+		rwin_stats="$(awk -v w="${s_rwin}${r_ch}" 'BEGIN {
+			n = length(w);
+			if (n > 60) { w = substr(w, n - 59); n = 60 }
+			d = 0;
+			for (i = 1; i <= n; i++) {
+				c = substr(w, i, 1);
+				if (c != "0") d++;
+			}
+			pct = (n > 0) ? ((d * 100.0) / n) : 0.0;
+			printf "%s|%d|%d|%.1f", w, n, d, pct
+		}')"
+		IFS='|' read -r s_rwin recent_samples recent_drops recent_loss_pct <<EOF
+$rwin_stats
+EOF
+
+		printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
 			"$s_total" "$s_icmp_ok" "$s_icmp_fail" "$s_udp_ok" "$s_udp_fail" \
-			"$s_streak" "$s_max_streak" "$s_last_rtt" "$s_jit" "$s_last_ttl" "$s_ttl_shifts" "$s_sum_rtt" > "$st_file"
+			"$s_streak" "$s_max_streak" "$s_last_rtt" "$s_jit" "$s_last_ttl" "$s_ttl_shifts" "$s_sum_rtt" "$s_rwin" > "$st_file"
 
 		local t_state="online"
 		if [ "$tick_failed" = "1" ]; then
@@ -1206,11 +1258,12 @@ EOF
 		fi
 
 		local t_item
-		t_item="$(printf '{"host":"%s","label":"%s","proto":"%s","port":%s,"is_gateway":%s,"is_anchor":%s,"state":"%s","icmp_ms":%s,"udp_ms":%s,"udp_detail":"%s","jitter_ms":%s,"p95_ms":%s,"icmp_loss_pct":%s,"udp_loss_pct":%s,"ttl":%s,"ttl_shifts":%s,"max_gap_sec":%s,"samples":%s}' \
+		t_item="$(printf '{"host":"%s","label":"%s","proto":"%s","port":%s,"is_gateway":%s,"is_anchor":%s,"state":"%s","icmp_ms":%s,"udp_ms":%s,"udp_detail":"%s","jitter_ms":%s,"p95_ms":%s,"icmp_loss_pct":%s,"udp_loss_pct":%s,"ttl":%s,"ttl_shifts":%s,"max_gap_sec":%s,"samples":%s,"recent_loss_pct":%s,"recent_drops":%s,"recent_samples":%s,"streak":%s}' \
 			"$(json_escape "$host")" "$(json_escape "$label")" "$(json_escape "$eff_proto")" "$port" \
 			"$(json_bool_value "$is_gw")" "$(json_bool_value "$is_anchor")" "$t_state" \
 			"${icmp_ms:-0}" "${udp_ms:-0}" "$(json_escape "$udp_detail")" "${s_jit:-0}" "${p95_ms:-0}" \
-			"$icmp_loss_pct" "$udp_loss_pct" "${ttl:-0}" "$s_ttl_shifts" "$max_gap_sec" "$s_total")"
+			"$icmp_loss_pct" "$udp_loss_pct" "${ttl:-0}" "$s_ttl_shifts" "$max_gap_sec" "$s_total" \
+			"${recent_loss_pct:-0}" "${recent_drops:-0}" "${recent_samples:-0}" "${s_streak:-0}")"
 		if [ "$first_t" = "1" ]; then
 			targets_json="$t_item"
 			first_t=0
@@ -1282,6 +1335,7 @@ EOF
 	[ -f "${ram_dir}/last_trace.txt" ] && trace_hint="$(cat "${ram_dir}/last_trace.txt" 2>/dev/null || true)"
 
 	if [ "$verdict_code" != "HEALTHY" ]; then
+		_netwatch_invalidate_env_cache
 		local wan_snap="↓${wan_rx_mbps} / ↑${wan_tx_mbps} Mbps"
 		if [ -s "$open_file" ]; then
 			local o_start o_last o_code o_aff o_proto o_loss o_peak o_jit o_wan o_sum o_tr

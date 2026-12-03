@@ -70,6 +70,7 @@ for js_file in "$REPO_DIR"/src/core/*.js "$REPO_DIR"/src/modules/*.js; do
 	check_node_syntax "$js_file"
 done
 check_node_syntax "$REPO_DIR/root/www/luci-static/resources/view/equipe-dashboard/overview.js"
+check_node_syntax "$REPO_DIR/root/www/luci-static/resources/view/equipe-dashboard/telemetry.js"
 check_node_syntax "$REPO_DIR/root/www/luci-static/ark/ark-theme.js"
 check_node_syntax "$REPO_DIR/root/www/luci-static/ark/ark-guides.js"
 "$PYTHON_CMD" "$REPO_DIR/scripts/build_frontend_bundle.py" --check
@@ -109,6 +110,7 @@ printf "${YELLOW}[3/5] Executando matriz de testes de WAN, SQM, MTU, ARK Doctor 
 "$PYTHON_CMD" "$SCRIPT_DIR/test_senior_audit_fixes.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_offline_review.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_netwatch.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_realtime_telemetry.py"
 printf "${GREEN}✓ Todos os testes unitários e de cenários passaram com sucesso!${NC}\n\n"
 
 # 4. Auditoria de Contratos Funcionais, Preservação de Estado, Documentação e i18n
@@ -126,6 +128,7 @@ printf "${GREEN}✓ Contratos funcionais, documentação viva, CODE_MAP, i18n e 
 printf "${YELLOW}[5/5] Testando pipeline de minificação...${NC}\n"
 "$PYTHON_CMD" "$REPO_DIR/scripts/build_minified_assets.py" >/dev/null
 check_node_syntax "$REPO_DIR/dist/minified/www/luci-static/resources/view/equipe-dashboard/overview.js"
+check_node_syntax "$REPO_DIR/dist/minified/www/luci-static/resources/view/equipe-dashboard/telemetry.js"
 printf "${GREEN}✓ Assets minificados e validados com sucesso!${NC}\n\n"
 
 printf "${GREEN}============================================================${NC}\n"

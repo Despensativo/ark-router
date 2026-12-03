@@ -845,6 +845,156 @@ function wifiTopology(status, wirelessUci) {
 	});
 	return topo;
 }
+function isWifiNoscanActive(radioObj) {
+	if (!radioObj) return false;
+	const ht = String(radioObj.htmode || '').toUpperCase();
+	if (!/(?:^|[^0-9])40(?:$|[^0-9])/.test(ht)) return false;
+	const isTruthyFlag = function(v) {
+		if (v === true || v === 1) return true;
+		const s = String(v == null ? '' : v).trim().toLowerCase();
+		return s === '1' || s === 'true' || s === 'yes' || s === 'on';
+	};
+	return isTruthyFlag(radioObj.noscan) || isTruthyFlag(radioObj.disablecoext);
+}
+function resolveBandLiveApIfname(band, wirelessConfig, wirelessStatus) {
+	const w = wifiConfig(wirelessConfig || {});
+	const devName = band === '2g' ? w.dev2g : (band === '5g' ? w.dev5g : w.dev6g);
+	if (!devName) return { hasHw: false, radioUp: false, pending: false, ifname: '' };
+	const rUci = band === '2g' ? w.r2g : (band === '5g' ? w.r5g : w.r6g);
+	if (String((rUci && rUci.disabled) || '0') === '1') {
+		return { hasHw: true, radioUp: false, pending: false, ifname: '' };
+	}
+	const rStat = wirelessStatus && wirelessStatus[devName];
+	if (rStat && typeof rStat === 'object') {
+		if (rStat.up === false || rStat.disabled === true || rStat.retry_setup_failed === true) {
+			return { hasHw: true, radioUp: false, pending: !!rStat.pending, ifname: '' };
+		}
+		const ifaces = Array.isArray(rStat.interfaces) ? rStat.interfaces : [];
+		let found = '';
+		for (let i = 0; i < ifaces.length; i++) {
+			const ifc = ifaces[i];
+			if (!ifc || !ifc.ifname) continue;
+			const cfg = ifc.config || {};
+			if (cfg.disabled === true || String(cfg.disabled || '') === '1') continue;
+			if (cfg.mode && cfg.mode !== 'ap') continue;
+			found = String(ifc.ifname);
+			break;
+		}
+		return { hasHw: true, radioUp: !!rStat.up, pending: !!rStat.pending, ifname: found };
+	}
+	const uciVals = values(wirelessConfig || {});
+	let explicitIfn = '';
+	const keys = Object.keys(uciVals);
+	for (let i = 0; i < keys.length; i++) {
+		const sec = uciVals[keys[i]];
+		if (!sec || sec['.type'] !== 'wifi-iface') continue;
+		const secDev = Array.isArray(sec.device) ? sec.device[0] : sec.device;
+		if (secDev !== devName) continue;
+		if (String(sec.disabled || '0') === '1') continue;
+		if (sec.mode && sec.mode !== 'ap') continue;
+		if (sec.ifname && typeof sec.ifname === 'string') {
+			explicitIfn = sec.ifname;
+			break;
+		}
+	}
+	return { hasHw: true, radioUp: null, pending: false, ifname: explicitIfn };
+}
+function parseLiveAirWidth(iwInfoObj, band) {
+	const info = iwInfoObj || {};
+	const ch = Number(info.channel) || 0;
+	const freq = Number(info.frequency) || 0;
+	const hasBssid = typeof info.bssid === 'string' && info.bssid.length >= 11 && info.bssid !== '00:00:00:00:00:00';
+	if (ch <= 0 || (freq <= 0 && !hasBssid)) {
+		return { active: false, widthMhz: '', htmode: '', channel: 0, center1: 0 };
+	}
+	let rawHt = String(info.htmode || '').toUpperCase().trim();
+	let widthMhz = '';
+	if (rawHt === 'NOHT') {
+		widthMhz = '20';
+	} else if (rawHt === 'VHT80+80') {
+		widthMhz = '160';
+	} else {
+		const m = rawHt.match(/(320|160|80|40|20)/);
+		if (m) widthMhz = m[1];
+	}
+	const c1 = Number(info.center_chan1) || 0;
+	const c2 = Number(info.center_chan2) || 0;
+	if (c1 > 0 && c1 === ch && c2 === 0) {
+		widthMhz = '20';
+		rawHt = rawHt ? rawHt.replace(/(320|160|80|40)/, '20') : 'HT20';
+	} else if (band === '2g' && !widthMhz && c1 > 0) {
+		widthMhz = Math.abs(c1 - ch) === 2 ? '40' : '20';
+	}
+	if (!widthMhz) {
+		return { active: false, widthMhz: '', htmode: '', channel: ch, center1: c1 };
+	}
+	return { active: true, widthMhz: widthMhz, htmode: rawHt || ('HT' + widthMhz), channel: ch, center1: c1 };
+}
+function describeBandWidthRuntime(band, radioUci, iwInfoObj, liveState) {
+	const uciHt = String((radioUci && radioUci.htmode) || '').toUpperCase();
+	const uciMatch = uciHt.match(/(320|160|80|40|20)/);
+	const uciWidth = uciMatch ? uciMatch[1] : '';
+	const noscanActive = (band === '2g') ? isWifiNoscanActive(radioUci) : false;
+	const selectedWidth2g = (uciWidth === '40' && noscanActive) ? '40' : '20';
+	const air = parseLiveAirWidth(iwInfoObj, band);
+	let cardModeText = uciHt || '';
+	let modalBadgeClass = 'info';
+	let modalBadgeText = '';
+
+	if (air.active) {
+		const chInfo = 'Canal ' + air.channel + (air.center1 && air.center1 !== air.channel ? ', Centro ' + air.center1 : '');
+		if (band === '2g') {
+			if (air.widthMhz === '40' && noscanActive) {
+				cardModeText = air.htmode + ' (40 MHz no ar • noscan=1)';
+				modalBadgeClass = 'success';
+				modalBadgeText = '📡 Largura real negociada no ar: 40 MHz (' + air.htmode + ' • ' + chInfo + ') — Trava noscan=1 confirmada no UCI e ativa no rádio.';
+			} else if (air.widthMhz === '40' && !noscanActive) {
+				cardModeText = air.htmode + ' (40 MHz no ar • auto s/ noscan)';
+				modalBadgeClass = 'info';
+				modalBadgeText = '📡 Largura real negociada no ar: 40 MHz (' + air.htmode + ' • ' + chInfo + ') — Operando em 20/40 MHz Automático (sem trava noscan=1 no UCI; pode recuar para 20 MHz se surgir interferência).';
+			} else if (air.widthMhz === '20' && uciWidth === '40' && !noscanActive) {
+				cardModeText = air.htmode + ' (20 MHz no ar • recuo OBSS)';
+				modalBadgeClass = 'info';
+				modalBadgeText = '📡 Largura real negociada no ar: 20 MHz (' + air.htmode + ' • ' + chInfo + ') — UCI em ' + uciHt + ' Automático (sem noscan=1); o rádio recuou sozinho para 20 MHz por coexistência com redes vizinhas.';
+			} else if (air.widthMhz === '20' && uciWidth === '40' && noscanActive) {
+				cardModeText = air.htmode + ' (20 MHz no ar • limitado pelo driver)';
+				modalBadgeClass = 'warning';
+				modalBadgeText = '⚠️ Largura real negociada no ar: 20 MHz (' + air.htmode + ' • ' + chInfo + ') — Apesar de ' + uciHt + ' + noscan=1 no UCI, o driver ou domínio regulatório limitou a portadora a 20 MHz.';
+			} else {
+				cardModeText = air.htmode + ' (20 MHz no ar)';
+				modalBadgeClass = 'success';
+				modalBadgeText = '📡 Largura real negociada no ar: 20 MHz (' + air.htmode + ' • ' + chInfo + ') — Sincronizado com o UCI.';
+			}
+		} else {
+			if (uciWidth && air.widthMhz !== uciWidth) {
+				cardModeText = air.htmode + ' (' + air.widthMhz + ' MHz no ar • UCI ' + uciHt + ')';
+				modalBadgeClass = 'warning';
+				modalBadgeText = '📡 Largura real negociada no ar: ' + air.widthMhz + ' MHz (' + air.htmode + ' • ' + chInfo + ') — Configurado como ' + uciHt + ' no UCI, mas operando em ' + air.widthMhz + ' MHz no ar (ajuste automático de canal/DFS/hardware).';
+			} else {
+				cardModeText = air.htmode + ' (' + air.widthMhz + ' MHz no ar)';
+				modalBadgeClass = 'success';
+				modalBadgeText = '📡 Largura real negociada no ar: ' + air.widthMhz + ' MHz (' + air.htmode + ' • ' + chInfo + ') — Sincronizado com o UCI.';
+			}
+		}
+	} else if (liveState && liveState.pending) {
+		modalBadgeClass = 'info';
+		modalBadgeText = '⏳ Rádio iniciando ou em escuta regulatória (DFS/CAC) — largura real no ar aguardando ativação da portadora (UCI: ' + (uciHt || 'padrão') + ').';
+	} else {
+		modalBadgeClass = 'info';
+		modalBadgeText = 'ℹ️ Largura real no ar indisponível no momento (rádio desligado ou sem portadora ativa • UCI: ' + (uciHt || 'padrão') + ').';
+	}
+
+	return {
+		uciHt: uciHt,
+		uciWidth: uciWidth,
+		noscanActive: noscanActive,
+		selectedWidth2g: selectedWidth2g,
+		air: air,
+		cardModeText: cardModeText,
+		modalBadgeClass: modalBadgeClass,
+		modalBadgeText: modalBadgeText
+	};
+}
 function speedifyModeLabel(mode) {
 	return ({ speed: 'Velocidade', streaming: 'Streaming', redundant: 'Redundante' })[mode] || mode || '—';
 }

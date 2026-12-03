@@ -128,7 +128,8 @@ ark_tune_tcp_stack() {
 	sysctl -q -w net.ipv4.tcp_mtu_probing=1 2>/dev/null || true
 	sysctl -q -w net.ipv4.tcp_base_mss=1024 2>/dev/null || true
 
-	# 5. RFC 4787 NAT Flowtable Timeouts (previne queda de sessoes UDP de jogos/voz/WireGuard apos 30s)
+	# 5. RFC 4787 NAT Flowtable Timeouts & Conntrack Accounting (necessario para ct bytes no DSCP dinamico)
+	sysctl -q -w net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
 	sysctl -q -w net.netfilter.nf_flowtable_udp_timeout=180 2>/dev/null || true
 	sysctl -q -w net.netfilter.nf_flowtable_tcp_timeout=1800 2>/dev/null || true
 
@@ -209,6 +210,8 @@ ark_hardware_tune_apply() {
 	# Distribuir interrupções de hardware (evita afunilar 100% dos pacotes no Core 0) e calibrar CPUFreq com guarda térmica
 	ark_tune_irq_affinity "$cpu_cores"
 	command -v ark_hw_tune_cpufreq >/dev/null 2>&1 && ark_hw_tune_cpufreq
+	command -v ark_hw_disable_power_saving >/dev/null 2>&1 && ark_hw_disable_power_saving
+	command -v ark_hw_tune_usb_nic >/dev/null 2>&1 && ark_hw_tune_usb_nic "$mem_total_kb"
 	ark_tune_wifi_aql
 	ark_tune_tcp_stack "$mem_total_kb"
 	ark_hw_latency_profile

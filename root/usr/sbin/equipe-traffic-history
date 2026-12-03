@@ -8,13 +8,13 @@ wan_daily_persist='/etc/equipe-wan-daily.csv'
 [ -f /usr/lib/ark/common.sh ] && . /usr/lib/ark/common.sh 2>/dev/null || true
 
 read_counter() {
-	local device="$1" direction="$2" value
+	local device="$1" direction="$2" value=""
 	[ -n "$device" ] || { printf 0; return 0; }
-	value="$(cat "/sys/class/net/$device/statistics/${direction}_bytes" 2>/dev/null)"
+	[ -r "/sys/class/net/$device/statistics/${direction}_bytes" ] && read -r value < "/sys/class/net/$device/statistics/${direction}_bytes" 2>/dev/null || value=""
 	printf '%s' "${value:-0}"
 }
 
-wan_interfaces() {
+_wan_interfaces_raw() {
 	local w proto status dev found=0
 	for w in $(uci -q show network | grep '=interface' | cut -d. -f2 | cut -d= -f1 | grep -E '^wan([0-9]+)?$'); do
 		case "$w" in wan6|*_6) continue ;; esac
@@ -36,6 +36,35 @@ wan_interfaces() {
 		[ -n "$dev" ] && [ -d "/sys/class/net/$dev" ] || dev='br-lan'
 		[ -d "/sys/class/net/$dev" ] && printf 'lan,%s\n' "$dev"
 	fi
+}
+
+wan_interfaces() {
+	local cache="${ARK_ROOT:-}/tmp/equipe-traffic-wan.cache"
+	local ts_file="${ARK_ROOT:-}/tmp/equipe-traffic-wan.ts"
+	local now cache_ts=0 valid=1 line dev
+	now="$(date +%s 2>/dev/null || echo 0)"
+	if [ -s "$cache" ] && [ -r "$ts_file" ] && [ ! "${ARK_ROOT:-}/etc/config/network" -nt "$cache" ]; then
+		read -r cache_ts < "$ts_file" 2>/dev/null || cache_ts=0
+		case "$cache_ts" in ''|*[!0-9]*) cache_ts=0 ;; esac
+		if [ "$now" -gt 0 ] && [ "$cache_ts" -gt 0 ] && [ "$now" -ge "$cache_ts" ] && [ $((now - cache_ts)) -lt 30 ]; then
+			while IFS= read -r line; do
+				[ -n "$line" ] || continue
+				dev="${line#*,}"
+				if [ ! -d "${ARK_ROOT:-}/sys/class/net/$dev" ] && [ ! -d "/sys/class/net/$dev" ]; then
+					valid=0
+					break
+				fi
+			done < "$cache"
+			if [ "$valid" -eq 1 ]; then
+				cat "$cache"
+				return 0
+			fi
+		fi
+	fi
+	_wan_interfaces_raw > "$cache.$$.tmp" 2>/dev/null || : > "$cache.$$.tmp"
+	mv -f "$cache.$$.tmp" "$cache" 2>/dev/null || true
+	printf '%s\n' "$now" > "$ts_file.$$.tmp" 2>/dev/null && mv -f "$ts_file.$$.tmp" "$ts_file" 2>/dev/null || true
+	cat "$cache"
 }
 
 flush_to_persist() {

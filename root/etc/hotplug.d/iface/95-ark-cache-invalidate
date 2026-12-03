@@ -1,7 +1,7 @@
 #!/bin/sh
 # /etc/hotplug.d/iface/95-ark-cache-invalidate
 # Invalidates semistatic hardware, station, mwan, and performance caches on interface up/down events
-rm -f /tmp/ark-hw-cache.ts /tmp/ark-stations-cache.ts /tmp/ark-perf-cache.ts /tmp/ark-mwan-cache.ts /tmp/ark-mwan-cache.json 2>/dev/null || true
+rm -f /tmp/ark-hw-cache.ts /tmp/ark-stations-cache.ts /tmp/ark-perf-cache.ts /tmp/ark-mwan-cache.ts /tmp/ark-mwan-cache.json /tmp/ark-lan-cache.ts /tmp/ark-lan-cache.json /tmp/equipe-traffic-wan.cache /tmp/equipe-traffic-wan.ts 2>/dev/null || true
 
 case "${INTERFACE:-}" in
 	wan*)

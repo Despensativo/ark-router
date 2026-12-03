@@ -150,6 +150,8 @@ wifi_get_ap_sections() {
 	local net mode s ifaces
 	local kind="${1:-main}"
 	local sections=""
+	local r2="$(wifi_radio_2g)"
+	local r5="$(wifi_radio_5g)"
 	local r6="$(wifi_radio_6g)"
 
 	ifaces="$(uci -q show wireless 2>/dev/null | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1)"
@@ -164,11 +166,13 @@ wifi_get_ap_sections() {
 		done
 		if [ -z "$sections" ]; then
 			if uci -q get wireless.wifi0_ap >/dev/null || uci -q get wireless.wifi0 >/dev/null; then
-				sections="wifi0_ap wifi1_ap"
-				[ -n "$r6" ] && sections="$sections wifi2_ap"
+				[ -n "$r2" ] || [ -z "$r5" ] && sections="wifi0_ap"
+				[ -n "$r5" ] && [ "$r5" != "$r2" ] && sections="${sections:+$sections }wifi1_ap"
+				[ -n "$r6" ] && sections="${sections:+$sections }wifi2_ap"
 			else
-				sections="default_radio0 default_radio1"
-				[ -n "$r6" ] && sections="$sections default_radio2"
+				[ -n "$r2" ] || [ -z "$r5" ] && sections="default_radio0"
+				[ -n "$r5" ] && [ "$r5" != "$r2" ] && sections="${sections:+$sections }default_radio1"
+				[ -n "$r6" ] && sections="${sections:+$sections }default_radio2"
 			fi
 		fi
 	elif [ "$kind" = "guest" ]; then
@@ -178,11 +182,13 @@ wifi_get_ap_sections() {
 		done
 		if [ -z "$sections" ]; then
 			if uci -q get wireless.wifi0_guest >/dev/null || uci -q get wireless.wifi0 >/dev/null; then
-				sections="wifi0_guest wifi1_guest"
-				[ -n "$r6" ] && sections="$sections wifi2_guest"
+				[ -n "$r2" ] || [ -z "$r5" ] && sections="wifi0_guest"
+				[ -n "$r5" ] && [ "$r5" != "$r2" ] && sections="${sections:+$sections }wifi1_guest"
+				[ -n "$r6" ] && sections="${sections:+$sections }wifi2_guest"
 			else
-				sections="guest_radio0 guest_radio1"
-				[ -n "$r6" ] && sections="$sections guest_radio2"
+				[ -n "$r2" ] || [ -z "$r5" ] && sections="guest_radio0"
+				[ -n "$r5" ] && [ "$r5" != "$r2" ] && sections="${sections:+$sections }guest_radio1"
+				[ -n "$r6" ] && sections="${sections:+$sections }guest_radio2"
 			fi
 		fi
 	fi
@@ -622,8 +628,8 @@ handle_wifi() {
 	wifi-settings)
 		wifi_kind="$2"
 		radio2="$(wifi_radio_2g)"; radio5="$(wifi_radio_5g)"; radio6="$(wifi_radio_6g)"
-		[ -n "$radio2" ] || radio2='radio0'
-		[ -n "$radio5" ] || radio5="$radio2"
+		[ -n "$radio2" ] || [ -n "$radio5" ] || [ -n "$radio6" ] || radio2='radio0'
+		[ "$radio5" != "$radio2" ] || radio5=''
 		case "$2" in
 			main)
 				sections="$(wifi_get_ap_sections main)"
@@ -680,11 +686,20 @@ handle_wifi() {
 				exit 2
 			fi
 		fi
+		active_bands=0
+		[ -n "$radio2" ] && [ "$enable_2g" != 0 ] && active_bands=$((active_bands + 1))
+		[ -n "$radio5" ] && [ "$enable_5g" != 0 ] && active_bands=$((active_bands + 1))
+		[ -n "$radio6" ] && [ "$enable_6g" != 0 ] && active_bands=$((active_bands + 1))
+		if [ "$active_bands" = 0 ]; then
+			echo 'Ao menos uma frequencia de Wi-Fi deve permanecer ativa' >&2
+			exit 2
+		fi
 		if [ "$split" = 1 ]; then
 			[ -n "$ssid2" ] || ssid2="$ssid"
 			[ -n "$ssid5" ] || ssid5="$ssid"
 			[ -n "$ssid6" ] || ssid6="$ssid5"
-			valid_ssid "$ssid2" && valid_ssid "$ssid5" || { echo 'Os nomes das redes 2,4 GHz e 5 GHz devem ter entre 1 e 32 caracteres' >&2; exit 2; }
+			[ -z "$radio2" ] || valid_ssid "$ssid2" || { echo 'Os nomes das redes 2,4 GHz e 5 GHz devem ter entre 1 e 32 caracteres' >&2; exit 2; }
+			[ -z "$radio5" ] || valid_ssid "$ssid5" || { echo 'Os nomes das redes 2,4 GHz e 5 GHz devem ter entre 1 e 32 caracteres' >&2; exit 2; }
 			[ -z "$radio6" ] || valid_ssid "$ssid6" || { echo 'O nome da rede 6 GHz deve ter entre 1 e 32 caracteres' >&2; exit 2; }
 		else
 			valid_ssid "$ssid" || { echo 'O nome da rede deve ter entre 1 e 32 caracteres' >&2; exit 2; }
@@ -696,8 +711,8 @@ handle_wifi() {
 		[ "$allow_toggle" = 1 ] || [ "$enabled" = keep ] || { echo 'A rede principal nao pode ser desligada por este atalho' >&2; exit 2; }
 		[ -f "${ARK_LIB_DIR}/modules/ezsetup.sh" ] && . "${ARK_LIB_DIR}/modules/ezsetup.sh"
 		ez_backup >/dev/null || { echo 'Falha ao criar backup antes da alteracao do Wi-Fi' >&2; exit 3; }
-		[ "$enable_2g" = 1 ] && uci -q set "wireless.$radio2.disabled=0"
-		[ "$enable_5g" = 1 ] && uci -q set "wireless.$radio5.disabled=0"
+		[ -n "$radio2" ] && [ "$enable_2g" = 1 ] && uci -q set "wireless.$radio2.disabled=0"
+		[ -n "$radio5" ] && [ "$enable_5g" = 1 ] && uci -q set "wireless.$radio5.disabled=0"
 		[ -n "$radio6" ] && [ "$enable_6g" = 1 ] && uci -q set "wireless.$radio6.disabled=0"
 		[ "$wifi_kind" = main ] && uci -q set equipe_dashboard.main.wifi_user_disabled='0'
 		if [ "$wifi_kind" = guest ]; then
@@ -706,20 +721,21 @@ handle_wifi() {
 		for section in $sections; do
 			uci -q get "wireless.$section" >/dev/null 2>&1 && continue
 			sec_dev="$(uci -q get "wireless.$section.device")"
-			if [ "$sec_dev" = "$radio2" ]; then
+			if [ -n "$radio2" ] && [ "$sec_dev" = "$radio2" ]; then
 				device="$radio2"; section_ssid="$ssid2"
-			elif [ "$sec_dev" = "$radio5" ]; then
+			elif [ -n "$radio5" ] && [ "$sec_dev" = "$radio5" ]; then
 				device="$radio5"; section_ssid="$ssid5"
 			elif [ -n "$radio6" ] && [ "$sec_dev" = "$radio6" ]; then
 				device="$radio6"; section_ssid="$ssid6"
 			else
 				case "$section" in
-					*radio0|*_r0|*wifi0*|*2g*) device="$radio2"; section_ssid="$ssid2" ;;
-					*radio1|*_r1|*wifi1*|*5g*) device="$radio5"; section_ssid="$ssid5" ;;
-					*radio2|*_r2|*wifi2*|*6g*) device="${radio6:-$radio5}"; section_ssid="$ssid6" ;;
-					*) device="$radio2"; section_ssid="$ssid" ;;
+					*radio0|*_r0|*wifi0*|*2g*) [ -n "$radio2" ] || continue; device="$radio2"; section_ssid="$ssid2" ;;
+					*radio1|*_r1|*wifi1*|*5g*) [ -n "$radio5" ] || continue; device="$radio5"; section_ssid="$ssid5" ;;
+					*radio2|*_r2|*wifi2*|*6g*) [ -n "$radio6" ] || continue; device="$radio6"; section_ssid="$ssid6" ;;
+					*) device="${radio2:-${radio5:-$radio6}}"; section_ssid="$ssid" ;;
 				esac
 			fi
+			[ -n "$device" ] || continue
 			network='lan'; [ "$wifi_kind" = guest ] && network='guest'
 			section_key="$password"
 			[ -n "$section_key" ] || section_key="$(uci -q get wireless.guest_radio0.key)"
@@ -734,10 +750,11 @@ handle_wifi() {
 			ez_apply_wifi_iface "$section" "$device" "$network" "$section_ssid" "$section_key" "$section_disabled"
 		done
 		for section in $sections; do
+			uci -q get "wireless.$section" >/dev/null 2>&1 || continue
 			sec_dev="$(uci -q get "wireless.$section.device")"
-			if [ "$sec_dev" = "$radio2" ]; then
+			if [ -n "$radio2" ] && [ "$sec_dev" = "$radio2" ]; then
 				uci -q set "wireless.$section.ssid=$ssid2"
-			elif [ "$sec_dev" = "$radio5" ]; then
+			elif [ -n "$radio5" ] && [ "$sec_dev" = "$radio5" ]; then
 				uci -q set "wireless.$section.ssid=$ssid5"
 			elif [ -n "$radio6" ] && [ "$sec_dev" = "$radio6" ]; then
 				uci -q set "wireless.$section.ssid=$ssid6"
@@ -756,9 +773,9 @@ handle_wifi() {
 
 			sec_enc="$encryption"
 			if [ "$split_enc" = "1" ]; then
-				if [ "$sec_dev" = "$radio2" ]; then
+				if [ -n "$radio2" ] && [ "$sec_dev" = "$radio2" ]; then
 					sec_enc="${encryption2:-$encryption}"
-				elif [ "$sec_dev" = "$radio5" ]; then
+				elif [ -n "$radio5" ] && [ "$sec_dev" = "$radio5" ]; then
 					sec_enc="${encryption5:-$encryption}"
 				elif [ -n "$radio6" ] && [ "$sec_dev" = "$radio6" ]; then
 					sec_enc="${encryption6:-sae}"
@@ -807,7 +824,7 @@ handle_wifi() {
 			elif [ "$enabled" = 1 ] && [ "$enable_2g" = keep ] && [ "$enable_5g" = keep ] && [ "$enable_6g" = keep ]; then
 				uci -q set "wireless.$section.disabled=0"
 			else
-				if [ "$sec_dev" = "$radio2" ] || { [ -z "$sec_dev" ] && case "$section" in *radio0|*_r0) true;; *) false;; esac; }; then
+				if { [ -n "$radio2" ] && [ "$sec_dev" = "$radio2" ]; } || { [ -z "$sec_dev" ] && case "$section" in *radio0|*_r0) true;; *) false;; esac; }; then
 					if [ "$enable_2g" = 1 ]; then
 						uci -q set "wireless.$section.disabled=0"
 					elif [ "$enable_2g" = 0 ]; then
@@ -815,7 +832,7 @@ handle_wifi() {
 					elif [ "$enabled" = 1 ]; then
 						uci -q set "wireless.$section.disabled=0"
 					fi
-				elif [ "$sec_dev" = "$radio5" ] || { [ -z "$sec_dev" ] && case "$section" in *radio1|*_r1) true;; *) false;; esac; }; then
+				elif { [ -n "$radio5" ] && [ "$sec_dev" = "$radio5" ]; } || { [ -z "$sec_dev" ] && case "$section" in *radio1|*_r1) true;; *) false;; esac; }; then
 					if [ "$enable_5g" = 1 ]; then
 						uci -q set "wireless.$section.disabled=0"
 					elif [ "$enable_5g" = 0 ]; then
@@ -872,15 +889,18 @@ handle_wifi() {
 			new_encryption="psk2"
 		fi
 		radio2="$(wifi_radio_2g)"; radio5="$(wifi_radio_5g)"; radio6="$(wifi_radio_6g)"
-		[ -n "$radio2" ] || radio2='radio0'
-		[ -n "$radio5" ] || radio5="$radio2"
+		[ -n "$radio2" ] || [ -n "$radio5" ] || [ -n "$radio6" ] || { echo 'Nenhum radio Wi-Fi encontrado' >&2; exit 3; }
+		[ "$radio5" != "$radio2" ] || radio5=''
+		[ "$band_mode" = "2g" ] && [ -z "$radio2" ] && { echo 'Radio 2,4 GHz nao encontrado' >&2; exit 3; }
+		[ "$band_mode" = "5g" ] && [ -z "$radio5" ] && { echo 'Radio 5 GHz nao encontrado' >&2; exit 3; }
+		[ "$band_mode" = "6g" ] && [ -z "$radio6" ] && { echo 'Radio 6 GHz nao encontrado' >&2; exit 3; }
 		id="$(printf '%s' "$new_ssid" | tr -dc '0-9a-zA-Z' | head -c 8 | tr 'A-Z' 'a-z')"
 		[ -n "$id" ] || id="$(date +%s | head -c 8)"
 		if [ "$target_network" = guest ]; then
 			[ -f "${ARK_LIB_DIR}/modules/ezsetup.sh" ] && . "${ARK_LIB_DIR}/modules/ezsetup.sh"
 			ez_apply_guest_network 1
 		fi
-		if [ "$band_mode" = both ] || [ "$band_mode" = 2g ]; then
+		if [ -n "$radio2" ] && { [ "$band_mode" = both ] || [ "$band_mode" = 2g ]; }; then
 			sec="extra_${id}_r0"
 			uci -q set "wireless.$sec=wifi-iface"
 			uci -q set "wireless.$sec.device=$radio2"
@@ -898,9 +918,8 @@ handle_wifi() {
 			[ "$new_hidden" = 1 ] && uci -q set "wireless.$sec.hidden=1"
 			uci -q set "wireless.$sec.disabled=0"
 		fi
-		if [ "$band_mode" = both ] || [ "$band_mode" = 5g ]; then
-			if [ -n "$radio5" ] && { [ "$band_mode" = 5g ] || [ "$radio5" != "$radio2" ]; }; then
-				sec="extra_${id}_r1"
+		if [ -n "$radio5" ] && { [ "$band_mode" = both ] || [ "$band_mode" = 5g ]; }; then
+			sec="extra_${id}_r1"
 				uci -q set "wireless.$sec=wifi-iface"
 				uci -q set "wireless.$sec.device=$radio5"
 				uci -q set "wireless.$sec.network=$target_network"
@@ -914,9 +933,8 @@ handle_wifi() {
 					[ -n "$new_password" ] && uci -q set "wireless.$sec.key=$new_password"
 				fi
 				[ "$target_network" = guest ] && uci -q set "wireless.$sec.isolate=1"
-				[ "$new_hidden" = 1 ] && uci -q set "wireless.$sec.hidden=1"
-				uci -q set "wireless.$sec.disabled=0"
-			fi
+			[ "$new_hidden" = 1 ] && uci -q set "wireless.$sec.hidden=1"
+			uci -q set "wireless.$sec.disabled=0"
 		fi
 		if [ "$band_mode" = both ] || [ "$band_mode" = 6g ]; then
 			if [ -n "$radio6" ] && { [ "$band_mode" = 6g ] || { [ "$radio6" != "$radio2" ] && [ "$radio6" != "$radio5" ]; }; }; then
@@ -965,24 +983,24 @@ handle_wifi() {
 		;;
 	channels)
 		radio2="$(wifi_radio_2g)"; radio5="$(wifi_radio_5g)"; radio6="$(wifi_radio_6g)"
-		[ -n "$radio2" ] || { echo 'Radio 2,4 GHz nao encontrado' >&2; exit 3; }
-		[ -n "$radio5" ] || radio5="$radio2"
+		[ -n "$radio2" ] || [ -n "$radio5" ] || [ -n "$radio6" ] || { echo 'Nenhum radio Wi-Fi encontrado' >&2; exit 3; }
+		[ "$radio5" != "$radio2" ] || radio5=''
 		case "$2" in
 			fixed|set)
 				channel2="$3"
 				channel5="$4"
 				channel6="$5"
-				if [ "$channel2" = auto ]; then
+				if [ -n "$radio2" ] && [ "$channel2" = auto ]; then
 					uci -q set "wireless.$radio2.channel=auto"
 					uci -q delete "wireless.$radio2.channels"
 					uci -q add_list "wireless.$radio2.channels=1"
 					uci -q add_list "wireless.$radio2.channels=6"
 					uci -q add_list "wireless.$radio2.channels=11"
-				elif [ -n "$channel2" ]; then
+				elif [ -n "$radio2" ] && [ -n "$channel2" ]; then
 					uci -q set "wireless.$radio2.channel=$channel2"
 					uci -q delete "wireless.$radio2.channels"
 				fi
-				if [ "$channel5" = auto ]; then
+				if [ -n "$radio5" ] && [ "$channel5" = auto ]; then
 					cur_ht5="$(uci -q get "wireless.$radio5.htmode" || echo VHT80)"
 					case "$cur_ht5" in
 						*160)
@@ -1000,7 +1018,7 @@ handle_wifi() {
 					for ch in 36 40 44 48 149 153 157 161; do
 						uci -q add_list "wireless.$radio5.channels=$ch"
 					done
-				elif [ -n "$channel5" ]; then
+				elif [ -n "$radio5" ] && [ -n "$channel5" ]; then
 					uci -q set "wireless.$radio5.channel=$channel5"
 					uci -q delete "wireless.$radio5.channels"
 					uci -q delete "wireless.$radio5.acs_exclude_dfs"
@@ -1037,32 +1055,36 @@ handle_wifi() {
 				;;
 			auto)
 				# 2.4 GHz: Auto Inteligente limitado estritamente a 1, 6 e 11 (sem sobreposicao espectral)
-				uci -q set "wireless.$radio2.channel=auto"
-				uci -q delete "wireless.$radio2.channels"
-				uci -q add_list "wireless.$radio2.channels=1"
-				uci -q add_list "wireless.$radio2.channels=6"
-				uci -q add_list "wireless.$radio2.channels=11"
+				if [ -n "$radio2" ]; then
+					uci -q set "wireless.$radio2.channel=auto"
+					uci -q delete "wireless.$radio2.channels"
+					uci -q add_list "wireless.$radio2.channels=1"
+					uci -q add_list "wireless.$radio2.channels=6"
+					uci -q add_list "wireless.$radio2.channels=11"
+				fi
 
 				# 5 GHz: Auto Inteligente limitado a UNII-1 (36-48) e UNII-3 (149-161)
 				# Sem radar DFS (zero espera CAC de 60s/10min, sem quedas e total compatibilidade com Smart TVs)
-				cur_ht5="$(uci -q get "wireless.$radio5.htmode" || echo VHT80)"
-				case "$cur_ht5" in
-					*160)
-						case "$cur_ht5" in
-							EHT160) uci -q set "wireless.$radio5.htmode=EHT80" ;;
-							HE160) uci -q set "wireless.$radio5.htmode=HE80" ;;
-							VHT160) uci -q set "wireless.$radio5.htmode=VHT80" ;;
-						esac
-						logger -t equipe-dashboard-control "Auto Inteligente 5 GHz: htmode ajustado para 80 MHz para operacao 100% livre de DFS/radares."
-						;;
-				esac
-				uci -q set "wireless.$radio5.channel=auto"
-				uci -q set "wireless.$radio5.acs_exclude_dfs=1"
-				uci -q set "wireless.$radio5.ieee80211h=1"
-				uci -q delete "wireless.$radio5.channels"
-				for ch in 36 40 44 48 149 153 157 161; do
-					uci -q add_list "wireless.$radio5.channels=$ch"
-				done
+				if [ -n "$radio5" ]; then
+					cur_ht5="$(uci -q get "wireless.$radio5.htmode" || echo VHT80)"
+					case "$cur_ht5" in
+						*160)
+							case "$cur_ht5" in
+								EHT160) uci -q set "wireless.$radio5.htmode=EHT80" ;;
+								HE160) uci -q set "wireless.$radio5.htmode=HE80" ;;
+								VHT160) uci -q set "wireless.$radio5.htmode=VHT80" ;;
+							esac
+							logger -t equipe-dashboard-control "Auto Inteligente 5 GHz: htmode ajustado para 80 MHz para operacao 100% livre de DFS/radares."
+							;;
+					esac
+					uci -q set "wireless.$radio5.channel=auto"
+					uci -q set "wireless.$radio5.acs_exclude_dfs=1"
+					uci -q set "wireless.$radio5.ieee80211h=1"
+					uci -q delete "wireless.$radio5.channels"
+					for ch in 36 40 44 48 149 153 157 161; do
+						uci -q add_list "wireless.$radio5.channels=$ch"
+					done
+				fi
 				if [ -n "$radio6" ]; then
 					if ark_has_qca_wifi; then
 						command -v cfg80211tool >/dev/null 2>&1 && cfg80211tool "$radio6" acs_6g_only_psc 1 >/dev/null 2>&1 || true
@@ -1117,54 +1139,57 @@ handle_wifi() {
 		;;
 	wifi-width)
 		radio2="$(wifi_radio_2g)"; radio5="$(wifi_radio_5g)"; radio6="$(wifi_radio_6g)"
-		[ -n "$radio2" ] || { echo 'Radio 2,4 GHz nao encontrado' >&2; exit 3; }
-		[ -n "$radio5" ] || radio5="$radio2"
+		[ -n "$radio2" ] || [ -n "$radio5" ] || [ -n "$radio6" ] || { echo 'Nenhum radio Wi-Fi encontrado' >&2; exit 3; }
+		[ "$radio5" != "$radio2" ] || radio5=''
 		width2="$2"; width5="$3"; width6="$4"
-		current_ht2="$(uci -q get "wireless.$radio2.htmode" || echo HT20)"
-		current_ht5="$(uci -q get "wireless.$radio5.htmode" || echo VHT80)"
-		case "$current_ht2" in
-			EHT*) pfx2="EHT" ;;
-			HE*) pfx2="HE" ;;
-			VHT*) pfx2="VHT" ;;
-			*) pfx2="HT" ;;
-		esac
-		case "$current_ht5" in
-			EHT*) pfx5="EHT" ;;
-			HE*) pfx5="HE" ;;
-			VHT*) pfx5="VHT" ;;
-			*) pfx5="HT" ;;
-		esac
-		case "$width2" in 20|40) ht2="${pfx2}${width2}" ;; *) echo 'Largura 2,4 GHz invalida' >&2; exit 2 ;; esac
-		case "$width5" in 20|40|80|160) ht5="${pfx5}${width5}" ;; *) echo 'Largura 5 GHz invalida' >&2; exit 2 ;; esac
 		changed2=0
 		changed5=0
 		changed6=0
-		[ "$ht2" != "$current_ht2" ] && changed2=1
-		[ "$ht5" != "$current_ht5" ] && changed5=1
-
-		[ "$changed2" = 1 ] && uci set "wireless.$radio2.htmode=$ht2"
-		if [ "$width2" = 40 ]; then
-			uci -q set "wireless.$radio2.noscan=1"
-			uci -q set "wireless.$radio2.ht_coex=0"
-			if ark_has_qca_wifi; then
-				uci -q set "wireless.$radio2.disablecoext=1"
+		if [ -n "$radio2" ] && [ -n "$width2" ]; then
+			current_ht2="$(uci -q get "wireless.$radio2.htmode" || echo HT20)"
+			case "$current_ht2" in
+				EHT*) pfx2="EHT" ;;
+				HE*) pfx2="HE" ;;
+				VHT*) pfx2="VHT" ;;
+				*) pfx2="HT" ;;
+			esac
+			case "$width2" in 20|40) ht2="${pfx2}${width2}" ;; *) echo 'Largura 2,4 GHz invalida' >&2; exit 2 ;; esac
+			[ "$ht2" != "$current_ht2" ] && changed2=1
+			[ "$changed2" = 1 ] && uci set "wireless.$radio2.htmode=$ht2"
+			if [ "$width2" = 40 ]; then
+				uci -q set "wireless.$radio2.noscan=1"
+				uci -q set "wireless.$radio2.ht_coex=0"
+				if ark_has_qca_wifi; then
+					uci -q set "wireless.$radio2.disablecoext=1"
+				fi
+				changed2=1
+			else
+				uci -q delete "wireless.$radio2.noscan"
+				uci -q delete "wireless.$radio2.ht_coex"
+				uci -q delete "wireless.$radio2.disablecoext"
 			fi
-			changed2=1
-		else
-			uci -q delete "wireless.$radio2.noscan"
-			uci -q delete "wireless.$radio2.ht_coex"
-			uci -q delete "wireless.$radio2.disablecoext"
 		fi
-		[ "$changed5" = 1 ] && uci set "wireless.$radio5.htmode=$ht5"
+		if [ -n "$radio5" ] && [ -n "$width5" ]; then
+			current_ht5="$(uci -q get "wireless.$radio5.htmode" || echo VHT80)"
+			case "$current_ht5" in
+				EHT*) pfx5="EHT" ;;
+				HE*) pfx5="HE" ;;
+				VHT*) pfx5="VHT" ;;
+				*) pfx5="HT" ;;
+			esac
+			case "$width5" in 20|40|80|160) ht5="${pfx5}${width5}" ;; *) echo 'Largura 5 GHz invalida' >&2; exit 2 ;; esac
+			[ "$ht5" != "$current_ht5" ] && changed5=1
+			[ "$changed5" = 1 ] && uci set "wireless.$radio5.htmode=$ht5"
 
-		# Se a largura de 5 GHz for colocada em 160 MHz, garantir que o canal seja compativel (< 132 e nao auto)
-		# No OpenWrt mt76/mac80211, channel=auto com 160 MHz falha no ACS (Automatic Channel Selection)
-		if [ "$width5" = 160 ]; then
-			cur_ch5="$(uci -q get "wireless.$radio5.channel" || echo auto)"
-			if [ "$cur_ch5" = auto ] || ([ "$cur_ch5" -ge 132 ] 2>/dev/null); then
-				uci -q set "wireless.$radio5.channel=36"
-				changed5=1
-				logger -t equipe-dashboard-control "Aviso: canal $cur_ch5 incompativel com 160 MHz (requer canal base não-DFS); fixado no canal 36."
+			# Se a largura de 5 GHz for colocada em 160 MHz, garantir que o canal seja compativel (< 132 e nao auto)
+			# No OpenWrt mt76/mac80211, channel=auto com 160 MHz falha no ACS (Automatic Channel Selection)
+			if [ "$width5" = 160 ]; then
+				cur_ch5="$(uci -q get "wireless.$radio5.channel" || echo auto)"
+				if [ "$cur_ch5" = auto ] || ([ "$cur_ch5" -ge 132 ] 2>/dev/null); then
+					uci -q set "wireless.$radio5.channel=36"
+					changed5=1
+					logger -t equipe-dashboard-control "Aviso: canal $cur_ch5 incompativel com 160 MHz (requer canal base não-DFS); fixado no canal 36."
+				fi
 			fi
 		fi
 		if [ -n "$radio6" ] && [ -n "$width6" ]; then
@@ -1197,7 +1222,9 @@ handle_wifi() {
 		uci commit wireless
 		(
 			sleep 1
-			if [ "$changed2" = 0 ] && [ "$changed5" = 1 ] && [ "$changed6" = 0 ]; then
+			if [ "$changed2" = 0 ] && [ "$changed5" = 0 ] && [ "$changed6" = 0 ]; then
+				:
+			elif [ "$changed2" = 0 ] && [ "$changed5" = 1 ] && [ "$changed6" = 0 ]; then
 				logger -t equipe-dashboard-control "Reiniciando seletivamente apenas o radio 5 GHz ($radio5)..."
 				wifi reconf "$radio5" >/dev/null 2>&1 || wifi reload >/dev/null 2>&1 || true
 			elif [ "$changed2" = 1 ] && [ "$changed5" = 0 ] && [ "$changed6" = 0 ]; then
@@ -1213,28 +1240,30 @@ handle_wifi() {
 			# Watchdog resiliente a DFS / CAC (Channel Availability Check):
 			# Canais DFS ou 160 MHz exigem escuta regulatoria de radar por 60s (cac_time=60s).
 			# Polling inteligente a cada 3s por ate 75s. Sai imediatamente assim que os radios subirem.
-			max_wait=75
-			waited=0
-			is_dfs_waiting=0
-			while [ "$waited" -lt "$max_wait" ]; do
-				sleep 3
-				waited=$((waited + 3))
-				if logread 2>/dev/null | tail -n 30 | grep -q "DFS-CAC-START"; then
-					is_dfs_waiting=1
+			if [ -n "$radio5" ]; then
+				max_wait=75
+				waited=0
+				is_dfs_waiting=0
+				while [ "$waited" -lt "$max_wait" ]; do
+					sleep 3
+					waited=$((waited + 3))
+					if logread 2>/dev/null | tail -n 30 | grep -q "DFS-CAC-START"; then
+						is_dfs_waiting=1
+					fi
+					if ! iwinfo 2>/dev/null | grep -q "Channel: 0 (unknown GHz)"; then
+						is_dfs_waiting=0
+						break
+					fi
+					if [ "$waited" -ge 15 ] && [ "$is_dfs_waiting" -eq 0 ]; then
+						break
+					fi
+				done
+				if iwinfo 2>/dev/null | grep -q "Channel: 0 (unknown GHz)"; then
+					logger -t equipe-dashboard-control "ALERTA: Interface Wi-Fi desabilitada detectada apos troca de largura. Revertendo 5 GHz para HE80..."
+					uci -q set "wireless.$radio5.htmode=HE80"
+					uci commit wireless
+					wifi reload >/dev/null 2>&1 || true
 				fi
-				if ! iwinfo 2>/dev/null | grep -q "Channel: 0 (unknown GHz)"; then
-					is_dfs_waiting=0
-					break
-				fi
-				if [ "$waited" -ge 15 ] && [ "$is_dfs_waiting" -eq 0 ]; then
-					break
-				fi
-			done
-			if iwinfo 2>/dev/null | grep -q "Channel: 0 (unknown GHz)"; then
-				logger -t equipe-dashboard-control "ALERTA: Interface Wi-Fi desabilitada detectada apos troca de largura. Revertendo 5 GHz para HE80..."
-				uci -q set "wireless.$radio5.htmode=HE80"
-				uci commit wireless
-				wifi reload >/dev/null 2>&1 || true
 			fi
 		) </dev/null >/dev/null 2>&1 &
 		echo 'ok'
@@ -1705,6 +1734,7 @@ EOF
 
 					uci -q set equipe_dashboard.wifi.usteer_installing=0
 					if [ -x /etc/init.d/usteer ] || [ "$inst_ok" = "1" ]; then
+						ark_clear_feature_user_disabled usteer || true
 						ark_usteer_apply_defaults
 						/etc/init.d/usteer enable >/dev/null 2>&1 || true
 						/etc/init.d/usteer restart >/dev/null 2>&1 || true
@@ -1746,6 +1776,7 @@ EOF
 				done
 				uci commit wireless 2>/dev/null || true
 				ark_usteer_apply_defaults
+				ark_clear_feature_user_disabled usteer || true
 				[ -x /etc/init.d/usteer ] && {
 					/etc/init.d/usteer enable >/dev/null 2>&1 || true
 					/etc/init.d/usteer restart >/dev/null 2>&1 || true
@@ -2323,7 +2354,7 @@ EOF
 		echo ok
 		;;
 	wifi-wifi6-status)
-		iw_cache="/tmp/ark-iw-info.cache"
+		iw_cache="${ARK_ROOT:-}/tmp/ark-iw-info.cache"
 		[ -s "$iw_cache" ] || iw list 2>/dev/null > "$iw_cache" || true
 		sup_ax=0; sup_be=0; sup_6g=0
 		grep -q 'HE Iftypes' "$iw_cache" 2>/dev/null && sup_ax=1
@@ -2371,7 +2402,7 @@ EOF
 		done
 		printf '{"supported":%s,"enabled":%s,"is_wifi7":%s,"has_6g":%s,"bss_color":%s,"spatial_reuse":%s,"su_beamformer":%s,"airtime_fairness":%s,"twt":%s,"pmf":%s}\n' \
 			"$([ "$is_sup" = 1 ] && echo true || echo false)" \
-			"$([ "$accel_en" = 1 ] && echo true || echo false)" \
+			"$([ "$is_sup" = 1 ] && [ "$accel_en" = 1 ] && echo true || echo false)" \
 			"$([ "$sup_be" = 1 ] && echo true || echo false)" \
 			"$([ "$sup_6g" = 1 ] && echo true || echo false)" \
 			"$([ "$bss_col" = 1 ] && echo true || echo false)" \

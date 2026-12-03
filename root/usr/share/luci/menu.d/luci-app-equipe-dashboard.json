@@ -9,5 +9,16 @@
 		"depends": {
 			"acl": [ "luci-app-equipe-dashboard" ]
 		}
+	},
+	"admin/status/ark-telemetry": {
+		"title": "Realtime Telemetry",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "equipe-dashboard/telemetry"
+		},
+		"depends": {
+			"acl": [ "luci-app-equipe-dashboard" ]
+		}
 	}
 }

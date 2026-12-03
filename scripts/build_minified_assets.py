@@ -35,6 +35,16 @@ TARGETS = [
         "type": "css"
     },
     {
+        "src": os.path.join(REPO_DIR, "root", "www", "luci-static", "resources", "view", "equipe-dashboard", "telemetry.js"),
+        "rel": os.path.join("www", "luci-static", "resources", "view", "equipe-dashboard", "telemetry.js"),
+        "type": "js"
+    },
+    {
+        "src": os.path.join(REPO_DIR, "root", "www", "luci-static", "resources", "view", "equipe-dashboard", "telemetry.css"),
+        "rel": os.path.join("www", "luci-static", "resources", "view", "equipe-dashboard", "telemetry.css"),
+        "type": "css"
+    },
+    {
         "src": os.path.join(REPO_DIR, "root", "www", "luci-static", "resources", "view", "equipe-dashboard", "i18n.en.js"),
         "rel": os.path.join("www", "luci-static", "resources", "view", "equipe-dashboard", "i18n.en.js"),
         "type": "js"

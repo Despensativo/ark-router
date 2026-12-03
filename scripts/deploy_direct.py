@@ -36,6 +36,8 @@ raw_files_to_upload = [
     (os.path.join(repo_dir, 'root', 'usr', 'sbin', 'equipe-traffic-history'), '/usr/sbin/equipe-traffic-history'),
     (os.path.join(repo_dir, 'root', 'www', 'luci-static', 'resources', 'view', 'equipe-dashboard', 'overview.js'), '/www/luci-static/resources/view/equipe-dashboard/overview.js'),
     (os.path.join(repo_dir, 'root', 'www', 'luci-static', 'resources', 'view', 'equipe-dashboard', 'overview.css'), '/www/luci-static/resources/view/equipe-dashboard/overview.css'),
+    (os.path.join(repo_dir, 'root', 'www', 'luci-static', 'resources', 'view', 'equipe-dashboard', 'telemetry.js'), '/www/luci-static/resources/view/equipe-dashboard/telemetry.js'),
+    (os.path.join(repo_dir, 'root', 'www', 'luci-static', 'resources', 'view', 'equipe-dashboard', 'telemetry.css'), '/www/luci-static/resources/view/equipe-dashboard/telemetry.css'),
     (os.path.join(repo_dir, 'root', 'www', 'luci-static', 'resources', 'view', 'equipe-dashboard', 'i18n.en.js'), '/www/luci-static/resources/view/equipe-dashboard/i18n.en.js'),
     (os.path.join(repo_dir, 'root', 'www', 'luci-static', 'resources', 'view', 'equipe-dashboard', 'i18n.es.js'), '/www/luci-static/resources/view/equipe-dashboard/i18n.es.js'),
     (os.path.join(repo_dir, 'root', 'www', 'luci-static', 'resources', 'view', 'equipe-dashboard', 'i18n.pt-br.js'), '/www/luci-static/resources/view/equipe-dashboard/i18n.pt-br.js'),

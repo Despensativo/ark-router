@@ -211,7 +211,7 @@ if [ "$FILE_COUNT" -gt 0 ]; then
 		esac
 
 		if [ -n "$added" ] && [ "$skip_pattern_scan" -eq 0 ]; then
-			if printf '%s\n' "$added" | grep -Eq 'BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY|AIza[0-9A-Za-z_-]{35}|ghp_[0-9A-Za-z]{36}|sk-[A-Za-z0-9]{20,}|re_[A-Za-z0-9_]{24,}'; then
+			if printf '%s\n' "$added" | grep -Eq 'BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY|AIza[0-9A-Za-z_-]{35}|ghp_[0-9A-Za-z]{36}|(^|[^A-Za-z0-9_])(sk-[A-Za-z0-9]{20,}|re_[A-Za-z0-9_]{24,})'; then
 				fail "Possível chave privada ou token/API secret adicionado em $rel"
 			fi
 			if printf '%s\n' "$added" | grep -Eq 'ARK_ROUTER_TEST_PASSWORD=[A-Za-z0-9_@#%+=.-]+'; then

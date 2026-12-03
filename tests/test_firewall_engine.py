@@ -164,6 +164,217 @@ class TestFirewallEngine(unittest.TestCase):
         self.assertEqual(st["upload_kbs"], 51200)
         self.assertIsInstance(st["leases"], list)
 
+    def _set_wan_ubus_ip(self, ipv4_addr):
+        ubus_wrapper = os.path.join(self.sb.bin_dir, "ubus")
+        with open(ubus_wrapper, "w", encoding="utf-8") as f:
+            f.write(
+                f"""#!/bin/sh
+case "$*" in
+  *"network.interface.wan status"*)
+    printf '{{"up":true,"l3_device":"pppoe-wan","ipv4-address":[{{"address":"{ipv4_addr}"}}],"route":[{{"target":"0.0.0.0","nexthop":"10.0.0.1"}}]}}\\n'
+    ;;
+  *)
+    printf '{{}}\\n'
+    ;;
+esac
+"""
+            )
+        os.chmod(ubus_wrapper, 0o755)
+
+    def test_08_ipv4_scope_and_no_zone_masq_sed_drift(self):
+        """Valida classificacao IPv4 (public/cgnat/private/none) e ausencia de sed -i em zone-masq.uc."""
+        common_sh = os.path.join(REPO_DIR, "root", "usr", "lib", "ark", "common.sh").replace("\\", "/")
+        cases = [
+            ("191.100.1.50", "public"),
+            ("100.63.255.254", "public"),
+            ("100.64.21.207", "cgnat"),
+            ("100.127.255.1", "cgnat"),
+            ("100.128.0.1", "public"),
+            ("192.168.18.2", "private"),
+            ("10.0.0.2", "private"),
+            ("172.16.1.1", "private"),
+            ("172.31.255.1", "private"),
+            ("172.32.0.1", "public"),
+            ("", "none"),
+        ]
+        for ip_val, expected in cases:
+            res = self.sb.run_sh(f". '{common_sh}' && ark_classify_ipv4_scope '{ip_val}'")
+            self.assertEqual(res.returncode, 0)
+            self.assertEqual(res.stdout.strip(), expected, f"Falha para IP {ip_val}")
+
+        tpl_dir = os.path.join(self.sb.temp_dir, "usr", "share", "firewall4", "templates")
+        os.makedirs(tpl_dir, exist_ok=True)
+        tpl_path = os.path.join(tpl_dir, "zone-masq.uc")
+        original = "oifname {{ oif }} masquerade comment {{ comment }};\n"
+        with open(tpl_path, "w", encoding="utf-8") as f:
+            f.write(original)
+
+        res_opt = self.sb.run_sh(f". '{common_sh}' && ark_optimize_nat_endpoint_independent")
+        self.assertEqual(res_opt.returncode, 0)
+        with open(tpl_path, "r", encoding="utf-8") as f:
+            self.assertEqual(f.read(), original)
+
+        # Se /usr/share/firewall4/templates/zone-masq.uc possuia drift legado 'masquerade persistent comment', restaura de /rom
+        rom_tpl_dir = os.path.join(self.sb.temp_dir, "rom", "usr", "share", "firewall4", "templates")
+        os.makedirs(rom_tpl_dir, exist_ok=True)
+        rom_tpl_path = os.path.join(rom_tpl_dir, "zone-masq.uc")
+        clean_rom = 'masquerade comment "!fw4: Masquerade {{ zone.name }}"\n'
+        drifted = 'masquerade persistent comment "!fw4: Masquerade {{ zone.name }}"\n'
+        with open(rom_tpl_path, "w", encoding="utf-8") as f:
+            f.write(clean_rom)
+        with open(tpl_path, "w", encoding="utf-8") as f:
+            f.write(drifted)
+        res_cure = self.sb.run_sh(f". '{common_sh}' && ark_optimize_nat_endpoint_independent")
+        self.assertEqual(res_cure.returncode, 0)
+        with open(tpl_path, "r", encoding="utf-8") as f:
+            self.assertEqual(f.read(), clean_rom)
+
+        hotplug_upnp = os.path.join(REPO_DIR, "root", "etc", "hotplug.d", "iface", "55-ark-upnp-resync")
+        self.assertTrue(os.path.isfile(hotplug_upnp))
+
+    def test_09_nat_status_matrix_public_cgnat_double_nat_and_conflicts(self):
+        """Valida nat-status para WAN publica + UPnP, CGNAT, Double NAT e conflito DMZ+UPnP."""
+        self.sb.uci_set("upnpd.config=upnpd")
+        self.sb.uci_set("upnpd.config.enabled=1")
+        self.sb.uci_set("upnpd.config.igdv1=1")
+        res_pub = self.sb.run_control("nat-status")
+        self.assertEqual(res_pub.returncode, 0, res_pub.stderr)
+        st_pub = json.loads(res_pub.stdout)
+        self.assertEqual(st_pub["wan_scope"], "public")
+        self.assertEqual(st_pub["effective_nat_grade"], "OPEN_NAT")
+        self.assertTrue(st_pub["eim_persistent_active"])
+        self.assertFalse(st_pub["kernel_fullcone_supported"])
+        self.assertTrue(st_pub["igdv1_enabled"])
+
+        self._set_wan_ubus_ip("100.64.21.207")
+        res_cg = self.sb.run_control("nat-status")
+        self.assertEqual(res_cg.returncode, 0)
+        st_cg = json.loads(res_cg.stdout)
+        self.assertEqual(st_cg["wan_scope"], "cgnat")
+        self.assertEqual(st_cg["effective_nat_grade"], "CGNAT")
+        self.assertIn("CGNAT_UPSTREAM", st_cg["warnings"])
+
+        self._set_wan_ubus_ip("192.168.18.2")
+        self.sb.uci_set("firewall.ark_dmz=redirect")
+        self.sb.uci_set("firewall.ark_dmz.dest_ip=192.168.73.50")
+        self.sb.uci_set("firewall.ark_dmz.enabled=1")
+        res_dn = self.sb.run_control("nat-status")
+        self.assertEqual(res_dn.returncode, 0)
+        st_dn = json.loads(res_dn.stdout)
+        self.assertEqual(st_dn["wan_scope"], "private")
+        self.assertEqual(st_dn["effective_nat_grade"], "DOUBLE_NAT")
+        self.assertTrue(st_dn["dmz_upnp_conflict"])
+        self.assertIn("DOUBLE_NAT_ONT", st_dn["warnings"])
+        self.assertIn("DMZ_UPNP_CONFLICT", st_dn["warnings"])
+
+    def test_10_nat_fullcone_set_guardrails_and_state_preservation(self):
+        """Valida guardrails stock, fw4+nft_fullcone (com offload_conflict) e fw3+xt_FULLCONENAT."""
+        # 1. fw4 stock sem nft_fullcone -> rejeita modo 2 e nao polui firewall
+        self.sb.uci_set("firewall.@defaults[0]=defaults")
+        res_stock = self.sb.run_control("nat-fullcone-set", "2")
+        self.assertNotEqual(res_stock.returncode, 0)
+        self.assertIn(self.sb.uci_get("firewall.@defaults[0].fullcone"), ("", None))
+
+        # 2. fw4 com nft_fullcone + template fullcone + flow_offloading=1
+        os.makedirs(os.path.join(self.sb.temp_dir, "sys", "module", "nft_fullcone"), exist_ok=True)
+        tpl_dir = os.path.join(self.sb.temp_dir, "usr", "share", "firewall4", "templates")
+        os.makedirs(tpl_dir, exist_ok=True)
+        with open(os.path.join(tpl_dir, "ruleset.uc"), "w", encoding="utf-8") as f:
+            f.write("{% if (fw4.default_option('fullcone')): %}fullcone;{% endif %}\n")
+        self.sb.uci_set("firewall.@defaults[0].flow_offloading=1")
+
+        res_fw4_on = self.sb.run_control("nat-fullcone-set", "2")
+        self.assertEqual(res_fw4_on.returncode, 0, res_fw4_on.stderr)
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.nat.saved_fullcone"), "__unset__")
+        self.assertEqual(self.sb.uci_get("firewall.@defaults[0].fullcone"), "2")
+
+        st_fw4 = json.loads(self.sb.run_control("nat-status").stdout)
+        self.assertTrue(st_fw4["kernel_fullcone_supported"])
+        self.assertTrue(st_fw4["kernel_fullcone_active"])
+        self.assertEqual(st_fw4["kernel_fullcone_engine"], "nft_fullcone")
+        self.assertEqual(st_fw4["effective_nat_grade"], "FULL_CONE_NAT1")
+        self.assertTrue(st_fw4["offload_conflict"])
+
+        res_fw4_off = self.sb.run_control("nat-fullcone-set", "0")
+        self.assertEqual(res_fw4_off.returncode, 0, res_fw4_off.stderr)
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.nat.fullcone_mode"), "0")
+        self.assertIn(self.sb.uci_get("firewall.@defaults[0].fullcone"), ("", None))
+
+        # 3. fw3 legado com xt_FULLCONENAT
+        if os.path.exists(self.sb.fw4_wrapper):
+            os.remove(self.sb.fw4_wrapper)
+        if os.path.exists(self.sb.nft_wrapper):
+            os.remove(self.sb.nft_wrapper)
+        os.makedirs(os.path.join(self.sb.temp_dir, "sys", "module", "xt_FULLCONENAT"), exist_ok=True)
+
+        res_fw3_bad = self.sb.run_control("nat-fullcone-set", "2")
+        self.assertNotEqual(res_fw3_bad.returncode, 0)
+        res_fw3_on = self.sb.run_control("nat-fullcone-set", "1")
+        self.assertEqual(res_fw3_on.returncode, 0, res_fw3_on.stderr)
+        self.assertEqual(self.sb.uci_get("firewall.@zone[0].fullcone"), "1")
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.nat.fullcone_mode"), "1")
+
+    def test_11_upnp_igdv1_ipv6_pinholes_and_backwards_compat(self):
+        """Valida upnp-save com 12 args (igdv1 + ipv6_pinholes) e retrocompatibilidade de 10 args."""
+        upnp_cfg = os.path.join(self.sb.etc_config, "upnpd")
+        with open(upnp_cfg, "w", encoding="utf-8") as f:
+            f.write("config upnpd 'config'\n\toption enabled '0'\n")
+
+        res_12 = self.sb.run_control(
+            "upnp-save", "1", "1", "1", "1", "1", "stun.cloudflare.com", "600", "5000", "500", "500", "1", "0"
+        )
+        self.assertEqual(res_12.returncode, 0, res_12.stderr)
+        self.assertEqual(self.sb.uci_get("upnpd.config.igdv1"), "1")
+        self.assertEqual(self.sb.uci_get("upnpd.config.ipv6_disable"), "1")
+
+        st12 = json.loads(self.sb.run_control("upnp-status").stdout)
+        self.assertTrue(st12["igdv1"])
+        self.assertFalse(st12["ipv6_pinholes"])
+
+        # Chamada legada de 10 args deve preservar igdv1 e ipv6_disable
+        res_10 = self.sb.run_control(
+            "upnp-save", "1", "1", "1", "1", "1", "stun.cloudflare.com", "720", "5000", "600", "600"
+        )
+        self.assertEqual(res_10.returncode, 0, res_10.stderr)
+        self.assertEqual(self.sb.uci_get("upnpd.config.igdv1"), "1")
+        self.assertEqual(self.sb.uci_get("upnpd.config.ipv6_disable"), "1")
+
+    def test_12_nat_stun_probe_security_and_doctor_nat_check(self):
+        """Valida sanitizacao de stun_host, JSON de nat-stun-probe e checagem Topologia NAT no ark-doctor."""
+        res_inj = self.sb.run_control("nat-stun-probe", "stun.cloudflare.com;id", "3478")
+        self.assertNotEqual(res_inj.returncode, 0)
+
+        res_probe = self.sb.run_control("nat-stun-probe", "127.0.0.1", "3478")
+        self.assertEqual(res_probe.returncode, 0, res_probe.stderr)
+        probe_data = json.loads(res_probe.stdout)
+        self.assertIn("probe_method", probe_data)
+        self.assertEqual(probe_data.get("wan_ip"), "191.100.1.50")
+
+        # Doctor com WAN publica sem conflitos -> OK
+        doc_ok = json.loads(self.sb.run_control("ark-doctor", "--json").stdout)
+        nat_ok = [c for c in doc_ok["checks"] if "Topologia NAT" in c.get("name", "")]
+        self.assertEqual(len(nat_ok), 1)
+        self.assertEqual(nat_ok[0]["status"], "OK")
+
+        # Doctor com CGNAT -> WARN
+        self._set_wan_ubus_ip("100.64.21.207")
+        doc_cg = json.loads(self.sb.run_control("ark-doctor", "--json").stdout)
+        nat_cg = [c for c in doc_cg["checks"] if "Topologia NAT" in c.get("name", "")]
+        self.assertEqual(nat_cg[0]["status"], "WARN")
+        self.assertIn("CGNAT", nat_cg[0]["message"])
+
+        # Doctor com WAN publica mas conflito DMZ + UPnP -> WARN
+        self._set_wan_ubus_ip("191.100.1.50")
+        self.sb.uci_set("upnpd.config=upnpd")
+        self.sb.uci_set("upnpd.config.enabled=1")
+        self.sb.uci_set("firewall.ark_dmz=redirect")
+        self.sb.uci_set("firewall.ark_dmz.dest_ip=192.168.73.50")
+        self.sb.uci_set("firewall.ark_dmz.enabled=1")
+        doc_conf = json.loads(self.sb.run_control("ark-doctor", "--json").stdout)
+        nat_conf = [c for c in doc_conf["checks"] if "Topologia NAT" in c.get("name", "")]
+        self.assertEqual(nat_conf[0]["status"], "WARN")
+        self.assertIn("DMZ e UPnP", nat_conf[0]["message"])
+
 if __name__ == "__main__":
     unittest.main()
 

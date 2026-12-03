@@ -137,6 +137,14 @@ def main():
         repo_dir / "root" / "www" / "luci-static" / "ark",
         repo_dir / "root" / "usr" / "lib" / "ark" / "modules",
     ]
+    for extra_mod in [
+        repo_dir / "root" / "www" / "luci-static" / "resources" / "view" / "equipe-dashboard" / "telemetry.js",
+        repo_dir / "root" / "www" / "luci-static" / "resources" / "view" / "equipe-dashboard" / "telemetry.css",
+    ]:
+        if extra_mod.is_file():
+            line_cnt = len(extra_mod.read_text(encoding="utf-8").splitlines())
+            if line_cnt >= 4000:
+                errors.append(f"Arquivo modular {extra_mod.relative_to(repo_dir)} possui {line_cnt} linhas (teto arquitetural < 4.000 linhas).")
     for mod_dir in modular_dirs:
         if not mod_dir.exists():
             continue

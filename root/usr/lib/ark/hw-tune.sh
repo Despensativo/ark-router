@@ -134,6 +134,104 @@ ark_hw_netdev_rx_queues() {
 	printf '%s\n' "$count"
 }
 
+# Count TX queues exposed in sysfs for an interface
+ark_hw_netdev_tx_queues() {
+	local iface="$1"
+	local root_prefix="${ARK_ROOT:-}"
+	local q count=0
+	for q in "${root_prefix}/sys/class/net/${iface}"/queues/tx-*; do
+		[ -d "$q" ] && count=$((count + 1))
+	done
+	printf '%s\n' "$count"
+}
+
+# Returns 0 if the physical/VLAN device backs an active/configured PPPoE WAN interface
+ark_hw_is_pppoe_wan_dev() {
+	local target="$1"
+	local sec proto wdev wphys
+	[ -n "$target" ] || return 1
+	for sec in $(_ark_hw_uci show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=interface$/\1/p'); do
+		case "$sec" in
+			wan|wan[0-9]*|wwan*) ;;
+			*) continue ;;
+		esac
+		proto="$(_ark_hw_uci get "network.${sec}.proto" || echo '')"
+		[ "$proto" = "pppoe" ] || continue
+		wdev="$(_ark_hw_uci get "network.${sec}.device" || _ark_hw_uci get "network.${sec}.ifname" || echo '')"
+		[ -n "$wdev" ] || continue
+		wphys="$(ark_hw_resolve_phys_dev "$wdev")"
+		if [ "$target" = "$wdev" ] || [ "$target" = "$wphys" ]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+# Return space-separated physical worker CPUs in CCD0/L3 domain on >= 8-core multi-CCD/SMT systems
+ark_hw_ccd0_worker_cpus() {
+	local cores="$1"
+	local wifi_active="${2:-0}"
+	local root_prefix="${ARK_ROOT:-}"
+	local l3_file l3_raw l3_cpus l3_cnt=0 phys_l3="" phys_cnt=0 cand_cpus="" c sib_f prim out=""
+
+	case "$cores" in ''|*[!0-9]*) cores=1 ;; esac
+	[ "$cores" -ge 8 ] || return 0
+
+	l3_file="${root_prefix}/sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list"
+	[ -r "$l3_file" ] || return 0
+	l3_raw="$(cat "$l3_file" 2>/dev/null || echo '')"
+	[ -n "$l3_raw" ] || return 0
+
+	l3_cpus="$(awk -v raw="$l3_raw" 'BEGIN {
+		n = split(raw, parts, /,/);
+		out = "";
+		for (i = 1; i <= n; i++) {
+			gsub(/^[ \t]+|[ \t]+$/, "", parts[i]);
+			if (parts[i] ~ /^[0-9]+-[0-9]+$/) {
+				split(parts[i], r, /-/);
+				a = r[1] + 0; b = r[2] + 0;
+				for (k = a; k <= b; k++) out = (out == "" ? k : out " " k);
+			} else if (parts[i] ~ /^[0-9]+$/) {
+				out = (out == "" ? (parts[i] + 0) : out " " (parts[i] + 0));
+			}
+		}
+		print out;
+	}' 2>/dev/null || echo '')"
+	[ -n "$l3_cpus" ] || return 0
+
+	for c in $l3_cpus; do
+		l3_cnt=$((l3_cnt + 1))
+	done
+	[ "$l3_cnt" -lt "$cores" ] || return 0
+
+	for c in $l3_cpus; do
+		sib_f="${root_prefix}/sys/devices/system/cpu/cpu${c}/topology/thread_siblings_list"
+		if [ -r "$sib_f" ]; then
+			prim="$(awk -F'[-,]' '{print $1+0; exit}' "$sib_f" 2>/dev/null || echo '')"
+			if [ -n "$prim" ] && [ "$c" -eq "$prim" ] 2>/dev/null; then
+				phys_l3="${phys_l3:+$phys_l3 }$c"
+				phys_cnt=$((phys_cnt + 1))
+			fi
+		fi
+	done
+
+	if [ "$phys_cnt" -ge 4 ]; then
+		cand_cpus="$phys_l3"
+	else
+		cand_cpus="$l3_cpus"
+	fi
+
+	for c in $cand_cpus; do
+		[ "$c" -eq 1 ] && continue
+		[ "$c" -eq 2 ] && continue
+		if [ "$wifi_active" -eq 1 ] && [ "$c" -eq 3 ]; then
+			continue
+		fi
+		out="${out:+$out }$c"
+	done
+	[ -n "$out" ] && printf '%s\n' "$out"
+}
+
 # Detect whether a Wi-Fi subsystem is actively present/enabled (returns 0=active, 1=absent/disabled)
 ark_hw_detect_wifi_active() {
 	local root_prefix="${ARK_ROOT:-}"
@@ -302,7 +400,8 @@ ark_hw_compute_rps_target() {
 	local cpu_cores="$2"
 	local wifi_active="$3"
 	local wan_phys_list="${4:-}"
-	local rx_q cpu_list c
+	local root_prefix="${ARK_ROOT:-}"
+	local rx_q cpu_list c is_ipoe_wan=0 ccd_cpus
 
 	case "$cpu_cores" in ''|*[!0-9]*) cpu_cores=1 ;; esac
 	if [ "$cpu_cores" -le 1 ]; then
@@ -318,14 +417,6 @@ ark_hw_compute_rps_target() {
 			;;
 	esac
 
-	# Any physical WAN device stays at rps=0 (avoids double-RPS and poor PPPoE L2 hashing)
-	case " $wan_phys_list " in
-		*" $iface "*)
-			printf '0\n'
-			return 0
-			;;
-	esac
-
 	# Hardware multi-queue RSS NICs (rx_queues > 1) keep rps=0 to preserve native RSS cache locality
 	rx_q="$(ark_hw_netdev_rx_queues "$iface")"
 	if [ "$rx_q" -gt 1 ] 2>/dev/null; then
@@ -333,10 +424,31 @@ ark_hw_compute_rps_target() {
 		return 0
 	fi
 
+	# PPPoE/VLAN WAN stays at rps=0 (avoids double-RPS); IPoE/DHCP single-queue WAN gets worker RPS to decouple IFB/CAKE
+	case " $wan_phys_list " in
+		*" $iface "*)
+			if ark_hw_is_pppoe_wan_dev "$iface"; then
+				printf '0\n'
+				return 0
+			fi
+			case "$iface" in
+				*.*)
+					printf '0\n'
+					return 0
+					;;
+			esac
+			is_ipoe_wan=1
+			;;
+	esac
+
+	if [ "$is_ipoe_wan" -eq 1 ]; then
+		iface="pppoe-ipoe"
+	fi
+
 	case "$iface" in
 		pppoe*)
 			if [ "$cpu_cores" -eq 2 ]; then
-				# Offload PPPoE L3/SQM to CPU0 while Eth+Wi-Fi IRQs stay on CPU1
+				# Offload PPPoE/IPoE L3/SQM to CPU0 while Eth+Wi-Fi IRQs stay on CPU1
 				printf '1\n'
 			elif [ "$cpu_cores" -eq 3 ]; then
 				printf '3\n'
@@ -349,15 +461,20 @@ ark_hw_compute_rps_target() {
 					printf '7\n'
 				fi
 			elif [ "$cpu_cores" -ge 8 ]; then
-				# 8+ cores: CPU0 + dedicated worker cores CPU4..N-1 (plus CPU3 if no Wi-Fi)
-				cpu_list="0"
-				[ "$wifi_active" -eq 0 ] && cpu_list="$cpu_list 3"
-				c=4
-				while [ "$c" -lt "$cpu_cores" ]; do
-					cpu_list="$cpu_list $c"
-					c=$((c + 1))
-				done
-				ark_hw_cpus_to_bitmask "$cpu_list"
+				ccd_cpus="$(ark_hw_ccd0_worker_cpus "$cpu_cores" "$wifi_active")"
+				if [ -n "$ccd_cpus" ]; then
+					ark_hw_cpus_to_bitmask "$ccd_cpus"
+				else
+					# 8+ cores: CPU0 + dedicated worker cores CPU4..N-1 (plus CPU3 if no Wi-Fi)
+					cpu_list="0"
+					[ "$wifi_active" -eq 0 ] && cpu_list="$cpu_list 3"
+					c=4
+					while [ "$c" -lt "$cpu_cores" ]; do
+						cpu_list="$cpu_list $c"
+						c=$((c + 1))
+					done
+					ark_hw_cpus_to_bitmask "$cpu_list"
+				fi
 			else
 				# 5..7 cores: CPU0,1 + CPU4..N-1 (plus CPU2 if no Wi-Fi; skips CPU3 Eth RX)
 				cpu_list="0 1"
@@ -379,14 +496,19 @@ ark_hw_compute_rps_target() {
 				# 3-Core Hash RPS CPU0..2 (0x7), avoiding CPU3 (Eth DMA RX) — works on 1GB W6x and 4GB BPi-R4 alike
 				printf '7\n'
 			elif [ "$cpu_cores" -ge 8 ]; then
-				cpu_list="0"
-				[ "$wifi_active" -eq 0 ] && cpu_list="$cpu_list 3"
-				c=4
-				while [ "$c" -lt "$cpu_cores" ]; do
-					cpu_list="$cpu_list $c"
-					c=$((c + 1))
-				done
-				ark_hw_cpus_to_bitmask "$cpu_list"
+				ccd_cpus="$(ark_hw_ccd0_worker_cpus "$cpu_cores" "$wifi_active")"
+				if [ -n "$ccd_cpus" ]; then
+					ark_hw_cpus_to_bitmask "$ccd_cpus"
+				else
+					cpu_list="0"
+					[ "$wifi_active" -eq 0 ] && cpu_list="$cpu_list 3"
+					c=4
+					while [ "$c" -lt "$cpu_cores" ]; do
+						cpu_list="$cpu_list $c"
+						c=$((c + 1))
+					done
+					ark_hw_cpus_to_bitmask "$cpu_list"
+				fi
 			else
 				cpu_list="0 1 2"
 				c=4
@@ -406,14 +528,19 @@ ark_hw_compute_rps_target() {
 				# CPU0..1 (0x3): offloads Wi-Fi RX away from CPU2 (Wi-Fi IRQ/tasklet) and CPU3 (Eth RX)
 				printf '3\n'
 			elif [ "$cpu_cores" -ge 8 ]; then
-				# Avoids CPU1/CPU2 (Eth) and CPU3 (Wi-Fi IRQ)
-				cpu_list="0"
-				c=4
-				while [ "$c" -lt "$cpu_cores" ]; do
-					cpu_list="$cpu_list $c"
-					c=$((c + 1))
-				done
-				ark_hw_cpus_to_bitmask "$cpu_list"
+				ccd_cpus="$(ark_hw_ccd0_worker_cpus "$cpu_cores" "$wifi_active")"
+				if [ -n "$ccd_cpus" ]; then
+					ark_hw_cpus_to_bitmask "$ccd_cpus"
+				else
+					# Avoids CPU1/CPU2 (Eth) and CPU3 (Wi-Fi IRQ)
+					cpu_list="0"
+					c=4
+					while [ "$c" -lt "$cpu_cores" ]; do
+						cpu_list="$cpu_list $c"
+						c=$((c + 1))
+					done
+					ark_hw_cpus_to_bitmask "$cpu_list"
+				fi
 			else
 				cpu_list="0 1"
 				c=4
@@ -424,8 +551,44 @@ ark_hw_compute_rps_target() {
 				ark_hw_cpus_to_bitmask "$cpu_list"
 			fi
 			;;
+		eth*|en*)
+			if [ -d "${root_prefix}/sys/class/net/${iface}/brport" ] || [ -e "${root_prefix}/sys/class/net/${iface}/master" ]; then
+				if [ "$cpu_cores" -le 2 ]; then
+					printf '0\n'
+				elif [ "$cpu_cores" -eq 3 ]; then
+					printf '3\n'
+				elif [ "$cpu_cores" -eq 4 ]; then
+					printf '7\n'
+				elif [ "$cpu_cores" -ge 8 ]; then
+					ccd_cpus="$(ark_hw_ccd0_worker_cpus "$cpu_cores" "$wifi_active")"
+					if [ -n "$ccd_cpus" ]; then
+						ark_hw_cpus_to_bitmask "$ccd_cpus"
+					else
+						cpu_list="0"
+						[ "$wifi_active" -eq 0 ] && cpu_list="$cpu_list 3"
+						c=4
+						while [ "$c" -lt "$cpu_cores" ]; do
+							cpu_list="$cpu_list $c"
+							c=$((c + 1))
+						done
+						ark_hw_cpus_to_bitmask "$cpu_list"
+					fi
+				else
+					cpu_list="0 1 2"
+					c=4
+					while [ "$c" -lt "$cpu_cores" ]; do
+						cpu_list="$cpu_list $c"
+						c=$((c + 1))
+					done
+					ark_hw_cpus_to_bitmask "$cpu_list"
+				fi
+			else
+				# Raw physical conduit ethernet (e.g. DSA master) stays at rps=0
+				printf '0\n'
+			fi
+			;;
 		*)
-			# Raw physical ethernet (eth0, eth1, enp*, etc.) stays at rps=0
+			# Other interfaces stay at rps=0
 			printf '0\n'
 			;;
 	esac
@@ -464,8 +627,35 @@ ark_hw_tune_irq_affinity() {
 		wifi_cpu=1
 	fi
 
+	# Detect PCI BDFs of active USB Ethernet NICs (e.g. USB 2.5GbE r8152/ax88179 behind xhci_hcd)
+	local usb_nic_bdfs="" _ndev _ndev_link _bdf
+	for _ndev in "${root_prefix}/sys/class/net"/*; do
+		[ -e "$_ndev/device" ] || [ -L "$_ndev/device" ] || continue
+		[ -d "$_ndev/wireless" ] || [ -d "$_ndev/phy80211" ] && continue
+		_ndev_link="$(readlink -f "$_ndev/device" 2>/dev/null || true)"
+		case "$_ndev_link" in
+			*usb*) ;;
+			*) _ndev_link="$(readlink "$_ndev/device" 2>/dev/null || true)" ;;
+		esac
+		case "$_ndev_link" in
+			*usb*)
+				_bdf="$(printf '%s\n' "$_ndev_link" | sed -n 's|.*/\([0-9a-fA-F]\{4\}:[0-9a-fA-F]\{2\}:[0-9a-fA-F]\{2\}\.[0-9]\)/usb.*|\1|p')"
+				if [ -n "$_bdf" ]; then
+					case "|${usb_nic_bdfs}|" in
+						*"|${_bdf}|"*) ;;
+						*) usb_nic_bdfs="${usb_nic_bdfs:+${usb_nic_bdfs}|}${_bdf}" ;;
+					esac
+				fi
+				;;
+		esac
+	done
+
 	# Count Ethernet IRQs to detect true Multi-Queue RSS NICs (> 2 Ethernet queues)
-	eth_irq_count="$(awk '/ethernet|mtk_eth|edma|nss|igb|igc|i225|ixgbe|i40e|e1000|r8169|r8125|r8126|virtio|mlx|bnxt|sfc/ {c++} END {print c+0}' "$proc_int" 2>/dev/null || echo 0)"
+	eth_irq_count="$(awk -v ubdf="$usb_nic_bdfs" '
+		/ethernet|mtk_eth|edma|nss|igb|igc|i225|ixgbe|i40e|e1000|r8169|r8125|r8126|virtio|mlx|bnxt|sfc/ || $NF ~ /^(eth|enp|eno|ens)[0-9]/ { c++; next }
+		ubdf != "" && /xhci_hcd/ && $0 ~ ubdf { c++ }
+		END { print c+0 }
+	' "$proc_int" 2>/dev/null || echo 0)"
 
 	# Build round-robin CPU list for multi-queue RSS NICs (> 2 Ethernet IRQs on 4+ cores)
 	if [ "$eth_irq_count" -gt 2 ] && [ "$cores" -ge 4 ]; then
@@ -486,10 +676,13 @@ ark_hw_tune_irq_affinity() {
 		fi
 	fi
 
-	awk '/ethernet|mtk_eth|edma|nss|igb|igc|i225|ixgbe|i40e|e1000|r8169|r8125|r8126|virtio|mlx|bnxt|sfc|mt76|mt79|ath|qca|rtw|rtl|brcm|wifi|wlan/ {sub(/:/, "", $1); print $1, $NF}' "$proc_int" 2>/dev/null | while read -r irq name; do
+	awk -v ubdf="$usb_nic_bdfs" '
+		/ethernet|mtk_eth|edma|nss|igb|igc|i225|ixgbe|i40e|e1000|r8169|r8125|r8126|virtio|mlx|bnxt|sfc|mt76|mt79|ath|qca|rtw|rtl|brcm|wifi|wlan/ || $NF ~ /^(eth|enp|eno|ens)[0-9]/ { sub(/:/, "", $1); print $1, $NF; next }
+		ubdf != "" && /xhci_hcd/ && $0 ~ ubdf { sub(/:/, "", $1); print $1, "usb_eth_xhci" }
+	' "$proc_int" 2>/dev/null | while read -r irq name; do
 		[ -n "$irq" ] && [ -f "${proc_irq}/${irq}/smp_affinity" ] || continue
 		case "$name" in
-			*ethernet*|mtk_eth|*eth*|*edma*|*nss*|*igb*|*igc*|*i225*|*ixgbe*|*i40e*|*e1000*|*r8169*|*r8125*|*r8126*|*virtio*|*mlx*|*bnxt*|*sfc*)
+			usb_eth_xhci|*ethernet*|mtk_eth|*eth*|enp*|eno*|ens*|*edma*|*nss*|*igb*|*igc*|*i225*|*ixgbe*|*i40e*|*e1000*|*r8169*|*r8125*|*r8126*|*virtio*|*mlx*|*bnxt*|*sfc*)
 				if [ "$rss_count" -gt 0 ]; then
 					slot=$(( (eth_idx % rss_count) + 1 ))
 					chosen_cpu="$(printf '%s\n' "$rss_cpus" | awk -v s="$slot" '{print $s}')"
@@ -543,17 +736,169 @@ ark_hw_tune_irq_affinity() {
 # Adaptive CPUFreq Governor with Thermal Safety Guard
 # -----------------------------------------------------------------------------
 
-# Reads max thermal zone temp in millidegrees Celsius (returns 0 if no sensors)
+# Reads max CPU/SoC thermal temp in millidegrees Celsius (thermal_zone + x86 hwmon k10temp/coretemp)
 ark_hw_max_thermal_mc() {
 	local root_prefix="${ARK_ROOT:-}"
-	local z t max_t=0
+	local z h hn tf t max_t=0
 	for z in "${root_prefix}/sys/class/thermal"/thermal_zone*/temp; do
 		[ -r "$z" ] || continue
 		t="$(cat "$z" 2>/dev/null || echo 0)"
 		case "$t" in ''|*[!0-9]*) continue ;; esac
 		[ "$t" -gt "$max_t" ] && max_t="$t"
 	done
+	for h in "${root_prefix}/sys/class/hwmon"/hwmon*; do
+		[ -d "$h" ] || continue
+		hn="$(cat "$h/name" 2>/dev/null || echo '')"
+		case "$hn" in
+			k10temp|coretemp|zenpower|cpu_thermal|acpitz)
+				for tf in "$h"/temp*_input; do
+					[ -r "$tf" ] || continue
+					t="$(cat "$tf" 2>/dev/null || echo 0)"
+					case "$t" in ''|*[!0-9]*) continue ;; esac
+					[ "$t" -gt "$max_t" ] && max_t="$t"
+				done
+				;;
+		esac
+	done
 	printf '%s\n' "$max_t"
+}
+
+# Tunes USB 2.5GbE/5GbE NICs (e.g. Realtek r8152/RTL8156) RX ring & coalescing on >= 512 MB RAM hosts
+ark_hw_tune_usb_nic() {
+	local mem_kb="${1:-0}" root_prefix="${ARK_ROOT:-}"
+	local ndev ifname drv_link drv cur_rx cur_usecs
+	case "$mem_kb" in ''|*[!0-9]*) mem_kb=0 ;; esac
+	[ "$mem_kb" -ge 524288 ] || return 0
+	command -v ethtool >/dev/null 2>&1 || return 0
+
+	for ndev in "${root_prefix}/sys/class/net"/*; do
+		[ -e "$ndev/device/driver" ] || [ -L "$ndev/device/driver" ] || continue
+		ifname="${ndev##*/}"
+		drv_link="$(readlink "$ndev/device/driver" 2>/dev/null || true)"
+		drv="${drv_link##*/}"
+		case "$drv" in
+			r8152)
+				cur_rx="$(ethtool -g "$ifname" 2>/dev/null | awk '/Current hardware settings:/{f=1;next} f && /^RX:/{print $2; exit}')"
+				if [ -n "$cur_rx" ] && [ "$cur_rx" -lt 512 ] 2>/dev/null; then
+					ethtool -G "$ifname" rx 512 >/dev/null 2>&1 || true
+				fi
+				cur_usecs="$(ethtool -c "$ifname" 2>/dev/null | awk '/^rx-usecs:/{print $2; exit}')"
+				if [ -n "$cur_usecs" ] && [ "$cur_usecs" -gt 500 ] 2>/dev/null; then
+					ethtool -C "$ifname" rx-usecs 250 >/dev/null 2>&1 || true
+				fi
+				;;
+		esac
+	done
+	return 0
+}
+
+# Disables latency-inducing power-saving modes by default across PCIe/Wi-Fi/USB-NIC/EEE
+# (opt-out via equipe_dashboard.tuning.power_save='1'; preserves USB mass-storage drives for hd-idle)
+ark_hw_disable_power_saving() {
+	local root_prefix="${ARK_ROOT:-}"
+	local ps_cfg pci_d pci_cls ndev ifn udev bclass sub is_mass is_usb_net mod_file
+
+	ps_cfg="$(_ark_hw_uci get equipe_dashboard.tuning.power_save || echo '0')"
+	[ "$ps_cfg" = "1" ] && return 0
+
+	# 1. PCIe ASPM policy & runtime PM for Network/Wireless PCI functions (0x02*)
+	if [ -w "${root_prefix}/sys/module/pcie_aspm/parameters/policy" ]; then
+		echo performance > "${root_prefix}/sys/module/pcie_aspm/parameters/policy" 2>/dev/null || true
+	fi
+	for pci_d in "${root_prefix}/sys/bus/pci/devices"/*; do
+		[ -d "$pci_d" ] || continue
+		pci_cls="$(cat "$pci_d/class" 2>/dev/null || echo '')"
+		case "$pci_cls" in
+			0x02*)
+				[ -w "$pci_d/power/control" ] && echo on > "$pci_d/power/control" 2>/dev/null || true
+				[ -w "$pci_d/link/l1_aspm" ] && echo 0 > "$pci_d/link/l1_aspm" 2>/dev/null || true
+				;;
+		esac
+	done
+
+	# 2. Runtime PM off on physical network & Wi-Fi netdevs
+	for ndev in "${root_prefix}/sys/class/net"/*; do
+		[ -d "$ndev" ] || continue
+		ifn="${ndev##*/}"
+		case "$ifn" in lo|br-*|ifb*|veth*) continue ;; esac
+		[ -w "$ndev/device/power/control" ] && echo on > "$ndev/device/power/control" 2>/dev/null || true
+	done
+
+	# 3. USB autosuspend off for host controllers, hubs (09), and USB NIC/Wi-Fi adapters
+	for udev in "${root_prefix}/sys/bus/usb/devices"/*; do
+		[ -d "$udev" ] || continue
+		case "${udev##*/}" in *:*) continue ;; esac
+		bclass="$(cat "$udev/bDeviceClass" 2>/dev/null || echo '')"
+		[ "$bclass" = "08" ] && continue
+		is_mass=0
+		for sub in "$udev"/*:*; do
+			[ -d "$sub" ] || continue
+			if [ "$(cat "$sub/bInterfaceClass" 2>/dev/null || echo '')" = "08" ]; then
+				is_mass=1
+				break
+			fi
+		done
+		[ "$is_mass" = "1" ] && continue
+
+		is_usb_net=0
+		case "${udev##*/}" in usb*) is_usb_net=1 ;; esac
+		[ "$bclass" = "09" ] && is_usb_net=1
+		if [ "$is_usb_net" = "0" ]; then
+			for sub in "$udev"/net/* "$udev"/*/net/* "$udev"/*/ieee80211/* "$udev"/ieee80211/*; do
+				if [ -e "$sub" ]; then
+					is_usb_net=1
+					break
+				fi
+			done
+		fi
+		[ "$is_usb_net" = "1" ] || continue
+		[ -w "$udev/power/control" ] && echo on > "$udev/power/control" 2>/dev/null || true
+		[ -w "$udev/power/autosuspend_delay_ms" ] && echo -1 > "$udev/power/autosuspend_delay_ms" 2>/dev/null || true
+	done
+
+	# 4. Wi-Fi nl80211 power_save off + Intel iwlwifi/iwlmvm low-latency kmodloader persistence
+	if command -v iw >/dev/null 2>&1; then
+		for ndev in "${root_prefix}/sys/class/net"/*; do
+			[ -d "$ndev" ] || continue
+			ifn="${ndev##*/}"
+			case "$ifn" in
+				phy*|wlan*|ath*|ra*)
+					iw dev "$ifn" set power_save off >/dev/null 2>&1 || true
+					;;
+				*)
+					if [ -d "$ndev/wireless" ] || [ -d "$ndev/phy80211" ]; then
+						iw dev "$ifn" set power_save off >/dev/null 2>&1 || true
+					fi
+					;;
+			esac
+		done
+	fi
+
+	mod_file="${root_prefix}/etc/modules.d/iwlwifi"
+	if [ -f "$mod_file" ]; then
+		rm -f "${root_prefix}/etc/modules.d/99-ark-iwlmvm-lowlat"
+		if ! grep -q '^iwlmvm power_scheme=1$' "$mod_file" 2>/dev/null || ! grep -q '^iwlwifi power_save=0$' "$mod_file" 2>/dev/null; then
+			printf 'iwlwifi power_save=0\niwlmvm power_scheme=1\niwldvm\niwlmld\n' > "${mod_file}.tmp" && \
+			mv "${mod_file}.tmp" "$mod_file"
+		fi
+	fi
+
+	# 5. Disable IEEE 802.3az Energy Efficient Ethernet (EEE) only when currently enabled
+	if command -v ethtool >/dev/null 2>&1; then
+		for ndev in "${root_prefix}/sys/class/net"/*; do
+			[ -d "$ndev" ] || continue
+			ifn="${ndev##*/}"
+			case "$ifn" in
+				eth*|lan*|en*|igb*|igc*|ixgbe*)
+					if ethtool --show-eee "$ifn" 2>/dev/null | grep -q "EEE status: enabled"; then
+						ethtool --set-eee "$ifn" eee off >/dev/null 2>&1 || true
+					fi
+					;;
+			esac
+		done
+	fi
+
+	return 0
 }
 
 # Configures cpufreq governor on DVFS-capable SoCs (no-op on fixed-PLL SoCs like MT7986/MT7981)
@@ -731,6 +1076,80 @@ ark_is_packet_steering_enabled() {
 	return 0
 }
 
+# Applies 1:1 XPS (Transmit Packet Steering) across multi-queue physical and IFB interfaces
+ark_hw_apply_xps_all() {
+	local root_prefix="${ARK_ROOT:-}"
+	local net_base="${root_prefix}/sys/class/net"
+	local cores ps_on=0 ifd ifn tx_q q_dir q_idx xps_m c cpu_list
+
+	[ -d "$net_base" ] || return 0
+	if [ -f "${root_prefix}/proc/cpuinfo" ]; then
+		cores="$(grep -c '^processor' "${root_prefix}/proc/cpuinfo" 2>/dev/null || echo 1)"
+	else
+		cores=2
+	fi
+	case "$cores" in ''|*[!0-9]*) cores=1 ;; esac
+
+	if [ "$cores" -gt 1 ] && ark_is_packet_steering_enabled; then
+		ps_on=1
+	fi
+
+	for ifd in "$net_base"/*; do
+		[ -d "$ifd" ] || continue
+		ifn="${ifd##*/}"
+		[ "$ifn" = "lo" ] && continue
+
+		if [ "$ps_on" = "0" ]; then
+			for q_dir in "$ifd"/queues/tx-*/xps_cpus; do
+				[ -w "$q_dir" ] && echo 0 > "$q_dir" 2>/dev/null || true
+			done
+			continue
+		fi
+
+		case "$ifn" in
+			lo|br-*|pppoe*|wg*|tailscale*|zt*|tun*|tap*|sit*|gre*|veth*|teql*|wlan*|phy*|ath*|ra*)
+				for q_dir in "$ifd"/queues/tx-*/xps_cpus; do
+					[ -w "$q_dir" ] && echo 0 > "$q_dir" 2>/dev/null || true
+				done
+				continue
+				;;
+			eth*|lan*|en*|igb*|ixgbe*|i40e*|igc*|wan*|ifb*)
+				tx_q="$(ark_hw_netdev_tx_queues "$ifn")"
+				if [ "$tx_q" -le 1 ] 2>/dev/null; then
+					for q_dir in "$ifd"/queues/tx-*/xps_cpus; do
+						[ -w "$q_dir" ] && echo 0 > "$q_dir" 2>/dev/null || true
+					done
+					continue
+				fi
+				for q_dir in "$ifd"/queues/tx-*; do
+					[ -d "$q_dir" ] || continue
+					[ -w "$q_dir/xps_cpus" ] || continue
+					q_idx="${q_dir##*tx-}"
+					case "$q_idx" in ''|*[!0-9]*) continue ;; esac
+					if [ "$tx_q" -ge "$cores" ]; then
+						if [ "$q_idx" -lt "$cores" ]; then
+							xps_m="$(ark_hw_cpu_bitmask "$q_idx")"
+						else
+							xps_m="0"
+						fi
+					else
+						cpu_list=""
+						c=0
+						while [ "$c" -lt "$cores" ]; do
+							if [ "$((c % tx_q))" -eq "$q_idx" ]; then
+								cpu_list="${cpu_list:+$cpu_list }$c"
+							fi
+							c=$((c + 1))
+						done
+						xps_m="$(ark_hw_cpus_to_bitmask "$cpu_list")"
+					fi
+					echo "$xps_m" > "$q_dir/xps_cpus" 2>/dev/null || true
+				done
+				;;
+		esac
+	done
+}
+
 # Applies the unified CPU-topology RPS bitmasks across all interfaces (zeroing eth*/ifb* cleanly)
 ark_hw_apply_rps_all() {
 	local root_prefix="${ARK_ROOT:-}"
@@ -764,6 +1183,8 @@ ark_hw_apply_rps_all() {
 			[ -w "$q" ] && echo "$rps_v" > "$q" 2>/dev/null || true
 		done
 	done
+
+	ark_hw_apply_xps_all
 }
 
 # Synchronizes network.globals.packet_steering and /etc/init.d/packet_steering with user preference

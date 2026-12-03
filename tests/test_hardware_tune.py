@@ -753,6 +753,313 @@ echo "8c_wifi_pppoe=$(ark_hw_compute_rps_target pppoe-wan 8 1 "$wlist")"
         self.assertEqual(res_ing1.returncode, 0, res_ing1.stderr)
         self.assertEqual(res_ing1.stdout.strip(), "1")
 
+    def test_21_x86_ryzen_irq_hwmon_and_usb_nic_tuning(self):
+        """Valida afinidade CCD0 (eth0 + USB 2.5GbE xhci_hcd), termometria k10temp/hwmon e tuning r8152 em x86_64"""
+        # 1. Termometria x86 via hwmon/k10temp sem thermal_zone + guarda termica amd-pstate-epp
+        hwmon0 = os.path.join(self.sb.temp_dir, "sys", "class", "hwmon", "hwmon0")
+        os.makedirs(hwmon0, exist_ok=True)
+        with open(os.path.join(hwmon0, "name"), "w") as f:
+            f.write("k10temp\n")
+        with open(os.path.join(hwmon0, "temp1_input"), "w") as f:
+            f.write("48500\n")
+
+        pol0 = os.path.join(self.sb.temp_dir, "sys", "devices", "system", "cpu", "cpufreq", "policy0")
+        os.makedirs(pol0, exist_ok=True)
+        with open(os.path.join(pol0, "scaling_available_governors"), "w") as f:
+            f.write("performance powersave\n")
+        with open(os.path.join(pol0, "scaling_governor"), "w") as f:
+            f.write("powersave\n")
+        with open(os.path.join(pol0, "energy_performance_preference"), "w") as f:
+            f.write("balance_performance\n")
+
+        res_temp = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_max_thermal_mc; ark_hw_tune_cpufreq')
+        self.assertEqual(res_temp.returncode, 0, res_temp.stderr)
+        self.assertEqual(res_temp.stdout.strip(), "48500")
+        with open(os.path.join(pol0, "scaling_governor")) as f:
+            self.assertEqual(f.read().strip(), "performance")
+        with open(os.path.join(pol0, "energy_performance_preference")) as f:
+            self.assertEqual(f.read().strip(), "performance")
+
+        # Eleva k10temp acima de 75 C -> auto deve recuar para powersave + balance_performance
+        with open(os.path.join(hwmon0, "temp1_input"), "w") as f:
+            f.write("78000\n")
+        res_hot = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_tune_cpufreq')
+        self.assertEqual(res_hot.returncode, 0, res_hot.stderr)
+        with open(os.path.join(pol0, "scaling_governor")) as f:
+            self.assertEqual(f.read().strip(), "powersave")
+        with open(os.path.join(pol0, "energy_performance_preference")) as f:
+            self.assertEqual(f.read().strip(), "balance_performance")
+
+        # 2. Afinidade IRQ em 24 threads (Ryzen 9 5900X): eth0 PCIe + eth1 USB 2.5GbE atras de xhci_hcd 0000:09:00.1
+        eth0_dir = os.path.join(self.sb.sys_net, "eth0")
+        eth1_dir = os.path.join(self.sb.sys_net, "eth1")
+        os.makedirs(eth0_dir, exist_ok=True)
+        os.makedirs(eth1_dir, exist_ok=True)
+        os.symlink("../../../0000:08:00.0", os.path.join(eth0_dir, "device"))
+        os.symlink("../../../0000:09:00.1/usb4/4-1/4-1:1.0", os.path.join(eth1_dir, "device"))
+
+        proc_dir = os.path.join(self.sb.temp_dir, "proc")
+        os.makedirs(proc_dir, exist_ok=True)
+        with open(os.path.join(proc_dir, "interrupts"), "w") as f:
+            f.write(
+                "            CPU0       CPU1\n"
+                "  78:         10          0   PCI-MSI 3145728-edge      0000:06:00.0 xhci_hcd\n"
+                " 111:       5000          0   PCI-MSI 4718592-edge      0000:09:00.1 xhci_hcd\n"
+                " 129:       8000          0   PCI-MSI 4194304-edge      eth0\n"
+            )
+        for irq in (78, 111, 129):
+            idir = os.path.join(proc_dir, "irq", str(irq))
+            os.makedirs(idir, exist_ok=True)
+            with open(os.path.join(idir, "smp_affinity"), "w") as af:
+                af.write("ffffff\n")
+
+        res_irq = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_tune_irq_affinity 24')
+        self.assertEqual(res_irq.returncode, 0, res_irq.stderr)
+        with open(os.path.join(proc_dir, "irq", "78", "smp_affinity")) as af:
+            self.assertEqual(af.read().strip(), "ffffff", "xhci_hcd sem NIC USB nao deve ser alterado")
+        with open(os.path.join(proc_dir, "irq", "111", "smp_affinity")) as af:
+            self.assertEqual(af.read().strip(), "2", "xhci_hcd da WAN USB 2.5G deve ir para CPU1 (CCD0)")
+        with open(os.path.join(proc_dir, "irq", "129", "smp_affinity")) as af:
+            self.assertEqual(af.read().strip(), "4", "eth0 PCIe deve ir para CPU2 (CCD0)")
+
+        # 3. Auto-tuning de anel RX e coalescencia para NIC USB r8152 em host >= 512 MB RAM
+        eth0_dev = os.path.join(self.sb.temp_dir, "sys", "devices", "pci_eth0")
+        eth1_dev = os.path.join(self.sb.temp_dir, "sys", "devices", "usb_eth1")
+        os.makedirs(eth0_dev, exist_ok=True)
+        os.makedirs(eth1_dev, exist_ok=True)
+        os.unlink(os.path.join(eth0_dir, "device"))
+        os.unlink(os.path.join(eth1_dir, "device"))
+        os.symlink(eth0_dev, os.path.join(eth0_dir, "device"))
+        os.symlink(eth1_dev, os.path.join(eth1_dir, "device"))
+        os.symlink("/sys/bus/pci/drivers/r8169", os.path.join(eth0_dev, "driver"))
+        os.symlink("/sys/bus/usb/drivers/r8152", os.path.join(eth1_dev, "driver"))
+
+        ethtool_log = os.path.join(self.sb.temp_dir, "ethtool.log")
+        mock_ethtool = os.path.join(self.sb.bin_dir, "ethtool")
+        with open(mock_ethtool, "w") as f:
+            f.write(f"""#!/bin/sh
+case "$1" in
+  -g) printf 'Ring parameters for %s:\\nCurrent hardware settings:\\nRX:\\t\\t100\\nTX:\\t\\t100\\n' "$2" ;;
+  -c) printf 'Coalesce parameters for %s:\\nrx-usecs: 1500\\ntx-usecs: 4000\\n' "$2" ;;
+  *) printf '%s\\n' "$*" >> "{ethtool_log}" ;;
+esac
+""")
+        os.chmod(mock_ethtool, 0o755)
+
+        res_usb = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_tune_usb_nic 49200000')
+        self.assertEqual(res_usb.returncode, 0, res_usb.stderr)
+        with open(ethtool_log) as f:
+            calls = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
+        self.assertEqual(calls, ["-G eth1 rx 512", "-C eth1 rx-usecs 250"])
+
+    def test_22_ipoe_wan_rps_bridge_lan_ccd0_xps_and_bql_guard(self):
+        """Valida RPS IPoE (desacoplamento IFB), eth0 brport, confinamento CCD0 sem SMT, XPS 1:1, bulk nft e guarda BQL upload=0"""
+        # 1. WAN IPoE (dhcp) mono-fila RX recebe RPS worker, enquanto PPPoE eth1 mantem rps=0
+        self.sb.uci_set("network.wan.proto=dhcp")
+        self.sb.uci_set("network.wan.device=eth1")
+        for dev in ("eth0", "eth1", "ifb4eth1", "pppoe-wan"):
+            qdir = os.path.join(self.sb.sys_net, dev, "queues", "rx-0")
+            os.makedirs(qdir, exist_ok=True)
+            with open(os.path.join(qdir, "rps_cpus"), "w") as f:
+                f.write("0\n")
+        os.makedirs(os.path.join(self.sb.sys_net, "eth0", "brport"), exist_ok=True)
+
+        res_ipoe = self.sb.run_sh(
+            '. "$ARK_LIB_DIR/hw-tune.sh"; '
+            'wlist="$(ark_hw_list_wan_phys_devs)"; '
+            'echo "eth1=$(ark_hw_compute_rps_target eth1 4 0 "$wlist")"; '
+            'echo "eth0=$(ark_hw_compute_rps_target eth0 4 0 "$wlist")"'
+        )
+        self.assertEqual(res_ipoe.returncode, 0, res_ipoe.stderr)
+        vals = dict(ln.split("=", 1) for ln in res_ipoe.stdout.strip().splitlines() if "=" in ln)
+        self.assertEqual(vals["eth1"], "7", "WAN IPoE mono-fila deve usar RPS worker para desacoplar IFB")
+        self.assertEqual(vals["eth0"], "7", "eth0 escrava de bridge (brport) deve usar RPS LAN")
+
+        # 2. Topologia Ryzen Multi-CCD + SMT (24 CPUs, CCD0=0-5,12-17): RPS confinado aos cores fisicos CCD0 (0,3,4,5 -> 0x39)
+        cpu_base = os.path.join(self.sb.temp_dir, "sys", "devices", "system", "cpu")
+        c0_l3 = os.path.join(cpu_base, "cpu0", "cache", "index3")
+        os.makedirs(c0_l3, exist_ok=True)
+        with open(os.path.join(c0_l3, "shared_cpu_list"), "w") as f:
+            f.write("0-5,12-17\n")
+        for c in range(6):
+            topo = os.path.join(cpu_base, f"cpu{c}", "topology")
+            os.makedirs(topo, exist_ok=True)
+            with open(os.path.join(topo, "thread_siblings_list"), "w") as f:
+                f.write(f"{c},{c+12}\n")
+        for c in range(12, 18):
+            topo = os.path.join(cpu_base, f"cpu{c}", "topology")
+            os.makedirs(topo, exist_ok=True)
+            with open(os.path.join(topo, "thread_siblings_list"), "w") as f:
+                f.write(f"{c-12},{c}\n")
+
+        proc_dir = os.path.join(self.sb.temp_dir, "proc")
+        os.makedirs(proc_dir, exist_ok=True)
+        with open(os.path.join(proc_dir, "cpuinfo"), "w") as f:
+            for c in range(24):
+                f.write(f"processor\t: {c}\n")
+        os.makedirs(os.path.join(self.sb.sys_net, "pppoe-wan", "queues", "rx-0"), exist_ok=True)
+        for q in range(6):
+            qdir = os.path.join(self.sb.sys_net, "ifb4pppoe-wan", "queues", f"tx-{q}")
+            os.makedirs(qdir, exist_ok=True)
+            with open(os.path.join(qdir, "xps_cpus"), "w") as f:
+                f.write("0\n")
+
+        res_ccd0 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_apply_rps_all')
+        self.assertEqual(res_ccd0.returncode, 0, res_ccd0.stderr)
+        with open(os.path.join(self.sb.sys_net, "eth1", "queues", "rx-0", "rps_cpus")) as f:
+            self.assertEqual(f.read().strip(), "39", "CCD0 sem SMT em 24 threads (0,3,4,5) deve gerar mascara 39")
+        with open(os.path.join(self.sb.sys_net, "eth0", "queues", "rx-0", "rps_cpus")) as f:
+            self.assertEqual(f.read().strip(), "39")
+
+        # XPS deve distribuir as 6 filas TX do IFB entre CPUs 0..23 sem erro e nao ficar em 0
+        xps_vals = []
+        for q in range(6):
+            with open(os.path.join(self.sb.sys_net, "ifb4pppoe-wan", "queues", f"tx-{q}", "xps_cpus")) as f:
+                xps_vals.append(f.read().strip())
+        self.assertEqual(len(set(xps_vals)), 6)
+        self.assertNotIn("0", xps_vals)
+
+        # 3. Guarda BQL: download-only (upload=0) nao deve elevar limit_min para 524288
+        bql_dir = os.path.join(self.sb.sys_net, "eth1", "queues", "tx-0", "byte_queue_limits")
+        os.makedirs(bql_dir, exist_ok=True)
+        with open(os.path.join(bql_dir, "limit_min"), "w") as f:
+            f.write("0\n")
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.interface=eth1")
+        self.sb.uci_set("sqm.wan1.download=500000")
+        self.sb.uci_set("sqm.wan1.upload=0")
+        res_bql = self.sb.run_sh('. "$ARK_LIB_DIR/modules/sqm.sh"; ark_sync_gaming_ports_and_bql')
+        self.assertEqual(res_bql.returncode, 0, res_bql.stderr)
+        with open(os.path.join(bql_dir, "limit_min")) as f:
+            self.assertEqual(f.read().strip(), "0")
+
+        # 4. Bulk Detection e Anti-Sequestro CS4 em 15-ark-dscp-priority.nft
+        nft_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "root", "etc", "nftables.d", "15-ark-dscp-priority.nft")
+        with open(nft_path, encoding="utf-8") as f:
+            nft_txt = f.read()
+        self.assertIn("ark_bulk_v4", nft_txt)
+        self.assertIn("ark_bulk_v6", nft_txt)
+        self.assertIn("Evict UDP Elephant from Voice Tin", nft_txt)
+
+    def test_23_disable_power_saving_by_default_and_preserve_usb_storage(self):
+        """Valida desativacao padrao de economia de energia (PCIe ASPM, USB NICs/hubs, Wi-Fi PS, EEE) preservando SSD/HD USB."""
+        base = self.sb.temp_dir
+        aspm_dir = os.path.join(base, "sys", "module", "pcie_aspm", "parameters")
+        pci_net_pow = os.path.join(base, "sys", "bus", "pci", "devices", "0000:07:00.0", "power")
+        pci_net_lnk = os.path.join(base, "sys", "bus", "pci", "devices", "0000:07:00.0", "link")
+        eth0_pow = os.path.join(self.sb.sys_net, "eth0", "device", "power")
+        eth1_dir = os.path.join(self.sb.sys_net, "eth1")
+        phy1_dir = os.path.join(self.sb.sys_net, "phy1-ap0", "wireless")
+        usb1_pow = os.path.join(base, "sys", "bus", "usb", "devices", "usb1", "power")
+        usb41_net = os.path.join(base, "sys", "bus", "usb", "devices", "4-1", "4-1:1.0", "net", "eth1")
+        usb41_pow = os.path.join(base, "sys", "bus", "usb", "devices", "4-1", "power")
+        usb64_sub = os.path.join(base, "sys", "bus", "usb", "devices", "6-4", "6-4:1.0")
+        usb64_pow = os.path.join(base, "sys", "bus", "usb", "devices", "6-4", "power")
+        mod_dir = os.path.join(base, "etc", "modules.d")
+        for d in (aspm_dir, pci_net_pow, pci_net_lnk, eth0_pow, eth1_dir, phy1_dir, usb1_pow, usb41_net, usb41_pow, usb64_sub, usb64_pow, mod_dir):
+            os.makedirs(d, exist_ok=True)
+
+        with open(os.path.join(aspm_dir, "policy"), "w") as f:
+            f.write("default\n")
+        with open(os.path.join(base, "sys", "bus", "pci", "devices", "0000:07:00.0", "class"), "w") as f:
+            f.write("0x028000\n")
+        with open(os.path.join(pci_net_pow, "control"), "w") as f:
+            f.write("auto\n")
+        with open(os.path.join(pci_net_lnk, "l1_aspm"), "w") as f:
+            f.write("1\n")
+        with open(os.path.join(eth0_pow, "control"), "w") as f:
+            f.write("auto\n")
+
+        with open(os.path.join(base, "sys", "bus", "usb", "devices", "usb1", "bDeviceClass"), "w") as f:
+            f.write("09\n")
+        with open(os.path.join(usb1_pow, "control"), "w") as f:
+            f.write("auto\n")
+        with open(os.path.join(usb1_pow, "autosuspend_delay_ms"), "w") as f:
+            f.write("2000\n")
+
+        with open(os.path.join(base, "sys", "bus", "usb", "devices", "4-1", "bDeviceClass"), "w") as f:
+            f.write("00\n")
+        with open(os.path.join(usb41_pow, "control"), "w") as f:
+            f.write("auto\n")
+        with open(os.path.join(usb41_pow, "autosuspend_delay_ms"), "w") as f:
+            f.write("2000\n")
+
+        with open(os.path.join(base, "sys", "bus", "usb", "devices", "6-4", "bDeviceClass"), "w") as f:
+            f.write("00\n")
+        with open(os.path.join(usb64_sub, "bInterfaceClass"), "w") as f:
+            f.write("08\n")
+        with open(os.path.join(usb64_pow, "control"), "w") as f:
+            f.write("auto\n")
+
+        with open(os.path.join(mod_dir, "iwlwifi"), "w") as f:
+            f.write("iwlwifi\niwlmvm\n")
+        with open(os.path.join(mod_dir, "99-ark-iwlmvm-lowlat"), "w") as f:
+            f.write("options iwlmvm power_scheme=1\n")
+
+        iw_log = os.path.join(base, "iw_calls.log")
+        ethtool_log = os.path.join(base, "ethtool_calls.log")
+        iw_bin = os.path.join(self.sb.bin_dir, "iw")
+        eth_bin = os.path.join(self.sb.bin_dir, "ethtool")
+        with open(iw_bin, "w") as f:
+            f.write(f'#!/bin/sh\necho "$*" >> "{iw_log}"\n')
+        os.chmod(iw_bin, 0o755)
+        with open(eth_bin, "w") as f:
+            f.write(
+                '#!/bin/sh\n'
+                f'echo "$*" >> "{ethtool_log}"\n'
+                'if [ "$1" = "--show-eee" ]; then\n'
+                '  if [ "$2" = "eth0" ]; then echo "EEE status: enabled - inactive"; else echo "EEE status: disabled"; fi\n'
+                'fi\n'
+            )
+        os.chmod(eth_bin, 0o755)
+
+        # Opt-in power_save='1' deve manter tudo em no-op
+        self.sb.uci_set("equipe_dashboard.tuning=settings")
+        self.sb.uci_set("equipe_dashboard.tuning.power_save=1")
+        res_skip = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_disable_power_saving')
+        self.assertEqual(res_skip.returncode, 0, res_skip.stderr)
+        with open(os.path.join(aspm_dir, "policy")) as f:
+            self.assertEqual(f.read().strip(), "default")
+        self.assertFalse(os.path.exists(iw_log))
+
+        # Padrao (tuning.power_save=0 ou ausente): deve desativar todas as economias de energia de rede
+        self.sb.uci_set("equipe_dashboard.tuning.power_save=0")
+        res = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_disable_power_saving')
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+        with open(os.path.join(aspm_dir, "policy")) as f:
+            self.assertEqual(f.read().strip(), "performance")
+        with open(os.path.join(pci_net_pow, "control")) as f:
+            self.assertEqual(f.read().strip(), "on")
+        with open(os.path.join(pci_net_lnk, "l1_aspm")) as f:
+            self.assertEqual(f.read().strip(), "0")
+        with open(os.path.join(eth0_pow, "control")) as f:
+            self.assertEqual(f.read().strip(), "on")
+        with open(os.path.join(usb1_pow, "control")) as f:
+            self.assertEqual(f.read().strip(), "on")
+        with open(os.path.join(usb1_pow, "autosuspend_delay_ms")) as f:
+            self.assertEqual(f.read().strip(), "-1")
+        with open(os.path.join(usb41_pow, "control")) as f:
+            self.assertEqual(f.read().strip(), "on")
+        with open(os.path.join(usb41_pow, "autosuspend_delay_ms")) as f:
+            self.assertEqual(f.read().strip(), "-1")
+        with open(os.path.join(usb64_pow, "control")) as f:
+            self.assertEqual(f.read().strip(), "auto", "SSD/HD USB (classe 08) nao deve ser alterado pelo tuning de rede")
+
+        self.assertFalse(os.path.exists(os.path.join(mod_dir, "99-ark-iwlmvm-lowlat")))
+        with open(os.path.join(mod_dir, "iwlwifi")) as f:
+            mod_txt = f.read()
+        self.assertIn("iwlwifi power_save=0", mod_txt)
+        self.assertIn("iwlmvm power_scheme=1", mod_txt)
+
+        with open(iw_log) as f:
+            self.assertIn("dev phy1-ap0 set power_save off", f.read())
+        with open(ethtool_log) as f:
+            eth_calls = f.read()
+        self.assertIn("--set-eee eth0 eee off", eth_calls)
+        self.assertNotIn("--set-eee eth1", eth_calls)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,41 @@
+#!/bin/sh
+# /etc/hotplug.d/iface/55-ark-upnp-resync
+# Ressincroniza miniupnpd após reconexão WAN/PPPoE e reload do fw4 (20-firewall),
+# evitando esvaziamento de upnp_prerouting/upnp_forward e falha de STUN pré-DNS.
+
+[ "$ACTION" = "ifup" ] || exit 0
+case "$INTERFACE" in
+	wan|wan1|wan2|wan6) ;;
+	*) exit 0 ;;
+esac
+
+[ -f /usr/lib/ark/common.sh ] && . /usr/lib/ark/common.sh
+if command -v ark_is_satellite_or_ap >/dev/null 2>&1 && ark_is_satellite_or_ap; then
+	exit 0
+fi
+
+[ "$(uci -q get upnpd.config.enabled 2>/dev/null || echo 0)" = "1" ] || exit 0
+[ -x /etc/init.d/miniupnpd ] || exit 0
+
+_lock_dir="/tmp/ark_upnp_resync.lock"
+if [ -d "$_lock_dir" ] && [ -r "$_lock_dir/ts" ]; then
+	read -r _old_ts < "$_lock_dir/ts" 2>/dev/null || _old_ts=0
+	_now_ts="$(date +%s 2>/dev/null || echo 0)"
+	case "$_old_ts" in ''|*[!0-9]*) _old_ts=0 ;; esac
+	if [ "$_now_ts" -gt 0 ] && [ $((_now_ts - _old_ts)) -gt 30 ]; then
+		rm -rf "$_lock_dir" 2>/dev/null || true
+	fi
+fi
+
+if mkdir "$_lock_dir" 2>/dev/null; then
+	date +%s > "$_lock_dir/ts" 2>/dev/null || true
+	(
+		sleep 4
+		rm -rf "$_lock_dir" 2>/dev/null || true
+		if [ "$(uci -q get upnpd.config.enabled 2>/dev/null || echo 0)" = "1" ]; then
+			/etc/init.d/miniupnpd restart >/dev/null 2>&1 || true
+		fi
+	) >/dev/null 2>&1 &
+fi
+
+exit 0

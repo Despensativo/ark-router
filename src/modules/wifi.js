@@ -34,13 +34,19 @@ const wifiMethods = {
 		if(toggle){toggle.checked=allAuto;toggle.indeterminate=mixed;toggle.setAttribute('aria-checked',mixed?'mixed':String(allAuto));}
 		text('ex-channel-mode-summary',mixed?'Configuração mista entre as bandas':(allAuto?'Ligado • Auto Inteligente (1, 6, 11 no 2,4 GHz • Sem radar DFS no 5 GHz)':'Desligado • canais definidos manualmente'));
 		setPill('ex-wifi-2-mode',auto2?'online':'standby',auto2?'AUTO':'MANUAL'); setPill('ex-wifi-5-mode',auto5?'online':'standby',auto5?'AUTO':'MANUAL');
-		text('ex-wifi-2','Canal '+(auto2?(s2.channel||'em seleção'):(r2.channel||'—'))+' • '+(auto2?'automático':'manual')+' • '+(r2.htmode||'')+' • ocupação '+s2.busy.toFixed(0)+'%');
-		text('ex-wifi-5','Canal '+(auto5?(s5.channel||'em seleção'):(r5.channel||'—'))+' • '+(auto5?'automático':'manual')+' • '+(r5.htmode||'')+' • ocupação '+s5.busy.toFixed(0)+'%');
+		const live2St = resolveBandLiveApIfname('2g', data.wireless, data.wirelessStatus);
+		const live5St = resolveBandLiveApIfname('5g', data.wireless, data.wirelessStatus);
+		const rt2Mode = describeBandWidthRuntime('2g', r2, data.iwInfo2, live2St).cardModeText;
+		const rt5Mode = describeBandWidthRuntime('5g', r5, data.iwInfo5, live5St).cardModeText;
+		text('ex-wifi-2','Canal '+(auto2?(s2.channel||'em seleção'):(r2.channel||'—'))+' • '+(auto2?'automático':'manual')+' • '+rt2Mode+' • ocupação '+s2.busy.toFixed(0)+'%');
+		text('ex-wifi-5','Canal '+(auto5?(s5.channel||'em seleção'):(r5.channel||'—'))+' • '+(auto5?'automático':'manual')+' • '+rt5Mode+' • ocupação '+s5.busy.toFixed(0)+'%');
 		if(document.getElementById('ex-wifi-6')){
 			const r6 = w.r6g || w.r2 || {};
 			const auto6 = String(r6.channel||'auto')==='auto';
+			const live6St = resolveBandLiveApIfname('6g', data.wireless, data.wirelessStatus);
+			const rt6Mode = describeBandWidthRuntime('6g', r6, data.iwInfo6, live6St).cardModeText;
 			setPill('ex-wifi-6-mode', auto6 ? 'online' : 'standby', auto6 ? 'AUTO' : 'MANUAL');
-			text('ex-wifi-6', 'Canal ' + (auto6 ? 'automático' : (r6.channel || '—')) + ' • ' + (auto6 ? 'automático' : 'manual') + ' • ' + (r6.htmode || ''));
+			text('ex-wifi-6', 'Canal ' + (auto6 ? 'automático' : (r6.channel || '—')) + ' • ' + (auto6 ? 'automático' : 'manual') + ' • ' + rt6Mode);
 		}
 		const tx2Val = (r2.txpower !== undefined && r2.txpower !== '') ? (r2.txpower + ' dBm') : 'Padrão';
 		const tx5Val = (r5.txpower !== undefined && r5.txpower !== '') ? (r5.txpower + ' dBm') : 'Padrão';
@@ -360,6 +366,10 @@ const wifiMethods = {
 		const isGuest=kind==='guest', enabled=E('input', { type:'checkbox' });
 		enabled.checked=String(current.disabled||'0')!=='1';
 		const has6g = !!(current.has6g || current.dev6 || (this.currentData && this.currentData.has6g) || (this.capabilities && this.capabilities.has6g));
+		const wAll = wifiConfig(this.currentData && this.currentData.wireless || {});
+		const has2gHw = wAll.has2g !== false;
+		const has5gHw = !!wAll.has5g;
+		const hwBandCount = (has2gHw ? 1 : 0) + (has5gHw ? 1 : 0) + (has6g ? 1 : 0);
 
 		const hw = (this.currentData && this.currentData.hardwareInfo) || (this.capabilities && this.capabilities.hardware) || {};
 		const silicon = hw.silicon || {};
@@ -386,13 +396,13 @@ const wifiMethods = {
 			]);
 		}
 
-		let init2g = String(current.disabled2 || '0') !== '1' && (current.has2g !== false);
-		let init5g = String(current.disabled5 || '0') !== '1' && (current.has5g !== false);
+		let init2g = has2gHw && String(current.disabled2 || '0') !== '1' && (current.has2g !== false);
+		let init5g = has5gHw && String(current.disabled5 || '0') !== '1' && (current.has5g !== false);
 		let init6g = has6g && String(current.disabled6 || '0') !== '1' && (current.has6g !== false);
 		if (!init2g && !init5g && !init6g) {
-			if (current.has6g) init6g = true;
-			else if (current.has5g) init5g = true;
-			else init2g = true;
+			if (has6g && current.has6g) init6g = true;
+			else if (has5gHw) init5g = true;
+			else if (has2gHw) init2g = true;
 		}
 
 		const band2Input = E('input', { type: 'checkbox' });
@@ -463,10 +473,9 @@ const wifiMethods = {
 		const labelSsid5 = E('strong', {}, [_t('Nome 5 GHz')]);
 		const labelSsid6 = has6g ? E('strong', {}, [_t('Nome 6 GHz')]) : null;
 
-		const splitElements = [
-			E('label',{class:'ex-device-config-block'},[labelSsid2,ssid2]),
-			E('label',{class:'ex-device-config-block'},[labelSsid5,ssid5])
-		];
+		const splitElements = [];
+		if (has2gHw) splitElements.push(E('label',{class:'ex-device-config-block'},[labelSsid2,ssid2]));
+		if (has5gHw) splitElements.push(E('label',{class:'ex-device-config-block'},[labelSsid5,ssid5]));
 		if (has6g && labelSsid6 && ssid6) {
 			splitElements.push(E('label',{class:'ex-device-config-block'},[labelSsid6,ssid6]));
 		}
@@ -661,24 +670,27 @@ const wifiMethods = {
 			encAlert
 		]);
 
-		const splitEncElements = [
-			E('label', { class: 'ex-device-config-block' }, [
+		const splitEncElements = [];
+		if (has2gHw) {
+			splitEncElements.push(E('label', { class: 'ex-device-config-block' }, [
 				E('div', { style: 'display: flex; align-items: center; gap: 8px; margin-bottom: 4px;' }, [
 					E('span', { class: 'ex-wifi-band-badge', style: 'font-size: 11px; padding: 2px 7px; background: rgba(245,158,11,.15); color: #f59e0b; border-radius: 4px; font-weight: 750;' }, ['2.4 GHz']),
 					E('strong', {}, [_t('Segurança 2,4 GHz')])
 				]),
 				encSelect2,
 				encAlert2
-			]),
-			E('label', { class: 'ex-device-config-block' }, [
+			]));
+		}
+		if (has5gHw) {
+			splitEncElements.push(E('label', { class: 'ex-device-config-block' }, [
 				E('div', { style: 'display: flex; align-items: center; gap: 8px; margin-bottom: 4px;' }, [
 					E('span', { class: 'ex-wifi-band-badge', style: 'font-size: 11px; padding: 2px 7px; background: rgba(59,130,246,.15); color: #3b82f6; border-radius: 4px; font-weight: 750;' }, ['5 GHz']),
 					E('strong', {}, [_t('Segurança 5 GHz')])
 				]),
 				encSelect5,
 				encAlert5
-			])
-		];
+			]));
+		}
 		if (has6g && encSelect6 && encAlert6) {
 			splitEncElements.push(E('label', { class: 'ex-device-config-block' }, [
 				E('div', { style: 'display: flex; align-items: center; gap: 8px; margin-bottom: 4px;' }, [
@@ -691,6 +703,12 @@ const wifiMethods = {
 		}
 		splitEncElements.push(splitEncAlertTip);
 		const splitEncRows = E('div', {}, splitEncElements);
+
+		if (hwBandCount < 2) {
+			split.checked = false;
+			splitEnc.checked = false;
+			unifiedHint.style.display = 'none';
+		}
 
 		const splitEncToggleRow = E('label', { class: 'ex-show-password' }, [
 			splitEnc,
@@ -798,7 +816,7 @@ const wifiMethods = {
 					_t('Escolha quais faixas de rádio transmitem esta rede. Ao menos uma deve permanecer ligada.')
 				])
 			]),
-			E('div', {
+			has2gHw ? E('div', {
 				class: 'ex-device-config-heading',
 				style: 'padding: 10px 12px; border-radius: 8px; background: rgba(127,127,127,.06); border: 1px solid rgba(127,127,127,.12);'
 			}, [
@@ -816,8 +834,8 @@ const wifiMethods = {
 						E('span', { class: 'ex-switch-slider' })
 					])
 				])
-			]),
-			E('div', {
+			]) : null,
+			has5gHw ? E('div', {
 				class: 'ex-device-config-heading',
 				style: 'padding: 10px 12px; border-radius: 8px; background: rgba(127,127,127,.06); border: 1px solid rgba(127,127,127,.12);'
 			}, [
@@ -835,8 +853,8 @@ const wifiMethods = {
 						E('span', { class: 'ex-switch-slider' })
 					])
 				])
-			])
-		]);
+			]) : null
+		].filter(Boolean));
 
 		if (has6g && band6Input) {
 			bandBlock.appendChild(E('div', {
@@ -862,13 +880,13 @@ const wifiMethods = {
 
 		const rows=[
 			hwWifiBanner,
-			splitEncToggleRow,
+			hwBandCount >= 2 ? splitEncToggleRow : null,
 			unifiedEncRow,
-			splitEncRows,
-			bandBlock,
-			E('label',{class:'ex-show-password'},[split,E('span',{},[has6g ? _t('Separar nomes 2,4 GHz, 5 GHz e 6 GHz') : _t('Separar nomes 2,4 GHz e 5 GHz')])]),
+			hwBandCount >= 2 ? splitEncRows : null,
+			hwBandCount >= 2 ? bandBlock : null,
+			hwBandCount >= 2 ? E('label',{class:'ex-show-password'},[split,E('span',{},[has6g ? _t('Separar nomes 2,4 GHz, 5 GHz e 6 GHz') : _t('Separar nomes 2,4 GHz e 5 GHz')])]) : null,
 			unifiedRow,
-			splitRows
+			hwBandCount >= 2 ? splitRows : null
 		].filter(Boolean);
 		let guestDownInput=null, guestUpInput=null;
 		if(isGuest){
@@ -1006,7 +1024,7 @@ const wifiMethods = {
 			}
 			btn.disabled = true;
 			btn.textContent = 'Salvando Wi‑Fi…';
-			const args=['wifi-settings',kind,'split='+(isSplit?'1':'0'),'ssid='+name,'ssid2='+(isSplit?name2:name),'ssid5='+(isSplit?name5:name),'encryption='+enc,'split_enc='+(isSplitEnc?'1':'0'),'encryption2='+(isSplitEnc?enc2:enc),'encryption5='+(isSplitEnc?enc5:enc),'enabled='+(isGuest?(enabled.checked?'1':'0'):'keep'),'hidden='+(hiddenInput.checked?'1':'0'),'enable_2g='+(b2?'1':'0'),'enable_5g='+(b5?'1':'0')];
+			const args=['wifi-settings',kind,'split='+(isSplit?'1':'0'),'ssid='+name,'ssid2='+(isSplit?name2:name),'ssid5='+(isSplit?name5:name),'encryption='+enc,'split_enc='+(isSplitEnc?'1':'0'),'encryption2='+(isSplitEnc?enc2:enc),'encryption5='+(isSplitEnc?enc5:enc),'enabled='+(isGuest?(enabled.checked?'1':'0'):'keep'),'hidden='+(hiddenInput.checked?'1':'0'),'enable_2g='+(has2gHw?(b2?'1':'0'):'keep'),'enable_5g='+(has5gHw?(b5?'1':'0'):'keep')];
 			if (has6g) {
 				args.push('enable_6g=' + (b6 ? '1' : '0'));
 				args.push('ssid6=' + (isSplit ? name6 : name));
@@ -1025,6 +1043,9 @@ const wifiMethods = {
 	},
 	showManualChannelsModal: function() {
 		const cur = this.currentWifiChannels();
+		const wConf = wifiConfig(this.currentData && this.currentData.wireless || {});
+		const has2gHw = wConf.has2g !== false;
+		const has5gHw = !!wConf.has5g;
 		const ch2Select = E('select', { class: 'cbi-input-select', style: 'width:100%' }, [
 			E('option', { value: 'auto' }, ['Automático Inteligente (1, 6 ou 11)']),
 			E('option', { value: '1' }, ['Canal 1 (2412 MHz — Recomendado / Sem sobreposição)']),
@@ -1116,7 +1137,6 @@ const wifiMethods = {
 		]);
 		ch5Select.value = cur.five || 'auto';
 
-		const wConf = wifiConfig(this.currentData && this.currentData.wireless || {});
 		const radio5Obj = wConf.r5g || wConf.r1 || {};
 		const is160Mode = String(radio5Obj.htmode || '').indexOf('160') >= 0;
 		const ch5Note = E('div', { class: 'alert-message info', style: 'margin-top: 6px; font-size: 11.5px; display: none;' });
@@ -1256,22 +1276,25 @@ const wifiMethods = {
 			]);
 		}
 
-		const rows = [
-			E('label', { class: 'ex-device-config-block' }, [
+		const rows = [];
+		if (has2gHw) {
+			rows.push(E('label', { class: 'ex-device-config-block' }, [
 				E('strong', {}, ['Canal 2,4 GHz']),
 				ch2Select,
 				ch2Note,
 				ecoWifiTip,
 				E('small', { class: 'ex-muted' }, ['Canais 1, 6 e 11 são os únicos sem sobreposição no 2,4 GHz. O ARK aplica supressão anti-11b e BSS Coloring para estabilidade de IoT e celulares.'])
-			]),
-			E('label', { class: 'ex-device-config-block' }, [
+			]));
+		}
+		if (has5gHw) {
+			rows.push(E('label', { class: 'ex-device-config-block' }, [
 				E('strong', {}, ['Canal 5 GHz']),
 				ch5Select,
 				ch5Note,
 				macbookAwdlTip,
 				E('small', { class: 'ex-muted' }, [ch5HelpText])
-			])
-		];
+			]));
+		}
 		if (has6gHw && ch6Block) {
 			rows.push(ch6Block);
 		}
@@ -1283,7 +1306,7 @@ const wifiMethods = {
 				const btn = ev.currentTarget;
 				btn.disabled = true;
 				btn.textContent = 'Aplicando canais…';
-				const cmdArgs = ['channels', 'set', ch2Select.value, ch5Select.value];
+				const cmdArgs = ['channels', 'set', has2gHw ? ch2Select.value : '', has5gHw ? ch5Select.value : ''];
 				if (has6gHw && ch6Select) {
 					cmdArgs.push(ch6Select.value);
 				}
@@ -1303,23 +1326,43 @@ const wifiMethods = {
 	analyzeChannels: function(button) {
 		const apply=document.getElementById('ex-apply-channels'); button.disabled=true; if(apply)apply.disabled=true; button.textContent='Analisando…'; text('ex-scan-result','O Wi‑Fi permanece ativo durante a análise.');
 		const topology=(this.currentData&&this.currentData.wifiTopology)||wifiTopology({});
-		return Promise.all([safe(callScan(topology.scan2),{results:[]}),safe(callScan(topology.scan5),{results:[]}),safe(callFreqList(topology.scan2),{results:[]}),safe(callFreqList(topology.scan5),{results:[]})]).then(L.bind(function(r){
+		const wCfgScan = wifiConfig(this.currentData && this.currentData.wireless || {});
+		const has2gHw = wCfgScan.has2g !== false;
+		const has5gHw = !!wCfgScan.has5g;
+		return Promise.all([
+			has2gHw ? safe(callScan(topology.scan2),{results:[]}) : Promise.resolve({results:[]}),
+			has5gHw ? safe(callScan(topology.scan5),{results:[]}) : Promise.resolve({results:[]}),
+			has2gHw ? safe(callFreqList(topology.scan2),{results:[]}) : Promise.resolve({results:[]}),
+			has5gHw ? safe(callFreqList(topology.scan5),{results:[]}) : Promise.resolve({results:[]})
+		]).then(L.bind(function(r){
 			const a=r[0].results||[], b=r[1].results||[], score2={1:0,6:0,11:0}; a.forEach(function(n){[1,6,11].forEach(function(c){const d=Math.abs((Number(n.channel)||0)-c);if(d<5)score2[c]+=(5-d)*Math.pow(10,((Number(n.signal)||-100)+100)/20);});});
 			const allowed2=(r[2].results||[]).filter(function(x){return !x.restricted&&[1,6,11].indexOf(Number(x.channel))>=0;}).map(function(x){return String(x.channel);}); Object.keys(score2).forEach(function(c){if(allowed2.length&&allowed2.indexOf(c)<0)delete score2[c];});
 			const wConf = wifiConfig(this.currentData && this.currentData.wireless || {});
 			const radio5Obj = wConf.r5g || wConf.r1 || {};
 			const is160Mode = String(radio5Obj.htmode || '').indexOf('160') >= 0;
 			const allowed5Pool = is160Mode ? [36,40,44,48] : [36,40,44,48,149,153,157,161];
-			let candidates=(r[3].results||[]).filter(function(x){return !x.restricted&&allowed5Pool.indexOf(Number(x.channel))>=0;}).map(function(x){return Number(x.channel);}); if(!candidates.length)candidates=[36,40,44,48];
+			let candidates=(r[3].results||[]).filter(function(x){return !x.restricted&&allowed5Pool.indexOf(Number(x.channel))>=0;}).map(function(x){return Number(x.channel);}); if(has5gHw && !candidates.length)candidates=[36,40,44,48];
 			const score5={}; candidates.forEach(function(c){score5[c]=0;}); b.forEach(function(n){candidates.forEach(function(c){if(Math.abs((Number(n.channel)||0)-c)<=12)score5[c]+=Math.pow(10,((Number(n.signal)||-100)+100)/20);});});
-			const best2=Object.keys(score2).sort(function(x,y){return score2[x]-score2[y];})[0]||'1', best5=candidates.sort(function(x,y){return score5[x]-score5[y];})[0], current=this.currentWifiChannels(), already=current.two===String(best2)&&current.five===String(best5);
+			const best2 = has2gHw ? (Object.keys(score2).sort(function(x,y){return score2[x]-score2[y];})[0]||'1') : '';
+			const best5 = has5gHw ? (candidates.sort(function(x,y){return score5[x]-score5[y];})[0]||'36') : '';
+			const current=this.currentWifiChannels();
+			const already=(!has2gHw || current.two===String(best2)) && (!has5gHw || current.five===String(best5));
 			this.recommendedChannels={two:String(best2),five:String(best5),alreadyApplied:already};
-			text('ex-scan-result','Encontradas '+a.length+' redes em 2,4 GHz e '+b.length+' em 5 GHz. Sugestão: canal '+best2+' no 2,4 GHz e '+best5+' no 5 GHz. '+(already?'Esses canais já estão em uso; nenhuma alteração é necessária.':'Nenhuma alteração foi feita.'));
-			if(apply){apply.disabled=already;apply.textContent=already?'Sugestão já aplicada':'Aplicar sugestão: '+best2+' / '+best5;}
+			let scanMsg = '';
+			if (has2gHw && has5gHw) {
+				scanMsg = 'Encontradas '+a.length+' redes em 2,4 GHz e '+b.length+' em 5 GHz. Sugestão: canal '+best2+' no 2,4 GHz e '+best5+' no 5 GHz. ';
+			} else if (has2gHw) {
+				scanMsg = 'Encontradas '+a.length+' redes em 2,4 GHz. Sugestão: canal '+best2+' no 2,4 GHz. ';
+			} else {
+				scanMsg = 'Encontradas '+b.length+' redes em 5 GHz. Sugestão: canal '+best5+' no 5 GHz. ';
+			}
+			text('ex-scan-result', scanMsg + (already?'Esses canais já estão em uso; nenhuma alteração é necessária.':'Nenhuma alteração foi feita.'));
+			const btnLabel = (has2gHw && has5gHw) ? (best2+' / '+best5) : (best2 || best5);
+			if(apply){apply.disabled=already;apply.textContent=already?'Sugestão já aplicada':'Aplicar sugestão: '+btnLabel;}
 		},this)).catch(function(e){text('ex-scan-result','Não foi possível concluir: '+e.message);}).finally(function(){button.disabled=false;button.textContent='Analisar canais agora';});
 	},
 	toggleAutoChannels: function(toggle) {
-		const w=wifiConfig(this.currentData.wireless), isAuto=String(w.r0.channel||'auto')==='auto'&&String(w.r1.channel||'auto')==='auto';
+		const w=wifiConfig(this.currentData.wireless), isAuto=(!w.has2g || String(w.r0.channel||'auto')==='auto')&&(!w.has5g || String(w.r1.channel||'auto')==='auto');
 		toggle.checked=isAuto;
 		if(isAuto){
 			if(!this.recommendedChannels){ui.addNotification(null,E('p',{},['Para desligar o automático, analise os canais primeiro. Depois, desligue esta chave ou use “Aplicar sugestão”.']));return;}
@@ -1327,14 +1370,26 @@ const wifiMethods = {
 		}else this.changeChannels('auto');
 	},
 	changeChannels: function(mode) {
-		const suggested=this.recommendedChannels, fixed=mode==='fixed';
+		const suggested=this.recommendedChannels, fixed=mode==='fixed', w=wifiConfig(this.currentData && this.currentData.wireless || {});
+		const has2gHw = w.has2g !== false, has5gHw = !!w.has5g;
 		if(fixed&&!suggested){ui.addNotification(null,E('p',{},['Execute a análise de canais antes de aplicar uma sugestão.']));return;}
 		if(fixed&&suggested.alreadyApplied){ui.addNotification(null,E('p',{},['Os canais sugeridos já estão aplicados. Nenhuma alteração foi feita.']));return;}
-		const description=fixed?('Fixar canal '+suggested.two+' no 2,4 GHz e '+suggested.five+' no 5 GHz?'):'Ativar o Modo Auto Inteligente nas duas bandas? O roteador selecionará os melhores canais limpos (1, 6 ou 11 no 2,4 GHz, faixas livres de radares DFS no 5 GHz e Canal PSC 37 no 6 GHz se disponível, para máxima compatibilidade e sem quedas).';
+		let fixedDesc = '';
+		if (fixed) {
+			if (has2gHw && has5gHw) fixedDesc = 'Fixar canal '+suggested.two+' no 2,4 GHz e '+suggested.five+' no 5 GHz?';
+			else if (has2gHw) fixedDesc = 'Fixar canal '+suggested.two+' no 2,4 GHz?';
+			else fixedDesc = 'Fixar canal '+suggested.five+' no 5 GHz?';
+		}
+		const autoDesc = (has2gHw && has5gHw)
+			? 'Ativar o Modo Auto Inteligente nas duas bandas? O roteador selecionará os melhores canais limpos (1, 6 ou 11 no 2,4 GHz, faixas livres de radares DFS no 5 GHz e Canal PSC 37 no 6 GHz se disponível, para máxima compatibilidade e sem quedas).'
+			: (has2gHw
+				? 'Ativar o Modo Auto Inteligente no 2,4 GHz? O roteador selecionará o melhor canal limpo (1, 6 ou 11) sem sobreposição.'
+				: 'Ativar o Modo Auto Inteligente no 5 GHz? O roteador selecionará os melhores canais limpos livres de radares DFS.');
+		const description=fixed?fixedDesc:autoDesc;
 		ui.showModal(fixed?'Aplicar canais sugeridos':'Ativar Seleção Automática Inteligente',[
 			E('p',{},[description]),
-			E('p',{class:'alert-message warning'},['A alteração reiniciará as duas bandas do Wi‑Fi e desconectará temporariamente os aparelhos conectados.']),
-			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){const args=['channels',mode];if(fixed)args.push(suggested.two,suggested.five);return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(function(r){if(r.code)throw new Error(r.stderr||'Falha ao aplicar os canais');ui.hideModal();reloadSoon(fixed?'Canais sugeridos salvos. Recarregando após reiniciar o Wi‑Fi…':'Modo Auto Inteligente ativado. Recarregando após reiniciar o Wi‑Fi…',1500);}).catch(L.bind(function(e){if(reloadAfterExpectedDisconnect(e,fixed?'Canais enviados. O Wi‑Fi está reiniciando; recarregando o painel…':'Modo automático enviado. O Wi‑Fi está reiniciando; recarregando o painel…',2000))return;this.updateWifi(this.currentData);ui.addNotification(null,E('p',{},[e.message]));},this));},this)},[fixed?'Confirmar e aplicar':'Confirmar modo automático'])])
+			E('p',{class:'alert-message warning'},['A alteração reiniciará o Wi‑Fi e desconectará temporariamente os aparelhos conectados.']),
+			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){const args=['channels',mode];if(fixed)args.push(has2gHw?(suggested.two||''):'',has5gHw?(suggested.five||''):'');return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(function(r){if(r.code)throw new Error(r.stderr||'Falha ao aplicar os canais');ui.hideModal();reloadSoon(fixed?'Canais sugeridos salvos. Recarregando após reiniciar o Wi‑Fi…':'Modo Auto Inteligente ativado. Recarregando após reiniciar o Wi‑Fi…',1500);}).catch(L.bind(function(e){if(reloadAfterExpectedDisconnect(e,fixed?'Canais enviados. O Wi‑Fi está reiniciando; recarregando o painel…':'Modo automático enviado. O Wi‑Fi está reiniciando; recarregando o painel…',2000))return;this.updateWifi(this.currentData);ui.addNotification(null,E('p',{},[e.message]));},this));},this)},[fixed?'Confirmar e aplicar':'Confirmar modo automático'])])
 		]);
 	},
 	optimizeIot: function() {
@@ -1398,12 +1453,29 @@ const wifiMethods = {
 		]);
 	},
 	changeWifiWidth: function() {
-		const w = wifiConfig(this.currentData.wireless);
+		const curData = this.currentData || {};
+		const w = wifiConfig(curData.wireless);
+		const has2gHw = w.has2g !== false;
+		const has5gHw = !!w.has5g;
 		const radio2 = w.r2g || w.r0 || {};
 		const radio5 = w.r5g || w.r1 || {};
 		const radio6 = w.r6g || w.r2 || {};
 		const curCh5 = Number(radio5.channel || 0);
 		const widthFrom = function(ht){ const m = String(ht || '').match(/(20|40|80|160|320)/); return m ? m[1] : ''; };
+		const live2 = resolveBandLiveApIfname('2g', curData.wireless, curData.wirelessStatus);
+		const live5 = resolveBandLiveApIfname('5g', curData.wireless, curData.wirelessStatus);
+		const live6 = resolveBandLiveApIfname('6g', curData.wireless, curData.wirelessStatus);
+		const rt2 = describeBandWidthRuntime('2g', radio2, curData.iwInfo2, live2);
+		const rt5 = describeBandWidthRuntime('5g', radio5, curData.iwInfo5, live5);
+		const rt6 = describeBandWidthRuntime('6g', radio6, curData.iwInfo6, live6);
+		const makeAirBadge = function(rt) {
+			return E('div', {
+				class: 'alert-message ' + rt.modalBadgeClass,
+				style: 'margin-top: 6px; margin-bottom: 6px; font-size: 11.5px; line-height: 1.4;'
+			}, [rt.modalBadgeText]);
+		};
+		const airBadge2 = makeAirBadge(rt2);
+		const airBadge5 = makeAirBadge(rt5);
 		const select = function(value, items){
 			const valid = items.some(function(i){ return String(i[0]) === String(value); }) ? String(value) : String(items[0][0]);
 			const s = E('select', { class: 'cbi-input-select' }, items.map(function(i){
@@ -1412,9 +1484,12 @@ const wifiMethods = {
 			s.value = valid;
 			return s;
 		};
-		const w2 = select(widthFrom(radio2.htmode) || '20', [
+		const label40 = rt2.noscanActive
+			? '40 MHz — mais rápido, mais interferência (Trava noscan=1 ativa)'
+			: '40 MHz — mais rápido, mais interferência (Ativará trava noscan=1)';
+		const w2 = select(rt2.selectedWidth2g, [
 			['20', '20 MHz — mais alcance/estabilidade (Recomendado)'],
-			['40', '40 MHz — mais rápido, mais interferência (Trava noscan=1 ativa)']
+			['40', label40]
 		]);
 		const w2Note = E('div', { class: 'alert-message info', style: 'margin-top: 8px; font-size: 12px; line-height: 1.4; display: none;' });
 		const updateW2Note = function() {
@@ -1428,7 +1503,11 @@ const wifiMethods = {
 				w2Note.style.display = 'block';
 			}
 		};
-		w2.addEventListener('change', updateW2Note);
+		let w2TouchedByUser = false;
+		w2.addEventListener('change', function() {
+			w2TouchedByUser = true;
+			updateW2Note();
+		});
 		updateW2Note();
 		
 		const hw = this.capabilities.hardware || {};
@@ -1469,6 +1548,7 @@ const wifiMethods = {
 		// 6 GHz (Wi-Fi 6E / Wi-Fi 7): Suporte dedicado a 80 MHz, 160 MHz e 320 MHz (nunca ocultar 320 MHz no 6G)
 		let w6 = null;
 		let w6Note = null;
+		let airBadge6 = null;
 		if (has6g) {
 			const items6 = [
 				['80', '80 MHz — mais compatível'],
@@ -1477,6 +1557,7 @@ const wifiMethods = {
 			];
 			const default6 = (curWidth6 === '320') ? '320' : ((curWidth6 === '160') ? '160' : (has320 ? '320' : '160'));
 			w6 = select(curWidth6 || default6, items6);
+			airBadge6 = makeAirBadge(rt6);
 			w6Note = E('div', { class: 'alert-message info', style: 'margin-top: 8px; font-size: 12px; line-height: 1.4; display: none;' });
 			const updateW6Note = function() {
 				if (w6.value === '320') {
@@ -1496,12 +1577,15 @@ const wifiMethods = {
 		}
 
 		const field = function(label, node, hint){ return E('label', { class: 'ex-wan-edit-field' }, [E('span', {}, [label]), node, E('small', { class: 'ex-muted' }, [hint])]); };
-		const gridFields = [
-			field('2,4 GHz', E('div', {}, [w2, w2Note]), 'Recomendado: 20 MHz para maior alcance e menos interferência.'),
-			field('5 GHz', E('div', {}, [w5, w5Note]), has160 ? '80 MHz é mais estável e compatível com todos os canais; 160 MHz oferece velocidade máxima nos canais 36-64.' : '80 MHz é a largura máxima suportada pelo hardware deste roteador (VHT80).')
-		];
+		const gridFields = [];
+		if (has2gHw) {
+			gridFields.push(field('2,4 GHz', E('div', {}, [w2, airBadge2, w2Note]), 'Recomendado: 20 MHz para maior alcance e menos interferência.'));
+		}
+		if (has5gHw) {
+			gridFields.push(field('5 GHz', E('div', {}, [w5, airBadge5, w5Note]), has160 ? '80 MHz é mais estável e compatível com todos os canais; 160 MHz oferece velocidade máxima nos canais 36-64.' : '80 MHz é a largura máxima suportada pelo hardware deste roteador (VHT80).'));
+		}
 		if (has6g && w6) {
-			gridFields.push(field('6 GHz', E('div', {}, [w6, w6Note]), 'Suporta até 320 MHz para throughput extremo no 6 GHz (Canal PSC 37 em modo Auto).'));
+			gridFields.push(field('6 GHz', E('div', {}, [w6, airBadge6, w6Note]), 'Suporta até 320 MHz para throughput extremo no 6 GHz (Canal PSC 37 em modo Auto).'));
 		}
 
 		const macbookWidthTip = E('div', { class: 'alert-message info', style: 'margin-top: 8px; font-size: 11.5px; line-height: 1.45; display: none;' }, [
@@ -1523,7 +1607,7 @@ const wifiMethods = {
 			])
 		]);
 		const syncMacbookWidthTip = function() {
-			macbookWidthTip.style.display = (w5.value === '160') ? 'block' : 'none';
+			macbookWidthTip.style.display = (has5gHw && w5.value === '160') ? 'block' : 'none';
 		};
 		w5.addEventListener('change', syncMacbookWidthTip);
 		syncMacbookWidthTip();
@@ -1539,7 +1623,7 @@ const wifiMethods = {
 				E('button', { class: 'btn cbi-button cbi-button-positive', 'click': L.bind(function(ev){
 					const btn = ev && ev.currentTarget;
 					if (btn) { btn.disabled = true; btn.textContent = 'Aplicando…'; }
-					const args = ['wifi-width', w2.value, w5.value];
+					const args = ['wifi-width', has2gHw ? w2.value : '', has5gHw ? w5.value : ''];
 					if (w6) args.push(w6.value);
 					return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r){
 						if (r.code) throw new Error(r.stderr || 'Falha ao alterar largura do Wi‑Fi');
@@ -1553,12 +1637,42 @@ const wifiMethods = {
 				}, this) }, ['Salvar e aplicar'])
 			])
 		]);
+		if (typeof callWirelessStatus === 'function' && typeof callIwInfo === 'function') {
+			const applyAirBadge = function(badgeEl, rt) {
+				if (!badgeEl || !badgeEl.isConnected) return;
+				badgeEl.className = 'alert-message ' + rt.modalBadgeClass;
+				badgeEl.textContent = rt.modalBadgeText;
+			};
+			safe(callWirelessStatus(), curData.wirelessStatus || {}).then(function(wStat) {
+				const l2 = resolveBandLiveApIfname('2g', curData.wireless, wStat);
+				const l5 = resolveBandLiveApIfname('5g', curData.wireless, wStat);
+				const l6 = resolveBandLiveApIfname('6g', curData.wireless, wStat);
+				return Promise.all([
+					(has2gHw && l2.ifname) ? safe(callIwInfo(l2.ifname), {}) : Promise.resolve({}),
+					(has5gHw && l5.ifname) ? safe(callIwInfo(l5.ifname), {}) : Promise.resolve({}),
+					(has6g && w6 && l6.ifname) ? safe(callIwInfo(l6.ifname), {}) : Promise.resolve({})
+				]).then(function(infos) {
+					if (has2gHw) {
+						const fresh2 = describeBandWidthRuntime('2g', radio2, infos[0], l2);
+						applyAirBadge(airBadge2, fresh2);
+						if (!w2TouchedByUser && w2.isConnected) {
+							w2.value = fresh2.selectedWidth2g;
+							updateW2Note();
+						}
+					}
+					if (has5gHw) applyAirBadge(airBadge5, describeBandWidthRuntime('5g', radio5, infos[1], l5));
+					if (has6g && w6 && airBadge6) applyAirBadge(airBadge6, describeBandWidthRuntime('6g', radio6, infos[2], l6));
+				});
+			}).catch(function() {});
+		}
 	},
 	showTxPowerModal: function() {
 		const self = this;
 		const w = wifiConfig(this.currentData && this.currentData.wireless || {});
-		const dev2g = w.dev2g || 'radio0';
-		const dev5g = w.dev5g || 'radio1';
+		const has2gHw = w.has2g !== false;
+		const has5gHw = !!w.has5g;
+		const dev2g = has2gHw ? (w.dev2g || 'radio0') : null;
+		const dev5g = has5gHw ? (w.dev5g || 'radio1') : null;
 		const dev6g = w.dev6g || null;
 		const r2 = w.r2g || w.r0 || {};
 		const r5 = w.r5g || w.r1 || {};
@@ -1572,8 +1686,8 @@ const wifiMethods = {
 		]);
 
 		const promises = [
-			safe(callTxPowerList(dev2g), { results: [] }),
-			safe(callTxPowerList(dev5g), { results: [] })
+			dev2g ? safe(callTxPowerList(dev2g), { results: [] }) : Promise.resolve({ results: [] }),
+			dev5g ? safe(callTxPowerList(dev5g), { results: [] }) : Promise.resolve({ results: [] })
 		];
 		if (dev6g) {
 			promises.push(safe(callTxPowerList(dev6g), { results: [] }));
@@ -1632,8 +1746,8 @@ const wifiMethods = {
 			}
 
 			const setPreset = function(v2, v5, v6) {
-				sel2.value = v2;
-				sel5.value = v5;
+				if (dev2g) sel2.value = v2;
+				if (dev5g) sel5.value = v5;
 				if (sel6 && v6) sel6.value = v6;
 			};
 
@@ -1647,12 +1761,12 @@ const wifiMethods = {
 					class: 'btn cbi-button cbi-button-neutral',
 					style: 'font-size:12px; padding:4px 10px;',
 					click: function(ev){ ev.preventDefault(); setPreset('15', '20', '23'); }
-				}, ['🟡 Balanceada Anti-Sticky (15 / 20 dBm)']),
+				}, [dev5g ? '🟡 Balanceada Anti-Sticky (15 / 20 dBm)' : '🟡 Balanceada Anti-Sticky (15 dBm)']),
 				E('button', {
 					class: 'btn cbi-button cbi-button-neutral',
 					style: 'font-size:12px; padding:4px 10px;',
 					click: function(ev){ ev.preventDefault(); setPreset('12', '14', '15'); }
-				}, ['🟢 Baixa / Apartamento (12 / 14 dBm)'])
+				}, [dev5g ? '🟢 Baixa / Apartamento (12 / 14 dBm)' : '🟢 Baixa / Apartamento (12 dBm)'])
 			]);
 
 			const field = function(label, node, hint){
@@ -1663,10 +1777,13 @@ const wifiMethods = {
 				]);
 			};
 
-			const gridFields = [
-				field('2,4 GHz — Antenas de Cobertura Longa & IoT', sel2, 'Recomendado: 15 dBm (~31 mW) a 17 dBm (~50 mW). Potência excessiva prende celulares em conexões lentas.'),
-				field('5 GHz — Antenas de Alta Velocidade & Smartphones', sel5, 'Recomendado: 20 dBm (100 mW) a 23 dBm (~200 mW). Maior potência garante alta velocidade e roaming eficiente.')
-			];
+			const gridFields = [];
+			if (dev2g) {
+				gridFields.push(field('2,4 GHz — Antenas de Cobertura Longa & IoT', sel2, 'Recomendado: 15 dBm (~31 mW) a 17 dBm (~50 mW). Potência excessiva prende celulares em conexões lentas.'));
+			}
+			if (dev5g) {
+				gridFields.push(field('5 GHz — Antenas de Alta Velocidade & Smartphones', sel5, 'Recomendado: 20 dBm (100 mW) a 23 dBm (~200 mW). Maior potência garante alta velocidade e roaming eficiente.'));
+			}
 			if (sel6) {
 				gridFields.push(field('6 GHz — Wi-Fi 6E / Wi-Fi 7', sel6, 'Recomendado: 20 dBm a 23 dBm para melhor penetração do sinal em paredes.'));
 			}
@@ -1692,8 +1809,8 @@ const wifiMethods = {
 						click: L.bind(function(ev){
 							const btn = ev && ev.currentTarget;
 							if (btn) { btn.disabled = true; btn.textContent = 'Aplicando…'; }
-							const val2 = sel2.value;
-							const val5 = sel5.value;
+							const val2 = dev2g ? sel2.value : '';
+							const val5 = dev5g ? sel5.value : '';
 							const args = ['wifi-txpower', val2, val5];
 							if (sel6) args.push(sel6.value);
 							return fs.exec('/usr/sbin/equipe-dashboard-control', args)

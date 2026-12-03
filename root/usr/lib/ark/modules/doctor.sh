@@ -297,7 +297,9 @@ ark_doctor_audit() {
 				command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm && exp_gso="no-split-gso"
 				local exp_itin="diffserv4"
 				local exp_ihost="dual-dsthost"
-				if [ "$down_doc" -gt 500000 ] 2>/dev/null; then
+				local exp_dscp_cut=500000
+				command -v ark_sqm_ingress_diffserv_cutoff_kbps >/dev/null 2>&1 && exp_dscp_cut="$(ark_sqm_ingress_diffserv_cutoff_kbps)"
+				if [ "$down_doc" -gt "$exp_dscp_cut" ] 2>/dev/null; then
 					exp_itin="besteffort"
 					exp_ihost="flows"
 				fi
@@ -536,6 +538,18 @@ ark_doctor_audit() {
 			for w in $(active_wan_networks); do
 				[ "$(uci -q get "mwan3.$w.enabled")" = 1 ] && mwan_active_count=$((mwan_active_count + 1))
 			done
+		fi
+	fi
+
+	if [ "$sqm_has_active" = "1" ]; then
+		local qosify_active=0
+		if [ -z "${ARK_ROOT:-}" ] && pidof qosify >/dev/null 2>&1; then
+			qosify_active=1
+		elif [ -x "${ARK_ROOT:-}/etc/init.d/qosify" ] && "${ARK_ROOT:-}/etc/init.d/qosify" enabled >/dev/null 2>&1; then
+			qosify_active=1
+		fi
+		if [ "$qosify_active" = "1" ]; then
+			add_check "Conflito QoS (qosify vs SQM)" "WARN" "Serviço qosify ativo simultaneamente ao SQM. Dois motores disputando CAKE/IFB causam conflito de fila; desative um deles."
 		fi
 	fi
 
@@ -2346,8 +2360,14 @@ EOF
 	if [ -z "${ARK_ROOT}" ] && [ "$cpu_cores_chk" -gt 1 ]; then
 		[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
 		local cur_ps="$($uci_cmd get network.globals.packet_steering 2>/dev/null || echo '0')"
+		local ps_svc_drift=0
+		if [ -x /etc/init.d/ark-hardware-tune ]; then
+			[ -L /etc/rc.d/S25packet_steering ] && ps_svc_drift=1
+		elif [ -x /etc/init.d/packet_steering ] && [ ! -L /etc/rc.d/S25packet_steering ]; then
+			ps_svc_drift=1
+		fi
 		if command -v ark_is_packet_steering_enabled >/dev/null 2>&1 && ark_is_packet_steering_enabled; then
-			if [ "$cur_ps" != "1" ] || { [ -x /etc/init.d/packet_steering ] && [ ! -L /etc/rc.d/S25packet_steering ]; }; then
+			if [ "$cur_ps" != "1" ] || [ "$ps_svc_drift" = "1" ]; then
 				if [ "$auto_fix" = 1 ]; then
 					ark_sync_packet_steering
 					fixes_applied=$((fixes_applied + 1))
@@ -2486,8 +2506,69 @@ EOF
 					add_check "Travessia CGNAT UPnP (STUN)" "WARN" "STUN desativado ou UPnP preso em tunel virtual. Conexoes sob CGNAT podem sofrer rejeicao de portas."
 				fi
 			else
-				add_check "Travessia CGNAT UPnP (STUN)" "OK" "STUN Anycast ativo ($cur_host) garantindo mapeamento de portas em CGNAT e IP publico."
+				local _upnp_lease_f _upnp_now _has_valid_leases=0
+				if [ -z "${ARK_ROOT:-}" ] && is_fw4 && pidof miniupnpd >/dev/null 2>&1; then
+					_upnp_lease_f="$(uci -q get upnpd.config.upnp_lease_file 2>/dev/null || printf '/var/run/miniupnpd.leases')"
+					[ -f "$_upnp_lease_f" ] || _upnp_lease_f="/var/run/miniupnpd.leases"
+					if [ -s "$_upnp_lease_f" ]; then
+						_upnp_now="$(date +%s 2>/dev/null || echo 0)"
+						if awk -F: -v now="$_upnp_now" 'NF>=5 && ($5==0 || $5>now) {c++} END {exit !(c>0)}' "$_upnp_lease_f" 2>/dev/null; then
+							_has_valid_leases=1
+						fi
+					fi
+				fi
+				if [ "$_has_valid_leases" = "1" ] && ! nft list chain inet fw4 upnp_prerouting 2>/dev/null | grep -q 'dnat'; then
+					if [ "$auto_fix" = 1 ]; then
+						[ -x /etc/init.d/miniupnpd ] && /etc/init.d/miniupnpd restart >/dev/null 2>&1 || true
+						fixes_applied=$((fixes_applied + 1))
+						add_check "Travessia CGNAT UPnP (STUN)" "FIXED" "Regras nftables do UPnP (upnp_prerouting) recriadas apos reload do fw4."
+					else
+						add_check "Travessia CGNAT UPnP (STUN)" "WARN" "Leases UPnP ativos em miniupnpd.leases sem regras dnat em upnp_prerouting (recarregue o miniupnpd)."
+					fi
+				else
+					add_check "Travessia CGNAT UPnP (STUN)" "OK" "STUN Anycast ativo ($cur_host) garantindo mapeamento de portas em CGNAT e IP publico."
+				fi
 			fi
+		fi
+	fi
+
+	# 17b. Auditoria de Topologia NAT & Full Cone (CGNAT / Double NAT / Conflito DMZ+UPnP / Flow Offloading)
+	if ! ark_is_satellite_or_ap && command -v ark_nat_detect_capabilities >/dev/null 2>&1; then
+		local _nat_caps _nk _nv
+		local _nat_wan_ip="" _nat_wan_scope="none" _nat_fc_eng="none" _nat_fc_act=0
+		local _nat_eim=0 _nat_upnp=0 _nat_dmz=0 _nat_dmz_upnp=0 _nat_offload_c=0
+		_nat_caps="$(ark_nat_detect_capabilities)"
+		while IFS='=' read -r _nk _nv; do
+			case "$_nk" in
+				WAN_IP) _nat_wan_ip="$_nv" ;;
+				WAN_SCOPE) _nat_wan_scope="$_nv" ;;
+				KERNEL_FC_ENGINE) _nat_fc_eng="$_nv" ;;
+				KERNEL_FC_ACTIVE) _nat_fc_act="$_nv" ;;
+				EIM_PERSISTENT_ACTIVE) _nat_eim="$_nv" ;;
+				UPNP_ACTIVE) _nat_upnp="$_nv" ;;
+				DMZ_ACTIVE) _nat_dmz="$_nv" ;;
+				DMZ_UPNP_CONFLICT) _nat_dmz_upnp="$_nv" ;;
+				OFFLOAD_CONFLICT) _nat_offload_c="$_nv" ;;
+			esac
+		done <<EOF
+$_nat_caps
+EOF
+		if [ "$_nat_wan_scope" = "cgnat" ]; then
+			add_check "Topologia NAT & Full Cone" "WARN" "WAN sob CGNAT ($_nat_wan_ip em 100.64.0.0/10): operadora impede NAT Aberto / Full Cone de entrada; solicite IPv4 publico ou priorize IPv6."
+		elif [ "$_nat_wan_scope" = "private" ]; then
+			add_check "Topologia NAT & Full Cone" "WARN" "Double NAT detectado (WAN privada $_nat_wan_ip): coloque a ONT/modem em modo Bridge ou configure DMZ na ONT."
+		elif [ "$_nat_offload_c" = "1" ]; then
+			add_check "Topologia NAT & Full Cone" "WARN" "Full Cone ativo ($_nat_fc_eng) com Flow Offloading habilitado: fast-path pode contornar o mapeamento fullcone."
+		elif [ "$_nat_dmz_upnp" = "1" ]; then
+			add_check "Topologia NAT & Full Cone" "WARN" "DMZ e UPnP ativos simultaneamente: multiplos consoles podem disputar portas (ex.: UDP 3074). Prefira UPnP + IGDv1 sem DMZ."
+		elif [ "$_nat_fc_act" = "1" ]; then
+			add_check "Topologia NAT & Full Cone" "OK" "Full Cone NAT1 ativo no kernel via $_nat_fc_eng."
+		elif [ "$_nat_upnp" = "1" ] || [ "$_nat_dmz" = "1" ]; then
+			add_check "Topologia NAT & Full Cone" "OK" "NAT Aberto ativo via $([ "$_nat_dmz" = "1" ] && printf 'DMZ' || printf 'UPnP/PCP')$([ "$_nat_eim" = "1" ] && printf ' + Cone EIM (masquerade persistent)')."
+		elif [ "$_nat_eim" = "1" ]; then
+			add_check "Topologia NAT & Full Cone" "OK" "Cone NAT estavel (EIM masquerade persistent) ativo em nftables."
+		else
+			add_check "Topologia NAT & Full Cone" "OK" "Motor NAT padrao operacional sem bloqueios detectados."
 		fi
 	fi
 

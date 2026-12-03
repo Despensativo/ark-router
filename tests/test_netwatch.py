@@ -819,6 +819,147 @@ console.log('MULTISCALE_READABILITY_OK');
             last_fine = [ln.strip().split(",") for ln in f if ln.strip()][-1]
         self.assertEqual(last_fine[5], "0")
 
+    def test_15_cold_boot_grace_env_cache_and_rolling_app_profiles(self):
+        # 1) Cold-boot WAN grace: uptime < 90s + empty wan_ip/gw_ip must NOT probe or cache unready WAN
+        self._run_nw("netwatch-clear")
+        self._write_mock_env(gw_ip="", wan_ip="", wan_uptime=0)
+        self._write_probe_mocks(
+            {"1.1.1.1": "DOWN|0|0", "8.8.8.8": "DOWN|0|0"},
+            {"1.1.1.1:53": "DOWN|0|TIMEOUT", "8.8.8.8:53": "DOWN|0|TIMEOUT"}
+        )
+        st_boot = json.loads(self._run_nw(
+            "netwatch-probe-once",
+            env_vars={"ARK_NETWATCH_NOW_EPOCH": "9500", "ARK_NETWATCH_UPTIME_SEC": "15", "ARK_NETWATCH_TEST_ENV_CACHE": "1"}
+        ).stdout)
+        self.assertEqual(st_boot["verdict"]["code"], "IDLE")
+        self.assertEqual(st_boot["summary"]["total_samples"], 0)
+        self.assertEqual(st_boot["summary"]["total_incidents"], 0)
+        env_cache = os.path.join(self.sb.temp_dir, "tmp", "ark-netwatch", "state", "tick_env.cache")
+        self.assertFalse(os.path.exists(env_cache), "Must NOT cache unready WAN during cold boot")
+
+        # As soon as WAN gets IP/gateway at t=9505 (even still < 90s uptime), NetWatch starts cleanly with 0% loss
+        self._write_mock_env(gw_ip="10.230.16.205", wan_ip="198.51.100.2", wan_uptime=2)
+        self._write_probe_mocks(
+            {"10.230.16.205": "OK|0.6|255", "1.1.1.1": "OK|19.1|58", "8.8.8.8": "OK|18.7|119"},
+            {"1.1.1.1:53": "OK|22.0|OK", "8.8.8.8:53": "OK|20.0|OK"}
+        )
+        st_up = json.loads(self._run_nw(
+            "netwatch-probe-once",
+            env_vars={"ARK_NETWATCH_NOW_EPOCH": "9505", "ARK_NETWATCH_UPTIME_SEC": "20", "ARK_NETWATCH_TEST_ENV_CACHE": "1"}
+        ).stdout)
+        self.assertEqual(st_up["verdict"]["code"], "HEALTHY")
+        self.assertEqual(st_up["summary"]["total_samples"], 1)
+        self.assertEqual(st_up["summary"]["total_incidents"], 0)
+        self.assertTrue(os.path.isfile(env_cache), "Healthy resolved WAN should populate tick_env.cache")
+
+        # 2) Non-healthy tick invalidates tick_env.cache immediately so interface switches don't stall 15s
+        self._write_probe_mocks(
+            {"10.230.16.205": "OK|0.6|255", "1.1.1.1": "DOWN|0|0", "8.8.8.8": "DOWN|0|0"},
+            {"1.1.1.1:53": "DOWN|0|TIMEOUT", "8.8.8.8:53": "DOWN|0|TIMEOUT"}
+        )
+        st_fail = json.loads(self._run_nw(
+            "netwatch-probe-once",
+            env_vars={"ARK_NETWATCH_NOW_EPOCH": "9506", "ARK_NETWATCH_UPTIME_SEC": "21", "ARK_NETWATCH_TEST_ENV_CACHE": "1"}
+        ).stdout)
+        self.assertEqual(st_fail["verdict"]["code"], "ISP_OUTAGE")
+        self.assertFalse(os.path.exists(env_cache), "Non-healthy tick must invalidate tick_env.cache immediately")
+
+        # 3) 60-tick rolling window recovers recent_loss_pct to 0.0% while preserving cumulative icmp_loss_pct
+        self._run_nw("netwatch-clear")
+        self._write_mock_env(gw_ip="10.230.16.205", wan_ip="198.51.100.2", wan_uptime=300)
+        self._write_probe_mocks(
+            {"10.230.16.205": "OK|0.6|255", "1.1.1.1": "DOWN|0|0", "8.8.8.8": "DOWN|0|0"},
+            {"1.1.1.1:53": "DOWN|0|TIMEOUT", "8.8.8.8:53": "DOWN|0|TIMEOUT"}
+        )
+        for idx in range(5):
+            self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": str(10000 + idx)})
+
+        self._write_probe_mocks(
+            {"10.230.16.205": "OK|0.6|255", "1.1.1.1": "OK|19.1|58", "8.8.8.8": "OK|18.7|119"},
+            {"1.1.1.1:53": "OK|22.0|OK", "8.8.8.8:53": "OK|20.0|OK"}
+        )
+        st_rec = None
+        for idx in range(60):
+            res = self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": str(10005 + idx)})
+            if idx == 59:
+                st_rec = json.loads(res.stdout)
+        cf = [t for t in st_rec["targets"] if t["host"] == "1.1.1.1"][0]
+        self.assertGreater(cf["icmp_loss_pct"], 0.0)
+        self.assertEqual(cf["recent_samples"], 60)
+        self.assertEqual(cf["recent_drops"], 0)
+        self.assertEqual(cf["recent_loss_pct"], 0.0)
+        self.assertEqual(cf["streak"], 0)
+
+        # 4) Frontend _netwatchComputeAppProfiles & _netwatchRenderDashboardState assertions via Node
+        nw_js = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src", "modules", "netwatch.js"))
+        node_script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const code = fs.readFileSync(process.argv[1], 'utf8');
+function makeEl(tag, attrs, children) {
+  return { tagName: tag, attrs: attrs || {}, children: children || [], textContent: '', className: (attrs && attrs.class) || '',
+    replaceChildren: function(...args) { this.children = args; }, appendChild: function(c) { this.children.push(c); } };
+}
+const sandbox = {
+  E: makeEl,
+  L: {},
+  document: { activeElement: null, getElementById: () => null },
+  window: {},
+  Infinity, Math, Number, String, Array, Date, Object
+};
+const ctx = vm.createContext(sandbox);
+const obj = vm.runInContext(code + '\n;netwatchMethods;', ctx);
+
+// A) Warmup < 5 samples -> Aguardando
+const pWarm = obj._netwatchComputeAppProfiles([
+  { host: '1.1.1.1', is_gateway: false, is_anchor: true, samples: 3, recent_samples: 3, recent_drops: 1, recent_loss_pct: 33.3, streak: 0, icmp_ms: 19, udp_ms: 21, jitter_ms: 0.2 }
+]);
+if (!pWarm.every((x) => x.cls === 'standby' && x.state === 'Aguardando')) {
+  throw new Error('Expected warmup Aguardando, got ' + JSON.stringify(pWarm));
+}
+
+// B) Exact user screenshot recovery scenario: cumulative 2.4% loss from boot, but 60s window 0% loss -> ALL GREEN
+const pBootRec = obj._netwatchComputeAppProfiles([
+  { host: '1.1.1.1', is_gateway: false, is_anchor: true, state: 'online', samples: 549, icmp_loss_pct: 2.4, udp_loss_pct: 1.3, recent_samples: 60, recent_drops: 0, recent_loss_pct: 0.0, streak: 0, icmp_ms: 19.1, udp_ms: 22.0, jitter_ms: 0.1 },
+  { host: '8.8.8.8', is_gateway: false, is_anchor: true, state: 'online', samples: 549, icmp_loss_pct: 2.4, udp_loss_pct: 0.0, recent_samples: 60, recent_drops: 0, recent_loss_pct: 0.0, streak: 0, icmp_ms: 18.7, udp_ms: 19.5, jitter_ms: 0.1 },
+  { host: '10.230.16.205', is_gateway: true, is_anchor: false, state: 'online', samples: 536, icmp_loss_pct: 0.0, recent_samples: 60, recent_drops: 0, recent_loss_pct: 0.0, streak: 0, icmp_ms: 0.6, jitter_ms: 0.2 }
+]);
+if (pBootRec[0].cls !== 'online' || pBootRec[1].cls !== 'online' || pBootRec[2].cls !== 'online') {
+  throw new Error('Expected ALL GREEN after 60s clean recovery, got ' + JSON.stringify(pBootRec));
+}
+
+// C) 1 isolated drop in 60s -> Gaming Yellow (never Red!), Calls & Streaming Green
+const pOneDrop = obj._netwatchComputeAppProfiles([
+  { host: '1.1.1.1', is_gateway: false, is_anchor: true, state: 'online', samples: 60, recent_samples: 60, recent_drops: 1, recent_loss_pct: 1.7, streak: 0, icmp_ms: 19, udp_ms: 21, jitter_ms: 0.5 },
+  { host: '8.8.8.8', is_gateway: false, is_anchor: true, state: 'online', samples: 60, recent_samples: 60, recent_drops: 1, recent_loss_pct: 1.7, streak: 0, icmp_ms: 18, udp_ms: 20, jitter_ms: 0.5 }
+]);
+if (pOneDrop[0].cls !== 'standby' || pOneDrop[1].cls !== 'online' || pOneDrop[2].cls !== 'online') {
+  throw new Error('Expected Gaming standby and Calls/Stream online for 1 drop, got ' + JSON.stringify(pOneDrop));
+}
+
+// D) 3 drops in 60s (5%) -> Streaming enters intermediate Yellow (Oscilando), never jumping straight to Red
+const pMidDrop = obj._netwatchComputeAppProfiles([
+  { host: '1.1.1.1', is_gateway: false, is_anchor: true, state: 'online', samples: 60, recent_samples: 60, recent_drops: 3, recent_loss_pct: 5.0, streak: 0, icmp_ms: 20, udp_ms: 22, jitter_ms: 2.0 },
+  { host: '8.8.8.8', is_gateway: false, is_anchor: true, state: 'online', samples: 60, recent_samples: 60, recent_drops: 3, recent_loss_pct: 5.0, streak: 0, icmp_ms: 20, udp_ms: 22, jitter_ms: 2.0 }
+]);
+if (pMidDrop[2].cls !== 'standby' || pMidDrop[2].state !== 'Oscilando') {
+  throw new Error('Expected Streaming standby/Oscilando at 5% recent loss, got ' + JSON.stringify(pMidDrop[2]));
+}
+
+// E) Sustained heavy outage (10/60 drops, streak 5) -> ALL RED
+const pRed = obj._netwatchComputeAppProfiles([
+  { host: '1.1.1.1', is_gateway: false, is_anchor: true, state: 'down', samples: 60, recent_samples: 60, recent_drops: 10, recent_loss_pct: 16.7, streak: 5, icmp_ms: 0, udp_ms: 0, jitter_ms: 35 },
+  { host: '8.8.8.8', is_gateway: false, is_anchor: true, state: 'down', samples: 60, recent_samples: 60, recent_drops: 10, recent_loss_pct: 16.7, streak: 5, icmp_ms: 0, udp_ms: 0, jitter_ms: 35 }
+]);
+if (!pRed.every((x) => x.cls === 'offline')) {
+  throw new Error('Expected ALL RED on sustained outage, got ' + JSON.stringify(pRed));
+}
+console.log('ROLLING_PROFILES_OK');
+"""
+        proc = subprocess.run(["node", "-e", node_script, nw_js], capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("ROLLING_PROFILES_OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

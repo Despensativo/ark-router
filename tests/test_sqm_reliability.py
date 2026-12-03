@@ -276,7 +276,8 @@ handle_sqm sqm-toggle 0
 
 
 class HfscInstallation(unittest.TestCase):
-    def run_tree(self, fail_pattern='', entry='tree', strict=False, memory_kb=None):
+    def run_tree(self, fail_pattern='', entry='tree', strict=False, memory_kb=None,
+                 linklayer='none', uplink=10000, downlink=10000, stab_out='', ecn='noecn'):
         with tempfile.TemporaryDirectory(prefix='ark_hfsc_test_') as directory:
             root = Path(directory)
             (root / 'defaults.sh').write_text('')
@@ -293,20 +294,20 @@ class HfscInstallation(unittest.TestCase):
                 (root / 'proc/meminfo').write_text(f'MemTotal: {memory_kb} kB\n')
                 env['ARK_ROOT'] = str(root)
             source = shlex.quote(str(REPO / 'root/usr/lib/sqm/ark_hfsc_fqcodel.qos'))
-            command = {'tree': 'ark_hfsc_build_tree pppoe-wan 10000 noecn egress',
+            command = {'tree': f'ark_hfsc_build_tree pppoe-wan {uplink} {ecn} egress',
                        'egress': 'egress', 'ingress': 'ingress'}[entry]
-            script = ('set -e\n' if strict else '') + f'. {source}\n' + '''
+            script = ('set -e\n' if strict else '') + f'. {source}\n' + f'''
 IP=true
 IFACE=pppoe-wan
 DEV=ifb4pppoe-wan
-UPLINK=10000
-DOWNLINK=10000
-LINKLAYER=none
-uci() { return 1; }
-logger() { return 0; }
-sqm_debug() { return 0; }
-get_ecn() { echo noecn; }
-get_stab_string() { return 0; }
+UPLINK={uplink}
+DOWNLINK={downlink}
+LINKLAYER={linklayer}
+uci() {{ return 1; }}
+logger() {{ return 0; }}
+sqm_debug() {{ return 0; }}
+get_ecn() {{ echo {ecn}; }}
+get_stab_string() {{ {("echo " + shlex.quote(stab_out)) if stab_out else "return 0"}; }}
 ''' + command
             result = subprocess.run(['sh', '-c', script], env=env, capture_output=True, text=True)
             return result, (root / 'tc.log').read_text()
@@ -348,6 +349,43 @@ get_stab_string() { return 0; }
     def test_absent_old_root_is_not_fatal_under_errexit(self):
         result, _ = self.run_tree('qdisc del', strict=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_pppoe_gso_wire_equiv_rate_noecn_target_3ms_and_ipv6_filters(self):
+        result, commands = self.run_tree(
+            entry='egress',
+            linklayer='ethernet',
+            uplink=560000,
+            stab_out='stab mtu 2047 tsize 512 mpu 64 overhead 34 linklayer ethernet',
+            ecn='noecn',
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('stab mtu 2047 tsize 512 mpu 84 overhead 44 linklayer ethernet hfsc default 20', commands)
+        self.assertIn('classid 1:1 hfsc sc rate 526400kbit ul rate 526400kbit', commands)
+        leaf120 = [ln for ln in commands.splitlines() if 'handle 120:' in ln]
+        self.assertEqual(len(leaf120), 1)
+        self.assertIn('target 3ms interval 60ms noecn', leaf120[0])
+        self.assertNotIn(' ecn ', leaf120[0])
+        self.assertIn('match u16 0x0035 0xffff at 40 flowid 1:10', commands)
+        self.assertIn('match u16 0x007b 0xffff at 42 flowid 1:10', commands)
+
+    def test_ingress_wire_equiv_rate_and_ecn_enabled(self):
+        result, commands = self.run_tree(
+            entry='ingress',
+            linklayer='ethernet',
+            downlink=990000,
+            ecn='noecn',
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('classid 1:1 hfsc sc rate 930600kbit ul rate 930600kbit', commands)
+        leaf120 = [ln for ln in commands.splitlines() if 'handle 120:' in ln]
+        self.assertEqual(len(leaf120), 1)
+        self.assertIn('target 5ms interval 100ms ecn', leaf120[0])
+
+    def test_linklayer_none_keeps_unscaled_10000_without_stab(self):
+        result, commands = self.run_tree(linklayer='none', uplink=10000)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('classid 1:1 hfsc sc rate 10000kbit ul rate 10000kbit', commands)
+        self.assertNotIn('stab ', commands)
 
 
 class AutorateGuards(unittest.TestCase):

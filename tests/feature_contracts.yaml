@@ -1,7 +1,7 @@
 metadata:
-  version: 2.2.21
+  version: 2.2.22
   schema_version: '1.0'
-  total_features: 75
+  total_features: 76
   canonical_repo: GitHub/luci-app-ark-router
 features:
 - id: ARK-UI-001
@@ -1073,19 +1073,28 @@ features:
   - tests/test_wan_matrix.py
   real_hw_required: false
 - id: ARK-FW-001
-  name: Abstração Dual do Firewall (fw3/iptables vs fw4/nftables)
-  purpose: Detectar automaticamente o mecanismo de firewall ativo no sistema operacional e aplicar regras com sintaxe nativa
-    sem scripts quebrados.
+  name: Abstração Dual do Firewall (fw3/iptables vs fw4/nftables) & Motor NAT/Full Cone
+  purpose: Detectar automaticamente o mecanismo de firewall ativo (fw3/fw4), suportar Cone EIM declarativo (masquerade persistent),
+    detectar CGNAT/Double NAT e controlar Full Cone NAT real (nft_fullcone, einat-ebpf ou xt_FULLCONENAT) quando suportado pelo kernel.
   state: funcional
   files:
   - root/usr/lib/ark/modules/network.sh
+  - root/usr/lib/ark/modules/system.sh
   - root/usr/lib/ark/common.sh
   - root/etc/init.d/ark-firewall-guard
+  - root/etc/nftables.d/15-ark-dscp-priority.nft
+  - src/modules/system.js
   actions:
   - firewall reload
   - sync-ipv6-firewall
+  - nat-status
+  - nat-fullcone-set
+  - nat-stun-probe
   rpc_endpoints:
   - /usr/sbin/equipe-dashboard-control sync-ipv6-firewall
+  - /usr/sbin/equipe-dashboard-control nat-status
+  - /usr/sbin/equipe-dashboard-control nat-fullcone-set
+  - /usr/sbin/equipe-dashboard-control nat-stun-probe
   acls:
   - luci-app-equipe-dashboard
   dependencies:
@@ -1098,31 +1107,38 @@ features:
     - zone
     - rule
     - forwarding
+  - package: equipe_dashboard
+    sections:
+    - nat
   services:
   - firewall
   - ark-firewall-guard
   persistent_data:
   - /etc/config/firewall
+  - /etc/config/equipe_dashboard
   temp_data:
   - /etc/nftables.d/
   - /var/run/fw4.state
-  boot_behavior: Inicializado no boot START=19; ark-firewall-guard valida integridade da tabela no START=99.
+  boot_behavior: Inicializado no boot START=19; ark-firewall-guard valida integridade da tabela e reconcilia Full Cone sem editar templates do sistema no START=99.
   can_modify:
   - firewall.*
+  - equipe_dashboard.nat.*
   cannot_modify:
   - regras de roteamento fora do escopo de firewall
+  - templates internos de pacotes em /usr/share/firewall4/templates/
   relations:
   - ARK-FW-002
   - ARK-FW-006
   - ARK-WAN-001
-  hw_limitations: Nenhuma.
-  openwrt_limitations: fw3 no OpenWrt 19.07 a 21.02 / 22.03; fw4 no 23.05 a 25.x.
+  hw_limitations: Full Cone NAT1 no kernel exige firmware com kmod-nft-fullcone, einat-ebpf (ARM64/x86_64) ou kmod-ipt-fullconenat (fw3).
+  openwrt_limitations: fw3 no OpenWrt 19.07 a 21.02 / 22.03; fw4 no 23.05 a 25.x; OpenWrt stock usa EIM persistent + UPnP/DMZ.
   profiles:
   - lite
   - full
-  version: 1.5.2
+  version: 2.2.20
   tests:
   - tests/test_wan_matrix.py
+  - tests/test_firewall_engine.py
   real_hw_required: false
 - id: ARK-FW-002
   name: Bloqueio e Controle Parental de Dispositivos por MAC
@@ -1251,15 +1267,23 @@ features:
   - tests/test_wan_matrix.py
   real_hw_required: false
 - id: ARK-FW-005
-  name: Serviço UPnP / NAT-PMP IGD com Proteção Anti-Crash STUN
-  purpose: Prover abertura automática de portas para consoles e jogos via miniupnpd, forçando use_stun=0 para eliminar crashes
-    no boot.
+  name: Serviço UPnP / NAT-PMP / PCP IGD com IGDv1, Pinholes IPv6 e STUN
+  purpose: Prover abertura automática de portas para consoles e jogos via miniupnpd (IGDv1/IGDv2, NAT-PMP/PCP, pinholes IPv6 e STUN Anycast) para NAT Aberto seguro.
   state: funcional
   files:
   - root/etc/uci-defaults/99-ark-router-upnp
+  - root/etc/hotplug.d/iface/55-ark-upnp-resync
+  - root/usr/lib/ark/modules/system.sh
+  - src/modules/system.js
   actions:
   - 99-ark-router-upnp execution
-  rpc_endpoints: []
+  - upnp-status
+  - upnp-save
+  - upnp-toggle
+  rpc_endpoints:
+  - /usr/sbin/equipe-dashboard-control upnp-status
+  - /usr/sbin/equipe-dashboard-control upnp-save
+  - /usr/sbin/equipe-dashboard-control upnp-toggle
   acls:
   - luci-app-equipe-dashboard
   dependencies:
@@ -1274,22 +1298,22 @@ features:
   - /etc/config/upnpd
   temp_data:
   - /var/run/miniupnpd.leases
-  boot_behavior: miniupnpd inicia sem STUN, prevenindo falha de subida com provedores CGNAT.
+  boot_behavior: miniupnpd respeita escolha do usuário e aplica STUN Anycast e parâmetros IGDv1/IPv6 quando habilitado.
   can_modify:
-  - upnpd.config.use_stun
-  - upnpd.config.enabled
+  - upnpd.config.*
   cannot_modify:
   - regras fixas de firewall
   relations:
   - ARK-FW-001
   hw_limitations: Nenhuma.
-  openwrt_limitations: Universal.
+  openwrt_limitations: Universal (miniupnpd-nftables no fw4; miniupnpd-iptables no fw3).
   profiles:
   - lite
   - full
-  version: 1.5.2
+  version: 2.2.20
   tests:
   - tests/test_wan_matrix.py
+  - tests/test_firewall_engine.py
   real_hw_required: false
 - id: ARK-FW-006
   name: Guarda Observacional do Firewall (ark-firewall-guard)
@@ -1350,6 +1374,9 @@ features:
   - root/usr/lib/ark/qos-resources.sh
   - root/usr/lib/ark/qos-ingress.sh
   - root/etc/init.d/ark-hardware-tune
+  - root/etc/nftables.d/15-ark-dscp-priority.nft
+  - root/etc/sysctl.d/99-ark-conntrack.conf
+  - root/etc/hotplug.d/net/90-ark-rps-tune
   - root/usr/lib/sqm/ark_hfsc_fqcodel.qos
   - src/modules/network.js
   - src/modules/render.js
@@ -3030,6 +3057,74 @@ features:
   version: 2.2.18
   tests:
   - tests/test_netwatch.py
+  real_hw_required: false
+- id: ARK-DIAG-005
+  name: Painel Dedicado de Telemetria em Tempo Real Zero-Fork e Polling Escalonado
+  purpose: Fornecer tela dedicada sob demanda em Status -> Telemetria em Tempo Real com leitura direta em C pelo rpcd (/proc/stat por núcleo + SoftIRQ, /proc/meminfo, /proc/net/dev + PPS, Conntrack, sensores térmicos e rádios Wi-Fi sem scan) e otimizar o polling do dashboard principal com camada lenta e recuo por inatividade.
+  state: funcional
+  files:
+  - root/www/luci-static/resources/view/equipe-dashboard/telemetry.js
+  - root/www/luci-static/resources/view/equipe-dashboard/telemetry.css
+  - root/usr/share/luci/menu.d/luci-app-equipe-dashboard.json
+  - root/usr/share/rpcd/acl.d/luci-app-equipe-dashboard.json
+  - root/usr/lib/ark/modules/system_hardware_leds.sh
+  - root/usr/lib/ark/modules/network.sh
+  - root/usr/sbin/equipe-dashboard-control
+  - src/modules/lifecycle.js
+  actions:
+  - system-hardware-info
+  - system-processes-telemetry
+  - lan-status
+  rpc_endpoints:
+  - /proc/stat
+  - /proc/meminfo
+  - /proc/net/dev
+  - /proc/uptime
+  - /proc/loadavg
+  - /proc/sys/net/netfilter/nf_conntrack_count
+  - /usr/sbin/equipe-dashboard-control system-hardware-info
+  acls:
+  - luci-app-equipe-dashboard
+  dependencies:
+  - rpcd
+  - iwinfo
+  uci_configs:
+  - package: equipe_dashboard
+    sections:
+    - main
+  - package: network
+    sections:
+    - interface
+  - package: wireless
+    sections:
+    - wifi-device
+    - wifi-iface
+  services: []
+  persistent_data: []
+  temp_data:
+  - /tmp/ark-lan-cache.json
+  - /tmp/ark-lan-cache.ts
+  - /tmp/equipe-traffic-wan.cache
+  - /tmp/equipe-traffic-wan.ts
+  boot_behavior: Tela carregada 100% sob demanda ao abrir Status -> Telemetria em Tempo Real; custo zero em segundo plano ou quando fechada.
+  can_modify: []
+  cannot_modify:
+  - configurações UCI
+  - regras de firewall fw4/fw3
+  - interfaces de rede WAN/LAN
+  relations:
+  - ARK-UI-001
+  - ARK-DIAG-001
+  - ARK-SYS-008
+  - ARK-HIST-001
+  hw_limitations: Sensores térmicos e cpufreq são exibidos apenas quando expostos pelo kernel/driver do SoC; em hardware econômico (1 núcleo, MIPS ou <= 140 MB RAM) a cadência padrão inicia em 2s.
+  openwrt_limitations: Compatível com OpenWrt 19.07 a 25.x+ (rpcd/ubus file.read e iwinfo.assoclist nativos).
+  profiles:
+  - lite
+  - full
+  version: 2.2.21
+  tests:
+  - tests/test_realtime_telemetry.py
   real_hw_required: false
 - id: ARK-SYS-001
   name: Gerenciador de Nomes Amigáveis de Dispositivos (Aliases)

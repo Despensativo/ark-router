@@ -118,7 +118,71 @@ async function main() {
 	await drain();
 	assert.equal(reloadCalls, 1, 'structural changes load a new page');
 	assert.equal(cache.has('ark_caps'), false, 'structural reload invalidates stale capabilities');
-	process.stdout.write('UI capability sync: 8 scenarios passed\n');
+
+	// Runtime anti-false-positive Wi-Fi width & noscan validation against compiled overview.js bundle
+	const overviewSource = fs.readFileSync(path.join(__dirname, '..', 'root', 'www', 'luci-static', 'resources', 'view', 'equipe-dashboard', 'overview.js'), 'utf8');
+	const bundleBody = overviewSource.replace(/return\s+view\.extend\([\s\S]*?\);\s*$/, '\nreturn { isWifiNoscanActive, resolveBandLiveApIfname, parseLiveAirWidth, describeBandWidthRuntime };');
+	const bundleCtx = vm.createContext({
+		view: { extend: x => x },
+		dom: null,
+		rpc: { declare: () => () => Promise.resolve({}) },
+		poll: { add() {} },
+		fs: { exec: () => Promise.resolve({}), read: () => Promise.resolve('') },
+		ui: {},
+		L: { bind: fn => fn },
+		E: () => ({}),
+		window: { innerWidth: 1440 },
+		document: { getElementById: () => null },
+		navigator: { language: 'pt-BR' },
+		Promise, Object, Array, String, Number, Math, JSON, RegExp, Date
+	});
+	const rtApi = vm.runInContext('(function(){\n' + bundleBody + '\n})()', bundleCtx);
+
+	// Cenário 1: UCI HT40 sem noscan + iwinfo HT20 (channel: 1, center_chan1: 1) -> selectedWidth2g='20', recuo OBSS detectado
+	const rt1 = rtApi.describeBandWidthRuntime('2g', { band: '2g', htmode: 'HT40' }, { channel: 1, center_chan1: 1, frequency: 2412, htmode: 'HT20' }, { hasHw: true, radioUp: true, pending: false, ifname: 'phy0-ap0' });
+	assert.equal(rt1.selectedWidth2g, '20');
+	assert.equal(rt1.noscanActive, false);
+	assert.equal(rt1.air.widthMhz, '20');
+	assert.ok(rt1.cardModeText.includes('recuo OBSS'), rt1.cardModeText);
+
+	// Cenário 2: UCI HT40 sem noscan + iwinfo HT40 (channel: 1, center_chan1: 3) -> selectedWidth2g='20', mostra 40 MHz no ar sem mentir noscan=1
+	const rt2 = rtApi.describeBandWidthRuntime('2g', { band: '2g', htmode: 'HT40' }, { channel: 1, center_chan1: 3, frequency: 2412, htmode: 'HT40' }, { hasHw: true, radioUp: true, pending: false, ifname: 'phy0-ap0' });
+	assert.equal(rt2.selectedWidth2g, '20');
+	assert.equal(rt2.noscanActive, false);
+	assert.equal(rt2.air.widthMhz, '40');
+	assert.ok(rt2.cardModeText.includes('auto s/ noscan'), rt2.cardModeText);
+	assert.ok(rt2.modalBadgeText.includes('sem trava noscan=1'), rt2.modalBadgeText);
+
+	// Cenário 3: UCI HT40 com noscan='1' + iwinfo HT40 (channel: 1, center_chan1: 3) -> selectedWidth2g='40', noscanActive=true
+	const rt3 = rtApi.describeBandWidthRuntime('2g', { band: '2g', htmode: 'HT40', noscan: '1' }, { channel: 1, center_chan1: 3, frequency: 2412, htmode: 'HT40' }, { hasHw: true, radioUp: true, pending: false, ifname: 'phy0-ap0' });
+	assert.equal(rt3.selectedWidth2g, '40');
+	assert.equal(rt3.noscanActive, true);
+	assert.equal(rt3.air.widthMhz, '40');
+	assert.ok(rt3.cardModeText.includes('noscan=1'), rt3.cardModeText);
+
+	// Cenário 4: Driver bugado reportando htmode='HT40' mas channel=6, center_chan1=6 -> nl80211 física força 20 MHz
+	const rt4 = rtApi.describeBandWidthRuntime('2g', { band: '2g', htmode: 'HT40', noscan: '1' }, { channel: 6, center_chan1: 6, frequency: 2437, htmode: 'HT40' }, { hasHw: true, radioUp: true, pending: false, ifname: 'phy0-ap0' });
+	assert.equal(rt4.air.active, true);
+	assert.equal(rt4.air.widthMhz, '20');
+	assert.ok(rt4.cardModeText.includes('limitado pelo driver'), rt4.cardModeText);
+
+	// Cenário 5: Rádio desligado / CAC DFS (channel: 0 ou {}) -> air.active=false, widthMhz=''
+	const rt5a = rtApi.parseLiveAirWidth({ channel: 0, frequency: 0, htmode: 'HE160' }, '5g');
+	const rt5b = rtApi.parseLiveAirWidth({}, '2g');
+	assert.equal(rt5a.active, false);
+	assert.equal(rt5a.widthMhz, '');
+	assert.equal(rt5b.active, false);
+	assert.equal(rt5b.widthMhz, '');
+	const liveDown = rtApi.resolveBandLiveApIfname('2g', { values: { radio0: { '.type': 'wifi-device', band: '2g' } } }, { radio0: { up: false, retry_setup_failed: true, interfaces: [{ ifname: 'phy0-ap0' }] } });
+	assert.equal(liveDown.ifname, '');
+
+	// Cenário 6: 5 GHz UCI HE160 + iwinfo HE80 (channel: 36, center_chan1: 42) -> widthMhz='80' e alerta divergência
+	const rt6 = rtApi.describeBandWidthRuntime('5g', { band: '5g', htmode: 'HE160' }, { channel: 36, center_chan1: 42, frequency: 5180, htmode: 'HE80' }, { hasHw: true, radioUp: true, pending: false, ifname: 'phy1-ap0' });
+	assert.equal(rt6.air.widthMhz, '80');
+	assert.equal(rt6.modalBadgeClass, 'warning');
+	assert.ok(rt6.cardModeText.includes('80 MHz no ar • UCI HE160'), rt6.cardModeText);
+
+	process.stdout.write('UI capability sync + Wi-Fi air-width runtime: 14 scenarios passed\n');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

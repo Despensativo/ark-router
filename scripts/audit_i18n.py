@@ -89,6 +89,10 @@ def scan_module_strings():
                 if f.endswith(".js") and not f.startswith(".") and f not in ["en.js", "es.js", "i18n.js"]:
                     files_to_scan.append(os.path.join(d, f))
 
+    telemetry_view = os.path.join(REPO_DIR, "root", "www", "luci-static", "resources", "view", "equipe-dashboard", "telemetry.js")
+    if os.path.isfile(telemetry_view):
+        files_to_scan.append(telemetry_view)
+
     for p in files_to_scan:
         with open(p, "r", encoding="utf-8") as fh:
             code = fh.read()

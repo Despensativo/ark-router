@@ -41,6 +41,16 @@ find_qemu() {
     fi
 }
 
+find_qemu_aarch64() {
+    if [ -x "/opt/homebrew/bin/qemu-system-aarch64" ]; then
+        echo "/opt/homebrew/bin/qemu-system-aarch64"
+    elif command -v qemu-system-aarch64 >/dev/null 2>&1; then
+        command -v qemu-system-aarch64
+    else
+        echo ""
+    fi
+}
+
 is_running() {
     if [ -f "$PID_FILE" ]; then
         local pid
@@ -49,9 +59,9 @@ is_running() {
             return 0
         fi
     fi
-    # Fallback checando ps por qemu-system-x86_64 com nossa porta
+    # Fallback checando ps por qemu-system-* com nossa porta
     local alt_pid
-    alt_pid="$(pgrep -f "qemu-system-x86_64.*hostfwd=tcp::$HTTP_PORT" | head -n1 || true)"
+    alt_pid="$(pgrep -f "qemu-system-.*hostfwd=tcp::$HTTP_PORT" | head -n1 || true)"
     if [ -n "$alt_pid" ]; then
         echo "$alt_pid" > "$PID_FILE"
         return 0
@@ -118,6 +128,7 @@ except Exception:
 }
 
 bootstrap_vm_auth() {
+    local mode="${1:-legacy}"
     echo "Configurando credenciais padrao e acesso SSH no Dropbear..."
     "$PYTHON_BIN" - <<EOF 2>/dev/null || true
 import socket, time
@@ -129,18 +140,28 @@ try:
         s.sendall(b"\n")
         time.sleep(0.3)
     time.sleep(0.5)
-    cmds = [
-        b"ip route add default via 192.168.1.2 dev br-lan 2>/dev/null || true\n",
+    cmds = []
+    if "$mode".startswith("arm64"):
+        cmds.extend([
+            b"uci set network.wan=interface\n",
+            b"uci set network.wan.device='eth1'\n",
+            b"uci set network.wan.proto='dhcp'\n",
+            b"uci commit network\n",
+            b"/etc/init.d/network reload 2>/dev/null || ifup wan 2>/dev/null || true\n",
+        ])
+    else:
+        cmds.append(b"ip route add default via 192.168.1.2 dev br-lan 2>/dev/null || true\n")
+    cmds.extend([
         b"(echo '$VM_PASS'; sleep 1; echo '$VM_PASS') | passwd root\n",
         b"uci set dropbear.@dropbear[0].RootPasswordAuth='on'\n",
         b"uci set dropbear.@dropbear[0].PasswordAuth='on'\n",
         b"uci commit dropbear\n",
         b"/etc/init.d/dropbear restart\n"
-    ]
+    ])
     for c in cmds:
         s.sendall(c)
         time.sleep(0.4)
-    time.sleep(1.0)
+    time.sleep(1.5)
     s.close()
 except Exception:
     pass
@@ -171,8 +192,14 @@ sys.exit(1)
 cmd_start() {
     local target_type="${1:-modern}"
     local img_path=""
+    local is_arm64=0
 
     case "$target_type" in
+        arm64|24-arm64|modern-arm64)
+            img_path="$VM_DIR/OpenWrt-24-ARM64.img"
+            target_type="arm64 (OpenWrt 24.10.1 ARM64)"
+            is_arm64=1
+            ;;
         modern|24|24.10)
             img_path="$VM_DIR/OpenWrt-24-Moderno.img"
             target_type="modern (OpenWrt 24)"
@@ -186,7 +213,7 @@ cmd_start() {
                 img_path="$target_type"
                 target_type="custom ($target_type)"
             else
-                echo "Erro: Tipo de imagem desconhecido '$target_type'. Use 'modern' ou 'legacy'."
+                echo "Erro: Tipo de imagem desconhecido '$target_type'. Use 'arm64', 'modern' ou 'legacy'."
                 exit 1
             fi
             ;;
@@ -200,6 +227,19 @@ cmd_start() {
         exit 0
     fi
 
+    if [ "$is_arm64" = "1" ] && [ ! -f "$img_path" ]; then
+        local gz_url="https://downloads.openwrt.org/releases/24.10.1/targets/armsr/armv8/openwrt-24.10.1-armsr-armv8-generic-ext4-combined-efi.img.gz"
+        local gz_path="$VM_DIR/openwrt-24.10.1-armsr-armv8-generic-ext4-combined-efi.img.gz"
+        mkdir -p "$VM_DIR"
+        echo "Baixando imagem oficial OpenWrt 24.10.1 ARM64 EFI para $img_path..."
+        curl -fL -# -o "$gz_path" "$gz_url"
+        gunzip -c "$gz_path" > "${img_path}.tmp" || [ "$?" -eq 2 ]
+        [ -s "${img_path}.tmp" ] || { echo "Erro: falha ao descompactar $gz_path"; exit 1; }
+        rm -f "$gz_path"
+        dd if=/dev/zero bs=1m count=256 >> "${img_path}.tmp" 2>/dev/null
+        mv -f "${img_path}.tmp" "$img_path"
+    fi
+
     if [ ! -f "$img_path" ]; then
         echo "Erro: Imagem de disco nao encontrada em:"
         echo "  $img_path"
@@ -210,7 +250,11 @@ cmd_start() {
     fi
 
     local qemu_bin
-    qemu_bin="$(find_qemu)"
+    if [ "$is_arm64" = "1" ]; then
+        qemu_bin="$(find_qemu_aarch64)"
+    else
+        qemu_bin="$(find_qemu)"
+    fi
     if [ -z "$qemu_bin" ]; then
         echo "Erro: QEMU nao encontrado. Instale via Homebrew:"
         echo "  brew install qemu"
@@ -227,36 +271,68 @@ cmd_start() {
 
     local ovmf_path=""
     local net_dev="virtio-net-pci"
-    case "$target_type" in
-        modern*|*24*)
-            for cand_fw in /opt/homebrew/share/qemu/edk2-x86_64-code.fd /usr/local/share/qemu/edk2-x86_64-code.fd; do
-                if [ -r "$cand_fw" ]; then
-                    ovmf_path="$cand_fw"
-                    break
-                fi
-            done
-            ;;
-        legacy*|*19*)
-            net_dev="e1000"
-            ;;
-    esac
+    local accel_mode="tcg"
+    if [ "$is_arm64" = "1" ]; then
+        for cand_fw in /opt/homebrew/share/qemu/edk2-aarch64-code.fd /usr/local/share/qemu/edk2-aarch64-code.fd; do
+            if [ -r "$cand_fw" ]; then
+                ovmf_path="$cand_fw"
+                break
+            fi
+        done
+        if "$qemu_bin" -accel help 2>/dev/null | grep -qw "hvf"; then
+            accel_mode="hvf"
+        fi
+    else
+        case "$target_type" in
+            modern*|*24*)
+                for cand_fw in /opt/homebrew/share/qemu/edk2-x86_64-code.fd /usr/local/share/qemu/edk2-x86_64-code.fd; do
+                    if [ -r "$cand_fw" ]; then
+                        ovmf_path="$cand_fw"
+                        break
+                    fi
+                done
+                ;;
+            legacy*|*19*)
+                net_dev="e1000"
+                ;;
+        esac
+    fi
 
     local vm_pid
     vm_pid="$("$PYTHON_BIN" -c '
 import subprocess, sys
-cmd = ["'"$qemu_bin"'", "-m", "512M", "-smp", "2"]
+is_arm64 = ("'"$is_arm64"'" == "1")
 ovmf = "'"$ovmf_path"'"
-if ovmf:
-    cmd.extend(["-drive", "if=pflash,format=raw,readonly=on,file=" + ovmf])
-cmd.extend([
-    "-drive", "file='"$img_path"',format=raw,if=virtio",
-    "-snapshot",
-    "-display", "none",
-    "-netdev", "user,id=net0,net=192.168.1.0/24,dhcpstart=192.168.1.50,host=192.168.1.2,hostfwd=tcp::'"$HTTP_PORT"'-192.168.1.1:80,hostfwd=tcp::'"$SSH_PORT"'-192.168.1.1:22",
-    "-device", "'"$net_dev"',netdev=net0",
-    "-chardev", "socket,id=char0,path='"$SERIAL_SOCK"',server=on,wait=off",
-    "-serial", "chardev:char0"
-])
+if is_arm64:
+    accel = "'"$accel_mode"'"
+    cpu = "host" if accel == "hvf" else "cortex-a57"
+    cmd = ["'"$qemu_bin"'", "-M", "virt,highmem=on", "-accel", accel, "-cpu", cpu, "-m", "512M", "-smp", "2"]
+    if ovmf:
+        cmd.extend(["-drive", "if=pflash,format=raw,readonly=on,file=" + ovmf])
+    cmd.extend([
+        "-drive", "file='"$img_path"',format=raw,if=virtio",
+        "-snapshot",
+        "-display", "none",
+        "-netdev", "user,id=net0,net=192.168.1.0/24,dhcpstart=192.168.1.50,host=192.168.1.2,hostfwd=tcp::'"$HTTP_PORT"'-192.168.1.1:80,hostfwd=tcp::'"$SSH_PORT"'-192.168.1.1:22",
+        "-device", "virtio-net-pci,netdev=net0",
+        "-netdev", "user,id=net1,net=10.0.2.0/24,host=10.0.2.2",
+        "-device", "virtio-net-pci,netdev=net1",
+        "-chardev", "socket,id=char0,path='"$SERIAL_SOCK"',server=on,wait=off",
+        "-serial", "chardev:char0"
+    ])
+else:
+    cmd = ["'"$qemu_bin"'", "-m", "512M", "-smp", "2"]
+    if ovmf:
+        cmd.extend(["-drive", "if=pflash,format=raw,readonly=on,file=" + ovmf])
+    cmd.extend([
+        "-drive", "file='"$img_path"',format=raw,if=virtio",
+        "-snapshot",
+        "-display", "none",
+        "-netdev", "user,id=net0,net=192.168.1.0/24,dhcpstart=192.168.1.50,host=192.168.1.2,hostfwd=tcp::'"$HTTP_PORT"'-192.168.1.1:80,hostfwd=tcp::'"$SSH_PORT"'-192.168.1.1:22",
+        "-device", "'"$net_dev"',netdev=net0",
+        "-chardev", "socket,id=char0,path='"$SERIAL_SOCK"',server=on,wait=off",
+        "-serial", "chardev:char0"
+    ])
 p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=open("'"$LOG_FILE"'", "w"), stderr=subprocess.STDOUT, start_new_session=True)
 with open("'"$PID_FILE"'", "w") as f:
     f.write(str(p.pid))
@@ -265,7 +341,7 @@ print(p.pid)
     echo "Processo QEMU desacoplado com sucesso (PID: $vm_pid)."
 
     wait_serial
-    bootstrap_vm_auth
+    bootstrap_vm_auth "$target_type"
 
     echo ""
     echo "============================================================"
@@ -286,7 +362,7 @@ cmd_stop() {
     fi
 
     local pid
-    pid="$(cat "$PID_FILE" 2>/dev/null || pgrep -f "qemu-system-x86_64.*hostfwd=tcp::$HTTP_PORT" | head -n1)"
+    pid="$(cat "$PID_FILE" 2>/dev/null || pgrep -f "qemu-system-.*hostfwd=tcp::$HTTP_PORT" | head -n1)"
     echo "Encerrando VM ARK Router (PID: $pid)..."
 
     kill "$pid" 2>/dev/null || true
@@ -308,7 +384,7 @@ cmd_stop() {
 cmd_status() {
     if is_running; then
         local pid
-        pid="$(cat "$PID_FILE" 2>/dev/null || pgrep -f "qemu-system-x86_64.*hostfwd=tcp::$HTTP_PORT" | head -n1)"
+        pid="$(cat "$PID_FILE" 2>/dev/null || pgrep -f "qemu-system-.*hostfwd=tcp::$HTTP_PORT" | head -n1)"
         local itype="desconhecido"
         [ -f "$IMG_TYPE_FILE" ] && itype="$(cat "$IMG_TYPE_FILE")"
 
@@ -434,7 +510,7 @@ case "$1" in
         cmd_test
         ;;
     *)
-        echo "Uso: $0 {start [modern|legacy]|stop|status|shell|deploy|test}"
+        echo "Uso: $0 {start [arm64|modern|legacy]|stop|status|shell|deploy|test}"
         exit 1
         ;;
 esac

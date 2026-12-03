@@ -15466,3 +15466,355 @@ msgstr "⚡ Packet Steering Multi-Core ativado (network.globals.packet_steering=
 
 msgid "⏸️ Packet Steering Multi-Core desativado (network.globals.packet_steering=0). Filas RPS físicas retornadas à afinidade manual."
 msgstr "⏸️ Packet Steering Multi-Core desativado (network.globals.packet_steering=0). Filas RPS físicas retornadas à afinidade manual."
+
+msgid "REDE & JOGOS • MOTOR DE TRADUÇÃO DE ENDEREÇOS"
+msgstr "REDE & JOGOS • MOTOR DE TRADUÇÃO DE ENDEREÇOS"
+
+msgid "🌐 Motor NAT & Full Cone (NAT Aberto)"
+msgstr "🌐 Motor NAT & Full Cone (NAT Aberto)"
+
+msgid "Exibe o estado real do motor NAT do roteador, detecta CGNAT ou Double NAT na WAN e controla o Full Cone NAT (quando suportado pelo kernel)."
+msgstr "Exibe o estado real do motor NAT do roteador, detecta CGNAT ou Double NAT na WAN e controla o Full Cone NAT (quando suportado pelo kernel)."
+
+msgid "Endereço WAN & Escopo"
+msgstr "Endereço WAN & Escopo"
+
+msgid "Verificando interface WAN…"
+msgstr "Verificando interface WAN…"
+
+msgid "Aguardando leitura da topologia IPv4/IPv6"
+msgstr "Aguardando leitura da topologia IPv4/IPv6"
+
+msgid "Motor NAT Ativo"
+msgstr "Motor NAT Ativo"
+
+msgid "Analisando firewall…"
+msgstr "Analisando firewall…"
+
+msgid "Verificando EIM, UPnP, DMZ e suporte a Full Cone"
+msgstr "Verificando EIM, UPnP, DMZ e suporte a Full Cone"
+
+msgid "📡 Diagnóstico STUN em Tempo Real"
+msgstr "📡 Diagnóstico STUN em Tempo Real"
+
+msgid "🔍 Testar NAT ao Vivo (STUN)"
+msgstr "🔍 Testar NAT ao Vivo (STUN)"
+
+msgid "Executa uma sondagem UDP STUN em tempo real para conferir IP externo e mapeamento de porta."
+msgstr "Executa uma sondagem UDP STUN em tempo real para conferir IP externo e mapeamento de porta."
+
+msgid "🚀 Modo Full Cone no Kernel"
+msgstr "🚀 Modo Full Cone no Kernel"
+
+msgid "Desativado (Cone EIM)"
+msgstr "Desativado (Cone EIM)"
+
+msgid "Full Cone Seguro (Modo 2)"
+msgstr "Full Cone Seguro (Modo 2)"
+
+msgid "Full Cone Global (Modo 1)"
+msgstr "Full Cone Global (Modo 1)"
+
+msgid "Ativar Full Cone"
+msgstr "Ativar Full Cone"
+
+msgid "Modo Full Cone atualizado com sucesso."
+msgstr "Modo Full Cone atualizado com sucesso."
+
+msgid "Compatibilidade Consoles (IGDv1)"
+msgstr "Compatibilidade Consoles (IGDv1)"
+
+msgid "Força protocolo IGDv1 para Xbox (Teredo), PS3, Switch e jogos legados que falham no IGDv2"
+msgstr "Força protocolo IGDv1 para Xbox (Teredo), PS3, Switch e jogos legados que falham no IGDv2"
+
+msgid "Pinholes IPv6 (UPnP / PCP)"
+msgstr "Pinholes IPv6 (UPnP / PCP)"
+
+msgid "Permite abertura segura de portas IPv6 no firewall para consoles e jogos com pilha dupla"
+msgstr "Permite abertura segura de portas IPv6 no firewall para consoles e jogos com pilha dupla"
+
+msgid "Permite que consoles (PlayStation, Xbox, Nintendo Switch), PCs Gamer (Steam, Call of Duty, EA) e clientes P2P/BitTorrent abram portas dinamicamente no firewall para alcançar NAT Aberto com IPv4 público na WAN, sem redirecionamento manual."
+msgstr "Permite que consoles (PlayStation, Xbox, Nintendo Switch), PCs Gamer (Steam, Call of Duty, EA) e clientes P2P/BitTorrent abram portas dinamicamente no firewall para alcançar NAT Aberto com IPv4 público na WAN, sem redirecionamento manual."
+
+msgid "A alteração reiniciará o Wi‑Fi e desconectará temporariamente os aparelhos conectados."
+msgstr "A alteração reiniciará o Wi‑Fi e desconectará temporariamente os aparelhos conectados."
+
+msgid "Abrir Telemetria em Tempo Real ➔"
+msgstr "Abrir Telemetria em Tempo Real ➔"
+
+msgid "AO VIVO"
+msgstr "AO VIVO"
+
+msgid "Acumulado"
+msgstr "Acumulado"
+
+msgid "Alerta"
+msgstr "Alerta"
+
+msgid "Atualização a cada 3s"
+msgstr "Atualização a cada 3s"
+
+msgid "Banda"
+msgstr "Banda"
+
+msgid "Buffers & Cache Reivindicável"
+msgstr "Buffers & Cache Reivindicável"
+
+msgid "CPU Total"
+msgstr "CPU Total"
+
+msgid "Clique para carregar somente quando aberto"
+msgstr "Clique para carregar somente quando aberto"
+
+msgid "Desligado"
+msgstr "Desligado"
+
+msgid "Deslize a tabela para ver PPS, acumulado e drops"
+msgstr "Deslize a tabela para ver PPS, acumulado e drops"
+
+msgid "Deslize a tabela para ver sinal, taxa PHY e tráfego"
+msgstr "Deslize a tabela para ver sinal, taxa PHY e tráfego"
+
+msgid "Disponível:"
+msgstr "Disponível:"
+
+msgid "Download (RX)"
+msgstr "Download (RX)"
+
+msgid "Drops / Erros"
+msgstr "Drops / Erros"
+
+msgid "Encaminhamento Kernel"
+msgstr "Encaminhamento Kernel"
+
+msgid "Este hardware não expõe sensor térmico físico no kernel."
+msgstr "Este hardware não expõe sensor térmico físico no kernel."
+
+msgid "Gargalo SoftIRQ no Núcleo"
+msgstr "Gargalo SoftIRQ no Núcleo"
+
+msgid "Hardware Offload (PPE/WED)"
+msgstr "Hardware Offload (PPE/WED)"
+
+msgid "Intervalo de atualização"
+msgstr "Intervalo de atualização"
+
+msgid "Leitura Direta Zero-Fork"
+msgstr "Leitura Direta Zero-Fork"
+
+msgid "Link PHY RX / TX"
+msgstr "Link PHY RX / TX"
+
+msgid "Mantém atualização contínua sem pausa por inatividade enquanto a aba estiver visível"
+msgstr "Mantém atualização contínua sem pausa por inatividade enquanto a aba estiver visível"
+
+msgid "Memória RAM, Conntrack e Temperatura"
+msgstr "Memória RAM, Conntrack e Temperatura"
+
+msgid "Modo NOC"
+msgstr "Modo NOC"
+
+msgid "Modo repouso automático (5s) após 5 minutos sem interação."
+msgstr "Modo repouso automático (5s) após 5 minutos sem interação."
+
+msgid "Monitoramento pausado após 20 minutos sem interação para economizar recursos do roteador."
+msgstr "Monitoramento pausado após 20 minutos sem interação para economizar recursos do roteador."
+
+msgid "Máx:"
+msgstr "Máx:"
+
+msgid "Nenhum cliente Wi-Fi conectado no momento."
+msgstr "Nenhum cliente Wi-Fi conectado no momento."
+
+msgid "Nenhum rádio Wi-Fi ativo detectado."
+msgstr "Nenhum rádio Wi-Fi ativo detectado."
+
+msgid "Núcleo"
+msgstr "Núcleo"
+
+msgid "PAUSA POR INATIVIDADE"
+msgstr "PAUSA POR INATIVIDADE"
+
+msgid "PAUSADO"
+msgstr "PAUSADO"
+
+msgid "Pacotes/s (RX / TX)"
+msgstr "Pacotes/s (RX / TX)"
+
+msgid "Pacotes/s:"
+msgstr "Pacotes/s:"
+
+msgid "Pausar"
+msgstr "Pausar"
+
+msgid "Perfil Econômico"
+msgstr "Perfil Econômico"
+
+msgid "Pico:"
+msgstr "Pico:"
+
+msgid "Processador e Carga por Núcleo"
+msgstr "Processador e Carga por Núcleo"
+
+msgid "Processo"
+msgstr "Processo"
+
+msgid "Processos em Execução (Sob Demanda)"
+msgstr "Processos em Execução (Sob Demanda)"
+
+msgid "RAM Real (RSS)"
+msgstr "RAM Real (RSS)"
+
+msgid "RAM em Uso"
+msgstr "RAM em Uso"
+
+msgid "REPOUSO (5s)"
+msgstr "REPOUSO (5s)"
+
+msgid "Retomar"
+msgstr "Retomar"
+
+msgid "Retomar agora"
+msgstr "Retomar agora"
+
+msgid "Rádios 1s · Estações 3s (sem scan ativo)"
+msgstr "Rádios 1s · Estações 3s (sem scan ativo)"
+
+msgid "SQM CAKE Ativo"
+msgstr "SQM CAKE Ativo"
+
+msgid "Selecionar interface do gráfico"
+msgstr "Selecionar interface do gráfico"
+
+msgid "Sessões Conntrack"
+msgstr "Sessões Conntrack"
+
+msgid "Sinal / SNR"
+msgstr "Sinal / SNR"
+
+msgid "SoftIRQ (Rede)"
+msgstr "SoftIRQ (Rede)"
+
+msgid "Swap / ZRAM"
+msgstr "Swap / ZRAM"
+
+msgid "Tabela NAT (Conntrack)"
+msgstr "Tabela NAT (Conntrack)"
+
+msgid "Taxa Real Agora"
+msgstr "Taxa Real Agora"
+
+msgid "Telemetria em Tempo Real"
+msgstr "Telemetria em Tempo Real"
+
+msgid "Temperatura Máx."
+msgstr "Temperatura Máx."
+
+msgid "Throughput WAN"
+msgstr "Throughput WAN"
+
+msgid "Upload (TX)"
+msgstr "Upload (TX)"
+
+msgid "Uso Real (Processos & Kernel)"
+msgstr "Uso Real (Processos & Kernel)"
+
+msgid "Velocidade Real de Rede e Interfaces"
+msgstr "Velocidade Real de Rede e Interfaces"
+
+msgid "WAN Total (Agregado)"
+msgstr "WAN Total (Agregado)"
+
+msgid "Wi-Fi em Tempo Real (Throughput no Ar & Clientes)"
+msgstr "Wi-Fi em Tempo Real (Throughput no Ar & Clientes)"
+
+msgid "clientes"
+msgstr "clientes"
+
+msgid "de"
+msgstr "de"
+
+msgid "fluxos"
+msgstr "fluxos"
+
+msgid "núcleos"
+msgstr "núcleos"
+
+msgid "sensores ativos"
+msgstr "sensores ativos"
+
+msgid "Abrir painel dedicado de Telemetria em Tempo Real (Zero-Fork)"
+msgstr "Abrir painel dedicado de Telemetria em Tempo Real (Zero-Fork)"
+
+msgid "Telemetria em Tempo Real (ARK Zero-Fork)"
+msgstr "Telemetria em Tempo Real (ARK Zero-Fork)"
+
+msgid "Voltar ao painel principal do ARK Router"
+msgstr "Voltar ao painel principal do ARK Router"
+
+msgid "Ativo"
+msgstr "Ativo"
+
+msgid "Ativos:"
+msgstr "Ativos:"
+
+msgid "Atualização 3s"
+msgstr "Atualização 3s"
+
+msgid "Calculando CPU…"
+msgstr "Calculando CPU…"
+
+msgid "Deslize a tabela para ver PID, % CPU e RAM RSS"
+msgstr "Deslize a tabela para ver PID, % CPU e RAM RSS"
+
+msgid "Disco"
+msgstr "Disco"
+
+msgid "Dormindo"
+msgstr "Dormindo"
+
+msgid "Filtrar processo ou PID"
+msgstr "Filtrar processo ou PID"
+
+msgid "Filtrar processo ou PID…"
+msgstr "Filtrar processo ou PID…"
+
+msgid "Kernel"
+msgstr "Kernel"
+
+msgid "Maior CPU"
+msgstr "Maior CPU"
+
+msgid "Maior RAM"
+msgstr "Maior RAM"
+
+msgid "Medindo…"
+msgstr "Medindo…"
+
+msgid "Mostrar todos"
+msgstr "Mostrar todos"
+
+msgid "Mostrar top 25"
+msgstr "Mostrar top 25"
+
+msgid "Nenhum processo corresponde ao filtro atual."
+msgstr "Nenhum processo corresponde ao filtro atual."
+
+msgid "Ordenar processos"
+msgstr "Ordenar processos"
+
+msgid "PID / Estado"
+msgstr "PID / Estado"
+
+msgid "Processos Ativos & Consumo (CPU e RAM)"
+msgstr "Processos Ativos & Consumo (CPU e RAM)"
+
+msgid "Todos (A–Z)"
+msgstr "Todos (A–Z)"
+
+msgid "Total:"
+msgstr "Total:"
+
+msgid "Uso de CPU"
+msgstr "Uso de CPU"
+

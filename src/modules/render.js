@@ -539,6 +539,7 @@ const renderMethods = {
 						E('small',{},['Ligado há ',E('strong',{id:'ex-uptime'},['—'])])
 					]),
 					E('div',{style:'display:flex;align-items:center;gap:10px;flex-wrap:wrap;'},[
+						E('button',{type:'button',id:'ex-health-telemetry-btn',class:'ex-health-specs-btn',title:'Abrir painel dedicado de Telemetria em Tempo Real (Zero-Fork)',click:L.bind(function(){if(typeof this._stopLifecycleTimers==='function')this._stopLifecycleTimers();window.location.href=(typeof L!=='undefined'&&typeof L.url==='function')?L.url('admin/status/ark-telemetry'):'/cgi-bin/luci/admin/status/ark-telemetry';},this)},['📈 Telemetria']),
 						E('button',{class:'ex-health-specs-btn','click':L.bind(this.showHardwareModal,this),title:'Ver especificações técnicas completas do hardware'},['🔍 Especificações']),
 						E('button',{id:'ex-doctor-pill',class:'ex-pill standby ex-doctor-pill-btn','click':L.bind(this.showDoctorModal,this,'diagnosis'),title:_t('Auditoria contínua e autocura do sistema (Ark Doctor)')},[
 							E('span',{id:'ex-doctor-pill-icon'},['🩺 ']),
@@ -1445,6 +1446,7 @@ const renderMethods = {
 					_t('Em redes com TV Box, IPTV ou caixas de som inteligentes, sem o IGMP Snooping a ponte L2 (br-lan) replica todo o fluxo multimídia como broadcast para todas as portas e antenas simultaneamente, causando saturação severa e travamentos no Wi-Fi.')
 				])
 			]),
+			isApNode ? '' : this.natCard(),
 			isApNode ? '' : this.upnpCard(),
 			isApNode ? '' : this.dmzCard(),
 			E('div',{class:'ex-lan-block'},[E('div',{class:'ex-lan-title'},[E('div',{},[E('span',{class:'ex-kicker'},['PORTAS CABEADAS']),E('h3',{},['LAN disponíveis'])]),E('small',{class:'ex-muted'},[isApNode ? _t('Portas locais em modo switch transparente conectadas aos seus aparelhos.') : (_t('Portas em modo LAN aparecem aqui; ao converter uma porta em ') + nextWan.label + _t(', ela sai desta lista e vira uma nova conexão de internet.'))])]),E('div',{class:'ex-grid ex-grid-2'},lanCards.length?lanCards:[E('section',{class:'ex-card ex-lan-card ex-center-card'},[E('strong',{},[_t('Nenhuma porta LAN disponível')]),E('small',{class:'ex-muted'},[_t('Todas as portas cabeadas livres estão em uso como WAN ou não foram detectadas.')])])])]),
@@ -2154,31 +2156,61 @@ const renderMethods = {
 		this.setupV2CockpitLayout(root, data);
 		translateTree(root);
 		this.dashboardRoot=root;
-		if(typeof window !== 'undefined'){ window.arkDashboard = this; }
+		this._lastUserActivityAt = Date.now();
+		if (this._lifecycleAbort) {
+			try { this._lifecycleAbort.abort(); } catch(e) {}
+		}
+		if (typeof AbortController === 'function' && typeof document !== 'undefined') {
+			this._lifecycleAbort = new AbortController();
+			const actSig = this._lifecycleAbort.signal;
+			let lastMoveCheck = 0;
+			const markUserActive = L.bind(function(isMove) {
+				const now = Date.now();
+				if (isMove && (now - lastMoveCheck) < 2000) return;
+				lastMoveCheck = now;
+				const wasIdle = this._getIdleMs && this._getIdleMs() >= 180000;
+				this._lastUserActivityAt = now;
+				if (wasIdle && this.currentData) {
+					this.updateRefreshSummary(this.currentData);
+					this.scheduleAdaptiveRefresh(0);
+				}
+			}, this);
+			['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(function(evName) {
+				document.addEventListener(evName, function() { markUserActive(false); }, { passive: true, signal: actSig });
+			});
+			document.addEventListener('pointermove', function() { markUserActive(true); }, { passive: true, signal: actSig });
+		}
+		if(typeof window !== 'undefined'){ window.arkDashboard = this; window._arkActiveDashboard = this; }
 		const deviceDetails=root.querySelector('#ex-device-details');
 		if(deviceDetails)deviceDetails.addEventListener('toggle',L.bind(function(){if(this.currentData)this.updateRefreshSummary(this.currentData);this.scheduleAdaptiveRefresh(0);},this));
 		if(typeof document !== 'undefined' && !window._arkVisibilityListenerAttached){
 			window._arkVisibilityListenerAttached = true;
-			document.addEventListener('visibilitychange', L.bind(function(){
-				if(!document.hidden && this.refreshPaused){
-					this.refreshPaused = false;
-					this.scheduleAdaptiveRefresh(0);
-				}
-				if (!document.hidden && !Object.keys(this._featureMutationPending || {}).length) {
-					const now = Date.now();
-					if (!this._lastVisibilityCapabilityCheck || now - this._lastVisibilityCapabilityCheck > 5000) {
-						this._lastVisibilityCapabilityCheck = now;
-						const request = this.fetchCapabilities(true);
-						const generation = this._capabilityGeneration;
-						request.then(L.bind(function(caps) {
-							if (this._capabilityGeneration !== generation || Object.keys(this._featureMutationPending || {}).length) return;
-							this.capabilities = caps;
-							if (this.currentData) this.update(this.currentData);
-							if (typeof this.refreshFeatureCenterRows === 'function') this.refreshFeatureCenterRows();
-						}, this)).catch(function() {});
+			document.addEventListener('visibilitychange', function(){
+				const inst = window._arkActiveDashboard || window.arkDashboard;
+				if (!inst) return;
+				if(!document.hidden){
+					inst._lastUserActivityAt = Date.now();
+					if (typeof inst.updateClockAndDate === 'function') inst.updateClockAndDate();
+					if(inst.refreshPaused){
+						inst.refreshPaused = false;
+						inst.scheduleAdaptiveRefresh(0);
 					}
 				}
-			}, this));
+				if (!document.hidden && !Object.keys(inst._featureMutationPending || {}).length) {
+					const now = Date.now();
+					if (!inst._lastVisibilityCapabilityCheck || now - inst._lastVisibilityCapabilityCheck > 5000) {
+						inst._lastVisibilityCapabilityCheck = now;
+						const request = inst.fetchCapabilities(true);
+						const generation = inst._capabilityGeneration;
+						request.then(function(caps) {
+							if (inst._capabilityGeneration !== generation || Object.keys(inst._featureMutationPending || {}).length) return;
+							inst.capabilities = caps;
+							if (inst.currentData) inst.update(inst.currentData);
+							if (typeof inst.refreshFeatureCenterRows === 'function') inst.refreshFeatureCenterRows();
+						}).catch(function() {});
+					}
+				}
+			});
 		}
 		this.update(data); this.scheduleAdaptiveRefresh();
 		window.setTimeout(L.bind(function() {
@@ -2703,6 +2735,9 @@ const renderMethods = {
 			} else if (el.classList.contains('ex-lan-config-card')) {
 				panels = 'wan all';
 				assignId = 'ex-lan-config-section';
+			} else if (el.classList.contains('ex-nat-card')) {
+				panels = 'upnp_dmz wan security_usb all';
+				assignId = 'ex-nat-section';
 			} else if (el.classList.contains('ex-upnp-card')) {
 				panels = 'upnp_dmz wan security_usb all';
 				assignId = 'ex-upnp-section';
@@ -2766,6 +2801,7 @@ const renderMethods = {
 
 		const arkVersion = ((this.capabilities && this.capabilities.update) || {}).current || '2.0.1';
 		const luciOverviewHref = (typeof L !== 'undefined' && typeof L.url === 'function') ? L.url('admin/status/overview') : '/cgi-bin/luci/admin/status/overview';
+		const arkTelemetryHref = (typeof L !== 'undefined' && typeof L.url === 'function') ? L.url('admin/status/ark-telemetry') : '/cgi-bin/luci/admin/status/ark-telemetry';
 
 		const mobileBarEl = E('div', {
 			class: 'ex-v2-mobile-bar',
@@ -2881,6 +2917,22 @@ const renderMethods = {
 			E('div', { class: 'ex-v2-nav-group' }, [
 				E('div', { class: 'ex-v2-nav-group-title' }, ['PAINÉIS OPERACIONAIS']),
 				navBtn('cockpit', '📊', 'Cockpit Geral', 'ex-v2-nav-cockpit-badge', 'AO VIVO'),
+				E('a', {
+					id: 'ex-v2-nav-telemetry',
+					class: 'ex-v2-nav-btn ex-v2-nav-action',
+					href: arkTelemetryHref,
+					style: 'text-decoration:none;',
+					click: function() {
+						self.toggleV2MobileSidebar(false);
+						if (typeof self._stopLifecycleTimers === 'function') self._stopLifecycleTimers();
+					}
+				}, [
+					E('span', { class: 'ex-v2-nav-left' }, [
+						E('span', { class: 'ex-v2-nav-icon' }, ['📈']),
+						E('span', { class: 'ex-v2-nav-label' }, ['Telemetria em Tempo Real'])
+					]),
+					E('span', { class: 'ex-v2-nav-badge action' }, ['LIVE ↗'])
+				]),
 				navBtn('wan', '🌐', 'Internet & Multi-WAN', 'ex-v2-nav-wan-badge', 'DUAL'),
 				navBtn('wifi', '📶', 'Wi-Fi', 'ex-v2-nav-wifi-badge', ''),
 				navBtn('devices', '📱', 'Dispositivos', 'ex-v2-nav-devices-badge', '0')
@@ -3161,6 +3213,7 @@ const renderMethods = {
 			{
 				title: '📊 Status do Roteador',
 				items: [
+					{ label: 'Telemetria em Tempo Real (ARK Zero-Fork)', route: 'status/ark-telemetry', meta: '/status/ark-telemetry' },
 					{ label: 'Visão Geral do Sistema (LuCI)', route: 'status/overview', meta: '/status/overview' },
 					{ label: 'Firewall & Tabelas nftables (fw4)', route: 'status/nftables', meta: '/status/nftables' },
 					{ label: 'Tabela de Roteamento Kernel', route: 'status/routes', meta: '/status/routes' },

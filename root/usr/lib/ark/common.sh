@@ -5,7 +5,7 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.21"
+ARK_ROUTER_VERSION="2.2.22"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
@@ -391,6 +391,27 @@ ark_is_init_enabled() {
 	return 1
 }
 
+# Limpa atomicamente user_disabled/user_removed ANTES de iniciar serviços pelos cards dedicados,
+# impedindo que ark_post_upgrade_hygiene desligue o recurso em CPUs multi-core ou no cron do ark-doctor.
+ark_clear_feature_user_disabled() {
+	local key="$1"
+	[ -n "$key" ] || return 0
+	if [ -n "${ARK_ROOT:-}" ]; then
+		uci -q -c "${ARK_ROOT}/etc/config" set "equipe_dashboard.${key}=feature" || return 1
+		uci -q -c "${ARK_ROOT}/etc/config" set "equipe_dashboard.${key}.user_disabled=0" || return 1
+		uci -q -c "${ARK_ROOT}/etc/config" set "equipe_dashboard.${key}.enabled=1" || return 1
+		uci -q -c "${ARK_ROOT}/etc/config" delete "equipe_dashboard.${key}.user_removed" 2>/dev/null || true
+		uci -q -c "${ARK_ROOT}/etc/config" commit equipe_dashboard || return 1
+	else
+		uci -q set "equipe_dashboard.${key}=feature" || return 1
+		uci -q set "equipe_dashboard.${key}.user_disabled=0" || return 1
+		uci -q set "equipe_dashboard.${key}.enabled=1" || return 1
+		uci -q delete "equipe_dashboard.${key}.user_removed" 2>/dev/null || true
+		uci -q commit equipe_dashboard || return 1
+	fi
+	return 0
+}
+
 ark_feature_policy_drifted() {
 	local key="$1"
 	local u_dis u_rem
@@ -613,23 +634,27 @@ ark_post_upgrade_hygiene() {
 	fi
 
 	# 1. Realinha políticas salvas pelo usuário que sofreram drift pós-upgrade
+	# Evita corrida multi-core quando um hotplug paralelo (ex: ark-hardware-tune ao criar ifb4*)
+	# dispara enquanto outro processo detém ark_mutation.lock alterando o estado do serviço.
 	local _d_feat
-	for _d_feat in $(ark_get_drifted_features | tr ',' ' '); do
-		[ -n "$_d_feat" ] || continue
-		if [ -x "${ARK_ROOT}/usr/sbin/equipe-dashboard-control" ]; then
-			"${ARK_ROOT}/usr/sbin/equipe-dashboard-control" feature-toggle "$_d_feat" 0 >/dev/null 2>&1 || true
-		elif [ -x /usr/sbin/equipe-dashboard-control ]; then
-			/usr/sbin/equipe-dashboard-control feature-toggle "$_d_feat" 0 >/dev/null 2>&1 || true
-		fi
-		if [ -x "${ARK_ROOT}/etc/init.d/$_d_feat" ]; then
-			"${ARK_ROOT}/etc/init.d/$_d_feat" stop >/dev/null 2>&1 || true
-			"${ARK_ROOT}/etc/init.d/$_d_feat" disable >/dev/null 2>&1 || true
-		elif [ -x "/etc/init.d/$_d_feat" ]; then
-			"/etc/init.d/$_d_feat" stop >/dev/null 2>&1 || true
-			"/etc/init.d/$_d_feat" disable >/dev/null 2>&1 || true
-		fi
-		rm -f "${ARK_ROOT}/etc/rc.d"/*"$_d_feat"* /etc/rc.d/*"$_d_feat"* 2>/dev/null || true
-	done
+	if [ ! -d "${ARK_ROOT}/tmp/ark_mutation.lock" ] || [ "${ARK_MUTATION_LOCK_HELD:-0}" = "1" ]; then
+		for _d_feat in $(ark_get_drifted_features | tr ',' ' '); do
+			[ -n "$_d_feat" ] || continue
+			if [ -x "${ARK_ROOT}/usr/sbin/equipe-dashboard-control" ]; then
+				"${ARK_ROOT}/usr/sbin/equipe-dashboard-control" feature-toggle "$_d_feat" 0 >/dev/null 2>&1 || true
+			elif [ -x /usr/sbin/equipe-dashboard-control ]; then
+				/usr/sbin/equipe-dashboard-control feature-toggle "$_d_feat" 0 >/dev/null 2>&1 || true
+			fi
+			if [ -x "${ARK_ROOT}/etc/init.d/$_d_feat" ]; then
+				"${ARK_ROOT}/etc/init.d/$_d_feat" stop >/dev/null 2>&1 || true
+				"${ARK_ROOT}/etc/init.d/$_d_feat" disable >/dev/null 2>&1 || true
+			elif [ -x "/etc/init.d/$_d_feat" ]; then
+				"/etc/init.d/$_d_feat" stop >/dev/null 2>&1 || true
+				"/etc/init.d/$_d_feat" disable >/dev/null 2>&1 || true
+			fi
+			rm -f "${ARK_ROOT}/etc/rc.d"/*"$_d_feat"* /etc/rc.d/*"$_d_feat"* 2>/dev/null || true
+		done
+	fi
 
 	# 2. Saneia controllers Lua órfãos em sistemas ucode puro (OpenWrt 25.x)
 	local has_lua=0
@@ -1048,30 +1073,313 @@ ark_sanitize_upnp_config() {
 	return 0
 }
 
-# Otimização universal de NAT Endpoint-Independent (Full-Cone):
-# - fw4 (OpenWrt moderno / nftables): assegura 'masquerade persistent' no template zone-masq.uc
-# - fw3 (OpenWrt legado / iptables): assegura 'option fullcone 1' na zona WAN para hardware compacto
+# Helper interno seguro para chamadas UCI respeitando ARK_ROOT mesmo com espaços no caminho.
+_ark_nat_uci() {
+	if [ -n "${ARK_ROOT:-}" ]; then
+		uci -q -c "${ARK_ROOT}/etc/config" "$@"
+	else
+		uci -q "$@"
+	fi
+}
+
+# Obtém o IPv4 atual da WAN primária (ubus wan -> wan1 -> uci fallback).
+ark_wan_ipv4_get() {
+	local ip=""
+	if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+		ip="$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null || true)"
+		[ -n "$ip" ] || ip="$(ubus call network.interface.wan1 status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null || true)"
+	fi
+	[ -n "$ip" ] || ip="$(_ark_nat_uci get network.wan.ipaddr 2>/dev/null || true)"
+	[ -n "$ip" ] || ip="$(_ark_nat_uci get network.wan1.ipaddr 2>/dev/null || true)"
+	printf '%s' "$ip"
+}
+
+# Classifica o escopo de um endereço IPv4 WAN em: public | cgnat | private | none.
+ark_classify_ipv4_scope() {
+	local ip="${1:-}"
+	local old_ifs o1 o2 o3 o4 _oct
+	[ -n "$ip" ] || { printf 'none'; return 0; }
+	case "$ip" in
+		*[!0-9.]*|.*|*.|*..*)
+			printf 'none'
+			return 0
+			;;
+	esac
+	old_ifs="$IFS"
+	IFS='.'
+	set -- $ip
+	IFS="$old_ifs"
+	[ "$#" -eq 4 ] || { printf 'none'; return 0; }
+	o1="$1"; o2="$2"; o3="$3"; o4="$4"
+	for _oct in "$o1" "$o2" "$o3" "$o4"; do
+		case "$_oct" in ''|*[!0-9]*) printf 'none'; return 0 ;; esac
+		[ "$_oct" -le 255 ] 2>/dev/null || { printf 'none'; return 0; }
+	done
+	if [ "$o1" -eq 0 ] || [ "$o1" -eq 127 ] || { [ "$o1" -eq 169 ] && [ "$o2" -eq 254 ]; }; then
+		printf 'none'
+	elif [ "$o1" -eq 100 ] && [ "$o2" -ge 64 ] && [ "$o2" -le 127 ]; then
+		printf 'cgnat'
+	elif [ "$o1" -eq 10 ] || { [ "$o1" -eq 192 ] && [ "$o2" -eq 168 ]; } || { [ "$o1" -eq 172 ] && [ "$o2" -ge 16 ] && [ "$o2" -le 31 ]; }; then
+		printf 'private'
+	else
+		printf 'public'
+	fi
+}
+
+ark_has_einat_ebpf() {
+	local root_prefix="${ARK_ROOT:-}"
+	if [ -n "$root_prefix" ]; then
+		[ -x "${root_prefix}/usr/bin/einat" ] || [ -x "${root_prefix}/etc/init.d/einat" ]
+	else
+		command -v einat >/dev/null 2>&1 || [ -x /usr/bin/einat ] || [ -x /etc/init.d/einat ]
+	fi
+}
+
+ark_einat_active() {
+	local root_prefix="${ARK_ROOT:-}"
+	if [ -z "$root_prefix" ] && pidof einat >/dev/null 2>&1; then
+		return 0
+	fi
+	[ "$(_ark_nat_uci get einat.global.enabled 2>/dev/null || echo 0)" = "1" ]
+}
+
+ark_has_fw4_fullcone_support() {
+	is_fw4 || return 1
+	local root_prefix="${ARK_ROOT:-}"
+	local has_kmod=0 has_tpl=0 f
+	if [ -d "${root_prefix}/sys/module/nft_fullcone" ]; then
+		has_kmod=1
+	elif [ -r "${root_prefix}/proc/modules" ] && grep -q '^nft_fullcone ' "${root_prefix}/proc/modules" 2>/dev/null; then
+		has_kmod=1
+	elif [ -d "${root_prefix}/lib/modules" ] && find "${root_prefix}/lib/modules" -name 'nft_fullcone.ko*' 2>/dev/null | grep -q .; then
+		has_kmod=1
+	elif [ -f "${root_prefix}/usr/lib/opkg/info/kmod-nft-fullcone.control" ]; then
+		has_kmod=1
+	elif [ -z "$root_prefix" ] && command -v apk >/dev/null 2>&1 && apk info -e kmod-nft-fullcone >/dev/null 2>&1; then
+		has_kmod=1
+	fi
+	[ "$has_kmod" = "1" ] || return 1
+	for f in \
+		"${root_prefix}/usr/share/ucode/fw4.uc" \
+		"${root_prefix}/usr/share/firewall4/templates/ruleset.uc" \
+		"${root_prefix}/usr/share/firewall4/templates/zone-masq.uc" \
+		"${root_prefix}/usr/share/firewall4/templates/zone-fullcone.uc"; do
+		if [ -f "$f" ] && grep -q 'fullcone' "$f" 2>/dev/null; then
+			has_tpl=1
+			break
+		fi
+	done
+	[ "$has_tpl" = "1" ]
+}
+
+ark_has_fw3_fullcone_support() {
+	is_fw3 || return 1
+	local root_prefix="${ARK_ROOT:-}"
+	[ -d "${root_prefix}/sys/module/xt_FULLCONENAT" ] && return 0
+	[ -r "${root_prefix}/proc/modules" ] && grep -q '^xt_FULLCONENAT ' "${root_prefix}/proc/modules" 2>/dev/null && return 0
+	[ -d "${root_prefix}/lib/modules" ] && find "${root_prefix}/lib/modules" -name 'xt_FULLCONENAT.ko*' 2>/dev/null | grep -q . && return 0
+	[ -f "${root_prefix}/usr/lib/opkg/info/kmod-ipt-fullconenat.control" ] && return 0
+	[ -f "${root_prefix}/usr/lib/opkg/info/iptables-mod-fullconenat.control" ] && return 0
+	return 1
+}
+
+# Coleta capacidades e topologia reais de NAT (read-only) em formato KEY=VALUE.
+ark_nat_detect_capabilities() {
+	local root_prefix="${ARK_ROOT:-}"
+	local fw_eng kernel_fc_engine kernel_fc_supported kernel_fc_active fw4_fc_mode
+	local eim_persistent upnp_active igdv1_enabled ipv6_pinholes dmz_active dmz_dest_ip dmz_enabled
+	local dmz_upnp_conflict flow_offload flow_offload_hw offload_conflict
+	local wan_ip wan_scope wan_ipv6 wan_v6_addr local_nat_mode effective_nat_grade wan_zone
+
+	fw_eng="$(ark_firewall_engine)"
+	kernel_fc_engine="none"
+	kernel_fc_supported=0
+	kernel_fc_active=0
+	fw4_fc_mode=0
+
+	if [ "$fw_eng" = "fw4" ]; then
+		fw4_fc_mode="$(_ark_nat_uci get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)"
+		case "$fw4_fc_mode" in 1|2) ;; *) fw4_fc_mode=0 ;; esac
+		if ark_has_einat_ebpf && ark_einat_active; then
+			kernel_fc_engine="einat_ebpf"
+			kernel_fc_supported=1
+			kernel_fc_active=1
+		elif ark_has_fw4_fullcone_support; then
+			kernel_fc_engine="nft_fullcone"
+			kernel_fc_supported=1
+			[ "$fw4_fc_mode" = "1" ] || [ "$fw4_fc_mode" = "2" ] && kernel_fc_active=1
+		elif ark_has_einat_ebpf; then
+			kernel_fc_engine="einat_ebpf"
+			kernel_fc_supported=1
+			kernel_fc_active=0
+		fi
+	else
+		wan_zone="$(firewall_wan_zone_section 2>/dev/null || echo '')"
+		if [ -n "$wan_zone" ]; then
+			fw4_fc_mode="$(_ark_nat_uci get "firewall.${wan_zone}.fullcone" 2>/dev/null || echo 0)"
+			[ "$fw4_fc_mode" = "1" ] || fw4_fc_mode=0
+		fi
+		if ark_has_fw3_fullcone_support; then
+			kernel_fc_engine="xt_fullconenat"
+			kernel_fc_supported=1
+			[ "$fw4_fc_mode" = "1" ] && kernel_fc_active=1
+		fi
+	fi
+
+	eim_persistent=0
+	if [ "$fw_eng" = "fw4" ] && [ -f "${root_prefix}/etc/nftables.d/15-ark-dscp-priority.nft" ] && \
+		grep -q 'masquerade persistent' "${root_prefix}/etc/nftables.d/15-ark-dscp-priority.nft" 2>/dev/null; then
+		eim_persistent=1
+	fi
+
+	upnp_active=0
+	[ "$(_ark_nat_uci get upnpd.config.enabled 2>/dev/null || echo 0)" = "1" ] && upnp_active=1
+	igdv1_enabled=0
+	[ "$(_ark_nat_uci get upnpd.config.igdv1 2>/dev/null || echo 0)" = "1" ] && igdv1_enabled=1
+	ipv6_pinholes=1
+	[ "$(_ark_nat_uci get upnpd.config.ipv6_disable 2>/dev/null || echo 0)" = "1" ] && ipv6_pinholes=0
+
+	dmz_active=0
+	dmz_dest_ip="$(_ark_nat_uci get firewall.ark_dmz.dest_ip 2>/dev/null || true)"
+	dmz_enabled="$(_ark_nat_uci get firewall.ark_dmz.enabled 2>/dev/null || echo 1)"
+	if [ -n "$dmz_dest_ip" ] && [ "$dmz_enabled" != "0" ]; then
+		dmz_active=1
+	else
+		dmz_dest_ip=""
+	fi
+
+	dmz_upnp_conflict=0
+	[ "$dmz_active" = "1" ] && [ "$upnp_active" = "1" ] && dmz_upnp_conflict=1
+
+	flow_offload=0
+	[ "$(_ark_nat_uci get firewall.@defaults[0].flow_offloading 2>/dev/null || echo 0)" = "1" ] && flow_offload=1
+	flow_offload_hw=0
+	[ "$(_ark_nat_uci get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo 0)" = "1" ] && flow_offload_hw=1
+	offload_conflict=0
+	if [ "$kernel_fc_active" = "1" ] && { [ "$flow_offload" = "1" ] || [ "$flow_offload_hw" = "1" ]; }; then
+		offload_conflict=1
+	fi
+
+	wan_ip="$(ark_wan_ipv4_get)"
+	wan_scope="$(ark_classify_ipv4_scope "$wan_ip")"
+	wan_ipv6=0
+	wan_v6_addr=""
+	if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+		wan_v6_addr="$(ubus call network.interface.wan6 status 2>/dev/null | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null || true)"
+	fi
+	if [ -z "$wan_v6_addr" ] && [ -z "$root_prefix" ] && command -v ip >/dev/null 2>&1; then
+		wan_v6_addr="$(ip -6 addr show scope global 2>/dev/null | awk '/inet6 [23]/ {print $2; exit}')"
+	fi
+	[ -n "$wan_v6_addr" ] && wan_ipv6=1
+
+	if [ "$kernel_fc_active" = "1" ]; then
+		local_nat_mode="FULL_CONE_KERNEL"
+	elif [ "$upnp_active" = "1" ] || [ "$dmz_active" = "1" ]; then
+		local_nat_mode="OPEN_NAT_DYNAMIC"
+	elif [ "$eim_persistent" = "1" ]; then
+		local_nat_mode="EIM_CONE_STABLE"
+	else
+		local_nat_mode="STANDARD_STRICT"
+	fi
+
+	case "$wan_scope" in
+		cgnat) effective_nat_grade="CGNAT" ;;
+		private) effective_nat_grade="DOUBLE_NAT" ;;
+		none) effective_nat_grade="NO_WAN" ;;
+		public)
+			case "$local_nat_mode" in
+				FULL_CONE_KERNEL) effective_nat_grade="FULL_CONE_NAT1" ;;
+				OPEN_NAT_DYNAMIC) effective_nat_grade="OPEN_NAT" ;;
+				EIM_CONE_STABLE) effective_nat_grade="MODERATE_CONE" ;;
+				*) effective_nat_grade="RESTRICTED" ;;
+			esac
+			;;
+	esac
+
+	printf 'FW_ENGINE=%s\n' "$fw_eng"
+	printf 'KERNEL_FC_ENGINE=%s\n' "$kernel_fc_engine"
+	printf 'KERNEL_FC_SUPPORTED=%s\n' "$kernel_fc_supported"
+	printf 'KERNEL_FC_ACTIVE=%s\n' "$kernel_fc_active"
+	printf 'FW4_FC_MODE=%s\n' "$fw4_fc_mode"
+	printf 'EIM_PERSISTENT_ACTIVE=%s\n' "$eim_persistent"
+	printf 'UPNP_ACTIVE=%s\n' "$upnp_active"
+	printf 'IGDV1_ENABLED=%s\n' "$igdv1_enabled"
+	printf 'IPV6_PINHOLES=%s\n' "$ipv6_pinholes"
+	printf 'DMZ_ACTIVE=%s\n' "$dmz_active"
+	printf 'DMZ_DEST_IP=%s\n' "$dmz_dest_ip"
+	printf 'DMZ_UPNP_CONFLICT=%s\n' "$dmz_upnp_conflict"
+	printf 'FLOW_OFFLOAD=%s\n' "$flow_offload"
+	printf 'FLOW_OFFLOAD_HW=%s\n' "$flow_offload_hw"
+	printf 'OFFLOAD_CONFLICT=%s\n' "$offload_conflict"
+	printf 'WAN_IP=%s\n' "$wan_ip"
+	printf 'WAN_SCOPE=%s\n' "$wan_scope"
+	printf 'WAN_IPV6=%s\n' "$wan_ipv6"
+	printf 'LOCAL_NAT_MODE=%s\n' "$local_nat_mode"
+	printf 'EFFECTIVE_NAT_GRADE=%s\n' "$effective_nat_grade"
+}
+
+# Recarrega fw4 preservando mapeamentos dinâmicos do miniupnpd (fw4 reload zera upnp_prerouting/upnp_forward).
+ark_fw4_reload_preserving_upnp() {
+	local root_prefix="${ARK_ROOT:-}"
+	if [ -x "${root_prefix}/sbin/fw4" ]; then
+		"${root_prefix}/sbin/fw4" reload >/dev/null 2>&1 || true
+	elif [ -z "$root_prefix" ] && command -v fw4 >/dev/null 2>&1; then
+		fw4 reload >/dev/null 2>&1 || true
+	elif [ -x "${root_prefix}/etc/init.d/firewall" ]; then
+		"${root_prefix}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
+	elif [ -z "$root_prefix" ] && [ -x /etc/init.d/firewall ]; then
+		/etc/init.d/firewall reload >/dev/null 2>&1 || true
+	fi
+	if [ -z "$root_prefix" ] && [ "$(_ark_nat_uci get upnpd.config.enabled 2>/dev/null || echo 0)" = "1" ] && \
+		pidof miniupnpd >/dev/null 2>&1 && [ -x /etc/init.d/miniupnpd ]; then
+		/etc/init.d/miniupnpd restart >/dev/null 2>&1 || true
+	fi
+}
+
+# Reconciliação segura de NAT Endpoint-Independent / Full-Cone:
+# - fw4: EIM declarativo via /etc/nftables.d/15-ark-dscp-priority.nft (restaura zone-masq.uc de /rom caso haja drift legado);
+#   aplica firewall.@defaults[0].fullcone somente quando configurado e kmod-nft-fullcone estiver disponível.
+# - fw3: aplica option fullcone 1 na zona WAN somente se xt_FULLCONENAT estiver disponível.
 ark_optimize_nat_endpoint_independent() {
 	local root_prefix="${ARK_ROOT:-}"
-	local uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
+	local pref_mode=""
+	local need_fw4_reload=0
+	local rom_tpl="${root_prefix}/rom/usr/share/firewall4/templates/zone-masq.uc"
+	local cur_tpl="${root_prefix}/usr/share/firewall4/templates/zone-masq.uc"
+
+	pref_mode="$(_ark_nat_uci get equipe_dashboard.nat.fullcone_mode 2>/dev/null || true)"
 
 	if is_fw4; then
-		local tpl="${root_prefix}/usr/share/firewall4/templates/zone-masq.uc"
-		if [ -f "$tpl" ] && ! grep -q "masquerade persistent" "$tpl"; then
-			sed -i 's/masquerade comment/masquerade persistent comment/' "$tpl"
-			[ -x "${root_prefix}/sbin/fw4" ] && "${root_prefix}/sbin/fw4" reload >/dev/null 2>&1 || true
+		if [ -f "$rom_tpl" ] && [ -f "$cur_tpl" ] && \
+			grep -q 'masquerade persistent comment' "$cur_tpl" 2>/dev/null && \
+			! grep -q 'masquerade persistent comment' "$rom_tpl" 2>/dev/null; then
+			cp -f "$rom_tpl" "$cur_tpl" 2>/dev/null || true
+			need_fw4_reload=1
+		fi
+		if { [ "$pref_mode" = "1" ] || [ "$pref_mode" = "2" ]; } && ark_has_fw4_fullcone_support; then
+			if [ "$(_ark_nat_uci get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" != "$pref_mode" ]; then
+				_ark_nat_uci set "firewall.@defaults[0].fullcone=$pref_mode"
+				_ark_nat_uci commit firewall 2>/dev/null || true
+				need_fw4_reload=1
+			fi
+		fi
+		if [ "$need_fw4_reload" = "1" ]; then
+			ark_fw4_reload_preserving_upnp
 		fi
 	elif is_fw3; then
 		local z
-		z="$(firewall_wan_zone_section 2>/dev/null || echo '')"
-		if [ -n "$z" ]; then
-			if [ "$($uci_cmd get "firewall.$z.fullcone" 2>/dev/null)" != "1" ]; then
-				$uci_cmd set "firewall.$z.fullcone=1"
-				uci ${root_prefix:+-c "$root_prefix/etc/config"} commit firewall 2>/dev/null || true
-				[ -x "${root_prefix}/etc/init.d/firewall" ] && "${root_prefix}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
+		if [ "$pref_mode" != "0" ] && ark_has_fw3_fullcone_support; then
+			z="$(firewall_wan_zone_section 2>/dev/null || echo '')"
+			if [ -n "$z" ]; then
+				if [ "$(_ark_nat_uci get "firewall.$z.fullcone" 2>/dev/null || echo 0)" != "1" ]; then
+					_ark_nat_uci set "firewall.$z.fullcone=1"
+					_ark_nat_uci commit firewall 2>/dev/null || true
+					[ -x "${root_prefix}/etc/init.d/firewall" ] && "${root_prefix}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
+				fi
 			fi
 		fi
 	fi
+	return 0
 }
 
 # Smart Split-CLAT: Sincroniza a tabela de roteamento 5200 (fwmark 0x1450)
@@ -2940,7 +3248,7 @@ ark_is_readonly_action() {
 		doctor-run|doctor-status|doctor-log|update-wan-led|update-led-alert|led-detect-topology|led-calibrate-curves)
 			return 0
 			;;
-		sqm-resource-plan|dns-turbo-benchmark|wireguard-client-conf-get|netwatch-history|netwatch-export|netwatch-probe-once|*-status|*-status-*|*-get|*-list|*-check|*-audit|*-info|*-discover|*-fingerprints|*-stations|*-processes|*-logs|*-log|*-telemetry|*-qr|features|fast-targets|speedtest-result|autowan-can-convert|autowan-can-convert-wan|speedify-user)
+		sqm-resource-plan|dns-turbo-benchmark|wireguard-client-conf-get|netwatch-history|netwatch-export|netwatch-probe-once|nat-stun-probe|*-status|*-status-*|*-get|*-list|*-check|*-audit|*-info|*-discover|*-fingerprints|*-stations|*-processes|*-logs|*-log|*-telemetry|*-qr|features|fast-targets|speedtest-result|autowan-can-convert|autowan-can-convert-wan|speedify-user)
 			return 0
 			;;
 		profile|feature-dev-mode|feature-menu-policy|ksmbd-control|nlbwmon-action)
@@ -3033,6 +3341,7 @@ ark_invalidate_caches() {
 		"${pfx}/tmp/ark-perf-cache.ts" "${pfx}/tmp/ark-perf-cache.json" "${pfx}/tmp/ark-perf-status-cache.ts" \
 		"${pfx}/tmp/ark-stations-cache.ts" "${pfx}/tmp/ark-stations-cache.json" \
 		"${pfx}/tmp/ark-mwan-cache.ts" "${pfx}/tmp/ark-mwan-cache.json" \
+		"${pfx}/tmp/ark-lan-cache.ts" "${pfx}/tmp/ark-lan-cache.json" \
 		"${pfx}/tmp/ark-features.cache" "${pfx}/tmp/ark-router-features.json" \
 		"${pfx}/tmp/ark_dashboard_cache.json" \
 		2>/dev/null || true

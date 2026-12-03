@@ -269,6 +269,7 @@ mwan3_toggle() {
 		fi
 		ensure_mwan3_ark_config
 		uci commit mwan3 >/dev/null 2>&1 || true
+		ark_clear_feature_user_disabled mwan3 || true
 		/etc/init.d/mwan3 enable >/dev/null 2>&1
 		/etc/init.d/mwan3 restart >/dev/null 2>&1
 	else
@@ -353,6 +354,75 @@ mwan_status_fast() {
 	printf '%s\n' "$now" > "$mwan_ts.$$.tmp"
 	mv -f "$mwan_ts.$$.tmp" "$mwan_ts"
 	cat "$mwan_cache"
+}
+
+_ark_lan_status_raw() {
+	local lan_ip netmask start limit prefix start_host end_host dns_values ipv6_mode ipv6_relay ipv6_label
+	local ula_prefix prefix_delegated first server dhcp_disabled op_mode ap_uplink igmp_snoop_val
+	lan_ip="$(uci -q get network.lan.ipaddr || printf 192.168.1.1)"
+	netmask="$(uci -q get network.lan.netmask || printf 255.255.255.0)"
+	start="$(uci -q get dhcp.lan.start || printf 100)"
+	limit="$(uci -q get dhcp.lan.limit || printf 150)"
+	prefix="$(ipv4_prefix24 "$lan_ip")"
+	start_host="$start"
+	end_host=$((start + limit - 1))
+	[ "$end_host" -le 254 ] || end_host=254
+	dns_values="$(lan_dhcp_dns_values | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+	ipv6_mode="$(uci -q get equipe_dashboard.ipv6.mode || printf dual_stack)"
+	ipv6_relay="$(uci -q get equipe_dashboard.ipv6.relay || printf 0)"
+	ipv6_label="Pilha Dupla Global"
+	case "$ipv6_mode" in
+		ipv4_only) ipv6_label="Desativado (IPv4 Puro)" ;;
+		selective) ipv6_label="Seletivo por MAC" ;;
+		ipv6_only) ipv6_label="IPv6-Only" ;;
+		nptv6) ipv6_label="NPTv6 Inteligente (Multi-WAN)" ;;
+		ipv6_clat) ipv6_label="WAN 100% IPv6 + LAN IPv4 (Anycast)" ;;
+		*)
+			if [ "$ipv6_relay" = "1" ] || [ "$(uci -q get dhcp.lan.ndp)" = "relay" ]; then
+				ipv6_label="Cascata (NDP Relay)"
+			else
+				ipv6_label="Pilha Dupla Global"
+			fi
+			;;
+	esac
+	ula_prefix="$(uci -q get network.globals.ula_prefix || echo '')"
+	prefix_delegated="$(ip -6 route show 2>/dev/null | grep -E 'proto (kernel|ra|static)' | grep -E '^[23]' | head -n 1 | awk '{print $1}')"
+	[ -n "$prefix_delegated" ] || prefix_delegated="$(uci -q get network.wan6.ip6prefix || echo '')"
+	printf '{"ipaddr":"%s","netmask":"%s","dhcp_start":"%s.%s","dhcp_end":"%s.%s","start":"%s","limit":"%s","preset":"%s","supported":%s,"ipv6_mode":"%s","ipv6_relay":"%s","ipv6_label":"%s","ula_prefix":"%s","prefix_delegated":"%s","dns":[' \
+		"$(json_escape "$lan_ip")" "$(json_escape "$netmask")" "$prefix" "$start_host" "$prefix" "$end_host" "$start" "$limit" \
+		"$(case "$lan_ip" in 192.168.*) printf 192 ;; 10.0.*) printf 10 ;; *) printf manual ;; esac)" \
+		"$( [ "$netmask" = 255.255.255.0 ] && printf true || printf false )" \
+		"$(json_escape "$ipv6_mode")" "$(json_escape "$ipv6_relay")" "$(json_escape "$ipv6_label")" \
+		"$(json_escape "$ula_prefix")" "$(json_escape "$prefix_delegated")"
+	first=1
+	for server in $dns_values; do
+		[ "$first" = 1 ] || printf ','
+		first=0
+		printf '"%s"' "$(json_escape "$server")"
+	done
+	dhcp_disabled="$(uci -q get dhcp.lan.ignore || echo '0')"
+	op_mode="$(uci -q get equipe_dashboard.main.network_mode || echo 'router')"
+	ap_uplink="$(ark_ap_uplink_dev 2>/dev/null || echo br-lan)"
+	igmp_snoop_val=0
+	[ "$(uci -q get network.lan.igmp_snooping)" = "1" ] && igmp_snoop_val=1
+	[ -f /sys/class/net/br-lan/bridge/multicast_snooping ] && [ "$(cat /sys/class/net/br-lan/bridge/multicast_snooping 2>/dev/null)" = "1" ] && igmp_snoop_val=1
+	printf '],"dhcp_enabled":%s,"network_mode":"%s","uplink_dev":"%s","igmp_snooping":%s}\n' "$([ "$dhcp_disabled" = "1" ] && echo false || echo true)" "$op_mode" "$ap_uplink" "$([ "$igmp_snoop_val" = "1" ] && echo true || echo false)"
+}
+
+lan_status_fast() {
+	if [ -n "${ARK_ROOT:-}" ]; then
+		_ark_lan_status_raw
+		return $?
+	fi
+	local lan_cache="/tmp/ark-lan-cache.json"
+	local lan_ts="/tmp/ark-lan-cache.ts"
+	local now
+	now="$(date +%s 2>/dev/null || echo 0)"
+	_ark_lan_status_raw > "$lan_cache.$$.tmp"
+	mv -f "$lan_cache.$$.tmp" "$lan_cache"
+	printf '%s\n' "$now" > "$lan_ts.$$.tmp"
+	mv -f "$lan_ts.$$.tmp" "$lan_ts"
+	cat "$lan_cache"
 }
 
 handle_network() {
@@ -734,54 +804,7 @@ handle_network() {
 		echo ok
 		;;
 	lan-status)
-		lan_ip="$(uci -q get network.lan.ipaddr || printf 192.168.1.1)"
-		netmask="$(uci -q get network.lan.netmask || printf 255.255.255.0)"
-		start="$(uci -q get dhcp.lan.start || printf 100)"
-		limit="$(uci -q get dhcp.lan.limit || printf 150)"
-		prefix="$(ipv4_prefix24 "$lan_ip")"
-		start_host="$start"
-		end_host=$((start + limit - 1))
-		[ "$end_host" -le 254 ] || end_host=254
-		dns_values="$(lan_dhcp_dns_values | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
-		ipv6_mode="$(uci -q get equipe_dashboard.ipv6.mode || printf dual_stack)"
-		ipv6_relay="$(uci -q get equipe_dashboard.ipv6.relay || printf 0)"
-		ipv6_label="Pilha Dupla Global"
-		case "$ipv6_mode" in
-			ipv4_only) ipv6_label="Desativado (IPv4 Puro)" ;;
-			selective) ipv6_label="Seletivo por MAC" ;;
-			ipv6_only) ipv6_label="IPv6-Only" ;;
-			nptv6) ipv6_label="NPTv6 Inteligente (Multi-WAN)" ;;
-			ipv6_clat) ipv6_label="WAN 100% IPv6 + LAN IPv4 (Anycast)" ;;
-			*)
-				if [ "$ipv6_relay" = "1" ] || [ "$(uci -q get dhcp.lan.ndp)" = "relay" ]; then
-					ipv6_label="Cascata (NDP Relay)"
-				else
-					ipv6_label="Pilha Dupla Global"
-				fi
-				;;
-		esac
-		local ula_prefix="$(uci -q get network.globals.ula_prefix || echo '')"
-		local prefix_delegated="$(ip -6 route show 2>/dev/null | grep -E 'proto (kernel|ra|static)' | grep -E '^[23]' | head -n 1 | awk '{print $1}')"
-		[ -n "$prefix_delegated" ] || prefix_delegated="$(uci -q get network.wan6.ip6prefix || echo '')"
-		printf '{"ipaddr":"%s","netmask":"%s","dhcp_start":"%s.%s","dhcp_end":"%s.%s","start":"%s","limit":"%s","preset":"%s","supported":%s,"ipv6_mode":"%s","ipv6_relay":"%s","ipv6_label":"%s","ula_prefix":"%s","prefix_delegated":"%s","dns":[' \
-			"$(json_escape "$lan_ip")" "$(json_escape "$netmask")" "$prefix" "$start_host" "$prefix" "$end_host" "$start" "$limit" \
-			"$(case "$lan_ip" in 192.168.*) printf 192 ;; 10.0.*) printf 10 ;; *) printf manual ;; esac)" \
-			"$( [ "$netmask" = 255.255.255.0 ] && printf true || printf false )" \
-			"$(json_escape "$ipv6_mode")" "$(json_escape "$ipv6_relay")" "$(json_escape "$ipv6_label")" \
-			"$(json_escape "$ula_prefix")" "$(json_escape "$prefix_delegated")"
-		first=1
-		for server in $dns_values; do
-			[ "$first" = 1 ] || printf ','
-			first=0
-			printf '"%s"' "$(json_escape "$server")"
-		done
-		local dhcp_disabled="$(uci -q get dhcp.lan.ignore || echo '0')"
-		local op_mode="$(uci -q get equipe_dashboard.main.network_mode || echo 'router')"
-		local ap_uplink="$(ark_ap_uplink_dev 2>/dev/null || echo br-lan)"
-		local igmp_snoop_val=0
-		[ "$(uci -q get network.lan.igmp_snooping)" = "1" ] && igmp_snoop_val=1
-		[ -f /sys/class/net/br-lan/bridge/multicast_snooping ] && [ "$(cat /sys/class/net/br-lan/bridge/multicast_snooping 2>/dev/null)" = "1" ] && igmp_snoop_val=1
-		printf '],"dhcp_enabled":%s,"network_mode":"%s","uplink_dev":"%s","igmp_snooping":%s}\n' "$([ "$dhcp_disabled" = "1" ] && echo false || echo true)" "$op_mode" "$ap_uplink" "$([ "$igmp_snoop_val" = "1" ] && echo true || echo false)"
+		lan_status_fast
 		;;
 	lan-igmp-toggle)
 		shift
@@ -812,6 +835,7 @@ handle_network() {
 			done
 			uci commit wireless 2>/dev/null || true
 		fi
+		rm -f "${ARK_ROOT}/tmp/ark-lan-cache"* 2>/dev/null || true
 		printf '{"success":true,"igmp_snooping":%s}\n' "$val"
 		;;
 	lan-save)
@@ -907,6 +931,7 @@ handle_network() {
 		sanitize_dhcp_hostnames
 		uci commit network
 		uci commit dhcp
+		rm -f "${ARK_ROOT}/tmp/ark-lan-cache"* 2>/dev/null || true
 		(sleep 2; /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true; /etc/init.d/network reload >/dev/null 2>&1 || true; ark_invalidate_caches; /etc/init.d/uhttpd restart >/dev/null 2>&1 || true) </dev/null >/dev/null 2>&1 &
 		printf '{"old_ip":"%s","new_ip":"%s","url":"http://%s/cgi-bin/luci/admin/equipe-dashboard"}\n' "$(json_escape "$old_ip")" "$(json_escape "$router_ip")" "$(json_escape "$router_ip")"
 		;;
@@ -1519,6 +1544,7 @@ handle_network() {
 	system-network-mode-set)
 		shift
 		system_network_mode_set "$@"
+		rm -f "${ARK_ROOT}/tmp/ark-lan-cache"* 2>/dev/null || true
 		;;
 	wan-probe-mtu)
 		shift
@@ -2246,9 +2272,11 @@ EOF
 		;;
 	ipv6-mode-set)
 		set_ipv6_mode "$2"
+		rm -f "${ARK_ROOT}/tmp/ark-lan-cache"* 2>/dev/null || true
 		;;
 	ipv6-relay-toggle)
 		set_ipv6_relay "${2:-0}"
+		rm -f "${ARK_ROOT}/tmp/ark-lan-cache"* 2>/dev/null || true
 		;;
 	ipv6-device-toggle)
 		toggle_ipv6_device "$2" "${3:-0}"
@@ -2256,6 +2284,7 @@ EOF
 	ipv6-disable-full)
 		backup="$(cleanup_backup)" || { echo 'Falha ao criar backup antes de desativar IPv6' >&2; exit 3; }
 		set_ipv6_mode "ipv4_only" >/dev/null 2>&1
+		rm -f "${ARK_ROOT}/tmp/ark-lan-cache"* 2>/dev/null || true
 		printf '{"status":"ok","backup":"%s"}\n' "$(json_escape "$backup")"
 		;;
 	esac

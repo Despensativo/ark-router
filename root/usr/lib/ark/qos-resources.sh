@@ -33,9 +33,18 @@ ark_qos_module_present() {
 }
 
 ark_qos_mq_candidate() {
+    local p
     [ ! -f "${ARK_ROOT:-}/sys/kernel/debug/cake_mq_capable" ] || return 0
     ark_qos_module_present sch_cake_mq && return 0
-    grep -qw cake_mq "${ARK_ROOT:-}/proc/kallsyms" 2>/dev/null
+    grep -qw cake_mq "${ARK_ROOT:-}/proc/kallsyms" 2>/dev/null && return 0
+    for p in "${ARK_ROOT:-}/lib/modules/$(uname -r)/sch_cake.ko"*; do
+        [ -f "$p" ] || continue
+        grep -qa "cake_mq" "$p" 2>/dev/null && return 0
+    done
+    if [ -z "${ARK_ROOT:-}" ] && command -v modinfo >/dev/null 2>&1; then
+        modinfo sch_cake 2>/dev/null | grep -q "cake_mq" && return 0
+    fi
+    return 1
 }
 
 ark_qos_shaper_units() {
@@ -55,9 +64,22 @@ ark_qos_shaper_units() {
             print iface, (dl ~ /^[0-9]+$/ && dl+0 > 0 ? 1 : 0),
               (ul ~ /^[0-9]+$/ && ul+0 > 0 ? 1 : 0), (qdisc == "cake_mq" ? 1 : (qdisc == "cake" ? 2 : 0));
         }}' | {
-        local units=0 iface dl ul mq path children
+        local units=0 iface dl ul mq path children dl_children
         while read -r iface dl ul mq; do
-            units=$((units + dl))
+            if [ "$dl" = 1 ]; then
+                dl_children=1
+                if [ -d "${ARK_ROOT:-}/sys/class/net/ifb4$iface/queues/tx-1" ] && {
+                    [ "$mq" = 1 ] || { [ "$mq" = 2 ] && [ "$mq_candidate" = 1 ]; } ||
+                    grep -Fqx "ifb4$iface" "${ARK_ROOT:-}/tmp/ark_sqm_cake_mq.state" 2>/dev/null
+                }; then
+                    dl_children=0
+                    for path in "${ARK_ROOT:-}/sys/class/net/ifb4$iface"/queues/tx-*; do
+                        [ ! -d "$path" ] || dl_children=$((dl_children + 1))
+                    done
+                    [ "$dl_children" -gt 0 ] || dl_children=1
+                fi
+                units=$((units + dl_children))
+            fi
             [ "$ul" = 1 ] || continue
             children=1
             if [ "$mq" = 1 ] || { [ "$mq" = 2 ] && [ "$mq_candidate" = 1 ]; } || grep -Fqx "$iface" "${ARK_ROOT:-}/tmp/ark_sqm_cake_mq.state" 2>/dev/null; then

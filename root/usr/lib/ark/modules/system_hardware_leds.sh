@@ -1320,6 +1320,7 @@ system_hardware_auto_tune() {
 			dns_cache=150
 			budget=300
 			budget_usecs=20000
+			dev_weight=64
 			rps_entries=0
 			;;
 		low)
@@ -1333,6 +1334,7 @@ system_hardware_auto_tune() {
 			dns_cache=500
 			budget=300
 			budget_usecs=20000
+			dev_weight=64
 			rps_entries=0
 			;;
 		standard)
@@ -1346,6 +1348,7 @@ system_hardware_auto_tune() {
 			dns_cache=1000
 			budget=300
 			budget_usecs=20000
+			dev_weight=64
 			rps_entries=0
 			;;
 		high)
@@ -1357,8 +1360,9 @@ system_hardware_auto_tune() {
 			dirty=20
 			dirty_bg=10
 			dns_cache=2500
-			budget=600
+			budget=1200
 			budget_usecs=20000
+			dev_weight=256
 			rps_entries=0
 			;;
 		extreme)
@@ -1370,8 +1374,9 @@ system_hardware_auto_tune() {
 			dirty=20
 			dirty_bg=10
 			dns_cache=5000
-			budget=1000
+			budget=1200
 			budget_usecs=20000
+			dev_weight=256
 			rps_entries=0
 			;;
 	esac
@@ -1407,13 +1412,14 @@ system_hardware_auto_tune() {
 	fi
 
 	cat <<-EOF > "${sysctl_dir}/99-ark-hardware-tune.conf"
+net.netfilter.nf_conntrack_acct=1
 net.netfilter.nf_conntrack_max=$ct_max
 net.core.rmem_max=$rmem
 net.core.wmem_max=$wmem
 net.core.netdev_max_backlog=$backlog
 net.core.netdev_budget=$budget
 net.core.netdev_budget_usecs=$budget_usecs
-net.core.dev_weight=64
+net.core.dev_weight=${dev_weight:-64}
 net.core.rps_sock_flow_entries=$rps_entries
 net.ipv4.tcp_mtu_probing=1
 net.ipv4.tcp_base_mss=1024
@@ -1654,14 +1660,28 @@ get_system_hardware_info_raw() {
 	[ -n "$mem_buffers_kb" ] || mem_buffers_kb=0
 	[ "$mem_avail_kb" -gt 0 ] 2>/dev/null || mem_avail_kb=$((mem_free_kb + mem_cached_kb + mem_buffers_kb))
 
-	# Storage / Flash
+	# Storage / Flash (detects real backing block device on x86_64 ext4 /dev/root)
 	flash_type="Flash Interna"
 	root_dev="$(df -k /overlay 2>/dev/null | awk 'NR==2 {print $1}')"
+	[ -n "$root_dev" ] || root_dev="$(df -k / 2>/dev/null | awk 'NR==2 {print $1}')"
+	if [ "$root_dev" = "/dev/root" ]; then
+		boot_dev="$(awk '$2=="/boot"{print $1; exit}' /proc/mounts 2>/dev/null || true)"
+		[ -n "$boot_dev" ] && root_dev="$boot_dev"
+	fi
 	case "$root_dev" in
 		*ubi*) flash_type="NAND Flash (UBI)" ;;
 		*mtdblock*|*spi*) flash_type="SPI Flash (NOR)" ;;
 		*mmcblk*) flash_type="eMMC / MicroSD" ;;
-		*sd*|*nvme*) flash_type="SSD / Disco" ;;
+		*nvme*) flash_type="SSD NVMe PCIe" ;;
+		*sd*|*vd*)
+			_blk_base="$(printf '%s' "${root_dev##*/}" | sed 's/[0-9]*$//')"
+			_blk_link="$(readlink -f "/sys/class/block/$_blk_base" 2>/dev/null || true)"
+			case "$_blk_link" in
+				*/usb*) flash_type="USB / Pendrive Externo" ;;
+				*virtio*) flash_type="Disco Virtual (VM)" ;;
+				*) flash_type="SSD / Disco Local" ;;
+			esac
+			;;
 		*overlayfs*) flash_type="Flash Overlay" ;;
 	esac
 	overlay_total_kb="$(df -k /overlay 2>/dev/null | awk 'NR==2 {print $2}')"
@@ -1841,8 +1861,8 @@ get_system_hardware_info_raw() {
 		[ "$zwarn_c" -ge "$zcrit_c" ] && zwarn_c=$((zcrit_c - 10))
 
 		[ "$first_t" = 1 ] && first_t=0 || printf ','
-		printf '{"name":"%s","type":"%s","temp_c":%s,"warn_c":%s,"crit_c":%s,"max_c":%s}' \
-			"$(json_escape "$label")" "$(json_escape "$ztype")" "$ztemp_c" "$zwarn_c" "$zcrit_c" "$zmax_c"
+		printf '{"name":"%s","type":"%s","path":"%s","temp_c":%s,"warn_c":%s,"crit_c":%s,"max_c":%s}' \
+			"$(json_escape "$label")" "$(json_escape "$ztype")" "$(json_escape "$z/temp")" "$ztemp_c" "$zwarn_c" "$zcrit_c" "$zmax_c"
 	done
 	for h in /sys/class/hwmon/hwmon*; do
 		[ -d "$h" ] || continue
@@ -1853,23 +1873,44 @@ get_system_hardware_info_raw() {
 			[ "$htemp" -gt 0 ] 2>/dev/null || continue
 			[ "$htemp" -gt 1000 ] && htemp_c=$((htemp / 1000)) || htemp_c="$htemp"
 			hlabel="Sensor"
+			t_label_file="$(printf '%s' "$tf" | sed 's/_input$/_label/')"
+			t_label="$(cat "$t_label_file" 2>/dev/null || echo '')"
 			case "$hname" in
+				k10temp|coretemp|zenpower)
+					case "$t_label" in
+						Tctl|Tdie|*Package*|"" ) hlabel="Processador (CPU)"; htype="cpu" ;;
+						Tccd*|Core*) hlabel="CPU ($t_label)"; htype="cpu_core" ;;
+						*) continue ;;
+					esac
+					;;
+				nvme)
+					case "$t_label" in
+						Composite|"") hlabel="SSD NVMe"; htype="nvme" ;;
+						*) continue ;;
+					esac
+					;;
+				nct67*|it87*|w836*|f718*)
+					case "$t_label" in
+						SYSTIN|MB*|Motherboard*) hlabel="Placa-Mãe"; htype="board" ;;
+						CPUTIN) hlabel="Socket CPU"; htype="cpu" ;;
+						*) continue ;;
+					esac
+					;;
 				*cpu*) hlabel="Processador (CPU)"; htype="cpu" ;;
 				*mt7915_phy0*|*phy0*|*wifi2*) hlabel="Wi-Fi 2.4 GHz"; htype="wifi2g" ;;
 				*mt7915_phy1*|*phy1*|*wifi5*) hlabel="Wi-Fi 5 GHz"; htype="wifi5g" ;;
 				*mdio*|*switch*|*phy*) hlabel="Switch Ethernet"; htype="switch" ;;
-				*) hlabel="$hname"; htype="generic" ;;
+				*)
+					hlabel="$hname"; htype="generic"
+					if [ -n "$t_label" ]; then
+						hlabel="$t_label"
+						case "$t_label" in
+							*Core*|*CPU*|*Package*|*cpu*) htype="cpu" ;;
+							*Wi-Fi*|*WLAN*|*wifi*|*wlan*) htype="wifi" ;;
+						esac
+					fi
+					;;
 			esac
-			t_label_file="$(printf '%s' "$tf" | sed 's/_input$/_label/')"
-			t_label="$(cat "$t_label_file" 2>/dev/null || echo '')"
-			if [ -n "$t_label" ]; then
-				hlabel="$t_label"
-				case "$t_label" in
-					*Core*|*CPU*|*Package*|*cpu*) htype="cpu" ;;
-					*Wi-Fi*|*WLAN*|*wifi*|*wlan*) htype="wifi" ;;
-					*) htype="generic" ;;
-				esac
-			fi
 			if [ "$htype" = "cpu" ]; then
 				if [ "$has_cpu_thermal" = 1 ]; then
 					continue
@@ -1897,8 +1938,8 @@ get_system_hardware_info_raw() {
 			[ "$hwarn_c" -ge "$hcrit_c" ] && hwarn_c=$((hcrit_c - 10))
 
 			[ "$first_t" = 1 ] && first_t=0 || printf ','
-			printf '{"name":"%s","type":"%s","temp_c":%s,"warn_c":%s,"crit_c":%s,"max_c":%s}' \
-				"$(json_escape "$hlabel")" "$(json_escape "$htype")" "$htemp_c" "$hwarn_c" "$hcrit_c" "$hmax_c"
+			printf '{"name":"%s","type":"%s","path":"%s","temp_c":%s,"warn_c":%s,"crit_c":%s,"max_c":%s}' \
+				"$(json_escape "$hlabel")" "$(json_escape "$htype")" "$(json_escape "$tf")" "$htemp_c" "$hwarn_c" "$hcrit_c" "$hmax_c"
 		done
 	done
 	printf '],'

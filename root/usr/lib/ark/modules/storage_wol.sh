@@ -446,6 +446,7 @@ handle_storage_wol() {
 			ksmbd_ensure_config
 			case "$sub" in
 				start|restart)
+					ark_clear_feature_user_disabled ksmbd || true
 					ksmbd_sync_shares
 					if [ -x "${ARK_ROOT}/etc/init.d/ksmbd" ]; then
 						"${ARK_ROOT}/etc/init.d/ksmbd" enable >/dev/null 2>&1 || true

@@ -2,7 +2,7 @@
 
 > Este catálogo descreve contratos. Contagens e texto gerado não comprovam reboot, idempotência, RF ou aprovação operacional.
 > **Documento Vivo Oficial**: Atualizado obrigatoriamente a cada adição, alteração, remoção ou correção funcional.
-> Versão declarada: `2.2.1` (alterações locais; evidências por lote) | Repositório Canônico: `GitHub/luci-app-ark-router` | Total de Funcionalidades: `75`
+> Versão declarada: `2.2.1` (alterações locais; evidências por lote) | Repositório Canônico: `GitHub/luci-app-ark-router` | Total de Funcionalidades: `76`
 
 ---
 
@@ -47,7 +47,7 @@ flowchart TD
 
 ---
 
-## 2. Inventário Completo e Enumerado de Funcionalidades (75 Recursos)
+## 2. Inventário Completo e Enumerado de Funcionalidades (76 Recursos)
 
 ### `ARK-UI-001` — Painel LuCI Overview e Telemetria em Tempo Real
 - **1. Identificador**: `ARK-UI-001`
@@ -574,29 +574,29 @@ flowchart TD
 - **22. Testes Relacionados**: `tests/test_wan_matrix.py`
 - **23. Necessidade de Validação em Hardware Real**: `Não (validável integralmente no laboratório virtual)`
 
-### `ARK-FW-001` — Abstração Dual do Firewall (fw3/iptables vs fw4/nftables)
+### `ARK-FW-001` — Abstração Dual do Firewall (fw3/iptables vs fw4/nftables) & Motor NAT/Full Cone
 - **1. Identificador**: `ARK-FW-001`
-- **2. Nome**: Abstração Dual do Firewall (fw3/iptables vs fw4/nftables)
-- **3. Objetivo**: Detectar automaticamente o mecanismo de firewall ativo no sistema operacional e aplicar regras com sintaxe nativa sem scripts quebrados.
+- **2. Nome**: Abstração Dual do Firewall (fw3/iptables vs fw4/nftables) & Motor NAT/Full Cone
+- **3. Objetivo**: Detectar automaticamente o mecanismo de firewall ativo (fw3/fw4), suportar Cone EIM declarativo (masquerade persistent), detectar CGNAT/Double NAT e controlar Full Cone NAT real (nft_fullcone, einat-ebpf ou xt_FULLCONENAT) quando suportado pelo kernel.
 - **4. Estado Atual**: `funcional`
-- **5. Arquivos Responsáveis**: `root/usr/lib/ark/modules/network.sh`, `root/usr/lib/ark/common.sh`, `root/etc/init.d/ark-firewall-guard`
-- **6. Comandos e Ações**: `firewall reload`, `sync-ipv6-firewall`
-- **7. Endpoints RPC**: `/usr/sbin/equipe-dashboard-control sync-ipv6-firewall`
+- **5. Arquivos Responsáveis**: `root/usr/lib/ark/modules/network.sh`, `root/usr/lib/ark/modules/system.sh`, `root/usr/lib/ark/common.sh`, `root/etc/init.d/ark-firewall-guard`, `root/etc/nftables.d/15-ark-dscp-priority.nft`, `src/modules/system.js`
+- **6. Comandos e Ações**: `firewall reload`, `sync-ipv6-firewall`, `nat-status`, `nat-fullcone-set`, `nat-stun-probe`
+- **7. Endpoints RPC**: `/usr/sbin/equipe-dashboard-control sync-ipv6-firewall`, `/usr/sbin/equipe-dashboard-control nat-status`, `/usr/sbin/equipe-dashboard-control nat-fullcone-set`, `/usr/sbin/equipe-dashboard-control nat-stun-probe`
 - **8. ACLs Necessárias**: `luci-app-equipe-dashboard`
 - **9. Dependências e Pacotes**: `firewall3 ou firewall4`, `nftables (fw4) ou iptables (fw3 legado)`
-- **10. Configurações UCI**: `firewall`
+- **10. Configurações UCI**: `firewall`, `equipe_dashboard`
 - **11. Serviços e Daemons**: `firewall`, `ark-firewall-guard`
-- **12. Dados Persistentes**: `/etc/config/firewall`
+- **12. Dados Persistentes**: `/etc/config/firewall`, `/etc/config/equipe_dashboard`
 - **13. Dados Temporários em /tmp ou Memória**: `/etc/nftables.d/`, `/var/run/fw4.state`
-- **14. Comportamento no Boot**: Inicializado no boot START=19; ark-firewall-guard valida integridade da tabela no START=22.
-- **15. Recursos que Pode Alterar**: firewall.*
-- **16. Recursos que NÃO Pode Alterar**: regras de roteamento fora do escopo de firewall
+- **14. Comportamento no Boot**: Inicializado no boot START=19; ark-firewall-guard valida integridade da tabela e reconcilia Full Cone sem editar templates do sistema no START=99.
+- **15. Recursos que Pode Alterar**: firewall.*, equipe_dashboard.nat.*
+- **16. Recursos que NÃO Pode Alterar**: regras de roteamento fora do escopo de firewall, templates internos de pacotes em /usr/share/firewall4/templates/
 - **17. Relações e Dependências**: `ARK-FW-002`, `ARK-FW-006`, `ARK-WAN-001`
-- **18. Limitações por Hardware**: Nenhuma.
-- **19. Limitações por Versão do OpenWrt**: fw3 no OpenWrt 19.07 a 21.02 / 22.03; fw4 no 23.05 a 25.x.
+- **18. Limitações por Hardware**: Full Cone NAT1 no kernel exige firmware com kmod-nft-fullcone, einat-ebpf (ARM64/x86_64) ou kmod-ipt-fullconenat (fw3).
+- **19. Limitações por Versão do OpenWrt**: fw3 no OpenWrt 19.07 a 21.02 / 22.03; fw4 no 23.05 a 25.x; OpenWrt stock usa EIM persistent + UPnP/DMZ.
 - **20. Disponibilidade nos Perfis**: `lite`, `full`
-- **21. Versão de Criação/Alteração**: `1.5.2`
-- **22. Testes Relacionados**: `tests/test_wan_matrix.py`
+- **21. Versão de Criação/Alteração**: `2.2.20`
+- **22. Testes Relacionados**: `tests/test_wan_matrix.py`, `tests/test_firewall_engine.py`
 - **23. Necessidade de Validação em Hardware Real**: `Não (validável integralmente no laboratório virtual)`
 
 ### `ARK-FW-002` — Bloqueio e Controle Parental de Dispositivos por MAC
@@ -674,29 +674,29 @@ flowchart TD
 - **22. Testes Relacionados**: `tests/test_wan_matrix.py`
 - **23. Necessidade de Validação em Hardware Real**: `Não (validável integralmente no laboratório virtual)`
 
-### `ARK-FW-005` — Serviço UPnP / NAT-PMP IGD com Proteção Anti-Crash STUN
+### `ARK-FW-005` — Serviço UPnP / NAT-PMP / PCP IGD com IGDv1, Pinholes IPv6 e STUN
 - **1. Identificador**: `ARK-FW-005`
-- **2. Nome**: Serviço UPnP / NAT-PMP IGD com Proteção Anti-Crash STUN
-- **3. Objetivo**: Prover abertura automática de portas para consoles e jogos via miniupnpd, forçando use_stun=0 para eliminar crashes no boot.
+- **2. Nome**: Serviço UPnP / NAT-PMP / PCP IGD com IGDv1, Pinholes IPv6 e STUN
+- **3. Objetivo**: Prover abertura automática de portas para consoles e jogos via miniupnpd (IGDv1/IGDv2, NAT-PMP/PCP, pinholes IPv6 e STUN Anycast) para NAT Aberto seguro.
 - **4. Estado Atual**: `funcional`
-- **5. Arquivos Responsáveis**: `root/etc/uci-defaults/99-ark-router-upnp`
-- **6. Comandos e Ações**: `99-ark-router-upnp execution`
-- **7. Endpoints RPC**: Nenhum
+- **5. Arquivos Responsáveis**: `root/etc/uci-defaults/99-ark-router-upnp`, `root/etc/hotplug.d/iface/55-ark-upnp-resync`, `root/usr/lib/ark/modules/system.sh`, `src/modules/system.js`
+- **6. Comandos e Ações**: `99-ark-router-upnp execution`, `upnp-status`, `upnp-save`, `upnp-toggle`
+- **7. Endpoints RPC**: `/usr/sbin/equipe-dashboard-control upnp-status`, `/usr/sbin/equipe-dashboard-control upnp-save`, `/usr/sbin/equipe-dashboard-control upnp-toggle`
 - **8. ACLs Necessárias**: `luci-app-equipe-dashboard`
 - **9. Dependências e Pacotes**: `miniupnpd`
 - **10. Configurações UCI**: `upnpd`
 - **11. Serviços e Daemons**: `miniupnpd`
 - **12. Dados Persistentes**: `/etc/config/upnpd`
 - **13. Dados Temporários em /tmp ou Memória**: `/var/run/miniupnpd.leases`
-- **14. Comportamento no Boot**: miniupnpd inicia sem STUN, prevenindo falha de subida com provedores CGNAT.
-- **15. Recursos que Pode Alterar**: upnpd.config.use_stun, upnpd.config.enabled
+- **14. Comportamento no Boot**: miniupnpd respeita escolha do usuário e aplica STUN Anycast e parâmetros IGDv1/IPv6 quando habilitado.
+- **15. Recursos que Pode Alterar**: upnpd.config.*
 - **16. Recursos que NÃO Pode Alterar**: regras fixas de firewall
 - **17. Relações e Dependências**: `ARK-FW-001`
 - **18. Limitações por Hardware**: Nenhuma.
-- **19. Limitações por Versão do OpenWrt**: Universal.
+- **19. Limitações por Versão do OpenWrt**: Universal (miniupnpd-nftables no fw4; miniupnpd-iptables no fw3).
 - **20. Disponibilidade nos Perfis**: `lite`, `full`
-- **21. Versão de Criação/Alteração**: `1.5.2`
-- **22. Testes Relacionados**: `tests/test_wan_matrix.py`
+- **21. Versão de Criação/Alteração**: `2.2.20`
+- **22. Testes Relacionados**: `tests/test_wan_matrix.py`, `tests/test_firewall_engine.py`
 - **23. Necessidade de Validação em Hardware Real**: `Não (validável integralmente no laboratório virtual)`
 
 ### `ARK-FW-006` — Guarda Observacional do Firewall (ark-firewall-guard)
@@ -729,7 +729,7 @@ flowchart TD
 - **2. Nome**: Motor de Controle de Bufferbloat Smart Queue Management (CAKE)
 - **3. Objetivo**: Controlar filas sob carga com CAKE ou HFSC e FQ-CoDel, preservando propriedade das raízes, parâmetros de enquadramento e estado anterior do offload.
 - **4. Estado Atual**: `funcional`
-- **5. Arquivos Responsáveis**: `root/usr/lib/ark/modules/sqm.sh`, `root/usr/lib/ark/common.sh`, `root/usr/lib/ark/qos-resources.sh`, `root/usr/lib/ark/qos-ingress.sh`, `root/etc/init.d/ark-hardware-tune`, `root/usr/lib/sqm/ark_hfsc_fqcodel.qos`, `src/modules/network.js`
+- **5. Arquivos Responsáveis**: `root/usr/lib/ark/modules/sqm.sh`, `root/usr/lib/ark/common.sh`, `root/usr/lib/ark/hw-tune.sh`, `root/usr/lib/ark/qos-resources.sh`, `root/usr/lib/ark/qos-ingress.sh`, `root/etc/init.d/ark-hardware-tune`, `root/etc/nftables.d/15-ark-dscp-priority.nft`, `root/etc/sysctl.d/99-ark-conntrack.conf`, `root/etc/hotplug.d/net/90-ark-rps-tune`, `root/usr/lib/sqm/ark_hfsc_fqcodel.qos`, `src/modules/network.js`
 - **6. Comandos e Ações**: `sqm-toggle`, `sqm-save`, `sqm-save-v2`, `sqm-apply-upload-only`, `sqm-engine-select`, `sqm-resource-plan`, `sqm-autorate-toggle`, `sqm-autorate-step`, `sqm-autorate-status`
 - **7. Endpoints RPC**: `/usr/sbin/equipe-dashboard-control sqm-*`
 - **8. ACLs Necessárias**: `luci-app-equipe-dashboard`
@@ -1627,6 +1627,33 @@ flowchart TD
 - **21. Versão de Criação/Alteração**: `2.2.18`
 - **22. Testes Relacionados**: `tests/test_netwatch.py`
 - **23. Necessidade de Validação em Hardware Real**: `Não (validável integralmente no laboratório virtual)`
+
+### `ARK-DIAG-005` — Painel Dedicado de Telemetria em Tempo Real Zero-Fork e Polling Escalonado
+- **1. Identificador**: `ARK-DIAG-005`
+- **2. Nome**: Painel Dedicado de Telemetria em Tempo Real Zero-Fork e Polling Escalonado
+- **3. Objetivo**: Disponibilizar página sob demanda em `Status -> Telemetria em Tempo Real` (`admin/status/ark-telemetry`) com leitura direta em C pelo `rpcd` (`/proc/stat` por núcleo e `SoftIRQ`, `/proc/meminfo`, `/proc/net/dev` + PPS + reconciliação de offload `PPE`/`WED`, `Conntrack`, sensores térmicos e rádios Wi-Fi sem scan) e otimizar o polling do dashboard principal com camada lenta (15s/30s) e recuo progressivo por inatividade.
+- **4. Estado Atual**: `funcional`
+- **5. Arquivos Responsáveis**: `root/www/luci-static/resources/view/equipe-dashboard/telemetry.js`, `root/www/luci-static/resources/view/equipe-dashboard/telemetry.css`, `root/usr/share/luci/menu.d/luci-app-equipe-dashboard.json`, `root/usr/share/rpcd/acl.d/luci-app-equipe-dashboard.json`, `root/usr/lib/ark/modules/system_hardware_leds.sh`, `root/usr/lib/ark/modules/network.sh`, `root/usr/sbin/equipe-dashboard-control`, `src/modules/lifecycle.js`
+- **6. Comandos e Ações**: `system-hardware-info`, `system-processes-telemetry`, `lan-status`
+- **7. Endpoints RPC**: `/proc/stat`, `/proc/meminfo`, `/proc/net/dev`, `/proc/uptime`, `/proc/loadavg`, `/proc/sys/net/netfilter/nf_conntrack_count`, `/usr/sbin/equipe-dashboard-control system-hardware-info`
+- **8. ACLs Necessárias**: `luci-app-equipe-dashboard`
+- **9. Dependências e Pacotes**: `rpcd`, `iwinfo`
+- **10. Configurações UCI**: `equipe_dashboard`, `network`, `wireless` (somente leitura)
+- **11. Serviços e Daemons**: Nenhum (execução sob demanda no navegador; custo zero quando fechada ou em segundo plano)
+- **12. Dados Persistentes**: Nenhum
+- **13. Dados Temporários em /tmp ou Memória**: `/tmp/ark-lan-cache.json`, `/tmp/ark-lan-cache.ts`, `/tmp/equipe-traffic-wan.cache`, `/tmp/equipe-traffic-wan.ts`
+- **14. Comportamento no Boot**: Nenhum processo extra no boot; rota registrada via `/usr/share/luci/menu.d/luci-app-equipe-dashboard.json`.
+- **15. Recursos que Pode Alterar**: Nenhum (100% observacional somente leitura)
+- **16. Recursos que NÃO Pode Alterar**: configurações UCI, regras de firewall `fw4`/`fw3`, interfaces de rede WAN/LAN
+- **17. Relações e Dependências**: `ARK-UI-001`, `ARK-DIAG-001`, `ARK-SYS-008`, `ARK-HIST-001`
+- **18. Limitações por Hardware**: Sensores térmicos e `cpufreq` aparecem apenas quando expostos pelo kernel/SoC; hardware econômico (`1` núcleo, `MIPS` ou `<= 140 MB` RAM) inicia em cadência de `2s`.
+- **19. Limitações por Versão do OpenWrt**: Compatível com OpenWrt 19.07 a 25.x+ (`rpcd`/`ubus` nativos).
+- **20. Disponibilidade nos Perfis**: `lite`, `full`
+- **21. Versão de Criação/Alteração**: `2.2.21`
+- **22. Testes Relacionados**: `tests/test_realtime_telemetry.py`
+- **23. Necessidade de Validação em Hardware Real**: `Não (validável integralmente no laboratório virtual)`
+
+### `ARK-SYS-001` — Gerenciador de Nomes Amigáveis de Dispositivos (Aliases)
 - **1. Identificador**: `ARK-SYS-001`
 - **2. Nome**: Gerenciador de Nomes Amigáveis de Dispositivos (Aliases)
 - **3. Objetivo**: 'Atribuir apelidos customizados (ex: ''TV Sala'', ''Celular João'') aos endereços MAC para fácil identificação visual em todo o sistema.'
@@ -2127,11 +2154,11 @@ Os seguintes diretórios residem estritamente em memória RAM para prevenir desg
 
 | Categoria de Status | Quantidade de Funcionalidades | Percentual |
 | :--- | :---: | :---: |
-| **Aprovadas e Funcionais no Lab Virtual** | **72** | **96.0%** |
-| **Corrigidas durante a Auditoria e Aprovadas** | **2** | **2,7%** |
-| **Simuladas (Aguardando Validação em Hardware Real)** | **3** (`ARK-WIFI-006`, `ARK-WIFI-009`, `ARK-HW-001`) | **4.0%** |
+| **Aprovadas e Funcionais no Lab Virtual** | **73** | **96.1%** |
+| **Corrigidas durante a Auditoria e Aprovadas** | **2** | **2,6%** |
+| **Simuladas (Aguardando Validação em Hardware Real)** | **3** (`ARK-WIFI-006`, `ARK-WIFI-009`, `ARK-HW-001`) | **3,9%** |
 | **Falhas Não Resolvidas** | **0** | **0,0%** |
-| **Total Auditado** | **75** | **100,0%** |
+| **Total Auditado** | **76** | **100,0%** |
 
 > [!IMPORTANT]
 > A aprovação no laboratório virtual não autoriza automaticamente deploy em roteador físico.

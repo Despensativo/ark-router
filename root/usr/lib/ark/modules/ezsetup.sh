@@ -335,14 +335,30 @@ ark_feature_toggle_internal() {
 				[ "$wan_count" -gt 0 ] || { echo 'Nenhuma WAN ativa encontrada' >&2; return 3; }
 				ark_sqm_disable_stale_queues "$active_sections"
 				uci commit sqm || return 1
-				"${ARK_ROOT}/etc/init.d/sqm" enable >/dev/null 2>&1 || return 1
-				ark_sqm_restart_checked || return 1
+				local _prev_sqm_en _prev_sqm_udis
+				_prev_sqm_en="$(uci -q get equipe_dashboard.sqm.enabled 2>/dev/null || printf '__unset__')"
+				_prev_sqm_udis="$(uci -q get equipe_dashboard.sqm.user_disabled 2>/dev/null || printf '__unset__')"
+				ark_sqm_sync_feature_state 1 || return 1
+				if ! "${ARK_ROOT}/etc/init.d/sqm" enable >/dev/null 2>&1 || ! ark_sqm_restart_checked; then
+					[ "$_prev_sqm_en" = "__unset__" ] && uci -q delete equipe_dashboard.sqm.enabled || uci -q set "equipe_dashboard.sqm.enabled=$_prev_sqm_en"
+					[ "$_prev_sqm_udis" = "__unset__" ] && uci -q delete equipe_dashboard.sqm.user_disabled || uci -q set "equipe_dashboard.sqm.user_disabled=$_prev_sqm_udis"
+					uci -q commit equipe_dashboard 2>/dev/null || true
+					return 1
+				fi
 				sync_sqm_flow_offload || return 1
 				ark_promote_cake_mq || return 1
 			else
+				local _prev_sqm_en _prev_sqm_udis
+				_prev_sqm_en="$(uci -q get equipe_dashboard.sqm.enabled 2>/dev/null || printf '__unset__')"
+				_prev_sqm_udis="$(uci -q get equipe_dashboard.sqm.user_disabled 2>/dev/null || printf '__unset__')"
+				ark_sqm_sync_feature_state 0 || return 1
 				if [ -x "${ARK_ROOT}/etc/init.d/sqm" ]; then
-					"${ARK_ROOT}/etc/init.d/sqm" stop >/dev/null 2>&1 || return 1
-					"${ARK_ROOT}/etc/init.d/sqm" disable >/dev/null 2>&1 || return 1
+					if ! "${ARK_ROOT}/etc/init.d/sqm" stop >/dev/null 2>&1 || ! "${ARK_ROOT}/etc/init.d/sqm" disable >/dev/null 2>&1; then
+						[ "$_prev_sqm_en" = "__unset__" ] && uci -q delete equipe_dashboard.sqm.enabled || uci -q set "equipe_dashboard.sqm.enabled=$_prev_sqm_en"
+						[ "$_prev_sqm_udis" = "__unset__" ] && uci -q delete equipe_dashboard.sqm.user_disabled || uci -q set "equipe_dashboard.sqm.user_disabled=$_prev_sqm_udis"
+						uci -q commit equipe_dashboard 2>/dev/null || true
+						return 1
+					fi
 				fi
 				for s in $(uci -q show sqm 2>/dev/null | awk -F'[.=]' '$3=="queue"{print $2}'); do
 					uci -q set "sqm.${s}.enabled=0" || return 1
@@ -352,7 +368,6 @@ ark_feature_toggle_internal() {
 				# ingress/qdiscs/IFBs: podem pertencer a VPN, QoS ou terceiros.
 				sync_sqm_flow_offload 2>/dev/null || true
 			fi
-			ark_sqm_sync_feature_state "$desired" || return 1
 			;;
 		mwan3)
 			if [ "$desired" = "1" ]; then
@@ -1505,17 +1520,17 @@ handle_ezsetup() {
 				guest2="$guest_ssid"; guest5="$guest_ssid"
 			fi
 			radio2="$(wifi_radio_2g)"; radio5="$(wifi_radio_5g)"
-			[ -n "$radio2" ] || { echo 'Radio 2,4 GHz nao encontrado' >&2; exit 3; }
-			[ -n "$radio5" ] || radio5="$radio2"
-			ez_apply_wifi_iface default_radio0 "$radio2" lan "$main2" "${key2:-$main_key}" 0
-			ez_apply_wifi_iface default_radio1 "$radio5" lan "$main5" "${key5:-$main_key}" 0
+			[ -n "$radio2" ] || [ -n "$radio5" ] || { echo 'Nenhum radio Wi-Fi encontrado' >&2; exit 3; }
+			[ "$radio5" != "$radio2" ] || radio5=''
+			[ -n "$radio2" ] && ez_apply_wifi_iface default_radio0 "$radio2" lan "$main2" "${key2:-$main_key}" 0
+			[ -n "$radio5" ] && ez_apply_wifi_iface default_radio1 "$radio5" lan "$main5" "${key5:-$main_key}" 0
 			if [ "$guest_enabled" = 1 ]; then
 				ez_apply_guest_network 1
-				ez_apply_wifi_iface guest_radio0 "$radio2" guest "$guest2" "$guest_key" 0
-				ez_apply_wifi_iface guest_radio1 "$radio5" guest "$guest5" "$guest_key" 0
+				[ -n "$radio2" ] && ez_apply_wifi_iface guest_radio0 "$radio2" guest "$guest2" "$guest_key" 0
+				[ -n "$radio5" ] && ez_apply_wifi_iface guest_radio1 "$radio5" guest "$guest5" "$guest_key" 0
 			else
-				ez_apply_wifi_iface guest_radio0 "$radio2" guest "$guest2" "${guest_key:-$main_key}" 1
-				ez_apply_wifi_iface guest_radio1 "$radio5" guest "$guest5" "${guest_key:-$main_key}" 1
+				[ -n "$radio2" ] && ez_apply_wifi_iface guest_radio0 "$radio2" guest "$guest2" "${guest_key:-$main_key}" 1
+				[ -n "$radio5" ] && ez_apply_wifi_iface guest_radio1 "$radio5" guest "$guest5" "${guest_key:-$main_key}" 1
 				ez_apply_guest_network 0
 			fi
 			uci commit wireless

@@ -68,6 +68,8 @@ run rm -f /usr/share/luci/menu.d/luci-app-equipe-dashboard.json
 run rm -f /usr/share/rpcd/acl.d/luci-app-equipe-dashboard.json
 run rm -f /www/luci-static/resources/view/equipe-dashboard/overview.js
 run rm -f /www/luci-static/resources/view/equipe-dashboard/overview.css
+run rm -f /www/luci-static/resources/view/equipe-dashboard/telemetry.js
+run rm -f /www/luci-static/resources/view/equipe-dashboard/telemetry.css
 run rmdir /www/luci-static/resources/view/equipe-dashboard 2>/dev/null || true
 run rm -rf /tmp/ark-speedtest /tmp/ark-speedtest-download /tmp/ark-speedtest-*.json /tmp/ark-speedtest-*.log /tmp/ark-speedtest-*.status
 run rm -f /tmp/equipe-dashboard-install-*.log /tmp/equipe-dashboard-install-*.status

@@ -1030,6 +1030,216 @@ const systemMethods = {
 			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':function(){window.clearInterval(timer);ui.hideModal();}},['Cancelar']),' ',finalButton])
 		]);
 	},
+	natCard: function() {
+		const self = this;
+		const pillEl = E('span', { id: 'ex-nat-grade-pill', class: 'ex-pill standby' }, ['CONSULTANDO…']);
+		const summaryEl = E('p', { class: 'ex-muted', style: 'margin: 6px 0 12px; line-height: 1.45; font-size: 13px;' }, [
+			'Exibe o estado real do motor NAT do roteador, detecta CGNAT ou Double NAT na WAN e controla o Full Cone NAT (quando suportado pelo kernel).'
+		]);
+
+		const metricsGrid = E('div', { class: 'ex-grid ex-grid-2', style: 'gap: 10px; margin-bottom: 12px;' }, [
+			E('div', { style: 'background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px; min-width: 0;' }, [
+				E('small', { class: 'ex-muted', style: 'display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px;' }, ['Endereço WAN & Escopo']),
+				E('strong', { id: 'ex-nat-wan-val', style: 'display: block; font-size: 14px; color: #f8fafc; word-break: break-word;' }, ['Verificando interface WAN…']),
+				E('small', { id: 'ex-nat-wan-sub', class: 'ex-muted', style: 'display: block; margin-top: 3px; font-size: 12px; line-height: 1.35;' }, ['Aguardando leitura da topologia IPv4/IPv6'])
+			]),
+			E('div', { style: 'background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px; min-width: 0;' }, [
+				E('small', { class: 'ex-muted', style: 'display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px;' }, ['Motor NAT Ativo']),
+				E('strong', { id: 'ex-nat-engine-val', style: 'display: block; font-size: 14px; color: #f8fafc; word-break: break-word;' }, ['Analisando firewall…']),
+				E('small', { id: 'ex-nat-engine-sub', class: 'ex-muted', style: 'display: block; margin-top: 3px; font-size: 12px; line-height: 1.35;' }, ['Verificando EIM, UPnP, DMZ e suporte a Full Cone'])
+			])
+		]);
+
+		const alertsBox = E('div', { id: 'ex-nat-alerts', style: 'display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px;' });
+		const fullconeWrap = E('div', { id: 'ex-nat-fullcone-wrap', style: 'margin-bottom: 12px;' });
+
+		const stunBtn = E('button', {
+			id: 'ex-nat-stun-btn',
+			type: 'button',
+			class: 'btn cbi-button cbi-button-neutral',
+			style: 'min-height: 40px; font-weight: 700; border-radius: 10px; padding: 8px 16px;',
+			click: function() { self.runNatStunProbe(); }
+		}, ['🔍 Testar NAT ao Vivo (STUN)']);
+		const stunResultEl = E('div', { id: 'ex-nat-stun-result', class: 'ex-muted', style: 'font-size: 12.5px; line-height: 1.45; margin-top: 8px;' }, [
+			'Executa uma sondagem UDP STUN em tempo real para conferir IP externo e mapeamento de porta.'
+		]);
+
+		const stunBox = E('div', { style: 'background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px;' }, [
+			E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;' }, [
+				E('strong', { style: 'font-size: 13px; color: #e2e8f0;' }, ['📡 Diagnóstico STUN em Tempo Real']),
+				stunBtn
+			]),
+			stunResultEl
+		]);
+
+		window.setTimeout(function() { self.updateNatStatus(); }, 180);
+
+		const titleActions = E('div', { class: 'ex-card-title-actions' }, [pillEl]);
+		const natTitle = E('div', { class: 'ex-card-title' }, [
+			E('div', {}, [
+				E('span', { class: 'ex-kicker' }, ['REDE & JOGOS • MOTOR DE TRADUÇÃO DE ENDEREÇOS']),
+				E('h3', {}, ['🌐 Motor NAT & Full Cone (NAT Aberto)'])
+			]),
+			titleActions
+		]);
+		const natBody = E('div', { class: 'ex-card-collapse-body' }, [
+			E('div', { class: 'ex-card-collapse-inner' }, [
+				summaryEl,
+				metricsGrid,
+				alertsBox,
+				fullconeWrap,
+				stunBox
+			])
+		]);
+		const natCardEl = E('section', { class: 'ex-card ex-nat-card', style: 'margin-bottom: 20px;' }, [
+			natTitle,
+			natBody
+		]);
+		const natAccordion = setupCardAccordion({
+			id: 'nat',
+			cardEl: natCardEl,
+			titleEl: natTitle,
+			bodyEl: natBody,
+			isActive: true
+		});
+		titleActions.appendChild(natAccordion.expandBtn);
+		self._natAccordion = natAccordion;
+		return natCardEl;
+	},
+	updateNatStatus: function() {
+		const self = this;
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['nat-status']).then(function(r) {
+			let st = {};
+			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
+			const gradeMap = {
+				FULL_CONE_NAT1: { label: 'FULL CONE (NAT1)', cls: 'online' },
+				OPEN_NAT: { label: 'NAT ABERTO', cls: 'online' },
+				MODERATE_CONE: { label: 'CONE ESTÁVEL (EIM)', cls: 'standby' },
+				RESTRICTED: { label: 'NAT RESTRITO', cls: 'standby' },
+				DOUBLE_NAT: { label: 'NAT DUPLO (ONT)', cls: 'offline' },
+				CGNAT: { label: 'BLOQUEADO (CGNAT)', cls: 'offline' },
+				NO_WAN: { label: 'SEM WAN IPv4', cls: 'neutral' }
+			};
+			const g = gradeMap[st.effective_nat_grade] || { label: 'NAT PADRÃO', cls: 'standby' };
+			const pill = document.getElementById('ex-nat-grade-pill');
+			if (pill) {
+				pill.className = 'ex-pill ' + g.cls;
+				pill.textContent = g.label;
+			}
+
+			const wanVal = document.getElementById('ex-nat-wan-val');
+			const wanSub = document.getElementById('ex-nat-wan-sub');
+			const scopeLabels = { public: 'IPv4 Público', private: 'Double NAT (ONT em roteador)', cgnat: 'CGNAT (100.64.0.0/10)', none: 'Sem IPv4 na WAN' };
+			if (wanVal) wanVal.textContent = (st.wan_ip || '—') + ' • ' + (scopeLabels[st.wan_scope] || 'Desconhecido');
+			if (wanSub) wanSub.textContent = st.wan_ipv6 ? 'IPv6 global ativo na WAN (ajuda jogos/P2P com pilha dupla)' : 'Sem endereço IPv6 global ativo na WAN';
+
+			const engVal = document.getElementById('ex-nat-engine-val');
+			const engSub = document.getElementById('ex-nat-engine-sub');
+			const fcEng = st.kernel_fullcone_engine || 'none';
+			if (engVal) {
+				if (st.kernel_fullcone_active) {
+					engVal.textContent = 'Full Cone Kernel (' + fcEng + ')';
+				} else if (st.eim_persistent_active) {
+					engVal.textContent = 'OpenWrt Oficial • Cone EIM (persistent)';
+				} else {
+					engVal.textContent = (st.fw_engine || 'fw4').toUpperCase() + ' • NAT Padrão';
+				}
+			}
+			if (engSub) {
+				const parts = [];
+				if (st.eim_persistent_active) parts.push('UDP EIM ativo');
+				if (st.upnp_active) parts.push(st.igdv1_enabled ? 'UPnP + IGDv1' : 'UPnP ativo');
+				if (st.dmz_active) parts.push('DMZ -> ' + (st.dmz_dest_ip || 'LAN'));
+				if (!parts.length) parts.push('Ative UPnP/IGDv1 ou DMZ para abrir portas automaticamente');
+				engSub.textContent = parts.join(' • ');
+			}
+
+			const alertsEl = document.getElementById('ex-nat-alerts');
+			if (alertsEl) {
+				alertsEl.innerHTML = '';
+				const addAlert = function(bg, bd, color, text) {
+					alertsEl.appendChild(E('div', {
+						style: 'padding: 10px 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.4; background:' + bg + '; border: 1px solid ' + bd + '; color:' + color + ';'
+					}, [text]));
+				};
+				if (st.wan_scope === 'cgnat') addAlert('rgba(239,68,68,0.12)', 'rgba(239,68,68,0.38)', '#fecaca', '⚠️ CGNAT detectado na WAN: a operadora bloqueia conexões de entrada. Nenhuma regra local garante NAT Aberto sem IPv4 público ou IPv6.');
+				if (st.wan_scope === 'private') addAlert('rgba(245,158,11,0.12)', 'rgba(245,158,11,0.38)', '#fde68a', '⚠️ Double NAT detectado: a WAN recebeu IP privado da ONT/modem. Coloque a ONT em Bridge ou configure DMZ nela apontando para este roteador.');
+				if (st.dmz_upnp_conflict) addAlert('rgba(245,158,11,0.12)', 'rgba(245,158,11,0.38)', '#fde68a', '⚠️ DMZ e UPnP ativos juntos: múltiplos consoles podem disputar a mesma porta (ex.: UDP 3074). Prefira apenas UPnP + IGDv1 para 2+ consoles.');
+				if (st.offload_conflict) addAlert('rgba(245,158,11,0.12)', 'rgba(245,158,11,0.38)', '#fde68a', '⚠️ Conflito com Flow Offloading: a aceleração fast-path está ativa junto ao Full Cone do kernel e pode contornar o mapeamento.');
+			}
+
+			const fcWrap = document.getElementById('ex-nat-fullcone-wrap');
+			if (fcWrap) {
+				fcWrap.innerHTML = '';
+				if (st.kernel_fullcone_supported) {
+					const curMode = st.kernel_fullcone_active ? ((st.fw_engine === 'fw4' && fcEng === 'nft_fullcone') ? Number(st.fw4_fullcone_mode || 1) : 1) : 0;
+					const mkBtn = function(modeVal, label) {
+						const active = curMode === modeVal;
+						return E('button', {
+							type: 'button',
+							class: 'btn cbi-button ' + (active ? 'cbi-button-positive' : 'cbi-button-neutral'),
+							style: 'min-height: 40px; font-weight: 700; border-radius: 8px; padding: 6px 12px;',
+							click: function() { self.setNatFullconeMode(modeVal); }
+						}, [label]);
+					};
+					const btns = [mkBtn(0, 'Desativado (Cone EIM)')];
+					if (st.fw_engine === 'fw4' && fcEng === 'nft_fullcone') {
+						btns.push(mkBtn(2, 'Full Cone Seguro (Modo 2)'));
+						btns.push(mkBtn(1, 'Full Cone Global (Modo 1)'));
+					} else {
+						btns.push(mkBtn(1, 'Ativar Full Cone'));
+					}
+					fcWrap.appendChild(E('div', { style: 'background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px;' }, [
+						E('strong', { style: 'display: block; font-size: 13px; color: #e2e8f0; margin-bottom: 8px;' }, ['🚀 Modo Full Cone no Kernel', ' (' + fcEng + ')']),
+						E('div', { style: 'display: flex; flex-wrap: wrap; gap: 8px;' }, btns)
+					]));
+				} else {
+					fcWrap.appendChild(E('div', { style: 'padding: 10px 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.45; background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); color: #cbd5e1;' }, [
+						'ℹ️ Este firmware OpenWrt oficial não inclui kmod-nft-fullcone nem einat-ebpf no kernel. O ARK já entrega o máximo do kernel oficial (Cone EIM persistent + UPnP IGDv1/PCP + DMZ). Para NAT1 estrito em testes STUN, utilize ImmortalWrt ou build com einat-ebpf.'
+					]));
+				}
+			}
+		}).catch(function() {});
+	},
+	setNatFullconeMode: function(modeVal) {
+		const self = this;
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['nat-fullcone-set', String(modeVal)]).then(function(r) {
+			if (r.code) throw new Error(r.stderr || 'Falha ao aplicar modo Full Cone');
+			ui.addNotification(null, E('p', {}, ['Modo Full Cone atualizado com sucesso.']));
+			return self.updateNatStatus();
+		}).catch(function(e) {
+			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+		});
+	},
+	runNatStunProbe: function() {
+		const btn = document.getElementById('ex-nat-stun-btn');
+		const out = document.getElementById('ex-nat-stun-result');
+		if (btn) { btn.disabled = true; btn.textContent = '⏳ Testando STUN…'; }
+		if (out) out.textContent = 'Consultando servidores STUN externos via UDP…';
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['nat-stun-probe']).then(function(r) {
+			if (btn) { btn.disabled = false; btn.textContent = '🔍 Testar NAT ao Vivo (STUN)'; }
+			let res = {};
+			try { res = JSON.parse(r.stdout || '{}'); } catch(e) {}
+			if (!out) return;
+			if (!res.ok) {
+				out.style.color = '#fca5a5';
+				out.textContent = res.error || r.stderr || 'Não foi possível concluir a sondagem STUN.';
+				return;
+			}
+			const mapDesc = res.mapping_behavior === 'EIM'
+				? 'Cone EIM (porta externa preservada entre destinos)'
+				: (res.mapping_behavior === 'EDM_SYMMETRIC' ? 'Simétrico (porta externa muda por destino)' : (res.mapping_behavior || 'Parcial'));
+			out.style.color = res.behind_upstream_nat ? '#fde68a' : '#86efac';
+			out.textContent = 'IP Externo STUN: ' + (res.external_ip || '—') +
+				(res.external_port ? (':' + res.external_port) : '') +
+				' • Mapeamento: ' + mapDesc +
+				' • Upstream: ' + (res.behind_upstream_nat ? 'NAT acima do roteador (CGNAT/ONT)' : 'Direto na WAN') +
+				' (' + (res.probe_method || 'stun') + ')';
+		}).catch(function(e) {
+			if (btn) { btn.disabled = false; btn.textContent = '🔍 Testar NAT ao Vivo (STUN)'; }
+			if (out) { out.style.color = '#fca5a5'; out.textContent = e.message || 'Erro ao executar teste STUN.'; }
+		});
+	},
 	upnpCard: function() {
 		const self = this;
 		const f = (this.feature && this.feature('upnp')) || {};
@@ -1046,7 +1256,7 @@ const systemMethods = {
 			class: 'ex-muted',
 			style: 'margin: 6px 0 12px; line-height: 1.45; font-size: 13px;'
 		}, [
-			'Permite que consoles (PlayStation, Xbox, Nintendo Switch), PCs Gamer (Steam, Call of Duty, EA) e clientes P2P/BitTorrent abram portas dinamicamente no firewall para alcançar NAT Tipo 1 / Aberto sem redirecionamento manual.'
+			'Permite que consoles (PlayStation, Xbox, Nintendo Switch), PCs Gamer (Steam, Call of Duty, EA) e clientes P2P/BitTorrent abram portas dinamicamente no firewall para alcançar NAT Aberto com IPv4 público na WAN, sem redirecionamento manual.'
 		]);
 
 		const enableInput = E('input', {
@@ -1089,7 +1299,23 @@ const systemMethods = {
 		});
 		stunInput.checked = true;
 
-		[enableInput, secureInput, igdInput, natpmpInput, stunInput].forEach(function(inp) {
+		const igdv1Input = E('input', {
+			id: 'ex-upnp-igdv1-toggle',
+			type: 'checkbox',
+			switch: '',
+			'aria-label': 'Compatibilidade Consoles (IGDv1)'
+		});
+		igdv1Input.checked = false;
+
+		const ipv6PinholesInput = E('input', {
+			id: 'ex-upnp-ipv6-toggle',
+			type: 'checkbox',
+			switch: '',
+			'aria-label': 'Pinholes IPv6 (UPnP / PCP)'
+		});
+		ipv6PinholesInput.checked = true;
+
+		[enableInput, secureInput, igdInput, natpmpInput, stunInput, igdv1Input, ipv6PinholesInput].forEach(function(inp) {
 			inp.addEventListener('change', function() {
 				self.saveUpnpSettings(true);
 			});
@@ -1211,6 +1437,18 @@ const systemMethods = {
 					'ex-upnp-natpmp-desc',
 					'Padrão para Apple (macOS/iOS), Nintendo Switch e P2P moderno',
 					natpmpInput
+				),
+				makeToggleItem(
+					'Compatibilidade Consoles (IGDv1)',
+					'ex-upnp-igdv1-desc',
+					'Força protocolo IGDv1 para Xbox (Teredo), PS3, Switch e jogos legados que falham no IGDv2',
+					igdv1Input
+				),
+				makeToggleItem(
+					'Pinholes IPv6 (UPnP / PCP)',
+					'ex-upnp-ipv6-desc',
+					'Permite abertura segura de portas IPv6 no firewall para consoles e jogos com pilha dupla',
+					ipv6PinholesInput
 				)
 			]),
 			E('div', {
@@ -1433,6 +1671,12 @@ const systemMethods = {
 			const stunToggle = document.getElementById('ex-upnp-stun-toggle');
 			if (stunToggle && st.use_stun !== undefined) stunToggle.checked = !!st.use_stun;
 
+			const igdv1Toggle = document.getElementById('ex-upnp-igdv1-toggle');
+			if (igdv1Toggle && st.igdv1 !== undefined) igdv1Toggle.checked = !!st.igdv1;
+
+			const ipv6Toggle = document.getElementById('ex-upnp-ipv6-toggle');
+			if (ipv6Toggle && st.ipv6_pinholes !== undefined) ipv6Toggle.checked = !!st.ipv6_pinholes;
+
 			const cleanInp = document.getElementById('ex-upnp-clean-interval');
 			if (cleanInp && st.clean_ruleset_interval) cleanInp.value = String(st.clean_ruleset_interval);
 
@@ -1534,6 +1778,8 @@ const systemMethods = {
 		const igdToggle = document.getElementById('ex-upnp-igd-toggle');
 		const natpmpToggle = document.getElementById('ex-upnp-natpmp-toggle');
 		const stunToggle = document.getElementById('ex-upnp-stun-toggle');
+		const igdv1Toggle = document.getElementById('ex-upnp-igdv1-toggle');
+		const ipv6Toggle = document.getElementById('ex-upnp-ipv6-toggle');
 		const cleanInp = document.getElementById('ex-upnp-clean-interval');
 		const portInp = document.getElementById('ex-upnp-listen-port');
 		const stunHostInp = document.getElementById('ex-upnp-stun-host');
@@ -1546,6 +1792,8 @@ const systemMethods = {
 		const enableNatpmp = (natpmpToggle && !natpmpToggle.checked) ? '0' : '1';
 		const secureMode = (secureToggle && !secureToggle.checked) ? '0' : '1';
 		const useStun = (stunToggle && !stunToggle.checked) ? '0' : '1';
+		const igdv1 = (igdv1Toggle && igdv1Toggle.checked) ? '1' : '0';
+		const ipv6Pinholes = (ipv6Toggle && !ipv6Toggle.checked) ? '0' : '1';
 		const stunHost = (stunHostInp && stunHostInp.value.trim()) || 'stun.cloudflare.com';
 		const cleanInterval = (cleanInp && cleanInp.value.trim()) || '600';
 		const listenPort = (portInp && portInp.value.trim()) || '5000';
@@ -1568,7 +1816,9 @@ const systemMethods = {
 			cleanInterval,
 			listenPort,
 			downMbps,
-			upMbps
+			upMbps,
+			igdv1,
+			ipv6Pinholes
 		]).then(function(r) {
 			if (saveBtn && !silentToggle) {
 				saveBtn.disabled = false;
@@ -1583,6 +1833,7 @@ const systemMethods = {
 				if (f) f.active = (enabled === '1');
 				self.applyFeatureVisibilityAndLifecycle(self.dashboardRoot);
 			}
+			if (typeof self.updateNatStatus === 'function') self.updateNatStatus();
 			return self.updateUpnpStatus();
 		}).catch(function(e) {
 			if (saveBtn && !silentToggle) {
@@ -2777,7 +3028,8 @@ const systemMethods = {
 				sectionBlock('Memória RAM', '💾', memRows),
 				sectionBlock('Maiores Consumidores de RAM (Memória Real RSS)', '⚡', [
 					topProcContainer,
-					E('div', { style: 'margin-top:8px;text-align:right;' }, [
+					E('div', { style: 'margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;' }, [
+						E('a', { class: 'ex-mini-button', href: (typeof L !== 'undefined' && L.url) ? L.url('admin/status/ark-telemetry') : '/cgi-bin/luci/admin/status/ark-telemetry', style: 'text-decoration:none;' }, [_t('Abrir Telemetria em Tempo Real ➔')]),
 						E('a', { class: 'ex-mini-button', href: '/cgi-bin/luci/admin/status/processes', style: 'text-decoration:none;' }, ['Ver Tabela Completa de Processos ➔'])
 					])
 				]),
@@ -3050,6 +3302,7 @@ const systemMethods = {
 			])
 		]);
 
+		const isSat = isSatelliteOrAp(this.currentData || this.capabilities);
 		const bulkKeys=['sqm','mwan3','nlbwmon','upnp'].filter(L.bind(function(key){const f=this.feature(key)||{};return !f.installed&&f.installable&&!(isSat&&(key==='sqm'||key==='mwan3'||key==='speedify'||key==='upnp'||key==='adblock'||key==='nlbwmon'));},this));
 		const bulkPanel=E('section',{class:'ex-cleanup-entry'},[E('div',{},[E('strong',{},['Instalação rápida']),E('small',{class:'ex-muted'},[bulkKeys.length?('Instala todos os recursos leves faltantes: '+bulkKeys.map(function(k){return (FEATURE_META[k]&&FEATURE_META[k].name)||k;}).join(', ')):'Todos os recursos leves compatíveis já estão instalados ou indisponíveis neste roteador.'])]),E('button',{class:'ex-mini-button','click':L.bind(this.installMissingFeatures,this,bulkKeys),disabled:!bulkKeys.length ? '' : null},['Instalar tudo'])]);
 		const ipv6Panel=E('section',{class:'ex-cleanup-entry'},[

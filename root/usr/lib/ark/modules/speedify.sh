@@ -787,6 +787,7 @@ speedify_autostart_set() {
 	case "$1" in 1|on|true|enabled) value=1 ;; 0|off|false|disabled) value=0 ;; *) echo 'Valor invalido para auto recuperacao Speedify' >&2; return 2 ;; esac
 	uci -q set equipe_dashboard.speedify=feature
 	uci -q set equipe_dashboard.speedify.autostart="$value"
+	[ "$value" = 1 ] && { uci -q set equipe_dashboard.speedify.user_disabled='0'; uci -q delete equipe_dashboard.speedify.user_removed 2>/dev/null || true; }
 	uci commit equipe_dashboard
 	if [ -x /etc/init.d/ark-speedify ]; then
 		[ "$value" = 1 ] && /etc/init.d/ark-speedify enable >/dev/null 2>&1 || /etc/init.d/ark-speedify disable >/dev/null 2>&1
@@ -835,6 +836,7 @@ speedify_power_set() {
 	fi
 	case "$1" in 1|on|true|enabled) value=1 ;; 0|off|false|disabled) value=0 ;; *) echo 'Valor invalido para Speedify' >&2; return 2 ;; esac
 	if [ "$value" = 1 ]; then
+		ark_clear_feature_user_disabled speedify || true
 		uci -q set equipe_dashboard.speedify=feature
 		uci -q set equipe_dashboard.speedify.desired_state='connected'
 		uci commit equipe_dashboard

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.22
+
+- **Atualização Incremental v2.2.22 (03/12/2026)**:
+  - Painel de Telemetria em Tempo Real Zero-Fork (ARK-DIAG-005), equivalência matemática GSO/GRO + filtros IPv6 no HFSC+FQ-CoDel, CAKE-MQ/RPS/DSCP dinâmico, suporte Wi-Fi rádio único com leitura real de largura no ar (iwinfo), desativação padrão de economia de energia (ASPM/RuntimePM/USB/Wi-Fi/EEE) e janela rolante de 60s + proteção pós-boot no NetWatch.
+
 ## 2.2.21
 
 - **Atualização Incremental v2.2.21 (01/12/2026)**:

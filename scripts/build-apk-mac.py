@@ -135,7 +135,9 @@ rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
 	avail_kb="$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4; exit}' || echo 0)"
 	if [ "$avail_kb" -gt 10000 ]; then
 		if command -v apk >/dev/null 2>&1; then
-			apk add kmod-tcp-bbr ethtool >/dev/null 2>&1 && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
+			if ! (apk info -e kmod-tcp-bbr >/dev/null 2>&1 && apk info -e ethtool >/dev/null 2>&1); then
+				apk add kmod-tcp-bbr ethtool >/dev/null 2>&1 && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
+			fi
 		elif command -v opkg >/dev/null 2>&1; then
 			opkg install kmod-tcp-bbr ethtool >/dev/null 2>&1 && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
 		fi
@@ -176,7 +178,9 @@ exit 0
         os.chmod(post_deinstall, 0o755)
 
         # 6. Limpar arquivos temporários do macOS e definir permissões corretas
+        os.chmod(payload_dir, 0o755)
         for dirpath, dirnames, filenames in os.walk(payload_dir):
+            os.chmod(dirpath, 0o755)
             for f in filenames:
                 file_path = os.path.join(dirpath, f)
                 if f.startswith("._") or f == ".DS_Store":
@@ -197,12 +201,16 @@ exit 0
                 os.chmod(file_path, 0o755 if is_exec else 0o644)
 
         # 7. Executar apk mkpkg nativo gerando pacote oficial ADB (sem xattrs do macOS)
+        import grp
+        import pwd
+        import struct
         import subprocess
+        import zlib
         subprocess.run(["xattr", "-cr", payload_dir], capture_output=True)
         env = os.environ.copy()
         env["COPYFILE_DISABLE"] = "1"
         cmd = [
-            apk_bin, "mkpkg",
+            apk_bin, "mkpkg", "--xattrs=no",
             "-I", f"name:{pkg_name}",
             "-I", f"version:{pkg_version}",
             "-I", "arch:noarch",
@@ -225,6 +233,33 @@ exit 0
         if res.returncode != 0:
             print(f"ERRO ao gerar pacote {pkg_name}: {res.stderr}", file=sys.stderr)
             sys.exit(res.returncode)
+
+        # Normalizar user: root / group: root no bloco ADB 0 preservando scripts integrais
+        with open(out_file, "rb") as fh:
+            raw_apk = fh.read()
+        if raw_apk.startswith(b"ADBd"):
+            dec_apk = zlib.decompress(raw_apk[4:], -15)
+            hdr0 = struct.unpack_from("<I", dec_apk, 8)[0]
+            bsize0 = hdr0 & 0x3fffffff
+            blk0 = dec_apk[8:8 + bsize0]
+            st_p = os.stat(payload_dir)
+            u_name = pwd.getpwuid(st_p.st_uid).pw_name.encode("utf-8")
+            g_name = grp.getgrgid(st_p.st_gid).gr_name.encode("utf-8")
+            if u_name != b"root" or g_name != b"root":
+                u_tok = bytes([len(u_name)]) + u_name
+                g_tok = bytes([len(g_name)]) + g_name
+                pair = u_tok + g_tok
+                if blk0.count(pair) == 1 and len(u_name) >= 4 and len(g_name) >= 4:
+                    repl = (
+                        b"\x04root" + (b"\x00" * (len(u_name) - 4))
+                        + b"\x04root" + (b"\x00" * (len(g_name) - 4))
+                    )
+                    new_blk0 = blk0.replace(pair, repl, 1)
+                    dec_apk = dec_apk[:8] + new_blk0 + dec_apk[8 + bsize0:]
+                    comp = zlib.compressobj(9, zlib.DEFLATED, -15)
+                    with open(out_file, "wb") as fh:
+                        fh.write(b"ADBd" + comp.compress(dec_apk) + comp.flush())
+            subprocess.run([apk_bin, "verify", "--allow-untrusted", out_file], check=True, capture_output=True, env=env)
 
     print(f"  [OK] Criado pacote oficial nativo (ADB): {out_file}")
     return out_file
@@ -274,8 +309,8 @@ def main():
 
     # Create Lite aliases
     _safe_copy(lite_file, os.path.join(out_dir, f"luci-app-ark-router-lite-{pkg_version}.apk"))
-    _safe_copy(lite_file, os.path.join(out_dir, f"luci-app-ark-router-{pkg_version}-mac.apk"))
-    _safe_copy(lite_file, os.path.join(out_dir, f"luci-app-ark-router-{pkg_version}-r1.apk"))
+    _safe_copy(lite_file, os.path.join(out_dir, f"luci-app-ark-router-{version}-mac.apk"))
+    _safe_copy(lite_file, os.path.join(out_dir, f"luci-app-ark-router-{version}-r1.apk"))
     _safe_copy(lite_file, os.path.join(out_dir, "luci-app-ark-router-lite.apk"))
     _safe_copy(lite_file, os.path.join(out_dir, "luci-app-ark-router.apk"))
 
@@ -284,7 +319,7 @@ def main():
     full_file = build_apk_variant("luci-app-ark-router-full", pkg_version, FULL_DEPENDS, full_desc, is_full=True)
 
     # Create Full aliases
-    _safe_copy(full_file, os.path.join(out_dir, f"luci-app-ark-router-full-{pkg_version}-r1.apk"))
+    _safe_copy(full_file, os.path.join(out_dir, f"luci-app-ark-router-full-{version}-r1.apk"))
     _safe_copy(full_file, os.path.join(out_dir, "luci-app-ark-router-full.apk"))
 
     print("=" * 60)

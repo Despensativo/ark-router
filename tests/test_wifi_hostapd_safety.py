@@ -416,6 +416,64 @@ config usteer
         finally:
             sb.cleanup()
 
+    def test_09_single_radio_2g_channels_width_and_wifi6_status(self):
+        """Verifies single-radio 2.4GHz routers never get 5GHz channels/HT80 or false Wi-Fi 6 enabled status."""
+        sb, root, json = self._setup_usteer_sandbox()
+        try:
+            (root / "tmp").mkdir(parents=True, exist_ok=True)
+            iw_mock = root / "bin/iw"
+            iw_mock.write_text("#!/bin/sh\necho 'Wiphy phy0'\necho 'VHT Capabilities (0x038071a0):'\n", encoding="utf-8")
+            iw_mock.chmod(0o755)
+
+            with open(os.path.join(sb.etc_config, "wireless"), "w", encoding="utf-8") as f:
+                f.write("""
+config wifi-device 'radio0'
+\toption type 'mac80211'
+\toption band '2g'
+\toption channel '1'
+\toption htmode 'HT20'
+
+config wifi-iface 'default_radio0'
+\toption device 'radio0'
+\toption network 'lan'
+\toption mode 'ap'
+\toption ssid 'ARK-73-WiFi'
+\toption encryption 'psk2+ccmp'
+\toption key 'SenhaForte123'
+""")
+
+            r_auto = sb.run_control("channels", "auto")
+            self.assertEqual(r_auto.returncode, 0, r_auto.stderr)
+            self.assertEqual(sb.uci_get("wireless.radio0.channel"), "auto")
+            self.assertEqual(sb.uci_get("wireless.radio0.channels"), "1 6 11")
+            self.assertIsNone(sb.uci_get("wireless.radio0.ieee80211h"))
+
+            r_set_empty5 = sb.run_control("channels", "set", "6", "")
+            self.assertEqual(r_set_empty5.returncode, 0, r_set_empty5.stderr)
+            self.assertEqual(sb.uci_get("wireless.radio0.channel"), "6")
+
+            r_set_with5 = sb.run_control("channels", "set", "11", "36")
+            self.assertEqual(r_set_with5.returncode, 0, r_set_with5.stderr)
+            self.assertEqual(sb.uci_get("wireless.radio0.channel"), "11")
+
+            r_w20 = sb.run_control("wifi-width", "20", "")
+            self.assertEqual(r_w20.returncode, 0, r_w20.stderr)
+            self.assertEqual(sb.uci_get("wireless.radio0.htmode"), "HT20")
+
+            r_w20_with5 = sb.run_control("wifi-width", "20", "80")
+            self.assertEqual(r_w20_with5.returncode, 0, r_w20_with5.stderr)
+            self.assertEqual(sb.uci_get("wireless.radio0.htmode"), "HT20")
+
+            sb.uci_set("equipe_dashboard.wifi=settings")
+            sb.uci_set("equipe_dashboard.wifi.wifi6_accel=1")
+            r_w6 = sb.run_control("wifi-wifi6-status")
+            self.assertEqual(r_w6.returncode, 0, r_w6.stderr)
+            status = json.loads(r_w6.stdout)
+            self.assertFalse(status["supported"])
+            self.assertFalse(status["enabled"])
+        finally:
+            sb.cleanup()
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -121,10 +121,15 @@ const lifecycleMethods = {
 		if (hideModal !== false) {
 			try { ui.hideModal(); } catch(e){}
 		}
+		this._lastSlowSyncAt = 0;
+		this._lastFpSyncAt = 0;
+		this._lastStationsSyncAt = 0;
+		this._lastSurveySyncAt = 0;
+		this._lastUserActivityAt = Date.now();
 		const reqEpoch = (typeof window !== 'undefined' && window._arkTxState) ? window._arkTxState.epoch : 0;
 		return this.fetchCapabilities(true).then(L.bind(function(caps) {
 			this.capabilities = caps;
-			return this.fetchData(false).then(function(data) { return { caps: caps, data: data }; });
+			return this.fetchData(false, false).then(function(data) { return { caps: caps, data: data }; });
 		}, this)).then(L.bind(function(res) {
 			const curEpoch = (typeof window !== 'undefined' && window._arkTxState) ? window._arkTxState.epoch : 0;
 			if (curEpoch !== reqEpoch) return true;
@@ -201,8 +206,40 @@ const lifecycleMethods = {
 			this.fetchData(true)
 		]);
 	},
-	fetchData: function(isInitial) {
+	_isDevicesPanelVisible: function() {
+		if (typeof document === 'undefined') return false;
+		const sec = document.getElementById('ex-devices-section');
+		return !!(sec && !sec.classList.contains('ark-v2-panel-hidden'));
+	},
+	_isWifiPanelVisible: function() {
+		if (typeof document === 'undefined') return false;
+		const sec = document.getElementById('ex-wifi-channels-section') || document.getElementById('ex-wifi-clients-summary');
+		return !!(sec && !sec.classList.contains('ark-v2-panel-hidden'));
+	},
+	_getIdleMs: function() {
+		if (!this._lastUserActivityAt) return 0;
+		return Math.max(0, Date.now() - this._lastUserActivityAt);
+	},
+	_stopLifecycleTimers: function() {
+		if (this.refreshTimer) { window.clearTimeout(this.refreshTimer); this.refreshTimer = null; }
+		if (this.clockTimer) { window.clearInterval(this.clockTimer); this.clockTimer = null; }
+		if (this._lifecycleAbort) {
+			try { this._lifecycleAbort.abort(); } catch(e) {}
+			this._lifecycleAbort = null;
+		}
+	},
+	fetchData: function(isInitial, fastPollOnly) {
 		const self = this;
+		const nowMs = Date.now();
+		const curEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
+		const forceFull = !fastPollOnly || !!isInitial || !this.currentData || !this._cachedSlowRaw || (this._lastSlowEpoch !== curEpoch);
+		const needSlow = forceFull || !this._lastSlowSyncAt || ((nowMs - this._lastSlowSyncAt) >= 15000);
+		const devicesOpen = !!(this.devicesExpanded() || this._isDevicesPanelVisible());
+		const wifiVisible = this._isWifiPanelVisible();
+		const needFp = forceFull || !this._lastFpSyncAt || ((nowMs - this._lastFpSyncAt) >= 30000) || (devicesOpen && !this._wasDevicesOpenForFp);
+		const needStations = forceFull || devicesOpen || !this._lastStationsSyncAt || ((nowMs - this._lastStationsSyncAt) >= 15000);
+		const needSurvey = !isInitial && !this.isEconomicHardware(this.currentData) && (forceFull || wifiVisible || !this._lastSurveySyncAt || ((nowMs - this._lastSurveySyncAt) >= 30000));
+		const skipIdlePing = !!fastPollOnly && (this._getIdleMs() >= 900000);
 		const isApMode = (this.capabilities && (this.capabilities.network_mode === 'ap' || this.capabilities.network_mode === 'hub')) ||
 			(typeof window !== 'undefined' && window._arkCapabilities && (window._arkCapabilities.network_mode === 'ap' || window._arkCapabilities.network_mode === 'hub')) ||
 			(this.currentData && this.currentData.networkConfig && this.currentData.networkConfig.lan && this.currentData.networkConfig.lan.proto === 'dhcp');
@@ -218,35 +255,58 @@ const lifecycleMethods = {
 			}), {})
 			: Promise.resolve((this.currentData && this.currentData.mwan) || {});
 		const hasNlbwmon = !(this.capabilities && this.capabilities.features && this.capabilities.features.nlbwmon && this.capabilities.features.nlbwmon.active === false);
-		const nlbwmonPromise = (!isInitial && hasNlbwmon)
+		const nlbwmonPromise = (!isInitial && hasNlbwmon && (devicesOpen || needSlow))
 			? safe(fs.exec('/usr/libexec/nlbwmon-action', [ 'download', '-g', 'family,mac,ip', '-o', '-rx_bytes,-tx_bytes' ]).then(function(res) {
 				try { return JSON.parse(res.stdout || '{}'); } catch(e) { return { columns: [], data: [] }; }
 			}), { columns: [], data: [] })
 			: Promise.resolve((this.currentData && this.currentData.traffic) || { columns: [], data: [] });
 		const mwanUciPromise = (isApMode || activeWansCount <= 1)
 			? Promise.resolve((this.currentData && this.currentData.mwanConfig) || { values: {} })
-			: safe(callUciGet('mwan3'), { values: {} });
+			: (needSlow ? safe(callUciGet('mwan3'), { values: {} }) : Promise.resolve((this.currentData && this.currentData.mwanConfig) || { values: {} }));
+		const slowRaw = this._cachedSlowRaw || {};
+		const cur = this.currentData || {};
 		return Promise.all([
 			safe(callSystemInfo(), {}), safe(callInterfaceDump(), { interface: [] }),
 			mwanPromise, safe(callDHCPLeases(), { dhcp_leases: [] }),
-			safe(callUciGet('sqm'), { values: {} }), safe(callUciGet('qos_equipe'), { values: {} }), safe(callUciGet('wireless'), { values: {} }), mwanUciPromise, safe(callUciGet('equipe_devices'), { values: {} }), safe(callUciGet('network'), { values: {} }),
-			safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'lan-status' ]), {}),
+			needSlow ? safe(callUciGet('sqm'), { values: {} }) : Promise.resolve(cur.sqm || { values: {} }),
+			needSlow ? safe(callUciGet('qos_equipe'), { values: {} }) : Promise.resolve(cur.qos || { values: {} }),
+			needSlow ? safe(callUciGet('wireless'), { values: {} }) : Promise.resolve(cur.wireless || { values: {} }),
+			mwanUciPromise,
+			needSlow ? safe(callUciGet('equipe_devices'), { values: {} }) : Promise.resolve(cur.names || { values: {} }),
+			needSlow ? safe(callUciGet('network'), { values: {} }) : Promise.resolve(cur.networkConfig || { values: {} }),
+			needSlow ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'lan-status' ]), {}) : Promise.resolve(slowRaw.lanStatus || {}),
 			safe(fs.read('/sys/class/thermal/thermal_zone0/temp'), '0'),
-			safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-perf-status' ]), {}),
+			needSlow ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-perf-status' ]), {}) : Promise.resolve(slowRaw.perfStatus || {}),
 			nlbwmonPromise,
-			safe(fs.read('/tmp/equipe-traffic-history.csv'), ''),
-			safe(callWirelessStatus(), {}),
-			safe(callUciGet('dhcp'), { values: {} }),
-			safe(callUciGet('firewall'), { values: {} }),
-			safe(fs.read('/tmp/equipe-wan-daily.csv'), ''),
-			safe(callHostHints(), {}),
-			safe(fs.read('/proc/net/arp'), ''),
+			needSlow ? safe(fs.read('/tmp/equipe-traffic-history.csv'), '') : Promise.resolve(cur.history || ''),
+			(needSlow || wifiVisible) ? safe(callWirelessStatus(), {}) : Promise.resolve(cur.wirelessStatus || {}),
+			needSlow ? safe(callUciGet('dhcp'), { values: {} }) : Promise.resolve(cur.dhcpConfig || { values: {} }),
+			needSlow ? safe(callUciGet('firewall'), { values: {} }) : Promise.resolve(cur.firewallConfig || { values: {} }),
+			needSlow ? safe(fs.read('/tmp/equipe-wan-daily.csv'), '') : Promise.resolve(cur.wanDaily || ''),
+			needSlow ? safe(callHostHints(), {}) : Promise.resolve(cur.hostHints || {}),
+			needSlow ? safe(fs.read('/proc/net/arp'), '') : Promise.resolve(cur.arpTable || ''),
 			safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-hardware-info' ]), {}),
-			safe(callUciGet('equipe_dashboard'), { values: {} }),
-			safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-fingerprints' ]), {}),
-			safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-stations' ]), {}),
-			safe(fs.read('/tmp/ark-doctor-last.json'), '')
+			needSlow ? safe(callUciGet('equipe_dashboard'), { values: {} }) : Promise.resolve(cur.equipeDashboardConfig || { values: {} }),
+			needFp ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-fingerprints' ]), {}) : Promise.resolve(slowRaw.fingerprints || {}),
+			needStations ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-stations' ]), {}) : Promise.resolve(slowRaw.deviceStations || {}),
+			needSlow ? safe(fs.read('/tmp/ark-doctor-last.json'), '') : Promise.resolve(slowRaw.doctorLast || '')
 		]).then(function(r) {
+			if (needSlow) {
+				self._lastSlowSyncAt = Date.now();
+				self._lastSlowEpoch = curEpoch;
+			}
+			if (needFp) {
+				self._lastFpSyncAt = Date.now();
+				self._wasDevicesOpenForFp = devicesOpen;
+			}
+			if (needStations) self._lastStationsSyncAt = Date.now();
+			self._cachedSlowRaw = {
+				lanStatus: r[10],
+				perfStatus: r[12],
+				fingerprints: r[23],
+				deviceStations: r[24],
+				doctorLast: r[25]
+			};
 			const interfaces=r[1], networkConfig=r[9], networkValues=values(networkConfig), topology=wifiTopology(r[15], r[6]), lanPorts=lanPortsFromNetwork(networkConfig);
 			const equipeDashboardConfig=r[22] || { values: {} };
 			const pingCfg = getPingTargetInfo({ equipeDashboardConfig: equipeDashboardConfig });
@@ -271,14 +331,21 @@ const lifecycleMethods = {
 				const physicalDev=cfg.device||live.device||logicalDev;
 				wanPromises.push(safe(callDeviceStatus(logicalDev),{}).then(function(s){wanDevicesMap[w.iface]=s;}));
 				wanPromises.push(safe(callDeviceStatus(physicalDev),{}).then(function(s){wanPhysicalDevicesMap[w.iface]=s;}));
-				if(!isInitial && live.up && logicalDev){
+				if(!isInitial && !skipIdlePing && live.up && logicalDev){
 					const pingTarget = resolvePingTarget(pingCfg.target, pingCfg.customIp, live, cfg);
 					const isV6 = pingTarget && pingTarget.indexOf(':') !== -1;
 					const ip = (live['ipv4-address'] && live['ipv4-address'][0] && live['ipv4-address'][0].address) || '';
 					const bindTarget = isV6 ? logicalDev : (ip || logicalDev);
 					wanPromises.push(safe(fs.exec('/bin/ping',['-c','1','-W','2','-I',bindTarget,pingTarget]),{}).then(function(p){wanPingsMap[w.iface]=p;}));
+				} else if (skipIdlePing && self.currentData && self.currentData.wanPingsMap && self.currentData.wanPingsMap[w.iface]) {
+					wanPingsMap[w.iface] = self.currentData.wanPingsMap[w.iface];
 				}
 			});
+			if (needSurvey) self._lastSurveySyncAt = Date.now();
+			const canQueryIwInfo = !!(needSlow || wifiVisible) && typeof callIwInfo === 'function' && typeof resolveBandLiveApIfname === 'function';
+			const live2Info = canQueryIwInfo ? resolveBandLiveApIfname('2g', r[6], r[15]) : null;
+			const live5Info = canQueryIwInfo ? resolveBandLiveApIfname('5g', r[6], r[15]) : null;
+			const live6Info = canQueryIwInfo ? resolveBandLiveApIfname('6g', r[6], r[15]) : null;
 			return Promise.all([
 				Promise.all(wanPromises),
 				Promise.all(topology.mainIfnames.map(function(n){
@@ -291,9 +358,12 @@ const lifecycleMethods = {
 						return { ifname: n, meta: (topology.ifaceMeta && topology.ifaceMeta[n]) || {}, results: (res && res.results) || [] };
 					});
 				})),
-				(isInitial || self.isEconomicHardware(self.currentData)) ? Promise.resolve({ results: [] }) : safe(callSurvey(topology.survey2), { results: [] }),
-				(isInitial || self.isEconomicHardware(self.currentData)) ? Promise.resolve({ results: [] }) : safe(callSurvey(topology.survey5), { results: [] }),
-				Promise.all(lanPorts.map(function(port){ return safe(callDeviceStatus(port), {}); }))
+				needSurvey ? safe(callSurvey(topology.survey2), { results: [] }) : Promise.resolve((self.currentData && self.currentData.survey2) || { results: [] }),
+				needSurvey ? safe(callSurvey(topology.survey5), { results: [] }) : Promise.resolve((self.currentData && self.currentData.survey5) || { results: [] }),
+				Promise.all(lanPorts.map(function(port){ return safe(callDeviceStatus(port), {}); })),
+				(live2Info && live2Info.ifname) ? safe(callIwInfo(live2Info.ifname), {}) : Promise.resolve((!canQueryIwInfo && self.currentData && self.currentData.iwInfo2) || {}),
+				(live5Info && live5Info.ifname) ? safe(callIwInfo(live5Info.ifname), {}) : Promise.resolve((!canQueryIwInfo && self.currentData && self.currentData.iwInfo5) || {}),
+				(live6Info && live6Info.ifname) ? safe(callIwInfo(live6Info.ifname), {}) : Promise.resolve((!canQueryIwInfo && self.currentData && self.currentData.iwInfo6) || {})
 			]).then(function(x) {
 				const deviceStations = (function(){ try { return JSON.parse((r[24] && r[24].stdout) || '{}'); } catch(e){ return {}; } })();
 				const stationList = deviceStations.stations || [];
@@ -326,6 +396,7 @@ const lifecycleMethods = {
 				survey2:x[3], survey5:x[4], sqm:r[4], qos:r[5], wireless:r[6], mwanConfig:r[7], names:r[8], networkConfig:r[9], lanStatus:r[10], temperature:r[11], pingWan:wanPingsMap.wan||null, pingWan2:wanPingsMap.wan2||null,
 				perfStatus: (function(){ try { return JSON.parse((r[12] && r[12].stdout) || '{}'); } catch(e){ return {}; } })(),
 				traffic:r[13], history:r[14], wirelessStatus:r[15], wifiTopology:topology, lanPorts:lanPorts, lanDevices:x[5]||[],
+				iwInfo2: x[6] || {}, iwInfo5: x[7] || {}, iwInfo6: x[8] || {},
 				dhcpConfig: r[16], firewallConfig: r[17], wanDaily: r[18],
 				hostHints: r[19] || {}, arpTable: r[20] || '',
 				hardwareInfo: (function(){ try { return JSON.parse((r[21] && r[21].stdout) || '{}'); } catch(e){ return {}; } })(),
@@ -378,13 +449,13 @@ const lifecycleMethods = {
 			return retObj; });
 		});
 	},
-	fetchDataTimed: function(timeoutMs) {
+	fetchDataTimed: function(timeoutMs, fastPollOnly) {
 		if (this._inflightFetch) return this._inflightFetch;
 		const self = this;
 		const p = new Promise(L.bind(function(resolve,reject){
 			let done=false;
 			const timer=window.setTimeout(function(){if(done)return;done=true;self._inflightFetch=null;reject(new Error('Tempo esgotado ao atualizar o painel'));},timeoutMs||9000);
-			this.fetchData().then(function(data){if(done)return;done=true;self._inflightFetch=null;window.clearTimeout(timer);resolve(data);}).catch(function(err){if(done)return;done=true;self._inflightFetch=null;window.clearTimeout(timer);reject(err);});
+			this.fetchData(false, !!fastPollOnly).then(function(data){if(done)return;done=true;self._inflightFetch=null;window.clearTimeout(timer);resolve(data);}).catch(function(err){if(done)return;done=true;self._inflightFetch=null;window.clearTimeout(timer);reject(err);});
 		},this));
 		this._inflightFetch = p;
 		return p;
@@ -533,6 +604,9 @@ const lifecycleMethods = {
 		return false;
 	},
 	adaptiveRefreshSeconds: function(data) {
+		const idleMs = this._getIdleMs();
+		if (idleMs >= 900000) return 30;
+		if (idleMs >= 180000) return 10;
 		if (this.isEconomicHardware(data)) {
 			return 5;
 		}
@@ -545,9 +619,14 @@ const lifecycleMethods = {
 	updateRefreshSummary: function(data) {
 		const isEco = this.isEconomicHardware(data);
 		const sec = this.adaptiveRefreshSeconds(data);
+		const idleMs = this._getIdleMs();
 		const suffix = this.devicesExpanded() ? ' • lista aberta' : '';
 		let modeTag = '';
-		if (isEco) {
+		if (idleMs >= 900000) {
+			modeTag = ' • modo vigília';
+		} else if (idleMs >= 180000) {
+			modeTag = ' • modo repouso';
+		} else if (isEco) {
 			modeTag = ' • modo econômico';
 		} else if (data && data.hardwareInfo && data.hardwareInfo.cpu && data.hardwareInfo.cpu.cores >= 4 && sec <= 3) {
 			modeTag = ' • modo turbo';
@@ -556,8 +635,16 @@ const lifecycleMethods = {
 	},
 	scheduleAdaptiveRefresh: function(delay) {
 		if(this.refreshTimer){window.clearTimeout(this.refreshTimer);this.refreshTimer=null;}
+		if (this.dashboardRoot && typeof document !== 'undefined' && document.body && !document.body.contains(this.dashboardRoot)) {
+			this._stopLifecycleTimers();
+			return;
+		}
 		const wait=delay!=null?delay:(this.currentData?this.adaptiveRefreshSeconds(this.currentData)*1000:3000);
 		this.refreshTimer=window.setTimeout(L.bind(function(){
+			if (this.dashboardRoot && typeof document !== 'undefined' && document.body && !document.body.contains(this.dashboardRoot)) {
+				this._stopLifecycleTimers();
+				return;
+			}
 			if (typeof location !== 'undefined' && location.pathname.indexOf('/equipe-dashboard') === -1 && location.pathname.indexOf('/admin/status/overview') === -1) {
 				return;
 			}
@@ -571,7 +658,7 @@ const lifecycleMethods = {
 			}
 			this.refreshPaused = false;
 			const pollEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
-			this.fetchDataTimed(9000).then(L.bind(function(data){
+			this.fetchDataTimed(9000, true).then(L.bind(function(data){
 				const curEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
 				if ((typeof isPollingSuppressed === 'function' && isPollingSuppressed()) || curEpoch !== pollEpoch) {
 					this.scheduleAdaptiveRefresh(1500);
@@ -913,6 +1000,11 @@ const lifecycleMethods = {
 		if (typeof this.refreshNetwatchSummary === 'function') this.refreshNetwatchSummary(data);
 	},
 	updateClockAndDate: function() {
+		if (typeof document !== 'undefined' && document.hidden) return;
+		if (this.dashboardRoot && typeof document !== 'undefined' && document.body && !document.body.contains(this.dashboardRoot)) {
+			this._stopLifecycleTimers();
+			return;
+		}
 		const clockEl = document.getElementById('ex-clock');
 		const dateEl = document.getElementById('ex-date');
 		if (!clockEl && !dateEl) {

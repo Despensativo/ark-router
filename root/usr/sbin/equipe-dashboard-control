@@ -41,6 +41,153 @@ case "${1:-}" in
 		;;
 esac
 
+# Fast-Path de telemetria de processos (leitura unica /proc/*/stat sem carregar bibliotecas)
+case "${1:-}" in
+	system-processes-telemetry)
+		_pdir="${ARK_ROOT}/proc"
+		[ -d "$_pdir" ] || _pdir="/proc"
+		_htop_inst=false
+		{ [ -x "${ARK_ROOT}/usr/bin/htop" ] || [ -x "${ARK_ROOT}/usr/sbin/htop" ] || [ -x /usr/bin/htop ] || [ -x /usr/sbin/htop ]; } && _htop_inst=true
+		if [ ! -r "$_pdir/stat" ]; then
+			printf '{"ok":true,"mem_total_kb":0,"mem_avail_kb":0,"htop_installed":%s,"cpu_total_ticks":0,"cores":1,"total_count":0,"running_count":0,"sleeping_count":0,"top_rss":[],"processes":[]}\n' "$_htop_inst"
+			exit 0
+		fi
+		{
+			for _pf in "$_pdir"/[0-9]*/stat; do
+				[ -r "$_pf" ] && printf '%s\n' "$_pf"
+			done
+		} | LC_ALL=C awk -v self_pid="$$" -v htop_inst="$_htop_inst" -v pdir="$_pdir" '
+		function fmt_proc(ix,   nm, pct) {
+			nm = p_name[ix]
+			gsub(/["\\]/, "", nm)
+			gsub(/[[:cntrl:]]/, "", nm)
+			if (nm == "") nm = ("proc_" p_pid[ix])
+			pct = (mem_tot > 0) ? sprintf("%.1f", (p_rss[ix] / mem_tot) * 100) : "0.0"
+			return sprintf("{\"pid\":%d,\"name\":\"%s\",\"state\":\"%s\",\"ppid\":%d,\"threads\":%d,\"ticks\":%.0f,\"rss_kb\":%.0f,\"vsz_kb\":%.0f,\"percent\":%s}", p_pid[ix], nm, p_st[ix], p_ppid[ix], p_thr[ix], p_ticks[ix], p_rss[ix], p_vsz[ix], pct)
+		}
+		BEGIN {
+			mem_tot = 0; mem_avail = 0; mem_free = 0; cpu_ticks = 0; ncpu = 0
+			while ((getline < (pdir "/meminfo")) > 0) {
+				if ($1 == "MemTotal:") mem_tot = $2 + 0
+				else if ($1 == "MemAvailable:") mem_avail = $2 + 0
+				else if ($1 == "MemFree:" && mem_avail == 0) mem_free = $2 + 0
+			}
+			close(pdir "/meminfo")
+			if (mem_avail == 0) mem_avail = mem_free
+
+			while ((getline < (pdir "/stat")) > 0) {
+				if ($1 == "cpu") {
+					for (i = 2; i <= NF; i++) cpu_ticks += ($i + 0)
+				} else if ($1 ~ /^cpu[0-9]+$/) {
+					ncpu++
+				}
+			}
+			close(pdir "/stat")
+			if (ncpu < 1) ncpu = 1
+			total_cnt = 0; run_cnt = 0; sleep_cnt = 0; count = 0; rss_cnt = 0
+		}
+		{
+			f = $0
+			if ((getline line < f) <= 0) {
+				close(f)
+				next
+			}
+			close(f)
+
+			lpos = index(line, "(")
+			if (lpos <= 1) next
+			s = line
+			rpos = 0
+			while ((idx = index(s, ")")) > 0) {
+				rpos += idx
+				s = substr(s, idx + 1)
+			}
+			if (rpos <= lpos) next
+
+			pid = substr(line, 1, lpos - 1) + 0
+			cname = substr(line, lpos + 1, rpos - lpos - 1)
+			rest = substr(line, rpos + 2)
+			nf = split(rest, fld, " ")
+			if (nf < 22) next
+
+			st = substr(fld[1], 1, 1)
+			if (st == "\"" || st == "\\") st = "?"
+			ppid = fld[2] + 0
+			if (pid <= 0 || pid == self_pid || ppid == self_pid) next
+
+			ticks = (fld[12] + 0) + (fld[13] + 0)
+			thr = fld[18] + 0
+			if (thr < 1) thr = 1
+			vsz_kb = int((fld[21] + 0) / 1024)
+			if (vsz_kb < 0) vsz_kb = 0
+			rss_kb = (fld[22] + 0) * 4
+			if (rss_kb < 0) rss_kb = 0
+
+			total_cnt++
+			if (st == "R") run_cnt++
+			else sleep_cnt++
+
+			if (rss_kb > 0 || ticks > 0 || st == "R") {
+				p_pid[count] = pid
+				p_name[count] = cname
+				p_st[count] = st
+				p_ppid[count] = ppid
+				p_thr[count] = thr
+				p_ticks[count] = ticks
+				p_rss[count] = rss_kb
+				p_vsz[count] = vsz_kb
+				idx_all[count] = count
+				if (rss_kb > 0) idx_rss[rss_cnt++] = count
+				count++
+			}
+		}
+		END {
+			for (i = 0; i < rss_cnt; i++) {
+				for (j = i + 1; j < rss_cnt; j++) {
+					if (p_rss[idx_rss[j]] > p_rss[idx_rss[i]]) {
+						tmp = idx_rss[i]; idx_rss[i] = idx_rss[j]; idx_rss[j] = tmp
+					}
+				}
+			}
+			for (i = 0; i < count; i++) {
+				ai = idx_all[i]
+				ri = (p_st[ai] == "R") ? 1 : 0
+				for (j = i + 1; j < count; j++) {
+					aj = idx_all[j]
+					rj = (p_st[aj] == "R") ? 1 : 0
+					sw = 0
+					if (rj > ri) sw = 1
+					else if (rj == ri && p_rss[aj] > p_rss[ai]) sw = 1
+					else if (rj == ri && p_rss[aj] == p_rss[ai] && p_ticks[aj] > p_ticks[ai]) sw = 1
+					if (sw) {
+						tmp = idx_all[i]; idx_all[i] = idx_all[j]; idx_all[j] = tmp
+						ai = idx_all[i]; ri = (p_st[ai] == "R") ? 1 : 0
+					}
+				}
+			}
+
+			top_out = "["
+			max_top = (rss_cnt < 10) ? rss_cnt : 10
+			for (k = 0; k < max_top; k++) {
+				if (k > 0) top_out = top_out ","
+				top_out = top_out fmt_proc(idx_rss[k])
+			}
+			top_out = top_out "]"
+
+			all_out = "["
+			max_all = (count < 200) ? count : 200
+			for (k = 0; k < max_all; k++) {
+				if (k > 0) all_out = all_out ","
+				all_out = all_out fmt_proc(idx_all[k])
+			}
+			all_out = all_out "]"
+
+			printf "{\"ok\":true,\"mem_total_kb\":%.0f,\"mem_avail_kb\":%.0f,\"htop_installed\":%s,\"cpu_total_ticks\":%.0f,\"cores\":%d,\"total_count\":%d,\"running_count\":%d,\"sleeping_count\":%d,\"top_rss\":%s,\"processes\":%s}\n", mem_tot, mem_avail, htop_inst, cpu_ticks, ncpu, total_cnt, run_cnt, sleep_cnt, top_out, all_out
+		}'
+		exit 0
+		;;
+esac
+
 # Leituras quentes: reutiliza o mesmo TTL do módulo sem carregar suas dependências.
 # ARK_ROOT usa apenas o cache isolado do sandbox, nunca o /tmp do hospedeiro.
 _ark_cache_ttl=120
@@ -48,6 +195,13 @@ case "${1:-}" in
 	device-fingerprints) _ark_cache_name=ark-fp-cache; _ark_cache_ttl=120 ;;
 	device-stations|wifi-stations) _ark_cache_name=ark-stations-cache; _ark_cache_ttl=10 ;;
 	mwan-status-fast|mwan-status) _ark_cache_name=ark-mwan-cache; _ark_cache_ttl=3 ;;
+	lan-status)
+		if [ -z "${ARK_ROOT:-}" ]; then
+			_ark_cache_name=ark-lan-cache; _ark_cache_ttl=30
+		else
+			_ark_cache_name=''
+		fi
+		;;
 	system-perf-status) _ark_cache_name=ark-perf-cache; _ark_cache_ttl=30 ;;
 	system-hardware-info) _ark_cache_name=ark-hw-cache; _ark_cache_ttl=30 ;;
 	doctor-status)
@@ -64,11 +218,18 @@ if [ -n "$_ark_cache_name" ] && [ ! -f "${ARK_ROOT}/tmp/ark_mock_stations.json" 
 	if [ -s "$_ark_cache.json" ] && [ -r "$_ark_cache.ts" ]; then
 		read -r _ark_cache_time < "$_ark_cache.ts" || _ark_cache_time=0
 		case "$_ark_cache_time" in ''|*[!0-9]*) _ark_cache_time=0 ;; esac
+		if [ "$_ark_cache_name" = "ark-lan-cache" ]; then
+			if [ /etc/config/network -nt "$_ark_cache.json" ] || [ /etc/config/dhcp -nt "$_ark_cache.json" ] || [ /etc/config/equipe_dashboard -nt "$_ark_cache.json" ]; then
+				_ark_cache_time=0
+			fi
+		fi
 		_ark_cache_now="$(date +%s)"
 		if [ "$_ark_cache_time" -gt 0 ] && [ "$_ark_cache_now" -ge "$_ark_cache_time" ] && [ $((_ark_cache_now - _ark_cache_time)) -lt "$_ark_cache_ttl" ]; then
 			case "${1:-}" in
 				system-perf-status)
-					_ark_cc="$(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null || echo 0)"
+					_ark_cc=0
+					[ -r /proc/sys/net/netfilter/nf_conntrack_count ] && read -r _ark_cc < /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null || _ark_cc=0
+					case "$_ark_cc" in ''|*[!0-9]*) _ark_cc=0 ;; esac
 					_ark_ma="$(awk '/MemAvailable:/ {print $2; exit}' /proc/meminfo 2>/dev/null || awk '/MemFree:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
 					sed -e "s/\"conntrack_count\":[0-9]*/\"conntrack_count\":$_ark_cc/" -e "s/\"mem_avail_kb\":[0-9]*/\"mem_avail_kb\":$_ark_ma/" "$_ark_cache.json" && exit 0
 					;;
@@ -158,7 +319,7 @@ case "$action" in
 		. "${ARK_LIB_DIR}/modules/adblock.sh"
 		handle_adblock "$@"
 		;;
-	system-perf*|system-processes*|ram-purge-now|dmz*|upnp-*|zram-*|dns-turbo*|network-capacity*|system-memory-purge|system-storage-purge|fast-targets|https-redirect|asu-check-*|cleanup-orphan-leds|get-led-*|set-led-*|led-*|update-led-alert|update-wan-led|system-hardware-*|hardware-tune|transmission-*|safe-storage-reboot|ntp-*|time-*|clock-*)
+	system-perf*|system-processes*|ram-purge-now|dmz*|upnp-*|nat-*|zram-*|dns-turbo*|network-capacity*|system-memory-purge|system-storage-purge|fast-targets|https-redirect|asu-check-*|cleanup-orphan-leds|get-led-*|set-led-*|led-*|update-led-alert|update-wan-led|system-hardware-*|hardware-tune|transmission-*|safe-storage-reboot|ntp-*|time-*|clock-*)
 		. "${ARK_LIB_DIR}/modules/system.sh"
 		handle_system "$@"
 		;;

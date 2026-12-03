@@ -88,6 +88,27 @@ def update_version_in_all_files(new_version: str, old_version: str, changelog_no
             f.write(content)
         updated_files.append("src/core/i18n/loader.js")
 
+    # 5b2. i18n bundles & telemetry.js
+    for i18n_lang in ("pt-br", "en", "es"):
+        i18n_bundle = os.path.join(REPO_DIR, "root", "www", "luci-static", "resources", "view", "equipe-dashboard", f"i18n.{i18n_lang}.js")
+        if os.path.exists(i18n_bundle):
+            with open(i18n_bundle, "r", encoding="utf-8") as f:
+                content = f.read()
+            content = re.sub(r"const ARK_I18N_VERSION = '[^']+';", f"const ARK_I18N_VERSION = '{new_version}';", content)
+            with open(i18n_bundle, "w", encoding="utf-8") as f:
+                f.write(content)
+            updated_files.append(f"root/www/luci-static/resources/view/equipe-dashboard/i18n.{i18n_lang}.js")
+
+    telemetry_js = os.path.join(REPO_DIR, "root", "www", "luci-static", "resources", "view", "equipe-dashboard", "telemetry.js")
+    if os.path.exists(telemetry_js):
+        with open(telemetry_js, "r", encoding="utf-8") as f:
+            content = f.read()
+        content = re.sub(r"window\.ARK_ASSET_REV\s*\)\s*\?\s*window\.ARK_ASSET_REV\s*:\s*'[^']+'", f"window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : '{new_version}'", content)
+        content = re.sub(r"window\.ARK_BUILD_VERSION\s*\|\|\s*'[^']+'", f"window.ARK_BUILD_VERSION || '{new_version}'", content)
+        with open(telemetry_js, "w", encoding="utf-8") as f:
+            f.write(content)
+        updated_files.append("root/www/luci-static/resources/view/equipe-dashboard/telemetry.js")
+
     # 5c. root/usr/share/ucode/luci/template/themes/ark/header.ut & header.htm
     header_ut = os.path.join(REPO_DIR, "root", "usr", "share", "ucode", "luci", "template", "themes", "ark", "header.ut")
     if os.path.exists(header_ut):

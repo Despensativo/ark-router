@@ -8,6 +8,14 @@ esac
 
 root_prefix="${ARK_ROOT:-}"
 lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
+if [ "$(uci -q get equipe_dashboard.tuning.power_save 2>/dev/null || echo '0')" != "1" ]; then
+	[ -w "${root_prefix}/sys/class/net/${INTERFACE}/device/power/control" ] && echo on > "${root_prefix}/sys/class/net/${INTERFACE}/device/power/control" 2>/dev/null || true
+	case "$INTERFACE" in
+		phy*|wlan*|ath*|ra*)
+			command -v iw >/dev/null 2>&1 && iw dev "$INTERFACE" set power_save off >/dev/null 2>&1 || true
+			;;
+	esac
+fi
 cpu_cores="$(grep -c '^processor' "${root_prefix}/proc/cpuinfo" 2>/dev/null || echo 1)"
 [ "$cpu_cores" -gt 1 ] 2>/dev/null || exit 0
 
@@ -19,15 +27,18 @@ wifi_active=0
 ark_hw_detect_wifi_active && wifi_active=1
 wan_phys_list="$(ark_hw_list_wan_phys_devs)"
 
-rps_target="$(ark_hw_compute_rps_target "$INTERFACE" "$cpu_cores" "$wifi_active" "$wan_phys_list")"
+rps_target=0
+ark_is_packet_steering_enabled && rps_target="$(ark_hw_compute_rps_target "$INTERFACE" "$cpu_cores" "$wifi_active" "$wan_phys_list")"
 rfs_target=0
 
-# Apply unified latency & RPS=0 across all physical/VLAN WAN interfaces
+# Apply unified latency & decoupled RPS across all physical/VLAN WAN interfaces
 for wdev in $wan_phys_list; do
 	[ -d "${root_prefix}/sys/class/net/${wdev}" ] || continue
 	ark_hw_apply_iface_latency "$wdev"
+	w_rps=0
+	ark_is_packet_steering_enabled && w_rps="$(ark_hw_compute_rps_target "$wdev" "$cpu_cores" "$wifi_active" "$wan_phys_list")"
 	for q in "${root_prefix}/sys/class/net/${wdev}"/queues/rx-*/rps_cpus; do
-		[ -w "$q" ] && echo 0 > "$q" 2>/dev/null || true
+		[ -w "$q" ] && echo "$w_rps" > "$q" 2>/dev/null || true
 	done
 	for q in "${root_prefix}/sys/class/net/${wdev}"/queues/rx-*/rps_flow_cnt; do
 		[ -w "$q" ] && echo 0 > "$q" 2>/dev/null || true
@@ -55,6 +66,8 @@ done
 for q in "${root_prefix}/sys/class/net/${INTERFACE}"/queues/rx-*/rps_flow_cnt; do
 	[ -w "$q" ] && echo "$rfs_target" > "$q" 2>/dev/null || true
 done
+
+command -v ark_hw_apply_xps_all >/dev/null 2>&1 && ark_hw_apply_xps_all
 
 if [ -z "$root_prefix" ]; then
 	case "$INTERFACE" in

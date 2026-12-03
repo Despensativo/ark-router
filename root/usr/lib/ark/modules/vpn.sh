@@ -152,6 +152,7 @@ zerotier_enable() {
 	uci -q set "zerotier.$sec=zerotier"
 	uci -q set "zerotier.$sec.enabled=1"
 	uci commit zerotier
+	ark_clear_feature_user_disabled zerotier || true
 	zerotier_firewall_prepare
 	zt_auto="$(uci -q get equipe_dashboard.zerotier.autostart || true)"
 	if [ "$zt_auto" != "0" ]; then
@@ -315,6 +316,7 @@ zerotier_autostart_toggle() {
 	val="${1:-1}"
 	case "$val" in
 		1|true|on)
+			ark_clear_feature_user_disabled zerotier || true
 			[ -x /etc/init.d/ark-zerotier-ram ] && /etc/init.d/ark-zerotier-ram enable >/dev/null 2>&1 || true
 			[ -x /etc/init.d/zerotier ] && /etc/init.d/zerotier enable >/dev/null 2>&1 || true
 			uci -q set equipe_dashboard.zerotier=feature
@@ -876,6 +878,7 @@ wireguard_server_setup() {
 	uci -q set network.wg0.auto='1'
 	uci -q set network.wg0.disabled='0'
 	uci commit network
+	ark_clear_feature_user_disabled wireguard || true
 
 	wireguard_firewall_setup "$port"
 	ifup wg0 >/dev/null 2>&1 || true
@@ -893,6 +896,7 @@ wireguard_enable() {
 	uci -q set network.wg0.disabled='0'
 	uci -q set network.wg0.auto='1'
 	uci commit network
+	ark_clear_feature_user_disabled wireguard || true
 	port="$(uci -q get network.wg0.listen_port || printf '51820')"
 	wireguard_firewall_setup "$port"
 	ifup wg0 >/dev/null 2>&1 || true

@@ -2,6 +2,20 @@
 # Prioritizes latency-sensitive packets (ICMP, DNS, TCP handshakes) into CAKE/fq_codel
 # high-priority tins without dropping bulk or torrent traffic.
 
+set ark_bulk_v4 {
+	type ipv4_addr . ipv4_addr . inet_service . inet_service
+	size 2048
+	flags dynamic,timeout
+	timeout 10s
+}
+
+set ark_bulk_v6 {
+	type ipv6_addr . ipv6_addr . inet_service . inet_service
+	size 2048
+	flags dynamic,timeout
+	timeout 10s
+}
+
 chain ark_dscp_prerouting {
 	type filter hook prerouting priority mangle - 5; policy accept;
 
@@ -13,9 +27,23 @@ chain ark_dscp_prerouting {
 	iifname != { "lo", "br-*" } ip dscp != cs0 ip dscp set cs0 comment "ARK: Wash untrusted WAN IPv4 DSCP"
 	iifname != { "lo", "br-*" } ip6 dscp != cs0 ip6 dscp set cs0 comment "ARK: Wash untrusted WAN IPv6 DSCP"
 
+	# Dynamic Bulk Flow Detection (qosify-grade native nftables):
+	# Sustained high-rate (> 40 Mbps) large-packet (> 1100B) HTTP/HTTPS/QUIC downloads after 128 MB
+	# are demoted to CS1 (Bulk/Scavenger) in Conntrack, keeping web browsing, 4K streaming, and speedtests unaffected.
+	iifname != { "lo", "br-*" } ct mark & 0x00000080 == 0 meta length > 1100 ct bytes > 134217728 tcp sport { 80, 443 } update @ark_bulk_v4 { ip saddr . ip daddr . tcp sport . tcp dport limit rate over 5 mbytes/second burst 10 mbytes } ip dscp set cs1 ct mark set (ct mark & 0xffffff00) | 0x00000088 comment "ARK: Dynamic Bulk TCP IPv4 Demotion"
+	iifname != { "lo", "br-*" } ct mark & 0x00000080 == 0 meta length > 1100 ct bytes > 134217728 udp sport { 80, 443 } update @ark_bulk_v4 { ip saddr . ip daddr . udp sport . udp dport limit rate over 5 mbytes/second burst 10 mbytes } ip dscp set cs1 ct mark set (ct mark & 0xffffff00) | 0x00000088 comment "ARK: Dynamic Bulk UDP IPv4 Demotion"
+	iifname != { "lo", "br-*" } ct mark & 0x00000080 == 0 meta length > 1100 ct bytes > 134217728 tcp sport { 80, 443 } update @ark_bulk_v6 { ip6 saddr . ip6 daddr . tcp sport . tcp dport limit rate over 5 mbytes/second burst 10 mbytes } ip6 dscp set cs1 ct mark set (ct mark & 0xffffff00) | 0x00000088 comment "ARK: Dynamic Bulk TCP IPv6 Demotion"
+	iifname != { "lo", "br-*" } ct mark & 0x00000080 == 0 meta length > 1100 ct bytes > 134217728 udp sport { 80, 443 } update @ark_bulk_v6 { ip6 saddr . ip6 daddr . udp sport . udp dport limit rate over 5 mbytes/second burst 10 mbytes } ip6 dscp set cs1 ct mark set (ct mark & 0xffffff00) | 0x00000088 comment "ARK: Dynamic Bulk UDP IPv6 Demotion"
+
 	# Fast-path exit for normal WAN TCP download data packets (> 256B, ct mark bit 0x80 not set, not SYN/RST/FIN).
 	# Avoids evaluating 30+ LAN classification rules at 65,000+ pps during Gigabit downloads.
 	iifname != { "lo", "br-*" } ct mark & 0x00000080 == 0 meta l4proto tcp tcp flags & (syn | rst | fin) == 0 meta length > 256 return comment "ARK: Fast-path WAN TCP download"
+
+	# Anti-hijack guard for Voice/Gaming Tin (CS4):
+	# Evicts UDP elephant flows (e.g. uTP/QUIC/VPN) that opened with a <= 512B handshake packet
+	# and later sustain full-MTU packets (> 1100B) beyond 32 MB back to CS0 BestEffort.
+	meta l4proto udp ct mark & 0x000000ff == 0x000000a0 meta length > 1100 ct bytes > 33554432 ip dscp set cs0 ct mark set (ct mark & 0xffffff00) | 0x00000080 comment "ARK: Evict UDP Elephant from Voice Tin IPv4"
+	meta l4proto udp ct mark & 0x000000ff == 0x000000a0 meta length > 1100 ct bytes > 33554432 ip6 dscp set cs0 ct mark set (ct mark & 0xffffff00) | 0x00000080 comment "ARK: Evict UDP Elephant from Voice Tin IPv6"
 
 	# Restore verified bidirectional flow DSCP from Conntrack (ct mark lower byte: 0x80 valid bit | 6-bit DSCP).
 	# Never split UDP game flows by packet length (<= 512B), because teamfight snapshots (520B-960B) on the same UDP socket would be demoted to CS0 and overtaken by 45B-200B ticks!
@@ -116,7 +144,7 @@ chain ark_dscp_output {
 chain ark_cone_nat {
 	type nat hook postrouting priority srcnat - 5; policy accept;
 
-	# Endpoint-Independent Mapping (Full Cone NAT) for UDP on WAN egress only (excludes LAN bridges, local Wi-Fi APs, and VPN/overlay tunnels; supports lan4 promoted to wan2).
+	# Endpoint-Independent Mapping (EIM Cone NAT via masquerade persistent) for UDP on WAN egress only (excludes LAN bridges, local Wi-Fi APs, and VPN/overlay tunnels; supports lan4 promoted to wan2). Strict Full Cone NAT1/EIF requires kmod-nft-fullcone or einat-ebpf.
 	oifname != { "lo", "br-*", "wlan*", "phy*", "ap*", "wg*", "zt*", "tailscale*", "tun*", "tap*", "connectify*", "docker*" } meta nfproto ipv4 meta l4proto udp masquerade persistent comment "ARK: Endpoint-Independent Mapping (Cone NAT) for UDP Gaming"
 }
 

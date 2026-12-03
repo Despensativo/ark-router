@@ -206,6 +206,44 @@ class QosResources(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(commands, '')
 
+    def test_cake_mq_ko_detection_ifb_units_and_diffserv_cutoff(self):
+        import platform
+        cake_ko = self.root / f'lib/modules/{platform.release()}/sch_cake.ko'
+        cake_ko.parent.mkdir(parents=True, exist_ok=True)
+        cake_ko.write_bytes(b'\x00net-sch-cake_mq\x00')
+        self.assertEqual(self.call('ark_qos_mq_candidate && echo yes || echo no'), 'yes')
+        for q in range(6):
+            (self.root / f'sys/class/net/ifb4pppoe-wan/queues/tx-{q}').mkdir(parents=True, exist_ok=True)
+        # 1 upload queue (pppoe-wan) + 6 download subqueues (ifb4pppoe-wan) = 7 units
+        self.assertEqual(self.call('ark_qos_shaper_units'), '7')
+        self.assertEqual(
+            self.call('. "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ingress_diffserv_cutoff_kbps'),
+            '2500000',
+        )
+
+    def test_ifb_cake_mq_min_kbps_arch_thresholds_and_override(self):
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ifb_cake_mq_min_kbps wan1'),
+            '500000',
+        )
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=x86_64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ifb_cake_mq_min_kbps wan1'),
+            '1000001',
+        )
+        (self.root / 'etc/config/sqm').write_text(
+            "config queue 'wan1'\n"
+            "\toption enabled '1'\n"
+            "\toption interface 'pppoe-wan'\n"
+            "\toption qdisc 'cake'\n"
+            "\toption download '920000'\n"
+            "\toption upload '495000'\n"
+            "\toption ark_ifb_mq_min_kbps '800000'\n"
+        )
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=x86_64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ifb_cake_mq_min_kbps wan1'),
+            '800000',
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -230,5 +230,44 @@ boot() {
         self.assertEqual(self.sb.uci_get("equipe_dashboard.sqm.user_disabled"), "0")
         self.assertEqual(self.sb.uci_get("equipe_dashboard.sqm.enabled"), "1")
 
+    def test_07_multicore_hotplug_hygiene_does_not_revert_active_sqm_toggle(self):
+        """Simula hotplug paralelo (ex: Ryzen 24 threads criando ifb4*) durante mutação ativa e valida sqm-toggle 1"""
+        self.sb.uci_set("equipe_dashboard.sqm=feature")
+        self.sb.uci_set("equipe_dashboard.sqm.user_disabled=1")
+        self.sb.uci_set("equipe_dashboard.sqm.enabled=0")
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+
+        # 1. Se ark_mutation.lock está tomado por outro processo (ARK_MUTATION_LOCK_HELD ausente),
+        #    ark_post_upgrade_hygiene chamada por um hotplug paralelo NÃO pode desligar o SQM!
+        lock_dir = os.path.join(self.root, "tmp", "ark_mutation.lock")
+        os.makedirs(lock_dir, exist_ok=True)
+        try:
+            res_hp = self.sb.run_sh('. "$ARK_LIB_DIR/common.sh"; ark_post_upgrade_hygiene fix')
+            self.assertEqual(res_hp.returncode, 0, res_hp.stderr)
+            self.assertEqual(self.sb.uci_get("sqm.wan1.enabled"), "1")
+        finally:
+            if os.path.isdir(lock_dir):
+                os.rmdir(lock_dir)
+
+        # 2. Ao rodar sqm-toggle 1 partindo de user_disabled=1, user_disabled vai para 0 e SQM permanece ativo
+        self.sb.uci_set("sqm.wan1.enabled=0")
+        res_tog = self.sb.run_control("sqm-toggle", "1")
+        self.assertEqual(res_tog.returncode, 0, res_tog.stderr)
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.sqm.user_disabled"), "0")
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.sqm.enabled"), "1")
+        self.assertEqual(self.sb.uci_get("sqm.wan1.enabled"), "1")
+
+        # 3. Mesma garantia universal: ligar UPnP via card dedicado (upnp-toggle 1) partindo de user_disabled=1
+        #    limpa user_disabled=0 e NUNCA é revertido pelo post-upgrade-hygiene subsequente!
+        self.sb.uci_set("equipe_dashboard.upnp=feature")
+        self.sb.uci_set("equipe_dashboard.upnp.user_disabled=1")
+        res_upnp = self.sb.run_control("upnp-toggle", "1")
+        self.assertEqual(res_upnp.returncode, 0, res_upnp.stderr)
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.upnp.user_disabled"), "0")
+        res_hyg = self.sb.run_control("post-upgrade-hygiene")
+        self.assertEqual(res_hyg.returncode, 0, res_hyg.stderr)
+        self.assertEqual(self.sb.uci_get("upnpd.config.enabled"), "1")
+
 if __name__ == "__main__":
     unittest.main()

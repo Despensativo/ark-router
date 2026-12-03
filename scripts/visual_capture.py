@@ -41,6 +41,7 @@ VIEWPORT_PRESETS = {
 PANEL_NAV_SELECTORS = {
     "cockpit": "#ex-v2-nav-cockpit",
     "wan": "#ex-v2-nav-wan",
+    "upnp_dmz": "#ex-v2-nav-upnp_dmz",
     "wifi": "#ex-v2-nav-wifi",
     "devices": "#ex-v2-nav-devices",
     "sqm_perf": "#ex-v2-nav-sqm_perf",
@@ -373,6 +374,29 @@ LUCI_RUNTIME_SHIM_JS = r"""
         });
       });
   };
+
+  window.__arkMountRealTelemetry = function() {
+    var mount = document.getElementById('view');
+    if (!mount) return Promise.resolve();
+    return fetch('/luci-static/resources/view/equipe-dashboard/telemetry.js')
+      .then(function(r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status + ' loading telemetry.js');
+        return r.text();
+      })
+      .then(function(src) {
+        var cleaned = src.replace(/^\s*['"]require\s+[^'"]+['"];?\s*$/gm, '');
+        var factory = new Function('view', 'dom', 'rpc', 'poll', 'fs', 'ui', cleaned);
+        var instance = factory(viewMod, domMod, rpcMod, pollMod, fsMod, uiMod);
+        window._arkTelemetryInstance = instance;
+        return Promise.resolve(instance.load()).then(function(loaded) {
+          var rendered = instance.render(loaded);
+          mount.innerHTML = '';
+          appendChildSmart(mount, rendered);
+          window.__arkTelemetryMounted = true;
+          return instance;
+        });
+      });
+  };
 })();
 """
 
@@ -381,9 +405,10 @@ def _render_shell_html(route_path, ark_version, lang="pt-br"):
     lang_cls = "lang_pt" if lang.startswith("pt") else f"lang_{lang[:2]}"
     data_page = route_path.strip("/").replace("/", "-")
     is_dashboard = "equipe-dashboard" in route_path
+    is_telemetry = "ark-telemetry" in route_path
 
     native_content = ""
-    if not is_dashboard:
+    if not is_dashboard and not is_telemetry:
         if "firewall" in route_path:
             native_content = """
             <div class="cbi-map" id="cbi-firewall">
@@ -451,7 +476,11 @@ def _render_shell_html(route_path, ark_version, lang="pt-br"):
     boot_script = (
         "<script>window.addEventListener('DOMContentLoaded', function(){ window.__arkMountRealOverview(); });</script>"
         if is_dashboard
-        else ""
+        else (
+            "<script>window.addEventListener('DOMContentLoaded', function(){ window.__arkMountRealTelemetry(); });</script>"
+            if is_telemetry
+            else ""
+        )
     )
 
     return f"""<!DOCTYPE html>
@@ -502,6 +531,7 @@ def _render_shell_html(route_path, ark_version, lang="pt-br"):
           <a class="menu" href="#">Status</a>
           <ul class="dropdown-menu">
             <li><a href="/cgi-bin/luci/admin/status/overview">Visão Geral</a></li>
+            <li><a href="/cgi-bin/luci/admin/status/ark-telemetry">Telemetria em Tempo Real</a></li>
             <li><a href="/cgi-bin/luci/admin/status/routes">Rotas</a></li>
             <li><a href="/cgi-bin/luci/admin/status/syslog">Log do Sistema</a></li>
           </ul>
@@ -556,6 +586,7 @@ class RealOfflineLuciServer:
             self.fixture["features"]["language"] = lang
             self.fixture["features"].setdefault("update", {})["current"] = self.ark_version
         self._poll_tick = 0
+        self._tm_tick = 0
         self._lock = threading.Lock()
         self._server = None
         self._thread = None
@@ -612,6 +643,29 @@ class RealOfflineLuciServer:
                         "tx": {"bytes": st.get("tx_bytes", 0), "rate": 1201000, "mhz": 80},
                     })
             return {"results": res}
+        if obj == "iwinfo" and method == "info":
+            dev = (params or {}).get("device", "")
+            if dev in ("phy0-ap0", "wlan0", "wifi0_ap"):
+                return {
+                    "phy": "phy0",
+                    "ssid": "CASA_ARK",
+                    "bssid": "AA:BB:CC:DD:EE:01",
+                    "channel": 1,
+                    "center_chan1": 1,
+                    "frequency": 2412,
+                    "htmode": "HE20",
+                }
+            if dev in ("phy1-ap0", "wlan1", "wifi1_ap"):
+                return {
+                    "phy": "phy1",
+                    "ssid": "CASA_ARK",
+                    "bssid": "AA:BB:CC:DD:EE:02",
+                    "channel": 36,
+                    "center_chan1": 50,
+                    "frequency": 5180,
+                    "htmode": "HE160",
+                }
+            return {}
         if obj == "uci" and method == "get":
             cfg = (params or {}).get("config", "")
             return fx.get("uci", {}).get(cfg, {"values": {}})
@@ -644,6 +698,10 @@ class RealOfflineLuciServer:
                 "doctor-log": "[2026-11-24 15:40:00] Ark Doctor Audit: STATUS=OK (Erros=0, Avisos=0, Reparos=0, AutoFix=0)\n",
                 "dns-turbo-status": {"active": True, "servers": ["1.1.1.1", "8.8.8.8"], "cache_size": 10000, "doh_enabled": False},
                 "network-capacity-status": {"conntrack_count": 1428, "conntrack_max": 65536, "ppe_bound_flows": 412},
+                "nat-status": {"fw_engine": "fw4", "kernel_fullcone_engine": "none", "kernel_fullcone_supported": False, "kernel_fullcone_active": False, "fw4_fullcone_mode": 0, "eim_persistent_active": True, "upnp_active": True, "igdv1_enabled": True, "ipv6_pinholes": True, "dmz_active": False, "dmz_dest_ip": "", "dmz_upnp_conflict": False, "flow_offloading": False, "flow_offloading_hw": False, "offload_conflict": False, "wan_ip": "191.100.1.50", "wan_scope": "public", "wan_ipv6": True, "local_nat_mode": "OPEN_NAT_DYNAMIC", "effective_nat_grade": "OPEN_NAT", "warnings": ["STOCK_KERNEL_NO_FULLCONE"]},
+                "upnp-status": {"enabled": True, "running": True, "installed": True, "pid": "4120", "enable_upnp": True, "enable_natpmp": True, "secure_mode": True, "use_stun": True, "igdv1": True, "ipv6_pinholes": True, "stun_host": "stun.cloudflare.com", "stun_port": 3478, "clean_ruleset_interval": 600, "port": 5000, "download_mbps": 1000, "upload_mbps": 500, "download_kbs": 128000, "upload_kbs": 64000, "auto_down_mbps": 1000, "auto_up_mbps": 500, "fw_engine": "fw4", "leases": [{"proto": "UDP", "ext_port": 3074, "int_addr": "192.168.73.50", "int_port": 3074, "hostname": "PlayStation-5", "desc": "PlayStation Network", "expires": 3600}]},
+                "dmz-status": {"enabled": False, "dest_ip": "", "mac": "", "name": "", "src_zone": "wan"},
+                "nat-stun-probe": {"ok": True, "probe_method": "stun_live", "stun_server": "stun.cloudflare.com:3478", "external_ip": "191.100.1.50", "external_port": 49152, "mapping_behavior": "EIM", "filtering_behavior": "UNVERIFIED_RFC5389", "behind_upstream_nat": False, "wan_ip": "191.100.1.50", "wan_scope": "public"},
                 "netwatch-status": {
                     "enabled": True,
                     "running": True,
@@ -736,6 +794,32 @@ class RealOfflineLuciServer:
                     ],
                     "outages": [],
                 },
+                "system-processes-telemetry": {
+                    "ok": True,
+                    "mem_total_kb": 1048576,
+                    "mem_avail_kb": 742000,
+                    "htop_installed": False,
+                    "cpu_total_ticks": 120000 + self._tm_tick * 420,
+                    "cores": 4,
+                    "total_count": 64,
+                    "running_count": 2,
+                    "sleeping_count": 62,
+                    "top_rss": [
+                        {"pid": 1412, "name": "AdGuardHome", "state": "R", "ppid": 1, "threads": 6, "ticks": 4100 + self._tm_tick * 95, "rss_kb": 52400, "vsz_kb": 195000, "percent": 5.0},
+                        {"pid": 918, "name": "hostapd", "state": "S", "ppid": 1, "threads": 1, "ticks": 1850 + self._tm_tick * 24, "rss_kb": 9200, "vsz_kb": 18400, "percent": 0.9},
+                        {"pid": 1104, "name": "uhttpd", "state": "S", "ppid": 1, "threads": 1, "ticks": 980 + self._tm_tick * 18, "rss_kb": 6144, "vsz_kb": 12288, "percent": 0.6},
+                        {"pid": 742, "name": "dnsmasq", "state": "S", "ppid": 1, "threads": 1, "ticks": 1420 + self._tm_tick * 12, "rss_kb": 4608, "vsz_kb": 9216, "percent": 0.4},
+                        {"pid": 520, "name": "rpcd", "state": "S", "ppid": 1, "threads": 1, "ticks": 640 + self._tm_tick * 8, "rss_kb": 3584, "vsz_kb": 7168, "percent": 0.3},
+                    ],
+                    "processes": [
+                        {"pid": 1412, "name": "AdGuardHome", "state": "R", "ppid": 1, "threads": 6, "ticks": 4100 + self._tm_tick * 95, "rss_kb": 52400, "vsz_kb": 195000, "percent": 5.0},
+                        {"pid": 12, "name": "ksoftirqd/0", "state": "R", "ppid": 2, "threads": 1, "ticks": 2200 + self._tm_tick * 48, "rss_kb": 0, "vsz_kb": 0, "percent": 0.0},
+                        {"pid": 918, "name": "hostapd", "state": "S", "ppid": 1, "threads": 1, "ticks": 1850 + self._tm_tick * 24, "rss_kb": 9200, "vsz_kb": 18400, "percent": 0.9},
+                        {"pid": 1104, "name": "uhttpd", "state": "S", "ppid": 1, "threads": 1, "ticks": 980 + self._tm_tick * 18, "rss_kb": 6144, "vsz_kb": 12288, "percent": 0.6},
+                        {"pid": 742, "name": "dnsmasq", "state": "S", "ppid": 1, "threads": 1, "ticks": 1420 + self._tm_tick * 12, "rss_kb": 4608, "vsz_kb": 9216, "percent": 0.4},
+                        {"pid": 520, "name": "rpcd", "state": "S", "ppid": 1, "threads": 1, "ticks": 640 + self._tm_tick * 8, "rss_kb": 3584, "vsz_kb": 7168, "percent": 0.3},
+                    ],
+                },
             }
             payload = mapping.get(sub, {})
             if isinstance(payload, str):
@@ -745,8 +829,56 @@ class RealOfflineLuciServer:
 
     def handle_read(self, path):
         now_ts = int(time.time())
-        if path == "/sys/class/thermal/thermal_zone0/temp":
-            return "50000\n"
+        if path == "/proc/uptime":
+            with self._lock:
+                self._tm_tick += 1
+                t = self._tm_tick
+            return f"{86400 + t}.00 {300000 + t * 2}.00\n"
+        if path == "/proc/stat":
+            t = max(1, self._tm_tick)
+            return (
+                f"cpu  {12000 + t * 85} 0 {4000 + t * 22} {98000 + t * 260} 120 800 {2400 + t * 48} 0\n"
+                f"cpu0 {3400 + t * 28} 0 {1200 + t * 8} {22000 + t * 45} 30 350 {1200 + t * 26} 0\n"
+                f"cpu1 {3100 + t * 21} 0 {1000 + t * 5} {25000 + t * 70} 30 160 {450 + t * 9} 0\n"
+                f"cpu2 {2900 + t * 19} 0 {900 + t * 5} {25500 + t * 72} 30 150 {400 + t * 7} 0\n"
+                f"cpu3 {2600 + t * 17} 0 {900 + t * 4} {25500 + t * 73} 30 140 {350 + t * 6} 0\n"
+            )
+        if path == "/proc/meminfo":
+            t = max(1, self._tm_tick)
+            avail = 742000 - (t % 5) * 1200
+            return (
+                "MemTotal:        1048576 kB\n"
+                "MemFree:          512000 kB\n"
+                f"MemAvailable:     {avail} kB\n"
+                "Buffers:           42000 kB\n"
+                "Cached:           168000 kB\n"
+                "SReclaimable:      24000 kB\n"
+                "Shmem:              4096 kB\n"
+                "SwapTotal:             0 kB\n"
+                "SwapFree:              0 kB\n"
+            )
+        if path == "/proc/loadavg":
+            return "0.48 0.41 0.35 2/124 5120\n"
+        if path == "/proc/net/dev":
+            t = max(1, self._tm_tick)
+            return (
+                "Inter-|   Receive                                                |  Transmit\n"
+                " face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n"
+                "    lo: 120000 1000 0 0 0 0 0 0 120000 1000 0 0 0 0 0 0\n"
+                f"pppoe-wan: {84000000 + t * 28500000} {72000 + t * 21000} 0 0 0 0 0 0 {21000000 + t * 6800000} {31000 + t * 8500} 0 0 0 0 0 0\n"
+                f"  eth1: {84500000 + t * 28900000} {72500 + t * 21300} 0 0 0 0 0 0 {21500000 + t * 6950000} {31500 + t * 8650} 0 0 0 0 0 0\n"
+                f"br-lan: {20500000 + t * 6500000} {29000 + t * 8200} 0 0 0 0 0 0 {83500000 + t * 28200000} {71500 + t * 20800} 0 0 0 0 0 0\n"
+                f"phy0-ap0: {5400000 + t * 1400000} {6800 + t * 1900} 0 0 0 0 0 0 {14200000 + t * 4800000} {15200 + t * 4900} 0 0 0 0 0 0\n"
+                f"phy1-ap0: {14800000 + t * 4900000} {19400 + t * 5800} 0 0 0 0 0 0 {68500000 + t * 22800000} {54100 + t * 15800} 0 0 0 0 0 0\n"
+            )
+        if path == "/proc/sys/net/netfilter/nf_conntrack_count":
+            return f"{1428 + self._tm_tick * 9}\n"
+        if path == "/proc/sys/net/netfilter/nf_conntrack_max":
+            return "65536\n"
+        if path.endswith("/cpufreq/scaling_cur_freq"):
+            return "2000000\n"
+        if path == "/sys/class/thermal/thermal_zone0/temp" or path.startswith("/sys/class/thermal/") or path.startswith("/sys/class/hwmon/"):
+            return "51000\n"
         if path == "/tmp/equipe-traffic-history.csv":
             return _build_traffic_history_csv(now_ts)
         if path == "/tmp/equipe-wan-daily.csv":
@@ -1054,6 +1186,13 @@ def run_capture(args):
                     page.evaluate("var g = document.getElementById('ark-feature-guide'); if (g) g.open = true;")
                     page.wait_for_timeout(200)
                     _capture_shot(page, out_dir, f"{vp_name}_luci_firewall", report["shots"], full_page=False, mask_pii=mask_pii)
+
+                    tm_url = f"{base_luci}/admin/status/ark-telemetry"
+                    page.goto(tm_url, wait_until="domcontentloaded", timeout=30000)
+                    page.wait_for_selector("#ark-tm-root", timeout=15000)
+                    page.wait_for_timeout(1600)
+                    _capture_shot(page, out_dir, f"{vp_name}_luci_telemetry", report["shots"], full_page=True, mask_pii=mask_pii)
+                    page.evaluate("if (window._arkTelemetryInstance && window._arkTelemetryInstance._stopPolling) { window._arkTelemetryInstance._stopPolling(); }")
 
                 page.evaluate("""() => {
                   if (window._arkViewInstance && window._arkViewInstance.refreshTimer) {

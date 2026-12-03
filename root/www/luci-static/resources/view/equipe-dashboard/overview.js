@@ -27,7 +27,7 @@ if (typeof dom !== 'undefined' && dom) {
 	}
 }
 
-const ARK_BUILD_VERSION = '2.2.21';
+const ARK_BUILD_VERSION = '2.2.22';
 if (typeof window !== 'undefined') {
 	window.ARK_BUILD_VERSION = ARK_BUILD_VERSION;
 	window.ARK_VERSION = ARK_BUILD_VERSION;
@@ -95,6 +95,7 @@ const callScan = rpc.declare({ object: 'iwinfo', method: 'scan', params: [ 'devi
 const callFreqList = rpc.declare({ object: 'iwinfo', method: 'freqlist', params: [ 'device' ], expect: { '': {} } });
 const callCountryList = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { '': {} } });
 const callTxPowerList = rpc.declare({ object: 'iwinfo', method: 'txpowerlist', params: [ 'device' ], expect: { '': {} } });
+const callIwInfo = rpc.declare({ object: 'iwinfo', method: 'info', params: [ 'device' ], expect: { '': {} } });
 const callUciGet = rpc.declare({ object: 'uci', method: 'get', params: [ 'config' ], expect: { '': {} } });
 
 let dashboardLanguage='pt-br', translationObserver=null;
@@ -126,7 +127,7 @@ function loadDashboardLanguage(lang) {
 		if (typeof document === 'undefined') return resolve();
 		const s = document.createElement('script');
 		s.type = 'text/javascript';
-		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (window.ARK_BUILD_VERSION || '2.2.21'));
+		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (window.ARK_BUILD_VERSION || '2.2.22'));
 		s.src = L.resource('view/equipe-dashboard/i18n.' + targetLang + '.js') + '?v=' + ver;
 		s.onload = function() {
 			if (targetLang === 'en' && window.ARK_I18N_EN) Object.assign(EN, window.ARK_I18N_EN);
@@ -492,7 +493,7 @@ function classifyArkMutation(cmd, args) {
 	if (
 		!act ||
 		/(-status|-status-.*|-get|-list|-check|-audit|-info|-discover|-fingerprints|-stations|-processes|-logs|-log|-telemetry|-qr)$/.test(act) ||
-		/^(features|fast-targets|doctor-run|card-state-save|starlink-telemetry|autowan-can-convert|autowan-can-convert-wan|speedify-user|led-detect-topology|led-calibrate-curves|update-wan-led|update-led-alert)$/.test(act) ||
+		/^(features|fast-targets|doctor-run|card-state-save|starlink-telemetry|autowan-can-convert|autowan-can-convert-wan|speedify-user|led-detect-topology|led-calibrate-curves|update-wan-led|update-led-alert|nat-stun-probe)$/.test(act) ||
 		/^netwatch-(status|history|export|probe-once|start|stop|clear|config-set|flush)$/.test(act) ||
 		/^speedtest-(status|result|start|stop)$/.test(act) ||
 		/^(status|get|list|check|scan|discover|audit|info)$/.test(sub)
@@ -505,7 +506,7 @@ function classifyArkMutation(cmd, args) {
 	if (/^(wifi|channels|country|wan-|lan-|mwan|autowan-|system-network-mode-|pppoe-|ipv6-|sync-ipv6-firewall|system-hardware-tune)/.test(act) && !/^wifi-(iot-optimize|dfs-optimize|toggle|wps|roaming|txpower)/.test(act)) {
 		return { readOnly: false, estSec: 6, ttlMs: 24000, cooldownMs: 2200, label: 'Sincronizando rádio / interfaces de rede (~5–8s)…' };
 	}
-	if (/^(sqm-|speedtest-apply|asu-check-toggle|irqbalance-|dns-turbo|adblock|zram-|dmz|upnp-|network-capacity|profile|zerotier|wireguard|ntp-|time-|clock-|wifi-)/.test(act)) {
+	if (/^(sqm-|speedtest-apply|asu-check-toggle|irqbalance-|dns-turbo|adblock|zram-|dmz|upnp-|nat-fullcone-|network-capacity|profile|zerotier|wireguard|ntp-|time-|clock-|wifi-)/.test(act)) {
 		return { readOnly: false, estSec: 4, ttlMs: 18000, cooldownMs: 1800, label: 'Aplicando regras e reiniciando serviço (~3–5s)…' };
 	}
 	return { readOnly: false, estSec: 2, ttlMs: 12000, cooldownMs: 1200, label: 'Aplicando configuração (~1–2s)…' };
@@ -1681,6 +1682,156 @@ function wifiTopology(status, wirelessUci) {
 	});
 	return topo;
 }
+function isWifiNoscanActive(radioObj) {
+	if (!radioObj) return false;
+	const ht = String(radioObj.htmode || '').toUpperCase();
+	if (!/(?:^|[^0-9])40(?:$|[^0-9])/.test(ht)) return false;
+	const isTruthyFlag = function(v) {
+		if (v === true || v === 1) return true;
+		const s = String(v == null ? '' : v).trim().toLowerCase();
+		return s === '1' || s === 'true' || s === 'yes' || s === 'on';
+	};
+	return isTruthyFlag(radioObj.noscan) || isTruthyFlag(radioObj.disablecoext);
+}
+function resolveBandLiveApIfname(band, wirelessConfig, wirelessStatus) {
+	const w = wifiConfig(wirelessConfig || {});
+	const devName = band === '2g' ? w.dev2g : (band === '5g' ? w.dev5g : w.dev6g);
+	if (!devName) return { hasHw: false, radioUp: false, pending: false, ifname: '' };
+	const rUci = band === '2g' ? w.r2g : (band === '5g' ? w.r5g : w.r6g);
+	if (String((rUci && rUci.disabled) || '0') === '1') {
+		return { hasHw: true, radioUp: false, pending: false, ifname: '' };
+	}
+	const rStat = wirelessStatus && wirelessStatus[devName];
+	if (rStat && typeof rStat === 'object') {
+		if (rStat.up === false || rStat.disabled === true || rStat.retry_setup_failed === true) {
+			return { hasHw: true, radioUp: false, pending: !!rStat.pending, ifname: '' };
+		}
+		const ifaces = Array.isArray(rStat.interfaces) ? rStat.interfaces : [];
+		let found = '';
+		for (let i = 0; i < ifaces.length; i++) {
+			const ifc = ifaces[i];
+			if (!ifc || !ifc.ifname) continue;
+			const cfg = ifc.config || {};
+			if (cfg.disabled === true || String(cfg.disabled || '') === '1') continue;
+			if (cfg.mode && cfg.mode !== 'ap') continue;
+			found = String(ifc.ifname);
+			break;
+		}
+		return { hasHw: true, radioUp: !!rStat.up, pending: !!rStat.pending, ifname: found };
+	}
+	const uciVals = values(wirelessConfig || {});
+	let explicitIfn = '';
+	const keys = Object.keys(uciVals);
+	for (let i = 0; i < keys.length; i++) {
+		const sec = uciVals[keys[i]];
+		if (!sec || sec['.type'] !== 'wifi-iface') continue;
+		const secDev = Array.isArray(sec.device) ? sec.device[0] : sec.device;
+		if (secDev !== devName) continue;
+		if (String(sec.disabled || '0') === '1') continue;
+		if (sec.mode && sec.mode !== 'ap') continue;
+		if (sec.ifname && typeof sec.ifname === 'string') {
+			explicitIfn = sec.ifname;
+			break;
+		}
+	}
+	return { hasHw: true, radioUp: null, pending: false, ifname: explicitIfn };
+}
+function parseLiveAirWidth(iwInfoObj, band) {
+	const info = iwInfoObj || {};
+	const ch = Number(info.channel) || 0;
+	const freq = Number(info.frequency) || 0;
+	const hasBssid = typeof info.bssid === 'string' && info.bssid.length >= 11 && info.bssid !== '00:00:00:00:00:00';
+	if (ch <= 0 || (freq <= 0 && !hasBssid)) {
+		return { active: false, widthMhz: '', htmode: '', channel: 0, center1: 0 };
+	}
+	let rawHt = String(info.htmode || '').toUpperCase().trim();
+	let widthMhz = '';
+	if (rawHt === 'NOHT') {
+		widthMhz = '20';
+	} else if (rawHt === 'VHT80+80') {
+		widthMhz = '160';
+	} else {
+		const m = rawHt.match(/(320|160|80|40|20)/);
+		if (m) widthMhz = m[1];
+	}
+	const c1 = Number(info.center_chan1) || 0;
+	const c2 = Number(info.center_chan2) || 0;
+	if (c1 > 0 && c1 === ch && c2 === 0) {
+		widthMhz = '20';
+		rawHt = rawHt ? rawHt.replace(/(320|160|80|40)/, '20') : 'HT20';
+	} else if (band === '2g' && !widthMhz && c1 > 0) {
+		widthMhz = Math.abs(c1 - ch) === 2 ? '40' : '20';
+	}
+	if (!widthMhz) {
+		return { active: false, widthMhz: '', htmode: '', channel: ch, center1: c1 };
+	}
+	return { active: true, widthMhz: widthMhz, htmode: rawHt || ('HT' + widthMhz), channel: ch, center1: c1 };
+}
+function describeBandWidthRuntime(band, radioUci, iwInfoObj, liveState) {
+	const uciHt = String((radioUci && radioUci.htmode) || '').toUpperCase();
+	const uciMatch = uciHt.match(/(320|160|80|40|20)/);
+	const uciWidth = uciMatch ? uciMatch[1] : '';
+	const noscanActive = (band === '2g') ? isWifiNoscanActive(radioUci) : false;
+	const selectedWidth2g = (uciWidth === '40' && noscanActive) ? '40' : '20';
+	const air = parseLiveAirWidth(iwInfoObj, band);
+	let cardModeText = uciHt || '';
+	let modalBadgeClass = 'info';
+	let modalBadgeText = '';
+
+	if (air.active) {
+		const chInfo = 'Canal ' + air.channel + (air.center1 && air.center1 !== air.channel ? ', Centro ' + air.center1 : '');
+		if (band === '2g') {
+			if (air.widthMhz === '40' && noscanActive) {
+				cardModeText = air.htmode + ' (40 MHz no ar • noscan=1)';
+				modalBadgeClass = 'success';
+				modalBadgeText = '📡 Largura real negociada no ar: 40 MHz (' + air.htmode + ' • ' + chInfo + ') — Trava noscan=1 confirmada no UCI e ativa no rádio.';
+			} else if (air.widthMhz === '40' && !noscanActive) {
+				cardModeText = air.htmode + ' (40 MHz no ar • auto s/ noscan)';
+				modalBadgeClass = 'info';
+				modalBadgeText = '📡 Largura real negociada no ar: 40 MHz (' + air.htmode + ' • ' + chInfo + ') — Operando em 20/40 MHz Automático (sem trava noscan=1 no UCI; pode recuar para 20 MHz se surgir interferência).';
+			} else if (air.widthMhz === '20' && uciWidth === '40' && !noscanActive) {
+				cardModeText = air.htmode + ' (20 MHz no ar • recuo OBSS)';
+				modalBadgeClass = 'info';
+				modalBadgeText = '📡 Largura real negociada no ar: 20 MHz (' + air.htmode + ' • ' + chInfo + ') — UCI em ' + uciHt + ' Automático (sem noscan=1); o rádio recuou sozinho para 20 MHz por coexistência com redes vizinhas.';
+			} else if (air.widthMhz === '20' && uciWidth === '40' && noscanActive) {
+				cardModeText = air.htmode + ' (20 MHz no ar • limitado pelo driver)';
+				modalBadgeClass = 'warning';
+				modalBadgeText = '⚠️ Largura real negociada no ar: 20 MHz (' + air.htmode + ' • ' + chInfo + ') — Apesar de ' + uciHt + ' + noscan=1 no UCI, o driver ou domínio regulatório limitou a portadora a 20 MHz.';
+			} else {
+				cardModeText = air.htmode + ' (20 MHz no ar)';
+				modalBadgeClass = 'success';
+				modalBadgeText = '📡 Largura real negociada no ar: 20 MHz (' + air.htmode + ' • ' + chInfo + ') — Sincronizado com o UCI.';
+			}
+		} else {
+			if (uciWidth && air.widthMhz !== uciWidth) {
+				cardModeText = air.htmode + ' (' + air.widthMhz + ' MHz no ar • UCI ' + uciHt + ')';
+				modalBadgeClass = 'warning';
+				modalBadgeText = '📡 Largura real negociada no ar: ' + air.widthMhz + ' MHz (' + air.htmode + ' • ' + chInfo + ') — Configurado como ' + uciHt + ' no UCI, mas operando em ' + air.widthMhz + ' MHz no ar (ajuste automático de canal/DFS/hardware).';
+			} else {
+				cardModeText = air.htmode + ' (' + air.widthMhz + ' MHz no ar)';
+				modalBadgeClass = 'success';
+				modalBadgeText = '📡 Largura real negociada no ar: ' + air.widthMhz + ' MHz (' + air.htmode + ' • ' + chInfo + ') — Sincronizado com o UCI.';
+			}
+		}
+	} else if (liveState && liveState.pending) {
+		modalBadgeClass = 'info';
+		modalBadgeText = '⏳ Rádio iniciando ou em escuta regulatória (DFS/CAC) — largura real no ar aguardando ativação da portadora (UCI: ' + (uciHt || 'padrão') + ').';
+	} else {
+		modalBadgeClass = 'info';
+		modalBadgeText = 'ℹ️ Largura real no ar indisponível no momento (rádio desligado ou sem portadora ativa • UCI: ' + (uciHt || 'padrão') + ').';
+	}
+
+	return {
+		uciHt: uciHt,
+		uciWidth: uciWidth,
+		noscanActive: noscanActive,
+		selectedWidth2g: selectedWidth2g,
+		air: air,
+		cardModeText: cardModeText,
+		modalBadgeClass: modalBadgeClass,
+		modalBadgeText: modalBadgeText
+	};
+}
 function speedifyModeLabel(mode) {
 	return ({ speed: 'Velocidade', streaming: 'Streaming', redundant: 'Redundante' })[mode] || mode || '—';
 }
@@ -2150,10 +2301,15 @@ const lifecycleMethods = {
 		if (hideModal !== false) {
 			try { ui.hideModal(); } catch(e){}
 		}
+		this._lastSlowSyncAt = 0;
+		this._lastFpSyncAt = 0;
+		this._lastStationsSyncAt = 0;
+		this._lastSurveySyncAt = 0;
+		this._lastUserActivityAt = Date.now();
 		const reqEpoch = (typeof window !== 'undefined' && window._arkTxState) ? window._arkTxState.epoch : 0;
 		return this.fetchCapabilities(true).then(L.bind(function(caps) {
 			this.capabilities = caps;
-			return this.fetchData(false).then(function(data) { return { caps: caps, data: data }; });
+			return this.fetchData(false, false).then(function(data) { return { caps: caps, data: data }; });
 		}, this)).then(L.bind(function(res) {
 			const curEpoch = (typeof window !== 'undefined' && window._arkTxState) ? window._arkTxState.epoch : 0;
 			if (curEpoch !== reqEpoch) return true;
@@ -2230,8 +2386,40 @@ const lifecycleMethods = {
 			this.fetchData(true)
 		]);
 	},
-	fetchData: function(isInitial) {
+	_isDevicesPanelVisible: function() {
+		if (typeof document === 'undefined') return false;
+		const sec = document.getElementById('ex-devices-section');
+		return !!(sec && !sec.classList.contains('ark-v2-panel-hidden'));
+	},
+	_isWifiPanelVisible: function() {
+		if (typeof document === 'undefined') return false;
+		const sec = document.getElementById('ex-wifi-channels-section') || document.getElementById('ex-wifi-clients-summary');
+		return !!(sec && !sec.classList.contains('ark-v2-panel-hidden'));
+	},
+	_getIdleMs: function() {
+		if (!this._lastUserActivityAt) return 0;
+		return Math.max(0, Date.now() - this._lastUserActivityAt);
+	},
+	_stopLifecycleTimers: function() {
+		if (this.refreshTimer) { window.clearTimeout(this.refreshTimer); this.refreshTimer = null; }
+		if (this.clockTimer) { window.clearInterval(this.clockTimer); this.clockTimer = null; }
+		if (this._lifecycleAbort) {
+			try { this._lifecycleAbort.abort(); } catch(e) {}
+			this._lifecycleAbort = null;
+		}
+	},
+	fetchData: function(isInitial, fastPollOnly) {
 		const self = this;
+		const nowMs = Date.now();
+		const curEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
+		const forceFull = !fastPollOnly || !!isInitial || !this.currentData || !this._cachedSlowRaw || (this._lastSlowEpoch !== curEpoch);
+		const needSlow = forceFull || !this._lastSlowSyncAt || ((nowMs - this._lastSlowSyncAt) >= 15000);
+		const devicesOpen = !!(this.devicesExpanded() || this._isDevicesPanelVisible());
+		const wifiVisible = this._isWifiPanelVisible();
+		const needFp = forceFull || !this._lastFpSyncAt || ((nowMs - this._lastFpSyncAt) >= 30000) || (devicesOpen && !this._wasDevicesOpenForFp);
+		const needStations = forceFull || devicesOpen || !this._lastStationsSyncAt || ((nowMs - this._lastStationsSyncAt) >= 15000);
+		const needSurvey = !isInitial && !this.isEconomicHardware(this.currentData) && (forceFull || wifiVisible || !this._lastSurveySyncAt || ((nowMs - this._lastSurveySyncAt) >= 30000));
+		const skipIdlePing = !!fastPollOnly && (this._getIdleMs() >= 900000);
 		const isApMode = (this.capabilities && (this.capabilities.network_mode === 'ap' || this.capabilities.network_mode === 'hub')) ||
 			(typeof window !== 'undefined' && window._arkCapabilities && (window._arkCapabilities.network_mode === 'ap' || window._arkCapabilities.network_mode === 'hub')) ||
 			(this.currentData && this.currentData.networkConfig && this.currentData.networkConfig.lan && this.currentData.networkConfig.lan.proto === 'dhcp');
@@ -2247,35 +2435,58 @@ const lifecycleMethods = {
 			}), {})
 			: Promise.resolve((this.currentData && this.currentData.mwan) || {});
 		const hasNlbwmon = !(this.capabilities && this.capabilities.features && this.capabilities.features.nlbwmon && this.capabilities.features.nlbwmon.active === false);
-		const nlbwmonPromise = (!isInitial && hasNlbwmon)
+		const nlbwmonPromise = (!isInitial && hasNlbwmon && (devicesOpen || needSlow))
 			? safe(fs.exec('/usr/libexec/nlbwmon-action', [ 'download', '-g', 'family,mac,ip', '-o', '-rx_bytes,-tx_bytes' ]).then(function(res) {
 				try { return JSON.parse(res.stdout || '{}'); } catch(e) { return { columns: [], data: [] }; }
 			}), { columns: [], data: [] })
 			: Promise.resolve((this.currentData && this.currentData.traffic) || { columns: [], data: [] });
 		const mwanUciPromise = (isApMode || activeWansCount <= 1)
 			? Promise.resolve((this.currentData && this.currentData.mwanConfig) || { values: {} })
-			: safe(callUciGet('mwan3'), { values: {} });
+			: (needSlow ? safe(callUciGet('mwan3'), { values: {} }) : Promise.resolve((this.currentData && this.currentData.mwanConfig) || { values: {} }));
+		const slowRaw = this._cachedSlowRaw || {};
+		const cur = this.currentData || {};
 		return Promise.all([
 			safe(callSystemInfo(), {}), safe(callInterfaceDump(), { interface: [] }),
 			mwanPromise, safe(callDHCPLeases(), { dhcp_leases: [] }),
-			safe(callUciGet('sqm'), { values: {} }), safe(callUciGet('qos_equipe'), { values: {} }), safe(callUciGet('wireless'), { values: {} }), mwanUciPromise, safe(callUciGet('equipe_devices'), { values: {} }), safe(callUciGet('network'), { values: {} }),
-			safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'lan-status' ]), {}),
+			needSlow ? safe(callUciGet('sqm'), { values: {} }) : Promise.resolve(cur.sqm || { values: {} }),
+			needSlow ? safe(callUciGet('qos_equipe'), { values: {} }) : Promise.resolve(cur.qos || { values: {} }),
+			needSlow ? safe(callUciGet('wireless'), { values: {} }) : Promise.resolve(cur.wireless || { values: {} }),
+			mwanUciPromise,
+			needSlow ? safe(callUciGet('equipe_devices'), { values: {} }) : Promise.resolve(cur.names || { values: {} }),
+			needSlow ? safe(callUciGet('network'), { values: {} }) : Promise.resolve(cur.networkConfig || { values: {} }),
+			needSlow ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'lan-status' ]), {}) : Promise.resolve(slowRaw.lanStatus || {}),
 			safe(fs.read('/sys/class/thermal/thermal_zone0/temp'), '0'),
-			safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-perf-status' ]), {}),
+			needSlow ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-perf-status' ]), {}) : Promise.resolve(slowRaw.perfStatus || {}),
 			nlbwmonPromise,
-			safe(fs.read('/tmp/equipe-traffic-history.csv'), ''),
-			safe(callWirelessStatus(), {}),
-			safe(callUciGet('dhcp'), { values: {} }),
-			safe(callUciGet('firewall'), { values: {} }),
-			safe(fs.read('/tmp/equipe-wan-daily.csv'), ''),
-			safe(callHostHints(), {}),
-			safe(fs.read('/proc/net/arp'), ''),
+			needSlow ? safe(fs.read('/tmp/equipe-traffic-history.csv'), '') : Promise.resolve(cur.history || ''),
+			(needSlow || wifiVisible) ? safe(callWirelessStatus(), {}) : Promise.resolve(cur.wirelessStatus || {}),
+			needSlow ? safe(callUciGet('dhcp'), { values: {} }) : Promise.resolve(cur.dhcpConfig || { values: {} }),
+			needSlow ? safe(callUciGet('firewall'), { values: {} }) : Promise.resolve(cur.firewallConfig || { values: {} }),
+			needSlow ? safe(fs.read('/tmp/equipe-wan-daily.csv'), '') : Promise.resolve(cur.wanDaily || ''),
+			needSlow ? safe(callHostHints(), {}) : Promise.resolve(cur.hostHints || {}),
+			needSlow ? safe(fs.read('/proc/net/arp'), '') : Promise.resolve(cur.arpTable || ''),
 			safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-hardware-info' ]), {}),
-			safe(callUciGet('equipe_dashboard'), { values: {} }),
-			safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-fingerprints' ]), {}),
-			safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-stations' ]), {}),
-			safe(fs.read('/tmp/ark-doctor-last.json'), '')
+			needSlow ? safe(callUciGet('equipe_dashboard'), { values: {} }) : Promise.resolve(cur.equipeDashboardConfig || { values: {} }),
+			needFp ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-fingerprints' ]), {}) : Promise.resolve(slowRaw.fingerprints || {}),
+			needStations ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-stations' ]), {}) : Promise.resolve(slowRaw.deviceStations || {}),
+			needSlow ? safe(fs.read('/tmp/ark-doctor-last.json'), '') : Promise.resolve(slowRaw.doctorLast || '')
 		]).then(function(r) {
+			if (needSlow) {
+				self._lastSlowSyncAt = Date.now();
+				self._lastSlowEpoch = curEpoch;
+			}
+			if (needFp) {
+				self._lastFpSyncAt = Date.now();
+				self._wasDevicesOpenForFp = devicesOpen;
+			}
+			if (needStations) self._lastStationsSyncAt = Date.now();
+			self._cachedSlowRaw = {
+				lanStatus: r[10],
+				perfStatus: r[12],
+				fingerprints: r[23],
+				deviceStations: r[24],
+				doctorLast: r[25]
+			};
 			const interfaces=r[1], networkConfig=r[9], networkValues=values(networkConfig), topology=wifiTopology(r[15], r[6]), lanPorts=lanPortsFromNetwork(networkConfig);
 			const equipeDashboardConfig=r[22] || { values: {} };
 			const pingCfg = getPingTargetInfo({ equipeDashboardConfig: equipeDashboardConfig });
@@ -2300,14 +2511,21 @@ const lifecycleMethods = {
 				const physicalDev=cfg.device||live.device||logicalDev;
 				wanPromises.push(safe(callDeviceStatus(logicalDev),{}).then(function(s){wanDevicesMap[w.iface]=s;}));
 				wanPromises.push(safe(callDeviceStatus(physicalDev),{}).then(function(s){wanPhysicalDevicesMap[w.iface]=s;}));
-				if(!isInitial && live.up && logicalDev){
+				if(!isInitial && !skipIdlePing && live.up && logicalDev){
 					const pingTarget = resolvePingTarget(pingCfg.target, pingCfg.customIp, live, cfg);
 					const isV6 = pingTarget && pingTarget.indexOf(':') !== -1;
 					const ip = (live['ipv4-address'] && live['ipv4-address'][0] && live['ipv4-address'][0].address) || '';
 					const bindTarget = isV6 ? logicalDev : (ip || logicalDev);
 					wanPromises.push(safe(fs.exec('/bin/ping',['-c','1','-W','2','-I',bindTarget,pingTarget]),{}).then(function(p){wanPingsMap[w.iface]=p;}));
+				} else if (skipIdlePing && self.currentData && self.currentData.wanPingsMap && self.currentData.wanPingsMap[w.iface]) {
+					wanPingsMap[w.iface] = self.currentData.wanPingsMap[w.iface];
 				}
 			});
+			if (needSurvey) self._lastSurveySyncAt = Date.now();
+			const canQueryIwInfo = !!(needSlow || wifiVisible) && typeof callIwInfo === 'function' && typeof resolveBandLiveApIfname === 'function';
+			const live2Info = canQueryIwInfo ? resolveBandLiveApIfname('2g', r[6], r[15]) : null;
+			const live5Info = canQueryIwInfo ? resolveBandLiveApIfname('5g', r[6], r[15]) : null;
+			const live6Info = canQueryIwInfo ? resolveBandLiveApIfname('6g', r[6], r[15]) : null;
 			return Promise.all([
 				Promise.all(wanPromises),
 				Promise.all(topology.mainIfnames.map(function(n){
@@ -2320,9 +2538,12 @@ const lifecycleMethods = {
 						return { ifname: n, meta: (topology.ifaceMeta && topology.ifaceMeta[n]) || {}, results: (res && res.results) || [] };
 					});
 				})),
-				(isInitial || self.isEconomicHardware(self.currentData)) ? Promise.resolve({ results: [] }) : safe(callSurvey(topology.survey2), { results: [] }),
-				(isInitial || self.isEconomicHardware(self.currentData)) ? Promise.resolve({ results: [] }) : safe(callSurvey(topology.survey5), { results: [] }),
-				Promise.all(lanPorts.map(function(port){ return safe(callDeviceStatus(port), {}); }))
+				needSurvey ? safe(callSurvey(topology.survey2), { results: [] }) : Promise.resolve((self.currentData && self.currentData.survey2) || { results: [] }),
+				needSurvey ? safe(callSurvey(topology.survey5), { results: [] }) : Promise.resolve((self.currentData && self.currentData.survey5) || { results: [] }),
+				Promise.all(lanPorts.map(function(port){ return safe(callDeviceStatus(port), {}); })),
+				(live2Info && live2Info.ifname) ? safe(callIwInfo(live2Info.ifname), {}) : Promise.resolve((!canQueryIwInfo && self.currentData && self.currentData.iwInfo2) || {}),
+				(live5Info && live5Info.ifname) ? safe(callIwInfo(live5Info.ifname), {}) : Promise.resolve((!canQueryIwInfo && self.currentData && self.currentData.iwInfo5) || {}),
+				(live6Info && live6Info.ifname) ? safe(callIwInfo(live6Info.ifname), {}) : Promise.resolve((!canQueryIwInfo && self.currentData && self.currentData.iwInfo6) || {})
 			]).then(function(x) {
 				const deviceStations = (function(){ try { return JSON.parse((r[24] && r[24].stdout) || '{}'); } catch(e){ return {}; } })();
 				const stationList = deviceStations.stations || [];
@@ -2355,6 +2576,7 @@ const lifecycleMethods = {
 				survey2:x[3], survey5:x[4], sqm:r[4], qos:r[5], wireless:r[6], mwanConfig:r[7], names:r[8], networkConfig:r[9], lanStatus:r[10], temperature:r[11], pingWan:wanPingsMap.wan||null, pingWan2:wanPingsMap.wan2||null,
 				perfStatus: (function(){ try { return JSON.parse((r[12] && r[12].stdout) || '{}'); } catch(e){ return {}; } })(),
 				traffic:r[13], history:r[14], wirelessStatus:r[15], wifiTopology:topology, lanPorts:lanPorts, lanDevices:x[5]||[],
+				iwInfo2: x[6] || {}, iwInfo5: x[7] || {}, iwInfo6: x[8] || {},
 				dhcpConfig: r[16], firewallConfig: r[17], wanDaily: r[18],
 				hostHints: r[19] || {}, arpTable: r[20] || '',
 				hardwareInfo: (function(){ try { return JSON.parse((r[21] && r[21].stdout) || '{}'); } catch(e){ return {}; } })(),
@@ -2407,13 +2629,13 @@ const lifecycleMethods = {
 			return retObj; });
 		});
 	},
-	fetchDataTimed: function(timeoutMs) {
+	fetchDataTimed: function(timeoutMs, fastPollOnly) {
 		if (this._inflightFetch) return this._inflightFetch;
 		const self = this;
 		const p = new Promise(L.bind(function(resolve,reject){
 			let done=false;
 			const timer=window.setTimeout(function(){if(done)return;done=true;self._inflightFetch=null;reject(new Error('Tempo esgotado ao atualizar o painel'));},timeoutMs||9000);
-			this.fetchData().then(function(data){if(done)return;done=true;self._inflightFetch=null;window.clearTimeout(timer);resolve(data);}).catch(function(err){if(done)return;done=true;self._inflightFetch=null;window.clearTimeout(timer);reject(err);});
+			this.fetchData(false, !!fastPollOnly).then(function(data){if(done)return;done=true;self._inflightFetch=null;window.clearTimeout(timer);resolve(data);}).catch(function(err){if(done)return;done=true;self._inflightFetch=null;window.clearTimeout(timer);reject(err);});
 		},this));
 		this._inflightFetch = p;
 		return p;
@@ -2562,6 +2784,9 @@ const lifecycleMethods = {
 		return false;
 	},
 	adaptiveRefreshSeconds: function(data) {
+		const idleMs = this._getIdleMs();
+		if (idleMs >= 900000) return 30;
+		if (idleMs >= 180000) return 10;
 		if (this.isEconomicHardware(data)) {
 			return 5;
 		}
@@ -2574,9 +2799,14 @@ const lifecycleMethods = {
 	updateRefreshSummary: function(data) {
 		const isEco = this.isEconomicHardware(data);
 		const sec = this.adaptiveRefreshSeconds(data);
+		const idleMs = this._getIdleMs();
 		const suffix = this.devicesExpanded() ? ' • lista aberta' : '';
 		let modeTag = '';
-		if (isEco) {
+		if (idleMs >= 900000) {
+			modeTag = ' • modo vigília';
+		} else if (idleMs >= 180000) {
+			modeTag = ' • modo repouso';
+		} else if (isEco) {
 			modeTag = ' • modo econômico';
 		} else if (data && data.hardwareInfo && data.hardwareInfo.cpu && data.hardwareInfo.cpu.cores >= 4 && sec <= 3) {
 			modeTag = ' • modo turbo';
@@ -2585,8 +2815,16 @@ const lifecycleMethods = {
 	},
 	scheduleAdaptiveRefresh: function(delay) {
 		if(this.refreshTimer){window.clearTimeout(this.refreshTimer);this.refreshTimer=null;}
+		if (this.dashboardRoot && typeof document !== 'undefined' && document.body && !document.body.contains(this.dashboardRoot)) {
+			this._stopLifecycleTimers();
+			return;
+		}
 		const wait=delay!=null?delay:(this.currentData?this.adaptiveRefreshSeconds(this.currentData)*1000:3000);
 		this.refreshTimer=window.setTimeout(L.bind(function(){
+			if (this.dashboardRoot && typeof document !== 'undefined' && document.body && !document.body.contains(this.dashboardRoot)) {
+				this._stopLifecycleTimers();
+				return;
+			}
 			if (typeof location !== 'undefined' && location.pathname.indexOf('/equipe-dashboard') === -1 && location.pathname.indexOf('/admin/status/overview') === -1) {
 				return;
 			}
@@ -2600,7 +2838,7 @@ const lifecycleMethods = {
 			}
 			this.refreshPaused = false;
 			const pollEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
-			this.fetchDataTimed(9000).then(L.bind(function(data){
+			this.fetchDataTimed(9000, true).then(L.bind(function(data){
 				const curEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
 				if ((typeof isPollingSuppressed === 'function' && isPollingSuppressed()) || curEpoch !== pollEpoch) {
 					this.scheduleAdaptiveRefresh(1500);
@@ -2942,6 +3180,11 @@ const lifecycleMethods = {
 		if (typeof this.refreshNetwatchSummary === 'function') this.refreshNetwatchSummary(data);
 	},
 	updateClockAndDate: function() {
+		if (typeof document !== 'undefined' && document.hidden) return;
+		if (this.dashboardRoot && typeof document !== 'undefined' && document.body && !document.body.contains(this.dashboardRoot)) {
+			this._stopLifecycleTimers();
+			return;
+		}
 		const clockEl = document.getElementById('ex-clock');
 		const dateEl = document.getElementById('ex-date');
 		if (!clockEl && !dateEl) {
@@ -9244,13 +9487,19 @@ const wifiMethods = {
 		if(toggle){toggle.checked=allAuto;toggle.indeterminate=mixed;toggle.setAttribute('aria-checked',mixed?'mixed':String(allAuto));}
 		text('ex-channel-mode-summary',mixed?'Configuração mista entre as bandas':(allAuto?'Ligado • Auto Inteligente (1, 6, 11 no 2,4 GHz • Sem radar DFS no 5 GHz)':'Desligado • canais definidos manualmente'));
 		setPill('ex-wifi-2-mode',auto2?'online':'standby',auto2?'AUTO':'MANUAL'); setPill('ex-wifi-5-mode',auto5?'online':'standby',auto5?'AUTO':'MANUAL');
-		text('ex-wifi-2','Canal '+(auto2?(s2.channel||'em seleção'):(r2.channel||'—'))+' • '+(auto2?'automático':'manual')+' • '+(r2.htmode||'')+' • ocupação '+s2.busy.toFixed(0)+'%');
-		text('ex-wifi-5','Canal '+(auto5?(s5.channel||'em seleção'):(r5.channel||'—'))+' • '+(auto5?'automático':'manual')+' • '+(r5.htmode||'')+' • ocupação '+s5.busy.toFixed(0)+'%');
+		const live2St = resolveBandLiveApIfname('2g', data.wireless, data.wirelessStatus);
+		const live5St = resolveBandLiveApIfname('5g', data.wireless, data.wirelessStatus);
+		const rt2Mode = describeBandWidthRuntime('2g', r2, data.iwInfo2, live2St).cardModeText;
+		const rt5Mode = describeBandWidthRuntime('5g', r5, data.iwInfo5, live5St).cardModeText;
+		text('ex-wifi-2','Canal '+(auto2?(s2.channel||'em seleção'):(r2.channel||'—'))+' • '+(auto2?'automático':'manual')+' • '+rt2Mode+' • ocupação '+s2.busy.toFixed(0)+'%');
+		text('ex-wifi-5','Canal '+(auto5?(s5.channel||'em seleção'):(r5.channel||'—'))+' • '+(auto5?'automático':'manual')+' • '+rt5Mode+' • ocupação '+s5.busy.toFixed(0)+'%');
 		if(document.getElementById('ex-wifi-6')){
 			const r6 = w.r6g || w.r2 || {};
 			const auto6 = String(r6.channel||'auto')==='auto';
+			const live6St = resolveBandLiveApIfname('6g', data.wireless, data.wirelessStatus);
+			const rt6Mode = describeBandWidthRuntime('6g', r6, data.iwInfo6, live6St).cardModeText;
 			setPill('ex-wifi-6-mode', auto6 ? 'online' : 'standby', auto6 ? 'AUTO' : 'MANUAL');
-			text('ex-wifi-6', 'Canal ' + (auto6 ? 'automático' : (r6.channel || '—')) + ' • ' + (auto6 ? 'automático' : 'manual') + ' • ' + (r6.htmode || ''));
+			text('ex-wifi-6', 'Canal ' + (auto6 ? 'automático' : (r6.channel || '—')) + ' • ' + (auto6 ? 'automático' : 'manual') + ' • ' + rt6Mode);
 		}
 		const tx2Val = (r2.txpower !== undefined && r2.txpower !== '') ? (r2.txpower + ' dBm') : 'Padrão';
 		const tx5Val = (r5.txpower !== undefined && r5.txpower !== '') ? (r5.txpower + ' dBm') : 'Padrão';
@@ -9570,6 +9819,10 @@ const wifiMethods = {
 		const isGuest=kind==='guest', enabled=E('input', { type:'checkbox' });
 		enabled.checked=String(current.disabled||'0')!=='1';
 		const has6g = !!(current.has6g || current.dev6 || (this.currentData && this.currentData.has6g) || (this.capabilities && this.capabilities.has6g));
+		const wAll = wifiConfig(this.currentData && this.currentData.wireless || {});
+		const has2gHw = wAll.has2g !== false;
+		const has5gHw = !!wAll.has5g;
+		const hwBandCount = (has2gHw ? 1 : 0) + (has5gHw ? 1 : 0) + (has6g ? 1 : 0);
 
 		const hw = (this.currentData && this.currentData.hardwareInfo) || (this.capabilities && this.capabilities.hardware) || {};
 		const silicon = hw.silicon || {};
@@ -9596,13 +9849,13 @@ const wifiMethods = {
 			]);
 		}
 
-		let init2g = String(current.disabled2 || '0') !== '1' && (current.has2g !== false);
-		let init5g = String(current.disabled5 || '0') !== '1' && (current.has5g !== false);
+		let init2g = has2gHw && String(current.disabled2 || '0') !== '1' && (current.has2g !== false);
+		let init5g = has5gHw && String(current.disabled5 || '0') !== '1' && (current.has5g !== false);
 		let init6g = has6g && String(current.disabled6 || '0') !== '1' && (current.has6g !== false);
 		if (!init2g && !init5g && !init6g) {
-			if (current.has6g) init6g = true;
-			else if (current.has5g) init5g = true;
-			else init2g = true;
+			if (has6g && current.has6g) init6g = true;
+			else if (has5gHw) init5g = true;
+			else if (has2gHw) init2g = true;
 		}
 
 		const band2Input = E('input', { type: 'checkbox' });
@@ -9673,10 +9926,9 @@ const wifiMethods = {
 		const labelSsid5 = E('strong', {}, [_t('Nome 5 GHz')]);
 		const labelSsid6 = has6g ? E('strong', {}, [_t('Nome 6 GHz')]) : null;
 
-		const splitElements = [
-			E('label',{class:'ex-device-config-block'},[labelSsid2,ssid2]),
-			E('label',{class:'ex-device-config-block'},[labelSsid5,ssid5])
-		];
+		const splitElements = [];
+		if (has2gHw) splitElements.push(E('label',{class:'ex-device-config-block'},[labelSsid2,ssid2]));
+		if (has5gHw) splitElements.push(E('label',{class:'ex-device-config-block'},[labelSsid5,ssid5]));
 		if (has6g && labelSsid6 && ssid6) {
 			splitElements.push(E('label',{class:'ex-device-config-block'},[labelSsid6,ssid6]));
 		}
@@ -9871,24 +10123,27 @@ const wifiMethods = {
 			encAlert
 		]);
 
-		const splitEncElements = [
-			E('label', { class: 'ex-device-config-block' }, [
+		const splitEncElements = [];
+		if (has2gHw) {
+			splitEncElements.push(E('label', { class: 'ex-device-config-block' }, [
 				E('div', { style: 'display: flex; align-items: center; gap: 8px; margin-bottom: 4px;' }, [
 					E('span', { class: 'ex-wifi-band-badge', style: 'font-size: 11px; padding: 2px 7px; background: rgba(245,158,11,.15); color: #f59e0b; border-radius: 4px; font-weight: 750;' }, ['2.4 GHz']),
 					E('strong', {}, [_t('Segurança 2,4 GHz')])
 				]),
 				encSelect2,
 				encAlert2
-			]),
-			E('label', { class: 'ex-device-config-block' }, [
+			]));
+		}
+		if (has5gHw) {
+			splitEncElements.push(E('label', { class: 'ex-device-config-block' }, [
 				E('div', { style: 'display: flex; align-items: center; gap: 8px; margin-bottom: 4px;' }, [
 					E('span', { class: 'ex-wifi-band-badge', style: 'font-size: 11px; padding: 2px 7px; background: rgba(59,130,246,.15); color: #3b82f6; border-radius: 4px; font-weight: 750;' }, ['5 GHz']),
 					E('strong', {}, [_t('Segurança 5 GHz')])
 				]),
 				encSelect5,
 				encAlert5
-			])
-		];
+			]));
+		}
 		if (has6g && encSelect6 && encAlert6) {
 			splitEncElements.push(E('label', { class: 'ex-device-config-block' }, [
 				E('div', { style: 'display: flex; align-items: center; gap: 8px; margin-bottom: 4px;' }, [
@@ -9901,6 +10156,12 @@ const wifiMethods = {
 		}
 		splitEncElements.push(splitEncAlertTip);
 		const splitEncRows = E('div', {}, splitEncElements);
+
+		if (hwBandCount < 2) {
+			split.checked = false;
+			splitEnc.checked = false;
+			unifiedHint.style.display = 'none';
+		}
 
 		const splitEncToggleRow = E('label', { class: 'ex-show-password' }, [
 			splitEnc,
@@ -10008,7 +10269,7 @@ const wifiMethods = {
 					_t('Escolha quais faixas de rádio transmitem esta rede. Ao menos uma deve permanecer ligada.')
 				])
 			]),
-			E('div', {
+			has2gHw ? E('div', {
 				class: 'ex-device-config-heading',
 				style: 'padding: 10px 12px; border-radius: 8px; background: rgba(127,127,127,.06); border: 1px solid rgba(127,127,127,.12);'
 			}, [
@@ -10026,8 +10287,8 @@ const wifiMethods = {
 						E('span', { class: 'ex-switch-slider' })
 					])
 				])
-			]),
-			E('div', {
+			]) : null,
+			has5gHw ? E('div', {
 				class: 'ex-device-config-heading',
 				style: 'padding: 10px 12px; border-radius: 8px; background: rgba(127,127,127,.06); border: 1px solid rgba(127,127,127,.12);'
 			}, [
@@ -10045,8 +10306,8 @@ const wifiMethods = {
 						E('span', { class: 'ex-switch-slider' })
 					])
 				])
-			])
-		]);
+			]) : null
+		].filter(Boolean));
 
 		if (has6g && band6Input) {
 			bandBlock.appendChild(E('div', {
@@ -10072,13 +10333,13 @@ const wifiMethods = {
 
 		const rows=[
 			hwWifiBanner,
-			splitEncToggleRow,
+			hwBandCount >= 2 ? splitEncToggleRow : null,
 			unifiedEncRow,
-			splitEncRows,
-			bandBlock,
-			E('label',{class:'ex-show-password'},[split,E('span',{},[has6g ? _t('Separar nomes 2,4 GHz, 5 GHz e 6 GHz') : _t('Separar nomes 2,4 GHz e 5 GHz')])]),
+			hwBandCount >= 2 ? splitEncRows : null,
+			hwBandCount >= 2 ? bandBlock : null,
+			hwBandCount >= 2 ? E('label',{class:'ex-show-password'},[split,E('span',{},[has6g ? _t('Separar nomes 2,4 GHz, 5 GHz e 6 GHz') : _t('Separar nomes 2,4 GHz e 5 GHz')])]) : null,
 			unifiedRow,
-			splitRows
+			hwBandCount >= 2 ? splitRows : null
 		].filter(Boolean);
 		let guestDownInput=null, guestUpInput=null;
 		if(isGuest){
@@ -10216,7 +10477,7 @@ const wifiMethods = {
 			}
 			btn.disabled = true;
 			btn.textContent = 'Salvando Wi‑Fi…';
-			const args=['wifi-settings',kind,'split='+(isSplit?'1':'0'),'ssid='+name,'ssid2='+(isSplit?name2:name),'ssid5='+(isSplit?name5:name),'encryption='+enc,'split_enc='+(isSplitEnc?'1':'0'),'encryption2='+(isSplitEnc?enc2:enc),'encryption5='+(isSplitEnc?enc5:enc),'enabled='+(isGuest?(enabled.checked?'1':'0'):'keep'),'hidden='+(hiddenInput.checked?'1':'0'),'enable_2g='+(b2?'1':'0'),'enable_5g='+(b5?'1':'0')];
+			const args=['wifi-settings',kind,'split='+(isSplit?'1':'0'),'ssid='+name,'ssid2='+(isSplit?name2:name),'ssid5='+(isSplit?name5:name),'encryption='+enc,'split_enc='+(isSplitEnc?'1':'0'),'encryption2='+(isSplitEnc?enc2:enc),'encryption5='+(isSplitEnc?enc5:enc),'enabled='+(isGuest?(enabled.checked?'1':'0'):'keep'),'hidden='+(hiddenInput.checked?'1':'0'),'enable_2g='+(has2gHw?(b2?'1':'0'):'keep'),'enable_5g='+(has5gHw?(b5?'1':'0'):'keep')];
 			if (has6g) {
 				args.push('enable_6g=' + (b6 ? '1' : '0'));
 				args.push('ssid6=' + (isSplit ? name6 : name));
@@ -10235,6 +10496,9 @@ const wifiMethods = {
 	},
 	showManualChannelsModal: function() {
 		const cur = this.currentWifiChannels();
+		const wConf = wifiConfig(this.currentData && this.currentData.wireless || {});
+		const has2gHw = wConf.has2g !== false;
+		const has5gHw = !!wConf.has5g;
 		const ch2Select = E('select', { class: 'cbi-input-select', style: 'width:100%' }, [
 			E('option', { value: 'auto' }, ['Automático Inteligente (1, 6 ou 11)']),
 			E('option', { value: '1' }, ['Canal 1 (2412 MHz — Recomendado / Sem sobreposição)']),
@@ -10326,7 +10590,6 @@ const wifiMethods = {
 		]);
 		ch5Select.value = cur.five || 'auto';
 
-		const wConf = wifiConfig(this.currentData && this.currentData.wireless || {});
 		const radio5Obj = wConf.r5g || wConf.r1 || {};
 		const is160Mode = String(radio5Obj.htmode || '').indexOf('160') >= 0;
 		const ch5Note = E('div', { class: 'alert-message info', style: 'margin-top: 6px; font-size: 11.5px; display: none;' });
@@ -10466,22 +10729,25 @@ const wifiMethods = {
 			]);
 		}
 
-		const rows = [
-			E('label', { class: 'ex-device-config-block' }, [
+		const rows = [];
+		if (has2gHw) {
+			rows.push(E('label', { class: 'ex-device-config-block' }, [
 				E('strong', {}, ['Canal 2,4 GHz']),
 				ch2Select,
 				ch2Note,
 				ecoWifiTip,
 				E('small', { class: 'ex-muted' }, ['Canais 1, 6 e 11 são os únicos sem sobreposição no 2,4 GHz. O ARK aplica supressão anti-11b e BSS Coloring para estabilidade de IoT e celulares.'])
-			]),
-			E('label', { class: 'ex-device-config-block' }, [
+			]));
+		}
+		if (has5gHw) {
+			rows.push(E('label', { class: 'ex-device-config-block' }, [
 				E('strong', {}, ['Canal 5 GHz']),
 				ch5Select,
 				ch5Note,
 				macbookAwdlTip,
 				E('small', { class: 'ex-muted' }, [ch5HelpText])
-			])
-		];
+			]));
+		}
 		if (has6gHw && ch6Block) {
 			rows.push(ch6Block);
 		}
@@ -10493,7 +10759,7 @@ const wifiMethods = {
 				const btn = ev.currentTarget;
 				btn.disabled = true;
 				btn.textContent = 'Aplicando canais…';
-				const cmdArgs = ['channels', 'set', ch2Select.value, ch5Select.value];
+				const cmdArgs = ['channels', 'set', has2gHw ? ch2Select.value : '', has5gHw ? ch5Select.value : ''];
 				if (has6gHw && ch6Select) {
 					cmdArgs.push(ch6Select.value);
 				}
@@ -10513,23 +10779,43 @@ const wifiMethods = {
 	analyzeChannels: function(button) {
 		const apply=document.getElementById('ex-apply-channels'); button.disabled=true; if(apply)apply.disabled=true; button.textContent='Analisando…'; text('ex-scan-result','O Wi‑Fi permanece ativo durante a análise.');
 		const topology=(this.currentData&&this.currentData.wifiTopology)||wifiTopology({});
-		return Promise.all([safe(callScan(topology.scan2),{results:[]}),safe(callScan(topology.scan5),{results:[]}),safe(callFreqList(topology.scan2),{results:[]}),safe(callFreqList(topology.scan5),{results:[]})]).then(L.bind(function(r){
+		const wCfgScan = wifiConfig(this.currentData && this.currentData.wireless || {});
+		const has2gHw = wCfgScan.has2g !== false;
+		const has5gHw = !!wCfgScan.has5g;
+		return Promise.all([
+			has2gHw ? safe(callScan(topology.scan2),{results:[]}) : Promise.resolve({results:[]}),
+			has5gHw ? safe(callScan(topology.scan5),{results:[]}) : Promise.resolve({results:[]}),
+			has2gHw ? safe(callFreqList(topology.scan2),{results:[]}) : Promise.resolve({results:[]}),
+			has5gHw ? safe(callFreqList(topology.scan5),{results:[]}) : Promise.resolve({results:[]})
+		]).then(L.bind(function(r){
 			const a=r[0].results||[], b=r[1].results||[], score2={1:0,6:0,11:0}; a.forEach(function(n){[1,6,11].forEach(function(c){const d=Math.abs((Number(n.channel)||0)-c);if(d<5)score2[c]+=(5-d)*Math.pow(10,((Number(n.signal)||-100)+100)/20);});});
 			const allowed2=(r[2].results||[]).filter(function(x){return !x.restricted&&[1,6,11].indexOf(Number(x.channel))>=0;}).map(function(x){return String(x.channel);}); Object.keys(score2).forEach(function(c){if(allowed2.length&&allowed2.indexOf(c)<0)delete score2[c];});
 			const wConf = wifiConfig(this.currentData && this.currentData.wireless || {});
 			const radio5Obj = wConf.r5g || wConf.r1 || {};
 			const is160Mode = String(radio5Obj.htmode || '').indexOf('160') >= 0;
 			const allowed5Pool = is160Mode ? [36,40,44,48] : [36,40,44,48,149,153,157,161];
-			let candidates=(r[3].results||[]).filter(function(x){return !x.restricted&&allowed5Pool.indexOf(Number(x.channel))>=0;}).map(function(x){return Number(x.channel);}); if(!candidates.length)candidates=[36,40,44,48];
+			let candidates=(r[3].results||[]).filter(function(x){return !x.restricted&&allowed5Pool.indexOf(Number(x.channel))>=0;}).map(function(x){return Number(x.channel);}); if(has5gHw && !candidates.length)candidates=[36,40,44,48];
 			const score5={}; candidates.forEach(function(c){score5[c]=0;}); b.forEach(function(n){candidates.forEach(function(c){if(Math.abs((Number(n.channel)||0)-c)<=12)score5[c]+=Math.pow(10,((Number(n.signal)||-100)+100)/20);});});
-			const best2=Object.keys(score2).sort(function(x,y){return score2[x]-score2[y];})[0]||'1', best5=candidates.sort(function(x,y){return score5[x]-score5[y];})[0], current=this.currentWifiChannels(), already=current.two===String(best2)&&current.five===String(best5);
+			const best2 = has2gHw ? (Object.keys(score2).sort(function(x,y){return score2[x]-score2[y];})[0]||'1') : '';
+			const best5 = has5gHw ? (candidates.sort(function(x,y){return score5[x]-score5[y];})[0]||'36') : '';
+			const current=this.currentWifiChannels();
+			const already=(!has2gHw || current.two===String(best2)) && (!has5gHw || current.five===String(best5));
 			this.recommendedChannels={two:String(best2),five:String(best5),alreadyApplied:already};
-			text('ex-scan-result','Encontradas '+a.length+' redes em 2,4 GHz e '+b.length+' em 5 GHz. Sugestão: canal '+best2+' no 2,4 GHz e '+best5+' no 5 GHz. '+(already?'Esses canais já estão em uso; nenhuma alteração é necessária.':'Nenhuma alteração foi feita.'));
-			if(apply){apply.disabled=already;apply.textContent=already?'Sugestão já aplicada':'Aplicar sugestão: '+best2+' / '+best5;}
+			let scanMsg = '';
+			if (has2gHw && has5gHw) {
+				scanMsg = 'Encontradas '+a.length+' redes em 2,4 GHz e '+b.length+' em 5 GHz. Sugestão: canal '+best2+' no 2,4 GHz e '+best5+' no 5 GHz. ';
+			} else if (has2gHw) {
+				scanMsg = 'Encontradas '+a.length+' redes em 2,4 GHz. Sugestão: canal '+best2+' no 2,4 GHz. ';
+			} else {
+				scanMsg = 'Encontradas '+b.length+' redes em 5 GHz. Sugestão: canal '+best5+' no 5 GHz. ';
+			}
+			text('ex-scan-result', scanMsg + (already?'Esses canais já estão em uso; nenhuma alteração é necessária.':'Nenhuma alteração foi feita.'));
+			const btnLabel = (has2gHw && has5gHw) ? (best2+' / '+best5) : (best2 || best5);
+			if(apply){apply.disabled=already;apply.textContent=already?'Sugestão já aplicada':'Aplicar sugestão: '+btnLabel;}
 		},this)).catch(function(e){text('ex-scan-result','Não foi possível concluir: '+e.message);}).finally(function(){button.disabled=false;button.textContent='Analisar canais agora';});
 	},
 	toggleAutoChannels: function(toggle) {
-		const w=wifiConfig(this.currentData.wireless), isAuto=String(w.r0.channel||'auto')==='auto'&&String(w.r1.channel||'auto')==='auto';
+		const w=wifiConfig(this.currentData.wireless), isAuto=(!w.has2g || String(w.r0.channel||'auto')==='auto')&&(!w.has5g || String(w.r1.channel||'auto')==='auto');
 		toggle.checked=isAuto;
 		if(isAuto){
 			if(!this.recommendedChannels){ui.addNotification(null,E('p',{},['Para desligar o automático, analise os canais primeiro. Depois, desligue esta chave ou use “Aplicar sugestão”.']));return;}
@@ -10537,14 +10823,26 @@ const wifiMethods = {
 		}else this.changeChannels('auto');
 	},
 	changeChannels: function(mode) {
-		const suggested=this.recommendedChannels, fixed=mode==='fixed';
+		const suggested=this.recommendedChannels, fixed=mode==='fixed', w=wifiConfig(this.currentData && this.currentData.wireless || {});
+		const has2gHw = w.has2g !== false, has5gHw = !!w.has5g;
 		if(fixed&&!suggested){ui.addNotification(null,E('p',{},['Execute a análise de canais antes de aplicar uma sugestão.']));return;}
 		if(fixed&&suggested.alreadyApplied){ui.addNotification(null,E('p',{},['Os canais sugeridos já estão aplicados. Nenhuma alteração foi feita.']));return;}
-		const description=fixed?('Fixar canal '+suggested.two+' no 2,4 GHz e '+suggested.five+' no 5 GHz?'):'Ativar o Modo Auto Inteligente nas duas bandas? O roteador selecionará os melhores canais limpos (1, 6 ou 11 no 2,4 GHz, faixas livres de radares DFS no 5 GHz e Canal PSC 37 no 6 GHz se disponível, para máxima compatibilidade e sem quedas).';
+		let fixedDesc = '';
+		if (fixed) {
+			if (has2gHw && has5gHw) fixedDesc = 'Fixar canal '+suggested.two+' no 2,4 GHz e '+suggested.five+' no 5 GHz?';
+			else if (has2gHw) fixedDesc = 'Fixar canal '+suggested.two+' no 2,4 GHz?';
+			else fixedDesc = 'Fixar canal '+suggested.five+' no 5 GHz?';
+		}
+		const autoDesc = (has2gHw && has5gHw)
+			? 'Ativar o Modo Auto Inteligente nas duas bandas? O roteador selecionará os melhores canais limpos (1, 6 ou 11 no 2,4 GHz, faixas livres de radares DFS no 5 GHz e Canal PSC 37 no 6 GHz se disponível, para máxima compatibilidade e sem quedas).'
+			: (has2gHw
+				? 'Ativar o Modo Auto Inteligente no 2,4 GHz? O roteador selecionará o melhor canal limpo (1, 6 ou 11) sem sobreposição.'
+				: 'Ativar o Modo Auto Inteligente no 5 GHz? O roteador selecionará os melhores canais limpos livres de radares DFS.');
+		const description=fixed?fixedDesc:autoDesc;
 		ui.showModal(fixed?'Aplicar canais sugeridos':'Ativar Seleção Automática Inteligente',[
 			E('p',{},[description]),
-			E('p',{class:'alert-message warning'},['A alteração reiniciará as duas bandas do Wi‑Fi e desconectará temporariamente os aparelhos conectados.']),
-			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){const args=['channels',mode];if(fixed)args.push(suggested.two,suggested.five);return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(function(r){if(r.code)throw new Error(r.stderr||'Falha ao aplicar os canais');ui.hideModal();reloadSoon(fixed?'Canais sugeridos salvos. Recarregando após reiniciar o Wi‑Fi…':'Modo Auto Inteligente ativado. Recarregando após reiniciar o Wi‑Fi…',1500);}).catch(L.bind(function(e){if(reloadAfterExpectedDisconnect(e,fixed?'Canais enviados. O Wi‑Fi está reiniciando; recarregando o painel…':'Modo automático enviado. O Wi‑Fi está reiniciando; recarregando o painel…',2000))return;this.updateWifi(this.currentData);ui.addNotification(null,E('p',{},[e.message]));},this));},this)},[fixed?'Confirmar e aplicar':'Confirmar modo automático'])])
+			E('p',{class:'alert-message warning'},['A alteração reiniciará o Wi‑Fi e desconectará temporariamente os aparelhos conectados.']),
+			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){const args=['channels',mode];if(fixed)args.push(has2gHw?(suggested.two||''):'',has5gHw?(suggested.five||''):'');return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(function(r){if(r.code)throw new Error(r.stderr||'Falha ao aplicar os canais');ui.hideModal();reloadSoon(fixed?'Canais sugeridos salvos. Recarregando após reiniciar o Wi‑Fi…':'Modo Auto Inteligente ativado. Recarregando após reiniciar o Wi‑Fi…',1500);}).catch(L.bind(function(e){if(reloadAfterExpectedDisconnect(e,fixed?'Canais enviados. O Wi‑Fi está reiniciando; recarregando o painel…':'Modo automático enviado. O Wi‑Fi está reiniciando; recarregando o painel…',2000))return;this.updateWifi(this.currentData);ui.addNotification(null,E('p',{},[e.message]));},this));},this)},[fixed?'Confirmar e aplicar':'Confirmar modo automático'])])
 		]);
 	},
 	optimizeIot: function() {
@@ -10608,12 +10906,29 @@ const wifiMethods = {
 		]);
 	},
 	changeWifiWidth: function() {
-		const w = wifiConfig(this.currentData.wireless);
+		const curData = this.currentData || {};
+		const w = wifiConfig(curData.wireless);
+		const has2gHw = w.has2g !== false;
+		const has5gHw = !!w.has5g;
 		const radio2 = w.r2g || w.r0 || {};
 		const radio5 = w.r5g || w.r1 || {};
 		const radio6 = w.r6g || w.r2 || {};
 		const curCh5 = Number(radio5.channel || 0);
 		const widthFrom = function(ht){ const m = String(ht || '').match(/(20|40|80|160|320)/); return m ? m[1] : ''; };
+		const live2 = resolveBandLiveApIfname('2g', curData.wireless, curData.wirelessStatus);
+		const live5 = resolveBandLiveApIfname('5g', curData.wireless, curData.wirelessStatus);
+		const live6 = resolveBandLiveApIfname('6g', curData.wireless, curData.wirelessStatus);
+		const rt2 = describeBandWidthRuntime('2g', radio2, curData.iwInfo2, live2);
+		const rt5 = describeBandWidthRuntime('5g', radio5, curData.iwInfo5, live5);
+		const rt6 = describeBandWidthRuntime('6g', radio6, curData.iwInfo6, live6);
+		const makeAirBadge = function(rt) {
+			return E('div', {
+				class: 'alert-message ' + rt.modalBadgeClass,
+				style: 'margin-top: 6px; margin-bottom: 6px; font-size: 11.5px; line-height: 1.4;'
+			}, [rt.modalBadgeText]);
+		};
+		const airBadge2 = makeAirBadge(rt2);
+		const airBadge5 = makeAirBadge(rt5);
 		const select = function(value, items){
 			const valid = items.some(function(i){ return String(i[0]) === String(value); }) ? String(value) : String(items[0][0]);
 			const s = E('select', { class: 'cbi-input-select' }, items.map(function(i){
@@ -10622,9 +10937,12 @@ const wifiMethods = {
 			s.value = valid;
 			return s;
 		};
-		const w2 = select(widthFrom(radio2.htmode) || '20', [
+		const label40 = rt2.noscanActive
+			? '40 MHz — mais rápido, mais interferência (Trava noscan=1 ativa)'
+			: '40 MHz — mais rápido, mais interferência (Ativará trava noscan=1)';
+		const w2 = select(rt2.selectedWidth2g, [
 			['20', '20 MHz — mais alcance/estabilidade (Recomendado)'],
-			['40', '40 MHz — mais rápido, mais interferência (Trava noscan=1 ativa)']
+			['40', label40]
 		]);
 		const w2Note = E('div', { class: 'alert-message info', style: 'margin-top: 8px; font-size: 12px; line-height: 1.4; display: none;' });
 		const updateW2Note = function() {
@@ -10638,7 +10956,11 @@ const wifiMethods = {
 				w2Note.style.display = 'block';
 			}
 		};
-		w2.addEventListener('change', updateW2Note);
+		let w2TouchedByUser = false;
+		w2.addEventListener('change', function() {
+			w2TouchedByUser = true;
+			updateW2Note();
+		});
 		updateW2Note();
 		
 		const hw = this.capabilities.hardware || {};
@@ -10679,6 +11001,7 @@ const wifiMethods = {
 		// 6 GHz (Wi-Fi 6E / Wi-Fi 7): Suporte dedicado a 80 MHz, 160 MHz e 320 MHz (nunca ocultar 320 MHz no 6G)
 		let w6 = null;
 		let w6Note = null;
+		let airBadge6 = null;
 		if (has6g) {
 			const items6 = [
 				['80', '80 MHz — mais compatível'],
@@ -10687,6 +11010,7 @@ const wifiMethods = {
 			];
 			const default6 = (curWidth6 === '320') ? '320' : ((curWidth6 === '160') ? '160' : (has320 ? '320' : '160'));
 			w6 = select(curWidth6 || default6, items6);
+			airBadge6 = makeAirBadge(rt6);
 			w6Note = E('div', { class: 'alert-message info', style: 'margin-top: 8px; font-size: 12px; line-height: 1.4; display: none;' });
 			const updateW6Note = function() {
 				if (w6.value === '320') {
@@ -10706,12 +11030,15 @@ const wifiMethods = {
 		}
 
 		const field = function(label, node, hint){ return E('label', { class: 'ex-wan-edit-field' }, [E('span', {}, [label]), node, E('small', { class: 'ex-muted' }, [hint])]); };
-		const gridFields = [
-			field('2,4 GHz', E('div', {}, [w2, w2Note]), 'Recomendado: 20 MHz para maior alcance e menos interferência.'),
-			field('5 GHz', E('div', {}, [w5, w5Note]), has160 ? '80 MHz é mais estável e compatível com todos os canais; 160 MHz oferece velocidade máxima nos canais 36-64.' : '80 MHz é a largura máxima suportada pelo hardware deste roteador (VHT80).')
-		];
+		const gridFields = [];
+		if (has2gHw) {
+			gridFields.push(field('2,4 GHz', E('div', {}, [w2, airBadge2, w2Note]), 'Recomendado: 20 MHz para maior alcance e menos interferência.'));
+		}
+		if (has5gHw) {
+			gridFields.push(field('5 GHz', E('div', {}, [w5, airBadge5, w5Note]), has160 ? '80 MHz é mais estável e compatível com todos os canais; 160 MHz oferece velocidade máxima nos canais 36-64.' : '80 MHz é a largura máxima suportada pelo hardware deste roteador (VHT80).'));
+		}
 		if (has6g && w6) {
-			gridFields.push(field('6 GHz', E('div', {}, [w6, w6Note]), 'Suporta até 320 MHz para throughput extremo no 6 GHz (Canal PSC 37 em modo Auto).'));
+			gridFields.push(field('6 GHz', E('div', {}, [w6, airBadge6, w6Note]), 'Suporta até 320 MHz para throughput extremo no 6 GHz (Canal PSC 37 em modo Auto).'));
 		}
 
 		const macbookWidthTip = E('div', { class: 'alert-message info', style: 'margin-top: 8px; font-size: 11.5px; line-height: 1.45; display: none;' }, [
@@ -10733,7 +11060,7 @@ const wifiMethods = {
 			])
 		]);
 		const syncMacbookWidthTip = function() {
-			macbookWidthTip.style.display = (w5.value === '160') ? 'block' : 'none';
+			macbookWidthTip.style.display = (has5gHw && w5.value === '160') ? 'block' : 'none';
 		};
 		w5.addEventListener('change', syncMacbookWidthTip);
 		syncMacbookWidthTip();
@@ -10749,7 +11076,7 @@ const wifiMethods = {
 				E('button', { class: 'btn cbi-button cbi-button-positive', 'click': L.bind(function(ev){
 					const btn = ev && ev.currentTarget;
 					if (btn) { btn.disabled = true; btn.textContent = 'Aplicando…'; }
-					const args = ['wifi-width', w2.value, w5.value];
+					const args = ['wifi-width', has2gHw ? w2.value : '', has5gHw ? w5.value : ''];
 					if (w6) args.push(w6.value);
 					return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r){
 						if (r.code) throw new Error(r.stderr || 'Falha ao alterar largura do Wi‑Fi');
@@ -10763,12 +11090,42 @@ const wifiMethods = {
 				}, this) }, ['Salvar e aplicar'])
 			])
 		]);
+		if (typeof callWirelessStatus === 'function' && typeof callIwInfo === 'function') {
+			const applyAirBadge = function(badgeEl, rt) {
+				if (!badgeEl || !badgeEl.isConnected) return;
+				badgeEl.className = 'alert-message ' + rt.modalBadgeClass;
+				badgeEl.textContent = rt.modalBadgeText;
+			};
+			safe(callWirelessStatus(), curData.wirelessStatus || {}).then(function(wStat) {
+				const l2 = resolveBandLiveApIfname('2g', curData.wireless, wStat);
+				const l5 = resolveBandLiveApIfname('5g', curData.wireless, wStat);
+				const l6 = resolveBandLiveApIfname('6g', curData.wireless, wStat);
+				return Promise.all([
+					(has2gHw && l2.ifname) ? safe(callIwInfo(l2.ifname), {}) : Promise.resolve({}),
+					(has5gHw && l5.ifname) ? safe(callIwInfo(l5.ifname), {}) : Promise.resolve({}),
+					(has6g && w6 && l6.ifname) ? safe(callIwInfo(l6.ifname), {}) : Promise.resolve({})
+				]).then(function(infos) {
+					if (has2gHw) {
+						const fresh2 = describeBandWidthRuntime('2g', radio2, infos[0], l2);
+						applyAirBadge(airBadge2, fresh2);
+						if (!w2TouchedByUser && w2.isConnected) {
+							w2.value = fresh2.selectedWidth2g;
+							updateW2Note();
+						}
+					}
+					if (has5gHw) applyAirBadge(airBadge5, describeBandWidthRuntime('5g', radio5, infos[1], l5));
+					if (has6g && w6 && airBadge6) applyAirBadge(airBadge6, describeBandWidthRuntime('6g', radio6, infos[2], l6));
+				});
+			}).catch(function() {});
+		}
 	},
 	showTxPowerModal: function() {
 		const self = this;
 		const w = wifiConfig(this.currentData && this.currentData.wireless || {});
-		const dev2g = w.dev2g || 'radio0';
-		const dev5g = w.dev5g || 'radio1';
+		const has2gHw = w.has2g !== false;
+		const has5gHw = !!w.has5g;
+		const dev2g = has2gHw ? (w.dev2g || 'radio0') : null;
+		const dev5g = has5gHw ? (w.dev5g || 'radio1') : null;
 		const dev6g = w.dev6g || null;
 		const r2 = w.r2g || w.r0 || {};
 		const r5 = w.r5g || w.r1 || {};
@@ -10782,8 +11139,8 @@ const wifiMethods = {
 		]);
 
 		const promises = [
-			safe(callTxPowerList(dev2g), { results: [] }),
-			safe(callTxPowerList(dev5g), { results: [] })
+			dev2g ? safe(callTxPowerList(dev2g), { results: [] }) : Promise.resolve({ results: [] }),
+			dev5g ? safe(callTxPowerList(dev5g), { results: [] }) : Promise.resolve({ results: [] })
 		];
 		if (dev6g) {
 			promises.push(safe(callTxPowerList(dev6g), { results: [] }));
@@ -10842,8 +11199,8 @@ const wifiMethods = {
 			}
 
 			const setPreset = function(v2, v5, v6) {
-				sel2.value = v2;
-				sel5.value = v5;
+				if (dev2g) sel2.value = v2;
+				if (dev5g) sel5.value = v5;
 				if (sel6 && v6) sel6.value = v6;
 			};
 
@@ -10857,12 +11214,12 @@ const wifiMethods = {
 					class: 'btn cbi-button cbi-button-neutral',
 					style: 'font-size:12px; padding:4px 10px;',
 					click: function(ev){ ev.preventDefault(); setPreset('15', '20', '23'); }
-				}, ['🟡 Balanceada Anti-Sticky (15 / 20 dBm)']),
+				}, [dev5g ? '🟡 Balanceada Anti-Sticky (15 / 20 dBm)' : '🟡 Balanceada Anti-Sticky (15 dBm)']),
 				E('button', {
 					class: 'btn cbi-button cbi-button-neutral',
 					style: 'font-size:12px; padding:4px 10px;',
 					click: function(ev){ ev.preventDefault(); setPreset('12', '14', '15'); }
-				}, ['🟢 Baixa / Apartamento (12 / 14 dBm)'])
+				}, [dev5g ? '🟢 Baixa / Apartamento (12 / 14 dBm)' : '🟢 Baixa / Apartamento (12 dBm)'])
 			]);
 
 			const field = function(label, node, hint){
@@ -10873,10 +11230,13 @@ const wifiMethods = {
 				]);
 			};
 
-			const gridFields = [
-				field('2,4 GHz — Antenas de Cobertura Longa & IoT', sel2, 'Recomendado: 15 dBm (~31 mW) a 17 dBm (~50 mW). Potência excessiva prende celulares em conexões lentas.'),
-				field('5 GHz — Antenas de Alta Velocidade & Smartphones', sel5, 'Recomendado: 20 dBm (100 mW) a 23 dBm (~200 mW). Maior potência garante alta velocidade e roaming eficiente.')
-			];
+			const gridFields = [];
+			if (dev2g) {
+				gridFields.push(field('2,4 GHz — Antenas de Cobertura Longa & IoT', sel2, 'Recomendado: 15 dBm (~31 mW) a 17 dBm (~50 mW). Potência excessiva prende celulares em conexões lentas.'));
+			}
+			if (dev5g) {
+				gridFields.push(field('5 GHz — Antenas de Alta Velocidade & Smartphones', sel5, 'Recomendado: 20 dBm (100 mW) a 23 dBm (~200 mW). Maior potência garante alta velocidade e roaming eficiente.'));
+			}
 			if (sel6) {
 				gridFields.push(field('6 GHz — Wi-Fi 6E / Wi-Fi 7', sel6, 'Recomendado: 20 dBm a 23 dBm para melhor penetração do sinal em paredes.'));
 			}
@@ -10902,8 +11262,8 @@ const wifiMethods = {
 						click: L.bind(function(ev){
 							const btn = ev && ev.currentTarget;
 							if (btn) { btn.disabled = true; btn.textContent = 'Aplicando…'; }
-							const val2 = sel2.value;
-							const val5 = sel5.value;
+							const val2 = dev2g ? sel2.value : '';
+							const val5 = dev5g ? sel5.value : '';
 							const args = ['wifi-txpower', val2, val5];
 							if (sel6) args.push(sel6.value);
 							return fs.exec('/usr/sbin/equipe-dashboard-control', args)
@@ -17352,6 +17712,216 @@ const systemMethods = {
 			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':function(){window.clearInterval(timer);ui.hideModal();}},['Cancelar']),' ',finalButton])
 		]);
 	},
+	natCard: function() {
+		const self = this;
+		const pillEl = E('span', { id: 'ex-nat-grade-pill', class: 'ex-pill standby' }, ['CONSULTANDO…']);
+		const summaryEl = E('p', { class: 'ex-muted', style: 'margin: 6px 0 12px; line-height: 1.45; font-size: 13px;' }, [
+			'Exibe o estado real do motor NAT do roteador, detecta CGNAT ou Double NAT na WAN e controla o Full Cone NAT (quando suportado pelo kernel).'
+		]);
+
+		const metricsGrid = E('div', { class: 'ex-grid ex-grid-2', style: 'gap: 10px; margin-bottom: 12px;' }, [
+			E('div', { style: 'background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px; min-width: 0;' }, [
+				E('small', { class: 'ex-muted', style: 'display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px;' }, ['Endereço WAN & Escopo']),
+				E('strong', { id: 'ex-nat-wan-val', style: 'display: block; font-size: 14px; color: #f8fafc; word-break: break-word;' }, ['Verificando interface WAN…']),
+				E('small', { id: 'ex-nat-wan-sub', class: 'ex-muted', style: 'display: block; margin-top: 3px; font-size: 12px; line-height: 1.35;' }, ['Aguardando leitura da topologia IPv4/IPv6'])
+			]),
+			E('div', { style: 'background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px; min-width: 0;' }, [
+				E('small', { class: 'ex-muted', style: 'display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px;' }, ['Motor NAT Ativo']),
+				E('strong', { id: 'ex-nat-engine-val', style: 'display: block; font-size: 14px; color: #f8fafc; word-break: break-word;' }, ['Analisando firewall…']),
+				E('small', { id: 'ex-nat-engine-sub', class: 'ex-muted', style: 'display: block; margin-top: 3px; font-size: 12px; line-height: 1.35;' }, ['Verificando EIM, UPnP, DMZ e suporte a Full Cone'])
+			])
+		]);
+
+		const alertsBox = E('div', { id: 'ex-nat-alerts', style: 'display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px;' });
+		const fullconeWrap = E('div', { id: 'ex-nat-fullcone-wrap', style: 'margin-bottom: 12px;' });
+
+		const stunBtn = E('button', {
+			id: 'ex-nat-stun-btn',
+			type: 'button',
+			class: 'btn cbi-button cbi-button-neutral',
+			style: 'min-height: 40px; font-weight: 700; border-radius: 10px; padding: 8px 16px;',
+			click: function() { self.runNatStunProbe(); }
+		}, ['🔍 Testar NAT ao Vivo (STUN)']);
+		const stunResultEl = E('div', { id: 'ex-nat-stun-result', class: 'ex-muted', style: 'font-size: 12.5px; line-height: 1.45; margin-top: 8px;' }, [
+			'Executa uma sondagem UDP STUN em tempo real para conferir IP externo e mapeamento de porta.'
+		]);
+
+		const stunBox = E('div', { style: 'background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px;' }, [
+			E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;' }, [
+				E('strong', { style: 'font-size: 13px; color: #e2e8f0;' }, ['📡 Diagnóstico STUN em Tempo Real']),
+				stunBtn
+			]),
+			stunResultEl
+		]);
+
+		window.setTimeout(function() { self.updateNatStatus(); }, 180);
+
+		const titleActions = E('div', { class: 'ex-card-title-actions' }, [pillEl]);
+		const natTitle = E('div', { class: 'ex-card-title' }, [
+			E('div', {}, [
+				E('span', { class: 'ex-kicker' }, ['REDE & JOGOS • MOTOR DE TRADUÇÃO DE ENDEREÇOS']),
+				E('h3', {}, ['🌐 Motor NAT & Full Cone (NAT Aberto)'])
+			]),
+			titleActions
+		]);
+		const natBody = E('div', { class: 'ex-card-collapse-body' }, [
+			E('div', { class: 'ex-card-collapse-inner' }, [
+				summaryEl,
+				metricsGrid,
+				alertsBox,
+				fullconeWrap,
+				stunBox
+			])
+		]);
+		const natCardEl = E('section', { class: 'ex-card ex-nat-card', style: 'margin-bottom: 20px;' }, [
+			natTitle,
+			natBody
+		]);
+		const natAccordion = setupCardAccordion({
+			id: 'nat',
+			cardEl: natCardEl,
+			titleEl: natTitle,
+			bodyEl: natBody,
+			isActive: true
+		});
+		titleActions.appendChild(natAccordion.expandBtn);
+		self._natAccordion = natAccordion;
+		return natCardEl;
+	},
+	updateNatStatus: function() {
+		const self = this;
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['nat-status']).then(function(r) {
+			let st = {};
+			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
+			const gradeMap = {
+				FULL_CONE_NAT1: { label: 'FULL CONE (NAT1)', cls: 'online' },
+				OPEN_NAT: { label: 'NAT ABERTO', cls: 'online' },
+				MODERATE_CONE: { label: 'CONE ESTÁVEL (EIM)', cls: 'standby' },
+				RESTRICTED: { label: 'NAT RESTRITO', cls: 'standby' },
+				DOUBLE_NAT: { label: 'NAT DUPLO (ONT)', cls: 'offline' },
+				CGNAT: { label: 'BLOQUEADO (CGNAT)', cls: 'offline' },
+				NO_WAN: { label: 'SEM WAN IPv4', cls: 'neutral' }
+			};
+			const g = gradeMap[st.effective_nat_grade] || { label: 'NAT PADRÃO', cls: 'standby' };
+			const pill = document.getElementById('ex-nat-grade-pill');
+			if (pill) {
+				pill.className = 'ex-pill ' + g.cls;
+				pill.textContent = g.label;
+			}
+
+			const wanVal = document.getElementById('ex-nat-wan-val');
+			const wanSub = document.getElementById('ex-nat-wan-sub');
+			const scopeLabels = { public: 'IPv4 Público', private: 'Double NAT (ONT em roteador)', cgnat: 'CGNAT (100.64.0.0/10)', none: 'Sem IPv4 na WAN' };
+			if (wanVal) wanVal.textContent = (st.wan_ip || '—') + ' • ' + (scopeLabels[st.wan_scope] || 'Desconhecido');
+			if (wanSub) wanSub.textContent = st.wan_ipv6 ? 'IPv6 global ativo na WAN (ajuda jogos/P2P com pilha dupla)' : 'Sem endereço IPv6 global ativo na WAN';
+
+			const engVal = document.getElementById('ex-nat-engine-val');
+			const engSub = document.getElementById('ex-nat-engine-sub');
+			const fcEng = st.kernel_fullcone_engine || 'none';
+			if (engVal) {
+				if (st.kernel_fullcone_active) {
+					engVal.textContent = 'Full Cone Kernel (' + fcEng + ')';
+				} else if (st.eim_persistent_active) {
+					engVal.textContent = 'OpenWrt Oficial • Cone EIM (persistent)';
+				} else {
+					engVal.textContent = (st.fw_engine || 'fw4').toUpperCase() + ' • NAT Padrão';
+				}
+			}
+			if (engSub) {
+				const parts = [];
+				if (st.eim_persistent_active) parts.push('UDP EIM ativo');
+				if (st.upnp_active) parts.push(st.igdv1_enabled ? 'UPnP + IGDv1' : 'UPnP ativo');
+				if (st.dmz_active) parts.push('DMZ -> ' + (st.dmz_dest_ip || 'LAN'));
+				if (!parts.length) parts.push('Ative UPnP/IGDv1 ou DMZ para abrir portas automaticamente');
+				engSub.textContent = parts.join(' • ');
+			}
+
+			const alertsEl = document.getElementById('ex-nat-alerts');
+			if (alertsEl) {
+				alertsEl.innerHTML = '';
+				const addAlert = function(bg, bd, color, text) {
+					alertsEl.appendChild(E('div', {
+						style: 'padding: 10px 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.4; background:' + bg + '; border: 1px solid ' + bd + '; color:' + color + ';'
+					}, [text]));
+				};
+				if (st.wan_scope === 'cgnat') addAlert('rgba(239,68,68,0.12)', 'rgba(239,68,68,0.38)', '#fecaca', '⚠️ CGNAT detectado na WAN: a operadora bloqueia conexões de entrada. Nenhuma regra local garante NAT Aberto sem IPv4 público ou IPv6.');
+				if (st.wan_scope === 'private') addAlert('rgba(245,158,11,0.12)', 'rgba(245,158,11,0.38)', '#fde68a', '⚠️ Double NAT detectado: a WAN recebeu IP privado da ONT/modem. Coloque a ONT em Bridge ou configure DMZ nela apontando para este roteador.');
+				if (st.dmz_upnp_conflict) addAlert('rgba(245,158,11,0.12)', 'rgba(245,158,11,0.38)', '#fde68a', '⚠️ DMZ e UPnP ativos juntos: múltiplos consoles podem disputar a mesma porta (ex.: UDP 3074). Prefira apenas UPnP + IGDv1 para 2+ consoles.');
+				if (st.offload_conflict) addAlert('rgba(245,158,11,0.12)', 'rgba(245,158,11,0.38)', '#fde68a', '⚠️ Conflito com Flow Offloading: a aceleração fast-path está ativa junto ao Full Cone do kernel e pode contornar o mapeamento.');
+			}
+
+			const fcWrap = document.getElementById('ex-nat-fullcone-wrap');
+			if (fcWrap) {
+				fcWrap.innerHTML = '';
+				if (st.kernel_fullcone_supported) {
+					const curMode = st.kernel_fullcone_active ? ((st.fw_engine === 'fw4' && fcEng === 'nft_fullcone') ? Number(st.fw4_fullcone_mode || 1) : 1) : 0;
+					const mkBtn = function(modeVal, label) {
+						const active = curMode === modeVal;
+						return E('button', {
+							type: 'button',
+							class: 'btn cbi-button ' + (active ? 'cbi-button-positive' : 'cbi-button-neutral'),
+							style: 'min-height: 40px; font-weight: 700; border-radius: 8px; padding: 6px 12px;',
+							click: function() { self.setNatFullconeMode(modeVal); }
+						}, [label]);
+					};
+					const btns = [mkBtn(0, 'Desativado (Cone EIM)')];
+					if (st.fw_engine === 'fw4' && fcEng === 'nft_fullcone') {
+						btns.push(mkBtn(2, 'Full Cone Seguro (Modo 2)'));
+						btns.push(mkBtn(1, 'Full Cone Global (Modo 1)'));
+					} else {
+						btns.push(mkBtn(1, 'Ativar Full Cone'));
+					}
+					fcWrap.appendChild(E('div', { style: 'background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px;' }, [
+						E('strong', { style: 'display: block; font-size: 13px; color: #e2e8f0; margin-bottom: 8px;' }, ['🚀 Modo Full Cone no Kernel', ' (' + fcEng + ')']),
+						E('div', { style: 'display: flex; flex-wrap: wrap; gap: 8px;' }, btns)
+					]));
+				} else {
+					fcWrap.appendChild(E('div', { style: 'padding: 10px 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.45; background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); color: #cbd5e1;' }, [
+						'ℹ️ Este firmware OpenWrt oficial não inclui kmod-nft-fullcone nem einat-ebpf no kernel. O ARK já entrega o máximo do kernel oficial (Cone EIM persistent + UPnP IGDv1/PCP + DMZ). Para NAT1 estrito em testes STUN, utilize ImmortalWrt ou build com einat-ebpf.'
+					]));
+				}
+			}
+		}).catch(function() {});
+	},
+	setNatFullconeMode: function(modeVal) {
+		const self = this;
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['nat-fullcone-set', String(modeVal)]).then(function(r) {
+			if (r.code) throw new Error(r.stderr || 'Falha ao aplicar modo Full Cone');
+			ui.addNotification(null, E('p', {}, ['Modo Full Cone atualizado com sucesso.']));
+			return self.updateNatStatus();
+		}).catch(function(e) {
+			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+		});
+	},
+	runNatStunProbe: function() {
+		const btn = document.getElementById('ex-nat-stun-btn');
+		const out = document.getElementById('ex-nat-stun-result');
+		if (btn) { btn.disabled = true; btn.textContent = '⏳ Testando STUN…'; }
+		if (out) out.textContent = 'Consultando servidores STUN externos via UDP…';
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['nat-stun-probe']).then(function(r) {
+			if (btn) { btn.disabled = false; btn.textContent = '🔍 Testar NAT ao Vivo (STUN)'; }
+			let res = {};
+			try { res = JSON.parse(r.stdout || '{}'); } catch(e) {}
+			if (!out) return;
+			if (!res.ok) {
+				out.style.color = '#fca5a5';
+				out.textContent = res.error || r.stderr || 'Não foi possível concluir a sondagem STUN.';
+				return;
+			}
+			const mapDesc = res.mapping_behavior === 'EIM'
+				? 'Cone EIM (porta externa preservada entre destinos)'
+				: (res.mapping_behavior === 'EDM_SYMMETRIC' ? 'Simétrico (porta externa muda por destino)' : (res.mapping_behavior || 'Parcial'));
+			out.style.color = res.behind_upstream_nat ? '#fde68a' : '#86efac';
+			out.textContent = 'IP Externo STUN: ' + (res.external_ip || '—') +
+				(res.external_port ? (':' + res.external_port) : '') +
+				' • Mapeamento: ' + mapDesc +
+				' • Upstream: ' + (res.behind_upstream_nat ? 'NAT acima do roteador (CGNAT/ONT)' : 'Direto na WAN') +
+				' (' + (res.probe_method || 'stun') + ')';
+		}).catch(function(e) {
+			if (btn) { btn.disabled = false; btn.textContent = '🔍 Testar NAT ao Vivo (STUN)'; }
+			if (out) { out.style.color = '#fca5a5'; out.textContent = e.message || 'Erro ao executar teste STUN.'; }
+		});
+	},
 	upnpCard: function() {
 		const self = this;
 		const f = (this.feature && this.feature('upnp')) || {};
@@ -17368,7 +17938,7 @@ const systemMethods = {
 			class: 'ex-muted',
 			style: 'margin: 6px 0 12px; line-height: 1.45; font-size: 13px;'
 		}, [
-			'Permite que consoles (PlayStation, Xbox, Nintendo Switch), PCs Gamer (Steam, Call of Duty, EA) e clientes P2P/BitTorrent abram portas dinamicamente no firewall para alcançar NAT Tipo 1 / Aberto sem redirecionamento manual.'
+			'Permite que consoles (PlayStation, Xbox, Nintendo Switch), PCs Gamer (Steam, Call of Duty, EA) e clientes P2P/BitTorrent abram portas dinamicamente no firewall para alcançar NAT Aberto com IPv4 público na WAN, sem redirecionamento manual.'
 		]);
 
 		const enableInput = E('input', {
@@ -17411,7 +17981,23 @@ const systemMethods = {
 		});
 		stunInput.checked = true;
 
-		[enableInput, secureInput, igdInput, natpmpInput, stunInput].forEach(function(inp) {
+		const igdv1Input = E('input', {
+			id: 'ex-upnp-igdv1-toggle',
+			type: 'checkbox',
+			switch: '',
+			'aria-label': 'Compatibilidade Consoles (IGDv1)'
+		});
+		igdv1Input.checked = false;
+
+		const ipv6PinholesInput = E('input', {
+			id: 'ex-upnp-ipv6-toggle',
+			type: 'checkbox',
+			switch: '',
+			'aria-label': 'Pinholes IPv6 (UPnP / PCP)'
+		});
+		ipv6PinholesInput.checked = true;
+
+		[enableInput, secureInput, igdInput, natpmpInput, stunInput, igdv1Input, ipv6PinholesInput].forEach(function(inp) {
 			inp.addEventListener('change', function() {
 				self.saveUpnpSettings(true);
 			});
@@ -17533,6 +18119,18 @@ const systemMethods = {
 					'ex-upnp-natpmp-desc',
 					'Padrão para Apple (macOS/iOS), Nintendo Switch e P2P moderno',
 					natpmpInput
+				),
+				makeToggleItem(
+					'Compatibilidade Consoles (IGDv1)',
+					'ex-upnp-igdv1-desc',
+					'Força protocolo IGDv1 para Xbox (Teredo), PS3, Switch e jogos legados que falham no IGDv2',
+					igdv1Input
+				),
+				makeToggleItem(
+					'Pinholes IPv6 (UPnP / PCP)',
+					'ex-upnp-ipv6-desc',
+					'Permite abertura segura de portas IPv6 no firewall para consoles e jogos com pilha dupla',
+					ipv6PinholesInput
 				)
 			]),
 			E('div', {
@@ -17755,6 +18353,12 @@ const systemMethods = {
 			const stunToggle = document.getElementById('ex-upnp-stun-toggle');
 			if (stunToggle && st.use_stun !== undefined) stunToggle.checked = !!st.use_stun;
 
+			const igdv1Toggle = document.getElementById('ex-upnp-igdv1-toggle');
+			if (igdv1Toggle && st.igdv1 !== undefined) igdv1Toggle.checked = !!st.igdv1;
+
+			const ipv6Toggle = document.getElementById('ex-upnp-ipv6-toggle');
+			if (ipv6Toggle && st.ipv6_pinholes !== undefined) ipv6Toggle.checked = !!st.ipv6_pinholes;
+
 			const cleanInp = document.getElementById('ex-upnp-clean-interval');
 			if (cleanInp && st.clean_ruleset_interval) cleanInp.value = String(st.clean_ruleset_interval);
 
@@ -17856,6 +18460,8 @@ const systemMethods = {
 		const igdToggle = document.getElementById('ex-upnp-igd-toggle');
 		const natpmpToggle = document.getElementById('ex-upnp-natpmp-toggle');
 		const stunToggle = document.getElementById('ex-upnp-stun-toggle');
+		const igdv1Toggle = document.getElementById('ex-upnp-igdv1-toggle');
+		const ipv6Toggle = document.getElementById('ex-upnp-ipv6-toggle');
 		const cleanInp = document.getElementById('ex-upnp-clean-interval');
 		const portInp = document.getElementById('ex-upnp-listen-port');
 		const stunHostInp = document.getElementById('ex-upnp-stun-host');
@@ -17868,6 +18474,8 @@ const systemMethods = {
 		const enableNatpmp = (natpmpToggle && !natpmpToggle.checked) ? '0' : '1';
 		const secureMode = (secureToggle && !secureToggle.checked) ? '0' : '1';
 		const useStun = (stunToggle && !stunToggle.checked) ? '0' : '1';
+		const igdv1 = (igdv1Toggle && igdv1Toggle.checked) ? '1' : '0';
+		const ipv6Pinholes = (ipv6Toggle && !ipv6Toggle.checked) ? '0' : '1';
 		const stunHost = (stunHostInp && stunHostInp.value.trim()) || 'stun.cloudflare.com';
 		const cleanInterval = (cleanInp && cleanInp.value.trim()) || '600';
 		const listenPort = (portInp && portInp.value.trim()) || '5000';
@@ -17890,7 +18498,9 @@ const systemMethods = {
 			cleanInterval,
 			listenPort,
 			downMbps,
-			upMbps
+			upMbps,
+			igdv1,
+			ipv6Pinholes
 		]).then(function(r) {
 			if (saveBtn && !silentToggle) {
 				saveBtn.disabled = false;
@@ -17905,6 +18515,7 @@ const systemMethods = {
 				if (f) f.active = (enabled === '1');
 				self.applyFeatureVisibilityAndLifecycle(self.dashboardRoot);
 			}
+			if (typeof self.updateNatStatus === 'function') self.updateNatStatus();
 			return self.updateUpnpStatus();
 		}).catch(function(e) {
 			if (saveBtn && !silentToggle) {
@@ -19099,7 +19710,8 @@ const systemMethods = {
 				sectionBlock('Memória RAM', '💾', memRows),
 				sectionBlock('Maiores Consumidores de RAM (Memória Real RSS)', '⚡', [
 					topProcContainer,
-					E('div', { style: 'margin-top:8px;text-align:right;' }, [
+					E('div', { style: 'margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;' }, [
+						E('a', { class: 'ex-mini-button', href: (typeof L !== 'undefined' && L.url) ? L.url('admin/status/ark-telemetry') : '/cgi-bin/luci/admin/status/ark-telemetry', style: 'text-decoration:none;' }, [_t('Abrir Telemetria em Tempo Real ➔')]),
 						E('a', { class: 'ex-mini-button', href: '/cgi-bin/luci/admin/status/processes', style: 'text-decoration:none;' }, ['Ver Tabela Completa de Processos ➔'])
 					])
 				]),
@@ -19372,6 +19984,7 @@ const systemMethods = {
 			])
 		]);
 
+		const isSat = isSatelliteOrAp(this.currentData || this.capabilities);
 		const bulkKeys=['sqm','mwan3','nlbwmon','upnp'].filter(L.bind(function(key){const f=this.feature(key)||{};return !f.installed&&f.installable&&!(isSat&&(key==='sqm'||key==='mwan3'||key==='speedify'||key==='upnp'||key==='adblock'||key==='nlbwmon'));},this));
 		const bulkPanel=E('section',{class:'ex-cleanup-entry'},[E('div',{},[E('strong',{},['Instalação rápida']),E('small',{class:'ex-muted'},[bulkKeys.length?('Instala todos os recursos leves faltantes: '+bulkKeys.map(function(k){return (FEATURE_META[k]&&FEATURE_META[k].name)||k;}).join(', ')):'Todos os recursos leves compatíveis já estão instalados ou indisponíveis neste roteador.'])]),E('button',{class:'ex-mini-button','click':L.bind(this.installMissingFeatures,this,bulkKeys),disabled:!bulkKeys.length ? '' : null},['Instalar tudo'])]);
 		const ipv6Panel=E('section',{class:'ex-cleanup-entry'},[
@@ -23741,31 +24354,102 @@ const netwatchMethods = {
 	_netwatchComputeAppProfiles: function(targets) {
 		const externals = (targets || []).filter(function(t) { return !t.is_gateway; });
 		const ref = externals.length ? externals : (targets || []);
-		if (!ref.length || ref.every(function(t) { return !t.samples; })) {
+		const metrics = ref.map(function(t) {
+			const hasRecent = (t.recent_samples !== undefined && Number(t.recent_samples) > 0);
+			const rSamples = hasRecent ? (Number(t.recent_samples) || 0) : (Number(t.samples) || 0);
+			const loss = hasRecent ? (Number(t.recent_loss_pct) || 0) : Math.max(Number(t.icmp_loss_pct) || 0, Number(t.udp_loss_pct) || 0);
+			const drops = hasRecent ? (Number(t.recent_drops) || 0) : Math.round((loss * rSamples) / 100);
+			const streak = (t.streak !== undefined) ? (Number(t.streak) || 0) : (t.state === 'down' ? 1 : 0);
+			const icmpLat = Number(t.icmp_ms) || 0;
+			const udpLat = Number(t.udp_ms) || 0;
+			return {
+				t: t,
+				rSamples: rSamples,
+				loss: loss,
+				drops: drops,
+				streak: streak,
+				rtLat: Math.max(icmpLat, udpLat),
+				tcpLat: icmpLat > 0 ? icmpLat : udpLat,
+				jit: Number(t.jitter_ms) || 0
+			};
+		});
+		const maxSamples = metrics.reduce(function(acc, m) { return Math.max(acc, m.rSamples); }, 0);
+		const allDownStreak = metrics.length > 0 && metrics.every(function(m) {
+			return m.streak >= 3 || (m.t.state === 'down' && m.rSamples >= 3);
+		});
+		if (!metrics.length || (maxSamples < 5 && !allDownStreak)) {
 			return [
 				{ id: 'gaming', label: '🎮 Jogos', cls: 'standby', state: 'Aguardando' },
 				{ id: 'calls', label: '🎙️ Chamadas', cls: 'standby', state: 'Aguardando' },
 				{ id: 'stream', label: '📺 Streaming', cls: 'standby', state: 'Aguardando' }
 			];
 		}
-		let maxLat = 0, maxJit = 0, maxLoss = 0;
-		ref.forEach(function(t) {
-			const lat = Math.max(Number(t.icmp_ms) || 0, Number(t.udp_ms) || 0);
-			const jit = Number(t.jitter_ms) || 0;
-			const loss = Math.max(Number(t.icmp_loss_pct) || 0, Number(t.udp_loss_pct) || 0);
-			if (lat > maxLat) maxLat = lat;
-			if (jit > maxJit) maxJit = jit;
-			if (loss > maxLoss) maxLoss = loss;
-		});
-		const gamingOk = (maxLoss === 0 && maxJit <= 12 && maxLat <= 65);
-		const gamingWarn = (maxLoss <= 1 && maxJit <= 25 && maxLat <= 110);
-		const callsOk = (maxLoss <= 0.5 && maxJit <= 20 && maxLat <= 120);
-		const callsWarn = (maxLoss <= 2 && maxJit <= 40);
-		const streamOk = (maxLoss <= 1 && maxLat <= 180);
+
+		function aggPool(pool) {
+			if (!pool.length) {
+				return { samples: 0, loss: 0, drops: 0, activeStreak: 0, maxStreak: 0, rtLat: 0, tcpLat: 0, jit: 0 };
+			}
+			let sumLoss = 0, sumDrops = 0, minStreak = Infinity, maxStreak = 0, maxJit = 0, samples = 0;
+			let sumRt = 0, cntRt = 0, sumTcp = 0, cntTcp = 0;
+			pool.forEach(function(m) {
+				if (m.rSamples > samples) samples = m.rSamples;
+				sumLoss += m.loss;
+				sumDrops += m.drops;
+				if (m.streak < minStreak) minStreak = m.streak;
+				if (m.streak > maxStreak) maxStreak = m.streak;
+				if (m.jit > maxJit) maxJit = m.jit;
+				if (m.rtLat > 0) { sumRt += m.rtLat; cntRt += 1; }
+				if (m.tcpLat > 0) { sumTcp += m.tcpLat; cntTcp += 1; }
+			});
+			return {
+				samples: samples,
+				loss: sumLoss / pool.length,
+				drops: pool.length > 1 ? Math.ceil(sumDrops / pool.length) : sumDrops,
+				activeStreak: minStreak === Infinity ? 0 : minStreak,
+				maxStreak: maxStreak,
+				rtLat: cntRt > 0 ? (sumRt / cntRt) : 0,
+				tcpLat: cntTcp > 0 ? (sumTcp / cntTcp) : 0,
+				jit: maxJit
+			};
+		}
+
+		function canGoRed(m, minDrops, minLoss, minStreak, maxJit, maxLat, latVal) {
+			if (m.activeStreak >= minStreak) return true;
+			if (m.samples >= 10 && m.drops >= minDrops && m.loss >= minLoss) return true;
+			if (m.samples >= 5 && ((maxJit > 0 && m.jit > maxJit) || latVal > maxLat)) return true;
+			return false;
+		}
+
+		const anchors = metrics.filter(function(m) { return !!m.t.is_anchor; });
+		const customs = metrics.filter(function(m) { return !m.t.is_anchor; });
+		const base = anchors.length ? aggPool(anchors) : aggPool(metrics);
+		const c = base;
+		const s = base;
+		let g = base;
+		if (anchors.length && customs.length) {
+			const cPool = aggPool(customs);
+			g = {
+				samples: Math.max(base.samples, cPool.samples),
+				loss: Math.max(base.loss, cPool.loss),
+				drops: Math.max(base.drops, cPool.drops),
+				activeStreak: Math.max(base.activeStreak, cPool.activeStreak),
+				maxStreak: Math.max(base.maxStreak, cPool.maxStreak),
+				rtLat: Math.max(base.rtLat, cPool.rtLat),
+				tcpLat: Math.max(base.tcpLat, cPool.tcpLat),
+				jit: Math.max(base.jit, cPool.jit)
+			};
+		}
+
+		const gamingOk = (g.drops === 0 && g.loss <= 0.5 && g.maxStreak === 0 && g.jit <= 15 && g.rtLat <= 75);
+		const gamingRed = !gamingOk && canGoRed(g, 3, 3.5, 3, 30, 130, g.rtLat);
+		const callsOk = (c.drops <= 1 && c.loss <= 2.0 && c.activeStreak <= 1 && c.jit <= 25 && c.rtLat <= 150);
+		const callsRed = !callsOk && canGoRed(c, 4, 5.0, 4, 50, 250, c.rtLat);
+		const streamOk = (s.drops <= 2 && s.loss <= 3.5 && s.activeStreak <= 2 && s.tcpLat <= 200);
+		const streamRed = !streamOk && canGoRed(s, 5, 8.0, 5, 0, 350, s.tcpLat);
 		return [
-			{ id: 'gaming', label: '🎮 Jogos', cls: gamingOk ? 'online' : (gamingWarn ? 'standby' : 'offline'), state: gamingOk ? 'Ótimo' : (gamingWarn ? 'Oscilando' : 'Ruim') },
-			{ id: 'calls', label: '🎙️ Chamadas', cls: callsOk ? 'online' : (callsWarn ? 'standby' : 'offline'), state: callsOk ? 'Liso' : (callsWarn ? 'Instável' : 'Cortando') },
-			{ id: 'stream', label: '📺 Streaming', cls: streamOk ? 'online' : 'offline', state: streamOk ? 'Fluido' : 'Travando' }
+			{ id: 'gaming', label: '🎮 Jogos', cls: gamingOk ? 'online' : (gamingRed ? 'offline' : 'standby'), state: gamingOk ? 'Ótimo' : (gamingRed ? 'Ruim' : 'Oscilando') },
+			{ id: 'calls', label: '🎙️ Chamadas', cls: callsOk ? 'online' : (callsRed ? 'offline' : 'standby'), state: callsOk ? 'Liso' : (callsRed ? 'Cortando' : 'Instável') },
+			{ id: 'stream', label: '📺 Streaming', cls: streamOk ? 'online' : (streamRed ? 'offline' : 'standby'), state: streamOk ? 'Fluido' : (streamRed ? 'Travando' : 'Oscilando') }
 		];
 	},
 	_netwatchAnalyzeDrops: function(points, incidents) {
@@ -25060,7 +25744,13 @@ const netwatchMethods = {
 		const topPill = document.getElementById('ex-v2-pill-netwatch');
 		if (topPill) {
 			if (running) {
-				topPill.textContent = totalInc > 0 ? ('⚠️ ' + totalInc + (totalInc === 1 ? ' queda' : ' quedas')) : '🟢 Online 1s';
+				if (vMeta.cls === 'danger') {
+					topPill.textContent = '🔴 Queda ativa';
+				} else if (vMeta.cls === 'warn') {
+					topPill.textContent = '⚠️ Oscilando';
+				} else {
+					topPill.textContent = totalInc > 0 ? ('🟢 Estável (' + totalInc + ' reg.)') : '🟢 Online 1s';
+				}
 			} else if (completed) {
 				topPill.textContent = 'Concluído (' + totalInc + ')';
 			} else {
@@ -25084,7 +25774,7 @@ const netwatchMethods = {
 			banner.className = 'ex-netwatch-verdict is-' + vMeta.cls;
 			const remStr = (running && Number(statusObj.remaining_sec) > 0) ? (' • Resta ' + this._netwatchFmtSec(statusObj.remaining_sec)) : '';
 			const wanTraffic = (verdict.wan_rx_mbps !== undefined) ? (' • WAN: ↓' + Number(verdict.wan_rx_mbps || 0).toFixed(1) + ' / ↑' + Number(verdict.wan_tx_mbps || 0).toFixed(1) + ' Mbps') : '';
-			const traceText = verdict.trace_hint ? (' • ' + verdict.trace_hint) : '';
+			const traceText = (verdict.trace_hint && verdict.code && verdict.code !== 'HEALTHY' && verdict.code !== 'IDLE') ? (' • ' + verdict.trace_hint) : '';
 			banner.replaceChildren(
 				E('div', { class: 'ex-netwatch-verdict-main' }, [
 					E('span', { class: 'ex-netwatch-verdict-icon' }, [vMeta.icon]),
@@ -25145,7 +25835,7 @@ const netwatchMethods = {
 					const stLbl = t.state === 'online' ? 'ONLINE' : (t.state === 'down' ? 'QUEDA' : 'OSCILANDO');
 					const icmpStr = (t.proto === 'udp') ? 'N/A' : (Number(t.icmp_ms) > 0 ? (Number(t.icmp_ms).toFixed(1) + ' ms (P95 ' + Number(t.p95_ms || 0).toFixed(0) + ')') : 'FALHA');
 					const udpStr = (t.proto === 'icmp') ? 'N/A' : (Number(t.udp_ms) > 0 ? (Number(t.udp_ms).toFixed(1) + ' ms (:' + t.port + (t.udp_detail && t.udp_detail !== 'OK' ? ' ' + t.udp_detail : '') + ')') : ('TIMEOUT (:' + t.port + ')'));
-					const lossStr = 'ICMP ' + Number(t.icmp_loss_pct || 0).toFixed(1) + '%' + (t.proto === 'icmp' ? '' : (' • UDP ' + Number(t.udp_loss_pct || 0).toFixed(1) + '%'));
+					const lossStr = 'ICMP ' + Number(t.icmp_loss_pct || 0).toFixed(1) + '%' + (t.proto === 'icmp' ? '' : (' • UDP ' + Number(t.udp_loss_pct || 0).toFixed(1) + '%')) + ((Number(t.recent_samples) >= 10 && (Number(t.icmp_loss_pct) > 0 || Number(t.udp_loss_pct) > 0) && Number(t.recent_loss_pct) === 0) ? ' • 60s: 0%' : '');
 					const ttlStr = (Number(t.ttl) > 0 ? ('TTL ' + t.ttl) : '—') + (Number(t.ttl_shifts) > 0 ? (' (' + t.ttl_shifts + ' desvios)') : '');
 					return E('tr', { class: 'tr cbi-section-table-row' }, [
 						E('td', { class: 'td' }, [
@@ -26903,6 +27593,7 @@ const renderMethods = {
 						E('small',{},['Ligado há ',E('strong',{id:'ex-uptime'},['—'])])
 					]),
 					E('div',{style:'display:flex;align-items:center;gap:10px;flex-wrap:wrap;'},[
+						E('button',{type:'button',id:'ex-health-telemetry-btn',class:'ex-health-specs-btn',title:'Abrir painel dedicado de Telemetria em Tempo Real (Zero-Fork)',click:L.bind(function(){if(typeof this._stopLifecycleTimers==='function')this._stopLifecycleTimers();window.location.href=(typeof L!=='undefined'&&typeof L.url==='function')?L.url('admin/status/ark-telemetry'):'/cgi-bin/luci/admin/status/ark-telemetry';},this)},['📈 Telemetria']),
 						E('button',{class:'ex-health-specs-btn','click':L.bind(this.showHardwareModal,this),title:'Ver especificações técnicas completas do hardware'},['🔍 Especificações']),
 						E('button',{id:'ex-doctor-pill',class:'ex-pill standby ex-doctor-pill-btn','click':L.bind(this.showDoctorModal,this,'diagnosis'),title:_t('Auditoria contínua e autocura do sistema (Ark Doctor)')},[
 							E('span',{id:'ex-doctor-pill-icon'},['🩺 ']),
@@ -27809,6 +28500,7 @@ const renderMethods = {
 					_t('Em redes com TV Box, IPTV ou caixas de som inteligentes, sem o IGMP Snooping a ponte L2 (br-lan) replica todo o fluxo multimídia como broadcast para todas as portas e antenas simultaneamente, causando saturação severa e travamentos no Wi-Fi.')
 				])
 			]),
+			isApNode ? '' : this.natCard(),
 			isApNode ? '' : this.upnpCard(),
 			isApNode ? '' : this.dmzCard(),
 			E('div',{class:'ex-lan-block'},[E('div',{class:'ex-lan-title'},[E('div',{},[E('span',{class:'ex-kicker'},['PORTAS CABEADAS']),E('h3',{},['LAN disponíveis'])]),E('small',{class:'ex-muted'},[isApNode ? _t('Portas locais em modo switch transparente conectadas aos seus aparelhos.') : (_t('Portas em modo LAN aparecem aqui; ao converter uma porta em ') + nextWan.label + _t(', ela sai desta lista e vira uma nova conexão de internet.'))])]),E('div',{class:'ex-grid ex-grid-2'},lanCards.length?lanCards:[E('section',{class:'ex-card ex-lan-card ex-center-card'},[E('strong',{},[_t('Nenhuma porta LAN disponível')]),E('small',{class:'ex-muted'},[_t('Todas as portas cabeadas livres estão em uso como WAN ou não foram detectadas.')])])])]),
@@ -28518,31 +29210,61 @@ const renderMethods = {
 		this.setupV2CockpitLayout(root, data);
 		translateTree(root);
 		this.dashboardRoot=root;
-		if(typeof window !== 'undefined'){ window.arkDashboard = this; }
+		this._lastUserActivityAt = Date.now();
+		if (this._lifecycleAbort) {
+			try { this._lifecycleAbort.abort(); } catch(e) {}
+		}
+		if (typeof AbortController === 'function' && typeof document !== 'undefined') {
+			this._lifecycleAbort = new AbortController();
+			const actSig = this._lifecycleAbort.signal;
+			let lastMoveCheck = 0;
+			const markUserActive = L.bind(function(isMove) {
+				const now = Date.now();
+				if (isMove && (now - lastMoveCheck) < 2000) return;
+				lastMoveCheck = now;
+				const wasIdle = this._getIdleMs && this._getIdleMs() >= 180000;
+				this._lastUserActivityAt = now;
+				if (wasIdle && this.currentData) {
+					this.updateRefreshSummary(this.currentData);
+					this.scheduleAdaptiveRefresh(0);
+				}
+			}, this);
+			['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(function(evName) {
+				document.addEventListener(evName, function() { markUserActive(false); }, { passive: true, signal: actSig });
+			});
+			document.addEventListener('pointermove', function() { markUserActive(true); }, { passive: true, signal: actSig });
+		}
+		if(typeof window !== 'undefined'){ window.arkDashboard = this; window._arkActiveDashboard = this; }
 		const deviceDetails=root.querySelector('#ex-device-details');
 		if(deviceDetails)deviceDetails.addEventListener('toggle',L.bind(function(){if(this.currentData)this.updateRefreshSummary(this.currentData);this.scheduleAdaptiveRefresh(0);},this));
 		if(typeof document !== 'undefined' && !window._arkVisibilityListenerAttached){
 			window._arkVisibilityListenerAttached = true;
-			document.addEventListener('visibilitychange', L.bind(function(){
-				if(!document.hidden && this.refreshPaused){
-					this.refreshPaused = false;
-					this.scheduleAdaptiveRefresh(0);
-				}
-				if (!document.hidden && !Object.keys(this._featureMutationPending || {}).length) {
-					const now = Date.now();
-					if (!this._lastVisibilityCapabilityCheck || now - this._lastVisibilityCapabilityCheck > 5000) {
-						this._lastVisibilityCapabilityCheck = now;
-						const request = this.fetchCapabilities(true);
-						const generation = this._capabilityGeneration;
-						request.then(L.bind(function(caps) {
-							if (this._capabilityGeneration !== generation || Object.keys(this._featureMutationPending || {}).length) return;
-							this.capabilities = caps;
-							if (this.currentData) this.update(this.currentData);
-							if (typeof this.refreshFeatureCenterRows === 'function') this.refreshFeatureCenterRows();
-						}, this)).catch(function() {});
+			document.addEventListener('visibilitychange', function(){
+				const inst = window._arkActiveDashboard || window.arkDashboard;
+				if (!inst) return;
+				if(!document.hidden){
+					inst._lastUserActivityAt = Date.now();
+					if (typeof inst.updateClockAndDate === 'function') inst.updateClockAndDate();
+					if(inst.refreshPaused){
+						inst.refreshPaused = false;
+						inst.scheduleAdaptiveRefresh(0);
 					}
 				}
-			}, this));
+				if (!document.hidden && !Object.keys(inst._featureMutationPending || {}).length) {
+					const now = Date.now();
+					if (!inst._lastVisibilityCapabilityCheck || now - inst._lastVisibilityCapabilityCheck > 5000) {
+						inst._lastVisibilityCapabilityCheck = now;
+						const request = inst.fetchCapabilities(true);
+						const generation = inst._capabilityGeneration;
+						request.then(function(caps) {
+							if (inst._capabilityGeneration !== generation || Object.keys(inst._featureMutationPending || {}).length) return;
+							inst.capabilities = caps;
+							if (inst.currentData) inst.update(inst.currentData);
+							if (typeof inst.refreshFeatureCenterRows === 'function') inst.refreshFeatureCenterRows();
+						}).catch(function() {});
+					}
+				}
+			});
 		}
 		this.update(data); this.scheduleAdaptiveRefresh();
 		window.setTimeout(L.bind(function() {
@@ -29067,6 +29789,9 @@ const renderMethods = {
 			} else if (el.classList.contains('ex-lan-config-card')) {
 				panels = 'wan all';
 				assignId = 'ex-lan-config-section';
+			} else if (el.classList.contains('ex-nat-card')) {
+				panels = 'upnp_dmz wan security_usb all';
+				assignId = 'ex-nat-section';
 			} else if (el.classList.contains('ex-upnp-card')) {
 				panels = 'upnp_dmz wan security_usb all';
 				assignId = 'ex-upnp-section';
@@ -29130,6 +29855,7 @@ const renderMethods = {
 
 		const arkVersion = ((this.capabilities && this.capabilities.update) || {}).current || '2.0.1';
 		const luciOverviewHref = (typeof L !== 'undefined' && typeof L.url === 'function') ? L.url('admin/status/overview') : '/cgi-bin/luci/admin/status/overview';
+		const arkTelemetryHref = (typeof L !== 'undefined' && typeof L.url === 'function') ? L.url('admin/status/ark-telemetry') : '/cgi-bin/luci/admin/status/ark-telemetry';
 
 		const mobileBarEl = E('div', {
 			class: 'ex-v2-mobile-bar',
@@ -29245,6 +29971,22 @@ const renderMethods = {
 			E('div', { class: 'ex-v2-nav-group' }, [
 				E('div', { class: 'ex-v2-nav-group-title' }, ['PAINÉIS OPERACIONAIS']),
 				navBtn('cockpit', '📊', 'Cockpit Geral', 'ex-v2-nav-cockpit-badge', 'AO VIVO'),
+				E('a', {
+					id: 'ex-v2-nav-telemetry',
+					class: 'ex-v2-nav-btn ex-v2-nav-action',
+					href: arkTelemetryHref,
+					style: 'text-decoration:none;',
+					click: function() {
+						self.toggleV2MobileSidebar(false);
+						if (typeof self._stopLifecycleTimers === 'function') self._stopLifecycleTimers();
+					}
+				}, [
+					E('span', { class: 'ex-v2-nav-left' }, [
+						E('span', { class: 'ex-v2-nav-icon' }, ['📈']),
+						E('span', { class: 'ex-v2-nav-label' }, ['Telemetria em Tempo Real'])
+					]),
+					E('span', { class: 'ex-v2-nav-badge action' }, ['LIVE ↗'])
+				]),
 				navBtn('wan', '🌐', 'Internet & Multi-WAN', 'ex-v2-nav-wan-badge', 'DUAL'),
 				navBtn('wifi', '📶', 'Wi-Fi', 'ex-v2-nav-wifi-badge', ''),
 				navBtn('devices', '📱', 'Dispositivos', 'ex-v2-nav-devices-badge', '0')
@@ -29525,6 +30267,7 @@ const renderMethods = {
 			{
 				title: '📊 Status do Roteador',
 				items: [
+					{ label: 'Telemetria em Tempo Real (ARK Zero-Fork)', route: 'status/ark-telemetry', meta: '/status/ark-telemetry' },
 					{ label: 'Visão Geral do Sistema (LuCI)', route: 'status/overview', meta: '/status/overview' },
 					{ label: 'Firewall & Tabelas nftables (fw4)', route: 'status/nftables', meta: '/status/nftables' },
 					{ label: 'Tabela de Roteamento Kernel', route: 'status/routes', meta: '/status/routes' },

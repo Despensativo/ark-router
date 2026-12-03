@@ -58,31 +58,102 @@ const netwatchMethods = {
 	_netwatchComputeAppProfiles: function(targets) {
 		const externals = (targets || []).filter(function(t) { return !t.is_gateway; });
 		const ref = externals.length ? externals : (targets || []);
-		if (!ref.length || ref.every(function(t) { return !t.samples; })) {
+		const metrics = ref.map(function(t) {
+			const hasRecent = (t.recent_samples !== undefined && Number(t.recent_samples) > 0);
+			const rSamples = hasRecent ? (Number(t.recent_samples) || 0) : (Number(t.samples) || 0);
+			const loss = hasRecent ? (Number(t.recent_loss_pct) || 0) : Math.max(Number(t.icmp_loss_pct) || 0, Number(t.udp_loss_pct) || 0);
+			const drops = hasRecent ? (Number(t.recent_drops) || 0) : Math.round((loss * rSamples) / 100);
+			const streak = (t.streak !== undefined) ? (Number(t.streak) || 0) : (t.state === 'down' ? 1 : 0);
+			const icmpLat = Number(t.icmp_ms) || 0;
+			const udpLat = Number(t.udp_ms) || 0;
+			return {
+				t: t,
+				rSamples: rSamples,
+				loss: loss,
+				drops: drops,
+				streak: streak,
+				rtLat: Math.max(icmpLat, udpLat),
+				tcpLat: icmpLat > 0 ? icmpLat : udpLat,
+				jit: Number(t.jitter_ms) || 0
+			};
+		});
+		const maxSamples = metrics.reduce(function(acc, m) { return Math.max(acc, m.rSamples); }, 0);
+		const allDownStreak = metrics.length > 0 && metrics.every(function(m) {
+			return m.streak >= 3 || (m.t.state === 'down' && m.rSamples >= 3);
+		});
+		if (!metrics.length || (maxSamples < 5 && !allDownStreak)) {
 			return [
 				{ id: 'gaming', label: '🎮 Jogos', cls: 'standby', state: 'Aguardando' },
 				{ id: 'calls', label: '🎙️ Chamadas', cls: 'standby', state: 'Aguardando' },
 				{ id: 'stream', label: '📺 Streaming', cls: 'standby', state: 'Aguardando' }
 			];
 		}
-		let maxLat = 0, maxJit = 0, maxLoss = 0;
-		ref.forEach(function(t) {
-			const lat = Math.max(Number(t.icmp_ms) || 0, Number(t.udp_ms) || 0);
-			const jit = Number(t.jitter_ms) || 0;
-			const loss = Math.max(Number(t.icmp_loss_pct) || 0, Number(t.udp_loss_pct) || 0);
-			if (lat > maxLat) maxLat = lat;
-			if (jit > maxJit) maxJit = jit;
-			if (loss > maxLoss) maxLoss = loss;
-		});
-		const gamingOk = (maxLoss === 0 && maxJit <= 12 && maxLat <= 65);
-		const gamingWarn = (maxLoss <= 1 && maxJit <= 25 && maxLat <= 110);
-		const callsOk = (maxLoss <= 0.5 && maxJit <= 20 && maxLat <= 120);
-		const callsWarn = (maxLoss <= 2 && maxJit <= 40);
-		const streamOk = (maxLoss <= 1 && maxLat <= 180);
+
+		function aggPool(pool) {
+			if (!pool.length) {
+				return { samples: 0, loss: 0, drops: 0, activeStreak: 0, maxStreak: 0, rtLat: 0, tcpLat: 0, jit: 0 };
+			}
+			let sumLoss = 0, sumDrops = 0, minStreak = Infinity, maxStreak = 0, maxJit = 0, samples = 0;
+			let sumRt = 0, cntRt = 0, sumTcp = 0, cntTcp = 0;
+			pool.forEach(function(m) {
+				if (m.rSamples > samples) samples = m.rSamples;
+				sumLoss += m.loss;
+				sumDrops += m.drops;
+				if (m.streak < minStreak) minStreak = m.streak;
+				if (m.streak > maxStreak) maxStreak = m.streak;
+				if (m.jit > maxJit) maxJit = m.jit;
+				if (m.rtLat > 0) { sumRt += m.rtLat; cntRt += 1; }
+				if (m.tcpLat > 0) { sumTcp += m.tcpLat; cntTcp += 1; }
+			});
+			return {
+				samples: samples,
+				loss: sumLoss / pool.length,
+				drops: pool.length > 1 ? Math.ceil(sumDrops / pool.length) : sumDrops,
+				activeStreak: minStreak === Infinity ? 0 : minStreak,
+				maxStreak: maxStreak,
+				rtLat: cntRt > 0 ? (sumRt / cntRt) : 0,
+				tcpLat: cntTcp > 0 ? (sumTcp / cntTcp) : 0,
+				jit: maxJit
+			};
+		}
+
+		function canGoRed(m, minDrops, minLoss, minStreak, maxJit, maxLat, latVal) {
+			if (m.activeStreak >= minStreak) return true;
+			if (m.samples >= 10 && m.drops >= minDrops && m.loss >= minLoss) return true;
+			if (m.samples >= 5 && ((maxJit > 0 && m.jit > maxJit) || latVal > maxLat)) return true;
+			return false;
+		}
+
+		const anchors = metrics.filter(function(m) { return !!m.t.is_anchor; });
+		const customs = metrics.filter(function(m) { return !m.t.is_anchor; });
+		const base = anchors.length ? aggPool(anchors) : aggPool(metrics);
+		const c = base;
+		const s = base;
+		let g = base;
+		if (anchors.length && customs.length) {
+			const cPool = aggPool(customs);
+			g = {
+				samples: Math.max(base.samples, cPool.samples),
+				loss: Math.max(base.loss, cPool.loss),
+				drops: Math.max(base.drops, cPool.drops),
+				activeStreak: Math.max(base.activeStreak, cPool.activeStreak),
+				maxStreak: Math.max(base.maxStreak, cPool.maxStreak),
+				rtLat: Math.max(base.rtLat, cPool.rtLat),
+				tcpLat: Math.max(base.tcpLat, cPool.tcpLat),
+				jit: Math.max(base.jit, cPool.jit)
+			};
+		}
+
+		const gamingOk = (g.drops === 0 && g.loss <= 0.5 && g.maxStreak === 0 && g.jit <= 15 && g.rtLat <= 75);
+		const gamingRed = !gamingOk && canGoRed(g, 3, 3.5, 3, 30, 130, g.rtLat);
+		const callsOk = (c.drops <= 1 && c.loss <= 2.0 && c.activeStreak <= 1 && c.jit <= 25 && c.rtLat <= 150);
+		const callsRed = !callsOk && canGoRed(c, 4, 5.0, 4, 50, 250, c.rtLat);
+		const streamOk = (s.drops <= 2 && s.loss <= 3.5 && s.activeStreak <= 2 && s.tcpLat <= 200);
+		const streamRed = !streamOk && canGoRed(s, 5, 8.0, 5, 0, 350, s.tcpLat);
 		return [
-			{ id: 'gaming', label: '🎮 Jogos', cls: gamingOk ? 'online' : (gamingWarn ? 'standby' : 'offline'), state: gamingOk ? 'Ótimo' : (gamingWarn ? 'Oscilando' : 'Ruim') },
-			{ id: 'calls', label: '🎙️ Chamadas', cls: callsOk ? 'online' : (callsWarn ? 'standby' : 'offline'), state: callsOk ? 'Liso' : (callsWarn ? 'Instável' : 'Cortando') },
-			{ id: 'stream', label: '📺 Streaming', cls: streamOk ? 'online' : 'offline', state: streamOk ? 'Fluido' : 'Travando' }
+			{ id: 'gaming', label: '🎮 Jogos', cls: gamingOk ? 'online' : (gamingRed ? 'offline' : 'standby'), state: gamingOk ? 'Ótimo' : (gamingRed ? 'Ruim' : 'Oscilando') },
+			{ id: 'calls', label: '🎙️ Chamadas', cls: callsOk ? 'online' : (callsRed ? 'offline' : 'standby'), state: callsOk ? 'Liso' : (callsRed ? 'Cortando' : 'Instável') },
+			{ id: 'stream', label: '📺 Streaming', cls: streamOk ? 'online' : (streamRed ? 'offline' : 'standby'), state: streamOk ? 'Fluido' : (streamRed ? 'Travando' : 'Oscilando') }
 		];
 	},
 	_netwatchAnalyzeDrops: function(points, incidents) {
@@ -1377,7 +1448,13 @@ const netwatchMethods = {
 		const topPill = document.getElementById('ex-v2-pill-netwatch');
 		if (topPill) {
 			if (running) {
-				topPill.textContent = totalInc > 0 ? ('⚠️ ' + totalInc + (totalInc === 1 ? ' queda' : ' quedas')) : '🟢 Online 1s';
+				if (vMeta.cls === 'danger') {
+					topPill.textContent = '🔴 Queda ativa';
+				} else if (vMeta.cls === 'warn') {
+					topPill.textContent = '⚠️ Oscilando';
+				} else {
+					topPill.textContent = totalInc > 0 ? ('🟢 Estável (' + totalInc + ' reg.)') : '🟢 Online 1s';
+				}
 			} else if (completed) {
 				topPill.textContent = 'Concluído (' + totalInc + ')';
 			} else {
@@ -1401,7 +1478,7 @@ const netwatchMethods = {
 			banner.className = 'ex-netwatch-verdict is-' + vMeta.cls;
 			const remStr = (running && Number(statusObj.remaining_sec) > 0) ? (' • Resta ' + this._netwatchFmtSec(statusObj.remaining_sec)) : '';
 			const wanTraffic = (verdict.wan_rx_mbps !== undefined) ? (' • WAN: ↓' + Number(verdict.wan_rx_mbps || 0).toFixed(1) + ' / ↑' + Number(verdict.wan_tx_mbps || 0).toFixed(1) + ' Mbps') : '';
-			const traceText = verdict.trace_hint ? (' • ' + verdict.trace_hint) : '';
+			const traceText = (verdict.trace_hint && verdict.code && verdict.code !== 'HEALTHY' && verdict.code !== 'IDLE') ? (' • ' + verdict.trace_hint) : '';
 			banner.replaceChildren(
 				E('div', { class: 'ex-netwatch-verdict-main' }, [
 					E('span', { class: 'ex-netwatch-verdict-icon' }, [vMeta.icon]),
@@ -1462,7 +1539,7 @@ const netwatchMethods = {
 					const stLbl = t.state === 'online' ? 'ONLINE' : (t.state === 'down' ? 'QUEDA' : 'OSCILANDO');
 					const icmpStr = (t.proto === 'udp') ? 'N/A' : (Number(t.icmp_ms) > 0 ? (Number(t.icmp_ms).toFixed(1) + ' ms (P95 ' + Number(t.p95_ms || 0).toFixed(0) + ')') : 'FALHA');
 					const udpStr = (t.proto === 'icmp') ? 'N/A' : (Number(t.udp_ms) > 0 ? (Number(t.udp_ms).toFixed(1) + ' ms (:' + t.port + (t.udp_detail && t.udp_detail !== 'OK' ? ' ' + t.udp_detail : '') + ')') : ('TIMEOUT (:' + t.port + ')'));
-					const lossStr = 'ICMP ' + Number(t.icmp_loss_pct || 0).toFixed(1) + '%' + (t.proto === 'icmp' ? '' : (' • UDP ' + Number(t.udp_loss_pct || 0).toFixed(1) + '%'));
+					const lossStr = 'ICMP ' + Number(t.icmp_loss_pct || 0).toFixed(1) + '%' + (t.proto === 'icmp' ? '' : (' • UDP ' + Number(t.udp_loss_pct || 0).toFixed(1) + '%')) + ((Number(t.recent_samples) >= 10 && (Number(t.icmp_loss_pct) > 0 || Number(t.udp_loss_pct) > 0) && Number(t.recent_loss_pct) === 0) ? ' • 60s: 0%' : '');
 					const ttlStr = (Number(t.ttl) > 0 ? ('TTL ' + t.ttl) : '—') + (Number(t.ttl_shifts) > 0 ? (' (' + t.ttl_shifts + ' desvios)') : '');
 					return E('tr', { class: 'tr cbi-section-table-row' }, [
 						E('td', { class: 'td' }, [

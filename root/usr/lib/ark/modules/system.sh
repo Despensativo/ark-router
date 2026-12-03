@@ -235,7 +235,11 @@ dmz_set() {
 			[ -n "$name" ] && uci -q set "equipe_dashboard.dmz.name=$name"
 			uci commit equipe_dashboard
 
-			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			if is_fw4; then
+				ark_fw4_reload_preserving_upnp
+			else
+				/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			fi
 			echo ok
 			;;
 		*)
@@ -246,7 +250,11 @@ dmz_set() {
 				uci -q set equipe_dashboard.dmz.enabled='0'
 				uci commit equipe_dashboard
 			fi
-			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			if is_fw4; then
+				ark_fw4_reload_preserving_upnp
+			else
+				/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			fi
 			echo ok
 			;;
 	esac
@@ -254,6 +262,7 @@ dmz_set() {
 
 upnp_status_json() {
 	local upnp_enabled upnp_running upnp_pid upnp_installed enable_upnp enable_natpmp secure_mode use_stun stun_host stun_port clean_interval listen_port fw_eng lease_file leases_json first_lease
+	local igdv1 ipv6_disable ipv6_pinholes
 	local line proto ext_port int_addr int_port expires desc mac sec_name dev_name host
 	local sqm_down sqm_up auto_down_mbps auto_up_mbps phy_spd raw_down_kbs raw_up_kbs down_mbps up_mbps down_kbs up_kbs
 
@@ -262,6 +271,10 @@ upnp_status_json() {
 	enable_natpmp="$(uci -q get upnpd.config.enable_natpmp || printf 1)"
 	secure_mode="$(uci -q get upnpd.config.secure_mode || printf 1)"
 	use_stun="$(uci -q get upnpd.config.use_stun || printf 1)"
+	igdv1="$(uci -q get upnpd.config.igdv1 || printf 0)"
+	ipv6_disable="$(uci -q get upnpd.config.ipv6_disable || printf 0)"
+	ipv6_pinholes=1
+	[ "$ipv6_disable" = "1" ] && ipv6_pinholes=0
 	stun_host="$(uci -q get upnpd.config.stun_host || printf 'stun.cloudflare.com')"
 	[ -n "$stun_host" ] || stun_host="stun.cloudflare.com"
 	stun_port="$(uci -q get upnpd.config.stun_port || printf 3478)"
@@ -373,7 +386,7 @@ EOF
 	fi
 	leases_json="${leases_json}]"
 
-	printf '{"enabled":%s,"running":%s,"installed":%s,"pid":"%s","enable_upnp":%s,"enable_natpmp":%s,"secure_mode":%s,"use_stun":%s,"stun_host":"%s","stun_port":%s,"clean_ruleset_interval":%s,"port":%s,"download_mbps":%s,"upload_mbps":%s,"download_kbs":%s,"upload_kbs":%s,"auto_down_mbps":%s,"auto_up_mbps":%s,"fw_engine":"%s","leases":%s}\n' \
+	printf '{"enabled":%s,"running":%s,"installed":%s,"pid":"%s","enable_upnp":%s,"enable_natpmp":%s,"secure_mode":%s,"use_stun":%s,"igdv1":%s,"ipv6_pinholes":%s,"stun_host":"%s","stun_port":%s,"clean_ruleset_interval":%s,"port":%s,"download_mbps":%s,"upload_mbps":%s,"download_kbs":%s,"upload_kbs":%s,"auto_down_mbps":%s,"auto_up_mbps":%s,"fw_engine":"%s","leases":%s}\n' \
 		"$([ "$upnp_enabled" = 1 ] && printf true || printf false)" \
 		"$([ "$upnp_running" = 1 ] && printf true || printf false)" \
 		"$([ "$upnp_installed" = 1 ] && printf true || printf false)" \
@@ -382,6 +395,8 @@ EOF
 		"$([ "$enable_natpmp" = 0 ] && printf false || printf true)" \
 		"$([ "$secure_mode" = 0 ] && printf false || printf true)" \
 		"$([ "$use_stun" = 0 ] && printf false || printf true)" \
+		"$([ "$igdv1" = 1 ] && printf true || printf false)" \
+		"$([ "$ipv6_pinholes" = 1 ] && printf true || printf false)" \
 		"$(json_escape "$stun_host")" \
 		"$stun_port" \
 		"$clean_interval" \
@@ -397,7 +412,7 @@ EOF
 }
 
 upnp_save() {
-	local enabled enable_upnp enable_natpmp secure_mode use_stun stun_host clean_interval listen_port down_mbps up_mbps down_kbs up_kbs
+	local enabled enable_upnp enable_natpmp secure_mode use_stun stun_host clean_interval listen_port down_mbps up_mbps down_kbs up_kbs igdv1_arg ipv6_pinholes_arg igdv1_val ipv6_dis_val
 	enabled="${1:-0}"
 	enable_upnp="${2:-1}"
 	enable_natpmp="${3:-1}"
@@ -408,6 +423,8 @@ upnp_save() {
 	listen_port="${8:-5000}"
 	down_mbps="${9:-}"
 	up_mbps="${10:-}"
+	igdv1_arg="${11:-}"
+	ipv6_pinholes_arg="${12:-}"
 
 	case "$enabled" in 1|true|on) enabled=1 ;; *) enabled=0 ;; esac
 	case "$enable_upnp" in 0|false|off) enable_upnp=0 ;; *) enable_upnp=1 ;; esac
@@ -430,6 +447,14 @@ upnp_save() {
 	uci -q set "upnpd.config.enable_natpmp=$enable_natpmp"
 	uci -q set "upnpd.config.secure_mode=$secure_mode"
 	uci -q set "upnpd.config.use_stun=$use_stun"
+	if [ -n "$igdv1_arg" ]; then
+		case "$igdv1_arg" in 1|true|on) igdv1_val=1 ;; *) igdv1_val=0 ;; esac
+		uci -q set "upnpd.config.igdv1=$igdv1_val"
+	fi
+	if [ -n "$ipv6_pinholes_arg" ]; then
+		case "$ipv6_pinholes_arg" in 0|false|off) ipv6_dis_val=1 ;; *) ipv6_dis_val=0 ;; esac
+		uci -q set "upnpd.config.ipv6_disable=$ipv6_dis_val"
+	fi
 	uci -q set "upnpd.config.stun_host=$stun_host"
 	uci -q set upnpd.config.stun_port='3478'
 	uci -q set "upnpd.config.clean_ruleset_interval=$clean_interval"
@@ -462,6 +487,7 @@ upnp_save() {
 	uci commit upnpd 2>/dev/null || true
 
 	if [ "$enabled" = 1 ]; then
+		ark_clear_feature_user_disabled upnp || true
 		[ -x /etc/init.d/miniupnpd ] && {
 			/etc/init.d/miniupnpd enable >/dev/null 2>&1 || true
 			/etc/init.d/miniupnpd restart >/dev/null 2>&1 || true
@@ -514,6 +540,458 @@ upnp_clear_leases() {
 		/etc/init.d/miniupnpd restart >/dev/null 2>&1 || true
 	fi
 	echo ok
+}
+
+nat_status_json() {
+	local caps _k _v
+	local fw_eng="fw4" kernel_fc_engine="none" kernel_fc_supported=0 kernel_fc_active=0 fw4_fc_mode=0
+	local eim_persistent=0 upnp_active=0 igdv1_enabled=0 ipv6_pinholes=1 dmz_active=0 dmz_dest_ip=""
+	local dmz_upnp_conflict=0 flow_offload=0 flow_offload_hw=0 offload_conflict=0
+	local wan_ip="" wan_scope="none" wan_ipv6=0 local_nat_mode="STANDARD_STRICT" effective_nat_grade="NO_WAN"
+	local warnings_json first_w
+
+	caps="$(ark_nat_detect_capabilities)"
+	while IFS='=' read -r _k _v; do
+		case "$_k" in
+			FW_ENGINE) fw_eng="$_v" ;;
+			KERNEL_FC_ENGINE) kernel_fc_engine="$_v" ;;
+			KERNEL_FC_SUPPORTED) kernel_fc_supported="$_v" ;;
+			KERNEL_FC_ACTIVE) kernel_fc_active="$_v" ;;
+			FW4_FC_MODE) fw4_fc_mode="$_v" ;;
+			EIM_PERSISTENT_ACTIVE) eim_persistent="$_v" ;;
+			UPNP_ACTIVE) upnp_active="$_v" ;;
+			IGDV1_ENABLED) igdv1_enabled="$_v" ;;
+			IPV6_PINHOLES) ipv6_pinholes="$_v" ;;
+			DMZ_ACTIVE) dmz_active="$_v" ;;
+			DMZ_DEST_IP) dmz_dest_ip="$_v" ;;
+			DMZ_UPNP_CONFLICT) dmz_upnp_conflict="$_v" ;;
+			FLOW_OFFLOAD) flow_offload="$_v" ;;
+			FLOW_OFFLOAD_HW) flow_offload_hw="$_v" ;;
+			OFFLOAD_CONFLICT) offload_conflict="$_v" ;;
+			WAN_IP) wan_ip="$_v" ;;
+			WAN_SCOPE) wan_scope="$_v" ;;
+			WAN_IPV6) wan_ipv6="$_v" ;;
+			LOCAL_NAT_MODE) local_nat_mode="$_v" ;;
+			EFFECTIVE_NAT_GRADE) effective_nat_grade="$_v" ;;
+		esac
+	done <<EOF
+$caps
+EOF
+
+	warnings_json="["
+	first_w=1
+	for _k in \
+		"$([ "$wan_scope" = "cgnat" ] && printf 'CGNAT_UPSTREAM')" \
+		"$([ "$wan_scope" = "private" ] && printf 'DOUBLE_NAT_ONT')" \
+		"$([ "$dmz_upnp_conflict" = "1" ] && printf 'DMZ_UPNP_CONFLICT')" \
+		"$([ "$offload_conflict" = "1" ] && printf 'OFFLOAD_FULLCONE_CONFLICT')" \
+		"$([ "$kernel_fc_supported" = "0" ] && printf 'STOCK_KERNEL_NO_FULLCONE')"; do
+		[ -n "$_k" ] || continue
+		[ "$first_w" = "1" ] || warnings_json="${warnings_json},"
+		first_w=0
+		warnings_json="${warnings_json}\"$(json_escape "$_k")\""
+	done
+	warnings_json="${warnings_json}]"
+
+	printf '{"fw_engine":"%s","kernel_fullcone_engine":"%s","kernel_fullcone_supported":%s,"kernel_fullcone_active":%s,"fw4_fullcone_mode":%s,"eim_persistent_active":%s,"upnp_active":%s,"igdv1_enabled":%s,"ipv6_pinholes":%s,"dmz_active":%s,"dmz_dest_ip":"%s","dmz_upnp_conflict":%s,"flow_offloading":%s,"flow_offloading_hw":%s,"offload_conflict":%s,"wan_ip":"%s","wan_scope":"%s","wan_ipv6":%s,"local_nat_mode":"%s","effective_nat_grade":"%s","warnings":%s}\n' \
+		"$(json_escape "$fw_eng")" \
+		"$(json_escape "$kernel_fc_engine")" \
+		"$([ "$kernel_fc_supported" = 1 ] && printf true || printf false)" \
+		"$([ "$kernel_fc_active" = 1 ] && printf true || printf false)" \
+		"$fw4_fc_mode" \
+		"$([ "$eim_persistent" = 1 ] && printf true || printf false)" \
+		"$([ "$upnp_active" = 1 ] && printf true || printf false)" \
+		"$([ "$igdv1_enabled" = 1 ] && printf true || printf false)" \
+		"$([ "$ipv6_pinholes" = 1 ] && printf true || printf false)" \
+		"$([ "$dmz_active" = 1 ] && printf true || printf false)" \
+		"$(json_escape "$dmz_dest_ip")" \
+		"$([ "$dmz_upnp_conflict" = 1 ] && printf true || printf false)" \
+		"$([ "$flow_offload" = 1 ] && printf true || printf false)" \
+		"$([ "$flow_offload_hw" = 1 ] && printf true || printf false)" \
+		"$([ "$offload_conflict" = 1 ] && printf true || printf false)" \
+		"$(json_escape "$wan_ip")" \
+		"$(json_escape "$wan_scope")" \
+		"$([ "$wan_ipv6" = 1 ] && printf true || printf false)" \
+		"$(json_escape "$local_nat_mode")" \
+		"$(json_escape "$effective_nat_grade")" \
+		"$warnings_json"
+}
+
+nat_fullcone_set() {
+	local mode="${1:-0}"
+	local saved_fc cur_fc z init_einat
+	case "$mode" in
+		0|1|2) ;;
+		*)
+			echo "Modo Full Cone inválido: $mode (use 0, 1 ou 2)" >&2
+			exit 2
+			;;
+	esac
+
+	uci -q set equipe_dashboard.nat=nat
+
+	if is_fw4; then
+		if ark_has_fw4_fullcone_support; then
+			saved_fc="$(uci -q get equipe_dashboard.nat.saved_fullcone 2>/dev/null || true)"
+			if [ -z "$saved_fc" ]; then
+				cur_fc="$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || true)"
+				saved_fc="${cur_fc:-__unset__}"
+				uci -q set "equipe_dashboard.nat.saved_fullcone=$saved_fc"
+			fi
+			if [ "$mode" = "0" ]; then
+				if [ "$saved_fc" = "__unset__" ]; then
+					uci -q delete firewall.@defaults[0].fullcone >/dev/null 2>&1 || true
+				else
+					uci -q set firewall.@defaults[0].fullcone='0'
+				fi
+			else
+				uci -q set "firewall.@defaults[0].fullcone=$mode"
+			fi
+			uci -q set "equipe_dashboard.nat.fullcone_mode=$mode"
+			uci commit firewall 2>/dev/null || true
+			uci commit equipe_dashboard 2>/dev/null || true
+			ark_fw4_reload_preserving_upnp
+			echo ok
+		elif ark_has_einat_ebpf; then
+			if [ "$mode" = "2" ]; then
+				echo "einat-ebpf suporta apenas ativar (1) ou desativar (0)." >&2
+				exit 2
+			fi
+			if [ -f "${ARK_ROOT}/etc/config/einat" ] || [ -f /etc/config/einat ]; then
+				saved_fc="$(uci -q get equipe_dashboard.nat.saved_einat_enabled 2>/dev/null || true)"
+				if [ -z "$saved_fc" ]; then
+					cur_fc="$(uci -q get einat.global.enabled 2>/dev/null || true)"
+					saved_fc="${cur_fc:-__unset__}"
+					uci -q set "equipe_dashboard.nat.saved_einat_enabled=$saved_fc"
+				fi
+				uci -q set einat.global=einat
+				uci -q set "einat.global.enabled=$mode"
+				uci commit einat 2>/dev/null || true
+			fi
+			uci -q set "equipe_dashboard.nat.fullcone_mode=$mode"
+			uci commit equipe_dashboard 2>/dev/null || true
+			init_einat="/etc/init.d/einat"
+			[ -n "${ARK_ROOT:-}" ] && [ -x "${ARK_ROOT}/etc/init.d/einat" ] && init_einat="${ARK_ROOT}/etc/init.d/einat"
+			if [ -x "$init_einat" ]; then
+				if [ "$mode" = "1" ]; then
+					"$init_einat" enable >/dev/null 2>&1 || true
+					"$init_einat" restart >/dev/null 2>&1 || true
+				else
+					"$init_einat" stop >/dev/null 2>&1 || true
+					"$init_einat" disable >/dev/null 2>&1 || true
+				fi
+			fi
+			echo ok
+		else
+			if [ "$mode" = "0" ]; then
+				uci -q set equipe_dashboard.nat.fullcone_mode='0'
+				uci commit equipe_dashboard 2>/dev/null || true
+				echo ok
+			else
+				echo "Firmware OpenWrt oficial sem kmod-nft-fullcone nem einat-ebpf no kernel. O ARK mantém Cone EIM (masquerade persistent) e UPnP/DMZ." >&2
+				exit 2
+			fi
+		fi
+	elif is_fw3; then
+		if [ "$mode" = "2" ]; then
+			echo "fw3 (iptables) suporta apenas Full Cone (1) ou Desativado (0)." >&2
+			exit 2
+		fi
+		if [ "$mode" = "1" ] && ! ark_has_fw3_fullcone_support; then
+			echo "Módulo xt_FULLCONENAT (kmod-ipt-fullconenat) não encontrado neste firmware." >&2
+			exit 2
+		fi
+		z="$(firewall_wan_zone_section 2>/dev/null || echo '')"
+		[ -n "$z" ] || { echo "Zona WAN não encontrada em /etc/config/firewall" >&2; exit 2; }
+		saved_fc="$(uci -q get equipe_dashboard.nat.saved_fullcone 2>/dev/null || true)"
+		if [ -z "$saved_fc" ]; then
+			cur_fc="$(uci -q get "firewall.$z.fullcone" 2>/dev/null || true)"
+			saved_fc="${cur_fc:-__unset__}"
+			uci -q set "equipe_dashboard.nat.saved_fullcone=$saved_fc"
+		fi
+		if [ "$mode" = "0" ] && [ "$saved_fc" = "__unset__" ]; then
+			uci -q delete "firewall.$z.fullcone" >/dev/null 2>&1 || true
+		else
+			uci -q set "firewall.$z.fullcone=$mode"
+		fi
+		uci -q set "equipe_dashboard.nat.fullcone_mode=$mode"
+		uci commit firewall 2>/dev/null || true
+		uci commit equipe_dashboard 2>/dev/null || true
+		[ -x "${ARK_ROOT}/etc/init.d/firewall" ] && "${ARK_ROOT}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
+		echo ok
+	fi
+}
+
+nat_stun_probe_json() {
+	local stun_host="${1:-}"
+	local stun_port="${2:-3478}"
+	local wan_ip wan_scope stun_out ext_ip ext_port map_beh filt_beh behind_nat log_hint
+
+	if [ -z "$stun_host" ]; then
+		stun_host="$(uci -q get upnpd.config.stun_host 2>/dev/null || printf 'stun.cloudflare.com')"
+	fi
+	[ -n "$stun_host" ] || stun_host="stun.cloudflare.com"
+
+	case "$stun_host" in
+		''|-*|*[!a-zA-Z0-9._-]*)
+			echo "Host STUN inválido" >&2
+			exit 2
+			;;
+	esac
+	case "$stun_port" in
+		''|*[!0-9]*)
+			echo "Porta STUN inválida" >&2
+			exit 2
+			;;
+	esac
+	if [ "$stun_port" -lt 1 ] 2>/dev/null || [ "$stun_port" -gt 65535 ] 2>/dev/null; then
+		echo "Porta STUN fora do intervalo (1-65535)" >&2
+		exit 2
+	fi
+
+	wan_ip="$(ark_wan_ipv4_get)"
+	wan_scope="$(ark_classify_ipv4_scope "$wan_ip")"
+
+	if command -v stunclient >/dev/null 2>&1; then
+		stun_out="$(stunclient --mode full "$stun_host" "$stun_port" 2>&1 || true)"
+		ext_ip="$(printf '%s\n' "$stun_out" | awk -F': ' '/Mapped address:/ {print $2; exit}' | cut -d: -f1)"
+		ext_port="$(printf '%s\n' "$stun_out" | awk -F': ' '/Mapped address:/ {print $2; exit}' | cut -d: -f2)"
+		map_beh="$(printf '%s\n' "$stun_out" | awk -F': ' '/Behavior test:/ {print $2; exit}')"
+		filt_beh="$(printf '%s\n' "$stun_out" | awk -F': ' '/Filtering test:/ {print $2; exit}')"
+		if [ -n "$ext_ip" ]; then
+			behind_nat=false
+			[ -n "$wan_ip" ] && [ "$ext_ip" != "$wan_ip" ] && behind_nat=true
+			printf '{"ok":true,"probe_method":"stunclient","stun_server":"%s","external_ip":"%s","external_port":%s,"mapping_behavior":"%s","filtering_behavior":"%s","behind_upstream_nat":%s,"wan_ip":"%s","wan_scope":"%s"}\n' \
+				"$(json_escape "${stun_host}:${stun_port}")" \
+				"$(json_escape "$ext_ip")" \
+				"${ext_port:-0}" \
+				"$(json_escape "${map_beh:-UNKNOWN}")" \
+				"$(json_escape "${filt_beh:-UNKNOWN}")" \
+				"$behind_nat" \
+				"$(json_escape "$wan_ip")" \
+				"$(json_escape "$wan_scope")"
+			return 0
+		fi
+	fi
+
+	if [ -z "${ARK_ROOT:-}" ] && command -v ucode >/dev/null 2>&1 && [ -f /usr/lib/ucode/socket.so ]; then
+		ucode - "$stun_host" "$stun_port" "$wan_ip" "$wan_scope" <<'UCEOF'
+import * as socket from "socket";
+import * as fs from "fs";
+
+let host = ARGV[0] || "stun.cloudflare.com";
+let port = +ARGV[1] || 3478;
+let wan_ip = ARGV[2] || "";
+let wan_scope = ARGV[3] || "none";
+let sec_host = (index(lc(host), "google") >= 0) ? "stun1.l.google.com" : "stun.l.google.com";
+let sec_port = 19302;
+
+function pack_be16(n) { return chr((n >> 8) & 0xff, n & 0xff); }
+function pack_be32(n) { return chr((n >> 24) & 0xff, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff); }
+function u16(s, o) { return (ord(s, o) << 8) | ord(s, o + 1); }
+
+function rand_tid(seed) {
+	let f = fs.open("/dev/urandom", "r");
+	if (f) {
+		let b = f.read(12);
+		f.close();
+		if (b && length(b) == 12) return b;
+	}
+	let out = "";
+	for (let i = 0; i < 12; i++) out += chr(((i + 1) * 41 + seed) & 0xff);
+	return out;
+}
+
+function probe_one(s, h, p, seed) {
+	let addrs = socket.addrinfo(h, "" + p, { family: socket.AF_INET, socktype: socket.SOCK_DGRAM });
+	if (!addrs || !length(addrs)) return null;
+	let tid = rand_tid(seed);
+	let req = pack_be16(0x0001) + pack_be16(0) + pack_be32(0x2112a442) + tid;
+	if (s.send(req, 0, addrs[0].addr) == null) return null;
+	let msg = s.recv(1024);
+	if (!msg || length(msg) < 20) return null;
+	if (u16(msg, 0) != 0x0101 || substr(msg, 8, 12) != tid) return null;
+	let mlen = u16(msg, 2);
+	let pos = 20, end = min(length(msg), 20 + mlen);
+	let magic = [0x21, 0x12, 0xa4, 0x42];
+	let fallback = null;
+	while (pos + 4 <= end) {
+		let atype = u16(msg, pos), alen = u16(msg, pos + 2);
+		if (alen >= 8 && (atype == 0x0020 || atype == 0x0001) && ord(msg, pos + 5) == 1) {
+			let xp = u16(msg, pos + 6);
+			let b0 = ord(msg, pos + 8), b1 = ord(msg, pos + 9), b2 = ord(msg, pos + 10), b3 = ord(msg, pos + 11);
+			if (atype == 0x0020) {
+				xp ^= 0x2112;
+				b0 ^= magic[0]; b1 ^= magic[1]; b2 ^= magic[2]; b3 ^= magic[3];
+				return { ip: sprintf("%d.%d.%d.%d", b0, b1, b2, b3), port: xp };
+			}
+			fallback = { ip: sprintf("%d.%d.%d.%d", b0, b1, b2, b3), port: xp };
+		}
+		pos += 4 + ((alen + 3) & ~3);
+	}
+	return fallback;
+}
+
+let s = socket.create(socket.AF_INET, socket.SOCK_DGRAM, 0);
+if (!s) {
+	printf("%.J\n", { ok: false, probe_method: "stun_ucode", stun_server: host + ":" + port, wan_ip: wan_ip, wan_scope: wan_scope, error: "Falha ao abrir socket UDP local." });
+	exit(0);
+}
+s.setopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, { sec: 2, usec: 0 });
+let r1 = probe_one(s, host, port, 17);
+let r2 = probe_one(s, sec_host, sec_port, 93);
+s.close();
+
+if (!r1 && !r2) {
+	printf("%.J\n", {
+		ok: false,
+		probe_method: "stun_ucode",
+		stun_server: host + ":" + port,
+		wan_ip: wan_ip,
+		wan_scope: wan_scope,
+		error: "Sem resposta UDP STUN (verifique conectividade WAN ou bloqueio UDP 3478)."
+	});
+} else {
+	let pri = r1 || r2;
+	let mapping = (r1 && r2) ? ((r1.port == r2.port) ? "EIM" : "EDM_SYMMETRIC") : "SINGLE_SERVER";
+	let behind = (wan_ip != "" && pri.ip != "" && pri.ip != wan_ip) ? true : false;
+	printf("%.J\n", {
+		ok: true,
+		probe_method: "stun_ucode",
+		stun_server: r1 ? (host + ":" + port) : (sec_host + ":" + sec_port),
+		external_ip: pri.ip,
+		external_port: pri.port,
+		secondary_server: r2 ? (sec_host + ":" + sec_port) : "",
+		secondary_port: r2 ? r2.port : 0,
+		mapping_behavior: mapping,
+		filtering_behavior: "UNVERIFIED_RFC5389",
+		behind_upstream_nat: behind,
+		wan_ip: wan_ip,
+		wan_scope: wan_scope
+	});
+}
+UCEOF
+		return 0
+	fi
+
+	if command -v python3 >/dev/null 2>&1; then
+		python3 - "$stun_host" "$stun_port" "$wan_ip" "$wan_scope" <<'PYEOF'
+import json
+import os
+import socket
+import struct
+import sys
+
+host = sys.argv[1]
+port = int(sys.argv[2])
+wan_ip = sys.argv[3]
+wan_scope = sys.argv[4]
+
+sec_host = "stun1.l.google.com" if "google" in host.lower() else "stun.l.google.com"
+sec_port = 19302
+MAGIC = 0x2112A442
+
+def parse_stun(data, tid):
+    if len(data) < 20:
+        return None
+    mtype, mlen, magic, rtid = struct.unpack("!HHI12s", data[:20])
+    if mtype != 0x0101 or magic != MAGIC or rtid != tid:
+        return None
+    pos = 20
+    end = min(len(data), 20 + mlen)
+    mapped = None
+    while pos + 4 <= end:
+        atype, alen = struct.unpack("!HH", data[pos:pos+4])
+        val = data[pos+4:pos+4+alen]
+        if len(val) >= 8 and atype in (0x0020, 0x0001):
+            fam = val[1]
+            if fam == 0x01:
+                xport, xip = struct.unpack("!HI", val[2:8])
+                if atype == 0x0020:
+                    xport ^= (MAGIC >> 16)
+                    xip ^= MAGIC
+                ip_str = socket.inet_ntoa(struct.pack("!I", xip))
+                if atype == 0x0020:
+                    return (ip_str, xport)
+                mapped = (ip_str, xport)
+        pos += 4 + ((alen + 3) & ~3)
+    return mapped
+
+def probe_one(sock, target_host, target_port):
+    addrs = socket.getaddrinfo(target_host.encode("ascii"), target_port, socket.AF_INET, socket.SOCK_DGRAM)
+    if not addrs:
+        return None
+    dest = addrs[0][4]
+    tid = os.urandom(12)
+    req = struct.pack("!HHI12s", 0x0001, 0, MAGIC, tid)
+    sock.sendto(req, dest)
+    data, _ = sock.recvfrom(1024)
+    return parse_stun(data, tid)
+
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+sock.settimeout(2.0)
+try:
+    res1 = None
+    res2 = None
+    try:
+        res1 = probe_one(sock, host, port)
+    except Exception:
+        res1 = None
+    try:
+        res2 = probe_one(sock, sec_host, sec_port)
+    except Exception:
+        res2 = None
+
+    if res1 is None and res2 is None:
+        print(json.dumps({
+            "ok": False,
+            "probe_method": "stun_live",
+            "stun_server": f"{host}:{port}",
+            "wan_ip": wan_ip,
+            "wan_scope": wan_scope,
+            "error": "Sem resposta UDP STUN (verifique conectividade WAN ou bloqueio UDP 3478)."
+        }))
+    else:
+        primary = res1 if res1 is not None else res2
+        ext_ip, ext_port = primary
+        sec_port_val = res2[1] if res2 is not None else 0
+        if res1 is not None and res2 is not None:
+            mapping = "EIM" if res1[1] == res2[1] else "EDM_SYMMETRIC"
+        else:
+            mapping = "SINGLE_SERVER"
+        behind = bool(wan_ip and ext_ip and ext_ip != wan_ip)
+        print(json.dumps({
+            "ok": True,
+            "probe_method": "stun_live",
+            "stun_server": f"{host}:{port}" if res1 is not None else f"{sec_host}:{sec_port}",
+            "external_ip": ext_ip,
+            "external_port": ext_port,
+            "secondary_server": f"{sec_host}:{sec_port}" if res2 is not None else "",
+            "secondary_port": sec_port_val,
+            "mapping_behavior": mapping,
+            "filtering_behavior": "UNVERIFIED_RFC5389",
+            "behind_upstream_nat": behind,
+            "wan_ip": wan_ip,
+            "wan_scope": wan_scope
+        }))
+finally:
+    sock.close()
+PYEOF
+		return 0
+	fi
+
+	log_hint=""
+	if [ -z "${ARK_ROOT:-}" ] && command -v logread >/dev/null 2>&1; then
+		log_hint="$(logread 2>/dev/null | grep -i 'miniupnpd.*stun' | tail -n 1 || true)"
+	fi
+	printf '{"ok":true,"probe_method":"%s","stun_server":"%s","external_ip":"%s","external_port":0,"mapping_behavior":"UNVERIFIED_NO_STUN_BIN","filtering_behavior":"UNVERIFIED_NO_STUN_BIN","behind_upstream_nat":%s,"wan_ip":"%s","wan_scope":"%s","log_hint":"%s"}\n' \
+		"$([ -n "$log_hint" ] && printf 'miniupnpd_log' || printf 'passive_topology')" \
+		"$(json_escape "${stun_host}:${stun_port}")" \
+		"$([ "$wan_scope" = "public" ] && json_escape "$wan_ip" || printf '')" \
+		"$([ "$wan_scope" = "cgnat" -o "$wan_scope" = "private" ] && printf true || printf false)" \
+		"$(json_escape "$wan_ip")" \
+		"$(json_escape "$wan_scope")" \
+		"$(json_escape "$log_hint")"
 }
 
 dns_turbo_status_json() {
@@ -1194,69 +1672,17 @@ system_perf_save() {
 
 
 system_processes_telemetry() {
-	local mem_total_kb mem_avail_kb procs_json htop_inst
-	mem_total_kb="$(awk '/MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
-	mem_avail_kb="$(awk '/MemAvailable:/ {print $2; exit}' /proc/meminfo 2>/dev/null || awk '/MemFree:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
-	[ -n "$mem_total_kb" ] || mem_total_kb=0
-	[ -n "$mem_avail_kb" ] || mem_avail_kb=0
-
-	procs_json="$(awk -v mem_tot="$mem_total_kb" '
-	FNR == 1 {
-		file = FILENAME
-		if (file ~ /\/statm$/) {
-			split(file, parts, "/")
-			pid = parts[3]
-			rss_kb = $2 * 4
-			vsz_kb = $1 * 4
-			if (pid > 0 && rss_kb > 0) {
-				rss[pid] = rss_kb
-				vsz[pid] = vsz_kb
-				pids[count++] = pid
-			}
-		} else if (file ~ /\/comm$/) {
-			split(file, parts, "/")
-			pid = parts[3]
-			comm[pid] = $0
-		}
-	}
-	END {
-		for (i = 0; i < count; i++) {
-			for (j = i + 1; j < count; j++) {
-				if (rss[pids[j]] > rss[pids[i]]) {
-					tmp = pids[i]
-					pids[i] = pids[j]
-					pids[j] = tmp
-				}
-			}
-		}
-		top_out = "["
-		all_out = "["
-		for (k = 0; k < count; k++) {
-			p = pids[k]
-			c = comm[p] ? comm[p] : ("proc_" p)
-			gsub(/["\\]/, "", c)
-			pct = (mem_tot > 0) ? sprintf("%.1f", (rss[p] / mem_tot) * 100) : "0.0"
-			entry = sprintf("{\"pid\":%d,\"name\":\"%s\",\"rss_kb\":%d,\"vsz_kb\":%d,\"percent\":%s}", p, c, rss[p], vsz[p], pct)
-			if (k > 0) all_out = all_out ","
-			all_out = all_out entry
-			if (k < 5) {
-				if (k > 0) top_out = top_out ","
-				top_out = top_out entry
-			}
-		}
-		top_out = top_out "]"
-		all_out = all_out "]"
-		print "{\"top_rss\":" top_out ",\"processes\":" all_out "}"
-	}
-	' /proc/[0-9]*/statm /proc/[0-9]*/comm 2>/dev/null)"
-
-	[ -n "$procs_json" ] || procs_json='{"top_rss":[],"processes":[]}'
-
-	htop_inst=false
-	{ [ -x /usr/bin/htop ] || [ -x /usr/sbin/htop ]; } && htop_inst=true
-
-	printf '{"ok":true,"mem_total_kb":%s,"mem_avail_kb":%s,"htop_installed":%s,%s\n' \
-		"$mem_total_kb" "$mem_avail_kb" "$htop_inst" "${procs_json#\{}"
+	if [ -x "${ARK_ROOT}/usr/sbin/equipe-dashboard-control" ]; then
+		"${ARK_ROOT}/usr/sbin/equipe-dashboard-control" system-processes-telemetry
+		return $?
+	elif [ -x "${ARK_LIB_DIR}/../sbin/equipe-dashboard-control" ]; then
+		"${ARK_LIB_DIR}/../sbin/equipe-dashboard-control" system-processes-telemetry
+		return $?
+	elif [ -x /usr/sbin/equipe-dashboard-control ]; then
+		/usr/sbin/equipe-dashboard-control system-processes-telemetry
+		return $?
+	fi
+	printf '{"ok":true,"mem_total_kb":0,"mem_avail_kb":0,"htop_installed":false,"cpu_total_ticks":0,"cores":1,"total_count":0,"running_count":0,"sleeping_count":0,"top_rss":[],"processes":[]}\n'
 }
 
 system_memory_purge() {
@@ -1347,6 +1773,7 @@ zram_toggle() {
 	esac
 
 	if [ "$state" = 1 ]; then
+		ark_clear_feature_user_disabled zram || true
 		if ! grep -q zram /proc/swaps 2>/dev/null; then
 			modprobe zram num_devices=1 2>/dev/null || true
 			if [ -b /dev/zram0 ]; then
@@ -1601,6 +2028,7 @@ handle_system() {
 			[ -n "$(uci -q get upnpd.config.stun_host)" ] || uci -q set upnpd.config.stun_host='stun.cloudflare.com'
 			uci -q set upnpd.config.upnp_lease_file='/var/run/miniupnpd.leases'
 			uci commit upnpd 2>/dev/null || true
+			ark_clear_feature_user_disabled upnp || true
 			[ -x /etc/init.d/miniupnpd ] && { /etc/init.d/miniupnpd enable >/dev/null 2>&1 || true; /etc/init.d/miniupnpd restart >/dev/null 2>&1 || true; }
 		else
 			uci -q set upnpd.config.enabled='0'
@@ -1625,6 +2053,17 @@ handle_system() {
 	upnp-restart)
 		[ -x /etc/init.d/miniupnpd ] && /etc/init.d/miniupnpd restart >/dev/null 2>&1 || true
 		echo ok
+		;;
+	nat-status)
+		nat_status_json
+		;;
+	nat-fullcone-set)
+		shift
+		nat_fullcone_set "$@"
+		;;
+	nat-stun-probe)
+		shift
+		nat_stun_probe_json "$@"
 		;;
 	zram-status)
 		zram_status_json

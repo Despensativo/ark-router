@@ -905,6 +905,7 @@ adblock_configure() {
 			uci -q set equipe_perf.settings.adblock_enabled='1'
 			uci -q set equipe_perf.settings.adguard_enabled='1'
 			uci commit equipe_perf
+			ark_clear_feature_user_disabled adblock || true
 			[ -x /etc/init.d/adguardhome ] && /etc/init.d/adguardhome enable >/dev/null 2>&1 || true
 
 			if [ "$zt_access_val" = "1" ]; then
@@ -1175,6 +1176,7 @@ EOF
 			chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
 			chmod 600 /etc/adguardhome/adguardhome.yaml 2>/dev/null || true
 		fi
+		ark_clear_feature_user_disabled adblock || true
 		[ -x /etc/init.d/adguardhome ] && /etc/init.d/adguardhome enable >/dev/null 2>&1 || true
 		[ -x /etc/init.d/adguardhome ] && /etc/init.d/adguardhome restart >/dev/null 2>&1 || true
 
