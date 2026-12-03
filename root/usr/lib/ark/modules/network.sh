@@ -1738,23 +1738,23 @@ handle_network() {
 			mkdir -p "$(dirname "$sysctl_conf")"
 			# Snapshot dos valores previos antes de aplicar TCP Turbo (preservacao de estado)
 			if [ -z "$(uci -q get equipe_perf.tcp_turbo_snapshot.saved_rmem_max 2>/dev/null)" ]; then
-				touch "${ARK_ROOT}/etc/config/equipe_perf" 2>/dev/null || true
+				touch "${ARK_ROOT:-}/etc/config/equipe_perf" 2>/dev/null || true
 				uci -q set equipe_perf.tcp_turbo_snapshot=snapshot
-				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_rmem_max=$(cat /proc/sys/net/core/rmem_max 2>/dev/null || echo 212992)"
-				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_wmem_max=$(cat /proc/sys/net/core/wmem_max 2>/dev/null || echo 212992)"
-				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_tcp_rmem=$(tr '\t' ' ' < /proc/sys/net/ipv4/tcp_rmem 2>/dev/null || echo '4096 87380 212992')"
-				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_tcp_wmem=$(tr '\t' ' ' < /proc/sys/net/ipv4/tcp_wmem 2>/dev/null || echo '4096 65536 212992')"
-				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_backlog=$(cat /proc/sys/net/core/netdev_max_backlog 2>/dev/null || echo 1000)"
-				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_cca=$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null || echo cubic)"
-				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_ecn=$(cat /proc/sys/net/ipv4/tcp_ecn 2>/dev/null || echo 0)"
-				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_slow_start=$(cat /proc/sys/net/ipv4/tcp_slow_start_after_idle 2>/dev/null || echo 1)"
-				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_fastopen=$(cat /proc/sys/net/ipv4/tcp_fastopen 2>/dev/null || echo 1)"
+				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_rmem_max=$(cat "${ARK_ROOT:-}/proc/sys/net/core/rmem_max" 2>/dev/null || echo 212992)"
+				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_wmem_max=$(cat "${ARK_ROOT:-}/proc/sys/net/core/wmem_max" 2>/dev/null || echo 212992)"
+				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_tcp_rmem=$(tr '\t' ' ' < "${ARK_ROOT:-}/proc/sys/net/ipv4/tcp_rmem" 2>/dev/null || echo '4096 87380 212992')"
+				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_tcp_wmem=$(tr '\t' ' ' < "${ARK_ROOT:-}/proc/sys/net/ipv4/tcp_wmem" 2>/dev/null || echo '4096 65536 212992')"
+				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_backlog=$(cat "${ARK_ROOT:-}/proc/sys/net/core/netdev_max_backlog" 2>/dev/null || echo 1000)"
+				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_cca=$(cat "${ARK_ROOT:-}/proc/sys/net/ipv4/tcp_congestion_control" 2>/dev/null || echo cubic)"
+				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_ecn=$(cat "${ARK_ROOT:-}/proc/sys/net/ipv4/tcp_ecn" 2>/dev/null || echo 0)"
+				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_slow_start=$(cat "${ARK_ROOT:-}/proc/sys/net/ipv4/tcp_slow_start_after_idle" 2>/dev/null || echo 1)"
+				uci -q set "equipe_perf.tcp_turbo_snapshot.saved_fastopen=$(cat "${ARK_ROOT:-}/proc/sys/net/ipv4/tcp_fastopen" 2>/dev/null || echo 1)"
 				uci commit equipe_perf 2>/dev/null || true
 			fi
 			cca="cubic"
-			if grep -qw bbr3 /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
+			if grep -qw bbr3 "${ARK_ROOT:-}/proc/sys/net/ipv4/tcp_available_congestion_control" 2>/dev/null; then
 				cca="bbr3"
-			elif grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
+			elif grep -qw bbr "${ARK_ROOT:-}/proc/sys/net/ipv4/tcp_available_congestion_control" 2>/dev/null; then
 				cca="bbr"
 			fi
 			cat <<EOF > "$sysctl_conf"

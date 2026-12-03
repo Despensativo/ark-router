@@ -1,10 +1,9 @@
 name: Lint
 
+# Desativado gatilho automatico de push/PR (validacao canonica e offline via scripts/offline-review.sh e tests/run_local_tests.sh)
+# Permite disparo manual sob demanda via interface web do GitHub
 on:
-  pull_request:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 concurrency:
   group: lint-${{ github.workflow }}-${{ github.ref }}
