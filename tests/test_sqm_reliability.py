@@ -257,6 +257,53 @@ handle_sqm sqm-toggle 0
         self.assertEqual(self.sb.uci_get('equipe_dashboard.sqm.enabled'), '0')
         self.assertEqual(self.sb.uci_get('equipe_dashboard.sqm.user_disabled'), '1')
 
+    def test_feature_toggle_sqm_parity_cache_invalidation_and_offload_restore(self):
+        self.sb.run_sh("uci -q delete network.wan2 || true")
+        self.sb.uci_set('firewall.@defaults[0].flow_offloading=1')
+        self.sb.uci_set('firewall.@defaults[0].flow_offloading_hw=1')
+        self.sb.uci_set('sqm.wan1.enabled=0')
+        cache_file = Path(self.sb.temp_dir) / 'tmp' / 'ark-features.cache'
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text('{"features":{"sqm":{"active":false}}}')
+
+        # Ligar via feature-toggle sqm 1 deve executar exatamente o mesmo caminho do sqm-toggle 1
+        r_ft_on = self.sb.run_control('feature-toggle', 'sqm', '1')
+        self.assertEqual(r_ft_on.returncode, 0, r_ft_on.stderr)
+        self.assertFalse(cache_file.exists(), 'feature-toggle sqm 1 deve invalidar /tmp/ark-features.cache')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.enabled'), '1')
+        self.assertEqual(self.sb.uci_get('equipe_dashboard.sqm.enabled'), '1')
+        self.assertEqual(self.sb.uci_get('equipe_dashboard.sqm.user_disabled'), '0')
+        self.assertEqual(self.sb.uci_get('firewall.@defaults[0].flow_offloading'), '0')
+        self.assertEqual(self.sb.uci_get('firewall.@defaults[0].flow_offloading_hw'), '0')
+
+        # Simula cache preenchido e desligamento via feature-toggle sqm 0
+        cache_file.write_text('{"features":{"sqm":{"active":true}}}')
+        mq_state = Path(self.sb.temp_dir) / 'tmp' / 'ark_sqm_cake_mq.state'
+        mq_state.write_text('eth1\n')
+        r_ft_off = self.sb.run_control('feature-toggle', 'sqm', '0')
+        self.assertEqual(r_ft_off.returncode, 0, r_ft_off.stderr)
+        self.assertFalse(cache_file.exists(), 'feature-toggle sqm 0 deve invalidar /tmp/ark-features.cache')
+        self.assertFalse(mq_state.exists(), 'feature-toggle sqm 0 deve limpar /tmp/ark_sqm_cake_mq.state via ark_promote_cake_mq')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.enabled'), '0')
+        self.assertEqual(self.sb.uci_get('equipe_dashboard.sqm.enabled'), '0')
+        self.assertEqual(self.sb.uci_get('equipe_dashboard.sqm.user_disabled'), '1')
+        self.assertEqual(self.sb.uci_get('firewall.@defaults[0].flow_offloading'), '1')
+        self.assertEqual(self.sb.uci_get('firewall.@defaults[0].flow_offloading_hw'), '1')
+
+    def test_sqm_toggle_service_failure_rolls_back_uci_and_feature_state(self):
+        self.sb.uci_set('sqm.wan1.enabled=0')
+        self.sb.uci_set('equipe_dashboard.sqm=feature')
+        self.sb.uci_set('equipe_dashboard.sqm.enabled=0')
+        self.sb.uci_set('equipe_dashboard.sqm.user_disabled=1')
+        service = Path(self.sb.temp_dir) / 'etc/init.d/sqm'
+        service.write_text('#!/bin/sh\nexit 1\n')
+        service.chmod(0o755)
+        r_fail = self.sb.run_control('sqm-toggle', '1')
+        self.assertNotEqual(r_fail.returncode, 0)
+        self.assertEqual(self.sb.uci_get('sqm.wan1.enabled'), '0', 'Falha no init.d nao pode deixar sqm.wan1.enabled=1')
+        self.assertEqual(self.sb.uci_get('equipe_dashboard.sqm.enabled'), '0', 'Falha no init.d nao pode deixar feature.enabled=1')
+        self.assertEqual(self.sb.uci_get('equipe_dashboard.sqm.user_disabled'), '1')
+
     def test_waveform_aplus_single_restart_and_legacy_sqm_save_no_orphan_wan2(self):
         self.sb.run_sh("uci -q delete network.wan2 || true; uci -q delete sqm.wan2 || true")
         self.sb.uci_set('sqm.wan1.enabled=1')

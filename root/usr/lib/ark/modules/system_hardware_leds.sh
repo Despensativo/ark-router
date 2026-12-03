@@ -10,6 +10,7 @@ _ARK_SYSTEM_HW_LEDS_SH_LOADED=1
 [ -f "${ARK_LIB_DIR}/logging.sh" ] && . "${ARK_LIB_DIR}/logging.sh"
 [ -f "${ARK_LIB_DIR}/validation.sh" ] && . "${ARK_LIB_DIR}/validation.sh"
 [ -f "${ARK_LIB_DIR}/led.sh" ] && . "${ARK_LIB_DIR}/led.sh"
+[ -f "${ARK_LIB_DIR}/modules/port_topology.sh" ] && . "${ARK_LIB_DIR}/modules/port_topology.sh"
 
 cleanup_orphan_leds() {
 	local changed seen_sysfs sec sysfs
@@ -1944,129 +1945,16 @@ get_system_hardware_info_raw() {
 	done
 	printf '],'
 
-	# Network Port Capabilities (Max Supported Speed)
-	first_p=1
-	printf '"ports":{'
-	for ppath in /sys/class/net/*; do
-		[ -d "$ppath" ] || continue
-		pname="$(basename "$ppath")"
-		case "$pname" in
-			lan*|eth*|wan*)
-				# Se for dispositivo pai/tronco que possui sub-interfaces VLAN (ex: eth1 tendo eth1.1 e eth1.2),
-				# ele é um canal interno de comunicação com o switch, não uma porta física externa na carcaça!
-				if ls -d /sys/class/net/"${pname}".* >/dev/null 2>&1; then
-					continue
-				fi
-
-				speed="$(cat "$ppath/speed" 2>/dev/null || echo '')"
-				carrier="$(cat "$ppath/carrier" 2>/dev/null || echo 0)"
-				duplex="$(cat "$ppath/duplex" 2>/dev/null || echo '')"
-				max_speed="1G"
-				dev_status="$(ubus call network.device status "{\"name\":\"$pname\"}" 2>/dev/null || true)"
-				dev_eth="$(ethtool "$pname" 2>/dev/null || true)"
-				case "$dev_status $dev_eth" in
-					*2500base*|*2500F*) max_speed="2.5G" ;;
-					*10000base*) max_speed="10G" ;;
-					*5000base*) max_speed="5G" ;;
-					*1000base*|*1000F*) max_speed="1G" ;;
-					*100base*|*100F*) max_speed="100M" ;;
-					*) [ "$speed" = 2500 ] && max_speed="2.5G" ;;
-				esac
-
-				# Em roteadores com swconfig e VLANs particionadas (ex: Qualcomm IPQ5332 / Acer Predator T7):
-				# O carrier do kernel em interfaces VLAN é sempre 1 enquanto o tronco estiver ativo.
-				# O status físico real de conexão do cabo reside na porta correspondente do switch!
-				if is_swconfig; then
-					case "$pname" in
-						eth1.1)
-							sw_link="$(swconfig dev switch1 port 1 get link 2>/dev/null || swconfig dev switch0 port 1 get link 2>/dev/null || true)"
-							if [ -n "$sw_link" ]; then
-								carrier=0; speed=""
-								if printf '%s' "$sw_link" | grep -q 'link:up'; then
-									carrier=1
-									case "$sw_link" in
-										*2500base*) speed="2500"; max_speed="2.5G" ;;
-										*1000base*) speed="1000"; max_speed="1G" ;;
-										*100base*) speed="100"; max_speed="100M" ;;
-										*10base*) speed="10"; max_speed="10M" ;;
-										*) speed="1000"; max_speed="1G" ;;
-									esac
-									printf '%s' "$sw_link" | grep -q 'full-duplex' && duplex="Full duplex" || duplex="Half duplex"
-								fi
-							fi
-							;;
-						eth1.2)
-							sw_link="$(swconfig dev switch1 port 2 get link 2>/dev/null || swconfig dev switch0 port 2 get link 2>/dev/null || true)"
-							if [ -n "$sw_link" ]; then
-								carrier=0; speed=""
-								if printf '%s' "$sw_link" | grep -q 'link:up'; then
-									carrier=1
-									case "$sw_link" in
-										*2500base*) speed="2500"; max_speed="2.5G" ;;
-										*1000base*) speed="1000"; max_speed="1G" ;;
-										*100base*) speed="100"; max_speed="100M" ;;
-										*10base*) speed="10"; max_speed="10M" ;;
-										*) speed="1000"; max_speed="1G" ;;
-									esac
-									printf '%s' "$sw_link" | grep -q 'full-duplex' && duplex="Full duplex" || duplex="Half duplex"
-								fi
-							fi
-							;;
-					esac
-				fi
-
-				[ "$first_p" = 1 ] && first_p=0 || printf ','
-				printf '"%s":{"speed":"%s","carrier":%s,"duplex":"%s","max_speed":"%s"}' \
-					"$(json_escape "$pname")" "$(json_escape "$speed")" "$carrier" \
-					"$(json_escape "$duplex")" "$(json_escape "$max_speed")"
-				;;
-		esac
-	done
-
-	# Apenas para roteadores legados onde o kernel NÃO expõe interfaces individuais
-	# e as portas LAN/WAN existem exclusivamente registradas no switch0
-	if is_swconfig && [ "$first_p" = 1 ]; then
-		for p in 1 2 3 4; do
-			sw_link="$(swconfig dev switch0 port "$p" get link 2>/dev/null || true)"
-			[ -n "$sw_link" ] || continue
-			p_carrier=0; p_speed=""; p_duplex="Automático"; p_max="1G"
-			if printf '%s' "$sw_link" | grep -q 'link:up'; then
-				p_carrier=1
-				case "$sw_link" in
-					*2500base*) p_speed="2500"; p_max="2.5G" ;;
-					*1000base*) p_speed="1000"; p_max="1G" ;;
-					*100base*) p_speed="100"; p_max="100M" ;;
-					*10base*) p_speed="10"; p_max="10M" ;;
-					*) p_speed="100"; p_max="100M" ;;
-				esac
-				printf '%s' "$sw_link" | grep -q 'full-duplex' && p_duplex="Full duplex" || p_duplex="Half duplex"
-			fi
-			[ "$first_p" = 1 ] && first_p=0 || printf ','
-			printf '"lan%s":{"speed":"%s","carrier":%s,"duplex":"%s","max_speed":"%s"}' \
-				"$p" "$p_speed" "$p_carrier" "$p_duplex" "$p_max"
-		done
-		sw_wan="$(swconfig dev switch0 port 5 get link 2>/dev/null || true)"
-		if [ -n "$sw_wan" ]; then
-			p_carrier=0; p_speed=""; p_duplex="Automático"; p_max="1G"
-			if printf '%s' "$sw_wan" | grep -q 'link:up'; then
-				p_carrier=1
-				case "$sw_wan" in
-					*2500base*) p_speed="2500"; p_max="2.5G" ;;
-					*1000base*) p_speed="1000"; p_max="1G" ;;
-					*100base*) p_speed="100"; p_max="100M" ;;
-					*) p_speed="100"; p_max="100M" ;;
-				esac
-				printf '%s' "$sw_wan" | grep -q 'full-duplex' && p_duplex="Full duplex" || p_duplex="Half duplex"
-			fi
-			[ "$first_p" = 1 ] && first_p=0 || printf ','
-			printf '"wan":{"speed":"%s","carrier":%s,"duplex":"%s","max_speed":"%s"}' \
-				"$p_speed" "$p_carrier" "$p_duplex" "$p_max"
-		fi
+	# Network Port Capabilities & Universal Topology (Max Supported vs Active Speed)
+	if command -v ark_port_emit_hardware_json >/dev/null 2>&1; then
+		ark_port_emit_hardware_json
+	else
+		printf '"ports":{}'
 	fi
 	fw_engine="$(ark_firewall_engine)"
 	fw_desc="Moderno (nftables puro)"
 	[ "$fw_engine" = "fw3" ] && fw_desc="Legado (iptables)"
-	printf '},"firewall":{"engine":"%s","desc":"%s"}}\n' "$(json_escape "$fw_engine")" "$(json_escape "$fw_desc")"
+	printf ',"firewall":{"engine":"%s","desc":"%s"}}\n' "$(json_escape "$fw_engine")" "$(json_escape "$fw_desc")"
 }
 
 get_system_hardware_info() {

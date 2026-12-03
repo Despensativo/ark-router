@@ -730,11 +730,11 @@ flowchart TD
 - **3. Objetivo**: Controlar filas sob carga com CAKE ou HFSC e FQ-CoDel, preservando propriedade das raízes, parâmetros de enquadramento e estado anterior do offload.
 - **4. Estado Atual**: `funcional`
 - **5. Arquivos Responsáveis**: `root/usr/lib/ark/modules/sqm.sh`, `root/usr/lib/ark/common.sh`, `root/usr/lib/ark/hw-tune.sh`, `root/usr/lib/ark/qos-resources.sh`, `root/usr/lib/ark/qos-ingress.sh`, `root/etc/init.d/ark-hardware-tune`, `root/etc/nftables.d/15-ark-dscp-priority.nft`, `root/etc/sysctl.d/99-ark-conntrack.conf`, `root/etc/hotplug.d/net/90-ark-rps-tune`, `root/usr/lib/sqm/ark_hfsc_fqcodel.qos`, `src/modules/network.js`
-- **6. Comandos e Ações**: `sqm-toggle`, `sqm-save`, `sqm-save-v2`, `sqm-apply-upload-only`, `sqm-engine-select`, `sqm-resource-plan`, `sqm-autorate-toggle`, `sqm-autorate-step`, `sqm-autorate-status`
+- **6. Comandos e Ações**: `sqm-toggle`, `sqm-save`, `sqm-save-v2`, `sqm-apply-upload-only`, `sqm-engine-select`, `sqm-cake-ingress-mode`, `sqm-resource-plan`, `sqm-autorate-toggle`, `sqm-autorate-step`, `sqm-autorate-status`
 - **7. Endpoints RPC**: `/usr/sbin/equipe-dashboard-control sqm-*`
 - **8. ACLs Necessárias**: `luci-app-equipe-dashboard`
 - **9. Dependências e Pacotes**: `sqm-scripts`, `kmod-ifb`, `kmod-sched-core`, `kmod-sched-cake`, `tc-full`, `kmod-sched-ctinfo` por padrão. `ARK_QOS_WITH_CTINFO=0` gera build reduzido sem dependência ctinfo; SQM funciona sem restauração DSCP bidirecional. Makefile é fonte das listas QoS para IPK/APK locais. `kmod-sched` fornece act_pedit/act_csum para limpar DSCP preservando ECN antes de ctinfo. Sem essas ações, ingress usa prioridade explícita Best Effort; sem ctinfo, o caminho sanitizado permanece CS0. Preferências TC 1–9 são do ARK; redirect 10 preservado.
-- **10. Configurações UCI**: `sqm`, `equipe_dashboard.settings.sqm_autorate`
+- **10. Configurações UCI**: `sqm`, `sqm.*.cake_ingress_mode`, `equipe_dashboard.settings.cake_ingress_mode`, `equipe_dashboard.settings.sqm_autorate`
 - **11. Serviços e Daemons**: `sqm`, `firewall`
 - **12. Dados Persistentes**: `/etc/config/sqm`, opção Autorate em `/etc/config/equipe_dashboard`, flags de offload em `/etc/config/firewall`
 - **13. Dados Temporários em /tmp ou Memória**: `/var/run/sqm/`

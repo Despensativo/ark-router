@@ -210,7 +210,7 @@
     },
     "sqm": {
       "values": {
-        "wan": { ".type": "queue", ".name": "wan", "enabled": "1", "interface": "pppoe-wan", "download": "580000", "upload": "290000", "qdisc": "cake", "script": "piece_of_cake.qos", "linklayer": "ethernet", "overhead": "44", "waveform_aplus": "1", "gaming_ports": "1" },
+        "wan1": { ".type": "queue", ".name": "wan1", "enabled": "1", "interface": "pppoe-wan", "download": "580000", "upload": "290000", "qdisc": "cake", "script": "piece_of_cake.qos", "linklayer": "ethernet", "overhead": "44", "waveform_aplus": "1", "gaming_ports": "1" },
         "wan2": { ".type": "queue", ".name": "wan2", "enabled": "0", "interface": "lan4", "download": "180000", "upload": "90000", "qdisc": "cake", "script": "piece_of_cake.qos", "linklayer": "ethernet", "overhead": "44" }
       }
     },
@@ -435,11 +435,18 @@
       { "zone": "thermal_zone3", "label": "Switch PHY", "temp_c": 49, "warn_c": 80, "crit_c": 95 }
     ],
     "ports": {
-      "eth1": { "role": "wan", "label": "WAN 2.5G", "up": true, "carrier": 1, "speed": 2500, "duplex": "full" },
-      "lan1": { "role": "lan", "label": "LAN 1", "up": true, "carrier": 1, "speed": 1000, "duplex": "full" },
-      "lan2": { "role": "lan", "label": "LAN 2", "up": true, "carrier": 1, "speed": 1000, "duplex": "full" },
-      "lan3": { "role": "lan", "label": "LAN 3", "up": false, "carrier": 0, "speed": 0, "duplex": "unknown" },
-      "lan4": { "role": "wan2", "label": "WAN2 / LAN 4", "up": true, "carrier": 1, "speed": 1000, "duplex": "full" }
+      "eth1": { "speed": "2500", "speed_mbps": 2500, "carrier": 1, "duplex": "full", "max_speed": "2.5G", "max_speed_mbps": 2500, "link_degraded": false, "native_role": "wan", "current_role": "wan1", "wan_iface": "wan", "bus": "ethernet", "order": 1, "label": "Porta WAN Física", "remapped": false },
+      "lan4": { "speed": "1000", "speed_mbps": 1000, "carrier": 1, "duplex": "full", "max_speed": "1G", "max_speed_mbps": 1000, "link_degraded": false, "native_role": "lan", "current_role": "wan2", "wan_iface": "wan2", "bus": "dsa", "order": 2, "label": "LAN 4", "remapped": true },
+      "lan1": { "speed": "1000", "speed_mbps": 1000, "carrier": 1, "duplex": "full", "max_speed": "1G", "max_speed_mbps": 1000, "link_degraded": false, "native_role": "lan", "current_role": "lan", "wan_iface": "", "bus": "dsa", "order": 3, "label": "LAN 1", "remapped": false },
+      "lan2": { "speed": "1000", "speed_mbps": 1000, "carrier": 1, "duplex": "full", "max_speed": "2.5G", "max_speed_mbps": 2500, "link_degraded": true, "native_role": "lan", "current_role": "lan", "wan_iface": "", "bus": "dsa", "order": 4, "label": "LAN 2", "remapped": false },
+      "lan3": { "speed": "", "speed_mbps": 0, "carrier": 0, "duplex": "unknown", "max_speed": "1G", "max_speed_mbps": 1000, "link_degraded": false, "native_role": "lan", "current_role": "lan", "wan_iface": "", "bus": "dsa", "order": 5, "label": "LAN 3", "remapped": false }
+    },
+    "port_topology": {
+      "arch": "dsa",
+      "native_wan_dev": "eth1",
+      "active_wan1_dev": "eth1",
+      "wan1_disabled": false,
+      "ordered_ports": ["eth1", "lan4", "lan1", "lan2", "lan3"]
     },
     "firewall": {
       "engine": "fw4",

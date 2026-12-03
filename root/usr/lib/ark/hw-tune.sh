@@ -103,10 +103,17 @@ ark_hw_resolve_phys_dev() {
 
 # Return space-separated deduplicated list of WAN devices (both VLAN and physical parent)
 ark_hw_list_wan_phys_devs() {
-	local sec dev phys out="" item found
+	local sec dev phys out="" item found sec_proto sec_auto wan1_dis
+	wan1_dis="$(_ark_hw_uci get network.ark_ports.wan1_disabled || echo 0)"
 	for sec in $(_ark_hw_uci show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=interface$/\1/p'); do
 		case "$sec" in
 			wan|wan[0-9]*|wwan*)
+				case "$sec" in wan6|*_6|*6) [ "$sec" = "wan" ] || continue ;; esac
+				sec_proto="$(_ark_hw_uci get "network.$sec.proto" || echo '')"
+				[ -n "$sec_proto" ] && [ "$sec_proto" != "none" ] || continue
+				sec_auto="$(_ark_hw_uci get "network.$sec.auto" || echo 1)"
+				[ "$sec_auto" = "0" ] && continue
+				[ "$sec" = "wan" ] && [ "$wan1_dis" = "1" ] && continue
 				dev="$(_ark_hw_uci get "network.$sec.device" || _ark_hw_uci get "network.$sec.ifname" || echo '')"
 				[ -n "$dev" ] || continue
 				case "$dev" in @*|lo|br-*|pppoe-*|wg*|tun*|tap*) continue ;; esac
@@ -375,13 +382,19 @@ ark_hw_apply_iface_latency() {
 					gso_max_size "$ARK_GRO_CAP" gso_ipv4_max_size "$ARK_GRO_CAP" 2>/dev/null || true
 			fi
 			;;
-		eth*|lan*|en*|igb*|ixgbe*|i40e*|igc*|wan*)
+		eth*|lan*|en*|igb*|ixgbe*|i40e*|igc*|wan*|sfp*)
+			# Bridge-enslaved LAN ports (including a remapped 2.5G/10G physical WAN moved to LAN) keep 64KB GRO/GSO for intranet wire speed
+			if [ -e "${iface_dir}/master" ]; then
+				eff_gro=65536
+				eff_gso=65536
+			fi
 			[ -w "$iface_dir/gro_flush_timeout" ] && echo "$ARK_GRO_TO" > "$iface_dir/gro_flush_timeout" 2>/dev/null || true
 			[ -w "$iface_dir/napi_defer_hard_irqs" ] && echo "$ARK_NAPI_DEF" > "$iface_dir/napi_defer_hard_irqs" 2>/dev/null || true
 			if [ -z "$root_prefix" ]; then
 				ethtool -K "$iface" gro on gso on 2>/dev/null || true
 				ethtool -K "$iface" rx-gro-list off 2>/dev/null || true
 				ethtool -K "$iface" rx-udp-gro-forwarding on 2>/dev/null || true
+				ip link set dev "$iface" txqueuelen 1000 2>/dev/null || true
 				ip link set dev "$iface" \
 					gro_max_size "$eff_gro" gro_ipv4_max_size "$eff_gro" \
 					gso_max_size "$eff_gso" gso_ipv4_max_size "$eff_gso" 2>/dev/null || true

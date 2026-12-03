@@ -319,54 +319,10 @@ ark_feature_toggle_internal() {
 			fi
 			;;
 		sqm)
-			if [ "$desired" = "1" ]; then
-				[ -x "${ARK_ROOT}/etc/init.d/sqm" ] || { echo 'Servico SQM indisponivel' >&2; return 3; }
-				active_sections=' '
-				wan_count=0
-				for network_section in $(active_wan_networks); do
-					sqm_section="$(sqm_section_for_network "$network_section")" || continue
-					wan_device="$(sqm_device_for_network "$network_section")"
-					valid_net_device "$wan_device" || { echo "Dispositivo SQM invalido para $network_section" >&2; return 2; }
-					ensure_sqm_section "$sqm_section" "$wan_device" || return 1
-					uci -q set "sqm.${sqm_section}.enabled=1" || return 1
-					active_sections="${active_sections}${sqm_section} "
-					wan_count=$((wan_count + 1))
-				done
-				[ "$wan_count" -gt 0 ] || { echo 'Nenhuma WAN ativa encontrada' >&2; return 3; }
-				ark_sqm_disable_stale_queues "$active_sections"
-				uci commit sqm || return 1
-				local _prev_sqm_en _prev_sqm_udis
-				_prev_sqm_en="$(uci -q get equipe_dashboard.sqm.enabled 2>/dev/null || printf '__unset__')"
-				_prev_sqm_udis="$(uci -q get equipe_dashboard.sqm.user_disabled 2>/dev/null || printf '__unset__')"
-				ark_sqm_sync_feature_state 1 || return 1
-				if ! "${ARK_ROOT}/etc/init.d/sqm" enable >/dev/null 2>&1 || ! ark_sqm_restart_checked; then
-					[ "$_prev_sqm_en" = "__unset__" ] && uci -q delete equipe_dashboard.sqm.enabled || uci -q set "equipe_dashboard.sqm.enabled=$_prev_sqm_en"
-					[ "$_prev_sqm_udis" = "__unset__" ] && uci -q delete equipe_dashboard.sqm.user_disabled || uci -q set "equipe_dashboard.sqm.user_disabled=$_prev_sqm_udis"
-					uci -q commit equipe_dashboard 2>/dev/null || true
-					return 1
-				fi
-				sync_sqm_flow_offload || return 1
-				ark_promote_cake_mq || return 1
-			else
-				local _prev_sqm_en _prev_sqm_udis
-				_prev_sqm_en="$(uci -q get equipe_dashboard.sqm.enabled 2>/dev/null || printf '__unset__')"
-				_prev_sqm_udis="$(uci -q get equipe_dashboard.sqm.user_disabled 2>/dev/null || printf '__unset__')"
+			if [ "$desired" = "0" ] && [ ! -f "${ARK_ROOT}/etc/config/sqm" ] && [ ! -f /etc/config/sqm ]; then
 				ark_sqm_sync_feature_state 0 || return 1
-				if [ -x "${ARK_ROOT}/etc/init.d/sqm" ]; then
-					if ! "${ARK_ROOT}/etc/init.d/sqm" stop >/dev/null 2>&1 || ! "${ARK_ROOT}/etc/init.d/sqm" disable >/dev/null 2>&1; then
-						[ "$_prev_sqm_en" = "__unset__" ] && uci -q delete equipe_dashboard.sqm.enabled || uci -q set "equipe_dashboard.sqm.enabled=$_prev_sqm_en"
-						[ "$_prev_sqm_udis" = "__unset__" ] && uci -q delete equipe_dashboard.sqm.user_disabled || uci -q set "equipe_dashboard.sqm.user_disabled=$_prev_sqm_udis"
-						uci -q commit equipe_dashboard 2>/dev/null || true
-						return 1
-					fi
-				fi
-				for s in $(uci -q show sqm 2>/dev/null | awk -F'[.=]' '$3=="queue"{print $2}'); do
-					uci -q set "sqm.${s}.enabled=0" || return 1
-				done
-				uci commit sqm 2>/dev/null || true
-				# O servico SQM remove seus recursos. Nunca varrer todos os
-				# ingress/qdiscs/IFBs: podem pertencer a VPN, QoS ou terceiros.
-				sync_sqm_flow_offload 2>/dev/null || true
+			else
+				handle_sqm sqm-toggle "$desired" >/dev/null || return $?
 			fi
 			;;
 		mwan3)

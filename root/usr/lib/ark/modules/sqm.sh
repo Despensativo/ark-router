@@ -10,6 +10,7 @@ _ARK_SQM_SH_LOADED=1
 [ -f "${ARK_LIB_DIR}/logging.sh" ] && . "${ARK_LIB_DIR}/logging.sh"
 [ -f "${ARK_LIB_DIR}/validation.sh" ] && . "${ARK_LIB_DIR}/validation.sh"
 [ -f "${ARK_LIB_DIR}/modules/network.sh" ] && . "${ARK_LIB_DIR}/modules/network.sh"
+[ -f "${ARK_LIB_DIR}/qos-resources.sh" ] && . "${ARK_LIB_DIR}/qos-resources.sh"
 
 ark_has_cake_mq() {
 	. "${ARK_LIB_DIR}/qos-resources.sh" || return 1
@@ -168,7 +169,7 @@ ark_promote_cake_mq() {
 
 	ark_sync_sqm_gaming_dns
 
-	local sec enabled qdisc iface upload download linklayer overhead mpu eq_opts iq_opts tx1_dir promoted=0 cores ifb_queues mlim_mq ecm_ifb_qt _ifb_mq_min
+	local sec enabled qdisc iface upload download linklayer overhead mpu eq_opts iq_opts promoted=0 cores ifb_queues mlim_mq ecm_ifb_qt _ifb_mq_min
 	for sec in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
 		enabled="$(uci -q get "sqm.$sec.enabled" || echo 0)"
 		[ "$enabled" = "1" ] || continue
@@ -180,10 +181,17 @@ ark_promote_cake_mq() {
 			case "$_sqm_dl_val" in ''|*[!0-9]*) _sqm_dl_val=0 ;; esac
 			[ "$_sqm_dl_val" -gt 0 ] 2>/dev/null && _rx_gro_sz=8192
 			case "$iface" in
-				pppoe*) ip link set dev "$iface" txqueuelen 128 gro_max_size "$_rx_gro_sz" gro_ipv4_max_size "$_rx_gro_sz" gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true ;;
-				*) ip link set dev "$iface" txqueuelen 1000 gro_max_size "$_rx_gro_sz" gro_ipv4_max_size "$_rx_gro_sz" gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true ;;
+				pppoe*)
+					ip link set dev "$iface" txqueuelen 128 2>/dev/null || true
+					ip link set dev "$iface" gro_max_size "$_rx_gro_sz" gro_ipv4_max_size "$_rx_gro_sz" gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true
+					;;
+				*)
+					ip link set dev "$iface" txqueuelen 1000 2>/dev/null || true
+					ip link set dev "$iface" gro_max_size "$_rx_gro_sz" gro_ipv4_max_size "$_rx_gro_sz" gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true
+					;;
 			esac
-			ip link set dev "ifb4${iface}" txqueuelen 1000 gro_max_size 8192 gro_ipv4_max_size 8192 gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true
+			ip link set dev "ifb4${iface}" txqueuelen 1000 2>/dev/null || true
+			ip link set dev "ifb4${iface}" gro_max_size 8192 gro_ipv4_max_size 8192 gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true
 		fi
 		qdisc="$(uci -q get "sqm.$sec.qdisc" || echo cake)"
 		[ "$qdisc" = "cake" ] || [ "$qdisc" = "cake_mq" ] || continue
@@ -207,10 +215,8 @@ ark_promote_cake_mq() {
 		eq_opts="$(uci -q get "sqm.$sec.eqdisc_opts")"
 		iq_opts="$(uci -q get "sqm.$sec.iqdisc_opts")"
 
-		# Bloco 1 (Egress $iface): promover apenas onde houver fila tx-1 real (evita PPPoE mono-fila)
-		tx1_dir="${ARK_ROOT:-}/sys/class/net/${iface}/queues/tx-1"
-		[ -d "$tx1_dir" ] || tx1_dir="/sys/class/net/${iface}/queues/tx-1"
-		if [ "$upload" -gt 0 ] && [ -d "$tx1_dir" ]; then
+		# Bloco 1 (Egress $iface): promover apenas NICs fisicas multi-fila elegiveis (exclui PPPoE/IFB/VLAN/DSA e SoCs QDMA como mtk_soc_eth)
+		if [ "$upload" -gt 0 ] && ark_qos_egress_mq_eligible "$iface" "$sec"; then
 			if [ -n "${ARK_ROOT:-}" ]; then
 				printf '%s\n' "$iface" >> "$state_file"
 				promoted=$((promoted + 1))
@@ -221,15 +227,20 @@ ark_promote_cake_mq() {
 					promoted=$((promoted + 1))
 				fi
 			fi
+		elif [ "$upload" -gt 0 ] && [ "$qdisc" = "cake" ] && [ -z "${ARK_ROOT:-}" ] && tc qdisc show dev "$iface" 2>/dev/null | grep -q '^qdisc cake_mq '; then
+			# Autocura Egress: rebaixa cake_mq residual em interfaces virtuais/DSA/SoCs bloqueados
+			# shellcheck disable=SC2086
+			tc qdisc replace dev "$iface" root cake bandwidth "${upload}kbit" "$linklayer" overhead "$overhead" mpu "$mpu" $eq_opts 2>/dev/null || \
+				/etc/init.d/sqm restart >/dev/null 2>&1 || true
 		fi
 
-		# Bloco 2 (Ingress ifb4$iface): IFB multi-fila destrava CAKE-MQ no Download quando 1 core satura
-		# (>= 500 Mbps em ARM/MIPS; > 1 Gbps em x86_64 onde 1 core leva Gigabit em balde unico sem perda de hash)
+		# Bloco 2 (Ingress ifb4$iface): desativado por padrao (0) em todas as arquiteturas para evitar lock contention e
+		# quebra de dual-dsthost em IFB virtual; mantem opt-in explicito via sqm.<sec>.ark_ifb_mq_min_kbps > 0.
 		cores="$(grep -c '^processor' "${ARK_ROOT:-}/proc/cpuinfo" 2>/dev/null || true)"
 		case "$cores" in ''|*[!0-9]*) cores=1 ;; esac
 		[ "$cores" -ge 1 ] 2>/dev/null || cores=1
 		_ifb_mq_min="$(ark_sqm_ifb_cake_mq_min_kbps "$sec")"
-		if [ "$download" -ge "$_ifb_mq_min" ] && [ "$cores" -ge 2 ]; then
+		if [ "$_ifb_mq_min" -gt 0 ] 2>/dev/null && [ "$download" -ge "$_ifb_mq_min" ] && [ "$cores" -ge 2 ]; then
 			if [ -n "${ARK_ROOT:-}" ]; then
 				if [ -d "${ARK_ROOT}/sys/class/net/ifb4${iface}/queues/tx-1" ]; then
 					printf 'ifb4%s\n' "$iface" >> "$state_file"
@@ -291,8 +302,10 @@ ark_promote_cake_mq() {
 					/etc/init.d/sqm restart >/dev/null 2>&1 || true
 				fi
 			fi
-		elif [ "$download" -gt 0 ] && [ "$download" -lt "$_ifb_mq_min" ] && [ -z "${ARK_ROOT:-}" ] && [ -d "/sys/class/net/ifb4${iface}/queues/tx-1" ]; then
-			# Autocura: se a interface IFB ainda estiver multi-fila abaixo do limiar, recriar mono-fila com cake unico
+		elif [ "$download" -gt 0 ] && [ -z "${ARK_ROOT:-}" ] && \
+		     { [ "$_ifb_mq_min" -eq 0 ] 2>/dev/null || [ "$download" -lt "$_ifb_mq_min" ] 2>/dev/null; } && \
+		     { [ -d "/sys/class/net/ifb4${iface}/queues/tx-1" ] || tc qdisc show dev "ifb4${iface}" 2>/dev/null | grep -q '^qdisc cake_mq '; }; then
+			# Autocura: se a interface IFB ainda estiver multi-fila ou com cake_mq ativo, recriar mono-fila com cake unico
 			tc filter del dev "$iface" parent ffff: pref 10 2>/dev/null || true
 			ip link set dev "ifb4${iface}" down 2>/dev/null || true
 			ip link del dev "ifb4${iface}" 2>/dev/null || true
@@ -668,9 +681,13 @@ get_system_hardware_sqm_audit() {
 		bql_tuned=1
 	fi
 	local ipv6_mode="$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || echo 'dual_stack')"
+	local cake_ingress_mode="$(ark_get_cake_ingress_mode wan1)"
+	local cake_ingress_cutoff_kbps="$(ark_sqm_ingress_diffserv_cutoff_kbps wan1)"
+	case "$cake_ingress_cutoff_kbps" in ''|*[!0-9]*) cake_ingress_cutoff_kbps=330000 ;; esac
+	local cake_ingress_cutoff_mbps=$(( cake_ingress_cutoff_kbps / 1000 ))
 
-	printf '{"is_low_end_mips":%s,"cpu_arch":"%s","cpu_cores":%d,"cpu_model":"%s","suggested_cut_off_mbps":%d,"fastpath_active":%s,"hw_flowoffload_capable":%s,"hw_flowoffload_active":%s,"cake_memlimit":"%s","waveform_aplus_mode":%s,"cake_mq_capable":%s,"cake_mq_active":%s,"auto_dscp_active":%s,"ctinfo_capable":%s,"l4s_active":%s,"autorate_enabled":%s,"sqm_engine":"%s","gaming_ports_enabled":%s,"gaming_ports_active":%s,"packet_steering_enabled":%s,"packet_steering_active":%s,"bql_tuned":%s,"ipv6_mode":"%s"}\n' \
-		"$(bool "$is_low_end_mips")" "$cpu_arch" "$cpu_cores" "$(json_escape "$cpu_model")" "$suggested_cut_off_mbps" "$fastpath_active" "$(bool "$hw_flowoffload_capable")" "$(bool "$hw_flowoffload_active")" "$cake_memlimit" "$(bool "$waveform_aplus")" "$(bool "$cake_mq_capable")" "$(bool "$cake_mq_active")" "$(bool "$auto_dscp_active")" "$(bool "$ctinfo_capable")" "$(bool "$l4s_active")" "$(bool "$autorate_enabled")" "$sqm_engine" "$(bool "$gaming_ports_enabled")" "$(bool "$gaming_ports_active")" "$(bool "$packet_steering_enabled")" "$(bool "$packet_steering_active")" "$(bool "$bql_tuned")" "$(json_escape "$ipv6_mode")"
+	printf '{"is_low_end_mips":%s,"cpu_arch":"%s","cpu_cores":%d,"cpu_model":"%s","suggested_cut_off_mbps":%d,"fastpath_active":%s,"hw_flowoffload_capable":%s,"hw_flowoffload_active":%s,"cake_memlimit":"%s","waveform_aplus_mode":%s,"cake_mq_capable":%s,"cake_mq_active":%s,"auto_dscp_active":%s,"ctinfo_capable":%s,"l4s_active":%s,"autorate_enabled":%s,"sqm_engine":"%s","cake_ingress_mode":"%s","cake_ingress_cutoff_mbps":%d,"gaming_ports_enabled":%s,"gaming_ports_active":%s,"packet_steering_enabled":%s,"packet_steering_active":%s,"bql_tuned":%s,"ipv6_mode":"%s"}\n' \
+		"$(bool "$is_low_end_mips")" "$cpu_arch" "$cpu_cores" "$(json_escape "$cpu_model")" "$suggested_cut_off_mbps" "$fastpath_active" "$(bool "$hw_flowoffload_capable")" "$(bool "$hw_flowoffload_active")" "$cake_memlimit" "$(bool "$waveform_aplus")" "$(bool "$cake_mq_capable")" "$(bool "$cake_mq_active")" "$(bool "$auto_dscp_active")" "$(bool "$ctinfo_capable")" "$(bool "$l4s_active")" "$(bool "$autorate_enabled")" "$sqm_engine" "$(json_escape "$cake_ingress_mode")" "$cake_ingress_cutoff_mbps" "$(bool "$gaming_ports_enabled")" "$(bool "$gaming_ports_active")" "$(bool "$packet_steering_enabled")" "$(bool "$packet_steering_active")" "$(bool "$bql_tuned")" "$(json_escape "$ipv6_mode")"
 }
 
 sqm_apply_upload_only() {
@@ -699,6 +716,7 @@ sqm_apply_upload_only() {
 	uci -q set "sqm.$sec.download=0"
 	uci -q set "sqm.$sec.upload=$up_kbps"
 	uci commit sqm || return 1
+	ark_sqm_sync_feature_state 1 || return 1
 	"${ARK_ROOT:-}/etc/init.d/sqm" enable >/dev/null 2>&1 || return 1
 	ark_sqm_restart_checked >/dev/null 2>&1 || return 1
 	sync_sqm_flow_offload || return 1
@@ -773,7 +791,7 @@ ark_sqm_ingress_mode_opt() {
 }
 
 ark_sqm_ifb_cake_mq_min_kbps() {
-	local net_sec="${1:-wan1}" override arch
+	local net_sec="${1:-wan1}" override
 	if [ -n "$net_sec" ]; then
 		override="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "sqm.$net_sec.ark_ifb_mq_min_kbps" 2>/dev/null || true)"
 		case "$override" in
@@ -781,23 +799,104 @@ ark_sqm_ifb_cake_mq_min_kbps() {
 			*) [ "$override" -gt 0 ] 2>/dev/null && { printf '%s\n' "$override"; return 0; } ;;
 		esac
 	fi
-	arch="${ARK_TEST_ARCH:-$(uname -m 2>/dev/null || echo unknown)}"
-	case "$arch" in
-		x86_64|amd64) printf '1000001\n' ;;
-		*) printf '500000\n' ;;
+	printf '0\n'
+}
+
+ark_get_cake_ingress_mode() {
+	local sec="${1:-}" mode=""
+	if [ -n "$sec" ]; then
+		mode="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "sqm.$sec.cake_ingress_mode" 2>/dev/null || true)"
+	fi
+	case "$mode" in
+		auto|turbo|full) printf '%s\n' "$mode"; return 0 ;;
 	esac
+	mode="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "equipe_dashboard.settings.cake_ingress_mode" 2>/dev/null || true)"
+	case "$mode" in
+		auto|turbo|full) printf '%s\n' "$mode"; return 0 ;;
+	esac
+	printf 'auto\n'
 }
 
 ark_sqm_ingress_diffserv_cutoff_kbps() {
-	local cores
-	cores="$(grep -c '^processor' "${ARK_ROOT:-}/proc/cpuinfo" 2>/dev/null || true)"
+	local net_sec="${1:-wan1}" override cores=4 arch ifb_min iface="" cpu_part=""
+	if [ -n "$net_sec" ]; then
+		override="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "sqm.$net_sec.ark_ingress_diffserv_cutoff_kbps" 2>/dev/null || true)"
+		case "$override" in
+			''|*[!0-9]*) ;;
+			*) [ "$override" -gt 0 ] 2>/dev/null && { printf '%s' "$override"; return 0; } ;;
+		esac
+	fi
+	arch="${ARK_TEST_ARCH:-$(uname -m 2>/dev/null || echo unknown)}"
+	case "$arch" in
+		x86_64|amd64) printf '2500000'; return 0 ;;
+	esac
+	if [ -r "${ARK_ROOT:-}/proc/cpuinfo" ]; then
+		cores="$(grep -c '^processor' "${ARK_ROOT:-}/proc/cpuinfo" 2>/dev/null || true)"
+		cpu_part="$(awk -F': ' '/^CPU part[[:space:]]*:/ {print tolower($2); exit}' "${ARK_ROOT:-}/proc/cpuinfo" 2>/dev/null | tr -d ' \t\r' || true)"
+	fi
 	case "$cores" in ''|*[!0-9]*) cores=1 ;; esac
 	[ "$cores" -ge 1 ] 2>/dev/null || cores=1
-	if ark_has_cake_mq || [ "$cores" -ge 8 ] 2>/dev/null; then
+	if [ "$cores" -ge 8 ] 2>/dev/null; then
 		printf '2500000'
-	else
-		printf '500000'
+		return 0
 	fi
+	if ark_has_cake_mq; then
+		ifb_min="$(ark_sqm_ifb_cake_mq_min_kbps "$net_sec" 2>/dev/null || echo 0)"
+		case "$ifb_min" in ''|*[!0-9]*) ifb_min=0 ;; esac
+		[ -n "$net_sec" ] && iface="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "sqm.$net_sec.interface" 2>/dev/null || true)"
+		if [ "$ifb_min" -gt 0 ] 2>/dev/null || { [ -n "$iface" ] && [ -d "${ARK_ROOT:-}/sys/class/net/ifb4${iface}/queues/tx-1" ]; }; then
+			printf '2500000'
+			return 0
+		fi
+	fi
+	case "$arch" in
+		mips*)
+			if [ "$cores" -le 1 ] 2>/dev/null; then
+				printf '60000'
+			else
+				printf '150000'
+			fi
+			;;
+		aarch64|arm64)
+			if [ "$cores" -le 2 ] 2>/dev/null; then
+				printf '250000'
+			else
+				case "$cpu_part" in
+					0xd07|0xd08|0xd09|0xd0a|0xd0b|0xd0d|0xd4*) printf '650000' ;;
+					*) printf '330000' ;;
+				esac
+			fi
+			;;
+		arm*)
+			if [ "$cores" -le 1 ] 2>/dev/null; then
+				printf '80000'
+			elif [ "$cores" -le 2 ] 2>/dev/null; then
+				printf '200000'
+			else
+				printf '250000'
+			fi
+			;;
+		*)
+			printf '330000'
+			;;
+	esac
+}
+
+ark_cake_use_besteffort_ingress() {
+	local net_sec="${1:-wan1}" down_kbps="${2:-0}" mode dscp_cut
+	case "$down_kbps" in ''|*[!0-9]*) down_kbps=0 ;; esac
+	mode="$(ark_get_cake_ingress_mode "$net_sec")"
+	case "$mode" in
+		turbo) return 0 ;;
+		full) return 1 ;;
+	esac
+	dscp_cut="$(ark_sqm_ingress_diffserv_cutoff_kbps "$net_sec")"
+	[ "$down_kbps" -gt "$dscp_cut" ] 2>/dev/null && return 0
+	return 1
+}
+
+ark_qdisc_opt_swap() {
+	printf '%s\n' "$1" | awk -v o="$2" -v n="$3" '{for(i=1;i<=NF;i++) if($i==o) $i=n; print}'
 }
 
 ensure_sqm_section() {
@@ -828,6 +927,7 @@ ensure_sqm_section() {
 	uci -q set "sqm.$section.qdisc_advanced=1"
 	uci -q set "sqm.$section.qdisc_really_really_advanced=1"
 	[ -n "$(uci -q get "sqm.$section.waveform_aplus")" ] || uci -q set "sqm.$section.waveform_aplus=1"
+	[ -n "$(uci -q get "sqm.$section.cake_ingress_mode")" ] || uci -q set "sqm.$section.cake_ingress_mode=$(ark_get_cake_ingress_mode "$section")"
 	[ -n "$(uci -q get "sqm.$section.gaming_ports")" ] || uci -q set "sqm.$section.gaming_ports=1"
 	[ -n "$(uci -q get "sqm.$section.packet_steering")" ] || uci -q set "sqm.$section.packet_steering=1"
 	[ -n "$(uci -q get "sqm.$section.squash_dscp")" ] || uci -q set "sqm.$section.squash_dscp=1"
@@ -880,9 +980,8 @@ ensure_sqm_section() {
 		fi
 	fi
 	local cur_iq="$(uci -q get "sqm.$section.iqdisc_opts")"
-	local dscp_cut="$(ark_sqm_ingress_diffserv_cutoff_kbps)"
 	if [ -z "$cur_iq" ]; then
-		if [ "$down_k" -gt "$dscp_cut" ] 2>/dev/null; then
+		if ark_cake_use_besteffort_ingress "$section" "$down_k"; then
 			cur_iq="$(printf 'besteffort flows wash %s %s %s memlimit %s' "$gso_opt" "$imode_opt" "$irtt_opt" "$mlim" | tr -s ' ')"
 		else
 			cur_iq="$(printf 'diffserv4 nat dual-dsthost wash %s %s %s memlimit %s' "$gso_opt" "$imode_opt" "$irtt_opt" "$mlim" | tr -s ' ')"
@@ -890,13 +989,13 @@ ensure_sqm_section() {
 		uci -q set "sqm.$section.iqdisc_opts=$cur_iq"
 	elif [ "$(uci -q get "sqm.$section.squash_ingress" || echo 1)" = "1" ]; then
 		local iq_changed=0
-		if [ "$down_k" -gt "$dscp_cut" ] 2>/dev/null; then
+		if ark_cake_use_besteffort_ingress "$section" "$down_k"; then
 			if printf '%s' "$cur_iq" | grep -qw 'diffserv4'; then
-				cur_iq="$(printf '%s' "$cur_iq" | sed 's/\bdiffserv4\b/besteffort/g')"
+				cur_iq="$(ark_qdisc_opt_swap "$cur_iq" 'diffserv4' 'besteffort')"
 				iq_changed=1
 			fi
 			if printf '%s' "$cur_iq" | grep -qw 'dual-dsthost'; then
-				cur_iq="$(printf '%s' "$cur_iq" | sed 's/\bdual-dsthost\b/flows/g')"
+				cur_iq="$(ark_qdisc_opt_swap "$cur_iq" 'dual-dsthost' 'flows')"
 				iq_changed=1
 			fi
 			if printf '%s' "$cur_iq" | grep -qw 'nat'; then
@@ -905,11 +1004,11 @@ ensure_sqm_section() {
 			fi
 		else
 			if printf '%s' "$cur_iq" | grep -qw 'besteffort'; then
-				cur_iq="$(printf '%s' "$cur_iq" | sed 's/\bbesteffort\b/diffserv4/g')"
+				cur_iq="$(ark_qdisc_opt_swap "$cur_iq" 'besteffort' 'diffserv4')"
 				iq_changed=1
 			fi
 			if printf '%s' "$cur_iq" | grep -qw 'flows'; then
-				cur_iq="$(printf '%s' "$cur_iq" | sed 's/\bflows\b/dual-dsthost/g')"
+				cur_iq="$(ark_qdisc_opt_swap "$cur_iq" 'flows' 'dual-dsthost')"
 				iq_changed=1
 			fi
 			if ! printf '%s' "$cur_iq" | grep -qw 'nat'; then
@@ -923,7 +1022,7 @@ ensure_sqm_section() {
 		fi
 		if [ "$gso_opt" = "split-gso" ]; then
 			if printf '%s' "$cur_iq" | grep -qw 'no-split-gso'; then
-				cur_iq="$(printf '%s' "$cur_iq" | sed 's/\bno-split-gso\b/split-gso/g')"
+				cur_iq="$(ark_qdisc_opt_swap "$cur_iq" 'no-split-gso' 'split-gso')"
 				iq_changed=1
 			elif ! printf '%s' "$cur_iq" | grep -qw 'split-gso'; then
 				cur_iq="$cur_iq split-gso"
@@ -938,10 +1037,10 @@ ensure_sqm_section() {
 				iq_changed=1
 			fi
 		fi
-		if printf '%s' "$cur_iq" | grep -qE '\brtt [0-9]+ms\b'; then
+		if printf '%s' "$cur_iq" | grep -qE '(^| )rtt [0-9]+ms( |$)'; then
 			cur_iq="$(printf '%s' "$cur_iq" | sed -E "s/rtt [0-9]+ms/$irtt_opt/g")"
 			iq_changed=1
-		elif ! printf '%s' "$cur_iq" | grep -qE '\b(rtt|regional|metro|lan|datacentre)\b'; then
+		elif ! printf '%s' "$cur_iq" | grep -qE '(^| )(rtt|regional|metro|lan|datacentre)( |$)'; then
 			cur_iq="$cur_iq $irtt_opt"
 			iq_changed=1
 		fi
@@ -1145,23 +1244,51 @@ sync_sqm_flow_offload() {
 	return 0
 }
 
-ark_sync_lan_selective_offload() {
-	local br_dev br_name
+ark_sqm_purge_dev_runtime() {
+	local dev="$1" ifb_dev
+	[ -n "$dev" ] || return 0
 	[ -z "${ARK_ROOT:-}" ] || return 0
-	for br_dev in /sys/class/net/br-* /sys/class/net/lan* /sys/class/net/phy*; do
+	tc qdisc del dev "$dev" root 2>/dev/null || true
+	tc qdisc del dev "$dev" ingress 2>/dev/null || true
+	ifb_dev="ifb4${dev}"
+	if [ -d "/sys/class/net/${ifb_dev}" ]; then
+		tc qdisc del dev "$ifb_dev" root 2>/dev/null || true
+		ip link set dev "$ifb_dev" down 2>/dev/null || true
+		ip link del dev "$ifb_dev" 2>/dev/null || true
+	fi
+	if [ -d "/sys/class/net/${dev}" ]; then
+		command -v ethtool >/dev/null 2>&1 && ethtool -K "$dev" gro on gso on tso on 2>/dev/null || true
+		ip link set dev "$dev" txqueuelen 1000 2>/dev/null || true
+		ip link set dev "$dev" gro_max_size 65536 gro_ipv4_max_size 65536 gso_max_size 65536 gso_ipv4_max_size 65536 2>/dev/null || true
+	fi
+	return 0
+}
+
+ark_sync_lan_selective_offload() {
+	local br_dev br_name seen=" "
+	[ -z "${ARK_ROOT:-}" ] || return 0
+	for br_dev in /sys/class/net/br-* /sys/class/net/phy* /sys/class/net/*; do
 		[ -d "$br_dev" ] || continue
 		br_name="${br_dev##*/}"
+		case " $seen " in *" $br_name "*) continue ;; esac
 		case "$br_name" in
-			lan*)
-				# P0-NET-02: Never overwrite SQM CAKE or WAN qdiscs when a DSA port (e.g. lan4) is unbridged as wan2!
+			br-*|phy*)
+				seen="$seen$br_name "
+				command -v ethtool >/dev/null 2>&1 && ethtool -K "$br_name" gro on gso on tso on 2>/dev/null || true
+				ip link set dev "$br_name" txqueuelen 1000 2>/dev/null || true
+				ip link set dev "$br_name" gro_max_size 65536 gro_ipv4_max_size 65536 gso_max_size 65536 gso_ipv4_max_size 65536 2>/dev/null || true
+				;;
+			lo|ifb*|wlan*|wg*|tun*|tap*|zt*|tailscale*|docker*|veth*|sit*|gre*|pppoe-*|bonding_masters|bond*)
+				continue
+				;;
+			*)
+				# Applies to any physical LAN/remapped WAN port enslaved to br-lan (eth1, wan, lan*, enp*, sfp*, etc.)
 				[ -e "$br_dev/master" ] || continue
 				command -v ark_sqm_owns_device >/dev/null 2>&1 && ark_sqm_owns_device "$br_name" && continue
-				;;
-		esac
-		command -v ethtool >/dev/null 2>&1 && ethtool -K "$br_name" gro on gso on tso on 2>/dev/null || true
-		ip link set dev "$br_name" txqueuelen 1000 gro_max_size 8192 gro_ipv4_max_size 8192 gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true
-		case "$br_name" in
-			lan*)
+				seen="$seen$br_name "
+				command -v ethtool >/dev/null 2>&1 && ethtool -K "$br_name" gro on gso on tso on 2>/dev/null || true
+				ip link set dev "$br_name" txqueuelen 1000 2>/dev/null || true
+				ip link set dev "$br_name" gro_max_size 65536 gro_ipv4_max_size 65536 gso_max_size 65536 gso_ipv4_max_size 65536 2>/dev/null || true
 				command -v ethtool >/dev/null 2>&1 && ethtool -A "$br_name" autoneg off rx off tx off 2>/dev/null || true
 				tc qdisc replace dev "$br_name" root fq_codel limit 10240 quantum 1514 target 10ms interval 100ms ecn 2>/dev/null || true
 				;;
@@ -1534,6 +1661,55 @@ ark_sqm_select_engine() {
 	echo ok
 }
 
+ark_sqm_set_cake_ingress_mode() {
+	local mode="$1" stage old_mode network_section sqm_section wan_device count=0 failed=0
+	stage="$(mktemp -d "${ARK_ROOT:-}/tmp/ark-sqm-ingmode.XXXXXX")" || return 1
+	if ! cp "${ARK_ROOT:-}/etc/config/sqm" "$stage/sqm"; then
+		rmdir "$stage" 2>/dev/null || true
+		return 1
+	fi
+	old_mode="$(uci -q get equipe_dashboard.settings.cake_ingress_mode || printf '__unset__')"
+	uci -q set equipe_dashboard.settings=dashboard || failed=1
+	uci -q set "equipe_dashboard.settings.cake_ingress_mode=$mode" || failed=1
+	for network_section in $(active_wan_networks); do
+		sqm_section="$(sqm_section_for_network "$network_section")" || continue
+		wan_device="$(sqm_device_for_network "$network_section")"
+		valid_net_device "$wan_device" || { failed=1; break; }
+		uci -q get "sqm.$sqm_section" >/dev/null 2>&1 || uci -q set "sqm.$sqm_section=queue"
+		uci -q set "sqm.$sqm_section.cake_ingress_mode=$mode" || { failed=1; break; }
+		ensure_sqm_section "$sqm_section" "$wan_device" || { failed=1; break; }
+		count=$((count + 1))
+	done
+	[ "$count" -gt 0 ] || failed=1
+	[ "$failed" = "1" ] || uci commit sqm || failed=1
+	if [ "$failed" = "0" ] && uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
+		ark_sqm_restart_checked >/dev/null 2>&1 || failed=1
+	fi
+	if [ "$failed" = "0" ]; then
+		uci commit equipe_dashboard || failed=1
+	fi
+	if [ "$failed" = "1" ]; then
+		uci -q revert sqm 2>/dev/null || true
+		cp "$stage/sqm" "${ARK_ROOT:-}/etc/config/sqm" || {
+			echo "Falha ao restaurar SQM; snapshot preservado em $stage" >&2
+			return 1
+		}
+		if [ "$old_mode" = "__unset__" ]; then
+			uci -q delete equipe_dashboard.settings.cake_ingress_mode 2>/dev/null || true
+		else
+			uci -q set "equipe_dashboard.settings.cake_ingress_mode=$old_mode" || return 1
+		fi
+		uci commit equipe_dashboard || return 1
+		ark_sqm_restart_checked >/dev/null 2>&1 || echo 'Falha tambem ao reconstruir modo Ingress anterior' >&2
+		rm -f "$stage/sqm"; rmdir "$stage" 2>/dev/null || true
+		echo 'Falha ao aplicar modo de Download CAKE; configuracao anterior restaurada' >&2
+		return 1
+	fi
+	rm -f "$stage/sqm"; rmdir "$stage" 2>/dev/null || true
+	ark_promote_cake_mq || return 1
+	echo ok
+}
+
 ark_sqm_disable_stale_queues() {
 	local active_sections=" $1 " existing_section
 	for existing_section in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
@@ -1551,47 +1727,88 @@ ark_sqm_sync_feature_state() {
 	uci -q set "equipe_dashboard.sqm.enabled=$desired" || return 1
 	uci -q set "equipe_dashboard.sqm.user_disabled=$((1 - desired))" || return 1
 	uci commit equipe_dashboard || return 1
+	rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" /tmp/ark-features.cache 2>/dev/null || true
 }
 
 handle_sqm() {
-	local wan_count submitted_sections active_sections waveform_aplus_override sqm_engine_override gaming_ports_override packet_steering_override key value pair has_wan2_arg sqm_any_on prev_feat_en prev_feat_udis
-	local section network_section device enabled download upload linklayer overhead eqdisc_opts iqdisc_opts target_sqm_dev
+	local wan_count submitted_sections active_sections waveform_aplus_override sqm_engine_override cake_ingress_mode_override gaming_ports_override packet_steering_override key value pair has_wan2_arg sqm_any_on prev_feat_en prev_feat_udis
+	local section network_section device enabled download upload linklayer overhead eqdisc_opts iqdisc_opts target_sqm_dev sqm_stage sqm_cfg
 	case "$1" in
 	sqm-toggle)
 		case "$2" in 0|1) ;; *) echo 'Estado SQM invalido' >&2; exit 2 ;; esac
-		[ -f "${ARK_ROOT}/etc/config/sqm" ] || [ -f /etc/config/sqm ] || { echo 'SQM nao instalado' >&2; exit 3; }
+		sqm_cfg="${ARK_ROOT:-}/etc/config/sqm"
+		[ -f "$sqm_cfg" ] || sqm_cfg="/etc/config/sqm"
+		[ -f "$sqm_cfg" ] || { echo 'SQM nao instalado' >&2; exit 3; }
+		if [ "$2" = "1" ] && [ ! -x "${ARK_ROOT:-}/etc/init.d/sqm" ] && [ ! -x /etc/init.d/sqm ]; then
+			echo 'Servico SQM indisponivel' >&2; exit 3
+		fi
+		sqm_stage="$(mktemp -d "${ARK_ROOT:-}/tmp/ark-sqm-tog.XXXXXX")" || return 1
+		if ! cp "$sqm_cfg" "$sqm_stage/sqm" 2>/dev/null; then
+			rmdir "$sqm_stage" 2>/dev/null || true
+			return 1
+		fi
 		wan_count=0
 		active_sections=' '
 		for network_section in $(active_wan_networks); do
 			sqm_section="$(sqm_section_for_network "$network_section")" || continue
 			wan_device="$(sqm_device_for_network "$network_section")"
-			valid_net_device "$wan_device" || { echo "Dispositivo SQM invalido para $network_section" >&2; exit 2; }
+			valid_net_device "$wan_device" || { rm -rf "$sqm_stage" 2>/dev/null || true; echo "Dispositivo SQM invalido para $network_section" >&2; exit 2; }
 			ensure_sqm_section "$sqm_section" "$wan_device"
 			uci -q set "sqm.$sqm_section.enabled=$2"
 			active_sections="${active_sections}${sqm_section} "
 			wan_count=$((wan_count + 1))
 		done
-		[ "$wan_count" -gt 0 ] || { echo 'Nenhuma WAN ativa encontrada' >&2; exit 3; }
-		ark_sqm_disable_stale_queues "$active_sections"
-		uci commit sqm || return 1
+		if [ "$2" = "1" ] && [ "$wan_count" -eq 0 ]; then
+			uci -q revert sqm 2>/dev/null || true
+			cp "$sqm_stage/sqm" "$sqm_cfg" 2>/dev/null || true
+			rm -rf "$sqm_stage" 2>/dev/null || true
+			echo 'Nenhuma WAN ativa encontrada' >&2; exit 3
+		fi
+		if [ "$2" = "0" ]; then
+			ark_sqm_disable_stale_queues ' '
+		else
+			ark_sqm_disable_stale_queues "$active_sections"
+		fi
+		if ! uci commit sqm; then
+			uci -q revert sqm 2>/dev/null || true
+			cp "$sqm_stage/sqm" "$sqm_cfg" 2>/dev/null || true
+			rm -rf "$sqm_stage" 2>/dev/null || true
+			return 1
+		fi
 		prev_feat_en="$(uci -q get equipe_dashboard.sqm.enabled 2>/dev/null || printf '__unset__')"
 		prev_feat_udis="$(uci -q get equipe_dashboard.sqm.user_disabled 2>/dev/null || printf '__unset__')"
-		ark_sqm_sync_feature_state "$2" || return 1
+		if ! ark_sqm_sync_feature_state "$2"; then
+			uci -q revert sqm 2>/dev/null || true
+			cp "$sqm_stage/sqm" "$sqm_cfg" 2>/dev/null || true
+			rm -rf "$sqm_stage" 2>/dev/null || true
+			return 1
+		fi
 		if [ "$2" = 1 ]; then
 			if ! "${ARK_ROOT:-}/etc/init.d/sqm" enable >/dev/null 2>&1 || ! ark_sqm_restart_checked; then
+				uci -q revert sqm 2>/dev/null || true
+				cp "$sqm_stage/sqm" "$sqm_cfg" 2>/dev/null || true
 				[ "$prev_feat_en" = "__unset__" ] && uci -q delete equipe_dashboard.sqm.enabled || uci -q set "equipe_dashboard.sqm.enabled=$prev_feat_en"
 				[ "$prev_feat_udis" = "__unset__" ] && uci -q delete equipe_dashboard.sqm.user_disabled || uci -q set "equipe_dashboard.sqm.user_disabled=$prev_feat_udis"
 				uci -q commit equipe_dashboard 2>/dev/null || true
+				rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" /tmp/ark-features.cache 2>/dev/null || true
+				rm -rf "$sqm_stage" 2>/dev/null || true
 				return 1
 			fi
 		else
-			if ! "${ARK_ROOT:-}/etc/init.d/sqm" stop >/dev/null 2>&1 || ! "${ARK_ROOT:-}/etc/init.d/sqm" disable >/dev/null 2>&1; then
-				[ "$prev_feat_en" = "__unset__" ] && uci -q delete equipe_dashboard.sqm.enabled || uci -q set "equipe_dashboard.sqm.enabled=$prev_feat_en"
-				[ "$prev_feat_udis" = "__unset__" ] && uci -q delete equipe_dashboard.sqm.user_disabled || uci -q set "equipe_dashboard.sqm.user_disabled=$prev_feat_udis"
-				uci -q commit equipe_dashboard 2>/dev/null || true
-				return 1
+			if [ -x "${ARK_ROOT:-}/etc/init.d/sqm" ] || [ -x /etc/init.d/sqm ]; then
+				if ! "${ARK_ROOT:-}/etc/init.d/sqm" stop >/dev/null 2>&1 || ! "${ARK_ROOT:-}/etc/init.d/sqm" disable >/dev/null 2>&1; then
+					uci -q revert sqm 2>/dev/null || true
+					cp "$sqm_stage/sqm" "$sqm_cfg" 2>/dev/null || true
+					[ "$prev_feat_en" = "__unset__" ] && uci -q delete equipe_dashboard.sqm.enabled || uci -q set "equipe_dashboard.sqm.enabled=$prev_feat_en"
+					[ "$prev_feat_udis" = "__unset__" ] && uci -q delete equipe_dashboard.sqm.user_disabled || uci -q set "equipe_dashboard.sqm.user_disabled=$prev_feat_udis"
+					uci -q commit equipe_dashboard 2>/dev/null || true
+					rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" /tmp/ark-features.cache 2>/dev/null || true
+					rm -rf "$sqm_stage" 2>/dev/null || true
+					return 1
+				fi
 			fi
 		fi
+		rm -rf "$sqm_stage" 2>/dev/null || true
 		sync_sqm_flow_offload || return 1
 		ark_promote_cake_mq
 		echo ok
@@ -1600,6 +1817,11 @@ handle_sqm() {
 		case "$2" in cake|hfsc_fq_codel) ;; *) echo 'Motor SQM invalido' >&2; exit 2 ;; esac
 		[ -f "${ARK_ROOT}/etc/config/sqm" ] || [ -f /etc/config/sqm ] || { echo 'SQM nao instalado' >&2; exit 3; }
 		ark_sqm_select_engine "$2"
+		;;
+	sqm-cake-ingress-mode)
+		case "$2" in auto|turbo|full) ;; *) echo 'Modo de Download CAKE invalido' >&2; exit 2 ;; esac
+		[ -f "${ARK_ROOT}/etc/config/sqm" ] || [ -f /etc/config/sqm ] || { echo 'SQM nao instalado' >&2; exit 3; }
+		ark_sqm_set_cake_ingress_mode "$2"
 		;;
 	irqbalance-toggle)
 		case "$2" in 0|1) ;; *) echo 'Estado do irqbalance invalido' >&2; exit 2 ;; esac
@@ -1670,8 +1892,7 @@ handle_sqm() {
 				if [ "$gso_opt" = "no-split-gso" ]; then
 					eq_aplus="$eq_aplus no-split-gso"
 				fi
-				local dscp_cut_aplus="$(ark_sqm_ingress_diffserv_cutoff_kbps)"
-				if [ "$down_aplus" -gt "$dscp_cut_aplus" ] 2>/dev/null; then
+				if ark_cake_use_besteffort_ingress "$sqm_section" "$down_aplus"; then
 					iq_aplus="$(printf 'besteffort flows wash %s %s %s memlimit %s' "$gso_opt" "$imode_aplus" "$irtt_aplus" "$mlim_aplus" | tr -s ' ')"
 				else
 					iq_aplus="$(printf 'diffserv4 nat dual-dsthost wash %s %s %s memlimit %s' "$gso_opt" "$imode_aplus" "$irtt_aplus" "$mlim_aplus" | tr -s ' ')"
@@ -1745,6 +1966,7 @@ handle_sqm() {
 		submitted_sections=' '
 		waveform_aplus_override=""
 		sqm_engine_override=""
+		cake_ingress_mode_override=""
 		gaming_ports_override=""
 		packet_steering_override=""
 		for pair in "$@"; do
@@ -1784,6 +2006,9 @@ handle_sqm() {
 				sqm_engine)
 					case "$value" in cake|hfsc_fq_codel) sqm_engine_override="$value" ;; *) echo 'Motor SQM invalido' >&2; exit 2 ;; esac
 					;;
+				cake_ingress_mode)
+					case "$value" in auto|turbo|full) cake_ingress_mode_override="$value" ;; *) echo 'Modo de Download CAKE invalido' >&2; exit 2 ;; esac
+					;;
 				gaming_ports)
 					case "$value" in 0|1) gaming_ports_override="$value" ;; *) echo 'Estado Gaming Ports invalido' >&2; exit 2 ;; esac
 					;;
@@ -1802,6 +2027,11 @@ handle_sqm() {
 		if [ -n "$sqm_engine_override" ]; then
 			uci -q set equipe_dashboard.settings=dashboard
 			uci -q set "equipe_dashboard.settings.sqm_engine=$sqm_engine_override"
+			uci commit equipe_dashboard 2>/dev/null || return 1
+		fi
+		if [ -n "$cake_ingress_mode_override" ]; then
+			uci -q set equipe_dashboard.settings=dashboard
+			uci -q set "equipe_dashboard.settings.cake_ingress_mode=$cake_ingress_mode_override"
 			uci commit equipe_dashboard 2>/dev/null || return 1
 		fi
 		if [ -n "$gaming_ports_override" ]; then
@@ -1847,6 +2077,9 @@ handle_sqm() {
 					uci -q set "sqm.$section.upload=$upload"
 					if [ -n "$sqm_engine_override" ]; then
 						ark_apply_sqm_engine_to_section "$section" "$sqm_engine_override"
+					fi
+					if [ -n "$cake_ingress_mode_override" ]; then
+						uci -q set "sqm.$section.cake_ingress_mode=$cake_ingress_mode_override"
 					fi
 					ensure_sqm_section "$section" "$device"
 					uci -q set "sqm.$section.enabled=$enabled"
@@ -1897,8 +2130,7 @@ handle_sqm() {
 						if [ "$gso_opt" = "no-split-gso" ]; then
 							eqdisc_opts="$eqdisc_opts no-split-gso"
 						fi
-						local dscp_cut_save="$(ark_sqm_ingress_diffserv_cutoff_kbps)"
-						if [ "$download" -gt "$dscp_cut_save" ] 2>/dev/null; then
+						if ark_cake_use_besteffort_ingress "$section" "$download"; then
 							iqdisc_opts="$(printf 'besteffort flows wash %s %s %s memlimit %s' "$gso_opt" "$imode_save" "$irtt_save" "$mlim_save" | tr -s ' ')"
 						else
 							iqdisc_opts="$(printf 'diffserv4 nat dual-dsthost wash %s %s %s memlimit %s' "$gso_opt" "$imode_save" "$irtt_save" "$mlim_save" | tr -s ' ')"
@@ -1951,39 +2183,38 @@ handle_sqm() {
 								uci -q set "sqm.$section.eqdisc_opts=$eqdisc_opts"
 							fi
 							if [ -n "$iqdisc_opts" ]; then
-								local dscp_cut_custom="$(ark_sqm_ingress_diffserv_cutoff_kbps)"
-								if [ "$download" -gt "$dscp_cut_custom" ] 2>/dev/null; then
+								if ark_cake_use_besteffort_ingress "$section" "$download"; then
 									if printf '%s' "$iqdisc_opts" | grep -qw 'diffserv4'; then
-										iqdisc_opts="$(printf '%s' "$iqdisc_opts" | sed 's/\bdiffserv4\b/besteffort/g')"
+										iqdisc_opts="$(ark_qdisc_opt_swap "$iqdisc_opts" 'diffserv4' 'besteffort')"
 									fi
 									if printf '%s' "$iqdisc_opts" | grep -qw 'dual-dsthost'; then
-										iqdisc_opts="$(printf '%s' "$iqdisc_opts" | sed 's/\bdual-dsthost\b/flows/g')"
+										iqdisc_opts="$(ark_qdisc_opt_swap "$iqdisc_opts" 'dual-dsthost' 'flows')"
 									fi
 									if printf '%s' "$iqdisc_opts" | grep -qw 'nat'; then
 										iqdisc_opts="$(printf '%s' "$iqdisc_opts" | sed -E 's/(^| )nat( |$)/ /g' | tr -s ' ' | sed 's/^ //; s/ $//')"
 									fi
 								elif [ "$(uci -q get "sqm.$section.squash_ingress" || echo 1)" = "1" ]; then
 									if printf '%s' "$iqdisc_opts" | grep -qw 'besteffort'; then
-										iqdisc_opts="$(printf '%s' "$iqdisc_opts" | sed 's/\bbesteffort\b/diffserv4/g')"
+										iqdisc_opts="$(ark_qdisc_opt_swap "$iqdisc_opts" 'besteffort' 'diffserv4')"
 									fi
 									if printf '%s' "$iqdisc_opts" | grep -qw 'flows'; then
-										iqdisc_opts="$(printf '%s' "$iqdisc_opts" | sed 's/\bflows\b/dual-dsthost/g')"
+										iqdisc_opts="$(ark_qdisc_opt_swap "$iqdisc_opts" 'flows' 'dual-dsthost')"
 									fi
 									printf '%s' "$iqdisc_opts" | grep -qw 'nat' || iqdisc_opts="$iqdisc_opts nat"
 								fi
 								printf '%s' "$iqdisc_opts" | grep -qw 'wash' || iqdisc_opts="$iqdisc_opts wash"
 								if [ "$gso_opt" = "split-gso" ]; then
 									if printf '%s' "$iqdisc_opts" | grep -qw 'no-split-gso'; then
-										iqdisc_opts="$(printf '%s' "$iqdisc_opts" | sed 's/\bno-split-gso\b/split-gso/g')"
+										iqdisc_opts="$(ark_qdisc_opt_swap "$iqdisc_opts" 'no-split-gso' 'split-gso')"
 									elif ! printf '%s' "$iqdisc_opts" | grep -qw 'split-gso'; then
 										iqdisc_opts="$iqdisc_opts split-gso"
 									fi
 								else
 									printf '%s' "$iqdisc_opts" | grep -qw 'no-split-gso' || iqdisc_opts="$iqdisc_opts no-split-gso"
 								fi
-								if printf '%s' "$iqdisc_opts" | grep -qE '\brtt [0-9]+ms\b'; then
+								if printf '%s' "$iqdisc_opts" | grep -qE '(^| )rtt [0-9]+ms( |$)'; then
 									iqdisc_opts="$(printf '%s' "$iqdisc_opts" | sed -E "s/rtt [0-9]+ms/$irtt_save/g")"
-								elif ! printf '%s' "$iqdisc_opts" | grep -qE '\b(rtt|regional|metro|lan|datacentre)\b'; then
+								elif ! printf '%s' "$iqdisc_opts" | grep -qE '(^| )(rtt|regional|metro|lan|datacentre)( |$)'; then
 									iqdisc_opts="$iqdisc_opts $irtt_save"
 								fi
 								if [ -z "$imode_save" ] && printf '%s' "$iqdisc_opts" | grep -qw 'ingress'; then

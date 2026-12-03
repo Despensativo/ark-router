@@ -164,7 +164,7 @@ valid_net_device() {
 	esac
 	if command -v is_swconfig >/dev/null 2>&1 && is_swconfig; then
 		case "$1" in
-			lan[1-5]|port[1-5]|[1-5]|eth0.[0-9]*) return 0 ;;
+			lan[0-9]*|port[0-9]*|[0-9]*|eth0.[0-9]*) return 0 ;;
 		esac
 	fi
 	return 1

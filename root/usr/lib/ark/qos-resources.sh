@@ -47,6 +47,44 @@ ark_qos_mq_candidate() {
     return 1
 }
 
+ark_qos_egress_mq_eligible() {
+    local iface="$1" sec="${2:-}" tx1_dir uev_file drv_link drv_name devtype="" force=""
+    case "$iface" in
+        ''|lo|ifb*|pppoe*|ppp*|br-*|wg*|tailscale*|zt*|tun*|tap*|veth*|sit*|gre*|gretap*|ip6tnl*|ip6gre*|erspan*|teql*|wlan*|phy*|ath*|ra*|mld*|*.*|*@*|*[!a-zA-Z0-9_.:@-]*)
+            return 1 ;;
+    esac
+    tx1_dir="${ARK_ROOT:-}/sys/class/net/${iface}/queues/tx-1"
+    [ -n "${ARK_ROOT:-}" ] || [ -d "$tx1_dir" ] || tx1_dir="/sys/class/net/${iface}/queues/tx-1"
+    [ -d "$tx1_dir" ] || return 1
+    if [ -n "$sec" ]; then
+        force="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "sqm.$sec.ark_egress_mq" 2>/dev/null || true)"
+        case "$force" in
+            0) return 1 ;;
+            1) return 0 ;;
+        esac
+    fi
+    uev_file="${ARK_ROOT:-}/sys/class/net/${iface}/uevent"
+    [ -n "${ARK_ROOT:-}" ] || [ -f "$uev_file" ] || uev_file="/sys/class/net/${iface}/uevent"
+    if [ -f "$uev_file" ]; then
+        devtype="$(sed -n 's/^DEVTYPE=//p' "$uev_file" 2>/dev/null | head -n 1)"
+        case "$devtype" in
+            vlan|bridge|dsa|wlan|ppp|wireguard|bond|team|macvlan|ipvlan|vxlan|geneve|tun|tap)
+                return 1 ;;
+        esac
+    fi
+    drv_link="${ARK_ROOT:-}/sys/class/net/${iface}/device/driver"
+    [ -n "${ARK_ROOT:-}" ] || [ -L "$drv_link" ] || [ -e "$drv_link" ] || drv_link="/sys/class/net/${iface}/device/driver"
+    if [ -L "$drv_link" ] || [ -e "$drv_link" ]; then
+        drv_name="$(readlink "$drv_link" 2>/dev/null || true)"
+        drv_name="${drv_name##*/}"
+        case "$drv_name" in
+            mtk_soc_eth|mt7530*|ess_edma|qca*|ag71xx|ar933x*|*dwmac*|stmmac*|bcm4908*|bcm63xx*|bgmac*|b53*|mvneta|mvpp2|fec|r8152|ax88179*|cdc_*|rndis_*|smsc*)
+                return 1 ;;
+        esac
+    fi
+    return 0
+}
+
 ark_qos_shaper_units() {
     # Reserve a common share per active direction and per potential cake_mq child.
     # Keep at least two shares so upload-only never doubles the old per-root cap.
@@ -61,11 +99,11 @@ ark_qos_shaper_units() {
           dl=value[sec,"download"]; ul=value[sec,"upload"];
           iface=value[sec,"interface"]; qdisc=value[sec,"qdisc"];
           if (iface ~ /^[a-zA-Z0-9_.:@-]+$/)
-            print iface, (dl ~ /^[0-9]+$/ && dl+0 > 0 ? 1 : 0),
+            print sec, iface, (dl ~ /^[0-9]+$/ && dl+0 > 0 ? 1 : 0),
               (ul ~ /^[0-9]+$/ && ul+0 > 0 ? 1 : 0), (qdisc == "cake_mq" ? 1 : (qdisc == "cake" ? 2 : 0));
         }}' | {
-        local units=0 iface dl ul mq path children dl_children
-        while read -r iface dl ul mq; do
+        local units=0 sec iface dl ul mq path children dl_children
+        while read -r sec iface dl ul mq; do
             if [ "$dl" = 1 ]; then
                 dl_children=1
                 if [ -d "${ARK_ROOT:-}/sys/class/net/ifb4$iface/queues/tx-1" ] && {
@@ -82,7 +120,7 @@ ark_qos_shaper_units() {
             fi
             [ "$ul" = 1 ] || continue
             children=1
-            if [ "$mq" = 1 ] || { [ "$mq" = 2 ] && [ "$mq_candidate" = 1 ]; } || grep -Fqx "$iface" "${ARK_ROOT:-}/tmp/ark_sqm_cake_mq.state" 2>/dev/null; then
+            if [ "$mq" = 1 ] || grep -Fqx "$iface" "${ARK_ROOT:-}/tmp/ark_sqm_cake_mq.state" 2>/dev/null || { [ "$mq" = 2 ] && [ "$mq_candidate" = 1 ] && ark_qos_egress_mq_eligible "$iface" "$sec"; }; then
                 children=0
                 for path in "${ARK_ROOT:-}/sys/class/net/$iface"/queues/tx-*; do
                     [ ! -d "$path" ] || children=$((children + 1))

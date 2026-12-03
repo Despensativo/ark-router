@@ -6,7 +6,119 @@ function iface(dump, name) {
 	return {};
 }
 function values(config) { return config && config.values || {}; }
-function lanPortsFromNetwork(networkConfig) {
+function formatPortSpeedMbps(mbps) {
+	const n = Number(mbps) || 0;
+	if (n <= 0) return '';
+	if (n >= 1000) {
+		const g = n / 1000;
+		const str = (Math.abs(g - Math.round(g)) < 0.01) ? String(Math.round(g)) : g.toFixed(1).replace(/\.0$/, '');
+		return str + ' Gbps';
+	}
+	return String(Math.round(n)) + ' Mbps';
+}
+function maxSpeedLabelFromMbps(mbps) {
+	const n = Number(mbps) || 0;
+	if (n >= 100000) return '100G';
+	if (n >= 40000) return '40G';
+	if (n >= 25000) return '25G';
+	if (n >= 10000) return '10G';
+	if (n >= 5000) return '5G';
+	if (n >= 2500) return '2.5G';
+	if (n >= 1000) return '1G';
+	if (n >= 100) return '100M';
+	if (n >= 10) return '10M';
+	return '1G';
+}
+function portSpeedBadgeClass(maxSpeed) {
+	const s = String(maxSpeed || '1G').toUpperCase();
+	if (s === '100G' || s === '40G' || s === '25G' || s === '10G') return 'speed-10000';
+	if (s === '5G') return 'speed-5000';
+	if (s === '2.5G') return 'speed-2500';
+	if (s === '100M') return 'speed-100';
+	if (s === '10M') return 'speed-10';
+	return 'speed-1000';
+}
+function naturalPortCompare(a, b, orderMap) {
+	const sa = String(a || ''), sb = String(b || '');
+	if (orderMap && orderMap[sa] != null && orderMap[sb] != null && orderMap[sa] !== orderMap[sb]) {
+		return Number(orderMap[sa]) - Number(orderMap[sb]);
+	}
+	const ra = sa.split(/([0-9]+)/), rb = sb.split(/([0-9]+)/);
+	const len = Math.max(ra.length, rb.length);
+	for (let i = 0; i < len; i++) {
+		const pa = ra[i] || '', pb = rb[i] || '';
+		if (pa === pb) continue;
+		const na = /^[0-9]+$/.test(pa), nb = /^[0-9]+$/.test(pb);
+		if (na && nb) return Number(pa) - Number(pb);
+		return pa < pb ? -1 : 1;
+	}
+	return 0;
+}
+function isWan1DisabledAllLan(data) {
+	const net = values((data || {}).networkConfig);
+	return !!(net.ark_ports && String(net.ark_ports.wan1_disabled) === '1');
+}
+function getPortTopology(data) {
+	const hwInfo = (data && data.hardwareInfo) || {};
+	return hwInfo.port_topology || {};
+}
+function getNativeWanPort(data) {
+	const topo = getPortTopology(data);
+	if (topo && topo.native_wan_dev) return topo.native_wan_dev;
+	const net = values((data || {}).networkConfig);
+	if (net.ark_ports && net.ark_ports.saved_native_wan_dev) {
+		return (topo.arch === 'swconfig' || Object.keys(net).some(function(k){ return net[k] && net[k]['.type'] === 'switch_vlan'; }))
+			? 'wan' : net.ark_ports.saved_native_wan_dev;
+	}
+	const hwPorts = (data && data.hardwareInfo && data.hardwareInfo.ports) || {};
+	const hwNative = Object.keys(hwPorts).find(function(k) { return hwPorts[k] && hwPorts[k].native_role === 'wan'; });
+	if (hwNative) return hwNative;
+	const lp = (data && data.lanPorts) || [];
+	for (let i = 0; i < lp.length; i++) {
+		if (lp[i] === 'eth1' || lp[i] === 'lan5' || lp[i] === 'port5' || lp[i] === 'wan' || lp[i] === 'eth0.2') return lp[i];
+	}
+	if (hwPorts.eth1 || (net.wan && net.wan.device === 'eth1')) return 'eth1';
+	if (hwPorts.wan) return 'wan';
+	return 'eth1';
+}
+function getPortMeta(data, device) {
+	const hwPorts = (data && data.hardwareInfo && data.hardwareInfo.ports) || {};
+	const topo = getPortTopology(data);
+	const nativeWan = topo.native_wan_dev || '';
+	const raw = String(device || '').replace(/@.+/, '');
+	const base = /^([^.]+)\.[0-9]+$/.test(raw) ? raw.split('.')[0] : raw;
+	let p = hwPorts[raw] || hwPorts[base] || null;
+	if (!p && (raw === 'wan' || raw === 'wan1' || raw === 'eth0.2')) {
+		p = (nativeWan && hwPorts[nativeWan]) || hwPorts.wan || hwPorts.eth1 || hwPorts.port5 || hwPorts.lan5 || null;
+	}
+	if (!p && raw === 'eth1.1') p = hwPorts.lan1 || hwPorts.port1 || null;
+	if (!p && raw === 'eth1.2') p = hwPorts.lan2 || hwPorts.port2 || null;
+	const rawSpdMatch = p && String(p.speed || '').match(/[0-9]+/);
+	const speedMbps = Number((p && p.speed_mbps) || (rawSpdMatch ? rawSpdMatch[0] : 0)) || 0;
+	const maxMbps = Number((p && p.max_speed_mbps) || 0) || (p && p.max_speed === '10G' ? 10000 : (p && p.max_speed === '5G' ? 5000 : (p && p.max_speed === '2.5G' ? 2500 : (p && p.max_speed === '100M' ? 100 : (p && p.max_speed === '10M' ? 10 : 0)))));
+	const maxSpeed = (p && p.max_speed) || (maxMbps > 0 ? maxSpeedLabelFromMbps(maxMbps) : ((raw === 'eth1' || base === 'eth1' || raw.indexOf('2.5') >= 0) ? '2.5G' : '1G'));
+	const effMaxMbps = maxMbps || (maxSpeed === '2.5G' ? 2500 : 1000);
+	const carrier = !!(p && p.carrier);
+	const degraded = !!(p && (p.link_degraded === true || (carrier && speedMbps > 0 && effMaxMbps > 0 && speedMbps < effMaxMbps)));
+	return {
+		dev: base || raw,
+		label: (p && p.label) || '',
+		max_speed: maxSpeed,
+		max_speed_mbps: effMaxMbps,
+		speed: p ? p.speed : '',
+		speed_mbps: speedMbps,
+		carrier: carrier,
+		duplex: (p && p.duplex) || '',
+		link_degraded: degraded,
+		native_role: (p && p.native_role) || '',
+		current_role: (p && p.current_role) || '',
+		wan_iface: (p && p.wan_iface) || '',
+		bus: (p && p.bus) || '',
+		order: (p && p.order) || null,
+		remapped: !!(p && p.remapped)
+	};
+}
+function lanPortsFromNetwork(networkConfig, hardwareInfo) {
 	const net=values(networkConfig), ports=[], seen={};
 	Object.keys(net).forEach(function(k) {
 		const s=net[k]||{};
@@ -37,23 +149,47 @@ function lanPortsFromNetwork(networkConfig) {
 	if(!result.length) ['lan1','lan2','lan3','lan4'].forEach(function(port){result.push(port);});
 	const isWanToLan = !!(net.autowan && String(net.autowan.wan_to_lan) === '1');
 	const isWanPromoted = !!(net.autowan && String(net.autowan.wan_promoted) === '1');
-	if (isWanToLan && !isWanPromoted) {
-		const wanDev = (net.wan && (net.wan.ark_phys_port || net.wan.device || net.wan.ifname)) || '';
-		const targetPort = (wanDev === 'eth0.2' || !wanDev) ? 'lan5' : wanDev;
-		if (!seen[targetPort] && !seen.lan5 && !seen.eth1) {
-			seen[targetPort] = 1;
+	const isAllLan = !!(net.ark_ports && String(net.ark_ports.wan1_disabled) === '1');
+	if ((isWanToLan && !isWanPromoted) || isAllLan) {
+		const wanDev = (net.ark_ports && net.ark_ports.saved_wan_dev) || (net.wan && (net.wan.ark_phys_port || net.wan.device || net.wan.ifname)) || '';
+		const cleanWanDev = String(wanDev).replace(/\.[0-9]+$/, '');
+		const targetPort = (wanDev === 'eth0.2' || !wanDev) ? 'wan' : cleanWanDev;
+		if (targetPort && result.indexOf(targetPort) === -1 && result.indexOf(wanDev) === -1) {
 			result.push(targetPort);
 		}
 	}
-	return result;
+	const hwPorts = (hardwareInfo && hardwareInfo.ports) || {};
+	const orderedList = (hardwareInfo && hardwareInfo.port_topology && hardwareInfo.port_topology.ordered_ports) || [];
+	const orderMap = {};
+	orderedList.forEach(function(name, i) { orderMap[name] = i + 1; });
+	Object.keys(hwPorts).forEach(function(name) {
+		if (hwPorts[name] && hwPorts[name].order && !orderMap[name]) {
+			orderMap[name] = hwPorts[name].order;
+		}
+	});
+	return result.slice().sort(function(a, b) {
+		return naturalPortCompare(a, b, orderMap);
+	});
 }
-function portLabel(port) {
-	if (port === 'eth0') return 'PORTA 2.5G';
+function portLabel(port, data) {
+	if (!port) return 'PORTA';
+	if (data) {
+		const meta = getPortMeta(data, port);
+		if (meta && meta.label) return meta.label;
+	}
 	if (port === 'eth1.1') return 'LAN 1';
 	if (port === 'eth1.2') return 'LAN 2';
-	if (port === 'eth1' || port === 'lan5' || port === 'port5' || port === 'wan' || port === 'eth0.2') return 'PORTA WAN (LAN)';
+	if (port === 'lan5' || port === 'port5' || port === 'wan' || port === 'eth0.2') return 'PORTA WAN';
+	if (port === 'eth1') return 'PORTA WAN (ETH1)';
 	const m=String(port||'').match(/^lan([0-9]+)$/i);
-	return m?'LAN '+m[1]:String(port||'porta').toUpperCase();
+	if (m) return 'LAN '+m[1];
+	const pm=String(port||'').match(/^port([0-9]+)$/i);
+	if (pm) return 'Porta '+pm[1];
+	const sm=String(port||'').match(/^sfp([0-9]+)$/i);
+	if (sm) return 'SFP '+sm[1];
+	const um=String(port||'').match(/^usb([0-9]+)$/i);
+	if (um) return 'USB '+um[1];
+	return String(port||'porta').toUpperCase();
 }
 function portDomId(port) { return String(port||'port').replace(/[^A-Za-z0-9_-]/g,'_'); }
 function isCompanionOrVirtualIpv6Wan(name, cfg, live) {
@@ -71,6 +207,8 @@ function getActiveWanList(data) {
 	const net=values((data||{}).networkConfig), dump=(data||{}).interfaces||{}, list=[], seen={};
 	const isWanToLan = !!(net.autowan && String(net.autowan.wan_to_lan) === '1');
 	const isWanPromoted = !!(net.autowan && String(net.autowan.wan_promoted) === '1');
+	const isAllLan = !!(net.ark_ports && String(net.ark_ports.wan1_disabled) === '1');
+	const wanDisabled = isAllLan || (isWanToLan && !isWanPromoted);
 	const otherWans = Object.keys(net).filter(function(k){
 		if (!/^wan([0-9]+)$/i.test(k)) return false;
 		const cfg = net[k] || {}, live = iface(dump, k);
@@ -78,10 +216,17 @@ function getActiveWanList(data) {
 		const proto = String(cfg.proto || live.proto || ''), dev = String(cfg.device || live.l3_device || live.device || '');
 		return proto !== 'none' && proto && dev;
 	});
-	// Se a porta WAN física opera como rede local (LAN) e não foi promovida, e existe outra WAN (ex: WAN2),
-	// não exibe a WAN1 como um card vazio no topo. Ela atua como porta LAN.
-	if (!isWanToLan || isWanPromoted || !otherWans.length) {
-		list.push({iface:'wan', label:'WAN1', domId:'wan1', isPrimary:true, device:(net.wan||{}).device||'wan'});
+	// Se a porta WAN1 opera como LAN (tudo LAN ou Auto-WAN) e existe outra WAN (ex: WAN2),
+	// não exibe a WAN1 como um card vazio no topo. Caso contrário, exibe para permitir reativação em 1 clique.
+	if (!wanDisabled || !otherWans.length) {
+		list.push({
+			iface:'wan',
+			label:'WAN1',
+			domId:'wan1',
+			isPrimary:true,
+			disabledAllLan: isAllLan,
+			device:(net.wan&&(net.wan.ark_phys_port||net.wan.device||net.wan.ifname))||'wan'
+		});
 		seen.wan=1;
 	}
 	Object.keys(net).filter(function(k){

@@ -297,11 +297,18 @@ ark_doctor_audit() {
 				command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm && exp_gso="no-split-gso"
 				local exp_itin="diffserv4"
 				local exp_ihost="dual-dsthost"
-				local exp_dscp_cut=500000
-				command -v ark_sqm_ingress_diffserv_cutoff_kbps >/dev/null 2>&1 && exp_dscp_cut="$(ark_sqm_ingress_diffserv_cutoff_kbps)"
-				if [ "$down_doc" -gt "$exp_dscp_cut" ] 2>/dev/null; then
-					exp_itin="besteffort"
-					exp_ihost="flows"
+				if command -v ark_cake_use_besteffort_ingress >/dev/null 2>&1; then
+					if ark_cake_use_besteffort_ingress "$sqm_sec" "$down_doc"; then
+						exp_itin="besteffort"
+						exp_ihost="flows"
+					fi
+				else
+					local exp_dscp_cut=330000
+					command -v ark_sqm_ingress_diffserv_cutoff_kbps >/dev/null 2>&1 && exp_dscp_cut="$(ark_sqm_ingress_diffserv_cutoff_kbps "$sqm_sec")"
+					if [ "$down_doc" -gt "$exp_dscp_cut" ] 2>/dev/null; then
+						exp_itin="besteffort"
+						exp_ihost="flows"
+					fi
 				fi
 				cur_iq="$(uci -q get "sqm.$sqm_sec.iqdisc_opts")"
 				cur_eq="$(uci -q get "sqm.$sqm_sec.eqdisc_opts")"
@@ -344,24 +351,24 @@ ark_doctor_audit() {
 						uci -q set "sqm.$sqm_sec.qdisc_really_really_advanced=1"
 						if [ "$exp_itin" = "besteffort" ]; then
 							[ -n "$cur_iq" ] || cur_iq="besteffort flows wash split-gso"
-							cur_iq="$(printf '%s' "$cur_iq" | sed 's/\bdiffserv4\b/besteffort/g; s/\bdual-dsthost\b/flows/g')"
+							cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++){if($i=="diffserv4")$i="besteffort";else if($i=="dual-dsthost")$i="flows"} print}')"
 							cur_iq="$(printf '%s' "$cur_iq" | sed -E 's/(^| )nat( |$)/ /g' | tr -s ' ' | sed 's/^ //; s/ $//')"
 						else
 							[ -n "$cur_iq" ] || cur_iq="diffserv4 nat dual-dsthost wash split-gso"
-							cur_iq="$(printf '%s' "$cur_iq" | sed 's/\bbesteffort\b/diffserv4/g; s/\bflows\b/dual-dsthost/g')"
+							cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++){if($i=="besteffort")$i="diffserv4";else if($i=="flows")$i="dual-dsthost"} print}')"
 							printf '%s' "$cur_iq" | grep -qw 'nat' || cur_iq="$cur_iq nat"
 						fi
 						printf '%s' "$cur_iq" | grep -qw 'wash' || cur_iq="$cur_iq wash"
 						if [ "$exp_gso" = "split-gso" ]; then
 							if printf '%s' "$cur_iq" | grep -qw 'no-split-gso'; then
-								cur_iq="$(printf '%s' "$cur_iq" | sed 's/\bno-split-gso\b/split-gso/g')"
+								cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++) if($i=="no-split-gso") $i="split-gso"; print}')"
 							elif ! printf '%s' "$cur_iq" | grep -qw 'split-gso'; then
 								cur_iq="$cur_iq split-gso"
 							fi
 						else
 							printf '%s' "$cur_iq" | grep -qw 'no-split-gso' || cur_iq="$cur_iq no-split-gso"
 						fi
-						if printf '%s' "$cur_iq" | grep -qE '\brtt [0-9]+ms\b'; then
+						if printf '%s' "$cur_iq" | grep -qE '(^| )rtt [0-9]+ms( |$)'; then
 							cur_iq="$(printf '%s' "$cur_iq" | sed -E "s/rtt [0-9]+ms/$exp_irtt/g")"
 						elif ! printf '%s' "$cur_iq" | grep -qE '(^| )(rtt|regional|metro|lan|datacentre)( |$)'; then
 							cur_iq="$cur_iq $exp_irtt"

@@ -375,6 +375,28 @@ esac
         self.assertEqual(nat_conf[0]["status"], "WARN")
         self.assertIn("DMZ e UPnP", nat_conf[0]["message"])
 
+    def test_13_fw4_upnp_resync_include_and_poisoned_config_safety(self):
+        """Valida fw4-upnp-resync.sh sob config() bloqueado pelo fw4 e registro de firewall.ark_upnp_resync em set_upnp."""
+        hook = os.path.join(REPO_DIR, "root", "usr", "lib", "ark", "fw4-upnp-resync.sh").replace("\\", "/")
+        self.assertTrue(os.path.isfile(hook))
+
+        # Simula exatamente o ambiente de main.uc:run_includes(): config() envenenado + dot source em sh
+        res_hook = self.sb.run_sh(f'config() {{ echo "You cannot use UCI in firewall includes!" >&2; exit 1; }}; . "{hook}"')
+        self.assertEqual(res_hook.returncode, 0, res_hook.stderr)
+
+        upnp_cfg = os.path.join(self.sb.etc_config, "upnpd")
+        with open(upnp_cfg, "w", encoding="utf-8") as f:
+            f.write("config upnpd 'config'\n\toption enabled '0'\n")
+        res_save = self.sb.run_control(
+            "upnp-save", "1", "1", "1", "1", "1", "stun.cloudflare.com", "600", "5000", "500", "500"
+        )
+        self.assertEqual(res_save.returncode, 0, res_save.stderr)
+        self.assertEqual(self.sb.uci_get("firewall.ark_upnp_resync"), "include")
+        self.assertEqual(self.sb.uci_get("firewall.ark_upnp_resync.type"), "script")
+        self.assertEqual(self.sb.uci_get("firewall.ark_upnp_resync.path"), "/usr/lib/ark/fw4-upnp-resync.sh")
+        self.assertEqual(self.sb.uci_get("firewall.ark_upnp_resync.fw4_compatible"), "1")
+        self.assertEqual(self.sb.uci_get("firewall.ark_upnp_resync.reload"), "1")
+
 if __name__ == "__main__":
     unittest.main()
 

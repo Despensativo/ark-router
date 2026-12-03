@@ -75,6 +75,9 @@ run rm -rf /tmp/ark-speedtest /tmp/ark-speedtest-download /tmp/ark-speedtest-*.j
 run rm -f /tmp/equipe-dashboard-install-*.log /tmp/equipe-dashboard-install-*.status
 run rm -f /tmp/luci-indexcache
 run rm -rf /tmp/luci-modulecache 2>/dev/null || true
+if [ "$DRY_RUN" != 1 ] && command -v uci >/dev/null 2>&1; then
+	uci -q delete firewall.ark_upnp_resync 2>/dev/null && uci -q commit firewall 2>/dev/null || true
+fi
 
 if [ "$PURGE" = 1 ]; then
 	echo "Purging ARK Router saved preferences"

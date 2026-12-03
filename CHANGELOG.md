@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.2.25
+
+- **Atualização Incremental v2.2.25 (03/12/2026)**:
+  - Topologia universal de portas (10M–100G), troca atômica WAN1↔LAN, Modo Tudo LAN e blindagem 64KB GRO/GSO na intranet sem SQM órfão
+
+## 2.2.24
+
+- **Atualização Incremental v2.2.24 (03/12/2026)**:
+  - Modo Gamer SQM unificado no Hero e controle inteligente de Download CAKE por hardware
+
+## 2.2.23
+
+- **Atualização Incremental v2.2.23 (03/12/2026)**:
+  - Blindagem universal cake_mq multi-SoC (IFB mono-fila + filtro QDMA/DSA em Egress com autocura) e auto-ressincronizacao fw4 de leases miniupnpd em upnp_prerouting
+
 ## 2.2.22
 
 - **Atualização Incremental v2.2.22 (03/12/2026)**:

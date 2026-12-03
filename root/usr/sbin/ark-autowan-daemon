@@ -228,13 +228,22 @@ run_autowan_cycle() {
 
 	local pol="$(uci -q get network.autowan.policy || echo balanced)"
 	local wan_as_lan="$(uci -q get network.autowan.wan_to_lan || echo 0)"
+	local manual_all_lan="$(uci -q get network.ark_ports.wan1_disabled || echo 0)"
 
-	# 1. Arquitetura DSA (ex: Acer Predator W6X / lan1 lan2 lan3 lan4)
+	# 1. Arquitetura DSA / Multi-NIC (ex: Acer Predator W6X / lan1 lan2 lan3 lan4 ou portas dinâmicas)
 	if [ -d "/sys/class/net/lan1" ] || [ -d "/sys/class/net/lan2" ]; then
-		local dsa_ports="lan1 lan2 lan3 lan4"
-		if [ "$wan_as_lan" = "1" ]; then
-			local wan_dev="$(uci -q get network.wan.ark_phys_port || uci -q get network.wan.device || uci -q get network.wan.ifname || echo eth1)"
-			[ -d "/sys/class/net/$wan_dev" ] && dsa_ports="$dsa_ports $wan_dev"
+		local dsa_ports=""
+		if [ -f /usr/lib/ark/modules/port_topology.sh ]; then
+			. /usr/lib/ark/modules/port_topology.sh
+			dsa_ports="$(ark_port_discover_all 2>/dev/null | tr '\n' ' ' || true)"
+		fi
+		[ -n "$dsa_ports" ] || dsa_ports="lan1 lan2 lan3 lan4"
+		local wan_dev="$(uci -q get network.wan.ark_phys_port || uci -q get network.wan.device || uci -q get network.wan.ifname || echo eth1)"
+		if [ "$wan_as_lan" = "1" ] && [ "$manual_all_lan" != "1" ]; then
+			case " $dsa_ports " in
+				*" $wan_dev "*) ;;
+				*) [ -d "/sys/class/net/$wan_dev" ] && dsa_ports="$dsa_ports $wan_dev" ;;
+			esac
 		fi
 		for port_dev in $dsa_ports; do
 			[ -d "/sys/class/net/$port_dev" ] || continue
@@ -244,7 +253,7 @@ run_autowan_cycle() {
 			# Transição: cabo recém-conectado (DOWN -> UP)
 			if [ "$oper" = "up" ] && [ "$prev_oper" != "up" ]; then
 				logger -t ark-autowan "Link UP detectado na porta $port_dev"
-				if [ "$port_dev" = "$wan_dev" ] && [ "$wan_as_lan" = "1" ]; then
+				if [ "$port_dev" = "$wan_dev" ] && [ "$wan_as_lan" = "1" ] && [ "$manual_all_lan" != "1" ]; then
 					logger -t ark-autowan "Sondando DHCP upstream na porta WAN física ($wan_dev)..."
 					if probe_dhcp_upstream "$wan_dev"; then
 						logger -t ark-autowan "DHCP upstream detectado na porta WAN física! Promovendo para WAN1..."

@@ -27,7 +27,7 @@ if (typeof dom !== 'undefined' && dom) {
 	}
 }
 
-const ARK_BUILD_VERSION = '2.2.22';
+const ARK_BUILD_VERSION = '2.2.25';
 if (typeof window !== 'undefined') {
 	window.ARK_BUILD_VERSION = ARK_BUILD_VERSION;
 	window.ARK_VERSION = ARK_BUILD_VERSION;
@@ -127,7 +127,7 @@ function loadDashboardLanguage(lang) {
 		if (typeof document === 'undefined') return resolve();
 		const s = document.createElement('script');
 		s.type = 'text/javascript';
-		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (window.ARK_BUILD_VERSION || '2.2.22'));
+		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (window.ARK_BUILD_VERSION || '2.2.25'));
 		s.src = L.resource('view/equipe-dashboard/i18n.' + targetLang + '.js') + '?v=' + ver;
 		s.onload = function() {
 			if (targetLang === 'en' && window.ARK_I18N_EN) Object.assign(EN, window.ARK_I18N_EN);
@@ -843,7 +843,119 @@ function iface(dump, name) {
 	return {};
 }
 function values(config) { return config && config.values || {}; }
-function lanPortsFromNetwork(networkConfig) {
+function formatPortSpeedMbps(mbps) {
+	const n = Number(mbps) || 0;
+	if (n <= 0) return '';
+	if (n >= 1000) {
+		const g = n / 1000;
+		const str = (Math.abs(g - Math.round(g)) < 0.01) ? String(Math.round(g)) : g.toFixed(1).replace(/\.0$/, '');
+		return str + ' Gbps';
+	}
+	return String(Math.round(n)) + ' Mbps';
+}
+function maxSpeedLabelFromMbps(mbps) {
+	const n = Number(mbps) || 0;
+	if (n >= 100000) return '100G';
+	if (n >= 40000) return '40G';
+	if (n >= 25000) return '25G';
+	if (n >= 10000) return '10G';
+	if (n >= 5000) return '5G';
+	if (n >= 2500) return '2.5G';
+	if (n >= 1000) return '1G';
+	if (n >= 100) return '100M';
+	if (n >= 10) return '10M';
+	return '1G';
+}
+function portSpeedBadgeClass(maxSpeed) {
+	const s = String(maxSpeed || '1G').toUpperCase();
+	if (s === '100G' || s === '40G' || s === '25G' || s === '10G') return 'speed-10000';
+	if (s === '5G') return 'speed-5000';
+	if (s === '2.5G') return 'speed-2500';
+	if (s === '100M') return 'speed-100';
+	if (s === '10M') return 'speed-10';
+	return 'speed-1000';
+}
+function naturalPortCompare(a, b, orderMap) {
+	const sa = String(a || ''), sb = String(b || '');
+	if (orderMap && orderMap[sa] != null && orderMap[sb] != null && orderMap[sa] !== orderMap[sb]) {
+		return Number(orderMap[sa]) - Number(orderMap[sb]);
+	}
+	const ra = sa.split(/([0-9]+)/), rb = sb.split(/([0-9]+)/);
+	const len = Math.max(ra.length, rb.length);
+	for (let i = 0; i < len; i++) {
+		const pa = ra[i] || '', pb = rb[i] || '';
+		if (pa === pb) continue;
+		const na = /^[0-9]+$/.test(pa), nb = /^[0-9]+$/.test(pb);
+		if (na && nb) return Number(pa) - Number(pb);
+		return pa < pb ? -1 : 1;
+	}
+	return 0;
+}
+function isWan1DisabledAllLan(data) {
+	const net = values((data || {}).networkConfig);
+	return !!(net.ark_ports && String(net.ark_ports.wan1_disabled) === '1');
+}
+function getPortTopology(data) {
+	const hwInfo = (data && data.hardwareInfo) || {};
+	return hwInfo.port_topology || {};
+}
+function getNativeWanPort(data) {
+	const topo = getPortTopology(data);
+	if (topo && topo.native_wan_dev) return topo.native_wan_dev;
+	const net = values((data || {}).networkConfig);
+	if (net.ark_ports && net.ark_ports.saved_native_wan_dev) {
+		return (topo.arch === 'swconfig' || Object.keys(net).some(function(k){ return net[k] && net[k]['.type'] === 'switch_vlan'; }))
+			? 'wan' : net.ark_ports.saved_native_wan_dev;
+	}
+	const hwPorts = (data && data.hardwareInfo && data.hardwareInfo.ports) || {};
+	const hwNative = Object.keys(hwPorts).find(function(k) { return hwPorts[k] && hwPorts[k].native_role === 'wan'; });
+	if (hwNative) return hwNative;
+	const lp = (data && data.lanPorts) || [];
+	for (let i = 0; i < lp.length; i++) {
+		if (lp[i] === 'eth1' || lp[i] === 'lan5' || lp[i] === 'port5' || lp[i] === 'wan' || lp[i] === 'eth0.2') return lp[i];
+	}
+	if (hwPorts.eth1 || (net.wan && net.wan.device === 'eth1')) return 'eth1';
+	if (hwPorts.wan) return 'wan';
+	return 'eth1';
+}
+function getPortMeta(data, device) {
+	const hwPorts = (data && data.hardwareInfo && data.hardwareInfo.ports) || {};
+	const topo = getPortTopology(data);
+	const nativeWan = topo.native_wan_dev || '';
+	const raw = String(device || '').replace(/@.+/, '');
+	const base = /^([^.]+)\.[0-9]+$/.test(raw) ? raw.split('.')[0] : raw;
+	let p = hwPorts[raw] || hwPorts[base] || null;
+	if (!p && (raw === 'wan' || raw === 'wan1' || raw === 'eth0.2')) {
+		p = (nativeWan && hwPorts[nativeWan]) || hwPorts.wan || hwPorts.eth1 || hwPorts.port5 || hwPorts.lan5 || null;
+	}
+	if (!p && raw === 'eth1.1') p = hwPorts.lan1 || hwPorts.port1 || null;
+	if (!p && raw === 'eth1.2') p = hwPorts.lan2 || hwPorts.port2 || null;
+	const rawSpdMatch = p && String(p.speed || '').match(/[0-9]+/);
+	const speedMbps = Number((p && p.speed_mbps) || (rawSpdMatch ? rawSpdMatch[0] : 0)) || 0;
+	const maxMbps = Number((p && p.max_speed_mbps) || 0) || (p && p.max_speed === '10G' ? 10000 : (p && p.max_speed === '5G' ? 5000 : (p && p.max_speed === '2.5G' ? 2500 : (p && p.max_speed === '100M' ? 100 : (p && p.max_speed === '10M' ? 10 : 0)))));
+	const maxSpeed = (p && p.max_speed) || (maxMbps > 0 ? maxSpeedLabelFromMbps(maxMbps) : ((raw === 'eth1' || base === 'eth1' || raw.indexOf('2.5') >= 0) ? '2.5G' : '1G'));
+	const effMaxMbps = maxMbps || (maxSpeed === '2.5G' ? 2500 : 1000);
+	const carrier = !!(p && p.carrier);
+	const degraded = !!(p && (p.link_degraded === true || (carrier && speedMbps > 0 && effMaxMbps > 0 && speedMbps < effMaxMbps)));
+	return {
+		dev: base || raw,
+		label: (p && p.label) || '',
+		max_speed: maxSpeed,
+		max_speed_mbps: effMaxMbps,
+		speed: p ? p.speed : '',
+		speed_mbps: speedMbps,
+		carrier: carrier,
+		duplex: (p && p.duplex) || '',
+		link_degraded: degraded,
+		native_role: (p && p.native_role) || '',
+		current_role: (p && p.current_role) || '',
+		wan_iface: (p && p.wan_iface) || '',
+		bus: (p && p.bus) || '',
+		order: (p && p.order) || null,
+		remapped: !!(p && p.remapped)
+	};
+}
+function lanPortsFromNetwork(networkConfig, hardwareInfo) {
 	const net=values(networkConfig), ports=[], seen={};
 	Object.keys(net).forEach(function(k) {
 		const s=net[k]||{};
@@ -874,23 +986,47 @@ function lanPortsFromNetwork(networkConfig) {
 	if(!result.length) ['lan1','lan2','lan3','lan4'].forEach(function(port){result.push(port);});
 	const isWanToLan = !!(net.autowan && String(net.autowan.wan_to_lan) === '1');
 	const isWanPromoted = !!(net.autowan && String(net.autowan.wan_promoted) === '1');
-	if (isWanToLan && !isWanPromoted) {
-		const wanDev = (net.wan && (net.wan.ark_phys_port || net.wan.device || net.wan.ifname)) || '';
-		const targetPort = (wanDev === 'eth0.2' || !wanDev) ? 'lan5' : wanDev;
-		if (!seen[targetPort] && !seen.lan5 && !seen.eth1) {
-			seen[targetPort] = 1;
+	const isAllLan = !!(net.ark_ports && String(net.ark_ports.wan1_disabled) === '1');
+	if ((isWanToLan && !isWanPromoted) || isAllLan) {
+		const wanDev = (net.ark_ports && net.ark_ports.saved_wan_dev) || (net.wan && (net.wan.ark_phys_port || net.wan.device || net.wan.ifname)) || '';
+		const cleanWanDev = String(wanDev).replace(/\.[0-9]+$/, '');
+		const targetPort = (wanDev === 'eth0.2' || !wanDev) ? 'wan' : cleanWanDev;
+		if (targetPort && result.indexOf(targetPort) === -1 && result.indexOf(wanDev) === -1) {
 			result.push(targetPort);
 		}
 	}
-	return result;
+	const hwPorts = (hardwareInfo && hardwareInfo.ports) || {};
+	const orderedList = (hardwareInfo && hardwareInfo.port_topology && hardwareInfo.port_topology.ordered_ports) || [];
+	const orderMap = {};
+	orderedList.forEach(function(name, i) { orderMap[name] = i + 1; });
+	Object.keys(hwPorts).forEach(function(name) {
+		if (hwPorts[name] && hwPorts[name].order && !orderMap[name]) {
+			orderMap[name] = hwPorts[name].order;
+		}
+	});
+	return result.slice().sort(function(a, b) {
+		return naturalPortCompare(a, b, orderMap);
+	});
 }
-function portLabel(port) {
-	if (port === 'eth0') return 'PORTA 2.5G';
+function portLabel(port, data) {
+	if (!port) return 'PORTA';
+	if (data) {
+		const meta = getPortMeta(data, port);
+		if (meta && meta.label) return meta.label;
+	}
 	if (port === 'eth1.1') return 'LAN 1';
 	if (port === 'eth1.2') return 'LAN 2';
-	if (port === 'eth1' || port === 'lan5' || port === 'port5' || port === 'wan' || port === 'eth0.2') return 'PORTA WAN (LAN)';
+	if (port === 'lan5' || port === 'port5' || port === 'wan' || port === 'eth0.2') return 'PORTA WAN';
+	if (port === 'eth1') return 'PORTA WAN (ETH1)';
 	const m=String(port||'').match(/^lan([0-9]+)$/i);
-	return m?'LAN '+m[1]:String(port||'porta').toUpperCase();
+	if (m) return 'LAN '+m[1];
+	const pm=String(port||'').match(/^port([0-9]+)$/i);
+	if (pm) return 'Porta '+pm[1];
+	const sm=String(port||'').match(/^sfp([0-9]+)$/i);
+	if (sm) return 'SFP '+sm[1];
+	const um=String(port||'').match(/^usb([0-9]+)$/i);
+	if (um) return 'USB '+um[1];
+	return String(port||'porta').toUpperCase();
 }
 function portDomId(port) { return String(port||'port').replace(/[^A-Za-z0-9_-]/g,'_'); }
 function isCompanionOrVirtualIpv6Wan(name, cfg, live) {
@@ -908,6 +1044,8 @@ function getActiveWanList(data) {
 	const net=values((data||{}).networkConfig), dump=(data||{}).interfaces||{}, list=[], seen={};
 	const isWanToLan = !!(net.autowan && String(net.autowan.wan_to_lan) === '1');
 	const isWanPromoted = !!(net.autowan && String(net.autowan.wan_promoted) === '1');
+	const isAllLan = !!(net.ark_ports && String(net.ark_ports.wan1_disabled) === '1');
+	const wanDisabled = isAllLan || (isWanToLan && !isWanPromoted);
 	const otherWans = Object.keys(net).filter(function(k){
 		if (!/^wan([0-9]+)$/i.test(k)) return false;
 		const cfg = net[k] || {}, live = iface(dump, k);
@@ -915,10 +1053,17 @@ function getActiveWanList(data) {
 		const proto = String(cfg.proto || live.proto || ''), dev = String(cfg.device || live.l3_device || live.device || '');
 		return proto !== 'none' && proto && dev;
 	});
-	// Se a porta WAN física opera como rede local (LAN) e não foi promovida, e existe outra WAN (ex: WAN2),
-	// não exibe a WAN1 como um card vazio no topo. Ela atua como porta LAN.
-	if (!isWanToLan || isWanPromoted || !otherWans.length) {
-		list.push({iface:'wan', label:'WAN1', domId:'wan1', isPrimary:true, device:(net.wan||{}).device||'wan'});
+	// Se a porta WAN1 opera como LAN (tudo LAN ou Auto-WAN) e existe outra WAN (ex: WAN2),
+	// não exibe a WAN1 como um card vazio no topo. Caso contrário, exibe para permitir reativação em 1 clique.
+	if (!wanDisabled || !otherWans.length) {
+		list.push({
+			iface:'wan',
+			label:'WAN1',
+			domId:'wan1',
+			isPrimary:true,
+			disabledAllLan: isAllLan,
+			device:(net.wan&&(net.wan.ark_phys_port||net.wan.device||net.wan.ifname))||'wan'
+		});
 		seen.wan=1;
 	}
 	Object.keys(net).filter(function(k){
@@ -2487,7 +2632,8 @@ const lifecycleMethods = {
 				deviceStations: r[24],
 				doctorLast: r[25]
 			};
-			const interfaces=r[1], networkConfig=r[9], networkValues=values(networkConfig), topology=wifiTopology(r[15], r[6]), lanPorts=lanPortsFromNetwork(networkConfig);
+			const hardwareInfo = (function(){ try { return JSON.parse((r[21] && r[21].stdout) || '{}'); } catch(e){ return {}; } })();
+			const interfaces=r[1], networkConfig=r[9], networkValues=values(networkConfig), topology=wifiTopology(r[15], r[6]), lanPorts=lanPortsFromNetwork(networkConfig, hardwareInfo);
 			const equipeDashboardConfig=r[22] || { values: {} };
 			const pingCfg = getPingTargetInfo({ equipeDashboardConfig: equipeDashboardConfig });
 			const activeWans=getActiveWanList({networkConfig:networkConfig, interfaces:interfaces});
@@ -2579,7 +2725,7 @@ const lifecycleMethods = {
 				iwInfo2: x[6] || {}, iwInfo5: x[7] || {}, iwInfo6: x[8] || {},
 				dhcpConfig: r[16], firewallConfig: r[17], wanDaily: r[18],
 				hostHints: r[19] || {}, arpTable: r[20] || '',
-				hardwareInfo: (function(){ try { return JSON.parse((r[21] && r[21].stdout) || '{}'); } catch(e){ return {}; } })(),
+				hardwareInfo: hardwareInfo,
 				equipeDashboardConfig: equipeDashboardConfig,
 				deviceFingerprints: (function(){ try { return JSON.parse((r[23] && r[23].stdout) || '{}'); } catch(e){ return {}; } })(),
 				deviceStations: deviceStations,
@@ -2869,16 +3015,17 @@ const lifecycleMethods = {
 		(data.lanPorts||[]).forEach(L.bind(function(port,idx){
 			let dev = (data.lanDevices||[])[idx] || {};
 			if (data.hardwareInfo && data.hardwareInfo.ports) {
-				const hwPorts = data.hardwareInfo.ports;
-				const isWanPort = (port === 'lan5' || port === 'port5' || port === 'eth1' || port === 'wan' || port === 'eth0.2');
-				let hw = hwPorts[port] || (isWanPort ? (hwPorts.lan5 || hwPorts.port5 || hwPorts.wan || hwPorts.wan1 || hwPorts.eth1) : null);
-				if (!hw && port === 'eth1.1') hw = hwPorts.lan1 || hwPorts.port1;
-				if (!hw && port === 'eth1.2') hw = hwPorts.lan2 || hwPorts.port2;
-				if (hw && (hw.carrier !== undefined || hw.speed)) {
+				const hw = getPortMeta(data, port);
+				if (hw) {
 					dev = Object.assign({}, dev, {
-						carrier: !!hw.carrier,
+						carrier: (hw.carrier !== undefined ? !!hw.carrier : !!dev.carrier),
 						speed: hw.speed || dev.speed,
-						duplex: hw.duplex || dev.duplex
+						speed_mbps: hw.speed_mbps || dev.speed_mbps,
+						duplex: hw.duplex || dev.duplex,
+						max_speed: hw.max_speed,
+						max_speed_mbps: hw.max_speed_mbps,
+						link_degraded: hw.link_degraded,
+						bus: hw.bus
 					});
 				}
 			}
@@ -3083,13 +3230,14 @@ const lifecycleMethods = {
 		if(db)db.style.width=Math.min(100,du)+'%';
 		const healthWarning=isTempCrit||mu>=85||du>=85||load>=1.5;
 		setPill('ex-health-status',healthWarning?'standby':'online',healthWarning?'ATENÇÃO':'NORMAL');
-		const qosWanProfiles=sqmWanProfiles(data), qe=qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].enabled==='1');}), qosToggle=document.getElementById('ex-qos-toggle'), qosToggleState=document.getElementById('ex-qos-toggle-state');
+		const qosWanProfiles=sqmWanProfiles(data), qe=(typeof this.isGamerSqmEnabled==='function')?this.isGamerSqmEnabled(data):qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].enabled==='1');}), qosToggle=document.getElementById('ex-qos-toggle'), qosToggleState=document.getElementById('ex-qos-toggle-state');
 		const wfToggle=document.getElementById('ex-qos-waveform-aplus-toggle'), wfToggleState=document.getElementById('ex-qos-waveform-aplus-state');
 		const isWfAplus=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].waveform_aplus==='0');});
 		const gpToggle=document.getElementById('ex-qos-gaming-ports-toggle'), gpToggleState=document.getElementById('ex-qos-gaming-ports-state');
 		const isGamingPorts=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].gaming_ports==='0');})&&!((data.equipeDashboardConfig&&data.equipeDashboardConfig.settings&&data.equipeDashboardConfig.settings.sqm_gaming_ports==='0'));
 		const psToggle=document.getElementById('ex-qos-packet-steering-toggle'), psToggleState=document.getElementById('ex-qos-packet-steering-state');
 		const isPacketSteering=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].packet_steering==='0');})&&!((data.equipeDashboardConfig&&data.equipeDashboardConfig.settings&&data.equipeDashboardConfig.settings.sqm_packet_steering==='0'));
+		if (typeof this.syncGamerSqmUi === 'function') this.syncGamerSqmUi(data);
 		const clatWarnEl=document.getElementById('ex-qos-clat-warning');
 		const curIpv6Mode=(data.equipeDashboardConfig&&data.equipeDashboardConfig.ipv6&&data.equipeDashboardConfig.ipv6.mode)||'';
 		if(clatWarnEl)clatWarnEl.style.display=(!isSatelliteOrAp(data)&&curIpv6Mode==='ipv6_clat')?'flex':'none';
@@ -3107,8 +3255,8 @@ const lifecycleMethods = {
 			setPill('ex-qos-status',qe?'online':'standby',qe?(isHfscEngine?'ATIVO • HFSC + FQ-CoDel':'ATIVO • CAKE'):'DESLIGADO');
 			const qosCardHeading=document.getElementById('ex-qos-card-heading');
 			if(qosCardHeading)qosCardHeading.textContent=isHfscEngine?'SQM / QoS (HFSC + FQ-CoDel Turbo)':'SQM / QoS (CAKE Layer Cake)';
-			if(qosToggle){qosToggle.checked=qe;qosToggle.disabled=false;}
-			if(qosToggleState)qosToggleState.textContent=qe?'Ligado':'Desativado';
+			if(qosToggle&&!this._sqmToggleBusy){qosToggle.checked=qe;qosToggle.disabled=false;}
+			if(qosToggleState&&!this._sqmToggleBusy)qosToggleState.textContent=qe?'Ligado':'Desativado';
 			if(wfToggle&&!wfToggle.disabled){wfToggle.checked=isWfAplus;}
 			if(wfToggleState){wfToggleState.textContent=isWfAplus?'Sobrepõe Ajustes':'Manual';wfToggleState.style.color=isWfAplus?'#34d399':'#94a3b8';}
 			if(gpToggle&&!gpToggle.disabled){gpToggle.checked=isGamingPorts;}
@@ -5348,16 +5496,32 @@ const devicesMethods = {
 const networkMethods = {
 	updateWan: function(prefix, i, d, physical, m, ping, cfg, daily) {
 		let phy=(physical&&Object.keys(physical).length)?physical:d;
-		if(!phy.carrier && this.currentData && this.currentData.hardwareInfo && this.currentData.hardwareInfo.ports){
-			const hwPorts=this.currentData.hardwareInfo.ports;
-			const hwMatch=hwPorts[i.device] || hwPorts[cfg.device] || (prefix==='ex-wan1'?(hwPorts.wan||hwPorts.wan1):null);
-			if(hwMatch && hwMatch.carrier){
-				phy=Object.assign({},phy,{carrier:true, speed:hwMatch.speed||phy.speed, duplex:hwMatch.duplex||phy.duplex});
-			}
+		const physKey = (cfg && (cfg.ark_phys_port || cfg.device)) || (i && i.device) || (prefix === 'ex-wan1' ? 'wan' : '');
+		const hwMeta = this.currentData ? getPortMeta(this.currentData, physKey) : null;
+		if(!phy.carrier && hwMeta && hwMeta.carrier){
+			phy=Object.assign({},phy,{carrier:true, speed:hwMeta.speed||phy.speed, speed_mbps:hwMeta.speed_mbps||phy.speed_mbps, duplex:hwMeta.duplex||phy.duplex, max_speed:hwMeta.max_speed, max_speed_mbps:hwMeta.max_speed_mbps, link_degraded:hwMeta.link_degraded});
 		}
 		const netValues = values((this.currentData||{}).networkConfig);
 		const isWanToLan = !!(netValues.autowan && String(netValues.autowan.wan_to_lan) === '1');
 		const isWanPromoted = !!(netValues.autowan && String(netValues.autowan.wan_promoted) === '1');
+		const isAllLan = !!(prefix === 'ex-wan1' && netValues.ark_ports && String(netValues.ark_ports.wan1_disabled) === '1');
+		if (isAllLan) {
+			setPill(prefix+'-status','standby',_t('TODAS EM LAN'));
+			text(prefix+'-mode',_t('WAN1 desativada (Todas as portas em LAN)'));
+			text(prefix+'-ip','—');
+			text(prefix+'-ipv6','—');
+			text(prefix+'-gateway','—');
+			text(prefix+'-mask','—');
+			text(prefix+'-dns','—');
+			text(prefix+'-link',_t('Operando na rede local (LAN)'));
+			text(prefix+'-latency','—');
+			text(prefix+'-latency-target','—');
+			text(prefix+'-rx-day','—');
+			text(prefix+'-tx-day','—');
+			text(prefix+'-session','—');
+			text(prefix+'-uptime','—');
+			return;
+		}
 		if (prefix === 'ex-wan1' && isWanToLan && !isWanPromoted) {
 			setPill(prefix+'-status','standby','EM REDE LOCAL (LAN)');
 			text(prefix+'-mode','Operando como LAN (Auto-Sensing)');
@@ -5377,7 +5541,12 @@ const networkMethods = {
 		}
 		const mwanInterfaces=((this.currentData||{}).mwan||{}).interfaces||{}, mwanRunning=Object.keys(mwanInterfaces).some(function(k){return !!mwanInterfaces[k].running;}), online=!!i.up&&(!mwanRunning||(m&&(m.status==='online'||m.status==='unknown'||!m.running))), disabled=!phy.carrier||(mwanRunning&&m&&m.status==='disabled');
 		setPill(prefix+'-status',online?'online':(disabled?'standby':'offline'),online?'ONLINE':(disabled?'SEM CABO':'OFFLINE'));
-		const a=i['ipv4-address']&&i['ipv4-address'][0], speed=String(phy.speed||'').match(/[0-9]+/), full=String(phy.speed||'').toUpperCase().indexOf('F')>=0, link=phy.carrier?(speed?speed[0]+' Mbps'+(full?' • Full duplex':''):'conectado'):(i.up?'interface ativa':'sem link'), stats=d.statistics||{};
+		const a=i['ipv4-address']&&i['ipv4-address'][0], speed=String(phy.speed_mbps||phy.speed||'').match(/[0-9]+/), actMbps=speed?Number(speed[0]):0, full=String(phy.duplex||phy.speed||'').toUpperCase().indexOf('FULL')>=0||String(phy.speed||'').toUpperCase().indexOf('F')>=0;
+		const maxSpd=(hwMeta&&hwMeta.max_speed)||phy.max_speed||'1G';
+		const maxMbps=(hwMeta&&hwMeta.max_speed_mbps)||0;
+		const degraded=!!(phy.carrier && actMbps>0 && maxMbps>0 && actMbps<maxMbps);
+		const spdHuman=actMbps>0?(formatPortSpeedMbps(actMbps)||(actMbps+' Mbps')):'conectado';
+		const link=phy.carrier?(spdHuman+(full?' • Full':'')+(degraded?' ⚠️':'')+' (Máx '+maxSpd+')'):(i.up?('interface ativa (Máx '+maxSpd+')'):('sem cabo (Máx '+maxSpd+')')), stats=d.statistics||{};
 		let ip6Str = '—';
 		const ip6Arr = i['ipv6-address'];
 		if (Array.isArray(ip6Arr) && ip6Arr.length > 0) {
@@ -5418,9 +5587,14 @@ const networkMethods = {
 		text(prefix+'-mode',wanProtoLabel(i,cfg)); text(prefix+'-ip',a?a.address:'—'); text(prefix+'-ipv6',ip6Str); text(prefix+'-gateway',wanGateway(i)); text(prefix+'-mask',a?cidrMask(a.mask):'—'); text(prefix+'-dns',wanDns(i)); text(prefix+'-link',link); text(prefix+'-latency-target',pTargetLabel); text(prefix+'-latency',(online&&ping!=null)?ping.toFixed(0)+' ms':(online?(isInitPing?'Medindo…':'Tempo esgotado'):'—')); text(prefix+'-rx-day',daily?formatBytes(daily.rx):'Coletando…'); text(prefix+'-tx-day',daily?formatBytes(daily.tx):'Coletando…'); text(prefix+'-session','↓ '+formatBytes(Number(stats.rx_bytes)||0)+'  •  ↑ '+formatBytes(Number(stats.tx_bytes)||0)); text(prefix+'-uptime',i.up?formatUptime(i.uptime):'—');
 	},
 	updateLan: function(prefix, device) {
-		const connected=!!device.carrier, speed=String(device.speed||'').match(/[0-9]+/), stats=device.statistics||{}, full=String(device.speed||'').toUpperCase().indexOf('F')>=0;
+		const connected=!!device.carrier, speed=String(device.speed_mbps||device.speed||'').match(/[0-9]+/), actMbps=speed?Number(speed[0]):0, stats=device.statistics||{}, full=String(device.speed||'').toUpperCase().indexOf('F')>=0;
+		const maxSpd = device.max_speed || '1G';
+		const degraded = !!device.link_degraded;
 		setPill(prefix+'-status',connected?'online':'standby',connected?'CONECTADA':'SEM CABO');
-		text(prefix+'-speed',connected?(speed?speed[0]+' Mbps':'conectada'):'—');
+		const speedLabel = connected
+			? ((actMbps>0?(formatPortSpeedMbps(actMbps)||(actMbps+' Mbps')):'conectada') + (degraded ? ' ⚠️' : '') + ' (Máx ' + maxSpd + ')')
+			: ('— (Máx ' + maxSpd + ')');
+		text(prefix+'-speed', speedLabel);
 		text(prefix+'-duplex',connected?(device.duplex?String(device.duplex):(full?'Full duplex':'Automático')):'—');
 		text(prefix+'-rx',connected?formatBytes(stats.rx_bytes):'—'); text(prefix+'-tx',connected?formatBytes(stats.tx_bytes):'—');
 	},
@@ -5716,10 +5890,136 @@ const networkMethods = {
 				ui.addNotification(null, E('p', {}, [e.message || String(e)]), 'danger');
 			}, this));
 	},
-	toggleSqm: function(input){
+	isGamerSqmEnabled: function(data) {
+		const d = data || this.currentData || {};
+		if (isSatelliteOrAp(d)) return false;
+		const ed = d.equipeDashboardConfig || {};
+		if (ed.sqm && (ed.sqm.user_disabled === '1' || ed.sqm.user_removed === '1')) return false;
+		const sqm = values(d.sqm);
+		return sqmWanProfiles(d).some(function(profile) {
+			return !!(sqm[profile.section] && sqm[profile.section].enabled === '1');
+		});
+	},
+	syncGamerSqmUi: function(data) {
+		const d = data || this.currentData || {};
+		const isSat = isSatelliteOrAp(d);
+		const sqmFeat = (typeof this.feature === 'function') ? this.feature('sqm') : {};
+		const sqmInstalled = !!sqmFeat.installed;
+		const qe = this.isGamerSqmEnabled(d);
+		if (this.capabilities && this.capabilities.features && this.capabilities.features.sqm) {
+			this.capabilities.features.sqm.active = qe;
+			this.capabilities.features.sqm.user_disabled = !qe;
+		}
+		if (typeof window !== 'undefined' && window._arkCapabilities && window._arkCapabilities.features && window._arkCapabilities.features.sqm) {
+			window._arkCapabilities.features.sqm.active = qe;
+			window._arkCapabilities.features.sqm.user_disabled = !qe;
+		}
+		const sqm = values(d.sqm);
+		const profiles = sqmWanProfiles(d);
+		const isHfsc = profiles.some(function(p) {
+			const q = sqm[p.section];
+			return !!(q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
+		});
+		const activeQueue = profiles.map(function(p) { return sqm[p.section]; }).find(function(q) { return q && q.enabled === '1'; }) || (profiles[0] && sqm[profiles[0].section]) || {};
+		const dlText = kbpsToMbpsInput(activeQueue.download);
+		const ulText = kbpsToMbpsInput(activeQueue.upload);
+		const rateSummary = (dlText || ulText) ? ((dlText || '0') + ' / ' + (ulText || '0') + ' Mbps') : _t('Ativo na WAN');
+
+		const heroBtn = document.getElementById('ex-hero-gamer-sqm-btn');
+		if (heroBtn) {
+			if (isSat || !sqmInstalled) {
+				heroBtn.style.setProperty('display', 'none', 'important');
+			} else {
+				heroBtn.style.removeProperty('display');
+			}
+			if (!this._sqmToggleBusy) {
+				heroBtn.disabled = false;
+				heroBtn.classList.remove('is-busy');
+				heroBtn.classList.toggle('is-active', qe);
+				heroBtn.classList.toggle('is-off', !qe);
+				heroBtn.setAttribute('aria-pressed', qe ? 'true' : 'false');
+				heroBtn.title = qe
+					? _t('Modo Gamer SQM ligado: filas ativas. Toque para pausar o SQM e voltar à aceleração de hardware.')
+					: _t('Modo Gamer SQM desligado (hardware nativo). Toque para ligar o SQM configurado.');
+				const lblEl = heroBtn.querySelector('.ex-hero-gamer-label');
+				if (lblEl) lblEl.textContent = '🎮 ' + _t('Modo Gamer SQM');
+				const stEl = document.getElementById('ex-hero-gamer-state');
+				if (stEl) stEl.textContent = qe ? 'ON' : 'OFF';
+			}
+		}
+		const heroChip = document.getElementById('ex-gamer-sqm-top');
+		if (heroChip) {
+			heroChip.style.display = (!isSat && sqmInstalled && qe) ? 'inline-flex' : 'none';
+			const engEl = document.getElementById('ex-hero-gamer-top-engine');
+			if (engEl) engEl.textContent = isHfsc ? 'HFSC + FQ-CoDel Turbo' : 'CAKE Layer Cake';
+			const rateEl = document.getElementById('ex-hero-gamer-top-rates');
+			if (rateEl) rateEl.textContent = rateSummary;
+		}
+		const badgeEl = document.getElementById('ex-qos-gamer-badge');
+		if (badgeEl) {
+			badgeEl.className = 'ex-qos-gamer-pill ' + (qe ? 'is-active' : 'is-off');
+			badgeEl.textContent = isSat ? 'MESTRE GERENCIA' : (qe ? _t('🟢 MODO GAMER ATIVO') : _t('⚡ HARDWARE NATIVO (PAUSADO)'));
+		}
+	},
+	_executeGamerSqmToggle: function(desired) {
+		if (this._sqmToggleBusy) return Promise.resolve(false);
+		this._sqmToggleBusy = true;
+		const heroBtn = document.getElementById('ex-hero-gamer-sqm-btn');
+		const qosToggle = document.getElementById('ex-qos-toggle');
+		const qosToggleState = document.getElementById('ex-qos-toggle-state');
+		if (heroBtn) {
+			heroBtn.disabled = true;
+			heroBtn.classList.add('is-busy');
+			const lblEl = heroBtn.querySelector('.ex-hero-gamer-label');
+			if (lblEl) lblEl.textContent = desired ? ('⏳ ' + _t('Ativando…')) : ('⏳ ' + _t('Pausando…'));
+		}
+		if (qosToggle) qosToggle.disabled = true;
+		if (qosToggleState) qosToggleState.textContent = desired ? _t('Ativando…') : _t('Pausando…');
+
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['sqm-toggle', desired ? '1' : '0'])
+			.then(L.bind(function(res) {
+				res = res || {};
+				if (res.code) throw new Error(res.stderr || _t('Falha ao alterar o Modo Gamer SQM'));
+				return this.triggerImmediateRefresh(null, 'info', true, true);
+			}, this))
+			.then(L.bind(function() {
+				this._sqmToggleBusy = false;
+				const actual = this.isGamerSqmEnabled(this.currentData);
+				this.syncGamerSqmUi(this.currentData);
+				if (qosToggle) {
+					qosToggle.disabled = false;
+					qosToggle.checked = actual;
+				}
+				if (qosToggleState) qosToggleState.textContent = actual ? 'Ligado' : 'Desativado';
+				if (actual !== desired) {
+					ui.addNotification(null, E('p', {}, [
+						'⚠️ ' + _t('O estado real do SQM no roteador não confirmou a alteração solicitada.')
+					]), 'warning');
+					return false;
+				}
+				const msg = actual
+					? ('🎮 ' + _t('Modo Gamer SQM ativado!'))
+					: ('⚡ ' + _t('Modo Gamer SQM desligado! Otimização de hardware restaurada.'));
+				ui.addNotification(null, E('p', {}, [msg]), 'info');
+				return true;
+			}, this))
+			.catch(L.bind(function(e) {
+				this._sqmToggleBusy = false;
+				this.syncGamerSqmUi(this.currentData);
+				if (qosToggle) {
+					qosToggle.disabled = false;
+					qosToggle.checked = this.isGamerSqmEnabled(this.currentData);
+				}
+				if (qosToggleState) qosToggleState.textContent = (qosToggle && qosToggle.checked) ? 'Ligado' : 'Desativado';
+				if (reloadAfterExpectedDisconnect(e, 'Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…', 4200)) return false;
+				ui.addNotification(null, E('p', {}, [e.message || String(e)]), 'danger');
+				return false;
+			}, this));
+	},
+	setGamerSqmState: function(desired) {
 		if (isSatelliteOrAp(this.currentData)) {
-			input.checked = false;
-			input.disabled = true;
+			const qosToggle = document.getElementById('ex-qos-toggle');
+			if (qosToggle) { qosToggle.checked = false; qosToggle.disabled = true; }
 			ui.showModal(_t('Blindagem de Ponto de Acesso'), [
 				E('div', { class: 'alert-message warning' }, [
 					E('p', { style: 'margin-bottom: 8px; font-weight: 600;' }, [
@@ -5733,109 +6033,77 @@ const networkMethods = {
 					E('button', { class: 'btn cbi-button cbi-button-neutral', 'click': closeModal }, ['Entendido'])
 				])
 			]);
-			return;
+			return Promise.resolve(false);
 		}
-		const desired=!!input.checked;input.checked=!desired;
-		const isEconomic = this.isEconomicHardware ? this.isEconomicHardware(this.currentData) : false;
-		const hw = (this.currentData && this.currentData.hardwareInfo) || (this.capabilities && this.capabilities.hardware) || {};
-		const silicon = hw.silicon || {};
-		const hasHwOffload = !!silicon.hw_offload_capable;
-		const cpuModel = (hw.cpu && (hw.cpu.model || hw.cpu.arch)) || 'Single-Core';
-		const title = desired ? (isEconomic ? _t('⚠️ Atenção: Impacto de CPU em Hardware Econômico') : _t('Ativar SQM / CAKE')) : _t('Desativar SQM / CAKE');
-		const elements = [];
-		let timer = null;
+		if (this._sqmToggleBusy) return Promise.resolve(false);
 
+		const isEconomic = this.isEconomicHardware ? this.isEconomicHardware(this.currentData) : false;
+		if (!desired || !isEconomic) {
+			return this._executeGamerSqmToggle(!!desired);
+		}
+
+		const hw = (this.currentData && this.currentData.hardwareInfo) || (this.capabilities && this.capabilities.hardware) || {};
+		const cpuModel = (hw.cpu && (hw.cpu.model || hw.cpu.arch)) || 'Single-Core';
+		let timer = null;
 		const clearSqmTimer = function() {
 			if (timer) {
 				window.clearInterval(timer);
 				timer = null;
 			}
 		};
-
-		if (desired) {
-			if (isEconomic) {
-				elements.push(E('div', { class: 'alert-message warning', style: 'margin-bottom: 12px; font-size: 13px; line-height: 1.55;' }, [
-					E('strong', { style: 'display: block; margin-bottom: 6px; font-size: 14px;' }, [
-						'⚠️ ' + _t('Processador de 1 Núcleo / MIPS Detectado') + ' (' + cpuModel + ')'
-					]),
-					E('p', { style: 'margin: 0 0 8px 0;' }, [
-						_t('O algoritmo CAKE roda via software e nesta CPU é recomendado para conexões de até ~80–100 Mbps. Em planos mais rápidos (200M, 500M+), o SQM causará gargalo de CPU a 100% e limitará a velocidade do seu link.')
-					]),
-					E('div', { style: 'padding: 8px 10px; background: rgba(0,0,0,0.18); border-radius: 6px; border-left: 3px solid #3b82f6;' }, [
-						E('strong', { style: 'color: #60a5fa;' }, ['💡 ' + _t('Dica Recomendada:') + ' ']),
-						_t('Se o seu plano for de alta velocidade e você quiser eliminar lag em jogos (Bufferbloat), ative e defina o Download em 0 (ilimitado) em "Editar limites" para moldar apenas o Upload, mantendo a CPU livre.')
-					])
-				]));
-			} else if (hasHwOffload) {
-				elements.push(E('div', { class: 'alert-message info', style: 'margin-bottom: 12px; font-size: 12.5px; line-height: 1.5;' }, [
-					E('strong', { style: 'display: block; margin-bottom: 4px;' }, [
-						'⚡ ' + _t('Hardware Moderno com Aceleração em Silício')
-					]),
-					_t('Ao ativar o SQM / CAKE, o acelerador de pacotes em silício (Hardware PPE) operará em modo híbrido/software. Isso permite que cada pacote seja inspecionado para combater bufferbloat, com total capacidade na sua CPU multicore.')
-				]));
-			} else {
-				elements.push(E('p', { class: 'alert-message warning' }, [
-					_t('O SQM será ligado nas filas configuradas e o serviço será reiniciado. A internet pode pausar por alguns segundos.')
-				]));
-			}
-		} else {
-			elements.push(E('p', {class:'alert-message warning'}, [_t('O SQM será desligado e o serviço será reiniciado. A internet pode pausar por alguns segundos.')]));
-		}
-
 		const confirmBtn = E('button', {
-			class: 'btn cbi-button ' + (desired ? 'cbi-button-positive' : 'cbi-button-negative'),
+			class: 'btn cbi-button cbi-button-positive',
 			style: 'font-weight: bold;',
-			disabled: (desired && isEconomic) ? '' : null
-		}, [(desired && isEconomic) ? _t('Aguarde 3 s') : _t('Confirmar')]);
+			disabled: ''
+		}, [_t('Aguarde 3 s')]);
 
-		if (desired && isEconomic) {
-			const started = Date.now();
-			timer = window.setInterval(function() {
-				const left = Math.ceil((3000 - (Date.now() - started)) / 1000);
-				if (left > 0) {
-					confirmBtn.textContent = _t('Aguarde') + ' ' + left + ' s';
-					return;
-				}
-				clearSqmTimer();
-				confirmBtn.removeAttribute('disabled');
-				confirmBtn.disabled = false;
-				confirmBtn.textContent = '⚠️ ' + _t('Estou ciente e quero ativar SQM');
-			}, 100);
-		}
-
-		const cancelBtn = E('button', {
-			class: 'btn cbi-button cbi-button-neutral',
-			click: function() {
-				clearSqmTimer();
-				closeModal();
+		const started = Date.now();
+		timer = window.setInterval(function() {
+			const left = Math.ceil((3000 - (Date.now() - started)) / 1000);
+			if (left > 0) {
+				confirmBtn.textContent = _t('Aguarde') + ' ' + left + ' s';
+				return;
 			}
-		}, [_t('Cancelar')]);
-
-		confirmBtn.addEventListener('click', L.bind(function(ev){
 			clearSqmTimer();
-			const btn = ev.currentTarget;
-			btn.disabled = true;
-			btn.textContent = _t('Aplicando…');
-			const actions = [fs.exec('/usr/sbin/equipe-dashboard-control', ['sqm-toggle', desired?'1':'0'])];
-			return Promise.all(actions).then(L.bind(function(r){
-				const res = r[0] || {};
-				if(res.code) throw new Error(res.stderr || 'Falha ao alterar o SQM');
-				const msg = desired ? 'SQM ativado com sucesso!' : (isGamerActive ? 'SQM desativado. Modo Gamer desligado e perfil retornado ao Modo Padrão.' : 'SQM desativado com sucesso!');
-				closeModal();
-				this.triggerImmediateRefresh(msg, 'info');
-			}, this)).catch(function(e){
-				btn.removeAttribute('disabled');
-				btn.disabled = false;
-				btn.textContent = desired ? (isEconomic ? '⚠️ ' + _t('Estou ciente e quero ativar SQM') : _t('Confirmar')) : (isGamerActive ? _t('Desativar SQM e Desligar Gamer') : _t('Confirmar'));
-				if(reloadAfterExpectedDisconnect(e,'Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…',4200))return;
-				ui.addNotification(null, E('p', {}, [e.message]), 'danger');
-			});
+			confirmBtn.removeAttribute('disabled');
+			confirmBtn.disabled = false;
+			confirmBtn.textContent = '⚠️ ' + _t('Estou ciente e quero ativar SQM');
+		}, 100);
+
+		confirmBtn.addEventListener('click', L.bind(function() {
+			clearSqmTimer();
+			closeModal();
+			this._executeGamerSqmToggle(true);
 		}, this));
 
-		elements.push(E('div', { class: 'right', style: 'margin-top: 14px;' }, [
-			cancelBtn, ' ', confirmBtn
-		]));
-		ui.showModal(title, elements);
+		ui.showModal(_t('⚠️ Atenção: Impacto de CPU em Hardware Econômico'), [
+			E('div', { class: 'alert-message warning', style: 'margin-bottom: 12px; font-size: 13px; line-height: 1.55;' }, [
+				E('strong', { style: 'display: block; margin-bottom: 6px; font-size: 14px;' }, [
+					'⚠️ ' + _t('Processador de 1 Núcleo / MIPS Detectado') + ' (' + cpuModel + ')'
+				]),
+				E('p', { style: 'margin: 0 0 8px 0;' }, [
+					_t('O algoritmo CAKE roda via software e nesta CPU é recomendado para conexões de até ~80–100 Mbps. Em planos mais rápidos (200M, 500M+), o SQM causará gargalo de CPU a 100% e limitará a velocidade do seu link.')
+				]),
+				E('div', { style: 'padding: 8px 10px; background: rgba(0,0,0,0.18); border-radius: 6px; border-left: 3px solid #3b82f6;' }, [
+					E('strong', { style: 'color: #60a5fa;' }, ['💡 ' + _t('Dica Recomendada:') + ' ']),
+					_t('Se o seu plano for de alta velocidade e você quiser eliminar lag em jogos (Bufferbloat), ative e defina o Download em 0 (ilimitado) em "Editar limites" para moldar apenas o Upload, mantendo a CPU livre.')
+				])
+			]),
+			E('div', { class: 'right', style: 'margin-top: 14px;' }, [
+				E('button', {
+					class: 'btn cbi-button cbi-button-neutral',
+					click: function() { clearSqmTimer(); closeModal(); }
+				}, [_t('Cancelar')]),
+				' ',
+				confirmBtn
+			])
+		]);
+		return Promise.resolve(true);
+	},
+	toggleSqm: function(input){
+		const desired = !!(input && input.checked);
+		if (input) input.checked = !desired;
+		return this.setGamerSqmState(desired);
 	},
 	selectSqmEngine: function(engine) {
 		if (isSatelliteOrAp(this.currentData)) return Promise.resolve();
@@ -5923,7 +6191,7 @@ const networkMethods = {
 					stateEl.style.color = desired ? '#34d399' : '#94a3b8';
 				}
 				const msg = desired
-					? '🏆 Modo A+ Waveform ativado! Ajustes manuais sobrepostos com a calibragem oficial ARK (memlimit progressivo, Cobalt AQM 2.5ms/50ms, besteffort ingress, diffserv4 no-ack-filter, WAN DSCP Wash & Wi-Fi AQL).'
+					? '🏆 Modo A+ Waveform ativado! Ajustes manuais sobrepostos com a calibragem oficial ARK (memlimit progressivo, Cobalt AQM, Ingress adaptativo por CPU, diffserv4 no-ack-filter, WAN DSCP Wash & Wi-Fi AQL).'
 					: 'Modo A+ Waveform desativado. Os parâmetros avançados do CAKE agora podem ser customizados manualmente.';
 				this.triggerImmediateRefresh(msg, 'info');
 			}, this))
@@ -6054,10 +6322,18 @@ const networkMethods = {
 				const q = sqm[p.section];
 				return q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos');
 			})) ? 'hfsc_fq_codel' : 'cake';
+			const cakeCutoffMbps = parseInt(audit.cake_ingress_cutoff_mbps, 10) || 330;
+			const firstQueueMode = (profiles[0] && sqm[profiles[0].section] && sqm[profiles[0].section].cake_ingress_mode) || '';
+			const initialCakeIngressMode = (audit.cake_ingress_mode === 'turbo' || audit.cake_ingress_mode === 'full' || audit.cake_ingress_mode === 'auto')
+				? audit.cake_ingress_mode
+				: ((firstQueueMode === 'turbo' || firstQueueMode === 'full' || firstQueueMode === 'auto') ? firstQueueMode : 'auto');
+			let updateCakeIngressHint = function() {};
+			let cakeIngressModeBanner = null;
 
 			const editors=profiles.map(function(profile){
 				const queue=sqm[profile.section]||{},enabled=E('input',{type:'checkbox'}),download=field(profile.label+' download',queue.download),upload=field(profile.label+' upload',queue.upload);
 				enabled.checked=queue.enabled==='1';
+				download.node.addEventListener('input', function() { updateCakeIngressHint(); });
 
 				// 1. Download Calculator
 				const calcDownInput = E('input', {
@@ -6081,6 +6357,7 @@ const networkMethods = {
 						if (nominal > 0) {
 							const discounted = Math.round(nominal * 0.875 * 10) / 10;
 							download.node.value = discounted;
+							updateCakeIngressHint();
 							calcDownNotice.style.color = '#10b981';
 							calcDownNotice.textContent = '✓ ' + discounted + ' Mbps aplicado ao Download (-12,5% contra Bufferbloat).';
 						}
@@ -6177,7 +6454,7 @@ const networkMethods = {
 				const aplusLockBadge = E('div', {
 					style: 'display: ' + (initialWaveformAplus ? 'block' : 'none') + '; padding: 6px 10px; border-radius: 8px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35); color: #34d399; font-size: 11.5px; font-weight: 600;'
 				}, [
-					'🔒 Parâmetros sobrepostos pelo Modo A+ Waveform (memlimit ' + cakeMemlimit + ', Cobalt AQM 2.5ms/5ms, besteffort ingress, diffserv4 no-ack-filter). Desative o Modo A+ acima se quiser customizar manualmente.'
+					'🔒 Parâmetros sobrepostos pelo Modo A+ Waveform (memlimit ' + cakeMemlimit + ', Cobalt AQM, Ingress adaptativo por CPU, diffserv4 no-ack-filter). Desative o Modo A+ acima se quiser customizar manualmente.'
 				]);
 
 				const advancedDetails = E('details', { style: 'margin-top: 12px; padding: 12px 14px; background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px;' }, [
@@ -6208,7 +6485,7 @@ const networkMethods = {
 							]),
 							E('label', { style: 'display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;' }, [
 								chkDiffserv,
-								E('span', {}, [E('strong', {}, ['Diffserv 4-Tiers (diffserv4 no Upload / besteffort no Download): ']), 'Priorização automática no Upload e fila unificada de alta vazão no Download.'])
+								E('span', {}, [E('strong', {}, ['Diffserv 4-Tiers (Upload + Download adaptativo): ']), 'Priorização completa no Upload e controle adaptativo por CPU no Download.'])
 							])
 						])
 					])
@@ -6317,7 +6594,7 @@ const networkMethods = {
 							}, ['🔗 Abrir Teste Waveform Bufferbloat ↗'])
 						]),
 						E('small', { class: 'ex-muted', style: 'display: block; margin-top: 3px; line-height: 1.4;' }, [
-							'Quando ativo, sobrepõe os ajustes manuais do usuário com todas as otimizações oficiais ARK (memlimit ' + cakeMemlimit + ', Cobalt AQM 2.5ms/50ms rtt 50ms, besteffort ingress, diffserv4 no-ack-filter, WAN DSCP Wash e Wi-Fi AQL).'
+							'Quando ativo, sobrepõe os ajustes manuais do usuário com todas as otimizações oficiais ARK (memlimit ' + cakeMemlimit + ', Cobalt AQM, Ingress adaptativo por CPU, diffserv4 no-ack-filter, WAN DSCP Wash e Wi-Fi AQL).'
 						])
 					]),
 					E('div', { class: 'ex-device-switch-control' }, [
@@ -6480,6 +6757,9 @@ const networkMethods = {
 				modalEngineActiveBadge.style.background = isHfsc ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)';
 				modalEngineActiveBadge.style.color = isHfsc ? '#38bdf8' : '#34d399';
 				modalEngineActiveBadge.style.border = '1px solid ' + (isHfsc ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)');
+				if (cakeIngressModeBanner) {
+					cakeIngressModeBanner.style.display = isHfsc ? 'none' : 'block';
+				}
 			};
 			updateModalEngineButtons();
 
@@ -6516,6 +6796,73 @@ const networkMethods = {
 					modalBtnHfsc
 				]),
 				engineComparisonGuide
+			]);
+
+			const modalCakeIngressSelect = E('select', {
+				class: 'cbi-input-select',
+				style: 'width: 100%; margin-top: 8px; min-height: 40px;',
+				change: function() { updateCakeIngressHint(); }
+			}, [
+				E('option', { value: 'auto' }, [_t('Automático por Hardware (Recomendado)')]),
+				E('option', { value: 'turbo' }, [_t('Alto Desempenho / Menos CPU (besteffort flows)')]),
+				E('option', { value: 'full' }, [_t('Isolamento Completo (diffserv4 + por aparelho)')])
+			]);
+			modalCakeIngressSelect.value = initialCakeIngressMode;
+
+			const cakeIngressHintText = E('div', { style: 'margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.24); border-left: 3px solid #34d399; font-size: 11.5px; line-height: 1.45; color: #e2e8f0;' }, []);
+
+			updateCakeIngressHint = function() {
+				const mode = modalCakeIngressSelect.value || 'auto';
+				const maxDown = editors.reduce(function(mx, ed) {
+					const v = parseFloat(ed.download && ed.download.node ? ed.download.node.value : 0) || 0;
+					return v > mx ? v : mx;
+				}, 0);
+				cakeIngressHintText.innerHTML = '';
+				if (mode === 'turbo') {
+					cakeIngressHintText.style.borderLeftColor = '#38bdf8';
+					cakeIngressHintText.appendChild(E('span', {}, [
+						E('strong', { style: 'color: #38bdf8;' }, [_t('Modo Turbo ativo:') + ' ']),
+						_t('usa besteffort flows no Download em qualquer velocidade para reduzir CPU/IRQ e liberar mais banda.'),
+						' ',
+						_t('Jogos e VoIP continuam com prioridade para pacotes pequenos (sparse flow boost).')
+					]));
+				} else if (mode === 'full') {
+					cakeIngressHintText.style.borderLeftColor = '#fbbf24';
+					cakeIngressHintText.appendChild(E('span', {}, [
+						E('strong', { style: 'color: #fbbf24;' }, [_t('Isolamento Completo ativo:') + ' ']),
+						_t('força diffserv4 + dual-dsthost no Download para dividir banda por aparelho mesmo acima do corte.'),
+						maxDown > cakeCutoffMbps ? (' ⚠️ ' + _t('Velocidade acima do corte da CPU:') + ' ' + maxDown + ' > ' + cakeCutoffMbps + ' Mbps.') : ''
+					]));
+				} else {
+					cakeIngressHintText.style.borderLeftColor = '#34d399';
+					const willUseTurbo = maxDown > cakeCutoffMbps;
+					cakeIngressHintText.appendChild(E('span', {}, [
+						E('strong', { style: 'color: #34d399;' }, [_t('Inteligente por Hardware:') + ' ']),
+						_t('usa diffserv4 + por aparelho até o corte da CPU e muda para besteffort flows acima disso.'),
+						' ',
+						E('strong', {}, [
+							(maxDown > 0 ? (maxDown + ' Mbps → ') : '') +
+							(willUseTurbo ? _t('Ativo agora: Alto Desempenho (besteffort flows)') : _t('Ativo agora: Isolamento Completo (diffserv4)'))
+						])
+					]));
+				}
+			};
+			updateCakeIngressHint();
+
+			cakeIngressModeBanner = E('div', {
+				style: 'display: ' + (selectedModalEngine === 'hfsc_fq_codel' ? 'none' : 'block') + '; margin-bottom: 14px; padding: 12px 14px; border-radius: 12px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(52, 211, 153, 0.30);'
+			}, [
+				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;' }, [
+					E('strong', { style: 'color: #34d399; font-size: 13.5px;' }, ['⚡ ' + _t('Modo de Download do CAKE (Ingress Inteligente)')]),
+					E('span', { style: 'font-size: 11px; font-weight: 700; color: #6ee7b7; padding: 3px 9px; border-radius: 999px; background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.32); white-space: nowrap;' }, [
+						_t('Corte da CPU:') + ' ' + cakeCutoffMbps + ' Mbps'
+					])
+				]),
+				modalCakeIngressSelect,
+				cakeIngressHintText,
+				E('small', { class: 'ex-muted', style: 'display: block; margin-top: 6px; font-size: 11px; line-height: 1.35;' }, [
+					_t('Afeta apenas o Download. O Upload mantém sempre diffserv4 + dual-srchost para proteger jogos e chamadas.')
+				])
 			]);
 
 			const modalGamingPortsInput = E('input', {
@@ -6676,6 +7023,7 @@ const networkMethods = {
 					])
 				]),
 				modalEngineBanner,
+				cakeIngressModeBanner,
 				waveformAplusBanner,
 				gamingPortsBanner,
 				packetSteeringBanner,
@@ -6687,7 +7035,7 @@ const networkMethods = {
 				guestSection,
 				E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(ev){
 			const btn = ev.currentTarget;
-			const args=['sqm-save-v2', 'waveform_aplus=' + (modalWaveformInput.checked ? '1' : '0'), 'sqm_engine=' + selectedModalEngine, 'gaming_ports=' + (modalGamingPortsInput.checked ? '1' : '0'), 'packet_steering=' + (modalPacketSteeringInput.checked ? '1' : '0')];let invalid=false;
+			const args=['sqm-save-v2', 'waveform_aplus=' + (modalWaveformInput.checked ? '1' : '0'), 'sqm_engine=' + selectedModalEngine, 'cake_ingress_mode=' + (modalCakeIngressSelect.value || 'auto'), 'gaming_ports=' + (modalGamingPortsInput.checked ? '1' : '0'), 'packet_steering=' + (modalPacketSteeringInput.checked ? '1' : '0')];let invalid=false;
 			editors.forEach(function(editor){
 				const profile=editor.profile;
 				const dRaw=String(editor.download.node.value||'').trim();
@@ -6702,7 +7050,7 @@ const networkMethods = {
 				let eqOpts = [];
 				let iqOpts = [];
 				const saveMemlimit = audit.cake_memlimit || '32M';
-				if (editor.chkDiffserv.checked) { eqOpts.push('diffserv4'); iqOpts.push('besteffort'); } else { eqOpts.push('besteffort'); iqOpts.push('besteffort'); }
+				if (editor.chkDiffserv.checked) { eqOpts.push('diffserv4'); iqOpts.push((modalCakeIngressSelect.value || 'auto') === 'turbo' ? 'besteffort' : 'diffserv4'); } else { eqOpts.push('besteffort'); iqOpts.push('besteffort'); }
 				if (editor.chkNat.checked) { eqOpts.push('nat'); iqOpts.push('nat'); }
 				if (editor.chkHostFair.checked) { eqOpts.push('dual-srchost'); iqOpts.push('dual-dsthost'); }
 				if (editor.chkAck.checked) { eqOpts.push('ack-filter'); } else { eqOpts.push('no-ack-filter'); }
@@ -6764,7 +7112,7 @@ const networkMethods = {
 			const cfg = net[which] || {};
 			const whichNum = which.replace(/\D/g,'') || '1';
 			const whichLabel = 'WAN' + whichNum;
-			const makeSelect=function(value,items){const s=E('select',{class:'cbi-input-select'},items.map(function(i){return E('option',{value:i[0]},[i[1]]);}));s.value=value;return s;};
+			const makeSelect=function(value,items){const s=E('select',{class:'cbi-input-select'},items.map(function(i){const opt=E('option',{value:i[0]},[i[1]]);if(i[2])opt.disabled=true;return opt;}));s.value=value;return s;};
 			const rawDev=cfg.device||cfg.ifname||((iface((this.currentData||{}).interfaces,which)||{}).device)||((iface((this.currentData||{}).interfaces,which)||{}).l3_device)||'';
 			const hasSwitchVlan = Object.keys(net).some(function(k){ return net[k] && net[k]['.type'] === 'switch_vlan'; });
 			let vlanDevSec = null;
@@ -6785,7 +7133,7 @@ const networkMethods = {
 				currentVlan = rawDev.split('.')[1];
 			}
 			let basePhysDev = '';
-			if (!isPrimary && preferredDevice) {
+			if (preferredDevice) {
 				basePhysDev = preferredDevice;
 			} else if (cfg && cfg.saved_vlan_base_dev) {
 				basePhysDev = cfg.saved_vlan_base_dev;
@@ -6798,28 +7146,75 @@ const networkMethods = {
 			} else {
 				basePhysDev = rawDev;
 			}
+			let currentConfiguredPhys = '';
+			if (cfg && cfg.ark_phys_port) {
+				currentConfiguredPhys = (!isSwconfigVlan && /^([^.]+)\.[0-9]+$/.test(cfg.ark_phys_port)) ? cfg.ark_phys_port.split('.')[0] : cfg.ark_phys_port;
+			} else if (cfg && cfg.saved_vlan_base_dev) {
+				currentConfiguredPhys = cfg.saved_vlan_base_dev;
+			} else if (!isSwconfigVlan && /^([^.]+)\.[0-9]+$/.test(rawDev)) {
+				currentConfiguredPhys = rawDev.split('.')[0];
+			} else {
+				currentConfiguredPhys = rawDev;
+			}
+			const nativeWanPort = getNativeWanPort(this.currentData);
+			if (isSwconfigVlan && (!basePhysDev || basePhysDev === 'eth0.2')) basePhysDev = nativeWanPort;
+			if (isSwconfigVlan && (!currentConfiguredPhys || currentConfiguredPhys === 'eth0.2')) currentConfiguredPhys = nativeWanPort;
 			const targetDev = basePhysDev;
-			const chosenPortLabel = portLabel(targetDev || (!isPrimary ? 'lan1' : 'eth1'));
-			const isPrimaryOnLanPort = isPrimary && /^lan[1-4]$/i.test(String(targetDev || ''));
-			const nativeWanPort = (function(d) {
-				const lp = (d && d.lanPorts) || [];
-				for (let i = 0; i < lp.length; i++) {
-					if (lp[i] === 'eth1' || lp[i] === 'lan5' || lp[i] === 'port5' || lp[i] === 'wan' || lp[i] === 'eth0.2') return lp[i];
-				}
-				return 'eth1';
-			})(this.currentData);
-			const wanPorts = [[targetDev || (!isPrimary ? 'lan1' : 'eth1'), chosenPortLabel]];
-			if (isPrimaryOnLanPort && nativeWanPort !== targetDev) {
-				wanPorts.push([nativeWanPort, 'PORTA WAN (Padrão)']);
+			const isAllLanNow = isPrimary && isWan1DisabledAllLan(this.currentData);
+			const chosenPortLabel = portLabel(targetDev || (!isPrimary ? 'lan1' : nativeWanPort), this.currentData);
+			const topo = getPortTopology(this.currentData);
+			const hwPorts = (this.currentData && this.currentData.hardwareInfo && this.currentData.hardwareInfo.ports) || {};
+			const orderMap = {};
+			(topo.ordered_ports || []).forEach(function(p, idx) { orderMap[p] = idx + 1; });
+			let wanPorts = [];
+			if (isPrimary) {
+				const allPhysSet = {};
+				const allPhysList = [];
+				const addPhysCandidate = function(p) {
+					const cleanP = String(p || '').replace(/@.+/, '').replace(/\.[0-9]+$/, '');
+					if (!cleanP || cleanP === 'br-lan' || cleanP === 'eth0.2' || allPhysSet[cleanP]) return;
+					allPhysSet[cleanP] = 1;
+					allPhysList.push(cleanP);
+				};
+				(topo.ordered_ports || Object.keys(hwPorts) || []).forEach(addPhysCandidate);
+				((this.currentData && this.currentData.lanPorts) || []).forEach(addPhysCandidate);
+				addPhysCandidate(nativeWanPort);
+				addPhysCandidate(currentConfiguredPhys);
+				addPhysCandidate(targetDev);
+				allPhysList.sort(function(a, b) { return naturalPortCompare(a, b, orderMap); });
+				wanPorts = allPhysList.map(L.bind(function(p) {
+					const pm = getPortMeta(this.currentData, p);
+					const inUseByOther = (pm.wan_iface && pm.wan_iface !== 'wan') ? pm.wan_iface : (function() {
+						for (let ok in net) {
+							if (ok !== 'wan' && /^wan[0-9]+$/i.test(ok) && ok !== 'wan6') {
+								const ocfg = net[ok] || {};
+								if (ocfg.proto && ocfg.proto !== 'none') {
+									const od = String(ocfg.ark_phys_port || ocfg.device || ocfg.ifname || '').replace(/\.[0-9]+$/, '');
+									if (od === p) return ok;
+								}
+							}
+						}
+						return '';
+					})();
+					const speedText = (pm.carrier && pm.speed_mbps > 0) ? (_t('Ativa ') + formatPortSpeedMbps(pm.speed_mbps)) : _t('Sem cabo');
+					const statusTag = (p === currentConfiguredPhys && !isAllLanNow)
+						? _t('Atual')
+						: (inUseByOther ? (_t('Em uso: ') + inUseByOther.toUpperCase()) : _t('Em LAN'));
+					const optTxt = portLabel(p, this.currentData) + ' (' + p + ') — ' + _t('Máx ') + pm.max_speed + ' • ' + speedText + ' [' + statusTag + ']';
+					return [p, optTxt, !!inUseByOther];
+				}, this));
+			} else {
+				wanPorts = [[targetDev || 'lan1', chosenPortLabel, false]];
 			}
 			const roleOptions = !isPrimary
 				? [['wan','Usar como internet / '+whichLabel],['lan','Voltar porta para LAN']]
-				: (isPrimaryOnLanPort
-					? [['wan','Usar como internet / WAN1'],['lan','Voltar ' + chosenPortLabel + ' para LAN (Restaurar WAN1 na Porta WAN)']]
-					: [['wan','Usar como internet / WAN1']]);
-			const role=makeSelect((!isPrimary&&cfg.proto==='none'&&!preferredDevice)?'lan':'wan', roleOptions);
-			const device=makeSelect(targetDev||(!isPrimary?'lan1':'eth1'),wanPorts);
-			device.disabled = !isPrimaryOnLanPort;
+				: [['wan',_t('Usar como internet principal (WAN1)')],['all_lan',_t('Desativar WAN1 (Todas as portas em LAN)')]];
+			const initialRole = isPrimary
+				? ((isAllLanNow && !preferredDevice) ? 'all_lan' : 'wan')
+				: ((!isPrimary && cfg.proto === 'none' && !preferredDevice) ? 'lan' : 'wan');
+			const role=makeSelect(initialRole, roleOptions);
+			const device=makeSelect(targetDev||(!isPrimary?'lan1':nativeWanPort),wanPorts);
+			device.disabled = isPrimary ? (role.value !== 'wan') : true;
 			const proto=makeSelect(cfg.proto==='pppoe'?'pppoe':(cfg.proto==='static'?'static':'dhcp'),[['dhcp','DHCP automático'],['pppoe','PPPoE'],['static','IP fixo / estático']]);
 			const username=E('input',{class:'cbi-input-text',value:cfg.username||'',placeholder:'usuário PPPoE'});
 			const password=E('input',{type:'password',class:'cbi-input-text',value:cfg.password||'',placeholder:'senha PPPoE'});
@@ -7193,29 +7588,68 @@ const networkMethods = {
 					}, this)
 				}, ['⚡ Otimizar Velocidade e Desempenho desta WAN →'])
 			]) : null;
-			const sync=function(){
-				const lanMode=!isPrimary&&role.value==='lan';
-				if (isPrimaryOnLanPort) {
-					if (role.value === 'lan') {
-						device.value = nativeWanPort;
-						device.disabled = true;
-					} else {
-						device.disabled = false;
-					}
+			const swapInfoBox = E('div', { style: 'grid-column: 1 / -1; display: none;' }, []);
+			const sync=L.bind(function(){
+				const lanMode = (!isPrimary && role.value === 'lan') || (isPrimary && role.value === 'all_lan');
+				if (isPrimary) {
+					device.disabled = (role.value !== 'wan');
 				}
 				proto.disabled=lanMode;
 				vlanPreset.disabled=lanMode;
 				vlanCustomInput.disabled=lanMode;
+				metricInput.disabled=lanMode;
+				ipv6Input.disabled=lanMode;
+				if (lanMode) delegateInput.disabled = true; else updateDelegateState();
 				pppoeBlock.style.display=(!lanMode&&proto.value==='pppoe')?'contents':'none';
 				staticBlock.style.display=(!lanMode&&proto.value==='static')?'contents':'none';
 				const optWrap = document.querySelector('.ex-wan-opt-wrap');
 				if (optWrap) optWrap.style.display = lanMode ? 'none' : 'block';
-			};
-			role.addEventListener('change',sync);proto.addEventListener('change',sync);sync();
+
+				if (isPrimary && role.value === 'all_lan') {
+					swapInfoBox.style.display = 'block';
+					swapInfoBox.replaceChildren(E('div', {
+						class: 'alert-message notice',
+						style: 'border-left: 4px solid #38bdf8; background: rgba(56,189,248,0.10); padding: 12px 14px; border-radius: 10px;'
+					}, [
+						E('strong', { style: 'display:block; color:#38bdf8; margin-bottom:4px;' }, [_t('🌐 Modo Todas as Portas em LAN (Sem WAN cabeada)')]),
+						E('p', { style: 'margin:0 0 8px 0; font-size:0.88rem; line-height:1.45;' }, [
+							_t('Mantém o Modo Roteador (servidor DHCP local ativo) com todas as portas Ethernet em LAN — ideal se a internet entrar via USB/4G, Wi-Fi (WWAN) ou VPN. Suas credenciais WAN ficam salvas para reativar depois.')
+						]),
+						E('button', {
+							type: 'button',
+							class: 'ex-mini-button',
+							click: L.bind(function() {
+								closeModal();
+								this.showNetworkModeModal();
+							}, this)
+						}, [_t('🔀 Se vai ligar em outro roteador (sem DHCP), abrir Modo HUB / Switch L2 →')])
+					]));
+				} else if (isPrimary && role.value === 'wan' && device.value && device.value !== currentConfiguredPhys && !isAllLanNow) {
+					const newM = getPortMeta(this.currentData, device.value);
+					const oldM = getPortMeta(this.currentData, currentConfiguredPhys);
+					swapInfoBox.style.display = 'block';
+					swapInfoBox.replaceChildren(E('div', {
+						class: 'alert-message notice',
+						style: 'border-left: 4px solid #38bdf8; background: rgba(56,189,248,0.10); padding: 12px 14px; border-radius: 10px;'
+					}, [
+						E('strong', { style: 'display:block; color:#38bdf8; margin-bottom:4px;' }, [_t('🔄 Troca Atômica de Porta (Swap WAN1 ↔ LAN)')]),
+						E('p', { style: 'margin:0; font-size:0.88rem; line-height:1.45;' }, [
+							E('strong', {}, [portLabel(device.value, this.currentData) + ' (' + newM.max_speed + ')']),
+							_t(' assumirá a WAN1 mantendo 100% do PPPoE/DHCP, VLAN e SQM. A porta atual '),
+							E('strong', {}, [portLabel(currentConfiguredPhys, this.currentData) + ' (' + oldM.max_speed + ')']),
+							_t(' voltará automaticamente para a LAN.')
+						])
+					]));
+				} else {
+					swapInfoBox.style.display = 'none';
+				}
+			}, this);
+			role.addEventListener('change',sync);device.addEventListener('change',sync);proto.addEventListener('change',sync);sync();
 			const modalTitle = isNewWan ? ('Configurar ' + chosenPortLabel + ' como ' + whichLabel) : ('Editar ' + whichLabel + ' (' + chosenPortLabel + ')');
 			const gridChildren = [
 				field('Função',role),
-				field('Porta física',device,'Porta vinculada ao card selecionado'),
+				field('Porta física',device, isPrimary ? _t('Qualquer porta livre pode assumir a WAN1; a porta anterior vira LAN.') : _t('Porta vinculada ao card selecionado')),
+				swapInfoBox,
 				field('Tipo de conexão',proto),
 				vlanField,
 				field('Prioridade / Métrica (Peso)',metricInput,'Menor número = maior prioridade (ex: WAN1=10, WAN2=20). Não pode haver WANs com o mesmo peso.'),
@@ -7238,12 +7672,27 @@ const networkMethods = {
 				warningNotice,
 				E('div',{class:'ex-wan-edit-grid'},gridChildren),
 				E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
-					const isConvertingToWan = (role.value === 'wan') && (isNewWan || preferredDevice);
+					const selectedPortLabel = portLabel(device.value || targetDev, this.currentData);
+					const isPrimaryAllLanSubmit = isPrimary && role.value === 'all_lan';
+					const isPrimarySwap = isPrimary && role.value === 'wan' && ((device.value && device.value !== currentConfiguredPhys && !isAllLanNow) || (isAllLanNow && role.value === 'wan'));
+					const isConvertingToWan = (!isPrimary && role.value === 'wan' && (isNewWan || preferredDevice)) || isPrimarySwap;
 					const doApply = function(ev) {
 						const btn = ev && ev.currentTarget;
 						if (btn) {
 							btn.disabled = true;
 							btn.textContent = 'Salvando internet…';
+						}
+						if (isPrimaryAllLanSubmit) {
+							return fs.exec('/usr/sbin/equipe-dashboard-control', ['wan-save', 'iface=wan', 'mode=all_lan'])
+								.then(checkControlResult)
+								.then(function() {
+									ui.hideModal();
+									reloadSoon(_t('Todas as portas configuradas como LAN em Modo Roteador. Recarregando…'), 1500, false, true);
+								}).catch(function(e) {
+									if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = 'Confirmar alteração'; }
+									if (reloadAfterExpectedDisconnect(e, 'Comando enviado. Recarregando painel…', 4200)) return;
+									ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+								});
 						}
 						const chosenMetric = parseInt(metricInput.value, 10);
 						if (!chosenMetric || chosenMetric < 1 || chosenMetric > 255) {
@@ -7305,18 +7754,21 @@ const networkMethods = {
 					};
 
 					if (isConvertingToWan) {
-						ui.showModal('⚠️ Confirmar Conversão da Porta ' + chosenPortLabel, [
+						const swapFromTxt = (!isAllLanNow && isPrimary && currentConfiguredPhys && device.value !== currentConfiguredPhys)
+							? (_t(' e a porta atual ') + portLabel(currentConfiguredPhys, this.currentData) + _t(' passará a operar como rede local (LAN)'))
+							: '';
+						ui.showModal(_t('⚠️ Confirmar Alteração da Porta ') + selectedPortLabel, [
 							E('div', { class: 'alert-message warning', style: 'border-left: 4px solid #f59e0b; background: rgba(245, 158, 11, 0.14); padding: 14px 16px; border-radius: 10px; margin-bottom: 16px;' }, [
 								E('h4', { style: 'margin: 0 0 8px 0; color: #f59e0b; font-size: 1.05rem; font-weight: 700;' }, [
-									'⚠️ A porta deixará de ser LAN e virará WAN!'
+									isPrimarySwap ? _t('🔄 Troca de Porta da WAN1 — Verifique onde está conectado!') : _t('⚠️ A porta deixará de ser LAN e virará WAN!')
 								]),
 								E('p', { style: 'margin: 0 0 10px 0; line-height: 1.5; font-size: 0.95rem;' }, [
-									'A porta ', E('strong', {}, [chosenPortLabel]), ' deixará de fornecer rede local (LAN) e passará a funcionar como entrada de internet (', E('strong', {}, [whichLabel]), ').'
+									_t('A porta '), E('strong', {}, [selectedPortLabel]), _t(' deixará de fornecer rede local (LAN) e passará a funcionar como entrada de internet ('), E('strong', {}, [whichLabel]), ')', swapFromTxt, '.'
 								]),
 								E('p', { style: 'margin: 0; line-height: 1.5; font-size: 0.95rem; color: #fef08a;' }, [
 									'🛑 ', E('strong', {}, ['Fique atento para não perder o acesso ao roteador:']),
 									' Certifique-se de que o computador ou aparelho que você está usando para gerenciar o roteador ',
-									E('strong', { style: 'text-decoration: underline;' }, ['NÃO está conectado nesta porta ' + chosenPortLabel]),
+									E('strong', { style: 'text-decoration: underline;' }, ['NÃO está conectado nesta porta ' + selectedPortLabel]),
 									'. Para não perder o acesso ao painel, conecte-se através do ',
 									E('strong', {}, ['Wi-Fi']),
 									' ou de ',
@@ -7326,8 +7778,8 @@ const networkMethods = {
 							]),
 							E('div', { class: 'ex-qos-edit-grid', style: 'margin-bottom: 14px;' }, [
 								E('section', {}, [
-									E('h3', {}, ['Porta que será convertida']),
-									E('p', {}, [E('strong', { style: 'color: #38bdf8;' }, [chosenPortLabel])])
+									E('h3', {}, ['Porta de internet (' + whichLabel + ')']),
+									E('p', {}, [E('strong', { style: 'color: #38bdf8;' }, [selectedPortLabel + ' (' + device.value + ')'])])
 								]),
 								E('section', {}, [
 									E('h3', {}, ['Nova função']),
@@ -7335,7 +7787,9 @@ const networkMethods = {
 								]),
 								E('section', {}, [
 									E('h3', {}, ['Acesso local (LAN)']),
-									E('p', {}, ['Permanece ativo no Wi-Fi e nas demais portas LAN'])
+									E('p', {}, [(!isAllLanNow && isPrimary && currentConfiguredPhys && device.value !== currentConfiguredPhys)
+										? (_t('Ativo no Wi-Fi, demais LANs e na porta liberada ') + portLabel(currentConfiguredPhys, this.currentData))
+										: _t('Permanece ativo no Wi-Fi e nas demais portas LAN')])
 								])
 							]),
 							E('p', { class: 'ex-muted' }, [
@@ -20272,6 +20726,9 @@ const systemMethods = {
 		});
 	},
 	toggleFeatureState: function(key, desired) {
+		if (key === 'sqm' && typeof this.setGamerSqmState === 'function') {
+			return this.setGamerSqmState(!!desired);
+		}
 		const self = this;
 		const meta = FEATURE_META[key] || { name: key };
 		if (desired) {
@@ -27166,6 +27623,26 @@ const renderMethods = {
 		const has6gBand = !!(hw.wifi_6g_supported || capHw.wifi_6g_supported || (hw.wifi && hw.wifi.wifi_6g) || w.has6g);
 		const heroEyebrow=isHub?_t('🔀 MODO HUB • SWITCH GIGABIT & PONTE L2'):(isApMode?_t('📡 ROTEADOR SECUNDÁRIO • PONTO ADICIONAL & SWITCH'):_t('CENTRAL DE OPERAÇÕES'));
 		const opModeButton=E('button',{class:'ex-hero-feature-button ex-hero-opmode-btn',style:isHub?'border-color:#10b981;color:#34d399;font-weight:700;':(isApMode?'border-color:#3b82f6;color:#60a5fa;font-weight:700;':'font-weight:650;'),'click':L.bind(this.showNetworkModeModal,this)},[isHub?'🔀 Modo HUB / Switch':(isApMode?'📡 Roteador Secundário / AP':'🌐 Modo Roteador')]);
+		const initSqmFeat = (typeof this.feature === 'function') ? (this.feature('sqm') || {}) : {};
+		const initSqmInstalled = !!initSqmFeat.installed;
+		const initSqmOn = (typeof this.isGamerSqmEnabled === 'function') ? this.isGamerSqmEnabled(data) : false;
+		const initHeroSat = isSatelliteOrAp(data);
+		const gamerSqmButton = E('button', {
+			id: 'ex-hero-gamer-sqm-btn',
+			type: 'button',
+			class: 'ex-hero-feature-button ex-hero-gamer-sqm-btn ' + (initSqmOn ? 'is-active' : 'is-off'),
+			style: (!initHeroSat && initSqmInstalled) ? '' : 'display:none !important;',
+			'aria-pressed': initSqmOn ? 'true' : 'false',
+			title: _t('Atalho rápido: liga o SQM atual ou pausa devolvendo a aceleração de hardware (PPE/Fastpath).'),
+			click: L.bind(function() {
+				const cur = (typeof this.isGamerSqmEnabled === 'function') ? this.isGamerSqmEnabled(this.currentData) : false;
+				this.setGamerSqmState(!cur);
+			}, this)
+		}, [
+			E('span', { class: 'ex-hero-gamer-dot' }),
+			E('span', { class: 'ex-hero-gamer-label' }, ['🎮 ' + _t('Modo Gamer SQM')]),
+			E('span', { id: 'ex-hero-gamer-state', class: 'ex-hero-gamer-state' }, [initSqmOn ? 'ON' : 'OFF'])
+		]);
 		const langBadge = dashboardLanguage === 'en' ? '🌐 🇺🇸 EN' : (dashboardLanguage === 'es' ? '🌐 🇪🇸 ES' : '🌐 🇧🇷 PT');
 		const languageButton = E('button', {
 			class: 'ex-hero-feature-button ex-hero-lang-btn',
@@ -27298,30 +27775,26 @@ const renderMethods = {
 		}
 		const nextWan=getNextAvailableWan(data);
 		const qosWanProfiles=sqmWanProfiles(data), qosWanRows=qosWanProfiles.map(function(profile){return infoRow(profile.label+' limites','ex-qos-wan-'+portDomId(profile.network));});
-		const portsInfo=(data.hardwareInfo&&data.hardwareInfo.ports)||{};
+		const nativeWanPort = getNativeWanPort(data);
+		const isAllLanMode = isWan1DisabledAllLan(data);
 		const getPortBadge=function(device,isLan){
 			if(!device)return null;
-			let p=portsInfo[device];
-			const isWanPort = (device==='wan'||device==='wan1'||device==='lan5'||device==='port5'||device==='eth1'||device==='eth0.2');
-			if(!p && isWanPort){
-				p = portsInfo['eth1'] || portsInfo['port5'] || portsInfo['lan5'] || portsInfo['wan'] || portsInfo['wan1'];
-			}
-			if(!p){
-				const clean=String(device).replace(/@.+/,'');
-				if(portsInfo[clean])p=portsInfo[clean];
-			}
-			const maxSpeed=(p&&p.max_speed)||((device==='eth1'||String(device).indexOf('2.5')>=0)?'2.5G':'1G');
-			const cls=maxSpeed==='2.5G'?'speed-2500':'speed-1000';
-			return E('span',{class:'ex-port-badge '+cls},[maxSpeed]);
+			const meta = getPortMeta(data, device);
+			const maxSpeed = meta.max_speed || '1G';
+			const cls = portSpeedBadgeClass(maxSpeed);
+			return E('span',{class:'ex-port-badge '+cls, title:_t('Capacidade máxima do barramento: ') + maxSpeed},[maxSpeed]);
 		};
 		const wanCards=activeWans.map(L.bind(function(w){
 			const id='ex-'+w.domId;
+			const physClean = String(w.device || '').replace(/@.+/, '').replace(/\.[0-9]+$/, '');
+			const physText = w.disabledAllLan ? _t('Todas em LAN') : portLabel(physClean || w.iface, data);
 			return E('section',{id: id+'-card', class:'ex-card ex-wan-card'},[
 				E('div',{class:'ex-card-title'},[
-					E('div',{style:'display:flex;align-items:center;gap:6px;'},[
+					E('div',{style:'display:flex;align-items:center;gap:6px;flex-wrap:wrap;'},[
 						E('h3',{},[w.label]),
-						getPortBadge(w.device,false)||''
-					]),
+						E('span',{class:'ex-port-phys-pill',title:_t('Porta física vinculada')},[physText]),
+						w.disabledAllLan ? null : (getPortBadge(w.device,false)||'')
+					].filter(Boolean)),
 					E('span',{id:id+'-status',class:'ex-pill standby'},['—'])
 				]),
 				infoRow('Modo de conexão',id+'-mode'),
@@ -27356,8 +27829,8 @@ const renderMethods = {
 						class: 'ex-mini-button ex-wan-edit-button',
 						style: 'flex:1;',
 						click: L.bind(function(){ this.editWan(w.iface); }, this)
-					}, [w.isPrimary ? 'Editar internet' : 'Editar porta / internet']),
-					((values((data||{}).networkConfig)[w.iface] || {}).proto === 'pppoe' || (w.isPrimary && !((values((data||{}).networkConfig)[w.iface] || {}).proto))) ? E('button', {
+					}, [w.disabledAllLan ? _t('🔌 Escolher Porta para WAN1') : (w.isPrimary ? _t('Editar internet / porta') : _t('Editar porta / internet'))]),
+					((!w.disabledAllLan && ((values((data||{}).networkConfig)[w.iface] || {}).proto === 'pppoe' || (w.isPrimary && !((values((data||{}).networkConfig)[w.iface] || {}).proto))))) ? E('button', {
 						class: 'ex-mini-button ex-wan-log-button',
 						style: 'background:rgba(59,130,246,0.12); color:#60a5fa; border:1px solid rgba(59,130,246,0.3); font-weight:600; padding:6px 10px; white-space:nowrap;',
 						title: 'Ver histórico e diagnóstico da conexão PPPoE',
@@ -27369,72 +27842,87 @@ const renderMethods = {
 		const isApNode = isSatelliteOrAp(data);
 		const lanStatusObj = (function(){ try { return JSON.parse((data.lanStatus && data.lanStatus.stdout) || '{}'); } catch(e) { return {}; } })();
 		const apUplinkDev = lanStatusObj.uplink_dev || data.apUplink || 'eth0';
-		const rawLanPorts = (data.lanPorts && data.lanPorts.length) ? data.lanPorts : lanPortsFromNetwork(data.networkConfig);
+		const rawLanPorts = (data.lanPorts && data.lanPorts.length) ? data.lanPorts : lanPortsFromNetwork(data.networkConfig, data.hardwareInfo);
 		const lanPorts = isApNode ? rawLanPorts.filter(function(port){ return port !== apUplinkDev && port !== 'eth0'; }) : rawLanPorts;
 		const lanCards=lanPorts.map(L.bind(function(port){
-			const id='ex-lan-'+portDomId(port), label=portLabel(port);
-			const isPhysicalWanAsLan = (port === 'eth1' || port === 'lan5' || port === 'port5' || port === 'wan' || port === 'eth0.2');
+			const id='ex-lan-'+portDomId(port), label=portLabel(port, data);
+			const isPhysicalWanAsLan = (port === nativeWanPort || port === 'eth1' || port === 'lan5' || port === 'port5' || port === 'wan' || port === 'eth0.2');
 			const wan1Cfg = (netCfgValues && netCfgValues.wan) || {};
-			const wan1CurDev = wan1Cfg.ark_phys_port || wan1Cfg.device || wan1Cfg.ifname || '';
-			const wan1OnOtherPort = !!(wan1CurDev && wan1CurDev !== port && wan1CurDev !== 'wan' && wan1CurDev !== 'eth0.2');
-			const actionBtn = isApNode ? null : (isPhysicalWanAsLan ? E('div', { style: 'display:flex; gap:6px; flex-wrap:wrap;' }, [
+			const wan1CurDev = String(wan1Cfg.ark_phys_port || wan1Cfg.device || wan1Cfg.ifname || '').replace(/\.[0-9]+$/, '');
+			const wan1OnOtherPort = !isAllLanMode && !!(wan1CurDev && wan1CurDev !== port && wan1CurDev !== nativeWanPort && wan1CurDev !== 'wan' && wan1CurDev !== 'eth0.2');
+			const actionBtn = isApNode ? null : (isPhysicalWanAsLan ? E('div', { class: 'ex-lan-actions-row' }, [
 				E('button', {
 					class: 'ex-mini-button ex-wan-edit-button',
-					style: 'flex:1;',
 					click: L.bind(function(ev) {
 						const btn = ev.currentTarget;
 						const doRestoreWan1 = function() {
-							if (btn) { btn.disabled = true; btn.textContent = 'Restaurando WAN1…'; }
-							fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-wan-to-lan', '0']).then(function(r) {
-								if (r && r.code) throw new Error(r.stderr || 'Falha ao restaurar WAN1');
+							if (btn) { btn.disabled = true; btn.textContent = _t('Restaurando WAN1…'); }
+							const wanProto = (wan1Cfg.proto === 'pppoe' || wan1Cfg.proto === 'static') ? wan1Cfg.proto : 'dhcp';
+							const restoreArgs = ['wan-save', 'iface=wan', 'mode=wan', 'device=' + port, 'proto=' + wanProto];
+							if (wanProto === 'pppoe' && wan1Cfg.username) {
+								restoreArgs.push('username=' + wan1Cfg.username);
+								if (wan1Cfg.password) restoreArgs.push('password=' + wan1Cfg.password);
+							} else if (wanProto === 'static' && wan1Cfg.ipaddr && wan1Cfg.netmask) {
+								restoreArgs.push('ipaddr=' + wan1Cfg.ipaddr, 'netmask=' + wan1Cfg.netmask);
+								if (wan1Cfg.gateway) restoreArgs.push('gateway=' + wan1Cfg.gateway);
+							}
+							fs.exec('/usr/sbin/equipe-dashboard-control', restoreArgs).then(checkControlResult).then(function(r) {
 								ui.hideModal();
-								reloadSoon('Porta WAN física restaurada como WAN1 com todas as configurações mantidas! Recarregando…', 1500, false, true);
+								reloadSoon(_t('Porta WAN física restaurada como WAN1 com todas as configurações mantidas! Recarregando…'), 1500, false, true);
 							}).catch(function(e) {
-								if (btn) { btn.disabled = false; btn.textContent = 'Restaurar como WAN1'; }
-								if (reloadAfterExpectedDisconnect(e, 'Restaurando porta WAN1… Recarregando painel…', 3500)) return;
-								ui.addNotification(null, E('p', {}, [e.message || 'Erro ao restaurar WAN1']), 'danger');
+								if (btn) { btn.disabled = false; btn.textContent = _t('Restaurar como WAN1'); }
+								if (reloadAfterExpectedDisconnect(e, _t('Restaurando porta WAN1… Recarregando painel…'), 3500)) return;
+								ui.addNotification(null, E('p', {}, [e.message || _t('Erro ao restaurar WAN1')]), 'danger');
 							});
 						};
-						if (!wan1OnOtherPort) {
+						if (!wan1OnOtherPort && !isAllLanMode) {
 							doRestoreWan1();
 							return;
 						}
-						const oldPortLbl = portLabel(wan1CurDev);
+						const oldPortLbl = portLabel(wan1CurDev, data);
 						const protoLbl = wan1Cfg.proto === 'pppoe'
 							? ('PPPoE' + (wan1Cfg.username ? ' (' + wan1Cfg.username + ')' : ''))
 							: (wan1Cfg.proto === 'static' ? ('IP Fixo (' + (wan1Cfg.ipaddr || '') + ')') : 'DHCP Automático');
-						ui.showModal('🔄 Restaurar Porta WAN Física como WAN1', [
+						ui.showModal(_t('🔄 Restaurar Porta WAN Física como WAN1'), [
 							E('div', { class: 'alert-message notice', style: 'border-left: 4px solid #38bdf8; background: rgba(56, 189, 248, 0.12); padding: 14px 16px; border-radius: 10px; margin-bottom: 14px;' }, [
 								E('strong', { style: 'display:block; margin-bottom:6px; color:#38bdf8; font-size:1rem;' }, [
-									'✨ Migração Inteligente sem Perda de Dados'
+									_t('✨ Migração Inteligente sem Perda de Dados')
 								]),
 								E('p', { style: 'margin:0 0 8px 0; line-height:1.5;' }, [
-									'A conexão ', E('strong', {}, ['WAN1']), ' voltará para a ', E('strong', {}, ['Porta WAN Física (' + port.toUpperCase() + ')']),
-									' mantendo 100% das configurações atuais, e a porta ', E('strong', {}, [oldPortLbl]), ' voltará automaticamente a funcionar como rede local (LAN).'
+									_t('A conexão '), E('strong', {}, ['WAN1']), _t(' voltará para a '), E('strong', {}, [_t('Porta WAN Física (') + port.toUpperCase() + ')']),
+									isAllLanMode
+										? _t(' mantendo 100% das configurações salvas anteriormente.')
+										: (_t(' mantendo 100% das configurações atuais, e a porta ') + oldPortLbl + _t(' voltará automaticamente para a rede local (LAN).'))
 								]),
 								E('ul', { style: 'margin:0; padding-left:18px; line-height:1.5; font-size:0.9rem;' }, [
-									E('li', {}, ['Conexão preservada: ', E('strong', {}, [protoLbl])]),
-									wan1Cfg.macaddr ? E('li', {}, ['MAC Clonado preservado: ', E('strong', {}, [wan1Cfg.macaddr])]) : null,
-									wan1Cfg.modem_ip ? E('li', {}, ['Acesso à ONU preservado: ', E('strong', {}, [wan1Cfg.modem_ip])]) : null,
-									E('li', {}, ['Após confirmar, basta mudar o cabo de internet da porta ', E('strong', {}, [oldPortLbl]), ' para a ', E('strong', {}, ['Porta WAN'])])
+									E('li', {}, [_t('Conexão preservada: '), E('strong', {}, [protoLbl])]),
+									wan1Cfg.macaddr ? E('li', {}, [_t('MAC Clonado preservado: '), E('strong', {}, [wan1Cfg.macaddr])]) : null,
+									wan1Cfg.modem_ip ? E('li', {}, [_t('Acesso à ONU preservado: '), E('strong', {}, [wan1Cfg.modem_ip])]) : null,
+									E('li', {}, [_t('Após confirmar, conecte o cabo de internet na '), E('strong', {}, [portLabel(port, data)])])
 								].filter(Boolean))
 							]),
 							E('div', { class: 'right', style: 'display:flex; justify-content:flex-end; gap:8px; margin-top:14px;' }, [
-								E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, ['Cancelar']),
-								E('button', { class: 'btn cbi-button cbi-button-positive', style: 'font-weight:700;', click: doRestoreWan1 }, ['Confirmar e Restaurar WAN1'])
+								E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Cancelar')]),
+								E('button', { class: 'btn cbi-button cbi-button-positive', style: 'font-weight:700;', click: doRestoreWan1 }, [_t('Confirmar e Restaurar WAN1')])
 							])
 						]);
 					}, this)
-				}, ['Restaurar como WAN1']),
+				}, [_t('Restaurar como WAN1')]),
 				wan1OnOtherPort ? E('button', {
 					class: 'ex-mini-button ex-wan-edit-button',
-					style: 'flex:1;',
 					click: L.bind(function(){ this.editWan(nextWan.iface, port); }, this)
-				}, ['Usar como ' + nextWan.label]) : null
-			].filter(Boolean)) : E('button', {
-				class: 'ex-mini-button ex-wan-edit-button',
-				click: L.bind(function(){this.editWan(nextWan.iface,port);},this)
-			}, ['Usar como '+nextWan.label]));
+				}, [_t('Usar como ') + nextWan.label]) : null
+			].filter(Boolean)) : E('div', { class: 'ex-lan-actions-row' }, [
+				E('button', {
+					class: 'ex-mini-button ex-wan-edit-button',
+					title: isAllLanMode ? _t('Ativar esta porta como WAN1 principal') : _t('Trocar a WAN1 atual para esta porta (a WAN anterior vira LAN)'),
+					click: L.bind(function(){ this.editWan('wan', port); }, this)
+				}, [isAllLanMode ? _t('Ativar como WAN1') : _t('Usar como WAN1')]),
+				E('button', {
+					class: 'ex-mini-button ex-wan-edit-button',
+					click: L.bind(function(){ this.editWan(nextWan.iface, port); }, this)
+				}, [_t('Usar como ') + nextWan.label])
+			]));
 			return E('section',{id: id+'-card', class:'ex-card ex-lan-card'},[
 				E('div',{class:'ex-card-title'},[
 					E('div',{style:'display:flex;align-items:center;gap:6px;'},[
@@ -27456,8 +27944,8 @@ const renderMethods = {
 			const gwIp = lanStatusObj.gateway || (data.networkConfig && data.networkConfig.values && data.networkConfig.values.lan && data.networkConfig.values.lan.gateway) || '192.168.73.1';
 			const localIp = (data.networkConfig && data.networkConfig.values && data.networkConfig.values.lan && data.networkConfig.values.lan.ipaddr) || '192.168.73.2';
 			const uplinkPortInfo = (data.hardwareInfo && data.hardwareInfo.ports && (data.hardwareInfo.ports[uplinkDev] || data.hardwareInfo.ports.eth0)) || {};
-			const maxSpeed = uplinkPortInfo.max_speed || '2.5G';
-			const speedBadge = E('span', { class: 'ex-port-badge ' + (maxSpeed === '2.5G' ? 'speed-2500' : 'speed-1000') }, [maxSpeed]);
+			const maxSpeed = uplinkPortInfo.max_speed || '1G';
+			const speedBadge = E('span', { class: 'ex-port-badge ' + portSpeedBadgeClass(maxSpeed) }, [maxSpeed]);
 			
 			return E('section', { id: 'ex-ap-uplink-card', class: 'ex-card ex-wan-card ex-ap-uplink-card' }, [
 				E('div', { class: 'ex-card-title' }, [
@@ -27583,7 +28071,7 @@ const renderMethods = {
 		]);
 
 		const root=E('div',{class:'ex-dashboard'},[
-			E('section',{class:'ex-hero'},[E('div',{},[E('span',{class:'ex-eyebrow'},[heroEyebrow]),E('h2',{},[panelTitle]),E('p',{},[this.board.model||'OpenWrt','  •  ',release,'  •  ARK Router ',arkVersion]),E('div',{id:'ex-speedify-top',class:'ex-hero-speedify standby',style:'display:none'},[E('span',{},['Speedify']),E('strong',{},['—']),E('small',{},['—'])])]),E('div',{class:'ex-hero-status'},[E('span',{id:'ex-global-status',class:'ex-pill standby'},['VERIFICANDO']),E('div',{id:'ex-clock-wrap',class:'ex-clock-wrap',style:'cursor:pointer;display:flex;flex-direction:column;align-items:inherit;gap:2px;margin:2px 0;',title:'Ajustar relógio e fuso horário do roteador','click':L.bind(this.showNtpModal,this)},[E('span',{id:'ex-date',style:'font-size:0.78rem;font-weight:600;opacity:0.85;letter-spacing:0.02em;'},['--/--/----']),E('strong',{id:'ex-clock',style:'font-size:1.45rem;font-variant-numeric:tabular-nums;line-height:1.15;'},['--:--:--'])]),E('small',{id:'ex-refresh-summary'},['sessão de 12 horas • atualização a cada 3 segundos']),E('div',{class:'ex-hero-actions'},[opModeButton,languageButton,E('button',{class:'ex-hero-feature-button ex-hero-setup-button','click':L.bind(this.showEzSetup,this)},['Ark - Setup']),E('button',{class:'ex-hero-feature-button','click':L.bind(this.showFeatureCenter,this)},['Recursos'])])])]),
+			E('section',{class:'ex-hero'},[E('div',{},[E('span',{class:'ex-eyebrow'},[heroEyebrow]),E('h2',{},[panelTitle]),E('p',{},[this.board.model||'OpenWrt','  •  ',release,'  •  ARK Router ',arkVersion]),E('div',{style:'display:flex;flex-wrap:wrap;gap:8px;align-items:center;'},[E('div',{id:'ex-gamer-sqm-top',class:'ex-hero-speedify online ex-hero-gamer-chip',style:(!initHeroSat&&initSqmInstalled&&initSqmOn)?'':'display:none'},[E('span',{},[_t('Modo Gamer SQM')]),E('strong',{id:'ex-hero-gamer-top-engine'},['ATIVO']),E('small',{id:'ex-hero-gamer-top-rates'},['—'])]),E('div',{id:'ex-speedify-top',class:'ex-hero-speedify standby',style:'display:none'},[E('span',{},['Speedify']),E('strong',{},['—']),E('small',{},['—'])])])]),E('div',{class:'ex-hero-status'},[E('span',{id:'ex-global-status',class:'ex-pill standby'},['VERIFICANDO']),E('div',{id:'ex-clock-wrap',class:'ex-clock-wrap',style:'cursor:pointer;display:flex;flex-direction:column;align-items:inherit;gap:2px;margin:2px 0;',title:'Ajustar relógio e fuso horário do roteador','click':L.bind(this.showNtpModal,this)},[E('span',{id:'ex-date',style:'font-size:0.78rem;font-weight:600;opacity:0.85;letter-spacing:0.02em;'},['--/--/----']),E('strong',{id:'ex-clock',style:'font-size:1.45rem;font-variant-numeric:tabular-nums;line-height:1.15;'},['--:--:--'])]),E('small',{id:'ex-refresh-summary'},['sessão de 12 horas • atualização a cada 3 segundos']),E('div',{class:'ex-hero-actions'},[opModeButton,gamerSqmButton,languageButton,E('button',{class:'ex-hero-feature-button ex-hero-setup-button','click':L.bind(this.showEzSetup,this)},['Ark - Setup']),E('button',{class:'ex-hero-feature-button','click':L.bind(this.showFeatureCenter,this)},['Recursos'])])])]),
 			E('div',{id:'ex-update-banner-container'}),
 			E('div',{id:'ex-doctor-banner',class:'ex-doctor-banner',style:'display:none;'}),
 			E('section',{class:'ex-card ex-health-strip'},[
@@ -28094,10 +28582,27 @@ const renderMethods = {
 							}, ['⚡ Mudar para Modo 2 (Pilha Dupla)'])
 						]) : '',
 						E('div',{class:'ex-qos-toggle-row'},[
-							E('div',{},[E('strong',{},['SQM / Controle Inteligente de Filas']),E('small',{class:'ex-muted'},[isSatNode ? 'Desativado e gerenciado centralmente pelo Roteador Mestre' : 'Liga ou desliga o motor anti-bufferbloat configurado abaixo'])]),
-							E('div',{class:'ex-device-switch-control'},[
-								E('strong',{id:'ex-qos-toggle-state',class:'ex-device-switch-state'},[isSatNode ? 'MESTRE GERENCIA' : '—']),
-								E('label',{class:'ex-switch'},[sqmToggleInput,E('span',{class:'ex-switch-slider'})])
+							E('div',{style:'min-width:0;flex:1 1 240px;'},[
+								E('div',{style:'display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:3px;'},[
+									E('strong',{},['🎮 ' + _t('Modo Gamer SQM (Controle de Filas)')]),
+									E('span',{id:'ex-qos-gamer-badge',class:'ex-qos-gamer-pill ' + (initSqmOn?'is-active':'is-off')},[isSatNode?'MESTRE GERENCIA':(initSqmOn?_t('🟢 MODO GAMER ATIVO'):_t('⚡ HARDWARE NATIVO (PAUSADO)'))])
+								]),
+								E('small',{class:'ex-muted',style:'display:block;line-height:1.4;'},[isSatNode ? 'Desativado e gerenciado centralmente pelo Roteador Mestre' : _t('Mesmo comando do atalho do topo: liga o SQM configurado abaixo ou pausa restaurando o Fastpath/PPE nativo.')])
+							]),
+							E('div',{class:'ex-qos-unified-actions'},[
+								E('div',{class:'ex-device-switch-control'},[
+									E('strong',{id:'ex-qos-toggle-state',class:'ex-device-switch-state'},[isSatNode ? 'MESTRE GERENCIA' : '—']),
+									E('label',{class:'ex-switch'},[sqmToggleInput,E('span',{class:'ex-switch-slider'})])
+								]),
+								(!isSatNode && initSqmInstalled) ? E('button', {
+									type: 'button',
+									class: 'ex-plc-btn remove',
+									title: 'Desativar com segurança, reverter regras e desinstalar pacote do roteador',
+									click: function(ev) {
+										ev.stopPropagation();
+										self.removeFeature('sqm');
+									}
+								}, ['🗑️ Remover']) : ''
 							])
 						]),
 						!isSatNode ? E('div', {
@@ -28306,7 +28811,7 @@ const renderMethods = {
 									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.22); border-left: 3px solid #3b82f6;' }, [
 										E('strong', { style: 'display: block; color: #60a5fa; margin-bottom: 2px;' }, ['3. Parâmetros que o Modo A+ sobrepõe e crava automaticamente:']),
 										E('ul', { style: 'margin: 4px 0 0 16px; padding: 0;' }, [
-											E('li', {}, [E('strong', {}, ['Download (iqdisc_opts): ']), 'besteffort nat dual-dsthost wash ingress rtt 50ms memlimit progressivo (64M) + ECN (target 2.5ms) — reação ultrarrápida sem atraso em rajadas.']),
+											E('li', {}, [E('strong', {}, ['Download (iqdisc_opts): ']), 'adaptativo por CPU — diffserv4 nat dual-dsthost até o corte do hardware e besteffort flows em altas taxas, com memlimit progressivo (64M).']),
 											E('li', {}, [E('strong', {}, ['Upload (eqdisc_opts): ']), 'diffserv4 nat dual-srchost no-ack-filter wash memlimit progressivo (64M) + NOECN — 4 prioridades (Voz/Jogos > Vídeo > Normal > Bulk), rtt padrão 100ms para TCP Slow-Start e no-ack-filter para conexões simétricas (evitando ACK compression e stalls).']),
 											E('li', {}, [E('strong', {}, ['Enquadramento Físico: ']), 'linklayer ethernet, mpu 64 e overhead 44 (Fibra GPON/PPPoE) ou 18 (Cabo/DHCP).']),
 											E('li', {}, [E('strong', {}, ['WAN DSCP Wash & Wi-Fi 6 AQL: ']), 'Limpa marcações DSCP falsas da operadora (!= CS0 -> CS0) antes do Wi-Fi WMM e calibra o Airtime Queue Limit (1500/2500 us, threshold 12000 us e fq_limit 1024 em 5 GHz/6 GHz) para evitar o deadlock de fila do mac80211 e garantir +0 ms no cabo e < 5 ms no Wi-Fi.'])
@@ -30181,8 +30686,12 @@ const renderMethods = {
 			sec.classList.toggle('ark-feature-uninstalled-hidden', shouldHide);
 			sec.classList.toggle('is-dev-uninstalled', devMode && !installed);
 
-			// Inject or update the inline lifecycle bar inside the card
+			// Inject or update the inline lifecycle bar inside the card (SQM uses its own unified control + Hero shortcut when installed)
 			const oldBar = sec.querySelector('.ex-plugin-lifecycle-bar[data-lifecycle-key="' + key + '"]');
+			if (key === 'sqm' && installed) {
+				if (oldBar && oldBar.parentNode) oldBar.parentNode.removeChild(oldBar);
+				return;
+			}
 			const newBar = self.renderPluginLifecycleBar(key, false);
 			if (oldBar && oldBar.parentNode) {
 				oldBar.parentNode.replaceChild(newBar, oldBar);
@@ -30480,24 +30989,19 @@ const renderMethods = {
 		// 4. Update Physical Switch Ports Grid
 		const portsGrid = document.getElementById('ex-v2-switch-ports-grid');
 		if (portsGrid) {
-			const hwPorts = (data.hardwareInfo && data.hardwareInfo.ports) || {};
+			const topo = getPortTopology(data);
 			const netValues = values(data.networkConfig);
 			const isWanToLan = !!(netValues.autowan && String(netValues.autowan.wan_to_lan) === '1');
 			const isWanPromoted = !!(netValues.autowan && String(netValues.autowan.wan_promoted) === '1');
+			const isAllLan = isWan1DisabledAllLan(data);
 			const isApNode = isSatelliteOrAp(data);
+			const nativeWanPort = getNativeWanPort(data);
 			const portDefs = [];
 			const seenPorts = {};
 
 			const getPortMaxSpeed = function(dev, hw) {
 				if (hw && hw.max_speed) return hw.max_speed;
-				const clean = String(dev || '').replace(/@.+/, '');
-				if (hwPorts[clean] && hwPorts[clean].max_speed) return hwPorts[clean].max_speed;
-				if (clean === 'eth1' || clean === 'lan5' || clean === 'port5' || clean === 'wan' || clean === 'wan1' || clean.indexOf('2.5') >= 0) {
-					const wHw = hwPorts.eth1 || hwPorts.port5 || hwPorts.lan5 || hwPorts.wan || hwPorts.wan1;
-					if (wHw && wHw.max_speed) return wHw.max_speed;
-					return '2.5G';
-				}
-				return '1G';
+				return getPortMeta(data, dev).max_speed || '1G';
 			};
 
 			if (isApNode) {
@@ -30505,42 +31009,46 @@ const renderMethods = {
 				try { lanStatusObj = JSON.parse((data.lanStatus && data.lanStatus.stdout) || '{}'); } catch(e) {}
 				const uplinkDev = lanStatusObj.uplink_dev || data.apUplink || 'eth0';
 				const dev = (data.wanDevicesMap && (data.wanDevicesMap[uplinkDev] || data.wanDevicesMap.eth0 || data.wanDevicesMap.lan)) || {};
-				const hw = hwPorts[uplinkDev] || hwPorts.eth0 || {};
-				const isUp = !!(dev.carrier || hw.carrier || (Number(dev.speed) > 0) || (Number(hw.speed) > 0));
+				const hw = getPortMeta(data, uplinkDev);
+				const isUp = !!(dev.carrier || hw.carrier || (Number(dev.speed) > 0) || (Number(hw.speed_mbps) > 0));
 				const maxSpd = getPortMaxSpeed(uplinkDev, hw);
 				seenPorts[uplinkDev] = 1;
 				portDefs.push({
 					key: uplinkDev,
 					targetId: 'ex-ap-uplink-card',
-					label: portLabel(uplinkDev) + ' (' + maxSpd + ')',
+					label: portLabel(uplinkDev, data),
 					role: 'UPLINK',
 					isWan: true,
 					isUp: isUp,
-					speed: (hw.speed && Number(hw.speed) > 0 ? hw.speed : dev.speed),
+					speed: (hw.speed_mbps > 0 ? hw.speed_mbps : dev.speed),
+					maxSpeed: maxSpd,
+					maxMbps: hw.max_speed_mbps,
+					degraded: hw.link_degraded,
 					duplex: hw.duplex || dev.duplex || 'full'
 				});
 			} else {
 				const activeWans = getActiveWanList(data);
 				activeWans.forEach(function(w) {
+					if (w.disabledAllLan) return;
 					const cfg = netValues[w.iface] || {};
 					if (w.iface === 'wan' && isWanToLan && !isWanPromoted) return;
 					const i = iface(data.interfaces, w.iface);
 					const d = (data.wanDevicesMap && data.wanDevicesMap[w.iface]) || (w.iface === 'wan' ? data.wanDevice : (w.iface === 'wan2' ? data.wan2Device : {})) || {};
 					let phy = (data.wanPhysicalDevicesMap && data.wanPhysicalDevicesMap[w.iface]) || (w.iface === 'wan' ? data.wanPhysicalDevice : (w.iface === 'wan2' ? data.wan2PhysicalDevice : d)) || d || {};
-					const rawDev = String(w.device || cfg.device || i.device || w.iface || '').replace(/@.+/, '');
-					const isPhysWanDev = (rawDev === 'wan' || rawDev === 'wan1' || rawDev === 'eth1' || rawDev === 'lan5' || rawDev === 'port5' || rawDev === 'eth0.2');
-					const hw = hwPorts[rawDev] || hwPorts[cfg.device] || hwPorts[i.device] || (isPhysWanDev ? (hwPorts.eth1 || hwPorts.wan || hwPorts.wan1 || hwPorts.port5 || hwPorts.lan5) : null);
-					if (hw && (hw.carrier !== undefined || hw.speed)) {
+					const rawDev = String(w.device || cfg.device || i.device || w.iface || '').replace(/@.+/, '').replace(/\.[0-9]+$/, '');
+					const hw = getPortMeta(data, rawDev || w.device);
+					const isPhysWanDev = (rawDev === nativeWanPort || rawDev === 'wan' || rawDev === 'wan1' || rawDev === 'eth1' || rawDev === 'lan5' || rawDev === 'port5' || rawDev === 'eth0.2');
+					if (hw && (hw.carrier !== undefined || hw.speed_mbps > 0)) {
 						phy = Object.assign({}, phy, {
 							carrier: (hw.carrier !== undefined ? !!hw.carrier : !!phy.carrier),
-							speed: (hw.speed && Number(hw.speed) > 0) ? hw.speed : phy.speed,
+							speed: (hw.speed_mbps > 0) ? hw.speed_mbps : phy.speed,
 							duplex: (hw.duplex && hw.duplex !== 'unknown') ? hw.duplex : phy.duplex,
 							max_speed: hw.max_speed || phy.max_speed
 						});
 					}
 					if (rawDev) seenPorts[rawDev] = 1;
 					const maxSpd = getPortMaxSpeed(rawDev, hw);
-					const physLbl = isPhysWanDev ? maxSpd : (portLabel(rawDev) + ' • ' + maxSpd);
+					const physLbl = isPhysWanDev ? maxSpd : (portLabel(rawDev, data) + ' • ' + maxSpd);
 					const roleLbl = String(w.label || 'WAN').replace(/^WAN(\d+)$/i, 'WAN $1');
 					const isUp = !!(phy.carrier || (i && i.up && Number(phy.speed) > 0));
 					portDefs.push({
@@ -30551,42 +31059,47 @@ const renderMethods = {
 						isWan: true,
 						isUp: isUp,
 						speed: phy.speed,
+						maxSpeed: maxSpd,
+						maxMbps: hw.max_speed_mbps,
+						degraded: !!(isUp && Number(phy.speed) > 0 && hw.max_speed_mbps > 0 && Number(phy.speed) < hw.max_speed_mbps),
 						duplex: phy.duplex
 					});
 				});
 			}
 
-			const rawLanPorts = (data.lanPorts && data.lanPorts.length) ? data.lanPorts : lanPortsFromNetwork(data.networkConfig);
+			const rawLanPorts = (data.lanPorts && data.lanPorts.length) ? data.lanPorts : lanPortsFromNetwork(data.networkConfig, data.hardwareInfo);
 			const lanPorts = isApNode ? rawLanPorts.filter(function(port) { return !seenPorts[port] && port !== 'eth0'; }) : rawLanPorts;
 			lanPorts.forEach(function(port) {
 				if (seenPorts[port]) return;
 				seenPorts[port] = 1;
 				const rawIdx = rawLanPorts.indexOf(port);
 				let dev = (rawIdx >= 0 && data.lanDevices && data.lanDevices[rawIdx]) ? data.lanDevices[rawIdx] : {};
-				const isWanPort = (port === 'lan5' || port === 'port5' || port === 'eth1' || port === 'wan' || port === 'eth0.2');
-				let hw = hwPorts[port] || (isWanPort ? (hwPorts.lan5 || hwPorts.port5 || hwPorts.wan || hwPorts.wan1 || hwPorts.eth1) : null);
-				if (!hw && port === 'eth1.1') hw = hwPorts.lan1 || hwPorts.port1;
-				if (!hw && port === 'eth1.2') hw = hwPorts.lan2 || hwPorts.port2;
-				if (hw && (hw.carrier !== undefined || hw.speed)) {
+				const hw = getPortMeta(data, port);
+				const isWanPort = (port === nativeWanPort || port === 'lan5' || port === 'port5' || port === 'eth1' || port === 'wan' || port === 'eth0.2');
+				if (hw && (hw.carrier !== undefined || hw.speed_mbps > 0)) {
 					dev = Object.assign({}, dev, {
 						carrier: !!hw.carrier,
-						speed: hw.speed || dev.speed,
+						speed: hw.speed_mbps || dev.speed,
 						duplex: hw.duplex || dev.duplex,
 						max_speed: hw.max_speed || dev.max_speed
 					});
 				}
 				const maxSpd = getPortMaxSpeed(port, hw);
-				const baseLbl = portLabel(port);
-				const fullLbl = baseLbl.slice(-1) === ')' ? (baseLbl + ' • ' + maxSpd) : (baseLbl + ' (' + maxSpd + ')');
+				const baseLbl = portLabel(port, data);
 				const isUp = !!dev.carrier;
+				const actNumMatch = String(dev.speed || '').match(/^[0-9]+/);
+				const actMbps = actNumMatch ? Number(actNumMatch[0]) : 0;
 				portDefs.push({
 					key: port,
 					targetId: 'ex-lan-' + portDomId(port) + '-card',
-					label: fullLbl,
+					label: baseLbl,
 					role: isWanPort ? 'WAN → LAN' : 'LAN',
 					isWan: false,
 					isUp: isUp,
 					speed: dev.speed,
+					maxSpeed: maxSpd,
+					maxMbps: hw.max_speed_mbps,
+					degraded: !!(isUp && actMbps > 0 && hw.max_speed_mbps > 0 && actMbps < hw.max_speed_mbps),
 					duplex: dev.duplex
 				});
 			});
@@ -30596,16 +31109,22 @@ const renderMethods = {
 				const isUp = !!pd.isUp;
 				if (isUp) upCount++;
 				const rawSpd = String(pd.speed || '').match(/^[0-9]+/);
-				const speedStr = (rawSpd && Number(rawSpd[0]) > 0) ? (rawSpd[0] + ' Mbps') : 'Conectada';
+				const actMbps = rawSpd ? Number(rawSpd[0]) : 0;
+				const speedStr = (actMbps > 0) ? (formatPortSpeedMbps(actMbps) || (actMbps + ' Mbps')) : _t('Conectada');
 				const rawDup = String(pd.duplex || '').trim();
 				const duplexStr = (rawDup && rawDup !== 'unknown') ? rawDup : 'Full Duplex';
+				const maxSpd = pd.maxSpeed || '1G';
+				const badgeCls = portSpeedBadgeClass(maxSpd);
 				const targetSection = pd.targetId || (pd.isWan ? 'ex-wans-grid-section' : 'ex-lan-ports-section');
 				return E('div', {
 					class: 'ex-v2-port-box ' + (isUp ? 'port-up' : 'port-down'),
 					click: L.bind(function() { self.switchV2Panel('wan', targetSection); }, self),
-					title: _t('Clique para gerenciar portas de rede')
+					title: _t('Clique para gerenciar portas e velocidade')
 				}, [
-					E('span', { class: 'ex-v2-port-role ' + (pd.isWan ? 'is-wan' : 'is-lan') }, [pd.role]),
+					E('div', { style: 'display:flex; align-items:center; justify-content:center; gap:4px; flex-wrap:wrap;' }, [
+						E('span', { class: 'ex-v2-port-role ' + (pd.isWan ? 'is-wan' : 'is-lan') }, [pd.role]),
+						E('span', { class: 'ex-port-badge ' + badgeCls }, [maxSpd])
+					]),
 					E('div', { class: 'ex-v2-port-jack' }, [
 						E('div', { class: 'ex-v2-port-leds' }, [
 							E('span', { class: 'ex-v2-led ' + (isUp ? 'led-green' : 'led-off') }),
@@ -30614,13 +31133,17 @@ const renderMethods = {
 						E('span', { class: 'ex-v2-port-pins' }, ['||||'])
 					]),
 					E('strong', { class: 'ex-v2-port-name' }, [pd.label]),
-					E('small', { class: 'ex-v2-port-speed' }, [isUp ? (speedStr + ' • ' + duplexStr) : 'Sem Cabo'])
+					E('small', {
+						class: 'ex-v2-port-speed' + (pd.degraded ? ' is-degraded' : ''),
+						title: pd.degraded ? _t('Link ativo abaixo da capacidade máxima da porta — verifique cabo ou dispositivo conectado') : ''
+					}, [isUp ? (speedStr + (pd.degraded ? ' ⚠️' : '') + ' • ' + duplexStr) : _t('Sem Cabo')]),
+					E('small', { class: 'ex-v2-port-cap' }, [_t('Máx ') + maxSpd])
 				]);
 			});
 			portsGrid.replaceChildren.apply(portsGrid, boxes);
 			const sumPill = document.getElementById('ex-v2-ports-summary-pill');
 			if (sumPill) {
-				sumPill.textContent = upCount + ' / ' + portDefs.length + ' PORTAS ATIVAS';
+				sumPill.textContent = upCount + ' / ' + portDefs.length + ' ' + _t('PORTAS ATIVAS') + (isAllLan ? (' • ' + _t('TUDO LAN')) : '');
 			}
 		}
 

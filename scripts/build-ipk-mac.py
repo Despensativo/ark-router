@@ -44,6 +44,7 @@ if [ "$(uci -q get network.autowan.enabled || echo 0)" = "1" ]; then
 	[ -x /etc/init.d/ark-autowan ] && /etc/init.d/ark-autowan restart >/dev/null 2>&1 || true
 fi
 [ -f /etc/uci-defaults/99-ark-router-theme ] && /bin/sh /etc/uci-defaults/99-ark-router-theme >/dev/null 2>&1 || true
+[ -f /etc/uci-defaults/99-ark-router-upnp ] && /bin/sh /etc/uci-defaults/99-ark-router-upnp >/dev/null 2>&1 || true
 [ -f /etc/uci-defaults/99-ark-router-leds ] && /bin/sh /etc/uci-defaults/99-ark-router-leds >/dev/null 2>&1 || true
 [ -f /etc/uci-defaults/99-ark-router-uhttpd ] && /bin/sh /etc/uci-defaults/99-ark-router-uhttpd >/dev/null 2>&1 || true
 [ -f /etc/uci-defaults/99-ark-router-dhcp-sanitize ] && /bin/sh /etc/uci-defaults/99-ark-router-dhcp-sanitize >/dev/null 2>&1 || true
@@ -87,6 +88,7 @@ if [ "$(uci -q get luci.main.mediaurlbase 2>/dev/null)" = "/luci-static/ark" ]; 
 fi
 uci -q delete luci.themes.ARK 2>/dev/null || true
 uci -q commit luci 2>/dev/null || true
+uci -q delete firewall.ark_upnp_resync 2>/dev/null && uci -q commit firewall 2>/dev/null || true
 exit 0
 """
 

@@ -71,7 +71,7 @@ mkdir -p /tmp/ark-cfg-preserve 2>/dev/null || true
 for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
 	[ -f "/etc/config/$cfg" ] && cp -af "/etc/config/$cfg" "/tmp/ark-cfg-preserve/$cfg" 2>/dev/null || true
 done
-rm -f /etc/init.d/ark-*.apk-new /etc/init.d/equipe-*.apk-new /etc/hotplug.d/iface/*ark*.apk-new /etc/hotplug.d/net/*ark*.apk-new /etc/uci-defaults/*ark*.apk-new /etc/config/*.apk-new 2>/dev/null || true
+rm -f /etc/init.d/ark-*.apk-new /etc/init.d/equipe-*.apk-new /etc/hotplug.d/iface/*ark*.apk-new /etc/hotplug.d/net/*ark*.apk-new /etc/hotplug.d/firewall/*ark*.apk-new /etc/nftables.d/*ark*.apk-new /etc/uci-defaults/*ark*.apk-new /etc/config/*.apk-new 2>/dev/null || true
 exit 0
 """)
         os.chmod(pre_install, 0o755)
@@ -84,7 +84,7 @@ for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telem
 	rm -f "/etc/config/$cfg.apk-new" 2>/dev/null || true
 done
 rm -rf /tmp/ark-cfg-preserve 2>/dev/null || true
-for apknew in /etc/init.d/ark-*.apk-new /etc/init.d/equipe-*.apk-new /etc/hotplug.d/iface/*ark*.apk-new /etc/hotplug.d/net/*ark*.apk-new /etc/uci-defaults/*ark*.apk-new; do
+for apknew in /etc/init.d/ark-*.apk-new /etc/init.d/equipe-*.apk-new /etc/hotplug.d/iface/*ark*.apk-new /etc/hotplug.d/net/*ark*.apk-new /etc/hotplug.d/firewall/*ark*.apk-new /etc/nftables.d/*ark*.apk-new /etc/uci-defaults/*ark*.apk-new; do
 	[ -f "$apknew" ] || continue
 	target="${apknew%.apk-new}"
 	mv -f "$apknew" "$target" 2>/dev/null || true
@@ -113,6 +113,7 @@ if [ "$(uci -q get network.autowan.enabled || echo 0)" = "1" ]; then
 	[ -x /etc/init.d/ark-autowan ] && /etc/init.d/ark-autowan restart >/dev/null 2>&1 || true
 fi
 [ -f /etc/uci-defaults/99-ark-router-theme ] && /bin/sh /etc/uci-defaults/99-ark-router-theme >/dev/null 2>&1 || true
+[ -f /etc/uci-defaults/99-ark-router-upnp ] && /bin/sh /etc/uci-defaults/99-ark-router-upnp >/dev/null 2>&1 || true
 [ -f /etc/uci-defaults/99-ark-router-leds ] && /bin/sh /etc/uci-defaults/99-ark-router-leds >/dev/null 2>&1 || true
 [ -f /etc/uci-defaults/99-ark-router-uhttpd ] && /bin/sh /etc/uci-defaults/99-ark-router-uhttpd >/dev/null 2>&1 || true
 [ -f /etc/uci-defaults/99-ark-router-dhcp-sanitize ] && /bin/sh /etc/uci-defaults/99-ark-router-dhcp-sanitize >/dev/null 2>&1 || true
@@ -163,6 +164,7 @@ if [ "$(uci -q get luci.main.mediaurlbase 2>/dev/null)" = "/luci-static/ark" ]; 
 fi
 uci -q delete luci.themes.ARK 2>/dev/null || true
 uci -q commit luci 2>/dev/null || true
+uci -q delete firewall.ark_upnp_resync 2>/dev/null && uci -q commit firewall 2>/dev/null || true
 exit 0
 """)
         os.chmod(pre_deinstall, 0o755)

@@ -11,6 +11,7 @@ _ARK_NETWORK_IPV6_MWAN_SH_LOADED=1
 [ -f "${ARK_LIB_DIR}/validation.sh" ] && . "${ARK_LIB_DIR}/validation.sh"
 [ -f "${ARK_LIB_DIR}/modules/sqm.sh" ] && . "${ARK_LIB_DIR}/modules/sqm.sh"
 [ -f "${ARK_LIB_DIR}/modules/starlink.sh" ] && . "${ARK_LIB_DIR}/modules/starlink.sh"
+[ -f "${ARK_LIB_DIR}/modules/port_topology.sh" ] && . "${ARK_LIB_DIR}/modules/port_topology.sh"
 
 autowan_can_convert() {
 	local p iface
@@ -49,8 +50,12 @@ autowan_can_convert() {
 }
 
 get_physical_wan_dev() {
+	if command -v ark_port_native_wan_dev >/dev/null 2>&1; then
+		ark_port_native_wan_dev
+		return 0
+	fi
 	if is_swconfig; then
-		echo "5"
+		ark_board_switch_wan_port
 	else
 		local board_wan=""
 		if [ -f /etc/board.json ] && command -v jsonfilter >/dev/null 2>&1; then
@@ -274,23 +279,45 @@ system_network_mode_set() {
 		uci -q delete dhcp.lan.ra
 		uci -q delete dhcp.lan.ndp
 
-		# 4. Agrega porta WAN fisica no switch local (LAN / br-lan)
+		# 4. Agrega porta WAN fisica (e eventual WAN1 remapeada) no switch local (LAN / br-lan)
+		command -v ark_port_capture_baseline >/dev/null 2>&1 && ark_port_capture_baseline
 		local wan_dev="$(get_physical_wan_dev)"
+		local raw_active_wan="$(uci -q get network.wan.ark_phys_port || uci -q get network.wan.saved_vlan_base_dev || uci -q get network.wan.device || uci -q get network.wan.ifname || true)"
+		local active_wan_dev=""
+		case "$raw_active_wan" in
+			''|@*) active_wan_dev="$wan_dev" ;;
+			*) active_wan_dev="$(ark_wan_base_phys_dev "$raw_active_wan" 2>/dev/null || printf '%s' "$raw_active_wan")" ;;
+		esac
+		[ -n "$active_wan_dev" ] || active_wan_dev="$wan_dev"
+		uci -q set network.ark_ports=ark_ports
+		uci -q set "network.ark_ports.saved_pre_ap_wan_dev=$active_wan_dev"
 		if is_swconfig; then
-			swconfig_add_port_to_vlan 5 1
-			swconfig_remove_port_from_vlan 5 2
-			swconfig dev switch0 port 5 set pvid 1 >/dev/null 2>&1 || true
-			v1_ports="$(swconfig dev switch0 vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
-			has_5=0
-			for item in $v1_ports; do [ "$item" = "5" ] && has_5=1; done
-			[ "$has_5" = 1 ] || v1_ports="$v1_ports 5"
-			swconfig dev switch0 vlan 1 set ports "$v1_ports" >/dev/null 2>&1 || true
-			swconfig dev switch0 vlan 2 set ports "0t" >/dev/null 2>&1 || true
-			swconfig dev switch0 set apply >/dev/null 2>&1 || true
+			local sw_nat sw_act
+			sw_nat="$(ark_board_switch_wan_port)"
+			sw_act="$(swconfig_port_num "$active_wan_dev" 2>/dev/null || printf '%s' "$sw_nat")"
+			[ "$active_wan_dev" = "eth0.2" ] && sw_act="$sw_nat"
+			add_lan_port "$sw_act" 1
+			swconfig_remove_port_from_vlan "$sw_act" 2
+			if [ "$sw_nat" != "$sw_act" ]; then
+				add_lan_port "$sw_nat" 1
+				swconfig_remove_port_from_vlan "$sw_nat" 2
+			fi
+			if [ -z "${ARK_ROOT:-}" ]; then
+				swconfig dev switch0 port "$sw_act" set pvid 1 >/dev/null 2>&1 || true
+				v1_ports="$(uci -q get network.@switch_vlan[0].ports || swconfig dev switch0 vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
+				swconfig dev switch0 vlan 1 set ports "$v1_ports" >/dev/null 2>&1 || true
+				swconfig dev switch0 vlan 2 set ports "$(ark_board_switch_cpu_tag)" >/dev/null 2>&1 || true
+				swconfig dev switch0 set apply >/dev/null 2>&1 || true
+			fi
 		else
-			add_lan_port "$wan_dev"
-			ip link set "$wan_dev" up >/dev/null 2>&1 || true
-			brctl addif br-lan "$wan_dev" >/dev/null 2>&1 || ip link set "$wan_dev" master br-lan >/dev/null 2>&1 || true
+			add_lan_port "$active_wan_dev" 1
+			if [ "$active_wan_dev" != "$wan_dev" ]; then
+				add_lan_port "$wan_dev" 1
+			fi
+			if [ -z "${ARK_ROOT:-}" ]; then
+				ip link set "$active_wan_dev" up >/dev/null 2>&1 || true
+				brctl addif br-lan "$active_wan_dev" >/dev/null 2>&1 || ip link set "$active_wan_dev" master br-lan >/dev/null 2>&1 || true
+			fi
 		fi
 
 		# 5. Desativa a WAN padrao no netifd
@@ -360,7 +387,7 @@ system_network_mode_set() {
 		uci commit dhcp
 		uci commit firewall
 		uci commit equipe_dashboard
-		rm -f /tmp/ark-features.cache 2>/dev/null || true
+		rm -f "${ARK_ROOT}/tmp/ark-hw-cache.json" "${ARK_ROOT}/tmp/ark-hw-cache.ts" "${ARK_ROOT}/tmp/ark-features.cache" 2>/dev/null || true
 
 		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 		/etc/init.d/network reload >/dev/null 2>&1 || true
@@ -374,23 +401,33 @@ system_network_mode_set() {
 		fi
 	else
 		# Volta para Modo Roteador / Gateway Principal
-		# 1. Restaura porta WAN física
+		# 1. Restaura porta WAN física (ou a porta remapeada antes do AP/HUB)
 		local wan_dev="$(get_physical_wan_dev)"
-		if is_swconfig; then
-			swconfig_remove_port_from_vlan 5 1
-			swconfig_add_port_to_vlan 5 2
-			swconfig dev switch0 port 5 set pvid 2 >/dev/null 2>&1 || true
-			v1_ports="$(swconfig dev switch0 vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
-			new_v1=""
-			for item in $v1_ports; do
-				[ "$item" != "5" ] && [ "$item" != "5t" ] && new_v1="$new_v1 $item"
-			done
-			swconfig dev switch0 vlan 1 set ports "$new_v1" >/dev/null 2>&1 || true
-			swconfig dev switch0 vlan 2 set ports "5 0t" >/dev/null 2>&1 || true
-			swconfig dev switch0 set apply >/dev/null 2>&1 || true
-		else
-			remove_lan_port "$wan_dev"
-			brctl delif br-lan "$wan_dev" >/dev/null 2>&1 || ip link set "$wan_dev" nomaster >/dev/null 2>&1 || true
+		local pre_ap_dev="$(uci -q get network.ark_ports.saved_pre_ap_wan_dev || true)"
+		local wan1_dis="$(uci -q get network.ark_ports.wan1_disabled || echo 0)"
+		local restore_wan_dev="${pre_ap_dev:-$wan_dev}"
+		if [ "$wan1_dis" != "1" ]; then
+			if is_swconfig; then
+				local sw_p sw_cpu
+				sw_p="$(swconfig_port_num "$restore_wan_dev" 2>/dev/null || ark_board_switch_wan_port)"
+				[ "$restore_wan_dev" = "eth0.2" ] && sw_p="$(ark_board_switch_wan_port)"
+				sw_cpu="$(ark_board_switch_cpu_tag)"
+				remove_lan_port "$sw_p"
+				swconfig_add_port_to_vlan "$sw_p" 2
+				if [ -z "${ARK_ROOT:-}" ]; then
+					swconfig dev switch0 port "$sw_p" set pvid 2 >/dev/null 2>&1 || true
+					local v1_sec
+					v1_sec="$(find_switch_vlan 1 2>/dev/null || true)"
+					[ -n "$v1_sec" ] && swconfig dev switch0 vlan 1 set ports "$(uci -q get "network.$v1_sec.ports")" >/dev/null 2>&1 || true
+					swconfig dev switch0 vlan 2 set ports "$sw_p $sw_cpu" >/dev/null 2>&1 || true
+					swconfig dev switch0 set apply >/dev/null 2>&1 || true
+				fi
+			else
+				remove_lan_port "$restore_wan_dev"
+				if [ -z "${ARK_ROOT:-}" ]; then
+					brctl delif br-lan "$restore_wan_dev" >/dev/null 2>&1 || ip link set "$restore_wan_dev" nomaster >/dev/null 2>&1 || true
+				fi
+			fi
 		fi
 
 		# 2. Restaura interface LAN estática com IP padrão
@@ -409,10 +446,18 @@ system_network_mode_set() {
 			fi
 		done
 
-		# 4. Restaura WAN padrão
-		uci -q set network.wan.auto='1'
-		[ -z "$(uci -q get network.wan_modem)" ] || uci -q set network.wan_modem.auto='1'
-		[ -z "$(uci -q get network.wan_mgmt)" ] || uci -q set network.wan_mgmt.auto='1'
+		# 4. Restaura WAN padrão (ou mantém desativada se o usuário optou por tudo LAN em modo Roteador)
+		if [ "$wan1_dis" = "1" ]; then
+			uci -q set network.wan.auto='0'
+			[ -z "$(uci -q get network.wan_modem)" ] || uci -q set network.wan_modem.auto='0'
+			[ -z "$(uci -q get network.wan_mgmt)" ] || uci -q set network.wan_mgmt.auto='0'
+		else
+			uci -q set "network.wan.auto=$(uci -q get network.ark_ports.saved_wan_auto || echo 1)"
+			[ -z "$(uci -q get network.wan_modem)" ] || uci -q set network.wan_modem.auto='1'
+			[ -z "$(uci -q get network.wan_mgmt)" ] || uci -q set network.wan_mgmt.auto='1'
+		fi
+		uci -q delete network.ark_ports.saved_pre_ap_wan_dev 2>/dev/null || true
+		rm -f "${ARK_ROOT}/tmp/ark-hw-cache.json" "${ARK_ROOT}/tmp/ark-hw-cache.ts" "${ARK_ROOT}/tmp/ark-features.cache" 2>/dev/null || true
 
 		# 5. Configura DHCP local na LAN conforme escolha do usuario
 		if [ "$router_dhcp_enabled" = "0" ] || [ "$router_dhcp_enabled" = "false" ]; then
@@ -432,7 +477,7 @@ system_network_mode_set() {
 		uci commit dhcp
 		uci commit firewall
 		uci commit equipe_dashboard
-		rm -f /tmp/ark-features.cache 2>/dev/null || true
+		rm -f "${ARK_ROOT}/tmp/ark-hw-cache.json" "${ARK_ROOT}/tmp/ark-hw-cache.ts" "${ARK_ROOT}/tmp/ark-features.cache" 2>/dev/null || true
 
 		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 		/etc/init.d/odhcpd enable >/dev/null 2>&1 || true

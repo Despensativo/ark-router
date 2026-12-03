@@ -228,7 +228,7 @@ if command -v swconfig >/dev/null 2>&1 && swconfig dev switch0 show >/dev/null 2
 	board_wan_ports="$(command -v ark_board_switch_role_ports >/dev/null 2>&1 && ark_board_switch_role_ports wan || echo '5 0t')"
 	board_wan_p="$(command -v ark_board_switch_wan_port >/dev/null 2>&1 && ark_board_switch_wan_port || echo '5')"
 	for vsec in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=switch_vlan$/\1/p'); do
-		if [ "$(uci -q get "network.$vsec.vlan")" = "2" ] && [ "$(uci -q get network.autowan.wan_to_lan)" != "1" ]; then
+		if [ "$(uci -q get "network.$vsec.vlan")" = "2" ] && [ "$(uci -q get network.autowan.wan_to_lan)" != "1" ] && [ "$(uci -q get network.ark_ports.wan1_remapped)" != "1" ] && [ "$(uci -q get network.ark_ports.wan1_disabled)" != "1" ]; then
 			vports="$(uci -q get "network.$vsec.ports" || true)"
 			case "$vports" in
 				02\ *|*02\ *)

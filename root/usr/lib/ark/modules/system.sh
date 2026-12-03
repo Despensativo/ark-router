@@ -488,6 +488,15 @@ upnp_save() {
 
 	if [ "$enabled" = 1 ]; then
 		ark_clear_feature_user_disabled upnp || true
+		if is_fw4 && [ -f "${ARK_ROOT:-}/etc/config/firewall" -o -f /etc/config/firewall ]; then
+			local _fw_inc_chg=0
+			[ "$(uci -q get firewall.ark_upnp_resync || true)" = "include" ] || { uci -q set firewall.ark_upnp_resync='include'; _fw_inc_chg=1; }
+			[ "$(uci -q get firewall.ark_upnp_resync.type || true)" = "script" ] || { uci -q set firewall.ark_upnp_resync.type='script'; _fw_inc_chg=1; }
+			[ "$(uci -q get firewall.ark_upnp_resync.path || true)" = "/usr/lib/ark/fw4-upnp-resync.sh" ] || { uci -q set firewall.ark_upnp_resync.path='/usr/lib/ark/fw4-upnp-resync.sh'; _fw_inc_chg=1; }
+			[ "$(uci -q get firewall.ark_upnp_resync.fw4_compatible || true)" = "1" ] || { uci -q set firewall.ark_upnp_resync.fw4_compatible='1'; _fw_inc_chg=1; }
+			[ "$(uci -q get firewall.ark_upnp_resync.reload || true)" = "1" ] || { uci -q set firewall.ark_upnp_resync.reload='1'; _fw_inc_chg=1; }
+			[ "$_fw_inc_chg" = "1" ] && uci -q commit firewall 2>/dev/null || true
+		fi
 		[ -x /etc/init.d/miniupnpd ] && {
 			/etc/init.d/miniupnpd enable >/dev/null 2>&1 || true
 			/etc/init.d/miniupnpd restart >/dev/null 2>&1 || true

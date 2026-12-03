@@ -16082,3 +16082,219 @@ msgstr "Total:"
 msgid "Uso de CPU"
 msgstr "CPU Usage"
 
+msgid "Afeta apenas o Download. O Upload mantém sempre diffserv4 + dual-srchost para proteger jogos e chamadas."
+msgstr "Affects Download only. Upload always keeps diffserv4 + dual-srchost to protect gaming and voice calls."
+
+msgid "Alto Desempenho / Menos CPU (besteffort flows)"
+msgstr "High Performance / Lower CPU (besteffort flows)"
+
+msgid "Ativo agora: Alto Desempenho (besteffort flows)"
+msgstr "Active now: High Performance (besteffort flows)"
+
+msgid "Ativo agora: Isolamento Completo (diffserv4)"
+msgstr "Active now: Full Isolation (diffserv4)"
+
+msgid "Automático por Hardware (Recomendado)"
+msgstr "Hardware Auto (Recommended)"
+
+msgid "Corte da CPU:"
+msgstr "CPU Cutoff:"
+
+msgid "Diffserv 4-Tiers (Upload + Download adaptativo):"
+msgstr "Diffserv 4-Tiers (Upload + adaptive Download):"
+
+msgid "Inteligente por Hardware:"
+msgstr "Hardware Smart:"
+
+msgid "Isolamento Completo (diffserv4 + por aparelho)"
+msgstr "Full Isolation (diffserv4 + per-host)"
+
+msgid "Isolamento Completo ativo:"
+msgstr "Full Isolation active:"
+
+msgid "Jogos e VoIP continuam com prioridade para pacotes pequenos (sparse flow boost)."
+msgstr "Gaming and VoIP keep priority for small packets (sparse flow boost)."
+
+msgid "Modo Turbo ativo:"
+msgstr "Turbo Mode active:"
+
+msgid "Modo de Download do CAKE (Ingress Inteligente)"
+msgstr "CAKE Download Mode (Smart Ingress)"
+
+msgid "Velocidade acima do corte da CPU:"
+msgstr "Speed above CPU cutoff:"
+
+msgid "força diffserv4 + dual-dsthost no Download para dividir banda por aparelho mesmo acima do corte."
+msgstr "forces diffserv4 + dual-dsthost on Download to split bandwidth fairly per device even above the cutoff."
+
+msgid "usa besteffort flows no Download em qualquer velocidade para reduzir CPU/IRQ e liberar mais banda."
+msgstr "uses besteffort flows on Download at any speed to reduce CPU/IRQ load and unlock higher throughput."
+
+msgid "usa diffserv4 + por aparelho até o corte da CPU e muda para besteffort flows acima disso."
+msgstr "uses diffserv4 + per-host isolation up to the CPU cutoff and switches to besteffort flows above it."
+
+msgid "Atalho rápido: liga o SQM atual ou pausa devolvendo a aceleração de hardware (PPE/Fastpath)."
+msgstr "Quick shortcut: enables current SQM or pauses it to restore hardware acceleration (PPE/Fastpath)."
+
+msgid "Ativando…"
+msgstr "Enabling…"
+
+msgid "Ativo na WAN"
+msgstr "Active on WAN"
+
+msgid "Falha ao alterar o Modo Gamer SQM"
+msgstr "Failed to toggle Modo Gamer SQM"
+
+msgid "Mesmo comando do atalho do topo: liga o SQM configurado abaixo ou pausa restaurando o Fastpath/PPE nativo."
+msgstr "Same command as the top shortcut: enables configured SQM below or pauses it restoring native Fastpath/PPE."
+
+msgid "Modo Gamer SQM"
+msgstr "Modo Gamer SQM"
+
+msgid "Modo Gamer SQM (Controle de Filas)"
+msgstr "Modo Gamer SQM (Queue Control)"
+
+msgid "Modo Gamer SQM ativado!"
+msgstr "Modo Gamer SQM enabled!"
+
+msgid "Modo Gamer SQM desligado (hardware nativo). Toque para ligar o SQM configurado."
+msgstr "Modo Gamer SQM off (native hardware). Tap to enable configured SQM."
+
+msgid "Modo Gamer SQM desligado! Otimização de hardware restaurada."
+msgstr "Modo Gamer SQM disabled! Hardware acceleration restored."
+
+msgid "Modo Gamer SQM ligado: filas ativas. Toque para pausar o SQM e voltar à aceleração de hardware."
+msgstr "Modo Gamer SQM on: active queues. Tap to pause SQM and restore hardware acceleration."
+
+msgid "O estado real do SQM no roteador não confirmou a alteração solicitada."
+msgstr "Actual router SQM state did not confirm the requested change."
+
+msgid "Pausando…"
+msgstr "Pausing…"
+
+msgid "⚡ HARDWARE NATIVO (PAUSADO)"
+msgstr "⚡ NATIVE HARDWARE (PAUSED)"
+
+msgid "🟢 MODO GAMER ATIVO"
+msgstr "🟢 GAMER MODE ACTIVE"
+
+
+msgid "Após confirmar, conecte o cabo de internet na"
+msgstr "After confirming, connect the internet cable to"
+
+msgid "Ativar como WAN1"
+msgstr "Activate as WAN1"
+
+msgid "Ativar esta porta como WAN1 principal"
+msgstr "Activate this port as primary WAN1"
+
+msgid "Ativo no Wi-Fi, demais LANs e na porta liberada"
+msgstr "Active on Wi-Fi, remaining LANs and the released port"
+
+msgid "Atual"
+msgstr "Current"
+
+msgid "Capacidade máxima do barramento:"
+msgstr "Maximum bus capacity:"
+
+msgid "Clique para gerenciar portas e velocidade"
+msgstr "Click to manage ports and link speed"
+
+msgid "Conectada"
+msgstr "Connected"
+
+msgid "Desativar WAN1 (Todas as portas em LAN)"
+msgstr "Disable WAN1 (All ports in LAN)"
+
+msgid "Editar internet / porta"
+msgstr "Edit internet / port"
+
+msgid "Em LAN"
+msgstr "In LAN"
+
+msgid "Em uso:"
+msgstr "In use:"
+
+msgid "Link ativo abaixo da capacidade máxima da porta — verifique cabo ou dispositivo conectado"
+msgstr "Active link is below the maximum port speed — check the Ethernet cable or connected device"
+
+msgid "MAC Clonado preservado:"
+msgstr "Preserved Cloned MAC:"
+
+msgid "Máx"
+msgstr "Max"
+
+msgid "Operando na rede local (LAN)"
+msgstr "Operating on local network (LAN)"
+
+msgid "Porta de internet ("
+msgstr "Internet port ("
+
+msgid "Porta física vinculada"
+msgstr "Bound physical port"
+
+msgid "Restaurando WAN1…"
+msgstr "Restoring WAN1…"
+
+msgid "TODAS EM LAN"
+msgstr "ALL IN LAN"
+
+msgid "TUDO LAN"
+msgstr "ALL LAN"
+
+msgid "Todas as portas configuradas como LAN em Modo Roteador. Recarregando…"
+msgstr "All ports configured as LAN in Router Mode. Reloading…"
+
+msgid "Todas em LAN"
+msgstr "All in LAN"
+
+msgid "Trocar a WAN1 atual para esta porta (a WAN anterior vira LAN)"
+msgstr "Swap current WAN1 to this port (the previous WAN becomes LAN)"
+
+msgid "Usar como"
+msgstr "Use as"
+
+msgid "Usar como WAN1"
+msgstr "Use as WAN1"
+
+msgid "Usar como internet principal (WAN1)"
+msgstr "Use as primary internet (WAN1)"
+
+msgid "WAN1 desativada (Todas as portas em LAN)"
+msgstr "WAN1 disabled (All ports in LAN)"
+
+msgid "assumirá a WAN1 mantendo 100% do PPPoE/DHCP, VLAN e SQM. A porta atual"
+msgstr "will take over WAN1 keeping 100% of PPPoE/DHCP, VLAN and SQM settings. Current port"
+
+msgid "e a porta atual"
+msgstr "and current port"
+
+msgid "mantendo 100% das configurações salvas anteriormente."
+msgstr "keeping 100% of previously saved settings."
+
+msgid "passará a operar como rede local (LAN)"
+msgstr "will switch to operating as local network (LAN)"
+
+msgid "voltará automaticamente para a LAN."
+msgstr "will automatically return to LAN."
+
+msgid "voltará automaticamente para a rede local (LAN)."
+msgstr "will automatically return to the local network (LAN)."
+
+msgid "⚠️ Confirmar Alteração da Porta"
+msgstr "⚠️ Confirm Port Change"
+
+msgid "🌐 Modo Todas as Portas em LAN (Sem WAN cabeada)"
+msgstr "🌐 All Ports in LAN Mode (No wired WAN)"
+
+msgid "🔀 Se vai ligar em outro roteador (sem DHCP), abrir Modo HUB / Switch L2 →"
+msgstr "🔀 Connecting to another router (no DHCP)? Open HUB / L2 Switch Mode →"
+
+msgid "🔄 Troca Atômica de Porta (Swap WAN1 ↔ LAN)"
+msgstr "🔄 Atomic Port Swap (WAN1 ↔ LAN)"
+
+msgid "🔄 Troca de Porta da WAN1 — Verifique onde está conectado!"
+msgstr "🔄 WAN1 Port Swap — Check where you are connected!"
+
+msgid "🔌 Escolher Porta para WAN1"
+msgstr "🔌 Choose Port for WAN1"

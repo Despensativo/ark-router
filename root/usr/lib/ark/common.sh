@@ -5,7 +5,7 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.22"
+ARK_ROUTER_VERSION="2.2.25"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
@@ -2491,12 +2491,27 @@ ark_ensure_phys_device_mac() {
 		uci ${root_prefix:+-c "$root_prefix/etc/config"} commit network 2>/dev/null || true
 
 		if [ -z "$root_prefix" ]; then
-			local perm_mac=""
+			local perm_mac="" b_wan_dev=""
 			command -v ethtool >/dev/null 2>&1 && perm_mac="$(ethtool -P "$phys_dev" 2>/dev/null | awk '{print $NF}')"
-			[ -z "$perm_mac" ] && [ -f "/sys/class/net/$phys_dev/perm_addr" ] && perm_mac="$(cat "/sys/class/net/$phys_dev/perm_addr" 2>/dev/null || true)"
-			[ -z "$perm_mac" ] && perm_mac="$(ip -d link show "$phys_dev" 2>/dev/null | grep -o 'permaddr [0-9a-fA-F:]*' | awk '{print $2}' || true)"
+			case "$perm_mac" in ''|00:00:00:00:00:00|*[!0-9a-fA-F:]*) perm_mac="" ;; esac
+			if [ -z "$perm_mac" ] && [ -f "/sys/class/net/$phys_dev/perm_addr" ]; then
+				perm_mac="$(cat "/sys/class/net/$phys_dev/perm_addr" 2>/dev/null || true)"
+				case "$perm_mac" in ''|00:00:00:00:00:00|*[!0-9a-fA-F:]*) perm_mac="" ;; esac
+			fi
+			if [ -z "$perm_mac" ]; then
+				perm_mac="$(ip -d link show "$phys_dev" 2>/dev/null | grep -o 'permaddr [0-9a-fA-F:]*' | awk '{print $2}' || true)"
+				case "$perm_mac" in ''|00:00:00:00:00:00|*[!0-9a-fA-F:]*) perm_mac="" ;; esac
+			fi
 			if [ -z "$perm_mac" ] && [ -f /etc/board.json ] && command -v jsonfilter >/dev/null 2>&1; then
-				perm_mac="$(jsonfilter -i /etc/board.json -e "@.network.$phys_dev.macaddr" 2>/dev/null || jsonfilter -i /etc/board.json -e "@.network.wan.macaddr" 2>/dev/null || true)"
+				perm_mac="$(jsonfilter -i /etc/board.json -e "@.network.$phys_dev.macaddr" 2>/dev/null || true)"
+				if [ -z "$perm_mac" ]; then
+					b_wan_dev="$(jsonfilter -i /etc/board.json -e '@.network.wan.device' 2>/dev/null || jsonfilter -i /etc/board.json -e '@.network.wan.ports[0]' 2>/dev/null || true)"
+					if [ "$phys_dev" = "$b_wan_dev" ] || [ "$phys_dev" = "wan" ]; then
+						perm_mac="$(jsonfilter -i /etc/board.json -e '@.network.wan.macaddr' 2>/dev/null || jsonfilter -i /etc/board.json -e '@.network.lan.macaddr' 2>/dev/null || true)"
+					else
+						perm_mac="$(jsonfilter -i /etc/board.json -e '@.network.lan.macaddr' 2>/dev/null || jsonfilter -i /etc/board.json -e '@.network.wan.macaddr' 2>/dev/null || true)"
+					fi
+				fi
 			fi
 			if [ -n "$perm_mac" ] && [ "$perm_mac" != "00:00:00:00:00:00" ]; then
 				ip link set dev "$phys_dev" address "$perm_mac" 2>/dev/null || true
@@ -2835,7 +2850,7 @@ swconfig_port_num() {
 			ark_board_switch_wan_port
 			return 0
 			;;
-		lan[1-4]|port[1-5]|[1-5])
+		lan[0-9]|lan[1-2][0-9]|port[0-9]|port[1-2][0-9]|[0-9]|[1-2][0-9])
 			printf '%s' "$1" | tr -cd '0-9'
 			return 0
 			;;
@@ -2849,11 +2864,13 @@ bridge_has_port() {
 }
 
 add_lan_port() {
-	local port="$1" p br wan_p
+	local port="$1" allow_native_wan="${2:-0}" p br wan_p
 	if is_swconfig; then
 		p="$(swconfig_port_num "$port" 2>/dev/null || true)"
 		wan_p="$(ark_board_switch_wan_port)"
-		[ -n "$p" ] && [ "$p" != "$wan_p" ] && swconfig_add_port_to_vlan "$p" 1
+		if [ -n "$p" ] && { [ "$p" != "$wan_p" ] || [ "$allow_native_wan" = "1" ]; }; then
+			swconfig_add_port_to_vlan "$p" 1
+		fi
 		return 0
 	fi
 	br="$(lan_bridge_section)"
@@ -2991,6 +3008,9 @@ get_active_online_wan_dev() {
 			fi
 		fi
 	done
+	if [ "$(uci -q get network.ark_ports.wan1_disabled || echo 0)" = "1" ]; then
+		return 0
+	fi
 	get_primary_wan_dev
 }
 

@@ -1,5 +1,5 @@
 metadata:
-  version: 2.2.22
+  version: 2.2.25
   schema_version: '1.0'
   total_features: 76
   canonical_repo: GitHub/luci-app-ark-router
@@ -185,16 +185,24 @@ features:
   - tests/test_wan_matrix.py
   real_hw_required: false
 - id: ARK-WAN-001
-  name: Configuração da Porta WAN Física Primária
-  purpose: Configurar protocolo (DHCP, PPPoE ou IP Estático), tag VLAN 802.1Q personalizada/desativada (com limpeza segura dos dispositivos criados pelo ARK), gateway, máscara, DNS e clonagem de MAC na interface wan primária.
+  name: Configuração e Remapeamento Atômico da Porta WAN1 (Swap WAN↔LAN / Tudo LAN)
+  purpose: Configurar protocolo (DHCP, PPPoE ou IP Estático), tag VLAN 802.1Q, swap atômico WAN1↔LAN em DSA/swconfig/Multi-NIC mantendo configurações e SQM/IRQ, opção Tudo LAN (mode=all_lan sem Auto-WAN), proteção anti-lockout e telemetria port_topology (velocidade máxima suportada vs ativa).
   state: funcional
   files:
+  - root/usr/lib/ark/modules/port_topology.sh
   - root/usr/lib/ark/modules/network.sh
+  - root/usr/lib/ark/modules/network_ipv6_mwan.sh
+  - root/usr/lib/ark/modules/system_hardware_leds.sh
+  - src/core/helpers.js
   - src/modules/network.js
+  - src/modules/render.js
   actions:
   - wan-save
+  - system-hardware-info
   rpc_endpoints:
   - /usr/sbin/equipe-dashboard-control wan-save
+  - /usr/sbin/equipe-dashboard-control wan-save iface=wan mode=all_lan
+  - /usr/sbin/equipe-dashboard-control system-hardware-info
   acls:
   - luci-app-equipe-dashboard
   dependencies:
@@ -204,6 +212,7 @@ features:
     sections:
     - wan
     - device
+    - ark_ports
   - package: firewall
     sections:
     - zone
@@ -219,22 +228,24 @@ features:
   can_modify:
   - network.wan
   - network.wan_dev
+  - network.ark_ports
+  - network.@device[0].ports
   - firewall.@zone[1]
   cannot_modify:
-  - network.lan
   - interfaces de gerenciamento
   relations:
   - ARK-WAN-002
   - ARK-WAN-003
   - ARK-SQM-001
-  hw_limitations: 'Depende do switch/PHY físico (ex: eth1, wan, eth0.2).'
-  openwrt_limitations: Compatível com todas as versões.
+  hw_limitations: 'Detecta dinamicamente DSA, swconfig, IPQ VLAN-particionado, Multi-NIC PCIe, SFP e USB.'
+  openwrt_limitations: Compatível com todas as versões (19.07–25.x).
   profiles:
   - lite
   - full
-  version: 1.5.2
+  version: 2.2.24
   tests:
   - tests/test_wan_matrix.py
+  - tests/test_port_topology_remap.py
   real_hw_required: false
 - id: ARK-WAN-002
   name: Gerenciamento de Perfis PPPoE e Credenciais
@@ -1387,6 +1398,7 @@ features:
   - sqm-save-v2
   - sqm-apply-upload-only
   - sqm-engine-select
+  - sqm-cake-ingress-mode
   - sqm-waveform-aplus
   - sqm-gaming-ports
   - sqm-packet-steering
@@ -1427,6 +1439,7 @@ features:
   boot_behavior: Serviço SQM inicializa o motor selecionado na WAN após a interface obter IP; persistência e reboot exigem validação operacional.
   can_modify:
   - equipe_dashboard.settings.sqm_autorate
+  - equipe_dashboard.settings.cake_ingress_mode
   - equipe_dashboard.settings.sqm_packet_steering
   - network.globals.packet_steering
   - sqm.wan1

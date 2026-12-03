@@ -644,10 +644,10 @@ ark_led_update_wan_status() {
 	fi
 
 	local has_link=0
-	if [ -e "$net_base/$active_dev/carrier" ]; then
+	if [ -n "$active_dev" ] && [ -e "$net_base/$active_dev/carrier" ]; then
 		[ "$(cat "$net_base/$active_dev/carrier" 2>/dev/null)" = "1" ] && has_link=1
-	else
-		for d in wan eth1 pppoe-wan eth0; do
+	elif [ "$(uci -q get network.ark_ports.wan1_disabled || echo 0)" != "1" ]; then
+		for d in wan eth1 pppoe-wan; do
 			if [ -e "$net_base/$d/carrier" ] && [ "$(cat "$net_base/$d/carrier" 2>/dev/null)" = "1" ]; then
 				active_dev="$d"
 				has_link=1

@@ -307,7 +307,8 @@ const lifecycleMethods = {
 				deviceStations: r[24],
 				doctorLast: r[25]
 			};
-			const interfaces=r[1], networkConfig=r[9], networkValues=values(networkConfig), topology=wifiTopology(r[15], r[6]), lanPorts=lanPortsFromNetwork(networkConfig);
+			const hardwareInfo = (function(){ try { return JSON.parse((r[21] && r[21].stdout) || '{}'); } catch(e){ return {}; } })();
+			const interfaces=r[1], networkConfig=r[9], networkValues=values(networkConfig), topology=wifiTopology(r[15], r[6]), lanPorts=lanPortsFromNetwork(networkConfig, hardwareInfo);
 			const equipeDashboardConfig=r[22] || { values: {} };
 			const pingCfg = getPingTargetInfo({ equipeDashboardConfig: equipeDashboardConfig });
 			const activeWans=getActiveWanList({networkConfig:networkConfig, interfaces:interfaces});
@@ -399,7 +400,7 @@ const lifecycleMethods = {
 				iwInfo2: x[6] || {}, iwInfo5: x[7] || {}, iwInfo6: x[8] || {},
 				dhcpConfig: r[16], firewallConfig: r[17], wanDaily: r[18],
 				hostHints: r[19] || {}, arpTable: r[20] || '',
-				hardwareInfo: (function(){ try { return JSON.parse((r[21] && r[21].stdout) || '{}'); } catch(e){ return {}; } })(),
+				hardwareInfo: hardwareInfo,
 				equipeDashboardConfig: equipeDashboardConfig,
 				deviceFingerprints: (function(){ try { return JSON.parse((r[23] && r[23].stdout) || '{}'); } catch(e){ return {}; } })(),
 				deviceStations: deviceStations,
@@ -689,16 +690,17 @@ const lifecycleMethods = {
 		(data.lanPorts||[]).forEach(L.bind(function(port,idx){
 			let dev = (data.lanDevices||[])[idx] || {};
 			if (data.hardwareInfo && data.hardwareInfo.ports) {
-				const hwPorts = data.hardwareInfo.ports;
-				const isWanPort = (port === 'lan5' || port === 'port5' || port === 'eth1' || port === 'wan' || port === 'eth0.2');
-				let hw = hwPorts[port] || (isWanPort ? (hwPorts.lan5 || hwPorts.port5 || hwPorts.wan || hwPorts.wan1 || hwPorts.eth1) : null);
-				if (!hw && port === 'eth1.1') hw = hwPorts.lan1 || hwPorts.port1;
-				if (!hw && port === 'eth1.2') hw = hwPorts.lan2 || hwPorts.port2;
-				if (hw && (hw.carrier !== undefined || hw.speed)) {
+				const hw = getPortMeta(data, port);
+				if (hw) {
 					dev = Object.assign({}, dev, {
-						carrier: !!hw.carrier,
+						carrier: (hw.carrier !== undefined ? !!hw.carrier : !!dev.carrier),
 						speed: hw.speed || dev.speed,
-						duplex: hw.duplex || dev.duplex
+						speed_mbps: hw.speed_mbps || dev.speed_mbps,
+						duplex: hw.duplex || dev.duplex,
+						max_speed: hw.max_speed,
+						max_speed_mbps: hw.max_speed_mbps,
+						link_degraded: hw.link_degraded,
+						bus: hw.bus
 					});
 				}
 			}
@@ -903,13 +905,14 @@ const lifecycleMethods = {
 		if(db)db.style.width=Math.min(100,du)+'%';
 		const healthWarning=isTempCrit||mu>=85||du>=85||load>=1.5;
 		setPill('ex-health-status',healthWarning?'standby':'online',healthWarning?'ATENÇÃO':'NORMAL');
-		const qosWanProfiles=sqmWanProfiles(data), qe=qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].enabled==='1');}), qosToggle=document.getElementById('ex-qos-toggle'), qosToggleState=document.getElementById('ex-qos-toggle-state');
+		const qosWanProfiles=sqmWanProfiles(data), qe=(typeof this.isGamerSqmEnabled==='function')?this.isGamerSqmEnabled(data):qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].enabled==='1');}), qosToggle=document.getElementById('ex-qos-toggle'), qosToggleState=document.getElementById('ex-qos-toggle-state');
 		const wfToggle=document.getElementById('ex-qos-waveform-aplus-toggle'), wfToggleState=document.getElementById('ex-qos-waveform-aplus-state');
 		const isWfAplus=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].waveform_aplus==='0');});
 		const gpToggle=document.getElementById('ex-qos-gaming-ports-toggle'), gpToggleState=document.getElementById('ex-qos-gaming-ports-state');
 		const isGamingPorts=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].gaming_ports==='0');})&&!((data.equipeDashboardConfig&&data.equipeDashboardConfig.settings&&data.equipeDashboardConfig.settings.sqm_gaming_ports==='0'));
 		const psToggle=document.getElementById('ex-qos-packet-steering-toggle'), psToggleState=document.getElementById('ex-qos-packet-steering-state');
 		const isPacketSteering=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].packet_steering==='0');})&&!((data.equipeDashboardConfig&&data.equipeDashboardConfig.settings&&data.equipeDashboardConfig.settings.sqm_packet_steering==='0'));
+		if (typeof this.syncGamerSqmUi === 'function') this.syncGamerSqmUi(data);
 		const clatWarnEl=document.getElementById('ex-qos-clat-warning');
 		const curIpv6Mode=(data.equipeDashboardConfig&&data.equipeDashboardConfig.ipv6&&data.equipeDashboardConfig.ipv6.mode)||'';
 		if(clatWarnEl)clatWarnEl.style.display=(!isSatelliteOrAp(data)&&curIpv6Mode==='ipv6_clat')?'flex':'none';
@@ -927,8 +930,8 @@ const lifecycleMethods = {
 			setPill('ex-qos-status',qe?'online':'standby',qe?(isHfscEngine?'ATIVO • HFSC + FQ-CoDel':'ATIVO • CAKE'):'DESLIGADO');
 			const qosCardHeading=document.getElementById('ex-qos-card-heading');
 			if(qosCardHeading)qosCardHeading.textContent=isHfscEngine?'SQM / QoS (HFSC + FQ-CoDel Turbo)':'SQM / QoS (CAKE Layer Cake)';
-			if(qosToggle){qosToggle.checked=qe;qosToggle.disabled=false;}
-			if(qosToggleState)qosToggleState.textContent=qe?'Ligado':'Desativado';
+			if(qosToggle&&!this._sqmToggleBusy){qosToggle.checked=qe;qosToggle.disabled=false;}
+			if(qosToggleState&&!this._sqmToggleBusy)qosToggleState.textContent=qe?'Ligado':'Desativado';
 			if(wfToggle&&!wfToggle.disabled){wfToggle.checked=isWfAplus;}
 			if(wfToggleState){wfToggleState.textContent=isWfAplus?'Sobrepõe Ajustes':'Manual';wfToggleState.style.color=isWfAplus?'#34d399':'#94a3b8';}
 			if(gpToggle&&!gpToggle.disabled){gpToggle.checked=isGamingPorts;}

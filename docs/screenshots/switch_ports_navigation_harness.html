@@ -3841,6 +3841,20 @@ body[data-page="admin-status-processes"] .table td[data-title="Command"]:active 
 .ex-hero-actions .ex-hero-feature-button { margin-top: 0; }
 .ex-hero-setup-button { border: 1px solid rgba(255,255,255,.9) !important; color: #0f172a !important; background: #ffffff !important; box-shadow: 0 4px 14px rgba(0,0,0,.3) !important; font-weight: 800 !important; }
 .ex-hero-setup-button:hover { color: #0284c7 !important; background: #f1f5f9 !important; box-shadow: 0 6px 20px rgba(0,0,0,.4) !important; }
+.ex-hero-gamer-sqm-btn { display: inline-flex !important; align-items: center !important; justify-content: center !important; gap: 7px !important; min-height: 40px !important; font-weight: 800 !important; }
+.ex-hero-gamer-sqm-btn.is-active { background: linear-gradient(135deg, #059669 0%, #10b981 100%) !important; border-color: #6ee7b7 !important; color: #ffffff !important; box-shadow: 0 0 20px rgba(16, 185, 129, 0.50), 0 4px 12px rgba(0, 0, 0, 0.28) !important; }
+.ex-hero-gamer-sqm-btn.is-active:hover { background: linear-gradient(135deg, #047857 0%, #059669 100%) !important; border-color: #a7f3d0 !important; }
+.ex-hero-gamer-sqm-btn.is-off { background: rgba(15, 23, 42, 0.48) !important; border-color: rgba(255, 255, 255, 0.32) !important; color: rgba(248, 250, 252, 0.90) !important; box-shadow: none !important; }
+.ex-hero-gamer-sqm-btn.is-busy { opacity: 0.78 !important; cursor: wait !important; }
+.ex-hero-gamer-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; background: #94a3b8; transition: all 0.18s ease; }
+.ex-hero-gamer-sqm-btn.is-active .ex-hero-gamer-dot { background: #a7f3d0; box-shadow: 0 0 8px #ecfdf5; }
+.ex-hero-gamer-state { padding: 2px 8px; border-radius: 999px; font-size: 0.68rem; font-weight: 900; letter-spacing: 0.04em; background: rgba(148, 163, 184, 0.24); color: #e2e8f0; }
+.ex-hero-gamer-sqm-btn.is-active .ex-hero-gamer-state { background: #a7f3d0; color: #022c22; }
+.ex-hero-gamer-chip { border-color: rgba(52, 211, 153, 0.58) !important; background: rgba(16, 185, 129, 0.22) !important; }
+.ex-qos-unified-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ex-qos-gamer-pill { font-size: 0.72rem; font-weight: 800; padding: 3px 9px; border-radius: 999px; letter-spacing: 0.03em; white-space: nowrap; }
+.ex-qos-gamer-pill.is-active { background: rgba(16, 185, 129, 0.20); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.48); }
+.ex-qos-gamer-pill.is-off { background: rgba(148, 163, 184, 0.14); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.28); }
 .ex-hero-speedify { position: relative; z-index: 1; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 11px; padding: 8px 11px; border: 1px solid rgba(255,255,255,.24); border-radius: 13px; background: rgba(0,0,0,.13); color: #fff; box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); }
 .ex-hero-speedify span { opacity: .75; font-size: .76rem; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; }
 .ex-hero-speedify strong { font-size: .84rem; }
@@ -3937,9 +3951,17 @@ body[data-page="admin-status-processes"] .table td[data-title="Command"]:active 
 .ex-health-specs-btn { padding: 4px 10px; font-size: 0.75rem; cursor: pointer; background: rgba(59,130,246,0.12); color: #60a5fa; border: 1px solid rgba(59,130,246,0.3); border-radius: 6px; font-weight: 700; transition: all .15s ease; }
 .ex-health-specs-btn:hover { background: #3b82f6; color: #fff; border-color: #3b82f6; }
 .ex-port-badge { font-size: 0.68rem; font-weight: 800; padding: 2px 6px; border-radius: 4px; text-transform: uppercase; letter-spacing: 0.02em; }
+.ex-port-badge.speed-10000, .ex-port-badge.speed-10g { background: rgba(168, 85, 247, 0.22); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.45); }
+.ex-port-badge.speed-5000, .ex-port-badge.speed-5g { background: rgba(6, 182, 212, 0.2); color: #67e8f9; border: 1px solid rgba(6, 182, 212, 0.4); }
 .ex-port-badge.speed-2500, .ex-port-badge.speed-2-5g { background: rgba(59, 130, 246, 0.2); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.4); }
 .ex-port-badge.speed-1000, .ex-port-badge.speed-1g { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
 .ex-port-badge.speed-100 { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
+.ex-port-badge.speed-10 { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
+.ex-port-phys-pill { font-size: 0.68rem; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.28); white-space: nowrap; }
+.ex-v2-port-speed.is-degraded { color: #fbbf24; font-weight: 700; }
+.ex-v2-port-cap { font-size: 10px; opacity: 0.72; color: #94a3b8; }
+.ex-lan-actions-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.ex-lan-actions-row .ex-mini-button { flex: 1 1 130px; min-height: 40px; justify-content: center; text-align: center; }
 .ex-health-icon { display: grid; place-items: center; flex: 0 0 34px; height: 34px; border-radius: 10px; color: var(--health-color); background: color-mix(in srgb,var(--health-color) 14%,transparent); font-size: 1rem; font-weight: 900; }
 .ex-health-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; }
 .ex-health-copy strong { margin: 1px 0 3px; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
@@ -4910,6 +4932,10 @@ body.modal-overlay-active #modal_overlay {
 		flex: 1 1 calc(50% - 6px) !important;
 		text-align: center !important;
 		justify-content: center !important;
+	}
+	.ex-hero-actions .ex-hero-gamer-sqm-btn {
+		flex: 1 1 100% !important;
+		white-space: nowrap !important;
 	}
 	.ex-mode-grid {
 		grid-template-columns: 1fr !important;
@@ -7429,6 +7455,216 @@ body:has(.ex-v2-cockpit-layout) .ark-mobile-bar {
 .ex-card-target-flash {
 	animation: ex-card-glow-pulse 2.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
+
+/* === NetWatch Stability & Ping ICMP/UDP Monitor === */
+.ex-netwatch-inner {
+	display: grid;
+	gap: 14px;
+	min-width: 0;
+}
+.ex-netwatch-hw-badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 4px 10px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 700;
+	background: rgba(56, 189, 248, 0.14);
+	border: 1px solid rgba(56, 189, 248, 0.32);
+	color: #7dd3fc;
+}
+.ex-netwatch-verdict {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+	padding: 12px 14px;
+	border-radius: 12px;
+	border: 1px solid rgba(148, 163, 184, 0.22);
+	background: rgba(15, 23, 42, 0.45);
+	min-width: 0;
+}
+.ex-netwatch-verdict.is-ok { border-color: rgba(16, 185, 129, 0.42); background: rgba(16, 185, 129, 0.10); }
+.ex-netwatch-verdict.is-warn { border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.10); }
+.ex-netwatch-verdict.is-danger { border-color: rgba(239, 68, 68, 0.50); background: rgba(239, 68, 68, 0.12); }
+.ex-netwatch-verdict-main {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	flex: 1 1 280px;
+}
+.ex-netwatch-verdict-icon {
+	font-size: 20px;
+	flex: 0 0 auto;
+}
+.ex-netwatch-profiles {
+	display: flex;
+	gap: 6px;
+	flex-wrap: wrap;
+	align-items: center;
+}
+.ex-netwatch-profile-pill {
+	font-size: 11px !important;
+	padding: 4px 9px !important;
+}
+.ex-netwatch-controls {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+.ex-netwatch-ctrl-group,
+.ex-netwatch-ctrl-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+.ex-netwatch-precision-pill {
+	display: inline-flex;
+	align-items: center;
+	min-height: 40px;
+	padding: 0 12px;
+	border-radius: 8px;
+	font-size: 12px;
+	font-weight: 700;
+	letter-spacing: 0.01em;
+	background: rgba(16, 185, 129, 0.14);
+	border: 1px solid rgba(16, 185, 129, 0.34);
+	color: #6ee7b7;
+	white-space: nowrap;
+}
+.ex-netwatch-pattern-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	flex-wrap: wrap;
+	padding: 8px 11px;
+	border-radius: 8px;
+	font-size: 12px;
+	font-weight: 600;
+	background: rgba(15, 23, 42, 0.62);
+	border: 1px solid rgba(148, 163, 184, 0.18);
+	color: #cbd5e1;
+}
+.ex-netwatch-pattern-bar.has-drops {
+	background: rgba(239, 68, 68, 0.13);
+	border-color: rgba(239, 68, 68, 0.42);
+	color: #fecaca;
+}
+.ex-netwatch-pattern-bar.has-warn {
+	background: rgba(245, 158, 11, 0.12);
+	border-color: rgba(245, 158, 11, 0.40);
+	color: #fde68a;
+}
+.ex-netwatch-pattern-bar.is-clean {
+	background: rgba(16, 185, 129, 0.10);
+	border-color: rgba(16, 185, 129, 0.28);
+	color: #a7f3d0;
+}
+.ex-netwatch-controls .btn,
+.ex-netwatch-controls select,
+.ex-netwatch-controls input,
+.ex-netwatch-incidents-box .btn,
+.ex-netwatch-charts-head select {
+	min-height: 40px;
+	box-sizing: border-box;
+	touch-action: manipulation;
+	-webkit-tap-highlight-color: transparent;
+}
+.ex-netwatch-table-wrap,
+.ex-netwatch-incidents-box .ark-table-responsive {
+	max-width: 100%;
+	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
+	min-width: 0;
+}
+.ex-netwatch-table {
+	width: 100%;
+	min-width: 620px;
+}
+.ex-netwatch-charts-box,
+.ex-netwatch-incidents-box {
+	display: grid;
+	gap: 10px;
+	padding: 12px;
+	border-radius: 12px;
+	background: rgba(15, 23, 42, 0.32);
+	border: 1px solid rgba(148, 163, 184, 0.16);
+	min-width: 0;
+}
+.ex-netwatch-charts-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+.ex-netwatch-timeline-wrap,
+.ex-netwatch-chart-wrap {
+	width: 100%;
+	min-width: 0;
+	overflow: hidden;
+}
+.ex-netwatch-timeline-svg {
+	width: 100%;
+	height: auto;
+	max-height: 82px;
+	display: block;
+	border-radius: 8px;
+	background: rgba(15, 23, 42, 0.72);
+	border: 1px solid rgba(148, 163, 184, 0.16);
+}
+.ex-netwatch-chart-svg {
+	width: 100%;
+	height: auto;
+	max-height: 345px;
+	display: block;
+	border-radius: 8px;
+	background: rgba(15, 23, 42, 0.42);
+}
+.ex-netwatch-legend {
+	display: flex;
+	gap: 14px;
+	flex-wrap: wrap;
+	font-size: 11px;
+	color: #94a3b8;
+}
+.ex-netwatch-empty-chart {
+	padding: 16px 12px;
+	text-align: center;
+	font-size: 12px;
+	color: #94a3b8;
+	border-radius: 8px;
+	background: rgba(15, 23, 42, 0.45);
+}
+.ex-netwatch-cfg-row {
+	display: flex;
+	gap: 8px;
+	flex-wrap: wrap;
+	align-items: center;
+	padding: 8px;
+	border-radius: 10px;
+	background: rgba(15, 23, 42, 0.35);
+	border: 1px solid rgba(148, 163, 184, 0.16);
+}
+@media (max-width: 640px) {
+	.ex-netwatch-ctrl-group,
+	.ex-netwatch-ctrl-actions {
+		width: 100%;
+	}
+	.ex-netwatch-ctrl-actions .btn {
+		flex: 1 1 calc(50% - 4px);
+	}
+}
+
 
 
 

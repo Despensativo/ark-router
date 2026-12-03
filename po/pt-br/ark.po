@@ -15442,6 +15442,270 @@ msgstr "🔒 Bloqueado / VPN Comercial (Só Saída — bloqueia qualquer entrada
 msgid "🛡️ Permissão de Entrada pelo Túnel VPN (O que liberar?)"
 msgstr "🛡️ Permissão de Entrada pelo Túnel VPN (O que liberar?)"
 
+msgid "+ Adicionar Endereço"
+msgstr "+ Adicionar Endereço"
+
+msgid "Aguardando amostras para desenhar a linha do tempo de interrupções."
+msgstr "Aguardando amostras para desenhar a linha do tempo de interrupções."
+
+msgid "Ajuda a separar queda do cabo/modem local de falha externa na operadora."
+msgstr "Ajuda a separar queda do cabo/modem local de falha externa na operadora."
+
+msgid "Ajusta automaticamente o tamanho do histórico conforme RAM, Flash ou USB."
+msgstr "Ajusta automaticamente o tamanho do histórico conforme RAM, Flash ou USB."
+
+msgid "Automático pelo Hardware (RAM/Flash/USB)"
+msgstr "Automático pelo Hardware (RAM/Flash/USB)"
+
+msgid "Capturar Traceroute automático nas quedas"
+msgstr "Capturar Traceroute automático nas quedas"
+
+msgid "Colete ao menos 2 amostras para visualizar o gráfico de latência e perdas."
+msgstr "Colete ao menos 2 amostras para visualizar o gráfico de latência e perdas."
+
+msgid "Contínuo (24/7)"
+msgstr "Contínuo (24/7)"
+
+msgid "Curvas de Latência (ICMP sólido / UDP tracejado)"
+msgstr "Curvas de Latência (ICMP sólido / UDP tracejado)"
+
+msgid "Detalhes & Salto"
+msgstr "Detalhes & Salto"
+
+msgid "Duração:"
+msgstr "Duração:"
+
+msgid "Erro ao iniciar monitoramento:"
+msgstr "Erro ao iniciar monitoramento:"
+
+msgid "Erro ao parar monitoramento:"
+msgstr "Erro ao parar monitoramento:"
+
+msgid "Erro ao salvar:"
+msgstr "Erro ao salvar:"
+
+msgid "Falha ao exportar CSV:"
+msgstr "Falha ao exportar CSV:"
+
+msgid "Falha na sonda imediata:"
+msgstr "Falha na sonda imediata:"
+
+msgid "Histórico e incidentes do monitor limpos com sucesso."
+msgstr "Histórico e incidentes do monitor limpos com sucesso."
+
+msgid "IP ou domínio (ex: 1.1.1.1)"
+msgstr "IP ou domínio (ex: 1.1.1.1)"
+
+msgid "Informe pelo menos 1 endereço IP ou domínio válido."
+msgstr "Informe pelo menos 1 endereço IP ou domínio válido."
+
+msgid "Janela / Duração"
+msgstr "Janela / Duração"
+
+msgid "Janela do gráfico"
+msgstr "Janela do gráfico"
+
+msgid "Limite máximo de 8 endereços simultâneos para proteger a CPU do roteador."
+msgstr "Limite máximo de 8 endereços simultâneos para proteger a CPU do roteador."
+
+msgid "Linha do Tempo de Interrupções & Latência"
+msgstr "Linha do Tempo de Interrupções & Latência"
+
+msgid "MONITOR DE QUEDAS, PING ICMP/UDP & JITTER"
+msgstr "MONITOR DE QUEDAS, PING ICMP/UDP & JITTER"
+
+msgid "Modo de duração"
+msgstr "Modo de duração"
+
+msgid "Monitor pronto para investigar quedas e oscilações"
+msgstr "Monitor pronto para investigar quedas e oscilações"
+
+msgid "Monitoramento contínuo ICMP/UDP iniciado com sucesso!"
+msgstr "Monitoramento contínuo ICMP/UDP iniciado com sucesso!"
+
+msgid "Monitoramento de estabilidade pausado. Histórico e incidentes preservados."
+msgstr "Monitoramento de estabilidade pausado. Histórico e incidentes preservados."
+
+msgid "Nenhuma interrupção ou perda relevante registrada até o momento."
+msgstr "Nenhuma interrupção ou perda relevante registrada até o momento."
+
+msgid "Padrão: 1.1.1.1 (Cloudflare) + 8.8.8.8 (Google DNS) + Gateway/ONT em ICMP e UDP."
+msgstr "Padrão: 1.1.1.1 (Cloudflare) + 8.8.8.8 (Google DNS) + Gateway/ONT em ICMP e UDP."
+
+msgid "Parâmetros e endereços do monitor salvos com sucesso!"
+msgstr "Parâmetros e endereços do monitor salvos com sucesso!"
+
+msgid "Passe o mouse ou toque em um bloco colorido para ver o horário exato."
+msgstr "Passe o mouse ou toque em um bloco colorido para ver o horário exato."
+
+msgid "Perda / Latência"
+msgstr "Perda / Latência"
+
+msgid "Perdas / Vácuo"
+msgstr "Perdas / Vácuo"
+
+msgid "Planilha CSV de quedas e latência baixada com sucesso!"
+msgstr "Planilha CSV de quedas e latência baixada com sucesso!"
+
+msgid "Política de Retenção & Logs (Hardware)"
+msgstr "Política de Retenção & Logs (Hardware)"
+
+msgid "Por Horas"
+msgstr "Por Horas"
+
+msgid "Por Segundos"
+msgstr "Por Segundos"
+
+msgid "Por padrão o monitor testa 1.1.1.1 e 8.8.8.8. Adicione o IP de um servidor de jogo, VPS ou domínio para saber se a falha foi na sua internet ou apenas no servidor."
+msgstr "Por padrão o monitor testa 1.1.1.1 e 8.8.8.8. Adicione o IP de um servidor de jogo, VPS ou domínio para saber se a falha foi na sua internet ou apenas no servidor."
+
+msgid "Porta UDP"
+msgstr "Porta UDP"
+
+msgid "Preferir Persistência Segura (USB/Flash)"
+msgstr "Preferir Persistência Segura (USB/Flash)"
+
+msgid "Registra em qual salto a rota parou durante quedas contínuas (máx. 1x a cada 10 min)."
+msgstr "Registra em qual salto a rota parou durante quedas contínuas (máx. 1x a cada 10 min)."
+
+msgid "Registro Forense de Quedas & Oscilações"
+msgstr "Registro Forense de Quedas & Oscilações"
+
+msgid "Remover"
+msgstr "Remover"
+
+msgid "Restaurar Padrão (1.1.1.1 + 8.8.8.8)"
+msgstr "Restaurar Padrão (1.1.1.1 + 8.8.8.8)"
+
+msgid "Resumo diagnóstico copiado para enviar ao suporte ou operadora!"
+msgstr "Resumo diagnóstico copiado para enviar ao suporte ou operadora!"
+
+msgid "Resumo pronto — selecione e copie manualmente no modal expandido."
+msgstr "Resumo pronto — selecione e copie manualmente no modal expandido."
+
+msgid "Salvar Configurações"
+msgstr "Salvar Configurações"
+
+msgid "Valor da duração"
+msgstr "Valor da duração"
+
+msgid "Verde: estável • Amarelo: oscilação/alvo isolado • Vermelho: queda/perda severa"
+msgstr "Verde: estável • Amarelo: oscilação/alvo isolado • Vermelho: queda/perda severa"
+
+msgid "WAN Automática"
+msgstr "WAN Automática"
+
+msgid "Última 1 hora"
+msgstr "Última 1 hora"
+
+msgid "Últimas 24 horas"
+msgstr "Últimas 24 horas"
+
+msgid "Últimas 6 horas"
+msgstr "Últimas 6 horas"
+
+msgid "Últimos 5 min"
+msgstr "Últimos 5 min"
+
+msgid "⚙️ Configurar Endereços"
+msgstr "⚙️ Configurar Endereços"
+
+msgid "⚙️ Configurar Endereços & Sondas (ICMP + UDP)"
+msgstr "⚙️ Configurar Endereços & Sondas (ICMP + UDP)"
+
+msgid "📡 Monitor de Estabilidade da Internet & Servidores"
+msgstr "📡 Monitor de Estabilidade da Internet & Servidores"
+
+msgid "📡 Painel Detalhado — Interrupções, Ping ICMP/UDP & Jitter"
+msgstr "📡 Painel Detalhado — Interrupções, Ping ICMP/UDP & Jitter"
+
+msgid "📥 Exportar CSV"
+msgstr "📥 Exportar CSV"
+
+msgid "🔍 Expandir Gráficos"
+msgstr "🔍 Expandir Gráficos"
+
+msgid "🗑️ Limpar Dados"
+msgstr "🗑️ Limpar Dados"
+
+
+msgid "Aguardando amostras em 1s para desenhar a linha do tempo de interrupções."
+msgstr "Aguardando amostras em 1s para desenhar a linha do tempo de interrupções."
+
+msgid "Barras verdes baixas: estável • Amarelo: oscilação • Barras vermelhas altas (✕): queda/perda 1s"
+msgstr "Barras verdes baixas: estável • Amarelo: oscilação • Barras vermelhas altas (✕): queda/perda 1s"
+
+msgid "Curvas de Latência (1.1.1.1 / 8.8.8.8 / UDP)"
+msgstr "Curvas de Latência (1.1.1.1 / 8.8.8.8 / UDP)"
+
+msgid "Linha do Tempo de Quedas (Precisão 1s)"
+msgstr "Linha do Tempo de Quedas (Precisão 1s)"
+
+msgid "MONITOR DE QUEDAS 1s, PING ICMP/UDP & JITTER"
+msgstr "MONITOR DE QUEDAS 1s, PING ICMP/UDP & JITTER"
+
+msgid "Monitoramento contínuo 1s iniciado com sucesso!"
+msgstr "Monitoramento contínuo 1s iniciado com sucesso!"
+
+msgid "Padrão: 1.1.1.1 (Cloudflare) + 8.8.8.8 (Google DNS) + Gateway/ONT em cadência fixa de 1s."
+msgstr "Padrão: 1.1.1.1 (Cloudflare) + 8.8.8.8 (Google DNS) + Gateway/ONT em cadência fixa de 1s."
+
+msgid "Passe o mouse ou toque em uma barra para ver o horário exato."
+msgstr "Passe o mouse ou toque em uma barra para ver o horário exato."
+
+msgid "Por padrão o monitor testa 1.1.1.1 e 8.8.8.8 simultaneamente a cada 1s. Adicione o IP de um servidor de jogo, VPS ou domínio para saber se a falha foi na sua internet ou apenas no servidor."
+msgstr "Por padrão o monitor testa 1.1.1.1 e 8.8.8.8 simultaneamente a cada 1s. Adicione o IP de um servidor de jogo, VPS ou domínio para saber se a falha foi na sua internet ou apenas no servidor."
+
+msgid "Sondas paralelas sincronizadas a cada 1 segundo"
+msgstr "Sondas paralelas sincronizadas a cada 1 segundo"
+
+msgid "Só Ping Simples (ICMP)"
+msgstr "Só Ping Simples (ICMP)"
+
+msgid "Últimos 15 min"
+msgstr "Últimos 15 min"
+
+msgid "Últimos 5 min (1s)"
+msgstr "Últimos 5 min (1s)"
+
+msgid "⏱ Cadência Fixa: 1s"
+msgstr "⏱ Cadência Fixa: 1s"
+
+msgid "⏳ Aguardando amostras em 1s para análise de ritmo e quedas."
+msgstr "⏳ Aguardando amostras em 1s para análise de ritmo e quedas."
+
+msgid "⚙️ Configurar Endereços & Sondas (1s ICMP / UDP)"
+msgstr "⚙️ Configurar Endereços & Sondas (1s ICMP / UDP)"
+
+msgid "📡 Painel Detalhado — Interrupções 1s, Ping ICMP/UDP & Jitter"
+msgstr "📡 Painel Detalhado — Interrupções 1s, Ping ICMP/UDP & Jitter"
+
+msgid "▮ Barra Vermelha (eixo Perdas): Segundos perdidos no intervalo"
+msgstr "▮ Barra Vermelha (eixo Perdas): Segundos perdidos no intervalo"
+
+msgid "📥 Exportar Excel (.xlsx)"
+msgstr "📥 Exportar Excel (.xlsx)"
+
+msgid "Planilha Excel (.xlsx) de quedas e latência baixada com sucesso!"
+msgstr "Planilha Excel (.xlsx) de quedas e latência baixada com sucesso!"
+
+msgid "Falha ao exportar planilha:"
+msgstr "Falha ao exportar planilha:"
+
+msgid "Clipboard indisponível neste navegador; use Exportar Excel (.xlsx)."
+msgstr "Clipboard indisponível neste navegador; use Exportar Excel (.xlsx)."
+
+msgid "Verde: estável • Âmbar/Laranja: microquedas • Vermelho (✕): queda severa (passe o mouse para inspecionar)"
+msgstr "Verde: estável • Âmbar/Laranja: microquedas • Vermelho (✕): queda severa (passe o mouse para inspecionar)"
+
+msgid "▮ Perdas: Âmbar <3% • Laranja 3–15% • Vermelho ≥15%"
+msgstr "▮ Perdas: Âmbar <3% • Laranja 3–15% • Vermelho ≥15%"
+
+msgid "● Ritmo Δt (ciclo)"
+msgstr "● Ritmo Δt (ciclo)"
+
+msgid "↺ Voltar ao vivo"
+msgstr "↺ Voltar ao vivo"
 
 msgid "Ao salvar, a VLAN %s (%s) será removida."
 msgstr "Ao salvar, a VLAN %s (%s) será removida."
@@ -15818,3 +16082,219 @@ msgstr "Total:"
 msgid "Uso de CPU"
 msgstr "Uso de CPU"
 
+msgid "Afeta apenas o Download. O Upload mantém sempre diffserv4 + dual-srchost para proteger jogos e chamadas."
+msgstr "Afeta apenas o Download. O Upload mantém sempre diffserv4 + dual-srchost para proteger jogos e chamadas."
+
+msgid "Alto Desempenho / Menos CPU (besteffort flows)"
+msgstr "Alto Desempenho / Menos CPU (besteffort flows)"
+
+msgid "Ativo agora: Alto Desempenho (besteffort flows)"
+msgstr "Ativo agora: Alto Desempenho (besteffort flows)"
+
+msgid "Ativo agora: Isolamento Completo (diffserv4)"
+msgstr "Ativo agora: Isolamento Completo (diffserv4)"
+
+msgid "Automático por Hardware (Recomendado)"
+msgstr "Automático por Hardware (Recomendado)"
+
+msgid "Corte da CPU:"
+msgstr "Corte da CPU:"
+
+msgid "Diffserv 4-Tiers (Upload + Download adaptativo):"
+msgstr "Diffserv 4-Tiers (Upload + Download adaptativo):"
+
+msgid "Inteligente por Hardware:"
+msgstr "Inteligente por Hardware:"
+
+msgid "Isolamento Completo (diffserv4 + por aparelho)"
+msgstr "Isolamento Completo (diffserv4 + por aparelho)"
+
+msgid "Isolamento Completo ativo:"
+msgstr "Isolamento Completo ativo:"
+
+msgid "Jogos e VoIP continuam com prioridade para pacotes pequenos (sparse flow boost)."
+msgstr "Jogos e VoIP continuam com prioridade para pacotes pequenos (sparse flow boost)."
+
+msgid "Modo Turbo ativo:"
+msgstr "Modo Turbo ativo:"
+
+msgid "Modo de Download do CAKE (Ingress Inteligente)"
+msgstr "Modo de Download do CAKE (Ingress Inteligente)"
+
+msgid "Velocidade acima do corte da CPU:"
+msgstr "Velocidade acima do corte da CPU:"
+
+msgid "força diffserv4 + dual-dsthost no Download para dividir banda por aparelho mesmo acima do corte."
+msgstr "força diffserv4 + dual-dsthost no Download para dividir banda por aparelho mesmo acima do corte."
+
+msgid "usa besteffort flows no Download em qualquer velocidade para reduzir CPU/IRQ e liberar mais banda."
+msgstr "usa besteffort flows no Download em qualquer velocidade para reduzir CPU/IRQ e liberar mais banda."
+
+msgid "usa diffserv4 + por aparelho até o corte da CPU e muda para besteffort flows acima disso."
+msgstr "usa diffserv4 + por aparelho até o corte da CPU e muda para besteffort flows acima disso."
+
+msgid "Atalho rápido: liga o SQM atual ou pausa devolvendo a aceleração de hardware (PPE/Fastpath)."
+msgstr "Atalho rápido: liga o SQM atual ou pausa devolvendo a aceleração de hardware (PPE/Fastpath)."
+
+msgid "Ativando…"
+msgstr "Ativando…"
+
+msgid "Ativo na WAN"
+msgstr "Ativo na WAN"
+
+msgid "Falha ao alterar o Modo Gamer SQM"
+msgstr "Falha ao alterar o Modo Gamer SQM"
+
+msgid "Mesmo comando do atalho do topo: liga o SQM configurado abaixo ou pausa restaurando o Fastpath/PPE nativo."
+msgstr "Mesmo comando do atalho do topo: liga o SQM configurado abaixo ou pausa restaurando o Fastpath/PPE nativo."
+
+msgid "Modo Gamer SQM"
+msgstr "Modo Gamer SQM"
+
+msgid "Modo Gamer SQM (Controle de Filas)"
+msgstr "Modo Gamer SQM (Controle de Filas)"
+
+msgid "Modo Gamer SQM ativado!"
+msgstr "Modo Gamer SQM ativado!"
+
+msgid "Modo Gamer SQM desligado (hardware nativo). Toque para ligar o SQM configurado."
+msgstr "Modo Gamer SQM desligado (hardware nativo). Toque para ligar o SQM configurado."
+
+msgid "Modo Gamer SQM desligado! Otimização de hardware restaurada."
+msgstr "Modo Gamer SQM desligado! Otimização de hardware restaurada."
+
+msgid "Modo Gamer SQM ligado: filas ativas. Toque para pausar o SQM e voltar à aceleração de hardware."
+msgstr "Modo Gamer SQM ligado: filas ativas. Toque para pausar o SQM e voltar à aceleração de hardware."
+
+msgid "O estado real do SQM no roteador não confirmou a alteração solicitada."
+msgstr "O estado real do SQM no roteador não confirmou a alteração solicitada."
+
+msgid "Pausando…"
+msgstr "Pausando…"
+
+msgid "⚡ HARDWARE NATIVO (PAUSADO)"
+msgstr "⚡ HARDWARE NATIVO (PAUSADO)"
+
+msgid "🟢 MODO GAMER ATIVO"
+msgstr "🟢 MODO GAMER ATIVO"
+
+
+msgid "Após confirmar, conecte o cabo de internet na"
+msgstr "Após confirmar, conecte o cabo de internet na"
+
+msgid "Ativar como WAN1"
+msgstr "Ativar como WAN1"
+
+msgid "Ativar esta porta como WAN1 principal"
+msgstr "Ativar esta porta como WAN1 principal"
+
+msgid "Ativo no Wi-Fi, demais LANs e na porta liberada"
+msgstr "Ativo no Wi-Fi, demais LANs e na porta liberada"
+
+msgid "Atual"
+msgstr "Atual"
+
+msgid "Capacidade máxima do barramento:"
+msgstr "Capacidade máxima do barramento:"
+
+msgid "Clique para gerenciar portas e velocidade"
+msgstr "Clique para gerenciar portas e velocidade"
+
+msgid "Conectada"
+msgstr "Conectada"
+
+msgid "Desativar WAN1 (Todas as portas em LAN)"
+msgstr "Desativar WAN1 (Todas as portas em LAN)"
+
+msgid "Editar internet / porta"
+msgstr "Editar internet / porta"
+
+msgid "Em LAN"
+msgstr "Em LAN"
+
+msgid "Em uso:"
+msgstr "Em uso:"
+
+msgid "Link ativo abaixo da capacidade máxima da porta — verifique cabo ou dispositivo conectado"
+msgstr "Link ativo abaixo da capacidade máxima da porta — verifique cabo ou dispositivo conectado"
+
+msgid "MAC Clonado preservado:"
+msgstr "MAC Clonado preservado:"
+
+msgid "Máx"
+msgstr "Máx"
+
+msgid "Operando na rede local (LAN)"
+msgstr "Operando na rede local (LAN)"
+
+msgid "Porta de internet ("
+msgstr "Porta de internet ("
+
+msgid "Porta física vinculada"
+msgstr "Porta física vinculada"
+
+msgid "Restaurando WAN1…"
+msgstr "Restaurando WAN1…"
+
+msgid "TODAS EM LAN"
+msgstr "TODAS EM LAN"
+
+msgid "TUDO LAN"
+msgstr "TUDO LAN"
+
+msgid "Todas as portas configuradas como LAN em Modo Roteador. Recarregando…"
+msgstr "Todas as portas configuradas como LAN em Modo Roteador. Recarregando…"
+
+msgid "Todas em LAN"
+msgstr "Todas em LAN"
+
+msgid "Trocar a WAN1 atual para esta porta (a WAN anterior vira LAN)"
+msgstr "Trocar a WAN1 atual para esta porta (a WAN anterior vira LAN)"
+
+msgid "Usar como"
+msgstr "Usar como"
+
+msgid "Usar como WAN1"
+msgstr "Usar como WAN1"
+
+msgid "Usar como internet principal (WAN1)"
+msgstr "Usar como internet principal (WAN1)"
+
+msgid "WAN1 desativada (Todas as portas em LAN)"
+msgstr "WAN1 desativada (Todas as portas em LAN)"
+
+msgid "assumirá a WAN1 mantendo 100% do PPPoE/DHCP, VLAN e SQM. A porta atual"
+msgstr "assumirá a WAN1 mantendo 100% do PPPoE/DHCP, VLAN e SQM. A porta atual"
+
+msgid "e a porta atual"
+msgstr "e a porta atual"
+
+msgid "mantendo 100% das configurações salvas anteriormente."
+msgstr "mantendo 100% das configurações salvas anteriormente."
+
+msgid "passará a operar como rede local (LAN)"
+msgstr "passará a operar como rede local (LAN)"
+
+msgid "voltará automaticamente para a LAN."
+msgstr "voltará automaticamente para a LAN."
+
+msgid "voltará automaticamente para a rede local (LAN)."
+msgstr "voltará automaticamente para a rede local (LAN)."
+
+msgid "⚠️ Confirmar Alteração da Porta"
+msgstr "⚠️ Confirmar Alteração da Porta"
+
+msgid "🌐 Modo Todas as Portas em LAN (Sem WAN cabeada)"
+msgstr "🌐 Modo Todas as Portas em LAN (Sem WAN cabeada)"
+
+msgid "🔀 Se vai ligar em outro roteador (sem DHCP), abrir Modo HUB / Switch L2 →"
+msgstr "🔀 Se vai ligar em outro roteador (sem DHCP), abrir Modo HUB / Switch L2 →"
+
+msgid "🔄 Troca Atômica de Porta (Swap WAN1 ↔ LAN)"
+msgstr "🔄 Troca Atômica de Porta (Swap WAN1 ↔ LAN)"
+
+msgid "🔄 Troca de Porta da WAN1 — Verifique onde está conectado!"
+msgstr "🔄 Troca de Porta da WAN1 — Verifique onde está conectado!"
+
+msgid "🔌 Escolher Porta para WAN1"
+msgstr "🔌 Escolher Porta para WAN1"

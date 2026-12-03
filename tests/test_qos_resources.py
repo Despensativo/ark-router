@@ -78,9 +78,10 @@ class QosResources(unittest.TestCase):
         self.assertLessEqual(share * 5, 128 * 1024 * 1024)
 
     def test_potential_multiqueue_reserved_before_first_promotion(self):
+        self.sb.uci_set('sqm.wan1.interface=eth1')
         (self.root / 'sys/module/sch_cake_mq').mkdir(parents=True)
         for q in range(4):
-            (self.root / f'sys/class/net/pppoe-wan/queues/tx-{q}').mkdir(parents=True, exist_ok=True)
+            (self.root / f'sys/class/net/eth1/queues/tx-{q}').mkdir(parents=True, exist_ok=True)
         self.assertEqual(self.call('ark_qos_shaper_units'), '5')
 
     def test_promoted_multiqueue_marker_reserved(self):
@@ -222,14 +223,12 @@ class QosResources(unittest.TestCase):
         )
 
     def test_ifb_cake_mq_min_kbps_arch_thresholds_and_override(self):
-        self.assertEqual(
-            self.call('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ifb_cake_mq_min_kbps wan1'),
-            '500000',
-        )
-        self.assertEqual(
-            self.call('ARK_TEST_ARCH=x86_64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ifb_cake_mq_min_kbps wan1'),
-            '1000001',
-        )
+        for arch in ('aarch64', 'armv7l', 'mipsel', 'x86_64'):
+            with self.subTest(arch=arch):
+                self.assertEqual(
+                    self.call(f'ARK_TEST_ARCH={arch}; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ifb_cake_mq_min_kbps wan1'),
+                    '0',
+                )
         (self.root / 'etc/config/sqm').write_text(
             "config queue 'wan1'\n"
             "\toption enabled '1'\n"
@@ -242,6 +241,152 @@ class QosResources(unittest.TestCase):
         self.assertEqual(
             self.call('ARK_TEST_ARCH=x86_64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ifb_cake_mq_min_kbps wan1'),
             '800000',
+        )
+
+    def test_egress_mq_eligibility_across_socs_and_interfaces(self):
+        import os
+        (self.root / 'sys/module/sch_cake_mq').mkdir(parents=True)
+        # Dispositivos virtuais / encapsulamentos: sempre bloqueados para cake_mq em Egress
+        for iface in ('pppoe-wan', 'ifb0', 'eth1.100', 'wg0', 'br-wan'):
+            for q in range(4):
+                (self.root / f'sys/class/net/{iface}/queues/tx-{q}').mkdir(parents=True, exist_ok=True)
+            self.sb.uci_set(f'sqm.wan1.interface={iface}')
+            self.assertEqual(self.call('ark_qos_shaper_units'), '2', f'{iface} deveria ficar bloqueado (units=2)')
+            r = self.sb.run_sh('. "$ARK_LIB_DIR/common.sh"; . "$ARK_LIB_DIR/qos-resources.sh"; '
+                               f'ark_qos_egress_mq_eligible "{iface}" wan1 && echo yes || echo no')
+            self.assertEqual(r.stdout.strip(), 'no', f'{iface} nao deve ser elegivel')
+
+        # Portas DSA via uevent DEVTYPE=dsa
+        for q in range(4):
+            (self.root / f'sys/class/net/wan/queues/tx-{q}').mkdir(parents=True, exist_ok=True)
+        (self.root / 'sys/class/net/wan/uevent').write_text('DEVTYPE=dsa\nINTERFACE=wan\n')
+        self.sb.uci_set('sqm.wan1.interface=wan')
+        self.assertEqual(self.call('ark_qos_shaper_units'), '2')
+
+        # SoCs QDMA/DSA embarcados (MediaTek, Qualcomm, Rockchip, Broadcom, Marvell, USB) bloqueados
+        for q in range(4):
+            (self.root / f'sys/class/net/eth1/queues/tx-{q}').mkdir(parents=True, exist_ok=True)
+        self.sb.uci_set('sqm.wan1.interface=eth1')
+        drv_parent = self.root / 'sys/class/net/eth1/device'
+        drv_parent.mkdir(parents=True, exist_ok=True)
+        drv_link = drv_parent / 'driver'
+        for drv in ('mtk_soc_eth', 'ess_edma', 'qca-nss-dp', 'rk_gmac-dwmac', 'stmmaceth', 'bcm4908_enet', 'mvneta', 'r8152'):
+            if drv_link.is_symlink() or drv_link.exists():
+                drv_link.unlink()
+            os.symlink(f'/sys/bus/platform/drivers/{drv}', drv_link)
+            self.assertEqual(self.call('ark_qos_shaper_units'), '2', f'Driver {drv} nao deveria inflar unidades cake_mq')
+
+        # Override explicito UCI ark_egress_mq=1 desbloqueia mesmo com driver da lista; =0 força bloqueio
+        self.sb.uci_set('sqm.wan1.ark_egress_mq=1')
+        self.assertEqual(self.call('ark_qos_shaper_units'), '5')
+        self.sb.uci_set('sqm.wan1.ark_egress_mq=0')
+        self.assertEqual(self.call('ark_qos_shaper_units'), '2')
+        self.sb.run_sh('uci -q delete sqm.wan1.ark_egress_mq; uci commit sqm')
+
+        # NICs PCIe reais multi-fila (Intel igc/ixgbe, Realtek/virtio) seguem elegiveis
+        for drv in ('igc', 'ixgbe', 'virtio-pci'):
+            if drv_link.is_symlink() or drv_link.exists():
+                drv_link.unlink()
+            os.symlink(f'/sys/bus/pci/drivers/{drv}', drv_link)
+            self.assertEqual(self.call('ark_qos_shaper_units'), '5', f'Driver PCIe {drv} deveria manter elegibilidade')
+
+    def test_ingress_diffserv_cutoff_arch_and_cores(self):
+        (self.root / 'sys/module/sch_cake_mq').mkdir(parents=True)
+        # MIPS single-core vs multi-thread (MT7621)
+        (self.root / 'proc/cpuinfo').write_text('processor\t: 0\n')
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=mips; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ingress_diffserv_cutoff_kbps wan1'),
+            '60000',
+        )
+        (self.root / 'proc/cpuinfo').write_text(''.join(f'processor\t: {i}\n' for i in range(4)))
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=mipsel; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ingress_diffserv_cutoff_kbps wan1'),
+            '150000',
+        )
+        # ARMv7 (1, 2 e 4 nucleos)
+        (self.root / 'proc/cpuinfo').write_text('processor\t: 0\n')
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=armv7l; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ingress_diffserv_cutoff_kbps wan1'),
+            '80000',
+        )
+        (self.root / 'proc/cpuinfo').write_text('processor\t: 0\nprocessor\t: 1\n')
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=armv7l; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ingress_diffserv_cutoff_kbps wan1'),
+            '200000',
+        )
+        (self.root / 'proc/cpuinfo').write_text(''.join(f'processor\t: {i}\n' for i in range(4)))
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=armv7l; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ingress_diffserv_cutoff_kbps wan1'),
+            '250000',
+        )
+        # ARM64 dual-core (MT7981), quad-core Cortex-A53 (MT7986/W6x), quad-core Big-Core (Cortex-A73/A76), octa-core e x86_64
+        (self.root / 'proc/cpuinfo').write_text('processor\t: 0\nprocessor\t: 1\nCPU part\t: 0xd03\n')
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ingress_diffserv_cutoff_kbps wan1'),
+            '250000',
+        )
+        (self.root / 'proc/cpuinfo').write_text(
+            ''.join(f'processor\t: {i}\nCPU part\t: 0xd03\n' for i in range(4))
+        )
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ingress_diffserv_cutoff_kbps wan1'),
+            '330000',
+        )
+        (self.root / 'proc/cpuinfo').write_text(
+            ''.join(f'processor\t: {i}\nCPU part\t: 0xd0b\n' for i in range(4))
+        )
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ingress_diffserv_cutoff_kbps wan1'),
+            '650000',
+        )
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=x86_64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ingress_diffserv_cutoff_kbps wan1'),
+            '2500000',
+        )
+        (self.root / 'proc/cpuinfo').write_text(''.join(f'processor\t: {i}\n' for i in range(8)))
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ingress_diffserv_cutoff_kbps wan1'),
+            '2500000',
+        )
+        # Override explicito UCI por fila
+        self.sb.uci_set('sqm.wan1.ark_ingress_diffserv_cutoff_kbps=420000')
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ingress_diffserv_cutoff_kbps wan1'),
+            '420000',
+        )
+
+    def test_cake_ingress_mode_auto_turbo_full(self):
+        (self.root / 'proc/cpuinfo').write_text(
+            ''.join(f'processor\t: {i}\nCPU part\t: 0xd03\n' for i in range(4))
+        )
+        # Padrao sem UCI explicito -> auto (corte 330M em ARM64 quad-core Cortex-A53)
+        self.assertEqual(
+            self.call('. "$ARK_LIB_DIR/modules/sqm.sh"; ark_get_cake_ingress_mode wan1'),
+            'auto',
+        )
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; '
+                      'ark_cake_use_besteffort_ingress wan1 300000 && echo turbo || echo full'),
+            'full',
+        )
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; '
+                      'ark_cake_use_besteffort_ingress wan1 400000 && echo turbo || echo full'),
+            'turbo',
+        )
+        # Modo turbo forca besteffort mesmo em velocidade baixa
+        self.sb.uci_set('sqm.wan1.cake_ingress_mode=turbo')
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; '
+                      'ark_cake_use_besteffort_ingress wan1 150000 && echo turbo || echo full'),
+            'turbo',
+        )
+        # Modo full forca diffserv4 mesmo acima do corte
+        self.sb.uci_set('sqm.wan1.cake_ingress_mode=full')
+        self.assertEqual(
+            self.call('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; '
+                      'ark_cake_use_besteffort_ingress wan1 800000 && echo turbo || echo full'),
+            'full',
         )
 
 

@@ -12,8 +12,49 @@ _ARK_NETWORK_SH_LOADED=1
 [ -f "${ARK_LIB_DIR}/validation.sh" ] && . "${ARK_LIB_DIR}/validation.sh"
 [ -f "${ARK_LIB_DIR}/modules/sqm.sh" ] && . "${ARK_LIB_DIR}/modules/sqm.sh"
 [ -f "${ARK_LIB_DIR}/modules/starlink.sh" ] && . "${ARK_LIB_DIR}/modules/starlink.sh"
+[ -f "${ARK_LIB_DIR}/modules/port_topology.sh" ] && . "${ARK_LIB_DIR}/modules/port_topology.sh"
 
 [ -f "${ARK_LIB_DIR}/modules/network_ipv6_mwan.sh" ] && . "${ARK_LIB_DIR}/modules/network_ipv6_mwan.sh"
+
+_ark_check_lan_lockout() {
+	local iface="$1" old_phys="$2" new_phys="$3" wan1_was_disabled="$4"
+	local wifi_active=0 rem_lan=0 br_ports p v1_sec v1_ports p_num new_p old_p
+	uci -q show wireless 2>/dev/null | grep -q "\.disabled='0'" && wifi_active=1
+	[ "$wifi_active" = "1" ] && return 0
+
+	if is_swconfig; then
+		v1_sec="$(find_switch_vlan 1 2>/dev/null || true)"
+		[ -n "$v1_sec" ] || return 0
+		v1_ports="$(uci -q get "network.$v1_sec.ports" 2>/dev/null || true)"
+		[ -n "$v1_ports" ] || return 0
+		new_p="$(swconfig_port_num "$new_phys" 2>/dev/null || true)"
+		old_p="$(swconfig_port_num "$old_phys" 2>/dev/null || true)"
+		for p in $v1_ports; do
+			case "$p" in
+				*t) continue ;;
+			esac
+			[ -n "$new_p" ] && [ "$p" = "$new_p" ] && continue
+			rem_lan=$((rem_lan + 1))
+		done
+		if [ "$iface" = "wan" ] && [ "$wan1_was_disabled" != "1" ] && [ -n "$old_p" ] && [ "$old_p" != "$new_p" ]; then
+			rem_lan=$((rem_lan + 1))
+		fi
+		[ "$rem_lan" -ge 1 ] && return 0
+		return 1
+	fi
+
+	br_ports="$(uci -q get "network.$(lan_bridge_section).ports" 2>/dev/null || uci -q get network.lan.ifname 2>/dev/null || true)"
+	[ -n "$br_ports" ] || return 0
+	for p in $br_ports; do
+		[ "$p" = "$new_phys" ] && continue
+		rem_lan=$((rem_lan + 1))
+	done
+	if [ "$iface" = "wan" ] && [ "$wan1_was_disabled" != "1" ] && [ -n "$old_phys" ] && [ "$old_phys" != "$new_phys" ]; then
+		rem_lan=$((rem_lan + 1))
+	fi
+	[ "$rem_lan" -ge 1 ] && return 0
+	return 1
+}
 
 apply_wan_proto() {
 	local iface proto username password ipaddr netmask gateway dns macaddr server
@@ -31,6 +72,7 @@ apply_wan_proto() {
 	case "$wan_phys_dev" in
 		@*) wan_phys_dev="$(uci -q get "network.${wan_phys_dev#@}.device" || echo "$wan_phys_dev")" ;;
 	esac
+	local wan_base_phys="$(ark_wan_base_phys_dev "$wan_phys_dev")"
 	if [ "$proto" = pppoe ]; then
 		[ -n "$username" ] || { echo 'Usuario PPPoE obrigatorio' >&2; return 2; }
 		[ -n "$password" ] || password="$(uci -q get "network.$iface.password" || true)"
@@ -99,10 +141,16 @@ apply_wan_proto() {
 	fi
 	if [ -n "$macaddr" ]; then
 		uci -q set "network.$iface.macaddr=$macaddr"
+		if ! is_swconfig && [ -n "$wan_base_phys" ] && [ "$wan_base_phys" != "$wan_phys_dev" ]; then
+			ark_ensure_phys_device_mac "$wan_base_phys" "$macaddr"
+		fi
 		[ -n "$wan_phys_dev" ] && ark_ensure_phys_device_mac "$wan_phys_dev" "$macaddr"
 	else
 		uci -q delete "network.$iface.macaddr"
 		[ -n "$wan_phys_dev" ] && ark_ensure_phys_device_mac "$wan_phys_dev" ""
+		if ! is_swconfig && [ -n "$wan_base_phys" ] && [ "$wan_base_phys" != "$wan_phys_dev" ]; then
+			ark_ensure_phys_device_mac "$wan_base_phys" ""
+		fi
 	fi
 }
 
@@ -465,7 +513,7 @@ handle_network() {
 					esac
 					;;
 				iface) case "$value" in wan|wan[2-9]|wan[1-9][0-9]) iface="$value" ;; *) echo 'WAN invalida' >&2; exit 2 ;; esac ;;
-				mode) case "$value" in wan|lan) mode="$value" ;; *) echo 'Modo da porta invalido' >&2; exit 2 ;; esac ;;
+				mode) case "$value" in wan|lan|all_lan) mode="$value" ;; *) echo 'Modo da porta invalido' >&2; exit 2 ;; esac ;;
 				device) valid_net_device "$value" || { echo 'Porta fisica invalida' >&2; exit 2; }; device="$value" ;;
 				proto) case "$value" in dhcp|pppoe|static) proto="$value" ;; *) echo 'Protocolo invalido' >&2; exit 2 ;; esac ;;
 				username) valid_plain "$value" 96 || { echo 'Usuario PPPoE invalido' >&2; exit 2; }; username="$value" ;;
@@ -512,15 +560,97 @@ handle_network() {
 			esac
 		fi
 		[ -n "$device" ] || device="$prev_dev"
+		wan1_was_disabled="$(uci -q get network.ark_ports.wan1_disabled || echo 0)"
+		_sys_net="/sys/class/net"
+		[ -n "${ARK_ROOT:-}" ] && _sys_net="${ARK_ROOT}/sys/class/net"
+
+		if [ "$iface" = wan ] && [ "$mode" = all_lan ]; then
+			ez_backup >/dev/null || { echo 'Falha ao criar backup antes da alteracao WAN' >&2; exit 3; }
+			command -v ark_port_capture_baseline >/dev/null 2>&1 && ark_port_capture_baseline
+			old_phys="$(ark_wan_base_phys_dev "$prev_phys_raw")"
+			uci -q set network.ark_ports=ark_ports
+			[ -n "$old_phys" ] && uci -q set "network.ark_ports.saved_wan_dev=$old_phys"
+			cur_wan_auto="$(uci -q get network.wan.auto || echo 1)"
+			uci -q set "network.ark_ports.saved_wan_auto=$cur_wan_auto"
+			[ -n "$(uci -q get network.wan6)" ] && uci -q set "network.ark_ports.saved_wan6_auto=$(uci -q get network.wan6.auto || echo 1)"
+			[ -n "$(uci -q get network.wan_modem)" ] && uci -q set "network.ark_ports.saved_wan_modem_auto=$(uci -q get network.wan_modem.auto || echo 1)"
+
+			if [ -n "$old_phys" ]; then
+				if is_swconfig; then
+					old_p="$(swconfig_port_num "$old_phys" 2>/dev/null || true)"
+					[ -z "$old_p" ] && [ "$old_phys" = "eth0.2" ] && old_p="$(ark_board_switch_wan_port)"
+					[ -n "$old_p" ] || old_p="$(ark_board_switch_wan_port)"
+					add_lan_port "$old_p" 1
+					swconfig_remove_port_from_vlan "$old_p" 2
+					if [ -z "${ARK_ROOT:-}" ]; then
+						swconfig dev switch0 port "$old_p" set pvid 1 >/dev/null 2>&1 || true
+						v1_sec="$(find_switch_vlan 1 2>/dev/null || true)"
+						[ -n "$v1_sec" ] && swconfig dev switch0 vlan 1 set ports "$(uci -q get "network.$v1_sec.ports")" >/dev/null 2>&1 || true
+						swconfig dev switch0 vlan 2 set ports "$(ark_board_switch_cpu_tag)" >/dev/null 2>&1 || true
+						swconfig dev switch0 set apply >/dev/null 2>&1 || true
+					fi
+				else
+					ark_ensure_phys_device_mtu "$old_phys" 1500 >/dev/null 2>&1 || true
+					ark_ensure_phys_device_mac "$old_phys" "" >/dev/null 2>&1 || true
+					if [ -n "$prev_dev" ] && [ "$prev_dev" != "$old_phys" ]; then
+						ark_ensure_phys_device_mac "$prev_dev" "" >/dev/null 2>&1 || true
+						[ -z "${ARK_ROOT:-}" ] && ip link set "$prev_dev" down >/dev/null 2>&1 || true
+					fi
+					add_lan_port "$old_phys" 1
+					if [ -z "${ARK_ROOT:-}" ]; then
+						ip link set "$old_phys" up >/dev/null 2>&1 || true
+						brctl addif br-lan "$old_phys" >/dev/null 2>&1 || ip link set "$old_phys" master br-lan >/dev/null 2>&1 || true
+					fi
+				fi
+			fi
+
+			uci -q set network.wan.auto='0'
+			[ -z "$(uci -q get network.wan6)" ] || uci -q set network.wan6.auto='0'
+			[ -z "$(uci -q get network.wan_modem)" ] || uci -q set network.wan_modem.auto='0'
+			[ -z "$(uci -q get network.wan_mgmt)" ] || uci -q set network.wan_mgmt.auto='0'
+			uci -q set network.ark_ports.wan1_disabled='1'
+			sqm_all_lan_sec="$(sqm_section_for_network wan 2>/dev/null || printf wan1)"
+			if uci -q get "sqm.$sqm_all_lan_sec" >/dev/null 2>&1; then
+				prev_sqm_en="$(uci -q get "sqm.$sqm_all_lan_sec.enabled" || echo 0)"
+				uci -q set "network.ark_ports.saved_wan1_sqm_enabled=$prev_sqm_en"
+				if [ "$prev_sqm_en" = "1" ]; then
+					uci -q set "sqm.$sqm_all_lan_sec.enabled=0"
+					uci commit sqm 2>/dev/null || true
+				fi
+			fi
+			uci commit network
+			rm -f "${ARK_ROOT}/tmp/ark-hw-cache.json" "${ARK_ROOT}/tmp/ark-hw-cache.ts" "${ARK_ROOT}/tmp/ark-features.cache" 2>/dev/null || true
+			ifdown wan >/dev/null 2>&1 || true
+			if [ -z "${ARK_ROOT:-}" ] && command -v ark_sqm_purge_dev_runtime >/dev/null 2>&1; then
+				ark_sqm_purge_dev_runtime "$old_phys"
+				[ -n "$prev_dev" ] && [ "$prev_dev" != "$old_phys" ] && ark_sqm_purge_dev_runtime "$prev_dev"
+				ark_sqm_purge_dev_runtime "pppoe-wan"
+			fi
+			/etc/init.d/network reload >/dev/null 2>&1 || true
+			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			if [ -z "${ARK_ROOT:-}" ]; then
+				command -v ark_sync_lan_selective_offload >/dev/null 2>&1 && ark_sync_lan_selective_offload || true
+				if uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
+					[ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart </dev/null >/dev/null 2>&1 &
+				else
+					[ -x /etc/init.d/sqm ] && /etc/init.d/sqm stop >/dev/null 2>&1 || true
+					ark_sqm_purge_dev_runtime "$old_phys"
+				fi
+				/usr/sbin/equipe-dashboard-control system-hardware-auto-tune </dev/null >/dev/null 2>&1 &
+			fi
+			echo ok
+			exit 0
+		fi
+
 		if [ "$iface" = wan ] && [ "$mode" = lan ]; then
 			native_wan_dev="$(get_physical_wan_dev)"
 			[ "$native_wan_dev" = "5" ] && native_wan_dev="eth0.2"
 			cur_wan_dev="$(ark_wan_base_phys_dev "$prev_phys_raw")"
-			if [ -n "$cur_wan_dev" ] && [ "$cur_wan_dev" != "$native_wan_dev" ] && [ "$cur_wan_dev" != "wan" ] && [ "$cur_wan_dev" != "eth0.2" ]; then
+			if [ "$wan1_was_disabled" != "1" ] && [ -n "$cur_wan_dev" ] && [ "$cur_wan_dev" != "$native_wan_dev" ] && [ "$cur_wan_dev" != "wan" ] && [ "$cur_wan_dev" != "eth0.2" ]; then
 				mode=wan
 				device="$native_wan_dev"
 			else
-				echo 'A WAN1 fisica nao pode virar LAN por este atalho' >&2
+				echo 'Use mode=all_lan para desativar a WAN1 fisica e manter todas as portas em LAN' >&2
 				exit 2
 			fi
 		fi
@@ -569,6 +699,12 @@ handle_network() {
 			if [ -n "$ARK_CLEANED_VLAN_DEV" ] && [ -z "${ARK_ROOT:-}" ] && [ -e "/sys/class/net/$ARK_CLEANED_VLAN_DEV" ]; then
 				ip link del "$ARK_CLEANED_VLAN_DEV" 2>/dev/null || true
 			fi
+			if [ -z "${ARK_ROOT:-}" ] && command -v ark_sqm_purge_dev_runtime >/dev/null 2>&1; then
+				[ -n "$old_phys" ] && ark_sqm_purge_dev_runtime "$old_phys"
+				[ -n "$prev_dev" ] && [ "$prev_dev" != "$old_phys" ] && ark_sqm_purge_dev_runtime "$prev_dev"
+				ark_sqm_purge_dev_runtime "pppoe-${iface}"
+				command -v ark_sync_lan_selective_offload >/dev/null 2>&1 && ark_sync_lan_selective_offload || true
+			fi
 			/etc/init.d/firewall reload >/dev/null 2>&1 || true
 			[ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart </dev/null >/dev/null 2>&1 &
 			mwan3_sync_lifecycle </dev/null >/dev/null 2>&1 &
@@ -585,26 +721,77 @@ handle_network() {
 			fi
 		fi
 		if ! is_swconfig; then
-			if [ "$new_phys" = "wan" ] && [ ! -e "/sys/class/net/wan" ]; then
-				if [ -e "/sys/class/net/eth1" ]; then
+			if [ "$new_phys" = "wan" ] && [ ! -e "${_sys_net}/wan" ]; then
+				if [ -e "${_sys_net}/eth1" ]; then
 					new_phys="eth1"
 				fi
 			fi
+			if [ "$old_phys" = "wan" ] && [ ! -e "${_sys_net}/wan" ] && [ -e "${_sys_net}/eth1" ]; then
+				old_phys="eth1"
+			fi
 		fi
-		if [ -n "$old_phys" ] && [ "$old_phys" != "$new_phys" ] && [ "$old_phys" != wan ] && [ "$old_phys" != "eth0.2" ]; then
-			ark_ensure_phys_device_mtu "$old_phys" 1500 >/dev/null 2>&1 || true
-			ark_ensure_phys_device_mac "$old_phys" "" >/dev/null 2>&1 || true
-			add_lan_port "$old_phys"
+		if ! is_swconfig && command -v ark_port_is_dsa_conduit >/dev/null 2>&1 && ark_port_is_dsa_conduit "$new_phys"; then
+			echo 'A porta selecionada e um barramento interno do switch (CPU) e nao pode ser usada como WAN.' >&2
+			exit 2
 		fi
-		[ -n "$new_phys" ] && [ "$new_phys" != wan ] && remove_lan_port "$new_phys"
+		if command -v ark_port_owner_wan >/dev/null 2>&1; then
+			conflict_wan="$(ark_port_owner_wan "$new_phys" 2>/dev/null || true)"
+			if [ -n "$conflict_wan" ] && [ "$conflict_wan" != "$iface" ]; then
+				echo "A porta $new_phys ja esta em uso pela interface $conflict_wan. Libere-a primeiro." >&2
+				exit 2
+			fi
+		fi
+		if ! _ark_check_lan_lockout "$iface" "$old_phys" "$new_phys" "$wan1_was_disabled"; then
+			echo 'Bloqueado por protecao anti-lockout: o roteador ficaria sem nenhuma porta LAN acessivel.' >&2
+			exit 2
+		fi
+		if [ "$iface" = wan ]; then
+			command -v ark_port_capture_baseline >/dev/null 2>&1 && ark_port_capture_baseline
+			native_wan_dev="$(ark_port_native_wan_dev 2>/dev/null || get_physical_wan_dev)"
+		fi
+		if [ -n "$old_phys" ] && [ "$old_phys" != "$new_phys" ]; then
+			if [ "$iface" = wan ] && [ "$wan1_was_disabled" != "1" ]; then
+				if is_swconfig; then
+					old_p="$(swconfig_port_num "$old_phys" 2>/dev/null || true)"
+					[ -z "$old_p" ] && [ "$old_phys" = "eth0.2" ] && old_p="$(ark_board_switch_wan_port)"
+					if [ -n "$old_p" ]; then
+						swconfig_remove_port_from_vlan "$old_p" 2
+						add_lan_port "$old_p" 1
+						if [ -z "${ARK_ROOT:-}" ]; then
+							swconfig dev switch0 port "$old_p" set pvid 1 >/dev/null 2>&1 || true
+						fi
+					fi
+				else
+					ark_ensure_phys_device_mtu "$old_phys" 1500 >/dev/null 2>&1 || true
+					ark_ensure_phys_device_mac "$old_phys" "" >/dev/null 2>&1 || true
+					if [ -n "$prev_dev" ] && [ "$prev_dev" != "$old_phys" ]; then
+						ark_ensure_phys_device_mac "$prev_dev" "" >/dev/null 2>&1 || true
+						[ -z "${ARK_ROOT:-}" ] && ip link set "$prev_dev" down >/dev/null 2>&1 || true
+					fi
+					add_lan_port "$old_phys" 1
+					if [ -z "${ARK_ROOT:-}" ]; then
+						ip link set "$old_phys" up >/dev/null 2>&1 || true
+						brctl addif br-lan "$old_phys" >/dev/null 2>&1 || ip link set "$old_phys" master br-lan >/dev/null 2>&1 || true
+					fi
+				fi
+			elif [ "$iface" != wan ] && [ "$old_phys" != wan ] && [ "$old_phys" != "eth0.2" ]; then
+				ark_ensure_phys_device_mtu "$old_phys" 1500 >/dev/null 2>&1 || true
+				ark_ensure_phys_device_mac "$old_phys" "" >/dev/null 2>&1 || true
+				add_lan_port "$old_phys"
+			fi
+		fi
+		[ -n "$new_phys" ] && remove_lan_port "$new_phys"
+		if ! is_swconfig && [ -z "${ARK_ROOT:-}" ] && [ -n "$new_phys" ]; then
+			brctl delif br-lan "$new_phys" >/dev/null 2>&1 || ip link set "$new_phys" nomaster >/dev/null 2>&1 || true
+		fi
 
 		effective_dev="$device"
 		if is_swconfig; then
 			p_num="$(swconfig_port_num "$device" 2>/dev/null || true)"
-			if [ -z "$p_num" ] && [ "$iface" = wan ] && { [ "$device" = "eth0.2" ] || [ -z "$device" ]; } && [ "$(uci -q get network.autowan.wan_to_lan)" != "1" ]; then
+			if [ -z "$p_num" ] && [ "$iface" = wan ] && { [ "$device" = "eth0.2" ] || [ -z "$device" ]; }; then
 				p_num="$(ark_board_switch_wan_port)"
 			fi
-			if [ -n "$p_num" ] && [ "$p_num" -ge 0 ] && [ "$p_num" -le 6 ]; then
+			if [ -n "$p_num" ] && [ "$p_num" -ge 0 ] && [ "$p_num" -le 24 ]; then
 				if [ "$iface" = wan ]; then
 					vlan_id=2
 				else
@@ -620,18 +807,27 @@ handle_network() {
 				fi
 				uci -q set "network.$vsec.ports=$p_num $(ark_board_switch_cpu_tag)"
 				effective_dev="eth0.$vlan_id"
+				if [ -z "${ARK_ROOT:-}" ]; then
+					swconfig dev switch0 port "$p_num" set pvid "$vlan_id" >/dev/null 2>&1 || true
+					swconfig dev switch0 vlan "$vlan_id" set ports "$p_num $(ark_board_switch_cpu_tag)" >/dev/null 2>&1 || true
+					swconfig dev switch0 set apply >/dev/null 2>&1 || true
+				fi
 			fi
 		else
-			if [ "$effective_dev" = "wan" ] && [ ! -e "/sys/class/net/wan" ]; then
-				if [ -e "/sys/class/net/eth1" ]; then
+			if [ "$effective_dev" = "wan" ] && [ ! -e "${_sys_net}/wan" ]; then
+				if [ -e "${_sys_net}/eth1" ]; then
 					effective_dev="eth1"
 				fi
+			fi
+			if [ "$vlan_specified" = "0" ] && [ -n "$prev_ark_vlan" ]; then
+				vlan="$prev_ark_vlan"
+				vlan_specified=1
 			fi
 			if [ "$vlan_specified" = "1" ]; then
 				if [ -n "$vlan" ] && [ "$vlan" -ge 1 ] && [ "$vlan" -le 4094 ] 2>/dev/null; then
 					base_phys="$new_phys"
 					effective_dev="${base_phys}.${vlan}"
-					[ -n "$prev_saved_base" ] || uci -q set "network.$iface.saved_vlan_base_dev=$base_phys"
+					uci -q set "network.$iface.saved_vlan_base_dev=$base_phys"
 					existing_vlan_sec=""
 					for ds in $(uci -q show network 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
 						if [ "$(uci -q get "network.$ds.name")" = "$effective_dev" ]; then
@@ -670,14 +866,17 @@ handle_network() {
 			fi
 		fi
 
-		if [ -n "$old_vlan_dev" ] && [ "$old_vlan_dev" != "$effective_dev" ]; then
+		if { [ -n "$old_vlan_dev" ] && [ "$old_vlan_dev" != "$effective_dev" ]; } || { [ -n "$prev_dev" ] && [ "$prev_dev" != "$effective_dev" ]; }; then
 			for comp_v6 in $([ "$iface" = wan ] && printf 'wan6 ') "${iface}6" "${iface}_6"; do
 				[ "$(uci -q get "network.$comp_v6")" = "interface" ] || continue
 				comp_dev="$(uci -q get "network.$comp_v6.device" || true)"
 				comp_ifn="$(uci -q get "network.$comp_v6.ifname" || true)"
-				if [ "$comp_dev" = "$old_vlan_dev" ] || [ "$comp_ifn" = "$old_vlan_dev" ]; then
-					[ "$comp_dev" = "$old_vlan_dev" ] && uci -q set "network.$comp_v6.device=$effective_dev"
-					[ "$comp_ifn" = "$old_vlan_dev" ] && uci -q set "network.$comp_v6.ifname=$effective_dev"
+				case "$comp_dev" in @*) comp_dev="" ;; esac
+				case "$comp_ifn" in @*) comp_ifn="" ;; esac
+				if { [ -n "$old_vlan_dev" ] && { [ "$comp_dev" = "$old_vlan_dev" ] || [ "$comp_ifn" = "$old_vlan_dev" ]; }; } || \
+				   { [ -n "$prev_dev" ] && { [ "$comp_dev" = "$prev_dev" ] || [ "$comp_ifn" = "$prev_dev" ]; }; }; then
+					[ -n "$comp_dev" ] && uci -q set "network.$comp_v6.device=$effective_dev"
+					[ -n "$comp_ifn" ] && uci -q set "network.$comp_v6.ifname=$effective_dev"
 				fi
 			done
 		fi
@@ -690,9 +889,63 @@ handle_network() {
 		fi
 		uci -q set "network.$iface.ifname=$effective_dev"
 		if is_swconfig; then
-			[ -n "$device" ] && uci -q set "network.$iface.ark_phys_port=$device"
+			if [ "$iface" = wan ] && [ -n "$p_num" ]; then
+				if [ "$p_num" = "$(ark_board_switch_wan_port)" ]; then
+					uci -q set "network.$iface.ark_phys_port=wan"
+				else
+					uci -q set "network.$iface.ark_phys_port=lan${p_num}"
+				fi
+			elif [ -n "$device" ]; then
+				uci -q set "network.$iface.ark_phys_port=$device"
+			fi
 		else
 			[ -n "$new_phys" ] && uci -q set "network.$iface.ark_phys_port=$new_phys"
+		fi
+		if [ "$iface" = wan ]; then
+			uci -q set network.ark_ports=ark_ports
+			if [ "$wan1_was_disabled" = "1" ]; then
+				uci -q set "network.wan.auto=$(uci -q get network.ark_ports.saved_wan_auto || echo 1)"
+				if [ -n "$(uci -q get network.wan6)" ] && [ -n "$(uci -q get network.ark_ports.saved_wan6_auto)" ]; then
+					uci -q set "network.wan6.auto=$(uci -q get network.ark_ports.saved_wan6_auto)"
+				fi
+				if [ -n "$(uci -q get network.wan_modem)" ] && [ -n "$(uci -q get network.ark_ports.saved_wan_modem_auto)" ]; then
+					uci -q set "network.wan_modem.auto=$(uci -q get network.ark_ports.saved_wan_modem_auto)"
+				fi
+				[ -z "$(uci -q get network.wan_mgmt)" ] || uci -q set network.wan_mgmt.auto='1'
+				uci -q delete network.ark_ports.wan1_disabled 2>/dev/null || true
+				uci -q delete network.ark_ports.saved_wan6_auto 2>/dev/null || true
+				uci -q delete network.ark_ports.saved_wan_modem_auto 2>/dev/null || true
+				saved_sqm_en="$(uci -q get network.ark_ports.saved_wan1_sqm_enabled || true)"
+				if [ -n "$saved_sqm_en" ]; then
+					sqm_rec_sec="$(sqm_section_for_network wan 2>/dev/null || printf wan1)"
+					if uci -q get "sqm.$sqm_rec_sec" >/dev/null 2>&1; then
+						uci -q set "sqm.$sqm_rec_sec.enabled=$saved_sqm_en"
+						uci commit sqm 2>/dev/null || true
+					fi
+					uci -q delete network.ark_ports.saved_wan1_sqm_enabled 2>/dev/null || true
+				fi
+			fi
+			if is_swconfig; then
+				if [ -n "$p_num" ] && [ "$p_num" != "$(ark_board_switch_wan_port)" ]; then
+					uci -q set network.ark_ports.wan1_remapped='1'
+				else
+					uci -q set network.ark_ports.wan1_remapped='0'
+					[ "$(uci -q get network.autowan.wan_to_lan)" = "1" ] && {
+						uci -q set network.autowan.wan_to_lan='0'
+						uci -q delete network.autowan.wan_promoted 2>/dev/null || true
+					}
+				fi
+			else
+				if [ -n "$native_wan_dev" ] && [ "$new_phys" != "$native_wan_dev" ]; then
+					uci -q set network.ark_ports.wan1_remapped='1'
+				else
+					uci -q set network.ark_ports.wan1_remapped='0'
+					[ "$(uci -q get network.autowan.wan_to_lan)" = "1" ] && {
+						uci -q set network.autowan.wan_to_lan='0'
+						uci -q delete network.autowan.wan_promoted 2>/dev/null || true
+					}
+				fi
+			fi
 		fi
 
 		idx="$(printf '%s' "$iface" | sed 's/[^0-9]//g')"
@@ -794,11 +1047,23 @@ handle_network() {
 			ark_cleanup_wan_vlan_device "$iface" "$old_vlan_dev" "$effective_dev" "$prev_ark_vlan_created" "$prev_ark_vlan" "$prev_phys_raw"
 		fi
 		uci commit network
+		rm -f "${ARK_ROOT}/tmp/ark-hw-cache.json" "${ARK_ROOT}/tmp/ark-hw-cache.ts" "${ARK_ROOT}/tmp/ark-features.cache" 2>/dev/null || true
 		/etc/init.d/network reload >/dev/null 2>&1 || true
 		if [ -n "$ARK_CLEANED_VLAN_DEV" ] && [ -z "${ARK_ROOT:-}" ] && [ -e "/sys/class/net/$ARK_CLEANED_VLAN_DEV" ]; then
 			ip link del "$ARK_CLEANED_VLAN_DEV" 2>/dev/null || true
 		fi
+		if [ -z "${ARK_ROOT:-}" ] && [ -n "$old_phys" ] && [ "$old_phys" != "$new_phys" ] && command -v ark_sqm_purge_dev_runtime >/dev/null 2>&1; then
+			ark_sqm_purge_dev_runtime "$old_phys"
+			if [ -n "$prev_dev" ] && [ "$prev_dev" != "$old_phys" ] && [ "$prev_dev" != "$effective_dev" ]; then
+				ark_sqm_purge_dev_runtime "$prev_dev"
+			fi
+			command -v ark_sync_lan_selective_offload >/dev/null 2>&1 && ark_sync_lan_selective_offload || true
+		fi
 		/etc/init.d/firewall reload >/dev/null 2>&1 || true
+		[ -z "${ARK_ROOT:-}" ] && { [ "$old_phys" != "$new_phys" ] || [ "$wan1_was_disabled" = "1" ]; } && {
+			[ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart </dev/null >/dev/null 2>&1 &
+			/usr/sbin/equipe-dashboard-control system-hardware-auto-tune </dev/null >/dev/null 2>&1 &
+		}
 		mwan3_sync_lifecycle </dev/null >/dev/null 2>&1 &
 		starlink_setup_policy_routing >/dev/null 2>&1 || true
 		echo ok

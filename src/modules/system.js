@@ -3590,6 +3590,9 @@ const systemMethods = {
 		});
 	},
 	toggleFeatureState: function(key, desired) {
+		if (key === 'sqm' && typeof this.setGamerSqmState === 'function') {
+			return this.setGamerSqmState(!!desired);
+		}
 		const self = this;
 		const meta = FEATURE_META[key] || { name: key };
 		if (desired) {

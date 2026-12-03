@@ -794,6 +794,33 @@ class RealOfflineLuciServer:
                     ],
                     "outages": [],
                 },
+                "system-hardware-sqm-audit": {
+                    "is_low_end_mips": False,
+                    "cpu_arch": "aarch64",
+                    "cpu_cores": 4,
+                    "cpu_model": "ARMv8 Processor rev 4 (Cortex-A53)",
+                    "suggested_cut_off_mbps": 850,
+                    "fastpath_active": False,
+                    "hw_flowoffload_capable": True,
+                    "hw_flowoffload_active": False,
+                    "cake_memlimit": "64M",
+                    "waveform_aplus_mode": True,
+                    "cake_mq_capable": False,
+                    "cake_mq_active": False,
+                    "auto_dscp_active": True,
+                    "ctinfo_capable": True,
+                    "l4s_active": True,
+                    "autorate_enabled": False,
+                    "sqm_engine": "cake",
+                    "cake_ingress_mode": "auto",
+                    "cake_ingress_cutoff_mbps": 330,
+                    "gaming_ports_enabled": True,
+                    "gaming_ports_active": True,
+                    "packet_steering_enabled": True,
+                    "packet_steering_active": True,
+                    "bql_tuned": True,
+                    "ipv6_mode": "dual_stack",
+                },
                 "system-processes-telemetry": {
                     "ok": True,
                     "mem_total_kb": 1048576,
@@ -1166,6 +1193,18 @@ def run_capture(args):
                               if (btn) { btn.click(); return true; }
                               return false;
                             }""")
+                        elif modal_name == "sqm":
+                            sqm_nav = page.query_selector("#ex-v2-nav-sqm_perf")
+                            if sqm_nav:
+                                sqm_nav.evaluate("el => el.click()")
+                                page.wait_for_timeout(350)
+                            clicked = page.evaluate("""() => {
+                              const btn = document.querySelector('.ex-qos-edit-button') || Array.from(document.querySelectorAll('button')).find(b => /Editar limites/i.test(b.textContent || ''));
+                              if (btn) { btn.click(); return true; }
+                              return false;
+                            }""")
+                            if clicked:
+                                page.wait_for_timeout(500)
                         if clicked:
                             page.wait_for_timeout(650)
                             _capture_shot(page, out_dir, f"desktop_modal_{modal_name}", report["shots"], full_page=False, mask_pii=mask_pii)
