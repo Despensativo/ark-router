@@ -35,6 +35,7 @@ class TestHardwareTune(unittest.TestCase):
         self.sb.uci_set("sqm.wan1.enabled=0")
         self.sb.uci_set("sqm.wan2.enabled=0")
         self.sb.uci_set("mwan3.wan2.enabled=0")
+        self.sb.uci_set("mwan3.wan2.enabled=0")
         res = self.sb.run_control("system-hardware-auto-tune")
         self.assertEqual(res.returncode, 0, f"Falha ao executar system-hardware-auto-tune: {res.stderr}")
         data = json.loads(res.stdout)
@@ -562,6 +563,7 @@ echo "8c_wifi_pppoe=$(ark_hw_compute_rps_target pppoe-wan 8 1 "$wlist")"
         # 1. HW Offload ON + SQM OFF -> gro_cap=65536, eth1=20000/2, pppoe-wan=0/0, budget_usecs=8000
         self.sb.uci_set("sqm.wan1.enabled=0")
         self.sb.uci_set("sqm.wan2.enabled=0")
+        self.sb.uci_set("mwan3.wan2.enabled=0")
         self.sb.uci_set("firewall.@defaults[0].flow_offloading_hw=1")
         res1 = self.sb.run_sh(
             '. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_latency_profile; '
@@ -1111,6 +1113,329 @@ esac
             eth_calls = f.read()
         self.assertIn("--set-eee eth0 eee off", eth_calls)
         self.assertNotIn("--set-eee eth1", eth_calls)
+
+    def test_24_split_gso_gro_caps_and_pppoe_no_dead_ethtool(self):
+        """Valida separacao de ip link set (kernels <= 6.2), remocao de ethtool morto em pppoe* e xps em sfp*."""
+        base = self.sb.temp_dir
+        ip_log = os.path.join(base, "ip_caps.log")
+        eth_log = os.path.join(base, "ethtool_caps.log")
+        ip_bin = os.path.join(self.sb.bin_dir, "ip")
+        eth_bin = os.path.join(self.sb.bin_dir, "ethtool")
+        with open(ip_bin, "w", encoding="utf-8") as f:
+            f.write(
+                '#!/bin/sh\n'
+                f'echo "$*" >> "{ip_log}"\n'
+                'case "$*" in\n'
+                '  *gro_ipv4_max_size*|*gso_ipv4_max_size*|*gro_max_size*) exit 2 ;;\n'
+                'esac\n'
+                'exit 0\n'
+            )
+        os.chmod(ip_bin, 0o755)
+        with open(eth_bin, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\necho "$*" >> "{eth_log}"\nexit 0\n')
+        os.chmod(eth_bin, 0o755)
+
+        for dev in ("pppoe-wan", "eth1"):
+            d = os.path.join(self.sb.sys_net, dev)
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "gro_flush_timeout"), "w") as f:
+                f.write("250000\n")
+            with open(os.path.join(d, "napi_defer_hard_irqs"), "w") as f:
+                f.write("20\n")
+
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.download=500000")
+        res = self.sb.run_sh(
+            '. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_latency_profile; '
+            'ark_hw_apply_iface_latency pppoe-wan; ark_hw_apply_iface_latency eth1'
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+        with open(ip_log, encoding="utf-8") as f:
+            ip_lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
+        self.assertIn("link set dev pppoe-wan txqueuelen 128", ip_lines)
+        self.assertIn("link set dev pppoe-wan gso_max_size 8192", ip_lines)
+        self.assertFalse(any("pppoe-wan gro_max_size" in ln for ln in ip_lines))
+        self.assertFalse(any("pppoe-wan gro_ipv4_max_size" in ln for ln in ip_lines))
+        self.assertIn("link set dev eth1 txqueuelen 1000", ip_lines)
+        self.assertIn("link set dev eth1 gso_max_size 8192", ip_lines)
+        self.assertFalse(os.path.exists(eth_log), "ethtool nao deve ser chamado sob ARK_ROOT em apply_iface_latency nem em pppoe*")
+
+        # sfp* multi-fila deve receber 1:1 XPS em ark_hw_apply_xps_all
+        proc_dir = os.path.join(base, "proc")
+        os.makedirs(proc_dir, exist_ok=True)
+        with open(os.path.join(proc_dir, "cpuinfo"), "w") as f:
+            f.write("".join(f"processor\t: {i}\n" for i in range(4)))
+        for q in range(2):
+            qd = os.path.join(self.sb.sys_net, "sfp0", "queues", f"tx-{q}")
+            os.makedirs(qd, exist_ok=True)
+            with open(os.path.join(qd, "xps_cpus"), "w") as f:
+                f.write("0\n")
+        res_xps = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_apply_xps_all')
+        self.assertEqual(res_xps.returncode, 0, res_xps.stderr)
+        with open(os.path.join(self.sb.sys_net, "sfp0", "queues", "tx-0", "xps_cpus")) as f:
+            self.assertEqual(f.read().strip(), "5")
+        with open(os.path.join(self.sb.sys_net, "sfp0", "queues", "tx-1", "xps_cpus")) as f:
+            self.assertEqual(f.read().strip(), "a")
+
+    def test_25_pppoe_parent_rxhash_sync_and_restore(self):
+        """Valida desativacao de rxhash HW no pai fisico de PPPoE com RPS != 0, guarda [fixed] e restauracao."""
+        base = self.sb.temp_dir
+        eth_log = os.path.join(base, "ethtool_rxhash.log")
+        eth_bin = os.path.join(self.sb.bin_dir, "ethtool")
+        with open(eth_bin, "w", encoding="utf-8") as f:
+            f.write(
+                '#!/bin/sh\n'
+                f'echo "$*" >> "{eth_log}"\n'
+                'if [ "$1" = "-k" ]; then\n'
+                '  if [ "$2" = "eth2" ]; then\n'
+                '    echo "receive-hashing: on [fixed]"\n'
+                '  else\n'
+                '    echo "receive-hashing: on"\n'
+                '  fi\n'
+                'fi\n'
+                'exit 0\n'
+            )
+        os.chmod(eth_bin, 0o755)
+
+        for dev in ("eth1", "eth1.10", "eth2"):
+            os.makedirs(os.path.join(self.sb.sys_net, dev, "queues", "rx-0"), exist_ok=True)
+        pppoe1_rx = os.path.join(self.sb.sys_net, "pppoe-wan", "queues", "rx-0")
+        pppoe2_rx = os.path.join(self.sb.sys_net, "pppoe-wan2", "queues", "rx-0")
+        os.makedirs(pppoe1_rx, exist_ok=True)
+        os.makedirs(pppoe2_rx, exist_ok=True)
+        with open(os.path.join(pppoe1_rx, "rps_cpus"), "w") as f:
+            f.write("3\n")
+        with open(os.path.join(pppoe2_rx, "rps_cpus"), "w") as f:
+            f.write("3\n")
+
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1.10")
+        self.sb.uci_set("network.wan2.proto=pppoe")
+        self.sb.uci_set("network.wan2.device=eth2")
+
+        res1 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_sync_pppoe_parent_rxhash')
+        self.assertEqual(res1.returncode, 0, res1.stderr)
+        saved_file = os.path.join(base, "tmp", "ark_rxhash_eth1.saved")
+        self.assertTrue(os.path.isfile(saved_file))
+        with open(saved_file) as f:
+            self.assertEqual(f.read().strip(), "on")
+        self.assertFalse(os.path.exists(os.path.join(base, "tmp", "ark_rxhash_eth2.saved")))
+        with open(eth_log) as f:
+            calls1 = f.read()
+        self.assertIn("-K eth1 rxhash off", calls1)
+        self.assertNotIn("-K eth2 rxhash off", calls1)
+
+        # Ao sair de PPPoE (ou zerar rps_cpus), deve restaurar rxhash on e limpar .saved
+        self.sb.uci_set("network.wan.proto=dhcp")
+        res2 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_sync_pppoe_parent_rxhash')
+        self.assertEqual(res2.returncode, 0, res2.stderr)
+        self.assertFalse(os.path.exists(saved_file))
+        with open(eth_log) as f:
+            calls2 = f.read()
+        self.assertIn("-K eth1 rxhash on", calls2)
+
+    def test_26_pppoe_hotplug_98_ifup_and_ifdown_orphan_cleanup(self):
+        """Valida limpeza de ifb4pppoe-* orfa no ifdown e fluxo serializado de ifup em 98-ark-hardware-tune."""
+        base = self.sb.temp_dir
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        hotplug_98 = os.path.join(repo_root, "root", "etc", "hotplug.d", "iface", "98-ark-hardware-tune")
+        ip_log = os.path.join(base, "hp98_ip.log")
+        tc_log = os.path.join(base, "hp98_tc.log")
+
+        ip_bin = os.path.join(self.sb.bin_dir, "ip")
+        tc_bin = os.path.join(self.sb.bin_dir, "tc")
+        with open(ip_bin, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\necho "$*" >> "{ip_log}"\nexit 0\n')
+        os.chmod(ip_bin, 0o755)
+        with open(tc_bin, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\necho "$*" >> "{tc_log}"\nexit 0\n')
+        os.chmod(tc_bin, 0o755)
+
+        proc_dir = os.path.join(base, "proc")
+        os.makedirs(proc_dir, exist_ok=True)
+        with open(os.path.join(proc_dir, "cpuinfo"), "w") as f:
+            f.write("".join(f"processor\t: {i}\n" for i in range(4)))
+
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.interface=pppoe-wan")
+        self.sb.uci_set("sqm.wan1.download=300000")
+
+        # 1. ifdown com pppoe-wan ausente e ifb4pppoe-wan orfa -> deve remover ifb4pppoe-wan
+        import shutil
+        shutil.rmtree(os.path.join(self.sb.sys_net, "pppoe-wan"), ignore_errors=True)
+        ifb_dir = os.path.join(self.sb.sys_net, "ifb4pppoe-wan")
+        os.makedirs(os.path.join(ifb_dir, "queues", "rx-0"), exist_ok=True)
+        res_down = self.sb.run_sh(
+            f'ACTION=ifdown INTERFACE=wan DEVICE=pppoe-wan sh "{hotplug_98}"'
+        )
+        self.assertEqual(res_down.returncode, 0, res_down.stderr)
+        with open(tc_log) as f:
+            self.assertIn("qdisc del dev ifb4pppoe-wan root", f.read())
+        with open(ip_log) as f:
+            ip_down = f.read()
+        self.assertIn("link set dev ifb4pppoe-wan down", ip_down)
+        self.assertIn("link del dev ifb4pppoe-wan", ip_down)
+
+        # 2. ifup serializado -> reaplica latencia em pppoe-wan + ifb4pppoe-wan e RPS
+        ppp_dir = os.path.join(self.sb.sys_net, "pppoe-wan")
+        os.makedirs(os.path.join(ppp_dir, "queues", "rx-0"), exist_ok=True)
+        with open(os.path.join(ppp_dir, "gro_flush_timeout"), "w") as f:
+            f.write("250000\n")
+        with open(os.path.join(ppp_dir, "queues", "rx-0", "rps_cpus"), "w") as f:
+            f.write("0\n")
+
+        res_up = self.sb.run_sh(
+            f'ARK_HOTPLUG_SYNC=1 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "{hotplug_98}"'
+        )
+        self.assertEqual(res_up.returncode, 0, res_up.stderr)
+        with open(os.path.join(ppp_dir, "gro_flush_timeout")) as f:
+            self.assertEqual(f.read().strip(), "0")
+        with open(os.path.join(ppp_dir, "queues", "rx-0", "rps_cpus")) as f:
+            self.assertEqual(f.read().strip(), "7")
+        with open(ip_log) as f:
+            ip_up = f.read()
+        self.assertIn("link set dev pppoe-wan gso_max_size 8192", ip_up)
+        self.assertIn("link set dev ifb4pppoe-wan txqueuelen 1000", ip_up)
+
+    def test_27_ipq_real_ppe_evidence_mtk_ppe_and_fullcone_guard(self):
+        """Valida exigencia de evidencia real de PPE em IPQ, debugfs mtk_ppe e bloqueio de flow_offloading sob Full Cone."""
+        base = self.sb.temp_dir
+        sysinfo = os.path.join(base, "tmp", "sysinfo")
+        os.makedirs(sysinfo, exist_ok=True)
+        with open(os.path.join(sysinfo, "board_name"), "w") as f:
+            f.write("acer,predator-connect-t7\n")
+        with open(os.path.join(sysinfo, "model"), "w") as f:
+            f.write("Acer Predator Connect T7 (IPQ5332)\n")
+
+        self.sb.uci_set("sqm.wan1.enabled=0")
+        self.sb.uci_set("sqm.wan2.enabled=0")
+        self.sb.uci_set("mwan3.wan2.enabled=0")
+
+        # 1. IPQ5332 sem evidencia real de PPE/NSS no kernel -> hw_offload_capable=False, flow_offloading_hw=0
+        info_no_ppe = json.loads(self.sb.run_control("system-hardware-info").stdout)
+        self.assertEqual(info_no_ppe["silicon"]["class"], "qualcomm_ipq")
+        self.assertFalse(info_no_ppe["silicon"]["hw_offload_capable"])
+        tune_no_ppe = json.loads(self.sb.run_control("system-hardware-auto-tune").stdout)
+        self.assertTrue(tune_no_ppe["ok"])
+        self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading"), "1")
+        self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading_hw"), "0")
+
+        # 2. Com evidencia real de kernel qca_nss_ppe -> hw_offload_capable=True
+        os.makedirs(os.path.join(base, "sys", "module", "qca_nss_ppe"), exist_ok=True)
+        info_with_ppe = json.loads(self.sb.run_control("system-hardware-info").stdout)
+        self.assertTrue(info_with_ppe["silicon"]["hw_offload_capable"])
+
+        # 3. Debugfs /sys/kernel/debug/mtk_ppe/entries detectado em telemetria de offload
+        mtk_ppe_dir = os.path.join(base, "sys", "kernel", "debug", "mtk_ppe")
+        os.makedirs(mtk_ppe_dir, exist_ok=True)
+        with open(os.path.join(mtk_ppe_dir, "entries"), "w") as f:
+            f.write("0001 BND IPv4 ...\n0002 UNB IPv4 ...\n")
+        res_tel = self.sb.run_sh(
+            '. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_collect_offload_telemetry; '
+            'echo "$ARK_PPE_PRESENT|$ARK_PPE_BOUND_FLOWS|$ARK_PPE_UNBOUND_FLOWS"'
+        )
+        self.assertEqual(res_tel.returncode, 0, res_tel.stderr)
+        self.assertEqual(res_tel.stdout.strip(), "true|1|1")
+
+        # 4. Full Cone (einat / nft_fullcone) bloqueia auto-ativacao de flow_offloading em system-hardware-auto-tune
+        self.sb.uci_set("einat.global=einat")
+        self.sb.uci_set("einat.global.enabled=1")
+        tune_fc = json.loads(self.sb.run_control("system-hardware-auto-tune").stdout)
+        self.assertTrue(tune_fc["ok"])
+        self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading"), "0")
+        self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading_hw"), "0")
+        self.assertIn("Full Cone", tune_fc.get("offload_reason", ""))
+
+    def test_28_hybrid_flow_offload_nft_generation_and_exclusions(self):
+        """Valida geracao de ark-hybrid-offload.nft (marcas 0xa0/0xa2/0x88, >262144B, escravos br-lan, sem flags offload) e exclusoes."""
+        base = self.sb.temp_dir
+        nft_file = os.path.join(base, "tmp", "ark-hybrid-offload.nft")
+        os.makedirs(os.path.join(self.sb.sys_net, "eth1.10"), exist_ok=True)
+        os.makedirs(os.path.join(self.sb.sys_net, "lan1"), exist_ok=True)
+        os.makedirs(os.path.join(self.sb.sys_net, "phy1-ap2"), exist_ok=True)
+        brif_dir = os.path.join(self.sb.sys_net, "br-lan", "brif")
+        os.makedirs(brif_dir, exist_ok=True)
+        for slave in ("lan1", "phy1-ap2"):
+            open(os.path.join(brif_dir, slave), "w").close()
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1.10")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan2.enabled=0")
+        self.sb.uci_set("mwan3.wan2.enabled=0")
+        self.sb.uci_set("equipe_perf.settings=perf")
+        self.sb.uci_set("equipe_perf.settings.hybrid_flow_offload=1")
+
+        res = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue(os.path.isfile(nft_file), "ark-hybrid-offload.nft deve ser gerado")
+        with open(nft_file, encoding="utf-8") as f:
+            nft_txt = f.read()
+        self.assertIn("table inet ark_hybrid_ft", nft_txt)
+        self.assertIn("flowtable ark_ft", nft_txt)
+        self.assertIn("hook ingress priority 0;", nft_txt)
+        self.assertIn('"eth1.10"', nft_txt)
+        self.assertIn('"eth1"', nft_txt)
+        self.assertIn('"br-lan"', nft_txt)
+        self.assertIn('"lan1"', nft_txt)
+        self.assertIn('"phy1-ap2"', nft_txt)
+        self.assertNotIn("flags offload", nft_txt)
+        self.assertIn("ct mark & 0x000000ff == 0x000000a0 return", nft_txt)
+        self.assertIn("ct mark & 0x000000ff == 0x000000a2 return", nft_txt)
+        self.assertIn("ct mark & 0x000000ff == 0x00000088 return", nft_txt)
+        self.assertIn("ip dscp != cs0 return", nft_txt)
+        self.assertIn("ip6 dscp != cs0 return", nft_txt)
+        self.assertIn("tcp flags & (syn | fin | rst) != 0 return", nft_txt)
+        self.assertIn("meta l4proto { tcp, udp } ct bytes > 262144 flow add @ark_ft", nft_txt)
+
+        # Exclusao 1: Full Cone
+        self.sb.uci_set("firewall.@defaults[0].fullcone=1")
+        self.assertEqual(self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload').returncode, 0)
+        self.assertFalse(os.path.exists(nft_file))
+        self.sb.uci_set("firewall.@defaults[0].fullcone=0")
+        self.assertEqual(self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload').returncode, 0)
+        self.assertTrue(os.path.isfile(nft_file))
+
+        # Exclusao 2: mwan3 >= 2 WANs
+        self.sb.uci_set("mwan3.wan2.enabled=1")
+        self.assertEqual(self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload').returncode, 0)
+        self.assertFalse(os.path.exists(nft_file))
+        self.sb.uci_set("mwan3.wan2.enabled=0")
+        self.assertEqual(self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload').returncode, 0)
+        self.assertTrue(os.path.isfile(nft_file))
+
+        # Exclusao 3: limite de banda por dispositivo
+        self.sb.uci_set("equipe_devices.dev1=device")
+        self.sb.uci_set("equipe_devices.dev1.dl_kbps=50000")
+        self.assertEqual(self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload').returncode, 0)
+        self.assertFalse(os.path.exists(nft_file))
+
+    def test_29_rps_hotplug_90_single_core_pppoe_disable_ipv6(self):
+        """Valida que 90-ark-rps-tune aplica disable_ipv6=1 nos pais PPPoE mesmo em roteadores 1-core."""
+        base = self.sb.temp_dir
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        hp90 = os.path.join(repo_root, "root", "etc", "hotplug.d", "net", "90-ark-rps-tune")
+
+        proc_dir = os.path.join(base, "proc")
+        os.makedirs(proc_dir, exist_ok=True)
+        with open(os.path.join(proc_dir, "cpuinfo"), "w") as f:
+            f.write("processor\t: 0\n")
+
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1.10")
+        for dev in ("eth1.10", "eth1"):
+            d = os.path.join(proc_dir, "sys", "net", "ipv6", "conf", dev)
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "disable_ipv6"), "w") as f:
+                f.write("0\n")
+
+        res = self.sb.run_sh(f'ACTION=add INTERFACE=eth1.10 sh "{hp90}"')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        for dev in ("eth1.10", "eth1"):
+            with open(os.path.join(proc_dir, "sys", "net", "ipv6", "conf", dev, "disable_ipv6")) as f:
+                self.assertEqual(f.read().strip(), "1")
 
 
 if __name__ == "__main__":

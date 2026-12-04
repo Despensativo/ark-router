@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-ark-router
-PKG_VERSION:=2.2.25
+PKG_VERSION:=2.2.26
 PKG_RELEASE:=1
 PKG_MAINTAINER:=ARK Router contributors
 PKG_LICENSE:=MIT
@@ -75,7 +75,7 @@ define Build/Compile
 endef
 
 define ArkEnsureExecPerms
-	chmod 0755 $(1)/usr/sbin/* $(1)/usr/libexec/* $(1)/www/cgi-bin/* $(1)/etc/init.d/* $(1)/etc/uci-defaults/* $(1)/usr/lib/ark/ark-control $(1)/usr/lib/ark/*.sh $(1)/usr/lib/ark/modules/*.sh $(1)/usr/lib/sqm/*.qos 2>/dev/null || true
+	chmod 0755 $(1)/usr/sbin/* $(1)/usr/libexec/* $(1)/www/cgi-bin/* $(1)/etc/init.d/* $(1)/etc/uci-defaults/* $(1)/etc/ppp/ip-up.d/* $(1)/usr/lib/ark/ark-control $(1)/usr/lib/ark/*.sh $(1)/usr/lib/ark/*.uc $(1)/usr/lib/ark/modules/*.sh $(1)/usr/lib/sqm/*.qos 2>/dev/null || true
 	chmod 0755 $(1)/etc/hotplug.d/iface/* $(1)/etc/hotplug.d/net/* $(1)/etc/hotplug.d/firewall/* 2>/dev/null || true
 endef
 

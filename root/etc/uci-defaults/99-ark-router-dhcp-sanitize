@@ -22,9 +22,29 @@ fi
 # Blindagem IPv6 para compatibilidade Apple (iOS/macOS) e APs Satelites (RFC 4862 / RFC 8106):
 # Apenas aplica se o servico de Router Advertisement nao estiver explicitamente desativado (ipv4_only)
 if [ "$(uci -q get dhcp.lan.ra)" != "disabled" ] && [ "$(uci -q get equipe_dashboard.ipv6.mode)" != "ipv4_only" ]; then
-	# Depreciacao imediata de prefixos IPv6 antigos no odhcpd (RFC 9096 - elimina IPs fantasmas em reconexoes PPPoE)
-	if [ "$(uci -q get dhcp.lan.ra_prefer_old)" != "0" ]; then
-		uci -q set dhcp.lan.ra_prefer_old='0'
+	# Depreciacao RFC 9096 real no odhcpd (piodir + limites de lifetime, eliminando IPs fantasmas em reconexoes PPPoE)
+	if [ -n "$(uci -q get dhcp.lan.ra_prefer_old)" ]; then
+		uci -q delete dhcp.lan.ra_prefer_old
+		changed=1
+	fi
+	if [ "$(uci -q get dhcp.odhcpd)" != "odhcpd" ]; then
+		uci -q set dhcp.odhcpd=odhcpd
+		changed=1
+	fi
+	if [ "$(uci -q get dhcp.odhcpd.piodir)" != "/tmp/odhcpd-piodir" ]; then
+		uci -q set dhcp.odhcpd.piodir='/tmp/odhcpd-piodir'
+		changed=1
+	fi
+	if [ "$(uci -q get dhcp.lan.max_preferred_lifetime)" != "45m" ]; then
+		uci -q set dhcp.lan.max_preferred_lifetime='45m'
+		changed=1
+	fi
+	if [ "$(uci -q get dhcp.lan.max_valid_lifetime)" != "90m" ]; then
+		uci -q set dhcp.lan.max_valid_lifetime='90m'
+		changed=1
+	fi
+	if [ "$(uci -q get dhcp.lan.ra_useleasetime)" != "0" ]; then
+		uci -q set dhcp.lan.ra_useleasetime='0'
 		changed=1
 	fi
 
@@ -48,10 +68,6 @@ if [ "$(uci -q get dhcp.lan.ra)" != "disabled" ] && [ "$(uci -q get equipe_dashb
 	# Modo 1 (ra_default=1): anuncia como gateway padrao apenas se houver rota IPv6 default ativa na WAN
 	if [ "$(uci -q get dhcp.lan.ra_default)" != "1" ]; then
 		uci -q set dhcp.lan.ra_default='1'
-		changed=1
-	fi
-	if [ "$(uci -q get dhcp.lan.ra_prefer_old)" != "0" ]; then
-		uci -q set dhcp.lan.ra_prefer_old='0'
 		changed=1
 	fi
 	if [ "$(uci -q get dhcp.lan.ra_mininterval)" != "20" ] || [ "$(uci -q get dhcp.lan.ra_maxinterval)" != "60" ]; then
@@ -336,11 +352,15 @@ if [ -n "$(uci -q get firewall.guest_wan)" ] && [ -n "$(uci -q get firewall.gues
 fi
 [ "$fw_sanitized" = 1 ] && uci commit firewall 2>/dev/null || true
 
-# Desativa debug verboso desnecessario do pppd na WAN
-if [ "$(uci -q get network.wan.debug)" = "1" ]; then
-	uci -q delete network.wan.debug
-	uci commit network 2>/dev/null || true
-fi
+# Desativa debug verboso desnecessario do pppd nas WANs
+_dbg_dirty=0
+for w in wan wan2 wan3 wan4; do
+	if [ "$(uci -q get "network.$w.debug")" = "1" ]; then
+		uci -q delete "network.$w.debug"
+		_dbg_dirty=1
+	fi
+done
+[ "$_dbg_dirty" = "1" ] && uci commit network 2>/dev/null || true
 
 # Em Single-WAN, evita que NPTv6 (masq6=1) fique preso quebrando P2P WebRTC (WhatsApp) e PPE Offload
 active_wans_cnt=0

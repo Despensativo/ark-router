@@ -621,7 +621,7 @@ enable_ipv6_dual_stack() {
 		uci -q set dhcp.lan.dhcpv6='server'
 		uci -q set dhcp.lan.ra='server'
 		uci -q set dhcp.lan.ndp='disabled'
-		uci -q set dhcp.lan.ra_prefer_old='0'
+		ark_sync_rfc9096_odhcpd
 		uci -q set dhcp.lan.ra_slaac='1'
 		uci -q set dhcp.lan.ra_default='1'
 		uci -q set dhcp.lan.ra_mininterval='20'
@@ -1616,7 +1616,7 @@ set_ipv6_mode() {
 			uci -q set dhcp.lan.dhcpv6='server'
 			uci -q set dhcp.lan.ra='server'
 			uci -q set dhcp.lan.ndp='disabled'
-			uci -q set dhcp.lan.ra_prefer_old='0'
+			ark_sync_rfc9096_odhcpd
 			uci -q delete dhcp.wan.dhcpv6
 			uci -q delete dhcp.wan.ra
 			uci -q delete dhcp.wan.ndp
@@ -1727,7 +1727,7 @@ set_ipv6_relay() {
 			uci -q set dhcp.lan.dhcpv6='server'
 			uci -q set dhcp.lan.ra='server'
 			uci -q set dhcp.lan.ndp='disabled'
-			uci -q set dhcp.lan.ra_prefer_old='0'
+			ark_sync_rfc9096_odhcpd
 			uci -q delete dhcp.wan.dhcpv6
 			uci -q delete dhcp.wan.ra
 			uci -q delete dhcp.wan.ndp

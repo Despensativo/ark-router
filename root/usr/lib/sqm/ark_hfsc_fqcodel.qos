@@ -238,7 +238,23 @@ ark_hfsc_build_tree() {
     SILENT=1 $TC qdisc del dev "$tdev" root 2>/dev/null || true
     local tdev_txq=1000
     case "$tdev" in pppoe*) tdev_txq=128 ;; esac
-    $IP link set dev "$tdev" txqueuelen "$tdev_txq" gro_max_size 8192 gro_ipv4_max_size 8192 gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true
+    if command -v ark_hw_apply_gso_gro_caps >/dev/null 2>&1; then
+        ark_hw_apply_gso_gro_caps "$tdev" 8192 8192 "$tdev_txq"
+    else
+        ${IP:-ip} link set dev "$tdev" txqueuelen "$tdev_txq" 2>/dev/null || true
+        case "$tdev" in
+            pppoe*)
+                ${IP:-ip} link set dev "$tdev" gso_max_size 8192 2>/dev/null || true
+                ${IP:-ip} link set dev "$tdev" gso_ipv4_max_size 8192 2>/dev/null || true
+                ;;
+            *)
+                ${IP:-ip} link set dev "$tdev" gro_max_size 8192 2>/dev/null || true
+                ${IP:-ip} link set dev "$tdev" gso_max_size 8192 2>/dev/null || true
+                ${IP:-ip} link set dev "$tdev" gro_ipv4_max_size 8192 2>/dev/null || true
+                ${IP:-ip} link set dev "$tdev" gso_ipv4_max_size 8192 2>/dev/null || true
+                ;;
+        esac
+    fi
 
     local stab_args
     stab_args="$(get_stab_string)"

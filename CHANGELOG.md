@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.26
+
+- **Atualização Incremental v2.2.26 (04/12/2026)**:
+  - Suíte PPPoE Turbo (PADT nativo ucode, Baby Jumbo RFC 4638, IPv6 RFC 9096 e Raio-X), Modo Híbrido Seletivo SQM CAKE + Flowtable (LAN/Wi-Fi completo) e calibração Wi-Fi 6 AQL por banda.
+
 ## 2.2.25
 
 - **Atualização Incremental v2.2.25 (03/12/2026)**:

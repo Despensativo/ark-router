@@ -117,6 +117,33 @@ ark_sync_sqm_gaming_dns() {
 	fi
 }
 
+ark_sqm_apply_link_caps() {
+	local dev="$1" gro_sz="${2:-}" gso_sz="${3:-8192}" txq="${4:-1000}"
+	[ -n "$dev" ] || return 0
+	case "$dev" in
+		pppoe*) gro_sz="" ;;
+	esac
+	if ! command -v ark_hw_apply_gso_gro_caps >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
+	fi
+	if command -v ark_hw_apply_gso_gro_caps >/dev/null 2>&1; then
+		ark_hw_apply_gso_gro_caps "$dev" "$gro_sz" "$gso_sz" "$txq"
+		return 0
+	fi
+	if [ -n "$txq" ]; then
+		ip link set dev "$dev" txqueuelen "$txq" 2>/dev/null || true
+	fi
+	if [ -n "$gso_sz" ]; then
+		ip link set dev "$dev" gso_max_size "$gso_sz" 2>/dev/null || true
+		ip link set dev "$dev" gso_ipv4_max_size "$gso_sz" 2>/dev/null || true
+	fi
+	if [ -n "$gro_sz" ]; then
+		ip link set dev "$dev" gro_max_size "$gro_sz" 2>/dev/null || true
+		ip link set dev "$dev" gro_ipv4_max_size "$gro_sz" 2>/dev/null || true
+	fi
+	return 0
+}
+
 ark_promote_cake_mq() {
 	local state_file="${ARK_ROOT:-}/tmp/ark_sqm_cake_mq.state"
 	local ifb_q ndev pppoe_phys cpu_cores rps_mask
@@ -182,16 +209,13 @@ ark_promote_cake_mq() {
 			[ "$_sqm_dl_val" -gt 0 ] 2>/dev/null && _rx_gro_sz=8192
 			case "$iface" in
 				pppoe*)
-					ip link set dev "$iface" txqueuelen 128 2>/dev/null || true
-					ip link set dev "$iface" gro_max_size "$_rx_gro_sz" gro_ipv4_max_size "$_rx_gro_sz" gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true
+					ark_sqm_apply_link_caps "$iface" "" 8192 128
 					;;
 				*)
-					ip link set dev "$iface" txqueuelen 1000 2>/dev/null || true
-					ip link set dev "$iface" gro_max_size "$_rx_gro_sz" gro_ipv4_max_size "$_rx_gro_sz" gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true
+					ark_sqm_apply_link_caps "$iface" "$_rx_gro_sz" 8192 1000
 					;;
 			esac
-			ip link set dev "ifb4${iface}" txqueuelen 1000 2>/dev/null || true
-			ip link set dev "ifb4${iface}" gro_max_size 8192 gro_ipv4_max_size 8192 gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true
+			ark_sqm_apply_link_caps "ifb4${iface}" 8192 8192 1000
 		fi
 		qdisc="$(uci -q get "sqm.$sec.qdisc" || echo cake)"
 		[ "$qdisc" = "cake" ] || [ "$qdisc" = "cake_mq" ] || continue
@@ -209,11 +233,17 @@ ark_promote_cake_mq() {
 		download="$(uci -q get "sqm.$sec.download" || echo 0)"
 		case "$download" in ''|*[!0-9]*) download=0 ;; esac
 
+		local lla_opts
 		linklayer="$(uci -q get "sqm.$sec.linklayer" || echo ethernet)"
-		overhead="$(uci -q get "sqm.$sec.overhead" || echo 18)"
-		mpu="$(uci -q get "sqm.$sec.tcMPU" || uci -q get "sqm.$sec.mpu" || echo 64)"
 		eq_opts="$(uci -q get "sqm.$sec.eqdisc_opts")"
 		iq_opts="$(uci -q get "sqm.$sec.iqdisc_opts")"
+		if [ "$linklayer" = "none" ] || [ -z "$linklayer" ]; then
+			lla_opts="raw"
+		else
+			overhead="$(uci -q get "sqm.$sec.overhead" || echo 18)"
+			mpu="$(uci -q get "sqm.$sec.tcMPU" || uci -q get "sqm.$sec.mpu" || echo 64)"
+			lla_opts="$linklayer overhead $overhead mpu $mpu"
+		fi
 
 		# Bloco 1 (Egress $iface): promover apenas NICs fisicas multi-fila elegiveis (exclui PPPoE/IFB/VLAN/DSA e SoCs QDMA como mtk_soc_eth)
 		if [ "$upload" -gt 0 ] && ark_qos_egress_mq_eligible "$iface" "$sec"; then
@@ -222,7 +252,7 @@ ark_promote_cake_mq() {
 				promoted=$((promoted + 1))
 			else
 				# shellcheck disable=SC2086
-				if tc qdisc replace dev "$iface" root cake_mq bandwidth "${upload}kbit" "$linklayer" overhead "$overhead" mpu "$mpu" $eq_opts 2>/dev/null; then
+				if tc qdisc replace dev "$iface" root cake_mq bandwidth "${upload}kbit" $lla_opts $eq_opts 2>/dev/null; then
 					printf '%s\n' "$iface" >> "$state_file"
 					promoted=$((promoted + 1))
 				fi
@@ -230,7 +260,7 @@ ark_promote_cake_mq() {
 		elif [ "$upload" -gt 0 ] && [ "$qdisc" = "cake" ] && [ -z "${ARK_ROOT:-}" ] && tc qdisc show dev "$iface" 2>/dev/null | grep -q '^qdisc cake_mq '; then
 			# Autocura Egress: rebaixa cake_mq residual em interfaces virtuais/DSA/SoCs bloqueados
 			# shellcheck disable=SC2086
-			tc qdisc replace dev "$iface" root cake bandwidth "${upload}kbit" "$linklayer" overhead "$overhead" mpu "$mpu" $eq_opts 2>/dev/null || \
+			tc qdisc replace dev "$iface" root cake bandwidth "${upload}kbit" $lla_opts $eq_opts 2>/dev/null || \
 				/etc/init.d/sqm restart >/dev/null 2>&1 || true
 		fi
 
@@ -272,7 +302,7 @@ ark_promote_cake_mq() {
 					ip link del dev "ifb4${iface}" 2>/dev/null || true
 					if ip link add name "ifb4${iface}" numtxqueues "$ifb_queues" numrxqueues "$ifb_queues" type ifb 2>/dev/null && \
 					   ip link set dev "ifb4${iface}" up 2>/dev/null; then
-						ip link set dev "ifb4${iface}" txqueuelen 1000 gro_max_size 8192 gro_ipv4_max_size 8192 gso_max_size 8192 gso_ipv4_max_size 8192 2>/dev/null || true
+						ark_sqm_apply_link_caps "ifb4${iface}" 8192 8192 1000
 						command -v ethtool >/dev/null 2>&1 && ethtool -K "ifb4${iface}" rx-gro-list off 2>/dev/null || true
 						tc qdisc show dev "$iface" 2>/dev/null | grep -q "qdisc ingress" || tc qdisc add dev "$iface" handle ffff: ingress 2>/dev/null || true
 						tc filter add dev "$iface" parent ffff: protocol all prio 10 u32 \
@@ -290,7 +320,7 @@ ark_promote_cake_mq() {
 						iq_opts="${iq_opts:+$iq_opts }memlimit $mlim_mq"
 					fi
 					# shellcheck disable=SC2086
-					if tc qdisc replace dev "ifb4${iface}" root cake_mq bandwidth "${download}kbit" "$linklayer" overhead "$overhead" mpu "$mpu" $iq_opts 2>/dev/null; then
+					if tc qdisc replace dev "ifb4${iface}" root cake_mq bandwidth "${download}kbit" $lla_opts $iq_opts 2>/dev/null; then
 						ark_apply_ingress_voice_tin_filters "$iface" || true
 						command -v ark_hw_apply_xps_all >/dev/null 2>&1 && ark_hw_apply_xps_all
 						printf 'ifb4%s\n' "$iface" >> "$state_file"
@@ -329,6 +359,68 @@ ark_is_gaming_ports_enabled() {
 		return 1
 	fi
 	return 0
+}
+
+_ark_sqm_is_high_band() {
+	local phy_name="$1" radio_idx band
+	radio_idx="${phy_name#phy}"
+	band="$(uci -q get "wireless.radio${radio_idx}.band" 2>/dev/null || echo '')"
+	case "$band" in
+		5g|6g|5G|6G) return 0 ;;
+		2g|2G) return 1 ;;
+	esac
+	if command -v iw >/dev/null 2>&1 && \
+	   iw phy "$phy_name" info 2>/dev/null | grep -qE "Band [24]:|5[1-8][0-9]{2}\.0 MHz|59[0-9]{2}\.0 MHz|6[0-9]{3}\.0 MHz"; then
+		return 0
+	fi
+	return 1
+}
+
+_ark_sqm_apply_wifi_aql() {
+	local mode="${1:-sqm}"
+	local phy_d phy_name
+	for phy_d in "${ARK_ROOT:-}/sys/kernel/debug/ieee80211"/phy*; do
+		[ -d "$phy_d" ] || continue
+		phy_name="${phy_d##*/}"
+		[ -w "$phy_d/aqm" ] && echo "fq_quantum 1514" > "$phy_d/aqm" 2>/dev/null || true
+		if _ark_sqm_is_high_band "$phy_name"; then
+			if [ "$mode" = "restore" ]; then
+				[ -w "$phy_d/aql_threshold" ] && echo 24000 > "$phy_d/aql_threshold" 2>/dev/null || true
+				if [ -w "$phy_d/aql_txq_limit" ]; then
+					echo "0 2500 5000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+					echo "1 3500 7000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+					echo "2 2500 5000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+					echo "3 1500 3500" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+				fi
+			else
+				[ -w "$phy_d/aql_threshold" ] && echo 20000 > "$phy_d/aql_threshold" 2>/dev/null || true
+				if [ -w "$phy_d/aql_txq_limit" ]; then
+					echo "0 1500 3000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+					echo "1 3000 6000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+					echo "2 2500 5000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+					echo "3 1500 3500" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+				fi
+			fi
+		else
+			if [ "$mode" = "restore" ]; then
+				[ -w "$phy_d/aql_threshold" ] && echo 15000 > "$phy_d/aql_threshold" 2>/dev/null || true
+				if [ -w "$phy_d/aql_txq_limit" ]; then
+					echo "0 1500 3000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+					echo "1 2000 3500" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+					echo "2 2000 4000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+					echo "3 1500 3000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+				fi
+			else
+				[ -w "$phy_d/aql_threshold" ] && echo 12000 > "$phy_d/aql_threshold" 2>/dev/null || true
+				if [ -w "$phy_d/aql_txq_limit" ]; then
+					echo "0 1500 3000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+					echo "1 2000 3500" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+					echo "2 2000 4000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+					echo "3 1500 3000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+				fi
+			fi
+		fi
+	done
 }
 
 ark_sync_gaming_ports_and_bql() {
@@ -376,8 +468,17 @@ ark_sync_gaming_ports_and_bql() {
 		done
 	fi
 
+	if [ "$sqm_on" = "1" ] && { [ -z "${ARK_ROOT:-}" ] || [ "${ARK_SQM_TEST_BQL:-0}" = "1" ]; }; then
+		local _p_wan_list=""
+		command -v ark_hw_list_wan_phys_devs >/dev/null 2>&1 && _p_wan_list="$(ark_hw_list_wan_phys_devs)"
+		for pdev in wan $_p_wan_list; do
+			[ -d "${ARK_ROOT:-}/sys/class/net/$pdev" ] || continue
+			command -v ethtool >/dev/null 2>&1 && ethtool -A "$pdev" autoneg off rx off tx off 2>/dev/null || true
+		done
+	fi
+
 	if [ "$sqm_on" = "1" ] && [ "$gaming_on" = "1" ]; then
-		if [ -z "${ARK_ROOT:-}" ]; then
+		if [ -z "${ARK_ROOT:-}" ] || [ "${ARK_SQM_TEST_BQL:-0}" = "1" ]; then
 			local has_ul_sqm=0 _ul_sec _ul_val
 			for _ul_sec in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
 				[ "$(uci -q get "sqm.$_ul_sec.enabled" 2>/dev/null || echo 0)" = "1" ] || continue
@@ -385,29 +486,28 @@ ark_sync_gaming_ports_and_bql() {
 				case "$_ul_val" in ''|*[!0-9]*) _ul_val=0 ;; esac
 				[ "$_ul_val" -gt 0 ] 2>/dev/null && { has_ul_sqm=1; break; }
 			done
-			sysctl -w net.core.dev_weight=256 net.core.netdev_budget=1200 >/dev/null 2>&1 || true
+			[ -z "${ARK_ROOT:-}" ] && sysctl -w net.core.dev_weight=256 net.core.netdev_budget=1200 >/dev/null 2>&1 || true
 			local _g_wan_list=""
 			command -v ark_hw_list_wan_phys_devs >/dev/null 2>&1 && _g_wan_list="$(ark_hw_list_wan_phys_devs)"
 			for pdev in wan $_g_wan_list; do
-				[ -d "/sys/class/net/$pdev" ] || continue
-				command -v ethtool >/dev/null 2>&1 && ethtool -A "$pdev" autoneg off rx off tx off 2>/dev/null || true
+				[ -d "${ARK_ROOT:-}/sys/class/net/$pdev" ] || continue
 				if [ "$has_ul_sqm" = "1" ]; then
-					for bql_f in "/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_max; do
+					for bql_f in "${ARK_ROOT:-}/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_max; do
 						[ -w "$bql_f" ] && echo 1879048192 > "$bql_f" 2>/dev/null || true
 					done
-					for bql_f in "/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_min; do
-						[ -w "$bql_f" ] && echo 524288 > "$bql_f" 2>/dev/null || true
+					for bql_f in "${ARK_ROOT:-}/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_min; do
+						[ -w "$bql_f" ] && echo 16384 > "$bql_f" 2>/dev/null || true
 					done
-					if tc qdisc show dev "$pdev" 2>/dev/null | grep -q "qdisc mq"; then
+					if [ -z "${ARK_ROOT:-}" ] && tc qdisc show dev "$pdev" 2>/dev/null | grep -q "qdisc mq"; then
 						for fq_parent in $(tc qdisc show dev "$pdev" 2>/dev/null | awk '/qdisc fq_codel/ {for(i=1;i<=NF;i++) if($i=="parent") print $(i+1)}'); do
 							tc qdisc replace dev "$pdev" parent "$fq_parent" fq_codel limit 10240 quantum 1514 target 50ms interval 500ms ecn 2>/dev/null || true
 						done
 					fi
 				else
-					for bql_f in "/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_min; do
+					for bql_f in "${ARK_ROOT:-}/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_min; do
 						[ -w "$bql_f" ] && echo 0 > "$bql_f" 2>/dev/null || true
 					done
-					if tc qdisc show dev "$pdev" 2>/dev/null | grep -q "qdisc mq"; then
+					if [ -z "${ARK_ROOT:-}" ] && tc qdisc show dev "$pdev" 2>/dev/null | grep -q "qdisc mq"; then
 						for fq_parent in $(tc qdisc show dev "$pdev" 2>/dev/null | awk '/qdisc fq_codel/ {for(i=1;i<=NF;i++) if($i=="parent") print $(i+1)}'); do
 							tc qdisc replace dev "$pdev" parent "$fq_parent" fq_codel limit 10240 quantum 1514 target 5ms interval 100ms ecn 2>/dev/null || true
 						done
@@ -450,51 +550,32 @@ ark_sync_gaming_ports_and_bql() {
 					done
 				done
 			fi
-			for phy_d in /sys/kernel/debug/ieee80211/phy*; do
-				[ -d "$phy_d" ] || continue
-				[ -w "$phy_d/aqm" ] && echo "fq_quantum 1514" > "$phy_d/aqm" 2>/dev/null || true
-				[ -w "$phy_d/aql_threshold" ] && echo 4000 > "$phy_d/aql_threshold" 2>/dev/null || true
-				if [ -w "$phy_d/aql_txq_limit" ]; then
-					echo "0 1000 2000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-					echo "1 1500 3000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-					echo "2 1000 2000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-					echo "3 800 1600" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-				fi
-			done
+			_ark_sqm_apply_wifi_aql sqm
 		fi
 		printf 'active\n' > "$bql_state" 2>/dev/null || true
 	else
-		if [ -z "${ARK_ROOT:-}" ]; then
+		if [ -z "${ARK_ROOT:-}" ] || [ "${ARK_SQM_TEST_BQL:-0}" = "1" ]; then
 			local _r_wan_list=""
 			command -v ark_hw_list_wan_phys_devs >/dev/null 2>&1 && _r_wan_list="$(ark_hw_list_wan_phys_devs)"
 			for pdev in eth0 eth1 wan $_r_wan_list; do
-				[ -d "/sys/class/net/$pdev" ] || continue
-				for bql_f in "/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_max; do
+				[ -d "${ARK_ROOT:-}/sys/class/net/$pdev" ] || continue
+				for bql_f in "${ARK_ROOT:-}/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_max; do
 					[ -w "$bql_f" ] && echo 1879048192 > "$bql_f" 2>/dev/null || true
 				done
-				for bql_f in "/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_min; do
+				for bql_f in "${ARK_ROOT:-}/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_min; do
 					[ -w "$bql_f" ] && echo 0 > "$bql_f" 2>/dev/null || true
 				done
-				if tc qdisc show dev "$pdev" 2>/dev/null | grep -q "qdisc mq"; then
+				if [ -z "${ARK_ROOT:-}" ] && tc qdisc show dev "$pdev" 2>/dev/null | grep -q "qdisc mq"; then
 					for fq_parent in $(tc qdisc show dev "$pdev" 2>/dev/null | awk '/qdisc fq_codel/ {for(i=1;i<=NF;i++) if($i=="parent") print $(i+1)}'); do
 						tc qdisc replace dev "$pdev" parent "$fq_parent" fq_codel limit 10240 quantum 1514 target 5ms interval 100ms ecn 2>/dev/null || true
 					done
 				fi
 			done
-			if [ -f "$bql_state" ] && [ "${ARK_IN_HARDWARE_TUNE:-0}" != "1" ]; then
-				if [ -x /etc/init.d/ark-hardware-tune ]; then
+			if { [ -z "${ARK_ROOT:-}" ] || [ "${ARK_SQM_TEST_BQL:-0}" = "1" ]; } && [ -f "$bql_state" ] && [ "${ARK_IN_HARDWARE_TUNE:-0}" != "1" ]; then
+				if [ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/ark-hardware-tune ]; then
 					/etc/init.d/ark-hardware-tune reload >/dev/null 2>&1 || true
 				else
-					for phy_d in /sys/kernel/debug/ieee80211/phy*; do
-						[ -d "$phy_d" ] || continue
-						[ -w "$phy_d/aql_threshold" ] && echo 24000 > "$phy_d/aql_threshold" 2>/dev/null || true
-						if [ -w "$phy_d/aql_txq_limit" ]; then
-							echo "0 2500 5000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-							echo "1 3500 7000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-							echo "2 2500 5000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-							echo "3 1500 3500" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-						fi
-					done
+					_ark_sqm_apply_wifi_aql restore
 				fi
 			fi
 		fi
@@ -649,7 +730,7 @@ get_system_hardware_sqm_audit() {
 	local cake_mq_capable=0
 	ark_has_cake_mq && cake_mq_capable=1
 	local cake_mq_active=0
-	if [ -s "${ARK_ROOT:-}/tmp/ark_sqm_cake_mq.state" ] || [ -s "/tmp/ark_sqm_cake_mq.state" ]; then
+	if [ -s "${ARK_ROOT:-}/tmp/ark_sqm_cake_mq.state" ]; then
 		cake_mq_active=1
 	fi
 	local auto_dscp_active=0
@@ -664,7 +745,7 @@ get_system_hardware_sqm_audit() {
 	local gaming_ports_enabled=0
 	ark_is_gaming_ports_enabled && gaming_ports_enabled=1
 	local gaming_ports_active=0
-	if [ -s "${ARK_ROOT:-}/tmp/ark_sqm_gaming_ports.state" ] || [ -s "/tmp/ark_sqm_gaming_ports.state" ]; then
+	if [ -s "${ARK_ROOT:-}/tmp/ark_sqm_gaming_ports.state" ]; then
 		gaming_ports_active=1
 	fi
 	if ! command -v ark_is_packet_steering_enabled >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
@@ -677,7 +758,7 @@ get_system_hardware_sqm_audit() {
 		packet_steering_active=1
 	fi
 	local bql_tuned=0
-	if [ -s "${ARK_ROOT:-}/tmp/ark_sqm_bql.state" ] || [ -s "/tmp/ark_sqm_bql.state" ]; then
+	if [ -s "${ARK_ROOT:-}/tmp/ark_sqm_bql.state" ]; then
 		bql_tuned=1
 	fi
 	local ipv6_mode="$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || echo 'dual_stack')"
@@ -952,9 +1033,9 @@ ensure_sqm_section() {
 			cur_eq="$(printf '%s' "$cur_eq" | sed 's/ *rtt 50ms//g')"
 			eq_changed=1
 		fi
-		if ! printf '%s' "$cur_eq" | grep -qw "$ack_opt" || printf '%s' "$cur_eq" | grep -qw 'no-no-ack-filter'; then
-			cur_eq="$(printf '%s' "$cur_eq" | sed -E 's/(^| )(no-)*ack-filter( |$)/\1'"$ack_opt"'\3/g')"
-			printf '%s' "$cur_eq" | grep -qw "$ack_opt" || cur_eq="$cur_eq $ack_opt"
+		if ! printf '%s' "$cur_eq" | grep -qE "(^|[[:space:]])${ack_opt}([[:space:]]|$)" || printf '%s' "$cur_eq" | grep -qE '(^|[[:space:]])no-no-ack-filter([[:space:]]|$)'; then
+			cur_eq="$(printf '%s' "$cur_eq" | sed -E 's/(^|[[:space:]])(no-)*ack-filter([[:space:]]|$)/\1'"$ack_opt"'\3/g')"
+			printf '%s' "$cur_eq" | grep -qE "(^|[[:space:]])${ack_opt}([[:space:]]|$)" || cur_eq="$cur_eq $ack_opt"
 			eq_changed=1
 		fi
 		if ! printf '%s' "$cur_eq" | grep -q 'memlimit'; then
@@ -1241,6 +1322,10 @@ sync_sqm_flow_offload() {
 		uci -q delete sqm.ark_offload_snapshot || return 1
 		uci commit sqm || return 1
 	fi
+	if ! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
+	fi
+	command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
 	return 0
 }
 
@@ -1258,8 +1343,7 @@ ark_sqm_purge_dev_runtime() {
 	fi
 	if [ -d "/sys/class/net/${dev}" ]; then
 		command -v ethtool >/dev/null 2>&1 && ethtool -K "$dev" gro on gso on tso on 2>/dev/null || true
-		ip link set dev "$dev" txqueuelen 1000 2>/dev/null || true
-		ip link set dev "$dev" gro_max_size 65536 gro_ipv4_max_size 65536 gso_max_size 65536 gso_ipv4_max_size 65536 2>/dev/null || true
+		ark_sqm_apply_link_caps "$dev" 65536 65536 1000
 	fi
 	return 0
 }
@@ -1275,8 +1359,7 @@ ark_sync_lan_selective_offload() {
 			br-*|phy*)
 				seen="$seen$br_name "
 				command -v ethtool >/dev/null 2>&1 && ethtool -K "$br_name" gro on gso on tso on 2>/dev/null || true
-				ip link set dev "$br_name" txqueuelen 1000 2>/dev/null || true
-				ip link set dev "$br_name" gro_max_size 65536 gro_ipv4_max_size 65536 gso_max_size 65536 gso_ipv4_max_size 65536 2>/dev/null || true
+				ark_sqm_apply_link_caps "$br_name" 65536 65536 1000
 				;;
 			lo|ifb*|wlan*|wg*|tun*|tap*|zt*|tailscale*|docker*|veth*|sit*|gre*|pppoe-*|bonding_masters|bond*)
 				continue
@@ -1287,8 +1370,7 @@ ark_sync_lan_selective_offload() {
 				command -v ark_sqm_owns_device >/dev/null 2>&1 && ark_sqm_owns_device "$br_name" && continue
 				seen="$seen$br_name "
 				command -v ethtool >/dev/null 2>&1 && ethtool -K "$br_name" gro on gso on tso on 2>/dev/null || true
-				ip link set dev "$br_name" txqueuelen 1000 2>/dev/null || true
-				ip link set dev "$br_name" gro_max_size 65536 gro_ipv4_max_size 65536 gso_max_size 65536 gso_ipv4_max_size 65536 2>/dev/null || true
+				ark_sqm_apply_link_caps "$br_name" 65536 65536 1000
 				command -v ethtool >/dev/null 2>&1 && ethtool -A "$br_name" autoneg off rx off tx off 2>/dev/null || true
 				tc qdisc replace dev "$br_name" root fq_codel limit 10240 quantum 1514 target 10ms interval 100ms ecn 2>/dev/null || true
 				;;
@@ -1545,6 +1627,9 @@ ark_sqm_verify_queues() {
 			ark_hfsc_fqcodel.qos) kind=hfsc ;;
 			layer_cake.qos|piece_of_cake.qos) kind='(cake|cake_mq)' ;;
 			*) continue ;; # Scripts externos possuem seu próprio contrato de validação.
+		esac
+		case "$dev" in
+			pppoe-*) [ -d "${ARK_ROOT:-}/sys/class/net/$dev" ] || continue ;;
 		esac
 		rate="$(uci -q get "sqm.$sec.upload" || echo 0)"
 		if [ "$rate" -gt 0 ] 2>/dev/null; then
@@ -2166,9 +2251,9 @@ handle_sqm() {
 							if [ -n "$eqdisc_opts" ]; then
 								# Strip rtt 50ms from egress (upload uses standard 100ms / 5ms target)
 								eqdisc_opts="$(printf '%s' "$eqdisc_opts" | sed 's/ *rtt 50ms//g')"
-								if ! printf '%s' "$eqdisc_opts" | grep -qw "$ack_save" || printf '%s' "$eqdisc_opts" | grep -qw 'no-no-ack-filter'; then
-									eqdisc_opts="$(printf '%s' "$eqdisc_opts" | sed -E 's/(^| )(no-)*ack-filter( |$)/\1'"$ack_save"'\3/g')"
-									printf '%s' "$eqdisc_opts" | grep -qw "$ack_save" || eqdisc_opts="$eqdisc_opts $ack_save"
+								if ! printf '%s' "$eqdisc_opts" | grep -qE "(^|[[:space:]])${ack_save}([[:space:]]|$)" || printf '%s' "$eqdisc_opts" | grep -qE '(^|[[:space:]])no-no-ack-filter([[:space:]]|$)'; then
+									eqdisc_opts="$(printf '%s' "$eqdisc_opts" | sed -E 's/(^|[[:space:]])(no-)*ack-filter([[:space:]]|$)/\1'"$ack_save"'\3/g')"
+									printf '%s' "$eqdisc_opts" | grep -qE "(^|[[:space:]])${ack_save}([[:space:]]|$)" || eqdisc_opts="$eqdisc_opts $ack_save"
 								fi
 								if printf '%s' "$eqdisc_opts" | grep -q 'memlimit'; then
 									eqdisc_opts="$(printf '%s' "$eqdisc_opts" | sed "s/memlimit [0-9][0-9]*[kKmMgGbB]*/memlimit $mlim_save/g")"

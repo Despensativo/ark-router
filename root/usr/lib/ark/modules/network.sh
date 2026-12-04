@@ -15,6 +15,7 @@ _ARK_NETWORK_SH_LOADED=1
 [ -f "${ARK_LIB_DIR}/modules/port_topology.sh" ] && . "${ARK_LIB_DIR}/modules/port_topology.sh"
 
 [ -f "${ARK_LIB_DIR}/modules/network_ipv6_mwan.sh" ] && . "${ARK_LIB_DIR}/modules/network_ipv6_mwan.sh"
+[ -f "${ARK_LIB_DIR}/pppoe-turbo.sh" ] && . "${ARK_LIB_DIR}/pppoe-turbo.sh"
 
 _ark_check_lan_lockout() {
 	local iface="$1" old_phys="$2" new_phys="$3" wan1_was_disabled="$4"
@@ -58,7 +59,10 @@ _ark_check_lan_lockout() {
 
 apply_wan_proto() {
 	local iface proto username password ipaddr netmask gateway dns macaddr server
+	local host_uniq ac service host_uniq_set ac_set service_set
 	iface="$1"; proto="$2"; username="$3"; password="$4"; ipaddr="$5"; netmask="$6"; gateway="$7"; dns="$8"; macaddr="$9"
+	host_uniq="${10:-}"; ac="${11:-}"; service="${12:-}"
+	host_uniq_set="${13:-0}"; ac_set="${14:-0}"; service_set="${15:-0}"
 	case "$proto" in dhcp|pppoe|static) ;; *) echo 'Protocolo WAN invalido' >&2; return 2 ;; esac
 	uci -q set "network.$iface=interface"
 	uci -q set "network.$iface.proto=$proto"
@@ -73,6 +77,7 @@ apply_wan_proto() {
 		@*) wan_phys_dev="$(uci -q get "network.${wan_phys_dev#@}.device" || echo "$wan_phys_dev")" ;;
 	esac
 	local wan_base_phys="$(ark_wan_base_phys_dev "$wan_phys_dev")"
+	local ipv6_mode_cfg="$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)"
 	if [ "$proto" = pppoe ]; then
 		[ -n "$username" ] || { echo 'Usuario PPPoE obrigatorio' >&2; return 2; }
 		[ -n "$password" ] || password="$(uci -q get "network.$iface.password" || true)"
@@ -80,19 +85,57 @@ apply_wan_proto() {
 		uci -q delete "network.$iface.password"
 		[ -n "$password" ] && uci -q set "network.$iface.password=$password"
 
-		# Estabilidade de Fibra Optica (LCP Echo Adaptativo + Backoff contra bloqueio RADIUS)
-		uci -q set "network.$iface.keepalive=5 10"
+		# Estabilidade de Fibra Optica (Keepalive 4x5s=20s + keepalive_adaptive nativo + holdoff 5)
+		local cur_ka="$(uci -q get "network.$iface.keepalive" || true)"
+		if [ -z "$cur_ka" ] || [ "$cur_ka" = "5 10" ]; then
+			uci -q set "network.$iface.keepalive=4 5"
+		fi
+		uci -q set "network.$iface.keepalive_adaptive=1"
 		local cur_pppd_opts="$(uci -q get "network.$iface.pppd_options" || true)"
-		case "$cur_pppd_opts" in
-			*lcp-echo-adaptive*) ;;
-			*)
-				if [ -n "$cur_pppd_opts" ]; then
-					uci -q set "network.$iface.pppd_options=$cur_pppd_opts lcp-echo-adaptive holdoff 5"
-				else
-					uci -q set "network.$iface.pppd_options=lcp-echo-adaptive holdoff 5"
-				fi
-				;;
-		esac
+		local clean_pppd_opts="" opt_tok has_holdoff=0
+		for opt_tok in $cur_pppd_opts; do
+			[ "$opt_tok" = "lcp-echo-adaptive" ] && continue
+			[ "$opt_tok" = "holdoff" ] && has_holdoff=1
+			clean_pppd_opts="${clean_pppd_opts:+${clean_pppd_opts} }${opt_tok}"
+		done
+		if [ "$has_holdoff" = "0" ]; then
+			clean_pppd_opts="${clean_pppd_opts:+${clean_pppd_opts} }holdoff 5"
+		fi
+		uci -q set "network.$iface.pppd_options=$clean_pppd_opts"
+
+		local cur_v6="$(uci -q get "network.$iface.ipv6" 2>/dev/null || true)"
+		if [ "$ipv6_mode_cfg" = "ipv4_only" ]; then
+			uci -q set "network.$iface.ipv6=0"
+		elif [ -z "$cur_v6" ]; then
+			if [ "$iface" = "wan" ]; then
+				uci -q set "network.$iface.ipv6=auto"
+			else
+				uci -q set "network.$iface.ipv6=0"
+			fi
+		fi
+
+		if [ "$host_uniq_set" = "1" ]; then
+			if [ -n "$host_uniq" ]; then
+				uci -q set "network.$iface.host_uniq=$host_uniq"
+			else
+				uci -q delete "network.$iface.host_uniq"
+			fi
+		fi
+		if [ "$ac_set" = "1" ]; then
+			if [ -n "$ac" ]; then
+				uci -q set "network.$iface.ac=$ac"
+			else
+				uci -q delete "network.$iface.ac"
+			fi
+		fi
+		if [ "$service_set" = "1" ]; then
+			if [ -n "$service" ]; then
+				uci -q set "network.$iface.service=$service"
+			else
+				uci -q delete "network.$iface.service"
+			fi
+		fi
+
 		local cur_mtu="$(uci -q get "network.$iface.mtu")"
 		if [ "$cur_dev_mtu" = "1508" ]; then
 			if [ -n "$wan_phys_dev" ] && ! ark_ensure_phys_device_mtu "$wan_phys_dev" 1508; then
@@ -119,6 +162,13 @@ apply_wan_proto() {
 	elif [ "$proto" = static ]; then
 		valid_ipv4 "$ipaddr" && valid_ipv4 "$netmask" || { echo 'IPv4 estatico invalido' >&2; return 2; }
 		[ -z "$gateway" ] || valid_ipv4 "$gateway" || { echo 'Gateway invalido' >&2; return 2; }
+		uci -q delete "network.$iface.password"
+		uci -q delete "network.$iface.keepalive"
+		uci -q delete "network.$iface.keepalive_adaptive"
+		uci -q delete "network.$iface.pppd_options"
+		uci -q delete "network.$iface.host_uniq"
+		uci -q delete "network.$iface.ac"
+		uci -q delete "network.$iface.service"
 		uci -q set "network.$iface.ipaddr=$ipaddr"
 		uci -q set "network.$iface.netmask=$netmask"
 		[ -z "$gateway" ] || uci -q set "network.$iface.gateway=$gateway"
@@ -126,11 +176,26 @@ apply_wan_proto() {
 		uci -q delete "network.$iface.device_mtu"
 		rm -f "/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
 		[ "$cur_dev_mtu" = "1508" ] && [ -n "$wan_phys_dev" ] && ark_ensure_phys_device_mtu "$wan_phys_dev" 1500
+		if [ -z "${ARK_ROOT:-}" ] && [ "$ipv6_mode_cfg" != "ipv4_only" ]; then
+			[ -n "$wan_phys_dev" ] && sysctl -q -w "net.ipv6.conf.${wan_phys_dev}.disable_ipv6=0" 2>/dev/null || true
+			[ -n "$wan_base_phys" ] && [ "$wan_base_phys" != "$wan_phys_dev" ] && sysctl -q -w "net.ipv6.conf.${wan_base_phys}.disable_ipv6=0" 2>/dev/null || true
+		fi
 	elif [ "$proto" = dhcp ]; then
+		uci -q delete "network.$iface.password"
+		uci -q delete "network.$iface.keepalive"
+		uci -q delete "network.$iface.keepalive_adaptive"
+		uci -q delete "network.$iface.pppd_options"
+		uci -q delete "network.$iface.host_uniq"
+		uci -q delete "network.$iface.ac"
+		uci -q delete "network.$iface.service"
 		[ "$(uci -q get "network.$iface.mtu")" = "1492" ] && uci -q delete "network.$iface.mtu"
 		uci -q delete "network.$iface.device_mtu"
 		rm -f "/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
 		[ "$cur_dev_mtu" = "1508" ] && [ -n "$wan_phys_dev" ] && ark_ensure_phys_device_mtu "$wan_phys_dev" 1500
+		if [ -z "${ARK_ROOT:-}" ] && [ "$ipv6_mode_cfg" != "ipv4_only" ]; then
+			[ -n "$wan_phys_dev" ] && sysctl -q -w "net.ipv6.conf.${wan_phys_dev}.disable_ipv6=0" 2>/dev/null || true
+			[ -n "$wan_base_phys" ] && [ "$wan_base_phys" != "$wan_phys_dev" ] && sysctl -q -w "net.ipv6.conf.${wan_base_phys}.disable_ipv6=0" 2>/dev/null || true
+		fi
 	fi
 	command -v ark_ensure_wan_mtu_fix >/dev/null 2>&1 && ark_ensure_wan_mtu_fix
 	command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
@@ -201,30 +266,7 @@ apply_wan_modem_access() {
 	fi
 }
 
-ark_wan_base_phys_dev() {
-	local dev_name="$1" ds d_name d_type d_ifname
-	[ -n "$dev_name" ] || return 0
-	if ! is_swconfig; then
-		case "$dev_name" in
-			*.*)
-				for ds in $(uci -q show network 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
-					d_name="$(uci -q get "network.$ds.name" || true)"
-					d_type="$(uci -q get "network.$ds.type" || true)"
-					if [ "$d_name" = "$dev_name" ] && [ "$d_type" = "8021q" ]; then
-						d_ifname="$(uci -q get "network.$ds.ifname" || true)"
-						if [ -n "$d_ifname" ]; then
-							printf '%s' "$d_ifname"
-							return 0
-						fi
-					fi
-				done
-				printf '%s' "${dev_name%%.*}"
-				return 0
-				;;
-		esac
-	fi
-	printf '%s' "$dev_name"
-}
+# ark_wan_base_phys_dev() reside em /usr/lib/ark/common.sh (compartilhado com netwatch.sh)
 
 ark_cleanup_wan_vlan_device() {
 	local iface="$1" old_vlan_dev="$2" new_effective_dev="$3" prev_created="$4" prev_ark_vlan="$5" prev_phys_raw="$6"
@@ -481,6 +523,7 @@ handle_network() {
 		;;
 	wan-save)
 		iface='' mode='wan' device='' proto='dhcp' username='' password='' ipaddr='' netmask='' gateway='' dns='' macaddr='' modem_ip='' metric='' ipv6='' delegate='' vlan=''
+		host_uniq='' ac='' service='' host_uniq_set=0 ac_set=0 service_set=0
 		vlan_specified=0
 		ARK_CLEANED_VLAN_DEV=''
 		shift
@@ -541,6 +584,33 @@ handle_network() {
 						p4="$(printf '%s' "$clean_mip" | cut -d. -f4)"
 						[ "$p4" -ge 1 ] && [ "$p4" -le 254 ] || { echo 'IP da ONU/Modem deve ser um endereco de host valido (1-254)' >&2; exit 2; }
 						modem_ip="$clean_mip"
+					fi
+					;;
+				host_uniq)
+					host_uniq_set=1
+					if [ -n "$value" ]; then
+						printf '%s' "$value" | grep -Eq '^[0-9A-Fa-f]{2,64}$' || { echo 'Host-Uniq invalido (informe hexadecimal)' >&2; exit 2; }
+						host_uniq="$value"
+					else
+						host_uniq=''
+					fi
+					;;
+				ac)
+					ac_set=1
+					if [ -n "$value" ]; then
+						valid_plain "$value" 64 || { echo 'AC-Name invalido' >&2; exit 2; }
+						ac="$value"
+					else
+						ac=''
+					fi
+					;;
+				service)
+					service_set=1
+					if [ -n "$value" ]; then
+						valid_plain "$value" 64 || { echo 'Service-Name invalido' >&2; exit 2; }
+						service="$value"
+					else
+						service=''
 					fi
 					;;
 				*) echo "Campo WAN invalido: $key" >&2; exit 2 ;;
@@ -997,7 +1067,7 @@ handle_network() {
 				[ -n "$(uci -q get "network.${iface}_6")" ] && uci -q set "network.${iface}_6.delegate=0"
 			fi
 		fi
-		apply_wan_proto "$iface" "$proto" "$username" "$password" "$ipaddr" "$netmask" "$gateway" "$dns" "$macaddr" || exit $?
+		apply_wan_proto "$iface" "$proto" "$username" "$password" "$ipaddr" "$netmask" "$gateway" "$dns" "$macaddr" "$host_uniq" "$ac" "$service" "$host_uniq_set" "$ac_set" "$service_set" || exit $?
 
 		zone="$(firewall_wan_zone_section)"
 		apply_wan_modem_access "$iface" "$proto" "$modem_ip" "$effective_dev" || exit $?
@@ -2068,34 +2138,52 @@ EOF
 			fi
 		fi
 		if [ "$flow_offload" = 1 ]; then
-			# Trava de exclusao mutua: Fastpath/Flow Offloading desvia o trafego do kernel e quebra o SQM/CAKE.
-			# Desativa SQM em todas as filas ativas para garantir estabilidade.
-			for s in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.]*\)\.enabled=.1.$/\1/p'); do
-				uci -q set "sqm.$s.enabled=0"
-			done
-			uci commit sqm 2>/dev/null || true
-			/etc/init.d/sqm stop >/dev/null 2>&1 || true
-			enable_sqm=0
-
-			touch "${ARK_ROOT}/etc/config/equipe_perf" 2>/dev/null || true
-			uci -q set equipe_perf.settings=perf 2>/dev/null || true
-			uci -q set equipe_perf.settings.flow_offload_user_disabled='0'
-			uci -q commit equipe_perf 2>/dev/null || true
-
-			uci -q set firewall.@defaults[0].flow_offloading=1
-			# Detecta aceleracao em silicio MediaTek Filogic PPE / WED, MT7621 PPE ou Qualcomm IPQ NSS/PPE
-			has_ppe=0
-			if [ -e /sys/kernel/debug/ppe0 ] || [ -e /sys/kernel/debug/ppe1 ] || [ -d /sys/devices/platform/soc/15010000.wed ] || \
-			   grep -qiE 'mt7981|mt7986|mt7988|mt7621|mt7622|filogic|ipq5332|ipq807x|ipq6018|ipq5018|ipq9574|qualcomm|predator connect t7' /tmp/sysinfo/board_name /tmp/sysinfo/model "${ARK_ROOT}/tmp/sysinfo/board_name" "${ARK_ROOT}/tmp/sysinfo/model" 2>/dev/null; then
-				has_ppe=1
-			fi
-			if [ "$has_ppe" = 1 ]; then
-				uci -q set firewall.@defaults[0].flow_offloading_hw=1
+			local _fc_active=0 _fw_z _fw_fc
+			if ark_einat_active; then
+				_fc_active=1
 			else
-				uci -q set firewall.@defaults[0].flow_offloading_hw=0
+				_fw_fc="$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)"
+				if [ "$_fw_fc" = "1" ] || [ "$_fw_fc" = "2" ]; then
+					_fc_active=1
+				elif is_fw3; then
+					_fw_z="$(firewall_wan_zone_section 2>/dev/null || true)"
+					[ -n "$_fw_z" ] && [ "$(uci -q get "firewall.${_fw_z}.fullcone" 2>/dev/null || echo 0)" = "1" ] && _fc_active=1
+				fi
 			fi
-			uci commit firewall
-			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+
+			if [ "$_fc_active" = "1" ]; then
+				uci -q set firewall.@defaults[0].flow_offloading=0
+				uci -q set firewall.@defaults[0].flow_offloading_hw=0
+				uci commit firewall
+				[ -z "${ARK_ROOT:-}" ] && command -v nft >/dev/null 2>&1 && nft delete flowtable inet fw4 ft 2>/dev/null || true
+				/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			else
+				# Trava de exclusao mutua: Fastpath/Flow Offloading desvia o trafego do kernel e quebra o SQM/CAKE.
+				# Desativa SQM em todas as filas ativas para garantir estabilidade.
+				for s in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.]*\)\.enabled=.1.$/\1/p'); do
+					uci -q set "sqm.$s.enabled=0"
+				done
+				uci commit sqm 2>/dev/null || true
+				/etc/init.d/sqm stop >/dev/null 2>&1 || true
+				enable_sqm=0
+
+				touch "${ARK_ROOT}/etc/config/equipe_perf" 2>/dev/null || true
+				uci -q set equipe_perf.settings=perf 2>/dev/null || true
+				uci -q set equipe_perf.settings.flow_offload_user_disabled='0'
+				uci -q commit equipe_perf 2>/dev/null || true
+
+				uci -q set firewall.@defaults[0].flow_offloading=1
+				# Detecta aceleracao em silicio MediaTek Filogic PPE / WED, MT7621 PPE ou Qualcomm IPQ NSS/PPE
+				has_ppe=0
+				ark_has_ppe_offload && has_ppe=1
+				if [ "$has_ppe" = 1 ]; then
+					uci -q set firewall.@defaults[0].flow_offloading_hw=1
+				else
+					uci -q set firewall.@defaults[0].flow_offloading_hw=0
+				fi
+				uci commit firewall
+				/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			fi
 		elif [ "$flow_offload" = 0 ]; then
 			touch "${ARK_ROOT}/etc/config/equipe_perf" 2>/dev/null || true
 			uci -q set equipe_perf.settings=perf 2>/dev/null || true
@@ -2298,9 +2386,6 @@ EOF
 						if [ "$prev_dev_mtu" != "1508" ] || [ "$prev_wan_mtu" != "1500" ]; then
 							ubus call network reload >/dev/null 2>&1 || true
 						fi
-						if [ -x /etc/hotplug.d/iface/05-ark-pppoe-babyjumbo ]; then
-							ACTION=ifup INTERFACE="$iface" DEVICE="pppoe-$iface" /etc/hotplug.d/iface/05-ark-pppoe-babyjumbo >/dev/null 2>&1 || true
-						fi
 					elif [ -d "${ARK_ROOT}/sys/class/net/pppoe-$iface" ]; then
 						printf '1500\n' > "${ARK_ROOT}/sys/class/net/pppoe-$iface/mtu" 2>/dev/null || true
 					fi
@@ -2386,17 +2471,41 @@ EOF
 		for pair in "$@"; do
 			key="${pair%%=*}"; value="${pair#*=}"
 			case "$key" in
-				name) pname="$value" ;;
-				username) puser="$value" ;;
-				password) ppass="$value" ;;
-				macaddr) pmac="$value" ;;
-				modem_ip) pmodem_ip="$value" ;;
+				name) valid_plain "$value" 48 || { echo 'Nome do perfil invalido' >&2; exit 2; }; pname="$value" ;;
+				username) valid_plain "$value" 96 || { echo 'Usuario PPPoE invalido' >&2; exit 2; }; puser="$value" ;;
+				password) valid_plain "$value" 128 || { echo 'Senha PPPoE invalida' >&2; exit 2; }; ppass="$value" ;;
+				macaddr)
+					if [ -n "$value" ]; then
+						clean_mac="$(printf '%s' "$value" | tr '-' ':' | tr 'a-f' 'A-F' | tr -d ' ')"
+						valid_mac_anycase "$clean_mac" || { echo 'MAC do perfil invalido' >&2; exit 2; }
+						pmac="$clean_mac"
+					fi
+					;;
+				modem_ip)
+					if [ -n "$value" ]; then
+						clean_mip="$(printf '%s' "$value" | tr -d ' ,;\t\r\n')"
+						valid_ipv4 "$clean_mip" || { echo 'IP da ONU invalido' >&2; exit 2; }
+						pmodem_ip="$clean_mip"
+					fi
+					;;
 			esac
 		done
 		[ -n "$pname" ] || { echo 'Nome do perfil obrigatorio' >&2; exit 2; }
-		sec_id="$(printf '%s' "$pname" | tr -c 'a-zA-Z0-9_' '_' | tr 'A-Z' 'a-z' | sed 's/^_//; s/_$//')"
-		[ -n "$sec_id" ] || sec_id="pppoe_$(date +%s)"
-		sec_id="prof_$sec_id"
+		sec_slug="$(printf '%s' "$pname" | tr -c 'a-zA-Z0-9_' '_' | tr 'A-Z' 'a-z' | sed 's/^_*//; s/_*$//')"
+		[ -n "$sec_slug" ] || sec_slug="pppoe_$(date +%s)"
+		sec_id="prof_${sec_slug}"
+		if [ "$(uci -q get "equipe_dashboard.$sec_id" 2>/dev/null || true)" = "pppoe_profile" ]; then
+			existing_pname="$(uci -q get "equipe_dashboard.$sec_id.name" 2>/dev/null || true)"
+			if [ "$existing_pname" != "$pname" ]; then
+				prof_idx=2
+				while [ -n "$(uci -q get "equipe_dashboard.prof_${sec_slug}_${prof_idx}" 2>/dev/null || true)" ]; do
+					existing_pname="$(uci -q get "equipe_dashboard.prof_${sec_slug}_${prof_idx}.name" 2>/dev/null || true)"
+					[ "$existing_pname" = "$pname" ] && break
+					prof_idx=$((prof_idx + 1))
+				done
+				sec_id="prof_${sec_slug}_${prof_idx}"
+			fi
+		fi
 		uci -q set "equipe_dashboard.$sec_id=pppoe_profile"
 		uci -q set "equipe_dashboard.$sec_id.name=$pname"
 		uci -q set "equipe_dashboard.$sec_id.username=$puser"
@@ -2412,6 +2521,7 @@ EOF
 			uci -q delete "equipe_dashboard.$sec_id.modem_ip"
 		fi
 		uci commit equipe_dashboard
+		chmod 600 "${ARK_ROOT:-}/etc/config/network" "${ARK_ROOT:-}/etc/config/equipe_dashboard" 2>/dev/null || true
 		printf '{"profiles":['
 		first=1
 		for sec in $(uci -q show equipe_dashboard 2>/dev/null | grep '=pppoe_profile$' | cut -d. -f2 | cut -d= -f1); do
@@ -2446,29 +2556,101 @@ EOF
 		done
 		printf ']}\n'
 		;;
+	pppoe-xray)
+		shift
+		ark_pppoe_xray_json "${1:-wan}"
+		;;
 	pppoe-log)
 		shift
+		req_if="all"
+		case "${1:-}" in
+			wan|wan[2-9]|wan[1-9][0-9]|all)
+				req_if="$1"
+				shift
+				;;
+		esac
 		count="${1:-150}"
-		[ "$count" = "wan" ] || [ "$count" = "wan2" ] || [ "$count" = "all" ] && { shift; count="${1:-150}"; }
 		case "$count" in ''|*[!0-9]*) count=150 ;; esac
 		[ "$count" -ge 10 ] || count=10
 		[ "$count" -le 500 ] || count=500
-		out=''
-		if command -v logread >/dev/null 2>&1; then
-			out="$(logread -e pppd | tail -n "$count")"
-		elif [ -f /var/log/messages ]; then
-			out="$(grep 'pppd' /var/log/messages | tail -n "$count")"
+		raw_log=''
+		if [ -n "${ARK_ROOT:-}" ] && [ -r "${ARK_ROOT}/var/log/messages" ]; then
+			raw_log="$(grep -E "pppd|pppoe|Interface 'wan" "${ARK_ROOT}/var/log/messages" 2>/dev/null || true)"
+		elif command -v logread >/dev/null 2>&1; then
+			raw_log="$(logread 2>/dev/null | grep -E "pppd|pppoe|Interface 'wan" || true)"
+		elif [ -r /var/log/messages ]; then
+			raw_log="$(grep -E "pppd|pppoe|Interface 'wan" /var/log/messages 2>/dev/null || true)"
 		else
-			out="$(dmesg | grep 'pppd' | tail -n "$count")"
+			raw_log="$(dmesg 2>/dev/null | grep -E "pppd|pppoe" || true)"
+		fi
+		out=''
+		if [ -n "$raw_log" ]; then
+			if [ "$req_if" = "all" ]; then
+				out="$(printf '%s\n' "$raw_log" | tail -n "$count")"
+			else
+				req_dev="$(uci -q get "network.${req_if}.device" || uci -q get "network.${req_if}.ifname" || true)"
+				out="$(printf '%s\n' "$raw_log" | awk -v rif="$req_if" -v rdev="$req_dev" '
+					function has_tok(line, tok,    pos, before, after, nxt) {
+						if (tok == "") return 0
+						pos = index(line, tok)
+						while (pos > 0) {
+							before = (pos > 1) ? substr(line, pos - 1, 1) : ""
+							nxt = pos + length(tok)
+							after = (nxt <= length(line)) ? substr(line, nxt, 1) : ""
+							if ((before == "" || before ~ /[^A-Za-z0-9_.-]/) && (after == "" || after ~ /[^A-Za-z0-9_.-]/)) {
+								return 1
+							}
+							line = substr(line, pos + 1)
+							pos = index(line, tok)
+						}
+						return 0
+					}
+					{
+						lines[NR] = $0
+						pid = ""
+						if (match($0, /pppd\[[0-9]+\]/)) {
+							pid = substr($0, RSTART, RLENGTH)
+						}
+						if (has_tok($0, "pppoe-" rif) || has_tok($0, "ipparam " rif) || index($0, "Interface \047" rif "\047") || has_tok($0, rdev)) {
+							match_line[NR] = 1
+							if (pid != "") want_pid[pid] = 1
+						} else if ($0 ~ /pppoe-wan[0-9]*/ || $0 ~ /ipparam wan[0-9]*/ || $0 ~ /Interface \047wan[0-9]*\047/) {
+							if (pid != "") other_pid[pid] = 1
+						}
+					}
+					END {
+						has_want = 0
+						for (p in want_pid) { has_want = 1; break }
+						for (i = 1; i <= NR; i++) {
+							l = lines[i]
+							pid = ""
+							if (match(l, /pppd\[[0-9]+\]/)) pid = substr(l, RSTART, RLENGTH)
+							if (match_line[i]) {
+								print l
+							} else if (pid != "" && want_pid[pid]) {
+								print l
+							} else if (!has_want && pid != "" && !other_pid[pid] && rif == "wan") {
+								print l
+							}
+						}
+					}
+				' | tail -n "$count")"
+			fi
 		fi
 		if [ -z "$out" ]; then
-			if [ -d /sys/class/net/pppoe-wan ] || [ -d /sys/class/net/pppoe-wan2 ]; then
+			if { [ "$req_if" != "all" ] && [ -d "${ARK_ROOT:-}/sys/class/net/pppoe-${req_if}" ]; } || \
+			   { [ "$req_if" = "all" ] && { [ -d "${ARK_ROOT:-}/sys/class/net/pppoe-wan" ] || [ -d "${ARK_ROOT:-}/sys/class/net/pppoe-wan2" ]; }; }; then
+				echo "[Diagnostico ARK: SESSION_UP — Sessao PPPoE autenticada e operacional]"
 				echo "(Nenhum evento PPPoE recente registrado no log do sistema — Conexão ativa e estável sem erros)"
 			else
+				echo "[Diagnostico ARK: UNKNOWN — Sem eventos PPPoE registrados no buffer de log]"
 				echo "(Nenhum evento PPPoE recente registrado no log do sistema)"
 			fi
 		else
-			printf '%s\n' "$out"
+			diag="$(printf '%s\n' "$out" | ark_pppoe_classify_log)"
+			diag_code="${diag%%|*}"
+			diag_msg="${diag#*|}"
+			printf '[Diagnostico ARK: %s — %s]\n%s\n' "$diag_code" "$diag_msg" "$out"
 		fi
 		;;
 	ping-target-get)

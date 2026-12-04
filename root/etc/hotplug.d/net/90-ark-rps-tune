@@ -16,11 +16,22 @@ if [ "$(uci -q get equipe_dashboard.tuning.power_save 2>/dev/null || echo '0')" 
 			;;
 	esac
 fi
-cpu_cores="$(grep -c '^processor' "${root_prefix}/proc/cpuinfo" 2>/dev/null || echo 1)"
-[ "$cpu_cores" -gt 1 ] 2>/dev/null || exit 0
-
 [ -f "${lib_dir}/common.sh" ] && . "${lib_dir}/common.sh"
 [ -f "${lib_dir}/hw-tune.sh" ] && . "${lib_dir}/hw-tune.sh"
+
+# Suppress IPv6 link-local leaks on raw physical/VLAN devices backing any PPPoE WAN (including 1-core routers)
+for wsec in $(_ark_hw_uci show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=interface$/\1/p'); do
+	case "$wsec" in wan|wan[0-9]*|wwan*) ;; *) continue ;; esac
+	[ "$(_ark_hw_uci get "network.${wsec}.proto" || echo '')" = "pppoe" ] || continue
+	wdev="$(_ark_hw_uci get "network.${wsec}.device" || _ark_hw_uci get "network.${wsec}.ifname" || echo '')"
+	[ -n "$wdev" ] || continue
+	wparent="$(ark_hw_resolve_phys_dev "$wdev")"
+	[ -w "${root_prefix}/proc/sys/net/ipv6/conf/${wdev}/disable_ipv6" ] && echo 1 > "${root_prefix}/proc/sys/net/ipv6/conf/${wdev}/disable_ipv6" 2>/dev/null || true
+	[ -n "$wparent" ] && [ "$wparent" != "$wdev" ] && [ -w "${root_prefix}/proc/sys/net/ipv6/conf/${wparent}/disable_ipv6" ] && echo 1 > "${root_prefix}/proc/sys/net/ipv6/conf/${wparent}/disable_ipv6" 2>/dev/null || true
+done
+
+cpu_cores="$(grep -c '^processor' "${root_prefix}/proc/cpuinfo" 2>/dev/null || echo 1)"
+[ "$cpu_cores" -gt 1 ] 2>/dev/null || exit 0
 
 ark_hw_latency_profile
 wifi_active=0
@@ -45,19 +56,6 @@ for wdev in $wan_phys_list; do
 	done
 done
 
-# Suppress IPv6 link-local leaks on raw physical/VLAN devices backing any PPPoE WAN
-if [ -z "$root_prefix" ]; then
-	for wsec in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=interface$/\1/p'); do
-		case "$wsec" in wan|wan[0-9]*|wwan*) ;; *) continue ;; esac
-		[ "$(uci -q get "network.${wsec}.proto" 2>/dev/null || echo '')" = "pppoe" ] || continue
-		wdev="$(uci -q get "network.${wsec}.device" || uci -q get "network.${wsec}.ifname" || echo '')"
-		[ -n "$wdev" ] || continue
-		wparent="$(ark_hw_resolve_phys_dev "$wdev")"
-		[ -w "/proc/sys/net/ipv6/conf/${wdev}/disable_ipv6" ] && echo 1 > "/proc/sys/net/ipv6/conf/${wdev}/disable_ipv6" 2>/dev/null || true
-		[ -n "$wparent" ] && [ "$wparent" != "$wdev" ] && [ -w "/proc/sys/net/ipv6/conf/${wparent}/disable_ipv6" ] && echo 1 > "/proc/sys/net/ipv6/conf/${wparent}/disable_ipv6" 2>/dev/null || true
-	done
-fi
-
 ark_hw_apply_iface_latency "$INTERFACE"
 
 for q in "${root_prefix}/sys/class/net/${INTERFACE}"/queues/rx-*/rps_cpus; do
@@ -68,11 +66,12 @@ for q in "${root_prefix}/sys/class/net/${INTERFACE}"/queues/rx-*/rps_flow_cnt; d
 done
 
 command -v ark_hw_apply_xps_all >/dev/null 2>&1 && ark_hw_apply_xps_all
+command -v ark_hw_sync_pppoe_parent_rxhash >/dev/null 2>&1 && ark_hw_sync_pppoe_parent_rxhash
 
 if [ -z "$root_prefix" ]; then
 	case "$INTERFACE" in
-		phy*|wlan*|ath*|ra*|pppoe*|ifb*)
-			[ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune reload </dev/null >/dev/null 2>&1 &
+		phy*|wlan*|ath*|ra*|pppoe*|ifb*|lan*)
+			[ -x /etc/init.d/ark-hardware-tune ] && ( sleep 1; /etc/init.d/ark-hardware-tune reload ) </dev/null >/dev/null 2>&1 &
 			;;
 	esac
 fi

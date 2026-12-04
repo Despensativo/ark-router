@@ -531,5 +531,289 @@ class AutorateGuards(unittest.TestCase):
         self.assertNotIn('127.0.0.1#5053', servers or '')
 
 
+class PppoeSqmLoteARegressions(unittest.TestCase):
+    def setUp(self):
+        self.sb = RouterSandbox()
+        self.sb.uci_set('network.wan=interface')
+        self.sb.uci_set('network.wan.proto=pppoe')
+        self.sb.uci_set('network.wan.device=eth1.10')
+        self.sb.uci_set('sqm.wan1=queue')
+        self.sb.uci_set('sqm.wan1.interface=pppoe-wan')
+        self.sb.uci_set('sqm.wan1.enabled=1')
+        self.sb.uci_set('sqm.wan1.script=layer_cake.qos')
+        self.sb.uci_set('sqm.wan1.qdisc=cake')
+        self.sb.uci_set('sqm.wan1.download=500000')
+        self.sb.uci_set('sqm.wan1.upload=50000')
+        self.sb.uci_set('sqm.wan2.enabled=0')
+
+    def tearDown(self):
+        self.sb.cleanup()
+
+    def test_ack_filter_upgrades_from_no_ack_filter_on_asymmetric_link(self):
+        self.sb.uci_set('sqm.wan1.eqdisc_opts=diffserv4 nat dual-srchost no-ack-filter wash memlimit 8192K')
+        r = self.sb.run_sh('. "$ARK_LIB_DIR/modules/sqm.sh"; ensure_sqm_section wan1 pppoe-wan')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        eq = self.sb.uci_get('sqm.wan1.eqdisc_opts') or ''
+        tokens = eq.split()
+        self.assertIn('ack-filter', tokens)
+        self.assertNotIn('no-ack-filter', tokens)
+
+    def test_sqm_save_v2_manual_upgrades_no_ack_filter_to_ack_filter(self):
+        self.sb.uci_set('sqm.wan1.upload=50000')
+        self.sb.uci_set('sqm.wan1.download=500000')
+        r = self.sb.run_control(
+            'sqm-save-v2',
+            'waveform_aplus=0',
+            'sqm_engine=cake',
+            'wan=wan1|wan|pppoe-wan|1|500000|50000|ethernet|44|diffserv4 nat dual-srchost no-ack-filter wash memlimit 8192K|diffserv4 nat dual-dsthost wash ingress rtt 100ms memlimit 8192K',
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        eq = self.sb.uci_get('sqm.wan1.eqdisc_opts') or ''
+        tokens = eq.split()
+        self.assertIn('ack-filter', tokens)
+        self.assertNotIn('no-ack-filter', tokens)
+
+    def test_verify_queues_skips_missing_pppoe_dev_but_validates_present_pppoe_dev(self):
+        import shutil
+        pppoe_dir = Path(self.sb.sys_net) / 'pppoe-wan'
+        if pppoe_dir.exists():
+            shutil.rmtree(pppoe_dir)
+        # pppoe-wan ausente em sysfs (desconectado/rediscando): nao deve abortar com rollback
+        r_absent = self.sb.run_sh('. "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_verify_queues')
+        self.assertEqual(r_absent.returncode, 0, r_absent.stderr)
+
+        # pppoe-wan presente em sysfs sem qdisc root: deve falhar a verificacao
+        pppoe_dir.mkdir(parents=True, exist_ok=True)
+        r_present = self.sb.run_sh('. "$ARK_LIB_DIR/modules/sqm.sh"; tc() { return 0; }; ark_sqm_verify_queues')
+        self.assertNotEqual(r_present.returncode, 0)
+
+    def test_split_ip_link_caps_on_pppoe_and_ifb_without_combined_gro_gso(self):
+        bin_dir = Path(self.sb.temp_dir) / 'bin'
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        ip_mock = bin_dir / 'ip'
+        ip_mock.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$ARK_ROOT/ip_calls.log"\n'
+                           'case "$*" in *ipv4_max_size*) exit 1 ;; esac\nexit 0\n')
+        ip_mock.chmod(0o755)
+        r = self.sb.run_sh('''
+PATH="$ARK_ROOT/bin:$PATH"
+export PATH
+. "$ARK_LIB_DIR/modules/sqm.sh"
+ark_sqm_apply_link_caps pppoe-wan 8192 8192 128
+ark_sqm_apply_link_caps ifb4pppoe-wan 8192 8192 1000
+# Exerce fallback local sem hw-tune.sh
+unset -f ark_hw_apply_gso_gro_caps 2>/dev/null || true
+ARK_LIB_DIR="$ARK_ROOT/no_hw" ark_sqm_apply_link_caps pppoe-wan 8192 8192 128
+''')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = (Path(self.sb.temp_dir) / 'ip_calls.log').read_text().splitlines()
+        pppoe_lines = [ln for ln in lines if 'dev pppoe-wan ' in ln]
+        ifb_lines = [ln for ln in lines if 'dev ifb4pppoe-wan ' in ln]
+        expected_pppoe = [
+            'link set dev pppoe-wan txqueuelen 128',
+            'link set dev pppoe-wan gso_max_size 8192',
+            'link set dev pppoe-wan gso_ipv4_max_size 8192',
+        ]
+        self.assertEqual(pppoe_lines, expected_pppoe + expected_pppoe)
+        self.assertEqual(ifb_lines, [
+            'link set dev ifb4pppoe-wan txqueuelen 1000',
+            'link set dev ifb4pppoe-wan gso_max_size 8192',
+            'link set dev ifb4pppoe-wan gso_ipv4_max_size 8192',
+            'link set dev ifb4pppoe-wan gro_max_size 8192',
+            'link set dev ifb4pppoe-wan gro_ipv4_max_size 8192',
+        ])
+
+    def test_hfsc_split_ip_link_caps_uses_independent_calls(self):
+        with tempfile.TemporaryDirectory(prefix='ark_hfsc_ip_test_') as directory:
+            root = Path(directory)
+            (root / 'defaults.sh').write_text('')
+            tc = root / 'tc'
+            tc.write_text('#!/bin/sh\nexit 0\n')
+            tc.chmod(0o755)
+            ip_mock = root / 'ip_mock'
+            ip_mock.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$IP_TEST_LOG"\n'
+                               'case "$*" in *ipv4_max_size*) exit 1 ;; esac\nexit 0\n')
+            ip_mock.chmod(0o755)
+            env = {**os.environ, 'SQM_LIB_DIR': directory, 'TC': str(tc),
+                   'ARK_LIB_DIR': str(REPO / 'root/usr/lib/ark'),
+                   'IP_TEST_LOG': str(root / 'ip.log')}
+            source = shlex.quote(str(REPO / 'root/usr/lib/sqm/ark_hfsc_fqcodel.qos'))
+            script = f'''set -e
+. {source}
+IP={shlex.quote(str(ip_mock))}
+IFACE=pppoe-wan
+DEV=ifb4pppoe-wan
+UPLINK=50000
+DOWNLINK=500000
+LINKLAYER=none
+uci() {{ return 1; }}
+logger() {{ return 0; }}
+sqm_debug() {{ return 0; }}
+get_ecn() {{ echo noecn; }}
+get_stab_string() {{ return 0; }}
+egress
+ingress
+'''
+            res = subprocess.run(['sh', '-c', script], env=env, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            lines = (root / 'ip.log').read_text().splitlines()
+            self.assertIn('link set dev pppoe-wan txqueuelen 128', lines)
+            self.assertIn('link set dev pppoe-wan gso_max_size 8192', lines)
+            self.assertFalse(any('gro_max_size' in ln and 'dev pppoe-wan ' in ln for ln in lines))
+            self.assertIn('link set dev ifb4pppoe-wan txqueuelen 1000', lines)
+            self.assertIn('link set dev ifb4pppoe-wan gro_max_size 8192', lines)
+
+    def test_promote_cake_mq_linklayer_none_omits_ethernet_overhead_and_mpu(self):
+        self.sb.uci_set('sqm.wan1.interface=eth1')
+        self.sb.uci_set('sqm.wan1.linklayer=none')
+        self.sb.run_sh('uci -q delete sqm.wan1.overhead; uci -q delete sqm.wan1.tcMPU; uci -q delete sqm.wan1.mpu')
+        self.sb.uci_set('sqm.wan1.eqdisc_opts=diffserv4 nat dual-srchost')
+        self.sb.uci_set('sqm.wan1.iqdisc_opts=diffserv4 nat dual-dsthost')
+        try:
+            r = self.sb.run_sh('''
+. "$ARK_LIB_DIR/modules/sqm.sh"
+LOG="$ARK_ROOT/tc_mq.log"
+ARK_ROOT=''
+ark_has_cake_mq() { return 0; }
+ark_qos_egress_mq_eligible() { return 0; }
+ark_sqm_ifb_cake_mq_min_kbps() { echo 0; }
+ark_apply_ingress_voice_tin_filters() { return 0; }
+ark_sync_gaming_ports_and_bql() { return 0; }
+ark_sync_packet_steering() { return 0; }
+ark_sync_sqm_gaming_dns() { return 0; }
+ark_hw_apply_rps_all() { return 0; }
+ethtool() { return 0; }
+ip() { return 0; }
+tc() { printf '%s\\n' "$*" >> "$LOG"; return 0; }
+ark_promote_cake_mq
+''')
+        finally:
+            Path('/tmp/ark_sqm_cake_mq.state').unlink(missing_ok=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        tc_log = (Path(self.sb.temp_dir) / 'tc_mq.log').read_text()
+        self.assertIn('root cake_mq bandwidth 50000kbit raw diffserv4 nat dual-srchost', tc_log)
+        self.assertNotIn('overhead', tc_log)
+        self.assertNotIn('mpu', tc_log)
+
+    def test_bql_limit_min_16384_and_pause_frames_off_when_gaming_ports_zero(self):
+        bql_dir = Path(self.sb.sys_net) / 'eth1' / 'queues' / 'tx-0' / 'byte_queue_limits'
+        bql_dir.mkdir(parents=True, exist_ok=True)
+        (bql_dir / 'limit_min').write_text('0\n')
+        (bql_dir / 'limit_max').write_text('0\n')
+        self.sb.uci_set('equipe_dashboard.settings=dashboard')
+        self.sb.uci_set('equipe_dashboard.settings.sqm_gaming_ports=1')
+        self.sb.uci_set('sqm.wan1.gaming_ports=1')
+        r1 = self.sb.run_sh('''
+ARK_SQM_TEST_BQL=1
+export ARK_SQM_TEST_BQL
+. "$ARK_LIB_DIR/modules/sqm.sh"
+ethtool() { printf '%s\\n' "$*" >> "$ARK_ROOT/ethtool.log"; return 0; }
+ark_sync_gaming_ports_and_bql
+''')
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertEqual((bql_dir / 'limit_min').read_text().strip(), '16384')
+        et1 = (Path(self.sb.temp_dir) / 'ethtool.log').read_text()
+        self.assertIn('-A eth1 autoneg off rx off tx off', et1)
+
+        # Com gaming_ports=0 e sqm_on=1, Pause frames continuam desligados na WAN fisica
+        (Path(self.sb.temp_dir) / 'ethtool.log').unlink()
+        self.sb.uci_set('equipe_dashboard.settings.sqm_gaming_ports=0')
+        self.sb.uci_set('sqm.wan1.gaming_ports=0')
+        r2 = self.sb.run_sh('''
+ARK_SQM_TEST_BQL=1
+export ARK_SQM_TEST_BQL
+. "$ARK_LIB_DIR/modules/sqm.sh"
+ethtool() { printf '%s\\n' "$*" >> "$ARK_ROOT/ethtool.log"; return 0; }
+ark_sync_gaming_ports_and_bql
+''')
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        et2 = (Path(self.sb.temp_dir) / 'ethtool.log').read_text()
+        self.assertIn('-A eth1 autoneg off rx off tx off', et2)
+        self.assertEqual((bql_dir / 'limit_min').read_text().strip(), '0')
+
+    def test_ark_dev_supports_mtu_restores_orig_mtu_and_rfc9096_helpers(self):
+        eth1_dir = Path(self.sb.sys_net) / 'eth1'
+        eth1_dir.mkdir(parents=True, exist_ok=True)
+        (eth1_dir / 'mtu').write_text('1500\n')
+        r = self.sb.run_sh('''
+ARK_TEST_DEV_MTU=1
+export ARK_TEST_DEV_MTU
+. "$ARK_LIB_DIR/common.sh"
+ip() {
+    printf '%s\\n' "$*" >> "$ARK_ROOT/mtu_ip.log"
+    case "$*" in
+        "-d link show eth1") printf '2: eth1: <UP> mtu 1500 maxmtu 2022\\n' ;;
+        "link set eth1 mtu 1508") printf '1508\\n' > "$ARK_ROOT/sys/class/net/eth1/mtu" ;;
+        "link set eth1 mtu 1500") printf '1500\\n' > "$ARK_ROOT/sys/class/net/eth1/mtu" ;;
+    esac
+    return 0
+}
+ark_dev_supports_mtu eth1.10 1508
+''')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((eth1_dir / 'mtu').read_text().strip(), '1500')
+        ip_log = (Path(self.sb.temp_dir) / 'mtu_ip.log').read_text().splitlines()
+        self.assertIn('link set eth1 mtu 1508', ip_log)
+        self.assertIn('link set eth1 mtu 1500', ip_log)
+
+        # RFC 9096 + readonly action + swconfig Baby Jumbo audit
+        r_cfg = self.sb.run_sh('''
+. "$ARK_LIB_DIR/common.sh"
+ark_is_readonly_action pppoe-xray
+rc_ro=$?
+uci -q set dhcp.lan.ra_prefer_old=0
+ark_sync_rfc9096_odhcpd
+ark_rfc9096_odhcpd_ok
+printf 'ro=%s ok=%s piodir=%s pref=%s valid=%s uselease=%s old=%s\\n' \
+    "$rc_ro" "$?" \
+    "$(uci -q get dhcp.odhcpd.piodir)" \
+    "$(uci -q get dhcp.lan.max_preferred_lifetime)" \
+    "$(uci -q get dhcp.lan.max_valid_lifetime)" \
+    "$(uci -q get dhcp.lan.ra_useleasetime)" \
+    "$(uci -q get dhcp.lan.ra_prefer_old || echo __unset__)"
+''')
+        self.assertEqual(r_cfg.returncode, 0, r_cfg.stderr)
+        self.assertIn('ro=0 ok=0 piodir=/tmp/odhcpd-piodir pref=45m valid=90m uselease=0 old=__unset__', r_cfg.stdout)
+
+    def test_band_aware_wifi_aql_under_sqm_and_restore(self):
+        dbg = Path(self.sb.temp_dir) / 'sys' / 'kernel' / 'debug' / 'ieee80211'
+        for phy in ('phy0', 'phy1'):
+            pdir = dbg / phy
+            pdir.mkdir(parents=True, exist_ok=True)
+            for fname in ('aqm', 'aql_threshold', 'aql_txq_limit'):
+                (pdir / fname).write_text('')
+        self.sb.uci_set('wireless.radio0=wifi-device')
+        self.sb.uci_set('wireless.radio0.band=2g')
+        self.sb.uci_set('wireless.radio1=wifi-device')
+        self.sb.uci_set('wireless.radio1.band=5g')
+        self.sb.uci_set('sqm.wan1.enabled=1')
+        self.sb.uci_set('sqm.wan1.upload=470000')
+        self.sb.uci_set('sqm.wan1.gaming_ports=1')
+
+        r1 = self.sb.run_sh('''
+ARK_SQM_TEST_BQL=1
+export ARK_SQM_TEST_BQL
+. "$ARK_LIB_DIR/modules/sqm.sh"
+ethtool() { return 0; }
+ark_sync_gaming_ports_and_bql
+''')
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '12000')
+        self.assertEqual((dbg / 'phy0' / 'aql_txq_limit').read_text().strip(), '3 1500 3000')
+        self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '20000')
+        self.assertEqual((dbg / 'phy1' / 'aql_txq_limit').read_text().strip(), '3 1500 3500')
+
+        self.sb.uci_set('sqm.wan1.enabled=0')
+        r2 = self.sb.run_sh('''
+ARK_SQM_TEST_BQL=1
+export ARK_SQM_TEST_BQL
+. "$ARK_LIB_DIR/modules/sqm.sh"
+ethtool() { return 0; }
+ark_sync_gaming_ports_and_bql
+''')
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '15000')
+        self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '24000')
+
+
 if __name__ == '__main__':
     unittest.main()

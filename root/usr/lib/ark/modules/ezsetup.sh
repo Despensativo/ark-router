@@ -1619,7 +1619,10 @@ handle_ezsetup() {
 			ez_progress 7 services
 		fi
 		ez_set state applied
+		uci -q delete equipe_dashboard.setup.wan1_password 2>/dev/null || true
+		uci -q delete equipe_dashboard.setup.wan2_password 2>/dev/null || true
 		uci commit equipe_dashboard
+		chmod 600 "${ARK_ROOT:-}/etc/config/network" "${ARK_ROOT:-}/etc/config/equipe_dashboard" 2>/dev/null || true
 		ez_json
 		;;
 	ez-setup-install-modules)

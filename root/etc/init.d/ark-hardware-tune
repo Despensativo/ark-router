@@ -13,6 +13,9 @@ ark_tune_preserve_root() {
 }
 
 boot() {
+	if [ -z "${ARK_ROOT:-}" ] && [ -x /usr/sbin/ark-pppoe-padt ]; then
+		/usr/sbin/ark-pppoe-padt flush >/dev/null 2>&1 || true
+	fi
 	start
 }
 
@@ -99,6 +102,10 @@ ark_tune_wifi_aql() {
 			[ -w "$phy/aqm" ] && echo "fq_limit 1024" > "$phy/aqm" 2>/dev/null || true
 			[ -w "$phy/aqm" ] && echo "fq_memory_limit 4194304" > "$phy/aqm" 2>/dev/null || true
 			[ -w "$phy/aqm" ] && echo "fq_quantum 1514" > "$phy/aqm" 2>/dev/null || true
+			if [ -z "$(uci -q get "wireless.radio${radio_idx}.rts" 2>/dev/null)" ] && \
+			   [ -z "$(uci -q get "wireless.radio${radio_idx}.rts_threshold" 2>/dev/null)" ]; then
+				command -v iw >/dev/null 2>&1 && iw phy "$phy_name" set rts 512 >/dev/null 2>&1 || true
+			fi
 		fi
 	done
 }
@@ -452,6 +459,7 @@ ark_hardware_tune_apply() {
 			command -v ark_sync_lan_selective_offload >/dev/null 2>&1 && ark_sync_lan_selective_offload 2>/dev/null || true
 		fi
 	fi
+	command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload 2>/dev/null || true
 
 	# Autolimpeza e blindagem contra prefixos IPv6 antigos presos na br-lan
 	if [ -f /usr/lib/ark/common.sh ]; then

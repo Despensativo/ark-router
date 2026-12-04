@@ -2,6 +2,7 @@
 """Suite de regressao para as correcoes P0 e P1 do Super Manual ARK Panel."""
 import json
 import os
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -391,6 +392,158 @@ class TestSuperManualP0Fixes(unittest.TestCase):
         self.assertIn('wg_cmd="awg"', wgs_txt)
         ctrl_txt = (REPO / "root/usr/sbin/equipe-dashboard-control").read_text(encoding="utf-8")
         self.assertIn("/var/lock", ctrl_txt)
+
+    def test_16_pppoe_padt_ledger_and_raw_frame_generation(self):
+        padt_bin = REPO / "root/usr/sbin/ark-pppoe-padt"
+        uc_src = (REPO / "root/usr/lib/ark/ark-pppoe-padt.uc").read_text(encoding="utf-8")
+        self.assertIn("AF_PACKET", uc_src)
+        self.assertIn("0x8863", uc_src)
+        self.assertIn("0xA7", uc_src)
+
+        r_self = self.sb.run_sh(f'"{padt_bin}" --self-test')
+        self.assertEqual(r_self.returncode, 0, r_self.stderr)
+        self.assertEqual(r_self.stdout.strip(), "OK")
+
+        # Simula /proc/net/pppoe little-endian (sid wire 0x0042 -> 00004200) sobre VLAN eth1.10
+        proc_dir = self.root / "proc/net"
+        proc_dir.mkdir(parents=True, exist_ok=True)
+        (proc_dir / "pppoe").write_text(
+            "Id Address         Device\n00004200 70:72:cf:aa:bb:cc  eth1.10\n",
+            encoding="utf-8",
+        )
+        eth1_dir = self.root / "sys/class/net/eth1"
+        vlan_dir = self.root / "sys/class/net/eth1.10"
+        eth1_dir.mkdir(parents=True, exist_ok=True)
+        vlan_dir.mkdir(parents=True, exist_ok=True)
+        (eth1_dir / "address").write_text("00:11:22:33:44:55\n", encoding="utf-8")
+        (eth1_dir / "carrier").write_text("1\n", encoding="utf-8")
+        (vlan_dir / "address").write_text("00:11:22:33:44:55\n", encoding="utf-8")
+
+        self.sb.uci_set("network.wan=interface")
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1.10")
+
+        r_rec1 = self.sb.run_sh(f'ARK_PROC_BYTEORDER=little "{padt_bin}" record wan')
+        self.assertEqual(r_rec1.returncode, 0, r_rec1.stderr)
+        rec1 = json.loads(r_rec1.stdout)
+        self.assertEqual(rec1["updated"], 1)
+
+        ledger_path = self.root / "etc/ark-pppoe-ledger.json"
+        self.assertTrue(ledger_path.exists())
+        ino1 = ledger_path.stat().st_ino
+        ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+        self.assertEqual(ledger["wan"]["session_id"], 0x0042)
+        self.assertEqual(ledger["wan"]["vlan_id"], 10)
+        self.assertEqual(ledger["wan"]["parent_dev"], "eth1")
+
+        # Segunda chamada com mesma sessao -> zero escrita na Flash (mesmo inode)
+        r_rec2 = self.sb.run_sh(f'ARK_PROC_BYTEORDER=little "{padt_bin}" record wan')
+        self.assertEqual(r_rec2.returncode, 0, r_rec2.stderr)
+        self.assertEqual(json.loads(r_rec2.stdout)["updated"], 0)
+        self.assertEqual(ledger_path.stat().st_ino, ino1)
+
+        # Verifica guarda anti-queda de sessao ativa: com pppoe-wan ou /proc/net/pppoe ativo, flush pula sem enviar PADT
+        ppp_active_dir = self.root / "sys/class/net/pppoe-wan"
+        ppp_active_dir.mkdir(parents=True, exist_ok=True)
+        out_guard = self.root / "tmp/padt_guard.json"
+        r_guard = self.sb.run_sh(
+            f'ARK_PPPOE_PADT_DRY_RUN=1 ARK_PPPOE_PADT_TEST_GUARD=1 ARK_PPPOE_PADT_OUT="{out_guard}" "{padt_bin}" flush wan'
+        )
+        self.assertEqual(r_guard.returncode, 0, r_guard.stderr)
+        guard_data = json.loads(out_guard.read_text(encoding="utf-8"))
+        self.assertEqual(guard_data["flushed"], [])
+        self.assertEqual(len(guard_data["skipped_active"]), 1)
+        self.assertEqual(guard_data["skipped_active"][0]["reason"], "session_active")
+        shutil.rmtree(ppp_active_dir, ignore_errors=True)
+        (proc_dir / "pppoe").write_text("Id Address Device\n", encoding="utf-8")
+
+        # Garante que ark-hardware-tune chama ark-pppoe-padt flush apenas no boot() e nao no start()/reload()
+        ht_init = (REPO / "root/etc/init.d/ark-hardware-tune").read_text(encoding="utf-8")
+        self.assertIn("boot() {", ht_init)
+        boot_block = ht_init.split("boot() {", 1)[1].split("\n}", 1)[0]
+        start_block = ht_init.split("\nstart() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("ark-pppoe-padt flush", boot_block)
+        self.assertNotIn("ark-pppoe-padt flush", start_block)
+
+        # Remove eth1.10 simulando boot antes do netifd criar VLAN -> flush injeta tag 802.1Q em eth1
+        (vlan_dir / "address").unlink()
+        vlan_dir.rmdir()
+        out_json = self.root / "tmp/padt_flush.json"
+        r_flush = self.sb.run_sh(
+            f'ARK_PPPOE_PADT_DRY_RUN=1 ARK_PPPOE_PADT_OUT="{out_json}" "{padt_bin}" flush wan'
+        )
+        self.assertEqual(r_flush.returncode, 0, r_flush.stderr)
+        fl = json.loads(out_json.read_text(encoding="utf-8"))["flushed"][0]
+        self.assertEqual(fl["tx_dev"], "eth1")
+        self.assertEqual(fl["vlan_id"], 10)
+        self.assertEqual(fl["pulses"], 2)
+        self.assertTrue(fl["carrier_ok"])
+        self.assertEqual(fl["frame_hex"], "7072cfaabbcc0011223344558100000a886311a700420000")
+
+    def test_17_pmtud_no_bare_ping_fallback_ipup_mtu_and_hygiene_debounce(self):
+        bj_path = REPO / "root/etc/hotplug.d/iface/05-ark-pppoe-babyjumbo"
+        bj_src = bj_path.read_text(encoding="utf-8")
+        self.assertNotIn('elif ping -4 -I "$DEVICE" -s "$payload"', bj_src)
+        self.assertIn("-M 'do'", bj_src)
+        self.assertIn("traceroute6", bj_src)
+
+        # Prepara ambiente PPPoE Baby Jumbo 1508/1500 onde traceroute falha (* * *) e ping BusyBox rejeita -M do
+        eth1_dir = self.root / "sys/class/net/eth1"
+        ppp_dir = self.root / "sys/class/net/pppoe-wan"
+        eth1_dir.mkdir(parents=True, exist_ok=True)
+        ppp_dir.mkdir(parents=True, exist_ok=True)
+        (eth1_dir / "mtu").write_text("1508\n", encoding="utf-8")
+        (ppp_dir / "mtu").write_text("1500\n", encoding="utf-8")
+
+        self.sb.uci_set("network.wan=interface")
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1")
+        self.sb.uci_set("network.wan.mtu=1500")
+        self.sb.uci_set("network.wan.device_mtu=1508")
+        dev_sec = self.sb.run_sh("uci add network device").stdout.strip()
+        self.sb.uci_set(f"network.{dev_sec}.name=eth1")
+        self.sb.uci_set(f"network.{dev_sec}.mtu=1508")
+
+        self.spy("traceroute", "echo ' 1  *'; exit 0")
+        self.spy(
+            "ping",
+            "for a in \"$@\"; do [ \"$a\" = '-M' ] && exit 1; done\nexit 0",
+        )
+        self.spy("ip", "exit 0")
+
+        r_bj = self.sb.run_sh(
+            f'ARK_PPPOE_PROBE_SYNC=1 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan /bin/sh "{bj_path}"'
+        )
+        self.assertEqual(r_bj.returncode, 0, r_bj.stderr)
+        self.assertEqual((self.root / "tmp/ark-mtu-probed-wan").read_text(encoding="utf-8").strip(), "1492")
+        self.assertEqual((ppp_dir / "mtu").read_text(encoding="utf-8").strip(), "1492")
+        self.assertEqual(self.sb.uci_get("network.wan.mtu"), "1492")
+
+        # 99-ark-mtu: se porta fisica sysfs >= 1508 e network.wan.mtu=1500 (mesmo sem device_mtu), nao rebaixa
+        ipup_path = REPO / "root/etc/ppp/ip-up.d/99-ark-mtu"
+        self.sb.run_sh("uci -q delete network.wan.device_mtu && uci commit network")
+        self.sb.uci_set("network.wan.mtu=1500")
+        (ppp_dir / "mtu").write_text("1500\n", encoding="utf-8")
+        r_ipup = self.sb.run_sh(f'/bin/sh "{ipup_path}" pppoe-wan tty0 0 10.0.0.2 10.0.0.1 wan')
+        self.assertEqual(r_ipup.returncode, 0, r_ipup.stderr)
+        self.assertEqual((ppp_dir / "mtu").read_text(encoding="utf-8").strip(), "1500")
+
+        # Se porta fisica sysfs estiver em 1500, 99-ark-mtu rebaixa para 1492 com seguranca
+        (eth1_dir / "mtu").write_text("1500\n", encoding="utf-8")
+        r_ipup2 = self.sb.run_sh(f'/bin/sh "{ipup_path}" pppoe-wan tty0 0 10.0.0.2 10.0.0.1 wan')
+        self.assertEqual(r_ipup2.returncode, 0, r_ipup2.stderr)
+        self.assertEqual((ppp_dir / "mtu").read_text(encoding="utf-8").strip(), "1492")
+
+        # 15-ark-ipv6-hygiene: debounce de 3s grava timestamp e ignora disparo duplicado imediato
+        hyg_path = REPO / "root/etc/hotplug.d/iface/15-ark-ipv6-hygiene"
+        r_h1 = self.sb.run_sh(f'ACTION=ifup INTERFACE=wan /bin/sh "{hyg_path}"')
+        self.assertEqual(r_h1.returncode, 0, r_h1.stderr)
+        ts_file = self.root / "tmp/ark-ipv6-hygiene.ts"
+        self.assertTrue(ts_file.exists())
+        ts_val = ts_file.read_text(encoding="utf-8").strip()
+        self.assertTrue(ts_val.isdigit())
+        r_h2 = self.sb.run_sh(f'ACTION=ifupdate INTERFACE=wan /bin/sh "{hyg_path}"')
+        self.assertEqual(r_h2.returncode, 0, r_h2.stderr)
 
 
 if __name__ == "__main__":

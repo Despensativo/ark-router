@@ -251,7 +251,7 @@ _netwatch_valid_host() {
 	[ "${#host}" -le 96 ] || return 1
 	printf '%s' "$host" | grep -Eq '^[A-Za-z0-9.:_-]+$' || return 1
 	case "$host" in
-		-*|*..*|*__*) return 1 ;;
+		-*|*..*|*__*|0.0.0.0|::|0:0:0:0:0:0:0:0) return 1 ;;
 	esac
 	if valid_ip "$host"; then
 		return 0
@@ -341,17 +341,23 @@ _netwatch_resolve_wan() {
 		nw_wan_uptime="$(printf '%s' "$ubus_json" | jsonfilter -e '@.uptime' 2>/dev/null || printf '0')"
 		nw_gw_ip="$(printf '%s' "$ubus_json" | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -n 1)"
 	fi
-	[ -n "$nw_l3_dev" ] || nw_l3_dev="$(uci -q get "network.${nw_wan_iface}.device" 2>/dev/null || true)"
+	[ -n "$nw_l3_dev" ] || nw_l3_dev="$(uci -q get "network.${nw_wan_iface}.device" 2>/dev/null || uci -q get "network.${nw_wan_iface}.ifname" 2>/dev/null || true)"
 	[ -n "$nw_l3_dev" ] || nw_l3_dev="$(get_active_online_wan_dev 2>/dev/null || true)"
 	[ -n "$nw_l3_dev" ] || nw_l3_dev="$(get_primary_wan_dev 2>/dev/null || true)"
-	[ -n "$nw_phys_dev" ] || nw_phys_dev="$(uci -q get "network.${nw_wan_iface}.device" 2>/dev/null || true)"
+	[ -n "$nw_phys_dev" ] || nw_phys_dev="$(uci -q get "network.${nw_wan_iface}.device" 2>/dev/null || uci -q get "network.${nw_wan_iface}.ifname" 2>/dev/null || true)"
 	[ -n "$nw_phys_dev" ] || nw_phys_dev="$nw_l3_dev"
+	if command -v ark_wan_base_phys_dev >/dev/null 2>&1 && [ -n "$nw_phys_dev" ]; then
+		local _base_phys
+		_base_phys="$(ark_wan_base_phys_dev "$nw_phys_dev" 2>/dev/null || true)"
+		[ -n "$_base_phys" ] && nw_phys_dev="$_base_phys"
+	fi
 	if [ -z "$nw_gw_ip" ] && [ -n "$nw_l3_dev" ] && command -v ip >/dev/null 2>&1; then
 		nw_gw_ip="$(ip -4 route show default dev "$nw_l3_dev" 2>/dev/null | awk '/via/ {for(i=1;i<=NF;i++) if($i=="via"){print $(i+1); exit}}')"
 	fi
 	if [ -z "$nw_gw_ip" ] && command -v ip >/dev/null 2>&1; then
 		nw_gw_ip="$(ip -4 route show default 2>/dev/null | awk '/via/ {for(i=1;i<=NF;i++) if($i=="via"){print $(i+1); exit}}')"
 	fi
+	case "$nw_gw_ip" in 0.0.0.0|::|0:0:0:0:0:0:0:0) nw_gw_ip="" ;; esac
 	case "$nw_wan_uptime" in ''|*[!0-9]*) nw_wan_uptime=0 ;; esac
 	printf '%s|%s|%s|%s|%s|%s\n' \
 		"$nw_wan_iface" "$nw_l3_dev" "$nw_phys_dev" "$nw_wan_ip" "$nw_wan_uptime" "$nw_gw_ip"
@@ -988,11 +994,18 @@ EOF
 			wan_rx_mbps="$(awk -v d="$((rx_bytes - prev_rx))" -v s="$dt" 'BEGIN{printf "%.2f", (d*8)/(s*1000000)}')"
 			wan_tx_mbps="$(awk -v d="$((tx_bytes - prev_tx))" -v s="$dt" 'BEGIN{printf "%.2f", (d*8)/(s*1000000)}')"
 		fi
-		if [ -n "$prev_ip" ] && [ -n "$wan_ip" ] && [ "$prev_ip" != "$wan_ip" ]; then
-			pppoe_reset=1
-		fi
-		if [ "${prev_up:-0}" -ge 30 ] 2>/dev/null && [ "${wan_uptime:-0}" -lt 15 ] 2>/dev/null; then
-			pppoe_reset=1
+		local _wan_proto _is_pppoe_wan=0
+		_wan_proto="$(uci -q get "network.${wan_iface}.proto" 2>/dev/null || true)"
+		case "${_wan_proto}:${l3_dev}" in
+			pppoe:*|*:pppoe-*) _is_pppoe_wan=1 ;;
+		esac
+		if [ "$_is_pppoe_wan" = "1" ]; then
+			if [ -n "$prev_ip" ] && [ -n "$wan_ip" ] && [ "$prev_ip" != "$wan_ip" ]; then
+				pppoe_reset=1
+			fi
+			if [ "${prev_up:-0}" -ge 30 ] 2>/dev/null && [ "${wan_uptime:-0}" -lt 15 ] 2>/dev/null; then
+				pppoe_reset=1
+			fi
 		fi
 		if [ "$car_chg" -gt "${prev_chg:-0}" ] 2>/dev/null || [ "$crc_err" -gt "${prev_crc:-0}" ] 2>/dev/null; then
 			phy_flap=1
@@ -1319,6 +1332,17 @@ EOF
 		verdict_text="Oscilação ou perda parcial detectada (${affected_list:-latência elevada})"
 	fi
 
+	local open_file="${state_dir}/open_incident.state"
+	local events_file="${ram_dir}/events.tsv"
+	if [ "$verdict_code" = "ISP_OUTAGE" ] && [ -s "$open_file" ]; then
+		local _chk_s _chk_l _chk_code _chk_a _chk_p _chk_lo _chk_pk _chk_j _chk_w _chk_sum _chk_tr
+		IFS='|' read -r _chk_s _chk_l _chk_code _chk_a _chk_p _chk_lo _chk_pk _chk_j _chk_w _chk_sum _chk_tr < "$open_file"
+		if [ "$_chk_code" = "PPPOE_SESSION_RESET" ] && { [ -z "$wan_ip" ] || [ "${wan_uptime:-0}" = "0" ]; }; then
+			verdict_code="PPPOE_SESSION_RESET"
+			[ -n "$_chk_sum" ] && verdict_text="$_chk_sum"
+		fi
+	fi
+
 	# Fine series (7 cols) & mathematically accurate minute aggregation (9 cols)
 	local fine_file="${ram_dir}/fine.csv"
 	local tmp_f="${fine_file}.tmp.$$"
@@ -1330,8 +1354,6 @@ EOF
 	local prev_worst=0
 	[ -s "${state_dir}/global.stats" ] && prev_worst="$(awk -F'|' '{print $1}' "${state_dir}/global.stats" 2>/dev/null || printf '0')"
 	case "$prev_worst" in ''|*[!0-9]*) prev_worst=0 ;; esac
-	local open_file="${state_dir}/open_incident.state"
-	local events_file="${ram_dir}/events.tsv"
 	[ -f "${ram_dir}/last_trace.txt" ] && trace_hint="$(cat "${ram_dir}/last_trace.txt" 2>/dev/null || true)"
 
 	if [ "$verdict_code" != "HEALTHY" ]; then
@@ -1390,6 +1412,23 @@ EOF
 		fi
 	fi
 	printf '%s|%s\n' "$prev_worst" "$avg_jit" > "${state_dir}/global.stats"
+
+	case "$l3_dev" in
+		pppoe-*)
+			if [ -z "${ARK_ROOT:-}" ] || [ "${ARK_NETWATCH_PASSIVE_PMTUD:-0}" = "1" ]; then
+				local _pmtud_ts_file="${state_dir}/pmtud_passive.ts" _last_pmtud=0
+				[ -s "$_pmtud_ts_file" ] && read -r _last_pmtud < "$_pmtud_ts_file" 2>/dev/null || _last_pmtud=0
+				case "$_last_pmtud" in ''|*[!0-9]*) _last_pmtud=0 ;; esac
+				if [ "$_last_pmtud" = "0" ] || [ $((now - _last_pmtud)) -ge 15 ]; then
+					printf '%s\n' "$now" > "$_pmtud_ts_file" 2>/dev/null || true
+					if ! command -v ark_pppoe_passive_mtu_heal >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/pppoe-turbo.sh" ]; then
+						. "${ARK_LIB_DIR:-/usr/lib/ark}/pppoe-turbo.sh"
+					fi
+					command -v ark_pppoe_passive_mtu_heal >/dev/null 2>&1 && ark_pppoe_passive_mtu_heal "$wan_iface" >/dev/null 2>&1 || true
+				fi
+			fi
+			;;
+	esac
 
 	# Check timed expiration (seconds / hours)
 	if [ "$enabled" = "1" ] && [ "$stop_at" -gt 0 ] 2>/dev/null && [ "$now" -ge "$stop_at" ]; then

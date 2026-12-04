@@ -970,10 +970,18 @@ get_led_status() {
 }
 
 detect_hardware_silicon_profile() {
-	local haystack meminfo_file="/proc/meminfo" _wed_dir
+	local haystack meminfo_file="/proc/meminfo" _wed_dir _dbg_root="${ARK_ROOT:-}" _ppe_d
 	[ -n "${ARK_ROOT:-}" ] && [ -f "${ARK_ROOT}/proc/meminfo" ] && meminfo_file="${ARK_ROOT}/proc/meminfo"
-	silicon_model="$(cat /tmp/sysinfo/model 2>/dev/null || cat /proc/cpuinfo 2>/dev/null | awk -F': ' '/model name|machine|Hardware/{print $2; exit}' || echo 'ARK Router')"
-	silicon_board="$(cat /tmp/sysinfo/board_name 2>/dev/null || echo 'generic')"
+	if [ -n "${ARK_ROOT:-}" ] && [ -f "${ARK_ROOT}/tmp/sysinfo/model" ]; then
+		silicon_model="$(cat "${ARK_ROOT}/tmp/sysinfo/model" 2>/dev/null || echo 'ARK Router')"
+	else
+		silicon_model="$(cat /tmp/sysinfo/model 2>/dev/null || cat /proc/cpuinfo 2>/dev/null | awk -F': ' '/model name|machine|Hardware/{print $2; exit}' || echo 'ARK Router')"
+	fi
+	if [ -n "${ARK_ROOT:-}" ] && [ -f "${ARK_ROOT}/tmp/sysinfo/board_name" ]; then
+		silicon_board="$(cat "${ARK_ROOT}/tmp/sysinfo/board_name" 2>/dev/null || echo 'generic')"
+	else
+		silicon_board="$(cat /tmp/sysinfo/board_name 2>/dev/null || echo 'generic')"
+	fi
 	silicon_target="$(grep 'DISTRIB_TARGET' /etc/openwrt_release 2>/dev/null | cut -d"'" -f2 || echo '')"
 	silicon_compat="$(cat /proc/device-tree/compatible 2>/dev/null | tr '\0' ' ' || echo '')"
 	silicon_cpu_arch="$(uname -m 2>/dev/null || echo 'generic')"
@@ -1047,13 +1055,11 @@ detect_hardware_silicon_profile() {
 		*predator-t7*|*connect-t7*|*ipq5332*|*ipq5322*)
 			silicon_class="qualcomm_ipq"
 			silicon_name="Qualcomm IPQ5332 (Acer Predator Connect T7)"
-			silicon_hw_offload_capable=1
-			silicon_tuning_profile="Qualcomm IPQ5332 (PPE Offload + Wi-Fi 7 BE11000)"
+			silicon_tuning_profile="Qualcomm IPQ5332 (Flowtable Multicore + Wi-Fi 7 BE11000)"
 			;;
 		*ipq53*|*qualcommax*|*ipq807*|*ipq60*|*ipq50*|*ipq9574*|*ipq9554*)
 			silicon_class="qualcomm_ipq"
 			silicon_name="Qualcomm IPQ (ARMv8 Multicore High-Speed)"
-			silicon_hw_offload_capable=1
 			silicon_tuning_profile="Qualcomm IPQ (SFE / Flowtable Multicore)"
 			;;
 		*ipq4018*|*ipq4019*|*ipq40xx*)
@@ -1099,14 +1105,26 @@ detect_hardware_silicon_profile() {
 			;;
 	esac
 
-	# Check for kernel debugfs/sysfs PPE or WED
-	if [ -e /sys/kernel/debug/ppe0 ] || [ -e /sys/kernel/debug/ppe1 ]; then
-		silicon_hw_offload_capable=1
+	# Check for real kernel debugfs/sysfs PPE, NSS, or WED evidence
+	for _ppe_d in "${_dbg_root}/sys/kernel/debug"/ppe*; do
+		if [ -e "$_ppe_d" ]; then
+			silicon_hw_offload_capable=1
+			break
+		fi
+	done
+	if [ "$silicon_hw_offload_capable" -eq 0 ]; then
+		if [ -e "${_dbg_root}/sys/kernel/debug/mtk_ppe/entries" ] || \
+		   [ -d "${_dbg_root}/sys/kernel/debug/mtk_ppe" ] || \
+		   [ -d "${_dbg_root}/sys/module/qca_nss_ecm" ] || \
+		   [ -d "${_dbg_root}/sys/module/qca_nss_ppe" ] || \
+		   [ -d "${_dbg_root}/sys/kernel/debug/ecm" ]; then
+			silicon_hw_offload_capable=1
+		fi
 	fi
-	if [ -d /sys/kernel/debug/wed0 ] || [ -d /sys/kernel/debug/wed1 ]; then
+	if [ -d "${_dbg_root}/sys/kernel/debug/wed0" ] || [ -d "${_dbg_root}/sys/kernel/debug/wed1" ]; then
 		silicon_wed_capable=1
 	else
-		for _wed_dir in /sys/devices/platform/soc/*wed*; do
+		for _wed_dir in "${_dbg_root}/sys/devices/platform/soc"/*wed*; do
 			if [ -d "$_wed_dir" ]; then
 				silicon_wed_capable=1
 				break
@@ -1207,6 +1225,17 @@ system_hardware_auto_tune() {
 
 	# --- 3. Flow Offloading ---
 	local flow_user_disabled="$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)"
+	local fullcone_active=0 _fc_mode
+	_fc_mode="$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)"
+	if command -v ark_einat_active >/dev/null 2>&1 && ark_einat_active; then
+		fullcone_active=1
+	elif command -v ark_has_fw4_fullcone_support >/dev/null 2>&1 && ark_has_fw4_fullcone_support; then
+		case "$_fc_mode" in 1|2) fullcone_active=1 ;; esac
+	elif [ "$_fc_mode" = "1" ] || [ "$_fc_mode" = "2" ]; then
+		if [ -d "${ARK_ROOT:-}/sys/module/nft_fullcone" ] || { [ -r "${ARK_ROOT:-}/proc/modules" ] && grep -q '^nft_fullcone ' "${ARK_ROOT:-}/proc/modules" 2>/dev/null; }; then
+			fullcone_active=1
+		fi
+	fi
 	if ark_is_hub_mode 2>/dev/null; then
 		uci -q set firewall.@defaults[0].flow_offloading=0
 		uci -q set firewall.@defaults[0].flow_offloading_hw=0
@@ -1240,6 +1269,10 @@ system_hardware_auto_tune() {
 		uci -q set firewall.@defaults[0].flow_offloading=0
 		uci -q set firewall.@defaults[0].flow_offloading_hw=0
 		offload_reason="Fastpath desativado manualmente pelo usuário"
+	elif [ "$fullcone_active" = "1" ]; then
+		uci -q set firewall.@defaults[0].flow_offloading=0
+		uci -q set firewall.@defaults[0].flow_offloading_hw=0
+		offload_reason="Fastpath desativado (Full Cone NAT ativo exige travessia completa de hooks NAT)"
 	elif [ "$silicon_hw_offload_capable" = 1 ]; then
 		uci -q set firewall.@defaults[0].flow_offloading=1
 		uci -q set firewall.@defaults[0].flow_offloading_hw=1

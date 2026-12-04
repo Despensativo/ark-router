@@ -1368,16 +1368,17 @@ exit 0
         self.assertIn("20:f1:b2:0a:76:e6", chk_fix.get("message", ""))
 
     def test_37_pppoe_stability_and_ipv6_norelease(self):
-        """Valida se a configuracao de PPPoE inclui keepalive 5 10 + lcp-echo-adaptive + holdoff 5, e se IPv6 dual-stack inclui norelease=1"""
+        """Valida se a configuracao de PPPoE inclui keepalive 4 5 + keepalive_adaptive=1 + holdoff 5, limpeza ao sair de PPPoE, e ipv6 norelease=1"""
         # 1. Aplica conexao PPPoE na WAN via wan-save
         res_ppp = self.sb.run_control("wan-save", "iface=wan", "proto=pppoe", "username=cliente_fibra", "password=senha123")
         self.assertEqual(res_ppp.returncode, 0, f"Falha ao aplicar PPPoE: {res_ppp.stderr}")
         self.assertEqual(self.sb.uci_get("network.wan.proto"), "pppoe")
         self.assertEqual(self.sb.uci_get("network.wan.username"), "cliente_fibra")
-        self.assertEqual(self.sb.uci_get("network.wan.keepalive"), "5 10")
-        pppd_opts = self.sb.uci_get("network.wan.pppd_options")
-        self.assertIn("lcp-echo-adaptive", pppd_opts)
+        self.assertEqual(self.sb.uci_get("network.wan.keepalive"), "4 5")
+        self.assertEqual(self.sb.uci_get("network.wan.keepalive_adaptive"), "1")
+        pppd_opts = self.sb.uci_get("network.wan.pppd_options") or ""
         self.assertIn("holdoff 5", pppd_opts)
+        self.assertNotIn("lcp-echo-adaptive", pppd_opts)
 
         # 2. Ativa Dual-Stack IPv6 e verifica norelease=1
         res_v6 = self.sb.run_control("ipv6-mode-set", "dual_stack")
@@ -1934,6 +1935,134 @@ exit 0
         r8 = self.sb.run_control("wan-save", "iface=wan", "proto=dhcp", "device=eth1.10", "metric=10")
         self.assertEqual(r8.returncode, 0)
         self.assertEqual(self.sb.uci_get("network.wan.device"), "eth1.10")
+
+    def test_44_pppoe_turbo_xray_passive_pmtud_and_diagnostics(self):
+        """Valida pppoe-xray (endian sid, OUI BRAS, CGNAT), auto-cura passiva PMTUD, pppoe-log por interface, ezsetup purge e host_uniq/ac/service"""
+        # 1. pppoe-xray: /proc/net/pppoe LE vs BE + BRAS OUI + escopo IPv4 + ledger/healed
+        proc_dir = os.path.join(self.sb.temp_dir, "proc", "net")
+        os.makedirs(proc_dir, exist_ok=True)
+        with open(os.path.join(proc_dir, "pppoe"), "w", encoding="utf-8") as f:
+            f.write("Id       Address              Device\n")
+            f.write("00004200 70:72:cf:11:22:33     eth1\n")
+            f.write("00003412 00:0c:42:aa:bb:cc     lan4\n")
+        ppp_sys = os.path.join(self.sb.sys_net, "pppoe-wan")
+        os.makedirs(ppp_sys, exist_ok=True)
+        with open(os.path.join(ppp_sys, "mtu"), "w", encoding="utf-8") as f:
+            f.write("1500\n")
+        with open(os.path.join(self.sb.temp_dir, "tmp", "ark-mtu-probed-wan"), "w", encoding="utf-8") as f:
+            f.write("1500\n")
+        with open(os.path.join(self.sb.temp_dir, "etc", "ark-pppoe-ledger.json"), "w", encoding="utf-8") as f:
+            f.write('{"sid":"0x0042"}\n')
+
+        res_xray_le = self.sb.run_sh(
+            f'ARK_ARCH=aarch64 ARK_PPPOE_XRAY_IPV4=100.64.20.5 /bin/sh "{os.path.join(REPO_DIR, "root/usr/sbin/equipe-dashboard-control")}" pppoe-xray wan'
+        )
+        self.assertEqual(res_xray_le.returncode, 0, res_xray_le.stderr)
+        x_le = json.loads(res_xray_le.stdout)
+        self.assertTrue(x_le["session_up"])
+        self.assertEqual(x_le["sid"], "0x0042")
+        self.assertEqual(x_le["bras_vendor"], "Huawei")
+        self.assertEqual(x_le["ipv4_scope"], "cgnat")
+        self.assertEqual(x_le["kernel_mtu"], 1500)
+        self.assertTrue(x_le["ledger_present"])
+        self.assertFalse(x_le["pmtud_healed"])
+
+        res_xray_be = self.sb.run_sh(
+            f'ARK_ARCH=mips ARK_PPPOE_XRAY_IPV4=187.10.20.30 /bin/sh "{os.path.join(REPO_DIR, "root/usr/sbin/equipe-dashboard-control")}" pppoe-xray wan2'
+        )
+        self.assertEqual(res_xray_be.returncode, 0, res_xray_be.stderr)
+        x_be = json.loads(res_xray_be.stdout)
+        self.assertEqual(x_be["sid"], "0x3412")
+        self.assertEqual(x_be["bras_vendor"], "MikroTik")
+        self.assertEqual(x_be["ipv4_scope"], "public")
+
+        # 2. Auto-cura passiva PMTUD (baseline -> delta TCPMTUPFail -> heal 1500 -> 1492 sem derrubar sessao)
+        with open(os.path.join(proc_dir, "netstat"), "w", encoding="utf-8") as f:
+            f.write("TcpExt: SyncookiesSent TCPMTUPFail TCPSynRetrans\n")
+            f.write("TcpExt: 0 0 1\n")
+        with open(os.path.join(proc_dir, "snmp"), "w", encoding="utf-8") as f:
+            f.write("Ip: Forwarding FragFails\n")
+            f.write("Ip: 1 0\n")
+            f.write("Tcp: RtoAlgorithm OutSegs RetransSegs\n")
+            f.write("Tcp: 1 100 0\n")
+        with open(os.path.join(self.sb.temp_dir, "tmp", "ark-mtu-probed-wan"), "w", encoding="utf-8") as f:
+            f.write("1492\n")
+
+        turbo_sh = os.path.join(REPO_DIR, "root", "usr", "lib", "ark", "pppoe-turbo.sh")
+        res_b = self.sb.run_sh(f'. "{turbo_sh}"; ARK_NETWATCH_NOW_EPOCH=20000 ark_pppoe_passive_mtu_heal wan')
+        self.assertEqual(res_b.returncode, 0, res_b.stderr)
+        with open(os.path.join(ppp_sys, "mtu"), encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "1500")
+
+        with open(os.path.join(proc_dir, "netstat"), "w", encoding="utf-8") as f:
+            f.write("TcpExt: SyncookiesSent TCPMTUPFail TCPSynRetrans\n")
+            f.write("TcpExt: 0 2 1\n")
+        res_h = self.sb.run_sh(f'. "{turbo_sh}"; ARK_NETWATCH_NOW_EPOCH=20016 ark_pppoe_passive_mtu_heal wan')
+        self.assertEqual(res_h.returncode, 0, res_h.stderr)
+        with open(os.path.join(ppp_sys, "mtu"), encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "1492")
+        with open(os.path.join(self.sb.temp_dir, "tmp", "ark-pmtud-healed-wan"), encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "1492")
+        self.assertEqual(self.sb.uci_get("dhcp.lan.ra_mtu"), "1492")
+
+        # 3. pppoe-log filtrado por interface + Diagnostico ARK
+        log_dir = os.path.join(self.sb.temp_dir, "var", "log")
+        os.makedirs(log_dir, exist_ok=True)
+        with open(os.path.join(log_dir, "messages"), "w", encoding="utf-8") as f:
+            f.write("pppd[101]: Plugin rp-pppoe.so loaded.\n")
+            f.write("pppd[101]: PPP session is 66 (0x42) ipparam wan pppoe-wan\n")
+            f.write("pppd[101]: Timeout waiting for PADO packets\n")
+            f.write("pppd[202]: PPP session is 77 (0x4d) ipparam wan2 pppoe-wan2\n")
+            f.write("pppd[202]: CHAP authentication failed\n")
+        res_l1 = self.sb.run_control("pppoe-log", "wan", "50")
+        self.assertEqual(res_l1.returncode, 0, res_l1.stderr)
+        self.assertIn("[Diagnostico ARK: PADO_TIMEOUT", res_l1.stdout)
+        self.assertNotIn("pppoe-wan2", res_l1.stdout)
+        res_l2 = self.sb.run_control("pppoe-log", "wan2", "50")
+        self.assertEqual(res_l2.returncode, 0, res_l2.stderr)
+        self.assertIn("[Diagnostico ARK: AUTH_FAILED", res_l2.stdout)
+        self.assertNotIn("pppoe-wan ", res_l2.stdout)
+
+        # 4. host_uniq, ac, service + limpeza de orfaos ao mudar para dhcp + colisao de perfil
+        res_hs = self.sb.run_control(
+            "wan-save", "iface=wan", "proto=pppoe", "username=fibra_user", "password=fibra_pass",
+            "host_uniq=deadbeef", "ac=BRAS-SP01", "service=FTTH"
+        )
+        self.assertEqual(res_hs.returncode, 0, res_hs.stderr)
+        self.assertEqual(self.sb.uci_get("network.wan.host_uniq"), "deadbeef")
+        self.assertEqual(self.sb.uci_get("network.wan.ac"), "BRAS-SP01")
+        self.assertEqual(self.sb.uci_get("network.wan.service"), "FTTH")
+
+        res_dhcp = self.sb.run_control("wan-save", "iface=wan", "proto=dhcp", "device=eth1", "metric=10")
+        self.assertEqual(res_dhcp.returncode, 0, res_dhcp.stderr)
+        for opt in ("password", "keepalive", "keepalive_adaptive", "pppd_options", "host_uniq", "ac", "service"):
+            self.assertIsNone(self.sb.uci_get(f"network.wan.{opt}"), f"Opcao orfa network.wan.{opt} deveria ser removida")
+
+        r_p1 = self.sb.run_control("pppoe-profile-save", "name=Fibra-1", "username=u1", "password=p1")
+        r_p2 = self.sb.run_control("pppoe-profile-save", "name=Fibra 1", "username=u2", "password=p2")
+        self.assertEqual(r_p1.returncode, 0, r_p1.stderr)
+        self.assertEqual(r_p2.returncode, 0, r_p2.stderr)
+        profs = json.loads(r_p2.stdout).get("profiles", [])
+        self.assertEqual(len(profs), 2)
+        self.assertNotEqual(profs[0]["id"], profs[1]["id"])
+
+        # 5. ez-setup-apply purga wan1_password e wan2_password de equipe_dashboard e aplica chmod 600
+        res_ezs = self.sb.run_control(
+            "ez-setup-save", "wan1_proto=pppoe", "wan1_username=ez1", "wan1_password=segredo1",
+            "wan2_enabled=1", "wan2_port=lan4", "wan2_proto=pppoe", "wan2_username=ez2", "wan2_password=segredo2"
+        )
+        self.assertEqual(res_ezs.returncode, 0, res_ezs.stderr)
+        self.sb.uci_set("equipe_dashboard.setup.state=draft")
+        self.sb.uci_set("equipe_dashboard.setup.applied_step=4")
+        res_eza = self.sb.run_control("ez-setup-apply")
+        self.assertEqual(res_eza.returncode, 0, res_eza.stderr)
+        self.assertEqual(self.sb.uci_get("network.wan.password"), "segredo1")
+        self.assertEqual(self.sb.uci_get("network.wan2.password"), "segredo2")
+        self.assertIsNone(self.sb.uci_get("equipe_dashboard.setup.wan1_password"))
+        self.assertIsNone(self.sb.uci_get("equipe_dashboard.setup.wan2_password"))
+        self.assertEqual(os.stat(os.path.join(self.sb.etc_config, "network")).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(os.path.join(self.sb.etc_config, "equipe_dashboard")).st_mode & 0o777, 0o600)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

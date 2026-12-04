@@ -75,7 +75,7 @@ raw_files_to_upload = [
     (os.path.join(repo_dir, 'root', 'etc', 'hotplug.d', 'iface', '95-ark-cache-invalidate'), '/etc/hotplug.d/iface/95-ark-cache-invalidate'),
 ]
 
-for auto_dir in ['etc/hotplug.d', 'etc/uci-defaults', 'etc/init.d', 'etc/ppp', 'usr/sbin', 'usr/lib/ark', 'usr/lib/lua', 'www/luci-static/resources/protocol']:
+for auto_dir in ['etc/hotplug.d', 'etc/uci-defaults', 'etc/init.d', 'etc/ppp', 'usr/sbin', 'usr/lib/ark', 'usr/lib/lua', 'usr/lib/sqm', 'www/luci-static/resources/protocol']:
     full_d = os.path.join(repo_dir, 'root', auto_dir)
     if os.path.isdir(full_d):
         for root_path, _, fnames in os.walk(full_d):
@@ -125,7 +125,7 @@ for local_path, remote_path in files_to_upload:
         print(f"  -> {os.path.basename(local_path)} gravado com sucesso.")
 
 cmds = [
-    'chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-* /usr/sbin/equipe-* /usr/libexec/ark-starlink-telemetry /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /etc/init.d/ark-* /etc/init.d/starlink-telemetry /etc/uci-defaults/99-ark-router-* /usr/sbin/starlink-telemetry-* /usr/lib/ark/*.sh /usr/lib/ark/modules/*.sh /etc/hotplug.d/*/* 2>/dev/null || true',
+    'chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-* /usr/sbin/equipe-* /usr/libexec/ark-starlink-telemetry /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /etc/init.d/ark-* /etc/init.d/starlink-telemetry /etc/uci-defaults/99-ark-router-* /usr/sbin/starlink-telemetry-* /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /etc/hotplug.d/*/* 2>/dev/null || true',
     'chmod -R a+r /www /usr/share/rpcd/acl.d /usr/share/luci/menu.d 2>/dev/null || true',
     'find /www /usr/share /etc -name "._*" -delete 2>/dev/null || true',
     'touch /etc/config/starlink_telemetry /etc/config/equipe_dashboard 2>/dev/null || true',

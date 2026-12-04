@@ -91,7 +91,7 @@ for apknew in /etc/init.d/ark-*.apk-new /etc/init.d/equipe-*.apk-new /etc/hotplu
 done
 chmod 0644 /usr/share/ark-router/VERSION 2>/dev/null || true
 chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-doctor /usr/sbin/equipe-traffic-history /usr/sbin/ark-* /usr/sbin/starlink-* 2>/dev/null || true
-chmod +x /usr/lib/ark/ark-control /usr/lib/ark/*.sh /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos 2>/dev/null || true
+chmod +x /usr/lib/ark/ark-control /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* 2>/dev/null || true
 chmod +x /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro 2>/dev/null || true
 chmod +x /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export 2>/dev/null || true
 chmod +x /etc/init.d/ark-* /etc/init.d/equipe-* /etc/init.d/starlink-* 2>/dev/null || true
@@ -139,8 +139,12 @@ rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
 			if ! (apk info -e kmod-tcp-bbr >/dev/null 2>&1 && apk info -e ethtool >/dev/null 2>&1); then
 				apk add kmod-tcp-bbr ethtool >/dev/null 2>&1 && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
 			fi
+			if [ -x /usr/bin/ucode ] && ! apk info -e ucode-mod-socket >/dev/null 2>&1; then
+				apk add ucode-mod-socket >/dev/null 2>&1 || true
+			fi
 		elif command -v opkg >/dev/null 2>&1; then
 			opkg install kmod-tcp-bbr ethtool >/dev/null 2>&1 && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
+			[ -x /usr/bin/ucode ] && opkg install ucode-mod-socket >/dev/null 2>&1 || true
 		fi
 	fi
 ) >/dev/null 2>&1 &
@@ -197,7 +201,10 @@ exit 0
                     or rel_path.startswith("etc/init.d/")
                     or rel_path.startswith("etc/uci-defaults/")
                     or rel_path.startswith("etc/hotplug.d/")
+                    or rel_path.startswith("etc/ppp/ip-up.d/")
+                    or rel_path == "usr/lib/ark/ark-control"
                     or rel_path.endswith(".sh")
+                    or rel_path.endswith(".uc")
                     or rel_path.endswith(".qos")
                 )
                 os.chmod(file_path, 0o755 if is_exec else 0o644)

@@ -5,7 +5,7 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.25"
+ARK_ROUTER_VERSION="2.2.26"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
@@ -1433,6 +1433,35 @@ ark_sync_clat_p2p_routes() {
 }
 
 
+# Encerramento gracioso de sessoes PPPoE antes de reboot/shutdown para garantir envio de PADT ao BRAS
+ark_graceful_pppoe_teardown() {
+	local root_prefix="${ARK_ROOT:-}"
+	[ -z "$root_prefix" ] || return 0
+	local w proto pppoe_wans="" wait_cnt=0 alive=0
+	for w in $(active_wan_networks 2>/dev/null); do
+		proto="$(uci -q get "network.${w}.proto" 2>/dev/null || true)"
+		if [ "$proto" = "pppoe" ] && [ -d "/sys/class/net/pppoe-${w}" ]; then
+			logger -t ark-safe-storage "Encerrando sessao PPPoE (${w}) para envio de PADT..."
+			ifdown "$w" >/dev/null 2>&1 &
+			pppoe_wans="${pppoe_wans} ${w}"
+		fi
+	done
+	[ -n "$pppoe_wans" ] || return 0
+	while [ "$wait_cnt" -lt 7 ]; do
+		alive=0
+		for w in $pppoe_wans; do
+			if [ -d "/sys/class/net/pppoe-${w}" ]; then
+				alive=1
+				break
+			fi
+		done
+		[ "$alive" = "0" ] && break
+		usleep 500000 2>/dev/null || sleep 1
+		wait_cnt=$((wait_cnt + 1))
+	done
+	return 0
+}
+
 # Safe Storage & Service Shutdown before Reboot
 # Interrompe graciosamente servicos que gravam em midias externas (servidores web,
 # bancos de dados, downloads, compartilhamentos de arquivos e midia),
@@ -1441,6 +1470,7 @@ ark_safe_storage_reboot() {
 	local srv
 	local root_prefix="${ARK_ROOT:-}"
 	logger -t ark-safe-storage "Iniciando sequencia de encerramento seguro e protecao de armazenamento..."
+	[ -z "$root_prefix" ] && ark_graceful_pppoe_teardown
 
 	# 1. Pausa graciosa e encerramento de downloads (Transmission, Aria2)
 	if pidof transmission-daemon >/dev/null 2>&1; then
@@ -1704,6 +1734,30 @@ ark_sanitize_wan6_config() {
 	return 0
 }
 
+ark_rfc9096_odhcpd_ok() {
+	local root_prefix="${ARK_ROOT:-}"
+	local uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
+	[ -z "$($uci_cmd get dhcp.lan.ra_prefer_old 2>/dev/null || true)" ] || return 1
+	[ "$($uci_cmd get dhcp.odhcpd 2>/dev/null || true)" = "odhcpd" ] || return 1
+	[ "$($uci_cmd get dhcp.odhcpd.piodir 2>/dev/null || true)" = "/tmp/odhcpd-piodir" ] || return 1
+	[ "$($uci_cmd get dhcp.lan.max_preferred_lifetime 2>/dev/null || true)" = "45m" ] || return 1
+	[ "$($uci_cmd get dhcp.lan.max_valid_lifetime 2>/dev/null || true)" = "90m" ] || return 1
+	[ "$($uci_cmd get dhcp.lan.ra_useleasetime 2>/dev/null || true)" = "0" ] || return 1
+	return 0
+}
+
+ark_sync_rfc9096_odhcpd() {
+	local root_prefix="${ARK_ROOT:-}"
+	local uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
+	$uci_cmd delete dhcp.lan.ra_prefer_old 2>/dev/null || true
+	$uci_cmd set dhcp.odhcpd=odhcpd
+	$uci_cmd set dhcp.odhcpd.piodir='/tmp/odhcpd-piodir'
+	$uci_cmd set dhcp.lan.max_preferred_lifetime='45m'
+	$uci_cmd set dhcp.lan.max_valid_lifetime='90m'
+	$uci_cmd set dhcp.lan.ra_useleasetime='0'
+	return 0
+}
+
 # Sanitizacao Canonica de IPv6 da LAN (compatibilidade Apple SLAAC e blindagem anti-colisao WAN)
 ark_sanitize_lan_ipv6() {
 	local flag pfx
@@ -1739,8 +1793,8 @@ ark_sanitize_lan_ipv6() {
 			$uci_cmd set dhcp.lan.ra_default='1'
 			changed_dhcp=1
 		fi
-		if [ "$($uci_cmd get dhcp.lan.ra_prefer_old)" != "0" ]; then
-			$uci_cmd set dhcp.lan.ra_prefer_old='0'
+		if ! ark_rfc9096_odhcpd_ok; then
+			ark_sync_rfc9096_odhcpd
 			changed_dhcp=1
 		fi
 		if [ "$($uci_cmd get dhcp.lan.ra_mininterval)" != "20" ] || [ "$($uci_cmd get dhcp.lan.ra_maxinterval)" != "60" ]; then
@@ -1832,6 +1886,16 @@ ark_ipv6_prefix_hygiene() {
 	local root_prefix="${ARK_ROOT:-}"
 	[ -z "$root_prefix" ] || return 0
 	ark_is_satellite_or_ap && return 0
+
+	local ts_file="${root_prefix}/tmp/ark-ipv6-hygiene.ts" now_s prev_s
+	now_s="$(date +%s 2>/dev/null || echo 0)"
+	prev_s="$(cat "$ts_file" 2>/dev/null || echo 0)"
+	case "$now_s" in ''|*[!0-9]*) now_s=0 ;; esac
+	case "$prev_s" in ''|*[!0-9]*) prev_s=0 ;; esac
+	if [ "$now_s" -gt 0 ] && [ "$prev_s" -gt 0 ] && [ "$((now_s - prev_s))" -ge 0 ] && [ "$((now_s - prev_s))" -lt 3 ]; then
+		return 0
+	fi
+	printf '%s\n' "$now_s" > "$ts_file" 2>/dev/null || true
 
 	local purged=0
 	local b_dev ppp_path ppp_dev gw StaticHasRoutes
@@ -1945,6 +2009,7 @@ ark_ipv6_prefix_hygiene() {
 				[ "$stale_pio" -eq 1 ] && break
 			done
 			if [ "$stale_pio" -eq 1 ]; then
+				[ -x /etc/init.d/odhcpd ] && /etc/init.d/odhcpd reload >/dev/null 2>&1 || true
 				rm -rf /tmp/odhcpd-piodir/* 2>/dev/null || true
 				purged=1
 			fi
@@ -2008,12 +2073,13 @@ ark_dev_supports_mtu() {
 	local req_mtu="${2:-1508}"
 	local root_prefix="${ARK_ROOT:-}"
 	[ -n "$dev_name" ] || return 1
-	[ -n "$root_prefix" ] && return 0
+	[ -n "$root_prefix" ] && [ "${ARK_TEST_DEV_MTU:-0}" != "1" ] && return 0
 	[ "$req_mtu" -le 1500 ] 2>/dev/null && return 0
 	local base_dev="${dev_name%%.*}"
-	[ -d "/sys/class/net/$base_dev" ] || return 0
-	if [ -r "/sys/class/net/$base_dev/device/uevent" ]; then
-		if grep -qE '^DRIVER=(ag71xx|fec)$' "/sys/class/net/$base_dev/device/uevent" 2>/dev/null; then
+	local net_sys="${root_prefix}/sys/class/net/$base_dev"
+	[ -d "$net_sys" ] || return 0
+	if [ -r "$net_sys/device/uevent" ]; then
+		if grep -qE '^DRIVER=(ag71xx|fec)$' "$net_sys/device/uevent" 2>/dev/null; then
 			return 1
 		fi
 	fi
@@ -2021,11 +2087,14 @@ ark_dev_supports_mtu() {
 	if [ -n "$max_k_mtu" ] && [ "$req_mtu" -gt "$max_k_mtu" ] 2>/dev/null; then
 		return 1
 	fi
-	local orig_mtu="$(cat "/sys/class/net/$base_dev/mtu" 2>/dev/null || echo 1500)"
+	local orig_mtu="$(cat "$net_sys/mtu" 2>/dev/null || echo 1500)"
 	if [ -n "$orig_mtu" ] && [ "$orig_mtu" -ge "$req_mtu" ] 2>/dev/null; then
 		return 0
 	fi
 	if ip link set "$base_dev" mtu "$req_mtu" 2>/dev/null; then
+		if [ -n "$orig_mtu" ] && [ "$orig_mtu" != "$req_mtu" ]; then
+			ip link set "$base_dev" mtu "$orig_mtu" 2>/dev/null || true
+		fi
 		return 0
 	fi
 	[ -n "$orig_mtu" ] && ip link set "$base_dev" mtu "$orig_mtu" 2>/dev/null || true
@@ -2158,7 +2227,7 @@ ark_ensure_wan_mtu_fix() {
 	for z in $($uci_cmd show firewall 2>/dev/null | sed -n 's/^firewall\.\([^.=]*\)=zone$/\1/p'); do
 		z_name="$($uci_cmd get "firewall.$z.name" 2>/dev/null || echo '')"
 		case "$z_name" in
-			wan*|wireguard|zerotier|tailscale)
+			wan*|wireguard|zerotier|tailscale|amneziawg*|clat*|vpn*)
 				if [ "$($uci_cmd get "firewall.$z.mtu_fix" 2>/dev/null || echo '')" != "1" ]; then
 					$uci_cmd set "firewall.$z.mtu_fix=1"
 					changed=1
@@ -2168,6 +2237,7 @@ ark_ensure_wan_mtu_fix() {
 	done
 	if [ "$changed" = 1 ]; then
 		uci ${root_prefix:+-c "$root_prefix/etc/config"} commit firewall 2>/dev/null || true
+		[ -z "$root_prefix" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
 	fi
 }
 
@@ -2207,7 +2277,7 @@ ark_probe_path_mtu() {
 	local target="$custom_target"
 	if [ -z "$target" ] && command -v traceroute >/dev/null 2>&1; then
 		for h in 1.1.1.1 8.8.8.8 9.9.9.9; do
-			if traceroute -4 -n -q 1 -w 1 -m 2 "$h" 64 >/dev/null 2>&1; then
+			if traceroute -4 -i "$dev" -n -q 1 -w 1 -m 2 "$h" 64 >/dev/null 2>&1; then
 				target="$h"
 				break
 			fi
@@ -2238,7 +2308,7 @@ ark_probe_path_mtu() {
 		# Pula se o candidato for maior que o MTU da interface local
 		[ "$cand" -le "$if_mtu" ] 2>/dev/null || continue
 
-		out="$(traceroute -4 -F -n -q 1 -w 1 -m 2 "$target" "$cand" 2>&1)"
+		out="$(traceroute -4 -i "$dev" -F -n -q 1 -w 1 -m 2 "$target" "$cand" 2>&1)"
 
 		# Se o roteador/ONT intermediario retornou Frag Needed com MTU recomendado (ex: !F-1492)
 		extracted="$(printf '%s' "$out" | sed -n 's/.*!F-\([0-9][0-9]*\).*/\1/p' | head -n 1)"
@@ -2259,7 +2329,9 @@ ark_probe_path_mtu() {
 		fi
 	done
 
-	[ -n "$best_mtu" ] || best_mtu=1492
+	if [ -z "$best_mtu" ]; then
+		[ "$proto" = "pppoe" ] && best_mtu=1492 || best_mtu=1500
+	fi
 	[ -n "$root_prefix" ] && mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
 	printf '%s\n' "$best_mtu" > "${root_prefix}/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
 	[ -z "$root_prefix" ] && printf '%s\n' "$best_mtu" > "/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
@@ -2586,6 +2658,51 @@ active_wan_networks() {
 		proto="$(uci -q get "network.$network_section.proto")"
 		case "$proto" in dhcp|pppoe|static) printf '%s\n' "$network_section" ;; esac
 	done
+}
+
+# Resolve a porta fisica base subjacente a uma interface ou subinterface VLAN 802.1Q
+ark_wan_base_phys_dev() {
+	local dev_name="$1" ds d_name d_type d_ifname
+	[ -n "$dev_name" ] || return 0
+	if ! is_swconfig; then
+		case "$dev_name" in
+			*.*)
+				for ds in $(uci -q show network 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
+					d_name="$(uci -q get "network.$ds.name" || true)"
+					d_type="$(uci -q get "network.$ds.type" || true)"
+					if [ "$d_name" = "$dev_name" ] && [ "$d_type" = "8021q" ]; then
+						d_ifname="$(uci -q get "network.$ds.ifname" || true)"
+						if [ -n "$d_ifname" ]; then
+							printf '%s' "$d_ifname"
+							return 0
+						fi
+					fi
+				done
+				printf '%s' "${dev_name%%.*}"
+				return 0
+				;;
+		esac
+	fi
+	printf '%s' "$dev_name"
+}
+
+# Detecta aceleracao de hardware PPE/NSS/ECM com evidencia real em kernel/debugfs para Qualcomm IPQ
+ark_has_ppe_offload() {
+	local root_prefix="${ARK_ROOT:-}" ppe_node
+	for ppe_node in "${root_prefix}/sys/kernel/debug/ppe"*; do
+		[ -e "$ppe_node" ] && return 0
+	done
+	if [ -e "${root_prefix}/sys/kernel/debug/mtk_ppe" ] || \
+	   [ -d "${root_prefix}/sys/devices/platform/soc/15010000.wed" ] || \
+	   [ -d "${root_prefix}/sys/module/qca_nss_ecm" ] || \
+	   [ -d "${root_prefix}/sys/module/qca_nss_ppe" ] || \
+	   [ -e "${root_prefix}/sys/kernel/debug/ecm" ]; then
+		return 0
+	fi
+	if grep -qiE 'mt7981|mt7986|mt7988|mt7621|mt7622|filogic' /tmp/sysinfo/board_name /tmp/sysinfo/model "${root_prefix}/tmp/sysinfo/board_name" "${root_prefix}/tmp/sysinfo/model" 2>/dev/null; then
+		return 0
+	fi
+	return 1
 }
 
 sqm_device_for_network() {
@@ -3268,7 +3385,7 @@ ark_is_readonly_action() {
 		doctor-run|doctor-status|doctor-log|update-wan-led|update-led-alert|led-detect-topology|led-calibrate-curves)
 			return 0
 			;;
-		sqm-resource-plan|dns-turbo-benchmark|wireguard-client-conf-get|netwatch-history|netwatch-export|netwatch-probe-once|nat-stun-probe|*-status|*-status-*|*-get|*-list|*-check|*-audit|*-info|*-discover|*-fingerprints|*-stations|*-processes|*-logs|*-log|*-telemetry|*-qr|features|fast-targets|speedtest-result|autowan-can-convert|autowan-can-convert-wan|speedify-user)
+		sqm-resource-plan|pppoe-xray|dns-turbo-benchmark|wireguard-client-conf-get|netwatch-history|netwatch-export|netwatch-probe-once|nat-stun-probe|*-status|*-status-*|*-get|*-list|*-check|*-audit|*-info|*-discover|*-fingerprints|*-stations|*-processes|*-logs|*-log|*-telemetry|*-qr|features|fast-targets|speedtest-result|autowan-can-convert|autowan-can-convert-wan|speedify-user)
 			return 0
 			;;
 		profile|feature-dev-mode|feature-menu-policy|ksmbd-control|nlbwmon-action)

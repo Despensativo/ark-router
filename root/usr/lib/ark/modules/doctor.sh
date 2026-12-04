@@ -42,7 +42,7 @@ ark_doctor_audit() {
 	local s s_mtu real_phys_mtu real_ppp_mtu expected_ppp_mtu probed_ppp_mtu mtu_defect mtu_err_msg has_ppe flow_offload mwan_active_count w
 	local flow_offload_hw dnsmasq_pid lease_file lease_count dhcp_ignore sat_sqm_active sat_mwan_active igmp_cfg igmp_dev real_igmp has_uci_mesh sec
 	local orphan_mesh iface legacy_rules fw_user_file fw_user_has_iptables upnp_is_legacy sqm_is_legacy culprit q_dir has_zombie_dhcp has_bad_wan6_dev has_wan6_configured
-	local dev="" parent_wan="" seen_wan6_parents="" v6_mode="" missing_wan6="" lan_cur_ra="" ipv6_mode_chk="" lan_ra_prefer_old="" has_managed_ra="" flg="" lan_slaac_active="" lan_wan_pfx_conflict=""
+	local dev="" parent_wan="" seen_wan6_parents="" v6_mode="" missing_wan6="" lan_cur_ra="" ipv6_mode_chk="" has_managed_ra="" flg="" lan_slaac_active="" lan_wan_pfx_conflict=""
 	local pfx mac_collision_found mac_collision_dev mac_collision_val wan_macs w_iface w_dev w_mac d_sec lan_ports p_mac p_mac_lower
 	local pio_chk_f pio_chk_p _act_pfx _sqm_active _doh_running _doh_match
 	local wm rogue_netdev_found t ipv6_mode wan_has_ipv6 wan6_proto lan_ra lan_dhcpv6 filter_aaaa relay expected_service wan_masq6
@@ -468,10 +468,14 @@ ark_doctor_audit() {
 			mtu_defect=0
 			mtu_err_msg=""
 
+			local _is_swcfg=0
+			if is_swconfig || uci -q show network 2>/dev/null | grep -q "=switch_vlan$"; then
+				_is_swcfg=1
+			fi
 			if [ "$dev_sec_count" -gt 1 ]; then
 				mtu_defect=1
 				mtu_err_msg="Detectadas $dev_sec_count secoes device duplicadas para a porta $phys_dev."
-			elif [ "$dev_sec_count" -eq 0 ] || [ "$dev_has_non_1508" = 1 ]; then
+			elif { [ "$dev_sec_count" -eq 0 ] && [ "$_is_swcfg" = 0 ]; } || [ "$dev_has_non_1508" = 1 ]; then
 				mtu_defect=1
 				mtu_err_msg="Porta fisica $phys_dev nao possui mtu=1508 em config device."
 			elif [ -n "$real_phys_mtu" ] && [ "$real_phys_mtu" -lt 1508 ] 2>/dev/null; then
@@ -526,10 +530,7 @@ ark_doctor_audit() {
 	fi
 
 	has_ppe=0
-	if [ -e /sys/kernel/debug/ppe0 ] || [ -e /sys/kernel/debug/ppe1 ] || [ -d /sys/devices/platform/soc/15010000.wed ] || \
-	   grep -qiE 'mt7981|mt7986|mt7988|mt7621|mt7622|filogic|ipq5332|ipq807x|ipq6018|ipq5018|ipq9574|qualcomm|predator connect t7' /tmp/sysinfo/board_name /tmp/sysinfo/model "${ARK_ROOT}/tmp/sysinfo/board_name" "${ARK_ROOT}/tmp/sysinfo/model" 2>/dev/null; then
-		has_ppe=1
-	fi
+	ark_has_ppe_offload && has_ppe=1
 
 	# 5. Checagem de Conflitos: Flow Offloading vs SQM vs Multi-WAN vs Limites por Dispositivo vs Modo AP/HUB
 	flow_offload="$(uci -q get firewall.@defaults[0].flow_offloading || echo 0)"
@@ -948,18 +949,17 @@ ark_doctor_audit() {
 	if [ "$lan_cur_ra" = "disabled" ] || [ "$ipv6_mode_chk" = "ipv4_only" ] || ark_is_satellite_or_ap; then
 		add_check "Depreciação IPv6 (RFC 9096)" "OK" "Modo IPv4 Puro ou Modo Ponte ativo (anúncios locais desativados)."
 	else
-		lan_ra_prefer_old="$($uci_cmd get dhcp.lan.ra_prefer_old || echo 1)"
-		if [ "$lan_ra_prefer_old" != "0" ]; then
+		if ! ark_rfc9096_odhcpd_ok; then
 			if [ "$auto_fix" = 1 ]; then
-				$uci_cmd set dhcp.lan.ra_prefer_old='0'
+				ark_sync_rfc9096_odhcpd
 				$uci_cmd commit dhcp
 				fixes_applied=$((fixes_applied + 1))
-				add_check "Depreciação IPv6 (RFC 9096)" "FIXED" "ra_prefer_old configurado para 0 (eliminação imediata de prefixos fantasmas)."
+				add_check "Depreciação IPv6 (RFC 9096)" "FIXED" "RFC 9096 configurado no odhcpd (piodir, max_preferred_lifetime=45m, max_valid_lifetime=90m)."
 			else
-				add_check "Depreciação IPv6 (RFC 9096)" "WARN" "ra_prefer_old não está ativo (aparelhos podem reter IPs antigos em trocas de PPPoE)."
+				add_check "Depreciação IPv6 (RFC 9096)" "WARN" "Opções RFC 9096 (max_preferred_lifetime/max_valid_lifetime/piodir) ausentes no odhcpd (aparelhos podem reter IPs antigos em trocas de PPPoE)."
 			fi
 		else
-			add_check "Depreciação IPv6 (RFC 9096)" "OK" "Depreciação ativa no odhcpd (SLAAC limpa prefixos antigos automaticamente)."
+			add_check "Depreciação IPv6 (RFC 9096)" "OK" "Depreciação RFC 9096 ativa no odhcpd (piodir + max_preferred_lifetime 45m / max_valid_lifetime 90m)."
 		fi
 	fi
 
@@ -1269,7 +1269,7 @@ ark_doctor_audit() {
 						$uci_cmd set dhcp.lan.dhcpv6='server'
 						$uci_cmd set dhcp.lan.ndp='disabled'
 					fi
-					$uci_cmd set dhcp.lan.ra_prefer_old='0'
+					ark_sync_rfc9096_odhcpd
 					$uci_cmd delete dhcp.@dnsmasq[0].filter_aaaa 2>/dev/null || true
 					$uci_cmd set equipe_dashboard.ipv6=ipv6
 					$uci_cmd set equipe_dashboard.ipv6.mode="$ipv6_mode"
@@ -2389,17 +2389,26 @@ EOF
 				fi
 			fi
 		fi
-		# Ensure raw PPPoE physical interface (eth1 / wan_modem) has stray Link-Local IPv6 disabled
-		if [ "$($uci_cmd get network.wan.proto 2>/dev/null)" = "pppoe" ]; then
-			local raw_wan_dev="$($uci_cmd get network.wan.device 2>/dev/null || $uci_cmd get network.wan.ifname 2>/dev/null || echo '')"
+		# Ensure raw PPPoE physical/VLAN interfaces (wan, wan2+ and *_modem) have stray Link-Local IPv6 disabled
+		local ppp_w raw_wan_dev raw_wan_parent modem_dirty=0
+		for ppp_w in $($uci_cmd show network 2>/dev/null | sed -n 's/^network\.\(wan[0-9]*\)=interface$/\1/p'); do
+			[ "$($uci_cmd get "network.${ppp_w}.proto" 2>/dev/null)" = "pppoe" ] || continue
+			raw_wan_dev="$($uci_cmd get "network.${ppp_w}.device" 2>/dev/null || $uci_cmd get "network.${ppp_w}.ifname" 2>/dev/null || echo '')"
 			if [ -n "$raw_wan_dev" ] && [ "$auto_fix" = 1 ]; then
-				sysctl -q -w "net.ipv6.conf.${raw_wan_dev}.disable_ipv6=1" 2>/dev/null || true
-				if [ -n "$($uci_cmd get network.wan_modem 2>/dev/null)" ] && [ "$($uci_cmd get network.wan_modem.ipv6 2>/dev/null)" != "0" ]; then
-					$uci_cmd set network.wan_modem.ipv6='0'
-					$uci_cmd commit network 2>/dev/null || true
+				[ -z "$root_prefix" ] && sysctl -q -w "net.ipv6.conf.${raw_wan_dev}.disable_ipv6=1" 2>/dev/null || true
+				case "$raw_wan_dev" in
+					*.*)
+						raw_wan_parent="${raw_wan_dev%%.*}"
+						[ -z "$root_prefix" ] && [ -n "$raw_wan_parent" ] && sysctl -q -w "net.ipv6.conf.${raw_wan_parent}.disable_ipv6=1" 2>/dev/null || true
+						;;
+				esac
+				if [ -n "$($uci_cmd get "network.${ppp_w}_modem" 2>/dev/null)" ] && [ "$($uci_cmd get "network.${ppp_w}_modem.ipv6" 2>/dev/null)" != "0" ]; then
+					$uci_cmd set "network.${ppp_w}_modem.ipv6=0"
+					modem_dirty=1
 				fi
 			fi
-		fi
+		done
+		[ "$modem_dirty" = "1" ] && $uci_cmd commit network 2>/dev/null || true
 	fi
 
 	irq_running=0

@@ -1,0 +1,176 @@
+From: ARK Router <dev@arkrouter.local>
+Subject: [PATCH] net: ppp: lockless single-channel xmit fastpath for PPPoE
+
+Standard single-channel FTTH PPPoE interfaces do not use multilink, VJ
+header compression, BSD/Deflate compression, or BPF packet filters, yet
+`ppp_start_xmit()` serializes every outgoing packet on `ppp->wlock` and
+`pch->downl` spinlocks.
+
+This patch adds an RCU-protected `fast_pch` pointer on `struct ppp`:
+  - `ppp->n_channels == 1`
+  - `!(ppp->flags & (SC_MULTILINK | SC_COMP_TCP | SC_LOOP_TRAFFIC))`
+  - `!(ppp->xstate & SC_COMP_RUN)`
+  - `!ppp->vj && !ppp->xc_state && !ppp->pass_filter && !ppp->active_filter`
+  - `(pch->chan->flags & PPP_CHAN_DIRECT_XMIT)` (set on `pppoe_chan_ops`)
+
+Stats on the fastpath reuse `dev->tstats` (`NETDEV_PCPU_STAT_TSTATS` already
+allocated by netdev core and read by upstream `ppp_get_stats64()` via
+`dev_fetch_sw_netstats()`), preserving all RX and slowpath TX counters.
+Teardown and ioctl state transitions clear `fast_pch` under `ppp_lock(ppp)`
+and invoke `synchronize_rcu()` strictly AFTER `ppp_unlock(ppp)` (never inside
+spinlocks).
+
+Target: OpenWrt 24.10 / 25.x (Linux 6.6 / 6.12+; validate with CONFIG_LOCKDEP)
+--- a/include/linux/ppp_channel.h
++++ b/include/linux/ppp_channel.h
+@@ -26,9 +26,12 @@ struct ppp_channel_ops {
+ 	int	(*ioctl)(struct ppp_channel *, unsigned int, unsigned long);
+ };
+ 
++#define PPP_CHAN_DIRECT_XMIT	BIT(0)
++
+ struct ppp_channel {
+ 	void		*private;	/* channel private data */
+ 	const struct ppp_channel_ops *ops; /* operations for this channel */
++	unsigned int	flags;		/* PPP_CHAN_* capability flags */
+ 	int		mtu;		/* max transmit packet size */
+ 	int		hdrlen;		/* amount of headroom channel needs */
+ 	void		*ppp;		/* opaque reference to private unit */
+--- a/drivers/net/ppp/pppoe.c
++++ b/drivers/net/ppp/pppoe.c
+@@ -683,6 +683,7 @@ static int pppoe_connect(struct socket *sock, struct sockaddr *uservaddr,
+ 		po->chan.hdrlen = (dev->hard_header_len +
+ 				   sizeof(struct pppoe_hdr));
+ 		po->chan.private = sk;
++		po->chan.flags = PPP_CHAN_DIRECT_XMIT;
+ 		po->chan.ops = &pppoe_chan_ops;
+ 
+ 		error = ppp_register_net_channel(dev_net(dev), &po->chan);
+--- a/drivers/net/ppp/ppp_generic.c
++++ b/drivers/net/ppp/ppp_generic.c
+@@ -162,6 +162,7 @@ struct ppp {
+ 	int		n_channels;	/* how many channels are attached 54 */
+ 	spinlock_t	rlock;		/* lock for receive side 58 */
+ 	spinlock_t	wlock;		/* lock for transmit side 5c */
++	struct channel __rcu *fast_pch;	/* lockless single-channel TX fastpath */
+ 	int		mru;		/* max receive unit 60 */
+ 	unsigned int	flags;		/* control bits 64 */
+ 	unsigned int	xstate;		/* transmit state bits 68 */
+@@ -260,6 +261,40 @@ static DEFINE_MUTEX(ppp_mutex);
+ static atomic_t ppp_unit_count = ATOMIC_INIT(0);
+ static atomic_t channel_count = ATOMIC_INIT(0);
+ 
++static inline bool ppp_fast_xmit_eligible(const struct ppp *ppp,
++					  const struct channel *pch)
++{
++	if (!pch || !pch->chan || !pch->chan->ops || !pch->chan->ops->start_xmit)
++		return false;
++	if (!(pch->chan->flags & PPP_CHAN_DIRECT_XMIT))
++		return false;
++	if (ppp->n_channels != 1)
++		return false;
++	if (ppp->flags & (SC_MULTILINK | SC_COMP_TCP | SC_LOOP_TRAFFIC))
++		return false;
++	if (ppp->xstate & SC_COMP_RUN)
++		return false;
++	if (ppp->vj || ppp->xc_state || ppp->pass_filter || ppp->active_filter)
++		return false;
++	return true;
++}
++
++/* Caller must hold ppp_lock(ppp). Synchronize outside spinlocks if true. */
++static bool ppp_sync_fast_pch_locked(struct ppp *ppp)
++{
++	struct channel *prev = rcu_dereference_protected(ppp->fast_pch, 1);
++	struct channel *next = NULL;
++
++	if (ppp->n_channels == 1 && !list_empty(&ppp->channels)) {
++		next = list_first_entry(&ppp->channels, struct channel, clist);
++		if (!ppp_fast_xmit_eligible(ppp, next))
++			next = NULL;
++	}
++	if (prev != next)
++		rcu_assign_pointer(ppp->fast_pch, next);
++	return prev && !next;
++}
++
+ /* Translates a PPP protocol number to a NP index (NP == network protocol) */
+ static inline int proto_to_npindex(int proto)
+ {
+@@ -1497,6 +1532,37 @@ ppp_start_xmit(struct sk_buff *skb, struct net_device *dev)
+ 		goto outf;
+ 	}
+ 
++	if (likely(!READ_ONCE(ppp->closing) &&
++		   !READ_ONCE(ppp->xmit_pending) &&
++		   skb_queue_empty_lockless(&ppp->file.xq))) {
++		struct channel *pch;
++
++		rcu_read_lock();
++		pch = rcu_dereference(ppp->fast_pch);
++		if (likely(pch && !READ_ONCE(ppp->xmit_pending))) {
++			struct ppp_channel *chan = READ_ONCE(pch->chan);
++			int hdrlen = chan ? chan->hdrlen : 0;
++			unsigned int pkt_len = skb->len;
++			unsigned long now = jiffies;
++
++			if (likely(chan && chan->ops && chan->ops->start_xmit &&
++				   !skb_cow_head(skb, hdrlen))) {
++				if (READ_ONCE(ppp->last_xmit) != now)
++					WRITE_ONCE(ppp->last_xmit, now);
++				if (chan->ops->start_xmit(chan, skb)) {
++					dev_sw_netstats_tx_add(dev, 1, pkt_len);
++					rcu_read_unlock();
++					return NETDEV_TX_OK;
++				}
++				/* Channel busy: fall back to queued slowpath */
++				rcu_read_unlock();
++				goto slowpath;
++			}
++		}
++		rcu_read_unlock();
++	}
++
++slowpath:
+ 	/* try to do packet compression and send through active channel */
+ 	skb_queue_tail(&ppp->file.xq, skb);
+ 	ppp_xmit_process(ppp, NULL);
+@@ -2980,9 +3046,14 @@ static int ppp_connect_channel(struct channel *pch, int unit)
+ {
+ 	struct ppp *ppp;
+ 	int ret = -ENXIO;
++	bool need_sync = false;
+ 	int hdrlen;
+ 
+ 	mutex_lock(&ppp_mutex);
+@@ -3002,8 +3073,11 @@ static int ppp_connect_channel(struct channel *pch, int unit)
+ 	list_add_rcu(&pch->clist, &ppp->channels);
+ 	++ppp->n_channels;
+ 	pch->ppp = ppp;
++	need_sync = ppp_sync_fast_pch_locked(ppp);
+ 	refcount_inc(&ppp->file.refcnt);
+ 	ppp_unlock(ppp);
++	if (need_sync)
++		synchronize_rcu();
+ 	ret = 0;
+ 
+  outl:
+@@ -3023,11 +3097,18 @@ ppp_disconnect_channel(struct channel *pch)
+ 	ppp = pch->ppp;
+ 	pch->ppp = NULL;
+ 	if (ppp) {
++		bool need_sync;
++
+ 		/* remove it from the ppp unit's list */
+ 		ppp_lock(ppp);
+ 		list_del_rcu(&pch->clist);
+ 		--ppp->n_channels;
++		need_sync = rcu_access_pointer(ppp->fast_pch) != NULL;
++		rcu_assign_pointer(ppp->fast_pch, NULL);
+ 		ppp_unlock(ppp);
++		/* Wait for lockless TX readers outside spinlocks before dropping ref/freeing */
++		if (need_sync)
++			synchronize_rcu();
+ 		if (atomic_dec_and_test(&ppp->file.refcnt))
+ 			ppp_destroy_interface(ppp);
+ 	}

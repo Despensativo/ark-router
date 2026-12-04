@@ -344,6 +344,40 @@ ark_hw_apply_budget_usecs() {
 	sysctl -n net.core.netdev_budget_usecs 2>/dev/null || printf '%s\n' "$target"
 }
 
+# Apply txqueuelen, GSO, and GRO size caps via independent ip link calls
+# so kernels <= 6.2 without gro_ipv4_max_size/gso_ipv4_max_size never abort gso_max_size or txqueuelen.
+# Usage: ark_hw_apply_gso_gro_caps <dev> [gro_sz] [gso_sz] [txq]
+ark_hw_apply_gso_gro_caps() {
+	local dev="$1"
+	local gro_sz="${2:-}"
+	local gso_sz="${3:-}"
+	local txq="${4:-}"
+	local allow_ip=0
+
+	[ -n "$dev" ] || return 0
+	command -v ip >/dev/null 2>&1 || return 0
+	if [ -z "${ARK_ROOT:-}" ]; then
+		allow_ip=1
+	else
+		case "$(command -v ip 2>/dev/null)" in
+			"${ARK_ROOT}"*|/tmp/*|/var/folders/*) allow_ip=1 ;;
+		esac
+	fi
+	[ "$allow_ip" -eq 1 ] || return 0
+
+	if [ -n "$txq" ]; then
+		ip link set dev "$dev" txqueuelen "$txq" 2>/dev/null || true
+	fi
+	if [ -n "$gso_sz" ]; then
+		ip link set dev "$dev" gso_max_size "$gso_sz" 2>/dev/null || true
+		ip link set dev "$dev" gso_ipv4_max_size "$gso_sz" 2>/dev/null || true
+	fi
+	if [ -n "$gro_sz" ]; then
+		ip link set dev "$dev" gro_max_size "$gro_sz" 2>/dev/null || true
+		ip link set dev "$dev" gro_ipv4_max_size "$gro_sz" 2>/dev/null || true
+	fi
+}
+
 # Apply unified GRO/GSO/NAPI settings to a single interface without cross-script clobbering
 ark_hw_apply_iface_latency() {
 	local iface="$1"
@@ -366,21 +400,13 @@ ark_hw_apply_iface_latency() {
 			# Virtual PPPoE tunnel has no hardware NAPI poll loop: always zero flush/defer
 			[ -w "$iface_dir/gro_flush_timeout" ] && echo 0 > "$iface_dir/gro_flush_timeout" 2>/dev/null || true
 			[ -w "$iface_dir/napi_defer_hard_irqs" ] && echo 0 > "$iface_dir/napi_defer_hard_irqs" 2>/dev/null || true
-			if [ -z "$root_prefix" ]; then
-				ethtool -K "$iface" rx-gro-list off 2>/dev/null || true
-				ethtool -K "$iface" rx-udp-gro-forwarding on 2>/dev/null || true
-				ip link set dev "$iface" txqueuelen 128 \
-					gro_max_size "$eff_gro" gro_ipv4_max_size "$eff_gro" \
-					gso_max_size "$eff_gso" gso_ipv4_max_size "$eff_gso" 2>/dev/null || true
-			fi
+			ark_hw_apply_gso_gro_caps "$iface" "" "$eff_gso" 128
 			;;
 		ifb*)
 			if [ -z "$root_prefix" ]; then
 				ethtool -K "$iface" rx-gro-list off 2>/dev/null || true
-				ip link set dev "$iface" txqueuelen 1000 \
-					gro_max_size "$ARK_GRO_CAP" gro_ipv4_max_size "$ARK_GRO_CAP" \
-					gso_max_size "$ARK_GRO_CAP" gso_ipv4_max_size "$ARK_GRO_CAP" 2>/dev/null || true
 			fi
+			ark_hw_apply_gso_gro_caps "$iface" "$ARK_GRO_CAP" "$ARK_GRO_CAP" 1000
 			;;
 		eth*|lan*|en*|igb*|ixgbe*|i40e*|igc*|wan*|sfp*)
 			# Bridge-enslaved LAN ports (including a remapped 2.5G/10G physical WAN moved to LAN) keep 64KB GRO/GSO for intranet wire speed
@@ -394,11 +420,8 @@ ark_hw_apply_iface_latency() {
 				ethtool -K "$iface" gro on gso on 2>/dev/null || true
 				ethtool -K "$iface" rx-gro-list off 2>/dev/null || true
 				ethtool -K "$iface" rx-udp-gro-forwarding on 2>/dev/null || true
-				ip link set dev "$iface" txqueuelen 1000 2>/dev/null || true
-				ip link set dev "$iface" \
-					gro_max_size "$eff_gro" gro_ipv4_max_size "$eff_gro" \
-					gso_max_size "$eff_gso" gso_ipv4_max_size "$eff_gso" 2>/dev/null || true
 			fi
+			ark_hw_apply_gso_gro_caps "$iface" "$eff_gro" "$eff_gso" 1000
 			;;
 	esac
 }
@@ -1051,7 +1074,7 @@ ark_hw_collect_offload_telemetry() {
 		[ -r "$ppe_dir/txinfo" ] && ARK_WED_DEBUG_PRESENT=true
 	done
 
-	for ppe_dir in "${root_prefix}/sys/kernel/debug"/ppe*; do
+	for ppe_dir in "${root_prefix}/sys/kernel/debug"/ppe* "${root_prefix}/sys/kernel/debug/mtk_ppe"; do
 		[ -r "$ppe_dir/entries" ] || continue
 		ARK_PPE_PRESENT=true
 		bnd="$(grep -c "BND" "$ppe_dir/entries" 2>/dev/null || echo 0)"
@@ -1126,7 +1149,7 @@ ark_hw_apply_xps_all() {
 				done
 				continue
 				;;
-			eth*|lan*|en*|igb*|ixgbe*|i40e*|igc*|wan*|ifb*)
+			eth*|lan*|en*|igb*|ixgbe*|i40e*|igc*|wan*|sfp*|ifb*)
 				tx_q="$(ark_hw_netdev_tx_queues "$ifn")"
 				if [ "$tx_q" -le 1 ] 2>/dev/null; then
 					for q_dir in "$ifd"/queues/tx-*/xps_cpus; do
@@ -1198,6 +1221,90 @@ ark_hw_apply_rps_all() {
 	done
 
 	ark_hw_apply_xps_all
+	ark_hw_sync_pppoe_parent_rxhash
+}
+
+# Disable hardware rxhash on physical PPPoE parents when pppoe-* uses software RPS
+# so stale outer L2/PPPoE NIC hashes never collapse inner IPv4/IPv6 flows onto 1 CPU.
+ark_hw_sync_pppoe_parent_rxhash() {
+	local root_prefix="${ARK_ROOT:-}"
+	local allow_eth=0 sec proto auto_val wan1_dis wdev phys_dev
+	local ppp_dev rq rv has_rps=0 active_devs=" " feat_line sf
+
+	command -v ethtool >/dev/null 2>&1 || return 0
+	if [ -z "$root_prefix" ]; then
+		allow_eth=1
+	else
+		case "$(command -v ethtool 2>/dev/null)" in
+			"${root_prefix}"*|/tmp/*|/var/folders/*) allow_eth=1 ;;
+		esac
+	fi
+	[ "$allow_eth" -eq 1 ] || return 0
+
+	wan1_dis="$(_ark_hw_uci get network.ark_ports.wan1_disabled || echo 0)"
+	for sec in $(_ark_hw_uci show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=interface$/\1/p'); do
+		case "$sec" in
+			wan|wan[0-9]*|wwan*) ;;
+			*) continue ;;
+		esac
+		proto="$(_ark_hw_uci get "network.${sec}.proto" || echo '')"
+		[ "$proto" = "pppoe" ] || continue
+		auto_val="$(_ark_hw_uci get "network.${sec}.auto" || echo 1)"
+		[ "$auto_val" = "0" ] && continue
+		[ "$sec" = "wan" ] && [ "$wan1_dis" = "1" ] && continue
+
+		ppp_dev="pppoe-${sec}"
+		[ -d "${root_prefix}/sys/class/net/${ppp_dev}" ] || continue
+		has_rps=0
+		for rq in "${root_prefix}/sys/class/net/${ppp_dev}"/queues/rx-*/rps_cpus; do
+			[ -r "$rq" ] || continue
+			rv="$(cat "$rq" 2>/dev/null | tr -d '0,\n\r ')"
+			if [ -n "$rv" ]; then
+				has_rps=1
+				break
+			fi
+		done
+		[ "$has_rps" -eq 1 ] || continue
+
+		wdev="$(_ark_hw_uci get "network.${sec}.device" || _ark_hw_uci get "network.${sec}.ifname" || echo '')"
+		[ -n "$wdev" ] || continue
+		phys_dev="$(ark_hw_resolve_phys_dev "$wdev")"
+		[ -n "$phys_dev" ] && [ -d "${root_prefix}/sys/class/net/${phys_dev}" ] || continue
+
+		case "$active_devs" in
+			*" $phys_dev "*) ;;
+			*) active_devs="${active_devs}${phys_dev} " ;;
+		esac
+
+		feat_line="$(ethtool -k "$phys_dev" 2>/dev/null | grep -E '^[[:space:]]*receive-hashing:' | head -n 1 || true)"
+		case "$feat_line" in
+			*receive-hashing:*on*)
+				case "$feat_line" in
+					*"[fixed]"*) ;;
+					*)
+						mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+						printf 'on\n' > "${root_prefix}/tmp/ark_rxhash_${phys_dev}.saved"
+						ethtool -K "$phys_dev" rxhash off >/dev/null 2>&1 || true
+						;;
+				esac
+				;;
+		esac
+	done
+
+	for sf in "${root_prefix}/tmp"/ark_rxhash_*.saved; do
+		[ -f "$sf" ] || continue
+		phys_dev="${sf##*/}"
+		phys_dev="${phys_dev#ark_rxhash_}"
+		phys_dev="${phys_dev%.saved}"
+		[ -n "$phys_dev" ] || continue
+		case "$active_devs" in
+			*" $phys_dev "*) continue ;;
+		esac
+		if [ -d "${root_prefix}/sys/class/net/${phys_dev}" ]; then
+			ethtool -K "$phys_dev" rxhash on >/dev/null 2>&1 || true
+		fi
+		rm -f "$sf" 2>/dev/null || true
+	done
 }
 
 # Synchronizes network.globals.packet_steering and /etc/init.d/packet_steering with user preference
@@ -1256,4 +1363,140 @@ ark_sync_packet_steering() {
 		fi
 		ark_hw_apply_rps_all
 	fi
+}
+
+_ark_write_hybrid_ft_nft() {
+	local nft_file="$1" devs_str="$2" nft_devs="" d
+	for d in $devs_str; do
+		nft_devs="${nft_devs:+${nft_devs}, }\"${d}\""
+	done
+	cat > "$nft_file" <<EOF
+table inet ark_hybrid_ft {
+	flowtable ark_ft {
+		hook ingress priority 0;
+		devices = { ${nft_devs} };
+		counter;
+	}
+
+	chain ark_selective_offload {
+		type filter hook forward priority filter - 5; policy accept;
+		ct mark & 0x000000ff == 0x000000a0 return
+		ct mark & 0x000000ff == 0x000000a2 return
+		ct mark & 0x000000ff == 0x00000088 return
+		ip dscp != cs0 return
+		ip6 dscp != cs0 return
+		tcp flags & (syn | fin | rst) != 0 return
+		meta l4proto { tcp, udp } ct bytes > 262144 flow add @ark_ft
+	}
+}
+EOF
+}
+
+# Sync selective hybrid software flowtable for bulk elephant flows alongside SQM/CAKE.
+ark_sync_hybrid_flow_offload() {
+	local root_prefix="${ARK_ROOT:-}"
+	local nft_file="${root_prefix}/tmp/ark-hybrid-offload.nft"
+	local lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
+	local fw4_ok=1 hybrid_en mwan_cnt=0 msec fullcone_on=0 fc_mode dev_limits=0
+	local wan_devs d dev_list="" base_dev_list="" ifd br_d brif_p allow_nft=0
+
+	if [ -f "${lib_dir}/common.sh" ] && ! command -v is_fw4 >/dev/null 2>&1; then
+		. "${lib_dir}/common.sh" 2>/dev/null || true
+	fi
+	if command -v is_fw4 >/dev/null 2>&1; then
+		is_fw4 || fw4_ok=0
+	elif ! command -v fw4 >/dev/null 2>&1 && [ ! -x "${root_prefix}/sbin/fw4" ]; then
+		fw4_ok=0
+	fi
+
+	hybrid_en="$(_ark_hw_uci get equipe_perf.settings.hybrid_flow_offload || echo 0)"
+	if [ "$fw4_ok" -eq 1 ] && [ "$hybrid_en" = "1" ] && \
+	   _ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
+		if [ -f "${root_prefix}/etc/config/mwan3" ] || { [ -z "$root_prefix" ] && [ -f /etc/config/mwan3 ]; }; then
+			for msec in $(_ark_hw_uci show mwan3 2>/dev/null | sed -n 's/^mwan3\.\([^.=]*\)=interface$/\1/p'); do
+				[ "$(_ark_hw_uci get "mwan3.${msec}.enabled" || echo 0)" = "1" ] && mwan_cnt=$((mwan_cnt + 1))
+			done
+		fi
+
+		fc_mode="$(_ark_hw_uci get firewall.@defaults[0].fullcone || echo 0)"
+		case "$fc_mode" in
+			1|2) fullcone_on=1 ;;
+		esac
+		if [ "$fullcone_on" -eq 0 ]; then
+			if command -v ark_einat_active >/dev/null 2>&1 && ark_einat_active; then
+				fullcone_on=1
+			elif [ "$(_ark_hw_uci get einat.global.enabled || echo 0)" = "1" ]; then
+				fullcone_on=1
+			fi
+		fi
+
+		if _ark_hw_uci show equipe_devices 2>/dev/null | grep -Eq "\.(dl_kbps|ul_kbps)='[1-9]"; then
+			dev_limits=1
+		fi
+
+		if [ "$mwan_cnt" -lt 2 ] && [ "$fullcone_on" -eq 0 ] && [ "$dev_limits" -eq 0 ]; then
+			wan_devs="$(ark_hw_list_wan_phys_devs)"
+			for d in $wan_devs; do
+				[ -d "${root_prefix}/sys/class/net/${d}" ] || continue
+				case " $dev_list " in
+					*" $d "*) ;;
+					*) dev_list="${dev_list:+$dev_list }$d" ;;
+				esac
+			done
+			if [ -d "${root_prefix}/sys/class/net/br-lan" ]; then
+				dev_list="${dev_list:+$dev_list }br-lan"
+			fi
+			base_dev_list="$dev_list"
+			for br_d in "${root_prefix}/sys/class/net"/br-*; do
+				[ -d "$br_d/brif" ] || continue
+				case "${br_d##*/}" in br-wan*) continue ;; esac
+				for brif_p in "$br_d"/brif/*; do
+					[ -e "$brif_p" ] || continue
+					d="${brif_p##*/}"
+					[ -d "${root_prefix}/sys/class/net/${d}" ] || continue
+					case "$d" in
+						lo|veth*|teql*|ifb*|wg*|tun*|tap*) continue ;;
+					esac
+					case " $dev_list " in
+						*" $d "*) ;;
+						*) dev_list="${dev_list:+$dev_list }$d" ;;
+					esac
+				done
+			done
+			for ifd in "${root_prefix}/sys/class/net"/lan*; do
+				[ -d "$ifd" ] || continue
+				d="${ifd##*/}"
+				case " $dev_list " in
+					*" $d "*) ;;
+					*) dev_list="${dev_list:+$dev_list }$d" ;;
+				esac
+			done
+
+			if [ -n "$dev_list" ]; then
+				mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+				_ark_write_hybrid_ft_nft "$nft_file" "$dev_list"
+				if [ -z "$root_prefix" ] && command -v nft >/dev/null 2>&1; then
+					allow_nft=1
+				fi
+				if [ "$allow_nft" -eq 1 ]; then
+					if ! nft -c -f "$nft_file" >/dev/null 2>&1; then
+						if [ -n "$base_dev_list" ] && [ "$base_dev_list" != "$dev_list" ]; then
+							_ark_write_hybrid_ft_nft "$nft_file" "$base_dev_list"
+						fi
+					fi
+					if nft -c -f "$nft_file" >/dev/null 2>&1; then
+						nft delete table inet ark_hybrid_ft 2>/dev/null || true
+						nft -f "$nft_file" 2>/dev/null || true
+					fi
+				fi
+				return 0
+			fi
+		fi
+	fi
+
+	rm -f "$nft_file" 2>/dev/null || true
+	if [ -z "$root_prefix" ] && command -v nft >/dev/null 2>&1; then
+		nft delete table inet ark_hybrid_ft 2>/dev/null || true
+	fi
+	return 0
 }

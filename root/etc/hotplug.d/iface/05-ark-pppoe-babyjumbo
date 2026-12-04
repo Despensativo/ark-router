@@ -39,7 +39,12 @@ _ark_pppoe_ensure_parent_floor() {
 # Se modo manual foi configurado pelo usuario (1280 a 2000 bytes) ou MTU fixo definido na interface
 if [ "$mtu_mode" = "manual" ] && [ -n "$man_mtu" ] && [ "$man_mtu" -ge 1280 ] 2>/dev/null && [ "$man_mtu" -le 2000 ] 2>/dev/null; then
 	case "$DEVICE" in
-		pppoe-*) _ark_pppoe_ensure_parent_floor "$man_mtu" ;;
+		pppoe-*)
+			_ark_pppoe_ensure_parent_floor "$man_mtu"
+			if [ -z "${ARK_ROOT:-}" ] && [ -x /usr/sbin/ark-pppoe-padt ]; then
+				/usr/sbin/ark-pppoe-padt record "$INTERFACE" >/dev/null 2>&1 &
+			fi
+			;;
 	esac
 	cur_dev_mtu="$(cat "${ARK_ROOT:-}/sys/class/net/$DEVICE/mtu" 2>/dev/null || echo 0)"
 	if [ "$cur_dev_mtu" != "$man_mtu" ]; then
@@ -98,29 +103,41 @@ case "$DEVICE" in
 		;;
 esac
 
-[ -f /usr/lib/ark/common.sh ] && . /usr/lib/ark/common.sh
+if [ -z "${ARK_ROOT:-}" ] && [ -x /usr/sbin/ark-pppoe-padt ]; then
+	/usr/sbin/ark-pppoe-padt record "$INTERFACE" >/dev/null 2>&1 &
+fi
 
-command -v ark_ensure_wan_mtu_fix >/dev/null 2>&1 && ark_ensure_wan_mtu_fix
-
-dev_mtu="$(uci -q get "network.$INTERFACE.device_mtu")"
-req_mtu="$(uci -q get "network.$INTERFACE.mtu")"
-wan_dev="$(uci -q get "network.$INTERFACE.device" || uci -q get "network.$INTERFACE.ifname")"
+root_prefix="${ARK_ROOT:-}"
+uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
+dev_mtu="$($uci_cmd get "network.$INTERFACE.device_mtu")"
+req_mtu="$($uci_cmd get "network.$INTERFACE.mtu")"
+wan_dev="$($uci_cmd get "network.$INTERFACE.device" || $uci_cmd get "network.$INTERFACE.ifname")"
 
 # Se o usuario ou o limite do driver fixou o MTU abaixo de 1500 (ex: 1492), respeita L3 PPPoE em 1492 sem resetar o driver L2
 if [ -n "$req_mtu" ] && [ "$req_mtu" -lt 1500 ] 2>/dev/null; then
-	cur_ppp_mtu="$(cat "/sys/class/net/$DEVICE/mtu" 2>/dev/null || echo 0)"
-	[ "$cur_ppp_mtu" = "$req_mtu" ] || ip link set "$DEVICE" mtu "$req_mtu" 2>/dev/null || true
-	printf '%s\n' "$req_mtu" > "/tmp/ark-mtu-probed-$INTERFACE" 2>/dev/null || true
+	cur_ppp_mtu="$(cat "${root_prefix}/sys/class/net/$DEVICE/mtu" 2>/dev/null || echo 0)"
+	if [ "$cur_ppp_mtu" != "$req_mtu" ]; then
+		if [ -n "$root_prefix" ] && [ -w "${root_prefix}/sys/class/net/$DEVICE/mtu" ]; then
+			printf '%s\n' "$req_mtu" > "${root_prefix}/sys/class/net/$DEVICE/mtu" 2>/dev/null || true
+		else
+			ip link set "$DEVICE" mtu "$req_mtu" 2>/dev/null || true
+		fi
+	fi
+	printf '%s\n' "$req_mtu" > "${root_prefix}/tmp/ark-mtu-probed-$INTERFACE" 2>/dev/null || true
 	command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
-	command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ( sleep 2; ark_ipv6_prefix_hygiene ) >/dev/null 2>&1 &
+	if [ -z "$root_prefix" ]; then
+		command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ( sleep 2; ark_ipv6_prefix_hygiene ) >/dev/null 2>&1 &
+	fi
 	exit 0
 fi
 
 if [ "$dev_mtu" != "1508" ] || [ "$req_mtu" != "1500" ]; then
-	cur_ppp_mtu="$(cat "/sys/class/net/$DEVICE/mtu" 2>/dev/null || echo 1492)"
-	printf '%s\n' "$cur_ppp_mtu" > "/tmp/ark-mtu-probed-$INTERFACE" 2>/dev/null || true
+	cur_ppp_mtu="$(cat "${root_prefix}/sys/class/net/$DEVICE/mtu" 2>/dev/null || echo 1492)"
+	printf '%s\n' "$cur_ppp_mtu" > "${root_prefix}/tmp/ark-mtu-probed-$INTERFACE" 2>/dev/null || true
 	command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
-	command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ( sleep 2; ark_ipv6_prefix_hygiene ) >/dev/null 2>&1 &
+	if [ -z "$root_prefix" ]; then
+		command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ( sleep 2; ark_ipv6_prefix_hygiene ) >/dev/null 2>&1 &
+	fi
 	exit 0
 fi
 
@@ -135,13 +152,20 @@ if [ -n "$wan_dev" ] && command -v ark_ensure_phys_device_mtu >/dev/null 2>&1; t
 			export ARK_MUTATION_LOCK_HELD=1
 			export ARK_MUTATION_LOCK_PID="$$"
 		fi
-		uci -q delete "network.$INTERFACE.device_mtu"
-		uci -q set "network.$INTERFACE.mtu=1492"
-		uci commit network 2>/dev/null || true
+		$uci_cmd delete "network.$INTERFACE.device_mtu"
+		$uci_cmd set "network.$INTERFACE.mtu=1492"
+		uci ${root_prefix:+-c "$root_prefix/etc/config"} commit network 2>/dev/null || true
 		[ "$_bj_acquired_lock" = "1" ] && command -v ark_release_mutation_lock >/dev/null 2>&1 && ark_release_mutation_lock
-		printf '1492\n' > "/tmp/ark-mtu-probed-$INTERFACE" 2>/dev/null || true
+		if [ -n "$root_prefix" ] && [ -w "${root_prefix}/sys/class/net/$DEVICE/mtu" ]; then
+			printf '1492\n' > "${root_prefix}/sys/class/net/$DEVICE/mtu" 2>/dev/null || true
+		else
+			ip link set "$DEVICE" mtu 1492 2>/dev/null || true
+		fi
+		printf '1492\n' > "${root_prefix}/tmp/ark-mtu-probed-$INTERFACE" 2>/dev/null || true
 		command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
-		command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ( sleep 2; ark_ipv6_prefix_hygiene ) >/dev/null 2>&1 &
+		if [ -z "$root_prefix" ]; then
+			command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ( sleep 2; ark_ipv6_prefix_hygiene ) >/dev/null 2>&1 &
+		fi
 		exit 0
 	fi
 fi
@@ -149,9 +173,11 @@ fi
 # Sondagem inteligente assincrona (nao bloqueia o netifd):
 # 1. Respeita o teto LCP negociado pelo pppd com o BRAS da operadora (nunca forca 1500 se o BRAS recusou RFC 4638 e negociou 1492).
 # 2. Valida na fibra com flag Don't Fragment real (1500 -> 1492 -> 1480 -> 1460 -> 1420) e sincroniza TCP MSS (rt mtu) + IPv6 RA MTU (ra_mtu).
-(
-	sleep 1
-	lcp_mtu="$(cat "/sys/class/net/$DEVICE/mtu" 2>/dev/null || echo 1492)"
+_ark_pppoe_probe_worker() {
+	[ "${ARK_PPPOE_PROBE_SYNC:-0}" = "1" ] || sleep 1
+	local lcp_mtu probe_target host best_mtu found_mtu has_tr has_df_ping cand payload
+	local probe_v6_target v6_mtu cur_k_mtu
+	lcp_mtu="$(cat "${root_prefix}/sys/class/net/$DEVICE/mtu" 2>/dev/null || echo 1492)"
 	case "$lcp_mtu" in ''|*[!0-9]*) lcp_mtu=1492 ;; esac
 
 	probe_target=""
@@ -163,10 +189,14 @@ fi
 	done
 
 	best_mtu="$lcp_mtu"
+	found_mtu=""
 	if [ -n "$probe_target" ]; then
-		found_mtu=""
 		has_tr=0
+		has_df_ping=0
 		command -v traceroute >/dev/null 2>&1 && has_tr=1
+		if [ "$has_tr" != "1" ] && ping -4 -M 'do' -c 1 -W 1 127.0.0.1 >/dev/null 2>&1; then
+			has_df_ping=1
+		fi
 		for cand in 1500 1492 1480 1460 1420; do
 			# Nao testa acima do MRU/MTU que o BRAS da operadora aceitou no LCP
 			[ "$cand" -le "$lcp_mtu" ] || continue
@@ -177,21 +207,69 @@ fi
 					found_mtu="$cand"
 					break
 				fi
-			elif ping -4 -M 'do' -I "$DEVICE" -s "$payload" -c 2 -W 1 "$probe_target" >/dev/null 2>&1; then
-				found_mtu="$cand"
-				break
-			elif ping -4 -I "$DEVICE" -s "$payload" -c 2 -W 1 "$probe_target" >/dev/null 2>&1; then
+			elif [ "$has_df_ping" = "1" ] && ping -4 -M 'do' -I "$DEVICE" -s "$payload" -c 2 -W 1 "$probe_target" >/dev/null 2>&1; then
 				found_mtu="$cand"
 				break
 			fi
 		done
-		[ -n "$found_mtu" ] && best_mtu="$found_mtu"
 	fi
 
-	printf '%s\n' "$best_mtu" > "/tmp/ark-mtu-probed-$INTERFACE" 2>/dev/null || true
-	cur_k_mtu="$(cat "/sys/class/net/$DEVICE/mtu" 2>/dev/null || echo 0)"
+	if [ -n "$found_mtu" ]; then
+		best_mtu="$found_mtu"
+	elif [ "$lcp_mtu" -gt 1492 ] 2>/dev/null; then
+		best_mtu=1492
+	fi
+
+	# Sonda IPv6 opcional quando traceroute6 existir e houver endereco IPv6 global ativo em $DEVICE
+	if command -v traceroute6 >/dev/null 2>&1 && ip -6 -o addr show dev "$DEVICE" scope global 2>/dev/null | grep -q 'inet6'; then
+		probe_v6_target=""
+		for host in 2606:4700:4700::1111 2001:4860:4860::8888 2620:fe::fe; do
+			if ping -6 -I "$DEVICE" -s 32 -c 1 -W 1 "$host" >/dev/null 2>&1; then
+				probe_v6_target="$host"
+				break
+			fi
+		done
+		if [ -n "$probe_v6_target" ]; then
+			v6_mtu=""
+			for cand in 1500 1492 1480 1460 1420 1280; do
+				[ "$cand" -le "$best_mtu" ] || continue
+				if traceroute6 -n -m 3 -q 1 -w 1 -i "$DEVICE" "$probe_v6_target" "$cand" 2>/dev/null | grep -Eq ' [0-9]+\.[0-9]+ ms'; then
+					v6_mtu="$cand"
+					break
+				fi
+			done
+			if [ -n "$v6_mtu" ] && [ "$v6_mtu" -lt "$best_mtu" ] 2>/dev/null; then
+				best_mtu="$v6_mtu"
+			fi
+		fi
+	fi
+
+	printf '%s\n' "$best_mtu" > "${root_prefix}/tmp/ark-mtu-probed-$INTERFACE" 2>/dev/null || true
+	cur_k_mtu="$(cat "${root_prefix}/sys/class/net/$DEVICE/mtu" 2>/dev/null || echo 0)"
 	if [ "$cur_k_mtu" != "$best_mtu" ]; then
-		ip link set "$DEVICE" mtu "$best_mtu" 2>/dev/null || true
+		if [ -n "$root_prefix" ] && [ -w "${root_prefix}/sys/class/net/$DEVICE/mtu" ]; then
+			printf '%s\n' "$best_mtu" > "${root_prefix}/sys/class/net/$DEVICE/mtu" 2>/dev/null || true
+		else
+			ip link set "$DEVICE" mtu "$best_mtu" 2>/dev/null || true
+		fi
+	fi
+
+	# Se a operadora aceitou LCP 1500 mas a rota real truncou abaixo de lcp_mtu, persiste no UCI sem bloquear locks alheios
+	if [ "$best_mtu" -lt "$lcp_mtu" ] 2>/dev/null; then
+		if ark_mutation_lock_is_held 2>/dev/null; then
+			$uci_cmd set "network.$INTERFACE.mtu=$best_mtu"
+			uci ${root_prefix:+-c "$root_prefix/etc/config"} commit network 2>/dev/null || true
+		elif command -v ark_try_lock_dir >/dev/null 2>&1 && ark_try_lock_dir "${root_prefix}/tmp/ark_mutation.lock"; then
+			_ark_has_mut_lock=1
+			export ARK_MUTATION_LOCK_HELD=1
+			export ARK_MUTATION_LOCK_PID="$$"
+			echo "$$" > "${root_prefix}/tmp/ark_mutation.lock/pid" 2>/dev/null || true
+			date +%s > "${root_prefix}/tmp/ark_mutation.lock/ts" 2>/dev/null || true
+			echo "hotplug_pmtud" > "${root_prefix}/tmp/ark_mutation.lock/cmd" 2>/dev/null || true
+			$uci_cmd set "network.$INTERFACE.mtu=$best_mtu"
+			uci ${root_prefix:+-c "$root_prefix/etc/config"} commit network 2>/dev/null || true
+			command -v ark_release_mutation_lock >/dev/null 2>&1 && ark_release_mutation_lock
+		fi
 	fi
 
 	if [ "$best_mtu" = "1500" ]; then
@@ -203,7 +281,15 @@ fi
 	command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
 
 	# Autolimpeza completa de prefixos IPv6 /64 antigos presos na br-lan, vizinhos e rotas
-	sleep 3
-	command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ark_ipv6_prefix_hygiene
-) >/dev/null 2>&1 &
+	if [ -z "$root_prefix" ]; then
+		sleep 3
+		command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ark_ipv6_prefix_hygiene
+	fi
+}
+
+if [ "${ARK_PPPOE_PROBE_SYNC:-0}" = "1" ]; then
+	_ark_pppoe_probe_worker
+else
+	_ark_pppoe_probe_worker >/dev/null 2>&1 &
+fi
 exit 0

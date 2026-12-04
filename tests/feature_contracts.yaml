@@ -1,5 +1,5 @@
 metadata:
-  version: 2.2.25
+  version: 2.2.26
   schema_version: '1.0'
   total_features: 76
   canonical_repo: GitHub/luci-app-ark-router
@@ -249,17 +249,22 @@ features:
   real_hw_required: false
 - id: ARK-WAN-002
   name: Gerenciamento de Perfis PPPoE e Credenciais
-  purpose: Armazenar, selecionar e aplicar credenciais PPPoE de provedores, MTU 1492/1500 e inspeção de logs de conexão em
-    tempo real.
+  purpose: Armazenar, selecionar e aplicar credenciais PPPoE de provedores, MTU 1492/1500, PADT pre-PADI anti-zumbi,
+    telemetria PPPoE X-Ray e inspeção de logs de conexão com diagnóstico de causa raiz.
   state: funcional
   files:
   - root/usr/lib/ark/modules/network.sh
+  - root/usr/lib/ark/pppoe-turbo.sh
+  - root/usr/sbin/ark-pppoe-padt
+  - root/usr/lib/ark/ark-pppoe-padt.uc
+  - root/etc/init.d/ark-hardware-tune
   - src/modules/network.js
   actions:
   - pppoe-profiles-list
   - pppoe-profile-save
   - pppoe-profile-delete
   - pppoe-log
+  - pppoe-xray
   rpc_endpoints:
   - /usr/sbin/equipe-dashboard-control pppoe-*
   acls:
@@ -280,10 +285,11 @@ features:
   persistent_data:
   - /etc/config/network
   - /etc/config/equipe_dashboard
+  - /etc/ark-pppoe-ledger.json
   temp_data:
   - /var/log/messages
   - /tmp/log/
-  boot_behavior: netifd invoca pppd no boot usando as credenciais persistidas.
+  boot_behavior: netifd invoca pppd no boot usando as credenciais persistidas e ark-pppoe-padt envia PADT pre-PADI antes da rediscagem.
   can_modify:
   - network.wan.username
   - network.wan.password
@@ -299,17 +305,23 @@ features:
   profiles:
   - lite
   - full
-  version: 1.5.2
+  version: 2.2.25
   tests:
   - tests/test_wan_matrix.py
+  - tests/test_super_manual_p0_fixes.py
+  - tests/test_netwatch.py
   real_hw_required: false
 - id: ARK-WAN-003
   name: Otimização Baby Jumbo Frames (MTU 1508 / MRU 1500)
-  purpose: Habilitar MTU 1508 na interface física pai para permitir PPPoE sem fragmentação com MTU 1500 limpo (Baby Jumbo).
+  purpose: Habilitar MTU 1508 na interface física pai para permitir PPPoE sem fragmentação com MTU 1500 limpo (Baby Jumbo) e auto-cura passiva de PMTUD sem derrubar a sessão.
   state: funcional
   files:
   - root/usr/lib/ark/modules/network.sh
   - root/usr/lib/ark/modules/doctor.sh
+  - root/usr/lib/ark/common.sh
+  - root/usr/lib/ark/pppoe-turbo.sh
+  - root/etc/hotplug.d/iface/05-ark-pppoe-babyjumbo
+  - root/etc/ppp/ip-up.d/99-ark-mtu
   actions:
   - wan-optimize-set baby_jumbo=1
   - wan-optimize-status
@@ -331,6 +343,8 @@ features:
   - /etc/config/network
   temp_data:
   - /sys/class/net/*/mtu
+  - /tmp/ark-mtu-probed-*
+  - /tmp/ark-pmtud-healed-*
   boot_behavior: Gravado na seção config device do network; netifd aplica MTU 1508 antes de levantar a sessão PPPoE.
   can_modify:
   - network.@device[].mtu
@@ -347,9 +361,11 @@ features:
   profiles:
   - lite
   - full
-  version: 1.5.2
+  version: 2.2.25
   tests:
   - tests/test_wan_matrix.py
+  - tests/test_super_manual_p0_fixes.py
+  - tests/test_sqm_reliability.py
   real_hw_required: false
 - id: ARK-WAN-004
   name: Conversão Dinâmica de Porta Auto-WAN (LAN secundária para WAN2)

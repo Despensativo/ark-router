@@ -1,0 +1,401 @@
+#!/bin/sh
+# /usr/sbin/ark-pppoe-padt
+# ARK Router — Wrapper POSIX para o Ledger Anti-Crash PPPoE e Injetor Raw L2 PADT Pre-PADI
+
+UCODE_SCRIPT="${ARK_LIB_DIR:-/usr/lib/ark}/ark-pppoe-padt.uc"
+if [ "${ARK_PPPOE_PADT_BACKEND:-}" != "python" ] && command -v ucode >/dev/null 2>&1 && [ -f "$UCODE_SCRIPT" ]; then
+	if ucode -e 'require("fs");' >/dev/null 2>&1; then
+		_need_raw_sock=0
+		if [ "${1:-}" = "flush" ] && [ -z "${ARK_ROOT:-}" ] && [ "${ARK_PPPOE_PADT_DRY_RUN:-}" != "1" ]; then
+			_need_raw_sock=1
+		fi
+		if [ "$_need_raw_sock" -eq 0 ] || ucode -e 'require("socket");' >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+			exec ucode "$UCODE_SCRIPT" "$@"
+		fi
+	fi
+fi
+
+if ! command -v python3 >/dev/null 2>&1; then
+	case "${1:-status}" in
+		record|flush|status)
+			printf '{"status":"skipped","reason":"no_runtime"}\n'
+			exit 0
+			;;
+		*)
+			echo "ark-pppoe-padt: ucode(fs) ou python3 indisponivel" >&2
+			exit 1
+			;;
+	esac
+fi
+
+exec python3 - "$@" << 'PYEOF'
+import json
+import os
+import re
+import socket
+import struct
+import sys
+import tempfile
+import time
+
+ETH_P_PPPOE_DISC = 0x8863
+ETH_P_8021Q = 0x8100
+PPPOE_VER_TYPE = 0x11
+PPPOE_CODE_PADT = 0xA7
+TAG_HOST_UNIQ = 0x0103
+TAG_GENERIC_ERROR = 0x0203
+
+
+def root_path(p):
+    r = os.environ.get("ARK_ROOT", "").rstrip("/")
+    return f"{r}{p}" if r else p
+
+
+def detect_byteorder():
+    forced = os.environ.get("ARK_PROC_BYTEORDER", "")
+    if forced in ("little", "big"):
+        return forced
+    return sys.byteorder
+
+
+def proc_sid_to_u16(id_hex, byteorder):
+    raw = int(id_hex.strip(), 16) & 0xFFFF
+    wire = struct.pack("<H" if byteorder == "little" else ">H", raw)
+    return struct.unpack("!H", wire)[0]
+
+
+def parse_mac(mac_str):
+    parts = mac_str.strip().lower().split(":")
+    if len(parts) != 6:
+        raise ValueError(f"Invalid MAC: {mac_str!r}")
+    return bytes(int(p, 16) for p in parts)
+
+
+def split_vlan_device(dev):
+    if "." in dev:
+        parent, vid_s = dev.rsplit(".", 1)
+        if vid_s.isdigit():
+            vid = int(vid_s)
+            if 1 <= vid <= 4094:
+                return parent, vid
+    return dev, None
+
+
+def parse_proc_net_pppoe(content, byteorder):
+    sessions = []
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("Id "):
+            continue
+        fields = line.split()
+        if len(fields) < 3:
+            continue
+        sid = proc_sid_to_u16(fields[0], byteorder)
+        if sid == 0:
+            continue
+        sessions.append({
+            "proc_id_hex": fields[0].upper(),
+            "session_id": sid,
+            "session_id_hex": f"0x{sid:04x}",
+            "ac_mac": fields[1].lower(),
+            "device": fields[2],
+        })
+    return sessions
+
+
+def parse_network_uci_pppoe():
+    path = root_path("/etc/config/network")
+    if not os.path.exists(path):
+        return {}
+    with open(path, "r", encoding="utf-8") as f:
+        txt = f.read()
+    ifaces = {}
+    cur = None
+    for raw_line in txt.splitlines():
+        line = raw_line.strip()
+        m_if = re.match(r"^config\s+interface\s+['\"]?([a-zA-Z0-9_]+)['\"]?", line)
+        if m_if:
+            cur = m_if.group(1)
+            ifaces.setdefault(cur, {})
+            continue
+        if re.match(r"^config\s+", line):
+            cur = None
+            continue
+        if not cur:
+            continue
+        m_opt = re.match(r"^option\s+([a-zA-Z0-9_]+)\s+['\"]?([^'\"]*)['\"]?", line)
+        if m_opt:
+            ifaces[cur][m_opt.group(1)] = m_opt.group(2).strip()
+    out = {}
+    for name, obj in ifaces.items():
+        if obj.get("proto") == "pppoe":
+            dev = obj.get("device") or obj.get("ifname") or ""
+            if dev:
+                out[name] = {"device": dev, "host_uniq": obj.get("host_uniq", "")}
+    return out
+
+
+def read_mac_for_device(dev, parent_dev):
+    for cand in (dev, parent_dev):
+        if not cand:
+            continue
+        p = root_path(f"/sys/class/net/{cand}/address")
+        if os.path.exists(p):
+            with open(p, "r", encoding="utf-8") as f:
+                val = f.read().strip().lower()
+            try:
+                parse_mac(val)
+                return val
+            except ValueError:
+                pass
+    return ""
+
+
+def load_ledger(path):
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            obj = json.load(f)
+        return obj if isinstance(obj, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def update_ledger_if_changed(ledger_path, iface, entry):
+    ledger = load_ledger(ledger_path)
+    prev = ledger.get(iface, {})
+    keys = ("session_id", "ac_mac", "cpe_mac", "device", "parent_dev", "vlan_id", "host_uniq_hex")
+    if isinstance(prev, dict) and all(prev.get(k) == entry.get(k) for k in keys):
+        return False
+    ledger[iface] = entry
+    parent = os.path.dirname(os.path.abspath(ledger_path))
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = f"{ledger_path}.tmp.{os.getpid()}"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(ledger, f, sort_keys=True, separators=(",", ":"))
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp_path, 0o600)
+    os.replace(tmp_path, ledger_path)
+    return True
+
+
+def build_padt_frame(ac_mac, cpe_mac, sid, vlan_id=None, host_uniq_hex="", generic_error=""):
+    if not (1 <= sid <= 0xFFFF):
+        raise ValueError(f"Invalid SID: {sid}")
+    dst = parse_mac(ac_mac)
+    src = parse_mac(cpe_mac)
+    payload = b""
+    clean_hu = re.sub(r"[^0-9a-fA-F]", "", host_uniq_hex or "")
+    if clean_hu and len(clean_hu) % 2 == 0:
+        hu = bytes.fromhex(clean_hu)
+        payload += struct.pack("!HH", TAG_HOST_UNIQ, len(hu)) + hu
+    if generic_error:
+        ge = generic_error.encode("utf-8")
+        payload += struct.pack("!HH", TAG_GENERIC_ERROR, len(ge)) + ge
+    pppoe_hdr = struct.pack("!BBHH", PPPOE_VER_TYPE, PPPOE_CODE_PADT, sid, len(payload))
+    if vlan_id is not None and 1 <= int(vlan_id) <= 4094:
+        eth_hdr = dst + src + struct.pack("!HHH", ETH_P_8021Q, int(vlan_id) & 0x0FFF, ETH_P_PPPOE_DISC)
+    else:
+        eth_hdr = dst + src + struct.pack("!H", ETH_P_PPPOE_DISC)
+    return eth_hdr + pppoe_hdr + payload
+
+
+def send_padt_raw(tx_dev, frame):
+    if not hasattr(socket, "AF_PACKET"):
+        return False
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0)
+    try:
+        s.bind((tx_dev, 0))
+        return s.send(frame) > 0
+    finally:
+        s.close()
+
+
+def wait_for_carrier(tx_dev, max_iters):
+    cpath = root_path(f"/sys/class/net/{tx_dev}/carrier")
+    for _ in range(max_iters):
+        if os.path.exists(cpath):
+            with open(cpath, "r", encoding="utf-8") as f:
+                if f.read().strip() == "1":
+                    return True
+        time.sleep(0.1)
+    if os.path.exists(cpath):
+        with open(cpath, "r", encoding="utf-8") as f:
+            return f.read().strip() == "1"
+    return False
+
+
+def cmd_record(target_iface):
+    byteorder = detect_byteorder()
+    pppoe_path = root_path("/proc/net/pppoe")
+    proc_txt = ""
+    if os.path.exists(pppoe_path):
+        with open(pppoe_path, "r", encoding="utf-8") as f:
+            proc_txt = f.read()
+    sessions = parse_proc_net_pppoe(proc_txt, byteorder)
+    uci_map = parse_network_uci_pppoe()
+    ledger_path = root_path("/etc/ark-pppoe-ledger.json")
+    updated = 0
+    for s in sessions:
+        matched_iface = None
+        host_uniq_hex = ""
+        for ifname, cfg in uci_map.items():
+            if cfg["device"] == s["device"]:
+                matched_iface = ifname
+                host_uniq_hex = re.sub(r"[^0-9a-fA-F]", "", cfg.get("host_uniq", "")).lower()
+                break
+        if not matched_iface:
+            matched_iface = s["device"]
+        if target_iface and matched_iface != target_iface:
+            continue
+        parent_dev, vlan_id = split_vlan_device(s["device"])
+        cpe_mac = read_mac_for_device(s["device"], parent_dev)
+        if not cpe_mac:
+            continue
+        entry = {
+            "session_id": s["session_id"],
+            "session_id_hex": s["session_id_hex"],
+            "ac_mac": s["ac_mac"],
+            "cpe_mac": cpe_mac,
+            "device": s["device"],
+            "parent_dev": parent_dev,
+            "vlan_id": vlan_id,
+            "host_uniq_hex": host_uniq_hex,
+        }
+        if update_ledger_if_changed(ledger_path, matched_iface, entry):
+            updated += 1
+    print(json.dumps({"status": "ok", "updated": updated, "ledger": ledger_path}))
+    return 0
+
+
+def is_session_active(ifname, entry, active_sessions):
+    if os.path.exists(root_path(f"/sys/class/net/pppoe-{ifname}")):
+        return True
+    want_sid = int(entry.get("session_id") or 0)
+    want_ac = str(entry.get("ac_mac") or "").lower()
+    want_ppp = f"pppoe-{ifname}"
+    for s in active_sessions:
+        if s.get("device") == want_ppp:
+            return True
+        if want_sid > 0 and s.get("session_id") == want_sid and (not want_ac or str(s.get("ac_mac") or "").lower() == want_ac):
+            return True
+    return False
+
+
+def cmd_flush(target_iface):
+    ledger_path = root_path("/etc/ark-pppoe-ledger.json")
+    ledger = load_ledger(ledger_path)
+    dry_run = os.environ.get("ARK_PPPOE_PADT_DRY_RUN") == "1" or bool(os.environ.get("ARK_ROOT"))
+    force = os.environ.get("ARK_PPPOE_PADT_FORCE") == "1"
+    test_guard = os.environ.get("ARK_PPPOE_PADT_TEST_GUARD") == "1"
+    pppoe_path = root_path("/proc/net/pppoe")
+    proc_txt = ""
+    if os.path.exists(pppoe_path):
+        with open(pppoe_path, "r", encoding="utf-8") as f:
+            proc_txt = f.read()
+    active_sessions = parse_proc_net_pppoe(proc_txt, detect_byteorder())
+    out_path = os.environ.get("ARK_PPPOE_PADT_OUT", "")
+    flushed = []
+    skipped_active = []
+    for ifname, entry in ledger.items():
+        if target_iface and ifname != target_iface:
+            continue
+        if (not dry_run or test_guard) and not force and is_session_active(ifname, entry, active_sessions):
+            skipped_active.append({
+                "iface": ifname,
+                "session_id_hex": entry.get("session_id_hex", ""),
+                "reason": "session_active",
+            })
+            continue
+        dev_exists = os.path.exists(root_path(f"/sys/class/net/{entry['device']}"))
+        tx_dev = entry["device"] if dev_exists else (entry.get("parent_dev") or entry["device"])
+        tag_vlan = None if dev_exists else entry.get("vlan_id")
+        frame = build_padt_frame(
+            entry["ac_mac"],
+            entry["cpe_mac"],
+            entry["session_id"],
+            vlan_id=tag_vlan,
+            host_uniq_hex=entry.get("host_uniq_hex", ""),
+        )
+        carrier_ok = wait_for_carrier(tx_dev, 1 if dry_run else 20)
+        pulses = 0
+        for i in range(2):
+            if dry_run:
+                pulses += 1
+            elif send_padt_raw(tx_dev, frame):
+                pulses += 1
+            if i == 0:
+                time.sleep(0.15)
+        flushed.append({
+            "iface": ifname,
+            "tx_dev": tx_dev,
+            "vlan_id": tag_vlan,
+            "session_id_hex": entry["session_id_hex"],
+            "ac_mac": entry["ac_mac"],
+            "cpe_mac": entry["cpe_mac"],
+            "carrier_ok": carrier_ok,
+            "pulses": pulses,
+            "frame_hex": frame.hex(),
+        })
+    res = {"status": "ok", "dry_run": dry_run, "flushed": flushed, "skipped_active": skipped_active}
+    if out_path:
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write(json.dumps(res) + "\n")
+    print(json.dumps(res))
+    return 0
+
+
+def cmd_status(target_iface):
+    ledger = load_ledger(root_path("/etc/ark-pppoe-ledger.json"))
+    pppoe_path = root_path("/proc/net/pppoe")
+    proc_txt = ""
+    if os.path.exists(pppoe_path):
+        with open(pppoe_path, "r", encoding="utf-8") as f:
+            proc_txt = f.read()
+    active = parse_proc_net_pppoe(proc_txt, detect_byteorder())
+    if target_iface:
+        ledger = {target_iface: ledger[target_iface]} if target_iface in ledger else {}
+    print(json.dumps({"status": "ok", "ledger": ledger, "active_proc_pppoe": active}))
+    return 0
+
+
+def run_self_test():
+    le = parse_proc_net_pppoe("Id Address Device\n00004200 70:72:cf:aa:bb:cc eth1.10\n", "little")
+    assert len(le) == 1 and le[0]["session_id"] == 0x0042
+    be = parse_proc_net_pppoe("Id Address Device\n00000042 70:72:cf:aa:bb:cc eth0.10\n", "big")
+    assert len(be) == 1 and be[0]["session_id"] == 0x0042
+    f1 = build_padt_frame("70:72:cf:aa:bb:cc", "00:11:22:33:44:55", 0x1234)
+    assert f1.hex() == "7072cfaabbcc001122334455886311a712340000"
+    f2 = build_padt_frame("70:72:cf:aa:bb:cc", "00:11:22:33:44:55", 0x0042, vlan_id=10, host_uniq_hex="deadbeef")
+    assert f2.hex() == "7072cfaabbcc0011223344558100000a886311a70042000801030004deadbeef"
+    with tempfile.TemporaryDirectory() as td:
+        lp = os.path.join(td, "ledger.json")
+        e = {"session_id": 0x42, "ac_mac": "70:72:cf:aa:bb:cc", "cpe_mac": "00:11:22:33:44:55", "device": "eth1.10", "parent_dev": "eth1", "vlan_id": 10, "host_uniq_hex": "deadbeef"}
+        assert update_ledger_if_changed(lp, "wan", e) is True
+        ino = os.stat(lp).st_ino
+        assert update_ledger_if_changed(lp, "wan", dict(e)) is False
+        assert os.stat(lp).st_ino == ino
+    print("OK")
+    return 0
+
+
+def main():
+    action = sys.argv[1] if len(sys.argv) > 1 else "status"
+    arg1 = sys.argv[2] if len(sys.argv) > 2 else ""
+    if action == "--self-test":
+        return run_self_test()
+    if action == "record":
+        return cmd_record(arg1)
+    if action == "flush":
+        return cmd_flush(arg1)
+    if action == "status":
+        return cmd_status(arg1)
+    sys.stderr.write("Usage: ark-pppoe-padt <record|flush|status|--self-test> [iface]\n")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+PYEOF

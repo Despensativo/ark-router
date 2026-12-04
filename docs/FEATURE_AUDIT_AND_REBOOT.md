@@ -152,34 +152,34 @@ flowchart TD
 ### `ARK-WAN-002` — Gerenciamento de Perfis PPPoE e Credenciais
 - **1. Identificador**: `ARK-WAN-002`
 - **2. Nome**: Gerenciamento de Perfis PPPoE e Credenciais
-- **3. Objetivo**: Armazenar, selecionar e aplicar credenciais PPPoE de provedores, MTU 1492/1500 e inspeção de logs de conexão em tempo real.
+- **3. Objetivo**: Armazenar, selecionar e aplicar credenciais PPPoE de provedores, MTU 1492/1500, PADT pre-PADI anti-zumbi, telemetria PPPoE X-Ray e inspeção de logs de conexão com diagnóstico de causa raiz.
 - **4. Estado Atual**: `funcional`
-- **5. Arquivos Responsáveis**: `root/usr/lib/ark/modules/network.sh`, `src/modules/network.js`
-- **6. Comandos e Ações**: `pppoe-profiles-list`, `pppoe-profile-save`, `pppoe-profile-delete`, `pppoe-log`
+- **5. Arquivos Responsáveis**: `root/usr/lib/ark/modules/network.sh`, `root/usr/lib/ark/pppoe-turbo.sh`, `root/usr/sbin/ark-pppoe-padt`, `root/usr/lib/ark/ark-pppoe-padt.uc`, `root/etc/init.d/ark-hardware-tune`, `src/modules/network.js`
+- **6. Comandos e Ações**: `pppoe-profiles-list`, `pppoe-profile-save`, `pppoe-profile-delete`, `pppoe-log`, `pppoe-xray`
 - **7. Endpoints RPC**: `/usr/sbin/equipe-dashboard-control pppoe-*`
 - **8. ACLs Necessárias**: `luci-app-equipe-dashboard`
 - **9. Dependências e Pacotes**: `ppp`, `ppp-mod-pppoe`
 - **10. Configurações UCI**: `network`, `equipe_dashboard`
 - **11. Serviços e Daemons**: `network`
-- **12. Dados Persistentes**: `/etc/config/network`, `/etc/config/equipe_dashboard`
+- **12. Dados Persistentes**: `/etc/config/network`, `/etc/config/equipe_dashboard`, `/etc/ark-pppoe-ledger.json`
 - **13. Dados Temporários em /tmp ou Memória**: `/var/log/messages`, `/tmp/log/`
-- **14. Comportamento no Boot**: netifd invoca pppd no boot usando as credenciais persistidas.
+- **14. Comportamento no Boot**: netifd invoca pppd no boot usando as credenciais persistidas e ark-pppoe-padt envia PADT pre-PADI antes da rediscagem.
 - **15. Recursos que Pode Alterar**: network.wan.username, network.wan.password, equipe_dashboard.wan_profiles
 - **16. Recursos que NÃO Pode Alterar**: configurações de firewall, senhas de sistema
 - **17. Relações e Dependências**: `ARK-WAN-001`, `ARK-WAN-003`
 - **18. Limitações por Hardware**: Nenhuma.
 - **19. Limitações por Versão do OpenWrt**: Universal.
 - **20. Disponibilidade nos Perfis**: `lite`, `full`
-- **21. Versão de Criação/Alteração**: `1.5.2`
-- **22. Testes Relacionados**: `tests/test_wan_matrix.py`
+- **21. Versão de Criação/Alteração**: `2.2.25`
+- **22. Testes Relacionados**: `tests/test_wan_matrix.py`, `tests/test_super_manual_p0_fixes.py`, `tests/test_netwatch.py`
 - **23. Necessidade de Validação em Hardware Real**: `Não (validável integralmente no laboratório virtual)`
 
 ### `ARK-WAN-003` — Otimização Baby Jumbo Frames (MTU 1508 / MRU 1500)
 - **1. Identificador**: `ARK-WAN-003`
 - **2. Nome**: Otimização Baby Jumbo Frames (MTU 1508 / MRU 1500)
-- **3. Objetivo**: Habilitar MTU 1508 na interface física pai para permitir PPPoE sem fragmentação com MTU 1500 limpo (Baby Jumbo).
+- **3. Objetivo**: Habilitar MTU 1508 na interface física pai para permitir PPPoE sem fragmentação com MTU 1500 limpo (Baby Jumbo) e auto-cura passiva de PMTUD sem derrubar a sessão.
 - **4. Estado Atual**: `funcional`
-- **5. Arquivos Responsáveis**: `root/usr/lib/ark/modules/network.sh`, `root/usr/lib/ark/modules/doctor.sh`
+- **5. Arquivos Responsáveis**: `root/usr/lib/ark/modules/network.sh`, `root/usr/lib/ark/modules/doctor.sh`, `root/usr/lib/ark/common.sh`, `root/usr/lib/ark/pppoe-turbo.sh`, `root/etc/hotplug.d/iface/05-ark-pppoe-babyjumbo`, `root/etc/ppp/ip-up.d/99-ark-mtu`
 - **6. Comandos e Ações**: `wan-optimize-set baby_jumbo=1`, `wan-optimize-status`
 - **7. Endpoints RPC**: `/usr/sbin/equipe-dashboard-control wan-optimize-*`
 - **8. ACLs Necessárias**: `luci-app-equipe-dashboard`
@@ -187,7 +187,7 @@ flowchart TD
 - **10. Configurações UCI**: `network`
 - **11. Serviços e Daemons**: `network`
 - **12. Dados Persistentes**: `/etc/config/network`
-- **13. Dados Temporários em /tmp ou Memória**: `/sys/class/net/*/mtu`
+- **13. Dados Temporários em /tmp ou Memória**: `/sys/class/net/*/mtu`, `/tmp/ark-mtu-probed-*`, `/tmp/ark-pmtud-healed-*`
 - **14. Comportamento no Boot**: Gravado na seção config device do network; netifd aplica MTU 1508 antes de levantar a sessão PPPoE.
 - **15. Recursos que Pode Alterar**: network.@device[].mtu, network.wan.mtu
 - **16. Recursos que NÃO Pode Alterar**: network.lan, interfaces sem suporte a MTU expandido
@@ -195,8 +195,8 @@ flowchart TD
 - **18. Limitações por Hardware**: Exige hardware de rede com suporte a frames de 1508 bytes no driver Ethernet (MTK, Atheros Gigabit).
 - **19. Limitações por Versão do OpenWrt**: Universal em OpenWrt com DSA ou swconfig moderno.
 - **20. Disponibilidade nos Perfis**: `lite`, `full`
-- **21. Versão de Criação/Alteração**: `1.5.2`
-- **22. Testes Relacionados**: `tests/test_wan_matrix.py`
+- **21. Versão de Criação/Alteração**: `2.2.25`
+- **22. Testes Relacionados**: `tests/test_wan_matrix.py`, `tests/test_super_manual_p0_fixes.py`, `tests/test_sqm_reliability.py`
 - **23. Necessidade de Validação em Hardware Real**: `Não (validável integralmente no laboratório virtual)`
 
 ### `ARK-WAN-004` — Conversão Dinâmica de Porta Auto-WAN (LAN secundária para WAN2)

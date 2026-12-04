@@ -27,14 +27,14 @@ class TestNetwatch(unittest.TestCase):
 
     def _write_mock_env(self, gw_ip="192.168.18.1", rx_bytes=1000000, tx_bytes=200000,
                         carrier=1, carrier_changes=0, crc_errors=0, wan_ip="198.51.100.2",
-                        wan_uptime=300, sqm_dl=0, sqm_ul=0):
+                        wan_uptime=300, sqm_dl=0, sqm_ul=0, l3_dev="eth1", phys_dev="eth1"):
         p = os.path.join(self.sb.temp_dir, "tmp", "ark_netwatch_mock_env.sh")
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w", encoding="utf-8") as f:
             f.write(
                 f'nw_wan_iface="wan"\n'
-                f'nw_l3_dev="eth1"\n'
-                f'nw_phys_dev="eth1"\n'
+                f'nw_l3_dev="{l3_dev}"\n'
+                f'nw_phys_dev="{phys_dev}"\n'
                 f'nw_wan_ip="{wan_ip}"\n'
                 f'nw_wan_uptime="{wan_uptime}"\n'
                 f'nw_gw_ip="{gw_ip}"\n'
@@ -959,6 +959,114 @@ console.log('ROLLING_PROFILES_OK');
         proc = subprocess.run(["node", "-e", node_script, nw_js], capture_output=True, text=True, check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("ROLLING_PROFILES_OK", proc.stdout)
+
+    def test_16_pppoe_netwatch_session_reset_and_guards(self):
+        # 1) _netwatch_valid_host rejects 0.0.0.0 and ::, and _netwatch_resolve_wan resolves VLAN base phys + ifname
+        ark_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "root", "usr", "lib", "ark"))
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.run_sh("uci -q delete network.wan.device; uci commit network")
+        self.sb.uci_set("network.wan.ifname=eth1.10")
+        res_res = self.sb.run_sh(
+            f'. "{ark_dir}/common.sh"; '
+            f'. "{ark_dir}/validation.sh"; '
+            f'. "{ark_dir}/modules/netwatch.sh"; '
+            '_netwatch_valid_host "0.0.0.0" && echo BAD_V4 || echo OK_V4; '
+            '_netwatch_valid_host "::" && echo BAD_V6 || echo OK_V6; '
+            '_netwatch_resolve_wan wan'
+        )
+        self.assertEqual(res_res.returncode, 0, res_res.stderr)
+        self.assertIn("OK_V4", res_res.stdout)
+        self.assertIn("OK_V6", res_res.stdout)
+        self.assertIn("wan|eth1.10|eth1|", res_res.stdout)
+
+        # 2) Non-PPPoE (dhcp + eth1) IP change must NOT emit PPPOE_SESSION_RESET
+        self.sb.uci_set("network.wan.proto=dhcp")
+        self._write_mock_env(wan_ip="198.51.100.10", wan_uptime=120, l3_dev="eth1", phys_dev="eth1")
+        self._write_probe_mocks({"192.168.18.1": "OK|0.8|64", "1.1.1.1": "OK|8.0|58", "8.8.8.8": "OK|10.0|117"}, {})
+        self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "11000"})
+
+        self._write_mock_env(wan_ip="198.51.100.20", wan_uptime=2, l3_dev="eth1", phys_dev="eth1")
+        st_dhcp = json.loads(self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "11001"}).stdout)
+        self.assertNotEqual(st_dhcp["verdict"]["code"], "PPPOE_SESSION_RESET")
+
+        # 3) Multi-tick PPPoE redial preserves PPPOE_SESSION_RESET across ISP_OUTAGE ticks while wan_ip==""
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self._write_mock_env(wan_ip="198.51.100.30", wan_uptime=120, l3_dev="pppoe-wan", phys_dev="eth1")
+        self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "11010"})
+
+        # Tick 1 of PPPoE drop: prev_up=120 >= 30, wan_ip="", wan_uptime=0
+        self._write_mock_env(wan_ip="", wan_uptime=0, l3_dev="pppoe-wan", phys_dev="eth1")
+        self._write_probe_mocks(
+            {"192.168.18.1": "OK|0.8|64", "1.1.1.1": "DOWN|0|0", "8.8.8.8": "DOWN|0|0"},
+            {"1.1.1.1:53": "DOWN|0|TIMEOUT", "8.8.8.8:53": "DOWN|0|TIMEOUT"}
+        )
+        st_p1 = json.loads(self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "11011"}).stdout)
+        self.assertEqual(st_p1["verdict"]["code"], "PPPOE_SESSION_RESET")
+
+        # Tick 2 while still redialing: must remain PPPOE_SESSION_RESET (not flip to ISP_OUTAGE)
+        st_p2 = json.loads(self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "11012"}).stdout)
+        self.assertEqual(st_p2["verdict"]["code"], "PPPOE_SESSION_RESET")
+
+        # Tick 3 recovers -> closed incident retains PPPOE_SESSION_RESET
+        self._write_mock_env(wan_ip="198.51.100.31", wan_uptime=2, l3_dev="pppoe-wan", phys_dev="eth1")
+        self._write_probe_mocks({"192.168.18.1": "OK|0.8|64", "1.1.1.1": "OK|8.0|58", "8.8.8.8": "OK|10.0|117"}, {})
+        st_p3 = json.loads(self._run_nw("netwatch-probe-once", env_vars={"ARK_NETWATCH_NOW_EPOCH": "11013"}).stdout)
+        self.assertEqual(st_p3["verdict"]["code"], "HEALTHY")
+        self.assertTrue(len(st_p3["incidents"]) >= 1)
+        self.assertEqual(st_p3["incidents"][0]["code"], "PPPOE_SESSION_RESET")
+
+    def test_17_graceful_pppoe_teardown_and_ppe_offload_guards(self):
+        # 1) ark_graceful_pppoe_teardown is invoked inside ark_safe_storage_reboot and respects ARK_ROOT
+        ark_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "root", "usr", "lib", "ark"))
+        with open(os.path.join(ark_dir, "common.sh"), encoding="utf-8") as f:
+            common_txt = f.read()
+        self.assertIn("ark_graceful_pppoe_teardown()", common_txt)
+        res_reboot = self.sb.run_sh(
+            f'. "{ark_dir}/common.sh"; ark_safe_storage_reboot'
+        )
+        self.assertEqual(res_reboot.returncode, 0, res_reboot.stderr)
+
+        # 2) Qualcomm IPQ without kernel/debugfs PPE evidence -> flow_offloading_hw=0
+        sysinfo_dir = os.path.join(self.sb.temp_dir, "tmp", "sysinfo")
+        os.makedirs(sysinfo_dir, exist_ok=True)
+        with open(os.path.join(sysinfo_dir, "board_name"), "w", encoding="utf-8") as f:
+            f.write("acer,predator-connect-t7-ipq5332\n")
+        with open(os.path.join(sysinfo_dir, "model"), "w", encoding="utf-8") as f:
+            f.write("Acer Predator Connect T7\n")
+
+        res_ipq = self.sb.run_control("wan-optimize-set", "iface=wan", "flow_offload=1")
+        self.assertEqual(res_ipq.returncode, 0, res_ipq.stderr)
+        self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading"), "1")
+        self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading_hw"), "0")
+
+        # 3) doctor-run flags flow_offloading_hw=1 on IPQ without kernel evidence, then accepts with qca_nss_ppe
+        self.sb.uci_set("firewall.@defaults[0].flow_offloading_hw=1")
+        res_doc_warn = self.sb.run_control("ark-doctor", "--json")
+        self.assertEqual(res_doc_warn.returncode, 0, res_doc_warn.stderr)
+        doc_checks = json.loads(res_doc_warn.stdout).get("checks", [])
+        hw_chk = [c for c in doc_checks if c.get("name") == "Hardware Offload em Silicio"]
+        self.assertTrue(hw_chk and hw_chk[0].get("status") == "WARN", doc_checks)
+
+        # 4) Qualcomm IPQ WITH kernel qca_nss_ppe evidence -> flow_offloading_hw=1
+        os.makedirs(os.path.join(self.sb.temp_dir, "sys", "module", "qca_nss_ppe"), exist_ok=True)
+        res_ipq_hw = self.sb.run_control("wan-optimize-set", "iface=wan", "flow_offload=1")
+        self.assertEqual(res_ipq_hw.returncode, 0, res_ipq_hw.stderr)
+        self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading_hw"), "1")
+
+        # 5) Block flow_offloading=1 when nft_fullcone or einat is active
+        self.sb.uci_set("firewall.@defaults[0].fullcone=1")
+        res_fc = self.sb.run_control("wan-optimize-set", "iface=wan", "flow_offload=1")
+        self.assertEqual(res_fc.returncode, 0, res_fc.stderr)
+        self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading"), "0")
+        self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading_hw"), "0")
+
+        self.sb.uci_set("firewall.@defaults[0].fullcone=0")
+        self.sb.uci_set("einat.global=einat")
+        self.sb.uci_set("einat.global.enabled=1")
+        res_einat = self.sb.run_control("wan-optimize-set", "iface=wan", "flow_offload=1")
+        self.assertEqual(res_einat.returncode, 0, res_einat.stderr)
+        self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading"), "0")
+        self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading_hw"), "0")
 
 
 if __name__ == "__main__":

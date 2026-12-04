@@ -1,0 +1,25 @@
+From: ARK Router <dev@arkrouter.local>
+Subject: [PATCH] net: pppoe: clear outer skb hash on PPPoE decapsulation
+
+Physical NICs that compute RX flow hashes over outer L2/EtherType 0x8864
+frames (including NICs with [fixed] rxhash where `ethtool -K rxhash off`
+cannot be applied) leave `skb->hash` set across `skb_scrub_packet(skb, false)`
+when `ppp_input()` re-injects the decapsulated IP packet onto `pppoe-*`.
+Because `get_rps_cpu()` trusts a pre-existing `skb->hash`, all PPPoE download
+packets collapse onto a single CPU instead of spreading across RPS cores.
+
+Clearing `skb->hash` in `pppoe_rcv_core()` right before `ppp_input()` forces
+RPS to dissect the inner IPv4/IPv6 + L4 5-tuple hash for multi-core scaling.
+
+Target: OpenWrt 24.10 / 25.x (Linux 6.6 / 6.12+)
+--- a/drivers/net/ppp/pppoe.c
++++ b/drivers/net/ppp/pppoe.c
+@@ -440,6 +440,8 @@ static int pppoe_rcv_core(struct sock *sk, struct sk_buff *skb)
+ 	if (sock_queue_rcv_skb(sk, skb))
+ 		goto abort_kfree;
+ 
++	skb_clear_hash(skb);
++
+ 	ppp_input(&po->chan, skb);
+ 
+ 	return NET_RX_SUCCESS;

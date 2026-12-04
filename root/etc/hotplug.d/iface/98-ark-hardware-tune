@@ -1,14 +1,99 @@
 #!/bin/sh
-# Reaplica as otimizacoes de hardware (RPS, filas, txqueuelen) 
+# Reaplica as otimizacoes de hardware (RPS, filas, txqueuelen)
 # caso uma porta de rede fisica suba novamente apos queda de cabo (hotplug).
+
+root_prefix="${ARK_ROOT:-}"
+lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
+export ARK_LIB_DIR="$lib_dir"
+
+_ark_ht_can_run_ip() {
+	command -v ip >/dev/null 2>&1 || return 1
+	[ -z "$root_prefix" ] && return 0
+	case "$(command -v ip 2>/dev/null)" in
+		"${root_prefix}"*|/tmp/*|/var/folders/*) return 0 ;;
+	esac
+	return 1
+}
+
+if [ "$ACTION" = "ifdown" ]; then
+	ppp_dev=""
+	case "${INTERFACE}:${DEVICE}" in
+		pppoe*:*|*:pppoe*)
+			case "$DEVICE" in
+				pppoe-*) ppp_dev="$DEVICE" ;;
+				*) ppp_dev="pppoe-${INTERFACE}" ;;
+			esac
+			;;
+		*)
+			if [ "$(uci -q get "network.${INTERFACE}.proto" 2>/dev/null || echo '')" = "pppoe" ]; then
+				ppp_dev="pppoe-${INTERFACE}"
+			fi
+			;;
+	esac
+	if [ -n "$ppp_dev" ]; then
+		ifb_dev="ifb4${ppp_dev}"
+		if [ ! -d "${root_prefix}/sys/class/net/${ppp_dev}" ] && [ -d "${root_prefix}/sys/class/net/${ifb_dev}" ]; then
+			if _ark_ht_can_run_ip; then
+				tc qdisc del dev "$ifb_dev" root 2>/dev/null || true
+				ip link set dev "$ifb_dev" down 2>/dev/null || true
+				ip link del dev "$ifb_dev" 2>/dev/null || true
+			fi
+		fi
+	fi
+	exit 0
+fi
 
 [ "$ACTION" = "ifup" ] || exit 0
 
+_ark_ht_pppoe_ifup() {
+	local _lib="$1" _pdev="$2" _idev="$3" _ifc="$4" _rp="$5" _s _sq_if _sq_on=0
+	[ -f "${_lib}/hw-tune.sh" ] && . "${_lib}/hw-tune.sh"
+	if command -v ark_hw_apply_iface_latency >/dev/null 2>&1; then
+		ark_hw_apply_iface_latency "$_pdev"
+		[ -d "${_rp}/sys/class/net/${_idev}" ] && ark_hw_apply_iface_latency "$_idev"
+	fi
+	command -v ark_hw_apply_rps_all >/dev/null 2>&1 && ark_hw_apply_rps_all
+	for _s in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
+		[ "$(uci -q get "sqm.${_s}.enabled" 2>/dev/null || echo 0)" = "1" ] || continue
+		_sq_if="$(uci -q get "sqm.${_s}.interface" 2>/dev/null || true)"
+		if [ "$_sq_if" = "$_pdev" ] || [ "$_sq_if" = "$_ifc" ]; then
+			_sq_on=1
+			break
+		fi
+	done
+	if [ "$_sq_on" = "1" ] && [ -f "${_lib}/modules/sqm.sh" ]; then
+		. "${_lib}/modules/sqm.sh"
+		command -v ark_apply_ingress_voice_tin_filters >/dev/null 2>&1 && ark_apply_ingress_voice_tin_filters "$_pdev" 2>/dev/null || true
+		command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq 2>/dev/null || true
+		command -v ark_sync_gaming_ports_and_bql >/dev/null 2>&1 && ark_sync_gaming_ports_and_bql 2>/dev/null || true
+	fi
+	return 0
+}
+
 # Ignora loopback, pppoe e interfaces virtuais/tuneis/alias IPv6 (para nao causar recalibracoes redundantes no boot),
-# aplicando apenas sintonia leve de RPS/GRO quando pppoe* sobe.
+# aplicando sintonia serializada de RPS/GSO/SQM quando pppoe* sobe.
 case "${INTERFACE}:${DEVICE}" in
 	pppoe*:*|*:pppoe*)
-		( [ -f /usr/lib/ark/hw-tune.sh ] && . /usr/lib/ark/hw-tune.sh && ark_hw_apply_iface_latency "${DEVICE:-$INTERFACE}" && ark_hw_apply_rps_all ) >/dev/null 2>&1 &
+		case "$DEVICE" in
+			pppoe-*) ppp_dev="$DEVICE" ;;
+			*) ppp_dev="pppoe-${INTERFACE}" ;;
+		esac
+		ifb_dev="ifb4${ppp_dev}"
+		if [ -f "${lib_dir}/serialized-job.sh" ]; then
+			. "${lib_dir}/serialized-job.sh"
+			mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+			if [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
+				ark_serialized_job "${root_prefix}/tmp/ark-hardware-tune" _ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 || true
+			else
+				ark_serialized_job "${root_prefix}/tmp/ark-hardware-tune" _ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 &
+			fi
+		else
+			if [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
+				_ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 || true
+			else
+				_ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 &
+			fi
+		fi
 		exit 0
 		;;
 	loopback:*|wan6*:*|wg*:*|*:wg*|zt*:*|*:zt*|tun*:*|*:tun*|tap*:*|*:tap*) exit 0 ;;
