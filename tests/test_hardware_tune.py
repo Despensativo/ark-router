@@ -1373,6 +1373,7 @@ esac
         self.assertTrue(os.path.isfile(nft_file), "ark-hybrid-offload.nft deve ser gerado")
         with open(nft_file, encoding="utf-8") as f:
             nft_txt = f.read()
+        self.assertIn("delete table inet ark_hybrid_ft", nft_txt)
         self.assertIn("table inet ark_hybrid_ft", nft_txt)
         self.assertIn("flowtable ark_ft", nft_txt)
         self.assertIn("hook ingress priority 0;", nft_txt)
@@ -1382,13 +1383,16 @@ esac
         self.assertIn('"lan1"', nft_txt)
         self.assertIn('"phy1-ap2"', nft_txt)
         self.assertNotIn("flags offload", nft_txt)
+        self.assertIn("type filter hook forward priority filter + 5; policy accept;", nft_txt)
+        self.assertNotIn("priority filter - 5", nft_txt)
+        self.assertIn("ct state != established return", nft_txt)
         self.assertIn("ct mark & 0x000000ff == 0x000000a0 return", nft_txt)
         self.assertIn("ct mark & 0x000000ff == 0x000000a2 return", nft_txt)
         self.assertIn("ct mark & 0x000000ff == 0x00000088 return", nft_txt)
         self.assertIn("ip dscp != cs0 return", nft_txt)
         self.assertIn("ip6 dscp != cs0 return", nft_txt)
         self.assertIn("tcp flags & (syn | fin | rst) != 0 return", nft_txt)
-        self.assertIn("meta l4proto { tcp, udp } ct bytes > 262144 flow add @ark_ft", nft_txt)
+        self.assertIn("meta l4proto { tcp, udp } ct bytes > 262144 counter flow add @ark_ft", nft_txt)
 
         # Exclusao 1: Full Cone
         self.sb.uci_set("firewall.@defaults[0].fullcone=1")
@@ -1508,6 +1512,48 @@ esac
         r_force = self.sb.run_sh('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
         self.assertEqual(r_force.returncode, 0, r_force.stderr)
         self.assertTrue(os.path.isfile(nft_file), "force deve ativar ark_hybrid_ft independente do cutoff")
+
+    def test_31_hybrid_flow_offload_port_swap_25g_to_lan_and_arbitrary_names(self):
+        """Valida descoberta dinamica sem eth1 fixo: 2.5G (eth1) -> br-lan + lan1.200 WAN, e x86/swconfig enp2s0 + eth0.1."""
+        base = self.sb.temp_dir
+        nft_file = os.path.join(base, "tmp", "ark-hybrid-offload.nft")
+        brif_dir = os.path.join(self.sb.sys_net, "br-lan", "brif")
+        os.makedirs(brif_dir, exist_ok=True)
+
+        # Cenario 1: usuario moveu porta 2.5G (eth1) para LAN e promoveu lan1.200 para WAN
+        for dev in ("eth1", "lan1", "lan1.200"):
+            os.makedirs(os.path.join(self.sb.sys_net, dev), exist_ok=True)
+        open(os.path.join(brif_dir, "eth1"), "w").close()
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=lan1.200")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan2.enabled=0")
+        self.sb.uci_set("mwan3.wan2.enabled=0")
+        self.sb.uci_set("sqm.wan1.download=800000")
+        self.sb.uci_set("equipe_perf.settings=perf")
+        self.sb.uci_set("equipe_perf.settings.hybrid_flow_offload=force")
+
+        r1 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertTrue(os.path.isfile(nft_file))
+        with open(nft_file, encoding="utf-8") as f:
+            txt1 = f.read()
+        for expected in ('"br-lan"', '"eth1"', '"lan1.200"', '"lan1"'):
+            self.assertIn(expected, txt1)
+
+        # Cenario 2: nomes arbitrarios x86/swconfig (WAN enp2s0 + LAN VLAN eth0.1 -> pai fisico eth0)
+        for dev in ("enp2s0", "eth0", "eth0.1"):
+            os.makedirs(os.path.join(self.sb.sys_net, dev), exist_ok=True)
+        open(os.path.join(brif_dir, "eth0.1"), "w").close()
+        self.sb.uci_set("network.wan.proto=dhcp")
+        self.sb.uci_set("network.wan.device=enp2s0")
+
+        r2 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        with open(nft_file, encoding="utf-8") as f:
+            txt2 = f.read()
+        for expected in ('"enp2s0"', '"eth0.1"', '"eth0"'):
+            self.assertIn(expected, txt2)
 
 
 if __name__ == "__main__":

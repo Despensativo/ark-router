@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.28
+
+- **Atualização Incremental v2.2.28 (04/12/2026)**:
+  - Endurecimento nftables ark_hybrid_ft (priority filter + 5, ct state established e recarga atômica), blindagem completa de troca dinâmica de portas/VLANs WAN<->LAN e hotplug multi-arquitetura
+
 ## 2.2.27
 
 - **Atualização Incremental v2.2.27 (04/12/2026)**:

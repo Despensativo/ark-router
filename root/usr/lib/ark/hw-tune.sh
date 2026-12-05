@@ -91,7 +91,7 @@ ark_hw_resolve_phys_dev() {
 	if [ -z "$parent" ]; then
 		for s in $(_ark_hw_uci show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
 			if [ "$(_ark_hw_uci get "network.$s.name" || echo '')" = "$dev" ]; then
-				parent="$(_ark_hw_uci get "network.$s.ifname" || echo '')"
+				parent="$(_ark_hw_uci get "network.$s.ifname" || _ark_hw_uci get "network.$s.device" || echo '')"
 				case "$parent" in *.*) parent="${parent%%.*}" ;; esac
 				break
 			fi
@@ -1371,6 +1371,8 @@ _ark_write_hybrid_ft_nft() {
 		nft_devs="${nft_devs:+${nft_devs}, }\"${d}\""
 	done
 	cat > "$nft_file" <<EOF
+table inet ark_hybrid_ft
+delete table inet ark_hybrid_ft
 table inet ark_hybrid_ft {
 	flowtable ark_ft {
 		hook ingress priority 0;
@@ -1379,14 +1381,15 @@ table inet ark_hybrid_ft {
 	}
 
 	chain ark_selective_offload {
-		type filter hook forward priority filter - 5; policy accept;
+		type filter hook forward priority filter + 5; policy accept;
+		ct state != established return
 		ct mark & 0x000000ff == 0x000000a0 return
 		ct mark & 0x000000ff == 0x000000a2 return
 		ct mark & 0x000000ff == 0x00000088 return
 		ip dscp != cs0 return
 		ip6 dscp != cs0 return
 		tcp flags & (syn | fin | rst) != 0 return
-		meta l4proto { tcp, udp } ct bytes > 262144 flow add @ark_ft
+		meta l4proto { tcp, udp } ct bytes > 262144 counter flow add @ark_ft
 	}
 }
 EOF
@@ -1453,7 +1456,7 @@ ark_sync_hybrid_flow_offload() {
 	local nft_file="${root_prefix}/tmp/ark-hybrid-offload.nft"
 	local lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
 	local fw4_ok=1 hybrid_en hybrid_allow=0 max_sqm_dl=0 sqm_sec sqm_en sqm_dl cutoff_kbps mwan_cnt=0 msec fullcone_on=0 fc_mode dev_limits=0
-	local wan_devs d dev_list="" base_dev_list="" ifd br_d brif_p allow_nft=0
+	local wan_devs d dev_list="" base_dev_list="" ifd br_d brif_p br_parent="" allow_nft=0
 
 	if [ -f "${lib_dir}/common.sh" ] && ! command -v is_fw4 >/dev/null 2>&1; then
 		. "${lib_dir}/common.sh" 2>/dev/null || true
@@ -1534,6 +1537,17 @@ ark_sync_hybrid_flow_offload() {
 						*" $d "*) ;;
 						*) dev_list="${dev_list:+$dev_list }$d" ;;
 					esac
+					case "$d" in
+						*.*)
+							br_parent="${d%%.*}"
+							if [ -n "$br_parent" ] && [ -d "${root_prefix}/sys/class/net/${br_parent}" ]; then
+								case " $dev_list " in
+									*" $br_parent "*) ;;
+									*) dev_list="${dev_list:+$dev_list }$br_parent" ;;
+								esac
+							fi
+							;;
+					esac
 				done
 			done
 			for ifd in "${root_prefix}/sys/class/net"/lan*; do
@@ -1558,8 +1572,10 @@ ark_sync_hybrid_flow_offload() {
 						fi
 					fi
 					if nft -c -f "$nft_file" >/dev/null 2>&1; then
-						nft delete table inet ark_hybrid_ft 2>/dev/null || true
-						nft -f "$nft_file" 2>/dev/null || true
+						nft -f "$nft_file" 2>/dev/null || {
+							nft delete table inet ark_hybrid_ft 2>/dev/null || true
+							nft -f "$nft_file" 2>/dev/null || true
+						}
 					fi
 				fi
 				return 0

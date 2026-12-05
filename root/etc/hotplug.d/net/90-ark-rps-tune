@@ -70,7 +70,7 @@ command -v ark_hw_sync_pppoe_parent_rxhash >/dev/null 2>&1 && ark_hw_sync_pppoe_
 
 if [ -z "$root_prefix" ]; then
 	case "$INTERFACE" in
-		phy*|wlan*|ath*|ra*|pppoe*|ifb*|lan*)
+		phy*|wlan*|ath*|ra*|pppoe*|ifb*|lan*|wan*|eth*|en*|igb*|igc*|ixgbe*|sfp*)
 			[ -x /etc/init.d/ark-hardware-tune ] && ( sleep 1; /etc/init.d/ark-hardware-tune reload ) </dev/null >/dev/null 2>&1 &
 			;;
 	esac

@@ -357,7 +357,7 @@
 | :--- | :--- | :--- |
 | `ark_fw4_upnp_resync_hook()` | `6–40` | 35L |
 
-### `root/usr/lib/ark/hw-tune.sh` (1575 linhas, 30 funções)
+### `root/usr/lib/ark/hw-tune.sh` (1591 linhas, 30 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -388,9 +388,9 @@
 | `ark_hw_apply_rps_all()` | `1190–1225` | 36L |
 | `ark_hw_sync_pppoe_parent_rxhash()` | `1229–1308` | 80L |
 | `ark_sync_packet_steering()` | `1311–1366` | 56L |
-| `_ark_write_hybrid_ft_nft()` | `1368–1391` | 24L |
-| `ark_sqm_hybrid_cutoff_kbps()` | `1396–1448` | 53L |
-| `ark_sync_hybrid_flow_offload()` | `1451–1575` | 125L |
+| `_ark_write_hybrid_ft_nft()` | `1368–1394` | 27L |
+| `ark_sqm_hybrid_cutoff_kbps()` | `1399–1451` | 53L |
+| `ark_sync_hybrid_flow_offload()` | `1454–1591` | 138L |
 
 ### `root/usr/lib/ark/led.sh` (777 linhas, 12 funções)
 

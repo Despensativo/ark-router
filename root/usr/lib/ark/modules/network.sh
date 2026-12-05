@@ -1165,8 +1165,8 @@ handle_network() {
 		if [ -n "$ARK_CLEANED_VLAN_DEV" ] && [ -z "${ARK_ROOT:-}" ] && [ -e "/sys/class/net/$ARK_CLEANED_VLAN_DEV" ]; then
 			ip link del "$ARK_CLEANED_VLAN_DEV" 2>/dev/null || true
 		fi
-		if [ -z "${ARK_ROOT:-}" ] && [ -n "$old_phys" ] && [ "$old_phys" != "$new_phys" ] && command -v ark_sqm_purge_dev_runtime >/dev/null 2>&1; then
-			ark_sqm_purge_dev_runtime "$old_phys"
+		if [ -z "${ARK_ROOT:-}" ] && { [ "$old_phys" != "$new_phys" ] || [ "$prev_dev" != "$effective_dev" ]; } && command -v ark_sqm_purge_dev_runtime >/dev/null 2>&1; then
+			[ -n "$old_phys" ] && [ "$old_phys" != "$new_phys" ] && ark_sqm_purge_dev_runtime "$old_phys"
 			if [ -n "$prev_dev" ] && [ "$prev_dev" != "$old_phys" ] && [ "$prev_dev" != "$effective_dev" ]; then
 				ark_sqm_purge_dev_runtime "$prev_dev"
 			fi
@@ -1178,7 +1178,7 @@ handle_network() {
 			command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload >/dev/null 2>&1 || true
 			command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq >/dev/null 2>&1 || true
 		fi
-		[ -z "${ARK_ROOT:-}" ] && { [ "$old_phys" != "$new_phys" ] || [ "$wan1_was_disabled" = "1" ]; } && {
+		[ -z "${ARK_ROOT:-}" ] && { [ "$old_phys" != "$new_phys" ] || [ "$prev_dev" != "$effective_dev" ] || [ "$wan1_was_disabled" = "1" ]; } && {
 			[ "$sqm_plan_rate_changed" = "0" ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart </dev/null >/dev/null 2>&1 &
 			/usr/sbin/equipe-dashboard-control system-hardware-auto-tune </dev/null >/dev/null 2>&1 &
 		}
