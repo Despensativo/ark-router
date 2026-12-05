@@ -367,16 +367,18 @@ function cmd_flush(target_iface) {
 		if (!frame)
 			continue;
 
-		let carrier_ok = wait_for_carrier(tx_dev, dry_run ? 1 : 20);
+		let carrier_ok = wait_for_carrier(tx_dev, dry_run ? 1 : 100);
 		let pulses = 0;
-		for (let i = 0; i < 2; i++) {
-			if (dry_run) {
-				pulses++;
-			} else if (send_padt_raw(tx_dev, frame, entry.cpe_mac, tag_vlan)) {
-				pulses++;
+		if (dry_run || carrier_ok) {
+			for (let i = 0; i < 2; i++) {
+				if (dry_run) {
+					pulses++;
+				} else if (send_padt_raw(tx_dev, frame, entry.cpe_mac, tag_vlan)) {
+					pulses++;
+				}
+				if (i == 0)
+					sleep(150);
 			}
-			if (i == 0)
-				sleep(150);
 		}
 		push(sent_list, {
 			iface: ifname,

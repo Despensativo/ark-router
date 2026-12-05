@@ -1356,10 +1356,14 @@ esac
         os.makedirs(os.path.join(self.sb.sys_net, "eth1.10"), exist_ok=True)
         os.makedirs(os.path.join(self.sb.sys_net, "lan1"), exist_ok=True)
         os.makedirs(os.path.join(self.sb.sys_net, "phy1-ap2"), exist_ok=True)
+        os.makedirs(os.path.join(self.sb.sys_net, "phy1-ap1"), exist_ok=True)
         brif_dir = os.path.join(self.sb.sys_net, "br-lan", "brif")
         os.makedirs(brif_dir, exist_ok=True)
         for slave in ("lan1", "phy1-ap2"):
             open(os.path.join(brif_dir, slave), "w").close()
+        guest_brif = os.path.join(self.sb.sys_net, "br-guest", "brif")
+        os.makedirs(guest_brif, exist_ok=True)
+        open(os.path.join(guest_brif, "phy1-ap1"), "w").close()
         self.sb.uci_set("network.wan.proto=pppoe")
         self.sb.uci_set("network.wan.device=eth1.10")
         self.sb.uci_set("sqm.wan1.enabled=1")
@@ -1381,18 +1385,25 @@ esac
         self.assertIn('"eth1"', nft_txt)
         self.assertIn('"br-lan"', nft_txt)
         self.assertIn('"lan1"', nft_txt)
-        self.assertIn('"phy1-ap2"', nft_txt)
+        # P0-2 roaming safety: Wi-Fi VIFs excluded by default, br-guest excluded (S2)
+        self.assertNotIn('"phy1-ap2"', nft_txt)
+        self.assertNotIn('"phy1-ap1"', nft_txt)
         self.assertNotIn("flags offload", nft_txt)
         self.assertIn("type filter hook forward priority filter + 5; policy accept;", nft_txt)
         self.assertNotIn("priority filter - 5", nft_txt)
         self.assertIn("ct state != established return", nft_txt)
-        self.assertIn("ct mark & 0x000000ff == 0x000000a0 return", nft_txt)
-        self.assertIn("ct mark & 0x000000ff == 0x000000a2 return", nft_txt)
-        self.assertIn("ct mark & 0x000000ff == 0x00000088 return", nft_txt)
+        self.assertIn("ct mark & 0x000000ff != 0x00000000 ct mark & 0x000000ff != 0x00000080 return", nft_txt)
         self.assertIn("ip dscp != cs0 return", nft_txt)
         self.assertIn("ip6 dscp != cs0 return", nft_txt)
         self.assertIn("tcp flags & (syn | fin | rst) != 0 return", nft_txt)
-        self.assertIn("meta l4proto { tcp, udp } ct bytes > 262144 counter flow add @ark_ft", nft_txt)
+        self.assertIn("meta l4proto { tcp, udp } ct reply bytes > 262144 ct reply avgpkt > 700 counter flow add @ark_ft", nft_txt)
+
+        # Opt-in hybrid_ft_wifi_direct=1 inclui phy1-ap2 explicitamente
+        self.sb.uci_set("equipe_perf.settings.hybrid_ft_wifi_direct=1")
+        self.assertEqual(self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload').returncode, 0)
+        with open(nft_file, encoding="utf-8") as f:
+            self.assertIn('"phy1-ap2"', f.read())
+        self.sb.uci_set("equipe_perf.settings.hybrid_ft_wifi_direct=0")
 
         # Exclusao 1: Full Cone
         self.sb.uci_set("firewall.@defaults[0].fullcone=1")
@@ -1554,6 +1565,31 @@ esac
             txt2 = f.read()
         for expected in ('"enp2s0"', '"eth0.1"', '"eth0"'):
             self.assertIn(expected, txt2)
+
+    def test_32_priority_devices_nft_ct_mark_sync(self):
+        """Valida P0-4: ark_sync_priority_devices_nft persiste MACs priorizados em ct mark (prerouting mangle - 6)."""
+        base = self.sb.temp_dir
+        prio_nft = os.path.join(base, "tmp", "ark-prio-devices.nft")
+        self.sb.uci_set("firewall.ark_priority_aa11bb22cc33=rule")
+        self.sb.uci_set("firewall.ark_priority_aa11bb22cc33.src_mac=AA:11:BB:22:CC:33")
+        self.sb.uci_set("firewall.ark_priority_aa11bb22cc33.set_dscp=AF41")
+        self.sb.uci_set("firewall.ark_priority_aa11bb22cc33.enabled=1")
+
+        r1 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_priority_devices_nft')
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertTrue(os.path.isfile(prio_nft))
+        with open(prio_nft, encoding="utf-8") as f:
+            txt = f.read()
+        self.assertIn("table inet ark_prio_devices", txt)
+        self.assertIn("priority mangle - 6", txt)
+        self.assertIn('ether saddr aa:11:bb:22:cc:33 ip dscp set af41 ct mark set (ct mark & 0xffffff00) | 0x000000a2', txt)
+        self.assertIn('ether saddr aa:11:bb:22:cc:33 ip6 dscp set af41 ct mark set (ct mark & 0xffffff00) | 0x000000a2', txt)
+
+        # Desativar regra limpa o arquivo
+        self.sb.uci_set("firewall.ark_priority_aa11bb22cc33.enabled=0")
+        r2 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_priority_devices_nft')
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertFalse(os.path.exists(prio_nft))
 
 
 if __name__ == "__main__":

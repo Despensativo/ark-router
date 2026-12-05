@@ -127,8 +127,11 @@ function fmt_hms(epoch) {
 }
 
 function ensure_dir(p) {
+	let lst = fs.lstat(p);
+	if (lst && lst.type == "link")
+		fs.unlink(p);
 	if (!fs.stat(p))
-		fs.mkdir(p);
+		fs.mkdir(p, 0o700);
 }
 
 function atomic_write(path, content) {
@@ -419,6 +422,7 @@ function refresh_wan_and_sqm() {
 	wan.iface = chosen;
 	wan.l3_dev = l3;
 	wan.phys_dev = phys;
+	wan.cfg_dev = cfg_dev;
 	wan.wan_ip = wip;
 	wan.wan_uptime = wup;
 	wan.gw_ip = gw;
@@ -453,8 +457,18 @@ function ensure_icmp_socket(dev) {
 	let s = socket.create(socket.AF_INET, socket.SOCK_RAW | socket.SOCK_NONBLOCK, 1);
 	if (!s)
 		return null;
-	if (dev && cur_idx > 0 && socket.SOL_SOCKET && socket.SO_BINDTODEVICE) {
-		try { s.setopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, dev); } catch(e) {}
+	if (socket.SOL_SOCKET && socket.SO_RCVBUF) {
+		try { s.setopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262144); } catch(e) {}
+	}
+	if (dev) {
+		let bound_ok = false;
+		if (cur_idx > 0 && socket.SOL_SOCKET && socket.SO_BINDTODEVICE) {
+			try { bound_ok = (s.setopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, dev) === true); } catch(e) { bound_ok = false; }
+		}
+		if (!bound_ok) {
+			try { s.close(); } catch(e) {}
+			return null;
+		}
 	}
 	icmp_sock = s;
 	icmp_bound_dev = dev;
@@ -466,12 +480,16 @@ function resolve_ipv4(host, now) {
 	if (match(host, /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/))
 		return host;
 	let c = dns_cache[host];
-	if (c && (now - c.ts) < 60 && c.ip)
+	if (c && (now - c.ts) < 300 && c.ip)
 		return c.ip;
 	let addrs = socket.addrinfo(host, null, { family: socket.AF_INET });
 	if (addrs && length(addrs) > 0 && addrs[0].address) {
 		dns_cache[host] = { ip: addrs[0].address, ts: now };
 		return addrs[0].address;
+	}
+	if (c && c.ip) {
+		dns_cache[host] = { ip: c.ip, ts: now - 285 };
+		return c.ip;
 	}
 	return null;
 }
@@ -505,7 +523,7 @@ function run_multi_probes(targets, bind_dev, now) {
 
 	let s_icmp = ensure_icmp_socket(bind_dev);
 	if (s_icmp) {
-		for (let k = 0; k < 32; k++) {
+		for (let k = 0; k < 512; k++) {
 			let stale = s_icmp.recvmsg(512);
 			if (!stale || !stale.data)
 				break;
@@ -556,8 +574,16 @@ function run_multi_probes(targets, bind_dev, now) {
 			if (ip) {
 				let us = socket.create(socket.AF_INET, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK);
 				if (us) {
-					if (bind_dev && fs.stat("/sys/class/net/" + bind_dev) && socket.SOL_SOCKET && socket.SO_BINDTODEVICE) {
-						try { us.setopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, bind_dev); } catch(e) {}
+					if (bind_dev) {
+						let u_bound = false;
+						if (fs.stat("/sys/class/net/" + bind_dev) && socket.SOL_SOCKET && socket.SO_BINDTODEVICE) {
+							try { u_bound = (us.setopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, bind_dev) === true); } catch(e) { u_bound = false; }
+						}
+						if (!u_bound) {
+							results[i].udp_detail = "BIND_ERR";
+							try { us.close(); } catch(e) {}
+							continue;
+						}
 					}
 					if (us.connect({ family: socket.AF_INET, address: ip, port: t.port }) === true) {
 						let sent = us.send(build_udp_payload(t.port, t0));
@@ -1115,8 +1141,23 @@ collect_tick = function() {
 		return;
 	}
 
-	// Read WAN counters directly from sysfs (0 forks)
-	let rx_bytes = read_sys_int("/sys/class/net/" + wan.l3_dev + "/statistics/rx_bytes", 0);
+	// Read WAN counters directly from sysfs (0 forks).
+	// When ark_hybrid_ft is active, offloaded ingress flows bypass pppoe-wan/eth1.100 RX counters,
+	// so compensate using the underlying L2 root device rx_bytes minus PPPoE/VLAN framing overhead.
+	let l3_rx = read_sys_int("/sys/class/net/" + wan.l3_dev + "/statistics/rx_bytes", 0);
+	let rx_bytes = l3_rx;
+	let rx_src = "l3";
+	let is_pppoe_wan = (wan.wan_proto == "pppoe" || substr(wan.l3_dev, 0, 6) == "pppoe-");
+	if (wan.phys_dev && wan.phys_dev != wan.l3_dev && fs.stat("/tmp/ark-hybrid-offload.nft") &&
+	    fs.stat("/sys/class/net/" + wan.phys_dev + "/statistics/rx_bytes")) {
+		let p_rx = read_sys_int("/sys/class/net/" + wan.phys_dev + "/statistics/rx_bytes", 0);
+		let p_pkts = read_sys_int("/sys/class/net/" + wan.phys_dev + "/statistics/rx_packets", 0);
+		let ovh = (is_pppoe_wan ? 8 : 0) + (index("" + (wan.cfg_dev || ""), ".") > 0 ? 4 : 0);
+		let adj_rx = p_rx - (p_pkts * ovh);
+		if (adj_rx < 0) adj_rx = 0;
+		rx_bytes = (adj_rx > l3_rx) ? adj_rx : l3_rx;
+		rx_src = "phys";
+	}
 	let tx_bytes = read_sys_int("/sys/class/net/" + wan.l3_dev + "/statistics/tx_bytes", 0);
 	let car = read_sys_int("/sys/class/net/" + wan.phys_dev + "/carrier", 1);
 	let car_chg = read_sys_int("/sys/class/net/" + wan.phys_dev + "/carrier_changes", 0);
@@ -1126,12 +1167,13 @@ collect_tick = function() {
 	let pppoe_reset = false, phy_flap = false;
 	if (prev_wan) {
 		let dt = now - prev_wan.ts;
-		if (dt >= 1 && dt <= 60 && rx_bytes >= prev_wan.rx && tx_bytes >= prev_wan.tx) {
+		if (dt >= 1 && dt <= 60 && tx_bytes >= prev_wan.tx) {
 			wdt = dt;
-			drx = rx_bytes - prev_wan.rx;
 			dtx = tx_bytes - prev_wan.tx;
+			if ((prev_wan.rx_src || "l3") == rx_src && rx_bytes >= prev_wan.rx)
+				drx = rx_bytes - prev_wan.rx;
 		}
-		let is_pppoe = (wan.wan_proto == "pppoe" || substr(wan.l3_dev, 0, 6) == "pppoe-");
+		let is_pppoe = is_pppoe_wan;
 		if (is_pppoe) {
 			if (prev_wan.ip != "" && wan.wan_ip != "" && prev_wan.ip != wan.wan_ip)
 				pppoe_reset = true;
@@ -1144,7 +1186,7 @@ collect_tick = function() {
 	if (car == 0)
 		phy_flap = true;
 	prev_wan = {
-		ts: now, rx: rx_bytes, tx: tx_bytes, ip: wan.wan_ip,
+		ts: now, rx: rx_bytes, tx: tx_bytes, rx_src: rx_src, ip: wan.wan_ip,
 		chg: car_chg, crc: crc_err, up: wan.wan_uptime
 	};
 

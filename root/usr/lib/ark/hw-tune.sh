@@ -1383,13 +1383,11 @@ table inet ark_hybrid_ft {
 	chain ark_selective_offload {
 		type filter hook forward priority filter + 5; policy accept;
 		ct state != established return
-		ct mark & 0x000000ff == 0x000000a0 return
-		ct mark & 0x000000ff == 0x000000a2 return
-		ct mark & 0x000000ff == 0x00000088 return
+		ct mark & 0x000000ff != 0x00000000 ct mark & 0x000000ff != 0x00000080 return
 		ip dscp != cs0 return
 		ip6 dscp != cs0 return
 		tcp flags & (syn | fin | rst) != 0 return
-		meta l4proto { tcp, udp } ct bytes > 262144 counter flow add @ark_ft
+		meta l4proto { tcp, udp } ct reply bytes > 262144 ct reply avgpkt > 700 counter flow add @ark_ft
 	}
 }
 EOF
@@ -1456,7 +1454,7 @@ ark_sync_hybrid_flow_offload() {
 	local nft_file="${root_prefix}/tmp/ark-hybrid-offload.nft"
 	local lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
 	local fw4_ok=1 hybrid_en hybrid_allow=0 max_sqm_dl=0 sqm_sec sqm_en sqm_dl cutoff_kbps mwan_cnt=0 msec fullcone_on=0 fc_mode dev_limits=0
-	local wan_devs d dev_list="" base_dev_list="" ifd br_d brif_p br_parent="" allow_nft=0
+	local wan_devs d dev_list="" base_dev_list="" ifd br_d br_name brif_p br_parent="" extra_br="" wifi_direct=0 allow_nft=0 nft_new=""
 
 	if [ -f "${lib_dir}/common.sh" ] && ! command -v is_fw4 >/dev/null 2>&1; then
 		. "${lib_dir}/common.sh" 2>/dev/null || true
@@ -1523,9 +1521,20 @@ ark_sync_hybrid_flow_offload() {
 				dev_list="${dev_list:+$dev_list }br-lan"
 			fi
 			base_dev_list="$dev_list"
+			extra_br="$(_ark_hw_uci get equipe_perf.settings.hybrid_ft_bridges || echo '')"
+			wifi_direct="$(_ark_hw_uci get equipe_perf.settings.hybrid_ft_wifi_direct || echo 0)"
 			for br_d in "${root_prefix}/sys/class/net"/br-*; do
 				[ -d "$br_d/brif" ] || continue
-				case "${br_d##*/}" in br-wan*) continue ;; esac
+				br_name="${br_d##*/}"
+				case "$br_name" in
+					br-lan) ;;
+					*)
+						case " $extra_br " in
+							*" $br_name "*) ;;
+							*) continue ;;
+						esac
+						;;
+				esac
 				for brif_p in "$br_d"/brif/*; do
 					[ -e "$brif_p" ] || continue
 					d="${brif_p##*/}"
@@ -1533,6 +1542,11 @@ ark_sync_hybrid_flow_offload() {
 					case "$d" in
 						lo|veth*|teql*|ifb*|wg*|tun*|tap*) continue ;;
 					esac
+					if [ "$wifi_direct" != "1" ]; then
+						case "$d" in
+							phy*|wlan*|ath*|ra*|mld*) continue ;;
+						esac
+					fi
 					case " $dev_list " in
 						*" $d "*) ;;
 						*) dev_list="${dev_list:+$dev_list }$d" ;;
@@ -1561,21 +1575,35 @@ ark_sync_hybrid_flow_offload() {
 
 			if [ -n "$dev_list" ]; then
 				mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
-				_ark_write_hybrid_ft_nft "$nft_file" "$dev_list"
+				nft_new="${nft_file}.new"
+				_ark_write_hybrid_ft_nft "$nft_new" "$dev_list"
 				if [ -z "$root_prefix" ] && command -v nft >/dev/null 2>&1; then
 					allow_nft=1
 				fi
 				if [ "$allow_nft" -eq 1 ]; then
-					if ! nft -c -f "$nft_file" >/dev/null 2>&1; then
+					if ! nft -c -f "$nft_new" >/dev/null 2>&1; then
 						if [ -n "$base_dev_list" ] && [ "$base_dev_list" != "$dev_list" ]; then
-							_ark_write_hybrid_ft_nft "$nft_file" "$base_dev_list"
+							_ark_write_hybrid_ft_nft "$nft_new" "$base_dev_list"
 						fi
 					fi
-					if nft -c -f "$nft_file" >/dev/null 2>&1; then
+					if [ -f "$nft_file" ] && cmp -s "$nft_new" "$nft_file" 2>/dev/null && nft list table inet ark_hybrid_ft >/dev/null 2>&1; then
+						rm -f "$nft_new" 2>/dev/null || true
+						return 0
+					fi
+					if nft -c -f "$nft_new" >/dev/null 2>&1; then
+						mv -f "$nft_new" "$nft_file" 2>/dev/null || true
 						nft -f "$nft_file" 2>/dev/null || {
 							nft delete table inet ark_hybrid_ft 2>/dev/null || true
 							nft -f "$nft_file" 2>/dev/null || true
 						}
+					else
+						rm -f "$nft_new" 2>/dev/null || true
+					fi
+				else
+					if [ -f "$nft_file" ] && cmp -s "$nft_new" "$nft_file" 2>/dev/null; then
+						rm -f "$nft_new" 2>/dev/null || true
+					else
+						mv -f "$nft_new" "$nft_file" 2>/dev/null || true
 					fi
 				fi
 				return 0
@@ -1583,9 +1611,84 @@ ark_sync_hybrid_flow_offload() {
 		fi
 	fi
 
-	rm -f "$nft_file" 2>/dev/null || true
+	rm -f "$nft_file" "${nft_file}.new" 2>/dev/null || true
 	if [ -z "$root_prefix" ] && command -v nft >/dev/null 2>&1; then
 		nft delete table inet ark_hybrid_ft 2>/dev/null || true
+	fi
+	return 0
+}
+
+# Sync per-device DSCP priority rules (firewall.ark_priority_*) into conntrack ct mark in prerouting
+# so prioritized devices keep bidirectional DSCP restoration and bypass ark_hybrid_ft past 256 KB.
+ark_sync_priority_devices_nft() {
+	local root_prefix="${ARK_ROOT:-}"
+	local nft_file="${root_prefix}/tmp/ark-prio-devices.nft"
+	local nft_new="${nft_file}.new"
+	local lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
+	local fw4_ok=1 psec pen pmac pdscp nft_dscp ct_mark rules="" allow_nft=0
+
+	if [ -f "${lib_dir}/common.sh" ] && ! command -v is_fw4 >/dev/null 2>&1; then
+		. "${lib_dir}/common.sh" 2>/dev/null || true
+	fi
+	if command -v is_fw4 >/dev/null 2>&1; then
+		is_fw4 || fw4_ok=0
+	elif ! command -v fw4 >/dev/null 2>&1 && [ ! -x "${root_prefix}/sbin/fw4" ]; then
+		fw4_ok=0
+	fi
+	[ "$fw4_ok" -eq 1 ] || return 0
+
+	for psec in $(_ark_hw_uci show firewall 2>/dev/null | sed -n 's/^firewall\.\(ark_priority_[^.=]*\)=rule$/\1/p'); do
+		pen="$(_ark_hw_uci get "firewall.${psec}.enabled" || echo 1)"
+		[ "$pen" = "0" ] && continue
+		pmac="$(_ark_hw_uci get "firewall.${psec}.src_mac" || true)"
+		printf '%s' "$pmac" | grep -Eq '^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$' || continue
+		pmac="$(printf '%s' "$pmac" | tr 'A-F' 'a-f')"
+		pdscp="$(_ark_hw_uci get "firewall.${psec}.set_dscp" || echo 'AF41')"
+		case "$(printf '%s' "$pdscp" | tr 'a-z' 'A-Z')" in
+			EF|CS4|CS5|CS6) nft_dscp="cs4"; ct_mark="0x000000a0" ;;
+			CS1) nft_dscp="cs1"; ct_mark="0x00000088" ;;
+			*) nft_dscp="af41"; ct_mark="0x000000a2" ;;
+		esac
+		rules="${rules}		iifname \"br-*\" ether saddr ${pmac} ip dscp set ${nft_dscp} ct mark set (ct mark & 0xffffff00) | ${ct_mark}
+		iifname \"br-*\" ether saddr ${pmac} ip6 dscp set ${nft_dscp} ct mark set (ct mark & 0xffffff00) | ${ct_mark}
+"
+	done
+
+	if [ -z "$root_prefix" ] && command -v nft >/dev/null 2>&1; then
+		allow_nft=1
+	fi
+
+	if [ -n "$rules" ]; then
+		mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+		cat > "$nft_new" <<EOF
+table inet ark_prio_devices
+delete table inet ark_prio_devices
+table inet ark_prio_devices {
+	chain prerouting {
+		type filter hook prerouting priority mangle - 6; policy accept;
+${rules}	}
+}
+EOF
+		if [ "$allow_nft" -eq 1 ]; then
+			if [ -f "$nft_file" ] && cmp -s "$nft_new" "$nft_file" 2>/dev/null && nft list table inet ark_prio_devices >/dev/null 2>&1; then
+				rm -f "$nft_new" 2>/dev/null || true
+				return 0
+			fi
+			if nft -c -f "$nft_new" >/dev/null 2>&1; then
+				mv -f "$nft_new" "$nft_file" 2>/dev/null || true
+				nft -f "$nft_file" 2>/dev/null || true
+			else
+				rm -f "$nft_new" 2>/dev/null || true
+			fi
+		else
+			mv -f "$nft_new" "$nft_file" 2>/dev/null || true
+		fi
+		return 0
+	fi
+
+	rm -f "$nft_file" "$nft_new" 2>/dev/null || true
+	if [ "$allow_nft" -eq 1 ]; then
+		nft delete table inet ark_prio_devices 2>/dev/null || true
 	fi
 	return 0
 }

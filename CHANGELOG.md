@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.29
+
+- **Atualização Incremental v2.2.29 (04/12/2026)**:
+  - Arquitetura D+ validada em benchmark 5-vias (roaming Wi-Fi seguro, ct reply bytes + avgpkt > 700 dobrando UL RPM, compensacao L2 rx_bytes no NetWatch, prioridade por MAC via ct mark, PADT S21 e AQL guard)
+
 ## 2.2.28
 
 - **Atualização Incremental v2.2.28 (04/12/2026)**:

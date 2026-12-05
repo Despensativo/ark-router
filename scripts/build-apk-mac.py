@@ -106,6 +106,7 @@ rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null
 [ -x /etc/init.d/ark-firewall-guard ] && /etc/init.d/ark-firewall-guard start >/dev/null 2>&1 || true
 [ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune start >/dev/null 2>&1 || true
+[ -x /etc/init.d/ark-pppoe-early ] && /etc/init.d/ark-pppoe-early enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/ark-port-ledd ] && /etc/init.d/ark-port-ledd enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/ark-port-ledd ] && /etc/init.d/ark-port-ledd restart >/dev/null 2>&1 || true
 if [ "$(uci -q get network.autowan.enabled || echo 0)" = "1" ]; then
@@ -155,7 +156,7 @@ exit 0
         pre_deinstall = os.path.join(temp_dir, "pre-deinstall")
         with open(pre_deinstall, "w", encoding="utf-8") as f:
             f.write("""#!/bin/sh
-for svc in ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch; do
+for svc in ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" stop >/dev/null 2>&1 || true
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable >/dev/null 2>&1 || true
 done

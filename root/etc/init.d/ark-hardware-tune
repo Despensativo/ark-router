@@ -75,29 +75,37 @@ ark_tune_wifi_aql() {
 		[ -w "$phy/aql_enable" ] && echo 1 > "$phy/aql_enable" 2>/dev/null || true
 		[ -w "$phy/airtime_flags" ] && echo 3 > "$phy/airtime_flags" 2>/dev/null || true
 		[ -w "$phy/mt76/implicit_txbf" ] && echo 1 > "$phy/mt76/implicit_txbf" 2>/dev/null || true
+		local aql_supported=1
+		if [ -z "${ARK_ROOT:-}" ] && command -v iw >/dev/null 2>&1; then
+			iw phy "$phy_name" info 2>/dev/null | grep -qi '\[ AQL \]' || aql_supported=0
+		fi
 		if [ "$is_high_band" -eq 1 ]; then
 			# 5 GHz / 6 GHz (HE80/HE160/EHT320): PHY rate 1200-2882 Mbps.
 			# AC 2 (Best Effort) calibrated to 2500/5000 us (2.5ms low / 5ms high):
 			# allows full 64-frame A-MPDU aggregation (<800 us airtime at HE80/HE160) while cutting
 			# max Wi-Fi firmware queue latency under load from 12ms down to 5ms.
-			[ -w "$phy/aql_threshold" ] && echo 24000 > "$phy/aql_threshold" 2>/dev/null || true
-			if [ -w "$phy/aql_txq_limit" ]; then
-				echo "0 2500 5000" > "$phy/aql_txq_limit" 2>/dev/null || true
-				echo "1 3500 7000" > "$phy/aql_txq_limit" 2>/dev/null || true
-				echo "2 2500 5000" > "$phy/aql_txq_limit" 2>/dev/null || true
-				echo "3 1500 3500" > "$phy/aql_txq_limit" 2>/dev/null || true
+			if [ "$aql_supported" -eq 1 ]; then
+				[ -w "$phy/aql_threshold" ] && echo 24000 > "$phy/aql_threshold" 2>/dev/null || true
+				if [ -w "$phy/aql_txq_limit" ]; then
+					echo "0 2500 5000" > "$phy/aql_txq_limit" 2>/dev/null || true
+					echo "1 3500 7000" > "$phy/aql_txq_limit" 2>/dev/null || true
+					echo "2 2500 5000" > "$phy/aql_txq_limit" 2>/dev/null || true
+					echo "3 1500 3500" > "$phy/aql_txq_limit" 2>/dev/null || true
+				fi
 			fi
 			[ -w "$phy/aqm" ] && echo "fq_limit 4096" > "$phy/aqm" 2>/dev/null || true
 			[ -w "$phy/aqm" ] && echo "fq_memory_limit 16777216" > "$phy/aqm" 2>/dev/null || true
 			[ -w "$phy/aqm" ] && echo "fq_quantum 1514" > "$phy/aqm" 2>/dev/null || true
 		else
 			# 2.4 GHz (HT20/HE20): slower MCS rates & IoT clients.
-			[ -w "$phy/aql_threshold" ] && echo 15000 > "$phy/aql_threshold" 2>/dev/null || true
-			if [ -w "$phy/aql_txq_limit" ]; then
-				echo "0 1500 3000" > "$phy/aql_txq_limit" 2>/dev/null || true
-				echo "1 2000 3500" > "$phy/aql_txq_limit" 2>/dev/null || true
-				echo "2 2000 4000" > "$phy/aql_txq_limit" 2>/dev/null || true
-				echo "3 1500 3000" > "$phy/aql_txq_limit" 2>/dev/null || true
+			if [ "$aql_supported" -eq 1 ]; then
+				[ -w "$phy/aql_threshold" ] && echo 15000 > "$phy/aql_threshold" 2>/dev/null || true
+				if [ -w "$phy/aql_txq_limit" ]; then
+					echo "0 1500 3000" > "$phy/aql_txq_limit" 2>/dev/null || true
+					echo "1 2000 3500" > "$phy/aql_txq_limit" 2>/dev/null || true
+					echo "2 2000 4000" > "$phy/aql_txq_limit" 2>/dev/null || true
+					echo "3 1500 3000" > "$phy/aql_txq_limit" 2>/dev/null || true
+				fi
 			fi
 			[ -w "$phy/aqm" ] && echo "fq_limit 1024" > "$phy/aqm" 2>/dev/null || true
 			[ -w "$phy/aqm" ] && echo "fq_memory_limit 4194304" > "$phy/aqm" 2>/dev/null || true
@@ -459,6 +467,7 @@ ark_hardware_tune_apply() {
 			command -v ark_sync_lan_selective_offload >/dev/null 2>&1 && ark_sync_lan_selective_offload 2>/dev/null || true
 		fi
 	fi
+	command -v ark_sync_priority_devices_nft >/dev/null 2>&1 && ark_sync_priority_devices_nft 2>/dev/null || true
 	command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload 2>/dev/null || true
 
 	# Autolimpeza e blindagem contra prefixos IPv6 antigos presos na br-lan

@@ -2036,6 +2036,10 @@ handle_devices() {
 			/etc/init.d/dnsmasq reload >/dev/null 2>&1
 		fi
 		/etc/init.d/firewall reload >/dev/null 2>&1
+		if ! command -v ark_sync_priority_devices_nft >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+			. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+		fi
+		command -v ark_sync_priority_devices_nft >/dev/null 2>&1 && ark_sync_priority_devices_nft >/dev/null 2>&1 || true
 		if [ "$mwan3_changed" = 1 ] && [ "$(uci -q get equipe_dashboard.speedify.desired_state)" != "connected" ]; then
 			(sleep 1; /etc/init.d/mwan3 restart; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 		fi

@@ -383,6 +383,9 @@ _ark_sqm_apply_wifi_aql() {
 		[ -d "$phy_d" ] || continue
 		phy_name="${phy_d##*/}"
 		[ -w "$phy_d/aqm" ] && echo "fq_quantum 1514" > "$phy_d/aqm" 2>/dev/null || true
+		if [ -z "${ARK_ROOT:-}" ] && command -v iw >/dev/null 2>&1; then
+			iw phy "$phy_name" info 2>/dev/null | grep -qi '\[ AQL \]' || continue
+		fi
 		if _ark_sqm_is_high_band "$phy_name"; then
 			if [ "$mode" = "restore" ]; then
 				[ -w "$phy_d/aql_threshold" ] && echo 24000 > "$phy_d/aql_threshold" 2>/dev/null || true
@@ -1491,6 +1494,7 @@ sync_sqm_flow_offload() {
 		. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
 	fi
 	command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+	command -v ark_sync_priority_devices_nft >/dev/null 2>&1 && ark_sync_priority_devices_nft >/dev/null 2>&1 || true
 	return 0
 }
 

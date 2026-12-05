@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-ark-router
-PKG_VERSION:=2.2.28
+PKG_VERSION:=2.2.29
 PKG_RELEASE:=1
 PKG_MAINTAINER:=ARK Router contributors
 PKG_LICENSE:=MIT
@@ -133,6 +133,7 @@ define Package/luci-app-ark-router/postinst
 	[ -x /etc/init.d/ark-zerotier-ram ] && /etc/init.d/ark-zerotier-ram enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-firewall-guard ] && /etc/init.d/ark-firewall-guard enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune enable 2>/dev/null || true
+	[ -x /etc/init.d/ark-pppoe-early ] && /etc/init.d/ark-pppoe-early enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-port-ledd ] && /etc/init.d/ark-port-ledd enable 2>/dev/null || true
 	[ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-netwatch ] && /etc/init.d/ark-netwatch enable 2>/dev/null || true
@@ -158,6 +159,7 @@ define Package/luci-app-ark-router-full/postinst
 	[ -x /etc/init.d/ark-zerotier-ram ] && /etc/init.d/ark-zerotier-ram enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-firewall-guard ] && /etc/init.d/ark-firewall-guard enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune enable 2>/dev/null || true
+	[ -x /etc/init.d/ark-pppoe-early ] && /etc/init.d/ark-pppoe-early enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-port-ledd ] && /etc/init.d/ark-port-ledd enable 2>/dev/null || true
 	[ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-netwatch ] && /etc/init.d/ark-netwatch enable 2>/dev/null || true
@@ -178,7 +180,7 @@ define ArkCommonPrerm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
 case "$${1:-remove}" in upgrade) exit 0 ;; esac
-for svc in ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch; do
+for svc in ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch; do
 	[ -x "/etc/init.d/$$svc" ] && "/etc/init.d/$$svc" stop >/dev/null 2>&1 || true
 	[ -x "/etc/init.d/$$svc" ] && "/etc/init.d/$$svc" disable >/dev/null 2>&1 || true
 done
