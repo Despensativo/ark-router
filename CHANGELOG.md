@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.30
+
+- **Atualização Incremental v2.2.30 (05/12/2026)**:
+  - Wi-Fi Gaming Low-Latency v2.2.30: matriz AQL/AQM 5 larguras (20-320MHz, VI<=BE, fq_memory_limit escalonado), RT mt76-tx no CPU0, guarda TCP+UDP AC_VI, WMM RFC 8325, he_twt_responder=0, fim da tempestade hotplug guest e blindagem de persistência em fw4 reload (ark_gaming_ports), sysctl rmem_max/wmem_max, wifi reconf e perfil Gigabit
+
 ## 2.2.29
 
 - **Atualização Incremental v2.2.29 (04/12/2026)**:

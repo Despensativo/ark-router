@@ -70,7 +70,11 @@ command -v ark_hw_sync_pppoe_parent_rxhash >/dev/null 2>&1 && ark_hw_sync_pppoe_
 
 if [ -z "$root_prefix" ]; then
 	case "$INTERFACE" in
-		phy*|wlan*|ath*|ra*|pppoe*|ifb*|lan*|wan*|eth*|en*|igb*|igc*|ixgbe*|sfp*)
+		phy*|wlan*|ath*|ra*)
+			# RPS/XPS/latency already applied inline above; sync only width-aware Wi-Fi AQL/AQM to avoid full hotplug reload storms
+			( sleep 1; command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && ark_hw_apply_wifi_aql "$(_ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'" && echo sqm || echo restore)" ) </dev/null >/dev/null 2>&1 &
+			;;
+		pppoe*|ifb*|lan*|wan*|eth*|en*|igb*|igc*|ixgbe*|sfp*)
 			[ -x /etc/init.d/ark-hardware-tune ] && ( sleep 1; /etc/init.d/ark-hardware-tune reload ) </dev/null >/dev/null 2>&1 &
 			;;
 	esac

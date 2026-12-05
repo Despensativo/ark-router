@@ -39,18 +39,20 @@ chain ark_dscp_prerouting {
 	# Avoids evaluating 30+ LAN classification rules at 65,000+ pps during Gigabit downloads.
 	iifname != { "lo", "br-*" } ct mark & 0x00000080 == 0 meta l4proto tcp tcp flags & (syn | rst | fin) == 0 meta length > 256 return comment "ARK: Fast-path WAN TCP download"
 
-	# Anti-hijack guard for Voice/Gaming Tin (CS4):
-	# Evicts UDP elephant flows (e.g. uTP/QUIC/VPN) that opened with a <= 512B handshake packet
-	# and later sustain large packets (avgpkt > 600B) beyond 2 MB back to CS0 BestEffort.
-	meta l4proto udp ct mark & 0x000000ff == 0x000000a0 meta length > 1100 ct bytes > 2097152 ct avgpkt > 600 ip dscp set cs0 ct mark set (ct mark & 0xffffff00) | 0x00000080 comment "ARK: Evict UDP Elephant from Voice Tin IPv4"
-	meta l4proto udp ct mark & 0x000000ff == 0x000000a0 meta length > 1100 ct bytes > 2097152 ct avgpkt > 600 ip6 dscp set cs0 ct mark set (ct mark & 0xffffff00) | 0x00000080 comment "ARK: Evict UDP Elephant from Voice Tin IPv6"
+	# Anti-hijack guard for Voice/Gaming (CS4) & Video (AF41) Tins + Wi-Fi WMM AC_VI:
+	# Evicts both TCP and UDP elephant flows (e.g. Steam/speedtest on prioritized devices or uTP/QUIC/VPN)
+	# that sustain large packets (length > 1100B, avgpkt > 600B) beyond 2 MB back to CS0 BestEffort (0x80).
+	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a0 meta length > 1100 ct bytes > 2097152 ct avgpkt > 600 ip dscp set cs0 ct mark set (ct mark & 0xffffff00) | 0x00000080 comment "ARK: Evict Elephant from Voice Tin IPv4"
+	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a0 meta length > 1100 ct bytes > 2097152 ct avgpkt > 600 ip6 dscp set cs0 ct mark set (ct mark & 0xffffff00) | 0x00000080 comment "ARK: Evict Elephant from Voice Tin IPv6"
+	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a2 meta length > 1100 ct bytes > 2097152 ct avgpkt > 600 ip dscp set cs0 ct mark set (ct mark & 0xffffff00) | 0x00000080 comment "ARK: Evict Elephant from Video Tin IPv4"
+	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a2 meta length > 1100 ct bytes > 2097152 ct avgpkt > 600 ip6 dscp set cs0 ct mark set (ct mark & 0xffffff00) | 0x00000080 comment "ARK: Evict Elephant from Video Tin IPv6"
 
 	# Restore verified bidirectional flow DSCP from Conntrack (ct mark lower byte: 0x80 valid bit | 6-bit DSCP).
 	# Never split UDP game flows by packet length (<= 512B), because teamfight snapshots (520B-960B) on the same UDP socket would be demoted to CS0 and overtaken by 45B-200B ticks!
 	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a0 ip dscp set cs4 comment "ARK: Restore Conntrack CS4 Voice/Gaming IPv4"
 	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a0 ip6 dscp set cs4 comment "ARK: Restore Conntrack CS4 Voice/Gaming IPv6"
-	meta l4proto udp ct mark & 0x000000ff == 0x000000a2 ip dscp set af41 comment "ARK: Restore Conntrack AF41 Video IPv4"
-	meta l4proto udp ct mark & 0x000000ff == 0x000000a2 ip6 dscp set af41 comment "ARK: Restore Conntrack AF41 Video IPv6"
+	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a2 ip dscp set af41 comment "ARK: Restore Conntrack AF41 Video IPv4"
+	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a2 ip6 dscp set af41 comment "ARK: Restore Conntrack AF41 Video IPv6"
 	ct mark & 0x000000ff == 0x00000088 ip dscp set cs1 comment "ARK: Restore Conntrack CS1 Bulk IPv4"
 	ct mark & 0x000000ff == 0x00000088 ip6 dscp set cs1 comment "ARK: Restore Conntrack CS1 Bulk IPv6"
 	ct mark & 0x00000080 != 0 meta l4proto { tcp, udp } meta length > 256 return comment "ARK: Fast-path already-classified Conntrack flow"

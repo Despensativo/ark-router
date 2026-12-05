@@ -378,52 +378,10 @@ _ark_sqm_is_high_band() {
 
 _ark_sqm_apply_wifi_aql() {
 	local mode="${1:-sqm}"
-	local phy_d phy_name
-	for phy_d in "${ARK_ROOT:-}/sys/kernel/debug/ieee80211"/phy*; do
-		[ -d "$phy_d" ] || continue
-		phy_name="${phy_d##*/}"
-		[ -w "$phy_d/aqm" ] && echo "fq_quantum 1514" > "$phy_d/aqm" 2>/dev/null || true
-		if [ -z "${ARK_ROOT:-}" ] && command -v iw >/dev/null 2>&1; then
-			iw phy "$phy_name" info 2>/dev/null | grep -qi '\[ AQL \]' || continue
-		fi
-		if _ark_sqm_is_high_band "$phy_name"; then
-			if [ "$mode" = "restore" ]; then
-				[ -w "$phy_d/aql_threshold" ] && echo 24000 > "$phy_d/aql_threshold" 2>/dev/null || true
-				if [ -w "$phy_d/aql_txq_limit" ]; then
-					echo "0 2500 5000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-					echo "1 3500 7000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-					echo "2 2500 5000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-					echo "3 1500 3500" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-				fi
-			else
-				[ -w "$phy_d/aql_threshold" ] && echo 20000 > "$phy_d/aql_threshold" 2>/dev/null || true
-				if [ -w "$phy_d/aql_txq_limit" ]; then
-					echo "0 1500 3000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-					echo "1 3000 6000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-					echo "2 2500 5000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-					echo "3 1500 3500" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-				fi
-			fi
-		else
-			if [ "$mode" = "restore" ]; then
-				[ -w "$phy_d/aql_threshold" ] && echo 15000 > "$phy_d/aql_threshold" 2>/dev/null || true
-				if [ -w "$phy_d/aql_txq_limit" ]; then
-					echo "0 1500 3000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-					echo "1 2000 3500" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-					echo "2 2000 4000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-					echo "3 1500 3000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-				fi
-			else
-				[ -w "$phy_d/aql_threshold" ] && echo 12000 > "$phy_d/aql_threshold" 2>/dev/null || true
-				if [ -w "$phy_d/aql_txq_limit" ]; then
-					echo "0 1500 3000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-					echo "1 2000 3500" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-					echo "2 2000 4000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-					echo "3 1500 3000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
-				fi
-			fi
-		fi
-	done
+	if ! command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
+	fi
+	command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && ark_hw_apply_wifi_aql "$mode"
 }
 
 ark_sync_gaming_ports_and_bql() {
@@ -614,6 +572,14 @@ table inet fw4 {
 }
 EOF
 				nft -f /tmp/ark_gaming_ports.nft 2>/dev/null || true
+				if [ -f /etc/config/firewall ] && [ "$(uci -q get firewall.ark_upnp_resync.path 2>/dev/null || true)" != "/usr/lib/ark/fw4-upnp-resync.sh" ]; then
+					uci -q set firewall.ark_upnp_resync='include'
+					uci -q set firewall.ark_upnp_resync.type='script'
+					uci -q set firewall.ark_upnp_resync.path='/usr/lib/ark/fw4-upnp-resync.sh'
+					uci -q set firewall.ark_upnp_resync.fw4_compatible='1'
+					uci -q set firewall.ark_upnp_resync.reload='1'
+					uci commit firewall 2>/dev/null || true
+				fi
 			elif is_fw3; then
 				iptables -t mangle -N ARK_GAMING_PORTS 2>/dev/null || iptables -t mangle -F ARK_GAMING_PORTS 2>/dev/null || true
 				iptables -t mangle -C PREROUTING -j ARK_GAMING_PORTS 2>/dev/null || iptables -t mangle -A PREROUTING -j ARK_GAMING_PORTS 2>/dev/null || true

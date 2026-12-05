@@ -12,6 +12,15 @@ _ARK_WIFI_SH_LOADED=1
 [ -f "${ARK_LIB_DIR}/modules/network.sh" ] && . "${ARK_LIB_DIR}/modules/network.sh"
 [ -f "${ARK_LIB_DIR}/modules/sqm.sh" ] && . "${ARK_LIB_DIR}/modules/sqm.sh"
 
+_ark_wifi_resync_aql() {
+	local sqm_mode="restore"
+	uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && sqm_mode="sqm"
+	if ! command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+	fi
+	command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && ark_hw_apply_wifi_aql "$sqm_mode" >/dev/null 2>&1 || true
+}
+
 wifi_radio_by_band() {
 	local wanted section value r b hw ht
 	wanted="$1"
@@ -1133,7 +1142,9 @@ handle_wifi() {
 				done
 				uci commit wireless
 				wifi reload >/dev/null 2>&1 || true
+				sleep 3
 			fi
+			_ark_wifi_resync_aql
 		) </dev/null >/dev/null 2>&1 &
 		echo 'ok'
 		;;
@@ -1263,8 +1274,12 @@ handle_wifi() {
 					uci -q set "wireless.$radio5.htmode=HE80"
 					uci commit wireless
 					wifi reload >/dev/null 2>&1 || true
+					sleep 3
 				fi
+			else
+				sleep 2
 			fi
+			_ark_wifi_resync_aql
 		) </dev/null >/dev/null 2>&1 &
 		echo 'ok'
 		;;
@@ -1342,6 +1357,10 @@ handle_wifi() {
 				logger -t equipe-dashboard-control "Reiniciando os radios Wi-Fi..."
 				wifi reload >/dev/null 2>&1 || true
 			fi
+			if [ "$changed2" = 1 ] || [ "$changed5" = 1 ] || [ "$changed6" = 1 ]; then
+				sleep 2
+				_ark_wifi_resync_aql
+			fi
 		) </dev/null >/dev/null 2>&1 &
 		echo 'ok'
 		;;
@@ -1355,8 +1374,8 @@ handle_wifi() {
 			uci -q set "wireless.$radio2.vendor_vht=1"
 			if [ -n "$radio5" ] && [ "$radio5" != "$radio2" ]; then
 				cur_tx2="$(uci -q get "wireless.$radio2.txpower" || true)"
-				if [ -z "$cur_tx2" ] || [ "$cur_tx2" -gt 23 ] 2>/dev/null; then
-					uci -q set "wireless.$radio2.txpower=22"
+				if [ -z "$cur_tx2" ] || [ "$cur_tx2" -gt 20 ] 2>/dev/null; then
+					uci -q set "wireless.$radio2.txpower=16"
 				fi
 			fi
 			# Piso mínimo de 6 Mbps para dados, eliminando 802.11b lento sem derrubar Alexas
@@ -1393,7 +1412,7 @@ EOF
 					(sleep 2; /etc/init.d/mwan3 restart; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 				fi
 			fi
-			(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+			(sleep 1; wifi reload; sleep 2; _ark_wifi_resync_aql; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 			echo 'enabled'
 		else
 			uci -q set "wireless.$radio2.iot_stability=0"
@@ -1405,7 +1424,7 @@ EOF
 				fi
 			done
 			uci commit wireless
-			(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+			(sleep 1; wifi reload; sleep 2; _ark_wifi_resync_aql; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 			echo 'disabled'
 		fi
 		;;
@@ -2379,21 +2398,29 @@ EOF
 			if [ "$(uci -q get wireless.$r.he_bss_color_enabled)" = "1" ] || [ -n "$(uci -q get wireless.$r.he_bss_color)" ]; then
 				bss_col=1
 			fi
-			if [ -n "$(uci -q get wireless.$r.he_twt_required)" ] || [ "$(uci -q get wireless.$r.twt_responder)" = "1" ]; then
+			if [ "$(uci -q get wireless.$r.he_twt_required)" = "1" ] || [ "$(uci -q get wireless.$r.he_twt_responder)" = "1" ] || [ "$(uci -q get wireless.$r.twt_responder)" = "1" ]; then
 				twt_val=1
 			fi
-			[ -n "$(uci -q get wireless.$r.he_spr_sr_control)" ] && spr_val=1
+			spr_raw="$(uci -q get wireless.$r.he_spr_sr_control 2>/dev/null || echo '')"
+			case "$spr_raw" in
+				''|*[!0-9]*) ;;
+				*) [ $((spr_raw & 3)) -ne 3 ] && spr_val=1 ;;
+			esac
 			[ "$(uci -q get wireless.$r.he_su_beamformer)" = "1" ] && su_bf=1
 		done
 		if ls /var/run/hostapd-phy*.conf >/dev/null 2>&1; then
 			grep -q "^he_bss_color=" /var/run/hostapd-phy*.conf 2>/dev/null && bss_col=1 || bss_col=0
-			grep -q "^he_spr_sr_control=" /var/run/hostapd-phy*.conf 2>/dev/null && spr_val=1 || spr_val=0
+			spr_val=0
+			for spr_raw in $(sed -n 's/^he_spr_sr_control=\([0-9][0-9]*\).*/\1/p' /var/run/hostapd-phy*.conf 2>/dev/null); do
+				[ $((spr_raw & 3)) -ne 3 ] && spr_val=1
+			done
 			grep -q "^he_su_beamformer=1" /var/run/hostapd-phy*.conf 2>/dev/null && su_bf=1 || su_bf=0
-			grep -qE "^he_twt_required=|^twt_responder=1" /var/run/hostapd-phy*.conf 2>/dev/null && twt_val=1 || twt_val=0
+			grep -qE "^he_twt_required=1|^he_twt_responder=1|^twt_responder=1" /var/run/hostapd-phy*.conf 2>/dev/null && twt_val=1 || twt_val=0
 		fi
 		for phy in /sys/kernel/debug/ieee80211/phy*; do
 			[ -r "$phy/airtime_flags" ] || continue
-			if [ "$(cat "$phy/airtime_flags" 2>/dev/null)" != "0" ] && [ "$(cat "$phy/aql_enable" 2>/dev/null)" = "1" ]; then
+			atf_raw="$(cat "$phy/airtime_flags" 2>/dev/null || true)"
+			if [ -n "$atf_raw" ] && [ "$atf_raw" != "0" ] && [ "$(cat "$phy/aql_enable" 2>/dev/null)" = "1" ]; then
 				atf_val=1
 			fi
 		done
@@ -2430,8 +2457,8 @@ EOF
 				uci -q set "wireless.$radio2.vendor_vht=1"
 				if [ -n "$radio5" ] && [ "$radio5" != "$radio2" ]; then
 					cur_tx2="$(uci -q get "wireless.$radio2.txpower" || true)"
-					if [ -z "$cur_tx2" ] || [ "$cur_tx2" -gt 23 ] 2>/dev/null; then
-						uci -q set "wireless.$radio2.txpower=22"
+					if [ -z "$cur_tx2" ] || [ "$cur_tx2" -gt 20 ] 2>/dev/null; then
+						uci -q set "wireless.$radio2.txpower=16"
 					fi
 				fi
 			fi
@@ -2444,14 +2471,15 @@ EOF
 				uci -q delete "wireless.$r.he_ul_ofdma" 2>/dev/null || true
 				uci -q delete "wireless.$r.he_puncturing" 2>/dev/null || true
 				uci -q delete "wireless.$r.eht_puncturing" 2>/dev/null || true
+				uci -q delete "wireless.$r.airtime_mode" 2>/dev/null || true
+				uci -q delete "wireless.$r.airtime_fairness" 2>/dev/null || true
 				# Chaves oficiais do schema OpenWrt (wireless.wifi-device.json / hostapd.uc)
 				uci -q set "wireless.$r.he_bss_color_enabled=1"
-				uci -q set "wireless.$r.he_bss_color=8"
+				uci -q set "wireless.$r.he_bss_color=128"
 				uci -q set "wireless.$r.he_spr_sr_control=3"
 				uci -q set "wireless.$r.he_spr_psr_enabled=0"
 				uci -q set "wireless.$r.he_twt_required=0"
-				uci -q set "wireless.$r.airtime_mode=2"
-				uci -q set "wireless.$r.airtime_fairness=1"
+				uci -q set "wireless.$r.he_twt_responder=0"
 				uci -q set "wireless.$r.he_su_beamformer=1"
 				uci -q set "wireless.$r.he_su_beamformee=1"
 				uci -q set "wireless.$r.he_mu_beamformer=0"
@@ -2473,6 +2501,7 @@ EOF
 				uci -q set "wireless.$iface.wpa_group_rekey=0"
 				uci -q set "wireless.$iface.skip_inactivity_poll=0"
 				uci -q set "wireless.$iface.max_inactivity=600"
+				uci -q set "wireless.$iface.iw_qos_map_set=0,0,8,1,48,0,56,0,2,16,1,1,255,255,18,22,24,38,40,40,44,46,255,255"
 				[ "$(uci -q get wireless.$iface.encryption 2>/dev/null || echo '')" != "none" ] && \
 					[ "$(uci -q get wireless.$iface.network || echo lan)" = "lan" ] && \
 					uci -q set "wireless.$iface.auth_cache=1"

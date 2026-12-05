@@ -2140,14 +2140,27 @@ handle_network() {
 			elif grep -qw bbr "${ARK_ROOT:-}/proc/sys/net/ipv4/tcp_available_congestion_control" 2>/dev/null; then
 				cca="bbr"
 			fi
+			local _tt_rmem=8388608 _tt_wmem=8388608 _tt_bklog=5000 _tt_ecn=1 _cur_v=""
+			_cur_v="$(cat "${ARK_ROOT:-}/proc/sys/net/core/rmem_max" 2>/dev/null || echo 0)"
+			case "$_cur_v" in ''|*[!0-9]*) _cur_v=0 ;; esac
+			[ "$_cur_v" -gt "$_tt_rmem" ] && _tt_rmem="$_cur_v"
+			_cur_v="$(cat "${ARK_ROOT:-}/proc/sys/net/core/wmem_max" 2>/dev/null || echo 0)"
+			case "$_cur_v" in ''|*[!0-9]*) _cur_v=0 ;; esac
+			[ "$_cur_v" -gt "$_tt_wmem" ] && _tt_wmem="$_cur_v"
+			_cur_v="$(cat "${ARK_ROOT:-}/proc/sys/net/core/netdev_max_backlog" 2>/dev/null || echo 0)"
+			case "$_cur_v" in ''|*[!0-9]*) _cur_v=0 ;; esac
+			[ "$_cur_v" -gt "$_tt_bklog" ] && _tt_bklog="$_cur_v"
+			_cur_v="$(cat "${ARK_ROOT:-}/proc/sys/net/ipv4/tcp_ecn" 2>/dev/null || echo 0)"
+			case "$_cur_v" in ''|*[!0-9]*) _cur_v=0 ;; esac
+			[ "$_cur_v" -gt "$_tt_ecn" ] && _tt_ecn="$_cur_v"
 			cat <<EOF > "$sysctl_conf"
-net.core.rmem_max=8388608
-net.core.wmem_max=8388608
-net.ipv4.tcp_rmem=4096 87380 8388608
-net.ipv4.tcp_wmem=4096 65536 8388608
-net.core.netdev_max_backlog=5000
+net.core.rmem_max=$_tt_rmem
+net.core.wmem_max=$_tt_wmem
+net.ipv4.tcp_rmem=4096 87380 $_tt_rmem
+net.ipv4.tcp_wmem=4096 65536 $_tt_wmem
+net.core.netdev_max_backlog=$_tt_bklog
 net.ipv4.tcp_congestion_control=$cca
-net.ipv4.tcp_ecn=1
+net.ipv4.tcp_ecn=$_tt_ecn
 net.ipv4.tcp_mtu_probing=1
 net.ipv4.tcp_base_mss=1024
 net.ipv4.tcp_slow_start_after_idle=0

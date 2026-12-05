@@ -2113,11 +2113,12 @@ ark_doctor_audit() {
 		local twt_mismatch=0
 		local legacy_mismatch=0
 		for r in $($uci_cmd show wireless 2>/dev/null | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)=wifi-device$/\1/p'); do
-			local cur_twt="$($uci_cmd get "wireless.$r.he_twt_required" 2>/dev/null || $uci_cmd get "wireless.$r.twt_responder" 2>/dev/null || echo '0')"
+			local cur_twt="$($uci_cmd get "wireless.$r.he_twt_required" 2>/dev/null || $uci_cmd get "wireless.$r.he_twt_responder" 2>/dev/null || $uci_cmd get "wireless.$r.twt_responder" 2>/dev/null || echo '0')"
 			if [ "$cur_twt" = "1" ]; then
 				twt_mismatch=$((twt_mismatch + 1))
 				if [ "$auto_fix" = 1 ]; then
 					$uci_cmd set "wireless.$r.he_twt_required=0"
+					$uci_cmd set "wireless.$r.he_twt_responder=0"
 					$uci_cmd delete "wireless.$r.twt_responder" 2>/dev/null || true
 					wifi_needs_reload=1
 				fi
@@ -2283,7 +2284,17 @@ EOF
 	fi
 
 	if [ "$wifi_needs_reload" = "1" ] && [ "$auto_fix" = "1" ]; then
-		(sleep 1; wifi reload; rm -f "${ARK_ROOT}/tmp"/ark-stations-cache.* "${ARK_ROOT}/tmp"/ark-hw-cache.* 2>/dev/null || true) </dev/null >/dev/null 2>&1 &
+		(
+			sleep 1
+			wifi reload; rm -f "${ARK_ROOT}/tmp"/ark-stations-cache.* "${ARK_ROOT}/tmp"/ark-hw-cache.* 2>/dev/null || true
+			sleep 2
+			if [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+				. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+				if command -v ark_hw_apply_wifi_aql >/dev/null 2>&1; then
+					ark_hw_apply_wifi_aql "$(uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && echo sqm || echo restore)" 2>/dev/null || true
+				fi
+			fi
+		) </dev/null >/dev/null 2>&1 &
 	fi
 
 	# 13. Checagem de Sincronizacao de Horario (NTP) & Preservacao de Relogio

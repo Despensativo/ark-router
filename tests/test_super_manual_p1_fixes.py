@@ -150,7 +150,9 @@ class TestSuperManualP1Fixes(unittest.TestCase):
 
     def test_08_wifi_aql_respects_wifi6_accel_0_and_mlo_filters_eht(self):
         aht_txt = (REPO / "root/etc/init.d/ark-hardware-tune").read_text(encoding="utf-8")
-        self.assertIn('[ "$accel_en" = "0" ] && return 0', aht_txt)
+        hw_txt = (REPO / "root/usr/lib/ark/hw-tune.sh").read_text(encoding="utf-8")
+        self.assertIn("ark_hw_apply_wifi_aql", aht_txt)
+        self.assertIn('[ "$accel_en" = "0" ] && return 0', hw_txt)
 
         self.sb.uci_set("wireless.radio0=wifi-device")
         self.sb.uci_set("wireless.radio0.band=2g")

@@ -5,7 +5,7 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.29"
+ARK_ROUTER_VERSION="2.2.30"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
@@ -709,6 +709,10 @@ ark_post_upgrade_hygiene() {
 		if [ -f "$rf" ] && [ -f "${ARK_ROOT}/etc/init.d/adguardhome" ] && grep -q 'ARK Router Circuit Breaker' "${ARK_ROOT}/etc/init.d/adguardhome" 2>/dev/null; then
 			rm -f "$rf" 2>/dev/null || true
 		fi
+	done
+	rm -f "${ARK_ROOT}/etc/sysctl.d/99-ark-conntrack-max.conf" 2>/dev/null || true
+	for rf in "${ARK_ROOT}/etc/sysctl.d"/99-ark-*.apk-new; do
+		[ -f "$rf" ] && rm -f "$rf" 2>/dev/null || true
 	done
 
 	return 0
@@ -3497,34 +3501,39 @@ ark_restore_mutation_trap() {
 # Em local_mode=1, inclui apenas SSIDs multi-banda (>= 2 rádios locais ativos) para não sobrescrever
 # entradas estáticas 802.11k (rrm_nr_set) de APs cabeados externos em SSIDs exclusivos de 5 GHz.
 ark_usteer_expected_ssids() {
-	local root_prefix uci_cmd local_mode all_ssids multi_ssids sec mode dis net ssid
+	local root_prefix uci_cmd local_mode all_pairs all_ssids multi_ssids sec dev dev_dis mode dis net ssid
 	root_prefix="${ARK_ROOT:-}"
 	uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
 	local_mode="$($uci_cmd get usteer.@usteer[0].local_mode 2>/dev/null || echo '1')"
-	all_ssids="$(
+	all_pairs="$(
 		for sec in $($uci_cmd show wireless 2>/dev/null | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)=wifi-iface$/\1/p'); do
 			mode="$($uci_cmd get "wireless.$sec.mode" 2>/dev/null || echo 'ap')"
 			[ "$mode" = "ap" ] || continue
 			dis="$($uci_cmd get "wireless.$sec.disabled" 2>/dev/null || echo '0')"
 			[ "$dis" = "1" ] && continue
+			dev="$($uci_cmd get "wireless.$sec.device" 2>/dev/null || echo '')"
+			if [ -n "$dev" ]; then
+				dev_dis="$($uci_cmd get "wireless.$dev.disabled" 2>/dev/null || echo '0')"
+				[ "$dev_dis" = "1" ] && continue
+			fi
 			net="$($uci_cmd get "wireless.$sec.network" 2>/dev/null || echo 'lan')"
 			[ -n "$net" ] || net='lan'
 			[ "$net" = "lan" ] || continue
 			ssid="$($uci_cmd get "wireless.$sec.ssid" 2>/dev/null || echo '')"
-			[ -n "$ssid" ] && printf '%s\n' "$ssid"
+			[ -n "$ssid" ] && printf '%s|%s\n' "${dev:-unknown}" "$ssid"
 		done
 	)"
-	[ -n "$all_ssids" ] || return 0
+	[ -n "$all_pairs" ] || return 0
+	all_ssids="$(printf '%s\n' "$all_pairs" | cut -d'|' -f2-)"
 	if [ "$local_mode" = "0" ]; then
 		printf '%s\n' "$all_ssids" | sort -u
 	else
-		multi_ssids="$(printf '%s\n' "$all_ssids" | sort | uniq -d)"
+		multi_ssids="$(printf '%s\n' "$all_pairs" | sort -u | cut -d'|' -f2- | sort | uniq -d)"
 		if [ -n "$multi_ssids" ]; then
 			printf '%s\n' "$multi_ssids"
-		else
-			printf '%s\n' "$all_ssids" | sort -u
 		fi
 	fi
+	return 0
 }
 
 # Lista SSIDs configurados atualmente em usteer.@usteer[0].ssid_list (1 por linha, ordenado)

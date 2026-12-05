@@ -397,6 +397,41 @@ esac
         self.assertEqual(self.sb.uci_get("firewall.ark_upnp_resync.fw4_compatible"), "1")
         self.assertEqual(self.sb.uci_get("firewall.ark_upnp_resync.reload"), "1")
 
+    def test_14_fw4_resync_restores_ark_gaming_ports_after_flush(self):
+        """Valida que fw4-upnp-resync.sh reaplica /tmp/ark_gaming_ports.nft quando fw4 reload esvazia a chain."""
+        hook = os.path.join(REPO_DIR, "root", "usr", "lib", "ark", "fw4-upnp-resync.sh").replace("\\", "/")
+        tmp_dir = os.path.join(self.sb.temp_dir, "tmp")
+        os.makedirs(tmp_dir, exist_ok=True)
+        nft_file = os.path.join(tmp_dir, "ark_gaming_ports.nft")
+        state_file = os.path.join(tmp_dir, "ark_sqm_gaming_ports.state")
+        with open(nft_file, "w", encoding="utf-8") as f:
+            f.write("table inet fw4 {\n\tchain ark_gaming_ports {\n\t\tmeta length <= 512 ip dscp set cs4 ct mark set 0x000000a0\n\t}\n}\n")
+        with open(state_file, "w", encoding="utf-8") as f:
+            f.write("active\n")
+
+        nft_log = os.path.join(tmp_dir, "nft_resync.log")
+        mock_nft = os.path.join(self.sb.bin_dir, "nft")
+        with open(mock_nft, "w", encoding="utf-8") as f:
+            f.write(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$*" >> "{nft_log}"\n'
+                'if [ "$1" = "list" ] && [ "$2" = "table" ]; then exit 0; fi\n'
+                'if [ "$1" = "list" ] && [ "$2" = "chain" ]; then\n'
+                '  echo "table inet fw4 { chain ark_gaming_ports { } }"\n'
+                '  exit 0\n'
+                'fi\n'
+                'exit 0\n'
+            )
+        os.chmod(mock_nft, 0o755)
+
+        res = self.sb.run_sh(
+            f'config() {{ echo "You cannot use UCI in firewall includes!" >&2; exit 1; }}; . "{hook}"'
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        with open(nft_log, encoding="utf-8") as f:
+            log_txt = f.read()
+        self.assertIn(f"-f {nft_file}", log_txt, f"fw4-upnp-resync.sh deveria reaplicar {nft_file}: {log_txt}")
+
 if __name__ == "__main__":
     unittest.main()
 

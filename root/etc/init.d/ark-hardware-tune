@@ -52,70 +52,12 @@ ark_tune_irq_affinity() {
 }
 
 ark_tune_wifi_aql() {
-	[ -d /sys/kernel/debug/ieee80211 ] || mount -t debugfs none /sys/kernel/debug 2>/dev/null || true
-	local phy phy_name radio_idx band is_high_band atf_en accel_en atf_flags
-	accel_en="$(uci -q get equipe_dashboard.wifi.wifi6_accel 2>/dev/null || echo '1')"
-	[ "$accel_en" = "0" ] && return 0
-	for phy in /sys/kernel/debug/ieee80211/phy*; do
-		[ -d "$phy" ] || continue
-		phy_name="$(basename "$phy")"
-		radio_idx="${phy_name#phy}"
-		band="$(uci -q get "wireless.radio${radio_idx}.band" 2>/dev/null || echo '')"
-		atf_en="$(uci -q get "wireless.radio${radio_idx}.airtime_fairness" 2>/dev/null || echo '')"
-		is_high_band=0
-		case "$band" in
-			5g|6g|5G|6G) is_high_band=1 ;;
-			2g|2G) is_high_band=0 ;;
-			*)
-				if iw phy "$phy_name" info 2>/dev/null | grep -qE "Band [24]:|5[1-8][0-9]{2}\.0 MHz|59[0-9]{2}\.0 MHz|6[0-9]{3}\.0 MHz"; then
-					is_high_band=1
-				fi
-				;;
-		esac
-		[ -w "$phy/aql_enable" ] && echo 1 > "$phy/aql_enable" 2>/dev/null || true
-		[ -w "$phy/airtime_flags" ] && echo 3 > "$phy/airtime_flags" 2>/dev/null || true
-		[ -w "$phy/mt76/implicit_txbf" ] && echo 1 > "$phy/mt76/implicit_txbf" 2>/dev/null || true
-		local aql_supported=1
-		if [ -z "${ARK_ROOT:-}" ] && command -v iw >/dev/null 2>&1; then
-			iw phy "$phy_name" info 2>/dev/null | grep -qi '\[ AQL \]' || aql_supported=0
-		fi
-		if [ "$is_high_band" -eq 1 ]; then
-			# 5 GHz / 6 GHz (HE80/HE160/EHT320): PHY rate 1200-2882 Mbps.
-			# AC 2 (Best Effort) calibrated to 2500/5000 us (2.5ms low / 5ms high):
-			# allows full 64-frame A-MPDU aggregation (<800 us airtime at HE80/HE160) while cutting
-			# max Wi-Fi firmware queue latency under load from 12ms down to 5ms.
-			if [ "$aql_supported" -eq 1 ]; then
-				[ -w "$phy/aql_threshold" ] && echo 24000 > "$phy/aql_threshold" 2>/dev/null || true
-				if [ -w "$phy/aql_txq_limit" ]; then
-					echo "0 2500 5000" > "$phy/aql_txq_limit" 2>/dev/null || true
-					echo "1 3500 7000" > "$phy/aql_txq_limit" 2>/dev/null || true
-					echo "2 2500 5000" > "$phy/aql_txq_limit" 2>/dev/null || true
-					echo "3 1500 3500" > "$phy/aql_txq_limit" 2>/dev/null || true
-				fi
-			fi
-			[ -w "$phy/aqm" ] && echo "fq_limit 4096" > "$phy/aqm" 2>/dev/null || true
-			[ -w "$phy/aqm" ] && echo "fq_memory_limit 16777216" > "$phy/aqm" 2>/dev/null || true
-			[ -w "$phy/aqm" ] && echo "fq_quantum 1514" > "$phy/aqm" 2>/dev/null || true
-		else
-			# 2.4 GHz (HT20/HE20): slower MCS rates & IoT clients.
-			if [ "$aql_supported" -eq 1 ]; then
-				[ -w "$phy/aql_threshold" ] && echo 15000 > "$phy/aql_threshold" 2>/dev/null || true
-				if [ -w "$phy/aql_txq_limit" ]; then
-					echo "0 1500 3000" > "$phy/aql_txq_limit" 2>/dev/null || true
-					echo "1 2000 3500" > "$phy/aql_txq_limit" 2>/dev/null || true
-					echo "2 2000 4000" > "$phy/aql_txq_limit" 2>/dev/null || true
-					echo "3 1500 3000" > "$phy/aql_txq_limit" 2>/dev/null || true
-				fi
-			fi
-			[ -w "$phy/aqm" ] && echo "fq_limit 1024" > "$phy/aqm" 2>/dev/null || true
-			[ -w "$phy/aqm" ] && echo "fq_memory_limit 4194304" > "$phy/aqm" 2>/dev/null || true
-			[ -w "$phy/aqm" ] && echo "fq_quantum 1514" > "$phy/aqm" 2>/dev/null || true
-			if [ -z "$(uci -q get "wireless.radio${radio_idx}.rts" 2>/dev/null)" ] && \
-			   [ -z "$(uci -q get "wireless.radio${radio_idx}.rts_threshold" 2>/dev/null)" ]; then
-				command -v iw >/dev/null 2>&1 && iw phy "$phy_name" set rts 512 >/dev/null 2>&1 || true
-			fi
-		fi
-	done
+	local sqm_mode="restore"
+	uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && sqm_mode="sqm"
+	if ! command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && [ -f /usr/lib/ark/hw-tune.sh ]; then
+		. /usr/lib/ark/hw-tune.sh
+	fi
+	command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && ark_hw_apply_wifi_aql "$sqm_mode"
 }
 
 ark_tune_tcp_stack() {
@@ -362,6 +304,8 @@ ark_hardware_tune_apply() {
 	else
 		sysctl -q -w "net.core.netdev_budget_usecs=${ARK_BUDGET_USECS:-8000}" 2>/dev/null || true
 	fi
+	sysctl -q -w "net.core.rmem_max=$tcp_buf" 2>/dev/null || true
+	sysctl -q -w "net.core.wmem_max=$tcp_buf" 2>/dev/null || true
 	sysctl -q -w "net.ipv4.tcp_rmem=4096 87380 $tcp_buf" 2>/dev/null || true
 	sysctl -q -w "net.ipv4.tcp_wmem=4096 65536 $tcp_buf" 2>/dev/null || true
 

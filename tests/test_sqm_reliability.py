@@ -798,7 +798,7 @@ ethtool() { return 0; }
 ark_sync_gaming_ports_and_bql
 ''')
         self.assertEqual(r1.returncode, 0, r1.stderr)
-        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '12000')
+        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '14000')
         self.assertEqual((dbg / 'phy0' / 'aql_txq_limit').read_text().strip(), '3 1500 3000')
         self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '20000')
         self.assertEqual((dbg / 'phy1' / 'aql_txq_limit').read_text().strip(), '3 1500 3500')
@@ -812,7 +812,7 @@ ethtool() { return 0; }
 ark_sync_gaming_ports_and_bql
 ''')
         self.assertEqual(r2.returncode, 0, r2.stderr)
-        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '15000')
+        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '16000')
         self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '24000')
 
     def test_qdisc_opt_swap_deduplicates_simple_flags_preserving_kv_pairs(self):

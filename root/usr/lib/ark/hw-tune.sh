@@ -529,8 +529,12 @@ ark_hw_compute_rps_target() {
 			elif [ "$cpu_cores" -eq 3 ]; then
 				printf '3\n'
 			elif [ "$cpu_cores" -eq 4 ]; then
-				# 3-Core Hash RPS CPU0..2 (0x7), avoiding CPU3 (Eth DMA RX) — works on 1GB W6x and 4GB BPi-R4 alike
-				printf '7\n'
+				# 4-Core: isolate CPU2 (Wi-Fi IRQ + napi/phy*) when Wi-Fi is active; unlock CPU0..2 (0x7) when wired-only
+				if [ "$wifi_active" -eq 1 ]; then
+					printf '3\n'
+				else
+					printf '7\n'
+				fi
 			elif [ "$cpu_cores" -ge 8 ]; then
 				ccd_cpus="$(ark_hw_ccd0_worker_cpus "$cpu_cores" "$wifi_active")"
 				if [ -n "$ccd_cpus" ]; then
@@ -594,7 +598,11 @@ ark_hw_compute_rps_target() {
 				elif [ "$cpu_cores" -eq 3 ]; then
 					printf '3\n'
 				elif [ "$cpu_cores" -eq 4 ]; then
-					printf '7\n'
+					if [ "$wifi_active" -eq 1 ]; then
+						printf '3\n'
+					else
+						printf '7\n'
+					fi
 				elif [ "$cpu_cores" -ge 8 ]; then
 					ccd_cpus="$(ark_hw_ccd0_worker_cpus "$cpu_cores" "$wifi_active")"
 					if [ -n "$ccd_cpus" ]; then
@@ -742,7 +750,7 @@ ark_hw_tune_irq_affinity() {
 		[ -w /sys/module/mtk_eth/parameters/rx_dim_max_us ] && echo 40 > /sys/module/mtk_eth/parameters/rx_dim_max_us 2>/dev/null || true
 		if command -v taskset >/dev/null 2>&1; then
 			local napi_eth_idx=0 npid nname
-			ps -w 2>/dev/null | awk '/\[napi\/|\[mt76-tx/ {print $1, $NF}' | while read -r npid nname; do
+			ps -w 2>/dev/null | awk '/\[napi\/|\[mt76-tx/ {pid=$1; sub(/^[^[]*\[/, "["); print pid, $0}' | while read -r npid nname; do
 				[ -n "$npid" ] || continue
 				case "$nname" in
 					*mtk_eth*|*eth*|*edma*|*nss*|*igb*|*igc*|*ixgbe*)
@@ -757,6 +765,14 @@ ark_hw_tune_irq_affinity() {
 							taskset -p "$eth_alt_mask" "$npid" >/dev/null 2>&1 || true
 						fi
 						napi_eth_idx=$((napi_eth_idx + 1))
+						;;
+					*mt76-tx*)
+						# Decouple SCHED_FIFO RT [mt76-tx phy*] from CFS [napi/phy*] RX on 4+ core routers (pin RT TX to CPU0)
+						if [ "$cores" -ge 4 ]; then
+							taskset -p 1 "$npid" >/dev/null 2>&1 || true
+						else
+							taskset -p "$wifi_mask" "$npid" >/dev/null 2>&1 || true
+						fi
 						;;
 					*phy*|*mt76*|*ath*|*wlan*|*wifi*)
 						taskset -p "$wifi_mask" "$npid" >/dev/null 2>&1 || true
@@ -1649,8 +1665,8 @@ ark_sync_priority_devices_nft() {
 			CS1) nft_dscp="cs1"; ct_mark="0x00000088" ;;
 			*) nft_dscp="af41"; ct_mark="0x000000a2" ;;
 		esac
-		rules="${rules}		iifname \"br-*\" ether saddr ${pmac} ip dscp set ${nft_dscp} ct mark set (ct mark & 0xffffff00) | ${ct_mark}
-		iifname \"br-*\" ether saddr ${pmac} ip6 dscp set ${nft_dscp} ct mark set (ct mark & 0xffffff00) | ${ct_mark}
+		rules="${rules}		iifname \"br-*\" ether saddr ${pmac} ct mark & 0x00000080 == 0 ip dscp set ${nft_dscp} ct mark set (ct mark & 0xffffff00) | ${ct_mark}
+		iifname \"br-*\" ether saddr ${pmac} ct mark & 0x00000080 == 0 ip6 dscp set ${nft_dscp} ct mark set (ct mark & 0xffffff00) | ${ct_mark}
 "
 	done
 
@@ -1690,5 +1706,210 @@ EOF
 	if [ "$allow_nft" -eq 1 ]; then
 		nft delete table inet ark_prio_devices 2>/dev/null || true
 	fi
+	return 0
+}
+
+# -----------------------------------------------------------------------------
+# Unified Width-Aware & RAM-Aware Wi-Fi AQL / AQM Tuning (20 / 40 / 80 / 160 / 320 MHz)
+# Single source of truth used by both ark-hardware-tune and sqm.sh (zero double-write conflict).
+# Enforces VI <= BE (protecting gaming CS4 in AC_VI) and generous fq_memory_limit so ARM64
+# skb->truesize (~4.3 KB) absorbs mac80211 CoDel's 100ms interval without OOM burst-drops.
+# -----------------------------------------------------------------------------
+_ark_hw_htmode_to_width() {
+	case "$1" in
+		*320*) printf '320\n' ;;
+		*160*|*80+80*|*80P80*) printf '160\n' ;;
+		*80*) printf '80\n' ;;
+		*40*) printf '40\n' ;;
+		*20*) printf '20\n' ;;
+		*) printf '0\n' ;;
+	esac
+}
+
+ark_hw_apply_wifi_aql() {
+	local mode="${1:-sqm}"
+	local root_prefix="${ARK_ROOT:-}"
+	local accel_en mem_kb low_ram=0 phy_d phy_name radio_idx phy_dev_real
+	local r_sec r_path r_dis r_band r_ht r_w matched_radios="" has_high_band=0 max_width=0 iw_w
+	local aql_supported thr vo_lim vi_lim be_lim bk_lim fql fqm fqq cur_rts
+
+	if [ "$mode" != "restore" ]; then
+		accel_en="$(_ark_hw_uci get equipe_dashboard.wifi.wifi6_accel || echo '1')"
+		[ "$accel_en" = "0" ] && return 0
+	fi
+
+	if [ -z "$root_prefix" ] && [ ! -d /sys/kernel/debug/ieee80211 ]; then
+		mount -t debugfs none /sys/kernel/debug 2>/dev/null || true
+	fi
+
+	mem_kb="$(awk '/^MemTotal:/ {print $2; exit}' "${root_prefix}/proc/meminfo" 2>/dev/null || true)"
+	case "$mem_kb" in ''|*[!0-9]*) mem_kb=524288 ;; esac
+	[ "$mem_kb" -gt 0 ] && [ "$mem_kb" -lt 200000 ] && low_ram=1
+
+	for phy_d in "${root_prefix}/sys/kernel/debug/ieee80211"/phy*; do
+		[ -d "$phy_d" ] || continue
+		phy_name="${phy_d##*/}"
+		radio_idx="${phy_name#phy}"
+		matched_radios=""
+		has_high_band=0
+		max_width=0
+
+		phy_dev_real=""
+		if [ -L "${root_prefix}/sys/class/ieee80211/${phy_name}/device" ]; then
+			phy_dev_real="$(readlink -f "${root_prefix}/sys/class/ieee80211/${phy_name}/device" 2>/dev/null || readlink "${root_prefix}/sys/class/ieee80211/${phy_name}/device" 2>/dev/null || true)"
+		fi
+
+		for r_sec in $(_ark_hw_uci show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'); do
+			r_dis="$(_ark_hw_uci get "wireless.${r_sec}.disabled" || echo '0')"
+			[ "$r_dis" = "1" ] && continue
+			r_path="$(_ark_hw_uci get "wireless.${r_sec}.path" || true)"
+			if [ -n "$phy_dev_real" ] && [ -n "$r_path" ]; then
+				case "$phy_dev_real" in
+					*"${r_path%%+*}"*)
+						# Distinguish single-wiphy vs split-wiphy "+N" suffix when multiple radios share one base path
+						case "$r_path" in
+							*+*)
+								[ "${r_path##*+}" = "$radio_idx" ] || [ "$r_sec" = "radio${radio_idx}" ] || continue
+								;;
+							*)
+								if [ "$radio_idx" != "0" ] && [ -n "$(_ark_hw_uci get "wireless.radio${radio_idx}.path" || true)" ]; then
+									[ "$r_sec" = "radio${radio_idx}" ] || continue
+								fi
+								;;
+						esac
+						matched_radios="$matched_radios $r_sec"
+						;;
+				esac
+			elif [ "$r_sec" = "radio${radio_idx}" ]; then
+				matched_radios="$matched_radios $r_sec"
+			fi
+		done
+		if [ -z "$matched_radios" ] && [ -n "$(_ark_hw_uci get "wireless.radio${radio_idx}" || true)" ]; then
+			[ "$(_ark_hw_uci get "wireless.radio${radio_idx}.disabled" || echo '0')" != "1" ] && matched_radios="radio${radio_idx}"
+		fi
+
+		for r_sec in $matched_radios; do
+			r_band="$(_ark_hw_uci get "wireless.${r_sec}.band" || true)"
+			case "$r_band" in
+				5g|6g|5G|6G) has_high_band=1 ;;
+			esac
+			r_ht="$(_ark_hw_uci get "wireless.${r_sec}.htmode" || true)"
+			r_w="$(_ark_hw_htmode_to_width "$r_ht")"
+			[ "$r_w" -gt "$max_width" ] 2>/dev/null && max_width="$r_w"
+		done
+
+		if [ -z "$root_prefix" ] && command -v iw >/dev/null 2>&1; then
+			if [ "$has_high_band" -eq 0 ] && [ -z "$matched_radios" ]; then
+				if iw phy "$phy_name" info 2>/dev/null | grep -qE "Band [24]:|5[1-8][0-9]{2}\.0 MHz|59[0-9]{2}\.0 MHz|6[0-9]{3}\.0 MHz"; then
+					has_high_band=1
+				fi
+			fi
+			iw_w="$(iw dev 2>/dev/null | awk -v p="phy#${radio_idx}" '
+				/^phy#/ { in_phy = ($1 == p); next }
+				in_phy && /width:/ {
+					for (i = 1; i <= NF; i++) {
+						if ($i == "width:") {
+							w = $(i + 1) + 0
+							if (w > maxw) maxw = w
+						}
+					}
+				}
+				END { print maxw + 0 }
+			')"
+			case "$iw_w" in ''|*[!0-9]*) iw_w=0 ;; esac
+			[ "$iw_w" -gt 0 ] && max_width="$iw_w"
+		fi
+
+		if [ "$max_width" -le 0 ] 2>/dev/null; then
+			if [ "$has_high_band" -eq 1 ]; then
+				max_width=80
+			else
+				max_width=20
+			fi
+		fi
+
+		[ -w "$phy_d/aql_enable" ] && echo 1 > "$phy_d/aql_enable" 2>/dev/null || true
+		[ -w "$phy_d/airtime_flags" ] && echo 3 > "$phy_d/airtime_flags" 2>/dev/null || true
+		[ -w "$phy_d/mt76/implicit_txbf" ] && echo 1 > "$phy_d/mt76/implicit_txbf" 2>/dev/null || true
+
+		aql_supported=1
+		if [ -z "$root_prefix" ] && command -v iw >/dev/null 2>&1; then
+			iw phy "$phy_name" info 2>/dev/null | grep -qi '\[ AQL \]' || aql_supported=0
+		fi
+
+		case "$max_width" in
+			320)
+				thr=32000
+				vo_lim="1500 3000"
+				vi_lim="3000 6000"
+				be_lim="4000 8000"
+				bk_lim="2000 4000"
+				fql=8192; fqm=33554432; fqq=1200
+				[ "$low_ram" -eq 1 ] && { fql=4096; fqm=16777216; }
+				;;
+			160)
+				thr=24000
+				vo_lim="1500 3000"
+				vi_lim="2500 5000"
+				be_lim="3000 6000"
+				bk_lim="1500 3500"
+				fql=8192; fqm=33554432; fqq=1200
+				[ "$low_ram" -eq 1 ] && { fql=4096; fqm=16777216; }
+				;;
+			80)
+				thr=20000
+				[ "$mode" = "restore" ] && thr=24000
+				vo_lim="1500 3000"
+				vi_lim="2000 4000"
+				be_lim="2500 5000"
+				bk_lim="1500 3500"
+				fql=4096; fqm=25165824; fqq=300
+				[ "$low_ram" -eq 1 ] && { fql=2048; fqm=8388608; }
+				;;
+			40)
+				thr=18000
+				[ "$mode" = "restore" ] && thr=20000
+				vo_lim="1500 3000"
+				vi_lim="2000 4000"
+				be_lim="2500 5000"
+				bk_lim="1500 3000"
+				fql=4096; fqm=16777216; fqq=300
+				[ "$low_ram" -eq 1 ] && { fql=2048; fqm=8388608; }
+				;;
+			*)
+				thr=14000
+				[ "$mode" = "restore" ] && thr=16000
+				vo_lim="1500 3000"
+				vi_lim="2000 3500"
+				be_lim="2500 5000"
+				bk_lim="1500 3000"
+				fql=2048; fqm=8388608; fqq=300
+				[ "$low_ram" -eq 1 ] && { fql=1024; fqm=4194304; }
+				;;
+		esac
+
+		if [ "$aql_supported" -eq 1 ]; then
+			[ -w "$phy_d/aql_threshold" ] && echo "$thr" > "$phy_d/aql_threshold" 2>/dev/null || true
+			if [ -w "$phy_d/aql_txq_limit" ]; then
+				echo "0 $vo_lim" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+				echo "1 $vi_lim" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+				echo "2 $be_lim" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+				echo "3 $bk_lim" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+			fi
+		fi
+		if [ -w "$phy_d/aqm" ]; then
+			echo "fq_limit $fql" > "$phy_d/aqm" 2>/dev/null || true
+			echo "fq_memory_limit $fqm" > "$phy_d/aqm" 2>/dev/null || true
+			echo "fq_quantum $fqq" > "$phy_d/aqm" 2>/dev/null || true
+		fi
+
+		# Clear legacy forced RTS=512 on 2.4 GHz when user did not configure explicit rts/rts_threshold
+		if [ "$has_high_band" -eq 0 ] && [ -z "$root_prefix" ] && command -v iw >/dev/null 2>&1; then
+			cur_rts="$(_ark_hw_uci get "wireless.radio${radio_idx}.rts" || _ark_hw_uci get "wireless.radio${radio_idx}.rts_threshold" || true)"
+			if [ -z "$cur_rts" ] && iw phy "$phy_name" info 2>/dev/null | grep -q "RTS threshold: 512"; then
+				iw phy "$phy_name" set rts off >/dev/null 2>&1 || true
+			fi
+		fi
+	done
 	return 0
 }

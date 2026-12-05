@@ -96,7 +96,7 @@ case "${INTERFACE}:${DEVICE}" in
 		fi
 		exit 0
 		;;
-	loopback:*|wan6*:*|wg*:*|*:wg*|zt*:*|*:zt*|tun*:*|*:tun*|tap*:*|*:tap*) exit 0 ;;
+	loopback:*|wan6*:*|wg*:*|*:wg*|zt*:*|*:zt*|tun*:*|*:tun*|tap*:*|*:tap*|guest*:*|*:br-guest|*:phy*|*:wlan*|iot*:*|*:br-iot) exit 0 ;;
 esac
 
 # Verifica se a sintonia esta habilitada no sistema

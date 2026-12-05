@@ -160,13 +160,14 @@ for dev in $(uci -q show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut 
 			uci -q delete "wireless.$dev.he_ul_mumimo" 2>/dev/null || true
 			uci -q delete "wireless.$dev.he_ul_ofdma" 2>/dev/null || true
 			uci -q delete "wireless.$dev.he_puncturing" 2>/dev/null || true
+			uci -q delete "wireless.$dev.airtime_mode" 2>/dev/null || true
+			uci -q delete "wireless.$dev.airtime_fairness" 2>/dev/null || true
 			uci -q set "wireless.$dev.he_bss_color_enabled=1"
-			uci -q set "wireless.$dev.he_bss_color=8"
+			uci -q set "wireless.$dev.he_bss_color=128"
 			uci -q set "wireless.$dev.he_spr_sr_control=3"
 			uci -q set "wireless.$dev.he_spr_psr_enabled=0"
 			uci -q set "wireless.$dev.he_twt_required=0"
-			uci -q set "wireless.$dev.airtime_mode=2"
-			uci -q set "wireless.$dev.airtime_fairness=1"
+			uci -q set "wireless.$dev.he_twt_responder=0"
 			uci -q set "wireless.$dev.he_su_beamformer=1"
 			uci -q set "wireless.$dev.he_su_beamformee=1"
 			uci -q set "wireless.$dev.he_mu_beamformer=0"
@@ -181,10 +182,16 @@ done
 for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
 	mode="$(uci -q get wireless.$iface.mode || echo ap)"
 	if [ "$mode" = "ap" ]; then
+		iface_dev="$(uci -q get wireless.$iface.device || true)"
+		iface_band="$(uci -q get wireless.$iface_dev.band || true)"
 		uci -q set "wireless.$iface.disassoc_low_ack=0"
 		uci -q set "wireless.$iface.wpa_group_rekey=0"
 		uci -q set "wireless.$iface.skip_inactivity_poll=0"
 		uci -q set "wireless.$iface.max_inactivity=600"
+		uci -q set "wireless.$iface.iw_qos_map_set=0,0,8,1,48,0,56,0,2,16,1,1,255,255,18,22,24,38,40,40,44,46,255,255"
+		case "$iface_band" in
+			5g|6g|5G|6G) uci -q set "wireless.$iface.multicast_to_unicast=1" ;;
+		esac
 		uci -q delete "wireless.$iface.wnm_sleep_mode" 2>/dev/null || true
 		changed=1
 	fi

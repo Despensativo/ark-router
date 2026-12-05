@@ -788,7 +788,7 @@ ark_update_json() {
 ark_operation_profile() { uci -q get equipe_dashboard.main.operation_profile 2>/dev/null || printf 'standard'; }
 
 apply_operation_profile() {
-	local mode stage cfg stamp mem_total_kb cake_opts sec sqm_queues
+	local mode stage cfg stamp mem_total_kb cake_opts sec sqm_queues sec_dl sec_rtt sec_iq_opts
 	mode="$1"
 	case "$mode" in
 		standard|gamer) ;;
@@ -808,7 +808,6 @@ apply_operation_profile() {
 	local mlim="64M"
 	command -v ark_cake_memlimit >/dev/null 2>&1 && mlim="$(ark_cake_memlimit)"
 	cake_opts="diffserv4 nat dual-srchost wash no-ack-filter memlimit $mlim"
-	cake_iq_opts="diffserv4 nat dual-dsthost wash split-gso rtt 100ms memlimit $mlim"
 
 	uci -q set equipe_dashboard.main=settings
 	uci -q set "equipe_dashboard.main.operation_profile=$mode"
@@ -817,11 +816,19 @@ apply_operation_profile() {
 			sec="$(printf '%s' "$line" | awk -F. '{print $2}')"
 			uci -q set "firewall.$sec.set_dscp=EF"
 		done
-		if [ -f /etc/config/sqm ]; then
+		if [ -f "${ARK_ROOT:-}/etc/config/sqm" ] || [ -f /etc/config/sqm ]; then
 			sqm_queues="$(uci -q show sqm | grep '=queue' | cut -d. -f2 | cut -d= -f1)"
 			[ -n "$sqm_queues" ] || sqm_queues="wan1 wan2"
 			for sec in $sqm_queues; do
 				if [ -n "$(uci -q get "sqm.$sec" 2>/dev/null)" ]; then
+					sec_dl="$(uci -q get "sqm.$sec.download" 2>/dev/null || echo 0)"
+					sec_rtt="$(ark_sqm_ingress_rtt_opt "$sec" 2>/dev/null || echo 'rtt 100ms')"
+					[ -n "$sec_rtt" ] || sec_rtt="rtt 100ms"
+					if command -v ark_cake_use_besteffort_ingress >/dev/null 2>&1 && ark_cake_use_besteffort_ingress "$sec" "$sec_dl"; then
+						sec_iq_opts="besteffort flows wash split-gso $sec_rtt memlimit $mlim"
+					else
+						sec_iq_opts="diffserv4 nat dual-dsthost wash split-gso $sec_rtt memlimit $mlim"
+					fi
 					uci -q set "sqm.$sec.qdisc=cake"
 					uci -q set "sqm.$sec.script=layer_cake.qos"
 					uci -q set "sqm.$sec.squash_dscp=1"
@@ -829,7 +836,7 @@ apply_operation_profile() {
 					uci -q set "sqm.$sec.ingress_ecn=ECN"
 					uci -q set "sqm.$sec.egress_ecn=NOECN"
 					uci -q set "sqm.$sec.eqdisc_opts=$cake_opts"
-					uci -q set "sqm.$sec.iqdisc_opts=$cake_iq_opts"
+					uci -q set "sqm.$sec.iqdisc_opts=$sec_iq_opts"
 				fi
 			done
 		fi
@@ -838,11 +845,19 @@ apply_operation_profile() {
 			sec="$(printf '%s' "$line" | awk -F. '{print $2}')"
 			uci -q set "firewall.$sec.set_dscp=AF41"
 		done
-		if [ -f /etc/config/sqm ]; then
+		if [ -f "${ARK_ROOT:-}/etc/config/sqm" ] || [ -f /etc/config/sqm ]; then
 			sqm_queues="$(uci -q show sqm | grep '=queue' | cut -d. -f2 | cut -d= -f1)"
 			[ -n "$sqm_queues" ] || sqm_queues="wan1 wan2"
 			for sec in $sqm_queues; do
 				if [ -n "$(uci -q get "sqm.$sec" 2>/dev/null)" ]; then
+					sec_dl="$(uci -q get "sqm.$sec.download" 2>/dev/null || echo 0)"
+					sec_rtt="$(ark_sqm_ingress_rtt_opt "$sec" 2>/dev/null || echo 'rtt 100ms')"
+					[ -n "$sec_rtt" ] || sec_rtt="rtt 100ms"
+					if command -v ark_cake_use_besteffort_ingress >/dev/null 2>&1 && ark_cake_use_besteffort_ingress "$sec" "$sec_dl"; then
+						sec_iq_opts="besteffort flows wash split-gso $sec_rtt memlimit $mlim"
+					else
+						sec_iq_opts="diffserv4 nat dual-dsthost wash split-gso $sec_rtt memlimit $mlim"
+					fi
 					uci -q delete "sqm.$sec.opts" 2>/dev/null || true
 					uci -q set "sqm.$sec.script=layer_cake.qos"
 					uci -q set "sqm.$sec.squash_dscp=1"
@@ -850,14 +865,14 @@ apply_operation_profile() {
 					uci -q set "sqm.$sec.ingress_ecn=ECN"
 					uci -q set "sqm.$sec.egress_ecn=NOECN"
 					uci -q set "sqm.$sec.eqdisc_opts=$cake_opts"
-					uci -q set "sqm.$sec.iqdisc_opts=$cake_iq_opts"
+					uci -q set "sqm.$sec.iqdisc_opts=$sec_iq_opts"
 				fi
 			done
 		fi
 	fi
 	uci commit equipe_dashboard
 	uci commit firewall 2>/dev/null || true
-	[ -f /etc/config/sqm ] && uci commit sqm 2>/dev/null || true
+	{ [ -f "${ARK_ROOT:-}/etc/config/sqm" ] || [ -f /etc/config/sqm ]; } && uci commit sqm 2>/dev/null || true
 	/etc/init.d/firewall reload >/dev/null 2>&1 || true
 	[ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart >/dev/null 2>&1 || true
 	command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload

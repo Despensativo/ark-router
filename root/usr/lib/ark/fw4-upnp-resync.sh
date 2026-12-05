@@ -29,7 +29,7 @@ ark_fw4_upnp_resync_hook() {
 	if mkdir "$lock_d" 2>/dev/null; then
 		printf '%s\n' "$now_ts" > "$lock_d/ts" 2>/dev/null || true
 		(
-			sleep 1
+			sleep 4
 			rm -rf "$lock_d" 2>/dev/null || true
 			if pidof miniupnpd >/dev/null 2>&1 && ! nft list chain inet fw4 upnp_prerouting 2>/dev/null | grep -q 'dnat'; then
 				/etc/init.d/miniupnpd restart >/dev/null 2>&1 || true
@@ -39,4 +39,20 @@ ark_fw4_upnp_resync_hook() {
 	return 0
 }
 
+ark_fw4_gaming_ports_resync_hook() {
+	local nft_f="${ARK_ROOT:-}/tmp/ark_gaming_ports.nft" state_f="${ARK_ROOT:-}/tmp/ark_sqm_gaming_ports.state"
+	[ -s "$nft_f" ] || return 0
+	[ -f "$state_f" ] || return 0
+	command -v nft >/dev/null 2>&1 || return 0
+	nft list table inet fw4 >/dev/null 2>&1 || return 0
+	nft list chain inet fw4 ark_gaming_ports 2>/dev/null | grep -q '0x000000a0' && return 0
+	nft flush chain inet fw4 ark_gaming_ports 2>/dev/null || true
+	nft delete chain inet fw4 ark_gaming_ports 2>/dev/null || true
+	nft flush chain inet fw4 ark_gaming_forward 2>/dev/null || true
+	nft delete chain inet fw4 ark_gaming_forward 2>/dev/null || true
+	nft -f "$nft_f" 2>/dev/null || true
+	return 0
+}
+
+ark_fw4_gaming_ports_resync_hook || true
 ark_fw4_upnp_resync_hook || true

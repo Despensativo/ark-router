@@ -180,7 +180,8 @@ class TestHardwareTune(unittest.TestCase):
         self.assertIn("ark_hw_compute_rps_target", content)
         self.assertIn("net.netfilter.nf_flowtable_udp_timeout=180", content)
         self.assertIn("net.netfilter.nf_flowtable_tcp_timeout=1800", content)
-        self.assertIn('echo "2 2500 5000" > "$phy/aql_txq_limit"', content)
+        self.assertIn("ark_hw_apply_wifi_aql", content)
+        self.assertIn('be_lim="2500 5000"', helper)
         self.assertIn("smp_affinity", helper)
         self.assertIn("taskset -p", helper)
         self.assertIn("rx-gro-list off", helper)
@@ -496,6 +497,7 @@ echo "2c_pppoe=$(ark_hw_compute_rps_target pppoe-wan 2 1 "$wlist")"
 echo "2c_eth1=$(ark_hw_compute_rps_target eth1 2 1 "$wlist")"
 echo "4c_wifi_pppoe=$(ark_hw_compute_rps_target pppoe-wan 4 1 "$wlist")"
 echo "4c_wifi_lan=$(ark_hw_compute_rps_target lan1 4 1 "$wlist")"
+echo "4c_wired_lan=$(ark_hw_compute_rps_target lan1 4 0 "$wlist")"
 echo "4c_wifi_phy=$(ark_hw_compute_rps_target phy1-ap0 4 1 "$wlist")"
 echo "4c_wired_pppoe=$(ark_hw_compute_rps_target pppoe-wan 4 0 "$wlist")"
 echo "4c_vlan_wan=$(ark_hw_compute_rps_target eth1.10 4 1 "$wlist")"
@@ -512,9 +514,10 @@ echo "8c_wifi_pppoe=$(ark_hw_compute_rps_target pppoe-wan 8 1 "$wlist")"
         # Dual-core: PPPoE -> CPU0 (1), eth1 -> 0
         self.assertEqual(vals["2c_pppoe"], "1")
         self.assertEqual(vals["2c_eth1"], "0")
-        # Quad-core com Wi-Fi (W6x 1GB ou BPi-R4 4GB): pppoe=3, lan=7, phy=3, WAN phys/VLAN=0
+        # Quad-core com Wi-Fi (W6x 1GB ou BPi-R4 4GB): pppoe=3, lan=3 (isola CPU2 Wi-Fi), phy=3, WAN phys/VLAN=0
         self.assertEqual(vals["4c_wifi_pppoe"], "3")
-        self.assertEqual(vals["4c_wifi_lan"], "7")
+        self.assertEqual(vals["4c_wifi_lan"], "3")
+        self.assertEqual(vals["4c_wired_lan"], "7")
         self.assertEqual(vals["4c_wifi_phy"], "3")
         self.assertEqual(vals["4c_vlan_wan"], "0")
         self.assertEqual(vals["4c_phys_wan"], "0")
@@ -791,7 +794,7 @@ echo "8c_wifi_pppoe=$(ark_hw_compute_rps_target pppoe-wan 8 1 "$wlist")"
         self.assertEqual(rps_got["eth1"], "0")
         self.assertEqual(rps_got["eth1.100"], "0")
         self.assertEqual(rps_got["pppoe-wan"], "3")
-        self.assertEqual(rps_got["lan1"], "7")
+        self.assertEqual(rps_got["lan1"], "3")
         self.assertEqual(rps_got["phy1-ap0"], "3")
 
         # Valida ark_hw_has_ingress_sqm com download=0 vs download>0
@@ -994,7 +997,8 @@ esac
             nft_txt = f.read()
         self.assertIn("ark_bulk_v4", nft_txt)
         self.assertIn("ark_bulk_v6", nft_txt)
-        self.assertIn("Evict UDP Elephant from Voice Tin", nft_txt)
+        self.assertIn("Evict Elephant from Voice Tin", nft_txt)
+        self.assertIn("Evict Elephant from Video Tin", nft_txt)
 
     def test_23_disable_power_saving_by_default_and_preserve_usb_storage(self):
         """Valida desativacao padrao de economia de energia (PCIe ASPM, USB NICs/hubs, Wi-Fi PS, EEE) preservando SSD/HD USB."""
@@ -1582,14 +1586,124 @@ esac
             txt = f.read()
         self.assertIn("table inet ark_prio_devices", txt)
         self.assertIn("priority mangle - 6", txt)
-        self.assertIn('ether saddr aa:11:bb:22:cc:33 ip dscp set af41 ct mark set (ct mark & 0xffffff00) | 0x000000a2', txt)
-        self.assertIn('ether saddr aa:11:bb:22:cc:33 ip6 dscp set af41 ct mark set (ct mark & 0xffffff00) | 0x000000a2', txt)
+        self.assertIn('ether saddr aa:11:bb:22:cc:33 ct mark & 0x00000080 == 0 ip dscp set af41 ct mark set (ct mark & 0xffffff00) | 0x000000a2', txt)
+        self.assertIn('ether saddr aa:11:bb:22:cc:33 ct mark & 0x00000080 == 0 ip6 dscp set af41 ct mark set (ct mark & 0xffffff00) | 0x000000a2', txt)
 
         # Desativar regra limpa o arquivo
         self.sb.uci_set("firewall.ark_priority_aa11bb22cc33.enabled=0")
         r2 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_priority_devices_nft')
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertFalse(os.path.exists(prio_nft))
+
+    def test_33_wifi_aql_5_widths_and_hotplug_guest_ignore(self):
+        """Valida matriz AQL/AQM 5 larguras (20/40/80/160/320 MHz), VI<=BE, wifi6_accel=0 e hotplug 98 ignorando guest."""
+        base = self.sb.temp_dir
+        dbg = os.path.join(base, "sys", "kernel", "debug", "ieee80211")
+        for idx, (band, ht) in enumerate([
+            ("2g", "HE20"),
+            ("5g", "HE40"),
+            ("5g", "HE80"),
+            ("5g", "HE160"),
+            ("6g", "EHT320"),
+        ]):
+            pdir = os.path.join(dbg, f"phy{idx}")
+            os.makedirs(pdir, exist_ok=True)
+            for fname in ("aql_enable", "airtime_flags", "aql_threshold", "aql_txq_limit", "aqm"):
+                with open(os.path.join(pdir, fname), "w", encoding="utf-8") as f:
+                    f.write("")
+            self.sb.uci_set(f"wireless.radio{idx}=wifi-device")
+            self.sb.uci_set(f"wireless.radio{idx}.band={band}")
+            self.sb.uci_set(f"wireless.radio{idx}.htmode={ht}")
+
+        proc_dir = os.path.join(base, "proc")
+        os.makedirs(proc_dir, exist_ok=True)
+        with open(os.path.join(proc_dir, "meminfo"), "w", encoding="utf-8") as f:
+            f.write("MemTotal:       1010036 kB\n")
+
+        # Captura todas as escritas em aqm/aql_txq_limit validando os valores finais e a regra VI <= BE
+        r = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_apply_wifi_aql sqm')
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        expected_thr = ["14000", "18000", "20000", "24000", "32000"]
+        expected_q = ["fq_quantum 300", "fq_quantum 300", "fq_quantum 300", "fq_quantum 1200", "fq_quantum 1200"]
+        for idx, (exp_t, exp_q) in enumerate(zip(expected_thr, expected_q)):
+            pdir = os.path.join(dbg, f"phy{idx}")
+            with open(os.path.join(pdir, "aql_threshold"), encoding="utf-8") as f:
+                self.assertEqual(f.read().strip(), exp_t, f"phy{idx} threshold mismatch")
+            with open(os.path.join(pdir, "aqm"), encoding="utf-8") as f:
+                self.assertEqual(f.read().strip(), exp_q, f"phy{idx} fq_quantum mismatch")
+
+        # wifi6_accel=0 deve pular escrita no modo sqm
+        self.sb.uci_set("equipe_dashboard.wifi=settings")
+        self.sb.uci_set("equipe_dashboard.wifi.wifi6_accel=0")
+        with open(os.path.join(dbg, "phy2", "aql_threshold"), "w", encoding="utf-8") as f:
+            f.write("99999\n")
+        r_off = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_apply_wifi_aql sqm')
+        self.assertEqual(r_off.returncode, 0, r_off.stderr)
+        with open(os.path.join(dbg, "phy2", "aql_threshold"), encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "99999")
+
+        # 98-ark-hardware-tune deve ignorar interface guest / phy1-ap1 (exit 0 sem disparar ark-hardware-tune)
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        hotplug_98 = os.path.join(repo_root, "root", "etc", "hotplug.d", "iface", "98-ark-hardware-tune")
+        res_guest = self.sb.run_sh(f'ACTION=ifup INTERFACE=guest DEVICE=phy1-ap1 sh "{hotplug_98}"')
+        self.assertEqual(res_guest.returncode, 0, res_guest.stderr)
+
+    def test_34_hardware_tune_rmem_wmem_tcp_turbo_and_profile_gigabit_alignment(self):
+        """Valida rmem_max/wmem_max no ark-hardware-tune, preservacao no tcp_turbo=1 e iqdisc_opts Gigabit no profile."""
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        tune_script = os.path.join(repo_root, "root", "etc", "init.d", "ark-hardware-tune")
+        with open(tune_script, encoding="utf-8") as f:
+            tune_txt = f.read()
+        self.assertIn('sysctl -q -w "net.core.rmem_max=$tcp_buf"', tune_txt)
+        self.assertIn('sysctl -q -w "net.core.wmem_max=$tcp_buf"', tune_txt)
+
+        # Em roteador High-Spec ja com 16MB/10000/ecn=2, tcp_turbo=1 nao pode rebaixar para 8MB/5000/ecn=1
+        proc_core = os.path.join(self.sb.temp_dir, "proc", "sys", "net", "core")
+        proc_ipv4 = os.path.join(self.sb.temp_dir, "proc", "sys", "net", "ipv4")
+        os.makedirs(proc_core, exist_ok=True)
+        os.makedirs(proc_ipv4, exist_ok=True)
+        for p, val in [
+            (os.path.join(proc_core, "rmem_max"), "16777216\n"),
+            (os.path.join(proc_core, "wmem_max"), "16777216\n"),
+            (os.path.join(proc_core, "netdev_max_backlog"), "10000\n"),
+            (os.path.join(proc_ipv4, "tcp_ecn"), "2\n"),
+        ]:
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(val)
+        res_tt = self.sb.run_control("wan-optimize-set", "iface=wan", "tcp_turbo=1")
+        self.assertEqual(res_tt.returncode, 0, res_tt.stderr)
+        perf_conf = os.path.join(self.sb.temp_dir, "etc", "sysctl.d", "99-ark-performance.conf")
+        with open(perf_conf, encoding="utf-8") as f:
+            perf_txt = f.read()
+        self.assertIn("net.core.rmem_max=16777216", perf_txt)
+        self.assertIn("net.core.wmem_max=16777216", perf_txt)
+        self.assertIn("net.core.netdev_max_backlog=10000", perf_txt)
+        self.assertIn("net.ipv4.tcp_ecn=2", perf_txt)
+
+        # Limpeza de arquivos orfaos em /etc/sysctl.d via ark_post_upgrade_hygiene
+        sysctl_d = os.path.join(self.sb.temp_dir, "etc", "sysctl.d")
+        orphan_ct = os.path.join(sysctl_d, "99-ark-conntrack-max.conf")
+        orphan_new = os.path.join(sysctl_d, "99-ark-conntrack.conf.apk-new")
+        with open(orphan_ct, "w", encoding="utf-8") as f:
+            f.write("net.netfilter.nf_conntrack_max=262144\n")
+        with open(orphan_new, "w", encoding="utf-8") as f:
+            f.write("# apk-new\n")
+        r_hyg = self.sb.run_sh('. "$ARK_LIB_DIR/common.sh"; ark_post_upgrade_hygiene fix')
+        self.assertEqual(r_hyg.returncode, 0, r_hyg.stderr)
+        self.assertFalse(os.path.exists(orphan_ct))
+        self.assertFalse(os.path.exists(orphan_new))
+
+        # profile gamer em plano Gigabit deve manter besteffort flows (sem rebaixar para diffserv4 rtt 100ms)
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.interface=pppoe-wan")
+        self.sb.uci_set("sqm.wan1.download=900000")
+        self.sb.uci_set("sqm.wan1.upload=460000")
+        res_prof = self.sb.run_control("profile", "gamer")
+        self.assertEqual(res_prof.returncode, 0, res_prof.stderr)
+        iq_after = self.sb.uci_get("sqm.wan1.iqdisc_opts") or ""
+        self.assertIn("besteffort flows", iq_after)
 
 
 if __name__ == "__main__":

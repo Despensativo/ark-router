@@ -1567,7 +1567,10 @@ EOF
 		services_json="${services_json%,}]"
 	fi
 
-	[ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune start >/dev/null 2>&1 || true
+	if [ -x /etc/init.d/ark-hardware-tune ]; then
+		rm -f /tmp/ark-hardware-tune.ts 2>/dev/null || true
+		/etc/init.d/ark-hardware-tune reload >/dev/null 2>&1 || true
+	fi
 
 	printf '{"ok":true,"silicon_class":"%s","silicon_name":"%s","tuning_profile":"%s","ram_tier":"%s","effective_ram_tier":"%s","cores":%s,"offload_reason":"%s","irq_action":"%s","conntrack_max":%s,"rmem_max":%s,"dns_cache":%s,"services_detected":%s}\n' \
 		"$(json_escape "$silicon_class")" "$(json_escape "$silicon_name")" "$(json_escape "$silicon_tuning_profile")" \

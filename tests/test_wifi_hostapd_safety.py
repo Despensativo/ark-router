@@ -413,6 +413,12 @@ config usteer
             r_fix = sb.run_control("doctor-fix")
             self.assertEqual(r_fix.returncode, 0, r_fix.stderr)
             self.assertEqual(sb.uci_get("usteer.@usteer[0].ssid_list"), "CASA_ARK")
+
+            # Se TODOS os SSIDs forem banda-unica em local_mode=1, ark_usteer_expected_ssids deve retornar vazio (nunca fallback para $all_ssids)
+            sb.uci_set("wireless.default_radio0.disabled=1")
+            r_exp = sb.run_sh('. "$ARK_LIB_DIR/common.sh"; ark_usteer_expected_ssids')
+            self.assertEqual(r_exp.returncode, 0, r_exp.stderr)
+            self.assertEqual(r_exp.stdout.strip(), "")
         finally:
             sb.cleanup()
 
