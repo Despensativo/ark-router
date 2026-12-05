@@ -111,30 +111,51 @@ ark_has_qualcomm_son() {
 }
 
 ark_ensure_working_distfeeds() {
-	[ -f /etc/opkg/distfeeds.conf ] || return 0
-	if grep -q "19.07-SNAPSHOT" /etc/opkg/distfeeds.conf 2>/dev/null; then
-		[ -f /etc/opkg/distfeeds.conf.orig ] || cp /etc/opkg/distfeeds.conf /etc/opkg/distfeeds.conf.orig 2>/dev/null || true
-		cat << 'EOF' > /etc/opkg/distfeeds.conf
-src/gz openwrt_base http://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/base
-src/gz openwrt_packages http://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/packages
-src/gz openwrt_luci http://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/luci
-src/gz openwrt_routing http://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/routing
-src/gz openwrt_telephony http://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/telephony
+	local root_p="${ARK_ROOT:-}" distfeeds status_file info_dir krel pkg_arch is_qsdk_armv7=0
+	distfeeds="${root_p}/etc/opkg/distfeeds.conf"
+	status_file="${root_p}/usr/lib/opkg/status"
+	info_dir="${root_p}/usr/lib/opkg/info"
+
+	if [ -f "$distfeeds" ]; then
+		if grep -q "19.07-SNAPSHOT" "$distfeeds" 2>/dev/null; then
+			case "$(uname -m 2>/dev/null || true)" in
+				armv7*) is_qsdk_armv7=1 ;;
+				*) grep -q "arm_cortex-a7_neon-vfpv4" "$distfeeds" "$status_file" 2>/dev/null && is_qsdk_armv7=1 ;;
+			esac
+			if [ "$is_qsdk_armv7" = "1" ]; then
+				[ -f "${distfeeds}.orig" ] || cp "$distfeeds" "${distfeeds}.orig" 2>/dev/null || true
+				cat << 'EOF' > "$distfeeds"
+src/gz openwrt_base http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/base
+src/gz openwrt_packages http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/packages
+src/gz openwrt_luci http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/luci
+src/gz openwrt_routing http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/routing
+src/gz openwrt_telephony http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/telephony
 EOF
+			fi
+		fi
+		# OpenWrt EOL 19.07.x moved from downloads.openwrt.org (HTTP 503) to archive.openwrt.org (HTTP 200)
+		if grep -q "downloads\.openwrt\.org/releases/19\.07\." "$distfeeds" 2>/dev/null; then
+			[ -f "${distfeeds}.orig" ] || cp "$distfeeds" "${distfeeds}.orig" 2>/dev/null || true
+			sed 's|downloads\.openwrt\.org/releases/19\.07\.|archive.openwrt.org/releases/19.07.|g' "$distfeeds" > "${distfeeds}.tmp" 2>/dev/null && mv -f "${distfeeds}.tmp" "$distfeeds" 2>/dev/null || rm -f "${distfeeds}.tmp" 2>/dev/null || true
+		fi
 	fi
 	# Compatibility stub: when kernel has built-in or pre-installed sch_cake.ko (e.g. Acer T7 with kernel 5.4 on 19.07 base)
-	if [ -f "/lib/modules/$(uname -r)/sch_cake.ko" ] && [ -f /usr/lib/opkg/status ]; then
-		if ! grep -q "^Package: kmod-sched-cake" /usr/lib/opkg/status 2>/dev/null; then
-			cat << 'EOF' >> /usr/lib/opkg/status
+	krel="$(uname -r 2>/dev/null || true)"
+	if [ -n "$krel" ] && [ -f "${root_p}/lib/modules/${krel}/sch_cake.ko" ] && [ -f "$status_file" ]; then
+		if ! grep -q "^Package: kmod-sched-cake$" "$status_file" 2>/dev/null; then
+			pkg_arch="$(awk '/^Architecture: / && $2 != "all" {print $2; exit}' "$status_file" 2>/dev/null || true)"
+			[ -n "$pkg_arch" ] || pkg_arch="arm_cortex-a7_neon-vfpv4"
+			cat << EOF >> "$status_file"
 
 Package: kmod-sched-cake
-Version: 5.4.213-1
+Version: ${krel}-1
 Depends: kmod-sched
 Status: install user installed
-Architecture: arm_cortex-a7_neon-vfpv4
+Architecture: ${pkg_arch}
 Installed-Time: 1741683461
 EOF
-			touch /usr/lib/opkg/info/kmod-sched-cake.list 2>/dev/null || true
+			mkdir -p "$info_dir" 2>/dev/null || true
+			touch "${info_dir}/kmod-sched-cake.list" 2>/dev/null || true
 		fi
 	fi
 }

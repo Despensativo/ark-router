@@ -581,11 +581,43 @@ EOF
 					uci commit firewall 2>/dev/null || true
 				fi
 			elif is_fw3; then
-				iptables -t mangle -N ARK_GAMING_PORTS 2>/dev/null || iptables -t mangle -F ARK_GAMING_PORTS 2>/dev/null || true
-				iptables -t mangle -C PREROUTING -j ARK_GAMING_PORTS 2>/dev/null || iptables -t mangle -A PREROUTING -j ARK_GAMING_PORTS 2>/dev/null || true
-				iptables -t mangle -A ARK_GAMING_PORTS -p udp -m multiport --dports 88,500,1119,3074:3079,3544,3658:3659,4379:4380,4500,5000:5500 -m length --length 0:512 -j DSCP --set-dscp-class CS4 2>/dev/null || true
-				iptables -t mangle -A ARK_GAMING_PORTS -p udp -m multiport --dports 6000:6190,6672,7000:8100,9000:14100,17000:41640,41642:51412,51414:51819 -m length --length 0:512 -j DSCP --set-dscp-class CS4 2>/dev/null || true
-				iptables -t mangle -A ARK_GAMING_PORTS -p udp --dport 51821:65535 -m length --length 0:512 -j DSCP --set-dscp-class CS4 2>/dev/null || true
+				cat << 'EOF' > /tmp/ark_gaming_ports_fw3.sh
+#!/bin/sh
+# ARK Router - Gaming Ports DSCP + CONNMARK (fw3 / iptables & ip6tables parity)
+[ -x /sbin/fw4 ] && exit 0
+command -v iptables >/dev/null 2>&1 || exit 0
+for _t in iptables ip6tables; do
+	command -v "$_t" >/dev/null 2>&1 || continue
+	"$_t" -t mangle -D PREROUTING -j ARK_GAMING_PORTS 2>/dev/null || true
+	"$_t" -t mangle -N ARK_GAMING_PORTS 2>/dev/null || "$_t" -t mangle -F ARK_GAMING_PORTS 2>/dev/null || true
+	"$_t" -t mangle -A PREROUTING -j ARK_GAMING_PORTS 2>/dev/null || true
+	"$_t" -t mangle -A ARK_GAMING_PORTS ! -i br-+ -j RETURN 2>/dev/null || true
+	"$_t" -t mangle -A ARK_GAMING_PORTS -m connmark ! --mark 0x0/0x00000080 -j RETURN 2>/dev/null || true
+	"$_t" -t mangle -A ARK_GAMING_PORTS -m connbytes --connbytes 33554433: --connbytes-dir both --connbytes-mode bytes -j RETURN 2>/dev/null || true
+	for _pr in \
+		"88,500,1119,3074:3079,3544,3658:3659,4379:4380,4500,5000:5500,5060:5062" \
+		"6000:6190,6672,7000:8100,9000:9100,9295:9308,9987,10000:10612" \
+		"11000:11500,12000:14100,17000:41640,41642:51412,51414:51819,51821:65535"; do
+		"$_t" -t mangle -A ARK_GAMING_PORTS -p udp -m multiport --dports "$_pr" -m length --length 0:512 -j DSCP --set-dscp-class CS4 2>/dev/null || true
+		"$_t" -t mangle -A ARK_GAMING_PORTS -p udp -m multiport --dports "$_pr" -m length --length 0:512 -j CONNMARK --set-xmark 0x000000a0/0x000000ff 2>/dev/null || true
+	done
+	for _pr in \
+		"3074,3659,5222:5223,6112:6120,7889,8013,8088,8393:8400,10000:10500,11920,13004" \
+		"14000,15692,17000,17500,18081,19132,20000:20400,25565,27014:27050"; do
+		"$_t" -t mangle -A ARK_GAMING_PORTS -p tcp -m multiport --dports "$_pr" -m length --length 0:512 -j DSCP --set-dscp-class CS4 2>/dev/null || true
+		"$_t" -t mangle -A ARK_GAMING_PORTS -p tcp -m multiport --dports "$_pr" -m length --length 0:512 -j CONNMARK --set-xmark 0x000000a0/0x000000ff 2>/dev/null || true
+	done
+done
+EOF
+				chmod 0755 /tmp/ark_gaming_ports_fw3.sh 2>/dev/null || true
+				/bin/sh /tmp/ark_gaming_ports_fw3.sh >/dev/null 2>&1 || true
+				if [ -f /etc/config/firewall ] && [ "$(uci -q get firewall.ark_fw3_resync.path 2>/dev/null || true)" != "/usr/lib/ark/fw3-resync.sh" ]; then
+					uci -q set firewall.ark_fw3_resync='include'
+					uci -q set firewall.ark_fw3_resync.type='script'
+					uci -q set firewall.ark_fw3_resync.path='/usr/lib/ark/fw3-resync.sh'
+					uci -q set firewall.ark_fw3_resync.reload='1'
+					uci commit firewall 2>/dev/null || true
+				fi
 			fi
 			sysctl -w net.netfilter.nf_conntrack_udp_timeout=60 >/dev/null 2>&1 || true
 			sysctl -w net.netfilter.nf_conntrack_udp_timeout_stream=240 >/dev/null 2>&1 || true
@@ -605,9 +637,14 @@ EOF
 				nft delete chain inet fw4 ark_gaming_forward 2>/dev/null || true
 				rm -f /tmp/ark_gaming_ports.nft 2>/dev/null || true
 			elif is_fw3; then
-				iptables -t mangle -D PREROUTING -j ARK_GAMING_PORTS 2>/dev/null || true
-				iptables -t mangle -F ARK_GAMING_PORTS 2>/dev/null || true
-				iptables -t mangle -X ARK_GAMING_PORTS 2>/dev/null || true
+				local _gt
+				rm -f /tmp/ark_gaming_ports_fw3.sh 2>/dev/null || true
+				for _gt in iptables ip6tables; do
+					command -v "$_gt" >/dev/null 2>&1 || continue
+					"$_gt" -t mangle -D PREROUTING -j ARK_GAMING_PORTS 2>/dev/null || true
+					"$_gt" -t mangle -F ARK_GAMING_PORTS 2>/dev/null || true
+					"$_gt" -t mangle -X ARK_GAMING_PORTS 2>/dev/null || true
+				done
 			fi
 			sysctl -w net.netfilter.nf_conntrack_udp_timeout=30 >/dev/null 2>&1 || true
 			sysctl -w net.netfilter.nf_conntrack_udp_timeout_stream=120 >/dev/null 2>&1 || true

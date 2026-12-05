@@ -193,7 +193,9 @@ if [ "$$(uci -q get luci.main.mediaurlbase 2>/dev/null)" = "/luci-static/ark" ];
 fi
 uci -q delete luci.themes.ARK 2>/dev/null || true
 uci -q commit luci 2>/dev/null || true
-uci -q delete firewall.ark_upnp_resync 2>/dev/null && uci -q commit firewall 2>/dev/null || true
+uci -q delete firewall.ark_upnp_resync 2>/dev/null || true
+uci -q delete firewall.ark_fw3_resync 2>/dev/null || true
+uci -q commit firewall 2>/dev/null || true
 exit 0
 endef
 

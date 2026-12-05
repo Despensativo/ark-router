@@ -16,9 +16,95 @@ if [ "${ARK_PPPOE_PADT_BACKEND:-}" != "python" ] && command -v ucode >/dev/null 
 fi
 
 if ! command -v python3 >/dev/null 2>&1; then
+	_root_p="${ARK_ROOT:-}"
+	_ledger="${_root_p}/etc/ark-pppoe-ledger.json"
+	_pppoe_f="${_root_p}/proc/net/pppoe"
 	case "${1:-status}" in
-		record|flush|status)
-			printf '{"status":"skipped","reason":"no_runtime"}\n'
+		status)
+			if [ -s "$_ledger" ]; then
+				cat "$_ledger"
+				printf '\n'
+			else
+				printf '{"status":"empty","backend":"posix","ledger":"%s"}\n' "$_ledger"
+			fi
+			exit 0
+			;;
+		record)
+			_target="${2:-}"
+			_updated=0
+			if [ -r "$_pppoe_f" ]; then
+				_arch="$(uname -m 2>/dev/null || echo armv7l)"
+				_is_be=0
+				case "${ARK_PROC_BYTEORDER:-}" in
+					big) _is_be=1 ;;
+					little) _is_be=0 ;;
+					*)
+						case "$_arch" in
+							mips*el*|mips*le*) _is_be=0 ;;
+							mips*|powerpc*|ppc*) _is_be=1 ;;
+						esac
+						;;
+				esac
+				_json="{"
+				_first=1
+				while read -r _raw_sid _ac_mac _dev _rest; do
+					[ "$_raw_sid" = "Id" ] && continue
+					[ -n "$_raw_sid" ] && [ -n "$_ac_mac" ] && [ -n "$_dev" ] || continue
+					_raw_hex="$(printf '%s' "$_raw_sid" | tr -cd '0-9a-fA-F' | tr 'A-F' 'a-f')"
+					[ -n "$_raw_hex" ] || continue
+					_pad8="$(printf '%8s' "$_raw_hex" | tr ' ' '0')"
+					_h4="${_pad8#????}"
+					_b1="${_h4%??}"
+					_b2="${_h4#??}"
+					if [ "$_is_be" = "1" ]; then
+						_sid_hex="0x${_b1}${_b2}"
+					else
+						_sid_hex="0x${_b2}${_b1}"
+					fi
+					_sid_dec="$(printf '%d' "$_sid_hex" 2>/dev/null || echo 0)"
+					[ "$_sid_dec" -gt 0 ] 2>/dev/null || continue
+					_ac_mac="$(printf '%s' "$_ac_mac" | tr 'A-F' 'a-f')"
+					_parent="$_dev"
+					_vlan="null"
+					case "$_dev" in
+						*.*)
+							_cand_vid="${_dev##*.}"
+							case "$_cand_vid" in
+								''|*[!0-9]*) ;;
+								*) _parent="${_dev%.*}"; _vlan="$_cand_vid" ;;
+							esac
+							;;
+					esac
+					_cpe_mac=""
+					[ -r "${_root_p}/sys/class/net/${_dev}/address" ] && _cpe_mac="$(tr 'A-F' 'a-f' < "${_root_p}/sys/class/net/${_dev}/address" 2>/dev/null | tr -d '[:space:]')"
+					[ -n "$_cpe_mac" ] || { [ -r "${_root_p}/sys/class/net/${_parent}/address" ] && _cpe_mac="$(tr 'A-F' 'a-f' < "${_root_p}/sys/class/net/${_parent}/address" 2>/dev/null | tr -d '[:space:]')"; }
+					[ -n "$_cpe_mac" ] || continue
+					_ifname="$_dev"
+					_uci_cmd="uci -q ${_root_p:+-c "${_root_p}/etc/config"}"
+					for _sec in $($_uci_cmd show network 2>/dev/null | sed -n "s/^network\.\([^.=]*\)\.proto='pppoe'$/\1/p"); do
+						_ud="$($_uci_cmd get "network.${_sec}.device" 2>/dev/null || $_uci_cmd get "network.${_sec}.ifname" 2>/dev/null || true)"
+						if [ "$_ud" = "$_dev" ]; then
+							_ifname="$_sec"
+							break
+						fi
+					done
+					[ -n "$_target" ] && [ "$_ifname" != "$_target" ] && continue
+					[ "$_first" = "1" ] && _first=0 || _json="${_json},"
+					_json="${_json}\"${_ifname}\":{\"ac_mac\":\"${_ac_mac}\",\"cpe_mac\":\"${_cpe_mac}\",\"device\":\"${_dev}\",\"host_uniq_hex\":\"\",\"parent_dev\":\"${_parent}\",\"session_id\":${_sid_dec},\"session_id_hex\":\"${_sid_hex}\",\"vlan_id\":${_vlan}}"
+					_updated=$((_updated + 1))
+				done < "$_pppoe_f"
+				_json="${_json}}"
+				if [ "$_updated" -gt 0 ]; then
+					mkdir -p "$(dirname "$_ledger")" 2>/dev/null || true
+					_tmp="${_ledger}.tmp.$$"
+					printf '%s' "$_json" > "$_tmp" && chmod 0600 "$_tmp" && mv -f "$_tmp" "$_ledger"
+				fi
+			fi
+			printf '{"status":"ok","backend":"posix","updated":%d,"ledger":"%s"}\n' "$_updated" "$_ledger"
+			exit 0
+			;;
+		flush)
+			printf '{"status":"skipped","reason":"no_raw_socket_runtime","hint":"install python3-light for L2 PADT on OpenWrt 19.07"}\n'
 			exit 0
 			;;
 		*)

@@ -1464,6 +1464,170 @@ ark_sqm_hybrid_cutoff_kbps() {
 	esac
 }
 
+# Ensure fw3 firewall include for persisting ARK fw3 chains across /etc/init.d/firewall reload.
+_ark_ensure_fw3_resync_include() {
+	local root_prefix="${ARK_ROOT:-}"
+	local fw_cfg="${root_prefix}/etc/config/firewall"
+	[ -f "$fw_cfg" ] || { [ -z "$root_prefix" ] && [ -f /etc/config/firewall ]; } || return 0
+	if [ "$(_ark_hw_uci get firewall.ark_fw3_resync.path || true)" != "/usr/lib/ark/fw3-resync.sh" ]; then
+		_ark_hw_uci set firewall.ark_fw3_resync='include'
+		_ark_hw_uci set firewall.ark_fw3_resync.type='script'
+		_ark_hw_uci set firewall.ark_fw3_resync.path='/usr/lib/ark/fw3-resync.sh'
+		_ark_hw_uci set firewall.ark_fw3_resync.reload='1'
+		_ark_hw_uci commit firewall 2>/dev/null || true
+	fi
+	return 0
+}
+
+# Selective hybrid bulk flow offload for fw3 (OpenWrt 19.07-21.02) using xt_FLOWOFFLOAD + xt_connbytes + xt_connmark.
+# Strictly skips Qualcomm QSDK ECM targets so it never collides with qca-nss-ecm datapaths.
+_ark_sync_hybrid_flow_offload_fw3() {
+	local hybrid_allow="${1:-0}"
+	local root_prefix="${ARK_ROOT:-}"
+	local fw3_sh="${root_prefix}/tmp/ark-hybrid-offload-fw3.sh"
+	local fw3_new="${fw3_sh}.new"
+	local mwan_cnt=0 msec fullcone_on=0 fc_mode dev_limits=0 qsdk_ecm=0 offload_ok=0 _t
+
+	if [ -d "${root_prefix}/sys/kernel/debug/ecm" ] || [ -d "${root_prefix}/sys/module/ecm" ]; then
+		qsdk_ecm=1
+	elif [ -z "$root_prefix" ] && { [ -d /sys/kernel/debug/ecm ] || [ -d /sys/module/ecm ] || lsmod 2>/dev/null | grep -qw ecm; }; then
+		qsdk_ecm=1
+	fi
+
+	if [ "$qsdk_ecm" -eq 0 ] && [ "$hybrid_allow" -eq 1 ] && \
+	   _ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
+		if [ -f "${root_prefix}/etc/config/mwan3" ] || { [ -z "$root_prefix" ] && [ -f /etc/config/mwan3 ]; }; then
+			for msec in $(_ark_hw_uci show mwan3 2>/dev/null | sed -n 's/^mwan3\.\([^.=]*\)=interface$/\1/p'); do
+				[ "$(_ark_hw_uci get "mwan3.${msec}.enabled" || echo 0)" = "1" ] && mwan_cnt=$((mwan_cnt + 1))
+			done
+		fi
+		fc_mode="$(_ark_hw_uci get firewall.@defaults[0].fullcone || echo 0)"
+		case "$fc_mode" in 1|2) fullcone_on=1 ;; esac
+		if _ark_hw_uci show equipe_devices 2>/dev/null | grep -Eq "\.(dl_kbps|ul_kbps|limit_enabled)='1"; then
+			if _ark_hw_uci show equipe_devices 2>/dev/null | grep -Eq "\.(dl_kbps|ul_kbps|limit_down|limit_up)='[1-9]"; then
+				dev_limits=1
+			fi
+		fi
+
+		if [ "$mwan_cnt" -lt 2 ] && [ "$fullcone_on" -eq 0 ] && [ "$dev_limits" -eq 0 ]; then
+			if [ "${ARK_TEST_FW3_FLOWOFFLOAD:-0}" = "1" ]; then
+				offload_ok=1
+			elif [ -z "$root_prefix" ] && command -v iptables >/dev/null 2>&1 && \
+			     iptables -j FLOWOFFLOAD -h >/dev/null 2>&1 && iptables -m connbytes -h >/dev/null 2>&1; then
+				offload_ok=1
+			fi
+		fi
+	fi
+
+	if [ "$offload_ok" -eq 1 ]; then
+		mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+		cat << 'EOF' > "$fw3_new"
+#!/bin/sh
+# ARK Router - Selective Hybrid Bulk Flow Offload (fw3 / xt_FLOWOFFLOAD)
+[ -x /sbin/fw4 ] && exit 0
+command -v iptables >/dev/null 2>&1 || exit 0
+for _t in iptables ip6tables; do
+	command -v "$_t" >/dev/null 2>&1 || continue
+	"$_t" -D forwarding_rule -j ARK_HYBRID_FT 2>/dev/null || true
+	"$_t" -D FORWARD -j ARK_HYBRID_FT 2>/dev/null || true
+	"$_t" -N ARK_HYBRID_FT 2>/dev/null || "$_t" -F ARK_HYBRID_FT 2>/dev/null || true
+	"$_t" -A ARK_HYBRID_FT -m conntrack ! --ctstate ESTABLISHED,RELATED -j RETURN 2>/dev/null || true
+	"$_t" -A ARK_HYBRID_FT -m connmark ! --mark 0x0/0x00000080 -j RETURN 2>/dev/null || true
+	"$_t" -A ARK_HYBRID_FT -p udp -m multiport --dports 53,123,9993,41641,51820 -j RETURN 2>/dev/null || true
+	"$_t" -A ARK_HYBRID_FT -p tcp -m multiport --dports 53,853 -j RETURN 2>/dev/null || true
+	"$_t" -A ARK_HYBRID_FT -m connbytes --connbytes 0:262143 --connbytes-dir both --connbytes-mode bytes -j RETURN 2>/dev/null || true
+	"$_t" -A ARK_HYBRID_FT -p tcp -m connbytes --connbytes 262144: --connbytes-dir both --connbytes-mode bytes -j FLOWOFFLOAD 2>/dev/null || true
+	"$_t" -A ARK_HYBRID_FT -p udp -m connbytes --connbytes 262144: --connbytes-dir both --connbytes-mode bytes -j FLOWOFFLOAD 2>/dev/null || true
+	if "$_t" -L forwarding_rule >/dev/null 2>&1; then
+		"$_t" -I forwarding_rule 1 -j ARK_HYBRID_FT 2>/dev/null || true
+	else
+		"$_t" -I FORWARD 1 -j ARK_HYBRID_FT 2>/dev/null || true
+	fi
+done
+EOF
+		chmod 0755 "$fw3_new" 2>/dev/null || true
+		mv -f "$fw3_new" "$fw3_sh" 2>/dev/null || true
+		_ark_ensure_fw3_resync_include
+		[ -z "$root_prefix" ] && /bin/sh "$fw3_sh" >/dev/null 2>&1 || true
+		return 0
+	fi
+
+	rm -f "$fw3_sh" "$fw3_new" 2>/dev/null || true
+	if [ -z "$root_prefix" ] && is_fw3; then
+		for _t in iptables ip6tables; do
+			command -v "$_t" >/dev/null 2>&1 || continue
+			"$_t" -D forwarding_rule -j ARK_HYBRID_FT 2>/dev/null || true
+			"$_t" -D FORWARD -j ARK_HYBRID_FT 2>/dev/null || true
+			"$_t" -F ARK_HYBRID_FT 2>/dev/null || true
+			"$_t" -X ARK_HYBRID_FT 2>/dev/null || true
+		done
+	fi
+	return 0
+}
+
+# Sync per-device MAC priority rules into iptables/ip6tables mangle PREROUTING (fw3 parity with fw4).
+_ark_sync_priority_devices_fw3() {
+	local root_prefix="${ARK_ROOT:-}"
+	local fw3_sh="${root_prefix}/tmp/ark-prio-devices-fw3.sh"
+	local fw3_new="${fw3_sh}.new"
+	local psec pen pmac pdscp dscp_cls ct_mark has_rules=0 _t
+
+	mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+	cat << 'EOF' > "$fw3_new"
+#!/bin/sh
+# ARK Router - Per-Device MAC Priority DSCP + CONNMARK (fw3 / iptables & ip6tables)
+[ -x /sbin/fw4 ] && exit 0
+command -v iptables >/dev/null 2>&1 || exit 0
+for _t in iptables ip6tables; do
+	command -v "$_t" >/dev/null 2>&1 || continue
+	"$_t" -t mangle -D PREROUTING -j ARK_PRIO_DEVICES 2>/dev/null || true
+	"$_t" -t mangle -N ARK_PRIO_DEVICES 2>/dev/null || "$_t" -t mangle -F ARK_PRIO_DEVICES 2>/dev/null || true
+	"$_t" -t mangle -I PREROUTING 1 -j ARK_PRIO_DEVICES 2>/dev/null || true
+done
+EOF
+
+	for psec in $(_ark_hw_uci show firewall 2>/dev/null | sed -n 's/^firewall\.\(ark_priority_[^.=]*\)=rule$/\1/p'); do
+		pen="$(_ark_hw_uci get "firewall.${psec}.enabled" || echo 1)"
+		[ "$pen" = "0" ] && continue
+		pmac="$(_ark_hw_uci get "firewall.${psec}.src_mac" || true)"
+		printf '%s' "$pmac" | grep -Eq '^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$' || continue
+		pmac="$(printf '%s' "$pmac" | tr 'A-F' 'a-f')"
+		pdscp="$(_ark_hw_uci get "firewall.${psec}.set_dscp" || echo 'AF41')"
+		case "$(printf '%s' "$pdscp" | tr 'a-z' 'A-Z')" in
+			EF|CS4|CS5|CS6) dscp_cls="CS4"; ct_mark="0x000000a0" ;;
+			CS1) dscp_cls="CS1"; ct_mark="0x00000088" ;;
+			*) dscp_cls="AF41"; ct_mark="0x000000a2" ;;
+		esac
+		cat << EOF >> "$fw3_new"
+for _t in iptables ip6tables; do
+	command -v "\$_t" >/dev/null 2>&1 || continue
+	"\$_t" -t mangle -A ARK_PRIO_DEVICES -i br-+ -m mac --mac-source ${pmac} -m connmark --mark 0x0/0x00000080 -j DSCP --set-dscp-class ${dscp_cls} 2>/dev/null || true
+	"\$_t" -t mangle -A ARK_PRIO_DEVICES -i br-+ -m mac --mac-source ${pmac} -m connmark --mark 0x0/0x00000080 -j CONNMARK --set-xmark ${ct_mark}/0x000000ff 2>/dev/null || true
+done
+EOF
+		has_rules=1
+	done
+
+	if [ "$has_rules" -eq 1 ]; then
+		chmod 0755 "$fw3_new" 2>/dev/null || true
+		mv -f "$fw3_new" "$fw3_sh" 2>/dev/null || true
+		_ark_ensure_fw3_resync_include
+		[ -z "$root_prefix" ] && /bin/sh "$fw3_sh" >/dev/null 2>&1 || true
+		return 0
+	fi
+
+	rm -f "$fw3_sh" "$fw3_new" 2>/dev/null || true
+	if [ -z "$root_prefix" ] && is_fw3; then
+		for _t in iptables ip6tables; do
+			command -v "$_t" >/dev/null 2>&1 || continue
+			"$_t" -t mangle -D PREROUTING -j ARK_PRIO_DEVICES 2>/dev/null || true
+			"$_t" -t mangle -F ARK_PRIO_DEVICES 2>/dev/null || true
+			"$_t" -t mangle -X ARK_PRIO_DEVICES 2>/dev/null || true
+		done
+	fi
+	return 0
+}
+
 # Sync selective hybrid software flowtable for bulk elephant flows alongside SQM/CAKE.
 ark_sync_hybrid_flow_offload() {
 	local root_prefix="${ARK_ROOT:-}"
@@ -1500,6 +1664,14 @@ ark_sync_hybrid_flow_offload() {
 			fi
 			;;
 	esac
+	if [ "$fw4_ok" -eq 0 ]; then
+		rm -f "$nft_file" "${nft_file}.new" 2>/dev/null || true
+		if command -v is_fw3 >/dev/null 2>&1 && is_fw3; then
+			_ark_sync_hybrid_flow_offload_fw3 "$hybrid_allow"
+			return $?
+		fi
+		return 0
+	fi
 	if [ "$fw4_ok" -eq 1 ] && [ "$hybrid_allow" -eq 1 ] && \
 	   _ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
 		if [ -f "${root_prefix}/etc/config/mwan3" ] || { [ -z "$root_prefix" ] && [ -f /etc/config/mwan3 ]; }; then
@@ -1651,7 +1823,14 @@ ark_sync_priority_devices_nft() {
 	elif ! command -v fw4 >/dev/null 2>&1 && [ ! -x "${root_prefix}/sbin/fw4" ]; then
 		fw4_ok=0
 	fi
-	[ "$fw4_ok" -eq 1 ] || return 0
+	if [ "$fw4_ok" -eq 0 ]; then
+		rm -f "$nft_file" "$nft_new" 2>/dev/null || true
+		if command -v is_fw3 >/dev/null 2>&1 && is_fw3; then
+			_ark_sync_priority_devices_fw3
+			return $?
+		fi
+		return 0
+	fi
 
 	for psec in $(_ark_hw_uci show firewall 2>/dev/null | sed -n 's/^firewall\.\(ark_priority_[^.=]*\)=rule$/\1/p'); do
 		pen="$(_ark_hw_uci get "firewall.${psec}.enabled" || echo 1)"

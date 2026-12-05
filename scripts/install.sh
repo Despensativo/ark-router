@@ -184,13 +184,18 @@ prepare_opkg_environment() {
 		if [ "$is_qsdk_armv7" = 1 ]; then
 			[ -f "${distfeeds}.orig" ] || cp "$distfeeds" "${distfeeds}.orig" 2>/dev/null || true
 			cat << 'EOF' > "$distfeeds"
-src/gz openwrt_base http://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/base
-src/gz openwrt_packages http://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/packages
-src/gz openwrt_luci http://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/luci
-src/gz openwrt_routing http://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/routing
-src/gz openwrt_telephony http://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/telephony
+src/gz openwrt_base http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/base
+src/gz openwrt_packages http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/packages
+src/gz openwrt_luci http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/luci
+src/gz openwrt_routing http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/routing
+src/gz openwrt_telephony http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/telephony
 EOF
 		fi
+	fi
+	# Migrate dead EOL 19.07.x downloads.openwrt.org (HTTP 503) to archive.openwrt.org (HTTP 200)
+	if [ -f "$distfeeds" ] && grep -q "downloads\.openwrt\.org/releases/19\.07\." "$distfeeds" 2>/dev/null; then
+		[ -f "${distfeeds}.orig" ] || cp "$distfeeds" "${distfeeds}.orig" 2>/dev/null || true
+		sed 's|downloads\.openwrt\.org/releases/19\.07\.|archive.openwrt.org/releases/19.07.|g' "$distfeeds" > "${distfeeds}.tmp" 2>/dev/null && mv -f "${distfeeds}.tmp" "$distfeeds" 2>/dev/null || rm -f "${distfeeds}.tmp" 2>/dev/null || true
 	fi
 
 	# Compatibility stub when sch_cake.ko is prebuilt in vendor kernel rootfs (e.g. Acer T7 QSDK Kernel 5.4)
@@ -754,6 +759,9 @@ if [ "$DRY_RUN" != 1 ] && [ -z "$ARK_ROOT" ]; then
 				;;
 			opkg)
 				opkg install kmod-tcp-bbr ethtool >/dev/null 2>&1 && [ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
+				if [ "$avail_kb" -gt 25000 ] && ! command -v ucode >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+					opkg install python3-light >/dev/null 2>&1 || true
+				fi
 				;;
 		esac
 	fi

@@ -817,7 +817,245 @@ device_limits_json() {
 	printf '}\n'
 }
 
+_ark_apply_device_limits_fw3() {
+	is_fw3 || return 0
+	local ark_etc_dir apply_sh tmp_sh has_rules=0 has_hashlimit=0 idx=0
+	local sec enabled down_mbps up_mbps dev_mac lan_bypass dev_ip hsec dev_ip6_list ip6_addr
+	local down_kbps down_burst up_kbps up_burst down_pps down_pburst up_pps up_pburst
+	local cur_fo cur_fo_hw saved_fo saved_fo_hw fo_user_dis sqm_any_on mwan_cnt mif _ft _fch
+	ark_etc_dir="${ARK_ROOT:-}/etc/ark"
+	[ -f "${ARK_ROOT:-}/etc/config/equipe_devices" ] || [ -f /etc/config/equipe_devices ] || return 0
+	mkdir -p "$ark_etc_dir"
+	apply_sh="${ark_etc_dir}/apply_limits.sh"
+	tmp_sh="${ARK_ROOT:-}/tmp/ark_apply_limits_fw3.sh.$$"
+
+	if [ "${ARK_TEST_FW3_HASHLIMIT:-0}" = "1" ]; then
+		has_hashlimit=1
+	elif [ -z "${ARK_ROOT:-}" ] && command -v iptables >/dev/null 2>&1 && iptables -m hashlimit -h >/dev/null 2>&1; then
+		has_hashlimit=1
+	fi
+
+	cat << 'EOF' > "$tmp_sh"
+#!/bin/sh
+# ARK Router - Per-Device Bandwidth Limits for fw3 (iptables/ip6tables)
+[ -x /sbin/fw4 ] && exit 0
+command -v iptables >/dev/null 2>&1 || exit 0
+_ark_fw3_lim_clean() {
+	local tool="$1" ch
+	command -v "$tool" >/dev/null 2>&1 || return 0
+	"$tool" -D FORWARD -j ARK_DEV_LIMITS 2>/dev/null || true
+	"$tool" -F ARK_DEV_LIMITS 2>/dev/null || true
+	"$tool" -X ARK_DEV_LIMITS 2>/dev/null || true
+	for ch in $("$tool" -S 2>/dev/null | sed -n 's/^-N \(ARK_[DU]L_[0-9][0-9]*\)$/\1/p'); do
+		"$tool" -F "$ch" 2>/dev/null || true
+		"$tool" -X "$ch" 2>/dev/null || true
+	done
+}
+_ark_fw3_lim_clean iptables
+_ark_fw3_lim_clean ip6tables
+iptables -N ARK_DEV_LIMITS 2>/dev/null || true
+iptables -I FORWARD 1 -j ARK_DEV_LIMITS 2>/dev/null || true
+if command -v ip6tables >/dev/null 2>&1; then
+	ip6tables -N ARK_DEV_LIMITS 2>/dev/null || true
+	ip6tables -I FORWARD 1 -j ARK_DEV_LIMITS 2>/dev/null || true
+fi
+EOF
+
+	for sec in $(uci -q show equipe_devices 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
+		enabled="$(uci -q get "equipe_devices.$sec.limit_enabled" || printf 0)"
+		[ "$enabled" = 1 ] || continue
+		down_mbps="$(uci -q get "equipe_devices.$sec.limit_down" || printf 0)"
+		up_mbps="$(uci -q get "equipe_devices.$sec.limit_up" || printf 0)"
+		case "$down_mbps" in ''|*[!0-9]*) down_mbps=0 ;; esac
+		case "$up_mbps" in ''|*[!0-9]*) up_mbps=0 ;; esac
+		[ "$down_mbps" -gt 0 ] || [ "$up_mbps" -gt 0 ] || continue
+		dev_mac="$(uci -q get "equipe_devices.$sec.mac" | tr 'A-F' 'a-f')"
+		printf '%s' "$dev_mac" | grep -Eq '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$' || continue
+		lan_bypass="$(uci -q get "equipe_devices.$sec.limit_lan_bypass" || printf 1)"
+		[ "$lan_bypass" = 0 ] || [ "$lan_bypass" = false ] && lan_bypass=0 || lan_bypass=1
+
+		dev_ip=""
+		for hsec in $(uci -q show dhcp 2>/dev/null | grep '=host$' | cut -d. -f2 | cut -d= -f1); do
+			if [ "$(uci -q get "dhcp.$hsec.mac" | tr 'A-F' 'a-f')" = "$dev_mac" ]; then
+				dev_ip="$(uci -q get "dhcp.$hsec.ip")"
+				break
+			fi
+		done
+		if [ -z "$dev_ip" ] && [ -f "${ARK_ROOT:-}/tmp/dhcp.leases" ]; then
+			dev_ip="$(awk -v m="$dev_mac" '$2==m {print $3; exit}' "${ARK_ROOT:-}/tmp/dhcp.leases")"
+		elif [ -z "$dev_ip" ] && [ -f /tmp/dhcp.leases ]; then
+			dev_ip="$(awk -v m="$dev_mac" '$2==m {print $3; exit}' /tmp/dhcp.leases)"
+		fi
+		if [ -z "$dev_ip" ] && [ -z "${ARK_ROOT:-}" ]; then
+			dev_ip="$(ip neigh show 2>/dev/null | awk -v m="$dev_mac" '$5==m {print $1; exit}')"
+		fi
+		dev_ip6_list=""
+		if [ -z "${ARK_ROOT:-}" ]; then
+			dev_ip6_list="$(ip -6 neigh show 2>/dev/null | awk -v m="$dev_mac" 'tolower($0) ~ m && $1 ~ /:/ && $1 !~ /^fe80:/ {print $1}')"
+		fi
+
+		idx=$((idx + 1))
+		down_kbps=$((down_mbps * 125))
+		# xt_hashlimit byte-mode on iptables 1.8.x requires burst >= 1s of rate
+		down_burst=$((down_kbps + 4))
+		[ "$down_burst" -lt 64 ] && down_burst=64
+		up_kbps=$((up_mbps * 125))
+		up_burst=$((up_kbps + 4))
+		[ "$up_burst" -lt 64 ] && up_burst=64
+
+		# Packet-rate fallback for kernels without xt_hashlimit (xt_limit ceiling is 10000/s on Linux 4.14/5.4)
+		down_pps=$((down_mbps * 86))
+		[ "$down_pps" -lt 10 ] && down_pps=10
+		[ "$down_pps" -gt 10000 ] && down_pps=10000
+		down_pburst=$((down_pps / 2))
+		[ "$down_pburst" -lt 10 ] && down_pburst=10
+		up_pps=$((up_mbps * 86))
+		[ "$up_pps" -lt 10 ] && up_pps=10
+		[ "$up_pps" -gt 10000 ] && up_pps=10000
+		up_pburst=$((up_pps / 2))
+		[ "$up_pburst" -lt 10 ] && up_pburst=10
+
+		if [ "$down_mbps" -gt 0 ] && [ -n "$dev_ip" ]; then
+			printf 'iptables -N ARK_DL_%d 2>/dev/null || true\n' "$idx" >> "$tmp_sh"
+			if [ "$lan_bypass" = 1 ]; then
+				printf 'iptables -A ARK_DL_%d -s 10.0.0.0/8 -j RETURN\n' "$idx" >> "$tmp_sh"
+				printf 'iptables -A ARK_DL_%d -s 172.16.0.0/12 -j RETURN\n' "$idx" >> "$tmp_sh"
+				printf 'iptables -A ARK_DL_%d -s 192.168.0.0/16 -j RETURN\n' "$idx" >> "$tmp_sh"
+			fi
+			if [ "$has_hashlimit" = 1 ]; then
+				printf 'iptables -A ARK_DL_%d -m hashlimit --hashlimit-above %dkb/s --hashlimit-burst %dkb --hashlimit-mode dstip --hashlimit-name ark_dl_%d -j DROP\n' "$idx" "$down_kbps" "$down_burst" "$idx" >> "$tmp_sh"
+			else
+				printf 'iptables -A ARK_DL_%d -m limit --limit %d/s --limit-burst %d -j RETURN\n' "$idx" "$down_pps" "$down_pburst" >> "$tmp_sh"
+				printf 'iptables -A ARK_DL_%d -j DROP\n' "$idx" >> "$tmp_sh"
+			fi
+			printf 'iptables -A ARK_DEV_LIMITS -d %s -j ARK_DL_%d\n' "$dev_ip" "$idx" >> "$tmp_sh"
+			has_rules=1
+		fi
+
+		if [ "$down_mbps" -gt 0 ] && [ -n "$dev_ip6_list" ]; then
+			printf 'if command -v ip6tables >/dev/null 2>&1; then\n' >> "$tmp_sh"
+			printf '\tip6tables -N ARK_DL_%d 2>/dev/null || true\n' "$idx" >> "$tmp_sh"
+			if [ "$lan_bypass" = 1 ]; then
+				printf '\tip6tables -A ARK_DL_%d -s fe80::/10 -j RETURN\n' "$idx" >> "$tmp_sh"
+				printf '\tip6tables -A ARK_DL_%d -s fc00::/7 -j RETURN\n' "$idx" >> "$tmp_sh"
+			fi
+			if [ "$has_hashlimit" = 1 ]; then
+				printf '\tip6tables -A ARK_DL_%d -m hashlimit --hashlimit-above %dkb/s --hashlimit-burst %dkb --hashlimit-mode dstip --hashlimit-name ark_dl6_%d -j DROP\n' "$idx" "$down_kbps" "$down_burst" "$idx" >> "$tmp_sh"
+			else
+				printf '\tip6tables -A ARK_DL_%d -m limit --limit %d/s --limit-burst %d -j RETURN\n' "$idx" "$down_pps" "$down_pburst" >> "$tmp_sh"
+				printf '\tip6tables -A ARK_DL_%d -j DROP\n' "$idx" >> "$tmp_sh"
+			fi
+			for ip6_addr in $dev_ip6_list; do
+				printf '\tip6tables -A ARK_DEV_LIMITS -d %s -j ARK_DL_%d\n' "$ip6_addr" "$idx" >> "$tmp_sh"
+			done
+			printf 'fi\n' >> "$tmp_sh"
+			has_rules=1
+		fi
+
+		if [ "$up_mbps" -gt 0 ]; then
+			printf 'iptables -N ARK_UL_%d 2>/dev/null || true\n' "$idx" >> "$tmp_sh"
+			if [ "$lan_bypass" = 1 ]; then
+				printf 'iptables -A ARK_UL_%d -d 10.0.0.0/8 -j RETURN\n' "$idx" >> "$tmp_sh"
+				printf 'iptables -A ARK_UL_%d -d 172.16.0.0/12 -j RETURN\n' "$idx" >> "$tmp_sh"
+				printf 'iptables -A ARK_UL_%d -d 192.168.0.0/16 -j RETURN\n' "$idx" >> "$tmp_sh"
+			fi
+			if [ "$has_hashlimit" = 1 ]; then
+				printf 'iptables -A ARK_UL_%d -m hashlimit --hashlimit-above %dkb/s --hashlimit-burst %dkb --hashlimit-mode srcip --hashlimit-name ark_ul_%d -j DROP\n' "$idx" "$up_kbps" "$up_burst" "$idx" >> "$tmp_sh"
+			else
+				printf 'iptables -A ARK_UL_%d -m limit --limit %d/s --limit-burst %d -j RETURN\n' "$idx" "$up_pps" "$up_pburst" >> "$tmp_sh"
+				printf 'iptables -A ARK_UL_%d -j DROP\n' "$idx" >> "$tmp_sh"
+			fi
+			if [ -n "$dev_ip" ]; then
+				printf 'iptables -A ARK_DEV_LIMITS -s %s -j ARK_UL_%d\n' "$dev_ip" "$idx" >> "$tmp_sh"
+			else
+				printf 'iptables -A ARK_DEV_LIMITS -m mac --mac-source %s -j ARK_UL_%d\n' "$dev_mac" "$idx" >> "$tmp_sh"
+			fi
+			printf 'if command -v ip6tables >/dev/null 2>&1; then\n' >> "$tmp_sh"
+			printf '\tip6tables -N ARK_UL_%d 2>/dev/null || true\n' "$idx" >> "$tmp_sh"
+			if [ "$lan_bypass" = 1 ]; then
+				printf '\tip6tables -A ARK_UL_%d -d fe80::/10 -j RETURN\n' "$idx" >> "$tmp_sh"
+				printf '\tip6tables -A ARK_UL_%d -d fc00::/7 -j RETURN\n' "$idx" >> "$tmp_sh"
+			fi
+			if [ "$has_hashlimit" = 1 ]; then
+				printf '\tip6tables -A ARK_UL_%d -m hashlimit --hashlimit-above %dkb/s --hashlimit-burst %dkb --hashlimit-mode srcip --hashlimit-name ark_ul6_%d -j DROP\n' "$idx" "$up_kbps" "$up_burst" "$idx" >> "$tmp_sh"
+			else
+				printf '\tip6tables -A ARK_UL_%d -m limit --limit %d/s --limit-burst %d -j RETURN\n' "$idx" "$up_pps" "$up_pburst" >> "$tmp_sh"
+				printf '\tip6tables -A ARK_UL_%d -j DROP\n' "$idx" >> "$tmp_sh"
+			fi
+			printf '\tip6tables -A ARK_DEV_LIMITS -m mac --mac-source %s -j ARK_UL_%d\n' "$dev_mac" "$idx" >> "$tmp_sh"
+			printf 'fi\n' >> "$tmp_sh"
+			has_rules=1
+		fi
+	done
+
+	if [ "$has_rules" = 1 ]; then
+		mv -f "$tmp_sh" "$apply_sh"
+		chmod 0755 "$apply_sh"
+		uci -q set firewall.ark_limits=include
+		uci -q set firewall.ark_limits.type=script
+		uci -q set "firewall.ark_limits.path=/etc/ark/apply_limits.sh"
+		uci -q set firewall.ark_limits.reload='1'
+		uci -q delete firewall.ark_limits.fw4_compatible 2>/dev/null || true
+		cur_fo="$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null || echo 0)"
+		cur_fo_hw="$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo 0)"
+		if [ "$cur_fo" = "1" ] || [ "$cur_fo_hw" = "1" ]; then
+			if [ -z "$(uci -q get equipe_devices.ark_offload_snapshot.saved_flow_offloading 2>/dev/null)" ]; then
+				uci -q set equipe_devices.ark_offload_snapshot=snapshot
+				uci -q set "equipe_devices.ark_offload_snapshot.saved_flow_offloading=$cur_fo"
+				uci -q set "equipe_devices.ark_offload_snapshot.saved_flow_offloading_hw=$cur_fo_hw"
+				uci -q commit equipe_devices 2>/dev/null || true
+			fi
+			uci -q set firewall.@defaults[0].flow_offloading='0'
+			uci -q set firewall.@defaults[0].flow_offloading_hw='0'
+			uci commit firewall
+			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+		else
+			uci commit firewall
+		fi
+		[ -z "${ARK_ROOT:-}" ] && /bin/sh "$apply_sh" >/dev/null 2>&1 || true
+	else
+		rm -f "$tmp_sh" "$apply_sh" "${ark_etc_dir}/ark_device_limits.nft" 2>/dev/null || true
+		if [ -z "${ARK_ROOT:-}" ] && is_fw3; then
+			for _ft in iptables ip6tables; do
+				command -v "$_ft" >/dev/null 2>&1 || continue
+				"$_ft" -D FORWARD -j ARK_DEV_LIMITS 2>/dev/null || true
+				"$_ft" -F ARK_DEV_LIMITS 2>/dev/null || true
+				"$_ft" -X ARK_DEV_LIMITS 2>/dev/null || true
+				for _fch in $($_ft -S 2>/dev/null | sed -n 's/^-N \(ARK_[DU]L_[0-9][0-9]*\)$/\1/p'); do
+					"$_ft" -F "$_fch" 2>/dev/null || true
+					"$_ft" -X "$_fch" 2>/dev/null || true
+				done
+			done
+		fi
+		uci -q delete firewall.ark_limits 2>/dev/null || true
+		saved_fo="$(uci -q get equipe_devices.ark_offload_snapshot.saved_flow_offloading 2>/dev/null || true)"
+		saved_fo_hw="$(uci -q get equipe_devices.ark_offload_snapshot.saved_flow_offloading_hw 2>/dev/null || true)"
+		if [ -n "$saved_fo" ]; then
+			fo_user_dis="$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)"
+			sqm_any_on=0
+			uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && sqm_any_on=1
+			mwan_cnt=0
+			for mif in $(uci -q show mwan3 2>/dev/null | sed -n 's/^mwan3\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
+				[ "$(uci -q get "mwan3.$mif.enabled" 2>/dev/null)" = "1" ] && mwan_cnt=$((mwan_cnt + 1))
+			done
+			if [ "$fo_user_dis" != "1" ] && [ "$sqm_any_on" = "0" ] && [ "$mwan_cnt" -lt 2 ] && ! ark_is_satellite_or_ap && ! ark_is_hub_mode; then
+				uci -q set "firewall.@defaults[0].flow_offloading=$saved_fo"
+				[ -n "$saved_fo_hw" ] && uci -q set "firewall.@defaults[0].flow_offloading_hw=$saved_fo_hw"
+			fi
+			uci -q delete equipe_devices.ark_offload_snapshot 2>/dev/null || true
+			uci -q commit equipe_devices 2>/dev/null || true
+		fi
+		uci commit firewall
+		[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+	fi
+	return 0
+}
+
 apply_device_bandwidth_limits() {
+	if is_fw3; then
+		_ark_apply_device_limits_fw3
+		return $?
+	fi
 	local nft_file apply_sh tmp_nft has_rules sec enabled down_mbps up_mbps dev_mac lan_bypass dev_ip hsec
 	local dev_ip6_list down_kbps down_burst up_kbps up_burst ip6_addr ark_etc_dir nft_bin
 	ark_etc_dir="${ARK_ROOT:-}/etc/ark"
@@ -1943,7 +2181,11 @@ handle_devices() {
 			uci -q set "firewall.$priority_section=rule"
 			uci -q set "firewall.$priority_section.name=ARK-Priority-$mac"
 			uci -q set "firewall.$priority_section.src=lan"
-			uci -q set "firewall.$priority_section.dest=wan"
+			if is_fw4; then
+				uci -q set "firewall.$priority_section.dest=wan"
+			else
+				uci -q delete "firewall.$priority_section.dest" 2>/dev/null || true
+			fi
 			uci -q set "firewall.$priority_section.family=any"
 			uci -q set "firewall.$priority_section.proto=all"
 			uci -q set "firewall.$priority_section.src_mac=$mac"

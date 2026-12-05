@@ -193,8 +193,8 @@ exit 0
             self.assertIn("--force-depends", Path(opkg_log).read_text(encoding="utf-8"))
             self.assertIn("update", Path(opkg_log).read_text(encoding="utf-8"))
 
-            # Distfeeds healed & original backed up
-            self.assertIn("19.07.10/packages/arm_cortex-a7_neon-vfpv4", Path(distfeeds).read_text(encoding="utf-8"))
+            # Distfeeds healed to archive.openwrt.org & original backed up
+            self.assertIn("archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4", Path(distfeeds).read_text(encoding="utf-8"))
             self.assertTrue(os.path.isfile(distfeeds + ".orig"))
 
             # Built-in sch_cake.ko stub registered with dynamic kernel version

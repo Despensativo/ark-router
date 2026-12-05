@@ -2487,7 +2487,7 @@ handle_ezsetup() {
 				opkg update >/dev/null 2>&1 || true
 				opkg install "$package" || {
 					if [ "$package" = irqbalance ]; then
-						opkg install https://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/packages/irqbalance_1.8.0-1_arm_cortex-a7_neon-vfpv4.ipk || ok=0
+						opkg install http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/packages/irqbalance_1.8.0-1_arm_cortex-a7_neon-vfpv4.ipk || ok=0
 					else
 						ok=0
 					fi

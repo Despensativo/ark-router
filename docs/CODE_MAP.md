@@ -35,11 +35,11 @@
 | `cleanup-apply` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/ezsetup.sh:2645` (`handle_ezsetup`) | `src/modules/ezsetup.js:845` (`showArkCleanup`) |
 | `cleanup-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/ezsetup.sh:2642` (`handle_ezsetup`) | `src/modules/ezsetup.js:822` (`showArkCleanup`) |
 | `country` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/ezsetup.sh:1411` (`handle_ezsetup`) | `src/modules/wifi.js:1939` (`changeCountry`) |
-| `device-fingerprints` | 🟢 Read-Only | `root/usr/lib/ark/modules/devices.sh:1486` (`handle_devices`) | `src/modules/lifecycle.js:290` (`fetchData`) |
-| `device-reserve-quick` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/devices.sh:1660` (`handle_devices`) | `src/modules/devices.js:991` (`quickReserveIot`) |
-| `device-reserve-secondary` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/devices.sh:1623` (`handle_devices`) | `src/modules/devices.js:966` (`quickReserveSecondary`) |
-| `device-stations` | 🟢 Read-Only | `root/usr/lib/ark/modules/devices.sh:2073` (`handle_devices`) | `src/modules/lifecycle.js:291` (`fetchData`) |
-| `device-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/devices.sh:1692` (`handle_devices`) | `src/modules/devices.js:1113` (`configureDevice`) |
+| `device-fingerprints` | 🟢 Read-Only | `root/usr/lib/ark/modules/devices.sh:1724` (`handle_devices`) | `src/modules/lifecycle.js:290` (`fetchData`) |
+| `device-reserve-quick` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/devices.sh:1898` (`handle_devices`) | `src/modules/devices.js:991` (`quickReserveIot`) |
+| `device-reserve-secondary` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/devices.sh:1861` (`handle_devices`) | `src/modules/devices.js:966` (`quickReserveSecondary`) |
+| `device-stations` | 🟢 Read-Only | `root/usr/lib/ark/modules/devices.sh:2315` (`handle_devices`) | `src/modules/lifecycle.js:291` (`fetchData`) |
+| `device-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/devices.sh:1930` (`handle_devices`) | `src/modules/devices.js:1113` (`configureDevice`) |
 | `dmz-set` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/system.sh:2019` (`handle_system`) | `src/modules/system.js:1914` (`dmzCard`)<br>`src/modules/system.js:2038` (`updateDmzStatus`)<br>`src/modules/system.js:2280` (`showDmzModal`)<br>`src/modules/system.js:2310` (`showDmzModal`) |
 | `dmz-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/system.sh:2016` (`handle_system`) | `src/modules/system.js:1983` (`updateDmzStatus`)<br>`src/modules/system.js:2073` (`showDmzModal`) |
 | `dns-turbo-benchmark` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/system.sh:2097` (`handle_system`) | `src/modules/doctor_perf.js:277` (`openDnsTurboModal`)<br>`src/modules/doctor_perf.js:340` (`openDnsTurboModal`) |
@@ -62,13 +62,13 @@
 | `feature-install-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/ezsetup.sh:2518` (`handle_ezsetup`) | `src/modules/system.js:741` (`pollFeatureInstall`) |
 | `feature-menu-policy` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/ezsetup.sh:2341` (`handle_ezsetup`) | `src/modules/system.js:3506` (`toggleShowUninstalledMenus`) |
 | `features` | 🟢 Read-Only | `root/usr/lib/ark/modules/ezsetup.sh:1776` (`handle_ezsetup`) | `src/modules/lifecycle.js:34` (`fetchCapabilities`)<br>`src/modules/lifecycle.js:57` (`fetchCapabilities`) |
-| `flush-stale-leases` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/devices.sh:2070` (`handle_devices`) | `src/modules/devices.js:1083` (`flushStaleLeases`) |
+| `flush-stale-leases` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/devices.sh:2312` (`handle_devices`) | `src/modules/devices.js:1083` (`flushStaleLeases`) |
 | `https-redirect` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/system.sh:2151` (`handle_system`) | `src/modules/system.js:76` (`changeHttpsRedirect`) |
 | `ipv6-disable-full` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/network.sh:2800` (`handle_network`) | `src/modules/network_modals.js:858` (`disableIpv6Full`) |
 | `ipv6-mode-set` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/network.sh:2789` (`handle_network`) | `src/modules/network_modals.js:960` (`showIpv6Modal`) |
 | `ipv6-relay-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/network.sh:2793` (`handle_network`) | `src/modules/network_modals.js:1085` (`showIpv6Modal`) |
 | `ipv6-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/network.sh:2786` (`handle_network`) | `src/modules/network_modals.js:878` (`showIpv6Modal`) |
-| `irqbalance-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/sqm.sh:2104` (`handle_sqm`) | `src/modules/doctor_perf.js:988` (`systemPerfCard`)<br>`src/modules/doctor_perf.js:1015` (`systemPerfCard`) |
+| `irqbalance-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/sqm.sh:2141` (`handle_sqm`) | `src/modules/doctor_perf.js:988` (`systemPerfCard`)<br>`src/modules/doctor_perf.js:1015` (`systemPerfCard`) |
 | `ksmbd-control` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/storage_wol.sh:444` (`handle_storage_wol`) | `src/modules/storage_wol.js:72` (`ksmbdCard`)<br>`src/modules/storage_wol.js:349` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:363` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:377` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:392` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:420` (`openKsmbdModal`) |
 | `ksmbd-disk-action` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/storage_wol.sh:623` (`handle_storage_wol`) | `src/modules/storage_wol.js:198` (`openKsmbdFormatConfirmModal`)<br>`src/modules/storage_wol.js:459` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:474` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:490` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:511` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:544` (`openKsmbdModal`) |
 | `ksmbd-interface-access` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/storage_wol.sh:527` (`handle_storage_wol`) | `src/modules/storage_wol.js:582` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:597` (`openKsmbdModal`) |
@@ -105,8 +105,8 @@
 | `pppoe-profile-delete` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/network.sh:2608` (`handle_network`) | `src/modules/network.js:1966` (`editWan`) |
 | `pppoe-profiles-list` | 🟢 Read-Only | `root/usr/lib/ark/modules/network.sh:2522` (`handle_network`) | `src/modules/network.js:1731` (`editWan`) |
 | `profile` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/ezsetup.sh:1402` (`handle_ezsetup`) | `src/modules/lifecycle.js:173` (`switchProfile`) |
-| `reboot-confirm` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/devices.sh:2057` (`handle_devices`) | `src/modules/system.js:1026` (`showRebootConfirmation`) |
-| `reboot-prepare` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/devices.sh:2048` (`handle_devices`) | `src/modules/system.js:1020` (`requestReboot`) |
+| `reboot-confirm` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/devices.sh:2299` (`handle_devices`) | `src/modules/system.js:1026` (`showRebootConfirmation`) |
+| `reboot-prepare` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/devices.sh:2290` (`handle_devices`) | `src/modules/system.js:1020` (`requestReboot`) |
 | `self-update-check` | 🟢 Read-Only | `root/usr/lib/ark/modules/ezsetup.sh:2064` (`handle_ezsetup`) | `src/modules/system.js:487` (`checkBackgroundUpdate`) |
 | `self-update-log` | 🟢 Read-Only | `root/usr/lib/ark/modules/ezsetup.sh:2092` (`handle_ezsetup`) | `src/modules/system.js:224` (`pollSelfUpdate`) |
 | `self-update-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/ezsetup.sh:2089` (`handle_ezsetup`) | `src/modules/system.js:182` (`pollSelfUpdate`) |
@@ -123,15 +123,15 @@
 | `speedify-save-config` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/speedify.sh:1086` (`handle_speedify`) | `src/modules/speedify.js:29` (`saveSpeedifyConfig`) |
 | `speedify-uninstall` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/speedify.sh:1098` (`handle_speedify`) | `src/modules/speedify.js:200` (`uninstallSpeedify`) |
 | `speedify-user` | 🟢 Read-Only | `root/usr/lib/ark/modules/speedify.sh:1107` (`handle_speedify`) | `src/modules/speedify.js:49` (`checkSpeedifyUser`) |
-| `speedtest-apply` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/devices.sh:1596` (`handle_devices`) | `src/modules/speedtest.js:445` (`applySpeedtestSuggestion`) |
-| `speedtest-result` | 🟢 Read-Only | `root/usr/lib/ark/modules/devices.sh:1588` (`handle_devices`) | `src/modules/speedtest.js:434` (`loadSpeedtestResult`) |
-| `speedtest-start` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/devices.sh:1496` (`handle_devices`) | `src/modules/speedtest.js:391` (`runSpeedtest`) |
-| `speedtest-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/devices.sh:1584` (`handle_devices`) | `src/modules/speedtest.js:425` (`pollSpeedtest`) |
-| `sqm-engine-select` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/sqm.sh:2094` (`handle_sqm`) | `src/modules/network.js:633` (`selectSqmEngine`) |
-| `sqm-gaming-ports` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/sqm.sh:2193` (`handle_sqm`) | `src/modules/network.js:734` (`toggleGamingPorts`) |
-| `sqm-packet-steering` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/sqm.sh:2217` (`handle_sqm`) | `src/modules/network.js:768` (`togglePacketSteering`) |
-| `sqm-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/sqm.sh:2005` (`handle_sqm`) | `src/modules/lifecycle.js:177` (`switchProfile`)<br>`src/modules/network.js:492` (`_executeGamerSqmToggle`) |
-| `sqm-waveform-aplus` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/sqm.sh:2121` (`handle_sqm`) | `src/modules/network.js:698` (`toggleWaveformAplus`) |
+| `speedtest-apply` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/devices.sh:1834` (`handle_devices`) | `src/modules/speedtest.js:445` (`applySpeedtestSuggestion`) |
+| `speedtest-result` | 🟢 Read-Only | `root/usr/lib/ark/modules/devices.sh:1826` (`handle_devices`) | `src/modules/speedtest.js:434` (`loadSpeedtestResult`) |
+| `speedtest-start` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/devices.sh:1734` (`handle_devices`) | `src/modules/speedtest.js:391` (`runSpeedtest`) |
+| `speedtest-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/devices.sh:1822` (`handle_devices`) | `src/modules/speedtest.js:425` (`pollSpeedtest`) |
+| `sqm-engine-select` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/sqm.sh:2131` (`handle_sqm`) | `src/modules/network.js:633` (`selectSqmEngine`) |
+| `sqm-gaming-ports` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/sqm.sh:2230` (`handle_sqm`) | `src/modules/network.js:734` (`toggleGamingPorts`) |
+| `sqm-packet-steering` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/sqm.sh:2254` (`handle_sqm`) | `src/modules/network.js:768` (`togglePacketSteering`) |
+| `sqm-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/sqm.sh:2042` (`handle_sqm`) | `src/modules/lifecycle.js:177` (`switchProfile`)<br>`src/modules/network.js:492` (`_executeGamerSqmToggle`) |
+| `sqm-waveform-aplus` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/sqm.sh:2158` (`handle_sqm`) | `src/modules/network.js:698` (`toggleWaveformAplus`) |
 | `starlink-active-wan-set` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/starlink.sh:222` (`handle_starlink`) | `src/modules/starlink.js:61` (`starlinkCard`) |
 | `starlink-always-show-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/starlink.sh:260` (`handle_starlink`) | `src/modules/starlink.js:137` (`toggleStarlinkAlwaysShow`) |
 | `starlink-public-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/starlink.sh:225` (`handle_starlink`) | `src/modules/starlink.js:124` (`toggleStarlinkPublic`) |
@@ -142,7 +142,7 @@
 | `starlink-telemetry-test-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/starlink.sh:410` (`handle_starlink`) | `src/modules/starlink.js:244` (`pollStarlinkTestEmail`) |
 | `system-hardware-auto-tune` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/system.sh:2209` (`handle_system`) | `src/modules/doctor_perf.js:854` (`systemPerfCard`)<br>`src/modules/system.js:2968` (`showHardwareModal`) |
 | `system-hardware-info` | 🟢 Read-Only | `root/usr/lib/ark/modules/system.sh:2206` (`handle_system`) | `src/modules/lifecycle.js:288` (`fetchData`) |
-| `system-hardware-sqm-audit` | 🟢 Read-Only | `root/usr/lib/ark/modules/sqm.sh:2669` (`handle_sqm`) | `src/modules/network.js:937` (`editSqmLimits`) |
+| `system-hardware-sqm-audit` | 🟢 Read-Only | `root/usr/lib/ark/modules/sqm.sh:2706` (`handle_sqm`) | `src/modules/network.js:937` (`editSqmLimits`) |
 | `system-memory-purge` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/system.sh:2111` (`handle_system`) | `src/modules/doctor_perf.js:807` (`systemPerfCard`) |
 | `system-network-mode-get` | 🟢 Read-Only | `root/usr/lib/ark/modules/network.sh:1924` (`handle_network`) | `src/modules/system.js:2386` (`showNetworkModeModal`) |
 | `system-perf-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/system.sh:2000` (`handle_system`) | `src/modules/lifecycle.js:279` (`fetchData`) |
@@ -205,7 +205,7 @@
 
 ## 3. Índice Cirúrgico de Funções Backend (`root/usr/lib/ark/**/*.sh`)
 
-### `root/usr/lib/ark/common.sh` (3725 linhas, 136 funções)
+### `root/usr/lib/ark/common.sh` (3746 linhas, 136 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -218,138 +218,144 @@
 | `ark_has_qca_wifi()` | `76–80` | 5L |
 | `ark_hostapd_has_wnm()` | `85–101` | 17L |
 | `ark_has_qualcomm_son()` | `105–111` | 7L |
-| `ark_ensure_working_distfeeds()` | `113–140` | 28L |
-| `ark_has_fw4()` | `142–144` | 3L |
-| `ark_has_nftables()` | `146–148` | 3L |
-| `ark_firewall_engine()` | `150–156` | 7L |
-| `is_fw4()` | `158–160` | 3L |
-| `is_fw3()` | `162–164` | 3L |
-| `is_swconfig()` | `166–168` | 3L |
-| `ark_cpu_cores()` | `170–175` | 6L |
-| `ark_has_native_hw_queues()` | `177–220` | 44L |
-| `ark_is_hub_mode()` | `222–228` | 7L |
-| `ark_is_satellite_or_ap()` | `230–246` | 17L |
-| `ark_ap_uplink_dev()` | `248–274` | 27L |
-| `ark_language()` | `276–296` | 21L |
-| `installed()` | `299–356` | 58L |
-| `hidden()` | `358–360` | 3L |
-| `running()` | `362–380` | 19L |
-| `ark_is_init_enabled()` | `382–392` | 11L |
-| `ark_clear_feature_user_disabled()` | `396–413` | 18L |
-| `ark_feature_policy_drifted()` | `415–521` | 107L |
-| `ark_get_drifted_features()` | `523–535` | 13L |
-| `ark_ensure_adguardhome_circuit_breaker()` | `537–565` | 29L |
-| `ark_check_post_upgrade_drift()` | `567–626` | 60L |
-| `ark_post_upgrade_hygiene()` | `628–719` | 92L |
-| `ark_current_version()` | `722–730` | 9L |
-| `ark_update_repo()` | `732–734` | 3L |
-| `normalize_version()` | `736–738` | 3L |
-| `ark_acquire_lock()` | `744–766` | 23L |
-| `ark_release_lock()` | `768–773` | 6L |
-| `ez_backup()` | `775–804` | 30L |
-| `detect_dns_blocker()` | `806–857` | 52L |
-| `ark_calculate_rps_mask()` | `859–875` | 17L |
-| `ark_sqm_owns_device()` | `877–889` | 13L |
-| `ark_cake_memlimit()` | `891–894` | 4L |
-| `ark_upnp_is_legacy_iptables()` | `898–925` | 28L |
-| `ark_upnp_is_legacy_nftables_on_fw3()` | `927–948` | 22L |
-| `ark_migrate_upnp_variant()` | `950–1032` | 83L |
-| `ark_sanitize_upnp_config()` | `1034–1078` | 45L |
-| `_ark_nat_uci()` | `1081–1087` | 7L |
-| `ark_wan_ipv4_get()` | `1090–1099` | 10L |
-| `ark_classify_ipv4_scope()` | `1102–1131` | 30L |
-| `ark_has_einat_ebpf()` | `1133–1140` | 8L |
-| `ark_einat_active()` | `1142–1148` | 7L |
-| `ark_has_fw4_fullcone_support()` | `1150–1177` | 28L |
-| `ark_has_fw3_fullcone_support()` | `1179–1188` | 10L |
-| `ark_nat_detect_capabilities()` | `1191–1323` | 133L |
-| `ark_fw4_reload_preserving_upnp()` | `1326–1341` | 16L |
-| `ark_optimize_nat_endpoint_independent()` | `1347–1387` | 41L |
-| `ark_sync_clat_p2p_routes()` | `1392–1437` | 46L |
-| `ark_graceful_pppoe_teardown()` | `1441–1467` | 27L |
-| `ark_safe_storage_reboot()` | `1473–1567` | 95L |
-| `ark_harden_transmission_config()` | `1570–1625` | 56L |
-| `ark_cleanup_dhcpv6_orphans()` | `1628–1646` | 19L |
-| `ark_sanitize_wan6_config()` | `1649–1739` | 91L |
-| `ark_rfc9096_odhcpd_ok()` | `1741–1751` | 11L |
-| `ark_sync_rfc9096_odhcpd()` | `1753–1763` | 11L |
-| `ark_sanitize_lan_ipv6()` | `1766–1837` | 72L |
-| `ark_ipv6_expand_prefix64()` | `1840–1870` | 31L |
-| `ark_has_active_device_limits()` | `1872–1886` | 15L |
-| `ark_ipv6_prefix_hygiene()` | `1889–2034` | 146L |
-| `ark_auto_enable_factory_wifi()` | `2038–2072` | 35L |
-| `ark_dev_supports_mtu()` | `2075–2106` | 32L |
-| `_ark_set_single_device_mtu()` | `2110–2188` | 79L |
-| `ark_ensure_phys_device_mtu()` | `2190–2223` | 34L |
-| `ark_ensure_wan_mtu_fix()` | `2226–2246` | 21L |
-| `ark_probe_path_mtu()` | `2250–2344` | 95L |
-| `ark_get_min_wan_mtu()` | `2347–2416` | 70L |
-| `ark_optimal_wg_mtu()` | `2422–2446` | 25L |
-| `ark_sync_lan_ipv6_ra_mtu()` | `2450–2487` | 38L |
-| `ark_ensure_phys_device_mac()` | `2492–2597` | 106L |
-| `ez_get()` | `2605–2605` | 1L |
-| `ez_set()` | `2607–2607` | 1L |
-| `cleanup_backup()` | `2609–2622` | 14L |
-| `ark_kill_package_fetchers()` | `2624–2629` | 6L |
-| `ark_run_limited()` | `2631–2650` | 20L |
-| `guest_l3_device()` | `2652–2657` | 6L |
-| `active_wan_networks()` | `2659–2665` | 7L |
-| `ark_wan_base_phys_dev()` | `2668–2691` | 24L |
-| `ark_has_ppe_offload()` | `2694–2710` | 17L |
-| `sqm_device_for_network()` | `2712–2726` | 15L |
-| `find_dhcp_host()` | `2728–2737` | 10L |
-| `sanitize_dhcp_hostnames()` | `2739–2752` | 14L |
-| `apply_lan_dhcp_dns()` | `2754–2766` | 13L |
-| `same_managed_subnet()` | `2768–2796` | 29L |
-| `sync_adguard_ipv6()` | `2798–2830` | 33L |
-| `firewall_wan_zone_section()` | `2832–2836` | 5L |
-| `firewall_zone_has_network()` | `2838–2841` | 4L |
-| `lan_bridge_section()` | `2843–2845` | 3L |
-| `lan_bridge_port_count()` | `2847–2851` | 5L |
-| `find_switch_vlan()` | `2853–2865` | 13L |
-| `swconfig_remove_port_from_vlan()` | `2867–2880` | 14L |
-| `swconfig_add_port_to_vlan()` | `2882–2903` | 22L |
-| `ark_board_switch_role_ports()` | `2906–2922` | 17L |
-| `ark_board_switch_wan_port()` | `2924–2941` | 18L |
-| `ark_board_switch_cpu_tag()` | `2943–2951` | 9L |
-| `ark_board_uses_legacy_ifname()` | `2953–2963` | 11L |
-| `swconfig_port_num()` | `2965–2980` | 16L |
-| `bridge_has_port()` | `2982–2985` | 4L |
-| `add_lan_port()` | `2987–3001` | 15L |
-| `remove_lan_port()` | `3003–3013` | 11L |
-| `configure_uhttpd_listeners()` | `3015–3024` | 10L |
-| `zerotier_ram_compress()` | `3026–3066` | 41L |
-| `get_primary_wan_dev()` | `3068–3094` | 27L |
-| `get_active_online_wan_dev()` | `3096–3136` | 41L |
-| `get_internet_led_sysfs()` | `3138–3169` | 32L |
-| `get_internet_alert_led_sysfs()` | `3171–3183` | 13L |
-| `ark_has_qsdk_ecm()` | `3188–3196` | 9L |
-| `ark_has_doh_proxy()` | `3199–3206` | 8L |
-| `ark_sync_doh_proxy()` | `3212–3363` | 152L |
-| `ark_is_readonly_action()` | `3369–3404` | 36L |
-| `ark_try_lock_dir()` | `3407–3430` | 24L |
-| `ark_mutation_lock_is_held()` | `3432–3438` | 7L |
-| `ark_acquire_mutation_lock()` | `3440–3461` | 22L |
-| `ark_release_mutation_lock()` | `3463–3476` | 14L |
-| `ark_invalidate_caches()` | `3478–3489` | 12L |
-| `ark_restore_mutation_trap()` | `3491–3498` | 8L |
-| `ark_usteer_expected_ssids()` | `3503–3537` | 35L |
-| `ark_usteer_configured_ssids()` | `3540–3575` | 36L |
-| `ark_usteer_ssids_dirty()` | `3578–3584` | 7L |
-| `ark_usteer_sync_ssids()` | `3587–3608` | 22L |
-| `ark_usteer_apply_defaults()` | `3611–3637` | 27L |
-| `ark_tls_ca_available()` | `3640–3654` | 15L |
-| `ark_tls_verify_ready()` | `3657–3666` | 10L |
-| `ark_wget_tls()` | `3669–3675` | 7L |
-| `ark_curl_tls()` | `3677–3683` | 7L |
-| `ark_uclient_tls()` | `3685–3691` | 7L |
-| `ark_http_download_strict()` | `3694–3715` | 22L |
-| `ark_jool_instance_running()` | `3718–3723` | 6L |
+| `ark_ensure_working_distfeeds()` | `113–161` | 49L |
+| `ark_has_fw4()` | `163–165` | 3L |
+| `ark_has_nftables()` | `167–169` | 3L |
+| `ark_firewall_engine()` | `171–177` | 7L |
+| `is_fw4()` | `179–181` | 3L |
+| `is_fw3()` | `183–185` | 3L |
+| `is_swconfig()` | `187–189` | 3L |
+| `ark_cpu_cores()` | `191–196` | 6L |
+| `ark_has_native_hw_queues()` | `198–241` | 44L |
+| `ark_is_hub_mode()` | `243–249` | 7L |
+| `ark_is_satellite_or_ap()` | `251–267` | 17L |
+| `ark_ap_uplink_dev()` | `269–295` | 27L |
+| `ark_language()` | `297–317` | 21L |
+| `installed()` | `320–377` | 58L |
+| `hidden()` | `379–381` | 3L |
+| `running()` | `383–401` | 19L |
+| `ark_is_init_enabled()` | `403–413` | 11L |
+| `ark_clear_feature_user_disabled()` | `417–434` | 18L |
+| `ark_feature_policy_drifted()` | `436–542` | 107L |
+| `ark_get_drifted_features()` | `544–556` | 13L |
+| `ark_ensure_adguardhome_circuit_breaker()` | `558–586` | 29L |
+| `ark_check_post_upgrade_drift()` | `588–647` | 60L |
+| `ark_post_upgrade_hygiene()` | `649–740` | 92L |
+| `ark_current_version()` | `743–751` | 9L |
+| `ark_update_repo()` | `753–755` | 3L |
+| `normalize_version()` | `757–759` | 3L |
+| `ark_acquire_lock()` | `765–787` | 23L |
+| `ark_release_lock()` | `789–794` | 6L |
+| `ez_backup()` | `796–825` | 30L |
+| `detect_dns_blocker()` | `827–878` | 52L |
+| `ark_calculate_rps_mask()` | `880–896` | 17L |
+| `ark_sqm_owns_device()` | `898–910` | 13L |
+| `ark_cake_memlimit()` | `912–915` | 4L |
+| `ark_upnp_is_legacy_iptables()` | `919–946` | 28L |
+| `ark_upnp_is_legacy_nftables_on_fw3()` | `948–969` | 22L |
+| `ark_migrate_upnp_variant()` | `971–1053` | 83L |
+| `ark_sanitize_upnp_config()` | `1055–1099` | 45L |
+| `_ark_nat_uci()` | `1102–1108` | 7L |
+| `ark_wan_ipv4_get()` | `1111–1120` | 10L |
+| `ark_classify_ipv4_scope()` | `1123–1152` | 30L |
+| `ark_has_einat_ebpf()` | `1154–1161` | 8L |
+| `ark_einat_active()` | `1163–1169` | 7L |
+| `ark_has_fw4_fullcone_support()` | `1171–1198` | 28L |
+| `ark_has_fw3_fullcone_support()` | `1200–1209` | 10L |
+| `ark_nat_detect_capabilities()` | `1212–1344` | 133L |
+| `ark_fw4_reload_preserving_upnp()` | `1347–1362` | 16L |
+| `ark_optimize_nat_endpoint_independent()` | `1368–1408` | 41L |
+| `ark_sync_clat_p2p_routes()` | `1413–1458` | 46L |
+| `ark_graceful_pppoe_teardown()` | `1462–1488` | 27L |
+| `ark_safe_storage_reboot()` | `1494–1588` | 95L |
+| `ark_harden_transmission_config()` | `1591–1646` | 56L |
+| `ark_cleanup_dhcpv6_orphans()` | `1649–1667` | 19L |
+| `ark_sanitize_wan6_config()` | `1670–1760` | 91L |
+| `ark_rfc9096_odhcpd_ok()` | `1762–1772` | 11L |
+| `ark_sync_rfc9096_odhcpd()` | `1774–1784` | 11L |
+| `ark_sanitize_lan_ipv6()` | `1787–1858` | 72L |
+| `ark_ipv6_expand_prefix64()` | `1861–1891` | 31L |
+| `ark_has_active_device_limits()` | `1893–1907` | 15L |
+| `ark_ipv6_prefix_hygiene()` | `1910–2055` | 146L |
+| `ark_auto_enable_factory_wifi()` | `2059–2093` | 35L |
+| `ark_dev_supports_mtu()` | `2096–2127` | 32L |
+| `_ark_set_single_device_mtu()` | `2131–2209` | 79L |
+| `ark_ensure_phys_device_mtu()` | `2211–2244` | 34L |
+| `ark_ensure_wan_mtu_fix()` | `2247–2267` | 21L |
+| `ark_probe_path_mtu()` | `2271–2365` | 95L |
+| `ark_get_min_wan_mtu()` | `2368–2437` | 70L |
+| `ark_optimal_wg_mtu()` | `2443–2467` | 25L |
+| `ark_sync_lan_ipv6_ra_mtu()` | `2471–2508` | 38L |
+| `ark_ensure_phys_device_mac()` | `2513–2618` | 106L |
+| `ez_get()` | `2626–2626` | 1L |
+| `ez_set()` | `2628–2628` | 1L |
+| `cleanup_backup()` | `2630–2643` | 14L |
+| `ark_kill_package_fetchers()` | `2645–2650` | 6L |
+| `ark_run_limited()` | `2652–2671` | 20L |
+| `guest_l3_device()` | `2673–2678` | 6L |
+| `active_wan_networks()` | `2680–2686` | 7L |
+| `ark_wan_base_phys_dev()` | `2689–2712` | 24L |
+| `ark_has_ppe_offload()` | `2715–2731` | 17L |
+| `sqm_device_for_network()` | `2733–2747` | 15L |
+| `find_dhcp_host()` | `2749–2758` | 10L |
+| `sanitize_dhcp_hostnames()` | `2760–2773` | 14L |
+| `apply_lan_dhcp_dns()` | `2775–2787` | 13L |
+| `same_managed_subnet()` | `2789–2817` | 29L |
+| `sync_adguard_ipv6()` | `2819–2851` | 33L |
+| `firewall_wan_zone_section()` | `2853–2857` | 5L |
+| `firewall_zone_has_network()` | `2859–2862` | 4L |
+| `lan_bridge_section()` | `2864–2866` | 3L |
+| `lan_bridge_port_count()` | `2868–2872` | 5L |
+| `find_switch_vlan()` | `2874–2886` | 13L |
+| `swconfig_remove_port_from_vlan()` | `2888–2901` | 14L |
+| `swconfig_add_port_to_vlan()` | `2903–2924` | 22L |
+| `ark_board_switch_role_ports()` | `2927–2943` | 17L |
+| `ark_board_switch_wan_port()` | `2945–2962` | 18L |
+| `ark_board_switch_cpu_tag()` | `2964–2972` | 9L |
+| `ark_board_uses_legacy_ifname()` | `2974–2984` | 11L |
+| `swconfig_port_num()` | `2986–3001` | 16L |
+| `bridge_has_port()` | `3003–3006` | 4L |
+| `add_lan_port()` | `3008–3022` | 15L |
+| `remove_lan_port()` | `3024–3034` | 11L |
+| `configure_uhttpd_listeners()` | `3036–3045` | 10L |
+| `zerotier_ram_compress()` | `3047–3087` | 41L |
+| `get_primary_wan_dev()` | `3089–3115` | 27L |
+| `get_active_online_wan_dev()` | `3117–3157` | 41L |
+| `get_internet_led_sysfs()` | `3159–3190` | 32L |
+| `get_internet_alert_led_sysfs()` | `3192–3204` | 13L |
+| `ark_has_qsdk_ecm()` | `3209–3217` | 9L |
+| `ark_has_doh_proxy()` | `3220–3227` | 8L |
+| `ark_sync_doh_proxy()` | `3233–3384` | 152L |
+| `ark_is_readonly_action()` | `3390–3425` | 36L |
+| `ark_try_lock_dir()` | `3428–3451` | 24L |
+| `ark_mutation_lock_is_held()` | `3453–3459` | 7L |
+| `ark_acquire_mutation_lock()` | `3461–3482` | 22L |
+| `ark_release_mutation_lock()` | `3484–3497` | 14L |
+| `ark_invalidate_caches()` | `3499–3510` | 12L |
+| `ark_restore_mutation_trap()` | `3512–3519` | 8L |
+| `ark_usteer_expected_ssids()` | `3524–3558` | 35L |
+| `ark_usteer_configured_ssids()` | `3561–3596` | 36L |
+| `ark_usteer_ssids_dirty()` | `3599–3605` | 7L |
+| `ark_usteer_sync_ssids()` | `3608–3629` | 22L |
+| `ark_usteer_apply_defaults()` | `3632–3658` | 27L |
+| `ark_tls_ca_available()` | `3661–3675` | 15L |
+| `ark_tls_verify_ready()` | `3678–3687` | 10L |
+| `ark_wget_tls()` | `3690–3696` | 7L |
+| `ark_curl_tls()` | `3698–3704` | 7L |
+| `ark_uclient_tls()` | `3706–3712` | 7L |
+| `ark_http_download_strict()` | `3715–3736` | 22L |
+| `ark_jool_instance_running()` | `3739–3744` | 6L |
 
 ### `root/usr/lib/ark/dhcp_fingerprint.sh` (48 linhas, 0 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
+
+### `root/usr/lib/ark/fw3-resync.sh` (20 linhas, 1 funções)
+
+| Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
+| :--- | :--- | :--- |
+| `_ark_fw3_resync_run()` | `10–18` | 9L |
 
 ### `root/usr/lib/ark/fw4-upnp-resync.sh` (58 linhas, 2 funções)
 
@@ -358,7 +364,7 @@
 | `ark_fw4_upnp_resync_hook()` | `6–40` | 35L |
 | `ark_fw4_gaming_ports_resync_hook()` | `42–55` | 14L |
 
-### `root/usr/lib/ark/hw-tune.sh` (1915 linhas, 33 funções)
+### `root/usr/lib/ark/hw-tune.sh` (2094 linhas, 36 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -391,10 +397,13 @@
 | `ark_sync_packet_steering()` | `1327–1382` | 56L |
 | `_ark_write_hybrid_ft_nft()` | `1384–1408` | 25L |
 | `ark_sqm_hybrid_cutoff_kbps()` | `1413–1465` | 53L |
-| `ark_sync_hybrid_flow_offload()` | `1468–1635` | 168L |
-| `ark_sync_priority_devices_nft()` | `1639–1686` | 48L |
-| `_ark_hw_htmode_to_width()` | `1718–1727` | 10L |
-| `ark_hw_apply_wifi_aql()` | `1729–1915` | 187L |
+| `_ark_ensure_fw3_resync_include()` | `1468–1480` | 13L |
+| `_ark_sync_hybrid_flow_offload_fw3()` | `1484–1566` | 83L |
+| `_ark_sync_priority_devices_fw3()` | `1569–1629` | 61L |
+| `ark_sync_hybrid_flow_offload()` | `1632–1807` | 176L |
+| `ark_sync_priority_devices_nft()` | `1811–1865` | 55L |
+| `_ark_hw_htmode_to_width()` | `1897–1906` | 10L |
+| `ark_hw_apply_wifi_aql()` | `1908–2094` | 187L |
 
 ### `root/usr/lib/ark/led.sh` (777 linhas, 12 funções)
 
@@ -443,7 +452,7 @@
 | `adblock_sso_login()` | `1505–1574` | 70L |
 | `handle_adblock()` | `1576–1629` | 54L |
 
-### `root/usr/lib/ark/modules/devices.sh` (2077 linhas, 20 funções)
+### `root/usr/lib/ark/modules/devices.sh` (2319 linhas, 21 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -457,16 +466,17 @@
 | `speedtest_download_fallback_mbps()` | `659–750` | 92L |
 | `speedtest_upload_fallback_mbps()` | `752–796` | 45L |
 | `device_limits_json()` | `798–818` | 21L |
-| `apply_device_bandwidth_limits()` | `820–1000` | 181L |
-| `device_apply_parental()` | `1002–1269` | 268L |
-| `can_install_speedtest_flash()` | `1271–1286` | 16L |
-| `speedtest_storage_json()` | `1288–1303` | 16L |
-| `prepare_speedtest()` | `1305–1356` | 52L |
-| `satellite_sync_master_leases_if_needed()` | `1358–1396` | 39L |
-| `get_device_fingerprints_raw()` | `1398–1439` | 42L |
-| `get_device_fingerprints()` | `1441–1464` | 24L |
-| `setup_dhcp_fingerprint_hook()` | `1466–1482` | 17L |
-| `handle_devices()` | `1484–2077` | 594L |
+| `_ark_apply_device_limits_fw3()` | `820–853` | 34L |
+| `apply_device_bandwidth_limits()` | `1054–1238` | 185L |
+| `device_apply_parental()` | `1240–1507` | 268L |
+| `can_install_speedtest_flash()` | `1509–1524` | 16L |
+| `speedtest_storage_json()` | `1526–1541` | 16L |
+| `prepare_speedtest()` | `1543–1594` | 52L |
+| `satellite_sync_master_leases_if_needed()` | `1596–1634` | 39L |
+| `get_device_fingerprints_raw()` | `1636–1677` | 42L |
+| `get_device_fingerprints()` | `1679–1702` | 24L |
+| `setup_dhcp_fingerprint_hook()` | `1704–1720` | 17L |
+| `handle_devices()` | `1722–2319` | 598L |
 
 ### `root/usr/lib/ark/modules/doctor.sh` (3139 linhas, 6 funções)
 
@@ -710,7 +720,7 @@
 | `speedify_uninstall()` | `953–1009` | 57L |
 | `handle_speedify()` | `1013–1122` | 110L |
 
-### `root/usr/lib/ark/modules/sqm.sh` (2691 linhas, 50 funções)
+### `root/usr/lib/ark/modules/sqm.sh` (2728 linhas, 50 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -726,44 +736,44 @@
 | `_ark_sqm_is_high_band()` | `364–377` | 14L |
 | `_ark_sqm_apply_wifi_aql()` | `379–385` | 7L |
 | `ark_sync_gaming_ports_and_bql()` | `387–572` | 186L |
-| `ark_get_sqm_engine()` | `619–631` | 13L |
-| `ark_apply_sqm_engine_to_section()` | `633–646` | 14L |
-| `get_system_hardware_sqm_audit()` | `648–747` | 100L |
-| `sqm_apply_upload_only()` | `749–781` | 33L |
-| `ensure_qos_equipe()` | `783–793` | 11L |
-| `ark_sqm_ack_filter_opt()` | `795–805` | 11L |
-| `ark_sqm_ingress_rtt_opt()` | `807–826` | 20L |
-| `ark_sqm_ingress_mode_opt()` | `828–847` | 20L |
-| `ark_sqm_ifb_cake_mq_min_kbps()` | `849–859` | 11L |
-| `ark_get_cake_ingress_mode()` | `861–874` | 14L |
-| `ark_sqm_ingress_diffserv_cutoff_kbps()` | `876–939` | 64L |
-| `ark_cake_use_besteffort_ingress()` | `941–952` | 12L |
-| `ark_qdisc_opt_swap()` | `954–980` | 27L |
-| `ensure_sqm_section()` | `982–1173` | 192L |
-| `sqm_section_for_network()` | `1175–1177` | 3L |
-| `ark_network_for_sqm_section()` | `1179–1181` | 3L |
-| `ark_valid_margin_mode()` | `1183–1188` | 6L |
-| `ark_sqm_calc_rate_with_margin()` | `1190–1216` | 27L |
-| `ark_wan_sqm_sync_from_plan()` | `1218–1282` | 65L |
-| `ark_wan_plan_sync_from_sqm()` | `1284–1306` | 23L |
-| `apply_guest_tc_limit()` | `1308–1334` | 27L |
-| `ark_sqm_save_offload_state()` | `1336–1388` | 53L |
-| `sync_sqm_flow_offload()` | `1390–1465` | 76L |
-| `ark_sqm_purge_dev_runtime()` | `1467–1484` | 18L |
-| `ark_sync_lan_selective_offload()` | `1486–1515` | 30L |
-| `ark_sqm_autorate_toggle()` | `1517–1535` | 19L |
-| `ark_sqm_autorate_step()` | `1537–1759` | 223L |
-| `ark_sqm_autorate_status()` | `1761–1776` | 16L |
-| `ark_sqm_verify_device()` | `1778–1801` | 24L |
-| `ark_sqm_verify_queues()` | `1803–1830` | 28L |
-| `ark_sqm_sync_memory_limits()` | `1832–1860` | 29L |
-| `get_sqm_resource_plan()` | `1862–1874` | 13L |
-| `ark_sqm_restart_checked()` | `1876–1881` | 6L |
-| `ark_sqm_select_engine()` | `1883–1930` | 48L |
-| `ark_sqm_set_cake_ingress_mode()` | `1932–1979` | 48L |
-| `ark_sqm_disable_stale_queues()` | `1981–1989` | 9L |
-| `ark_sqm_sync_feature_state()` | `1991–1999` | 9L |
-| `handle_sqm()` | `2001–2691` | 691L |
+| `ark_get_sqm_engine()` | `656–668` | 13L |
+| `ark_apply_sqm_engine_to_section()` | `670–683` | 14L |
+| `get_system_hardware_sqm_audit()` | `685–784` | 100L |
+| `sqm_apply_upload_only()` | `786–818` | 33L |
+| `ensure_qos_equipe()` | `820–830` | 11L |
+| `ark_sqm_ack_filter_opt()` | `832–842` | 11L |
+| `ark_sqm_ingress_rtt_opt()` | `844–863` | 20L |
+| `ark_sqm_ingress_mode_opt()` | `865–884` | 20L |
+| `ark_sqm_ifb_cake_mq_min_kbps()` | `886–896` | 11L |
+| `ark_get_cake_ingress_mode()` | `898–911` | 14L |
+| `ark_sqm_ingress_diffserv_cutoff_kbps()` | `913–976` | 64L |
+| `ark_cake_use_besteffort_ingress()` | `978–989` | 12L |
+| `ark_qdisc_opt_swap()` | `991–1017` | 27L |
+| `ensure_sqm_section()` | `1019–1210` | 192L |
+| `sqm_section_for_network()` | `1212–1214` | 3L |
+| `ark_network_for_sqm_section()` | `1216–1218` | 3L |
+| `ark_valid_margin_mode()` | `1220–1225` | 6L |
+| `ark_sqm_calc_rate_with_margin()` | `1227–1253` | 27L |
+| `ark_wan_sqm_sync_from_plan()` | `1255–1319` | 65L |
+| `ark_wan_plan_sync_from_sqm()` | `1321–1343` | 23L |
+| `apply_guest_tc_limit()` | `1345–1371` | 27L |
+| `ark_sqm_save_offload_state()` | `1373–1425` | 53L |
+| `sync_sqm_flow_offload()` | `1427–1502` | 76L |
+| `ark_sqm_purge_dev_runtime()` | `1504–1521` | 18L |
+| `ark_sync_lan_selective_offload()` | `1523–1552` | 30L |
+| `ark_sqm_autorate_toggle()` | `1554–1572` | 19L |
+| `ark_sqm_autorate_step()` | `1574–1796` | 223L |
+| `ark_sqm_autorate_status()` | `1798–1813` | 16L |
+| `ark_sqm_verify_device()` | `1815–1838` | 24L |
+| `ark_sqm_verify_queues()` | `1840–1867` | 28L |
+| `ark_sqm_sync_memory_limits()` | `1869–1897` | 29L |
+| `get_sqm_resource_plan()` | `1899–1911` | 13L |
+| `ark_sqm_restart_checked()` | `1913–1918` | 6L |
+| `ark_sqm_select_engine()` | `1920–1967` | 48L |
+| `ark_sqm_set_cake_ingress_mode()` | `1969–2016` | 48L |
+| `ark_sqm_disable_stale_queues()` | `2018–2026` | 9L |
+| `ark_sqm_sync_feature_state()` | `2028–2036` | 9L |
+| `handle_sqm()` | `2038–2728` | 691L |
 
 ### `root/usr/lib/ark/modules/starlink.sh` (426 linhas, 8 funções)
 
