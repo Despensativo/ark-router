@@ -16298,3 +16298,114 @@ msgstr "🔄 Cambio de Puerto de WAN1 — ¡Verifique dónde está conectado!"
 
 msgid "🔌 Escolher Porta para WAN1"
 msgstr "🔌 Elegir Puerto para WAN1"
+
+msgid "Plano contratado"
+msgstr "Plan contratado"
+
+msgid "Ex: 800"
+msgstr "Ej.: 800"
+
+msgid "Automática (-10% DL / -7% UL)"
+msgstr "Automática (-10% DL / -7% UL)"
+
+msgid "Conservadora (-12,5% DL / -7% UL)"
+msgstr "Conservadora (-12,5% DL / -7% UL)"
+
+msgid "Exata 1:1 (Sem margem)"
+msgstr "Exacta 1:1 (Sin margen)"
+
+msgid "Personalizada (Manual no SQM)"
+msgstr "Personalizada (Manual en SQM)"
+
+msgid "Plano Contratado (Sincronizado com WAN)"
+msgstr "Plan Contratado (Sincronizado con WAN)"
+
+msgid "Editar aqui atualiza a WAN e vice-versa."
+msgstr "Editar aquí actualiza la WAN y viceversa."
+
+msgid "Plano Download (Mbps)"
+msgstr "Plan Descarga (Mbps)"
+
+msgid "Plano Upload (Mbps)"
+msgstr "Plan Subida (Mbps)"
+
+msgid "Margem anti-bufferbloat"
+msgstr "Margen anti-bufferbloat"
+
+msgid "Margem de 12,5% aplicada para impedir acúmulo de fila no modem."
+msgstr "Margen del 12,5% aplicado para evitar acumulación de cola en el módem."
+
+msgid "Modo personalizado: o SQM preservará os limites manuais definidos no card do SQM."
+msgstr "Modo personalizado: SQM mantendrá los límites manuales definidos en la tarjeta SQM."
+
+msgid "Informe a velocidade contratada para sincronizar automaticamente com o SQM."
+msgstr "Indique la velocidad contratada para sincronizar automáticamente con SQM."
+
+msgid "Prévia sincronizada no SQM:"
+msgstr "Vista previa sincronizada en SQM:"
+
+msgid "Velocidade Contratada — Download (Mbps)"
+msgstr "Velocidad Contratada — Descarga (Mbps)"
+
+msgid "Velocidade Contratada — Upload (Mbps)"
+msgstr "Velocidad Contratada — Subida (Mbps)"
+
+msgid "Sincroniza automaticamente com o SQM desta WAN."
+msgstr "Sincroniza automáticamente con el SQM de esta WAN."
+
+msgid "Margem SQM aplicada ao plano"
+msgstr "Margen SQM aplicado al plan"
+
+msgid "Velocidade contratada inválida. Informe valores positivos em Mbps ou 0."
+msgstr "Velocidad contratada no válida. Indique valores positivos en Mbps o 0."
+
+msgid "-10% (Ideal)"
+msgstr "-10% (Ideal)"
+
+msgid "0% (Sem desconto)"
+msgstr "0% (Sin descuento)"
+
+msgid "100% da velocidade do plano aplicada em Download e Upload (sem desconto)."
+msgstr "100% de la velocidad del plan aplicada en Descarga y Subida (sin descuento)."
+
+msgid "Ajuste Manual"
+msgstr "Ajuste Manual"
+
+msgid "Aumentar desconto em 1%"
+msgstr "Aumentar descuento en 1%"
+
+msgid "Desconto:"
+msgstr "Descuento:"
+
+msgid "Diminuir desconto em 1%"
+msgstr "Disminuir descuento en 1%"
+
+msgid "Download Manual"
+msgstr "Descarga Manual"
+
+msgid "Folga anti-bufferbloat (Download e Upload)"
+msgstr "Margen anti-bufferbloat (Descarga y Subida)"
+
+msgid "Ilimitado"
+msgstr "Ilimitado"
+
+msgid "Limite Manual Download"
+msgstr "Límite Manual Descarga"
+
+msgid "Limite Manual Upload"
+msgstr "Límite Manual Subida"
+
+msgid "Modo manual: você define Download e Upload livres nas filas sem alterar o valor do seu plano contratado."
+msgstr "Modo manual: defines límites libres de Descarga y Subida en las colas sin cambiar tu plan contratado."
+
+msgid "O painel mantém a velocidade do plano visível e aplica -%s% internamente em Download e Upload contra bufferbloat."
+msgstr "El panel mantiene visible la velocidad del plan y aplica -%s% internamente en Descarga y Subida contra bufferbloat."
+
+msgid "Upload Manual"
+msgstr "Subida Manual"
+
+msgid "Velocidade medida aplicada ao plano com -10% de folga anti-bufferbloat!"
+msgstr "¡Velocidad medida aplicada al plan con -10% de margen anti-bufferbloat!"
+
+msgid "fila desligada"
+msgstr "cola apagada"

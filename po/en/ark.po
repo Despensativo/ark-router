@@ -16298,3 +16298,114 @@ msgstr "🔄 WAN1 Port Swap — Check where you are connected!"
 
 msgid "🔌 Escolher Porta para WAN1"
 msgstr "🔌 Choose Port for WAN1"
+
+msgid "Plano contratado"
+msgstr "Contracted plan"
+
+msgid "Ex: 800"
+msgstr "E.g.: 800"
+
+msgid "Automática (-10% DL / -7% UL)"
+msgstr "Automatic (-10% DL / -7% UL)"
+
+msgid "Conservadora (-12,5% DL / -7% UL)"
+msgstr "Conservative (-12.5% DL / -7% UL)"
+
+msgid "Exata 1:1 (Sem margem)"
+msgstr "Exact 1:1 (No margin)"
+
+msgid "Personalizada (Manual no SQM)"
+msgstr "Custom (Manual in SQM)"
+
+msgid "Plano Contratado (Sincronizado com WAN)"
+msgstr "Contracted Plan (Synced with WAN)"
+
+msgid "Editar aqui atualiza a WAN e vice-versa."
+msgstr "Editing here updates the WAN and vice versa."
+
+msgid "Plano Download (Mbps)"
+msgstr "Plan Download (Mbps)"
+
+msgid "Plano Upload (Mbps)"
+msgstr "Plan Upload (Mbps)"
+
+msgid "Margem anti-bufferbloat"
+msgstr "Anti-bufferbloat margin"
+
+msgid "Margem de 12,5% aplicada para impedir acúmulo de fila no modem."
+msgstr "12.5% margin applied to prevent queue buildup on the modem."
+
+msgid "Modo personalizado: o SQM preservará os limites manuais definidos no card do SQM."
+msgstr "Custom mode: SQM will keep manual limits set in the SQM card."
+
+msgid "Informe a velocidade contratada para sincronizar automaticamente com o SQM."
+msgstr "Enter your contracted speed to automatically sync with SQM."
+
+msgid "Prévia sincronizada no SQM:"
+msgstr "Synced SQM preview:"
+
+msgid "Velocidade Contratada — Download (Mbps)"
+msgstr "Contracted Speed — Download (Mbps)"
+
+msgid "Velocidade Contratada — Upload (Mbps)"
+msgstr "Contracted Speed — Upload (Mbps)"
+
+msgid "Sincroniza automaticamente com o SQM desta WAN."
+msgstr "Automatically syncs with this WAN SQM."
+
+msgid "Margem SQM aplicada ao plano"
+msgstr "SQM margin applied to plan"
+
+msgid "Velocidade contratada inválida. Informe valores positivos em Mbps ou 0."
+msgstr "Invalid contracted speed. Enter positive Mbps values or 0."
+
+msgid "-10% (Ideal)"
+msgstr "-10% (Ideal)"
+
+msgid "0% (Sem desconto)"
+msgstr "0% (No discount)"
+
+msgid "100% da velocidade do plano aplicada em Download e Upload (sem desconto)."
+msgstr "100% of the contracted plan speed applied to Download and Upload (no discount)."
+
+msgid "Ajuste Manual"
+msgstr "Manual Adjustment"
+
+msgid "Aumentar desconto em 1%"
+msgstr "Increase discount by 1%"
+
+msgid "Desconto:"
+msgstr "Discount:"
+
+msgid "Diminuir desconto em 1%"
+msgstr "Decrease discount by 1%"
+
+msgid "Download Manual"
+msgstr "Manual Download"
+
+msgid "Folga anti-bufferbloat (Download e Upload)"
+msgstr "Anti-bufferbloat headroom (Download & Upload)"
+
+msgid "Ilimitado"
+msgstr "Unlimited"
+
+msgid "Limite Manual Download"
+msgstr "Manual Download Limit"
+
+msgid "Limite Manual Upload"
+msgstr "Manual Upload Limit"
+
+msgid "Modo manual: você define Download e Upload livres nas filas sem alterar o valor do seu plano contratado."
+msgstr "Manual mode: set custom Download and Upload queue limits without changing your contracted plan."
+
+msgid "O painel mantém a velocidade do plano visível e aplica -%s% internamente em Download e Upload contra bufferbloat."
+msgstr "The dashboard keeps your plan speed visible and applies -%s% internally on Download and Upload against bufferbloat."
+
+msgid "Upload Manual"
+msgstr "Manual Upload"
+
+msgid "Velocidade medida aplicada ao plano com -10% de folga anti-bufferbloat!"
+msgstr "Measured speed applied to your plan with -10% anti-bufferbloat headroom!"
+
+msgid "fila desligada"
+msgstr "queue off"

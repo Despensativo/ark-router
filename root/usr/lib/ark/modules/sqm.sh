@@ -766,9 +766,15 @@ get_system_hardware_sqm_audit() {
 	local cake_ingress_cutoff_kbps="$(ark_sqm_ingress_diffserv_cutoff_kbps wan1)"
 	case "$cake_ingress_cutoff_kbps" in ''|*[!0-9]*) cake_ingress_cutoff_kbps=330000 ;; esac
 	local cake_ingress_cutoff_mbps=$(( cake_ingress_cutoff_kbps / 1000 ))
+	local hybrid_cutoff_kbps=0 hybrid_cutoff_mbps=0
+	if command -v ark_sqm_hybrid_cutoff_kbps >/dev/null 2>&1; then
+		hybrid_cutoff_kbps="$(ark_sqm_hybrid_cutoff_kbps 2>/dev/null || echo 0)"
+	fi
+	case "$hybrid_cutoff_kbps" in ''|*[!0-9]*) hybrid_cutoff_kbps=0 ;; esac
+	hybrid_cutoff_mbps=$(( hybrid_cutoff_kbps / 1000 ))
 
-	printf '{"is_low_end_mips":%s,"cpu_arch":"%s","cpu_cores":%d,"cpu_model":"%s","suggested_cut_off_mbps":%d,"fastpath_active":%s,"hw_flowoffload_capable":%s,"hw_flowoffload_active":%s,"cake_memlimit":"%s","waveform_aplus_mode":%s,"cake_mq_capable":%s,"cake_mq_active":%s,"auto_dscp_active":%s,"ctinfo_capable":%s,"l4s_active":%s,"autorate_enabled":%s,"sqm_engine":"%s","cake_ingress_mode":"%s","cake_ingress_cutoff_mbps":%d,"gaming_ports_enabled":%s,"gaming_ports_active":%s,"packet_steering_enabled":%s,"packet_steering_active":%s,"bql_tuned":%s,"ipv6_mode":"%s"}\n' \
-		"$(bool "$is_low_end_mips")" "$cpu_arch" "$cpu_cores" "$(json_escape "$cpu_model")" "$suggested_cut_off_mbps" "$fastpath_active" "$(bool "$hw_flowoffload_capable")" "$(bool "$hw_flowoffload_active")" "$cake_memlimit" "$(bool "$waveform_aplus")" "$(bool "$cake_mq_capable")" "$(bool "$cake_mq_active")" "$(bool "$auto_dscp_active")" "$(bool "$ctinfo_capable")" "$(bool "$l4s_active")" "$(bool "$autorate_enabled")" "$sqm_engine" "$(json_escape "$cake_ingress_mode")" "$cake_ingress_cutoff_mbps" "$(bool "$gaming_ports_enabled")" "$(bool "$gaming_ports_active")" "$(bool "$packet_steering_enabled")" "$(bool "$packet_steering_active")" "$(bool "$bql_tuned")" "$(json_escape "$ipv6_mode")"
+	printf '{"is_low_end_mips":%s,"cpu_arch":"%s","cpu_cores":%d,"cpu_model":"%s","suggested_cut_off_mbps":%d,"fastpath_active":%s,"hw_flowoffload_capable":%s,"hw_flowoffload_active":%s,"cake_memlimit":"%s","waveform_aplus_mode":%s,"cake_mq_capable":%s,"cake_mq_active":%s,"auto_dscp_active":%s,"ctinfo_capable":%s,"l4s_active":%s,"autorate_enabled":%s,"sqm_engine":"%s","cake_ingress_mode":"%s","cake_ingress_cutoff_mbps":%d,"hybrid_cutoff_mbps":%d,"gaming_ports_enabled":%s,"gaming_ports_active":%s,"packet_steering_enabled":%s,"packet_steering_active":%s,"bql_tuned":%s,"ipv6_mode":"%s"}\n' \
+		"$(bool "$is_low_end_mips")" "$cpu_arch" "$cpu_cores" "$(json_escape "$cpu_model")" "$suggested_cut_off_mbps" "$fastpath_active" "$(bool "$hw_flowoffload_capable")" "$(bool "$hw_flowoffload_active")" "$cake_memlimit" "$(bool "$waveform_aplus")" "$(bool "$cake_mq_capable")" "$(bool "$cake_mq_active")" "$(bool "$auto_dscp_active")" "$(bool "$ctinfo_capable")" "$(bool "$l4s_active")" "$(bool "$autorate_enabled")" "$sqm_engine" "$(json_escape "$cake_ingress_mode")" "$cake_ingress_cutoff_mbps" "$hybrid_cutoff_mbps" "$(bool "$gaming_ports_enabled")" "$(bool "$gaming_ports_active")" "$(bool "$packet_steering_enabled")" "$(bool "$packet_steering_active")" "$(bool "$bql_tuned")" "$(json_escape "$ipv6_mode")"
 }
 
 sqm_apply_upload_only() {
@@ -977,7 +983,31 @@ ark_cake_use_besteffort_ingress() {
 }
 
 ark_qdisc_opt_swap() {
-	printf '%s\n' "$1" | awk -v o="$2" -v n="$3" '{for(i=1;i<=NF;i++) if($i==o) $i=n; print}'
+	printf '%s\n' "$1" | awk -v o="$2" -v n="$3" '
+	{
+		out = ""
+		pair = 0
+		for (i = 1; i <= NF; i++) {
+			tok = $i
+			if (pair) {
+				out = (out == "" ? tok : out " " tok)
+				pair = 0
+				continue
+			}
+			if (o != "" && tok == o) tok = n
+			if (tok == "") continue
+			if (tok == "rtt" || tok == "memlimit" || tok == "overhead" || tok == "mpu" || tok == "target" || tok == "interval") {
+				pair = 1
+				out = (out == "" ? tok : out " " tok)
+				continue
+			}
+			if (!seen[tok]) {
+				seen[tok] = 1
+				out = (out == "" ? tok : out " " tok)
+			}
+		}
+		print out
+	}'
 }
 
 ensure_sqm_section() {
@@ -1139,6 +1169,12 @@ ensure_sqm_section() {
 			cur_iq="$(printf '%s' "$cur_iq" | sed "s/memlimit [0-9][0-9]*[kKmMgGbB]*/memlimit $mlim/g")"
 			iq_changed=1
 		fi
+		local norm_iq
+		norm_iq="$(ark_qdisc_opt_swap "$cur_iq" '' '')"
+		if [ "$norm_iq" != "$cur_iq" ]; then
+			cur_iq="$norm_iq"
+			iq_changed=1
+		fi
 		[ "$iq_changed" = "1" ] && uci -q set "sqm.$section.iqdisc_opts=$(printf '%s' "$cur_iq" | tr -s ' ' | sed 's/^ //; s/ $//')"
 	fi
 	if [ -z "$(uci -q get "sqm.$section.linklayer")" ]; then
@@ -1169,6 +1205,135 @@ ensure_sqm_section() {
 
 sqm_section_for_network() {
 	case "$1" in wan) printf wan1 ;; wan[0-9]*) printf '%s' "$1" ;; *) return 1 ;; esac
+}
+
+ark_network_for_sqm_section() {
+	case "$1" in wan1) printf wan ;; wan[0-9]*) printf '%s' "$1" ;; *) return 1 ;; esac
+}
+
+ark_valid_margin_mode() {
+	case "${1:-}" in
+		auto|conservative|exact|custom|pct_[0-9]|pct_[1-4][0-9]|pct_50) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+ark_sqm_calc_rate_with_margin() {
+	local plan_kbps="${1:-0}" dir="${2:-download}" mode="${3:-auto}"
+	case "$plan_kbps" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$plan_kbps" -gt 0 ] 2>/dev/null || { printf '0\n'; return 0; }
+	case "$mode" in
+		exact) printf '%d\n' "$plan_kbps" ;;
+		pct_[0-9]|pct_[1-4][0-9]|pct_50)
+			local pct="${mode#pct_}"
+			printf '%d\n' "$(( (plan_kbps * (100 - pct) + 50) / 100 ))"
+			;;
+		conservative)
+			if [ "$dir" = "upload" ]; then
+				printf '%d\n' "$(( (plan_kbps * 930 + 500) / 1000 ))"
+			else
+				printf '%d\n' "$(( (plan_kbps * 875 + 500) / 1000 ))"
+			fi
+			;;
+		auto)
+			if [ "$dir" = "upload" ]; then
+				printf '%d\n' "$(( (plan_kbps * 930 + 500) / 1000 ))"
+			else
+				printf '%d\n' "$(( (plan_kbps * 900 + 500) / 1000 ))"
+			fi
+			;;
+		*) return 1 ;;
+	esac
+}
+
+ark_wan_sqm_sync_from_plan() {
+	local net_iface="${1:-wan}" mode_override="${2:-}"
+	local sqm_sec sqm_dev plan_dl plan_ul margin_mode cur_dl cur_ul eff_dl="" eff_ul="" dl_unlim="0" proto cur_ov
+	[ -f "${ARK_ROOT}/etc/config/sqm" ] || [ -f /etc/config/sqm ] || return 0
+	sqm_sec="$(sqm_section_for_network "$net_iface" 2>/dev/null || true)"
+	[ -n "$sqm_sec" ] || return 0
+
+	plan_dl="$(uci -q get "network.${net_iface}.ark_plan_dl_kbps" 2>/dev/null || echo 0)"
+	plan_ul="$(uci -q get "network.${net_iface}.ark_plan_ul_kbps" 2>/dev/null || echo 0)"
+	case "$plan_dl" in ''|*[!0-9]*) plan_dl=0 ;; esac
+	case "$plan_ul" in ''|*[!0-9]*) plan_ul=0 ;; esac
+	[ "$plan_dl" -gt 0 ] || [ "$plan_ul" -gt 0 ] || return 0
+
+	margin_mode="$mode_override"
+	if [ -z "$margin_mode" ]; then
+		margin_mode="$(uci -q get "sqm.${sqm_sec}.ark_margin_mode" 2>/dev/null || echo 'auto')"
+	fi
+	ark_valid_margin_mode "$margin_mode" || margin_mode="pct_10"
+
+	sqm_dev="$(sqm_device_for_network "$net_iface" 2>/dev/null || uci -q get "network.${net_iface}.device" 2>/dev/null || printf '%s' "$net_iface")"
+	ensure_sqm_section "$sqm_sec" "$sqm_dev"
+
+	cur_dl="$(uci -q get "sqm.${sqm_sec}.download" 2>/dev/null || echo 0)"
+	cur_ul="$(uci -q get "sqm.${sqm_sec}.upload" 2>/dev/null || echo 0)"
+	case "$cur_dl" in ''|*[!0-9]*) cur_dl=0 ;; esac
+	case "$cur_ul" in ''|*[!0-9]*) cur_ul=0 ;; esac
+	dl_unlim="$(uci -q get "sqm.${sqm_sec}.ark_dl_unlimited" 2>/dev/null || echo 0)"
+
+	uci -q set "sqm.${sqm_sec}.ark_margin_mode=${margin_mode}"
+	if [ "$margin_mode" = "custom" ]; then
+		if [ "$cur_dl" -eq 0 ] && [ "$dl_unlim" != "1" ] && [ "$plan_dl" -gt 0 ]; then
+			eff_dl="$(ark_sqm_calc_rate_with_margin "$plan_dl" download auto)"
+			uci -q set "sqm.${sqm_sec}.download=${eff_dl}"
+		fi
+		if [ "$cur_ul" -eq 0 ] && [ "$plan_ul" -gt 0 ]; then
+			eff_ul="$(ark_sqm_calc_rate_with_margin "$plan_ul" upload auto)"
+			uci -q set "sqm.${sqm_sec}.upload=${eff_ul}"
+		fi
+	else
+		if [ "$dl_unlim" = "1" ]; then
+			uci -q set "sqm.${sqm_sec}.download=0"
+		elif [ "$plan_dl" -gt 0 ]; then
+			eff_dl="$(ark_sqm_calc_rate_with_margin "$plan_dl" download "$margin_mode")"
+			uci -q set "sqm.${sqm_sec}.download=${eff_dl}"
+		fi
+		if [ "$plan_ul" -gt 0 ]; then
+			eff_ul="$(ark_sqm_calc_rate_with_margin "$plan_ul" upload "$margin_mode")"
+			uci -q set "sqm.${sqm_sec}.upload=${eff_ul}"
+		fi
+	fi
+
+	proto="$(uci -q get "network.${net_iface}.proto" 2>/dev/null || true)"
+	cur_ov="$(uci -q get "sqm.${sqm_sec}.overhead" 2>/dev/null || echo 0)"
+	eff_dl="$(uci -q get "sqm.${sqm_sec}.download" 2>/dev/null || echo 0)"
+	case "$eff_dl" in ''|*[!0-9]*) eff_dl=0 ;; esac
+	if [ "$proto" = "pppoe" ]; then
+		if [ "$eff_dl" -gt 500000 ] 2>/dev/null && { [ "$cur_ov" = "44" ] || [ "$cur_ov" = "18" ] || [ "$cur_ov" = "0" ] || [ -z "$cur_ov" ]; }; then
+			uci -q set "sqm.${sqm_sec}.overhead=34"
+		elif [ "$eff_dl" -le 500000 ] 2>/dev/null && { [ "$cur_ov" = "18" ] || [ "$cur_ov" = "0" ] || [ -z "$cur_ov" ]; }; then
+			uci -q set "sqm.${sqm_sec}.overhead=44"
+		fi
+	fi
+	ensure_sqm_section "$sqm_sec" "$sqm_dev"
+	uci commit sqm 2>/dev/null || true
+}
+
+ark_wan_plan_sync_from_sqm() {
+	local sqm_sec="${1:-wan1}" plan_dl="${2:-}" plan_ul="${3:-}" margin_mode="${4:-}" net_iface changed=0
+	net_iface="$(ark_network_for_sqm_section "$sqm_sec" 2>/dev/null || true)"
+	[ -n "$net_iface" ] || return 0
+	[ "$(uci -q get "network.${net_iface}" 2>/dev/null || true)" = "interface" ] || return 0
+
+	case "$plan_dl" in
+		''|*[!0-9]*) ;;
+		*) uci -q set "network.${net_iface}.ark_plan_dl_kbps=${plan_dl}"; changed=1 ;;
+	esac
+	case "$plan_ul" in
+		''|*[!0-9]*) ;;
+		*) uci -q set "network.${net_iface}.ark_plan_ul_kbps=${plan_ul}"; changed=1 ;;
+	esac
+	if [ "$changed" = "1" ]; then
+		uci commit network 2>/dev/null || true
+	fi
+	if { [ -f "${ARK_ROOT}/etc/config/sqm" ] || [ -f /etc/config/sqm ]; } && uci -q get "sqm.${sqm_sec}" >/dev/null 2>&1; then
+		if ark_valid_margin_mode "$margin_mode"; then
+			uci -q set "sqm.${sqm_sec}.ark_margin_mode=${margin_mode}"
+		fi
+	fi
 }
 
 apply_guest_tc_limit() {
@@ -1400,7 +1565,7 @@ ark_sqm_autorate_toggle() {
 }
 
 ark_sqm_autorate_step() {
-	local arg key val override_load="" override_delay="" thr_ms=15
+	local arg key val override_load="" override_delay="" override_loss_pct="" override_blackout_sec="" override_confirm_ticks="1" thr_ms=15
 	[ "$(uci -q get equipe_dashboard.settings.sqm_autorate 2>/dev/null)" = "1" ] || {
 		echo 'Autorate desligado' >&2; return 1
 	}
@@ -1410,6 +1575,9 @@ ark_sqm_autorate_step() {
 		case "$key" in
 			load_pct) override_load="$val" ;;
 			delay_ms) override_delay="$val" ;;
+			loss_pct) override_loss_pct="$val" ;;
+			blackout_sec) override_blackout_sec="$val" ;;
+			confirm_ticks) override_confirm_ticks="$val" ;;
 		esac
 	done
 
@@ -1422,16 +1590,36 @@ ark_sqm_autorate_step() {
 	[ "$override_load" -le 100 ] && [ "$override_delay" -le 60000 ] || {
 		echo 'Amostra Autorate fora do intervalo' >&2; return 2
 	}
+	if [ -n "$override_loss_pct" ]; then
+		case "$override_loss_pct" in
+			*[!0-9]*|0[0-9]*|????*) echo 'Amostra loss_pct invalida' >&2; return 2 ;;
+		esac
+		[ "$override_loss_pct" -le 100 ] || { echo 'Amostra loss_pct fora do intervalo' >&2; return 2; }
+	else
+		override_loss_pct="0"
+	fi
+	if [ -n "$override_blackout_sec" ]; then
+		case "$override_blackout_sec" in
+			*[!0-9]*|0[0-9]*|????*) echo 'Amostra blackout_sec invalida' >&2; return 2 ;;
+		esac
+		[ "$override_blackout_sec" -le 60 ] || { echo 'Amostra blackout_sec fora do intervalo' >&2; return 2; }
+	else
+		override_blackout_sec="0"
+	fi
+	case "$override_confirm_ticks" in
+		1|2|3|4|5) ;;
+		*) echo 'Parametro confirm_ticks invalido' >&2; return 2 ;;
+	esac
 
 	if [ "$(uci -q get equipe_dashboard.main.starlink_mode 2>/dev/null)" = "1" ] || \
 	   [ "$(uci -q get equipe_dashboard.settings.starlink_mode 2>/dev/null)" = "1" ]; then
 		thr_ms=35
 	fi
 
-	local sec enabled iface base_dl base_ul state_file cur_dl cur_ul saved_base_dl saved_base_ul
+	local sec enabled iface base_dl base_ul state_file cur_dl cur_ul saved_base_dl saved_base_ul saved_high_streak high_streak=0
 	local last_action="steady" load_dl_pct=0 load_ul_pct=0 delay_dl_ms=0 delay_ul_ms=0
 	local min_dl max_dl min_ul max_ul new_dl new_ul step_dl step_ul qdisc_type
-	local out_sec="wan1" out_dl=0 out_ul=0 out_base_dl=0 out_base_ul=0 out_action="steady" out_delay=0 out_load=0
+	local out_sec="wan1" out_dl=0 out_ul=0 out_base_dl=0 out_base_ul=0 out_action="steady" out_delay=0 out_load=0 out_streak=0
 
 	for sec in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
 		enabled="$(uci -q get "sqm.$sec.enabled" || echo 0)"
@@ -1449,6 +1637,7 @@ ark_sqm_autorate_step() {
 		cur_ul="$base_ul"
 		saved_base_dl="$base_dl"
 		saved_base_ul="$base_ul"
+		saved_high_streak=0
 
 		if [ -f "$state_file" ]; then
 			saved_base_dl="$(awk -F= '/^base_dl=/{print $2}' "$state_file" 2>/dev/null || echo "$base_dl")"
@@ -1456,8 +1645,10 @@ ark_sqm_autorate_step() {
 			if [ "$saved_base_dl" = "$base_dl" ] && [ "$saved_base_ul" = "$base_ul" ]; then
 				cur_dl="$(awk -F= '/^cur_dl=/{print $2}' "$state_file" 2>/dev/null || echo "$base_dl")"
 				cur_ul="$(awk -F= '/^cur_ul=/{print $2}' "$state_file" 2>/dev/null || echo "$base_ul")"
+				saved_high_streak="$(awk -F= '/^high_streak=/{print $2}' "$state_file" 2>/dev/null || echo 0)"
 			fi
 		fi
+		case "$saved_high_streak" in ''|*[!0-9]*) saved_high_streak=0 ;; esac
 		[ -n "$cur_dl" ] && [ "$cur_dl" -gt 0 ] 2>/dev/null || cur_dl="$base_dl"
 		[ -n "$cur_ul" ] && [ "$cur_ul" -gt 0 ] 2>/dev/null || cur_ul="$base_ul"
 
@@ -1475,45 +1666,65 @@ ark_sqm_autorate_step() {
 
 		new_dl="$cur_dl"
 		new_ul="$cur_ul"
+		high_streak="$saved_high_streak"
 		last_action="steady"
 
-		# 1. Bufferbloat / Congestion detected (delay > threshold): Multiplicative Decrease (-12%)
-		if [ "$delay_dl_ms" -gt "$thr_ms" ] 2>/dev/null; then
-			new_dl=$((cur_dl * 88 / 100))
-			[ "$new_dl" -lt "$min_dl" ] && new_dl="$min_dl"
-			last_action="shaping_down"
-		# 2. Motor 1 — Sondagem Ativa (Active Probing under high load >= 70% with clean latency): +5% step up
-		elif [ "$load_dl_pct" -ge 70 ] 2>/dev/null && [ "$cur_dl" -lt "$max_dl" ]; then
-			step_dl=$((cur_dl * 5 / 100))
-			[ "$step_dl" -lt 500 ] && step_dl=500
-			new_dl=$((cur_dl + step_dl))
-			[ "$new_dl" -gt "$max_dl" ] && new_dl="$max_dl"
-			last_action="probing_up"
-		# 3. Motor 2 — Retorno Elastico Silencioso (Elastic Idle Recovery when load < 50%): +15% of base toward base_dl
-		elif [ "$load_dl_pct" -lt 50 ] 2>/dev/null && [ "$cur_dl" -lt "$base_dl" ]; then
-			step_dl=$((base_dl * 15 / 100))
-			[ "$step_dl" -lt 1000 ] && step_dl=1000
-			new_dl=$((cur_dl + step_dl))
-			[ "$new_dl" -gt "$base_dl" ] && new_dl="$base_dl"
-			last_action="elastic_recovery"
-		fi
+		# 0. Escudo anti-apagao curto L2/OLT (ex: blackout periodico 93s <= 3s com 100% perda)
+		if [ "$override_loss_pct" -eq 100 ] 2>/dev/null && [ "$override_blackout_sec" -le 3 ] 2>/dev/null; then
+			last_action="hold_blackout"
+		else
+			local delay_exceeded=0 allow_down_cut=1
+			if [ "$delay_dl_ms" -gt "$thr_ms" ] 2>/dev/null || [ "$delay_ul_ms" -gt "$thr_ms" ] 2>/dev/null; then
+				delay_exceeded=1
+				high_streak=$((saved_high_streak + 1))
+				if [ "$high_streak" -lt "$override_confirm_ticks" ] 2>/dev/null; then
+					allow_down_cut=0
+					last_action="confirming_delay"
+				fi
+			else
+				high_streak=0
+			fi
 
-		if [ "$delay_ul_ms" -gt "$thr_ms" ] 2>/dev/null; then
-			new_ul=$((cur_ul * 88 / 100))
-			[ "$new_ul" -lt "$min_ul" ] && new_ul="$min_ul"
-			last_action="shaping_down"
-		elif [ "$load_ul_pct" -ge 70 ] 2>/dev/null && [ "$cur_ul" -lt "$max_ul" ]; then
-			step_ul=$((cur_ul * 5 / 100))
-			[ "$step_ul" -lt 250 ] && step_ul=250
-			new_ul=$((cur_ul + step_ul))
-			[ "$new_ul" -gt "$max_ul" ] && new_ul="$max_ul"
-			[ "$last_action" = "steady" ] && last_action="probing_up"
-		elif [ "$load_ul_pct" -lt 50 ] 2>/dev/null && [ "$cur_ul" -lt "$base_ul" ]; then
-			step_ul=$((base_ul * 15 / 100))
-			[ "$step_ul" -lt 500 ] && step_ul=500
-			new_ul=$((cur_ul + step_ul))
-			[ "$new_ul" -gt "$base_ul" ] && new_ul="$base_ul"
-			[ "$last_action" = "steady" ] && last_action="elastic_recovery"
+			if [ "$delay_exceeded" = "0" ] || [ "$allow_down_cut" = "1" ]; then
+				# 1. Bufferbloat / Congestion detected (delay > threshold): Multiplicative Decrease (-12%)
+				if [ "$delay_dl_ms" -gt "$thr_ms" ] 2>/dev/null; then
+					new_dl=$((cur_dl * 88 / 100))
+					[ "$new_dl" -lt "$min_dl" ] && new_dl="$min_dl"
+					last_action="shaping_down"
+				# 2. Motor 1 — Sondagem Ativa (Active Probing under high load >= 70% with clean latency): +5% step up
+				elif [ "$load_dl_pct" -ge 70 ] 2>/dev/null && [ "$cur_dl" -lt "$max_dl" ]; then
+					step_dl=$((cur_dl * 5 / 100))
+					[ "$step_dl" -lt 500 ] && step_dl=500
+					new_dl=$((cur_dl + step_dl))
+					[ "$new_dl" -gt "$max_dl" ] && new_dl="$max_dl"
+					last_action="probing_up"
+				# 3. Motor 2 — Retorno Elastico Silencioso (Elastic Idle Recovery when load < 50%): +15% of base toward base_dl
+				elif [ "$load_dl_pct" -lt 50 ] 2>/dev/null && [ "$cur_dl" -lt "$base_dl" ]; then
+					step_dl=$((base_dl * 15 / 100))
+					[ "$step_dl" -lt 1000 ] && step_dl=1000
+					new_dl=$((cur_dl + step_dl))
+					[ "$new_dl" -gt "$base_dl" ] && new_dl="$base_dl"
+					last_action="elastic_recovery"
+				fi
+
+				if [ "$delay_ul_ms" -gt "$thr_ms" ] 2>/dev/null; then
+					new_ul=$((cur_ul * 88 / 100))
+					[ "$new_ul" -lt "$min_ul" ] && new_ul="$min_ul"
+					last_action="shaping_down"
+				elif [ "$load_ul_pct" -ge 70 ] 2>/dev/null && [ "$cur_ul" -lt "$max_ul" ]; then
+					step_ul=$((cur_ul * 5 / 100))
+					[ "$step_ul" -lt 250 ] && step_ul=250
+					new_ul=$((cur_ul + step_ul))
+					[ "$new_ul" -gt "$max_ul" ] && new_ul="$max_ul"
+					[ "$last_action" = "steady" ] && last_action="probing_up"
+				elif [ "$load_ul_pct" -lt 50 ] 2>/dev/null && [ "$cur_ul" -lt "$base_ul" ]; then
+					step_ul=$((base_ul * 15 / 100))
+					[ "$step_ul" -lt 500 ] && step_ul=500
+					new_ul=$((cur_ul + step_ul))
+					[ "$new_ul" -gt "$base_ul" ] && new_ul="$base_ul"
+					[ "$last_action" = "steady" ] && last_action="elastic_recovery"
+				fi
+			fi
 		fi
 
 		if [ -z "${ARK_ROOT:-}" ]; then
@@ -1559,6 +1770,7 @@ ark_sqm_autorate_step() {
 			printf 'last_action=%s\n' "$last_action"
 			printf 'delay_ms=%d\n' "$delay_dl_ms"
 			printf 'load_pct=%d\n' "$load_dl_pct"
+			printf 'high_streak=%d\n' "$high_streak"
 		} > "$state_file"
 
 		out_sec="$sec"
@@ -1569,10 +1781,11 @@ ark_sqm_autorate_step() {
 		out_action="$last_action"
 		out_delay="$delay_dl_ms"
 		out_load="$load_dl_pct"
+		out_streak="$high_streak"
 	done
 
-	printf '{"ok":true,"section":"%s","cur_dl_kbps":%d,"cur_ul_kbps":%d,"base_dl_kbps":%d,"base_ul_kbps":%d,"action":"%s","delay_ms":%d,"load_pct":%d,"threshold_ms":%d}\n' \
-		"$out_sec" "$out_dl" "$out_ul" "$out_base_dl" "$out_base_ul" "$out_action" "$out_delay" "$out_load" "$thr_ms"
+	printf '{"ok":true,"section":"%s","cur_dl_kbps":%d,"cur_ul_kbps":%d,"base_dl_kbps":%d,"base_ul_kbps":%d,"action":"%s","delay_ms":%d,"load_pct":%d,"threshold_ms":%d,"high_streak":%d}\n' \
+		"$out_sec" "$out_dl" "$out_ul" "$out_base_dl" "$out_base_ul" "$out_action" "$out_delay" "$out_load" "$thr_ms" "$out_streak"
 }
 
 ark_sqm_autorate_status() {
@@ -1838,6 +2051,16 @@ handle_sqm() {
 			sqm_section="$(sqm_section_for_network "$network_section")" || continue
 			wan_device="$(sqm_device_for_network "$network_section")"
 			valid_net_device "$wan_device" || { rm -rf "$sqm_stage" 2>/dev/null || true; echo "Dispositivo SQM invalido para $network_section" >&2; exit 2; }
+			if [ "$2" = "1" ]; then
+				local _cur_dl_tog _cur_ul_tog
+				_cur_dl_tog="$(uci -q get "sqm.$sqm_section.download" 2>/dev/null || echo 0)"
+				_cur_ul_tog="$(uci -q get "sqm.$sqm_section.upload" 2>/dev/null || echo 0)"
+				case "$_cur_dl_tog" in ''|*[!0-9]*) _cur_dl_tog=0 ;; esac
+				case "$_cur_ul_tog" in ''|*[!0-9]*) _cur_ul_tog=0 ;; esac
+				if [ "$_cur_dl_tog" -eq 0 ] || [ "$_cur_ul_tog" -eq 0 ]; then
+					ark_wan_sqm_sync_from_plan "$network_section"
+				fi
+			fi
 			ensure_sqm_section "$sqm_section" "$wan_device"
 			uci -q set "sqm.$sqm_section.enabled=$2"
 			active_sections="${active_sections}${sqm_section} "
@@ -2100,6 +2323,20 @@ handle_sqm() {
 				packet_steering)
 					case "$value" in 0|1) packet_steering_override="$value" ;; *) echo 'Estado Packet Steering invalido' >&2; exit 2 ;; esac
 					;;
+				plan)
+					local p_fields p_sec p_dl p_ul p_mode
+					p_fields="$(printf '%s' "$value" | awk -F'|' '{print NF}')"
+					[ "$p_fields" -eq 4 ] || { echo 'Perfil de plano WAN SQM invalido' >&2; exit 2; }
+					p_sec="$(printf '%s' "$value" | cut -d '|' -f1)"
+					p_dl="$(printf '%s' "$value" | cut -d '|' -f2)"
+					p_ul="$(printf '%s' "$value" | cut -d '|' -f3)"
+					p_mode="$(printf '%s' "$value" | cut -d '|' -f4)"
+					[ -n "$p_dl" ] || p_dl=0
+					[ -n "$p_ul" ] || p_ul=0
+					case "$p_sec" in wan[0-9]*) ;; *) echo 'Secao de plano SQM invalida' >&2; exit 2 ;; esac
+					valid_sqm_rate "$p_dl" && valid_sqm_rate "$p_ul" || { echo 'Velocidade de plano SQM invalida' >&2; exit 2; }
+					ark_valid_margin_mode "$p_mode" || { echo 'Modo de margem SQM invalido' >&2; exit 2; }
+					;;
 				*) echo "Campo SQM invalido: $key" >&2; exit 2 ;;
 			esac
 		done
@@ -2312,6 +2549,7 @@ handle_sqm() {
 								else
 									iqdisc_opts="$iqdisc_opts memlimit $mlim_save"
 								fi
+								iqdisc_opts="$(ark_qdisc_opt_swap "$iqdisc_opts" '' '')"
 								uci -q set "sqm.$section.iqdisc_opts=$(printf '%s' "$iqdisc_opts" | tr -s ' ' | sed 's/^ //; s/ $//')"
 							fi
 						fi
@@ -2323,9 +2561,35 @@ handle_sqm() {
 				guest_download)
 					ensure_qos_equipe; uci -q set qos_equipe.guest=guest_limit; uci -q set qos_equipe.guest.enabled=1; [ -n "$value" ] || value=0; uci -q set "qos_equipe.guest.download_kbps=$value"
 					;;
+				plan)
+					local ps_sec ps_dl ps_ul ps_mode
+					ps_sec="$(printf '%s' "$value" | cut -d '|' -f1)"
+					ps_dl="$(printf '%s' "$value" | cut -d '|' -f2)"
+					ps_ul="$(printf '%s' "$value" | cut -d '|' -f3)"
+					ps_mode="$(printf '%s' "$value" | cut -d '|' -f4)"
+					[ -n "$ps_dl" ] || ps_dl=0
+					[ -n "$ps_ul" ] || ps_ul=0
+					ark_wan_plan_sync_from_sqm "$ps_sec" "$ps_dl" "$ps_ul" "$ps_mode"
+					;;
 			esac
 		done
 		uci commit sqm || return 1
+		local _leg_sec _leg_net _leg_dl _leg_ul _leg_pdl _leg_pul
+		for _leg_sec in wan1 wan2; do
+			uci -q get "sqm.${_leg_sec}" >/dev/null 2>&1 || continue
+			_leg_net="$(ark_network_for_sqm_section "$_leg_sec" 2>/dev/null || true)"
+			[ -n "$_leg_net" ] || continue
+			[ "$(uci -q get "network.${_leg_net}" 2>/dev/null || true)" = "interface" ] || continue
+			_leg_dl="$(uci -q get "sqm.${_leg_sec}.download" 2>/dev/null || echo 0)"
+			_leg_ul="$(uci -q get "sqm.${_leg_sec}.upload" 2>/dev/null || echo 0)"
+			_leg_pdl="$(uci -q get "network.${_leg_net}.ark_plan_dl_kbps" 2>/dev/null || echo 0)"
+			_leg_pul="$(uci -q get "network.${_leg_net}.ark_plan_ul_kbps" 2>/dev/null || echo 0)"
+			case "$_leg_pdl" in ''|*[!0-9]*) _leg_pdl=0 ;; esac
+			case "$_leg_pul" in ''|*[!0-9]*) _leg_pul=0 ;; esac
+			if [ "$_leg_pdl" -eq 0 ] && [ "$_leg_pul" -eq 0 ] && { [ "${_leg_dl:-0}" -gt 0 ] || [ "${_leg_ul:-0}" -gt 0 ]; } 2>/dev/null; then
+				ark_wan_plan_sync_from_sqm "$_leg_sec" "${_leg_dl:-0}" "${_leg_ul:-0}" "exact"
+			fi
+		done
 		if [ -f "${ARK_ROOT:-}/etc/config/qos_equipe" ]; then
 			uci commit qos_equipe || return 1
 		fi
@@ -2402,6 +2666,22 @@ handle_sqm() {
 			esac
 		done
 		uci commit sqm || return 1
+		local _leg_sec _leg_net _leg_dl _leg_ul _leg_pdl _leg_pul
+		for _leg_sec in wan1 wan2; do
+			uci -q get "sqm.${_leg_sec}" >/dev/null 2>&1 || continue
+			_leg_net="$(ark_network_for_sqm_section "$_leg_sec" 2>/dev/null || true)"
+			[ -n "$_leg_net" ] || continue
+			[ "$(uci -q get "network.${_leg_net}" 2>/dev/null || true)" = "interface" ] || continue
+			_leg_dl="$(uci -q get "sqm.${_leg_sec}.download" 2>/dev/null || echo 0)"
+			_leg_ul="$(uci -q get "sqm.${_leg_sec}.upload" 2>/dev/null || echo 0)"
+			_leg_pdl="$(uci -q get "network.${_leg_net}.ark_plan_dl_kbps" 2>/dev/null || echo 0)"
+			_leg_pul="$(uci -q get "network.${_leg_net}.ark_plan_ul_kbps" 2>/dev/null || echo 0)"
+			case "$_leg_pdl" in ''|*[!0-9]*) _leg_pdl=0 ;; esac
+			case "$_leg_pul" in ''|*[!0-9]*) _leg_pul=0 ;; esac
+			if [ "$_leg_pdl" -eq 0 ] && [ "$_leg_pul" -eq 0 ] && { [ "${_leg_dl:-0}" -gt 0 ] || [ "${_leg_ul:-0}" -gt 0 ]; } 2>/dev/null; then
+				ark_wan_plan_sync_from_sqm "$_leg_sec" "${_leg_dl:-0}" "${_leg_ul:-0}" "exact"
+			fi
+		done
 		if [ -f "${ARK_ROOT:-}/etc/config/qos_equipe" ]; then
 			uci commit qos_equipe || return 1
 		fi

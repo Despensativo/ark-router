@@ -43,6 +43,11 @@ case "${1:-run}" in
 		netwatch_ensure_config
 		en="$(_netwatch_uci_get enabled '0')"
 		[ "$en" = "1" ] || exit 0
+		if [ -z "$ARK_ROOT" ] && [ "${ARK_NETWATCH_FORCE_SH:-0}" != "1" ] && [ -x /usr/bin/ucode ] && [ -f "${ARK_LIB_DIR}/ark-netwatchd.uc" ]; then
+			if /usr/bin/ucode -e 'let s=require("socket"), u=require("uloop"), f=require("fs"), c=require("uci"), b=require("ubus"); if (!s.create || !u.init) exit(1);' >/dev/null 2>&1; then
+				exec /usr/bin/ucode "${ARK_LIB_DIR}/ark-netwatchd.uc" run
+			fi
+		fi
 		mkdir -p "$RAM_DIR" "${RAM_DIR}/state" 2>/dev/null || true
 		if [ -f "$PID_FILE" ]; then
 			old_pid="$(cat "$PID_FILE" 2>/dev/null || true)"
@@ -57,24 +62,22 @@ case "${1:-run}" in
 
 		tick=0
 		while true; do
-			en="$(_netwatch_uci_get enabled '0')"
-			[ "$en" = "1" ] || break
+			if [ $((tick % 5)) -eq 0 ]; then
+				en="$(_netwatch_uci_get enabled '0')"
+				[ "$en" = "1" ] || break
+			fi
 			t0_ms="$(_netwatch_now_ms)"
 			netwatch_collect_tick
-			en="$(_netwatch_uci_get enabled '0')"
-			[ "$en" = "1" ] || break
 			tick=$((tick + 1))
 			if [ $((tick % 300)) -eq 0 ]; then
 				netwatch_flush_persist >/dev/null 2>&1 || true
 			fi
 			t1_ms="$(_netwatch_now_ms)"
 			rem_ms=$((1000 - (t1_ms - t0_ms)))
-			if [ "$rem_ms" -gt 20 ] 2>/dev/null; then
-				if [ -z "${ARK_ROOT:-}" ] && command -v ucode >/dev/null 2>&1; then
-					ucode -e 'let u = require("uloop"); u.init(); u.timer(int(ARGV[0]), () => u.end()); u.run();' "$rem_ms" 2>/dev/null || sleep 1
-				elif [ "$rem_ms" -ge 500 ]; then
-					sleep 1
-				fi
+			if [ "$rem_ms" -ge 500 ] 2>/dev/null; then
+				sleep 1
+			elif [ "$rem_ms" -gt 100 ] 2>/dev/null; then
+				sleep 1
 			fi
 		done
 		;;

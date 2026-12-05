@@ -329,7 +329,9 @@ function sqmWanProfiles(data) {
 		const cfg=net[name]||{}, live=iface(dump,name), proto=String(cfg.proto||''), hasIpv4=Array.isArray(live['ipv4-address'])&&live['ipv4-address'].length>0;
 		if(isCompanionOrVirtualIpv6Wan(name, cfg, live) || proto==='none'||proto==='dhcpv6'||(!/^(dhcp|pppoe|static)$/i.test(proto)&&!hasIpv4))return;
 		const section=name==='wan'?'wan1':name.toLowerCase();if(seen[section])return;seen[section]=1;
-		result.push({network:name,section:section,label:name==='wan'?'WAN1':name.toUpperCase(),device:String(live.l3_device||live.device||cfg.device||name),online:!!live.up,proto:proto});
+		const isUp=!!live.up||hasIpv4;
+		const resolvedDev=String(live.l3_device||(proto==='pppoe'&&isUp?('pppoe-'+name):'')||live.device||cfg.device||name);
+		result.push({network:name,section:section,label:name==='wan'?'WAN1':name.toUpperCase(),device:resolvedDev,online:isUp,proto:proto});
 	});
 	if (!result.length) {
 		const defaultDev = (dump.wan && (dump.wan.l3_device || dump.wan.device)) || (net.wan && net.wan.device) || 'eth0';
@@ -343,6 +345,61 @@ function sqmWanProfiles(data) {
 		});
 	}
 	return result;
+}
+function arkParseSqmMargin(rawMode, hasPlan) {
+	const raw = String(rawMode || '').trim();
+	if (raw === 'custom') return { mode: 'custom', isManual: true, pct: 10 };
+	const mPct = raw.match(/^pct_([0-9]{1,2})$/);
+	if (mPct) {
+		const n = Math.max(0, Math.min(50, parseInt(mPct[1], 10) || 0));
+		return { mode: 'pct_' + n, isManual: false, pct: n };
+	}
+	if (raw === 'exact') return { mode: 'pct_0', isManual: false, pct: 0 };
+	if (raw === 'auto') return { mode: 'pct_10', isManual: false, pct: 10 };
+	if (raw === 'conservative') return { mode: 'pct_15', isManual: false, pct: 15 };
+	return hasPlan ? { mode: 'pct_10', isManual: false, pct: 10 } : { mode: 'custom', isManual: true, pct: 10 };
+}
+function arkCalcSqmMarginMbps(planMbps, dir, mode) {
+	const val = Number(planMbps);
+	if (!isFinite(val) || val < 0) return null;
+	if (val === 0) return 0;
+	const m = String(mode || 'pct_10').trim();
+	if (m === 'custom') return null;
+	let factor = 1;
+	const mPct = m.match(/^pct_([0-9]{1,2})$/);
+	if (mPct) {
+		const n = Math.max(0, Math.min(50, parseInt(mPct[1], 10) || 0));
+		factor = (100 - n) / 100;
+	} else if (m === 'conservative') {
+		factor = (dir === 'upload') ? 0.93 : 0.875;
+	} else if (m === 'auto') {
+		factor = (dir === 'upload') ? 0.93 : 0.90;
+	}
+	return Math.round(val * factor * 10) / 10;
+}
+function arkFormatSqmPlanDisplay(netSec, queue, compact) {
+	const planDl = Number((netSec && netSec.ark_plan_dl_kbps) || 0);
+	const planUl = Number((netSec && netSec.ark_plan_ul_kbps) || 0);
+	const hasPlan = (planDl > 0 || planUl > 0);
+	const parsed = arkParseSqmMargin(queue && queue.ark_margin_mode, hasPlan);
+	const fmtKbps = function(v) {
+		const n = Number(v) || 0;
+		return n > 0 ? (kbpsToMbpsInput(n) + ' Mbps') : _t('Ilimitado');
+	};
+	if (hasPlan && !parsed.isManual) {
+		const dStr = planDl > 0 ? kbpsToMbpsInput(planDl) : '0';
+		const uStr = planUl > 0 ? kbpsToMbpsInput(planUl) : '0';
+		if (compact) return dStr + ' / ' + uStr + ' Mbps';
+		return '↓ ' + fmtKbps(planDl) + '  •  ↑ ' + fmtKbps(planUl) + (parsed.pct > 0 ? ('  •  -' + parsed.pct + '%') : '');
+	}
+	const qDl = Number((queue && queue.download) || 0);
+	const qUl = Number((queue && queue.upload) || 0);
+	if (compact) {
+		const dTxt = kbpsToMbpsInput(qDl);
+		const uTxt = kbpsToMbpsInput(qUl);
+		return (dTxt || uTxt) ? ((dTxt || '0') + ' / ' + (uTxt || '0') + ' Mbps') : _t('Ativo na WAN');
+	}
+	return '↓ ' + fmtKbps(qDl) + '  •  ↑ ' + fmtKbps(qUl) + ((parsed.isManual && (qDl > 0 || qUl > 0)) ? ('  •  ' + _t('Manual')) : '');
 }
 function parsePing(r) { const m = ((r && r.stdout) || '').match(/time[=<]([0-9.]+)/); return r && r.code === 0 && m ? Number(m[1]) : null; }
 const PING_TARGET_PRESETS = [

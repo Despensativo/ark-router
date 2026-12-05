@@ -1392,12 +1392,67 @@ table inet ark_hybrid_ft {
 EOF
 }
 
+# Return CPU-based SQM ingress bandwidth cutoff (kbps) above which selective hybrid flowtable offload activates automatically.
+ark_sqm_hybrid_cutoff_kbps() {
+	local root_prefix="${ARK_ROOT:-}" override arch cores=1 cpu_part=""
+	override="$(_ark_hw_uci get equipe_perf.settings.hybrid_cutoff_kbps 2>/dev/null || true)"
+	case "$override" in
+		''|*[!0-9]*) ;;
+		*) [ "$override" -gt 0 ] 2>/dev/null && { printf '%s\n' "$override"; return 0; } ;;
+	esac
+	arch="${ARK_TEST_ARCH:-$(uname -m 2>/dev/null || echo unknown)}"
+	case "$arch" in
+		x86_64|amd64) printf '2000000\n'; return 0 ;;
+	esac
+	if [ -r "${root_prefix}/proc/cpuinfo" ]; then
+		cores="$(grep -c '^processor' "${root_prefix}/proc/cpuinfo" 2>/dev/null || true)"
+		cpu_part="$(awk -F': ' '/^CPU part[[:space:]]*:/ {print tolower($2); exit}' "${root_prefix}/proc/cpuinfo" 2>/dev/null | tr -d ' \t\r' || true)"
+	fi
+	case "$cores" in ''|*[!0-9]*) cores=1 ;; esac
+	[ "$cores" -ge 1 ] 2>/dev/null || cores=1
+	if [ "$cores" -ge 8 ] 2>/dev/null; then
+		printf '2000000\n'
+		return 0
+	fi
+	case "$arch" in
+		mips*)
+			if [ "$cores" -le 1 ] 2>/dev/null; then
+				printf '60000\n'
+			else
+				printf '150000\n'
+			fi
+			;;
+		aarch64|arm64)
+			if [ "$cores" -le 2 ] 2>/dev/null; then
+				printf '250000\n'
+			else
+				case "$cpu_part" in
+					0xd07|0xd08|0xd09|0xd0a|0xd0b|0xd0d|0xd4*) printf '850000\n' ;;
+					*) printf '400000\n' ;;
+				esac
+			fi
+			;;
+		arm*)
+			if [ "$cores" -le 1 ] 2>/dev/null; then
+				printf '80000\n'
+			elif [ "$cores" -le 2 ] 2>/dev/null; then
+				printf '200000\n'
+			else
+				printf '250000\n'
+			fi
+			;;
+		*)
+			printf '400000\n'
+			;;
+	esac
+}
+
 # Sync selective hybrid software flowtable for bulk elephant flows alongside SQM/CAKE.
 ark_sync_hybrid_flow_offload() {
 	local root_prefix="${ARK_ROOT:-}"
 	local nft_file="${root_prefix}/tmp/ark-hybrid-offload.nft"
 	local lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
-	local fw4_ok=1 hybrid_en mwan_cnt=0 msec fullcone_on=0 fc_mode dev_limits=0
+	local fw4_ok=1 hybrid_en hybrid_allow=0 max_sqm_dl=0 sqm_sec sqm_en sqm_dl cutoff_kbps mwan_cnt=0 msec fullcone_on=0 fc_mode dev_limits=0
 	local wan_devs d dev_list="" base_dev_list="" ifd br_d brif_p allow_nft=0
 
 	if [ -f "${lib_dir}/common.sh" ] && ! command -v is_fw4 >/dev/null 2>&1; then
@@ -1410,7 +1465,25 @@ ark_sync_hybrid_flow_offload() {
 	fi
 
 	hybrid_en="$(_ark_hw_uci get equipe_perf.settings.hybrid_flow_offload || echo 0)"
-	if [ "$fw4_ok" -eq 1 ] && [ "$hybrid_en" = "1" ] && \
+	case "$hybrid_en" in
+		2|force)
+			hybrid_allow=1
+			;;
+		1|auto)
+			cutoff_kbps="$(ark_sqm_hybrid_cutoff_kbps)"
+			for sqm_sec in $(_ark_hw_uci show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
+				sqm_en="$(_ark_hw_uci get "sqm.${sqm_sec}.enabled" || echo 0)"
+				[ "$sqm_en" = "1" ] || continue
+				sqm_dl="$(_ark_hw_uci get "sqm.${sqm_sec}.download" || echo 0)"
+				case "$sqm_dl" in ''|*[!0-9]*) sqm_dl=0 ;; esac
+				[ "$sqm_dl" -gt "$max_sqm_dl" ] 2>/dev/null && max_sqm_dl="$sqm_dl"
+			done
+			if [ "$max_sqm_dl" -eq 0 ] || [ "$max_sqm_dl" -gt "$cutoff_kbps" ] 2>/dev/null; then
+				hybrid_allow=1
+			fi
+			;;
+	esac
+	if [ "$fw4_ok" -eq 1 ] && [ "$hybrid_allow" -eq 1 ] && \
 	   _ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
 		if [ -f "${root_prefix}/etc/config/mwan3" ] || { [ -z "$root_prefix" ] && [ -f /etc/config/mwan3 ]; }; then
 			for msec in $(_ark_hw_uci show mwan3 2>/dev/null | sed -n 's/^mwan3\.\([^.=]*\)=interface$/\1/p'); do

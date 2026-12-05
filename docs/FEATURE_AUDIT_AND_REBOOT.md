@@ -1608,7 +1608,7 @@ flowchart TD
 - **2. Nome**: Monitor Contínuo de Estabilidade, Ping ICMP/UDP, Jitter e Quedas (NetWatch)
 - **3. Objetivo**: Monitorar continuamente ou por janela temporizada (segundos/horas) alvos padrão (`1.1.1.1`, `8.8.8.8`, Gateway/ONT) e servidores customizados via ICMP e UDP, calculando Jitter RFC 3550, desvios de rota TTL, correlação de banda WAN/cabo/PPPoE e gráfico visual de interrupções.
 - **4. Estado Atual**: `funcional`
-- **5. Arquivos Responsáveis**: `root/usr/lib/ark/modules/netwatch.sh`, `root/usr/sbin/ark-netwatchd`, `root/etc/init.d/ark-netwatch`, `root/etc/config/equipe_dashboard`, `root/usr/sbin/equipe-dashboard-control`, `src/modules/netwatch.js`, `src/modules/render.js`, `src/modules/lifecycle.js`
+- **5. Arquivos Responsáveis**: `root/usr/lib/ark/modules/netwatch.sh`, `root/usr/sbin/ark-netwatchd`, `root/usr/lib/ark/ark-netwatchd.uc`, `root/etc/init.d/ark-netwatch`, `root/etc/config/equipe_dashboard`, `root/usr/sbin/equipe-dashboard-control`, `src/modules/netwatch.js`, `src/modules/render.js`, `src/modules/lifecycle.js`
 - **6. Comandos e Ações**: `netwatch-status`, `netwatch-history`, `netwatch-config-set`, `netwatch-start`, `netwatch-stop`, `netwatch-probe-once`, `netwatch-clear`, `netwatch-export`, `netwatch-flush`
 - **7. Endpoints RPC**: `/usr/sbin/equipe-dashboard-control netwatch-*`
 - **8. ACLs Necessárias**: `luci-app-equipe-dashboard`

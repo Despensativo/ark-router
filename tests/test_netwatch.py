@@ -1068,6 +1068,88 @@ console.log('ROLLING_PROFILES_OK');
         self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading"), "0")
         self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading_hw"), "0")
 
+    def test_18_netwatch_zero_fork_and_collapsed_awk_parity(self):
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self._write_mock_env(
+            gw_ip="192.168.18.1", rx_bytes=1000000, tx_bytes=500000,
+            wan_ip="186.192.106.65", wan_uptime=100, sqm_dl=700000, sqm_ul=700000,
+            l3_dev="pppoe-wan", phys_dev="eth1"
+        )
+        self._write_probe_mocks(
+            {"192.168.18.1": "OK|0.8|64", "1.1.1.1": "OK|5.2|59", "8.8.8.8": "OK|14.4|118"},
+            {"1.1.1.1:53": "OK|6.0|OK", "8.8.8.8:53": "OK|15.0|OK"}
+        )
+        r1 = self._run_nw(
+            "netwatch-probe-once",
+            env_vars={"ARK_NETWATCH_NOW_EPOCH": "20000", "ARK_NETWATCH_TEST_ENV_CACHE": "1"}
+        )
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+
+        # Tick 2 com cache aquecido (20 colunas com wan_proto) + delta de bytes WAN (~80 Mbps DL, ~40 Mbps UL)
+        self._write_mock_env(
+            gw_ip="192.168.18.1", rx_bytes=21000000, tx_bytes=10500000,
+            wan_ip="186.192.106.65", wan_uptime=102, sqm_dl=700000, sqm_ul=700000,
+            l3_dev="pppoe-wan", phys_dev="eth1"
+        )
+        self._write_probe_mocks(
+            {"192.168.18.1": "OK|1.0|64", "1.1.1.1": "OK|6.8|59", "8.8.8.8": "DOWN|0|0"},
+            {"1.1.1.1:53": "OK|7.1|OK", "8.8.8.8:53": "DOWN|0|TIMEOUT"}
+        )
+        r2 = self._run_nw(
+            "netwatch-probe-once",
+            env_vars={"ARK_NETWATCH_NOW_EPOCH": "20002", "ARK_NETWATCH_TEST_ENV_CACHE": "1"}
+        )
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        st = json.loads(r2.stdout)
+        self.assertAlmostEqual(float(st["verdict"]["wan_rx_mbps"]), 80.0, delta=0.5)
+        self.assertAlmostEqual(float(st["verdict"]["wan_tx_mbps"]), 40.0, delta=0.5)
+        targets = {t["host"]: t for t in st["targets"]}
+        self.assertEqual(targets["1.1.1.1"]["state"], "online")
+        self.assertEqual(targets["1.1.1.1"]["jitter_ms"], 0.1)
+        self.assertEqual(targets["8.8.8.8"]["state"], "down")
+        self.assertEqual(targets["8.8.8.8"]["recent_drops"], 1)
+        self.assertEqual(targets["8.8.8.8"]["recent_loss_pct"], 50.0)
+
+    def test_19_ucode_daemon_launcher_fallback_and_signals(self):
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        uc_path = os.path.join(repo_root, "root", "usr", "lib", "ark", "ark-netwatchd.uc")
+        sh_daemon = os.path.join(repo_root, "root", "usr", "sbin", "ark-netwatchd")
+        nw_mod = os.path.join(repo_root, "root", "usr", "lib", "ark", "modules", "netwatch.sh")
+
+        self.assertTrue(os.path.isfile(uc_path), "ark-netwatchd.uc must exist")
+        self.assertTrue(os.access(uc_path, os.X_OK), "ark-netwatchd.uc must be executable (0755)")
+
+        with open(uc_path, "r", encoding="utf-8") as f:
+            uc_src = f.read()
+        self.assertLess(len(uc_src.splitlines()), 4000)
+        self.assertIn("socket.poll(rem, ...specs)", uc_src)
+        self.assertIn('uloop.signal("SIGUSR1"', uc_src)
+        self.assertIn('uloop.signal("SIGHUP"', uc_src)
+        self.assertIn('uloop.signal("SIGTERM"', uc_src)
+        self.assertIn("socket.SOCK_RAW | socket.SOCK_NONBLOCK, 1", uc_src)
+        self.assertIn("icmp_bound_ifindex", uc_src)
+
+        with open(sh_daemon, "r", encoding="utf-8") as f:
+            daemon_src = f.read()
+        self.assertIn('exec /usr/bin/ucode "${ARK_LIB_DIR}/ark-netwatchd.uc" run', daemon_src)
+        self.assertIn("ARK_NETWATCH_FORCE_SH", daemon_src)
+
+        with open(nw_mod, "r", encoding="utf-8") as f:
+            nw_src = f.read()
+        self.assertIn("socket.poll(900, [s, socket.POLLIN])", nw_src)
+        self.assertIn("_netwatch_sync_daemon_ram()", nw_src)
+
+        # Sandbox with ARK_ROOT or ARK_NETWATCH_FORCE_SH=1 continues using POSIX shell path cleanly
+        self._write_mock_env()
+        self._write_probe_mocks(
+            {"192.168.18.1": "OK|0.8|64", "1.1.1.1": "OK|5.1|60", "8.8.8.8": "OK|14.2|118"},
+            {"1.1.1.1:53": "OK|6.2|OK", "8.8.8.8:53": "OK|15.1|OK"}
+        )
+        r_once = self.sb.run_sh(f'ARK_NETWATCH_FORCE_SH=1 /bin/sh "{sh_daemon}" once')
+        self.assertEqual(r_once.returncode, 0, r_once.stderr)
+        st = json.loads(self._run_nw("netwatch-status").stdout)
+        self.assertEqual(st["verdict"]["code"], "HEALTHY")
+
 
 if __name__ == "__main__":
     unittest.main()

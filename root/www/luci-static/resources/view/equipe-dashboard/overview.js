@@ -27,7 +27,7 @@ if (typeof dom !== 'undefined' && dom) {
 	}
 }
 
-const ARK_BUILD_VERSION = '2.2.26';
+const ARK_BUILD_VERSION = '2.2.27';
 if (typeof window !== 'undefined') {
 	window.ARK_BUILD_VERSION = ARK_BUILD_VERSION;
 	window.ARK_VERSION = ARK_BUILD_VERSION;
@@ -127,7 +127,7 @@ function loadDashboardLanguage(lang) {
 		if (typeof document === 'undefined') return resolve();
 		const s = document.createElement('script');
 		s.type = 'text/javascript';
-		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (window.ARK_BUILD_VERSION || '2.2.26'));
+		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (window.ARK_BUILD_VERSION || '2.2.27'));
 		s.src = L.resource('view/equipe-dashboard/i18n.' + targetLang + '.js') + '?v=' + ver;
 		s.onload = function() {
 			if (targetLang === 'en' && window.ARK_I18N_EN) Object.assign(EN, window.ARK_I18N_EN);
@@ -1166,7 +1166,9 @@ function sqmWanProfiles(data) {
 		const cfg=net[name]||{}, live=iface(dump,name), proto=String(cfg.proto||''), hasIpv4=Array.isArray(live['ipv4-address'])&&live['ipv4-address'].length>0;
 		if(isCompanionOrVirtualIpv6Wan(name, cfg, live) || proto==='none'||proto==='dhcpv6'||(!/^(dhcp|pppoe|static)$/i.test(proto)&&!hasIpv4))return;
 		const section=name==='wan'?'wan1':name.toLowerCase();if(seen[section])return;seen[section]=1;
-		result.push({network:name,section:section,label:name==='wan'?'WAN1':name.toUpperCase(),device:String(live.l3_device||live.device||cfg.device||name),online:!!live.up,proto:proto});
+		const isUp=!!live.up||hasIpv4;
+		const resolvedDev=String(live.l3_device||(proto==='pppoe'&&isUp?('pppoe-'+name):'')||live.device||cfg.device||name);
+		result.push({network:name,section:section,label:name==='wan'?'WAN1':name.toUpperCase(),device:resolvedDev,online:isUp,proto:proto});
 	});
 	if (!result.length) {
 		const defaultDev = (dump.wan && (dump.wan.l3_device || dump.wan.device)) || (net.wan && net.wan.device) || 'eth0';
@@ -1180,6 +1182,61 @@ function sqmWanProfiles(data) {
 		});
 	}
 	return result;
+}
+function arkParseSqmMargin(rawMode, hasPlan) {
+	const raw = String(rawMode || '').trim();
+	if (raw === 'custom') return { mode: 'custom', isManual: true, pct: 10 };
+	const mPct = raw.match(/^pct_([0-9]{1,2})$/);
+	if (mPct) {
+		const n = Math.max(0, Math.min(50, parseInt(mPct[1], 10) || 0));
+		return { mode: 'pct_' + n, isManual: false, pct: n };
+	}
+	if (raw === 'exact') return { mode: 'pct_0', isManual: false, pct: 0 };
+	if (raw === 'auto') return { mode: 'pct_10', isManual: false, pct: 10 };
+	if (raw === 'conservative') return { mode: 'pct_15', isManual: false, pct: 15 };
+	return hasPlan ? { mode: 'pct_10', isManual: false, pct: 10 } : { mode: 'custom', isManual: true, pct: 10 };
+}
+function arkCalcSqmMarginMbps(planMbps, dir, mode) {
+	const val = Number(planMbps);
+	if (!isFinite(val) || val < 0) return null;
+	if (val === 0) return 0;
+	const m = String(mode || 'pct_10').trim();
+	if (m === 'custom') return null;
+	let factor = 1;
+	const mPct = m.match(/^pct_([0-9]{1,2})$/);
+	if (mPct) {
+		const n = Math.max(0, Math.min(50, parseInt(mPct[1], 10) || 0));
+		factor = (100 - n) / 100;
+	} else if (m === 'conservative') {
+		factor = (dir === 'upload') ? 0.93 : 0.875;
+	} else if (m === 'auto') {
+		factor = (dir === 'upload') ? 0.93 : 0.90;
+	}
+	return Math.round(val * factor * 10) / 10;
+}
+function arkFormatSqmPlanDisplay(netSec, queue, compact) {
+	const planDl = Number((netSec && netSec.ark_plan_dl_kbps) || 0);
+	const planUl = Number((netSec && netSec.ark_plan_ul_kbps) || 0);
+	const hasPlan = (planDl > 0 || planUl > 0);
+	const parsed = arkParseSqmMargin(queue && queue.ark_margin_mode, hasPlan);
+	const fmtKbps = function(v) {
+		const n = Number(v) || 0;
+		return n > 0 ? (kbpsToMbpsInput(n) + ' Mbps') : _t('Ilimitado');
+	};
+	if (hasPlan && !parsed.isManual) {
+		const dStr = planDl > 0 ? kbpsToMbpsInput(planDl) : '0';
+		const uStr = planUl > 0 ? kbpsToMbpsInput(planUl) : '0';
+		if (compact) return dStr + ' / ' + uStr + ' Mbps';
+		return '↓ ' + fmtKbps(planDl) + '  •  ↑ ' + fmtKbps(planUl) + (parsed.pct > 0 ? ('  •  -' + parsed.pct + '%') : '');
+	}
+	const qDl = Number((queue && queue.download) || 0);
+	const qUl = Number((queue && queue.upload) || 0);
+	if (compact) {
+		const dTxt = kbpsToMbpsInput(qDl);
+		const uTxt = kbpsToMbpsInput(qUl);
+		return (dTxt || uTxt) ? ((dTxt || '0') + ' / ' + (uTxt || '0') + ' Mbps') : _t('Ativo na WAN');
+	}
+	return '↓ ' + fmtKbps(qDl) + '  •  ↑ ' + fmtKbps(qUl) + ((parsed.isManual && (qDl > 0 || qUl > 0)) ? ('  •  ' + _t('Manual')) : '');
 }
 function parsePing(r) { const m = ((r && r.stdout) || '').match(/time[=<]([0-9.]+)/); return r && r.code === 0 && m ? Number(m[1]) : null; }
 const PING_TARGET_PRESETS = [
@@ -3300,8 +3357,9 @@ const lifecycleMethods = {
 			}
 		}
 		const fmtLimit=function(v){v=Number(v)||0;return v>0?(v/1000).toFixed(1)+' Mbps':'Ilimitado';};
+		const netCfgMap=values(data.networkConfig);
 		const guestDownloadLimit=qosGuest.download_kbps||qos.guest_download_kbps||0, guestUploadLimit=qosGuest.upload_kbps||qos.guest_upload_kbps||0;
-		qosWanProfiles.forEach(function(profile){const queue=sqm[profile.section]||{};text('ex-qos-wan-'+portDomId(profile.network),'↓ '+fmtLimit(queue.download)+'  •  ↑ '+fmtLimit(queue.upload)+(queue.enabled==='1'?'':'  •  fila desligada'));});
+		qosWanProfiles.forEach(function(profile){const queue=sqm[profile.section]||{};text('ex-qos-wan-'+portDomId(profile.network),arkFormatSqmPlanDisplay(netCfgMap[profile.network],queue,false)+(queue.enabled==='1'?'':'  •  '+_t('fila desligada')));});
 		text('ex-qos-guest','↓ '+fmtLimit(guestDownloadLimit)+'  •  ↑ '+fmtLimit(guestUploadLimit));
 		text('ex-wifi-guest-limit-val', (guestDownloadLimit > 0 || guestUploadLimit > 0) ? ('↓ ' + fmtLimit(guestDownloadLimit) + '  •  ↑ ' + fmtLimit(guestUploadLimit)) : 'Ilimitado');
 		text('ex-dns',(wan['dns-server']||['1.1.1.1','8.8.8.8']).join('  •  '));
@@ -5514,6 +5572,7 @@ const networkMethods = {
 			text(prefix+'-mask','—');
 			text(prefix+'-dns','—');
 			text(prefix+'-link',_t('Operando na rede local (LAN)'));
+			text(prefix+'-plan','—');
 			text(prefix+'-latency','—');
 			text(prefix+'-latency-target','—');
 			text(prefix+'-rx-day','—');
@@ -5531,6 +5590,7 @@ const networkMethods = {
 			text(prefix+'-mask','—');
 			text(prefix+'-dns','—');
 			text(prefix+'-link',phy.carrier ? 'Conectado (em LAN)' : 'Sem cabo');
+			text(prefix+'-plan','—');
 			text(prefix+'-latency','—');
 			text(prefix+'-latency-target','—');
 			text(prefix+'-rx-day','—');
@@ -5584,7 +5644,12 @@ const networkMethods = {
 		const pInfo = getPingTargetInfo(this.currentData);
 		const pTargetLabel = getPingTargetShortLabel(pInfo.target, pInfo.customIp);
 		const isInitPing = !!(this.currentData && this.currentData._initialLoad);
-		text(prefix+'-mode',wanProtoLabel(i,cfg)); text(prefix+'-ip',a?a.address:'—'); text(prefix+'-ipv6',ip6Str); text(prefix+'-gateway',wanGateway(i)); text(prefix+'-mask',a?cidrMask(a.mask):'—'); text(prefix+'-dns',wanDns(i)); text(prefix+'-link',link); text(prefix+'-latency-target',pTargetLabel); text(prefix+'-latency',(online&&ping!=null)?ping.toFixed(0)+' ms':(online?(isInitPing?'Medindo…':'Tempo esgotado'):'—')); text(prefix+'-rx-day',daily?formatBytes(daily.rx):'Coletando…'); text(prefix+'-tx-day',daily?formatBytes(daily.tx):'Coletando…'); text(prefix+'-session','↓ '+formatBytes(Number(stats.rx_bytes)||0)+'  •  ↑ '+formatBytes(Number(stats.tx_bytes)||0)); text(prefix+'-uptime',i.up?formatUptime(i.uptime):'—');
+		const planDlKbps = Number((cfg && cfg.ark_plan_dl_kbps) || 0);
+		const planUlKbps = Number((cfg && cfg.ark_plan_ul_kbps) || 0);
+		const planText = (planDlKbps > 0 || planUlKbps > 0)
+			? ('↓ ' + (planDlKbps > 0 ? (kbpsToMbpsInput(planDlKbps) + ' Mbps') : '—') + '  •  ↑ ' + (planUlKbps > 0 ? (kbpsToMbpsInput(planUlKbps) + ' Mbps') : '—'))
+			: '—';
+		text(prefix+'-mode',wanProtoLabel(i,cfg)); text(prefix+'-ip',a?a.address:'—'); text(prefix+'-ipv6',ip6Str); text(prefix+'-gateway',wanGateway(i)); text(prefix+'-mask',a?cidrMask(a.mask):'—'); text(prefix+'-dns',wanDns(i)); text(prefix+'-link',link); text(prefix+'-plan',planText); text(prefix+'-latency-target',pTargetLabel); text(prefix+'-latency',(online&&ping!=null)?ping.toFixed(0)+' ms':(online?(isInitPing?'Medindo…':'Tempo esgotado'):'—')); text(prefix+'-rx-day',daily?formatBytes(daily.rx):'Coletando…'); text(prefix+'-tx-day',daily?formatBytes(daily.tx):'Coletando…'); text(prefix+'-session','↓ '+formatBytes(Number(stats.rx_bytes)||0)+'  •  ↑ '+formatBytes(Number(stats.tx_bytes)||0)); text(prefix+'-uptime',i.up?formatUptime(i.uptime):'—');
 	},
 	updateLan: function(prefix, device) {
 		const connected=!!device.carrier, speed=String(device.speed_mbps||device.speed||'').match(/[0-9]+/), actMbps=speed?Number(speed[0]):0, stats=device.statistics||{}, full=String(device.speed||'').toUpperCase().indexOf('F')>=0;
@@ -5920,10 +5985,10 @@ const networkMethods = {
 			const q = sqm[p.section];
 			return !!(q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
 		});
-		const activeQueue = profiles.map(function(p) { return sqm[p.section]; }).find(function(q) { return q && q.enabled === '1'; }) || (profiles[0] && sqm[profiles[0].section]) || {};
-		const dlText = kbpsToMbpsInput(activeQueue.download);
-		const ulText = kbpsToMbpsInput(activeQueue.upload);
-		const rateSummary = (dlText || ulText) ? ((dlText || '0') + ' / ' + (ulText || '0') + ' Mbps') : _t('Ativo na WAN');
+		const activeProfile = profiles.find(function(p) { return sqm[p.section] && sqm[p.section].enabled === '1'; }) || profiles[0];
+		const activeQueue = (activeProfile && sqm[activeProfile.section]) || {};
+		const activeNetSec = (activeProfile && values(d.networkConfig)[activeProfile.network]) || {};
+		const rateSummary = arkFormatSqmPlanDisplay(activeNetSec, activeQueue, true);
 
 		const heroBtn = document.getElementById('ex-hero-gamer-sqm-btn');
 		if (heroBtn) {
@@ -6277,7 +6342,130 @@ const networkMethods = {
 				ui.addNotification(null, E('p', {}, [e.message || String(e)]), 'danger');
 			});
 	},
-	editSqmLimits: function(presetDown, presetUp){
+	_buildMarginControlBar: function(initialParsed, onChange) {
+		const state = {
+			isManual: !!(initialParsed && initialParsed.isManual),
+			pct: Math.max(0, Math.min(50, Number(initialParsed && initialParsed.pct != null ? initialParsed.pct : 10) || 0)),
+			disabled: false
+		};
+		const presets = [
+			{ pct: 0, label: _t('0% (Sem desconto)') },
+			{ pct: 5, label: '-5%' },
+			{ pct: 10, label: _t('-10% (Ideal)') },
+			{ pct: 15, label: '-15%' }
+		];
+		const presetBtns = [];
+		const manualBtn = E('button', {
+			type: 'button',
+			class: 'btn cbi-button ex-mini-button',
+			style: 'min-height:36px; padding:4px 10px; font-size:12px; font-weight:650; border-radius:8px; cursor:pointer;'
+		}, [_t('Ajuste Manual')]);
+		const minusBtn = E('button', {
+			type: 'button',
+			class: 'btn cbi-button cbi-button-neutral ex-mini-button',
+			style: 'min-width:36px; min-height:36px; padding:0 10px; font-size:15px; font-weight:800; border-radius:8px; cursor:pointer;',
+			'aria-label': _t('Diminuir desconto em 1%')
+		}, ['−']);
+		const pctBadge = E('span', {
+			style: 'font-size:12px; font-weight:700; color:#93c5fd; min-width:86px; text-align:center; padding:4px 8px; border-radius:8px; background:rgba(59,130,246,0.14); border:1px solid rgba(59,130,246,0.30);'
+		}, ['']);
+		const plusBtn = E('button', {
+			type: 'button',
+			class: 'btn cbi-button cbi-button-neutral ex-mini-button',
+			style: 'min-width:36px; min-height:36px; padding:0 10px; font-size:15px; font-weight:800; border-radius:8px; cursor:pointer;',
+			'aria-label': _t('Aumentar desconto em 1%')
+		}, ['+']);
+		const stepperWrap = E('div', {
+			style: 'display:inline-flex; align-items:center; gap:6px; margin-left:auto;'
+		}, [minusBtn, pctBadge, plusBtn]);
+		const hintEl = E('small', {
+			class: 'ex-muted',
+			style: 'display:block; margin-top:6px; font-size:11.5px; line-height:1.4;'
+		}, ['']);
+
+		const styleChip = function(btn, active, isMan) {
+			if (active) {
+				btn.style.background = isMan ? 'rgba(245,158,11,0.22)' : 'rgba(59,130,246,0.26)';
+				btn.style.borderColor = isMan ? '#f59e0b' : '#3b82f6';
+				btn.style.color = isMan ? '#fde68a' : '#dbeafe';
+			} else {
+				btn.style.background = 'rgba(255,255,255,0.04)';
+				btn.style.borderColor = 'rgba(148,163,184,0.25)';
+				btn.style.color = '#cbd5e1';
+			}
+		};
+
+		const renderState = function(notify) {
+			presetBtns.forEach(function(item) {
+				styleChip(item.btn, !state.isManual && state.pct === item.pct, false);
+				item.btn.disabled = state.disabled;
+			});
+			styleChip(manualBtn, state.isManual, true);
+			manualBtn.disabled = state.disabled;
+			minusBtn.disabled = state.disabled || state.pct <= 0;
+			plusBtn.disabled = state.disabled || state.pct >= 50;
+			stepperWrap.style.display = state.isManual ? 'none' : 'inline-flex';
+			pctBadge.textContent = _t('Desconto:') + ' ' + (state.pct > 0 ? ('-' + state.pct + '%') : '0%');
+			if (state.isManual) {
+				hintEl.textContent = _t('Modo manual: você define Download e Upload livres nas filas sem alterar o valor do seu plano contratado.');
+			} else if (state.pct === 0) {
+				hintEl.textContent = _t('100% da velocidade do plano aplicada em Download e Upload (sem desconto).');
+			} else {
+				hintEl.textContent = _t('O painel mantém a velocidade do plano visível e aplica -%s% internamente em Download e Upload contra bufferbloat.').replace('%s', String(state.pct));
+			}
+			if (notify && typeof onChange === 'function') onChange();
+		};
+
+		presets.forEach(function(p) {
+			const b = E('button', {
+				type: 'button',
+				class: 'btn cbi-button ex-mini-button',
+				style: 'min-height:36px; padding:4px 10px; font-size:12px; font-weight:650; border-radius:8px; cursor:pointer;',
+				click: function() {
+					state.isManual = false;
+					state.pct = p.pct;
+					renderState(true);
+				}
+			}, [p.label]);
+			presetBtns.push({ pct: p.pct, btn: b });
+		});
+		manualBtn.addEventListener('click', function() {
+			state.isManual = true;
+			renderState(true);
+		});
+		minusBtn.addEventListener('click', function() {
+			state.isManual = false;
+			state.pct = Math.max(0, state.pct - 1);
+			renderState(true);
+		});
+		plusBtn.addEventListener('click', function() {
+			state.isManual = false;
+			state.pct = Math.min(50, state.pct + 1);
+			renderState(true);
+		});
+
+		const row = E('div', {
+			style: 'display:flex; flex-wrap:wrap; align-items:center; gap:6px;'
+		}, presetBtns.map(function(i) { return i.btn; }).concat([manualBtn, stepperWrap]));
+
+		const wrap = E('div', { style: 'margin-top:8px;' }, [
+			E('span', { style: 'display:block; font-size:11.5px; font-weight:650; color:#cbd5e1; margin-bottom:6px;' }, [_t('Folga anti-bufferbloat (Download e Upload)')]),
+			row,
+			hintEl
+		]);
+
+		renderState(false);
+		return {
+			el: wrap,
+			getMode: function() { return state.isManual ? 'custom' : ('pct_' + state.pct); },
+			isManual: function() { return state.isManual; },
+			getPct: function() { return state.pct; },
+			setManual: function() { state.isManual = true; renderState(true); },
+			setPct: function(n) { state.isManual = false; state.pct = Math.max(0, Math.min(50, Number(n) || 0)); renderState(true); },
+			setDisabled: function(dis) { state.disabled = !!dis; renderState(false); }
+		};
+	},
+	editSqmLimits: function(presetDown, presetUp, targetWan){
 		if (isSatelliteOrAp(this.currentData)) {
 			ui.showModal(_t('Blindagem de Ponto de Acesso'), [
 				E('div', { class: 'alert-message warning' }, [
@@ -6302,7 +6490,7 @@ const networkMethods = {
 		.then(L.bind(function(auditRes) {
 			let audit = {};
 			try { audit = JSON.parse(auditRes.stdout || '{}'); } catch(e) {}
-			const data=this.currentData||{}, sqm=values(data.sqm), qosValues=values(data.qos), qos=qosValues.main||{}, qosGuest=qosValues.guest||{};
+			const data=this.currentData||{}, netMap=values(data.networkConfig), sqm=values(data.sqm), qosValues=values(data.qos), qos=qosValues.main||{}, qosGuest=qosValues.guest||{};
 			const field=function(label,value,hint){const node=E('input',{type:'number',class:'cbi-input-text',min:0,max:100000,step:'0.1',placeholder:'0 (ilimitado)',value:kbpsToMbpsInput(value)});return {node:node,row:E('label',{class:'ex-qos-edit-field'},[E('span',{},[label+' (Mbps)']),node,E('small',{class:'ex-muted'},[hint||'Mbps • 0 ou vazio = ilimitado'])])};};
 			const profiles=sqmWanProfiles(data);
 			const guestDownloadLimit=qosGuest.download_kbps||qos.guest_download_kbps||0, guestUploadLimit=qosGuest.upload_kbps||qos.guest_upload_kbps||0;
@@ -6330,91 +6518,74 @@ const networkMethods = {
 			let updateCakeIngressHint = function() {};
 			let cakeIngressModeBanner = null;
 
-			const editors=profiles.map(function(profile){
-				const queue=sqm[profile.section]||{},enabled=E('input',{type:'checkbox'}),download=field(profile.label+' download',queue.download),upload=field(profile.label+' upload',queue.upload);
+			const editors=profiles.map(L.bind(function(profile){
+				const netSec=netMap[profile.network]||{};
+				const queue=sqm[profile.section]||{},enabled=E('input',{type:'checkbox'}),download=field(_t('Limite Manual Download'),queue.download),upload=field(_t('Limite Manual Upload'),queue.upload);
 				enabled.checked=queue.enabled==='1';
+
+				const initPlanDl = Number(netSec.ark_plan_dl_kbps || 0) > 0 ? kbpsToMbpsInput(netSec.ark_plan_dl_kbps) : '';
+				const initPlanUl = Number(netSec.ark_plan_ul_kbps || 0) > 0 ? kbpsToMbpsInput(netSec.ark_plan_ul_kbps) : '';
+				const hasInitPlan = !!(initPlanDl || initPlanUl);
+				const parsedMargin = arkParseSqmMargin(queue.ark_margin_mode, hasInitPlan);
+				const planDlInput = E('input', { type: 'number', class: 'cbi-input-text', min: 0, max: 100000, step: '0.1', placeholder: _t('Ex: 800'), value: initPlanDl, style: 'min-width:0;' });
+				const planUlInput = E('input', { type: 'number', class: 'cbi-input-text', min: 0, max: 100000, step: '0.1', placeholder: _t('Ex: 800'), value: initPlanUl, style: 'min-width:0;' });
+
+				const manualDirGrid = E('div', { class: 'ex-qos-dir-grid', style: 'display: none; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 12px;' }, [
+					E('div', { class: 'ex-qos-dir-box', style: 'background: rgba(245,158,11,0.06); border: 1px solid rgba(245,158,11,0.22); border-radius: 10px; padding: 12px;' }, [
+						E('div', { style: 'display: flex; align-items: center; gap: 6px; margin-bottom: 6px;' }, [
+							E('span', { style: 'font-size: 15px;' }, ['📥']),
+							E('strong', { style: 'font-size: 13px; color: var(--ark-text-main, #fff);' }, [_t('Download Manual')])
+						]),
+						download.row
+					]),
+					E('div', { class: 'ex-qos-dir-box', style: 'background: rgba(245,158,11,0.06); border: 1px solid rgba(245,158,11,0.22); border-radius: 10px; padding: 12px;' }, [
+						E('div', { style: 'display: flex; align-items: center; gap: 6px; margin-bottom: 6px;' }, [
+							E('span', { style: 'font-size: 15px;' }, ['📤']),
+							E('strong', { style: 'font-size: 13px; color: var(--ark-text-main, #fff);' }, [_t('Upload Manual')])
+						]),
+						upload.row
+					])
+				]);
+
+				const syncEffectiveRates = function() {
+					const isMan = marginCtrl.isManual();
+					manualDirGrid.style.display = isMan ? 'grid' : 'none';
+					if (!isMan) {
+						const modeStr = marginCtrl.getMode();
+						const pDl = String(planDlInput.value || '').trim();
+						const pUl = String(planUlInput.value || '').trim();
+						if (pDl !== '') {
+							const cDl = arkCalcSqmMarginMbps(pDl, 'download', modeStr);
+							if (cDl != null) download.node.value = String(cDl);
+						} else {
+							download.node.value = '0';
+						}
+						if (pUl !== '') {
+							const cUl = arkCalcSqmMarginMbps(pUl, 'upload', modeStr);
+							if (cUl != null) upload.node.value = String(cUl);
+						} else {
+							upload.node.value = '0';
+						}
+					}
+					updateCakeIngressHint();
+				};
+
+				const marginCtrl = this._buildMarginControlBar(parsedMargin, syncEffectiveRates);
+				planDlInput.addEventListener('input', syncEffectiveRates);
+				planUlInput.addEventListener('input', syncEffectiveRates);
 				download.node.addEventListener('input', function() { updateCakeIngressHint(); });
+				syncEffectiveRates();
 
-				// 1. Download Calculator
-				const calcDownInput = E('input', {
-					type: 'number',
-					class: 'cbi-input-text',
-					min: 1,
-					max: 100000,
-					step: '1',
-					placeholder: 'Plano (ex: 500)',
-					style: 'flex: 1 1 120px; min-width: 0; min-height: 38px;'
-				});
-				const calcDownNotice = E('small', { class: 'ex-muted', style: 'display: block; margin-top: 4px; font-size: 11px; line-height: 1.3;' }, [
-					'Margem de 7% aplicada para impedir acúmulo de fila no modem.'
-				]);
-				const applyCalcDownBtn = E('button', {
-					type: 'button',
-					class: 'btn cbi-button cbi-button-action ex-mini-button',
-					style: 'font-weight: 600; white-space: nowrap; flex-shrink: 0; min-height: 38px;',
-					click: function() {
-						const nominal = parseFloat(calcDownInput.value || 0);
-						if (nominal > 0) {
-							const discounted = Math.round(nominal * 0.875 * 10) / 10;
-							download.node.value = discounted;
-							updateCakeIngressHint();
-							calcDownNotice.style.color = '#10b981';
-							calcDownNotice.textContent = '✓ ' + discounted + ' Mbps aplicado ao Download (-12,5% contra Bufferbloat).';
-						}
-					}
-				}, ['Aplicar -12,5%']);
-
-				const calcDownBox = E('div', { class: 'ex-qos-calc-box' }, [
-					E('div', { style: 'display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;' }, [
-						E('strong', { style: 'font-size: 11.5px;' }, ['🧮 Calculadora de Download (-12,5%)'])
+				const planSyncBar = E('div', { style: 'padding: 12px 14px; border-radius: 12px; background: rgba(59,130,246,0.08); border: 1px solid rgba(59,130,246,0.24);' }, [
+					E('div', { style: 'display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:10px;' }, [
+						E('strong', { style: 'font-size:12.5px; color:#93c5fd;' }, ['🔗 ' + _t('Plano Contratado (Sincronizado com WAN)')]),
+						E('small', { class: 'ex-muted', style: 'font-size:11px;' }, [_t('Editar aqui atualiza a WAN e vice-versa.')])
 					]),
-					E('div', { style: 'display: flex; align-items: center; gap: 8px;' }, [
-						calcDownInput,
-						applyCalcDownBtn
+					E('div', { style: 'display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px;' }, [
+						E('label', { class: 'ex-qos-edit-field', style: 'margin:0;' }, [E('span', {}, ['📥 ' + _t('Plano Download (Mbps)')]), planDlInput]),
+						E('label', { class: 'ex-qos-edit-field', style: 'margin:0;' }, [E('span', {}, ['📤 ' + _t('Plano Upload (Mbps)')]), planUlInput])
 					]),
-					calcDownNotice
-				]);
-
-				// 2. Upload Calculator
-				const calcInput = E('input', {
-					type: 'number',
-					class: 'cbi-input-text',
-					min: 1,
-					max: 100000,
-					step: '1',
-					placeholder: 'Plano (ex: 50)',
-					style: 'flex: 1 1 120px; min-width: 0; min-height: 38px;'
-				});
-				const calcNotice = E('small', { class: 'ex-muted', style: 'display: block; margin-top: 4px; font-size: 11px; line-height: 1.3;' }, [
-					'Margem de 7% aplicada para impedir acúmulo de fila no modem.'
-				]);
-				const applyCalcBtn = E('button', {
-					type: 'button',
-					class: 'btn cbi-button cbi-button-action ex-mini-button',
-					style: 'font-weight: 600; white-space: nowrap; flex-shrink: 0; min-height: 38px;',
-					click: function() {
-						const nominal = parseFloat(calcInput.value || 0);
-						if (nominal > 0) {
-							const discounted = Math.round(nominal * 0.93 * 10) / 10;
-							upload.node.value = discounted;
-							if (isFlowOffloadActive || download.node.value === '' || download.node.value === '0') {
-								download.node.value = '0';
-							}
-							calcNotice.style.color = '#10b981';
-							calcNotice.textContent = '✓ ' + discounted + ' Mbps aplicado ao Upload (-7% contra Bufferbloat).';
-						}
-					}
-				}, ['Aplicar -7%']);
-
-				const calcBox = E('div', { class: 'ex-qos-calc-box' }, [
-					E('div', { style: 'display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;' }, [
-						E('strong', { style: 'font-size: 11.5px;' }, ['🧮 Calculadora de Upload (-7%)'])
-					]),
-					E('div', { style: 'display: flex; align-items: center; gap: 8px;' }, [
-						calcInput,
-						applyCalcBtn
-					]),
-					calcNotice
+					marginCtrl.el
 				]);
 
 				// 3. Link Layer Overhead & CAKE Parameters
@@ -6515,6 +6686,10 @@ const networkMethods = {
 					enabled: enabled,
 					download: download,
 					upload: upload,
+					planDlInput: planDlInput,
+					planUlInput: planUlInput,
+					marginCtrl: marginCtrl,
+					syncEffectiveRates: syncEffectiveRates,
 					overheadSelect: overheadSelect,
 					chkNat: chkNat,
 					chkHostFair: chkHostFair,
@@ -6540,28 +6715,12 @@ const networkMethods = {
 								E('span', { style: 'font-weight: 650; font-size: 13px;' }, [_t('Ativar fila') + ' ' + profile.label])
 							])
 						]),
-						E('div', { class: 'ex-qos-dir-grid', style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px;' }, [
-							E('div', { class: 'ex-qos-dir-box', style: 'background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.06); border-radius: 10px; padding: 12px;' }, [
-								E('div', { style: 'display: flex; align-items: center; gap: 6px; margin-bottom: 6px;' }, [
-									E('span', { style: 'font-size: 15px;' }, ['📥']),
-									E('strong', { style: 'font-size: 13px; color: var(--ark-text-main, #fff);' }, [_t('Download')])
-								]),
-								download.row,
-								calcDownBox
-							]),
-							E('div', { class: 'ex-qos-dir-box', style: 'background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.06); border-radius: 10px; padding: 12px;' }, [
-								E('div', { style: 'display: flex; align-items: center; gap: 6px; margin-bottom: 6px;' }, [
-									E('span', { style: 'font-size: 15px;' }, ['📤']),
-									E('strong', { style: 'font-size: 13px; color: var(--ark-text-main, #fff);' }, [_t('Upload')])
-								]),
-								upload.row,
-								calcBox
-							])
-						]),
+						planSyncBar,
+						manualDirGrid,
 						advancedDetails
 					])
 				};
-			});
+			}, this));
 
 			const modalWaveformInput = E('input', {
 				type: 'checkbox',
@@ -6646,7 +6805,10 @@ const networkMethods = {
 						class: 'btn cbi-button cbi-button-neutral',
 						style: 'font-weight: 600; font-size: 11.5px; padding: 3px 8px;',
 						'click': function() {
-							editors.forEach(function(ed) { ed.download.node.value = '0'; });
+							editors.forEach(function(ed) {
+								if (ed.marginCtrl) ed.marginCtrl.setManual();
+								ed.download.node.value = '0';
+							});
 							ui.addNotification(null, E('p', {}, [_t('Download ajustado para 0 (ilimitado). O SQM atuará apenas no Upload, eliminando o bufferbloat sem sobrecarregar a CPU.')]), 'info');
 						}
 					}, ['⚡ ' + _t('Otimizar: Limitar somente Upload (Zero lag sem gargalo de CPU)')])
@@ -6675,10 +6837,13 @@ const networkMethods = {
 					style: 'font-weight: 700; padding: 6px 12px;',
 					click: function() {
 						editors.forEach(function(ed) {
-							if (presetDown > 0) ed.download.node.value = Math.round(presetDown * 0.875 * 10) / 10;
-							if (presetUp > 0) ed.upload.node.value = Math.round(presetUp * 0.93 * 10) / 10;
+							if (targetWan && ed.profile.network !== targetWan) return;
+							if (presetDown > 0 && ed.planDlInput) ed.planDlInput.value = String(Math.round(presetDown * 10) / 10);
+							if (presetUp > 0 && ed.planUlInput) ed.planUlInput.value = String(Math.round(presetUp * 10) / 10);
+							if (ed.marginCtrl) ed.marginCtrl.setPct(10);
 						});
-						ui.addNotification(null, E('p', {}, ['✓ Limites anti-bufferbloat (-12.5% Down / -7% Up) aplicados a partir da medição do Fast.com!']), 'info');
+						updateCakeIngressHint();
+						ui.addNotification(null, E('p', {}, [_t('Velocidade medida aplicada ao plano com -10% de folga anti-bufferbloat!')]), 'info');
 					}
 				}, ['🎯 Aplicar nos Limites'])
 			]) : '';
@@ -7037,6 +7202,7 @@ const networkMethods = {
 			const btn = ev.currentTarget;
 			const args=['sqm-save-v2', 'waveform_aplus=' + (modalWaveformInput.checked ? '1' : '0'), 'sqm_engine=' + selectedModalEngine, 'cake_ingress_mode=' + (modalCakeIngressSelect.value || 'auto'), 'gaming_ports=' + (modalGamingPortsInput.checked ? '1' : '0'), 'packet_steering=' + (modalPacketSteeringInput.checked ? '1' : '0')];let invalid=false;
 			editors.forEach(function(editor){
+				if (editor.syncEffectiveRates) editor.syncEffectiveRates();
 				const profile=editor.profile;
 				const dRaw=String(editor.download.node.value||'').trim();
 				const uRaw=String(editor.upload.node.value||'').trim();
@@ -7060,6 +7226,17 @@ const networkMethods = {
 				const eqStr = eqOpts.join(' ');
 				const iqStr = iqOpts.join(' ');
 
+				const pDRaw=String(editor.planDlInput ? editor.planDlInput.value : '').trim();
+				const pURaw=String(editor.planUlInput ? editor.planUlInput.value : '').trim();
+				const planDl=(pDRaw===''||pDRaw==='0')?'0':mbpsToKbps(pDRaw);
+				const planUl=(pURaw===''||pURaw==='0')?'0':mbpsToKbps(pURaw);
+				if(planDl==null||planUl==null)invalid=true;
+				args.push('plan='+[
+					profile.section,
+					planDl||'0',
+					planUl||'0',
+					(editor.marginCtrl && editor.marginCtrl.getMode()) || 'pct_10'
+				].join('|'));
 				args.push('wan='+[
 					profile.section,
 					profile.network,
@@ -7255,6 +7432,16 @@ const networkMethods = {
 			const macaddr=E('input',{class:'cbi-input-text',value:clonedMac,placeholder:'vazio = MAC físico do roteador'});
 			const macClear=E('button',{class:'ex-feature-link',type:'button','click':function(){macaddr.value='';}},['Usar MAC físico']);
 			const modemIp=E('input',{class:'cbi-input-text',value:cfg.modem_ip||'',placeholder:'ex: 192.168.1.3 (opcional)'});
+			const sqmMap=values((this.currentData||{}).sqm);
+			const wanSqmSec=(which==='wan'?'wan1':which);
+			const wanSqmCfg=sqmMap[wanSqmSec]||{};
+			const initWanPlanDl=Number(cfg.ark_plan_dl_kbps||0)>0?kbpsToMbpsInput(cfg.ark_plan_dl_kbps):'';
+			const initWanPlanUl=Number(cfg.ark_plan_ul_kbps||0)>0?kbpsToMbpsInput(cfg.ark_plan_ul_kbps):'';
+			const parsedWanMargin=arkParseSqmMargin(wanSqmCfg.ark_margin_mode,true);
+			const wanPlanDl=E('input',{type:'number',class:'cbi-input-text',min:0,max:100000,step:'0.1',placeholder:_t('Ex: 800'),value:initWanPlanDl});
+			const wanPlanUl=E('input',{type:'number',class:'cbi-input-text',min:0,max:100000,step:'0.1',placeholder:_t('Ex: 800'),value:initWanPlanUl});
+			const wanMarginCtrl=this._buildMarginControlBar(parsedWanMargin,null);
+			const wanMarginWrap=E('div',{style:'grid-column:1 / -1;'},[wanMarginCtrl.el]);
 			const defaultMetric=String(cfg.metric||(parseInt(whichNum,10)*10));
 			const metricInput=E('input',{class:'cbi-input-text',type:'number',min:'1',max:'255',value:defaultMetric,placeholder:'Ex: 10, 20, 30'});
 			const ipv6Enabled=(cfg.ipv6==='1'||cfg.ipv6===1||cfg.ipv6===true||(isPrimary&&cfg.ipv6===undefined));
@@ -7598,6 +7785,9 @@ const networkMethods = {
 				vlanPreset.disabled=lanMode;
 				vlanCustomInput.disabled=lanMode;
 				metricInput.disabled=lanMode;
+				wanPlanDl.disabled=lanMode;
+				wanPlanUl.disabled=lanMode;
+				wanMarginCtrl.setDisabled(lanMode);
 				ipv6Input.disabled=lanMode;
 				if (lanMode) delegateInput.disabled = true; else updateDelegateState();
 				pppoeBlock.style.display=(!lanMode&&proto.value==='pppoe')?'contents':'none';
@@ -7661,6 +7851,9 @@ const networkMethods = {
 				field('DNS 2',dns2),
 				field('DNS 3',dns3,'Opcional'),
 				field('Clonar MAC da WAN',E('div',{class:'ex-wan-mac-control'},[macaddr,macClear]),clonedMac?'MAC clonado atual. Apague para voltar ao físico.':'Sem clone: usa o MAC físico da porta.','ex-wan-field-wide'),
+				field(_t('Velocidade Contratada — Download (Mbps)'),wanPlanDl,_t('Sincroniza automaticamente com o SQM desta WAN.')),
+				field(_t('Velocidade Contratada — Upload (Mbps)'),wanPlanUl,_t('Sincroniza automaticamente com o SQM desta WAN.')),
+				wanMarginWrap,
 				optButton
 			].filter(Boolean);
 			const warningNotice = isNewWan ? E('div', { class: 'alert-message warning', style: 'border-left: 4px solid #f59e0b; margin-bottom: 12px;' }, [
@@ -7735,8 +7928,16 @@ const networkMethods = {
 							}
 							chosenVlan = String(vNum);
 						}
+						const pDlRaw=String(wanPlanDl.value||'').trim(), pUlRaw=String(wanPlanUl.value||'').trim();
+						const pDlKbps=(pDlRaw===''||pDlRaw==='0')?'0':mbpsToKbps(pDlRaw);
+						const pUlKbps=(pUlRaw===''||pUlRaw==='0')?'0':mbpsToKbps(pUlRaw);
+						if(pDlKbps==null||pUlKbps==null){
+							if(btn){btn.removeAttribute('disabled');btn.disabled=false;btn.textContent='Confirmar alteração';}
+							ui.addNotification(null,E('p',{},[_t('Velocidade contratada inválida. Informe valores positivos em Mbps ou 0.')]),'warning');
+							return;
+						}
 						const dns = [dns1.value.trim(), dns2.value.trim(), dns3.value.trim()].filter(Boolean).join(' ');
-						const args = ['wan-save', 'iface=' + which, 'mode=' + role.value, 'device=' + device.value, 'proto=' + proto.value, 'metric=' + chosenMetric, 'ipv6=' + chosenIpv6, 'delegate=' + chosenDelegate, 'username=' + username.value, 'password=' + password.value, 'ipaddr=' + ipaddr.value, 'netmask=' + netmask.value, 'gateway=' + gateway.value, 'dns=' + dns, 'macaddr=' + macaddr.value.trim(), 'modem_ip=' + modemIp.value.trim(), 'vlan=' + chosenVlan];
+						const args = ['wan-save', 'iface=' + which, 'mode=' + role.value, 'device=' + device.value, 'proto=' + proto.value, 'metric=' + chosenMetric, 'ipv6=' + chosenIpv6, 'delegate=' + chosenDelegate, 'username=' + username.value, 'password=' + password.value, 'ipaddr=' + ipaddr.value, 'netmask=' + netmask.value, 'gateway=' + gateway.value, 'dns=' + dns, 'macaddr=' + macaddr.value.trim(), 'modem_ip=' + modemIp.value.trim(), 'vlan=' + chosenVlan, 'plan_dl=' + pDlKbps, 'plan_ul=' + pUlKbps, 'margin_mode=' + wanMarginCtrl.getMode()];
 						return fs.exec('/usr/sbin/equipe-dashboard-control', args)
 							.then(checkControlResult)
 							.then(function(r) {
@@ -27804,6 +28005,7 @@ const renderMethods = {
 				infoRow('Máscara',id+'-mask'),
 				infoRow('DNS recebidos',id+'-dns'),
 				infoRow('Link físico',id+'-link'),
+				infoRow(_t('Plano contratado'),id+'-plan'),
 				E('div', {
 					class: 'ex-row ex-row-clickable',
 					style: 'cursor:pointer; min-height:40px; user-select:none; -webkit-tap-highlight-color:transparent;',

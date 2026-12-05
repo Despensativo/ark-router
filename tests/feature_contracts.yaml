@@ -1,5 +1,5 @@
 metadata:
-  version: 2.2.26
+  version: 2.2.27
   schema_version: '1.0'
   total_features: 76
   canonical_repo: GitHub/luci-app-ark-router
@@ -3029,6 +3029,7 @@ features:
   files:
   - root/usr/lib/ark/modules/netwatch.sh
   - root/usr/sbin/ark-netwatchd
+  - root/usr/lib/ark/ark-netwatchd.uc
   - root/etc/init.d/ark-netwatch
   - root/etc/config/equipe_dashboard
   - root/usr/sbin/equipe-dashboard-control

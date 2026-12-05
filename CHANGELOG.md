@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.27
+
+- **Atualização Incremental v2.2.27 (04/12/2026)**:
+  - Smart Hybrid Auto-Gate SQM por arquitetura, plano contratado unificado WAN<->SQM por porcentagem, blindagem autorate 93s e daemon NetWatch Zero-Fork em ucode (0,30% CPU)
+
 ## 2.2.26
 
 - **Atualização Incremental v2.2.26 (04/12/2026)**:

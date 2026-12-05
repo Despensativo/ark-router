@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Behavioral regression tests; UCI, services and TC are isolated mocks."""
+import json
 import os
 import re
 from pathlib import Path
@@ -813,6 +814,175 @@ ark_sync_gaming_ports_and_bql
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '15000')
         self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '24000')
+
+    def test_qdisc_opt_swap_deduplicates_simple_flags_preserving_kv_pairs(self):
+        res = self.sb.run_sh('''
+. "$ARK_LIB_DIR/modules/sqm.sh"
+printf 'A:%s\n' "$(ark_qdisc_opt_swap 'besteffort flows wash split-gso rtt 20ms memlimit 64M flows flows' 'dual-dsthost' 'flows')"
+printf 'B:%s\n' "$(ark_qdisc_opt_swap 'besteffort flows wash split-gso rtt 20ms memlimit 64M flows' 'flows' 'dual-dsthost')"
+''')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        lines = dict(line.split(':', 1) for line in res.stdout.strip().splitlines())
+        self.assertEqual(lines['A'], 'besteffort flows wash split-gso rtt 20ms memlimit 64M')
+        self.assertEqual(lines['B'], 'besteffort dual-dsthost wash split-gso rtt 20ms memlimit 64M')
+
+        self.sb.uci_set('sqm.wan1=queue')
+        self.sb.uci_set('sqm.wan1.enabled=1')
+        self.sb.uci_set('sqm.wan1.interface=pppoe-wan')
+        self.sb.uci_set('sqm.wan1.download=700000')
+        self.sb.uci_set('sqm.wan1.upload=640000')
+        self.sb.uci_set('sqm.wan1.iqdisc_opts=besteffort flows wash split-gso rtt 20ms memlimit 64M flows flows')
+        r_norm = self.sb.run_sh('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ensure_sqm_section wan1 pppoe-wan')
+        self.assertEqual(r_norm.returncode, 0, r_norm.stderr)
+        iq_out = self.sb.uci_get('sqm.wan1.iqdisc_opts')
+        self.assertEqual(iq_out, 'besteffort flows wash split-gso rtt 20ms memlimit 4M')
+
+    def test_wan_sqm_bidirectional_plan_sync_and_margin(self):
+        # 1) wan-save com plano 800/800 auto -> SQM recebe 720/744, overhead 34 PPPoE e hybrid_ft ativo (>400M no W6x)
+        proc_dir = Path(self.sb.temp_dir) / 'proc'
+        proc_dir.mkdir(parents=True, exist_ok=True)
+        (proc_dir / 'cpuinfo').write_text('processor\t: 0\nCPU part\t: 0xd03\nprocessor\t: 1\nprocessor\t: 2\nprocessor\t: 3\n')
+        os.makedirs(os.path.join(self.sb.sys_net, 'eth1'), exist_ok=True)
+        os.makedirs(os.path.join(self.sb.sys_net, 'lan1'), exist_ok=True)
+        self.sb.uci_set('mwan3.wan2.enabled=0')
+        self.sb.uci_set('equipe_perf.settings=perf')
+        self.sb.uci_set('equipe_perf.settings.hybrid_flow_offload=auto')
+        self.sb.uci_set('sqm.wan1=queue')
+        self.sb.uci_set('sqm.wan1.enabled=1')
+        self.sb.uci_set('sqm.wan1.interface=pppoe-wan')
+
+        old_arch = os.environ.get('ARK_TEST_ARCH')
+        os.environ['ARK_TEST_ARCH'] = 'aarch64'
+        try:
+            res = self.sb.run_control(
+                'wan-save', 'iface=wan', 'mode=wan', 'device=eth1', 'proto=pppoe',
+                'username=u1', 'password=p1', 'metric=10',
+                'plan_dl=800000', 'plan_ul=800000', 'margin_mode=auto'
+            )
+        finally:
+            if old_arch is None:
+                os.environ.pop('ARK_TEST_ARCH', None)
+            else:
+                os.environ['ARK_TEST_ARCH'] = old_arch
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.sb.uci_get('network.wan.ark_plan_dl_kbps'), '800000')
+        self.assertEqual(self.sb.uci_get('network.wan.ark_plan_ul_kbps'), '800000')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.download'), '720000')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.upload'), '744000')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.ark_margin_mode'), 'auto')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.overhead'), '34')
+        self.assertTrue(os.path.isfile(os.path.join(self.sb.temp_dir, 'tmp', 'ark-hybrid-offload.nft')))
+
+        # 2) Reduzindo plano para 300/300 -> SQM vai para 270/279 (<= 400M) e Auto-Gate desativa hybrid_ft
+        old_arch = os.environ.get('ARK_TEST_ARCH')
+        os.environ['ARK_TEST_ARCH'] = 'aarch64'
+        try:
+            res_low = self.sb.run_control(
+                'wan-save', 'iface=wan', 'mode=wan', 'device=eth1', 'proto=pppoe',
+                'username=u1', 'password=p1', 'metric=10',
+                'plan_dl=300000', 'plan_ul=300000', 'margin_mode=auto'
+            )
+        finally:
+            if old_arch is None:
+                os.environ.pop('ARK_TEST_ARCH', None)
+            else:
+                os.environ['ARK_TEST_ARCH'] = old_arch
+        self.assertEqual(res_low.returncode, 0, res_low.stderr)
+        self.assertEqual(self.sb.uci_get('sqm.wan1.download'), '270000')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.upload'), '279000')
+        self.assertFalse(os.path.exists(os.path.join(self.sb.temp_dir, 'tmp', 'ark-hybrid-offload.nft')))
+
+        # 3) SQM -> WAN via sqm-save-v2 em modo custom nao causa compound shrinkage
+        r_sqm = self.sb.run_control(
+            'sqm-save-v2',
+            'waveform_aplus=1',
+            'sqm_engine=cake',
+            'cake_ingress_mode=auto',
+            'gaming_ports=1',
+            'packet_steering=1',
+            'plan=wan1|600000|600000|custom',
+            'wan=wan1|wan|pppoe-wan|1|500000|550000|ethernet|44|diffserv4|besteffort',
+            'guest_download=0',
+            'guest_upload=0'
+        )
+        self.assertEqual(r_sqm.returncode, 0, r_sqm.stderr)
+        self.assertEqual(self.sb.uci_get('network.wan.ark_plan_dl_kbps'), '600000')
+        self.assertEqual(self.sb.uci_get('network.wan.ark_plan_ul_kbps'), '600000')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.download'), '500000')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.upload'), '550000')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.ark_margin_mode'), 'custom')
+
+        # 4) Heranca ao ligar SQM via sqm-toggle 1 quando taxas estavam 0
+        self.sb.uci_set('sqm.wan1.enabled=0')
+        self.sb.uci_set('sqm.wan1.download=0')
+        self.sb.uci_set('sqm.wan1.upload=0')
+        self.sb.uci_set('sqm.wan1.ark_margin_mode=exact')
+        self.assertEqual(self.sb.run_control('sqm-toggle', '1').returncode, 0)
+        self.assertEqual(self.sb.uci_get('sqm.wan1.download'), '600000')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.upload'), '600000')
+
+        # 5) Multi-WAN (wan2) e ausencia de /etc/config/sqm
+        res_w2 = self.sb.run_control(
+            'wan-save', 'iface=wan2', 'mode=wan', 'device=lan1', 'proto=dhcp', 'metric=20',
+            'plan_dl=400000', 'plan_ul=200000', 'margin_mode=conservative'
+        )
+        self.assertEqual(res_w2.returncode, 0, res_w2.stderr)
+        self.assertEqual(self.sb.uci_get('network.wan2.ark_plan_dl_kbps'), '400000')
+        self.assertEqual(self.sb.uci_get('sqm.wan2.download'), '350000')
+        self.assertEqual(self.sb.uci_get('sqm.wan2.upload'), '186000')
+
+        # 5b) Margem simetrica por porcentagem (pct_0, pct_5, pct_8, pct_10, pct_15) em Download e Upload
+        for pct, exp_kbps in [(10, '720000'), (5, '760000'), (15, '680000'), (8, '736000'), (0, '800000')]:
+            r_pct = self.sb.run_control(
+                'wan-save', 'iface=wan', 'mode=wan', 'device=eth1', 'proto=pppoe',
+                'username=u1', 'password=p1', 'metric=10',
+                'plan_dl=800000', 'plan_ul=800000', f'margin_mode=pct_{pct}'
+            )
+            self.assertEqual(r_pct.returncode, 0, r_pct.stderr)
+            self.assertEqual(self.sb.uci_get('network.wan.ark_plan_dl_kbps'), '800000')
+            self.assertEqual(self.sb.uci_get('network.wan.ark_plan_ul_kbps'), '800000')
+            self.assertEqual(self.sb.uci_get('sqm.wan1.ark_margin_mode'), f'pct_{pct}')
+            self.assertEqual(self.sb.uci_get('sqm.wan1.download'), exp_kbps)
+            self.assertEqual(self.sb.uci_get('sqm.wan1.upload'), exp_kbps)
+
+        os.remove(os.path.join(self.sb.etc_config, 'sqm'))
+        res_nosqm = self.sb.run_control(
+            'wan-save', 'iface=wan', 'mode=wan', 'device=eth1', 'proto=dhcp', 'metric=10',
+            'plan_dl=500000', 'plan_ul=500000', 'margin_mode=auto'
+        )
+        self.assertEqual(res_nosqm.returncode, 0, res_nosqm.stderr)
+        self.assertEqual(self.sb.uci_get('network.wan.ark_plan_dl_kbps'), '500000')
+
+    def test_autorate_blackout_shield_93s_and_confirm_ticks(self):
+        self.sb.uci_set('sqm.wan1=queue')
+        self.sb.uci_set('sqm.wan1.enabled=1')
+        self.sb.uci_set('sqm.wan1.interface=pppoe-wan')
+        self.sb.uci_set('sqm.wan1.download=700000')
+        self.sb.uci_set('sqm.wan1.upload=700000')
+        self.assertEqual(self.sb.run_control('sqm-autorate-toggle', '1').returncode, 0)
+
+        # Apagao curto (loss_pct=100, blackout_sec=2 <= 3s) nunca corta -12%
+        r_blk = json.loads(self.sb.run_control(
+            'sqm-autorate-step', 'load_pct=40', 'delay_ms=100', 'loss_pct=100', 'blackout_sec=2'
+        ).stdout)
+        self.assertEqual(r_blk['action'], 'hold_blackout')
+        self.assertEqual(r_blk['cur_dl_kbps'], 700000)
+        self.assertEqual(r_blk['cur_ul_kbps'], 700000)
+
+        # Histerese confirm_ticks=2 segura no 1o tick e reduz apenas no 2o tick consecutivo
+        r_c1 = json.loads(self.sb.run_control(
+            'sqm-autorate-step', 'load_pct=85', 'delay_ms=25', 'confirm_ticks=2'
+        ).stdout)
+        self.assertEqual(r_c1['action'], 'confirming_delay')
+        self.assertEqual(r_c1['high_streak'], 1)
+        self.assertEqual(r_c1['cur_dl_kbps'], 700000)
+
+        r_c2 = json.loads(self.sb.run_control(
+            'sqm-autorate-step', 'load_pct=85', 'delay_ms=25', 'confirm_ticks=2'
+        ).stdout)
+        self.assertEqual(r_c2['action'], 'shaping_down')
+        self.assertEqual(r_c2['high_streak'], 2)
+        self.assertEqual(r_c2['cur_dl_kbps'], 616000)
 
 
 if __name__ == '__main__':

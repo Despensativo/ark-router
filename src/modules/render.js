@@ -293,6 +293,7 @@ const renderMethods = {
 				infoRow('Máscara',id+'-mask'),
 				infoRow('DNS recebidos',id+'-dns'),
 				infoRow('Link físico',id+'-link'),
+				infoRow(_t('Plano contratado'),id+'-plan'),
 				E('div', {
 					class: 'ex-row ex-row-clickable',
 					style: 'cursor:pointer; min-height:40px; user-select:none; -webkit-tap-highlight-color:transparent;',

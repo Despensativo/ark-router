@@ -524,6 +524,7 @@ handle_network() {
 	wan-save)
 		iface='' mode='wan' device='' proto='dhcp' username='' password='' ipaddr='' netmask='' gateway='' dns='' macaddr='' modem_ip='' metric='' ipv6='' delegate='' vlan=''
 		host_uniq='' ac='' service='' host_uniq_set=0 ac_set=0 service_set=0
+		plan_dl='' plan_ul='' margin_mode='' plan_dl_set=0 plan_ul_set=0 margin_mode_set=0
 		vlan_specified=0
 		ARK_CLEANED_VLAN_DEV=''
 		shift
@@ -612,6 +613,25 @@ handle_network() {
 					else
 						service=''
 					fi
+					;;
+				plan_dl)
+					plan_dl_set=1
+					[ -n "$value" ] || value=0
+					valid_sqm_rate "$value" || { echo 'Velocidade de download contratada invalida' >&2; exit 2; }
+					plan_dl="$value"
+					;;
+				plan_ul)
+					plan_ul_set=1
+					[ -n "$value" ] || value=0
+					valid_sqm_rate "$value" || { echo 'Velocidade de upload contratada invalida' >&2; exit 2; }
+					plan_ul="$value"
+					;;
+				margin_mode)
+					margin_mode_set=1
+					case "$value" in
+						''|auto|conservative|exact|custom|pct_[0-9]|pct_[1-4][0-9]|pct_50) margin_mode="$value" ;;
+						*) echo 'Modo de margem SQM invalido' >&2; exit 2 ;;
+					esac
 					;;
 				*) echo "Campo WAN invalido: $key" >&2; exit 2 ;;
 			esac
@@ -1068,19 +1088,32 @@ handle_network() {
 			fi
 		fi
 		apply_wan_proto "$iface" "$proto" "$username" "$password" "$ipaddr" "$netmask" "$gateway" "$dns" "$macaddr" "$host_uniq" "$ac" "$service" "$host_uniq_set" "$ac_set" "$service_set" || exit $?
+		if [ "$plan_dl_set" = "1" ]; then
+			uci -q set "network.$iface.ark_plan_dl_kbps=$plan_dl"
+		fi
+		if [ "$plan_ul_set" = "1" ]; then
+			uci -q set "network.$iface.ark_plan_ul_kbps=$plan_ul"
+		fi
 
 		zone="$(firewall_wan_zone_section)"
 		apply_wan_modem_access "$iface" "$proto" "$modem_ip" "$effective_dev" || exit $?
 
 		# Atualiza SQM apenas apos validacao bem-sucedida de proto e modem_access
+		local sqm_plan_rate_changed=0 _old_sq_dl=0 _old_sq_ul=0 _new_sq_dl=0 _new_sq_ul=0
 		sqm_sec="$(sqm_section_for_network "$iface" 2>/dev/null || true)"
 		if [ -n "$sqm_sec" ] && uci -q get "sqm.$sqm_sec" >/dev/null 2>&1; then
+			_old_sq_dl="$(uci -q get "sqm.$sqm_sec.download" 2>/dev/null || echo 0)"
+			_old_sq_ul="$(uci -q get "sqm.$sqm_sec.upload" 2>/dev/null || echo 0)"
 			if [ "$proto" = pppoe ]; then
 				ensure_sqm_section "$sqm_sec" "pppoe-$iface"
 				cur_ov="$(uci -q get "sqm.$sqm_sec.overhead" || echo 0)"
 				if [ "$cur_ov" = "18" ] || [ "$cur_ov" = "0" ] || [ "$cur_ov" = "28" ] || [ -z "$cur_ov" ]; then
 					uci -q set "sqm.$sqm_sec.linklayer=ethernet"
-					uci -q set "sqm.$sqm_sec.overhead=44"
+					if [ "${_old_sq_dl:-0}" -gt 500000 ] 2>/dev/null; then
+						uci -q set "sqm.$sqm_sec.overhead=34"
+					else
+						uci -q set "sqm.$sqm_sec.overhead=44"
+					fi
 					uci -q set "sqm.$sqm_sec.linklayer_advanced=1"
 					uci -q set "sqm.$sqm_sec.tcMTU=2047"
 					uci -q set "sqm.$sqm_sec.tcTSIZE=512"
@@ -1103,6 +1136,16 @@ handle_network() {
 				fi
 			fi
 			uci commit sqm 2>/dev/null || true
+		fi
+		if [ "$plan_dl_set" = "1" ] || [ "$plan_ul_set" = "1" ] || [ "$margin_mode_set" = "1" ]; then
+			ark_wan_sqm_sync_from_plan "$iface" "$margin_mode"
+			if [ -n "$sqm_sec" ] && uci -q get "sqm.$sqm_sec" >/dev/null 2>&1; then
+				_new_sq_dl="$(uci -q get "sqm.$sqm_sec.download" 2>/dev/null || echo 0)"
+				_new_sq_ul="$(uci -q get "sqm.$sqm_sec.upload" 2>/dev/null || echo 0)"
+				if [ "$_old_sq_dl" != "$_new_sq_dl" ] || [ "$_old_sq_ul" != "$_new_sq_ul" ]; then
+					[ "$(uci -q get "sqm.$sqm_sec.enabled" 2>/dev/null || echo 0)" = "1" ] && sqm_plan_rate_changed=1
+				fi
+			fi
 		fi
 
 		if [ -n "$zone" ]; then
@@ -1130,8 +1173,13 @@ handle_network() {
 			command -v ark_sync_lan_selective_offload >/dev/null 2>&1 && ark_sync_lan_selective_offload || true
 		fi
 		/etc/init.d/firewall reload >/dev/null 2>&1 || true
+		if [ "$sqm_plan_rate_changed" = "1" ]; then
+			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart </dev/null >/dev/null 2>&1 &
+			command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload >/dev/null 2>&1 || true
+			command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq >/dev/null 2>&1 || true
+		fi
 		[ -z "${ARK_ROOT:-}" ] && { [ "$old_phys" != "$new_phys" ] || [ "$wan1_was_disabled" = "1" ]; } && {
-			[ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart </dev/null >/dev/null 2>&1 &
+			[ "$sqm_plan_rate_changed" = "0" ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart </dev/null >/dev/null 2>&1 &
 			/usr/sbin/equipe-dashboard-control system-hardware-auto-tune </dev/null >/dev/null 2>&1 &
 		}
 		mwan3_sync_lifecycle </dev/null >/dev/null 2>&1 &
@@ -2238,6 +2286,14 @@ EOF
 			ensure_sqm_section "$sqm_section" "$wan_device"
 			uci -q set "sqm.$sqm_section.download=$sqm_download"
 			sqm_changed=1
+		fi
+		if [ -n "$sqm_download" ] || [ -n "$sqm_upload" ]; then
+			local _opt_pdl _opt_pul
+			_opt_pdl="$(uci -q get "network.$iface.ark_plan_dl_kbps" 2>/dev/null || echo 0)"
+			_opt_pul="$(uci -q get "network.$iface.ark_plan_ul_kbps" 2>/dev/null || echo 0)"
+			if [ "${_opt_pdl:-0}" = "0" ] && [ "${_opt_pul:-0}" = "0" ]; then
+				ark_wan_plan_sync_from_sqm "$sqm_section" "${sqm_download:-0}" "${sqm_upload:-0}" "exact"
+			fi
 		fi
 		if [ -n "$linklayer_profile" ]; then
 			if uci -q get "sqm.$sqm_section" >/dev/null 2>&1; then

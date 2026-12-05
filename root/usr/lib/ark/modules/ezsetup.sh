@@ -1595,6 +1595,7 @@ handle_ezsetup() {
 							uci -q set "sqm.$section.enabled=1"
 							[ -n "$upload" ] && uci -q set "sqm.$section.upload=$upload"
 							[ -n "$download" ] && uci -q set "sqm.$section.download=$download"
+							ark_wan_plan_sync_from_sqm "$section" "${download:-0}" "${upload:-0}" "exact"
 						fi
 					done
 					uci commit sqm

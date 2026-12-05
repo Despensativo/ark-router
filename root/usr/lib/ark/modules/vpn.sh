@@ -1176,10 +1176,10 @@ b64_decode_str() {
 
 	clean_b64="$(printf '%s' "$raw_input" | tr -d '\r\n ')"
 
-	if command -v ucode >/dev/null 2>&1; then
-		ucode -e 'print(b64dec(ARGV[0]))' -- "$clean_b64"
-	elif command -v lua >/dev/null 2>&1; then
-		printf '%s' "$clean_b64" | lua -e 'local nx=require("nixio"); local s=io.read("*all"); io.write((nx and nx.bin and nx.bin.b64decode and nx.bin.b64decode(s)) or "")' 2>/dev/null
+	if command -v ucode >/dev/null 2>&1 && ucode -e 'print(b64dec(ARGV[0]))' -- "$clean_b64" 2>/dev/null; then
+		return 0
+	elif command -v lua >/dev/null 2>&1 && printf '%s' "$clean_b64" | lua -e 'local ok,nx=pcall(require,"nixio"); if not (ok and nx and nx.bin and nx.bin.b64decode) then os.exit(1) end; local s=io.read("*all"); io.write(nx.bin.b64decode(s) or "")' 2>/dev/null; then
+		return 0
 	elif command -v python3 >/dev/null 2>&1; then
 		python3 -c "import sys, base64; sys.stdout.write(base64.b64decode(sys.argv[1]).decode('utf-8', errors='replace'))" "$clean_b64"
 	elif command -v python >/dev/null 2>&1; then
@@ -1195,10 +1195,10 @@ b64_encode_file() {
 	local file
 	file="$1"
 	[ -s "$file" ] || return 0
-	if command -v ucode >/dev/null 2>&1; then
-		ucode -e 'let fs = require("fs"); let c = fs.readfile(ARGV[0]); if (c) print(b64enc(c));' -- "$file"
-	elif command -v lua >/dev/null 2>&1; then
-		cat "$file" 2>/dev/null | lua -e 'local nx=require("nixio"); local s=io.read("*all"); io.write((nx and nx.bin and nx.bin.b64encode and nx.bin.b64encode(s)) or "")' 2>/dev/null
+	if command -v ucode >/dev/null 2>&1 && ucode -e 'let fs = require("fs"); let c = fs.readfile(ARGV[0]); if (!c) exit(1); print(b64enc(c));' -- "$file" 2>/dev/null; then
+		return 0
+	elif command -v lua >/dev/null 2>&1 && cat "$file" 2>/dev/null | lua -e 'local ok,nx=pcall(require,"nixio"); if not (ok and nx and nx.bin and nx.bin.b64encode) then os.exit(1) end; local s=io.read("*all"); io.write(nx.bin.b64encode(s) or "")' 2>/dev/null; then
+		return 0
 	elif command -v python3 >/dev/null 2>&1; then
 		python3 -c "import sys, base64; sys.stdout.write(base64.b64encode(open(sys.argv[1], 'rb').read()).decode('ascii'))" "$file"
 	elif command -v python >/dev/null 2>&1; then

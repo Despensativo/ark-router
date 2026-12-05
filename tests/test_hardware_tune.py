@@ -1437,6 +1437,78 @@ esac
             with open(os.path.join(proc_dir, "sys", "net", "ipv6", "conf", dev, "disable_ipv6")) as f:
                 self.assertEqual(f.read().strip(), "1")
 
+    def test_30_hybrid_flow_offload_smart_autogate_and_cutoff(self):
+        """Valida ark_sqm_hybrid_cutoff_kbps e Auto-Gate desativando flowtable <= cutoff e ativando acima ou com force."""
+        base = self.sb.temp_dir
+        nft_file = os.path.join(base, "tmp", "ark-hybrid-offload.nft")
+        proc_dir = os.path.join(base, "proc")
+        os.makedirs(proc_dir, exist_ok=True)
+        cpuinfo = os.path.join(proc_dir, "cpuinfo")
+
+        def write_cpu(cores, cpu_part=None):
+            lines = []
+            for idx in range(cores):
+                lines.append(f"processor\t: {idx}")
+                if cpu_part:
+                    lines.append(f"CPU part\t: {cpu_part}")
+            with open(cpuinfo, "w", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+
+        def get_cut(arch, cores, cpu_part=None):
+            write_cpu(cores, cpu_part)
+            r = self.sb.run_sh(
+                f'ARK_TEST_ARCH={arch}; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/hw-tune.sh"; ark_sqm_hybrid_cutoff_kbps'
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout.strip()
+
+        self.assertEqual(get_cut("mips", 1), "60000")
+        self.assertEqual(get_cut("mipsel", 4), "150000")
+        self.assertEqual(get_cut("armv7l", 1), "80000")
+        self.assertEqual(get_cut("armv7l", 2), "200000")
+        self.assertEqual(get_cut("armv7l", 4), "250000")
+        self.assertEqual(get_cut("aarch64", 2, "0xd03"), "250000")
+        self.assertEqual(get_cut("aarch64", 4, "0xd03"), "400000")
+        self.assertEqual(get_cut("aarch64", 4, "0xd0b"), "850000")
+        self.assertEqual(get_cut("x86_64", 4), "2000000")
+        self.assertEqual(get_cut("aarch64", 8, "0xd03"), "2000000")
+
+        # Override via UCI
+        self.sb.uci_set("equipe_perf.settings=perf")
+        self.sb.uci_set("equipe_perf.settings.hybrid_cutoff_kbps=550000")
+        self.assertEqual(get_cut("aarch64", 4, "0xd03"), "550000")
+        self.sb.run_sh("uci -q delete equipe_perf.settings.hybrid_cutoff_kbps || true")
+
+        # Auto-Gate on Filogic 830 (aarch64, 4x Cortex-A53 0xd03 => cutoff 400000)
+        write_cpu(4, "0xd03")
+        os.makedirs(os.path.join(self.sb.sys_net, "eth1"), exist_ok=True)
+        os.makedirs(os.path.join(self.sb.sys_net, "lan1"), exist_ok=True)
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1")
+        self.sb.uci_set("mwan3.wan2.enabled=0")
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.download=300000")
+        self.sb.uci_set("equipe_perf.settings.hybrid_flow_offload=auto")
+
+        # 300 Mbps <= 400 Mbps => CAKE Puro (sem flowtable)
+        r_low = self.sb.run_sh('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(r_low.returncode, 0, r_low.stderr)
+        self.assertFalse(os.path.exists(nft_file), "<= cutoff deve manter CAKE Puro sem ark_hybrid_ft")
+
+        # 700 Mbps > 400 Mbps => Ativa flowtable seletiva
+        self.sb.uci_set("sqm.wan1.download=700000")
+        r_hi = self.sb.run_sh('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(r_hi.returncode, 0, r_hi.stderr)
+        self.assertTrue(os.path.isfile(nft_file), "> cutoff deve ativar ark_hybrid_ft automaticamente")
+
+        # 300 Mbps com force => Ativa mesmo abaixo do cutoff
+        self.sb.uci_set("sqm.wan1.download=300000")
+        self.sb.uci_set("equipe_perf.settings.hybrid_flow_offload=force")
+        r_force = self.sb.run_sh('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(r_force.returncode, 0, r_force.stderr)
+        self.assertTrue(os.path.isfile(nft_file), "force deve ativar ark_hybrid_ft independente do cutoff")
+
 
 if __name__ == "__main__":
     unittest.main()
