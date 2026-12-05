@@ -110,7 +110,7 @@ Capturas reais obtidas em hardware físico de produção (**Acer Predator Connec
 | Dispositivo | SoC / Plataforma | Memória / Flash | Versão OpenWrt | Perfil ARK | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Acer Predator Connect W6x** | MediaTek Filogic 830 (MT7986 Quad-Core A53 2.0 GHz) | 1 GB RAM / 512 MB Flash | 24.10 / 25.x (`apk`) | Full | ✅ Validado em Produção |
-| **Acer Predator Connect T7** | Qualcomm / Filogic Wi-Fi 7 BE11000 Multi-Gigabit | 1 GB+ RAM / Multi-Gig | 24.10 / 25.x (`apk`) | Full | ✅ Suportado |
+| **Acer Predator Connect T7** | Qualcomm IPQ5332 (Quad-Core A53 1.5 GHz, Wi-Fi 7 BE11000, `armv7l` 32-bit) | 1 GB RAM / 512 MB NAND Flash | 19.07 QSDK SPF-12.2 / Kernel 5.4 (`opkg`, `fw3`) | Lite (auto em 32-bit) | ✅ Validado em Hardware Real |
 | **Cudy WR3000 v1** | MediaTek Filogic 820 (MT7981B Dual-Core A53 1.3 GHz) | 256 MB RAM / 16 MB Flash SPI | 24.10 / 25.x (`apk` / `opkg`) | Standard / Full | ✅ Validado em Produção |
 | **D-Link DGL-5500** | Qualcomm Atheros QCA9558 (MIPS Single-Core 720 MHz) | 128 MB RAM / 16 MB Flash | 19.07 a 23.05 (`opkg`) | Lite | ✅ Validado em Laboratório |
 | **Máquinas Virtuais x86_64 (UTM / VirtualBox)** | Intel/AMD x86_64 Multicore (QEMU / KVM) | 512 MB a 2 GB RAM | 19.07 a 25.x | Full / Dev | ✅ Ambiente Canônico de Testes |
@@ -161,6 +161,7 @@ Baixe os pacotes da versão oficial diretamente na página de **[Releases](https
   opkg install ./luci-app-ark-router-full-2.2.4.ipk
   /etc/init.d/rpcd restart
   ```
+  > **Nota para OpenWrt 19.07 / QSDK** (ex.: **Acer Predator Connect T7**, Kernel 5.4 `armv7l`): prefira o **Método 1 (instalador de 1 linha)** acima, que corrige os feeds `19.07-SNAPSHOT`, registra módulos embutidos do kernel e aplica `--force-depends` automaticamente. Na instalação manual via `opkg`, use `opkg install --force-depends ./luci-app-ark-router.ipk`.
 
 ---
 

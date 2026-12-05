@@ -6,13 +6,14 @@ BRANCH="${ARK_ROUTER_BRANCH:-main}"
 MODE="${ARK_ROUTER_INSTALL_MODE:-${INSTALL_MODE:-auto}}"
 PROFILE="${ARK_ROUTER_PROFILE:-auto}"
 TMP_DIR="${TMPDIR:-/tmp}"
+ARK_ROOT="${ARK_ROOT:-}"
 DRY_RUN="${DRY_RUN:-0}"
 FULL_MIN_RAM_KB="${ARK_ROUTER_FULL_MIN_RAM_KB:-480000}"
 FULL_MIN_OVERLAY_KB="${ARK_ROUTER_FULL_MIN_OVERLAY_KB:-35000}"
 LITE_MIN_OVERLAY_KB="${ARK_ROUTER_LITE_MIN_OVERLAY_KB:-3500}"
 LITE_WARN_OVERLAY_KB="${ARK_ROUTER_LITE_WARN_OVERLAY_KB:-6000}"
-BASE_URL="https://github.com/$REPO/releases/latest/download"
-SOURCE_URL="https://github.com/$REPO/archive/refs/heads/$BRANCH.tar.gz"
+BASE_URL="${ARK_ROUTER_BASE_URL:-https://github.com/$REPO/releases/latest/download}"
+SOURCE_URL="${ARK_ROUTER_SOURCE_URL:-https://github.com/$REPO/archive/refs/heads/$BRANCH.tar.gz}"
 
 if [ "$(id -u 2>/dev/null || echo 1)" != 0 ]; then
 	echo "ARK Router installer must run as root on the OpenWrt router." >&2
@@ -59,7 +60,7 @@ can_run_aarch64() {
 }
 
 mem_total_kb() {
-	v="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || true)"
+	v="$(awk '/^MemTotal:/ {print $2; exit}' "$ARK_ROOT/proc/meminfo" 2>/dev/null || true)"
 	[ -n "$v" ] && echo "$v" || echo 0
 }
 
@@ -143,8 +144,9 @@ installed_profile() {
 
 restart_luci() {
 	[ "$DRY_RUN" = 1 ] && return 0
-	rm -f /tmp/luci-indexcache /tmp/ark-features.cache 2>/dev/null || true
-	rm -rf /tmp/luci-modulecache 2>/dev/null || true
+	rm -f "$ARK_ROOT/tmp/luci-indexcache" "$ARK_ROOT/tmp/ark-"*.cache "$ARK_ROOT/tmp/ark-"*-cache.json "$ARK_ROOT/tmp/ark-"*-cache.ts 2>/dev/null || true
+	rm -rf "$ARK_ROOT/tmp/luci-modulecache" 2>/dev/null || true
+	[ -n "$ARK_ROOT" ] && return 0
 	if [ "$(uci -q get equipe_dashboard.history.user_disabled 2>/dev/null || echo 0)" != "1" ] && [ "$(uci -q get equipe_dashboard.history.user_removed 2>/dev/null || echo 0)" != "1" ]; then
 		[ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history enable >/dev/null 2>&1 || true
 		[ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history restart >/dev/null 2>&1 || true
@@ -152,6 +154,204 @@ restart_luci() {
 	[ -x /usr/sbin/equipe-dashboard-control ] && /usr/sbin/equipe-dashboard-control feature-enforce-policies >/dev/null 2>&1 || true
 	[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 	[ -x /etc/init.d/uhttpd ] && /etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+}
+
+verify_ark_installed() {
+	[ -x "$ARK_ROOT/usr/sbin/equipe-dashboard-control" ] && \
+	[ -f "$ARK_ROOT/usr/lib/ark/common.sh" ] && \
+	[ -f "$ARK_ROOT/usr/share/ark-router/VERSION" ]
+}
+
+cleanup_stale_ipk_root_artifacts() {
+	if [ -f "$ARK_ROOT/debian-binary" ] && [ -f "$ARK_ROOT/data.tar.gz" ] && [ -f "$ARK_ROOT/control.tar.gz" ]; then
+		rm -f "$ARK_ROOT/debian-binary" "$ARK_ROOT/data.tar.gz" "$ARK_ROOT/control.tar.gz" 2>/dev/null || true
+	fi
+}
+
+prepare_opkg_environment() {
+	[ "$DRY_RUN" = 1 ] && return 0
+	distfeeds="$ARK_ROOT/etc/opkg/distfeeds.conf"
+	status_file="$ARK_ROOT/usr/lib/opkg/status"
+	info_dir="$ARK_ROOT/usr/lib/opkg/info"
+
+	# Heal broken 19.07-SNAPSHOT feeds on ARMv7 Qualcomm QSDK routers (e.g. Acer Predator Connect T7)
+	if [ -f "$distfeeds" ] && grep -q "19.07-SNAPSHOT" "$distfeeds" 2>/dev/null; then
+		is_qsdk_armv7=0
+		case "$(cpu_arch)" in
+			armv7*) is_qsdk_armv7=1 ;;
+			*) grep -q "arm_cortex-a7_neon-vfpv4" "$distfeeds" "$status_file" 2>/dev/null && is_qsdk_armv7=1 ;;
+		esac
+		if [ "$is_qsdk_armv7" = 1 ]; then
+			[ -f "${distfeeds}.orig" ] || cp "$distfeeds" "${distfeeds}.orig" 2>/dev/null || true
+			cat << 'EOF' > "$distfeeds"
+src/gz openwrt_base http://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/base
+src/gz openwrt_packages http://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/packages
+src/gz openwrt_luci http://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/luci
+src/gz openwrt_routing http://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/routing
+src/gz openwrt_telephony http://downloads.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/telephony
+EOF
+		fi
+	fi
+
+	# Compatibility stub when sch_cake.ko is prebuilt in vendor kernel rootfs (e.g. Acer T7 QSDK Kernel 5.4)
+	krel="$(uname -r 2>/dev/null || true)"
+	if [ -n "$krel" ] && [ -f "$ARK_ROOT/lib/modules/$krel/sch_cake.ko" ] && [ -f "$status_file" ]; then
+		if ! grep -q "^Package: kmod-sched-cake$" "$status_file" 2>/dev/null; then
+			pkg_arch="$(awk '/^Architecture: / && $2 != "all" {print $2; exit}' "$status_file" 2>/dev/null || true)"
+			[ -n "$pkg_arch" ] || pkg_arch="arm_cortex-a7_neon-vfpv4"
+			cat << EOF >> "$status_file"
+
+Package: kmod-sched-cake
+Version: ${krel}-1
+Depends: kmod-sched
+Status: install user installed
+Architecture: ${pkg_arch}
+Installed-Time: $(date +%s 2>/dev/null || echo 1741683461)
+EOF
+			mkdir -p "$info_dir" 2>/dev/null || true
+			touch "$info_dir/kmod-sched-cake.list" 2>/dev/null || true
+		fi
+	fi
+}
+
+ensure_ark_exec_perms() {
+	for p in \
+		"$ARK_ROOT/usr/sbin/equipe-dashboard-control" \
+		"$ARK_ROOT/usr/sbin/ark-doctor" \
+		"$ARK_ROOT/usr/sbin/equipe-traffic-history" \
+		"$ARK_ROOT/usr/sbin/ark-autowan-daemon" \
+		"$ARK_ROOT/usr/sbin/ark-"* \
+		"$ARK_ROOT/usr/sbin/starlink-"* \
+		"$ARK_ROOT/usr/lib/ark/ark-control" \
+		"$ARK_ROOT/usr/lib/ark/"*.sh \
+		"$ARK_ROOT/usr/lib/ark/"*.uc \
+		"$ARK_ROOT/usr/lib/ark/modules/"*.sh \
+		"$ARK_ROOT/usr/lib/sqm/"*.qos \
+		"$ARK_ROOT/etc/ppp/ip-up.d/"* \
+		"$ARK_ROOT/usr/libexec/ark-"* \
+		"$ARK_ROOT/www/cgi-bin/ark-"* \
+		"$ARK_ROOT/etc/init.d/equipe-"* \
+		"$ARK_ROOT/etc/init.d/ark-"* \
+		"$ARK_ROOT/etc/init.d/starlink-"* \
+		"$ARK_ROOT/etc/hotplug.d/iface/"* \
+		"$ARK_ROOT/etc/hotplug.d/net/"* \
+		"$ARK_ROOT/etc/hotplug.d/firewall/"* \
+		"$ARK_ROOT/etc/uci-defaults/99-ark-router-"* \
+		"$ARK_ROOT/lib/netifd/proto/"*.sh; do
+		[ -f "$p" ] && chmod 0755 "$p" 2>/dev/null || true
+	done
+	for p in \
+		"$ARK_ROOT/usr/share/ark-router/VERSION" \
+		"$ARK_ROOT/usr/share/luci/menu.d/"*.json \
+		"$ARK_ROOT/usr/share/rpcd/acl.d/"*.json; do
+		[ -f "$p" ] && chmod 0644 "$p" 2>/dev/null || true
+	done
+	if [ -z "$ARK_ROOT" ]; then
+		chown -R root:root /usr/share/luci/ /usr/share/rpcd/ /www/luci-static/ark /www/luci-static/resources/view/equipe-dashboard /usr/lib/ark /usr/sbin/equipe-dashboard-control 2>/dev/null || true
+		chmod -R a+rX /www/luci-static/ark /www/luci-static/resources/view/equipe-dashboard /usr/share/luci/menu.d /usr/share/rpcd/acl.d 2>/dev/null || true
+	fi
+}
+
+apply_ark_postinstall_setup() {
+	ensure_ark_exec_perms
+	[ -n "$ARK_ROOT" ] && return 0
+	rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
+	for svc in ark-safe-shutdown ark-zerotier-ram ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-port-ledd equipe-traffic-history ark-netwatch; do
+		[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" enable >/dev/null 2>&1 || true
+	done
+	for svc in ark-zerotier-ram ark-firewall-guard ark-hardware-tune; do
+		[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" start >/dev/null 2>&1 || true
+	done
+	[ -x /etc/init.d/ark-port-ledd ] && /etc/init.d/ark-port-ledd restart >/dev/null 2>&1 || true
+	for uci_def in 99-ark-router-theme 99-ark-router-upnp 99-ark-router-leds 99-ark-router-uhttpd 99-ark-router-dhcp-sanitize; do
+		[ -f "/etc/uci-defaults/$uci_def" ] && /bin/sh "/etc/uci-defaults/$uci_def" >/dev/null 2>&1 || true
+	done
+}
+
+extract_and_install_package() {
+	pkg_file="$1"
+	abs_pkg="$pkg_file"
+	case "$abs_pkg" in
+		/*) ;;
+		*) abs_pkg="$(pwd)/$abs_pkg" ;;
+	esac
+	stage_wrap="$TMP_DIR/ark-install-wrap"
+	stage_unpack="$TMP_DIR/ark-install-unpack"
+	stage_control="$TMP_DIR/ark-install-control"
+	rm -rf "$stage_wrap" "$stage_unpack" "$stage_control"
+	mkdir -p "$stage_wrap" "$stage_unpack" "$stage_control"
+
+	cleanup_stale_ipk_root_artifacts
+
+	unpacked_outer=0
+	if tar -xzf "$abs_pkg" -C "$stage_wrap" 2>/dev/null; then
+		unpacked_outer=1
+	elif tar -xf "$abs_pkg" -C "$stage_wrap" 2>/dev/null; then
+		unpacked_outer=1
+	elif command -v ar >/dev/null 2>&1 && ar t "$abs_pkg" >/dev/null 2>&1; then
+		(cd "$stage_wrap" && ar x "$abs_pkg" 2>/dev/null) && unpacked_outer=1 || unpacked_outer=0
+	fi
+
+	if [ "$unpacked_outer" -ne 1 ]; then
+		rm -rf "$stage_wrap" "$stage_unpack" "$stage_control"
+		return 1
+	fi
+
+	data_file=""
+	for cand in "$stage_wrap/data.tar.gz" "$stage_wrap/data.tar.xz" "$stage_wrap/data.tar"; do
+		if [ -f "$cand" ]; then
+			data_file="$cand"
+			break
+		fi
+	done
+
+	if [ -n "$data_file" ]; then
+		tar -xzf "$data_file" -C "$stage_unpack" 2>/dev/null || \
+		tar -xf "$data_file" -C "$stage_unpack" 2>/dev/null || {
+			rm -rf "$stage_wrap" "$stage_unpack" "$stage_control"
+			return 1
+		}
+		for ctrl in "$stage_wrap/control.tar.gz" "$stage_wrap/control.tar.xz" "$stage_wrap/control.tar"; do
+			if [ -f "$ctrl" ]; then
+				tar -xzf "$ctrl" -C "$stage_control" 2>/dev/null || \
+				tar -xf "$ctrl" -C "$stage_control" 2>/dev/null || true
+				break
+			fi
+		done
+	else
+		cp -R "$stage_wrap"/. "$stage_unpack"/ 2>/dev/null || {
+			rm -rf "$stage_wrap" "$stage_unpack" "$stage_control"
+			return 1
+		}
+	fi
+	rm -rf "$stage_wrap"
+
+	if [ ! -d "$stage_unpack/usr" ] && [ ! -d "$stage_unpack/etc" ] && [ ! -d "$stage_unpack/www" ]; then
+		echo "Error: Package archive did not contain a valid ARK Router rootfs payload." >&2
+		rm -rf "$stage_unpack" "$stage_control"
+		return 1
+	fi
+
+	rm -f "$stage_unpack/.PKGINFO" "$stage_unpack/.post-install" "$stage_unpack/.control"* \
+	      "$stage_unpack/debian-binary" "$stage_unpack/data.tar"* "$stage_unpack/control.tar"* 2>/dev/null || true
+	preserve_existing_configs "$stage_unpack"
+	copy_tree "$stage_unpack" "${ARK_ROOT:-/}"
+	ensure_ark_exec_perms
+
+	if [ -f "$stage_control/postinst" ]; then
+		if [ -z "$ARK_ROOT" ] || [ "${ARK_INSTALL_ALLOW_SANDBOX_POSTINST:-0}" = "1" ]; then
+			sh "$stage_control/postinst" >/dev/null 2>&1 || true
+		fi
+	else
+		apply_ark_postinstall_setup
+	fi
+	rm -rf "$stage_unpack" "$stage_control"
+
+	if ! verify_ark_installed; then
+		echo "Error: Extracted package failed post-install verification." >&2
+		return 1
+	fi
+	return 0
 }
 
 can_download_https() {
@@ -313,15 +513,15 @@ remove_opposite_profile() {
 	backup_dir="$TMP_DIR/ark-router-profile-switch-backup"
 	rm -rf "$backup_dir"
 	mkdir -p "$backup_dir/etc/config"
-	for cfg in equipe_dashboard equipe_devices qos_equipe; do
-		[ -f "/etc/config/$cfg" ] && cp "/etc/config/$cfg" "$backup_dir/etc/config/$cfg" || true
+	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+		[ -f "$ARK_ROOT/etc/config/$cfg" ] && cp "$ARK_ROOT/etc/config/$cfg" "$backup_dir/etc/config/$cfg" || true
 	done
 	case "$pm" in
 		apk) apk del "$old_pkg" || return 1 ;;
 		opkg) opkg remove "$old_pkg" || return 1 ;;
 	esac
-	for cfg in equipe_dashboard equipe_devices qos_equipe; do
-		[ -f "$backup_dir/etc/config/$cfg" ] && cp "$backup_dir/etc/config/$cfg" "/etc/config/$cfg" || true
+	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+		[ -f "$backup_dir/etc/config/$cfg" ] && cp "$backup_dir/etc/config/$cfg" "$ARK_ROOT/etc/config/$cfg" || true
 	done
 	rm -rf "$backup_dir"
 }
@@ -373,17 +573,52 @@ install_release() {
 		echo "DRY_RUN=1: would remove opposite ARK Router profile if installed"
 		echo "DRY_RUN=1: would run: $install_cmd $pkg_file"
 	else
+		cleanup_stale_ipk_root_artifacts
 		remove_opposite_profile "$pm" "$pkg_base" || return 1
-		# shellcheck disable=SC2086
-		if ! $install_cmd "$pkg_file"; then
-			echo "Aviso: '$install_cmd' falhou. Aplicando extração direta e segura do pacote..."
-			stage_unpack="$TMP_DIR/ark-install-unpack"
-			rm -rf "$stage_unpack" && mkdir -p "$stage_unpack"
-			tar -xzf "$pkg_file" -C "$stage_unpack" 2>/dev/null || tar -xf "$pkg_file" -C "$stage_unpack" 2>/dev/null || return 1
-			rm -f "$stage_unpack/.PKGINFO" "$stage_unpack/.post-install" "$stage_unpack/.control"* 2>/dev/null || true
-			preserve_existing_configs "$stage_unpack"
-			copy_tree "$stage_unpack" /
-			rm -rf "$stage_unpack"
+		install_ok=0
+		case "$pm" in
+			opkg)
+				prepare_opkg_environment
+				# Refresh RAM opkg lists up front if empty after reboot to avoid a noisy guaranteed-fail first pass
+				if [ ! -d "$ARK_ROOT/var/opkg-lists" ] || [ -z "$(ls -A "$ARK_ROOT/var/opkg-lists" 2>/dev/null || true)" ]; then
+					opkg update >/dev/null 2>&1 || true
+				fi
+				# shellcheck disable=SC2086
+				if $install_cmd "$pkg_file" && verify_ark_installed; then
+					install_ok=1
+				else
+					echo "Notice: Initial opkg install failed. Refreshing package lists (opkg update) and retrying..."
+					opkg update >/dev/null 2>&1 || true
+					# shellcheck disable=SC2086
+					if $install_cmd "$pkg_file" && verify_ark_installed; then
+						install_ok=1
+					else
+						echo "Notice: Optional QoS/kernel dependencies could not be satisfied by opkg feeds (common on OpenWrt 19.07 / QSDK custom kernels such as Acer Predator Connect T7). Retrying with --force-depends..."
+						if opkg install --force-depends --force-reinstall --force-overwrite "$pkg_file" && verify_ark_installed; then
+							echo "[OK] ARK Router installed via opkg (--force-depends)."
+							install_ok=1
+						fi
+					fi
+				fi
+				;;
+			apk)
+				# shellcheck disable=SC2086
+				if $install_cmd "$pkg_file" && verify_ark_installed; then
+					install_ok=1
+				else
+					echo "Notice: Initial apk install failed. Refreshing package indexes (apk update) and retrying..."
+					apk update >/dev/null 2>&1 || true
+					# shellcheck disable=SC2086
+					if $install_cmd "$pkg_file" && verify_ark_installed; then
+						install_ok=1
+					fi
+				fi
+				;;
+		esac
+		if [ "$install_ok" -ne 1 ]; then
+			echo "Aviso: '$install_cmd' falhou. Aplicando extração direta e segura do payload do pacote..."
+			extract_and_install_package "$pkg_file" || return 1
+			echo "[OK] ARK Router payload extracted and verified."
 		fi
 	fi
 	restart_luci
@@ -399,9 +634,9 @@ backup_ark_configs() {
 	fi
 	mkdir -p "$work/etc/config"
 	copied=0
-	for cfg in equipe_dashboard equipe_devices qos_equipe; do
-		if [ -f "/etc/config/$cfg" ]; then
-			cp "/etc/config/$cfg" "$work/etc/config/$cfg"
+	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+		if [ -f "$ARK_ROOT/etc/config/$cfg" ]; then
+			cp "$ARK_ROOT/etc/config/$cfg" "$work/etc/config/$cfg"
 			copied=1
 		fi
 	done
@@ -414,8 +649,8 @@ backup_ark_configs() {
 preserve_existing_configs() {
 	source_root="$1"
 	[ -d "$source_root/etc/config" ] || return 0
-	for cfg in equipe_dashboard equipe_devices qos_equipe; do
-		if [ -f "/etc/config/$cfg" ] && [ -f "$source_root/etc/config/$cfg" ]; then
+	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+		if [ -f "$ARK_ROOT/etc/config/$cfg" ] && [ -f "$source_root/etc/config/$cfg" ]; then
 			echo "Preserving existing /etc/config/$cfg"
 			rm -f "$source_root/etc/config/$cfg"
 		fi
@@ -429,7 +664,7 @@ copy_tree() {
 		echo "DRY_RUN=1: would copy $src/* to $dst/"
 	else
 		mkdir -p "$dst"
-		cp -R "$src"/. "$dst"/
+		cp -af "$src"/. "$dst"/ 2>/dev/null || cp -Rf "$src"/. "$dst"/
 	fi
 }
 
@@ -439,7 +674,7 @@ install_source() {
 		return 1
 	fi
 	command -v tar >/dev/null 2>&1 || { echo "tar is required for source install." >&2; return 1; }
-	[ -d /usr/share/luci ] || echo "Warning: LuCI files were not detected. Install LuCI before using the dashboard." >&2
+	[ -d "$ARK_ROOT/usr/share/luci" ] || echo "Warning: LuCI files were not detected. Install LuCI before using the dashboard." >&2
 	work="$TMP_DIR/ark-router-source-install"
 	archive="$TMP_DIR/ark-router-source.tar.gz"
 	rootdir=""
@@ -468,27 +703,17 @@ install_source() {
 	if [ -d "$rootdir/dist/minified" ]; then
 		cp -R "$rootdir/dist/minified"/. "$rootdir/root"/ 2>/dev/null || true
 	fi
-	copy_tree "$rootdir/root" /
+	copy_tree "$rootdir/root" "${ARK_ROOT:-/}"
 	if [ "$source_profile" != full ] || ! can_run_aarch64; then
-		rm -f /usr/bin/starlink-dish 2>/dev/null || true
+		rm -f "$ARK_ROOT/usr/bin/starlink-dish" 2>/dev/null || true
 	fi
-	chmod +x /usr/sbin/equipe-dashboard-control 2>/dev/null || true
-	chmod +x /usr/sbin/ark-doctor 2>/dev/null || true
-	chmod +x /usr/sbin/equipe-traffic-history 2>/dev/null || true
-	chmod +x /usr/sbin/ark-autowan-daemon 2>/dev/null || true
-	chmod +x /usr/lib/ark/*.sh 2>/dev/null || true
-	chmod +x /usr/lib/ark/modules/*.sh 2>/dev/null || true
-	chmod +x /etc/init.d/equipe-traffic-history 2>/dev/null || true
-	chmod +x /etc/init.d/ark-speedify 2>/dev/null || true
-	chmod +x /etc/init.d/ark-zerotier-ram 2>/dev/null || true
-	chmod +x /etc/init.d/ark-firewall-guard 2>/dev/null || true
-	chmod +x /etc/init.d/ark-autowan 2>/dev/null || true
-	chmod +x /etc/hotplug.d/iface/* 2>/dev/null || true
 	if [ -f "$rootdir/VERSION" ]; then
-		mkdir -p /usr/share/ark-router
-		cp "$rootdir/VERSION" /usr/share/ark-router/VERSION
+		mkdir -p "$ARK_ROOT/usr/share/ark-router"
+		cp "$rootdir/VERSION" "$ARK_ROOT/usr/share/ark-router/VERSION"
 	fi
+	apply_ark_postinstall_setup
 	rm -rf "$work" "$archive" 2>/dev/null || true
+	verify_ark_installed || return 1
 	restart_luci
 }
 
@@ -513,12 +738,13 @@ case "$MODE" in
 		;;
 esac
 
-if [ "$DRY_RUN" != 1 ] && [ -f /usr/lib/ark/common.sh ]; then
+if [ "$DRY_RUN" != 1 ] && [ -z "$ARK_ROOT" ] && [ -f /usr/lib/ark/common.sh ]; then
 	. /usr/lib/ark/common.sh
+	ark_ensure_working_distfeeds >/dev/null 2>&1 || true
 	ark_migrate_upnp_variant >/dev/null 2>&1 || true
 fi
 
-if [ "$DRY_RUN" != 1 ]; then
+if [ "$DRY_RUN" != 1 ] && [ -z "$ARK_ROOT" ]; then
 	avail_kb="$(overlay_avail_kb)"
 	if [ "$avail_kb" -gt 10000 ]; then
 		pkg_mgr="$(manager)"

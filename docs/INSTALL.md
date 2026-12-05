@@ -29,8 +29,8 @@ Automatic profile selection:
 
 | Detected router resources | Selected profile | Storage Requirement |
 | --- | --- | --- |
-| RAM >= 480000 KB and /overlay free >= 35000 KB | Full | >= 35 MB free /overlay |
-| Anything below that | Lite | >= 3.5 MB free /overlay (warning under 6 MB) |
+| AArch64 64-bit, RAM >= 480000 KB and /overlay free >= 35000 KB | Full | >= 35 MB free /overlay |
+| Anything below that (or 32-bit `armv7l` / MIPS such as Acer Predator Connect T7) | Lite | >= 3.5 MB free /overlay (warning under 6 MB) |
 
 The installer and package preinst scripts enforce pre-flight storage safety checks:
 - **Full**: Aborts if /overlay has less than 35 MB free (prevents speedtest-go from exhausting flash).
@@ -106,6 +106,8 @@ For `opkg` based releases:
 opkg install ./luci-app-ark-router_*.ipk
 /etc/init.d/rpcd restart
 ```
+
+On OpenWrt **19.07 / QSDK** builds with vendor kernels (e.g., **Acer Predator Connect T7**, Kernel 5.4 `armv7l`), prefer `scripts/install.sh` (which heals `19.07-SNAPSHOT` feeds, registers built-in `sch_cake.ko` stubs, and handles `--force-depends` automatically) or run `opkg install --force-depends ./luci-app-ark-router.ipk`.
 
 ## Update From The Dashboard
 

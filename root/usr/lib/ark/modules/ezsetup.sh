@@ -593,67 +593,140 @@ ark_remove_opposite_profile() {
 }
 
 ark_install_package_file() {
-	local pkg pm asset_name install_ok unpack_dir cfg data_member
+	local pkg pm asset_name install_ok wrap_dir unpack_dir ctrl_dir cfg abs_pkg unpacked_outer data_file cand ctrl root_p p
 	pkg="$1"
 	pm="$2"
 	asset_name="${3:-$(basename "$pkg")}"
+	root_p="${ARK_ROOT:-}"
 
 	ark_remove_opposite_profile "$asset_name" "$pm"
+
+	if [ -f "$root_p/debian-binary" ] && [ -f "$root_p/data.tar.gz" ] && [ -f "$root_p/control.tar.gz" ]; then
+		rm -f "$root_p/debian-binary" "$root_p/data.tar.gz" "$root_p/control.tar.gz" 2>/dev/null || true
+	fi
 
 	install_ok=0
 	case "$pm" in
 		apk)
 			if apk add --allow-untrusted --force-overwrite "$pkg" 2>&1; then
 				install_ok=1
+			else
+				apk update >/dev/null 2>&1 || true
+				if apk add --allow-untrusted --force-overwrite "$pkg" 2>&1; then
+					install_ok=1
+				fi
 			fi
 			;;
 		opkg)
+			ark_ensure_working_distfeeds >/dev/null 2>&1 || true
 			if opkg install --force-overwrite --force-reinstall "$pkg" 2>&1; then
 				install_ok=1
+			else
+				opkg update >/dev/null 2>&1 || true
+				if opkg install --force-overwrite --force-reinstall "$pkg" 2>&1; then
+					install_ok=1
+				else
+					echo "Aviso: Dependências opcionais indisponíveis nos feeds opkg (comum em OpenWrt 19.07 / QSDK). Tentando --force-depends..."
+					if opkg install --force-depends --force-overwrite --force-reinstall "$pkg" 2>&1; then
+						install_ok=1
+					fi
+				fi
 			fi
 			;;
 	esac
 
-	# Contingência de autocura caso o gerenciador rejeite o binário (ex: erro de formato APKv2 no apk-tools v3)
+	# Contingência de autocura caso o gerenciador rejeite o binário (ex: erro de formato APKv2 no apk-tools v3 ou opkg offline/19.07)
 	if [ "$install_ok" -eq 0 ]; then
 		echo "Aviso: Gerenciador $pm rejeitou o pacote direto. Ativando contingência de extração atômica do payload..."
-		unpack_dir="/tmp/ark-router-unpack-stage"
-		rm -rf "$unpack_dir" && mkdir -p "$unpack_dir"
+		abs_pkg="$pkg"
+		case "$abs_pkg" in
+			/*) ;;
+			*) abs_pkg="$(pwd)/$abs_pkg" ;;
+		esac
+		wrap_dir="${TMPDIR:-/tmp}/ark-router-wrap-stage"
+		unpack_dir="${TMPDIR:-/tmp}/ark-router-unpack-stage"
+		ctrl_dir="${TMPDIR:-/tmp}/ark-router-ctrl-stage"
+		rm -rf "$wrap_dir" "$unpack_dir" "$ctrl_dir"
+		mkdir -p "$wrap_dir" "$unpack_dir" "$ctrl_dir"
 
-		# Tenta descompactar como tar.gz direto ou extrair data.tar.gz de IPK
-		if tar -tzf "$pkg" >/dev/null 2>&1; then
-			data_member="$(tar -tzf "$pkg" 2>/dev/null | grep 'data\.tar\.gz' | head -n 1)"
-			if [ -n "$data_member" ]; then
-				# Formato IPK clássico (tar contendo data.tar.gz ou ./data.tar.gz)
-				tar -xzf "$pkg" "$data_member" -O 2>/dev/null | tar -xzf - -C "$unpack_dir" 2>/dev/null || true
-			else
-				# Formato tar.gz direto (ex: APK empacotado como tar.gz)
-				tar -xzf "$pkg" -C "$unpack_dir" 2>/dev/null || true
-			fi
-		elif command -v ar >/dev/null 2>&1 && ar t "$pkg" >/dev/null 2>&1; then
-			ar p "$pkg" data.tar.gz 2>/dev/null | tar -xzf - -C "$unpack_dir" 2>/dev/null || true
+		unpacked_outer=0
+		if tar -xzf "$abs_pkg" -C "$wrap_dir" 2>/dev/null; then
+			unpacked_outer=1
+		elif tar -xf "$abs_pkg" -C "$wrap_dir" 2>/dev/null; then
+			unpacked_outer=1
+		elif command -v ar >/dev/null 2>&1 && ar t "$abs_pkg" >/dev/null 2>&1; then
+			(cd "$wrap_dir" && ar x "$abs_pkg" 2>/dev/null) && unpacked_outer=1 || unpacked_outer=0
 		fi
+
+		if [ "$unpacked_outer" -eq 1 ]; then
+			data_file=""
+			for cand in "$wrap_dir/data.tar.gz" "$wrap_dir/data.tar.xz" "$wrap_dir/data.tar"; do
+				if [ -f "$cand" ]; then
+					data_file="$cand"
+					break
+				fi
+			done
+			if [ -n "$data_file" ]; then
+				tar -xzf "$data_file" -C "$unpack_dir" 2>/dev/null || tar -xf "$data_file" -C "$unpack_dir" 2>/dev/null || true
+				for ctrl in "$wrap_dir/control.tar.gz" "$wrap_dir/control.tar.xz" "$wrap_dir/control.tar"; do
+					if [ -f "$ctrl" ]; then
+						tar -xzf "$ctrl" -C "$ctrl_dir" 2>/dev/null || tar -xf "$ctrl" -C "$ctrl_dir" 2>/dev/null || true
+						break
+					fi
+				done
+			else
+				cp -R "$wrap_dir"/. "$unpack_dir"/ 2>/dev/null || true
+			fi
+		fi
+		rm -rf "$wrap_dir"
 
 		# Se descompactou arquivos válidos, aplica no sistema preservando configurações de usuário
 		if [ -d "$unpack_dir/usr" ] || [ -d "$unpack_dir/etc" ] || [ -d "$unpack_dir/www" ]; then
 			echo "Payload extraído com sucesso. Aplicando arquivos no sistema..."
-			rm -f "$unpack_dir/.PKGINFO" "$unpack_dir/.post-install" "$unpack_dir/.control"* "$unpack_dir/control.tar.gz" 2>/dev/null || true
+			rm -f "$unpack_dir/.PKGINFO" "$unpack_dir/.post-install" "$unpack_dir/.control"* \
+			      "$unpack_dir/debian-binary" "$unpack_dir/data.tar"* "$unpack_dir/control.tar"* 2>/dev/null || true
 			# Preserva arquivos de configuração do usuário
-			for cfg in equipe_dashboard equipe_devices qos_equipe starlink_telemetry network wireless firewall; do
-				[ -f "/etc/config/$cfg" ] && rm -f "$unpack_dir/etc/config/$cfg" 2>/dev/null || true
+			for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry network wireless firewall; do
+				[ -f "$root_p/etc/config/$cfg" ] && rm -f "$unpack_dir/etc/config/$cfg" 2>/dev/null || true
 			done
-			cp -a "$unpack_dir/." / 2>/dev/null || cp -r "$unpack_dir"/* / 2>/dev/null || true
+			mkdir -p "${root_p:-/}"
+			cp -a "$unpack_dir/." "${root_p:-/}" 2>/dev/null || cp -R "$unpack_dir/." "${root_p:-/}" 2>/dev/null || true
 			rm -rf "$unpack_dir"
 
 			# Garante permissões de execução corretas
-			chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-doctor /usr/sbin/equipe-traffic-history 2>/dev/null || true
-			chmod +x /usr/lib/ark/*.sh /usr/lib/ark/modules/*.sh 2>/dev/null || true
-			chmod +x /etc/init.d/ark-* /etc/init.d/equipe-* 2>/dev/null || true
-			chmod +x /etc/hotplug.d/iface/* /etc/hotplug.d/net/* 2>/dev/null || true
-			chmod +x /etc/uci-defaults/* 2>/dev/null || true
+			for p in \
+				"$root_p/usr/sbin/equipe-dashboard-control" \
+				"$root_p/usr/sbin/ark-doctor" \
+				"$root_p/usr/sbin/equipe-traffic-history" \
+				"$root_p/usr/sbin/ark-"* \
+				"$root_p/usr/sbin/starlink-"* \
+				"$root_p/usr/lib/ark/ark-control" \
+				"$root_p/usr/lib/ark/"*.sh \
+				"$root_p/usr/lib/ark/"*.uc \
+				"$root_p/usr/lib/ark/modules/"*.sh \
+				"$root_p/usr/lib/sqm/"*.qos \
+				"$root_p/etc/ppp/ip-up.d/"* \
+				"$root_p/usr/libexec/ark-"* \
+				"$root_p/www/cgi-bin/ark-"* \
+				"$root_p/etc/init.d/ark-"* \
+				"$root_p/etc/init.d/equipe-"* \
+				"$root_p/etc/init.d/starlink-"* \
+				"$root_p/etc/hotplug.d/iface/"* \
+				"$root_p/etc/hotplug.d/net/"* \
+				"$root_p/etc/hotplug.d/firewall/"* \
+				"$root_p/etc/uci-defaults/"* \
+				"$root_p/lib/netifd/proto/"*.sh; do
+				[ -f "$p" ] && chmod 0755 "$p" 2>/dev/null || true
+			done
+			if [ -f "$ctrl_dir/postinst" ]; then
+				if [ -z "$root_p" ] || [ "${ARK_INSTALL_ALLOW_SANDBOX_POSTINST:-0}" = "1" ]; then
+					sh "$ctrl_dir/postinst" >/dev/null 2>&1 || true
+				fi
+			fi
+			rm -rf "$ctrl_dir"
 			install_ok=1
 		else
-			rm -rf "$unpack_dir"
+			rm -rf "$unpack_dir" "$ctrl_dir"
 			echo "Erro: Falha na extração de contingência do pacote." >&2
 			return 1
 		fi
