@@ -68,7 +68,9 @@ rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
 			apk add kmod-tcp-bbr ethtool >/dev/null 2>&1 && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
 			[ -x /usr/bin/ucode ] && apk add ucode-mod-socket >/dev/null 2>&1 || true
 		elif command -v opkg >/dev/null 2>&1; then
-			opkg install kmod-tcp-bbr ethtool >/dev/null 2>&1 && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
+			if [ ! -d /sys/module/qca_nss_ecm ] && [ ! -d /sys/kernel/debug/ecm ] && ! grep -q "qcawificfg80211" /etc/config/wireless 2>/dev/null && ! grep -q "QSDK ABI protection" /etc/opkg/distfeeds.conf 2>/dev/null; then
+				opkg install kmod-tcp-bbr ethtool >/dev/null 2>&1 && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
+			fi
 			[ -x /usr/bin/ucode ] && opkg install ucode-mod-socket >/dev/null 2>&1 || true
 		fi
 	fi

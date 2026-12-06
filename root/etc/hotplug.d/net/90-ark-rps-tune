@@ -3,21 +3,31 @@
 [ "$ACTION" = "add" ] || [ "$ACTION" = "bind" ] || exit 0
 [ -n "$INTERFACE" ] || exit 0
 case "$INTERFACE" in
-	lo|br-*|veth*) exit 0 ;;
+	lo|br-*|veth*|mld-wifi*|soc[0-9]*) exit 0 ;;
 esac
 
 root_prefix="${ARK_ROOT:-}"
 lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
-if [ "$(uci -q get equipe_dashboard.tuning.power_save 2>/dev/null || echo '0')" != "1" ]; then
-	[ -w "${root_prefix}/sys/class/net/${INTERFACE}/device/power/control" ] && echo on > "${root_prefix}/sys/class/net/${INTERFACE}/device/power/control" 2>/dev/null || true
-	case "$INTERFACE" in
-		phy*|wlan*|ath*|ra*)
-			command -v iw >/dev/null 2>&1 && iw dev "$INTERFACE" set power_save off >/dev/null 2>&1 || true
-			;;
-	esac
-fi
 [ -f "${lib_dir}/common.sh" ] && . "${lib_dir}/common.sh"
 [ -f "${lib_dir}/hw-tune.sh" ] && . "${lib_dir}/hw-tune.sh"
+
+_is_qca_wifi=0
+_is_qsdk_ecm=0
+command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi && _is_qca_wifi=1
+command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm && _is_qsdk_ecm=1
+
+if [ "$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get equipe_dashboard.tuning.power_save 2>/dev/null || echo '0')" != "1" ]; then
+	if [ "$_is_qsdk_ecm" != "1" ]; then
+		[ -w "${root_prefix}/sys/class/net/${INTERFACE}/device/power/control" ] && echo on > "${root_prefix}/sys/class/net/${INTERFACE}/device/power/control" 2>/dev/null || true
+	fi
+	if [ "$_is_qca_wifi" != "1" ]; then
+		case "$INTERFACE" in
+			phy*|wlan*|ath*|ra*)
+				command -v iw >/dev/null 2>&1 && iw dev "$INTERFACE" set power_save off >/dev/null 2>&1 || true
+				;;
+		esac
+	fi
+fi
 
 # Suppress IPv6 link-local leaks on raw physical/VLAN devices backing any PPPoE WAN (including 1-core routers)
 for wsec in $(_ark_hw_uci show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=interface$/\1/p'); do
@@ -72,7 +82,10 @@ if [ -z "$root_prefix" ]; then
 	case "$INTERFACE" in
 		phy*|wlan*|ath*|ra*)
 			# RPS/XPS/latency already applied inline above; sync only width-aware Wi-Fi AQL/AQM to avoid full hotplug reload storms
-			( sleep 1; command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && ark_hw_apply_wifi_aql "$(_ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'" && echo sqm || echo restore)" ) </dev/null >/dev/null 2>&1 &
+			# Em Qualcomm QSDK (qcawificfg80211), evita chamar iw dev durante coldboot (probe lock DNR-03)
+			if [ "$_is_qca_wifi" != "1" ]; then
+				( sleep 1; command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && ark_hw_apply_wifi_aql "$(_ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'" && echo sqm || echo restore)" ) </dev/null >/dev/null 2>&1 &
+			fi
 			;;
 		pppoe*|ifb*|lan*|wan*|eth*|en*|igb*|igc*|ixgbe*|sfp*)
 			[ -x /etc/init.d/ark-hardware-tune ] && ( sleep 1; /etc/init.d/ark-hardware-tune reload ) </dev/null >/dev/null 2>&1 &

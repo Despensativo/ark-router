@@ -1,15 +1,27 @@
 #!/bin/sh
 # /etc/hotplug.d/net/98-ark-mlo-bridge
-# Garante a vinculação automática e idempotente da interface MLD (Wi-Fi 7) à bridge LAN
+# Garante a vinculação automática e idempotente da interface MLD (Wi-Fi 7 mac80211) à bridge LAN.
+# Blindagem Qualcomm QSDK (Predator T7 / wifi_3_0.ko): nunca tocar mld-wifi* (netdev interno dummy com MAC 00:00:00:00:00:00).
+
+root_prefix="${ARK_ROOT:-}"
+lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
+[ -f "${lib_dir}/common.sh" ] && . "${lib_dir}/common.sh"
 
 case "$INTERFACE" in
-	mld*)
+	mld[0-9]*)
 		case "$ACTION" in
 			add|bind)
-				bridge="$(uci -q get network.lan.device)"
+				# Em QSDK (qcawificfg80211), o proprio driver/netifd gerencia interfaces MLD
+				command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi && exit 0
+				# Nunca colocar na bridge interfaces dummy/controle com MAC zerado
+				if [ -r "${root_prefix}/sys/class/net/$INTERFACE/address" ]; then
+					_mlo_mac="$(cat "${root_prefix}/sys/class/net/$INTERFACE/address" 2>/dev/null || true)"
+					[ "$_mlo_mac" = "00:00:00:00:00:00" ] && exit 0
+				fi
+				bridge="$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get network.lan.device 2>/dev/null || true)"
 				[ -n "$bridge" ] || bridge="br-lan"
-				[ -d "/sys/class/net/$bridge" ] || exit 0
-				[ -d "/sys/class/net/$bridge/brif/$INTERFACE" ] && exit 0
+				[ -d "${root_prefix}/sys/class/net/$bridge" ] || exit 0
+				[ -d "${root_prefix}/sys/class/net/$bridge/brif/$INTERFACE" ] && exit 0
 
 				ip link set dev "$INTERFACE" up 2>/dev/null || true
 				if ! ip link set dev "$INTERFACE" master "$bridge" 2>/dev/null; then

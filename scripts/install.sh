@@ -168,6 +168,40 @@ cleanup_stale_ipk_root_artifacts() {
 	fi
 }
 
+is_qsdk_hybrid() {
+	[ -d "$ARK_ROOT/sys/module/qca_nss_ecm" ] && return 0
+	[ -d "$ARK_ROOT/sys/kernel/debug/ecm" ] && return 0
+	grep -q "qcawificfg80211" "$ARK_ROOT/etc/config/wireless" 2>/dev/null && return 0
+	if grep -q "QSDK ABI protection" "$ARK_ROOT/etc/opkg/distfeeds.conf" 2>/dev/null; then
+		return 0
+	fi
+	if grep -q "19.07-SNAPSHOT" "$ARK_ROOT/etc/opkg/distfeeds.conf" "$ARK_ROOT/etc/opkg/distfeeds.conf.orig" 2>/dev/null; then
+		case "$(uname -r 2>/dev/null || true)" in
+			5.*|6.*) return 0 ;;
+		esac
+	fi
+	if [ -f "$ARK_ROOT/etc/version" ] && grep -q '^T7_' "$ARK_ROOT/etc/version" 2>/dev/null; then
+		return 0
+	fi
+	return 1
+}
+
+warn_qsdk_t7_preflight() {
+	is_qsdk_hybrid || return 0
+	if [ -f "$ARK_ROOT/ini/internal/QCN9224_i.ini" ] && grep -Eq '^[[:space:]]*dp_mlo_reo_rings_map[[:space:]]*=[[:space:]]*0x7' "$ARK_ROOT/ini/internal/QCN9224_i.ini" 2>/dev/null; then
+		echo "Aviso QSDK/T7: dp_mlo_reo_rings_map=0x7 detectado em /ini/internal/QCN9224_i.ini (recomendado =0 para prevenir panic MLO/Q6 no boot)." >&2
+	fi
+	if [ -f "$ARK_ROOT/etc/sysctl.conf" ] && ! grep -Eq '^[[:space:]]*kernel\.panic[[:space:]]*=[[:space:]]*0' "$ARK_ROOT/etc/sysctl.conf" 2>/dev/null; then
+		echo "Aviso QSDK/T7: kernel.panic=0 nao encontrado em /etc/sysctl.conf (recomendado para conter panics sem boot loop)." >&2
+	fi
+	if [ -x "$ARK_ROOT/etc/init.d/lighttpd" ] && ls "$ARK_ROOT"/etc/rc.d/S*lighttpd >/dev/null 2>&1; then
+		echo "Aviso QSDK/T7: lighttpd OEM habilitado nas portas 80/443; desative lighttpd/monitord antes de expor uhttpd na porta 80." >&2
+	fi
+	if [ -x "$ARK_ROOT/etc/init.d/predator_dev" ] && ls "$ARK_ROOT"/etc/rc.d/S*predator_dev >/dev/null 2>&1; then
+		echo "Aviso QSDK/T7: predator_dev ativo (dual-boot failsafe <75s pode alternar slots A/B se ocorrer queda no boot)." >&2
+	fi
+}
+
 prepare_opkg_environment() {
 	[ "$DRY_RUN" = 1 ] && return 0
 	distfeeds="$ARK_ROOT/etc/opkg/distfeeds.conf"
@@ -175,6 +209,7 @@ prepare_opkg_environment() {
 	info_dir="$ARK_ROOT/usr/lib/opkg/info"
 
 	# Heal broken 19.07-SNAPSHOT feeds on ARMv7 Qualcomm QSDK routers (e.g. Acer Predator Connect T7)
+	# Protecao ABI QSDK: mantem openwrt_base (Linux 4.14) comentado para impedir sobrescrita de libubox/libuci/wpad/uhttpd/procd.
 	if [ -f "$distfeeds" ] && grep -q "19.07-SNAPSHOT" "$distfeeds" 2>/dev/null; then
 		is_qsdk_armv7=0
 		case "$(cpu_arch)" in
@@ -184,7 +219,8 @@ prepare_opkg_environment() {
 		if [ "$is_qsdk_armv7" = 1 ]; then
 			[ -f "${distfeeds}.orig" ] || cp "$distfeeds" "${distfeeds}.orig" 2>/dev/null || true
 			cat << 'EOF' > "$distfeeds"
-src/gz openwrt_base http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/base
+# QSDK ABI protection: openwrt_base (19.07.10 / Linux 4.14) disabled to protect vendor core libs/daemons
+# src/gz openwrt_base http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/base
 src/gz openwrt_packages http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/packages
 src/gz openwrt_luci http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/luci
 src/gz openwrt_routing http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/routing
@@ -192,6 +228,7 @@ src/gz openwrt_telephony http://archive.openwrt.org/releases/19.07.10/packages/a
 EOF
 		fi
 	fi
+	warn_qsdk_t7_preflight
 	# Migrate dead EOL 19.07.x downloads.openwrt.org (HTTP 503) to archive.openwrt.org (HTTP 200)
 	if [ -f "$distfeeds" ] && grep -q "downloads\.openwrt\.org/releases/19\.07\." "$distfeeds" 2>/dev/null; then
 		[ -f "${distfeeds}.orig" ] || cp "$distfeeds" "${distfeeds}.orig" 2>/dev/null || true
@@ -758,7 +795,9 @@ if [ "$DRY_RUN" != 1 ] && [ -z "$ARK_ROOT" ]; then
 				apk add kmod-tcp-bbr ethtool >/dev/null 2>&1 && [ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
 				;;
 			opkg)
-				opkg install kmod-tcp-bbr ethtool >/dev/null 2>&1 && [ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
+				if ! is_qsdk_hybrid; then
+					opkg install kmod-tcp-bbr ethtool >/dev/null 2>&1 && [ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
+				fi
 				if [ "$avail_kb" -gt 25000 ] && ! command -v ucode >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
 					opkg install python3-light >/dev/null 2>&1 || true
 				fi

@@ -2233,14 +2233,21 @@ EOF
 				uci -q set equipe_perf.settings.flow_offload_user_disabled='0'
 				uci -q commit equipe_perf 2>/dev/null || true
 
-				uci -q set firewall.@defaults[0].flow_offloading=1
-				# Detecta aceleracao em silicio MediaTek Filogic PPE / WED, MT7621 PPE ou Qualcomm IPQ NSS/PPE
-				has_ppe=0
-				ark_has_ppe_offload && has_ppe=1
-				if [ "$has_ppe" = 1 ]; then
-					uci -q set firewall.@defaults[0].flow_offloading_hw=1
-				else
+				if command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; then
+					# Em Qualcomm QSDK (qca-nss-ecm / Predator T7), o motor nativo ECM/PPE ja acelera em silicio.
+					# Manter flow_offloading=0/flow_offloading_hw=0 evita conflito xt_FLOWOFFLOAD vs qca-nss-ecm.
+					uci -q set firewall.@defaults[0].flow_offloading=0
 					uci -q set firewall.@defaults[0].flow_offloading_hw=0
+				else
+					uci -q set firewall.@defaults[0].flow_offloading=1
+					# Detecta aceleracao em silicio MediaTek Filogic PPE / WED, MT7621 PPE ou Qualcomm IPQ NSS/PPE
+					has_ppe=0
+					ark_has_ppe_offload && has_ppe=1
+					if [ "$has_ppe" = 1 ]; then
+						uci -q set firewall.@defaults[0].flow_offloading_hw=1
+					else
+						uci -q set firewall.@defaults[0].flow_offloading_hw=0
+					fi
 				fi
 				uci commit firewall
 				/etc/init.d/firewall reload >/dev/null 2>&1 || true

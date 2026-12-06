@@ -262,6 +262,10 @@ ark_hardware_tune_apply() {
 		uhttpd_conns=150
 		backlog=10000
 		min_free=65536
+		if command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm; then
+			# Preserva memoria contigua para alocacoes DMA do firmware Wi-Fi 7 (QCN9224 + skb_recycler) no boot
+			min_free=16384
+		fi
 		budget=1200
 		dev_weight=256
 		tcp_buf=16777216
@@ -369,13 +373,16 @@ ark_hardware_tune_apply() {
 	done
 	command -v ark_sync_packet_steering >/dev/null 2>&1 && ark_sync_packet_steering
 
-	local iface_path iface subq
+	local iface_path iface subq _qsdk_ecm=0
+	command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm && _qsdk_ecm=1
 	for iface_path in /sys/class/net/*; do
 		[ -d "$iface_path" ] || continue
 		iface="${iface_path##*/}"
 		case "$iface" in
 			eth*|lan*|en*|igb*|ixgbe*|i40e*|igc*)
 				[ -d "/sys/class/net/$iface" ] || continue
+				# Em QSDK (qca_nss_dp / PPE), nao substituir root qdisc das portas eth* por mq/fq_codel 64Mb
+				[ "$_qsdk_ecm" = "1" ] && continue
 				ark_tune_preserve_root "$iface" && continue
 				ip link set dev "$iface" txqueuelen 1000 2>/dev/null || true
 				if [ -n "$qdisc_ecn" ]; then
@@ -441,6 +448,16 @@ ark_hardware_tune_warmup() {
 		trap 'rmdir /tmp/ark-hardware-warmup.lock 2>/dev/null' EXIT
 		trap 'exit 1' HUP INT TERM
 		sleep 12
+		# Em Qualcomm QSDK (qcawificfg80211 / Predator T7), aguardar saida da janela critica de coldboot
+		# (insmod wifi_3_0 / probe lock ~60-90s, DNR-03) antes de consultar device-stations (iw/iwinfo).
+		[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh"
+		if command -v ark_qca_coldboot_busy >/dev/null 2>&1 && ark_qca_coldboot_busy; then
+			_w_wait=0
+			while ark_qca_coldboot_busy && [ "$_w_wait" -lt 100 ]; do
+				sleep 5
+				_w_wait=$((_w_wait + 5))
+			done
+		fi
 		if [ -x /usr/sbin/equipe-dashboard-control ]; then
 			rm -f /tmp/ark-hw-cache.ts /tmp/ark-hw-cache.json /tmp/ark-hw-info-cache.ts /tmp/ark-perf-cache.ts /tmp/ark-perf-cache.json /tmp/ark-perf-status-cache.ts /tmp/ark-fp-cache.ts /tmp/ark-stations-cache.ts /tmp/ark-features.cache 2>/dev/null || true
 			nice -n 19 /usr/sbin/equipe-dashboard-control system-hardware-info >/dev/null 2>&1

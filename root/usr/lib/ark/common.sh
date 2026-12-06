@@ -5,7 +5,7 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.30"
+ARK_ROUTER_VERSION="2.2.31"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
@@ -74,9 +74,50 @@ ark_has_opkg() {
 
 # Detecta se o roteador utiliza o driver proprietário Qualcomm QSDK (qcawificfg80211 / qca-hostapd-11be, ex: Acer Predator Connect T7)
 ark_has_qca_wifi() {
-	grep -q "qcawificfg80211" /etc/config/wireless 2>/dev/null || \
-	uci -q show wireless 2>/dev/null | grep -q "qcawificfg80211" || \
-	command -v cfg80211tool >/dev/null 2>&1
+	local root_p="${ARK_ROOT:-}"
+	grep -q "qcawificfg80211" "${root_p}/etc/config/wireless" 2>/dev/null || \
+	uci -q ${root_p:+-c "$root_p/etc/config"} show wireless 2>/dev/null | grep -q "qcawificfg80211" || \
+	[ -x "${root_p}/usr/sbin/cfg80211tool" ] || \
+	{ [ -z "$root_p" ] && command -v cfg80211tool >/dev/null 2>&1; }
+}
+
+# Detecta especificamente o Acer Predator Connect T7 (IPQ5332 + QCN9224, QSDK SPF-12.2)
+ark_is_predator_t7() {
+	local root_p="${ARK_ROOT:-}"
+	if grep -qiE 'predator[- ]connect[- ]t7|predator.*t7' \
+		"${root_p}/tmp/sysinfo/model" "${root_p}/tmp/sysinfo/board_name" "${root_p}/tmp/model" 2>/dev/null; then
+		return 0
+	fi
+	if [ -f "${root_p}/etc/version" ] && grep -q '^T7_' "${root_p}/etc/version" 2>/dev/null; then
+		return 0
+	fi
+	return 1
+}
+
+# Detecta se o driver Qualcomm QCA ainda está na janela crítica de coldboot (insmod wifi_3_0 / probe lock, DNR-03).
+# Evita chamadas iw/iwinfo/cfg80211tool/wifi reload que causam deadlock State D + watchdog reset de 30s no IPQ5332.
+ark_qca_coldboot_busy() {
+	local root_p="${ARK_ROOT:-}" up_sec=""
+	ark_has_qca_wifi || return 1
+	[ "${ARK_TEST_QCA_COLDBOOT_BUSY:-0}" = "1" ] && return 0
+	[ -f "${root_p}/tmp/ark-qca-coldboot.lock" ] && return 0
+	if [ -z "$root_p" ]; then
+		if ps -w 2>/dev/null | grep -Eq '[i]nsmod.*(wifi_3_0|qca_ol|qca_da|ath_pktlog)'; then
+			return 0
+		fi
+		if [ -r /proc/uptime ]; then
+			up_sec="$(awk '{print int($1)}' /proc/uptime 2>/dev/null || true)"
+			if [ -n "$up_sec" ] && [ "$up_sec" -lt 95 ] 2>/dev/null; then
+				return 0
+			fi
+		fi
+	elif [ -r "${root_p}/proc/uptime" ]; then
+		up_sec="$(awk '{print int($1)}' "${root_p}/proc/uptime" 2>/dev/null || true)"
+		if [ -n "$up_sec" ] && [ "$up_sec" -lt 95 ] 2>/dev/null; then
+			return 0
+		fi
+	fi
+	return 1
 }
 
 # Detecta se o binário hostapd/wpad em execução suporta 802.11v WNM (bss_transition)
@@ -124,8 +165,11 @@ ark_ensure_working_distfeeds() {
 			esac
 			if [ "$is_qsdk_armv7" = "1" ]; then
 				[ -f "${distfeeds}.orig" ] || cp "$distfeeds" "${distfeeds}.orig" 2>/dev/null || true
+				# Protecao ABI QSDK: mantem openwrt_base (Linux 4.14) desativado para impedir que opkg
+				# sobrescreva bibliotecas/daemons patchados pela Qualcomm (libubox, libuci, wpad, uhttpd, procd).
 				cat << 'EOF' > "$distfeeds"
-src/gz openwrt_base http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/base
+# QSDK ABI protection: openwrt_base (19.07.10 / Linux 4.14) disabled to protect vendor core libs/daemons
+# src/gz openwrt_base http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/base
 src/gz openwrt_packages http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/packages
 src/gz openwrt_luci http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/luci
 src/gz openwrt_routing http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/routing
@@ -2084,7 +2128,7 @@ ark_auto_enable_factory_wifi() {
 		done
 		uci ${root_prefix:+-c "$root_prefix/etc/config"} commit wireless 2>/dev/null || true
 		logger -t ark-wifi-guard "Radios Wi-Fi ativados do padrao virgem de fabrica do OpenWrt ($total_radios radios habilitados)."
-		if [ -z "$root_prefix" ]; then
+		if [ -z "$root_prefix" ] && ! ark_qca_coldboot_busy; then
 			(sleep 1; wifi reload >/dev/null 2>&1 || wifi up >/dev/null 2>&1 || true; rm -f "${ARK_ROOT}/tmp"/ark-stations-cache.* "${ARK_ROOT}/tmp"/ark-hw-cache.* 2>/dev/null || true) </dev/null >/dev/null 2>&1 &
 		fi
 		return 0
@@ -3210,10 +3254,18 @@ ark_has_qsdk_ecm() {
 	local root_prefix="${ARK_ROOT:-}"
 	if [ -n "$root_prefix" ]; then
 		[ -d "$root_prefix/sys/kernel/debug/ecm" ] && return 0
+		[ -d "$root_prefix/sys/module/qca_nss_ecm" ] && return 0
 	else
 		[ -d /sys/kernel/debug/ecm ] && return 0
+		[ -d /sys/module/qca_nss_ecm ] && return 0
 	fi
 	ark_has_qca_wifi
+}
+
+# Em Qualcomm QSDK com qca-nss-ecm (ex: Acer Predator Connect T7 / fw3), o motor proprietário ECM/PPE já faz
+# aceleração em silício sobre netfilter; ativar flow_offloading/xt_FLOWOFFLOAD em paralelo gera conflito de conntrack/oops.
+ark_qsdk_ecm_owns_offload() {
+	ark_has_qsdk_ecm
 }
 
 # Detecta se o daemon leve de DNS-over-HTTPS (https-dns-proxy em C/libcurl HTTP/2) esta instalado

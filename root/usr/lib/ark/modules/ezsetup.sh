@@ -1054,14 +1054,39 @@ ez_json() {
 		"$(json_escape "$(ez_get install_modules 'sqm mwan3 nlbwmon')")"
 }
 
+ez_resolve_qca_ap_section() {
+	local target_dev="$1" target_net="$2" fallback="$3" sec s_dev s_mode s_net
+	for sec in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+		s_dev="$(uci -q get "wireless.$sec.device" 2>/dev/null || true)"
+		[ "$s_dev" = "$target_dev" ] || continue
+		s_mode="$(uci -q get "wireless.$sec.mode" 2>/dev/null || echo ap)"
+		[ "$s_mode" = "ap" ] || continue
+		s_net="$(uci -q get "wireless.$sec.network" 2>/dev/null || echo lan)"
+		if [ "$target_net" = "guest" ]; then
+			[ "$s_net" = "guest" ] && { printf '%s' "$sec"; return 0; }
+		else
+			[ "$s_net" != "guest" ] && { printf '%s' "$sec"; return 0; }
+		fi
+	done
+	printf '%s' "$fallback"
+}
+
 ez_apply_wifi_iface() {
-	local section="$1" device="$2" network="$3" ssid="$4" key="$5" disabled="$6"
+	local section="$1" device="$2" network="$3" ssid="$4" key="$5" disabled="$6" cur_enc=""
 	uci -q get "wireless.$section" >/dev/null 2>&1 || uci -q set "wireless.$section=wifi-iface"
 	uci -q set "wireless.$section.device=$device"
 	uci -q set "wireless.$section.mode=ap"
 	uci -q set "wireless.$section.network=$network"
 	uci -q set "wireless.$section.ssid=$ssid"
-	uci -q set "wireless.$section.encryption=psk2"
+	if command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; then
+		cur_enc="$(uci -q get "wireless.$section.encryption" 2>/dev/null || true)"
+		case "$cur_enc" in
+			sae*|psk2*|wpa*|ccmp*) ;;
+			*) uci -q set "wireless.$section.encryption=psk2" ;;
+		esac
+	else
+		uci -q set "wireless.$section.encryption=psk2"
+	fi
 	uci -q set "wireless.$section.key=$key"
 	uci -q set "wireless.$section.disabled=$disabled"
 }
@@ -1499,17 +1524,32 @@ handle_ezsetup() {
 				adm_pass="$(ez_get admin_password '')"
 				if [ -n "$adm_pass" ]; then
 					printf '%s\n%s\n' "$adm_pass" "$adm_pass" | passwd root >/dev/null 2>&1 || true
+					# Acer Predator Connect T7 OEM usa usuario UID 0 'Admin' no /etc/passwd: manter sincronizado
+					if grep -q '^Admin:' "${ARK_ROOT:-}/etc/passwd" 2>/dev/null; then
+						printf '%s\n%s\n' "$adm_pass" "$adm_pass" | passwd Admin >/dev/null 2>&1 || true
+					fi
 					uci -q delete equipe_dashboard.setup.admin_password
 				fi
 			fi
-			title="$(ez_get router_name 'ARK Router')"; country="$(ez_get country BR)"
+			title="$(ez_get router_name 'ARK Router')"; country="$(ez_get country '')"
 			uci -q set equipe_dashboard.main=settings
 			uci -q set "equipe_dashboard.main.title=$title"
 			if [ "$(ez_get disable_wps 1)" = 1 ]; then
 				uci -q show wireless 2>/dev/null | sed -n "s/^\(wireless\.[^.]*\)\.wps_pushbutton=.*/\1/p" | while read -r section; do uci -q set "$section.wps_pushbutton=0"; done
 				uci -q show wireless 2>/dev/null | sed -n "s/^\(wireless\.[^.]*\)\.wps_label=.*/\1/p" | while read -r section; do uci -q set "$section.wps_label=0"; done
 			fi
-			for radio in $(wifi_known_radios); do uci -q set "wireless.$radio.country=$country"; done
+			for radio in $(wifi_known_radios); do
+				if command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; then
+					# Em QSDK, so altera country se explicitamente escolhido pelo usuario ou se vazio (evita setCountryID desnecessario)
+					if [ -n "$country" ]; then
+						uci -q set "wireless.$radio.country=$country"
+					elif [ -z "$(uci -q get "wireless.$radio.country" 2>/dev/null || true)" ]; then
+						uci -q set "wireless.$radio.country=BR"
+					fi
+				else
+					uci -q set "wireless.$radio.country=${country:-BR}"
+				fi
+			done
 			uci commit equipe_dashboard
 			uci commit wireless
 			ez_progress 2 identity
@@ -1563,19 +1603,47 @@ handle_ezsetup() {
 				main2="$main_ssid"; main5="$main_ssid"; key2="$main_key"; key5="$main_key"
 				guest2="$guest_ssid"; guest5="$guest_ssid"
 			fi
-			radio2="$(wifi_radio_2g)"; radio5="$(wifi_radio_5g)"
-			[ -n "$radio2" ] || [ -n "$radio5" ] || { echo 'Nenhum radio Wi-Fi encontrado' >&2; exit 3; }
+			radio2="$(wifi_radio_2g)"; radio5="$(wifi_radio_5g)"; radio6="$(wifi_radio_6g)"
+			[ -n "$radio2" ] || [ -n "$radio5" ] || [ -n "$radio6" ] || { echo 'Nenhum radio Wi-Fi encontrado' >&2; exit 3; }
 			[ "$radio5" != "$radio2" ] || radio5=''
-			[ -n "$radio2" ] && ez_apply_wifi_iface default_radio0 "$radio2" lan "$main2" "${key2:-$main_key}" 0
-			[ -n "$radio5" ] && ez_apply_wifi_iface default_radio1 "$radio5" lan "$main5" "${key5:-$main_key}" 0
-			if [ "$guest_enabled" = 1 ]; then
-				ez_apply_guest_network 1
-				[ -n "$radio2" ] && ez_apply_wifi_iface guest_radio0 "$radio2" guest "$guest2" "$guest_key" 0
-				[ -n "$radio5" ] && ez_apply_wifi_iface guest_radio1 "$radio5" guest "$guest5" "$guest_key" 0
+			[ "$radio6" != "$radio2" ] && [ "$radio6" != "$radio5" ] || radio6=''
+			if command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; then
+				# Em QSDK (ex: Predator T7), reutiliza VAPs reais (wifinet0..2 / wifi0_ap..2_ap) em vez de criar
+				# default_radio0/1 duplicados (protege contra DNR-05 mlo_mbssid=0 e preserva banda 6 GHz / SAE).
+				sec2=""; sec5=""; sec6=""
+				[ -n "$radio2" ] && sec2="$(ez_resolve_qca_ap_section "$radio2" lan default_radio0)"
+				[ -n "$radio5" ] && sec5="$(ez_resolve_qca_ap_section "$radio5" lan default_radio1)"
+				[ -n "$radio6" ] && sec6="$(ez_resolve_qca_ap_section "$radio6" lan default_radio2)"
+				[ -n "$radio2" ] && ez_apply_wifi_iface "$sec2" "$radio2" lan "$main2" "${key2:-$main_key}" 0
+				[ -n "$radio5" ] && ez_apply_wifi_iface "$sec5" "$radio5" lan "$main5" "${key5:-$main_key}" 0
+				if [ -n "$radio6" ]; then
+					main6="$main_ssid"
+					[ "$mode" = split ] && main6="${main_ssid}-6G"
+					ez_apply_wifi_iface "$sec6" "$radio6" lan "$main6" "${key5:-$main_key}" 0
+				fi
+				qca_mld_active=0
+				if [ "$(uci -q get wireless.mld0 2>/dev/null || true)" = "wifi-mld" ] && [ "$(uci -q get wireless.mld0.disabled 2>/dev/null || echo 0)" != "1" ]; then
+					qca_mld_active=1
+				fi
+				if [ "$guest_enabled" = 1 ] && [ "$qca_mld_active" != "1" ]; then
+					ez_apply_guest_network 1
+					[ -n "$radio2" ] && ez_apply_wifi_iface "$(ez_resolve_qca_ap_section "$radio2" guest guest_radio0)" "$radio2" guest "$guest2" "$guest_key" 0
+					[ -n "$radio5" ] && ez_apply_wifi_iface "$(ez_resolve_qca_ap_section "$radio5" guest guest_radio1)" "$radio5" guest "$guest5" "$guest_key" 0
+				else
+					ez_apply_guest_network 0
+				fi
 			else
-				[ -n "$radio2" ] && ez_apply_wifi_iface guest_radio0 "$radio2" guest "$guest2" "${guest_key:-$main_key}" 1
-				[ -n "$radio5" ] && ez_apply_wifi_iface guest_radio1 "$radio5" guest "$guest5" "${guest_key:-$main_key}" 1
-				ez_apply_guest_network 0
+				[ -n "$radio2" ] && ez_apply_wifi_iface default_radio0 "$radio2" lan "$main2" "${key2:-$main_key}" 0
+				[ -n "$radio5" ] && ez_apply_wifi_iface default_radio1 "$radio5" lan "$main5" "${key5:-$main_key}" 0
+				if [ "$guest_enabled" = 1 ]; then
+					ez_apply_guest_network 1
+					[ -n "$radio2" ] && ez_apply_wifi_iface guest_radio0 "$radio2" guest "$guest2" "$guest_key" 0
+					[ -n "$radio5" ] && ez_apply_wifi_iface guest_radio1 "$radio5" guest "$guest5" "$guest_key" 0
+				else
+					[ -n "$radio2" ] && ez_apply_wifi_iface guest_radio0 "$radio2" guest "$guest2" "${guest_key:-$main_key}" 1
+					[ -n "$radio5" ] && ez_apply_wifi_iface guest_radio1 "$radio5" guest "$guest5" "${guest_key:-$main_key}" 1
+					ez_apply_guest_network 0
+				fi
 			fi
 			uci commit wireless
 			uci commit network
@@ -1642,7 +1710,10 @@ handle_ezsetup() {
 				zone="$(firewall_wan_zone_section)"
 				[ -n "$zone" ] && firewall_zone_has_network "$zone" wan2 || uci -q add_list "firewall.$zone.network=wan2"
 			else
-				add_lan_port "$wan2_port"
+				# Evita injetar porta fantasma 'lan1' em roteadores QSDK sem netdev lan1 (ex: T7 usa eth1.1/eth1.2)
+				if [ -d "${ARK_ROOT:-}/sys/class/net/${wan2_port}" ] || ! { command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm; }; then
+					add_lan_port "$wan2_port"
+				fi
 				apply_wan_modem_access wan2 dhcp "" ""
 				uci -q delete network.wan2
 				zone="$(firewall_wan_zone_section)"
@@ -1704,7 +1775,14 @@ handle_ezsetup() {
 			command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload
 			command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq
 			[ -x /etc/init.d/mwan3 ] && /etc/init.d/mwan3 restart >/dev/null 2>&1 || true
-			(sleep 2; wifi reload) </dev/null >/dev/null 2>&1 &
+			if command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; then
+				# Blindagem QCN9224 ("Red Light" / DNR-02): nunca sobrepor wifi reload com network reload
+				if ! command -v ark_qca_coldboot_busy >/dev/null 2>&1 || ! ark_qca_coldboot_busy; then
+					(sleep 6; { ! command -v ark_qca_coldboot_busy >/dev/null 2>&1 || ! ark_qca_coldboot_busy; } && wifi reload) </dev/null >/dev/null 2>&1 &
+				fi
+			else
+				(sleep 2; wifi reload) </dev/null >/dev/null 2>&1 &
+			fi
 			ez_progress 7 services
 		fi
 		ez_set state applied

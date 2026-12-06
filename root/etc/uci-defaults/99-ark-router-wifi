@@ -1,7 +1,16 @@
 #!/bin/sh
 # Configura o Wi-Fi Nativo, Ativação no Boot e Modo Inteligente para Todos os Modelos OpenWrt
 
-[ -f /etc/config/wireless ] || exit 0
+[ -f "${ARK_ROOT:-}/etc/config/wireless" ] || exit 0
+[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh"
+
+# Blindagem Qualcomm QSDK (qcawificfg80211 / Acer Predator Connect T7):
+# Preserva a configuracao nativa dos 3 radios Wi-Fi 7 (HT40/HT160/HT320, wireless.globals, country, 802.11v)
+# e evita mutacoes mac80211-only ou start sincrono de ark-hardware-tune durante o coldboot (DNR-03).
+if { command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; } || \
+   grep -q "qcawificfg80211" "${ARK_ROOT:-}/etc/config/wireless" 2>/dev/null; then
+	exit 0
+fi
 
 radio2=""
 radio5=""

@@ -1273,6 +1273,10 @@ system_hardware_auto_tune() {
 		uci -q set firewall.@defaults[0].flow_offloading=0
 		uci -q set firewall.@defaults[0].flow_offloading_hw=0
 		offload_reason="Fastpath desativado (Full Cone NAT ativo exige travessia completa de hooks NAT)"
+	elif command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; then
+		uci -q set firewall.@defaults[0].flow_offloading=0
+		uci -q set firewall.@defaults[0].flow_offloading_hw=0
+		offload_reason="Qualcomm NSS/ECM nativo em silício (flow_offloading mantido em 0 para evitar conflito com qca-nss-ecm)"
 	elif [ "$silicon_hw_offload_capable" = 1 ]; then
 		uci -q set firewall.@defaults[0].flow_offloading=1
 		uci -q set firewall.@defaults[0].flow_offloading_hw=1

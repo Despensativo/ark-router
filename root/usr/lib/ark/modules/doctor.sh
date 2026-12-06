@@ -599,6 +599,19 @@ ark_doctor_audit() {
 		else
 			add_check "Flow Offload vs Limites por Dispositivo" "WARN" "Fastpath ativo contorna os limites de banda por dispositivo (nftables hook forward)."
 		fi
+	elif [ "$flow_offload" = "1" ] && command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; then
+		if [ "$auto_fix" = 1 ]; then
+			uci -q set firewall.@defaults[0].flow_offloading=0
+			uci -q set firewall.@defaults[0].flow_offloading_hw=0
+			uci commit firewall
+			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			fixes_applied=$((fixes_applied + 1))
+			add_check "Aceleracao de Rede" "FIXED" "Conflito Qualcomm QSDK detectado: flow_offloading/xt_FLOWOFFLOAD desativado porque qca-nss-ecm/PPE ja acelera em silicio."
+		else
+			add_check "Aceleracao de Rede" "WARN" "flow_offloading ativo junto com Qualcomm qca-nss-ecm/PPE pode causar conflito de conntrack ou instabilidade no kernel QSDK."
+		fi
+	elif [ "$flow_offload" = "0" ] && command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; then
+		add_check "Aceleracao de Rede" "OK" "Aceleracao Qualcomm NSS/ECM nativa ativa (flow_offloading mantido desligado para evitar conflito com qca-nss-ecm)."
 	elif [ "$flow_offload" = "0" ] && [ "$sqm_has_active" = "0" ] && [ "$mwan_active_count" -lt 2 ] && [ "$has_dev_limits" = "0" ] && [ "$is_ap_or_hub" = "0" ] && [ "$flow_user_disabled" != "1" ]; then
 		if [ "$auto_fix" = 1 ]; then
 			uci -q set firewall.@defaults[0].flow_offloading=1
@@ -619,7 +632,18 @@ ark_doctor_audit() {
 
 	# 6. Checagem de Hardware Offload vs Capacidade do Silicio
 	flow_offload_hw="$(uci -q get firewall.@defaults[0].flow_offloading_hw || echo 0)"
-	if [ "$flow_offload_hw" = "1" ] && [ "$has_ppe" = "0" ]; then
+	if [ "$flow_offload_hw" = "1" ] && command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; then
+		if [ "$auto_fix" = 1 ]; then
+			uci -q set firewall.@defaults[0].flow_offloading=0
+			uci -q set firewall.@defaults[0].flow_offloading_hw=0
+			uci commit firewall
+			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			fixes_applied=$((fixes_applied + 1))
+			add_check "Hardware Offload em Silicio" "FIXED" "Qualcomm qca-nss-ecm gerencia o offload nativo. flow_offloading_hw corrigido para 0 para evitar conflito com xt_FLOWOFFLOAD."
+		else
+			add_check "Hardware Offload em Silicio" "WARN" "flow_offloading_hw ativado em firmware Qualcomm QSDK com qca-nss-ecm (conflito potencial com offload nativo ECM/PPE)."
+		fi
+	elif [ "$flow_offload_hw" = "1" ] && [ "$has_ppe" = "0" ]; then
 		if [ "$auto_fix" = 1 ]; then
 			uci -q set firewall.@defaults[0].flow_offloading_hw=0
 			uci commit firewall

@@ -237,9 +237,18 @@ fi
 # 1. Repara switch_vlan 2 caso tenha sido gravada com '02 0t' em vez de '5 0t'
 # 2. Remove secoes config device (eth0 / eth0.X com type=8021q) que conflitam com a VLAN implicita do switch0 no netifd
 # 3. Remove device_mtu=1508 caso o driver Ethernet do kernel (ex: ag71xx hw max 1500) rejeite Baby Jumbo
-[ -f /usr/lib/ark/common.sh ] && . /usr/lib/ark/common.sh
+[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh"
 
-if command -v swconfig >/dev/null 2>&1 && swconfig dev switch0 show >/dev/null 2>&1; then
+_ark_skip_legacy_sw0=0
+if command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm; then
+	_ark_skip_legacy_sw0=1
+elif command -v ark_is_predator_t7 >/dev/null 2>&1 && ark_is_predator_t7; then
+	_ark_skip_legacy_sw0=1
+elif command -v swconfig >/dev/null 2>&1 && swconfig dev switch1 show >/dev/null 2>&1; then
+	_ark_skip_legacy_sw0=1
+fi
+
+if [ "$_ark_skip_legacy_sw0" != "1" ] && command -v swconfig >/dev/null 2>&1 && swconfig dev switch0 show >/dev/null 2>&1; then
 	net_fixed=0
 	board_wan_ports="$(command -v ark_board_switch_role_ports >/dev/null 2>&1 && ark_board_switch_role_ports wan || echo '5 0t')"
 	board_wan_p="$(command -v ark_board_switch_wan_port >/dev/null 2>&1 && ark_board_switch_wan_port || echo '5')"
@@ -386,11 +395,11 @@ if [ "$active_wans_cnt" -lt 2 ] && [ "$(uci -q get equipe_dashboard.ipv6.mode)" 
 fi
 
 # Higieniza filas SQM/CAKE em conformidade com sqm.sh e doctor.sh (diffserv4 + wash + memlimit proporcional à RAM)
-if [ -f /etc/config/sqm ]; then
+if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
 	sqm_mod=0
 	sqm_is_on=0
-	if [ -f /usr/lib/ark/common.sh ]; then
-		. /usr/lib/ark/common.sh
+	if [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh"
 	fi
 	if command -v ark_cake_memlimit >/dev/null 2>&1; then
 		_mlim="$(ark_cake_memlimit)"
@@ -426,9 +435,11 @@ if [ -f /etc/config/sqm ]; then
 		else
 			_in_rtt="rtt 100ms"
 		fi
+		_sq_qsdk_ecm=0
+		command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm && _sq_qsdk_ecm=1
 		cur_iq="$(uci -q get "sqm.$sq.iqdisc_opts")"
 		if [ -n "$cur_iq" ]; then
-			if { [ "$_sq_is_gigabit" = "0" ] && printf '%s' "$cur_iq" | grep -qw 'besteffort'; } || printf '%s' "$cur_iq" | grep -q 'rtt 50ms' || ! printf '%s' "$cur_iq" | grep -qE '(^| )(rtt|regional|metro|lan|datacentre)( |$)' || ! printf '%s' "$cur_iq" | grep -q "memlimit $_mlim"; then
+			if { [ "$_sq_is_gigabit" = "0" ] && printf '%s' "$cur_iq" | grep -qw 'besteffort'; } || printf '%s' "$cur_iq" | grep -q 'rtt 50ms' || ! printf '%s' "$cur_iq" | grep -qE '(^| )(rtt|regional|metro|lan|datacentre)( |$)' || ! printf '%s' "$cur_iq" | grep -q "memlimit $_mlim" || { [ "$_sq_qsdk_ecm" = "1" ] && ! printf '%s' "$cur_iq" | grep -qw 'no-split-gso'; }; then
 				if [ "$_sq_is_gigabit" = "0" ]; then
 					cur_iq="$(printf '%s' "$cur_iq" | sed 's/\bbesteffort\b/diffserv4/g; s/rtt 50ms/'"$_in_rtt"'/g')"
 				else
@@ -440,6 +451,9 @@ if [ -f /etc/config/sqm ]; then
 				printf '%s' "$cur_iq" | grep -qw 'wash' || cur_iq="$cur_iq wash"
 				if [ "$_sq_is_gigabit" = "0" ]; then
 					printf '%s' "$cur_iq" | grep -qw 'ingress' || cur_iq="$cur_iq ingress"
+				fi
+				if [ "$_sq_qsdk_ecm" = "1" ]; then
+					printf '%s' "$cur_iq" | grep -qw 'no-split-gso' || cur_iq="$cur_iq no-split-gso"
 				fi
 				if printf '%s' "$cur_iq" | grep -q 'memlimit'; then
 					cur_iq="$(printf '%s' "$cur_iq" | sed "s/memlimit [0-9]*[kKmMgGbB]*/memlimit $_mlim/g")"
@@ -453,11 +467,14 @@ if [ -f /etc/config/sqm ]; then
 		fi
 		cur_eq="$(uci -q get "sqm.$sq.eqdisc_opts")"
 		if [ -n "$cur_eq" ]; then
-			if printf '%s' "$cur_eq" | grep -q 'rtt 50ms' || ! printf '%s' "$cur_eq" | grep -qw 'wash' || ! printf '%s' "$cur_eq" | grep -q "memlimit $_mlim"; then
+			if printf '%s' "$cur_eq" | grep -q 'rtt 50ms' || ! printf '%s' "$cur_eq" | grep -qw 'wash' || ! printf '%s' "$cur_eq" | grep -q "memlimit $_mlim" || { [ "$_sq_qsdk_ecm" = "1" ] && ! printf '%s' "$cur_eq" | grep -qw 'no-split-gso'; }; then
 				cur_eq="$(printf '%s' "$cur_eq" | sed 's/rtt 50ms//g')"
 				printf '%s' "$cur_eq" | grep -qw 'nat' || cur_eq="$cur_eq nat"
 				printf '%s' "$cur_eq" | grep -qw 'dual-srchost' || cur_eq="$cur_eq dual-srchost"
 				printf '%s' "$cur_eq" | grep -qw 'wash' || cur_eq="$cur_eq wash"
+				if [ "$_sq_qsdk_ecm" = "1" ]; then
+					printf '%s' "$cur_eq" | grep -qw 'no-split-gso' || cur_eq="$cur_eq no-split-gso"
+				fi
 				if printf '%s' "$cur_eq" | grep -q 'memlimit'; then
 					cur_eq="$(printf '%s' "$cur_eq" | sed "s/memlimit [0-9]*[kKmMgGbB]*/memlimit $_mlim/g")"
 				else

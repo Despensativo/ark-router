@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.31
+
+- **Atualização Incremental v2.2.31 (06/12/2026)**:
+  - Paridade OpenWrt 19.07/fw3 (limites hashlimit, prioridade MAC CONNMARK, offload híbrido, PADT POSIX, archive.openwrt.org e polimento visual LuCI 19.07) + blindagem anti-bootloop completa para Qualcomm QSDK / Acer Predator Connect T7 (mld-wifi0, coldboot probe lock DNR-03, PCIe ASPM/QCN9224, IRQ EDMA, EEE eth0 DNR-08, isolamento qca-nss-ecm vs xt_FLOWOFFLOAD, proteção ABI openwrt_base, switch1, no-split-gso e VAPs/Admin no Ark Setup)
+
 ## 2.2.30
 
 - **Atualização Incremental v2.2.30 (05/12/2026)**:

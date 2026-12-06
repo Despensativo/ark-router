@@ -694,6 +694,16 @@ ark_hw_tune_irq_affinity() {
 		esac
 	done
 
+	# Blindagem Qualcomm QSDK / NSS / ECM (IPQ5332 / Acer Predator T7):
+	# Preserva a afinidade nativa EDMA/NSS/PPE-DS/QCN9224 do kernel QSDK; concentrar todas as IRQs
+	# ath*/qca* em 1 unico core (CPU2) pode causar starvation de aneis MHI/REO ou soft-lockup sob boot/carga.
+	if command -v ark_has_qsdk_ecm >/dev/null 2>&1; then
+		ark_has_qsdk_ecm && return 0
+	elif [ -d "${root_prefix}/sys/module/qca_nss_ecm" ] || [ -d "${root_prefix}/sys/kernel/debug/ecm" ] || \
+	     grep -q "qcawificfg80211" "${root_prefix}/etc/config/wireless" 2>/dev/null; then
+		return 0
+	fi
+
 	# Count Ethernet IRQs to detect true Multi-Queue RSS NICs (> 2 Ethernet queues)
 	eth_irq_count="$(awk -v ubdf="$usb_nic_bdfs" '
 		/ethernet|mtk_eth|edma|nss|igb|igc|i225|ixgbe|i40e|e1000|r8169|r8125|r8126|virtio|mlx|bnxt|sfc/ || $NF ~ /^(eth|enp|eno|ens)[0-9]/ { c++; next }
@@ -848,18 +858,43 @@ ark_hw_tune_usb_nic() {
 # (opt-out via equipe_dashboard.tuning.power_save='1'; preserves USB mass-storage drives for hd-idle)
 ark_hw_disable_power_saving() {
 	local root_prefix="${ARK_ROOT:-}"
-	local ps_cfg pci_d pci_cls ndev ifn udev bclass sub is_mass is_usb_net mod_file
+	local ps_cfg pci_d pci_cls pci_ven ndev ifn udev bclass sub is_mass is_usb_net mod_file
+	local _is_qsdk_ecm=0 _is_qca_wifi=0 _is_t7=0
 
 	ps_cfg="$(_ark_hw_uci get equipe_dashboard.tuning.power_save || echo '0')"
 	[ "$ps_cfg" = "1" ] && return 0
 
+	if command -v ark_has_qsdk_ecm >/dev/null 2>&1; then
+		ark_has_qsdk_ecm && _is_qsdk_ecm=1
+	elif [ -d "${root_prefix}/sys/module/qca_nss_ecm" ] || [ -d "${root_prefix}/sys/kernel/debug/ecm" ] || \
+	     grep -q "qcawificfg80211" "${root_prefix}/etc/config/wireless" 2>/dev/null; then
+		_is_qsdk_ecm=1
+	fi
+	if command -v ark_has_qca_wifi >/dev/null 2>&1; then
+		ark_has_qca_wifi && _is_qca_wifi=1
+	elif grep -q "qcawificfg80211" "${root_prefix}/etc/config/wireless" 2>/dev/null || [ -x "${root_prefix}/usr/sbin/cfg80211tool" ]; then
+		_is_qca_wifi=1
+	fi
+	if command -v ark_is_predator_t7 >/dev/null 2>&1; then
+		ark_is_predator_t7 && _is_t7=1
+	elif grep -qiE 'predator[- ]connect[- ]t7|predator.*t7' "${root_prefix}/tmp/sysinfo/model" "${root_prefix}/tmp/sysinfo/board_name" "${root_prefix}/tmp/model" 2>/dev/null || \
+	     grep -q '^T7_' "${root_prefix}/etc/version" 2>/dev/null; then
+		_is_t7=1
+	fi
+
 	# 1. PCIe ASPM policy & runtime PM for Network/Wireless PCI functions (0x02*)
-	if [ -w "${root_prefix}/sys/module/pcie_aspm/parameters/policy" ]; then
+	# Blindagem Qualcomm QCN9224/QSDK: alterar ASPM/power/control durante handshake MHI/WCSS causa Fatal Error / Kernel Panic.
+	if [ "$_is_qsdk_ecm" != "1" ] && [ -w "${root_prefix}/sys/module/pcie_aspm/parameters/policy" ]; then
 		echo performance > "${root_prefix}/sys/module/pcie_aspm/parameters/policy" 2>/dev/null || true
 	fi
 	for pci_d in "${root_prefix}/sys/bus/pci/devices"/*; do
 		[ -d "$pci_d" ] || continue
 		pci_cls="$(cat "$pci_d/class" 2>/dev/null || echo '')"
+		pci_ven="$(cat "$pci_d/vendor" 2>/dev/null || echo '')"
+		case "$pci_ven" in
+			0x17cb|0x17CB) continue ;;
+		esac
+		[ "$_is_qsdk_ecm" = "1" ] && continue
 		case "$pci_cls" in
 			0x02*)
 				[ -w "$pci_d/power/control" ] && echo on > "$pci_d/power/control" 2>/dev/null || true
@@ -869,12 +904,14 @@ ark_hw_disable_power_saving() {
 	done
 
 	# 2. Runtime PM off on physical network & Wi-Fi netdevs
-	for ndev in "${root_prefix}/sys/class/net"/*; do
-		[ -d "$ndev" ] || continue
-		ifn="${ndev##*/}"
-		case "$ifn" in lo|br-*|ifb*|veth*) continue ;; esac
-		[ -w "$ndev/device/power/control" ] && echo on > "$ndev/device/power/control" 2>/dev/null || true
-	done
+	if [ "$_is_qsdk_ecm" != "1" ]; then
+		for ndev in "${root_prefix}/sys/class/net"/*; do
+			[ -d "$ndev" ] || continue
+			ifn="${ndev##*/}"
+			case "$ifn" in lo|br-*|ifb*|veth*) continue ;; esac
+			[ -w "$ndev/device/power/control" ] && echo on > "$ndev/device/power/control" 2>/dev/null || true
+		done
+	fi
 
 	# 3. USB autosuspend off for host controllers, hubs (09), and USB NIC/Wi-Fi adapters
 	for udev in "${root_prefix}/sys/bus/usb/devices"/*; do
@@ -909,7 +946,8 @@ ark_hw_disable_power_saving() {
 	done
 
 	# 4. Wi-Fi nl80211 power_save off + Intel iwlwifi/iwlmvm low-latency kmodloader persistence
-	if command -v iw >/dev/null 2>&1; then
+	# Em Qualcomm QSDK (qcawificfg80211), pular iw dev set power_save off para evitar deadlock State D no coldboot (DNR-03).
+	if [ "$_is_qca_wifi" != "1" ] && command -v iw >/dev/null 2>&1; then
 		for ndev in "${root_prefix}/sys/class/net"/*; do
 			[ -d "$ndev" ] || continue
 			ifn="${ndev##*/}"
@@ -936,10 +974,12 @@ ark_hw_disable_power_saving() {
 	fi
 
 	# 5. Disable IEEE 802.3az Energy Efficient Ethernet (EEE) only when currently enabled
+	# Blindagem Acer Predator Connect T7 (DNR-08): a PHY 2.5G dedicada da WAN (eth0) nao suporta toggle EEE via ethtool.
 	if command -v ethtool >/dev/null 2>&1; then
 		for ndev in "${root_prefix}/sys/class/net"/*; do
 			[ -d "$ndev" ] || continue
 			ifn="${ndev##*/}"
+			[ "$_is_t7" = "1" ] && [ "$ifn" = "eth0" ] && continue
 			case "$ifn" in
 				eth*|lan*|en*|igb*|igc*|ixgbe*)
 					if ethtool --show-eee "$ifn" 2>/dev/null | grep -q "EEE status: enabled"; then

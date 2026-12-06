@@ -33,7 +33,7 @@ function tmLoadCss() {
 	if (typeof document === 'undefined') return;
 	const head = document.head || document.querySelector('head') || document.documentElement;
 	if (!head || document.querySelector('link[href*="equipe-dashboard/telemetry.css"]')) return;
-	const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : '2.2.30';
+	const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : '2.2.31';
 	const href = ((typeof L !== 'undefined' && L.resource) ? L.resource('view/equipe-dashboard/telemetry.css') : '/luci-static/resources/view/equipe-dashboard/telemetry.css') + '?v=' + ver;
 	const link = document.createElement('link');
 	link.rel = 'stylesheet';
@@ -52,7 +52,7 @@ function tmLoadLanguage(lang) {
 	if (typeof document === 'undefined') return Promise.resolve();
 	return new Promise(function(resolve) {
 		const s = document.createElement('script');
-		const ver = window.ARK_ASSET_REV || window.ARK_BUILD_VERSION || '2.2.30';
+		const ver = window.ARK_ASSET_REV || window.ARK_BUILD_VERSION || '2.2.31';
 		const srcBase = (typeof L !== 'undefined' && L.resource) ? L.resource('view/equipe-dashboard/i18n.' + normalized + '.js') : ('/luci-static/resources/view/equipe-dashboard/i18n.' + normalized + '.js');
 		s.type = 'text/javascript';
 		s.src = srcBase + '?v=' + ver;

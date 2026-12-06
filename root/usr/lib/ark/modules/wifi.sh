@@ -329,7 +329,7 @@ wifi_qca_apply_roaming_tuning() {
 	done
 	uci commit wireless 2>/dev/null || true
 
-	if command -v cfg80211tool >/dev/null 2>&1; then
+	if command -v cfg80211tool >/dev/null 2>&1 && { ! command -v ark_qca_coldboot_busy >/dev/null 2>&1 || ! ark_qca_coldboot_busy; }; then
 		local r6="$(wifi_radio_6g)"
 		[ -n "$r6" ] || r6="wifi2"
 		if [ -d "/sys/class/net/$r6" ]; then
@@ -518,6 +518,26 @@ wifi_mlo_toggle() {
 	mld_sec="mld0"
 
 	if [ "$target" = "1" ] || [ "$target" = "on" ] || [ "$target" = "enable" ]; then
+		# Blindagem Qualcomm QSDK (DNR-05: mlo_mbssid=0): ativar MLO quando ja existem multiplos VAPs
+		# ativos no mesmo radio QCA causa 'MLO peer create failed' / kernel panic no QCN9224.
+		if command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; then
+			local _q_rad _q_cnt _q_if _q_dev _q_dis
+			for _q_rad in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'); do
+				_q_cnt=0
+				for _q_if in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+					_q_dev="$(uci -q get "wireless.$_q_if.device" 2>/dev/null || true)"
+					[ "$_q_dev" = "$_q_rad" ] || continue
+					[ "$(uci -q get "wireless.$_q_if.mode" 2>/dev/null || echo ap)" = "ap" ] || continue
+					_q_dis="$(uci -q get "wireless.$_q_if.disabled" 2>/dev/null || echo 0)"
+					[ "$_q_dis" = "1" ] && continue
+					_q_cnt=$((_q_cnt + 1))
+				done
+				if [ "$_q_cnt" -gt 1 ]; then
+					echo "MLO bloqueado em Qualcomm QSDK (mlo_mbssid=0): radio $_q_rad possui $_q_cnt VAPs ativos; desative VAPs secundarios antes de habilitar MLO." >&2
+					return 2
+				fi
+			done
+		fi
 		if [ "$(uci -q get wireless.$mld_sec)" != "wifi-mld" ]; then
 			uci -q set wireless.$mld_sec=wifi-mld
 			uci -q set wireless.$mld_sec.mode='ap'
@@ -548,7 +568,9 @@ wifi_mlo_toggle() {
 			esac
 		done
 		uci commit wireless
-		(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+		if ! command -v ark_qca_coldboot_busy >/dev/null 2>&1 || ! ark_qca_coldboot_busy; then
+			(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+		fi
 		echo 'enabled'
 	else
 		uci -q set wireless.$mld_sec.disabled='1'
@@ -556,7 +578,9 @@ wifi_mlo_toggle() {
 			[ "$(uci -q get wireless.$iface.mld)" = "$mld_sec" ] && uci -q delete wireless.$iface.mld
 		done
 		uci commit wireless
-		(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+		if ! command -v ark_qca_coldboot_busy >/dev/null 2>&1 || ! ark_qca_coldboot_busy; then
+			(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+		fi
 		echo 'disabled'
 	fi
 }
