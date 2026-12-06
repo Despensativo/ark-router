@@ -6,6 +6,12 @@ function arkEscapeHtml(val){
 		.replace(/"/g, '&quot;')
 		.replace(/'/g, '&#39;');
 }
+function _arkDictLookup(dict, key) {
+	if (typeof arkI18nLookup === 'function') return arkI18nLookup(dict, key);
+	if (!dict || key == null || !Object.prototype.hasOwnProperty.call(dict, key)) return undefined;
+	const v = dict[key];
+	return typeof v === 'string' && v ? v : undefined;
+}
 function translateText(value){
 	let s=String(value==null?'':value);
 	if (dashboardLanguage === 'pt-br' || !s) return s;
@@ -24,11 +30,12 @@ function translateText(value){
 	const normTrimmed = trimmed.replace(/\u2011/g, '-');
 
 	if (dashboardLanguage === 'en') {
-		if (EN[s]) return EN[s];
-		if (EN[trimmed]) return lead + EN[trimmed] + trail;
-		if (EN[normTrimmed]) return lead + EN[normTrimmed] + trail;
-		if (iconPrefix && EN[coreText]) return lead + iconPrefix + EN[coreText] + trail;
-		if (iconPrefix && EN[normCore]) return lead + iconPrefix + EN[normCore] + trail;
+		let hit;
+		if ((hit = _arkDictLookup(EN, s))) return hit;
+		if ((hit = _arkDictLookup(EN, trimmed))) return lead + hit + trail;
+		if ((hit = _arkDictLookup(EN, normTrimmed))) return lead + hit + trail;
+		if (iconPrefix && (hit = _arkDictLookup(EN, coreText))) return lead + iconPrefix + hit + trail;
+		if (iconPrefix && (hit = _arkDictLookup(EN, normCore))) return lead + iconPrefix + hit + trail;
 		s=s.replace(/^Total recebido: /,'Total received: ').replace(/^Total enviado: /,'Total sent: ').replace(/^Pico /,'Peak ').replace(/ amostras • /,' samples • ').replace(/ amostra • /,' sample • ').replace(/ até agora$/,' to now');
 		s=s.replace(/ conectado(s)?$/,' connected').replace(/ conectado(s)? no Wi-Fi$/,' connected on Wi-Fi').replace(/ neste ponto • /,' on this node • ').replace(/ na rede$/,' on network').replace(/ no Wi-Fi$/,' on Wi-Fi').replace(/Canal /g,'Channel ').replace(/ • automático/g,' • automatic').replace(/ • manual/g,' • manual').replace(/ • ocupação /g,' • occupancy ').replace(/^Ruído:/,'Noise:').replace(/ visitantes$/,' guests').replace(/ ATIVA$/,' ACTIVE').replace(/ ATIVAS$/,' ACTIVE');
 		s=s.replace(/^Ligado • /,'On • ').replace(/^Desligado • /,'Off • ').replace(/ canais definidos manualmente/,' manually selected channels').replace(/ o roteador escolhe os canais/,' the router selects channels');
@@ -60,11 +67,12 @@ function translateText(value){
 		return s;
 	}
 	if (dashboardLanguage === 'es') {
-		if (ES[s]) return ES[s];
-		if (ES[trimmed]) return lead + ES[trimmed] + trail;
-		if (ES[normTrimmed]) return lead + ES[normTrimmed] + trail;
-		if (iconPrefix && ES[coreText]) return lead + iconPrefix + ES[coreText] + trail;
-		if (iconPrefix && ES[normCore]) return lead + iconPrefix + ES[normCore] + trail;
+		let hit;
+		if ((hit = _arkDictLookup(ES, s))) return hit;
+		if ((hit = _arkDictLookup(ES, trimmed))) return lead + hit + trail;
+		if ((hit = _arkDictLookup(ES, normTrimmed))) return lead + hit + trail;
+		if (iconPrefix && (hit = _arkDictLookup(ES, coreText))) return lead + iconPrefix + hit + trail;
+		if (iconPrefix && (hit = _arkDictLookup(ES, normCore))) return lead + iconPrefix + hit + trail;
 		s=s.replace(/^Total recebido: /,'Total recibido: ').replace(/^Total enviado: /,'Total enviado: ').replace(/^Pico /,'Pico ').replace(/ amostras • /,' muestras • ').replace(/ amostra • /,' muestra • ').replace(/ até agora$/,' hasta ahora');
 		s=s.replace(/ conectado(s)?$/,' conectado(s)').replace(/ conectado(s)? no Wi-Fi$/,' conectado(s) en Wi-Fi').replace(/ neste ponto • /,' en este nodo • ').replace(/ na rede$/,' en red').replace(/ no Wi-Fi$/,' en Wi-Fi').replace(/Canal /g,'Canal ').replace(/ • automático/g,' • automático').replace(/ • manual/g,' • manual').replace(/ • ocupação /g,' • ocupación ').replace(/^Ruído:/,'Ruido:').replace(/ visitantes$/,' invitados').replace(/ ATIVA$/,' ACTIVA').replace(/ ATIVAS$/,' ACTIVAS');
 		s=s.replace(/^Ligado • /,'Encendido • ').replace(/^Desligado • /,'Apagado • ').replace(/ canais definidos manualmente/,' canales seleccionados manualmente').replace(/ o roteador escolhe os canais/,' el router elige los canales');
@@ -119,7 +127,7 @@ function translateAttributes(el){
 function translateTree(root){
 	if(dashboardLanguage==='pt-br'||!root)return;
 	if(root.nodeType===Node.TEXT_NODE){
-		if(!root.parentNode||!/^(SCRIPT|STYLE|CODE)$/.test(root.parentNode.nodeName)){
+		if(!root.parentNode||!/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(root.parentNode.nodeName)){
 			const v=translateText(root.nodeValue);
 			if(v!==root.nodeValue)root.nodeValue=v;
 		}
@@ -128,14 +136,14 @@ function translateTree(root){
 	if(root.nodeType===Node.ELEMENT_NODE){
 		translateAttributes(root);
 		if(root.querySelectorAll){
-			const tagged=root.querySelectorAll('[title],[placeholder],[aria-label]');
+			const tagged=root.querySelectorAll('[title],[placeholder],[aria-label],input[type="button"],input[type="submit"],input[type="reset"]');
 			for(let i=0;i<tagged.length;i++)translateAttributes(tagged[i]);
 		}
 	}
 	const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
 	let n;
 	while((n=walker.nextNode())){
-		if(n.parentNode&&/^(SCRIPT|STYLE|CODE)$/.test(n.parentNode.nodeName))continue;
+		if(n.parentNode&&/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(n.parentNode.nodeName))continue;
 		const v=translateText(n.nodeValue);
 		if(v!==n.nodeValue)n.nodeValue=v;
 	}
@@ -148,6 +156,7 @@ function enableTranslation(){
 		records.forEach(function(r){
 			r.addedNodes.forEach(function(n){translateTree(n);});
 			if(r.type==='characterData'&&r.target){
+				if(r.target.parentNode&&/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(r.target.parentNode.nodeName))return;
 				const v=translateText(r.target.nodeValue);
 				if(v!==r.target.nodeValue)r.target.nodeValue=v;
 			}
@@ -258,11 +267,17 @@ function isPollingSuppressed() {
 function forceReleaseMutationLock(reason) {
 	if (typeof window === 'undefined' || !window._arkTxState) return;
 	const st = window._arkTxState;
+	const now = Date.now();
 	st.activeCount = 0;
 	st.currentCmd = null;
 	st.startedAt = 0;
 	st.reloadPending = false;
-	st.cooldownUntil = Date.now() + 800;
+	// L6A-P1-04: preservar cooldown ativo de mutacao real (nao sobrescrever nem estender)
+	if (!st.cooldownUntil || st.cooldownUntil <= now) {
+		if (reason && reason !== 'completed' && reason !== 'manual_escape') {
+			st.cooldownUntil = now + 800;
+		}
+	}
 	if (st.watchdogTimer) { window.clearTimeout(st.watchdogTimer); st.watchdogTimer = null; }
 	if (st.escapeTimer) { window.clearTimeout(st.escapeTimer); st.escapeTimer = null; }
 	if (typeof document !== 'undefined' && document.body) {
@@ -287,10 +302,11 @@ function classifyArkMutation(cmd, args) {
 	}
 	if (
 		!act ||
-		/(-status|-status-.*|-get|-list|-check|-audit|-info|-discover|-fingerprints|-stations|-processes|-logs|-log|-telemetry|-qr)$/.test(act) ||
+		/(-status|-status-.*|-get|-list|-check|-audit|-info|-discover|-fingerprints|-stations|-processes|-logs|-log|-telemetry|-qr|-stage)$/.test(act) ||
 		/^(features|fast-targets|doctor-run|card-state-save|starlink-telemetry|autowan-can-convert|autowan-can-convert-wan|speedify-user|led-detect-topology|led-calibrate-curves|update-wan-led|update-led-alert|nat-stun-probe)$/.test(act) ||
 		/^netwatch-(status|history|export|probe-once|start|stop|clear|config-set|flush)$/.test(act) ||
 		/^speedtest-(status|result|start|stop)$/.test(act) ||
+		(act === 'ksmbd-disk-action' && sub === 'format-prepare') ||
 		/^(status|get|list|check|scan|discover|audit|info)$/.test(sub)
 	) {
 		return { readOnly: true };
@@ -603,15 +619,14 @@ function checkControlResult(res, fallbackErrorMsg) {
 		throw new Error((fallbackErrorMsg ? fallbackErrorMsg + ': ' : '') + detail);
 	}
 	if (typeof res.stdout === 'string' && res.stdout.trim().charAt(0) === '{') {
+		let parsed = null;
 		try {
-			const j = JSON.parse(res.stdout.trim());
-			if (j && (j.ok === false || j.status === 'error' || j.error)) {
-				throw new Error(j.error || j.message || fallbackErrorMsg || 'Erro retornado pelo roteador.');
-			}
-		} catch(e) {
-			if (e.message && (e.message.indexOf('Erro retornado') !== -1 || (fallbackErrorMsg && e.message.indexOf(fallbackErrorMsg) !== -1))) {
-				throw e;
-			}
+			parsed = JSON.parse(res.stdout.trim());
+		} catch (e) {
+			parsed = null;
+		}
+		if (parsed && (parsed.ok === false || parsed.status === 'error' || parsed.error)) {
+			throw new Error(parsed.error || parsed.message || fallbackErrorMsg || 'Erro retornado pelo roteador.');
 		}
 	}
 	return res;

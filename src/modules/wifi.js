@@ -154,7 +154,7 @@ const wifiMethods = {
 		const second=E('input',{type:'password',class:'cbi-input-text',placeholder:'Repita a nova senha',maxlength:63,autocomplete:'new-password',style:'width:100%;margin-top:10px'});
 		const show=E('input',{type:'checkbox'});
 		show.addEventListener('change',function(){first.type=second.type=show.checked?'text':'password';});
-		ui.showModal('Alterar senha — '+ssid,[
+		ui.showModal('Alterar senha — ' + arkEscapeHtml(ssid), [
 			E('p',{},['A nova senha será aplicada ao 2,4 e ao 5 GHz desta rede.']),
 			first,second,
 			E('label',{class:'ex-show-password'},[show,E('span',{},['Mostrar senha digitada'])]),
@@ -2297,16 +2297,17 @@ const wifiMethods = {
 				isMeshActive ? E('button', {
 					class: 'btn cbi-button cbi-button-reset',
 					click: L.bind(function(ev) {
-						ev.currentTarget.disabled = true;
-						ev.currentTarget.textContent = 'Desativando Mesh…';
+						const btn = ev.currentTarget;
+						btn.disabled = true;
+						btn.textContent = 'Desativando Mesh…';
 						return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-mesh-set', '0'])
 							.then(checkControlResult)
 							.then(function() {
 								ui.hideModal();
 								reloadSoon('Enlace Mesh desativado. Reiniciando rádio…', 1500);
 							}).catch(function(e) {
-								ev.currentTarget.disabled = false;
-								ev.currentTarget.textContent = 'Desativar Enlace Mesh';
+								btn.disabled = false;
+								btn.textContent = 'Desativar Enlace Mesh';
 								ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
 							});
 					}, this)

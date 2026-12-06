@@ -4,11 +4,17 @@
 		"read": {
 			"file": {
 				"/usr/libexec/ark-theme-ro": [ "exec" ]
+			},
+			"ubus": {
+				"file": [ "exec" ]
 			}
 		},
 		"write": {
 			"file": {
-				"/usr/sbin/equipe-dashboard-control": [ "exec" ]
+				"/usr/libexec/ark-theme-led": [ "exec" ]
+			},
+			"ubus": {
+				"file": [ "exec" ]
 			}
 		}
 	}

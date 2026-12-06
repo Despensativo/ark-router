@@ -28,10 +28,9 @@ start_service() {
 }
 
 stop_service() {
-	logger -t "starlink-telemetry" "Parando serviço de telemetria e sincronizando buffer para flash..."
-	if [ -x /usr/sbin/starlink-telemetry-daemon ]; then
-		/usr/sbin/starlink-telemetry-daemon flush 2>/dev/null || true
-	fi
+	# L5B-P0-302: rc.common executa stop_service() ANTES de procd_kill (SIGTERM).
+	# Não chamar flush aqui evita corrida com o handler on_exit() do daemon; o SIGTERM realiza o único flush atômico com merge.
+	logger -t "starlink-telemetry" "Parando serviço de telemetria (flush atômico delegado ao handler SIGTERM do daemon)..."
 }
 
 service_triggers() {

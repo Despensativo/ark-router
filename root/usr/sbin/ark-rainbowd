@@ -5,17 +5,21 @@
 
 # If ucode is available (OpenWrt 23.05+), delegate to native uloop daemon (0% CPU, 0 subshell forks)
 if [ -z "${ARK_TEST_FORCE_SH:-}" ] && command -v ucode >/dev/null 2>&1; then
-	if [ -f "/usr/lib/ark/ark-rainbowd.uc" ]; then
-		exec ucode /usr/lib/ark/ark-rainbowd.uc "$@"
-	elif [ -n "${ARK_ROOT:-}" ] && [ -f "${ARK_ROOT}/usr/lib/ark/ark-rainbowd.uc" ]; then
-		exec ucode "${ARK_ROOT}/usr/lib/ark/ark-rainbowd.uc" "$@"
+	_uc_script=""
+	if [ -n "${ARK_ROOT:-}" ] && [ -f "${ARK_ROOT}/usr/lib/ark/ark-rainbowd.uc" ]; then
+		_uc_script="${ARK_ROOT}/usr/lib/ark/ark-rainbowd.uc"
+	elif [ -f "/usr/lib/ark/ark-rainbowd.uc" ]; then
+		_uc_script="/usr/lib/ark/ark-rainbowd.uc"
+	fi
+	if [ -n "$_uc_script" ] && ucode -e 'require("fs"); require("uloop"); require("uci");' >/dev/null 2>&1; then
+		exec ucode "$_uc_script" "$@"
 	fi
 fi
 
 trap 'exit 0' TERM INT HUP QUIT
 
 _get_led_sys() {
-	if [ -n "${ARK_ROOT}" ] && [ -d "${ARK_ROOT}/sys/class/leds" ]; then
+	if [ -n "${ARK_ROOT:-}" ] && [ -d "${ARK_ROOT}/sys/class/leds" ]; then
 		printf '%s' "${ARK_ROOT}/sys/class/leds"
 	else
 		printf '/sys/class/leds'
@@ -192,17 +196,29 @@ _sleep_step() {
 	fi
 }
 
-# Configura nó de hardware uma única vez antes de iniciar a rotação de espectro
-if [ -n "$TARGET_RGB_MULTI" ]; then
-	echo default-on > "$LED_BASE/$TARGET_RGB_MULTI/trigger" 2>/dev/null || true
-	echo 255 > "$LED_BASE/$TARGET_RGB_MULTI/brightness" 2>/dev/null || true
-fi
+[ -n "$TARGET_AW" ] || [ -n "$TARGET_RGB_MULTI" ] || exit 0
+
+_hw_init_done=0
 
 while true; do
-	local_enabled="$(uci -q get system.led_status.enabled || echo 1)"
-	local_effect="$(uci -q get system.led_status.effect || echo rainbow)"
+	local_enabled="$(uci -q get system.led_status.enabled 2>/dev/null || echo 1)"
+	local_effect="$(uci -q get system.led_status.effect 2>/dev/null || true)"
 	if [ "$local_enabled" = "0" ] || [ "$local_effect" != "rainbow" ]; then
 		break
+	fi
+
+	# Configura nó de hardware uma única vez SOMENTE após validar UCI enabled/effect (proteção Modo Noturno)
+	if [ "$_hw_init_done" = "0" ]; then
+		_hw_init_done=1
+		if [ -n "$TARGET_RGB_MULTI" ]; then
+			_max_br=255
+			if [ -r "$LED_BASE/$TARGET_RGB_MULTI/max_brightness" ]; then
+				read -r _max_br < "$LED_BASE/$TARGET_RGB_MULTI/max_brightness" 2>/dev/null || _max_br=255
+				case "$_max_br" in ''|*[!0-9]*|0) _max_br=255 ;; esac
+			fi
+			echo default-on > "$LED_BASE/$TARGET_RGB_MULTI/trigger" 2>/dev/null || true
+			echo "$_max_br" > "$LED_BASE/$TARGET_RGB_MULTI/brightness" 2>/dev/null || true
+		fi
 	fi
 
 	local_speed="$(uci -q get system.led_status.speed || echo normal)"

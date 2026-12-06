@@ -2,21 +2,70 @@
 # ARK Router - Serviço Procd de Monitoramento Contínuo ICMP/UDP (NetWatch)
 
 USE_PROCD=1
-START=97
-STOP=12
+START=99
+# F0-P1-02: Executar flush de telemetria em USB (K04) ANTES de K05ark-safe-shutdown remontar USB ro
+STOP=04
+
+_ark_netwatch_clock_ready() {
+	local now_ts="$1" root_p="${ARK_ROOT:-}" up_raw="" up_sec="" saved_epoch=""
+	case "$now_ts" in ''|*[!0-9]*) return 1 ;; esac
+	# Relógio anterior a 2024 indica ausência de sincronização NTP.
+	[ "$now_ts" -ge 1704067200 ] || return 1
+	# Marcador explícito de NTP sincronizado libera avaliação imediata.
+	if [ -f "${root_p}/tmp/ark-ntp-synced" ] || [ -f "${root_p}/var/state/ntp_synced" ]; then
+		return 0
+	fi
+	# Janela inicial de boot (< 120s) antes de S98sysntpd sincronizar:
+	# evita que relógio adiantado por S00sysfixtime desative permanentemente o NetWatch.
+	if [ -r "${root_p}/proc/uptime" ]; then
+		up_raw=""
+		read -r up_raw _ < "${root_p}/proc/uptime" 2>/dev/null || true
+		up_sec="${up_raw%%.*}"
+		case "$up_sec" in
+			''|*[!0-9]*) ;;
+			*) [ "$up_sec" -lt 120 ] && return 1 ;;
+		esac
+	fi
+	if [ -r "${root_p}/etc/ark-clock.epoch" ]; then
+		saved_epoch=""
+		read -r saved_epoch < "${root_p}/etc/ark-clock.epoch" 2>/dev/null || true
+		case "$saved_epoch" in
+			''|*[!0-9]*) ;;
+			*) [ "$now_ts" -le $((saved_epoch + 5)) ] && return 1 ;;
+		esac
+	fi
+	return 0
+}
 
 start_service() {
-	local enabled stop_at now_ts
-	enabled="$(uci -q get equipe_dashboard.netwatch.enabled 2>/dev/null || printf '0')"
+	local enabled stop_at now_ts root_p="${ARK_ROOT:-}"
+	if [ -n "$root_p" ]; then
+		enabled="$(uci -q -c "${root_p}/etc/config" get equipe_dashboard.netwatch.enabled 2>/dev/null || printf '0')"
+	else
+		enabled="$(uci -q get equipe_dashboard.netwatch.enabled 2>/dev/null || printf '0')"
+	fi
 	[ "$enabled" = "1" ] || return 0
 
-	stop_at="$(uci -q get equipe_dashboard.netwatch.stop_at 2>/dev/null || printf '0')"
-	now_ts="$(date +%s)"
-	if [ -n "$stop_at" ] && [ "$stop_at" -gt 0 ] 2>/dev/null && [ "$now_ts" -ge "$stop_at" ]; then
-		uci -q set equipe_dashboard.netwatch.enabled='0' 2>/dev/null || true
-		uci -q set equipe_dashboard.netwatch.stop_at='0' 2>/dev/null || true
-		uci -q commit equipe_dashboard 2>/dev/null || true
-		return 0
+	if [ -n "$root_p" ]; then
+		stop_at="$(uci -q -c "${root_p}/etc/config" get equipe_dashboard.netwatch.stop_at 2>/dev/null || printf '0')"
+	else
+		stop_at="$(uci -q get equipe_dashboard.netwatch.stop_at 2>/dev/null || printf '0')"
+	fi
+	now_ts="${ARK_TEST_NOW_TS:-$(date +%s 2>/dev/null || printf '0')}"
+	if [ -n "$stop_at" ] && [ "$stop_at" -gt 0 ] 2>/dev/null && [ "$now_ts" -ge "$stop_at" ] 2>/dev/null; then
+		if _ark_netwatch_clock_ready "$now_ts"; then
+			if [ -n "$root_p" ]; then
+				uci -q -c "${root_p}/etc/config" set equipe_dashboard.netwatch.enabled='0' 2>/dev/null || true
+				uci -q -c "${root_p}/etc/config" set equipe_dashboard.netwatch.stop_at='0' 2>/dev/null || true
+				uci -q -c "${root_p}/etc/config" commit equipe_dashboard 2>/dev/null || true
+			else
+				uci -q set equipe_dashboard.netwatch.enabled='0' 2>/dev/null || true
+				uci -q set equipe_dashboard.netwatch.stop_at='0' 2>/dev/null || true
+				uci -q commit equipe_dashboard 2>/dev/null || true
+			fi
+			return 0
+		fi
+		# Pré-NTP: preserva enabled=1 e delega expiração de stop_at ao ark-netwatchd após NTP pronto.
 	fi
 
 	procd_open_instance "ark_netwatch"

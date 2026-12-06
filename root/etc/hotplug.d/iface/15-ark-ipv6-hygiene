@@ -14,7 +14,8 @@ esac
 
 root_prefix="${ARK_ROOT:-}"
 lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
-ts_file="${root_prefix}/tmp/ark-ipv6-hygiene.ts"
+# L3-P0-303: debounce proprio separado do nucleo (/tmp/ark-ipv6-hygiene-core.ts)
+ts_file="${root_prefix}/tmp/ark-ipv6-hotplug.ts"
 now_ts="$(date +%s 2>/dev/null || echo 0)"
 last_ts="$(cat "$ts_file" 2>/dev/null || echo 0)"
 case "$now_ts" in ''|*[!0-9]*) now_ts=0 ;; esac
@@ -34,17 +35,18 @@ fi
 
 if command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1; then
 	ark_ipv6_prefix_hygiene >/dev/null 2>&1 || true
+	printf '%s\n' "$now_ts" > "${root_prefix}/tmp/ark-ipv6-hygiene.ts" 2>/dev/null || true
 	if [ -z "$root_prefix" ]; then
 		(
 			sleep 3
-			ark_ipv6_prefix_hygiene
+			ARK_IPV6_HYGIENE_FORCE=1 ark_ipv6_prefix_hygiene
 			command -v ark_sync_clat_p2p_routes >/dev/null 2>&1 && ark_sync_clat_p2p_routes
 			if [ -f "${lib_dir}/validation.sh" ] && [ -f "${lib_dir}/modules/network_ipv6_mwan.sh" ]; then
 				. "${lib_dir}/validation.sh"
 				. "${lib_dir}/modules/network_ipv6_mwan.sh"
 				command -v ark_sync_lan_ipv6_dns >/dev/null 2>&1 && ark_sync_lan_ipv6_dns
 			fi
-		) >/dev/null 2>&1 &
+		) </dev/null >/dev/null 2>&1 &
 	fi
 fi
 

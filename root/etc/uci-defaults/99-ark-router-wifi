@@ -12,14 +12,29 @@ if { command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; } || \
 	exit 0
 fi
 
+_w_uci() {
+	if [ -n "${ARK_ROOT:-}" ]; then
+		uci -q -c "${ARK_ROOT}/etc/config" "$@"
+	else
+		uci -q "$@"
+	fi
+}
+
+# L4-P0-08: guarda de primeira execucao — em upgrades de pacote, nunca religar radios/interfaces ou sobrescrever preferencias do usuario
+if [ "$(_w_uci get equipe_dashboard.wifi.defaults_applied 2>/dev/null || echo 0)" = "1" ]; then
+	exit 0
+fi
+
+wifi_user_disabled="$(_w_uci get equipe_dashboard.main.wifi_user_disabled 2>/dev/null || echo 0)"
+
 radio2=""
 radio5=""
 radio6=""
 
-for dev in $(uci -q show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut -d= -f1); do
-	hwmode="$(uci -q get wireless.$dev.hwmode 2>/dev/null)"
-	band="$(uci -q get wireless.$dev.band 2>/dev/null)"
-	htmode="$(uci -q get wireless.$dev.htmode 2>/dev/null)"
+for dev in $(_w_uci show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut -d= -f1); do
+	hwmode="$(_w_uci get "wireless.$dev.hwmode" 2>/dev/null)"
+	band="$(_w_uci get "wireless.$dev.band" 2>/dev/null)"
+	htmode="$(_w_uci get "wireless.$dev.htmode" 2>/dev/null)"
 	case "$band" in
 		2g|2.4g|1) [ -z "$radio2" ] && radio2="$dev" ;;
 		5g|2) [ -z "$radio5" ] && radio5="$dev" ;;
@@ -37,8 +52,8 @@ for dev in $(uci -q show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut 
 				*)
 					case "$htmode" in
 						*320*) [ -z "$radio6" ] && radio6="$dev" ;;
-						EHT160|VHT*|HE160|HE80) [ -z "$radio5" ] && radio5="$dev" || radio6="$dev" ;;
-						HT20|HT40) [ -z "$radio2" ] && radio2="$dev" || radio5="$dev" ;;
+						EHT160|VHT*|HE160|HE80) [ -z "$radio5" ] && radio5="$dev" ;;
+						HT20|HT40) [ -z "$radio2" ] && radio2="$dev" || [ -z "$radio5" ] && radio5="$dev" ;;
 					esac
 					;;
 			esac
@@ -46,7 +61,7 @@ for dev in $(uci -q show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut 
 	esac
 done
 # Fallback caso algum rádio não tenha sido mapeado
-for dev in $(uci -q show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut -d= -f1); do
+for dev in $(_w_uci show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut -d= -f1); do
 	if [ "$dev" != "$radio2" ] && [ "$dev" != "$radio5" ] && [ "$dev" != "$radio6" ]; then
 		case "$dev" in
 			radio0|wifi0) [ -z "$radio2" ] && radio2="$dev" ;;
@@ -58,37 +73,45 @@ done
 
 changed=0
 
-# 1. Ativação Nativa Obrigatória Out-of-the-Box de Todos os Rádios
-for dev in $(uci -q show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut -d= -f1); do
-	is_dis="$(uci -q get "wireless.$dev.disabled")"
-	if [ "$is_dis" = "1" ]; then
-		uci -q set "wireless.$dev.disabled=0"
-		changed=1
+# 1. Ativação Nativa Out-of-the-Box dos Rádios (respeitando wifi_user_disabled=1)
+for dev in $(_w_uci show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut -d= -f1); do
+	if [ "$wifi_user_disabled" != "1" ]; then
+		is_dis="$(_w_uci get "wireless.$dev.disabled")"
+		if [ "$is_dis" = "1" ]; then
+			_w_uci set "wireless.$dev.disabled=0"
+			changed=1
+		fi
 	fi
 	# Define código de país seguro se não existir para evitar bloqueio regulatório nos drivers
-	cur_country="$(uci -q get "wireless.$dev.country")"
+	cur_country="$(_w_uci get "wireless.$dev.country")"
 	if [ -z "$cur_country" ]; then
-		uci -q set "wireless.$dev.country=BR"
+		_w_uci set "wireless.$dev.country=BR"
 		changed=1
 	fi
 done
 
-# 2. Ativação e Nomeação Amigável de Todas as Interfaces AP
-for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
-	is_if_dis="$(uci -q get "wireless.$iface.disabled")"
-	if [ "$is_if_dis" = "1" ]; then
-		uci -q set "wireless.$iface.disabled=0"
-		changed=1
-	fi
-	cur_ssid="$(uci -q get "wireless.$iface.ssid")"
+# 2. Ativação e Nomeação Amigável apenas das Interfaces AP padrão de fábrica (nunca reativar Guest/mesh/sta desligadas)
+for iface in $(_w_uci show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+	case "$iface" in
+		default_radio*|wifi*_ap)
+			if [ "$wifi_user_disabled" != "1" ] && [ "$(_w_uci get "wireless.$iface.mode" || echo ap)" = "ap" ]; then
+				is_if_dis="$(_w_uci get "wireless.$iface.disabled")"
+				if [ "$is_if_dis" = "1" ]; then
+					_w_uci set "wireless.$iface.disabled=0"
+					changed=1
+				fi
+			fi
+			;;
+	esac
+	cur_ssid="$(_w_uci get "wireless.$iface.ssid")"
 	if [ "$cur_ssid" = "OpenWrt" ] || [ -z "$cur_ssid" ]; then
-		dev_of_iface="$(uci -q get "wireless.$iface.device")"
+		dev_of_iface="$(_w_uci get "wireless.$iface.device")"
 		if [ -n "$radio6" ] && [ "$dev_of_iface" = "$radio6" ]; then
-			uci -q set "wireless.$iface.ssid=ARK Router 6G"
+			_w_uci set "wireless.$iface.ssid=ARK Router 6G"
 		elif [ -n "$radio5" ] && [ "$dev_of_iface" = "$radio5" ]; then
-			uci -q set "wireless.$iface.ssid=ARK Router 5G"
+			_w_uci set "wireless.$iface.ssid=ARK Router 5G"
 		else
-			uci -q set "wireless.$iface.ssid=ARK Router"
+			_w_uci set "wireless.$iface.ssid=ARK Router"
 		fi
 		changed=1
 	fi
@@ -96,45 +119,47 @@ done
 
 # 3. Otimizações de Canal e Estabilidade para 2.4 GHz (IoT / Smart Home)
 if [ -n "$radio2" ]; then
-	ch2="$(uci -q get wireless.$radio2.channel)"
+	ch2="$(_w_uci get "wireless.$radio2.channel")"
 	if [ "$ch2" = "auto" ] || [ -z "$ch2" ]; then
-		curr_channels="$(uci -q get wireless.$radio2.channels)"
+		curr_channels="$(_w_uci get "wireless.$radio2.channels")"
 		if [ -z "$curr_channels" ]; then
-			uci -q set wireless.$radio2.channel='auto'
-			uci -q add_list wireless.$radio2.channels='1'
-			uci -q add_list wireless.$radio2.channels='6'
-			uci -q add_list wireless.$radio2.channels='11'
+			_w_uci set "wireless.$radio2.channel=auto"
+			_w_uci add_list "wireless.$radio2.channels=1"
+			_w_uci add_list "wireless.$radio2.channels=6"
+			_w_uci add_list "wireless.$radio2.channels=11"
 			changed=1
 		fi
 	fi
 	# Proteção anti-desconexão e eficiência de ar (2.4 GHz com piso mínimo de 6 Mbps)
-	uci -q set wireless.$radio2.legacy_rates='0'
-	uci -q delete wireless.$radio2.beacon_rate
-	uci -q delete wireless.$radio2.basic_rate
-	for iface in $(uci -q show wireless | grep -E "\.device=['\"]?${radio2}['\"]?" | cut -d. -f2); do
-		mode="$(uci -q get wireless.$iface.mode || echo ap)"
+	if [ -z "$(_w_uci get "wireless.$radio2.legacy_rates")" ]; then
+		_w_uci set "wireless.$radio2.legacy_rates=0"
+		changed=1
+	fi
+	_w_uci delete "wireless.$radio2.beacon_rate"
+	_w_uci delete "wireless.$radio2.basic_rate"
+	for iface in $(_w_uci show wireless | grep -E "\.device=['\"]?${radio2}['\"]?" | cut -d. -f2); do
+		mode="$(_w_uci get "wireless.$iface.mode" || echo ap)"
 		if [ "$mode" = "ap" ]; then
-			uci -q set wireless.$iface.disassoc_low_ack='0'
-			uci -q set wireless.$iface.dtim_period='1'
-			uci -q set wireless.$iface.multicast_to_unicast='0'
+			[ -z "$(_w_uci get "wireless.$iface.disassoc_low_ack")" ] && { _w_uci set "wireless.$iface.disassoc_low_ack=0"; changed=1; }
+			[ -z "$(_w_uci get "wireless.$iface.dtim_period")" ] && { _w_uci set "wireless.$iface.dtim_period=1"; changed=1; }
+			[ -z "$(_w_uci get "wireless.$iface.multicast_to_unicast")" ] && { _w_uci set "wireless.$iface.multicast_to_unicast=0"; changed=1; }
 		fi
 	done
-	changed=1
 fi
 
 # 4. Otimizações de Canal e Salvaguarda UNII-3 para 5 GHz
 if [ -n "$radio5" ]; then
-	cur_ht5="$(uci -q get wireless.$radio5.htmode)"
-	ch5="$(uci -q get wireless.$radio5.channel)"
+	cur_ht5="$(_w_uci get "wireless.$radio5.htmode")"
+	ch5="$(_w_uci get "wireless.$radio5.channel")"
 	if [ "$ch5" = "auto" ] || [ -z "$ch5" ]; then
-		curr_channels="$(uci -q get wireless.$radio5.channels)"
+		curr_channels="$(_w_uci get "wireless.$radio5.channels")"
 		if [ -z "$curr_channels" ]; then
-			uci -q set wireless.$radio5.ieee80211h='1'
-			if [ "$cur_ht5" != "HE160" ] && [ "$cur_ht5" != "VHT160" ]; then
-				uci -q set wireless.$radio5.channel='auto'
-				uci -q set wireless.$radio5.acs_exclude_dfs='1'
+			_w_uci set "wireless.$radio5.ieee80211h=1"
+			if [ "$cur_ht5" != "HE160" ] && [ "$cur_ht5" != "VHT160" ] && [ "$cur_ht5" != "EHT160" ]; then
+				_w_uci set "wireless.$radio5.channel=auto"
+				_w_uci set "wireless.$radio5.acs_exclude_dfs=1"
 				for ch in 36 40 44 48 149 153 157 161; do
-					uci -q add_list wireless.$radio5.channels="$ch"
+					_w_uci add_list "wireless.$radio5.channels=$ch"
 				done
 			fi
 			changed=1
@@ -143,78 +168,78 @@ if [ -n "$radio5" ]; then
 	# Salvaguarda UNII-3 (149-165) em 160 MHz para evitar AP-DISABLED / crash do hostapd no boot
 	if [ "$ch5" != "auto" ] && [ -n "$ch5" ] && [ "$ch5" -ge 132 ] 2>/dev/null; then
 		case "$cur_ht5" in
-			HE160) uci -q set wireless.$radio5.htmode='HE80'; changed=1 ;;
-			VHT160) uci -q set wireless.$radio5.htmode='VHT80'; changed=1 ;;
+			EHT160) _w_uci set "wireless.$radio5.htmode=EHT80"; changed=1 ;;
+			HE160) _w_uci set "wireless.$radio5.htmode=HE80"; changed=1 ;;
+			VHT160) _w_uci set "wireless.$radio5.htmode=VHT80"; changed=1 ;;
 		esac
 	fi
 fi
 
 # 5. Otimizações para Rádio 6 GHz (Wi-Fi 6E / Wi-Fi 7)
 if [ -n "$radio6" ]; then
-	ch6="$(uci -q get wireless.$radio6.channel)"
+	ch6="$(_w_uci get "wireless.$radio6.channel")"
 	if [ "$ch6" = "auto" ] || [ -z "$ch6" ]; then
-		uci -q set wireless.$radio6.channel='auto'
+		_w_uci set "wireless.$radio6.channel=auto"
 		changed=1
 	fi
 fi
 
 # 6. Otimizações de Aceleração Wi-Fi 6 Out-of-the-Box e Blindagem de Sono Mobile/IoT
-for dev in $(uci -q show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut -d= -f1); do
-	cur_ht="$(uci -q get wireless.$dev.htmode || true)"
+for dev in $(_w_uci show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut -d= -f1); do
+	cur_ht="$(_w_uci get "wireless.$dev.htmode" || true)"
 	case "$cur_ht" in
 		HE*|EHT*)
-			uci -q delete "wireless.$dev.bss_color" 2>/dev/null || true
-			uci -q delete "wireless.$dev.he_spatial_reuse" 2>/dev/null || true
-			uci -q delete "wireless.$dev.twt_responder" 2>/dev/null || true
-			uci -q delete "wireless.$dev.he_ul_mumimo" 2>/dev/null || true
-			uci -q delete "wireless.$dev.he_ul_ofdma" 2>/dev/null || true
-			uci -q delete "wireless.$dev.he_puncturing" 2>/dev/null || true
-			uci -q delete "wireless.$dev.airtime_mode" 2>/dev/null || true
-			uci -q delete "wireless.$dev.airtime_fairness" 2>/dev/null || true
-			uci -q set "wireless.$dev.he_bss_color_enabled=1"
-			uci -q set "wireless.$dev.he_bss_color=128"
-			uci -q set "wireless.$dev.he_spr_sr_control=3"
-			uci -q set "wireless.$dev.he_spr_psr_enabled=0"
-			uci -q set "wireless.$dev.he_twt_required=0"
-			uci -q set "wireless.$dev.he_twt_responder=0"
-			uci -q set "wireless.$dev.he_su_beamformer=1"
-			uci -q set "wireless.$dev.he_su_beamformee=1"
-			uci -q set "wireless.$dev.he_mu_beamformer=0"
-			uci -q set "wireless.$dev.mu_beamformer=0"
-			uci -q set equipe_dashboard.wifi=settings 2>/dev/null || true
-			uci -q set equipe_dashboard.wifi.wifi6_accel=1
+			_w_uci delete "wireless.$dev.bss_color" 2>/dev/null || true
+			_w_uci delete "wireless.$dev.he_spatial_reuse" 2>/dev/null || true
+			_w_uci delete "wireless.$dev.twt_responder" 2>/dev/null || true
+			_w_uci delete "wireless.$dev.he_ul_mumimo" 2>/dev/null || true
+			_w_uci delete "wireless.$dev.he_ul_ofdma" 2>/dev/null || true
+			_w_uci delete "wireless.$dev.he_puncturing" 2>/dev/null || true
+			_w_uci delete "wireless.$dev.airtime_mode" 2>/dev/null || true
+			_w_uci delete "wireless.$dev.airtime_fairness" 2>/dev/null || true
+			_w_uci set "wireless.$dev.he_bss_color_enabled=1"
+			_w_uci set "wireless.$dev.he_bss_color=128"
+			_w_uci set "wireless.$dev.he_spr_sr_control=3"
+			_w_uci set "wireless.$dev.he_spr_psr_enabled=0"
+			_w_uci set "wireless.$dev.he_twt_required=0"
+			_w_uci set "wireless.$dev.he_twt_responder=0"
+			_w_uci set "wireless.$dev.he_su_beamformer=1"
+			_w_uci set "wireless.$dev.he_su_beamformee=1"
+			_w_uci set "wireless.$dev.he_mu_beamformer=0"
+			_w_uci set "wireless.$dev.mu_beamformer=0"
+			_w_uci set equipe_dashboard.wifi=settings 2>/dev/null || true
+			_w_uci set equipe_dashboard.wifi.wifi6_accel=1
 			changed=1
 			;;
 	esac
 done
 
-for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
-	mode="$(uci -q get wireless.$iface.mode || echo ap)"
+for iface in $(_w_uci show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+	mode="$(_w_uci get "wireless.$iface.mode" || echo ap)"
 	if [ "$mode" = "ap" ]; then
-		iface_dev="$(uci -q get wireless.$iface.device || true)"
-		iface_band="$(uci -q get wireless.$iface_dev.band || true)"
-		uci -q set "wireless.$iface.disassoc_low_ack=0"
-		uci -q set "wireless.$iface.wpa_group_rekey=0"
-		uci -q set "wireless.$iface.skip_inactivity_poll=0"
-		uci -q set "wireless.$iface.max_inactivity=600"
-		uci -q set "wireless.$iface.iw_qos_map_set=0,0,8,1,48,0,56,0,2,16,1,1,255,255,18,22,24,38,40,40,44,46,255,255"
+		iface_dev="$(_w_uci get "wireless.$iface.device" || true)"
+		iface_band="$(_w_uci get "wireless.$iface_dev.band" || true)"
+		_w_uci set "wireless.$iface.disassoc_low_ack=0"
+		_w_uci set "wireless.$iface.wpa_group_rekey=0"
+		_w_uci set "wireless.$iface.skip_inactivity_poll=0"
+		_w_uci set "wireless.$iface.max_inactivity=600"
+		_w_uci set "wireless.$iface.iw_qos_map_set=0,0,8,1,48,0,56,0,2,16,1,1,255,255,18,22,24,38,40,40,44,46,255,255"
 		case "$iface_band" in
-			5g|6g|5G|6G) uci -q set "wireless.$iface.multicast_to_unicast=1" ;;
+			5g|6g|5G|6G) _w_uci set "wireless.$iface.multicast_to_unicast=1" ;;
 		esac
-		uci -q delete "wireless.$iface.wnm_sleep_mode" 2>/dev/null || true
+		_w_uci delete "wireless.$iface.wnm_sleep_mode" 2>/dev/null || true
 		changed=1
 	fi
 done
 
 [ "$changed" = "1" ] && {
-	uci commit wireless
-	uci commit equipe_dashboard 2>/dev/null || true
+	_w_uci commit wireless
 }
 
 # Regra de persistência MQTT para Alexa e Casa Inteligente (portas 8883/8886 no Multi-WAN)
-if [ -f /etc/config/mwan3 ] && ! uci -q get mwan3.iot_alexa_mqtt >/dev/null; then
-	policy="$(uci -q get mwan3.wan_then_wan2 >/dev/null && echo 'wan_then_wan2' || echo 'balanced')"
-	uci -q batch <<-EOF
+if [ -f "${ARK_ROOT:-}/etc/config/mwan3" ] && ! _w_uci get mwan3.iot_alexa_mqtt >/dev/null; then
+	policy="$(_w_uci get mwan3.wan_then_wan2 >/dev/null && echo 'wan_then_wan2' || echo 'balanced')"
+	_w_uci batch <<-EOF
 		set mwan3.iot_alexa_mqtt=rule
 		set mwan3.iot_alexa_mqtt.family='ipv4'
 		set mwan3.iot_alexa_mqtt.proto='tcp'
@@ -227,25 +252,25 @@ EOF
 fi
 
 # Garantir que wpad e wpa_supplicant permanecam integros para o netifd inicializar radios Wi-Fi sem travamento
-uci -q delete wireless.globals 2>/dev/null || true
-uci commit wireless 2>/dev/null || true
-if [ -f /etc/init.d/wpad ] && grep -q 'wireless.globals.supplicant' /etc/init.d/wpad 2>/dev/null; then
+_w_uci delete wireless.globals 2>/dev/null || true
+_w_uci commit wireless 2>/dev/null || true
+if [ -z "${ARK_ROOT:-}" ] && [ -f /etc/init.d/wpad ] && grep -q 'wireless.globals.supplicant' /etc/init.d/wpad 2>/dev/null; then
 	sed -i 's/.*wireless.globals.supplicant.*/\tif [ -x "\/usr\/sbin\/wpa_supplicant" ]; then/' /etc/init.d/wpad 2>/dev/null || true
 fi
 
 # Reparo pós-configuração: se os SSIDs de 2.4G e 5G ficaram invertidos (radio0=5g e radio1=2g), corrige após criação
-if [ "$(uci -q get wireless.radio0.band)" = "5g" ] && [ "$(uci -q get wireless.radio1.band)" = "2g" ]; then
-	_s0="$(uci -q get wireless.default_radio0.ssid)"
-	_s1="$(uci -q get wireless.default_radio1.ssid)"
+if [ "$(_w_uci get wireless.radio0.band)" = "5g" ] && [ "$(_w_uci get wireless.radio1.band)" = "2g" ]; then
+	_s0="$(_w_uci get wireless.default_radio0.ssid)"
+	_s1="$(_w_uci get wireless.default_radio1.ssid)"
 	case "$_s1" in
 		*5G|*5g)
 			case "$_s0" in
 				*5G|*5g) ;;
 				*)
 					if [ -n "$_s0" ] && [ -n "$_s1" ]; then
-						uci -q set "wireless.default_radio0.ssid=$_s1"
-						uci -q set "wireless.default_radio1.ssid=$_s0"
-						uci commit wireless 2>/dev/null || true
+						_w_uci set "wireless.default_radio0.ssid=$_s1"
+						_w_uci set "wireless.default_radio1.ssid=$_s0"
+						_w_uci commit wireless 2>/dev/null || true
 					fi
 					;;
 			esac
@@ -253,9 +278,12 @@ if [ "$(uci -q get wireless.radio0.band)" = "5g" ] && [ "$(uci -q get wireless.r
 	esac
 fi
 
-# Dispara ark-hardware-tune após os rádios e SSIDs estarem configurados
-if [ "$(uci -q get equipe_dashboard.hardware_tune.user_disabled 2>/dev/null || echo 0)" != "1" ] && [ "$(uci -q get equipe_dashboard.hardware_tune.user_removed 2>/dev/null || echo 0)" != "1" ]; then
-	[ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune start 2>/dev/null || true
-fi
+# L4-P0-08: marca defaults como aplicados para que upgrades futuros preservem integralmente as escolhas do usuario
+_w_uci set equipe_dashboard.wifi=settings 2>/dev/null || true
+_w_uci set equipe_dashboard.wifi.defaults_applied='1'
+_w_uci commit equipe_dashboard 2>/dev/null || true
+
+# F0-P1-06: Nao chamar /etc/init.d/ark-hardware-tune start durante S10boot (antes de S11sysctl e S20network);
+# o boot normal (S98ark-hardware-tune) aplica o tuning apos sysctl e interfaces de rede/Wi-Fi estarem prontos.
 
 exit 0

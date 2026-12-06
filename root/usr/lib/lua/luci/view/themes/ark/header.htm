@@ -10,7 +10,7 @@
 	local disp = require "luci.dispatcher"
 	local fs   = require "nixio.fs"
 
-	local boardinfo = util.ubus("system", "board")
+	local boardinfo = util.ubus("system", "board") or {}
 	local node = disp.context.dispatched
 	local is_login = not disp.context.authsession
 	local ark_v = (fs.readfile("/usr/share/ark-router/VERSION") or "2.2.31"):gsub("%s+", "")
@@ -40,7 +40,6 @@
 		<% if css then %>
 			<style title="text/css"><%= css %></style>
 		<% end -%>
-		<script type="application/json" src="<%=resource%>/luci.js?v=<%=ark_rev%>"></script>
 		<% if not is_login then %>
 		<script src="<%=url('admin/translations', luci.i18n.context.lang)%>?v=<%=ark_rev%>"></script>
 		<% end -%>

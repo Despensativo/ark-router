@@ -10,11 +10,53 @@ _ARK_ADBLOCK_SH_LOADED=1
 . "${ARK_LIB_DIR}/logging.sh"
 . "${ARK_LIB_DIR}/validation.sh"
 
+_adblock_pass_file() {
+	printf '%s/etc/ark/adguard.pass' "${ARK_ROOT:-}"
+}
+
+_adblock_write_pass() {
+	local pw="$1" pfile pdir tmp
+	pfile="$(_adblock_pass_file)"
+	pdir="$(dirname "$pfile")"
+	( umask 077; mkdir -p "$pdir" 2>/dev/null && chmod 700 "$pdir" 2>/dev/null || true )
+	tmp="$(umask 077; mktemp "${pfile}.XXXXXX" 2>/dev/null || printf '%s' "${pfile}.tmp.$$")"
+	( umask 077; printf '%s\n' "$pw" > "$tmp" ) && chmod 600 "$tmp" 2>/dev/null && mv -f "$tmp" "$pfile" || rm -f "$tmp"
+	uci -q delete equipe_perf.settings.adguard_pass 2>/dev/null || true
+	uci commit equipe_perf 2>/dev/null || true
+}
+
+_adblock_read_pass() {
+	local pfile legacy
+	pfile="$(_adblock_pass_file)"
+	if [ -f "$pfile" ] && [ ! -L "$pfile" ]; then
+		head -n 1 "$pfile" 2>/dev/null || true
+		return 0
+	fi
+	legacy="$(uci -q get equipe_perf.settings.adguard_pass 2>/dev/null || true)"
+	if [ -n "$legacy" ]; then
+		_adblock_write_pass "$legacy"
+		printf '%s' "$legacy"
+	fi
+}
+
+_adblock_basic_auth_b64() {
+	local cred="admin:$1"
+	if command -v base64 >/dev/null 2>&1; then
+		printf '%s' "$cred" | base64 2>/dev/null | tr -d '\r\n'
+	elif command -v openssl >/dev/null 2>&1; then
+		printf '%s' "$cred" | openssl base64 -A 2>/dev/null | tr -d '\r\n'
+	elif command -v python3 >/dev/null 2>&1; then
+		python3 -c 'import base64, sys; sys.stdout.write(base64.b64encode(sys.stdin.buffer.read()).decode("ascii"))' <<EOF_CRED
+$cred
+EOF_CRED
+	fi
+}
+
 adblock_status_json() {
 	local mem_total_kb overlay_free_kb mem_total_mb recommended_cache_mb local_installed local_active overlay_free_mb supported_profile cloud_active active mode rules_count
 	local cache_size_mb parental_enabled protection_enabled safesearch_enabled cloud_cache web_port raw_bytes raw_port lan_ip web_url stat_queries stat_blocked
 	local stat_blocked_pct stat_avg_ms stat_running stats_raw agh_auth_arg stored_pass stat_time zt_access zt_web_url zt_dev zt_ip cloud_provider
-	local custom_blacklist custom_whitelist nextdns_id doh_installed doh_active user_disabled user_removed feature_hidden
+	local custom_blacklist custom_whitelist nextdns_id doh_installed doh_active user_disabled user_removed feature_hidden agh_yaml agh_api_host raw_addr
 	mem_total_kb="$(awk '/MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
 	overlay_free_kb="$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4}')"
 	[ -n "$overlay_free_kb" ] || overlay_free_kb="$(df -k / 2>/dev/null | awk 'NR==2{print $4}')"
@@ -69,26 +111,33 @@ adblock_status_json() {
 	[ "$cloud_cache" -gt 0 ] 2>/dev/null || cloud_cache=25000
 	web_port=3000
 
-	if [ -f /etc/adguardhome/adguardhome.yaml ]; then
+	agh_yaml="$(_adblock_yaml_path)"
+	agh_api_host="127.0.0.1"
+	if [ -f "$agh_yaml" ]; then
 		if [ "$mode" = "local" ]; then
-			rules_count="$(find /tmp/lib/adguardhome /var/lib/adguardhome -name "*.txt" 2>/dev/null | xargs wc -l 2>/dev/null | awk '/total$/ {print $1}')"
+			rules_count="$(find "${ARK_ROOT:-}/tmp/lib/adguardhome" "${ARK_ROOT:-}/var/lib/adguardhome" -name "*.txt" 2>/dev/null | xargs wc -l 2>/dev/null | awk '/total$/ {print $1}')"
 			[ -n "$rules_count" ] && [ "$rules_count" -gt 0 ] 2>/dev/null || rules_count=107575
 		fi
 
-		raw_bytes="$(awk '/^  cache_size:/ {print $2; exit}' /etc/adguardhome/adguardhome.yaml 2>/dev/null)"
+		raw_bytes="$(awk '/^  cache_size:/ {print $2; exit}' "$agh_yaml" 2>/dev/null)"
 		if [ -n "$raw_bytes" ] && [ "$raw_bytes" -gt 0 ] 2>/dev/null; then
 			cache_size_mb=$((raw_bytes / 1048576))
 		fi
 
-		raw_port="$(awk -F: '/address: [0-9.]*:/ {print $NF; exit}' /etc/adguardhome/adguardhome.yaml 2>/dev/null | tr -d ' ')"
+		raw_addr="$(awk '/^[[:space:]]*address:[[:space:]]*[0-9.]+:[0-9]+/ {print $2; exit}' "$agh_yaml" 2>/dev/null | tr -d ' ')"
+		raw_port="${raw_addr##*:}"
 		case "$raw_port" in
 			''|*[!0-9]*) ;;
 			*) [ "$raw_port" -ge 1 ] && [ "$raw_port" -le 65535 ] && web_port="$raw_port" ;;
 		esac
+		case "${raw_addr%:*}" in
+			''|0.0.0.0) agh_api_host="127.0.0.1" ;;
+			*) agh_api_host="${raw_addr%:*}" ;;
+		esac
 
-		[ "$(awk '/^  parental_enabled:/ {print $2; exit}' /etc/adguardhome/adguardhome.yaml 2>/dev/null)" = "true" ] && parental_enabled=true
-		[ "$(awk '/^  safebrowsing_enabled:/ {print $2; exit}' /etc/adguardhome/adguardhome.yaml 2>/dev/null)" = "false" ] && protection_enabled=false
-		[ "$(awk '/^  safe_search:/ {getline; if ($1=="enabled:" && $2=="true") print "true"}' /etc/adguardhome/adguardhome.yaml 2>/dev/null)" = "true" ] && safesearch_enabled=true
+		[ "$(awk '/^  parental_enabled:/ {print $2; exit}' "$agh_yaml" 2>/dev/null)" = "true" ] && parental_enabled=true
+		[ "$(awk '/^  safebrowsing_enabled:/ {print $2; exit}' "$agh_yaml" 2>/dev/null)" = "false" ] && protection_enabled=false
+		[ "$(awk '/^  safe_search:/ {getline; if ($1=="enabled:" && $2=="true") print "true"}' "$agh_yaml" 2>/dev/null)" = "true" ] && safesearch_enabled=true
 	elif [ "$mode" = "cloud" ]; then
 		rules_count=450000
 	fi
@@ -105,19 +154,23 @@ adblock_status_json() {
 	if $local_active; then
 		stat_running=true
 		stats_raw=""
-		stored_pass="$(uci -q get equipe_perf.settings.adguard_pass || true)"
-		if command -v uclient-fetch >/dev/null 2>&1; then
-			if [ -n "$stored_pass" ]; then
-				stats_raw="$(uclient-fetch -q -O - --timeout=2 --user=admin "--password=$stored_pass" "http://127.0.0.1:${web_port}/control/stats" 2>/dev/null || true)"
-			else
-				stats_raw="$(uclient-fetch -q -O - --timeout=2 "http://127.0.0.1:${web_port}/control/stats" 2>/dev/null || true)"
+		stored_pass="$(_adblock_read_pass)"
+		if [ -n "$stored_pass" ]; then
+			if command -v curl >/dev/null 2>&1; then
+				local _c_pass
+				_c_pass="$(printf '%s' "$stored_pass" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+				stats_raw="$(printf 'user = "admin:%s"\n' "$_c_pass" | curl -sS --max-time 2 -K - "http://${agh_api_host}:${web_port}/control/stats" 2>/dev/null || true)"
+			elif command -v nc >/dev/null 2>&1; then
+				local _b64
+				_b64="$(_adblock_basic_auth_b64 "$stored_pass")"
+				if [ -n "$_b64" ]; then
+					stats_raw="$(printf 'GET /control/stats HTTP/1.1\r\nHost: %s:%s\r\nAuthorization: Basic %s\r\nConnection: close\r\n\r\n' "$agh_api_host" "$web_port" "$_b64" | nc "$agh_api_host" "$web_port" 2>/dev/null | awk 'body{print} /^\r?$/{body=1}' || true)"
+				fi
 			fi
+		elif command -v uclient-fetch >/dev/null 2>&1; then
+			stats_raw="$(uclient-fetch -q -O - --timeout=2 "http://${agh_api_host}:${web_port}/control/stats" 2>/dev/null || true)"
 		elif command -v wget >/dev/null 2>&1; then
-			if [ -n "$stored_pass" ]; then
-				stats_raw="$(wget -q -O - -T 2 --user=admin "--password=$stored_pass" "http://127.0.0.1:${web_port}/control/stats" 2>/dev/null || true)"
-			else
-				stats_raw="$(wget -q -O - -T 2 "http://127.0.0.1:${web_port}/control/stats" 2>/dev/null || true)"
-			fi
+			stats_raw="$(wget -q -O - -T 2 "http://${agh_api_host}:${web_port}/control/stats" 2>/dev/null || true)"
 		fi
 		if [ -n "$stats_raw" ]; then
 			stat_queries="$(printf '%s' "$stats_raw" | awk -F'"num_dns_queries":' '{print $2}' | awk -F'[,}]' '{print $1}' | tr -d ' ')"
@@ -222,22 +275,54 @@ except Exception:
 		"$local_installed" "$active" "$feature_hidden" "$user_disabled" "$user_removed" "$adblock_installable" "$(json_escape "$adblock_reason")" "$mode" "$supported_profile" "$local_installed" "$local_active" "$cloud_active" "$cloud_provider" "$rules_count" "$web_url" "$mem_total_mb" "$overlay_free_mb" "$overlay_free_kb" "$cache_size_mb" "$recommended_cache_mb" "$parental_enabled" "$protection_enabled" "$safesearch_enabled" "$cloud_cache" "$web_port" "$zt_access" "$zt_web_url" "$(json_escape "$custom_blacklist")" "$(json_escape "$custom_whitelist")" "$(json_escape "$nextdns_id")" "$dns_intercept" "$doh_installed" "$doh_active" "$stat_queries" "$stat_blocked" "$stat_blocked_pct" "$stat_avg_ms" "$stat_running"
 }
 
+_adblock_dnsmasq_supports_null_hash() {
+	local ver major minor rel_file="${ARK_ROOT:-}/etc/openwrt_release" owrt_ver=""
+	if command -v dnsmasq >/dev/null 2>&1; then
+		ver="$(dnsmasq --version 2>/dev/null | awk 'NR==1{for(i=1;i<=NF;i++) if ($i ~ /^[0-9]+\.[0-9]+/) {print $i; exit}}')"
+		if [ -n "$ver" ]; then
+			major="${ver%%.*}"
+			minor="${ver#*.}"; minor="${minor%%[!0-9]*}"
+			case "$major:$minor" in
+				''|*[!0-9:]*) ;;
+				*)
+					[ "$major" -gt 2 ] && return 0
+					[ "$major" -eq 2 ] && [ "${minor:-0}" -ge 86 ] && return 0
+					return 1
+					;;
+			esac
+		fi
+	fi
+	if [ -r "$rel_file" ]; then
+		owrt_ver="$(sed -n "s/^DISTRIB_RELEASE=['\"]\([^'\"]*\)['\"].*/\1/p" "$rel_file" 2>/dev/null | head -n 1)"
+		case "$owrt_ver" in
+			18.*|19.*|21.*) return 1 ;;
+			22.*|23.*|24.*|25.*|[3-9][0-9].*|SNAPSHOT*) return 0 ;;
+		esac
+	fi
+	if command -v is_fw3 >/dev/null 2>&1 && is_fw3; then
+		return 1
+	fi
+	return 0
+}
+
 adblock_apply_rules() {
-	local raw_blacklist raw_whitelist old_addrs old_servers has_bl_arg clean_bl item dom has_wl_arg clean_wl a d s
+	local raw_blacklist raw_whitelist old_addrs old_servers prev_bl clean_bl item dom clean_wl a d s sinkhole_suffix agh_yaml _is_local_agh=0
 	raw_blacklist="$1"
-	raw_whitelist="${2:-}"
+	raw_whitelist="${2-}"
+	[ "$raw_blacklist" = "__CLEAR__" ] && raw_blacklist=""
+	[ "$raw_whitelist" = "__CLEAR__" ] && raw_whitelist=""
 	mkdir -p "${ARK_ROOT:-}/etc/config" 2>/dev/null || true
 	[ -f "${ARK_ROOT:-}/etc/config/equipe_perf" ] || touch "${ARK_ROOT:-}/etc/config/equipe_perf" 2>/dev/null || true
 	uci -q set equipe_perf.settings=performance
 
 	old_addrs="$(uci -q get dhcp.@dnsmasq[0].address || true)"
 	old_servers="$(uci -q get dhcp.@dnsmasq[0].server || true)"
+	prev_bl="$(uci -q get equipe_perf.settings.custom_blacklist || true)"
 
 	# 2. Sanitizar blacklist
-	has_bl_arg=1
+	set -f
 	if [ "$raw_blacklist" = "__KEEP_EXISTING__" ]; then
-		has_bl_arg=0
-		clean_bl="$(uci -q get equipe_perf.settings.custom_blacklist || true)"
+		clean_bl="$prev_bl"
 	else
 		clean_bl=""
 		for item in $(printf '%s' "$raw_blacklist" | tr ',;\n\r\t' ' '); do
@@ -254,9 +339,7 @@ adblock_apply_rules() {
 	fi
 
 	# 3. Sanitizar whitelist
-	has_wl_arg=1
 	if [ "$raw_whitelist" = "__KEEP_EXISTING__" ]; then
-		has_wl_arg=0
 		clean_wl="$(uci -q get equipe_perf.settings.custom_whitelist || true)"
 	else
 		clean_wl=""
@@ -273,44 +356,80 @@ adblock_apply_rules() {
 		done
 	fi
 
+	agh_yaml="$(_adblock_yaml_path)"
+	if [ "$(uci -q get equipe_perf.settings.adblock_enabled || echo 0)" = "1" ] && \
+	   [ "$(uci -q get equipe_perf.settings.adguard_enabled || echo 0)" = "1" ] && \
+	   [ "$(uci -q get equipe_perf.settings.adblock_cloud || echo 0)" != "1" ]; then
+		_is_local_agh=1
+	fi
+
 	local _skip_plain_wl=0
-	if { [ "$(uci -q get equipe_perf.settings.adblock_enabled || echo 0)" = "1" ] && [ "$(uci -q get equipe_perf.settings.adguard_enabled || echo 0)" = "1" ]; } || \
+	if [ "$_is_local_agh" = "1" ] || \
 	   [ "$(uci -q get equipe_perf.settings.dns_doh_enabled || echo 0)" = "1" ] || \
 	   printf '%s' "$old_servers" | grep -qE '127\.0\.0\.1#(5335|5053|5054)'; then
 		_skip_plain_wl=1
 	fi
 
-	{
-		[ "$raw_blacklist" != "__KEEP_EXISTING__" ] && echo "set equipe_perf.settings.custom_blacklist='$clean_bl'"
-		[ "$raw_whitelist" != "__KEEP_EXISTING__" ] && echo "set equipe_perf.settings.custom_whitelist='$clean_wl'"
-		for a in $old_addrs; do
-			case "$a" in
-				*/0.0.0.0) echo "del_list dhcp.@dnsmasq[0].address='$a'" ;;
-			esac
-		done
+	sinkhole_suffix=""
+	if _adblock_dnsmasq_supports_null_hash; then
+		sinkhole_suffix="#"
+	fi
+
+	if [ "$raw_blacklist" != "__KEEP_EXISTING__" ]; then
+		if [ -n "$clean_bl" ]; then
+			uci -q set "equipe_perf.settings.custom_blacklist=$clean_bl"
+		else
+			uci -q delete equipe_perf.settings.custom_blacklist 2>/dev/null || true
+		fi
+	fi
+	if [ "$raw_whitelist" != "__KEEP_EXISTING__" ]; then
+		if [ -n "$clean_wl" ]; then
+			uci -q set "equipe_perf.settings.custom_whitelist=$clean_wl"
+		else
+			uci -q delete equipe_perf.settings.custom_whitelist 2>/dev/null || true
+		fi
+	fi
+	for a in $old_addrs; do
+		case "$a" in
+			*/0.0.0.0|*/#)
+				uci -q del_list "dhcp.@dnsmasq[0].address=$a" 2>/dev/null || true
+				[ "$(uci -q get dhcp.@dnsmasq[0].address 2>/dev/null || true)" = "$a" ] && uci -q delete dhcp.@dnsmasq[0].address 2>/dev/null || true
+				;;
+			/*/)
+				dom="${a#/}"; dom="${dom%/}"
+				case ",$prev_bl," in
+					*,"$dom",*)
+						uci -q del_list "dhcp.@dnsmasq[0].address=$a" 2>/dev/null || true
+						[ "$(uci -q get dhcp.@dnsmasq[0].address 2>/dev/null || true)" = "$a" ] && uci -q delete dhcp.@dnsmasq[0].address 2>/dev/null || true
+						;;
+				esac
+				;;
+		esac
+	done
+	if [ "$_is_local_agh" = "0" ] || [ ! -f "$agh_yaml" ]; then
 		for d in $(printf '%s' "$clean_bl" | tr ',' ' '); do
 			# Se o domínio estiver na lista branca, a lista branca tem precedência (não bloqueia)
 			case ",$clean_wl," in
 				*,"$d",*) ;;
-				*) echo "add_list dhcp.@dnsmasq[0].address='/$d/0.0.0.0'" ;;
+				*) uci -q add_list "dhcp.@dnsmasq[0].address=/$d/$sinkhole_suffix" ;;
 			esac
 		done
-		for s in $old_servers; do
-			case "$s" in
-				/*) echo "del_list dhcp.@dnsmasq[0].server='$s'" ;;
-			esac
+	fi
+	for s in $old_servers; do
+		case "$s" in
+			/*/1.1.1.1) uci -q del_list "dhcp.@dnsmasq[0].server=$s" 2>/dev/null || true ;;
+		esac
+	done
+	if [ "$_skip_plain_wl" = "0" ]; then
+		for d in $(printf '%s' "$clean_wl" | tr ',' ' '); do
+			uci -q add_list "dhcp.@dnsmasq[0].server=/$d/1.1.1.1"
 		done
-		if [ "$_skip_plain_wl" = "0" ]; then
-			for d in $(printf '%s' "$clean_wl" | tr ',' ' '); do
-				echo "add_list dhcp.@dnsmasq[0].server='/$d/1.1.1.1'"
-			done
-		fi
-		echo "commit dhcp"
-		echo "commit equipe_perf"
-	} | uci batch >/dev/null 2>&1 || true
+	fi
+	uci commit dhcp >/dev/null 2>&1 || true
+	uci commit equipe_perf >/dev/null 2>&1 || true
+	set +f
 
 	# 4. Sincronizar user_rules no AdGuard Home (somente dominios sanitizados + validacao --check-config com rollback)
-	local agh_yaml="${ARK_ROOT:-}/etc/adguardhome/adguardhome.yaml"
 	local py_bl_arg="$clean_bl" py_wl_arg="$clean_wl"
 	[ "$raw_blacklist" = "__KEEP_EXISTING__" ] && py_bl_arg="__KEEP_EXISTING__"
 	[ "$raw_whitelist" = "__KEEP_EXISTING__" ] && py_wl_arg="__KEEP_EXISTING__"
@@ -772,28 +891,48 @@ except Exception:
 
 sync_dns_intercept() {
 	local enabled="${1:-1}"
+	local redir_family="ipv4"
 	case "$enabled" in 1|true) enabled=1 ;; *) enabled=0 ;; esac
 
 	if [ "$enabled" = "1" ]; then
-		local lan_ip="$(uci -q get network.lan.ipaddr || echo 192.168.73.1)"
-		lan_ip="${lan_ip%%/*}"
+		if is_fw4; then
+			# L5A-P1-07: Em fw4 (nftables inet), omitir dest_ip + family='any' gera
+			# `redirect to :53` dinamico para IPv4 e IPv6 sem depender de IP fixo da LAN.
+			redir_family="any"
+			uci -q delete firewall.dns_intercept_v6_reject 2>/dev/null || true
+		else
+			# Em fw3 (iptables), redirect e IPv4 (sem dest_ip -> -j REDIRECT --to-ports 53);
+			# bloqueamos lan->wan:53 IPv6 via regra ip6tables para impedir vazamento DNS IPv6 sem kmod-ipt-nat6.
+			redir_family="ipv4"
+			uci -q set firewall.dns_intercept_v6_reject=rule
+			uci -q set firewall.dns_intercept_v6_reject.name='DNS-Intercept-IPv6-Reject'
+			uci -q set firewall.dns_intercept_v6_reject.family='ipv6'
+			uci -q set firewall.dns_intercept_v6_reject.src='lan'
+			uci -q set firewall.dns_intercept_v6_reject.dest='wan'
+			uci -q set firewall.dns_intercept_v6_reject.proto='tcp udp'
+			uci -q set firewall.dns_intercept_v6_reject.dest_port='53'
+			uci -q set firewall.dns_intercept_v6_reject.target='REJECT'
+			uci -q set firewall.dns_intercept_v6_reject.enabled='1'
+		fi
 
 		uci -q set firewall.dns_intercept_udp=redirect
 		uci -q set firewall.dns_intercept_udp.name='DNS-Intercept-UDP'
+		uci -q set "firewall.dns_intercept_udp.family=$redir_family"
 		uci -q set firewall.dns_intercept_udp.src='lan'
 		uci -q set firewall.dns_intercept_udp.proto='udp'
 		uci -q set firewall.dns_intercept_udp.src_dport='53'
-		uci -q set firewall.dns_intercept_udp.dest_ip="$lan_ip"
+		uci -q delete firewall.dns_intercept_udp.dest_ip 2>/dev/null || true
 		uci -q set firewall.dns_intercept_udp.dest_port='53'
 		uci -q set firewall.dns_intercept_udp.target='DNAT'
 		uci -q set firewall.dns_intercept_udp.enabled='1'
 
 		uci -q set firewall.dns_intercept_tcp=redirect
 		uci -q set firewall.dns_intercept_tcp.name='DNS-Intercept-TCP'
+		uci -q set "firewall.dns_intercept_tcp.family=$redir_family"
 		uci -q set firewall.dns_intercept_tcp.src='lan'
 		uci -q set firewall.dns_intercept_tcp.proto='tcp'
 		uci -q set firewall.dns_intercept_tcp.src_dport='53'
-		uci -q set firewall.dns_intercept_tcp.dest_ip="$lan_ip"
+		uci -q delete firewall.dns_intercept_tcp.dest_ip 2>/dev/null || true
 		uci -q set firewall.dns_intercept_tcp.dest_port='53'
 		uci -q set firewall.dns_intercept_tcp.target='DNAT'
 		uci -q set firewall.dns_intercept_tcp.enabled='1'
@@ -803,6 +942,7 @@ sync_dns_intercept() {
 		# para que o Private DNS oportunista do Android/Smart TVs faca fallback instantaneo para a porta 53 local.
 		uci -q set firewall.ark_dot_reject=rule
 		uci -q set firewall.ark_dot_reject.name='ARK-Reject-DoT-853'
+		uci -q set firewall.ark_dot_reject.family='any'
 		uci -q set firewall.ark_dot_reject.src='lan'
 		uci -q set firewall.ark_dot_reject.dest='wan'
 		uci -q set firewall.ark_dot_reject.proto='tcp udp'
@@ -812,15 +952,48 @@ sync_dns_intercept() {
 	else
 		uci -q delete firewall.dns_intercept_udp
 		uci -q delete firewall.dns_intercept_tcp
+		uci -q delete firewall.dns_intercept_v6_reject
 		uci -q delete firewall.ark_dot_reject
 	fi
 	uci commit firewall
 	/etc/init.d/firewall reload >/dev/null 2>&1 || true
 }
 
+_adblock_http_bind_ip() {
+	local lan_ip
+	lan_ip="$(uci -q get network.lan.ipaddr 2>/dev/null || true)"
+	lan_ip="${lan_ip%%/*}"
+	if valid_ipv4 "$lan_ip"; then
+		printf '%s' "$lan_ip"
+	else
+		printf '127.0.0.1'
+	fi
+}
+
+_adblock_yaml_path() {
+	local p=""
+	if command -v ark_adguard_config_path >/dev/null 2>&1; then
+		p="$(ark_adguard_config_path 2>/dev/null || true)"
+	fi
+	if [ -z "$p" ]; then
+		p="$(uci -q get adguardhome.config.config 2>/dev/null || true)"
+	fi
+	[ -n "$p" ] || p="/etc/adguardhome/adguardhome.yaml"
+	if [ -n "${ARK_ROOT:-}" ]; then
+		case "$p" in
+			"${ARK_ROOT}"*) ;;
+			/*) p="${ARK_ROOT}${p}" ;;
+		esac
+	fi
+	printf '%s' "$p"
+}
+
 adblock_configure() {
 	local mode cache_mb protection parental safesearch provider cloud_cache web_port zt_access custom_blacklist nextdns_id custom_whitelist
-	local dns_intercept cache_bytes yaml in_ss cur_zt_http new_zt_http
+	local dns_intercept cache_bytes yaml cur_zt_http new_zt_http cfg_dir http_bind_ip root_pfx
+	local protection_bool parental_bool safesearch_bool zt_access_val dns_intercept_val agh_init
+	root_pfx="${ARK_ROOT:-}"
+	cfg_dir="${UCI_CONFIG_DIR:-${root_pfx}/etc/config}"
 	mode="${1:-local}"
 	cache_mb="${2:-64}"
 	protection="${3:-1}"
@@ -830,10 +1003,17 @@ adblock_configure() {
 	cloud_cache="${7:-25000}"
 	web_port="${8:-3000}"
 	zt_access="${9:-0}"
-	custom_blacklist="${10:-__KEEP_EXISTING__}"
-	nextdns_id="${11:-}"
-	custom_whitelist="${12:-__KEEP_EXISTING__}"
+	custom_blacklist="${10-__KEEP_EXISTING__}"
+	nextdns_id="$(printf '%s' "${11:-}" | tr -cd 'a-zA-Z0-9_-')"
+	custom_whitelist="${12-__KEEP_EXISTING__}"
 	dns_intercept="${13:-1}"
+	[ "$custom_blacklist" = "__CLEAR__" ] && custom_blacklist=""
+	[ "$custom_whitelist" = "__CLEAR__" ] && custom_whitelist=""
+
+	case "$provider" in
+		adguard_dns|cloudflare_family|cloudflare_security|quad9|opendns_family|cleanbrowsing_adult|cleanbrowsing_family|controld_full|nextdns) ;;
+		*) provider="adguard_dns" ;;
+	esac
 
 	case "$cache_mb" in ''|*[!0-9]*) cache_mb=64 ;; esac
 	[ "$cache_mb" -lt 4 ] && cache_mb=4
@@ -850,39 +1030,94 @@ adblock_configure() {
 	case "$zt_access" in 0|false) zt_access_val="0" ;; *) zt_access_val="1" ;; esac
 	case "$dns_intercept" in 0|false) dns_intercept_val="0" ;; *) dns_intercept_val="1" ;; esac
 
-	mkdir -p /etc/config
-	[ -f /etc/config/equipe_perf ] || touch /etc/config/equipe_perf
+	mkdir -p "$cfg_dir"
+	[ -f "$cfg_dir/equipe_perf" ] || touch "$cfg_dir/equipe_perf"
 	uci -q set equipe_perf.settings=performance
 	uci -q set "equipe_perf.settings.dns_intercept=$dns_intercept_val"
 	uci commit equipe_perf
 	sync_dns_intercept "$dns_intercept_val"
 
 	if [ "$mode" = "local" ]; then
+		yaml="$(_adblock_yaml_path)"
+		# Troca de modo Cloud -> Local (ou daemon local parado/nao provisionado): delega para transicao completa
+		if [ "${_ADBLOCK_FROM_ENABLE:-0}" != "1" ]; then
+			if [ "$(uci -q get equipe_perf.settings.adblock_cloud || echo 0)" = "1" ] || \
+			   [ "$(uci -q get equipe_perf.settings.adguard_enabled || echo 0)" != "1" ] || \
+			   [ ! -f "$yaml" ] || \
+			   { ! pgrep -f 'AdGuardHome' >/dev/null 2>&1 && ! pgrep -f 'adguardhome' >/dev/null 2>&1 && ! grep -qi ':14D7 ' "${root_pfx}/proc/net/tcp" "${root_pfx}/proc/net/udp" 2>/dev/null; }; then
+				adblock_enable local "$cache_mb" "$protection" "$parental" "$safesearch" "$provider" "$cloud_cache" "$web_port" "$zt_access" "$custom_blacklist" "$nextdns_id" "$custom_whitelist" "$dns_intercept"
+				return $?
+			fi
+		fi
 		cache_bytes=$((cache_mb * 1048576))
-		yaml="/etc/adguardhome/adguardhome.yaml"
+		http_bind_ip="$(_adblock_http_bind_ip)"
 		if [ -f "$yaml" ]; then
-			cp -f "$yaml" "${yaml}.bak" 2>/dev/null || true
-			sed -i "s/^  cache_size: .*/  cache_size: $cache_bytes/" "$yaml"
-			sed -i "s/^  safebrowsing_cache_size: .*/  safebrowsing_cache_size: $cache_bytes/" "$yaml"
-			sed -i "s/^  safesearch_cache_size: .*/  safesearch_cache_size: $cache_bytes/" "$yaml"
-			sed -i "s/^  parental_cache_size: .*/  parental_cache_size: $cache_bytes/" "$yaml"
-			sed -i "s/^  safebrowsing_enabled: .*/  safebrowsing_enabled: $protection_bool/" "$yaml"
-			sed -i "s/^  parental_enabled: .*/  parental_enabled: $parental_bool/" "$yaml"
-			sed -i "s/^  address: .*/  address: 0.0.0.0:$web_port/" "$yaml"
-			sed -i -E 's/^[[:space:]]*(upstream_dns_file|ipset_file|dnscrypt_config_file):.*/  \1: ""/' "$yaml"
-			sed -i '/^[[:space:]]*file: ""/s|file: ""|file: "/var/lib/adguardhome/adguardhome.log"|' "$yaml"
-			sed -i 's/^[[:space:]]*max_size: 100/  max_size: 1/' "$yaml"
-			sed -i 's/^[[:space:]]*max_backups: 0/  max_backups: 1/' "$yaml"
-
-			awk -v val="$safesearch_bool" '
-			/^  safe_search:/ { in_ss=1; print; next }
-			in_ss && /^    enabled:/ { print "    enabled: " val; in_ss=0; next }
-			{ print }
-			' "$yaml" > "${yaml}.tmp" && mv -f "${yaml}.tmp" "$yaml"
-			chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
+			(
+				umask 077
+				cp -f "$yaml" "${yaml}.bak" 2>/dev/null || true
+				awk \
+					-v cbytes="$cache_bytes" \
+					-v prot="$protection_bool" \
+					-v par="$parental_bool" \
+					-v ss="$safesearch_bool" \
+					-v bind_addr="${http_bind_ip}:${web_port}" '
+				/^[^[:space:]#][^:]*:/ {
+					sec = $1
+					sub(/:.*/, "", sec)
+					in_ss = 0
+					if (sec == "filtering") flt_line = nr + 1
+				}
+				sec == "http" && /^  address:[[:space:]]*/ {
+					lines[++nr] = "  address: " bind_addr
+					next
+				}
+				sec == "dns" && /^  filtering_enabled:[[:space:]]*/ {
+					saw_dns_fe = 1
+					next
+				}
+				sec == "filtering" && /^  filtering_enabled:[[:space:]]*/ {
+					has_flt_fe = 1
+					lines[++nr] = $0
+					next
+				}
+				/^  cache_size:[[:space:]]*/ { lines[++nr] = "  cache_size: " cbytes; next }
+				/^  safebrowsing_cache_size:[[:space:]]*/ { lines[++nr] = "  safebrowsing_cache_size: " cbytes; next }
+				/^  safesearch_cache_size:[[:space:]]*/ { lines[++nr] = "  safesearch_cache_size: " cbytes; next }
+				/^  parental_cache_size:[[:space:]]*/ { lines[++nr] = "  parental_cache_size: " cbytes; next }
+				/^  safebrowsing_enabled:[[:space:]]*/ { lines[++nr] = "  safebrowsing_enabled: " prot; next }
+				/^  parental_enabled:[[:space:]]*/ { lines[++nr] = "  parental_enabled: " par; next }
+				/^[[:space:]]*(upstream_dns_file|ipset_file|dnscrypt_config_file):/ {
+					lines[++nr] = "  " $1 " \"\""
+					next
+				}
+				/^[[:space:]]*file: ""/ {
+					sub(/file: ""/, "file: \"/var/lib/adguardhome/adguardhome.log\"")
+					lines[++nr] = $0
+					next
+				}
+				/^[[:space:]]*max_size: 100$/ { lines[++nr] = "  max_size: 1"; next }
+				/^[[:space:]]*max_backups: 0$/ { lines[++nr] = "  max_backups: 1"; next }
+				/^  safe_search:/ { in_ss = 1; lines[++nr] = $0; next }
+				in_ss && /^    enabled:/ { lines[++nr] = "    enabled: " ss; in_ss = 0; next }
+				{ lines[++nr] = $0 }
+				END {
+					for (i = 1; i <= nr; i++) {
+						print lines[i]
+						if (saw_dns_fe && !has_flt_fe && i == flt_line) {
+							print "  filtering_enabled: true"
+						}
+					}
+					if (saw_dns_fe && !has_flt_fe && flt_line == 0) {
+						print "filtering:"
+						print "  filtering_enabled: true"
+					}
+				}
+				' "$yaml" > "${yaml}.tmp" && mv -f "${yaml}.tmp" "$yaml"
+			)
+			[ -z "$root_pfx" ] && chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
 			chmod 600 "$yaml" 2>/dev/null || true
 
-			if [ -x /usr/bin/AdGuardHome ]; then
+			if [ -z "$root_pfx" ] && [ -x /usr/bin/AdGuardHome ]; then
 				if ! (/usr/bin/AdGuardHome --config "$yaml" --check-config >/dev/null 2>&1 || /usr/bin/AdGuardHome --check-config -c "$yaml" >/dev/null 2>&1); then
 					logger -t ark-adguard "Configuracao YAML do AdGuard Home corrompida. Revertendo backup de seguranca."
 					cp -f "${yaml}.bak" "$yaml" 2>/dev/null || true
@@ -890,7 +1125,9 @@ adblock_configure() {
 					chmod 600 "$yaml" 2>/dev/null || true
 				fi
 			fi
+			rm -f "${yaml}.bak" 2>/dev/null || true
 			sync_adguard_ipv6
+			chmod 600 "$yaml" 2>/dev/null || true
 
 			# Gerenciamento de Firewall ZeroTier para porta do AdGuard
 			cur_zt_http="$(uci -q get firewall.zt_http.dest_port || echo '80 443')"
@@ -898,15 +1135,17 @@ adblock_configure() {
 			[ -n "$new_zt_http" ] || new_zt_http="80 443"
 			uci -q set "firewall.zt_http.dest_port=$new_zt_http"
 
-			mkdir -p /etc/config
-			[ -f /etc/config/equipe_perf ] || touch /etc/config/equipe_perf
+			mkdir -p "$cfg_dir"
+			[ -f "$cfg_dir/equipe_perf" ] || touch "$cfg_dir/equipe_perf"
 			uci -q set equipe_perf.settings=performance
 			uci -q set "equipe_perf.settings.adblock_zerotier_access=$zt_access_val"
 			uci -q set equipe_perf.settings.adblock_enabled='1'
 			uci -q set equipe_perf.settings.adguard_enabled='1'
+			uci -q set equipe_perf.settings.adblock_cloud='0'
 			uci commit equipe_perf
+			adblock_mark_enabled || true
 			ark_clear_feature_user_disabled adblock || true
-			[ -x /etc/init.d/adguardhome ] && /etc/init.d/adguardhome enable >/dev/null 2>&1 || true
+			[ -x "${root_pfx}/etc/init.d/adguardhome" ] && "${root_pfx}/etc/init.d/adguardhome" enable >/dev/null 2>&1 || true
 
 			if [ "$zt_access_val" = "1" ]; then
 				uci -q set firewall.zt_adguard=rule
@@ -922,19 +1161,19 @@ adblock_configure() {
 				uci -q set firewall.zt_adguard.enabled='0'
 			fi
 			uci commit firewall
-			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			[ -x "${root_pfx}/etc/init.d/firewall" ] && "${root_pfx}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
 
-			if pgrep -f 'AdGuardHome' >/dev/null 2>&1 || pgrep -f 'adguardhome' >/dev/null 2>&1 || nc -z 127.0.0.1 5335 >/dev/null 2>&1; then
+			if pgrep -f 'AdGuardHome' >/dev/null 2>&1 || pgrep -f 'adguardhome' >/dev/null 2>&1 || grep -qi ':14D7 ' "${root_pfx}/proc/net/tcp" "${root_pfx}/proc/net/udp" 2>/dev/null; then
 				command -v ark_sync_doh_proxy >/dev/null 2>&1 && ark_sync_doh_proxy "disable" || true
 				uci -q delete dhcp.@dnsmasq[0].server
 				uci -q add_list dhcp.@dnsmasq[0].server='127.0.0.1#5335'
 				uci -q set dhcp.@dnsmasq[0].noresolv='1'
 				uci commit dhcp
-				/etc/init.d/adguardhome restart >/dev/null 2>&1 || true
-				/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+				[ -x "${root_pfx}/etc/init.d/adguardhome" ] && "${root_pfx}/etc/init.d/adguardhome" restart >/dev/null 2>&1 || true
+				[ -x "${root_pfx}/etc/init.d/dnsmasq" ] && "${root_pfx}/etc/init.d/dnsmasq" restart >/dev/null 2>&1 || true
 			fi
 		fi
-		adblock_apply_rules "$custom_blacklist" "${custom_whitelist:-__KEEP_EXISTING__}"
+		adblock_apply_rules "$custom_blacklist" "$custom_whitelist"
 		echo ok
 		return 0
 	elif [ "$mode" = "cloud" ]; then
@@ -942,13 +1181,31 @@ adblock_configure() {
 		[ "$cloud_cache" -lt 1000 ] && cloud_cache=1000
 		[ "$cloud_cache" -gt 100000 ] && cloud_cache=100000
 
+		# Troca Local -> Cloud: para/desabilita AdGuard Home e alterna flags de estado antes de atualizar dnsmasq
+		agh_init="${root_pfx}/etc/init.d/adguardhome"
+		if [ -x "$agh_init" ]; then
+			"$agh_init" stop >/dev/null 2>&1 || true
+			"$agh_init" disable >/dev/null 2>&1 || true
+		fi
+		if [ -z "$root_pfx" ]; then
+			ubus call service delete '{"name":"adguardhome"}' >/dev/null 2>&1 || true
+		fi
+
+		uci -q set equipe_perf.settings=performance
+		uci -q set equipe_perf.settings.adblock_cloud='1'
+		uci -q set equipe_perf.settings.adblock_enabled='1'
+		uci -q set equipe_perf.settings.adguard_enabled='0'
 		uci -q set "equipe_perf.settings.adblock_cloud_provider=$provider"
 		if [ "$provider" = "nextdns" ] && [ -n "$nextdns_id" ]; then
 			uci -q set "equipe_perf.settings.nextdns_id=$nextdns_id"
 		fi
 		uci commit equipe_perf
+		adblock_mark_enabled || true
+		ark_clear_feature_user_disabled adblock || true
 
 		uci -q delete dhcp.@dnsmasq[0].server
+		uci -q set dhcp.@dnsmasq[0].noresolv='1'
+		uci -q set dhcp.@dnsmasq[0].allservers='0'
 		if command -v ark_sync_doh_proxy >/dev/null 2>&1 && ark_sync_doh_proxy "cloud" "$provider" "$parental_bool" "$nextdns_id"; then
 			uci -q set dhcp.@dnsmasq[0].allservers='1'
 		else
@@ -999,14 +1256,14 @@ adblock_configure() {
 
 		uci -q set "dhcp.@dnsmasq[0].cachesize=$cloud_cache"
 		uci commit dhcp
-		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
-		adblock_apply_rules "$custom_blacklist" "${custom_whitelist:-__KEEP_EXISTING__}"
+		[ -x "${root_pfx}/etc/init.d/dnsmasq" ] && "${root_pfx}/etc/init.d/dnsmasq" restart >/dev/null 2>&1 || true
+		adblock_apply_rules "$custom_blacklist" "$custom_whitelist"
 		echo ok
 		return 0
 	fi
 
 	echo "Modo invalido" >&2
-	exit 2
+	return 2
 }
 
 adblock_mark_enabled() {
@@ -1020,7 +1277,9 @@ adblock_mark_enabled() {
 adblock_enable() {
 	local chosen_mode provider cache_mb protection parental safesearch cloud_cache web_port zt_access custom_blacklist nextdns_id custom_whitelist
 	local dns_intercept mem_total_kb overlay_free_kb cur_servers clean_cur s clean_s cur_allservers cur_noresolv cur_cachesize cur_dhcp_fallback agh_ready _i
-	local cur_ipv6
+	local cur_ipv6 root_pfx cfg_dir agh_dir agh_var_dir agh_yaml agh_init http_bind_ip
+	root_pfx="${ARK_ROOT:-}"
+	cfg_dir="${UCI_CONFIG_DIR:-${root_pfx}/etc/config}"
 	chosen_mode="${1:-auto}"
 	provider="${2:-adguard_dns}"
 	cache_mb="${3:-64}"
@@ -1030,13 +1289,13 @@ adblock_enable() {
 	cloud_cache="${7:-25000}"
 	web_port="${8:-3000}"
 	zt_access="${9:-0}"
-	custom_blacklist="${10:-__KEEP_EXISTING__}"
+	custom_blacklist="${10-__KEEP_EXISTING__}"
 	nextdns_id="${11:-}"
-	custom_whitelist="${12:-__KEEP_EXISTING__}"
+	custom_whitelist="${12-__KEEP_EXISTING__}"
 	dns_intercept="${13:-1}"
 
-	# Suporta chamada do frontend com cache_mb na segunda posicao quando modo local
-	if [ "$chosen_mode" = "local" ] && [ -n "$2" ] && echo "$2" | grep -Eq '^[0-9]+$'; then
+	# Suporta chamada unificada do frontend com cache_mb numerico na segunda posicao (modos local e cloud)
+	if [ -n "$2" ] && printf '%s' "$2" | grep -Eq '^[0-9]+$'; then
 		cache_mb="$2"
 		protection="${3:-1}"
 		parental="${4:-0}"
@@ -1044,14 +1303,32 @@ adblock_enable() {
 		provider="${6:-adguard_dns}"
 		cloud_cache="${7:-25000}"
 		web_port="${8:-3000}"
-		zt_access="${9:-1}"
-		custom_blacklist="${10:-__KEEP_EXISTING__}"
+		zt_access="${9:-0}"
+		custom_blacklist="${10-__KEEP_EXISTING__}"
 		nextdns_id="${11:-}"
-		custom_whitelist="${12:-__KEEP_EXISTING__}"
+		custom_whitelist="${12-__KEEP_EXISTING__}"
 		dns_intercept="${13:-1}"
+	elif [ "$#" -ge 4 ]; then
+		case "$3" in
+			0|1|true|false)
+				# Compatibilidade com chamada legada Cloud: [cloud, prov, prot, par, ss, prov, cCache, webPort, ztAcc, ...]
+				cache_mb="64"
+				protection="${3:-1}"
+				parental="${4:-0}"
+				safesearch="${5:-0}"
+				provider="${6:-$2}"
+				;;
+		esac
 	fi
+	[ "$custom_blacklist" = "__CLEAR__" ] && custom_blacklist=""
+	[ "$custom_whitelist" = "__CLEAR__" ] && custom_whitelist=""
 
-	mem_total_kb="$(awk '/MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
+	case "$web_port" in ''|*[!0-9]*) web_port=3000 ;; esac
+	case "$web_port" in 22|53|80|443|5335|5353) web_port=3000 ;; esac
+	[ "$web_port" -lt 80 ] && web_port=3000
+	[ "$web_port" -gt 65535 ] && web_port=3000
+
+	mem_total_kb="$(awk '/MemTotal:/ {print $2; exit}' "${root_pfx}/proc/meminfo" 2>/dev/null || awk '/MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
 	overlay_free_kb="$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4}')"
 	[ -n "$overlay_free_kb" ] || overlay_free_kb="$(df -k / 2>/dev/null | awk 'NR==2{print $4}')"
 	[ -n "$overlay_free_kb" ] || overlay_free_kb=0
@@ -1075,8 +1352,8 @@ adblock_enable() {
 		valid_ip "$clean_s" || continue
 		clean_cur="${clean_cur:+$clean_cur }$s"
 	done
-	mkdir -p /etc/config
-	[ -f /etc/config/equipe_perf ] || touch /etc/config/equipe_perf
+	mkdir -p "$cfg_dir"
+	[ -f "$cfg_dir/equipe_perf" ] || touch "$cfg_dir/equipe_perf"
 	uci -q set equipe_perf.settings=performance
 	if [ -n "$clean_cur" ]; then
 		if [ -z "$(uci -q get equipe_perf.settings.dns_servers)" ]; then
@@ -1111,28 +1388,48 @@ adblock_enable() {
 	uci commit equipe_perf
 
 	if [ "$chosen_mode" = "local" ]; then
-		if [ ! -x /usr/bin/AdGuardHome ] && [ ! -x /usr/bin/adguardhome ]; then
-			if command -v apk >/dev/null 2>&1; then
-				apk add adguardhome >/dev/null 2>&1 || true
-			elif command -v opkg >/dev/null 2>&1; then
-				opkg update >/dev/null 2>&1 || true
-				opkg install adguardhome >/dev/null 2>&1 || true
+		if [ ! -x "${root_pfx}/usr/bin/AdGuardHome" ] && [ ! -x "${root_pfx}/usr/bin/adguardhome" ]; then
+			if [ -z "$root_pfx" ]; then
+				if command -v apk >/dev/null 2>&1; then
+					apk add adguardhome >/dev/null 2>&1 || true
+				elif command -v opkg >/dev/null 2>&1; then
+					opkg update >/dev/null 2>&1 || true
+					opkg install adguardhome >/dev/null 2>&1 || true
+				fi
 			fi
 		fi
 
 		# Circuito de proteção: se o binário não existe, aborta sem quebrar DNS
-		if [ ! -x /usr/bin/AdGuardHome ] && [ ! -x /usr/bin/adguardhome ]; then
+		if [ ! -x "${root_pfx}/usr/bin/AdGuardHome" ] && [ ! -x "${root_pfx}/usr/bin/adguardhome" ]; then
 			logger -t ark-adguard "Circuit Breaker: Binario do AdGuard Home nao encontrado. Abortando ativacao para evitar queda de DNS."
 			adblock_disable >/dev/null 2>&1 || true
 			echo 'Erro: AdGuard Home nao pode ser instalado. O pacote nao esta disponivel nos repositorios. O DNS padrao foi mantido.' >&2
 			return 1
 		fi
 
-		# Garante arquivo de configuracao inicial com porta 5335 para evitar colisao com a porta 53 do dnsmasq
-		mkdir -p /etc/adguardhome /var/lib/adguardhome
-		if [ ! -f /etc/adguardhome/adguardhome.yaml ]; then
-			cat << 'EOF' > /etc/adguardhome/adguardhome.yaml
+		# Sincroniza UCI adguardhome.config.config (OpenWrt 24.10 usa /etc/adguardhome.yaml por padrao; 25.12 usa /etc/adguardhome/adguardhome.yaml)
+		mkdir -p "$cfg_dir"
+		[ -f "$cfg_dir/adguardhome" ] || touch "$cfg_dir/adguardhome"
+		uci -q get adguardhome.config >/dev/null 2>&1 || uci -q set adguardhome.config=adguardhome
+		uci -q set adguardhome.config.config='/etc/adguardhome/adguardhome.yaml'
+		uci commit adguardhome 2>/dev/null || true
+
+		# Garante arquivo de configuracao inicial com porta 5335 e painel restrito a LAN/loopback (nunca 0.0.0.0 aberto na WAN)
+		agh_dir="${root_pfx}/etc/adguardhome"
+		agh_var_dir="${root_pfx}/var/lib/adguardhome"
+		agh_yaml="${agh_dir}/adguardhome.yaml"
+		agh_init="${root_pfx}/etc/init.d/adguardhome"
+		http_bind_ip="$(_adblock_http_bind_ip)"
+
+		mkdir -p "$agh_dir" "$agh_var_dir"
+		if [ ! -f "$agh_yaml" ]; then
+			(
+				umask 077
+				cat <<EOF > "$agh_yaml"
 schema_version: 29
+http:
+  address: ${http_bind_ip}:${web_port}
+users: []
 dns:
   bind_hosts:
     - 127.0.0.1
@@ -1155,36 +1452,87 @@ dns:
   cache_ttl_min: 0
   cache_ttl_max: 0
   cache_optimistic: true
+filtering:
   filtering_enabled: true
-http:
-  address: 0.0.0.0:3000
-users: []
+  protection_enabled: true
 EOF
-			chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
-			chmod 600 /etc/adguardhome/adguardhome.yaml 2>/dev/null || true
-		elif ! grep -q '^users:' /etc/adguardhome/adguardhome.yaml 2>/dev/null; then
-			printf '\nusers: []\n' >> /etc/adguardhome/adguardhome.yaml
-			chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
-			chmod 600 /etc/adguardhome/adguardhome.yaml 2>/dev/null || true
+			)
+			[ -z "$root_pfx" ] && chown -R adguardhome:adguardhome "$agh_dir" "$agh_var_dir" 2>/dev/null || true
+			chmod 600 "$agh_yaml" 2>/dev/null || true
+		else
+			if ! grep -q '^users:' "$agh_yaml" 2>/dev/null; then
+				( umask 077 && printf '\nusers: []\n' >> "$agh_yaml" )
+			fi
+			(
+				umask 077
+				awk -v bind_ip="$http_bind_ip" -v wport="$web_port" '
+				/^[^[:space:]#][^:]*:/ {
+					sec = $1
+					sub(/:.*/, "", sec)
+					if (sec == "filtering") flt_line = nr + 1
+				}
+				sec == "http" && /^  address:[[:space:]]*0\.0\.0\.0:[0-9]+/ {
+					p = $2
+					sub(/^0\.0\.0\.0:/, "", p)
+					if (p == "") p = wport
+					lines[++nr] = "  address: " bind_ip ":" p
+					next
+				}
+				sec == "dns" && /^  filtering_enabled:[[:space:]]*/ {
+					saw_dns_fe = 1
+					next
+				}
+				sec == "filtering" && /^  filtering_enabled:[[:space:]]*/ {
+					has_flt_fe = 1
+					lines[++nr] = $0
+					next
+				}
+				/^[[:space:]]*(upstream_dns_file|ipset_file|dnscrypt_config_file):/ {
+					lines[++nr] = "  " $1 " \"\""
+					next
+				}
+				{ lines[++nr] = $0 }
+				END {
+					for (i = 1; i <= nr; i++) {
+						print lines[i]
+						if (saw_dns_fe && !has_flt_fe && i == flt_line) {
+							print "  filtering_enabled: true"
+						}
+					}
+					if (saw_dns_fe && !has_flt_fe && flt_line == 0) {
+						print "filtering:"
+						print "  filtering_enabled: true"
+					}
+				}
+				' "$agh_yaml" > "${agh_yaml}.tmp" && mv -f "${agh_yaml}.tmp" "$agh_yaml"
+			)
+			[ -z "$root_pfx" ] && chown -R adguardhome:adguardhome "$agh_dir" "$agh_var_dir" 2>/dev/null || true
+			chmod 600 "$agh_yaml" 2>/dev/null || true
 		fi
 
-		if [ -f /etc/init.d/adguardhome ] && ! grep -q -- '--logfile' /etc/init.d/adguardhome; then
-			sed -i '/procd_append_param command --config/a \	procd_append_param command --logfile /var/lib/adguardhome/adguardhome.log' /etc/init.d/adguardhome
+		if [ -z "$root_pfx" ] && [ -f "$agh_init" ] && ! grep -qE -- '(--logfile|[[:space:]]-l[[:space:]])' "$agh_init" && grep -q -- 'procd_append_param command --config' "$agh_init"; then
+			sed -i '/procd_append_param command --config/a \	procd_append_param command --logfile /var/lib/adguardhome/adguardhome.log' "$agh_init"
 		fi
-		if [ -f /etc/adguardhome/adguardhome.yaml ]; then
-			sed -i -E 's/^[[:space:]]*(upstream_dns_file|ipset_file|dnscrypt_config_file):.*/  \1: ""/' /etc/adguardhome/adguardhome.yaml
-			chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
-			chmod 600 /etc/adguardhome/adguardhome.yaml 2>/dev/null || true
-		fi
+		# AL-ARK-021 / L5A-P0-04: commitar adblock_enabled=1, adguard_enabled=1 e user_disabled=0 ANTES de subir o daemon
+		mkdir -p "$cfg_dir"
+		[ -f "$cfg_dir/equipe_perf" ] || touch "$cfg_dir/equipe_perf"
+		uci -q set equipe_perf.settings=performance
+		uci -q set equipe_perf.settings.adblock_enabled='1'
+		uci -q set equipe_perf.settings.adguard_enabled='1'
+		uci -q set equipe_perf.settings.adblock_cloud='0'
+		uci commit equipe_perf
+		adblock_mark_enabled || true
 		ark_clear_feature_user_disabled adblock || true
-		[ -x /etc/init.d/adguardhome ] && /etc/init.d/adguardhome enable >/dev/null 2>&1 || true
-		[ -x /etc/init.d/adguardhome ] && /etc/init.d/adguardhome restart >/dev/null 2>&1 || true
+		[ -x "$agh_init" ] && "$agh_init" enable >/dev/null 2>&1 || true
+		[ -x "$agh_init" ] && "$agh_init" restart >/dev/null 2>&1 || true
 
 		# Circuito de validação: verifica se AdGuard Home subiu e responde na porta 5335
 		agh_ready=0
 		for _i in 1 2 3 4 5; do
 			if (pgrep -f 'AdGuardHome' >/dev/null 2>&1 || pgrep -f 'adguardhome' >/dev/null 2>&1); then
-				if nc -z 127.0.0.1 5335 >/dev/null 2>&1 || netstat -ln 2>/dev/null | grep -q ':5335 '; then
+				if grep -qi ':14D7 ' "${root_pfx}/proc/net/tcp" "${root_pfx}/proc/net/udp" 2>/dev/null || \
+				   netstat -ln 2>/dev/null | grep -q ':5335 ' || \
+				   nc -z 127.0.0.1 5335 >/dev/null 2>&1; then
 					agh_ready=1
 					break
 				fi
@@ -1217,30 +1565,32 @@ EOF
 		fi
 		uci commit dhcp
 
-		mkdir -p /etc/config
-		[ -f /etc/config/equipe_perf ] || touch /etc/config/equipe_perf
+		mkdir -p "$cfg_dir"
+		[ -f "$cfg_dir/equipe_perf" ] || touch "$cfg_dir/equipe_perf"
 		uci -q set equipe_perf.settings=performance
 		uci -q set equipe_perf.settings.adblock_cloud='0'
 		uci commit equipe_perf
 
-		adblock_configure local "$cache_mb" "$protection" "$parental" "$safesearch" "$provider" "$cloud_cache" "$web_port" "$zt_access" "$custom_blacklist" "$nextdns_id" "$custom_whitelist" "$dns_intercept" >/dev/null 2>&1 || true
+		_ADBLOCK_FROM_ENABLE=1 adblock_configure local "$cache_mb" "$protection" "$parental" "$safesearch" "$provider" "$cloud_cache" "$web_port" "$zt_access" "$custom_blacklist" "$nextdns_id" "$custom_whitelist" "$dns_intercept" >/dev/null 2>&1 || true
 
-		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+		[ -x "${root_pfx}/etc/init.d/dnsmasq" ] && "${root_pfx}/etc/init.d/dnsmasq" restart >/dev/null 2>&1 || true
 		adblock_mark_enabled || return 1
 		echo ok
 		return 0
 	fi
 
 	# Modo Nuvem (Lite)
-	if [ -x /etc/init.d/adguardhome ]; then
-		/etc/init.d/adguardhome stop >/dev/null 2>&1 || true
-		/etc/init.d/adguardhome disable >/dev/null 2>&1 || true
+	if [ -x "${root_pfx}/etc/init.d/adguardhome" ]; then
+		"${root_pfx}/etc/init.d/adguardhome" stop >/dev/null 2>&1 || true
+		"${root_pfx}/etc/init.d/adguardhome" disable >/dev/null 2>&1 || true
 	fi
 
-	mkdir -p /etc/config
-	[ -f /etc/config/equipe_perf ] || touch /etc/config/equipe_perf
+	mkdir -p "$cfg_dir"
+	[ -f "$cfg_dir/equipe_perf" ] || touch "$cfg_dir/equipe_perf"
 	uci -q set equipe_perf.settings=performance
 	uci -q set equipe_perf.settings.adblock_cloud='1'
+	uci -q set equipe_perf.settings.adblock_enabled='1'
+	uci -q set equipe_perf.settings.adguard_enabled='0'
 	uci -q set "equipe_perf.settings.adblock_cloud_provider=$provider"
 	uci commit equipe_perf
 
@@ -1254,7 +1604,7 @@ EOF
 	fi
 	uci commit dhcp
 
-	adblock_configure cloud "$cache_mb" "$protection" "$parental" "$safesearch" "$provider" "$cloud_cache" "$web_port" "$zt_access" "$custom_blacklist" "$nextdns_id" "$custom_whitelist" "$dns_intercept" || return 1
+	_ADBLOCK_FROM_ENABLE=1 adblock_configure cloud "$cache_mb" "$protection" "$parental" "$safesearch" "$provider" "$cloud_cache" "$web_port" "$zt_access" "$custom_blacklist" "$nextdns_id" "$custom_whitelist" "$dns_intercept" || return 1
 	adblock_mark_enabled || return 1
 	return 0
 }
@@ -1312,12 +1662,22 @@ adblock_restore_dns() {
 	command -v sanitize_dhcp_hostnames >/dev/null 2>&1 && sanitize_dhcp_hostnames
 
 	# Limpa regras de sinkhole antigas do dnsmasq
+	local _rst_bl _rst_dom
+	_rst_bl="$(uci -q get equipe_perf.settings.custom_blacklist || true)"
 	old_addrs="$(uci -q get dhcp.@dnsmasq[0].address || true)"
+	set -f
 	for a in $old_addrs; do
 		case "$a" in
-			*/0.0.0.0) uci -q del_list dhcp.@dnsmasq[0].address="$a" ;;
+			*/0.0.0.0|*/#) uci -q del_list dhcp.@dnsmasq[0].address="$a" ;;
+			/*/)
+				_rst_dom="${a#/}"; _rst_dom="${_rst_dom%/}"
+				case ",$_rst_bl," in
+					*,"$_rst_dom",*) uci -q del_list dhcp.@dnsmasq[0].address="$a" ;;
+				esac
+				;;
 		esac
 	done
+	set +f
 
 	target_noresolv="$(uci -q get equipe_perf.settings.saved_noresolv || echo 0)"
 
@@ -1363,31 +1723,34 @@ adblock_restore_dns() {
 	fi
 
 	sync_dns_intercept 0
-	/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+	[ -x "${ARK_ROOT:-}/etc/init.d/dnsmasq" ] && "${ARK_ROOT:-}/etc/init.d/dnsmasq" restart >/dev/null 2>&1 || true
 }
 
 adblock_disable() {
-	mkdir -p /etc/config
-	[ -f /etc/config/equipe_perf ] || touch /etc/config/equipe_perf
+	local root_pfx="${ARK_ROOT:-}" cfg_dir="${UCI_CONFIG_DIR:-${ARK_ROOT:-}/etc/config}"
+	mkdir -p "$cfg_dir"
+	[ -f "$cfg_dir/equipe_perf" ] || touch "$cfg_dir/equipe_perf"
 	uci -q set equipe_perf.settings=performance
 	uci -q set equipe_perf.settings.adblock_enabled='0'
 	uci -q set equipe_perf.settings.adguard_enabled='0'
 	uci commit equipe_perf
 
-	killall -9 AdGuardHome 2>/dev/null || true
-	killall -9 adguardhome 2>/dev/null || true
-	pkill -9 -f 'AdGuardHome' 2>/dev/null || true
-	pkill -9 -f 'adguardhome' 2>/dev/null || true
-	ubus call service delete '{"name":"adguardhome"}' >/dev/null 2>&1 || true
-
-	if [ -x /etc/init.d/adguardhome ]; then
-		/etc/init.d/adguardhome stop >/dev/null 2>&1 || true
-		/etc/init.d/adguardhome disable >/dev/null 2>&1 || true
+	if [ -z "$root_pfx" ]; then
+		killall -9 AdGuardHome 2>/dev/null || true
+		killall -9 adguardhome 2>/dev/null || true
+		pkill -9 -f 'AdGuardHome' 2>/dev/null || true
+		pkill -9 -f 'adguardhome' 2>/dev/null || true
+		ubus call service delete '{"name":"adguardhome"}' >/dev/null 2>&1 || true
 	fi
-	rm -f /etc/rc.d/*adguardhome* 2>/dev/null || true
+
+	if [ -x "${root_pfx}/etc/init.d/adguardhome" ]; then
+		"${root_pfx}/etc/init.d/adguardhome" stop >/dev/null 2>&1 || true
+		"${root_pfx}/etc/init.d/adguardhome" disable >/dev/null 2>&1 || true
+	fi
+	rm -f "${root_pfx}"/etc/rc.d/*adguardhome* 2>/dev/null || true
 
 	# Aplicar trava de seguranca absoluta (Circuit Breaker) no /etc/init.d/adguardhome
-	if [ -f /etc/init.d/adguardhome ] && ! grep -q 'ARK Router Circuit Breaker' /etc/init.d/adguardhome; then
+	if [ -f "${root_pfx}/etc/init.d/adguardhome" ] && ! grep -q 'ARK Router Circuit Breaker' "${root_pfx}/etc/init.d/adguardhome"; then
 		awk '
 			/^start_service\(\) \{/ {
 				print $0
@@ -1406,12 +1769,12 @@ adblock_disable() {
 				next
 			}
 			{ print }
-		' /etc/init.d/adguardhome > /etc/init.d/adguardhome.tmp && mv -f /etc/init.d/adguardhome.tmp /etc/init.d/adguardhome
-		chmod 755 /etc/init.d/adguardhome
+		' "${root_pfx}/etc/init.d/adguardhome" > "${root_pfx}/etc/init.d/adguardhome.tmp" && mv -f "${root_pfx}/etc/init.d/adguardhome.tmp" "${root_pfx}/etc/init.d/adguardhome"
+		chmod 755 "${root_pfx}/etc/init.d/adguardhome"
 	fi
 
 	# Sanitizar /etc/mwan3.user se existir para evitar religamento por hotplug
-	if [ -f /etc/mwan3.user ] && grep -q '/etc/init.d/adguardhome' /etc/mwan3.user && ! grep -q 'equipe_perf.settings.adblock_enabled' /etc/mwan3.user; then
+	if [ -f "${root_pfx}/etc/mwan3.user" ] && grep -q '/etc/init.d/adguardhome' "${root_pfx}/etc/mwan3.user" && ! grep -q 'equipe_perf.settings.adblock_enabled' "${root_pfx}/etc/mwan3.user"; then
 		awk '
 			/\/etc\/init\.d\/adguardhome restart/ {
 				print "\t# Reinicia AdGuard Home APENAS se estiver explicitamente habilitado e ativo"
@@ -1424,12 +1787,12 @@ adblock_disable() {
 				next
 			}
 			{ print }
-		' /etc/mwan3.user > /etc/mwan3.user.tmp && mv -f /etc/mwan3.user.tmp /etc/mwan3.user
-		chmod 755 /etc/mwan3.user
+		' "${root_pfx}/etc/mwan3.user" > "${root_pfx}/etc/mwan3.user.tmp" && mv -f "${root_pfx}/etc/mwan3.user.tmp" "${root_pfx}/etc/mwan3.user"
+		chmod 755 "${root_pfx}/etc/mwan3.user"
 	fi
 
 	adblock_restore_dns
-	/etc/init.d/firewall reload >/dev/null 2>&1 || true
+	[ -x "${root_pfx}/etc/init.d/firewall" ] && "${root_pfx}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
 	echo ok
 }
 
@@ -1463,7 +1826,8 @@ adblock_uninstall() {
 	# 4. Restaurar DNS consultando a configuracao salva do usuario
 	adblock_restore_dns
 
-	# 5. Limpar chaves residuais do AdGuard em equipe_perf
+	# 5. Limpar chaves residuais do AdGuard em equipe_perf e arquivo 0600
+	rm -f "$(_adblock_pass_file)" 2>/dev/null || true
 	if [ -f /etc/config/equipe_perf ]; then
 		uci -q delete equipe_perf.settings.adguard_pass
 		uci -q delete equipe_perf.settings.custom_blacklist
@@ -1503,9 +1867,9 @@ adblock_toggle() {
 }
 
 adblock_sso_login() {
-	local user_pass stored_pass pass web_port raw_port has_users esc_pass json_body body_len resp token
+	local user_pass stored_pass pass web_port raw_port raw_addr agh_api_host agh_yaml has_users esc_pass json_body body_len resp token
 	user_pass="$1"
-	stored_pass="$(uci -q get equipe_perf.settings.adguard_pass || true)"
+	stored_pass="$(_adblock_read_pass)"
 	pass="${user_pass:-$stored_pass}"
 
 	if ! pgrep -f 'AdGuardHome' >/dev/null 2>&1 && ! pgrep -f 'adguardhome' >/dev/null 2>&1; then
@@ -1514,21 +1878,24 @@ adblock_sso_login() {
 	fi
 
 	web_port="3000"
-	if [ -f /etc/adguardhome/adguardhome.yaml ]; then
-		raw_port="$(awk -F: '/address: [0-9.]*:/ {print $NF; exit}' /etc/adguardhome/adguardhome.yaml 2>/dev/null | tr -d ' ')"
+	agh_api_host="127.0.0.1"
+	agh_yaml="$(_adblock_yaml_path)"
+	if [ ! -f "$agh_yaml" ] && [ -f "${ARK_ROOT:-}/etc/adguardhome.yaml" ]; then
+		agh_yaml="${ARK_ROOT:-}/etc/adguardhome.yaml"
+	fi
+	if [ -f "$agh_yaml" ]; then
+		raw_addr="$(awk '/^[[:space:]]*address:[[:space:]]*[0-9.]+:[0-9]+/ {print $2; exit}' "$agh_yaml" 2>/dev/null | tr -d ' ')"
+		raw_port="${raw_addr##*:}"
 		[ -n "$raw_port" ] && [ "$raw_port" -gt 0 ] 2>/dev/null && web_port="$raw_port"
-	elif [ -f /etc/adguardhome.yaml ]; then
-		raw_port="$(awk -F: '/address: [0-9.]*:/ {print $NF; exit}' /etc/adguardhome.yaml 2>/dev/null | tr -d ' ')"
-		[ -n "$raw_port" ] && [ "$raw_port" -gt 0 ] 2>/dev/null && web_port="$raw_port"
+		case "${raw_addr%:*}" in
+			''|0.0.0.0) agh_api_host="127.0.0.1" ;;
+			*) agh_api_host="${raw_addr%:*}" ;;
+		esac
 	fi
 
 	has_users=1
-	if [ -f /etc/adguardhome/adguardhome.yaml ]; then
-		if grep -q '^users:[[:space:]]*\[\]' /etc/adguardhome/adguardhome.yaml 2>/dev/null; then
-			has_users=0
-		fi
-	elif [ -f /etc/adguardhome.yaml ]; then
-		if grep -q '^users:[[:space:]]*\[\]' /etc/adguardhome.yaml 2>/dev/null; then
+	if [ -f "$agh_yaml" ]; then
+		if grep -q '^users:[[:space:]]*\[\]' "$agh_yaml" 2>/dev/null; then
 			has_users=0
 		fi
 	fi
@@ -1546,21 +1913,16 @@ adblock_sso_login() {
 	json_body="{\"name\":\"admin\",\"password\":\"$esc_pass\"}"
 	body_len=${#json_body}
 
-	resp="$(printf "POST /control/login HTTP/1.1\r\nHost: 127.0.0.1:%s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" \
-		"$web_port" "$body_len" "$json_body" | nc 127.0.0.1 "$web_port" 2>/dev/null)"
+	resp="$(printf "POST /control/login HTTP/1.1\r\nHost: %s:%s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" \
+		"$agh_api_host" "$web_port" "$body_len" "$json_body" | nc "$agh_api_host" "$web_port" 2>/dev/null)"
 
 	token="$(printf '%s' "$resp" | awk -F"agh_session=" '/agh_session=/ {split($2, a, ";"); print a[1]; exit}' | tr -d '\r\n ')"
 
 	if [ -n "$token" ]; then
 		if [ -n "$user_pass" ]; then
-			mkdir -p /etc/config
-			[ -f /etc/config/equipe_perf ] || touch /etc/config/equipe_perf
-			uci -q set equipe_perf.settings=performance
-			uci -q set equipe_perf.settings.adguard_pass="$user_pass"
-			uci commit equipe_perf
-			chmod 600 /etc/config/equipe_perf 2>/dev/null || true
+			_adblock_write_pass "$user_pass"
 		fi
-		printf '{"status":"ok","token":"%s"}\n' "$token"
+		printf '{"status":"ok","token":"%s"}\n' "$(json_escape "$token")"
 		return 0
 	fi
 
@@ -1584,10 +1946,12 @@ handle_adblock() {
 		adblock_status_json
 		;;
 	adblock-enable)
-		adblock_enable "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "${11}" "${12}" "${13}" "${14}"
+		shift
+		adblock_enable "$@"
 		;;
 	adblock-configure)
-		adblock_configure "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "${11}" "${12}" "${13}" "${14}"
+		shift
+		adblock_configure "$@"
 		;;
 	adblock-blacklist)
 		if [ "$#" -ge 2 ]; then

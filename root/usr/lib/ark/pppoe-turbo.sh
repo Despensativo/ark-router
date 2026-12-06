@@ -41,16 +41,53 @@ _ark_pppoe_bras_vendor() {
 }
 
 _ark_pppoe_sid_to_hex() {
-	local raw="${1:-}" arch is_be=0 pad8 h4 b1 b2
+	local raw="${1:-}" is_be=0 pad8 h4 b1 b2 elf_bin elf_hdr rel_arch
 	[ -n "$raw" ] || { printf '0x0000'; return 0; }
 	raw="$(printf '%s' "$raw" | tr -cd '0-9a-fA-F' | tr 'A-F' 'a-f')"
 	[ -n "$raw" ] || { printf '0x0000'; return 0; }
-	arch="${ARK_ARCH:-$(uname -m 2>/dev/null || printf 'aarch64')}"
-	case "$arch" in
-		mips*el*|mips*le*) is_be=0 ;;
-		mips*|powerpc*|ppc*) is_be=1 ;;
-		*) is_be=0 ;;
-	esac
+	if [ -n "${ARK_PROC_BYTEORDER:-}" ]; then
+		[ "$ARK_PROC_BYTEORDER" = "big" ] && is_be=1 || is_be=0
+	elif [ -n "${ARK_ARCH:-}" ]; then
+		case "$ARK_ARCH" in
+			mips*el*|mips*le*) is_be=0 ;;
+			mips*|powerpc*|ppc*) is_be=1 ;;
+			*) is_be=0 ;;
+		esac
+	else
+		elf_bin="${ARK_ELF_BIN:-}"
+		if [ -z "$elf_bin" ]; then
+			if [ -n "${ARK_ROOT:-}" ] && [ -r "${ARK_ROOT}/bin/sh" ]; then
+				elf_bin="${ARK_ROOT}/bin/sh"
+			else
+				elf_bin="/bin/sh"
+			fi
+		fi
+		elf_hdr=""
+		if [ -r "$elf_bin" ]; then
+			if command -v hexdump >/dev/null 2>&1; then
+				elf_hdr="$(dd if="$elf_bin" bs=1 count=6 2>/dev/null | hexdump -ve '1/1 "%02x"' 2>/dev/null || true)"
+			elif command -v od >/dev/null 2>&1; then
+				elf_hdr="$(dd if="$elf_bin" bs=1 count=6 2>/dev/null | od -An -tx1 2>/dev/null | tr -d '[:space:]' || true)"
+			fi
+		fi
+		case "$elf_hdr" in
+			# ELF magic 7f454c46 + EI_CLASS + EI_DATA (01=LSB/LE, 02=MSB/BE)
+			7f454c46??02) is_be=1 ;;
+			7f454c46??01) is_be=0 ;;
+			*)
+				if [ -r "${ARK_ROOT:-}/etc/openwrt_release" ]; then
+					rel_arch="$(sed -n "s/^DISTRIB_ARCH=['\"]*\\([^'\"]*\\).*/\\1/p" "${ARK_ROOT:-}/etc/openwrt_release" 2>/dev/null | head -n 1)"
+					case "$rel_arch" in
+						mipsel_*|mips64el_*) is_be=0 ;;
+						mips_*|mips64_*|powerpc*) is_be=1 ;;
+						*) is_be=0 ;;
+					esac
+				else
+					is_be=0
+				fi
+				;;
+		esac
+	fi
 	pad8="$(printf '%8s' "$raw" | tr ' ' '0')"
 	h4="${pad8#????}"
 	b1="${h4%??}"

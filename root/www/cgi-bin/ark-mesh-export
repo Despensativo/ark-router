@@ -11,11 +11,9 @@ fi
 
 # Anti-WAN / LAN isolation check
 client_is_lan_subnet() {
+	# Never blindly trust IPv6 fe80::/fd00:: without kernel route verification (guest/WAN neighbors share link-local/ULA).
 	case "$remote" in
-		*:*)
-			case "$remote" in fe80:*|fd*) return 0 ;; esac
-			return 1
-			;;
+		*:*) return 1 ;;
 	esac
 	local lan_ip="" lan_mask="" lan_json=""
 	if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
@@ -27,8 +25,11 @@ client_is_lan_subnet() {
 	[ -n "$lan_mask" ] || lan_mask="$(uci -q get network.lan.netmask 2>/dev/null || printf '24')"
 	[ -n "$lan_ip" ] && [ -n "$lan_mask" ] || return 1
 	awk -v client="$remote" -v lan="$lan_ip" -v mask="$lan_mask" '
-		function ipnum(ip, p) {
+		function ipnum(ip, p, i) {
 			if (split(ip, p, ".") != 4) return -1
+			for (i = 1; i <= 4; i++) {
+				if (p[i] !~ /^[0-9]+$/ || p[i] + 0 < 0 || p[i] + 0 > 255) return -1
+			}
 			return (((p[1]*256+p[2])*256+p[3])*256+p[4])
 		}
 		function mask_bits(m, p, v, b, i) {
@@ -56,6 +57,13 @@ is_authorized() {
 
 	local dev="" wan_devs="" lan_devs="" sec="" d=""
 	case "$remote" in
+		[fF][eE]80:*%*)
+			dev="${remote#*%}"
+			;;
+		[fF][eE]80:*)
+			# Unscoped link-local IPv6 is ambiguous across br-lan/br-guest/wan in the Linux FIB.
+			return 1
+			;;
 		*:*) dev="$(ip -6 route get "$remote" 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1); exit}')" ;;
 		*)   dev="$(ip -4 route get "$remote" 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1); exit}')" ;;
 	esac
@@ -77,14 +85,14 @@ is_authorized() {
 
 	if [ -n "$dev" ]; then
 		case "$dev" in
-			pppoe-*|wwan*) return 1 ;;
+			pppoe-*|wwan*|br-guest*|guest*) return 1 ;;
 		esac
 		for d in $wan_devs; do
 			[ "$dev" = "$d" ] && return 1
 		done
 
 		case "$dev" in
-			br-lan*|lan*|lo|wg*|wireguard*|zt*|zerotier*) return 0 ;;
+			br-lan|br-lan.*|lan*|lo|wg*|wireguard*|zt*|zerotier*) return 0 ;;
 		esac
 
 		for d in $(uci -q get network.lan.device 2>/dev/null || true) $(uci -q get network.lan.ifname 2>/dev/null || true); do
@@ -127,18 +135,27 @@ is_valid_host_header() {
 }
 
 extract_pair_token() {
-	local tok="${HTTP_X_ARK_MESH_TOKEN:-}" kv
-	if [ -z "$tok" ] && [ -n "${HTTP_AUTHORIZATION:-}" ]; then
-		case "$HTTP_AUTHORIZATION" in
-			Bearer\ *) tok="${HTTP_AUTHORIZATION#Bearer }" ;;
+	local tok="" auth_hdr="${HTTP_AUTHORIZATION:-}" kv
+	# L5B-P0-304: priorizar Authorization: Bearer <token> (presente na whitelist fixa de 16 headers do uhttpd)
+	if [ -n "$auth_hdr" ]; then
+		case "$auth_hdr" in
+			[Bb][Ee][Aa][Rr][Ee][Rr]\ *)
+				tok="${auth_hdr#* }"
+				;;
 		esac
 	fi
+	# Compatibilidade retroativa com HTTP_X_ARK_MESH_TOKEN (nginx/uwsgi/clientes legados)
+	if [ -z "$tok" ] && [ -n "${HTTP_X_ARK_MESH_TOKEN:-}" ]; then
+		tok="${HTTP_X_ARK_MESH_TOKEN}"
+	fi
 	if [ -z "$tok" ] && [ -n "${QUERY_STRING:-}" ]; then
+		set -f
 		for kv in $(printf '%s' "$QUERY_STRING" | tr '&' ' '); do
 			case "$kv" in
 				token=*) tok="${kv#token=}"; break ;;
 			esac
 		done
+		set +f
 	fi
 	printf '%s' "$tok" | tr -cd 'A-Za-z0-9_-'
 }
@@ -154,7 +171,8 @@ has_valid_pair_token() {
 		saved_exp="$(awk 'NR==1 {print $2}' "$pair_file" 2>/dev/null || echo 0)"
 		now="$(date +%s 2>/dev/null || echo 0)"
 		case "$saved_exp" in ''|*[!0-9]*) saved_exp=0 ;; esac
-		if [ -n "$saved_tok" ] && [ "$now" -le "$saved_exp" ] && [ "$client_tok" = "$saved_tok" ]; then
+		case "$now" in ''|*[!0-9]*) now=0 ;; esac
+		if [ -n "$saved_tok" ] && [ "$now" -gt 0 ] && [ "$saved_exp" -gt 0 ] && [ "$now" -le "$saved_exp" ] && [ "$client_tok" = "$saved_tok" ]; then
 			return 0
 		fi
 	fi

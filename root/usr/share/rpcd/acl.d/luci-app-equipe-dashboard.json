@@ -29,6 +29,7 @@
 				"/www/luci-static/resources/preload": [ "list" ]
 			},
 			"ubus": {
+				"cgi-io": [ "exec" ],
 				"file": [ "exec", "read", "list" ],
 				"iwinfo": [ "assoclist", "survey", "scan", "freqlist", "countrylist", "info", "txpowerlist", "phyname" ],
 				"luci-rpc": [ "getDHCPLeases", "getHostHints" ],

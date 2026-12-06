@@ -5,12 +5,25 @@
 [ -z "${_ARK_VALIDATION_SH_LOADED:-}" ] || return 0
 _ARK_VALIDATION_SH_LOADED=1
 
+_ARK_VAL_LF='
+'
+_ARK_VAL_CR="$(printf '\r')"
+
+_ark_val_no_crlf() {
+	case "$1" in
+		*"$_ARK_VAL_LF"*|*"$_ARK_VAL_CR"*) return 1 ;;
+	esac
+	return 0
+}
+
 valid_mac() {
-	printf '%s' "$1" | grep -Eq '^([0-9A-F]{2}:){5}[0-9A-F]{2}$'
+	_ark_val_no_crlf "$1" || return 1
+	printf '%s\n' "$1" | awk 'NR>1 { ok=0; exit 1 } /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/ { ok=1 } END { exit (ok ? 0 : 1) }'
 }
 
 valid_mac_anycase() {
-	printf '%s' "$1" | grep -Eq '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$'
+	_ark_val_no_crlf "$1" || return 1
+	printf '%s\n' "$1" | awk 'NR>1 { ok=0; exit 1 } /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/ { ok=1 } END { exit (ok ? 0 : 1) }'
 }
 
 device_suffix() {
@@ -18,11 +31,84 @@ device_suffix() {
 }
 
 valid_ipv4() {
-	printf '%s\n' "$1" | awk -F. 'NF == 4 { for (i=1;i<=4;i++) if ($i !~ /^[0-9]+$/ || $i < 0 || $i > 255) exit 1; exit 0 } { exit 1 }'
+	_ark_val_no_crlf "$1" || return 1
+	[ -n "$1" ] || return 1
+	printf '%s\n' "$1" | awk -F. '
+		BEGIN { ok = 0 }
+		NR > 1 { ok = 0; exit 1 }
+		NF == 4 {
+			for (i = 1; i <= 4; i++) {
+				if ($i !~ /^[0-9]+$/) exit 1
+				if (length($i) > 1 && substr($i, 1, 1) == "0") exit 1
+				if ($i + 0 < 0 || $i + 0 > 255) exit 1
+			}
+			ok = 1
+		}
+		END { exit (ok ? 0 : 1) }
+	'
 }
 
 valid_ipv6() {
-	printf '%s' "$1" | grep -Eq '^([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}$'
+	_ark_val_no_crlf "$1" || return 1
+	[ -n "$1" ] || return 1
+	printf '%s\n' "$1" | awk '
+		BEGIN { ok = 0 }
+		function is_hex(g) { return g ~ /^[0-9A-Fa-f]{1,4}$/ }
+		function is_v4(s,  a, n, i) {
+			n = split(s, a, ".")
+			if (n != 4) return 0
+			for (i = 1; i <= 4; i++) {
+				if (a[i] !~ /^[0-9]+$/) return 0
+				if (length(a[i]) > 1 && substr(a[i], 1, 1) == "0") return 0
+				if (a[i] + 0 < 0 || a[i] + 0 > 255) return 0
+			}
+			return 1
+		}
+		NR > 1 { ok = 0; exit 1 }
+		{
+			s = $0
+			if (s == "" || index(s, ":::") > 0) exit 1
+			c = index(s, "::")
+			if (c > 0) {
+				left = substr(s, 1, c - 1)
+				right = substr(s, c + 2)
+				if (index(right, "::") > 0) exit 1
+				if (left != "" && (substr(left, 1, 1) == ":" || substr(left, length(left), 1) == ":")) exit 1
+				if (right != "" && (substr(right, 1, 1) == ":" || substr(right, length(right), 1) == ":")) exit 1
+				nl = (left == "") ? 0 : split(left, la, ":")
+				nr = (right == "") ? 0 : split(right, ra, ":")
+				for (i = 1; i <= nl; i++) if (!is_hex(la[i])) exit 1
+				total = nl
+				for (i = 1; i <= nr; i++) {
+					if (i == nr && index(ra[i], ".") > 0) {
+						if (!is_v4(ra[i])) exit 1
+						total += 2
+					} else {
+						if (!is_hex(ra[i])) exit 1
+						total += 1
+					}
+				}
+				if (total > 7) exit 1
+				ok = 1
+			} else {
+				if (substr(s, 1, 1) == ":" || substr(s, length(s), 1) == ":") exit 1
+				n = split(s, a, ":")
+				total = 0
+				for (i = 1; i <= n; i++) {
+					if (i == n && index(a[i], ".") > 0) {
+						if (!is_v4(a[i])) exit 1
+						total += 2
+					} else {
+						if (!is_hex(a[i])) exit 1
+						total += 1
+					}
+				}
+				if (total != 8) exit 1
+				ok = 1
+			}
+		}
+		END { exit (ok ? 0 : 1) }
+	'
 }
 
 valid_ip() {
@@ -73,24 +159,20 @@ validate_dns_list() {
 	return 0
 }
 
-_ARK_VAL_LF='
-'
-_ARK_VAL_CR="$(printf '\r')"
-
 valid_plain() {
 	local value max
 	value="$1"; max="$2"
 	[ "${#value}" -le "$max" ] || return 1
-	case "$value" in
-		*"$_ARK_VAL_LF"*|*"$_ARK_VAL_CR"*) return 1 ;;
-	esac
+	_ark_val_no_crlf "$value" || return 1
 	! printf '%s' "$value" | grep -q '[[:cntrl:]]'
 }
 
 valid_cidr4_or_ipv4() {
 	local val ip mask
 	val="$1"
+	_ark_val_no_crlf "$val" || return 1
 	case "$val" in
+		*/*/*) return 1 ;;
 		*/*)
 			ip="${val%/*}"
 			mask="${val#*/}"
@@ -105,7 +187,9 @@ valid_cidr4_or_ipv4() {
 valid_cidr6_or_ipv6() {
 	local val ip mask
 	val="$1"
+	_ark_val_no_crlf "$val" || return 1
 	case "$val" in
+		*/*/*) return 1 ;;
 		*/*)
 			ip="${val%/*}"
 			mask="${val#*/}"
@@ -130,8 +214,52 @@ valid_ssid() {
 }
 
 valid_uint_range() {
-	printf '%s' "$1" | grep -Eq '^[0-9]+$' || return 1
+	_ark_val_no_crlf "$1" || return 1
+	case "$1" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	[ "${#1}" -le 18 ] || return 1
 	[ "$1" -ge "$2" ] && [ "$1" -le "$3" ]
+}
+
+valid_int_range() {
+	local _v="$1" _body
+	_ark_val_no_crlf "$_v" || return 1
+	case "$_v" in
+		-*) _body="${_v#-}" ;;
+		*) _body="$_v" ;;
+	esac
+	case "$_body" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	[ "${#_body}" -le 10 ] || return 1
+	[ "$_v" -ge "$2" ] && [ "$_v" -le "$3" ]
+}
+
+valid_theme_name() {
+	_ark_val_no_crlf "$1" || return 1
+	case "$1" in
+		''|.|..|resources|cgi-bin|*[!A-Za-z0-9_-]*) return 1 ;;
+	esac
+	[ "${#1}" -le 64 ]
+}
+
+valid_wan_port() {
+	_ark_val_no_crlf "$1" || return 1
+	case "$1" in
+		lan[0-9]|lan[0-9][0-9]|eth[0-9]|eth[0-9][0-9]) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+valid_sqm_opts() {
+	_ark_val_no_crlf "$1" || return 1
+	[ "${#1}" -le 256 ] || return 1
+	case "$1" in
+		'') return 0 ;;
+		*[!A-Za-z0-9_.:' '-]*) return 1 ;;
+	esac
+	return 0
 }
 
 valid_sqm_rate() {
@@ -139,6 +267,7 @@ valid_sqm_rate() {
 }
 
 valid_net_device() {
+	_ark_val_no_crlf "$1" || return 1
 	case "$1" in
 		''|*/*|*..*|*[!A-Za-z0-9_.:-]*) return 1 ;;
 	esac

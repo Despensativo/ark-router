@@ -232,7 +232,7 @@ const vpnMethods = {
 			}
 		}, ['📋 Copiar Texto']);
 
-		ui.showModal('Conectar Cliente: ' + peerName, [
+		ui.showModal('Conectar Cliente: ' + arkEscapeHtml(peerName), [
 			E('p', {class:'ex-muted'}, ['Escaneie o QR Code no app WireGuard (iOS/Android) ou baixe o arquivo .conf para Windows/Mac.']),
 			qrContainer,
 			E('div', {style:'margin-top:12px;'}, [
@@ -392,7 +392,7 @@ const vpnMethods = {
 								class:'ex-feature-link',
 								style:'color:#ef4444; min-height:36px; padding:0 8px;',
 								click: function(){
-									ui.showModal('Excluir ' + p.name, [
+									ui.showModal('Excluir ' + arkEscapeHtml(p.name), [
 										E('p', {}, ['Remover o dispositivo ' + p.name + ' do servidor WireGuard? O acesso deste dispositivo será bloqueado imediatamente.']),
 										E('div', {class:'right'}, [
 											E('button', {class:'btn cbi-button cbi-button-neutral', click:closeModal}, ['Cancelar']),

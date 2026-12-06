@@ -91,80 +91,137 @@ starlink_wan_table() {
 
 starlink_setup_policy_routing() {
 	local nft_file tmp_nft prerouting_rules mangle_pre_rules output_nat_rules mangle_out_rules network_section status_json device gateway port table
-	local mark rule_prio
-	# P2-NET-05: Never enable route_localnet globally on WANs (CVE-2020-8558); scope strictly to LAN bridge and loopback.
+	local mark mark_idx rule_prio apply_sh fw3_tmp
+	# P2-NET-05 / L5B-P0-309: Never enable route_localnet on WANs or bridges (CVE-2020-8558); scope strictly to loopback.
 	sysctl -w net.ipv4.conf.all.route_localnet=0 >/dev/null 2>&1 || true
 	sysctl -w net.ipv4.conf.default.route_localnet=0 >/dev/null 2>&1 || true
 	sysctl -w net.ipv4.conf.lo.route_localnet=1 >/dev/null 2>&1 || true
-	sysctl -w net.ipv4.conf.br-lan.route_localnet=1 >/dev/null 2>&1 || true
-
-	if ! is_fw4; then
-		return 0
-	fi
 
 	mkdir -p /etc/ark
-	nft_file="/etc/ark/ark_starlink.nft"
-	tmp_nft="/tmp/ark_starlink.nft.$$"
+	apply_sh="/etc/ark/apply_starlink.sh"
 
-	printf 'table inet ark_starlink\ndelete table inet ark_starlink\ntable inet ark_starlink {\n' > "$tmp_nft"
-	printf '\tchain prerouting {\n\t\ttype nat hook prerouting priority dstnat; policy accept;\n' >> "$tmp_nft"
-	prerouting_rules=""
-	mangle_pre_rules=""
-	output_nat_rules=""
-	mangle_out_rules=""
+	if is_fw4; then
+		nft_file="/etc/ark/ark_starlink.nft"
+		tmp_nft="$(umask 077; mktemp /tmp/ark_starlink.nft.XXXXXX 2>/dev/null || printf '/tmp/ark_starlink.nft.%s' "$$")"
 
-	for network_section in $(active_wan_networks); do
-		status_json="$(ubus call "network.interface.$network_section" status 2>/dev/null)"
-		[ -n "$status_json" ] || continue
-		device="$(printf '%s' "$status_json" | jsonfilter -e '@.l3_device' 2>/dev/null)"
-		[ -n "$device" ] || device="$(printf '%s' "$status_json" | jsonfilter -e '@.device' 2>/dev/null)"
-		[ -n "$device" ] || device="$(uci -q get "network.$network_section.device")"
-		[ -n "$device" ] || continue
-		gateway="$(printf '%s' "$status_json" | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -n 1)"
+		( umask 077; printf 'table inet ark_starlink\ndelete table inet ark_starlink\ntable inet ark_starlink {\n' > "$tmp_nft" )
+		printf '\tchain prerouting {\n\t\ttype nat hook prerouting priority dstnat; policy accept;\n' >> "$tmp_nft"
+		prerouting_rules=""
+		mangle_pre_rules=""
+		output_nat_rules=""
+		mangle_out_rules=""
 
-		port="$(starlink_wan_port "$network_section")"
-		table="$(starlink_wan_table "$network_section")"
-		mark="$(printf '0x%x' "$table")"
-		rule_prio="$((table - 4200))"
+		for network_section in $(active_wan_networks); do
+			status_json="$(ubus call "network.interface.$network_section" status 2>/dev/null)"
+			[ -n "$status_json" ] || continue
+			device="$(printf '%s' "$status_json" | jsonfilter -e '@.l3_device' 2>/dev/null)"
+			[ -n "$device" ] || device="$(printf '%s' "$status_json" | jsonfilter -e '@.device' 2>/dev/null)"
+			[ -n "$device" ] || device="$(uci -q get "network.$network_section.device")"
+			[ -n "$device" ] || continue
+			gateway="$(printf '%s' "$status_json" | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -n 1)"
 
-		if [ -n "$gateway" ]; then
-			ip -4 route replace 192.168.100.1/32 via "$gateway" dev "$device" table "$table" 2>/dev/null || true
-		else
-			ip -4 route replace 192.168.100.1/32 dev "$device" table "$table" 2>/dev/null || true
-		fi
+			port="$(starlink_wan_port "$network_section")"
+			table="$(starlink_wan_table "$network_section")"
+			mark_idx="$((table - 5100))"
+			[ "$mark_idx" -ge 1 ] && [ "$mark_idx" -le 250 ] || mark_idx=1
+			# Mask 0x00ff00ff (0x00400001..0x004000fa): zero overlap with mwan3 0x3F00 mask.
+			mark="$(printf '0x0040%04x' "$mark_idx")"
+			rule_prio="$((table - 4200))"
 
-		if ! ip rule show 2>/dev/null | grep -q "lookup $table"; then
-			ip rule add fwmark "$mark" lookup "$table" priority "$rule_prio" 2>/dev/null || true
-		fi
+			if [ -n "$gateway" ]; then
+				ip -4 route replace 192.168.100.1/32 via "$gateway" dev "$device" table "$table" 2>/dev/null || true
+			else
+				ip -4 route replace 192.168.100.1/32 dev "$device" table "$table" 2>/dev/null || true
+			fi
 
-		prerouting_rules="${prerouting_rules}\t\tiifname { \"lo\", \"br-*\", \"wg*\", \"zt*\" } fib daddr type local tcp dport $port counter dnat ip to 192.168.100.1:9200\n"
-		mangle_pre_rules="${mangle_pre_rules}\t\tiifname { \"lo\", \"br-*\", \"wg*\", \"zt*\" } fib daddr type local tcp dport $port counter meta mark set $mark\n"
-		output_nat_rules="${output_nat_rules}\t\tip daddr 127.0.0.1 tcp dport $port counter dnat ip to 192.168.100.1:9200\n"
-		mangle_out_rules="${mangle_out_rules}\t\tip daddr 127.0.0.1 tcp dport $port counter meta mark set $mark\n"
-	done
+			if ! ip rule show 2>/dev/null | grep -q "lookup $table"; then
+				ip rule add fwmark "${mark}/0x00ff00ff" lookup "$table" priority "$rule_prio" 2>/dev/null || true
+			fi
 
-	printf '%b\t}\n' "$prerouting_rules" >> "$tmp_nft"
-	printf '\tchain prerouting_mangle {\n\t\ttype filter hook prerouting priority mangle; policy accept;\n%b\t}\n' "$mangle_pre_rules" >> "$tmp_nft"
-	printf '\tchain output_nat {\n\t\ttype nat hook output priority dstnat; policy accept;\n%b\t}\n' "$output_nat_rules" >> "$tmp_nft"
-	printf '\tchain output_mangle {\n\t\ttype filter hook output priority mangle; policy accept;\n%b\t}\n' "$mangle_out_rules" >> "$tmp_nft"
-	printf '\tchain postrouting {\n\t\ttype nat hook postrouting priority srcnat; policy accept;\n\t\tip daddr 192.168.100.1 counter masquerade\n\t}\n}\n' >> "$tmp_nft"
+			prerouting_rules="${prerouting_rules}\t\tiifname { \"lo\", \"br-lan\", \"wg*\", \"zt*\" } fib daddr type local tcp dport $port counter dnat ip to 192.168.100.1:9200\n"
+			mangle_pre_rules="${mangle_pre_rules}\t\tiifname { \"lo\", \"br-lan\", \"wg*\", \"zt*\" } fib daddr type local tcp dport $port counter meta mark set meta mark & 0xff00ff00 | $mark\n"
+			output_nat_rules="${output_nat_rules}\t\tip daddr 127.0.0.1 tcp dport $port counter dnat ip to 192.168.100.1:9200\n"
+			mangle_out_rules="${mangle_out_rules}\t\tip daddr 127.0.0.1 tcp dport $port counter meta mark set meta mark & 0xff00ff00 | $mark\n"
+		done
 
-	if nft -f "$tmp_nft" 2>/dev/null; then
-		mv -f "$tmp_nft" "$nft_file"
-		local apply_sh="/etc/ark/apply_starlink.sh"
-		cat <<'EOF_SL' > "$apply_sh"
+		printf '%b\t}\n' "$prerouting_rules" >> "$tmp_nft"
+		printf '\tchain prerouting_mangle {\n\t\ttype filter hook prerouting priority mangle; policy accept;\n%b\t}\n' "$mangle_pre_rules" >> "$tmp_nft"
+		printf '\tchain output_nat {\n\t\ttype nat hook output priority dstnat; policy accept;\n%b\t}\n' "$output_nat_rules" >> "$tmp_nft"
+		printf '\tchain output_mangle {\n\t\ttype filter hook output priority mangle; policy accept;\n%b\t}\n' "$mangle_out_rules" >> "$tmp_nft"
+		printf '\tchain postrouting {\n\t\ttype nat hook postrouting priority srcnat; policy accept;\n\t\tip daddr 192.168.100.1 counter masquerade\n\t}\n}\n' >> "$tmp_nft"
+
+		if nft -f "$tmp_nft" 2>/dev/null; then
+			chmod 600 "$tmp_nft" 2>/dev/null || true
+			mv -f "$tmp_nft" "$nft_file"
+			cat <<'EOF_SL' > "$apply_sh"
 #!/bin/sh
-[ -f /etc/ark/ark_starlink.nft ] && command -v nft >/dev/null 2>&1 && nft -f /etc/ark/ark_starlink.nft 2>/dev/null || true
+[ -f /etc/ark/ark_starlink.nft ] && [ ! -L /etc/ark/ark_starlink.nft ] && command -v nft >/dev/null 2>&1 && nft -f /etc/ark/ark_starlink.nft 2>/dev/null || true
 EOF_SL
-		chmod 755 "$apply_sh" 2>/dev/null || true
+			chmod 755 "$apply_sh" 2>/dev/null || true
+			uci -q set firewall.ark_starlink=include
+			uci -q set firewall.ark_starlink.type='script'
+			uci -q set firewall.ark_starlink.path="$apply_sh"
+			uci -q set firewall.ark_starlink.fw4_compatible='1'
+			uci -q delete firewall.ark_starlink.reload 2>/dev/null || true
+			uci -q commit firewall 2>/dev/null || true
+		else
+			rm -f "$tmp_nft" 2>/dev/null || true
+		fi
+	elif is_fw3; then
+		fw3_tmp="$(umask 077; mktemp /tmp/ark_starlink_fw3.XXXXXX 2>/dev/null || printf '/tmp/ark_starlink_fw3.%s' "$$")"
+		( umask 077; cat <<'EOF_SL3' > "$fw3_tmp"
+#!/bin/sh
+[ -x /sbin/fw4 ] && exit 0
+command -v iptables >/dev/null 2>&1 || exit 0
+iptables -t nat -N ARK_STARLINK_PRE 2>/dev/null || iptables -t nat -F ARK_STARLINK_PRE 2>/dev/null || true
+iptables -t nat -C PREROUTING -j ARK_STARLINK_PRE 2>/dev/null || iptables -t nat -I PREROUTING 1 -j ARK_STARLINK_PRE 2>/dev/null || true
+iptables -t nat -N ARK_STARLINK_OUT 2>/dev/null || iptables -t nat -F ARK_STARLINK_OUT 2>/dev/null || true
+iptables -t nat -C OUTPUT -j ARK_STARLINK_OUT 2>/dev/null || iptables -t nat -I OUTPUT 1 -j ARK_STARLINK_OUT 2>/dev/null || true
+iptables -t mangle -N ARK_STARLINK_MPRE 2>/dev/null || iptables -t mangle -F ARK_STARLINK_MPRE 2>/dev/null || true
+iptables -t mangle -C PREROUTING -j ARK_STARLINK_MPRE 2>/dev/null || iptables -t mangle -I PREROUTING 1 -j ARK_STARLINK_MPRE 2>/dev/null || true
+iptables -t mangle -N ARK_STARLINK_MOUT 2>/dev/null || iptables -t mangle -F ARK_STARLINK_MOUT 2>/dev/null || true
+iptables -t mangle -C OUTPUT -j ARK_STARLINK_MOUT 2>/dev/null || iptables -t mangle -I OUTPUT 1 -j ARK_STARLINK_MOUT 2>/dev/null || true
+iptables -t nat -C POSTROUTING -d 192.168.100.1/32 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -d 192.168.100.1/32 -j MASQUERADE 2>/dev/null || true
+EOF_SL3
+		)
+		for network_section in $(active_wan_networks); do
+			status_json="$(ubus call "network.interface.$network_section" status 2>/dev/null)"
+			[ -n "$status_json" ] || continue
+			device="$(printf '%s' "$status_json" | jsonfilter -e '@.l3_device' 2>/dev/null)"
+			[ -n "$device" ] || device="$(printf '%s' "$status_json" | jsonfilter -e '@.device' 2>/dev/null)"
+			[ -n "$device" ] || device="$(uci -q get "network.$network_section.device")"
+			[ -n "$device" ] || continue
+			gateway="$(printf '%s' "$status_json" | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -n 1)"
+			port="$(starlink_wan_port "$network_section")"
+			table="$(starlink_wan_table "$network_section")"
+			mark_idx="$((table - 5100))"
+			[ "$mark_idx" -ge 1 ] && [ "$mark_idx" -le 250 ] || mark_idx=1
+			mark="$(printf '0x0040%04x' "$mark_idx")"
+			rule_prio="$((table - 4200))"
+			if [ -n "$gateway" ]; then
+				ip -4 route replace 192.168.100.1/32 via "$gateway" dev "$device" table "$table" 2>/dev/null || true
+			else
+				ip -4 route replace 192.168.100.1/32 dev "$device" table "$table" 2>/dev/null || true
+			fi
+			if ! ip rule show 2>/dev/null | grep -q "lookup $table"; then
+				ip rule add fwmark "${mark}/0x00ff00ff" lookup "$table" priority "$rule_prio" 2>/dev/null || true
+			fi
+			for _in_if in lo br-lan wg+ zt+; do
+				printf 'iptables -t nat -A ARK_STARLINK_PRE -i %s -m addrtype --dst-type LOCAL -p tcp --dport %s -j DNAT --to-destination 192.168.100.1:9200\n' "$_in_if" "$port" >> "$fw3_tmp"
+				printf 'iptables -t mangle -A ARK_STARLINK_MPRE -i %s -m addrtype --dst-type LOCAL -p tcp --dport %s -j MARK --set-xmark %s/0x00ff00ff\n' "$_in_if" "$port" "$mark" >> "$fw3_tmp"
+			done
+			printf 'iptables -t nat -A ARK_STARLINK_OUT -d 127.0.0.1/32 -p tcp --dport %s -j DNAT --to-destination 192.168.100.1:9200\n' "$port" >> "$fw3_tmp"
+			printf 'iptables -t mangle -A ARK_STARLINK_MOUT -d 127.0.0.1/32 -p tcp --dport %s -j MARK --set-xmark %s/0x00ff00ff\n' "$port" "$mark" >> "$fw3_tmp"
+		done
+		chmod 755 "$fw3_tmp" 2>/dev/null || true
+		mv -f "$fw3_tmp" "$apply_sh"
+		/bin/sh "$apply_sh" >/dev/null 2>&1 || true
 		uci -q set firewall.ark_starlink=include
 		uci -q set firewall.ark_starlink.type='script'
 		uci -q set firewall.ark_starlink.path="$apply_sh"
-		uci -q set firewall.ark_starlink.fw4_compatible='1'
+		uci -q set firewall.ark_starlink.fw4_compatible='0'
 		uci -q set firewall.ark_starlink.reload='1'
 		uci -q commit firewall 2>/dev/null || true
-	else
-		rm -f "$tmp_nft" 2>/dev/null || true
 	fi
 }
 
@@ -275,7 +332,7 @@ handle_starlink() {
 		purge_boot_email="$(uci -q get starlink_telemetry.global.purge_boot_email || printf 1)"
 		email_enabled="$(uci -q get starlink_telemetry.email.enabled || printf 0)"
 		provider="$(uci -q get starlink_telemetry.email.provider || printf 'resend')"
-		resend_api_key="$(uci -q get starlink_telemetry.email.resend_api_key || true)"
+		resend_api_key_set=false; [ -n "$(uci -q get starlink_telemetry.email.resend_api_key || true)" ] && resend_api_key_set=true
 		email_from="$(uci -q get starlink_telemetry.email.email_from || printf 'onboarding@resend.dev')"
 		email_to="$(uci -q get starlink_telemetry.email.email_to || true)"
 		attach_csv="$(uci -q get starlink_telemetry.email.attach_csv || printf 1)"
@@ -283,9 +340,9 @@ handle_starlink() {
 		smtp_port="$(uci -q get starlink_telemetry.email.smtp_port || printf '587')"
 		smtp_tls="$(uci -q get starlink_telemetry.email.smtp_tls || printf '1')"
 		smtp_user="$(uci -q get starlink_telemetry.email.smtp_user || true)"
-		smtp_pass="$(uci -q get starlink_telemetry.email.smtp_pass || true)"
+		smtp_pass_set=false; [ -n "$(uci -q get starlink_telemetry.email.smtp_pass || true)" ] && smtp_pass_set=true
 		email_interval="$(uci -q get starlink_telemetry.email.email_interval || printf 24)"
-		printf '{"always_show":%s,"enabled":%s,"sample_mode":"%s","max_history_hours":%s,"purge_boot_email":%s,"email_enabled":%s,"provider":"%s","resend_api_key":"%s","email_from":"%s","email_to":"%s","attach_csv":%s,"smtp_server":"%s","smtp_port":"%s","smtp_tls":%s,"smtp_user":"%s","smtp_pass":"%s","email_interval":%s}\n' \
+		printf '{"always_show":%s,"enabled":%s,"sample_mode":"%s","max_history_hours":%s,"purge_boot_email":%s,"email_enabled":%s,"provider":"%s","resend_api_key_configured":%s,"email_from":"%s","email_to":"%s","attach_csv":%s,"smtp_server":"%s","smtp_port":"%s","smtp_tls":%s,"smtp_user":"%s","smtp_pass_configured":%s,"email_interval":%s}\n' \
 			"$([ "$always_show" = "1" ] && echo true || echo false)" \
 			"$([ "$enabled" = "1" ] && echo true || echo false)" \
 			"$(json_escape "$sample_mode")" \
@@ -293,7 +350,7 @@ handle_starlink() {
 			"$([ "$purge_boot_email" = "1" ] && echo true || echo false)" \
 			"$([ "$email_enabled" = "1" ] && echo true || echo false)" \
 			"$(json_escape "$provider")" \
-			"$(json_escape "$resend_api_key")" \
+			"$resend_api_key_set" \
 			"$(json_escape "$email_from")" \
 			"$(json_escape "$email_to")" \
 			"$([ "$attach_csv" = "1" ] && echo true || echo false)" \
@@ -301,13 +358,13 @@ handle_starlink() {
 			"$(json_escape "$smtp_port")" \
 			"$([ "$smtp_tls" = "1" ] && echo true || echo false)" \
 			"$(json_escape "$smtp_user")" \
-			"$(json_escape "$smtp_pass")" \
+			"$smtp_pass_set" \
 			"$email_interval"
 		;;
 	starlink-telemetry-config-set)
 		shift
-		( umask 077; touch /etc/config/starlink_telemetry 2>/dev/null || true )
-		chmod 600 /etc/config/starlink_telemetry 2>/dev/null || true
+		( umask 077; touch "${ARK_ROOT:-}/etc/config/starlink_telemetry" 2>/dev/null || true )
+		chmod 600 "${ARK_ROOT:-}/etc/config/starlink_telemetry" 2>/dev/null || true
 		uci -q set starlink_telemetry.global=starlink_telemetry
 		uci -q set starlink_telemetry.email=email
 		old_enabled="$(uci -q get starlink_telemetry.global.enabled || printf 0)"
@@ -331,7 +388,11 @@ handle_starlink() {
 					case "$value" in smtp|resend) uci -q set "starlink_telemetry.email.provider=$value" ;; esac ;;
 				resend_api_key)
 					case "$value" in *[[:space:]]*) exit 2 ;; esac
-					uci -q set "starlink_telemetry.email.resend_api_key=$value" ;;
+					if [ "$value" = "__CLEAR__" ]; then
+						uci -q delete starlink_telemetry.email.resend_api_key 2>/dev/null || true
+					elif [ -n "$value" ]; then
+						uci -q set "starlink_telemetry.email.resend_api_key=$value"
+					fi ;;
 				email_to)
 					if [ -n "$value" ]; then
 						case "$value" in -*|*[[:space:]]*) echo "email_to invalido" >&2; exit 2 ;; esac
@@ -361,21 +422,38 @@ handle_starlink() {
 					case "$value" in *[[:space:]]*) echo "smtp_user nao pode conter espacos" >&2; exit 2 ;; esac
 					uci -q set "starlink_telemetry.email.smtp_user=$value" ;;
 				smtp_pass)
-					uci -q set "starlink_telemetry.email.smtp_pass=$value" ;;
+					if [ "$value" = "__CLEAR__" ]; then
+						uci -q delete starlink_telemetry.email.smtp_pass 2>/dev/null || true
+					elif [ -n "$value" ]; then
+						uci -q set "starlink_telemetry.email.smtp_pass=$value"
+					fi ;;
 				email_interval)
-					valid_uint_range "$value" 1 10080 && uci -q set "starlink_telemetry.email.email_interval=$value" ;;
+					valid_uint_range "$value" 0 10080 || { echo "Intervalo de email invalido (0-10080)" >&2; exit 2; }
+					uci -q set "starlink_telemetry.email.email_interval=$value" ;;
 			esac
 		done
 		uci commit starlink_telemetry
-		chmod 600 /etc/config/starlink_telemetry 2>/dev/null || true
-		rm -f /tmp/ark-features.cache 2>/dev/null || true
+		chmod 600 "${ARK_ROOT:-}/etc/config/starlink_telemetry" 2>/dev/null || true
+		# Quando email_interval=0 ("Desativado"), remove eventual agendamento periódico do mailer no cron
+		if [ "$(uci -q get starlink_telemetry.email.email_interval 2>/dev/null || true)" = "0" ]; then
+			_sl_cron="${ARK_ROOT:-}/etc/crontabs/root"
+			if [ -f "$_sl_cron" ] && grep -q 'starlink-telemetry-mailer' "$_sl_cron" 2>/dev/null; then
+				_sl_cron_tmp="${ARK_ROOT:-}/etc/crontabs/.root.starlink.$$"
+				grep -v 'starlink-telemetry-mailer' "$_sl_cron" > "$_sl_cron_tmp" 2>/dev/null || true
+				mv -f "$_sl_cron_tmp" "$_sl_cron" 2>/dev/null || rm -f "$_sl_cron_tmp"
+				[ -n "${ARK_ROOT:-}" ] || { [ -x /etc/init.d/cron ] && /etc/init.d/cron reload >/dev/null 2>&1 || true; }
+			fi
+		fi
+		rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" /tmp/ark-features.cache 2>/dev/null || true
 		new_enabled="$(uci -q get starlink_telemetry.global.enabled || printf 0)"
-		if [ "$new_enabled" = "1" ]; then
-			/etc/init.d/starlink-telemetry enable 2>/dev/null || true
-			/etc/init.d/starlink-telemetry restart 2>/dev/null || true
-		elif [ "$old_enabled" = "1" ] && [ "$new_enabled" = "0" ]; then
-			/etc/init.d/starlink-telemetry stop 2>/dev/null || true
-			/etc/init.d/starlink-telemetry disable 2>/dev/null || true
+		if [ -z "${ARK_ROOT:-}" ]; then
+			if [ "$new_enabled" = "1" ]; then
+				/etc/init.d/starlink-telemetry enable 2>/dev/null || true
+				/etc/init.d/starlink-telemetry restart 2>/dev/null || true
+			elif [ "$old_enabled" = "1" ] && [ "$new_enabled" = "0" ]; then
+				/etc/init.d/starlink-telemetry stop 2>/dev/null || true
+				/etc/init.d/starlink-telemetry disable 2>/dev/null || true
+			fi
 		fi
 		echo ok
 		;;

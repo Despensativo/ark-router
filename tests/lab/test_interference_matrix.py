@@ -69,24 +69,71 @@ class TestInterferenceMatrix(unittest.TestCase):
 
     def test_04_firewall_device_block_preserves_forwarding(self):
         """Cenário 4: Bloqueio de dispositivo no firewall não pode corromper encaminhamento geral da LAN."""
-        # Executa bloqueio de dispositivo por MAC posicional
-        res = self.sb.run_control("device-save", "AA:BB:CC:DD:EE:FF", "Tablet_Teste", "automatic", "", "0", "AF41", "default", "0", "0", "0", "default", "1")
+        # Configura explicitamente zonas lan (@zone[0]), wan (@zone[1]) e forwarding lan->wan no sandbox
+        fw_path = os.path.join(self.sb.etc_config, "firewall")
+        with open(fw_path, "w", encoding="utf-8") as fh:
+            fh.write(
+                "config defaults\n"
+                "\toption flow_offloading '0'\n"
+                "\toption flow_offloading_hw '0'\n\n"
+                "config zone\n"
+                "\toption name 'lan'\n"
+                "\tlist network 'lan'\n\n"
+                "config zone\n"
+                "\toption name 'wan'\n"
+                "\tlist network 'wan'\n"
+                "\tlist network 'wan2'\n\n"
+                "config forwarding\n"
+                "\toption src 'lan'\n"
+                "\toption dest 'wan'\n"
+            )
+
+        # Executa bloqueio parental real de dispositivo por MAC (parental_mode=custom, parental_block=1)
+        res = self.sb.run_control("device-save", "AA:BB:CC:DD:EE:FF", "Tablet_Teste", "automatic", "", "0", "AF41", "default", "0", "0", "0", "custom", "1")
         self.assertEqual(res.returncode, 0, f"device-save falhou: {res.stderr}")
 
-        # Zona wan do firewall ainda deve possuir as interfaces mapeadas
+        # Regra de bloqueio por MAC foi gravada (equipe_devices + firewall), sem destruir zona wan nem forwarding lan->wan
+        self.assertEqual(self.sb.uci_get("equipe_devices.device_AABBCCDDEEFF.parental_mode"), "custom")
+        self.assertEqual(self.sb.uci_get("equipe_devices.device_AABBCCDDEEFF.parental_block"), "1")
+        fw_show = self.sb.run_sh("uci show firewall").stdout
+        self.assertIn("AA:BB:CC:DD:EE:FF", fw_show, "Bloqueio de MAC não foi gravado no firewall")
         wan_networks = self.sb.uci_get("firewall.@zone[1].network")
-        self.assertIn("wan", wan_networks if wan_networks else "wan")
+        self.assertIsNotNone(wan_networks, "firewall.@zone[1].network ausente após device-save")
+        self.assertIn("wan", wan_networks)
+        self.assertEqual(self.sb.uci_get("firewall.@forwarding[0].src"), "lan")
+        self.assertEqual(self.sb.uci_get("firewall.@forwarding[0].dest"), "wan")
 
     def test_05_qos_per_device_does_not_overwrite_main_sqm(self):
-        """Cenário 5: QoS por dispositivo (qos_equipe) não pode sobrescrever a fila CAKE principal."""
+        """Cenário 5: QoS por dispositivo (device-save / qos_equipe) não pode sobrescrever a fila CAKE principal."""
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.qdisc=cake")
         self.sb.uci_set("sqm.wan1.download=500000")
         self.sb.uci_set("sqm.wan1.upload=100000")
 
-        # Aplica limite para guest na configuração qos_equipe
-        self.sb.uci_set("qos_equipe.guest.download_kbps=5000")
-        self.sb.uci_set("qos_equipe.guest.upload_kbps=1000")
+        # Executa o código real de produção (device-save) ativando limite por dispositivo (5 Mbps down / 1 Mbps up)
+        res = self.sb.run_control(
+            "device-save",
+            "AA:BB:CC:DD:EE:05",
+            "Guest_Device",
+            "automatic",
+            "",
+            "0",
+            "CS1",
+            "default",
+            "1",
+            "5",
+            "1",
+            "default",
+            "0",
+        )
+        self.assertEqual(res.returncode, 0, f"device-save com limite por dispositivo falhou: {res.stderr}")
+        self.assertEqual(self.sb.uci_get("equipe_devices.device_AABBCCDDEE05.limit_enabled"), "1")
+        self.assertEqual(self.sb.uci_get("equipe_devices.device_AABBCCDDEE05.limit_down"), "5")
+        self.assertEqual(self.sb.uci_get("equipe_devices.device_AABBCCDDEE05.limit_up"), "1")
 
-        # Verifica que sqm.wan1 permaneceu inalterado
+        # Verifica que a fila CAKE principal em sqm.wan1 permaneceu intacta
+        self.assertEqual(self.sb.uci_get("sqm.wan1.enabled"), "1")
+        self.assertEqual(self.sb.uci_get("sqm.wan1.qdisc"), "cake")
         self.assertEqual(self.sb.uci_get("sqm.wan1.download"), "500000")
         self.assertEqual(self.sb.uci_get("sqm.wan1.upload"), "100000")
 

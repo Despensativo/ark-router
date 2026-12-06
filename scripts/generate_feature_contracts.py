@@ -6,6 +6,7 @@ covering all 23 required attributes.
 """
 
 import os
+import sys
 import yaml
 
 REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -1765,6 +1766,325 @@ FEATURES = [
         "version": "1.5.2",
         "tests": ["tests/test_wan_matrix.py"],
         "real_hw_required": False
+    },
+    {
+        "id": "ARK-DIAG-004",
+        "name": "Monitor Contínuo de Estabilidade, Ping ICMP/UDP, Jitter e Quedas (NetWatch)",
+        "purpose": "Monitorar continuamente ou por tempo definido (segundos/horas) alvos padrão (1.1.1.1, 8.8.8.8, Gateway/ONT) e endereços customizados via ICMP e UDP com medição de Jitter RFC 3550, detecção de desvios de rota TTL, correlação de saturação WAN/PPPoE/cabo e gráfico visual de interrupções.",
+        "state": "funcional",
+        "files": [
+            "root/usr/lib/ark/modules/netwatch.sh",
+            "root/usr/sbin/ark-netwatchd",
+            "root/usr/lib/ark/ark-netwatchd.uc",
+            "root/etc/init.d/ark-netwatch",
+            "root/etc/config/equipe_dashboard",
+            "root/usr/sbin/equipe-dashboard-control",
+            "src/modules/netwatch.js",
+            "src/modules/render.js",
+            "src/modules/lifecycle.js"
+        ],
+        "actions": [
+            "netwatch-status",
+            "netwatch-history",
+            "netwatch-config-set",
+            "netwatch-start",
+            "netwatch-stop",
+            "netwatch-probe-once",
+            "netwatch-clear",
+            "netwatch-export",
+            "netwatch-flush"
+        ],
+        "rpc_endpoints": ["/usr/sbin/equipe-dashboard-control netwatch-*"],
+        "acls": ["luci-app-equipe-dashboard"],
+        "dependencies": ["ucode ou ping/nslookup/traceroute"],
+        "uci_configs": [{"package": "equipe_dashboard", "sections": ["netwatch"]}],
+        "services": ["ark-netwatch"],
+        "persistent_data": ["/etc/config/equipe_dashboard", "/etc/ark_netwatch/snapshot.tar.gz"],
+        "temp_data": [
+            "/tmp/ark-netwatch/status.json",
+            "/tmp/ark-netwatch/fine.csv",
+            "/tmp/ark-netwatch/minute.csv",
+            "/tmp/ark-netwatch/events.tsv"
+        ],
+        "boot_behavior": "Inicia via procd (START=97) apenas se equipe_dashboard.netwatch.enabled=1 e stop_at não expirado; restaura snapshot seguro em RAM quando permitido pelo perfil de hardware.",
+        "can_modify": ["equipe_dashboard.netwatch", "/tmp/ark-netwatch/*", "/etc/ark_netwatch/snapshot.tar.gz"],
+        "cannot_modify": ["regras de firewall fw4/fw3", "interfaces de rede WAN/LAN", "arquivos em /etc/config/network ou /etc/config/sqm"],
+        "relations": ["ARK-DIAG-001", "ARK-DIAG-002", "ARK-WAN-001"],
+        "hw_limitations": "Em roteadores compactos (<= 128 MB RAM / 16 MB Flash), retém histórico estritamente em /tmp RAM sem gravação em /etc/ark_netwatch e piso de 2s para >= 4 alvos.",
+        "openwrt_limitations": "Suporta OpenWrt 19.07 a 25.x+ com fallback POSIX ping/nslookup/traceroute quando ucode-mod-socket não está presente.",
+        "profiles": ["lite", "full"],
+        "version": "2.2.18",
+        "tests": ["tests/test_netwatch.py"],
+        "real_hw_required": False
+    },
+    {
+        "id": "ARK-DIAG-005",
+        "name": "Painel Dedicado de Telemetria em Tempo Real Zero-Fork e Polling Escalonado",
+        "purpose": "Fornecer tela dedicada sob demanda em Status -> Telemetria em Tempo Real com leitura direta em C pelo rpcd (/proc/stat por núcleo + SoftIRQ, /proc/meminfo, /proc/net/dev + PPS, Conntrack, sensores térmicos e rádios Wi-Fi sem scan) e otimizar o polling do dashboard principal com camada lenta e recuo por inatividade.",
+        "state": "funcional",
+        "files": [
+            "root/www/luci-static/resources/view/equipe-dashboard/telemetry.js",
+            "root/www/luci-static/resources/view/equipe-dashboard/telemetry.css",
+            "root/usr/share/luci/menu.d/luci-app-equipe-dashboard.json",
+            "root/usr/share/rpcd/acl.d/luci-app-equipe-dashboard.json",
+            "root/usr/lib/ark/modules/system_hardware_leds.sh",
+            "root/usr/lib/ark/modules/network.sh",
+            "root/usr/sbin/equipe-dashboard-control",
+            "src/modules/lifecycle.js"
+        ],
+        "actions": ["system-hardware-info", "system-processes-telemetry", "lan-status"],
+        "rpc_endpoints": [
+            "/proc/stat",
+            "/proc/meminfo",
+            "/proc/net/dev",
+            "/proc/uptime",
+            "/proc/loadavg",
+            "/proc/sys/net/netfilter/nf_conntrack_count",
+            "/usr/sbin/equipe-dashboard-control system-hardware-info"
+        ],
+        "acls": ["luci-app-equipe-dashboard"],
+        "dependencies": ["rpcd", "iwinfo"],
+        "uci_configs": [
+            {"package": "equipe_dashboard", "sections": ["main"]},
+            {"package": "network", "sections": ["interface"]},
+            {"package": "wireless", "sections": ["wifi-device", "wifi-iface"]}
+        ],
+        "services": [],
+        "persistent_data": [],
+        "temp_data": [
+            "/tmp/ark-lan-cache.json",
+            "/tmp/ark-lan-cache.ts",
+            "/tmp/equipe-traffic-wan.cache",
+            "/tmp/equipe-traffic-wan.ts"
+        ],
+        "boot_behavior": "Tela carregada 100% sob demanda ao abrir Status -> Telemetria em Tempo Real; custo zero em segundo plano ou quando fechada.",
+        "can_modify": [],
+        "cannot_modify": ["configurações UCI", "regras de firewall fw4/fw3", "interfaces de rede WAN/LAN"],
+        "relations": ["ARK-UI-001", "ARK-DIAG-001", "ARK-SYS-008", "ARK-HIST-001"],
+        "hw_limitations": "Sensores térmicos e cpufreq são exibidos apenas quando expostos pelo kernel/driver do SoC; em hardware econômico (1 núcleo, MIPS ou <= 140 MB RAM) a cadência padrão inicia em 2s.",
+        "openwrt_limitations": "Compatível com OpenWrt 19.07 a 25.x+ (rpcd/ubus file.read e iwinfo.assoclist nativos).",
+        "profiles": ["lite", "full"],
+        "version": "2.2.21",
+        "tests": ["tests/test_realtime_telemetry.py"],
+        "real_hw_required": False
+    },
+    {
+        "id": "ARK-SYS-008",
+        "name": "NTP Inteligente, Fake RTC Preserver e Fallback HTTP Date",
+        "purpose": "Garantir sincronização monotônica de horário em roteadores sem bateria CMOS via pool NTP brasileiro/global, fallback HTTP Date (quando UDP 123 é bloqueado por CGNAT/Starlink) e persistência controlada de época (/etc/ark-clock.epoch).",
+        "state": "funcional",
+        "files": [
+            "root/etc/init.d/ark-clock-preserver",
+            "root/etc/uci-defaults/99-ark-router-ntp-clock",
+            "root/usr/lib/ark/modules/system.sh",
+            "src/modules/system.js"
+        ],
+        "actions": [
+            "ntp-status",
+            "ntp-sync-browser",
+            "ntp-configure-smart",
+            "ntp-intercept-toggle",
+            "time-save-clock",
+            "clock-save"
+        ],
+        "rpc_endpoints": [
+            "/usr/sbin/equipe-dashboard-control ntp-status",
+            "/usr/sbin/equipe-dashboard-control ntp-sync-browser",
+            "/usr/sbin/equipe-dashboard-control ntp-configure-smart",
+            "/usr/sbin/equipe-dashboard-control ntp-intercept-toggle",
+            "/usr/sbin/equipe-dashboard-control time-save-clock",
+            "/usr/sbin/equipe-dashboard-control clock-save"
+        ],
+        "acls": ["luci-app-equipe-dashboard"],
+        "dependencies": ["sysntpd"],
+        "uci_configs": [{"package": "system", "sections": ["timeserver", "system"]}],
+        "services": ["sysntpd", "ark-clock-preserver"],
+        "persistent_data": ["/etc/config/system", "/etc/ark-clock.epoch"],
+        "temp_data": [],
+        "boot_behavior": "Restaura época mínima no START=01 (STOP=02) antes do WireGuard/DNSSEC e sincroniza via NTP ou HTTP Date.",
+        "can_modify": ["system.ntp.server", "/etc/ark-clock.epoch"],
+        "cannot_modify": ["interfaces de rede"],
+        "relations": ["ARK-VPN-001", "ARK-DIAG-001"],
+        "hw_limitations": "Essencial para SoCs sem RTC alimentado por bateria; grava em flash apenas no shutdown ou sob comando explícito.",
+        "openwrt_limitations": "Universal (19.07 a 25.x+).",
+        "profiles": ["lite", "full"],
+        "version": "2.2.31",
+        "tests": ["tests/test_wan_matrix.py"],
+        "real_hw_required": False
+    },
+    {
+        "id": "ARK-WAN-011",
+        "name": "Blindagem Exclusiva NPTv6 (RFC 6296) vs NDP Relay e Sincronização ULA",
+        "purpose": "Traduzir prefixo ULA estático da LAN para prefixos globais GUA dinâmicos (/64 de Starlink/CGNAT/4G) em estado stateless (NPTv6) via ipv6-mode-set nptv6 com trava de exclusão mútua contra NDP Relay.",
+        "state": "funcional",
+        "files": [
+            "root/usr/lib/ark/modules/network.sh",
+            "root/usr/lib/ark/modules/network_ipv6_mwan.sh",
+            "root/usr/lib/ark/modules/doctor.sh",
+            "src/modules/network.js",
+            "src/modules/render.js"
+        ],
+        "actions": [
+            "ipv6-status",
+            "ipv6-mode-set nptv6",
+            "ipv6-relay-toggle",
+            "sync-ipv6-firewall"
+        ],
+        "rpc_endpoints": [
+            "/usr/sbin/equipe-dashboard-control ipv6-status",
+            "/usr/sbin/equipe-dashboard-control ipv6-mode-set",
+            "/usr/sbin/equipe-dashboard-control ipv6-relay-toggle",
+            "/usr/sbin/equipe-dashboard-control sync-ipv6-firewall"
+        ],
+        "acls": ["luci-app-equipe-dashboard"],
+        "dependencies": ["odhcpd"],
+        "uci_configs": [
+            {"package": "network", "sections": ["globals", "lan"]},
+            {"package": "dhcp", "sections": ["lan"]},
+            {"package": "equipe_dashboard", "sections": ["ipv6"]}
+        ],
+        "services": ["odhcpd", "firewall"],
+        "persistent_data": ["/etc/config/network", "/etc/config/dhcp", "/etc/config/equipe_dashboard"],
+        "temp_data": [],
+        "boot_behavior": "Regras de tradução de prefixo NPTv6 recarregadas via hotplug wan6/firewall mantendo sub-rede ULA estável na LAN.",
+        "can_modify": ["network.globals.ula_prefix", "dhcp.lan.ra", "dhcp.lan.ndp", "equipe_dashboard.ipv6.mode"],
+        "cannot_modify": ["rotas IPv4"],
+        "relations": ["ARK-WAN-004", "ARK-DIAG-001"],
+        "hw_limitations": "Nenhuma.",
+        "openwrt_limitations": "Isolamento duplo estrito entre nftables (fw4) e ip6tables (fw3).",
+        "profiles": ["lite", "full"],
+        "version": "2.2.31",
+        "tests": ["tests/test_wan_matrix.py"],
+        "real_hw_required": False
+    },
+    {
+        "id": "ARK-PERF-006",
+        "name": "Seletor Inteligente de Cache DNS Adaptado por Hardware (RAM 0ms)",
+        "purpose": "Dimensionar dinamicamente o cachesize do dnsmasq (de 1.500 a 10.000 entradas) conforme a RAM física do roteador (128 MB a 1 GB+) e proteger min_cache_ttl para respostas DNS em 0ms via dns-turbo-save e network-capacity-save.",
+        "state": "funcional",
+        "files": [
+            "root/usr/lib/ark/modules/system.sh",
+            "src/modules/doctor_perf.js"
+        ],
+        "actions": [
+            "dns-turbo-status",
+            "dns-turbo-save",
+            "network-capacity-status",
+            "network-capacity-save",
+            "system-perf-status"
+        ],
+        "rpc_endpoints": [
+            "/usr/sbin/equipe-dashboard-control dns-turbo-status",
+            "/usr/sbin/equipe-dashboard-control dns-turbo-save",
+            "/usr/sbin/equipe-dashboard-control network-capacity-save",
+            "/usr/sbin/equipe-dashboard-control system-perf-status"
+        ],
+        "acls": ["luci-app-equipe-dashboard"],
+        "dependencies": ["dnsmasq"],
+        "uci_configs": [
+            {"package": "dhcp", "sections": ["dnsmasq"]},
+            {"package": "equipe_perf", "sections": ["settings"]}
+        ],
+        "services": ["dnsmasq"],
+        "persistent_data": ["/etc/config/dhcp", "/etc/config/equipe_perf"],
+        "temp_data": [],
+        "boot_behavior": "Preserva snapshot equipe_perf.settings.saved_dns_cachesize do usuário e aplica perfil adequado no boot do dnsmasq.",
+        "can_modify": [
+            "dhcp.@dnsmasq[0].cachesize",
+            "dhcp.@dnsmasq[0].min_cache_ttl",
+            "equipe_perf.settings.saved_dns_cachesize"
+        ],
+        "cannot_modify": ["servidores DNS upstream"],
+        "relations": ["ARK-LAN-002", "ARK-DIAG-001"],
+        "hw_limitations": "Limita automaticamente o teto a 1.500 entradas em roteadores <= 128 MB RAM para evitar OOM.",
+        "openwrt_limitations": "Universal.",
+        "profiles": ["lite", "full"],
+        "version": "2.2.31",
+        "tests": ["tests/test_dns_optimization.py"],
+        "real_hw_required": False
+    },
+    {
+        "id": "ARK-WIFI-010",
+        "name": "Roaming Rápido 802.11k/v (BSS Transition), RNR 6 GHz e Calibração usteer",
+        "purpose": "Configurar bss_transition=1, time_advertisement=2, rnr=1 (Reduced Neighbor Report para descoberta de 6 GHz) e limiares calibrados do usteer para transição suave entre APs e bandas.",
+        "state": "funcional",
+        "files": [
+            "root/usr/lib/ark/modules/wifi.sh",
+            "root/usr/lib/ark/modules/doctor.sh",
+            "src/modules/wifi.js"
+        ],
+        "actions": [
+            "wifi-roaming-status",
+            "wifi-roaming-toggle",
+            "doctor-fix"
+        ],
+        "rpc_endpoints": [
+            "/usr/sbin/equipe-dashboard-control wifi-roaming-status",
+            "/usr/sbin/equipe-dashboard-control wifi-roaming-toggle",
+            "/usr/sbin/equipe-dashboard-control doctor-fix"
+        ],
+        "acls": ["luci-app-equipe-dashboard"],
+        "dependencies": ["hostapd-common"],
+        "uci_configs": [
+            {"package": "wireless", "sections": ["wifi-iface"]},
+            {"package": "usteer", "sections": ["usteer"]}
+        ],
+        "services": ["wpad", "usteer"],
+        "persistent_data": ["/etc/config/wireless", "/etc/config/usteer"],
+        "temp_data": [],
+        "boot_behavior": "Aplicado nos perfis de interface wireless pelo netifd/hostapd e monitorado pelo Ark Doctor.",
+        "can_modify": [
+            "wireless.@wifi-iface[].bss_transition",
+            "wireless.@wifi-iface[].rrm_neighbor_report",
+            "wireless.@wifi-iface[].rnr",
+            "usteer.@usteer[0]"
+        ],
+        "cannot_modify": ["senhas Wi-Fi"],
+        "relations": ["ARK-WIFI-004", "ARK-DIAG-001"],
+        "hw_limitations": "Requer wpad completo (wpad-mbedtls/wolfssl/openssl) para suporte integral a frames 802.11v WNM.",
+        "openwrt_limitations": "Em OpenWrt 23.05+, bss_transition=1 substitui wnm_sleep_mode para ativar 802.11v.",
+        "profiles": ["lite", "full"],
+        "version": "2.2.31",
+        "tests": ["tests/test_wifi_hostapd_safety.py"],
+        "real_hw_required": False
+    },
+    {
+        "id": "ARK-WIFI-011",
+        "name": "Smart Wi-Fi Package Enhancer (Upgrade Atômico wpad-mbedtls e usteer)",
+        "purpose": "Detectar binários wpad-basic limitados e executar substituição atômica para wpad-mbedtls mais instalação de usteer com stepper visual multi-etapas e reconexão automática.",
+        "state": "funcional",
+        "files": [
+            "root/usr/lib/ark/modules/wifi.sh",
+            "src/modules/wifi.js",
+            "src/modules/render.js"
+        ],
+        "actions": [
+            "wifi-enhancer-status",
+            "wifi-enhancer-upgrade"
+        ],
+        "rpc_endpoints": [
+            "/usr/sbin/equipe-dashboard-control wifi-enhancer-status",
+            "/usr/sbin/equipe-dashboard-control wifi-enhancer-upgrade"
+        ],
+        "acls": ["luci-app-equipe-dashboard"],
+        "dependencies": ["opkg ou apk"],
+        "uci_configs": [
+            {"package": "wireless", "sections": ["wifi-iface"]},
+            {"package": "usteer", "sections": ["usteer"]}
+        ],
+        "services": ["wpad", "usteer"],
+        "persistent_data": ["/etc/config/wireless", "/etc/config/usteer"],
+        "temp_data": ["/tmp/ark_wifi_enhancer.status", "/tmp/ark_wifi_enhancer.lockdir"],
+        "boot_behavior": "Pacotes instalados persistem em /overlay; parâmetros 802.11k/v/r sobem automaticamente com o wpad completo.",
+        "can_modify": ["pacotes wpad e usteer", "wireless.@wifi-iface[]"],
+        "cannot_modify": ["configurações de WAN/LAN"],
+        "relations": ["ARK-WIFI-004", "ARK-WIFI-010"],
+        "hw_limitations": "Exige espaço livre mínimo em /overlay e conectividade WAN ativa para baixar pacotes da árvore oficial.",
+        "openwrt_limitations": "Suporta tanto opkg (--force-removal-of-dependent-packages) quanto apk (OpenWrt 24.10/25.x+).",
+        "profiles": ["lite", "full"],
+        "version": "2.2.31",
+        "tests": ["tests/test_wifi_hostapd_safety.py"],
+        "real_hw_required": False
     }
 ]
 
@@ -1792,7 +2112,7 @@ def main():
     }
 
     with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
-        yaml.dump(data, f, allow_unicode=True, sort_keys=False, indent=2, width=120)
+        yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False, indent=2, width=120)
 
     print(f"[OK] Successfully wrote {len(FEATURES)} feature contracts to {OUTPUT_FILE}")
 

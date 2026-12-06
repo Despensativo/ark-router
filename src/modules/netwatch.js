@@ -1694,12 +1694,15 @@ const netwatchMethods = {
 		if (btn) btn.disabled = true;
 		if (running) {
 			return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-stop']).then(function(r) {
-				let st = {};
-				try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-				self._netwatchRenderDashboardState(st, null);
+				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao parar monitoramento');
+				let st = null;
+				try { st = JSON.parse(r.stdout || ''); } catch(e) {}
+				if (st && typeof st === 'object' && Object.keys(st).length > 0) {
+					self._netwatchRenderDashboardState(st, null);
+				}
 				ui.addNotification(null, E('p', {}, ['Monitoramento de estabilidade pausado. Histórico e incidentes preservados.']), 'info');
 			}).catch(function(e) {
-				ui.addNotification(null, E('p', {}, ['Erro ao parar monitoramento: ' + (e.message || e)]), 'danger');
+				ui.addNotification(null, E('p', {}, ['Erro ao parar monitoramento: ' + ((e && e.message) ? e.message : String(e))]), 'danger');
 			}).finally(function() { if (btn) btn.disabled = false; });
 		}
 		const modeEl = document.getElementById('ex-netwatch-mode-sel');
@@ -1711,25 +1714,31 @@ const netwatchMethods = {
 		const wanIf = (wanEl && wanEl.value) || 'auto';
 		const pMode = (pModeEl && pModeEl.value) || 'both';
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-start', mode, dur, '1', wanIf, pMode]).then(function(r) {
-			let st = {};
-			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			self._netwatchRenderDashboardState(st, null);
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao iniciar monitoramento');
+			let st = null;
+			try { st = JSON.parse(r.stdout || ''); } catch(e) {}
+			if (st && typeof st === 'object' && Object.keys(st).length > 0) {
+				self._netwatchRenderDashboardState(st, null);
+			}
 			self.refreshNetwatchSummary(self.currentData, true);
 			ui.addNotification(null, E('p', {}, ['Monitoramento contínuo 1s iniciado com sucesso!']), 'info');
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, ['Erro ao iniciar monitoramento: ' + (e.message || e)]), 'danger');
+			ui.addNotification(null, E('p', {}, ['Erro ao iniciar monitoramento: ' + ((e && e.message) ? e.message : String(e))]), 'danger');
 		}).finally(function() { if (btn) btn.disabled = false; });
 	},
 	_netwatchProbeOnce: function(btn) {
 		const self = this;
 		if (btn) { btn.disabled = true; btn.textContent = 'Sondando…'; }
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-probe-once']).then(function(r) {
-			let st = {};
-			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			self._netwatchRenderDashboardState(st, null);
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha na sonda imediata');
+			let st = null;
+			try { st = JSON.parse(r.stdout || ''); } catch(e) {}
+			if (st && typeof st === 'object' && Object.keys(st).length > 0) {
+				self._netwatchRenderDashboardState(st, null);
+			}
 			return self.refreshNetwatchSummary(self.currentData, true);
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, ['Falha na sonda imediata: ' + (e.message || e)]), 'danger');
+			ui.addNotification(null, E('p', {}, ['Falha na sonda imediata: ' + ((e && e.message) ? e.message : String(e))]), 'danger');
 		}).finally(function() {
 			if (btn) { btn.disabled = false; btn.textContent = '⚡ Sondar Agora (1x)'; }
 		});
@@ -2569,14 +2578,22 @@ const netwatchMethods = {
 			E('option', { value: 'icmp' }, ['Só Ping Simples (ICMP)'])
 		]);
 		probeModeSel.value = initialProbeMode;
+		let currentProbeMode = initialProbeMode;
 		probeModeSel.addEventListener('change', function() {
 			const val = probeModeSel.value;
 			probeModeSel.disabled = true;
 			fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-config-set', 'probe_mode=' + val]).then(function(r) {
-				let nextSt = {};
-				try { nextSt = JSON.parse(r.stdout || '{}'); } catch(e) {}
-				self._netwatchRenderDashboardState(nextSt, null);
+				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao alterar modo de sonda');
+				currentProbeMode = val;
+				let nextSt = null;
+				try { nextSt = JSON.parse(r.stdout || ''); } catch(e) {}
+				if (nextSt && typeof nextSt === 'object' && Object.keys(nextSt).length > 0) {
+					self._netwatchRenderDashboardState(nextSt, null);
+				}
 				ui.addNotification(null, E('p', {}, [val === 'icmp' ? 'Modo alterado para Ping Simples (ICMP 1s).' : 'Modo alterado para ICMP + UDP simultâneo (1s).']), 'info');
+			}).catch(function(e) {
+				probeModeSel.value = currentProbeMode;
+				ui.addNotification(null, E('p', {}, [(e && e.message) ? e.message : String(e)]), 'danger');
 			}).finally(function() {
 				probeModeSel.disabled = false;
 			});
@@ -2643,11 +2660,16 @@ const netwatchMethods = {
 			class: 'btn cbi-button cbi-button-neutral',
 			click: function() {
 				clearBtn.disabled = true;
-				fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-clear']).then(function(r) {
-					let st = {};
-					try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-					self._netwatchRenderDashboardState(st, { points: [], outages: [] });
+				return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-clear']).then(function(r) {
+					if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao limpar histórico do monitor');
+					let st = null;
+					try { st = JSON.parse(r.stdout || ''); } catch(e) {}
+					if (st && typeof st === 'object' && Object.keys(st).length > 0) {
+						self._netwatchRenderDashboardState(st, { points: [], outages: [] });
+					}
 					ui.addNotification(null, E('p', {}, ['Histórico e incidentes do monitor limpos com sucesso.']), 'info');
+				}).catch(function(e) {
+					ui.addNotification(null, E('p', {}, [(e && e.message) ? e.message : String(e)]), 'danger');
 				}).finally(function() { clearBtn.disabled = false; });
 			}
 		}, ['🗑️ Limpar Dados']);

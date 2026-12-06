@@ -12,6 +12,7 @@ REPO_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
 VERSION_FILE = os.path.join(REPO_DIR, "VERSION")
 
 POSTINST_SCRIPT = """#!/bin/sh
+[ -n "${IPKG_INSTROOT}" ] && exit 0
 [ "${IPKG_NO_SCRIPT}" = "1" ] && exit 0
 chmod +x /usr/sbin/equipe-dashboard-control 2>/dev/null || true
 chmod +x /usr/sbin/ark-doctor 2>/dev/null || true
@@ -19,12 +20,14 @@ chmod +x /usr/sbin/equipe-traffic-history 2>/dev/null || true
 chmod +x /usr/sbin/ark-autowan-daemon 2>/dev/null || true
 chmod +x /usr/sbin/ark-port-ledd /usr/sbin/ark-rainbowd /usr/sbin/ark-* /usr/sbin/starlink-* 2>/dev/null || true
 chmod +x /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/ark-control 2>/dev/null || true
-chmod +x /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* 2>/dev/null || true
-chmod +x /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro 2>/dev/null || true
+chmod +x /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /lib/netifd/proto/*.sh 2>/dev/null || true
+chmod +x /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro /usr/libexec/ark-theme-led 2>/dev/null || true
+chmod 0600 /etc/config/starlink_telemetry 2>/dev/null || true
 chmod +x /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export 2>/dev/null || true
 chmod +x /etc/init.d/ark-* /etc/init.d/equipe-* /etc/init.d/starlink-* 2>/dev/null || true
-chmod +x /etc/hotplug.d/iface/* /etc/hotplug.d/net/* 2>/dev/null || true
+chmod +x /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* 2>/dev/null || true
 rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
+[ -x /etc/init.d/ark-clock-preserver ] && /etc/init.d/ark-clock-preserver enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/ark-safe-shutdown ] && /etc/init.d/ark-safe-shutdown enable >/dev/null 2>&1 || true
 chmod +x /etc/init.d/equipe-traffic-history 2>/dev/null || true
 chmod +x /etc/init.d/ark-speedify 2>/dev/null || true
@@ -44,11 +47,9 @@ if [ "$(uci -q get network.autowan.enabled || echo 0)" = "1" ]; then
 	[ -x /etc/init.d/ark-autowan ] && /etc/init.d/ark-autowan enable >/dev/null 2>&1 || true
 	[ -x /etc/init.d/ark-autowan ] && /etc/init.d/ark-autowan restart >/dev/null 2>&1 || true
 fi
-[ -f /etc/uci-defaults/99-ark-router-theme ] && /bin/sh /etc/uci-defaults/99-ark-router-theme >/dev/null 2>&1 || true
-[ -f /etc/uci-defaults/99-ark-router-upnp ] && /bin/sh /etc/uci-defaults/99-ark-router-upnp >/dev/null 2>&1 || true
-[ -f /etc/uci-defaults/99-ark-router-leds ] && /bin/sh /etc/uci-defaults/99-ark-router-leds >/dev/null 2>&1 || true
-[ -f /etc/uci-defaults/99-ark-router-uhttpd ] && /bin/sh /etc/uci-defaults/99-ark-router-uhttpd >/dev/null 2>&1 || true
-[ -f /etc/uci-defaults/99-ark-router-dhcp-sanitize ] && /bin/sh /etc/uci-defaults/99-ark-router-dhcp-sanitize >/dev/null 2>&1 || true
+for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
+	[ -f "/etc/uci-defaults/$_ucid" ] && /bin/sh "/etc/uci-defaults/$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$_ucid" 2>/dev/null || true
+done
 chown -R root:root /usr/share/luci/ /usr/share/rpcd/ 2>/dev/null || true
 chmod 0644 /usr/share/luci/menu.d/*.json /usr/share/rpcd/acl.d/*.json 2>/dev/null || true
 rm -f /tmp/luci-indexcache /tmp/ark-*.cache /tmp/ark-*-cache.json /tmp/ark-*-cache.ts 2>/dev/null || true
@@ -58,29 +59,55 @@ rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
 [ -x /etc/init.d/ark-netwatch ] && /etc/init.d/ark-netwatch enable >/dev/null 2>&1 || true
 [ -x /usr/sbin/equipe-dashboard-control ] && /usr/sbin/equipe-dashboard-control netwatch-status >/dev/null 2>&1 || true
 [ -x /usr/sbin/equipe-dashboard-control ] && /usr/sbin/equipe-dashboard-control feature-enforce-policies >/dev/null 2>&1 || true
-[ -x /usr/sbin/ark-doctor ] && (/usr/sbin/ark-doctor --auto >/dev/null 2>&1 &) || true
+[ -x /usr/sbin/ark-doctor ] && (/usr/sbin/ark-doctor --auto </dev/null >/dev/null 2>&1 &) || true
 [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 (
 	sleep 6
-	avail_kb="$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4; exit}' || echo 0)"
-	if [ "$avail_kb" -gt 10000 ]; then
-		if command -v apk >/dev/null 2>&1; then
-			apk add kmod-tcp-bbr ethtool >/dev/null 2>&1 && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
-			[ -x /usr/bin/ucode ] && apk add ucode-mod-socket >/dev/null 2>&1 || true
-		elif command -v opkg >/dev/null 2>&1; then
-			if [ ! -d /sys/module/qca_nss_ecm ] && [ ! -d /sys/kernel/debug/ecm ] && ! grep -q "qcawificfg80211" /etc/config/wireless 2>/dev/null && ! grep -q "QSDK ABI protection" /etc/opkg/distfeeds.conf 2>/dev/null; then
-				opkg install kmod-tcp-bbr ethtool >/dev/null 2>&1 && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
+	_is_qsdk=0
+	if [ -d /sys/module/qca_nss_ecm ] || [ -d /sys/kernel/debug/ecm ] || grep -q "qcawificfg80211" /etc/config/wireless 2>/dev/null || grep -q "QSDK ABI protection" /etc/opkg/distfeeds.conf /etc/apk/repositories.d/* /etc/apk/repositories 2>/dev/null; then
+		_is_qsdk=1
+	fi
+	_wait_pm_lock() {
+		_w=0
+		while [ "$_w" -lt 30 ]; do
+			_busy=0
+			[ -f /var/lock/opkg.lock ] && _busy=1
+			if [ "$_busy" -eq 0 ] && [ -e /lib/apk/db/lock ] && command -v flock >/dev/null 2>&1; then
+				flock -n /lib/apk/db/lock true 2>/dev/null || _busy=1
 			fi
+			if [ "$_busy" -eq 0 ] && command -v pidof >/dev/null 2>&1; then
+				pidof apk opkg >/dev/null 2>&1 && _busy=1
+			fi
+			[ "$_busy" -eq 0 ] && return 0
+			sleep 2
+			_w=$((_w + 1))
+		done
+		return 1
+	}
+	avail_kb="$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4; exit}' || echo 0)"
+	case "$avail_kb" in ''|*[!0-9]*) avail_kb=0 ;; esac
+	if [ "$_is_qsdk" -eq 0 ] && [ "$avail_kb" -gt 10000 ] && _wait_pm_lock; then
+		if command -v apk >/dev/null 2>&1; then
+			if ! (apk info -e kmod-tcp-bbr >/dev/null 2>&1 && apk info -e ethtool >/dev/null 2>&1); then
+				apk add kmod-tcp-bbr ethtool >/dev/null 2>&1 && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
+			fi
+			if [ -x /usr/bin/ucode ] && ! apk info -e ucode-mod-socket >/dev/null 2>&1; then
+				apk add ucode-mod-socket >/dev/null 2>&1 || true
+			fi
+		elif command -v opkg >/dev/null 2>&1; then
+			opkg install kmod-tcp-bbr ethtool >/dev/null 2>&1 && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
 			[ -x /usr/bin/ucode ] && opkg install ucode-mod-socket >/dev/null 2>&1 || true
 		fi
 	fi
-) >/dev/null 2>&1 &
+) </dev/null >/dev/null 2>&1 &
 exit 0
 """
 
 PRERM_SCRIPT = """#!/bin/sh
-case "${1:-remove}" in upgrade) exit 0 ;; esac
-for svc in ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch; do
+[ -n "${IPKG_INSTROOT}" ] && exit 0
+[ "${IPKG_NO_SCRIPT}" = "1" ] && exit 0
+case "${1:-}:${2:-}" in *upgrade*) exit 0 ;; esac
+for svc in ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" stop >/dev/null 2>&1 || true
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable >/dev/null 2>&1 || true
 done
@@ -100,6 +127,8 @@ exit 0
 """
 
 POSTRM_SCRIPT = """#!/bin/sh
+[ -n "${IPKG_INSTROOT}" ] && exit 0
+[ "${IPKG_NO_SCRIPT}" = "1" ] && exit 0
 rm -f /tmp/luci-indexcache /tmp/ark-*.cache /tmp/ark-*-cache.json /tmp/ark-*-cache.ts 2>/dev/null || true
 rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
 [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
@@ -162,10 +191,14 @@ def build_ipk_variant(pkg_name, pkg_version, depends, description, is_full=False
         with open(os.path.join(ver_dir, "VERSION"), "w", encoding="utf-8") as f:
             f.write(f"{version_num}\n")
 
-        # 5. Handle starlink-dish binary for Lite vs Full
+        # 5. L7-P0-03: Keep both Lite and Full strictly Architecture: all (never embed aarch64 ELF starlink-dish).
+        # root/usr/bin/starlink-dish stays intact in Git as an official release asset fetched on demand on aarch64.
         starlink_bin = os.path.join(payload_dir, "usr", "bin", "starlink-dish")
-        if not is_full and os.path.exists(starlink_bin):
+        if os.path.exists(starlink_bin):
             os.remove(starlink_bin)
+        usr_bin_dir = os.path.join(payload_dir, "usr", "bin")
+        if os.path.isdir(usr_bin_dir) and not os.listdir(usr_bin_dir):
+            os.rmdir(usr_bin_dir)
 
         # 6. Build data.tar.gz in memory
         data_buf = io.BytesIO()
@@ -222,6 +255,7 @@ def build_ipk_variant(pkg_name, pkg_version, depends, description, is_full=False
                         or arc_path.startswith("./etc/uci-defaults/")
                         or arc_path.startswith("./etc/hotplug.d/")
                         or arc_path.startswith("./etc/ppp/ip-up.d/")
+                        or arc_path.startswith("./lib/netifd/proto/")
                         or arc_path == "./usr/lib/ark/ark-control"
                         or arc_path.endswith(".sh")
                         or arc_path.endswith(".uc")
@@ -235,9 +269,11 @@ def build_ipk_variant(pkg_name, pkg_version, depends, description, is_full=False
         data_bytes = data_buf.getvalue()
 
         # 7. Build control.tar.gz in memory
+        conflict_pkg = "luci-app-ark-router" if is_full else "luci-app-ark-router-full"
         control_content = f"""Package: {pkg_name}
 Version: {pkg_version}
 Depends: {depends}
+Conflicts: {conflict_pkg}
 Section: luci
 Architecture: all
 Maintainer: ARK Router contributors

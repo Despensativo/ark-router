@@ -1930,6 +1930,15 @@ const devicesMethods = {
 			]));
 
 			const selfDev = this;
+			const isStrictIpv4 = function(v) {
+				const s = String(v || '').trim();
+				if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(s)) return false;
+				return s.split('.').every(function(oct) {
+					if (oct.length > 1 && oct.charAt(0) === '0') return false;
+					const n = Number(oct);
+					return n >= 0 && n <= 255;
+				});
+			};
 			sections.push(E('div', { class: 'ex-device-config-block' }, [
 				E('div', { style: 'display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;' }, [
 					E('div', {}, [
@@ -1953,7 +1962,8 @@ const devicesMethods = {
 							click: function(ev) {
 								const b = ev.currentTarget;
 								b.disabled = true;
-								fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-target-save', device.mac, name.value.trim() || device.name || 'PC LAN', ipInput.value.trim() || device.ip || '', 'br-lan'])
+								const wolIp = [ipInput.value.trim(), device.ip, state.ip].find(isStrictIpv4) || '';
+								fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-target-save', device.mac, name.value.trim() || device.name || 'PC LAN', wolIp, 'br-lan'])
 									.then(checkControlResult)
 									.then(function() {
 										b.textContent = '⭐ Favoritado no WoL!';
@@ -1992,7 +2002,8 @@ const devicesMethods = {
 				const dscpVal = (selectedPriority === 'video') ? 'AF31' : 'AF41';
 				const isV6Only = (selectedIpProtocol === 'ipv6_only');
 				const finalMode = isV6Only ? 'automatic' : (isReserved ? 'reserved' : 'automatic');
-				const finalIp = isV6Only ? '' : (isReserved ? ipInput.value.trim() : (device.ip || state.ip || ''));
+				const rawFinalIp = isV6Only ? '' : (isReserved ? ipInput.value.trim() : ([device.ip, state.ip].find(isStrictIpv4) || ''));
+				const finalIp = isStrictIpv4(rawFinalIp) ? rawFinalIp : '';
 				const limEnabled = limitToggle.checked ? '1' : '0';
 				const limDown = limitToggle.checked ? (Math.round(Number(downInput.value)) || 0) : 0;
 				const limUp = limitToggle.checked ? (Math.round(Number(upInput.value)) || 0) : 0;

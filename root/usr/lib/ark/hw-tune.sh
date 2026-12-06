@@ -344,6 +344,32 @@ ark_hw_apply_budget_usecs() {
 	sysctl -n net.core.netdev_budget_usecs 2>/dev/null || printf '%s\n' "$target"
 }
 
+# F0-P1-09: Apply Gaming Ports NAPI weight/budget strictly on High/Ultra tiers (> 512 MiB RAM, >= 2 cores)
+# so Low-Spec / Mid-Spec dev_weight=64 / netdev_budget=300 calibrated by ark-hardware-tune are never clobbered.
+ark_hw_apply_gaming_napi_budget() {
+	local root_prefix="${ARK_ROOT:-}"
+	local mem_kb cores
+	if [ -r "${root_prefix}/proc/meminfo" ]; then
+		mem_kb="$(awk '/^MemTotal:/ {print $2; exit}' "${root_prefix}/proc/meminfo" 2>/dev/null || echo 0)"
+	else
+		mem_kb="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
+	fi
+	if [ -r "${root_prefix}/proc/cpuinfo" ]; then
+		cores="$(grep -c '^processor' "${root_prefix}/proc/cpuinfo" 2>/dev/null || echo 1)"
+	else
+		cores="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)"
+	fi
+	case "$mem_kb" in ''|*[!0-9]*) mem_kb=0 ;; esac
+	case "$cores" in ''|*[!0-9]*) cores=1 ;; esac
+	if [ "$mem_kb" -gt 524288 ] && [ "$cores" -ge 2 ]; then
+		if [ -z "$root_prefix" ] || [ "${ARK_SQM_TEST_BQL:-0}" = "1" ]; then
+			sysctl -w net.core.dev_weight=256 net.core.netdev_budget=1200 >/dev/null 2>&1 || true
+		fi
+		return 0
+	fi
+	return 1
+}
+
 # Apply txqueuelen, GSO, and GRO size caps via independent ip link calls
 # so kernels <= 6.2 without gro_ipv4_max_size/gso_ipv4_max_size never abort gso_max_size or txqueuelen.
 # Usage: ark_hw_apply_gso_gro_caps <dev> [gro_sz] [gso_sz] [txq]
@@ -1366,7 +1392,7 @@ ark_hw_sync_pppoe_parent_rxhash() {
 # Synchronizes network.globals.packet_steering and /etc/init.d/packet_steering with user preference
 ark_sync_packet_steering() {
 	local root_prefix="${ARK_ROOT:-}"
-	local cores ps_want=0 cur_ps q eth_d
+	local cores ps_want=0 cur_ps q eth_d ark_ht_manages_rps=0
 	if [ -f "${root_prefix}/proc/cpuinfo" ]; then
 		cores="$(grep -c '^processor' "${root_prefix}/proc/cpuinfo" 2>/dev/null || echo 1)"
 	else
@@ -1376,22 +1402,34 @@ ark_sync_packet_steering() {
 	if [ "$cores" -gt 1 ] && ark_is_packet_steering_enabled; then
 		ps_want=1
 	fi
+	if [ -x "${root_prefix}/etc/init.d/ark-hardware-tune" ] && \
+	   [ "$(_ark_hw_uci get equipe_dashboard.hardware_tune.user_disabled 2>/dev/null || echo 0)" != "1" ]; then
+		ark_ht_manages_rps=1
+	fi
 	cur_ps="$(_ark_hw_uci get network.globals.packet_steering 2>/dev/null || echo '')"
 	if [ "$ps_want" = "1" ]; then
-		if [ "$cur_ps" != "1" ]; then
-			_ark_hw_uci set network.globals=globals 2>/dev/null || true
-			_ark_hw_uci set "network.globals.packet_steering=$ps_want"
-			_ark_hw_uci commit network 2>/dev/null || true
-		fi
-		if [ -z "$root_prefix" ]; then
-			if [ -x /etc/init.d/ark-hardware-tune ]; then
-				if [ -x /etc/init.d/packet_steering ]; then
-					if /etc/init.d/packet_steering enabled >/dev/null 2>&1 || [ -L /etc/rc.d/S25packet_steering ]; then
-						/etc/init.d/packet_steering stop >/dev/null 2>&1 || true
-						/etc/init.d/packet_steering disable >/dev/null 2>&1 || true
-					fi
+		if [ "$ark_ht_manages_rps" = "1" ]; then
+			# F0-P0-04: Quando ark-hardware-tune gerencia RPS/NAPI, manter packet_steering=0 no UCI
+			# e S25packet_steering desabilitado para impedir packet-steering.uc (24.10/25.12) de sobrescrever RPS.
+			if [ "$cur_ps" != "0" ]; then
+				_ark_hw_uci set network.globals=globals 2>/dev/null || true
+				_ark_hw_uci set "network.globals.packet_steering=0"
+				_ark_hw_uci commit network 2>/dev/null || true
+			fi
+			if [ -x "${root_prefix}/etc/init.d/packet_steering" ]; then
+				if "${root_prefix}/etc/init.d/packet_steering" enabled >/dev/null 2>&1 || [ -L "${root_prefix}/etc/rc.d/S25packet_steering" ] || [ -f "${root_prefix}/etc/rc.d/S25packet_steering" ]; then
+					"${root_prefix}/etc/init.d/packet_steering" stop >/dev/null 2>&1 || true
+					"${root_prefix}/etc/init.d/packet_steering" disable >/dev/null 2>&1 || true
 				fi
-			elif [ -x /etc/init.d/packet_steering ]; then
+			fi
+			rm -f "${root_prefix}/etc/rc.d"/S[0-9][0-9]packet_steering 2>/dev/null || true
+		else
+			if [ "$cur_ps" != "1" ]; then
+				_ark_hw_uci set network.globals=globals 2>/dev/null || true
+				_ark_hw_uci set "network.globals.packet_steering=$ps_want"
+				_ark_hw_uci commit network 2>/dev/null || true
+			fi
+			if [ -z "$root_prefix" ] && [ -x /etc/init.d/packet_steering ]; then
 				/etc/init.d/packet_steering enable >/dev/null 2>&1 || true
 				/etc/init.d/packet_steering reload >/dev/null 2>&1 || /etc/init.d/packet_steering restart >/dev/null 2>&1 || true
 			fi
@@ -1403,13 +1441,14 @@ ark_sync_packet_steering() {
 			_ark_hw_uci set "network.globals.packet_steering=$ps_want"
 			_ark_hw_uci commit network 2>/dev/null || true
 		fi
-		if [ -z "$root_prefix" ]; then
-			if [ -x /etc/init.d/packet_steering ]; then
-				if /etc/init.d/packet_steering enabled >/dev/null 2>&1 || [ -L /etc/rc.d/S25packet_steering ]; then
-					/etc/init.d/packet_steering stop >/dev/null 2>&1 || true
-					/etc/init.d/packet_steering disable >/dev/null 2>&1 || true
-				fi
+		if [ -x "${root_prefix}/etc/init.d/packet_steering" ]; then
+			if "${root_prefix}/etc/init.d/packet_steering" enabled >/dev/null 2>&1 || [ -L "${root_prefix}/etc/rc.d/S25packet_steering" ] || [ -f "${root_prefix}/etc/rc.d/S25packet_steering" ]; then
+				"${root_prefix}/etc/init.d/packet_steering" stop >/dev/null 2>&1 || true
+				"${root_prefix}/etc/init.d/packet_steering" disable >/dev/null 2>&1 || true
 			fi
+		fi
+		rm -f "${root_prefix}/etc/rc.d"/S[0-9][0-9]packet_steering 2>/dev/null || true
+		if [ -z "$root_prefix" ]; then
 			for eth_d in /sys/class/net/eth*; do
 				[ -d "$eth_d" ] || continue
 				for q in "$eth_d"/queues/rx-*/rps_cpus; do
@@ -1438,6 +1477,9 @@ table inet ark_hybrid_ft {
 
 	chain ark_selective_offload {
 		type filter hook forward priority filter + 5; policy accept;
+		# Coordenacao com 15-ark-dscp-priority.nft (L2-P0-305):
+		# - ct mark & 0xff == 0x40/0xc0 (WAN DSCP lavado) ou 0xa0/0xa2/0x88 (QoS Voice/Video/Bulk)
+		#   nunca entram em @ark_ft, evitando NF_STOLEN prematuro antes de wash/classificacao/eviccao.
 		ct state != established return
 		ct mark & 0x000000ff != 0x00000000 ct mark & 0x000000ff != 0x00000080 return
 		ip dscp != cs0 return
@@ -1524,13 +1566,17 @@ _ark_ensure_fw3_resync_include() {
 _ark_sync_hybrid_flow_offload_fw3() {
 	local hybrid_allow="${1:-0}"
 	local root_prefix="${ARK_ROOT:-}"
-	local fw3_sh="${root_prefix}/tmp/ark-hybrid-offload-fw3.sh"
+	local fw_dir
+	fw_dir="$(ark_fw_runtime_dir)"
+	local fw3_sh="${fw_dir}/ark-hybrid-offload-fw3.sh"
 	local fw3_new="${fw3_sh}.new"
 	local mwan_cnt=0 msec fullcone_on=0 fc_mode dev_limits=0 qsdk_ecm=0 offload_ok=0 _t
 
-	if [ -d "${root_prefix}/sys/kernel/debug/ecm" ] || [ -d "${root_prefix}/sys/module/ecm" ]; then
+	if command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm; then
 		qsdk_ecm=1
-	elif [ -z "$root_prefix" ] && { [ -d /sys/kernel/debug/ecm ] || [ -d /sys/module/ecm ] || lsmod 2>/dev/null | grep -qw ecm; }; then
+	elif [ -d "${root_prefix}/sys/kernel/debug/ecm" ] || [ -d "${root_prefix}/sys/module/qca_nss_ecm" ] || [ -d "${root_prefix}/sys/module/ecm" ]; then
+		qsdk_ecm=1
+	elif [ -z "$root_prefix" ] && { [ -d /sys/kernel/debug/ecm ] || [ -d /sys/module/qca_nss_ecm ] || [ -d /sys/module/ecm ] || lsmod 2>/dev/null | grep -Eqw 'qca_nss_ecm|ecm'; }; then
 		qsdk_ecm=1
 	fi
 
@@ -1543,10 +1589,22 @@ _ark_sync_hybrid_flow_offload_fw3() {
 		fi
 		fc_mode="$(_ark_hw_uci get firewall.@defaults[0].fullcone || echo 0)"
 		case "$fc_mode" in 1|2) fullcone_on=1 ;; esac
-		if _ark_hw_uci show equipe_devices 2>/dev/null | grep -Eq "\.(dl_kbps|ul_kbps|limit_enabled)='1"; then
-			if _ark_hw_uci show equipe_devices 2>/dev/null | grep -Eq "\.(dl_kbps|ul_kbps|limit_down|limit_up)='[1-9]"; then
-				dev_limits=1
-			fi
+		if command -v ark_has_active_device_limits >/dev/null 2>&1; then
+			ark_has_active_device_limits && dev_limits=1
+		else
+			local _dsec _den _ddl _dul
+			for _dsec in $(_ark_hw_uci show equipe_devices 2>/dev/null | sed -n 's/^equipe_devices\.\([^.=]*\)=device$/\1/p'); do
+				_den="$(_ark_hw_uci get "equipe_devices.${_dsec}.limit_enabled" || echo 0)"
+				[ "$_den" = "1" ] || continue
+				_ddl="$(_ark_hw_uci get "equipe_devices.${_dsec}.limit_down" || echo 0)"
+				_dul="$(_ark_hw_uci get "equipe_devices.${_dsec}.limit_up" || echo 0)"
+				case "$_ddl" in ''|*[!0-9]*) _ddl=0 ;; esac
+				case "$_dul" in ''|*[!0-9]*) _dul=0 ;; esac
+				if [ "$_ddl" -gt 0 ] || [ "$_dul" -gt 0 ]; then
+					dev_limits=1
+					break
+				fi
+			done
 		fi
 
 		if [ "$mwan_cnt" -lt 2 ] && [ "$fullcone_on" -eq 0 ] && [ "$dev_limits" -eq 0 ]; then
@@ -1560,8 +1618,8 @@ _ark_sync_hybrid_flow_offload_fw3() {
 	fi
 
 	if [ "$offload_ok" -eq 1 ]; then
-		mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
-		cat << 'EOF' > "$fw3_new"
+		mkdir -p "$fw_dir" 2>/dev/null || true
+		(umask 077; cat << 'EOF' > "$fw3_new"
 #!/bin/sh
 # ARK Router - Selective Hybrid Bulk Flow Offload (fw3 / xt_FLOWOFFLOAD)
 [ -x /sbin/fw4 ] && exit 0
@@ -1585,7 +1643,8 @@ for _t in iptables ip6tables; do
 	fi
 done
 EOF
-		chmod 0755 "$fw3_new" 2>/dev/null || true
+		)
+		chmod 0700 "$fw3_new" 2>/dev/null || true
 		mv -f "$fw3_new" "$fw3_sh" 2>/dev/null || true
 		_ark_ensure_fw3_resync_include
 		[ -z "$root_prefix" ] && /bin/sh "$fw3_sh" >/dev/null 2>&1 || true
@@ -1608,12 +1667,14 @@ EOF
 # Sync per-device MAC priority rules into iptables/ip6tables mangle PREROUTING (fw3 parity with fw4).
 _ark_sync_priority_devices_fw3() {
 	local root_prefix="${ARK_ROOT:-}"
-	local fw3_sh="${root_prefix}/tmp/ark-prio-devices-fw3.sh"
+	local fw_dir
+	fw_dir="$(ark_fw_runtime_dir)"
+	local fw3_sh="${fw_dir}/ark-prio-devices-fw3.sh"
 	local fw3_new="${fw3_sh}.new"
 	local psec pen pmac pdscp dscp_cls ct_mark has_rules=0 _t
 
-	mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
-	cat << 'EOF' > "$fw3_new"
+	mkdir -p "$fw_dir" 2>/dev/null || true
+	(umask 077; cat << 'EOF' > "$fw3_new"
 #!/bin/sh
 # ARK Router - Per-Device MAC Priority DSCP + CONNMARK (fw3 / iptables & ip6tables)
 [ -x /sbin/fw4 ] && exit 0
@@ -1625,6 +1686,7 @@ for _t in iptables ip6tables; do
 	"$_t" -t mangle -I PREROUTING 1 -j ARK_PRIO_DEVICES 2>/dev/null || true
 done
 EOF
+	)
 
 	for psec in $(_ark_hw_uci show firewall 2>/dev/null | sed -n 's/^firewall\.\(ark_priority_[^.=]*\)=rule$/\1/p'); do
 		pen="$(_ark_hw_uci get "firewall.${psec}.enabled" || echo 1)"
@@ -1676,7 +1738,7 @@ ark_sync_hybrid_flow_offload() {
 	local fw4_ok=1 hybrid_en hybrid_allow=0 max_sqm_dl=0 sqm_sec sqm_en sqm_dl cutoff_kbps mwan_cnt=0 msec fullcone_on=0 fc_mode dev_limits=0
 	local wan_devs d dev_list="" base_dev_list="" ifd br_d br_name brif_p br_parent="" extra_br="" wifi_direct=0 allow_nft=0 nft_new=""
 
-	if [ -f "${lib_dir}/common.sh" ] && ! command -v is_fw4 >/dev/null 2>&1; then
+	if [ -f "${lib_dir}/common.sh" ] && { ! command -v is_fw4 >/dev/null 2>&1 || ! command -v ark_has_active_device_limits >/dev/null 2>&1; }; then
 		. "${lib_dir}/common.sh" 2>/dev/null || true
 	fi
 	if command -v is_fw4 >/dev/null 2>&1; then
@@ -1732,7 +1794,25 @@ ark_sync_hybrid_flow_offload() {
 			fi
 		fi
 
-		if _ark_hw_uci show equipe_devices 2>/dev/null | grep -Eq "\.(dl_kbps|ul_kbps)='[1-9]"; then
+		if command -v ark_has_active_device_limits >/dev/null 2>&1; then
+			ark_has_active_device_limits && dev_limits=1
+		else
+			local _dsec _den _ddl _dul
+			for _dsec in $(_ark_hw_uci show equipe_devices 2>/dev/null | sed -n 's/^equipe_devices\.\([^.=]*\)=device$/\1/p'); do
+				_den="$(_ark_hw_uci get "equipe_devices.${_dsec}.limit_enabled" || echo 0)"
+				[ "$_den" = "1" ] || continue
+				_ddl="$(_ark_hw_uci get "equipe_devices.${_dsec}.limit_down" || echo 0)"
+				_dul="$(_ark_hw_uci get "equipe_devices.${_dsec}.limit_up" || echo 0)"
+				case "$_ddl" in ''|*[!0-9]*) _ddl=0 ;; esac
+				case "$_dul" in ''|*[!0-9]*) _dul=0 ;; esac
+				if [ "$_ddl" -gt 0 ] || [ "$_dul" -gt 0 ]; then
+					dev_limits=1
+					break
+				fi
+			done
+		fi
+		# Se fw4 flow_offloading=1 estiver ativo fora do fluxo do SQM, nao criar segundo flowtable concorrente (L2-P0-305)
+		if [ "$(_ark_hw_uci get firewall.@defaults[0].flow_offloading || echo 0)" = "1" ]; then
 			dev_limits=1
 		fi
 
@@ -1794,6 +1874,18 @@ ark_sync_hybrid_flow_offload() {
 			done
 			for ifd in "${root_prefix}/sys/class/net"/lan*; do
 				[ -d "$ifd" ] || continue
+				if [ -L "$ifd/master" ]; then
+					br_name="$(basename "$(readlink "$ifd/master" 2>/dev/null || true)")"
+					case "$br_name" in
+						br-lan) ;;
+						*)
+							case " $extra_br " in
+								*" $br_name "*) ;;
+								*) continue ;;
+							esac
+							;;
+					esac
+				fi
 				d="${ifd##*/}"
 				case " $dev_list " in
 					*" $d "*) ;;
@@ -1855,7 +1947,7 @@ ark_sync_priority_devices_nft() {
 	local lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
 	local fw4_ok=1 psec pen pmac pdscp nft_dscp ct_mark rules="" allow_nft=0
 
-	if [ -f "${lib_dir}/common.sh" ] && ! command -v is_fw4 >/dev/null 2>&1; then
+	if [ -f "${lib_dir}/common.sh" ] && { ! command -v is_fw4 >/dev/null 2>&1 || ! command -v ark_has_active_device_limits >/dev/null 2>&1; }; then
 		. "${lib_dir}/common.sh" 2>/dev/null || true
 	fi
 	if command -v is_fw4 >/dev/null 2>&1; then
@@ -1952,10 +2044,9 @@ ark_hw_apply_wifi_aql() {
 	local r_sec r_path r_dis r_band r_ht r_w matched_radios="" has_high_band=0 max_width=0 iw_w
 	local aql_supported thr vo_lim vi_lim be_lim bk_lim fql fqm fqq cur_rts
 
-	if [ "$mode" != "restore" ]; then
-		accel_en="$(_ark_hw_uci get equipe_dashboard.wifi.wifi6_accel || echo '1')"
-		[ "$accel_en" = "0" ] && return 0
-	fi
+	# F0-P1-15: Respeitar escolha explicita wifi6_accel=0 em ambos os modos ("sqm" e "restore")
+	accel_en="$(_ark_hw_uci get equipe_dashboard.wifi.wifi6_accel || echo '1')"
+	[ "$accel_en" = "0" ] && return 0
 
 	if [ -z "$root_prefix" ] && [ ! -d /sys/kernel/debug/ieee80211 ]; then
 		mount -t debugfs none /sys/kernel/debug 2>/dev/null || true
@@ -2017,7 +2108,7 @@ ark_hw_apply_wifi_aql() {
 			[ "$r_w" -gt "$max_width" ] 2>/dev/null && max_width="$r_w"
 		done
 
-		if [ -z "$root_prefix" ] && command -v iw >/dev/null 2>&1; then
+		if { [ -z "$root_prefix" ] || [ "${ARK_HW_TEST_IW:-0}" = "1" ]; } && command -v iw >/dev/null 2>&1; then
 			if [ "$has_high_band" -eq 0 ] && [ -z "$matched_radios" ]; then
 				if iw phy "$phy_name" info 2>/dev/null | grep -qE "Band [24]:|5[1-8][0-9]{2}\.0 MHz|59[0-9]{2}\.0 MHz|6[0-9]{3}\.0 MHz"; then
 					has_high_band=1
@@ -2036,7 +2127,8 @@ ark_hw_apply_wifi_aql() {
 				END { print maxw + 0 }
 			')"
 			case "$iw_w" in ''|*[!0-9]*) iw_w=0 ;; esac
-			[ "$iw_w" -gt 0 ] && max_width="$iw_w"
+			# F0-P1-04: Nunca rebaixar max_width declarado no UCI (ex: HE160/EHT160/EHT320) para 20 MHz durante DFS CAC
+			[ "$iw_w" -gt "$max_width" ] && max_width="$iw_w"
 		fi
 
 		if [ "$max_width" -le 0 ] 2>/dev/null; then

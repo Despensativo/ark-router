@@ -65,17 +65,24 @@ check_node_syntax() {
 
 # 2. Validação de Sintaxe Frontend (Node.js)
 printf "${YELLOW}[2/5] Verificando integridade do JavaScript (node --check)...${NC}\n"
-for js_file in "$REPO_DIR"/src/core/*.js "$REPO_DIR"/src/modules/*.js; do
+for js_file in "$REPO_DIR"/src/core/*.js "$REPO_DIR"/src/core/i18n/*.js "$REPO_DIR"/src/modules/*.js "$REPO_DIR"/root/www/luci-static/resources/protocol/*.js; do
 	[ -f "$js_file" ] || continue
 	check_node_syntax "$js_file"
 done
 check_node_syntax "$REPO_DIR/root/www/luci-static/resources/view/equipe-dashboard/overview.js"
 check_node_syntax "$REPO_DIR/root/www/luci-static/resources/view/equipe-dashboard/telemetry.js"
+for i18n_js in "$REPO_DIR"/root/www/luci-static/resources/view/equipe-dashboard/i18n.*.js; do
+	[ -f "$i18n_js" ] || continue
+	check_node_syntax "$i18n_js"
+done
 check_node_syntax "$REPO_DIR/root/www/luci-static/ark/ark-theme.js"
 check_node_syntax "$REPO_DIR/root/www/luci-static/ark/ark-guides.js"
 "$PYTHON_CMD" "$REPO_DIR/scripts/build_frontend_bundle.py" --check
 "$NODE_CMD" "$SCRIPT_DIR/test_ui_capability_sync.cjs"
 "$NODE_CMD" "$SCRIPT_DIR/test_card_accordions.mjs"
+"$NODE_CMD" "$SCRIPT_DIR/test_onda0_frontend_security.mjs"
+"$NODE_CMD" "$SCRIPT_DIR/test_onda2_frontend_spa.mjs"
+"$NODE_CMD" "$SCRIPT_DIR/test_onda3_sec_wifi_spa_p1.mjs"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_feature_remove_failures.py"
 printf "${GREEN}✓ Código JavaScript e sincronia do bundle válidos!${NC}\n\n"
 
@@ -96,6 +103,7 @@ printf "${YELLOW}[3/5] Executando matriz de testes de WAN, SQM, MTU, ARK Doctor 
 "$PYTHON_CMD" "$SCRIPT_DIR/test_multiwan_speedtest_prompt.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_qos_package_deps.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_installer_ipk_qsdk.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_self_update_uclient_api.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_qsdk_t7_bootloop_guards.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_fw3_1907_parity.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_multicore_optimization.py"
@@ -114,6 +122,22 @@ printf "${YELLOW}[3/5] Executando matriz de testes de WAN, SQM, MTU, ARK Doctor 
 "$PYTHON_CMD" "$SCRIPT_DIR/test_offline_review.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_netwatch.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_realtime_telemetry.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_onda0_boot_dns_dhcp.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_onda0_tls_rce_mocks.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_onda0_validation_injection.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_onda0_secrets_acls_cgis.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_onda1_locks_concurrency_flash.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_onda1_ipv6_doctor_wifi.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_onda1_apps_vpn_compat.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_onda1_pkg_ui.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_onda2_datapath_sqm_nft.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_onda2_net_daemons_mwan.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_onda2_wifi_mesh_doctor.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_onda2_apps_devices.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_onda2_leds_storage_starlink.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_port_topology_remap.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_onda3_contracts_p1.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_onda3_boot_datapath_p1.py"
 printf "${GREEN}✓ Todos os testes unitários e de cenários passaram com sucesso!${NC}\n\n"
 
 # 4. Auditoria de Contratos Funcionais, Preservação de Estado, Documentação e i18n

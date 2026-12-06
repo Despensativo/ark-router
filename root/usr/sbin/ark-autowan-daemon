@@ -3,91 +3,209 @@
 # Continuously monitors physical ports, probes upstream DHCP, and dynamically manages Multi-WAN.
 # BusyBox ash compliant. Memory footprint < 1.5 MB.
 
-STATE_FILE="/var/run/ark-autowan.state"
-DYNAMIC_WANS_FILE="/var/run/ark-autowan-dynamic.list"
-LOCK_FILE="/var/run/ark-autowan.lock"
+STATE_FILE="${ARK_ROOT:-}/var/run/ark-autowan.state"
+DYNAMIC_WANS_FILE="${ARK_ROOT:-}/var/run/ark-autowan-dynamic.list"
+LOCK_FILE="${ARK_ROOT:-}/var/run/ark-autowan.lock"
 
-if [ "$(uci -q get network.autowan.enabled || echo 0)" != "1" ]; then
+_ARK_LIB="${ARK_LIB_DIR:-}"
+if [ -z "$_ARK_LIB" ]; then
+	if [ -n "${ARK_ROOT:-}" ] && [ -f "${ARK_ROOT}/usr/lib/ark/common.sh" ]; then
+		_ARK_LIB="${ARK_ROOT}/usr/lib/ark"
+	else
+		_ARK_LIB="/usr/lib/ark"
+	fi
+fi
+[ -f "$_ARK_LIB/common.sh" ] && . "$_ARK_LIB/common.sh"
+[ -f "$_ARK_LIB/modules/port_topology.sh" ] && . "$_ARK_LIB/modules/port_topology.sh"
+
+_ARK_SW_DEV=""
+_ARK_SW_BASE_DEV=""
+_ARK_SW_CPU_TAG=""
+_ARK_SW_WAN_PORT=""
+_ARK_SW_Q_VLAN=""
+
+if [ "$(uci -q get network.autowan.enabled 2>/dev/null || echo 0)" != "1" ]; then
 	logger -t ark-autowan "Auto-WAN está desativado no UCI. Encerrando daemon."
 	exit 0
 fi
 
 logger -t ark-autowan "ARK Auto-WAN Daemon iniciado."
 
+mkdir -p "${ARK_ROOT:-}/var/run" 2>/dev/null || true
 touch "$STATE_FILE" "$DYNAMIC_WANS_FILE"
 
+_autowan_sw_detect() {
+	local sw base cpu_t wan_p bfile u_lan u_v0
+	sw="$(uci -q get network.@switch[0].name 2>/dev/null || true)"
+	bfile="${ARK_ROOT:-}/etc/board.json"
+	[ -f "$bfile" ] || bfile="/etc/board.json"
+	if [ -z "$sw" ] && [ -f "$bfile" ] && command -v jsonfilter >/dev/null 2>&1; then
+		sw="$(jsonfilter -i "$bfile" -e '@.switch' 2>/dev/null | sed -n 's/^{ "\([^"]*\)".*/\1/p' | head -n 1 || true)"
+	fi
+	[ -n "$sw" ] || sw="switch0"
+
+	base="${ARK_SWCONFIG_DEV:-}"
+	if [ -z "$base" ]; then
+		for u_lan in \
+			"$(uci -q get network.lan.ifname 2>/dev/null || true)" \
+			"$(uci -q get network.lan.device 2>/dev/null || true)" \
+			"$(uci -q get network.wan.ifname 2>/dev/null || true)" \
+			"$(uci -q get network.wan.device 2>/dev/null || true)"; do
+			for tok in $u_lan; do
+				case "$tok" in
+					eth*.*) base="${tok%%.*}"; break 2 ;;
+				esac
+			done
+		done
+	fi
+	if [ -z "$base" ] && [ -f "$bfile" ] && command -v jsonfilter >/dev/null 2>&1; then
+		u_lan="$(jsonfilter -i "$bfile" -e '@.switch.*.roles[@.role="lan"].device' 2>/dev/null | head -n 1 || true)"
+		case "$u_lan" in
+			eth*.*) base="${u_lan%%.*}" ;;
+			eth*) base="$u_lan" ;;
+		esac
+	fi
+	[ -n "$base" ] || base="eth0"
+
+	if command -v ark_board_switch_cpu_tag >/dev/null 2>&1; then
+		cpu_t="$(ark_board_switch_cpu_tag 2>/dev/null || true)"
+	fi
+	if [ -z "$cpu_t" ]; then
+		u_v0="$(uci -q get network.@switch_vlan[0].ports 2>/dev/null || true)"
+		for tok in $u_v0; do
+			case "$tok" in
+				*t) cpu_t="$tok"; break ;;
+			esac
+		done
+	fi
+	[ -n "$cpu_t" ] || cpu_t="0t"
+
+	if command -v ark_board_switch_wan_port >/dev/null 2>&1; then
+		wan_p="$(ark_board_switch_wan_port 2>/dev/null || true)"
+	fi
+	[ -n "$wan_p" ] || wan_p="5"
+
+	_ARK_SW_DEV="$sw"
+	_ARK_SW_BASE_DEV="$base"
+	_ARK_SW_CPU_TAG="$cpu_t"
+	_ARK_SW_WAN_PORT="$wan_p"
+}
+
+_autowan_sw_lan_ports() {
+	local raw="" out="" tok
+	if command -v ark_board_switch_role_ports >/dev/null 2>&1; then
+		raw="$(ark_board_switch_role_ports lan 2>/dev/null || true)"
+	fi
+	if [ -z "$raw" ]; then
+		raw="$(uci -q get network.@switch_vlan[0].ports 2>/dev/null || true)"
+	fi
+	for tok in $raw; do
+		case "$tok" in
+			*t|*[!0-9]*) continue ;;
+		esac
+		[ "$tok" = "$_ARK_SW_WAN_PORT" ] && continue
+		out="${out:+$out }$tok"
+	done
+	[ -n "$out" ] || out="1 2 3 4"
+	printf '%s' "$out"
+}
+
+_autowan_sw_find_free_vlan() {
+	local sw="$1" base="$2" used_vlans cand
+	used_vlans=" $(uci -q show network 2>/dev/null | sed -n "s/^network\.[^.]*\.vlan=['\"]*\([0-9]*\)['\"]*$/\1/p" | tr '\n' ' ') "
+	for cand in 99 15 14 13 12 11 10 98 97 96; do
+		case "$used_vlans" in
+			*" $cand "*) continue ;;
+		esac
+		[ ! -d "${ARK_ROOT:-}/sys/class/net/${base}.${cand}" ] || continue
+		if swconfig dev "$sw" vlan "$cand" set vid "$cand" >/dev/null 2>&1; then
+			printf '%s' "$cand"
+			return 0
+		fi
+	done
+	return 1
+}
+
 sync_autowan_mwan() {
-	local pol="$1"
-	local active_cnt=0
+	local pol="$1" active_cnt=0 w auto p d
 	for w in $(uci -q show network | grep '=interface' | cut -d. -f2 | cut -d= -f1 | grep -E '^wan([0-9]+)?$' | grep -v '^wan6$'); do
-		local auto="$(uci -q get "network.$w.auto" || echo '1')"
+		auto="$(uci -q get "network.$w.auto" || echo '1')"
 		[ "$auto" != "0" ] || continue
-		local p="$(uci -q get "network.$w.proto" || echo 'none')"
+		p="$(uci -q get "network.$w.proto" || echo 'none')"
 		[ "$p" != "dhcpv6" ] || continue
-		local d="$(uci -q get "network.$w.device" || uci -q get "network.$w.ifname" || echo '')"
+		d="$(uci -q get "network.$w.device" || uci -q get "network.$w.ifname" || echo '')"
 		[ "$p" != "none" ] && [ -n "$d" ] && active_cnt=$((active_cnt + 1))
 	done
 	if [ "$active_cnt" -lt 2 ]; then
 		logger -t ark-autowan "Conexao de internet ativa (Single-WAN DHCP). Balanceamento (MWAN3) mantido em standby para economizar RAM/CPU."
-		/etc/init.d/mwan3 stop >/dev/null 2>&1 || true
-		/etc/init.d/mwan3 disable >/dev/null 2>&1 || true
-	else
+		if [ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/mwan3 ]; then
+			/etc/init.d/mwan3 stop >/dev/null 2>&1 || true
+			/etc/init.d/mwan3 disable >/dev/null 2>&1 || true
+		fi
+	elif [ "$(uci -q get equipe_dashboard.mwan3.user_disabled 2>/dev/null || echo 0)" != "1" ] && \
+	     [ "$(uci -q get equipe_dashboard.speedify.desired_state 2>/dev/null || true)" != "connected" ]; then
 		logger -t ark-autowan "Multi-WAN detectado ($active_cnt links ativos). Ativando balanceamento e failover (MWAN3) com politica $pol."
-		/usr/sbin/equipe-dashboard-control mwan "$pol" >/dev/null 2>&1 || true
-		/etc/init.d/mwan3 enable >/dev/null 2>&1 || true
-		/etc/init.d/mwan3 restart >/dev/null 2>&1 || true
+		if [ -z "${ARK_ROOT:-}" ]; then
+			/usr/sbin/equipe-dashboard-control mwan "$pol" >/dev/null 2>&1 || true
+			if [ -x /etc/init.d/mwan3 ]; then
+				/etc/init.d/mwan3 enable >/dev/null 2>&1 || true
+				/etc/init.d/mwan3 restart >/dev/null 2>&1 || true
+			fi
+		fi
 	fi
 }
 
 find_next_free_wan() {
-	local idx=2
-	while [ "$idx" -le 8 ]; do
+	local idx=2 iface proto dev
+	while [ "$idx" -le 9 ]; do
 		if [ "$idx" = "6" ]; then
 			idx=$((idx + 1))
 			continue
 		fi
-		local iface="wan$idx"
-		local proto="$(uci -q get "network.$iface.proto" || echo "")"
-		local dev="$(uci -q get "network.$iface.device" || uci -q get "network.$iface.ifname" || echo "")"
+		iface="wan$idx"
+		proto="$(uci -q get "network.$iface.proto" || echo "")"
+		dev="$(uci -q get "network.$iface.device" || uci -q get "network.$iface.ifname" || echo "")"
 		if [ -z "$proto" ] || [ "$proto" = "none" ] || [ -z "$dev" ]; then
 			echo "$iface"
 			return 0
 		fi
 		idx=$((idx + 1))
 	done
-	echo "wan9"
+	return 1
 }
 
 is_dev_already_wan() {
-	local dev="$1"
+	local dev="$1" w auto p d
 	for w in $(uci -q show network | grep '=interface' | cut -d. -f2 | cut -d= -f1 | grep -E '^wan([0-9]+)?$' | grep -v '^wan6$'); do
-		local auto="$(uci -q get "network.$w.auto" || echo '1')"
+		auto="$(uci -q get "network.$w.auto" || echo '1')"
 		[ "$auto" != "0" ] || continue
-		local p="$(uci -q get "network.$w.proto" || echo 'none')"
+		p="$(uci -q get "network.$w.proto" || echo 'none')"
 		[ "$p" != "none" ] && [ "$p" != "dhcpv6" ] || continue
-		local d="$(uci -q get "network.$w.device" || uci -q get "network.$w.ifname" || echo "")"
-		[ "$d" = "$dev" ] && return 0
+		d="$(uci -q get "network.$w.device" || uci -q get "network.$w.ifname" || echo "")"
+		if [ "$d" = "$dev" ] || [ "${d%%.*}" = "$dev" ]; then
+			return 0
+		fi
 	done
 	return 1
 }
 
 probe_dhcp_upstream() {
-	local dev="$1"
-	local was_in_br=0
-
+	local dev="$1" was_in_br=0 res
 	# 1. Blindagem contra Rogue DHCP: desconecta a porta da bridge br-lan antes de sondar
-	if brctl show br-lan 2>/dev/null | grep -q "\<$dev\>" || ip link show "$dev" 2>/dev/null | grep -q "master br-lan"; then
+	if [ "$(basename "$(readlink "${ARK_ROOT:-}/sys/class/net/$dev/master" 2>/dev/null)" 2>/dev/null)" = "br-lan" ] || \
+	   brctl show br-lan 2>/dev/null | grep -Fqw "$dev" || \
+	   ip link show "$dev" 2>/dev/null | grep -q "master br-lan"; then
 		was_in_br=1
 		ip link set "$dev" nomaster >/dev/null 2>&1 || brctl delif br-lan "$dev" >/dev/null 2>&1 || true
 	fi
 	ip link set "$dev" up >/dev/null 2>&1 || true
 
 	# 2. Aguarda estabilizacao fisica do link (PHY auto-negotiation)
-	sleep 1
+	[ "${ARK_TEST_SINGLE_PASS:-}" = "1" ] || sleep 1
 
 	# 3. Dispara 1 tentativa rapida de DHCP (timeout 1s - modems respondem em < 500ms)
 	udhcpc -i "$dev" -n -q -f -t 1 -T 1 -s /bin/true >/dev/null 2>&1
-	local res=$?
+	res=$?
 
 	# 4. Se nao for modem upstream e a porta pertencia a br-lan, restaura-a na bridge imediatamente
 	if [ "$res" -ne 0 ] && [ "$was_in_br" = 1 ]; then
@@ -98,74 +216,103 @@ probe_dhcp_upstream() {
 }
 
 swconfig_quarantine_port() {
-	local p="$1"
+	local p="$1" sw cpu_t q_vid v1_ports new_v1 vq_ports has_p=0 has_cpu=0 item
+	[ -n "$_ARK_SW_DEV" ] || _autowan_sw_detect
+	sw="$_ARK_SW_DEV"
+	cpu_t="$_ARK_SW_CPU_TAG"
+	if [ -z "$_ARK_SW_Q_VLAN" ]; then
+		_ARK_SW_Q_VLAN="$(_autowan_sw_find_free_vlan "$sw" "$_ARK_SW_BASE_DEV" 2>/dev/null || true)"
+	fi
+	q_vid="$_ARK_SW_Q_VLAN"
+	[ -n "$q_vid" ] || return 1
+
+	# Valida que a VLAN de quarentena livre aceita configuracao ANTES de tocar na VLAN 1
+	swconfig dev "$sw" vlan "$q_vid" set vid "$q_vid" >/dev/null 2>&1 || return 1
+	v1_ports="$(swconfig dev "$sw" vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
+	[ -n "$v1_ports" ] || return 1
 
 	# Remove da VLAN 1
-	local v1_ports="$(swconfig dev switch0 vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
-	local new_v1=""
+	new_v1=""
 	for item in $v1_ports; do
 		case "$item" in
 			"$p"|"$p"t) continue ;;
-			*) new_v1="$new_v1 $item" ;;
+			*) new_v1="${new_v1:+$new_v1 }$item" ;;
 		esac
 	done
-	swconfig dev switch0 vlan 1 set ports "$new_v1" >/dev/null 2>&1
+	[ -n "$new_v1" ] || return 1
+	swconfig dev "$sw" vlan 1 set ports "$new_v1" >/dev/null 2>&1 || return 1
 
-	# Adiciona a VLAN 99 com PVID 99 (Quarentena temporaria de sondagem)
-	swconfig dev switch0 vlan 99 set vid 99 >/dev/null 2>&1
-	local v99_ports="$(swconfig dev switch0 vlan 99 get ports 2>/dev/null | sed 's/VLAN 99: //')"
-	local has_p=0 has_0t=0
-	for item in $v99_ports; do
+	# Adiciona a VLAN de quarentena dinamica com CPU tag real e PVID=$q_vid
+	vq_ports="$(swconfig dev "$sw" vlan "$q_vid" get ports 2>/dev/null | sed "s/VLAN ${q_vid}: //")"
+	for item in $vq_ports; do
 		[ "$item" = "$p" ] && has_p=1
-		[ "$item" = "0t" ] && has_0t=1
+		[ "$item" = "$cpu_t" ] && has_cpu=1
 	done
-	[ "$has_p" = 1 ] || v99_ports="$v99_ports $p"
-	[ "$has_0t" = 1 ] || v99_ports="$v99_ports 0t"
-	swconfig dev switch0 vlan 99 set ports "$v99_ports" >/dev/null 2>&1
-	swconfig dev switch0 port "$p" set pvid 99 >/dev/null 2>&1
-	swconfig dev switch0 set apply >/dev/null 2>&1
+	[ "$has_p" = 1 ] || vq_ports="${vq_ports:+$vq_ports }$p"
+	[ "$has_cpu" = 1 ] || vq_ports="${vq_ports:+$vq_ports }$cpu_t"
+	swconfig dev "$sw" vlan "$q_vid" set ports "$vq_ports" >/dev/null 2>&1
+	swconfig dev "$sw" port "$p" set pvid "$q_vid" >/dev/null 2>&1
+	swconfig dev "$sw" set apply >/dev/null 2>&1
 }
 
 swconfig_release_to_lan() {
-	local p="$1"
-	# Remove da VLAN 99
-	local v99_ports="$(swconfig dev switch0 vlan 99 get ports 2>/dev/null | sed 's/VLAN 99: //')"
-	local new_v99=""
-	for item in $v99_ports; do
-		case "$item" in
-			"$p"|"$p"t) continue ;;
-			*) new_v99="$new_v99 $item" ;;
-		esac
-	done
-	swconfig dev switch0 vlan 99 set ports "$new_v99" >/dev/null 2>&1
+	local p="$1" sw q_vid vq_ports new_vq v1_ports has_p=0 item
+	[ -n "$_ARK_SW_DEV" ] || _autowan_sw_detect
+	sw="$_ARK_SW_DEV"
+	q_vid="$_ARK_SW_Q_VLAN"
+	if [ -n "$q_vid" ]; then
+		vq_ports="$(swconfig dev "$sw" vlan "$q_vid" get ports 2>/dev/null | sed "s/VLAN ${q_vid}: //")"
+		new_vq=""
+		for item in $vq_ports; do
+			case "$item" in
+				"$p"|"$p"t) continue ;;
+				*) new_vq="${new_vq:+$new_vq }$item" ;;
+			esac
+		done
+		swconfig dev "$sw" vlan "$q_vid" set ports "$new_vq" >/dev/null 2>&1
+	fi
 
-	# Restaura na VLAN 1 com PVID 1
-	local v1_ports="$(swconfig dev switch0 vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
-	local has_p=0
+	# Restaura na VLAN 1 com PVID 1 (protecao anti-lockout se v1_ports vier vazio)
+	v1_ports="$(swconfig dev "$sw" vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
+	[ -n "$v1_ports" ] || return 1
 	for item in $v1_ports; do
 		[ "$item" = "$p" ] && has_p=1
 	done
-	[ "$has_p" = 1 ] || v1_ports="$v1_ports $p"
-	swconfig dev switch0 vlan 1 set ports "$v1_ports" >/dev/null 2>&1
-	swconfig dev switch0 port "$p" set pvid 1 >/dev/null 2>&1
-	swconfig dev switch0 set apply >/dev/null 2>&1
+	[ "$has_p" = 1 ] || v1_ports="${v1_ports:+$v1_ports }$p"
+	swconfig dev "$sw" vlan 1 set ports "$v1_ports" >/dev/null 2>&1
+	swconfig dev "$sw" port "$p" set pvid 1 >/dev/null 2>&1
+	swconfig dev "$sw" set apply >/dev/null 2>&1
 }
 
 probe_swconfig_dhcp() {
-	local p="$1"
-	# Quarentena rapida apenas durante a sondagem de 1s
-	swconfig_quarantine_port "$p"
+	local p="$1" sw base q_vid q_iface created_vlan=0 res=1 vq_ports new_vq item
+	[ -n "$_ARK_SW_DEV" ] || _autowan_sw_detect
+	sw="$_ARK_SW_DEV"
+	base="$_ARK_SW_BASE_DEV"
+	if [ -z "$_ARK_SW_Q_VLAN" ]; then
+		_ARK_SW_Q_VLAN="$(_autowan_sw_find_free_vlan "$sw" "$base" 2>/dev/null || true)"
+	fi
+	q_vid="$_ARK_SW_Q_VLAN"
+	[ -n "$q_vid" ] || return 1
+	q_iface="${base}.${q_vid}"
 
-	sleep 1
+	# Nunca sobrescrever nem deletar uma subinterface VLAN de producao pre-existente!
+	[ ! -d "${ARK_ROOT:-}/sys/class/net/${q_iface}" ] || return 1
 
-	ip link add link eth0 name eth0.99 type vlan id 99 >/dev/null 2>&1 || true
-	ip link set eth0.99 up >/dev/null 2>&1 || true
+	swconfig_quarantine_port "$p" || return 1
 
-	# Dispara 1 tentativa rapida de DHCP (timeout 1s)
-	udhcpc -i eth0.99 -n -q -f -t 1 -T 1 -s /bin/true >/dev/null 2>&1
-	local res=$?
+	[ "${ARK_TEST_SINGLE_PASS:-}" = "1" ] || sleep 1
 
-	ip link delete eth0.99 >/dev/null 2>&1 || true
+	if ip link add link "$base" name "$q_iface" type vlan id "$q_vid" >/dev/null 2>&1; then
+		created_vlan=1
+		ip link set "$q_iface" up >/dev/null 2>&1 || true
+		udhcpc -i "$q_iface" -n -q -f -t 1 -T 1 -s /bin/true >/dev/null 2>&1
+		res=$?
+	fi
+
+	if [ "$created_vlan" = "1" ]; then
+		ip link delete "$q_iface" >/dev/null 2>&1 || true
+	fi
 
 	if [ "$res" -ne 0 ]; then
 		# Nao eh roteador upstream: libera para a LAN imediatamente
@@ -173,28 +320,27 @@ probe_swconfig_dhcp() {
 		return 1
 	fi
 
-	# Roteador upstream confirmado: desassocia da VLAN 99 antes do wan-save criar a VLAN definitiva
-	local v99_ports="$(swconfig dev switch0 vlan 99 get ports 2>/dev/null | sed 's/VLAN 99: //')"
-	local new_v99=""
-	for item in $v99_ports; do
+	# Roteador upstream confirmado: desassocia da VLAN de quarentena antes do wan-save criar a VLAN definitiva
+	vq_ports="$(swconfig dev "$sw" vlan "$q_vid" get ports 2>/dev/null | sed "s/VLAN ${q_vid}: //")"
+	new_vq=""
+	for item in $vq_ports; do
 		case "$item" in
 			"$p"|"$p"t) continue ;;
-			*) new_v99="$new_v99 $item" ;;
+			*) new_vq="${new_vq:+$new_vq }$item" ;;
 		esac
 	done
-	swconfig dev switch0 vlan 99 set ports "$new_v99" >/dev/null 2>&1
-	swconfig dev switch0 set apply >/dev/null 2>&1
+	swconfig dev "$sw" vlan "$q_vid" set ports "$new_vq" >/dev/null 2>&1
+	swconfig dev "$sw" set apply >/dev/null 2>&1
 	return 0
 }
 
 is_swconfig_port_already_wan() {
-	local p="$1"
-	local idx=0
+	local p="$1" idx=0 v ports item
 	while true; do
-		local v="$(uci -q get "network.@switch_vlan[$idx].vlan")"
+		v="$(uci -q get "network.@switch_vlan[$idx].vlan")"
 		[ -z "$v" ] && break
-		if [ "$v" != "1" ] && [ "$v" != "99" ]; then
-			local ports="$(uci -q get "network.@switch_vlan[$idx].ports")"
+		if [ "$v" != "1" ] && [ "$v" != "${_ARK_SW_Q_VLAN:-99}" ]; then
+			ports="$(uci -q get "network.@switch_vlan[$idx].ports")"
 			for item in $ports; do
 				case "$item" in
 					"$p"|"$p"t) return 0 ;;
@@ -207,16 +353,24 @@ is_swconfig_port_already_wan() {
 }
 
 init_swconfig_quarantine() {
-	local enabled="$(uci -q get network.autowan.enabled || echo 0)"
+	local enabled sw cpu_t q_vid
+	enabled="$(uci -q get network.autowan.enabled 2>/dev/null || echo 0)"
 	[ "$enabled" = "1" ] || return 0
 
 	command -v swconfig >/dev/null 2>&1 || return 0
-	swconfig dev switch0 show >/dev/null 2>&1 || return 0
+	_autowan_sw_detect
+	sw="$_ARK_SW_DEV"
+	cpu_t="$_ARK_SW_CPU_TAG"
+	swconfig dev "$sw" show >/dev/null 2>&1 || return 0
 
-	# Prepara VLAN 99 para uso transiente sob demanda
-	swconfig dev switch0 vlan 99 set vid 99 >/dev/null 2>&1
-	swconfig dev switch0 vlan 99 set ports "0t" >/dev/null 2>&1
-	swconfig dev switch0 set apply >/dev/null 2>&1
+	# Descobre uma VLAN livre que nao conflite com VLANs de producao do UCI nem netdevs existentes
+	q_vid="$(_autowan_sw_find_free_vlan "$sw" "$_ARK_SW_BASE_DEV" 2>/dev/null || true)"
+	[ -n "$q_vid" ] || return 0
+	_ARK_SW_Q_VLAN="$q_vid"
+
+	# Prepara VLAN livre para uso transiente sob demanda com CPU tag dinamica
+	swconfig dev "$sw" vlan "$q_vid" set ports "$cpu_t" >/dev/null 2>&1
+	swconfig dev "$sw" set apply >/dev/null 2>&1
 }
 
 run_autowan_cycle() {
@@ -320,56 +474,67 @@ run_autowan_cycle() {
 			echo "$port_dev=$oper" >> "$STATE_FILE"
 		done
 
-	# 2. Arquitetura swconfig (ex: D-Link DGL-5500 / ath79 switch0)
-	# Monitora todas as portas físicas 1 a 4 (e porta 5 quando convertida em LAN)
-	elif command -v swconfig >/dev/null 2>&1 && swconfig dev switch0 show >/dev/null 2>&1; then
-		local sw_ports="1 2 3 4"
-		[ "$wan_as_lan" = "1" ] && sw_ports="1 2 3 4 5"
+	# 2. Arquitetura swconfig (topologia dinamica via /etc/board.json + UCI network)
+	elif command -v swconfig >/dev/null 2>&1; then
+		[ -n "$_ARK_SW_DEV" ] || _autowan_sw_detect
+		local sw="$_ARK_SW_DEV" wan_p="$_ARK_SW_WAN_PORT" sw_ports port_name oper prev_oper next_wan w_wait dyn_entry dyn_wan
+		swconfig dev "$sw" show >/dev/null 2>&1 || return 0
+		sw_ports="$(_autowan_sw_lan_ports)"
+		if [ "$wan_as_lan" = "1" ] && [ "$manual_all_lan" != "1" ]; then
+			case " $sw_ports " in
+				*" $wan_p "*) ;;
+				*) sw_ports="$sw_ports $wan_p" ;;
+			esac
+		fi
 		for p in $sw_ports; do
-			local port_name="port$p"
-			local oper="$(swconfig dev switch0 port "$p" get link 2>/dev/null | grep -q "link:up" && echo up || echo down)"
-			local prev_oper="$(grep "^$port_name=" "$STATE_FILE" 2>/dev/null | cut -d= -f2)"
+			port_name="port$p"
+			oper="$(swconfig dev "$sw" port "$p" get link 2>/dev/null | grep -q "link:up" && echo up || echo down)"
+			prev_oper="$(grep "^${port_name}=" "$STATE_FILE" 2>/dev/null | cut -d= -f2)"
 
 			# Transição: cabo recém-conectado (DOWN -> UP)
 			if [ "$oper" = "up" ] && [ "$prev_oper" != "up" ]; then
-				logger -t ark-autowan "Link UP detectado na porta fisica $p (switch0)"
-				if [ "$p" = "5" ] && [ "$wan_as_lan" = "1" ]; then
-					logger -t ark-autowan "Sondando DHCP upstream na porta WAN física (porta 5)..."
-					if probe_swconfig_dhcp 5; then
+				logger -t ark-autowan "Link UP detectado na porta fisica $p ($sw)"
+				if [ "$p" = "$wan_p" ] && [ "$wan_as_lan" = "1" ] && [ "$manual_all_lan" != "1" ]; then
+					logger -t ark-autowan "Sondando DHCP upstream na porta WAN física (porta $wan_p)..."
+					if probe_swconfig_dhcp "$wan_p"; then
 						logger -t ark-autowan "DHCP upstream detectado na porta WAN física! Promovendo para WAN1..."
 						/usr/sbin/equipe-dashboard-control autowan-wan-to-lan promote >/dev/null 2>&1
-						echo "port5=wan" >> "$DYNAMIC_WANS_FILE"
-						local w_wait=0
+						echo "port${wan_p}=wan" >> "$DYNAMIC_WANS_FILE"
+						w_wait=0
 						while [ "$w_wait" -lt 8 ]; do
 							if ubus call network.interface.wan status 2>/dev/null | grep -q '"up": true'; then
 								break
 							fi
+							[ "${ARK_TEST_SINGLE_PASS:-}" = "1" ] && break
 							sleep 1
 							w_wait=$((w_wait + 1))
 						done
 						sync_autowan_mwan "$pol" >/dev/null 2>&1 || true
 						/usr/sbin/equipe-dashboard-control update-wan-led >/dev/null 2>&1 || true
 					else
-						logger -t ark-autowan "Nenhum DHCP upstream na porta WAN física (porta 5). Mantida em LAN."
+						logger -t ark-autowan "Nenhum DHCP upstream na porta WAN física (porta $wan_p). Mantida em LAN."
 					fi
 				elif ! is_swconfig_port_already_wan "$p"; then
 					if /usr/sbin/equipe-dashboard-control autowan-can-convert "$p" >/dev/null 2>&1; then
 						logger -t ark-autowan "Sondando DHCP upstream na porta fisica $p..."
 						if probe_swconfig_dhcp "$p"; then
-							local next_wan="$(find_next_free_wan)"
-							logger -t ark-autowan "DHCP upstream detectado na porta fisica $p! Promovendo para $next_wan..."
-							/usr/sbin/equipe-dashboard-control wan-save iface="$next_wan" device="lan$p" mode=wan proto=dhcp >/dev/null 2>&1
-							echo "$port_name=$next_wan" >> "$DYNAMIC_WANS_FILE"
-							local w_wait=0
-							while [ "$w_wait" -lt 8 ]; do
-								if ubus call "network.interface.$next_wan" status 2>/dev/null | grep -q '"up": true'; then
-									break
-								fi
-								sleep 1
-								w_wait=$((w_wait + 1))
-							done
-							sync_autowan_mwan "$pol" >/dev/null 2>&1 || true
-							/usr/sbin/equipe-dashboard-control update-wan-led >/dev/null 2>&1 || true
+							next_wan="$(find_next_free_wan)" || next_wan=""
+							if [ -n "$next_wan" ]; then
+								logger -t ark-autowan "DHCP upstream detectado na porta fisica $p! Promovendo para $next_wan..."
+								/usr/sbin/equipe-dashboard-control wan-save iface="$next_wan" device="lan$p" mode=wan proto=dhcp >/dev/null 2>&1
+								echo "$port_name=$next_wan" >> "$DYNAMIC_WANS_FILE"
+								w_wait=0
+								while [ "$w_wait" -lt 8 ]; do
+									if ubus call "network.interface.$next_wan" status 2>/dev/null | grep -q '"up": true'; then
+										break
+									fi
+									[ "${ARK_TEST_SINGLE_PASS:-}" = "1" ] && break
+									sleep 1
+									w_wait=$((w_wait + 1))
+								done
+								sync_autowan_mwan "$pol" >/dev/null 2>&1 || true
+								/usr/sbin/equipe-dashboard-control update-wan-led >/dev/null 2>&1 || true
+							fi
 						else
 							logger -t ark-autowan "Nenhum DHCP upstream na porta fisica $p. Mantida em LAN."
 						fi
@@ -379,10 +544,10 @@ run_autowan_cycle() {
 				fi
 			# Transição: cabo desconectado (UP -> DOWN)
 			elif [ "$oper" != "up" ] && [ "$prev_oper" = "up" ]; then
-				logger -t ark-autowan "Link DOWN detectado na porta fisica $p (switch0)"
-				local dyn_entry="$(grep "^$port_name=" "$DYNAMIC_WANS_FILE" 2>/dev/null | tail -n 1)"
+				logger -t ark-autowan "Link DOWN detectado na porta fisica $p ($sw)"
+				dyn_entry="$(grep "^${port_name}=" "$DYNAMIC_WANS_FILE" 2>/dev/null | tail -n 1)"
 				if [ -n "$dyn_entry" ]; then
-					local dyn_wan="${dyn_entry#*=}"
+					dyn_wan="${dyn_entry#*=}"
 					if [ "$dyn_wan" = "wan" ]; then
 						logger -t ark-autowan "Porta WAN física desconectada. Revertendo de volta para LAN (Auto-Sensing)..."
 						(/usr/sbin/equipe-dashboard-control autowan-wan-to-lan revert >/dev/null 2>&1; sync_autowan_mwan "$pol" >/dev/null 2>&1; /usr/sbin/equipe-dashboard-control update-wan-led >/dev/null 2>&1) </dev/null >/dev/null 2>&1 &
@@ -390,20 +555,25 @@ run_autowan_cycle() {
 						logger -t ark-autowan "Porta fisica $p desconectada. Revertendo $dyn_wan de volta para LAN..."
 						(/usr/sbin/equipe-dashboard-control wan-save iface="$dyn_wan" mode=lan >/dev/null 2>&1; sync_autowan_mwan "$pol" >/dev/null 2>&1; /usr/sbin/equipe-dashboard-control update-wan-led >/dev/null 2>&1) </dev/null >/dev/null 2>&1 &
 					fi
-					sed -i "/^$port_name=/d" "$DYNAMIC_WANS_FILE" 2>/dev/null || true
+					sed -i "/^${port_name}=/d" "$DYNAMIC_WANS_FILE" 2>/dev/null || true
 				fi
 			fi
 
-			sed -i "/^$port_name=/d" "$STATE_FILE" 2>/dev/null || true
-			echo "$port_name=$oper" >> "$STATE_FILE"
+			if [ "$oper" != "$prev_oper" ]; then
+				sed -i "/^${port_name}=/d" "$STATE_FILE" 2>/dev/null || true
+				echo "$port_name=$oper" >> "$STATE_FILE"
+			fi
 		done
 	fi
 }
 
-init_swconfig_quarantine
+if [ "${ARK_AUTOWAN_SOURCE_ONLY:-0}" != "1" ]; then
+	init_swconfig_quarantine
 
-while true; do
-	run_autowan_cycle
-	sleep 1
-done
+	while true; do
+		run_autowan_cycle
+		[ "${ARK_TEST_SINGLE_PASS:-}" = "1" ] && break
+		sleep 1
+	done
+fi
 

@@ -12,9 +12,21 @@ _ARK_SYSTEM_HW_LEDS_SH_LOADED=1
 [ -f "${ARK_LIB_DIR}/led.sh" ] && . "${ARK_LIB_DIR}/led.sh"
 [ -f "${ARK_LIB_DIR}/modules/port_topology.sh" ] && . "${ARK_LIB_DIR}/modules/port_topology.sh"
 
+_ark_led_list_contains() {
+	local _needle="$1" _hay="$2" _line
+	[ -n "$_hay" ] || return 1
+	while IFS= read -r _line; do
+		[ "$_line" = "$_needle" ] && return 0
+	done <<EOF
+$_hay
+EOF
+	return 1
+}
+
 cleanup_orphan_leds() {
-	local changed seen_sysfs sec sysfs
+	local changed seen_sysfs sec sysfs led_base del_list nl
 	changed=0
+	led_base="${ARK_ROOT:-}/sys/class/leds"
 	# Remove known duplicate where both led_wan and led_status point to rgb:status
 	if [ -n "$(uci -q get system.led_status)" ] && [ -n "$(uci -q get system.led_wan)" ]; then
 		if [ "$(uci -q get system.led_status.sysfs)" = "$(uci -q get system.led_wan.sysfs)" ]; then
@@ -22,24 +34,32 @@ cleanup_orphan_leds() {
 			changed=1
 		fi
 	fi
-	seen_sysfs=" "
-	for sec in $(uci -q show system 2>/dev/null | grep '=led$' | cut -d. -f2 | cut -d= -f1); do
-		sysfs="$(uci -q get "system.$sec.sysfs" || true)"
-		if [ -n "$sysfs" ]; then
-			if [ ! -e "/sys/class/leds/$sysfs" ]; then
-				uci -q delete "system.$sec"
-				changed=1
-			elif echo "$seen_sysfs" | grep -q " $sysfs "; then
-				uci -q delete "system.$sec"
-				changed=1
+	if [ -d "$led_base" ]; then
+		seen_sysfs=""
+		del_list=""
+		nl="
+"
+		# Collect first (preserving first-seen order for duplicates) and delete in reverse order
+		# to prevent UCI anonymous @led[N] index shifting.
+		for sec in $(uci -q show system 2>/dev/null | sed -n 's/^system\.\([^=]*\)=led$/\1/p'); do
+			sysfs="$(uci -q get "system.$sec.sysfs" 2>/dev/null || true)"
+			[ -n "$sysfs" ] || continue
+			if _ark_led_list_contains "$sysfs" "$seen_sysfs"; then
+				del_list="$sec $del_list"
+			elif [ ! -e "$led_base/$sysfs" ]; then
+				del_list="$sec $del_list"
 			else
-				seen_sysfs="$seen_sysfs$sysfs "
+				seen_sysfs="${seen_sysfs}${seen_sysfs:+$nl}${sysfs}"
 			fi
-		fi
-	done
+		done
+		for sec in $del_list; do
+			uci -q delete "system.$sec"
+			changed=1
+		done
+	fi
 	if [ "$changed" = 1 ]; then
 		uci commit system
-		/etc/init.d/led restart >/dev/null 2>&1 || true
+		[ -n "${ARK_ROOT:-}" ] || /etc/init.d/led restart >/dev/null 2>&1 || true
 	fi
 }
 
@@ -183,7 +203,6 @@ get_led_hardware_info() {
 	local model board wan_dev has_rgb rgb_multi_node rgb_trio_r rgb_trio_g rgb_trio_b p r_led r_base g_base
 	local b_base cur_rgb_hex cur_effect cur_speed first_led led cur_trigger cur_brightness name sub type color
 	local pwr_org_bri planet_org_bri port_num _led_p
-	cleanup_orphan_leds
 	model="$(cat /tmp/sysinfo/model 2>/dev/null || cat /proc/cpuinfo 2>/dev/null | awk -F': ' '/model name|machine|Hardware/{print $2; exit}' || echo 'ARK Router')"
 	board="$(cat /tmp/sysinfo/board_name 2>/dev/null || echo 'generic')"
 	wan_dev="$(get_active_online_wan_dev)"
@@ -211,7 +230,7 @@ get_led_hardware_info() {
 		for r_led in "$led_base"/*red* "$led_base"/*:r:* "$led_base"/*_r; do
 			[ -d "$r_led" ] || continue
 			r_base="$(basename "$r_led")"
-			g_base="$(printf '%s' "$r_base" | sed 's/red/green/; s/:r:/:g:/; s/_r$/_b/')"
+			g_base="$(printf '%s' "$r_base" | sed 's/red/green/; s/:r:/:g:/; s/_r$/_g/')"
 			b_base="$(printf '%s' "$r_base" | sed 's/red/blue/; s/:r:/:b:/; s/_r$/_b/')"
 			if [ -d "$led_base/$g_base" ] && [ -d "$led_base/$b_base" ]; then
 				has_rgb=true
@@ -547,18 +566,23 @@ set_led_rgb_color() {
 	local raw_color="${1:-#00FF00}"
 	local chosen_effect="${2:-}"
 	local chosen_speed="${3:-}"
+	local led_base="${ARK_ROOT:-}/sys/class/leds"
+	local cur_eff cur_spd
 	if command -v ark_led_apply_preset >/dev/null 2>&1; then
 		ark_led_normalize_hex "$raw_color"
-		[ -z "$chosen_speed" ] || ark_led_set_speed "$chosen_speed" >/dev/null 2>&1
-		ark_led_apply_preset custom "$raw_color" "$chosen_effect" "$chosen_speed" >/dev/null 2>&1
-		local cur_eff="$(uci -q get system.led_status.effect || echo 'breathe')"
-		local cur_spd="$(uci -q get system.led_status.speed || echo 'normal')"
+		[ -z "$chosen_speed" ] || ark_led_set_speed "$chosen_speed" >/dev/null 2>&1 || true
+		if ! ark_led_apply_preset custom "$raw_color" "$chosen_effect" "$chosen_speed" >/dev/null 2>&1; then
+			printf '{"success":false,"error":"apply_preset_failed"}\n'
+			return 1
+		fi
+		cur_eff="$(uci -q get system.led_status.effect || echo 'breathe')"
+		cur_spd="$(uci -q get system.led_status.speed || echo 'normal')"
 		printf '{"success":true,"hex":"%s","r":%d,"g":%d,"b":%d,"hw_intensity":"%d %d %d","effect":"%s","speed":"%s"}\n' \
-			"$hex_display" "$r_val" "$g_val" "$b_val" "$r_val" "$g_val" "$b_val" "$cur_eff" "$cur_spd"
+			"$(json_escape "$hex_display")" "$r_val" "$g_val" "$b_val" "$r_val" "$g_val" "$b_val" "$(json_escape "$cur_eff")" "$(json_escape "$cur_spd")"
 		return 0
 	fi
 
-	rm -f /etc/config/ark_led_alert_mode /etc/hotplug.d/iface/99-ark-led-alert /etc/hotplug.d/net/99-ark-led-alert
+	rm -f "${ARK_ROOT:-}/etc/config/ark_led_alert_mode" "${ARK_ROOT:-}/etc/hotplug.d/iface/99-ark-led-alert" "${ARK_ROOT:-}/etc/hotplug.d/net/99-ark-led-alert"
 	wan_dev="$(get_active_online_wan_dev)"
 
 	clean_color="$(printf '%s' "$raw_color" | tr 'A-Z' 'a-z' | tr -d '#, ')"
@@ -611,17 +635,17 @@ set_led_rgb_color() {
 	local rgb_trio_r=""
 	local rgb_trio_g=""
 	local rgb_trio_b=""
-	for p in /sys/class/leds/*/multi_intensity; do
+	for p in "$led_base"/*/multi_intensity; do
 		if [ -e "$p" ]; then
 			rgb_multi_node="$(basename "$(dirname "$p")")"
 			break
 		fi
 	done
-	[ -n "$rgb_multi_node" ] || [ ! -e /sys/class/leds/rgb:status ] || rgb_multi_node="rgb:status"
+	[ -n "$rgb_multi_node" ] || [ ! -e "$led_base/rgb:status" ] || rgb_multi_node="rgb:status"
 
 	local mc_order="rgb"
-	if [ -n "$rgb_multi_node" ] && [ -e "/sys/class/leds/$rgb_multi_node/multi_index" ]; then
-		case "$(cat "/sys/class/leds/$rgb_multi_node/multi_index" 2>/dev/null)" in
+	if [ -n "$rgb_multi_node" ] && [ -e "$led_base/$rgb_multi_node/multi_index" ]; then
+		case "$(cat "$led_base/$rgb_multi_node/multi_index" 2>/dev/null)" in
 			*green*red*blue*) mc_order="grb" ;;
 			*blue*green*red*) mc_order="bgr" ;;
 			*) mc_order="rgb" ;;
@@ -636,12 +660,13 @@ set_led_rgb_color() {
 	fi
 
 	if [ -z "$rgb_multi_node" ]; then
-		for r_led in /sys/class/leds/*red* /sys/class/leds/*:r:* /sys/class/leds/*_r; do
+		for r_led in "$led_base"/*red* "$led_base"/*:r:* "$led_base"/*_r; do
 			[ -d "$r_led" ] || continue
-			local r_b="$(basename "$r_led")"
-			local g_b="$(printf '%s' "$r_b" | sed 's/red/green/; s/:r:/:g:/; s/_r$/_g/')"
-			local b_b="$(printf '%s' "$r_b" | sed 's/red/blue/; s/:r:/:b:/; s/_r$/_b/')"
-			if [ -d "/sys/class/leds/$g_b" ] && [ -d "/sys/class/leds/$b_b" ]; then
+			local r_b g_b b_b
+			r_b="$(basename "$r_led")"
+			g_b="$(printf '%s' "$r_b" | sed 's/red/green/; s/:r:/:g:/; s/_r$/_g/')"
+			b_b="$(printf '%s' "$r_b" | sed 's/red/blue/; s/:r:/:b:/; s/_r$/_b/')"
+			if [ -d "$led_base/$g_b" ] && [ -d "$led_base/$b_b" ]; then
 				rgb_trio_r="$r_b"
 				rgb_trio_g="$g_b"
 				rgb_trio_b="$b_b"
@@ -650,8 +675,8 @@ set_led_rgb_color() {
 		done
 	fi
 
-	if [ -d "/sys/class/leds/aw21018_led" ]; then
-		local clean_hex="$(printf '%s' "$hex_display" | tr -d '#' | tr 'A-Z' 'a-z')"
+	if [ -d "$led_base/aw21018_led" ]; then
+		clean_hex="$(printf '%s' "$hex_display" | tr -d '#' | tr 'A-Z' 'a-z')"
 		[ -n "$clean_hex" ] || clean_hex="00ff00"
 		apply_aw21018_leds "$clean_hex" 3 1
 
@@ -669,32 +694,34 @@ set_led_rgb_color() {
 		uci -q set "system.led_status.trigger=netdev"
 		uci -q set "system.led_status.dev=$wan_dev"
 		uci -q set "system.led_status.mode=link"
-		uci -q set "system.led_status.color_red=$hw_byte0"
-		uci -q set "system.led_status.color_green=$hw_byte1"
-		uci -q set "system.led_status.color_blue=$hw_byte2"
+		# Store canonical semantic RGB values in UCI; OpenWrt /etc/init.d/led led_color_set()
+		# already maps color_red/color_green/color_blue using sysfs multi_index order.
+		uci -q set "system.led_status.color_red=$r_val"
+		uci -q set "system.led_status.color_green=$g_val"
+		uci -q set "system.led_status.color_blue=$b_val"
 		uci -q set "system.led_status.hex_color=$hex_display"
 		uci -q set "system.led_status.default=1"
 		uci commit system
-		/etc/init.d/led restart >/dev/null 2>&1 || true
+		[ -n "${ARK_ROOT:-}" ] || /etc/init.d/led restart >/dev/null 2>&1 || true
 
-		echo "$hw_byte0 $hw_byte1 $hw_byte2" > "/sys/class/leds/$rgb_multi_node/multi_intensity" 2>/dev/null || true
-		echo 1 > "/sys/class/leds/$rgb_multi_node/link" 2>/dev/null || true
-		echo 0 > "/sys/class/leds/$rgb_multi_node/rx" 2>/dev/null || true
-		echo 0 > "/sys/class/leds/$rgb_multi_node/tx" 2>/dev/null || true
-		echo 255 > "/sys/class/leds/$rgb_multi_node/brightness" 2>/dev/null || true
+		echo "$hw_byte0 $hw_byte1 $hw_byte2" > "$led_base/$rgb_multi_node/multi_intensity" 2>/dev/null || true
+		echo 1 > "$led_base/$rgb_multi_node/link" 2>/dev/null || true
+		echo 0 > "$led_base/$rgb_multi_node/rx" 2>/dev/null || true
+		echo 0 > "$led_base/$rgb_multi_node/tx" 2>/dev/null || true
+		echo 255 > "$led_base/$rgb_multi_node/brightness" 2>/dev/null || true
 	elif [ -n "$rgb_trio_r" ]; then
 		[ -n "$(uci -q get system.led_status)" ] || uci -q set system.led_status=led
 		uci -q set "system.led_status.name=Status / Conexão (RGB)"
 		uci -q set "system.led_status.sysfs=$rgb_trio_r"
 		uci -q set "system.led_status.hex_color=$hex_display"
 		uci commit system
-		echo "$r_val" > "/sys/class/leds/$rgb_trio_r/brightness" 2>/dev/null || true
-		echo "$g_val" > "/sys/class/leds/$rgb_trio_g/brightness" 2>/dev/null || true
-		echo "$b_val" > "/sys/class/leds/$rgb_trio_b/brightness" 2>/dev/null || true
+		echo "$r_val" > "$led_base/$rgb_trio_r/brightness" 2>/dev/null || true
+		echo "$g_val" > "$led_base/$rgb_trio_g/brightness" 2>/dev/null || true
+		echo "$b_val" > "$led_base/$rgb_trio_b/brightness" 2>/dev/null || true
 	fi
 
 	printf '{"success":true,"hex":"%s","r":%d,"g":%d,"b":%d,"hw_intensity":"%s %s %s"}\n' \
-		"$hex_display" "$r_val" "$g_val" "$b_val" "$hw_byte0" "$hw_byte1" "$hw_byte2"
+		"$(json_escape "$hex_display")" "$r_val" "$g_val" "$b_val" "$hw_byte0" "$hw_byte1" "$hw_byte2"
 }
 
 set_led_preset() {
@@ -768,17 +795,22 @@ EOF
 			update_wan_led
 			;;
 		default|smart|*)
-			rm -f /etc/config/ark_led_alert_mode /etc/hotplug.d/iface/99-ark-led-alert /etc/hotplug.d/net/99-ark-led-alert
+			local _led_base="${ARK_ROOT:-}/sys/class/leds" _del_leds=""
+			rm -f "${ARK_ROOT:-}/etc/config/ark_led_alert_mode" "${ARK_ROOT:-}/etc/hotplug.d/iface/99-ark-led-alert" "${ARK_ROOT:-}/etc/hotplug.d/net/99-ark-led-alert"
 			
 			if [ "$preset" = "default" ]; then
-				for sec in $(uci -q show system 2>/dev/null | grep '=led$' | cut -d. -f2 | cut -d= -f1); do
+				for sec in $(uci -q show system 2>/dev/null | sed -n 's/^system\.\([^=]*\)=led$/\1/p'); do
+					_del_leds="$sec $_del_leds"
+				done
+				for sec in $_del_leds; do
 					uci -q delete "system.$sec"
 				done
 			fi
 
-			if [ -d "/sys/class/leds/aw21018_led" ]; then
-				local cur_col="$(uci -q get system.led_status.hex_color || echo '#00FF00')"
-				local raw_hex="$(printf '%s' "$cur_col" | tr -d '#' | tr 'A-Z' 'a-z')"
+			if [ -d "$_led_base/aw21018_led" ]; then
+				local cur_col raw_hex
+				cur_col="$(uci -q get system.led_status.hex_color || echo '#00FF00')"
+				raw_hex="$(printf '%s' "$cur_col" | tr -d '#' | tr 'A-Z' 'a-z')"
 				[ -n "$raw_hex" ] || raw_hex="00ff00"
 				apply_aw21018_leds "$raw_hex" 3 1
 
@@ -791,13 +823,13 @@ EOF
 			fi
 
 			local rgb_multi_cand=""
-			for p in /sys/class/leds/*/multi_intensity; do
+			for p in "$_led_base"/*/multi_intensity; do
 				if [ -e "$p" ]; then
 					rgb_multi_cand="$(basename "$(dirname "$p")")"
 					break
 				fi
 			done
-			[ -n "$rgb_multi_cand" ] || [ ! -e /sys/class/leds/rgb:status ] || rgb_multi_cand="rgb:status"
+			[ -n "$rgb_multi_cand" ] || [ ! -e "$_led_base/rgb:status" ] || rgb_multi_cand="rgb:status"
 			if [ -n "$rgb_multi_cand" ]; then
 				[ -n "$(uci -q get system.led_status)" ] || uci -q set system.led_status=led
 				uci -q set "system.led_status.name=Status / Conexão (RGB)"
@@ -938,16 +970,17 @@ EOF
 			fi
 
 			uci commit system
-			/etc/init.d/led restart >/dev/null 2>&1 || true
+			[ -n "${ARK_ROOT:-}" ] || /etc/init.d/led restart >/dev/null 2>&1 || true
 
 			# Resposta visual imediata no hardware
-			if [ -d "/sys/class/leds/aw21018_led" ]; then
-				local cur_col="$(uci -q get system.led_status.hex_color || echo '#00FF00')"
-				local raw_hex="$(printf '%s' "$cur_col" | tr -d '#' | tr 'A-Z' 'a-z')"
+			if [ -d "$_led_base/aw21018_led" ]; then
+				local cur_col raw_hex
+				cur_col="$(uci -q get system.led_status.hex_color || echo '#00FF00')"
+				raw_hex="$(printf '%s' "$cur_col" | tr -d '#' | tr 'A-Z' 'a-z')"
 				[ -n "$raw_hex" ] || raw_hex="00ff00"
 				apply_aw21018_leds "$raw_hex" 3 1
 			fi
-			update_wan_led
+			[ -n "${ARK_ROOT:-}" ] || update_wan_led
 			;;
 	esac
 
@@ -956,7 +989,6 @@ EOF
 
 get_led_status() {
 	local first_s sec sysfs trigger
-	cleanup_orphan_leds
 	first_s=1
 	printf '{'
 	for sec in $(uci -q show system 2>/dev/null | grep '=led$' | cut -d. -f2 | cut -d= -f1); do
@@ -1257,7 +1289,7 @@ system_hardware_auto_tune() {
 		uci -q set firewall.@defaults[0].flow_offloading=0
 		uci -q set firewall.@defaults[0].flow_offloading_hw=0
 		offload_reason="Fastpath desativado (Dual-WAN mwan3 exige marcação de rotas fwmark)"
-	elif uci -q show equipe_devices 2>/dev/null | grep -Eq "\.(dl_kbps|ul_kbps)='[1-9]"; then
+	elif command -v ark_has_active_device_limits >/dev/null 2>&1 && ark_has_active_device_limits; then
 		uci -q set firewall.@defaults[0].flow_offloading=0
 		uci -q set firewall.@defaults[0].flow_offloading_hw=0
 		offload_reason="Fastpath desativado (Limites de banda por dispositivo ativos)"

@@ -206,6 +206,32 @@ ark_led_set_speed() {
 	return 0
 }
 
+# L1-P1-103: Helper POSIX para localizar PIDs do ark-rainbowd (sh/ucode/binario)
+# sem depender de pkill (desabilitado no BusyBox padrao do OpenWrt 19.07-25.12).
+_ark_led_find_rainbow_pids() {
+	local proc_root="${ARK_ROOT:-}/proc" pdir pid cmdline found=""
+	for pdir in "$proc_root"/[0-9]*; do
+		[ -r "$pdir/cmdline" ] || continue
+		pid="${pdir##*/}"
+		case "$pid" in ''|*[!0-9]*) continue ;; esac
+		[ "$pid" = "$$" ] && continue
+		cmdline="$(tr '\0' ' ' < "$pdir/cmdline" 2>/dev/null || true)"
+		case "$cmdline" in
+			*ark-rainbowd*)
+				found="${found:+$found }$pid"
+				;;
+		esac
+	done
+	if [ -z "$found" ] && [ -z "${ARK_ROOT:-}" ] && command -v pidof >/dev/null 2>&1; then
+		for pid in $(pidof ark-rainbowd 2>/dev/null); do
+			case "$pid" in ''|*[!0-9]*) continue ;; esac
+			[ "$pid" = "$$" ] && continue
+			found="${found:+$found }$pid"
+		done
+	fi
+	printf '%s\n' "$found"
+}
+
 # 2.2 Gerenciamento do daemon de espectro fluido Arco-Íris (Rainbow)
 ark_led_start_rainbow() {
 	local speed="${1:-normal}"
@@ -221,22 +247,25 @@ ark_led_start_rainbow() {
 	[ -z "${ARK_ROOT:-}" ] || return 0
 
 	if [ -x /etc/init.d/ark-rainbowd ]; then
-		/etc/init.d/ark-rainbowd enable >/dev/null 2>&1 || true
-		/etc/init.d/ark-rainbowd stop >/dev/null 2>&1 || true
-		/etc/init.d/ark-rainbowd start >/dev/null 2>&1 || true
-	fi
-	if ! pgrep -f "ark-rainbowd" >/dev/null 2>&1 && [ -x /usr/sbin/ark-rainbowd ]; then
-		/bin/sh /usr/sbin/ark-rainbowd >/dev/null 2>&1 &
+		/etc/init.d/ark-rainbowd enabled >/dev/null 2>&1 || /etc/init.d/ark-rainbowd enable >/dev/null 2>&1 || true
+		/etc/init.d/ark-rainbowd restart >/dev/null 2>&1 || /etc/init.d/ark-rainbowd start >/dev/null 2>&1 || true
+	elif [ -x /usr/sbin/ark-rainbowd ] && [ -z "$(_ark_led_find_rainbow_pids)" ]; then
+		/bin/sh /usr/sbin/ark-rainbowd </dev/null >/dev/null 2>&1 &
 	fi
 }
 
 ark_led_stop_rainbow() {
-	[ -z "${ARK_ROOT:-}" ] || return 0
-	if [ -x /etc/init.d/ark-rainbowd ]; then
+	local _rpid _pids
+	if [ -n "${ARK_ROOT:-}" ] && [ "${ARK_LED_TEST_KILL:-0}" != "1" ]; then
+		return 0
+	fi
+	if [ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/ark-rainbowd ]; then
 		/etc/init.d/ark-rainbowd stop >/dev/null 2>&1 || true
 	fi
-	killall ark-rainbowd 2>/dev/null || true
-	pkill -f "ark-rainbowd" 2>/dev/null || true
+	_pids="$(_ark_led_find_rainbow_pids)"
+	for _rpid in $_pids; do
+		[ "$_rpid" != "$$" ] && kill "$_rpid" 2>/dev/null || true
+	done
 }
 
 # 3. Aplica efeitos padronizados por zona e topologia

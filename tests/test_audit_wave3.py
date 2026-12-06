@@ -86,7 +86,8 @@ class AuditWave3Tests(unittest.TestCase):
 
         mailer_txt = STARLINK_MAILER.read_text(encoding="utf-8")
         self.assertIn("ARK_TLS_CLOCK_EPOCH", mailer_txt)
-        self.assertEqual(mailer_txt.count("--no-check-certificate"), 1)
+        self.assertNotIn("--no-check-certificate", mailer_txt)
+        self.assertNotIn("tls_certcheck off", mailer_txt)
 
     def test_aud003_tls_behavior_with_ca_and_clock(self):
         with tempfile.TemporaryDirectory(prefix="ark_root_tls_") as root_dir:

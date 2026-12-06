@@ -110,7 +110,7 @@ class TestWanMatrix(unittest.TestCase):
         import subprocess
         node_bin = shutil.which("node") or shutil.which("node.exe") or "/mnt/c/Program Files/nodejs/node.exe"
         if not node_bin or not os.path.exists(str(node_bin)):
-            return
+            self.skipTest("Node.js não disponível para validar wifiConfig")
         helpers_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "core", "helpers.js")
         if (node_bin.endswith(".exe") or "/mnt/c/" in node_bin) and shutil.which("wslpath"):
             try:
@@ -275,9 +275,9 @@ config dnsmasq
         self.assertIn("percent", data2)
         self.assertIn("message", data2)
 
-        # 3. Testa leitura com arquivo de estagio simulado
+        # 3. Testa leitura com arquivo de estagio simulado (isolado sob $ARK_ROOT/tmp - L7-P0-32)
         try:
-            self.sb.run_sh('printf \'{"stage":"installing","step":3,"total":5,"percent":60,"message":"Instalando sqm..."}\' > /tmp/equipe-dashboard-install-missing.stage')
+            self.sb.run_sh('mkdir -p "$ARK_ROOT/tmp" && printf \'{"stage":"installing","step":3,"total":5,"percent":60,"message":"Instalando sqm..."}\' > "$ARK_ROOT/tmp/equipe-dashboard-install-missing.stage"')
             res3 = self.sb.run_control("feature-install-missing-stage")
             self.assertEqual(res3.returncode, 0)
             data3 = json.loads(res3.stdout)
@@ -286,7 +286,7 @@ config dnsmasq
             self.assertEqual(data3.get("step"), 3)
             self.assertEqual(data3.get("total"), 5)
         finally:
-            self.sb.run_sh('rm -f /tmp/equipe-dashboard-install-missing.stage')
+            self.sb.run_sh('rm -f "$ARK_ROOT/tmp/equipe-dashboard-install-missing.stage"')
 
     def test_12_dhcpv6_orphan_cleanup_and_wan6_canonical_sanitization(self):
         """Verifica se WAN6 sem alias @wan e odhcp6c orfaos sao detectados e saneados pelo ark-doctor e rotinas de boot"""
@@ -1417,7 +1417,7 @@ exit 0
         res_man2000 = self.sb.run_control("wan-optimize-set", "iface=wan2", "mtu_mode=manual", "manual_mtu=2000")
         self.assertEqual(res_man2000.returncode, 0, f"Falha ao configurar MTU 2000: {res_man2000.stderr}")
         self.assertEqual(self.sb.uci_get("network.wan2.mtu"), "2000")
-        self.assertEqual(self.sb.uci_get("network.wan2.device_mtu"), "2000")
+        self.assertEqual(self.sb.uci_get("network.wan2.device_mtu"), "2008")
         self.assertEqual(self.sb.uci_get("equipe_dashboard.wan_profiles.wan2_manual_mtu"), "2000")
         # ra_mtu clampa em 1500 para seguranca de clientes LAN
         self.assertEqual(self.sb.uci_get("dhcp.lan.ra_mtu"), "1500")
@@ -1456,7 +1456,7 @@ exit 0
         self.assertEqual(self.sb.uci_get("equipe_devices.device_AABBCCDDEE60.ip_protocol"), "ipv6_only")
         self.assertEqual(self.sb.uci_get("equipe_devices.device_AABBCCDDEE60.ipv6_allowed"), "1")
         self.assertEqual(self.sb.uci_get("equipe_devices.device_AABBCCDDEE60.saved_v4_ip"), "192.168.73.60")
-        self.assertEqual(self.sb.uci_get("dhcp.ark_v6only.dhcp_option"), "108,1800")
+        self.assertEqual(self.sb.uci_get("dhcp.ark_v6only.dhcp_option"), "108,1800i")
         self.assertEqual(self.sb.uci_get("dhcp.ark_aabbccddee60.tag"), "ark_v6only")
         self.assertIn(self.sb.uci_get("dhcp.ark_aabbccddee60.ip"), [None, ""])
         self.assertEqual(self.sb.uci_get("firewall.ark_ipv6_selective.path"), "/etc/ark/ark_ipv6_selective.sh")

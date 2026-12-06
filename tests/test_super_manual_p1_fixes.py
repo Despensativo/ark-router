@@ -171,10 +171,18 @@ class TestSuperManualP1Fixes(unittest.TestCase):
 
         res = self.sb.run_control("wifi-mlo-toggle", "1")
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(self.sb.uci_get("wireless.ap_eht.mld"), "mld0")
+        # L4-P0-06 + L4-P0-49: em OpenWrt 25.12 mainline (nao-QSDK), usa option mlo '1' em wifi-iface EHT e salva encryption/ieee80211w
+        self.assertEqual(self.sb.uci_get("wireless.ap_eht.mlo"), "1")
+        self.assertIsNone(self.sb.uci_get("wireless.ap_eht.mld"))
         self.assertEqual(self.sb.uci_get("wireless.ap_eht.encryption"), "sae")
         self.assertEqual(self.sb.uci_get("wireless.ap_eht.ieee80211w"), "2")
+        self.assertIsNone(self.sb.uci_get("wireless.ap_he.mlo"))
         self.assertIsNone(self.sb.uci_get("wireless.ap_he.mld"))
+        res_off = self.sb.run_control("wifi-mlo-toggle", "0")
+        self.assertEqual(res_off.returncode, 0, res_off.stderr)
+        self.assertIsNone(self.sb.uci_get("wireless.ap_eht.mlo"))
+        self.assertEqual(self.sb.uci_get("wireless.ap_eht.encryption"), "psk2")
+        self.assertIsNone(self.sb.uci_get("wireless.ap_eht.ieee80211w"))
 
     def test_09_adblock_no_plaintext_wl_bypass_and_capacity_preserves_cachesize0(self):
         self.sb.uci_set("equipe_perf.settings=performance")

@@ -1,5 +1,15 @@
 #!/bin/sh
 
+[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh"
+
+_s_uci() {
+	if [ -n "${ARK_ROOT:-}" ]; then
+		uci -q -c "${ARK_ROOT}/etc/config" "$@"
+	else
+		uci -q "$@"
+	fi
+}
+
 # Sanitiza todos os nomes de host no dhcp para evitar crashes do dnsmasq (RFC 1123)
 changed=0
 for h in $(uci -q show dhcp 2>/dev/null | grep -E '\.name=' | cut -d. -f2 | cut -d= -f1 | sort -u); do
@@ -21,30 +31,40 @@ fi
 
 # Blindagem IPv6 para compatibilidade Apple (iOS/macOS) e APs Satelites (RFC 4862 / RFC 8106):
 # Apenas aplica se o servico de Router Advertisement nao estiver explicitamente desativado (ipv4_only)
-if [ "$(uci -q get dhcp.lan.ra)" != "disabled" ] && [ "$(uci -q get equipe_dashboard.ipv6.mode)" != "ipv4_only" ]; then
-	# Depreciacao RFC 9096 real no odhcpd (piodir + limites de lifetime, eliminando IPs fantasmas em reconexoes PPPoE)
-	if [ -n "$(uci -q get dhcp.lan.ra_prefer_old)" ]; then
-		uci -q delete dhcp.lan.ra_prefer_old
+if [ "$(_s_uci get dhcp.lan.ra)" != "disabled" ] && [ "$(_s_uci get equipe_dashboard.ipv6.mode)" != "ipv4_only" ]; then
+	# F0-P0-01: Depreciacao RFC 9096 dual-version no odhcpd (piodir 25.12+ E piofolder 24.10; sem ra_useleasetime)
+	if command -v ark_sync_rfc9096_odhcpd >/dev/null 2>&1; then
+		if ! command -v ark_rfc9096_odhcpd_ok >/dev/null 2>&1 || ! ark_rfc9096_odhcpd_ok; then
+			ark_sync_rfc9096_odhcpd
+			changed=1
+		fi
+	fi
+	if [ -n "$(_s_uci get dhcp.lan.ra_prefer_old)" ]; then
+		_s_uci delete dhcp.lan.ra_prefer_old
 		changed=1
 	fi
-	if [ "$(uci -q get dhcp.odhcpd)" != "odhcpd" ]; then
-		uci -q set dhcp.odhcpd=odhcpd
+	if [ -n "$(_s_uci get dhcp.lan.ra_useleasetime)" ]; then
+		_s_uci delete dhcp.lan.ra_useleasetime
 		changed=1
 	fi
-	if [ "$(uci -q get dhcp.odhcpd.piodir)" != "/tmp/odhcpd-piodir" ]; then
-		uci -q set dhcp.odhcpd.piodir='/tmp/odhcpd-piodir'
+	if [ "$(_s_uci get dhcp.odhcpd)" != "odhcpd" ]; then
+		_s_uci set dhcp.odhcpd=odhcpd
 		changed=1
 	fi
-	if [ "$(uci -q get dhcp.lan.max_preferred_lifetime)" != "45m" ]; then
-		uci -q set dhcp.lan.max_preferred_lifetime='45m'
+	if [ "$(_s_uci get dhcp.odhcpd.piodir)" != "/tmp/odhcpd-piodir" ]; then
+		_s_uci set dhcp.odhcpd.piodir='/tmp/odhcpd-piodir'
 		changed=1
 	fi
-	if [ "$(uci -q get dhcp.lan.max_valid_lifetime)" != "90m" ]; then
-		uci -q set dhcp.lan.max_valid_lifetime='90m'
+	if [ "$(_s_uci get dhcp.odhcpd.piofolder)" != "/tmp/odhcpd-piodir" ]; then
+		_s_uci set dhcp.odhcpd.piofolder='/tmp/odhcpd-piodir'
 		changed=1
 	fi
-	if [ "$(uci -q get dhcp.lan.ra_useleasetime)" != "0" ]; then
-		uci -q set dhcp.lan.ra_useleasetime='0'
+	if [ "$(_s_uci get dhcp.lan.max_preferred_lifetime)" != "45m" ]; then
+		_s_uci set dhcp.lan.max_preferred_lifetime='45m'
+		changed=1
+	fi
+	if [ "$(_s_uci get dhcp.lan.max_valid_lifetime)" != "90m" ]; then
+		_s_uci set dhcp.lan.max_valid_lifetime='90m'
 		changed=1
 	fi
 
@@ -131,20 +151,20 @@ fi
 [ "$changed" = 1 ] && uci commit dhcp || true
 
 # Otimizacao de leitura de trafego no nlbwmon (padrao de 30s para evitar sobrecarga de CPU em alto conntrack)
-if [ -f /etc/config/nlbwmon ]; then
-	if [ "$(uci -q get nlbwmon.@nlbwmon[0].refresh_interval)" = "2s" ] || [ -z "$(uci -q get nlbwmon.@nlbwmon[0].refresh_interval)" ]; then
-		uci -q set nlbwmon.@nlbwmon[0].refresh_interval='30s'
-		uci commit nlbwmon
-		/etc/init.d/nlbwmon restart >/dev/null 2>&1 || true
+if [ -f "${ARK_ROOT:-}/etc/config/nlbwmon" ]; then
+	if [ "$(_s_uci get nlbwmon.@nlbwmon[0].refresh_interval)" = "2s" ] || [ -z "$(_s_uci get nlbwmon.@nlbwmon[0].refresh_interval)" ]; then
+		_s_uci set nlbwmon.@nlbwmon[0].refresh_interval='30s'
+		_s_uci commit nlbwmon
+		[ -z "${ARK_ROOT:-}" ] && /etc/init.d/nlbwmon restart >/dev/null 2>&1 || true
 	fi
 fi
 # Otimizacao de isolamento de logs do AdGuard Home (evita saturacao do syslog com consultas DNS)
-if [ -f /etc/init.d/adguardhome ] && ! grep -q -- '--logfile' /etc/init.d/adguardhome; then
+if [ -z "${ARK_ROOT:-}" ] && [ -f /etc/init.d/adguardhome ] && ! grep -q -- '--logfile' /etc/init.d/adguardhome; then
 	sed -i '/procd_append_param command --config/a \	procd_append_param command --logfile /var/lib/adguardhome/adguardhome.log' /etc/init.d/adguardhome
 fi
 
 # Circuit breaker defensivo no init do AdGuard Home (impede religamento indevido quando desativado)
-if [ -f /etc/init.d/adguardhome ] && ! grep -q 'ARK Router Circuit Breaker' /etc/init.d/adguardhome; then
+if [ -z "${ARK_ROOT:-}" ] && [ -f /etc/init.d/adguardhome ] && ! grep -q 'ARK Router Circuit Breaker' /etc/init.d/adguardhome; then
 	awk '
 		/^start_service\(\) \{/ {
 			print $0
@@ -168,7 +188,7 @@ if [ -f /etc/init.d/adguardhome ] && ! grep -q 'ARK Router Circuit Breaker' /etc
 fi
 
 # Sanitizacao defensiva do /etc/mwan3.user contra religamento indevido do AdGuard por hotplug
-if [ -f /etc/mwan3.user ] && grep -q '/etc/init.d/adguardhome' /etc/mwan3.user && ! grep -q 'equipe_perf.settings.adblock_enabled' /etc/mwan3.user; then
+if [ -z "${ARK_ROOT:-}" ] && [ -f /etc/mwan3.user ] && grep -q '/etc/init.d/adguardhome' /etc/mwan3.user && ! grep -q 'equipe_perf.settings.adblock_enabled' /etc/mwan3.user; then
 	awk '
 		/\/etc\/init\.d\/adguardhome restart/ {
 			print "\t# Reinicia AdGuard Home APENAS se estiver explicitamente habilitado e ativo"
@@ -186,7 +206,7 @@ if [ -f /etc/mwan3.user ] && grep -q '/etc/init.d/adguardhome' /etc/mwan3.user &
 fi
 
 # Se o AdGuard Home / Adblock estiver desativado, assegurar que nenhum processo fantasma persista
-if [ "$(uci -q get equipe_perf.settings.adblock_enabled)" = "0" ] || [ "$(uci -q get equipe_perf.settings.adguard_enabled)" = "0" ]; then
+if [ -z "${ARK_ROOT:-}" ] && { [ "$(_s_uci get equipe_perf.settings.adblock_enabled)" = "0" ] || [ "$(_s_uci get equipe_perf.settings.adguard_enabled)" = "0" ]; }; then
 	killall -9 AdGuardHome adguardhome 2>/dev/null || true
 	pkill -9 -f 'AdGuardHome' 2>/dev/null || true
 	pkill -9 -f 'adguardhome' 2>/dev/null || true
@@ -195,23 +215,73 @@ if [ "$(uci -q get equipe_perf.settings.adblock_enabled)" = "0" ] || [ "$(uci -q
 	rm -f /etc/rc.d/*adguardhome* 2>/dev/null || true
 fi
 
-if [ -f /etc/adguardhome/adguardhome.yaml ]; then
-	# Reparar chaves de configuracao que possam ter sido corrompidas por sed sem ancora
-	sed -i -E 's/^[[:space:]]*(upstream_dns_file|ipset_file|dnscrypt_config_file):.*/  \1: ""/' /etc/adguardhome/adguardhome.yaml
-	# Isolar log apenas na declaracao propria do bloco log:
-	sed -i '/^[[:space:]]*file: ""/s|file: ""|file: "/var/lib/adguardhome/adguardhome.log"|' /etc/adguardhome/adguardhome.yaml
-	sed -i 's/^[[:space:]]*max_size: 100/  max_size: 1/' /etc/adguardhome/adguardhome.yaml
-	sed -i 's/^[[:space:]]*max_backups: 0/  max_backups: 1/' /etc/adguardhome/adguardhome.yaml
-	
-	# Proteger memoria Flash (NAND/SPI) redirecionando QueryLog e Stats para o tmpfs (RAM)
-	mkdir -p /tmp/adguardhome 2>/dev/null || true
-	chown adguardhome:adguardhome /tmp/adguardhome 2>/dev/null || true
-	# Como o macOS/Busybox sed varia, usamos awk para injetar com seguranca as paths do tmpfs
-	awk '/^querylog:/{in_q=1} /^statistics:/{in_s=1} /^[^ ]/{if($1!="querylog:" && $1!="statistics:") {in_q=0; in_s=0}} in_q && /^[[:space:]]*file_path:/ {sub(/file_path:.*/, "file_path: \"/tmp/adguardhome/querylog.json\"");} in_s && /^[[:space:]]*file_path:/ {sub(/file_path:.*/, "file_path: \"/tmp/adguardhome/stats.db\"");} {print}' /etc/adguardhome/adguardhome.yaml > /tmp/adg_tmp.yaml && mv /tmp/adg_tmp.yaml /etc/adguardhome/adguardhome.yaml 2>/dev/null || true
+# F0-P0-02 / L5B-P0-104: respeitar adguardhome.config.config (24.10/25.12), usar /var/lib/adguardhome (RAM + RW no ujail 25.12) e chmod 0600
+adg_cfg=""
+if command -v ark_adguard_config_path >/dev/null 2>&1; then
+	adg_cfg="$(ark_adguard_config_path)"
+else
+	adg_cfg="$(_s_uci get adguardhome.config.config 2>/dev/null || true)"
+	if [ -z "$adg_cfg" ]; then
+		if [ -f "${ARK_ROOT:-}/etc/adguardhome/adguardhome.yaml" ]; then
+			adg_cfg="/etc/adguardhome/adguardhome.yaml"
+		elif [ -f "${ARK_ROOT:-}/etc/adguardhome.yaml" ]; then
+			adg_cfg="/etc/adguardhome.yaml"
+		fi
+	fi
+fi
+if [ -n "$adg_cfg" ] && [ -n "${ARK_ROOT:-}" ]; then
+	case "$adg_cfg" in
+		"${ARK_ROOT}"/*) ;;
+		/*) adg_cfg="${ARK_ROOT}${adg_cfg}" ;;
+	esac
+fi
 
-	# Garantir permissao e ownership para o daemon rodando sob o usuario adguardhome (ujail)
-	chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
-	chmod 644 /etc/adguardhome/adguardhome.yaml 2>/dev/null || true
+if [ -n "$adg_cfg" ] && [ -f "$adg_cfg" ]; then
+	mkdir -p "${ARK_ROOT:-}/var/lib/adguardhome" 2>/dev/null || true
+	umask_old="$(umask 2>/dev/null || echo 022)"
+	umask 077
+	adg_tmp="${adg_cfg}.arktmp.$$"
+	if awk '
+		/^[[:space:]]*(upstream_dns_file|ipset_file|dnscrypt_config_file):/ {
+			match($0, /(upstream_dns_file|ipset_file|dnscrypt_config_file):/)
+			key = substr($0, RSTART, RLENGTH - 1)
+			print "  " key ": \"\""
+			next
+		}
+		/^log:/ { in_log=1; in_q=0; in_s=0; print; next }
+		/^querylog:/ { in_log=0; in_q=1; in_s=0; print; next }
+		/^statistics:/ { in_log=0; in_q=0; in_s=1; print; next }
+		/^[^[:space:]#]/ { in_log=0; in_q=0; in_s=0 }
+		in_log && /^[[:space:]]*file:[[:space:]]*""/ {
+			sub(/file:[[:space:]]*""/, "file: \"/var/lib/adguardhome/adguardhome.log\"")
+		}
+		in_log && /^[[:space:]]*max_size:[[:space:]]*100([[:space:]]|$)/ {
+			sub(/max_size:[[:space:]]*100/, "max_size: 1")
+		}
+		in_log && /^[[:space:]]*max_backups:[[:space:]]*0([[:space:]]|$)/ {
+			sub(/max_backups:[[:space:]]*0/, "max_backups: 1")
+		}
+		in_q && /^[[:space:]]*file_path:/ {
+			sub(/file_path:.*/, "file_path: \"/var/lib/adguardhome/querylog.json\"")
+		}
+		in_s && /^[[:space:]]*file_path:/ {
+			sub(/file_path:.*/, "file_path: \"/var/lib/adguardhome/stats.db\"")
+		}
+		{ print }
+	' "$adg_cfg" > "$adg_tmp" 2>/dev/null && [ -s "$adg_tmp" ]; then
+		mv -f "$adg_tmp" "$adg_cfg" 2>/dev/null || rm -f "$adg_tmp" 2>/dev/null || true
+	else
+		rm -f "$adg_tmp" 2>/dev/null || true
+	fi
+	umask "$umask_old" 2>/dev/null || true
+
+	# Garantir permissao restrita (0600 — nunca expor hash de senha em 644) e ownership para o usuario adguardhome (ujail)
+	if [ -z "${ARK_ROOT:-}" ]; then
+		chown adguardhome:adguardhome "$adg_cfg" 2>/dev/null || true
+		[ -d /etc/adguardhome ] && chown -R adguardhome:adguardhome /etc/adguardhome 2>/dev/null || true
+		[ -d /var/lib/adguardhome ] && chown -R adguardhome:adguardhome /var/lib/adguardhome 2>/dev/null || true
+	fi
+	chmod 0600 "$adg_cfg" 2>/dev/null || true
 fi
 
 # Higienizacao pos-update: limpa flag residual adblock_cloud=1 quando os servidores atuais do dnsmasq nao sao de bloqueio em nuvem
@@ -305,19 +375,6 @@ if [ "$_ark_skip_legacy_sw0" != "1" ] && command -v swconfig >/dev/null 2>&1 && 
 	fi
 fi
 
-# Em sistemas OpenWrt com uclient-fetch, evita falha "Operation not permitted" (wget returned 4) no opkg quando nao ha rota default IPv6
-if [ -L /usr/bin/wget ] && [ -x /bin/uclient-fetch ]; then
-	rm -f /usr/bin/wget
-	cat << 'WEOF' > /usr/bin/wget
-#!/bin/sh
-if [ -z "$(ip -6 route show default 2>/dev/null)" ]; then
-	exec /bin/uclient-fetch -4 "$@"
-fi
-exec /bin/uclient-fetch "$@"
-WEOF
-	chmod 0755 /usr/bin/wget
-fi
-
 # Auto-reparo de SSIDs invertidos em roteadores dual-band onde radio0 eh 5 GHz (11a) e radio1 eh 2,4 GHz (11g)
 r0_hw="$(uci -q get wireless.radio0.hwmode || uci -q get wireless.radio0.band || true)"
 r1_hw="$(uci -q get wireless.radio1.hwmode || uci -q get wireless.radio1.band || true)"
@@ -345,7 +402,7 @@ case "${r0_hw}:${r1_hw}" in
 esac
 
 # Limpeza automatica de arquivos orfaos de MSS clamping legado e metadados AppleDouble no fw4
-rm -f /etc/nftables.d/20-mss-clamping.nft /etc/nftables.d/20-mss-clamping.nft.bak /etc/nftables.d/._* 2>/dev/null || true
+rm -f "${ARK_ROOT:-}/etc/nftables.d/20-mss-clamping.nft" "${ARK_ROOT:-}/etc/nftables.d/20-mss-clamping.nft.bak" "${ARK_ROOT:-}/etc/nftables.d/"._* 2>/dev/null || true
 
 # Garante que regras de prioridade por dispositivo (ark_priority_*) cubram IPv4 + IPv6 (family=any) e remove duplicatas guest_forwarding
 fw_sanitized=0
@@ -488,7 +545,8 @@ if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
 	done
 	if [ "$sqm_mod" = "1" ]; then
 		uci commit sqm 2>/dev/null || true
-		[ "$sqm_is_on" = "1" ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart >/dev/null 2>&1 || true
+		# F0-P1-06: Nao chamar /etc/init.d/sqm restart durante S10boot (antes de S11sysctl e S20network);
+		# o boot normal (S50sqm) aplica as filas SQM apos netifd subir as interfaces WAN.
 	fi
 	if [ "$sqm_is_on" = "1" ]; then
 		if [ "$(uci -q get firewall.@defaults[0].flow_offloading || echo 0)" = "1" ] || \
@@ -501,6 +559,6 @@ if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
 	fi
 fi
 
-rm -f /tmp/ark-*.cache /tmp/ark-*-cache.json /tmp/ark-*-cache.ts 2>/dev/null || true
+rm -f "${ARK_ROOT:-}"/tmp/ark-*.cache "${ARK_ROOT:-}"/tmp/ark-*-cache.json "${ARK_ROOT:-}"/tmp/ark-*-cache.ts 2>/dev/null || true
 
 exit 0

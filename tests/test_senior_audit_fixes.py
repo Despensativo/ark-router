@@ -63,7 +63,14 @@ class SeniorAuditFixesTests(unittest.TestCase):
             self.assertIn("name='wgclient_vpn'", fw_show)
             self.assertNotIn("device='wg+'", fw_show)
             self.assertIn("name='Allow-WGClient-Admin-TCP'", fw_show)
-            self.assertNotIn(".dest='lan'", [ln for ln in fw_show.splitlines() if "forwarding" in ln or ".dest=" in ln and "Allow-WGClient" not in ln])
+            wg_fw_lines = [
+                ln for ln in fw_show.splitlines()
+                if ("forwarding" in ln or "wgclient" in ln or ".dest=" in ln) and "Allow-WGClient" not in ln
+            ]
+            self.assertFalse(
+                any(".dest='lan'" in ln for ln in wg_fw_lines),
+                f"Modo admin vazou forwarding/regra para LAN: {wg_fw_lines}",
+            )
 
             # 2. Switch to 'isolated' (Commercial VPN: no admin rules, REJECT input/forward)
             res_iso = sb.run_control("wireguard-client-access-set", "isolated", "")

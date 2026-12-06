@@ -20,6 +20,7 @@ const networkModalsMethods = {
 			const hw = (self.capabilities && self.capabilities.hardware) || {};
 			const isSingleCore = hw.cpu_cores <= 1;
 			const isLowRam = (hw.mem_total_mb || 128) < 256;
+			const irqbalanceFeat = (self.feature && self.feature('irqbalance')) || (self.capabilities && self.capabilities.features && self.capabilities.features.irqbalance) || {};
 			const isNativeHwIrq = !isSingleCore && (!!opt.irqbalance_native || !!irqbalanceFeat.native_hw || (irqbalanceFeat.reason && (irqbalanceFeat.reason.indexOf('nativamente') !== -1 || irqbalanceFeat.reason.indexOf('Desnecessário') !== -1)));
 
 			if (isLowRam && selectedPreset === 'auto') {
@@ -1080,14 +1081,16 @@ const networkModalsMethods = {
 				disabled: isRelayLocked ? '' : null,
 				change: function(ev) {
 					if (isRelayLocked) return;
-					const desired = ev.currentTarget.checked ? '1' : '0';
-					ev.currentTarget.disabled = true;
-					fs.exec('/usr/sbin/equipe-dashboard-control', ['ipv6-relay-toggle', desired]).then(function(res) {
+					const el = ev.currentTarget;
+					const desired = el.checked ? '1' : '0';
+					el.disabled = true;
+					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ipv6-relay-toggle', desired]).then(function(res) {
 						if (res.code) throw new Error(res.stderr || 'Falha ao alternar NDP Relay');
 						ui.addNotification(null, E('p', {}, [desired === '1' ? 'Modo NDP Relay ativado.' : 'Modo Servidor odhcpd ativado.']));
 						self.showIpv6Modal();
 					}).catch(function(e) {
-						ev.currentTarget.disabled = false;
+						el.disabled = false;
+						el.checked = (desired !== '1');
 						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 					});
 				}

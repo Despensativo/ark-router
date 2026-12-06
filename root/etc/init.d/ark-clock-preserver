@@ -6,7 +6,7 @@
 
 START=01
 STOP=02
-USE_PROCD=0
+# Legacy rc.common init script: nunca definir USE_PROCD=0 pois /etc/rc.common testa [ -n "$USE_PROCD" ]
 
 EPOCH_FILE="/etc/ark-clock.epoch"
 

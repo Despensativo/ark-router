@@ -20,6 +20,84 @@ if [ -f "${_lib}/modules/network.sh" ] && ! command -v ensure_mwan3_ark_config >
 fi
 unset _lib
 
+_doc_uci() {
+	if [ -n "${ARK_ROOT:-}" ]; then
+		uci -q -c "${ARK_ROOT}/etc/config" "$@"
+	else
+		uci -q "$@"
+	fi
+}
+
+_doc_has_token() {
+	local _hay
+	_hay="$(printf '%s' "$1" | tr '\t\r\n' '   ' | tr -s ' ')"
+	case " $_hay " in
+		*" $2 "*) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+_doc_disable_offload_with_snapshot() {
+	local _opt _val _stop_file _ecm_dir
+	# L4-P0-74 + AL-ARK-017: salvar sqm.ark_offload_snapshot completo antes de desativar offload
+	if ! command -v ark_sqm_save_offload_state >/dev/null 2>&1 || ! ark_sqm_save_offload_state >/dev/null 2>&1; then
+		if [ "$(_doc_uci get sqm.ark_offload_snapshot 2>/dev/null || true)" != "state" ]; then
+			_doc_uci set sqm.ark_offload_snapshot=state || true
+			_doc_uci set sqm.ark_offload_snapshot.enabled=0 || true
+			for _opt in flow_offloading flow_offloading_hw; do
+				_val="$(_doc_uci get "firewall.@defaults[0].$_opt" 2>/dev/null || printf '__unset__')"
+				[ -n "$_val" ] || _val='__unset__'
+				_doc_uci set "sqm.ark_offload_snapshot.saved_${_opt}=${_val}" || true
+			done
+			for _opt in ipv4 ipv6; do
+				_stop_file="${ARK_ROOT:-}/sys/kernel/debug/ecm/front_end_${_opt}_stop"
+				_val='__unset__'
+				[ ! -f "$_stop_file" ] || read -r _val < "$_stop_file"
+				[ -n "$_val" ] || _val='__unset__'
+				_doc_uci set "sqm.ark_offload_snapshot.saved_ecm_${_opt}=${_val}" || true
+			done
+			_doc_uci set sqm.ark_offload_snapshot.ready=1 || true
+			_doc_uci commit sqm 2>/dev/null || true
+		fi
+	fi
+	_doc_uci set firewall.@defaults[0].flow_offloading=0
+	_doc_uci set firewall.@defaults[0].flow_offloading_hw=0
+	_doc_uci commit firewall 2>/dev/null || true
+	[ -z "${ARK_ROOT:-}" ] && command -v nft >/dev/null 2>&1 && nft delete flowtable inet fw4 ft 2>/dev/null || true
+	[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+	# Pausar Qualcomm QSDK ECM quando aplicavel
+	_ecm_dir="${ARK_ROOT:-}/sys/kernel/debug/ecm"
+	for _opt in ipv4 ipv6; do
+		[ -f "$_ecm_dir/front_end_${_opt}_stop" ] && printf '1\n' > "$_ecm_dir/front_end_${_opt}_stop" 2>/dev/null || true
+	done
+	[ -f "$_ecm_dir/ecm_db/defunct_all" ] && printf '1\n' > "$_ecm_dir/ecm_db/defunct_all" 2>/dev/null || true
+	[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune reload >/dev/null 2>&1 || true
+}
+
+_doc_rfc9096_ok() {
+	[ -z "$(_doc_uci get dhcp.lan.ra_prefer_old 2>/dev/null || true)" ] || return 1
+	[ -z "$(_doc_uci get dhcp.lan.ra_useleasetime 2>/dev/null || true)" ] || return 1
+	[ "$(_doc_uci get dhcp.odhcpd 2>/dev/null || true)" = "odhcpd" ] || return 1
+	[ "$(_doc_uci get dhcp.odhcpd.piodir 2>/dev/null || true)" = "/tmp/odhcpd-piodir" ] || return 1
+	[ "$(_doc_uci get dhcp.odhcpd.piofolder 2>/dev/null || true)" = "/tmp/odhcpd-piodir" ] || return 1
+	[ "$(_doc_uci get dhcp.lan.max_preferred_lifetime 2>/dev/null || true)" = "45m" ] || return 1
+	[ "$(_doc_uci get dhcp.lan.max_valid_lifetime 2>/dev/null || true)" = "90m" ] || return 1
+	return 0
+}
+
+_doc_rfc9096_sync() {
+	if command -v ark_sync_rfc9096_odhcpd >/dev/null 2>&1; then
+		ark_sync_rfc9096_odhcpd
+	fi
+	_doc_uci delete dhcp.lan.ra_prefer_old 2>/dev/null || true
+	_doc_uci delete dhcp.lan.ra_useleasetime 2>/dev/null || true
+	_doc_uci set dhcp.odhcpd=odhcpd
+	_doc_uci set dhcp.odhcpd.piodir='/tmp/odhcpd-piodir'
+	_doc_uci set dhcp.odhcpd.piofolder='/tmp/odhcpd-piodir'
+	_doc_uci set dhcp.lan.max_preferred_lifetime='45m'
+	_doc_uci set dhcp.lan.max_valid_lifetime='90m'
+}
+
 _ark_dns_probe_local_port() {
 	local port="${1:-53}" domain="${2:-cloudflare.com}" out="" ans_count=0
 	[ -n "${ARK_ROOT:-}" ] && [ "${ARK_DOCTOR_FORCE_DNS_PROBE:-0}" != "1" ] && return 0
@@ -44,7 +122,7 @@ ark_doctor_audit() {
 	local orphan_mesh iface legacy_rules fw_user_file fw_user_has_iptables upnp_is_legacy sqm_is_legacy culprit q_dir has_zombie_dhcp has_bad_wan6_dev has_wan6_configured
 	local dev="" parent_wan="" seen_wan6_parents="" v6_mode="" missing_wan6="" lan_cur_ra="" ipv6_mode_chk="" has_managed_ra="" flg="" lan_slaac_active="" lan_wan_pfx_conflict=""
 	local pfx mac_collision_found mac_collision_dev mac_collision_val wan_macs w_iface w_dev w_mac d_sec lan_ports p_mac p_mac_lower
-	local pio_chk_f pio_chk_p _act_pfx _sqm_active _doh_running _doh_match
+	local pio_chk_f pio_chk_p _act_pfx _sqm_active _doh_running _doh_match _wan_z _rt_p64 _p_match _ap exp_rt6 wan6_p2p_pfx bad_ip6 bad_rt6 hp_f
 	local wm rogue_netdev_found t ipv6_mode wan_has_ipv6 wan6_proto lan_ra lan_dhcpv6 filter_aaaa relay expected_service wan_masq6
 	local z_idx z_name mwan3_conf orphan_mwan_found orphan_names m_iface net_proto net_auto net_dev m_mem target_if t_proto
 	local t_dev user_wifi_disabled total_radios disabled_radios r sec1 other_sec fix_sec chk_sec kv_sec chk_iface cur_year
@@ -76,7 +154,8 @@ ark_doctor_audit() {
 		if [ -z "$checks" ]; then checks="$c_json"; else checks="$checks,$c_json"; fi
 
 		if [ "$c_status" != "OK" ]; then
-			log_details="${log_details}  [${c_status}] ${c_name}: ${c_msg}\n"
+			log_details="${log_details}  [${c_status}] ${c_name}: ${c_msg}
+"
 		fi
 
 		if [ "$format" = "text" ]; then
@@ -229,9 +308,20 @@ ark_doctor_audit() {
 				fi
 
 				# 3.1. Auditoria de Enquadramento e Overhead SQM (Bufferbloat Mitigation)
+				# L4-P0-73: ler tcMPU (upstream sqm-scripts) com fallback para mpu, preservar linklayer=atm (ADSL) e checar qdisc antes de exigir opcoes CAKE
+				local cur_qdisc cur_eng is_cake_sqm=0
+				cur_qdisc="$(uci -q get "sqm.$sqm_sec.qdisc" 2>/dev/null || echo cake)"
+				[ -n "$cur_qdisc" ] || cur_qdisc="cake"
+				cur_eng="$(uci -q get "sqm.$sqm_sec.ark_engine" 2>/dev/null || echo cake)"
+				case "$cur_qdisc" in
+					cake|cake_mq)
+						[ "$cur_eng" != "hfsc_fq_codel" ] && is_cake_sqm=1
+						;;
+				esac
 				cur_ov="$(uci -q get "sqm.$sqm_sec.overhead")"
 				cur_ll="$(uci -q get "sqm.$sqm_sec.linklayer")"
-				cur_mpu="$(uci -q get "sqm.$sqm_sec.mpu")"
+				cur_mpu="$(uci -q get "sqm.$sqm_sec.tcMPU" 2>/dev/null || true)"
+				[ -n "$cur_mpu" ] || cur_mpu="$(uci -q get "sqm.$sqm_sec.mpu" 2>/dev/null || true)"
 
 				exp_ov=""
 				exp_ll="ethernet"
@@ -248,7 +338,9 @@ ark_doctor_audit() {
 					ov_reason="Cabo DOCSIS/Ethernet DHCP (enquadramento L2 padrao)"
 				fi
 
-				if [ -n "$exp_ov" ]; then
+				if [ "$cur_ll" = "atm" ]; then
+					add_check "SQM Overhead $wan" "OK" "Enquadramento ADSL/ATM preservado (${cur_ov:-0}B, linklayer=atm, mpu=${cur_mpu:-0})."
+				elif [ -n "$exp_ov" ]; then
 					ov_mismatch=0
 					if [ "$proto" = "pppoe" ]; then
 						if { [ "$cur_ov" != "44" ] && [ "$cur_ov" != "34" ] && [ "$cur_ov" != "28" ]; } || [ "$cur_ll" != "ethernet" ] || { [ "$cur_mpu" != "64" ] && [ "$cur_mpu" != "84" ]; }; then
@@ -271,8 +363,8 @@ ark_doctor_audit() {
 							uci -q set "sqm.$sqm_sec.mpu=$exp_mpu"
 							uci -q set "sqm.$sqm_sec.linklayer_adaptation_mechanism=default"
 							uci commit sqm
-							[ "$sqm_enabled" = 1 ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart >/dev/null 2>&1 || true
-							command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq
+							[ -z "${ARK_ROOT:-}" ] && [ "$sqm_enabled" = 1 ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart >/dev/null 2>&1 || true
+							[ "$is_cake_sqm" = "1" ] && command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq
 							fixes_applied=$((fixes_applied + 1))
 							add_check "SQM Overhead $wan" "FIXED" "Overhead corrigido de '${cur_ov:-0}B' para ${exp_ov}B ($exp_ll, mpu $exp_mpu) para $ov_reason."
 						else
@@ -283,135 +375,157 @@ ark_doctor_audit() {
 					fi
 				fi
 
-				local exp_mlim="64M"
-				command -v ark_cake_memlimit >/dev/null 2>&1 && exp_mlim="$(ark_cake_memlimit)"
-				local down_doc="$(uci -q get "sqm.$sqm_sec.download" || echo 0)"
-				local up_doc="$(uci -q get "sqm.$sqm_sec.upload" || echo 0)"
-				local exp_ack="no-ack-filter"
-				command -v ark_sqm_ack_filter_opt >/dev/null 2>&1 && exp_ack="$(ark_sqm_ack_filter_opt "$down_doc" "$up_doc")"
-				local exp_irtt="rtt 100ms"
-				command -v ark_sqm_ingress_rtt_opt >/dev/null 2>&1 && exp_irtt="$(ark_sqm_ingress_rtt_opt "$wan" "$down_doc")"
-				local exp_imode=""
-				command -v ark_sqm_ingress_mode_opt >/dev/null 2>&1 && exp_imode="$(ark_sqm_ingress_mode_opt "$down_doc" "$wan")"
-				local exp_gso="split-gso"
-				command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm && exp_gso="no-split-gso"
-				local exp_itin="diffserv4"
-				local exp_ihost="dual-dsthost"
-				if command -v ark_cake_use_besteffort_ingress >/dev/null 2>&1; then
-					if ark_cake_use_besteffort_ingress "$sqm_sec" "$down_doc"; then
-						exp_itin="besteffort"
-						exp_ihost="flows"
-					fi
-				else
-					local exp_dscp_cut=330000
-					command -v ark_sqm_ingress_diffserv_cutoff_kbps >/dev/null 2>&1 && exp_dscp_cut="$(ark_sqm_ingress_diffserv_cutoff_kbps "$sqm_sec")"
-					if [ "$down_doc" -gt "$exp_dscp_cut" ] 2>/dev/null; then
-						exp_itin="besteffort"
-						exp_ihost="flows"
-					fi
-				fi
-				cur_iq="$(uci -q get "sqm.$sqm_sec.iqdisc_opts")"
-				cur_eq="$(uci -q get "sqm.$sqm_sec.eqdisc_opts")"
-				local iq_mismatch=0
-				if [ "$(uci -q get "sqm.$sqm_sec.squash_ingress" || echo 1)" = "1" ]; then
-					if [ "$exp_itin" = "besteffort" ] && ! printf '%s' "$cur_iq" | grep -qw 'besteffort'; then
-						iq_mismatch=1
-					elif [ "$exp_itin" = "diffserv4" ] && printf '%s' "$cur_iq" | grep -qw 'besteffort'; then
-						iq_mismatch=1
-					fi
-					if ! printf '%s' "$cur_iq" | grep -q "$exp_irtt"; then
-						iq_mismatch=1
-					fi
-					if [ -z "$exp_imode" ] && printf '%s' "$cur_iq" | grep -qw 'ingress'; then
-						iq_mismatch=1
-					elif [ -n "$exp_imode" ] && ! printf '%s' "$cur_iq" | grep -qw 'ingress'; then
-						iq_mismatch=1
-					fi
-					if [ "$exp_gso" = "split-gso" ] && printf '%s' "$cur_iq" | grep -qw 'no-split-gso'; then
-						iq_mismatch=1
-					elif [ "$exp_gso" = "no-split-gso" ] && ! printf '%s' "$cur_iq" | grep -qw 'no-split-gso'; then
-						iq_mismatch=1
-					fi
-					if ! printf '%s' "$cur_iq" | grep -q "memlimit $exp_mlim"; then
-						iq_mismatch=1
-					fi
-				fi
-				local eq_mismatch=0
-				if printf '%s' "$cur_eq" | grep -qw 'rtt 50ms' || ! printf '%s' "$cur_eq" | grep -qw "$exp_ack" || ! printf '%s' "$cur_eq" | grep -q "memlimit $exp_mlim"; then
-					eq_mismatch=1
-				fi
-				if [ "$exp_gso" = "split-gso" ] && printf '%s' "$cur_eq" | grep -qw 'no-split-gso'; then
-					eq_mismatch=1
-				elif [ "$exp_gso" = "no-split-gso" ] && ! printf '%s' "$cur_eq" | grep -qw 'no-split-gso'; then
-					eq_mismatch=1
-				fi
-				if [ "$iq_mismatch" = 1 ] || [ "$eq_mismatch" = 1 ]; then
-					if [ "$auto_fix" = 1 ]; then
-						uci -q set "sqm.$sqm_sec.qdisc_advanced=1"
-						uci -q set "sqm.$sqm_sec.qdisc_really_really_advanced=1"
-						if [ "$exp_itin" = "besteffort" ]; then
-							[ -n "$cur_iq" ] || cur_iq="besteffort flows wash split-gso"
-							cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++){if($i=="diffserv4")$i="besteffort";else if($i=="dual-dsthost")$i="flows"} print}')"
-							cur_iq="$(printf '%s' "$cur_iq" | sed -E 's/(^| )nat( |$)/ /g' | tr -s ' ' | sed 's/^ //; s/ $//')"
-						else
-							[ -n "$cur_iq" ] || cur_iq="diffserv4 nat dual-dsthost wash split-gso"
-							cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++){if($i=="besteffort")$i="diffserv4";else if($i=="flows")$i="dual-dsthost"} print}')"
-							printf '%s' "$cur_iq" | grep -qw 'nat' || cur_iq="$cur_iq nat"
+				if [ "$is_cake_sqm" = "1" ]; then
+					local exp_mlim="64M"
+					command -v ark_cake_memlimit >/dev/null 2>&1 && exp_mlim="$(ark_cake_memlimit)"
+					local down_doc="$(uci -q get "sqm.$sqm_sec.download" || echo 0)"
+					local up_doc="$(uci -q get "sqm.$sqm_sec.upload" || echo 0)"
+					local exp_ack="no-ack-filter"
+					command -v ark_sqm_ack_filter_opt >/dev/null 2>&1 && exp_ack="$(ark_sqm_ack_filter_opt "$down_doc" "$up_doc")"
+					local exp_irtt="rtt 100ms"
+					command -v ark_sqm_ingress_rtt_opt >/dev/null 2>&1 && exp_irtt="$(ark_sqm_ingress_rtt_opt "$wan" "$down_doc")"
+					local exp_imode=""
+					command -v ark_sqm_ingress_mode_opt >/dev/null 2>&1 && exp_imode="$(ark_sqm_ingress_mode_opt "$down_doc" "$wan")"
+					local exp_gso="split-gso"
+					command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm && exp_gso="no-split-gso"
+					local exp_itin="diffserv4"
+					local exp_ihost="dual-dsthost"
+					if command -v ark_cake_use_besteffort_ingress >/dev/null 2>&1; then
+						if ark_cake_use_besteffort_ingress "$sqm_sec" "$down_doc"; then
+							exp_itin="besteffort"
+							exp_ihost="flows"
 						fi
-						printf '%s' "$cur_iq" | grep -qw 'wash' || cur_iq="$cur_iq wash"
-						if [ "$exp_gso" = "split-gso" ]; then
-							if printf '%s' "$cur_iq" | grep -qw 'no-split-gso'; then
-								cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++) if($i=="no-split-gso") $i="split-gso"; print}')"
-							elif ! printf '%s' "$cur_iq" | grep -qw 'split-gso'; then
-								cur_iq="$cur_iq split-gso"
+					else
+						local exp_dscp_cut=330000
+						command -v ark_sqm_ingress_diffserv_cutoff_kbps >/dev/null 2>&1 && exp_dscp_cut="$(ark_sqm_ingress_diffserv_cutoff_kbps "$sqm_sec")"
+						if [ "$down_doc" -gt "$exp_dscp_cut" ] 2>/dev/null; then
+							exp_itin="besteffort"
+							exp_ihost="flows"
+						fi
+					fi
+					cur_iq="$(uci -q get "sqm.$sqm_sec.iqdisc_opts")"
+					cur_eq="$(uci -q get "sqm.$sqm_sec.eqdisc_opts")"
+					local iq_mismatch=0
+					if [ "$(uci -q get "sqm.$sqm_sec.squash_ingress" || echo 1)" = "1" ]; then
+						if [ "$exp_itin" = "besteffort" ] && ! _doc_has_token "$cur_iq" 'besteffort'; then
+							iq_mismatch=1
+						elif [ "$exp_itin" = "diffserv4" ] && _doc_has_token "$cur_iq" 'besteffort'; then
+							iq_mismatch=1
+						fi
+						if ! _doc_has_token "$cur_iq" "$exp_irtt"; then
+							iq_mismatch=1
+						fi
+						if [ -z "$exp_imode" ] && _doc_has_token "$cur_iq" 'ingress'; then
+							iq_mismatch=1
+						elif [ -n "$exp_imode" ] && ! _doc_has_token "$cur_iq" 'ingress'; then
+							iq_mismatch=1
+						fi
+						if [ "$exp_gso" = "split-gso" ] && _doc_has_token "$cur_iq" 'no-split-gso'; then
+							iq_mismatch=1
+						elif [ "$exp_gso" = "no-split-gso" ] && ! _doc_has_token "$cur_iq" 'no-split-gso'; then
+							iq_mismatch=1
+						fi
+						if ! _doc_has_token "$cur_iq" "memlimit $exp_mlim"; then
+							iq_mismatch=1
+						fi
+					fi
+					local eq_mismatch=0
+					if _doc_has_token "$cur_eq" 'rtt 50ms' || ! _doc_has_token "$cur_eq" "$exp_ack" || ! _doc_has_token "$cur_eq" "memlimit $exp_mlim"; then
+						eq_mismatch=1
+					fi
+					if [ "$exp_ack" = "ack-filter" ] && _doc_has_token "$cur_eq" 'no-ack-filter'; then
+						eq_mismatch=1
+					elif [ "$exp_ack" = "no-ack-filter" ] && _doc_has_token "$cur_eq" 'ack-filter'; then
+						eq_mismatch=1
+					fi
+					if [ "$exp_gso" = "split-gso" ] && _doc_has_token "$cur_eq" 'no-split-gso'; then
+						eq_mismatch=1
+					elif [ "$exp_gso" = "no-split-gso" ] && ! _doc_has_token "$cur_eq" 'no-split-gso'; then
+						eq_mismatch=1
+					fi
+					if [ "$iq_mismatch" = 1 ] || [ "$eq_mismatch" = 1 ]; then
+						if [ "$auto_fix" = 1 ]; then
+							uci -q set "sqm.$sqm_sec.qdisc_advanced=1"
+							uci -q set "sqm.$sqm_sec.qdisc_really_really_advanced=1"
+							if [ "$exp_itin" = "besteffort" ]; then
+								[ -n "$cur_iq" ] || cur_iq="besteffort flows wash split-gso"
+								cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++){if($i=="diffserv4")$i="besteffort";else if($i=="dual-dsthost")$i="flows"} print}')"
+								cur_iq="$(printf '%s' "$cur_iq" | sed -E 's/(^| )nat( |$)/ /g' | tr -s ' ' | sed 's/^ //; s/ $//')"
+							else
+								[ -n "$cur_iq" ] || cur_iq="diffserv4 nat dual-dsthost wash split-gso"
+								cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++){if($i=="besteffort")$i="diffserv4";else if($i=="flows")$i="dual-dsthost"} print}')"
+								_doc_has_token "$cur_iq" 'nat' || cur_iq="$cur_iq nat"
 							fi
-						else
-							printf '%s' "$cur_iq" | grep -qw 'no-split-gso' || cur_iq="$cur_iq no-split-gso"
-						fi
-						if printf '%s' "$cur_iq" | grep -qE '(^| )rtt [0-9]+ms( |$)'; then
-							cur_iq="$(printf '%s' "$cur_iq" | sed -E "s/rtt [0-9]+ms/$exp_irtt/g")"
-						elif ! printf '%s' "$cur_iq" | grep -qE '(^| )(rtt|regional|metro|lan|datacentre)( |$)'; then
-							cur_iq="$cur_iq $exp_irtt"
-						fi
-						if [ -z "$exp_imode" ] && printf '%s' "$cur_iq" | grep -qw 'ingress'; then
-							cur_iq="$(printf '%s' "$cur_iq" | sed -E 's/(^| )ingress( |$)/ /g' | tr -s ' ' | sed 's/^ //; s/ $//')"
-						elif [ -n "$exp_imode" ] && ! printf '%s' "$cur_iq" | grep -qw 'ingress'; then
-							cur_iq="$cur_iq ingress"
-						fi
-						if printf '%s' "$cur_iq" | grep -q 'memlimit'; then
-							cur_iq="$(printf '%s' "$cur_iq" | sed "s/memlimit [0-9]*[kKmMgGbB]*/memlimit $exp_mlim/g")"
-						else
-							cur_iq="$cur_iq memlimit $exp_mlim"
-						fi
-						uci -q set "sqm.$sqm_sec.iqdisc_opts=$(printf '%s' "$cur_iq" | tr -s ' ' | sed 's/^ //; s/ $//')"
+							_doc_has_token "$cur_iq" 'wash' || cur_iq="$cur_iq wash"
+							if [ "$exp_gso" = "split-gso" ]; then
+								if _doc_has_token "$cur_iq" 'no-split-gso'; then
+									cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++) if($i=="no-split-gso") $i="split-gso"; print}')"
+								elif ! _doc_has_token "$cur_iq" 'split-gso'; then
+									cur_iq="$cur_iq split-gso"
+								fi
+							else
+								_doc_has_token "$cur_iq" 'no-split-gso' || cur_iq="$cur_iq no-split-gso"
+							fi
+							if printf '%s' "$cur_iq" | grep -qE '(^| )rtt [0-9]+ms( |$)'; then
+								cur_iq="$(printf '%s' "$cur_iq" | sed -E "s/rtt [0-9]+ms/$exp_irtt/g")"
+							elif ! printf '%s' "$cur_iq" | grep -qE '(^| )(rtt|regional|metro|lan|datacentre)( |$)'; then
+								cur_iq="$cur_iq $exp_irtt"
+							fi
+							if [ -z "$exp_imode" ] && _doc_has_token "$cur_iq" 'ingress'; then
+								cur_iq="$(printf '%s' "$cur_iq" | sed -E 's/(^| )ingress( |$)/ /g' | tr -s ' ' | sed 's/^ //; s/ $//')"
+							elif [ -n "$exp_imode" ] && ! _doc_has_token "$cur_iq" 'ingress'; then
+								cur_iq="$cur_iq ingress"
+							fi
+							if _doc_has_token "$cur_iq" 'memlimit'; then
+								cur_iq="$(printf '%s' "$cur_iq" | sed "s/memlimit [0-9]*[kKmMgGbB]*/memlimit $exp_mlim/g")"
+							else
+								cur_iq="$cur_iq memlimit $exp_mlim"
+							fi
+							uci -q set "sqm.$sqm_sec.iqdisc_opts=$(printf '%s' "$cur_iq" | tr -s ' ' | sed 's/^ //; s/ $//')"
 
-						[ -n "$cur_eq" ] || cur_eq="diffserv4 nat dual-srchost wash $exp_ack"
-						printf '%s' "$cur_eq" | grep -qw 'wash' || cur_eq="$cur_eq wash"
-						# Egress uses standard 100ms RTT / 5ms target - strip rtt 50ms from upload
-						cur_eq="$(printf '%s' "$cur_eq" | sed 's/ *rtt 50ms//g')"
-						# Symmetrical vs Asymmetrical (>= 5:1) ACK Filter intelligence
-						if ! printf '%s' "$cur_eq" | grep -qw "$exp_ack" || printf '%s' "$cur_eq" | grep -qw 'no-no-ack-filter'; then
-							cur_eq="$(printf '%s' "$cur_eq" | sed -E 's/(^| )(no-)*ack-filter( |$)/\1'"$exp_ack"'\3/g')"
-							printf '%s' "$cur_eq" | grep -qw "$exp_ack" || cur_eq="$cur_eq $exp_ack"
-						fi
-						if printf '%s' "$cur_eq" | grep -q 'memlimit'; then
-							cur_eq="$(printf '%s' "$cur_eq" | sed "s/memlimit [0-9]*[kKmMgGbB]*/memlimit $exp_mlim/g")"
-						else
-							cur_eq="$cur_eq memlimit $exp_mlim"
-						fi
-						if [ "$exp_gso" = "split-gso" ]; then
-							cur_eq="$(printf '%s' "$cur_eq" | sed -E 's/(^| )no-split-gso( |$)/ /g' | tr -s ' ' | sed 's/^ //; s/ $//')"
-						else
-							printf '%s' "$cur_eq" | grep -qw 'no-split-gso' || cur_eq="$cur_eq no-split-gso"
-						fi
-						uci -q set "sqm.$sqm_sec.eqdisc_opts=$(printf '%s' "$cur_eq" | tr -s ' ' | sed 's/^ //; s/ $//')"
+							[ -n "$cur_eq" ] || cur_eq="diffserv4 nat dual-srchost wash $exp_ack"
+							_doc_has_token "$cur_eq" 'wash' || cur_eq="$cur_eq wash"
+							# Egress uses standard 100ms RTT / 5ms target - strip rtt 50ms from upload
+							cur_eq="$(printf '%s' "$cur_eq" | sed 's/ *rtt 50ms//g')"
+							# Symmetrical vs Asymmetrical (>= 5:1) ACK Filter intelligence (exact token match)
+							if ! _doc_has_token "$cur_eq" "$exp_ack" || _doc_has_token "$cur_eq" 'no-no-ack-filter' || \
+							   { [ "$exp_ack" = "ack-filter" ] && _doc_has_token "$cur_eq" 'no-ack-filter'; } || \
+							   { [ "$exp_ack" = "no-ack-filter" ] && _doc_has_token "$cur_eq" 'ack-filter'; }; then
+								cur_eq="$(printf '%s\n' "$cur_eq" | awk -v ack_opt="$exp_ack" '{
+									out=""; seen=0;
+									for(i=1;i<=NF;i++){
+										if($i=="ack-filter" || $i=="no-ack-filter" || $i=="no-no-ack-filter"){
+											if(!seen){ out=(out ? out " " : "") ack_opt; seen=1 }
+										} else {
+											out=(out ? out " " : "") $i
+										}
+									}
+									if(!seen) out=(out ? out " " : "") ack_opt;
+									print out
+								}')"
+							fi
+							if _doc_has_token "$cur_eq" 'memlimit'; then
+								cur_eq="$(printf '%s' "$cur_eq" | sed "s/memlimit [0-9]*[kKmMgGbB]*/memlimit $exp_mlim/g")"
+							else
+								cur_eq="$cur_eq memlimit $exp_mlim"
+							fi
+							if [ "$exp_gso" = "split-gso" ]; then
+								cur_eq="$(printf '%s' "$cur_eq" | sed -E 's/(^| )no-split-gso( |$)/ /g' | tr -s ' ' | sed 's/^ //; s/ $//')"
+							else
+								_doc_has_token "$cur_eq" 'no-split-gso' || cur_eq="$cur_eq no-split-gso"
+							fi
+							uci -q set "sqm.$sqm_sec.eqdisc_opts=$(printf '%s' "$cur_eq" | tr -s ' ' | sed 's/^ //; s/ $//')"
 
-						uci commit sqm
-						[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart >/dev/null 2>&1 || true
-						fixes_applied=$((fixes_applied + 1))
+							uci commit sqm
+							[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart >/dev/null 2>&1 || true
+							command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq
+							fixes_applied=$((fixes_applied + 1))
+							add_check "SQM CAKE $wan" "FIXED" "Opcoes CAKE (iqdisc_opts/eqdisc_opts) recalibradas ($exp_itin, $exp_ack, $exp_gso, memlimit $exp_mlim)."
+						else
+							add_check "SQM CAKE $wan" "WARN" "Opcoes CAKE (iqdisc_opts/eqdisc_opts) desalinhadas em $wan (esperado: $exp_itin, $exp_ack, $exp_gso, memlimit $exp_mlim)."
+						fi
 					fi
 				fi
-				[ "$auto_fix" = 1 ] && command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq
 			else
 				add_check "SQM $wan" "OK" "Desativado (toggle desligado no painel)."
 			fi
@@ -532,13 +646,33 @@ ark_doctor_audit() {
 	has_ppe=0
 	ark_has_ppe_offload && has_ppe=1
 
-	# 5. Checagem de Conflitos: Flow Offloading vs SQM vs Multi-WAN vs Limites por Dispositivo vs Modo AP/HUB
-	flow_offload="$(uci -q get firewall.@defaults[0].flow_offloading || echo 0)"
-	flow_user_disabled="$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)"
-	local has_dev_limits=0 is_ap_or_hub=0
+	# 5. Checagem de Conflitos: Flow Offloading vs SQM vs Multi-WAN vs Limites por Dispositivo vs Modo AP/HUB vs Full Cone / NAT64
+	flow_offload="$(_doc_uci get firewall.@defaults[0].flow_offloading || echo 0)"
+	flow_user_disabled="$(_doc_uci get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)"
+	local has_dev_limits=0 is_ap_or_hub=0 has_fullcone=0 has_nat64_v6only=0 ecm_active_rt=0 _ecm_v4="" _ecm_v6=""
 	ark_has_active_device_limits && has_dev_limits=1
 	if ark_is_satellite_or_ap || ark_is_hub_mode; then
 		is_ap_or_hub=1
+	fi
+	if [ "$(_doc_uci get equipe_dashboard.ipv6.mode 2>/dev/null || true)" = "ipv6_only" ] || \
+	   [ "$(_doc_uci get equipe_dashboard.ipv6.nat64_enabled 2>/dev/null || echo 0)" = "1" ] || \
+	   { command -v ark_jool_instance_running >/dev/null 2>&1 && ark_jool_instance_running "ark_nat64"; }; then
+		has_nat64_v6only=1
+	fi
+	if command -v ark_einat_active >/dev/null 2>&1 && ark_einat_active; then
+		has_fullcone=1
+	else
+		case "$(_doc_uci get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" in
+			1|2) has_fullcone=1 ;;
+		esac
+	fi
+	if [ -f "${ARK_ROOT:-}/sys/kernel/debug/ecm/front_end_ipv4_stop" ]; then
+		read -r _ecm_v4 < "${ARK_ROOT:-}/sys/kernel/debug/ecm/front_end_ipv4_stop" 2>/dev/null || true
+		[ "$_ecm_v4" = "0" ] && ecm_active_rt=1
+	fi
+	if [ -f "${ARK_ROOT:-}/sys/kernel/debug/ecm/front_end_ipv6_stop" ]; then
+		read -r _ecm_v6 < "${ARK_ROOT:-}/sys/kernel/debug/ecm/front_end_ipv6_stop" 2>/dev/null || true
+		[ "$_ecm_v6" = "0" ] && ecm_active_rt=1
 	fi
 	mwan_active_count=0
 	if [ -f "${ARK_ROOT}/etc/config/mwan3" ] || [ -f /etc/config/mwan3 ]; then
@@ -561,50 +695,36 @@ ark_doctor_audit() {
 		fi
 	fi
 
-	if [ "$flow_offload" = "1" ] && [ "$sqm_has_active" = "1" ]; then
+	if [ "$sqm_has_active" = "1" ] && { [ "$flow_offload" = "1" ] || [ "$ecm_active_rt" = "1" ]; }; then
 		if [ "$auto_fix" = 1 ]; then
-			uci -q set firewall.@defaults[0].flow_offloading=0
-			uci -q set firewall.@defaults[0].flow_offloading_hw=0
-			uci commit firewall
-			[ -z "${ARK_ROOT:-}" ] && command -v nft >/dev/null 2>&1 && nft delete flowtable inet fw4 ft 2>/dev/null || true
-			/etc/init.d/firewall reload >/dev/null 2>&1 || true
-			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune reload >/dev/null 2>&1 || true
+			_doc_disable_offload_with_snapshot
 			fixes_applied=$((fixes_applied + 1))
-			add_check "Flow Offload vs SQM" "FIXED" "Conflito detectado. Fastpath desativado para permitir funcionamento prioritario do SQM/CAKE."
+			add_check "Flow Offload vs SQM" "FIXED" "Conflito detectado. Fastpath desativado com snapshot salvo para permitir funcionamento prioritario do SQM/CAKE."
 		else
 			add_check "Flow Offload vs SQM" "FAIL" "Fastpath ativo junto com SQM/CAKE. O Fastpath impede o enfileiramento CAKE."
 		fi
 	elif [ "$flow_offload" = "1" ] && [ "$mwan_active_count" -ge 2 ]; then
 		if [ "$auto_fix" = 1 ]; then
-			uci -q set firewall.@defaults[0].flow_offloading=0
-			uci -q set firewall.@defaults[0].flow_offloading_hw=0
-			uci commit firewall
-			[ -z "${ARK_ROOT:-}" ] && command -v nft >/dev/null 2>&1 && nft delete flowtable inet fw4 ft 2>/dev/null || true
-			/etc/init.d/firewall reload >/dev/null 2>&1 || true
-			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune reload >/dev/null 2>&1 || true
+			_doc_disable_offload_with_snapshot
 			fixes_applied=$((fixes_applied + 1))
-			add_check "Flow Offload vs Multi-WAN" "FIXED" "Conflito detectado. Fastpath desativado para permitir balanceamento e failover no mwan3."
+			add_check "Flow Offload vs Multi-WAN" "FIXED" "Conflito detectado. Fastpath desativado com snapshot salvo para permitir balanceamento e failover no mwan3."
 		else
 			add_check "Flow Offload vs Multi-WAN" "WARN" "Fastpath ativo com 2+ WANs no mwan3. O Fastpath ignora regras de balanceamento/failover."
 		fi
 	elif [ "$flow_offload" = "1" ] && [ "$has_dev_limits" = "1" ]; then
 		if [ "$auto_fix" = 1 ]; then
-			uci -q set firewall.@defaults[0].flow_offloading=0
-			uci -q set firewall.@defaults[0].flow_offloading_hw=0
-			uci commit firewall
-			[ -z "${ARK_ROOT:-}" ] && command -v nft >/dev/null 2>&1 && nft delete flowtable inet fw4 ft 2>/dev/null || true
-			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			_doc_disable_offload_with_snapshot
 			fixes_applied=$((fixes_applied + 1))
-			add_check "Flow Offload vs Limites por Dispositivo" "FIXED" "Fastpath desativado para que os limites de banda por dispositivo (hook forward) sejam aplicados."
+			add_check "Flow Offload vs Limites por Dispositivo" "FIXED" "Fastpath desativado com snapshot salvo para que os limites de banda por dispositivo (hook forward) sejam aplicados."
 		else
 			add_check "Flow Offload vs Limites por Dispositivo" "WARN" "Fastpath ativo contorna os limites de banda por dispositivo (nftables hook forward)."
 		fi
 	elif [ "$flow_offload" = "1" ] && command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; then
 		if [ "$auto_fix" = 1 ]; then
-			uci -q set firewall.@defaults[0].flow_offloading=0
-			uci -q set firewall.@defaults[0].flow_offloading_hw=0
-			uci commit firewall
-			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			_doc_uci set firewall.@defaults[0].flow_offloading=0
+			_doc_uci set firewall.@defaults[0].flow_offloading_hw=0
+			_doc_uci commit firewall
+			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
 			fixes_applied=$((fixes_applied + 1))
 			add_check "Aceleracao de Rede" "FIXED" "Conflito Qualcomm QSDK detectado: flow_offloading/xt_FLOWOFFLOAD desativado porque qca-nss-ecm/PPE ja acelera em silicio."
 		else
@@ -612,14 +732,14 @@ ark_doctor_audit() {
 		fi
 	elif [ "$flow_offload" = "0" ] && command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; then
 		add_check "Aceleracao de Rede" "OK" "Aceleracao Qualcomm NSS/ECM nativa ativa (flow_offloading mantido desligado para evitar conflito com qca-nss-ecm)."
-	elif [ "$flow_offload" = "0" ] && [ "$sqm_has_active" = "0" ] && [ "$mwan_active_count" -lt 2 ] && [ "$has_dev_limits" = "0" ] && [ "$is_ap_or_hub" = "0" ] && [ "$flow_user_disabled" != "1" ]; then
+	elif [ "$flow_offload" = "0" ] && [ "$sqm_has_active" = "0" ] && [ "$mwan_active_count" -lt 2 ] && [ "$has_dev_limits" = "0" ] && [ "$is_ap_or_hub" = "0" ] && [ "$has_fullcone" = "0" ] && [ "$has_nat64_v6only" = "0" ] && [ "$flow_user_disabled" != "1" ]; then
 		if [ "$auto_fix" = 1 ]; then
-			uci -q set firewall.@defaults[0].flow_offloading=1
+			_doc_uci set firewall.@defaults[0].flow_offloading=1
 			if [ "$has_ppe" = "1" ]; then
-				uci -q set firewall.@defaults[0].flow_offloading_hw=1
+				_doc_uci set firewall.@defaults[0].flow_offloading_hw=1
 			fi
-			uci commit firewall
-			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			_doc_uci commit firewall
+			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
 			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune reload >/dev/null 2>&1 || true
 			fixes_applied=$((fixes_applied + 1))
 			add_check "Aceleracao de Rede" "FIXED" "Sem SQM ou Multi-WAN detectado. Fastpath e Hardware Offload religados para maxima vazao."
@@ -627,7 +747,7 @@ ark_doctor_audit() {
 			add_check "Aceleracao de Rede" "WARN" "Fastpath desativado, mas nao ha SQM nem Multi-WAN para justifica-lo. Habilite-o para ganhar maxima vazao."
 		fi
 	else
-		add_check "Aceleracao de Rede" "OK" "Sem conflitos entre Fastpath, SQM, Multi-WAN e Limites por Dispositivo."
+		add_check "Aceleracao de Rede" "OK" "Sem conflitos entre Fastpath, SQM, Multi-WAN, Full Cone NAT, NAT64 e Limites por Dispositivo."
 	fi
 
 	# 6. Checagem de Hardware Offload vs Capacidade do Silicio
@@ -888,13 +1008,15 @@ ark_doctor_audit() {
 		root_prefix="${ARK_ROOT:-}"
 		uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
 		has_zombie_dhcp=0
-		for pid in $(pgrep -x odhcp6c 2>/dev/null || ps w 2>/dev/null | awk '/[o]dhcp6c/ {print $1}'); do
-			[ -n "$pid" ] || continue
-			if [ -f "/proc/$pid/status" ] && [ "$(awk '/^PPid:/ {print $2}' "/proc/$pid/status" 2>/dev/null)" = "1" ]; then
-				has_zombie_dhcp=1
-				break
-			fi
-		done
+		if [ -z "$root_prefix" ]; then
+			for pid in $(pgrep -x odhcp6c 2>/dev/null || ps w 2>/dev/null | awk '/[o]dhcp6c/ {print $1}'); do
+				[ -n "$pid" ] || continue
+				if [ -f "/proc/$pid/status" ] && [ "$(awk '/^PPid:/ {print $2}' "/proc/$pid/status" 2>/dev/null)" = "1" ]; then
+					has_zombie_dhcp=1
+					break
+				fi
+			done
+		fi
 
 		has_bad_wan6_dev=0
 		has_wan6_configured=0
@@ -942,9 +1064,35 @@ ark_doctor_audit() {
 
 		if [ "$missing_wan6" = 1 ]; then
 			if [ "$auto_fix" = 1 ]; then
-				enable_ipv6_dual_stack >/dev/null 2>&1 || true
-				fixes_applied=$((fixes_applied + 1))
-				add_check "Blindagem WAN6 e DHCPv6" "FIXED" "Interface wan6 ausente em modo Dual-Stack. Criada e vinculada a @wan com DHCPv6 client ativo."
+				# L4-P0-75: recriar apenas wan6 + zona WAN sem sobrescrever equipe_dashboard.ipv6.mode
+				_doc_uci set network.wan6=interface
+				_doc_uci set network.wan6.proto='dhcpv6'
+				_doc_uci set network.wan6.device='@wan'
+				if command -v ark_is_legacy_owrt >/dev/null 2>&1 && ark_is_legacy_owrt; then
+					_doc_uci set network.wan6.ifname='@wan'
+				else
+					_doc_uci delete network.wan6.ifname 2>/dev/null || true
+				fi
+				_doc_uci set network.wan6.reqaddress='try'
+				_doc_uci set network.wan6.reqprefix='auto'
+				_doc_uci set network.wan6.norelease='1'
+				if command -v firewall_wan_zone_section >/dev/null 2>&1; then
+					_wan_z="$(firewall_wan_zone_section)"
+					if [ -n "$_wan_z" ]; then
+						if ! command -v firewall_zone_has_network >/dev/null 2>&1 || ! firewall_zone_has_network "$_wan_z" wan6; then
+							_doc_uci del_list "firewall.${_wan_z}.network=wan6" 2>/dev/null || true
+							_doc_uci add_list "firewall.${_wan_z}.network=wan6"
+							_doc_uci commit firewall 2>/dev/null || true
+						fi
+					fi
+				fi
+				if _doc_uci commit network 2>/dev/null; then
+					[ -z "$root_prefix" ] && ifup wan6 >/dev/null 2>&1 || true
+					fixes_applied=$((fixes_applied + 1))
+					add_check "Blindagem WAN6 e DHCPv6" "FIXED" "Interface wan6 ausente em modo $v6_mode. Criada e vinculada a @wan com DHCPv6 client ativo (modo $v6_mode preservado)."
+				else
+					add_check "Blindagem WAN6 e DHCPv6" "FAIL" "Falha ao gravar interface wan6 em /etc/config/network."
+				fi
 			else
 				add_check "Blindagem WAN6 e DHCPv6" "FAIL" "Modo $v6_mode ativo, mas interface wan6 ausente em /etc/config/network (sem requisicao DHCPv6 na WAN)."
 			fi
@@ -973,17 +1121,18 @@ ark_doctor_audit() {
 	if [ "$lan_cur_ra" = "disabled" ] || [ "$ipv6_mode_chk" = "ipv4_only" ] || ark_is_satellite_or_ap; then
 		add_check "Depreciação IPv6 (RFC 9096)" "OK" "Modo IPv4 Puro ou Modo Ponte ativo (anúncios locais desativados)."
 	else
-		if ! ark_rfc9096_odhcpd_ok; then
+		if ! _doc_rfc9096_ok; then
 			if [ "$auto_fix" = 1 ]; then
-				ark_sync_rfc9096_odhcpd
-				$uci_cmd commit dhcp
+				_doc_rfc9096_sync
+				_doc_uci commit dhcp
+				[ -z "$root_prefix" ] && [ -x /etc/init.d/odhcpd ] && { /etc/init.d/odhcpd reload >/dev/null 2>&1 || /etc/init.d/odhcpd restart >/dev/null 2>&1 || true; }
 				fixes_applied=$((fixes_applied + 1))
-				add_check "Depreciação IPv6 (RFC 9096)" "FIXED" "RFC 9096 configurado no odhcpd (piodir, max_preferred_lifetime=45m, max_valid_lifetime=90m)."
+				add_check "Depreciação IPv6 (RFC 9096)" "FIXED" "RFC 9096 configurado no odhcpd (piodir/piofolder, max_preferred_lifetime=45m, max_valid_lifetime=90m)."
 			else
-				add_check "Depreciação IPv6 (RFC 9096)" "WARN" "Opções RFC 9096 (max_preferred_lifetime/max_valid_lifetime/piodir) ausentes no odhcpd (aparelhos podem reter IPs antigos em trocas de PPPoE)."
+				add_check "Depreciação IPv6 (RFC 9096)" "WARN" "Opções RFC 9096 (max_preferred_lifetime/max_valid_lifetime/piodir/piofolder) ausentes no odhcpd (aparelhos podem reter IPs antigos em trocas de PPPoE)."
 			fi
 		else
-			add_check "Depreciação IPv6 (RFC 9096)" "OK" "Depreciação RFC 9096 ativa no odhcpd (piodir + max_preferred_lifetime 45m / max_valid_lifetime 90m)."
+			add_check "Depreciação IPv6 (RFC 9096)" "OK" "Depreciação RFC 9096 ativa no odhcpd (piodir/piofolder + max_preferred_lifetime 45m / max_valid_lifetime 90m)."
 		fi
 	fi
 
@@ -1020,96 +1169,95 @@ ark_doctor_audit() {
 		fi
 	fi
 
-	# 11b.3 Checagem de Sub-redes WAN Conflitantes na Bridge LAN e Hotplugs Fantasmas
-	lan_wan_pfx_conflict=0
-	for pfx in $($uci_cmd get network.lan.ip6addr 2>/dev/null); do
-		case "$pfx" in
-			*feca:*|*FECA:*) lan_wan_pfx_conflict=1 ;;
-		esac
-	done
-	if [ -z "$root_prefix" ]; then
-		for hp_f in /etc/hotplug.d/iface/*ipv6-slaac* /etc/hotplug.d/iface/*.disabled /etc/hotplug.d/iface/._*; do
-			[ -e "$hp_f" ] && lan_wan_pfx_conflict=1
-		done
-		local wan6_p2p_pfx="$(ip -6 -o addr show dev pppoe-wan scope global 2>/dev/null | awk '{print $4}' | awk -F: '{print $1":"$2":"$3":"$4}' | head -n1)"
-		if [ -n "$wan6_p2p_pfx" ]; then
-			if ip -6 -o addr show dev br-lan scope global 2>/dev/null | grep -qi "$wan6_p2p_pfx"; then
+	# 11b.3 Checagem de Sub-redes WAN Conflitantes na Bridge LAN e Hotplugs Fantasmas (L4-P0-76)
+	if ark_is_satellite_or_ap; then
+		add_check "Isolamento de Sub-rede WAN/LAN e Higiene SLAAC" "OK" "Modo Ponto de Acesso / Ponte ativo (prefixos e rotas IPv6 gerenciados pelo roteador principal)."
+	else
+		lan_wan_pfx_conflict=0
+		wan6_p2p_pfx=""
+		# Com DHCPv6-PD dinamico na WAN, GUA estatico (2000::/3) fixado em network.lan.ip6addr conflita com a delegacao (ULAs fc00::/7 preservadas)
+		if [ "${has_wan6_configured:-0}" = "1" ]; then
+			for pfx in $(_doc_uci get network.lan.ip6addr 2>/dev/null); do
+				case "$pfx" in
+					[23][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]:*) lan_wan_pfx_conflict=1 ;;
+				esac
+			done
+		fi
+		if [ -z "$root_prefix" ]; then
+			for hp_f in /etc/hotplug.d/iface/*ipv6-slaac* /etc/hotplug.d/iface/._*; do
+				[ -e "$hp_f" ] && lan_wan_pfx_conflict=1
+			done
+			wan6_p2p_pfx="$(ip -6 -o addr show dev pppoe-wan scope global 2>/dev/null | awk '{print $4}' | awk -F: '{print $1":"$2":"$3":"$4}' | head -n1)"
+			if [ -n "$wan6_p2p_pfx" ]; then
+				if ip -6 -o addr show dev br-lan scope global 2>/dev/null | grep -qi "$wan6_p2p_pfx"; then
+					lan_wan_pfx_conflict=1
+				fi
+			fi
+			if ip -6 -o addr show dev br-lan scope global deprecated 2>/dev/null | grep -q 'inet6'; then
+				lan_wan_pfx_conflict=1
+			fi
+			if [ "$(cat /proc/sys/net/ipv6/conf/br-lan/accept_ra 2>/dev/null || echo 0)" != "0" ]; then
+				lan_wan_pfx_conflict=1
+			fi
+			if ip -6 route show default proto ra 2>/dev/null | grep -q 'dev pppoe-'; then
 				lan_wan_pfx_conflict=1
 			fi
 		fi
-		if ip -6 route show dev br-lan 2>/dev/null | grep -qiE '^2804:[^:]+:feca:'; then
-			lan_wan_pfx_conflict=1
-		fi
-		if ip -6 -o addr show dev br-lan scope global deprecated 2>/dev/null | grep -q 'inet6'; then
-			lan_wan_pfx_conflict=1
-		fi
-		if ! ark_is_satellite_or_ap && [ "$(cat /proc/sys/net/ipv6/conf/br-lan/accept_ra 2>/dev/null || echo 0)" != "0" ]; then
-			lan_wan_pfx_conflict=1
-		fi
-		if ip -6 route show default proto ra 2>/dev/null | grep -q 'dev pppoe-'; then
-			lan_wan_pfx_conflict=1
-		fi
-		# Detecta prefixos GUA orfaos acumulados no cache de Router Advertisement do odhcpd (/tmp/odhcpd-piodir)
-		if [ -d /tmp/odhcpd-piodir ]; then
-			_act_pfx=""
-			if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
-				_act_pfx="$(ubus call network.interface.lan status 2>/dev/null \
-					| jsonfilter -e '@["ipv6-prefix-assignment"][*].address' -e '@["ipv6-address"][*].address' 2>/dev/null \
-					| ark_ipv6_expand_prefix64 | sort -u | tr '\n' ' ' | sed 's/ $//')"
-			fi
-			if [ -n "$_act_pfx" ]; then
-				for pio_chk_f in /tmp/odhcpd-piodir/*; do
-					[ -f "$pio_chk_f" ] || continue
-					for pio_chk_p in $(grep -oE '"prefix":"[^"]+"' "$pio_chk_f" 2>/dev/null | cut -d'"' -f4 | ark_ipv6_expand_prefix64); do
-						local _p_match=0
-						for _ap in $_act_pfx; do
-							[ "$pio_chk_p" = "$_ap" ] && { _p_match=1; break; }
-						done
-						if [ "$_p_match" -eq 0 ]; then
-							lan_wan_pfx_conflict=1
-							break
-						fi
+		if [ "$lan_wan_pfx_conflict" = 1 ]; then
+			if [ "$auto_fix" = 1 ]; then
+				if [ "${has_wan6_configured:-0}" = "1" ]; then
+					for pfx in $(_doc_uci get network.lan.ip6addr 2>/dev/null); do
+						case "$pfx" in
+							[23][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]:*)
+								_doc_uci del_list network.lan.ip6addr="$pfx" 2>/dev/null || true
+								if [ "$(_doc_uci get network.lan.ip6addr 2>/dev/null)" = "$pfx" ]; then
+									_doc_uci delete network.lan.ip6addr 2>/dev/null || true
+								fi
+								;;
+						esac
 					done
-					[ "$lan_wan_pfx_conflict" = 1 ] && break
-				done
+					_doc_uci commit network 2>/dev/null || true
+				fi
+				if [ -z "$root_prefix" ]; then
+					rm -f /etc/hotplug.d/iface/*ipv6-slaac* /etc/hotplug.d/iface/._* /etc/hotplug.d/*/._* 2>/dev/null || true
+					if [ -n "$wan6_p2p_pfx" ]; then
+						for bad_ip6 in $(ip -6 -o addr show dev br-lan scope global 2>/dev/null | awk '{print $4}' | grep -i "^${wan6_p2p_pfx}:"); do
+							ip -6 addr del "$bad_ip6" dev br-lan 2>/dev/null || true
+						done
+						for bad_rt6 in $(ip -6 route show dev br-lan 2>/dev/null | awk '{print $1}' | grep -i "^${wan6_p2p_pfx}:"); do
+							ip -6 route del "$bad_rt6" dev br-lan 2>/dev/null || true
+						done
+					fi
+					# Limpeza segura de rotas expires na br-lan apenas para prefixos comprovadamente distintos dos ativos no ubus
+					_act_pfx=""
+					if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1 && command -v ark_ipv6_expand_prefix64 >/dev/null 2>&1; then
+						_act_pfx="$(ubus call network.interface.lan status 2>/dev/null \
+							| jsonfilter -e '@["ipv6-prefix-assignment"][*].address' -e '@["ipv6-address"][*].address' 2>/dev/null \
+							| ark_ipv6_expand_prefix64 | sort -u | tr '\n' ' ' | sed 's/ $//')"
+					fi
+					if [ -n "$_act_pfx" ]; then
+						for exp_rt6 in $(ip -6 route show dev br-lan 2>/dev/null | grep 'expires' | awk '{print $1}'); do
+							_rt_p64="$(printf '%s\n' "$exp_rt6" | ark_ipv6_expand_prefix64)"
+							[ -n "$_rt_p64" ] || continue
+							_p_match=0
+							for _ap in $_act_pfx; do
+								[ "$_rt_p64" = "$_ap" ] && { _p_match=1; break; }
+							done
+							[ "$_p_match" -eq 0 ] && ip -6 route del "$exp_rt6" dev br-lan 2>/dev/null || true
+						done
+					fi
+					# RFC 9096 §3.5: NUNCA apagar /tmp/odhcpd-piodir/* (odhcpd usa esses arquivos para deprecar prefixos antigos com lifetime=0)
+					command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ARK_IPV6_HYGIENE_FORCE=1 ark_ipv6_prefix_hygiene 2>/dev/null || true
+					[ -x /etc/init.d/odhcpd ] && { /etc/init.d/odhcpd reload >/dev/null 2>&1 || true; }
+				fi
+				fixes_applied=$((fixes_applied + 1))
+				add_check "Isolamento de Sub-rede WAN/LAN e Higiene SLAAC" "FIXED" "Prefixos IPv6 conflitantes/deprecated e rotas RA sem filtro higienizados na LAN preservando piodir/piofolder (RFC 9096)."
+			else
+				add_check "Isolamento de Sub-rede WAN/LAN e Higiene SLAAC" "FAIL" "Prefixo IPv6 conflitante/deprecated ou rota RA sem filtro detectado na bridge LAN."
 			fi
-		fi
-	fi
-	if [ "$lan_wan_pfx_conflict" = 1 ]; then
-		if [ "$auto_fix" = 1 ]; then
-			for pfx in $($uci_cmd get network.lan.ip6addr 2>/dev/null); do
-				case "$pfx" in
-					*feca:*|*FECA:*)
-						$uci_cmd del_list network.lan.ip6addr="$pfx" 2>/dev/null || true
-						if [ "$($uci_cmd get network.lan.ip6addr 2>/dev/null)" = "$pfx" ]; then
-							$uci_cmd delete network.lan.ip6addr 2>/dev/null || true
-						fi
-						;;
-				esac
-			done
-			$uci_cmd commit network 2>/dev/null || true
-			if [ -z "$root_prefix" ]; then
-				rm -f /etc/hotplug.d/iface/*ipv6-slaac* /etc/hotplug.d/iface/*.disabled /etc/hotplug.d/iface/._* /etc/hotplug.d/*/._* 2>/dev/null || true
-				for bad_ip6 in $(ip -6 -o addr show dev br-lan scope global 2>/dev/null | awk '{print $4}' | grep -iE '^2804:[^:]+:feca:'); do
-					ip -6 addr del "$bad_ip6" dev br-lan 2>/dev/null || true
-				done
-				for bad_rt6 in $(ip -6 route show dev br-lan 2>/dev/null | awk '{print $1}' | grep -iE '^2804:[^:]+:feca:'); do
-					ip -6 route del "$bad_rt6" dev br-lan 2>/dev/null || true
-				done
-				for exp_rt6 in $(ip -6 route show dev br-lan 2>/dev/null | grep 'expires' | awk '{print $1}'); do
-					ip -6 route del "$exp_rt6" dev br-lan 2>/dev/null || true
-				done
-				rm -rf /tmp/odhcpd-piodir/* 2>/dev/null || true
-				command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ark_ipv6_prefix_hygiene 2>/dev/null || true
-				[ -x /etc/init.d/odhcpd ] && /etc/init.d/odhcpd restart >/dev/null 2>&1 || true
-			fi
-			fixes_applied=$((fixes_applied + 1))
-			add_check "Isolamento de Sub-rede WAN/LAN e Higiene SLAAC" "FIXED" "Prefixos IPv6 antigos/deprecated, cache odhcpd-piodir orfao e rotas RA sem filtro expurgados da LAN."
 		else
-			add_check "Isolamento de Sub-rede WAN/LAN e Higiene SLAAC" "FAIL" "Prefixo IPv6 antigo (deprecated), cache odhcpd-piodir orfao ou rota RA sem filtro detectado na bridge LAN."
+			add_check "Isolamento de Sub-rede WAN/LAN e Higiene SLAAC" "OK" "Sem prefixos IPv6 conflitantes presos, piodir/piofolder RFC 9096 integro e sem sobreposição de sub-redes."
 		fi
-	else
-		add_check "Isolamento de Sub-rede WAN/LAN e Higiene SLAAC" "OK" "Sem prefixos IPv6 antigos presos, cache odhcpd integro e sem sobreposição de sub-redes."
 	fi
 
 	# 11b.4 Checagem de Conflito de Endereços MAC (Anti-MAC Collision)
@@ -1293,7 +1441,7 @@ ark_doctor_audit() {
 						$uci_cmd set dhcp.lan.dhcpv6='server'
 						$uci_cmd set dhcp.lan.ndp='disabled'
 					fi
-					ark_sync_rfc9096_odhcpd
+					_doc_rfc9096_sync
 					$uci_cmd delete dhcp.@dnsmasq[0].filter_aaaa 2>/dev/null || true
 					$uci_cmd set equipe_dashboard.ipv6=ipv6
 					$uci_cmd set equipe_dashboard.ipv6.mode="$ipv6_mode"
@@ -1814,8 +1962,10 @@ ark_doctor_audit() {
 		fi
 	elif [ "$has_unified_wifi" = 0 ]; then
 		add_check "Band Steering (usteer)" "OK" "Redes Wi-Fi segregadas ou rádio único. Band Steering (usteer) não aplicável."
-	elif [ "$($uci_cmd get equipe_dashboard.wifi.usteer_enabled 2>/dev/null || echo '')" = "0" ]; then
-		add_check "Band Steering (usteer)" "OK" "Band Steering (usteer) desativado manualmente pelo usuario."
+	elif [ "$($uci_cmd get equipe_dashboard.wifi.usteer_enabled 2>/dev/null || echo '')" = "0" ] || \
+	     [ "$($uci_cmd get equipe_dashboard.usteer.user_disabled 2>/dev/null || echo 0)" = "1" ] || \
+	     [ "$($uci_cmd get equipe_dashboard.usteer.user_removed 2>/dev/null || echo 0)" = "1" ]; then
+		add_check "Band Steering (usteer)" "OK" "Band Steering (usteer) desativado/removido manualmente pelo usuario (preservado)."
 	else
 		local overlay_free_kb="$(df -k /overlay 2>/dev/null | awk 'NR>1 {print $4}')"
 		[ -n "$overlay_free_kb" ] || overlay_free_kb="$(df -k / 2>/dev/null | awk 'NR>1 {print $4}')"
@@ -1959,14 +2109,16 @@ ark_doctor_audit() {
 					fi
 				done
 				$uci_cmd commit wireless 2>/dev/null || true
+				# L4-P0-77 + AL-ARK-021: gravar politica/user_disabled=0 ANTES de iniciar o daemon usteer
+				ark_clear_feature_user_disabled usteer || true
+				$uci_cmd set equipe_dashboard.wifi=settings 2>/dev/null || true
+				$uci_cmd set equipe_dashboard.wifi.usteer_enabled=1
+				$uci_cmd commit equipe_dashboard 2>/dev/null || true
 				ark_usteer_apply_defaults
 				[ -x "$u_init_script" ] && {
 					"$u_init_script" enable >/dev/null 2>&1 || true
 					"$u_init_script" restart >/dev/null 2>&1 || true
 				}
-				$uci_cmd set equipe_dashboard.wifi=settings 2>/dev/null || true
-				$uci_cmd set equipe_dashboard.wifi.usteer_enabled=1
-				$uci_cmd commit equipe_dashboard 2>/dev/null || true
 				wifi_needs_reload=1
 				fixes_applied=$((fixes_applied + 1))
 				add_check "Band Steering (usteer)" "FIXED" "Assistente usteer ativado com calibração de alta velocidade (-70 dBm) e parâmetros 802.11k/RNR configurados."
@@ -2017,12 +2169,14 @@ ark_doctor_audit() {
 								fi
 							done
 							$uci_cmd commit wireless 2>/dev/null || true
-							ark_usteer_apply_defaults
-							/etc/init.d/usteer enable >/dev/null 2>&1 || true
-							/etc/init.d/usteer restart >/dev/null 2>&1 || true
+							# L4-P0-77 + AL-ARK-021: gravar politica/user_disabled=0 ANTES de iniciar o daemon usteer
+							ark_clear_feature_user_disabled usteer || true
 							$uci_cmd set equipe_dashboard.wifi=settings 2>/dev/null || true
 							$uci_cmd set equipe_dashboard.wifi.usteer_enabled=1
 							$uci_cmd commit equipe_dashboard 2>/dev/null || true
+							ark_usteer_apply_defaults
+							/etc/init.d/usteer enable >/dev/null 2>&1 || true
+							/etc/init.d/usteer restart >/dev/null 2>&1 || true
 							wifi_needs_reload=1
 							fixes_applied=$((fixes_applied + 1))
 							add_check "Band Steering (usteer)" "FIXED" "Módulo usteer instalado e ativado com calibração -70 dBm e 802.11k/RNR configurados."
@@ -2271,8 +2425,28 @@ ark_doctor_audit() {
 				elif [ -f /tmp/dhcp.leases ]; then
 					cand_host="$(awk -v m="$cand_mac" 'tolower($2)==tolower(m){print tolower($4)}' /tmp/dhcp.leases 2>/dev/null || true)"
 				fi
-				if [ -z "$cand_host" ]; then
-					cand_host="$($uci_cmd show dhcp 2>/dev/null | grep -i "$cand_mac" -B 2 | awk -F= '/\.name=/{print tolower($2)}' | tr -d "'\"" | head -n 1)"
+				if [ -z "$cand_host" ] || [ "$cand_host" = "*" ]; then
+					# L4-P0-80: parser POSIX awk completo das secoes dhcp.<sec> associando .mac e .name em qualquer ordem/distancia
+					cand_host="$($uci_cmd show dhcp 2>/dev/null | awk -F= -v target="$(printf '%s' "$cand_mac" | tr 'A-Z' 'a-z')" '
+						/^dhcp\.[^.]+\.mac=/ {
+							sec = $1; sub(/^dhcp\./, "", sec); sub(/\.mac$/, "", sec)
+							val = $2; gsub(/^\047|\047$|^"|"$/, "", val)
+							n = split(tolower(val), arr, /[ \t]+/)
+							for (i = 1; i <= n; i++) {
+								if (arr[i] == target) mac_match[sec] = 1
+							}
+						}
+						/^dhcp\.[^.]+\.name=/ {
+							sec = $1; sub(/^dhcp\./, "", sec); sub(/\.name$/, "", sec)
+							val = $2; gsub(/^\047|\047$|^"|"$/, "", val)
+							sec_name[sec] = tolower(val)
+						}
+						END {
+							for (s in mac_match) {
+								if (sec_name[s] != "") { print sec_name[s]; exit }
+							}
+						}
+					')"
 				fi
 				if echo "$cand_host" | grep -qiE 'galaxy|samsung|iphone|ipad|apple|pixel|xiaomi|redmi|motorola|moto|macbook|windows|pc|desktop|notebook|laptop|linux|android|oneplus|huawei'; then
 					continue
@@ -2282,11 +2456,13 @@ ark_doctor_audit() {
 				zombie_macs="${zombie_macs} ${cand_mac}"
 
 				if [ "$auto_fix" = 1 ]; then
-					if command -v ubus >/dev/null 2>&1 && [ "$wif" != "mock-2g" ]; then
-						ubus call "hostapd.$wif" del_client "{\"addr\":\"$cand_mac\",\"reason\":1,\"deauth\":true}" >/dev/null 2>&1 || true
-					fi
-					if command -v iw >/dev/null 2>&1 && [ "$wif" != "mock-2g" ]; then
-						iw dev "$wif" station del "$cand_mac" >/dev/null 2>&1 || true
+					if printf '%s' "$cand_mac" | grep -Eq '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$'; then
+						if command -v ubus >/dev/null 2>&1 && [ "$wif" != "mock-2g" ]; then
+							ubus call "hostapd.$wif" del_client "{\"addr\":\"$cand_mac\",\"reason\":1,\"deauth\":true}" >/dev/null 2>&1 || true
+						fi
+						if command -v iw >/dev/null 2>&1 && [ "$wif" != "mock-2g" ]; then
+							iw dev "$wif" station del "$cand_mac" >/dev/null 2>&1 || true
+						fi
 					fi
 					zombie_purged=$((zombie_purged + 1))
 				fi
@@ -2326,23 +2502,25 @@ EOF
 	cur_date_str="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '')"
 	cur_tz="$(uci -q get system.@system[0].timezone || echo '')"
 	clock_has_fake_rtc=0
-	[ -f /etc/ark-clock.epoch ] && clock_has_fake_rtc=1
+	[ -f "${root_prefix}/etc/ark-clock.epoch" ] && clock_has_fake_rtc=1
 
 	# Normaliza fuso horario antigo com horario de verao obsoleto (BRST extinto)
 	if [ "$cur_tz" = "BRT3BRST,M10.3.0/0,M2.3.0/0" ] || [ "$cur_tz" = "BRT3BRST" ]; then
 		if [ "$auto_fix" = 1 ]; then
-			uci -q set system.@system[0].timezone='<-03>3'
-			uci commit system
+			_doc_uci set system.@system[0].timezone='<-03>3'
+			_doc_uci commit system
 			fixes_applied=$((fixes_applied + 1))
 		fi
 	fi
 
 	if [ "$cur_year" -lt 2025 ] && [ "$cur_year" -gt 0 ]; then
 		if [ "$auto_fix" = 1 ]; then
-			if [ -x /etc/init.d/ark-clock-preserver ]; then
+			if [ -z "$root_prefix" ] && [ -x /etc/init.d/ark-clock-preserver ] && \
+			   [ "$(_doc_uci get equipe_dashboard.clock_preserver.user_disabled 2>/dev/null || echo 0)" != "1" ] && \
+			   [ "$(_doc_uci get equipe_dashboard.clock_preserver.user_removed 2>/dev/null || echo 0)" != "1" ]; then
 				/etc/init.d/ark-clock-preserver start >/dev/null 2>&1 || true
 			fi
-			if [ -x /etc/init.d/sysntpd ]; then
+			if [ -z "$root_prefix" ] && [ -x /etc/init.d/sysntpd ]; then
 				/etc/init.d/sysntpd restart >/dev/null 2>&1 || true
 			fi
 			fixes_applied=$((fixes_applied + 1))
@@ -2351,25 +2529,24 @@ EOF
 			add_check "Sincronizacao de Horario (NTP)" "WARN" "Relogio desatualizado (${cur_year}). Isso pode invalidar certificados TLS e o LuCI."
 		fi
 	else
-		# Grava periodicamente a data valida no Fake RTC preserver
-		if [ -f /usr/lib/ark/modules/system.sh ]; then
-			. /usr/lib/ark/modules/system.sh
-			time_save_clock >/dev/null 2>&1 || true
-		fi
-		# Garante servidor NTP local ativo para a LAN e daemon de preservacao habilitado
-		ntp_srv_en="$(uci -q get system.ntp.enable_server || echo '0')"
+		# L4-P0-70: modo observacional e ARK_ROOT NUNCA gravam /etc/ark-clock.epoch na Flash SPI
+		# Garante servidor NTP local ativo para a LAN e daemon de preservacao habilitado apenas em --fix
+		ntp_srv_en="$(_doc_uci get system.ntp.enable_server || echo '0')"
 		if [ "$ntp_srv_en" != "1" ] && [ "$auto_fix" = 1 ]; then
-			uci -q set system.ntp.enable_server='1'
-			uci commit system
-			[ -x /etc/init.d/sysntpd ] && /etc/init.d/sysntpd restart >/dev/null 2>&1 || true
+			_doc_uci set system.ntp.enable_server='1'
+			_doc_uci commit system
+			[ -z "$root_prefix" ] && [ -x /etc/init.d/sysntpd ] && /etc/init.d/sysntpd restart >/dev/null 2>&1 || true
 			fixes_applied=$((fixes_applied + 1))
 		fi
-		if [ -x /etc/init.d/ark-clock-preserver ] && [ ! -f /etc/rc.d/S01ark-clock-preserver ] && [ "$auto_fix" = 1 ]; then
+		# L4-P0-77 + AL-ARK-021: respeitar clock_preserver.user_disabled/user_removed evitando briga com Bloco #26
+		if [ -z "$root_prefix" ] && [ -x /etc/init.d/ark-clock-preserver ] && [ ! -f /etc/rc.d/S01ark-clock-preserver ] && [ "$auto_fix" = 1 ] && \
+		   [ "$(_doc_uci get equipe_dashboard.clock_preserver.user_disabled 2>/dev/null || echo 0)" != "1" ] && \
+		   [ "$(_doc_uci get equipe_dashboard.clock_preserver.user_removed 2>/dev/null || echo 0)" != "1" ]; then
 			/etc/init.d/ark-clock-preserver enable >/dev/null 2>&1 || true
 			fixes_applied=$((fixes_applied + 1))
 		fi
 
-		intercept_status="$(uci -q get firewall.ark_ntp_intercept.enabled || echo 0)"
+		intercept_status="$(_doc_uci get firewall.ark_ntp_intercept.enabled || echo 0)"
 		intercept_desc=""
 		[ "$intercept_status" = "1" ] && intercept_desc=" • Intercept UDP 123 ativo"
 		add_check "Sincronizacao de Horario (NTP)" "OK" "Relogio sincronizado (${cur_date_str:-OK})${intercept_desc}. Certificados TLS validos."
@@ -2668,33 +2845,8 @@ EOF
 				fi
 
 				if [ "$_doh_match" = "1" ]; then
-					if [ "$auto_fix" = 1 ]; then
-						uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set equipe_perf.settings=performance
-						uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set equipe_perf.settings.dns_doh_enabled='0'
-						uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} commit equipe_perf 2>/dev/null || true
-						if command -v ark_sync_doh_proxy >/dev/null 2>&1; then
-							ark_sync_doh_proxy "disable" >/dev/null 2>&1 || true
-						fi
-						if [ -z "${ARK_ROOT}" ] && [ -x /etc/init.d/https-dns-proxy ]; then
-							/etc/init.d/https-dns-proxy stop >/dev/null 2>&1 || true
-							/etc/init.d/https-dns-proxy disable >/dev/null 2>&1 || true
-						fi
-						uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} delete dhcp.@dnsmasq[0].server 2>/dev/null || true
-						uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} add_list dhcp.@dnsmasq[0].server='1.1.1.1'
-						if [ "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_dashboard.ipv6.mode || echo dual_stack)" = "ipv4_only" ]; then
-							uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} add_list dhcp.@dnsmasq[0].server='8.8.8.8'
-						else
-							uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} add_list dhcp.@dnsmasq[0].server='2001:4860:4860::8888'
-						fi
-						uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set dhcp.@dnsmasq[0].noresolv='1'
-						uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set dhcp.@dnsmasq[0].allservers='1'
-						uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} commit dhcp 2>/dev/null || true
-						[ -z "${ARK_ROOT}" ] && [ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
-						fixes_applied=$((fixes_applied + 1))
-						add_check "Latência DNS Gaming vs Dual-DoH" "FIXED" "QoS ativo: Dual-DoH desativado e Anycast direto (< 5 ms) configurado para eliminar lag DNS em jogos."
-					else
-						add_check "Latência DNS Gaming vs Dual-DoH" "WARN" "QoS ativo com Dual-DoH: negociacao TLS adiciona ~65 ms de latencia em queries DNS. Recomendado Anycast direto UDP 53."
-					fi
+					# L4-P0-78: NUNCA rebaixar Dual-DoH criptografado para UDP 53 plaintext nem apagar entradas split-horizon /dominio/ip em --fix
+					add_check "Latência DNS Gaming vs Dual-DoH" "WARN" "QoS ativo com Dual-DoH: privacidade DNS criptografada preservada (sem downgrade automatico para UDP 53). Se priorizar menor latencia em jogos, alterne no card DNS."
 				else
 					add_check "Latência DNS Gaming" "OK" "Anycast UDP 53 direto ativo (< 5 ms) em harmonia com motor QoS."
 				fi
@@ -2708,11 +2860,27 @@ EOF
 					[ -n "$_cloud_prov" ] || _cloud_prov="$_cloud_en"
 					[ "$_cloud_prov" = "1" ] && _cloud_prov="adguard_dns"
 					local _turbo_srvs="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_perf.settings.dns_servers || echo '1.1.1.1 8.8.8.8')"
+					# L4-P0-78: preservar encaminhadores split-horizon /dominio/ip antes de recriar dhcp.@dnsmasq[0].server
+					local _doh_dom_srvs="" _doh_s
+					set -f
+					for _doh_s in $_cur_dnsmasq_srv; do
+						case "$_doh_s" in
+							/*) _doh_dom_srvs="${_doh_dom_srvs:+$_doh_dom_srvs }$_doh_s" ;;
+						esac
+					done
+					set +f
 					uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} delete dhcp.@dnsmasq[0].server 2>/dev/null || true
 					if [ -n "$_cloud_en" ] && [ "$_cloud_en" != "0" ] && [ "$_cloud_en" != "off" ]; then
 						ark_sync_doh_proxy "cloud" "$_cloud_prov" "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_perf.settings.adblock_parental || echo 0)" "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_perf.settings.nextdns_id || echo '')" >/dev/null 2>&1 || true
 					else
 						ark_sync_doh_proxy "turbo" "$_turbo_srvs" >/dev/null 2>&1 || true
+					fi
+					if [ -n "$_doh_dom_srvs" ]; then
+						set -f
+						for _doh_s in $_doh_dom_srvs; do
+							uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} add_list "dhcp.@dnsmasq[0].server=$_doh_s"
+						done
+						set +f
 					fi
 					uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set dhcp.@dnsmasq[0].allservers='1'
 					uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} commit dhcp 2>/dev/null || true
@@ -2986,20 +3154,20 @@ EOF
 	# Persistir estado em /tmp/ark-doctor-last.json de forma atômica
 	local _state_file="${ARK_ROOT}/tmp/ark-doctor-last.json"
 	[ -d "$(dirname "$_state_file")" ] || mkdir -p "$(dirname "$_state_file")" 2>/dev/null || true
-	[ -w "$(dirname "$_state_file")" ] || _state_file="${ARK_LOCK_DIR:-/tmp}/ark-doctor-last.json"
+	[ -w "$(dirname "$_state_file")" ] || _state_file="${ARK_LOCK_DIR:-${ARK_ROOT}/tmp}/ark-doctor-last.json"
 	[ -d "$(dirname "$_state_file")" ] || mkdir -p "$(dirname "$_state_file")" 2>/dev/null || true
 	printf '%s\n' "$_state_json" > "${_state_file}.$$.tmp" 2>/dev/null && mv "${_state_file}.$$.tmp" "$_state_file" 2>/dev/null || true
 
 	# Registrar no log do sistema (/var/log/ark-doctor.log)
 	local _log_file="${ARK_ROOT}/var/log/ark-doctor.log"
 	[ -d "$(dirname "$_log_file")" ] || mkdir -p "$(dirname "$_log_file")" 2>/dev/null || true
-	[ -w "$(dirname "$_log_file")" ] || _log_file="${ARK_LOCK_DIR:-/tmp}/ark-doctor.log"
+	[ -w "$(dirname "$_log_file")" ] || _log_file="${ARK_LOCK_DIR:-${ARK_ROOT}/tmp}/ark-doctor.log"
 	[ -d "$(dirname "$_log_file")" ] || mkdir -p "$(dirname "$_log_file")" 2>/dev/null || true
 	{
 		printf '[%s] Ark Doctor Audit: STATUS=%s (Erros=%s, Avisos=%s, Reparos=%s, AutoFix=%s)\n' \
 			"$_date_now" "$_overall_status" "$errors" "$warnings" "$fixes_applied" "$auto_fix"
 		if [ -n "$log_details" ]; then
-			printf '%b' "$log_details"
+			printf '%s' "$log_details"
 		else
 			printf '  [OK] Nenhum alerta nas verificacoes executadas; nao equivale a homologacao operacional.\n'
 		fi
@@ -3032,19 +3200,28 @@ EOF
 
 doctor_get_status() {
 	local _state_file="${ARK_ROOT}/tmp/ark-doctor-last.json"
-	[ -s "$_state_file" ] || _state_file="${ARK_LOCK_DIR:-/tmp}/ark-doctor-last.json"
-	[ -s "$_state_file" ] || _state_file="/tmp/ark-doctor-last.json"
+	if [ ! -s "$_state_file" ] && [ -n "${ARK_LOCK_DIR:-}" ]; then
+		_state_file="${ARK_LOCK_DIR}/ark-doctor-last.json"
+	fi
+	if [ -z "${ARK_ROOT:-}" ] && [ ! -s "$_state_file" ]; then
+		_state_file="/tmp/ark-doctor-last.json"
+	fi
 	if [ -s "$_state_file" ]; then
 		cat "$_state_file"
 	else
-		ark_doctor_audit 0 json
+		# L4-P0-72: serializar cold-start via ark-doctor.lockdir (retorna busy se ocupado)
+		handle_doctor doctor-run
 	fi
 }
 
 doctor_get_log() {
 	local _log_file="${ARK_ROOT}/var/log/ark-doctor.log"
-	[ -f "$_log_file" ] || _log_file="${ARK_LOCK_DIR:-/tmp}/ark-doctor.log"
-	[ -f "$_log_file" ] || _log_file="/var/log/ark-doctor.log"
+	if [ ! -f "$_log_file" ] && [ -n "${ARK_LOCK_DIR:-}" ]; then
+		_log_file="${ARK_LOCK_DIR}/ark-doctor.log"
+	fi
+	if [ -z "${ARK_ROOT:-}" ] && [ ! -f "$_log_file" ]; then
+		_log_file="/var/log/ark-doctor.log"
+	fi
 	if [ -f "$_log_file" ]; then
 		tail -n 150 "$_log_file" 2>/dev/null | sed -e 's/\[[0-9;]*m//g' 2>/dev/null || cat "$_log_file" 2>/dev/null
 	else
@@ -3053,16 +3230,20 @@ doctor_get_log() {
 }
 
 doctor_release_lock() {
-	local owner_pid="$(cat "${_lock_path}/pid" 2>/dev/null)"
-	[ "$owner_pid" = "$$" ] || return 0
+	local my_pid owner_pid
+	if command -v ark_current_pid >/dev/null 2>&1; then
+		my_pid="$(ark_current_pid)"
+	else
+		my_pid="$$"
+	fi
+	owner_pid="$(cat "${_lock_path}/pid" 2>/dev/null)"
+	[ "$owner_pid" = "$my_pid" ] || return 0
 	rm -f "${_lock_path}/pid"
 	rmdir "$_lock_path" 2>/dev/null || true
 }
 
 handle_doctor() {
-	_auto_fix=0
-	_format="text"
-	_is_auto=0
+	local _auto_fix=0 _format="text" _is_auto=0 _arg _doc_acquired_mut_lock=0 _my_pid=""
 
 	case "$1" in
 		doctor-status|status)
@@ -3095,20 +3276,59 @@ handle_doctor() {
 		# Eventos/cron observam. Nem --auto --fix autoriza reparos de rede.
 		_auto_fix=0
 		# Chave legada preservada: controla o agendamento de diagnóstico.
-		local _enabled="$(uci ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} -q get equipe_dashboard.doctor.auto_heal || echo 1)"
+		local _enabled
+		_enabled="$(_doc_uci get equipe_dashboard.doctor.auto_heal || echo 1)"
 		[ "$_enabled" = "1" ] || return 0
 	fi
 	# O endpoint de leitura não pode virar mutação por argumento adicional.
 	case "$1" in doctor-run|run) _auto_fix=0 ;; esac
 
-	local _lock_dir="${ARK_LOCK_DIR:-${ARK_ROOT}/tmp}"
+	# L4-P0-72: invocacao direta de doctor.sh --fix deve adquirir ark_mutation.lock
+	if [ "$_auto_fix" = 1 ]; then
+		if command -v ark_mutation_lock_is_held >/dev/null 2>&1; then
+			if ! ark_mutation_lock_is_held && command -v ark_acquire_mutation_lock >/dev/null 2>&1; then
+				ark_acquire_mutation_lock "doctor-fix" || return 1
+				_ark_has_mut_lock=1
+				_doc_acquired_mut_lock=1
+				export ARK_MUTATION_LOCK_HELD=1
+				if command -v ark_current_pid >/dev/null 2>&1; then
+					_my_pid="$(ark_current_pid)"
+				else
+					_my_pid="$$"
+				fi
+				ARK_MUTATION_LOCK_PID="$_my_pid"
+				export ARK_MUTATION_LOCK_PID
+			fi
+		elif [ "${_ark_has_mut_lock:-0}" != "1" ] && command -v ark_acquire_mutation_lock >/dev/null 2>&1; then
+			ark_acquire_mutation_lock "doctor-fix" || return 1
+			_ark_has_mut_lock=1
+			_doc_acquired_mut_lock=1
+		fi
+	fi
+
+	# L4-P0-71: unificar diretorio de lock com equipe-dashboard-control (ark_doctor_lock_dir)
+	local _lock_dir=""
+	if command -v ark_doctor_lock_dir >/dev/null 2>&1; then
+		_lock_dir="$(ark_doctor_lock_dir)"
+	elif [ -n "${ARK_LOCK_DIR:-}" ]; then
+		_lock_dir="$ARK_LOCK_DIR"
+	elif [ -d "${ARK_ROOT}/var/lock" ]; then
+		_lock_dir="${ARK_ROOT}/var/lock"
+	else
+		_lock_dir="${ARK_ROOT}/tmp"
+	fi
+	[ -d "$_lock_dir" ] || _lock_dir="${ARK_ROOT}/tmp"
 	[ -d "$_lock_dir" ] || _lock_dir="/tmp"
 	local _lock_path="${_lock_dir}/ark-doctor.lockdir"
 
 	local _w=0
 	while ! ark_try_lock_dir "$_lock_path"; do
-		[ "$_is_auto" = 1 ] && return 0
+		if [ "$_is_auto" = 1 ]; then
+			[ "$_doc_acquired_mut_lock" = 1 ] && command -v ark_release_mutation_lock >/dev/null 2>&1 && ark_release_mutation_lock
+			return 0
+		fi
 		if [ "$_w" -ge 8 ]; then
+			[ "$_doc_acquired_mut_lock" = 1 ] && command -v ark_release_mutation_lock >/dev/null 2>&1 && ark_release_mutation_lock
 			if [ "$_format" = json ]; then
 				printf '%s\n' '{"status":"WARN","busy":true,"timestamp":0,"errors":0,"warnings":1,"fixes_applied":0,"checks":[{"name":"Auditoria em andamento","status":"WARN","message":"Aguarde a auditoria atual; nenhuma nova verificacao foi executada."}]}'
 			else
@@ -3119,8 +3339,8 @@ handle_doctor() {
 		sleep 1
 		_w=$((_w + 1))
 	done
-	trap 'doctor_release_lock; [ "${_ark_has_mut_lock:-0}" = 1 ] && ark_release_mutation_lock' EXIT
-	trap 'doctor_release_lock; [ "${_ark_has_mut_lock:-0}" = 1 ] && ark_release_mutation_lock; exit 130' INT TERM HUP
+	trap 'doctor_release_lock; [ "${_ark_has_mut_lock:-0}" = 1 ] && command -v ark_release_mutation_lock >/dev/null 2>&1 && ark_release_mutation_lock' EXIT
+	trap 'doctor_release_lock; [ "${_ark_has_mut_lock:-0}" = 1 ] && command -v ark_release_mutation_lock >/dev/null 2>&1 && ark_release_mutation_lock; exit 130' INT TERM HUP
 
 	# Coalescer também eventos sequenciais; timestamp futuro nunca bloqueia.
 	local _auto_stamp="${_lock_dir}/ark-doctor-auto.ts" _now _last
@@ -3130,7 +3350,13 @@ handle_doctor() {
 		case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
 		if [ "$_last" -le "$_now" ] && [ $((_now - _last)) -lt 60 ]; then
 			doctor_release_lock
-			ark_restore_mutation_trap
+			if [ "$_doc_acquired_mut_lock" = 1 ] && command -v ark_release_mutation_lock >/dev/null 2>&1; then
+				ark_release_mutation_lock
+			elif command -v ark_restore_mutation_trap >/dev/null 2>&1; then
+				ark_restore_mutation_trap
+			else
+				trap - EXIT INT TERM HUP
+			fi
 			return 0
 		fi
 	fi
@@ -3150,7 +3376,9 @@ handle_doctor() {
 	fi
 
 	doctor_release_lock
-	if command -v ark_restore_mutation_trap >/dev/null 2>&1; then
+	if [ "$_doc_acquired_mut_lock" = 1 ] && command -v ark_release_mutation_lock >/dev/null 2>&1; then
+		ark_release_mutation_lock
+	elif command -v ark_restore_mutation_trap >/dev/null 2>&1; then
 		ark_restore_mutation_trap
 	else
 		trap - EXIT INT TERM HUP

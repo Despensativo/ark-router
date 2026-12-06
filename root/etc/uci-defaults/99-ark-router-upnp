@@ -1,7 +1,7 @@
 #!/bin/sh
 # Configuração global de compatibilidade UPnP / CGNAT para ARK Router
 
-if [ -f /etc/config/upnpd ]; then
+if [ -f "${ARK_ROOT:-}/etc/config/upnpd" ]; then
 	changed=0
 	# Ativa STUN nativo Anycast (Cloudflare) para atravessamento seguro de CGNAT e prevencao de log spam
 	[ "$(uci -q get upnpd.config.use_stun)" = "1" ] || { uci -q set upnpd.config.use_stun='1'; changed=1; }
@@ -43,16 +43,20 @@ if [ -f /etc/config/upnpd ]; then
 	fi
 fi
 
-# Registra include fw4 nativo para ressincronizar upnp_prerouting automaticamente apos firewall reload
-if [ -f /etc/config/firewall ] && command -v fw4 >/dev/null 2>&1; then
+# Registra include fw4 nativo para ressincronizar upnp_prerouting e ark-doctor --auto apos firewall reload
+# F0-P1-01: Sob fw4, NAO gravar option reload '1' (marcada UNSUPPORTED em fw4.uc:L3214)
+if [ -f "${ARK_ROOT:-}/etc/config/firewall" ] && command -v fw4 >/dev/null 2>&1; then
 	_fw_changed=0
 	[ "$(uci -q get firewall.ark_upnp_resync || true)" = "include" ] || { uci -q set firewall.ark_upnp_resync='include'; _fw_changed=1; }
 	[ "$(uci -q get firewall.ark_upnp_resync.type || true)" = "script" ] || { uci -q set firewall.ark_upnp_resync.type='script'; _fw_changed=1; }
 	[ "$(uci -q get firewall.ark_upnp_resync.path || true)" = "/usr/lib/ark/fw4-upnp-resync.sh" ] || { uci -q set firewall.ark_upnp_resync.path='/usr/lib/ark/fw4-upnp-resync.sh'; _fw_changed=1; }
 	[ "$(uci -q get firewall.ark_upnp_resync.fw4_compatible || true)" = "1" ] || { uci -q set firewall.ark_upnp_resync.fw4_compatible='1'; _fw_changed=1; }
-	[ "$(uci -q get firewall.ark_upnp_resync.reload || true)" = "1" ] || { uci -q set firewall.ark_upnp_resync.reload='1'; _fw_changed=1; }
+	if [ -n "$(uci -q get firewall.ark_upnp_resync.reload || true)" ]; then
+		uci -q delete firewall.ark_upnp_resync.reload
+		_fw_changed=1
+	fi
 	[ "$_fw_changed" = "1" ] && uci -q commit firewall 2>/dev/null || true
-	if pidof miniupnpd >/dev/null 2>&1 && [ -r /usr/lib/ark/fw4-upnp-resync.sh ]; then
+	if [ -z "${ARK_ROOT:-}" ] && pidof miniupnpd >/dev/null 2>&1 && [ -r /usr/lib/ark/fw4-upnp-resync.sh ]; then
 		. /usr/lib/ark/fw4-upnp-resync.sh >/dev/null 2>&1 || true
 	fi
 fi

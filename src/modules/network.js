@@ -269,14 +269,14 @@ const networkMethods = {
 			btn.textContent = 'Aplicando…';
 			return fs.exec('/usr/sbin/equipe-dashboard-control',['mwan',mode]).then(L.bind(function(r){
 				if(r.code)throw new Error(r.stderr||'Falha ao aplicar');
-				if (mode === 'balanced' || mode === 'balanced_devices') {
-					fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-policy-set', 'balanced']).catch(function(){});
-				} else if (mode.indexOf('failover') >= 0) {
-					fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-policy-set', 'failover']).catch(function(){});
-				}
-				ui.hideModal();
-				ui.addNotification(null,E('p',{},['Modo Multi‑WAN alterado para '+label+'.']));
-				return this.fetchData().then(L.bind(this.update,this));
+				const syncAutoWan = (mode === 'balanced' || mode === 'failover')
+					? fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-policy-set', mode]).catch(function(){})
+					: Promise.resolve();
+				return syncAutoWan.then(L.bind(function(){
+					ui.hideModal();
+					ui.addNotification(null,E('p',{},['Modo Multi‑WAN alterado para '+label+'.']));
+					return this.fetchData().then(L.bind(this.update,this));
+				}, this));
 			},this)).catch(function(e){
 				btn.disabled = false;
 				btn.textContent = 'Aplicar';
@@ -406,8 +406,9 @@ const networkMethods = {
 	isGamerSqmEnabled: function(data) {
 		const d = data || this.currentData || {};
 		if (isSatelliteOrAp(d)) return false;
-		const ed = d.equipeDashboardConfig || {};
-		if (ed.sqm && (ed.sqm.user_disabled === '1' || ed.sqm.user_removed === '1')) return false;
+		const ed = values(d.equipeDashboardConfig);
+		const edSqm = ed.sqm || (d.equipeDashboardConfig && d.equipeDashboardConfig.sqm) || {};
+		if (edSqm.user_disabled === '1' || edSqm.user_removed === '1') return false;
 		const sqm = values(d.sqm);
 		return sqmWanProfiles(d).some(function(profile) {
 			return !!(sqm[profile.section] && sqm[profile.section].enabled === '1');
@@ -1065,9 +1066,9 @@ const networkMethods = {
 				]);
 				overheadSelect.value = targetOverheadVal;
 
-				const chkNat = E('input', { type: 'checkbox', checked: curEqdisc.indexOf('nat') !== -1 ? '' : null });
+				const chkNat = E('input', { type: 'checkbox', checked: /(?:^|\s)nat(?:\s|$)/.test(curEqdisc) ? '' : null });
 				const chkHostFair = E('input', { type: 'checkbox', checked: (curEqdisc.indexOf('dual-srchost') !== -1 || curIqdisc.indexOf('dual-dsthost') !== -1) ? '' : null });
-				const chkAck = E('input', { type: 'checkbox', checked: curEqdisc.indexOf('ack-filter') !== -1 ? '' : null });
+				const chkAck = E('input', { type: 'checkbox', checked: /(?:^|\s)ack-filter(?:\s|$)/.test(curEqdisc) ? '' : null });
 				const chkWash = E('input', { type: 'checkbox', checked: curEqdisc.indexOf('wash') !== -1 ? '' : null });
 				const chkDiffserv = E('input', { type: 'checkbox', checked: curEqdisc.indexOf('diffserv4') !== -1 ? '' : null });
 				const aplusLockBadge = E('div', {
@@ -1963,16 +1964,22 @@ const networkMethods = {
 					if (!found) return;
 					deleteProfileBtn.disabled = true;
 					deleteProfileBtn.textContent = 'Excluindo…';
-					fs.exec('/usr/sbin/equipe-dashboard-control', ['pppoe-profile-delete', found.id]).then(function(r){
+					return fs.exec('/usr/sbin/equipe-dashboard-control', ['pppoe-profile-delete', found.id]).then(function(r){
+						if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao excluir perfil PPPoE');
 						let data = {}; try { data = JSON.parse(r.stdout || '{}'); } catch(e) {}
-						savedProfiles = data.profiles || [];
+						if (Array.isArray(data.profiles)) {
+							savedProfiles = data.profiles;
+						} else {
+							savedProfiles = savedProfiles.filter(function(p){ return p.id !== found.id; });
+						}
 						renderProfileOptions();
 						profileStatus.style.display = 'none';
 						ui.addNotification(null, E('p', {}, ['Perfil PPPoE excluído.']));
 					}).catch(function(e){
-						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+						ui.addNotification(null, E('p', {}, [(e && e.message) ? e.message : String(e)]), 'danger');
 					}).finally(function(){
 						deleteProfileBtn.textContent = '🗑️ Excluir';
+						deleteProfileBtn.disabled = !pppoeProfileSelect.value;
 					});
 				}
 			}, ['🗑️ Excluir']);
@@ -2885,29 +2892,29 @@ const networkMethods = {
 				saveBtn.disabled = true;
 				saveBtn.textContent = 'Salvando…';
 
-				// Update in-memory state immediately so ongoing cycles use new target
-				if (this.currentData) {
-					if (!this.currentData.equipeDashboardConfig) this.currentData.equipeDashboardConfig = { values: {} };
-					if (!this.currentData.equipeDashboardConfig.values) this.currentData.equipeDashboardConfig.values = {};
-					if (!this.currentData.equipeDashboardConfig.values.main) this.currentData.equipeDashboardConfig.values.main = {};
-					this.currentData.equipeDashboardConfig.values.main.ping_target = selectedTarget;
-					this.currentData.equipeDashboardConfig.values.main.ping_custom_ip = customVal;
-				}
-
-				try {
-					if (typeof window !== 'undefined' && window.localStorage) {
-						window.localStorage.setItem('ark_wan_ping_target', selectedTarget);
-						window.localStorage.setItem('ark_wan_ping_custom_ip', customVal);
-					}
-				} catch(e) {}
-
 				const shortLbl = getPingTargetShortLabel(selectedTarget, customVal);
-				activeWans.forEach(function(w) {
-					const b = document.getElementById('ex-' + w.domId + '-latency-target');
-					if (b) b.textContent = shortLbl;
-				});
 
-				fs.exec('/usr/sbin/equipe-dashboard-control', ['ping-target-set', selectedTarget, customVal]).then(L.bind(function(res) {
+				return fs.exec('/usr/sbin/equipe-dashboard-control', ['ping-target-set', selectedTarget, customVal]).then(L.bind(function(res) {
+					if (!res || res.code !== 0) {
+						throw new Error((res && ((res.stderr || '').trim() || (res.stdout || '').trim())) || 'Falha ao salvar servidor de latência');
+					}
+					if (this.currentData) {
+						if (!this.currentData.equipeDashboardConfig) this.currentData.equipeDashboardConfig = { values: {} };
+						if (!this.currentData.equipeDashboardConfig.values) this.currentData.equipeDashboardConfig.values = {};
+						if (!this.currentData.equipeDashboardConfig.values.main) this.currentData.equipeDashboardConfig.values.main = {};
+						this.currentData.equipeDashboardConfig.values.main.ping_target = selectedTarget;
+						this.currentData.equipeDashboardConfig.values.main.ping_custom_ip = customVal;
+					}
+					try {
+						if (typeof window !== 'undefined' && window.localStorage) {
+							window.localStorage.setItem('ark_wan_ping_target', selectedTarget);
+							window.localStorage.setItem('ark_wan_ping_custom_ip', customVal);
+						}
+					} catch(e) {}
+					activeWans.forEach(function(w) {
+						const b = document.getElementById('ex-' + w.domId + '-latency-target');
+						if (b) b.textContent = shortLbl;
+					});
 					ui.hideModal();
 					ui.addNotification(null, E('p', {}, [
 						'Servidor de teste de latência e monitoramento configurado para: ',
@@ -2916,8 +2923,9 @@ const networkMethods = {
 					]), 'info');
 					this.scheduleAdaptiveRefresh(50);
 				}, this)).catch(L.bind(function(err) {
-					ui.hideModal();
-					this.scheduleAdaptiveRefresh(100);
+					saveBtn.disabled = false;
+					saveBtn.textContent = 'Salvar Servidor';
+					ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');
 				}, this));
 			}, this)
 		}, [ 'Salvar Servidor' ]);

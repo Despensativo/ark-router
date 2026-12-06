@@ -473,7 +473,9 @@ const renderMethods = {
 			mwanModeButtons.push(modeButton(w.domId, 'Só ' + w.label));
 		});
 		const speedifySection = this.speedifyCard(data);
-		const starlinkSection = (typeof this.starlinkCard === 'function') ? this.starlinkCard(data) : (this._starlinkPanel || '');
+		const starlinkSection = (typeof this.starlinkCard === 'function')
+			? this.starlinkCard({ features: (this.capabilities && this.capabilities.features) || {}, detectionData: data })
+			: (this._starlinkPanel || '');
 		const allWifiCards = [
 			wifiCard('main','Acesso principal',w.main),
 			wifiCard('guest','Visitantes com upload limitado',w.guest)

@@ -8,8 +8,8 @@
 set -u
 
 DISH_IP="192.168.100.1"
-CLIENT_RAM="/tmp/starlink-dish"
-CLIENT_FLASH="/usr/bin/starlink-dish"
+CLIENT_RAM="${ARK_ROOT:-}/tmp/starlink-dish"
+CLIENT_FLASH="${ARK_ROOT:-}/usr/bin/starlink-dish"
 CLIENT_URL="${ARK_STARLINK_DISH_URL:-https://raw.githubusercontent.com/Despensativo/ark-router/main/root/usr/bin/starlink-dish}"
 ARK_STARLINK_DISH_SHA256="${ARK_STARLINK_DISH_SHA256:-ed87d999f4b76a43bb10205e0dd73a2730819ce57e37deff76a3fd0bfefcfecd}"
 QUERY_TIMEOUT=7
@@ -19,6 +19,8 @@ RESULT_FILE=""
 ERROR_FILE=""
 TIMEOUT_FILE=""
 CURRENT_LOCK=""
+DL_LOCK_HELD=""
+DL_TMP_FILE=""
 
 valid_name() {
 	printf '%s' "$1" | grep -Eq '^[A-Za-z0-9_.:-]+$'
@@ -38,8 +40,90 @@ wan_to_port() {
 	esac
 }
 
+_sl_self_pid() {
+	local _v="$1" _s="" _ln=""
+	if [ -r /proc/self/stat ]; then
+		_ln=""
+		IFS= read -r _ln < /proc/self/stat 2>/dev/null || true
+		_s="${_ln%% *}"
+	else
+		_s="$(exec sh -c 'printf %s "$PPID"' 2>/dev/null || printf '%s' "$$")"
+	fi
+	case "$_s" in ''|*[!0-9]*) _s="$$" ;; esac
+	eval "$_v=\"\$_s\""
+}
+
+_sl_release_dir_lock() {
+	local lpath="$1" _me="" _own=""
+	[ -n "$lpath" ] && [ -d "$lpath" ] || return 0
+	_sl_self_pid _me
+	_own=""
+	[ -r "$lpath/pid" ] && read -r _own < "$lpath/pid" 2>/dev/null || true
+	if [ -z "$_own" ] || [ "$_own" = "$_me" ]; then
+		rm -f "$lpath/pid" 2>/dev/null || true
+		rmdir "$lpath" 2>/dev/null || true
+	fi
+}
+
+_sl_acquire_dir_lock() {
+	local lpath="$1" max_wait="${2:-8}" waited=0 owner_pid="" cur_pid="" my_pid="" l_mtime="" now_s=""
+	mkdir -p "$(dirname "$lpath")" 2>/dev/null || true
+	_sl_self_pid my_pid
+	while ! mkdir "$lpath" 2>/dev/null; do
+		owner_pid=""
+		[ -r "$lpath/pid" ] && read -r owner_pid < "$lpath/pid" 2>/dev/null || true
+		case "$owner_pid" in
+			''|0|*[!0-9]*)
+				l_mtime="$(stat -c %Y "$lpath" 2>/dev/null || stat -f %m "$lpath" 2>/dev/null || date -r "$lpath" +%s 2>/dev/null || true)"
+				now_s="$(date +%s 2>/dev/null || echo 0)"
+				case "$l_mtime" in ''|*[!0-9]*) l_mtime="" ;; esac
+				case "$now_s" in ''|*[!0-9]*) now_s=0 ;; esac
+				if [ -n "$l_mtime" ] && [ "$now_s" -gt 0 ] && [ $((now_s - l_mtime)) -ge 30 ]; then
+					if mkdir "$lpath/reap" 2>/dev/null; then
+						cur_pid=""
+						[ -r "$lpath/pid" ] && read -r cur_pid < "$lpath/pid" 2>/dev/null || true
+						case "$cur_pid" in
+							''|0|*[!0-9]*)
+								rm -f "$lpath/pid" 2>/dev/null || true
+								rmdir "$lpath/reap" 2>/dev/null || true
+								rmdir "$lpath" 2>/dev/null && continue
+								;;
+							*)
+								rmdir "$lpath/reap" 2>/dev/null || true
+								;;
+						esac
+					fi
+				fi
+				;;
+			*)
+				if ! kill -0 "$owner_pid" 2>/dev/null; then
+					if mkdir "$lpath/reap" 2>/dev/null; then
+						cur_pid=""
+						[ -r "$lpath/pid" ] && read -r cur_pid < "$lpath/pid" 2>/dev/null || true
+						if [ "$cur_pid" = "$owner_pid" ] && ! kill -0 "$cur_pid" 2>/dev/null; then
+							rm -f "$lpath/pid" 2>/dev/null || true
+							rmdir "$lpath/reap" 2>/dev/null || true
+							rmdir "$lpath" 2>/dev/null && continue
+						fi
+						rmdir "$lpath/reap" 2>/dev/null || true
+					fi
+				fi
+				;;
+		esac
+		[ "$waited" -lt "$max_wait" ] || return 1
+		sleep 1
+		waited=$((waited + 1))
+	done
+	if ! printf '%s\n' "$my_pid" > "$lpath/pid"; then
+		rm -f "$lpath/pid" 2>/dev/null || true
+		rmdir "$lpath" 2>/dev/null || true
+		return 1
+	fi
+	return 0
+}
+
 release_lock() {
-	[ -n "$CURRENT_LOCK" ] && rmdir "$CURRENT_LOCK" 2>/dev/null || true
+	[ -n "$CURRENT_LOCK" ] && _sl_release_dir_lock "$CURRENT_LOCK"
 	CURRENT_LOCK=""
 }
 
@@ -50,26 +134,21 @@ cleanup_starlink() {
 	fi
 	[ -n "$CLIENT_PID" ] && kill "$CLIENT_PID" 2>/dev/null || true
 	[ -n "$RESULT_FILE" ] && rm -f "$RESULT_FILE" "$ERROR_FILE" "$TIMEOUT_FILE" 2>/dev/null || true
+	[ -n "$DL_TMP_FILE" ] && rm -f "$DL_TMP_FILE" 2>/dev/null || true
+	DL_TMP_FILE=""
+	if [ -n "$DL_LOCK_HELD" ]; then
+		_sl_release_dir_lock "$DL_LOCK_HELD"
+		DL_LOCK_HELD=""
+	fi
 	release_lock
 }
 
 acquire_lock() {
-	lock_target="/tmp/ark-starlink-$1.lock"
-	waited=0
-	while ! mkdir "$lock_target" 2>/dev/null; do
-		if [ -f "$lock_target/pid" ]; then
-			owner_pid="$(cat "$lock_target/pid" 2>/dev/null || true)"
-			case "$owner_pid" in ''|*[!0-9]*) owner_pid="" ;; esac
-			if [ -z "$owner_pid" ] || ! kill -0 "$owner_pid" 2>/dev/null; then
-				rm -f "$lock_target/pid" 2>/dev/null || true
-				rmdir "$lock_target" 2>/dev/null && break
-			fi
-		fi
-		[ "$waited" -lt 8 ] || { echo "A antena $1 está sendo consultada. Tente novamente." >&2; return 1; }
-		sleep 1
-		waited=$((waited + 1))
-	done
-	printf '%s\n' "$$" > "$lock_target/pid" 2>/dev/null || true
+	lock_target="${ARK_ROOT:-}/tmp/ark-starlink-$1.lock"
+	if ! _sl_acquire_dir_lock "$lock_target" 8; then
+		echo "A antena $1 está sendo consultada. Tente novamente." >&2
+		return 1
+	fi
 	CURRENT_LOCK="$lock_target"
 	trap cleanup_starlink EXIT INT TERM HUP
 }
@@ -94,6 +173,7 @@ _ark_tls_verify_ready() {
 }
 
 ensure_client() {
+	local dl_lock="${ARK_ROOT:-}/tmp/ark-starlink-client-dl.lock" dl_tmp="" dl_pid="" free_kb="" got_sha=""
 	case "$(uname -m 2>/dev/null)" in
 		aarch64|arm64) ;;
 		*) echo 'Telemetria Starlink automática disponível somente em aarch64 neste momento.' >&2; return 1 ;;
@@ -101,29 +181,63 @@ ensure_client() {
 	[ -x "$CLIENT_RAM" ] && { printf '%s' "$CLIENT_RAM"; return 0; }
 	[ -x "$CLIENT_FLASH" ] && { printf '%s' "$CLIENT_FLASH"; return 0; }
 	command -v wget >/dev/null 2>&1 || { echo 'wget não está disponível para preparar a telemetria.' >&2; return 1; }
-	free_kb="$(df -k /tmp 2>/dev/null | awk 'NR==2{print $4}')"
-	[ "${free_kb:-0}" -ge 4096 ] || { echo 'RAM temporária insuficiente para o cliente Starlink.' >&2; return 1; }
+	if ! _sl_acquire_dir_lock "$dl_lock" 20; then
+		echo 'Outro download do cliente Starlink está em andamento. Tente novamente.' >&2
+		return 1
+	fi
+	DL_LOCK_HELD="$dl_lock"
+	trap cleanup_starlink EXIT INT TERM HUP
+	# Re-checa após adquirir lock de download (outro worker Dual-Starlink pode ter concluído).
+	if [ -x "$CLIENT_RAM" ]; then
+		_sl_release_dir_lock "$dl_lock"
+		DL_LOCK_HELD=""
+		printf '%s' "$CLIENT_RAM"
+		return 0
+	fi
+	free_kb="$(df -k "${ARK_ROOT:-}/tmp" 2>/dev/null | awk 'NR==2{print $4}')"
+	if [ "${free_kb:-0}" -lt 4096 ] 2>/dev/null; then
+		_sl_release_dir_lock "$dl_lock"; DL_LOCK_HELD=""
+		echo 'RAM temporária insuficiente para o cliente Starlink.' >&2
+		return 1
+	fi
 	if ! _ark_tls_verify_ready; then
+		_sl_release_dir_lock "$dl_lock"; DL_LOCK_HELD=""
 		echo 'Download do binário Starlink bloqueado: CA TLS ausente ou relógio não sincronizado (ajuste NTP e ca-bundle antes de baixar binário executável).' >&2
 		return 1
 	fi
-	wget -q -O "${CLIENT_RAM}.new" "$CLIENT_URL" || { rm -f "${CLIENT_RAM}.new"; echo 'Não foi possível baixar o cliente Starlink para a RAM.' >&2; return 1; }
+	_sl_self_pid dl_pid
+	dl_tmp="$(mktemp "${CLIENT_RAM}.new.XXXXXX" 2>/dev/null || printf '%s' "${CLIENT_RAM}.new.${dl_pid}")"
+	DL_TMP_FILE="$dl_tmp"
+	if ! wget -q -O "$dl_tmp" "$CLIENT_URL"; then
+		rm -f "$dl_tmp" 2>/dev/null || true; DL_TMP_FILE=""
+		_sl_release_dir_lock "$dl_lock"; DL_LOCK_HELD=""
+		echo 'Não foi possível baixar o cliente Starlink para a RAM.' >&2
+		return 1
+	fi
 	# Validação de integridade: exige assinatura ELF válida e SHA-256 quando fixado
-	if ! head -c 4 "${CLIENT_RAM}.new" 2>/dev/null | grep -q 'ELF'; then
-		rm -f "${CLIENT_RAM}.new"
+	if ! head -c 4 "$dl_tmp" 2>/dev/null | grep -q 'ELF'; then
+		rm -f "$dl_tmp" 2>/dev/null || true; DL_TMP_FILE=""
+		_sl_release_dir_lock "$dl_lock"; DL_LOCK_HELD=""
 		echo 'Download do cliente Starlink rejeitado: arquivo baixado não é um binário ELF válido.' >&2
 		return 1
 	fi
 	if [ -n "${ARK_STARLINK_DISH_SHA256:-}" ]; then
-		got_sha="$(sha256sum "${CLIENT_RAM}.new" 2>/dev/null | awk '{print $1}')"
+		got_sha="$(sha256sum "$dl_tmp" 2>/dev/null | awk '{print $1}')"
 		if [ "$got_sha" != "$ARK_STARLINK_DISH_SHA256" ]; then
-			rm -f "${CLIENT_RAM}.new"
+			rm -f "$dl_tmp" 2>/dev/null || true; DL_TMP_FILE=""
+			_sl_release_dir_lock "$dl_lock"; DL_LOCK_HELD=""
 			echo 'Download do cliente Starlink rejeitado: divergência de SHA-256.' >&2
 			return 1
 		fi
 	fi
-	chmod 755 "${CLIENT_RAM}.new" || { rm -f "${CLIENT_RAM}.new"; return 1; }
-	mv -f "${CLIENT_RAM}.new" "$CLIENT_RAM"
+	if ! chmod 755 "$dl_tmp" || ! mv -f "$dl_tmp" "$CLIENT_RAM"; then
+		rm -f "$dl_tmp" 2>/dev/null || true; DL_TMP_FILE=""
+		_sl_release_dir_lock "$dl_lock"; DL_LOCK_HELD=""
+		return 1
+	fi
+	DL_TMP_FILE=""
+	_sl_release_dir_lock "$dl_lock"
+	DL_LOCK_HELD=""
 	printf '%s' "$CLIENT_RAM"
 }
 

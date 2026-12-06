@@ -445,7 +445,7 @@ handle_storage_wol() {
 			local sub="${1:-status}"
 			ksmbd_ensure_config
 			case "$sub" in
-				start|restart)
+				start|restart|enable)
 					ark_clear_feature_user_disabled ksmbd || true
 					ksmbd_sync_shares
 					if [ -x "${ARK_ROOT}/etc/init.d/ksmbd" ]; then
@@ -464,6 +464,17 @@ handle_storage_wol() {
 					fi
 					;;
 				disable)
+					if [ -n "${ARK_ROOT:-}" ]; then
+						uci -q -c "${ARK_ROOT}/etc/config" set equipe_dashboard.ksmbd=feature 2>/dev/null || true
+						uci -q -c "${ARK_ROOT}/etc/config" set equipe_dashboard.ksmbd.user_disabled=1 2>/dev/null || true
+						uci -q -c "${ARK_ROOT}/etc/config" set equipe_dashboard.ksmbd.enabled=0 2>/dev/null || true
+						uci -q -c "${ARK_ROOT}/etc/config" commit equipe_dashboard 2>/dev/null || true
+					else
+						uci -q set equipe_dashboard.ksmbd=feature 2>/dev/null || true
+						uci -q set equipe_dashboard.ksmbd.user_disabled=1 2>/dev/null || true
+						uci -q set equipe_dashboard.ksmbd.enabled=0 2>/dev/null || true
+						uci -q commit equipe_dashboard 2>/dev/null || true
+					fi
 					if [ -x "${ARK_ROOT}/etc/init.d/ksmbd" ]; then
 						"${ARK_ROOT}/etc/init.d/ksmbd" stop >/dev/null 2>&1 || true
 						"${ARK_ROOT}/etc/init.d/ksmbd" disable >/dev/null 2>&1 || true
@@ -578,15 +589,21 @@ handle_storage_wol() {
 					valid_plain "$upass" 64 && [ -n "$upass" ] || { echo "Senha SMB invalida" >&2; return 2; }
 					case "$uperm" in ro|rw) ;; *) uperm="rw" ;; esac
 					if [ -z "$ARK_ROOT" ] && command -v ksmbd.adduser >/dev/null 2>&1; then
-						ksmbd.adduser -a "$uname" -p "$upass" >/dev/null 2>&1 || ksmbd.adduser -u "$uname" -p "$upass" >/dev/null 2>&1 || true
+						if ! printf '%s\n%s\n' "$upass" "$upass" | ksmbd.adduser -a "$uname" >/dev/null 2>&1; then
+							if ! printf '%s\n%s\n' "$upass" "$upass" | ksmbd.adduser -u "$uname" >/dev/null 2>&1; then
+								echo "Falha ao registrar usuario SMB via ksmbd.adduser" >&2
+								return 3
+							fi
+						fi
 						chmod 600 "$db" 2>/dev/null || true
 					else
-						local tmp_db="${ARK_ROOT}/tmp/ksmbdpwd.$$"
+						local tmp_db
+						tmp_db="$(umask 077; mktemp "${ARK_ROOT}/tmp/ksmbdpwd.XXXXXX" 2>/dev/null || printf '%s' "${ARK_ROOT}/tmp/ksmbdpwd.$$")"
 						(
 							umask 077
-							grep -v "^${uname}:" "$db" > "$tmp_db" 2>/dev/null || true
+							awk -F: -v u="$uname" '$1 != u' "$db" > "$tmp_db" 2>/dev/null || true
 							printf '%s:configured\n' "$uname" >> "$tmp_db"
-							mv "$tmp_db" "$db" 2>/dev/null || true
+							mv -f "$tmp_db" "$db" 2>/dev/null || true
 						)
 						chmod 600 "$db" 2>/dev/null || true
 					fi
@@ -596,11 +613,12 @@ handle_storage_wol() {
 					if [ -z "$ARK_ROOT" ] && command -v ksmbd.adduser >/dev/null 2>&1; then
 						ksmbd.adduser -d "$uname" >/dev/null 2>&1 || true
 					fi
-					local tmp_db="${ARK_ROOT}/tmp/ksmbdpwd.$$"
+					local tmp_db
+					tmp_db="$(umask 077; mktemp "${ARK_ROOT}/tmp/ksmbdpwd.XXXXXX" 2>/dev/null || printf '%s' "${ARK_ROOT}/tmp/ksmbdpwd.$$")"
 					(
 						umask 077
-						grep -v "^${uname}:" "$db" > "$tmp_db" 2>/dev/null || true
-						mv "$tmp_db" "$db" 2>/dev/null || true
+						awk -F: -v u="$uname" '$1 != u' "$db" > "$tmp_db" 2>/dev/null || true
+						mv -f "$tmp_db" "$db" 2>/dev/null || true
 					)
 					chmod 600 "$db" 2>/dev/null || true
 					;;
@@ -664,26 +682,32 @@ handle_storage_wol() {
 					ksmbd_status_json
 					;;
 				benchmark)
-					local mp="${ARK_ROOT}/mnt/$bname"
+					local mp=""
 					if [ -r "${ARK_ROOT}/proc/mounts" ] || [ -r /proc/mounts ]; then
-						local found_mp
-						found_mp="$(awk -v d="$dev" '$1 == d {print $2; exit}' "${ARK_ROOT}/proc/mounts" /proc/mounts 2>/dev/null || true)"
-						[ -n "$found_mp" ] && mp="$found_mp"
+						mp="$(awk -v d="$dev" '$1 == d {print $2; exit}' "${ARK_ROOT}/proc/mounts" /proc/mounts 2>/dev/null || true)"
 					fi
 					if [ -n "$ARK_ROOT" ]; then
 						printf '{"status":"ok","device":"%s","write_mbps":"94.5 MB/s","read_mbps":"142.8 MB/s"}\n' "$(json_escape "$dev")"
 						return 0
 					fi
-					[ -d "$mp" ] || { echo "Unidade nao esta montada para benchmark" >&2; return 3; }
+					[ -n "$mp" ] && [ -d "$mp" ] || { echo "Unidade nao esta montada para benchmark" >&2; return 3; }
 					local tf="$mp/.ark_bench_$$.tmp"
 					local t1 t2 w_sec r_sec w_mbps r_mbps
 					t1="$(date +%s)"
-					dd if=/dev/zero of="$tf" bs=1M count=32 conv=fsync >/dev/null 2>&1 || true
+					if ! dd if=/dev/zero of="$tf" bs=1M count=32 conv=fsync >/dev/null 2>&1; then
+						rm -f "$tf" 2>/dev/null || true
+						echo "Falha ao gravar arquivo de benchmark na unidade" >&2
+						return 3
+					fi
 					t2="$(date +%s)"
 					w_sec=$((t2 - t1)); [ "$w_sec" -le 0 ] && w_sec=1
 					w_mbps="$((32 / w_sec)) MB/s"
 					t1="$(date +%s)"
-					dd if="$tf" of=/dev/null bs=1M count=32 >/dev/null 2>&1 || true
+					if ! dd if="$tf" of=/dev/null bs=1M count=32 >/dev/null 2>&1; then
+						rm -f "$tf" 2>/dev/null || true
+						echo "Falha ao ler arquivo de benchmark na unidade" >&2
+						return 3
+					fi
 					t2="$(date +%s)"
 					r_sec=$((t2 - t1)); [ "$r_sec" -le 0 ] && r_sec=1
 					r_mbps="$((32 / r_sec)) MB/s"
@@ -695,13 +719,21 @@ handle_storage_wol() {
 						printf '{"status":"ok","device":"%s","output":"Verificacao de integridade concluida: 0 erros encontrados."}\n' "$(json_escape "$dev")"
 						return 0
 					fi
-					local detected_fs=""
+					local detected_fs="" was_mounted=0
 					detected_fs="$(awk -v d="$dev" '$1 == d {print $3; exit}' /proc/mounts 2>/dev/null || true)"
+					[ -n "$detected_fs" ] && was_mounted=1
 					if [ -z "$detected_fs" ] && command -v blkid >/dev/null 2>&1; then
 						detected_fs="$(blkid -s TYPE -o value "$dev" 2>/dev/null || true)"
 					fi
+					[ -x /etc/init.d/ksmbd ] && /etc/init.d/ksmbd stop >/dev/null 2>&1 || true
 					sync
-					umount "$dev" 2>/dev/null || true
+					if [ "$was_mounted" = "1" ] && awk -v d="$dev" '$1 == d {found=1} END {exit !found}' /proc/mounts 2>/dev/null; then
+						if ! umount "$dev" 2>/dev/null; then
+							[ -x /etc/init.d/ksmbd ] && /etc/init.d/ksmbd start >/dev/null 2>&1 || true
+							echo "Unidade em uso; nao foi possivel desmontar com seguranca para fsck" >&2
+							return 3
+						fi
+					fi
 					local out=""
 					case "$detected_fs" in
 						ext2|ext3|ext4)
@@ -713,7 +745,7 @@ handle_storage_wol() {
 							;;
 						exfat)
 							if command -v fsck.exfat >/dev/null 2>&1; then
-								out="$(fsck.exfat -r "$dev" 2>&1 || true)"
+								out="$(fsck.exfat -p "$dev" 2>&1 || true)"
 							else
 								out="fsck.exfat nao instalado para verificar exFAT."
 							fi
@@ -732,6 +764,7 @@ handle_storage_wol() {
 					mkdir -p "/mnt/$bname" 2>/dev/null || true
 					mount -o rw,umask=000 "$dev" "/mnt/$bname" 2>/dev/null || mount "$dev" "/mnt/$bname" 2>/dev/null || true
 					ksmbd_sync_shares
+					[ -x /etc/init.d/ksmbd ] && /etc/init.d/ksmbd start >/dev/null 2>&1 || true
 					printf '{"status":"ok","device":"%s","output":"%s"}\n' "$(json_escape "$dev")" "$(json_escape "$out")"
 					;;
 				format-prepare)
@@ -846,7 +879,12 @@ handle_storage_wol() {
 			dev_sec="device_$(printf '%s' "$mac" | tr 'a-f' 'A-F' | tr -d ':')"
 			mkdir -p "${ARK_ROOT}/etc/config" 2>/dev/null || true
 			touch "${ARK_ROOT}/etc/config/equipe_devices" 2>/dev/null || true
-			uci -q delete "equipe_devices.dev_${suf}" 2>/dev/null || true
+			# Clean only legacy WoL keys on dev_${suf}; preserve all other device settings
+			uci -q delete "equipe_devices.dev_${suf}.wol_favorite" 2>/dev/null || true
+			uci -q delete "equipe_devices.dev_${suf}.wol_enabled" 2>/dev/null || true
+			uci -q delete "equipe_devices.dev_${suf}.wol_mac" 2>/dev/null || true
+			uci -q delete "equipe_devices.dev_${suf}.wol_ip" 2>/dev/null || true
+			uci -q delete "equipe_devices.dev_${suf}.wol_iface" 2>/dev/null || true
 			uci -q set "equipe_devices.${dev_sec}=device"
 			uci -q set "equipe_devices.${dev_sec}.mac=$mac"
 			uci -q set "equipe_devices.${dev_sec}.name=$name"
@@ -863,6 +901,10 @@ handle_storage_wol() {
 			suf="$(device_suffix "$mac")"
 			dev_sec="device_$(printf '%s' "$mac" | tr 'a-f' 'A-F' | tr -d ':')"
 			uci -q delete "equipe_devices.dev_${suf}.wol_favorite" 2>/dev/null || true
+			uci -q delete "equipe_devices.dev_${suf}.wol_enabled" 2>/dev/null || true
+			uci -q delete "equipe_devices.dev_${suf}.wol_mac" 2>/dev/null || true
+			uci -q delete "equipe_devices.dev_${suf}.wol_ip" 2>/dev/null || true
+			uci -q delete "equipe_devices.dev_${suf}.wol_iface" 2>/dev/null || true
 			uci -q set "equipe_devices.${dev_sec}.wol_favorite=0" 2>/dev/null || true
 			uci -q commit equipe_devices 2>/dev/null || true
 			wol_status_json

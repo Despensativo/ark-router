@@ -630,7 +630,7 @@ config dhcp 'lan'
 	option ra 'server'
 """)
 
-    def run_control(self, *args):
+    def run_control(self, *args, env_extra=None):
         env = os.environ.copy()
         env["PATH"] = self.bin_dir + os.pathsep + env.get("PATH", "")
         env["UCI_CONFIG_DIR"] = self.etc_config
@@ -638,6 +638,8 @@ config dhcp 'lan'
         env["ARK_LIB_DIR"] = _CACHED_ARK_LIB_DIR
         if _UCI_SOCK_PATH:
             env["ARK_MOCK_SOCK"] = _UCI_SOCK_PATH
+        if env_extra:
+            env.update(env_extra)
         
         sh_bin = "sh"
         for candidate in [r"C:\Program Files\Git\bin\sh.exe", r"C:\Program Files\Git\bin\bash.exe", "sh", "bash"]:
@@ -659,7 +661,7 @@ config dhcp 'lan'
         )
         return proc
 
-    def run_sh(self, script_str):
+    def run_sh(self, script_str, env_extra=None):
         env = os.environ.copy()
         env["PATH"] = self.bin_dir + os.pathsep + env.get("PATH", "")
         env["UCI_CONFIG_DIR"] = self.etc_config
@@ -667,6 +669,8 @@ config dhcp 'lan'
         env["ARK_LIB_DIR"] = _CACHED_ARK_LIB_DIR
         if _UCI_SOCK_PATH:
             env["ARK_MOCK_SOCK"] = _UCI_SOCK_PATH
+        if env_extra:
+            env.update(env_extra)
         
         sh_bin = "sh"
         for candidate in [r"C:\Program Files\Git\bin\sh.exe", r"C:\Program Files\Git\bin\bash.exe", "sh", "bash"]:
@@ -695,68 +699,9 @@ config dhcp 'lan'
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
 
-def _install_parallel_unittest_runner() -> None:
-    if os.environ.get("ARK_SERIAL_TESTS") == "1":
-        return
-    try:
-        import unittest
-        import concurrent.futures
-
-        orig_suite_run = unittest.TestSuite.run
-
-        def _flatten_cases(suite) -> list:
-            cases = []
-            for item in suite:
-                if isinstance(item, unittest.TestSuite):
-                    cases.extend(_flatten_cases(item))
-                else:
-                    cases.append(item)
-            return cases
-
-        def _parallel_suite_run(self, result, debug=False):
-            if debug or getattr(result, "_ark_in_parallel", False):
-                return orig_suite_run(self, result, debug)
-            cases = _flatten_cases(self)
-            if len(cases) < 4:
-                return orig_suite_run(self, result, debug)
-
-            _ensure_fast_runtime()
-            setattr(result, "_ark_in_parallel", True)
-            workers = min(8, (os.cpu_count() or 4), len(cases))
-
-            def _run_case(tc):
-                sub_res = unittest.TestResult()
-                setattr(sub_res, "_ark_in_parallel", True)
-                tc.run(sub_res)
-                return tc, sub_res
-
-            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-                sub_results = list(pool.map(_run_case, cases))
-
-            stream = getattr(result, "stream", None)
-            show_all = getattr(result, "showAll", False)
-            dots = getattr(result, "dots", False)
-
-            for tc, sr in sub_results:
-                result.testsRun += sr.testsRun
-                result.failures.extend(sr.failures)
-                result.errors.extend(sr.errors)
-                result.skipped.extend(sr.skipped)
-                if stream is not None:
-                    if show_all:
-                        status_str = "ok" if sr.wasSuccessful() else ("FAIL" if sr.failures else "ERROR")
-                        stream.writeln(f"{tc} ... {status_str}")
-                    elif dots:
-                        stream.write("." if sr.wasSuccessful() else ("F" if sr.failures else "E"))
-                        stream.flush()
-            return result
-
-        unittest.TestSuite.run = _parallel_suite_run  # type: ignore[method-assign]
-    except Exception:
-        pass
-
-
-_install_parallel_unittest_runner()
+# L7-P0-32: Preserve standard unittest.TestSuite.run semantics so setUpClass/tearDownClass,
+# setUpModule/tearDownModule, expectedFailures, unexpectedSuccesses, os.environ and /tmp
+# remain deterministic and free of intra-process ThreadPoolExecutor data races.
 
 if __name__ == "__main__":
     sb = RouterSandbox()

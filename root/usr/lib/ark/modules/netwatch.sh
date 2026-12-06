@@ -308,8 +308,8 @@ _netwatch_resolve_wan() {
 	local req_iface="$1"
 	local nw_wan_iface="" nw_l3_dev="" nw_phys_dev="" nw_wan_ip="" nw_wan_uptime="0" nw_gw_ip=""
 	local ubus_json cand dev
-	if [ -f "${ARK_ROOT:-}/tmp/ark_netwatch_mock_env.sh" ]; then
-		. "${ARK_ROOT:-}/tmp/ark_netwatch_mock_env.sh"
+	if [ -n "${ARK_ROOT:-}" ] && [ -f "${ARK_ROOT}/tmp/ark_netwatch_mock_env.sh" ]; then
+		. "${ARK_ROOT}/tmp/ark_netwatch_mock_env.sh"
 		printf '%s|%s|%s|%s|%s|%s\n' \
 			"${nw_wan_iface-wan}" "${nw_l3_dev-eth1}" "${nw_phys_dev-eth1}" \
 			"${nw_wan_ip-198.51.100.2}" "${nw_wan_uptime-120}" "${nw_gw_ip-192.168.18.1}"
@@ -373,8 +373,8 @@ _netwatch_probe_icmp() {
 	local host="$1"
 	local bind_dev="$2"
 	local out rtt ttl
-	if [ -x "${ARK_ROOT:-}/tmp/ark_mock_icmp_probe" ]; then
-		"${ARK_ROOT:-}/tmp/ark_mock_icmp_probe" "$host" "$bind_dev"
+	if [ -n "${ARK_ROOT:-}" ] && [ -x "${ARK_ROOT}/tmp/ark_mock_icmp_probe" ]; then
+		"${ARK_ROOT}/tmp/ark_mock_icmp_probe" "$host" "$bind_dev"
 		return $?
 	fi
 	if [ -n "$bind_dev" ] && { [ -n "${ARK_ROOT:-}" ] || [ -d "/sys/class/net/$bind_dev" ]; }; then
@@ -427,8 +427,8 @@ _netwatch_probe_udp() {
 	local port="$2"
 	local bind_dev="$3"
 	local uc_res out t0 t1 ms rtt tr_line
-	if [ -x "${ARK_ROOT:-}/tmp/ark_mock_udp_probe" ]; then
-		"${ARK_ROOT:-}/tmp/ark_mock_udp_probe" "$host" "$port" "$bind_dev"
+	if [ -n "${ARK_ROOT:-}" ] && [ -x "${ARK_ROOT}/tmp/ark_mock_udp_probe" ]; then
+		"${ARK_ROOT}/tmp/ark_mock_udp_probe" "$host" "$port" "$bind_dev"
 		return $?
 	fi
 
@@ -472,15 +472,16 @@ _netwatch_probe_udp() {
 				}
 				exit(42);
 			}
-			let addrs = socket.addrinfo(host, "" + port, { family: socket.AF_INET, socktype: socket.SOCK_DGRAM });
-			if (!addrs || !length(addrs)) { printf("DOWN|0|DNS_ERR\n"); exit(1); }
-			let s = socket.create(socket.AF_INET, socket.SOCK_DGRAM);
+			let fam = (index(host, ":") >= 0) ? socket.AF_INET6 : socket.AF_INET;
+			let addrs = socket.addrinfo(host, "" + port, { family: fam, socktype: socket.SOCK_DGRAM });
+			if (!addrs || !length(addrs) || !addrs[0].addr) { printf("DOWN|0|DNS_ERR\n"); exit(1); }
+			let s = socket.create(addrs[0].family || fam, socket.SOCK_DGRAM);
 			if (!s) { printf("DOWN|0|SOCK_ERR\n"); exit(1); }
 			if (dev && socket.SOL_SOCKET && socket.SO_BINDTODEVICE) {
 				try { s.setopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, dev); } catch(e) {}
 			}
 			let t0 = clock(true);
-			if (s.connect(addrs[0]) != true) { s.close(); printf("DOWN|0|CONN_ERR\n"); exit(1); }
+			if (s.connect(addrs[0].addr) != true) { s.close(); printf("DOWN|0|CONN_ERR\n"); exit(1); }
 			let pkt = "";
 			if (port == 53) {
 				let tx = (t0[1] >> 8) & 65535;
@@ -494,7 +495,7 @@ _netwatch_probe_udp() {
 			} else {
 				pkt = "ARK_PROBE|" + t0[0] + "|" + t0[1];
 			}
-			s.send(pkt);
+			if (s.send(pkt) <= 0) { s.close(); printf("DOWN|0|SEND_ERR\n"); exit(1); }
 			let ready = socket.poll(900, [s, socket.POLLIN]);
 			let t1 = clock(true);
 			let ms = ((t1[0] - t0[0]) * 1000.0) + ((t1[1] - t0[1]) / 1000000.0);
@@ -588,9 +589,9 @@ _netwatch_read_wan_counters() {
 	local phys_dev="$2"
 	local rx=0 tx=0 car=1 car_chg=0 crc=0 drop=0 spd=1000
 	local d
-	if [ -f "${ARK_ROOT:-}/tmp/ark_netwatch_mock_env.sh" ]; then
+	if [ -n "${ARK_ROOT:-}" ] && [ -f "${ARK_ROOT}/tmp/ark_netwatch_mock_env.sh" ]; then
 		local nw_rx_bytes nw_tx_bytes nw_carrier nw_carrier_changes nw_rx_crc_errors nw_rx_dropped nw_link_speed
-		. "${ARK_ROOT:-}/tmp/ark_netwatch_mock_env.sh"
+		. "${ARK_ROOT}/tmp/ark_netwatch_mock_env.sh"
 		printf '%s|%s|%s|%s|%s|%s|%s\n' \
 			"${nw_rx_bytes:-0}" "${nw_tx_bytes:-0}" "${nw_carrier:-1}" \
 			"${nw_carrier_changes:-0}" "${nw_rx_crc_errors:-0}" "${nw_rx_dropped:-0}" "${nw_link_speed:-1000}"
@@ -630,9 +631,9 @@ _netwatch_read_wan_counters() {
 _netwatch_sqm_limits_kbps() {
 	local wan_iface="$1"
 	local dl=0 ul=0 sec en iface_cfg
-	if [ -f "${ARK_ROOT:-}/tmp/ark_netwatch_mock_env.sh" ]; then
+	if [ -n "${ARK_ROOT:-}" ] && [ -f "${ARK_ROOT}/tmp/ark_netwatch_mock_env.sh" ]; then
 		local nw_sqm_dl_kbps nw_sqm_ul_kbps
-		. "${ARK_ROOT:-}/tmp/ark_netwatch_mock_env.sh"
+		. "${ARK_ROOT}/tmp/ark_netwatch_mock_env.sh"
 		printf '%s|%s\n' "${nw_sqm_dl_kbps:-0}" "${nw_sqm_ul_kbps:-0}"
 		return 0
 	fi
@@ -673,8 +674,8 @@ _netwatch_run_ondrop_trace() {
 	local ram_dir="$3"
 	local out_file="${ram_dir}/last_trace.txt"
 	local out last_hop
-	if [ -x "${ARK_ROOT:-}/tmp/ark_mock_traceroute" ]; then
-		out="$("${ARK_ROOT:-}/tmp/ark_mock_traceroute" "$host" "$bind_dev" 2>/dev/null || true)"
+	if [ -n "${ARK_ROOT:-}" ] && [ -x "${ARK_ROOT}/tmp/ark_mock_traceroute" ]; then
+		out="$("${ARK_ROOT}/tmp/ark_mock_traceroute" "$host" "$bind_dev" 2>/dev/null || true)"
 		printf '%s\n' "$out" | head -c 240 > "$out_file"
 		return 0
 	fi
@@ -1473,7 +1474,7 @@ EOF
 						if [ $((now - last_tr_ts)) -ge 600 ]; then
 							printf '%s\n' "$now" > "${state_dir}/last_trace.ts"
 							tr_target="$(printf '%s' "$targets_raw" | cut -d';' -f1 | cut -d'|' -f1)"
-							if [ -x "${ARK_ROOT:-}/tmp/ark_mock_traceroute" ]; then
+							if [ -n "${ARK_ROOT:-}" ] && [ -x "${ARK_ROOT}/tmp/ark_mock_traceroute" ]; then
 								_netwatch_run_ondrop_trace "$tr_target" "$l3_dev" "$ram_dir"
 							else
 								(_netwatch_run_ondrop_trace "$tr_target" "$l3_dev" "$ram_dir") </dev/null >/dev/null 2>&1 &

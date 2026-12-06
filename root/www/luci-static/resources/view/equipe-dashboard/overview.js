@@ -104,20 +104,27 @@ if (typeof window !== 'undefined') {
 	window.dashboardLanguage = dashboardLanguage;
 }
 
-const EN = (typeof window !== 'undefined' && window.ARK_I18N_EN) || {};
-const ES = (typeof window !== 'undefined' && window.ARK_I18N_ES) || {};
+const EN = Object.assign(Object.create(null), (typeof window !== 'undefined' && window.ARK_I18N_EN) || {});
+const ES = Object.assign(Object.create(null), (typeof window !== 'undefined' && window.ARK_I18N_ES) || {});
+
+function arkI18nLookup(dict, key) {
+	if (!dict || key == null) return undefined;
+	if (!Object.prototype.hasOwnProperty.call(dict, key)) return undefined;
+	const val = dict[key];
+	return typeof val === 'string' && val ? val : undefined;
+}
 
 function loadDashboardLanguage(lang) {
 	if (!lang) lang = 'pt-br';
 	dashboardLanguage = lang;
 	if (typeof window !== 'undefined') window.dashboardLanguage = lang;
 	if (lang === 'pt-br') return Promise.resolve();
-	if (lang === 'en' && window.ARK_I18N_EN && Object.keys(window.ARK_I18N_EN).length > 0) {
+	if (lang === 'en' && typeof window !== 'undefined' && window.ARK_I18N_EN && Object.keys(window.ARK_I18N_EN).length > 0) {
 		Object.assign(EN, window.ARK_I18N_EN);
 		if (typeof translateTree === 'function' && typeof document !== 'undefined' && document.body) translateTree(document.body);
 		return Promise.resolve();
 	}
-	if (lang === 'es' && window.ARK_I18N_ES && Object.keys(window.ARK_I18N_ES).length > 0) {
+	if (lang === 'es' && typeof window !== 'undefined' && window.ARK_I18N_ES && Object.keys(window.ARK_I18N_ES).length > 0) {
 		Object.assign(ES, window.ARK_I18N_ES);
 		if (typeof translateTree === 'function' && typeof document !== 'undefined' && document.body) translateTree(document.body);
 		return Promise.resolve();
@@ -127,7 +134,7 @@ function loadDashboardLanguage(lang) {
 		if (typeof document === 'undefined') return resolve();
 		const s = document.createElement('script');
 		s.type = 'text/javascript';
-		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (window.ARK_BUILD_VERSION || '2.2.31'));
+		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' ? (window.ARK_BUILD_VERSION || '2.2.31') : '2.2.31'));
 		s.src = L.resource('view/equipe-dashboard/i18n.' + targetLang + '.js') + '?v=' + ver;
 		s.onload = function() {
 			if (targetLang === 'en' && window.ARK_I18N_EN) Object.assign(EN, window.ARK_I18N_EN);
@@ -211,6 +218,12 @@ function arkEscapeHtml(val){
 		.replace(/"/g, '&quot;')
 		.replace(/'/g, '&#39;');
 }
+function _arkDictLookup(dict, key) {
+	if (typeof arkI18nLookup === 'function') return arkI18nLookup(dict, key);
+	if (!dict || key == null || !Object.prototype.hasOwnProperty.call(dict, key)) return undefined;
+	const v = dict[key];
+	return typeof v === 'string' && v ? v : undefined;
+}
 function translateText(value){
 	let s=String(value==null?'':value);
 	if (dashboardLanguage === 'pt-br' || !s) return s;
@@ -229,11 +242,12 @@ function translateText(value){
 	const normTrimmed = trimmed.replace(/\u2011/g, '-');
 
 	if (dashboardLanguage === 'en') {
-		if (EN[s]) return EN[s];
-		if (EN[trimmed]) return lead + EN[trimmed] + trail;
-		if (EN[normTrimmed]) return lead + EN[normTrimmed] + trail;
-		if (iconPrefix && EN[coreText]) return lead + iconPrefix + EN[coreText] + trail;
-		if (iconPrefix && EN[normCore]) return lead + iconPrefix + EN[normCore] + trail;
+		let hit;
+		if ((hit = _arkDictLookup(EN, s))) return hit;
+		if ((hit = _arkDictLookup(EN, trimmed))) return lead + hit + trail;
+		if ((hit = _arkDictLookup(EN, normTrimmed))) return lead + hit + trail;
+		if (iconPrefix && (hit = _arkDictLookup(EN, coreText))) return lead + iconPrefix + hit + trail;
+		if (iconPrefix && (hit = _arkDictLookup(EN, normCore))) return lead + iconPrefix + hit + trail;
 		s=s.replace(/^Total recebido: /,'Total received: ').replace(/^Total enviado: /,'Total sent: ').replace(/^Pico /,'Peak ').replace(/ amostras • /,' samples • ').replace(/ amostra • /,' sample • ').replace(/ até agora$/,' to now');
 		s=s.replace(/ conectado(s)?$/,' connected').replace(/ conectado(s)? no Wi-Fi$/,' connected on Wi-Fi').replace(/ neste ponto • /,' on this node • ').replace(/ na rede$/,' on network').replace(/ no Wi-Fi$/,' on Wi-Fi').replace(/Canal /g,'Channel ').replace(/ • automático/g,' • automatic').replace(/ • manual/g,' • manual').replace(/ • ocupação /g,' • occupancy ').replace(/^Ruído:/,'Noise:').replace(/ visitantes$/,' guests').replace(/ ATIVA$/,' ACTIVE').replace(/ ATIVAS$/,' ACTIVE');
 		s=s.replace(/^Ligado • /,'On • ').replace(/^Desligado • /,'Off • ').replace(/ canais definidos manualmente/,' manually selected channels').replace(/ o roteador escolhe os canais/,' the router selects channels');
@@ -265,11 +279,12 @@ function translateText(value){
 		return s;
 	}
 	if (dashboardLanguage === 'es') {
-		if (ES[s]) return ES[s];
-		if (ES[trimmed]) return lead + ES[trimmed] + trail;
-		if (ES[normTrimmed]) return lead + ES[normTrimmed] + trail;
-		if (iconPrefix && ES[coreText]) return lead + iconPrefix + ES[coreText] + trail;
-		if (iconPrefix && ES[normCore]) return lead + iconPrefix + ES[normCore] + trail;
+		let hit;
+		if ((hit = _arkDictLookup(ES, s))) return hit;
+		if ((hit = _arkDictLookup(ES, trimmed))) return lead + hit + trail;
+		if ((hit = _arkDictLookup(ES, normTrimmed))) return lead + hit + trail;
+		if (iconPrefix && (hit = _arkDictLookup(ES, coreText))) return lead + iconPrefix + hit + trail;
+		if (iconPrefix && (hit = _arkDictLookup(ES, normCore))) return lead + iconPrefix + hit + trail;
 		s=s.replace(/^Total recebido: /,'Total recibido: ').replace(/^Total enviado: /,'Total enviado: ').replace(/^Pico /,'Pico ').replace(/ amostras • /,' muestras • ').replace(/ amostra • /,' muestra • ').replace(/ até agora$/,' hasta ahora');
 		s=s.replace(/ conectado(s)?$/,' conectado(s)').replace(/ conectado(s)? no Wi-Fi$/,' conectado(s) en Wi-Fi').replace(/ neste ponto • /,' en este nodo • ').replace(/ na rede$/,' en red').replace(/ no Wi-Fi$/,' en Wi-Fi').replace(/Canal /g,'Canal ').replace(/ • automático/g,' • automático').replace(/ • manual/g,' • manual').replace(/ • ocupação /g,' • ocupación ').replace(/^Ruído:/,'Ruido:').replace(/ visitantes$/,' invitados').replace(/ ATIVA$/,' ACTIVA').replace(/ ATIVAS$/,' ACTIVAS');
 		s=s.replace(/^Ligado • /,'Encendido • ').replace(/^Desligado • /,'Apagado • ').replace(/ canais definidos manualmente/,' canales seleccionados manualmente').replace(/ o roteador escolhe os canais/,' el router elige los canales');
@@ -324,7 +339,7 @@ function translateAttributes(el){
 function translateTree(root){
 	if(dashboardLanguage==='pt-br'||!root)return;
 	if(root.nodeType===Node.TEXT_NODE){
-		if(!root.parentNode||!/^(SCRIPT|STYLE|CODE)$/.test(root.parentNode.nodeName)){
+		if(!root.parentNode||!/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(root.parentNode.nodeName)){
 			const v=translateText(root.nodeValue);
 			if(v!==root.nodeValue)root.nodeValue=v;
 		}
@@ -333,14 +348,14 @@ function translateTree(root){
 	if(root.nodeType===Node.ELEMENT_NODE){
 		translateAttributes(root);
 		if(root.querySelectorAll){
-			const tagged=root.querySelectorAll('[title],[placeholder],[aria-label]');
+			const tagged=root.querySelectorAll('[title],[placeholder],[aria-label],input[type="button"],input[type="submit"],input[type="reset"]');
 			for(let i=0;i<tagged.length;i++)translateAttributes(tagged[i]);
 		}
 	}
 	const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
 	let n;
 	while((n=walker.nextNode())){
-		if(n.parentNode&&/^(SCRIPT|STYLE|CODE)$/.test(n.parentNode.nodeName))continue;
+		if(n.parentNode&&/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(n.parentNode.nodeName))continue;
 		const v=translateText(n.nodeValue);
 		if(v!==n.nodeValue)n.nodeValue=v;
 	}
@@ -353,6 +368,7 @@ function enableTranslation(){
 		records.forEach(function(r){
 			r.addedNodes.forEach(function(n){translateTree(n);});
 			if(r.type==='characterData'&&r.target){
+				if(r.target.parentNode&&/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(r.target.parentNode.nodeName))return;
 				const v=translateText(r.target.nodeValue);
 				if(v!==r.target.nodeValue)r.target.nodeValue=v;
 			}
@@ -463,11 +479,17 @@ function isPollingSuppressed() {
 function forceReleaseMutationLock(reason) {
 	if (typeof window === 'undefined' || !window._arkTxState) return;
 	const st = window._arkTxState;
+	const now = Date.now();
 	st.activeCount = 0;
 	st.currentCmd = null;
 	st.startedAt = 0;
 	st.reloadPending = false;
-	st.cooldownUntil = Date.now() + 800;
+	// L6A-P1-04: preservar cooldown ativo de mutacao real (nao sobrescrever nem estender)
+	if (!st.cooldownUntil || st.cooldownUntil <= now) {
+		if (reason && reason !== 'completed' && reason !== 'manual_escape') {
+			st.cooldownUntil = now + 800;
+		}
+	}
 	if (st.watchdogTimer) { window.clearTimeout(st.watchdogTimer); st.watchdogTimer = null; }
 	if (st.escapeTimer) { window.clearTimeout(st.escapeTimer); st.escapeTimer = null; }
 	if (typeof document !== 'undefined' && document.body) {
@@ -492,10 +514,11 @@ function classifyArkMutation(cmd, args) {
 	}
 	if (
 		!act ||
-		/(-status|-status-.*|-get|-list|-check|-audit|-info|-discover|-fingerprints|-stations|-processes|-logs|-log|-telemetry|-qr)$/.test(act) ||
+		/(-status|-status-.*|-get|-list|-check|-audit|-info|-discover|-fingerprints|-stations|-processes|-logs|-log|-telemetry|-qr|-stage)$/.test(act) ||
 		/^(features|fast-targets|doctor-run|card-state-save|starlink-telemetry|autowan-can-convert|autowan-can-convert-wan|speedify-user|led-detect-topology|led-calibrate-curves|update-wan-led|update-led-alert|nat-stun-probe)$/.test(act) ||
 		/^netwatch-(status|history|export|probe-once|start|stop|clear|config-set|flush)$/.test(act) ||
 		/^speedtest-(status|result|start|stop)$/.test(act) ||
+		(act === 'ksmbd-disk-action' && sub === 'format-prepare') ||
 		/^(status|get|list|check|scan|discover|audit|info)$/.test(sub)
 	) {
 		return { readOnly: true };
@@ -808,15 +831,14 @@ function checkControlResult(res, fallbackErrorMsg) {
 		throw new Error((fallbackErrorMsg ? fallbackErrorMsg + ': ' : '') + detail);
 	}
 	if (typeof res.stdout === 'string' && res.stdout.trim().charAt(0) === '{') {
+		let parsed = null;
 		try {
-			const j = JSON.parse(res.stdout.trim());
-			if (j && (j.ok === false || j.status === 'error' || j.error)) {
-				throw new Error(j.error || j.message || fallbackErrorMsg || 'Erro retornado pelo roteador.');
-			}
-		} catch(e) {
-			if (e.message && (e.message.indexOf('Erro retornado') !== -1 || (fallbackErrorMsg && e.message.indexOf(fallbackErrorMsg) !== -1))) {
-				throw e;
-			}
+			parsed = JSON.parse(res.stdout.trim());
+		} catch (e) {
+			parsed = null;
+		}
+		if (parsed && (parsed.ok === false || parsed.status === 'error' || parsed.error)) {
+			throw new Error(parsed.error || parsed.message || fallbackErrorMsg || 'Erro retornado pelo roteador.');
 		}
 	}
 	return res;
@@ -1131,7 +1153,7 @@ function isSatelliteOrAp(data) {
 	const globalCaps = (typeof window !== 'undefined' && (window.EQUIPE_CAPABILITIES || window._arkCapabilities)) || null;
 	if (!data && globalCaps) {
 		if (globalCaps.role === 'master' || globalCaps.role === 'primary' || globalCaps.role === 'gateway' || globalCaps.network_mode === 'router') return false;
-		if (globalCaps.role === 'secondary' || globalCaps.role === 'satellite' || globalCaps.role === 'hub' || globalCaps.network_mode === 'ap' || globalCaps.network_mode === 'hub') return true;
+		if (globalCaps.role === 'secondary' || globalCaps.role === 'satellite' || globalCaps.role === 'hub' || globalCaps.network_mode === 'ap' || globalCaps.network_mode === 'hub' || globalCaps.operation_profile === 'ap' || globalCaps.operation_profile === 'hub' || globalCaps.operation_profile === 'satellite') return true;
 	}
 	if (!data) return false;
 	const dashboardCfg = values((data || {}).equipeDashboardConfig || (data || {}).dashboardConfig);
@@ -1141,6 +1163,8 @@ function isSatelliteOrAp(data) {
 	const dashNetMode = (dashboardCfg.main && dashboardCfg.main.network_mode) || (dashboardCfg.general && dashboardCfg.general.network_mode) || '';
 	if (dashNetMode === 'router') return false;
 	if (dashNetMode === 'ap' || dashNetMode === 'hub') return true;
+	const dashOpProfile = (dashboardCfg.main && dashboardCfg.main.operation_profile) || (dashboardCfg.general && dashboardCfg.general.operation_profile) || '';
+	if (dashOpProfile === 'ap' || dashOpProfile === 'hub' || dashOpProfile === 'satellite') return true;
 	const netCfg = values((data || {}).networkConfig);
 	if (netCfg && netCfg.general && netCfg.general.network_mode === 'router') return false;
 	if (netCfg && netCfg.general && (netCfg.general.network_mode === 'ap' || netCfg.general.network_mode === 'hub')) return true;
@@ -1148,14 +1172,15 @@ function isSatelliteOrAp(data) {
 	if (lanStatus && typeof lanStatus.stdout === 'string') {
 		try { lanStatus = JSON.parse(lanStatus.stdout); } catch(e) {}
 	}
-	if (lanStatus && (lanStatus.dhcp_disabled || lanStatus.mode === 'ap' || lanStatus.mode === 'hub') && lanStatus.gateway) return true;
-	const dhcpCfg = values((data || {}).dhcpLeasesConfig || (data || {}).dhcp);
+	const lanGw = (lanStatus && lanStatus.gateway) || (netCfg && netCfg.lan && netCfg.lan.gateway) || '';
+	if (lanStatus && (lanStatus.network_mode === 'ap' || lanStatus.network_mode === 'hub' || lanStatus.mode === 'ap' || lanStatus.mode === 'hub')) return true;
+	if (lanStatus && (lanStatus.dhcp_disabled || lanStatus.dhcp_enabled === false) && lanGw) return true;
+	const dhcpCfg = values((data || {}).dhcpConfig || (data || {}).dhcpLeasesConfig || (data || {}).dhcp);
 	const dhcpLanIgnore = dhcpCfg && dhcpCfg.lan && String(dhcpCfg.lan.ignore) === '1';
-	const lanGw = netCfg && netCfg.lan && netCfg.lan.gateway;
 	if (dhcpLanIgnore && lanGw) return true;
 	if (globalCaps) {
 		if (globalCaps.role === 'master' || globalCaps.role === 'primary' || globalCaps.role === 'gateway' || globalCaps.network_mode === 'router') return false;
-		if (globalCaps.role === 'secondary' || globalCaps.role === 'satellite' || globalCaps.role === 'ap' || globalCaps.role === 'hub' || globalCaps.network_mode === 'ap' || globalCaps.network_mode === 'hub') return true;
+		if (globalCaps.role === 'secondary' || globalCaps.role === 'satellite' || globalCaps.role === 'ap' || globalCaps.role === 'hub' || globalCaps.network_mode === 'ap' || globalCaps.network_mode === 'hub' || globalCaps.operation_profile === 'ap' || globalCaps.operation_profile === 'hub' || globalCaps.operation_profile === 'satellite') return true;
 	}
 	return false;
 }
@@ -1427,24 +1452,34 @@ function assocMap(groups) {
 				const mhz = rx.mhz || tx.mhz || 0;
 				const isVht = !!(rx.vht || tx.vht);
 				const isHeWide = !!((rx.he || tx.he) && mhz >= 80);
-				const is6gMhz = (mhz === 320);
+				const freq = Number(meta.frequency || meta.freq || (g && (g.frequency || g.freq)) || r.frequency || r.freq || 0);
+				const is6gFreq = (freq === 5935 || (freq >= 5955 && freq <= 7115));
+				const is5gFreq = (freq >= 5000 && freq <= 5900);
+				const is2gFreq = (freq >= 2400 && freq <= 2500);
+				const is6gMhz = (mhz === 320) || is6gFreq;
 				const ifLower = ifname.toLowerCase();
 
 				let detectedBand = meta.band || '';
-				if (!detectedBand) {
+				if (is6gFreq) {
+					detectedBand = '6g';
+				} else if (!detectedBand) {
 					if (is6gMhz || ifLower.indexOf('phy2') >= 0 || ifLower.indexOf('radio2') >= 0 || ifLower.indexOf('6g') >= 0) {
 						detectedBand = '6g';
-					} else if (mhz >= 80 || isVht || isHeWide || ifLower.indexOf('phy1') >= 0 || ifLower.indexOf('radio1') >= 0 || ifLower.indexOf('5g') >= 0 || ifLower.indexOf('wlan1') >= 0) {
+					} else if (is5gFreq || mhz >= 80 || isVht || isHeWide || ifLower.indexOf('phy1') >= 0 || ifLower.indexOf('radio1') >= 0 || ifLower.indexOf('5g') >= 0 || ifLower.indexOf('wlan1') >= 0) {
 						detectedBand = '5g';
-					} else if (ifLower.indexOf('phy0') >= 0 || ifLower.indexOf('radio0') >= 0 || ifLower.indexOf('2g') >= 0 || ifLower.indexOf('wlan0') >= 0) {
+					} else if (is2gFreq || ifLower.indexOf('phy0') >= 0 || ifLower.indexOf('radio0') >= 0 || ifLower.indexOf('2g') >= 0 || ifLower.indexOf('wlan0') >= 0) {
 						detectedBand = '2g';
 					}
 				}
-				if (mhz >= 80 || isVht || (isHeWide && detectedBand !== '6g')) {
-					detectedBand = (is6gMhz ? '6g' : '5g');
+				if (detectedBand !== '6g') {
+					if (is6gMhz) {
+						detectedBand = '6g';
+					} else if (!is2gFreq && (mhz >= 80 || isVht || isHeWide)) {
+						detectedBand = '5g';
+					}
 				}
 
-				const bandLabel = meta.bandLabel || (detectedBand === '5g' ? '5 GHz' : (detectedBand === '6g' ? '6 GHz' : '2,4 GHz'));
+				const bandLabel = is6gFreq ? '6 GHz' : (meta.bandLabel || (detectedBand === '5g' ? '5 GHz' : (detectedBand === '6g' ? '6 GHz' : '2,4 GHz')));
 				r.band = detectedBand || '2g';
 				r.bandLabel = bandLabel;
 				r.ssid = meta.ssid || '';
@@ -2050,15 +2085,34 @@ function trafficMap(report) {
 	});
 	return out;
 }
-function surveyInfo(s) {
-	const rows = (s && s.results) || [], active = rows.find(function(x) { return x && x.in_use; }) || rows[0] || {};
-	const noise = Number(active.noise), busy = Number(active.busy_time), time = Number(active.active_time), mhz = Number(active.mhz);
+function surveyInfo(s, activeMhz) {
+	const rows = (s && s.results) || [];
+	const targetMhz = Number(activeMhz) || 0;
+	let active = null;
+	if (targetMhz > 0) {
+		active = rows.find(function(x) { return x && Number(x.mhz) === targetMhz; }) || null;
+	}
+	if (!active) {
+		active = rows.find(function(x) { return x && (x.active || x.in_use); }) || null;
+	}
+	if (!active && rows.length > 0) {
+		active = rows.reduce(function(best, x) {
+			if (!x) return best;
+			if (!best) return x;
+			return (Number(x.active_time) || 0) > (Number(best.active_time) || 0) ? x : best;
+		}, null);
+	}
+	active = active || {};
+	const rawNoise = active.noise;
+	const noise = (rawNoise == null || rawNoise === '') ? NaN : Number(rawNoise);
+	const busy = Number(active.busy_time), time = Number(active.active_time), mhz = Number(active.mhz);
 	let channel = null;
 	if (mhz === 2484) channel = 14;
 	else if (mhz >= 2412 && mhz <= 2472) channel = Math.round((mhz - 2407) / 5);
 	else if (mhz >= 5000 && mhz <= 5900) channel = Math.round((mhz - 5000) / 5);
-	else if (mhz >= 5925 && mhz <= 7125) channel = Math.round((mhz - 5950) / 5);
-	return { noise: noise > 127 ? noise - 256 : noise, busy: time > 0 ? busy * 100 / time : 0, channel: channel };
+	else if (mhz === 5935) channel = 2;
+	else if (mhz >= 5955 && mhz <= 7115) channel = Math.round((mhz - 5950) / 5);
+	return { noise: isFinite(noise) ? (noise > 127 ? noise - 256 : noise) : NaN, busy: time > 0 ? busy * 100 / time : 0, channel: channel };
 }
 function prefix24(ip) {
 	const m = String(ip || '').match(/^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/);
@@ -5461,6 +5515,15 @@ const devicesMethods = {
 			]));
 
 			const selfDev = this;
+			const isStrictIpv4 = function(v) {
+				const s = String(v || '').trim();
+				if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(s)) return false;
+				return s.split('.').every(function(oct) {
+					if (oct.length > 1 && oct.charAt(0) === '0') return false;
+					const n = Number(oct);
+					return n >= 0 && n <= 255;
+				});
+			};
 			sections.push(E('div', { class: 'ex-device-config-block' }, [
 				E('div', { style: 'display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;' }, [
 					E('div', {}, [
@@ -5484,7 +5547,8 @@ const devicesMethods = {
 							click: function(ev) {
 								const b = ev.currentTarget;
 								b.disabled = true;
-								fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-target-save', device.mac, name.value.trim() || device.name || 'PC LAN', ipInput.value.trim() || device.ip || '', 'br-lan'])
+								const wolIp = [ipInput.value.trim(), device.ip, state.ip].find(isStrictIpv4) || '';
+								fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-target-save', device.mac, name.value.trim() || device.name || 'PC LAN', wolIp, 'br-lan'])
 									.then(checkControlResult)
 									.then(function() {
 										b.textContent = '⭐ Favoritado no WoL!';
@@ -5523,7 +5587,8 @@ const devicesMethods = {
 				const dscpVal = (selectedPriority === 'video') ? 'AF31' : 'AF41';
 				const isV6Only = (selectedIpProtocol === 'ipv6_only');
 				const finalMode = isV6Only ? 'automatic' : (isReserved ? 'reserved' : 'automatic');
-				const finalIp = isV6Only ? '' : (isReserved ? ipInput.value.trim() : (device.ip || state.ip || ''));
+				const rawFinalIp = isV6Only ? '' : (isReserved ? ipInput.value.trim() : ([device.ip, state.ip].find(isStrictIpv4) || ''));
+				const finalIp = isStrictIpv4(rawFinalIp) ? rawFinalIp : '';
 				const limEnabled = limitToggle.checked ? '1' : '0';
 				const limDown = limitToggle.checked ? (Math.round(Number(downInput.value)) || 0) : 0;
 				const limUp = limitToggle.checked ? (Math.round(Number(upInput.value)) || 0) : 0;
@@ -5821,14 +5886,14 @@ const networkMethods = {
 			btn.textContent = 'Aplicando…';
 			return fs.exec('/usr/sbin/equipe-dashboard-control',['mwan',mode]).then(L.bind(function(r){
 				if(r.code)throw new Error(r.stderr||'Falha ao aplicar');
-				if (mode === 'balanced' || mode === 'balanced_devices') {
-					fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-policy-set', 'balanced']).catch(function(){});
-				} else if (mode.indexOf('failover') >= 0) {
-					fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-policy-set', 'failover']).catch(function(){});
-				}
-				ui.hideModal();
-				ui.addNotification(null,E('p',{},['Modo Multi‑WAN alterado para '+label+'.']));
-				return this.fetchData().then(L.bind(this.update,this));
+				const syncAutoWan = (mode === 'balanced' || mode === 'failover')
+					? fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-policy-set', mode]).catch(function(){})
+					: Promise.resolve();
+				return syncAutoWan.then(L.bind(function(){
+					ui.hideModal();
+					ui.addNotification(null,E('p',{},['Modo Multi‑WAN alterado para '+label+'.']));
+					return this.fetchData().then(L.bind(this.update,this));
+				}, this));
 			},this)).catch(function(e){
 				btn.disabled = false;
 				btn.textContent = 'Aplicar';
@@ -5958,8 +6023,9 @@ const networkMethods = {
 	isGamerSqmEnabled: function(data) {
 		const d = data || this.currentData || {};
 		if (isSatelliteOrAp(d)) return false;
-		const ed = d.equipeDashboardConfig || {};
-		if (ed.sqm && (ed.sqm.user_disabled === '1' || ed.sqm.user_removed === '1')) return false;
+		const ed = values(d.equipeDashboardConfig);
+		const edSqm = ed.sqm || (d.equipeDashboardConfig && d.equipeDashboardConfig.sqm) || {};
+		if (edSqm.user_disabled === '1' || edSqm.user_removed === '1') return false;
 		const sqm = values(d.sqm);
 		return sqmWanProfiles(d).some(function(profile) {
 			return !!(sqm[profile.section] && sqm[profile.section].enabled === '1');
@@ -6617,9 +6683,9 @@ const networkMethods = {
 				]);
 				overheadSelect.value = targetOverheadVal;
 
-				const chkNat = E('input', { type: 'checkbox', checked: curEqdisc.indexOf('nat') !== -1 ? '' : null });
+				const chkNat = E('input', { type: 'checkbox', checked: /(?:^|\s)nat(?:\s|$)/.test(curEqdisc) ? '' : null });
 				const chkHostFair = E('input', { type: 'checkbox', checked: (curEqdisc.indexOf('dual-srchost') !== -1 || curIqdisc.indexOf('dual-dsthost') !== -1) ? '' : null });
-				const chkAck = E('input', { type: 'checkbox', checked: curEqdisc.indexOf('ack-filter') !== -1 ? '' : null });
+				const chkAck = E('input', { type: 'checkbox', checked: /(?:^|\s)ack-filter(?:\s|$)/.test(curEqdisc) ? '' : null });
 				const chkWash = E('input', { type: 'checkbox', checked: curEqdisc.indexOf('wash') !== -1 ? '' : null });
 				const chkDiffserv = E('input', { type: 'checkbox', checked: curEqdisc.indexOf('diffserv4') !== -1 ? '' : null });
 				const aplusLockBadge = E('div', {
@@ -7515,16 +7581,22 @@ const networkMethods = {
 					if (!found) return;
 					deleteProfileBtn.disabled = true;
 					deleteProfileBtn.textContent = 'Excluindo…';
-					fs.exec('/usr/sbin/equipe-dashboard-control', ['pppoe-profile-delete', found.id]).then(function(r){
+					return fs.exec('/usr/sbin/equipe-dashboard-control', ['pppoe-profile-delete', found.id]).then(function(r){
+						if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao excluir perfil PPPoE');
 						let data = {}; try { data = JSON.parse(r.stdout || '{}'); } catch(e) {}
-						savedProfiles = data.profiles || [];
+						if (Array.isArray(data.profiles)) {
+							savedProfiles = data.profiles;
+						} else {
+							savedProfiles = savedProfiles.filter(function(p){ return p.id !== found.id; });
+						}
 						renderProfileOptions();
 						profileStatus.style.display = 'none';
 						ui.addNotification(null, E('p', {}, ['Perfil PPPoE excluído.']));
 					}).catch(function(e){
-						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+						ui.addNotification(null, E('p', {}, [(e && e.message) ? e.message : String(e)]), 'danger');
 					}).finally(function(){
 						deleteProfileBtn.textContent = '🗑️ Excluir';
+						deleteProfileBtn.disabled = !pppoeProfileSelect.value;
 					});
 				}
 			}, ['🗑️ Excluir']);
@@ -8437,29 +8509,29 @@ const networkMethods = {
 				saveBtn.disabled = true;
 				saveBtn.textContent = 'Salvando…';
 
-				// Update in-memory state immediately so ongoing cycles use new target
-				if (this.currentData) {
-					if (!this.currentData.equipeDashboardConfig) this.currentData.equipeDashboardConfig = { values: {} };
-					if (!this.currentData.equipeDashboardConfig.values) this.currentData.equipeDashboardConfig.values = {};
-					if (!this.currentData.equipeDashboardConfig.values.main) this.currentData.equipeDashboardConfig.values.main = {};
-					this.currentData.equipeDashboardConfig.values.main.ping_target = selectedTarget;
-					this.currentData.equipeDashboardConfig.values.main.ping_custom_ip = customVal;
-				}
-
-				try {
-					if (typeof window !== 'undefined' && window.localStorage) {
-						window.localStorage.setItem('ark_wan_ping_target', selectedTarget);
-						window.localStorage.setItem('ark_wan_ping_custom_ip', customVal);
-					}
-				} catch(e) {}
-
 				const shortLbl = getPingTargetShortLabel(selectedTarget, customVal);
-				activeWans.forEach(function(w) {
-					const b = document.getElementById('ex-' + w.domId + '-latency-target');
-					if (b) b.textContent = shortLbl;
-				});
 
-				fs.exec('/usr/sbin/equipe-dashboard-control', ['ping-target-set', selectedTarget, customVal]).then(L.bind(function(res) {
+				return fs.exec('/usr/sbin/equipe-dashboard-control', ['ping-target-set', selectedTarget, customVal]).then(L.bind(function(res) {
+					if (!res || res.code !== 0) {
+						throw new Error((res && ((res.stderr || '').trim() || (res.stdout || '').trim())) || 'Falha ao salvar servidor de latência');
+					}
+					if (this.currentData) {
+						if (!this.currentData.equipeDashboardConfig) this.currentData.equipeDashboardConfig = { values: {} };
+						if (!this.currentData.equipeDashboardConfig.values) this.currentData.equipeDashboardConfig.values = {};
+						if (!this.currentData.equipeDashboardConfig.values.main) this.currentData.equipeDashboardConfig.values.main = {};
+						this.currentData.equipeDashboardConfig.values.main.ping_target = selectedTarget;
+						this.currentData.equipeDashboardConfig.values.main.ping_custom_ip = customVal;
+					}
+					try {
+						if (typeof window !== 'undefined' && window.localStorage) {
+							window.localStorage.setItem('ark_wan_ping_target', selectedTarget);
+							window.localStorage.setItem('ark_wan_ping_custom_ip', customVal);
+						}
+					} catch(e) {}
+					activeWans.forEach(function(w) {
+						const b = document.getElementById('ex-' + w.domId + '-latency-target');
+						if (b) b.textContent = shortLbl;
+					});
 					ui.hideModal();
 					ui.addNotification(null, E('p', {}, [
 						'Servidor de teste de latência e monitoramento configurado para: ',
@@ -8468,8 +8540,9 @@ const networkMethods = {
 					]), 'info');
 					this.scheduleAdaptiveRefresh(50);
 				}, this)).catch(L.bind(function(err) {
-					ui.hideModal();
-					this.scheduleAdaptiveRefresh(100);
+					saveBtn.disabled = false;
+					saveBtn.textContent = 'Salvar Servidor';
+					ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');
 				}, this));
 			}, this)
 		}, [ 'Salvar Servidor' ]);
@@ -8515,6 +8588,7 @@ const networkModalsMethods = {
 			const hw = (self.capabilities && self.capabilities.hardware) || {};
 			const isSingleCore = hw.cpu_cores <= 1;
 			const isLowRam = (hw.mem_total_mb || 128) < 256;
+			const irqbalanceFeat = (self.feature && self.feature('irqbalance')) || (self.capabilities && self.capabilities.features && self.capabilities.features.irqbalance) || {};
 			const isNativeHwIrq = !isSingleCore && (!!opt.irqbalance_native || !!irqbalanceFeat.native_hw || (irqbalanceFeat.reason && (irqbalanceFeat.reason.indexOf('nativamente') !== -1 || irqbalanceFeat.reason.indexOf('Desnecessário') !== -1)));
 
 			if (isLowRam && selectedPreset === 'auto') {
@@ -9575,14 +9649,16 @@ const networkModalsMethods = {
 				disabled: isRelayLocked ? '' : null,
 				change: function(ev) {
 					if (isRelayLocked) return;
-					const desired = ev.currentTarget.checked ? '1' : '0';
-					ev.currentTarget.disabled = true;
-					fs.exec('/usr/sbin/equipe-dashboard-control', ['ipv6-relay-toggle', desired]).then(function(res) {
+					const el = ev.currentTarget;
+					const desired = el.checked ? '1' : '0';
+					el.disabled = true;
+					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ipv6-relay-toggle', desired]).then(function(res) {
 						if (res.code) throw new Error(res.stderr || 'Falha ao alternar NDP Relay');
 						ui.addNotification(null, E('p', {}, [desired === '1' ? 'Modo NDP Relay ativado.' : 'Modo Servidor odhcpd ativado.']));
 						self.showIpv6Modal();
 					}).catch(function(e) {
-						ev.currentTarget.disabled = false;
+						el.disabled = false;
+						el.checked = (desired !== '1');
 						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 					});
 				}
@@ -10262,7 +10338,7 @@ const wifiMethods = {
 		const second=E('input',{type:'password',class:'cbi-input-text',placeholder:'Repita a nova senha',maxlength:63,autocomplete:'new-password',style:'width:100%;margin-top:10px'});
 		const show=E('input',{type:'checkbox'});
 		show.addEventListener('change',function(){first.type=second.type=show.checked?'text':'password';});
-		ui.showModal('Alterar senha — '+ssid,[
+		ui.showModal('Alterar senha — ' + arkEscapeHtml(ssid), [
 			E('p',{},['A nova senha será aplicada ao 2,4 e ao 5 GHz desta rede.']),
 			first,second,
 			E('label',{class:'ex-show-password'},[show,E('span',{},['Mostrar senha digitada'])]),
@@ -12405,16 +12481,17 @@ const wifiMethods = {
 				isMeshActive ? E('button', {
 					class: 'btn cbi-button cbi-button-reset',
 					click: L.bind(function(ev) {
-						ev.currentTarget.disabled = true;
-						ev.currentTarget.textContent = 'Desativando Mesh…';
+						const btn = ev.currentTarget;
+						btn.disabled = true;
+						btn.textContent = 'Desativando Mesh…';
 						return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-mesh-set', '0'])
 							.then(checkControlResult)
 							.then(function() {
 								ui.hideModal();
 								reloadSoon('Enlace Mesh desativado. Reiniciando rádio…', 1500);
 							}).catch(function(e) {
-								ev.currentTarget.disabled = false;
-								ev.currentTarget.textContent = 'Desativar Enlace Mesh';
+								btn.disabled = false;
+								btn.textContent = 'Desativar Enlace Mesh';
 								ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
 							});
 					}, this)
@@ -13776,7 +13853,7 @@ const vpnMethods = {
 			}
 		}, ['📋 Copiar Texto']);
 
-		ui.showModal('Conectar Cliente: ' + peerName, [
+		ui.showModal('Conectar Cliente: ' + arkEscapeHtml(peerName), [
 			E('p', {class:'ex-muted'}, ['Escaneie o QR Code no app WireGuard (iOS/Android) ou baixe o arquivo .conf para Windows/Mac.']),
 			qrContainer,
 			E('div', {style:'margin-top:12px;'}, [
@@ -13936,7 +14013,7 @@ const vpnMethods = {
 								class:'ex-feature-link',
 								style:'color:#ef4444; min-height:36px; padding:0 8px;',
 								click: function(){
-									ui.showModal('Excluir ' + p.name, [
+									ui.showModal('Excluir ' + arkEscapeHtml(p.name), [
 										E('p', {}, ['Remover o dispositivo ' + p.name + ' do servidor WireGuard? O acesso deste dispositivo será bloqueado imediatamente.']),
 										E('div', {class:'right'}, [
 											E('button', {class:'btn cbi-button cbi-button-neutral', click:closeModal}, ['Cancelar']),
@@ -14856,13 +14933,20 @@ const adblockMethods = {
 
 		return adblockCardEl;
 	},
+	_setAdguardSessionCookie: function(token) {
+		const cleanToken = String(token || '').trim();
+		if (!cleanToken || !/^[A-Za-z0-9._-]+$/.test(cleanToken)) return false;
+		const secureAttr = (typeof window !== 'undefined' && window.location && window.location.protocol === 'https:') ? '; Secure' : '';
+		document.cookie = 'agh_session=' + cleanToken + '; path=/; max-age=43200; SameSite=Strict' + secureAttr;
+		return true;
+	},
 	openAdguardWithSSO: function(f) {
 		const self = this;
 		const rawHost = window.location.hostname || '192.168.1.1';
 		const cleanHost = rawHost.replace(/\/.*$/, '').replace(/%[0-9a-zA-Z]+$/, '');
 		const port = f.web_port || 3000;
 		let targetUrl = 'http://' + cleanHost + ':' + port;
-		if (f.web_url && !f.web_url.includes('/24') && !f.web_url.includes('/16')) {
+		if (f.web_url && !f.web_url.includes('/24') && !f.web_url.includes('/16') && /^https?:\/\//i.test(f.web_url)) {
 			targetUrl = f.web_url.replace(/\/[0-9]+:/, ':');
 		}
 
@@ -14871,7 +14955,7 @@ const adblockMethods = {
 			try { res = JSON.parse(r.stdout || '{}'); } catch(e) {}
 			if (res.status === 'ok') {
 				if (res.token) {
-					document.cookie = 'agh_session=' + res.token + '; path=/; max-age=31536000; SameSite=Lax';
+					self._setAdguardSessionCookie(res.token);
 				}
 				window.open(targetUrl, '_blank', 'noopener,noreferrer');
 				return;
@@ -14882,6 +14966,7 @@ const adblockMethods = {
 		});
 	},
 	openAdguardSSOModal: function(f, targetUrl) {
+		const self = this;
 		const pwdInput = E('input', {
 			type: 'password',
 			class: 'cbi-input-text',
@@ -14904,7 +14989,7 @@ const adblockMethods = {
 					try { res = JSON.parse(r.stdout || '{}'); } catch(e) {}
 					if (res.status === 'ok') {
 						if (res.token) {
-							document.cookie = 'agh_session=' + res.token + '; path=/; max-age=31536000; SameSite=Lax';
+							self._setAdguardSessionCookie(res.token);
 						}
 						ui.hideModal();
 						window.open(targetUrl, '_blank', 'noopener,noreferrer');
@@ -15504,13 +15589,13 @@ const adblockMethods = {
 						const cCache = cloudCacheSelect.value;
 						const webPort = parseInt(portInput.value, 10) || 3000;
 						const ztAcc = protZeroTier.input.checked ? '1' : '0';
-						const rawBlacklist = blacklistTextarea.value.trim();
-						const rawWhitelist = whitelistTextarea.value.trim();
+						const rawBlacklist = blacklistTextarea.value.trim() || '__CLEAR__';
+						const rawWhitelist = whitelistTextarea.value.trim() || '__CLEAR__';
 						const nextdnsId = nextdnsIdInput.value.trim();
 						const dnsIntercept = protDnsIntercept.input.checked ? '1' : '0';
 
 						const cmd = active ? 'adblock-configure' : 'adblock-enable';
-						const args = [cmd, mode, (mode === 'local' ? cacheMb : prov), prot, par, ss, prov, cCache, String(webPort), ztAcc, rawBlacklist, nextdnsId, rawWhitelist, dnsIntercept];
+						const args = [cmd, mode, cacheMb, prot, par, ss, prov, cCache, String(webPort), ztAcc, rawBlacklist, nextdnsId, rawWhitelist, dnsIntercept];
 
 						fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
 							if (r.code) throw new Error(r.stderr || 'Falha ao configurar bloqueador');
@@ -16102,8 +16187,10 @@ const speedifyMethods = {
 // /src/modules/starlink.js - ARK Router LuCI View Module
 const starlinkMethods = {
 	starlinkCard: function(data){
-		const f = (data.features && data.features.speedify) || {};
-		const detectionData = data.detectionData || {};
+		const d = data || {};
+		const features = d.features || (this.capabilities && this.capabilities.features) || {};
+		const f = features.speedify || {};
+		const detectionData = d.detectionData || d;
 		const adapters = Array.isArray(f.adapters) ? f.adapters : [];
 		const starlinkAdapters = adapters.filter(function(a){
 			return /starlink|spacex/i.test([a.isp, a.ispType, a.description, a.name, a.connectedNetworkName].join(' '));
@@ -16288,7 +16375,8 @@ const starlinkMethods = {
 				email_enabled: isEmailActive,
 				attach_csv: isAttachCsv,
 				purge_boot_email: isPurgeBoot,
-				always_show: isAlwaysShow
+				always_show: isAlwaysShow,
+				email_interval: (params.email_interval !== undefined && params.email_interval !== null && params.email_interval !== '') ? String(params.email_interval) : '24'
 			});
 
 			if (this.capabilities && this.capabilities.features) {
@@ -16404,7 +16492,7 @@ const starlinkMethods = {
 		const purgeBootEmail = (telData.purge_boot_email !== false && telData.purge_boot_email !== '0');
 		const emailEnabled = !!telData.email_enabled;
 		const provider = telData.provider || 'resend';
-		const resendApiKey = telData.resend_api_key || '';
+		const resendApiKeyConfigured = !!telData.resend_api_key_configured;
 		const emailTo = telData.email_to || '';
 		const emailFrom = telData.email_from || 'onboarding@resend.dev';
 		const attachCsv = (telData.attach_csv !== false && telData.attach_csv !== '0');
@@ -16412,8 +16500,8 @@ const starlinkMethods = {
 		const smtpPort = telData.smtp_port || '587';
 		const smtpTls = (telData.smtp_tls !== false && telData.smtp_tls !== '0');
 		const smtpUser = telData.smtp_user || '';
-		const smtpPass = telData.smtp_pass || '';
-		const emailInterval = String(telData.email_interval || '24');
+		const smtpPassConfigured = !!telData.smtp_pass_configured;
+		const emailInterval = (telData.email_interval !== undefined && telData.email_interval !== null && telData.email_interval !== '') ? String(telData.email_interval) : '24';
 
 		const statusBadge = E('span', { id: 'ex-starlink-telemetry-status-badge', class: 'ex-pill ' + (telEnabled ? 'online' : 'offline') }, [telEnabled ? 'ATIVO' : 'DESLIGADO']);
 		const flashInfo = E('small', { id: 'ex-starlink-telemetry-flash-info', class: 'ex-muted', style: 'font-size: 12px; display: block; margin-top: 2px;' }, ['Histórico: consultando…']);
@@ -16532,7 +16620,7 @@ const starlinkMethods = {
 		]);
 		providerSelect.value = provider;
 
-		const apiKeyInput = E('input', { class: 'cbi-input-text', type: 'password', value: resendApiKey, placeholder: 're_xxxxxxxxx', style: 'width: 100%; max-width: 280px; font-family: monospace; font-size: 13px;' });
+		const apiKeyInput = E('input', { class: 'cbi-input-text', type: 'password', value: '', placeholder: resendApiKeyConfigured ? 'Chave salva (deixe vazio para manter)' : 're_xxxxxxxxx', style: 'width: 100%; max-width: 280px; font-family: monospace; font-size: 13px;' });
 		const toggleApiKeyBtn = E('button', { class: 'ex-mini-button', type: 'button', style: 'margin-left: 8px;' }, ['Ver']);
 		toggleApiKeyBtn.addEventListener('click', function() {
 			if (apiKeyInput.type === 'password') {
@@ -16562,7 +16650,7 @@ const starlinkMethods = {
 		const smtpServerInput = E('input', { class: 'cbi-input-text', type: 'text', value: smtpServer, placeholder: 'smtp.gmail.com', style: 'width: 100%; max-width: 320px;' });
 		const smtpPortInput = E('input', { class: 'cbi-input-text', type: 'number', value: smtpPort, placeholder: '587', style: 'width: 100%; max-width: 100px;' });
 		const smtpUserInput = E('input', { class: 'cbi-input-text', type: 'text', value: smtpUser, placeholder: 'seu-email@gmail.com', style: 'width: 100%; max-width: 320px;' });
-		const smtpPassInput = E('input', { class: 'cbi-input-text', type: 'password', value: smtpPass, placeholder: 'Senha de app (16 dígitos)', style: 'width: 100%; max-width: 280px; font-family: monospace; font-size: 13px;' });
+		const smtpPassInput = E('input', { class: 'cbi-input-text', type: 'password', value: '', placeholder: smtpPassConfigured ? 'Senha salva (deixe vazio para manter)' : 'Senha de app (16 dígitos)', style: 'width: 100%; max-width: 280px; font-family: monospace; font-size: 13px;' });
 		const toggleSmtpPassBtn = E('button', { class: 'ex-mini-button', type: 'button', style: 'margin-left: 8px;' }, ['Ver']);
 		toggleSmtpPassBtn.addEventListener('click', function() {
 			if (smtpPassInput.type === 'password') {
@@ -16699,7 +16787,7 @@ const starlinkMethods = {
 		]);
 
 		const collectParams = function() {
-			return {
+			const params = {
 				always_show: alwaysShowInput.checked ? '1' : '0',
 				enabled: telEnabledInput.checked ? '1' : '0',
 				sample_mode: sampleModeSelect.value,
@@ -16707,7 +16795,6 @@ const starlinkMethods = {
 				purge_boot_email: purgeBootInput.checked ? '1' : '0',
 				email_enabled: emailEnabledInput.checked ? '1' : '0',
 				provider: providerSelect.value,
-				resend_api_key: apiKeyInput.value.trim(),
 				email_to: emailToInput.value.trim(),
 				email_from: emailFromInput.value.trim(),
 				attach_csv: attachCsvInput.checked ? '1' : '0',
@@ -16715,9 +16802,13 @@ const starlinkMethods = {
 				smtp_port: smtpPortInput.value.trim(),
 				smtp_tls: smtpTlsInput.checked ? '1' : '0',
 				smtp_user: smtpUserInput.value.trim(),
-				smtp_pass: smtpPassInput.value.trim(),
 				email_interval: intervalSelect.value
 			};
+			const newApiKey = apiKeyInput.value.trim();
+			const newSmtpPass = smtpPassInput.value.trim();
+			if (newApiKey) params.resend_api_key = newApiKey;
+			if (newSmtpPass) params.smtp_pass = newSmtpPass;
+			return params;
 		};
 
 		emailEnabledInput.addEventListener('change', L.bind(function() {
@@ -20173,6 +20264,7 @@ const systemMethods = {
 		ui.showModal(isHub ? '🔀 Confirmação Final: Modo HUB & Switch Gigabit' : (isAp ? '⚠️ Confirmação Final: Modo Ponto de Acesso & Switch' : 'Confirmação Final: Restaurar Modo Roteador Principal'), modalContent);
 	},
 	showHardwareModal: function() {
+		const self = this;
 		const hwInfo = (this.currentData && this.currentData.hardwareInfo) || {};
 		const cpu = hwInfo.cpu || {};
 		const mem = hwInfo.memory || {};
@@ -21044,14 +21136,16 @@ const systemMethods = {
 				type: 'checkbox',
 				checked: st.intercept_active ? '' : null,
 				change: function(ev) {
-					const desired = ev.currentTarget.checked ? '1' : '0';
-					ev.currentTarget.disabled = true;
-					fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-intercept-toggle', desired]).then(function(res) {
+					const el = ev.currentTarget;
+					const desired = el.checked ? '1' : '0';
+					el.disabled = true;
+					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-intercept-toggle', desired]).then(function(res) {
 						if (res.code) throw new Error(res.stderr || 'Falha ao alterar interceptação NTP');
 						ui.addNotification(null, E('p', {}, [desired === '1' ? 'Interceptação NTP UDP 123 ativada.' : 'Interceptação NTP desativada.']));
 						self.showNtpModal();
 					}).catch(function(e) {
-						ev.currentTarget.disabled = false;
+						el.disabled = false;
+						el.checked = (desired !== '1');
 						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 					});
 				}
@@ -21761,8 +21855,10 @@ const ezsetupMethods = {
 					if(r.code) throw new Error(r.stderr || 'Falha ao salvar o Ark - Setup');
 					ui.addNotification(null, E('p', {}, ['Rascunho do Ark - Setup salvo com sucesso.']));
 				}).catch(function(e){
-					if(reloadAfterExpectedDisconnect(e, 'Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…', 4200)) return;
-					ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+					if(!reloadAfterExpectedDisconnect(e, 'Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…', 4200)) {
+						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+					}
+					throw e;
 				});
 			}, this);
 
@@ -21815,7 +21911,7 @@ const ezsetupMethods = {
 							]);
 						})()
 					]);
-				}, this));
+				}, this)).catch(function(){});
 			}, this);
 
 			const pollSetupModules = L.bind(function(){
@@ -21858,7 +21954,7 @@ const ezsetupMethods = {
 							}, this) }, ['Confirmar instalação'])
 						])
 					]);
-				}, this));
+				}, this)).catch(function(){});
 			}, this);
 
 			const reset = L.bind(function(){
@@ -21963,7 +22059,7 @@ const ezsetupMethods = {
 					' ',
 					E('button', { class: 'btn cbi-button cbi-button-neutral', 'click': reset }, ['Apagar rascunho']),
 					' ',
-					E('button', { class: 'btn cbi-button cbi-button-action', 'click': saveDraft }, ['Salvar rascunho']),
+					E('button', { class: 'btn cbi-button cbi-button-action', 'click': function(){ return saveDraft().catch(function(){}); } }, ['Salvar rascunho']),
 					' ',
 					E('button', { class: 'btn cbi-button cbi-button-positive', 'click': applySetup }, ['Salvar e aplicar'])
 				])
@@ -22898,7 +22994,9 @@ const doctorPerfMethods = {
 			}
 		}, ['⚡ Calibrar por Hardware']);
 
-		const savePerf = function(key, val, inputEl, pillEl) {
+		const savePerf = function(key, val, inputEl, pillEl, opts) {
+			const isNegated = !!(opts && opts.isNegated);
+			const prevVal = (opts && Object.prototype.hasOwnProperty.call(opts, 'prevVal')) ? opts.prevVal : self.perfState[key];
 			self.perfState[key] = val;
 			updateBadges();
 			const args = [
@@ -22916,17 +23014,24 @@ const doctorPerfMethods = {
 			console.log('[PERF_SAVE] Iniciando:', key, '=', val, 'args:', args);
 			return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
 				console.log('[PERF_SAVE] Resposta r:', r);
-				if (r.code) throw new Error(r.stderr || 'Falha ao salvar ajustes de desempenho');
+				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao salvar ajustes de desempenho');
 				ui.addNotification(null, E('p', {}, ['Ajuste de desempenho aplicado!']));
 			}).catch(function(e) {
 				console.error('[PERF_SAVE] Erro no salvamento:', e);
-				self.perfState[key] = !val;
-				if (inputEl) inputEl.checked = !val;
+				self.perfState[key] = prevVal;
+				if (inputEl) {
+					if (inputEl.type === 'checkbox') {
+						inputEl.checked = isNegated ? !prevVal : !!prevVal;
+					} else {
+						inputEl.value = (prevVal !== undefined && prevVal !== null) ? String(prevVal) : '0';
+					}
+				}
 				if (pillEl) {
-					pillEl.textContent = (inputEl && inputEl.checked) ? 'LIGADA' : 'DESLIGADA';
+					const restoredChecked = (inputEl && inputEl.type === 'checkbox') ? !!inputEl.checked : (isNegated ? !prevVal : !!prevVal);
+					pillEl.textContent = restoredChecked ? 'LIGADA' : 'DESLIGADA';
 				}
 				updateBadges();
-				ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+				ui.addNotification(null, E('p', {}, [(e && e.message) ? e.message : String(e)]), 'danger');
 			});
 		};
 
@@ -22940,10 +23045,11 @@ const doctorPerfMethods = {
 				type: 'checkbox',
 				'aria-label': title,
 				change: function(ev) {
-					const desired = !!ev.currentTarget.checked;
+					const el = ev.currentTarget;
+					const desired = !!el.checked;
 					const finalVal = isNegated ? !desired : desired;
 					statePill.textContent = desired ? 'LIGADA' : 'DESLIGADA';
-					savePerf(onChangeKey, finalVal, ev.currentTarget, statePill);
+					savePerf(onChangeKey, finalVal, el, statePill, { isNegated: !!isNegated });
 				}
 			});
 			toggleInput.checked = !!isChecked;
@@ -23361,10 +23467,10 @@ const doctorPerfMethods = {
 			class: 'cbi-input-select',
 			style: 'min-width: 140px; padding: 6px 10px; border-radius: 8px; font-weight: 600; cursor: pointer;',
 			change: function(ev) {
-				const val = ev.currentTarget.value;
-				self.perfState.ram_trim_interval = val;
-				updateBadges();
-				savePerf('ram_trim_interval', val);
+				const sel = ev.currentTarget;
+				const prevVal = self.perfState.ram_trim_interval || '0';
+				const val = sel.value;
+				savePerf('ram_trim_interval', val, sel, null, { prevVal: prevVal });
 			}
 		}, [
 			E('option', { value: '0' }, ['Desativado']),
@@ -23696,9 +23802,13 @@ const doctorPerfMethods = {
 		}
 		ui.addNotification(null, E('p', {}, [_t('Executando auditoria completa com Ark Doctor…')]), 'info');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['doctor-run']).then(function(r) {
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao executar auditoria do Ark Doctor');
+			const rawOut = String(r.stdout || '').trim();
+			if (!rawOut) throw new Error('Resposta vazia do Ark Doctor');
 			let doc = null;
-			try { doc = JSON.parse(r.stdout || '{}'); } catch(e){}
-			if (doc && self.currentData) {
+			try { doc = JSON.parse(rawOut); } catch(e) { throw new Error('Resposta inválida do Ark Doctor'); }
+			if (!doc || typeof doc !== 'object') throw new Error('Resposta inválida do Ark Doctor');
+			if (self.currentData) {
 				self.currentData.doctorStatus = doc;
 				self.updateDoctorStatus(doc);
 			}
@@ -23723,9 +23833,13 @@ const doctorPerfMethods = {
 		ui.addNotification(null, E('p', {}, [_t('Executando autocura com Ark Doctor (--fix)…')]), 'info');
 		localStorage.removeItem('ark_doctor_banner_dismissed_ts');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['doctor-fix']).then(function(r) {
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao aplicar autocura do Ark Doctor');
+			const rawOut = String(r.stdout || '').trim();
+			if (!rawOut) throw new Error('Resposta vazia do Ark Doctor');
 			let doc = null;
-			try { doc = JSON.parse(r.stdout || '{}'); } catch(e){}
-			if (doc && self.currentData) {
+			try { doc = JSON.parse(rawOut); } catch(e) { throw new Error('Resposta inválida do Ark Doctor'); }
+			if (!doc || typeof doc !== 'object') throw new Error('Resposta inválida do Ark Doctor');
+			if (self.currentData) {
 				self.currentData.doctorStatus = doc;
 				self.updateDoctorStatus(doc);
 			}
@@ -23811,11 +23925,18 @@ const storageWolMethods = {
 				id: 'ex-ksmbd-quick-toggle-btn',
 				class: 'ex-mini-button',
 				style: 'background:rgba(255,255,255,0.06);',
-				click: function() {
+				click: function(ev) {
+					const btn = ev && ev.currentTarget;
 					const cmd = self._ksmbdRunning ? 'pause' : 'start';
-					fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', cmd]).then(function() {
+					if (btn) btn.disabled = true;
+					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', cmd]).then(function(r) {
+						if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao controlar servidor KSMBD');
 						ui.addNotification(null, E('p', {}, [cmd === 'start' ? 'Servidor KSMBD iniciado.' : 'Servidor KSMBD pausado.']));
 						self.refreshKsmbdCardSummary();
+					}).catch(function(err) {
+						ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');
+					}).finally(function() {
+						if (btn) btn.disabled = false;
 					});
 				}
 			}, [active ? '⏸️ Pausar Servidor' : '▶️ Iniciar Servidor']) : '',
@@ -23939,39 +24060,97 @@ const storageWolMethods = {
 		});
 
 		let formatToken = '';
-		fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'format-prepare', disk.device]).then(function(r) {
-			try {
-				const parsed = JSON.parse(r.stdout || '{}');
-				if (parsed && parsed.token) formatToken = parsed.token;
-			} catch (e) {}
-		}).catch(function() {});
+		let tokenLoading = true;
+		let tokenError = false;
+		let formatting = false;
+		let tokenReqSeq = 0;
+
+		const tokenStatusEl = E('div', {
+			class: 'ex-muted',
+			style: 'font-size:0.82rem; margin-top:4px; min-height:1.1em;'
+		}, []);
 
 		const formatBtn = E('button', {
 			class: 'btn cbi-button cbi-button-negative',
 			disabled: true,
 			click: function() {
-				if (confirmInput.value.trim() !== 'SIM') return;
+				if (confirmInput.value.trim() !== 'SIM' || !formatToken || formatting) return;
+				const usedToken = formatToken;
+				formatToken = '';
+				formatting = true;
 				formatBtn.disabled = true;
 				formatBtn.textContent = 'Formatando unidade…';
-				const args = ['ksmbd-disk-action', 'format', disk.device, fsSelect.value, labelInput.value.trim() || 'ARK_USB'];
-				if (formatToken) args.push(formatToken);
+				const args = ['ksmbd-disk-action', 'format', disk.device, fsSelect.value, labelInput.value.trim() || 'ARK_USB', usedToken];
 				fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
 					if (r.code) throw new Error(r.stderr || 'Falha ao formatar unidade');
 					ui.addNotification(null, E('p', {}, ['Unidade ' + disk.device + ' formatada com sucesso em ' + fsSelect.value.toUpperCase() + '!']));
 					self.openKsmbdModal();
 				}).catch(function(e) {
-					formatBtn.disabled = false;
-					formatBtn.textContent = '⚠️ Apagar Tudo e Formatar';
-					ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+					formatting = false;
+					ui.addNotification(null, E('p', {}, [e && e.message ? e.message : String(e)]), 'danger');
+					requestFormatToken();
 				});
 			}
 		}, ['⚠️ Apagar Tudo e Formatar']);
 
-		confirmInput.addEventListener('input', function() {
-			formatBtn.disabled = (confirmInput.value.trim() !== 'SIM');
-		});
+		const syncFormatBtn = function() {
+			if (formatting) {
+				formatBtn.disabled = true;
+				return;
+			}
+			const ready = (confirmInput.value.trim() === 'SIM' && !!formatToken);
+			formatBtn.disabled = !ready;
+			if (tokenLoading) {
+				formatBtn.textContent = 'Preparando token…';
+				tokenStatusEl.style.color = '#94a3b8';
+				tokenStatusEl.textContent = 'Preparando token de segurança…';
+			} else if (tokenError || !formatToken) {
+				formatBtn.textContent = '⚠️ Apagar Tudo e Formatar';
+				tokenStatusEl.style.color = '#f87171';
+				tokenStatusEl.textContent = 'Falha ao preparar token de formatação. Reabra o assistente para tentar novamente.';
+			} else {
+				formatBtn.textContent = '⚠️ Apagar Tudo e Formatar';
+				tokenStatusEl.style.color = '#10b981';
+				tokenStatusEl.textContent = '';
+			}
+		};
 
-		ui.showModal('⚠️ Formatar Unidade USB (' + disk.device + ')', [
+		const requestFormatToken = function() {
+			const seq = ++tokenReqSeq;
+			formatToken = '';
+			tokenLoading = true;
+			tokenError = false;
+			syncFormatBtn();
+			return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'format-prepare', disk.device]).then(function(r) {
+				if (seq !== tokenReqSeq) return;
+				if (r && r.code) throw new Error(r.stderr || 'Falha ao preparar token de formatação');
+				let parsed = {};
+				try {
+					parsed = JSON.parse((r && r.stdout) || '{}');
+				} catch (parseErr) {
+					parsed = {};
+				}
+				if (!parsed || !parsed.token) {
+					throw new Error('Token de formatação indisponível');
+				}
+				formatToken = parsed.token;
+				tokenLoading = false;
+				tokenError = false;
+				syncFormatBtn();
+			}).catch(function(e) {
+				if (seq !== tokenReqSeq) return;
+				formatToken = '';
+				tokenLoading = false;
+				tokenError = true;
+				syncFormatBtn();
+				ui.addNotification(null, E('p', {}, [e && e.message ? e.message : String(e)]), 'danger');
+			});
+		};
+
+		confirmInput.addEventListener('input', syncFormatBtn);
+		requestFormatToken();
+
+		ui.showModal('⚠️ Formatar Unidade USB (' + arkEscapeHtml(disk.device) + ')', [
 			E('div', { class: 'alert-message danger', style: 'margin-bottom:14px;' }, [
 				E('strong', { style: 'display:block; margin-bottom:4px;' }, ['ATENÇÃO: PERDA TOTAL DE DADOS NA UNIDADE USB']),
 				E('span', {}, ['Todos os arquivos existentes em ', E('code', {}, [disk.device + ' (' + (disk.size || 'USB') + ')']), ' serão permanentemente apagados. A flash interna do roteador (MTD/UBI/Rootfs) é blindada por hardware/software e nunca pode ser selecionada.'])
@@ -23987,7 +24166,8 @@ const storageWolMethods = {
 				]),
 				E('label', { class: 'ex-ez-field' }, [
 					E('span', { style: 'color:#f87171; font-weight:700;' }, ['Confirmação de Segurança Obrigatória (digite SIM):']),
-					confirmInput
+					confirmInput,
+					tokenStatusEl
 				])
 			]),
 			E('div', { class: 'right', style: 'display:flex; justify-content:flex-end; gap:8px;' }, [
@@ -24160,9 +24340,18 @@ const storageWolMethods = {
 							type: 'checkbox',
 							checked: st.keepalive ? '' : null,
 							change: function(ev) {
-								const desired = ev.currentTarget.checked ? 'keepalive_on' : 'keepalive_off';
-								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', desired]).then(function() {
+								const el = ev.currentTarget;
+								const desiredBool = !!el.checked;
+								const desired = desiredBool ? 'keepalive_on' : 'keepalive_off';
+								el.disabled = true;
+								return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', desired]).then(function(r) {
+									if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao alterar keepalive do disco');
 									ui.addNotification(null, E('p', {}, [desired === 'keepalive_on' ? 'Keepalive de HD externo ativado.' : 'Keepalive de HD externo desativado.']));
+								}).catch(function(err) {
+									el.checked = !desiredBool;
+									ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');
+								}).finally(function() {
+									el.disabled = false;
 								});
 							}
 						});
@@ -24284,9 +24473,16 @@ const storageWolMethods = {
 					E('span', {}, ['🔌 Nenhuma partição USB externa detectada em /dev/sd* ou /mnt/*. Conecte um Pendrive ou HD Externo na porta USB do roteador.']),
 					E('button', {
 						class: 'ex-mini-button',
-						click: function() {
-							fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'sync_shares']).then(function() {
+						click: function(ev) {
+							const btn = ev && ev.currentTarget;
+							if (btn) btn.disabled = true;
+							return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'sync_shares']).then(function(r) {
+								if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao sincronizar compartilhamentos /mnt');
 								self.openKsmbdModal();
+							}).catch(function(err) {
+								ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');
+							}).finally(function() {
+								if (btn) btn.disabled = false;
 							});
 						}
 					}, ['🔄 Atualizar / Sincronizar /mnt'])
@@ -24711,24 +24907,26 @@ const storageWolMethods = {
 
 	triggerWolWake: function(mac, name, iface, btnEl) {
 		const self = this;
+		const origLabel = btnEl ? ((btnEl.dataset && btnEl.dataset.origLabel) ? btnEl.dataset.origLabel : (btnEl.textContent || '⚡ Acordar (Wake)')) : '⚡ Acordar (Wake)';
 		if (btnEl) {
+			if (btnEl.dataset) btnEl.dataset.origLabel = origLabel;
 			btnEl.disabled = true;
 			btnEl.textContent = '⚡ Enviando…';
 		}
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-wake', mac, iface || 'br-lan']).then(function(r) {
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao enviar Magic Packet');
 			if (btnEl) {
 				btnEl.disabled = false;
 				btnEl.textContent = '✅ Pacote Enviado!';
-				window.setTimeout(function() { btnEl.textContent = '⚡ Acordar (Wake)'; }, 2500);
+				window.setTimeout(function() { btnEl.textContent = origLabel; }, 2500);
 			}
-			if (r.code) throw new Error(r.stderr || 'Falha ao enviar Magic Packet');
 			ui.addNotification(null, E('p', {}, ['⚡ Magic Packet (Wake-on-LAN) enviado para ' + (name || mac) + ' [' + mac + '] na interface ' + (iface || 'br-lan') + '!']));
 		}).catch(function(err) {
 			if (btnEl) {
 				btnEl.disabled = false;
-				btnEl.textContent = '⚡ Acordar (Wake)';
+				btnEl.textContent = origLabel;
 			}
-			ui.addNotification(null, E('p', {}, [err.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');
 		});
 	},
 
@@ -24879,12 +25077,19 @@ const storageWolMethods = {
 						E('button', {
 							class: 'ex-mini-button',
 							title: d.favorite ? 'Remover dos Favoritos' : 'Fixar nos Favoritos (persiste mesmo desligado)',
-							click: function() {
+							click: function(ev) {
+								const btn = ev && ev.currentTarget;
+								if (btn) btn.disabled = true;
 								const cmd = d.favorite
 									? ['wol-target-delete', d.mac]
 									: ['wol-target-save', d.mac, d.name || 'PC LAN', d.ip || '', d.iface || lanIface];
-								fs.exec('/usr/sbin/equipe-dashboard-control', cmd).then(function() {
+								return fs.exec('/usr/sbin/equipe-dashboard-control', cmd).then(function(r) {
+									if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao atualizar favorito WoL');
 									self.openWolModal();
+								}).catch(function(err) {
+									ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');
+								}).finally(function() {
+									if (btn) btn.disabled = false;
 								});
 							}
 						}, [d.favorite ? '★ Fixado' : '☆ Favoritar'])
@@ -26648,12 +26853,15 @@ const netwatchMethods = {
 		if (btn) btn.disabled = true;
 		if (running) {
 			return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-stop']).then(function(r) {
-				let st = {};
-				try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-				self._netwatchRenderDashboardState(st, null);
+				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao parar monitoramento');
+				let st = null;
+				try { st = JSON.parse(r.stdout || ''); } catch(e) {}
+				if (st && typeof st === 'object' && Object.keys(st).length > 0) {
+					self._netwatchRenderDashboardState(st, null);
+				}
 				ui.addNotification(null, E('p', {}, ['Monitoramento de estabilidade pausado. Histórico e incidentes preservados.']), 'info');
 			}).catch(function(e) {
-				ui.addNotification(null, E('p', {}, ['Erro ao parar monitoramento: ' + (e.message || e)]), 'danger');
+				ui.addNotification(null, E('p', {}, ['Erro ao parar monitoramento: ' + ((e && e.message) ? e.message : String(e))]), 'danger');
 			}).finally(function() { if (btn) btn.disabled = false; });
 		}
 		const modeEl = document.getElementById('ex-netwatch-mode-sel');
@@ -26665,25 +26873,31 @@ const netwatchMethods = {
 		const wanIf = (wanEl && wanEl.value) || 'auto';
 		const pMode = (pModeEl && pModeEl.value) || 'both';
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-start', mode, dur, '1', wanIf, pMode]).then(function(r) {
-			let st = {};
-			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			self._netwatchRenderDashboardState(st, null);
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao iniciar monitoramento');
+			let st = null;
+			try { st = JSON.parse(r.stdout || ''); } catch(e) {}
+			if (st && typeof st === 'object' && Object.keys(st).length > 0) {
+				self._netwatchRenderDashboardState(st, null);
+			}
 			self.refreshNetwatchSummary(self.currentData, true);
 			ui.addNotification(null, E('p', {}, ['Monitoramento contínuo 1s iniciado com sucesso!']), 'info');
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, ['Erro ao iniciar monitoramento: ' + (e.message || e)]), 'danger');
+			ui.addNotification(null, E('p', {}, ['Erro ao iniciar monitoramento: ' + ((e && e.message) ? e.message : String(e))]), 'danger');
 		}).finally(function() { if (btn) btn.disabled = false; });
 	},
 	_netwatchProbeOnce: function(btn) {
 		const self = this;
 		if (btn) { btn.disabled = true; btn.textContent = 'Sondando…'; }
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-probe-once']).then(function(r) {
-			let st = {};
-			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			self._netwatchRenderDashboardState(st, null);
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha na sonda imediata');
+			let st = null;
+			try { st = JSON.parse(r.stdout || ''); } catch(e) {}
+			if (st && typeof st === 'object' && Object.keys(st).length > 0) {
+				self._netwatchRenderDashboardState(st, null);
+			}
 			return self.refreshNetwatchSummary(self.currentData, true);
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, ['Falha na sonda imediata: ' + (e.message || e)]), 'danger');
+			ui.addNotification(null, E('p', {}, ['Falha na sonda imediata: ' + ((e && e.message) ? e.message : String(e))]), 'danger');
 		}).finally(function() {
 			if (btn) { btn.disabled = false; btn.textContent = '⚡ Sondar Agora (1x)'; }
 		});
@@ -27523,14 +27737,22 @@ const netwatchMethods = {
 			E('option', { value: 'icmp' }, ['Só Ping Simples (ICMP)'])
 		]);
 		probeModeSel.value = initialProbeMode;
+		let currentProbeMode = initialProbeMode;
 		probeModeSel.addEventListener('change', function() {
 			const val = probeModeSel.value;
 			probeModeSel.disabled = true;
 			fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-config-set', 'probe_mode=' + val]).then(function(r) {
-				let nextSt = {};
-				try { nextSt = JSON.parse(r.stdout || '{}'); } catch(e) {}
-				self._netwatchRenderDashboardState(nextSt, null);
+				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao alterar modo de sonda');
+				currentProbeMode = val;
+				let nextSt = null;
+				try { nextSt = JSON.parse(r.stdout || ''); } catch(e) {}
+				if (nextSt && typeof nextSt === 'object' && Object.keys(nextSt).length > 0) {
+					self._netwatchRenderDashboardState(nextSt, null);
+				}
 				ui.addNotification(null, E('p', {}, [val === 'icmp' ? 'Modo alterado para Ping Simples (ICMP 1s).' : 'Modo alterado para ICMP + UDP simultâneo (1s).']), 'info');
+			}).catch(function(e) {
+				probeModeSel.value = currentProbeMode;
+				ui.addNotification(null, E('p', {}, [(e && e.message) ? e.message : String(e)]), 'danger');
 			}).finally(function() {
 				probeModeSel.disabled = false;
 			});
@@ -27597,11 +27819,16 @@ const netwatchMethods = {
 			class: 'btn cbi-button cbi-button-neutral',
 			click: function() {
 				clearBtn.disabled = true;
-				fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-clear']).then(function(r) {
-					let st = {};
-					try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-					self._netwatchRenderDashboardState(st, { points: [], outages: [] });
+				return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-clear']).then(function(r) {
+					if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao limpar histórico do monitor');
+					let st = null;
+					try { st = JSON.parse(r.stdout || ''); } catch(e) {}
+					if (st && typeof st === 'object' && Object.keys(st).length > 0) {
+						self._netwatchRenderDashboardState(st, { points: [], outages: [] });
+					}
 					ui.addNotification(null, E('p', {}, ['Histórico e incidentes do monitor limpos com sucesso.']), 'info');
+				}).catch(function(e) {
+					ui.addNotification(null, E('p', {}, [(e && e.message) ? e.message : String(e)]), 'danger');
 				}).finally(function() { clearBtn.disabled = false; });
 			}
 		}, ['🗑️ Limpar Dados']);
@@ -28185,7 +28412,9 @@ const renderMethods = {
 			mwanModeButtons.push(modeButton(w.domId, 'Só ' + w.label));
 		});
 		const speedifySection = this.speedifyCard(data);
-		const starlinkSection = (typeof this.starlinkCard === 'function') ? this.starlinkCard(data) : (this._starlinkPanel || '');
+		const starlinkSection = (typeof this.starlinkCard === 'function')
+			? this.starlinkCard({ features: (this.capabilities && this.capabilities.features) || {}, detectionData: data })
+			: (this._starlinkPanel || '');
 		const allWifiCards = [
 			wifiCard('main','Acesso principal',w.main),
 			wifiCard('guest','Visitantes com upload limitado',w.guest)

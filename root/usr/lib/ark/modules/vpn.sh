@@ -15,30 +15,41 @@ json_text_escape() {
 }
 
 ark_vpn_lan_cidr() {
-	local ipaddr netmask network
+	local ipaddr netmask cidr
 	ipaddr="$(uci -q get network.lan.ipaddr || true)"
 	netmask="$(uci -q get network.lan.netmask || printf 255.255.255.0)"
-	[ -n "$ipaddr" ] || return 1
-	if command -v ipcalc.sh >/dev/null 2>&1; then
-		eval "$(ipcalc.sh "$ipaddr" "$netmask" 2>/dev/null)"
-		[ -n "$NETWORK" ] && [ -n "$PREFIX" ] && { printf '%s/%s' "$NETWORK" "$PREFIX"; return 0; }
-	fi
-	case "$netmask" in
-		255.255.255.0) prefix=24 ;;
-		255.255.0.0) prefix=16 ;;
-		255.0.0.0) prefix=8 ;;
-		255.255.255.128) prefix=25 ;;
-		255.255.255.192) prefix=26 ;;
-		255.255.255.224) prefix=27 ;;
-		255.255.255.240) prefix=28 ;;
-		*) prefix=24 ;;
-	esac
-	network="$(printf '%s' "$ipaddr" | awk -F. -v p="$prefix" '{
-		if(p==8) printf "%s.0.0.0",$1;
-		else if(p==16) printf "%s.%s.0.0",$1,$2;
-		else printf "%s.%s.%s.0",$1,$2,$3;
-	}')"
-	printf '%s/%s' "$network" "$prefix"
+	valid_ipv4 "$ipaddr" && valid_ipv4 "$netmask" || return 1
+	cidr="$(awk -v ip="$ipaddr" -v nm="$netmask" '
+		function bit_and(a, b,   res, bit) {
+			res = 0
+			for (bit = 128; bit >= 1; bit = int(bit / 2)) {
+				if (int(a / bit) % 2 == 1 && int(b / bit) % 2 == 1) res += bit
+			}
+			return res
+		}
+		BEGIN {
+			split(ip, ia, ".")
+			split(nm, na, ".")
+			prefix = 0
+			zero_seen = 0
+			for (i = 1; i <= 4; i++) {
+				v = na[i] + 0
+				for (bit = 128; bit >= 1; bit = int(bit / 2)) {
+					if (int(v / bit) % 2 == 1) {
+						if (zero_seen) exit 1
+						prefix++
+					} else {
+						zero_seen = 1
+					}
+				}
+				net[i] = bit_and(ia[i] + 0, v)
+			}
+			if (prefix < 1 || prefix > 32) exit 1
+			printf "%d.%d.%d.%d/%d", net[1], net[2], net[3], net[4], prefix
+		}
+	')" || return 1
+	[ -n "$cidr" ] || return 1
+	printf '%s' "$cidr"
 }
 
 zerotier_device_name() {
@@ -141,31 +152,45 @@ zerotier_install() {
 }
 
 zerotier_enable() {
-	local sec s zt_auto i
+	local sec s zt_auto i _j _opt _val root_pfx="${ARK_ROOT:-}"
 	zerotier_install || return $?
 	zerotier_ram_compress
-	sec="$(uci -q show zerotier | grep '=zerotier' | head -n1 | cut -d. -f2 | cut -d= -f1)"
-	[ -n "$sec" ] || sec="global"
-	for s in $(uci -q show zerotier | grep '=zerotier' | cut -d. -f2 | cut -d= -f1); do
-		[ "$s" = "$sec" ] || uci -q delete "zerotier.$s"
-	done
+	# L5A-P0-08: OpenWrt 24.10/25.12 exige secao 'global' (e <=23.05 tambem aceita 'global').
+	# Migra opcoes/redes de secoes legadas (ex.: sample_config) para 'global' sem jamais deletar 'global'.
+	sec="global"
 	uci -q set "zerotier.$sec=zerotier"
+	for s in $(uci -q show zerotier 2>/dev/null | grep '=zerotier$' | cut -d. -f2 | cut -d= -f1); do
+		[ "$s" = "$sec" ] && continue
+		for _opt in secret port config_path; do
+			if [ -z "$(uci -q get "zerotier.$sec.$_opt" 2>/dev/null || true)" ]; then
+				_val="$(uci -q get "zerotier.$s.$_opt" 2>/dev/null || true)"
+				[ -n "$_val" ] && uci -q set "zerotier.$sec.$_opt=$_val"
+			fi
+		done
+		for _j in $(uci -q get "zerotier.$s.join" 2>/dev/null || true); do
+			case " $(uci -q get "zerotier.$sec.join" 2>/dev/null || true) " in
+				*" $_j "*) ;;
+				*) uci -q add_list "zerotier.$sec.join=$_j" ;;
+			esac
+		done
+		uci -q delete "zerotier.$s"
+	done
 	uci -q set "zerotier.$sec.enabled=1"
 	uci commit zerotier
 	ark_clear_feature_user_disabled zerotier || true
 	zerotier_firewall_prepare
 	zt_auto="$(uci -q get equipe_dashboard.zerotier.autostart || true)"
 	if [ "$zt_auto" != "0" ]; then
-		[ -x /etc/init.d/ark-zerotier-ram ] && { /etc/init.d/ark-zerotier-ram enable >/dev/null 2>&1 || true; }
-		[ -x /etc/init.d/zerotier ] && { /etc/init.d/zerotier enable >/dev/null 2>&1 || true; }
+		[ -x "${root_pfx}/etc/init.d/ark-zerotier-ram" ] && { "${root_pfx}/etc/init.d/ark-zerotier-ram" enable >/dev/null 2>&1 || true; }
+		[ -x "${root_pfx}/etc/init.d/zerotier" ] && { "${root_pfx}/etc/init.d/zerotier" enable >/dev/null 2>&1 || true; }
 	else
-		[ -x /etc/init.d/zerotier ] && /etc/init.d/zerotier disable >/dev/null 2>&1 || true
-		[ -x /etc/init.d/ark-zerotier-ram ] && /etc/init.d/ark-zerotier-ram disable >/dev/null 2>&1 || true
-		rm -f /etc/rc.d/S*zerotier* /etc/rc.d/K*zerotier* 2>/dev/null || true
+		[ -x "${root_pfx}/etc/init.d/zerotier" ] && "${root_pfx}/etc/init.d/zerotier" disable >/dev/null 2>&1 || true
+		[ -x "${root_pfx}/etc/init.d/ark-zerotier-ram" ] && "${root_pfx}/etc/init.d/ark-zerotier-ram" disable >/dev/null 2>&1 || true
+		rm -f "${root_pfx}"/etc/rc.d/S*zerotier* "${root_pfx}"/etc/rc.d/K*zerotier* 2>/dev/null || true
 	fi
-	[ -x /etc/init.d/ark-zerotier-ram ] && { /etc/init.d/ark-zerotier-ram start >/dev/null 2>&1 || true; }
-	killall -9 zerotier-one 2>/dev/null || true
-	[ -x /etc/init.d/zerotier ] && { /etc/init.d/zerotier restart >/dev/null 2>&1 || true; }
+	[ -x "${root_pfx}/etc/init.d/ark-zerotier-ram" ] && { "${root_pfx}/etc/init.d/ark-zerotier-ram" start >/dev/null 2>&1 || true; }
+	[ -z "$root_pfx" ] && { killall -9 zerotier-one 2>/dev/null || true; }
+	[ -x "${root_pfx}/etc/init.d/zerotier" ] && { "${root_pfx}/etc/init.d/zerotier" restart >/dev/null 2>&1 || true; }
 	i=0
 	while [ "$i" -lt 8 ]; do
 		pidof zerotier-one >/dev/null 2>&1 && break
@@ -177,18 +202,23 @@ zerotier_enable() {
 }
 
 zerotier_disable() {
-	local sec ztdev
-	sec="$(uci -q show zerotier | grep '=zerotier' | head -n1 | cut -d. -f2 | cut -d= -f1)"
-	[ -n "$sec" ] || sec="sample_config"
+	local sec ztdev root_pfx="${ARK_ROOT:-}"
+	if [ "$(uci -q get zerotier.global 2>/dev/null || true)" = "zerotier" ]; then
+		sec="global"
+	else
+		sec="$(uci -q show zerotier 2>/dev/null | grep '=zerotier$' | head -n1 | cut -d. -f2 | cut -d= -f1)"
+		[ -n "$sec" ] || sec="global"
+	fi
+	uci -q set "zerotier.$sec=zerotier"
 	uci -q set "zerotier.$sec.enabled=0"
 	uci commit zerotier
-	[ -x /etc/init.d/zerotier ] && {
-		/etc/init.d/zerotier stop >/dev/null 2>&1 || true
-		/etc/init.d/zerotier disable >/dev/null 2>&1 || true
+	[ -x "${root_pfx}/etc/init.d/zerotier" ] && {
+		"${root_pfx}/etc/init.d/zerotier" stop >/dev/null 2>&1 || true
+		"${root_pfx}/etc/init.d/zerotier" disable >/dev/null 2>&1 || true
 	}
-	killall -9 zerotier-one 2>/dev/null || true
-	[ -x /etc/init.d/ark-zerotier-ram ] && /etc/init.d/ark-zerotier-ram disable >/dev/null 2>&1 || true
-	rm -f /etc/rc.d/S*zerotier* /etc/rc.d/K*zerotier* 2>/dev/null || true
+	[ -z "$root_pfx" ] && { killall -9 zerotier-one 2>/dev/null || true; }
+	[ -x "${root_pfx}/etc/init.d/ark-zerotier-ram" ] && "${root_pfx}/etc/init.d/ark-zerotier-ram" disable >/dev/null 2>&1 || true
+	rm -f "${root_pfx}"/etc/rc.d/S*zerotier* "${root_pfx}"/etc/rc.d/K*zerotier* 2>/dev/null || true
 	ztdev="$(zerotier_device_name 2>/dev/null || true)"
 	[ -n "$ztdev" ] && ip link set "$ztdev" down 2>/dev/null || true
 	echo ok
@@ -201,8 +231,12 @@ zerotier_join_network() {
 	netid="$1"
 	valid_zerotier_network_id "$netid" || { echo 'Network ID ZeroTier invalido. Use 16 caracteres hexadecimais.' >&2; return 2; }
 	zerotier_enable || return $?
-	sec="$(uci -q show zerotier | grep '=zerotier' | head -n1 | cut -d. -f2 | cut -d= -f1)"
-	[ -n "$sec" ] || sec="sample_config"
+	if [ "$(uci -q get zerotier.global 2>/dev/null || true)" = "zerotier" ]; then
+		sec="global"
+	else
+		sec="$(uci -q show zerotier 2>/dev/null | grep '=zerotier$' | head -n1 | cut -d. -f2 | cut -d= -f1)"
+		[ -n "$sec" ] || sec="global"
+	fi
 	uci -q add_list "zerotier.$sec.join=$netid"
 	uci -q set zerotier.ark=network
 	uci -q set "zerotier.ark.id=$netid"
@@ -376,9 +410,12 @@ wireguard_status_json() {
 		endpoint="${wan_ip:-$wan_ipv6}"
 	fi
 
-	dump_file="/tmp/ark-wg0-dump.$$"
+	dump_file=""
 	if $active_wg && command -v wg >/dev/null 2>&1; then
-		wg show wg0 dump 2>/dev/null | tail -n +2 > "$dump_file" 2>/dev/null || true
+		dump_file="$(umask 077; mktemp "${ARK_ROOT:-}/tmp/ark-wg0-dump.XXXXXX" 2>/dev/null || true)"
+		if [ -n "$dump_file" ]; then
+			( umask 077; wg show wg0 dump 2>/dev/null | awk 'NR>1 {print $1, $3, $5, $6, $7}' > "$dump_file" ) 2>/dev/null || true
+		fi
 	fi
 
 	peers_count=0
@@ -396,13 +433,13 @@ wireguard_status_json() {
 		aips="$(uci -q get "network.$sec.allowed_ips" || true)"
 
 		hs=0; rx=0; tx=0; ep=''
-		if [ -f "$dump_file" ]; then
+		if [ -n "$dump_file" ] && [ -f "$dump_file" ]; then
 			line="$(awk -v k="$pk" '$1==k {print; exit}' "$dump_file" 2>/dev/null || true)"
 			if [ -n "$line" ]; then
-				ep="$(printf '%s' "$line" | awk '{print $3}')"
-				hs="$(printf '%s' "$line" | awk '{print $5}')"
-				rx="$(printf '%s' "$line" | awk '{print $6}')"
-				tx="$(printf '%s' "$line" | awk '{print $7}')"
+				ep="$(printf '%s' "$line" | awk '{print $2}')"
+				hs="$(printf '%s' "$line" | awk '{print $3}')"
+				rx="$(printf '%s' "$line" | awk '{print $4}')"
+				tx="$(printf '%s' "$line" | awk '{print $5}')"
 			fi
 		fi
 		[ "$ep" = "(none)" ] && ep=""
@@ -428,7 +465,7 @@ wireguard_status_json() {
 			"$(json_escape "$desc")" "$(json_escape "$pk")" "$(json_escape "$aips")" "$(json_escape "$ep")" "$hs" "$rx" "$tx" "$peer_online" "$has_cfg"
 	done
 
-	rm -f "$dump_file" 2>/dev/null || true
+	[ -n "$dump_file" ] && rm -f "$dump_file" 2>/dev/null || true
 	printf '],"peers_count":%d,"peers_active":%d}\n' "$peers_count" "$peers_active"
 }
 
@@ -933,59 +970,166 @@ wireguard_autostart_toggle() {
 	esac
 }
 
+_wg_valid_endpoint() {
+	local ep="$1" host="" port=""
+	[ -n "$ep" ] || return 1
+	case "$ep" in
+		*[!A-Za-z0-9.:\[\]-]*) return 1 ;;
+	esac
+	case "$ep" in
+		\[*\]:*)
+			host="${ep#\[}"; host="${host%%\]:*}"
+			port="${ep##*\]:}"
+			valid_ipv6 "$host" || return 1
+			valid_uint_range "$port" 1 65535 || return 1
+			return 0
+			;;
+		\[*\])
+			host="${ep#\[}"; host="${host%\]}"
+			valid_ipv6 "$host" || return 1
+			return 0
+			;;
+		*:*:*)
+			valid_ipv6 "$ep" || return 1
+			return 0
+			;;
+		*:*)
+			host="${ep%:*}"
+			port="${ep##*:}"
+			valid_uint_range "$port" 1 65535 || return 1
+			;;
+		*)
+			host="$ep"
+			;;
+	esac
+	if valid_ipv4 "$host"; then
+		return 0
+	fi
+	printf '%s' "$host" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$'
+}
+
 wireguard_peer_add() {
-	local name req_ip custom_endpoint tunnel_mode clean_name server_pub server_port client_ip max_host aip h client_priv
-	local client_pub client_psk sec cur_desc cur_pk psec wan_ip wan_ipv6 is_cgnat endpoint host_num lan_net
-	local lan_prefix client_allowed_ips cfg_file psk_tmp conf_txt qr_svg wg_mtu
+	local name req_ip custom_endpoint tunnel_mode clean_name server_pub server_port client_ip aip h client_priv
+	local client_pub client_psk sec cur_desc cur_pk psec wan_ip wan_ipv6 is_cgnat endpoint full_endpoint host_num lan_net
+	local lan_prefix client_allowed_ips cfg_file psk_tmp conf_txt qr_svg wg_mtu root_pfx wg_dir
+	local wg0_addrs addr wg_v4_ip wg_v4_prefix wg_v4_cidr wg_has_v6 wg_v6_prefix wg_v6_cidr
+	local used_hosts next_host client_v6_ip client_addr_line client_dns_line wg_live_allowed old_replaced_pks
+	root_pfx="${ARK_ROOT:-}"
+	wg_dir="${root_pfx}/etc/wireguard"
 	name="$1"
 	req_ip="$2"
 	custom_endpoint="$3"
 	tunnel_mode="${4:-full}"
 
-	[ -n "$name" ] || { echo 'Nome do cliente obrigatorio' >&2; exit 2; }
+	[ -n "$name" ] || { echo 'Nome do cliente obrigatorio' >&2; return 2; }
 	clean_name="$(printf '%s' "$name" | sed 's/[^a-zA-Z0-9_-]/-/g; s/-\{2,\}/-/g; s/^-//; s/-$//')"
 	[ -n "$clean_name" ] || clean_name="cliente-$(date +%s)"
 
-	if [ ! -s /etc/wireguard/server_private.key ] || [ -z "$(uci -q get network.wg0.proto)" ]; then
+	if [ -n "$req_ip" ]; then
+		valid_ipv4 "$req_ip" || { echo 'IP do cliente invalido' >&2; return 2; }
+		case "${req_ip##*.}" in
+			0|255) echo 'IP do cliente invalido' >&2; return 2 ;;
+		esac
+	fi
+
+	if [ -n "$custom_endpoint" ]; then
+		_wg_valid_endpoint "$custom_endpoint" || { echo 'Endpoint personalizado invalido' >&2; return 2; }
+	fi
+
+	if [ ! -s "${wg_dir}/server_private.key" ] || [ -z "$(uci -q get network.wg0.proto)" ]; then
 		wireguard_server_setup "51820" "10.14.0.1/24" >/dev/null 2>&1 || true
 	fi
-	server_pub="$(cat /etc/wireguard/server_public.key 2>/dev/null || true)"
+	server_pub="$(cat "${wg_dir}/server_public.key" 2>/dev/null || true)"
 	server_port="$(uci -q get network.wg0.listen_port || printf '51820')"
+
+	wg_v4_ip="10.14.0.1"
+	wg_v4_cidr="24"
+	wg_has_v6=0
+	wg_v6_prefix=""
+	wg_v6_cidr="64"
+	wg0_addrs="$(uci -q get network.wg0.addresses 2>/dev/null || true)"
+	for addr in $wg0_addrs; do
+		case "$addr" in
+			*:*)
+				if valid_ipv6 "${addr%%/*}"; then
+					wg_has_v6=1
+					wg_v6_prefix="${addr%%::*}"
+					case "$addr" in
+						*/*) wg_v6_cidr="${addr##*/}" ;;
+					esac
+				fi
+				;;
+			*.*)
+				if valid_ipv4 "${addr%%/*}"; then
+					wg_v4_ip="${addr%%/*}"
+					case "$addr" in
+						*/*) wg_v4_cidr="${addr##*/}" ;;
+					esac
+				fi
+				;;
+		esac
+	done
+	wg_v4_prefix="${wg_v4_ip%.*}"
 
 	client_ip="$req_ip"
 	if [ -z "$client_ip" ]; then
-		max_host=1
-		for aip in $(uci -q show network 2>/dev/null | grep -E '\.allowed_ips=' | cut -d= -f2 | tr -d "'\""); do
-			case "$aip" in
-				10.14.0.*)
-					h="$(printf '%s' "$aip" | awk -F. '{split($4,a,"/"); print a[1]}')"
-					case "$h" in ''|*[!0-9]*) ;; *)
-						[ "$h" -gt "$max_host" ] && max_host="$h"
+		used_hosts=" ${wg_v4_ip##*.} "
+		for sec in $(uci -q show network 2>/dev/null | grep '=wireguard_wg0$' | cut -d. -f2 | cut -d= -f1); do
+			for aip in $(uci -q get "network.$sec.allowed_ips" 2>/dev/null || true); do
+				case "$aip" in
+					"${wg_v4_prefix}".*)
+						h="${aip#"${wg_v4_prefix}".}"
+						h="${h%%/*}"
+						case "$h" in
+							''|*[!0-9]*) ;;
+							*) used_hosts="${used_hosts}${h} " ;;
+						esac
 						;;
-					esac
-					;;
-			esac
+				esac
+			done
 		done
-		client_ip="10.14.0.$((max_host + 1))"
+		next_host=2
+		client_ip=""
+		while [ "$next_host" -le 254 ]; do
+			case "$used_hosts" in
+				*" $next_host "*) ;;
+				*) client_ip="${wg_v4_prefix}.${next_host}"; break ;;
+			esac
+			next_host=$((next_host + 1))
+		done
+		if [ -z "$client_ip" ]; then
+			echo 'Sub-rede WireGuard esgotada (maximo de 253 clientes na faixa /24)' >&2
+			return 2
+		fi
 	fi
 
 	client_priv="$(wg genkey)"
 	client_pub="$(printf '%s' "$client_priv" | wg pubkey)"
 	client_psk="$(wg genpsk 2>/dev/null || true)"
 
+	old_replaced_pks=""
 	for sec in $(uci -q show network 2>/dev/null | grep '=wireguard_wg0$' | cut -d. -f2 | cut -d= -f1); do
 		cur_desc="$(uci -q get "network.$sec.description" || true)"
 		cur_pk="$(uci -q get "network.$sec.public_key" || true)"
 		if [ "$cur_desc" = "$clean_name" ] || [ "$cur_pk" = "$client_pub" ]; then
+			[ -n "$cur_pk" ] && old_replaced_pks="${old_replaced_pks:+${old_replaced_pks} }${cur_pk}"
 			uci -q delete "network.$sec"
 		fi
 	done
+
+	host_num="${client_ip##*.}"
+	[ -n "$host_num" ] || host_num=2
+	client_v6_ip=""
+	if [ "$wg_has_v6" = "1" ] && [ -n "$wg_v6_prefix" ]; then
+		client_v6_ip="${wg_v6_prefix}::${host_num}"
+	fi
 
 	psec="$(uci add network wireguard_wg0)"
 	uci -q set "network.$psec.description=$clean_name"
 	uci -q set "network.$psec.public_key=$client_pub"
 	[ -n "$client_psk" ] && uci -q set "network.$psec.preshared_key=$client_psk"
 	uci -q add_list "network.$psec.allowed_ips=$client_ip/32"
+	[ -n "$client_v6_ip" ] && uci -q add_list "network.$psec.allowed_ips=$client_v6_ip/128"
 	uci -q set "network.$psec.route_allowed_ips=1"
 	uci commit network
 
@@ -1000,7 +1144,10 @@ wireguard_peer_add() {
 		100.*|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[0-1].*) is_cgnat=true ;;
 	esac
 
-	[ -n "$custom_endpoint" ] || custom_endpoint="$(uci -q get equipe_dashboard.wireguard.endpoint 2>/dev/null || true)"
+	if [ -z "$custom_endpoint" ]; then
+		custom_endpoint="$(uci -q get equipe_dashboard.wireguard.endpoint 2>/dev/null || true)"
+		[ -n "$custom_endpoint" ] && ! _wg_valid_endpoint "$custom_endpoint" && custom_endpoint=""
+	fi
 	if [ -n "$custom_endpoint" ]; then
 		endpoint="$custom_endpoint"
 	elif [ "$is_cgnat" = true ] && [ -n "$wan_ipv6" ]; then
@@ -1010,15 +1157,20 @@ wireguard_peer_add() {
 	fi
 	[ -n "$endpoint" ] || endpoint="192.168.73.1"
 
-	host_num="${client_ip##*.}"
-	[ -n "$host_num" ] || host_num=2
-
 	if [ "$tunnel_mode" = "split" ]; then
 		lan_net="$(uci -q get network.lan.ipaddr || printf '192.168.1.1')"
 		lan_prefix="$(ipv4_prefix24 "$lan_net")"
-		client_allowed_ips="$lan_prefix.0/24, 10.14.0.0/24, fddd:dd40:a110::/64"
+		if [ -n "$client_v6_ip" ]; then
+			client_allowed_ips="$lan_prefix.0/24, ${wg_v4_prefix}.0/${wg_v4_cidr}, ${wg_v6_prefix}::/${wg_v6_cidr}"
+		else
+			client_allowed_ips="$lan_prefix.0/24, ${wg_v4_prefix}.0/${wg_v4_cidr}"
+		fi
 	else
-		client_allowed_ips="0.0.0.0/0, ::/0"
+		if [ -n "$client_v6_ip" ]; then
+			client_allowed_ips="0.0.0.0/0, ::/0"
+		else
+			client_allowed_ips="0.0.0.0/0"
+		fi
 	fi
 
 	client_ip="$(printf '%s' "$client_ip" | tr -d '\r\n ')"
@@ -1033,9 +1185,19 @@ wireguard_peer_add() {
 		*) full_endpoint="$endpoint:$server_port" ;;
 	esac
 
-	mkdir -p /etc/wireguard/clients
-	chmod 700 /etc/wireguard/clients
-	cfg_file="/etc/wireguard/clients/$clean_name.conf"
+	if [ -n "$client_v6_ip" ]; then
+		client_addr_line="${client_ip}/${wg_v4_cidr}, ${client_v6_ip}/${wg_v6_cidr}"
+		client_dns_line="${wg_v4_ip}, 1.1.1.1, 2606:4700:4700::1111"
+		wg_live_allowed="${client_ip}/32,${client_v6_ip}/128"
+	else
+		client_addr_line="${client_ip}/${wg_v4_cidr}"
+		client_dns_line="${wg_v4_ip}, 1.1.1.1"
+		wg_live_allowed="${client_ip}/32"
+	fi
+
+	mkdir -p "${wg_dir}/clients"
+	chmod 700 "${wg_dir}/clients"
+	cfg_file="${wg_dir}/clients/$clean_name.conf"
 	wg_mtu="$(ark_optimal_wg_mtu 2>/dev/null || uci -q get network.wg0.mtu 2>/dev/null || echo 1412)"
 	case "$wg_mtu" in ''|*[!0-9]*) wg_mtu=1412 ;; esac
 
@@ -1044,8 +1206,8 @@ wireguard_peer_add() {
 		cat > "$cfg_file" <<EOF
 [Interface]
 PrivateKey = $client_priv
-Address = $client_ip/24, fddd:dd40:a110::$host_num/64
-DNS = 10.14.0.1, 1.1.1.1, 2606:4700:4700::1111
+Address = $client_addr_line
+DNS = $client_dns_line
 MTU = $wg_mtu
 
 [Peer]
@@ -1058,18 +1220,24 @@ EOF
 	)
 	chmod 600 "$cfg_file"
 
-	if [ -d /sys/class/net/wg0 ] && command -v wg >/dev/null 2>&1; then
+	if [ -d "${root_pfx}/sys/class/net/wg0" ] && command -v wg >/dev/null 2>&1; then
+		for cur_pk in $old_replaced_pks; do
+			wg set wg0 peer "$cur_pk" remove 2>/dev/null || true
+		done
 		if [ -n "$client_psk" ]; then
-			psk_tmp="/tmp/ark-wg-psk.$$"
+			psk_tmp="${root_pfx}/tmp/ark-wg-psk.$$"
 			rm -f "$psk_tmp" 2>/dev/null || true
 			( umask 077 && printf '%s' "$client_psk" > "$psk_tmp" )
-			wg set wg0 peer "$client_pub" preshared-key "$psk_tmp" allowed-ips "$client_ip/32" 2>/dev/null || true
+			wg set wg0 peer "$client_pub" preshared-key "$psk_tmp" allowed-ips "$wg_live_allowed" 2>/dev/null || true
 			rm -f "$psk_tmp" 2>/dev/null || true
 		else
-			wg set wg0 peer "$client_pub" allowed-ips "$client_ip/32" 2>/dev/null || true
+			wg set wg0 peer "$client_pub" allowed-ips "$wg_live_allowed" 2>/dev/null || true
 		fi
+		ip route replace "$client_ip/32" dev wg0 2>/dev/null || true
+		[ -n "$client_v6_ip" ] && ip -6 route replace "$client_v6_ip/128" dev wg0 2>/dev/null || true
+	else
+		ifup wg0 >/dev/null 2>&1 || true
 	fi
-	ifup wg0 >/dev/null 2>&1 || true
 
 	conf_txt="$(cat "$cfg_file" | json_text_escape)"
 	qr_svg=""
@@ -1082,51 +1250,65 @@ EOF
 }
 
 wireguard_peer_delete() {
-	local target deleted_pk sec pk nm
+	local target deleted_pk deleted_ips sec pk nm aip root_pfx="${ARK_ROOT:-}"
 	target="$1"
-	[ -n "$target" ] || { echo 'Chave ou nome do peer obrigatorio' >&2; exit 2; }
-	case "$target" in
-		*/*|*..*|*[!A-Za-z0-9_=+.-]*) echo 'Identificador de peer invalido' >&2; exit 2 ;;
-	esac
+	[ -n "$target" ] || { echo 'Chave ou nome do peer obrigatorio' >&2; return 2; }
+	# L5A-P0-15: Aceitar chave publica Base64 valida (RFC 4648 §4, permite '/') OU nome/secao seguro sem '/' nem '..'
+	if ! printf '%s' "$target" | grep -Eq '^[A-Za-z0-9+/]{43}=$'; then
+		case "$target" in
+			*/*|*..*|*[!A-Za-z0-9_.-]*) echo 'Identificador de peer invalido' >&2; return 2 ;;
+		esac
+	fi
 
 	deleted_pk=""
+	deleted_ips=""
 	for sec in $(uci -q show network 2>/dev/null | grep '=wireguard_wg0$' | cut -d. -f2 | cut -d= -f1); do
 		pk="$(uci -q get "network.$sec.public_key" || true)"
 		nm="$(uci -q get "network.$sec.description" || true)"
 		if [ "$pk" = "$target" ] || [ "$nm" = "$target" ] || [ "$sec" = "$target" ]; then
 			deleted_pk="$pk"
+			deleted_ips="$(uci -q get "network.$sec.allowed_ips" 2>/dev/null || true)"
 			uci -q delete "network.$sec"
 			case "$nm" in
 				''|*/*|*..*|*[!A-Za-z0-9_.-]*) ;;
-				*) rm -f "/etc/wireguard/clients/$nm.conf" 2>/dev/null || true ;;
+				*) rm -f "${root_pfx}/etc/wireguard/clients/$nm.conf" 2>/dev/null || true ;;
 			esac
 		fi
 	done
 	uci commit network
 
-	if [ -n "$deleted_pk" ] && [ -d /sys/class/net/wg0 ] && command -v wg >/dev/null 2>&1; then
+	if [ -n "$deleted_pk" ] && [ -d "${root_pfx}/sys/class/net/wg0" ] && command -v wg >/dev/null 2>&1; then
 		wg set wg0 peer "$deleted_pk" remove 2>/dev/null || true
+		for aip in $deleted_ips; do
+			case "$aip" in
+				*:*) ip -6 route del "$aip" dev wg0 2>/dev/null || true ;;
+				*.*) ip route del "$aip" dev wg0 2>/dev/null || true ;;
+			esac
+		done
 	fi
-	ifup wg0 >/dev/null 2>&1 || true
 
 	wireguard_status_json
 }
 
 wireguard_peer_qr() {
-	local target cfg_file peer_name sec pk nm conf_txt qr_svg
+	local target cfg_file peer_name sec pk nm conf_txt qr_svg is_b64_pk=0 root_pfx="${ARK_ROOT:-}"
 	target="$1"
-	[ -n "$target" ] || { echo 'Nome ou chave do peer obrigatorio' >&2; exit 2; }
-	case "$target" in
-		*/*|*..*|*[!A-Za-z0-9_=+.-]*)
-			printf '{"ok":false,"error":"Identificador de peer invalido"}\n'
-			exit 2
-			;;
-	esac
+	[ -n "$target" ] || { echo 'Nome ou chave do peer obrigatorio' >&2; return 2; }
+	if printf '%s' "$target" | grep -Eq '^[A-Za-z0-9+/]{43}=$'; then
+		is_b64_pk=1
+	else
+		case "$target" in
+			*/*|*..*|*[!A-Za-z0-9_.-]*)
+				printf '{"ok":false,"error":"Identificador de peer invalido"}\n'
+				return 2
+				;;
+		esac
+	fi
 
 	cfg_file=""
 	peer_name="$target"
-	if [ -f "/etc/wireguard/clients/$target.conf" ] && [ ! -L "/etc/wireguard/clients/$target.conf" ]; then
-		cfg_file="/etc/wireguard/clients/$target.conf"
+	if [ "$is_b64_pk" = "0" ] && [ -f "${root_pfx}/etc/wireguard/clients/$target.conf" ] && [ ! -L "${root_pfx}/etc/wireguard/clients/$target.conf" ]; then
+		cfg_file="${root_pfx}/etc/wireguard/clients/$target.conf"
 	else
 		for sec in $(uci -q show network 2>/dev/null | grep '=wireguard_wg0$' | cut -d. -f2 | cut -d= -f1); do
 			pk="$(uci -q get "network.$sec.public_key" || true)"
@@ -1136,7 +1318,7 @@ wireguard_peer_qr() {
 					''|*/*|*..*|*[!A-Za-z0-9_.-]*) ;;
 					*)
 						peer_name="$nm"
-						[ -f "/etc/wireguard/clients/$nm.conf" ] && [ ! -L "/etc/wireguard/clients/$nm.conf" ] && cfg_file="/etc/wireguard/clients/$nm.conf"
+						[ -f "${root_pfx}/etc/wireguard/clients/$nm.conf" ] && [ ! -L "${root_pfx}/etc/wireguard/clients/$nm.conf" ] && cfg_file="${root_pfx}/etc/wireguard/clients/$nm.conf"
 						;;
 				esac
 				break
@@ -1251,50 +1433,160 @@ wireguard_client_access_set() {
 		"$(json_escape "$mode")" "$(json_escape "$clean_ranges")" "$(json_escape "$(wireguard_client_detect_admin_ports)")"
 }
 
-wireguard_client_import() {
-	local b64 tmp_conf privkey pubkey preshared_key endpoint keepalive mtu opt_mtu ep_host ep_port s a
-	local d sec allowed_count aip z in_mode in_ranges clean_ranges
-	local awg_jc awg_jmin awg_jmax awg_s1 awg_s2 awg_h1 awg_h2 awg_h3 awg_h4 is_awg proto_client
+_wg_conf_get_val() {
+	local conf="$1" key="$2"
+	awk -v k="$(printf '%s' "$key" | tr 'A-Z' 'a-z')" '
+		{
+			sub(/\r$/, "")
+			sub(/^[[:space:]]+/, "")
+			sub(/[[:space:]]+$/, "")
+			if ($0 == "" || substr($0, 1, 1) == "#" || substr($0, 1, 1) == ";") next
+			eq = index($0, "=")
+			if (eq <= 1) next
+			lhs = substr($0, 1, eq - 1)
+			sub(/[[:space:]]+$/, "", lhs)
+			if (tolower(lhs) == k) {
+				rhs = substr($0, eq + 1)
+				sub(/^[[:space:]]+/, "", rhs)
+				sub(/[[:space:]]+$/, "", rhs)
+				print rhs
+				exit
+			}
+		}
+	' "$conf"
+}
+
+_wg_conf_get_all_vals() {
+	local conf="$1" key="$2"
+	awk -v k="$(printf '%s' "$key" | tr 'A-Z' 'a-z')" '
+		{
+			sub(/\r$/, "")
+			sub(/^[[:space:]]+/, "")
+			sub(/[[:space:]]+$/, "")
+			if ($0 == "" || substr($0, 1, 1) == "#" || substr($0, 1, 1) == ";") next
+			eq = index($0, "=")
+			if (eq <= 1) next
+			lhs = substr($0, 1, eq - 1)
+			sub(/[[:space:]]+$/, "", lhs)
+			if (tolower(lhs) == k) {
+				rhs = substr($0, eq + 1)
+				n = split(rhs, parts, ",")
+				for (i = 1; i <= n; i++) {
+					v = parts[i]
+					sub(/^[[:space:]]+/, "", v)
+					sub(/[[:space:]]+$/, "", v)
+					if (v != "") print v
+				}
+			}
+		}
+	' "$conf"
+}
+
+_wg_valid_key() {
+	local k="$1"
+	_ark_val_no_crlf "$k" || return 1
+	[ "${#k}" -eq 44 ] || return 1
+	printf '%s\n' "$k" | grep -Eq '^[A-Za-z0-9+/]{43}=$'
+}
+
+_wg_valid_cidr() {
+	local val="$1" ip mask
+	_ark_val_no_crlf "$val" || return 1
+	case "$val" in
+		''|*/*/*) return 1 ;;
+		*/*)
+			ip="${val%/*}"
+			mask="${val#*/}"
+			if valid_ipv4 "$ip"; then
+				valid_uint_range "$mask" 0 32
+			elif valid_ipv6 "$ip"; then
+				valid_uint_range "$mask" 0 128
+			else
+				return 1
+			fi
+			;;
+		*)
+			valid_ipv4 "$val" || valid_ipv6 "$val"
+			;;
+	esac
+}
+
+_wg_valid_hostname() {
+	local h="$1"
+	_ark_val_no_crlf "$h" || return 1
+	[ -n "$h" ] && [ "${#h}" -le 253 ] || return 1
+	case "$h" in
+		-*|*-|.*|*.|*..*|*[!A-Za-z0-9.-]*) return 1 ;;
+	esac
+	case "$h" in
+		*[!0-9.]*)
+			printf '%s\n' "$h" | grep -Eq '^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$'
+			;;
+		*)
+			valid_ipv4 "$h"
+			;;
+	esac
+}
+
+_wg_valid_awg_h() {
+	local v="$1"
+	_ark_val_no_crlf "$v" || return 1
+	awk -v s="$v" '
+		BEGIN {
+			if (s ~ /^[0-9]+$/) {
+				n = s + 0
+				exit (n >= 0 && n <= 4294967295) ? 0 : 1
+			}
+			if (s ~ /^[0-9]+-[0-9]+$/) {
+				split(s, a, "-")
+				lo = a[1] + 0; hi = a[2] + 0
+				exit (lo >= 0 && hi <= 4294967295 && lo <= hi) ? 0 : 1
+			}
+			exit 1
+		}
+	'
+}
+
+_wireguard_client_import_impl() {
+	local b64 tmp_conf tmp_addrs tmp_dns tmp_aips privkey pubkey preshared_key endpoint keepalive mtu opt_mtu ep_host ep_port s a
+	local d sec allowed_count aip in_mode in_ranges clean_ranges
+	local awg_jc awg_jmin awg_jmax awg_s1 awg_s2 awg_h1 awg_h2 awg_h3 awg_h4 is_awg proto_client _awg_v _awg_h
+	local root_pfx="${ARK_ROOT:-}" tmp_base cfg_dir wg_dir
 	b64="$1"
 	in_mode="${2:-}"
 	in_ranges="${3:-}"
 	[ -n "$b64" ] || b64="$(cat)"
-	[ -n "$b64" ] || { echo 'Conteudo da configuracao vazio' >&2; exit 2; }
+	[ -n "$b64" ] || { echo 'Conteudo da configuracao vazio' >&2; return 2; }
 
 	if [ -n "$in_mode" ]; then
 		case "$in_mode" in
 			isolated|admin|ranges|full_lan) ;;
-			*) echo "Modo de acesso VPN invalido: $in_mode" >&2; exit 2 ;;
+			*) echo "Modo de acesso VPN invalido: $in_mode" >&2; return 2 ;;
 		esac
 		if [ "$in_mode" = "ranges" ]; then
-			clean_ranges="$(wireguard_client_validate_ranges "$in_ranges")" || exit 2
-			[ -n "$clean_ranges" ] || { echo "Informe pelo menos um IP ou faixa CIDR valida para o modo de faixas especificas" >&2; exit 2; }
+			clean_ranges="$(wireguard_client_validate_ranges "$in_ranges")" || return 2
+			[ -n "$clean_ranges" ] || { echo "Informe pelo menos um IP ou faixa CIDR valida para o modo de faixas especificas" >&2; return 2; }
 		elif [ -n "$in_ranges" ]; then
-			clean_ranges="$(wireguard_client_validate_ranges "$in_ranges")" || exit 2
+			clean_ranges="$(wireguard_client_validate_ranges "$in_ranges")" || return 2
 		fi
 	fi
 
-	tmp_conf="/tmp/ark_wg_client.$$.conf"
-	rm -f "$tmp_conf" 2>/dev/null || true
+	mkdir -p "${root_pfx}/tmp" 2>/dev/null || true
+	tmp_base="${root_pfx}/tmp/ark_wg_client.$$"
+	tmp_conf="${tmp_base}.conf"
+	tmp_addrs="${tmp_base}.addrs"
+	tmp_dns="${tmp_base}.dns"
+	tmp_aips="${tmp_base}.aips"
+	rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null || true
 	( umask 077 && b64_decode_str "$b64" > "$tmp_conf" 2>/dev/null )
-	[ -s "$tmp_conf" ] || { rm -f "$tmp_conf" 2>/dev/null; echo 'Falha ao decodificar arquivo .conf' >&2; exit 2; }
+	[ -s "$tmp_conf" ] || { rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null; echo 'Falha ao decodificar arquivo .conf' >&2; return 2; }
 
-	clean_lines() {
-		sed 's/^[[:space:]]*//; s/[[:space:]]*$//' "$tmp_conf" | grep -v '^[#;]' | tr -d '\r'
-	}
-	get_val() {
-		clean_lines | grep -iE "^${1}[[:space:]]*=" | head -n 1 | sed -E "s/^${1}[[:space:]]*=[[:space:]]*//I"
-	}
-	get_all_vals() {
-		clean_lines | grep -iE "^${1}[[:space:]]*=" | sed -E "s/^${1}[[:space:]]*=[[:space:]]*//I" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$'
-	}
-
-	privkey="$(get_val 'PrivateKey')"
-	pubkey="$(get_val 'PublicKey')"
-	preshared_key="$(get_val 'PresharedKey')"
-	endpoint="$(get_val 'Endpoint')"
-	keepalive="$(get_val 'PersistentKeepalive')"
-	mtu="$(get_val 'MTU')"
+	privkey="$(_wg_conf_get_val "$tmp_conf" 'PrivateKey')"
+	pubkey="$(_wg_conf_get_val "$tmp_conf" 'PublicKey')"
+	preshared_key="$(_wg_conf_get_val "$tmp_conf" 'PresharedKey')"
+	endpoint="$(_wg_conf_get_val "$tmp_conf" 'Endpoint')"
+	keepalive="$(_wg_conf_get_val "$tmp_conf" 'PersistentKeepalive')"
+	mtu="$(_wg_conf_get_val "$tmp_conf" 'MTU')"
 	opt_mtu="$(ark_optimal_wg_mtu 2>/dev/null || echo 1412)"
 	case "$mtu" in
 		''|*[!0-9]*) mtu="$opt_mtu" ;;
@@ -1304,47 +1596,140 @@ wireguard_client_import() {
 			;;
 	esac
 
-	# Extração de Parâmetros de Ofuscação Anti-DPI AmneziaWG
-	awg_jc="$(get_val 'Jc')"
-	awg_jmin="$(get_val 'Jmin')"
-	awg_jmax="$(get_val 'Jmax')"
-	awg_s1="$(get_val 'S1')"
-	awg_s2="$(get_val 'S2')"
-	awg_h1="$(get_val 'H1')"
-	awg_h2="$(get_val 'H2')"
-	awg_h3="$(get_val 'H3')"
-	awg_h4="$(get_val 'H4')"
+	[ -n "$privkey" ] || { rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null; echo 'Chave Privada (PrivateKey) nao encontrada no .conf' >&2; return 2; }
+	_wg_valid_key "$privkey" || { rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null; echo 'Chave Privada (PrivateKey) invalida no .conf (esperado Base64 de 44 caracteres)' >&2; return 2; }
 
-	is_awg=0
-	if [ -n "$awg_jc" ] || [ -n "$awg_h1" ] || [ -n "$awg_s1" ]; then
-		is_awg=1
+	[ -n "$pubkey" ] || { rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null; echo 'Chave Publica do Servidor (PublicKey) nao encontrada no .conf' >&2; return 2; }
+	_wg_valid_key "$pubkey" || { rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null; echo 'Chave Publica (PublicKey) invalida no .conf (esperado Base64 de 44 caracteres)' >&2; return 2; }
+
+	if [ -n "$preshared_key" ]; then
+		_wg_valid_key "$preshared_key" || { rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null; echo 'Chave PresharedKey invalida no .conf (esperado Base64 de 44 caracteres)' >&2; return 2; }
 	fi
 
-	proto_client="wireguard"
-	if [ "$is_awg" -eq 1 ]; then
-		if [ -f /lib/netifd/proto/amneziawg.sh ] || [ -x /usr/bin/awg ]; then
-			proto_client="amneziawg"
-		fi
+	[ -n "$endpoint" ] || { rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null; echo 'Endpoint do Servidor nao encontrado no .conf' >&2; return 2; }
+	if [ -n "$keepalive" ]; then
+		valid_uint_range "$keepalive" 0 65535 || { rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null; echo 'PersistentKeepalive invalido no .conf' >&2; return 2; }
 	fi
-
-	[ -n "$privkey" ] || { rm -f "$tmp_conf" 2>/dev/null; echo 'Chave Privada (PrivateKey) nao encontrada no .conf' >&2; exit 2; }
-	[ -n "$pubkey" ] || { rm -f "$tmp_conf" 2>/dev/null; echo 'Chave Publica do Servidor (PublicKey) nao encontrada no .conf' >&2; exit 2; }
-	[ -n "$endpoint" ] || { rm -f "$tmp_conf" 2>/dev/null; echo 'Endpoint do Servidor nao encontrado no .conf' >&2; exit 2; }
 
 	case "$endpoint" in
 		\[*\]:*)
-			ep_host="$(printf '%s' "$endpoint" | sed 's/^\[//; s/\].*//')"
-			ep_port="${endpoint##*:}"
+			ep_host="${endpoint#\[}"
+			ep_host="${ep_host%%\]*}"
+			ep_port="${endpoint##*\]:}"
+			if [ "$endpoint" != "[${ep_host}]:${ep_port}" ] || ! valid_ipv6 "$ep_host"; then
+				rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null
+				echo 'Endpoint IPv6 invalido no .conf' >&2
+				return 2
+			fi
+			;;
+		\[*\])
+			ep_host="${endpoint#\[}"
+			ep_host="${ep_host%\]}"
+			ep_port="51820"
+			if [ "$endpoint" != "[${ep_host}]" ] || ! valid_ipv6 "$ep_host"; then
+				rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null
+				echo 'Endpoint IPv6 invalido no .conf' >&2
+				return 2
+			fi
+			;;
+		*:*:*)
+			if valid_ipv6 "$endpoint"; then
+				ep_host="$endpoint"
+				ep_port="51820"
+			else
+				rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null
+				echo 'Endpoint IPv6 invalido no .conf (use [ipv6]:porta)' >&2
+				return 2
+			fi
 			;;
 		*:*)
 			ep_host="${endpoint%:*}"
 			ep_port="${endpoint##*:}"
+			if ! valid_ipv4 "$ep_host" && ! _wg_valid_hostname "$ep_host"; then
+				rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null
+				echo 'Host do Endpoint invalido no .conf' >&2
+				return 2
+			fi
 			;;
 		*)
 			ep_host="$endpoint"
 			ep_port="51820"
+			if ! valid_ipv4 "$ep_host" && ! _wg_valid_hostname "$ep_host"; then
+				rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null
+				echo 'Host do Endpoint invalido no .conf' >&2
+				return 2
+			fi
 			;;
 	esac
+	valid_uint_range "$ep_port" 1 65535 || { rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null; echo 'Porta do Endpoint invalida no .conf' >&2; return 2; }
+
+	# Extração e validação de Parâmetros de Ofuscação Anti-DPI AmneziaWG
+	awg_jc="$(_wg_conf_get_val "$tmp_conf" 'Jc')"
+	awg_jmin="$(_wg_conf_get_val "$tmp_conf" 'Jmin')"
+	awg_jmax="$(_wg_conf_get_val "$tmp_conf" 'Jmax')"
+	awg_s1="$(_wg_conf_get_val "$tmp_conf" 'S1')"
+	awg_s2="$(_wg_conf_get_val "$tmp_conf" 'S2')"
+	awg_h1="$(_wg_conf_get_val "$tmp_conf" 'H1')"
+	awg_h2="$(_wg_conf_get_val "$tmp_conf" 'H2')"
+	awg_h3="$(_wg_conf_get_val "$tmp_conf" 'H3')"
+	awg_h4="$(_wg_conf_get_val "$tmp_conf" 'H4')"
+
+	for _awg_v in "$awg_jc" "$awg_jmin" "$awg_jmax" "$awg_s1" "$awg_s2"; do
+		[ -z "$_awg_v" ] && continue
+		valid_uint_range "$_awg_v" 0 65535 || { rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null; echo 'Parametro numerico AmneziaWG (Jc/Jmin/Jmax/S1/S2) invalido no .conf' >&2; return 2; }
+	done
+	for _awg_h in "$awg_h1" "$awg_h2" "$awg_h3" "$awg_h4"; do
+		[ -z "$_awg_h" ] && continue
+		_wg_valid_awg_h "$_awg_h" || { rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null; echo 'Parametro AmneziaWG H1..H4 invalido no .conf' >&2; return 2; }
+	done
+
+	is_awg=0
+	if [ -n "$awg_jc" ] || [ -n "$awg_jmin" ] || [ -n "$awg_jmax" ] || \
+	   [ -n "$awg_s1" ] || [ -n "$awg_s2" ] || \
+	   [ -n "$awg_h1" ] || [ -n "$awg_h2" ] || [ -n "$awg_h3" ] || [ -n "$awg_h4" ]; then
+		is_awg=1
+	fi
+
+	# L5A-P0-10: so selecionar proto=amneziawg se houver params AWG E /usr/bin/awg ou amneziawg-go existir
+	proto_client="wireguard"
+	if [ "$is_awg" -eq 1 ]; then
+		if [ -x "${root_pfx}/usr/bin/awg" ] || [ -x "${root_pfx}/usr/bin/amneziawg-go" ] || [ -x "${root_pfx}/usr/sbin/amneziawg-go" ] || \
+		   { [ -z "$root_pfx" ] && { command -v awg >/dev/null 2>&1 || command -v amneziawg-go >/dev/null 2>&1; }; }; then
+			proto_client="amneziawg"
+		fi
+	fi
+
+	# Extrai e valida Address, DNS e AllowedIPs sem glob expansion antes de modificar UCI
+	( umask 077 && _wg_conf_get_all_vals "$tmp_conf" 'Address' > "$tmp_addrs" )
+	( umask 077 && _wg_conf_get_all_vals "$tmp_conf" 'DNS' > "$tmp_dns" )
+	( umask 077 && _wg_conf_get_all_vals "$tmp_conf" 'AllowedIPs' > "$tmp_aips" )
+
+	while IFS= read -r a; do
+		[ -n "$a" ] || continue
+		if ! valid_cidr4_or_ipv4 "$a" && ! valid_cidr6_or_ipv6 "$a"; then
+			rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null
+			echo "Endereco (Address) invalido no .conf: $a" >&2
+			return 2
+		fi
+	done < "$tmp_addrs"
+
+	while IFS= read -r d; do
+		[ -n "$d" ] || continue
+		if ! valid_ip "$d"; then
+			rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null
+			echo "Servidor DNS invalido no .conf: $d" >&2
+			return 2
+		fi
+	done < "$tmp_dns"
+
+	while IFS= read -r aip; do
+		[ -n "$aip" ] || continue
+		if ! _wg_valid_cidr "$aip"; then
+			rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null
+			echo "Faixa AllowedIPs invalida no .conf: $aip" >&2
+			return 2
+		fi
+	done < "$tmp_aips"
 
 	# Cleanup old wgclient
 	uci -q delete network.wgclient
@@ -1372,13 +1757,15 @@ wireguard_client_import() {
 		[ -n "$awg_h4" ] && uci -q set network.wgclient.awg_h4="$awg_h4"
 	fi
 
-	for a in $(get_all_vals 'Address'); do
+	while IFS= read -r a; do
+		[ -n "$a" ] || continue
 		uci -q add_list network.wgclient.addresses="$a"
-	done
+	done < "$tmp_addrs"
 
-	for d in $(get_all_vals 'DNS'); do
+	while IFS= read -r d; do
+		[ -n "$d" ] || continue
 		uci -q add_list network.wgclient.dns="$d"
-	done
+	done < "$tmp_dns"
 
 	if [ "$proto_client" = "amneziawg" ]; then
 		sec="$(uci -q add network amneziawg_wgclient)"
@@ -1393,15 +1780,16 @@ wireguard_client_import() {
 	uci -q set "network.$sec.route_allowed_ips=1"
 
 	allowed_count=0
-	for aip in $(get_all_vals 'AllowedIPs'); do
+	while IFS= read -r aip; do
+		[ -n "$aip" ] || continue
 		uci -q add_list "network.$sec.allowed_ips=$aip"
 		allowed_count=$((allowed_count + 1))
-	done
+	done < "$tmp_aips"
 	if [ "$allowed_count" -eq 0 ]; then
 		uci -q add_list "network.$sec.allowed_ips=0.0.0.0/0"
 	fi
 
-	local cfg_dir="${UCI_CONFIG_DIR:-${ARK_ROOT:-}/etc/config}"
+	cfg_dir="${UCI_CONFIG_DIR:-${root_pfx}/etc/config}"
 	mkdir -p "$cfg_dir" 2>/dev/null || true
 	[ -f "$cfg_dir/equipe_dashboard" ] || touch "$cfg_dir/equipe_dashboard" 2>/dev/null || true
 	uci -q set equipe_dashboard.vpn=vpn
@@ -1415,24 +1803,71 @@ wireguard_client_import() {
 
 	wireguard_client_firewall_setup "1"
 
-	local wg_dir="${ARK_ROOT:-}/etc/wireguard"
+	wg_dir="${root_pfx}/etc/wireguard"
 	mkdir -p "$wg_dir" 2>/dev/null || true
 	chmod 700 "$wg_dir" 2>/dev/null || true
 	( umask 077 && cp -f "$tmp_conf" "$wg_dir/wgclient.conf" 2>/dev/null )
 	chmod 600 "$wg_dir/wgclient.conf" 2>/dev/null || true
-	rm -f "$tmp_conf" 2>/dev/null
+	rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null || true
 
 	uci commit network
 	uci commit firewall
-	rm -f /tmp/ark-features.cache 2>/dev/null || true
+	rm -f "${root_pfx}/tmp/ark-features.cache" 2>/dev/null || true
 
 	echo 'ok'
 
-	(
-		/etc/init.d/firewall reload >/dev/null 2>&1 || true
-		/sbin/ifup wgclient >/dev/null 2>&1 || true
-		/usr/sbin/ark-wireguard-wan-sync >/dev/null 2>&1 || true
-	) </dev/null >/dev/null 2>&1 &
+	if [ -z "$root_pfx" ]; then
+		(
+			_ark_has_mut_lock=0
+			ARK_MUTATION_LOCK_HELD=0
+			ARK_MUTATION_LOCK_PID=""
+			export ARK_MUTATION_LOCK_HELD ARK_MUTATION_LOCK_PID
+			if command -v ark_acquire_mutation_lock >/dev/null 2>&1 && ark_acquire_mutation_lock "wireguard-client-import-apply" >/dev/null 2>&1; then
+				_ark_has_mut_lock=1
+				ARK_MUTATION_LOCK_HELD=1
+				if command -v ark_current_pid >/dev/null 2>&1; then
+					ARK_MUTATION_LOCK_PID="$(ark_current_pid)"
+				else
+					ARK_MUTATION_LOCK_PID="$$"
+				fi
+				export ARK_MUTATION_LOCK_HELD ARK_MUTATION_LOCK_PID
+				trap 'ark_release_mutation_lock' EXIT INT TERM HUP
+			fi
+			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			/sbin/ifup wgclient >/dev/null 2>&1 || true
+			/usr/sbin/ark-wireguard-wan-sync >/dev/null 2>&1 || true
+		) </dev/null >/dev/null 2>&1 &
+	fi
+	return 0
+}
+
+wireguard_client_import() {
+	local own_mut_lock=0 rc=0 had_noglob=0
+	if command -v ark_mutation_lock_is_held >/dev/null 2>&1 && command -v ark_acquire_mutation_lock >/dev/null 2>&1; then
+		if ! ark_mutation_lock_is_held; then
+			ark_acquire_mutation_lock "wireguard-client-import" || return 1
+			own_mut_lock=1
+			_ark_has_mut_lock=1
+			export ARK_MUTATION_LOCK_HELD=1
+			if command -v ark_current_pid >/dev/null 2>&1; then
+				ARK_MUTATION_LOCK_PID="$(ark_current_pid)"
+			else
+				ARK_MUTATION_LOCK_PID="$$"
+			fi
+			export ARK_MUTATION_LOCK_PID
+		fi
+	fi
+	case "$-" in
+		*f*) had_noglob=1 ;;
+		*) set -f ;;
+	esac
+	_wireguard_client_import_impl "$@"
+	rc=$?
+	[ "$had_noglob" -eq 0 ] && set +f
+	if [ "$own_mut_lock" -eq 1 ]; then
+		ark_release_mutation_lock
+	fi
+	return "$rc"
 }
 
 wireguard_client_conf_get_json() {

@@ -212,9 +212,9 @@ class TestSuperManualP0Fixes(unittest.TestCase):
     def test_09_dscp_nft_and_sqm_cap_udp_512b_and_exclude_vpn_cone_nat(self):
         nft_src = (REPO / "root/etc/nftables.d/15-ark-dscp-priority.nft").read_text(encoding="utf-8")
         self.assertIn("meta length <= 512 ip dscp set cs4", nft_src)
-        self.assertIn('"wg*"', nft_src)
-        self.assertIn('"zt*"', nft_src)
-        self.assertIn('"tailscale*"', nft_src)
+        # L2-P0-302 + L2-P0-304: chain ark_cone_nat removida (nao sequestra VPN/DMZ/srcnat nem usa wildcards em sets)
+        self.assertNotIn("chain ark_cone_nat", nft_src)
+        self.assertNotIn('{ "lo", "br-*" }', nft_src)
 
         sqm_src = (REPO / "root/usr/lib/ark/modules/sqm.sh").read_text(encoding="utf-8")
         self.assertIn("echo 0 > \"$bql_f\"", sqm_src)

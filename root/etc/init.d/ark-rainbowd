@@ -7,13 +7,14 @@ STOP=10
 USE_PROCD=1
 
 start_service() {
-	local pwr="$(uci -q get system.led_status.enabled || echo 1)"
-	local eff="$(uci -q get system.led_status.effect || echo rainbow)"
+	local pwr eff
+	pwr="$(uci -q get system.led_status.enabled 2>/dev/null || echo 1)"
+	eff="$(uci -q get system.led_status.effect 2>/dev/null || true)"
 	[ "$pwr" != "0" ] && [ "$eff" = "rainbow" ] || return 0
 
 	procd_open_instance
 	procd_set_param command /bin/sh /usr/sbin/ark-rainbowd
-	procd_set_param respawn 3600 5 0
+	procd_set_param respawn 3600 5 5
 	procd_close_instance
 }
 

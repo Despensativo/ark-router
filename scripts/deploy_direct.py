@@ -46,6 +46,8 @@ raw_files_to_upload = [
     (os.path.join(repo_dir, 'root', 'usr', 'share', 'luci', 'menu.d', 'luci-app-equipe-dashboard.json'), '/usr/share/luci/menu.d/luci-app-equipe-dashboard.json'),
     (os.path.join(repo_dir, 'root', 'usr', 'share', 'ark-router', 'VERSION'), '/usr/share/ark-router/VERSION'),
     (os.path.join(repo_dir, 'root', 'usr', 'libexec', 'ark-starlink-telemetry'), '/usr/libexec/ark-starlink-telemetry'),
+    (os.path.join(repo_dir, 'root', 'usr', 'libexec', 'ark-theme-ro'), '/usr/libexec/ark-theme-ro'),
+    (os.path.join(repo_dir, 'root', 'usr', 'libexec', 'ark-theme-led'), '/usr/libexec/ark-theme-led'),
     (os.path.join(repo_dir, 'root', 'www', 'cgi-bin', 'ark-starlink-telemetry'), '/www/cgi-bin/ark-starlink-telemetry'),
     (os.path.join(repo_dir, 'root', 'www', 'cgi-bin', 'ark-mesh-export'), '/www/cgi-bin/ark-mesh-export'),
     (os.path.join(repo_dir, 'root', 'www', 'starlink', 'index.html'), '/www/starlink/index.html'),
@@ -75,7 +77,7 @@ raw_files_to_upload = [
     (os.path.join(repo_dir, 'root', 'etc', 'hotplug.d', 'iface', '95-ark-cache-invalidate'), '/etc/hotplug.d/iface/95-ark-cache-invalidate'),
 ]
 
-for auto_dir in ['etc/hotplug.d', 'etc/uci-defaults', 'etc/init.d', 'etc/ppp', 'usr/sbin', 'usr/lib/ark', 'usr/lib/lua', 'usr/lib/sqm', 'www/luci-static/resources/protocol']:
+for auto_dir in ['etc/hotplug.d', 'etc/uci-defaults', 'etc/init.d', 'etc/ppp', 'lib/netifd/proto', 'usr/sbin', 'usr/lib/ark', 'usr/lib/lua', 'usr/lib/sqm', 'www/luci-static/resources/protocol']:
     full_d = os.path.join(repo_dir, 'root', auto_dir)
     if os.path.isdir(full_d):
         for root_path, _, fnames in os.walk(full_d):
@@ -125,7 +127,8 @@ for local_path, remote_path in files_to_upload:
         print(f"  -> {os.path.basename(local_path)} gravado com sucesso.")
 
 cmds = [
-    'chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-* /usr/sbin/equipe-* /usr/libexec/ark-starlink-telemetry /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /etc/init.d/ark-* /etc/init.d/starlink-telemetry /etc/uci-defaults/99-ark-router-* /usr/sbin/starlink-telemetry-* /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /etc/hotplug.d/*/* 2>/dev/null || true',
+    'chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-* /usr/sbin/equipe-* /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro /usr/libexec/ark-theme-led /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /etc/init.d/ark-* /etc/init.d/starlink-telemetry /etc/uci-defaults/99-ark-router-* /usr/sbin/starlink-telemetry-* /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /lib/netifd/proto/*.sh /etc/hotplug.d/*/* 2>/dev/null || true',
+    'chmod 0600 /etc/config/starlink_telemetry 2>/dev/null || true',
     'chmod -R a+r /www /usr/share/rpcd/acl.d /usr/share/luci/menu.d 2>/dev/null || true',
     'find /www /usr/share /etc -name "._*" -delete 2>/dev/null || true',
     'touch /etc/config/starlink_telemetry /etc/config/equipe_dashboard 2>/dev/null || true',

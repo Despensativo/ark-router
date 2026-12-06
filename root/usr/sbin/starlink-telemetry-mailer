@@ -6,11 +6,11 @@
 set -u
 
 CONF="starlink_telemetry"
-FLASH_DIR="/etc/starlink_history"
-RAM_DIR="/tmp/starlink_telemetry"
-TMP_REPORT="/tmp/starlink_report.$$.eml"
-TMP_HTML="/tmp/starlink_report.$$.html"
-TMP_ATTACH="/tmp/starlink_25h_export.$$.csv.gz"
+FLASH_DIR="${ARK_STARLINK_FLASH_DIR:-${ARK_ROOT:-}/etc/starlink_history}"
+RAM_DIR="${ARK_STARLINK_RAM_DIR:-${ARK_ROOT:-}/tmp/starlink_telemetry}"
+TMP_REPORT="${ARK_ROOT:-}/tmp/starlink_report.$$.eml"
+TMP_HTML="${ARK_ROOT:-}/tmp/starlink_report.$$.html"
+TMP_ATTACH="${ARK_ROOT:-}/tmp/starlink_25h_export.$$.csv.gz"
 LAST_EPOCH_FILE="${FLASH_DIR}/.last_email_epoch"
 
 log() {
@@ -38,9 +38,19 @@ ensure_msmtprc() {
 		return 1
 	}
 
-	local tls_trust="tls_certcheck off"
-	if [ -f /etc/ssl/certs/ca-certificates.crt ]; then
-		tls_trust="tls_trust_file /etc/ssl/certs/ca-certificates.crt"
+	local tls_trust=""
+	local ca_bundle="${ARK_ROOT:-}/etc/ssl/certs/ca-certificates.crt"
+	local ca_pem="${ARK_ROOT:-}/etc/ssl/cert.pem"
+	local msmtprc_path="${ARK_ROOT:-}/etc/msmtprc"
+	if [ "$tls" = "1" ]; then
+		if [ -s "$ca_bundle" ]; then
+			tls_trust="tls_trust_file $ca_bundle"
+		elif [ -s "$ca_pem" ]; then
+			tls_trust="tls_trust_file $ca_pem"
+		else
+			log "Erro de seguranca TLS: bundle de CAs ausente (/etc/ssl/certs/ca-certificates.crt). Instale ca-bundle antes de enviar credenciais SMTP."
+			return 1
+		fi
 	fi
 
 	case "$server$port$from$user$pass" in
@@ -51,17 +61,17 @@ ensure_msmtprc() {
 			;;
 	esac
 
-	mkdir -p /etc
-	rm -f /etc/msmtprc 2>/dev/null || true
+	mkdir -p "${ARK_ROOT:-}/etc"
+	rm -f "$msmtprc_path" 2>/dev/null || true
 	(
 		umask 077
-		cat > /etc/msmtprc <<EOF
+		cat > "$msmtprc_path" <<EOF
 defaults
 auth on
 tls $([ "$tls" = "1" ] && echo "on" || echo "off")
 $tls_trust
 tls_starttls $([ "$port" = "587" ] && echo "on" || echo "off")
-logfile /var/log/msmtp.log
+logfile ${ARK_ROOT:-}/var/log/msmtp.log
 
 account default
 host $server
@@ -71,7 +81,7 @@ user $user
 password $pass
 EOF
 	)
-	chmod 600 /etc/msmtprc
+	chmod 600 "$msmtprc_path"
 	return 0
 }
 
@@ -132,7 +142,7 @@ aggregate_stats() {
 }
 
 build_attachment() {
-	mkdir -p /tmp
+	mkdir -p "${ARK_ROOT:-}/tmp"
 	rm -f "$TMP_ATTACH"
 
 	local gz_files=""
@@ -155,6 +165,261 @@ build_attachment() {
 	' | gzip -c > "$TMP_ATTACH"
 }
 
+wrap_lines_76() {
+	if command -v fold >/dev/null 2>&1; then
+		fold -w 76
+	else
+		awk '{
+			s = $0
+			while (length(s) > 76) {
+				print substr(s, 1, 76)
+				s = substr(s, 77)
+			}
+			if (length(s) > 0) print s
+		}'
+	fi
+}
+
+json_escape_stream() {
+	awk 'BEGIN{ORS=""}{
+		if(NR>1) printf "%s","\\n";
+		len=length($0);
+		for(i=1;i<=len;i++){
+			c=substr($0,i,1);
+			if(c=="\"") printf "%s","\\\"";
+			else if(c=="\\") printf "%s","\\\\";
+			else if(c=="\r") printf "%s","\\r";
+			else if(c=="\t") printf "%s","\\t";
+			else printf "%s",c;
+		}
+	}'
+}
+
+b64_encode_file() {
+	local src="$1"
+	local wrap="${2:-76}"
+	[ -f "$src" ] && [ -s "$src" ] && [ -r "$src" ] || return 1
+	case "$wrap" in ''|*[!0-9]*) wrap=76 ;; esac
+
+	if command -v ucode >/dev/null 2>&1; then
+		ucode -e '
+			let fs = require("fs"), raw = fs.readfile(ARGV[0]);
+			if (raw == null || length(raw) == 0) exit(1);
+			let b = b64enc(raw);
+			let w = +ARGV[1];
+			if (w > 0) {
+				for (let i = 0; i < length(b); i += w) print(substr(b, i, w), "\n");
+			} else {
+				print(b);
+			}
+		' "$src" "$wrap" 2>/dev/null
+		return $?
+	elif command -v base64 >/dev/null 2>&1; then
+		if [ "$wrap" -gt 0 ] 2>/dev/null; then
+			( base64 < "$src" | tr -d '\r\n'; printf '\n' ) | wrap_lines_76
+		else
+			base64 < "$src" | tr -d '\r\n'
+		fi
+		return $?
+	elif command -v openssl >/dev/null 2>&1; then
+		if [ "$wrap" -gt 0 ] 2>/dev/null; then
+			( openssl base64 -e < "$src" | tr -d '\r\n'; printf '\n' ) | wrap_lines_76
+		else
+			openssl base64 -e < "$src" | tr -d '\r\n'
+		fi
+		return $?
+	elif command -v python3 >/dev/null 2>&1; then
+		python3 -c '
+import base64, sys
+with open(sys.argv[1], "rb") as fh:
+    raw = fh.read()
+if not raw:
+    sys.exit(1)
+b = base64.b64encode(raw).decode("ascii")
+w = int(sys.argv[2])
+if w > 0:
+    for i in range(0, len(b), w):
+        sys.stdout.write(b[i:i + w] + "\n")
+else:
+    sys.stdout.write(b)
+' "$src" "$wrap" 2>/dev/null
+		return $?
+	elif command -v hexdump >/dev/null 2>&1 && command -v awk >/dev/null 2>&1; then
+		# Fallback POSIX universal (OpenWrt 19.07-21.02 stock sem ucode/base64/openssl/python3/fold)
+		hexdump -v -e '16/1 "%u " "\n"' "$src" | awk -v wrap="$wrap" '
+			BEGIN {
+				b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+				n = 0; col = 0; out = ""
+			}
+			{
+				for (i = 1; i <= NF; i++) {
+					buf[n++] = $i + 0
+					if (n == 3) {
+						b0 = buf[0]; b1 = buf[1]; b2 = buf[2]
+						chunk = substr(b64, int(b0 / 4) + 1, 1) \
+							substr(b64, (b0 % 4) * 16 + int(b1 / 16) + 1, 1) \
+							substr(b64, (b1 % 16) * 4 + int(b2 / 64) + 1, 1) \
+							substr(b64, (b2 % 64) + 1, 1)
+						if (wrap > 0) {
+							out = out chunk
+							col += 4
+							if (col >= wrap) {
+								print substr(out, 1, wrap)
+								out = substr(out, wrap + 1)
+								col = length(out)
+							}
+						} else {
+							printf "%s", chunk
+						}
+						n = 0
+					}
+				}
+			}
+			END {
+				chunk = ""
+				if (n == 1) {
+					b0 = buf[0]
+					chunk = substr(b64, int(b0 / 4) + 1, 1) substr(b64, (b0 % 4) * 16 + 1, 1) "=="
+				} else if (n == 2) {
+					b0 = buf[0]; b1 = buf[1]
+					chunk = substr(b64, int(b0 / 4) + 1, 1) \
+						substr(b64, (b0 % 4) * 16 + int(b1 / 16) + 1, 1) \
+						substr(b64, (b1 % 16) * 4 + 1, 1) "="
+				}
+				if (wrap > 0) {
+					out = out chunk
+					while (length(out) >= wrap) {
+						print substr(out, 1, wrap)
+						out = substr(out, wrap + 1)
+					}
+					if (length(out) > 0) print out
+				} else if (chunk != "") {
+					printf "%s", chunk
+				}
+			}
+		'
+		return $?
+	fi
+
+	log "Erro: nenhum codificador Base64 disponível (ucode/base64/openssl/python3/hexdump+awk)."
+	return 1
+}
+
+build_resend_json() {
+	local out_json="$1"
+	local from_email="$2"
+	local to_email="$3"
+	local subject="$4"
+	local html_file="$5"
+	local attach_file="$6"
+	local attach_name="$7"
+	local eff_name="${attach_name:-export.csv.gz}"
+
+	if command -v ucode >/dev/null 2>&1; then
+		(
+			umask 077
+			ucode -e '
+				let fs = require("fs");
+				let from_e = ARGV[0];
+				let to_e = ARGV[1];
+				let subj = ARGV[2];
+				let html_path = ARGV[3];
+				let attach_path = ARGV[4];
+				let attach_name = ARGV[5];
+
+				let html_content = (html_path && fs.stat(html_path)) ? fs.readfile(html_path) : "";
+
+				let payload = {
+					from: from_e,
+					to: [ to_e ],
+					subject: subj,
+					html: html_content
+				};
+
+				if (attach_path && fs.stat(attach_path)) {
+					let raw = fs.readfile(attach_path);
+					if (raw) {
+						payload.attachments = [{
+							filename: attach_name || "export.csv.gz",
+							content: b64enc(raw)
+						}];
+					}
+				}
+
+				print(sprintf("%J\n", payload));
+			' "$from_email" "$to_email" "$subject" "$html_file" "$attach_file" "$eff_name" > "$out_json" 2>/dev/null
+		)
+		[ -s "$out_json" ] && return 0
+	fi
+
+	if command -v python3 >/dev/null 2>&1; then
+		(
+			umask 077
+			python3 -c '
+import base64, json, os, sys
+from_e, to_e, subj, html_p, attach_p, attach_n = sys.argv[1:7]
+html_c = ""
+if html_p and os.path.isfile(html_p):
+    with open(html_p, "r", encoding="utf-8", errors="replace") as fh:
+        html_c = fh.read()
+payload = {
+    "from": from_e,
+    "to": [to_e],
+    "subject": subj,
+    "html": html_c,
+}
+if attach_p and os.path.isfile(attach_p) and os.path.getsize(attach_p) > 0:
+    with open(attach_p, "rb") as fh:
+        raw = fh.read()
+    if raw:
+        payload["attachments"] = [{
+            "filename": attach_n or "export.csv.gz",
+            "content": base64.b64encode(raw).decode("ascii"),
+        }]
+sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+' "$from_email" "$to_email" "$subject" "$html_file" "$attach_file" "$eff_name" > "$out_json" 2>/dev/null
+		)
+		[ -s "$out_json" ] && return 0
+	fi
+
+	# Fallback POSIX puro (OpenWrt 19.07-21.02 sem ucode/python3): awk JSON escape + b64_encode_file
+	local tmp_b64=""
+	if [ -n "$attach_file" ] && [ -s "$attach_file" ]; then
+		tmp_b64="${out_json}.b64"
+		if ! ( umask 077; b64_encode_file "$attach_file" 0 > "$tmp_b64" ) || [ ! -s "$tmp_b64" ]; then
+			rm -f "$tmp_b64"
+			return 1
+		fi
+	fi
+
+	(
+		umask 077
+		{
+			printf '{"from":"'
+			printf '%s' "$from_email" | json_escape_stream
+			printf '","to":["'
+			printf '%s' "$to_email" | json_escape_stream
+			printf '"],"subject":"'
+			printf '%s' "$subject" | json_escape_stream
+			printf '","html":"'
+			if [ -n "$html_file" ] && [ -f "$html_file" ]; then
+				json_escape_stream < "$html_file"
+			fi
+			printf '"'
+			if [ -n "$tmp_b64" ] && [ -s "$tmp_b64" ]; then
+				printf ',"attachments":[{"filename":"'
+				printf '%s' "$eff_name" | json_escape_stream
+				printf '","content":"'
+				cat "$tmp_b64"
+				printf '"}]'
+			fi
+			printf '}\n'
+		} > "$out_json"
+	)
+	rm -f "$tmp_b64"
+	[ -s "$out_json" ]
+}
+
 send_via_resend() {
 	local api_key="$1"
 	local from_email="$2"
@@ -169,43 +434,18 @@ send_via_resend() {
 		return 1
 	fi
 
-	local tmp_json="/tmp/resend_payload_$$.json"
+	mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
+	local tmp_json="${ARK_ROOT:-}/tmp/resend_payload_$$.json"
+	local fetch_err="${ARK_ROOT:-}/tmp/resend_err_$$.log"
 
-	# Constrói o JSON via ucode com ARGV limpo, sem quebra de aspas ou caracteres especiais
-	ucode -e '
-		let fs = require("fs");
-		let from_e = ARGV[0];
-		let to_e = ARGV[1];
-		let subj = ARGV[2];
-		let html_path = ARGV[3];
-		let attach_path = ARGV[4];
-		let attach_name = ARGV[5];
-
-		let html_content = (html_path && fs.stat(html_path)) ? fs.readfile(html_path) : "";
-
-		let payload = {
-			from: from_e,
-			to: [ to_e ],
-			subject: subj,
-			html: html_content
-		};
-
-		if (attach_path && fs.stat(attach_path)) {
-			let raw = fs.readfile(attach_path);
-			if (raw) {
-				payload.attachments = [{
-					filename: attach_name || "export.csv.gz",
-					content: b64enc(raw)
-				}];
-			}
-		}
-
-		print(sprintf("%J\n", payload));
-	' "$from_email" "$to_email" "$subject" "$html_file" "$attach_file" "$attach_name" > "$tmp_json" 2>/dev/null
+	if ! build_resend_json "$tmp_json" "$from_email" "$to_email" "$subject" "$html_file" "$attach_file" "$attach_name"; then
+		log "Erro ao montar payload JSON do Resend (falha de serialização/base64)."
+		rm -f "$tmp_json" "$fetch_err"
+		return 1
+	fi
 
 	log "Enviando e-mail via Resend API (sem senha de e-mail)..."
 	local resp=""
-	local fetch_err="/tmp/resend_err_$$.log"
 	if command -v curl >/dev/null 2>&1; then
 		resp="$(curl -4 -s -S -m 20 \
 			-A "Mozilla/5.0 (ARK-Router; OpenWrt)" \
@@ -238,11 +478,9 @@ send_via_resend() {
 				--post-file="$tmp_json" \
 				https://api.resend.com/emails 2>"$fetch_err" || true)"
 		else
-			resp="$(uclient-fetch -4 -U "Mozilla/5.0 (ARK-Router; OpenWrt)" --no-check-certificate -T 20 -O - \
-				--header="Authorization: Bearer $api_key" \
-				--header="Content-Type: application/json" \
-				--post-file="$tmp_json" \
-				https://api.resend.com/emails 2>"$fetch_err" || true)"
+			log "Erro de seguranca TLS: bundle CA ausente ou relogio dessincronizado; envio Resend bloqueado para proteger credenciais."
+			rm -f "$tmp_json" "$fetch_err"
+			return 1
 		fi
 	fi
 
@@ -252,6 +490,7 @@ send_via_resend() {
 		local mail_id
 		mail_id="$(printf '%s' "$resp" | jsonfilter -e '@.id' 2>/dev/null || printf 'ok')"
 		log "Relatório executivo enviado com sucesso via Resend API! ID: $mail_id"
+		mkdir -p "$FLASH_DIR" 2>/dev/null || true
 		date +%s > "$LAST_EPOCH_FILE"
 		rm -f "$fetch_err"
 		return 0
@@ -331,6 +570,7 @@ send_report() {
 	local email_subject="${subject_prefix}[ARK Router] Relatório Executivo 25h - Dual Starlink / Multi-WAN ($now_date)"
 
 	# Gera corpo HTML do relatório
+	mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
 	cat > "$TMP_HTML" <<EOF
 <!DOCTYPE html>
 <html>
@@ -415,8 +655,9 @@ EOF
 
 	ensure_msmtprc || { rm -f "$TMP_HTML" "$TMP_ATTACH"; return 1; }
 
-	local boundary="ARK_BOUNDARY_$(date +%s)_$$"
-	local alt_boundary="ARK_ALT_$(date +%s)_$$"
+	local boundary alt_boundary
+	boundary="ARK_BOUNDARY_$(date +%s)_$$"
+	alt_boundary="ARK_ALT_$(date +%s)_$$"
 
 	cat > "$TMP_REPORT" <<EOF
 From: $email_from
@@ -449,10 +690,9 @@ $(cat "$TMP_HTML")
 --$alt_boundary--
 EOF
 
-	if [ -n "$attach_path" ]; then
-		local b64_content
-		b64_content="$(ucode -e 'let fs = require("fs"); print(b64enc(fs.readfile("'"$attach_path"'")));' 2>/dev/null || true)"
-		if [ -n "$b64_content" ]; then
+	if [ -n "$attach_path" ] && [ -s "$attach_path" ]; then
+		local tmp_b64="${TMP_REPORT}.b64"
+		if b64_encode_file "$attach_path" 76 > "$tmp_b64" && [ -s "$tmp_b64" ]; then
 			cat >> "$TMP_REPORT" <<EOF
 
 --$boundary
@@ -460,9 +700,10 @@ Content-Type: application/gzip; name="$attach_filename"
 Content-Transfer-Encoding: base64
 Content-Disposition: attachment; filename="$attach_filename"
 
-$b64_content
 EOF
+			cat "$tmp_b64" >> "$TMP_REPORT"
 		fi
+		rm -f "$tmp_b64"
 	fi
 
 	cat >> "$TMP_REPORT" <<EOF
@@ -472,17 +713,19 @@ EOF
 
 	case "$email_to" in -*|*[[:space:]]*|*'
 '*) log "Destino email_to invalido bloqueado."; rm -f "$TMP_REPORT" "$TMP_HTML" "$TMP_ATTACH"; return 1 ;; esac
+	local msmtp_err="${ARK_ROOT:-}/tmp/msmtp_err.$$.log"
 	log "Disparando e-mail via SMTP para $email_to..."
-	if msmtp --timeout=20 -a default -- "$email_to" < "$TMP_REPORT" 2>/tmp/msmtp_err; then
+	if msmtp --timeout=20 -a default -- "$email_to" < "$TMP_REPORT" 2>"$msmtp_err"; then
 		log "Relatório executivo enviado com sucesso para $email_to!"
+		mkdir -p "$FLASH_DIR" 2>/dev/null || true
 		date +%s > "$LAST_EPOCH_FILE"
-		rm -f "$TMP_REPORT" "$TMP_HTML" "$TMP_ATTACH" /tmp/msmtp_err
+		rm -f "$TMP_REPORT" "$TMP_HTML" "$TMP_ATTACH" "$msmtp_err"
 		return 0
 	else
 		local err
-		err="$(cat /tmp/msmtp_err 2>/dev/null || printf 'Erro desconhecido')"
+		err="$(cat "$msmtp_err" 2>/dev/null || printf 'Erro desconhecido')"
 		log "Falha ao enviar e-mail via SMTP: $err"
-		rm -f "$TMP_REPORT" "$TMP_HTML" "$TMP_ATTACH"
+		rm -f "$TMP_REPORT" "$TMP_HTML" "$TMP_ATTACH" "$msmtp_err"
 		return 1
 	fi
 }

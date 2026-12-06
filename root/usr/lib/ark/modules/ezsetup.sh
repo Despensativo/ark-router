@@ -87,9 +87,9 @@ cleanup_packages() {
 		translations) printf 'luci-i18n-mwan3-pt-br luci-i18n-nlbwmon-pt-br luci-i18n-sqm-pt-br luci-i18n-upnp-pt-br' ;;
 		upnp)
 			if is_fw4; then
-				printf 'luci-app-upnp miniupnpd-nftables miniupnpd'
+				printf 'luci-app-upnp miniupnpd-nftables miniupnpd-iptables miniupnpd'
 			else
-				printf 'luci-app-upnp miniupnpd'
+				printf 'luci-app-upnp miniupnpd-iptables miniupnpd'
 			fi
 			;;
 		speedify_residue) printf '' ;;
@@ -116,13 +116,17 @@ cleanup_desc() {
 		ipv6) printf 'Remove cliente/servidor IPv6 quando presentes. O protocolo LuCI pode ficar protegido pela coleção LuCI base.' ;;
 		translations) printf 'Opcional. O ARK Router mantém inglês fixo como fallback e usa seu próprio idioma selecionado.' ;;
 		upnp) printf 'Opcional. Remova somente se não precisa abrir portas automaticamente para consoles/apps.' ;;
-		speedify_residue) printf 'Remove restos conhecidos de Speedify/Nginx/OpenSSL quando uma instalação falha.' ;;
+		speedify_residue) printf 'Remove arquivos temporários e resíduos próprios do Speedify quando não estiver instalado.' ;;
 		*) printf '' ;;
 	esac
 }
 
 cleanup_recommended() {
-	case "$1" in updater|package_manager|ipv6|translations|speedify_residue) return 0 ;; *) return 1 ;; esac
+	case "$1" in
+		updater|package_manager|ipv6|translations) return 0 ;;
+		speedify_residue) [ "$(cleanup_installed_count speedify_residue)" -gt 0 ] 2>/dev/null ;;
+		*) return 1 ;;
+	esac
 }
 
 cleanup_removable() {
@@ -138,13 +142,19 @@ cleanup_removable() {
 }
 
 cleanup_installed_count() {
-	local count pkg f
+	local count pkg f root_pfx="${ARK_ROOT:-}"
 	count=0
 	for pkg in $(cleanup_packages "$1"); do installed "$pkg" && count=$((count+1)); done
 	if [ "$1" = speedify_residue ]; then
-		for f in /overlay/upper/usr/lib/libcrypto.so.3 /overlay/upper/usr/lib/libssl.so.3 /overlay/upper/usr/lib/libstdc++.so.6.0.33 /overlay/upper/usr/lib/libpcre2-8.so.0.15.0 /overlay/upper/etc/nginx /overlay/upper/usr/lib/nginx; do
-			[ -e "$f" ] && count=$((count+1))
-		done
+		if ! [ -x "${root_pfx}/usr/share/speedify/speedify_cli" ] && ! installed speedify; then
+			for f in \
+				"${root_pfx}/etc/ark-router/speedify" \
+				"${root_pfx}/etc/sysctl.d/99-speedify-tcp-cca.conf" \
+				"${root_pfx}"/tmp/ark-speedify*; do
+				[ -e "$f" ] || [ -L "$f" ] || continue
+				count=$((count+1))
+			done
+		fi
 	fi
 	printf '%s' "$count"
 }
@@ -171,26 +181,22 @@ cleanup_status_json() {
 }
 
 cleanup_speedify_residue() {
-	local f p
+	local f root_pfx="${ARK_ROOT:-}"
+	# L5A-P0-201: Nunca mutar camada overlay montada nem remover bibliotecas compartilhadas ou metadados de pacotes
+	if [ -x "${root_pfx}/usr/share/speedify/speedify_cli" ] || installed speedify; then
+		return 0
+	fi
 	for f in \
-		/overlay/upper/usr/lib/libcrypto.so.3 /overlay/upper/usr/lib/libssl.so.3 \
-		/overlay/upper/usr/lib/libstdc++.so.6 /overlay/upper/usr/lib/libstdc++.so.6.0.33 \
-		/overlay/upper/usr/lib/libpcre2-8.so /overlay/upper/usr/lib/libpcre2-8.so.0 /overlay/upper/usr/lib/libpcre2-8.so.0.15.0 \
-		/overlay/upper/usr/lib/libpcre2-posix.so /overlay/upper/usr/lib/libpcre2-posix.so.3 /overlay/upper/usr/lib/libpcre2-posix.so.3.0.7 \
-		/overlay/upper/usr/lib/libcap.so /overlay/upper/usr/lib/libcap.so.2 /overlay/upper/usr/lib/libcap.so.2.69 \
-		/overlay/upper/usr/lib/libbz2.so.1.0 /overlay/upper/usr/lib/libbz2.so.1.0.8 \
-		/overlay/upper/usr/lib/libkeyutils.so.1 /overlay/upper/usr/lib/libkeyutils.so.1.10 \
-		/overlay/upper/usr/lib/nginx /overlay/upper/etc/nginx /overlay/upper/etc/config/nginx /overlay/upper/usr/bin/nginx-util \
-		/overlay/upper/etc/sysctl.d/99-speedify-tcp-cca.conf; do
-		rm -rf "$f"
-	done
-	for p in nginx-* luci-nginx.* libxml2.* luci-app-speedify.* speedify.* libopenssl3.* libstdcpp6.* libpcre2.* libcap.list libbz2-1.0.list libkeyutils1.list; do
-		rm -f /overlay/upper/lib/apk/packages/$p 2>/dev/null || true
+		"${root_pfx}/etc/ark-router/speedify" \
+		"${root_pfx}/etc/sysctl.d/99-speedify-tcp-cca.conf" \
+		"${root_pfx}"/tmp/ark-speedify*; do
+		[ -e "$f" ] || [ -L "$f" ] || continue
+		rm -rf -- "$f" 2>/dev/null || true
 	done
 }
 
 cleanup_apply_keys() {
-	local backup key pkgs pkg
+	local backup key pkgs pkg protected_pkgs="" remove_failed=0
 	[ $# -gt 0 ] || { echo 'Nenhum item selecionado' >&2; return 2; }
 	backup="$(cleanup_backup)" || { echo 'Falha ao criar backup antes da limpeza' >&2; return 3; }
 	echo "Backup: $backup"
@@ -200,18 +206,44 @@ cleanup_apply_keys() {
 		if [ "$key" = speedify_residue ]; then cleanup_speedify_residue; continue; fi
 		pkgs="$(cleanup_packages "$key")"
 		if command -v apk >/dev/null 2>&1; then
-			for pkg in $pkgs; do installed "$pkg" && apk del "$pkg" || true; done
+			for pkg in $pkgs; do
+				if installed "$pkg"; then
+					apk del "$pkg" >/dev/null 2>&1 || remove_failed=1
+					if apk info -e "$pkg" >/dev/null 2>&1; then
+						remove_failed=1
+						protected_pkgs="${protected_pkgs:+$protected_pkgs }$pkg"
+					fi
+				fi
+			done
 		elif command -v opkg >/dev/null 2>&1; then
-			for pkg in $pkgs; do installed "$pkg" && opkg remove "$pkg" || true; done
+			for pkg in $pkgs; do
+				if installed "$pkg"; then
+					opkg remove "$pkg" >/dev/null 2>&1 || remove_failed=1
+					if opkg status "$pkg" 2>/dev/null | grep -q '^Status:.* installed'; then
+						remove_failed=1
+						protected_pkgs="${protected_pkgs:+$protected_pkgs }$pkg"
+					fi
+				fi
+			done
 		fi
 	done
-	rm -rf /tmp/luci-indexcache /tmp/luci-modulecache 2>/dev/null || true
-	(
-		sleep 2
-		[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd restart
-		[ -x /etc/init.d/uhttpd ] && /etc/init.d/uhttpd enable >/dev/null 2>&1 && /etc/init.d/uhttpd restart
-	) >/dev/null 2>&1 &
-	sync
+	rm -rf "${ARK_ROOT:-}/tmp/luci-indexcache" "${ARK_ROOT:-}/tmp/luci-modulecache" 2>/dev/null || true
+	if [ -z "${ARK_ROOT:-}" ]; then
+		(
+			sleep 2
+			[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd restart
+			[ -x /etc/init.d/uhttpd ] && /etc/init.d/uhttpd enable >/dev/null 2>&1 && /etc/init.d/uhttpd restart
+		) >/dev/null 2>&1 &
+		sync
+	fi
+	if [ "$remove_failed" -ne 0 ]; then
+		if [ -n "$protected_pkgs" ]; then
+			printf 'Aviso: pacotes permaneceram na Flash (protegidos por dependencia reversa de DEPENDS): %s\n' "$protected_pkgs" >&2
+		else
+			echo 'Erro: falha ao remover um ou mais pacotes selecionados.' >&2
+		fi
+		return 1
+	fi
 	echo ok
 }
 
@@ -227,21 +259,21 @@ feature_active() {
 		zram) grep -q zram /proc/swaps 2>/dev/null || grep -q zram "${ARK_ROOT}/proc/swaps" 2>/dev/null ;;
 		ark) ([ -d "${ARK_ROOT}/www/luci-static/ark" ] || [ -d /www/luci-static/ark ]) && [ "$(uci -q get luci.main.mediaurlbase)" = /luci-static/ark ] ;;
 		uhttpd) [ -f "${ARK_ROOT}/usr/share/luci/menu.d/luci-app-uhttpd.json" ] || [ -f /usr/share/luci/menu.d/luci-app-uhttpd.json ] ;;
-		wifi) [ -f "${ARK_ROOT}/etc/config/wireless" ] || [ -f /etc/config/wireless ] ;;
+		wifi) [ -f "${ARK_ROOT:-}/etc/config/wireless" ] ;;
 		temperature)
 			[ -r "${ARK_ROOT}/sys/class/thermal/thermal_zone0/temp" ] || \
 			[ -r /sys/class/thermal/thermal_zone0/temp ] || \
 			ls /sys/class/thermal/thermal_zone*/temp >/dev/null 2>&1 || \
 			ls /sys/class/hwmon/hwmon*/temp*_input >/dev/null 2>&1
 			;;
-		history) pgrep -f equipe-traffic-history >/dev/null 2>&1 || running equipe-traffic-history || [ -f "${ARK_ROOT}/tmp/equipe-traffic-history.csv" ] ;;
+		history) pgrep -f equipe-traffic-history >/dev/null 2>&1 || running equipe-traffic-history || [ -f "${ARK_ROOT:-}/tmp/equipe-traffic-history.csv" ] ;;
 		hardware_tune) [ "$(uci -q get equipe_dashboard.hardware_tune.enabled || echo 1)" = "1" ] ;;
 		firewall_guard) [ "$(uci -q get equipe_dashboard.firewall_guard.enabled || echo 1)" = "1" ] ;;
 		autowan) [ "$(uci -q get equipe_dashboard.autowan.enabled || echo 0)" = "1" ] ;;
 		clock_preserver) [ "$(uci -q get equipe_dashboard.clock_preserver.enabled || echo 1)" = "1" ] ;;
 		safe_shutdown) [ "$(uci -q get equipe_dashboard.safe_shutdown.enabled || echo 1)" = "1" ] ;;
-		custom_qos) ([ -f "${ARK_ROOT}/etc/config/qos_equipe" ] || [ -f /etc/config/qos_equipe ]) && [ "$(uci -q get qos_equipe.guest.enabled)" = 1 ] ;;
-		speedtest) command -v speedtest-go >/dev/null 2>&1 || [ -x /tmp/ark-speedtest/speedtest-go ] || command -v wget >/dev/null 2>&1 || command -v curl >/dev/null 2>&1 ;;
+		custom_qos) [ -f "${ARK_ROOT:-}/etc/config/qos_equipe" ] && [ "$(uci -q get qos_equipe.guest.enabled)" = 1 ] ;;
+		speedtest) [ -x "${ARK_ROOT:-}/usr/bin/speedtest-go" ] || [ -x "${ARK_ROOT:-}/tmp/ark-speedtest/speedtest-go" ] || command -v speedtest-go >/dev/null 2>&1 ;;
 		speedify) [ -x /usr/share/speedify/speedify_cli ] || installed speedify ;;
 		zerotier) pidof zerotier-one >/dev/null 2>&1 && [ "$(uci -q get zerotier.global.enabled)" = 1 ] ;;
 		wireguard) [ -d /sys/class/net/wg0 ] || [ -d /sys/class/net/wgclient ] || [ -d "${ARK_ROOT}/sys/class/net/wg0" ] || (command -v wg >/dev/null 2>&1 && [ -n "$(wg show interfaces 2>/dev/null)" ]) ;;
@@ -319,7 +351,7 @@ ark_feature_toggle_internal() {
 			fi
 			;;
 		sqm)
-			if [ "$desired" = "0" ] && [ ! -f "${ARK_ROOT}/etc/config/sqm" ] && [ ! -f /etc/config/sqm ]; then
+			if [ "$desired" = "0" ] && [ ! -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
 				ark_sqm_sync_feature_state 0 || return 1
 			else
 				handle_sqm sqm-toggle "$desired" >/dev/null || return $?
@@ -333,7 +365,7 @@ ark_feature_toggle_internal() {
 			else
 				[ -x "${ARK_ROOT}/etc/init.d/mwan3" ] && { "${ARK_ROOT}/etc/init.d/mwan3" stop >/dev/null 2>&1 || true; "${ARK_ROOT}/etc/init.d/mwan3" disable >/dev/null 2>&1 || true; }
 				rm -f "${ARK_ROOT}/state/mwan3_running" 2>/dev/null || true
-				rm -f "${ARK_ROOT}/etc/rc.d"/*mwan3* /etc/rc.d/*mwan3* 2>/dev/null || true
+				rm -f "${ARK_ROOT:-}/etc/rc.d"/*mwan3* 2>/dev/null || true
 				ip rule show 2>/dev/null | awk -F: '$1+0 >= 2000 && $1+0 <= 2255 {print $1}' | while read -r pref; do
 					[ -n "$pref" ] && ip rule del pref "$pref" 2>/dev/null || true
 				done
@@ -344,7 +376,7 @@ ark_feature_toggle_internal() {
 				[ -x "${ARK_ROOT}/etc/init.d/nlbwmon" ] && { "${ARK_ROOT}/etc/init.d/nlbwmon" enable >/dev/null 2>&1 || true; "${ARK_ROOT}/etc/init.d/nlbwmon" restart >/dev/null 2>&1 || true; }
 			else
 				[ -x "${ARK_ROOT}/etc/init.d/nlbwmon" ] && { "${ARK_ROOT}/etc/init.d/nlbwmon" stop >/dev/null 2>&1 || true; "${ARK_ROOT}/etc/init.d/nlbwmon" disable >/dev/null 2>&1 || true; }
-				rm -f "${ARK_ROOT}/etc/rc.d"/*nlbwmon* /etc/rc.d/*nlbwmon* 2>/dev/null || true
+				rm -f "${ARK_ROOT:-}/etc/rc.d"/*nlbwmon* 2>/dev/null || true
 			fi
 			;;
 		upnp)
@@ -397,17 +429,17 @@ ark_feature_toggle_internal() {
 			# Binarios de linha de comando / utilitarios: estado controlado via user_disabled
 			;;
 	esac
-	rm -f "${ARK_ROOT}/tmp/ark-features.cache" /tmp/ark-features.cache 2>/dev/null || true
+	rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 	return 0
 }
 
 ark_feature_remove_internal() {
-	local key="$1" pkgs="" pkg
+	local key="$1" pkgs="" pkg remove_failed=0 remaining_pkgs=""
 	case "$key" in
 		sqm) pkgs="luci-app-sqm sqm-scripts" ;;
 		mwan3) pkgs="luci-app-mwan3 mwan3" ;;
 		nlbwmon) pkgs="luci-app-nlbwmon nlbwmon" ;;
-		upnp) pkgs="luci-app-upnp miniupnpd-nftables miniupnpd" ;;
+		upnp) pkgs="luci-app-upnp miniupnpd-nftables miniupnpd-iptables miniupnpd" ;;
 		adblock) pkgs="luci-app-adblock adblock" ;;
 		wireguard) pkgs="luci-proto-wireguard wireguard-tools" ;;
 		zerotier) pkgs="zerotier" ;;
@@ -421,36 +453,53 @@ ark_feature_remove_internal() {
 		*) return 1 ;;
 	esac
 
-	# 1. Desativacao cautelosa e limpeza completa de rotas, filas e regras antes de desinstalar
+	# 1. Desativacao cautelosa e limpeza completa de rotas, filas e regras antes de desinstalar (ja grava user_disabled=1)
 	ark_feature_toggle_internal "$key" 0 || return $?
 
-	# 2. Remocao segura dos pacotes folha (nunca remove dependencias do sistema base)
+	# 2. Remocao segura dos pacotes folha com verificacao pos-remocao contra dependencia reversa (DEPENDS)
 	if [ -z "${ARK_ROOT}" ]; then
 		if command -v apk >/dev/null 2>&1; then
 			for pkg in $pkgs; do
 				if apk info -e "$pkg" >/dev/null 2>&1; then
-					apk del "$pkg" >/dev/null 2>&1 || return 1
+					apk del "$pkg" >/dev/null 2>&1 || remove_failed=1
+					if apk info -e "$pkg" >/dev/null 2>&1; then
+						remove_failed=1
+						remaining_pkgs="${remaining_pkgs:+$remaining_pkgs }$pkg"
+					fi
 				fi
 			done
 		elif command -v opkg >/dev/null 2>&1; then
 			for pkg in $pkgs; do
 				if opkg status "$pkg" 2>/dev/null | grep -q '^Status:.* installed'; then
-					opkg remove "$pkg" >/dev/null 2>&1 || return 1
+					opkg remove "$pkg" >/dev/null 2>&1 || remove_failed=1
+					if opkg status "$pkg" 2>/dev/null | grep -q '^Status:.* installed'; then
+						remove_failed=1
+						remaining_pkgs="${remaining_pkgs:+$remaining_pkgs }$pkg"
+					fi
 				fi
 			done
 		else
 			echo 'Gerenciador de pacotes indisponivel para remocao' >&2
 			return 3
 		fi
+		if [ "$remove_failed" -ne 0 ]; then
+			if [ -n "$remaining_pkgs" ]; then
+				printf 'Modulo %s desativado (user_disabled=1), mas os pacotes permaneceram na Flash (protegidos por dependencia reversa de DEPENDS): %s\n' "$key" "$remaining_pkgs" >&2
+			else
+				printf 'Modulo %s desativado (user_disabled=1), mas houve falha ao remover pacotes da Flash.\n' "$key" >&2
+			fi
+			rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
+			return 1
+		fi
 	fi
 
-	# 3. Persiste que o usuario removeu intencionalmente (sobrevive a updates do ARK Router)
+	# 3. Persiste que o usuario removeu intencionalmente (somente quando efetivamente removido da Flash)
 	uci -q set "equipe_dashboard.${key}=feature" || return 1
 	uci -q set "equipe_dashboard.${key}.user_removed=1" || return 1
 	uci -q set "equipe_dashboard.${key}.user_disabled=1" || return 1
 	uci -q set "equipe_dashboard.${key}.enabled=0" || return 1
 	uci commit equipe_dashboard 2>/dev/null || return 1
-	rm -f "${ARK_ROOT}/tmp/ark-features.cache" /tmp/ark-features.cache 2>/dev/null || true
+	rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 	return 0
 }
 
@@ -562,9 +611,10 @@ ark_update_asset_name() {
 }
 
 ark_remove_opposite_profile() {
-	local asset manager backup_dir cfg
+	local asset manager backup_dir cfg old_pkg root_p
 	asset="$1"
 	manager="$2"
+	root_p="${ARK_ROOT:-}"
 	case "$asset" in
 		*luci-app-ark-router-full*) old_pkg="luci-app-ark-router" ;;
 		*luci-app-ark-router.apk|*luci-app-ark-router.ipk) old_pkg="luci-app-ark-router-full" ;;
@@ -576,30 +626,47 @@ ark_remove_opposite_profile() {
 		*) return 0 ;;
 	esac
 	echo "Switching ARK Router profile: removing old package $old_pkg before installing $asset"
-	backup_dir="/tmp/ark-router-profile-switch-backup"
+	backup_dir="${root_p}/tmp/ark-router-profile-switch-backup"
 	rm -rf "$backup_dir"
 	mkdir -p "$backup_dir/etc/config"
 	for cfg in equipe_dashboard equipe_devices qos_equipe; do
-		[ -f "/etc/config/$cfg" ] && cp "/etc/config/$cfg" "$backup_dir/etc/config/$cfg" || true
+		[ -f "${root_p}/etc/config/$cfg" ] && cp "${root_p}/etc/config/$cfg" "$backup_dir/etc/config/$cfg" || true
 	done
 	case "$manager" in
 		apk) apk del "$old_pkg" ;;
 		opkg) opkg remove "$old_pkg" ;;
 	esac
+	mkdir -p "${root_p}/etc/config" 2>/dev/null || true
 	for cfg in equipe_dashboard equipe_devices qos_equipe; do
-		[ -f "$backup_dir/etc/config/$cfg" ] && cp "$backup_dir/etc/config/$cfg" "/etc/config/$cfg" || true
+		[ -f "$backup_dir/etc/config/$cfg" ] && cp "$backup_dir/etc/config/$cfg" "${root_p}/etc/config/$cfg" || true
 	done
 	rm -rf "$backup_dir"
 }
 
+ark_tar_archive_is_safe() {
+	local archive="$1" mode="$2" listing
+	if [ "$mode" = "gz" ]; then
+		listing="$(tar -tvzf "$archive" 2>/dev/null)" || return 1
+	else
+		listing="$(tar -tvf "$archive" 2>/dev/null)" || return 1
+	fi
+	[ -n "$listing" ] || return 1
+	# Rejeita symlinks/hardlinks, dispositivos, caminhos absolutos ou traversal '..'
+	if printf '%s\n' "$listing" | grep -Eq '^[lhcb]|([[:space:]]/|[[:space:]]\.\./|/\.\./|/\.\.$|^\.\./)'; then
+		echo "BLOQUEIO DE SEGURANCA: pacote contem entrada insegura (symlink/path traversal)." >&2
+		return 1
+	fi
+	return 0
+}
+
 ark_install_package_file() {
-	local pkg pm asset_name install_ok wrap_dir unpack_dir ctrl_dir cfg abs_pkg unpacked_outer data_file cand ctrl root_p p
+	local pkg pm asset_name install_ok stage_base wrap_dir unpack_dir ctrl_dir cfg abs_pkg unpacked_outer data_file cand ctrl root_p p
 	pkg="$1"
 	pm="$2"
 	asset_name="${3:-$(basename "$pkg")}"
 	root_p="${ARK_ROOT:-}"
 
-	ark_remove_opposite_profile "$asset_name" "$pm"
+	[ -f "$pkg" ] && [ -s "$pkg" ] || { echo "Erro: arquivo de pacote ausente ou vazio." >&2; return 1; }
 
 	if [ -f "$root_p/debian-binary" ] && [ -f "$root_p/data.tar.gz" ] && [ -f "$root_p/control.tar.gz" ]; then
 		rm -f "$root_p/debian-binary" "$root_p/data.tar.gz" "$root_p/control.tar.gz" 2>/dev/null || true
@@ -635,7 +702,7 @@ ark_install_package_file() {
 			;;
 	esac
 
-	# Contingência de autocura caso o gerenciador rejeite o binário (ex: erro de formato APKv2 no apk-tools v3 ou opkg offline/19.07)
+	# Contingência de autocura caso o gerenciador rejeite o binário (com validação anti-Zip-Slip/symlink)
 	if [ "$install_ok" -eq 0 ]; then
 		echo "Aviso: Gerenciador $pm rejeitou o pacote direto. Ativando contingência de extração atômica do payload..."
 		abs_pkg="$pkg"
@@ -643,42 +710,68 @@ ark_install_package_file() {
 			/*) ;;
 			*) abs_pkg="$(pwd)/$abs_pkg" ;;
 		esac
-		wrap_dir="${TMPDIR:-/tmp}/ark-router-wrap-stage"
-		unpack_dir="${TMPDIR:-/tmp}/ark-router-unpack-stage"
-		ctrl_dir="${TMPDIR:-/tmp}/ark-router-ctrl-stage"
-		rm -rf "$wrap_dir" "$unpack_dir" "$ctrl_dir"
+		stage_base="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/ark-pkg-stage.XXXXXX" 2>/dev/null || true)"
+		[ -n "$stage_base" ] && [ -d "$stage_base" ] || { echo "Erro: falha ao criar diretorio temporario de extracao." >&2; return 1; }
+		wrap_dir="$stage_base/wrap"
+		unpack_dir="$stage_base/unpack"
+		ctrl_dir="$stage_base/ctrl"
 		mkdir -p "$wrap_dir" "$unpack_dir" "$ctrl_dir"
 
 		unpacked_outer=0
-		if tar -xzf "$abs_pkg" -C "$wrap_dir" 2>/dev/null; then
+		if ark_tar_archive_is_safe "$abs_pkg" gz && tar -xzf "$abs_pkg" -C "$wrap_dir" 2>/dev/null; then
 			unpacked_outer=1
-		elif tar -xf "$abs_pkg" -C "$wrap_dir" 2>/dev/null; then
+		elif ark_tar_archive_is_safe "$abs_pkg" raw && tar -xf "$abs_pkg" -C "$wrap_dir" 2>/dev/null; then
 			unpacked_outer=1
 		elif command -v ar >/dev/null 2>&1 && ar t "$abs_pkg" >/dev/null 2>&1; then
-			(cd "$wrap_dir" && ar x "$abs_pkg" 2>/dev/null) && unpacked_outer=1 || unpacked_outer=0
+			if ! ar t "$abs_pkg" 2>/dev/null | grep -Eq '(^/|\.\.)'; then
+				(cd "$wrap_dir" && ar x "$abs_pkg" 2>/dev/null) && unpacked_outer=1 || unpacked_outer=0
+			fi
 		fi
 
 		if [ "$unpacked_outer" -eq 1 ]; then
 			data_file=""
 			for cand in "$wrap_dir/data.tar.gz" "$wrap_dir/data.tar.xz" "$wrap_dir/data.tar"; do
-				if [ -f "$cand" ]; then
+				if [ -f "$cand" ] && [ ! -L "$cand" ]; then
 					data_file="$cand"
 					break
 				fi
 			done
 			if [ -n "$data_file" ]; then
-				tar -xzf "$data_file" -C "$unpack_dir" 2>/dev/null || tar -xf "$data_file" -C "$unpack_dir" 2>/dev/null || true
+				case "$data_file" in
+					*.gz)
+						if ! ark_tar_archive_is_safe "$data_file" gz || ! tar -xzf "$data_file" -C "$unpack_dir" 2>/dev/null; then
+							rm -rf "$stage_base"
+							return 1
+						fi
+						;;
+					*)
+						if ! ark_tar_archive_is_safe "$data_file" raw || ! tar -xf "$data_file" -C "$unpack_dir" 2>/dev/null; then
+							rm -rf "$stage_base"
+							return 1
+						fi
+						;;
+				esac
 				for ctrl in "$wrap_dir/control.tar.gz" "$wrap_dir/control.tar.xz" "$wrap_dir/control.tar"; do
-					if [ -f "$ctrl" ]; then
-						tar -xzf "$ctrl" -C "$ctrl_dir" 2>/dev/null || tar -xf "$ctrl" -C "$ctrl_dir" 2>/dev/null || true
+					if [ -f "$ctrl" ] && [ ! -L "$ctrl" ]; then
+						case "$ctrl" in
+							*.gz) ark_tar_archive_is_safe "$ctrl" gz && tar -xzf "$ctrl" -C "$ctrl_dir" 2>/dev/null || true ;;
+							*) ark_tar_archive_is_safe "$ctrl" raw && tar -xf "$ctrl" -C "$ctrl_dir" 2>/dev/null || true ;;
+						esac
 						break
 					fi
 				done
 			else
-				cp -R "$wrap_dir"/. "$unpack_dir"/ 2>/dev/null || true
+				cp -R "$wrap_dir"/. "$unpack_dir"/ 2>/dev/null || { rm -rf "$stage_base"; return 1; }
 			fi
 		fi
 		rm -rf "$wrap_dir"
+
+		# Rejeita qualquer symlink que tenha aparecido no staging antes de copiar para a raiz
+		if find "$unpack_dir" -type l 2>/dev/null | grep -q .; then
+			echo "BLOQUEIO DE SEGURANCA: symlink detectado no payload extraido." >&2
+			rm -rf "$stage_base"
+			return 1
+		fi
 
 		# Se descompactou arquivos válidos, aplica no sistema preservando configurações de usuário
 		if [ -d "$unpack_dir/usr" ] || [ -d "$unpack_dir/etc" ] || [ -d "$unpack_dir/www" ]; then
@@ -690,7 +783,13 @@ ark_install_package_file() {
 				[ -f "$root_p/etc/config/$cfg" ] && rm -f "$unpack_dir/etc/config/$cfg" 2>/dev/null || true
 			done
 			mkdir -p "${root_p:-/}"
-			cp -a "$unpack_dir/." "${root_p:-/}" 2>/dev/null || cp -R "$unpack_dir/." "${root_p:-/}" 2>/dev/null || true
+			if ! cp -a "$unpack_dir/." "${root_p:-/}" 2>/dev/null; then
+				if ! cp -R "$unpack_dir/." "${root_p:-/}" 2>/dev/null; then
+					echo "Erro: falha ao copiar payload (verifique espaco livre em /overlay)." >&2
+					rm -rf "$stage_base"
+					return 1
+				fi
+			fi
 			rm -rf "$unpack_dir"
 
 			# Garante permissões de execução corretas
@@ -718,18 +817,23 @@ ark_install_package_file() {
 				"$root_p/lib/netifd/proto/"*.sh; do
 				[ -f "$p" ] && chmod 0755 "$p" 2>/dev/null || true
 			done
-			if [ -f "$ctrl_dir/postinst" ]; then
+			if [ -f "$ctrl_dir/postinst" ] && [ ! -L "$ctrl_dir/postinst" ]; then
 				if [ -z "$root_p" ] || [ "${ARK_INSTALL_ALLOW_SANDBOX_POSTINST:-0}" = "1" ]; then
 					sh "$ctrl_dir/postinst" >/dev/null 2>&1 || true
 				fi
 			fi
-			rm -rf "$ctrl_dir"
+			rm -rf "$stage_base"
 			install_ok=1
 		else
-			rm -rf "$unpack_dir" "$ctrl_dir"
+			rm -rf "$stage_base"
 			echo "Erro: Falha na extração de contingência do pacote." >&2
 			return 1
 		fi
+	fi
+
+	# Remove o perfil oposto somente apos a instalacao do novo pacote ser concluida
+	if [ "$install_ok" -eq 1 ]; then
+		ark_remove_opposite_profile "$asset_name" "$pm"
 	fi
 	return 0
 }
@@ -738,24 +842,7 @@ ark_http_get() {
 	local url header
 	url="$1"
 	header="${2:-}"
-	if command -v curl >/dev/null 2>&1; then
-		if [ -n "$header" ]; then
-			ark_curl_tls -fsSL -m 10 -H "$header" "$url" 2>/dev/null && return 0
-		else
-			ark_curl_tls -fsSL -m 10 "$url" 2>/dev/null && return 0
-		fi
-	fi
-	if command -v wget >/dev/null 2>&1; then
-		if [ -n "$header" ]; then
-			ark_wget_tls -T 10 -qO- --header="$header" "$url" 2>/dev/null && return 0
-		else
-			ark_wget_tls -T 10 -qO- "$url" 2>/dev/null && return 0
-		fi
-	fi
-	if command -v uclient-fetch >/dev/null 2>&1; then
-		ark_uclient_tls -T 10 -qO- "$url" 2>/dev/null && return 0
-	fi
-	return 1
+	ark_http_get_strict "$url" "$header" 524288
 }
 
 ark_http_download() {
@@ -763,17 +850,7 @@ ark_http_download() {
 	url="$1"
 	dest="$2"
 	timeout="${3:-35}"
-	rm -f "$dest"
-	if command -v curl >/dev/null 2>&1; then
-		ark_curl_tls -fsSL -m "$timeout" "$url" -o "$dest" 2>/dev/null && [ -s "$dest" ] && return 0
-	fi
-	if command -v wget >/dev/null 2>&1; then
-		ark_wget_tls -T "$timeout" -q -O "$dest" "$url" 2>/dev/null && [ -s "$dest" ] && return 0
-	fi
-	if command -v uclient-fetch >/dev/null 2>&1; then
-		ark_uclient_tls -T "$timeout" -q -O "$dest" "$url" 2>/dev/null && [ -s "$dest" ] && return 0
-	fi
-	return 1
+	ark_http_download_strict "$url" "$dest" "$timeout"
 }
 
 ark_latest_release() {
@@ -806,6 +883,102 @@ ark_latest_changelog() {
 		body="$(ark_http_get "https://raw.githubusercontent.com/$repo/main/docs/LATEST_CHANGELOG.md?t=$ts" 2>/dev/null || true)"
 	fi
 	printf '%s' "$body"
+}
+
+ark_github_fetch_release_meta() {
+	local repo ver dest api_url
+	repo="$1"
+	ver="${2:-}"
+	dest="$3"
+	[ -n "$repo" ] && [ -n "$dest" ] || return 1
+	if [ -n "$ver" ]; then
+		api_url="https://api.github.com/repos/$repo/releases/tags/v$ver"
+	else
+		api_url="https://api.github.com/repos/$repo/releases/latest"
+	fi
+	ark_http_download_strict "$api_url" "$dest" 15
+}
+
+ark_github_release_asset_api_url() {
+	local release_json asset_name api_url
+	release_json="$1"
+	asset_name="$2"
+	[ -s "$release_json" ] && [ -n "$asset_name" ] || return 1
+	case "$asset_name" in
+		*[!A-Za-z0-9._-]*) return 1 ;;
+	esac
+	api_url=""
+	if command -v jsonfilter >/dev/null 2>&1; then
+		api_url="$(jsonfilter -i "$release_json" -e "@.assets[@.name=\"$asset_name\"].url" 2>/dev/null | head -n 1 | tr -d '\r\n')"
+	fi
+	if [ -z "$api_url" ]; then
+		api_url="$(awk -v target="$asset_name" '
+			BEGIN { RS="{" }
+			index($0, "/releases/assets/") {
+				if (match($0, /"name"[[:space:]]*:[[:space:]]*"[^"]+"/)) {
+					nm = substr($0, RSTART, RLENGTH)
+					sub(/^"name"[[:space:]]*:[[:space:]]*"/, "", nm)
+					sub(/"$/, "", nm)
+					if (nm == target && match($0, /https:\/\/api\.github\.com\/repos\/[^"]+\/releases\/assets\/[0-9]+/)) {
+						print substr($0, RSTART, RLENGTH)
+						exit
+					}
+				}
+			}
+		' "$release_json" 2>/dev/null | head -n 1 | tr -d '\r\n')"
+	fi
+	case "$api_url" in
+		https://api.github.com/repos/*/releases/assets/[0-9]*)
+			printf '%s' "$api_url"
+			return 0
+			;;
+	esac
+	return 1
+}
+
+# Baixa asset de GitHub Release evitando deadlock de 4096B do uclient-fetch no header CSP (>4KB) de github.com.
+# Sem curl (uclient-fetch padrao do OpenWrt), prioriza GitHub Releases Asset API (CSP=44B -> 302 release-assets).
+ark_github_download_release_asset() {
+	local repo ver asset_name dest timeout meta_file api_asset_url direct_url
+	repo="$1"
+	ver="${2:-}"
+	asset_name="$3"
+	dest="$4"
+	timeout="${5:-35}"
+	meta_file="${6:-}"
+	[ -n "$repo" ] && [ -n "$asset_name" ] && [ -n "$dest" ] || return 1
+
+	if [ -n "$ver" ]; then
+		direct_url="https://github.com/$repo/releases/download/v$ver/$asset_name"
+	else
+		direct_url="https://github.com/$repo/releases/latest/download/$asset_name"
+	fi
+
+	if command -v curl >/dev/null 2>&1; then
+		if ark_http_download_strict "$direct_url" "$dest" "$timeout"; then
+			return 0
+		fi
+	fi
+
+	if [ -n "$meta_file" ]; then
+		if [ ! -s "$meta_file" ]; then
+			ark_github_fetch_release_meta "$repo" "$ver" "$meta_file" 2>/dev/null || true
+		fi
+		api_asset_url="$(ark_github_release_asset_api_url "$meta_file" "$asset_name" 2>/dev/null || true)"
+		if [ -n "$api_asset_url" ]; then
+			echo "Downloading $asset_name via GitHub Release Asset API..."
+			if ark_http_download_strict "$api_asset_url" "$dest" "$timeout" "Accept: application/octet-stream"; then
+				return 0
+			fi
+		fi
+	fi
+
+	if ! command -v curl >/dev/null 2>&1; then
+		if ark_http_download_strict "$direct_url" "$dest" "$timeout"; then
+			return 0
+		fi
+	fi
+	return 1
 }
 
 ark_update_json() {
@@ -867,16 +1040,21 @@ apply_operation_profile() {
 		standard|gamer) ;;
 		*) echo 'Perfil operacional invalido' >&2; return 2 ;;
 	esac
-	# 1. Cria backup automatico de seguranca antes de qualquer alteracao
-	stage="/tmp/ark-profile-backup-stage"
-	rm -rf "$stage" && mkdir -p "$stage/etc/config"
-	for cfg in sqm firewall equipe_dashboard equipe_devices network wireless; do
-		[ -f "/etc/config/$cfg" ] && cp "/etc/config/$cfg" "$stage/etc/config/$cfg"
-	done
-	tar -czf "/etc/config/ark_last_profile_backup.tar.gz" -C "$stage" . 2>/dev/null || true
-	stamp="$(date +%Y%m%d-%H%M%S 2>/dev/null || echo unknown)"
-	tar -czf "/tmp/ark-profile-backup-$stamp.tar.gz" -C "$stage" . 2>/dev/null || true
-	rm -rf "$stage"
+	# 1. Cria backup automatico de seguranca antes de qualquer alteracao (permissoes 0600)
+	(
+		umask 077
+		stage="$(mktemp -d "${ARK_ROOT:-}/tmp/ark-profile-backup.XXXXXX" 2>/dev/null)" || exit 0
+		trap 'rm -rf "$stage"' EXIT INT TERM
+		mkdir -p "$stage/etc/config"
+		for cfg in sqm firewall equipe_dashboard equipe_devices network wireless; do
+			[ -f "${ARK_ROOT:-}/etc/config/$cfg" ] && cp "${ARK_ROOT:-}/etc/config/$cfg" "$stage/etc/config/$cfg"
+		done
+		tar -czf "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" -C "$stage" . 2>/dev/null || true
+		chmod 600 "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" 2>/dev/null || true
+		stamp="$(date +%Y%m%d-%H%M%S 2>/dev/null || echo unknown)"
+		tar -czf "${ARK_ROOT:-}/tmp/ark-profile-backup-$stamp.tar.gz" -C "$stage" . 2>/dev/null || true
+		chmod 600 "${ARK_ROOT:-}/tmp/ark-profile-backup-$stamp.tar.gz" 2>/dev/null || true
+	)
 
 	local mlim="64M"
 	command -v ark_cake_memlimit >/dev/null 2>&1 && mlim="$(ark_cake_memlimit)"
@@ -889,7 +1067,7 @@ apply_operation_profile() {
 			sec="$(printf '%s' "$line" | awk -F. '{print $2}')"
 			uci -q set "firewall.$sec.set_dscp=EF"
 		done
-		if [ -f "${ARK_ROOT:-}/etc/config/sqm" ] || [ -f /etc/config/sqm ]; then
+		if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
 			sqm_queues="$(uci -q show sqm | grep '=queue' | cut -d. -f2 | cut -d= -f1)"
 			[ -n "$sqm_queues" ] || sqm_queues="wan1 wan2"
 			for sec in $sqm_queues; do
@@ -918,7 +1096,7 @@ apply_operation_profile() {
 			sec="$(printf '%s' "$line" | awk -F. '{print $2}')"
 			uci -q set "firewall.$sec.set_dscp=AF41"
 		done
-		if [ -f "${ARK_ROOT:-}/etc/config/sqm" ] || [ -f /etc/config/sqm ]; then
+		if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
 			sqm_queues="$(uci -q show sqm | grep '=queue' | cut -d. -f2 | cut -d= -f1)"
 			[ -n "$sqm_queues" ] || sqm_queues="wan1 wan2"
 			for sec in $sqm_queues; do
@@ -945,7 +1123,7 @@ apply_operation_profile() {
 	fi
 	uci commit equipe_dashboard
 	uci commit firewall 2>/dev/null || true
-	{ [ -f "${ARK_ROOT:-}/etc/config/sqm" ] || [ -f /etc/config/sqm ]; } && uci commit sqm 2>/dev/null || true
+	[ -f "${ARK_ROOT:-}/etc/config/sqm" ] && uci commit sqm 2>/dev/null || true
 	/etc/init.d/firewall reload >/dev/null 2>&1 || true
 	[ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart >/dev/null 2>&1 || true
 	command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload
@@ -992,8 +1170,8 @@ ez_json() {
 	fi
 	cur_wifi_mode="$(ez_get wifi_mode "$detected_wifi_mode")"
 
-	cur_guest_ssid="$(uci -q get wireless.guest_radio0.ssid || uci -q get wireless.@wifi-iface[1].ssid || printf 'ARK Router Visitantes')"
-	cur_guest_key="$(uci -q get wireless.guest_radio0.key || uci -q get wireless.@wifi-iface[1].key || true)"
+	cur_guest_ssid="$(uci -q get wireless.guest_radio0.ssid || printf 'ARK Router Visitantes')"
+	cur_guest_key="$(uci -q get wireless.guest_radio0.key || true)"
 
 	cur_wan_online=false
 	if [ -n "$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)" ] || [ -d /sys/class/net/pppoe-wan ]; then
@@ -1072,37 +1250,108 @@ ez_resolve_qca_ap_section() {
 }
 
 ez_apply_wifi_iface() {
-	local section="$1" device="$2" network="$3" ssid="$4" key="$5" disabled="$6" cur_enc=""
+	local section="$1" device="$2" network="$3" ssid="$4" key="$5" disabled="$6" cur_enc="" cur_key="" band=""
 	uci -q get "wireless.$section" >/dev/null 2>&1 || uci -q set "wireless.$section=wifi-iface"
 	uci -q set "wireless.$section.device=$device"
 	uci -q set "wireless.$section.mode=ap"
 	uci -q set "wireless.$section.network=$network"
 	uci -q set "wireless.$section.ssid=$ssid"
-	if command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; then
-		cur_enc="$(uci -q get "wireless.$section.encryption" 2>/dev/null || true)"
+	band="$(uci -q get "wireless.$device.band" 2>/dev/null || true)"
+	cur_enc="$(uci -q get "wireless.$section.encryption" 2>/dev/null || true)"
+	cur_key="$(uci -q get "wireless.$section.key" 2>/dev/null || true)"
+	# L5A-P0-213: Preservar WPA3 (sae/sae-mixed) e exigir SAE/OWE em 6 GHz; nunca criar AP psk2 sem senha
+	if [ "$band" = "6g" ]; then
 		case "$cur_enc" in
-			sae*|psk2*|wpa*|ccmp*) ;;
-			*) uci -q set "wireless.$section.encryption=psk2" ;;
+			sae|sae-*|owe) ;;
+			*)
+				if [ -n "$key" ] || [ -n "$cur_key" ]; then
+					uci -q set "wireless.$section.encryption=sae"
+					uci -q set "wireless.$section.ieee80211w=2"
+				else
+					uci -q set "wireless.$section.encryption=owe"
+				fi
+				;;
 		esac
 	else
-		uci -q set "wireless.$section.encryption=psk2"
+		case "$cur_enc" in
+			sae*|psk2*|wpa*|ccmp*)
+				if [ -z "$key" ] && [ -z "$cur_key" ] && [ "$disabled" != "1" ]; then
+					uci -q set "wireless.$section.encryption=none"
+				fi
+				;;
+			*)
+				if [ -n "$key" ] || [ -n "$cur_key" ]; then
+					uci -q set "wireless.$section.encryption=psk2"
+				else
+					uci -q set "wireless.$section.encryption=none"
+				fi
+				;;
+		esac
 	fi
-	uci -q set "wireless.$section.key=$key"
+	if [ -n "$key" ]; then
+		uci -q set "wireless.$section.key=$key"
+	elif [ -z "$cur_key" ]; then
+		uci -q delete "wireless.$section.key" 2>/dev/null || true
+	fi
 	uci -q set "wireless.$section.disabled=$disabled"
 }
 
+ez_is_legacy_network_schema() {
+	local rel_file="${ARK_ROOT:-}/etc/openwrt_release" owrt_ver=""
+	if [ -r "$rel_file" ]; then
+		owrt_ver="$(sed -n "s/^DISTRIB_RELEASE=['\"]\([^'\"]*\)['\"].*/\1/p" "$rel_file" 2>/dev/null | head -n 1)"
+		case "$owrt_ver" in
+			18.*|19.*) return 0 ;;
+			2[1-9].*|[3-9][0-9].*|SNAPSHOT*) return 1 ;;
+		esac
+	fi
+	if uci -q show network 2>/dev/null | grep -q '=device$'; then
+		return 1
+	fi
+	if [ "$(uci -q get network.lan.type 2>/dev/null || true)" = "bridge" ] && [ -z "$(uci -q get network.lan.device 2>/dev/null || true)" ]; then
+		return 0
+	fi
+	return 1
+}
+
 ez_apply_guest_network() {
-	local enabled
+	local enabled guest_ip lan_ip lan_prefix guest_prefix
 	enabled="$1"
 	if [ "$enabled" = 1 ]; then
-		uci -q set network.br_guest=device
-		uci -q set network.br_guest.name='br-guest'
-		uci -q set network.br_guest.type='bridge'
-		uci -q set network.br_guest.bridge_empty='1'
+		guest_ip="${2:-192.168.20.1}"
+		lan_ip="$(uci -q get network.lan.ipaddr 2>/dev/null || true)"
+		lan_ip="${lan_ip%%/*}"
+		if valid_ipv4 "$lan_ip" && valid_ipv4 "$guest_ip"; then
+			lan_prefix="$(ipv4_prefix24 "$lan_ip")"
+			guest_prefix="$(ipv4_prefix24 "$guest_ip")"
+			if [ -n "$lan_prefix" ] && [ "$lan_prefix" = "$guest_prefix" ]; then
+				if [ "$guest_prefix" = "192.168.20" ]; then
+					guest_ip="192.168.21.1"
+				else
+					guest_ip="192.168.20.1"
+				fi
+			fi
+		fi
+
 		uci -q set network.guest=interface
-		uci -q set network.guest.device='br-guest'
+		if ez_is_legacy_network_schema; then
+			uci -q delete network.br_guest 2>/dev/null || true
+			uci -q delete network.guest.device 2>/dev/null || true
+			uci -q set network.guest.type='bridge'
+			uci -q set network.guest.bridge_empty='1'
+		else
+			uci -q delete network.guest.type 2>/dev/null || true
+			uci -q delete network.guest.ifname 2>/dev/null || true
+			uci -q delete network.guest.bridge_empty 2>/dev/null || true
+			uci -q set network.br_guest=device
+			uci -q set network.br_guest.name='br-guest'
+			uci -q set network.br_guest.type='bridge'
+			uci -q set network.br_guest.bridge_empty='1'
+			uci -q set network.guest.device='br-guest'
+		fi
+		uci -q set network.guest.disabled='0'
 		uci -q set network.guest.proto=static
-		uci -q set network.guest.ipaddr="${2:-192.168.20.1}"
+		uci -q set "network.guest.ipaddr=$guest_ip"
 		uci -q set network.guest.netmask=255.255.255.0
 		uci -q set dhcp.guest=dhcp
 		uci -q set dhcp.guest.interface=guest
@@ -1135,17 +1384,21 @@ ez_apply_guest_network() {
 		uci -q set firewall.guest_dns.dest_port=53
 		uci -q set firewall.guest_dns.target=ACCEPT
 	else
-		uci -q set dhcp.guest.ignore=1
+		uci -q set network.guest=interface
+		uci -q set network.guest.disabled='1'
+		uci -q set dhcp.guest=dhcp
+		uci -q set dhcp.guest.interface='guest'
+		uci -q set dhcp.guest.ignore='1'
 	fi
 }
 
 ez_apply_guest_limit() {
 	local enabled upload download
 	ensure_qos_equipe
-	enabled="$1"; upload="$2"; download="${3:-0}"
+	enabled="$1"; upload="${2:-0}"; download="${3:-0}"
 	if [ "$enabled" = 1 ]; then
-		valid_uint_range "$upload" 128 100000 || return 1
-		valid_uint_range "$download" 0 100000 || return 1
+		valid_uint_range "$upload" 0 100000000 || return 1
+		valid_uint_range "$download" 0 100000000 || return 1
 		uci -q set qos_equipe.guest=guest_limit
 		uci -q set qos_equipe.guest.enabled=1
 		uci -q set "qos_equipe.guest.upload_kbps=$upload"
@@ -1154,6 +1407,35 @@ ez_apply_guest_limit() {
 		uci -q set qos_equipe.guest=guest_limit
 		uci -q set qos_equipe.guest.enabled=0
 	fi
+}
+
+ez_resolve_wan_netdev() {
+	local iface="$1" proto="" dev=""
+	proto="$(uci -q get "network.$iface.proto" 2>/dev/null || true)"
+	if [ "$proto" = "pppoe" ]; then
+		printf 'pppoe-%s' "$iface"
+		return 0
+	fi
+	if command -v sqm_device_for_network >/dev/null 2>&1; then
+		dev="$(sqm_device_for_network "$iface" 2>/dev/null || true)"
+	fi
+	if [ -z "$dev" ] || [ "$dev" = "$iface" ]; then
+		dev="$(uci -q get "network.$iface.device" 2>/dev/null || uci -q get "network.$iface.ifname" 2>/dev/null || true)"
+	fi
+	case "$dev" in
+		@*) dev="$(uci -q get "network.${dev#@}.device" 2>/dev/null || uci -q get "network.${dev#@}.ifname" 2>/dev/null || printf '%s' "$dev")" ;;
+	esac
+	if [ -z "$dev" ] || [ "$dev" = "$iface" ]; then
+		dev="$(ubus call "network.interface.$iface" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null || true)"
+	fi
+	if [ -z "$dev" ] || [ "$dev" = "$iface" ]; then
+		dev="$(ubus call "network.interface.$iface" status 2>/dev/null | jsonfilter -e '@.device' 2>/dev/null || true)"
+	fi
+	if [ -z "$dev" ] && [ "$iface" = "wan2" ]; then
+		dev="$(ez_get wan2_port lan1)"
+	fi
+	[ -n "$dev" ] || dev="$iface"
+	printf '%s' "$dev"
 }
 
 feature_json() {
@@ -1225,12 +1507,12 @@ feature_json() {
 		return 0
 	fi
 	if [ "$key" = speedtest ]; then
-		if [ -x /usr/bin/speedtest-go ]; then
+		if [ -x "${ARK_ROOT:-}/usr/bin/speedtest-go" ] || command -v speedtest-go >/dev/null 2>&1; then
 			printf '"speedtest":{"installed":true,"active":true,"hidden":false,"installable":true,"package":"speedtest-go","temporary":false,'
 			speedtest_storage_json
 			printf '}'
 			return 0
-		elif [ -x /tmp/ark-speedtest/speedtest-go ]; then
+		elif [ -x "${ARK_ROOT:-}/tmp/ark-speedtest/speedtest-go" ]; then
 			printf '"speedtest":{"installed":true,"active":true,"hidden":false,"installable":true,"package":"speedtest-go","temporary":true,'
 			speedtest_storage_json
 			printf '}'
@@ -1274,7 +1556,7 @@ feature_json() {
 		adapters_json='[]'; settings_json='{}'
 		$runtime && [ -n "$cli" ] && adapters_json="$("$cli" -s show adapters 2>/dev/null || printf '[]')"
 		[ -n "$settings_out" ] && settings_json="$settings_out"
-		last_autostart="$(cat /tmp/ark-speedify-autostart.status 2>/dev/null || true)"
+		last_autostart="$(cat "${ARK_ROOT:-}/tmp/ark-speedify-autostart.status" 2>/dev/null || true)"
 		account_logged=false; account_licensed=false; account_masked=''
 		if $runtime && [ -n "$cli" ]; then
 			user_out="$("$cli" show user 2>/dev/null || true)"
@@ -1488,7 +1770,7 @@ handle_ezsetup() {
 				wan_mode)
 					case "$value" in single|failover|balanced|wan1|wan2) ;; *) echo 'Modo WAN invalido' >&2; exit 2 ;; esac ;;
 				wan2_port)
-					case "$value" in lan[0-9]*|eth[0-9]*) ;; *) echo 'Porta WAN2 invalida' >&2; exit 2 ;; esac ;;
+					valid_wan_port "$value" || { echo 'Porta WAN2 invalida' >&2; exit 2; } ;;
 				sqm_strategy)
 					case "$value" in off|manual|calibrate_later) ;; *) echo 'Estrategia SQM invalida' >&2; exit 2 ;; esac ;;
 				sqm_wan_upload|sqm_wan_download|sqm_wan2_upload|sqm_wan2_download)
@@ -1509,6 +1791,7 @@ handle_ezsetup() {
 			ez_set "$key" "$value"
 		done
 		uci commit equipe_dashboard
+		chmod 600 "${ARK_ROOT:-}/etc/config/equipe_dashboard" 2>/dev/null || true
 		ez_json
 		;;
 	ez-setup-apply)
@@ -1581,14 +1864,14 @@ handle_ezsetup() {
 			[ -n "$main_key" ] || main_key="$(uci -q get wireless.default_radio0.key || uci -q get wireless.@wifi-iface[0].key || true)"
 			guest_ssid="$(ez_get guest_ssid 'ARK Router Visitantes')"
 			guest_key="$(ez_get guest_key '')"
-			[ -n "$guest_key" ] || guest_key="$(uci -q get wireless.guest_radio0.key || uci -q get wireless.@wifi-iface[1].key || true)"
+			[ -n "$guest_key" ] || guest_key="$(uci -q get wireless.guest_radio0.key || true)"
 			mode="$(ez_get wifi_mode unified)"
 			if [ -n "$main_key" ]; then
 				valid_wifi_password "$main_key" || { echo 'Senha da rede principal invalida (minimo 8 caracteres)' >&2; exit 2; }
 			fi
 			guest_enabled="$(ez_get guest_enabled 0)"
 			if [ "$guest_enabled" = 1 ]; then
-				if [ -z "$guest_key" ]; then guest_key="visitante1234"; fi
+				[ -n "$guest_key" ] || { echo 'Senha da rede visitante obrigatoria (minimo 8 caracteres)' >&2; exit 2; }
 				valid_wifi_password "$guest_key" || { echo 'Senha da rede visitante invalida (minimo 8 caracteres)' >&2; exit 2; }
 			fi
 			if [ "$mode" = split ]; then
@@ -1635,13 +1918,18 @@ handle_ezsetup() {
 			else
 				[ -n "$radio2" ] && ez_apply_wifi_iface default_radio0 "$radio2" lan "$main2" "${key2:-$main_key}" 0
 				[ -n "$radio5" ] && ez_apply_wifi_iface default_radio1 "$radio5" lan "$main5" "${key5:-$main_key}" 0
+				if [ -n "$radio6" ]; then
+					main6="$main_ssid"
+					[ "$mode" = split ] && main6="${main_ssid}-6G"
+					ez_apply_wifi_iface default_radio2 "$radio6" lan "$main6" "${key5:-$main_key}" 0
+				fi
 				if [ "$guest_enabled" = 1 ]; then
 					ez_apply_guest_network 1
 					[ -n "$radio2" ] && ez_apply_wifi_iface guest_radio0 "$radio2" guest "$guest2" "$guest_key" 0
 					[ -n "$radio5" ] && ez_apply_wifi_iface guest_radio1 "$radio5" guest "$guest5" "$guest_key" 0
 				else
-					[ -n "$radio2" ] && ez_apply_wifi_iface guest_radio0 "$radio2" guest "$guest2" "${guest_key:-$main_key}" 1
-					[ -n "$radio5" ] && ez_apply_wifi_iface guest_radio1 "$radio5" guest "$guest5" "${guest_key:-$main_key}" 1
+					[ -n "$radio2" ] && ez_apply_wifi_iface guest_radio0 "$radio2" guest "$guest2" "$guest_key" 1
+					[ -n "$radio5" ] && ez_apply_wifi_iface guest_radio1 "$radio5" guest "$guest5" "$guest_key" 1
 					ez_apply_guest_network 0
 				fi
 			fi
@@ -1692,8 +1980,14 @@ handle_ezsetup() {
 				wan2_dns="$(ez_get wan2_dns '')"
 				wan2_mac="$(ez_get wan2_macaddr '')"
 				wan2_modem="$(ez_get wan2_modem_ip '')"
-				uci -q set "network.wan2.device=$wan2_port"
-				uci -q set "network.wan2.ifname=$wan2_port"
+				uci -q set network.wan2=interface
+				if ez_is_legacy_network_schema; then
+					uci -q set "network.wan2.ifname=$wan2_port"
+					uci -q delete network.wan2.device 2>/dev/null || true
+				else
+					uci -q set "network.wan2.device=$wan2_port"
+					uci -q delete network.wan2.ifname 2>/dev/null || true
+				fi
 				apply_wan_proto wan2 "$wan2_proto" "$wan2_user" "$wan2_pass" "$wan2_ip" "$wan2_mask" "$wan2_gw" "$wan2_dns" "$wan2_mac"
 				apply_wan_modem_access wan2 "$wan2_proto" "$wan2_modem" "$wan2_port"
 				uci -q set network.wan2.metric=20
@@ -1708,7 +2002,9 @@ handle_ezsetup() {
 					fi
 				fi
 				zone="$(firewall_wan_zone_section)"
-				[ -n "$zone" ] && firewall_zone_has_network "$zone" wan2 || uci -q add_list "firewall.$zone.network=wan2"
+				if [ -n "$zone" ]; then
+					firewall_zone_has_network "$zone" wan2 || uci -q add_list "firewall.$zone.network=wan2"
+				fi
 			else
 				# Evita injetar porta fantasma 'lan1' em roteadores QSDK sem netdev lan1 (ex: T7 usa eth1.1/eth1.2)
 				if [ -d "${ARK_ROOT:-}/sys/class/net/${wan2_port}" ] || ! { command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm; }; then
@@ -1720,7 +2016,7 @@ handle_ezsetup() {
 				[ -n "$zone" ] && uci -q del_list "firewall.$zone.network=wan2" 2>/dev/null || true
 			fi
 
-			if installed luci-app-mwan3 || [ -f /etc/config/mwan3 ]; then
+			if installed luci-app-mwan3 || [ -f "${ARK_ROOT:-}/etc/config/mwan3" ]; then
 				ensure_mwan3_ark_config
 				case "$(ez_get wan_mode failover)" in
 					balanced) policy=balanced ;;
@@ -1745,12 +2041,14 @@ handle_ezsetup() {
 		fi
 		if [ "$(ez_get applied_step 0)" -lt 6 ]; then
 			if [ "$(ez_get sqm_enabled 0)" = 1 ] && [ "$(ez_get sqm_strategy manual)" = manual ]; then
-				if [ -f /etc/config/sqm ]; then
+				if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
 					for item in wan:wan1 wan2:wan2; do
 						iface="${item%%:*}"; section="${item#*:}"
+						[ "$iface" = "wan2" ] && [ "$(ez_get wan2_enabled 0)" != "1" ] && continue
 						upload="$(ez_get "sqm_${iface}_upload" '')"; download="$(ez_get "sqm_${iface}_download" '')"
 						if [ -n "$upload" ] || [ -n "$download" ]; then
-							ensure_sqm_section "$section" "$([ "$iface" = wan2 ] && printf '%s' "$(ez_get wan2_port lan1)" || printf wan)"
+							sqm_netdev="$(ez_resolve_wan_netdev "$iface")"
+							ensure_sqm_section "$section" "$sqm_netdev"
 							uci -q set "sqm.$section.enabled=1"
 							[ -n "$upload" ] && uci -q set "sqm.$section.upload=$upload"
 							[ -n "$download" ] && uci -q set "sqm.$section.download=$download"
@@ -1763,25 +2061,37 @@ handle_ezsetup() {
 			if [ "$(ez_get guest_limit_enabled 1)" = 1 ]; then ez_apply_guest_limit 1 "$(ez_get guest_upload_kbps 1500)" "$(ez_get guest_download_kbps 0)" || { echo 'Falha ao aplicar limite visitante' >&2; exit 2; }
 			else ez_apply_guest_limit 0 0; fi
 			uci commit qos_equipe
-			apply_guest_tc_limit >/dev/null 2>&1 || true
 			ez_progress 6 qos
 		fi
 		if [ "$(ez_get applied_step 0)" -lt 7 ]; then
-			/etc/init.d/network reload >/dev/null 2>&1 || true
-			sleep 1
-			/etc/init.d/firewall restart >/dev/null 2>&1 || true
-			/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
-			[ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart >/dev/null 2>&1 || true
-			command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload
-			command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq
-			[ -x /etc/init.d/mwan3 ] && /etc/init.d/mwan3 restart >/dev/null 2>&1 || true
-			if command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; then
-				# Blindagem QCN9224 ("Red Light" / DNR-02): nunca sobrepor wifi reload com network reload
-				if ! command -v ark_qca_coldboot_busy >/dev/null 2>&1 || ! ark_qca_coldboot_busy; then
-					(sleep 6; { ! command -v ark_qca_coldboot_busy >/dev/null 2>&1 || ! ark_qca_coldboot_busy; } && wifi reload) </dev/null >/dev/null 2>&1 &
+			ez_root="${ARK_ROOT:-}"
+			[ -x "${ez_root}/etc/init.d/network" ] && "${ez_root}/etc/init.d/network" reload >/dev/null 2>&1 || true
+			[ -z "$ez_root" ] && sleep 1
+			[ -x "${ez_root}/etc/init.d/firewall" ] && "${ez_root}/etc/init.d/firewall" restart >/dev/null 2>&1 || true
+			[ -x "${ez_root}/etc/init.d/dnsmasq" ] && "${ez_root}/etc/init.d/dnsmasq" restart >/dev/null 2>&1 || true
+			apply_guest_tc_limit >/dev/null 2>&1 || true
+			if [ "$(uci -q get equipe_dashboard.sqm.user_disabled 2>/dev/null || echo 0)" != "1" ] && \
+			   [ "$(uci -q get equipe_dashboard.sqm.user_removed 2>/dev/null || echo 0)" != "1" ] && \
+			   uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
+				[ -x "${ez_root}/etc/init.d/sqm" ] && "${ez_root}/etc/init.d/sqm" restart >/dev/null 2>&1 || true
+				command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload
+				command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq
+			fi
+			if [ "$(uci -q get equipe_dashboard.mwan3.user_disabled 2>/dev/null || echo 0)" != "1" ] && \
+			   [ "$(uci -q get equipe_dashboard.mwan3.user_removed 2>/dev/null || echo 0)" != "1" ] && \
+			   [ "$(uci -q get mwan3.globals.enabled 2>/dev/null || echo 1)" != "0" ] && \
+			   { [ "$(ez_get wan2_enabled 0)" = "1" ] || [ "$(uci -q get equipe_dashboard.mwan3.enabled 2>/dev/null || echo 0)" = "1" ]; }; then
+				[ -x "${ez_root}/etc/init.d/mwan3" ] && "${ez_root}/etc/init.d/mwan3" restart >/dev/null 2>&1 || true
+			fi
+			if [ -z "$ez_root" ]; then
+				if command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; then
+					# Blindagem QCN9224 ("Red Light" / DNR-02): nunca sobrepor wifi reload com network reload
+					if ! command -v ark_qca_coldboot_busy >/dev/null 2>&1 || ! ark_qca_coldboot_busy; then
+						(sleep 6; { ! command -v ark_qca_coldboot_busy >/dev/null 2>&1 || ! ark_qca_coldboot_busy; } && wifi reload) </dev/null >/dev/null 2>&1 &
+					fi
+				else
+					(sleep 2; wifi reload) </dev/null >/dev/null 2>&1 &
 				fi
-			else
-				(sleep 2; wifi reload) </dev/null >/dev/null 2>&1 &
 			fi
 			ez_progress 7 services
 		fi
@@ -1793,8 +2103,9 @@ handle_ezsetup() {
 		ez_json
 		;;
 	ez-setup-install-modules)
-		status="/tmp/ark-ezsetup-modules.status"; log="/tmp/ark-ezsetup-modules.log"
-		stage_file="/tmp/ark-ezsetup-modules.stage"
+		mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
+		status="${ARK_ROOT:-}/tmp/ark-ezsetup-modules.status"; log="${ARK_ROOT:-}/tmp/ark-ezsetup-modules.log"
+		stage_file="${ARK_ROOT:-}/tmp/ark-ezsetup-modules.stage"
 		[ "$(cat "$status" 2>/dev/null)" != running ] || { echo running; exit 0; }
 		modules="$(ez_get install_modules '')"
 		if [ -z "$modules" ]; then
@@ -1843,13 +2154,13 @@ handle_ezsetup() {
 		echo started
 		;;
 	ez-setup-install-status)
-		cat /tmp/ark-ezsetup-modules.status 2>/dev/null || echo idle
+		cat "${ARK_ROOT:-}/tmp/ark-ezsetup-modules.status" 2>/dev/null || echo idle
 		;;
 	ez-setup-install-log)
-		cat /tmp/ark-ezsetup-modules.log 2>/dev/null
+		cat "${ARK_ROOT:-}/tmp/ark-ezsetup-modules.log" 2>/dev/null
 		;;
 	ez-setup-install-stage)
-		cat /tmp/ark-ezsetup-modules.stage 2>/dev/null || printf '{"stage":"idle","step":0,"total":0,"percent":0,"message":""}\n'
+		cat "${ARK_ROOT:-}/tmp/ark-ezsetup-modules.stage" 2>/dev/null || printf '{"stage":"idle","step":0,"total":0,"percent":0,"message":""}\n'
 		;;
 	features)
 		cache="${ARK_ROOT}/tmp/ark-features.cache"
@@ -1875,7 +2186,7 @@ handle_ezsetup() {
 		https_redirect="$(uci -q get uhttpd.main.redirect_https || printf 0)"
 		ca_available=false; ca_fingerprint=''
 		if [ -r /etc/ark-router/ark-router-ca.crt ] && [ -r /www/ark-router/ark-router-ca.crt ]; then ca_available=true; ca_fingerprint="$(sha256sum /etc/ark-router/ark-router-ca.crt | awk '{print $1}')"; fi
-		board="$(cat /tmp/sysinfo/board_name 2>/dev/null || echo 'generic')"
+		board="$(cat "${ARK_ROOT:-}/tmp/sysinfo/board_name" 2>/dev/null || echo 'generic')"
 		cpu_cores="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)"
 		[ "$cpu_cores" -ge 1 ] 2>/dev/null || cpu_cores=1
 		cpu_arch="$(uname -m 2>/dev/null || echo 'generic')"
@@ -1931,19 +2242,20 @@ handle_ezsetup() {
 		mem_total_kb="$(awk '/MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
 		mem_total_mb=$((mem_total_kb / 1024))
 		wifi_ax=false; wifi_be=false; wifi_6g=false; wifi_320=false; wifi_160=false
-		iw_cache="/tmp/ark-iw-info.cache"
+		iw_cache="${ARK_ROOT:-}/tmp/ark-iw-info.cache"
 		if [ ! -s "$iw_cache" ]; then
+			mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
 			iw list 2>/dev/null > "$iw_cache" || true
 		fi
-		if grep -qE 'EHT Capabilities|EHT-PHY|EHT Iftypes' "$iw_cache" 2>/dev/null || grep -qE '11be|EHT|qcawificfg80211' /etc/config/wireless 2>/dev/null; then wifi_be=true; fi
-		if grep -q 'HE Iftypes' "$iw_cache" 2>/dev/null || grep -qE '11ax|HE' /etc/config/wireless 2>/dev/null; then wifi_ax=true; fi
-		if [ "$wifi_be" = true ] || grep -qE 'Supported Channel Width: 320 MHz|EHT320|HT320' "$iw_cache" 2>/dev/null || grep -qE '320' /etc/config/wireless 2>/dev/null; then
-			if grep -qE 'Supported Channel Width: 320 MHz|EHT320|HT320|320' "$iw_cache" 2>/dev/null || grep -qE '320' /etc/config/wireless 2>/dev/null || [ "$wifi_be" = true ]; then
+		if grep -qE 'EHT Capabilities|EHT-PHY|EHT Iftypes' "$iw_cache" 2>/dev/null || grep -qE '11be|EHT|qcawificfg80211' "${ARK_ROOT:-}/etc/config/wireless" 2>/dev/null; then wifi_be=true; fi
+		if grep -q 'HE Iftypes' "$iw_cache" 2>/dev/null || grep -qE '11ax|HE' "${ARK_ROOT:-}/etc/config/wireless" 2>/dev/null; then wifi_ax=true; fi
+		if [ "$wifi_be" = true ] || grep -qE 'Supported Channel Width: 320 MHz|EHT320|HT320' "$iw_cache" 2>/dev/null || grep -qE '320' "${ARK_ROOT:-}/etc/config/wireless" 2>/dev/null; then
+			if grep -qE 'Supported Channel Width: 320 MHz|EHT320|HT320|320' "$iw_cache" 2>/dev/null || grep -qE '320' "${ARK_ROOT:-}/etc/config/wireless" 2>/dev/null || [ "$wifi_be" = true ]; then
 				wifi_320=true
 			fi
 		fi
-		if grep -qE 'Supported Channel Width: 160 MHz|HE160|VHT160|EHT160' "$iw_cache" 2>/dev/null || grep -qE '160' /etc/config/wireless 2>/dev/null; then wifi_160=true; fi
-		if grep -qE 'Band 4:|Band 6GHz|/6GHz|5955 MHz' "$iw_cache" 2>/dev/null || grep -qE "band=['\"]?6g['\"]?|band=['\"]?3['\"]?" /etc/config/wireless 2>/dev/null; then wifi_6g=true; fi
+		if grep -qE 'Supported Channel Width: 160 MHz|HE160|VHT160|EHT160' "$iw_cache" 2>/dev/null || grep -qE '160' "${ARK_ROOT:-}/etc/config/wireless" 2>/dev/null; then wifi_160=true; fi
+		if grep -qE 'Band 4:|Band 6GHz|/6GHz|5955 MHz' "$iw_cache" 2>/dev/null || grep -qE "band=['\"]?6g['\"]?|band=['\"]?3['\"]?" "${ARK_ROOT:-}/etc/config/wireless" 2>/dev/null; then wifi_6g=true; fi
 		owrt_ver="$(grep 'DISTRIB_RELEASE' /etc/openwrt_release 2>/dev/null | cut -d"'" -f2 || echo '')"
 		is_legacy_owrt=false
 		case "$owrt_ver" in
@@ -2062,7 +2374,7 @@ handle_ezsetup() {
 
 		dev_mode_bool=false; [ "$(uci -q get equipe_dashboard.main.dev_mode 2>/dev/null || printf 0)" = 1 ] && dev_mode_bool=true
 		show_uninst_bool=false; [ "$(uci -q get equipe_dashboard.main.show_uninstalled_menus 2>/dev/null || printf 0)" = 1 ] && show_uninst_bool=true
-		printf '{"language":"%s","title":"%s","operation_profile":"%s","network_mode":"%s","package_manager":"%s","current_theme":"%s","available_themes":[%s],"theme_customized":%s,"user_theme":"%s","ping_target":"%s","ping_custom_ip":"%s","dev_mode":%s,"show_uninstalled_menus":%s,"appearance":{"mode":"%s","primary":"%s","secondary":"%s"},"features":{' "$(ark_language)" "$(json_escape "$title")" "$(json_escape "$operation_profile")" "$network_mode" "$manager" "$current_theme" "$avail_themes" "$(bool $((theme_customized == 1)))" "$(json_escape "$user_theme")" "$(json_escape "$ping_target")" "$(json_escape "$ping_custom_ip")" "$dev_mode_bool" "$show_uninst_bool" "$appearance" "$primary" "$secondary"
+		printf '{"language":"%s","title":"%s","operation_profile":"%s","network_mode":"%s","package_manager":"%s","current_theme":"%s","available_themes":[%s],"theme_customized":%s,"user_theme":"%s","ping_target":"%s","ping_custom_ip":"%s","dev_mode":%s,"show_uninstalled_menus":%s,"appearance":{"mode":"%s","primary":"%s","secondary":"%s"},"features":{' "$(ark_language)" "$(json_escape "$title")" "$(json_escape "$operation_profile")" "$network_mode" "$manager" "$(json_escape "$current_theme")" "$avail_themes" "$(bool $((theme_customized == 1)))" "$(json_escape "$user_theme")" "$(json_escape "$ping_target")" "$(json_escape "$ping_custom_ip")" "$dev_mode_bool" "$show_uninst_bool" "$appearance" "$primary" "$secondary"
 		feature_json sqm luci-app-sqm "$sqm_installable" "$sqm_reason"; printf ','
 		feature_json mwan3 luci-app-mwan3 "$mwan3_installable" "$mwan3_reason"; printf ','
 		feature_json nlbwmon luci-app-nlbwmon "$nlbwmon_installable" "$nlbwmon_reason"; printf ','
@@ -2097,7 +2409,7 @@ handle_ezsetup() {
 		sl_purge_boot=true; [ "$(uci -q get starlink_telemetry.global.purge_boot_email || printf 1)" = 0 ] && sl_purge_boot=false
 		sl_mail_enabled=false; [ "$(uci -q get starlink_telemetry.email.enabled || printf 0)" = 1 ] && sl_mail_enabled=true
 		sl_provider="$(uci -q get starlink_telemetry.email.provider || printf 'resend')"
-		sl_key="$(uci -q get starlink_telemetry.email.resend_api_key || true)"
+		sl_key_set=false; [ -n "$(uci -q get starlink_telemetry.email.resend_api_key || true)" ] && sl_key_set=true
 		sl_to="$(uci -q get starlink_telemetry.email.email_to || true)"
 		sl_from="$(uci -q get starlink_telemetry.email.email_from || printf 'onboarding@resend.dev')"
 		sl_attach=true; [ "$(uci -q get starlink_telemetry.email.attach_csv || printf 1)" = 0 ] && sl_attach=false
@@ -2105,12 +2417,12 @@ handle_ezsetup() {
 		sl_smtp_port="$(uci -q get starlink_telemetry.email.smtp_port || printf '587')"
 		sl_smtp_tls=true; [ "$(uci -q get starlink_telemetry.email.smtp_tls || printf 1)" = 0 ] && sl_smtp_tls=false
 		sl_smtp_user="$(uci -q get starlink_telemetry.email.smtp_user || true)"
-		sl_smtp_pass="$(uci -q get starlink_telemetry.email.smtp_pass || true)"
+		sl_smtp_pass_set=false; [ -n "$(uci -q get starlink_telemetry.email.smtp_pass || true)" ] && sl_smtp_pass_set=true
 		sl_interval="$(uci -q get starlink_telemetry.email.email_interval || printf 24)"
 		printf ',"starlink_public":{"enabled":%s,"url":"/starlink/","read_only":true,"active_wan":"%s"}' "$starlink_public" "$(starlink_active_wan_get)"
-		printf ',"starlink_always_show":%s,"starlink_telemetry":{"enabled":%s,"sample_mode":"%s","max_history_hours":%s,"purge_boot_email":%s,"email_enabled":%s,"provider":"%s","resend_api_key":"%s","email_to":"%s","email_from":"%s","attach_csv":%s,"smtp_server":"%s","smtp_port":"%s","smtp_tls":%s,"smtp_user":"%s","smtp_pass":"%s","email_interval":%s}' \
-			"$starlink_always_show" "$sl_tel_enabled" "$(json_escape "$sl_sample_mode")" "$sl_max_h" "$sl_purge_boot" "$sl_mail_enabled" "$(json_escape "$sl_provider")" "$(json_escape "$sl_key")" "$(json_escape "$sl_to")" "$(json_escape "$sl_from")" "$sl_attach" \
-			"$(json_escape "$sl_smtp_server")" "$(json_escape "$sl_smtp_port")" "$sl_smtp_tls" "$(json_escape "$sl_smtp_user")" "$(json_escape "$sl_smtp_pass")" "$sl_interval"
+		printf ',"starlink_always_show":%s,"starlink_telemetry":{"enabled":%s,"sample_mode":"%s","max_history_hours":%s,"purge_boot_email":%s,"email_enabled":%s,"provider":"%s","resend_api_key_configured":%s,"email_to":"%s","email_from":"%s","attach_csv":%s,"smtp_server":"%s","smtp_port":"%s","smtp_tls":%s,"smtp_user":"%s","smtp_pass_configured":%s,"email_interval":%s}' \
+			"$starlink_always_show" "$sl_tel_enabled" "$(json_escape "$sl_sample_mode")" "$sl_max_h" "$sl_purge_boot" "$sl_mail_enabled" "$(json_escape "$sl_provider")" "$sl_key_set" "$(json_escape "$sl_to")" "$(json_escape "$sl_from")" "$sl_attach" \
+			"$(json_escape "$sl_smtp_server")" "$(json_escape "$sl_smtp_port")" "$sl_smtp_tls" "$(json_escape "$sl_smtp_user")" "$sl_smtp_pass_set" "$sl_interval"
 		current_version="$(ark_current_version)"
 		update_repo="$(ark_update_repo)"
 		wifi_wed_supported=false
@@ -2136,11 +2448,12 @@ handle_ezsetup() {
 			"$https_available" "$(bool "$https_redirect")" "$ca_available" "$ca_fingerprint" "$(json_escape "$current_version")" "$(json_escape "$update_repo")" "$(json_escape "$manager")" "$asu_check"
 		}
 		features_out="$(features_payload)"
-		printf '%s\n' "$features_out" > "$cache.$$.tmp" 2>/dev/null && mv -f "$cache.$$.tmp" "$cache" 2>/dev/null || true
+		( umask 077; _fc_tmp="$(mktemp "${cache}.XXXXXX" 2>/dev/null || printf '%s' "${cache}.$$.tmp")"; printf '%s\n' "$features_out" > "$_fc_tmp" 2>/dev/null && chmod 600 "$_fc_tmp" 2>/dev/null && mv -f "$_fc_tmp" "$cache" 2>/dev/null || rm -f "$_fc_tmp" 2>/dev/null ) || true
 		printf '%s\n' "$features_out"
 		;;
 	self-update-check)
-		cache_file="/tmp/ark-router-update-check.json"
+		mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
+		cache_file="${ARK_ROOT:-}/tmp/ark-router-update-check.json"
 		force=0
 		case "$2" in --force|force|1) force=1 ;; esac
 		now="$(date +%s 2>/dev/null || echo 0)"
@@ -2165,18 +2478,19 @@ handle_ezsetup() {
 		fi
 		;;
 	self-update-status)
-		cat /tmp/ark-router-self-update.status 2>/dev/null || echo idle
+		cat "${ARK_ROOT:-}/tmp/ark-router-self-update.status" 2>/dev/null || echo idle
 		;;
 	self-update-log)
-		cat /tmp/ark-router-self-update.log 2>/dev/null
+		cat "${ARK_ROOT:-}/tmp/ark-router-self-update.log" 2>/dev/null
 		;;
 	self-update-start)
-		status=/tmp/ark-router-self-update.status
-		log=/tmp/ark-router-self-update.log
+		mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
+		status="${ARK_ROOT:-}/tmp/ark-router-self-update.status"
+		log="${ARK_ROOT:-}/tmp/ark-router-self-update.log"
 		grep -qE '("state":"running"|^running)' "$status" 2>/dev/null && { echo running; exit 0; }
 		force=0
 		case "$2" in --force|force|1) force=1 ;; esac
-		rm -f /tmp/ark-router-update-check.json
+		rm -f "${ARK_ROOT:-}/tmp/ark-router-update-check.json"
 		info="$(ark_update_json)"
 		available="$(printf '%s' "$info" | jsonfilter -e '@.available' 2>/dev/null)"
 		url="$(printf '%s' "$info" | jsonfilter -e '@.url' 2>/dev/null)"
@@ -2201,24 +2515,25 @@ handle_ezsetup() {
 		(
 			trap '[ $? -ne 0 ] && echo "{\"state\":\"error\",\"percent\":0,\"message\":\"Falha na atualização.\"}" >"$status"' EXIT
 			set -e
-			tmp=/tmp/ark-router-self-update
+			tmp="${ARK_ROOT:-}/tmp/ark-router-self-update"
 			rm -rf "$tmp"; mkdir -p "$tmp"
 			echo '{"state":"running","percent":20,"message":"1/4 Criando backup de segurança do sistema..."}' >"$status"
-			backup="/tmp/ark-router-before-self-update-$(date +%Y%m%d-%H%M%S).tar.gz"
+			backup="${ARK_ROOT:-}/tmp/ark-router-before-self-update-$(date +%Y%m%d-%H%M%S).tar.gz"
 			if command -v sysupgrade >/dev/null 2>&1; then ( umask 077 && sysupgrade -b "$backup" 2>/dev/null || true ); chmod 600 "$backup" 2>/dev/null || true; fi
 			echo "Backup: $backup"
 			safe_asset_json="$(json_escape "$asset")"
 			safe_latest_json="$(json_escape "$latest")"
 			echo '{"state":"running","percent":45,"message":"2/4 Baixando pacote '"$safe_asset_json"' do GitHub Releases..."}' >"$status"
 			clean_latest="$(normalize_version "$latest")"
+			release_meta="$tmp/release.json"
 			download_ok=0
 			if [ -n "$clean_latest" ]; then
 				echo "Downloading from GitHub Release v$clean_latest..."
-				if ark_http_download_strict "https://github.com/$repo/releases/download/v$clean_latest/$asset" "$tmp/$asset" 35; then
+				if ark_github_download_release_asset "$repo" "$clean_latest" "$asset" "$tmp/$asset" 35 "$release_meta"; then
 					download_ok=1
 				fi
 			fi
-			if [ "$download_ok" -eq 0 ]; then
+			if [ "$download_ok" -eq 0 ] && [ -n "$url" ] && [ "$url" != "https://github.com/$repo/releases/download/v$clean_latest/$asset" ]; then
 				echo "Downloading primary URL: $url"
 				if ark_http_download_strict "$url" "$tmp/$asset" 35; then
 					download_ok=1
@@ -2226,7 +2541,7 @@ handle_ezsetup() {
 			fi
 			if [ "$download_ok" -eq 0 ]; then
 				echo "Fallback downloading from releases/latest..."
-				if ark_http_download_strict "https://github.com/$repo/releases/latest/download/$asset" "$tmp/$asset" 35; then
+				if ark_github_download_release_asset "$repo" "" "$asset" "$tmp/$asset" 35 "$tmp/release-latest.json"; then
 					download_ok=1
 				fi
 			fi
@@ -2234,19 +2549,30 @@ handle_ezsetup() {
 				echo "Erro fatal: Nao foi possivel baixar o arquivo $asset com verificacao TLS valida." >&2
 				exit 3
 			fi
-			if [ -n "$clean_latest" ] && command -v sha256sum >/dev/null 2>&1; then
-				if ark_http_download_strict "https://github.com/$repo/releases/download/v$clean_latest/sha256sums-v$clean_latest.txt" "$tmp/sha256sums.txt" 15; then
-					exp_sha="$(awk -v f="$asset" '$2 == f || $2 == ("*" f) {print $1; exit}' "$tmp/sha256sums.txt" 2>/dev/null || true)"
-					if [ -n "$exp_sha" ]; then
-						got_sha="$(sha256sum "$tmp/$asset" 2>/dev/null | awk '{print $1}')"
-						if [ "$got_sha" != "$exp_sha" ]; then
-							echo "BLOQUEIO DE SEGURANCA: SHA-256 divergente para $asset (esperado=$exp_sha obtido=$got_sha)." >&2
-							rm -f "$tmp/$asset"
-							exit 6
-						fi
-						echo "SHA-256 verificado com sucesso: $got_sha"
-					fi
+			if [ "${ARK_ALLOW_UNVERIFIED_SHA256:-0}" != "1" ]; then
+				if [ -z "$clean_latest" ] || ! command -v sha256sum >/dev/null 2>&1; then
+					echo "BLOQUEIO DE SEGURANCA: versao alvo indefinida ou sha256sum ausente para validar $asset." >&2
+					rm -f "$tmp/$asset"
+					exit 6
 				fi
+				if ! ark_github_download_release_asset "$repo" "$clean_latest" "sha256sums-v$clean_latest.txt" "$tmp/sha256sums.txt" 15 "$release_meta"; then
+					echo "BLOQUEIO DE SEGURANCA: falha ao baixar sha256sums-v$clean_latest.txt com TLS valido." >&2
+					rm -f "$tmp/$asset"
+					exit 6
+				fi
+				exp_sha="$(awk -v f="$asset" '$2 == f || $2 == ("*" f) {print $1; exit}' "$tmp/sha256sums.txt" 2>/dev/null || true)"
+				if [ -z "$exp_sha" ]; then
+					echo "BLOQUEIO DE SEGURANCA: asset $asset ausente em sha256sums-v$clean_latest.txt." >&2
+					rm -f "$tmp/$asset"
+					exit 6
+				fi
+				got_sha="$(sha256sum "$tmp/$asset" 2>/dev/null | awk '{print $1}')"
+				if [ "$got_sha" != "$exp_sha" ]; then
+					echo "BLOQUEIO DE SEGURANCA: SHA-256 divergente para $asset (esperado=$exp_sha obtido=$got_sha)." >&2
+					rm -f "$tmp/$asset"
+					exit 6
+				fi
+				echo "SHA-256 verificado com sucesso: $got_sha"
 			fi
 			echo '{"state":"running","percent":75,"message":"3/4 Instalando nova versão '"$safe_latest_json"'..."}' >"$status"
 			ark_install_package_file "$tmp/$asset" "$manager" "$asset"
@@ -2263,31 +2589,32 @@ handle_ezsetup() {
 			if command -v apk >/dev/null 2>&1 && apk info -e speedtest-go >/dev/null 2>&1; then
 				apk del speedtest-go >/dev/null 2>&1 || true
 			fi
-			rm -rf /tmp/ark-speedtest /tmp/ark-speedtest-download
-			[ -x /etc/uci-defaults/99-ark-router-theme ] && /etc/uci-defaults/99-ark-router-theme >/dev/null 2>&1 || true
-			[ -f /etc/uci-defaults/99-ark-router-dhcp-sanitize ] && /bin/sh /etc/uci-defaults/99-ark-router-dhcp-sanitize >/dev/null 2>&1 || true
-			rm -f /tmp/luci-indexcache /tmp/ark-*.cache /tmp/ark-*-cache.json /tmp/ark-*-cache.ts 2>/dev/null || true
-			rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
-			[ -x /usr/sbin/ark-doctor ] && (/usr/sbin/ark-doctor --auto >/dev/null 2>&1 &) || true
-			[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
+			rm -rf "${ARK_ROOT:-}/tmp/ark-speedtest" "${ARK_ROOT:-}/tmp/ark-speedtest-download"
+			[ -x "${ARK_ROOT:-}/etc/uci-defaults/99-ark-router-theme" ] && "${ARK_ROOT:-}/etc/uci-defaults/99-ark-router-theme" >/dev/null 2>&1 || true
+			[ -f "${ARK_ROOT:-}/etc/uci-defaults/99-ark-router-dhcp-sanitize" ] && /bin/sh "${ARK_ROOT:-}/etc/uci-defaults/99-ark-router-dhcp-sanitize" >/dev/null 2>&1 || true
+			rm -f "${ARK_ROOT:-}/tmp/luci-indexcache" "${ARK_ROOT:-}/tmp"/ark-*.cache "${ARK_ROOT:-}/tmp"/ark-*-cache.json "${ARK_ROOT:-}/tmp"/ark-*-cache.ts 2>/dev/null || true
+			rm -rf "${ARK_ROOT:-}/tmp/luci-modulecache/"* 2>/dev/null || true
+			[ -z "${ARK_ROOT:-}" ] && [ -x /usr/sbin/ark-doctor ] && (/usr/sbin/ark-doctor --auto >/dev/null 2>&1 &) || true
+			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 			echo '{"state":"done","percent":100,"message":"Atualização concluída com sucesso! Versão '"$safe_latest_json"' ativa."}' >"$status"
 		) >"$log" 2>&1 &
 		echo started
 		;;
 	manual-update-start)
-		status=/tmp/ark-router-self-update.status
-		log=/tmp/ark-router-self-update.log
+		mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
+		status="${ARK_ROOT:-}/tmp/ark-router-self-update.status"
+		log="${ARK_ROOT:-}/tmp/ark-router-self-update.log"
 		grep -qE '("state":"running"|^running)' "$status" 2>/dev/null && { echo running; exit 0; }
 		manager="$(ark_package_manager)"
 		pkg_file="${2:-}"
 		if [ -z "$pkg_file" ]; then
 			case "$manager" in
-				apk) [ -f /tmp/upload.apk ] && pkg_file="/tmp/upload.apk" ;;
-				opkg) [ -f /tmp/upload.ipk ] && pkg_file="/tmp/upload.ipk" ;;
+				apk) [ -f "${ARK_ROOT:-}/tmp/upload.apk" ] && pkg_file="${ARK_ROOT:-}/tmp/upload.apk" ;;
+				opkg) [ -f "${ARK_ROOT:-}/tmp/upload.ipk" ] && pkg_file="${ARK_ROOT:-}/tmp/upload.ipk" ;;
 			esac
 		fi
 		case "$pkg_file" in
-			/tmp/upload.apk|/tmp/upload.ipk|/tmp/ark-manual-upload.apk|/tmp/ark-manual-upload.ipk) ;;
+			"${ARK_ROOT:-}/tmp/upload.apk"|"${ARK_ROOT:-}/tmp/upload.ipk"|"${ARK_ROOT:-}/tmp/ark-manual-upload.apk"|"${ARK_ROOT:-}/tmp/ark-manual-upload.ipk") ;;
 			*) echo "Caminho de upload manual bloqueado por seguranca (permitido apenas /tmp/upload.{apk,ipk})" >&2; exit 3 ;;
 		esac
 		[ -f "$pkg_file" ] && [ ! -L "$pkg_file" ] && [ -s "$pkg_file" ] || { echo "Arquivo de pacote invalido, symlink ou nao encontrado" >&2; exit 3; }
@@ -2296,7 +2623,7 @@ handle_ezsetup() {
 			trap '[ $? -ne 0 ] && echo "{\"state\":\"error\",\"percent\":0,\"message\":\"Falha na instalação manual do pacote.\"}" >"$status"' EXIT
 			set -e
 			echo '{"state":"running","percent":25,"message":"1/4 Criando backup de segurança do sistema..."}' >"$status"
-			backup="/tmp/ark-router-before-self-update-$(date +%Y%m%d-%H%M%S).tar.gz"
+			backup="${ARK_ROOT:-}/tmp/ark-router-before-self-update-$(date +%Y%m%d-%H%M%S).tar.gz"
 			if command -v sysupgrade >/dev/null 2>&1; then ( umask 077 && sysupgrade -b "$backup" 2>/dev/null || true ); chmod 600 "$backup" 2>/dev/null || true; fi
 			echo "Backup: $backup"
 			echo '{"state":"running","percent":50,"message":"2/4 Verificando pacote e preparando instalação..."}' >"$status"
@@ -2310,13 +2637,13 @@ handle_ezsetup() {
 			if command -v apk >/dev/null 2>&1 && apk info -e speedtest-go >/dev/null 2>&1; then
 				apk del speedtest-go >/dev/null 2>&1 || true
 			fi
-			rm -rf /tmp/ark-speedtest /tmp/ark-speedtest-download
-			[ -x /etc/uci-defaults/99-ark-router-theme ] && /etc/uci-defaults/99-ark-router-theme >/dev/null 2>&1 || true
-			[ -f /etc/uci-defaults/99-ark-router-dhcp-sanitize ] && /bin/sh /etc/uci-defaults/99-ark-router-dhcp-sanitize >/dev/null 2>&1 || true
-			rm -f /tmp/luci-indexcache /tmp/ark-*.cache /tmp/ark-*-cache.json /tmp/ark-*-cache.ts 2>/dev/null || true
-			rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
-			[ -x /usr/sbin/ark-doctor ] && (/usr/sbin/ark-doctor --auto >/dev/null 2>&1 &) || true
-			[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
+			rm -rf "${ARK_ROOT:-}/tmp/ark-speedtest" "${ARK_ROOT:-}/tmp/ark-speedtest-download"
+			[ -x "${ARK_ROOT:-}/etc/uci-defaults/99-ark-router-theme" ] && "${ARK_ROOT:-}/etc/uci-defaults/99-ark-router-theme" >/dev/null 2>&1 || true
+			[ -f "${ARK_ROOT:-}/etc/uci-defaults/99-ark-router-dhcp-sanitize" ] && /bin/sh "${ARK_ROOT:-}/etc/uci-defaults/99-ark-router-dhcp-sanitize" >/dev/null 2>&1 || true
+			rm -f "${ARK_ROOT:-}/tmp/luci-indexcache" "${ARK_ROOT:-}/tmp"/ark-*.cache "${ARK_ROOT:-}/tmp"/ark-*-cache.json "${ARK_ROOT:-}/tmp"/ark-*-cache.ts 2>/dev/null || true
+			rm -rf "${ARK_ROOT:-}/tmp/luci-modulecache/"* 2>/dev/null || true
+			[ -z "${ARK_ROOT:-}" ] && [ -x /usr/sbin/ark-doctor ] && (/usr/sbin/ark-doctor --auto >/dev/null 2>&1 &) || true
+			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 			echo '{"state":"done","percent":100,"message":"Instalação concluída com sucesso! Versão '"$installed_after"' ativa."}' >"$status"
 		) >"$log" 2>&1 &
 		echo started
@@ -2333,9 +2660,9 @@ handle_ezsetup() {
 		uci commit equipe_dashboard
 		uci -q set "luci.main.lang=$luci_lang"
 		uci commit luci
-		rm -f /tmp/luci-indexcache 2>/dev/null || true
-		rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
-		rm -f /tmp/ark-features.cache 2>/dev/null || true
+		rm -f "${ARK_ROOT:-}/tmp/luci-indexcache" 2>/dev/null || true
+		rm -rf "${ARK_ROOT:-}/tmp/luci-modulecache/"* 2>/dev/null || true
+		rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 		echo ok
 		;;
 	title)
@@ -2345,31 +2672,31 @@ handle_ezsetup() {
 		uci -q set equipe_dashboard.main=settings
 		uci -q set "equipe_dashboard.main.title=$title"
 		uci commit equipe_dashboard
-		rm -f /tmp/ark-features.cache 2>/dev/null || true
+		rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 		echo ok
 		;;
 	profile)
 		target_mode="$2"
 		[ -n "$target_mode" ] || target_mode="status"
 		if [ "$target_mode" = status ]; then
-			has_bk=0; [ -f /etc/config/ark_last_profile_backup.tar.gz ] && has_bk=1
+			has_bk=0; [ -f "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" ] && has_bk=1
 			printf '{"operation_profile":"%s","has_backup":%s}\n' "$(ark_operation_profile)" "$(bool "$has_bk")"
 		elif [ "$target_mode" = restore ]; then
-			if [ -f /etc/config/ark_last_profile_backup.tar.gz ]; then
-				tar -xzf /etc/config/ark_last_profile_backup.tar.gz -C /
-				/etc/init.d/firewall reload >/dev/null 2>&1 || true
-				[ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart >/dev/null 2>&1 || true
+			if [ -f "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" ]; then
+				tar -xzf "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" -C "${ARK_ROOT:-/}"
+				[ -z "${ARK_ROOT:-}" ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+				[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart >/dev/null 2>&1 || true
 				command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload
 				command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq
-				/etc/init.d/rpcd restart >/dev/null 2>&1 || true
-				rm -f /tmp/ark-features.cache 2>/dev/null || true
+				[ -z "${ARK_ROOT:-}" ] && /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+				rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 				printf '{"status":"restored","operation_profile":"%s"}\n' "$(ark_operation_profile)"
 			else
 				echo 'Nenhum backup anterior encontrado' >&2; exit 3
 			fi
 		else
 			apply_operation_profile "$target_mode" || exit $?
-			rm -f /tmp/ark-features.cache 2>/dev/null || true
+			rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 			printf '{"status":"ok","operation_profile":"%s","has_backup":true}\n' "$(ark_operation_profile)"
 		fi
 		;;
@@ -2383,7 +2710,7 @@ handle_ezsetup() {
 		uci -q set "equipe_dashboard.main.primary=$primary"
 		uci -q set "equipe_dashboard.main.secondary=$secondary"
 		uci commit equipe_dashboard
-		rm -f /tmp/ark-features.cache 2>/dev/null || true
+		rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 		echo ok
 		;;
 	feature-hide)
@@ -2392,7 +2719,7 @@ handle_ezsetup() {
 		uci -q set "equipe_dashboard.$2=feature"
 		uci -q set "equipe_dashboard.$2.hidden=$3"
 		uci commit equipe_dashboard
-		rm -f /tmp/ark-features.cache 2>/dev/null || true
+		rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 		echo ok
 		;;
 	feature-toggle)
@@ -2412,7 +2739,7 @@ handle_ezsetup() {
 			uci -q set equipe_dashboard.main=settings
 			uci -q set "equipe_dashboard.main.dev_mode=$dm_v"
 			uci commit equipe_dashboard 2>/dev/null || true
-			rm -f /tmp/ark-features.cache 2>/dev/null || true
+			rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 			printf '{"status":"ok","dev_mode":%s}\n' "$(bool "$dm_v")"
 		fi
 		;;
@@ -2426,7 +2753,7 @@ handle_ezsetup() {
 			uci -q set equipe_dashboard.main=settings
 			uci -q set "equipe_dashboard.main.show_uninstalled_menus=$mp_v"
 			uci commit equipe_dashboard 2>/dev/null || true
-			rm -f /tmp/ark-features.cache 2>/dev/null || true
+			rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 			printf '{"status":"ok","show_uninstalled_menus":%s}\n' "$(bool "$mp_v")"
 		fi
 		;;
@@ -2445,9 +2772,10 @@ handle_ezsetup() {
 		uci -q set "equipe_dashboard.$key.user_disabled=0" 2>/dev/null || true
 		uci -q set "equipe_dashboard.$key.enabled=1" 2>/dev/null || true
 		uci commit equipe_dashboard 2>/dev/null || true
-		rm -f "${ARK_ROOT}/tmp/ark-features.cache" /tmp/ark-features.cache 2>/dev/null || true
-		status="/tmp/equipe-dashboard-install-$key.status"; log="/tmp/equipe-dashboard-install-$key.log"
-		pid_file="/tmp/equipe-dashboard-install-$key.pid"
+		mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
+		rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
+		status="${ARK_ROOT:-}/tmp/equipe-dashboard-install-$key.status"; log="${ARK_ROOT:-}/tmp/equipe-dashboard-install-$key.log"
+		pid_file="${ARK_ROOT:-}/tmp/equipe-dashboard-install-$key.pid"
 		if [ "$key" = speedtest ]; then feature_active "$key" && { echo done >"$status"; echo installed; exit 0; }
 		elif [ "$key" = speedify ]; then feature_active "$key" && { echo done >"$status"; echo installed; exit 0; }
 		elif [ "$key" = usteer ]; then
@@ -2563,13 +2891,7 @@ handle_ezsetup() {
 			else
 				ark_ensure_working_distfeeds 2>/dev/null || true
 				opkg update >/dev/null 2>&1 || true
-				opkg install "$package" || {
-					if [ "$package" = irqbalance ]; then
-						opkg install http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/packages/irqbalance_1.8.0-1_arm_cortex-a7_neon-vfpv4.ipk || ok=0
-					else
-						ok=0
-					fi
-				}
+				opkg install "$package" || ok=0
 			fi
 			if [ "$key" = mwan3 ] && [ -x /etc/init.d/mwan3 ]; then
 				/etc/init.d/mwan3 stop >/dev/null 2>&1 || true
@@ -2587,7 +2909,7 @@ handle_ezsetup() {
 				/etc/init.d/irqbalance enable >/dev/null 2>&1 || true
 				/etc/init.d/irqbalance restart >/dev/null 2>&1 || true
 			fi
-			rm -f "$pid_file" /tmp/ark-features.cache 2>/dev/null || true
+			rm -f "$pid_file" "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 			[ "$ok" = 1 ] && echo done >"$status" || echo error >"$status"
 		) >"$log" 2>&1 &
 		echo $! > "$pid_file"
@@ -2595,8 +2917,8 @@ handle_ezsetup() {
 		;;
 	feature-install-status)
 		feature_package "$2" >/dev/null || { echo 'Recurso invalido' >&2; exit 2; }
-		status="/tmp/equipe-dashboard-install-$2.status"
-		pid_file="/tmp/equipe-dashboard-install-$2.pid"
+		status="${ARK_ROOT:-}/tmp/equipe-dashboard-install-$2.status"
+		pid_file="${ARK_ROOT:-}/tmp/equipe-dashboard-install-$2.pid"
 		if [ "$(cat "$status" 2>/dev/null)" = running ]; then
 			if [ -f "$pid_file" ]; then
 				bg_pid="$(cat "$pid_file" 2>/dev/null)"
@@ -2612,12 +2934,13 @@ handle_ezsetup() {
 		;;
 	feature-install-log)
 		feature_package "$2" >/dev/null || { echo 'Recurso invalido' >&2; exit 2; }
-		cat "/tmp/equipe-dashboard-install-$2.log" 2>/dev/null
+		cat "${ARK_ROOT:-}/tmp/equipe-dashboard-install-$2.log" 2>/dev/null
 		;;
 	feature-install-missing)
-		status="/tmp/equipe-dashboard-install-missing.status"; log="/tmp/equipe-dashboard-install-missing.log"
-		stage_file="/tmp/equipe-dashboard-install-missing.stage"
-		pid_file="/tmp/equipe-dashboard-install-missing.pid"
+		mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
+		status="${ARK_ROOT:-}/tmp/equipe-dashboard-install-missing.status"; log="${ARK_ROOT:-}/tmp/equipe-dashboard-install-missing.log"
+		stage_file="${ARK_ROOT:-}/tmp/equipe-dashboard-install-missing.stage"
+		pid_file="${ARK_ROOT:-}/tmp/equipe-dashboard-install-missing.pid"
 		if [ "$(cat "$status" 2>/dev/null)" = running ] && [ -f "$pid_file" ]; then
 			bg_pid="$(cat "$pid_file" 2>/dev/null)"
 			if [ -n "$bg_pid" ] && kill -0 "$bg_pid" 2>/dev/null; then
@@ -2683,7 +3006,7 @@ handle_ezsetup() {
 					/etc/init.d/mwan3 disable >/dev/null 2>&1 || true
 				fi
 			done
-			rm -f "$pid_file" /tmp/ark-features.cache 2>/dev/null || true
+			rm -f "$pid_file" "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 			if [ "$ok" = 1 ]; then
 				echo done >"$status"
 				printf '{"stage":"done","step":%d,"total":%d,"percent":100,"message":"Todos os recursos foram instalados com sucesso!","package":""}\n' "$total_steps" "$total_steps" > "$stage_file"
@@ -2696,8 +3019,8 @@ handle_ezsetup() {
 		echo started
 		;;
 	feature-install-missing-status)
-		status="/tmp/equipe-dashboard-install-missing.status"
-		pid_file="/tmp/equipe-dashboard-install-missing.pid"
+		status="${ARK_ROOT:-}/tmp/equipe-dashboard-install-missing.status"
+		pid_file="${ARK_ROOT:-}/tmp/equipe-dashboard-install-missing.pid"
 		if [ "$(cat "$status" 2>/dev/null)" = running ]; then
 			if [ -f "$pid_file" ]; then
 				bg_pid="$(cat "$pid_file" 2>/dev/null)"
@@ -2712,10 +3035,16 @@ handle_ezsetup() {
 		cat "$status" 2>/dev/null || echo idle
 		;;
 	feature-install-missing-log)
-		cat "/tmp/equipe-dashboard-install-missing.log" 2>/dev/null
+		cat "${ARK_ROOT:-}/tmp/equipe-dashboard-install-missing.log" 2>/dev/null
 		;;
 	feature-install-missing-stage)
-		cat "/tmp/equipe-dashboard-install-missing.stage" 2>/dev/null || printf '{"stage":"idle","step":0,"total":0,"percent":0,"message":""}\n'
+		if [ -f "${ARK_ROOT:-}/tmp/equipe-dashboard-install-missing.stage" ]; then
+			cat "${ARK_ROOT:-}/tmp/equipe-dashboard-install-missing.stage" 2>/dev/null
+		elif [ -f /tmp/equipe-dashboard-install-missing.stage ]; then
+			cat /tmp/equipe-dashboard-install-missing.stage 2>/dev/null
+		else
+			printf '{"stage":"idle","step":0,"total":0,"percent":0,"message":""}\n'
+		fi
 		;;
 	cleanup-status)
 		cleanup_status_json
@@ -2726,9 +3055,10 @@ handle_ezsetup() {
 		;;
 	theme)
 		target="$2"
+		valid_theme_name "$target" || { echo 'Tema invalido' >&2; exit 2; }
 		case "$target" in
 			ark)
-				[ -d /www/luci-static/ark ] || { echo 'Tema ARK nao encontrado' >&2; exit 3; }
+				[ -d "${ARK_ROOT:-}/www/luci-static/ark" ] || { echo 'Tema ARK nao encontrado' >&2; exit 3; }
 				uci -q set luci.main.mediaurlbase='/luci-static/ark'
 				uci -q set luci.themes.ARK='/luci-static/ark'
 				uci -q set equipe_dashboard.main.theme_customized='1'
@@ -2737,13 +3067,13 @@ handle_ezsetup() {
 				uci -q set luci.main.user_theme='ark'
 				uci commit luci
 				uci commit equipe_dashboard 2>/dev/null || true
-				rm -f /tmp/luci-indexcache
-				rm -rf /tmp/luci-modulecache/* 2>/dev/null
-				rm -f /tmp/ark-features.cache 2>/dev/null || true
+				rm -f "${ARK_ROOT:-}/tmp/luci-indexcache"
+				rm -rf "${ARK_ROOT:-}/tmp/luci-modulecache/"* 2>/dev/null
+				rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 				echo ok
 				;;
 			bootstrap)
-				[ -d /www/luci-static/bootstrap ] || { echo 'Tema Bootstrap nao encontrado' >&2; exit 3; }
+				[ -d "${ARK_ROOT:-}/www/luci-static/bootstrap" ] || { echo 'Tema Bootstrap nao encontrado' >&2; exit 3; }
 				uci -q set luci.main.mediaurlbase='/luci-static/bootstrap'
 				uci -q set equipe_dashboard.main.theme_customized='1'
 				uci -q set equipe_dashboard.main.user_theme='bootstrap'
@@ -2751,13 +3081,13 @@ handle_ezsetup() {
 				uci -q set luci.main.user_theme='bootstrap'
 				uci commit luci
 				uci commit equipe_dashboard 2>/dev/null || true
-				rm -f /tmp/luci-indexcache
-				rm -rf /tmp/luci-modulecache/* 2>/dev/null
-				rm -f /tmp/ark-features.cache 2>/dev/null || true
+				rm -f "${ARK_ROOT:-}/tmp/luci-indexcache"
+				rm -rf "${ARK_ROOT:-}/tmp/luci-modulecache/"* 2>/dev/null
+				rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 				echo ok
 				;;
 			*)
-				if [ -n "$target" ] && [ -d "/www/luci-static/$target" ]; then
+				if [ -d "${ARK_ROOT:-}/www/luci-static/$target" ]; then
 					uci -q set luci.main.mediaurlbase="/luci-static/$target"
 					uci -q set equipe_dashboard.main.theme_customized='1'
 					uci -q set equipe_dashboard.main.user_theme="$target"
@@ -2765,9 +3095,9 @@ handle_ezsetup() {
 					uci -q set luci.main.user_theme="$target"
 					uci commit luci
 					uci commit equipe_dashboard 2>/dev/null || true
-					rm -f /tmp/luci-indexcache
-					rm -rf /tmp/luci-modulecache/* 2>/dev/null
-					rm -f /tmp/ark-features.cache 2>/dev/null || true
+					rm -f "${ARK_ROOT:-}/tmp/luci-indexcache"
+					rm -rf "${ARK_ROOT:-}/tmp/luci-modulecache/"* 2>/dev/null
+					rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 					echo ok
 				else
 					echo 'Tema invalido' >&2; exit 2

@@ -67,11 +67,18 @@ const storageWolMethods = {
 				id: 'ex-ksmbd-quick-toggle-btn',
 				class: 'ex-mini-button',
 				style: 'background:rgba(255,255,255,0.06);',
-				click: function() {
+				click: function(ev) {
+					const btn = ev && ev.currentTarget;
 					const cmd = self._ksmbdRunning ? 'pause' : 'start';
-					fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', cmd]).then(function() {
+					if (btn) btn.disabled = true;
+					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', cmd]).then(function(r) {
+						if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao controlar servidor KSMBD');
 						ui.addNotification(null, E('p', {}, [cmd === 'start' ? 'Servidor KSMBD iniciado.' : 'Servidor KSMBD pausado.']));
 						self.refreshKsmbdCardSummary();
+					}).catch(function(err) {
+						ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');
+					}).finally(function() {
+						if (btn) btn.disabled = false;
 					});
 				}
 			}, [active ? '⏸️ Pausar Servidor' : '▶️ Iniciar Servidor']) : '',
@@ -195,39 +202,97 @@ const storageWolMethods = {
 		});
 
 		let formatToken = '';
-		fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'format-prepare', disk.device]).then(function(r) {
-			try {
-				const parsed = JSON.parse(r.stdout || '{}');
-				if (parsed && parsed.token) formatToken = parsed.token;
-			} catch (e) {}
-		}).catch(function() {});
+		let tokenLoading = true;
+		let tokenError = false;
+		let formatting = false;
+		let tokenReqSeq = 0;
+
+		const tokenStatusEl = E('div', {
+			class: 'ex-muted',
+			style: 'font-size:0.82rem; margin-top:4px; min-height:1.1em;'
+		}, []);
 
 		const formatBtn = E('button', {
 			class: 'btn cbi-button cbi-button-negative',
 			disabled: true,
 			click: function() {
-				if (confirmInput.value.trim() !== 'SIM') return;
+				if (confirmInput.value.trim() !== 'SIM' || !formatToken || formatting) return;
+				const usedToken = formatToken;
+				formatToken = '';
+				formatting = true;
 				formatBtn.disabled = true;
 				formatBtn.textContent = 'Formatando unidade…';
-				const args = ['ksmbd-disk-action', 'format', disk.device, fsSelect.value, labelInput.value.trim() || 'ARK_USB'];
-				if (formatToken) args.push(formatToken);
+				const args = ['ksmbd-disk-action', 'format', disk.device, fsSelect.value, labelInput.value.trim() || 'ARK_USB', usedToken];
 				fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
 					if (r.code) throw new Error(r.stderr || 'Falha ao formatar unidade');
 					ui.addNotification(null, E('p', {}, ['Unidade ' + disk.device + ' formatada com sucesso em ' + fsSelect.value.toUpperCase() + '!']));
 					self.openKsmbdModal();
 				}).catch(function(e) {
-					formatBtn.disabled = false;
-					formatBtn.textContent = '⚠️ Apagar Tudo e Formatar';
-					ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+					formatting = false;
+					ui.addNotification(null, E('p', {}, [e && e.message ? e.message : String(e)]), 'danger');
+					requestFormatToken();
 				});
 			}
 		}, ['⚠️ Apagar Tudo e Formatar']);
 
-		confirmInput.addEventListener('input', function() {
-			formatBtn.disabled = (confirmInput.value.trim() !== 'SIM');
-		});
+		const syncFormatBtn = function() {
+			if (formatting) {
+				formatBtn.disabled = true;
+				return;
+			}
+			const ready = (confirmInput.value.trim() === 'SIM' && !!formatToken);
+			formatBtn.disabled = !ready;
+			if (tokenLoading) {
+				formatBtn.textContent = 'Preparando token…';
+				tokenStatusEl.style.color = '#94a3b8';
+				tokenStatusEl.textContent = 'Preparando token de segurança…';
+			} else if (tokenError || !formatToken) {
+				formatBtn.textContent = '⚠️ Apagar Tudo e Formatar';
+				tokenStatusEl.style.color = '#f87171';
+				tokenStatusEl.textContent = 'Falha ao preparar token de formatação. Reabra o assistente para tentar novamente.';
+			} else {
+				formatBtn.textContent = '⚠️ Apagar Tudo e Formatar';
+				tokenStatusEl.style.color = '#10b981';
+				tokenStatusEl.textContent = '';
+			}
+		};
 
-		ui.showModal('⚠️ Formatar Unidade USB (' + disk.device + ')', [
+		const requestFormatToken = function() {
+			const seq = ++tokenReqSeq;
+			formatToken = '';
+			tokenLoading = true;
+			tokenError = false;
+			syncFormatBtn();
+			return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'format-prepare', disk.device]).then(function(r) {
+				if (seq !== tokenReqSeq) return;
+				if (r && r.code) throw new Error(r.stderr || 'Falha ao preparar token de formatação');
+				let parsed = {};
+				try {
+					parsed = JSON.parse((r && r.stdout) || '{}');
+				} catch (parseErr) {
+					parsed = {};
+				}
+				if (!parsed || !parsed.token) {
+					throw new Error('Token de formatação indisponível');
+				}
+				formatToken = parsed.token;
+				tokenLoading = false;
+				tokenError = false;
+				syncFormatBtn();
+			}).catch(function(e) {
+				if (seq !== tokenReqSeq) return;
+				formatToken = '';
+				tokenLoading = false;
+				tokenError = true;
+				syncFormatBtn();
+				ui.addNotification(null, E('p', {}, [e && e.message ? e.message : String(e)]), 'danger');
+			});
+		};
+
+		confirmInput.addEventListener('input', syncFormatBtn);
+		requestFormatToken();
+
+		ui.showModal('⚠️ Formatar Unidade USB (' + arkEscapeHtml(disk.device) + ')', [
 			E('div', { class: 'alert-message danger', style: 'margin-bottom:14px;' }, [
 				E('strong', { style: 'display:block; margin-bottom:4px;' }, ['ATENÇÃO: PERDA TOTAL DE DADOS NA UNIDADE USB']),
 				E('span', {}, ['Todos os arquivos existentes em ', E('code', {}, [disk.device + ' (' + (disk.size || 'USB') + ')']), ' serão permanentemente apagados. A flash interna do roteador (MTD/UBI/Rootfs) é blindada por hardware/software e nunca pode ser selecionada.'])
@@ -243,7 +308,8 @@ const storageWolMethods = {
 				]),
 				E('label', { class: 'ex-ez-field' }, [
 					E('span', { style: 'color:#f87171; font-weight:700;' }, ['Confirmação de Segurança Obrigatória (digite SIM):']),
-					confirmInput
+					confirmInput,
+					tokenStatusEl
 				])
 			]),
 			E('div', { class: 'right', style: 'display:flex; justify-content:flex-end; gap:8px;' }, [
@@ -416,9 +482,18 @@ const storageWolMethods = {
 							type: 'checkbox',
 							checked: st.keepalive ? '' : null,
 							change: function(ev) {
-								const desired = ev.currentTarget.checked ? 'keepalive_on' : 'keepalive_off';
-								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', desired]).then(function() {
+								const el = ev.currentTarget;
+								const desiredBool = !!el.checked;
+								const desired = desiredBool ? 'keepalive_on' : 'keepalive_off';
+								el.disabled = true;
+								return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', desired]).then(function(r) {
+									if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao alterar keepalive do disco');
 									ui.addNotification(null, E('p', {}, [desired === 'keepalive_on' ? 'Keepalive de HD externo ativado.' : 'Keepalive de HD externo desativado.']));
+								}).catch(function(err) {
+									el.checked = !desiredBool;
+									ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');
+								}).finally(function() {
+									el.disabled = false;
 								});
 							}
 						});
@@ -540,9 +615,16 @@ const storageWolMethods = {
 					E('span', {}, ['🔌 Nenhuma partição USB externa detectada em /dev/sd* ou /mnt/*. Conecte um Pendrive ou HD Externo na porta USB do roteador.']),
 					E('button', {
 						class: 'ex-mini-button',
-						click: function() {
-							fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'sync_shares']).then(function() {
+						click: function(ev) {
+							const btn = ev && ev.currentTarget;
+							if (btn) btn.disabled = true;
+							return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'sync_shares']).then(function(r) {
+								if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao sincronizar compartilhamentos /mnt');
 								self.openKsmbdModal();
+							}).catch(function(err) {
+								ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');
+							}).finally(function() {
+								if (btn) btn.disabled = false;
 							});
 						}
 					}, ['🔄 Atualizar / Sincronizar /mnt'])
@@ -967,24 +1049,26 @@ const storageWolMethods = {
 
 	triggerWolWake: function(mac, name, iface, btnEl) {
 		const self = this;
+		const origLabel = btnEl ? ((btnEl.dataset && btnEl.dataset.origLabel) ? btnEl.dataset.origLabel : (btnEl.textContent || '⚡ Acordar (Wake)')) : '⚡ Acordar (Wake)';
 		if (btnEl) {
+			if (btnEl.dataset) btnEl.dataset.origLabel = origLabel;
 			btnEl.disabled = true;
 			btnEl.textContent = '⚡ Enviando…';
 		}
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-wake', mac, iface || 'br-lan']).then(function(r) {
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao enviar Magic Packet');
 			if (btnEl) {
 				btnEl.disabled = false;
 				btnEl.textContent = '✅ Pacote Enviado!';
-				window.setTimeout(function() { btnEl.textContent = '⚡ Acordar (Wake)'; }, 2500);
+				window.setTimeout(function() { btnEl.textContent = origLabel; }, 2500);
 			}
-			if (r.code) throw new Error(r.stderr || 'Falha ao enviar Magic Packet');
 			ui.addNotification(null, E('p', {}, ['⚡ Magic Packet (Wake-on-LAN) enviado para ' + (name || mac) + ' [' + mac + '] na interface ' + (iface || 'br-lan') + '!']));
 		}).catch(function(err) {
 			if (btnEl) {
 				btnEl.disabled = false;
-				btnEl.textContent = '⚡ Acordar (Wake)';
+				btnEl.textContent = origLabel;
 			}
-			ui.addNotification(null, E('p', {}, [err.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');
 		});
 	},
 
@@ -1135,12 +1219,19 @@ const storageWolMethods = {
 						E('button', {
 							class: 'ex-mini-button',
 							title: d.favorite ? 'Remover dos Favoritos' : 'Fixar nos Favoritos (persiste mesmo desligado)',
-							click: function() {
+							click: function(ev) {
+								const btn = ev && ev.currentTarget;
+								if (btn) btn.disabled = true;
 								const cmd = d.favorite
 									? ['wol-target-delete', d.mac]
 									: ['wol-target-save', d.mac, d.name || 'PC LAN', d.ip || '', d.iface || lanIface];
-								fs.exec('/usr/sbin/equipe-dashboard-control', cmd).then(function() {
+								return fs.exec('/usr/sbin/equipe-dashboard-control', cmd).then(function(r) {
+									if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao atualizar favorito WoL');
 									self.openWolModal();
+								}).catch(function(err) {
+									ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');
+								}).finally(function() {
+									if (btn) btn.disabled = false;
 								});
 							}
 						}, [d.favorite ? '★ Fixado' : '☆ Favoritar'])

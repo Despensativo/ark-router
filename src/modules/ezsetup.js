@@ -609,8 +609,10 @@ const ezsetupMethods = {
 					if(r.code) throw new Error(r.stderr || 'Falha ao salvar o Ark - Setup');
 					ui.addNotification(null, E('p', {}, ['Rascunho do Ark - Setup salvo com sucesso.']));
 				}).catch(function(e){
-					if(reloadAfterExpectedDisconnect(e, 'Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…', 4200)) return;
-					ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+					if(!reloadAfterExpectedDisconnect(e, 'Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…', 4200)) {
+						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+					}
+					throw e;
 				});
 			}, this);
 
@@ -663,7 +665,7 @@ const ezsetupMethods = {
 							]);
 						})()
 					]);
-				}, this));
+				}, this)).catch(function(){});
 			}, this);
 
 			const pollSetupModules = L.bind(function(){
@@ -706,7 +708,7 @@ const ezsetupMethods = {
 							}, this) }, ['Confirmar instalação'])
 						])
 					]);
-				}, this));
+				}, this)).catch(function(){});
 			}, this);
 
 			const reset = L.bind(function(){
@@ -811,7 +813,7 @@ const ezsetupMethods = {
 					' ',
 					E('button', { class: 'btn cbi-button cbi-button-neutral', 'click': reset }, ['Apagar rascunho']),
 					' ',
-					E('button', { class: 'btn cbi-button cbi-button-action', 'click': saveDraft }, ['Salvar rascunho']),
+					E('button', { class: 'btn cbi-button cbi-button-action', 'click': function(){ return saveDraft().catch(function(){}); } }, ['Salvar rascunho']),
 					' ',
 					E('button', { class: 'btn cbi-button cbi-button-positive', 'click': applySetup }, ['Salvar e aplicar'])
 				])

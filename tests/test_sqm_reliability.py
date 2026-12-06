@@ -504,10 +504,20 @@ class AutorateGuards(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_qos_gaming_dns_bypass_doh(self):
-        """Valida que ark_sync_sqm_gaming_dns desativa DoH e aplica Anycast direto (< 5 ms)"""
+        """Valida L2-P0-207: ark_sync_sqm_gaming_dns preserva DoH sem opt-in e usa snapshot reversivel com opt-in"""
         self.sb.uci_set('equipe_perf.settings=performance')
         self.sb.uci_set('equipe_perf.settings.dns_doh_enabled=1')
         self.sb.uci_set('dhcp.@dnsmasq[0].server=127.0.0.1#5053')
+        # Sem opt-in explicito, Dual-DoH e DNS do usuario devem ser preservados intactos
+        r_no_opt = self.sb.run_sh('. "$ARK_LIB_DIR/modules/sqm.sh"; ark_sync_sqm_gaming_dns')
+        self.assertEqual(r_no_opt.returncode, 0, r_no_opt.stderr)
+        self.assertEqual(self.sb.uci_get('equipe_perf.settings.dns_doh_enabled'), '1')
+        self.assertIn('127.0.0.1#5053', self.sb.uci_get('dhcp.@dnsmasq[0].server') or '')
+
+        # Com opt-in explicito + gaming_ports ativo -> aplica Anycast direto com snapshot saved_* e allservers='0'
+        self.sb.uci_set('equipe_perf.settings.sqm_gaming_dns_bypass=1')
+        self.sb.uci_set('equipe_dashboard.settings=dashboard')
+        self.sb.uci_set('equipe_dashboard.settings.sqm_gaming_ports=1')
         r = self.sb.run_sh('. "$ARK_LIB_DIR/modules/sqm.sh"; ark_sync_sqm_gaming_dns')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.sb.uci_get('equipe_perf.settings.dns_doh_enabled'), '0')
@@ -517,6 +527,15 @@ class AutorateGuards(unittest.TestCase):
         self.assertIn('2001:4860:4860::8888', servers)
         self.assertEqual(len(servers.split()), 2)
         self.assertEqual(self.sb.uci_get('dhcp.@dnsmasq[0].noresolv'), '1')
+        self.assertEqual(self.sb.uci_get('dhcp.@dnsmasq[0].allservers'), '0')
+        self.assertEqual(self.sb.uci_get('equipe_perf.sqm_dns_snapshot.saved_doh_enabled'), '1')
+        self.assertEqual(self.sb.uci_get('equipe_perf.sqm_dns_snapshot.saved_dns_servers'), '127.0.0.1#5053')
+
+        # Restauracao reverte exatamente ao snapshot salvo
+        r_rest = self.sb.run_sh('. "$ARK_LIB_DIR/modules/sqm.sh"; ark_sync_sqm_gaming_dns restore')
+        self.assertEqual(r_rest.returncode, 0, r_rest.stderr)
+        self.assertEqual(self.sb.uci_get('equipe_perf.settings.dns_doh_enabled'), '1')
+        self.assertEqual(self.sb.uci_get('dhcp.@dnsmasq[0].server'), '127.0.0.1#5053')
 
     def test_ark_sync_doh_proxy_disable_cleans_sections(self):
         """Valida que ark_sync_doh_proxy disable remove seções e instâncias de proxy do UCI"""
@@ -669,26 +688,32 @@ ingress
         self.sb.run_sh('uci -q delete sqm.wan1.overhead; uci -q delete sqm.wan1.tcMPU; uci -q delete sqm.wan1.mpu')
         self.sb.uci_set('sqm.wan1.eqdisc_opts=diffserv4 nat dual-srchost')
         self.sb.uci_set('sqm.wan1.iqdisc_opts=diffserv4 nat dual-dsthost')
-        try:
-            r = self.sb.run_sh('''
-. "$ARK_LIB_DIR/modules/sqm.sh"
+        # Isola apenas o caminho de state_file em temp_dir do sandbox (sem tocar /tmp do host - L7-P0-32)
+        isolated_state = Path(self.sb.temp_dir) / 'tmp' / 'ark_sqm_cake_mq.state'
+        isolated_state.parent.mkdir(parents=True, exist_ok=True)
+        isolated_sqm = Path(self.sb.temp_dir) / 'sqm_isolated.sh'
+        sqm_src = (REPO / 'root' / 'usr' / 'lib' / 'ark' / 'modules' / 'sqm.sh').read_text(encoding='utf-8')
+        isolated_sqm.write_text(
+            sqm_src.replace('${ARK_ROOT:-}/tmp/ark_sqm_cake_mq.state', str(isolated_state)),
+            encoding='utf-8',
+        )
+        r = self.sb.run_sh(f'''
+. {shlex.quote(str(isolated_sqm))}
 LOG="$ARK_ROOT/tc_mq.log"
 ARK_ROOT=''
-ark_has_cake_mq() { return 0; }
-ark_qos_egress_mq_eligible() { return 0; }
-ark_sqm_ifb_cake_mq_min_kbps() { echo 0; }
-ark_apply_ingress_voice_tin_filters() { return 0; }
-ark_sync_gaming_ports_and_bql() { return 0; }
-ark_sync_packet_steering() { return 0; }
-ark_sync_sqm_gaming_dns() { return 0; }
-ark_hw_apply_rps_all() { return 0; }
-ethtool() { return 0; }
-ip() { return 0; }
-tc() { printf '%s\\n' "$*" >> "$LOG"; return 0; }
+ark_has_cake_mq() {{ return 0; }}
+ark_qos_egress_mq_eligible() {{ return 0; }}
+ark_sqm_ifb_cake_mq_min_kbps() {{ echo 0; }}
+ark_apply_ingress_voice_tin_filters() {{ return 0; }}
+ark_sync_gaming_ports_and_bql() {{ return 0; }}
+ark_sync_packet_steering() {{ return 0; }}
+ark_sync_sqm_gaming_dns() {{ return 0; }}
+ark_hw_apply_rps_all() {{ return 0; }}
+ethtool() {{ return 0; }}
+ip() {{ return 0; }}
+tc() {{ printf '%s\\n' "$*" >> "$LOG"; return 0; }}
 ark_promote_cake_mq
 ''')
-        finally:
-            Path('/tmp/ark_sqm_cake_mq.state').unlink(missing_ok=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         tc_log = (Path(self.sb.temp_dir) / 'tc_mq.log').read_text()
         self.assertIn('root cake_mq bandwidth 50000kbit raw diffserv4 nat dual-srchost', tc_log)
@@ -764,16 +789,17 @@ rc_ro=$?
 uci -q set dhcp.lan.ra_prefer_old=0
 ark_sync_rfc9096_odhcpd
 ark_rfc9096_odhcpd_ok
-printf 'ro=%s ok=%s piodir=%s pref=%s valid=%s uselease=%s old=%s\\n' \
+printf 'ro=%s ok=%s piodir=%s piofolder=%s pref=%s valid=%s uselease=%s old=%s\\n' \
     "$rc_ro" "$?" \
     "$(uci -q get dhcp.odhcpd.piodir)" \
+    "$(uci -q get dhcp.odhcpd.piofolder)" \
     "$(uci -q get dhcp.lan.max_preferred_lifetime)" \
     "$(uci -q get dhcp.lan.max_valid_lifetime)" \
-    "$(uci -q get dhcp.lan.ra_useleasetime)" \
+    "$(uci -q get dhcp.lan.ra_useleasetime || echo __unset__)" \
     "$(uci -q get dhcp.lan.ra_prefer_old || echo __unset__)"
 ''')
         self.assertEqual(r_cfg.returncode, 0, r_cfg.stderr)
-        self.assertIn('ro=0 ok=0 piodir=/tmp/odhcpd-piodir pref=45m valid=90m uselease=0 old=__unset__', r_cfg.stdout)
+        self.assertIn('ro=0 ok=0 piodir=/tmp/odhcpd-piodir piofolder=/tmp/odhcpd-piodir pref=45m valid=90m uselease=__unset__ old=__unset__', r_cfg.stdout)
 
     def test_band_aware_wifi_aql_under_sqm_and_restore(self):
         dbg = Path(self.sb.temp_dir) / 'sys' / 'kernel' / 'debug' / 'ieee80211'
@@ -835,7 +861,7 @@ printf 'B:%s\n' "$(ark_qdisc_opt_swap 'besteffort flows wash split-gso rtt 20ms 
         r_norm = self.sb.run_sh('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ensure_sqm_section wan1 pppoe-wan')
         self.assertEqual(r_norm.returncode, 0, r_norm.stderr)
         iq_out = self.sb.uci_get('sqm.wan1.iqdisc_opts')
-        self.assertEqual(iq_out, 'besteffort flows wash split-gso rtt 20ms memlimit 4M')
+        self.assertEqual(iq_out, 'besteffort flows wash split-gso rtt 20ms memlimit 4M nonat')
 
     def test_wan_sqm_bidirectional_plan_sync_and_margin(self):
         # 1) wan-save com plano 800/800 auto -> SQM recebe 720/744, overhead 34 PPPoE e hybrid_ft ativo (>400M no W6x)
@@ -851,19 +877,12 @@ printf 'B:%s\n' "$(ark_qdisc_opt_swap 'besteffort flows wash split-gso rtt 20ms 
         self.sb.uci_set('sqm.wan1.enabled=1')
         self.sb.uci_set('sqm.wan1.interface=pppoe-wan')
 
-        old_arch = os.environ.get('ARK_TEST_ARCH')
-        os.environ['ARK_TEST_ARCH'] = 'aarch64'
-        try:
-            res = self.sb.run_control(
-                'wan-save', 'iface=wan', 'mode=wan', 'device=eth1', 'proto=pppoe',
-                'username=u1', 'password=p1', 'metric=10',
-                'plan_dl=800000', 'plan_ul=800000', 'margin_mode=auto'
-            )
-        finally:
-            if old_arch is None:
-                os.environ.pop('ARK_TEST_ARCH', None)
-            else:
-                os.environ['ARK_TEST_ARCH'] = old_arch
+        res = self.sb.run_control(
+            'wan-save', 'iface=wan', 'mode=wan', 'device=eth1', 'proto=pppoe',
+            'username=u1', 'password=p1', 'metric=10',
+            'plan_dl=800000', 'plan_ul=800000', 'margin_mode=auto',
+            env_extra={'ARK_TEST_ARCH': 'aarch64'},
+        )
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(self.sb.uci_get('network.wan.ark_plan_dl_kbps'), '800000')
         self.assertEqual(self.sb.uci_get('network.wan.ark_plan_ul_kbps'), '800000')
@@ -874,19 +893,12 @@ printf 'B:%s\n' "$(ark_qdisc_opt_swap 'besteffort flows wash split-gso rtt 20ms 
         self.assertTrue(os.path.isfile(os.path.join(self.sb.temp_dir, 'tmp', 'ark-hybrid-offload.nft')))
 
         # 2) Reduzindo plano para 300/300 -> SQM vai para 270/279 (<= 400M) e Auto-Gate desativa hybrid_ft
-        old_arch = os.environ.get('ARK_TEST_ARCH')
-        os.environ['ARK_TEST_ARCH'] = 'aarch64'
-        try:
-            res_low = self.sb.run_control(
-                'wan-save', 'iface=wan', 'mode=wan', 'device=eth1', 'proto=pppoe',
-                'username=u1', 'password=p1', 'metric=10',
-                'plan_dl=300000', 'plan_ul=300000', 'margin_mode=auto'
-            )
-        finally:
-            if old_arch is None:
-                os.environ.pop('ARK_TEST_ARCH', None)
-            else:
-                os.environ['ARK_TEST_ARCH'] = old_arch
+        res_low = self.sb.run_control(
+            'wan-save', 'iface=wan', 'mode=wan', 'device=eth1', 'proto=pppoe',
+            'username=u1', 'password=p1', 'metric=10',
+            'plan_dl=300000', 'plan_ul=300000', 'margin_mode=auto',
+            env_extra={'ARK_TEST_ARCH': 'aarch64'},
+        )
         self.assertEqual(res_low.returncode, 0, res_low.stderr)
         self.assertEqual(self.sb.uci_get('sqm.wan1.download'), '270000')
         self.assertEqual(self.sb.uci_get('sqm.wan1.upload'), '279000')

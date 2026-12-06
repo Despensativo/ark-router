@@ -28,14 +28,25 @@ case "${1:-}" in
 				fi
 				for _ark_lk in "${_ark_doc_ldir}/ark-doctor.lockdir" "${ARK_ROOT}/tmp/ark_mutation.lock"; do
 					if [ -d "$_ark_lk" ] && [ -r "$_ark_lk/pid" ]; then
-						read -r _ark_lpid < "$_ark_lk/pid" 2>/dev/null || _ark_lpid=''
+						_ark_lpid=''
+						read -r _ark_lpid < "$_ark_lk/pid" 2>/dev/null || true
 						case "$_ark_lpid" in ''|*[!0-9]*) _ark_lpid='' ;; esac
 						if [ -n "$_ark_lpid" ] && kill -0 "$_ark_lpid" 2>/dev/null; then
 							exit 0
 						fi
 					fi
 				done
-				unset _ark_doc_ldir _ark_lk _ark_lpid
+				if [ -r "${_ark_doc_ldir}/ark-doctor-auto.ts" ]; then
+					_ark_last_ts=0
+					read -r _ark_last_ts < "${_ark_doc_ldir}/ark-doctor-auto.ts" 2>/dev/null || true
+					case "$_ark_last_ts" in ''|*[!0-9]*) _ark_last_ts=0 ;; esac
+					_ark_now_ts="$(date +%s 2>/dev/null || echo 0)"
+					case "$_ark_now_ts" in ''|*[!0-9]*) _ark_now_ts=0 ;; esac
+					if [ "$_ark_last_ts" -gt 0 ] && [ "$_ark_now_ts" -ge "$_ark_last_ts" ] && [ $((_ark_now_ts - _ark_last_ts)) -lt 60 ]; then
+						exit 0
+					fi
+				fi
+				unset _ark_doc_ldir _ark_lk _ark_lpid _ark_last_ts _ark_now_ts
 				;;
 		esac
 		;;
@@ -212,7 +223,7 @@ case "${1:-}" in
 		;;
 	*) _ark_cache_name='' ;;
 esac
-if [ -n "$_ark_cache_name" ] && [ ! -f "${ARK_ROOT}/tmp/ark_mock_stations.json" ]; then
+if [ -n "$_ark_cache_name" ] && { [ -z "${ARK_ROOT:-}" ] || [ ! -f "${ARK_ROOT}/tmp/ark_mock_stations.json" ]; }; then
 	_ark_cache="${ARK_ROOT}/tmp/$_ark_cache_name"
 	_ark_cache_time=0
 	if [ -s "$_ark_cache.json" ] && [ -r "$_ark_cache.ts" ]; then
@@ -227,10 +238,16 @@ if [ -n "$_ark_cache_name" ] && [ ! -f "${ARK_ROOT}/tmp/ark_mock_stations.json" 
 		if [ "$_ark_cache_time" -gt 0 ] && [ "$_ark_cache_now" -ge "$_ark_cache_time" ] && [ $((_ark_cache_now - _ark_cache_time)) -lt "$_ark_cache_ttl" ]; then
 			case "${1:-}" in
 				system-perf-status)
+					_ark_proc="${ARK_ROOT}/proc"; [ -d "$_ark_proc" ] || _ark_proc="/proc"
 					_ark_cc=0
-					[ -r /proc/sys/net/netfilter/nf_conntrack_count ] && read -r _ark_cc < /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null || _ark_cc=0
+					if [ -n "${ARK_ROOT:-}" ] && [ -r "${ARK_ROOT}/proc/sys/net/netfilter/nf_conntrack_count" ]; then
+						read -r _ark_cc < "${ARK_ROOT}/proc/sys/net/netfilter/nf_conntrack_count" 2>/dev/null || _ark_cc=0
+					else
+						[ -r /proc/sys/net/netfilter/nf_conntrack_count ] && read -r _ark_cc < /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null || _ark_cc=0
+					fi
 					case "$_ark_cc" in ''|*[!0-9]*) _ark_cc=0 ;; esac
-					_ark_ma="$(awk '/MemAvailable:/ {print $2; exit}' /proc/meminfo 2>/dev/null || awk '/MemFree:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
+					_ark_ma="$(awk '/^MemAvailable:/ && $2 ~ /^[0-9]+$/ {a=$2; ha=1} /^MemFree:/ && $2 ~ /^[0-9]+$/ {f=$2; hf=1} END {if (ha) print a; else if (hf) print f; else print 0}' "$_ark_proc/meminfo" 2>/dev/null)"
+					case "$_ark_ma" in ''|*[!0-9]*) _ark_ma=0 ;; esac
 					sed -e "s/\"conntrack_count\":[0-9]*/\"conntrack_count\":$_ark_cc/" -e "s/\"mem_avail_kb\":[0-9]*/\"mem_avail_kb\":$_ark_ma/" "$_ark_cache.json" && exit 0
 					;;
 				system-hardware-info)
@@ -272,7 +289,9 @@ if ! ark_mutation_lock_is_held && ! ark_is_readonly_action "$@"; then
 	ark_acquire_mutation_lock "$action" || exit 1
 	_ark_has_mut_lock=1
 	export ARK_MUTATION_LOCK_HELD=1
-	export ARK_MUTATION_LOCK_PID="$$"
+	ark_current_pid _ark_mut_pid
+	export ARK_MUTATION_LOCK_PID="$_ark_mut_pid"
+	unset _ark_mut_pid
 	trap 'ark_release_mutation_lock' EXIT
 	trap 'ark_release_mutation_lock; exit 130' INT TERM HUP
 fi

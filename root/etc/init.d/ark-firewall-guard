@@ -7,6 +7,7 @@ boot() {
 	# Observacao no boot: nao inferir que ausencia de tabela/processo autoriza
 	# remover regras de terceiros, matar processos ou reiniciar a rede.
 	. "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh"
+	. "${ARK_LIB_DIR:-/usr/lib/ark}/validation.sh"
 	if is_fw4; then
 		if ! nft list table inet fw4 >/dev/null 2>&1; then
 			logger -t ark-guard "AVISO: tabela inet fw4 ausente; confira fw4 check e logs. Regras e servicos preservados."
@@ -39,13 +40,13 @@ boot() {
 	customized="$(uci -q get equipe_dashboard.main.theme_customized 2>/dev/null || uci -q get luci.main.theme_customized 2>/dev/null || echo 0)"
 	user_theme="$(uci -q get equipe_dashboard.main.user_theme 2>/dev/null || uci -q get luci.main.user_theme 2>/dev/null || echo '')"
 	current_theme="$(uci -q get luci.main.mediaurlbase | sed 's|/luci-static/||')"
-	if [ "$customized" = "1" ] && [ -n "$user_theme" ]; then
-		if [ -d "/www/luci-static/$user_theme" ] && [ "$current_theme" != "$user_theme" ]; then
+	if [ "$customized" = "1" ] && valid_theme_name "$user_theme"; then
+		if [ -d "${ARK_ROOT:-}/www/luci-static/$user_theme" ] && [ "$current_theme" != "$user_theme" ]; then
 			logger -t ark-theme "Restaurando tema personalizado pelo usuario: $user_theme"
 			uci -q set luci.main.mediaurlbase="/luci-static/$user_theme"
 			uci commit luci
 		fi
-	elif [ "$customized" != "1" ] && [ -d /www/luci-static/ark ] && [ "$current_theme" != "ark" ]; then
+	elif [ "$customized" != "1" ] && [ -d "${ARK_ROOT:-}/www/luci-static/ark" ] && [ "$current_theme" != "ark" ]; then
 		logger -t ark-theme "Garantindo tema ARK nativo como padrao"
 		uci -q set luci.main.mediaurlbase='/luci-static/ark'
 		uci -q set luci.themes.ARK='/luci-static/ark'

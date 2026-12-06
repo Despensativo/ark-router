@@ -139,11 +139,7 @@ class TestHardwareTune(unittest.TestCase):
         self.assertIn("meta length <= 256", nft_content)
 
     def test_07_rps_mask_calculation_for_all_cores(self):
-        """Valida se a funcao ark_calculate_rps_mask gera bitmasks exatos para 1 a 64 nucleos"""
-        import subprocess
-        tune_script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "root", "etc", "init.d", "ark-hardware-tune")
-        self.assertTrue(os.path.isfile(tune_script), "ark-hardware-tune deve existir")
-
+        """Valida se a funcao ark_calculate_rps_mask (common.sh) gera bitmasks validos para bitmap_parse() (1..64 cores)"""
         expected_masks = {
             1: "1",
             2: "3",
@@ -154,15 +150,13 @@ class TestHardwareTune(unittest.TestCase):
             16: "ffff",
             24: "ffffff",
             32: "ffffffff",
-            64: "ffffffffffffffff"
+            36: "f,ffffffff",
+            64: "ffffffff,ffffffff",
         }
-
         for cores, exp_mask in expected_masks.items():
-            full_f = cores // 4
-            rem = cores % 4
-            pfx = {0: "", 1: "1", 2: "3", 3: "7"}[rem]
-            calc_mask = pfx + ("f" * full_f)
-            self.assertEqual(calc_mask, exp_mask, f"Falha no calculo de mascara para {cores} cores")
+            res = self.sb.run_sh(f'. "$ARK_LIB_DIR/common.sh"; ark_calculate_rps_mask {cores}')
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), exp_mask, f"Falha no calculo de mascara para {cores} cores")
 
     def test_08_irq_affinity_function_presence_and_logic(self):
         """Valida delegacao limpa ao helper compartilhado hw-tune.sh, pinning de IRQ/NAPI e limites unificados"""
@@ -178,8 +172,8 @@ class TestHardwareTune(unittest.TestCase):
         self.assertIn("ark_hw_latency_profile", content)
         self.assertIn("ark_hw_tune_cpufreq", content)
         self.assertIn("ark_hw_compute_rps_target", content)
-        self.assertIn("net.netfilter.nf_flowtable_udp_timeout=180", content)
-        self.assertIn("net.netfilter.nf_flowtable_tcp_timeout=1800", content)
+        self.assertIn("net.netfilter.nf_flowtable_udp_timeout=60", content)
+        self.assertIn("net.netfilter.nf_flowtable_tcp_timeout=300", content)
         self.assertIn("ark_hw_apply_wifi_aql", content)
         self.assertIn('be_lim="2500 5000"', helper)
         self.assertIn("smp_affinity", helper)
@@ -350,11 +344,13 @@ class TestHardwareTune(unittest.TestCase):
             nft_content = f.read()
         # 4. Restore Conntrack CS4 preserva fluxos de voz/jogos sem fragmentar teamfight snapshots (> 512B)
         self.assertIn("meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a0 ip dscp set cs4", nft_content)
-        # 4b. Endpoint-Independent Mapping (Full Cone NAT) para jogos UDP (PS5, Xbox, PC, STUN)
-        self.assertIn("chain ark_cone_nat", nft_content)
-        self.assertIn("masquerade persistent", nft_content)
-        # 4c. Cobertura sem buracos em portas altas UDP de jogos/boosters (17501-19999 e 60001-65535), isolando Tailscale/BT/WireGuard
-        self.assertIn("17000-41640, 41642-51412, 51414-51819, 51821-65535", nft_content)
+        # 4b. L2-P0-302: chain ark_cone_nat em srcnat - 5 removida (no-op single-IP e sequestro de fw4 srcnat)
+        self.assertNotIn("chain ark_cone_nat", nft_content)
+        self.assertNotIn("masquerade persistent", nft_content.split("# L2-P0-302")[0])
+        # 4c. L2-P0-303: portas cirurgicas reais de jogos UDP (sem capturar 17000-65535 efemeras nem IPsec 500/4500)
+        self.assertNotIn("17000-41640", nft_content)
+        self.assertIn("3074-3079", nft_content)
+        self.assertIn("27015-27050", nft_content)
 
         # 5. Valida PLPMTUD (tcp_mtu_probing=1 + tcp_base_mss=1024) em 99-ark-hardware-tune.conf
         res_tune = self.sb.run_control("system-hardware-auto-tune")
@@ -386,98 +382,110 @@ class TestHardwareTune(unittest.TestCase):
         os.makedirs(proc_dir, exist_ok=True)
         with open(os.path.join(proc_dir, "cpuinfo"), "w") as f:
             f.write("".join(f"processor\t: {i}\nCPU part\t: 0xd03\n" for i in range(4)))
-        os.environ["ARK_TEST_ARCH"] = "aarch64"
-        try:
-            self.sb.uci_set("network.wan.proto=pppoe")
-            self.sb.uci_set("network.wan.device=eth1")
+        arch_env = {"ARK_TEST_ARCH": "aarch64"}
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1")
 
-            # 1. Perfil Gigabit / FTTH Ultra-Rápido (800 Mbps download / 700 Mbps upload) em modo auto
-            res_gigabit = self.sb.run_control(
-                "sqm-save-v2",
-                "wan=wan1|wan|pppoe-wan|1|800000|700000|ethernet|34",
-                "waveform_aplus=1",
-                "cake_ingress_mode=auto",
-            )
-            self.assertEqual(res_gigabit.returncode, 0, f"Falha em sqm-save-v2 gigabit: {res_gigabit.stderr}")
-            iq_gigabit = self.sb.uci_get("sqm.wan1.iqdisc_opts") or ""
-            eq_gigabit = self.sb.uci_get("sqm.wan1.eqdisc_opts") or ""
+        # 1. Perfil Gigabit / FTTH Ultra-Rápido (800 Mbps download / 700 Mbps upload) em modo auto
+        res_gigabit = self.sb.run_control(
+            "sqm-save-v2",
+            "wan=wan1|wan|pppoe-wan|1|800000|700000|ethernet|34",
+            "waveform_aplus=1",
+            "cake_ingress_mode=auto",
+            env_extra=arch_env,
+        )
+        self.assertEqual(res_gigabit.returncode, 0, f"Falha em sqm-save-v2 gigabit: {res_gigabit.stderr}")
+        iq_gigabit = self.sb.uci_get("sqm.wan1.iqdisc_opts") or ""
+        eq_gigabit = self.sb.uci_get("sqm.wan1.eqdisc_opts") or ""
 
-            # Ingress Gigabit: besteffort + flows + rtt 20ms + split-gso + sem ingress/nat (elimina gargalo mono-core e RTO)
-            self.assertIn("besteffort", iq_gigabit, "Gigabit ingress deve usar besteffort para evitar loop multi-tin no softirq")
-            self.assertIn("flows", iq_gigabit, "Gigabit ingress deve usar flows em vez de dual-dsthost")
-            self.assertIn("split-gso", iq_gigabit, "Gigabit ingress deve usar split-gso para evitar drops atomicos de 64KB")
-            self.assertNotIn("no-split-gso", iq_gigabit)
-            self.assertIn("rtt 20ms", iq_gigabit, "Gigabit FTTH deve usar rtt 20ms calibrado para latencia ultra-baixa de fibra")
-            self.assertNotIn("ingress", iq_gigabit, "Gigabit ingress nao deve ter flag ingress para nao sobre-estimar virtual-time")
-            self.assertNotIn("nat", iq_gigabit, "Gigabit ingress nao deve fazer busca reversa conntrack nat no IFB")
+        # Ingress Gigabit: besteffort + flows + rtt 20ms + split-gso + sem ingress/nat (elimina gargalo mono-core e RTO)
+        self.assertIn("besteffort", iq_gigabit, "Gigabit ingress deve usar besteffort para evitar loop multi-tin no softirq")
+        self.assertIn("flows", iq_gigabit, "Gigabit ingress deve usar flows em vez de dual-dsthost")
+        self.assertIn("split-gso", iq_gigabit, "Gigabit ingress deve usar split-gso para evitar drops atomicos de 64KB")
+        self.assertNotIn("no-split-gso", iq_gigabit)
+        self.assertIn("rtt 20ms", iq_gigabit, "Gigabit FTTH deve usar rtt 20ms calibrado para latencia ultra-baixa de fibra")
+        self.assertNotIn("ingress", iq_gigabit, "Gigabit ingress nao deve ter flag ingress para nao sobre-estimar virtual-time")
+        self.assertNotIn("nat", iq_gigabit.split(), "Gigabit ingress nao deve manter token nat no IFB")
+        self.assertIn("nonat", iq_gigabit.split(), "Gigabit ingress Turbo deve emitir nonat explicito para anular INGRESS_CAKE_OPTS nat")
 
-            # Egress Gigabit: diffserv4 + dual-srchost + split-gso
-            self.assertIn("diffserv4", eq_gigabit)
-            self.assertIn("dual-srchost", eq_gigabit)
-            self.assertNotIn("no-split-gso", eq_gigabit)
+        # Egress Gigabit: diffserv4 + dual-srchost + split-gso
+        self.assertIn("diffserv4", eq_gigabit)
+        self.assertIn("dual-srchost", eq_gigabit)
+        self.assertNotIn("no-split-gso", eq_gigabit)
 
-            # Overhead Gigabit PPPoE calibrado para 34 (cobertura L1/L2 FTTH precisa sem penalizar pacotes pequenos)
-            self.assertEqual(self.sb.uci_get("sqm.wan1.overhead"), "34")
+        # Overhead Gigabit PPPoE calibrado para 34 (cobertura L1/L2 FTTH precisa sem penalizar pacotes pequenos)
+        self.assertEqual(self.sb.uci_get("sqm.wan1.overhead"), "34")
 
-            # 2. Perfil Banda Larga Convencional (300 Mbps download / 150 Mbps upload) em modo auto (<= 330M -> diffserv4)
-            res_broadband = self.sb.run_control(
-                "sqm-save-v2",
-                "wan=wan1|wan|pppoe-wan|1|300000|150000|ethernet|44",
-                "waveform_aplus=1",
-                "cake_ingress_mode=auto",
-            )
-            self.assertEqual(res_broadband.returncode, 0, f"Falha em sqm-save-v2 broadband: {res_broadband.stderr}")
-            iq_broadband = self.sb.uci_get("sqm.wan1.iqdisc_opts") or ""
+        # 2. Perfil Banda Larga Convencional (300 Mbps download / 150 Mbps upload) em modo auto (<= 330M -> diffserv4)
+        res_broadband = self.sb.run_control(
+            "sqm-save-v2",
+            "wan=wan1|wan|pppoe-wan|1|300000|150000|ethernet|44",
+            "waveform_aplus=1",
+            "cake_ingress_mode=auto",
+            env_extra=arch_env,
+        )
+        self.assertEqual(res_broadband.returncode, 0, f"Falha em sqm-save-v2 broadband: {res_broadband.stderr}")
+        iq_broadband = self.sb.uci_get("sqm.wan1.iqdisc_opts") or ""
 
-            # Ingress Banda Larga: diffserv4 + dual-dsthost + nat + ingress + rtt 100ms
-            self.assertIn("diffserv4", iq_broadband)
-            self.assertIn("dual-dsthost", iq_broadband)
-            self.assertIn("nat", iq_broadband)
-            self.assertIn("ingress", iq_broadband)
-            self.assertIn("rtt 100ms", iq_broadband)
-            self.assertIn("split-gso", iq_broadband)
-            self.assertNotIn("no-split-gso", iq_broadband)
-            self.assertEqual(self.sb.uci_get("sqm.wan1.overhead"), "44")
+        # Ingress Banda Larga: diffserv4 + dual-dsthost + nat + ingress + rtt 100ms
+        self.assertIn("diffserv4", iq_broadband)
+        self.assertIn("dual-dsthost", iq_broadband)
+        self.assertIn("nat", iq_broadband)
+        self.assertIn("ingress", iq_broadband)
+        self.assertIn("rtt 100ms", iq_broadband)
+        self.assertIn("split-gso", iq_broadband)
+        self.assertNotIn("no-split-gso", iq_broadband)
+        self.assertEqual(self.sb.uci_get("sqm.wan1.overhead"), "44")
 
-            # 3. 400M em auto (Cortex-A53 quad-core corte=330M) aciona besteffort flows automaticamente
-            res_mid = self.sb.run_control(
-                "sqm-save-v2",
-                "wan=wan1|wan|pppoe-wan|1|400000|350000|ethernet|44",
-                "waveform_aplus=1",
-                "cake_ingress_mode=auto",
-            )
-            self.assertEqual(res_mid.returncode, 0, f"Falha em sqm-save-v2 400M auto: {res_mid.stderr}")
-            iq_mid = self.sb.uci_get("sqm.wan1.iqdisc_opts") or ""
-            self.assertIn("besteffort", iq_mid)
-            self.assertIn("flows", iq_mid)
+        # 3. 400M em auto (Cortex-A53 quad-core corte=330M) aciona besteffort flows automaticamente
+        res_mid = self.sb.run_control(
+            "sqm-save-v2",
+            "wan=wan1|wan|pppoe-wan|1|400000|350000|ethernet|44",
+            "waveform_aplus=1",
+            "cake_ingress_mode=auto",
+            env_extra=arch_env,
+        )
+        self.assertEqual(res_mid.returncode, 0, f"Falha em sqm-save-v2 400M auto: {res_mid.stderr}")
+        iq_mid = self.sb.uci_get("sqm.wan1.iqdisc_opts") or ""
+        self.assertIn("besteffort", iq_mid)
+        self.assertIn("flows", iq_mid)
 
-            # 4. Override turbo em 250M via sqm-cake-ingress-mode forca besteffort flows + Ark Doctor OK
-            res_turbo = self.sb.run_control("sqm-save-v2", "wan=wan1|wan|pppoe-wan|1|250000|250000|ethernet|44", "waveform_aplus=1", "cake_ingress_mode=turbo")
-            self.assertEqual(res_turbo.returncode, 0, f"Falha em sqm-save-v2 turbo: {res_turbo.stderr}")
-            iq_turbo = self.sb.uci_get("sqm.wan1.iqdisc_opts") or ""
-            self.assertIn("besteffort", iq_turbo)
-            self.assertIn("flows", iq_turbo)
-            doc_turbo = json.loads(self.sb.run_control("ark-doctor", "--json").stdout)
-            for c in [x for x in doc_turbo.get("checks", []) if "SQM" in x.get("name", "")]:
-                self.assertEqual(c.get("status"), "OK", f"Ark Doctor deve respeitar modo turbo sem alertas: {c}")
+        # 4. Override turbo em 250M via sqm-cake-ingress-mode forca besteffort flows + Ark Doctor OK
+        res_turbo = self.sb.run_control(
+            "sqm-save-v2",
+            "wan=wan1|wan|pppoe-wan|1|250000|250000|ethernet|44",
+            "waveform_aplus=1",
+            "cake_ingress_mode=turbo",
+            env_extra=arch_env,
+        )
+        self.assertEqual(res_turbo.returncode, 0, f"Falha em sqm-save-v2 turbo: {res_turbo.stderr}")
+        iq_turbo = self.sb.uci_get("sqm.wan1.iqdisc_opts") or ""
+        self.assertIn("besteffort", iq_turbo)
+        self.assertIn("flows", iq_turbo)
+        doc_turbo = json.loads(self.sb.run_control("ark-doctor", "--json", env_extra=arch_env).stdout)
+        for c in [x for x in doc_turbo.get("checks", []) if "SQM" in x.get("name", "")]:
+            self.assertEqual(c.get("status"), "OK", f"Ark Doctor deve respeitar modo turbo sem alertas: {c}")
 
-            # 5. Override full em 450M via sqm-cake-ingress-mode forca diffserv4 + dual-dsthost + nat + Ark Doctor OK
-            res_full_save = self.sb.run_control("sqm-save-v2", "wan=wan1|wan|pppoe-wan|1|450000|350000|ethernet|44", "waveform_aplus=1")
-            self.assertEqual(res_full_save.returncode, 0)
-            res_full_mode = self.sb.run_control("sqm-cake-ingress-mode", "full")
-            self.assertEqual(res_full_mode.returncode, 0, f"Falha em sqm-cake-ingress-mode full: {res_full_mode.stderr}")
-            iq_full = self.sb.uci_get("sqm.wan1.iqdisc_opts") or ""
-            self.assertIn("diffserv4", iq_full)
-            self.assertIn("dual-dsthost", iq_full)
-            self.assertIn("nat", iq_full)
-            audit_json = json.loads(self.sb.run_control("system-hardware-sqm-audit").stdout)
-            self.assertEqual(audit_json.get("cake_ingress_mode"), "full")
-            self.assertEqual(audit_json.get("cake_ingress_cutoff_mbps"), 330)
-            doc_full = json.loads(self.sb.run_control("ark-doctor", "--json").stdout)
-            for c in [x for x in doc_full.get("checks", []) if "SQM" in x.get("name", "")]:
-                self.assertEqual(c.get("status"), "OK", f"Ark Doctor deve respeitar modo full sem alertas: {c}")
-        finally:
-            os.environ.pop("ARK_TEST_ARCH", None)
+        # 5. Override full em 450M via sqm-cake-ingress-mode forca diffserv4 + dual-dsthost + nat + Ark Doctor OK
+        res_full_save = self.sb.run_control(
+            "sqm-save-v2",
+            "wan=wan1|wan|pppoe-wan|1|450000|350000|ethernet|44",
+            "waveform_aplus=1",
+            env_extra=arch_env,
+        )
+        self.assertEqual(res_full_save.returncode, 0)
+        res_full_mode = self.sb.run_control("sqm-cake-ingress-mode", "full", env_extra=arch_env)
+        self.assertEqual(res_full_mode.returncode, 0, f"Falha em sqm-cake-ingress-mode full: {res_full_mode.stderr}")
+        iq_full = self.sb.uci_get("sqm.wan1.iqdisc_opts") or ""
+        self.assertIn("diffserv4", iq_full)
+        self.assertIn("dual-dsthost", iq_full)
+        self.assertIn("nat", iq_full)
+        audit_json = json.loads(self.sb.run_control("system-hardware-sqm-audit", env_extra=arch_env).stdout)
+        self.assertEqual(audit_json.get("cake_ingress_mode"), "full")
+        self.assertEqual(audit_json.get("cake_ingress_cutoff_mbps"), 330)
+        doc_full = json.loads(self.sb.run_control("ark-doctor", "--json", env_extra=arch_env).stdout)
+        for c in [x for x in doc_full.get("checks", []) if "SQM" in x.get("name", "")]:
+            self.assertEqual(c.get("status"), "OK", f"Ark Doctor deve respeitar modo full sem alertas: {c}")
 
     def test_13_decoupled_rps_topology_matrix_and_rss_preservation(self):
         """Valida topologia RPS desacoplada da RAM: 2-core, 4-core W6x/BPi-R4 (com/sem Wi-Fi), 8-core x86 RSS e VLAN WAN"""
@@ -1425,9 +1433,10 @@ esac
         self.assertEqual(self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload').returncode, 0)
         self.assertTrue(os.path.isfile(nft_file))
 
-        # Exclusao 3: limite de banda por dispositivo
+        # Exclusao 3: limite de banda por dispositivo (L2-P0-101: chaves reais limit_enabled/limit_down/limit_up)
         self.sb.uci_set("equipe_devices.dev1=device")
-        self.sb.uci_set("equipe_devices.dev1.dl_kbps=50000")
+        self.sb.uci_set("equipe_devices.dev1.limit_enabled=1")
+        self.sb.uci_set("equipe_devices.dev1.limit_down=50000")
         self.assertEqual(self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload').returncode, 0)
         self.assertFalse(os.path.exists(nft_file))
 

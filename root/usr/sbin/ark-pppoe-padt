@@ -33,20 +33,47 @@ if ! command -v python3 >/dev/null 2>&1; then
 			_target="${2:-}"
 			_updated=0
 			if [ -r "$_pppoe_f" ]; then
-				_arch="$(uname -m 2>/dev/null || echo armv7l)"
 				_is_be=0
 				case "${ARK_PROC_BYTEORDER:-}" in
 					big) _is_be=1 ;;
 					little) _is_be=0 ;;
 					*)
-						case "$_arch" in
-							mips*el*|mips*le*) _is_be=0 ;;
-							mips*|powerpc*|ppc*) _is_be=1 ;;
+						_elf_bin="${ARK_ELF_BIN:-}"
+						if [ -z "$_elf_bin" ]; then
+							if [ -n "$_root_p" ] && [ -r "${_root_p}/bin/sh" ]; then
+								_elf_bin="${_root_p}/bin/sh"
+							else
+								_elf_bin="/bin/sh"
+							fi
+						fi
+						_elf_hdr=""
+						if [ -r "$_elf_bin" ]; then
+							if command -v hexdump >/dev/null 2>&1; then
+								_elf_hdr="$(dd if="$_elf_bin" bs=1 count=6 2>/dev/null | hexdump -ve '1/1 "%02x"' 2>/dev/null || true)"
+							elif command -v od >/dev/null 2>&1; then
+								_elf_hdr="$(dd if="$_elf_bin" bs=1 count=6 2>/dev/null | od -An -tx1 2>/dev/null | tr -d '[:space:]' || true)"
+							fi
+						fi
+						case "$_elf_hdr" in
+							7f454c46??02) _is_be=1 ;;
+							7f454c46??01) _is_be=0 ;;
+							*)
+								_arch="$(uname -m 2>/dev/null || echo armv7l)"
+								case "$_arch" in
+									mips*el*|mips*le*) _is_be=0 ;;
+									mips*|powerpc*|ppc*) _is_be=1 ;;
+								esac
+								;;
 						esac
 						;;
 				esac
-				_json="{"
-				_first=1
+				if [ -n "$_root_p" ]; then
+					_uci_net="$(uci -q -c "${_root_p}/etc/config" show network 2>/dev/null || true)"
+				else
+					_uci_net="$(uci -q show network 2>/dev/null || true)"
+				fi
+				_new_entries_f="${_ledger}.new.$$"
+				: > "$_new_entries_f" 2>/dev/null || { mkdir -p "$(dirname "$_ledger")" 2>/dev/null || true; : > "$_new_entries_f"; }
 				while read -r _raw_sid _ac_mac _dev _rest; do
 					[ "$_raw_sid" = "Id" ] && continue
 					[ -n "$_raw_sid" ] && [ -n "$_ac_mac" ] && [ -n "$_dev" ] || continue
@@ -80,25 +107,79 @@ if ! command -v python3 >/dev/null 2>&1; then
 					[ -n "$_cpe_mac" ] || { [ -r "${_root_p}/sys/class/net/${_parent}/address" ] && _cpe_mac="$(tr 'A-F' 'a-f' < "${_root_p}/sys/class/net/${_parent}/address" 2>/dev/null | tr -d '[:space:]')"; }
 					[ -n "$_cpe_mac" ] || continue
 					_ifname="$_dev"
-					_uci_cmd="uci -q ${_root_p:+-c "${_root_p}/etc/config"}"
-					for _sec in $($_uci_cmd show network 2>/dev/null | sed -n "s/^network\.\([^.=]*\)\.proto='pppoe'$/\1/p"); do
-						_ud="$($_uci_cmd get "network.${_sec}.device" 2>/dev/null || $_uci_cmd get "network.${_sec}.ifname" 2>/dev/null || true)"
+					_host_uniq=""
+					for _sec in $(printf '%s\n' "$_uci_net" | sed -n "s/^network\.\([^.=]*\)\.proto='pppoe'$/\1/p"); do
+						if [ -n "$_root_p" ]; then
+							_ud="$(uci -q -c "${_root_p}/etc/config" get "network.${_sec}.device" 2>/dev/null || uci -q -c "${_root_p}/etc/config" get "network.${_sec}.ifname" 2>/dev/null || true)"
+						else
+							_ud="$(uci -q get "network.${_sec}.device" 2>/dev/null || uci -q get "network.${_sec}.ifname" 2>/dev/null || true)"
+						fi
 						if [ "$_ud" = "$_dev" ]; then
 							_ifname="$_sec"
+							if [ -n "$_root_p" ]; then
+								_host_uniq="$(uci -q -c "${_root_p}/etc/config" get "network.${_sec}.host_uniq" 2>/dev/null | tr -cd '0-9a-fA-F' | tr 'A-F' 'a-f' || true)"
+							else
+								_host_uniq="$(uci -q get "network.${_sec}.host_uniq" 2>/dev/null | tr -cd '0-9a-fA-F' | tr 'A-F' 'a-f' || true)"
+							fi
 							break
 						fi
 					done
 					[ -n "$_target" ] && [ "$_ifname" != "$_target" ] && continue
-					[ "$_first" = "1" ] && _first=0 || _json="${_json},"
-					_json="${_json}\"${_ifname}\":{\"ac_mac\":\"${_ac_mac}\",\"cpe_mac\":\"${_cpe_mac}\",\"device\":\"${_dev}\",\"host_uniq_hex\":\"\",\"parent_dev\":\"${_parent}\",\"session_id\":${_sid_dec},\"session_id_hex\":\"${_sid_hex}\",\"vlan_id\":${_vlan}}"
+					printf '%s\t{"ac_mac":"%s","cpe_mac":"%s","device":"%s","host_uniq_hex":"%s","parent_dev":"%s","session_id":%d,"session_id_hex":"%s","vlan_id":%s}\n' \
+						"$_ifname" "$_ac_mac" "$_cpe_mac" "$_dev" "$_host_uniq" "$_parent" "$_sid_dec" "$_sid_hex" "$_vlan" >> "$_new_entries_f"
 					_updated=$((_updated + 1))
 				done < "$_pppoe_f"
-				_json="${_json}}"
 				if [ "$_updated" -gt 0 ]; then
 					mkdir -p "$(dirname "$_ledger")" 2>/dev/null || true
 					_tmp="${_ledger}.tmp.$$"
-					printf '%s' "$_json" > "$_tmp" && chmod 0600 "$_tmp" && mv -f "$_tmp" "$_ledger"
+					awk -v oldf="$_ledger" '
+						BEGIN {
+							buf = ""
+							if ((getline line < oldf) > 0) {
+								buf = line
+								while ((getline line < oldf) > 0) buf = buf " " line
+								close(oldf)
+							}
+							n = 0
+							while (match(buf, /"[^"]+"[[:space:]]*:[[:space:]]*\{[^}]*\}/)) {
+								seg = substr(buf, RSTART, RLENGTH)
+								buf = substr(buf, RSTART + RLENGTH)
+								q = substr(seg, 2)
+								ke = index(q, "\"")
+								bp = index(seg, "{")
+								if (ke > 1 && bp > 0) {
+									k = substr(q, 1, ke - 1)
+									v = substr(seg, bp)
+									if (!(k in seen)) { order[++n] = k; seen[k] = 1 }
+									entries[k] = v
+								}
+							}
+						}
+						{
+							tab = index($0, "\t")
+							if (tab > 1) {
+								k = substr($0, 1, tab - 1)
+								v = substr($0, tab + 1)
+								if (!(k in seen)) { order[++n] = k; seen[k] = 1 }
+								entries[k] = v
+							}
+						}
+						END {
+							printf "{"
+							for (i = 1; i <= n; i++) {
+								if (i > 1) printf ","
+								printf "\"%s\":%s", order[i], entries[order[i]]
+							}
+							printf "}"
+						}
+					' "$_new_entries_f" > "$_tmp" && chmod 0600 "$_tmp"
+					if [ -f "$_ledger" ] && cmp -s "$_tmp" "$_ledger" 2>/dev/null; then
+						rm -f "$_tmp"
+					else
+						mv -f "$_tmp" "$_ledger"
+					fi
 				fi
+				rm -f "$_new_entries_f" 2>/dev/null || true
 			fi
 			printf '{"status":"ok","backend":"posix","updated":%d,"ledger":"%s"}\n' "$_updated" "$_ledger"
 			exit 0
@@ -288,29 +369,39 @@ def build_padt_frame(ac_mac, cpe_mac, sid, vlan_id=None, host_uniq_hex="", gener
     return eth_hdr + pppoe_hdr + payload
 
 
-def send_padt_raw(tx_dev, frame):
+def send_padt_raw(tx_dev, frame, eth_proto=ETH_P_PPPOE_DISC):
     if not hasattr(socket, "AF_PACKET"):
         return False
-    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0)
+    s = None
     try:
-        s.bind((tx_dev, 0))
+        s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0)
+        s.bind((tx_dev, eth_proto))
         return s.send(frame) > 0
+    except OSError:
+        return False
     finally:
-        s.close()
+        if s is not None:
+            try:
+                s.close()
+            except OSError:
+                pass
 
 
 def wait_for_carrier(tx_dev, max_iters):
     cpath = root_path(f"/sys/class/net/{tx_dev}/carrier")
     for _ in range(max_iters):
-        if os.path.exists(cpath):
+        try:
             with open(cpath, "r", encoding="utf-8") as f:
                 if f.read().strip() == "1":
                     return True
+        except OSError:
+            pass
         time.sleep(0.1)
-    if os.path.exists(cpath):
+    try:
         with open(cpath, "r", encoding="utf-8") as f:
             return f.read().strip() == "1"
-    return False
+    except OSError:
+        return False
 
 
 def cmd_record(target_iface):
@@ -398,22 +489,43 @@ def cmd_flush(target_iface):
         dev_exists = os.path.exists(root_path(f"/sys/class/net/{entry['device']}"))
         tx_dev = entry["device"] if dev_exists else (entry.get("parent_dev") or entry["device"])
         tag_vlan = None if dev_exists else entry.get("vlan_id")
-        frame = build_padt_frame(
-            entry["ac_mac"],
-            entry["cpe_mac"],
-            entry["session_id"],
-            vlan_id=tag_vlan,
-            host_uniq_hex=entry.get("host_uniq_hex", ""),
-        )
+        try:
+            frame = build_padt_frame(
+                entry["ac_mac"],
+                entry["cpe_mac"],
+                entry["session_id"],
+                vlan_id=tag_vlan,
+                host_uniq_hex=entry.get("host_uniq_hex", ""),
+            )
+        except (ValueError, KeyError, TypeError):
+            continue
         carrier_ok = wait_for_carrier(tx_dev, 1 if dry_run else 20)
+        if not dry_run and not force:
+            now_txt = ""
+            try:
+                if os.path.exists(pppoe_path):
+                    with open(pppoe_path, "r", encoding="utf-8") as f:
+                        now_txt = f.read()
+            except OSError:
+                now_txt = ""
+            now_active = parse_proc_net_pppoe(now_txt, detect_byteorder())
+            if is_session_active(ifname, entry, now_active):
+                skipped_active.append({
+                    "iface": ifname,
+                    "session_id_hex": entry.get("session_id_hex", ""),
+                    "reason": "session_active_after_wait",
+                })
+                continue
         pulses = 0
-        for i in range(2):
-            if dry_run:
-                pulses += 1
-            elif send_padt_raw(tx_dev, frame):
-                pulses += 1
-            if i == 0:
-                time.sleep(0.15)
+        if dry_run or carrier_ok:
+            eth_proto = ETH_P_8021Q if tag_vlan is not None else ETH_P_PPPOE_DISC
+            for i in range(2):
+                if dry_run:
+                    pulses += 1
+                elif send_padt_raw(tx_dev, frame, eth_proto):
+                    pulses += 1
+                if i == 0:
+                    time.sleep(0.15)
         flushed.append({
             "iface": ifname,
             "tx_dev": tx_dev,

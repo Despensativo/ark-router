@@ -40,8 +40,22 @@ ark_fw4_upnp_resync_hook() {
 }
 
 ark_fw4_gaming_ports_resync_hook() {
-	local nft_f="${ARK_ROOT:-}/tmp/ark_gaming_ports.nft" state_f="${ARK_ROOT:-}/tmp/ark_sqm_gaming_ports.state"
-	[ -s "$nft_f" ] || return 0
+	local fw_dir nft_f state_f mode
+	if [ -n "${ARK_ROOT:-}" ]; then
+		fw_dir="${ARK_ROOT}/tmp"
+	else
+		fw_dir="/var/run/ark-fw"
+	fi
+	nft_f="${fw_dir}/ark_gaming_ports.nft"
+	state_f="${ARK_ROOT:-}/tmp/ark_sqm_gaming_ports.state"
+	[ -d "$fw_dir" ] && [ ! -L "$fw_dir" ] && [ -O "$fw_dir" ] || return 0
+	[ -f "$nft_f" ] && [ ! -L "$nft_f" ] && [ -O "$nft_f" ] && [ -s "$nft_f" ] || return 0
+	mode="$(ls -ld "$nft_f" 2>/dev/null | awk '{print $1}')"
+	case "$mode" in
+		-????w????*|-???????w?*) return 0 ;;
+		-*) ;;
+		*) return 0 ;;
+	esac
 	[ -f "$state_f" ] || return 0
 	command -v nft >/dev/null 2>&1 || return 0
 	nft list table inet fw4 >/dev/null 2>&1 || return 0
@@ -54,5 +68,34 @@ ark_fw4_gaming_ports_resync_hook() {
 	return 0
 }
 
+ark_fw4_doctor_auto_hook() {
+	# F0-P1-01: fw4 nunca invoca /etc/hotplug.d/firewall/*; acionar ark-doctor --auto de forma segura
+	# e nao-bloqueante no hook run_includes() sem jamais chamar exit ou config().
+	local doc_bin="/usr/sbin/ark-doctor" lock_d="/tmp/ark_fw4_doctor_auto.lock" now_ts=0 old_ts=0
+	if [ -n "${ARK_ROOT:-}" ]; then
+		doc_bin="${ARK_ROOT}/usr/sbin/ark-doctor"
+		lock_d="${ARK_ROOT}/tmp/ark_fw4_doctor_auto.lock"
+	fi
+	[ -x "$doc_bin" ] || return 0
+	now_ts="$(date +%s 2>/dev/null || echo 0)"
+	case "$now_ts" in ''|*[!0-9]*) now_ts=0 ;; esac
+	if [ -d "$lock_d" ] && [ -r "$lock_d/ts" ]; then
+		read -r old_ts < "$lock_d/ts" 2>/dev/null || old_ts=0
+		case "$old_ts" in ''|*[!0-9]*) old_ts=0 ;; esac
+		if [ "$now_ts" -gt 0 ] && [ $((now_ts - old_ts)) -gt 30 ]; then
+			rm -rf "$lock_d" 2>/dev/null || true
+		fi
+	fi
+	if mkdir "$lock_d" 2>/dev/null; then
+		printf '%s\n' "$now_ts" > "$lock_d/ts" 2>/dev/null || true
+		(
+			trap 'rm -rf "$lock_d" 2>/dev/null' EXIT
+			"$doc_bin" --auto </dev/null >/dev/null 2>&1 || true
+		) </dev/null >/dev/null 2>&1 &
+	fi
+	return 0
+}
+
 ark_fw4_gaming_ports_resync_hook || true
 ark_fw4_upnp_resync_hook || true
+ark_fw4_doctor_auto_hook || true

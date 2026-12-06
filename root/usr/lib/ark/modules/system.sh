@@ -185,7 +185,7 @@ dmz_status_json() {
 }
 
 dmz_set() {
-	local enable mac name wan_src suffix sec_name host clean_host_name
+	local enable ip mac name wan_src suffix sec_name host clean_host_name
 	enable="${1:-0}"
 	ip="$(printf '%s' "${2:-}" | tr -d ' ,;\t\r\n')"
 	mac="$(printf '%s' "${3:-}" | tr '-' ':' | tr 'a-f' 'A-F' | tr -d ' ')"
@@ -194,16 +194,27 @@ dmz_set() {
 
 	case "$enable" in
 		1|true|on)
-			valid_ipv4 "$ip" || { echo "Endereço IPv4 inválido para DMZ" >&2; exit 2; }
-			same_managed_subnet "$ip" || { echo "O IP do DMZ deve pertencer à mesma rede local (LAN) do roteador" >&2; exit 2; }
+			valid_ipv4 "$ip" || { echo "Endereço IPv4 inválido para DMZ" >&2; return 2; }
+			same_managed_subnet "$ip" || { echo "O IP do DMZ deve pertencer à mesma rede local (LAN) do roteador" >&2; return 2; }
+			# L5B-P1-102: Allowlist estrita para nome de zona UCI em firewall.ark_dmz.src
+			case "$wan_src" in
+				''|*[!a-zA-Z0-9_]*)
+					echo "Zona WAN inválida para DMZ" >&2
+					return 2
+					;;
+			esac
+			if [ "${#wan_src}" -gt 32 ]; then
+				echo "Zona WAN inválida para DMZ" >&2
+				return 2
+			fi
 
 			if [ -n "$mac" ]; then
-				valid_mac "$mac" || { echo "Endereço MAC inválido" >&2; exit 2; }
+				valid_mac "$mac" || { echo "Endereço MAC inválido" >&2; return 2; }
 				suffix="$(device_suffix "$mac")"
 				sec_name="device_$(printf '%s' "$mac" | tr -d ':')"
 				host="$(find_dhcp_host "$mac")"
 				[ -n "$host" ] || host="ark_$suffix"
-				clean_host_name="$(printf '%s' "${name:-ark-$suffix}" | sed 's/[^a-zA-Z0-9_-]/-/g; s/\-{2,\}/-/g; s/^-//; s/-$//')"
+				clean_host_name="$(printf '%s' "${name:-ark-$suffix}" | sed 's/[^a-zA-Z0-9-]/-/g; s/-\{2,\}/-/g; s/^-//; s/-$//')"
 				[ -n "$clean_host_name" ] || clean_host_name="ark-$suffix"
 
 				uci -q set "dhcp.$host=host"
@@ -213,6 +224,7 @@ dmz_set() {
 				uci commit dhcp
 				/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
 
+				uci -q set "equipe_devices.$sec_name=device"
 				[ -n "$name" ] && uci -q set "equipe_devices.$sec_name.name=$name"
 				uci -q set "equipe_devices.$sec_name.mac=$mac"
 				uci commit equipe_devices
@@ -488,13 +500,17 @@ upnp_save() {
 
 	if [ "$enabled" = 1 ]; then
 		ark_clear_feature_user_disabled upnp || true
-		if is_fw4 && [ -f "${ARK_ROOT:-}/etc/config/firewall" -o -f /etc/config/firewall ]; then
+		if is_fw4 && { [ -f "${ARK_ROOT:-}/etc/config/firewall" ] || [ -f /etc/config/firewall ]; }; then
 			local _fw_inc_chg=0
 			[ "$(uci -q get firewall.ark_upnp_resync || true)" = "include" ] || { uci -q set firewall.ark_upnp_resync='include'; _fw_inc_chg=1; }
 			[ "$(uci -q get firewall.ark_upnp_resync.type || true)" = "script" ] || { uci -q set firewall.ark_upnp_resync.type='script'; _fw_inc_chg=1; }
 			[ "$(uci -q get firewall.ark_upnp_resync.path || true)" = "/usr/lib/ark/fw4-upnp-resync.sh" ] || { uci -q set firewall.ark_upnp_resync.path='/usr/lib/ark/fw4-upnp-resync.sh'; _fw_inc_chg=1; }
 			[ "$(uci -q get firewall.ark_upnp_resync.fw4_compatible || true)" = "1" ] || { uci -q set firewall.ark_upnp_resync.fw4_compatible='1'; _fw_inc_chg=1; }
-			[ "$(uci -q get firewall.ark_upnp_resync.reload || true)" = "1" ] || { uci -q set firewall.ark_upnp_resync.reload='1'; _fw_inc_chg=1; }
+			# F0-P1-01: Nao gravar option reload '1' sob fw4 (marcada UNSUPPORTED em fw4.uc:L3214)
+			if [ -n "$(uci -q get firewall.ark_upnp_resync.reload || true)" ]; then
+				uci -q delete firewall.ark_upnp_resync.reload
+				_fw_inc_chg=1
+			fi
 			[ "$_fw_inc_chg" = "1" ] && uci -q commit firewall 2>/dev/null || true
 		fi
 		[ -x /etc/init.d/miniupnpd ] && {
@@ -1120,11 +1136,13 @@ dns_turbo_save() {
 
 	uci -q set "dhcp.@dnsmasq[0].allservers=$actual_allservers"
 
-	# Preservar regras condicionais de dominio (/dominio/ip), limpando apenas servidores gerais
+	# Preservar regras condicionais de dominio (/dominio/ip) e servidores previos (para bloqueadores externos)
 	domain_servers=""
+	prev_general_servers=""
 	for s in $(uci -q get dhcp.@dnsmasq[0].server); do
 		case "$s" in
 			/*) domain_servers="${domain_servers:+$domain_servers }$s" ;;
+			*)  prev_general_servers="${prev_general_servers:+$prev_general_servers }$s" ;;
 		esac
 	done
 
@@ -1152,7 +1170,25 @@ dns_turbo_save() {
 			uci -q set dhcp.@dnsmasq[0].noresolv='0'
 		fi
 	elif [ -n "$blocker_name" ]; then
-		uci -q set dhcp.@dnsmasq[0].noresolv='1'
+		local _restored_servers=""
+		case "$blocker_name" in
+			"Adblock"|"Adblock Fast")
+				# Bloqueio local via addnhosts/conf-file no dnsmasq exige upstreams configurados
+				_restored_servers="$valid_servers"
+				;;
+			*)
+				# Bloqueador externo (Cloud Adblock / Pi-hole): preserva upstreams ativos ou recua para valid_servers
+				_restored_servers="${prev_general_servers:-$valid_servers}"
+				;;
+		esac
+		if [ -n "$_restored_servers" ]; then
+			for ip in $_restored_servers; do
+				uci -q add_list "dhcp.@dnsmasq[0].server=$ip"
+			done
+			uci -q set dhcp.@dnsmasq[0].noresolv='1'
+		else
+			uci -q set dhcp.@dnsmasq[0].noresolv='0'
+		fi
 	elif [ "$(uci -q get equipe_perf.settings.dns_doh_enabled || echo 1)" != "0" ] && command -v ark_sync_doh_proxy >/dev/null 2>&1 && ark_sync_doh_proxy "turbo" "$valid_servers"; then
 		uci -q set "dhcp.@dnsmasq[0].allservers=1"
 	else
@@ -1459,18 +1495,25 @@ network_capacity_save() {
 	fi
 	printf 'net.netfilter.nf_conntrack_max=%s\n' "$ct_max" > "${sysctl_dir}/99-ark-conntrack-max.conf"
 
+	mkdir -p "${ARK_ROOT:-}/etc/config" 2>/dev/null || true
+	[ -f "${ARK_ROOT:-}/etc/config/equipe_perf" ] || touch "${ARK_ROOT:-}/etc/config/equipe_perf"
+	uci -q set equipe_perf.settings=performance
+	uci -q set "equipe_perf.settings.conntrack_max=$ct_max"
 	if [ "$tcp_timeout" -le 7440 ]; then
+		local _ct_udp_t=30 _ct_udp_s=120
+		if uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && \
+		   { [ "$(uci -q get equipe_dashboard.settings.sqm_gaming_ports 2>/dev/null || echo 0)" = "1" ] || [ -s "${ARK_ROOT:-}/tmp/ark_sqm_gaming_ports.state" ]; }; then
+			_ct_udp_t=60
+			_ct_udp_s=240
+		fi
+		sysctl -w net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
 		sysctl -w net.netfilter.nf_conntrack_tcp_timeout_close_wait=30 2>/dev/null || true
 		sysctl -w net.netfilter.nf_conntrack_tcp_timeout_fin_wait=30 2>/dev/null || true
 		sysctl -w net.netfilter.nf_conntrack_tcp_timeout_time_wait=30 2>/dev/null || true
-		printf 'net.netfilter.nf_conntrack_tcp_timeout_established=%s\nnet.netfilter.nf_conntrack_tcp_timeout_close_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_fin_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_time_wait=30\nnet.netfilter.nf_conntrack_udp_timeout=30\nnet.netfilter.nf_conntrack_udp_timeout_stream=120\n' "$tcp_timeout" > "${sysctl_dir}/99-ark-conntrack.conf"
-		[ -f /etc/config/equipe_perf ] || touch /etc/config/equipe_perf
-		uci -q set equipe_perf.settings=performance
+		printf 'net.netfilter.nf_conntrack_acct=1\nnet.netfilter.nf_conntrack_tcp_timeout_established=%s\nnet.netfilter.nf_conntrack_tcp_timeout_close_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_fin_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_time_wait=30\nnet.netfilter.nf_conntrack_udp_timeout=%s\nnet.netfilter.nf_conntrack_udp_timeout_stream=%s\n' "$tcp_timeout" "$_ct_udp_t" "$_ct_udp_s" > "${sysctl_dir}/99-ark-conntrack.conf"
 		uci -q set equipe_perf.settings.conntrack_recycle='1'
 	else
 		rm -f "${sysctl_dir}/99-ark-conntrack.conf" 2>/dev/null || true
-		[ -f /etc/config/equipe_perf ] || touch /etc/config/equipe_perf
-		uci -q set equipe_perf.settings=performance
 		uci -q set equipe_perf.settings.conntrack_recycle='0'
 	fi
 
@@ -1576,11 +1619,18 @@ system_perf_save() {
 	if [ "$conntrack_recycle" = 1 ]; then
 		# RFC 5382 REQ-5 & OpenWrt 10-default.conf: 7440s (2h04m) reduz o padrao de 5 dias (432000s) em 98.2%
 		# mantendo janela superior ao keepalive de 2h (7200s) do iOS/Android Push (APNs/FCM) e SSH.
+		local _ct_udp_t=30 _ct_udp_s=120
+		if uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && \
+		   { [ "$(uci -q get equipe_dashboard.settings.sqm_gaming_ports 2>/dev/null || echo 0)" = "1" ] || [ -s "${ARK_ROOT:-}/tmp/ark_sqm_gaming_ports.state" ]; }; then
+			_ct_udp_t=60
+			_ct_udp_s=240
+		fi
+		sysctl -w net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
 		sysctl -w net.netfilter.nf_conntrack_tcp_timeout_established=7440 2>/dev/null || true
 		sysctl -w net.netfilter.nf_conntrack_tcp_timeout_close_wait=30 2>/dev/null || true
 		sysctl -w net.netfilter.nf_conntrack_tcp_timeout_fin_wait=30 2>/dev/null || true
 		sysctl -w net.netfilter.nf_conntrack_tcp_timeout_time_wait=30 2>/dev/null || true
-		printf 'net.netfilter.nf_conntrack_tcp_timeout_established=7440\nnet.netfilter.nf_conntrack_tcp_timeout_close_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_fin_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_time_wait=30\n' > "${sysctl_dir}/99-ark-conntrack.conf"
+		printf 'net.netfilter.nf_conntrack_acct=1\nnet.netfilter.nf_conntrack_tcp_timeout_established=7440\nnet.netfilter.nf_conntrack_tcp_timeout_close_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_fin_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_time_wait=30\nnet.netfilter.nf_conntrack_udp_timeout=%s\nnet.netfilter.nf_conntrack_udp_timeout_stream=%s\n' "$_ct_udp_t" "$_ct_udp_s" > "${sysctl_dir}/99-ark-conntrack.conf"
 		if [ -f "${sysctl_dir}/99-ark-hardware-tune.conf" ]; then
 			sed 's/^net\.netfilter\.nf_conntrack_tcp_timeout_established=.*/net.netfilter.nf_conntrack_tcp_timeout_established=7440/' "${sysctl_dir}/99-ark-hardware-tune.conf" > "${sysctl_dir}/99-ark-hardware-tune.conf.tmp" 2>/dev/null && mv -f "${sysctl_dir}/99-ark-hardware-tune.conf.tmp" "${sysctl_dir}/99-ark-hardware-tune.conf"
 		fi

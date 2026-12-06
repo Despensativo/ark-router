@@ -171,13 +171,20 @@ const adblockMethods = {
 
 		return adblockCardEl;
 	},
+	_setAdguardSessionCookie: function(token) {
+		const cleanToken = String(token || '').trim();
+		if (!cleanToken || !/^[A-Za-z0-9._-]+$/.test(cleanToken)) return false;
+		const secureAttr = (typeof window !== 'undefined' && window.location && window.location.protocol === 'https:') ? '; Secure' : '';
+		document.cookie = 'agh_session=' + cleanToken + '; path=/; max-age=43200; SameSite=Strict' + secureAttr;
+		return true;
+	},
 	openAdguardWithSSO: function(f) {
 		const self = this;
 		const rawHost = window.location.hostname || '192.168.1.1';
 		const cleanHost = rawHost.replace(/\/.*$/, '').replace(/%[0-9a-zA-Z]+$/, '');
 		const port = f.web_port || 3000;
 		let targetUrl = 'http://' + cleanHost + ':' + port;
-		if (f.web_url && !f.web_url.includes('/24') && !f.web_url.includes('/16')) {
+		if (f.web_url && !f.web_url.includes('/24') && !f.web_url.includes('/16') && /^https?:\/\//i.test(f.web_url)) {
 			targetUrl = f.web_url.replace(/\/[0-9]+:/, ':');
 		}
 
@@ -186,7 +193,7 @@ const adblockMethods = {
 			try { res = JSON.parse(r.stdout || '{}'); } catch(e) {}
 			if (res.status === 'ok') {
 				if (res.token) {
-					document.cookie = 'agh_session=' + res.token + '; path=/; max-age=31536000; SameSite=Lax';
+					self._setAdguardSessionCookie(res.token);
 				}
 				window.open(targetUrl, '_blank', 'noopener,noreferrer');
 				return;
@@ -197,6 +204,7 @@ const adblockMethods = {
 		});
 	},
 	openAdguardSSOModal: function(f, targetUrl) {
+		const self = this;
 		const pwdInput = E('input', {
 			type: 'password',
 			class: 'cbi-input-text',
@@ -219,7 +227,7 @@ const adblockMethods = {
 					try { res = JSON.parse(r.stdout || '{}'); } catch(e) {}
 					if (res.status === 'ok') {
 						if (res.token) {
-							document.cookie = 'agh_session=' + res.token + '; path=/; max-age=31536000; SameSite=Lax';
+							self._setAdguardSessionCookie(res.token);
 						}
 						ui.hideModal();
 						window.open(targetUrl, '_blank', 'noopener,noreferrer');
@@ -819,13 +827,13 @@ const adblockMethods = {
 						const cCache = cloudCacheSelect.value;
 						const webPort = parseInt(portInput.value, 10) || 3000;
 						const ztAcc = protZeroTier.input.checked ? '1' : '0';
-						const rawBlacklist = blacklistTextarea.value.trim();
-						const rawWhitelist = whitelistTextarea.value.trim();
+						const rawBlacklist = blacklistTextarea.value.trim() || '__CLEAR__';
+						const rawWhitelist = whitelistTextarea.value.trim() || '__CLEAR__';
 						const nextdnsId = nextdnsIdInput.value.trim();
 						const dnsIntercept = protDnsIntercept.input.checked ? '1' : '0';
 
 						const cmd = active ? 'adblock-configure' : 'adblock-enable';
-						const args = [cmd, mode, (mode === 'local' ? cacheMb : prov), prot, par, ss, prov, cCache, String(webPort), ztAcc, rawBlacklist, nextdnsId, rawWhitelist, dnsIntercept];
+						const args = [cmd, mode, cacheMb, prot, par, ss, prov, cCache, String(webPort), ztAcc, rawBlacklist, nextdnsId, rawWhitelist, dnsIntercept];
 
 						fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
 							if (r.code) throw new Error(r.stderr || 'Falha ao configurar bloqueador');

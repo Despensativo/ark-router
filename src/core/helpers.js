@@ -294,7 +294,7 @@ function isSatelliteOrAp(data) {
 	const globalCaps = (typeof window !== 'undefined' && (window.EQUIPE_CAPABILITIES || window._arkCapabilities)) || null;
 	if (!data && globalCaps) {
 		if (globalCaps.role === 'master' || globalCaps.role === 'primary' || globalCaps.role === 'gateway' || globalCaps.network_mode === 'router') return false;
-		if (globalCaps.role === 'secondary' || globalCaps.role === 'satellite' || globalCaps.role === 'hub' || globalCaps.network_mode === 'ap' || globalCaps.network_mode === 'hub') return true;
+		if (globalCaps.role === 'secondary' || globalCaps.role === 'satellite' || globalCaps.role === 'hub' || globalCaps.network_mode === 'ap' || globalCaps.network_mode === 'hub' || globalCaps.operation_profile === 'ap' || globalCaps.operation_profile === 'hub' || globalCaps.operation_profile === 'satellite') return true;
 	}
 	if (!data) return false;
 	const dashboardCfg = values((data || {}).equipeDashboardConfig || (data || {}).dashboardConfig);
@@ -304,6 +304,8 @@ function isSatelliteOrAp(data) {
 	const dashNetMode = (dashboardCfg.main && dashboardCfg.main.network_mode) || (dashboardCfg.general && dashboardCfg.general.network_mode) || '';
 	if (dashNetMode === 'router') return false;
 	if (dashNetMode === 'ap' || dashNetMode === 'hub') return true;
+	const dashOpProfile = (dashboardCfg.main && dashboardCfg.main.operation_profile) || (dashboardCfg.general && dashboardCfg.general.operation_profile) || '';
+	if (dashOpProfile === 'ap' || dashOpProfile === 'hub' || dashOpProfile === 'satellite') return true;
 	const netCfg = values((data || {}).networkConfig);
 	if (netCfg && netCfg.general && netCfg.general.network_mode === 'router') return false;
 	if (netCfg && netCfg.general && (netCfg.general.network_mode === 'ap' || netCfg.general.network_mode === 'hub')) return true;
@@ -311,14 +313,15 @@ function isSatelliteOrAp(data) {
 	if (lanStatus && typeof lanStatus.stdout === 'string') {
 		try { lanStatus = JSON.parse(lanStatus.stdout); } catch(e) {}
 	}
-	if (lanStatus && (lanStatus.dhcp_disabled || lanStatus.mode === 'ap' || lanStatus.mode === 'hub') && lanStatus.gateway) return true;
-	const dhcpCfg = values((data || {}).dhcpLeasesConfig || (data || {}).dhcp);
+	const lanGw = (lanStatus && lanStatus.gateway) || (netCfg && netCfg.lan && netCfg.lan.gateway) || '';
+	if (lanStatus && (lanStatus.network_mode === 'ap' || lanStatus.network_mode === 'hub' || lanStatus.mode === 'ap' || lanStatus.mode === 'hub')) return true;
+	if (lanStatus && (lanStatus.dhcp_disabled || lanStatus.dhcp_enabled === false) && lanGw) return true;
+	const dhcpCfg = values((data || {}).dhcpConfig || (data || {}).dhcpLeasesConfig || (data || {}).dhcp);
 	const dhcpLanIgnore = dhcpCfg && dhcpCfg.lan && String(dhcpCfg.lan.ignore) === '1';
-	const lanGw = netCfg && netCfg.lan && netCfg.lan.gateway;
 	if (dhcpLanIgnore && lanGw) return true;
 	if (globalCaps) {
 		if (globalCaps.role === 'master' || globalCaps.role === 'primary' || globalCaps.role === 'gateway' || globalCaps.network_mode === 'router') return false;
-		if (globalCaps.role === 'secondary' || globalCaps.role === 'satellite' || globalCaps.role === 'ap' || globalCaps.role === 'hub' || globalCaps.network_mode === 'ap' || globalCaps.network_mode === 'hub') return true;
+		if (globalCaps.role === 'secondary' || globalCaps.role === 'satellite' || globalCaps.role === 'ap' || globalCaps.role === 'hub' || globalCaps.network_mode === 'ap' || globalCaps.network_mode === 'hub' || globalCaps.operation_profile === 'ap' || globalCaps.operation_profile === 'hub' || globalCaps.operation_profile === 'satellite') return true;
 	}
 	return false;
 }
@@ -590,24 +593,34 @@ function assocMap(groups) {
 				const mhz = rx.mhz || tx.mhz || 0;
 				const isVht = !!(rx.vht || tx.vht);
 				const isHeWide = !!((rx.he || tx.he) && mhz >= 80);
-				const is6gMhz = (mhz === 320);
+				const freq = Number(meta.frequency || meta.freq || (g && (g.frequency || g.freq)) || r.frequency || r.freq || 0);
+				const is6gFreq = (freq === 5935 || (freq >= 5955 && freq <= 7115));
+				const is5gFreq = (freq >= 5000 && freq <= 5900);
+				const is2gFreq = (freq >= 2400 && freq <= 2500);
+				const is6gMhz = (mhz === 320) || is6gFreq;
 				const ifLower = ifname.toLowerCase();
 
 				let detectedBand = meta.band || '';
-				if (!detectedBand) {
+				if (is6gFreq) {
+					detectedBand = '6g';
+				} else if (!detectedBand) {
 					if (is6gMhz || ifLower.indexOf('phy2') >= 0 || ifLower.indexOf('radio2') >= 0 || ifLower.indexOf('6g') >= 0) {
 						detectedBand = '6g';
-					} else if (mhz >= 80 || isVht || isHeWide || ifLower.indexOf('phy1') >= 0 || ifLower.indexOf('radio1') >= 0 || ifLower.indexOf('5g') >= 0 || ifLower.indexOf('wlan1') >= 0) {
+					} else if (is5gFreq || mhz >= 80 || isVht || isHeWide || ifLower.indexOf('phy1') >= 0 || ifLower.indexOf('radio1') >= 0 || ifLower.indexOf('5g') >= 0 || ifLower.indexOf('wlan1') >= 0) {
 						detectedBand = '5g';
-					} else if (ifLower.indexOf('phy0') >= 0 || ifLower.indexOf('radio0') >= 0 || ifLower.indexOf('2g') >= 0 || ifLower.indexOf('wlan0') >= 0) {
+					} else if (is2gFreq || ifLower.indexOf('phy0') >= 0 || ifLower.indexOf('radio0') >= 0 || ifLower.indexOf('2g') >= 0 || ifLower.indexOf('wlan0') >= 0) {
 						detectedBand = '2g';
 					}
 				}
-				if (mhz >= 80 || isVht || (isHeWide && detectedBand !== '6g')) {
-					detectedBand = (is6gMhz ? '6g' : '5g');
+				if (detectedBand !== '6g') {
+					if (is6gMhz) {
+						detectedBand = '6g';
+					} else if (!is2gFreq && (mhz >= 80 || isVht || isHeWide)) {
+						detectedBand = '5g';
+					}
 				}
 
-				const bandLabel = meta.bandLabel || (detectedBand === '5g' ? '5 GHz' : (detectedBand === '6g' ? '6 GHz' : '2,4 GHz'));
+				const bandLabel = is6gFreq ? '6 GHz' : (meta.bandLabel || (detectedBand === '5g' ? '5 GHz' : (detectedBand === '6g' ? '6 GHz' : '2,4 GHz')));
 				r.band = detectedBand || '2g';
 				r.bandLabel = bandLabel;
 				r.ssid = meta.ssid || '';
@@ -1213,15 +1226,34 @@ function trafficMap(report) {
 	});
 	return out;
 }
-function surveyInfo(s) {
-	const rows = (s && s.results) || [], active = rows.find(function(x) { return x && x.in_use; }) || rows[0] || {};
-	const noise = Number(active.noise), busy = Number(active.busy_time), time = Number(active.active_time), mhz = Number(active.mhz);
+function surveyInfo(s, activeMhz) {
+	const rows = (s && s.results) || [];
+	const targetMhz = Number(activeMhz) || 0;
+	let active = null;
+	if (targetMhz > 0) {
+		active = rows.find(function(x) { return x && Number(x.mhz) === targetMhz; }) || null;
+	}
+	if (!active) {
+		active = rows.find(function(x) { return x && (x.active || x.in_use); }) || null;
+	}
+	if (!active && rows.length > 0) {
+		active = rows.reduce(function(best, x) {
+			if (!x) return best;
+			if (!best) return x;
+			return (Number(x.active_time) || 0) > (Number(best.active_time) || 0) ? x : best;
+		}, null);
+	}
+	active = active || {};
+	const rawNoise = active.noise;
+	const noise = (rawNoise == null || rawNoise === '') ? NaN : Number(rawNoise);
+	const busy = Number(active.busy_time), time = Number(active.active_time), mhz = Number(active.mhz);
 	let channel = null;
 	if (mhz === 2484) channel = 14;
 	else if (mhz >= 2412 && mhz <= 2472) channel = Math.round((mhz - 2407) / 5);
 	else if (mhz >= 5000 && mhz <= 5900) channel = Math.round((mhz - 5000) / 5);
-	else if (mhz >= 5925 && mhz <= 7125) channel = Math.round((mhz - 5950) / 5);
-	return { noise: noise > 127 ? noise - 256 : noise, busy: time > 0 ? busy * 100 / time : 0, channel: channel };
+	else if (mhz === 5935) channel = 2;
+	else if (mhz >= 5955 && mhz <= 7115) channel = Math.round((mhz - 5950) / 5);
+	return { noise: isFinite(noise) ? (noise > 127 ? noise - 256 : noise) : NaN, busy: time > 0 ? busy * 100 / time : 0, channel: channel };
 }
 function prefix24(ip) {
 	const m = String(ip || '').match(/^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/);

@@ -13,7 +13,7 @@ FULL_MIN_OVERLAY_KB="${ARK_ROUTER_FULL_MIN_OVERLAY_KB:-35000}"
 LITE_MIN_OVERLAY_KB="${ARK_ROUTER_LITE_MIN_OVERLAY_KB:-3500}"
 LITE_WARN_OVERLAY_KB="${ARK_ROUTER_LITE_WARN_OVERLAY_KB:-6000}"
 BASE_URL="${ARK_ROUTER_BASE_URL:-https://github.com/$REPO/releases/latest/download}"
-SOURCE_URL="${ARK_ROUTER_SOURCE_URL:-https://github.com/$REPO/archive/refs/heads/$BRANCH.tar.gz}"
+SOURCE_URL="${ARK_ROUTER_SOURCE_URL:-https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH}"
 
 if [ "$(id -u 2>/dev/null || echo 1)" != 0 ]; then
 	echo "ARK Router installer must run as root on the OpenWrt router." >&2
@@ -473,19 +473,30 @@ download_file() {
 		echo "DRY_RUN=1: would download $url to $dest"
 		return 0
 	fi
+	extra_header="${3:-}"
+	ua_hdr=""
+	case "$url" in
+		https://api.github.com/*) ua_hdr="User-Agent: ARK-Router" ;;
+	esac
 	rm -f "$dest"
 
-	# 1. Try wget with --no-check-certificate first (standard OpenWrt default)
-	if command -v wget >/dev/null 2>&1; then
-		if wget --no-check-certificate -q -O "$dest" "$url" 2>/dev/null; then
+	# 1. Prefer curl when available (handles >4KB GitHub CSP headers cleanly)
+	if command -v curl >/dev/null 2>&1; then
+		set -- -kfsSL -m 35
+		[ -n "$ua_hdr" ] && set -- "$@" -H "$ua_hdr"
+		[ -n "$extra_header" ] && set -- "$@" -H "$extra_header"
+		if curl "$@" "$url" -o "$dest" 2>/dev/null; then
 			[ -s "$dest" ] && return 0
 			rm -f "$dest"
 		fi
 	fi
 
-	# 2. Fallback to curl with -kfsSL (if wget lacks SSL or fails)
-	if command -v curl >/dev/null 2>&1; then
-		if curl -kfsSL "$url" -o "$dest" 2>/dev/null; then
+	# 2. Try wget with --no-check-certificate and timeout (standard OpenWrt default)
+	if command -v wget >/dev/null 2>&1; then
+		set -- --no-check-certificate -T 35 -q
+		[ -n "$ua_hdr" ] && set -- "$@" --header="$ua_hdr"
+		[ -n "$extra_header" ] && set -- "$@" --header="$extra_header"
+		if wget "$@" -O "$dest" "$url" 2>/dev/null; then
 			[ -s "$dest" ] && return 0
 			rm -f "$dest"
 		fi
@@ -493,7 +504,10 @@ download_file() {
 
 	# 3. Fallback to uclient-fetch directly
 	if command -v uclient-fetch >/dev/null 2>&1; then
-		if uclient-fetch --no-check-certificate -q -O "$dest" "$url" 2>/dev/null; then
+		set -- --no-check-certificate -T 35 -q
+		[ -n "$ua_hdr" ] && set -- "$@" --header="$ua_hdr"
+		[ -n "$extra_header" ] && set -- "$@" --header="$extra_header"
+		if uclient-fetch "$@" -O "$dest" "$url" 2>/dev/null; then
 			[ -s "$dest" ] && return 0
 			rm -f "$dest"
 		fi
@@ -515,26 +529,82 @@ download_file() {
 
 	# Retry with visible output for full debugging
 	echo "Retrying download with visible output..." >&2
-	if command -v wget >/dev/null 2>&1; then
-		if wget --no-check-certificate -O "$dest" "$url"; then
+	if command -v curl >/dev/null 2>&1; then
+		set -- -kfsSL -m 35
+		[ -n "$ua_hdr" ] && set -- "$@" -H "$ua_hdr"
+		[ -n "$extra_header" ] && set -- "$@" -H "$extra_header"
+		if curl "$@" "$url" -o "$dest"; then
 			[ -s "$dest" ] && return 0
 			rm -f "$dest"
 		fi
 	fi
-	if command -v curl >/dev/null 2>&1; then
-		if curl -kfsSL "$url" -o "$dest"; then
+	if command -v wget >/dev/null 2>&1; then
+		set -- --no-check-certificate -T 35
+		[ -n "$ua_hdr" ] && set -- "$@" --header="$ua_hdr"
+		[ -n "$extra_header" ] && set -- "$@" --header="$extra_header"
+		if wget "$@" -O "$dest" "$url"; then
 			[ -s "$dest" ] && return 0
 			rm -f "$dest"
 		fi
 	fi
 	if command -v uclient-fetch >/dev/null 2>&1; then
-		if uclient-fetch --no-check-certificate -O "$dest" "$url"; then
+		set -- --no-check-certificate -T 35
+		[ -n "$ua_hdr" ] && set -- "$@" --header="$ua_hdr"
+		[ -n "$extra_header" ] && set -- "$@" --header="$extra_header"
+		if uclient-fetch "$@" -O "$dest" "$url"; then
 			[ -s "$dest" ] && return 0
 			rm -f "$dest"
 		fi
 	fi
 
 	echo "Error: Failed to download $url using wget, curl or uclient-fetch." >&2
+	return 1
+}
+
+resolve_github_release_asset_api_url() {
+	asset_name="$1"
+	meta_tmp="$TMP_DIR/ark-install-release-meta.$$.json"
+	api_url=""
+	[ -n "$asset_name" ] || return 1
+	case "$asset_name" in
+		*[!A-Za-z0-9._-]*) return 1 ;;
+	esac
+	rm -f "$meta_tmp" 2>/dev/null || true
+	if command -v curl >/dev/null 2>&1; then
+		curl -kfsSL -m 15 -H "User-Agent: ARK-Router" "https://api.github.com/repos/$REPO/releases/latest" -o "$meta_tmp" 2>/dev/null || true
+	elif command -v wget >/dev/null 2>&1; then
+		wget --no-check-certificate -T 15 -q --header="User-Agent: ARK-Router" -O "$meta_tmp" "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null || true
+	elif command -v uclient-fetch >/dev/null 2>&1; then
+		uclient-fetch --no-check-certificate -T 15 -q --header="User-Agent: ARK-Router" -O "$meta_tmp" "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null || true
+	fi
+	if [ -s "$meta_tmp" ]; then
+		if command -v jsonfilter >/dev/null 2>&1; then
+			api_url="$(jsonfilter -i "$meta_tmp" -e "@.assets[@.name=\"$asset_name\"].url" 2>/dev/null | head -n 1 | tr -d '\r\n')"
+		fi
+		if [ -z "$api_url" ]; then
+			api_url="$(awk -v target="$asset_name" '
+				BEGIN { RS="{" }
+				index($0, "/releases/assets/") {
+					if (match($0, /"name"[[:space:]]*:[[:space:]]*"[^"]+"/)) {
+						nm = substr($0, RSTART, RLENGTH)
+						sub(/^"name"[[:space:]]*:[[:space:]]*"/, "", nm)
+						sub(/"$/, "", nm)
+						if (nm == target && match($0, /https:\/\/api\.github\.com\/repos\/[^"]+\/releases\/assets\/[0-9]+/)) {
+							print substr($0, RSTART, RLENGTH)
+							exit
+						}
+					}
+				}
+			' "$meta_tmp" 2>/dev/null | head -n 1 | tr -d '\r\n')"
+		fi
+	fi
+	rm -f "$meta_tmp" 2>/dev/null || true
+	case "$api_url" in
+		https://api.github.com/repos/*/releases/assets/[0-9]*)
+			printf '%s' "$api_url"
+			return 0
+			;;
+	esac
 	return 1
 }
 
@@ -590,13 +660,15 @@ install_release() {
 	check_storage_safety "$PROFILE" || return 1
 	case "$pm" in
 		apk)
-			pkg_url="$BASE_URL/$pkg_base.apk"
-			pkg_file="$TMP_DIR/$pkg_base.apk"
+			pkg_asset="$pkg_base.apk"
+			pkg_url="$BASE_URL/$pkg_asset"
+			pkg_file="$TMP_DIR/$pkg_asset"
 			install_cmd="apk add --allow-untrusted --force-overwrite"
 			;;
 		opkg)
-			pkg_url="$BASE_URL/$pkg_base.ipk"
-			pkg_file="$TMP_DIR/$pkg_base.ipk"
+			pkg_asset="$pkg_base.ipk"
+			pkg_url="$BASE_URL/$pkg_asset"
+			pkg_file="$TMP_DIR/$pkg_asset"
 			install_cmd="opkg install --force-reinstall --force-overwrite"
 			;;
 		*)
@@ -606,7 +678,26 @@ install_release() {
 	esac
 
 	echo "Downloading ARK Router $PROFILE package from $pkg_url"
-	download_file "$pkg_url" "$pkg_file" || return 1
+	dl_ok=0
+	if [ "$DRY_RUN" != 1 ] && [ -z "${ARK_ROUTER_BASE_URL:-}" ] && ! command -v curl >/dev/null 2>&1; then
+		api_asset_url="$(resolve_github_release_asset_api_url "$pkg_asset" 2>/dev/null || true)"
+		if [ -n "$api_asset_url" ]; then
+			echo "Using GitHub Release Asset API (uclient-fetch safe): $api_asset_url"
+			download_file "$api_asset_url" "$pkg_file" "Accept: application/octet-stream" && dl_ok=1 || dl_ok=0
+		fi
+	fi
+	if [ "$dl_ok" -ne 1 ]; then
+		if download_file "$pkg_url" "$pkg_file"; then
+			dl_ok=1
+		elif [ "$DRY_RUN" != 1 ] && [ -z "${ARK_ROUTER_BASE_URL:-}" ]; then
+			api_asset_url="$(resolve_github_release_asset_api_url "$pkg_asset" 2>/dev/null || true)"
+			if [ -n "$api_asset_url" ]; then
+				echo "Retrying via GitHub Release Asset API: $api_asset_url"
+				download_file "$api_asset_url" "$pkg_file" "Accept: application/octet-stream" && dl_ok=1 || dl_ok=0
+			fi
+		fi
+	fi
+	[ "$dl_ok" -eq 1 ] || return 1
 
 	backup_ark_configs
 

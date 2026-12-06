@@ -22,6 +22,13 @@ client_is_authorized() {
 	# Fast kernel routing check
 	local dev=""
 	case "$remote" in
+		[fF][eE]80:*%*)
+			dev="${remote#*%}"
+			;;
+		[fF][eE]80:*)
+			# Unscoped link-local IPv6 is ambiguous across br-lan/br-guest/wan in the Linux FIB.
+			return 1
+			;;
 		*:*)
 			dev="$(ip -6 route get "$remote" 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1); exit}')"
 			;;
@@ -41,62 +48,64 @@ client_is_authorized() {
 		esac
 	done
 	if [ -n "$dev" ]; then
-		case "$dev" in pppoe-*|wwan*) return 1 ;; esac
+		case "$dev" in pppoe-*|wwan*|br-guest*|guest*) return 1 ;; esac
 		for d in $wan_devs; do
 			[ "$dev" = "$d" ] && return 1
 		done
+		case "$dev" in
+			br-lan|br-lan.*|lan*|lo) return 0 ;; # Local LAN (IPv4 / IPv6)
+			wg*|wireguard*)          return 0 ;; # WireGuard VPN
+			zt*|zerotier*)           return 0 ;; # ZeroTier VPN
+			*)                       return 1 ;; # Any other known interface (e.g. guest/untrusted) is denied
+		esac
 	fi
 
-	case "$dev" in
-		br-lan*|lan*|lo) return 0 ;; # Local LAN (IPv4 / IPv6)
-		wg*|wireguard*)  return 0 ;; # WireGuard VPN
-		zt*|zerotier*)   return 0 ;; # ZeroTier VPN
-	esac
-
-	# Fallback checks
+	# Fallback checks (only when kernel route lookup produced no dev)
 	client_is_lan || client_is_wireguard || client_is_zerotier
+}
+
+_ipv4_in_cidr() {
+	local client="$1" net_ip="$2" bits="$3"
+	case "$client" in *:*) return 1 ;; esac
+	case "$net_ip" in *:*) return 1 ;; esac
+	awk -v client="$client" -v lan="$net_ip" -v bits="$bits" '
+		function ipnum(ip, p, i) {
+			if (split(ip, p, ".") != 4) return -1
+			for (i = 1; i <= 4; i++) {
+				if (p[i] !~ /^[0-9]+$/ || p[i] + 0 < 0 || p[i] + 0 > 255) return -1
+			}
+			return (((p[1]*256+p[2])*256+p[3])*256+p[4])
+		}
+		BEGIN {
+			c = ipnum(client); l = ipnum(lan)
+			if (c < 0 || l < 0 || bits !~ /^[0-9]+$/ || bits + 0 < 0 || bits + 0 > 32) exit 1
+			block = 2 ^ (32 - bits)
+			exit (int(c / block) == int(l / block)) ? 0 : 1
+		}'
 }
 
 client_is_lan() {
 	remote="${REMOTE_ADDR:-}"
 	[ "$remote" = 127.0.0.1 ] && return 0
-	case "$remote" in
-		*:*)
-			# IPv6 LAN check: link-local, ULA or on-link prefix
-			case "$remote" in fe80:*|fd*) return 0 ;; esac
-			return 1
-			;;
-	esac
+	# Never blindly trust IPv6 fe80::/fd00:: without kernel route verification
+	case "$remote" in *:*) return 1 ;; esac
 	lan_json="$(ubus call network.interface.lan status 2>/dev/null)"
 	lan_ip="$(printf '%s' "$lan_json" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)"
 	lan_mask="$(printf '%s' "$lan_json" | jsonfilter -e '@["ipv4-address"][0].mask' 2>/dev/null)"
 	[ -n "$remote" ] && [ -n "$lan_ip" ] && [ -n "$lan_mask" ] || return 1
-	awk -v client="$remote" -v lan="$lan_ip" -v bits="$lan_mask" '
-		function ipnum(ip, p) { split(ip,p,"."); return (((p[1]*256+p[2])*256+p[3])*256+p[4]) }
-		BEGIN {
-			if (bits < 0 || bits > 32) exit 1
-			block = 2 ^ (32-bits)
-			exit (int(ipnum(client)/block) == int(ipnum(lan)/block)) ? 0 : 1
-		}'
+	_ipv4_in_cidr "$remote" "$lan_ip" "$lan_mask"
 }
 
 client_is_wireguard() {
 	remote="${REMOTE_ADDR:-}"
 	[ -n "$remote" ] || return 1
+	case "$remote" in *:*) return 1 ;; esac
 	for wg_cidr in $(ip -4 -o addr show 2>/dev/null | awk '/: wg/{print $4}'); do
 		wg_ip="${wg_cidr%%/*}"
 		wg_mask="${wg_cidr##*/}"
 		[ -n "$wg_ip" ] && [ -n "$wg_mask" ] || continue
 		[ "$wg_mask" = "32" ] && wg_mask=24
-		if awk -v client="$remote" -v lan="$wg_ip" -v bits="$wg_mask" '
-			function ipnum(ip, p) { split(ip,p,"."); return (((p[1]*256+p[2])*256+p[3])*256+p[4]) }
-			BEGIN {
-				if (bits < 0 || bits > 32) exit 1
-				block = 2 ^ (32-bits)
-				exit (int(ipnum(client)/block) == int(ipnum(lan)/block)) ? 0 : 1
-			}'; then
-			return 0
-		fi
+		_ipv4_in_cidr "$remote" "$wg_ip" "$wg_mask" && return 0
 	done
 	return 1
 }
@@ -104,35 +113,20 @@ client_is_wireguard() {
 client_is_zerotier() {
 	remote="${REMOTE_ADDR:-}"
 	[ -n "$remote" ] || return 1
+	case "$remote" in *:*) return 1 ;; esac
 	if command -v zerotier-cli >/dev/null 2>&1; then
 		for zt_cidr in $(zerotier-cli -j listnetworks 2>/dev/null | jsonfilter -e '@[*].assignedAddresses[*]' 2>/dev/null); do
 			zt_ip="${zt_cidr%%/*}"
 			zt_mask="${zt_cidr##*/}"
 			[ -n "$zt_ip" ] && [ -n "$zt_mask" ] || continue
-			if awk -v client="$remote" -v lan="$zt_ip" -v bits="$zt_mask" '
-				function ipnum(ip, p) { split(ip,p,"."); return (((p[1]*256+p[2])*256+p[3])*256+p[4]) }
-				BEGIN {
-					if (bits < 0 || bits > 32) exit 1
-					block = 2 ^ (32-bits)
-					exit (int(ipnum(client)/block) == int(ipnum(lan)/block)) ? 0 : 1
-				}'; then
-				return 0
-			fi
+			_ipv4_in_cidr "$remote" "$zt_ip" "$zt_mask" && return 0
 		done
 	fi
 	for zt_cidr in $(ip -4 -o addr show 2>/dev/null | awk '/: zt/{print $4}'); do
 		zt_ip="${zt_cidr%%/*}"
 		zt_mask="${zt_cidr##*/}"
 		[ -n "$zt_ip" ] && [ -n "$zt_mask" ] || continue
-		if awk -v client="$remote" -v lan="$zt_ip" -v bits="$zt_mask" '
-			function ipnum(ip, p) { split(ip,p,"."); return (((p[1]*256+p[2])*256+p[3])*256+p[4]) }
-			BEGIN {
-				if (bits < 0 || bits > 32) exit 1
-				block = 2 ^ (32-bits)
-				exit (int(ipnum(client)/block) == int(ipnum(lan)/block)) ? 0 : 1
-			}'; then
-			return 0
-		fi
+		_ipv4_in_cidr "$remote" "$zt_ip" "$zt_mask" && return 0
 	done
 	return 1
 }

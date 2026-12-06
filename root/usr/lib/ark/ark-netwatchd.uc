@@ -24,6 +24,7 @@ const ANCHOR_HOSTS = {
 let my_pid = int(split(fs.readfile("/proc/self/stat") || "0", " ")[0]) || 1;
 let icmp_id = (my_pid & 0xffff) || 0x4152;
 let ub_conn = null;
+let last_wan_refresh_mono = 0;
 let icmp_sock = null;
 let icmp_bound_dev = "";
 let icmp_bound_ifindex = 0;
@@ -322,37 +323,93 @@ function detect_storage_tier() {
 function default_route_from_proc(dev_filter) {
 	let raw = fs.readfile("/proc/net/route") || "";
 	let lines = split(raw, "\n");
+	let elf = fs.readfile("/proc/self/exe", 6) || fs.readfile("/bin/sh", 6);
+	let is_be = (elf && length(elf) >= 6 && ord(elf, 5) == 2);
+	let best = null;
+	let best_metric = 0x7fffffff;
 	for (let i = 1; i < length(lines); i++) {
 		let f = split(trim(lines[i]), /\s+/);
-		if (length(f) < 3)
+		if (length(f) < 8)
 			continue;
-		if (f[1] != "00000000")
+		if (f[1] != "00000000" || f[7] != "00000000")
+			continue;
+		let flags = hex(f[3]);
+		if ((flags & 0x1) == 0)
+			continue;
+		let gw_hex = f[2];
+		let has_gw = (length(gw_hex) == 8 && gw_hex != "00000000");
+		if (has_gw && (flags & 0x3) != 0x3)
 			continue;
 		if (dev_filter && f[0] != dev_filter)
 			continue;
-		let gw_hex = f[2];
-		if (length(gw_hex) == 8 && gw_hex != "00000000") {
-			let b1 = hex(substr(gw_hex, 6, 2));
-			let b2 = hex(substr(gw_hex, 4, 2));
-			let b3 = hex(substr(gw_hex, 2, 2));
-			let b4 = hex(substr(gw_hex, 0, 2));
-			return { dev: f[0], gw: sprintf("%d.%d.%d.%d", b1, b2, b3, b4) };
+		let metric = to_int(f[6], 0);
+		if (metric >= best_metric)
+			continue;
+		let gw = "";
+		if (has_gw) {
+			if (is_be) {
+				gw = sprintf("%d.%d.%d.%d",
+					hex(substr(gw_hex, 0, 2)), hex(substr(gw_hex, 2, 2)),
+					hex(substr(gw_hex, 4, 2)), hex(substr(gw_hex, 6, 2)));
+			} else {
+				gw = sprintf("%d.%d.%d.%d",
+					hex(substr(gw_hex, 6, 2)), hex(substr(gw_hex, 4, 2)),
+					hex(substr(gw_hex, 2, 2)), hex(substr(gw_hex, 0, 2)));
+			}
 		}
-		return { dev: f[0], gw: "" };
+		best = { dev: f[0], gw: gw };
+		best_metric = metric;
 	}
-	return null;
+	return best;
+}
+
+// L3-P1-103: Reconexao automatica do handle ubus em caso de queda/restart do ubusd
+function ubus_reconnect() {
+	if (ub_conn) {
+		try { ub_conn.disconnect(); } catch(e) {}
+		ub_conn = null;
+	}
+	try { ub_conn = ubus.connect(); } catch(e) { ub_conn = null; }
+	return ub_conn;
+}
+
+function ubus_call_safe(obj, method, params) {
+	if (!ub_conn)
+		ubus_reconnect();
+	if (!ub_conn)
+		return null;
+	let res = null;
+	let conn_broken = false;
+	try {
+		res = (params != null) ? ub_conn.call(obj, method, params) : ub_conn.call(obj, method);
+	} catch(e) {
+		conn_broken = true;
+	}
+	if (res == null) {
+		let err = null;
+		try { err = ubus.error(true); } catch(e) {}
+		let conn_failed = (ubus.STATUS_CONNECTION_FAILED != null) ? ubus.STATUS_CONNECTION_FAILED : 7;
+		if (conn_broken || err == conn_failed) {
+			if (ubus_reconnect()) {
+				try {
+					res = (params != null) ? ub_conn.call(obj, method, params) : ub_conn.call(obj, method);
+				} catch(e) {
+					res = null;
+				}
+			}
+		}
+	}
+	return res;
 }
 
 function refresh_wan_and_sqm() {
-	if (!ub_conn)
-		ub_conn = ubus.connect();
 	let req = cfg.wan_iface;
 	let chosen = req;
 	let st = null;
 
 	if (!chosen || chosen == "auto") {
-		for (let cand in ["wan", "wan2", "wan3"]) {
-			let res = ub_conn ? ub_conn.call("network.interface." + cand, "status") : null;
+		for (let cand in ["wan", "wan2", "wan3", "wan4", "wan5", "wan6"]) {
+			let res = ubus_call_safe("network.interface." + cand, "status", null);
 			if (res && res.up === true) {
 				chosen = cand;
 				st = res;
@@ -361,8 +418,8 @@ function refresh_wan_and_sqm() {
 		}
 		if (!chosen || chosen == "auto")
 			chosen = "wan";
-	} else if (ub_conn) {
-		st = ub_conn.call("network.interface." + chosen, "status");
+	} else {
+		st = ubus_call_safe("network.interface." + chosen, "status", null);
 	}
 
 	let l3 = "", phys = "", wip = "", wup = 0, gw = "";
@@ -408,15 +465,28 @@ function refresh_wan_and_sqm() {
 		gw = "";
 
 	let sdl = 0, sul = 0;
+	let fallback_dl = 0, fallback_ul = 0, active_sqm_cnt = 0;
 	if (cur) {
 		cur.foreach("sqm", "queue", (q) => {
-			if (sdl > 0 || sul > 0)
+			if (("" + (q.enabled || "0")) != "1" || !q.interface)
 				return;
-			if (("" + (q.enabled || "0")) == "1" && q.interface) {
-				sdl = to_int(q.download, 0);
-				sul = to_int(q.upload, 0);
+			active_sqm_cnt++;
+			let q_dl = to_int(q.download, 0);
+			let q_ul = to_int(q.upload, 0);
+			if (active_sqm_cnt == 1) {
+				fallback_dl = q_dl;
+				fallback_ul = q_ul;
+			}
+			// L3-P1-103: Casar q.interface com a WAN monitorada (evita falso LOCAL_BUFFERBLOAT em Multi-WAN)
+			if (sdl == 0 && sul == 0 && (q.interface == l3 || q.interface == phys || q.interface == cfg_dev)) {
+				sdl = q_dl;
+				sul = q_ul;
 			}
 		});
+		if (sdl == 0 && sul == 0 && active_sqm_cnt == 1 && !l3 && !phys && !cfg_dev) {
+			sdl = fallback_dl;
+			sul = fallback_ul;
+		}
 	}
 
 	wan.iface = chosen;
@@ -429,6 +499,7 @@ function refresh_wan_and_sqm() {
 	wan.wan_proto = proto;
 	wan.sqm_dl = sdl;
 	wan.sqm_ul = sul;
+	last_wan_refresh_mono = clock(true)[0];
 }
 
 function estimate_ram_bytes() {
@@ -480,17 +551,23 @@ function resolve_ipv4(host, now) {
 	if (match(host, /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/))
 		return host;
 	let c = dns_cache[host];
-	if (c && (now - c.ts) < 300 && c.ip)
+	if (c && c.ip && (now - c.ts) < 300)
 		return c.ip;
+	if (c && !c.ip && (now - c.ts) < 30)
+		return null;
 	let addrs = socket.addrinfo(host, null, { family: socket.AF_INET });
-	if (addrs && length(addrs) > 0 && addrs[0].address) {
-		dns_cache[host] = { ip: addrs[0].address, ts: now };
-		return addrs[0].address;
+	let resolved = (addrs && length(addrs) > 0)
+		? ((addrs[0].addr && addrs[0].addr.address) ? addrs[0].addr.address : (addrs[0].address || null))
+		: null;
+	if (resolved) {
+		dns_cache[host] = { ip: resolved, ts: now };
+		return resolved;
 	}
 	if (c && c.ip) {
 		dns_cache[host] = { ip: c.ip, ts: now - 285 };
 		return c.ip;
 	}
+	dns_cache[host] = { ip: null, ts: now };
 	return null;
 }
 
@@ -552,17 +629,20 @@ function run_multi_probes(targets, bind_dev, now) {
 					chr((seq >> 8) & 255) + chr(seq & 255) + "ARKNW001";
 				let ck = icmp_checksum(h0);
 				let pkt = chr(8) + chr(0) + chr((ck >> 8) & 255) + chr(ck & 255) + substr(h0, 4);
+				let t_icmp_sent = clock(true);
 				let sent = s_icmp.send(pkt, 0, { family: socket.AF_INET, address: ip, port: 0 });
 				if (!sent || sent <= 0) {
 					try { icmp_sock.close(); } catch(e) {}
 					icmp_sock = null;
 					icmp_bound_ifindex = 0;
 					s_icmp = ensure_icmp_socket(bind_dev);
-					if (s_icmp)
+					if (s_icmp) {
+						t_icmp_sent = clock(true);
 						sent = s_icmp.send(pkt, 0, { family: socket.AF_INET, address: ip, port: 0 });
+					}
 				}
 				if (sent && sent > 0) {
-					icmp_pending[seq] = i;
+					icmp_pending[seq] = { idx: i, ip: ip, ts: t_icmp_sent };
 					icmp_wait++;
 				}
 			}
@@ -586,9 +666,10 @@ function run_multi_probes(targets, bind_dev, now) {
 						}
 					}
 					if (us.connect({ family: socket.AF_INET, address: ip, port: t.port }) === true) {
-						let sent = us.send(build_udp_payload(t.port, t0));
+						let t_udp_sent = clock(true);
+						let sent = us.send(build_udp_payload(t.port, t_udp_sent));
 						if (sent && sent > 0) {
-							push(udp_socks, { idx: i, port: t.port, sock: us, done: false });
+							push(udp_socks, { idx: i, port: t.port, sock: us, done: false, t0: t_udp_sent });
 							udp_wait++;
 						} else {
 							try { us.close(); } catch(e) {}
@@ -631,7 +712,13 @@ function run_multi_probes(targets, bind_dev, now) {
 		let evs = socket.poll(rem, ...specs);
 		let tr = clock(true);
 		let rtt = ((tr[0] - t0[0]) * 1000.0) + ((tr[1] - t0[1]) / 1000000.0);
-		if (!evs || length(evs) == 0)
+		if (!evs) {
+			let poll_err = socket.error(true);
+			if (poll_err == 4 && rtt < 900.0)
+				continue;
+			break;
+		}
+		if (length(evs) == 0)
 			break;
 
 		let any_ready = false;
@@ -642,6 +729,14 @@ function run_multi_probes(targets, bind_dev, now) {
 			any_ready = true;
 			let meta = spec_map[si];
 			if (meta.kind == "icmp") {
+				if (rev & (socket.POLLERR | socket.POLLHUP | socket.POLLNVAL)) {
+					try { icmp_sock.close(); } catch(e) {}
+					icmp_sock = null;
+					icmp_bound_ifindex = 0;
+					s_icmp = null;
+					icmp_wait = 0;
+					continue;
+				}
 				while (icmp_wait > 0) {
 					let msg = s_icmp.recvmsg(512);
 					if (!msg || !msg.data)
@@ -657,20 +752,31 @@ function run_multi_probes(targets, bind_dev, now) {
 					let rid = (ord(d, ihl + 4) << 8) | ord(d, ihl + 5);
 					let rseq = (ord(d, ihl + 6) << 8) | ord(d, ihl + 7);
 					if (rid == icmp_id && icmp_pending[rseq] != null) {
-						let tidx = icmp_pending[rseq];
+						let pe = icmp_pending[rseq];
+						if (msg.address && msg.address.address && pe.ip && msg.address.address != pe.ip)
+							continue;
 						delete icmp_pending[rseq];
 						icmp_wait--;
-						results[tidx].icmp_st = "OK";
-						results[tidx].icmp_ms = (rtt < 0.1) ? 0.1 : rtt;
-						results[tidx].ttl = ord(d, 8);
+						let i_rtt = ((tr[0] - pe.ts[0]) * 1000.0) + ((tr[1] - pe.ts[1]) / 1000000.0);
+						results[pe.idx].icmp_st = "OK";
+						results[pe.idx].icmp_ms = (i_rtt < 0.1) ? 0.1 : i_rtt;
+						results[pe.idx].ttl = ord(d, 8);
 					}
 				}
 			} else {
 				let u = meta.u;
 				if (u.done)
 					continue;
+				// L3-P1-101: Tratar POLLNVAL imediatamente sem busy-spin em socket invalido
+				if (rev & socket.POLLNVAL) {
+					u.done = true;
+					udp_wait--;
+					try { u.sock.close(); } catch(e) {}
+					continue;
+				}
 				let resp = u.sock.recv(512);
-				let u_rtt = (rtt < 0.2) ? 0.2 : rtt;
+				let u_el = ((tr[0] - u.t0[0]) * 1000.0) + ((tr[1] - u.t0[1]) / 1000000.0);
+				let u_rtt = (u_el < 0.2) ? 0.2 : u_el;
 				if (resp && length(resp) > 0) {
 					let det = "OK";
 					if (u.port == 53 && length(resp) >= 4) {
@@ -694,7 +800,7 @@ function run_multi_probes(targets, bind_dev, now) {
 						u.done = true;
 						udp_wait--;
 						try { u.sock.close(); } catch(e) {}
-					} else if (rev & (socket.POLLERR | socket.POLLHUP)) {
+					} else if (rev & (socket.POLLERR | socket.POLLHUP | socket.POLLNVAL)) {
 						u.done = true;
 						udp_wait--;
 						try { u.sock.close(); } catch(e) {}
@@ -1130,7 +1236,8 @@ collect_tick = function() {
 		estimate_ram_bytes();
 	}
 
-	if (!wan.l3_dev || (!wan.wan_ip && !wan.gw_ip)) {
+	let sys_up = t_start[0];
+	if ((!wan.l3_dev || (!wan.wan_ip && !wan.gw_ip)) && sys_up < 90 && length(fine_rows) == 0 && !prev_wan) {
 		if (!fs.stat(RAM_DIR + "/status.json")) {
 			write_status_json(now, true, false, "IDLE",
 				"Aguardando conexão inicial da WAN (PPPoE/DHCP) pós-boot...",
@@ -1219,7 +1326,23 @@ collect_tick = function() {
 		push(targets, { host: wan.gw_ip, label: "Gateway / ONT", proto: "icmp", eff_proto: "icmp", port: 53 });
 	}
 
-	let probes = run_multi_probes(targets, wan.l3_dev, now);
+	let probes;
+	if (!wan.l3_dev && !wan.wan_ip && !wan.gw_ip) {
+		probes = [];
+		for (let i = 0; i < length(targets); i++) {
+			let eff = targets[i].eff_proto;
+			push(probes, {
+				icmp_st: (eff == "both" || eff == "icmp") ? "DOWN" : "SKIP",
+				icmp_ms: 0.0,
+				ttl: 0,
+				udp_st: (eff == "both" || eff == "udp") ? "DOWN" : "SKIP",
+				udp_ms: 0.0,
+				udp_detail: (eff == "both" || eff == "udp") ? "WAN_DOWN" : "SKIP"
+			});
+		}
+	} else {
+		probes = run_multi_probes(targets, wan.l3_dev, now);
+	}
 
 	let any_issue = false, gw_down = false, udp_only_issue = false, route_shift_tick = false;
 	let anchor_total = 0, anchor_down = 0, custom_down = 0;
@@ -1445,7 +1568,9 @@ collect_tick = function() {
 
 	// Incident state machine
 	if (verdict_code != "HEALTHY") {
-		refresh_wan_and_sqm();
+		let mono_now = clock(true)[0];
+		if (!open_inc || (mono_now - last_wan_refresh_mono) >= 5)
+			refresh_wan_and_sqm();
 		let wan_snap = sprintf("↓%s / ↑%s Mbps", wan_rx_s, wan_tx_s);
 		if (open_inc) {
 			let cur_dur = now - open_inc.start_ts + 1;

@@ -82,10 +82,13 @@ case "${INTERFACE}:${DEVICE}" in
 		if [ -f "${lib_dir}/serialized-job.sh" ]; then
 			. "${lib_dir}/serialized-job.sh"
 			mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+			_iface_safe="$(printf '%s' "${INTERFACE:-wan}" | tr -cd 'A-Za-z0-9_.-')"
+			[ -n "$_iface_safe" ] || _iface_safe="wan"
+			_pppoe_job="${root_prefix}/tmp/ark-hardware-tune-pppoe-${_iface_safe}"
 			if [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
-				ark_serialized_job "${root_prefix}/tmp/ark-hardware-tune" _ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 || true
+				ark_serialized_job "$_pppoe_job" _ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 || true
 			else
-				ark_serialized_job "${root_prefix}/tmp/ark-hardware-tune" _ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 &
+				ark_serialized_job "$_pppoe_job" _ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 &
 			fi
 		else
 			if [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
@@ -100,8 +103,8 @@ case "${INTERFACE}:${DEVICE}" in
 esac
 
 # Verifica se a sintonia esta habilitada no sistema
-[ -x /etc/init.d/ark-hardware-tune ] || exit 0
+[ -x "${root_prefix}/etc/init.d/ark-hardware-tune" ] || exit 0
 
 # Inicia em background silencioso
-/etc/init.d/ark-hardware-tune start >/dev/null 2>&1 &
+"${root_prefix}/etc/init.d/ark-hardware-tune" start >/dev/null 2>&1 &
 exit 0

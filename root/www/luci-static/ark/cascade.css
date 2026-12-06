@@ -470,8 +470,8 @@ table .ifacebadge,
 	position: relative !important;
 	cursor: help !important;
 }
-.cbi-tooltip,
-.cbi-tooltip.ifacebadge {
+.cbi-tooltip-container .cbi-tooltip,
+.cbi-tooltip-container .cbi-tooltip.ifacebadge {
 	display: none !important;
 	position: absolute !important;
 	z-index: 9999 !important;
@@ -496,8 +496,8 @@ table .ifacebadge,
 	pointer-events: none !important;
 	transition: opacity 0.15s ease, transform 0.15s ease !important;
 }
-.cbi-tooltip::after,
-.cbi-tooltip.ifacebadge::after {
+.cbi-tooltip-container .cbi-tooltip::after,
+.cbi-tooltip-container .cbi-tooltip.ifacebadge::after {
 	content: '' !important;
 	position: absolute !important;
 	top: 100% !important;
@@ -507,11 +507,11 @@ table .ifacebadge,
 	border-style: solid !important;
 	border-color: #334155 transparent transparent transparent !important;
 }
-.cbi-tooltip.left {
+.cbi-tooltip-container .cbi-tooltip.left {
 	left: 0 !important;
 	transform: translateY(4px) !important;
 }
-.cbi-tooltip.left::after {
+.cbi-tooltip-container .cbi-tooltip.left::after {
 	left: 20px !important;
 	transform: none !important;
 }
@@ -526,6 +526,37 @@ table .ifacebadge,
 .cbi-tooltip-container:hover > .cbi-tooltip.left,
 .cbi-tooltip-container:focus-within > .cbi-tooltip.left {
 	transform: translateY(0) !important;
+}
+/* Global LuCI.ui.showTooltip() popover (form validation & [data-tooltip]) */
+body > .cbi-tooltip {
+	display: block;
+	position: absolute;
+	z-index: 2147483000;
+	top: -1000px;
+	left: -1000px;
+	bottom: auto;
+	transform: none;
+	background: #0f172a;
+	border: 1px solid #334155;
+	color: #e2e8f0;
+	box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.7);
+	padding: 6px 10px;
+	border-radius: 8px;
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 1.4;
+	white-space: pre-wrap;
+	max-width: min(360px, calc(100vw - 24px));
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.25s ease-out;
+}
+body > .cbi-tooltip.error {
+	border-color: #ef4444;
+	color: #fecaca;
+}
+body > .cbi-tooltip::after {
+	display: none;
 }
 .cbi-tooltip span.nowrap {
 	display: block !important;
@@ -3838,4 +3869,15 @@ body[data-page="admin-status-processes"] .table td[data-title="Command"]:active 
 	white-space: normal !important;
 	word-break: break-all !important;
 	max-width: none !important;
+}
+
+/* 25. LuCI CBI Hidden Submit Input (replaces colliding cbi/header.htm override) */
+form[name="cbi"] input[type="submit"].hidden {
+	display: none !important;
+	position: absolute;
+	left: -99999px;
+	width: 0;
+	height: 0;
+	opacity: 0;
+	pointer-events: none;
 }

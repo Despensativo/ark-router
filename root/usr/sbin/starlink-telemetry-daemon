@@ -6,10 +6,11 @@
 set -u
 
 CONF="starlink_telemetry"
-RAM_DIR="/tmp/starlink_telemetry"
-FLASH_DIR="/etc/starlink_history"
-LOCK_DIR="/tmp/ark_starlink_telemetry.lock"
-PID_FILE="/var/run/starlink-telemetry.pid"
+RAM_DIR="${ARK_STARLINK_RAM_DIR:-${ARK_ROOT:-}/tmp/starlink_telemetry}"
+FLASH_DIR="${ARK_STARLINK_FLASH_DIR:-${ARK_ROOT:-}/etc/starlink_history}"
+LOCK_DIR="${ARK_ROOT:-}/tmp/ark_starlink_telemetry.lock"
+FLUSH_LOCK_DIR="${ARK_ROOT:-}/tmp/ark_starlink_flush.lock"
+PID_FILE="${ARK_ROOT:-}/var/run/starlink-telemetry.pid"
 LAST_EPOCH_FILE="${FLASH_DIR}/.last_email_epoch"
 
 log() {
@@ -57,23 +58,54 @@ probe_starlink_grpc() {
 	local port="$1"
 	local dev="$2"
 	local iface="$3"
+	local helper="${ARK_STARLINK_TELEMETRY_BIN:-${ARK_ROOT:-}/usr/libexec/ark-starlink-telemetry}"
+	[ -n "$port" ] || port="9201"
 
 	[ -n "$dev" ] || return 1
 	# Teste ultra-rápido (1 pacote, 1s) para saber se a antena responde em 192.168.100.1
 	ping -c 1 -W 1 -I "$dev" 192.168.100.1 >/dev/null 2>&1 || return 1
 
-	if [ -x /usr/libexec/ark-starlink-telemetry ]; then
+	if [ -x "$helper" ]; then
 		local res
-		res="$(/usr/libexec/ark-starlink-telemetry query "$iface" 2>/dev/null || true)"
+		res="$("$helper" query "$iface" 2>/dev/null || true)"
 		if [ -n "$res" ] && printf '%s' "$res" | grep -q '"state"'; then
-			local lat loss obstr
-			lat="$(printf '%s' "$res" | jsonfilter -e '@.pop_ping_latency_ms' 2>/dev/null || printf '25.0')"
-			loss="$(printf '%s' "$res" | jsonfilter -e '@.pop_ping_drop_rate' 2>/dev/null || printf '0.0')"
-			obstr="$(printf '%s' "$res" | jsonfilter -e '@.fraction_obstruction' 2>/dev/null || printf '0.0')"
-			# gRPC retorna pop_ping_drop_rate e fraction_obstruction em fracao (0.0..1.0); normaliza para percentual (0..100)
-			loss="$(awk -v v="${loss:-0.0}" 'BEGIN { if (v > 0 && v <= 1.0) v = v * 100.0; printf "%.2f", v + 0 }')"
-			obstr="$(awk -v v="${obstr:-0.0}" 'BEGIN { if (v > 0 && v <= 1.0) v = v * 100.0; printf "%.2f", v + 0 }')"
-			printf 'UP|%s|%s|%s|OK\n' "${lat:-25.0}" "${loss:-0.0}" "${obstr:-0.0}"
+			local lat loss loss_is_frac obstr
+			# Campos reais emitidos por starlink-dish (latency_ms, drop_rate, fraction_obstructed),
+			# com fallback opcional para aliases protobuf legados quando presentes.
+			lat="$(printf '%s' "$res" | jsonfilter -e '@.latency_ms' 2>/dev/null | head -n 1)"
+			[ -n "$lat" ] || lat="$(printf '%s' "$res" | jsonfilter -e '@.pop_ping_latency_ms' 2>/dev/null | head -n 1)"
+
+			loss_is_frac=0
+			loss="$(printf '%s' "$res" | jsonfilter -e '@.drop_rate' 2>/dev/null | head -n 1)"
+			if [ -z "$loss" ]; then
+				loss="$(printf '%s' "$res" | jsonfilter -e '@.pop_ping_drop_rate' 2>/dev/null | head -n 1)"
+				[ -n "$loss" ] && loss_is_frac=1
+			fi
+
+			obstr="$(printf '%s' "$res" | jsonfilter -e '@.fraction_obstructed' 2>/dev/null | head -n 1)"
+			[ -n "$obstr" ] || obstr="$(printf '%s' "$res" | jsonfilter -e '@.fraction_obstruction' 2>/dev/null | head -n 1)"
+
+			# Nunca fabricar valores fixos falsos (25.0 ms / 0.00%) quando os campos reais estiverem ausentes
+			if [ -z "$lat" ] || ! printf '%s' "$lat" | grep -Eq '^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$'; then
+				return 1
+			fi
+			if [ -z "$loss" ] || ! printf '%s' "$loss" | grep -Eq '^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$'; then
+				return 1
+			fi
+			if [ -z "$obstr" ] || ! printf '%s' "$obstr" | grep -Eq '^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$'; then
+				return 1
+			fi
+
+			# pop_ping_drop_rate (legado protobuf) e fraction_obstructed vêm em fração (0.0..1.0);
+			# drop_rate do binário starlink-dish já vem em percentual (0..100).
+			if [ "$loss_is_frac" -eq 1 ]; then
+				loss="$(awk -v v="$loss" 'BEGIN { v = v + 0; if (v > 0 && v <= 1.0) v = v * 100.0; printf "%.2f", v }')"
+			else
+				loss="$(awk -v v="$loss" 'BEGIN { printf "%.2f", v + 0 }')"
+			fi
+			obstr="$(awk -v v="$obstr" 'BEGIN { v = v + 0; if (v > 0 && v <= 1.0) v = v * 100.0; printf "%.2f", v }')"
+			lat="$(awk -v v="$lat" 'BEGIN { printf "%.2f", v + 0 }')"
+			printf 'UP|%s|%s|%s|OK\n' "$lat" "$loss" "$obstr"
 			return 0
 		fi
 	fi
@@ -155,29 +187,106 @@ check_startup_backlog() {
 	fi
 }
 
+_flush_acquire_lock() {
+	local waited=0 owner="" cur_owner=""
+	mkdir -p "$(dirname "$FLUSH_LOCK_DIR")" 2>/dev/null || true
+	while ! mkdir "$FLUSH_LOCK_DIR" 2>/dev/null; do
+		owner=""
+		[ -r "$FLUSH_LOCK_DIR/pid" ] && read -r owner < "$FLUSH_LOCK_DIR/pid" 2>/dev/null || true
+		case "$owner" in
+			''|0|*[!0-9]*) ;;
+			*)
+				if ! kill -0 "$owner" 2>/dev/null; then
+					if mkdir "$FLUSH_LOCK_DIR/reap" 2>/dev/null; then
+						cur_owner=""
+						[ -r "$FLUSH_LOCK_DIR/pid" ] && read -r cur_owner < "$FLUSH_LOCK_DIR/pid" 2>/dev/null || true
+						if [ "$cur_owner" = "$owner" ] && ! kill -0 "$cur_owner" 2>/dev/null; then
+							rm -f "$FLUSH_LOCK_DIR/pid" 2>/dev/null || true
+							rmdir "$FLUSH_LOCK_DIR/reap" 2>/dev/null || true
+							rmdir "$FLUSH_LOCK_DIR" 2>/dev/null || true
+							continue
+						fi
+						rmdir "$FLUSH_LOCK_DIR/reap" 2>/dev/null || true
+					fi
+				fi
+				;;
+		esac
+		[ "$waited" -lt 10 ] || return 1
+		sleep 1
+		waited=$((waited + 1))
+	done
+	if ! printf '%s\n' "$$" > "$FLUSH_LOCK_DIR/pid"; then
+		rm -f "$FLUSH_LOCK_DIR/pid" 2>/dev/null || true
+		rmdir "$FLUSH_LOCK_DIR" 2>/dev/null || true
+		return 1
+	fi
+	return 0
+}
+
+_flush_release_lock() {
+	local owner=""
+	[ -r "$FLUSH_LOCK_DIR/pid" ] && read -r owner < "$FLUSH_LOCK_DIR/pid" 2>/dev/null || true
+	if [ "$owner" = "$$" ]; then
+		rm -f "$FLUSH_LOCK_DIR/pid" 2>/dev/null || true
+		rmdir "$FLUSH_LOCK_DIR" 2>/dev/null || true
+	fi
+}
+
 flush_ram_to_flash() {
 	local cur_hour="$1"
-	local free_overlay_kb
-	free_overlay_kb="$(df -k /overlay 2>/dev/null | awk 'NR==2 {print $4}')"
+	local free_overlay_kb=""
+	if [ -z "${ARK_ROOT:-}" ]; then
+		free_overlay_kb="$(df -k /overlay 2>/dev/null | awk 'NR==2 {print $4}')"
+	elif [ -d "${ARK_ROOT}/overlay" ]; then
+		free_overlay_kb="$(df -k "${ARK_ROOT}/overlay" 2>/dev/null | awk 'NR==2 {print $4}')"
+	fi
 	if [ -n "$free_overlay_kb" ] && [ "$free_overlay_kb" -le 1024 ] 2>/dev/null; then
 		log "AVISO: Menos de 1MB livre na flash (/overlay). Gravacao de historico em disco suspensa para evitar esgotamento."
 		return 0
 	fi
+	_flush_acquire_lock || {
+		log "AVISO: Outro flush de telemetria Starlink já está em andamento; aguardando próxima janela."
+		return 0
+	}
 	mkdir -p "$FLASH_DIR"
 
+	local csv base staged target tmp_gz
 	for csv in "$RAM_DIR"/active_*.csv; do
 		[ -f "$csv" ] || continue
-		local base
 		base="$(basename "$csv" .csv)"
 		# Se for a hora atual e não for chamada final de encerramento, não rotaciona ainda
 		if [ -n "$cur_hour" ] && [ "$base" = "active_${cur_hour}" ]; then
 			continue
 		fi
 		if [ -s "$csv" ]; then
-			local target="${FLASH_DIR}/${base#active_}.csv.gz"
-			gzip -c "$csv" > "${target}.tmp" && mv -f "${target}.tmp" "$target"
-			rm -f "$csv"
-			log "Hora $base compactada para flash: $target"
+			staged="${csv}.flushing.$$"
+			mv -f "$csv" "$staged" 2>/dev/null || continue
+			target="${FLASH_DIR}/${base#active_}.csv.gz"
+			tmp_gz="${target}.tmp.$$"
+			if [ -s "$target" ]; then
+				# L5B-P0-302: Merge atômico com histórico já salvo na mesma hora (nunca sobrescrever minutos anteriores).
+				if { gzip -dc "$target" 2>/dev/null || true; cat "$staged" 2>/dev/null || true; } \
+					| awk '
+						NR == 1 { print; if ($0 ~ /^timestamp/) hdr = $0; next }
+						hdr != "" && $0 == hdr { next }
+						!seen[$0]++ { print }
+					' | gzip -c > "$tmp_gz" && [ -s "$tmp_gz" ] && mv -f "$tmp_gz" "$target"; then
+					rm -f "$staged"
+					log "Hora $base mesclada e compactada para flash: $target"
+				else
+					rm -f "$tmp_gz" 2>/dev/null || true
+					# Preserva dados em RAM em caso de erro de disco
+					[ -f "$csv" ] || mv -f "$staged" "$csv" 2>/dev/null || true
+				fi
+			else
+				if gzip -c "$staged" > "$tmp_gz" && [ -s "$tmp_gz" ] && mv -f "$tmp_gz" "$target"; then
+					rm -f "$staged"
+					log "Hora $base compactada para flash: $target"
+				else
+					rm -f "$tmp_gz" 2>/dev/null || true
+					[ -f "$csv" ] || mv -f "$staged" "$csv" 2>/dev/null || true
+				fi
+			fi
 		else
 			rm -f "$csv"
 		fi
@@ -205,9 +314,11 @@ flush_ram_to_flash() {
 			log "Purge de histórico antigo (>25h preservadas em e-mail): $old_file"
 		done
 	fi
+	_flush_release_lock
 }
 
 on_exit() {
+	trap - INT TERM HUP EXIT
 	log "Encerrando coletor de telemetria e sincronizando buffer para a flash..."
 	flush_ram_to_flash ""
 	rm -f "$PID_FILE"
@@ -283,7 +394,11 @@ daemon_run() {
 			if [ -n "$last_hour" ] && [ "$last_hour" != "$now_hour" ]; then
 				flush_ram_to_flash "$now_hour"
 				if [ -x /usr/sbin/starlink-telemetry-mailer ]; then
-					/usr/sbin/starlink-telemetry-mailer check-and-send </dev/null >/dev/null 2>&1 &
+					local _em_int
+					_em_int="$(uci -q get "${CONF}.email.email_interval" 2>/dev/null || printf '24')"
+					if [ "$_em_int" -gt 0 ] 2>/dev/null; then
+						/usr/sbin/starlink-telemetry-mailer check-and-send </dev/null >/dev/null 2>&1 &
+					fi
 				fi
 			fi
 			last_hour="$now_hour"
@@ -435,9 +550,11 @@ daemon_status() {
 EOF
 }
 
-case "${1:-run}" in
-	run) daemon_run ;;
-	status) daemon_status ;;
-	flush) flush_ram_to_flash "" ;;
-	*) echo "Uso: $0 {run|status|flush}" >&2; exit 1 ;;
-esac
+if [ "${ARK_STARLINK_DAEMON_LIB_ONLY:-0}" != "1" ]; then
+	case "${1:-run}" in
+		run) daemon_run ;;
+		status) daemon_status ;;
+		flush) flush_ram_to_flash "" ;;
+		*) echo "Uso: $0 {run|status|flush}" >&2; exit 1 ;;
+	esac
+fi

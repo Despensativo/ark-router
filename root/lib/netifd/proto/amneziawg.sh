@@ -5,8 +5,10 @@
 
 # shellcheck disable=SC1091,SC3003,SC3043
 
-WG=/usr/bin/awg
-[ -x "$WG" ] || WG=/usr/bin/wg
+if [ -z "${WG:-}" ]; then
+	WG=/usr/bin/awg
+	[ -x "$WG" ] || WG=/usr/bin/wg
+fi
 
 [ -n "$INCLUDE_ONLY" ] || {
 	. /lib/functions.sh
@@ -24,10 +26,10 @@ proto_amneziawg_init_config() {
 	proto_config_add_int "awg_jmax"
 	proto_config_add_int "awg_s1"
 	proto_config_add_int "awg_s2"
-	proto_config_add_int "awg_h1"
-	proto_config_add_int "awg_h2"
-	proto_config_add_int "awg_h3"
-	proto_config_add_int "awg_h4"
+	proto_config_add_string "awg_h1"
+	proto_config_add_string "awg_h2"
+	proto_config_add_string "awg_h3"
+	proto_config_add_string "awg_h4"
 	available=1
 	no_proto_task=1
 }
@@ -124,11 +126,11 @@ ensure_key_is_generated() {
 
 proto_amneziawg_setup() {
 	local config="$1"
-	local wg_dir="/tmp/wireguard"
+	local wg_dir="${ARK_ROOT:-}/tmp/wireguard"
 	local wg_cfg="${wg_dir}/${config}"
 	local private_key listen_port addresses mtu fwmark ip6prefix nohostroute tunlink
 	local awg_jc awg_jmin awg_jmax awg_s1 awg_s2 awg_h1 awg_h2 awg_h3 awg_h4
-	local dev_type WG_RETURN address prefix
+	local dev_type WG_RETURN address prefix is_awg_tool=0 has_awg_params=0
 
 	ensure_key_is_generated "${config}"
 
@@ -152,6 +154,27 @@ proto_amneziawg_setup() {
 	config_get awg_h3 "${config}" "awg_h3"
 	config_get awg_h4 "${config}" "awg_h4"
 
+	case "${WG}" in
+		*/awg|awg)
+			if [ -x "${WG}" ] || command -v "${WG}" >/dev/null 2>&1; then
+				is_awg_tool=1
+			fi
+			;;
+	esac
+	if [ -n "${awg_jc}" ] || [ -n "${awg_jmin}" ] || [ -n "${awg_jmax}" ] || \
+	   [ -n "${awg_s1}" ] || [ -n "${awg_s2}" ] || \
+	   [ -n "${awg_h1}" ] || [ -n "${awg_h2}" ] || [ -n "${awg_h3}" ] || [ -n "${awg_h4}" ]; then
+		has_awg_params=1
+	fi
+
+	# L5A-P0-13: /usr/bin/wg nao aceita Jc/Jmin/Jmax/S1/S2/H1..H4. Se ofuscacao AWG estiver configurada sem awg, falhar explicitamente sem criar netdev orfao.
+	if [ "${has_awg_params}" -eq 1 ] && [ "${is_awg_tool}" -eq 0 ]; then
+		logger -t "amneziawg" "error: AmneziaWG obfuscation configured on ${config}, but awg binary is missing (WG=${WG})"
+		command -v proto_notify_error >/dev/null 2>&1 && proto_notify_error "${config}" "AMNEZIAWG_BINARY_MISSING"
+		proto_setup_failed "${config}"
+		return 1
+	fi
+
 	if proto_amneziawg_is_kernel_mode; then
 		dev_type="amneziawg"
 		[ -e /sys/module/amneziawg ] || dev_type="wireguard"
@@ -160,7 +183,7 @@ proto_amneziawg_setup() {
 		ip link add dev "${config}" type "$dev_type" 2>/dev/null || ip link add dev "${config}" type wireguard 2>/dev/null || true
 	else
 		logger -t "amneziawg" "info: using user-space implementation for ${WG}"
-		rm -f "/var/run/amneziawg/${config}.sock" "/var/run/wireguard/${config}.sock"
+		rm -f "${ARK_ROOT:-}/var/run/amneziawg/${config}.sock" "${ARK_ROOT:-}/var/run/wireguard/${config}.sock"
 		if command -v "${WG_QUICK_USERSPACE_IMPLEMENTATION:-amneziawg-go}" >/dev/null 2>&1; then
 			"${WG_QUICK_USERSPACE_IMPLEMENTATION:-amneziawg-go}" "${config}"
 		else
@@ -177,27 +200,31 @@ proto_amneziawg_setup() {
 	[ -n "${listen_port}" ] && printf 'ListenPort=%s\n' "${listen_port}" >> "${wg_cfg}"
 	[ -n "${fwmark}" ] && printf 'FwMark=%s\n' "${fwmark}" >> "${wg_cfg}"
 
-	# Parâmetros de Ofuscação Anti-DPI (AmneziaWG)
-	[ -n "${awg_jc}" ] && printf 'Jc = %s\n' "${awg_jc}" >> "${wg_cfg}"
-	[ -n "${awg_jmin}" ] && printf 'Jmin = %s\n' "${awg_jmin}" >> "${wg_cfg}"
-	[ -n "${awg_jmax}" ] && printf 'Jmax = %s\n' "${awg_jmax}" >> "${wg_cfg}"
-	[ -n "${awg_s1}" ] && printf 'S1 = %s\n' "${awg_s1}" >> "${wg_cfg}"
-	[ -n "${awg_s2}" ] && printf 'S2 = %s\n' "${awg_s2}" >> "${wg_cfg}"
-	[ -n "${awg_h1}" ] && printf 'H1 = %s\n' "${awg_h1}" >> "${wg_cfg}"
-	[ -n "${awg_h2}" ] && printf 'H2 = %s\n' "${awg_h2}" >> "${wg_cfg}"
-	[ -n "${awg_h3}" ] && printf 'H3 = %s\n' "${awg_h3}" >> "${wg_cfg}"
-	[ -n "${awg_h4}" ] && printf 'H4 = %s\n' "${awg_h4}" >> "${wg_cfg}"
+	# Parâmetros de Ofuscação Anti-DPI (AmneziaWG) — somente emitidos quando usando binario awg
+	if [ "${is_awg_tool}" -eq 1 ]; then
+		[ -n "${awg_jc}" ] && printf 'Jc = %s\n' "${awg_jc}" >> "${wg_cfg}"
+		[ -n "${awg_jmin}" ] && printf 'Jmin = %s\n' "${awg_jmin}" >> "${wg_cfg}"
+		[ -n "${awg_jmax}" ] && printf 'Jmax = %s\n' "${awg_jmax}" >> "${wg_cfg}"
+		[ -n "${awg_s1}" ] && printf 'S1 = %s\n' "${awg_s1}" >> "${wg_cfg}"
+		[ -n "${awg_s2}" ] && printf 'S2 = %s\n' "${awg_s2}" >> "${wg_cfg}"
+		[ -n "${awg_h1}" ] && printf 'H1 = %s\n' "${awg_h1}" >> "${wg_cfg}"
+		[ -n "${awg_h2}" ] && printf 'H2 = %s\n' "${awg_h2}" >> "${wg_cfg}"
+		[ -n "${awg_h3}" ] && printf 'H3 = %s\n' "${awg_h3}" >> "${wg_cfg}"
+		[ -n "${awg_h4}" ] && printf 'H4 = %s\n' "${awg_h4}" >> "${wg_cfg}"
+	fi
 
 	config_foreach proto_amneziawg_setup_peer "amneziawg_${config}"
 	config_foreach proto_amneziawg_setup_peer "wireguard_${config}"
 
-	# Aplica configuração via awg (ou wg em fallback)
-	${WG} setconf "${config}" "${wg_cfg}"
+	# Aplica configuração via awg (ou wg em fallback sem parametros AWG)
+	"${WG}" setconf "${config}" "${wg_cfg}"
 	WG_RETURN=$?
 	rm -f "${wg_cfg}"
 
-	if [ ${WG_RETURN} -ne 0 ]; then
-		sleep 2
+	if [ "${WG_RETURN}" -ne 0 ]; then
+		ip link del dev "${config}" >/dev/null 2>&1 || true
+		rm -f "${ARK_ROOT:-}/var/run/amneziawg/${config}.sock" "${ARK_ROOT:-}/var/run/wireguard/${config}.sock" 2>/dev/null || true
+		[ -z "${ARK_ROOT:-}" ] && sleep 2
 		proto_setup_failed "${config}"
 		return 1
 	fi

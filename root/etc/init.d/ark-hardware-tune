@@ -13,29 +13,14 @@ ark_tune_preserve_root() {
 }
 
 boot() {
+	# F0-P1-03: Executar PADT flush em background para nao bloquear rcS por 10s * N com cabo WAN desconectado
 	if [ -z "${ARK_ROOT:-}" ] && [ -x /usr/sbin/ark-pppoe-padt ]; then
-		/usr/sbin/ark-pppoe-padt flush >/dev/null 2>&1 || true
+		/usr/sbin/ark-pppoe-padt flush </dev/null >/dev/null 2>&1 &
 	fi
 	start
 }
 
-ark_calculate_rps_mask() {
-	local cores="$1"
-	[ -z "$cores" ] || [ "$cores" -lt 1 ] 2>/dev/null && cores=1
-
-	awk -v cores="$cores" 'BEGIN {
-		full_f = int(cores / 4);
-		rem = cores % 4;
-		prefix = "";
-		if (rem == 1) prefix = "1";
-		else if (rem == 2) prefix = "3";
-		else if (rem == 3) prefix = "7";
-		mask = prefix;
-		for (i = 0; i < full_f; i++) mask = mask "f";
-		if (mask == "") mask = "1";
-		print mask;
-	}' 2>/dev/null || echo "f"
-}
+# ark_calculate_rps_mask() e fornecida por /usr/lib/ark/common.sh (sem duplicacao)
 
 ark_tune_irq_affinity() {
 	local cores="$1"
@@ -68,9 +53,21 @@ ark_tune_tcp_stack() {
 	sysctl -q -w net.ipv4.tcp_fastopen=3 2>/dev/null || true
 
 	# 2. Anti-Bufferbloat no Socket Local do Host (Google BBR / TSQ RFC optimization)
-	# Impede acumulo excessivo de dados na fila de escrita do socket (latencia DoH e VPN < 1ms)
+	# L2-P1-106: Preservar tcp_limit_output_bytes >= 1048576 (default Linux 6.6/6.12) em tiers mid/high/ultra
+	# para nao estrangular TSO/GSO Gigabit+; reduzir para 262144 apenas em Low-Spec (<= 192 MiB RAM).
+	local cur_tsq=0 target_tsq=1048576
+	case "$mem_kb" in ''|*[!0-9]*) mem_kb=0 ;; esac
+	if [ "$mem_kb" -gt 0 ] && [ "$mem_kb" -le 196608 ] 2>/dev/null; then
+		target_tsq=262144
+	else
+		if [ -r "${ARK_ROOT:-}/proc/sys/net/ipv4/tcp_limit_output_bytes" ]; then
+			read -r cur_tsq < "${ARK_ROOT:-}/proc/sys/net/ipv4/tcp_limit_output_bytes" 2>/dev/null || cur_tsq=0
+		fi
+		case "$cur_tsq" in ''|*[!0-9]*) cur_tsq=0 ;; esac
+		[ "$cur_tsq" -gt "$target_tsq" ] && target_tsq="$cur_tsq"
+	fi
 	sysctl -q -w net.ipv4.tcp_notsent_lowat=16384 2>/dev/null || true
-	sysctl -q -w net.ipv4.tcp_limit_output_bytes=262144 2>/dev/null || true
+	sysctl -q -w "net.ipv4.tcp_limit_output_bytes=$target_tsq" 2>/dev/null || true
 	sysctl -q -w net.ipv4.tcp_pacing_ss_ratio=150 2>/dev/null || true
 
 	# 3. Autotuning e janelas TCP adaptadas
@@ -85,10 +82,12 @@ ark_tune_tcp_stack() {
 	sysctl -q -w net.ipv4.tcp_mtu_probing=1 2>/dev/null || true
 	sysctl -q -w net.ipv4.tcp_base_mss=1024 2>/dev/null || true
 
-	# 5. RFC 4787 NAT Flowtable Timeouts & Conntrack Accounting (necessario para ct bytes no DSCP dinamico)
+	# 5. Flowtable Aging & Conntrack Accounting (necessario para ct bytes no DSCP dinamico)
+	# Manter nf_flowtable_udp_timeout (60s) estritamente < nf_conntrack_udp_timeout_stream (120s)
+	# evitando timeout = 120 - 180 -> 0 em flow_offload_fixup_ct(), e TCP aging <= 300s (L2-P0-103)
 	sysctl -q -w net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
-	sysctl -q -w net.netfilter.nf_flowtable_udp_timeout=180 2>/dev/null || true
-	sysctl -q -w net.netfilter.nf_flowtable_tcp_timeout=1800 2>/dev/null || true
+	sysctl -q -w net.netfilter.nf_flowtable_udp_timeout=60 2>/dev/null || true
+	sysctl -q -w net.netfilter.nf_flowtable_tcp_timeout=300 2>/dev/null || true
 
 	# 6. Ativacao Segura do BBR: Somente se o modulo kmod-tcp-bbr estiver instalado e suportado
 	# Se nao estiver presente ou falhar no carregamento, mantem o padrao do kernel (ex: cubic) com zero erros
@@ -157,10 +156,19 @@ ark_hardware_tune_apply() {
 			;;
 	esac
 
-	local cpu_cores="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)"
+	local cpu_cores mem_total_kb rps_mask
+	if [ -r "${ARK_ROOT:-}/proc/cpuinfo" ]; then
+		cpu_cores="$(grep -c '^processor' "${ARK_ROOT:-}/proc/cpuinfo" 2>/dev/null || echo 1)"
+	else
+		cpu_cores="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)"
+	fi
 	[ "$cpu_cores" -lt 1 ] 2>/dev/null && cpu_cores=1
-	local mem_total_kb="$(awk '/MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 131072)"
-	local rps_mask="$(ark_calculate_rps_mask "$cpu_cores")"
+	if [ -r "${ARK_ROOT:-}/proc/meminfo" ]; then
+		mem_total_kb="$(awk '/MemTotal:/ {print $2; exit}' "${ARK_ROOT:-}/proc/meminfo" 2>/dev/null || echo 131072)"
+	else
+		mem_total_kb="$(awk '/MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 131072)"
+	fi
+	rps_mask="$(ark_calculate_rps_mask "$cpu_cores")"
 
 	logger -t ark-hardware-tune "Iniciando calibracao de hardware: ${cpu_cores} CPUs (RPS Mask: ${rps_mask}), $((mem_total_kb / 1024)) MB RAM."
 
@@ -226,7 +234,6 @@ ark_hardware_tune_apply() {
 	local qdisc_mem="64Mb"
 	local qdisc_limit=10240
 	local qdisc_ecn="ecn"
-	local subq_list="1 2 3 4 5 6 7 8 9 a b c d e f 10"
 	local backlog=10000
 	local budget=1200
 	local uhttpd_conns=150
@@ -243,8 +250,7 @@ ark_hardware_tune_apply() {
 		tcp_buf=1048576
 		qdisc_mem="2Mb"
 		qdisc_limit=1024
-		qdisc_ecn=""
-		subq_list=""
+		qdisc_ecn="noecn"
 		logger -t ark-hardware-tune "Aplicando Eixo RAM Low-Spec (Economia de RAM & CPU mono-core, Latency: ${ARK_LAT_MODE})."
 	elif [ "$mem_total_kb" -le 524288 ]; then
 		ram_tier="mid"
@@ -282,7 +288,6 @@ ark_hardware_tune_apply() {
 		tcp_buf=16777216
 		qdisc_mem="64Mb"
 		qdisc_limit=10240
-		subq_list="1 2 3 4 5 6 7 8 9 a b c d e f 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 20"
 		if [ "$mem_total_kb" -ge 3670016 ]; then
 			tcp_buf=33554432
 			qdisc_limit=20480
@@ -316,38 +321,74 @@ ark_hardware_tune_apply() {
 	# RFS desativado em roteadores para preservar ordenacao estrita de pacotes TCP encaminhados ao Wi-Fi
 	sysctl -q -w net.core.rps_sock_flow_entries=0 2>/dev/null || true
 
-	# Regras de DSCP em Low-Spec/fw3 legado: fw4 usa /etc/nftables.d/15-ark-dscp-priority.nft
-	if [ "$ram_tier" = "low" ]; then
-		if command -v is_fw4 >/dev/null 2>&1 && is_fw4; then
-			:
-		elif command -v is_fw3 >/dev/null 2>&1 && is_fw3 && command -v iptables >/dev/null 2>&1; then
-			iptables -t mangle -C PREROUTING ! -i br-lan ! -i lo -j DSCP --set-dscp 0 >/dev/null 2>&1 || \
-			iptables -t mangle -A PREROUTING ! -i br-lan ! -i lo -j DSCP --set-dscp 0 2>/dev/null || true
-			iptables -t mangle -C PREROUTING -p icmp -j DSCP --set-dscp-class cs6 >/dev/null 2>&1 || \
-			iptables -t mangle -A PREROUTING -p icmp -j DSCP --set-dscp-class cs6 2>/dev/null || true
-			iptables -t mangle -C PREROUTING -p udp --dport 53 -j DSCP --set-dscp-class cs6 >/dev/null 2>&1 || \
-			iptables -t mangle -A PREROUTING -p udp --dport 53 -j DSCP --set-dscp-class cs6 2>/dev/null || true
-			iptables -t mangle -C PREROUTING -p tcp --dport 53 -j DSCP --set-dscp-class cs6 >/dev/null 2>&1 || \
-			iptables -t mangle -A PREROUTING -p tcp --dport 53 -j DSCP --set-dscp-class cs6 2>/dev/null || true
-			iptables -t mangle -C PREROUTING -p udp --dport 123 -j DSCP --set-dscp-class cs6 >/dev/null 2>&1 || \
-			iptables -t mangle -A PREROUTING -p udp --dport 123 -j DSCP --set-dscp-class cs6 2>/dev/null || true
-			iptables -t mangle -C PREROUTING -p tcp --tcp-flags SYN,RST,FIN SYN -j DSCP --set-dscp-class cs5 >/dev/null 2>&1 || \
-			iptables -t mangle -A PREROUTING -p tcp --tcp-flags SYN,RST,FIN SYN -j DSCP --set-dscp-class cs5 2>/dev/null || true
-			iptables -t mangle -C PREROUTING -p udp --dport 3478:3497 -j DSCP --set-dscp-class af41 >/dev/null 2>&1 || \
-			iptables -t mangle -A PREROUTING -p udp --dport 3478:3497 -j DSCP --set-dscp-class af41 2>/dev/null || true
-			iptables -t mangle -C PREROUTING -p udp --sport 3478:3497 -j DSCP --set-dscp-class af41 >/dev/null 2>&1 || \
-			iptables -t mangle -A PREROUTING -p udp --sport 3478:3497 -j DSCP --set-dscp-class af41 2>/dev/null || true
-			iptables -t mangle -C PREROUTING -p udp --dport 8801:8810 -j DSCP --set-dscp-class af41 >/dev/null 2>&1 || \
-			iptables -t mangle -A PREROUTING -p udp --dport 8801:8810 -j DSCP --set-dscp-class af41 2>/dev/null || true
-			iptables -t mangle -C PREROUTING -p udp --dport 50000:50100 -j DSCP --set-dscp-class cs4 >/dev/null 2>&1 || \
-			iptables -t mangle -A PREROUTING -p udp --dport 50000:50100 -j DSCP --set-dscp-class cs4 2>/dev/null || true
-			iptables -t mangle -C PREROUTING -p tcp --dport 6881:6889 -j DSCP --set-dscp-class cs1 >/dev/null 2>&1 || \
-			iptables -t mangle -A PREROUTING -p tcp --dport 6881:6889 -j DSCP --set-dscp-class cs1 2>/dev/null || true
-			iptables -t mangle -C PREROUTING -p udp --dport 6881:6889 -j DSCP --set-dscp-class cs1 >/dev/null 2>&1 || \
-			iptables -t mangle -A PREROUTING -p udp --dport 6881:6889 -j DSCP --set-dscp-class cs1 2>/dev/null || true
-			iptables -t mangle -C PREROUTING -i br-lan -p udp ! --dport 53 ! --dport 443 -m length --length 0:256 -m dscp --dscp 0 -j DSCP --set-dscp-class cs4 >/dev/null 2>&1 || \
-			iptables -t mangle -A PREROUTING -i br-lan -p udp ! --dport 53 ! --dport 443 -m length --length 0:256 -m dscp --dscp 0 -j DSCP --set-dscp-class cs4 2>/dev/null || true
+	# Regras de DSCP em fw3 legado (iptables + ip6tables + persistencia via fw3-resync.sh);
+	# fw4 usa exclusivamente /etc/nftables.d/15-ark-dscp-priority.nft
+	if command -v is_fw4 >/dev/null 2>&1 && is_fw4; then
+		local _fw_clean_dir
+		_fw_clean_dir="$(command -v ark_fw_runtime_dir >/dev/null 2>&1 && ark_fw_runtime_dir || echo "${ARK_ROOT:-}/var/run/ark-fw")"
+		rm -f "${_fw_clean_dir}/ark-dscp-fw3.sh" "${_fw_clean_dir}/ark-dscp-fw3.sh.new" 2>/dev/null || true
+	elif command -v is_fw3 >/dev/null 2>&1 && is_fw3; then
+		local _fw3_dir _dscp_fw3 _dscp_new
+		_fw3_dir="$(command -v ark_fw_runtime_dir >/dev/null 2>&1 && ark_fw_runtime_dir || echo "${ARK_ROOT:-}/var/run/ark-fw")"
+		_dscp_fw3="${_fw3_dir}/ark-dscp-fw3.sh"
+		_dscp_new="${_dscp_fw3}.new"
+		mkdir -p "$_fw3_dir" 2>/dev/null || true
+		(umask 077; cat << 'EOF' > "$_dscp_new"
+#!/bin/sh
+# ARK Router - Baseline DSCP Wash & Priority (fw3 / iptables & ip6tables parity)
+[ -x /sbin/fw4 ] && exit 0
+command -v fw4 >/dev/null 2>&1 && exit 0
+command -v iptables >/dev/null 2>&1 || exit 0
+for _t in iptables ip6tables; do
+	command -v "$_t" >/dev/null 2>&1 || continue
+	_icmp_proto="icmp"
+	[ "$_t" = "ip6tables" ] && _icmp_proto="icmpv6"
+	"$_t" -t mangle -D PREROUTING -j ARK_WAN_WASH 2>/dev/null || true
+	"$_t" -t mangle -N ARK_WAN_WASH 2>/dev/null || "$_t" -t mangle -F ARK_WAN_WASH 2>/dev/null || true
+	"$_t" -t mangle -A ARK_WAN_WASH -i br-+ -j RETURN 2>/dev/null || true
+	"$_t" -t mangle -A ARK_WAN_WASH -i lo -j RETURN 2>/dev/null || true
+	"$_t" -t mangle -A ARK_WAN_WASH -j DSCP --set-dscp 0 2>/dev/null || true
+	"$_t" -t mangle -I PREROUTING 1 -j ARK_WAN_WASH 2>/dev/null || true
+
+	"$_t" -t mangle -D PREROUTING -j ARK_DSCP_PRERO 2>/dev/null || true
+	"$_t" -t mangle -N ARK_DSCP_PRERO 2>/dev/null || "$_t" -t mangle -F ARK_DSCP_PRERO 2>/dev/null || true
+	"$_t" -t mangle -N ARK_UDP_LOWLAT 2>/dev/null || "$_t" -t mangle -F ARK_UDP_LOWLAT 2>/dev/null || true
+	"$_t" -t mangle -A ARK_UDP_LOWLAT -p udp --dport 53 -j RETURN 2>/dev/null || true
+	"$_t" -t mangle -A ARK_UDP_LOWLAT -p udp --dport 443 -j RETURN 2>/dev/null || true
+	"$_t" -t mangle -A ARK_UDP_LOWLAT -p udp --dport 67:68 -j RETURN 2>/dev/null || true
+	"$_t" -t mangle -A ARK_UDP_LOWLAT -p udp --dport 123 -j RETURN 2>/dev/null || true
+	"$_t" -t mangle -A ARK_UDP_LOWLAT -p udp --dport 546:547 -j RETURN 2>/dev/null || true
+	"$_t" -t mangle -A ARK_UDP_LOWLAT -p udp --dport 853 -j RETURN 2>/dev/null || true
+	"$_t" -t mangle -A ARK_UDP_LOWLAT -p udp --dport 5353 -j RETURN 2>/dev/null || true
+	"$_t" -t mangle -A ARK_UDP_LOWLAT -p udp -m length --length 0:256 -m dscp --dscp 0 -j DSCP --set-dscp-class cs4 2>/dev/null || true
+
+	"$_t" -t mangle -A ARK_DSCP_PRERO -p "$_icmp_proto" -m length --length 0:128 -j DSCP --set-dscp-class cs6 2>/dev/null || true
+	"$_t" -t mangle -A ARK_DSCP_PRERO -i br-+ -p udp --dport 53 -m length --length 0:512 -j DSCP --set-dscp-class cs6 2>/dev/null || true
+	"$_t" -t mangle -A ARK_DSCP_PRERO -i br-+ -p tcp --dport 53 -m length --length 0:512 -j DSCP --set-dscp-class cs6 2>/dev/null || true
+	"$_t" -t mangle -A ARK_DSCP_PRERO -p udp --dport 123 -m length --length 0:512 -j DSCP --set-dscp-class cs6 2>/dev/null || true
+	"$_t" -t mangle -A ARK_DSCP_PRERO -p tcp --tcp-flags SYN,RST,FIN SYN -m length --length 0:128 -j DSCP --set-dscp-class cs5 2>/dev/null || true
+	"$_t" -t mangle -A ARK_DSCP_PRERO -i br-+ -p udp --dport 3478:3497 -j DSCP --set-dscp-class af41 2>/dev/null || true
+	"$_t" -t mangle -A ARK_DSCP_PRERO -i br-+ -p udp --dport 8801:8810 -j DSCP --set-dscp-class af41 2>/dev/null || true
+	"$_t" -t mangle -A ARK_DSCP_PRERO -i br-+ -p udp --dport 50000:50100 -m length --length 0:256 -j DSCP --set-dscp-class cs4 2>/dev/null || true
+	"$_t" -t mangle -A ARK_DSCP_PRERO -p tcp --dport 6881:6889 -j DSCP --set-dscp-class cs1 2>/dev/null || true
+	"$_t" -t mangle -A ARK_DSCP_PRERO -p udp --dport 6881:6889 -j DSCP --set-dscp-class cs1 2>/dev/null || true
+	"$_t" -t mangle -A ARK_DSCP_PRERO -i br-+ -p udp -j ARK_UDP_LOWLAT 2>/dev/null || true
+	"$_t" -t mangle -A PREROUTING -j ARK_DSCP_PRERO 2>/dev/null || true
+done
+EOF
+		)
+		chmod 0700 "$_dscp_new" 2>/dev/null || true
+		mv -f "$_dscp_new" "$_dscp_fw3" 2>/dev/null || true
+		if command -v _ark_ensure_fw3_resync_include >/dev/null 2>&1; then
+			_ark_ensure_fw3_resync_include
+		elif [ -f "${ARK_ROOT:-}/etc/config/firewall" ] && [ "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get firewall.ark_fw3_resync.path 2>/dev/null || true)" != "/usr/lib/ark/fw3-resync.sh" ]; then
+			uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set firewall.ark_fw3_resync='include'
+			uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set firewall.ark_fw3_resync.type='script'
+			uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set firewall.ark_fw3_resync.path='/usr/lib/ark/fw3-resync.sh'
+			uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set firewall.ark_fw3_resync.reload='1'
+			uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} commit firewall 2>/dev/null || true
 		fi
+		[ -z "${ARK_ROOT:-}" ] && /bin/sh "$_dscp_fw3" >/dev/null 2>&1 || true
 	fi
 
 	# -------------------------------------------------------------------------
@@ -358,53 +399,62 @@ ark_hardware_tune_apply() {
 	ark_hw_detect_wifi_active && wifi_active=1
 	local wan_phys_list="$(ark_hw_list_wan_phys_devs)"
 
-	local iface_dir ifname rps_target q
-	for iface_dir in /sys/class/net/*; do
+	local iface_dir ifname rps_target q _has_ps_sync=0
+	command -v ark_sync_packet_steering >/dev/null 2>&1 && _has_ps_sync=1
+	for iface_dir in "${ARK_ROOT:-}/sys/class/net"/*; do
 		[ -d "$iface_dir" ] || continue
 		ifname="${iface_dir##*/}"
-		rps_target="$(ark_hw_compute_rps_target "$ifname" "$cpu_cores" "$wifi_active" "$wan_phys_list")"
-		for q in "$iface_dir"/queues/rx-*/rps_cpus; do
-			[ -f "$q" ] && echo "$rps_target" > "$q" 2>/dev/null || true
-		done
+		if [ "$_has_ps_sync" = "0" ]; then
+			rps_target="$(ark_hw_compute_rps_target "$ifname" "$cpu_cores" "$wifi_active" "$wan_phys_list")"
+			for q in "$iface_dir"/queues/rx-*/rps_cpus; do
+				[ -f "$q" ] && echo "$rps_target" > "$q" 2>/dev/null || true
+			done
+		fi
 		for q in "$iface_dir"/queues/rx-*/rps_flow_cnt; do
 			[ -f "$q" ] && echo 0 > "$q" 2>/dev/null || true
 		done
 		ark_hw_apply_iface_latency "$ifname"
 	done
-	command -v ark_sync_packet_steering >/dev/null 2>&1 && ark_sync_packet_steering
+	[ "$_has_ps_sync" = "1" ] && ark_sync_packet_steering
 
-	local iface_path iface subq _qsdk_ecm=0
+	local iface_path iface _qsdk_ecm=0 ecn_arg tx_q q_i q_hex
 	command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm && _qsdk_ecm=1
-	for iface_path in /sys/class/net/*; do
+	for iface_path in "${ARK_ROOT:-}/sys/class/net"/*; do
 		[ -d "$iface_path" ] || continue
 		iface="${iface_path##*/}"
 		case "$iface" in
 			eth*|lan*|en*|igb*|ixgbe*|i40e*|igc*)
-				[ -d "/sys/class/net/$iface" ] || continue
+				[ -d "$iface_path" ] || continue
 				# Em QSDK (qca_nss_dp / PPE), nao substituir root qdisc das portas eth* por mq/fq_codel 64Mb
 				[ "$_qsdk_ecm" = "1" ] && continue
 				ark_tune_preserve_root "$iface" && continue
 				ip link set dev "$iface" txqueuelen 1000 2>/dev/null || true
-				if [ -n "$qdisc_ecn" ]; then
-					tc qdisc replace dev "$iface" root handle 1: mq 2>/dev/null || \
-					tc qdisc replace dev "$iface" root fq_codel memory_limit "$qdisc_mem" limit "$qdisc_limit" target 5ms quantum 1514 ecn 2>/dev/null || true
-					for subq in $subq_list; do
-						tc qdisc replace dev "$iface" parent 1:${subq} fq_codel memory_limit "$qdisc_mem" limit "$qdisc_limit" target 5ms quantum 1514 ecn 2>/dev/null || true
+				# L2-P1-103: sch_fq_codel habilita ecn=true por padrao; explicitar noecn no tier low
+				# e nunca instalar root mq sem configurar filhos por tx_q (evita default 32Mb/fila em <=192MB RAM).
+				ecn_arg="noecn"
+				[ "$qdisc_ecn" = "ecn" ] && ecn_arg="ecn"
+				tx_q=0
+				if command -v ark_hw_netdev_tx_queues >/dev/null 2>&1; then
+					tx_q="$(ark_hw_netdev_tx_queues "$iface")"
+				fi
+				case "$tx_q" in ''|*[!0-9]*) tx_q=0 ;; esac
+				if [ "$ram_tier" != "low" ] && [ "$tx_q" -gt 1 ] 2>/dev/null && tc qdisc replace dev "$iface" root handle 1: mq 2>/dev/null; then
+					q_i=1
+					while [ "$q_i" -le "$tx_q" ]; do
+						q_hex="$(printf '%x' "$q_i")"
+						tc qdisc replace dev "$iface" parent "1:${q_hex}" fq_codel memory_limit "$qdisc_mem" limit "$qdisc_limit" target 5ms quantum 1514 "$ecn_arg" 2>/dev/null || true
+						q_i=$((q_i + 1))
 					done
 				else
-					tc qdisc replace dev "$iface" root handle 1: mq 2>/dev/null || \
-					tc qdisc replace dev "$iface" root fq_codel memory_limit "$qdisc_mem" limit "$qdisc_limit" target 5ms quantum 1514 2>/dev/null || true
-					for subq in $subq_list; do
-						tc qdisc replace dev "$iface" parent 1:${subq} fq_codel memory_limit "$qdisc_mem" limit "$qdisc_limit" target 5ms quantum 1514 2>/dev/null || true
-					done
+					tc qdisc replace dev "$iface" root fq_codel memory_limit "$qdisc_mem" limit "$qdisc_limit" target 5ms quantum 1514 "$ecn_arg" 2>/dev/null || true
 				fi
 				;;
 		esac
 	done
 
 	# Ensure SQM ingress Voice Tin filters, cake_mq state, and AQL/NAPI low-latency bounds are preserved after hotplug/reload
-	if [ -f /usr/lib/ark/modules/sqm.sh ]; then
-		. /usr/lib/ark/modules/sqm.sh 2>/dev/null || true
+	if [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/modules/sqm.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/modules/sqm.sh" 2>/dev/null || true
 		if command -v ark_apply_ingress_voice_tin_filters >/dev/null 2>&1; then
 			local _sq _sq_if
 			for _sq in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
@@ -413,6 +463,8 @@ ark_hardware_tune_apply() {
 				[ -n "$_sq_if" ] && ark_apply_ingress_voice_tin_filters "$_sq_if" 2>/dev/null || true
 			done
 		fi
+		# F0-P1-07: Promover cake_mq tambem no start()/reload() apos 11-sqm recriar qdisc no ifup de WAN Ethernet DHCP/Static
+		command -v ark_promote_cake_mq >/dev/null 2>&1 && ARK_IN_HARDWARE_TUNE=1 ark_promote_cake_mq 2>/dev/null || true
 		command -v ark_sync_gaming_ports_and_bql >/dev/null 2>&1 && ARK_IN_HARDWARE_TUNE=1 ark_sync_gaming_ports_and_bql 2>/dev/null || true
 		if uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
 			command -v ark_sync_lan_selective_offload >/dev/null 2>&1 && ark_sync_lan_selective_offload 2>/dev/null || true
@@ -440,6 +492,7 @@ ark_hardware_tune_apply() {
 }
 
 ark_hardware_tune_warmup() {
+	[ -z "${ARK_ROOT:-}" ] || return 0
 	mkdir /tmp/ark-hardware-warmup.lock 2>/dev/null || return 0
 	# Background Pre-caching for Dashboard (WARMUP)
 	# Pre-populates semistatic RAM caches in /tmp 12s after boot
@@ -473,9 +526,10 @@ ark_hardware_tune_warmup() {
 }
 
 start() {
-	. /usr/lib/ark/serialized-job.sh || return 1
-	local job_rc
-	ark_serialized_job /tmp/ark-hardware-tune ark_hardware_tune_apply
+	local _root_p="${ARK_ROOT:-}" _lib_d="${ARK_LIB_DIR:-/usr/lib/ark}" job_rc
+	. "${_lib_d}/serialized-job.sh" || return 1
+	mkdir -p "${_root_p}/tmp" 2>/dev/null || true
+	ark_serialized_job "${_root_p}/tmp/ark-hardware-tune" ark_hardware_tune_apply
 	job_rc=$?
 	[ "$job_rc" = 75 ] && return 0
 	[ "$job_rc" = 0 ] || return "$job_rc"

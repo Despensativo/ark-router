@@ -35,6 +35,7 @@ if (fs.stat(aw_path)) {
 let target_multi = null;
 let target_multi_dir = null;
 let target_order = "rgb";
+let target_max_br = 255;
 
 let multi_candidates = [
 	led_base + "/rgb:status",
@@ -57,17 +58,50 @@ for (let dir in multi_candidates) {
 		} else {
 			target_order = "rgb";
 		}
+		let mb = int(trim(fs.readfile(dir + "/max_brightness") || "255"));
+		target_max_br = (mb > 0 && mb <= 65535) ? mb : 255;
 		break;
 	}
 }
 
-// Initialize hardware node ONCE outside loop
-if (target_multi_dir) {
-	fs.writefile(target_multi_dir + "/trigger", "default-on\n");
-	fs.writefile(target_multi_dir + "/brightness", "255\n");
+let step_count = length(rainbow_lut);
+let current_interval = 40;
+
+function check_uci_config() {
+	let uci_dir = getenv("UCI_CONFIG_DIR");
+	let cursor = uci_dir ? uci.cursor(uci_dir) : uci.cursor();
+	let enabled = cursor.get("system", "led_status", "enabled");
+	let effect = cursor.get("system", "led_status", "effect");
+	let speed = cursor.get("system", "led_status", "speed") || "normal";
+
+	if (enabled == "0" || effect != "rainbow") {
+		return false;
+	}
+
+	if (speed == "fast") {
+		current_interval = 20;
+	} else if (speed == "slow") {
+		current_interval = 70;
+	} else {
+		current_interval = 40;
+	}
+	return true;
 }
 
-let step_count = length(rainbow_lut);
+if (!target_aw && !target_multi) {
+	exit(0);
+}
+
+// Verify UCI enabled & rainbow effect BEFORE touching LED trigger/brightness (Night Mode safety)
+if (!check_uci_config()) {
+	exit(0);
+}
+
+// Initialize hardware node ONCE after confirming rainbow is enabled
+if (target_multi_dir) {
+	fs.writefile(target_multi_dir + "/trigger", "default-on\n");
+	fs.writefile(target_multi_dir + "/brightness", target_max_br + "\n");
+}
 
 function write_step(step_idx) {
 	let rgb = rainbow_lut[step_idx];
@@ -78,7 +112,9 @@ function write_step(step_idx) {
 		let f = fs.open(target_aw, "a");
 		if (f) {
 			f.write("1 " + hex + " 1\n");
+			f.flush();
 			f.write("0 " + hex + " 1\n");
+			f.flush();
 			f.close();
 		}
 	}
@@ -115,33 +151,7 @@ let sigint = uloop.signal(2, function() {
 
 let current_step = 0;
 let check_counter = 0;
-let current_interval = 40;
 let timer = null;
-
-function check_uci_config() {
-	let cursor = uci.cursor();
-	let enabled = cursor.get("system", "led_status", "enabled");
-	let effect = cursor.get("system", "led_status", "effect");
-	let speed = cursor.get("system", "led_status", "speed") || "normal";
-
-	if (enabled == "0" || effect != "rainbow") {
-		return false;
-	}
-
-	if (speed == "fast") {
-		current_interval = 20;
-	} else if (speed == "slow") {
-		current_interval = 70;
-	} else {
-		current_interval = 40;
-	}
-	return true;
-}
-
-// Initial check
-if (!check_uci_config()) {
-	exit(0);
-}
 
 timer = uloop.timer(current_interval, function() {
 	write_step(current_step);

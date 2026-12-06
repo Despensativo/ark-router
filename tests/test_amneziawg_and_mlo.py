@@ -80,25 +80,72 @@ PersistentKeepalive = 25
         self.assertEqual(st.get("awg_h1"), "1284920194")
 
     def test_03_wifi_mlo_status_and_toggle(self):
-        """Test Wi-Fi 7 MLO status and toggle actions."""
+        """Test Wi-Fi 7 MLO status and toggle actions (OpenWrt 25.12 mainline + QSDK)."""
+        # 1. OpenWrt 25.12 mainline (mac80211): option mlo '1' on EHT wifi-iface + saved_* restoration
+        self.sb.uci_set("wireless.radio0=wifi-device")
+        self.sb.uci_set("wireless.radio0.type=mac80211")
+        self.sb.uci_set("wireless.radio0.band=2g")
+        self.sb.uci_set("wireless.radio0.htmode=HE40")
+        self.sb.uci_set("wireless.radio1=wifi-device")
+        self.sb.uci_set("wireless.radio1.type=mac80211")
+        self.sb.uci_set("wireless.radio1.band=5g")
+        self.sb.uci_set("wireless.radio1.htmode=EHT160")
+        self.sb.uci_set("wireless.default_radio1=wifi-iface")
+        self.sb.uci_set("wireless.default_radio1.device=radio1")
+        self.sb.uci_set("wireless.default_radio1.network=lan")
+        self.sb.uci_set("wireless.default_radio1.mode=ap")
+        self.sb.uci_set("wireless.default_radio1.ssid=ARK_5G")
+        self.sb.uci_set("wireless.default_radio1.encryption=sae-mixed")
+        self.sb.uci_set("wireless.default_radio1.ieee80211w=1")
+        self.sb.uci_set("wireless.default_radio1.key=MainlinePass123")
+
         status_res = self.sb.run_control("wifi-mlo-status")
         self.assertEqual(status_res.returncode, 0)
         st = json.loads(status_res.stdout)
         self.assertIn("supported", st)
         self.assertIn("enabled", st)
 
-        # Toggle MLO ON
+        # Toggle MLO ON (mainline)
         on_res = self.sb.run_control("wifi-mlo-toggle", "1")
-        self.assertEqual(on_res.returncode, 0)
+        self.assertEqual(on_res.returncode, 0, on_res.stderr)
         self.assertIn("enabled", on_res.stdout)
+        self.assertEqual(self.sb.uci_get("wireless.default_radio1.mlo"), "1")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio1.encryption"), "sae")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio1.ieee80211w"), "2")
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.wifi.saved_mlo_enc_default_radio1"), "sae-mixed")
+        st_on = json.loads(self.sb.run_control("wifi-mlo-status").stdout)
+        self.assertTrue(st_on["enabled"])
+
+        # Toggle MLO OFF (restores saved_mlo_enc / saved_mlo_11w)
+        off_res = self.sb.run_control("wifi-mlo-toggle", "0")
+        self.assertEqual(off_res.returncode, 0, off_res.stderr)
+        self.assertIn("disabled", off_res.stdout)
+        self.assertIsNone(self.sb.uci_get("wireless.default_radio1.mlo"))
+        self.assertEqual(self.sb.uci_get("wireless.default_radio1.encryption"), "sae-mixed")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio1.ieee80211w"), "1")
+        st_off = json.loads(self.sb.run_control("wifi-mlo-status").stdout)
+        self.assertFalse(st_off["enabled"])
+
+        # 2. Qualcomm QSDK (qcawificfg80211): config wifi-mld 'mld0' with copied key + option mld
+        self.sb.uci_set("wireless.wifi0=wifi-device")
+        self.sb.uci_set("wireless.wifi0.type=qcawificfg80211")
+        self.sb.uci_set("wireless.wifi0.htmode=EHT160")
+        self.sb.uci_set("wireless.wifi0_ap=wifi-iface")
+        self.sb.uci_set("wireless.wifi0_ap.device=wifi0")
+        self.sb.uci_set("wireless.wifi0_ap.mode=ap")
+        self.sb.uci_set("wireless.wifi0_ap.encryption=psk2")
+        self.sb.uci_set("wireless.wifi0_ap.key=QsdkMloPass123")
+        q_on = self.sb.run_control("wifi-mlo-toggle", "1")
+        self.assertEqual(q_on.returncode, 0, q_on.stderr)
         self.assertEqual(self.sb.uci_get("wireless.mld0.disabled"), "0")
         self.assertEqual(self.sb.uci_get("wireless.mld0.mode"), "ap")
-
-        # Toggle MLO OFF
-        off_res = self.sb.run_control("wifi-mlo-toggle", "0")
-        self.assertEqual(off_res.returncode, 0)
-        self.assertIn("disabled", off_res.stdout)
+        self.assertEqual(self.sb.uci_get("wireless.mld0.key"), "QsdkMloPass123")
+        self.assertEqual(self.sb.uci_get("wireless.wifi0_ap.mld"), "mld0")
+        q_off = self.sb.run_control("wifi-mlo-toggle", "0")
+        self.assertEqual(q_off.returncode, 0, q_off.stderr)
         self.assertEqual(self.sb.uci_get("wireless.mld0.disabled"), "1")
+        self.assertIsNone(self.sb.uci_get("wireless.wifi0_ap.mld"))
+        self.assertEqual(self.sb.uci_get("wireless.wifi0_ap.encryption"), "psk2")
 
 
 if __name__ == "__main__":

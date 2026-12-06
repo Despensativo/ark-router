@@ -60,10 +60,35 @@ _ark_check_lan_lockout() {
 apply_wan_proto() {
 	local iface proto username password ipaddr netmask gateway dns macaddr server
 	local host_uniq ac service host_uniq_set ac_set service_set
+	local cur_dev_mtu wan_phys_dev wan_base_phys ipv6_mode_cfg cur_ka cur_pppd_opts clean_pppd_opts opt_tok has_holdoff cur_v6 cur_mtu
 	iface="$1"; proto="$2"; username="$3"; password="$4"; ipaddr="$5"; netmask="$6"; gateway="$7"; dns="$8"; macaddr="$9"
 	host_uniq="${10:-}"; ac="${11:-}"; service="${12:-}"
 	host_uniq_set="${13:-0}"; ac_set="${14:-0}"; service_set="${15:-0}"
-	case "$proto" in dhcp|pppoe|static) ;; *) echo 'Protocolo WAN invalido' >&2; return 2 ;; esac
+
+	# Validacao completa de todos os inputs ANTES de qualquer mutacao UCI (L3-P0-201)
+	case "$proto" in
+		dhcp) ;;
+		pppoe)
+			[ -n "$username" ] || { echo 'Usuario PPPoE obrigatorio' >&2; return 2; }
+			;;
+		static)
+			valid_ipv4 "$ipaddr" && valid_ipv4 "$netmask" || { echo 'IPv4 estatico invalido' >&2; return 2; }
+			[ -z "$gateway" ] || valid_ipv4 "$gateway" || { echo 'Gateway invalido' >&2; return 2; }
+			;;
+		*)
+			echo 'Protocolo WAN invalido' >&2
+			return 2
+			;;
+	esac
+	if [ -n "$dns" ]; then
+		for server in $dns; do
+			valid_ip "$server" || { echo "DNS WAN invalido: $server" >&2; return 2; }
+		done
+	fi
+	if [ -n "$macaddr" ]; then
+		valid_mac_anycase "$macaddr" || { echo "MAC WAN invalido: $macaddr" >&2; return 2; }
+	fi
+
 	uci -q set "network.$iface=interface"
 	uci -q set "network.$iface.proto=$proto"
 	uci -q delete "network.$iface.macaddr"
@@ -71,28 +96,28 @@ apply_wan_proto() {
 	uci -q delete "network.$iface.ipaddr"
 	uci -q delete "network.$iface.netmask"
 	uci -q delete "network.$iface.gateway"
-	local cur_dev_mtu="$(uci -q get "network.$iface.device_mtu")"
-	local wan_phys_dev="$(uci -q get "network.$iface.device" || uci -q get "network.$iface.ifname" || echo "$iface")"
+	cur_dev_mtu="$(uci -q get "network.$iface.device_mtu")"
+	wan_phys_dev="$(uci -q get "network.$iface.device" || uci -q get "network.$iface.ifname" || echo "$iface")"
 	case "$wan_phys_dev" in
 		@*) wan_phys_dev="$(uci -q get "network.${wan_phys_dev#@}.device" || echo "$wan_phys_dev")" ;;
 	esac
-	local wan_base_phys="$(ark_wan_base_phys_dev "$wan_phys_dev")"
-	local ipv6_mode_cfg="$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)"
+	wan_base_phys="$(ark_wan_base_phys_dev "$wan_phys_dev")"
+	ipv6_mode_cfg="$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)"
 	if [ "$proto" = pppoe ]; then
-		[ -n "$username" ] || { echo 'Usuario PPPoE obrigatorio' >&2; return 2; }
 		[ -n "$password" ] || password="$(uci -q get "network.$iface.password" || true)"
 		uci -q set "network.$iface.username=$username"
 		uci -q delete "network.$iface.password"
 		[ -n "$password" ] && uci -q set "network.$iface.password=$password"
 
 		# Estabilidade de Fibra Optica (Keepalive 4x5s=20s + keepalive_adaptive nativo + holdoff 5)
-		local cur_ka="$(uci -q get "network.$iface.keepalive" || true)"
+		cur_ka="$(uci -q get "network.$iface.keepalive" || true)"
 		if [ -z "$cur_ka" ] || [ "$cur_ka" = "5 10" ]; then
 			uci -q set "network.$iface.keepalive=4 5"
 		fi
 		uci -q set "network.$iface.keepalive_adaptive=1"
-		local cur_pppd_opts="$(uci -q get "network.$iface.pppd_options" || true)"
-		local clean_pppd_opts="" opt_tok has_holdoff=0
+		cur_pppd_opts="$(uci -q get "network.$iface.pppd_options" || true)"
+		clean_pppd_opts=""
+		has_holdoff=0
 		for opt_tok in $cur_pppd_opts; do
 			[ "$opt_tok" = "lcp-echo-adaptive" ] && continue
 			[ "$opt_tok" = "holdoff" ] && has_holdoff=1
@@ -103,12 +128,17 @@ apply_wan_proto() {
 		fi
 		uci -q set "network.$iface.pppd_options=$clean_pppd_opts"
 
-		local cur_v6="$(uci -q get "network.$iface.ipv6" 2>/dev/null || true)"
+		cur_v6="$(uci -q get "network.$iface.ipv6" 2>/dev/null || true)"
 		if [ "$ipv6_mode_cfg" = "ipv4_only" ]; then
 			uci -q set "network.$iface.ipv6=0"
 		elif [ -z "$cur_v6" ]; then
 			if [ "$iface" = "wan" ]; then
-				uci -q set "network.$iface.ipv6=auto"
+				# Se network.wan6 estatico ja existe, usar ipv6=1 para evitar duplo odhcp6c (wan6 + wan_6)
+				if [ "$(uci -q get network.wan6 2>/dev/null || true)" = "interface" ]; then
+					uci -q set "network.$iface.ipv6=1"
+				else
+					uci -q set "network.$iface.ipv6=auto"
+				fi
 			else
 				uci -q set "network.$iface.ipv6=0"
 			fi
@@ -136,7 +166,7 @@ apply_wan_proto() {
 			fi
 		fi
 
-		local cur_mtu="$(uci -q get "network.$iface.mtu")"
+		cur_mtu="$(uci -q get "network.$iface.mtu")"
 		if [ "$cur_dev_mtu" = "1508" ]; then
 			if [ -n "$wan_phys_dev" ] && ! ark_ensure_phys_device_mtu "$wan_phys_dev" 1508; then
 				uci -q delete "network.$iface.device_mtu"
@@ -160,8 +190,6 @@ apply_wan_proto() {
 			[ -n "$wan_phys_dev" ] && ark_ensure_phys_device_mtu "$wan_phys_dev" 1500 >/dev/null 2>&1 || true
 		fi
 	elif [ "$proto" = static ]; then
-		valid_ipv4 "$ipaddr" && valid_ipv4 "$netmask" || { echo 'IPv4 estatico invalido' >&2; return 2; }
-		[ -z "$gateway" ] || valid_ipv4 "$gateway" || { echo 'Gateway invalido' >&2; return 2; }
 		uci -q delete "network.$iface.password"
 		uci -q delete "network.$iface.keepalive"
 		uci -q delete "network.$iface.keepalive_adaptive"
@@ -199,10 +227,12 @@ apply_wan_proto() {
 	fi
 	command -v ark_ensure_wan_mtu_fix >/dev/null 2>&1 && ark_ensure_wan_mtu_fix
 	command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
-	uci -q set "network.$iface.peerdns=0"
 	uci -q delete "network.$iface.dns"
 	if [ -n "$dns" ]; then
-		for server in $dns; do valid_ip "$server" || { echo "DNS WAN invalido: $server" >&2; return 2; }; uci -q add_list "network.$iface.dns=$server"; done
+		uci -q set "network.$iface.peerdns=0"
+		for server in $dns; do uci -q add_list "network.$iface.dns=$server"; done
+	else
+		uci -q set "network.$iface.peerdns=1"
 	fi
 	if [ -n "$macaddr" ]; then
 		uci -q set "network.$iface.macaddr=$macaddr"
@@ -224,19 +254,20 @@ apply_wan_modem_access() {
 	local proto="$2"
 	local modem_ip="$3"
 	local effective_dev="$4"
-	local zone="$(firewall_wan_zone_section 2>/dev/null || true)"
+	local zone lan_ip p1 p2 p3 p4 router_modem_ip cur_mdev cur_v6_mode base_mdev
+	zone="$(firewall_wan_zone_section 2>/dev/null || true)"
 
 	if [ "$proto" = pppoe ] && [ -n "$modem_ip" ]; then
-		local lan_ip="$(uci -q get network.lan.ipaddr || echo 192.168.73.1)"
+		valid_ipv4 "$modem_ip" || { echo "IP da ONU/Modem invalido: $modem_ip" >&2; return 2; }
+		lan_ip="$(uci -q get network.lan.ipaddr || echo 192.168.73.1)"
 		if [ "$(ipv4_prefix24 "$lan_ip")" = "$(ipv4_prefix24 "$modem_ip")" ]; then
 			echo "O IP da ONU ($modem_ip) nao pode estar na mesma faixa da rede local LAN ($lan_ip)" >&2
 			return 2
 		fi
-		local p1="$(printf '%s' "$modem_ip" | cut -d. -f1)"
-		local p2="$(printf '%s' "$modem_ip" | cut -d. -f2)"
-		local p3="$(printf '%s' "$modem_ip" | cut -d. -f3)"
-		local p4="$(printf '%s' "$modem_ip" | cut -d. -f4)"
-		local router_modem_ip
+		p1="$(printf '%s' "$modem_ip" | cut -d. -f1)"
+		p2="$(printf '%s' "$modem_ip" | cut -d. -f2)"
+		p3="$(printf '%s' "$modem_ip" | cut -d. -f3)"
+		p4="$(printf '%s' "$modem_ip" | cut -d. -f4)"
 		if [ "$p4" = 254 ]; then
 			router_modem_ip="${p1}.${p2}.${p3}.253"
 		else
@@ -245,7 +276,11 @@ apply_wan_modem_access() {
 		uci -q set "network.$iface.modem_ip=$modem_ip"
 		uci -q set "network.${iface}_modem=interface"
 		uci -q set "network.${iface}_modem.proto=static"
-		uci -q set "network.${iface}_modem.device=$effective_dev"
+		if [ -z "${ARK_ROOT:-}" ] && ark_board_uses_legacy_ifname; then
+			uci -q delete "network.${iface}_modem.device"
+		else
+			uci -q set "network.${iface}_modem.device=$effective_dev"
+		fi
 		uci -q set "network.${iface}_modem.ifname=$effective_dev"
 		uci -q set "network.${iface}_modem.ipaddr=$router_modem_ip"
 		uci -q set "network.${iface}_modem.netmask=255.255.255.0"
@@ -253,15 +288,25 @@ apply_wan_modem_access() {
 		uci -q set "network.${iface}_modem.delegate=0"
 		uci -q set "network.${iface}_modem.peerdns=0"
 		uci -q set "network.${iface}_modem.ipv6=0"
-		[ -n "$effective_dev" ] && sysctl -q -w "net.ipv6.conf.${effective_dev}.disable_ipv6=1" 2>/dev/null || true
+		# Nao aplicar sysctl disable_ipv6=1 no netdev fisico/VLAN compartilhado da WAN (L3-P0-202):
+		# option ipv6 '0' + delegate '0' na interface _modem ja impedem IPv6 nesta interface sem quebrar a WAN/VLAN pai.
 		if [ -n "$zone" ]; then
 			firewall_zone_has_network "$zone" "${iface}_modem" || uci -q add_list "firewall.$zone.network=${iface}_modem"
 		fi
 	else
+		cur_mdev="$effective_dev"
+		[ -n "$cur_mdev" ] || cur_mdev="$(uci -q get "network.${iface}_modem.device" 2>/dev/null || uci -q get "network.${iface}_modem.ifname" 2>/dev/null || true)"
 		uci -q delete "network.$iface.modem_ip"
 		if [ "$(uci -q get "network.${iface}_modem")" = interface ]; then
 			uci -q delete "network.${iface}_modem"
 			[ -n "$zone" ] && uci -q del_list "firewall.$zone.network=${iface}_modem" 2>/dev/null || true
+		fi
+		# Restaura disable_ipv6=0 quando modem_ip e removido/desativado (guardado por ARK_ROOT e ipv4_only)
+		cur_v6_mode="$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)"
+		if [ -z "${ARK_ROOT:-}" ] && [ "$cur_v6_mode" != "ipv4_only" ] && [ -n "$cur_mdev" ]; then
+			sysctl -q -w "net.ipv6.conf.${cur_mdev}.disable_ipv6=0" 2>/dev/null || true
+			base_mdev="$(ark_wan_base_phys_dev "$cur_mdev")"
+			[ -n "$base_mdev" ] && [ "$base_mdev" != "$cur_mdev" ] && sysctl -q -w "net.ipv6.conf.${base_mdev}.disable_ipv6=0" 2>/dev/null || true
 		fi
 	fi
 }
@@ -333,10 +378,36 @@ bind_uhttpd_to_lan_ip() {
 	return 0
 }
 
+_ark_write_mwan_pbr_rule() {
+	local sid="$1" p="$2" r_name="$3" r_policy="$4" r_ip="$5" port_spec="$6"
+	uci -q set "mwan3.$sid=rule"
+	uci -q set "mwan3.$sid.description=$r_name"
+	uci -q set "mwan3.$sid.family=ipv4"
+	uci -q set "mwan3.$sid.proto=$p"
+	uci -q set "mwan3.$sid.use_policy=$r_policy"
+	uci -q delete "mwan3.$sid.saved_use_policy" 2>/dev/null || true
+	uci -q set "mwan3.$sid.sticky=0"
+	uci -q set "mwan3.$sid.enabled=1"
+	if [ -n "$r_ip" ]; then
+		uci -q set "mwan3.$sid.src_ip=$r_ip"
+	else
+		uci -q delete "mwan3.$sid.src_ip" 2>/dev/null || true
+	fi
+	if [ -n "$port_spec" ]; then
+		uci -q set "mwan3.$sid.dest_port=$port_spec"
+	else
+		uci -q delete "mwan3.$sid.dest_port" 2>/dev/null || true
+	fi
+}
+
 mwan3_toggle() {
-	local wan_count ifc proto dev
+	local desired wan_count ifc auto disabled_f dev mwan3_init
 	case "$1" in 1|on|true|enabled) desired=1 ;; 0|off|false|disabled) desired=0 ;; *) echo 'Estado do Multi-WAN invalido' >&2; return 2 ;; esac
-	if [ ! -x /etc/init.d/mwan3 ]; then
+	mwan3_init="/etc/init.d/mwan3"
+	if [ -n "${ARK_ROOT:-}" ] && [ -x "${ARK_ROOT}/etc/init.d/mwan3" ]; then
+		mwan3_init="${ARK_ROOT}/etc/init.d/mwan3"
+	fi
+	if [ ! -x "$mwan3_init" ]; then
 		echo 'O pacote Multi-WAN (mwan3) não está instalado neste roteador.' >&2
 		return 3
 	fi
@@ -344,28 +415,40 @@ mwan3_toggle() {
 		uci -q set equipe_dashboard.speedify.mwan3_previous="$desired"
 		uci -q set equipe_dashboard.speedify.mwan3_state_saved=1
 		uci -q commit equipe_dashboard
-		/etc/init.d/mwan3 stop >/dev/null 2>&1 || true
+		"$mwan3_init" stop >/dev/null 2>&1 || true
 		echo paused
 		return 0
 	fi
 	if [ "$desired" = 1 ]; then
 		wan_count=0
 		for ifc in $(active_wan_networks); do
-			wan_count=$((wan_count + 1))
+			auto="$(uci -q get "network.$ifc.auto" 2>/dev/null || echo 1)"
+			disabled_f="$(uci -q get "network.$ifc.disabled" 2>/dev/null || echo 0)"
+			dev="$(uci -q get "network.$ifc.device" 2>/dev/null || uci -q get "network.$ifc.ifname" 2>/dev/null || true)"
+			[ "$auto" != "0" ] && [ "$disabled_f" != "1" ] && [ -n "$dev" ] && wan_count=$((wan_count + 1))
 		done
 		if [ "$wan_count" -lt 2 ]; then
 			echo 'Multi-WAN requer pelo menos 2 conexões WAN configuradas para operar.' >&2
 			return 4
 		fi
+		# Gravar user_disabled=0 ANTES de subir daemon / rodar ensure_mwan3_ark_config (AL-ARK-021)
+		uci -q set equipe_dashboard.mwan3=feature
+		uci -q set equipe_dashboard.mwan3.user_disabled=0
+		uci -q set equipe_dashboard.mwan3.enabled=1
+		uci -q commit equipe_dashboard 2>/dev/null || true
+		ark_clear_feature_user_disabled mwan3 || true
 		ensure_mwan3_ark_config
 		uci commit mwan3 >/dev/null 2>&1 || true
-		ark_clear_feature_user_disabled mwan3 || true
-		/etc/init.d/mwan3 enable >/dev/null 2>&1
-		/etc/init.d/mwan3 restart >/dev/null 2>&1
+		"$mwan3_init" enable >/dev/null 2>&1 || true
+		"$mwan3_init" restart >/dev/null 2>&1 || true
 	else
-		/etc/init.d/mwan3 stop >/dev/null 2>&1
-		/etc/init.d/mwan3 disable >/dev/null 2>&1
-		if is_fw4; then
+		uci -q set equipe_dashboard.mwan3=feature
+		uci -q set equipe_dashboard.mwan3.user_disabled=1
+		uci -q set equipe_dashboard.mwan3.enabled=0
+		uci -q commit equipe_dashboard 2>/dev/null || true
+		"$mwan3_init" stop >/dev/null 2>&1 || true
+		"$mwan3_init" disable >/dev/null 2>&1 || true
+		if is_fw4 && [ -z "${ARK_ROOT:-}" ]; then
 			/sbin/fw4 reload >/dev/null 2>&1 || true
 		fi
 	fi
@@ -835,6 +918,38 @@ handle_network() {
 			echo 'Bloqueado por protecao anti-lockout: o roteador ficaria sem nenhuma porta LAN acessivel.' >&2
 			exit 2
 		fi
+
+		# Validacao de prioridade/metrica duplicada ANTES de remover porta de br-lan ou aplicar swconfig (L3-P0-204)
+		idx="$(printf '%s' "$iface" | sed 's/[^0-9]//g')"
+		[ -n "$idx" ] || idx=1
+		default_metric=$((idx * 10))
+		[ -n "$metric" ] || metric="$default_metric"
+		for other_wan in $(uci -q show network 2>/dev/null | grep -E '^network\.wan[0-9]*=interface' | cut -d. -f2 | cut -d= -f1); do
+			[ "$other_wan" != "$iface" ] && [ "$other_wan" != "wan6" ] || continue
+			other_proto="$(uci -q get "network.$other_wan.proto")"
+			[ -n "$other_proto" ] && [ "$other_proto" != "none" ] || continue
+			other_m="$(uci -q get "network.$other_wan.metric")"
+			if [ -n "$other_m" ] && [ "$other_m" -eq "$metric" ] 2>/dev/null; then
+				echo "Conflito de prioridade: A interface $other_wan ja utiliza a metrica $metric. Cada WAN deve ter um peso exclusivo para evitar instabilidade de rotas." >&2
+				exit 2
+			fi
+		done
+		# Pre-validacao de parametros de protocolo antes de qualquer mutacao fisica
+		case "$proto" in
+			pppoe) [ -n "$username" ] || { echo 'Usuario PPPoE obrigatorio' >&2; exit 2; } ;;
+			static)
+				valid_ipv4 "$ipaddr" && valid_ipv4 "$netmask" || { echo 'IPv4 estatico invalido' >&2; exit 2; }
+				[ -z "$gateway" ] || valid_ipv4 "$gateway" || { echo 'Gateway invalido' >&2; exit 2; }
+				;;
+		esac
+		if [ "$proto" = pppoe ] && [ -n "$modem_ip" ]; then
+			lan_ip_chk="$(uci -q get network.lan.ipaddr || echo 192.168.73.1)"
+			if [ "$(ipv4_prefix24 "$lan_ip_chk")" = "$(ipv4_prefix24 "$modem_ip")" ]; then
+				echo "O IP da ONU ($modem_ip) nao pode estar na mesma faixa da rede local LAN ($lan_ip_chk)" >&2
+				exit 2
+			fi
+		fi
+
 		if [ "$iface" = wan ]; then
 			command -v ark_port_capture_baseline >/dev/null 2>&1 && ark_port_capture_baseline
 			native_wan_dev="$(ark_port_native_wan_dev 2>/dev/null || get_physical_wan_dev)"
@@ -1037,23 +1152,6 @@ handle_network() {
 				fi
 			fi
 		fi
-
-		idx="$(printf '%s' "$iface" | sed 's/[^0-9]//g')"
-		[ -n "$idx" ] || idx=1
-		default_metric=$((idx * 10))
-		[ -n "$metric" ] || metric="$default_metric"
-
-		# Validacao de prioridade/metrica duplicada (nao pode existir duas WANs ativas com o mesmo peso)
-		for other_wan in $(uci -q show network 2>/dev/null | grep -E '^network\.wan[0-9]*=interface' | cut -d. -f2 | cut -d= -f1); do
-			[ "$other_wan" != "$iface" ] && [ "$other_wan" != "wan6" ] || continue
-			other_proto="$(uci -q get "network.$other_wan.proto")"
-			[ -n "$other_proto" ] && [ "$other_proto" != "none" ] || continue
-			other_m="$(uci -q get "network.$other_wan.metric")"
-			if [ -n "$other_m" ] && [ "$other_m" -eq "$metric" ] 2>/dev/null; then
-				echo "Conflito de prioridade: A interface $other_wan ja utiliza a metrica $metric. Cada WAN deve ter um peso exclusivo para evitar instabilidade de rotas." >&2
-				exit 2
-			fi
-		done
 
 		uci -q set "network.$iface.metric=$metric"
 		uci -q set "network.$iface.ip6metric=$metric"
@@ -1409,10 +1507,48 @@ handle_network() {
 				policy) r_policy="$value" ;;
 			esac
 		done
-		[ -n "$r_name" ] || { echo 'Nome da regra obrigatorio' >&2; exit 2; }
-		raw_slug="$(printf '%s' "$r_name" | tr -c 'a-zA-Z0-9' '_' | tr 'A-Z' 'a-z' | sed 's/^_//; s/_$//' | cut -c1-8)"
+		# Validacao estrita backend antes de mutar mwan3 (L3-P0-206)
+		[ -n "$r_name" ] && valid_plain "$r_name" 64 || { echo 'Nome da regra obrigatorio ou invalido' >&2; exit 2; }
+		[ -z "$r_ip" ] || valid_cidr4_or_ipv4 "$r_ip" || { echo 'IP/CIDR de origem invalido' >&2; exit 2; }
+		case "$r_proto" in
+			tcp|udp|all|'tcp udp'|both|'') ;;
+			*) echo 'Protocolo da regra invalido' >&2; exit 2 ;;
+		esac
+		[ -z "$r_pstart" ] || valid_uint_range "$r_pstart" 1 65535 || { echo 'Porta inicial invalida (1..65535)' >&2; exit 2; }
+		[ -z "$r_pend" ] || valid_uint_range "$r_pend" 1 65535 || { echo 'Porta final invalida (1..65535)' >&2; exit 2; }
+		if [ -n "$r_pstart" ] && [ -n "$r_pend" ] && [ "$r_pend" -lt "$r_pstart" ] 2>/dev/null; then
+			echo 'Porta final deve ser maior ou igual a porta inicial' >&2
+			exit 2
+		fi
+		if [ -z "$r_pstart" ] && [ -n "$r_pend" ]; then
+			echo 'Porta inicial obrigatoria quando porta final for informada' >&2
+			exit 2
+		fi
+		case "$r_policy" in
+			default|unreachable|blackhole) ;;
+			*)
+				printf '%s' "$r_policy" | grep -Eq '^[A-Za-z0-9_]{1,15}$' || { echo 'Politica mwan3 invalida' >&2; exit 2; }
+				[ "$(uci -q get "mwan3.$r_policy" 2>/dev/null || true)" = "policy" ] || { echo 'Politica mwan3 nao encontrada' >&2; exit 2; }
+				;;
+		esac
+
+		raw_slug="$(printf '%s' "$r_name" | tr -c 'a-zA-Z0-9' '_' | tr 'A-Z' 'a-z' | sed 's/^_*//; s/_*$//' | cut -c1-8)"
 		[ -n "$raw_slug" ] || raw_slug="$(date +%s | cut -c5-10)"
-		sec_base="pbr_$raw_slug"
+		sec_base="pbr_${raw_slug}"
+		# Evita colisao silenciosa de slug de 8 chars mantendo <= 13 chars (+ _t/_u <= 15 chars do mwan3)
+		if [ -n "$(uci -q get "mwan3.$sec_base" 2>/dev/null)$(uci -q get "mwan3.${sec_base}_t" 2>/dev/null)$(uci -q get "mwan3.${sec_base}_u" 2>/dev/null)" ]; then
+			_slug_i=2
+			_slug_short="$(printf '%s' "$raw_slug" | cut -c1-5)"
+			[ -n "$_slug_short" ] || _slug_short="r"
+			while [ "$_slug_i" -lt 999 ]; do
+				_cand_base="pbr_${_slug_short}_${_slug_i}"
+				if [ -z "$(uci -q get "mwan3.$_cand_base" 2>/dev/null)$(uci -q get "mwan3.${_cand_base}_t" 2>/dev/null)$(uci -q get "mwan3.${_cand_base}_u" 2>/dev/null)" ]; then
+					sec_base="$_cand_base"
+					break
+				fi
+				_slug_i=$((_slug_i + 1))
+			done
+		fi
 
 		port_spec=""
 		if [ -n "$r_pstart" ] && [ -n "$r_pend" ] && [ "$r_pend" -gt "$r_pstart" ] 2>/dev/null; then
@@ -1421,38 +1557,24 @@ handle_network() {
 			port_spec="$r_pstart"
 		fi
 
-		write_mwan_pbr_rule() {
-			local sid="$1"
-			local p="$2"
-			uci -q set "mwan3.$sid=rule"
-			uci -q set "mwan3.$sid.description=$r_name"
-			uci -q set "mwan3.$sid.family=ipv4"
-			uci -q set "mwan3.$sid.proto=$p"
-			uci -q set "mwan3.$sid.use_policy=$r_policy"
-			uci -q set "mwan3.$sid.sticky=0"
-			uci -q set "mwan3.$sid.enabled=1"
-			[ -n "$r_ip" ] && uci -q set "mwan3.$sid.src_ip=$r_ip"
-			[ -n "$port_spec" ] && uci -q set "mwan3.$sid.dest_port=$port_spec"
-		}
-
 		if [ -n "$port_spec" ]; then
 			case "$r_proto" in
 				tcp)
-					write_mwan_pbr_rule "$sec_base" "tcp"
+					_ark_write_mwan_pbr_rule "$sec_base" "tcp" "$r_name" "$r_policy" "$r_ip" "$port_spec"
 					;;
 				udp)
-					write_mwan_pbr_rule "$sec_base" "udp"
+					_ark_write_mwan_pbr_rule "$sec_base" "udp" "$r_name" "$r_policy" "$r_ip" "$port_spec"
 					;;
 				*)
-					write_mwan_pbr_rule "${sec_base}_t" "tcp"
-					write_mwan_pbr_rule "${sec_base}_u" "udp"
+					_ark_write_mwan_pbr_rule "${sec_base}_t" "tcp" "$r_name" "$r_policy" "$r_ip" "$port_spec"
+					_ark_write_mwan_pbr_rule "${sec_base}_u" "udp" "$r_name" "$r_policy" "$r_ip" "$port_spec"
 					;;
 			esac
 		else
 			case "$r_proto" in
-				tcp) write_mwan_pbr_rule "$sec_base" "tcp" ;;
-				udp) write_mwan_pbr_rule "$sec_base" "udp" ;;
-				*) write_mwan_pbr_rule "$sec_base" "all" ;;
+				tcp) _ark_write_mwan_pbr_rule "$sec_base" "tcp" "$r_name" "$r_policy" "$r_ip" "$port_spec" ;;
+				udp) _ark_write_mwan_pbr_rule "$sec_base" "udp" "$r_name" "$r_policy" "$r_ip" "$port_spec" ;;
+				*) _ark_write_mwan_pbr_rule "$sec_base" "all" "$r_name" "$r_policy" "$r_ip" "$port_spec" ;;
 			esac
 		fi
 
@@ -1478,11 +1600,30 @@ handle_network() {
 		sec_id="$2"
 		state="${3:-1}"
 		[ -n "$sec_id" ] || { echo 'ID da regra obrigatorio' >&2; exit 2; }
+		printf '%s' "$sec_id" | grep -Eq '^[A-Za-z0-9_]+$' || { echo 'ID da regra invalido' >&2; exit 2; }
+		case "$state" in 0|1) ;; *) echo 'Estado da regra invalido (0 ou 1)' >&2; exit 2 ;; esac
 		base_id="$(printf '%s' "$sec_id" | sed 's/_[tu]$//')"
-		[ -n "$(uci -q get "mwan3.$sec_id")" ] && uci -q set "mwan3.$sec_id.enabled=$state"
-		[ -n "$(uci -q get "mwan3.$base_id")" ] && uci -q set "mwan3.$base_id.enabled=$state"
-		[ -n "$(uci -q get "mwan3.${base_id}_t")" ] && uci -q set "mwan3.${base_id}_t.enabled=$state"
-		[ -n "$(uci -q get "mwan3.${base_id}_u")" ] && uci -q set "mwan3.${base_id}_u.enabled=$state"
+		# mwan3 upstream ignora option enabled em config rule; desativacao real remove use_policy preservando em saved_use_policy (L3-P0-205)
+		_toggled_seen=""
+		for _sid in "$sec_id" "$base_id" "${base_id}_t" "${base_id}_u"; do
+			case " $_toggled_seen " in *" $_sid "*) continue ;; esac
+			_toggled_seen="$_toggled_seen $_sid"
+			[ "$(uci -q get "mwan3.$_sid" 2>/dev/null || true)" = "rule" ] || continue
+			if [ "$state" = "0" ]; then
+				_cur_pol="$(uci -q get "mwan3.$_sid.use_policy" 2>/dev/null || true)"
+				[ -n "$_cur_pol" ] && uci -q set "mwan3.$_sid.saved_use_policy=$_cur_pol"
+				uci -q delete "mwan3.$_sid.use_policy" 2>/dev/null || true
+				uci -q set "mwan3.$_sid.enabled=0"
+			else
+				_cur_pol="$(uci -q get "mwan3.$_sid.use_policy" 2>/dev/null || true)"
+				_sv_pol="$(uci -q get "mwan3.$_sid.saved_use_policy" 2>/dev/null || true)"
+				if [ -z "$_cur_pol" ] && [ -n "$_sv_pol" ]; then
+					uci -q set "mwan3.$_sid.use_policy=$_sv_pol"
+				fi
+				uci -q delete "mwan3.$_sid.saved_use_policy" 2>/dev/null || true
+				uci -q set "mwan3.$_sid.enabled=1"
+			fi
+		done
 		uci commit mwan3
 		mwan3_sync_lifecycle </dev/null >/dev/null 2>&1 &
 		echo 'ok'
@@ -1505,9 +1646,12 @@ handle_network() {
 			if [ -z "$target_ip" ]; then
 				target_ip="$(uci -q get mwan3.globals.torrent_ip || uci -q get mwan3.tor_dst_tcp.src_ip || printf '0.0.0.0')"
 			fi
-			# Sanitizar target_ip (apenas digitos, pontos e barras para cidr)
+			# Sanitizar e validar target_ip
 			target_ip="$(printf '%s' "$target_ip" | tr -cd '0-9./')"
 			[ -n "$target_ip" ] || target_ip="0.0.0.0"
+			if [ "$target_ip" != "0.0.0.0" ] && [ "$target_ip" != "0.0.0.0/0" ]; then
+				valid_cidr4_or_ipv4 "$target_ip" || { echo 'IP/CIDR de destino torrent invalido' >&2; exit 2; }
+			fi
 
 			[ -n "$(uci -q get mwan3.globals)" ] || uci -q set mwan3.globals=globals
 			uci -q set "mwan3.globals.torrent_ports=$ports"
@@ -1527,6 +1671,7 @@ handle_network() {
 			uci -q set mwan3.tor_src_tcp.proto=tcp
 			uci -q set "mwan3.tor_src_tcp.src_port=$src_ports"
 			uci -q set mwan3.tor_src_tcp.use_policy=balanced
+			uci -q delete mwan3.tor_src_tcp.saved_use_policy 2>/dev/null || true
 			uci -q set mwan3.tor_src_tcp.sticky=0
 			uci -q set mwan3.tor_src_tcp.enabled=1
 
@@ -1535,6 +1680,7 @@ handle_network() {
 			uci -q set mwan3.tor_src_udp.proto=udp
 			uci -q set "mwan3.tor_src_udp.src_port=$src_ports"
 			uci -q set mwan3.tor_src_udp.use_policy=balanced
+			uci -q delete mwan3.tor_src_udp.saved_use_policy 2>/dev/null || true
 			uci -q set mwan3.tor_src_udp.sticky=0
 			uci -q set mwan3.tor_src_udp.enabled=1
 
@@ -1543,6 +1689,7 @@ handle_network() {
 			uci -q set mwan3.tor_dst_tcp.proto=tcp
 			uci -q set "mwan3.tor_dst_tcp.dest_port=$ports"
 			uci -q set mwan3.tor_dst_tcp.use_policy=balanced
+			uci -q delete mwan3.tor_dst_tcp.saved_use_policy 2>/dev/null || true
 			uci -q set mwan3.tor_dst_tcp.sticky=0
 			uci -q set mwan3.tor_dst_tcp.enabled=1
 
@@ -1551,6 +1698,7 @@ handle_network() {
 			uci -q set mwan3.tor_dst_udp.proto=udp
 			uci -q set "mwan3.tor_dst_udp.dest_port=$ports"
 			uci -q set mwan3.tor_dst_udp.use_policy=balanced
+			uci -q delete mwan3.tor_dst_udp.saved_use_policy 2>/dev/null || true
 			uci -q set mwan3.tor_dst_udp.sticky=0
 			uci -q set mwan3.tor_dst_udp.enabled=1
 
@@ -1569,10 +1717,15 @@ handle_network() {
 			uci -q delete mwan3.torrent_rule
 			uci -q delete mwan3.torrent_dest_rule
 		else
-			uci -q set mwan3.tor_src_tcp.enabled=0
-			uci -q set mwan3.tor_src_udp.enabled=0
-			uci -q set mwan3.tor_dst_tcp.enabled=0
-			uci -q set mwan3.tor_dst_udp.enabled=0
+			# mwan3 upstream ignora enabled=0 em config rule: remover use_policy desativa efetivamente no kernel (L3-P0-205)
+			for _tr in tor_src_tcp tor_src_udp tor_dst_tcp tor_dst_udp; do
+				if [ "$(uci -q get "mwan3.$_tr" 2>/dev/null || true)" = "rule" ]; then
+					_cur_tr_pol="$(uci -q get "mwan3.$_tr.use_policy" 2>/dev/null || true)"
+					[ -n "$_cur_tr_pol" ] && uci -q set "mwan3.$_tr.saved_use_policy=$_cur_tr_pol"
+					uci -q delete "mwan3.$_tr.use_policy" 2>/dev/null || true
+					uci -q set "mwan3.$_tr.enabled=0"
+				fi
+			done
 			uci -q delete mwan3.torrent_rule
 			uci -q delete mwan3.torrent_dest_rule
 		fi
@@ -1636,8 +1789,10 @@ handle_network() {
 			fi
 
 			# Limpa VLAN de quarentena (99) e restaura portas LAN no swconfig lendo /etc/board.json
+			# NUNCA apagar switch_vlan de WAN2/WAN3/ISP configuradas manualmente (L3-P0-207)
 			if is_swconfig; then
-				local _wan_p _cpu_t _def_v1=""
+				local _wan_p _cpu_t _sw_name _def_v1=""
+				_sw_name="$(uci -q get network.@switch[0].name 2>/dev/null || echo switch0)"
 				_wan_p="$(ark_board_switch_wan_port)"
 				_cpu_t="$(ark_board_switch_cpu_tag)"
 				for p in 1 2 3 4 5; do
@@ -1646,33 +1801,61 @@ handle_network() {
 				done
 				_def_v1="${_def_v1:+$_def_v1 }$_cpu_t"
 				saved_v1="$(uci -q get network.autowan.saved_v1_ports || printf '%s' "$_def_v1")"
-				swconfig dev switch0 vlan 99 set ports "" >/dev/null 2>&1 || true
-				swconfig dev switch0 vlan 1 set ports "$saved_v1" >/dev/null 2>&1 || true
-				for p in $saved_v1; do
-					case "$p" in *[!0-9]*) continue ;; esac
-					swconfig dev switch0 port "$p" set pvid 1 >/dev/null 2>&1 || true
-				done
-				[ -n "$_wan_p" ] && swconfig dev switch0 port "$_wan_p" set pvid 2 >/dev/null 2>&1 || true
-				swconfig dev switch0 set apply >/dev/null 2>&1 || true
+				if [ -z "${ARK_ROOT:-}" ]; then
+					swconfig dev "$_sw_name" vlan 99 set ports "" >/dev/null 2>&1 || true
+					swconfig dev "$_sw_name" vlan 1 set ports "$saved_v1" >/dev/null 2>&1 || true
+					for p in $saved_v1; do
+						case "$p" in *[!0-9]*) continue ;; esac
+						swconfig dev "$_sw_name" port "$p" set pvid 1 >/dev/null 2>&1 || true
+					done
+					[ -n "$_wan_p" ] && swconfig dev "$_sw_name" port "$_wan_p" set pvid 2 >/dev/null 2>&1 || true
+					swconfig dev "$_sw_name" set apply >/dev/null 2>&1 || true
+				fi
 				v1_sec="$(find_switch_vlan 1)"
 				[ -n "$v1_sec" ] && uci -q set "network.$v1_sec.ports=$saved_v1"
 				for idx in $(uci -q show network | grep '=switch_vlan' | cut -d. -f2 | cut -d= -f1); do
 					v="$(uci -q get "network.$idx.vlan")"
-					[ "$v" != "1" ] && [ "$v" != "2" ] && uci -q delete "network.$idx"
+					_aw_tag="$(uci -q get "network.$idx.ark_autowan_vlan" 2>/dev/null || echo 0)"
+					if [ "$v" = "99" ] || [ "$_aw_tag" = "1" ]; then
+						uci -q delete "network.$idx"
+					fi
 				done
 			fi
 
-			# Em DSA, garante que portas LAN livres estejam vinculadas a br-lan (NUNCA adicionar portas de WAN/WAN2)
-			wan_dev=$(uci -q get network.wan.device)
-			wan2_dev=$(uci -q get network.wan2.device)
-			if [ -d "/sys/class/net/lan1" ] || [ -d "/sys/class/net/lan2" ]; then
-				for p in lan1 lan2 lan3 lan4; do
-					[ -d "/sys/class/net/$p" ] || continue
-					[ -n "$wan_dev" ] && [ "$p" = "$wan_dev" ] && continue
-					[ -n "$wan2_dev" ] && [ "$p" = "$wan2_dev" ] && continue
-					brctl addif br-lan "$p" >/dev/null 2>&1 || true
+			# Em DSA, garante que portas LAN livres estejam vinculadas a br-lan (NUNCA capturar portas de wan/wan2/wan3/wan4+)
+			_all_wan_devs=""
+			for _wsec in $(uci -q show network 2>/dev/null | grep '=interface$' | cut -d. -f2 | cut -d= -f1 | grep -E '^wan([0-9]+)?$' | grep -v '^wan6$'); do
+				_wauto="$(uci -q get "network.$_wsec.auto" 2>/dev/null || echo 1)"
+				_wdis="$(uci -q get "network.$_wsec.disabled" 2>/dev/null || echo 0)"
+				_wproto="$(uci -q get "network.$_wsec.proto" 2>/dev/null || echo none)"
+				[ "$_wauto" != "0" ] && [ "$_wdis" != "1" ] && [ "$_wproto" != "none" ] && [ "$_wproto" != "dhcpv6" ] || continue
+				_wd="$(uci -q get "network.$_wsec.device" 2>/dev/null || uci -q get "network.$_wsec.ifname" 2>/dev/null || true)"
+				if [ -n "$_wd" ]; then
+					_all_wan_devs="${_all_wan_devs} ${_wd} ${_wd%%.*}"
+				fi
+			done
+			_sys_root="${ARK_ROOT:-}/sys/class/net"
+			if [ -d "${_sys_root}/lan1" ] || [ -d "${_sys_root}/lan2" ]; then
+				_dsa_cands="lan1 lan2 lan3 lan4"
+				if command -v ark_port_discover_all >/dev/null 2>&1; then
+					_disc_p="$(ark_port_discover_all 2>/dev/null | tr '\n' ' ' || true)"
+					[ -n "$_disc_p" ] && _dsa_cands="$_disc_p"
+				fi
+				for p in $_dsa_cands; do
+					[ -d "${_sys_root}/$p" ] || continue
+					case " $_all_wan_devs " in *" $p "*) continue ;; esac
+					if command -v ark_port_owner_wan >/dev/null 2>&1 && [ -n "$(ark_port_owner_wan "$p" 2>/dev/null || true)" ]; then
+						continue
+					fi
+					if [ -z "${ARK_ROOT:-}" ]; then
+						brctl addif br-lan "$p" >/dev/null 2>&1 || ip link set "$p" master br-lan >/dev/null 2>&1 || true
+					fi
 				done
-				[ -n "$wan2_dev" ] && ip link set "$wan2_dev" nomaster >/dev/null 2>&1 || true
+				if [ -z "${ARK_ROOT:-}" ]; then
+					for _wd in $_all_wan_devs; do
+						[ -d "/sys/class/net/$_wd" ] && ip link set "$_wd" nomaster >/dev/null 2>&1 || true
+					done
+				fi
 			fi
 
 			rm -f /etc/ark-router/autowan-baseline.uci 2>/dev/null || true
@@ -1756,52 +1939,65 @@ handle_network() {
 	autowan-wan-to-lan)
 		state="${2:-0}"
 		wan_dev="$(get_physical_wan_dev)"
+		_aw_sw="$(uci -q get network.@switch[0].name 2>/dev/null || echo switch0)"
+		_aw_wp="$(ark_board_switch_wan_port)"
+		_aw_ct="$(ark_board_switch_cpu_tag)"
 		case "$state" in
 			promote)
 				# Promocao automatica pelo daemon: cabo upstream com DHCP detectado na porta WAN
 				if is_swconfig; then
-					swconfig_remove_port_from_vlan 5 1
-					swconfig_add_port_to_vlan 5 2
-					swconfig dev switch0 port 5 set pvid 2 >/dev/null 2>&1 || true
-					v1_ports="$(swconfig dev switch0 vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
-					new_v1=""
-					for item in $v1_ports; do
-						[ "$item" != "5" ] && [ "$item" != "5t" ] && new_v1="$new_v1 $item"
-					done
-					swconfig dev switch0 vlan 1 set ports "$new_v1" >/dev/null 2>&1 || true
-					swconfig dev switch0 vlan 2 set ports "5 0t" >/dev/null 2>&1 || true
-					swconfig dev switch0 set apply >/dev/null 2>&1 || true
+					swconfig_remove_port_from_vlan "$_aw_wp" 1
+					swconfig_add_port_to_vlan "$_aw_wp" 2
+					if [ -z "${ARK_ROOT:-}" ]; then
+						swconfig dev "$_aw_sw" port "$_aw_wp" set pvid 2 >/dev/null 2>&1 || true
+						v1_ports="$(swconfig dev "$_aw_sw" vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
+						new_v1=""
+						for item in $v1_ports; do
+							[ "$item" != "$_aw_wp" ] && [ "$item" != "${_aw_wp}t" ] && new_v1="${new_v1:+$new_v1 }$item"
+						done
+						[ -n "$new_v1" ] && swconfig dev "$_aw_sw" vlan 1 set ports "$new_v1" >/dev/null 2>&1 || true
+						swconfig dev "$_aw_sw" vlan 2 set ports "$_aw_wp $_aw_ct" >/dev/null 2>&1 || true
+						swconfig dev "$_aw_sw" set apply >/dev/null 2>&1 || true
+					fi
 				else
 					remove_lan_port "$wan_dev"
-					brctl delif br-lan "$wan_dev" >/dev/null 2>&1 || ip link set "$wan_dev" nomaster >/dev/null 2>&1 || true
+					if [ -z "${ARK_ROOT:-}" ]; then
+						brctl delif br-lan "$wan_dev" >/dev/null 2>&1 || ip link set "$wan_dev" nomaster >/dev/null 2>&1 || true
+					fi
 				fi
 				cur_wan_auto="$(uci -q get network.wan.auto || echo 0)"
 				[ -z "$(uci -q get network.autowan.saved_wan_auto)" ] && uci -q set "network.autowan.saved_wan_auto=$cur_wan_auto"
 				uci -q set network.wan.auto='1'
 				uci -q set network.autowan.wan_promoted='1'
 				uci commit network
-				(sleep 1; ifup wan >/dev/null 2>&1; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+				[ -z "${ARK_ROOT:-}" ] && (sleep 1; ifup wan >/dev/null 2>&1; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 				echo 'promoted'
 				;;
 			revert)
 				# Reversao automatica pelo daemon: cabo desconectado da porta WAN, retorna para LAN
 				if is_swconfig; then
-					swconfig_add_port_to_vlan 5 1
-					swconfig_remove_port_from_vlan 5 2
-					swconfig dev switch0 port 5 set pvid 1 >/dev/null 2>&1 || true
-					v1_ports="$(swconfig dev switch0 vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
-					has_5=0
-					for item in $v1_ports; do [ "$item" = "5" ] && has_5=1; done
-					[ "$has_5" = 1 ] || v1_ports="$v1_ports 5"
-					swconfig dev switch0 vlan 1 set ports "$v1_ports" >/dev/null 2>&1 || true
-					swconfig dev switch0 vlan 2 set ports "0t" >/dev/null 2>&1 || true
-					swconfig dev switch0 set apply >/dev/null 2>&1 || true
+					swconfig_add_port_to_vlan "$_aw_wp" 1
+					swconfig_remove_port_from_vlan "$_aw_wp" 2
+					if [ -z "${ARK_ROOT:-}" ]; then
+						swconfig dev "$_aw_sw" port "$_aw_wp" set pvid 1 >/dev/null 2>&1 || true
+						v1_ports="$(swconfig dev "$_aw_sw" vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
+						if [ -n "$v1_ports" ]; then
+							has_wp=0
+							for item in $v1_ports; do [ "$item" = "$_aw_wp" ] && has_wp=1; done
+							[ "$has_wp" = 1 ] || v1_ports="$v1_ports $_aw_wp"
+							swconfig dev "$_aw_sw" vlan 1 set ports "$v1_ports" >/dev/null 2>&1 || true
+						fi
+						swconfig dev "$_aw_sw" vlan 2 set ports "$_aw_ct" >/dev/null 2>&1 || true
+						swconfig dev "$_aw_sw" set apply >/dev/null 2>&1 || true
+					fi
 				else
-					add_lan_port "$wan_dev"
-					ip link set "$wan_dev" up >/dev/null 2>&1 || true
-					brctl addif br-lan "$wan_dev" >/dev/null 2>&1 || ip link set "$wan_dev" master br-lan >/dev/null 2>&1 || true
+					add_lan_port "$wan_dev" 1
+					if [ -z "${ARK_ROOT:-}" ]; then
+						ip link set "$wan_dev" up >/dev/null 2>&1 || true
+						brctl addif br-lan "$wan_dev" >/dev/null 2>&1 || ip link set "$wan_dev" master br-lan >/dev/null 2>&1 || true
+					fi
 				fi
-				ifdown wan >/dev/null 2>&1 || true
+				[ -z "${ARK_ROOT:-}" ] && { ifdown wan >/dev/null 2>&1 || true; }
 				saved_wan_auto="$(uci -q get network.autowan.saved_wan_auto || echo 0)"
 				uci -q set "network.wan.auto=$saved_wan_auto"
 				uci -q delete network.autowan.saved_wan_auto
@@ -1813,36 +2009,54 @@ handle_network() {
 				[ "$(uci -q get network.autowan.enabled)" = "1" ] || { echo 'Auto-WAN deve estar ativado primeiro' >&2; exit 2; }
 				[ "$(uci -q get network.autowan.wan_to_lan)" != "1" ] || { echo 'enabled'; exit 0; }
 
-				# swconfig (D-Link DGL-5500)
+				# swconfig (porta WAN e CPU tag dinamicas de /etc/board.json - L3-P0-208)
 				if is_swconfig; then
-					swconfig_add_port_to_vlan 5 1
-					swconfig_remove_port_from_vlan 5 2
-					swconfig dev switch0 port 5 set pvid 1 >/dev/null 2>&1 || true
-					v1_ports="$(swconfig dev switch0 vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
-					has_5=0
-					for item in $v1_ports; do [ "$item" = "5" ] && has_5=1; done
-					[ "$has_5" = 1 ] || v1_ports="$v1_ports 5"
-					swconfig dev switch0 vlan 1 set ports "$v1_ports" >/dev/null 2>&1 || true
-					swconfig dev switch0 vlan 2 set ports "0t" >/dev/null 2>&1 || true
-					swconfig dev switch0 set apply >/dev/null 2>&1 || true
+					swconfig_add_port_to_vlan "$_aw_wp" 1
+					swconfig_remove_port_from_vlan "$_aw_wp" 2
+					if [ -z "${ARK_ROOT:-}" ]; then
+						swconfig dev "$_aw_sw" port "$_aw_wp" set pvid 1 >/dev/null 2>&1 || true
+						v1_ports="$(swconfig dev "$_aw_sw" vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
+						if [ -n "$v1_ports" ]; then
+							has_wp=0
+							for item in $v1_ports; do [ "$item" = "$_aw_wp" ] && has_wp=1; done
+							[ "$has_wp" = 1 ] || v1_ports="$v1_ports $_aw_wp"
+							swconfig dev "$_aw_sw" vlan 1 set ports "$v1_ports" >/dev/null 2>&1 || true
+						fi
+						swconfig dev "$_aw_sw" vlan 2 set ports "$_aw_ct" >/dev/null 2>&1 || true
+						swconfig dev "$_aw_sw" set apply >/dev/null 2>&1 || true
+					fi
 				else
-					add_lan_port "$wan_dev"
-					ip link set "$wan_dev" up >/dev/null 2>&1 || true
-					brctl addif br-lan "$wan_dev" >/dev/null 2>&1 || ip link set "$wan_dev" master br-lan >/dev/null 2>&1 || true
+					add_lan_port "$wan_dev" 1
+					if [ -z "${ARK_ROOT:-}" ]; then
+						ip link set "$wan_dev" up >/dev/null 2>&1 || true
+						brctl addif br-lan "$wan_dev" >/dev/null 2>&1 || ip link set "$wan_dev" master br-lan >/dev/null 2>&1 || true
+					fi
 				fi
 
+				cur_w_auto="$(uci -q get network.wan.auto 2>/dev/null || echo 1)"
+				[ -z "$(uci -q get network.autowan.saved_wan_auto)" ] && uci -q set "network.autowan.saved_wan_auto=$cur_w_auto"
 				uci -q set network.wan.auto='0'
-				[ -z "$(uci -q get network.wan_modem)" ] || uci -q set network.wan_modem.auto='0'
-				[ -z "$(uci -q get network.wan_mgmt)" ] || uci -q set network.wan_mgmt.auto='0'
+				if [ -n "$(uci -q get network.wan_modem)" ]; then
+					cur_wm_auto="$(uci -q get network.wan_modem.auto 2>/dev/null || echo 1)"
+					[ -z "$(uci -q get network.autowan.saved_wan_modem_auto)" ] && uci -q set "network.autowan.saved_wan_modem_auto=$cur_wm_auto"
+					uci -q set network.wan_modem.auto='0'
+				fi
+				if [ -n "$(uci -q get network.wan_mgmt)" ]; then
+					cur_wmg_auto="$(uci -q get network.wan_mgmt.auto 2>/dev/null || echo 1)"
+					[ -z "$(uci -q get network.autowan.saved_wan_mgmt_auto)" ] && uci -q set "network.autowan.saved_wan_mgmt_auto=$cur_wmg_auto"
+					uci -q set network.wan_mgmt.auto='0'
+				fi
 				uci -q set network.autowan.wan_to_lan='1'
 				uci -q delete network.autowan.wan_promoted
 				uci commit network
 
-				ifdown wan >/dev/null 2>&1 || true
-				/etc/init.d/network reload >/dev/null 2>&1 || true
-				/etc/init.d/firewall reload >/dev/null 2>&1 || true
-				rm -f /var/run/ark-autowan-retry-* 2>/dev/null || true
-				sed -i "/^port5=/d; /^wan=/d; /^eth1=/d; /^lan[1-4]=/d" /var/run/ark-autowan.state 2>/dev/null || true
+				if [ -z "${ARK_ROOT:-}" ]; then
+					ifdown wan >/dev/null 2>&1 || true
+					/etc/init.d/network reload >/dev/null 2>&1 || true
+					/etc/init.d/firewall reload >/dev/null 2>&1 || true
+					rm -f /var/run/ark-autowan-retry-* 2>/dev/null || true
+					sed -i "/^port${_aw_wp}=/d; /^wan=/d; /^eth1=/d; /^lan[1-4]=/d" /var/run/ark-autowan.state 2>/dev/null || true
+				fi
 
 				echo 'enabled'
 				;;
@@ -1851,28 +2065,34 @@ handle_network() {
 				effective_wan_dev="$wan_dev"
 				is_swconfig && effective_wan_dev="eth0.2"
 
-				# swconfig (D-Link DGL-5500)
+				# swconfig (porta WAN e CPU tag dinamicas de /etc/board.json - L3-P0-208)
 				if is_swconfig; then
-					swconfig_remove_port_from_vlan 5 1
-					swconfig_add_port_to_vlan 5 2
-					swconfig dev switch0 port 5 set pvid 2 >/dev/null 2>&1 || true
-					v1_ports="$(swconfig dev switch0 vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
-					new_v1=""
-					for item in $v1_ports; do
-						[ "$item" != "5" ] && [ "$item" != "5t" ] && new_v1="$new_v1 $item"
-					done
-					swconfig dev switch0 vlan 1 set ports "$new_v1" >/dev/null 2>&1 || true
-					swconfig dev switch0 vlan 2 set ports "5 0t" >/dev/null 2>&1 || true
-					swconfig dev switch0 set apply >/dev/null 2>&1 || true
+					swconfig_remove_port_from_vlan "$_aw_wp" 1
+					swconfig_add_port_to_vlan "$_aw_wp" 2
+					if [ -z "${ARK_ROOT:-}" ]; then
+						swconfig dev "$_aw_sw" port "$_aw_wp" set pvid 2 >/dev/null 2>&1 || true
+						v1_ports="$(swconfig dev "$_aw_sw" vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
+						new_v1=""
+						for item in $v1_ports; do
+							[ "$item" != "$_aw_wp" ] && [ "$item" != "${_aw_wp}t" ] && new_v1="${new_v1:+$new_v1 }$item"
+						done
+						[ -n "$new_v1" ] && swconfig dev "$_aw_sw" vlan 1 set ports "$new_v1" >/dev/null 2>&1 || true
+						swconfig dev "$_aw_sw" vlan 2 set ports "$_aw_wp $_aw_ct" >/dev/null 2>&1 || true
+						swconfig dev "$_aw_sw" set apply >/dev/null 2>&1 || true
+					fi
 				else
 					remove_lan_port "$wan_dev"
-					brctl delif br-lan "$wan_dev" >/dev/null 2>&1 || ip link set "$wan_dev" nomaster >/dev/null 2>&1 || true
+					if [ -z "${ARK_ROOT:-}" ]; then
+						brctl delif br-lan "$wan_dev" >/dev/null 2>&1 || ip link set "$wan_dev" nomaster >/dev/null 2>&1 || true
+					fi
 					if [ -n "$old_wan_dev" ] && [ "$old_wan_dev" != "$wan_dev" ] && [ "$old_wan_dev" != "$effective_wan_dev" ] && [ "$old_wan_dev" != "wan" ] && [ "$old_wan_dev" != "eth0.2" ]; then
 						ark_ensure_phys_device_mtu "$old_wan_dev" 1500 >/dev/null 2>&1 || true
 						ark_ensure_phys_device_mac "$old_wan_dev" "" >/dev/null 2>&1 || true
 						add_lan_port "$old_wan_dev"
-						ip link set "$old_wan_dev" up >/dev/null 2>&1 || true
-						brctl addif br-lan "$old_wan_dev" >/dev/null 2>&1 || ip link set "$old_wan_dev" master br-lan >/dev/null 2>&1 || true
+						if [ -z "${ARK_ROOT:-}" ]; then
+							ip link set "$old_wan_dev" up >/dev/null 2>&1 || true
+							brctl addif br-lan "$old_wan_dev" >/dev/null 2>&1 || ip link set "$old_wan_dev" master br-lan >/dev/null 2>&1 || true
+						fi
 					fi
 				fi
 
@@ -1883,13 +2103,18 @@ handle_network() {
 				fi
 				uci -q set "network.wan.ifname=$effective_wan_dev"
 				uci -q set "network.wan.ark_phys_port=$effective_wan_dev"
-				uci -q set network.wan.auto='1'
+				saved_w_auto="$(uci -q get network.autowan.saved_wan_auto 2>/dev/null || echo 1)"
+				uci -q set "network.wan.auto=$saved_w_auto"
 				if [ -n "$(uci -q get network.wan_modem)" ]; then
 					uci -q set "network.wan_modem.device=$effective_wan_dev"
 					uci -q set "network.wan_modem.ifname=$effective_wan_dev"
-					uci -q set network.wan_modem.auto='1'
+					saved_wm_auto="$(uci -q get network.autowan.saved_wan_modem_auto 2>/dev/null || echo 1)"
+					uci -q set "network.wan_modem.auto=$saved_wm_auto"
 				fi
-				[ -z "$(uci -q get network.wan_mgmt)" ] || uci -q set network.wan_mgmt.auto='1'
+				if [ -n "$(uci -q get network.wan_mgmt)" ]; then
+					saved_wmg_auto="$(uci -q get network.autowan.saved_wan_mgmt_auto 2>/dev/null || echo 1)"
+					uci -q set "network.wan_mgmt.auto=$saved_wmg_auto"
+				fi
 
 				wan_mac="$(uci -q get network.wan.macaddr || true)"
 				if [ -n "$wan_mac" ]; then
@@ -1902,20 +2127,26 @@ handle_network() {
 						uci -q delete network.wan.device_mtu
 					fi
 				fi
-				if [ -n "$(uci -q get sqm.wan)" ] && [ "$(uci -q get network.wan.proto)" != "pppoe" ]; then
-					uci -q set "sqm.wan.interface=$effective_wan_dev" 2>/dev/null || true
+				_sqm_w1="$(sqm_section_for_network wan 2>/dev/null || printf 'wan1')"
+				if [ -n "$(uci -q get "sqm.$_sqm_w1")" ] && [ "$(uci -q get network.wan.proto)" != "pppoe" ]; then
+					uci -q set "sqm.$_sqm_w1.interface=$effective_wan_dev" 2>/dev/null || true
 					uci commit sqm 2>/dev/null || true
 				fi
 
 				uci -q delete network.autowan.wan_to_lan
 				uci -q delete network.autowan.wan_promoted
+				uci -q delete network.autowan.saved_wan_auto
+				uci -q delete network.autowan.saved_wan_modem_auto
+				uci -q delete network.autowan.saved_wan_mgmt_auto
 				uci commit network
 
-				/etc/init.d/network reload >/dev/null 2>&1 || true
-				/etc/init.d/firewall reload >/dev/null 2>&1 || true
-				(sleep 1; ifup wan >/dev/null 2>&1; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
-				rm -f /var/run/ark-autowan-retry-* 2>/dev/null || true
-				sed -i "/^port5=/d; /^wan=/d; /^eth1=/d; /^lan[1-4]=/d" /var/run/ark-autowan.state 2>/dev/null || true
+				if [ -z "${ARK_ROOT:-}" ]; then
+					/etc/init.d/network reload >/dev/null 2>&1 || true
+					/etc/init.d/firewall reload >/dev/null 2>&1 || true
+					(sleep 1; ifup wan >/dev/null 2>&1; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+					rm -f /var/run/ark-autowan-retry-* 2>/dev/null || true
+					sed -i "/^port${_aw_wp}=/d; /^wan=/d; /^eth1=/d; /^lan[1-4]=/d" /var/run/ark-autowan.state 2>/dev/null || true
+				fi
 
 				echo 'disabled'
 				;;
@@ -1927,7 +2158,9 @@ handle_network() {
 	system-network-mode-set)
 		shift
 		system_network_mode_set "$@"
-		rm -f "${ARK_ROOT}/tmp/ark-lan-cache"* 2>/dev/null || true
+		_snm_rc=$?
+		rm -f "${ARK_ROOT:-}/tmp/ark-lan-cache"* 2>/dev/null || true
+		return "$_snm_rc"
 		;;
 	wan-probe-mtu)
 		shift
@@ -2290,6 +2523,10 @@ EOF
 			ensure_sqm_section "$sqm_section" "$wan_device"
 			uci -q set "sqm.$sqm_section.enabled=1"
 			sqm_changed=1
+		elif [ "$enable_sqm" = 0 ] && uci -q get "sqm.$sqm_section" >/dev/null 2>&1; then
+			# Honra enable_sqm=0 mesmo quando flow_offload=0 (L3-P0-209)
+			uci -q set "sqm.$sqm_section.enabled=0"
+			sqm_changed=1
 		elif uci -q get "sqm.$sqm_section" >/dev/null 2>&1; then
 			cur_sqm_dev="$(uci -q get "sqm.$sqm_section.interface")"
 			if [ "$cur_sqm_dev" != "$wan_device" ]; then
@@ -2396,18 +2633,16 @@ EOF
 			uci -q set "equipe_dashboard.wan_profiles.${iface}_mtu_mode=manual"
 			uci -q set "equipe_dashboard.wan_profiles.${iface}_manual_mtu=$manual_mtu"
 			uci -q set "network.$iface.mtu=$manual_mtu"
-			if [ "$manual_mtu" -gt 1500 ]; then
-				if ark_ensure_phys_device_mtu "$wan_dev" "$manual_mtu"; then
-					uci -q set "network.$iface.device_mtu=$manual_mtu"
+			# RFC 4638: em PPPoE com manual_mtu >= 1500, device_mtu fisico requer +8 bytes de overhead PPPoE (L3-P0-209)
+			_need_phys_mtu="$manual_mtu"
+			if [ "$cur_wan_proto" = pppoe ] && [ "$manual_mtu" -ge 1500 ]; then
+				_need_phys_mtu=$((manual_mtu + 8))
+			fi
+			if [ "$_need_phys_mtu" -gt 1500 ]; then
+				if ark_ensure_phys_device_mtu "$wan_dev" "$_need_phys_mtu"; then
+					uci -q set "network.$iface.device_mtu=$_need_phys_mtu"
 				else
-					echo "Driver ou hardware nao suporta MTU $manual_mtu na porta $wan_dev" >&2
-					exit 2
-				fi
-			elif [ "$cur_wan_proto" = pppoe ] && [ "$manual_mtu" -eq 1500 ]; then
-				if ark_ensure_phys_device_mtu "$wan_dev" 1508; then
-					uci -q set "network.$iface.device_mtu=1508"
-				else
-					echo "Driver ou hardware nao suporta Baby Jumbo 1508B na porta $wan_dev" >&2
+					echo "Driver ou hardware nao suporta MTU $_need_phys_mtu na porta $wan_dev" >&2
 					exit 2
 				fi
 			else
@@ -2415,16 +2650,16 @@ EOF
 				ark_ensure_phys_device_mtu "$wan_dev" 1500
 			fi
 			printf '%s\n' "$manual_mtu" > "/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
-			[ -n "${ARK_ROOT}" ] && printf '%s\n' "$manual_mtu" > "${ARK_ROOT}/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
+			[ -n "${ARK_ROOT:-}" ] && printf '%s\n' "$manual_mtu" > "${ARK_ROOT}/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
 			if [ -n "$wan_l3_dev" ]; then
-				if [ -n "${ARK_ROOT}" ] && [ -d "${ARK_ROOT}/sys/class/net/$wan_l3_dev" ]; then
+				if [ -n "${ARK_ROOT:-}" ] && [ -d "${ARK_ROOT}/sys/class/net/$wan_l3_dev" ]; then
 					printf '%s\n' "$manual_mtu" > "${ARK_ROOT}/sys/class/net/$wan_l3_dev/mtu" 2>/dev/null || true
-				elif [ -z "${ARK_ROOT}" ] && [ -d "/sys/class/net/$wan_l3_dev" ]; then
+				elif [ -z "${ARK_ROOT:-}" ] && [ -d "/sys/class/net/$wan_l3_dev" ]; then
 					ip link set "$wan_l3_dev" mtu "$manual_mtu" 2>/dev/null || true
 				fi
 			fi
 			uci commit network
-		elif [ "$mtu_mode" = "auto" ]; then
+		elif [ "$mtu_mode" = "auto" ] && [ -z "$baby_jumbo" ]; then
 			uci -q set "equipe_dashboard.wan_profiles.${iface}_mtu_mode=auto"
 			uci -q delete "equipe_dashboard.wan_profiles.${iface}_manual_mtu"
 			local detected_mtu=""
@@ -2450,15 +2685,19 @@ EOF
 				[ "$cur_wan_proto" != pppoe ] && uci -q delete "network.$iface.mtu"
 			fi
 			printf '%s\n' "$detected_mtu" > "/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
-			[ -n "${ARK_ROOT}" ] && printf '%s\n' "$detected_mtu" > "${ARK_ROOT}/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
+			[ -n "${ARK_ROOT:-}" ] && printf '%s\n' "$detected_mtu" > "${ARK_ROOT}/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
 			uci commit network
 		elif [ "$baby_jumbo" = 1 ]; then
+			if [ "$mtu_mode" = "auto" ]; then
+				uci -q set "equipe_dashboard.wan_profiles.${iface}_mtu_mode=auto"
+				uci -q delete "equipe_dashboard.wan_profiles.${iface}_manual_mtu"
+			fi
 			if [ "$cur_wan_proto" = pppoe ]; then
 				if ark_ensure_phys_device_mtu "$wan_dev" 1508; then
 					uci -q set "network.$iface.mtu=1500"
 					uci -q set "network.$iface.device_mtu=1508"
 					uci commit network
-					if [ -z "${ARK_ROOT}" ]; then
+					if [ -z "${ARK_ROOT:-}" ]; then
 						if [ "$prev_dev_mtu" != "1508" ] || [ "$prev_wan_mtu" != "1500" ]; then
 							ubus call network reload >/dev/null 2>&1 || true
 						fi
@@ -2483,13 +2722,17 @@ EOF
 				uci commit network
 			fi
 		elif [ "$baby_jumbo" = 0 ]; then
+			if [ "$mtu_mode" = "auto" ]; then
+				uci -q set "equipe_dashboard.wan_profiles.${iface}_mtu_mode=auto"
+				uci -q delete "equipe_dashboard.wan_profiles.${iface}_manual_mtu"
+			fi
 			if [ "$cur_wan_proto" = pppoe ]; then
 				if [ -z "${ARK_ROOT:-}" ] && is_swconfig; then
 					uci -q delete "network.$iface.mtu"
 				else
 					uci -q set "network.$iface.mtu=1492"
 				fi
-				if [ -z "${ARK_ROOT}" ]; then
+				if [ -z "${ARK_ROOT:-}" ]; then
 					ip link set "pppoe-$iface" mtu 1492 >/dev/null 2>&1 || true
 				elif [ -d "${ARK_ROOT}/sys/class/net/pppoe-$iface" ]; then
 					printf '1492\n' > "${ARK_ROOT}/sys/class/net/pppoe-$iface/mtu" 2>/dev/null || true
@@ -2501,7 +2744,7 @@ EOF
 			ark_ensure_phys_device_mtu "$wan_dev" 1500
 			rm -f "/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
 			uci commit network
-			if [ -z "${ARK_ROOT}" ] && { [ "$prev_dev_mtu" = "1508" ] || [ "$prev_wan_mtu" = "1500" ]; }; then
+			if [ -z "${ARK_ROOT:-}" ] && { [ "$prev_dev_mtu" = "1508" ] || [ "$prev_wan_mtu" = "1500" ]; }; then
 				ubus call network reload >/dev/null 2>&1 || true
 			fi
 		fi

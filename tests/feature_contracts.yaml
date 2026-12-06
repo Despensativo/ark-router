@@ -3482,7 +3482,7 @@ features:
   real_hw_required: false
 - id: ARK-SYS-008
   name: NTP Inteligente, Fake RTC Preserver e Fallback HTTP Date
-  purpose: Garantir sincronização monotônica de horário em roteadores sem bateria CMOS via pool NTP brasileiro/global, fallback HTTP Date (quando UDP 123 é bloqueado por CGNAT/Starlink) e persistência controlada de época (/etc/ark-clock-epoch).
+  purpose: Garantir sincronização monotônica de horário em roteadores sem bateria CMOS via pool NTP brasileiro/global, fallback HTTP Date (quando UDP 123 é bloqueado por CGNAT/Starlink) e persistência controlada de época (/etc/ark-clock.epoch).
   state: funcional
   files:
   - root/etc/init.d/ark-clock-preserver
@@ -3491,10 +3491,18 @@ features:
   - src/modules/system.js
   actions:
   - ntp-status
-  - ntp-sync
-  - ntp-save
+  - ntp-sync-browser
+  - ntp-configure-smart
+  - ntp-intercept-toggle
+  - time-save-clock
+  - clock-save
   rpc_endpoints:
-  - /usr/sbin/equipe-dashboard-control ntp-*
+  - /usr/sbin/equipe-dashboard-control ntp-status
+  - /usr/sbin/equipe-dashboard-control ntp-sync-browser
+  - /usr/sbin/equipe-dashboard-control ntp-configure-smart
+  - /usr/sbin/equipe-dashboard-control ntp-intercept-toggle
+  - /usr/sbin/equipe-dashboard-control time-save-clock
+  - /usr/sbin/equipe-dashboard-control clock-save
   acls:
   - luci-app-equipe-dashboard
   dependencies:
@@ -3509,40 +3517,46 @@ features:
   - ark-clock-preserver
   persistent_data:
   - /etc/config/system
-  - /etc/ark-clock-epoch
+  - /etc/ark-clock.epoch
   temp_data: []
-  boot_behavior: Restaura época mínima no START=11 antes do WireGuard/DNSSEC e sincroniza via NTP ou HTTP Date.
+  boot_behavior: Restaura época mínima no START=01 (STOP=02) antes do WireGuard/DNSSEC e sincroniza via NTP ou HTTP Date.
   can_modify:
   - system.ntp.server
-  - /etc/ark-clock-epoch
+  - /etc/ark-clock.epoch
   cannot_modify:
   - interfaces de rede
   relations:
   - ARK-VPN-001
   - ARK-DIAG-001
-  hw_limitations: Essencial para SoCs sem RTC alimentado por bateria; grava em flash apenas no shutdown ou 1x/24h.
+  hw_limitations: Essencial para SoCs sem RTC alimentado por bateria; grava em flash apenas no shutdown ou sob comando explícito.
   openwrt_limitations: Universal (19.07 a 25.x+).
   profiles:
   - lite
   - full
-  version: 1.5.13
+  version: 2.2.31
   tests:
   - tests/test_wan_matrix.py
   real_hw_required: false
 - id: ARK-WAN-011
   name: Blindagem Exclusiva NPTv6 (RFC 6296) vs NDP Relay e Sincronização ULA
-  purpose: Traduzir prefixo ULA estático da LAN para prefixos globais GUA dinâmicos (/64 de Starlink/CGNAT/4G) em estado stateless (NPTv6) com trava de exclusão mútua contra NDP Relay.
+  purpose: Traduzir prefixo ULA estático da LAN para prefixos globais GUA dinâmicos (/64 de Starlink/CGNAT/4G) em estado stateless (NPTv6) via ipv6-mode-set nptv6 com trava de exclusão mútua contra NDP Relay.
   state: funcional
   files:
   - root/usr/lib/ark/modules/network.sh
+  - root/usr/lib/ark/modules/network_ipv6_mwan.sh
   - root/usr/lib/ark/modules/doctor.sh
   - src/modules/network.js
   - src/modules/render.js
   actions:
-  - ipv6-npt-status
-  - ipv6-npt-set
+  - ipv6-status
+  - ipv6-mode-set nptv6
+  - ipv6-relay-toggle
+  - sync-ipv6-firewall
   rpc_endpoints:
-  - /usr/sbin/equipe-dashboard-control ipv6-npt-*
+  - /usr/sbin/equipe-dashboard-control ipv6-status
+  - /usr/sbin/equipe-dashboard-control ipv6-mode-set
+  - /usr/sbin/equipe-dashboard-control ipv6-relay-toggle
+  - /usr/sbin/equipe-dashboard-control sync-ipv6-firewall
   acls:
   - luci-app-equipe-dashboard
   dependencies:
@@ -3555,18 +3569,23 @@ features:
   - package: dhcp
     sections:
     - lan
+  - package: equipe_dashboard
+    sections:
+    - ipv6
   services:
   - odhcpd
   - firewall
   persistent_data:
   - /etc/config/network
   - /etc/config/dhcp
+  - /etc/config/equipe_dashboard
   temp_data: []
-  boot_behavior: Regras de tradução de prefixo recarregadas via hotplug wan6/firewall mantendo sub-rede ULA estável na LAN.
+  boot_behavior: Regras de tradução de prefixo NPTv6 recarregadas via hotplug wan6/firewall mantendo sub-rede ULA estável na LAN.
   can_modify:
   - network.globals.ula_prefix
   - dhcp.lan.ra
   - dhcp.lan.ndp
+  - equipe_dashboard.ipv6.mode
   cannot_modify:
   - rotas IPv4
   relations:
@@ -3577,22 +3596,28 @@ features:
   profiles:
   - lite
   - full
-  version: 1.5.13
+  version: 2.2.31
   tests:
   - tests/test_wan_matrix.py
   real_hw_required: false
 - id: ARK-PERF-006
   name: Seletor Inteligente de Cache DNS Adaptado por Hardware (RAM 0ms)
-  purpose: Dimensionar dinamicamente o cachesize do dnsmasq (de 1.500 a 10.000 entradas) conforme a RAM física do roteador (128 MB a 1 GB+) e proteger min_cache_ttl para respostas DNS em 0ms.
+  purpose: Dimensionar dinamicamente o cachesize do dnsmasq (de 1.500 a 10.000 entradas) conforme a RAM física do roteador (128 MB a 1 GB+) e proteger min_cache_ttl para respostas DNS em 0ms via dns-turbo-save e network-capacity-save.
   state: funcional
   files:
   - root/usr/lib/ark/modules/system.sh
   - src/modules/doctor_perf.js
   actions:
-  - dns-cache-set
+  - dns-turbo-status
+  - dns-turbo-save
+  - network-capacity-status
+  - network-capacity-save
   - system-perf-status
   rpc_endpoints:
-  - /usr/sbin/equipe-dashboard-control dns-cache-set
+  - /usr/sbin/equipe-dashboard-control dns-turbo-status
+  - /usr/sbin/equipe-dashboard-control dns-turbo-save
+  - /usr/sbin/equipe-dashboard-control network-capacity-save
+  - /usr/sbin/equipe-dashboard-control system-perf-status
   acls:
   - luci-app-equipe-dashboard
   dependencies:
@@ -3601,19 +3626,20 @@ features:
   - package: dhcp
     sections:
     - dnsmasq
-  - package: equipe_dashboard
+  - package: equipe_perf
     sections:
-    - state
+    - settings
   services:
   - dnsmasq
   persistent_data:
   - /etc/config/dhcp
-  - /etc/config/equipe_dashboard
+  - /etc/config/equipe_perf
   temp_data: []
-  boot_behavior: Preserva snapshot saved_dns_cachesize do usuário e aplica perfil adequado no boot do dnsmasq.
+  boot_behavior: Preserva snapshot equipe_perf.settings.saved_dns_cachesize do usuário e aplica perfil adequado no boot do dnsmasq.
   can_modify:
   - dhcp.@dnsmasq[0].cachesize
   - dhcp.@dnsmasq[0].min_cache_ttl
+  - equipe_perf.settings.saved_dns_cachesize
   cannot_modify:
   - servidores DNS upstream
   relations:
@@ -3624,9 +3650,9 @@ features:
   profiles:
   - lite
   - full
-  version: 1.5.14
+  version: 2.2.31
   tests:
-  - tests/test_wan_matrix.py
+  - tests/test_dns_optimization.py
   real_hw_required: false
 - id: ARK-WIFI-010
   name: Roaming Rápido 802.11k/v (BSS Transition), RNR 6 GHz e Calibração usteer
@@ -3637,10 +3663,13 @@ features:
   - root/usr/lib/ark/modules/doctor.sh
   - src/modules/wifi.js
   actions:
-  - wifi-roaming-set
+  - wifi-roaming-status
+  - wifi-roaming-toggle
   - doctor-fix
   rpc_endpoints:
-  - /usr/sbin/equipe-dashboard-control wifi-*
+  - /usr/sbin/equipe-dashboard-control wifi-roaming-status
+  - /usr/sbin/equipe-dashboard-control wifi-roaming-toggle
+  - /usr/sbin/equipe-dashboard-control doctor-fix
   acls:
   - luci-app-equipe-dashboard
   dependencies:
@@ -3675,9 +3704,9 @@ features:
   profiles:
   - lite
   - full
-  version: 1.5.17
+  version: 2.2.31
   tests:
-  - tests/test_wan_matrix.py
+  - tests/test_wifi_hostapd_safety.py
   real_hw_required: false
 - id: ARK-WIFI-011
   name: Smart Wi-Fi Package Enhancer (Upgrade Atômico wpad-mbedtls e usteer)
@@ -3688,10 +3717,11 @@ features:
   - src/modules/wifi.js
   - src/modules/render.js
   actions:
-  - wifi-smart-enhance
-  - wifi-smart-enhance-status
+  - wifi-enhancer-status
+  - wifi-enhancer-upgrade
   rpc_endpoints:
-  - /usr/sbin/equipe-dashboard-control wifi-smart-enhance*
+  - /usr/sbin/equipe-dashboard-control wifi-enhancer-status
+  - /usr/sbin/equipe-dashboard-control wifi-enhancer-upgrade
   acls:
   - luci-app-equipe-dashboard
   dependencies:
@@ -3710,8 +3740,8 @@ features:
   - /etc/config/wireless
   - /etc/config/usteer
   temp_data:
-  - /tmp/ark_wifi_enhance.status
-  - /tmp/ark_wifi_enhance.log
+  - /tmp/ark_wifi_enhancer.status
+  - /tmp/ark_wifi_enhancer.lockdir
   boot_behavior: Pacotes instalados persistem em /overlay; parâmetros 802.11k/v/r sobem automaticamente com o wpad completo.
   can_modify:
   - pacotes wpad e usteer
@@ -3726,8 +3756,8 @@ features:
   profiles:
   - lite
   - full
-  version: 1.5.17
+  version: 2.2.31
   tests:
-  - tests/test_wan_matrix.py
+  - tests/test_wifi_hostapd_safety.py
   real_hw_required: false
 

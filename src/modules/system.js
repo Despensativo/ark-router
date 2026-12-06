@@ -2836,6 +2836,7 @@ const systemMethods = {
 		ui.showModal(isHub ? '🔀 Confirmação Final: Modo HUB & Switch Gigabit' : (isAp ? '⚠️ Confirmação Final: Modo Ponto de Acesso & Switch' : 'Confirmação Final: Restaurar Modo Roteador Principal'), modalContent);
 	},
 	showHardwareModal: function() {
+		const self = this;
 		const hwInfo = (this.currentData && this.currentData.hardwareInfo) || {};
 		const cpu = hwInfo.cpu || {};
 		const mem = hwInfo.memory || {};
@@ -3707,14 +3708,16 @@ const systemMethods = {
 				type: 'checkbox',
 				checked: st.intercept_active ? '' : null,
 				change: function(ev) {
-					const desired = ev.currentTarget.checked ? '1' : '0';
-					ev.currentTarget.disabled = true;
-					fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-intercept-toggle', desired]).then(function(res) {
+					const el = ev.currentTarget;
+					const desired = el.checked ? '1' : '0';
+					el.disabled = true;
+					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-intercept-toggle', desired]).then(function(res) {
 						if (res.code) throw new Error(res.stderr || 'Falha ao alterar interceptação NTP');
 						ui.addNotification(null, E('p', {}, [desired === '1' ? 'Interceptação NTP UDP 123 ativada.' : 'Interceptação NTP desativada.']));
 						self.showNtpModal();
 					}).catch(function(e) {
-						ev.currentTarget.disabled = false;
+						el.disabled = false;
+						el.checked = (desired !== '1');
 						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 					});
 				}

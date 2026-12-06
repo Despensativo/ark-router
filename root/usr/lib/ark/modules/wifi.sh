@@ -124,35 +124,110 @@ wifi_auto_enable_mesh_optimizations() {
 }
 
 wifi_cleanup_mesh_interfaces() {
-	local iface sec
-	# 1. Encontra interfaces do tipo 'mesh point' ativas no kernel via iw dev
-	local mesh_ifaces
-	mesh_ifaces="$(iw dev 2>/dev/null | awk '/Interface/ {i=$2} /type mesh point/ {print i}')"
+	local iface sec mesh_ifaces uci_mesh_ifaces all_mesh sys_net_root
+	sys_net_root="${ARK_ROOT:-}/sys/class/net"
 
-	# 2. Encontra qualquer interface registrada no ip link cujo nome contenha 'mesh'
-	local all_mesh
-	all_mesh="$(printf '%s\n%s' "$mesh_ifaces" "$(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | grep -E 'mesh')" | sort -u)"
+	# 1. Encontra interfaces IEEE 802.11s reais ('type mesh point') ativas no kernel via iw dev
+	mesh_ifaces="$(iw dev 2>/dev/null | awk '/^[[:space:]]*Interface[[:space:]]+/ {i=$2} /type mesh point/ {if (i != "") print i}')"
 
-	# 3. Purga ativa de cada interface no kernel e na bridge
+	# 2. Encontra ifnames explicitamente declarados em secoes UCI wireless com mode='mesh'
+	uci_mesh_ifaces=""
+	for sec in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+		if [ "$(uci -q get "wireless.$sec.mode" 2>/dev/null || true)" = "mesh" ]; then
+			iface="$(uci -q get "wireless.$sec.ifname" 2>/dev/null || true)"
+			if [ -n "$iface" ]; then
+				uci_mesh_ifaces="${uci_mesh_ifaces}${uci_mesh_ifaces:+
+}${iface}"
+			fi
+		fi
+	done
+
+	all_mesh="$(printf '%s\n%s\n' "$mesh_ifaces" "$uci_mesh_ifaces" | awk 'NF' | sort -u)"
+
+	# 3. Purga ativa apenas de interfaces 802.11s/ARK mesh validadas (L4-P1-06: NUNCA netdevs arbitrarios contendo "mesh")
 	for iface in $all_mesh; do
 		[ -n "$iface" ] || continue
+		case "$iface" in
+			*[!A-Za-z0-9_.-]*) continue ;;
+		esac
+		if ! printf '%s\n' "$mesh_ifaces" | grep -Fxq "$iface" && [ ! -d "${sys_net_root}/${iface}/phy80211" ]; then
+			case "$iface" in
+				mesh*|ark_mesh*) ;;
+				*) continue ;;
+			esac
+		fi
 		# Desvincula imediatamente da bridge para cessar vazamento L2
 		ip link set dev "$iface" nomaster >/dev/null 2>&1 || true
 		# Desliga a interface
 		ip link set dev "$iface" down >/dev/null 2>&1 || true
-		# Destrói no subsistema mac80211
+		# Destroi no subsistema mac80211
 		iw dev "$iface" del >/dev/null 2>&1 || true
-		# Fallback de exclusão netdev
-		ip link delete dev "$iface" >/dev/null 2>&1 || true
+		# Fallback de exclusao netdev apenas para interfaces 802.11s confirmadas
+		if printf '%s\n' "$mesh_ifaces" | grep -Fxq "$iface" || [ -d "${sys_net_root}/${iface}/phy80211" ]; then
+			ip link delete dev "$iface" >/dev/null 2>&1 || true
+		fi
 	done
 
-	# 4. Remove dinamicamente qualquer seção UCI com mode='mesh'
-	for sec in $(uci -q show wireless 2>/dev/null | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
-		if [ "$(uci -q get "wireless.$sec.mode")" = "mesh" ]; then
+	# 4. Remove dinamicamente qualquer secao UCI com mode='mesh'
+	for sec in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+		if [ "$(uci -q get "wireless.$sec.mode" 2>/dev/null || true)" = "mesh" ]; then
 			uci -q delete "wireless.$sec"
 		fi
 	done
 	uci commit wireless
+}
+
+# L4-P1-03: Deteccao dual apk (OpenWrt 25.12+) + opkg de suporte WPA3/SAE
+ark_wifi_supports_sae() {
+	local pkgs=""
+	if command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; then
+		return 0
+	fi
+	if command -v apk >/dev/null 2>&1; then
+		pkgs="$(apk info 2>/dev/null || true)"
+		if [ -z "$pkgs" ]; then
+			pkgs="$(apk list -I 2>/dev/null | awk '{print $1}' || true)"
+		fi
+		if printf '%s\n' "$pkgs" | grep -Eq '^(wpad|hostapd)((-basic|-mesh)?-(mbedtls|openssl|wolfssl))($|-[0-9])'; then
+			return 0
+		fi
+		if printf '%s\n' "$pkgs" | grep -Eq '^(wpad|hostapd)-(basic|mini)($|-[0-9])'; then
+			return 1
+		fi
+		return 0
+	elif command -v opkg >/dev/null 2>&1; then
+		pkgs="$(opkg list-installed 2>/dev/null | awk '{print $1}' || true)"
+		if printf '%s\n' "$pkgs" | grep -Eq '^(wpad|hostapd)((-basic|-mesh)?-(mbedtls|openssl|wolfssl))$'; then
+			return 0
+		fi
+		if printf '%s\n' "$pkgs" | grep -Eq '^(wpad|hostapd)-(basic|mini)$'; then
+			return 1
+		fi
+		return 0
+	fi
+	return 0
+}
+
+# L4-P1-04: Snapshot reversivel para wifi-iot-optimize (Preservacao de Estado)
+_ark_wifi_iot_save_opt() {
+	local snap_key="$1" target_uci="$2" cur_val
+	if [ -z "$(uci -q get "equipe_dashboard.wifi.${snap_key}" 2>/dev/null || true)" ]; then
+		cur_val="$(uci -q get "$target_uci" 2>/dev/null || true)"
+		uci -q set "equipe_dashboard.wifi.${snap_key}=${cur_val:-__unset__}"
+	fi
+}
+
+_ark_wifi_iot_restore_opt() {
+	local snap_key="$1" target_uci="$2" saved_val
+	saved_val="$(uci -q get "equipe_dashboard.wifi.${snap_key}" 2>/dev/null || true)"
+	[ -n "$saved_val" ] || return 1
+	if [ "$saved_val" = "__unset__" ]; then
+		uci -q delete "$target_uci" 2>/dev/null || true
+	else
+		uci -q set "${target_uci}=${saved_val}"
+	fi
+	uci -q delete "equipe_dashboard.wifi.${snap_key}" 2>/dev/null || true
+	return 0
 }
  
 wifi_get_ap_sections() {
@@ -293,7 +368,9 @@ EOF
 
 wifi_enhancer_update_status() {
 	local state="$1" stage="$2" num="$3" pct="$4" msg="$5" err="$6"
-	cat <<EOF > /tmp/ark_wifi_enhancer.status
+	local status_file="${ARK_ROOT:-}/tmp/ark_wifi_enhancer.status"
+	mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
+	cat <<EOF > "$status_file"
 {
   "state": "$state",
   "stage": "$stage",
@@ -346,26 +423,52 @@ wifi_qca_apply_roaming_tuning() {
 }
 
 wifi_enhancer_cleanup_lock() {
-	rm -f "/tmp/ark_wifi_enhancer.lock" 2>/dev/null || true
-	if command -v ark_restore_mutation_trap >/dev/null 2>&1; then
+	local lock_dir="${ARK_ROOT:-}/tmp/ark_wifi_enhancer.lockdir"
+	local my_pid owner_pid
+	if command -v ark_current_pid >/dev/null 2>&1; then
+		my_pid="$(ark_current_pid)"
+	else
+		my_pid="$$"
+	fi
+	owner_pid="$(cat "$lock_dir/pid" 2>/dev/null || true)"
+	if [ "$owner_pid" = "$my_pid" ]; then
+		rm -f "$lock_dir/pid" "$lock_dir/ts" "$lock_dir/cmd" 2>/dev/null || true
+		rmdir "$lock_dir" 2>/dev/null || true
+	fi
+	rm -f "${ARK_ROOT:-}/tmp/ark_wifi_enhancer.lock" 2>/dev/null || true
+	if [ "${_ark_has_mut_lock:-0}" = "1" ] && command -v ark_restore_mutation_trap >/dev/null 2>&1; then
 		ark_restore_mutation_trap
 	else
-		trap - EXIT INT TERM
+		trap - EXIT INT TERM HUP
 	fi
 }
 
 wifi_enhancer_run_upgrade() {
-	local status_file="/tmp/ark_wifi_enhancer.status"
-	local lock_file="/tmp/ark_wifi_enhancer.lock"
+	local root_prefix="${ARK_ROOT:-}"
+	local lock_dir="${root_prefix}/tmp/ark_wifi_enhancer.lockdir"
+	local apk_log="${root_prefix}/tmp/ark_enhancer_apk.log"
+	local opkg_log="${root_prefix}/tmp/ark_enhancer_opkg.log"
+	local world_file="${root_prefix}/etc/apk/world"
+	local world_bak="" opkg_dl_dir="" old_wpad="" dl_ipk="" old_ipk="" my_pid=""
 
-	if [ -f "$lock_file" ]; then
-		local pid="$(cat "$lock_file" 2>/dev/null)"
-		if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+	# L4-P0-05: lock atomico via ark_try_lock_dir com PID real (nunca herdando _ark_has_mut_lock de pai morto)
+	mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+	if command -v ark_try_lock_dir >/dev/null 2>&1; then
+		ark_try_lock_dir "$lock_dir" || return 1
+	else
+		mkdir "$lock_dir" 2>/dev/null || return 1
+		if command -v ark_current_pid >/dev/null 2>&1; then
+			my_pid="$(ark_current_pid)"
+		else
+			my_pid="$$"
+		fi
+		if ! printf '%s\n' "$my_pid" > "$lock_dir/pid" 2>/dev/null; then
+			rmdir "$lock_dir" 2>/dev/null || true
 			return 1
 		fi
 	fi
-	echo "$$" > "$lock_file"
-	trap 'rm -f "/tmp/ark_wifi_enhancer.lock"; [ "${_ark_has_mut_lock:-0}" = "1" ] && command -v ark_release_mutation_lock >/dev/null 2>&1 && ark_release_mutation_lock' EXIT INT TERM
+	trap 'wifi_enhancer_cleanup_lock' EXIT
+	trap 'wifi_enhancer_cleanup_lock; exit 130' INT TERM HUP
 
 	# Blindagem Crítica Qualcomm QSDK (qcawificfg80211 / Acer Predator Connect T7):
 	# NUNCA substituir qca-hostapd-11be por wpad-mbedtls (quebraria os 3 rádios Wi-Fi 7, 320 MHz e MLO).
@@ -380,10 +483,12 @@ wifi_enhancer_run_upgrade() {
 
 	# Etapa 1 / 7: PREFLIGHT
 	wifi_enhancer_update_status "running" "PREFLIGHT" 1 15 "Validando elegibilidade de hardware (RAM e armazenamento Flash)..." ""
-	sleep 1
+	[ -z "$root_prefix" ] && sleep 1
 
+	local meminfo_file="/proc/meminfo"
+	[ -n "$root_prefix" ] && [ -f "${root_prefix}/proc/meminfo" ] && meminfo_file="${root_prefix}/proc/meminfo"
 	local mem_total_kb=0
-	[ -f /proc/meminfo ] && mem_total_kb="$(awk '/MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+	[ -f "$meminfo_file" ] && mem_total_kb="$(awk '/MemTotal:/ {print $2}' "$meminfo_file" 2>/dev/null || echo 0)"
 	local ram_mb=$((mem_total_kb / 1024))
 	local flash_free_kb=0
 	flash_free_kb="$(df -k /overlay 2>/dev/null | awk 'NR>1 {print $4}')"
@@ -403,7 +508,7 @@ wifi_enhancer_run_upgrade() {
 
 	# Etapa 2 / 7: CONNECTIVITY
 	wifi_enhancer_update_status "running" "CONNECTIVITY" 2 30 "Testando conexao com os repositorios oficiais do OpenWrt..." ""
-	sleep 1
+	[ -z "$root_prefix" ] && sleep 1
 
 	local ping_ok=0
 	if ping -c 1 -W 3 1.1.1.1 >/dev/null 2>&1 || ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1; then
@@ -420,17 +525,21 @@ wifi_enhancer_run_upgrade() {
 
 	# Etapa 3 / 7: PREPARING
 	wifi_enhancer_update_status "running" "PREPARING" 3 45 "Atualizando listas de pacotes e preparando remocao de restricoes virtuais..." ""
-	sleep 1
+	[ -z "$root_prefix" ] && sleep 1
 
 	if ark_has_apk; then
-		sed -i -E '/^wpad-basic/d' /etc/apk/world 2>/dev/null || true
-		if ! apk update >/tmp/ark_enhancer_apk.log 2>&1; then
+		old_wpad="$(apk info 2>/dev/null | grep -E '^(wpad|hostapd)-(basic|mini)' | head -n 1)"
+		[ -n "$old_wpad" ] || old_wpad="wpad-basic-mbedtls"
+		# L4-P0-05: rodar apk update ANTES de editar /etc/apk/world (jamais corromper world em falha de rede)
+		if ! apk update >"$apk_log" 2>&1; then
 			wifi_enhancer_update_status "failed" "PREPARING" 3 45 "Falha na Etapa 3: Nao foi possivel atualizar o catalogo de pacotes (apk update)." "repo_update_error"
 			wifi_enhancer_cleanup_lock
 			return 1
 		fi
 	elif ark_has_opkg; then
-		if ! opkg update >/tmp/ark_enhancer_opkg.log 2>&1; then
+		old_wpad="$(opkg list-installed 2>/dev/null | awk '/^(wpad|hostapd)-(basic|mini)/ {print $1; exit}')"
+		[ -n "$old_wpad" ] || old_wpad="wpad-basic-mbedtls"
+		if ! opkg update >"$opkg_log" 2>&1; then
 			wifi_enhancer_update_status "failed" "PREPARING" 3 45 "Falha na Etapa 3: Nao foi possivel atualizar o catalogo de pacotes (opkg update)." "repo_update_error"
 			wifi_enhancer_cleanup_lock
 			return 1
@@ -440,19 +549,66 @@ wifi_enhancer_run_upgrade() {
 	# Etapa 4 / 7: INSTALLING
 	wifi_enhancer_update_status "running" "INSTALLING" 4 65 "Baixando e instalando pacote completo wpad-mbedtls com 802.11v nativo..." ""
 
-	local install_ok=0
+	local install_ok=0 target_wpad="wpad-mbedtls"
 	if ark_has_apk; then
-		if apk add wpad-mbedtls >>/tmp/ark_enhancer_apk.log 2>&1; then
-			install_ok=1
+		if ! apk add --simulate wpad-mbedtls >>"$apk_log" 2>&1 && apk add --simulate wpad-openssl >>"$apk_log" 2>&1; then
+			target_wpad="wpad-openssl"
+		fi
+		if apk add --simulate "$target_wpad" >>"$apk_log" 2>&1; then
+			if apk add "$target_wpad" >>"$apk_log" 2>&1; then
+				install_ok=1
+			fi
+		else
+			# Backup de /etc/apk/world antes de remover entrada conflitante wpad-basic/mini
+			if [ -f "$world_file" ]; then
+				world_bak="${root_prefix}/tmp/ark_apk_world.bak.$$"
+				cp -p "$world_file" "$world_bak" 2>/dev/null || world_bak=""
+				awk '!/^(wpad|hostapd)-(basic|mini)/ { print }' "$world_file" > "${world_file}.arktmp.$$" 2>/dev/null && \
+					mv -f "${world_file}.arktmp.$$" "$world_file" 2>/dev/null || rm -f "${world_file}.arktmp.$$" 2>/dev/null || true
+			fi
+			if apk del "$old_wpad" >>"$apk_log" 2>&1 && { apk add "$target_wpad" >>"$apk_log" 2>&1 || apk add wpad-openssl >>"$apk_log" 2>&1; }; then
+				install_ok=1
+			elif apk add "$target_wpad" >>"$apk_log" 2>&1 || apk add wpad-openssl >>"$apk_log" 2>&1; then
+				install_ok=1
+			fi
 		fi
 	elif ark_has_opkg; then
-		if opkg install --force-overwrite wpad-mbedtls >>/tmp/ark_enhancer_opkg.log 2>&1; then
-			install_ok=1
+		opkg_dl_dir="${root_prefix}/tmp/ark_wpad_dl.$$"
+		mkdir -p "$opkg_dl_dir" 2>/dev/null || true
+		if (cd "$opkg_dl_dir" && opkg download wpad-mbedtls >>"$opkg_log" 2>&1); then
+			dl_ipk="$(ls "$opkg_dl_dir"/wpad-mbedtls*.ipk 2>/dev/null | head -n 1)"
+		fi
+		if [ -n "$dl_ipk" ] && [ -f "$dl_ipk" ]; then
+			[ -n "$old_wpad" ] && (cd "$opkg_dl_dir" && opkg download "$old_wpad" >>"$opkg_log" 2>&1) || true
+			[ -n "$old_wpad" ] && opkg remove "$old_wpad" >>"$opkg_log" 2>&1 || true
+			if opkg install "$dl_ipk" >>"$opkg_log" 2>&1; then
+				install_ok=1
+			fi
+		else
+			if opkg install wpad-mbedtls >>"$opkg_log" 2>&1; then
+				install_ok=1
+			elif [ -n "$old_wpad" ]; then
+				if opkg remove "$old_wpad" >>"$opkg_log" 2>&1 && opkg install wpad-mbedtls >>"$opkg_log" 2>&1; then
+					install_ok=1
+				fi
+			fi
 		fi
 	fi
 
 	if [ "$install_ok" = "0" ]; then
-		if ark_has_apk; then apk add wpad-basic-mbedtls >/dev/null 2>&1 || true; fi
+		if ark_has_apk; then
+			[ -n "$world_bak" ] && [ -f "$world_bak" ] && mv -f "$world_bak" "$world_file" 2>/dev/null || true
+			apk add "$old_wpad" >/dev/null 2>&1 || true
+		elif ark_has_opkg; then
+			old_ipk="$(ls "$opkg_dl_dir"/"${old_wpad}"*.ipk 2>/dev/null | head -n 1)"
+			if [ -n "$old_ipk" ] && [ -f "$old_ipk" ]; then
+				opkg install "$old_ipk" >>"$opkg_log" 2>&1 || opkg install "$old_wpad" >>"$opkg_log" 2>&1 || true
+			else
+				opkg install "$old_wpad" >>"$opkg_log" 2>&1 || true
+			fi
+		fi
+		[ -n "$opkg_dl_dir" ] && rm -rf "$opkg_dl_dir" 2>/dev/null || true
+		[ -n "$world_bak" ] && rm -f "$world_bak" 2>/dev/null || true
 		wifi_enhancer_update_status "failed" "INSTALLING" 4 65 "Falha na Etapa 4: Erro ao instalar wpad-mbedtls. Rollback de protecao executado." "install_error"
 		wifi_enhancer_cleanup_lock
 		return 1
@@ -460,49 +616,153 @@ wifi_enhancer_run_upgrade() {
 
 	# Etapa 5 / 7: VERIFYING
 	wifi_enhancer_update_status "running" "VERIFYING" 5 80 "Validando integridade do binario hostapd e suporte a WNM..." ""
-	sleep 1
+	[ -z "$root_prefix" ] && sleep 1
 
-	if [ ! -x /usr/sbin/hostapd ]; then
-		wifi_enhancer_update_status "failed" "VERIFYING" 5 80 "Falha na Etapa 5: Binario hostapd nao encontrado apos instalacao. Restaurando..." "binary_missing"
-		if ark_has_apk; then apk add wpad-basic-mbedtls >/dev/null 2>&1 || true; fi
+	local hostapd_bin="/usr/sbin/hostapd"
+	[ -n "$root_prefix" ] && hostapd_bin="${root_prefix}/usr/sbin/hostapd"
+	local wnm_ok=1
+	if command -v ark_hostapd_has_wnm >/dev/null 2>&1; then
+		ark_hostapd_has_wnm || wnm_ok=0
+	fi
+	if [ ! -x "$hostapd_bin" ] || [ "$wnm_ok" = "0" ]; then
+		if ark_has_apk; then
+			[ -n "$world_bak" ] && [ -f "$world_bak" ] && mv -f "$world_bak" "$world_file" 2>/dev/null || true
+			apk add "$old_wpad" >/dev/null 2>&1 || true
+		elif ark_has_opkg; then
+			old_ipk="$(ls "$opkg_dl_dir"/"${old_wpad}"*.ipk 2>/dev/null | head -n 1)"
+			if [ -n "$old_ipk" ] && [ -f "$old_ipk" ]; then
+				opkg install "$old_ipk" >>"$opkg_log" 2>&1 || opkg install "$old_wpad" >>"$opkg_log" 2>&1 || true
+			else
+				opkg install "$old_wpad" >>"$opkg_log" 2>&1 || true
+			fi
+		fi
+		[ -n "$opkg_dl_dir" ] && rm -rf "$opkg_dl_dir" 2>/dev/null || true
+		[ -n "$world_bak" ] && rm -f "$world_bak" 2>/dev/null || true
+		wifi_enhancer_update_status "failed" "VERIFYING" 5 80 "Falha na Etapa 5: Binario hostapd ausente ou sem suporte a WNM (802.11v) apos instalacao. Rollback executado." "wnm_verify_failed"
 		wifi_enhancer_cleanup_lock
 		return 1
 	fi
+	[ -n "$opkg_dl_dir" ] && rm -rf "$opkg_dl_dir" 2>/dev/null || true
+	[ -n "$world_bak" ] && rm -f "$world_bak" 2>/dev/null || true
 
 	# Etapa 6 / 7: CONFIGURING
 	wifi_enhancer_update_status "running" "CONFIGURING" 6 90 "Sincronizando 802.11v BSS Transition, anti-queda (disassoc_low_ack=0) e reiniciando daemons..." ""
 
-	/etc/init.d/wpad restart >/dev/null 2>&1 || true
-	handle_wifi "wifi-roaming-toggle" "1" >/dev/null 2>&1 || true
+	if [ -z "$root_prefix" ]; then
+		/etc/init.d/wpad restart >/dev/null 2>&1 || true
+		handle_wifi "wifi-roaming-toggle" "1" >/dev/null 2>&1 || true
+	fi
 
 	# Etapa 7 / 7: COMPLETED
 	wifi_enhancer_update_status "completed" "COMPLETED" 7 100 "Upgrade concluido com sucesso! Motor Pro wpad-mbedtls 100% ativo e operacional." ""
 
-	(sleep 2; wifi reload) </dev/null >/dev/null 2>&1 &
+	[ -z "$root_prefix" ] && (sleep 2; wifi reload) </dev/null >/dev/null 2>&1 &
 	wifi_enhancer_cleanup_lock
 	return 0
 }
 
+_wifi_save_and_set_rekey() {
+	local iface="$1" net cur_rk
+	[ -n "$iface" ] || return 0
+	# L4-P0-48: nunca desabilitar rotacao GTK na rede Guest nem forcar wpa_group_rekey=0
+	case "$iface" in
+		*guest*) return 0 ;;
+	esac
+	net="$(uci -q get "wireless.$iface.network" 2>/dev/null || echo lan)"
+	[ -z "$net" ] || [ "$net" = "lan" ] || return 0
+	uci -q set equipe_dashboard.wifi=settings 2>/dev/null || true
+	if [ -z "$(uci -q get "equipe_dashboard.wifi.saved_wpa_group_rekey_${iface}" 2>/dev/null || true)" ]; then
+		cur_rk="$(uci -q get "wireless.$iface.wpa_group_rekey" 2>/dev/null || true)"
+		uci -q set "equipe_dashboard.wifi.saved_wpa_group_rekey_${iface}=${cur_rk:-__unset__}"
+	fi
+	uci -q set "wireless.$iface.wpa_group_rekey=86400"
+}
+
+_wifi_restore_rekey() {
+	local iface="$1" saved_rk
+	[ -n "$iface" ] || return 0
+	saved_rk="$(uci -q get "equipe_dashboard.wifi.saved_wpa_group_rekey_${iface}" 2>/dev/null || true)"
+	[ -n "$saved_rk" ] || return 0
+	if [ "$saved_rk" = "__unset__" ]; then
+		uci -q delete "wireless.$iface.wpa_group_rekey" 2>/dev/null || true
+	else
+		uci -q set "wireless.$iface.wpa_group_rekey=$saved_rk"
+	fi
+	uci -q delete "equipe_dashboard.wifi.saved_wpa_group_rekey_${iface}" 2>/dev/null || true
+}
+
+_wifi_usteer_apply_wireless_kv() {
+	local iface enc
+	for iface in $(uci -q show wireless 2>/dev/null | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+		[ "$(uci -q get "wireless.$iface.mode" 2>/dev/null || echo ap)" = "ap" ] || continue
+		uci -q set "wireless.$iface.disassoc_low_ack=0"
+		_wifi_save_and_set_rekey "$iface"
+		uci -q set "wireless.$iface.skip_inactivity_poll=0"
+		uci -q set "wireless.$iface.max_inactivity=600"
+		uci -q delete "wireless.$iface.wnm_sleep_mode" 2>/dev/null || true
+		if [ "$(uci -q get "wireless.$iface.network" 2>/dev/null || echo lan)" = "lan" ]; then
+			uci -q set "wireless.$iface.ieee80211k=1"
+			uci -q set "wireless.$iface.rrm_neighbor_report=1"
+			uci -q set "wireless.$iface.rrm_beacon_report=1"
+			uci -q set "wireless.$iface.rnr=1"
+			enc="$(uci -q get "wireless.$iface.encryption" 2>/dev/null || echo '')"
+			[ "$enc" != "none" ] && uci -q set "wireless.$iface.auth_cache=1"
+			if ark_hostapd_has_wnm; then
+				uci -q set "wireless.$iface.ieee80211v=1"
+				uci -q set "wireless.$iface.bss_transition=1"
+			else
+				uci -q delete "wireless.$iface.ieee80211v" 2>/dev/null || true
+				uci -q delete "wireless.$iface.bss_transition" 2>/dev/null || true
+			fi
+		else
+			uci -q delete "wireless.$iface.ieee80211k" 2>/dev/null || true
+			uci -q delete "wireless.$iface.rrm_neighbor_report" 2>/dev/null || true
+			uci -q delete "wireless.$iface.rrm_beacon_report" 2>/dev/null || true
+			uci -q delete "wireless.$iface.ieee80211v" 2>/dev/null || true
+			uci -q delete "wireless.$iface.bss_transition" 2>/dev/null || true
+		fi
+	done
+	uci commit equipe_dashboard 2>/dev/null || true
+	uci commit wireless 2>/dev/null || true
+}
+
 wifi_mlo_status() {
 	local sup_mlo=0 en_mlo=0 mlo_ssid="" mlo_mode="ap" mlo_enc="sae" s
-	local iw_cache="/tmp/ark-iw-info.cache"
+	local iw_cache="${ARK_ROOT:-}/tmp/ark-iw-info.cache"
+	local w_cfg="${ARK_ROOT:-}/etc/config/wireless"
 	[ -s "$iw_cache" ] || iw list 2>/dev/null > "$iw_cache" || true
 
 	if grep -qE 'EHT Capabilities|EHT-PHY|EHT Iftypes' "$iw_cache" 2>/dev/null || \
-	   grep -q '"mlo":true' /usr/share/wifi-features-* 2>/dev/null || \
-	   grep -qE '=wifi-mld$' /etc/config/wireless 2>/dev/null; then
+	   grep -q '"mlo":true' "${ARK_ROOT:-}/usr/share/wifi-features-"* 2>/dev/null || \
+	   grep -qE '^[[:space:]]*config[[:space:]]+wifi-mld([[:space:]]|$)' "$w_cfg" 2>/dev/null || \
+	   uci -q show wireless 2>/dev/null | grep -qE '=wifi-mld$|\.mlo=.1.'; then
 		sup_mlo=1
 	fi
 
-	for s in $(uci -q show wireless | grep -E "=wifi-mld$" | cut -d. -f2 | cut -d= -f1); do
-		if [ "$(uci -q get "wireless.$s.disabled")" != "1" ]; then
+	# Esquema QSDK (config wifi-mld)
+	for s in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-mld$/\1/p'); do
+		if [ "$(uci -q get "wireless.$s.disabled" 2>/dev/null || echo 0)" != "1" ]; then
 			en_mlo=1
-			mlo_ssid="$(uci -q get "wireless.$s.ssid" || true)"
-			mlo_mode="$(uci -q get "wireless.$s.mode" || echo ap)"
-			mlo_enc="$(uci -q get "wireless.$s.encryption" || echo sae)"
+			mlo_ssid="$(uci -q get "wireless.$s.ssid" 2>/dev/null || true)"
+			mlo_mode="$(uci -q get "wireless.$s.mode" 2>/dev/null || echo ap)"
+			mlo_enc="$(uci -q get "wireless.$s.encryption" 2>/dev/null || echo sae)"
 			break
 		fi
 	done
+
+	# Esquema OpenWrt 25.12 mainline (option mlo '1' em wifi-iface)
+	if [ "$en_mlo" = "0" ]; then
+		for s in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+			if [ "$(uci -q get "wireless.$s.mlo" 2>/dev/null || echo 0)" = "1" ] && \
+			   [ "$(uci -q get "wireless.$s.disabled" 2>/dev/null || echo 0)" != "1" ]; then
+				en_mlo=1
+				mlo_ssid="$(uci -q get "wireless.$s.ssid" 2>/dev/null || true)"
+				mlo_mode="$(uci -q get "wireless.$s.mode" 2>/dev/null || echo ap)"
+				mlo_enc="$(uci -q get "wireless.$s.encryption" 2>/dev/null || echo sae)"
+				break
+			fi
+		done
+	fi
 
 	printf '{"supported":%s,"enabled":%s,"ssid":"%s","mode":"%s","encryption":"%s"}\n' \
 		"$([ "$sup_mlo" = 1 ] && echo true || echo false)" \
@@ -513,15 +773,18 @@ wifi_mlo_status() {
 }
 
 wifi_mlo_toggle() {
-	local target mld_sec iface mode
+	local target mld_sec iface mode is_qca=0
 	target="${1:-1}"
 	mld_sec="mld0"
+	if command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; then
+		is_qca=1
+	fi
 
 	if [ "$target" = "1" ] || [ "$target" = "on" ] || [ "$target" = "enable" ]; then
 		# Blindagem Qualcomm QSDK (DNR-05: mlo_mbssid=0): ativar MLO quando ja existem multiplos VAPs
 		# ativos no mesmo radio QCA causa 'MLO peer create failed' / kernel panic no QCN9224.
-		if command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; then
-			local _q_rad _q_cnt _q_if _q_dev _q_dis
+		if [ "$is_qca" = "1" ]; then
+			local _q_rad _q_cnt _q_if _q_dev _q_dis _mld_key="" _k_if
 			for _q_rad in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'); do
 				_q_cnt=0
 				for _q_if in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
@@ -537,49 +800,104 @@ wifi_mlo_toggle() {
 					return 2
 				fi
 			done
+			_mld_key="$(uci -q get "wireless.$mld_sec.key" 2>/dev/null || true)"
+			if [ -z "$_mld_key" ]; then
+				for _k_if in wifi0_ap wifi1_ap wifi2_ap default_radio0 default_radio1 default_radio2; do
+					_mld_key="$(uci -q get "wireless.${_k_if}.key" 2>/dev/null || true)"
+					[ -n "$_mld_key" ] && break
+				done
+			fi
+			if [ -z "$_mld_key" ]; then
+				for _k_if in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+					[ "$(uci -q get "wireless.${_k_if}.mode" 2>/dev/null || echo ap)" = "ap" ] || continue
+					_mld_key="$(uci -q get "wireless.${_k_if}.key" 2>/dev/null || true)"
+					[ -n "$_mld_key" ] && break
+				done
+			fi
+			if [ -z "$_mld_key" ]; then
+				echo "Defina uma senha Wi-Fi antes de ativar MLO em Qualcomm QSDK." >&2
+				return 2
+			fi
+			if [ "$(uci -q get "wireless.$mld_sec" 2>/dev/null || true)" != "wifi-mld" ]; then
+				uci -q set "wireless.$mld_sec=wifi-mld"
+				uci -q set "wireless.$mld_sec.mode=ap"
+				uci -q set "wireless.$mld_sec.encryption=sae"
+				uci -q set "wireless.$mld_sec.eht_t2lmnegosupport=1"
+				uci -q set "wireless.$mld_sec.ssid=ARK_MLO_$(uci -q get system.@system[0].hostname 2>/dev/null || echo 7)"
+			fi
+			uci -q set "wireless.$mld_sec.key=$_mld_key"
+			uci -q set "wireless.$mld_sec.disabled=0"
 		fi
-		if [ "$(uci -q get wireless.$mld_sec)" != "wifi-mld" ]; then
-			uci -q set wireless.$mld_sec=wifi-mld
-			uci -q set wireless.$mld_sec.mode='ap'
-			uci -q set wireless.$mld_sec.encryption='sae'
-			uci -q set wireless.$mld_sec.eht_t2lmnegosupport='1'
-			uci -q set wireless.$mld_sec.ssid="ARK_MLO_$(uci -q get system.@system[0].hostname 2>/dev/null || echo 7)"
-		fi
-		uci -q set wireless.$mld_sec.disabled='0'
-		local _if_dev _if_htmode _if_enc
-		for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
-			mode="$(uci -q get wireless.$iface.mode || echo ap)"
+		uci -q set equipe_dashboard.wifi=settings 2>/dev/null || true
+		local _if_dev _if_htmode _if_enc _if_11w
+		for iface in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+			mode="$(uci -q get "wireless.$iface.mode" 2>/dev/null || echo ap)"
 			[ "$mode" = "ap" ] || continue
-			[ "$(uci -q get wireless.$iface.isolate)" = "1" ] && continue
-			_if_dev="$(uci -q get wireless.$iface.device 2>/dev/null || true)"
+			[ "$(uci -q get "wireless.$iface.isolate" 2>/dev/null || echo 0)" = "1" ] && continue
+			_if_dev="$(uci -q get "wireless.$iface.device" 2>/dev/null || true)"
 			_if_htmode="$(uci -q get "wireless.${_if_dev}.htmode" 2>/dev/null || true)"
 			case "$_if_htmode" in
 				EHT*)
-					uci -q set wireless.$iface.mld="$mld_sec"
-					_if_enc="$(uci -q get wireless.$iface.encryption 2>/dev/null || true)"
+					_if_enc="$(uci -q get "wireless.$iface.encryption" 2>/dev/null || true)"
+					_if_11w="$(uci -q get "wireless.$iface.ieee80211w" 2>/dev/null || true)"
+					if [ -z "$(uci -q get "equipe_dashboard.wifi.saved_mlo_enc_${iface}" 2>/dev/null || true)" ]; then
+						uci -q set "equipe_dashboard.wifi.saved_mlo_enc_${iface}=${_if_enc:-__unset__}"
+					fi
+					if [ -z "$(uci -q get "equipe_dashboard.wifi.saved_mlo_11w_${iface}" 2>/dev/null || true)" ]; then
+						uci -q set "equipe_dashboard.wifi.saved_mlo_11w_${iface}=${_if_11w:-__unset__}"
+					fi
+					if [ "$is_qca" = "1" ]; then
+						uci -q set "wireless.$iface.mld=$mld_sec"
+					else
+						uci -q set "wireless.$iface.mlo=1"
+					fi
 					case "$_if_enc" in
 						sae|sae-ext*) ;;
 						*)
-							uci -q set wireless.$iface.encryption='sae'
-							uci -q set wireless.$iface.ieee80211w='2'
+							uci -q set "wireless.$iface.encryption=sae"
+							uci -q set "wireless.$iface.ieee80211w=2"
 							;;
 					esac
 					;;
 			esac
 		done
+		uci commit equipe_dashboard 2>/dev/null || true
 		uci commit wireless
 		if ! command -v ark_qca_coldboot_busy >/dev/null 2>&1 || ! ark_qca_coldboot_busy; then
-			(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+			(sleep 1; wifi reload; _ark_wifi_resync_aql; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 		fi
 		echo 'enabled'
 	else
-		uci -q set wireless.$mld_sec.disabled='1'
-		for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
-			[ "$(uci -q get wireless.$iface.mld)" = "$mld_sec" ] && uci -q delete wireless.$iface.mld
+		local _sv_enc _sv_11w
+		if [ "$(uci -q get "wireless.$mld_sec" 2>/dev/null || true)" = "wifi-mld" ]; then
+			uci -q set "wireless.$mld_sec.disabled=1"
+		fi
+		for iface in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+			[ "$(uci -q get "wireless.$iface.mld" 2>/dev/null || true)" = "$mld_sec" ] && uci -q delete "wireless.$iface.mld"
+			[ -n "$(uci -q get "wireless.$iface.mlo" 2>/dev/null || true)" ] && uci -q delete "wireless.$iface.mlo"
+			_sv_enc="$(uci -q get "equipe_dashboard.wifi.saved_mlo_enc_${iface}" 2>/dev/null || true)"
+			if [ -n "$_sv_enc" ]; then
+				if [ "$_sv_enc" = "__unset__" ]; then
+					uci -q delete "wireless.$iface.encryption" 2>/dev/null || true
+				else
+					uci -q set "wireless.$iface.encryption=$_sv_enc"
+				fi
+				uci -q delete "equipe_dashboard.wifi.saved_mlo_enc_${iface}" 2>/dev/null || true
+			fi
+			_sv_11w="$(uci -q get "equipe_dashboard.wifi.saved_mlo_11w_${iface}" 2>/dev/null || true)"
+			if [ -n "$_sv_11w" ]; then
+				if [ "$_sv_11w" = "__unset__" ]; then
+					uci -q delete "wireless.$iface.ieee80211w" 2>/dev/null || true
+				else
+					uci -q set "wireless.$iface.ieee80211w=$_sv_11w"
+				fi
+				uci -q delete "equipe_dashboard.wifi.saved_mlo_11w_${iface}" 2>/dev/null || true
+			fi
 		done
+		uci commit equipe_dashboard 2>/dev/null || true
 		uci commit wireless
 		if ! command -v ark_qca_coldboot_busy >/dev/null 2>&1 || ! ark_qca_coldboot_busy; then
-			(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+			(sleep 1; wifi reload; _ark_wifi_resync_aql; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 		fi
 		echo 'disabled'
 	fi
@@ -612,15 +930,15 @@ handle_wifi() {
 				;;
 			*)
 				clean_prefix="$(printf '%s' "$wifi_kind" | sed 's/^extra_//')"
-				sections="$(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1 | grep -E "^(extra_)?${clean_prefix}")"
+				printf '%s' "$clean_prefix" | grep -Eq '^[A-Za-z0-9_]+$' || { echo 'Identificador de rede invalido' >&2; exit 2; }
+				sections="$(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1 | awk -v p="$clean_prefix" '$0 == p || index($0, p "_") == 1 || $0 == ("extra_" p) || index($0, "extra_" p "_") == 1')"
 				[ -n "$sections" ] || { echo 'Rede nao encontrada' >&2; exit 2; }
 				;;
 		esac
 
 		has_sae=1
-		if opkg list-installed 2>/dev/null | grep -q "^wpad-basic -"; then
-			has_sae=0
-		fi
+		ark_wifi_supports_sae || has_sae=0
+		radio6="$(wifi_radio_6g)"
 
 		if [ "$desired_state" = "1" ]; then
 			[ "$wifi_kind" = "main" ] && {
@@ -633,8 +951,9 @@ handle_wifi() {
 
 			for section in $sections; do
 				if [ "$has_sae" = "0" ]; then
-					cur_enc="$(uci -q get "wireless.$section.encryption")"
-					if [ "$cur_enc" = "sae" ] || [ "$cur_enc" = "sae-mixed" ]; then
+					sec_dev="$(uci -q get "wireless.$section.device" 2>/dev/null || true)"
+					cur_enc="$(uci -q get "wireless.$section.encryption" 2>/dev/null || true)"
+					if { [ -z "$radio6" ] || [ "$sec_dev" != "$radio6" ]; } && { [ "$cur_enc" = "sae" ] || [ "$cur_enc" = "sae-mixed" ]; }; then
 						uci -q set "wireless.$section.encryption=psk2"
 					fi
 				fi
@@ -674,7 +993,8 @@ handle_wifi() {
 				;;
 			*)
 				clean_prefix="$(printf '%s' "$wifi_kind" | sed 's/^extra_//')"
-				sections="$(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1 | grep -E "^(extra_)?${clean_prefix}")"
+				printf '%s' "$clean_prefix" | grep -Eq '^[A-Za-z0-9_]+$' || { echo 'Identificador de rede adicional invalido' >&2; exit 2; }
+				sections="$(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1 | awk -v p="$clean_prefix" '$0 == p || index($0, p "_") == 1 || $0 == ("extra_" p) || index($0, "extra_" p "_") == 1')"
 				[ -n "$sections" ] || { echo 'Rede adicional nao encontrada' >&2; exit 2; }
 				case "$wifi_kind" in
 					extra_*)
@@ -822,11 +1142,14 @@ handle_wifi() {
 				fi
 			fi
 
+			force_disable_sec=0
 			if [ "$sec_enc" = none ]; then
 				if [ "$is_sec_6g" = 1 ]; then
-					# Banda de 6 GHz NÃO suporta rede aberta sem OWE; desabilita interface para não quebrar o hostapd
+					# L4-P0-03: Banda de 6 GHz NÃO suporta rede aberta sem OWE; manter disabled=1 para não quebrar o hostapd (SAE_NO_PASSWORD)
 					uci -q set "wireless.$section.disabled=1"
 					uci -q delete "wireless.$section.key"
+					uci -q delete "wireless.$section.sae_password" 2>/dev/null || true
+					force_disable_sec=1
 					logger -t equipe-dashboard-control "Aviso: Banda 6 GHz desativada na rede aberta pois padrao Wi-Fi 6E/7 exige WPA3/OWE."
 				else
 					uci -q set "wireless.$section.encryption=none"
@@ -834,8 +1157,10 @@ handle_wifi() {
 					uci -q delete "wireless.$section.sae_password" 2>/dev/null || true
 				fi
 			elif [ -n "$sec_enc" ]; then
-				if opkg list-installed 2>/dev/null | grep -q "^wpad-basic -" && { [ "$sec_enc" = "sae" ] || [ "$sec_enc" = "sae-mixed" ]; }; then
-					sec_enc="psk2"
+				if ! ark_wifi_supports_sae; then
+					if [ "$sec_enc" = "sae" ] || [ "$sec_enc" = "sae-mixed" ]; then
+						sec_enc="psk2"
+					fi
 				fi
 				if [ "$is_sec_6g" = 1 ]; then
 					sec_enc="sae"
@@ -852,7 +1177,9 @@ handle_wifi() {
 				uci -q set "wireless.$section.key=$password"
 				[ -n "$(uci -q get "wireless.$section.sae_password")" ] && uci -q set "wireless.$section.sae_password=$password"
 			fi
-			if [ "$enabled" = 0 ]; then
+			if [ "$force_disable_sec" = 1 ]; then
+				uci -q set "wireless.$section.disabled=1"
+			elif [ "$enabled" = 0 ]; then
 				uci -q set "wireless.$section.disabled=1"
 			elif [ "$enabled" = 1 ] && [ "$enable_2g" = keep ] && [ "$enable_5g" = keep ] && [ "$enable_6g" = keep ]; then
 				uci -q set "wireless.$section.disabled=0"
@@ -882,7 +1209,11 @@ handle_wifi() {
 						uci -q set "wireless.$section.disabled=0"
 					fi
 				elif [ "$enabled" != keep ]; then
-					[ "$enabled" = 1 ] && uci -q set "wireless.$section.disabled=0" || uci -q set "wireless.$section.disabled=1"
+					if [ "$enabled" = 1 ]; then
+						uci -q set "wireless.$section.disabled=0"
+					else
+						uci -q set "wireless.$section.disabled=1"
+					fi
 				fi
 			fi
 			if [ "$hidden" = 1 ]; then
@@ -892,12 +1223,19 @@ handle_wifi() {
 			fi
 		done
 		uci commit wireless
+		[ "$wifi_kind" = main ] && uci commit equipe_dashboard 2>/dev/null || true
 		ark_usteer_sync_ssids 0
 		uci commit network 2>/dev/null || true
 		uci commit dhcp 2>/dev/null || true
 		uci commit firewall 2>/dev/null || true
-		[ "$allow_toggle" = 1 ] && [ "$enabled" = 0 ] && uci -q set dhcp.guest.ignore=1 && uci commit dhcp
-		[ "$allow_toggle" = 1 ] && [ "$enabled" = 1 ] && uci -q delete dhcp.guest.ignore && uci commit dhcp
+		# L4-P0-04: somente mutar dhcp.guest.ignore quando a rede editada for efetivamente guest (nunca extra_*)
+		if [ "$wifi_kind" = guest ] && [ "$enabled" = 0 ]; then
+			uci -q set dhcp.guest.ignore=1
+			uci commit dhcp 2>/dev/null || true
+		elif [ "$wifi_kind" = guest ] && [ "$enabled" = 1 ]; then
+			uci -q delete dhcp.guest.ignore
+			uci commit dhcp 2>/dev/null || true
+		fi
 		if [ "$wifi_kind" = guest ] && { [ -n "$guest_download" ] || [ -n "$guest_upload" ]; }; then
 			ez_apply_guest_limit 1 "${guest_upload:-0}" "${guest_download:-0}"
 			uci commit qos_equipe 2>/dev/null || true
@@ -918,7 +1256,7 @@ handle_wifi() {
 		case "$band_mode" in both|2g|5g|6g) ;; *) band_mode='both' ;; esac
 		case "$new_encryption" in psk2|sae-mixed|sae|none) ;; *) new_encryption='sae-mixed' ;; esac
 		case "$new_hidden" in 0|1) ;; *) new_hidden='0' ;; esac
-		if opkg list-installed 2>/dev/null | grep -q "^wpad-basic -" && { [ "$new_encryption" = "sae" ] || [ "$new_encryption" = "sae-mixed" ]; }; then
+		if ! ark_wifi_supports_sae && { [ "$new_encryption" = "sae" ] || [ "$new_encryption" = "sae-mixed" ]; }; then
 			new_encryption="psk2"
 		fi
 		radio2="$(wifi_radio_2g)"; radio5="$(wifi_radio_5g)"; radio6="$(wifi_radio_6g)"
@@ -1002,12 +1340,17 @@ handle_wifi() {
 		;;
 	wifi-delete)
 		sec_prefix="$2"
-		[ -n "$sec_prefix" ] || { echo 'Identificador invalido' >&2; exit 2; }
+		printf '%s' "$sec_prefix" | grep -Eq '^[A-Za-z0-9_]+$' || { echo 'Identificador invalido' >&2; exit 2; }
 		clean_prefix="$(printf '%s' "$sec_prefix" | sed 's/^extra_//')"
-		for s in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+		printf '%s' "$clean_prefix" | grep -Eq '^[A-Za-z0-9_]+$' || { echo 'Identificador invalido' >&2; exit 2; }
+		case "$clean_prefix" in
+			main|guest|default|default_radio*) echo 'Identificador protegido' >&2; exit 2 ;;
+		esac
+		for s in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1 | awk -v sp="$sec_prefix" -v cp="$clean_prefix" '$0 == sp || index($0, sp "_") == 1 || $0 == ("extra_" sp) || index($0, "extra_" sp "_") == 1 || $0 == ("extra_" cp) || index($0, "extra_" cp "_") == 1'); do
 			case "$s" in
-				${sec_prefix}*|extra_${sec_prefix}*|extra_${clean_prefix}*) uci -q delete "wireless.$s" ;;
+				default_radio*|guest*|wifinet*) continue ;;
 			esac
+			uci -q delete "wireless.$s"
 		done
 		uci commit wireless
 		ark_usteer_sync_ssids 0
@@ -1393,7 +1736,17 @@ handle_wifi() {
 		radio5="$(wifi_radio_5g)"
 		[ -n "$radio2" ] || { echo 'Radio 2,4 GHz nao encontrado' >&2; exit 3; }
 		state="${2:-1}"
+		_iot_cfg_dir="${UCI_CONFIG_DIR:-${ARK_ROOT:-}/etc/config}"
+		_iot_ifaces="$(uci -q show wireless 2>/dev/null | awk -v r="$radio2" -F= '$1 ~ /^wireless\.[^.]+\.device$/ { val=$2; gsub(/^'\''|'\''$/, "", val); if (val == r) { sec=$1; sub(/^wireless\./, "", sec); sub(/\.device$/, "", sec); print sec } }')"
 		if [ "$state" = "1" ] || [ "$state" = "on" ] || [ "$state" = "enable" ]; then
+			# L4-P1-04: Salvar snapshot completo antes de mutar wireless/mwan3 (Preservacao de Estado)
+			uci -q set equipe_dashboard.wifi=settings 2>/dev/null || true
+			_ark_wifi_iot_save_opt "saved_iot_r_vendor_vht" "wireless.${radio2}.vendor_vht"
+			_ark_wifi_iot_save_opt "saved_iot_r_txpower" "wireless.${radio2}.txpower"
+			_ark_wifi_iot_save_opt "saved_iot_r_legacy_rates" "wireless.${radio2}.legacy_rates"
+			_ark_wifi_iot_save_opt "saved_iot_r_beacon_rate" "wireless.${radio2}.beacon_rate"
+			_ark_wifi_iot_save_opt "saved_iot_r_basic_rate" "wireless.${radio2}.basic_rate"
+
 			uci -q set "wireless.$radio2.iot_stability=1"
 			uci -q set "wireless.$radio2.vendor_vht=1"
 			if [ -n "$radio5" ] && [ "$radio5" != "$radio2" ]; then
@@ -1402,14 +1755,20 @@ handle_wifi() {
 					uci -q set "wireless.$radio2.txpower=16"
 				fi
 			fi
-			# Piso mínimo de 6 Mbps para dados, eliminando 802.11b lento sem derrubar Alexas
+			# Piso minimo de 6 Mbps para dados, eliminando 802.11b lento sem derrubar Alexas
 			uci -q set "wireless.$radio2.legacy_rates=0"
 			uci -q delete "wireless.$radio2.beacon_rate"
 			uci -q delete "wireless.$radio2.basic_rate"
 			# Aplica protecao anti-desconexao disassoc_low_ack=0, dtim_period=1, multicast_to_unicast=0 e sono blindado em todas as interfaces AP 2.4G
-			for iface in $(uci -q show wireless | grep -E "\.device=['\"]?${radio2}['\"]?" | cut -d. -f2); do
-				mode="$(uci -q get wireless.$iface.mode || echo ap)"
+			for iface in $_iot_ifaces; do
+				mode="$(uci -q get "wireless.$iface.mode" || echo ap)"
 				if [ "$mode" = "ap" ]; then
+					_ark_wifi_iot_save_opt "saved_iot_if_${iface}_disassoc_low_ack" "wireless.${iface}.disassoc_low_ack"
+					_ark_wifi_iot_save_opt "saved_iot_if_${iface}_dtim_period" "wireless.${iface}.dtim_period"
+					_ark_wifi_iot_save_opt "saved_iot_if_${iface}_wpa_group_rekey" "wireless.${iface}.wpa_group_rekey"
+					_ark_wifi_iot_save_opt "saved_iot_if_${iface}_skip_inactivity_poll" "wireless.${iface}.skip_inactivity_poll"
+					_ark_wifi_iot_save_opt "saved_iot_if_${iface}_max_inactivity" "wireless.${iface}.max_inactivity"
+					_ark_wifi_iot_save_opt "saved_iot_if_${iface}_multicast_to_unicast" "wireless.${iface}.multicast_to_unicast"
 					uci -q set "wireless.$iface.disassoc_low_ack=0"
 					uci -q set "wireless.$iface.dtim_period=1"
 					uci -q set "wireless.$iface.wpa_group_rekey=0"
@@ -1420,9 +1779,9 @@ handle_wifi() {
 			done
 			uci commit wireless
 			# Regra de persistencia MQTT para Alexa e Casa Inteligente (portas 8883/8886 no Multi-WAN)
-			if [ -f /etc/config/mwan3 ]; then
-				if ! uci -q get mwan3.iot_alexa_mqtt >/dev/null; then
-					policy="$(uci -q get mwan3.wan_then_wan2 >/dev/null && echo 'wan_then_wan2' || echo 'balanced')"
+			if [ -f "${_iot_cfg_dir}/mwan3" ]; then
+				if ! uci -q get mwan3.iot_alexa_mqtt >/dev/null 2>&1; then
+					policy="$(uci -q get mwan3.wan_then_wan2 >/dev/null 2>&1 && echo 'wan_then_wan2' || echo 'balanced')"
 					uci -q batch <<-EOF
 						set mwan3.iot_alexa_mqtt=rule
 						set mwan3.iot_alexa_mqtt.family='ipv4'
@@ -1433,22 +1792,56 @@ handle_wifi() {
 						set mwan3.iot_alexa_mqtt.timeout='3600'
 						commit mwan3
 EOF
-					(sleep 2; /etc/init.d/mwan3 restart; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+					uci -q set equipe_dashboard.wifi.saved_iot_created_mwan_mqtt=1
+					[ -z "${ARK_ROOT:-}" ] && (sleep 2; /etc/init.d/mwan3 restart; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 				fi
 			fi
-			(sleep 1; wifi reload; sleep 2; _ark_wifi_resync_aql; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+			uci commit equipe_dashboard 2>/dev/null || true
+			[ -z "${ARK_ROOT:-}" ] && (sleep 1; wifi reload; sleep 2; _ark_wifi_resync_aql; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 			echo 'enabled'
 		else
+			# L4-P1-04: Restaurar snapshot saved_* ao desativar wifi-iot-optimize
 			uci -q set "wireless.$radio2.iot_stability=0"
-			for iface in $(uci -q show wireless | grep -E "\.device=['\"]?${radio2}['\"]?" | cut -d. -f2); do
-				if [ "$(uci -q get equipe_dashboard.wifi.wifi6_accel 2>/dev/null || echo 0)" != "1" ] && \
-				   [ "$(uci -q get "wireless.$iface.bss_transition" 2>/dev/null || echo 0)" != "1" ] && \
-				   [ "$(uci -q get "wireless.$iface.ieee80211k" 2>/dev/null || echo 0)" != "1" ]; then
-					uci -q delete "wireless.$iface.disassoc_low_ack"
+			_ark_wifi_iot_restore_opt "saved_iot_r_vendor_vht" "wireless.${radio2}.vendor_vht" || true
+			_ark_wifi_iot_restore_opt "saved_iot_r_txpower" "wireless.${radio2}.txpower" || true
+			_ark_wifi_iot_restore_opt "saved_iot_r_legacy_rates" "wireless.${radio2}.legacy_rates" || true
+			_ark_wifi_iot_restore_opt "saved_iot_r_beacon_rate" "wireless.${radio2}.beacon_rate" || true
+			_ark_wifi_iot_restore_opt "saved_iot_r_basic_rate" "wireless.${radio2}.basic_rate" || true
+			for iface in $_iot_ifaces; do
+				_iot_saved_dl="$(uci -q get "equipe_dashboard.wifi.saved_iot_if_${iface}_disassoc_low_ack" 2>/dev/null || true)"
+				if [ -n "$_iot_saved_dl" ]; then
+					if [ "$_iot_saved_dl" = "__unset__" ]; then
+						if [ "$(uci -q get equipe_dashboard.wifi.wifi6_accel 2>/dev/null || echo 0)" != "1" ] && \
+						   [ "$(uci -q get "wireless.$iface.bss_transition" 2>/dev/null || echo 0)" != "1" ] && \
+						   [ "$(uci -q get "wireless.$iface.ieee80211k" 2>/dev/null || echo 0)" != "1" ]; then
+							uci -q delete "wireless.$iface.disassoc_low_ack" 2>/dev/null || true
+						fi
+					else
+						uci -q set "wireless.$iface.disassoc_low_ack=$_iot_saved_dl"
+					fi
+					uci -q delete "equipe_dashboard.wifi.saved_iot_if_${iface}_disassoc_low_ack" 2>/dev/null || true
+				elif [ "$(uci -q get equipe_dashboard.wifi.wifi6_accel 2>/dev/null || echo 0)" != "1" ] && \
+				     [ "$(uci -q get "wireless.$iface.bss_transition" 2>/dev/null || echo 0)" != "1" ] && \
+				     [ "$(uci -q get "wireless.$iface.ieee80211k" 2>/dev/null || echo 0)" != "1" ]; then
+					uci -q delete "wireless.$iface.disassoc_low_ack" 2>/dev/null || true
 				fi
+				_ark_wifi_iot_restore_opt "saved_iot_if_${iface}_dtim_period" "wireless.${iface}.dtim_period" || true
+				_ark_wifi_iot_restore_opt "saved_iot_if_${iface}_wpa_group_rekey" "wireless.${iface}.wpa_group_rekey" || true
+				_ark_wifi_iot_restore_opt "saved_iot_if_${iface}_skip_inactivity_poll" "wireless.${iface}.skip_inactivity_poll" || true
+				_ark_wifi_iot_restore_opt "saved_iot_if_${iface}_max_inactivity" "wireless.${iface}.max_inactivity" || true
+				_ark_wifi_iot_restore_opt "saved_iot_if_${iface}_multicast_to_unicast" "wireless.${iface}.multicast_to_unicast" || true
 			done
+			if [ "$(uci -q get equipe_dashboard.wifi.saved_iot_created_mwan_mqtt 2>/dev/null || true)" = "1" ]; then
+				if [ -f "${_iot_cfg_dir}/mwan3" ]; then
+					uci -q delete mwan3.iot_alexa_mqtt 2>/dev/null || true
+					uci commit mwan3 2>/dev/null || true
+					[ -z "${ARK_ROOT:-}" ] && (sleep 2; /etc/init.d/mwan3 restart; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+				fi
+				uci -q delete equipe_dashboard.wifi.saved_iot_created_mwan_mqtt 2>/dev/null || true
+			fi
+			uci commit equipe_dashboard 2>/dev/null || true
 			uci commit wireless
-			(sleep 1; wifi reload; sleep 2; _ark_wifi_resync_aql; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+			[ -z "${ARK_ROOT:-}" ] && (sleep 1; wifi reload; sleep 2; _ark_wifi_resync_aql; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 			echo 'disabled'
 		fi
 		;;
@@ -1457,12 +1850,23 @@ EOF
 		[ -n "$radio5" ] || { echo 'Radio 5 GHz nao encontrado' >&2; exit 3; }
 		state="${2:-1}"
 		if [ "$state" = "1" ] || [ "$state" = "on" ] || [ "$state" = "enable" ]; then
+			# L4-P0-07: doth (OpenWrt 19.07-24.10) + ieee80211h (OpenWrt 25.12+)
+			uci -q set "wireless.$radio5.doth=1"
 			uci -q set "wireless.$radio5.ieee80211h=1"
+			iw list 2>/dev/null | grep -q 'RADAR_BACKGROUND' && uci -q set "wireless.$radio5.background_radar=1"
 			uci commit wireless
 			(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 			echo 'enabled'
 		else
-			uci -q delete "wireless.$radio5.ieee80211h"
+			cur_ch5="$(uci -q get "wireless.$radio5.channel" 2>/dev/null || echo auto)"
+			if [ "$cur_ch5" != "auto" ] && [ "$cur_ch5" -ge 52 ] 2>/dev/null && [ "$cur_ch5" -le 144 ] 2>/dev/null; then
+				echo "802.11h e obrigatorio no canal DFS $cur_ch5; altere para um canal nao-DFS antes de desativar." >&2
+				exit 2
+			fi
+			# L4-P0-07: gravar '0' explicito (deletar ieee80211h reverte para default=true no OpenWrt 25.12)
+			uci -q set "wireless.$radio5.doth=0"
+			uci -q set "wireless.$radio5.ieee80211h=0"
+			uci -q delete "wireless.$radio5.background_radar" 2>/dev/null || true
 			uci commit wireless
 			(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 			echo 'disabled'
@@ -1471,20 +1875,45 @@ EOF
 	wifi-maxpower-toggle)
 		state="${2:-1}"
 		if [ "$state" = "1" ] || [ "$state" = "on" ] || [ "$state" = "enable" ]; then
-			old_country="$(uci -q get wireless.radio0.country || uci -q get wireless.radio1.country || echo 'BR')"
-			[ "$old_country" != "PA" ] && uci -q set "equipe_dashboard.wifi.previous_country=$old_country" && uci commit equipe_dashboard 2>/dev/null || true
-			for r in $(uci -q show wireless | grep '=wifi-device' | cut -d. -f2 | cut -d= -f1); do
-				uci -q set "wireless.$r.country=PA"
+			# L4-P0-42: country=PA nao autoriza 6 GHz no wireless-regdb; usar US (6 GHz-safe) em tri-band/6 GHz
+			radio6="$(wifi_radio_6g)"
+			if [ -n "$radio6" ]; then
+				target_country='US'
+			else
+				target_country='PA'
+			fi
+			uci -q set equipe_dashboard.wifi=settings 2>/dev/null || true
+			old_country="$(uci -q get wireless.radio0.country 2>/dev/null || uci -q get wireless.radio1.country 2>/dev/null || echo 'BR')"
+			if [ -z "$(uci -q get equipe_dashboard.wifi.previous_country 2>/dev/null || true)" ] && [ "$old_country" != "PA" ] && [ "$old_country" != "$target_country" ]; then
+				uci -q set "equipe_dashboard.wifi.previous_country=$old_country"
+			fi
+			for r in $(wifi_known_radios); do
+				cur_c="$(uci -q get "wireless.$r.country" 2>/dev/null || true)"
+				if [ -z "$(uci -q get "equipe_dashboard.wifi.saved_country_$r" 2>/dev/null || true)" ] && [ "$cur_c" != "PA" ] && [ "$cur_c" != "$target_country" ]; then
+					uci -q set "equipe_dashboard.wifi.saved_country_$r=${cur_c:-__unset__}"
+				fi
+				uci -q set "wireless.$r.country=$target_country"
 			done
+			uci commit equipe_dashboard 2>/dev/null || true
 			uci commit wireless
 			(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 			echo 'enabled'
 		else
-			restore_country="$(uci -q get equipe_dashboard.wifi.previous_country || echo 'BR')"
+			restore_country="$(uci -q get equipe_dashboard.wifi.previous_country 2>/dev/null || echo 'BR')"
 			[ -n "$restore_country" ] || restore_country='BR'
-			for r in $(uci -q show wireless | grep '=wifi-device' | cut -d. -f2 | cut -d= -f1); do
-				uci -q set "wireless.$r.country=$restore_country"
+			for r in $(wifi_known_radios); do
+				saved_c="$(uci -q get "equipe_dashboard.wifi.saved_country_$r" 2>/dev/null || true)"
+				if [ "$saved_c" = "__unset__" ]; then
+					uci -q delete "wireless.$r.country" 2>/dev/null || true
+				elif [ -n "$saved_c" ]; then
+					uci -q set "wireless.$r.country=$saved_c"
+				else
+					uci -q set "wireless.$r.country=$restore_country"
+				fi
+				uci -q delete "equipe_dashboard.wifi.saved_country_$r" 2>/dev/null || true
 			done
+			uci -q delete equipe_dashboard.wifi.previous_country 2>/dev/null || true
+			uci commit equipe_dashboard 2>/dev/null || true
 			uci commit wireless
 			(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 			echo 'disabled'
@@ -1552,11 +1981,11 @@ EOF
 	wifi-wps-status)
 		wps_en=0
 		for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
-			[ "$(uci -q get wireless.$iface.wps_pushbutton)" = "1" ] && { wps_en=1; break; }
+			[ "$(uci -q get "wireless.$iface.wps_pushbutton")" = "1" ] && { wps_en=1; break; }
 		done
 		pbc_active=0; remaining=0
-		pbc_file="/tmp/ark-wps-pbc.state"
-		if [ -f "$pbc_file" ]; then
+		pbc_file="${ARK_ROOT:-}/tmp/ark-wps-pbc.state"
+		if [ -f "$pbc_file" ] && [ ! -L "$pbc_file" ]; then
 			pbc_time="$(cat "$pbc_file" 2>/dev/null || echo 0)"
 			now="$(date +%s)"
 			elapsed=$((now - pbc_time))
@@ -1577,10 +2006,10 @@ EOF
 		radio2="$(wifi_radio_2g)"
 		if [ "$state" = "1" ] || [ "$state" = "on" ] || [ "$state" = "enable" ]; then
 			for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
-				mode="$(uci -q get wireless.$iface.mode || echo ap)"
+				mode="$(uci -q get "wireless.$iface.mode" || echo ap)"
 				[ "$mode" = "ap" ] || continue
-				dev="$(uci -q get wireless.$iface.device || echo '')"
-				enc="$(uci -q get wireless.$iface.encryption || echo '')"
+				dev="$(uci -q get "wireless.$iface.device" || echo '')"
+				enc="$(uci -q get "wireless.$iface.encryption" || echo '')"
 				# WPS só é seguro e suportado no 2.4 GHz sem SAE (incompatível com WPA3-SAE e 6 GHz)
 				if { [ -z "$radio2" ] || [ "$dev" = "$radio2" ]; } && [ "$enc" != "sae" ] && [ "$enc" != "none" ]; then
 					uci -q set "wireless.$iface.wps_pushbutton=1"
@@ -1598,24 +2027,42 @@ EOF
 				uci -q set "wireless.$iface.wps_pushbutton=0"
 				uci -q set "wireless.$iface.wps_label=0"
 			done
-			rm -f /tmp/ark-wps-pbc.state
+			rm -f "${ARK_ROOT:-}/tmp/ark-wps-pbc.state"
 			uci commit wireless
 			(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 			echo 'disabled'
 		fi
 		;;
 	wifi-wps-pbc)
-		now="$(date +%s)"
-		echo "$now" > /tmp/ark-wps-pbc.state
-		for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
-			mode="$(uci -q get wireless.$iface.mode || echo ap)"
-			[ "$mode" = "ap" ] || continue
-			ubus call "hostapd.$iface" wps_start '{}' >/dev/null 2>&1 || hostapd_cli -i "$iface" wps_pbc >/dev/null 2>&1 || true
-		done
-		for dev in $(iw dev 2>/dev/null | grep Interface | awk '{print $2}'); do
-			hostapd_cli -i "$dev" wps_pbc >/dev/null 2>&1 || true
-		done
-		printf '{"ok":true,"remaining_seconds":120}\n'
+		# L4-P0-40: descobrir objetos reais hostapd.<netdev> via ubus list hostapd.* e retornar erro honesto se nenhum AP aceitar wps_start
+		local wps_now wps_done=0 wps_obj wps_dev wps_pbc_file
+		wps_pbc_file="${ARK_ROOT:-}/tmp/ark-wps-pbc.state"
+		if command -v ubus >/dev/null 2>&1; then
+			for wps_obj in $(ubus -S list 'hostapd.*' 2>/dev/null); do
+				[ -n "$wps_obj" ] || continue
+				if ubus -S call "$wps_obj" wps_start '{}' >/dev/null 2>&1; then
+					wps_done=1
+				fi
+			done
+		fi
+		if [ "$wps_done" = "0" ] && command -v hostapd_cli >/dev/null 2>&1; then
+			for wps_dev in $(iw dev 2>/dev/null | awk '$1 == "Interface" { print $2 }'); do
+				[ -n "$wps_dev" ] || continue
+				if hostapd_cli -i "$wps_dev" wps_pbc 2>/dev/null | grep -q '^OK'; then
+					wps_done=1
+				fi
+			done
+		fi
+		if [ "$wps_done" = "1" ]; then
+			wps_now="$(date +%s)"
+			mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
+			rm -f "$wps_pbc_file" 2>/dev/null || true
+			( umask 077; printf '%s\n' "$wps_now" > "$wps_pbc_file" )
+			printf '{"ok":true,"remaining_seconds":120}\n'
+		else
+			printf '{"ok":false,"error":"WPS PBC indisponivel (nenhum AP ativo aceitou wps_start; verifique wpad completo e WPS habilitado)"}\n'
+			return 1
+		fi
 		;;
 	wifi-roaming-status)
 		r_en=0
@@ -1646,7 +2093,7 @@ EOF
 			"$([ "$ust_installing" = 1 ] && echo true || echo false)" \
 			"$([ "$txbal" = 1 ] && echo true || echo false)" \
 			"$([ "$mesh_act" = 1 ] && echo true || echo false)" \
-			"$mesh_id"
+			"$(json_escape "$mesh_id")"
 		;;
 	wifi-roaming-toggle)
 		state="${2:-1}"
@@ -1668,7 +2115,7 @@ EOF
 				uci -q set "wireless.$iface.rrm_beacon_report=1"
 				uci -q set "wireless.$iface.rnr=1"
 				uci -q set "wireless.$iface.disassoc_low_ack=0"
-				uci -q set "wireless.$iface.wpa_group_rekey=0"
+				_wifi_save_and_set_rekey "$iface"
 				uci -q set "wireless.$iface.skip_inactivity_poll=0"
 				uci -q set "wireless.$iface.max_inactivity=600"
 				[ "$(uci -q get wireless.$iface.encryption 2>/dev/null || echo '')" != "none" ] && \
@@ -1712,6 +2159,7 @@ EOF
 						;;
 				esac
 			done
+			uci commit equipe_dashboard 2>/dev/null || true
 			uci commit wireless
 			if ark_has_qca_wifi; then
 				wifi_qca_apply_roaming_tuning
@@ -1731,7 +2179,9 @@ EOF
 				uci -q delete "wireless.$iface.wnm_sleep_mode"
 				uci -q delete "wireless.$iface.rnr"
 				uci -q delete "wireless.$iface.ieee80211v"
+				_wifi_restore_rekey "$iface"
 			done
+			uci commit equipe_dashboard 2>/dev/null || true
 			uci commit wireless
 			(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 			echo 'disabled'
@@ -1743,21 +2193,29 @@ EOF
 			echo 'qualcomm_son_active'
 			return 0
 		fi
+		local ust_init="${ARK_ROOT:-}/etc/init.d/usteer"
+		local ust_present=0
+		if [ -x "${ARK_ROOT:-}/sbin/usteerd" ] || [ -x "${ARK_ROOT:-}/usr/sbin/usteerd" ] || [ -x "$ust_init" ] || \
+		   { [ -z "${ARK_ROOT:-}" ] && { [ -x /sbin/usteerd ] || [ -x /usr/sbin/usteerd ] || [ -x /etc/init.d/usteer ]; }; }; then
+			ust_present=1
+		fi
 		if [ "$state" = "1" ] || [ "$state" = "on" ] || [ "$state" = "enable" ]; then
 			uci -q set equipe_dashboard.wifi=settings 2>/dev/null || true
 			uci -q set equipe_dashboard.wifi.usteer_enabled=1
 			uci commit equipe_dashboard 2>/dev/null || true
 
 			# Se usteer não estiver instalado, inicia processo de auto-download em segundo plano
-			if ! [ -x /sbin/usteerd ] && ! [ -x /usr/sbin/usteerd ] && ! [ -x /etc/init.d/usteer ]; then
+			if [ "$ust_present" = "0" ]; then
 				uci -q set equipe_dashboard.wifi.usteer_installing=1
 				uci commit equipe_dashboard 2>/dev/null || true
 				(
 					# Aguarda conexão com a rede/internet (máximo 30 segundos)
-					for _i in $(seq 1 15); do
+					_i=1
+					while [ "$_i" -le 15 ]; do
 						ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1 && break
 						ping -c 1 -W 2 8.8.8.8 >/dev/null 2>&1 && break
 						sleep 2
+						_i=$((_i + 1))
 					done
 
 					inst_ok=0
@@ -1766,75 +2224,74 @@ EOF
 							apk update >/dev/null 2>&1
 							apk add usteer >/dev/null 2>&1
 						}
-						[ -x /etc/init.d/usteer ] && inst_ok=1
+						[ -x "$ust_init" ] && inst_ok=1
 					elif command -v opkg >/dev/null 2>&1; then
 						opkg install usteer >/dev/null 2>&1 || {
 							opkg update >/dev/null 2>&1
 							opkg install usteer >/dev/null 2>&1
 						}
-						[ -x /etc/init.d/usteer ] && inst_ok=1
+						[ -x "$ust_init" ] && inst_ok=1
 					fi
 
 					uci -q set equipe_dashboard.wifi.usteer_installing=0
-					if [ -x /etc/init.d/usteer ] || [ "$inst_ok" = "1" ]; then
+					if [ -x "$ust_init" ] || [ "$inst_ok" = "1" ]; then
+						# L4-P0-46: aplicar 802.11k/v tambem no caminho de auto-install, limpar user_disabled antes de subir e chamar wifi reload
 						ark_clear_feature_user_disabled usteer || true
-						ark_usteer_apply_defaults
-						/etc/init.d/usteer enable >/dev/null 2>&1 || true
-						/etc/init.d/usteer restart >/dev/null 2>&1 || true
 						uci -q set equipe_dashboard.wifi.usteer_enabled=1
+						uci commit equipe_dashboard 2>/dev/null || true
+						_wifi_usteer_apply_wireless_kv
+						ark_usteer_apply_defaults
+						[ -x "$ust_init" ] && {
+							"$ust_init" enable >/dev/null 2>&1 || true
+							"$ust_init" restart >/dev/null 2>&1 || true
+						}
+						wifi reload >/dev/null 2>&1 || true
+					else
+						# L4-P0-46: rollback de usteer_enabled se auto-install falhar
+						uci -q set equipe_dashboard.wifi.usteer_enabled=0
+						uci commit equipe_dashboard 2>/dev/null || true
 					fi
-					uci commit equipe_dashboard 2>/dev/null || true
-				) >/dev/null 2>&1 &
+					ark_invalidate_caches >/dev/null 2>&1 || true
+				) </dev/null >/dev/null 2>&1 &
 			else
+				# L4-P0-46 + AL-ARK-021: gravar user_disabled=0 ANTES de subir o daemon, aplicar 802.11k/v e disparar wifi reload
+				ark_clear_feature_user_disabled usteer || true
+				uci -q set equipe_dashboard.wifi=settings 2>/dev/null || true
+				uci -q set equipe_dashboard.wifi.usteer_enabled=1
 				uci -q set equipe_dashboard.wifi.usteer_installing=0
 				uci commit equipe_dashboard 2>/dev/null || true
-				# Garante que 802.11v (bss_transition se suportado), 802.11k, RNR e auth_cache estejam ativos nos APs LAN para o usteer operar, mantendo blindagem de sono em todos os APs
-				for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
-					[ "$(uci -q get wireless.$iface.mode || echo ap)" = "ap" ] || continue
-					uci -q set "wireless.$iface.disassoc_low_ack=0"
-					uci -q set "wireless.$iface.wpa_group_rekey=0"
-					uci -q set "wireless.$iface.skip_inactivity_poll=0"
-					uci -q set "wireless.$iface.max_inactivity=600"
-					uci -q delete "wireless.$iface.wnm_sleep_mode" 2>/dev/null || true
-					if [ "$(uci -q get wireless.$iface.network || echo lan)" = "lan" ]; then
-						uci -q set "wireless.$iface.ieee80211k=1"
-						uci -q set "wireless.$iface.rrm_neighbor_report=1"
-						uci -q set "wireless.$iface.rrm_beacon_report=1"
-						uci -q set "wireless.$iface.rnr=1"
-						[ "$(uci -q get wireless.$iface.encryption 2>/dev/null || echo '')" != "none" ] && uci -q set "wireless.$iface.auth_cache=1"
-						if ark_hostapd_has_wnm; then
-							uci -q set "wireless.$iface.ieee80211v=1"
-							uci -q set "wireless.$iface.bss_transition=1"
-						else
-							uci -q delete "wireless.$iface.ieee80211v" 2>/dev/null || true
-							uci -q delete "wireless.$iface.bss_transition" 2>/dev/null || true
-						fi
-					else
-						uci -q delete "wireless.$iface.ieee80211k" 2>/dev/null || true
-						uci -q delete "wireless.$iface.rrm_neighbor_report" 2>/dev/null || true
-						uci -q delete "wireless.$iface.rrm_beacon_report" 2>/dev/null || true
-						uci -q delete "wireless.$iface.ieee80211v" 2>/dev/null || true
-						uci -q delete "wireless.$iface.bss_transition" 2>/dev/null || true
-					fi
-				done
-				uci commit wireless 2>/dev/null || true
+				_wifi_usteer_apply_wireless_kv
 				ark_usteer_apply_defaults
-				ark_clear_feature_user_disabled usteer || true
-				[ -x /etc/init.d/usteer ] && {
-					/etc/init.d/usteer enable >/dev/null 2>&1 || true
-					/etc/init.d/usteer restart >/dev/null 2>&1 || true
+				[ -x "$ust_init" ] && {
+					"$ust_init" enable >/dev/null 2>&1 || true
+					"$ust_init" restart >/dev/null 2>&1 || true
 				}
+				if [ -n "${ARK_ROOT:-}" ]; then
+					wifi reload >/dev/null 2>&1 || true
+					ark_invalidate_caches >/dev/null 2>&1 || true
+				else
+					(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+				fi
 			fi
 			echo 'enabled'
 		else
-			[ -x /etc/init.d/usteer ] && {
-				/etc/init.d/usteer stop >/dev/null 2>&1 || true
-				/etc/init.d/usteer disable >/dev/null 2>&1 || true
+			[ -x "$ust_init" ] && {
+				"$ust_init" stop >/dev/null 2>&1 || true
+				"$ust_init" disable >/dev/null 2>&1 || true
 			}
+			# L4-P0-46 + AL-ARK-021: registrar user_disabled=1 no disable para que Doctor/hygiene respeite a decisao
+			uci -q set equipe_dashboard.usteer=feature 2>/dev/null || true
+			uci -q set equipe_dashboard.usteer.user_disabled='1'
+			uci -q set equipe_dashboard.usteer.enabled='0'
 			uci -q set equipe_dashboard.wifi=settings 2>/dev/null || true
 			uci -q set equipe_dashboard.wifi.usteer_enabled=0
 			uci -q set equipe_dashboard.wifi.usteer_installing=0
+			for iface in $(uci -q show wireless 2>/dev/null | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+				_wifi_restore_rekey "$iface"
+			done
+			uci commit wireless 2>/dev/null || true
 			uci commit equipe_dashboard 2>/dev/null || true
+			ark_invalidate_caches >/dev/null 2>&1 || true
 			echo 'disabled'
 		fi
 		;;
@@ -2043,21 +2500,22 @@ EOF
 		[ -n "$pair_token" ] || pair_token="$(uci -q get equipe_dashboard.mesh.cluster_token 2>/dev/null | tr -cd 'A-Za-z0-9_-' || true)"
 
 		res=""
+		# L4-P0-41 + L5B-P0-304: uclient-fetch aceita --header= (nao -H) e uhttpd so exporta Authorization na whitelist de 16 headers
 		if command -v uclient-fetch >/dev/null 2>&1; then
 			if [ -n "$pair_token" ]; then
-				res="$(uclient-fetch -q -T 2 -H "X-Ark-Mesh-Token: ${pair_token}" -O - "http://${master_ip}/cgi-bin/ark-mesh-export" 2>/dev/null || true)"
+				res="$(uclient-fetch -q -T 2 --header="Authorization: Bearer ${pair_token}" -O - "http://${master_ip}/cgi-bin/ark-mesh-export" 2>/dev/null || true)"
 			else
 				res="$(uclient-fetch -q -T 2 -O - "http://${master_ip}/cgi-bin/ark-mesh-export" 2>/dev/null || true)"
 			fi
 		elif command -v wget >/dev/null 2>&1; then
 			if [ -n "$pair_token" ]; then
-				res="$(wget -qO- -T 2 --header="X-Ark-Mesh-Token: ${pair_token}" "http://${master_ip}/cgi-bin/ark-mesh-export" 2>/dev/null || true)"
+				res="$(wget -qO- -T 2 --header="Authorization: Bearer ${pair_token}" "http://${master_ip}/cgi-bin/ark-mesh-export" 2>/dev/null || true)"
 			else
 				res="$(wget -qO- -T 2 "http://${master_ip}/cgi-bin/ark-mesh-export" 2>/dev/null || true)"
 			fi
 		elif command -v curl >/dev/null 2>&1; then
 			if [ -n "$pair_token" ]; then
-				res="$(curl -s -m 2 -H "X-Ark-Mesh-Token: ${pair_token}" "http://${master_ip}/cgi-bin/ark-mesh-export" 2>/dev/null || true)"
+				res="$(curl -s -m 2 -H "Authorization: Bearer ${pair_token}" "http://${master_ip}/cgi-bin/ark-mesh-export" 2>/dev/null || true)"
 			else
 				res="$(curl -s -m 2 "http://${master_ip}/cgi-bin/ark-mesh-export" 2>/dev/null || true)"
 			fi
@@ -2089,6 +2547,47 @@ EOF
 		target_channel_2g="${16:-}"
 		tx_power_mode="${17:-balanced}"
 
+		valid_ipv4 "$master_ip" || { echo 'IP do mestre invalido' >&2; exit 2; }
+		case "$ip_mode" in static|dhcp) ;; *) echo 'Modo de IP invalido' >&2; exit 2 ;; esac
+		if [ "$ip_mode" = "static" ] || [ -n "$sat_ip" ]; then
+			valid_ipv4 "$sat_ip" || { echo 'IP do satelite invalido' >&2; exit 2; }
+		fi
+		case "$enable_wireless_mesh" in 0|1) ;; *) echo 'Estado de mesh sem fio invalido' >&2; exit 2 ;; esac
+		[ -z "$mesh_id" ] || valid_plain "$mesh_id" 32 || { echo 'Mesh ID invalido' >&2; exit 2; }
+		if [ "$enable_wireless_mesh" = "1" ]; then
+			valid_wifi_password "$mesh_key" || { echo 'Chave mesh invalida (8-63 caracteres)' >&2; exit 2; }
+		elif [ -n "$mesh_key" ]; then
+			valid_plain "$mesh_key" 63 || { echo 'Chave mesh invalida' >&2; exit 2; }
+		fi
+		[ -z "$ssid_2g" ] || valid_ssid "$ssid_2g" || { echo 'SSID 2.4G invalido' >&2; exit 2; }
+		[ -z "$key_2g" ] || valid_wifi_password "$key_2g" || { echo 'Senha Wi-Fi 2.4G invalida' >&2; exit 2; }
+		[ -z "$ssid_5g" ] || valid_ssid "$ssid_5g" || { echo 'SSID 5G invalido' >&2; exit 2; }
+		[ -z "$key_5g" ] || valid_wifi_password "$key_5g" || { echo 'Senha Wi-Fi 5G invalida' >&2; exit 2; }
+		printf '%s' "$mobility_domain" | grep -Eq '^[0-9A-Fa-f]{4}$' || { echo 'Dominio de mobilidade invalido' >&2; exit 2; }
+		[ -z "$sat_netmask" ] || valid_ipv4 "$sat_netmask" || { echo 'Mascara de rede invalida' >&2; exit 2; }
+		case "$target_channel_5g" in ''|0|auto) ;; *) valid_uint_range "$target_channel_5g" 1 233 || { echo 'Canal 5G invalido' >&2; exit 2; } ;; esac
+		case "$target_channel_2g" in ''|0|auto) ;; *) valid_uint_range "$target_channel_2g" 1 14 || { echo 'Canal 2.4G invalido' >&2; exit 2; } ;; esac
+		case "$tx_power_mode" in low|quarto|fundo|max|alta|full|balanced) ;; *) echo 'Modo de potencia TX invalido' >&2; exit 2 ;; esac
+		validated_sat_dns=""
+		if [ -n "$sat_dns" ]; then
+			valid_plain "$sat_dns" 128 || { echo 'DNS do satelite invalido' >&2; exit 2; }
+			_old_ifs="$IFS"
+			IFS=', '
+			set -f
+			for d in $sat_dns; do
+				[ -n "$d" ] || continue
+				if ! valid_ip "$d"; then
+					set +f
+					IFS="$_old_ifs"
+					echo "DNS do satelite invalido: $d" >&2
+					exit 2
+				fi
+				validated_sat_dns="${validated_sat_dns}${validated_sat_dns:+ }$d"
+			done
+			set +f
+			IFS="$_old_ifs"
+		fi
+
 		# 0. Snapshot de segurança do estado original de rede antes da conversão
 		cur_proto="$(uci -q get network.lan.proto || echo static)"
 		cur_ipaddr="$(uci -q get network.lan.ipaddr || true)"
@@ -2099,17 +2598,18 @@ EOF
 		cur_dhcp_ra="$(uci -q get dhcp.lan.ra || true)"
 		cur_dhcpv6="$(uci -q get dhcp.lan.dhcpv6 || true)"
 
-		mkdir -p /etc/config
-		[ -f /etc/config/equipe_dashboard ] || touch /etc/config/equipe_dashboard
+		mkdir -p "${ARK_ROOT:-}/etc/config"
+		[ -f "${ARK_ROOT:-}/etc/config/equipe_dashboard" ] || touch "${ARK_ROOT:-}/etc/config/equipe_dashboard"
 		uci -q set equipe_dashboard.mesh=mesh
 		[ -n "$cur_ipaddr" ] && [ -z "$(uci -q get equipe_dashboard.mesh.saved_lan_ipaddr)" ] && uci -q set "equipe_dashboard.mesh.saved_lan_ipaddr=$cur_ipaddr"
 		[ -n "$cur_netmask" ] && [ -z "$(uci -q get equipe_dashboard.mesh.saved_lan_netmask)" ] && uci -q set "equipe_dashboard.mesh.saved_lan_netmask=$cur_netmask"
 		[ -n "$cur_proto" ] && [ -z "$(uci -q get equipe_dashboard.mesh.saved_lan_proto)" ] && uci -q set "equipe_dashboard.mesh.saved_lan_proto=$cur_proto"
 		[ -n "$cur_gateway" ] && [ -z "$(uci -q get equipe_dashboard.mesh.saved_lan_gateway)" ] && uci -q set "equipe_dashboard.mesh.saved_lan_gateway=$cur_gateway"
 		[ -n "$cur_dns" ] && [ -z "$(uci -q get equipe_dashboard.mesh.saved_lan_dns)" ] && uci -q set "equipe_dashboard.mesh.saved_lan_dns=$cur_dns"
-		uci -q set "equipe_dashboard.mesh.saved_dhcp_ignore=$cur_dhcp_ignore"
-		[ -n "$cur_dhcp_ra" ] && uci -q set "equipe_dashboard.mesh.saved_dhcp_ra=$cur_dhcp_ra"
-		[ -n "$cur_dhcpv6" ] && uci -q set "equipe_dashboard.mesh.saved_dhcpv6=$cur_dhcpv6"
+		# L4-P0-44: preservar snapshots saved_dhcp_* sem sobrescrever em reaplicacao
+		[ -z "$(uci -q get equipe_dashboard.mesh.saved_dhcp_ignore)" ] && uci -q set "equipe_dashboard.mesh.saved_dhcp_ignore=${cur_dhcp_ignore:-__unset__}"
+		[ -z "$(uci -q get equipe_dashboard.mesh.saved_dhcp_ra)" ] && uci -q set "equipe_dashboard.mesh.saved_dhcp_ra=${cur_dhcp_ra:-__unset__}"
+		[ -z "$(uci -q get equipe_dashboard.mesh.saved_dhcpv6)" ] && uci -q set "equipe_dashboard.mesh.saved_dhcpv6=${cur_dhcpv6:-__unset__}"
 		uci commit equipe_dashboard
 
 		# 1. Desativa DHCP Server local (evita conflito e NAT duplo)
@@ -2131,10 +2631,12 @@ EOF
 			uci -q set network.lan.netmask="${sat_netmask:-255.255.255.0}"
 			uci -q set network.lan.gateway="$master_ip"
 			uci -q delete network.lan.dns
-			if [ -n "$sat_dns" ]; then
-				for d in $(echo "$sat_dns" | tr ',' ' '); do
+			if [ -n "$validated_sat_dns" ]; then
+				set -f
+				for d in $validated_sat_dns; do
 					[ -n "$d" ] && uci -q add_list network.lan.dns="$d"
 				done
+				set +f
 			else
 				uci -q add_list network.lan.dns="$master_ip"
 				uci -q add_list network.lan.dns='1.1.1.1'
@@ -2304,7 +2806,7 @@ EOF
 			wifi reload
 		) >/dev/null 2>&1 &
 
-		printf '{"ok":true,"new_ip":"%s","ip_mode":"%s"}\n' "$sat_ip" "$ip_mode"
+		printf '{"ok":true,"new_ip":"%s","ip_mode":"%s"}\n' "$(json_escape "$sat_ip")" "$(json_escape "$ip_mode")"
 		;;
 	wifi-mesh-satellite-revert)
 		# 1. Restaura DHCP local com base no snapshot prévio
@@ -2315,7 +2817,9 @@ EOF
 			uci -q delete dhcp.lan.ignore
 		fi
 		saved_ra="$(uci -q get equipe_dashboard.mesh.saved_dhcp_ra || true)"
-		if [ -n "$saved_ra" ]; then
+		if [ "$saved_ra" = "__unset__" ]; then
+			uci -q delete dhcp.lan.ra
+		elif [ -n "$saved_ra" ]; then
 			uci -q set "dhcp.lan.ra=$saved_ra"
 		elif [ "$(uci -q get equipe_dashboard.ipv6.mode)" != "ipv4_only" ]; then
 			uci -q set dhcp.lan.ra='server'
@@ -2323,7 +2827,9 @@ EOF
 			uci -q delete dhcp.lan.ra
 		fi
 		saved_v6="$(uci -q get equipe_dashboard.mesh.saved_dhcpv6 || true)"
-		if [ -n "$saved_v6" ]; then
+		if [ "$saved_v6" = "__unset__" ]; then
+			uci -q delete dhcp.lan.dhcpv6
+		elif [ -n "$saved_v6" ]; then
 			uci -q set "dhcp.lan.dhcpv6=$saved_v6"
 		elif [ "$(uci -q get equipe_dashboard.ipv6.mode)" != "ipv4_only" ]; then
 			uci -q set dhcp.lan.dhcpv6='server'
@@ -2339,38 +2845,61 @@ EOF
 		saved_gw="$(uci -q get equipe_dashboard.mesh.saved_lan_gateway || true)"
 		saved_dns="$(uci -q get equipe_dashboard.mesh.saved_lan_dns || true)"
 
-		if [ -z "$target_ip" ]; then
-			# Clean slate inteligente: detecta IP de fábrica do firmware (/rom ou equipe_dashboard)
+		if [ "$target_proto" = "static" ] && [ -z "$target_ip" ]; then
+			# L4-P0-45: Clean slate inteligente — ler /rom/etc/config/network em formato UCI real (nunca awk '/\.lan\.ipaddr=/')
 			target_ip="$(uci -q get equipe_dashboard.general.default_lan_ip || true)"
 			if [ -z "$target_ip" ]; then
-				if [ -f /rom/etc/config/network ] && grep -q '192.168.73.1' /rom/etc/config/network 2>/dev/null; then
-					target_ip='192.168.73.1'
-				elif [ -f /rom/etc/config/network ]; then
-					target_ip="$(awk -F= '/\.lan\.ipaddr=/ {gsub(/[\047"]/, "", $2); print $2; exit}' /rom/etc/config/network 2>/dev/null || echo '192.168.73.1')"
-				else
-					target_ip='192.168.73.1'
+				rom_net="${ARK_ROOT:-}/rom/etc/config/network"
+				if [ -f "$rom_net" ]; then
+					target_ip="$(uci -c "${ARK_ROOT:-}/rom/etc/config" -q get network.lan.ipaddr 2>/dev/null || true)"
+					if [ -z "$target_ip" ]; then
+						target_ip="$(awk '
+							/^[[:space:]]*config[[:space:]]+interface[[:space:]]+/ {
+								in_lan = ($3 == "\047lan\047" || $3 == "\"lan\"" || $3 == "lan")
+								next
+							}
+							/^[[:space:]]*config[[:space:]]+/ { in_lan = 0; next }
+							in_lan && /^[[:space:]]*option[[:space:]]+ipaddr[[:space:]]+/ {
+								v = $3
+								gsub(/^[\047"]|[\047"]$/, "", v)
+								print v
+								exit
+							}
+						' "$rom_net" 2>/dev/null || true)"
+					fi
 				fi
 			fi
+			valid_ipv4 "$target_ip" || target_ip='192.168.73.1'
 		fi
 
 		uci -q set "network.lan.proto=$target_proto"
-		uci -q set "network.lan.ipaddr=$target_ip"
-		uci -q set "network.lan.netmask=$target_mask"
+		if [ "$target_proto" = "static" ]; then
+			uci -q set "network.lan.ipaddr=$target_ip"
+			uci -q set "network.lan.netmask=$target_mask"
+		else
+			# L4-P0-45: nunca gravar ipaddr/netmask quando proto=dhcp
+			uci -q delete network.lan.ipaddr
+			uci -q delete network.lan.netmask
+		fi
 		if [ -n "$saved_gw" ]; then
 			uci -q set "network.lan.gateway=$saved_gw"
 		else
 			uci -q delete network.lan.gateway
 		fi
+		uci -q delete network.lan.dns
 		if [ -n "$saved_dns" ]; then
-			uci -q set "network.lan.dns=$saved_dns"
-		else
-			uci -q delete network.lan.dns
+			# L4-P0-45: restaurar lista network.lan.dns via uci add_list preservando multiplos DNS
+			set -f
+			for d in $saved_dns; do
+				[ -n "$d" ] && valid_ip "$d" && uci -q add_list "network.lan.dns=$d"
+			done
+			set +f
 		fi
 		uci -q delete network.wan.disabled
 		wan_dev="$(uci -q get network.wan.device || true)"
 		if [ -n "$wan_dev" ]; then
 			for s in $(uci -q show network | grep -E "=device$" | cut -d. -f2 | cut -d= -f1); do
-				if [ "$(uci -q get network.$s.name)" = "br-lan" ]; then
+				if [ "$(uci -q get "network.$s.name")" = "br-lan" ]; then
 					uci -q del_list "network.$s.ports=$wan_dev"
 					break
 				fi
@@ -2391,8 +2920,8 @@ EOF
 			sleep 2
 			/etc/init.d/dnsmasq restart
 			/etc/init.d/network restart
-			wifi reload
-		) >/dev/null 2>&1 &
+			ark_invalidate_caches
+		) </dev/null >/dev/null 2>&1 &
 
 		echo ok
 		;;
@@ -2449,7 +2978,11 @@ EOF
 			fi
 		done
 		for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
-			[ "$(uci -q get wireless.$iface.ieee80211w)" = "1" ] && pmf_val=1
+			# L4-P0-50: considerar ieee80211w=1 (opcional) OU 2 (obrigatorio em WPA3-SAE/OWE) como pmf=true
+			pmf_raw="$(uci -q get "wireless.$iface.ieee80211w" 2>/dev/null || echo 0)"
+			if [ "$pmf_raw" = "1" ] || [ "$pmf_raw" = "2" ]; then
+				pmf_val=1
+			fi
 		done
 		printf '{"supported":%s,"enabled":%s,"is_wifi7":%s,"has_6g":%s,"bss_color":%s,"spatial_reuse":%s,"su_beamformer":%s,"airtime_fairness":%s,"twt":%s,"pmf":%s}\n' \
 			"$([ "$is_sup" = 1 ] && echo true || echo false)" \
@@ -2464,7 +2997,7 @@ EOF
 			"$([ "$pmf_val" = 1 ] && echo true || echo false)"
 		;;
 	wifi-wifi6-toggle)
-		iw_cache="/tmp/ark-iw-info.cache"
+		iw_cache="${ARK_ROOT:-}/tmp/ark-iw-info.cache"
 		[ -s "$iw_cache" ] || iw list 2>/dev/null > "$iw_cache" || true
 		sup_ax=0; sup_be=0
 		grep -q 'HE Iftypes' "$iw_cache" 2>/dev/null && sup_ax=1
@@ -2522,14 +3055,15 @@ EOF
 					*) uci -q set "wireless.$iface.ieee80211w=1" ;;
 				esac
 				uci -q set "wireless.$iface.disassoc_low_ack=0"
-				uci -q set "wireless.$iface.wpa_group_rekey=0"
+				_wifi_save_and_set_rekey "$iface"
 				uci -q set "wireless.$iface.skip_inactivity_poll=0"
 				uci -q set "wireless.$iface.max_inactivity=600"
 				uci -q set "wireless.$iface.iw_qos_map_set=0,0,8,1,48,0,56,0,2,16,1,1,255,255,18,22,24,38,40,40,44,46,255,255"
-				[ "$(uci -q get wireless.$iface.encryption 2>/dev/null || echo '')" != "none" ] && \
-					[ "$(uci -q get wireless.$iface.network || echo lan)" = "lan" ] && \
+				[ "$(uci -q get "wireless.$iface.encryption" 2>/dev/null || echo '')" != "none" ] && \
+					[ "$(uci -q get "wireless.$iface.network" 2>/dev/null || echo lan)" = "lan" ] && \
 					uci -q set "wireless.$iface.auth_cache=1"
 			done
+			uci -q set equipe_dashboard.wifi=settings 2>/dev/null || true
 			uci -q set equipe_dashboard.wifi.wifi6_accel=1
 			uci commit equipe_dashboard 2>/dev/null || true
 			uci commit wireless
@@ -2559,11 +3093,13 @@ EOF
 				uci -q delete "wireless.$r.eht_puncturing" 2>/dev/null || true
 			done
 			for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
-				enc="$(uci -q get wireless.$iface.encryption || echo '')"
+				enc="$(uci -q get "wireless.$iface.encryption" || echo '')"
 				if [ "$enc" != "sae" ] && [ "$enc" != "sae-mixed" ]; then
 					uci -q delete "wireless.$iface.ieee80211w"
 				fi
+				_wifi_restore_rekey "$iface"
 			done
+			uci -q set equipe_dashboard.wifi=settings 2>/dev/null || true
 			uci -q set equipe_dashboard.wifi.wifi6_accel=0
 			uci commit equipe_dashboard 2>/dev/null || true
 			uci commit wireless
@@ -2589,14 +3125,20 @@ EOF
 		wifi_enhancer_status
 		;;
 	wifi-enhancer-upgrade)
-		(wifi_enhancer_run_upgrade) >/dev/null 2>&1 &
+		# L4-P0-05: processo proprio com PID real e sem herdar _ark_has_mut_lock do pai
+		_ark_has_mut_lock=0 ARK_MUTATION_LOCK_HELD=0 ARK_MUTATION_LOCK_PID="" \
+			sh -c '. "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh"; . "${ARK_LIB_DIR:-/usr/lib/ark}/modules/wifi.sh"; wifi_enhancer_run_upgrade' \
+			</dev/null >/dev/null 2>&1 &
 		echo 'started'
 		;;
 	wifi-mlo-status)
 		wifi_mlo_status
 		;;
 	wifi-mlo-toggle)
-		wifi_mlo_toggle "$2"
+		case "${2:-1}" in
+			1|on|enable|0|off|disable) wifi_mlo_toggle "${2:-1}" ;;
+			*) echo 'Estado MLO invalido (use 1 ou 0)' >&2; exit 2 ;;
+		esac
 		;;
 	esac
 }

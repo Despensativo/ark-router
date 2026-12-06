@@ -1,8 +1,10 @@
 // /src/modules/starlink.js - ARK Router LuCI View Module
 const starlinkMethods = {
 	starlinkCard: function(data){
-		const f = (data.features && data.features.speedify) || {};
-		const detectionData = data.detectionData || {};
+		const d = data || {};
+		const features = d.features || (this.capabilities && this.capabilities.features) || {};
+		const f = features.speedify || {};
+		const detectionData = d.detectionData || d;
 		const adapters = Array.isArray(f.adapters) ? f.adapters : [];
 		const starlinkAdapters = adapters.filter(function(a){
 			return /starlink|spacex/i.test([a.isp, a.ispType, a.description, a.name, a.connectedNetworkName].join(' '));
@@ -187,7 +189,8 @@ const starlinkMethods = {
 				email_enabled: isEmailActive,
 				attach_csv: isAttachCsv,
 				purge_boot_email: isPurgeBoot,
-				always_show: isAlwaysShow
+				always_show: isAlwaysShow,
+				email_interval: (params.email_interval !== undefined && params.email_interval !== null && params.email_interval !== '') ? String(params.email_interval) : '24'
 			});
 
 			if (this.capabilities && this.capabilities.features) {
@@ -303,7 +306,7 @@ const starlinkMethods = {
 		const purgeBootEmail = (telData.purge_boot_email !== false && telData.purge_boot_email !== '0');
 		const emailEnabled = !!telData.email_enabled;
 		const provider = telData.provider || 'resend';
-		const resendApiKey = telData.resend_api_key || '';
+		const resendApiKeyConfigured = !!telData.resend_api_key_configured;
 		const emailTo = telData.email_to || '';
 		const emailFrom = telData.email_from || 'onboarding@resend.dev';
 		const attachCsv = (telData.attach_csv !== false && telData.attach_csv !== '0');
@@ -311,8 +314,8 @@ const starlinkMethods = {
 		const smtpPort = telData.smtp_port || '587';
 		const smtpTls = (telData.smtp_tls !== false && telData.smtp_tls !== '0');
 		const smtpUser = telData.smtp_user || '';
-		const smtpPass = telData.smtp_pass || '';
-		const emailInterval = String(telData.email_interval || '24');
+		const smtpPassConfigured = !!telData.smtp_pass_configured;
+		const emailInterval = (telData.email_interval !== undefined && telData.email_interval !== null && telData.email_interval !== '') ? String(telData.email_interval) : '24';
 
 		const statusBadge = E('span', { id: 'ex-starlink-telemetry-status-badge', class: 'ex-pill ' + (telEnabled ? 'online' : 'offline') }, [telEnabled ? 'ATIVO' : 'DESLIGADO']);
 		const flashInfo = E('small', { id: 'ex-starlink-telemetry-flash-info', class: 'ex-muted', style: 'font-size: 12px; display: block; margin-top: 2px;' }, ['Histórico: consultando…']);
@@ -431,7 +434,7 @@ const starlinkMethods = {
 		]);
 		providerSelect.value = provider;
 
-		const apiKeyInput = E('input', { class: 'cbi-input-text', type: 'password', value: resendApiKey, placeholder: 're_xxxxxxxxx', style: 'width: 100%; max-width: 280px; font-family: monospace; font-size: 13px;' });
+		const apiKeyInput = E('input', { class: 'cbi-input-text', type: 'password', value: '', placeholder: resendApiKeyConfigured ? 'Chave salva (deixe vazio para manter)' : 're_xxxxxxxxx', style: 'width: 100%; max-width: 280px; font-family: monospace; font-size: 13px;' });
 		const toggleApiKeyBtn = E('button', { class: 'ex-mini-button', type: 'button', style: 'margin-left: 8px;' }, ['Ver']);
 		toggleApiKeyBtn.addEventListener('click', function() {
 			if (apiKeyInput.type === 'password') {
@@ -461,7 +464,7 @@ const starlinkMethods = {
 		const smtpServerInput = E('input', { class: 'cbi-input-text', type: 'text', value: smtpServer, placeholder: 'smtp.gmail.com', style: 'width: 100%; max-width: 320px;' });
 		const smtpPortInput = E('input', { class: 'cbi-input-text', type: 'number', value: smtpPort, placeholder: '587', style: 'width: 100%; max-width: 100px;' });
 		const smtpUserInput = E('input', { class: 'cbi-input-text', type: 'text', value: smtpUser, placeholder: 'seu-email@gmail.com', style: 'width: 100%; max-width: 320px;' });
-		const smtpPassInput = E('input', { class: 'cbi-input-text', type: 'password', value: smtpPass, placeholder: 'Senha de app (16 dígitos)', style: 'width: 100%; max-width: 280px; font-family: monospace; font-size: 13px;' });
+		const smtpPassInput = E('input', { class: 'cbi-input-text', type: 'password', value: '', placeholder: smtpPassConfigured ? 'Senha salva (deixe vazio para manter)' : 'Senha de app (16 dígitos)', style: 'width: 100%; max-width: 280px; font-family: monospace; font-size: 13px;' });
 		const toggleSmtpPassBtn = E('button', { class: 'ex-mini-button', type: 'button', style: 'margin-left: 8px;' }, ['Ver']);
 		toggleSmtpPassBtn.addEventListener('click', function() {
 			if (smtpPassInput.type === 'password') {
@@ -598,7 +601,7 @@ const starlinkMethods = {
 		]);
 
 		const collectParams = function() {
-			return {
+			const params = {
 				always_show: alwaysShowInput.checked ? '1' : '0',
 				enabled: telEnabledInput.checked ? '1' : '0',
 				sample_mode: sampleModeSelect.value,
@@ -606,7 +609,6 @@ const starlinkMethods = {
 				purge_boot_email: purgeBootInput.checked ? '1' : '0',
 				email_enabled: emailEnabledInput.checked ? '1' : '0',
 				provider: providerSelect.value,
-				resend_api_key: apiKeyInput.value.trim(),
 				email_to: emailToInput.value.trim(),
 				email_from: emailFromInput.value.trim(),
 				attach_csv: attachCsvInput.checked ? '1' : '0',
@@ -614,9 +616,13 @@ const starlinkMethods = {
 				smtp_port: smtpPortInput.value.trim(),
 				smtp_tls: smtpTlsInput.checked ? '1' : '0',
 				smtp_user: smtpUserInput.value.trim(),
-				smtp_pass: smtpPassInput.value.trim(),
 				email_interval: intervalSelect.value
 			};
+			const newApiKey = apiKeyInput.value.trim();
+			const newSmtpPass = smtpPassInput.value.trim();
+			if (newApiKey) params.resend_api_key = newApiKey;
+			if (newSmtpPass) params.smtp_pass = newSmtpPass;
+			return params;
 		};
 
 		emailEnabledInput.addEventListener('change', L.bind(function() {

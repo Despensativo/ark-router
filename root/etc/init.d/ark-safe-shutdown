@@ -6,7 +6,7 @@
 
 START=99
 STOP=05
-USE_PROCD=0
+# Legacy rc.common init script: nunca definir USE_PROCD=0 pois /etc/rc.common testa [ -n "$USE_PROCD" ]
 
 start() {
 	if [ -f /usr/lib/ark/common.sh ]; then
@@ -19,6 +19,10 @@ start() {
 }
 
 stop() {
+	return 0
+}
+
+shutdown() {
 	if [ -f /usr/lib/ark/common.sh ]; then
 		. /usr/lib/ark/common.sh
 		ark_safe_storage_reboot

@@ -78,17 +78,27 @@ done
 command -v ark_hw_apply_xps_all >/dev/null 2>&1 && ark_hw_apply_xps_all
 command -v ark_hw_sync_pppoe_parent_rxhash >/dev/null 2>&1 && ark_hw_sync_pppoe_parent_rxhash
 
-if [ -z "$root_prefix" ]; then
+if [ -z "$root_prefix" ] || [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
 	case "$INTERFACE" in
 		phy*|wlan*|ath*|ra*)
 			# RPS/XPS/latency already applied inline above; sync only width-aware Wi-Fi AQL/AQM to avoid full hotplug reload storms
 			# Em Qualcomm QSDK (qcawificfg80211), evita chamar iw dev durante coldboot (probe lock DNR-03)
 			if [ "$_is_qca_wifi" != "1" ]; then
-				( sleep 1; command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && ark_hw_apply_wifi_aql "$(_ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'" && echo sqm || echo restore)" ) </dev/null >/dev/null 2>&1 &
+				if [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
+					command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && ark_hw_apply_wifi_aql "$(_ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'" && echo sqm || echo restore)" >/dev/null 2>&1 || true
+				else
+					( sleep 1; command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && ark_hw_apply_wifi_aql "$(_ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'" && echo sqm || echo restore)" ) </dev/null >/dev/null 2>&1 &
+				fi
 			fi
 			;;
 		pppoe*|ifb*|lan*|wan*|eth*|en*|igb*|igc*|ixgbe*|sfp*)
-			[ -x /etc/init.d/ark-hardware-tune ] && ( sleep 1; /etc/init.d/ark-hardware-tune reload ) </dev/null >/dev/null 2>&1 &
+			if [ -x "${root_prefix}/etc/init.d/ark-hardware-tune" ]; then
+				if [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
+					"${root_prefix}/etc/init.d/ark-hardware-tune" reload >/dev/null 2>&1 || true
+				else
+					( sleep 1; "${root_prefix}/etc/init.d/ark-hardware-tune" reload ) </dev/null >/dev/null 2>&1 &
+				fi
+			fi
 			;;
 	esac
 fi

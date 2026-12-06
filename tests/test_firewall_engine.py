@@ -242,7 +242,7 @@ esac
         st_pub = json.loads(res_pub.stdout)
         self.assertEqual(st_pub["wan_scope"], "public")
         self.assertEqual(st_pub["effective_nat_grade"], "OPEN_NAT")
-        self.assertTrue(st_pub["eim_persistent_active"])
+        self.assertFalse(st_pub["eim_persistent_active"])
         self.assertFalse(st_pub["kernel_fullcone_supported"])
         self.assertTrue(st_pub["igdv1_enabled"])
 
@@ -395,7 +395,8 @@ esac
         self.assertEqual(self.sb.uci_get("firewall.ark_upnp_resync.type"), "script")
         self.assertEqual(self.sb.uci_get("firewall.ark_upnp_resync.path"), "/usr/lib/ark/fw4-upnp-resync.sh")
         self.assertEqual(self.sb.uci_get("firewall.ark_upnp_resync.fw4_compatible"), "1")
-        self.assertEqual(self.sb.uci_get("firewall.ark_upnp_resync.reload"), "1")
+        # F0-P1-01: fw4.uc:L3214 marca option reload como UNSUPPORTED em includes fw4
+        self.assertIsNone(self.sb.uci_get("firewall.ark_upnp_resync.reload"))
 
     def test_14_fw4_resync_restores_ark_gaming_ports_after_flush(self):
         """Valida que fw4-upnp-resync.sh reaplica /tmp/ark_gaming_ports.nft quando fw4 reload esvazia a chain."""

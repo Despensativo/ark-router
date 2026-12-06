@@ -1,0 +1,41 @@
+#!/bin/sh
+# /usr/libexec/ark-theme-led - Strictly Scoped LED Write Wrapper for LuCI Theme
+# Prevents privilege escalation from rpcd luci-access write block (L6A-P0-02).
+
+_ark_ctrl="/usr/sbin/equipe-dashboard-control"
+if [ -n "${ARK_ROOT:-}" ] && [ -x "${ARK_ROOT}/usr/sbin/equipe-dashboard-control" ]; then
+	_ark_ctrl="${ARK_ROOT}/usr/sbin/equipe-dashboard-control"
+fi
+
+case "${1:-}" in
+	set-led-preset)
+		preset="${2:-}"
+		printf '%s' "$preset" | grep -Eq '^[a-z0-9_-]{1,24}$' || {
+			echo "Forbidden: invalid LED preset" >&2
+			exit 2
+		}
+		exec "$_ark_ctrl" set-led-preset "$preset"
+		;;
+	set-led-rgb-color)
+		color="${2:-}"
+		effect="${3:-solid}"
+		speed="${4:-normal}"
+		printf '%s' "$color" | grep -Eq '^(#[0-9A-Fa-f]{6}|[a-z]{1,16})$' || {
+			echo "Forbidden: invalid LED color" >&2
+			exit 2
+		}
+		printf '%s' "$effect" | grep -Eq '^[a-z0-9_-]{1,24}$' || {
+			echo "Forbidden: invalid LED effect" >&2
+			exit 2
+		}
+		printf '%s' "$speed" | grep -Eq '^[a-z0-9_-]{1,24}$' || {
+			echo "Forbidden: invalid LED speed" >&2
+			exit 2
+		}
+		exec "$_ark_ctrl" set-led-rgb-color "$color" "$effect" "$speed"
+		;;
+	*)
+		echo "Forbidden: LED wrapper rejects action '${1:-}'" >&2
+		exit 1
+		;;
+esac

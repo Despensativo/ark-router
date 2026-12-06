@@ -33,7 +33,7 @@ run_server() {
 
 	# Utiliza python3 se disponível na VPS para medição com resolução de microssegundos
 	if command -v python3 >/dev/null 2>&1; then
-		python3 -c '
+		exec python3 -c '
 import socket, time, sys
 listen_port = int(sys.argv[1])
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -74,7 +74,8 @@ while True:
         sys.stdout.flush()
 ' "$listen_port"
 	else
-		echo "Python3 recomendado para maior precisão de microssegundos na VPS."
+		echo "Python3 recomendado para maior precisão de microssegundos na VPS." >&2
+		exit 1
 	fi
 }
 
@@ -110,8 +111,13 @@ run_client() {
 	echo "================================================================================"
 
 	if command -v python3 >/dev/null 2>&1; then
-		python3 -c '
-import socket, time, sys, select
+		exec python3 -c '
+import signal, socket, time, sys, select
+
+def _on_term(_signum, _frame):
+    raise KeyboardInterrupt()
+
+signal.signal(signal.SIGTERM, _on_term)
 
 target = sys.argv[1]
 port = int(sys.argv[2])
@@ -119,15 +125,23 @@ interval = float(sys.argv[3]) / 1000.0
 w1_dev = sys.argv[4]
 w2_dev = sys.argv[5]
 
+try:
+    target_ip = socket.getaddrinfo(target.encode("ascii"), port, socket.AF_INET, socket.SOCK_DGRAM)[0][4][0]
+except Exception as exc:
+    sys.stderr.write(f"Falha ao resolver alvo {target}: {exc}\n")
+    sys.exit(2)
+
+so_bind = getattr(socket, "SO_BINDTODEVICE", 25)
+
 s1 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 try:
-    s1.setsockopt(socket.SOL_SOCKET, 25, w1_dev.encode())
+    s1.setsockopt(socket.SOL_SOCKET, so_bind, w1_dev.encode("ascii"))
 except Exception:
     pass
 
 s2 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 try:
-    s2.setsockopt(socket.SOL_SOCKET, 25, w2_dev.encode())
+    s2.setsockopt(socket.SOL_SOCKET, so_bind, w2_dev.encode("ascii"))
 except Exception:
     pass
 
@@ -136,33 +150,33 @@ s1_sent = 0
 s2_sent = 0
 s1_ack = 0
 s2_ack = 0
-last_recv_time = time.time()
+last_recv_time = time.monotonic()
 max_gap_ms = 0.0
 
 try:
     while True:
         seq += 1
-        now = time.time()
+        now = time.monotonic()
         msg = f"ARK_PROBE|{seq}|{now}|"
 
         try:
-            s1.sendto((msg + w1_dev).encode("utf-8"), (target, port))
+            s1.sendto((msg + w1_dev).encode("utf-8"), (target_ip, port))
             s1_sent += 1
         except Exception:
             pass
 
         try:
-            s2.sendto((msg + w2_dev).encode("utf-8"), (target, port))
+            s2.sendto((msg + w2_dev).encode("utf-8"), (target_ip, port))
             s2_sent += 1
         except Exception:
             pass
 
         timeout_loop = now + interval
-        while time.time() < timeout_loop:
+        while time.monotonic() < timeout_loop:
             r, _, _ = select.select([s1, s2], [], [], 0.005)
             for s in r:
                 data, _ = s.recvfrom(1024)
-                ack_now = time.time()
+                ack_now = time.monotonic()
                 gap_ms = (ack_now - last_recv_time) * 1000.0
                 last_recv_time = ack_now
                 if gap_ms > max_gap_ms and seq > 5:
@@ -186,7 +200,9 @@ try:
                     print(f"[SEQ {seq:>5}] Resposta via {ack_wan:<6} | Gap entre pacotes: {gap_ms:>5.1f} ms | Status: {status}")
                     sys.stdout.flush()
 
-        time.sleep(max(0, timeout_loop - time.time()))
+        rem = timeout_loop - time.monotonic()
+        if rem > 0:
+            time.sleep(rem)
 
 except KeyboardInterrupt:
     print("\n==================== RELATÓRIO DO TESTE ====================")
@@ -200,9 +216,11 @@ except KeyboardInterrupt:
         print("RESULTADO: EXCELENTE! Oscilação imperceptível sem desconexão.")
     else:
         print(f"RESULTADO: Queda detectada com vácuo de {max_gap_ms:.1f} ms.")
+    sys.stdout.flush()
 ' "$TARGET" "$PORT" "$INTERVAL_MS" "$wan1_dev" "$wan2_dev"
 	else
-		echo "Python3 não encontrado no roteador para o cliente avançado."
+		echo "Python3 não encontrado no roteador para o cliente avançado." >&2
+		exit 1
 	fi
 }
 

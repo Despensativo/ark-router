@@ -15,7 +15,11 @@
     String.prototype.format = function() {
       var args = arguments;
       var i = 0;
-      return this.replace(/%[sdh]/g, function() { return args[i++]; });
+      return this.replace(/%([%sdh])/g, function(m, t) {
+        if (t === '%') return '%';
+        var v = args[i++];
+        return t === 'h' ? escHtml(v) : (v == null ? '' : v);
+      });
     };
   }
 
@@ -53,14 +57,14 @@
     var hookLuciScript = function() {
       var luciScript = document.querySelector('script[src*="/luci.js"]');
       if (luciScript) {
-        var cur = luciScript.getAttribute('src');
-        if (cur && cur.indexOf('ark=') === -1) {
-          var sep = (cur.indexOf('?') === -1) ? '?' : '&';
-          var newSrc = cur + sep + 'ark=' + encodeURIComponent(arkVersion);
+        var cur = luciScript.getAttribute('src') || '';
+        if (cur.indexOf('ark=') !== -1) return true;
+        if (/[?&]v=/.test(cur)) {
+          var newSrc = cur + '&ark=' + encodeURIComponent(arkVersion);
           luciScript.setAttribute('src', newSrc);
           luciScript.src = newSrc;
-          return true;
         }
+        return true;
       }
       return false;
     };
@@ -70,6 +74,11 @@
         if (hookLuciScript()) obs.disconnect();
       });
       obs.observe(document.documentElement, { childList: true, subtree: true });
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function() { obs.disconnect(); }, { once: true });
+      } else {
+        setTimeout(function() { obs.disconnect(); }, 2000);
+      }
     }
   } catch(e) {}
 
@@ -1212,6 +1221,7 @@
       if (location.pathname.indexOf('/system/reboot') !== -1) {
         var rebootBtns = document.querySelectorAll('button.cbi-button, input[type="submit"], button[type="submit"]');
         rebootBtns.forEach(function(btn) {
+          if (btn.closest('#ark-safety-modal')) return;
           if (btn.getAttribute('data-ark-safe') === 'true') return;
           btn.setAttribute('data-ark-safe', 'true');
 
@@ -1241,6 +1251,7 @@
       if (location.pathname.indexOf('/system/flash') !== -1) {
         var resetBtns = document.querySelectorAll('button.cbi-button-negative, input[name*="reset"], button[name*="reset"]');
         resetBtns.forEach(function(btn) {
+          if (btn.closest('#ark-safety-modal')) return;
           if (btn.getAttribute('data-ark-safe') === 'true') return;
           btn.setAttribute('data-ark-safe', 'true');
 
@@ -1271,6 +1282,7 @@
         '.cbi-section-remove input, .cbi-section-remove button, ' + 'input.cbi-button-remove, button.cbi-button-remove, ' + 'input[name^="cbi.rts."], button[name^="cbi.rts."], ' + 'input[name*="remove_conf"], input[name*="remove_old"]'
       );
       deleteBtns.forEach(function(btn) {
+        if (btn.closest('#ark-safety-modal')) return;
         if (btn.getAttribute('data-ark-safe') === 'true') return;
         if (btn.closest('#ark-flash-grid')) return;
         btn.setAttribute('data-ark-safe', 'true');
@@ -1317,7 +1329,10 @@
 
     showSafetyDialog: function(opts) {
       var existing = document.getElementById('ark-safety-modal');
-      if (existing) existing.remove();
+      if (existing) {
+        if (typeof existing._arkClose === 'function') existing._arkClose();
+        else existing.remove();
+      }
 
       var overlay = document.createElement('div');
       overlay.id = 'ark-safety-modal';
@@ -1328,10 +1343,12 @@
 
       document.body.appendChild(overlay);
 
+      var escHandler = null;
       var closeModal = function() {
-        document.removeEventListener('keydown', escHandler);
+        if (escHandler) document.removeEventListener('keydown', escHandler);
         if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
       };
+      overlay._arkClose = closeModal;
 
       overlay.querySelector('.ark-modal-cancel').addEventListener('click', function() {
         closeModal();
@@ -1342,7 +1359,7 @@
         if (typeof opts.onConfirm === 'function') opts.onConfirm();
       });
 
-      var escHandler = function(e) {
+      escHandler = function(e) {
         if (e.key === 'Escape') {
           closeModal();
         }
@@ -1780,12 +1797,20 @@
       this._lastProcessRecovery = now;
       this._recoveringProcesses = true;
 
-      if (typeof L === 'undefined' || !L.require) {
+      if (typeof L === 'undefined' || typeof L.require !== 'function') {
         self._recoveringProcesses = false;
         return;
       }
 
-      L.require(['rpc', 'ui', 'fs']).then(function(deps) {
+      var reqPromise;
+      try {
+        reqPromise = Promise.all([L.require('rpc'), L.require('ui'), L.require('fs')]);
+      } catch (syncErr) {
+        self._recoveringProcesses = false;
+        return;
+      }
+
+      return reqPromise.then(function(deps) {
         var rpc = deps[0], ui = deps[1], fs = deps[2];
         var callLuciProcessList = rpc.declare({
           object: 'luci',
@@ -1793,8 +1818,7 @@
           expect: { result: [] }
         });
 
-        callLuciProcessList().then(function(processes) {
-          self._recoveringProcesses = false;
+        return callLuciProcessList().then(function(processes) {
           if (Array.isArray(processes) && processes.length > 0) {
             var table = view.querySelector('.table, table.cbi-section-table');
             if (table && typeof window.cbi_update_table === 'function') {
@@ -1813,7 +1837,8 @@
                     });
                   };
                 };
-                var cmdEl = (typeof E === 'function') ? E('span', { 'style': 'word-break: break-word' }, proc.COMMAND) : proc.COMMAND;
+                var cmdText = String(proc.COMMAND || '');
+                var cmdEl = (typeof E === 'function') ? E('span', { 'style': 'word-break: break-word' }, [cmdText]) : cmdText;
                 var actionsEl = (typeof E === 'function') ? E('div', {}, [
                   E('button', { 'class': 'btn cbi-button-action', 'click': makeSignalHandler(1, proc.PID) }, 'Recarregar'),
                   ' ',
@@ -1835,10 +1860,10 @@
               self.transformStatusProcesses();
             }
           }
-        }).catch(function() {
-          self._recoveringProcesses = false;
         });
       }).catch(function() {
+        self._recoveringProcesses = false;
+      }).finally(function() {
         self._recoveringProcesses = false;
       });
     },
@@ -3165,11 +3190,13 @@
         }
         if (/^#[0-9a-fA-F]{6}$/.test(hex)) {
           hex = hex.toUpperCase();
+          if (hexManual && typeof hexManual.setCustomValidity === 'function') hexManual.setCustomValidity('');
           if (source !== 'native' && colorNative) colorNative.value = hex.toLowerCase();
           if (source !== 'manual' && hexManual) hexManual.value = hex;
           updateEffectUI();
         } else if (source === 'manual' && hexManual) {
           hexManual.value = val;
+          if (typeof hexManual.setCustomValidity === 'function') hexManual.setCustomValidity('Cor HEX inválida (use #RRGGBB)');
           if (previewText) previewText.textContent = val;
         }
       }
@@ -3199,7 +3226,21 @@
 
       if (applyColorBtn) {
         applyColorBtn.addEventListener('click', function() {
-          var chosenColor = (hexManual && hexManual.value) || (colorNative && colorNative.value) || '#00FF00';
+          var rawColor = String((hexManual && hexManual.value) || (colorNative && colorNative.value) || '#00FF00').trim();
+          var fb = document.getElementById('ark-led-feedback');
+          if (!/^#?[0-9a-fA-F]{6}$/.test(rawColor)) {
+            if (hexManual && typeof hexManual.setCustomValidity === 'function') hexManual.setCustomValidity('Cor HEX inválida (use #RRGGBB)');
+            if (fb) {
+              fb.style.display = 'block';
+              fb.style.background = 'rgba(239, 68, 68, 0.2)';
+              fb.style.color = '#f87171';
+              fb.textContent = '⚠️ Cor HEX inválida. Informe 6 dígitos hexadecimais (ex: #00FF00).';
+            }
+            return;
+          }
+          if (hexManual && typeof hexManual.setCustomValidity === 'function') hexManual.setCustomValidity('');
+          var chosenColor = (rawColor.charAt(0) === '#' ? rawColor : ('#' + rawColor)).toUpperCase();
+          if (hexManual) hexManual.value = chosenColor;
           var chosenEffect = (effectSelect && effectSelect.value) || 'breathe';
           var chosenSpeed = (speedSelect && speedSelect.value) || 'normal';
           var effectLabels = {
@@ -3210,7 +3251,6 @@
           var effectLabel = effectLabels[chosenEffect] || chosenEffect;
           var speedLabels = { slow: 'Lenta', normal: 'Normal', fast: 'Rápida' };
           var speedLabel = speedLabels[chosenSpeed] || chosenSpeed;
-          var fb = document.getElementById('ark-led-feedback');
           if (fb) {
             fb.style.display = 'block';
             fb.style.background = 'rgba(59, 130, 246, 0.15)';
@@ -3221,7 +3261,11 @@
             fb.textContent = msg;
           }
           if (callExec) {
-            callExec('/usr/sbin/equipe-dashboard-control', ['set-led-rgb-color', chosenColor, chosenEffect, chosenSpeed]).then(function(res) {
+            callExec('/usr/libexec/ark-theme-led', ['set-led-rgb-color', chosenColor, chosenEffect, chosenSpeed]).then(function(res) {
+              if (!res || res.code !== 0) {
+                var detail = (res && ((res.stderr || '').trim() || (res.stdout || '').trim())) || ('código ' + (res ? res.code : 'desconhecido'));
+                throw new Error(detail);
+              }
               if (fb) {
                 fb.style.background = 'rgba(16, 185, 129, 0.2)';
                 fb.style.color = '#34d399';
@@ -3274,9 +3318,10 @@
               }
             }).catch(function(err) {
               if (fb) {
+                fb.style.display = 'block';
                 fb.style.background = 'rgba(239, 68, 68, 0.2)';
                 fb.style.color = '#f87171';
-                fb.textContent = '⚠️ Erro ao aplicar: ' + err;
+                fb.textContent = '⚠️ Erro ao aplicar: ' + ((err && err.message) ? err.message : String(err));
               }
             });
           }
@@ -3412,7 +3457,11 @@
         }
 
         if (callExec) {
-          callExec('/usr/sbin/equipe-dashboard-control', ['set-led-preset', presetName]).then(function() {
+          callExec('/usr/libexec/ark-theme-led', ['set-led-preset', presetName]).then(function(res) {
+            if (!res || res.code !== 0) {
+              var detail = (res && ((res.stderr || '').trim() || (res.stdout || '').trim())) || ('código ' + (res ? res.code : 'desconhecido'));
+              throw new Error(detail);
+            }
             if (fb) {
               fb.style.background = 'rgba(16, 185, 129, 0.2)';
               fb.style.color = '#34d399';
@@ -3429,18 +3478,20 @@
             }
             updateIndicators(presetName);
             if (callExec) {
-              callExec('/usr/libexec/ark-theme-ro', ['get-led-hardware-info']).then(function(res) {
+              callExec('/usr/libexec/ark-theme-ro', ['get-led-hardware-info']).then(function(infoRes) {
+                if (!infoRes || infoRes.code !== 0) return;
                 try {
-                  var data = JSON.parse(res.stdout || '{}');
+                  var data = JSON.parse(infoRes.stdout || '{}');
                   if (data && data.leds) renderHardwareCards(data);
                 } catch(e){}
-              });
+              }).catch(function(){});
             }
           }).catch(function(err) {
             if (fb) {
+              fb.style.display = 'block';
               fb.style.background = 'rgba(239, 68, 68, 0.2)';
               fb.style.color = '#f87171';
-              fb.textContent = '⚠️ Erro ao aplicar: ' + err;
+              fb.textContent = '⚠️ Erro ao aplicar: ' + ((err && err.message) ? err.message : String(err));
             }
           });
         }

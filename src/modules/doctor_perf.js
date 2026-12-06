@@ -875,7 +875,9 @@ const doctorPerfMethods = {
 			}
 		}, ['⚡ Calibrar por Hardware']);
 
-		const savePerf = function(key, val, inputEl, pillEl) {
+		const savePerf = function(key, val, inputEl, pillEl, opts) {
+			const isNegated = !!(opts && opts.isNegated);
+			const prevVal = (opts && Object.prototype.hasOwnProperty.call(opts, 'prevVal')) ? opts.prevVal : self.perfState[key];
 			self.perfState[key] = val;
 			updateBadges();
 			const args = [
@@ -893,17 +895,24 @@ const doctorPerfMethods = {
 			console.log('[PERF_SAVE] Iniciando:', key, '=', val, 'args:', args);
 			return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
 				console.log('[PERF_SAVE] Resposta r:', r);
-				if (r.code) throw new Error(r.stderr || 'Falha ao salvar ajustes de desempenho');
+				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao salvar ajustes de desempenho');
 				ui.addNotification(null, E('p', {}, ['Ajuste de desempenho aplicado!']));
 			}).catch(function(e) {
 				console.error('[PERF_SAVE] Erro no salvamento:', e);
-				self.perfState[key] = !val;
-				if (inputEl) inputEl.checked = !val;
+				self.perfState[key] = prevVal;
+				if (inputEl) {
+					if (inputEl.type === 'checkbox') {
+						inputEl.checked = isNegated ? !prevVal : !!prevVal;
+					} else {
+						inputEl.value = (prevVal !== undefined && prevVal !== null) ? String(prevVal) : '0';
+					}
+				}
 				if (pillEl) {
-					pillEl.textContent = (inputEl && inputEl.checked) ? 'LIGADA' : 'DESLIGADA';
+					const restoredChecked = (inputEl && inputEl.type === 'checkbox') ? !!inputEl.checked : (isNegated ? !prevVal : !!prevVal);
+					pillEl.textContent = restoredChecked ? 'LIGADA' : 'DESLIGADA';
 				}
 				updateBadges();
-				ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+				ui.addNotification(null, E('p', {}, [(e && e.message) ? e.message : String(e)]), 'danger');
 			});
 		};
 
@@ -917,10 +926,11 @@ const doctorPerfMethods = {
 				type: 'checkbox',
 				'aria-label': title,
 				change: function(ev) {
-					const desired = !!ev.currentTarget.checked;
+					const el = ev.currentTarget;
+					const desired = !!el.checked;
 					const finalVal = isNegated ? !desired : desired;
 					statePill.textContent = desired ? 'LIGADA' : 'DESLIGADA';
-					savePerf(onChangeKey, finalVal, ev.currentTarget, statePill);
+					savePerf(onChangeKey, finalVal, el, statePill, { isNegated: !!isNegated });
 				}
 			});
 			toggleInput.checked = !!isChecked;
@@ -1338,10 +1348,10 @@ const doctorPerfMethods = {
 			class: 'cbi-input-select',
 			style: 'min-width: 140px; padding: 6px 10px; border-radius: 8px; font-weight: 600; cursor: pointer;',
 			change: function(ev) {
-				const val = ev.currentTarget.value;
-				self.perfState.ram_trim_interval = val;
-				updateBadges();
-				savePerf('ram_trim_interval', val);
+				const sel = ev.currentTarget;
+				const prevVal = self.perfState.ram_trim_interval || '0';
+				const val = sel.value;
+				savePerf('ram_trim_interval', val, sel, null, { prevVal: prevVal });
 			}
 		}, [
 			E('option', { value: '0' }, ['Desativado']),
@@ -1673,9 +1683,13 @@ const doctorPerfMethods = {
 		}
 		ui.addNotification(null, E('p', {}, [_t('Executando auditoria completa com Ark Doctor…')]), 'info');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['doctor-run']).then(function(r) {
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao executar auditoria do Ark Doctor');
+			const rawOut = String(r.stdout || '').trim();
+			if (!rawOut) throw new Error('Resposta vazia do Ark Doctor');
 			let doc = null;
-			try { doc = JSON.parse(r.stdout || '{}'); } catch(e){}
-			if (doc && self.currentData) {
+			try { doc = JSON.parse(rawOut); } catch(e) { throw new Error('Resposta inválida do Ark Doctor'); }
+			if (!doc || typeof doc !== 'object') throw new Error('Resposta inválida do Ark Doctor');
+			if (self.currentData) {
 				self.currentData.doctorStatus = doc;
 				self.updateDoctorStatus(doc);
 			}
@@ -1700,9 +1714,13 @@ const doctorPerfMethods = {
 		ui.addNotification(null, E('p', {}, [_t('Executando autocura com Ark Doctor (--fix)…')]), 'info');
 		localStorage.removeItem('ark_doctor_banner_dismissed_ts');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['doctor-fix']).then(function(r) {
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao aplicar autocura do Ark Doctor');
+			const rawOut = String(r.stdout || '').trim();
+			if (!rawOut) throw new Error('Resposta vazia do Ark Doctor');
 			let doc = null;
-			try { doc = JSON.parse(r.stdout || '{}'); } catch(e){}
-			if (doc && self.currentData) {
+			try { doc = JSON.parse(rawOut); } catch(e) { throw new Error('Resposta inválida do Ark Doctor'); }
+			if (!doc || typeof doc !== 'object') throw new Error('Resposta inválida do Ark Doctor');
+			if (self.currentData) {
 				self.currentData.doctorStatus = doc;
 				self.updateDoctorStatus(doc);
 			}

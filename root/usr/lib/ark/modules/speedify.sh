@@ -46,16 +46,21 @@ speedify_ipk_name() {
 }
 
 speedify_extract_package() {
-	local pkg dest
+	local pkg dest log_file
 	pkg="$1"; dest="$2"
-	mkdir -p "$dest"
+	log_file="${ARK_ROOT:-}/tmp/ark-speedify-extract.log"
+	mkdir -p "$dest" "$(dirname "$log_file")"
 	if command -v apk >/dev/null 2>&1; then
-		apk --allow-untrusted extract --destination "$dest" "$pkg" >/tmp/ark-speedify-extract.log 2>&1 && return 0
+		apk --allow-untrusted extract --destination "$dest" "$pkg" >"$log_file" 2>&1 && return 0
 	fi
 	if tar -tzf "$pkg" >/dev/null 2>&1; then
-		tar -xzf "$pkg" -C "$dest" >/tmp/ark-speedify-extract.log 2>&1 || { cat /tmp/ark-speedify-extract.log >&2; return 1; }
+		tar -xzf "$pkg" -C "$dest" >"$log_file" 2>&1 || { cat "$log_file" >&2; return 1; }
 		if [ -f "$dest/data.tar.gz" ]; then
-			tar -xzf "$dest/data.tar.gz" -C "$dest" >>/tmp/ark-speedify-extract.log 2>&1 || true
+			if ! tar -xzf "$dest/data.tar.gz" -C "$dest" >>"$log_file" 2>&1; then
+				cat "$log_file" >&2
+				rm -f "$dest/data.tar.gz" "$dest/control.tar.gz" "$dest/debian-binary" 2>/dev/null || true
+				return 1
+			fi
 			rm -f "$dest/data.tar.gz" "$dest/control.tar.gz" "$dest/debian-binary" 2>/dev/null || true
 		fi
 		return 0
@@ -74,7 +79,7 @@ install_speedify_official() {
 	tmp="${TMPDIR:-/tmp}/ark-router-speedify-install.sh"
 	rm -f "$tmp"
 	inst_ok=0
-	if ark_wget_tls -q https://get.speedify.com -O "$tmp" && [ -s "$tmp" ]; then
+	if ark_http_download_strict "https://get.speedify.com" "$tmp" 35 && [ -s "$tmp" ]; then
 		sh "$tmp" --no-ui && inst_ok=1
 	fi
 	if [ "$inst_ok" -ne 1 ]; then
@@ -83,7 +88,7 @@ install_speedify_official() {
 		if [ -n "$ipk_file" ] && command -v opkg >/dev/null 2>&1; then
 			ipk_tmp="/tmp/$ipk_file"
 			rm -f "$ipk_tmp"
-			if ark_wget_tls -q "https://downloads.speedify.com/$ipk_file" -O "$ipk_tmp" && [ -s "$ipk_tmp" ]; then
+			if ark_http_download_strict "https://downloads.speedify.com/$ipk_file" "$ipk_tmp" 45 && [ -s "$ipk_tmp" ]; then
 				opkg install "$ipk_tmp" && inst_ok=1
 				rm -f "$ipk_tmp"
 			fi
@@ -106,12 +111,16 @@ install_speedify_official() {
 
 speedify_save_config() {
 	local src name
-	mkdir -p /etc/ark-router/speedify
+	( umask 077; mkdir -p /etc/ark-router/speedify; chmod 700 /etc/ark-router/speedify 2>/dev/null || true )
 	for src in /etc/speedify /usr/share/speedify/settings /usr/share/speedify/*.conf; do
 		[ -e "$src" ] || continue
 		name="$(basename "$src")"
-		if [ -d "$src" ]; then tar -czf "/etc/ark-router/speedify/$name.tar.gz" -C "$(dirname "$src")" "$name" 2>/dev/null || true
-		else cp "$src" "/etc/ark-router/speedify/$name" 2>/dev/null || true
+		if [ -d "$src" ]; then
+			( umask 077; tar -czf "/etc/ark-router/speedify/$name.tar.gz" -C "$(dirname "$src")" "$name" 2>/dev/null || true )
+			chmod 600 "/etc/ark-router/speedify/$name.tar.gz" 2>/dev/null || true
+		else
+			( umask 077; cp "$src" "/etc/ark-router/speedify/$name" 2>/dev/null || true )
+			chmod 600 "/etc/ark-router/speedify/$name" 2>/dev/null || true
 		fi
 	done
 	uci -q set equipe_dashboard.speedify=feature
@@ -151,21 +160,36 @@ speedify_library_path() {
 speedify_write_cli_wrapper() {
 	local wrapper r ld lib_path
 	wrapper="$1"; r="$2"
+	case "$wrapper" in ''|*..*|*[!A-Za-z0-9_./-]*) return 1 ;; esac
+	case "$r" in ''|*..*|*[!A-Za-z0-9_./-]*) return 1 ;; esac
 	mkdir -p "$(dirname "$wrapper")"
 	ld="$(speedify_loader_path "$r")"
 	lib_path="$(speedify_library_path "$r")"
+	case "$ld" in ''|*[!A-Za-z0-9_./-]*) return 1 ;; esac
+	case "$lib_path" in ''|*[!A-Za-z0-9_./:-]*) return 1 ;; esac
 	cat >"$wrapper" <<EOF
 #!/bin/sh
-R="$r"
-exec "$ld" --library-path "$lib_path" "\$R/speedify_cli" "\$@"
+R='$r'
+exec '$ld' --library-path '$lib_path' "\$R/speedify_cli" "\$@"
 EOF
 	chmod +x "$wrapper"
 }
 
 speedify_package_url() {
+	local ext="ipk" ipk_name=""
+	if command -v apk >/dev/null 2>&1; then
+		ext="apk"
+	elif command -v opkg >/dev/null 2>&1; then
+		ipk_name="$(speedify_ipk_name 2>/dev/null || true)"
+		if [ -n "$ipk_name" ]; then
+			printf 'https://downloads.speedify.com/%s' "$ipk_name"
+			return 0
+		fi
+		ext="ipk"
+	fi
 	case "$(uname -m 2>/dev/null)" in
-		aarch64) printf 'https://downloads.speedify.com/speedify_aarch64_cortex-a53.apk' ;;
-		x86_64) printf 'https://downloads.speedify.com/speedify_x86_64.apk' ;;
+		aarch64) printf 'https://downloads.speedify.com/speedify_aarch64_cortex-a53.%s' "$ext" ;;
+		x86_64) printf 'https://downloads.speedify.com/speedify_x86_64.%s' "$ext" ;;
 		*) return 1 ;;
 	esac
 }
@@ -182,7 +206,7 @@ speedify_fetch_package() {
 	command -v wget >/dev/null 2>&1 || { echo 'wget nao encontrado' >&2; return 3; }
 	tmp="$pkg.download.$$"
 	rm -f "$tmp"
-	ark_wget_tls -q "$url" -O "$tmp" || { rm -f "$tmp"; echo 'Falha ao baixar pacote Speedify. Se o roteador estiver sem Internet, envie o pacote para /tmp/ark-speedify-cache/speedify.apk e tente novamente.' >&2; return 1; }
+	ark_http_download_strict "$url" "$tmp" 60 || { rm -f "$tmp"; echo 'Falha ao baixar pacote Speedify com TLS valido. Se o roteador estiver sem Internet ou CA, envie o pacote para /tmp/ark-speedify-cache/speedify.apk e tente novamente.' >&2; return 1; }
 	[ -s "$tmp" ] || { rm -f "$tmp"; echo 'Download Speedify vazio ou invalido.' >&2; return 1; }
 	mv "$tmp" "$pkg"
 	return 0
@@ -248,7 +272,9 @@ speedify_start_extracted() {
 	[ -x "$r/speedify" ] && [ -x "$r/speedify_cli" ] && [ -e "$ld" ] || { echo "Runtime Speedify invalido em $root." >&2; return 3; }
 	chmod +x "$r/speedify" "$r/speedify_cli" "$ld" 2>/dev/null || true
 	speedify_ensure_tun || return 1
-	mkdir -p /lib /lib64 /etc/ark-router/speedify/runtime /etc/ark-router/speedify/keys /tmp/speedify-logs
+	mkdir -p /lib /lib64 /tmp/speedify-logs
+	( umask 077; mkdir -p /etc/ark-router/speedify /etc/ark-router/speedify/runtime /etc/ark-router/speedify/keys )
+	chmod 700 /etc/ark-router/speedify /etc/ark-router/speedify/runtime /etc/ark-router/speedify/keys /tmp/speedify-logs 2>/dev/null || true
 	rm -f /etc/ark-router/speedify/runtime/*.lastGood* 2>/dev/null || true
 	ln -sf /tmp/speedify-lastGoodRead /etc/ark-router/speedify/runtime/settings.txt.lastGoodRead 2>/dev/null || true
 	ln -sf /tmp/speedify-lastGoodWrite /etc/ark-router/speedify/runtime/settings.txt.lastGoodWrite 2>/dev/null || true
@@ -289,7 +315,11 @@ speedify_install_external() {
 	need_internal="$(uci -q get equipe_dashboard.speedify.min_internal_kb || printf '%s' "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")"
 	[ "$avail" -ge "$need_internal" ] || { echo "Espaco externo insuficiente em $target." >&2; return 3; }
 	root="$target/ark-router/speedify-root"
-	pkg="/tmp/ark-speedify-cache/speedify.apk"
+	if command -v apk >/dev/null 2>&1; then
+		pkg="/tmp/ark-speedify-cache/speedify.apk"
+	else
+		pkg="/tmp/ark-speedify-cache/speedify.ipk"
+	fi
 	mkdir -p /tmp/ark-speedify-cache "$target/ark-router"
 	speedify_fetch_package "$pkg" || return $?
 	rm -rf "$root"
@@ -319,7 +349,11 @@ speedify_install_ram() {
 	tmp_avail="$(df -k /tmp 2>/dev/null | awk 'NR==2{print $4}')"; [ -n "$tmp_avail" ] || tmp_avail=0
 	need_ram="${ARK_SPEEDIFY_RAM_MIN_KB:-80000}"
 	[ "$tmp_avail" -ge "$need_ram" ] || { echo "RAM /tmp insuficiente para Speedify temporario." >&2; return 3; }
-	pkg="/tmp/ark-speedify-cache/speedify.apk"
+	if command -v apk >/dev/null 2>&1; then
+		pkg="/tmp/ark-speedify-cache/speedify.apk"
+	else
+		pkg="/tmp/ark-speedify-cache/speedify.ipk"
+	fi
 	root="/tmp/ark-speedify-root"
 	mkdir -p /tmp/ark-speedify-cache
 	speedify_fetch_package "$pkg" || return $?
@@ -359,33 +393,94 @@ speedify_install_auto_safe() {
 }
 
 speedify_clean_runtime_network() {
-	local tunnel_dev d z fwd src dest
+	local tunnel_dev d z fwd src dest del_devs del_zones del_fwds net_changed fw_changed
 	tunnel_dev="$(speedify_tunnel_device 2>/dev/null || echo connectify0)"
+	net_changed=0
+	fw_changed=0
 	if uci -q get network.speedify >/dev/null 2>&1; then
-		ifdown speedify >/dev/null 2>&1 || true
+		[ -n "${ARK_ROOT:-}" ] || ifdown speedify >/dev/null 2>&1 || true
 		uci -q delete network.speedify
-		uci commit network
+		net_changed=1
 	fi
-	for d in $(uci -q show network 2>/dev/null | grep "=device$" | cut -d. -f2 | cut -d= -f1); do
+	# Collect matching UCI sections first and delete in reverse order to prevent
+	# anonymous @device[N], @zone[N] and @forwarding[N] index shifting.
+	del_devs=""
+	for d in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\([^=]*\)=device$/\1/p'); do
 		if [ "$(uci -q get "network.$d.name" 2>/dev/null)" = "$tunnel_dev" ]; then
-			uci -q delete "network.$d"
-			uci commit network
+			del_devs="$d $del_devs"
 		fi
 	done
-	for z in $(uci -q show firewall 2>/dev/null | grep "=zone$" | cut -d. -f2 | cut -d= -f1); do
+	for d in $del_devs; do
+		uci -q delete "network.$d"
+		net_changed=1
+	done
+	[ "$net_changed" = 1 ] && uci commit network
+	del_zones=""
+	for z in $(uci -q show firewall 2>/dev/null | sed -n 's/^firewall\.\([^=]*\)=zone$/\1/p'); do
 		if [ "$(uci -q get "firewall.$z.name" 2>/dev/null)" = "speedify" ]; then
-			uci -q delete "firewall.$z"
+			del_zones="$z $del_zones"
 		fi
 	done
-	for fwd in $(uci -q show firewall 2>/dev/null | grep "=forwarding$" | cut -d. -f2 | cut -d= -f1); do
+	for z in $del_zones; do
+		uci -q delete "firewall.$z"
+		fw_changed=1
+	done
+	del_fwds=""
+	for fwd in $(uci -q show firewall 2>/dev/null | sed -n 's/^firewall\.\([^=]*\)=forwarding$/\1/p'); do
 		src="$(uci -q get "firewall.$fwd.src" 2>/dev/null)"
 		dest="$(uci -q get "firewall.$fwd.dest" 2>/dev/null)"
 		if [ "$src" = "speedify" ] || [ "$dest" = "speedify" ]; then
-			uci -q delete "firewall.$fwd"
+			del_fwds="$fwd $del_fwds"
 		fi
 	done
-	uci commit firewall
-	/etc/init.d/firewall reload >/dev/null 2>&1 || true
+	for fwd in $del_fwds; do
+		uci -q delete "firewall.$fwd"
+		fw_changed=1
+	done
+	if [ "$fw_changed" = 1 ]; then
+		uci commit firewall
+		[ -n "${ARK_ROOT:-}" ] || /etc/init.d/firewall reload >/dev/null 2>&1 || true
+	fi
+}
+
+speedify_restore_wans_state() {
+	local iface saved_delegate saved_ipv6 net_changed=0 dash_changed=0
+	for iface in wan wan2 wan3 wan4; do
+		saved_delegate="$(uci -q get "equipe_dashboard.speedify.saved_${iface}_delegate" 2>/dev/null || true)"
+		if [ -n "$saved_delegate" ]; then
+			if uci -q get "network.$iface" >/dev/null 2>&1; then
+				if [ "$saved_delegate" = "__unset__" ]; then
+					uci -q delete "network.$iface.delegate" 2>/dev/null || true
+				else
+					uci -q set "network.$iface.delegate=$saved_delegate"
+				fi
+				net_changed=1
+			fi
+			uci -q delete "equipe_dashboard.speedify.saved_${iface}_delegate" 2>/dev/null || true
+			dash_changed=1
+		fi
+		saved_ipv6="$(uci -q get "equipe_dashboard.speedify.saved_${iface}_ipv6" 2>/dev/null || true)"
+		if [ -n "$saved_ipv6" ]; then
+			if uci -q get "network.$iface" >/dev/null 2>&1; then
+				if [ "$saved_ipv6" = "__unset__" ]; then
+					uci -q delete "network.$iface.ipv6" 2>/dev/null || true
+				else
+					uci -q set "network.$iface.ipv6=$saved_ipv6"
+				fi
+				net_changed=1
+			fi
+			uci -q delete "equipe_dashboard.speedify.saved_${iface}_ipv6" 2>/dev/null || true
+			dash_changed=1
+		fi
+	done
+	if [ "$net_changed" = 1 ]; then
+		uci commit network
+		[ -n "${ARK_ROOT:-}" ] || /etc/init.d/network reload >/dev/null 2>&1 || true
+	fi
+	if [ "$dash_changed" = 1 ]; then
+		uci commit equipe_dashboard
+	fi
+	return 0
 }
 
 speedify_prepare_runtime_network() {
@@ -408,25 +503,33 @@ EOI
 		uci -q batch <<'EOI'
 add firewall zone
 set firewall.@zone[-1].name=speedify
-set firewall.@zone[-1].input=ACCEPT
+set firewall.@zone[-1].input=REJECT
 set firewall.@zone[-1].output=ACCEPT
-set firewall.@zone[-1].forward=ACCEPT
+set firewall.@zone[-1].forward=DROP
 add_list firewall.@zone[-1].network=speedify
 EOI
 	fi
 	zone="$(speedify_firewall_zone_section)"
 	if [ -n "$zone" ]; then
 		speedify_clean_zone_devices
+		uci -q set "firewall.$zone.input=REJECT"
+		uci -q set "firewall.$zone.output=ACCEPT"
+		uci -q set "firewall.$zone.forward=DROP"
 		uci -q set "firewall.$zone.masq=1"
 		uci -q set "firewall.$zone.mtu_fix=1"
 		uci -q get "firewall.$zone.network" 2>/dev/null | tr ' ' '\n' | grep -qx speedify || uci -q add_list "firewall.$zone.network=speedify"
 		uci -q get "firewall.$zone.device" 2>/dev/null | tr ' ' '\n' | grep -qx "$tunnel_dev" || uci -q add_list "firewall.$zone.device=$tunnel_dev"
 	fi
-	if ! speedify_firewall_forwarding_exists speedify lan; then
-		uci -q add firewall forwarding
-		uci -q set firewall.@forwarding[-1].src=speedify
-		uci -q set firewall.@forwarding[-1].dest=lan
-	fi
+	# Never expose LAN to inbound traffic originating from the external Speedify VPN tunnel.
+	local _fwd_sec _del_inb_fwds=""
+	for _fwd_sec in $(uci -q show firewall 2>/dev/null | sed -n "s/^firewall\.\([^.]*\)=forwarding$/\1/p"); do
+		if [ "$(uci -q get "firewall.$_fwd_sec.src" 2>/dev/null)" = "speedify" ] && [ "$(uci -q get "firewall.$_fwd_sec.dest" 2>/dev/null)" = "lan" ]; then
+			_del_inb_fwds="$_fwd_sec $_del_inb_fwds"
+		fi
+	done
+	for _fwd_sec in $_del_inb_fwds; do
+		uci -q delete "firewall.$_fwd_sec" 2>/dev/null || true
+	done
 	if ! speedify_firewall_forwarding_exists lan speedify; then
 		uci -q add firewall forwarding
 		uci -q set firewall.@forwarding[-1].src=lan
@@ -714,25 +817,28 @@ speedify_stop_runtime() {
 		speedify_clean_runtime_network
 		speedify_restore_mwan3
 	fi
-	# Garante exclusao no procd para evitar respawn automatico
-	ubus call service delete '{"name":"speedify"}' >/dev/null 2>&1 || true
-	ubus call service delete '{"name":"sfy-ws-auth"}' >/dev/null 2>&1 || true
-	# O ARK controla o boot para o daemon nao consumir RAM quando inativo.
-	if [ -x /etc/init.d/speedify ]; then
-		/etc/init.d/speedify stop >/dev/null 2>&1 || true
-		/etc/init.d/speedify disable >/dev/null 2>&1 || true
+	speedify_restore_wans_state
+	if [ -z "${ARK_ROOT:-}" ]; then
+		# Garante exclusao no procd para evitar respawn automatico
+		ubus call service delete '{"name":"speedify"}' >/dev/null 2>&1 || true
+		ubus call service delete '{"name":"sfy-ws-auth"}' >/dev/null 2>&1 || true
+		# O ARK controla o boot para o daemon nao consumir RAM quando inativo.
+		if [ -x /etc/init.d/speedify ]; then
+			/etc/init.d/speedify stop >/dev/null 2>&1 || true
+			/etc/init.d/speedify disable >/dev/null 2>&1 || true
+		fi
+		if [ -x /etc/init.d/sfy-ws-auth ]; then
+			/etc/init.d/sfy-ws-auth stop >/dev/null 2>&1 || true
+			/etc/init.d/sfy-ws-auth disable >/dev/null 2>&1 || true
+		fi
+		rm -f /etc/rc.d/S*speedify /etc/rc.d/K*speedify /etc/rc.d/S*sfy-ws-auth /etc/rc.d/K*sfy-ws-auth 2>/dev/null || true
+		pid="$(cat /tmp/ark-speedify.pid 2>/dev/null || true)"
+		[ -n "$pid" ] && [ "$pid" != "$$" ] && kill -9 "$pid" >/dev/null 2>&1 || true
+		pkill -9 -x speedify >/dev/null 2>&1 || true
+		pkill -9 -x sfy-ws-auth >/dev/null 2>&1 || true
+		killall -9 speedify sfy-ws-auth >/dev/null 2>&1 || true
+		rm -f /tmp/ark-speedify.pid
 	fi
-	if [ -x /etc/init.d/sfy-ws-auth ]; then
-		/etc/init.d/sfy-ws-auth stop >/dev/null 2>&1 || true
-		/etc/init.d/sfy-ws-auth disable >/dev/null 2>&1 || true
-	fi
-	rm -f /etc/rc.d/S*speedify /etc/rc.d/K*speedify /etc/rc.d/S*sfy-ws-auth /etc/rc.d/K*sfy-ws-auth 2>/dev/null || true
-	pid="$(cat /tmp/ark-speedify.pid 2>/dev/null || true)"
-	[ -n "$pid" ] && [ "$pid" != "$$" ] && kill -9 "$pid" >/dev/null 2>&1 || true
-	pkill -9 -x speedify >/dev/null 2>&1 || true
-	pkill -9 -x sfy-ws-auth >/dev/null 2>&1 || true
-	killall -9 speedify sfy-ws-auth >/dev/null 2>&1 || true
-	rm -f /tmp/ark-speedify.pid
 	return 0
 }
 
@@ -769,18 +875,24 @@ speedify_pairing_json() {
 }
 
 speedify_user_json() {
-	local cli out email bytes_available payment is_team logged licensed
+	local cli out email bytes_available payment is_team logged licensed err_log
 	cli="$(speedify_cli_path)"
 	[ -n "$cli" ] || { echo 'Speedify CLI nao encontrado. Inicie o Speedify primeiro.' >&2; return 3; }
-	out="$("$cli" show user 2>/tmp/ark-speedify-user.log)" || { cat /tmp/ark-speedify-user.log >&2; return 1; }
+	err_log="$(umask 077; mktemp "${ARK_ROOT:-}/tmp/ark-speedify-user.XXXXXX" 2>/dev/null || printf '%s' "${ARK_ROOT:-}/tmp/ark-speedify-user.$$")"
+	if ! out="$("$cli" show user 2>"$err_log")"; then
+		cat "$err_log" >&2
+		rm -f "$err_log" 2>/dev/null || true
+		return 1
+	fi
+	rm -f "$err_log" 2>/dev/null || true
 	email="$(printf '%s' "$out" | jsonfilter -e '@.email' 2>/dev/null || true)"
 	bytes_available="$(printf '%s' "$out" | jsonfilter -e '@.bytesAvailable' 2>/dev/null || true)"
 	payment="$(printf '%s' "$out" | jsonfilter -e '@.paymentType' 2>/dev/null || true)"
 	is_team="$(printf '%s' "$out" | jsonfilter -e '@.isTeam' 2>/dev/null || true)"
 	logged=false; [ -n "$email" ] && logged=true
 	licensed=false; [ "$bytes_available" = -1 ] && licensed=true
-	printf '{"logged_in":%s,"licensed":%s,"email":"%s","email_masked":"%s","bytesAvailable":"%s","paymentType":"%s","isTeam":"%s"}\n' \
-		"$logged" "$licensed" "$(json_escape "$email")" "$(json_escape "$(speedify_mask_email "$email")")" "$(json_escape "$bytes_available")" "$(json_escape "$payment")" "$(json_escape "$is_team")"
+	printf '{"logged_in":%s,"licensed":%s,"email_masked":"%s","bytesAvailable":"%s","paymentType":"%s","isTeam":"%s"}\n' \
+		"$logged" "$licensed" "$(json_escape "$(speedify_mask_email "$email")")" "$(json_escape "$bytes_available")" "$(json_escape "$payment")" "$(json_escape "$is_team")"
 }
 
 speedify_autostart_set() {
@@ -955,54 +1067,59 @@ speedify_uninstall() {
 	# 1. Parar daemons, watchdog e conexoes
 	cli="$(speedify_cli_path)"
 	speedify_stop_runtime "$cli"
-	if [ -x /etc/init.d/ark-speedify ]; then
-		/etc/init.d/ark-speedify stop >/dev/null 2>&1 || true
-		/etc/init.d/ark-speedify disable >/dev/null 2>&1 || true
+	if [ -z "${ARK_ROOT:-}" ]; then
+		if [ -x /etc/init.d/ark-speedify ]; then
+			/etc/init.d/ark-speedify stop >/dev/null 2>&1 || true
+			/etc/init.d/ark-speedify disable >/dev/null 2>&1 || true
+		fi
+
+		# 2. Desinstalar pacotes oficiais do gerenciador (opkg/apk)
+		if command -v opkg >/dev/null 2>&1; then
+			opkg remove --autoremove luci-app-speedify speedify >/dev/null 2>&1 || true
+			opkg remove speedify >/dev/null 2>&1 || true
+			opkg remove luci-app-speedify >/dev/null 2>&1 || true
+		elif command -v apk >/dev/null 2>&1; then
+			apk del luci-app-speedify speedify >/dev/null 2>&1 || true
+		fi
+
+		# 3. Remover runtime externo se configurado
+		ext_target="$(uci -q get equipe_dashboard.speedify.external_target || true)"
+		[ -n "$ext_target" ] && rm -rf "$ext_target/ark-router/speedify-root" 2>/dev/null || true
+
+		# 4. Remover diretorios, binarios e arquivos de configuracao
+		rm -rf /usr/share/speedify
+		rm -rf /etc/speedify
+		rm -rf /etc/ark-router/speedify
+		rm -f /etc/ark-router/speedify-cli
+		rm -rf /tmp/ark-speedify* /tmp/speedify*
+		rm -f /usr/bin/speedify /usr/bin/speedify_cli
+		rm -f /etc/init.d/speedify /etc/init.d/sfy-ws-auth
+		rm -f /etc/rc.d/*speedify* /etc/rc.d/*sfy-ws-auth*
+		[ -L /lib/aarch64-linux-gnu ] && rm -f /lib/aarch64-linux-gnu
+		[ -L /lib/ld-linux-aarch64.so.1 ] && rm -f /lib/ld-linux-aarch64.so.1
+		[ -L /lib/x86_64-linux-gnu ] && rm -f /lib/x86_64-linux-gnu
+		[ -L /lib64/ld-linux-x86-64.so.2 ] && rm -f /lib64/ld-linux-x86-64.so.2
 	fi
 
-	# 2. Desinstalar pacotes oficiais do gerenciador (opkg/apk)
-	if command -v opkg >/dev/null 2>&1; then
-		opkg remove --autoremove luci-app-speedify speedify >/dev/null 2>&1 || true
-		opkg remove speedify >/dev/null 2>&1 || true
-		opkg remove luci-app-speedify >/dev/null 2>&1 || true
-	elif command -v apk >/dev/null 2>&1; then
-		apk del luci-app-speedify speedify >/dev/null 2>&1 || true
-	fi
-
-	# 3. Remover runtime externo se configurado
-	ext_target="$(uci -q get equipe_dashboard.speedify.external_target || true)"
-	[ -n "$ext_target" ] && rm -rf "$ext_target/ark-router/speedify-root" 2>/dev/null || true
-
-	# 4. Remover diretorios, binarios e arquivos de configuracao
-	rm -rf /usr/share/speedify
-	rm -rf /etc/speedify
-	rm -rf /etc/ark-router/speedify
-	rm -f /etc/ark-router/speedify-cli
-	rm -rf /tmp/ark-speedify* /tmp/speedify*
-	rm -f /usr/bin/speedify /usr/bin/speedify_cli
-	rm -f /etc/init.d/speedify /etc/init.d/sfy-ws-auth
-	rm -f /etc/rc.d/*speedify* /etc/rc.d/*sfy-ws-auth*
-	[ -L /lib/aarch64-linux-gnu ] && rm -f /lib/aarch64-linux-gnu
-	[ -L /lib/ld-linux-aarch64.so.1 ] && rm -f /lib/ld-linux-aarch64.so.1
-	[ -L /lib/x86_64-linux-gnu ] && rm -f /lib/x86_64-linux-gnu
-	[ -L /lib64/ld-linux-x86-64.so.2 ] && rm -f /lib64/ld-linux-x86-64.so.2
-
-	# 5. Restaurar rede e firewall para WAN normal
+	# 5. Restaurar rede, IPv6/delegate das WANs (snapshot saved_*) e firewall para WAN normal
 	speedify_clean_runtime_network
+	speedify_restore_wans_state
 	speedify_restore_mwan3
 
-	# 6. Limpar secao UCI do Speedify
+	# 6. Limpar secao UCI do Speedify (somente apos restaurar saved_*)
 	uci -q delete equipe_dashboard.speedify
 	uci commit equipe_dashboard
 
 	# 7. Limpar caches do LuCI e reiniciar daemons web em segundo plano para nao derrubar a resposta RPC
-	(
-		sleep 2
-		rm -f /tmp/luci-indexcache
-		rm -rf /tmp/luci-modulecache/*
-		[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd restart
-		[ -x /etc/init.d/uhttpd ] && /etc/init.d/uhttpd restart
-	) >/dev/null 2>&1 &
+	if [ -z "${ARK_ROOT:-}" ]; then
+		(
+			sleep 2
+			rm -f /tmp/luci-indexcache
+			rm -rf /tmp/luci-modulecache/*
+			[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd restart
+			[ -x /etc/init.d/uhttpd ] && /etc/init.d/uhttpd restart
+		) >/dev/null 2>&1 &
+	fi
 
 	echo uninstalled
 	return 0
@@ -1039,7 +1156,11 @@ handle_speedify() {
 		;;
 	speedify-adapter-rate)
 		speedify_adapter_valid "$2" || { echo 'Adaptador invalido' >&2; exit 2; }
-		for rate in "$3" "$4"; do case "$rate" in unlimited|[0-9]*) ;; *) echo 'Limite invalido' >&2; exit 2 ;; esac; done
+		for rate in "$3" "$4"; do
+			if [ "$rate" != "unlimited" ] && ! valid_uint_range "$rate" 0 1000000000; then
+				echo 'Limite invalido' >&2; exit 2
+			fi
+		done
 		"$(speedify_cli_path)" adapter ratelimit "$2" "$3" "$4" >/dev/null 2>&1 || { echo 'Falha ao salvar limite' >&2; exit 3; }
 		echo ok
 		;;
