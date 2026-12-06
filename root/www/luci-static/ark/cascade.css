@@ -4,6 +4,8 @@
    ========================================================================== */
 
 :root {
+	color-scheme: dark;
+	accent-color: #3b82f6;
 	--ark-bg: #0b1120;
 	--ark-surface-1: #111c30;
 	--ark-surface-2: #192742;
@@ -1307,9 +1309,10 @@ form[action=""] .cbi-map h2,
 	font-size: 20px;
 	font-weight: 800;
 	margin-bottom: 4px;
-	background: linear-gradient(135deg, #ffffff, #94a3b8);
-	-webkit-background-clip: text;
-	-webkit-text-fill-color: transparent;
+	color: #f8fafc !important;
+	background: none !important;
+	-webkit-background-clip: border-box !important;
+	-webkit-text-fill-color: #f8fafc !important;
 }
 form[action=""] .cbi-map .cbi-map-descr,
 #maincontent:has(input[name="luci_password"]) .cbi-map-descr {
@@ -1817,10 +1820,14 @@ body.modal-overlay-active:not(.ark-login-page) #modal_overlay {
 	display: flex;
 	align-items: center;
 	gap: 16px;
+	min-width: 0;
+	flex: 1 1 auto;
 }
 .ark-hero-badge-icon {
 	width: 52px;
 	height: 52px;
+	flex: 0 0 52px;
+	flex-shrink: 0;
 	border-radius: 14px;
 	background: linear-gradient(135deg, #2563eb, #3b82f6);
 	display: flex;
@@ -1829,6 +1836,10 @@ body.modal-overlay-active:not(.ark-login-page) #modal_overlay {
 	font-size: 26px;
 	box-shadow: 0 4px 16px rgba(37, 99, 235, 0.4);
 	color: #fff;
+}
+.ark-hero-details {
+	min-width: 0;
+	flex: 1 1 auto;
 }
 .ark-hero-details h2 {
 	margin: 0 0 4px !important;
@@ -1886,6 +1897,7 @@ body.modal-overlay-active:not(.ark-login-page) #modal_overlay {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
+	gap: 10px;
 }
 .ark-metric-title {
 	font-size: 12px;
@@ -1896,12 +1908,15 @@ body.modal-overlay-active:not(.ark-login-page) #modal_overlay {
 	display: flex;
 	align-items: center;
 	gap: 6px;
+	min-width: 0;
 }
 .ark-metric-value {
-	font-size: 18px;
+	font-size: 17px;
 	font-weight: 800;
 	color: #fff;
 	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	flex-shrink: 0;
 }
 .ark-meter-bar-lg {
 	height: 8px;
@@ -3209,15 +3224,23 @@ strong[style*="rgb(255, 170, 0)"], strong[style*="yellow"] {
 	flex-grow: 0 !important;
 	flex-shrink: 0 !important;
 	display: flex !important;
-	flex-direction: column !important;
+	flex-direction: row !important;
+	align-items: center !important;
 	justify-content: center !important;
 	text-align: center !important;
 	padding: 0 10px !important;
 	color: var(--ark-text-muted) !important;
-	font-size: 11px !important;
+	font-size: 12px !important;
+	line-height: 1 !important;
 	border-left: 1px solid var(--ark-border) !important;
 }
-.cbi-dropdown > .open::after {
+.cbi-dropdown > .more {
+	display: none !important;
+}
+.cbi-dropdown[more-items] > .more {
+	display: flex !important;
+}
+.cbi-dropdown > .open:empty::after {
 	content: "▾" !important;
 	font-size: 12px !important;
 }

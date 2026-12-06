@@ -942,7 +942,7 @@ const networkMethods = {
 			const field=function(label,value,hint){const node=E('input',{type:'number',class:'cbi-input-text',min:0,max:100000,step:'0.1',placeholder:'0 (ilimitado)',value:kbpsToMbpsInput(value)});return {node:node,row:E('label',{class:'ex-qos-edit-field'},[E('span',{},[label+' (Mbps)']),node,E('small',{class:'ex-muted'},[hint||'Mbps • 0 ou vazio = ilimitado'])])};};
 			const profiles=sqmWanProfiles(data);
 			const guestDownloadLimit=qosGuest.download_kbps||qos.guest_download_kbps||0, guestUploadLimit=qosGuest.upload_kbps||qos.guest_upload_kbps||0;
-			const fwDefs = Object.values(data.firewallConfig || {}).find(function(s) { return s && s['.type'] === 'defaults'; }) || {};
+			const fwDefs = Object.values(values(data.firewallConfig)).find(function(s) { return s && s['.type'] === 'defaults'; }) || {};
 			const isFlowOffloadActive = fwDefs.flow_offloading === '1';
 			const cakeMemlimit = audit.cake_memlimit || '32M';
 			const initialWaveformAplus = (audit.waveform_aplus_mode !== false) && !profiles.some(function(p) {

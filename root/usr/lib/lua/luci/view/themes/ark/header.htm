@@ -24,8 +24,9 @@
 <html lang="<%=luci.i18n.context.lang%>" data-darkmode="true">
 	<head>
 		<meta charset="utf-8">
-		<title><%=striptags( (boardinfo.hostname or "?") .. ( (node and node.title) and ' - ' .. translate(node.title) or '')) %> - ARK Router</title>
+		<title><%=striptags( (boardinfo.hostname or "?") .. ( (node and node.title) and ' - ' .. translate(node.title) or '')) %><% if not (node and node.title and tostring(node.title):find("ARK Router", 1, true)) then %> - ARK Router<% end %></title>
 		<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+		<meta name="color-scheme" content="dark">
 		<meta name="theme-color" content="#0f172a">
 		<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 		<meta http-equiv="Pragma" content="no-cache">
@@ -40,7 +41,9 @@
 			<style title="text/css"><%= css %></style>
 		<% end -%>
 		<script type="application/json" src="<%=resource%>/luci.js?v=<%=ark_rev%>"></script>
+		<% if not is_login then %>
 		<script src="<%=url('admin/translations', luci.i18n.context.lang)%>?v=<%=ark_rev%>"></script>
+		<% end -%>
 		<script src="<%=resource%>/cbi.js?v=<%=ark_rev%>"></script>
 		<script>
 			window.ARK_VERSION = "<%=ark_v%>";

@@ -16298,3 +16298,24 @@ msgstr "🔄 Troca de Porta da WAN1 — Verifique onde está conectado!"
 
 msgid "🔌 Escolher Porta para WAN1"
 msgstr "🔌 Escolher Porta para WAN1"
+
+msgid "PPE Hardware Ativo"
+msgstr "PPE Hardware Ativo"
+
+msgid "Flowtable Ativo"
+msgstr "Flowtable Ativo"
+
+msgid "Pausado (SQM)"
+msgstr "Pausado (SQM)"
+
+msgid "DUAL WAN"
+msgstr "DUAL WAN"
+
+msgid "STANDBY"
+msgstr "STANDBY"
+
+msgid "SEM RÁDIO"
+msgstr "SEM RÁDIO"
+
+msgid "Sem rádio Wi-Fi"
+msgstr "Sem rádio Wi-Fi"

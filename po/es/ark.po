@@ -16409,3 +16409,24 @@ msgstr "¡Velocidad medida aplicada al plan con -10% de margen anti-bufferbloat!
 
 msgid "fila desligada"
 msgstr "cola apagada"
+
+msgid "PPE Hardware Ativo"
+msgstr "PPE Hardware Activo"
+
+msgid "Flowtable Ativo"
+msgstr "Flowtable Activo"
+
+msgid "Pausado (SQM)"
+msgstr "Pausado (SQM)"
+
+msgid "DUAL WAN"
+msgstr "DUAL WAN"
+
+msgid "STANDBY"
+msgstr "STANDBY"
+
+msgid "SEM RÁDIO"
+msgstr "SIN RADIO"
+
+msgid "Sem rádio Wi-Fi"
+msgstr "Sin radio Wi-Fi"

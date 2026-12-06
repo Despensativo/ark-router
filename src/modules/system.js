@@ -2881,7 +2881,7 @@ const systemMethods = {
 
 		const cpuRows = [
 			infoItem('Processador', cpu.model || 'ARM Cortex / MIPS'),
-			infoItem('Frequência de Clock', cpu.freq_str || 'Padrão', (cpu.freq_mhz > 0 ? (cpu.freq_mhz + ' MHz') : null)),
+			infoItem('Frequência de Clock', cpu.freq_str || 'Padrão', (cpu.freq_mhz > 0 && cpu.freq_str !== (cpu.freq_mhz + ' MHz') ? (cpu.freq_mhz + ' MHz') : null)),
 			infoItem('Núcleos Físicos', (cpu.cores || 1) + ' Núcleo(s)'),
 			infoItem('Arquitetura', cpu.arch_desc || cpu.arch || '64-bit'),
 			infoItem('Uso Instantâneo', (cpu.usage_pct != null ? cpu.usage_pct : 0) + '%'),

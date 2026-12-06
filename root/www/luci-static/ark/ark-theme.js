@@ -846,7 +846,7 @@
         if (activeDict[t]) item.textContent = activeDict[t];
       });
 
-      var descrs = document.querySelectorAll('.cbi-value-description, .cbi-section-descr');
+      var descrs = document.querySelectorAll('.cbi-map-descr, .cbi-value-description, .cbi-section-descr');
       descrs.forEach(function(d) {
         var t = d.textContent.trim();
         if (activeDict[t]) d.textContent = activeDict[t];

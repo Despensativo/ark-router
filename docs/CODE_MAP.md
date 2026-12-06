@@ -1136,7 +1136,7 @@
 | `this.toggleMwanTorrentPreset()` | `1392–1417` | 26L |
 | `this.showMwanTorrentModal()` | `1418–1612` | 195L |
 
-### `src/modules/render.js` (3691 linhas, 16 métodos)
+### `src/modules/render.js` (3754 linhas, 16 métodos)
 
 | Método da View LuCI | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -1155,7 +1155,7 @@
 | `this.renderV2LuciDrawer()` | `3257–3375` | 119L |
 | `this.toggleV2LuciDrawer()` | `3376–3392` | 17L |
 | `this.filterV2LuciDrawer()` | `3393–3404` | 12L |
-| `this.updateV2CockpitStatus()` | `3405–3691` | 287L |
+| `this.updateV2CockpitStatus()` | `3405–3754` | 350L |
 
 ### `src/modules/speedify.js` (566 linhas, 14 métodos)
 

@@ -710,6 +710,12 @@ button.ex-mode-button.active::before,
 .ex-reboot-card p { margin: 0; }
 .ex-reboot-button { flex: 0 0 auto; padding: 9px 14px; border: 1px solid rgba(239,68,68,.32); border-radius: 10px; color: #dc2626; background: rgba(239,68,68,.08); cursor: pointer; font-weight: 800; }
 .ex-reboot-button:hover { color: #fff; background: #dc2626; }
+html[data-darkmode="true"] .ex-pill.online,
+body.ark-theme .ex-pill.online { color: #7ee2b8; background: rgba(16,185,129,.16); border: 1px solid rgba(16,185,129,.28); }
+html[data-darkmode="true"] .ex-pill.offline,
+body.ark-theme .ex-pill.offline { color: #fda29b; background: rgba(239,68,68,.16); border: 1px solid rgba(239,68,68,.28); }
+html[data-darkmode="true"] .ex-pill.standby,
+body.ark-theme .ex-pill.standby { color: #f6c75b; background: rgba(245,158,11,.15); border: 1px solid rgba(245,158,11,.28); }
 @media (prefers-color-scheme: dark) {
 	.ex-pill.online { color: #7ee2b8; background: rgba(16,185,129,.16); }
 	.ex-pill.offline { color: #fda29b; background: rgba(239,68,68,.16); }
@@ -2592,7 +2598,7 @@ button.is-error {
 	border-top: 2px solid #38bdf8 !important;
 	box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45) !important;
 	padding: 24px 28px !important;
-	overflow: visible !important;
+	overflow: hidden !important;
 }
 
 /* V2 Ark Doctor Status Strip */

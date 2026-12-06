@@ -16409,3 +16409,24 @@ msgstr "Measured speed applied to your plan with -10% anti-bufferbloat headroom!
 
 msgid "fila desligada"
 msgstr "queue off"
+
+msgid "PPE Hardware Ativo"
+msgstr "PPE Hardware Active"
+
+msgid "Flowtable Ativo"
+msgstr "Flowtable Active"
+
+msgid "Pausado (SQM)"
+msgstr "Paused (SQM)"
+
+msgid "DUAL WAN"
+msgstr "DUAL WAN"
+
+msgid "STANDBY"
+msgstr "STANDBY"
+
+msgid "SEM RÁDIO"
+msgstr "NO RADIO"
+
+msgid "Sem rádio Wi-Fi"
+msgstr "No Wi-Fi radio"

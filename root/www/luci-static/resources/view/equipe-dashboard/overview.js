@@ -6494,7 +6494,7 @@ const networkMethods = {
 			const field=function(label,value,hint){const node=E('input',{type:'number',class:'cbi-input-text',min:0,max:100000,step:'0.1',placeholder:'0 (ilimitado)',value:kbpsToMbpsInput(value)});return {node:node,row:E('label',{class:'ex-qos-edit-field'},[E('span',{},[label+' (Mbps)']),node,E('small',{class:'ex-muted'},[hint||'Mbps • 0 ou vazio = ilimitado'])])};};
 			const profiles=sqmWanProfiles(data);
 			const guestDownloadLimit=qosGuest.download_kbps||qos.guest_download_kbps||0, guestUploadLimit=qosGuest.upload_kbps||qos.guest_upload_kbps||0;
-			const fwDefs = Object.values(data.firewallConfig || {}).find(function(s) { return s && s['.type'] === 'defaults'; }) || {};
+			const fwDefs = Object.values(values(data.firewallConfig)).find(function(s) { return s && s['.type'] === 'defaults'; }) || {};
 			const isFlowOffloadActive = fwDefs.flow_offloading === '1';
 			const cakeMemlimit = audit.cake_memlimit || '32M';
 			const initialWaveformAplus = (audit.waveform_aplus_mode !== false) && !profiles.some(function(p) {
@@ -20218,7 +20218,7 @@ const systemMethods = {
 
 		const cpuRows = [
 			infoItem('Processador', cpu.model || 'ARM Cortex / MIPS'),
-			infoItem('Frequência de Clock', cpu.freq_str || 'Padrão', (cpu.freq_mhz > 0 ? (cpu.freq_mhz + ' MHz') : null)),
+			infoItem('Frequência de Clock', cpu.freq_str || 'Padrão', (cpu.freq_mhz > 0 && cpu.freq_str !== (cpu.freq_mhz + ' MHz') ? (cpu.freq_mhz + ' MHz') : null)),
 			infoItem('Núcleos Físicos', (cpu.cores || 1) + ' Núcleo(s)'),
 			infoItem('Arquitetura', cpu.arch_desc || cpu.arch || '64-bit'),
 			infoItem('Uso Instantâneo', (cpu.usage_pct != null ? cpu.usage_pct : 0) + '%'),
@@ -31174,10 +31174,26 @@ const renderMethods = {
 
 		const hw = (data && data.hardwareInfo) || (this.capabilities && this.capabilities.hardware) || {};
 		const sil = hw.silicon || {};
+		const fwDefs = Object.values(values(data && data.firewallConfig)).find(function(s) { return s && s['.type'] === 'defaults'; }) || {};
+		const isSwOffloadOn = String(fwDefs.flow_offloading || '') === '1';
+		const isHwOffloadOn = isSwOffloadOn && String(fwDefs.flow_offloading_hw || '') === '1';
+		const isPpeBound = !!(hw.offload && (hw.offload.ppe_bound_flows > 0 || (hw.offload.ppe_present && isHwOffloadOn)));
+		const isSqmActiveNow = !!(sqmFeat.installed && ((qosPill && qosPill.classList.contains('online')) || sqmFeat.active));
 		const accelEl = document.getElementById('ex-v2-pill-accel');
 		if (accelEl) {
-			accelEl.textContent = sil.hw_offload_capable ? 'PPE Hardware Ativo' : 'Flowtable Ativo';
-			accelEl.className = 'ex-v2-qp-val is-online';
+			if (isPpeBound || (isHwOffloadOn && sil.hw_offload_capable)) {
+				accelEl.textContent = _t('PPE Hardware Ativo');
+				accelEl.className = 'ex-v2-qp-val is-online';
+			} else if (isSwOffloadOn) {
+				accelEl.textContent = _t('Flowtable Ativo');
+				accelEl.className = 'ex-v2-qp-val is-online';
+			} else if (isSqmActiveNow) {
+				accelEl.textContent = _t('Pausado (SQM)');
+				accelEl.className = 'ex-v2-qp-val';
+			} else {
+				accelEl.textContent = _t('Desativado');
+				accelEl.className = 'ex-v2-qp-val';
+			}
 		}
 
 		// 3. Update Ark Doctor Banner in Cockpit
@@ -31375,15 +31391,62 @@ const renderMethods = {
 			setTxt('ex-v2-stat-mwan', mwanTitleEl.textContent.replace(/^Modo atual:\s*/i, '').trim());
 		}
 
+		const wanStatPill = document.getElementById('ex-v2-stat-wan-pill');
+		if (wanStatPill) {
+			const globalPill = document.getElementById('ex-global-status');
+			const w1Online = !!(wan1PillEl && wan1PillEl.classList.contains('online'));
+			const w2Online = !!(wan2PillEl && wan2PillEl.classList.contains('online'));
+			const globOnline = !!(globalPill && globalPill.classList.contains('online'));
+			const anyStandby = !!((wan1PillEl && wan1PillEl.classList.contains('standby')) || (globalPill && globalPill.classList.contains('standby')));
+			if (w1Online || w2Online || globOnline) {
+				wanStatPill.className = 'ex-pill online';
+				wanStatPill.textContent = (w1Online && w2Online) ? _t('DUAL WAN') : _t('ONLINE');
+			} else if (anyStandby) {
+				wanStatPill.className = 'ex-pill standby';
+				wanStatPill.textContent = _t('STANDBY');
+			} else {
+				wanStatPill.className = 'ex-pill offline';
+				wanStatPill.textContent = _t('OFFLINE');
+			}
+		}
+
 		const mainSsidEl = document.getElementById('ex-main-ssid');
 		const guestSsidEl = document.getElementById('ex-guest-ssid');
 		const mainClientsEl = document.getElementById('ex-main-clients');
 		const guestClientsEl = document.getElementById('ex-guest-clients');
-		if (mainSsidEl && mainSsidEl.textContent) setTxt('ex-v2-stat-ssid', mainSsidEl.textContent.trim());
-		if (guestSsidEl && guestSsidEl.textContent) setTxt('ex-v2-stat-guest', guestSsidEl.textContent.trim());
-		const mc = parseInt((mainClientsEl && mainClientsEl.textContent) || '0', 10) || 0;
-		const gc = parseInt((guestClientsEl && guestClientsEl.textContent) || '0', 10) || 0;
-		setTxt('ex-v2-stat-wifi-clients', (mc + gc) + ' clientes sem fio');
+		const wifiCfgVals = values(data && data.wireless);
+		const wifiRadioCount = Object.keys(wifiCfgVals).filter(function(k) {
+			return wifiCfgVals[k] && wifiCfgVals[k]['.type'] === 'wifi-device';
+		}).length;
+		const mainWifiPill = document.getElementById('ex-main-status');
+		const wifiStatPill = document.getElementById('ex-v2-stat-wifi-pill');
+		if (wifiRadioCount === 0 && !mainWifiPill) {
+			if (wifiStatPill) {
+				wifiStatPill.className = 'ex-pill standby';
+				wifiStatPill.textContent = _t('SEM RÁDIO');
+			}
+			setTxt('ex-v2-stat-ssid', _t('Sem rádio Wi-Fi'));
+			setTxt('ex-v2-stat-guest', _t('Indisponível'));
+			setTxt('ex-v2-stat-wifi-clients', '0 clientes sem fio');
+		} else {
+			if (wifiStatPill) {
+				if (mainWifiPill && mainWifiPill.classList.contains('offline')) {
+					wifiStatPill.className = 'ex-pill offline';
+					wifiStatPill.textContent = _t('DESLIGADO');
+				} else if (mainWifiPill && mainWifiPill.classList.contains('standby')) {
+					wifiStatPill.className = 'ex-pill standby';
+					wifiStatPill.textContent = _t('STANDBY');
+				} else {
+					wifiStatPill.className = 'ex-pill online';
+					wifiStatPill.textContent = _t('ATIVO');
+				}
+			}
+			if (mainSsidEl && mainSsidEl.textContent) setTxt('ex-v2-stat-ssid', mainSsidEl.textContent.trim());
+			if (guestSsidEl && guestSsidEl.textContent) setTxt('ex-v2-stat-guest', guestSsidEl.textContent.trim());
+			const mc = parseInt((mainClientsEl && mainClientsEl.textContent) || '0', 10) || 0;
+			const gc = parseInt((guestClientsEl && guestClientsEl.textContent) || '0', 10) || 0;
+			setTxt('ex-v2-stat-wifi-clients', (mc + gc) + ' clientes sem fio');
+		}
 
 		const lanIpEl = document.getElementById('ex-lan-ip');
 		const lanIpDom = (lanIpEl && lanIpEl.textContent) ? lanIpEl.textContent.trim() : '';
