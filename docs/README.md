@@ -22,7 +22,8 @@ Para iniciar qualquer tarefa de desenvolvimento ou manutenção sem perder tempo
 | Documento | Escopo e Diretriz de Leitura |
 | :--- | :--- |
 | **[`docs/DEVELOPMENT_GUIDE.md`](DEVELOPMENT_GUIDE.md)** | **Ponto de entrada do desenvolvedor**: O que funciona, comandos rápidos de compilação/teste e matriz de arquivos fonte vs gerados. |
-| [`AGENTS.md`](../AGENTS.md) *(Repo)* & `AGENTS.md` *(Workspace)* | Regras universais de segurança, autorização explícita, isolamento `fw4`/`fw3`, i18n triplo e protocolo anti-amnésia. |
+| [`AGENTS.md`](../AGENTS.md) *(Repo)*, [`docs/AGENT_PROTOCOLS.md`](AGENT_PROTOCOLS.md) & `AGENTS.md` *(Workspace)* | Regras universais de segurança, protocolos detalhados de execução (`fw4`/`fw3`, i18n, VM), preservação de estado e protocolo anti-amnésia. |
+| **[`docs/audit/full-v2.2.31/AUDIT_MASTER_SUMMARY.md`](audit/full-v2.2.31/AUDIT_MASTER_SUMMARY.md)** | **Auditoria Completa Exaustiva (`v2.2.31`, Fase 0 + Lotes 1–7)**: 826 achados embasados em fontes primárias (932 URLs) e plano de correção por ondas (Onda 0 concluída). |
 | `PLAYBOOK.md` *(Raiz do Workspace)* | Tabela de Armadilhas Proibidas `DO-NOT-REPEAT` (`ARK-01` a `ARK-11`) e 18 lições homologadas indexadas por linha. |
 | `TASK.md` *(Raiz do Workspace)* | Checkpoint operacional ativo (< 60 linhas). Histórico anterior arquivado em `tasks/done/`. |
 | **[`docs/CODE_MAP.md`](CODE_MAP.md)** | **Mapa Determinístico de Código e Execução**: Mapeamento exato de linhas de funções shell, métodos JS e rotas RPC. |

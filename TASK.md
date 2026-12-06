@@ -1,0 +1,50 @@
+# ARK Router — Remediação Integral da Auditoria v2.2.31 (Ondas 0, 1, 2 e 3 — 242/242 P0s + P1 Eixos A1–A6)
+
+- **Data**: 06/12/2026
+- **Objetivo**: Executar de ponta a ponta todas as ondas de remediação da auditoria baseada em fontes primárias (`docs/audit/full-v2.2.31/AUDIT_MASTER_SUMMARY.md`), zerando 100% dos `242` achados `P0` e implementando as otimizações arquiteturais `P1` dos Eixos `A1`–`A6` sem deploy em roteadores físicos nem commit.
+- **Etapas**:
+  1. [x] **Onda 0 (`61 P0s`)**: Segurança crítica (TLS/MITM, injeção/traversal, isolamento de mocks, `0600` em segredos, ACLs `rpcd`, XSS/SPA/tema LuCI, `USE_PROCD`, `dhcp_fingerprint.sh`, `dns_turbo_save`, `prerm`).
+  2. [x] **Onda 1 (`44 P0s`)**: Estabilidade, locks `flock`/TTL, `odhcpd` RFC 9096 (`piofolder`/`piodir`), `ujail`, `S25packet_steering`, `amneziawg.sh`, empacotamento sem colisões e zero Flash wear em endpoints read-only.
+  3. [x] **Onda 2 (`128 P0s`)**: Datapath Kernel (`15-ark-dscp-priority.nft`, SQM/CAKE/`cake_mq`, `root mq`, flowtable timeouts, paridade `fw3`), Daemons (`ark-netwatchd.uc`, Starlink Base64 fallback), Wi-Fi/MLO/6 GHz/Mesh, Storage/Apps e checagem universal de `r.code`/rollback na SPA (homologada local + visual + VMs `24.10.1` e `19.07.10`).
+  4. [x] **Onda 3 (`9 P0s` finais `L7-P0-21..35` -> `242/242 P0s` + Eixos P1 `A1`–`A6`)**: Contratos/suíte de testes/packaging (`CONFLICTS` Lite/Full, parser `.po` unescape, `test_port_topology_remap.py` no CI), boot/datapath/daemons (`STOP=04`, `fw4` sem `option reload`, `led.sh` POSIX sem `pkill`, `ark-netwatchd.uc` `POLLERR`/ubus reconnect, `dmz_set` `wan_src`), segurança/Wi-Fi/SPA (`sync_dns_intercept` IPv6 `fw4`/`fw3`, `wifi.sh` SAE `apk`/`opkg` + snapshot `wifi-iot-optimize` + cleanup mesh seguro, `helpers.js` 6 GHz/`isSatelliteOrAp`/`surveyInfo`, `i18n` `hasOwnProperty`, `forceReleaseMutationLock` cooldown, `adblock.js` `__CLEAR__` + cookie `SameSite=Strict; max-age=43200; Secure`), sincronização de docs/bundles e validação final.
+
+---
+
+# ARK Router — Implementação Auto-MTU Inteligente Universal & MTU Manual (1280 - 2000B)
+
+- **Data**: 18/11/2026
+- **Objetivo**: Implementar controle completo de MTU na WAN com modo Auto-MTU Inteligente Universal (Fast-Probe PMTUD real em IPv4 e IPv6 cobrindo todos os cenários: PPPoE, ONT em Bridge/Router, DHCP, IP Estático, Starlink, 4G/5G) e Modo Manual Soberano (1280 a 2000B, incluindo Mini Jumbo 2000B), com alinhamento em cascata (TCP MSS Clamping, IPv6 RA odhcpd, WireGuard).
+- **Etapas**:
+  1. [x] Diagnóstico de causa-raiz da fragmentação na rede atual (provado: MTU 1492 no PPPoE da ONT vs 1500 no Acer W6x e Mac).
+  2. [x] Backend (`common.sh` e `network.sh`): Implementar `ark_probe_path_mtu`, suporte a `manual_mtu` e `mtu_mode` em `wan-optimize-set`, `wan-optimize-status` e `wan-probe-mtu`, com suporte até 2000B (Mini Jumbo) e alinhamento em cascata (MSS Clamping, odhcpd IPv6 RA e WireGuard).
+  3. [x] Hotplug (`05-ark-pppoe-babyjumbo`): Generalizado para todas as WANs no `ifup` respeitando `mtu_mode` manual e automático assíncrono.
+  4. [x] Frontend (`src/modules/network_modals.js`): Adicionado controle universal de MTU (Auto-MTU Inteligente com Fast-Probe PMTUD vs Modo Manual com chips 1492, 1500, 1460, 1420, 1380, 2000, input numérico livre e cálculo dinâmico de cascata).
+  5. [x] Build: Recompilar bundle frontend com `scripts/build_frontend_bundle.py` e validar contratos RPC.
+  6. [x] Testes automatizados: Adicionado `test_38_universal_auto_and_manual_mtu` no `tests/test_wan_matrix.py` (38/38 testes aprovados com Zero Falso Positivo).
+  7. [x] Atualizado `docs/CODE_MAP.md` e verificação final.
+
+---
+
+# ARK Router — Correção do Redirecionamento de Clique das Portas Físicas (Topologia Ethernet)
+
+- **Data**: 22/11/2026
+- **Objetivo**: Corrigir navegação ao clicar nos cards de porta no componente 'TOPOLOGIA FÍSICA ETHERNET' (Portas Físicas de Switch Ethernet). Anteriormente, todas as portas tinham hardcoded `self.switchV2Panel('wan', 'ex-lan-ports-section')`, fazendo o clique na porta WAN navegar incorretamente até a lista de portas LAN.
+- **Etapas**:
+  1. [x] Identificação de causa-raiz: Linha 3466 de `src/modules/render.js` chamava `self.switchV2Panel('wan', 'ex-lan-ports-section')` para todos os botões de portas físicas indiscriminadamente.
+  2. [x] Identificação de cards e alvos: Atribuídos IDs específicos `ex-wan1-card`, `ex-wan2-card`, `ex-ap-uplink-card` e `ex-lan-<port>-card` aos cards correspondentes, com mapeamento dinâmico `targetId` em cada `portDef`.
+  3. [x] Suavização e Destaque Visual: Adicionado `scroll-margin-top: 18px` e animação de pulso `@keyframes ex-card-glow-pulse` com classe `.ex-card-target-flash` em `overview.css` para evidenciar claramente a porta/card selecionado.
+  4. [x] Bundles & Validação: Sincronizados `overview.js`, `overview_v2.js`, `overview.css` e `overview_v2.css`.
+  5. [x] Testes automatizados e visuais: Criado `scripts/verify_switch_ports_navigation.py` com Playwright headless validando clique na porta WAN1 navegando para `#ex-wan1-card` e clique na LAN1 navegando para `#ex-lan-lan1-card`, com 0 erros de console e screenshots gravados em `docs/screenshots/`. Suíte de 232 testes unitários aprovada com 100% de sucesso.
+
+---
+
+# ARK Router — Telemetria em Tempo Real Zero-Fork (`ARK-DIAG-005`), Otimização de Polling & Validação Física (`192.168.73.1`)
+
+- **Data**: 02/12/2026
+- **Objetivo**: Entregar painel dedicado sob demanda `Status -> Telemetria em Tempo Real` (`admin/status/ark-telemetry`) via leituras diretas `rpcd` (`/proc/*`, `/sys/*`, `iwinfo.assoclist`), otimizar o polling periódico existente para evitar gargalos quando a aba permanece aberta, gerar pacotes `.ipk`/`.apk` limpos no macOS e validar ao vivo no hardware `192.168.73.1`.
+- **Etapas**:
+  1. [x] Backend & ACLs: Fast-Path 30s para `lan-status`, cache 30s/`read -r` em `equipe-traffic-history`, campo `"path"` em `thermal_sensors` e rotas `rpcd` incluindo caminhos pós-`realpath()` (`/proc/*/net/{dev,arp}`, `/sys/devices/*/hwmon*/temp*_input`, `/sys/devices/system/cpu/cpufreq/policy*/scaling_cur_freq`, `/tmp/log/ark-doctor.log`).
+  2. [x] Frontend & Otimização de Polling: Criados `telemetry.js` (`46.6 KB` minificado) e `telemetry.css` (`9.4 KB` minificado), adicionados atalhos diretos na barra lateral `PAINÉIS OPERACIONAIS`, faixa `SAÚDE DO ROTEADOR`, gaveta LuCI, botão de retorno `← ARK Router` e painel completo de Processos Ativos (`% CPU` delta real + `RAM RSS` + ordenação + busca via Fast-Path `/proc/[0-9]*/stat`); implementado polling em 2 camadas + backoff progressivo por inatividade (`3m -> 10s`, `15m -> 30s`) e limpeza de timers SPA em `src/modules/lifecycle.js` e `src/modules/render.js`.
+  3. [x] Empacotamento Local Limpo (`v2.2.21-r1`): Corrigido `scripts/build-apk-mac.py` (`--xattrs=no`, diretórios `0755`, normalização ADB `root:root`) e gerados `.ipk` e `.apk` Lite/Full em `dist/sdk/`.
+  4. [x] Validação Local, VM & Roteador Físico (`192.168.73.1`): Aprovada suíte local (`5/5`, `8/8` em `test_realtime_telemetry.py`), captura visual offline (`19` capturas, `--strict`), VM QEMU ARM64 (`24.10.1`) e instalação + E2E Playwright ida-e-volta + painel de processos com ACL real no `192.168.73.1` (`24` núcleos, `6` sensores `hwmon`, processos com `% CPU` + `RAM RSS` em `16.6 KB` JSON e `0` erros/negações RPC). Sem `git commit` ou `git push`.
+
