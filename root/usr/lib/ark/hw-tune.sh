@@ -664,6 +664,59 @@ ark_hw_compute_rps_target() {
 	esac
 }
 
+# Detects whether dual-core CPU0 is actively reserved for PPPoE/SQM L3 workload (router mode)
+_ark_hw_has_pppoe_or_sqm() {
+	local root_prefix="${ARK_ROOT:-}"
+	local p
+	if _ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
+		return 0
+	fi
+	# Em Modo AP/Bridge puro (sem SQM), CPU0 nao processa PPPoE/NAT mesmo se restar secao wan legada no UCI
+	if _ark_hw_is_ap_mode; then
+		return 1
+	fi
+	for p in "${root_prefix}/sys/class/net"/pppoe*; do
+		[ -e "$p" ] && return 0
+	done
+	if _ark_hw_uci show network 2>/dev/null | grep -qE "^network\.wan[^.]*\.proto='pppoe'"; then
+		return 0
+	fi
+	return 1
+}
+
+# Detects whether this node operates as an L2 Access Point / Satellite (no local NAT gateway)
+_ark_hw_is_ap_mode() {
+	local nm role dhcp_ig lan_gw
+	nm="$(_ark_hw_uci get equipe_dashboard.main.network_mode 2>/dev/null || true)"
+	case "$nm" in
+		ap|satellite|secondary) return 0 ;;
+		router|master) return 1 ;;
+	esac
+	role="$(_ark_hw_uci get equipe_dashboard.general.role 2>/dev/null || true)"
+	case "$role" in
+		ap|satellite|secondary) return 0 ;;
+	esac
+	dhcp_ig="$(_ark_hw_uci get dhcp.lan.ignore 2>/dev/null || echo '0')"
+	lan_gw="$(_ark_hw_uci get network.lan.gateway 2>/dev/null || true)"
+	[ "$dhcp_ig" = "1" ] && [ -n "$lan_gw" ] && return 0
+	return 1
+}
+
+# Ensures bridger never blacklists a bridged uplink port (e.g. "wan" inside br-lan on Dumb APs)
+ark_hw_bridger_ensure_uplink() {
+	local root_prefix="${ARK_ROOT:-}"
+	local br_cfg="${root_prefix}/etc/config/bridger"
+	[ -f "$br_cfg" ] || return 0
+	if [ -d "${root_prefix}/sys/class/net/br-lan/brif/wan" ] || \
+	   _ark_hw_uci show network 2>/dev/null | grep -qE "ports=.*'wan'"; then
+		if _ark_hw_uci get bridger.defaults.blacklist 2>/dev/null | grep -qw "wan"; then
+			_ark_hw_uci del_list bridger.defaults.blacklist="wan" >/dev/null 2>&1 || true
+			_ark_hw_uci commit bridger >/dev/null 2>&1 || true
+		fi
+	fi
+	return 0
+}
+
 # Distribute hardware IRQs (and NAPI kthreads on live systems) respecting multi-queue RSS NICs
 ark_hw_tune_irq_affinity() {
 	local cores="$1"
@@ -690,11 +743,32 @@ ark_hw_tune_irq_affinity() {
 		eth_alt_mask=8
 		wifi_mask=4
 		wifi_cpu=2
-	else
+	elif [ "$cores" -eq 3 ]; then
 		eth_mask=2
 		eth_alt_mask=2
-		wifi_mask=2
-		wifi_cpu=1
+		wifi_mask=4
+		wifi_cpu=2
+	else
+		# Dual-core (e.g., MediaTek MT7981 / IPQ5018 / x86 2-core):
+		# - Router mode with PPPoE or SQM keeps CPU0 dedicated to PPPoE/L3/CAKE (rps=1) and Eth+Wi-Fi on CPU1.
+		# - AP/Bridge mode (or non-PPPoE without SQM) splits Ethernet onto CPU0 and Wi-Fi onto CPU1
+		#   instead of leaving CPU0 completely idle while CPU1 saturates at 100%.
+		if _ark_hw_has_pppoe_or_sqm; then
+			eth_mask=2
+			eth_alt_mask=2
+			wifi_mask=2
+			wifi_cpu=1
+		elif [ "$wifi_active" -eq 1 ]; then
+			eth_mask=1
+			eth_alt_mask=1
+			wifi_mask=2
+			wifi_cpu=1
+		else
+			eth_mask=1
+			eth_alt_mask=2
+			wifi_mask=2
+			wifi_cpu=1
+		fi
 	fi
 
 	# Detect PCI BDFs of active USB Ethernet NICs (e.g. USB 2.5GbE r8152/ax88179 behind xhci_hcd)
@@ -1100,10 +1174,11 @@ ark_hw_tune_cpufreq() {
 #   ARK_WED_REBOOT_REQUIRED, ARK_WED_DEBUG_PRESENT,
 #   ARK_PPE_PRESENT, ARK_PPE_BOUND_FLOWS, ARK_PPE_UNBOUND_FLOWS,
 #   ARK_HW_OFFLOAD_ENABLED, ARK_SW_OFFLOAD_ENABLED, ARK_SQM_ACTIVE,
-#   ARK_WED_CONFLICT_SQM, ARK_WED_MISSING_HW_OFFLOAD
+#   ARK_WED_CONFLICT_SQM, ARK_WED_MISSING_HW_OFFLOAD,
+#   ARK_BRIDGER_INSTALLED, ARK_BRIDGER_ACTIVE, ARK_WED_MISSING_BRIDGER
 ark_hw_collect_offload_telemetry() {
 	local root_prefix="${ARK_ROOT:-}"
-	local mod ppe_dir bnd unb val cfg_hit=0
+	local mod ppe_dir bnd unb val cfg_hit=0 is_ap=0
 
 	ARK_WED_SUPPORTED=false
 	ARK_WED_RUNTIME_ENABLED=false
@@ -1118,6 +1193,9 @@ ark_hw_collect_offload_telemetry() {
 	ARK_SQM_ACTIVE=false
 	ARK_WED_CONFLICT_SQM=false
 	ARK_WED_MISSING_HW_OFFLOAD=false
+	ARK_BRIDGER_INSTALLED=false
+	ARK_BRIDGER_ACTIVE=false
+	ARK_WED_MISSING_BRIDGER=false
 
 	for mod in mt7915e mt7996e mt7921e; do
 		if [ -e "${root_prefix}/sys/module/${mod}/parameters/wed_enable" ]; then
@@ -1173,9 +1251,29 @@ ark_hw_collect_offload_telemetry() {
 		ARK_SQM_ACTIVE=true
 	fi
 
+	if [ -x "${root_prefix}/usr/sbin/bridger" ] || [ -f "${root_prefix}/etc/init.d/bridger" ]; then
+		ARK_BRIDGER_INSTALLED=true
+		if [ -z "$root_prefix" ]; then
+			if pidof bridger >/dev/null 2>&1 || pgrep -x bridger >/dev/null 2>&1; then
+				ARK_BRIDGER_ACTIVE=true
+			fi
+		else
+			if ls -1 "${root_prefix}/etc/rc.d"/S[0-9][0-9]bridger >/dev/null 2>&1 || [ -f "${root_prefix}/state/bridger_running" ]; then
+				ARK_BRIDGER_ACTIVE=true
+			fi
+		fi
+	fi
+
+	_ark_hw_is_ap_mode && is_ap=1
+
 	if [ "$ARK_WED_RUNTIME_ENABLED" = "true" ] || [ "$ARK_WED_CONFIGURED_ENABLED" = "true" ]; then
 		[ "$ARK_SQM_ACTIVE" = "true" ] && ARK_WED_CONFLICT_SQM=true
-		[ "$ARK_HW_OFFLOAD_ENABLED" != "true" ] && ARK_WED_MISSING_HW_OFFLOAD=true
+		if [ "$is_ap" -eq 1 ]; then
+			# In L2 Bridge/AP mode, bridger (not fw4 L3 flow_offloading_hw) drives PPE+WED
+			[ "$ARK_BRIDGER_ACTIVE" != "true" ] && ARK_WED_MISSING_BRIDGER=true
+		else
+			[ "$ARK_HW_OFFLOAD_ENABLED" != "true" ] && ARK_WED_MISSING_HW_OFFLOAD=true
+		fi
 	fi
 }
 

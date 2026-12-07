@@ -16319,3 +16319,33 @@ msgstr "SEM RÁDIO"
 
 msgid "Sem rádio Wi-Fi"
 msgstr "Sem rádio Wi-Fi"
+
+msgid "Acelerador Bridge MediaTek (bridger)"
+msgstr "Acelerador Bridge MediaTek (bridger)"
+
+msgid "Acelerador eBPF oficial do OpenWrt 23.05+ (~200 KB) que acopla a bridge L2 do Modo AP ao silício MediaTek PPE + WED, derrubando o uso de CPU em Wi-Fi de alta velocidade."
+msgstr "Acelerador eBPF oficial do OpenWrt 23.05+ (~200 KB) que acopla a bridge L2 do Modo AP ao silício MediaTek PPE + WED, derrubando o uso de CPU em Wi-Fi de alta velocidade."
+
+msgid "Ao desativar ou remover em Modo AP com WED ativo, a bridge volta a processar fluxos pela CPU e o upload pode engasgar — recomenda-se também desativar o WED se remover o bridger."
+msgstr "Ao desativar ou remover em Modo AP com WED ativo, a bridge volta a processar fluxos pela CPU e o upload pode engasgar — recomenda-se também desativar o WED se remover o bridger."
+
+msgid "Ativo (+ bridger na bridge L2) • Despacho direto PPE + WED no silício MediaTek Filogic, liberando os núcleos de CPU."
+msgstr "Ativo (+ bridger na bridge L2) • Despacho direto PPE + WED no silício MediaTek Filogic, liberando os núcleos de CPU."
+
+msgid "Modo AP com WED ativo: ative o serviço bridger para acelerar a bridge L2 sem engasgar o upload."
+msgstr "Modo AP com WED ativo: ative o serviço bridger para acelerar a bridge L2 sem engasgar o upload."
+
+msgid "Modo AP com WED ativo: instale o pacote bridger (~200 KB) para acoplar a bridge L2 ao PPE + WED."
+msgstr "Modo AP com WED ativo: instale o pacote bridger (~200 KB) para acoplar a bridge L2 ao PPE + WED."
+
+msgid "Ativar bridger"
+msgstr "Ativar bridger"
+
+msgid "Instalar bridger"
+msgstr "Instalar bridger"
+
+msgid "Aceleração de Hardware Wi-Fi (WED) configurada! Reinicie o roteador para aplicar no driver."
+msgstr "Aceleração de Hardware Wi-Fi (WED) configurada! Reinicie o roteador para aplicar no driver."
+
+msgid "Aceleração de Hardware Wi-Fi (WED) desativada na configuração. Reinicie o roteador para aplicar."
+msgstr "Aceleração de Hardware Wi-Fi (WED) desativada na configuração. Reinicie o roteador para aplicar."

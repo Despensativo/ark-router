@@ -1957,9 +1957,24 @@ EOF
 				[ -f "${mod_d}/$mod" ] && echo "$mod wed_enable=N" > "${mod_d}/$mod"
 			done
 		fi
+		local bridger_missing=0
 		if [ "$target_val" = "Y" ]; then
 			uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && sqm_conflict=1
-			[ "$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo '0')" != "1" ] && hw_offload_missing=1
+			if command -v ark_is_satellite_or_ap >/dev/null 2>&1 && ark_is_satellite_or_ap; then
+				if [ -x "${root_p}/usr/sbin/bridger" ] || [ -f "${root_p}/etc/init.d/bridger" ]; then
+					[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+					command -v ark_hw_bridger_ensure_uplink >/dev/null 2>&1 && ark_hw_bridger_ensure_uplink 2>/dev/null || true
+					command -v ark_clear_feature_user_disabled >/dev/null 2>&1 && ark_clear_feature_user_disabled bridger 2>/dev/null || true
+					if [ -z "$root_p" ] && [ -x /etc/init.d/bridger ]; then
+						/etc/init.d/bridger enable >/dev/null 2>&1 || true
+						/etc/init.d/bridger restart >/dev/null 2>&1 || true
+					fi
+				else
+					bridger_missing=1
+				fi
+			else
+				[ "$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo '0')" != "1" ] && hw_offload_missing=1
+			fi
 		fi
 		rm -f "${root_p}/tmp/ark-features.cache" "${root_p}/tmp/ark-router-features.json" "${root_p}/tmp/ark-hw-cache.json" "${root_p}/tmp/ark-hw-cache.ts"
 		if [ "$target_val" = "Y" ]; then
@@ -1968,8 +1983,9 @@ EOF
 			else
 				echo "enabled"
 			fi
-			[ "$sqm_conflict" -eq 1 ] && logger -t ark-wifi "WED habilitado no boot, porem SQM esta ativo (PPE/WED contornam SQM)."
-			[ "$hw_offload_missing" -eq 1 ] && logger -t ark-wifi "WED habilitado no boot, porem flow_offloading_hw=0 (WED exige Hardware Flow Offloading)."
+			[ "$sqm_conflict" -eq 1 ] && logger -t ark-wifi "WED habilitado no boot, porem SQM esta ativo (PPE/WED contornam SQM)." || true
+			[ "$hw_offload_missing" -eq 1 ] && logger -t ark-wifi "WED habilitado no boot, porem flow_offloading_hw=0 (WED exige Hardware Flow Offloading)." || true
+			[ "$bridger_missing" -eq 1 ] && logger -t ark-wifi "WED habilitado em modo AP sem o pacote bridger instalado (~200 KB); instale bridger para acelerar a bridge L2." || true
 		else
 			if [ "$reboot_needed" -eq 1 ]; then
 				echo "disabled_reboot_required"

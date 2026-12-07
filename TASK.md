@@ -1,3 +1,15 @@
+# ARK Router — Split IRQ Dual-Core AP/3-Core & Integração Nativa `bridger` (MediaTek WED L2)
+
+- **Data**: 07/12/2026
+- **Objetivo**: Corrigir a saturação de CPU única em APs Dual-Core (ex.: MT7981 / Cudy WR3000) e tri-core no `hw-tune.sh` (preservando `CPU0` livre para PPPoE/SQM em modo roteador) e integrar suporte nativo ao pacote oficial `bridger` (acelerador eBPF L2 para MediaTek WED em Modo AP no OpenWrt `>= 23.05`).
+- **Etapas**:
+  1. [x] Diagnóstico ao vivo (`192.168.73.1` Acer W6x + `192.168.73.10` Cudy WR3000): isolado gargalo IRQ Dual-Core (`CPU1` a 100% vs `CPU0` ocioso), confirmado AWDL no canal 116 vs canal 149 (iPhone `29 ms`, `831/429 Mbps`, `+1 ms` up) e provado ganho `12x` menos interrupções Wi-Fi com `WED v2 + bridger`.
+  2. [x] `root/usr/lib/ark/hw-tune.sh` & `ark-hardware-tune`: Split automático `CPU0=Ethernet` / `CPU1=Wi-Fi` para APs Dual-Core (sem PPPoE/SQM), `CPU2=Wi-Fi` em tri-core, `ark_hw_bridger_ensure_uplink()` (limpa `wan` da blacklist do `bridger` quando em `br-lan`) e telemetria `bridger_installed`/`bridger_active`/`wed_missing_bridger`.
+  3. [x] Backend, Doctor & Frontend: Registrado `bridger` em `common.sh`, `ezsetup.sh` (elegibilidade OpenWrt `>= 23.05` + MediaTek WED + Modo AP + flash livre), `wifi.sh`, `system_hardware_leds.sh`, `doctor.sh` (`Blindagem AP: WED + Bridger`), `src/core/constants.js`, `src/modules/render.js`, i18n triplo (`pt-br`/`en`/`es`) e bundle `overview.js`.
+  4. [x] Testes TDD (`tests/test_bridger_and_dualcore_ap.py` + `tests/test_hardware_tune.py`: `42/42 OK`), suíte local completa, `offline-review.sh --full`, empacotamento `.apk`/`.ipk` e deploy verificado ao vivo em `192.168.73.1` (Full) e `192.168.73.10` (Lite).
+
+---
+
 # ARK Router — Remediação Integral da Auditoria v2.2.31 (Ondas 0, 1, 2 e 3 — 242/242 P0s + P1 Eixos A1–A6)
 
 - **Data**: 06/12/2026

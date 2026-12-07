@@ -472,6 +472,7 @@ EOF
 	fi
 	command -v ark_sync_priority_devices_nft >/dev/null 2>&1 && ark_sync_priority_devices_nft 2>/dev/null || true
 	command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload 2>/dev/null || true
+	command -v ark_hw_bridger_ensure_uplink >/dev/null 2>&1 && ark_hw_bridger_ensure_uplink 2>/dev/null || true
 
 	# Autolimpeza e blindagem contra prefixos IPv6 antigos presos na br-lan
 	if [ -f /usr/lib/ark/common.sh ]; then

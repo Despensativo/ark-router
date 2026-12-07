@@ -442,6 +442,7 @@ installed() {
 		zerotier) _feat_key="zerotier" ;;
 		wireguard|wireguard-tools|luci-proto-wireguard) _feat_key="wireguard" ;;
 		irqbalance) _feat_key="irqbalance" ;;
+		bridger) _feat_key="bridger" ;;
 		speedify|luci-app-speedify) _feat_key="speedify" ;;
 		adblock|luci-app-adblock|adguardhome) _feat_key="adblock" ;;
 		usteer|luci-app-usteer) _feat_key="usteer" ;;
@@ -472,6 +473,7 @@ installed() {
 		zerotier) ([ -x "${ARK_ROOT}/usr/sbin/zerotier-one" ] || [ -f "${ARK_ROOT}/etc/init.d/zerotier" ] || [ -x /usr/sbin/zerotier-one ] || [ -f /etc/init.d/zerotier ]) && return 0 ;;
 		wireguard|wireguard-tools) ([ -x "${ARK_ROOT}/usr/bin/wg" ] || [ -x /usr/bin/wg ] || [ -f /lib/netifd/proto/wireguard.sh ]) && return 0 ;;
 		irqbalance) ([ -x "${ARK_ROOT}/usr/sbin/irqbalance" ] || [ -f "${ARK_ROOT}/etc/init.d/irqbalance" ] || [ -x /usr/sbin/irqbalance ] || [ -f /etc/init.d/irqbalance ]) && return 0 ;;
+		bridger) ([ -x "${ARK_ROOT}/usr/sbin/bridger" ] || [ -f "${ARK_ROOT}/etc/init.d/bridger" ] || [ -x /usr/sbin/bridger ] || [ -f /etc/init.d/bridger ]) && return 0 ;;
 		speedify) ([ -x "${ARK_ROOT}/usr/share/speedify/speedify" ] || [ -x /usr/share/speedify/speedify ] || [ -x /usr/bin/speedify ] || [ -x /tmp/speedify/speedify ]) && return 0 ;;
 		luci-app-speedify) ([ -f /usr/share/luci/menu.d/luci-app-speedify.json ] || [ -f /usr/lib/lua/luci/controller/speedify.lua ]) && return 0 ;;
 		history) ([ -x "${ARK_ROOT}/usr/sbin/equipe-traffic-history" ] || [ -f "${ARK_ROOT}/etc/init.d/equipe-traffic-history" ] || [ -f "${ARK_ROOT}/tmp/equipe-traffic-history.csv" ] || [ -x /usr/sbin/equipe-traffic-history ] || [ -f /etc/init.d/equipe-traffic-history ]) && return 0 ;;
@@ -511,6 +513,7 @@ running() {
 		upnp) pidof miniupnpd >/dev/null 2>&1 ;;
 		usteer) pidof usteerd >/dev/null 2>&1 ;;
 		irqbalance) pidof irqbalance >/dev/null 2>&1 ;;
+		bridger) pidof bridger >/dev/null 2>&1 || pgrep -x bridger >/dev/null 2>&1 ;;
 		nlbwmon) pidof nlbwmon >/dev/null 2>&1 ;;
 		ksmbd|ksmbd-server) pidof ksmbd.mountd >/dev/null 2>&1 || pgrep -x ksmbd.mountd >/dev/null 2>&1 || _ark_init_status_running ksmbd ;;
 		wol|etherwake) installed wol ;;
@@ -628,6 +631,10 @@ ark_feature_policy_drifted() {
 			running irqbalance && return 0
 			ark_is_init_enabled irqbalance && return 0
 			;;
+		bridger)
+			running bridger && return 0
+			ark_is_init_enabled bridger && return 0
+			;;
 		zram)
 			if grep -q zram /proc/swaps 2>/dev/null || grep -q zram "${ARK_ROOT}/proc/swaps" 2>/dev/null; then
 				return 0
@@ -663,7 +670,7 @@ ark_feature_policy_drifted() {
 
 ark_get_drifted_features() {
 	local key drifted=""
-	for key in hardware_tune firewall_guard history autowan clock_preserver safe_shutdown sqm mwan3 nlbwmon upnp adblock wireguard zerotier speedify usteer irqbalance zram ksmbd wol htop; do
+	for key in hardware_tune firewall_guard history autowan clock_preserver safe_shutdown sqm mwan3 nlbwmon upnp adblock wireguard zerotier speedify usteer irqbalance bridger zram ksmbd wol htop; do
 		if ark_feature_policy_drifted "$key"; then
 			if [ -z "$drifted" ]; then
 				drifted="$key"
@@ -706,7 +713,7 @@ ark_ensure_adguardhome_circuit_breaker() {
 
 _ark_feature_init_scripts() {
 	case "$1" in
-		sqm|mwan3|nlbwmon|zerotier|usteer|irqbalance|zram|ksmbd) echo "$1" ;;
+		sqm|mwan3|nlbwmon|zerotier|usteer|irqbalance|bridger|zram|ksmbd) echo "$1" ;;
 		upnp) echo "miniupnpd" ;;
 		adblock) echo "adblock adguardhome" ;;
 		speedify) echo "ark-speedify speedify" ;;

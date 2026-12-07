@@ -867,6 +867,32 @@ ark_doctor_audit() {
 		else
 			add_check "Blindagem AP: Multi-WAN" "OK" "Multi-WAN inativo no Ponto de Acesso (AP) (ponte L2 direta)."
 		fi
+
+		# 8c2. Aceleração MediaTek WED em Modo AP exige bridger (OpenWrt 23.05+)
+		[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+		if command -v ark_hw_collect_offload_telemetry >/dev/null 2>&1; then
+			ark_hw_collect_offload_telemetry
+			if [ "${ARK_WED_SUPPORTED:-false}" = "true" ] && { [ "${ARK_WED_RUNTIME_ENABLED:-false}" = "true" ] || [ "${ARK_WED_CONFIGURED_ENABLED:-false}" = "true" ]; }; then
+				if [ "${ARK_BRIDGER_ACTIVE:-false}" = "true" ]; then
+					add_check "Blindagem AP: WED + Bridger" "OK" "MediaTek WED ativo com acelerador bridger operacional na bridge L2 (PPE + WED acelerando Wi-Fi sem sobrecarregar a CPU)."
+				elif [ "${ARK_BRIDGER_INSTALLED:-false}" = "true" ]; then
+					if [ "$auto_fix" = 1 ]; then
+						command -v ark_hw_bridger_ensure_uplink >/dev/null 2>&1 && ark_hw_bridger_ensure_uplink 2>/dev/null || true
+						command -v ark_clear_feature_user_disabled >/dev/null 2>&1 && ark_clear_feature_user_disabled bridger 2>/dev/null || true
+						if [ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/bridger ]; then
+							/etc/init.d/bridger enable >/dev/null 2>&1 || true
+							/etc/init.d/bridger restart >/dev/null 2>&1 || true
+						fi
+						fixes_applied=$((fixes_applied + 1))
+						add_check "Blindagem AP: WED + Bridger" "FIXED" "Servico bridger reativado no Ponto de Acesso para acompanhar o MediaTek WED na bridge L2."
+					else
+						add_check "Blindagem AP: WED + Bridger" "WARN" "MediaTek WED ativo em modo AP, mas o servico bridger esta parado. Ative o bridger na Central de Recursos para evitar queda ou travamento de upload."
+					fi
+				else
+					add_check "Blindagem AP: WED + Bridger" "WARN" "MediaTek WED ativo em modo AP sem o pacote bridger (~200 KB). Sem bridger, a bridge L2 nao descarrega para o PPE e pode engasgar o upload — instale bridger na Central de Recursos (OpenWrt 23.05+) ou desative o WED."
+				fi
+			fi
+		fi
 	fi
 
 	# 8d. Proteção Multicast (IGMP Snooping) — Universal (Master e AP, DSA config device e Legado type=bridge)

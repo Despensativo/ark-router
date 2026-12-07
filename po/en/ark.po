@@ -16430,3 +16430,33 @@ msgstr "NO RADIO"
 
 msgid "Sem rádio Wi-Fi"
 msgstr "No Wi-Fi radio"
+
+msgid "Acelerador Bridge MediaTek (bridger)"
+msgstr "MediaTek Bridge Accelerator (bridger)"
+
+msgid "Acelerador eBPF oficial do OpenWrt 23.05+ (~200 KB) que acopla a bridge L2 do Modo AP ao silício MediaTek PPE + WED, derrubando o uso de CPU em Wi-Fi de alta velocidade."
+msgstr "Official OpenWrt 23.05+ eBPF accelerator (~200 KB) that couples the AP Mode L2 bridge to MediaTek PPE + WED silicon, drastically lowering CPU usage during high-speed Wi-Fi."
+
+msgid "Ao desativar ou remover em Modo AP com WED ativo, a bridge volta a processar fluxos pela CPU e o upload pode engasgar — recomenda-se também desativar o WED se remover o bridger."
+msgstr "When disabled or removed in AP Mode with WED active, the bridge falls back to CPU processing and upload may stall — disabling WED is also recommended if removing bridger."
+
+msgid "Ativo (+ bridger na bridge L2) • Despacho direto PPE + WED no silício MediaTek Filogic, liberando os núcleos de CPU."
+msgstr "Active (+ bridger on L2 bridge) • Direct PPE + WED dispatch on MediaTek Filogic silicon, freeing CPU cores."
+
+msgid "Modo AP com WED ativo: ative o serviço bridger para acelerar a bridge L2 sem engasgar o upload."
+msgstr "AP Mode with WED active: enable the bridger service to accelerate the L2 bridge without stalling uploads."
+
+msgid "Modo AP com WED ativo: instale o pacote bridger (~200 KB) para acoplar a bridge L2 ao PPE + WED."
+msgstr "AP Mode with WED active: install the bridger package (~200 KB) to couple the L2 bridge to PPE + WED."
+
+msgid "Ativar bridger"
+msgstr "Enable bridger"
+
+msgid "Instalar bridger"
+msgstr "Install bridger"
+
+msgid "Aceleração de Hardware Wi-Fi (WED) configurada! Reinicie o roteador para aplicar no driver."
+msgstr "Wi-Fi Hardware Acceleration (WED) configured! Reboot the router to apply in the driver."
+
+msgid "Aceleração de Hardware Wi-Fi (WED) desativada na configuração. Reinicie o roteador para aplicar."
+msgstr "Wi-Fi Hardware Acceleration (WED) disabled in config. Reboot the router to apply."

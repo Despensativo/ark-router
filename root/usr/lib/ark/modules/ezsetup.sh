@@ -33,6 +33,7 @@ feature_package() {
 		wireguard) printf 'wireguard-tools' ;;
 		adblock) printf 'adblock' ;;
 		irqbalance) printf irqbalance ;;
+		bridger) printf bridger ;;
 		usteer) printf usteer ;;
 		htop) printf htop ;;
 		zram) printf kmod-zram ;;
@@ -278,6 +279,7 @@ feature_active() {
 		zerotier) pidof zerotier-one >/dev/null 2>&1 && [ "$(uci -q get zerotier.global.enabled)" = 1 ] ;;
 		wireguard) [ -d /sys/class/net/wg0 ] || [ -d /sys/class/net/wgclient ] || [ -d "${ARK_ROOT}/sys/class/net/wg0" ] || (command -v wg >/dev/null 2>&1 && [ -n "$(wg show interfaces 2>/dev/null)" ]) ;;
 		irqbalance) pidof irqbalance >/dev/null 2>&1 || { [ -x /etc/init.d/irqbalance ] && /etc/init.d/irqbalance enabled >/dev/null 2>&1; } ;;
+		bridger) pidof bridger >/dev/null 2>&1 || pgrep -x bridger >/dev/null 2>&1 || [ -f "${ARK_ROOT}/state/bridger_running" ] || { [ -x "${ARK_ROOT}/etc/init.d/bridger" ] && ark_is_init_enabled bridger; } ;;
 		usteer) pidof usteerd >/dev/null 2>&1 || [ "$(uci -q get equipe_dashboard.wifi.usteer_enabled)" = "1" ] || { [ -x /etc/init.d/usteer ] && /etc/init.d/usteer enabled >/dev/null 2>&1; } ;;
 		htop) pidof htop >/dev/null 2>&1 || [ -x /usr/bin/htop ] || [ -x /usr/sbin/htop ] ;;
 		ksmbd) running ksmbd ;;
@@ -419,6 +421,22 @@ ark_feature_toggle_internal() {
 		irqbalance)
 			handle_sqm irqbalance-toggle "$desired" >/dev/null 2>&1 || true
 			;;
+		bridger)
+			if [ "$desired" = "1" ]; then
+				[ -f "${ARK_LIB_DIR}/hw-tune.sh" ] && . "${ARK_LIB_DIR}/hw-tune.sh" 2>/dev/null || true
+				command -v ark_hw_bridger_ensure_uplink >/dev/null 2>&1 && ark_hw_bridger_ensure_uplink 2>/dev/null || true
+				if [ -x "${ARK_ROOT}/etc/init.d/bridger" ]; then
+					"${ARK_ROOT}/etc/init.d/bridger" enable >/dev/null 2>&1 || true
+					"${ARK_ROOT}/etc/init.d/bridger" restart >/dev/null 2>&1 || true
+				fi
+			else
+				if [ -x "${ARK_ROOT}/etc/init.d/bridger" ]; then
+					"${ARK_ROOT}/etc/init.d/bridger" stop >/dev/null 2>&1 || true
+					"${ARK_ROOT}/etc/init.d/bridger" disable >/dev/null 2>&1 || true
+				fi
+			fi
+			rm -f "${ARK_ROOT:-}/tmp/ark-hw-cache.json" "${ARK_ROOT:-}/tmp/ark-hw-cache.ts" 2>/dev/null || true
+			;;
 		zram)
 			handle_system zram-toggle "$desired" >/dev/null 2>&1 || true
 			;;
@@ -446,6 +464,7 @@ ark_feature_remove_internal() {
 		speedify) pkgs="luci-app-speedify speedify" ;;
 		usteer) pkgs="luci-app-usteer usteer" ;;
 		irqbalance) pkgs="irqbalance" ;;
+		bridger) pkgs="bridger" ;;
 		zram) pkgs="zram-swap" ;;
 		ksmbd) pkgs="luci-app-ksmbd ksmbd-server ksmbd-utils" ;;
 		wol) pkgs="luci-app-wol etherwake" ;;
@@ -505,7 +524,7 @@ ark_feature_remove_internal() {
 
 ark_enforce_saved_feature_policies() {
 	local key
-	for key in hardware_tune firewall_guard history autowan clock_preserver safe_shutdown sqm mwan3 nlbwmon upnp adblock wireguard zerotier speedify usteer irqbalance zram ksmbd wol htop; do
+	for key in hardware_tune firewall_guard history autowan clock_preserver safe_shutdown sqm mwan3 nlbwmon upnp adblock wireguard zerotier speedify usteer irqbalance bridger zram ksmbd wol htop; do
 		if [ "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "equipe_dashboard.${key}.user_disabled" 2>/dev/null)" = "1" ] || \
 		   [ "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "equipe_dashboard.${key}.user_removed" 2>/dev/null)" = "1" ]; then
 			if command -v ark_feature_policy_drifted >/dev/null 2>&1; then
@@ -2256,7 +2275,7 @@ handle_ezsetup() {
 		fi
 		if grep -qE 'Supported Channel Width: 160 MHz|HE160|VHT160|EHT160' "$iw_cache" 2>/dev/null || grep -qE '160' "${ARK_ROOT:-}/etc/config/wireless" 2>/dev/null; then wifi_160=true; fi
 		if grep -qE 'Band 4:|Band 6GHz|/6GHz|5955 MHz' "$iw_cache" 2>/dev/null || grep -qE "band=['\"]?6g['\"]?|band=['\"]?3['\"]?" "${ARK_ROOT:-}/etc/config/wireless" 2>/dev/null; then wifi_6g=true; fi
-		owrt_ver="$(grep 'DISTRIB_RELEASE' /etc/openwrt_release 2>/dev/null | cut -d"'" -f2 || echo '')"
+		owrt_ver="$(grep 'DISTRIB_RELEASE' "${ARK_ROOT:-}/etc/openwrt_release" 2>/dev/null | cut -d"'" -f2 || grep 'DISTRIB_RELEASE' /etc/openwrt_release 2>/dev/null | cut -d"'" -f2 || echo '')"
 		is_legacy_owrt=false
 		case "$owrt_ver" in
 			19.*|18.*) is_legacy_owrt=true ;;
@@ -2372,6 +2391,30 @@ handle_ezsetup() {
 		fi
 		wol_installable=true; wol_reason=""
 
+		# MediaTek WED + Bridge L2 accelerator (bridger): supported on OpenWrt >= 23.05
+		bridger_installable=false; bridger_reason=""
+		bridger_owrt_ok=0
+		case "$owrt_ver" in
+			23.*|24.*|25.*|26.*|27.*|28.*|29.*|3[0-9].*|SNAPSHOT*|snapshot*) bridger_owrt_ok=1 ;;
+		esac
+		bridger_wed_hw=0
+		for _bmod in mt7915e mt7996e mt7921e; do
+			[ -e "${ARK_ROOT:-}/sys/module/${_bmod}/parameters/wed_enable" ] && bridger_wed_hw=1
+		done
+		detect_hardware_silicon_profile
+		[ "${silicon_wed_capable:-0}" = "1" ] && bridger_wed_hw=1
+		if [ "$bridger_owrt_ok" -ne 1 ]; then
+			bridger_reason="Requer OpenWrt 23.05 ou superior (23.05 / 24.10 / 25.12+) com suporte a eBPF/tc flower."
+		elif [ "$bridger_wed_hw" -ne 1 ]; then
+			bridger_reason="Exclusivo para hardware MediaTek com acelerador Wi-Fi WED (MT7622 / Filogic MT7981 / MT7986 / MT7988 / MT7996)."
+		elif ! ark_is_satellite_or_ap; then
+			bridger_reason="Exclusivo para Modo Ponto de Acesso (AP/Bridge). No Roteador Mestre, o Hardware Flow Offloading do firewall já acelera o WED."
+		elif [ "$root_avail_kb" -lt 400 ] 2>/dev/null; then
+			bridger_reason="Espaço insuficiente na Flash: bridger e módulos eBPF exigem ~400 KB livres (disponível: ${root_avail_kb} KB)."
+		else
+			bridger_installable=true
+		fi
+
 		dev_mode_bool=false; [ "$(uci -q get equipe_dashboard.main.dev_mode 2>/dev/null || printf 0)" = 1 ] && dev_mode_bool=true
 		show_uninst_bool=false; [ "$(uci -q get equipe_dashboard.main.show_uninstalled_menus 2>/dev/null || printf 0)" = 1 ] && show_uninst_bool=true
 		printf '{"language":"%s","title":"%s","operation_profile":"%s","network_mode":"%s","package_manager":"%s","current_theme":"%s","available_themes":[%s],"theme_customized":%s,"user_theme":"%s","ping_target":"%s","ping_custom_ip":"%s","dev_mode":%s,"show_uninstalled_menus":%s,"appearance":{"mode":"%s","primary":"%s","secondary":"%s"},"features":{' "$(ark_language)" "$(json_escape "$title")" "$(json_escape "$operation_profile")" "$network_mode" "$manager" "$(json_escape "$current_theme")" "$avail_themes" "$(bool $((theme_customized == 1)))" "$(json_escape "$user_theme")" "$(json_escape "$ping_target")" "$(json_escape "$ping_custom_ip")" "$dev_mode_bool" "$show_uninst_bool" "$appearance" "$primary" "$secondary"
@@ -2393,6 +2436,7 @@ handle_ezsetup() {
 		feature_json wireguard wireguard-tools "$wireguard_installable" "$wireguard_reason"; printf ','
 		feature_json adblock adblock "$adblock_installable" "$adblock_reason"
 		printf ','; feature_json irqbalance irqbalance "$irq_installable" "$irq_reason"
+		printf ','; feature_json bridger bridger "$bridger_installable" "$bridger_reason"
 		printf ','; feature_json usteer usteer "$usteer_installable" "$usteer_reason"
 		printf ','; feature_json htop htop "$htop_installable" "$htop_reason"
 		printf ','; feature_json zram kmod-zram true
@@ -2808,6 +2852,14 @@ handle_ezsetup() {
 				[ -x /etc/init.d/irqbalance ] && { /etc/init.d/irqbalance enable >/dev/null 2>&1 || true; /etc/init.d/irqbalance restart >/dev/null 2>&1 || true; }
 				echo done >"$status"; echo installed; exit 0
 			fi
+		elif [ "$key" = bridger ]; then
+			if installed "$package"; then
+				[ -f "${ARK_LIB_DIR}/hw-tune.sh" ] && . "${ARK_LIB_DIR}/hw-tune.sh" 2>/dev/null || true
+				command -v ark_hw_bridger_ensure_uplink >/dev/null 2>&1 && ark_hw_bridger_ensure_uplink 2>/dev/null || true
+				[ -x /etc/init.d/bridger ] && { /etc/init.d/bridger enable >/dev/null 2>&1 || true; /etc/init.d/bridger restart >/dev/null 2>&1 || true; }
+				rm -f "${ARK_ROOT:-}/tmp/ark-hw-cache.json" "${ARK_ROOT:-}/tmp/ark-hw-cache.ts" 2>/dev/null || true
+				echo done >"$status"; echo installed; exit 0
+			fi
 		elif [ "$key" = zram ]; then
 			if [ -b /dev/zram0 ] || [ -f "/lib/modules/$(uname -r 2>/dev/null)/zram.ko" ] || modprobe zram num_devices=1 >/dev/null 2>&1; then
 				echo done >"$status"; echo installed; exit 0
@@ -2908,6 +2960,12 @@ handle_ezsetup() {
 			elif [ "$key" = irqbalance ] && [ -x /etc/init.d/irqbalance ]; then
 				/etc/init.d/irqbalance enable >/dev/null 2>&1 || true
 				/etc/init.d/irqbalance restart >/dev/null 2>&1 || true
+			elif [ "$key" = bridger ] && [ -x /etc/init.d/bridger ]; then
+				[ -f "${ARK_LIB_DIR}/hw-tune.sh" ] && . "${ARK_LIB_DIR}/hw-tune.sh" 2>/dev/null || true
+				command -v ark_hw_bridger_ensure_uplink >/dev/null 2>&1 && ark_hw_bridger_ensure_uplink 2>/dev/null || true
+				/etc/init.d/bridger enable >/dev/null 2>&1 || true
+				/etc/init.d/bridger restart >/dev/null 2>&1 || true
+				rm -f "${ARK_ROOT:-}/tmp/ark-hw-cache.json" "${ARK_ROOT:-}/tmp/ark-hw-cache.ts" 2>/dev/null || true
 			fi
 			rm -f "$pid_file" "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 			[ "$ok" = 1 ] && echo done >"$status" || echo error >"$status"

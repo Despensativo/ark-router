@@ -177,6 +177,7 @@ const FEATURE_META={
 	wol:{name:'Wake-on-LAN (Ligar PC Remotamente)',description:'Dispara pacotes mágicos (Magic Packet IEEE 802.3) pela rede cabeada para acordar computadores, servidores e NAS desligados ou em suspensão.',recommended:true,canToggle:true,canRemove:true,cautionNote:'Utilitário sob demanda (etherwake ~30 KB). Ao desativar ou remover, mantém sua lista de computadores salvos intacta.'},
 	usteer:{name:'Assistente de Roaming (usteer)',description:'Orquestra troca rápida de sinal (AP Steering) e Band Steering entre múltiplos roteadores e bandas Wi-Fi.',recommended:true,canToggle:true,canRemove:true,cautionNote:'Ao desativar ou remover, encerra o daemon usteer mantendo o Roaming Rápido 802.11k/v/r nativo do hostapd intacto.'},
 	irqbalance:{name:'IRQ Balance',description:'Distribui interrupções de hardware entre os núcleos do processador para manter Wi‑Fi, rede e CPU mais responsivos.',canToggle:true,canRemove:true,cautionNote:'Ao desativar ou remover, encerra o balanceador por software e mantém o escalonamento SMP/RPS padrão do kernel.'},
+	bridger:{name:'Acelerador Bridge MediaTek (bridger)',description:'Acelerador eBPF oficial do OpenWrt 23.05+ (~200 KB) que acopla a bridge L2 do Modo AP ao silício MediaTek PPE + WED, derrubando o uso de CPU em Wi-Fi de alta velocidade.',recommended:true,canToggle:true,canRemove:true,cautionNote:'Ao desativar ou remover em Modo AP com WED ativo, a bridge volta a processar fluxos pela CPU e o upload pode engasgar — recomenda-se também desativar o WED se remover o bridger.'},
 	zram:{name:'Compressão de Memória (ZRAM)',description:'Compacta a memória RAM em tempo real com LZ4, multiplicando a capacidade útil em roteadores com 256 MB ou menos.',canToggle:true,canRemove:true,cautionNote:'Ao desativar ou remover, migra páginas comprimidas de volta para a RAM física (swapoff /dev/zram0) com verificação prévia anti-OOM.'},
 	htop:{name:'Gerenciador de Processos (htop)',description:'Monitor interativo avançado em tempo real via terminal (SSH) com suporte a cores e uso do mouse.',canToggle:false,canRemove:true,cautionNote:'Utilitário de diagnóstico em terminal SSH. Pode ser removido a qualquer momento para liberar espaço na Flash.'},
 	hardware_tune:{name:'Calibração de Silício & Sysctl (ARK Tune)',description:'Serviço nativo do ARK Router que ajusta buffers TCP/UDP, conntrack, escalonamento RPS/XPS e filas NAPI conforme a RAM e CPU do roteador.',nativeDaemon:true,canToggle:true,canRemove:false,cautionNote:'Ao desativar, reverte os parâmetros sysctl de rede e conntrack para os padrões conservadores de fábrica do OpenWrt e lembra sua escolha após atualizações.'},
@@ -29464,14 +29465,38 @@ const renderMethods = {
 
 				const hwAccelControl = (function(){
 					if (isWedSupported) {
+						const offloadInfo = (hw && hw.offload) || {};
+						const bridgerFeat = (self.feature && self.feature('bridger')) || {};
+						const bridgerInstalled = !!(offloadInfo.bridger_installed || bridgerFeat.installed);
+						const bridgerActive = !!(offloadInfo.bridger_active || bridgerFeat.active);
+						const wedActiveText = (isApNode && bridgerActive)
+							? _t('Ativo (+ bridger na bridge L2) • Despacho direto PPE + WED no silício MediaTek Filogic, liberando os núcleos de CPU.')
+							: _t('Ativo • Despacho direto de pacotes Wi-Fi via DMA/PPE no hardware MediaTek Filogic, liberando os núcleos de CPU.');
+						const wedOffText = _t('Desativado • Pacotes Wi-Fi processados pelas filas de software da CPU.');
+						const apBridgerHint = (isApNode && isWedEnabled && !bridgerActive && (bridgerInstalled || bridgerFeat.installable))
+							? E('div', { style: 'margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+								E('small', { style: 'color:#f59e0b;font-weight:600;' }, [
+									bridgerInstalled
+										? _t('Modo AP com WED ativo: ative o serviço bridger para acelerar a bridge L2 sem engasgar o upload.')
+										: _t('Modo AP com WED ativo: instale o pacote bridger (~200 KB) para acoplar a bridge L2 ao PPE + WED.')
+								]),
+								E('button', {
+									type: 'button',
+									class: 'ex-mini-button',
+									'click': L.bind(function() {
+										if (bridgerInstalled) self.toggleFeatureState('bridger', true);
+										else self.installFeature('bridger');
+									}, self)
+								}, [bridgerInstalled ? _t('Ativar bridger') : _t('Instalar bridger')])
+							])
+							: '';
 						return E('div',{class:'ex-channel-mode-control'},[
 							E('div',{},[
-								E('strong',{},['Aceleração de Hardware Wi-Fi (MediaTek WED)']),
+								E('strong',{},[_t('Aceleração de Hardware Wi-Fi (MediaTek WED)')]),
 								E('small',{id:'ex-wed-mode-summary',class:'ex-muted'},[
-									isWedEnabled
-										? 'Ativo • Despacho direto de pacotes Wi-Fi via DMA/PPE no hardware MediaTek Filogic, liberando os núcleos de CPU.'
-										: 'Desativado • Pacotes Wi-Fi processados pelas filas de software da CPU.'
-								])
+									isWedEnabled ? wedActiveText : wedOffText
+								]),
+								apBridgerHint
 							]),
 							E('label',{class:'ex-switch'},[
 								E('input',{
@@ -29484,27 +29509,29 @@ const renderMethods = {
 										const enable = chk.checked;
 										chk.disabled = true;
 										const summary = document.getElementById('ex-wed-mode-summary');
-										if (summary) summary.textContent = 'Aplicando alteração…';
+										if (summary) summary.textContent = _t('Aplicando alteração…');
 										fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-wed-toggle', enable ? '1' : '0'])
 										.then(L.bind(function(r){
 											chk.disabled = false;
-											if (r.code) throw new Error(r.stderr || 'Falha ao alterar aceleração WED');
+											if (r.code) throw new Error(r.stderr || _t('Falha ao alterar aceleração WED'));
+											const out = String(r.stdout || '').trim();
+											const needsReboot = out.indexOf('reboot_required') !== -1;
 											if (self.capabilities && self.capabilities.hardware) self.capabilities.hardware.wifi_wed_enabled = enable;
 											if (self.currentData && self.currentData.hardwareInfo) {
 												self.currentData.hardwareInfo.wifi_wed_enabled = enable;
 												if (self.currentData.hardwareInfo.wifi) self.currentData.hardwareInfo.wifi.wifi_wed_enabled = enable;
 											}
-											if (summary) summary.textContent = enable
-												? 'Ativo • Despacho direto de pacotes Wi-Fi via DMA/PPE no hardware MediaTek Filogic, liberando os núcleos de CPU.'
-												: 'Desativado • Pacotes Wi-Fi processados pelas filas de software da CPU.';
-											ui.addNotification(null, E('p', {}, [enable ? 'Aceleração de Hardware Wi-Fi (WED) ativada!' : 'Aceleração de Hardware Wi-Fi (WED) desativada.']), 'info');
+											if (summary) summary.textContent = enable ? wedActiveText : wedOffText;
+											ui.addNotification(null, E('p', {}, [
+												enable
+													? (needsReboot ? _t('Aceleração de Hardware Wi-Fi (WED) configurada! Reinicie o roteador para aplicar no driver.') : _t('Aceleração de Hardware Wi-Fi (WED) ativada!'))
+													: (needsReboot ? _t('Aceleração de Hardware Wi-Fi (WED) desativada na configuração. Reinicie o roteador para aplicar.') : _t('Aceleração de Hardware Wi-Fi (WED) desativada.'))
+											]), 'info');
 										}, self))
 										.catch(function(e){
 											chk.disabled = false;
 											chk.checked = !enable;
-											if (summary) summary.textContent = (!enable)
-												? 'Ativo • Despacho direto de pacotes Wi-Fi via DMA/PPE no hardware MediaTek Filogic, liberando os núcleos de CPU.'
-												: 'Desativado • Pacotes Wi-Fi processados pelas filas de software da CPU.';
+											if (summary) summary.textContent = (!enable) ? wedActiveText : wedOffText;
 											ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 										});
 									}, self)

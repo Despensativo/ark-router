@@ -1781,10 +1781,14 @@ get_system_hardware_info_raw() {
 		wed_debug_present="$ARK_WED_DEBUG_PRESENT"
 		wed_conflict_sqm="$ARK_WED_CONFLICT_SQM"
 		wed_missing_hw_offload="$ARK_WED_MISSING_HW_OFFLOAD"
+		bridger_installed="${ARK_BRIDGER_INSTALLED:-false}"
+		bridger_active="${ARK_BRIDGER_ACTIVE:-false}"
+		wed_missing_bridger="${ARK_WED_MISSING_BRIDGER:-false}"
 	else
 		wifi_wed_supported=false; wifi_wed_enabled=false; wifi_wed_configured=false; wifi_wed_reboot_required=false
 		ppe_present=false; ppe_bound_flows=0; ppe_unbound_flows=0
 		wed_debug_present=false; wed_conflict_sqm=false; wed_missing_hw_offload=false
+		bridger_installed=false; bridger_active=false; wed_missing_bridger=false
 		for mod in mt7915e mt7996e mt7921e; do
 			if [ -e "/sys/module/$mod/parameters/wed_enable" ]; then
 				wifi_wed_supported=true
@@ -1835,8 +1839,8 @@ get_system_hardware_info_raw() {
 	printf '"wifi":{"wifi_be":%s,"wifi_ax":%s,"wifi_ac":%s,"wifi_n":%s,"wifi_320":%s,"wifi_160":%s,"wifi_6g":%s,"wifi_wed_supported":%s,"wifi_wed_enabled":%s,"wifi_wed_configured":%s,"wifi_wed_reboot_required":%s},' \
 		"$wifi_be" "$wifi_ax" "$wifi_ac" "$wifi_n" "$wifi_320" "$wifi_160" "$wifi_6g" "$wifi_wed_supported" "$wifi_wed_enabled" "$wifi_wed_configured" "$wifi_wed_reboot_required"
 
-	printf '"offload":{"ppe_present":%s,"ppe_bound_flows":%s,"ppe_unbound_flows":%s,"wed_supported":%s,"wed_runtime_enabled":%s,"wed_configured_enabled":%s,"wed_reboot_required":%s,"wed_debug_present":%s,"wed_conflict_sqm":%s,"wed_missing_hw_offload":%s},' \
-		"$ppe_present" "$ppe_bound_flows" "$ppe_unbound_flows" "$wifi_wed_supported" "$wifi_wed_enabled" "$wifi_wed_configured" "$wifi_wed_reboot_required" "$wed_debug_present" "$wed_conflict_sqm" "$wed_missing_hw_offload"
+	printf '"offload":{"ppe_present":%s,"ppe_bound_flows":%s,"ppe_unbound_flows":%s,"wed_supported":%s,"wed_runtime_enabled":%s,"wed_configured_enabled":%s,"wed_reboot_required":%s,"wed_debug_present":%s,"wed_conflict_sqm":%s,"wed_missing_hw_offload":%s,"bridger_installed":%s,"bridger_active":%s,"wed_missing_bridger":%s},' \
+		"$ppe_present" "$ppe_bound_flows" "$ppe_unbound_flows" "$wifi_wed_supported" "$wifi_wed_enabled" "$wifi_wed_configured" "$wifi_wed_reboot_required" "$wed_debug_present" "$wed_conflict_sqm" "$wed_missing_hw_offload" "$bridger_installed" "$bridger_active" "$wed_missing_bridger"
 
 	# Thermal Profile & Dynamic Sensor Trip Points
 	default_warn_c=75

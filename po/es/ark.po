@@ -16430,3 +16430,33 @@ msgstr "SIN RADIO"
 
 msgid "Sem rádio Wi-Fi"
 msgstr "Sin radio Wi-Fi"
+
+msgid "Acelerador Bridge MediaTek (bridger)"
+msgstr "Acelerador Bridge MediaTek (bridger)"
+
+msgid "Acelerador eBPF oficial do OpenWrt 23.05+ (~200 KB) que acopla a bridge L2 do Modo AP ao silício MediaTek PPE + WED, derrubando o uso de CPU em Wi-Fi de alta velocidade."
+msgstr "Acelerador eBPF oficial de OpenWrt 23.05+ (~200 KB) que acopla el puente L2 del Modo AP al silicio MediaTek PPE + WED, reduciendo drásticamente el uso de CPU en Wi-Fi de alta velocidad."
+
+msgid "Ao desativar ou remover em Modo AP com WED ativo, a bridge volta a processar fluxos pela CPU e o upload pode engasgar — recomenda-se também desativar o WED se remover o bridger."
+msgstr "Al desactivar o eliminar en Modo AP con WED activo, el puente vuelve a procesar flujos por CPU y la subida puede atascarse — también se recomienda desactivar WED si elimina bridger."
+
+msgid "Ativo (+ bridger na bridge L2) • Despacho direto PPE + WED no silício MediaTek Filogic, liberando os núcleos de CPU."
+msgstr "Activo (+ bridger en puente L2) • Despacho directo PPE + WED en silicio MediaTek Filogic, liberando los núcleos de CPU."
+
+msgid "Modo AP com WED ativo: ative o serviço bridger para acelerar a bridge L2 sem engasgar o upload."
+msgstr "Modo AP con WED activo: active el servicio bridger para acelerar el puente L2 sin atascar la subida."
+
+msgid "Modo AP com WED ativo: instale o pacote bridger (~200 KB) para acoplar a bridge L2 ao PPE + WED."
+msgstr "Modo AP con WED activo: instale el paquete bridger (~200 KB) para acoplar el puente L2 a PPE + WED."
+
+msgid "Ativar bridger"
+msgstr "Activar bridger"
+
+msgid "Instalar bridger"
+msgstr "Instalar bridger"
+
+msgid "Aceleração de Hardware Wi-Fi (WED) configurada! Reinicie o roteador para aplicar no driver."
+msgstr "¡Aceleración de Hardware Wi-Fi (WED) configurada! Reinicie el router para aplicar en el controlador."
+
+msgid "Aceleração de Hardware Wi-Fi (WED) desativada na configuração. Reinicie o roteador para aplicar."
+msgstr "Aceleración de Hardware Wi-Fi (WED) desactivada en la configuración. Reinicie el router para aplicar."
