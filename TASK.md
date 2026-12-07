@@ -1,3 +1,14 @@
+# ARK Router — Perfis PPPoE com VLAN e Velocidades Contratadas (`v2.2.35`)
+
+- **Data**: 07/12/2026
+- **Objetivo**: Salvar e restaurar por perfil PPPoE a tag VLAN da operadora (incluindo modo explícito "sem VLAN") e as velocidades contratadas de Download/Upload (em Kbps no UCI `equipe_dashboard`, sincronizadas com `wan-save`/SQM CAKE), mantendo retrocompatibilidade total com perfis legados.
+- **Etapas**:
+  1. [x] Backend `root/usr/lib/ark/modules/network.sh`: helper `_ark_pppoe_profiles_json()` unificado + validação/persistência de `vlan`, `vlan_mode` (`custom`/`none`), `plan_dl` e `plan_ul` em `pppoe-profile-save`.
+  2. [x] Frontend `src/modules/network.js` + i18n triplo (`po/{pt-br,en,es}/ark.po`) + `overview.js`: exibição de VLAN e ↓/↑ Mbps no seletor de perfis, restauração/remoção automática de VLAN e preenchimento de Download/Upload em 1 clique, prévia ao vivo ao salvar perfil.
+  3. [x] Testes (`tests/test_wan_matrix.py`, `tests/test_onda2_frontend_spa.mjs`), auditorias (`offline-review.sh --full`, `visual_capture.py --mode offline --strict`), empacotamento `v2.2.35` (`.apk`/`.ipk`), upgrade ao vivo em `192.168.73.1` e sincronização Git.
+
+---
+
 # ARK Router — Calibração Científica de Roaming Multi-AP, Purga FDB Race-Free & Recuperação IoT 2.4 GHz (`v2.2.33`)
 
 - **Data**: 07/12/2026

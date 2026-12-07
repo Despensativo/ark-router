@@ -57,6 +57,30 @@ _ark_check_lan_lockout() {
 	return 1
 }
 
+_ark_pppoe_profiles_json() {
+	local first=1 sec pname puser ppass pmac pmodem_ip pvlan pvlan_mode pvlan_saved pdl pul
+	printf '{"profiles":['
+	for sec in $(uci -q show equipe_dashboard 2>/dev/null | grep '=pppoe_profile$' | cut -d. -f2 | cut -d= -f1); do
+		pname="$(uci -q get "equipe_dashboard.$sec.name" || printf '%s' "$sec")"
+		puser="$(uci -q get "equipe_dashboard.$sec.username" || printf '')"
+		ppass="$(uci -q get "equipe_dashboard.$sec.password" || printf '')"
+		pmac="$(uci -q get "equipe_dashboard.$sec.macaddr" || printf '')"
+		pmodem_ip="$(uci -q get "equipe_dashboard.$sec.modem_ip" || printf '')"
+		pvlan="$(uci -q get "equipe_dashboard.$sec.vlan" || printf '')"
+		pvlan_mode="$(uci -q get "equipe_dashboard.$sec.vlan_mode" || printf '')"
+		pdl="$(uci -q get "equipe_dashboard.$sec.plan_dl" || printf '')"
+		pul="$(uci -q get "equipe_dashboard.$sec.plan_ul" || printf '')"
+		pvlan_saved="false"
+		if [ -n "$pvlan" ] || [ "$pvlan_mode" = "none" ] || [ "$pvlan_mode" = "custom" ]; then
+			pvlan_saved="true"
+		fi
+		[ "$first" = 1 ] && first=0 || printf ','
+		printf '{"id":"%s","name":"%s","username":"%s","password":"%s","macaddr":"%s","modem_ip":"%s","vlan":"%s","vlan_saved":%s,"plan_dl":"%s","plan_ul":"%s"}' \
+			"$(json_escape "$sec")" "$(json_escape "$pname")" "$(json_escape "$puser")" "$(json_escape "$ppass")" "$(json_escape "$pmac")" "$(json_escape "$pmodem_ip")" "$(json_escape "$pvlan")" "$pvlan_saved" "$(json_escape "$pdl")" "$(json_escape "$pul")"
+	done
+	printf ']}\n'
+}
+
 apply_wan_proto() {
 	local iface proto username password ipaddr netmask gateway dns macaddr server
 	local host_uniq ac service host_uniq_set ac_set service_set
@@ -2770,23 +2794,12 @@ EOF
 		echo 'ok'
 		;;
 	pppoe-profiles-list)
-		printf '{"profiles":['
-		first=1
-		for sec in $(uci -q show equipe_dashboard 2>/dev/null | grep '=pppoe_profile$' | cut -d. -f2 | cut -d= -f1); do
-			pname="$(uci -q get "equipe_dashboard.$sec.name" || printf '%s' "$sec")"
-			puser="$(uci -q get "equipe_dashboard.$sec.username" || printf '')"
-			ppass="$(uci -q get "equipe_dashboard.$sec.password" || printf '')"
-			pmac="$(uci -q get "equipe_dashboard.$sec.macaddr" || printf '')"
-			pmodem_ip="$(uci -q get "equipe_dashboard.$sec.modem_ip" || printf '')"
-			[ "$first" = 1 ] && first=0 || printf ','
-			printf '{"id":"%s","name":"%s","username":"%s","password":"%s","macaddr":"%s","modem_ip":"%s"}' \
-				"$(json_escape "$sec")" "$(json_escape "$pname")" "$(json_escape "$puser")" "$(json_escape "$ppass")" "$(json_escape "$pmac")" "$(json_escape "$pmodem_ip")"
-		done
-		printf ']}\n'
+		_ark_pppoe_profiles_json
 		;;
 	pppoe-profile-save)
 		shift
 		pname=""; puser=""; ppass=""; pmac=""; pmodem_ip=""
+		pvlan=""; pvlan_set=0; pdl=""; pdl_set=0; pul=""; pul_set=0
 		for pair in "$@"; do
 			key="${pair%%=*}"; value="${pair#*=}"
 			case "$key" in
@@ -2806,6 +2819,28 @@ EOF
 						valid_ipv4 "$clean_mip" || { echo 'IP da ONU invalido' >&2; exit 2; }
 						pmodem_ip="$clean_mip"
 					fi
+					;;
+				vlan)
+					case "$value" in
+						''|0|none|off|disabled) pvlan=''; pvlan_set=1 ;;
+						[1-9]|[1-9][0-9]|[1-9][0-9][0-9]|[1-3][0-9][0-9][0-9]|40[0-8][0-9]|409[0-4])
+							pvlan="$value"
+							pvlan_set=1
+							;;
+						*) echo 'VLAN ID invalido (deve ser entre 1 e 4094)' >&2; exit 2 ;;
+					esac
+					;;
+				plan_dl)
+					pdl_set=1
+					[ -n "$value" ] || value=0
+					valid_sqm_rate "$value" || { echo 'Velocidade de download contratada invalida' >&2; exit 2; }
+					pdl="$value"
+					;;
+				plan_ul)
+					pul_set=1
+					[ -n "$value" ] || value=0
+					valid_sqm_rate "$value" || { echo 'Velocidade de upload contratada invalida' >&2; exit 2; }
+					pul="$value"
 					;;
 			esac
 		done
@@ -2832,28 +2867,39 @@ EOF
 		if [ -n "$pmac" ]; then
 			uci -q set "equipe_dashboard.$sec_id.macaddr=$pmac"
 		else
-			uci -q delete "equipe_dashboard.$sec_id.macaddr"
+			uci -q delete "equipe_dashboard.$sec_id.macaddr" 2>/dev/null || true
 		fi
 		if [ -n "$pmodem_ip" ]; then
 			uci -q set "equipe_dashboard.$sec_id.modem_ip=$pmodem_ip"
 		else
-			uci -q delete "equipe_dashboard.$sec_id.modem_ip"
+			uci -q delete "equipe_dashboard.$sec_id.modem_ip" 2>/dev/null || true
+		fi
+		if [ "$pvlan_set" = 1 ]; then
+			if [ -n "$pvlan" ]; then
+				uci -q set "equipe_dashboard.$sec_id.vlan=$pvlan"
+				uci -q set "equipe_dashboard.$sec_id.vlan_mode=custom"
+			else
+				uci -q delete "equipe_dashboard.$sec_id.vlan" 2>/dev/null || true
+				uci -q set "equipe_dashboard.$sec_id.vlan_mode=none"
+			fi
+		fi
+		if [ "$pdl_set" = 1 ]; then
+			if [ "$pdl" -gt 0 ]; then
+				uci -q set "equipe_dashboard.$sec_id.plan_dl=$pdl"
+			else
+				uci -q delete "equipe_dashboard.$sec_id.plan_dl" 2>/dev/null || true
+			fi
+		fi
+		if [ "$pul_set" = 1 ]; then
+			if [ "$pul" -gt 0 ]; then
+				uci -q set "equipe_dashboard.$sec_id.plan_ul=$pul"
+			else
+				uci -q delete "equipe_dashboard.$sec_id.plan_ul" 2>/dev/null || true
+			fi
 		fi
 		uci commit equipe_dashboard
 		chmod 600 "${ARK_ROOT:-}/etc/config/network" "${ARK_ROOT:-}/etc/config/equipe_dashboard" 2>/dev/null || true
-		printf '{"profiles":['
-		first=1
-		for sec in $(uci -q show equipe_dashboard 2>/dev/null | grep '=pppoe_profile$' | cut -d. -f2 | cut -d= -f1); do
-			pn="$(uci -q get "equipe_dashboard.$sec.name" || printf '%s' "$sec")"
-			pu="$(uci -q get "equipe_dashboard.$sec.username" || printf '')"
-			pp="$(uci -q get "equipe_dashboard.$sec.password" || printf '')"
-			pm="$(uci -q get "equipe_dashboard.$sec.macaddr" || printf '')"
-			pmi="$(uci -q get "equipe_dashboard.$sec.modem_ip" || printf '')"
-			[ "$first" = 1 ] && first=0 || printf ','
-			printf '{"id":"%s","name":"%s","username":"%s","password":"%s","macaddr":"%s","modem_ip":"%s"}' \
-				"$(json_escape "$sec")" "$(json_escape "$pn")" "$(json_escape "$pu")" "$(json_escape "$pp")" "$(json_escape "$pm")" "$(json_escape "$pmi")"
-		done
-		printf ']}\n'
+		_ark_pppoe_profiles_json
 		;;
 	pppoe-profile-delete)
 		sec_id="$2"
@@ -2861,19 +2907,7 @@ EOF
 		[ "$(uci -q get "equipe_dashboard.$sec_id")" = "pppoe_profile" ] || { echo 'Perfil invalido' >&2; exit 3; }
 		uci -q delete "equipe_dashboard.$sec_id"
 		uci commit equipe_dashboard
-		printf '{"profiles":['
-		first=1
-		for sec in $(uci -q show equipe_dashboard 2>/dev/null | grep '=pppoe_profile$' | cut -d. -f2 | cut -d= -f1); do
-			pn="$(uci -q get "equipe_dashboard.$sec.name" || printf '%s' "$sec")"
-			pu="$(uci -q get "equipe_dashboard.$sec.username" || printf '')"
-			pp="$(uci -q get "equipe_dashboard.$sec.password" || printf '')"
-			pm="$(uci -q get "equipe_dashboard.$sec.macaddr" || printf '')"
-			pmi="$(uci -q get "equipe_dashboard.$sec.modem_ip" || printf '')"
-			[ "$first" = 1 ] && first=0 || printf ','
-			printf '{"id":"%s","name":"%s","username":"%s","password":"%s","macaddr":"%s","modem_ip":"%s"}' \
-				"$(json_escape "$sec")" "$(json_escape "$pn")" "$(json_escape "$pu")" "$(json_escape "$pp")" "$(json_escape "$pm")" "$(json_escape "$pmi")"
-		done
-		printf ']}\n'
+		_ark_pppoe_profiles_json
 		;;
 	pppoe-xray)
 		shift

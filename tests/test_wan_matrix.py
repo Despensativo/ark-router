@@ -2063,6 +2063,103 @@ exit 0
         self.assertEqual(os.stat(os.path.join(self.sb.etc_config, "network")).st_mode & 0o777, 0o600)
         self.assertEqual(os.stat(os.path.join(self.sb.etc_config, "equipe_dashboard")).st_mode & 0o777, 0o600)
 
+    def test_pppoe_profile_vlan_and_speeds_lifecycle(self):
+        # 1. Perfil TIM com VLAN 100 e velocidades 1000/500 Mbps (em Kbps)
+        r_tim = self.sb.run_control(
+            "pppoe-profile-save",
+            "name=TIM",
+            "username=tim@fibra",
+            "password=pass_tim",
+            "vlan=100",
+            "plan_dl=1000000",
+            "plan_ul=500000",
+        )
+        self.assertEqual(r_tim.returncode, 0, r_tim.stderr)
+        profs = json.loads(r_tim.stdout).get("profiles", [])
+        tim = next((p for p in profs if p["name"] == "TIM"), None)
+        self.assertIsNotNone(tim)
+        self.assertEqual(tim["vlan"], "100")
+        self.assertTrue(tim["vlan_saved"])
+        self.assertEqual(tim["plan_dl"], "1000000")
+        self.assertEqual(tim["plan_ul"], "500000")
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.prof_tim.vlan"), "100")
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.prof_tim.vlan_mode"), "custom")
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.prof_tim.plan_dl"), "1000000")
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.prof_tim.plan_ul"), "500000")
+
+        # 2. Perfil SimTelecom sem VLAN e 800/800 Mbps
+        r_sim = self.sb.run_control(
+            "pppoe-profile-save",
+            "name=SimTelecom",
+            "username=sim@fibra",
+            "password=pass_sim",
+            "vlan=",
+            "plan_dl=800000",
+            "plan_ul=800000",
+        )
+        self.assertEqual(r_sim.returncode, 0, r_sim.stderr)
+        profs = json.loads(r_sim.stdout).get("profiles", [])
+        sim = next((p for p in profs if p["name"] == "SimTelecom"), None)
+        self.assertIsNotNone(sim)
+        self.assertEqual(sim["vlan"], "")
+        self.assertTrue(sim["vlan_saved"])
+        self.assertEqual(sim["plan_dl"], "800000")
+        self.assertEqual(sim["plan_ul"], "800000")
+        self.assertIsNone(self.sb.uci_get("equipe_dashboard.prof_simtelecom.vlan"))
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.prof_simtelecom.vlan_mode"), "none")
+
+        # 3. Perfil legado salvo via CLI sem vlan/plan_dl/plan_ul mantem vlan_saved=False
+        r_old = self.sb.run_control(
+            "pppoe-profile-save",
+            "name=Legado",
+            "username=old@isp",
+            "password=pass_old",
+        )
+        self.assertEqual(r_old.returncode, 0, r_old.stderr)
+        r_list = self.sb.run_control("pppoe-profiles-list")
+        self.assertEqual(r_list.returncode, 0, r_list.stderr)
+        listed = {p["name"]: p for p in json.loads(r_list.stdout).get("profiles", [])}
+        self.assertEqual(listed["Legado"]["vlan"], "")
+        self.assertFalse(listed["Legado"]["vlan_saved"])
+        self.assertEqual(listed["Legado"]["plan_dl"], "")
+        self.assertEqual(listed["Legado"]["plan_ul"], "")
+        self.assertEqual(listed["TIM"]["vlan"], "100")
+        self.assertEqual(listed["SimTelecom"]["plan_dl"], "800000")
+
+        # 4. Atualizar TIM removendo VLAN e zerando velocidades limpa opcoes no UCI
+        r_upd = self.sb.run_control(
+            "pppoe-profile-save",
+            "name=TIM",
+            "username=tim@fibra",
+            "password=pass_tim",
+            "vlan=",
+            "plan_dl=0",
+            "plan_ul=0",
+        )
+        self.assertEqual(r_upd.returncode, 0, r_upd.stderr)
+        self.assertIsNone(self.sb.uci_get("equipe_dashboard.prof_tim.vlan"))
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.prof_tim.vlan_mode"), "none")
+        self.assertIsNone(self.sb.uci_get("equipe_dashboard.prof_tim.plan_dl"))
+        self.assertIsNone(self.sb.uci_get("equipe_dashboard.prof_tim.plan_ul"))
+
+        # 5. Validacao estrita rejeita VLAN e velocidades invalidas
+        for bad_args in (
+            ("name=BadVlanHigh", "username=u", "vlan=4095"),
+            ("name=BadVlanTxt", "username=u", "vlan=abc"),
+            ("name=BadDlNeg", "username=u", "plan_dl=-100"),
+            ("name=BadUlTxt", "username=u", "plan_ul=fast"),
+        ):
+            res_bad = self.sb.run_control("pppoe-profile-save", *bad_args)
+            self.assertEqual(res_bad.returncode, 2, f"Esperado exit 2 para {bad_args}, obteve {res_bad.returncode}")
+
+        # 6. Delete preserva schema completo nos perfis restantes
+        r_del = self.sb.run_control("pppoe-profile-delete", "prof_legado")
+        self.assertEqual(r_del.returncode, 0, r_del.stderr)
+        rem = {p["name"]: p for p in json.loads(r_del.stdout).get("profiles", [])}
+        self.assertIn("SimTelecom", rem)
+        self.assertTrue(rem["SimTelecom"]["vlan_saved"])
+        self.assertEqual(rem["SimTelecom"]["plan_ul"], "800000")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

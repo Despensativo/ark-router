@@ -131,6 +131,7 @@ class MockEl {
 		this.parentNode = null;
 	}
 	focus() {}
+	select() {}
 	addEventListener(type, fn) {
 		if (!this.listeners[type]) this.listeners[type] = [];
 		this.listeners[type].push(fn);
@@ -1268,6 +1269,129 @@ await test('L6B-P0-308: devices.js sends empty string instead of "IPv6 Puro", "�
 	await flushMicrotasks();
 	const saveCall2 = calls.find(a => a[0] === 'device-save');
 	assert.equal(saveCall2[4], '192.168.1.77', 'valid IPv4 from state.ip must be preserved when device.ip is "—"');
+});
+
+/* =====================================================================
+ * 21. PPPoE profile VLAN + Download/Upload speeds save and restore
+ * ===================================================================== */
+await test('PPPoE profiles save and restore VLAN (including clearing VLAN) and Down/Up speeds', async () => {
+	const sb = makeModuleSandbox(['src/modules/network.js'], {
+		net: () => ({ proto: 'pppoe', device: 'eth1.100', ark_vlan: '100', ark_vlan_device: 'eth1.100', ark_plan_dl_kbps: '1000000', ark_plan_ul_kbps: '500000', username: 'tim@isp', password: 'p1' }),
+		iface: () => ({ up: true, device: 'eth1.100', 'ipv4-address': [] }),
+		sqmWanProfiles: () => [],
+		safe: (p, fb) => Promise.resolve(p).catch(() => fb),
+		wanGateway: () => '',
+		formatIp: () => '',
+		wanLabel: () => 'WAN',
+		getNativeWanPort: () => 'eth1',
+		isWan1DisabledAllLan: () => false,
+		portLabel: p => p,
+		getPortMeta: p => ({ name: p, label: p, speed: '1000', up: true, badge: '' }),
+		getPortTopology: () => ({ ordered_ports: ['eth1'] }),
+		arkParseSqmMargin: () => ({ mode: 'auto', pct: 10 }),
+		kbpsToMbpsInput: v => String(Math.round(Number(v || 0) / 1000)),
+		mbpsToKbps: v => {
+			if (v == null || String(v).trim() === '') return '';
+			const n = Number(v);
+			return (!isFinite(n) || n < 0) ? null : String(Math.round(n * 1000));
+		},
+		field: (lbl, ctrl) => sb.E('div', {}, [lbl, ctrl])
+	});
+	const initialProfiles = [
+		{ id: 'prof_tim', name: 'TIM', username: 'tim@isp', password: 'p1', macaddr: '', modem_ip: '', vlan: '100', vlan_saved: true, plan_dl: '1000000', plan_ul: '500000' },
+		{ id: 'prof_sim', name: 'SimTelecom', username: 'sim@isp', password: 'p2', macaddr: '', modem_ip: '', vlan: '', vlan_saved: true, plan_dl: '800000', plan_ul: '800000' },
+		{ id: 'prof_old', name: 'Legado', username: 'old@isp', password: 'p3', macaddr: '', modem_ip: '', vlan: '', vlan_saved: false, plan_dl: '', plan_ul: '' }
+	];
+	const saveCalls = [];
+	sb.fsApi.exec = async (_bin, args) => {
+		if (args[0] === 'pppoe-profiles-list') return { code: 0, stdout: JSON.stringify({ profiles: initialProfiles }) };
+		if (args[0] === 'pppoe-profile-save') {
+			saveCalls.push(args);
+			return { code: 0, stdout: JSON.stringify({ profiles: initialProfiles }) };
+		}
+		return { code: 0, stdout: '{}' };
+	};
+	const view = Object.assign(Object.create(sb.ctx.networkMethods), {
+		currentData: {
+			network: { values: { wan: { proto: 'pppoe', device: 'eth1.100', ark_vlan: '100', ark_vlan_device: 'eth1.100', ark_plan_dl_kbps: '1000000', ark_plan_ul_kbps: '500000', username: 'tim@isp', password: 'p1' } } },
+			interfaces: { interface: [] },
+			sqm: { values: {} },
+			equipeDashboardConfig: { values: {} }
+		},
+		capabilities: { features: {} },
+		feature: () => ({})
+	});
+
+	await view.editWan('wan');
+	await flushMicrotasks();
+	const modal = sb.modals.at(-1).root;
+	const profSelect = modal.findOne(el => el.tagName === 'SELECT' && el.findOne(o => o.value === 'prof_tim'));
+	const vlanSelect = modal.findOne(el => el.tagName === 'SELECT' && el.getAttribute('aria-label') === 'Tag de VLAN da Operadora / Fibra');
+	const vlanInput = modal.findOne(el => el.tagName === 'INPUT' && el.getAttribute('placeholder') === 'Ex: 10, 35, 100');
+	const speedInputs = modal.findAll(el => el.tagName === 'INPUT' && el.getAttribute('placeholder') === 'Ex: 800');
+	assert.ok(profSelect && vlanSelect && vlanInput && speedInputs.length === 2, 'WAN profile, VLAN, and speed inputs must exist');
+	const [dlInput, ulInput] = speedInputs;
+
+	const timOpt = profSelect.findOne(o => o.value === 'prof_tim');
+	const simOpt = profSelect.findOne(o => o.value === 'prof_sim');
+	assert.ok(timOpt.textContent.includes('VLAN 100') && timOpt.textContent.includes('↓1000/↑500 Mbps'), `TIM option label mismatch: ${timOpt.textContent}`);
+	assert.ok(simOpt.textContent.includes('sem VLAN') && simOpt.textContent.includes('↓800/↑800 Mbps'), `SimTelecom option label mismatch: ${simOpt.textContent}`);
+
+	// Switch from TIM (VLAN 100, 1000/500) to SimTelecom (sem VLAN, 800/800)
+	profSelect.value = 'prof_sim';
+	changeEl(profSelect);
+	assert.equal(vlanSelect.value, '', 'SimTelecom must disable VLAN');
+	assert.equal(vlanInput.value, '', 'SimTelecom must clear VLAN input');
+	assert.equal(dlInput.value, '800', 'SimTelecom must set download speed to 800');
+	assert.equal(ulInput.value, '800', 'SimTelecom must set upload speed to 800');
+
+	// Switch back to TIM (VLAN 100, 1000/500)
+	profSelect.value = 'prof_tim';
+	changeEl(profSelect);
+	assert.equal(vlanSelect.value, 'custom', 'TIM must enable custom VLAN');
+	assert.equal(vlanInput.value, '100', 'TIM must set VLAN 100');
+	assert.equal(dlInput.value, '1000', 'TIM must set download speed to 1000');
+	assert.equal(ulInput.value, '500', 'TIM must set upload speed to 500');
+
+	// Legacy profile without saved VLAN/speed preserves existing VLAN and speeds
+	profSelect.value = 'prof_old';
+	changeEl(profSelect);
+	assert.equal(vlanSelect.value, 'custom', 'Legacy profile must keep existing VLAN mode');
+	assert.equal(vlanInput.value, '100', 'Legacy profile must keep existing VLAN value');
+	assert.equal(dlInput.value, '1000', 'Legacy profile must keep existing download speed');
+	assert.equal(ulInput.value, '500', 'Legacy profile must keep existing upload speed');
+
+	// Save current modal state with VLAN 200 and 600/300 Mbps
+	const saveOpenBtn = modal.findOne(el => el.tagName === 'BUTTON' && el.textContent.includes('Salvar perfil'));
+	const savePrompt = modal.findOne(el => el.className === 'ex-save-profile-prompt');
+	const saveNameInput = savePrompt.findOne(el => el.tagName === 'INPUT');
+	const saveConfirmBtn = savePrompt.findOne(el => el.tagName === 'BUTTON' && el.textContent === 'Confirmar');
+
+	vlanSelect.value = 'custom';
+	vlanInput.value = '200';
+	dlInput.value = '600';
+	ulInput.value = '300';
+	await clickEl(saveOpenBtn);
+	saveNameInput.value = 'Vivo';
+	await clickEl(saveConfirmBtn);
+	await flushMicrotasks();
+	assert.equal(saveCalls.length, 1);
+	assert.ok(saveCalls[0].includes('vlan=200'), `Expected vlan=200 in ${JSON.stringify(saveCalls[0])}`);
+	assert.ok(saveCalls[0].includes('plan_dl=600000'), `Expected plan_dl=600000 in ${JSON.stringify(saveCalls[0])}`);
+	assert.ok(saveCalls[0].includes('plan_ul=300000'), `Expected plan_ul=300000 in ${JSON.stringify(saveCalls[0])}`);
+
+	// Save without VLAN and 800/800 Mbps
+	vlanSelect.value = '';
+	dlInput.value = '800';
+	ulInput.value = '800';
+	await clickEl(saveOpenBtn);
+	saveNameInput.value = 'Sim2';
+	await clickEl(saveConfirmBtn);
+	await flushMicrotasks();
+	assert.equal(saveCalls.length, 2);
+	assert.ok(saveCalls[1].includes('vlan='), `Expected empty vlan= in ${JSON.stringify(saveCalls[1])}`);
+	assert.ok(saveCalls[1].includes('plan_dl=800000'), `Expected plan_dl=800000 in ${JSON.stringify(saveCalls[1])}`);
+	assert.ok(saveCalls[1].includes('plan_ul=800000'), `Expected plan_ul=800000 in ${JSON.stringify(saveCalls[1])}`);
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);

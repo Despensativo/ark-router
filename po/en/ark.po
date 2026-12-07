@@ -16577,3 +16577,18 @@ msgstr "Failed to clear IoT client quarantine"
 
 msgid "Quarentena de 24h limpa com sucesso!"
 msgstr "24h quarantine cleared successfully!"
+
+msgid "sem VLAN"
+msgstr "no VLAN"
+
+msgid "Sem VLAN"
+msgstr "No VLAN"
+
+msgid "Velocidade não definida"
+msgstr "Speed not set"
+
+msgid "Dê um nome para salvar o perfil atual (usuário, senha, VLAN, velocidades, MAC e IP da ONU):"
+msgstr "Give a name to save the current profile (username, password, VLAN, speeds, MAC, and ONT IP):"
+
+msgid "Salva e preenche Usuário, Senha, VLAN, Velocidades (Down/Up), MAC Clonado e IP da ONU em 1 clique para qualquer WAN."
+msgstr "Saves and fills Username, Password, VLAN, Speeds (Down/Up), Cloned MAC, and ONT IP in 1 click for any WAN."

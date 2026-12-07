@@ -1949,214 +1949,6 @@ const networkMethods = {
 			ipv6Input.addEventListener('change', updateDelegateState);
 			updateDelegateState();
 
-			const pppoeProfileSelect = E('select', { class: 'cbi-input-select', style: 'flex:1;' }, [
-				E('option', { value: '' }, ['-- Escolher perfil PPPoE salvo --'])
-			]);
-			const profileStatus = E('span', { class: 'ex-pill online', style: 'display:none;font-size:0.75rem;' }, ['']);
-			const deleteProfileBtn = E('button', {
-				type: 'button',
-				class: 'ex-mini-button',
-				disabled: true,
-				title: 'Excluir perfil salvo',
-				click: function() {
-					const selId = pppoeProfileSelect.value;
-					const found = savedProfiles.find(function(p){ return p.id === selId; });
-					if (!found) return;
-					deleteProfileBtn.disabled = true;
-					deleteProfileBtn.textContent = 'Excluindo…';
-					return fs.exec('/usr/sbin/equipe-dashboard-control', ['pppoe-profile-delete', found.id]).then(function(r){
-						if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao excluir perfil PPPoE');
-						let data = {}; try { data = JSON.parse(r.stdout || '{}'); } catch(e) {}
-						if (Array.isArray(data.profiles)) {
-							savedProfiles = data.profiles;
-						} else {
-							savedProfiles = savedProfiles.filter(function(p){ return p.id !== found.id; });
-						}
-						renderProfileOptions();
-						profileStatus.style.display = 'none';
-						ui.addNotification(null, E('p', {}, ['Perfil PPPoE excluído.']));
-					}).catch(function(e){
-						ui.addNotification(null, E('p', {}, [(e && e.message) ? e.message : String(e)]), 'danger');
-					}).finally(function(){
-						deleteProfileBtn.textContent = '🗑️ Excluir';
-						deleteProfileBtn.disabled = !pppoeProfileSelect.value;
-					});
-				}
-			}, ['🗑️ Excluir']);
-
-			const renderProfileOptions = function(selectIdToPick) {
-				pppoeProfileSelect.replaceChildren(
-					E('option', { value: '' }, ['-- Escolher perfil PPPoE salvo (' + savedProfiles.length + ') --'])
-				);
-				savedProfiles.forEach(function(p){
-					const optLabel = p.name + ' (' + (p.username || 'sem usuário') + (p.macaddr ? ' • MAC ' + p.macaddr : '') + (p.modem_ip ? ' • ONU ' + p.modem_ip : '') + ')';
-					pppoeProfileSelect.appendChild(E('option', { value: p.id }, [optLabel]));
-				});
-				if (selectIdToPick) {
-					pppoeProfileSelect.value = selectIdToPick;
-					deleteProfileBtn.disabled = false;
-				} else {
-					pppoeProfileSelect.value = '';
-					deleteProfileBtn.disabled = true;
-				}
-			};
-			renderProfileOptions();
-
-			pppoeProfileSelect.addEventListener('change', function(){
-				const selId = pppoeProfileSelect.value;
-				const found = savedProfiles.find(function(p){ return p.id === selId; });
-				if (found) {
-					username.value = found.username || '';
-					password.value = found.password || '';
-					macaddr.value = found.macaddr || '';
-					modemIp.value = found.modem_ip || '';
-					deleteProfileBtn.disabled = false;
-					profileStatus.textContent = '✓ ' + found.name + ' aplicado';
-					profileStatus.style.display = 'inline-block';
-				} else {
-					deleteProfileBtn.disabled = true;
-					profileStatus.style.display = 'none';
-				}
-			});
-
-			const savePromptInput = E('input', {
-				class: 'cbi-input-text',
-				type: 'text',
-				placeholder: 'Ex: Fibra Vivo, Fibra Claro, Provedor X',
-				maxlength: 32,
-				style: 'flex: 1 1 200px; min-width: 0; min-height: 40px; padding: 0 10px;'
-			});
-
-			const saveConfirmBtn = E('button', {
-				type: 'button',
-				class: 'btn cbi-button cbi-button-positive',
-				style: 'min-height: 40px; padding: 0 16px; font-weight: 600; user-select: none; -webkit-tap-highlight-color: transparent;',
-				click: function() { doSaveProfile(); }
-			}, ['Confirmar']);
-
-			const saveCancelBtn = E('button', {
-				type: 'button',
-				class: 'btn cbi-button cbi-button-neutral',
-				style: 'min-height: 40px; padding: 0 12px; user-select: none; -webkit-tap-highlight-color: transparent;',
-				click: function() {
-					savePromptBox.style.display = 'none';
-					saveProfileBtn.disabled = false;
-				}
-			}, ['Cancelar']);
-
-			const savePromptBox = E('div', {
-				class: 'ex-save-profile-prompt',
-				style: 'display: none; margin-top: 8px; padding: 10px 12px; background: rgba(30,41,59,0.9); border: 1px solid rgba(59,130,246,0.4); border-radius: 8px;'
-			}, [
-				E('strong', { style: 'font-size: 0.85rem; color: #60a5fa; display: block; margin-bottom: 4px;' }, [
-					'💾 Salvar Perfil PPPoE Atual'
-				]),
-				E('small', { class: 'ex-muted', style: 'display: block; margin-bottom: 8px; line-height: 1.3;' }, [
-					'Dê um nome para salvar estas credenciais (usuário, senha, MAC e IP da ONU):'
-				]),
-				E('div', { style: 'display: flex; gap: 8px; align-items: center; flex-wrap: wrap;' }, [
-					savePromptInput,
-					saveConfirmBtn,
-					saveCancelBtn
-				])
-			]);
-
-			savePromptInput.addEventListener('keydown', function(ev) {
-				if (ev.key === 'Enter') {
-					ev.preventDefault();
-					doSaveProfile();
-				} else if (ev.key === 'Escape') {
-					ev.preventDefault();
-					savePromptBox.style.display = 'none';
-					saveProfileBtn.disabled = false;
-				}
-			});
-
-			const doSaveProfile = function() {
-				const profName = savePromptInput.value.trim();
-				if (!profName) {
-					ui.addNotification(null, E('p', {}, ['Informe um nome para o perfil.']), 'warning');
-					savePromptInput.focus();
-					return;
-				}
-				const u = username.value.trim();
-				const p = password.value;
-				const m = macaddr.value.trim();
-				const mip = modemIp.value.trim();
-
-				saveConfirmBtn.disabled = true;
-				saveConfirmBtn.textContent = 'Salvando…';
-				fs.exec('/usr/sbin/equipe-dashboard-control', [
-					'pppoe-profile-save',
-					'name=' + profName,
-					'username=' + u,
-					'password=' + p,
-					'macaddr=' + m,
-					'modem_ip=' + mip
-				]).then(function(r){
-					if (r.code) throw new Error(r.stderr || 'Falha ao salvar perfil');
-					let data = {}; try { data = JSON.parse(r.stdout || '{}'); } catch(e) {}
-					savedProfiles = data.profiles || [];
-					const newly = savedProfiles.find(function(item){ return item.name === profName; });
-					renderProfileOptions(newly ? newly.id : '');
-					profileStatus.textContent = '✓ ' + profName + ' salvo';
-					profileStatus.style.display = 'inline-block';
-					savePromptBox.style.display = 'none';
-					ui.addNotification(null, E('p', {}, [_t('Perfil PPPoE salvo com sucesso!') + ' ("' + profName + '")']));
-				}).catch(function(e){
-					ui.addNotification(null, E('p', {}, [e.message]), 'danger');
-				}).finally(function(){
-					saveConfirmBtn.disabled = false;
-					saveConfirmBtn.textContent = _t('Confirmar');
-					saveProfileBtn.disabled = false;
-				});
-			};
-
-			const saveProfileBtn = E('button', {
-				type: 'button',
-				class: 'ex-mini-button',
-				click: function(){
-					const u = username.value.trim();
-					if (!u) {
-						ui.addNotification(null, E('p', {}, ['Preencha ao menos o Usuário PPPoE antes de salvar o perfil.']), 'warning');
-						return;
-					}
-					savePromptInput.value = u.split('@')[0] || 'Novo Perfil';
-					savePromptBox.style.display = 'block';
-					savePromptInput.focus();
-					savePromptInput.select();
-				}
-			}, ['💾 Salvar perfil']);
-
-			const viewPppoeLogsBtn = E('button', {
-				class: 'btn cbi-button',
-				type: 'button',
-				style: 'font-size:0.8rem; padding:3px 8px; background:rgba(59,130,246,0.15); color:#60a5fa; border:1px solid rgba(59,130,246,0.35); font-weight:600; border-radius:4px;',
-				title: 'Ver histórico e diagnóstico da conexão PPPoE',
-				click: L.bind(function() {
-					this.showPppoeLogsModal(which, whichLabel);
-				}, this)
-			}, ['📜 Logs PPPoE']);
-
-			const pppoeProfileBar = E('div', { class: 'ex-pppoe-profile-bar', style: 'grid-column: 1 / -1; margin-bottom: 8px; padding: 10px; background: rgba(59,130,246,0.06); border: 1px solid rgba(59,130,246,0.2); border-radius: 8px;' }, [
-				E('div', { style: 'display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;' }, [
-					E('div', { style: 'display:flex; align-items:center; gap:8px;' }, [
-						E('strong', { style: 'font-size:0.85rem;' }, ['🏷️ Perfis PPPoE Salvos']),
-						profileStatus
-					]),
-					E('div', { style: 'display:flex; gap:6px;' }, [
-						viewPppoeLogsBtn,
-						saveProfileBtn,
-						deleteProfileBtn
-					])
-				]),
-				E('div', { style: 'display:flex; gap:8px; align-items:center;' }, [
-					pppoeProfileSelect
-				]),
-				E('small', { class: 'ex-muted', style: 'margin-top:4px; display:block;' }, ['Salva e preenche Usuário, Senha, MAC Clonado e IP da ONU em 1 clique para qualquer WAN.']),
-				savePromptBox
-			]);
-
 			const activeVlanDev = (cfg && cfg.ark_vlan_device) || (currentVlan ? ((rawDev && rawDev.indexOf('.') !== -1) ? rawDev : ((targetDev || (!isPrimary ? 'lan1' : 'eth1')) + '.' + currentVlan)) : '');
 			const vlanRemoveNotice = E('small', {
 				style: 'display: none; margin-top: 6px; color: #f59e0b; line-height: 1.35;'
@@ -2207,6 +1999,286 @@ const networkMethods = {
 				vlanPreset.value = '';
 			}
 			syncVlanControls();
+
+			const pppoeProfileSelect = E('select', { class: 'cbi-input-select', style: 'flex:1;' }, [
+				E('option', { value: '' }, ['-- Escolher perfil PPPoE salvo --'])
+			]);
+			const profileStatus = E('span', { class: 'ex-pill online', style: 'display:none;font-size:0.75rem;' }, ['']);
+			const deleteProfileBtn = E('button', {
+				type: 'button',
+				class: 'ex-mini-button',
+				disabled: true,
+				title: 'Excluir perfil salvo',
+				click: function() {
+					const selId = pppoeProfileSelect.value;
+					const found = savedProfiles.find(function(p){ return p.id === selId; });
+					if (!found) return;
+					deleteProfileBtn.disabled = true;
+					deleteProfileBtn.textContent = 'Excluindo…';
+					return fs.exec('/usr/sbin/equipe-dashboard-control', ['pppoe-profile-delete', found.id]).then(function(r){
+						if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || 'Falha ao excluir perfil PPPoE');
+						let data = {}; try { data = JSON.parse(r.stdout || '{}'); } catch(e) {}
+						if (Array.isArray(data.profiles)) {
+							savedProfiles = data.profiles;
+						} else {
+							savedProfiles = savedProfiles.filter(function(p){ return p.id !== found.id; });
+						}
+						renderProfileOptions();
+						profileStatus.style.display = 'none';
+						ui.addNotification(null, E('p', {}, ['Perfil PPPoE excluído.']));
+					}).catch(function(e){
+						ui.addNotification(null, E('p', {}, [(e && e.message) ? e.message : String(e)]), 'danger');
+					}).finally(function(){
+						deleteProfileBtn.textContent = '🗑️ Excluir';
+						deleteProfileBtn.disabled = !pppoeProfileSelect.value;
+					});
+				}
+			}, ['🗑️ Excluir']);
+
+			const renderProfileOptions = function(selectIdToPick) {
+				pppoeProfileSelect.replaceChildren(
+					E('option', { value: '' }, ['-- Escolher perfil PPPoE salvo (' + savedProfiles.length + ') --'])
+				);
+				savedProfiles.forEach(function(p){
+					const parts = [p.username || _t('sem usuário')];
+					if (p.vlan) {
+						parts.push('VLAN ' + p.vlan);
+					} else if (p.vlan_saved) {
+						parts.push(_t('sem VLAN'));
+					}
+					const dlKbps = Number(p.plan_dl || 0);
+					const ulKbps = Number(p.plan_ul || 0);
+					if (dlKbps > 0 || ulKbps > 0) {
+						parts.push('↓' + (dlKbps > 0 ? kbpsToMbpsInput(dlKbps) : '—') + '/↑' + (ulKbps > 0 ? kbpsToMbpsInput(ulKbps) : '—') + ' Mbps');
+					}
+					if (p.macaddr) parts.push('MAC ' + p.macaddr);
+					if (p.modem_ip) parts.push('ONU ' + p.modem_ip);
+					const optLabel = p.name + ' (' + parts.join(' • ') + ')';
+					pppoeProfileSelect.appendChild(E('option', { value: p.id }, [optLabel]));
+				});
+				if (selectIdToPick) {
+					pppoeProfileSelect.value = selectIdToPick;
+					deleteProfileBtn.disabled = false;
+				} else {
+					pppoeProfileSelect.value = '';
+					deleteProfileBtn.disabled = true;
+				}
+			};
+			renderProfileOptions();
+
+			pppoeProfileSelect.addEventListener('change', function(){
+				const selId = pppoeProfileSelect.value;
+				const found = savedProfiles.find(function(p){ return p.id === selId; });
+				if (found) {
+					username.value = found.username || '';
+					password.value = found.password || '';
+					macaddr.value = found.macaddr || '';
+					modemIp.value = found.modem_ip || '';
+					if (found.vlan_saved || found.vlan) {
+						if (found.vlan) {
+							vlanPreset.value = 'custom';
+							vlanCustomInput.value = String(found.vlan);
+						} else {
+							vlanPreset.value = '';
+							vlanCustomInput.value = '';
+						}
+						syncVlanControls();
+					}
+					const profDl = Number(found.plan_dl || 0);
+					const profUl = Number(found.plan_ul || 0);
+					if (profDl > 0) wanPlanDl.value = kbpsToMbpsInput(profDl);
+					if (profUl > 0) wanPlanUl.value = kbpsToMbpsInput(profUl);
+					deleteProfileBtn.disabled = false;
+					profileStatus.textContent = '✓ ' + found.name + ' aplicado';
+					profileStatus.style.display = 'inline-block';
+				} else {
+					deleteProfileBtn.disabled = true;
+					profileStatus.style.display = 'none';
+				}
+			});
+
+			const savePromptInput = E('input', {
+				class: 'cbi-input-text',
+				type: 'text',
+				placeholder: 'Ex: Fibra Vivo, Fibra Claro, Provedor X',
+				maxlength: 32,
+				style: 'flex: 1 1 200px; min-width: 0; min-height: 40px; padding: 0 10px;'
+			});
+
+			const saveConfirmBtn = E('button', {
+				type: 'button',
+				class: 'btn cbi-button cbi-button-positive',
+				style: 'min-height: 40px; padding: 0 16px; font-weight: 600; user-select: none; -webkit-tap-highlight-color: transparent;',
+				click: function() { doSaveProfile(); }
+			}, ['Confirmar']);
+
+			const saveCancelBtn = E('button', {
+				type: 'button',
+				class: 'btn cbi-button cbi-button-neutral',
+				style: 'min-height: 40px; padding: 0 12px; user-select: none; -webkit-tap-highlight-color: transparent;',
+				click: function() {
+					savePromptBox.style.display = 'none';
+					saveProfileBtn.disabled = false;
+				}
+			}, ['Cancelar']);
+
+			const savePromptSummary = E('div', {
+				style: 'font-size: 0.78rem; color: #cbd5e1; margin-bottom: 8px; padding: 5px 8px; background: rgba(15,23,42,0.65); border: 1px solid rgba(148,163,184,0.2); border-radius: 6px;'
+			}, ['']);
+
+			const updateSavePromptSummary = function() {
+				const snapVlan = (vlanPreset.value === 'custom' && vlanCustomInput.value.trim())
+					? ('VLAN ' + vlanCustomInput.value.trim())
+					: _t('Sem VLAN');
+				const snapDl = String(wanPlanDl.value || '').trim();
+				const snapUl = String(wanPlanUl.value || '').trim();
+				const snapSpeed = (Number(snapDl) > 0 || Number(snapUl) > 0)
+					? ('↓' + (Number(snapDl) > 0 ? snapDl : '—') + ' / ↑' + (Number(snapUl) > 0 ? snapUl : '—') + ' Mbps')
+					: _t('Velocidade não definida');
+				savePromptSummary.textContent = snapVlan + ' • ' + snapSpeed;
+			};
+
+			vlanPreset.addEventListener('change', updateSavePromptSummary);
+			vlanCustomInput.addEventListener('input', updateSavePromptSummary);
+			wanPlanDl.addEventListener('input', updateSavePromptSummary);
+			wanPlanUl.addEventListener('input', updateSavePromptSummary);
+
+			const savePromptBox = E('div', {
+				class: 'ex-save-profile-prompt',
+				style: 'display: none; margin-top: 8px; padding: 10px 12px; background: rgba(30,41,59,0.9); border: 1px solid rgba(59,130,246,0.4); border-radius: 8px;'
+			}, [
+				E('strong', { style: 'font-size: 0.85rem; color: #60a5fa; display: block; margin-bottom: 4px;' }, [
+					'💾 Salvar Perfil PPPoE Atual'
+				]),
+				E('small', { class: 'ex-muted', style: 'display: block; margin-bottom: 8px; line-height: 1.3;' }, [
+					_t('Dê um nome para salvar o perfil atual (usuário, senha, VLAN, velocidades, MAC e IP da ONU):')
+				]),
+				savePromptSummary,
+				E('div', { style: 'display: flex; gap: 8px; align-items: center; flex-wrap: wrap;' }, [
+					savePromptInput,
+					saveConfirmBtn,
+					saveCancelBtn
+				])
+			]);
+
+			savePromptInput.addEventListener('keydown', function(ev) {
+				if (ev.key === 'Enter') {
+					ev.preventDefault();
+					doSaveProfile();
+				} else if (ev.key === 'Escape') {
+					ev.preventDefault();
+					savePromptBox.style.display = 'none';
+					saveProfileBtn.disabled = false;
+				}
+			});
+
+			const doSaveProfile = function() {
+				const profName = savePromptInput.value.trim();
+				if (!profName) {
+					ui.addNotification(null, E('p', {}, ['Informe um nome para o perfil.']), 'warning');
+					savePromptInput.focus();
+					return;
+				}
+				const u = username.value.trim();
+				const p = password.value;
+				const m = macaddr.value.trim();
+				const mip = modemIp.value.trim();
+				let profVlan = '';
+				if (vlanPreset.value === 'custom') {
+					const rawVlan = vlanCustomInput.value.trim();
+					const vNum = /^[1-9][0-9]*$/.test(rawVlan) ? parseInt(rawVlan, 10) : 0;
+					if (!vNum || vNum < 1 || vNum > 4094) {
+						ui.addNotification(null, E('p', {}, [_t('VLAN ID inválido. Deve ser um número entre 1 e 4094.')]), 'warning');
+						return;
+					}
+					profVlan = String(vNum);
+				}
+				const pDlRaw = String(wanPlanDl.value || '').trim();
+				const pUlRaw = String(wanPlanUl.value || '').trim();
+				const pDlKbps = (pDlRaw === '' || pDlRaw === '0') ? '0' : mbpsToKbps(pDlRaw);
+				const pUlKbps = (pUlRaw === '' || pUlRaw === '0') ? '0' : mbpsToKbps(pUlRaw);
+				if (pDlKbps == null || pUlKbps == null) {
+					ui.addNotification(null, E('p', {}, [_t('Velocidade contratada inválida. Informe valores positivos em Mbps ou 0.')]), 'warning');
+					return;
+				}
+
+				saveConfirmBtn.disabled = true;
+				saveConfirmBtn.textContent = 'Salvando…';
+				fs.exec('/usr/sbin/equipe-dashboard-control', [
+					'pppoe-profile-save',
+					'name=' + profName,
+					'username=' + u,
+					'password=' + p,
+					'macaddr=' + m,
+					'modem_ip=' + mip,
+					'vlan=' + profVlan,
+					'plan_dl=' + pDlKbps,
+					'plan_ul=' + pUlKbps
+				]).then(function(r){
+					if (r.code) throw new Error(r.stderr || 'Falha ao salvar perfil');
+					let data = {}; try { data = JSON.parse(r.stdout || '{}'); } catch(e) {}
+					savedProfiles = data.profiles || [];
+					const newly = savedProfiles.find(function(item){ return item.name === profName; });
+					renderProfileOptions(newly ? newly.id : '');
+					profileStatus.textContent = '✓ ' + profName + ' salvo';
+					profileStatus.style.display = 'inline-block';
+					savePromptBox.style.display = 'none';
+					ui.addNotification(null, E('p', {}, [_t('Perfil PPPoE salvo com sucesso!') + ' ("' + profName + '")']));
+				}).catch(function(e){
+					ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+				}).finally(function(){
+					saveConfirmBtn.disabled = false;
+					saveConfirmBtn.textContent = _t('Confirmar');
+					saveProfileBtn.disabled = false;
+				});
+			};
+
+			const saveProfileBtn = E('button', {
+				type: 'button',
+				class: 'ex-mini-button',
+				click: function(){
+					const u = username.value.trim();
+					if (!u) {
+						ui.addNotification(null, E('p', {}, ['Preencha ao menos o Usuário PPPoE antes de salvar o perfil.']), 'warning');
+						return;
+					}
+					const curSelProf = savedProfiles.find(function(item){ return item.id === pppoeProfileSelect.value; });
+					savePromptInput.value = (curSelProf && curSelProf.name) ? curSelProf.name : (u.split('@')[0] || 'Novo Perfil');
+					updateSavePromptSummary();
+					savePromptBox.style.display = 'block';
+					savePromptInput.focus();
+					savePromptInput.select();
+				}
+			}, ['💾 Salvar perfil']);
+
+			const viewPppoeLogsBtn = E('button', {
+				class: 'btn cbi-button',
+				type: 'button',
+				style: 'font-size:0.8rem; padding:3px 8px; background:rgba(59,130,246,0.15); color:#60a5fa; border:1px solid rgba(59,130,246,0.35); font-weight:600; border-radius:4px;',
+				title: 'Ver histórico e diagnóstico da conexão PPPoE',
+				click: L.bind(function() {
+					this.showPppoeLogsModal(which, whichLabel);
+				}, this)
+			}, ['📜 Logs PPPoE']);
+
+			const pppoeProfileBar = E('div', { class: 'ex-pppoe-profile-bar', style: 'grid-column: 1 / -1; margin-bottom: 8px; padding: 10px; background: rgba(59,130,246,0.06); border: 1px solid rgba(59,130,246,0.2); border-radius: 8px;' }, [
+				E('div', { style: 'display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;' }, [
+					E('div', { style: 'display:flex; align-items:center; gap:8px;' }, [
+						E('strong', { style: 'font-size:0.85rem;' }, ['🏷️ Perfis PPPoE Salvos']),
+						profileStatus
+					]),
+					E('div', { style: 'display:flex; gap:6px;' }, [
+						viewPppoeLogsBtn,
+						saveProfileBtn,
+						deleteProfileBtn
+					])
+				]),
+				E('div', { style: 'display:flex; gap:8px; align-items:center;' }, [
+					pppoeProfileSelect
+				]),
+				E('small', { class: 'ex-muted', style: 'margin-top:4px; display:block;' }, [_t('Salva e preenche Usuário, Senha, VLAN, Velocidades (Down/Up), MAC Clonado e IP da ONU em 1 clique para qualquer WAN.')]),
+				savePromptBox
+			]);
 
 			const field=function(label,node,hint,extraClass){return E('label',{class:'ex-wan-edit-field'+(extraClass?(' '+extraClass):'')},[E('span',{},[label]),node,(hint instanceof Node)?hint:(hint?E('small',{class:'ex-muted'},[hint]):'')]);};
 			const vlanField = field('VLAN de Internet (Operadora)', E('div', {}, [vlanPreset, vlanCustomWrap, vlanRemoveNotice]), 'Necessário em conexões de fibra com modem em Bridge quando a operadora exige tag VLAN.');

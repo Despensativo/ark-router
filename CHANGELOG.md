@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.35
+
+- **Atualização Incremental v2.2.35 (07/12/2026)**:
+  - Perfis PPPoE agora salvam e restauram em 1 clique a VLAN da operadora (incluindo remoção automática ao alternar para perfil sem VLAN) e as velocidades contratadas de Download/Upload (sincronizadas automaticamente com o SQM CAKE ao salvar a WAN), com retrocompatibilidade para perfis legados e testes unitários de backend e SPA.
+
 ## 2.2.34
 
 - **Atualização Incremental v2.2.34 (07/12/2026)**:

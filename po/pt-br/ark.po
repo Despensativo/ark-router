@@ -16466,3 +16466,18 @@ msgstr "Falha ao limpar quarentena de clientes IoT"
 
 msgid "Quarentena de 24h limpa com sucesso!"
 msgstr "Quarentena de 24h limpa com sucesso!"
+
+msgid "sem VLAN"
+msgstr "sem VLAN"
+
+msgid "Sem VLAN"
+msgstr "Sem VLAN"
+
+msgid "Velocidade não definida"
+msgstr "Velocidade não definida"
+
+msgid "Dê um nome para salvar o perfil atual (usuário, senha, VLAN, velocidades, MAC e IP da ONU):"
+msgstr "Dê um nome para salvar o perfil atual (usuário, senha, VLAN, velocidades, MAC e IP da ONU):"
+
+msgid "Salva e preenche Usuário, Senha, VLAN, Velocidades (Down/Up), MAC Clonado e IP da ONU em 1 clique para qualquer WAN."
+msgstr "Salva e preenche Usuário, Senha, VLAN, Velocidades (Down/Up), MAC Clonado e IP da ONU em 1 clique para qualquer WAN."
