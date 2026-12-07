@@ -16388,3 +16388,81 @@ msgstr "🟡 Balanceada Anti-Sobreposição (17 dBm no 2.4G / 24 dBm no 5G — R
 
 msgid "🟢 Baixa / Fundo da Casa (12 dBm no 2.4G / 14 dBm no 5G) — Ideal para cômodo próximo sem vazar para a sala"
 msgstr "🟢 Baixa / Fundo da Casa (12 dBm no 2.4G / 14 dBm no 5G) — Ideal para cômodo próximo sem vazar para a sala"
+
+msgid "Multi-AP Roaming & IoT Rebind (2,4 GHz)"
+msgstr "Multi-AP Roaming & IoT Rebind (2,4 GHz)"
+
+msgid "Ativar rebalanceamento automático IoT 2,4 GHz"
+msgstr "Ativar rebalanceamento automático IoT 2,4 GHz"
+
+msgid "ATIVO (MULTI-AP)"
+msgstr "ATIVO (MULTI-AP)"
+
+msgid "MODO SOLO"
+msgstr "MODO SOLO"
+
+msgid "Consultando estado do daemon de roaming e rebalanceamento IoT…"
+msgstr "Consultando estado do daemon de roaming e rebalanceamento IoT…"
+
+msgid "Ativo • Limpeza rápida de clientes zumbis (< 6s) e retorno automático de dispositivos IoT 2,4 GHz presos."
+msgstr "Ativo • Limpeza rápida de clientes zumbis (< 6s) e retorno automático de dispositivos IoT 2,4 GHz presos."
+
+msgid "Standby (Modo Solo) • Ativado automaticamente quando mais de um roteador ARK compartilha a mesma rede."
+msgstr "Standby (Modo Solo) • Ativado automaticamente quando mais de um roteador ARK compartilha a mesma rede."
+
+msgid "Pausado • Rebalanceamento automático de clientes IoT 2,4 GHz desativado pelo usuário."
+msgstr "Pausado • Rebalanceamento automático de clientes IoT 2,4 GHz desativado pelo usuário."
+
+msgid "Indisponível • Requer suporte a ucode/uloop (OpenWrt 23.05+) e usteer ativo."
+msgstr "Indisponível • Requer suporte a ucode/uloop (OpenWrt 23.05+) e usteer ativo."
+
+msgid "Remove clientes duplicados (zumbis) em < 6s via validação FDB e reconecta dispositivos IoT 2,4 GHz presos após reinício de um roteador, com proteção anti-loop (quarentena de 24h)."
+msgstr "Remove clientes duplicados (zumbis) em < 6s via validação FDB e reconecta dispositivos IoT 2,4 GHz presos após reinício de um roteador, com proteção anti-loop (quarentena de 24h)."
+
+msgid "Peers Multi-AP"
+msgstr "Peers Multi-AP"
+
+msgid "Zumbis limpos"
+msgstr "Zumbis limpos"
+
+msgid "Rebinds IoT"
+msgstr "Rebinds IoT"
+
+msgid "Quarentena 24h"
+msgstr "Quarentena 24h"
+
+msgid "Rebalancear IoT Agora"
+msgstr "Rebalancear IoT Agora"
+
+msgid "Rebalanceando IoT…"
+msgstr "Rebalanceando IoT…"
+
+msgid "Limpar Quarentena"
+msgstr "Limpar Quarentena"
+
+msgid "Limpando quarentena…"
+msgstr "Limpando quarentena…"
+
+msgid "Alterando rebalanceamento automático IoT 2,4 GHz…"
+msgstr "Alterando rebalanceamento automático IoT 2,4 GHz…"
+
+msgid "Falha ao alterar rebalanceamento IoT 2,4 GHz"
+msgstr "Falha ao alterar rebalanceamento IoT 2,4 GHz"
+
+msgid "Rebalanceamento automático IoT 2,4 GHz ativado!"
+msgstr "Rebalanceamento automático IoT 2,4 GHz ativado!"
+
+msgid "Rebalanceamento automático IoT 2,4 GHz pausado."
+msgstr "Rebalanceamento automático IoT 2,4 GHz pausado."
+
+msgid "Falha ao disparar rebalanceamento IoT"
+msgstr "Falha ao disparar rebalanceamento IoT"
+
+msgid "Varredura manual de rebalanceamento IoT 2,4 GHz solicitada!"
+msgstr "Varredura manual de rebalanceamento IoT 2,4 GHz solicitada!"
+
+msgid "Falha ao limpar quarentena de clientes IoT"
+msgstr "Falha ao limpar quarentena de clientes IoT"
+
+msgid "Quarentena de 24h limpa com sucesso!"
+msgstr "Quarentena de 24h limpa com sucesso!"

@@ -1,3 +1,14 @@
+# ARK Router — Calibração Científica de Roaming Multi-AP, Purga FDB Race-Free & Recuperação IoT 2.4 GHz (`v2.2.33`)
+
+- **Data**: 07/12/2026
+- **Objetivo**: Consolidar a calibração científica de roaming Multi-AP (`usteer`/`hostapd`) em módulo dedicado (`roaming.sh`), adicionar purga race-free de sessões zumbis via Bridge FDB (`<6s`) e recuperação segura pós-reboot para dispositivos IoT 2.4 GHz com quarentena anti-flap de 24h (`ark-roam-rebind.uc`), com migração idempotente pós-upgrade (`roam_calib_ver=2`) preservando `Solo` e `QSDK`.
+- **Etapas**:
+  1. [x] **Módulo `root/usr/lib/ark/roaming.sh` & Migração Idempotente**: Tabela calibrada Solo (`local_mode=1`, `max_inactivity=600`) vs Multi-AP (`local_mode=0`, `roam_scan_snr=-68`, `roam_trigger_snr=-75`, `signal_diff_threshold=7`, `roam_kick_delay=10000`, `max_retry_band=5`, `max_inactivity` `60/120`, `rrm_beacon_report=0`, `reassociation_deadline=20000`), migração `ark_roaming_upgrade_migrate` (`roam_calib_ver=2`) em `99-ark-router-wifi`, delegação limpa em `common.sh`, `wifi.sh` e `doctor.sh` (auditoria + limpeza de `ark-roaming-sync` legado).
+  2. [x] **Daemon `ark-roam-rebind` (`ucode` + `procd`)**: Purga race-free de sessões zumbis via Bridge FDB (`rtnl`/`nl80211`) + recuperação pós-reboot de clientes IoT 2.4 GHz em quarentena anti-flap 24h, integração `wifi-roam-rebind-{status,toggle,trigger,reset}` e overlay live de UCI em `status`.
+  3. [x] **UI, i18n Triplo, Testes & Release `v2.2.33`**: Painel de controle IoT Rebind no LuCI (`src/modules/wifi.js`), 26 chaves em `po/{pt-br,en,es}/ark.po`, suíte TDD `tests/test_roaming_calibration_and_rebind.py`, `run_local_tests.sh`, `offline-review.sh --full`, pacotes `.apk`/`.ipk` e validação ao vivo em `192.168.73.1` (Acer W6x Full) e `192.168.73.10` (Cudy WR3000 Lite).
+
+---
+
 # ARK Router — Split IRQ Dual-Core AP/3-Core & Integração Nativa `bridger` (MediaTek WED L2)
 
 - **Data**: 07/12/2026

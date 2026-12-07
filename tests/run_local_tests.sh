@@ -97,6 +97,7 @@ printf "${YELLOW}[3/5] Executando matriz de testes de WAN, SQM, MTU, ARK Doctor 
 "$PYTHON_CMD" "$SCRIPT_DIR/test_led_service_lifecycle.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_hardware_tune.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_bridger_and_dualcore_ap.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_roaming_calibration_and_rebind.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_satellite_shield.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_wifi_hostapd_safety.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_device_stations.py"

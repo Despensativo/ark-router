@@ -1,5 +1,5 @@
 metadata:
-  version: 2.2.32
+  version: 2.2.33
   schema_version: '1.0'
   total_features: 76
   canonical_repo: GitHub/luci-app-ark-router
@@ -1808,6 +1808,8 @@ features:
   state: funcional
   files:
   - root/usr/lib/ark/modules/wifi.sh
+  - root/usr/lib/ark/roaming.sh
+  - root/etc/uci-defaults/99-ark-router-wifi
   actions:
   - wifi-roaming-status
   - wifi-roaming-toggle
@@ -1843,19 +1845,31 @@ features:
   version: 1.5.2
   tests:
   - tests/test_wan_matrix.py
+  - tests/test_roaming_calibration_and_rebind.py
   real_hw_required: true
 - id: ARK-WIFI-005
   name: Direcionamento de Banda e de Clientes (Band Steering usteer)
   purpose: Migrar clientes 5 GHz com sinal forte para frequências mais rápidas e descarregar dispositivos lentos da banda
-    de 2.4 GHz via daemon usteer.
+    de 2.4 GHz via daemon usteer, com calibração Solo/Multi-AP, purga FDB de clientes zumbis (< 6s) e rebalanceamento automático
+    de IoT 2.4 GHz via ark-roam-rebind.
   state: funcional
   files:
   - root/usr/lib/ark/modules/wifi.sh
+  - root/usr/lib/ark/roaming.sh
+  - root/usr/lib/ark/ark-roam-rebind.uc
+  - root/usr/sbin/ark-roam-rebind
+  - root/etc/init.d/ark-roam-rebind
+  - src/modules/wifi.js
   actions:
   - wifi-usteer-toggle
   - wifi-txbalance-toggle
+  - wifi-roam-rebind-status
+  - wifi-roam-rebind-toggle
+  - wifi-roam-rebind-trigger
+  - wifi-roam-rebind-reset
   rpc_endpoints:
   - /usr/sbin/equipe-dashboard-control wifi-usteer-toggle
+  - /usr/sbin/equipe-dashboard-control wifi-roam-rebind-*
   acls:
   - luci-app-equipe-dashboard
   dependencies:
@@ -1864,27 +1878,35 @@ features:
   - package: usteer
     sections:
     - usteer
+  - package: equipe_dashboard
+    sections:
+    - wifi
   services:
   - usteer
+  - ark-roam-rebind
   persistent_data:
   - /etc/config/usteer
+  - /etc/config/equipe_dashboard
   temp_data:
   - /var/run/usteer/
-  boot_behavior: usteer inicializado via procd se habilitado.
+  - /tmp/ark-roam-rebind/
+  boot_behavior: usteer e ark-roam-rebind inicializados via procd se habilitados (ark-roam-rebind inerte em Modo Solo ou sem ucode).
   can_modify:
   - usteer.*
+  - equipe_dashboard.wifi.iot_rebind_enabled
   cannot_modify:
   - configurações de rede cabeada
   relations:
   - ARK-WIFI-001
   - ARK-WIFI-004
   hw_limitations: Necessita de múltiplos rádios (2.4G + 5G/6G).
-  openwrt_limitations: Universal.
+  openwrt_limitations: Universal (ark-roam-rebind ativo em OpenWrt 23.05+ com ucode/uloop; fallback seguro em 22.03).
   profiles:
   - full
   version: 1.5.2
   tests:
   - tests/test_wan_matrix.py
+  - tests/test_roaming_calibration_and_rebind.py
   real_hw_required: true
 - id: ARK-WIFI-006
   name: Gestão de Recursos Wi-Fi 6, 6E e Wi-Fi 7 (802.11ax / 802.11be / MLO)

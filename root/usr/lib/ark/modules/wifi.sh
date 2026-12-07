@@ -7,6 +7,7 @@ _ARK_WIFI_SH_LOADED=1
 
 [ -n "${ARK_LIB_DIR}" ] || ARK_LIB_DIR="/usr/lib/ark"
 [ -f "${ARK_LIB_DIR}/common.sh" ] && . "${ARK_LIB_DIR}/common.sh"
+[ -f "${ARK_LIB_DIR}/roaming.sh" ] && . "${ARK_LIB_DIR}/roaming.sh"
 [ -f "${ARK_LIB_DIR}/logging.sh" ] && . "${ARK_LIB_DIR}/logging.sh"
 [ -f "${ARK_LIB_DIR}/validation.sh" ] && . "${ARK_LIB_DIR}/validation.sh"
 [ -f "${ARK_LIB_DIR}/modules/network.sh" ] && . "${ARK_LIB_DIR}/modules/network.sh"
@@ -19,6 +20,65 @@ _ark_wifi_resync_aql() {
 		. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
 	fi
 	command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && ark_hw_apply_wifi_aql "$sqm_mode" >/dev/null 2>&1 || true
+}
+
+ark_wifi_publish_usteer_epoch() {
+	local epoch_ts
+	command -v ubus >/dev/null 2>&1 || return 0
+	pidof usteerd >/dev/null 2>&1 || return 0
+	epoch_ts="$(date +%s 2>/dev/null || echo '1')"
+	ubus -t 2 call usteer set_node_data "{\"node\":\"*\",\"data\":{\"ark_wifi_epoch\":\"${epoch_ts}\"}}" >/dev/null 2>&1 || true
+}
+
+_wifi_radio_band_safe() {
+	local dev="${1:-}"
+	if command -v _ark_roaming_radio_band >/dev/null 2>&1; then
+		_ark_roaming_radio_band "$dev"
+		return 0
+	fi
+	case "$dev" in
+		radio2|wifi2|*6g) printf '6g\n' ;;
+		radio1|wifi1|*5g) printf '5g\n' ;;
+		*) printf '2g\n' ;;
+	esac
+}
+
+_wifi_target_max_inactivity() {
+	local band="${1:-2g}" lm="${2:-}"
+	if command -v ark_roaming_target_max_inactivity >/dev/null 2>&1; then
+		if [ -n "$lm" ]; then
+			ark_roaming_target_max_inactivity "$band" "$lm"
+		else
+			ark_roaming_target_max_inactivity "$band"
+		fi
+		return 0
+	fi
+	if [ "$lm" = "0" ]; then
+		case "$band" in 5g|6g|5G|6G) printf '60\n' ;; *) printf '120\n' ;; esac
+	else
+		printf '600\n'
+	fi
+}
+
+_wifi_roam_rebind_bin() {
+	local p
+	if [ -n "${ARK_ROOT:-}" ]; then
+		if [ -x "${ARK_ROOT}/usr/sbin/ark-roam-rebind" ]; then
+			printf '%s\n' "${ARK_ROOT}/usr/sbin/ark-roam-rebind"
+			return 0
+		fi
+		p="$(command -v ark-roam-rebind 2>/dev/null || true)"
+		if [ -n "$p" ] && [ -x "$p" ]; then
+			printf '%s\n' "$p"
+			return 0
+		fi
+		return 1
+	fi
+	if [ -x /usr/sbin/ark-roam-rebind ]; then
+		printf '/usr/sbin/ark-roam-rebind\n'
+		return 0
+	fi
+	return 1
 }
 
 wifi_radio_by_band() {
@@ -125,7 +185,7 @@ wifi_auto_enable_mesh_optimizations() {
 
 _ark_sat_apply_ap_iface() {
 	local sec="$1" dev="$2" band="$3" ssid="$4" key="$5" enc="$6" pmf="$7" iso="$8" md="$9" is_air="${10:-0}"
-	local eff_enc=""
+	local eff_enc="" target_inact=""
 	[ -n "$sec" ] && [ -n "$dev" ] && [ -n "$ssid" ] || return 0
 	uci -q set "wireless.$sec=wifi-iface"
 	uci -q set "wireless.$sec.device=$dev"
@@ -157,7 +217,8 @@ _ark_sat_apply_ap_iface() {
 	uci -q set "wireless.$sec.disassoc_low_ack=0"
 	_wifi_save_and_set_rekey "$sec"
 	uci -q set "wireless.$sec.skip_inactivity_poll=0"
-	uci -q set "wireless.$sec.max_inactivity=600"
+	target_inact="$(_wifi_target_max_inactivity "$band" 0)"
+	uci -q set "wireless.$sec.max_inactivity=$target_inact"
 	uci -q set "wireless.$sec.rrm=1"
 	uci -q set "wireless.$sec.ieee80211k=1"
 	uci -q set "wireless.$sec.rrm_neighbor_report=1"
@@ -182,24 +243,27 @@ _ark_sat_apply_ap_iface() {
 	fi
 	uci -q delete "wireless.$sec.wnm_sleep_mode" 2>/dev/null || true
 	case "$eff_enc" in
-		*sae*|*owe*|none)
-			uci -q delete "wireless.$sec.ieee80211r" 2>/dev/null || true
-			uci -q delete "wireless.$sec.ft_over_ds" 2>/dev/null || true
-			uci -q delete "wireless.$sec.ft_psk_generate_local" 2>/dev/null || true
-			uci -q delete "wireless.$sec.mobility_domain" 2>/dev/null || true
-			;;
-		*)
+		psk*)
 			if [ "$band" = "5g" ] || [ "$band" = "6g" ]; then
 				uci -q set "wireless.$sec.ieee80211r=1"
 				uci -q set "wireless.$sec.ft_over_ds=0"
 				uci -q set "wireless.$sec.ft_psk_generate_local=1"
+				uci -q set "wireless.$sec.reassociation_deadline=20000"
 				uci -q set "wireless.$sec.mobility_domain=${md:-a1b2}"
 			else
 				uci -q delete "wireless.$sec.ieee80211r" 2>/dev/null || true
 				uci -q delete "wireless.$sec.ft_over_ds" 2>/dev/null || true
 				uci -q delete "wireless.$sec.ft_psk_generate_local" 2>/dev/null || true
+				uci -q delete "wireless.$sec.reassociation_deadline" 2>/dev/null || true
 				uci -q delete "wireless.$sec.mobility_domain" 2>/dev/null || true
 			fi
+			;;
+		*)
+			uci -q delete "wireless.$sec.ieee80211r" 2>/dev/null || true
+			uci -q delete "wireless.$sec.ft_over_ds" 2>/dev/null || true
+			uci -q delete "wireless.$sec.ft_psk_generate_local" 2>/dev/null || true
+			uci -q delete "wireless.$sec.reassociation_deadline" 2>/dev/null || true
+			uci -q delete "wireless.$sec.mobility_domain" 2>/dev/null || true
 			;;
 	esac
 }
@@ -845,13 +909,16 @@ _wifi_restore_rekey() {
 }
 
 _wifi_usteer_apply_wireless_kv() {
-	local iface enc
+	local iface enc dev band target_inact
 	for iface in $(uci -q show wireless 2>/dev/null | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
 		[ "$(uci -q get "wireless.$iface.mode" 2>/dev/null || echo ap)" = "ap" ] || continue
+		dev="$(uci -q get "wireless.$iface.device" 2>/dev/null || echo '')"
+		band="$(_wifi_radio_band_safe "$dev")"
+		target_inact="$(_wifi_target_max_inactivity "$band")"
 		uci -q set "wireless.$iface.disassoc_low_ack=0"
 		_wifi_save_and_set_rekey "$iface"
 		uci -q set "wireless.$iface.skip_inactivity_poll=0"
-		uci -q set "wireless.$iface.max_inactivity=600"
+		uci -q set "wireless.$iface.max_inactivity=$target_inact"
 		uci -q delete "wireless.$iface.wnm_sleep_mode" 2>/dev/null || true
 		if [ "$(uci -q get "wireless.$iface.network" 2>/dev/null || echo lan)" = "lan" ]; then
 			uci -q set "wireless.$iface.ieee80211k=1"
@@ -1926,7 +1993,8 @@ handle_wifi() {
 					uci -q set "wireless.$iface.dtim_period=1"
 					uci -q set "wireless.$iface.wpa_group_rekey=0"
 					uci -q set "wireless.$iface.skip_inactivity_poll=0"
-					uci -q set "wireless.$iface.max_inactivity=600"
+					_iot_inact="$(_wifi_target_max_inactivity 2g)"
+					uci -q set "wireless.$iface.max_inactivity=$_iot_inact"
 					uci -q set "wireless.$iface.multicast_to_unicast=0"
 				fi
 			done
@@ -2287,7 +2355,9 @@ EOF
 				uci -q set "wireless.$iface.disassoc_low_ack=0"
 				_wifi_save_and_set_rekey "$iface"
 				uci -q set "wireless.$iface.skip_inactivity_poll=0"
-				uci -q set "wireless.$iface.max_inactivity=600"
+				_roam_band="$(_wifi_radio_band_safe "$dev")"
+				_roam_inact="$(_wifi_target_max_inactivity "$_roam_band")"
+				uci -q set "wireless.$iface.max_inactivity=$_roam_inact"
 				[ "$(uci -q get wireless.$iface.encryption 2>/dev/null || echo '')" != "none" ] && \
 					[ "$(uci -q get wireless.$iface.network || echo lan)" = "lan" ] && \
 					uci -q set "wireless.$iface.auth_cache=1"
@@ -2305,27 +2375,37 @@ EOF
 				# ATENÇÃO CRÍTICA: Em redes WPA3 (sae ou sae-mixed), ft_psk_generate_local=1 quebra clientes
 				# modernos (FT-SAE), gerando "deauthenticated due to local deauth request".
 				# A transição moderna em WPA3 é governada por 802.11k + 802.11v (WNM) + RNR.
-				# 802.11r só é aplicável em redes puras legadas WPA2-PSK (psk/psk2).
+				# 802.11r só é aplicável em redes puras legadas WPA2-PSK (psk/psk2) em 5/6 GHz.
 				local iface_enc="$(uci -q get "wireless.$iface.encryption" || echo '')"
 				case "$iface_enc" in
-					*sae*|*owe*)
-						uci -q delete "wireless.$iface.ieee80211r"
-						uci -q delete "wireless.$iface.ft_over_ds"
-						uci -q delete "wireless.$iface.ft_psk_generate_local"
-						uci -q delete "wireless.$iface.mobility_domain"
+					*sae*|*owe*|none|'')
+						uci -q delete "wireless.$iface.ieee80211r" 2>/dev/null || true
+						uci -q delete "wireless.$iface.ft_over_ds" 2>/dev/null || true
+						uci -q delete "wireless.$iface.ft_psk_generate_local" 2>/dev/null || true
+						uci -q delete "wireless.$iface.reassociation_deadline" 2>/dev/null || true
+						uci -q delete "wireless.$iface.mobility_domain" 2>/dev/null || true
 						;;
-					*)
+					psk*)
 						if [ "$dev" = "$radio5" ] || [ "$dev" = "radio1" ] || { [ -n "$radio6" ] && [ "$dev" = "$radio6" ]; } || [ "$dev" = "radio2" ]; then
 							uci -q set "wireless.$iface.ieee80211r=1"
 							uci -q set "wireless.$iface.ft_over_ds=0"
 							uci -q set "wireless.$iface.ft_psk_generate_local=1"
+							uci -q set "wireless.$iface.reassociation_deadline=20000"
 							uci -q set "wireless.$iface.mobility_domain=$mob_dom"
 						else
-							uci -q delete "wireless.$iface.ieee80211r"
-							uci -q delete "wireless.$iface.ft_over_ds"
-							uci -q delete "wireless.$iface.ft_psk_generate_local"
-							uci -q delete "wireless.$iface.mobility_domain"
+							uci -q delete "wireless.$iface.ieee80211r" 2>/dev/null || true
+							uci -q delete "wireless.$iface.ft_over_ds" 2>/dev/null || true
+							uci -q delete "wireless.$iface.ft_psk_generate_local" 2>/dev/null || true
+							uci -q delete "wireless.$iface.reassociation_deadline" 2>/dev/null || true
+							uci -q delete "wireless.$iface.mobility_domain" 2>/dev/null || true
 						fi
+						;;
+					*)
+						uci -q delete "wireless.$iface.ieee80211r" 2>/dev/null || true
+						uci -q delete "wireless.$iface.ft_over_ds" 2>/dev/null || true
+						uci -q delete "wireless.$iface.ft_psk_generate_local" 2>/dev/null || true
+						uci -q delete "wireless.$iface.reassociation_deadline" 2>/dev/null || true
+						uci -q delete "wireless.$iface.mobility_domain" 2>/dev/null || true
 						;;
 				esac
 			done
@@ -2334,13 +2414,14 @@ EOF
 			if ark_has_qca_wifi; then
 				wifi_qca_apply_roaming_tuning
 			fi
-			(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+			(sleep 1; wifi reload; ark_wifi_publish_usteer_epoch; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 			echo 'enabled'
 		else
 			for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
 				uci -q delete "wireless.$iface.ieee80211r"
 				uci -q delete "wireless.$iface.ft_over_ds"
 				uci -q delete "wireless.$iface.ft_psk_generate_local"
+				uci -q delete "wireless.$iface.reassociation_deadline" 2>/dev/null || true
 				uci -q delete "wireless.$iface.mobility_domain"
 				uci -q delete "wireless.$iface.ieee80211k"
 				uci -q delete "wireless.$iface.rrm_neighbor_report"
@@ -2353,7 +2434,7 @@ EOF
 			done
 			uci commit equipe_dashboard 2>/dev/null || true
 			uci commit wireless
-			(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+			(sleep 1; wifi reload; ark_wifi_publish_usteer_epoch; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 			echo 'disabled'
 		fi
 		;;
@@ -2416,6 +2497,7 @@ EOF
 							"$ust_init" restart >/dev/null 2>&1 || true
 						}
 						wifi reload >/dev/null 2>&1 || true
+						ark_wifi_publish_usteer_epoch
 					else
 						# L4-P0-46: rollback de usteer_enabled se auto-install falhar
 						uci -q set equipe_dashboard.wifi.usteer_enabled=0
@@ -2438,9 +2520,10 @@ EOF
 				}
 				if [ -n "${ARK_ROOT:-}" ]; then
 					wifi reload >/dev/null 2>&1 || true
+					ark_wifi_publish_usteer_epoch
 					ark_invalidate_caches >/dev/null 2>&1 || true
 				else
-					(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+					(sleep 1; wifi reload; ark_wifi_publish_usteer_epoch; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 				fi
 			fi
 			echo 'enabled'
@@ -2549,16 +2632,27 @@ EOF
 			pair_net="$(uci -q get "wireless.$pair_if.network" || echo 'lan')"
 			[ "$pair_net" = "lan" ] || [ -z "$pair_net" ] || continue
 			pair_dev="$(uci -q get "wireless.$pair_if.device" || true)"
+			pair_band="$(_wifi_radio_band_safe "$pair_dev")"
+			pair_inact="$(_wifi_target_max_inactivity "$pair_band" 0)"
+			if [ "$(uci -q get "wireless.$pair_if.rrm_beacon_report" || echo '')" != "0" ]; then
+				uci -q set "wireless.$pair_if.rrm_beacon_report=0"
+				pair_wifi_dirty=1
+			fi
+			if [ "$(uci -q get "wireless.$pair_if.max_inactivity" || echo '')" != "$pair_inact" ]; then
+				uci -q set "wireless.$pair_if.max_inactivity=$pair_inact"
+				pair_wifi_dirty=1
+			fi
 			if [ "$pair_dev" = "$pair_r5" ] || { [ -n "$pair_r6" ] && [ "$pair_dev" = "$pair_r6" ]; }; then
 				pair_enc="$(uci -q get "wireless.$pair_if.encryption" || echo '')"
 				case "$pair_enc" in
-					*sae*|*owe*|none|'') ;;
-					*)
+					psk*)
 						if [ "$(uci -q get "wireless.$pair_if.ieee80211r" || echo '0')" != "1" ] || \
-						   [ "$(uci -q get "wireless.$pair_if.mobility_domain" || true)" != "$pair_md" ]; then
+						   [ "$(uci -q get "wireless.$pair_if.mobility_domain" || true)" != "$pair_md" ] || \
+						   [ "$(uci -q get "wireless.$pair_if.reassociation_deadline" || true)" != "20000" ]; then
 							uci -q set "wireless.$pair_if.ieee80211r=1"
 							uci -q set "wireless.$pair_if.ft_over_ds=0"
 							uci -q set "wireless.$pair_if.ft_psk_generate_local=1"
+							uci -q set "wireless.$pair_if.reassociation_deadline=20000"
 							uci -q set "wireless.$pair_if.mobility_domain=$pair_md"
 							uci -q set "wireless.$pair_if.rrm_beacon_report=0"
 							pair_wifi_dirty=1
@@ -2570,7 +2664,9 @@ EOF
 		[ "$pair_wifi_dirty" = "1" ] && uci commit wireless 2>/dev/null || true
 		pair_usteer_dirty=0
 		if [ -f "${ARK_ROOT:-}/etc/config/usteer" ] && [ "$(uci -q get equipe_dashboard.wifi.usteer_enabled 2>/dev/null || echo '1')" != "0" ]; then
-			if [ "$(uci -q get usteer.@usteer[0].local_mode 2>/dev/null || echo '1')" != "0" ]; then
+			if [ "$(uci -q get usteer.@usteer[0].local_mode 2>/dev/null || echo '1')" != "0" ] || \
+			   { command -v ark_usteer_needs_calibration >/dev/null 2>&1 && ark_usteer_needs_calibration 0; } || \
+			   { command -v ark_usteer_ssids_dirty >/dev/null 2>&1 && ark_usteer_ssids_dirty 0; }; then
 				ark_usteer_apply_defaults 2>/dev/null || true
 				pair_usteer_dirty=1
 			fi
@@ -2584,6 +2680,7 @@ EOF
 				sleep 1
 				wifi reload >/dev/null 2>&1 || true
 				[ -x /etc/init.d/usteer ] && /etc/init.d/usteer reload >/dev/null 2>&1 || true
+				ark_wifi_publish_usteer_epoch
 			) </dev/null >/dev/null 2>&1 &
 		fi
 		printf '{"ok":true,"token":"%s","expires_in":180,"mobility_domain":"%s"}\n' "$(json_escape "$pair_tok")" "$(json_escape "$pair_md")"
@@ -3112,6 +3209,13 @@ EOF
 				done
 				wifi reload
 				[ -x /etc/init.d/usteer ] && /etc/init.d/usteer restart >/dev/null 2>&1 || true
+				ark_wifi_publish_usteer_epoch
+				if [ -x /etc/init.d/ark-roam-rebind ] && \
+				   [ "$(uci -q get equipe_dashboard.wifi.iot_rebind_enabled 2>/dev/null || echo '1')" != "0" ] && \
+				   [ "$(uci -q get equipe_dashboard.roam_rebind.user_disabled 2>/dev/null || echo '0')" != "1" ]; then
+					/etc/init.d/ark-roam-rebind enable >/dev/null 2>&1 || true
+					/etc/init.d/ark-roam-rebind restart >/dev/null 2>&1 || true
+				fi
 				if [ -x /etc/init.d/bridger ] && [ "$(uci -q get equipe_dashboard.bridger.user_disabled 2>/dev/null || echo 0)" != "1" ]; then
 					/etc/init.d/bridger enable >/dev/null 2>&1 || true
 					/etc/init.d/bridger restart >/dev/null 2>&1 || true
@@ -3468,6 +3572,97 @@ EOF
 			1|on|enable|0|off|disable) wifi_mlo_toggle "${2:-1}" ;;
 			*) echo 'Estado MLO invalido (use 1 ou 0)' >&2; exit 2 ;;
 		esac
+		;;
+	wifi-roam-rebind-status)
+		_rb_bin="$(_wifi_roam_rebind_bin || true)"
+		_rb_out=""
+		if [ -n "$_rb_bin" ]; then
+			_rb_out="$("$_rb_bin" status 2>/dev/null || true)"
+		fi
+		case "$_rb_out" in
+			\{*\})
+				printf '%s\n' "$_rb_out"
+				;;
+			*)
+				_rb_en=1
+				[ "$(uci -q get equipe_dashboard.wifi.iot_rebind_enabled 2>/dev/null || echo '1')" = "0" ] && _rb_en=0
+				_rb_lm="$(uci -q get usteer.@usteer[0].local_mode 2>/dev/null || ark_usteer_expected_local_mode)"
+				_rb_mode="solo"
+				[ "$_rb_lm" = "0" ] && _rb_mode="multi_ap"
+				_rb_sup=0
+				if ! ark_has_qualcomm_son && [ -n "$_rb_bin" ]; then
+					_rb_sup=1
+				fi
+				printf '{"supported":%s,"enabled":%s,"iot_rebind_enabled":%s,"running":false,"active":false,"mode":"%s","local_mode":"%s","peers_seen":0,"zombies_purged":0,"iot_rebinds":0,"quarantined_count":0}\n' \
+					"$([ "$_rb_sup" = "1" ] && echo true || echo false)" \
+					"$([ "$_rb_en" = "1" ] && echo true || echo false)" \
+					"$([ "$_rb_en" = "1" ] && echo true || echo false)" \
+					"$_rb_mode" "$_rb_lm"
+				;;
+		esac
+		;;
+	wifi-roam-rebind-toggle)
+		state="${2:-1}"
+		_rb_init="${ARK_ROOT:-}/etc/init.d/ark-roam-rebind"
+		uci -q set equipe_dashboard.wifi=settings 2>/dev/null || true
+		uci -q set equipe_dashboard.roam_rebind=feature 2>/dev/null || true
+		case "$state" in
+			1|on|enable|true)
+				uci -q set equipe_dashboard.wifi.iot_rebind_enabled='1'
+				uci -q set equipe_dashboard.roam_rebind.user_disabled='0'
+				uci commit equipe_dashboard 2>/dev/null || true
+				if [ -x "$_rb_init" ]; then
+					"$_rb_init" enable >/dev/null 2>&1 || true
+					"$_rb_init" restart >/dev/null 2>&1 || true
+				fi
+				echo 'enabled'
+				;;
+			0|off|disable|false)
+				uci -q set equipe_dashboard.wifi.iot_rebind_enabled='0'
+				uci -q set equipe_dashboard.roam_rebind.user_disabled='1'
+				uci commit equipe_dashboard 2>/dev/null || true
+				if [ -x "$_rb_init" ]; then
+					"$_rb_init" stop >/dev/null 2>&1 || true
+					"$_rb_init" disable >/dev/null 2>&1 || true
+				fi
+				echo 'disabled'
+				;;
+			*)
+				echo 'Estado invalido para wifi-roam-rebind-toggle (use 1 ou 0)' >&2
+				exit 2
+				;;
+		esac
+		;;
+	wifi-roam-rebind-trigger)
+		_rb_bin="$(_wifi_roam_rebind_bin || true)"
+		if [ -n "$_rb_bin" ]; then
+			_rb_out="$("$_rb_bin" trigger 2>/dev/null || true)"
+			if [ -n "$_rb_out" ]; then
+				printf '%s\n' "$_rb_out"
+			else
+				printf '{"ok":true,"triggered":true}\n'
+			fi
+		else
+			_rb_dir="${ARK_REBIND_STATE_DIR:-${ARK_ROOT:-}/tmp/ark-roam-rebind}"
+			mkdir -p "$_rb_dir" 2>/dev/null || true
+			date +%s > "${_rb_dir}/trigger.req" 2>/dev/null || true
+			printf '{"ok":true,"triggered":true}\n'
+		fi
+		;;
+	wifi-roam-rebind-reset)
+		_rb_bin="$(_wifi_roam_rebind_bin || true)"
+		if [ -n "$_rb_bin" ]; then
+			_rb_out="$("$_rb_bin" reset-quarantine 2>/dev/null || true)"
+			if [ -n "$_rb_out" ]; then
+				printf '%s\n' "$_rb_out"
+			else
+				printf '{"ok":true,"reset":true}\n'
+			fi
+		else
+			_rb_dir="${ARK_REBIND_STATE_DIR:-${ARK_ROOT:-}/tmp/ark-roam-rebind}"
+			rm -f "${_rb_dir}/state.json" 2>/dev/null || true
+			printf '{"ok":true,"reset":true}\n'
+		fi
 		;;
 	esac
 }

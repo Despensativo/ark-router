@@ -131,6 +131,7 @@ const wifiMethods = {
 				: (usteerFeat.installed ? 'Desativado • O roteador não realiza assistência ativa de roaming.' : 'Módulo ultraleve oficial do OpenWrt disponível para instalação.');
 		}
 		this.updateWifiEnhancerUI();
+		this.updateRoamRebindUI();
 	},
 	currentWifiChannels: function() {
 		const data=this.currentData||{}, w=wifiConfig(data.wireless);
@@ -2069,6 +2070,264 @@ const wifiMethods = {
 			if (summary) summary.textContent = !desired
 				? 'Ativo • Monitora o sinal de cada dispositivo e orquestra a troca entre roteadores e frequências 2,4 / 5 GHz.'
 				: 'Desativado • O roteador não realiza assistência ativa de roaming.';
+			ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
+		}, this));
+	},
+
+	ensureRoamRebindSection: function() {
+		let box = document.getElementById('ex-roam-rebind-container');
+		if (box) return box;
+
+		let anchor = null;
+		let insertMode = 'after';
+		const usteerSummary = document.getElementById('ex-usteer-summary');
+		if (usteerSummary) {
+			let cur = usteerSummary.parentNode;
+			while (cur && cur !== document.body) {
+				if (cur.className && String(cur.className).indexOf('ex-channel-mode-control') !== -1) {
+					anchor = cur;
+					break;
+				}
+				cur = cur.parentNode;
+			}
+		}
+		if (!anchor) {
+			const enh = document.getElementById('ex-wifi-enhancer-container');
+			if (enh) {
+				anchor = enh;
+				insertMode = 'before';
+			}
+		}
+		if (!anchor || !anchor.parentNode) return null;
+
+		const self = this;
+		const metricChip = function(labelText, valId) {
+			return E('span', {
+				style: 'display:inline-flex; align-items:center; gap:5px; padding:3px 8px; border-radius:6px; background:rgba(127,127,127,.10); font-size:11.5px; min-width:0;'
+			}, [
+				E('span', { class: 'ex-muted' }, [labelText + ':']),
+				E('strong', { id: valId, style: 'font-variant-numeric:tabular-nums;' }, ['0'])
+			]);
+		};
+
+		box = E('div', {
+			id: 'ex-roam-rebind-container',
+			class: 'ex-channel-mode-control',
+			style: 'border-top: 1px solid rgba(127,127,127,.12); padding-top: 12px; margin-top: 12px; align-items: flex-start;'
+		}, [
+			E('div', { style: 'min-width: 0; flex: 1 1 auto;' }, [
+				E('div', { style: 'display:flex; align-items:center; gap:8px; flex-wrap:wrap;' }, [
+					E('strong', {}, [_t('Multi-AP Roaming & IoT Rebind (2,4 GHz)')]),
+					E('span', { id: 'ex-roam-rebind-pill', class: 'ex-pill standby' }, [_t('CARREGANDO...')])
+				]),
+				E('small', { id: 'ex-roam-rebind-summary', class: 'ex-muted', style: 'display:block; margin-top:2px;' }, [
+					_t('Consultando estado do daemon de roaming e rebalanceamento IoT…')
+				]),
+				E('p', { class: 'ex-muted', style: 'margin: 4px 0 8px; line-height: 1.4; font-size: 12px;' }, [
+					_t('Remove clientes duplicados (zumbis) em < 6s via validação FDB e reconecta dispositivos IoT 2,4 GHz presos após reinício de um roteador, com proteção anti-loop (quarentena de 24h).')
+				]),
+				E('div', { id: 'ex-roam-rebind-metrics', style: 'display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; min-width:0;' }, [
+					metricChip(_t('Peers Multi-AP'), 'ex-roam-rebind-peers'),
+					metricChip(_t('Zumbis limpos'), 'ex-roam-rebind-zombies'),
+					metricChip(_t('Rebinds IoT'), 'ex-roam-rebind-rebinds'),
+					metricChip(_t('Quarentena 24h'), 'ex-roam-rebind-quarantined')
+				]),
+				E('div', { style: 'display:flex; flex-wrap:wrap; gap:8px; align-items:center;' }, [
+					E('button', {
+						id: 'ex-roam-rebind-trigger-btn',
+						type: 'button',
+						class: 'btn cbi-button cbi-button-action',
+						style: 'min-height: 40px; padding: 8px 14px; font-size: 12px; font-weight: 700; touch-action: manipulation;',
+						click: function(ev) { self.triggerRoamRebind(ev && ev.currentTarget); }
+					}, [_t('Rebalancear IoT Agora')]),
+					E('button', {
+						id: 'ex-roam-rebind-reset-btn',
+						type: 'button',
+						class: 'btn cbi-button cbi-button-neutral',
+						style: 'display:none; min-height: 40px; padding: 8px 14px; font-size: 12px; font-weight: 600; touch-action: manipulation;',
+						click: function(ev) { self.resetRoamRebindQuarantine(ev && ev.currentTarget); }
+					}, [_t('Limpar Quarentena')])
+				])
+			]),
+			E('label', { class: 'ex-switch', style: 'flex: 0 0 auto; touch-action: manipulation;' }, [
+				E('input', {
+					id: 'ex-roam-rebind-toggle',
+					type: 'checkbox',
+					'aria-label': 'Ativar rebalanceamento automático IoT 2,4 GHz',
+					change: function(ev) { self.toggleRoamRebind(ev && ev.currentTarget); }
+				}),
+				E('span', { class: 'ex-switch-slider' })
+			])
+		]);
+
+		if (insertMode === 'after') {
+			anchor.parentNode.insertBefore(box, anchor.nextSibling);
+		} else {
+			anchor.parentNode.insertBefore(box, anchor);
+		}
+		return box;
+	},
+
+	updateRoamRebindUI: function(force) {
+		const box = this.ensureRoamRebindSection();
+		if (!box) return;
+
+		const now = Date.now();
+		if (!force && this._roamRebindLastFetch && (now - this._roamRebindLastFetch) < 5000) return;
+		if (this._roamRebindFetching) return;
+		this._roamRebindFetching = true;
+		this._roamRebindLastFetch = now;
+
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-roam-rebind-status']).then(L.bind(function(res) {
+			this._roamRebindFetching = false;
+			if (!res || res.code !== 0 || !res.stdout) return;
+			let d;
+			try { d = JSON.parse(res.stdout); } catch (e) { return; }
+
+			const supported = d.supported !== false;
+			const enabled = (d.enabled !== undefined)
+				? (d.enabled !== false && String(d.enabled) !== '0')
+				: (d.iot_rebind_enabled !== undefined ? (d.iot_rebind_enabled !== false && String(d.iot_rebind_enabled) !== '0') : true);
+			const running = !!(d.running || d.active);
+			const isSolo = (d.mode === 'solo' || d.state === 'solo_idle' || String(d.local_mode || '') === '1' || d.solo === true);
+
+			const peersSeen = Number(
+				d.peers_seen != null ? d.peers_seen
+				: (d.peers_count != null ? d.peers_count
+				: (Array.isArray(d.peers) ? d.peers.length
+				: (d.peers && typeof d.peers === 'object' ? Object.keys(d.peers).length : 0)))
+			) || 0;
+			const zombiesPurged = Number(
+				d.zombies_purged != null ? d.zombies_purged
+				: (d.stats && d.stats.zombies_purged != null ? d.stats.zombies_purged : 0)
+			) || 0;
+			const iotRebinds = Number(
+				d.iot_rebinds != null ? d.iot_rebinds
+				: (d.rebinds_total != null ? d.rebinds_total
+				: (d.rebinds != null ? d.rebinds
+				: (d.stats && d.stats.iot_rebinds != null ? d.stats.iot_rebinds : 0)))
+			) || 0;
+			const quarantinedCount = Number(
+				d.quarantined_count != null ? d.quarantined_count
+				: (d.quarantined != null ? d.quarantined
+				: (Array.isArray(d.quarantine) ? d.quarantine.length
+				: (d.quarantine && typeof d.quarantine === 'object' ? Object.keys(d.quarantine).length : 0)))
+			) || 0;
+
+			const setMetric = function(id, val) {
+				const el = document.getElementById(id);
+				if (el) el.textContent = String(val);
+			};
+			setMetric('ex-roam-rebind-peers', peersSeen);
+			setMetric('ex-roam-rebind-zombies', zombiesPurged);
+			setMetric('ex-roam-rebind-rebinds', iotRebinds);
+			setMetric('ex-roam-rebind-quarantined', quarantinedCount);
+
+			const toggle = document.getElementById('ex-roam-rebind-toggle');
+			if (toggle && !toggle._arkBusy) {
+				toggle.checked = supported && enabled;
+				toggle.disabled = !supported;
+			}
+
+			const triggerBtn = document.getElementById('ex-roam-rebind-trigger-btn');
+			if (triggerBtn && !triggerBtn._arkBusy) {
+				triggerBtn.disabled = !supported || !enabled || isSolo;
+			}
+
+			const resetBtn = document.getElementById('ex-roam-rebind-reset-btn');
+			if (resetBtn && !resetBtn._arkBusy) {
+				resetBtn.style.display = (supported && quarantinedCount > 0) ? 'inline-flex' : 'none';
+				resetBtn.disabled = !supported || quarantinedCount <= 0;
+			}
+
+			const summary = document.getElementById('ex-roam-rebind-summary');
+			if (!supported) {
+				setPill('ex-roam-rebind-pill', 'standby', _t('INDISPONÍVEL'));
+				if (summary) summary.textContent = _t('Indisponível • Requer suporte a ucode/uloop (OpenWrt 23.05+) e usteer ativo.');
+			} else if (isSolo) {
+				setPill('ex-roam-rebind-pill', 'standby', _t('MODO SOLO'));
+				if (summary) summary.textContent = _t('Standby (Modo Solo) • Ativado automaticamente quando mais de um roteador ARK compartilha a mesma rede.');
+			} else if (enabled && running) {
+				setPill('ex-roam-rebind-pill', 'online', _t('ATIVO (MULTI-AP)'));
+				if (summary) summary.textContent = _t('Ativo • Limpeza rápida de clientes zumbis (< 6s) e retorno automático de dispositivos IoT 2,4 GHz presos.');
+			} else {
+				setPill('ex-roam-rebind-pill', 'standby', _t('PAUSADO'));
+				if (summary) summary.textContent = _t('Pausado • Rebalanceamento automático de clientes IoT 2,4 GHz desativado pelo usuário.');
+			}
+		}, this)).catch(L.bind(function() {
+			this._roamRebindFetching = false;
+		}, this));
+	},
+
+	toggleRoamRebind: function(chk) {
+		if (!chk) return;
+		const desired = !!chk.checked;
+		chk.disabled = true;
+		chk._arkBusy = true;
+		const summary = document.getElementById('ex-roam-rebind-summary');
+		if (summary) summary.textContent = _t('Alterando rebalanceamento automático IoT 2,4 GHz…');
+
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-roam-rebind-toggle', desired ? '1' : '0'])
+		.then(function(r) { return checkControlResult(r, _t('Falha ao alterar rebalanceamento IoT 2,4 GHz')); })
+		.then(L.bind(function() {
+			chk._arkBusy = false;
+			chk.disabled = false;
+			ui.addNotification(null, E('p', {}, [
+				desired ? _t('Rebalanceamento automático IoT 2,4 GHz ativado!') : _t('Rebalanceamento automático IoT 2,4 GHz pausado.')
+			]), 'info');
+			this.updateRoamRebindUI(true);
+		}, this))
+		.catch(L.bind(function(e) {
+			chk._arkBusy = false;
+			chk.disabled = false;
+			chk.checked = !desired;
+			ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
+			this.updateRoamRebindUI(true);
+		}, this));
+	},
+
+	triggerRoamRebind: function(btn) {
+		if (!btn) return;
+		btn.disabled = true;
+		btn._arkBusy = true;
+		btn.textContent = _t('Rebalanceando IoT…');
+
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-roam-rebind-trigger'])
+		.then(function(r) { return checkControlResult(r, _t('Falha ao disparar rebalanceamento IoT')); })
+		.then(L.bind(function() {
+			btn._arkBusy = false;
+			btn.disabled = false;
+			btn.textContent = _t('Rebalancear IoT Agora');
+			ui.addNotification(null, E('p', {}, [_t('Varredura manual de rebalanceamento IoT 2,4 GHz solicitada!')]), 'info');
+			this.updateRoamRebindUI(true);
+		}, this))
+		.catch(L.bind(function(e) {
+			btn._arkBusy = false;
+			btn.disabled = false;
+			btn.textContent = _t('Rebalancear IoT Agora');
+			ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
+		}, this));
+	},
+
+	resetRoamRebindQuarantine: function(btn) {
+		if (!btn) return;
+		btn.disabled = true;
+		btn._arkBusy = true;
+		btn.textContent = _t('Limpando quarentena…');
+
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-roam-rebind-reset'])
+		.then(function(r) { return checkControlResult(r, _t('Falha ao limpar quarentena de clientes IoT')); })
+		.then(L.bind(function() {
+			btn._arkBusy = false;
+			btn.disabled = false;
+			btn.textContent = _t('Limpar Quarentena');
+			ui.addNotification(null, E('p', {}, [_t('Quarentena de 24h limpa com sucesso!')]), 'info');
+			this.updateRoamRebindUI(true);
+		}, this))
+		.catch(L.bind(function(e) {
+			btn._arkBusy = false;
+			btn.disabled = false;
+			btn.textContent = _t('Limpar Quarentena');
 			ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
 		}, this));
 	},

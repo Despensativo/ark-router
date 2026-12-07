@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.33
+
+- **Atualização Incremental v2.2.33 (07/12/2026)**:
+  - Calibracao cientifica de roaming Multi-AP (iOS/Snapdragon/Android via usteer/hostapd em roaming.sh), purga race-free de sessoes zumbis via Bridge FDB (<6s) e recuperacao segura de dispositivos IoT 2.4 GHz pos-reboot com quarentena anti-flap 24h (ark-roam-rebind.uc), com migracao idempotente no post-upgrade (roam_calib_ver=2).
+
 ## 2.2.32
 
 - **Atualização Incremental v2.2.32 (07/12/2026)**:

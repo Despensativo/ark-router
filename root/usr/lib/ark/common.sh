@@ -5,7 +5,7 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.32"
+ARK_ROUTER_VERSION="2.2.33"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
@@ -3629,162 +3629,12 @@ ark_restore_mutation_trap() {
 	fi
 }
 
-# Lista SSIDs de interfaces AP LAN ativas elegíveis para o usteer (1 por linha, ordenado).
-# Em local_mode=1, inclui apenas SSIDs multi-banda (>= 2 rádios locais ativos) para não sobrescrever
-# entradas estáticas 802.11k (rrm_nr_set) de APs cabeados externos em SSIDs exclusivos de 5 GHz.
-ark_usteer_expected_ssids() {
-	local root_prefix uci_cmd local_mode all_pairs all_ssids multi_ssids sec dev dev_dis mode dis net ssid
-	root_prefix="${ARK_ROOT:-}"
-	uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
-	local_mode="$($uci_cmd get usteer.@usteer[0].local_mode 2>/dev/null || echo '1')"
-	all_pairs="$(
-		for sec in $($uci_cmd show wireless 2>/dev/null | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)=wifi-iface$/\1/p'); do
-			mode="$($uci_cmd get "wireless.$sec.mode" 2>/dev/null || echo 'ap')"
-			[ "$mode" = "ap" ] || continue
-			dis="$($uci_cmd get "wireless.$sec.disabled" 2>/dev/null || echo '0')"
-			[ "$dis" = "1" ] && continue
-			dev="$($uci_cmd get "wireless.$sec.device" 2>/dev/null || echo '')"
-			if [ -n "$dev" ]; then
-				dev_dis="$($uci_cmd get "wireless.$dev.disabled" 2>/dev/null || echo '0')"
-				[ "$dev_dis" = "1" ] && continue
-			fi
-			net="$($uci_cmd get "wireless.$sec.network" 2>/dev/null || echo 'lan')"
-			[ -n "$net" ] || net='lan'
-			[ "$net" = "lan" ] || continue
-			ssid="$($uci_cmd get "wireless.$sec.ssid" 2>/dev/null || echo '')"
-			[ -n "$ssid" ] && printf '%s|%s\n' "${dev:-unknown}" "$ssid"
-		done
-	)"
-	[ -n "$all_pairs" ] || return 0
-	all_ssids="$(printf '%s\n' "$all_pairs" | cut -d'|' -f2-)"
-	if [ "$local_mode" = "0" ]; then
-		printf '%s\n' "$all_ssids" | sort -u
-	else
-		multi_ssids="$(printf '%s\n' "$all_pairs" | sort -u | cut -d'|' -f2- | sort | uniq -d)"
-		if [ -n "$multi_ssids" ]; then
-			printf '%s\n' "$multi_ssids"
-		fi
-	fi
-	return 0
-}
-
-# Lista SSIDs configurados atualmente em usteer.@usteer[0].ssid_list (1 por linha, ordenado)
-ark_usteer_configured_ssids() {
-	local root_prefix uci_cmd
-	root_prefix="${ARK_ROOT:-}"
-	uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
-	$uci_cmd show usteer 2>/dev/null | awk '
-		/^usteer\.[^.]+\.ssid_list=/ {
-			sub(/^[^=]*=/, "")
-			while (length($0) > 0) {
-				sub(/^[ \t]+/, "")
-				if (length($0) == 0) break
-				if (substr($0, 1, 1) == "\047") {
-					rest = substr($0, 2)
-					idx = index(rest, "\047")
-					if (idx > 0) {
-						val = substr(rest, 1, idx - 1)
-						if (val != "") print val
-						$0 = substr(rest, idx + 1)
-					} else {
-						if (rest != "") print rest
-						break
-					}
-				} else {
-					n = match($0, /[ \t]/)
-					if (n > 0) {
-						val = substr($0, 1, n - 1)
-						if (val != "") print val
-						$0 = substr($0, n + 1)
-					} else {
-						print $0
-						break
-					}
-				}
-			}
-		}
-	' | sort -u
-}
-
-# Retorna 0 quando usteer.ssid_list diverge dos SSIDs LAN ativos (desincronizado)
-ark_usteer_ssids_dirty() {
-	local exp_ssids cur_ssids
-	exp_ssids="$(ark_usteer_expected_ssids)"
-	[ -n "$exp_ssids" ] || return 1
-	cur_ssids="$(ark_usteer_configured_ssids)"
-	[ "$cur_ssids" != "$exp_ssids" ]
-}
-
-# Sincroniza usteer.@usteer[0].ssid_list com os SSIDs LAN ativos sem duplicar entradas
-ark_usteer_sync_ssids() {
-	local force_sync root_prefix uci_cmd exp_ssids s_item
-	force_sync="${1:-0}"
-	root_prefix="${ARK_ROOT:-}"
-	uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
-	[ -n "$($uci_cmd get usteer.@usteer[0] 2>/dev/null)" ] || return 0
-	if [ "$force_sync" != "1" ]; then
-		[ "$($uci_cmd get equipe_dashboard.wifi.usteer_enabled 2>/dev/null || echo '1')" != "0" ] || return 0
-	fi
-	exp_ssids="$(ark_usteer_expected_ssids)"
-	[ -n "$exp_ssids" ] || return 0
-	if ark_usteer_ssids_dirty; then
-		$uci_cmd delete usteer.@usteer[0].ssid_list 2>/dev/null || true
-		while IFS= read -r s_item; do
-			[ -n "$s_item" ] && $uci_cmd add_list "usteer.@usteer[0].ssid_list=$s_item"
-		done <<EOF
-$exp_ssids
-EOF
-		$uci_cmd commit usteer 2>/dev/null || true
-	fi
-	return 0
-}
-
-# Determina local_mode esperado do usteer: 0 (multi-AP em rede) em satelite/AP ou mestre pareado; 1 (isolado) em roteador solo
-ark_usteer_expected_local_mode() {
-	local root_prefix uci_cmd
-	root_prefix="${ARK_ROOT:-}"
-	uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
-	if ark_is_satellite_or_ap 2>/dev/null; then
-		printf '0\n'
-		return 0
-	fi
-	if [ "$($uci_cmd get equipe_dashboard.mesh.multi_ap 2>/dev/null || echo '0')" = "1" ] || \
-	   [ "$($uci_cmd get wireless.extra_mesh_r1.disabled 2>/dev/null || echo '1')" = "0" ]; then
-		printf '0\n'
-		return 0
-	fi
-	printf '1\n'
-}
-
-# Aplica calibração canônica não-destrutiva do usteer e sincroniza ssid_list
-ark_usteer_apply_defaults() {
-	local root_prefix uci_cmd usteer_cfg exp_lm
-	root_prefix="${ARK_ROOT:-}"
-	uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
-	usteer_cfg="${root_prefix}/etc/config/usteer"
-	exp_lm="$(ark_usteer_expected_local_mode)"
-	[ -n "$root_prefix" ] || mkdir -p /etc/config 2>/dev/null || true
-	[ -f "$usteer_cfg" ] || touch "$usteer_cfg" 2>/dev/null || true
-	[ -n "$($uci_cmd get usteer.@usteer[0] 2>/dev/null)" ] || $uci_cmd add usteer usteer >/dev/null 2>&1 || true
-	$uci_cmd set usteer.@usteer[0].network='lan'
-	$uci_cmd set usteer.@usteer[0].syslog='1'
-	$uci_cmd set "usteer.@usteer[0].local_mode=$exp_lm"
-	$uci_cmd set usteer.@usteer[0].link_measurement_interval='0'
-	$uci_cmd set usteer.@usteer[0].min_snr='0'
-	$uci_cmd set usteer.@usteer[0].load_balancing_threshold='3'
-	$uci_cmd set usteer.@usteer[0].band_steering_threshold='5'
-	$uci_cmd set usteer.@usteer[0].band_steering_min_snr='-70'
-	$uci_cmd set usteer.@usteer[0].load_kick_enabled='0'
-	$uci_cmd set usteer.@usteer[0].roam_kick_delay='60000'
-	$uci_cmd set usteer.@usteer[0].roam_scan_snr='-74'
-	$uci_cmd set usteer.@usteer[0].roam_trigger_snr='-78'
-	$uci_cmd set usteer.@usteer[0].signal_diff_threshold='8'
-	$uci_cmd set usteer.@usteer[0].band_steering_interval='120000'
-	$uci_cmd set usteer.@usteer[0].max_retries='3'
-	$uci_cmd delete usteer.@usteer[0].kick_threshold 2>/dev/null || true
-	$uci_cmd commit usteer 2>/dev/null || true
-	ark_usteer_sync_ssids 1
-}
+# Calibracao canonica de roaming/usteer e migracao versionada (fonte unica: /usr/lib/ark/roaming.sh)
+if [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/roaming.sh" ]; then
+	. "${ARK_LIB_DIR:-/usr/lib/ark}/roaming.sh"
+elif [ -f "/usr/lib/ark/roaming.sh" ]; then
+	. "/usr/lib/ark/roaming.sh"
+fi
 
 # Verifica se ha bundle de CAs TLS disponivel (suporta ARK_ROOT/ARK_TLS_CA_FILE em testes)
 ark_tls_ca_available() {

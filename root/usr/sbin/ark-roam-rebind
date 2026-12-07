@@ -1,0 +1,51 @@
+#!/bin/sh
+# /usr/sbin/ark-roam-rebind — ARK Router Roaming Zombie Purge & 2.4 GHz IoT Rebind CLI/Daemon Wrapper
+# Strictly POSIX /bin/sh compatible with BusyBox ash (OpenWrt 19.07 through 25.12+).
+
+set -u
+
+[ -n "${ARK_ROOT:-}" ] || ARK_ROOT=""
+if [ -z "${ARK_LIB_DIR:-}" ]; then
+	if [ -n "$ARK_ROOT" ] && [ -d "${ARK_ROOT}/usr/lib/ark" ]; then
+		ARK_LIB_DIR="${ARK_ROOT}/usr/lib/ark"
+	elif [ -d "/usr/lib/ark" ]; then
+		ARK_LIB_DIR="/usr/lib/ark"
+	else
+		ARK_LIB_DIR="$(dirname "$0")/../lib/ark"
+	fi
+fi
+
+UCODE_SCRIPT="${ARK_LIB_DIR}/ark-roam-rebind.uc"
+ACTION="${1:-status}"
+
+case "$ACTION" in
+	daemon|status|trigger|reset-quarantine|tick|selftest) ;;
+	*)
+		echo "Usage: $0 <daemon|status|trigger|reset-quarantine|selftest>" >&2
+		exit 2
+		;;
+esac
+
+_ucode_ok=0
+if [ "${ARK_REBIND_NO_UCODE:-0}" != "1" ] && command -v ucode >/dev/null 2>&1 && [ -f "$UCODE_SCRIPT" ]; then
+	if [ "$ACTION" = "selftest" ] || { [ "$ACTION" = "tick" ] && [ -n "${ARK_REBIND_MOCK_JSON:-}" ]; } || { [ "$ACTION" = "daemon" ] && [ -n "${ARK_REBIND_MOCK_JSON:-}" ]; }; then
+		ucode -e 'require("fs");' >/dev/null 2>&1 && _ucode_ok=1
+	else
+		ucode -e 'require("fs"); require("ubus"); require("uloop");' >/dev/null 2>&1 && _ucode_ok=1
+	fi
+fi
+
+if [ "$_ucode_ok" -eq 1 ]; then
+	exec ucode "$UCODE_SCRIPT" "$@"
+fi
+
+case "$ACTION" in
+	daemon)
+		# OpenWrt <= 22.03 without ucode/uloop/ubus: exit 0 gracefully (never crash-loop procd)
+		exit 0
+		;;
+	status|trigger|reset-quarantine|tick|selftest)
+		printf '{"supported":false,"running":false,"reason":"ucode_unavailable"}\n'
+		exit 0
+		;;
+esac

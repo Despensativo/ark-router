@@ -12,6 +12,9 @@ _lib="${ARK_LIB_DIR:-/usr/lib/ark}"
 if [ -f "${_lib}/common.sh" ] && ! command -v json_escape >/dev/null 2>&1; then
 	. "${_lib}/common.sh"
 fi
+if [ -f "${_lib}/roaming.sh" ] && ! command -v ark_usteer_expected_local_mode >/dev/null 2>&1; then
+	. "${_lib}/roaming.sh"
+fi
 if [ -f "${_lib}/modules/sqm.sh" ] && ! command -v sqm_section_for_network >/dev/null 2>&1; then
 	. "${_lib}/modules/sqm.sh"
 fi
@@ -1951,6 +1954,8 @@ ark_doctor_audit() {
 	if ark_has_qualcomm_son; then
 		has_qca_son=1
 	fi
+	local exp_usteer_lm="1"
+	command -v ark_usteer_expected_local_mode >/dev/null 2>&1 && exp_usteer_lm="$(ark_usteer_expected_local_mode)"
 
 	if [ "$has_qca_son" = 1 ]; then
 		local qca_missing_kv=""
@@ -1986,7 +1991,7 @@ ark_doctor_audit() {
 		else
 			add_check "Band Steering & Roaming (Qualcomm QSDK)" "OK" "Gerenciado nativamente em silício pelo Qualcomm QSDK (qca-hostapd-11be com 802.11k/v, RNR Co-located 1 7 e FILS 20 ms). usteer e wpad-mbedtls bloqueados."
 		fi
-	elif [ "$has_unified_wifi" = 0 ]; then
+	elif [ "$has_unified_wifi" = 0 ] && [ "$exp_usteer_lm" != "0" ]; then
 		add_check "Band Steering (usteer)" "OK" "Redes Wi-Fi segregadas ou rádio único. Band Steering (usteer) não aplicável."
 	elif [ "$($uci_cmd get equipe_dashboard.wifi.usteer_enabled 2>/dev/null || echo '')" = "0" ] || \
 	     [ "$($uci_cmd get equipe_dashboard.usteer.user_disabled 2>/dev/null || echo 0)" = "1" ] || \
@@ -2034,12 +2039,17 @@ ark_doctor_audit() {
 				local k="$($uci_cmd get "wireless.$chk_sec.ieee80211k" 2>/dev/null || echo 0)"
 				local bt="$($uci_cmd get "wireless.$chk_sec.bss_transition" 2>/dev/null || echo 0)"
 				local rnr_v="$($uci_cmd get "wireless.$chk_sec.rnr" 2>/dev/null || echo 0)"
+				local br_v="$($uci_cmd get "wireless.$chk_sec.rrm_beacon_report" 2>/dev/null || echo '')"
 				local ac_v="$($uci_cmd get "wireless.$chk_sec.auth_cache" 2>/dev/null || echo '')"
+				local r11_v="$($uci_cmd get "wireless.$chk_sec.ieee80211r" 2>/dev/null || echo '0')"
+				local rdl_v="$($uci_cmd get "wireless.$chk_sec.reassociation_deadline" 2>/dev/null || echo '')"
 				kv_enc="$($uci_cmd get "wireless.$chk_sec.encryption" 2>/dev/null || echo 'none')"
 				[ -n "$kv_enc" ] || kv_enc='none'
-				if [ "$k" != "1" ] || [ "$rnr_v" != "1" ]; then
+				if [ "$k" != "1" ] || [ "$rnr_v" != "1" ] || [ "$br_v" != "0" ]; then
 					missing_kv_secs="$missing_kv_secs $chk_sec"
 				elif [ "$kv_enc" != "none" ] && [ "$ac_v" != "1" ]; then
+					missing_kv_secs="$missing_kv_secs $chk_sec"
+				elif [ "$r11_v" = "1" ] && [ "$rdl_v" != "20000" ]; then
 					missing_kv_secs="$missing_kv_secs $chk_sec"
 				elif [ "$wnm_capable" = 1 ] && [ "$bt" != "1" ]; then
 					missing_kv_secs="$missing_kv_secs $chk_sec"
@@ -2049,22 +2059,13 @@ ark_doctor_audit() {
 				fi
 			done
 
-			# Verifica se a calibração de alta velocidade, roaming suave 802.11v, ssid_list e anti-chute do usteer está presente (-70 dBm, histerese 8 dB, roam -74/-78 dBm, zero chutes, zero link_measurement_interval)
-			local usteer_snr="$($uci_cmd get usteer.@usteer[0].band_steering_min_snr 2>/dev/null || echo '')"
-			local usteer_min_snr="$($uci_cmd get usteer.@usteer[0].min_snr 2>/dev/null || echo '0')"
-			local usteer_roam_scan="$($uci_cmd get usteer.@usteer[0].roam_scan_snr 2>/dev/null || echo '')"
-			local usteer_roam_trigger="$($uci_cmd get usteer.@usteer[0].roam_trigger_snr 2>/dev/null || echo '')"
-			local usteer_lk="$($uci_cmd get usteer.@usteer[0].load_kick_enabled 2>/dev/null || echo '0')"
-			local usteer_lmi="$($uci_cmd get usteer.@usteer[0].link_measurement_interval 2>/dev/null || echo '')"
-			local usteer_lm="$($uci_cmd get usteer.@usteer[0].local_mode 2>/dev/null || echo '')"
-			local exp_usteer_lm="1"
-			command -v ark_usteer_expected_local_mode >/dev/null 2>&1 && exp_usteer_lm="$(ark_usteer_expected_local_mode)"
+			# Verifica calibracao Solo vs Multi-AP via roaming.sh (local_mode, SNR, intervalos, max_retry_band, zero chutes, ssid_list)
 			local usteer_needs_calib=0
 			usteer_ssid_mismatch=0
-			if [ "$usteer_snr" != "-70" ] || [ "$usteer_min_snr" != "0" ] || [ "$usteer_roam_scan" != "-74" ] || [ "$usteer_roam_trigger" != "-78" ] || [ "$usteer_lk" != "0" ] || [ "$usteer_lmi" != "0" ] || [ "$usteer_lm" != "$exp_usteer_lm" ]; then
+			if ark_usteer_needs_calibration "$exp_usteer_lm"; then
 				usteer_needs_calib=1
 			fi
-			if ark_usteer_ssids_dirty; then
+			if ark_usteer_ssids_dirty "$exp_usteer_lm"; then
 				usteer_needs_calib=1
 				usteer_ssid_mismatch=1
 			fi
@@ -2082,6 +2083,9 @@ ark_doctor_audit() {
 							kv_enc="$($uci_cmd get "wireless.$kv_sec.encryption" 2>/dev/null || echo 'none')"
 							[ -n "$kv_enc" ] || kv_enc='none'
 							[ "$kv_enc" != "none" ] && $uci_cmd set "wireless.$kv_sec.auth_cache=1"
+							if [ "$($uci_cmd get "wireless.$kv_sec.ieee80211r" 2>/dev/null || echo '0')" = "1" ]; then
+								$uci_cmd set "wireless.$kv_sec.reassociation_deadline=20000"
+							fi
 							if [ "$wnm_capable" = 1 ]; then
 								$uci_cmd set "wireless.$kv_sec.ieee80211v=1"
 								$uci_cmd set "wireless.$kv_sec.bss_transition=1"
@@ -2102,16 +2106,24 @@ ark_doctor_audit() {
 					fi
 
 					fixes_applied=$((fixes_applied + 1))
-					add_check "Band Steering (usteer)" "FIXED" "Daemon usteer calibrado com ssid_list sincronizado, histerese (8 dB), roaming suave 802.11v (-74/-78 dBm), zero chutes forçados (min_snr=0, load_kick=0) e subida para 5GHz (-70 dBm)."
+					if [ "$exp_usteer_lm" = "0" ]; then
+						add_check "Band Steering (usteer)" "FIXED" "Daemon usteer calibrado em modo Multi-AP com ssid_list sincronizado, histerese (7 dB), roaming 802.11v (-68/-75 dBm, 3s/10s), max_retry_band=5, zero chutes forçados (min_snr=0, load_kick=0) e subida para 5GHz (-68 dBm)."
+					else
+						add_check "Band Steering (usteer)" "FIXED" "Daemon usteer calibrado em modo Solo com ssid_list sincronizado, histerese (8 dB), roaming suave 802.11v (-74/-78 dBm, 10s/15s), max_retry_band=5, zero chutes forçados (min_snr=0, load_kick=0) e subida para 5GHz (-70 dBm)."
+					fi
 				else
 					if [ "$usteer_ssid_mismatch" = 1 ]; then
 						add_check "Band Steering (usteer)" "WARN" "usteer ativo, mas lista ssid_list desatualizada em relação aos SSIDs LAN ativos (impede 802.11k/v e band steering)."
 					else
-						add_check "Band Steering (usteer)" "WARN" "usteer ativo, mas parâmetros de roaming 802.11k/RNR, auth_cache, histerese ou anti-chute descalibrados."
+						add_check "Band Steering (usteer)" "WARN" "usteer ativo, mas parâmetros de roaming 802.11k/RNR, rrm_beacon_report, auth_cache, histerese, max_retry_band ou anti-chute descalibrados."
 					fi
 				fi
 			else
-				add_check "Band Steering (usteer)" "OK" "Assistente de Band Steering (usteer) ativo com 802.11v (bss_transition -74/-78 dBm), histerese (8 dB), zero chutes forçados e calibração de alta velocidade."
+				if [ "$exp_usteer_lm" = "0" ]; then
+					add_check "Band Steering (usteer)" "OK" "Assistente de Band Steering (usteer) ativo em modo Multi-AP com 802.11k/v (-68/-75 dBm, 3s/10s), histerese (7 dB), max_retry_band=5 e zero chutes forçados."
+				else
+					add_check "Band Steering (usteer)" "OK" "Assistente de Band Steering (usteer) ativo com 802.11v (bss_transition -74/-78 dBm), histerese (8 dB), max_retry_band=5, zero chutes forçados e calibração de alta velocidade."
+				fi
 			fi
 
 		elif [ "$usteer_installed" = 1 ]; then
@@ -2221,6 +2233,69 @@ ark_doctor_audit() {
 		fi
 	fi
 
+	# 12c-bis. Deteccao de servico legado ark-roaming-syncd (sobrescreve rrm_nr_set com BSSID estatico) e saude de ark-roam-rebind em Multi-AP
+	local rogue_sync_found=0
+	local _rs_f=""
+	for _rs_f in \
+		"${root_prefix}/usr/sbin/ark-roaming-syncd" \
+		"${root_prefix}/etc/init.d/ark-roaming-sync" \
+		"${root_prefix}/etc/hotplug.d/iface/99-ark-roaming-sync" \
+		"${root_prefix}/etc/hotplug.d/net/99-ark-roaming-sync"; do
+		[ -e "$_rs_f" ] && rogue_sync_found=1
+	done
+	if [ "$rogue_sync_found" = 1 ]; then
+		if [ "$auto_fix" = 1 ]; then
+			if [ -x "${root_prefix}/etc/init.d/ark-roaming-sync" ]; then
+				"${root_prefix}/etc/init.d/ark-roaming-sync" stop >/dev/null 2>&1 || true
+				"${root_prefix}/etc/init.d/ark-roaming-sync" disable >/dev/null 2>&1 || true
+			fi
+			[ -z "$root_prefix" ] && killall ark-roaming-syncd >/dev/null 2>&1 || true
+			rm -f \
+				"${root_prefix}/usr/sbin/ark-roaming-syncd" \
+				"${root_prefix}/etc/init.d/ark-roaming-sync" \
+				"${root_prefix}/etc/hotplug.d/iface/99-ark-roaming-sync" \
+				"${root_prefix}/etc/hotplug.d/net/99-ark-roaming-sync" \
+				"${root_prefix}/etc/rc.d"/[SK][0-9][0-9]ark-roaming-sync 2>/dev/null || true
+			fixes_applied=$((fixes_applied + 1))
+			add_check "Higiene Roaming 802.11k (Sync Legado)" "FIXED" "Serviço obsoleto ark-roaming-syncd parado, desabilitado e removido (impedia Neighbor Reports 802.11k dinâmicos do usteer)."
+		else
+			add_check "Higiene Roaming 802.11k (Sync Legado)" "WARN" "Serviço obsoleto ark-roaming-syncd detectado; sobrescreve rrm_nr_set com BSSID estático e impede roaming 802.11k entre APs."
+		fi
+	fi
+
+	if [ "$has_qca_son" = 0 ] && [ "$exp_usteer_lm" = "0" ] && [ -x "${root_prefix}/etc/init.d/ark-roam-rebind" ]; then
+		local _rb_init="${root_prefix}/etc/init.d/ark-roam-rebind"
+		local _rb_optout=0
+		if [ "$($uci_cmd get equipe_dashboard.wifi.iot_rebind_enabled 2>/dev/null || echo '1')" = "0" ] || \
+		   [ "$($uci_cmd get equipe_dashboard.roam_rebind.user_disabled 2>/dev/null || echo '0')" = "1" ]; then
+			_rb_optout=1
+		fi
+		if [ "$_rb_optout" = 1 ]; then
+			add_check "Roaming Multi-AP & Rebind IoT" "OK" "Daemon ark-roam-rebind desativado manualmente pelo usuário (preservado)."
+		elif [ -z "$root_prefix" ] && ! command -v ucode >/dev/null 2>&1; then
+			add_check "Roaming Multi-AP & Rebind IoT" "OK" "ucode indisponível neste OpenWrt legado; ark-roam-rebind em modo inerte seguro."
+		else
+			local _rb_healthy=0
+			if [ -n "$root_prefix" ]; then
+				"$_rb_init" enabled >/dev/null 2>&1 && _rb_healthy=1
+			else
+				if pgrep -f "ark-roam-rebind.uc" >/dev/null 2>&1 && "$_rb_init" enabled >/dev/null 2>&1; then
+					_rb_healthy=1
+				fi
+			fi
+			if [ "$_rb_healthy" = 1 ]; then
+				add_check "Roaming Multi-AP & Rebind IoT" "OK" "Daemon ark-roam-rebind ativo em modo Multi-AP (purga zumbis < 6s e rebalanceamento IoT 2,4 GHz)."
+			elif [ "$auto_fix" = 1 ]; then
+				"$_rb_init" enable >/dev/null 2>&1 || true
+				"$_rb_init" restart >/dev/null 2>&1 || true
+				fixes_applied=$((fixes_applied + 1))
+				add_check "Roaming Multi-AP & Rebind IoT" "FIXED" "Daemon ark-roam-rebind habilitado e reiniciado para purga rápida de zumbis e rebalanceamento IoT Multi-AP."
+			else
+				add_check "Roaming Multi-AP & Rebind IoT" "WARN" "Modo Multi-AP ativo, mas daemon ark-roam-rebind não está habilitado/em execução."
+			fi
+		fi
+	fi
+
 	# 12d. Auditoria e Autocura de Estabilidade Wi-Fi Mobile & IoT (Rekey, Low-ACK, Inatividade & TWT)
 	# Previne desconexões a cada 5min no Galaxy S24/Android e quedas de IoT em repouso
 	local mobile_iot_issues=0
@@ -2268,15 +2343,6 @@ ark_doctor_audit() {
 				fi
 			fi
 
-			local cur_inactivity="$($uci_cmd get "wireless.$chk_iface.max_inactivity" 2>/dev/null || echo '')"
-			if [ -z "$cur_inactivity" ] || [ "$cur_inactivity" -lt 300 ] 2>/dev/null; then
-				inactivity_short=$((inactivity_short + 1))
-				if [ "$auto_fix" = 1 ]; then
-					$uci_cmd set "wireless.$chk_iface.max_inactivity=600"
-					wifi_needs_reload=1
-				fi
-			fi
-
 			local if_dev="$($uci_cmd get "wireless.$chk_iface.device" 2>/dev/null || echo '')"
 			local if_band="$($uci_cmd get "wireless.$if_dev.band" 2>/dev/null || echo '')"
 			local is_if_2g=0
@@ -2290,6 +2356,29 @@ ark_doctor_audit() {
 					is_if_2g=1
 				elif [ -z "$if_ch" ] && { [ "$if_dev" = "radio0" ] || [ "$if_dev" = "wifi0" ]; }; then
 					is_if_2g=1
+				fi
+			fi
+
+			local if_band_norm="5g"
+			[ "$is_if_2g" = "1" ] && if_band_norm="2g"
+			[ "$if_band" = "6g" ] && if_band_norm="6g"
+			local target_inactivity="600"
+			command -v ark_roaming_target_max_inactivity >/dev/null 2>&1 && \
+				target_inactivity="$(ark_roaming_target_max_inactivity "$if_band_norm" "$exp_usteer_lm")"
+			local cur_inactivity="$($uci_cmd get "wireless.$chk_iface.max_inactivity" 2>/dev/null || echo '')"
+			local inact_mismatch=0
+			if [ "$exp_usteer_lm" = "0" ]; then
+				[ "$cur_inactivity" != "$target_inactivity" ] && inact_mismatch=1
+			else
+				if [ -z "$cur_inactivity" ] || [ "$cur_inactivity" -lt 300 ] 2>/dev/null; then
+					inact_mismatch=1
+				fi
+			fi
+			if [ "$inact_mismatch" = 1 ]; then
+				inactivity_short=$((inactivity_short + 1))
+				if [ "$auto_fix" = 1 ]; then
+					$uci_cmd set "wireless.$chk_iface.max_inactivity=$target_inactivity"
+					wifi_needs_reload=1
 				fi
 			fi
 
@@ -2356,7 +2445,11 @@ ark_doctor_audit() {
 				mobile_iot_details="${mobile_iot_details} • Sondagem hostapd desligada causando expulsão prematura ($skip_poll_forced interface(s))"
 			fi
 			if [ "$inactivity_short" -gt 0 ]; then
-				mobile_iot_details="${mobile_iot_details} • Tolerância de inatividade abaixo de 24h ($inactivity_short interface(s))"
+				if [ "$exp_usteer_lm" = "0" ]; then
+					mobile_iot_details="${mobile_iot_details} • Inatividade Multi-AP fora do alvo 60s/120s ($inactivity_short interface(s))"
+				else
+					mobile_iot_details="${mobile_iot_details} • Tolerância de inatividade abaixo de 300s ($inactivity_short interface(s))"
+				fi
 			fi
 			if [ "$mcast2ucast_missing" -gt 0 ]; then
 				mobile_iot_details="${mobile_iot_details} • Otimização Multicast-to-Unicast descalibrada ($mcast2ucast_missing interface(s))"
@@ -2376,7 +2469,9 @@ ark_doctor_audit() {
 			if [ "$auto_fix" = 1 ]; then
 				$uci_cmd commit wireless 2>/dev/null || true
 				fixes_applied=$((fixes_applied + 1))
-				add_check "Estabilidade Wi-Fi Mobile & IoT" "FIXED" "Parâmetros blindados: wpa_group_rekey=0 (fim das quedas cíclicas), sono blindado por hardware (skip_inactivity_poll=0, max_inactivity=600), disassoc_low_ack=0, multicast_to_unicast calibrado (0 em 2.4G / 1 em 5G), dtim_period=1 em 2.4G, legacy_rates=0 e he_twt_required=0 seguro."
+				local inact_label="600"
+				[ "$exp_usteer_lm" = "0" ] && inact_label="60/120"
+				add_check "Estabilidade Wi-Fi Mobile & IoT" "FIXED" "Parâmetros blindados: wpa_group_rekey=0 (fim das quedas cíclicas), sono blindado por hardware (skip_inactivity_poll=0, max_inactivity=${inact_label}), disassoc_low_ack=0, multicast_to_unicast calibrado (0 em 2.4G / 1 em 5G), dtim_period=1 em 2.4G, legacy_rates=0 e he_twt_required=0 seguro."
 			else
 				add_check "Estabilidade Wi-Fi Mobile & IoT" "WARN" "Configuração vulnerável a quedas no Galaxy S24 e IoT em repouso:${mobile_iot_details}."
 			fi

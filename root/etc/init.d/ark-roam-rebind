@@ -1,0 +1,60 @@
+#!/bin/sh /etc/rc.common
+# /etc/init.d/ark-roam-rebind — ARK Router Roaming Zombie Purge & 2.4 GHz IoT Rebind Service
+
+USE_PROCD=1
+START=96
+STOP=10
+
+_ark_roam_is_qsdk() {
+	local _rp="${ARK_ROOT:-}"
+	[ -d "${_rp}/sys/module/qca_nss_ecm" ] && return 0
+	[ -d "${_rp}/sys/kernel/debug/ecm" ] && return 0
+	[ -x "${_rp}/usr/sbin/qca-hostapd" ] && return 0
+	[ -e "${_rp}/var/run/hostapd-wifi0" ] && return 0
+	grep -q "qcawificfg80211" "${_rp}/etc/config/wireless" 2>/dev/null && return 0
+	return 1
+}
+
+_ark_roam_ucode_ready() {
+	command -v ucode >/dev/null 2>&1 || return 1
+	ucode -e 'require("fs"); require("ubus"); require("uloop");' >/dev/null 2>&1
+}
+
+start_service() {
+	local _rp="${ARK_ROOT:-}" _en _lm
+
+	_ark_roam_is_qsdk && return 0
+	_ark_roam_ucode_ready || return 0
+	[ -x "${_rp}/usr/sbin/ark-roam-rebind" ] || return 0
+	if ! command -v usteerd >/dev/null 2>&1 && ! command -v usteer >/dev/null 2>&1 && \
+		[ ! -x "${_rp}/sbin/usteerd" ] && [ ! -x "${_rp}/usr/sbin/usteerd" ] && \
+		[ ! -x "${_rp}/usr/sbin/usteer" ] && [ ! -x "${_rp}/etc/init.d/usteer" ]; then
+		return 0
+	fi
+
+	if [ -n "$_rp" ]; then
+		_en="$(uci -q -c "${_rp}/etc/config" get equipe_dashboard.wifi.iot_rebind_enabled 2>/dev/null || echo 1)"
+		_lm="$(uci -q -c "${_rp}/etc/config" get usteer.@usteer[0].local_mode 2>/dev/null || echo 0)"
+	else
+		_en="$(uci -q get equipe_dashboard.wifi.iot_rebind_enabled 2>/dev/null || echo 1)"
+		_lm="$(uci -q get usteer.@usteer[0].local_mode 2>/dev/null || echo 0)"
+	fi
+	[ "$_en" = "0" ] && return 0
+	[ "$_lm" = "1" ] && return 0
+
+	procd_open_instance "ark_roam_rebind"
+	procd_set_param command /usr/sbin/ark-roam-rebind daemon
+	procd_set_param respawn 3600 10 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+reload_service() {
+	stop
+	start
+}
+
+service_triggers() {
+	procd_add_reload_trigger "usteer" "wireless" "equipe_dashboard"
+}

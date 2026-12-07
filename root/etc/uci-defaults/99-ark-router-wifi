@@ -3,6 +3,7 @@
 
 [ -f "${ARK_ROOT:-}/etc/config/wireless" ] || exit 0
 [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh"
+[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/roaming.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/roaming.sh"
 
 # Blindagem Qualcomm QSDK (qcawificfg80211 / Acer Predator Connect T7):
 # Preserva a configuracao nativa dos 3 radios Wi-Fi 7 (HT40/HT160/HT320, wireless.globals, country, 802.11v)
@@ -19,6 +20,12 @@ _w_uci() {
 		uci -q "$@"
 	fi
 }
+
+# Migracao idempotente de calibracao de roaming/usteer em upgrades (roam_calib_ver < 2):
+# Executa antes do early-exit de defaults_applied=1 (apos blindagem QSDK), preservando L4-P0-08.
+if command -v ark_roaming_upgrade_migrate >/dev/null 2>&1; then
+	ark_roaming_upgrade_migrate || true
+fi
 
 # L4-P0-08: guarda de primeira execucao — em upgrades de pacote, nunca religar radios/interfaces ou sobrescrever preferencias do usuario
 if [ "$(_w_uci get equipe_dashboard.wifi.defaults_applied 2>/dev/null || echo 0)" = "1" ]; then
