@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.34
+
+- **Atualização Incremental v2.2.34 (07/12/2026)**:
+  - Correcoes de resiliencia no upgrade Multi-AP (anti-SIGSEGV do usteerd apos wifi reload, espera nao-fatal waiting_usteer no ark-roam-rebind e filtro de interfaces Guest/desativadas no Doctor).
+
 ## 2.2.33
 
 - **Atualização Incremental v2.2.33 (07/12/2026)**:

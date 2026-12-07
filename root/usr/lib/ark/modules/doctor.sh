@@ -2305,6 +2305,8 @@ ark_doctor_audit() {
 	for sec in $($uci_cmd show wireless 2>/dev/null | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)=wifi-iface$/\1/p'); do
 		local sec_mode="$($uci_cmd get "wireless.$sec.mode" 2>/dev/null || echo 'ap')"
 		[ "$sec_mode" = "ap" ] || continue
+		local sec_dis="$($uci_cmd get "wireless.$sec.disabled" 2>/dev/null || echo '0')"
+		[ "$sec_dis" = "1" ] && continue
 		all_ap_secs="$all_ap_secs $sec"
 	done
 
@@ -2316,12 +2318,26 @@ ark_doctor_audit() {
 		local mcast2ucast_missing=0
 		local dtim_missing=0
 		for chk_iface in $all_ap_secs; do
-			local cur_rekey="$($uci_cmd get "wireless.$chk_iface.wpa_group_rekey" 2>/dev/null || echo '')"
-			if [ "$cur_rekey" != "0" ]; then
-				rekey_mismatch=$((rekey_mismatch + 1))
-				if [ "$auto_fix" = 1 ]; then
-					$uci_cmd set "wireless.$chk_iface.wpa_group_rekey=0"
-					wifi_needs_reload=1
+			local cur_net="$($uci_cmd get "wireless.$chk_iface.network" 2>/dev/null || echo 'lan')"
+			local is_guest_iface=0
+			case "$chk_iface:$cur_net" in
+				*guest*|*:guest*) is_guest_iface=1 ;;
+			esac
+
+			if [ "$is_guest_iface" = "0" ]; then
+				local cur_rekey="$($uci_cmd get "wireless.$chk_iface.wpa_group_rekey" 2>/dev/null || echo '')"
+				local rekey_ok=0
+				if [ "$cur_rekey" = "0" ]; then
+					rekey_ok=1
+				elif [ -n "$cur_rekey" ] && [ "$cur_rekey" -ge 86400 ] 2>/dev/null; then
+					rekey_ok=1
+				fi
+				if [ "$rekey_ok" = "0" ]; then
+					rekey_mismatch=$((rekey_mismatch + 1))
+					if [ "$auto_fix" = 1 ]; then
+						$uci_cmd set "wireless.$chk_iface.wpa_group_rekey=0"
+						wifi_needs_reload=1
+					fi
 				fi
 			fi
 
@@ -2368,7 +2384,9 @@ ark_doctor_audit() {
 			local cur_inactivity="$($uci_cmd get "wireless.$chk_iface.max_inactivity" 2>/dev/null || echo '')"
 			local inact_mismatch=0
 			if [ "$exp_usteer_lm" = "0" ]; then
-				[ "$cur_inactivity" != "$target_inactivity" ] && inact_mismatch=1
+				if [ "$is_guest_iface" = "0" ] && [ "$cur_inactivity" != "$target_inactivity" ]; then
+					inact_mismatch=1
+				fi
 			else
 				if [ -z "$cur_inactivity" ] || [ "$cur_inactivity" -lt 300 ] 2>/dev/null; then
 					inact_mismatch=1

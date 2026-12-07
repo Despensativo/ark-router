@@ -45,10 +45,10 @@
 | `dns-turbo-benchmark` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/system.sh:2147` (`handle_system`) | `src/modules/doctor_perf.js:277` (`openDnsTurboModal`)<br>`src/modules/doctor_perf.js:340` (`openDnsTurboModal`) |
 | `dns-turbo-doh` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/system.sh:2142` (`handle_system`) | `src/modules/doctor_perf.js:390` (`openDnsTurboModal`) |
 | `dns-turbo-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/system.sh:2134` (`handle_system`) | `src/modules/doctor_perf.js:93` (`openDnsTurboModal`) |
-| `doctor-fix` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/doctor.sh:3384` (`handle_doctor`) | `src/modules/doctor_perf.js:1716` (`runDoctorFix`) |
-| `doctor-log` | 🟢 Read-Only | `root/usr/lib/ark/modules/doctor.sh:3376` (`handle_doctor`) | `src/modules/doctor_perf.js:1617` (`showDoctorModal`) |
-| `doctor-run` | 🟢 Read-Only | `root/usr/lib/ark/modules/doctor.sh:3380` (`handle_doctor`) | `src/modules/doctor_perf.js:1685` (`runDoctorAudit`) |
-| `doctor-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/doctor.sh:3372` (`handle_doctor`) | `src/modules/lifecycle.js:414` (`fetchData`) |
+| `doctor-fix` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/doctor.sh:3402` (`handle_doctor`) | `src/modules/doctor_perf.js:1716` (`runDoctorFix`) |
+| `doctor-log` | 🟢 Read-Only | `root/usr/lib/ark/modules/doctor.sh:3394` (`handle_doctor`) | `src/modules/doctor_perf.js:1617` (`showDoctorModal`) |
+| `doctor-run` | 🟢 Read-Only | `root/usr/lib/ark/modules/doctor.sh:3398` (`handle_doctor`) | `src/modules/doctor_perf.js:1685` (`runDoctorAudit`) |
+| `doctor-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/doctor.sh:3390` (`handle_doctor`) | `src/modules/lifecycle.js:414` (`fetchData`) |
 | `ez-setup-apply` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/ezsetup.sh:1816` (`handle_ezsetup`) | `src/modules/ezsetup.js:647` (`showEzSetup`) |
 | `ez-setup-install-modules` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/ezsetup.sh:2124` (`handle_ezsetup`) | `src/modules/ezsetup.js:689` (`showEzSetup`) |
 | `ez-setup-reset` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/ezsetup.sh:1715` (`handle_ezsetup`) | `src/modules/ezsetup.js:715` (`showEzSetup`) |
@@ -507,7 +507,7 @@
 | `setup_dhcp_fingerprint_hook()` | `1836–1868` | 33L |
 | `handle_devices()` | `1870–2596` | 727L |
 
-### `root/usr/lib/ark/modules/doctor.sh` (3514 linhas, 11 funções)
+### `root/usr/lib/ark/modules/doctor.sh` (3532 linhas, 11 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -517,11 +517,11 @@
 | `_doc_rfc9096_ok()` | `80–89` | 10L |
 | `_doc_rfc9096_sync()` | `91–102` | 12L |
 | `_ark_dns_probe_local_port()` | `104–117` | 14L |
-| `ark_doctor_audit()` | `119–3322` | 3204L |
-| `doctor_get_status()` | `3324–3338` | 15L |
-| `doctor_get_log()` | `3340–3353` | 14L |
-| `doctor_release_lock()` | `3355–3366` | 12L |
-| `handle_doctor()` | `3368–3509` | 142L |
+| `ark_doctor_audit()` | `119–3340` | 3222L |
+| `doctor_get_status()` | `3342–3356` | 15L |
+| `doctor_get_log()` | `3358–3371` | 14L |
+| `doctor_release_lock()` | `3373–3384` | 12L |
+| `handle_doctor()` | `3386–3527` | 142L |
 
 ### `root/usr/lib/ark/modules/ezsetup.sh` (3243 linhas, 50 funções)
 
@@ -1021,7 +1021,7 @@
 | `ark_qos_ctinfo_fallback()` | `156–159` | 4L |
 | `ark_qos_install_ctinfo()` | `161–184` | 24L |
 
-### `root/usr/lib/ark/roaming.sh` (468 linhas, 14 funções)
+### `root/usr/lib/ark/roaming.sh` (484 linhas, 14 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -1038,7 +1038,7 @@
 | `ark_roaming_target_max_inactivity()` | `271–283` | 13L |
 | `_ark_roaming_uci_set_if_diff()` | `285–294` | 10L |
 | `_ark_roaming_uci_del_if_set()` | `296–305` | 10L |
-| `ark_roaming_upgrade_migrate()` | `311–468` | 158L |
+| `ark_roaming_upgrade_migrate()` | `311–484` | 174L |
 
 ### `root/usr/lib/ark/serialized-job.sh` (138 linhas, 4 funções)
 

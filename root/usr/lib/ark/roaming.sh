@@ -456,11 +456,27 @@ ark_roaming_upgrade_migrate() {
 		(
 			trap '' HUP
 			sleep 2
-			[ "$wifi_changed" = "1" ] && wifi reload >/dev/null 2>&1 || true
+			if [ "$wifi_changed" = "1" ]; then
+				wifi reload >/dev/null 2>&1 || true
+				# Aguarda netifd/hostapd concluirem teardown/recreate de BSS antes de reiniciar usteer (evita SIGSEGV 139 no usteerd)
+				sleep 6
+			fi
 			if [ "$usteer_changed" = "1" ] && [ -x /etc/init.d/usteer ]; then
 				/etc/init.d/usteer restart >/dev/null 2>&1 || true
-			elif [ "$wifi_changed" = "1" ] && [ -x /etc/init.d/usteer ] && pidof usteerd >/dev/null 2>&1; then
-				/etc/init.d/usteer reload >/dev/null 2>&1 || true
+				sleep 3
+				if ! pidof usteerd >/dev/null 2>&1; then
+					/etc/init.d/usteer restart >/dev/null 2>&1 || true
+				fi
+			elif [ "$wifi_changed" = "1" ] && [ -x /etc/init.d/usteer ]; then
+				if pidof usteerd >/dev/null 2>&1; then
+					/etc/init.d/usteer reload >/dev/null 2>&1 || true
+				elif /etc/init.d/usteer enabled >/dev/null 2>&1; then
+					/etc/init.d/usteer restart >/dev/null 2>&1 || true
+				fi
+				sleep 3
+				if ! pidof usteerd >/dev/null 2>&1 && /etc/init.d/usteer enabled >/dev/null 2>&1; then
+					/etc/init.d/usteer restart >/dev/null 2>&1 || true
+				fi
 			fi
 		) </dev/null >/dev/null 2>&1 &
 	fi

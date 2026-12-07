@@ -936,6 +936,30 @@ function mkTick(t, overrides = {}) {
     ]);
     assert.equal(rDis.actions.length, 0);
     assert.equal(rDis.status.state, 'disabled');
+
+    // BUG-LIVE-2: Temporary usteer absence (>5 ticks) stays alive in waiting_usteer with UCI local_mode=0 and recovers
+    const waitTicks = [];
+    for (let i = 0; i < 8; i++) {
+        waitTicks.push(mkTick(10000 + i * 3, {
+            config: { iot_rebind_enabled: '1', local_mode: '0' },
+            usteer: { get_config: null, local_info: null, remote_hosts: {}, remote_info: {}, get_clients: {}, connected_clients: {} }
+        }));
+    }
+    const { res: rWait } = runScenario('guard_wait_usteer', waitTicks);
+    assert.equal(rWait.status.running, true, 'must stay running in waiting_usteer after >5 misses (no procd crash-loop)');
+    assert.equal(rWait.status.state, 'waiting_usteer');
+    assert.equal(rWait.status.reason, 'usteer_not_active');
+    assert.equal(rWait.status.local_mode, 0, 'waiting_usteer must preserve UCI local_mode=0 (not hardcoded 1)');
+    assert.equal(rWait.status.ts, 10021, 'must have processed all 8 ticks without early exit');
+
+    // And recovers seamlessly to active when usteer comes back
+    const { res: rRecover } = runScenario('guard_wait_usteer_recover', [
+        ...waitTicks,
+        mkTick(10030, { config: { iot_rebind_enabled: '1', local_mode: '0' } })
+    ]);
+    assert.equal(rRecover.status.running, true);
+    assert.equal(rRecover.status.state, 'active');
+    assert.equal(rRecover.status.local_mode, 0);
 }
 
 nodeFs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -1172,6 +1196,63 @@ vm.runInNewContext(code + '\nthis.__wifi = wifiMethods;', ctx);
             capture_output=True, text=True, timeout=15,
         )
         self.assertEqual(r_node.returncode, 0, f"Frontend wifi.js test failed:\n{r_node.stderr}")
+
+    # ------------------------------------------------------------------
+    # 9. Regression guards for BUG-LIVE-1/2/3 (v2.2.34 post-upgrade)
+    # ------------------------------------------------------------------
+    def test_09_live_resilience_reload_delay_and_doctor_guest_disabled_filter(self):
+        # BUG-LIVE-1: roaming.sh sleeps after wifi reload before usteer restart & verifies pidof usteerd
+        roam_src = ROAMING_SH.read_text(encoding="utf-8")
+        self.assertRegex(
+            roam_src,
+            r"wifi reload[^\n]*\n[^\n]*\n\s*sleep 6",
+            "ark_roaming_upgrade_migrate must wait 6s after wifi reload before restarting usteer",
+        )
+        self.assertIn("if ! pidof usteerd", roam_src, "Must retry usteer restart if usteerd is absent")
+
+        # BUG-LIVE-2: ark-roam-rebind.uc never exits on usteer_miss >= 5 when usteer binary exists
+        rebind_src = REBIND_UC.read_text(encoding="utf-8")
+        self.assertNotIn("usteer_miss >= 5", rebind_src, "Must not exit on transient usteer_miss >= 5")
+
+        # BUG-LIVE-3: Multi-AP doctor-run gives 0 Estabilidade Wi-Fi WARN with Guest + disabled ifaces + L4-P0-48 rekey=86400
+        self._install_mock_usteer(enabled=True)
+        with open(os.path.join(self.sb.etc_config, "wireless"), "w", encoding="utf-8") as f:
+            f.write(
+                "config wifi-device 'radio0'\n"
+                "\toption type 'mac80211'\n\toption band '2g'\n\toption channel '11'\n"
+                "\toption legacy_rates '0'\n\toption he_twt_required '0'\n\toption disabled '0'\n\n"
+                "config wifi-device 'radio1'\n"
+                "\toption type 'mac80211'\n\toption band '5g'\n\toption channel '149'\n"
+                "\toption he_twt_required '0'\n\toption disabled '0'\n\n"
+                "config wifi-iface 'default_radio0'\n"
+                "\toption device 'radio0'\n\toption network 'lan'\n\toption mode 'ap'\n"
+                "\toption ssid 'Casa_Ark_6G'\n\toption encryption 'psk2'\n\toption key 'SenhaForte123'\n"
+                "\toption disabled '0'\n\toption wpa_group_rekey '86400'\n\toption disassoc_low_ack '0'\n"
+                "\toption skip_inactivity_poll '0'\n\toption max_inactivity '120'\n"
+                "\toption multicast_to_unicast '0'\n\toption dtim_period '1'\n\n"
+                "config wifi-iface 'default_radio1'\n"
+                "\toption device 'radio1'\n\toption network 'lan'\n\toption mode 'ap'\n"
+                "\toption ssid 'Casa_Ark_6G'\n\toption encryption 'psk2'\n\toption key 'SenhaForte123'\n"
+                "\toption disabled '0'\n\toption wpa_group_rekey '0'\n\toption disassoc_low_ack '0'\n"
+                "\toption skip_inactivity_poll '0'\n\toption max_inactivity '60'\n"
+                "\toption multicast_to_unicast '1'\n\n"
+                "config wifi-iface 'guest_radio1'\n"
+                "\toption device 'radio1'\n\toption network 'guest'\n\toption mode 'ap'\n"
+                "\toption ssid 'Visitantes'\n\toption encryption 'psk2'\n\toption key 'GuestPass123'\n"
+                "\toption disabled '0'\n\toption wpa_group_rekey '1800'\n\toption disassoc_low_ack '0'\n"
+                "\toption skip_inactivity_poll '0'\n\toption max_inactivity '600'\n"
+                "\toption multicast_to_unicast '1'\n\n"
+                "config wifi-iface 'extra_disabled_r1'\n"
+                "\toption device 'radio1'\n\toption network 'lan'\n\toption mode 'ap'\n"
+                "\toption ssid 'DisabledNet'\n\toption encryption 'sae-mixed'\n\toption key 'OldPass123'\n"
+                "\toption disabled '1'\n\toption wpa_group_rekey '300'\n\toption max_inactivity '600'\n"
+            )
+        self.sb.uci_set("equipe_dashboard.mesh=mesh")
+        self.sb.uci_set("equipe_dashboard.mesh.multi_ap=1")
+        doc = json.loads(self.sb.run_control("doctor-run").stdout)
+        stab = next((c for c in doc.get("checks", []) if c.get("name") == "Estabilidade Wi-Fi Mobile & IoT"), None)
+        self.assertIsNotNone(stab)
+        self.assertEqual(stab["status"], "OK", f"Guest/disabled/rekey=86400 must not trigger false WARN: {stab}")
 
 
 if __name__ == "__main__":

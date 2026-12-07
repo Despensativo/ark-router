@@ -328,10 +328,11 @@ function run_tick(now, m) {
 	if (has_mut_lock(m)) { write_status(now, true, cfg.enabled != "0", (cfg.uci_lm == "1") ? 1 : 0, "paused_mutation_lock", "mutation_lock"); return "ok"; }
 
 	let u_cfg = ub_call("usteer", "get_config", null, m), local_info = ub_call("usteer", "local_info", null, m);
+	let uci_lm = (cfg.uci_lm == "1") ? 1 : 0;
 	if (!local_info) {
 		usteer_miss++;
-		if (!m && (usteer_miss >= 5 || !has_usteer_bin())) { write_status(now, false, cfg.enabled != "0", 1, "stopped", "usteer_not_active"); return "exit"; }
-		write_status(now, true, cfg.enabled != "0", 1, "waiting_usteer", "usteer_not_active"); return "ok";
+		if (!m && !has_usteer_bin()) { write_status(now, false, cfg.enabled != "0", uci_lm, "stopped", "usteer_not_active"); return "exit"; }
+		write_status(now, true, cfg.enabled != "0", uci_lm, "waiting_usteer", "usteer_not_active"); return "ok";
 	}
 	usteer_miss = 0;
 
