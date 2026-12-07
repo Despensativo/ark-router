@@ -1564,10 +1564,17 @@ ark_sync_packet_steering() {
 }
 
 _ark_write_hybrid_ft_nft() {
-	local nft_file="$1" devs_str="$2" nft_devs="" d
+	local nft_file="$1" devs_str="$2" allow_dl="${3:-1}" allow_ul="${4:-0}" nft_devs="" d rules_str=""
 	for d in $devs_str; do
 		nft_devs="${nft_devs:+${nft_devs}, }\"${d}\""
 	done
+	if [ "$allow_dl" -eq 1 ]; then
+		rules_str="		meta l4proto { tcp, udp } ct reply bytes > 262144 ct reply avgpkt > 700 counter flow add @ark_ft"
+	fi
+	if [ "$allow_ul" -eq 1 ]; then
+		rules_str="${rules_str:+${rules_str}
+}		meta l4proto { tcp, udp } ct original bytes > 262144 ct original avgpkt > 700 counter flow add @ark_ft"
+	fi
 	cat > "$nft_file" <<EOF
 table inet ark_hybrid_ft
 delete table inet ark_hybrid_ft
@@ -1588,7 +1595,7 @@ table inet ark_hybrid_ft {
 		ip dscp != cs0 return
 		ip6 dscp != cs0 return
 		tcp flags & (syn | fin | rst) != 0 return
-		meta l4proto { tcp, udp } ct reply bytes > 262144 ct reply avgpkt > 700 counter flow add @ark_ft
+${rules_str}
 	}
 }
 EOF
@@ -1838,7 +1845,7 @@ ark_sync_hybrid_flow_offload() {
 	local root_prefix="${ARK_ROOT:-}"
 	local nft_file="${root_prefix}/tmp/ark-hybrid-offload.nft"
 	local lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
-	local fw4_ok=1 hybrid_en hybrid_allow=0 max_sqm_dl=0 sqm_sec sqm_en sqm_dl cutoff_kbps mwan_cnt=0 msec fullcone_on=0 fc_mode dev_limits=0
+	local fw4_ok=1 hybrid_en hybrid_allow=0 hybrid_dl=0 hybrid_ul=0 max_sqm_dl=0 max_sqm_ul=0 sqm_sec sqm_en sqm_dl sqm_ul cutoff_kbps mwan_cnt=0 msec fullcone_on=0 fc_mode dev_limits=0
 	local wan_devs d dev_list="" base_dev_list="" ifd br_d br_name brif_p br_parent="" extra_br="" wifi_direct=0 allow_nft=0 nft_new=""
 
 	if [ -f "${lib_dir}/common.sh" ] && { ! command -v is_fw4 >/dev/null 2>&1 || ! command -v ark_has_active_device_limits >/dev/null 2>&1; }; then
@@ -1853,6 +1860,8 @@ ark_sync_hybrid_flow_offload() {
 	hybrid_en="$(_ark_hw_uci get equipe_perf.settings.hybrid_flow_offload || echo 0)"
 	case "$hybrid_en" in
 		2|force)
+			hybrid_dl=1
+			hybrid_ul=1
 			hybrid_allow=1
 			;;
 		1|auto)
@@ -1861,10 +1870,19 @@ ark_sync_hybrid_flow_offload() {
 				sqm_en="$(_ark_hw_uci get "sqm.${sqm_sec}.enabled" || echo 0)"
 				[ "$sqm_en" = "1" ] || continue
 				sqm_dl="$(_ark_hw_uci get "sqm.${sqm_sec}.download" || echo 0)"
+				sqm_ul="$(_ark_hw_uci get "sqm.${sqm_sec}.upload" || echo 0)"
 				case "$sqm_dl" in ''|*[!0-9]*) sqm_dl=0 ;; esac
+				case "$sqm_ul" in ''|*[!0-9]*) sqm_ul=0 ;; esac
 				[ "$sqm_dl" -gt "$max_sqm_dl" ] 2>/dev/null && max_sqm_dl="$sqm_dl"
+				[ "$sqm_ul" -gt "$max_sqm_ul" ] 2>/dev/null && max_sqm_ul="$sqm_ul"
 			done
 			if [ "$max_sqm_dl" -eq 0 ] || [ "$max_sqm_dl" -gt "$cutoff_kbps" ] 2>/dev/null; then
+				hybrid_dl=1
+			fi
+			if [ "$max_sqm_ul" -gt "$cutoff_kbps" ] 2>/dev/null || { [ "$max_sqm_dl" -eq 0 ] && [ "$max_sqm_ul" -eq 0 ]; }; then
+				hybrid_ul=1
+			fi
+			if [ "$hybrid_dl" -eq 1 ] || [ "$hybrid_ul" -eq 1 ]; then
 				hybrid_allow=1
 			fi
 			;;
@@ -1999,14 +2017,14 @@ ark_sync_hybrid_flow_offload() {
 			if [ -n "$dev_list" ]; then
 				mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
 				nft_new="${nft_file}.new"
-				_ark_write_hybrid_ft_nft "$nft_new" "$dev_list"
+				_ark_write_hybrid_ft_nft "$nft_new" "$dev_list" "$hybrid_dl" "$hybrid_ul"
 				if [ -z "$root_prefix" ] && command -v nft >/dev/null 2>&1; then
 					allow_nft=1
 				fi
 				if [ "$allow_nft" -eq 1 ]; then
 					if ! nft -c -f "$nft_new" >/dev/null 2>&1; then
 						if [ -n "$base_dev_list" ] && [ "$base_dev_list" != "$dev_list" ]; then
-							_ark_write_hybrid_ft_nft "$nft_new" "$base_dev_list"
+							_ark_write_hybrid_ft_nft "$nft_new" "$base_dev_list" "$hybrid_dl" "$hybrid_ul"
 						fi
 					fi
 					if [ -f "$nft_file" ] && cmp -s "$nft_new" "$nft_file" 2>/dev/null && nft list table inet ark_hybrid_ft >/dev/null 2>&1; then

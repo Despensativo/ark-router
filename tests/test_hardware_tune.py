@@ -1524,18 +1524,48 @@ esac
         self.assertEqual(r_low.returncode, 0, r_low.stderr)
         self.assertFalse(os.path.exists(nft_file), "<= cutoff deve manter CAKE Puro sem ark_hybrid_ft")
 
-        # 700 Mbps > 400 Mbps => Ativa flowtable seletiva
+        # 700 Mbps down / 300 Mbps up => Ativa flowtable seletiva APENAS para download (ct reply)
         self.sb.uci_set("sqm.wan1.download=700000")
+        self.sb.uci_set("sqm.wan1.upload=300000")
         r_hi = self.sb.run_sh('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
         self.assertEqual(r_hi.returncode, 0, r_hi.stderr)
         self.assertTrue(os.path.isfile(nft_file), "> cutoff deve ativar ark_hybrid_ft automaticamente")
+        with open(nft_file, encoding="utf-8") as f:
+            nft_dl_only = f.read()
+        self.assertIn("ct reply bytes > 262144 ct reply avgpkt > 700", nft_dl_only)
+        self.assertNotIn("ct original bytes > 262144", nft_dl_only, "upload <= cutoff nao deve gerar regra ct original")
 
-        # 300 Mbps com force => Ativa mesmo abaixo do cutoff
+        # 720 Mbps down / 720 Mbps up (ex.: fibra simetrica 800/800) => Ativa bidirecional (ct reply + ct original)
+        self.sb.uci_set("sqm.wan1.download=720000")
+        self.sb.uci_set("sqm.wan1.upload=720000")
+        r_sym = self.sb.run_sh('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(r_sym.returncode, 0, r_sym.stderr)
+        with open(nft_file, encoding="utf-8") as f:
+            nft_bidir = f.read()
+        self.assertIn("ct reply bytes > 262144 ct reply avgpkt > 700 counter flow add @ark_ft", nft_bidir)
+        self.assertIn("ct original bytes > 262144 ct original avgpkt > 700 counter flow add @ark_ft", nft_bidir)
+
+        # 300 Mbps down / 600 Mbps up => Ativa apenas upload (ct original)
         self.sb.uci_set("sqm.wan1.download=300000")
+        self.sb.uci_set("sqm.wan1.upload=600000")
+        r_ul = self.sb.run_sh('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(r_ul.returncode, 0, r_ul.stderr)
+        with open(nft_file, encoding="utf-8") as f:
+            nft_ul_only = f.read()
+        self.assertNotIn("ct reply bytes > 262144", nft_ul_only)
+        self.assertIn("ct original bytes > 262144 ct original avgpkt > 700 counter flow add @ark_ft", nft_ul_only)
+
+        # 300 Mbps com force => Ativa bidirecional independente do cutoff
+        self.sb.uci_set("sqm.wan1.download=300000")
+        self.sb.uci_set("sqm.wan1.upload=300000")
         self.sb.uci_set("equipe_perf.settings.hybrid_flow_offload=force")
         r_force = self.sb.run_sh('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
         self.assertEqual(r_force.returncode, 0, r_force.stderr)
         self.assertTrue(os.path.isfile(nft_file), "force deve ativar ark_hybrid_ft independente do cutoff")
+        with open(nft_file, encoding="utf-8") as f:
+            nft_force = f.read()
+        self.assertIn("ct reply bytes > 262144 ct reply avgpkt > 700 counter flow add @ark_ft", nft_force)
+        self.assertIn("ct original bytes > 262144 ct original avgpkt > 700 counter flow add @ark_ft", nft_force)
 
     def test_31_hybrid_flow_offload_port_swap_25g_to_lan_and_arbitrary_names(self):
         """Valida descoberta dinamica sem eth1 fixo: 2.5G (eth1) -> br-lan + lan1.200 WAN, e x86/swconfig enp2s0 + eth0.1."""

@@ -1,5 +1,5 @@
 metadata:
-  version: 2.2.35
+  version: 2.2.36
   schema_version: '1.0'
   total_features: 76
   canonical_repo: GitHub/luci-app-ark-router

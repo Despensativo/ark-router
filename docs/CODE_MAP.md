@@ -380,7 +380,7 @@
 | `ark_fw4_gaming_ports_resync_hook()` | `42–69` | 28L |
 | `ark_fw4_doctor_auto_hook()` | `71–97` | 27L |
 
-### `root/usr/lib/ark/hw-tune.sh` (2329 linhas, 40 funções)
+### `root/usr/lib/ark/hw-tune.sh` (2347 linhas, 40 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -415,15 +415,15 @@
 | `ark_hw_apply_rps_all()` | `1375–1410` | 36L |
 | `ark_hw_sync_pppoe_parent_rxhash()` | `1414–1493` | 80L |
 | `ark_sync_packet_steering()` | `1496–1564` | 69L |
-| `_ark_write_hybrid_ft_nft()` | `1566–1593` | 28L |
-| `ark_sqm_hybrid_cutoff_kbps()` | `1598–1650` | 53L |
-| `_ark_ensure_fw3_resync_include()` | `1653–1665` | 13L |
-| `_ark_sync_hybrid_flow_offload_fw3()` | `1669–1768` | 100L |
-| `_ark_sync_priority_devices_fw3()` | `1771–1834` | 64L |
-| `ark_sync_hybrid_flow_offload()` | `1837–2042` | 206L |
-| `ark_sync_priority_devices_nft()` | `2046–2100` | 55L |
-| `_ark_hw_htmode_to_width()` | `2132–2141` | 10L |
-| `ark_hw_apply_wifi_aql()` | `2143–2329` | 187L |
+| `_ark_write_hybrid_ft_nft()` | `1566–1600` | 35L |
+| `ark_sqm_hybrid_cutoff_kbps()` | `1605–1657` | 53L |
+| `_ark_ensure_fw3_resync_include()` | `1660–1672` | 13L |
+| `_ark_sync_hybrid_flow_offload_fw3()` | `1676–1775` | 100L |
+| `_ark_sync_priority_devices_fw3()` | `1778–1841` | 64L |
+| `ark_sync_hybrid_flow_offload()` | `1844–2060` | 217L |
+| `ark_sync_priority_devices_nft()` | `2064–2118` | 55L |
+| `_ark_hw_htmode_to_width()` | `2150–2159` | 10L |
+| `ark_hw_apply_wifi_aql()` | `2161–2347` | 187L |
 
 ### `root/usr/lib/ark/led.sh` (806 linhas, 13 funções)
 

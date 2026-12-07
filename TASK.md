@@ -1,3 +1,14 @@
+# ARK Router — Offload Híbrido Seletivo Bidirecional para Uploads > Cutoff (`v2.2.36`)
+
+- **Data**: 07/12/2026
+- **Objetivo**: Eliminar o gargalo de CPU em uploads de fibra simétrica (`800/800 Mbps` PPPoE com SQM CAKE) mantendo 100% do shaper CAKE Egress (`diffserv4`, `split-gso`, Voice/Video intactos).
+- **Etapas**:
+  1. [x] Diagnóstico e benchmark A/B ao vivo em `192.168.73.1` (Acer W6x / Filogic 830 Cortex-A53, SIM `800/800`): isolada saturação `CPU0/CPU1` (`91–96%`) por ausência de `ct original` em `ark_hybrid_ft`; provado ganho do Nível 1 (`ct original` SW) saindo de `466 Mbps / 40 ms (picos 95 ms)` para **Waveform `A+` (`+0 ms` Down / `+0 ms` Up)**, **`817/630–680 Mbps`**, **`19 ms` flat** e **Jitter `0 ms`**, preservando `100%` do CAKE Egress (`Voice 7us/23us`, `Video 4us/24us`).
+  2. [x] Implementação em `root/usr/lib/ark/hw-tune.sh` (`_ark_write_hybrid_ft_nft` + `ark_sync_hybrid_flow_offload` avaliando independentemente `max_sqm_dl` e `max_sqm_ul` vs `cutoff_kbps`) e testes de regressão nos 4 quadrantes + `force` em `tests/test_hardware_tune.py` (`102/102` testes + `offline-review.sh --full` `FAIL=0`).
+  3. [x] Release `v2.2.36`, empacotamento `.apk`/`.ipk`, upgrade ao vivo em `192.168.73.1` e sincronização Git.
+
+---
+
 # ARK Router — Perfis PPPoE com VLAN e Velocidades Contratadas (`v2.2.35`)
 
 - **Data**: 07/12/2026

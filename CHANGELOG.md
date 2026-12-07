@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.36
+
+- **Atualização Incremental v2.2.36 (07/12/2026)**:
+  - Offload híbrido seletivo bidirecional (`ark_hybrid_ft` em `hw-tune.sh`): além do download (`ct reply`), ativa automaticamente `ct original` (fluxos bulk `cs0` > 256 KB e `avgpkt > 700B`) quando o upload configurado no SQM excede o cutoff de CPU (`400 Mbps` no Cortex-A53 Quad-Core) ou em modo `force`, preservando 100% do shaper CAKE Egress (`diffserv4`, `split-gso`, filas Voice/Video) e eliminando saturação de CPU em fibras simétricas (`800/800 Mbps`, validado ao vivo com Waveform `A+` `+0 ms / +0 ms`).
+
 ## 2.2.35
 
 - **Atualização Incremental v2.2.35 (07/12/2026)**:
