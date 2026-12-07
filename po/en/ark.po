@@ -16460,3 +16460,42 @@ msgstr "Wi-Fi Hardware Acceleration (WED) configured! Reboot the router to apply
 
 msgid "Aceleração de Hardware Wi-Fi (WED) desativada na configuração. Reinicie o roteador para aplicar."
 msgstr "Wi-Fi Hardware Acceleration (WED) disabled in config. Reboot the router to apply."
+
+msgid "Canais anti-interferência sugeridos (Cabo):"
+msgstr "Suggested non-overlapping channels (Cable):"
+
+msgid "Canal 2,4 GHz deste Ponto"
+msgstr "2.4 GHz Channel on This Node"
+
+msgid "Canal 5 GHz deste Ponto"
+msgstr "5 GHz Channel on This Node"
+
+msgid "Clonar todas as redes Wi-Fi LAN do Mestre (criptografia e isolamento):"
+msgstr "Clone all Master LAN Wi-Fi networks (encryption and isolation):"
+
+msgid "Definido em canal oposto ao Mestre (1, 6 ou 11) para evitar interferência."
+msgstr "Set to a non-overlapping channel opposite the Master (1, 6, or 11) to prevent interference."
+
+msgid "Via cabo usa canal sem sobreposição (ex: 149); via Mesh sem fio acompanha o Mestre."
+msgstr "Over cable uses a non-overlapping channel (e.g. 149); over wireless Mesh matches the Master."
+
+msgid "Ex: 11 ou 6 (canal oposto ao Mestre)"
+msgstr "E.g.: 11 or 6 (opposite Master channel)"
+
+msgid "Ex: 149 (cabo) ou canal do Mestre (sem fio)"
+msgstr "E.g.: 149 (cable) or Master channel (wireless)"
+
+msgid "Redes LAN encontradas no Mestre:"
+msgstr "LAN networks found on Master:"
+
+msgid "✏️ Canais e enlace técnico sincronizados. Digite abaixo o nome e a senha desejados para este roteador."
+msgstr "✏️ Channels and technical link synchronized. Enter the desired network name and password for this router below."
+
+msgid "✔ Wi-Fi Unificado configurado! Nomes, senhas, criptografia, canais otimizados e roaming 802.11r sincronizados com o Mestre."
+msgstr "✔ Unified Wi-Fi configured! Names, passwords, encryption, non-overlapping channels, and 802.11r roaming synchronized with Master."
+
+msgid "🟡 Balanceada Anti-Sobreposição (17 dBm no 2.4G / 24 dBm no 5G — Recomendado)"
+msgstr "🟡 Balanced Anti-Overlap (17 dBm on 2.4G / 24 dBm on 5G — Recommended)"
+
+msgid "🟢 Baixa / Fundo da Casa (12 dBm no 2.4G / 14 dBm no 5G) — Ideal para cômodo próximo sem vazar para a sala"
+msgstr "🟢 Low / Far Room (12 dBm on 2.4G / 14 dBm on 5G) — Ideal for nearby rooms without bleeding into the main area"

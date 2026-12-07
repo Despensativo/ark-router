@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.32
+
+- **Atualização Incremental v2.2.32 (07/12/2026)**:
+  - Split inteligente de IRQs em APs Dual-Core/3-Core (hw-tune.sh), integracao nativa do acelerador MediaTek WED L2 (bridger, OpenWrt >= 23.05 + Doctor 'Blindagem AP: WED + Bridger') e clonagem inteligente de AP cabeado multi-SSID (canais anti-interferencia automaticos, criptografia/PMF/isolamento fieis, 802.11r simetrico em psk2, rrm_beacon_report=0 e usteer local_mode=0 multi-AP).
+
 ## 2.2.31
 
 - **Atualização Incremental v2.2.31 (06/12/2026)**:

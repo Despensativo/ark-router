@@ -2685,12 +2685,19 @@ const wifiMethods = {
 			const key5gInput = E('input', { class: 'cbi-input-text', type: 'password', value: d.key_5g || '', placeholder: 'Senha do Wi-Fi 5G', style: 'width: 100%;' });
 
 			const mobDomainInput = E('input', { class: 'cbi-input-text', type: 'text', value: d.mobility_domain || 'a1b2', maxlength: 4, placeholder: 'a1b2', style: 'width: 100%; max-width: 120px; font-family: monospace; font-weight: 700; text-transform: lowercase;' });
-			const targetChannel5gInput = E('input', { class: 'cbi-input-text', type: 'text', value: d.channel_5g || '', placeholder: 'Ex: 36, 44 (detectado pelo scanner)', style: 'width: 100%; font-family: monospace; font-weight: 600;' });
+			const targetChannel5gInput = E('input', { class: 'cbi-input-text', type: 'text', value: d.channel_5g || '', placeholder: 'Ex: 149 (cabo) ou canal do Mestre (sem fio)', style: 'width: 100%; font-family: monospace; font-weight: 600;' });
+			const targetChannel2gInput = E('input', { class: 'cbi-input-text', type: 'text', value: d.channel_2g || '', placeholder: 'Ex: 11 ou 6 (canal oposto ao Mestre)', style: 'width: 100%; font-family: monospace; font-weight: 600;' });
+			let importedMasterData = null;
+			let importedEnc2g = '';
+			let importedEnc5g = '';
+			let importedPmf2g = '';
+			let importedPmf5g = '';
+			const syncAllLanCheckbox = E('input', { type: 'checkbox', id: 'ex-sat-sync-all-lan', checked: false });
 
 			// Wi-Fi transmit power profile
 			const txPowerSelect = E('select', { class: 'cbi-input-select', style: 'width: 100%; font-weight: 600;' }, [
-				E('option', { value: 'low' }, ['🟢 Baixa / Fundo da Casa (10–12 dBm) — Ideal para quartos/quintal sem vazar para a sala']),
-				E('option', { value: 'balanced' }, ['🟡 Balanceada Anti-Sobreposição (15 dBm no 2.4G / 20 dBm no 5G — Recomendado)']),
+				E('option', { value: 'low' }, ['🟢 Baixa / Fundo da Casa (12 dBm no 2.4G / 14 dBm no 5G) — Ideal para cômodo próximo sem vazar para a sala']),
+				E('option', { value: 'balanced' }, ['🟡 Balanceada Anti-Sobreposição (17 dBm no 2.4G / 24 dBm no 5G — Recomendado)']),
 				E('option', { value: 'max' }, ['🔴 Máxima (Padrão do Hardware — Alcance total sem restrições)'])
 			]);
 			txPowerSelect.value = (d.txpower_mode === 'low' || d.txpower_mode === 'max') ? d.txpower_mode : 'balanced';
@@ -2775,6 +2782,25 @@ const wifiMethods = {
 						return;
 					}
 
+					importedMasterData = data;
+					const masterLanSsids = Array.isArray(data.lan_ssids) ? data.lan_ssids : [];
+					const uniqueMasterNames = [];
+					masterLanSsids.forEach(function(item) {
+						if (item && item.ssid && uniqueMasterNames.indexOf(item.ssid) === -1) {
+							uniqueMasterNames.push(item.ssid);
+						}
+					});
+					syncAllLanCheckbox.checked = (masterLanSsids.length > 0);
+					const applyOptimalChannels = function() {
+						const isCableMode = (backhaulSelect.value !== 'air');
+						if (isCableMode) {
+							if (data.suggested_cable_chan_5g) targetChannel5gInput.value = String(data.suggested_cable_chan_5g);
+						} else if (data.chan_5g) {
+							targetChannel5gInput.value = String(data.chan_5g);
+						}
+						if (data.suggested_cable_chan_2g) targetChannel2gInput.value = String(data.suggested_cable_chan_2g);
+					};
+
 					importSyncCard.style.background = 'rgba(56, 189, 248, 0.1)';
 					importSyncCard.style.border = '1px solid rgba(56, 189, 248, 0.45)';
 					importSyncCard.innerHTML = '';
@@ -2788,12 +2814,21 @@ const wifiMethods = {
 							E('div', {}, [
 								E('span', { class: 'ex-muted' }, ['Wi-Fi 5 GHz no Mestre: ']),
 								E('strong', { style: 'color: #f8fafc;' }, [data.ssid_5g || '(não configurado)']),
-								data.chan_5g ? E('span', { class: 'ex-muted', style: 'margin-left: 6px;' }, ['(Canal ' + data.chan_5g + ')']) : ''
+								data.chan_5g ? E('span', { class: 'ex-muted', style: 'margin-left: 6px;' }, ['(Canal ' + data.chan_5g + (data.enc_5g ? (' • ' + data.enc_5g) : '') + ')']) : ''
 							]),
 							E('div', {}, [
 								E('span', { class: 'ex-muted' }, ['Wi-Fi 2.4 GHz no Mestre: ']),
-								E('strong', { style: 'color: #f8fafc;' }, [data.ssid_2g || '(não configurado)'])
+								E('strong', { style: 'color: #f8fafc;' }, [data.ssid_2g || '(não configurado)']),
+								data.chan_2g ? E('span', { class: 'ex-muted', style: 'margin-left: 6px;' }, ['(Canal ' + data.chan_2g + (data.enc_2g ? (' • ' + data.enc_2g) : '') + ')']) : ''
 							]),
+							uniqueMasterNames.length > 1 ? E('div', {}, [
+								E('span', { class: 'ex-muted' }, ['Redes LAN encontradas no Mestre: ']),
+								E('strong', { style: 'color: #34d399;' }, [uniqueMasterNames.join(', ')])
+							]) : '',
+							(data.suggested_cable_chan_5g || data.suggested_cable_chan_2g) ? E('div', {}, [
+								E('span', { class: 'ex-muted' }, ['Canais anti-interferência sugeridos (Cabo): ']),
+								E('code', { style: 'color: #22c55e; font-weight: 700;' }, ['5G Canal ' + (data.suggested_cable_chan_5g || '149') + ' • 2.4G Canal ' + (data.suggested_cable_chan_2g || '11')])
+							]) : '',
 							E('div', {}, [
 								E('span', { class: 'ex-muted' }, ['Roaming 802.11r (Mobility Domain): ']),
 								E('code', { style: 'color: #38bdf8; font-weight: 700;' }, [data.mobility_domain || 'a1b2']),
@@ -2801,6 +2836,10 @@ const wifiMethods = {
 								E('code', { style: 'color: #38bdf8;' }, [data.mesh_id || 'ark-mesh'])
 							])
 						]),
+						uniqueMasterNames.length > 1 ? E('label', { style: 'display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; padding: 6px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3);' }, [
+							syncAllLanCheckbox,
+							E('span', {}, ['Clonar todas as redes Wi-Fi LAN do Mestre (criptografia e isolamento): ', E('strong', {}, [uniqueMasterNames.join(' + ')])])
+						]) : '',
 						E('p', { style: 'margin: 4px 0 2px; font-size: 12.5px; font-weight: 600; color: #f8fafc; line-height: 1.4;' }, [
 							'Deseja manter o mesmo nome de Wi-Fi e a mesma senha do Mestre neste ponto adicional?'
 						]),
@@ -2819,7 +2858,11 @@ const wifiMethods = {
 									if (data.key_5g) key5gInput.value = data.key_5g;
 									if (data.ssid_2g) ssid2gInput.value = data.ssid_2g;
 									if (data.key_2g) key2gInput.value = data.key_2g;
-									if (data.chan_5g) targetChannel5gInput.value = String(data.chan_5g);
+									importedEnc2g = data.enc_2g || '';
+									importedEnc5g = data.enc_5g || '';
+									importedPmf2g = data.ieee80211w_2g || '';
+									importedPmf5g = data.ieee80211w_5g || '';
+									applyOptimalChannels();
 									if (data.mobility_domain) mobDomainInput.value = data.mobility_domain;
 									if (data.mesh_id) meshIdInput.value = data.mesh_id;
 									if (data.mesh_key) meshKeyInput.value = data.mesh_key;
@@ -2829,7 +2872,7 @@ const wifiMethods = {
 									importSyncCard.innerHTML = '';
 									importSyncCard.appendChild(E('div', { style: 'display: flex; justify-content: space-between; align-items: center;' }, [
 										E('span', { style: 'color: #22c55e; font-size: 12px; font-weight: 700;' }, [
-											'✔ Wi-Fi Unificado configurado! Nomes, senhas e roaming 802.11r sincronizados com o Mestre.'
+											'✔ Wi-Fi Unificado configurado! Nomes, senhas, criptografia, canais otimizados e roaming 802.11r sincronizados com o Mestre.'
 										]),
 										E('button', {
 											class: 'btn cbi-button cbi-button-neutral',
@@ -2845,7 +2888,12 @@ const wifiMethods = {
 								type: 'button',
 								style: 'font-size: 11.5px; font-weight: 600; padding: 6px 14px;',
 								click: function() {
-									if (data.chan_5g) targetChannel5gInput.value = String(data.chan_5g);
+									syncAllLanCheckbox.checked = false;
+									importedEnc2g = data.enc_2g || '';
+									importedEnc5g = data.enc_5g || '';
+									importedPmf2g = data.ieee80211w_2g || '';
+									importedPmf5g = data.ieee80211w_5g || '';
+									applyOptimalChannels();
 									if (data.mobility_domain) mobDomainInput.value = data.mobility_domain;
 									if (data.mesh_id) meshIdInput.value = data.mesh_id;
 									if (data.mesh_key) meshKeyInput.value = data.mesh_key;
@@ -2861,7 +2909,7 @@ const wifiMethods = {
 									importSyncCard.innerHTML = '';
 									importSyncCard.appendChild(E('div', { style: 'display: flex; justify-content: space-between; align-items: center;' }, [
 										E('span', { style: 'color: #38bdf8; font-size: 12px; font-weight: 700;' }, [
-											'✏️ Canal e enlace técnico sincronizados. Digite abaixo o nome e a senha desejados para este roteador.'
+											'✏️ Canais e enlace técnico sincronizados. Digite abaixo o nome e a senha desejados para este roteador.'
 										]),
 										E('button', {
 											class: 'btn cbi-button cbi-button-neutral',
@@ -3212,7 +3260,15 @@ const wifiMethods = {
 			}
 
 			backhaulSelect.addEventListener('change', function() {
-				wirelessMeshRow.style.display = (backhaulSelect.value === 'air') ? 'grid' : 'none';
+				const isAirSel = (backhaulSelect.value === 'air');
+				wirelessMeshRow.style.display = isAirSel ? 'grid' : 'none';
+				if (importedMasterData) {
+					if (isAirSel && importedMasterData.chan_5g) {
+						targetChannel5gInput.value = String(importedMasterData.chan_5g);
+					} else if (!isAirSel && importedMasterData.suggested_cable_chan_5g) {
+						targetChannel5gInput.value = String(importedMasterData.suggested_cable_chan_5g);
+					}
+				}
 			});
 
 			const body = [
@@ -3282,16 +3338,19 @@ const wifiMethods = {
 								E('strong', { style: 'display: block; font-size: 12px;' }, ['Wi-Fi 2,4 GHz (SSID)']),
 								ssid2gInput,
 								E('strong', { style: 'display: block; font-size: 12px; margin-top: 6px;' }, ['Senha 2,4 GHz']),
-								key2gInput
+								key2gInput,
+								E('strong', { style: 'display: block; font-size: 12px; margin-top: 6px;' }, ['Canal 2,4 GHz deste Ponto']),
+								targetChannel2gInput,
+								E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, ['Definido em canal oposto ao Mestre (1, 6 ou 11) para evitar interferência.'])
 							]),
 							E('div', {}, [
 								E('strong', { style: 'display: block; font-size: 12px;' }, ['Wi-Fi 5 GHz (SSID)']),
 								ssid5gInput,
 								E('strong', { style: 'display: block; font-size: 12px; margin-top: 6px;' }, ['Senha 5 GHz']),
 								key5gInput,
-								E('strong', { style: 'display: block; font-size: 12px; margin-top: 6px;' }, ['Canal 5 GHz do Mestre']),
+								E('strong', { style: 'display: block; font-size: 12px; margin-top: 6px;' }, ['Canal 5 GHz deste Ponto']),
 								targetChannel5gInput,
-								E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, ['Sintonizado automaticamente pelo scanner de redes acima.'])
+								E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, ['Via cabo usa canal sem sobreposição (ex: 149); via Mesh sem fio acompanha o Mestre.'])
 							])
 						]),
 						E('div', { style: 'margin-top: 10px;' }, [
@@ -3366,6 +3425,7 @@ const wifiMethods = {
 							const k5 = key5gInput.value.trim();
 							const mob = mobDomainInput.value.trim() || 'a1b2';
 							const targetChan5 = (typeof targetChannel5gInput !== 'undefined' && targetChannel5gInput.value) ? targetChannel5gInput.value.trim() : '';
+							const targetChan2 = (typeof targetChannel2gInput !== 'undefined' && targetChannel2gInput.value) ? targetChannel2gInput.value.trim() : '';
 
 							if (!masterIp) { ui.addNotification(null, E('p', {}, ['Informe o endereço IP do roteador principal.']), 'danger'); return; }
 							if (satIpMode === 'static' && !satIp) { ui.addNotification(null, E('p', {}, ['Informe o IP estático desejado para este Roteador Secundário.']), 'danger'); return; }
@@ -3405,8 +3465,13 @@ const wifiMethods = {
 										satNetmask,
 										satDns,
 										targetChan5 || '',
-										'',
-										txPowerMode
+										targetChan2 || '',
+										txPowerMode,
+										importedEnc2g || '',
+										importedEnc5g || '',
+										importedPmf2g || '',
+										importedPmf5g || '',
+										(syncAllLanCheckbox && syncAllLanCheckbox.checked) ? '1' : '0'
 									];
 									return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
 										ui.hideModal();

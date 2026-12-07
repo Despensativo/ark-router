@@ -123,6 +123,159 @@ wifi_auto_enable_mesh_optimizations() {
 	handle_wifi "wifi-usteer-toggle" "1" >/dev/null 2>&1 || true
 }
 
+_ark_sat_apply_ap_iface() {
+	local sec="$1" dev="$2" band="$3" ssid="$4" key="$5" enc="$6" pmf="$7" iso="$8" md="$9" is_air="${10:-0}"
+	local eff_enc=""
+	[ -n "$sec" ] && [ -n "$dev" ] && [ -n "$ssid" ] || return 0
+	uci -q set "wireless.$sec=wifi-iface"
+	uci -q set "wireless.$sec.device=$dev"
+	uci -q set "wireless.$sec.network=lan"
+	uci -q set "wireless.$sec.mode=ap"
+	uci -q set "wireless.$sec.disabled=0"
+	uci -q set "wireless.$sec.ssid=$ssid"
+	[ -n "$key" ] && uci -q set "wireless.$sec.key=$key"
+	if [ -n "$enc" ]; then
+		eff_enc="$enc"
+		case "$eff_enc" in
+			*sae*)
+				if ! ark_wifi_supports_sae; then
+					eff_enc="psk2"
+				fi
+				;;
+		esac
+		uci -q set "wireless.$sec.encryption=$eff_enc"
+	else
+		eff_enc="$(uci -q get "wireless.$sec.encryption" || echo 'psk2')"
+	fi
+	if [ -n "$pmf" ]; then
+		uci -q set "wireless.$sec.ieee80211w=$pmf"
+	fi
+	if [ -n "$iso" ]; then
+		uci -q set "wireless.$sec.isolate=$iso"
+	fi
+	uci -q set "wireless.$sec.dtim_period=1"
+	uci -q set "wireless.$sec.disassoc_low_ack=0"
+	_wifi_save_and_set_rekey "$sec"
+	uci -q set "wireless.$sec.skip_inactivity_poll=0"
+	uci -q set "wireless.$sec.max_inactivity=600"
+	uci -q set "wireless.$sec.rrm=1"
+	uci -q set "wireless.$sec.ieee80211k=1"
+	uci -q set "wireless.$sec.rrm_neighbor_report=1"
+	uci -q set "wireless.$sec.rrm_beacon_report=0"
+	uci -q set "wireless.$sec.rnr=1"
+	[ "$eff_enc" != "none" ] && uci -q set "wireless.$sec.auth_cache=1"
+	if [ "$is_air" != "1" ]; then
+		uci -q set "wireless.$sec.wds=0"
+	fi
+	if [ "$band" = "5g" ] || [ "$band" = "6g" ]; then
+		uci -q set "wireless.$sec.uapsd=0"
+		uci -q set "wireless.$sec.multicast_to_unicast=1"
+	else
+		uci -q set "wireless.$sec.multicast_to_unicast=0"
+	fi
+	if ark_hostapd_has_wnm; then
+		uci -q set "wireless.$sec.ieee80211v=1"
+		uci -q set "wireless.$sec.bss_transition=1"
+	else
+		uci -q delete "wireless.$sec.ieee80211v" 2>/dev/null || true
+		uci -q delete "wireless.$sec.bss_transition" 2>/dev/null || true
+	fi
+	uci -q delete "wireless.$sec.wnm_sleep_mode" 2>/dev/null || true
+	case "$eff_enc" in
+		*sae*|*owe*|none)
+			uci -q delete "wireless.$sec.ieee80211r" 2>/dev/null || true
+			uci -q delete "wireless.$sec.ft_over_ds" 2>/dev/null || true
+			uci -q delete "wireless.$sec.ft_psk_generate_local" 2>/dev/null || true
+			uci -q delete "wireless.$sec.mobility_domain" 2>/dev/null || true
+			;;
+		*)
+			if [ "$band" = "5g" ] || [ "$band" = "6g" ]; then
+				uci -q set "wireless.$sec.ieee80211r=1"
+				uci -q set "wireless.$sec.ft_over_ds=0"
+				uci -q set "wireless.$sec.ft_psk_generate_local=1"
+				uci -q set "wireless.$sec.mobility_domain=${md:-a1b2}"
+			else
+				uci -q delete "wireless.$sec.ieee80211r" 2>/dev/null || true
+				uci -q delete "wireless.$sec.ft_over_ds" 2>/dev/null || true
+				uci -q delete "wireless.$sec.ft_psk_generate_local" 2>/dev/null || true
+				uci -q delete "wireless.$sec.mobility_domain" 2>/dev/null || true
+			fi
+			;;
+	esac
+}
+
+_ark_sat_parse_lan_ssids() {
+	local import_file="$1" jf_out=""
+	[ -s "$import_file" ] || return 1
+	if command -v jsonfilter >/dev/null 2>&1; then
+		local entry b s k e p iso m
+		jf_out="$(jsonfilter -i "$import_file" -e '@.lan_ssids[*]' 2>/dev/null | while IFS= read -r entry; do
+			[ -n "$entry" ] || continue
+			b="$(printf '%s' "$entry" | jsonfilter -e '@.band' 2>/dev/null || true)"
+			s="$(printf '%s' "$entry" | jsonfilter -e '@.ssid' 2>/dev/null || true)"
+			k="$(printf '%s' "$entry" | jsonfilter -e '@.key' 2>/dev/null || true)"
+			e="$(printf '%s' "$entry" | jsonfilter -e '@.enc' 2>/dev/null || true)"
+			p="$(printf '%s' "$entry" | jsonfilter -e '@.ieee80211w' 2>/dev/null || true)"
+			iso="$(printf '%s' "$entry" | jsonfilter -e '@.isolate' 2>/dev/null || true)"
+			m="$(printf '%s' "$entry" | jsonfilter -e '@.mobility_domain' 2>/dev/null || true)"
+			[ -n "$b" ] && [ -n "$s" ] && printf '%s\037%s\037%s\037%s\037%s\037%s\037%s\n' "$b" "$s" "$k" "$e" "$p" "$iso" "$m"
+		done)"
+		if [ -n "$jf_out" ]; then
+			printf '%s\n' "$jf_out"
+			return 0
+		fi
+	fi
+	awk '
+		function jget(obj, key,    pat, s, i, c, esc, val) {
+			pat = "\"" key "\":\""
+			i = index(obj, pat)
+			if (i == 0) return ""
+			s = substr(obj, i + length(pat))
+			val = ""; esc = 0
+			for (i = 1; i <= length(s); i++) {
+				c = substr(s, i, 1)
+				if (esc) { val = val c; esc = 0; continue }
+				if (c == "\\") { esc = 1; continue }
+				if (c == "\"") break
+				val = val c
+			}
+			return val
+		}
+		{
+			raw = raw $0
+		}
+		END {
+			p = index(raw, "\"lan_ssids\":[")
+			if (p == 0) exit 0
+			s = substr(raw, p + 13)
+			depth = 0; in_str = 0; esc = 0; start = 0
+			for (i = 1; i <= length(s); i++) {
+				c = substr(s, i, 1)
+				if (esc) { esc = 0; continue }
+				if (in_str) {
+					if (c == "\\") esc = 1
+					else if (c == "\"") in_str = 0
+					continue
+				}
+				if (c == "\"") { in_str = 1; continue }
+				if (c == "]") { if (depth == 0) break }
+				if (c == "{") { if (depth == 0) start = i; depth++ }
+				else if (c == "}") {
+					depth--
+					if (depth == 0 && start > 0) {
+						obj = substr(s, start, i - start + 1)
+						b = jget(obj, "band"); ss = jget(obj, "ssid")
+						if (b != "" && ss != "") {
+							printf "%s\037%s\037%s\037%s\037%s\037%s\037%s\n", b, ss, jget(obj, "key"), jget(obj, "enc"), jget(obj, "ieee80211w"), jget(obj, "isolate"), jget(obj, "mobility_domain")
+						}
+						start = 0
+					}
+				}
+			}
+		}
+	' "$import_file" 2>/dev/null
+}
+
 wifi_cleanup_mesh_interfaces() {
 	local iface sec mesh_ifaces uci_mesh_ifaces all_mesh sys_net_root
 	sys_net_root="${ARK_ROOT:-}/sys/class/net"
@@ -703,7 +856,7 @@ _wifi_usteer_apply_wireless_kv() {
 		if [ "$(uci -q get "wireless.$iface.network" 2>/dev/null || echo lan)" = "lan" ]; then
 			uci -q set "wireless.$iface.ieee80211k=1"
 			uci -q set "wireless.$iface.rrm_neighbor_report=1"
-			uci -q set "wireless.$iface.rrm_beacon_report=1"
+			uci -q set "wireless.$iface.rrm_beacon_report=0"
 			uci -q set "wireless.$iface.rnr=1"
 			enc="$(uci -q get "wireless.$iface.encryption" 2>/dev/null || echo '')"
 			[ "$enc" != "none" ] && uci -q set "wireless.$iface.auth_cache=1"
@@ -2113,7 +2266,8 @@ EOF
 		;;
 	wifi-roaming-toggle)
 		state="${2:-1}"
-		mob_dom="a1b2"
+		mob_dom="$(uci -q get equipe_dashboard.mesh.mobility_domain 2>/dev/null || true)"
+		printf '%s' "$mob_dom" | grep -Eq '^[0-9A-Fa-f]{4}$' || mob_dom="a1b2"
 		radio5="$(wifi_radio_5g)"
 		radio6="$(wifi_radio_6g)"
 		[ -n "$radio5" ] || radio5='radio1'
@@ -2128,7 +2282,7 @@ EOF
 				uci -q set "wireless.$iface.rrm=1"
 				uci -q set "wireless.$iface.ieee80211k=1"
 				uci -q set "wireless.$iface.rrm_neighbor_report=1"
-				uci -q set "wireless.$iface.rrm_beacon_report=1"
+				uci -q set "wireless.$iface.rrm_beacon_report=0"
 				uci -q set "wireless.$iface.rnr=1"
 				uci -q set "wireless.$iface.disassoc_low_ack=0"
 				_wifi_save_and_set_rekey "$iface"
@@ -2377,7 +2531,62 @@ EOF
 		exp_ts=$(( $(date +%s) + 180 ))
 		rm -f "${ARK_ROOT}/tmp/ark-mesh-pair.token" 2>/dev/null || true
 		( umask 077; printf '%s %s\n' "$pair_tok" "$exp_ts" > "${ARK_ROOT}/tmp/ark-mesh-pair.token" )
-		printf '{"ok":true,"token":"%s","expires_in":180}\n' "$(json_escape "$pair_tok")"
+		# Prepara o Roteador Mestre para topologia Multi-AP: 802.11r em redes psk/psk2 (nunca SAE),
+		# rrm_beacon_report=0 e usteer em local_mode=0 (troca de vizinhos via LAN com o satelite).
+		mkdir -p "${ARK_ROOT:-}/etc/config"
+		[ -f "${ARK_ROOT:-}/etc/config/equipe_dashboard" ] || touch "${ARK_ROOT:-}/etc/config/equipe_dashboard"
+		uci -q set equipe_dashboard.mesh=mesh
+		uci -q set equipe_dashboard.mesh.multi_ap='1'
+		pair_md="$(uci -q get equipe_dashboard.mesh.mobility_domain 2>/dev/null || true)"
+		printf '%s' "$pair_md" | grep -Eq '^[0-9A-Fa-f]{4}$' || pair_md="a1b2"
+		uci -q set "equipe_dashboard.mesh.mobility_domain=$pair_md"
+		uci commit equipe_dashboard 2>/dev/null || true
+		pair_r5="$(wifi_radio_5g)"; pair_r6="$(wifi_radio_6g)"
+		pair_wifi_dirty=0
+		for pair_if in $(uci -q show wireless 2>/dev/null | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+			[ "$(uci -q get "wireless.$pair_if.disabled" || echo '0')" = "0" ] || continue
+			[ "$(uci -q get "wireless.$pair_if.mode" || echo 'ap')" = "ap" ] || continue
+			pair_net="$(uci -q get "wireless.$pair_if.network" || echo 'lan')"
+			[ "$pair_net" = "lan" ] || [ -z "$pair_net" ] || continue
+			pair_dev="$(uci -q get "wireless.$pair_if.device" || true)"
+			if [ "$pair_dev" = "$pair_r5" ] || { [ -n "$pair_r6" ] && [ "$pair_dev" = "$pair_r6" ]; }; then
+				pair_enc="$(uci -q get "wireless.$pair_if.encryption" || echo '')"
+				case "$pair_enc" in
+					*sae*|*owe*|none|'') ;;
+					*)
+						if [ "$(uci -q get "wireless.$pair_if.ieee80211r" || echo '0')" != "1" ] || \
+						   [ "$(uci -q get "wireless.$pair_if.mobility_domain" || true)" != "$pair_md" ]; then
+							uci -q set "wireless.$pair_if.ieee80211r=1"
+							uci -q set "wireless.$pair_if.ft_over_ds=0"
+							uci -q set "wireless.$pair_if.ft_psk_generate_local=1"
+							uci -q set "wireless.$pair_if.mobility_domain=$pair_md"
+							uci -q set "wireless.$pair_if.rrm_beacon_report=0"
+							pair_wifi_dirty=1
+						fi
+						;;
+				esac
+			fi
+		done
+		[ "$pair_wifi_dirty" = "1" ] && uci commit wireless 2>/dev/null || true
+		pair_usteer_dirty=0
+		if [ -f "${ARK_ROOT:-}/etc/config/usteer" ] && [ "$(uci -q get equipe_dashboard.wifi.usteer_enabled 2>/dev/null || echo '1')" != "0" ]; then
+			if [ "$(uci -q get usteer.@usteer[0].local_mode 2>/dev/null || echo '1')" != "0" ]; then
+				ark_usteer_apply_defaults 2>/dev/null || true
+				pair_usteer_dirty=1
+			fi
+		fi
+		if [ -z "${ARK_ROOT:-}" ] && [ "$pair_usteer_dirty" = "1" ]; then
+			[ -x /etc/init.d/usteer ] && /etc/init.d/usteer restart >/dev/null 2>&1 || true
+		fi
+		if [ -z "${ARK_ROOT:-}" ] && [ "$pair_wifi_dirty" = "1" ]; then
+			(
+				trap '' HUP
+				sleep 1
+				wifi reload >/dev/null 2>&1 || true
+				[ -x /etc/init.d/usteer ] && /etc/init.d/usteer reload >/dev/null 2>&1 || true
+			) </dev/null >/dev/null 2>&1 &
+		fi
+		printf '{"ok":true,"token":"%s","expires_in":180,"mobility_domain":"%s"}\n' "$(json_escape "$pair_tok")" "$(json_escape "$pair_md")"
 		;;
 	wifi-mesh-set)
 		state="${2:-0}"; mesh_id="${3:-ark-mesh}"; mesh_key="${4:-}"
@@ -2537,7 +2746,10 @@ EOF
 			fi
 		fi
 
-		if printf '%s' "$res" | grep -q '"ok":true'; then
+		if printf '%s' "$res" | grep -Eq '"ok"[[:space:]]*:[[:space:]]*true'; then
+			mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
+			rm -f "${ARK_ROOT:-}/tmp/ark-mesh-import.json" 2>/dev/null || true
+			( umask 077; printf '%s\n' "$res" > "${ARK_ROOT:-}/tmp/ark-mesh-import.json" ) 2>/dev/null || true
 			printf '%s\n' "$res"
 		elif printf '%s' "$res" | grep -q '"Pareamento bloqueado'; then
 			printf '%s\n' "$res"
@@ -2562,6 +2774,11 @@ EOF
 		target_channel_5g="${15:-}"
 		target_channel_2g="${16:-}"
 		tx_power_mode="${17:-balanced}"
+		enc_2g="${18:-}"
+		enc_5g="${19:-}"
+		pmf_2g="${20:-}"
+		pmf_5g="${21:-}"
+		sync_all_lan="${22:-0}"
 
 		valid_ipv4 "$master_ip" || { echo 'IP do mestre invalido' >&2; exit 2; }
 		case "$ip_mode" in static|dhcp) ;; *) echo 'Modo de IP invalido' >&2; exit 2 ;; esac
@@ -2584,6 +2801,11 @@ EOF
 		case "$target_channel_5g" in ''|0|auto) ;; *) valid_uint_range "$target_channel_5g" 1 233 || { echo 'Canal 5G invalido' >&2; exit 2; } ;; esac
 		case "$target_channel_2g" in ''|0|auto) ;; *) valid_uint_range "$target_channel_2g" 1 14 || { echo 'Canal 2.4G invalido' >&2; exit 2; } ;; esac
 		case "$tx_power_mode" in low|quarto|fundo|max|alta|full|balanced) ;; *) echo 'Modo de potencia TX invalido' >&2; exit 2 ;; esac
+		case "$enc_2g" in ''|none|psk|psk2|psk2+ccmp|psk-mixed|sae|sae-mixed|owe) ;; *) echo 'Criptografia 2.4G invalida' >&2; exit 2 ;; esac
+		case "$enc_5g" in ''|none|psk|psk2|psk2+ccmp|psk-mixed|sae|sae-mixed|owe) ;; *) echo 'Criptografia 5G invalida' >&2; exit 2 ;; esac
+		case "$pmf_2g" in ''|0|1|2) ;; *) echo 'PMF 2.4G invalido' >&2; exit 2 ;; esac
+		case "$pmf_5g" in ''|0|1|2) ;; *) echo 'PMF 5G invalido' >&2; exit 2 ;; esac
+		case "$sync_all_lan" in ''|0|1) ;; *) echo 'Flag sync_all_lan invalida' >&2; exit 2 ;; esac
 		validated_sat_dns=""
 		if [ -n "$sat_dns" ]; then
 			valid_plain "$sat_dns" 128 || { echo 'DNS do satelite invalido' >&2; exit 2; }
@@ -2674,81 +2896,137 @@ EOF
 		fi
 		uci commit network
 
-		# 4. Sincroniza redes Wi-Fi (SSIDs, chaves e Roaming 802.11k/v/r)
+		# 4. Sincroniza redes Wi-Fi (SSIDs, criptografia fiel, PMF, baixa latencia e Roaming 802.11k/v/r)
 		r2="$(wifi_radio_2g)"
 		r5="$(wifi_radio_5g)"
 		r6="$(wifi_radio_6g)"
+		[ -n "$r2" ] || r2="radio0"
+		[ -n "$r5" ] || r5="radio1"
+		uci -q set "equipe_dashboard.mesh=mesh"
+		uci -q set "equipe_dashboard.mesh.multi_ap=1"
+		uci -q set "equipe_dashboard.mesh.mobility_domain=${mobility_domain:-a1b2}"
+		uci commit equipe_dashboard 2>/dev/null || true
 
-		if [ -n "$ssid_2g" ]; then
-			for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
-				dev="$(uci -q get wireless.$iface.device)"
-				mode="$(uci -q get wireless.$iface.mode || printf 'ap')"
-				net="$(uci -q get wireless.$iface.network)"
-				if [ "$mode" = "ap" ] && { [ "$net" = "lan" ] || [ -z "$net" ]; } && [ "$dev" = "$r2" ]; then
-					uci -q set wireless.$iface.ssid="$ssid_2g"
-					[ -n "$key_2g" ] && uci -q set wireless.$iface.key="$key_2g"
-					uci -q set wireless.$iface.ieee80211k='1'
-					uci -q set wireless.$iface.rrm_neighbor_report='1'
-					uci -q set wireless.$iface.rrm_beacon_report='1'
-					uci -q set wireless.$iface.rnr='1'
-					if ark_hostapd_has_wnm; then
-						uci -q set wireless.$iface.ieee80211v='1'
-						uci -q set wireless.$iface.bss_transition='1'
-					else
-						uci -q delete wireless.$iface.ieee80211v 2>/dev/null || true
-						uci -q delete wireless.$iface.bss_transition 2>/dev/null || true
-					fi
-					uci -q delete wireless.$iface.wnm_sleep_mode 2>/dev/null || true
-					uci -q delete wireless.$iface.ieee80211r
-				fi
-			done
-		fi
-
-		if [ -n "$ssid_5g" ]; then
-			for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
-				dev="$(uci -q get wireless.$iface.device)"
-				mode="$(uci -q get wireless.$iface.mode || printf 'ap')"
-				net="$(uci -q get wireless.$iface.network)"
-				if [ "$mode" = "ap" ] && { [ "$net" = "lan" ] || [ -z "$net" ]; } && [ "$dev" = "$r5" ]; then
-					uci -q set wireless.$iface.ssid="$ssid_5g"
-					[ -n "$key_5g" ] && uci -q set wireless.$iface.key="$key_5g"
-					uci -q set wireless.$iface.ieee80211k='1'
-					uci -q set wireless.$iface.rrm_neighbor_report='1'
-					uci -q set wireless.$iface.rrm_beacon_report='1'
-					uci -q set wireless.$iface.rnr='1'
-					if ark_hostapd_has_wnm; then
-						uci -q set wireless.$iface.ieee80211v='1'
-						uci -q set wireless.$iface.bss_transition='1'
-					else
-						uci -q delete wireless.$iface.ieee80211v 2>/dev/null || true
-						uci -q delete wireless.$iface.bss_transition 2>/dev/null || true
-					fi
-					uci -q delete wireless.$iface.wnm_sleep_mode 2>/dev/null || true
-					local slave_enc="$(uci -q get "wireless.$iface.encryption" || echo '')"
-					case "$slave_enc" in
-						*sae*|*owe*)
-							uci -q delete wireless.$iface.ieee80211r
-							uci -q delete wireless.$iface.ft_over_ds
-							uci -q delete wireless.$iface.ft_psk_generate_local
-							uci -q delete wireless.$iface.mobility_domain
-							;;
+		import_file="${ARK_ROOT:-}/tmp/ark-mesh-import.json"
+		cloned_multi=0
+		if [ "$sync_all_lan" = "1" ] && [ -s "$import_file" ]; then
+			parsed_lan="$(_ark_sat_parse_lan_ssids "$import_file" || true)"
+			if [ -n "$parsed_lan" ]; then
+				# Remove secoes antigas de clonagem e desativa extras LAN residuais (ex.: SSIDs de teste antigos)
+				for old_if in $(uci -q show wireless 2>/dev/null | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+					case "$old_if" in
+						ark_clone_*) uci -q delete "wireless.$old_if" ;;
+						default_radio0|default_radio1|default_radio2|*guest*|extra_mesh_*) ;;
 						*)
-							uci -q set wireless.$iface.ieee80211r='1'
-							uci -q set wireless.$iface.ft_over_ds='0'
-							uci -q set wireless.$iface.ft_psk_generate_local='1'
-							uci -q set wireless.$iface.mobility_domain="${mobility_domain:-a1b2}"
+							old_net="$(uci -q get "wireless.$old_if.network" || echo 'lan')"
+							old_mode="$(uci -q get "wireless.$old_if.mode" || echo 'ap')"
+							if [ "$old_mode" = "ap" ] && { [ "$old_net" = "lan" ] || [ -z "$old_net" ]; }; then
+								uci -q set "wireless.$old_if.disabled=1"
+							fi
 							;;
 					esac
-				fi
-			done
+				done
+				c2=0; c5=0; c6=0
+				old_ifs_sat="$IFS"
+				while IFS="$(printf '\037')" read -r p_band p_ssid p_key p_enc p_pmf p_iso p_md; do
+					[ -n "$p_band" ] && [ -n "$p_ssid" ] || continue
+					valid_ssid "$p_ssid" || continue
+					[ -z "$p_key" ] || valid_wifi_password "$p_key" || continue
+					case "$p_enc" in ''|none|psk|psk2|psk2+ccmp|psk-mixed|sae|sae-mixed|owe) ;; *) p_enc="psk2" ;; esac
+					case "$p_pmf" in ''|0|1|2) ;; *) p_pmf="" ;; esac
+					case "$p_iso" in ''|0|1) ;; *) p_iso="0" ;; esac
+					eff_md="${mobility_domain:-${p_md:-a1b2}}"
+					if [ "$p_band" = "2g" ] && [ -n "$r2" ]; then
+						c2=$((c2 + 1))
+						t_sec="default_radio0"
+						[ "$c2" -gt 1 ] && t_sec="ark_clone_2g_${c2}"
+						if [ "$c2" -eq 1 ]; then
+							[ -n "$ssid_2g" ] && p_ssid="$ssid_2g"
+							[ -n "$key_2g" ] && p_key="$key_2g"
+							[ -n "$enc_2g" ] && p_enc="$enc_2g"
+							[ -n "$pmf_2g" ] && p_pmf="$pmf_2g"
+						fi
+						_ark_sat_apply_ap_iface "$t_sec" "$r2" "2g" "$p_ssid" "$p_key" "$p_enc" "$p_pmf" "$p_iso" "$eff_md" "$enable_wireless_mesh"
+						cloned_multi=1
+					elif [ "$p_band" = "5g" ] && [ -n "$r5" ]; then
+						c5=$((c5 + 1))
+						t_sec="default_radio1"
+						[ "$c5" -gt 1 ] && t_sec="ark_clone_5g_${c5}"
+						if [ "$c5" -eq 1 ]; then
+							[ -n "$ssid_5g" ] && p_ssid="$ssid_5g"
+							[ -n "$key_5g" ] && p_key="$key_5g"
+							[ -n "$enc_5g" ] && p_enc="$enc_5g"
+							[ -n "$pmf_5g" ] && p_pmf="$pmf_5g"
+						fi
+						_ark_sat_apply_ap_iface "$t_sec" "$r5" "5g" "$p_ssid" "$p_key" "$p_enc" "$p_pmf" "$p_iso" "$eff_md" "$enable_wireless_mesh"
+						cloned_multi=1
+					elif [ "$p_band" = "6g" ] && [ -n "$r6" ]; then
+						c6=$((c6 + 1))
+						t_sec="default_radio2"
+						[ "$c6" -gt 1 ] && t_sec="ark_clone_6g_${c6}"
+						_ark_sat_apply_ap_iface "$t_sec" "$r6" "6g" "$p_ssid" "$p_key" "$p_enc" "$p_pmf" "$p_iso" "$eff_md" "$enable_wireless_mesh"
+						cloned_multi=1
+					fi
+				done <<EOF
+$parsed_lan
+EOF
+				IFS="$old_ifs_sat"
+			fi
+		fi
+		rm -f "$import_file" 2>/dev/null || true
+
+		if [ "$cloned_multi" = "0" ]; then
+			if [ -n "$ssid_2g" ]; then
+				found_2g=0
+				for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+					dev="$(uci -q get wireless.$iface.device)"
+					mode="$(uci -q get wireless.$iface.mode || printf 'ap')"
+					net="$(uci -q get wireless.$iface.network)"
+					if [ "$mode" = "ap" ] && { [ "$net" = "lan" ] || [ -z "$net" ]; } && [ "$dev" = "$r2" ]; then
+						_ark_sat_apply_ap_iface "$iface" "$r2" "2g" "$ssid_2g" "$key_2g" "$enc_2g" "$pmf_2g" "" "${mobility_domain:-a1b2}" "$enable_wireless_mesh"
+						found_2g=1
+					fi
+				done
+				[ "$found_2g" = "0" ] && _ark_sat_apply_ap_iface "default_radio0" "$r2" "2g" "$ssid_2g" "$key_2g" "$enc_2g" "$pmf_2g" "" "${mobility_domain:-a1b2}" "$enable_wireless_mesh"
+			fi
+
+			if [ -n "$ssid_5g" ]; then
+				found_5g=0
+				for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+					dev="$(uci -q get wireless.$iface.device)"
+					mode="$(uci -q get wireless.$iface.mode || printf 'ap')"
+					net="$(uci -q get wireless.$iface.network)"
+					if [ "$mode" = "ap" ] && { [ "$net" = "lan" ] || [ -z "$net" ]; } && [ "$dev" = "$r5" ]; then
+						_ark_sat_apply_ap_iface "$iface" "$r5" "5g" "$ssid_5g" "$key_5g" "$enc_5g" "$pmf_5g" "" "${mobility_domain:-a1b2}" "$enable_wireless_mesh"
+						found_5g=1
+					fi
+				done
+				[ "$found_5g" = "0" ] && _ark_sat_apply_ap_iface "default_radio1" "$r5" "5g" "$ssid_5g" "$key_5g" "$enc_5g" "$pmf_5g" "" "${mobility_domain:-a1b2}" "$enable_wireless_mesh"
+			fi
 		fi
 
-		# 4.1 Sintoniza canais de rádio se informados (alinhamento automático com o Mestre)
+		# 4.1 Sintoniza canais e larguras seguras (no cabo: canal nao-sobreposto + HE80 em 149-165 e HE20 no 2.4G)
 		if [ -n "$target_channel_5g" ] && [ "$target_channel_5g" != "0" ] && [ "$target_channel_5g" != "auto" ]; then
 			[ -n "$r5" ] && uci -q set "wireless.$r5.channel=$target_channel_5g"
+			if [ "$enable_wireless_mesh" != "1" ]; then
+				case "$target_channel_5g" in
+					149|153|157|161|165)
+						cur_ht5="$(uci -q get "wireless.$r5.htmode" || echo 'HE80')"
+						case "$cur_ht5" in
+							EHT160|HE160) uci -q set "wireless.$r5.htmode=HE80" ;;
+							VHT160) uci -q set "wireless.$r5.htmode=VHT80" ;;
+						esac
+						;;
+				esac
+			fi
 		fi
 		if [ -n "$target_channel_2g" ] && [ "$target_channel_2g" != "0" ] && [ "$target_channel_2g" != "auto" ]; then
 			[ -n "$r2" ] && uci -q set "wireless.$r2.channel=$target_channel_2g"
+			cur_ht2="$(uci -q get "wireless.$r2.htmode" || echo 'HE20')"
+			case "$cur_ht2" in
+				HE40*) uci -q set "wireless.$r2.htmode=HE20" ;;
+				HT40*) uci -q set "wireless.$r2.htmode=HT20" ;;
+			esac
 		fi
 
 		# 4.2 Ajusta potência de transmissão das antenas (Anti-Sobreposição / Fundo da Casa)
@@ -2770,10 +3048,10 @@ EOF
 				uci -q set equipe_dashboard.wifi.txpower_balanced="0"
 				;;
 			balanced|*)
-				# Balanceada: 2.4 GHz moderado (15 dBm) e 5 GHz forte (20 dBm)
-				[ -n "$r2" ] && uci -q set "wireless.$r2.txpower=15"
-				[ -n "$r5" ] && uci -q set "wireless.$r5.txpower=20"
-				[ -n "$r6" ] && uci -q set "wireless.$r6.txpower=23"
+				# Balanceada: 2.4 GHz moderado (17 dBm) e 5 GHz forte (24 dBm) — incentiva 5G sem perder alcance longe do mestre
+				[ -n "$r2" ] && uci -q set "wireless.$r2.txpower=17"
+				[ -n "$r5" ] && uci -q set "wireless.$r5.txpower=24"
+				[ -n "$r6" ] && uci -q set "wireless.$r6.txpower=24"
 				uci -q set equipe_dashboard.wifi.txpower_mode="balanced"
 				uci -q set equipe_dashboard.wifi.txpower_balanced="1"
 				;;
@@ -2811,16 +3089,37 @@ EOF
 		uci -q set equipe_dashboard.general=general
 		uci -q set equipe_dashboard.general.role='secondary'
 		uci -q set equipe_dashboard.general.master_ip="$master_ip"
+		uci -q set equipe_dashboard.mesh=mesh
+		uci -q set equipe_dashboard.mesh.multi_ap='1'
 		uci commit equipe_dashboard
 		wifi_auto_enable_mesh_optimizations
+		# Acopla bridger (se instalado em MediaTek AP) e garante limpeza da blacklist wan
+		[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+		command -v ark_hw_bridger_ensure_uplink >/dev/null 2>&1 && ark_hw_bridger_ensure_uplink 2>/dev/null || true
 
-		# 7. Reinicia serviços de rede e wifi em segundo plano
-		(
-			sleep 2
-			/etc/init.d/dnsmasq restart
-			/etc/init.d/network restart
-			wifi reload
-		) >/dev/null 2>&1 &
+		# 7. Reinicia serviços de rede, hardware-tune (split IRQ AP), bridger e wifi em segundo plano
+		if [ -z "${ARK_ROOT:-}" ]; then
+			(
+				trap '' HUP
+				sleep 2
+				/etc/init.d/network restart
+				sleep 2
+				for ap_svc in dnsmasq odhcpd mwan3; do
+					[ -x "/etc/init.d/$ap_svc" ] && {
+						"/etc/init.d/$ap_svc" stop >/dev/null 2>&1 || true
+						"/etc/init.d/$ap_svc" disable >/dev/null 2>&1 || true
+					}
+				done
+				wifi reload
+				[ -x /etc/init.d/usteer ] && /etc/init.d/usteer restart >/dev/null 2>&1 || true
+				if [ -x /etc/init.d/bridger ] && [ "$(uci -q get equipe_dashboard.bridger.user_disabled 2>/dev/null || echo 0)" != "1" ]; then
+					/etc/init.d/bridger enable >/dev/null 2>&1 || true
+					/etc/init.d/bridger restart >/dev/null 2>&1 || true
+				fi
+				[ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
+				ark_invalidate_caches >/dev/null 2>&1 || true
+			) </dev/null >/dev/null 2>&1 &
+		fi
 
 		printf '{"ok":true,"new_ip":"%s","ip_mode":"%s"}\n' "$(json_escape "$sat_ip")" "$(json_escape "$ip_mode")"
 		;;
@@ -2924,6 +3223,12 @@ EOF
 		uci commit network
 
 		wifi_cleanup_mesh_interfaces
+		for cl_if in $(uci -q show wireless 2>/dev/null | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+			case "$cl_if" in
+				ark_clone_*) uci -q delete "wireless.$cl_if" ;;
+			esac
+		done
+		uci commit wireless 2>/dev/null || true
 
 		uci -q set equipe_dashboard.main=settings
 		uci -q set equipe_dashboard.main.network_mode='router'
@@ -2932,12 +3237,20 @@ EOF
 		uci -q delete equipe_dashboard.mesh
 		uci commit equipe_dashboard
 
-		(
-			sleep 2
-			/etc/init.d/dnsmasq restart
-			/etc/init.d/network restart
-			ark_invalidate_caches
-		) </dev/null >/dev/null 2>&1 &
+		if [ -z "${ARK_ROOT:-}" ]; then
+			(
+				sleep 2
+				for rt_svc in dnsmasq odhcpd; do
+					[ -x "/etc/init.d/$rt_svc" ] && {
+						"/etc/init.d/$rt_svc" enable >/dev/null 2>&1 || true
+						"/etc/init.d/$rt_svc" restart >/dev/null 2>&1 || true
+					}
+				done
+				/etc/init.d/network restart
+				[ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune restart >/dev/null 2>&1 || true
+				ark_invalidate_caches
+			) </dev/null >/dev/null 2>&1 &
+		fi
 
 		echo ok
 		;;

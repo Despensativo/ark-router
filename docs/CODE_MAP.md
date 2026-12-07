@@ -45,10 +45,10 @@
 | `dns-turbo-benchmark` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/system.sh:2147` (`handle_system`) | `src/modules/doctor_perf.js:277` (`openDnsTurboModal`)<br>`src/modules/doctor_perf.js:340` (`openDnsTurboModal`) |
 | `dns-turbo-doh` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/system.sh:2142` (`handle_system`) | `src/modules/doctor_perf.js:390` (`openDnsTurboModal`) |
 | `dns-turbo-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/system.sh:2134` (`handle_system`) | `src/modules/doctor_perf.js:93` (`openDnsTurboModal`) |
-| `doctor-fix` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/doctor.sh:3287` (`handle_doctor`) | `src/modules/doctor_perf.js:1716` (`runDoctorFix`) |
-| `doctor-log` | 🟢 Read-Only | `root/usr/lib/ark/modules/doctor.sh:3279` (`handle_doctor`) | `src/modules/doctor_perf.js:1617` (`showDoctorModal`) |
-| `doctor-run` | 🟢 Read-Only | `root/usr/lib/ark/modules/doctor.sh:3283` (`handle_doctor`) | `src/modules/doctor_perf.js:1685` (`runDoctorAudit`) |
-| `doctor-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/doctor.sh:3275` (`handle_doctor`) | `src/modules/lifecycle.js:414` (`fetchData`) |
+| `doctor-fix` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/doctor.sh:3289` (`handle_doctor`) | `src/modules/doctor_perf.js:1716` (`runDoctorFix`) |
+| `doctor-log` | 🟢 Read-Only | `root/usr/lib/ark/modules/doctor.sh:3281` (`handle_doctor`) | `src/modules/doctor_perf.js:1617` (`showDoctorModal`) |
+| `doctor-run` | 🟢 Read-Only | `root/usr/lib/ark/modules/doctor.sh:3285` (`handle_doctor`) | `src/modules/doctor_perf.js:1685` (`runDoctorAudit`) |
+| `doctor-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/doctor.sh:3277` (`handle_doctor`) | `src/modules/lifecycle.js:414` (`fetchData`) |
 | `ez-setup-apply` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/ezsetup.sh:1816` (`handle_ezsetup`) | `src/modules/ezsetup.js:647` (`showEzSetup`) |
 | `ez-setup-install-modules` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/ezsetup.sh:2124` (`handle_ezsetup`) | `src/modules/ezsetup.js:689` (`showEzSetup`) |
 | `ez-setup-reset` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/ezsetup.sh:1715` (`handle_ezsetup`) | `src/modules/ezsetup.js:715` (`showEzSetup`) |
@@ -158,26 +158,26 @@
 | `wan-optimize-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/network.sh:2178` (`handle_network`) | `src/modules/network_modals.js:5` (`showWanOptimizationsModal`) |
 | `wan-probe-mtu` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/network.sh:2165` (`handle_network`) | `src/modules/network_modals.js:181` (`showWanOptimizationsModal`) |
 | `wan-save` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/network.sh:607` (`handle_network`) | `src/modules/network.js:2334` (`editWan`) |
-| `wifi` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:908` (`handle_wifi`) | `src/modules/wifi.js:170` (`changeWifiPassword`) |
-| `wifi-add` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:1251` (`handle_wifi`) | `src/modules/wifi.js:281` (`showAddWifiModal`) |
-| `wifi-delete` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:1341` (`handle_wifi`) | `src/modules/wifi.js:966` (`editWifiNetwork`) |
-| `wifi-dfs-optimize` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:1848` (`handle_wifi`) | `src/modules/render.js:1720` (`render`)<br>`src/modules/wifi.js:1442` (`optimizeDfs`) |
-| `wifi-enhancer-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/wifi.sh:3140` (`handle_wifi`) | `src/modules/wifi.js:2359` (`updateWifiEnhancerUI`)<br>`src/modules/wifi.js:2410` (`showWifiEnhancerModal`)<br>`src/modules/wifi.js:2508` (`showWifiEnhancerModal`) |
-| `wifi-enhancer-upgrade` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:3143` (`handle_wifi`) | `src/modules/wifi.js:2506` (`showWifiEnhancerModal`) |
-| `wifi-iot-optimize` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:1734` (`handle_wifi`) | `src/modules/render.js:1670` (`render`)<br>`src/modules/wifi.js:1412` (`optimizeIot`) |
-| `wifi-mesh-pair-open` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2374` (`handle_wifi`) | `src/modules/wifi.js:2275` (`showMeshModal`) |
-| `wifi-mesh-satellite-discover` | 🟢 Read-Only | `root/usr/lib/ark/modules/wifi.sh:2419` (`handle_wifi`) | `src/modules/wifi.js:2581` (`showSatelliteWizardModal`) |
-| `wifi-mesh-satellite-revert` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2827` (`handle_wifi`) | `src/modules/wifi.js:3342` (`showSatelliteWizardModal`) |
-| `wifi-mesh-set` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2382` (`handle_wifi`) | `src/modules/wifi.js:2303` (`showMeshModal`)<br>`src/modules/wifi.js:2334` (`showMeshModal`) |
-| `wifi-mlo-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:3153` (`handle_wifi`) | `src/modules/wifi.js:2105` (`toggleWifiMlo`) |
-| `wifi-roaming-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2114` (`handle_wifi`) | `src/modules/wifi.js:2014` (`toggleRoaming`) |
-| `wifi-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:924` (`handle_wifi`) | `src/modules/wifi.js:340` (`_executeWifiToggle`) |
-| `wifi-txbalance-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2314` (`handle_wifi`) | `src/modules/wifi.js:2207` (`_applyTxBalance`) |
-| `wifi-usteer-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2206` (`handle_wifi`) | `src/modules/wifi.js:2039` (`toggleUsteer`) |
-| `wifi-wed-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:1922` (`handle_wifi`) | `src/modules/render.js:1573` (`render`) |
-| `wifi-wifi6-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:3015` (`handle_wifi`) | `src/modules/wifi.js:2081` (`toggleWifi6Accel`) |
-| `wifi-wps-pbc` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2052` (`handle_wifi`) | `src/modules/wifi.js:1982` (`triggerWpsPbc`) |
-| `wifi-wps-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2020` (`handle_wifi`) | `src/modules/wifi.js:1958` (`toggleWps`) |
+| `wifi` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:1061` (`handle_wifi`) | `src/modules/wifi.js:170` (`changeWifiPassword`) |
+| `wifi-add` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:1404` (`handle_wifi`) | `src/modules/wifi.js:281` (`showAddWifiModal`) |
+| `wifi-delete` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:1494` (`handle_wifi`) | `src/modules/wifi.js:966` (`editWifiNetwork`) |
+| `wifi-dfs-optimize` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2001` (`handle_wifi`) | `src/modules/render.js:1720` (`render`)<br>`src/modules/wifi.js:1442` (`optimizeDfs`) |
+| `wifi-enhancer-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/wifi.sh:3453` (`handle_wifi`) | `src/modules/wifi.js:2359` (`updateWifiEnhancerUI`)<br>`src/modules/wifi.js:2410` (`showWifiEnhancerModal`)<br>`src/modules/wifi.js:2508` (`showWifiEnhancerModal`) |
+| `wifi-enhancer-upgrade` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:3456` (`handle_wifi`) | `src/modules/wifi.js:2506` (`showWifiEnhancerModal`) |
+| `wifi-iot-optimize` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:1887` (`handle_wifi`) | `src/modules/render.js:1670` (`render`)<br>`src/modules/wifi.js:1412` (`optimizeIot`) |
+| `wifi-mesh-pair-open` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2528` (`handle_wifi`) | `src/modules/wifi.js:2275` (`showMeshModal`) |
+| `wifi-mesh-satellite-discover` | 🟢 Read-Only | `root/usr/lib/ark/modules/wifi.sh:2628` (`handle_wifi`) | `src/modules/wifi.js:2581` (`showSatelliteWizardModal`) |
+| `wifi-mesh-satellite-revert` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:3126` (`handle_wifi`) | `src/modules/wifi.js:3401` (`showSatelliteWizardModal`) |
+| `wifi-mesh-set` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2591` (`handle_wifi`) | `src/modules/wifi.js:2303` (`showMeshModal`)<br>`src/modules/wifi.js:2334` (`showMeshModal`) |
+| `wifi-mlo-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:3466` (`handle_wifi`) | `src/modules/wifi.js:2105` (`toggleWifiMlo`) |
+| `wifi-roaming-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2267` (`handle_wifi`) | `src/modules/wifi.js:2014` (`toggleRoaming`) |
+| `wifi-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:1077` (`handle_wifi`) | `src/modules/wifi.js:340` (`_executeWifiToggle`) |
+| `wifi-txbalance-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2468` (`handle_wifi`) | `src/modules/wifi.js:2207` (`_applyTxBalance`) |
+| `wifi-usteer-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2360` (`handle_wifi`) | `src/modules/wifi.js:2039` (`toggleUsteer`) |
+| `wifi-wed-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2075` (`handle_wifi`) | `src/modules/render.js:1573` (`render`) |
+| `wifi-wifi6-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:3328` (`handle_wifi`) | `src/modules/wifi.js:2081` (`toggleWifi6Accel`) |
+| `wifi-wps-pbc` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2205` (`handle_wifi`) | `src/modules/wifi.js:1982` (`triggerWpsPbc`) |
+| `wifi-wps-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/wifi.sh:2173` (`handle_wifi`) | `src/modules/wifi.js:1958` (`toggleWps`) |
 | `wireguard-autostart-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/vpn.sh:2045` (`handle_vpn`) | `src/modules/vpn.js:1080` (`wireguardCard`) |
 | `wireguard-client-access-set` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/vpn.sh:2060` (`handle_vpn`) | `src/modules/vpn.js:552` (`showWireGuardClientModal`) |
 | `wireguard-client-conf-get` | 🟢 Read-Only | `root/usr/lib/ark/modules/vpn.sh:2063` (`handle_vpn`) | `src/modules/vpn.js:455` (`showWireGuardClientModal`) |
@@ -205,7 +205,7 @@
 
 ## 3. Índice Cirúrgico de Funções Backend (`root/usr/lib/ark/**/*.sh`)
 
-### `root/usr/lib/ark/common.sh` (3947 linhas, 150 funções)
+### `root/usr/lib/ark/common.sh` (3965 linhas, 151 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -349,16 +349,17 @@
 | `ark_usteer_configured_ssids()` | `3672–3707` | 36L |
 | `ark_usteer_ssids_dirty()` | `3710–3716` | 7L |
 | `ark_usteer_sync_ssids()` | `3719–3740` | 22L |
-| `ark_usteer_apply_defaults()` | `3743–3769` | 27L |
-| `ark_tls_ca_available()` | `3772–3786` | 15L |
-| `ark_tls_verify_ready()` | `3789–3798` | 10L |
-| `ark_wget_tls()` | `3801–3807` | 7L |
-| `ark_curl_tls()` | `3809–3815` | 7L |
-| `ark_uclient_tls()` | `3817–3823` | 7L |
-| `ark_fw_runtime_dir()` | `3826–3838` | 13L |
-| `ark_http_download_strict()` | `3841–3898` | 58L |
-| `ark_http_get_strict()` | `3901–3937` | 37L |
-| `ark_jool_instance_running()` | `3940–3945` | 6L |
+| `ark_usteer_expected_local_mode()` | `3743–3757` | 15L |
+| `ark_usteer_apply_defaults()` | `3760–3787` | 28L |
+| `ark_tls_ca_available()` | `3790–3804` | 15L |
+| `ark_tls_verify_ready()` | `3807–3816` | 10L |
+| `ark_wget_tls()` | `3819–3825` | 7L |
+| `ark_curl_tls()` | `3827–3833` | 7L |
+| `ark_uclient_tls()` | `3835–3841` | 7L |
+| `ark_fw_runtime_dir()` | `3844–3856` | 13L |
+| `ark_http_download_strict()` | `3859–3916` | 58L |
+| `ark_http_get_strict()` | `3919–3955` | 37L |
+| `ark_jool_instance_running()` | `3958–3963` | 6L |
 
 ### `root/usr/lib/ark/dhcp_fingerprint.sh` (65 linhas, 1 funções)
 
@@ -381,7 +382,7 @@
 | `ark_fw4_gaming_ports_resync_hook()` | `42–69` | 28L |
 | `ark_fw4_doctor_auto_hook()` | `71–97` | 27L |
 
-### `root/usr/lib/ark/hw-tune.sh` (2324 linhas, 40 funções)
+### `root/usr/lib/ark/hw-tune.sh` (2329 linhas, 40 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -404,27 +405,27 @@
 | `ark_hw_compute_rps_target()` | `460–665` | 206L |
 | `_ark_hw_has_pppoe_or_sqm()` | `668–685` | 18L |
 | `_ark_hw_is_ap_mode()` | `688–703` | 16L |
-| `ark_hw_bridger_ensure_uplink()` | `706–718` | 13L |
-| `ark_hw_tune_irq_affinity()` | `721–895` | 175L |
-| `ark_hw_max_thermal_mc()` | `902–926` | 25L |
-| `ark_hw_tune_usb_nic()` | `929–955` | 27L |
-| `ark_hw_disable_power_saving()` | `959–1094` | 136L |
-| `ark_hw_tune_cpufreq()` | `1097–1166` | 70L |
-| `ark_hw_collect_offload_telemetry()` | `1179–1278` | 100L |
-| `ark_is_packet_steering_enabled()` | `1281–1293` | 13L |
-| `ark_hw_apply_xps_all()` | `1296–1367` | 72L |
-| `ark_hw_apply_rps_all()` | `1370–1405` | 36L |
-| `ark_hw_sync_pppoe_parent_rxhash()` | `1409–1488` | 80L |
-| `ark_sync_packet_steering()` | `1491–1559` | 69L |
-| `_ark_write_hybrid_ft_nft()` | `1561–1588` | 28L |
-| `ark_sqm_hybrid_cutoff_kbps()` | `1593–1645` | 53L |
-| `_ark_ensure_fw3_resync_include()` | `1648–1660` | 13L |
-| `_ark_sync_hybrid_flow_offload_fw3()` | `1664–1763` | 100L |
-| `_ark_sync_priority_devices_fw3()` | `1766–1829` | 64L |
-| `ark_sync_hybrid_flow_offload()` | `1832–2037` | 206L |
-| `ark_sync_priority_devices_nft()` | `2041–2095` | 55L |
-| `_ark_hw_htmode_to_width()` | `2127–2136` | 10L |
-| `ark_hw_apply_wifi_aql()` | `2138–2324` | 187L |
+| `ark_hw_bridger_ensure_uplink()` | `706–723` | 18L |
+| `ark_hw_tune_irq_affinity()` | `726–900` | 175L |
+| `ark_hw_max_thermal_mc()` | `907–931` | 25L |
+| `ark_hw_tune_usb_nic()` | `934–960` | 27L |
+| `ark_hw_disable_power_saving()` | `964–1099` | 136L |
+| `ark_hw_tune_cpufreq()` | `1102–1171` | 70L |
+| `ark_hw_collect_offload_telemetry()` | `1184–1283` | 100L |
+| `ark_is_packet_steering_enabled()` | `1286–1298` | 13L |
+| `ark_hw_apply_xps_all()` | `1301–1372` | 72L |
+| `ark_hw_apply_rps_all()` | `1375–1410` | 36L |
+| `ark_hw_sync_pppoe_parent_rxhash()` | `1414–1493` | 80L |
+| `ark_sync_packet_steering()` | `1496–1564` | 69L |
+| `_ark_write_hybrid_ft_nft()` | `1566–1593` | 28L |
+| `ark_sqm_hybrid_cutoff_kbps()` | `1598–1650` | 53L |
+| `_ark_ensure_fw3_resync_include()` | `1653–1665` | 13L |
+| `_ark_sync_hybrid_flow_offload_fw3()` | `1669–1768` | 100L |
+| `_ark_sync_priority_devices_fw3()` | `1771–1834` | 64L |
+| `ark_sync_hybrid_flow_offload()` | `1837–2042` | 206L |
+| `ark_sync_priority_devices_nft()` | `2046–2100` | 55L |
+| `_ark_hw_htmode_to_width()` | `2132–2141` | 10L |
+| `ark_hw_apply_wifi_aql()` | `2143–2329` | 187L |
 
 ### `root/usr/lib/ark/led.sh` (806 linhas, 13 funções)
 
@@ -508,7 +509,7 @@
 | `setup_dhcp_fingerprint_hook()` | `1836–1868` | 33L |
 | `handle_devices()` | `1870–2596` | 727L |
 
-### `root/usr/lib/ark/modules/doctor.sh` (3417 linhas, 11 funções)
+### `root/usr/lib/ark/modules/doctor.sh` (3419 linhas, 11 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -518,11 +519,11 @@
 | `_doc_rfc9096_ok()` | `77–86` | 10L |
 | `_doc_rfc9096_sync()` | `88–99` | 12L |
 | `_ark_dns_probe_local_port()` | `101–114` | 14L |
-| `ark_doctor_audit()` | `116–3225` | 3110L |
-| `doctor_get_status()` | `3227–3241` | 15L |
-| `doctor_get_log()` | `3243–3256` | 14L |
-| `doctor_release_lock()` | `3258–3269` | 12L |
-| `handle_doctor()` | `3271–3412` | 142L |
+| `ark_doctor_audit()` | `116–3227` | 3112L |
+| `doctor_get_status()` | `3229–3243` | 15L |
+| `doctor_get_log()` | `3245–3258` | 14L |
+| `doctor_release_lock()` | `3260–3271` | 12L |
+| `handle_doctor()` | `3273–3414` | 142L |
 
 ### `root/usr/lib/ark/modules/ezsetup.sh` (3243 linhas, 50 funções)
 
@@ -957,7 +958,7 @@
 | `wireguard_client_delete()` | `1978–1999` | 22L |
 | `handle_vpn()` | `2003–2081` | 79L |
 
-### `root/usr/lib/ark/modules/wifi.sh` (3160 linhas, 23 funções)
+### `root/usr/lib/ark/modules/wifi.sh` (3473 linhas, 25 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -968,22 +969,24 @@
 | `wifi_radio_6g()` | `85–85` | 1L |
 | `wifi_known_radios()` | `87–99` | 13L |
 | `wifi_auto_enable_mesh_optimizations()` | `101–124` | 24L |
-| `wifi_cleanup_mesh_interfaces()` | `126–178` | 53L |
-| `ark_wifi_supports_sae()` | `181–209` | 29L |
-| `_ark_wifi_iot_save_opt()` | `212–218` | 7L |
-| `_ark_wifi_iot_restore_opt()` | `220–231` | 12L |
-| `wifi_get_ap_sections()` | `233–280` | 48L |
-| `wifi_enhancer_status()` | `282–365` | 84L |
-| `wifi_enhancer_update_status()` | `369–383` | 15L |
-| `wifi_qca_apply_roaming_tuning()` | `387–423` | 37L |
-| `wifi_enhancer_cleanup_lock()` | `425–444` | 20L |
-| `wifi_enhancer_run_upgrade()` | `446–662` | 217L |
-| `_wifi_save_and_set_rekey()` | `664–679` | 16L |
-| `_wifi_restore_rekey()` | `681–692` | 12L |
-| `_wifi_usteer_apply_wireless_kv()` | `694–727` | 34L |
-| `wifi_mlo_status()` | `729–773` | 45L |
-| `wifi_mlo_toggle()` | `775–904` | 130L |
-| `handle_wifi()` | `906–3160` | 2255L |
+| `_ark_sat_apply_ap_iface()` | `126–205` | 80L |
+| `_ark_sat_parse_lan_ssids()` | `207–277` | 71L |
+| `wifi_cleanup_mesh_interfaces()` | `279–331` | 53L |
+| `ark_wifi_supports_sae()` | `334–362` | 29L |
+| `_ark_wifi_iot_save_opt()` | `365–371` | 7L |
+| `_ark_wifi_iot_restore_opt()` | `373–384` | 12L |
+| `wifi_get_ap_sections()` | `386–433` | 48L |
+| `wifi_enhancer_status()` | `435–518` | 84L |
+| `wifi_enhancer_update_status()` | `522–536` | 15L |
+| `wifi_qca_apply_roaming_tuning()` | `540–576` | 37L |
+| `wifi_enhancer_cleanup_lock()` | `578–597` | 20L |
+| `wifi_enhancer_run_upgrade()` | `599–815` | 217L |
+| `_wifi_save_and_set_rekey()` | `817–832` | 16L |
+| `_wifi_restore_rekey()` | `834–845` | 12L |
+| `_wifi_usteer_apply_wireless_kv()` | `847–880` | 34L |
+| `wifi_mlo_status()` | `882–926` | 45L |
+| `wifi_mlo_toggle()` | `928–1057` | 130L |
+| `handle_wifi()` | `1059–3473` | 2415L |
 
 ### `root/usr/lib/ark/pppoe-turbo.sh` (373 linhas, 5 funções)
 
@@ -1376,7 +1379,7 @@
 | `this.showWireGuardClientModal()` | `449–987` | 539L |
 | `this.wireguardCard()` | `988–1140` | 153L |
 
-### `src/modules/wifi.js` (3436 linhas, 29 métodos)
+### `src/modules/wifi.js` (3501 linhas, 29 métodos)
 
 | Método da View LuCI | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -1408,7 +1411,7 @@
 | `this.showMeshModal()` | `2224–2352` | 129L |
 | `this.updateWifiEnhancerUI()` | `2353–2393` | 41L |
 | `this.showWifiEnhancerModal()` | `2394–2573` | 180L |
-| `this.showSatelliteWizardModal()` | `2574–3436` | 863L |
+| `this.showSatelliteWizardModal()` | `2574–3501` | 928L |
 
 ---
 

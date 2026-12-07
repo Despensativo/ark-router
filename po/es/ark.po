@@ -16460,3 +16460,42 @@ msgstr "¡Aceleración de Hardware Wi-Fi (WED) configurada! Reinicie el router p
 
 msgid "Aceleração de Hardware Wi-Fi (WED) desativada na configuração. Reinicie o roteador para aplicar."
 msgstr "Aceleración de Hardware Wi-Fi (WED) desactivada en la configuración. Reinicie el router para aplicar."
+
+msgid "Canais anti-interferência sugeridos (Cabo):"
+msgstr "Canales sin interferencia sugeridos (Cable):"
+
+msgid "Canal 2,4 GHz deste Ponto"
+msgstr "Canal 2,4 GHz de este Punto"
+
+msgid "Canal 5 GHz deste Ponto"
+msgstr "Canal 5 GHz de este Punto"
+
+msgid "Clonar todas as redes Wi-Fi LAN do Mestre (criptografia e isolamento):"
+msgstr "Clonar todas las redes Wi-Fi LAN del Maestro (cifrado y aislamiento):"
+
+msgid "Definido em canal oposto ao Mestre (1, 6 ou 11) para evitar interferência."
+msgstr "Configurado en un canal opuesto al Maestro (1, 6 u 11) para evitar interferencias."
+
+msgid "Via cabo usa canal sem sobreposição (ex: 149); via Mesh sem fio acompanha o Mestre."
+msgstr "Por cable usa un canal sin solapamiento (ej.: 149); por Mesh inalámbrico sigue al Maestro."
+
+msgid "Ex: 11 ou 6 (canal oposto ao Mestre)"
+msgstr "Ej.: 11 o 6 (canal opuesto al Maestro)"
+
+msgid "Ex: 149 (cabo) ou canal do Mestre (sem fio)"
+msgstr "Ej.: 149 (cable) o canal del Maestro (inalámbrico)"
+
+msgid "Redes LAN encontradas no Mestre:"
+msgstr "Redes LAN encontradas en el Maestro:"
+
+msgid "✏️ Canais e enlace técnico sincronizados. Digite abaixo o nome e a senha desejados para este roteador."
+msgstr "✏️ Canales y enlace técnico sincronizados. Escribe abajo el nombre y la contraseña deseados para este router."
+
+msgid "✔ Wi-Fi Unificado configurado! Nomes, senhas, criptografia, canais otimizados e roaming 802.11r sincronizados com o Mestre."
+msgstr "✔ ¡Wi-Fi Unificado configurado! Nombres, contraseñas, cifrado, canales optimizados y roaming 802.11r sincronizados con el Maestro."
+
+msgid "🟡 Balanceada Anti-Sobreposição (17 dBm no 2.4G / 24 dBm no 5G — Recomendado)"
+msgstr "🟡 Equilibrada Anti-Solapamiento (17 dBm en 2.4G / 24 dBm en 5G — Recomendado)"
+
+msgid "🟢 Baixa / Fundo da Casa (12 dBm no 2.4G / 14 dBm no 5G) — Ideal para cômodo próximo sem vazar para a sala"
+msgstr "🟢 Baja / Habitación Cercana (12 dBm en 2.4G / 14 dBm en 5G) — Ideal para habitaciones cercanas sin interferir con la sala"

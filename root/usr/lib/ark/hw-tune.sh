@@ -706,13 +706,18 @@ _ark_hw_is_ap_mode() {
 ark_hw_bridger_ensure_uplink() {
 	local root_prefix="${ARK_ROOT:-}"
 	local br_cfg="${root_prefix}/etc/config/bridger"
+	local br_sec="" dirty=0
 	[ -f "$br_cfg" ] || return 0
 	if [ -d "${root_prefix}/sys/class/net/br-lan/brif/wan" ] || \
 	   _ark_hw_uci show network 2>/dev/null | grep -qE "ports=.*'wan'"; then
-		if _ark_hw_uci get bridger.defaults.blacklist 2>/dev/null | grep -qw "wan"; then
-			_ark_hw_uci del_list bridger.defaults.blacklist="wan" >/dev/null 2>&1 || true
-			_ark_hw_uci commit bridger >/dev/null 2>&1 || true
-		fi
+		for br_sec in $(_ark_hw_uci show bridger 2>/dev/null | sed -n 's/^bridger\.\([^.=]*\)=defaults$/\1/p'); do
+			[ -n "$br_sec" ] || continue
+			if _ark_hw_uci get "bridger.${br_sec}.blacklist" 2>/dev/null | grep -qw "wan"; then
+				_ark_hw_uci del_list "bridger.${br_sec}.blacklist=wan" >/dev/null 2>&1 || true
+				dirty=1
+			fi
+		done
+		[ "$dirty" = "1" ] && _ark_hw_uci commit bridger >/dev/null 2>&1 || true
 	fi
 	return 0
 }

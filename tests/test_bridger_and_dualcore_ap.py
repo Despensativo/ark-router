@@ -12,9 +12,16 @@ Validates:
 """
 import json
 import os
+import re
 import stat
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from test_harness import RouterSandbox
+
+REPO_DIR = Path(__file__).resolve().parent.parent
+MESH_EXPORT_CGI = REPO_DIR / "root" / "www" / "cgi-bin" / "ark-mesh-export"
 
 
 class TestBridgerAndDualCoreAp(unittest.TestCase):
@@ -251,6 +258,259 @@ class TestBridgerAndDualCoreAp(unittest.TestCase):
         feat_rtr = json.loads(res_rtr.stdout)["features"]["bridger"]
         self.assertFalse(feat_rtr["installable"])
         self.assertIn("Ponto de Acesso", feat_rtr.get("reason", ""))
+
+    def test_08_ark_mesh_export_multi_ssid_and_non_overlap_cable_channels(self):
+        """ark-mesh-export deve exportar todas as redes LAN (sem guest), criptografia/PMF e canais opostos via cabo"""
+        with tempfile.TemporaryDirectory(prefix="ark_mesh_exp_") as td:
+            mbin = Path(td) / "bin"
+            mbin.mkdir()
+            pair_file = Path(td) / "ark-mesh-pair.token"
+            pair_file.write_text("TokClone9988 4102444800\n", encoding="utf-8")
+            (mbin / "ip").write_text("#!/bin/sh\nprintf '192.168.73.10 dev br-lan src 192.168.73.1\\n'\n", encoding="utf-8")
+            (mbin / "ip").chmod(0o755)
+            for tool in ("ubus", "jsonfilter"):
+                (mbin / tool).write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+                (mbin / tool).chmod(0o755)
+
+            uci_script = mbin / "uci"
+            uci_script.write_text(
+                "#!/bin/sh\n"
+                "[ \"$1\" = \"-q\" ] && shift\n"
+                "case \"$1:$2\" in\n"
+                "  show:network) printf 'network.lan=interface\\nnetwork.lan.device=br-lan\\n' ;;\n"
+                "  show:wireless)\n"
+                "    printf 'wireless.radio0=wifi-device\\nwireless.radio1=wifi-device\\n'\n"
+                "    printf 'wireless.default_radio0=wifi-iface\\nwireless.pessoal_radio0=wifi-iface\\n'\n"
+                "    printf 'wireless.default_radio1=wifi-iface\\nwireless.pessoal_radio1=wifi-iface\\nwireless.guest_radio1=wifi-iface\\n' ;;\n"
+                "  get:network.lan.ipaddr) echo 192.168.73.1 ;;\n"
+                "  get:network.lan.netmask) echo 255.255.255.0 ;;\n"
+                "  get:wireless.radio0.band) echo 2g ;;\n"
+                "  get:wireless.radio1.band) echo 5g ;;\n"
+                "  get:wireless.radio0.channel) echo \"${MOCK_CH2:-1}\" ;;\n"
+                "  get:wireless.radio1.channel) echo \"${MOCK_CH5:-36}\" ;;\n"
+                "  get:wireless.radio1.htmode) echo HE160 ;;\n"
+                "  get:equipe_dashboard.mesh.mobility_domain) echo cafe ;;\n"
+                "  get:wireless.default_radio0.device|get:wireless.pessoal_radio0.device) echo radio0 ;;\n"
+                "  get:wireless.default_radio1.device|get:wireless.pessoal_radio1.device|get:wireless.guest_radio1.device) echo radio1 ;;\n"
+                "  get:wireless.*.mode) echo ap ;;\n"
+                "  get:wireless.*.disabled) echo 0 ;;\n"
+                "  get:wireless.guest_radio1.network) echo guest ;;\n"
+                "  get:wireless.*.network) echo lan ;;\n"
+                "  get:wireless.default_radio0.ssid|get:wireless.default_radio1.ssid) echo CASA_ARK ;;\n"
+                "  get:wireless.pessoal_radio0.ssid|get:wireless.pessoal_radio1.ssid) echo Casa_Ark_6G ;;\n"
+                "  get:wireless.guest_radio1.ssid) echo Tv_Guest ;;\n"
+                "  get:wireless.default_radio0.key|get:wireless.default_radio1.key) echo SenhaCasa123 ;;\n"
+                "  get:wireless.pessoal_radio0.key|get:wireless.pessoal_radio1.key) echo SenhaPessoal99 ;;\n"
+                "  get:wireless.*.encryption) echo psk2 ;;\n"
+                "  get:wireless.*.ieee80211w) echo 1 ;;\n"
+                "  get:wireless.default_radio0.isolate) echo 1 ;;\n"
+                "  get:wireless.*.isolate) echo 0 ;;\n"
+                "  *) exit 1 ;;\n"
+                "esac\n",
+                encoding="utf-8",
+            )
+            uci_script.chmod(0o755)
+
+            env = os.environ.copy()
+            env["PATH"] = f"{mbin}:{env.get('PATH', '')}"
+            env["REMOTE_ADDR"] = "192.168.73.10"
+            env["HTTP_HOST"] = "192.168.73.1"
+            env["HTTP_AUTHORIZATION"] = "Bearer TokClone9988"
+            env["ARK_MESH_PAIR_FILE"] = str(pair_file)
+
+            r1 = subprocess.run(["sh", str(MESH_EXPORT_CGI)], env=env, capture_output=True, text=True, timeout=10)
+            self.assertIn("Status: 200 OK", r1.stdout)
+            body = json.loads(re.split(r"\r?\n\r?\n", r1.stdout, maxsplit=1)[1])
+            self.assertTrue(body["ok"])
+            self.assertEqual(body["suggested_cable_chan_5g"], "149")
+            self.assertEqual(body["suggested_cable_chan_2g"], "11")
+            self.assertEqual(body["ieee80211w_2g"], "1")
+            self.assertEqual(body["ieee80211w_5g"], "1")
+            self.assertEqual(body["htmode_5g"], "HE160")
+            self.assertEqual(body["mobility_domain"], "cafe")
+            lan_ssids = body["lan_ssids"]
+            self.assertEqual(len(lan_ssids), 4, f"Esperava 4 interfaces LAN (sem guest): {lan_ssids}")
+            names = {item["ssid"] for item in lan_ssids}
+            self.assertEqual(names, {"CASA_ARK", "Casa_Ark_6G"})
+            self.assertNotIn("Tv_Guest", names)
+
+            # Inverso: Mestre no canal 149 (5G) e 11 (2.4G) -> sugere 36 e 1
+            env2 = env.copy()
+            env2["MOCK_CH5"] = "149"
+            env2["MOCK_CH2"] = "11"
+            r2 = subprocess.run(["sh", str(MESH_EXPORT_CGI)], env=env2, capture_output=True, text=True, timeout=10)
+            body2 = json.loads(re.split(r"\r?\n\r?\n", r2.stdout, maxsplit=1)[1])
+            self.assertEqual(body2["suggested_cable_chan_5g"], "36")
+            self.assertEqual(body2["suggested_cable_chan_2g"], "1")
+
+    def test_09_satellite_apply_clones_all_lan_ssids_encryption_channels_usteer_local0_and_bridger(self):
+        """Fluxo real pull-master + satellite-apply clona multi-SSID, criptografia, canais opostos, 802.11r, usteer local_mode=0 e limpa bridger"""
+        # Seed satellite starting with mismatched sae-mixed, disabled defaults, old extra_gamer_r1, HE160, and bridger blacklist
+        self.sb.uci_set("wireless.radio0=wifi-device")
+        self.sb.uci_set("wireless.radio0.band=2g")
+        self.sb.uci_set("wireless.radio0.htmode=HE40")
+        self.sb.uci_set("wireless.radio1=wifi-device")
+        self.sb.uci_set("wireless.radio1.band=5g")
+        self.sb.uci_set("wireless.radio1.htmode=HE160")
+        self.sb.uci_set("wireless.default_radio0=wifi-iface")
+        self.sb.uci_set("wireless.default_radio0.device=radio0")
+        self.sb.uci_set("wireless.default_radio0.network=lan")
+        self.sb.uci_set("wireless.default_radio0.mode=ap")
+        self.sb.uci_set("wireless.default_radio0.encryption=sae-mixed")
+        self.sb.uci_set("wireless.default_radio0.disabled=1")
+        self.sb.uci_set("wireless.default_radio1=wifi-iface")
+        self.sb.uci_set("wireless.default_radio1.device=radio1")
+        self.sb.uci_set("wireless.default_radio1.network=lan")
+        self.sb.uci_set("wireless.default_radio1.mode=ap")
+        self.sb.uci_set("wireless.default_radio1.encryption=sae-mixed")
+        self.sb.uci_set("wireless.default_radio1.disabled=1")
+        self.sb.uci_set("wireless.extra_gamer_r1=wifi-iface")
+        self.sb.uci_set("wireless.extra_gamer_r1.device=radio1")
+        self.sb.uci_set("wireless.extra_gamer_r1.network=lan")
+        self.sb.uci_set("wireless.extra_gamer_r1.mode=ap")
+        self.sb.uci_set("wireless.extra_gamer_r1.ssid=gamer")
+        self.sb.uci_set("wireless.extra_gamer_r1.disabled=0")
+        self.sb.uci_set("network.wan=interface")
+        self.sb.uci_set("network.wan.device=wan")
+        self.sb.uci_set("network.br_lan_dev=device")
+        self.sb.uci_set("network.br_lan_dev.name=br-lan")
+        self.sb.run_sh(
+            "uci -q add_list network.br_lan_dev.ports='lan1'; uci commit network; "
+            "uci -q set bridger.@defaults[0]=defaults; "
+            "uci -q add_list bridger.@defaults[0].blacklist='wan'; uci commit bridger"
+        )
+        # Mock usteer init installed
+        ust_init = os.path.join(self.sb.temp_dir, "etc", "init.d", "usteer")
+        os.makedirs(os.path.dirname(ust_init), exist_ok=True)
+        with open(ust_init, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(ust_init, 0o755)
+
+        master_payload = {
+            "ok": True,
+            "ssid_2g": "CASA_ARK",
+            "key_2g": "SenhaCasa123",
+            "enc_2g": "psk2",
+            "ieee80211w_2g": "1",
+            "chan_2g": "1",
+            "suggested_cable_chan_2g": "11",
+            "ssid_5g": "CASA_ARK",
+            "key_5g": "SenhaCasa123",
+            "enc_5g": "psk2",
+            "ieee80211w_5g": "1",
+            "chan_5g": "36",
+            "suggested_cable_chan_5g": "149",
+            "mobility_domain": "c0fe",
+            "lan_ssids": [
+                {"iface": "default_radio0", "band": "2g", "ssid": "CASA_ARK", "key": "SenhaCasa123", "enc": "psk2", "ieee80211w": "1", "isolate": "1", "mobility_domain": "c0fe"},
+                {"iface": "pessoal_radio0", "band": "2g", "ssid": "Casa_Ark_6G", "key": "SenhaPessoal99", "enc": "psk2", "ieee80211w": "1", "isolate": "0", "mobility_domain": "c0fe"},
+                {"iface": "default_radio1", "band": "5g", "ssid": "CASA_ARK", "key": "SenhaCasa123", "enc": "psk2", "ieee80211w": "1", "isolate": "0", "mobility_domain": "c0fe"},
+                {"iface": "pessoal_radio1", "band": "5g", "ssid": "Casa_Ark_6G", "key": "SenhaPessoal99", "enc": "psk2", "ieee80211w": "1", "isolate": "0", "mobility_domain": "c0fe"},
+            ],
+        }
+        payload_path = os.path.join(self.sb.temp_dir, "state", "master_payload.json")
+        with open(payload_path, "w", encoding="utf-8") as f:
+            json.dump(master_payload, f, separators=(",", ":"))
+        uf_mock = os.path.join(self.sb.bin_dir, "uclient-fetch")
+        with open(uf_mock, "w", encoding="utf-8") as f:
+            f.write(f"#!/bin/sh\ncat '{payload_path}'\n")
+        os.chmod(uf_mock, 0o755)
+
+        # Step 1: Pull master (exact button action)
+        r_pull = self.sb.run_control("wifi-mesh-satellite-pull-master", "192.168.73.1", "PairTok7788")
+        self.assertEqual(r_pull.returncode, 0, r_pull.stderr)
+        import_cache = os.path.join(self.sb.temp_dir, "tmp", "ark-mesh-import.json")
+        self.assertTrue(os.path.isfile(import_cache), "pull-master deveria salvar cache temporario 0600")
+
+        # Step 2: Apply satellite (exact button action with sync_all_lan=1)
+        r_app = self.sb.run_control(
+            "wifi-mesh-satellite-apply",
+            "192.168.73.1", "static", "192.168.73.10", "0", "ark-mesh", "",
+            "CASA_ARK", "SenhaCasa123", "CASA_ARK", "SenhaCasa123",
+            "c0fe", "255.255.255.0", "192.168.73.1",
+            "149", "11", "balanced",
+            "psk2", "psk2", "1", "1", "1",
+        )
+        self.assertEqual(r_app.returncode, 0, f"satellite-apply falhou: {r_app.stderr}")
+        self.assertFalse(os.path.exists(import_cache), "ark-mesh-import.json deve ser removido apos aplicar (sem segredos em /tmp)")
+
+        # Verify all 4 cloned LAN interfaces + stale extra_gamer_r1 disabled
+        self.assertEqual(self.sb.uci_get("wireless.default_radio0.ssid"), "CASA_ARK")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio0.disabled"), "0")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio0.encryption"), "psk2")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio0.isolate"), "1")
+        self.assertEqual(self.sb.uci_get("wireless.ark_clone_2g_2.ssid"), "Casa_Ark_6G")
+        self.assertEqual(self.sb.uci_get("wireless.ark_clone_2g_2.encryption"), "psk2")
+        self.assertEqual(self.sb.uci_get("wireless.ark_clone_2g_2.isolate"), "0")
+
+        self.assertEqual(self.sb.uci_get("wireless.default_radio1.ssid"), "CASA_ARK")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio1.encryption"), "psk2")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio1.ieee80211r"), "1")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio1.mobility_domain"), "c0fe")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio1.rrm_beacon_report"), "0")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio1.dtim_period"), "1")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio1.uapsd"), "0")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio1.wds"), "0")
+
+        self.assertEqual(self.sb.uci_get("wireless.ark_clone_5g_2.ssid"), "Casa_Ark_6G")
+        self.assertEqual(self.sb.uci_get("wireless.ark_clone_5g_2.key"), "SenhaPessoal99")
+        self.assertEqual(self.sb.uci_get("wireless.ark_clone_5g_2.encryption"), "psk2")
+        self.assertEqual(self.sb.uci_get("wireless.ark_clone_5g_2.ieee80211r"), "1")
+        self.assertEqual(self.sb.uci_get("wireless.ark_clone_5g_2.mobility_domain"), "c0fe")
+        self.assertEqual(self.sb.uci_get("wireless.ark_clone_5g_2.rrm_beacon_report"), "0")
+        self.assertEqual(self.sb.uci_get("wireless.extra_gamer_r1.disabled"), "1")
+
+        # Channels, widths, TX power
+        self.assertEqual(self.sb.uci_get("wireless.radio1.channel"), "149")
+        self.assertEqual(self.sb.uci_get("wireless.radio1.htmode"), "HE80")
+        self.assertEqual(self.sb.uci_get("wireless.radio0.channel"), "11")
+        self.assertEqual(self.sb.uci_get("wireless.radio0.htmode"), "HE20")
+        self.assertEqual(self.sb.uci_get("wireless.radio0.txpower"), "17")
+        self.assertEqual(self.sb.uci_get("wireless.radio1.txpower"), "24")
+
+        # usteer multi-AP local_mode=0 (e Doctor nao reverte para 1!)
+        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].local_mode"), "0")
+        self.sb.run_control("doctor-run", "--fix")
+        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].local_mode"), "0", "Doctor nao pode reverter local_mode=0 em no Satelite!")
+
+        # bridger wan blacklist cleared
+        bl = self.sb.uci_get("bridger.@defaults[0].blacklist") or ""
+        self.assertNotIn("wan", bl.split())
+
+    def test_10_master_pair_open_enables_80211r_only_on_psk2_and_switches_usteer_local0(self):
+        """wifi-mesh-pair-open no Mestre deve habilitar 802.11r apenas em psk2 (nunca SAE), rrm_beacon_report=0 e usteer local_mode=0"""
+        self.sb.uci_set("wireless.radio1=wifi-device")
+        self.sb.uci_set("wireless.radio1.band=5g")
+        self.sb.uci_set("wireless.pessoal_radio1=wifi-iface")
+        self.sb.uci_set("wireless.pessoal_radio1.device=radio1")
+        self.sb.uci_set("wireless.pessoal_radio1.network=lan")
+        self.sb.uci_set("wireless.pessoal_radio1.mode=ap")
+        self.sb.uci_set("wireless.pessoal_radio1.ssid=Casa_Ark_6G")
+        self.sb.uci_set("wireless.pessoal_radio1.encryption=psk2")
+        self.sb.uci_set("wireless.pessoal_radio1.disabled=0")
+        self.sb.uci_set("wireless.wpa3_radio1=wifi-iface")
+        self.sb.uci_set("wireless.wpa3_radio1.device=radio1")
+        self.sb.uci_set("wireless.wpa3_radio1.network=lan")
+        self.sb.uci_set("wireless.wpa3_radio1.mode=ap")
+        self.sb.uci_set("wireless.wpa3_radio1.ssid=WPA3_Only")
+        self.sb.uci_set("wireless.wpa3_radio1.encryption=sae-mixed")
+        self.sb.uci_set("wireless.wpa3_radio1.disabled=0")
+        self.sb.uci_set("equipe_dashboard.wifi=settings")
+        self.sb.uci_set("equipe_dashboard.wifi.usteer_enabled=1")
+        self.sb.uci_set("usteer.@usteer[0]=usteer")
+        self.sb.uci_set("usteer.@usteer[0].local_mode=1")
+
+        r = self.sb.run_control("wifi-mesh-pair-open")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["mobility_domain"], "a1b2")
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.mesh.multi_ap"), "1")
+        self.assertEqual(self.sb.uci_get("wireless.pessoal_radio1.ieee80211r"), "1")
+        self.assertEqual(self.sb.uci_get("wireless.pessoal_radio1.mobility_domain"), "a1b2")
+        self.assertEqual(self.sb.uci_get("wireless.pessoal_radio1.rrm_beacon_report"), "0")
+        self.assertIsNone(self.sb.uci_get("wireless.wpa3_radio1.ieee80211r"), "NUNCA ativar 802.11r local em sae-mixed!")
+        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].local_mode"), "0")
 
 
 if __name__ == "__main__":

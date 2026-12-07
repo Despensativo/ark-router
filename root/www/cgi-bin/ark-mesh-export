@@ -216,6 +216,7 @@ json_escape() {
 # Identify radios
 r2=""
 r5=""
+r6=""
 for dev in $(uci -q show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut -d= -f1); do
 	b="$(uci -q get wireless.$dev.band || true)"
 	[ -n "$b" ] || b="$(uci -q get wireless.$dev.hwmode || true)"
@@ -223,6 +224,8 @@ for dev in $(uci -q show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut 
 		r2="$dev"
 	elif [ -z "$r5" ] && echo "$b" | grep -qE '5g|11a'; then
 		r5="$dev"
+	elif [ -z "$r6" ] && echo "$b" | grep -qE '6g'; then
+		r6="$dev"
 	fi
 done
 [ -n "$r2" ] || r2="radio0"
@@ -231,13 +234,34 @@ done
 ssid_2g=""
 key_2g=""
 enc_2g=""
+pmf_2g=""
 chan_2g="$(uci -q get wireless.$r2.channel || echo 'auto')"
 
 ssid_5g=""
 key_5g=""
 enc_5g=""
+pmf_5g=""
 chan_5g="$(uci -q get wireless.$r5.channel || echo 'auto')"
-mob_domain="a1b2"
+htmode_5g="$(uci -q get wireless.$r5.htmode || echo 'HE80')"
+mob_domain="$(uci -q get equipe_dashboard.mesh.mobility_domain 2>/dev/null || true)"
+[ -n "$mob_domain" ] || mob_domain="a1b2"
+
+# Canais nao-sobrepostos recomendados para AP secundário via CABO Ethernet
+suggested_cable_chan_2g="11"
+case "$chan_2g" in
+	1|2|3|4) suggested_cable_chan_2g="11" ;;
+	5|6|7|8|9|10|11|12|13|14) suggested_cable_chan_2g="1" ;;
+	*) suggested_cable_chan_2g="11" ;;
+esac
+suggested_cable_chan_5g="149"
+case "$chan_5g" in
+	149|153|157|161|165) suggested_cable_chan_5g="36" ;;
+	36|40|44|48|52|56|60|64|100|104|108|112|116|120|124|128|132|136|140|144) suggested_cable_chan_5g="149" ;;
+	*) suggested_cable_chan_5g="149" ;;
+esac
+
+lan_ssids_json="["
+first_lan=1
 
 for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
 	dev="$(uci -q get wireless.$iface.device)"
@@ -252,18 +276,45 @@ for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut
 		continue
 	fi
 
-	if [ "$dev" = "$r2" ] && [ -z "$ssid_2g" ]; then
-		ssid_2g="$(uci -q get wireless.$iface.ssid || true)"
-		key_2g="$(uci -q get wireless.$iface.key || true)"
-		enc_2g="$(uci -q get wireless.$iface.encryption || echo 'psk2')"
-	elif [ "$dev" = "$r5" ] && [ -z "$ssid_5g" ]; then
-		ssid_5g="$(uci -q get wireless.$iface.ssid || true)"
-		key_5g="$(uci -q get wireless.$iface.key || true)"
-		enc_5g="$(uci -q get wireless.$iface.encryption || echo 'sae-mixed')"
-		md="$(uci -q get wireless.$iface.mobility_domain || true)"
-		[ -n "$md" ] && mob_domain="$md"
+	i_ssid="$(uci -q get wireless.$iface.ssid || true)"
+	[ -n "$i_ssid" ] || continue
+	i_key="$(uci -q get wireless.$iface.key || true)"
+	i_enc="$(uci -q get wireless.$iface.encryption || true)"
+	i_pmf="$(uci -q get wireless.$iface.ieee80211w || echo '')"
+	i_iso="$(uci -q get wireless.$iface.isolate || echo '0')"
+	i_md="$(uci -q get wireless.$iface.mobility_domain || true)"
+
+	i_band=""
+	if [ "$dev" = "$r2" ]; then
+		i_band="2g"
+		[ -n "$i_enc" ] || i_enc="psk2"
+		if [ -z "$ssid_2g" ]; then
+			ssid_2g="$i_ssid"
+			key_2g="$i_key"
+			enc_2g="$i_enc"
+			pmf_2g="$i_pmf"
+		fi
+	elif [ "$dev" = "$r5" ]; then
+		i_band="5g"
+		[ -n "$i_enc" ] || i_enc="sae-mixed"
+		if [ -z "$ssid_5g" ]; then
+			ssid_5g="$i_ssid"
+			key_5g="$i_key"
+			enc_5g="$i_enc"
+			pmf_5g="$i_pmf"
+			[ -n "$i_md" ] && mob_domain="$i_md"
+		fi
+	elif [ -n "$r6" ] && [ "$dev" = "$r6" ]; then
+		i_band="6g"
+		[ -n "$i_enc" ] || i_enc="sae"
+	else
+		continue
 	fi
+
+	[ "$first_lan" = 1 ] && first_lan=0 || lan_ssids_json="${lan_ssids_json},"
+	lan_ssids_json="${lan_ssids_json}{\"iface\":\"$(json_escape "$iface")\",\"band\":\"$i_band\",\"ssid\":\"$(json_escape "$i_ssid")\",\"key\":\"$(json_escape "$i_key")\",\"enc\":\"$(json_escape "$i_enc")\",\"ieee80211w\":\"$(json_escape "$i_pmf")\",\"isolate\":\"$(json_escape "$i_iso")\",\"mobility_domain\":\"$(json_escape "${i_md:-$mob_domain}")\"}"
 done
+lan_ssids_json="${lan_ssids_json}]"
 
 mesh_id="$(uci -q get wireless.extra_mesh_r1.mesh_id || echo 'ark-mesh')"
 mesh_key="$(uci -q get wireless.extra_mesh_r1.key 2>/dev/null || true)"
@@ -297,15 +348,20 @@ done
 names_json="${names_json}}"
 
 printf 'Status: 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n\r\n'
-printf '{"ok":true,"ssid_2g":"%s","key_2g":"%s","enc_2g":"%s","chan_2g":"%s","ssid_5g":"%s","key_5g":"%s","enc_5g":"%s","chan_5g":"%s","mobility_domain":"%s","mesh_id":"%s","mesh_key":"%s","master_ip":"%s","master_name":"%s","wifi6_accel":%s,"txbalance_enabled":%s,"usteer_enabled":%s,"leases":%s,"device_names":%s}\n' \
+printf '{"ok":true,"ssid_2g":"%s","key_2g":"%s","enc_2g":"%s","ieee80211w_2g":"%s","chan_2g":"%s","suggested_cable_chan_2g":"%s","ssid_5g":"%s","key_5g":"%s","enc_5g":"%s","ieee80211w_5g":"%s","chan_5g":"%s","htmode_5g":"%s","suggested_cable_chan_5g":"%s","mobility_domain":"%s","mesh_id":"%s","mesh_key":"%s","master_ip":"%s","master_name":"%s","wifi6_accel":%s,"txbalance_enabled":%s,"usteer_enabled":%s,"lan_ssids":%s,"leases":%s,"device_names":%s}\n' \
 	"$(json_escape "$ssid_2g")" \
 	"$(json_escape "$key_2g")" \
 	"$(json_escape "$enc_2g")" \
+	"$(json_escape "$pmf_2g")" \
 	"$(json_escape "$chan_2g")" \
+	"$(json_escape "$suggested_cable_chan_2g")" \
 	"$(json_escape "$ssid_5g")" \
 	"$(json_escape "$key_5g")" \
 	"$(json_escape "$enc_5g")" \
+	"$(json_escape "$pmf_5g")" \
 	"$(json_escape "$chan_5g")" \
+	"$(json_escape "$htmode_5g")" \
+	"$(json_escape "$suggested_cable_chan_5g")" \
 	"$(json_escape "$mob_domain")" \
 	"$(json_escape "$mesh_id")" \
 	"$(json_escape "$mesh_key")" \
@@ -314,5 +370,6 @@ printf '{"ok":true,"ssid_2g":"%s","key_2g":"%s","enc_2g":"%s","chan_2g":"%s","ss
 	"$([ "$wifi6_accel" = 1 ] && echo true || echo false)" \
 	"$([ "$txbalance_enabled" = 1 ] && echo true || echo false)" \
 	"$([ "$usteer_enabled" = 1 ] && echo true || echo false)" \
+	"$lan_ssids_json" \
 	"$leases_json" \
 	"$names_json"

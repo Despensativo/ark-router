@@ -16349,3 +16349,42 @@ msgstr "Aceleração de Hardware Wi-Fi (WED) configurada! Reinicie o roteador pa
 
 msgid "Aceleração de Hardware Wi-Fi (WED) desativada na configuração. Reinicie o roteador para aplicar."
 msgstr "Aceleração de Hardware Wi-Fi (WED) desativada na configuração. Reinicie o roteador para aplicar."
+
+msgid "Canais anti-interferência sugeridos (Cabo):"
+msgstr "Canais anti-interferência sugeridos (Cabo):"
+
+msgid "Canal 2,4 GHz deste Ponto"
+msgstr "Canal 2,4 GHz deste Ponto"
+
+msgid "Canal 5 GHz deste Ponto"
+msgstr "Canal 5 GHz deste Ponto"
+
+msgid "Clonar todas as redes Wi-Fi LAN do Mestre (criptografia e isolamento):"
+msgstr "Clonar todas as redes Wi-Fi LAN do Mestre (criptografia e isolamento):"
+
+msgid "Definido em canal oposto ao Mestre (1, 6 ou 11) para evitar interferência."
+msgstr "Definido em canal oposto ao Mestre (1, 6 ou 11) para evitar interferência."
+
+msgid "Via cabo usa canal sem sobreposição (ex: 149); via Mesh sem fio acompanha o Mestre."
+msgstr "Via cabo usa canal sem sobreposição (ex: 149); via Mesh sem fio acompanha o Mestre."
+
+msgid "Ex: 11 ou 6 (canal oposto ao Mestre)"
+msgstr "Ex: 11 ou 6 (canal oposto ao Mestre)"
+
+msgid "Ex: 149 (cabo) ou canal do Mestre (sem fio)"
+msgstr "Ex: 149 (cabo) ou canal do Mestre (sem fio)"
+
+msgid "Redes LAN encontradas no Mestre:"
+msgstr "Redes LAN encontradas no Mestre:"
+
+msgid "✏️ Canais e enlace técnico sincronizados. Digite abaixo o nome e a senha desejados para este roteador."
+msgstr "✏️ Canais e enlace técnico sincronizados. Digite abaixo o nome e a senha desejados para este roteador."
+
+msgid "✔ Wi-Fi Unificado configurado! Nomes, senhas, criptografia, canais otimizados e roaming 802.11r sincronizados com o Mestre."
+msgstr "✔ Wi-Fi Unificado configurado! Nomes, senhas, criptografia, canais otimizados e roaming 802.11r sincronizados com o Mestre."
+
+msgid "🟡 Balanceada Anti-Sobreposição (17 dBm no 2.4G / 24 dBm no 5G — Recomendado)"
+msgstr "🟡 Balanceada Anti-Sobreposição (17 dBm no 2.4G / 24 dBm no 5G — Recomendado)"
+
+msgid "🟢 Baixa / Fundo da Casa (12 dBm no 2.4G / 14 dBm no 5G) — Ideal para cômodo próximo sem vazar para a sala"
+msgstr "🟢 Baixa / Fundo da Casa (12 dBm no 2.4G / 14 dBm no 5G) — Ideal para cômodo próximo sem vazar para a sala"

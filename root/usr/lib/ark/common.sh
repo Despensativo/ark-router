@@ -5,7 +5,7 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.31"
+ARK_ROUTER_VERSION="2.2.32"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
@@ -3739,18 +3739,36 @@ EOF
 	return 0
 }
 
+# Determina local_mode esperado do usteer: 0 (multi-AP em rede) em satelite/AP ou mestre pareado; 1 (isolado) em roteador solo
+ark_usteer_expected_local_mode() {
+	local root_prefix uci_cmd
+	root_prefix="${ARK_ROOT:-}"
+	uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
+	if ark_is_satellite_or_ap 2>/dev/null; then
+		printf '0\n'
+		return 0
+	fi
+	if [ "$($uci_cmd get equipe_dashboard.mesh.multi_ap 2>/dev/null || echo '0')" = "1" ] || \
+	   [ "$($uci_cmd get wireless.extra_mesh_r1.disabled 2>/dev/null || echo '1')" = "0" ]; then
+		printf '0\n'
+		return 0
+	fi
+	printf '1\n'
+}
+
 # Aplica calibração canônica não-destrutiva do usteer e sincroniza ssid_list
 ark_usteer_apply_defaults() {
-	local root_prefix uci_cmd usteer_cfg
+	local root_prefix uci_cmd usteer_cfg exp_lm
 	root_prefix="${ARK_ROOT:-}"
 	uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
 	usteer_cfg="${root_prefix}/etc/config/usteer"
+	exp_lm="$(ark_usteer_expected_local_mode)"
 	[ -n "$root_prefix" ] || mkdir -p /etc/config 2>/dev/null || true
 	[ -f "$usteer_cfg" ] || touch "$usteer_cfg" 2>/dev/null || true
 	[ -n "$($uci_cmd get usteer.@usteer[0] 2>/dev/null)" ] || $uci_cmd add usteer usteer >/dev/null 2>&1 || true
 	$uci_cmd set usteer.@usteer[0].network='lan'
 	$uci_cmd set usteer.@usteer[0].syslog='1'
-	$uci_cmd set usteer.@usteer[0].local_mode='1'
+	$uci_cmd set "usteer.@usteer[0].local_mode=$exp_lm"
 	$uci_cmd set usteer.@usteer[0].link_measurement_interval='0'
 	$uci_cmd set usteer.@usteer[0].min_snr='0'
 	$uci_cmd set usteer.@usteer[0].load_balancing_threshold='3'

@@ -2057,9 +2057,11 @@ ark_doctor_audit() {
 			local usteer_lk="$($uci_cmd get usteer.@usteer[0].load_kick_enabled 2>/dev/null || echo '0')"
 			local usteer_lmi="$($uci_cmd get usteer.@usteer[0].link_measurement_interval 2>/dev/null || echo '')"
 			local usteer_lm="$($uci_cmd get usteer.@usteer[0].local_mode 2>/dev/null || echo '')"
+			local exp_usteer_lm="1"
+			command -v ark_usteer_expected_local_mode >/dev/null 2>&1 && exp_usteer_lm="$(ark_usteer_expected_local_mode)"
 			local usteer_needs_calib=0
 			usteer_ssid_mismatch=0
-			if [ "$usteer_snr" != "-70" ] || [ "$usteer_min_snr" != "0" ] || [ "$usteer_roam_scan" != "-74" ] || [ "$usteer_roam_trigger" != "-78" ] || [ "$usteer_lk" != "0" ] || [ "$usteer_lmi" != "0" ] || [ "$usteer_lm" != "1" ]; then
+			if [ "$usteer_snr" != "-70" ] || [ "$usteer_min_snr" != "0" ] || [ "$usteer_roam_scan" != "-74" ] || [ "$usteer_roam_trigger" != "-78" ] || [ "$usteer_lk" != "0" ] || [ "$usteer_lmi" != "0" ] || [ "$usteer_lm" != "$exp_usteer_lm" ]; then
 				usteer_needs_calib=1
 			fi
 			if ark_usteer_ssids_dirty; then
@@ -2075,7 +2077,7 @@ ark_doctor_audit() {
 						if [ "$($uci_cmd get "wireless.$kv_sec.network" 2>/dev/null || echo lan)" = "lan" ]; then
 							$uci_cmd set "wireless.$kv_sec.ieee80211k=1"
 							$uci_cmd set "wireless.$kv_sec.rrm_neighbor_report=1"
-							$uci_cmd set "wireless.$kv_sec.rrm_beacon_report=1"
+							$uci_cmd set "wireless.$kv_sec.rrm_beacon_report=0"
 							$uci_cmd set "wireless.$kv_sec.rnr=1"
 							kv_enc="$($uci_cmd get "wireless.$kv_sec.encryption" 2>/dev/null || echo 'none')"
 							[ -n "$kv_enc" ] || kv_enc='none'
@@ -2121,7 +2123,7 @@ ark_doctor_audit() {
 					[ "$($uci_cmd get "wireless.$kv_sec.network" 2>/dev/null || echo lan)" = "lan" ] || continue
 					$uci_cmd set "wireless.$kv_sec.ieee80211k=1"
 					$uci_cmd set "wireless.$kv_sec.rrm_neighbor_report=1"
-					$uci_cmd set "wireless.$kv_sec.rrm_beacon_report=1"
+					$uci_cmd set "wireless.$kv_sec.rrm_beacon_report=0"
 					$uci_cmd set "wireless.$kv_sec.rnr=1"
 					kv_enc="$($uci_cmd get "wireless.$kv_sec.encryption" 2>/dev/null || echo 'none')"
 					[ -n "$kv_enc" ] || kv_enc='none'
@@ -2181,7 +2183,7 @@ ark_doctor_audit() {
 								[ "$($uci_cmd get "wireless.$kv_sec.network" 2>/dev/null || echo lan)" = "lan" ] || continue
 								$uci_cmd set "wireless.$kv_sec.ieee80211k=1"
 								$uci_cmd set "wireless.$kv_sec.rrm_neighbor_report=1"
-								$uci_cmd set "wireless.$kv_sec.rrm_beacon_report=1"
+								$uci_cmd set "wireless.$kv_sec.rrm_beacon_report=0"
 								$uci_cmd set "wireless.$kv_sec.rnr=1"
 								kv_enc="$($uci_cmd get "wireless.$kv_sec.encryption" 2>/dev/null || echo 'none')"
 								[ -n "$kv_enc" ] || kv_enc='none'
