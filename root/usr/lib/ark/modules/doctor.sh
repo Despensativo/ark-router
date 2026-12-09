@@ -1711,7 +1711,9 @@ ark_doctor_audit() {
 	# 11d. Integridade do Multi-WAN (mwan3 - Interfaces e Políticas Órfãs)
 	mwan3_conf="/etc/config/mwan3"
 	[ -n "$root_prefix" ] && mwan3_conf="$root_prefix/etc/config/mwan3"
-	if [ -f "$mwan3_conf" ]; then
+	if ark_is_satellite_or_ap; then
+		add_check "Integridade do Multi-WAN (mwan3)" "OK" "Modo AP/Satélite ativo (Multi-WAN mwan3 em standby sem interface WAN)."
+	elif [ -f "$mwan3_conf" ]; then
 		orphan_mwan_found=0
 		orphan_names=""
 		for m_iface in $($uci_cmd show mwan3 2>/dev/null | sed -n 's/^mwan3\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
@@ -2321,7 +2323,7 @@ ark_doctor_audit() {
 			local cur_net="$($uci_cmd get "wireless.$chk_iface.network" 2>/dev/null || echo 'lan')"
 			local is_guest_iface=0
 			case "$chk_iface:$cur_net" in
-				*guest*|*:guest*) is_guest_iface=1 ;;
+				*guest*) is_guest_iface=1 ;;
 			esac
 
 			if [ "$is_guest_iface" = "0" ]; then
@@ -2886,7 +2888,19 @@ EOF
 						fi
 					fi
 				fi
+				local _upnp_dnat_missing=0 _upnp_wait=0
 				if [ "$_has_valid_leases" = "1" ] && ! nft list chain inet fw4 upnp_prerouting 2>/dev/null | grep -q 'dnat'; then
+					_upnp_dnat_missing=1
+					while [ "$_upnp_wait" -lt 8 ] && { [ -d /tmp/ark_fw4_upnp_resync.lock ] || [ -d /tmp/ark_upnp_resync.lock ]; }; do
+						sleep 1
+						_upnp_wait=$((_upnp_wait + 1))
+					done
+					if [ "$_upnp_wait" -gt 0 ]; then
+						sleep 1
+						nft list chain inet fw4 upnp_prerouting 2>/dev/null | grep -q 'dnat' && _upnp_dnat_missing=0
+					fi
+				fi
+				if [ "$_upnp_dnat_missing" = "1" ]; then
 					if [ "$auto_fix" = 1 ]; then
 						[ -x /etc/init.d/miniupnpd ] && /etc/init.d/miniupnpd restart >/dev/null 2>&1 || true
 						fixes_applied=$((fixes_applied + 1))

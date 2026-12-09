@@ -517,6 +517,7 @@ except Exception:
 			rm -f "${agh_yaml}.ark.bak" 2>/dev/null || true
 		fi
 		[ -z "${ARK_ROOT:-}" ] && chown -R adguardhome:adguardhome /etc/adguardhome 2>/dev/null || true
+		chmod 600 "$agh_yaml" 2>/dev/null || true
 		if [ -z "${ARK_ROOT:-}" ] && pgrep -f 'AdGuardHome' >/dev/null 2>&1 && [ "$(uci -q get equipe_perf.settings.adblock_enabled || echo 0)" = "1" ] && [ "$(uci -q get equipe_perf.settings.adguard_enabled || echo 0)" = "1" ]; then
 			/etc/init.d/adguardhome restart >/dev/null 2>&1 || true
 		fi
@@ -1121,10 +1122,10 @@ adblock_configure() {
 				if ! (/usr/bin/AdGuardHome --config "$yaml" --check-config >/dev/null 2>&1 || /usr/bin/AdGuardHome --check-config -c "$yaml" >/dev/null 2>&1); then
 					logger -t ark-adguard "Configuracao YAML do AdGuard Home corrompida. Revertendo backup de seguranca."
 					cp -f "${yaml}.bak" "$yaml" 2>/dev/null || true
-					chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
-					chmod 600 "$yaml" 2>/dev/null || true
 				fi
 			fi
+			[ -z "$root_pfx" ] && chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
+			chmod 600 "$yaml" 2>/dev/null || true
 			rm -f "${yaml}.bak" 2>/dev/null || true
 			sync_adguard_ipv6
 			chmod 600 "$yaml" 2>/dev/null || true

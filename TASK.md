@@ -1,3 +1,14 @@
+# ARK Router — Revisão Integral i18n EN/ES, OpenWrt 25.12 / AdGuard 1.0.1 & Headroom JFFS2 16 MB (`v2.2.37`)
+
+- **Data**: 08/12/2026
+- **Objetivo**: Garantir localização completa em Inglês e Espanhol sem vazamentos de Português, compatibilidade plena com OpenWrt 25.12 / AdGuard Home 1.0.1 / LuCI 26.339 e upgrades seguros em roteadores 16 MB SPI Flash.
+- **Etapas**:
+  1. [x] **i18n EN/ES & Auditoria Blindada**: 6.169 chaves PO em 100% de paridade (`pt-br`/`en`/`es`), 5.960 chaves EN em `i18n.en.js` (0 Portunglish), sincronismo runtime `luci.main.lang`/`ez-setup-save`, `MutationObserver` cobrindo atributos e `<optgroup>`, 19 funções de `ark-theme.js`, `header.ut`/`header.htm`, `starlink/index.html`, `telemetry.js` e `scripts/audit_i18n.py --strict`.
+  2. [x] **OpenWrt 25.12 / AdGuard 1.0.1 / LuCI 26.339 & Resiliência**: `devices.sh` (YAML ordenado A-Z + `ucode` `[[:cntrl:]]`/`index()` 2 args), `adblock.sh`/`common.sh` (`chown`+`0600` pós-`--check-config`, higiene `dhcp.apk-new`), `cascade.css` (`.ifacebox-descr`), `doctor.sh` (`SC2221/SC2222` + guarda `mwan3` AP/Satélite), staging/rollback JFFS2 16 MB em `ezsetup.sh:ark_install_package_file`, coordenação de lock UPnP resync e margens SQM assimétricas (`pct_<dl>_<ul>`).
+  3. [x] **Release `v2.2.37`**: Empacotamento `.apk`/`.ipk`, gates de auditoria/testes, deploy e verificação independente ao vivo em `192.168.73.1` (Full) e `192.168.73.10` (Lite 16 MB) e push para `origin main`.
+
+---
+
 # ARK Router — Offload Híbrido Seletivo Bidirecional para Uploads > Cutoff (`v2.2.36`)
 
 - **Data**: 07/12/2026

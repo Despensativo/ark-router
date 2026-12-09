@@ -1421,21 +1421,55 @@ ark_network_for_sqm_section() {
 	case "$1" in wan1) printf wan ;; wan[0-9]*) printf '%s' "$1" ;; *) return 1 ;; esac
 }
 
-ark_valid_margin_mode() {
+_ark_valid_margin_pct() {
 	case "${1:-}" in
-		auto|conservative|exact|custom|pct_[0-9]|pct_[1-4][0-9]|pct_50) return 0 ;;
+		[0-9]|[1-4][0-9]|50) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+ark_valid_margin_mode() {
+	local mode="${1:-}" rest dl ul
+	case "$mode" in
+		auto|conservative|exact|custom) return 0 ;;
+		pct_*_*)
+			rest="${mode#pct_}"
+			dl="${rest%%_*}"
+			ul="${rest#*_}"
+			case "$ul" in *_*) return 1 ;; esac
+			_ark_valid_margin_pct "$dl" && _ark_valid_margin_pct "$ul"
+			return $?
+			;;
+		pct_*)
+			_ark_valid_margin_pct "${mode#pct_}"
+			return $?
+			;;
 		*) return 1 ;;
 	esac
 }
 
 ark_sqm_calc_rate_with_margin() {
 	local plan_kbps="${1:-0}" dir="${2:-download}" mode="${3:-auto}"
+	local rest dl ul pct
 	case "$plan_kbps" in ''|*[!0-9]*) return 1 ;; esac
 	[ "$plan_kbps" -gt 0 ] 2>/dev/null || { printf '0\n'; return 0; }
 	case "$mode" in
 		exact) printf '%d\n' "$plan_kbps" ;;
+		pct_*_*)
+			rest="${mode#pct_}"
+			dl="${rest%%_*}"
+			ul="${rest#*_}"
+			case "$ul" in *_*) return 1 ;; esac
+			_ark_valid_margin_pct "$dl" && _ark_valid_margin_pct "$ul" || return 1
+			if [ "$dir" = "upload" ]; then
+				pct="$ul"
+			else
+				pct="$dl"
+			fi
+			printf '%d\n' "$(( (plan_kbps * (100 - pct) + 50) / 100 ))"
+			;;
 		pct_[0-9]|pct_[1-4][0-9]|pct_50)
-			local pct="${mode#pct_}"
+			pct="${mode#pct_}"
 			printf '%d\n' "$(( (plan_kbps * (100 - pct) + 50) / 100 ))"
 			;;
 		conservative)

@@ -13,10 +13,28 @@
 	local boardinfo = util.ubus("system", "board") or {}
 	local node = disp.context.dispatched
 	local is_login = not disp.context.authsession
-	local ark_v = (fs.readfile("/usr/share/ark-router/VERSION") or "2.2.36"):gsub("%s+", "")
+	local ark_v = (fs.readfile("/usr/share/ark-router/VERSION") or "2.2.37"):gsub("%s+", "")
 	local ov_st = fs.stat("/www/luci-static/resources/view/equipe-dashboard/overview.js")
 	local th_st = fs.stat("/www/luci-static/ark/ark-theme.js")
 	local ark_rev = ark_v .. "-" .. tostring(ov_st and ov_st.mtime or 0) .. "-" .. tostring(th_st and th_st.mtime or 0)
+	local function _map_lang(v)
+		local s = tostring(v or ""):lower()
+		if s == "" or s == "auto" then return nil end
+		if s:sub(1, 2) == "en" then return "en"
+		elseif s:sub(1, 2) == "es" then return "es"
+		elseif s:sub(1, 2) == "pt" then return "pt-br" end
+		return nil
+	end
+	local ark_lang = _map_lang(luci.i18n.context.lang) or "pt-br"
+	pcall(function()
+		local uci = require("luci.model.uci").cursor()
+		local mapped_luci = _map_lang(uci:get("luci", "main", "lang"))
+		local mapped_cfg = _map_lang(uci:get("equipe_dashboard", "main", "language"))
+		local mapped_disp = _map_lang(luci.i18n.context.lang)
+		ark_lang = mapped_luci or mapped_cfg or mapped_disp or "pt-br"
+	end)
+	local is_en = (ark_lang == "en")
+	local is_es = (ark_lang == "es")
 
 	http.prepare_content("text/html")
 -%>
@@ -69,7 +87,7 @@
 	<body class="lang_<%=luci.i18n.context.lang%> <% if node then %><%= striptags( node.title ) %><%- end %> <%= is_login and 'ark-login-page' or 'ark-app-page' %> ark-theme" data-page="<%= pcdata(table.concat(disp.context.requestpath, "-")) %>">
 		<% if not is_login then %>
 		<div class="ark-mobile-bar">
-			<button type="button" class="ark-menu-toggle" id="ark-menu-toggle" aria-label="Menu">
+			<button type="button" class="ark-menu-toggle" id="ark-menu-toggle" aria-label="<%= is_es and 'Menú' or 'Menu' %>">
 				<span class="ark-burger-line"></span>
 				<span class="ark-burger-line"></span>
 				<span class="ark-burger-line"></span>
@@ -89,7 +107,7 @@
 					<span class="ark-brand-icon">⚡</span>
 					<span class="ark-brand-name">ARK <span class="ark-brand-accent">Router</span></span>
 				</a>
-				<button type="button" class="ark-sidebar-close" id="ark-sidebar-close" aria-label="Fechar">&times;</button>
+				<button type="button" class="ark-sidebar-close" id="ark-sidebar-close" aria-label="<%= is_en and 'Close' or (is_es and 'Cerrar' or 'Fechar') %>">&times;</button>
 			</div>
 			<div class="ark-sidebar-nav">
 				<ul class="nav" id="topmenu" style="display:none"></ul>
@@ -101,33 +119,20 @@
 		<% end %>
 		<header style="display:none;height:0;margin:0;padding:0;border:0;"></header>
 		<div id="maincontent" class="container ark-main-container">
-			<%- if luci.sys.process.info("uid") == 0 and luci.sys.user.getuser("root") and not luci.sys.user.getpasswd("root") then
-				local ark_lang = "pt-br"
-				pcall(function()
-					local uci = require("luci.model.uci").cursor()
-					ark_lang = uci:get("equipe_dashboard", "main", "language")
-					if not ark_lang or ark_lang == "auto" or ark_lang == "" then
-						local l_lang = uci:get("luci", "main", "lang") or "en"
-						if l_lang:sub(1, 2) == "pt" then ark_lang = "pt-br"
-						elseif l_lang:sub(1, 2) == "es" then ark_lang = "es"
-						else ark_lang = "en" end
-					end
-				end)
-				local is_en = (ark_lang == "en")
-			-%>
+			<%- if luci.sys.process.info("uid") == 0 and luci.sys.user.getuser("root") and not luci.sys.user.getpasswd("root") then -%>
 				<div class="alert-message warning">
-					<h4><%= is_en and translate("No password set!") or "Nenhuma senha definida!" %></h4>
-					<p><%= is_en and translate("There is no password set on this router. Please configure a root password to protect the web interface.") or "Não há nenhuma senha configurada neste roteador. Por favor, configure uma senha para o usuário root a fim de proteger o painel." %></p>
+					<h4><%= is_en and translate("No password set!") or (is_es and "¡No se ha configurado ninguna contraseña!" or "Nenhuma senha definida!") %></h4>
+					<p><%= is_en and translate("There is no password set on this router. Please configure a root password to protect the web interface.") or (is_es and "No hay ninguna contraseña configurada en este router. Configure una contraseña para el usuario root para proteger la interfaz web." or "Não há nenhuma senha configurada neste roteador. Por favor, configure uma senha para o usuário root a fim de proteger o painel.") %></p>
 					<% if disp.lookup("admin/system/admin") then %>
-					  <div class="right"><a class="btn cbi-button cbi-button-apply" href="<%=url("admin/system/admin")%>"><%= is_en and translate("Go to password configuration...") or "Configurar senha de acesso…" %></a></div>
+					  <div class="right"><a class="btn cbi-button cbi-button-apply" href="<%=url("admin/system/admin")%>"><%= is_en and translate("Go to password configuration...") or (is_es and "Configurar contraseña de acceso…" or "Configurar senha de acesso…") %></a></div>
 					<% end %>
 				</div>
 			<%- end -%>
 
 			<noscript>
 				<div class="alert-message warning">
-					<h4>JavaScript obrigatório!</h4>
-					<p>Você precisa habilitar o JavaScript no navegador para que o painel funcione corretamente.</p>
+					<h4><%= is_en and "JavaScript required!" or (is_es and "¡JavaScript obligatorio!" or "JavaScript obrigatório!") %></h4>
+					<p><%= is_en and "You must enable JavaScript in your browser for the dashboard to work properly." or (is_es and "Debe habilitar JavaScript en su navegador para que el panel funcione correctamente." or "Você precisa habilitar o JavaScript no navegador para que o painel funcione corretamente.") %></p>
 				</div>
 			</noscript>
 

@@ -32,6 +32,26 @@
       .replace(/'/g, '&#39;');
   }
 
+  function arkLang() {
+    var l = (document.documentElement && document.documentElement.lang) || '';
+    if (!l || l === 'auto') {
+      try {
+        if (window.localStorage) l = localStorage.getItem('ark_lang') || '';
+        if (!l && document.cookie) {
+          var cm = document.cookie.match(/(?:^|;\s*)ark_lang=([^;]+)/);
+          if (cm) l = decodeURIComponent(cm[1]);
+        }
+      } catch (e) {}
+    }
+    l = String(l || 'pt').toLowerCase();
+    return l.indexOf('en') === 0 ? 'en' : (l.indexOf('es') === 0 ? 'es' : 'pt');
+  }
+
+  function T(pt, en, es) {
+    var l = arkLang();
+    return l === 'en' ? en : (l === 'es' && es ? es : pt);
+  }
+
   // LuCI Core Cache-Buster & URL Self-Cleaning
   try {
     if (window.history && window.history.replaceState && window.location.search) {
@@ -332,8 +352,8 @@
           var closeBtn = document.createElement('button');
           closeBtn.type = 'button';
           closeBtn.className = 'ark-modal-close-btn';
-          closeBtn.setAttribute('aria-label', 'Fechar modal');
-          closeBtn.title = 'Fechar';
+          closeBtn.setAttribute('aria-label', T('Fechar modal', 'Close modal', 'Cerrar modal'));
+          closeBtn.title = T('Fechar', 'Close', 'Cerrar');
           closeBtn.innerHTML = '&times;';
           closeBtn.addEventListener('click', function(ev) {
             ev.preventDefault();
@@ -536,9 +556,7 @@
         return;
       }
 
-      var lang = (document.documentElement.lang || 'pt').toLowerCase();
-      var isEn = (lang.indexOf('en') === 0);
-      var isEs = (lang.indexOf('es') === 0);
+      var lang = arkLang();
       var guide = window.ARK_THEME_GUIDES(path, lang, existingGuide);
 
       if (!guide || guide.skip) return;
@@ -550,8 +568,8 @@
       box.id = 'ark-feature-guide';
       box.className = 'ark-guide-box';
       if (guide.band) box.setAttribute('data-ark-band', guide.band);
-      var badgeText = isEn ? '💡 Tips & Guide\u00a0▾' : (isEs ? '💡 Consejos y Guía\u00a0▾' : '💡 Ajuda & Dicas\u00a0▾');
-      box.innerHTML = '' + '<summary class="ark-guide-title">' + '<span>📘 ' + guide.title + '</span>' + '<span class="ark-guide-badge">' + badgeText + '</span>' + '</summary>' + '<div class="ark-guide-content">' + '<div class="ark-guide-item"><strong>📌 ' + (isEn ? 'What it is:' : (isEs ? 'Para qué sirve:' : 'Para que serve:')) + '</strong> <span>' + guide.serve + '</span></div>' + '<div class="ark-guide-item"><strong>🛠️ ' + (isEn ? 'What to do:' : (isEs ? 'Qué hacer:' : 'O que fazer:')) + '</strong> <span>' + guide.fazer + '</span></div>' + '<div class="ark-guide-item rec"><strong>💡 ' + (isEn ? 'ARK Recommendation:' : (isEs ? 'Recomendación ARK:' : 'Recomendação ARK:')) + '</strong> <span>' + guide.rec + '</span></div>' + '</div>';
+      var badgeText = T('💡 Ajuda & Dicas\u00a0▾', '💡 Tips & Guide\u00a0▾', '💡 Consejos y Guía\u00a0▾');
+      box.innerHTML = '<summary class="ark-guide-title"><span>📘 ' + guide.title + '</span><span class="ark-guide-badge">' + badgeText + '</span></summary><div class="ark-guide-content"><div class="ark-guide-item"><strong>📌 ' + T('Para que serve:', 'What it is:', 'Para qué sirve:') + '</strong> <span>' + guide.serve + '</span></div><div class="ark-guide-item"><strong>🛠️ ' + T('O que fazer:', 'What to do:', 'Qué hacer:') + '</strong> <span>' + guide.fazer + '</span></div><div class="ark-guide-item rec"><strong>💡 ' + T('Recomendação ARK:', 'ARK Recommendation:', 'Recomendación ARK:') + '</strong> <span>' + guide.rec + '</span></div></div>';
 
       if (!existingGuide) {
         var target = view.querySelector('.ark-hero-banner, .ark-action-grid, .ark-wireless-grid, .ark-iface-grid, .ark-admin-card, .ark-diag-grid, .cbi-map, h2') || view.firstChild;
@@ -575,12 +593,12 @@
           var txt = a.textContent.trim();
 
           // Startup tab icons & tooltips
-          if (txt === 'Scripts de iniciação' || txt === 'Initscripts') {
-            a.innerHTML = '<span style="margin-right:6px;">⚙️</span> Scripts de Iniciação';
-            a.title = 'Ativar, desativar, reiniciar ou parar serviços instalados no sistema';
-          } else if (txt === 'Iniciação local' || txt === 'Local Startup') {
-            a.innerHTML = '<span style="margin-right:6px;">📜</span> Iniciação Local (/etc/rc.local)';
-            a.title = 'Comandos e scripts personalizados executados na inicialização';
+          if (txt === 'Scripts de iniciação' || txt === 'Initscripts' || txt === 'Scripts de inicio') {
+            a.innerHTML = '<span style="margin-right:6px;">⚙️</span> ' + T('Scripts de Iniciação', 'Initscripts', 'Scripts de Inicio');
+            a.title = T('Ativar, desativar, reiniciar ou parar serviços instalados no sistema', 'Enable, disable, restart, or stop installed system services', 'Activar, desactivar, reiniciar o detener servicios instalados');
+          } else if (txt === 'Iniciação local' || txt === 'Local Startup' || txt === 'Inicio local') {
+            a.innerHTML = '<span style="margin-right:6px;">📜</span> ' + T('Iniciação Local (/etc/rc.local)', 'Local Startup (/etc/rc.local)', 'Inicio Local (/etc/rc.local)');
+            a.title = T('Comandos e scripts personalizados executados na inicialização', 'Custom commands and scripts executed at startup', 'Comandos y scripts personalizados ejecutados al inicio');
           }
 
           // Active tab tactile feedback if clicked again
@@ -639,133 +657,77 @@
     },
 
     translateRemainingUI: function() {
-      var lang = (document.documentElement.lang || 'pt').toLowerCase();
-      if (lang.indexOf('en') === 0) return;
+      var lang = arkLang();
+      if (lang === 'en') return;
 
-      var isEs = (lang.indexOf('es') === 0);
+      var isEs = (lang === 'es');
+      var idx = isEs ? 1 : 0;
 
-      var dict = {
-        'Save & Apply': 'Salvar e Aplicar', 'Apply unchecked': 'Aplicar sem verificar', 'Save': 'Salvar Ajustes',
-        'Reset': 'Redefinir Padrões', 'Restart': 'Reiniciar', 'Stop': 'Parar',
-        'Edit': 'Editar', 'Delete': 'Excluir', 'Remove': 'Remover',
-        'Scan': 'Escanear Redes', 'Add': 'Adicionar', 'Add new interface...': 'Adicionar Nova Interface...',
-        'New interface name...': 'Nome da nova interface...', 'Protocol of the new interface': 'Protocolo da nova interface', 'Create interface': 'Criar Interface',
-        'DHCP client': 'Cliente DHCP (Automático)', 'Static address': 'Endereço IP Estático', 'unspecified': 'Não especificado',
-        'Device': 'Dispositivo de Rede', 'Devices': 'Dispositivos de Rede', 'Global network options': 'Opções Globais de Rede',
-        'Bring up on boot': 'Iniciar na inicialização do sistema', 'Use default gateway': 'Usar gateway padrão', 'Use DNS servers advertised by peer': 'Usar servidores DNS do provedor',
-        'Use custom DNS servers': 'Usar servidores DNS personalizados', 'Override MAC address': 'Substituir endereço MAC', 'Advanced Settings': 'Configurações Avançadas',
-        'Physical Settings': 'Configurações Físicas', 'Firewall Settings': 'Configurações de Firewall', 'DHCP Server': 'Servidor DHCP',
-        'Generate archive': 'Gerar Cópia de Segurança', 'Perform reset': 'Restaurar de Fábrica', 'Upload archive...': 'Enviar Cópia...',
-        'Flash image...': 'Gravar Imagem...', 'Save mtdblock': 'Salvar Bloco MTD', 'Open list...': 'Abrir Lista...',
-        'Enable': 'Ativar', 'Disable': 'Desativar', 'Back': 'Voltar',
-        'Dismiss': 'Fechar', 'Cancel': 'Cancelar', 'Confirm': 'Confirmar',
-        'Back to overview': 'Voltar à Visão Geral', 'Applying changes': 'Aplicando alterações…', 'Configuration applied': 'Configuração aplicada!',
-        'Waiting for changes to take effect...': 'Aguardando aplicação das alterações…', 'Changes applied.': 'Alterações aplicadas com sucesso.',
-        'Roll back': 'Reverter', 'Rollback': 'Reversão de Segurança', 'Checking connectivity': 'Verificando conectividade…',
-        'Wireless Overview': 'Centro de Comando Wi-Fi', 'Associated Stations': 'Dispositivos Conectados no Wi-Fi', 'Active DHCP Leases': 'Dispositivos Conectados na Rede Local (DHCP)',
-        'Active DHCPv6 Leases': 'Dispositivos Conectados via IPv6', 'Network Utilities': 'Utilitários e Diagnósticos de Rede', 'Router Password': 'Senha do Administrador',
-        'SSH Access': 'Acesso Remoto SSH', 'SSH-Keys': 'Chaves Públicas SSH', 'General Settings': 'Configurações Gerais',
-        'Time Synchronization': 'Sincronização de Data e Hora', 'Language and Style': 'Idioma e Tema', 'Download backup': 'Baixar Cópia de Segurança',
-        'Reset to defaults': 'Restaurar Padrões de Fábrica', 'Restore backup': 'Restaurar Cópia de Segurança', 'Flash new firmware image': 'Gravar Nova Imagem de Firmware',
-        'Actions': 'Ações Principais', 'Configuration': 'Ajustes Salvos', 'Interfaces': 'Interfaces de Rede',
-        'Hostname': 'Nome do Roteador', 'Model': 'Modelo', 'Architecture': 'Processador / Arquitetura',
-        'Firmware Version': 'Versão do Sistema', 'Kernel Version': 'Versão do Kernel', 'Local Time': 'Hora Local',
-        'Uptime': 'Tempo de Atividade', 'Load Average': 'Carga da CPU', 'MAC-Address': 'Endereço MAC',
-        'Network': 'Rede', 'Signal / Noise': 'Sinal / Ruído', 'RX Rate / TX Rate': 'Download / Upload',
-        'No information available': 'Nenhum dispositivo conectado no momento.', 'Auto Refresh': 'Atualização Automática', 'Collecting data...': 'Coletando informações...',
-        'System log': 'Registros de Mensagens do Sistema', 'Kernel Log': 'Registros de Eventos do Kernel', 'Processes': 'Processos em Execução',
-        'Routing Table': 'Tabela de Rotas', 'Routing': 'Tabela de Roteamento', 'System Log': 'Registros do Sistema',
-        'Channel Analysis': 'Análise de Canais Wi-Fi', 'Realtime Graphs': 'Gráficos em Tempo Real', 'Realtime Telemetry': 'Telemetria em Tempo Real', 'WireGuard': 'VPN WireGuard',
-        'Status': 'Status', 'System': 'Sistema', 'Administration': 'Administração e Senha',
-        'Software': 'Gerenciador de Pacotes', 'Startup': 'Inicialização de Serviços', 'Scheduled Tasks': 'Tarefas Agendadas (Cron)',
-        'Mount Points': 'Pontos de Montagem', 'Attended Sysupgrade': 'Atualização Assistida', 'LED Configuration': 'Configuração de LEDs',
-        'Reboot': 'Reinicialização', 'Services': 'Serviços Adicionais', 'Wireless': 'Redes Sem Fio (Wi-Fi)',
-        'DHCP': 'Servidor DHCP', 'DNS': 'Servidor DNS', 'Firewall': 'Firewall e Segurança',
-        'Log out': 'Sair do Painel', 'Refreshing': 'Atualizando...', 'Load': 'Carga da CPU',
-        'Bandwidth': 'Largura de Banda', 'Connections': 'Sessões Ativas', 'Conexões': 'Sessões Ativas',
-        'NAT Rules': 'Regras de NAT', 'IP Sets': 'Conjuntos de IPs (IPset)', 'Sync with browser': 'Sincronizar com Navegador',
-        'Sync with NTP-Server': 'Sincronizar com Servidor NTP', 'Perform reboot': 'Reiniciar Roteador', 'Hang Up': 'Recarregar (HUP)',
-        'Terminate': 'Finalizar (TERM)', 'Kill': 'Forçar Parada (KILL)', 'System load': 'Carga do Sistema (CPU)',
-        'System Properties': 'Propriedades do Sistema', 'Enable SYN-flood protection': 'Proteção contra SYN-Flood', 'Drop invalid packets': 'Descartar pacotes inválidos',
-        'Input': 'Entrada (Input)', 'Output': 'Saída (Output)', 'Forward': 'Encaminhamento (Forward)',
-        'accept': 'Aceitar (Accept)', 'reject': 'Rejeitar (Reject)', 'drop': 'Descartar (Drop)',
-        'Firewall - Zone Settings': 'Firewall - Zonas de Segurança', 'Port Forwards': 'Redirecionamento de Portas', 'Traffic Rules': 'Regras de Tráfego',
-        'Custom Rules': 'Regras Personalizadas', 'Diagnostics': 'Diagnósticos de Rede', 'Backup / Flash Firmware': 'Backup e Firmware',
-        'DHCP and DNS': 'Servidor DHCP e DNS', 'Static Leases': 'Endereços IP Fixos (Leases Estáticos)', 'IP Address': 'Endereço IP',
-        'IP address': 'Endereço IP', 'Netmask': 'Máscara de Rede', 'Gateway': 'Gateway Padrão',
-        'DNS server': 'Servidor DNS', 'DNS servers': 'Servidores DNS', 'IPv6-Address': 'Endereço IPv6',
-        'Transfer': 'Tráfego', 'Transmit': 'Enviados (TX)', 'Receive': 'Recebidos (RX)',
-        'No password set!': 'Nenhuma senha definida!', 'There is no password set on this router. Please configure a root password to protect the web interface.': 'Não há nenhuma senha configurada neste roteador. Por favor, configure uma senha para o usuário root a fim de proteger o painel.',
-        'Go to password configuration...': 'Configurar senha de acesso…', 'JavaScript required!': 'JavaScript obrigatório!', 'You must enable JavaScript in your browser or LuCI will not work properly.': 'Você precisa habilitar o JavaScript no seu navegador para que o painel funcione corretamente.',
-        'Authorization Required': 'Autenticação Necessária', 'Please enter your username and password.': 'Por favor, digite seu usuário e senha.',
-        'Username': 'Usuário', 'Password': 'Senha', 'Log in': 'Entrar no Painel',
-        'An optional, short description for this device': 'Uma descrição breve e opcional para este dispositivo', 'Here you can configure the basic aspects of your device like its hostname or the timezone.': 'Aqui você pode configurar os aspectos básicos do seu roteador, como nome de rede (hostname) e fuso horário.',
-        'This list gives an overview over currently running system processes and their status.': 'Esta lista exibe os processos atualmente em execução na memória RAM e seus respectivos status.',
-        'Load Average is a metric that is used by Linux to keep track of system resources.': 'A carga média (Load Average) indica a demanda de processamento da CPU ao longo do tempo.'
+      // Compact [pt, es] map (es omitted when identical to pt)
+      var pairs = {
+        'Save & Apply': ['Salvar e Aplicar', 'Guardar y Aplicar'], 'Apply unchecked': ['Aplicar sem verificar', 'Aplicar sin comprobar'], 'Save': ['Salvar Ajustes', 'Guardar Ajustes'],
+        'Reset': ['Redefinir Padrões', 'Restablecer'], 'Restart': ['Reiniciar'], 'Stop': ['Parar', 'Detener'],
+        'Edit': ['Editar'], 'Delete': ['Excluir', 'Eliminar'], 'Remove': ['Remover', 'Eliminar'],
+        'Scan': ['Escanear Redes'], 'Add': ['Adicionar', 'Añadir'], 'Add new interface...': ['Adicionar Nova Interface...', 'Añadir Nueva Interfaz...'],
+        'New interface name...': ['Nome da nova interface...', 'Nombre de la nueva interfaz...'], 'Protocol of the new interface': ['Protocolo da nova interface', 'Protocolo de la nueva interfaz'], 'Create interface': ['Criar Interface', 'Crear Interfaz'],
+        'DHCP client': ['Cliente DHCP (Automático)'], 'Static address': ['Endereço IP Estático', 'Dirección IP Estática'], 'unspecified': ['Não especificado', 'No especificado'],
+        'Device': ['Dispositivo de Rede', 'Dispositivo de Red'], 'Devices': ['Dispositivos de Rede', 'Dispositivos de Red'], 'Global network options': ['Opções Globais de Rede', 'Opciones Globales de Red'],
+        'Bring up on boot': ['Iniciar na inicialização do sistema', 'Iniciar en el arranque del sistema'], 'Use default gateway': ['Usar gateway padrão', 'Usar puerta de enlace predeterminada'], 'Use DNS servers advertised by peer': ['Usar servidores DNS do provedor', 'Usar servidores DNS del proveedor'],
+        'Use custom DNS servers': ['Usar servidores DNS personalizados'], 'Override MAC address': ['Substituir endereço MAC', 'Reemplazar dirección MAC'], 'Advanced Settings': ['Configurações Avançadas', 'Configuración Avanzada'],
+        'Physical Settings': ['Configurações Físicas', 'Configuración Física'], 'Firewall Settings': ['Configurações de Firewall', 'Configuración del Cortafuegos'], 'DHCP Server': ['Servidor DHCP'],
+        'Generate archive': ['Gerar Cópia de Segurança', 'Generar Copia de Seguridad'], 'Perform reset': ['Restaurar de Fábrica', 'Restablecer de Fábrica'], 'Upload archive...': ['Enviar Cópia...', 'Subir Copia...'],
+        'Flash image...': ['Gravar Imagem...', 'Grabar Imagen...'], 'Save mtdblock': ['Salvar Bloco MTD', 'Guardar Bloque MTD'], 'Open list...': ['Abrir Lista...'],
+        'Enable': ['Ativar', 'Activar'], 'Disable': ['Desativar', 'Desactivar'], 'Back': ['Voltar', 'Volver'],
+        'Dismiss': ['Fechar', 'Cerrar'], 'Cancel': ['Cancelar'], 'Confirm': ['Confirmar'],
+        'Back to overview': ['Voltar à Visão Geral', 'Volver al Estado General'], 'Applying changes': ['Aplicando alterações…', 'Aplicando cambios…'], 'Configuration applied': ['Configuração aplicada!', '¡Configuración aplicada!'],
+        'Waiting for changes to take effect...': ['Aguardando aplicação das alterações…', 'Esperando a que se apliquen los cambios…'], 'Changes applied.': ['Alterações aplicadas com sucesso.', 'Cambios aplicados con éxito.'],
+        'Roll back': ['Reverter', 'Revertir'], 'Rollback': ['Reversão de Segurança', 'Reversión de Seguridad'], 'Checking connectivity': ['Verificando conectividade…', 'Comprobando conectividad…'],
+        'Wireless Overview': ['Centro de Comando Wi-Fi', 'Centro de Mando Wi-Fi'], 'Associated Stations': ['Dispositivos Conectados no Wi-Fi', 'Dispositivos Conectados a la Wi-Fi'], 'Active DHCP Leases': ['Dispositivos Conectados na Rede Local (DHCP)', 'Dispositivos Conectados en Red Local (DHCP)'],
+        'Active DHCPv6 Leases': ['Dispositivos Conectados via IPv6', 'Dispositivos Conectados mediante IPv6'], 'Network Utilities': ['Utilitários e Diagnósticos de Rede', 'Utilidades y Diagnósticos de Red'], 'Router Password': ['Senha do Administrador', 'Contraseña del Administrador'],
+        'SSH Access': ['Acesso Remoto SSH', 'Acceso Remoto SSH'], 'SSH-Keys': ['Chaves Públicas SSH', 'Claves Públicas SSH'], 'General Settings': ['Configurações Gerais', 'Configuración General'],
+        'Time Synchronization': ['Sincronização de Data e Hora', 'Sincronización de Fecha y Hora'], 'Language and Style': ['Idioma e Tema', 'Idioma y Tema'], 'Download backup': ['Baixar Cópia de Segurança', 'Descargar Copia de Seguridad'],
+        'Reset to defaults': ['Restaurar Padrões de Fábrica', 'Restablecer Valores de Fábrica'], 'Restore backup': ['Restaurar Cópia de Segurança', 'Restaurar Copia de Seguridad'], 'Flash new firmware image': ['Gravar Nova Imagem de Firmware', 'Grabar Nueva Imagen de Firmware'],
+        'Actions': ['Ações Principais', 'Acciones Principales'], 'Configuration': ['Ajustes Salvos', 'Ajustes Guardados'], 'Interfaces': ['Interfaces de Rede', 'Interfaces de Red'],
+        'Hostname': ['Nome do Roteador', 'Nombre del Router'], 'Model': ['Modelo'], 'Architecture': ['Processador / Arquitetura', 'Procesador / Arquitectura'],
+        'Firmware Version': ['Versão do Sistema', 'Versión del Sistema'], 'Kernel Version': ['Versão do Kernel', 'Versión del Kernel'], 'Local Time': ['Hora Local'],
+        'Uptime': ['Tempo de Atividade', 'Tiempo de Actividad'], 'Load Average': ['Carga da CPU', 'Carga de la CPU'], 'MAC-Address': ['Endereço MAC', 'Dirección MAC'],
+        'Network': ['Rede', 'Red'], 'Signal / Noise': ['Sinal / Ruído', 'Señal / Ruido'], 'RX Rate / TX Rate': ['Download / Upload', 'Descarga / Subida'],
+        'No information available': ['Nenhum dispositivo conectado no momento.', 'No hay dispositivos conectados en este momento.'], 'Auto Refresh': ['Atualização Automática', 'Actualización Automática'], 'Collecting data...': ['Coletando informações...', 'Recopilando información...'],
+        'System log': ['Registros de Mensagens do Sistema', 'Registros de Mensajes del Sistema'], 'Kernel Log': ['Registros de Eventos do Kernel', 'Registros de Eventos del Kernel'], 'Processes': ['Processos em Execução', 'Procesos en Ejecución'],
+        'Routing Table': ['Tabela de Rotas', 'Tabla de Enrutamiento'], 'Routing': ['Tabela de Roteamento', 'Tabla de Enrutamiento'], 'System Log': ['Registros do Sistema', 'Registros del Sistema'],
+        'Channel Analysis': ['Análise de Canais Wi-Fi', 'Análisis de Canales Wi-Fi'], 'Realtime Graphs': ['Gráficos em Tempo Real', 'Gráficos en Tiempo Real'], 'Realtime Telemetry': ['Telemetria em Tempo Real', 'Telemetría en Tiempo Real'], 'WireGuard': ['VPN WireGuard'],
+        'Status': ['Status', 'Estado'], 'System': ['Sistema'], 'Administration': ['Administração e Senha', 'Administración y Contraseña'],
+        'Software': ['Gerenciador de Pacotes', 'Gestor de Paquetes'], 'Startup': ['Inicialização de Serviços', 'Inicio de Servicios'], 'Scheduled Tasks': ['Tarefas Agendadas (Cron)', 'Tareas Programadas (Cron)'],
+        'Mount Points': ['Pontos de Montagem', 'Puntos de Montaje'], 'Attended Sysupgrade': ['Atualização Assistida', 'Actualización Asistida'], 'LED Configuration': ['Configuração de LEDs', 'Configuración de LEDs'],
+        'Reboot': ['Reinicialização', 'Reinicio del Sistema'], 'Services': ['Serviços Adicionais', 'Servicios Adicionales'], 'Wireless': ['Redes Sem Fio (Wi-Fi)', 'Redes Inalámbricas (Wi-Fi)'],
+        'DHCP': ['Servidor DHCP'], 'DNS': ['Servidor DNS'], 'Firewall': ['Firewall e Segurança', 'Cortafuegos y Seguridad'],
+        'Log out': ['Sair do Painel', 'Cerrar Sesión'], 'Refreshing': ['Atualizando...', 'Actualizando...'], 'Load': ['Carga da CPU', 'Carga de CPU'],
+        'Bandwidth': ['Largura de Banda', 'Ancho de Banda'], 'Connections': ['Sessões Ativas', 'Conexiones Activas'], 'Conexões': ['Sessões Ativas', 'Conexiones Activas'],
+        'NAT Rules': ['Regras de NAT', 'Reglas de NAT'], 'IP Sets': ['Conjuntos de IPs (IPset)', 'Conjuntos de IP (IPset)'], 'Sync with browser': ['Sincronizar com Navegador', 'Sincronizar con el Navegador'],
+        'Sync with NTP-Server': ['Sincronizar com Servidor NTP', 'Sincronizar con Servidor NTP'], 'Perform reboot': ['Reiniciar Roteador', 'Reiniciar Router'], 'Hang Up': ['Recarregar (HUP)', 'Recargar (HUP)'],
+        'Terminate': ['Finalizar (TERM)'], 'Kill': ['Forçar Parada (KILL)', 'Forzar Parada (KILL)'], 'System load': ['Carga do Sistema (CPU)', 'Carga del Sistema (CPU)'],
+        'System Properties': ['Propriedades do Sistema', 'Propiedades del Sistema'], 'Enable SYN-flood protection': ['Proteção contra SYN-Flood', 'Protección contra ataques SYN-Flood'], 'Drop invalid packets': ['Descartar pacotes inválidos', 'Descartar paquetes inválidos'],
+        'Input': ['Entrada (Input)'], 'Output': ['Saída (Output)', 'Salida (Output)'], 'Forward': ['Encaminhamento (Forward)', 'Reenvío (Forward)'],
+        'accept': ['Aceitar (Accept)', 'Aceptar (Accept)'], 'reject': ['Rejeitar (Reject)', 'Rechazar (Reject)'], 'drop': ['Descartar (Drop)'],
+        'Firewall - Zone Settings': ['Firewall - Zonas de Segurança', 'Cortafuegos - Zonas de Seguridad'], 'Port Forwards': ['Redirecionamento de Portas', 'Reenvío de Puertos'], 'Traffic Rules': ['Regras de Tráfego', 'Reglas de Tráfico'],
+        'Custom Rules': ['Regras Personalizadas', 'Reglas Personalizadas'], 'Diagnostics': ['Diagnósticos de Rede', 'Diagnósticos de Red'], 'Backup / Flash Firmware': ['Backup e Firmware', 'Copia de Seguridad y Firmware'],
+        'DHCP and DNS': ['Servidor DHCP e DNS', 'Servidor DHCP y DNS'], 'Static Leases': ['Endereços IP Fixos (Leases Estáticos)', 'Direcciones IP Fijas (Leases Estáticos)'], 'IP Address': ['Endereço IP', 'Dirección IP'],
+        'IP address': ['Endereço IP', 'Dirección IP'], 'Netmask': ['Máscara de Rede', 'Máscara de Red'], 'Gateway': ['Gateway Padrão', 'Puerta de Enlace Predeterminada'],
+        'DNS server': ['Servidor DNS'], 'DNS servers': ['Servidores DNS'], 'IPv6-Address': ['Endereço IPv6', 'Dirección IPv6'],
+        'Transfer': ['Tráfego', 'Tráfico'], 'Transmit': ['Enviados (TX)', 'Transmitidos (TX)'], 'Receive': ['Recebidos (RX)', 'Recibidos (RX)'],
+        'No password set!': ['Nenhuma senha definida!', '¡Ninguna contraseña configurada!'], 'There is no password set on this router. Please configure a root password to protect the web interface.': ['Não há nenhuma senha configurada neste roteador. Por favor, configure uma senha para o usuário root a fim de proteger o painel.', 'No hay contraseña configurada en este router. Por favor configure una contraseña para el usuario root para proteger la interfaz web.'],
+        'Go to password configuration...': ['Configurar senha de acesso…', 'Configurar contraseña de acceso…'], 'JavaScript required!': ['JavaScript obrigatório!', '¡JavaScript requerido!'], 'You must enable JavaScript in your browser or LuCI will not work properly.': ['Você precisa habilitar o JavaScript no seu navegador para que o painel funcione corretamente.', 'Debe habilitar JavaScript en su navegador para que LuCI funcione correctamente.'],
+        'Authorization Required': ['Autenticação Necessária', 'Autenticación Requerida'], 'Please enter your username and password.': ['Por favor, digite seu usuário e senha.', 'Por favor ingrese su usuario y contraseña.'],
+        'Username': ['Usuário', 'Usuario'], 'Password': ['Senha', 'Contraseña'], 'Log in': ['Entrar no Painel', 'Entrar al Panel'],
+        'An optional, short description for this device': ['Uma descrição breve e opcional para este dispositivo', 'Una descripción breve y opcional para este dispositivo'], 'Here you can configure the basic aspects of your device like its hostname or the timezone.': ['Aqui você pode configurar os aspectos básicos do seu roteador, como nome de rede (hostname) e fuso horário.', 'Aquí puede configurar los aspectos básicos de su dispositivo como su nombre de host o la zona horaria.'],
+        'This list gives an overview over currently running system processes and their status.': ['Esta lista exibe os processos atualmente em execução na memória RAM e seus respectivos status.', 'Esta lista muestra los procesos que se están ejecutando actualmente en la memoria RAM y su estado.'],
+        'Load Average is a metric that is used by Linux to keep track of system resources.': ['A carga média (Load Average) indica a demanda de processamento da CPU ao longo do tempo.', 'La carga promedio (Load Average) es una métrica utilizada para monitorear el uso de la CPU a lo largo del tiempo.']
       };
 
-      var dictEs = {
-        'Save & Apply': 'Guardar y Aplicar', 'Apply unchecked': 'Aplicar sin comprobar', 'Save': 'Guardar Ajustes',
-        'Reset': 'Restablecer', 'Restart': 'Reiniciar', 'Stop': 'Detener',
-        'Edit': 'Editar', 'Delete': 'Eliminar', 'Remove': 'Eliminar',
-        'Scan': 'Escanear Redes', 'Add': 'Añadir', 'Add new interface...': 'Añadir Nueva Interfaz...',
-        'New interface name...': 'Nombre de la nueva interfaz...', 'Protocol of the new interface': 'Protocolo de la nueva interfaz',
-        'Create interface': 'Crear Interfaz', 'DHCP client': 'Cliente DHCP (Automático)', 'Static address': 'Dirección IP Estática',
-        'unspecified': 'No especificado', 'Device': 'Dispositivo de Red', 'Devices': 'Dispositivos de Red',
-        'Global network options': 'Opciones Globales de Red', 'Bring up on boot': 'Iniciar en el arranque del sistema', 'Use default gateway': 'Usar puerta de enlace predeterminada',
-        'Use DNS servers advertised by peer': 'Usar servidores DNS del proveedor', 'Use custom DNS servers': 'Usar servidores DNS personalizados',
-        'Override MAC address': 'Reemplazar dirección MAC', 'Advanced Settings': 'Configuración Avanzada', 'Physical Settings': 'Configuración Física',
-        'Firewall Settings': 'Configuración del Cortafuegos', 'DHCP Server': 'Servidor DHCP', 'Generate archive': 'Generar Copia de Seguridad',
-        'Perform reset': 'Restablecer de Fábrica', 'Upload archive...': 'Subir Copia...', 'Flash image...': 'Grabar Imagen...',
-        'Save mtdblock': 'Guardar Bloque MTD', 'Open list...': 'Abrir Lista...', 'Enable': 'Activar',
-        'Disable': 'Desactivar', 'Back': 'Volver', 'Dismiss': 'Cerrar',
-        'Cancel': 'Cancelar', 'Confirm': 'Confirmar', 'Back to overview': 'Volver al Estado General',
-        'Applying changes': 'Aplicando cambios…', 'Configuration applied': '¡Configuración aplicada!', 'Waiting for changes to take effect...': 'Esperando a que se apliquen los cambios…',
-        'Changes applied.': 'Cambios aplicados con éxito.', 'Roll back': 'Revertir', 'Rollback': 'Reversión de Seguridad',
-        'Checking connectivity': 'Comprobando conectividad…', 'Wireless Overview': 'Centro de Mando Wi-Fi', 'Associated Stations': 'Dispositivos Conectados a la Wi-Fi',
-        'Active DHCP Leases': 'Dispositivos Conectados en Red Local (DHCP)', 'Active DHCPv6 Leases': 'Dispositivos Conectados mediante IPv6',
-        'Network Utilities': 'Utilidades y Diagnósticos de Red', 'Router Password': 'Contraseña del Administrador', 'SSH Access': 'Acceso Remoto SSH',
-        'SSH-Keys': 'Claves Públicas SSH', 'General Settings': 'Configuración General', 'Time Synchronization': 'Sincronización de Fecha y Hora',
-        'Language and Style': 'Idioma y Tema', 'Download backup': 'Descargar Copia de Seguridad', 'Reset to defaults': 'Restablecer Valores de Fábrica',
-        'Restore backup': 'Restaurar Copia de Seguridad', 'Flash new firmware image': 'Grabar Nueva Imagen de Firmware', 'Actions': 'Acciones Principales',
-        'Configuration': 'Ajustes Guardados', 'Interfaces': 'Interfaces de Red', 'Hostname': 'Nombre del Router',
-        'Model': 'Modelo', 'Architecture': 'Procesador / Arquitectura', 'Firmware Version': 'Versión del Sistema',
-        'Kernel Version': 'Versión del Kernel', 'Local Time': 'Hora Local', 'Uptime': 'Tiempo de Actividad',
-        'Load Average': 'Carga de la CPU', 'MAC-Address': 'Dirección MAC', 'Network': 'Red',
-        'Signal / Noise': 'Señal / Ruido', 'RX Rate / TX Rate': 'Descarga / Subida', 'No information available': 'No hay dispositivos conectados en este momento.',
-        'Auto Refresh': 'Actualización Automática', 'Collecting data...': 'Recopilando información...', 'System log': 'Registros de Mensajes del Sistema',
-        'Kernel Log': 'Registros de Eventos del Kernel', 'Processes': 'Procesos en Ejecución', 'Routing Table': 'Tabla de Enrutamiento',
-        'Routing': 'Tabla de Enrutamiento', 'System Log': 'Registros del Sistema', 'Channel Analysis': 'Análisis de Canales Wi-Fi',
-        'Realtime Graphs': 'Gráficos en Tiempo Real', 'Realtime Telemetry': 'Telemetría en Tiempo Real', 'WireGuard': 'VPN WireGuard', 'Status': 'Estado',
-        'System': 'Sistema', 'Administration': 'Administración y Contraseña', 'Software': 'Gestor de Paquetes',
-        'Startup': 'Inicio de Servicios', 'Scheduled Tasks': 'Tareas Programadas (Cron)', 'Mount Points': 'Puntos de Montaje',
-        'Attended Sysupgrade': 'Actualización Asistida', 'LED Configuration': 'Configuración de LEDs', 'Reboot': 'Reinicio del Sistema',
-        'Services': 'Servicios Adicionales', 'Wireless': 'Redes Inalámbricas (Wi-Fi)', 'DHCP': 'Servidor DHCP',
-        'DNS': 'Servidor DNS', 'Firewall': 'Cortafuegos y Seguridad', 'Log out': 'Cerrar Sesión',
-        'Refreshing': 'Actualizando...', 'Load': 'Carga de CPU', 'Bandwidth': 'Ancho de Banda',
-        'Connections': 'Conexiones Activas', 'Conexões': 'Conexiones Activas', 'NAT Rules': 'Regras de NAT',
-        'IP Sets': 'Conjuntos de IP (IPset)', 'Sync with browser': 'Sincronizar con el Navegador', 'Sync with NTP-Server': 'Sincronizar con Servidor NTP',
-        'Perform reboot': 'Reiniciar Router', 'Hang Up': 'Recargar (HUP)', 'Terminate': 'Finalizar (TERM)',
-        'Kill': 'Forzar Parada (KILL)', 'System load': 'Carga del Sistema (CPU)', 'System Properties': 'Propiedades del Sistema',
-        'Enable SYN-flood protection': 'Protección contra ataques SYN-Flood', 'Drop invalid packets': 'Descartar paquetes inválidos',
-        'Input': 'Entrada (Input)', 'Output': 'Salida (Output)', 'Forward': 'Reenvío (Forward)',
-        'accept': 'Aceptar (Accept)', 'reject': 'Rechazar (Reject)', 'drop': 'Descartar (Drop)',
-        'Firewall - Zone Settings': 'Cortafuegos - Zonas de Seguridad', 'Port Forwards': 'Reenvío de Puertos', 'Traffic Rules': 'Reglas de Tráfico',
-        'Custom Rules': 'Reglas Personalizadas', 'Diagnostics': 'Diagnósticos de Red', 'Backup / Flash Firmware': 'Copia de Seguridad y Firmware',
-        'DHCP and DNS': 'Servidor DHCP y DNS', 'Static Leases': 'Direcciones IP Fijas (Leases Estáticos)', 'IP Address': 'Dirección IP',
-        'IP address': 'Dirección IP', 'Netmask': 'Máscara de Red', 'Gateway': 'Puerta de Enlace Predeterminada',
-        'DNS server': 'Servidor DNS', 'DNS servers': 'Servidores DNS', 'IPv6-Address': 'Dirección IPv6',
-        'Transfer': 'Tráfico', 'Transmit': 'Transmitidos (TX)', 'Receive': 'Recibidos (RX)',
-        'No password set!': '¡Ninguna contraseña configurada!', 'There is no password set on this router. Please configure a root password to protect the web interface.': 'No hay contraseña configurada en este router. Por favor configure una contraseña para el usuario root para proteger la interfaz web.',
-        'Go to password configuration...': 'Configurar contraseña de acceso…', 'JavaScript required!': '¡JavaScript requerido!', 'You must enable JavaScript in your browser or LuCI will not work properly.': 'Debe habilitar JavaScript en su navegador para que LuCI funcione correctamente.',
-        'Authorization Required': 'Autenticación Requerida', 'Please enter your username and password.': 'Por favor ingrese su usuario y contraseña.',
-        'Username': 'Usuario', 'Password': 'Contraseña', 'Log in': 'Entrar al Panel',
-        'An optional, short description for this device': 'Una descripción breve y opcional para este dispositivo', 'Here you can configure the basic aspects of your device like its hostname or the timezone.': 'Aquí puede configurar los aspectos básicos de su dispositivo como su nombre de host o la zona horaria.',
-        'This list gives an overview over currently running system processes and their status.': 'Esta lista muestra los procesos que se están ejecutando actualmente en la memoria RAM y su estado.',
-        'Load Average is a metric that is used by Linux to keep track of system resources.': 'La carga promedio (Load Average) es una métrica utilizada para monitorear el uso de la CPU a lo largo del tiempo.'
-      };
-
-      var activeDict = isEs ? dictEs : dict;
+      var activeDict = {};
+      for (var pk in pairs) {
+        activeDict[pk] = pairs[pk][idx] || pairs[pk][0];
+      }
 
       // 1. Sidebar & Menu Navigation Links
       var navLinks = document.querySelectorAll('#topmenu a, .ark-sidebar-nav a, .nav > li > a, .dropdown-menu > li > a');
@@ -884,7 +846,7 @@
             banner.style.justifyContent = 'space-between';
             banner.style.gap = '12px';
             banner.style.flexWrap = 'wrap';
-            banner.innerHTML = '' + '<div>' + '<strong>⚠️ Atenção: Nenhuma instância configurada nesta seção!</strong><br>' + '<span style="font-size:12.5px;">Se você apagou por engano, você pode recuperar os dados originais salvos no roteador antes de salvar:</span>' + '</div>' + '<button type="button" class="btn btn-primary" style="padding:6px 14px;font-weight:600;">' + '↩️ Desfazer e Restaurar' + '</button>';
+            banner.innerHTML = '<div><strong>' + T('⚠️ Atenção: Nenhuma instância configurada nesta seção!', '⚠️ Warning: No instance configured in this section!', '⚠️ Atención: ¡No hay ninguna instancia configurada en esta sección!') + '</strong><br><span style="font-size:12.5px;">' + T('Se você apagou por engano, você pode recuperar os dados originais salvos no roteador antes de salvar:', 'If you deleted it by mistake, you can restore the original saved configuration before applying:', 'Si lo eliminó por error, puede restaurar los datos originales guardados antes de aplicar:') + '</span></div><button type="button" class="btn btn-primary" style="padding:6px 14px;font-weight:600;">' + T('↩️ Desfazer e Restaurar', '↩️ Undo & Restore', '↩️ Deshacer y Restaurar') + '</button>';
             banner.querySelector('button').addEventListener('click', function() {
               var resetBtn = document.querySelector('.cbi-button-reset, input[name*="reset"], button[name*="reset"]');
               if (resetBtn) {
@@ -942,11 +904,12 @@
           parent.insertBefore(wrap, input);
           wrap.appendChild(input);
 
+          var pwdLbl = T('Mostrar / Ocultar Senha', 'Show / Hide Password', 'Mostrar / Ocultar Contraseña');
           var toggle = document.createElement('button');
           toggle.type = 'button';
           toggle.className = 'ark-pwd-toggle';
-          toggle.title = 'Mostrar / Ocultar Senha';
-          toggle.setAttribute('aria-label', 'Mostrar / Ocultar Senha');
+          toggle.title = pwdLbl;
+          toggle.setAttribute('aria-label', pwdLbl);
           toggle.innerHTML = '👁️';
           toggle.tabIndex = -1;
 
@@ -969,16 +932,12 @@
 
         if (isPrimary && !document.querySelector('.ark-pwd-meter')) {
           firstProcessed = true;
-          var lang = (document.documentElement.lang || 'pt').toLowerCase();
-          var isEn = (lang.indexOf('en') === 0);
-          var isEs = (lang.indexOf('es') === 0);
-
-          var lblRule = isEn ? 'Minimum 4 Characters' : (isEs ? 'Mínimo 4 Caracteres' : 'Mínimo 4 Caracteres');
-          var lblPrompt = isEn ? 'Password Strength: Enter new password (min. 4 characters)' : (isEs ? 'Fuerza de la Contraseña: Ingrese su nueva contraseña (mín. 4 caracteres)' : 'Força da Senha: Mínimo de 4 caracteres');
+          var lblRule = T('Mínimo 4 Caracteres', 'Minimum 4 Characters');
+          var lblPrompt = T('Força da Senha: Mínimo de 4 caracteres', 'Password Strength: min. 4 characters', 'Fuerza de Contraseña: mín. 4 caracteres');
 
           var meter = document.createElement('div');
           meter.className = 'ark-pwd-meter';
-          meter.innerHTML = '' + '<div class="ark-meter-bar"><div class="ark-meter-fill"></div></div>' + '<div class="ark-meter-label"><span class="ark-meter-text">' + lblPrompt + '</span></div>' + '<div class="ark-meter-rules">' + '<span class="rule-len">' + lblRule + '</span>' + '</div>';
+          meter.innerHTML = '<div class="ark-meter-bar"><div class="ark-meter-fill"></div></div><div class="ark-meter-label"><span class="ark-meter-text">' + lblPrompt + '</span></div><div class="ark-meter-rules"><span class="rule-len">' + lblRule + '</span></div>';
 
           var fieldContainer = input.closest('.cbi-value-field') || input.parentElement;
           if (fieldContainer) {
@@ -1003,24 +962,24 @@
             if (val.length < 4) {
               fill.style.width = '25%';
               fill.className = 'ark-meter-fill weak';
-              text.textContent = isEn ? 'Too short (minimum 4 characters required)' : (isEs ? 'Demasiado corta (mínimo 4 caracteres requeridos)' : 'Muito curta (mínimo de 4 caracteres exigido)');
+              text.textContent = T('Muito curta (mínimo 4 caracteres)', 'Too short (min. 4 characters)', 'Muy corta (mín. 4 caracteres)');
               rLen.classList.remove('ok');
-              input.setCustomValidity(isEn ? 'Password must have at least 4 characters.' : (isEs ? 'La contraseña debe tener al menos 4 caracteres.' : 'A senha deve ter no mínimo 4 caracteres.'));
+              input.setCustomValidity(T('A senha deve ter no mínimo 4 caracteres.', 'Password must have at least 4 characters.', 'La contraseña debe tener al menos 4 caracteres.'));
             } else {
               rLen.classList.add('ok');
               input.setCustomValidity('');
               if (val.length < 6) {
                 fill.style.width = '50%';
                 fill.className = 'ark-meter-fill medium';
-                text.textContent = isEn ? 'Password OK (minimum met)' : (isEs ? 'Contraseña válida (requisito cumplido)' : 'Senha válida (mínimo de 4 caracteres atingido)');
+                text.textContent = T('Senha válida (mínimo atingido)', 'Password OK (minimum met)', 'Contraseña válida (mínimo cumplido)');
               } else if (val.length < 8) {
                 fill.style.width = '75%';
                 fill.className = 'ark-meter-fill good';
-                text.textContent = isEn ? 'Strength: Good' : (isEs ? 'Fuerza: Buena' : 'Força: Boa');
+                text.textContent = T('Força: Boa', 'Strength: Good', 'Fuerza: Buena');
               } else {
                 fill.style.width = '100%';
                 fill.className = 'ark-meter-fill strong';
-                text.textContent = isEn ? 'Strength: Strong 🛡️' : (isEs ? 'Fuerza: Fuerte 🛡️' : 'Força: Forte 🛡️');
+                text.textContent = T('Força: Forte 🛡️', 'Strength: Strong 🛡️', 'Fuerza: Fuerte 🛡️');
               }
             }
           });
@@ -1047,9 +1006,11 @@
 
         tbl.setAttribute('data-ark-filtered', 'true');
 
+        var itemsLbl = T(' itens', ' items', ' elementos');
+        var ofLbl = T(' de ', ' of ');
         var filterBar = document.createElement('div');
         filterBar.className = 'ark-table-search-bar';
-        filterBar.innerHTML = '' + '<span class="ark-search-icon">🔍</span>' + '<input type="text" class="ark-search-input" placeholder="Filtrar nesta lista em tempo real..." />' + '<span class="ark-search-count">' + rows.length + ' itens</span>';
+        filterBar.innerHTML = '<span class="ark-search-icon">🔍</span><input type="text" class="ark-search-input" placeholder="' + T('Filtrar lista...', 'Filter list...', 'Filtrar lista...') + '" /><span class="ark-search-count">' + rows.length + itemsLbl + '</span>';
 
         tbl.parentNode.insertBefore(filterBar, tbl);
 
@@ -1069,11 +1030,11 @@
             }
           });
           if (visible === 0 && query) {
-            searchCount.textContent = 'Nenhum resultado';
+            searchCount.textContent = T('Nenhum resultado', 'No results', 'Sin resultados');
             searchCount.style.color = '#f87171';
           } else {
             searchCount.style.color = '';
-            searchCount.textContent = query ? (visible + ' de ' + rows.length + ' itens') : (rows.length + ' itens');
+            searchCount.textContent = query ? (visible + ofLbl + rows.length + itemsLbl) : (rows.length + itemsLbl);
           }
         });
       });
@@ -1085,15 +1046,17 @@
         if (rawContent && rawContent.length > 200) {
           logEl.setAttribute('data-ark-enhanced', 'true');
 
+          var copyLbl = T('📋 Copiar Log', '📋 Copy Log');
+          var dlLbl = T('📥 Baixar (.txt)', '📥 Download (.txt)', '📥 Descargar (.txt)');
+          var linesLbl = T(' linhas', ' lines', ' líneas');
+          var logOfLbl = T(' de ', ' of ');
+          var copyErrLbl = T('❌ Erro ao copiar', '❌ Copy failed', '❌ Error al copiar');
+
           var logActions = document.createElement('div');
           logActions.className = 'ark-log-header-bar';
-          logActions.style.display = 'flex';
-          logActions.style.flexWrap = 'wrap';
-          logActions.style.gap = '10px';
-          logActions.style.alignItems = 'center';
-          logActions.style.marginBottom = '12px';
+          logActions.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px;';
 
-          logActions.innerHTML = '' + '<div class="ark-table-search-bar" style="margin-bottom: 0; flex: 1; min-width: 260px;">' + '<span class="ark-search-icon">🔍</span>' + '<input type="text" class="ark-search-input ark-log-filter" placeholder="Filtrar mensagens de log em tempo real..." />' + '<span class="ark-search-count ark-log-counter"></span>' + '</div>' + '<div class="ark-log-btn-group" style="display: flex; gap: 8px;">' + '<button type="button" class="cbi-button cbi-button-neutral ark-copy-log-btn" style="display:inline-flex;align-items:center;gap:6px;">📋 Copiar Log</button>' + '<button type="button" class="cbi-button cbi-button-action ark-download-log-btn" style="display:inline-flex;align-items:center;gap:6px;">📥 Baixar (.txt)</button>' + '</div>';
+          logActions.innerHTML = '<div class="ark-table-search-bar" style="margin-bottom:0;flex:1;min-width:260px;"><span class="ark-search-icon">🔍</span><input type="text" class="ark-search-input ark-log-filter" placeholder="' + T('Filtrar log em tempo real...', 'Filter log in real time...', 'Filtrar registro en tiempo real...') + '" /><span class="ark-search-count ark-log-counter"></span></div><div class="ark-log-btn-group" style="display:flex;gap:8px;"><button type="button" class="cbi-button cbi-button-neutral ark-copy-log-btn" style="display:inline-flex;align-items:center;gap:6px;">' + copyLbl + '</button><button type="button" class="cbi-button cbi-button-action ark-download-log-btn" style="display:inline-flex;align-items:center;gap:6px;">' + dlLbl + '</button></div>';
 
           logEl.parentNode.insertBefore(logActions, logEl);
 
@@ -1103,7 +1066,7 @@
           var copyBtn = logActions.querySelector('.ark-copy-log-btn');
           var dlBtn = logActions.querySelector('.ark-download-log-btn');
 
-          if (logCounter) logCounter.textContent = rawLogLines.length + ' linhas';
+          if (logCounter) logCounter.textContent = rawLogLines.length + linesLbl;
 
           function setLogText(text) {
             if (logEl.value !== undefined) {
@@ -1121,13 +1084,13 @@
             var q = logInput.value.toLowerCase().trim();
             if (!q) {
               setLogText(rawLogLines.join('\n'));
-              if (logCounter) logCounter.textContent = rawLogLines.length + ' linhas';
+              if (logCounter) logCounter.textContent = rawLogLines.length + linesLbl;
             } else {
               var filtered = rawLogLines.filter(function(line) {
                 return line.toLowerCase().indexOf(q) !== -1;
               });
               setLogText(filtered.join('\n'));
-              if (logCounter) logCounter.textContent = filtered.length + ' de ' + rawLogLines.length;
+              if (logCounter) logCounter.textContent = filtered.length + logOfLbl + rawLogLines.length;
             }
           });
 
@@ -1162,21 +1125,21 @@
                 if (success) {
                   showCopiedFeedback();
                 } else {
-                  copyBtn.textContent = '❌ Erro ao copiar';
-                  setTimeout(function() { copyBtn.textContent = '📋 Copiar Log'; }, 2500);
+                  copyBtn.textContent = copyErrLbl;
+                  setTimeout(function() { copyBtn.textContent = copyLbl; }, 2500);
                 }
               } catch (err) {
-                copyBtn.textContent = '❌ Erro ao copiar';
-                setTimeout(function() { copyBtn.textContent = '📋 Copiar Log'; }, 2500);
+                copyBtn.textContent = copyErrLbl;
+                setTimeout(function() { copyBtn.textContent = copyLbl; }, 2500);
               }
             }
 
             function showCopiedFeedback() {
-              copyBtn.textContent = '✅ Copiado!';
+              copyBtn.textContent = T('✅ Copiado!', '✅ Copied!', '✅ ¡Copiado!');
               copyBtn.style.background = '#10b981';
               copyBtn.style.color = '#fff';
               setTimeout(function() {
-                copyBtn.textContent = '📋 Copiar Log';
+                copyBtn.textContent = copyLbl;
                 copyBtn.style.background = '';
                 copyBtn.style.color = '';
               }, 2000);
@@ -1205,9 +1168,9 @@
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
 
-            dlBtn.textContent = '✅ Baixando...';
+            dlBtn.textContent = T('✅ Baixando...', '✅ Downloading...', '✅ Descargando...');
             setTimeout(function() {
-              dlBtn.textContent = '📥 Baixar (.txt)';
+              dlBtn.textContent = dlLbl;
             }, 2000);
           });
         }
@@ -1232,14 +1195,18 @@
             e.stopImmediatePropagation();
 
             self.showSafetyDialog({
-              title: 'Confirmar Reinicialização do Sistema',
+              title: T('Confirmar Reinicialização', 'Confirm System Reboot', 'Confirmar Reinicio'),
               icon: '🔄',
               type: 'warning',
-              message: 'Tem certeza de que deseja reiniciar o roteador ARK?<br><br>' + '<strong>Impacto no serviço:</strong><br>' + '• Todas as conexões Wi-Fi e cabeadas serão interrompidas temporariamente.<br>' + '• Downloads, chamadas e jogos em andamento serão desconectados.<br>' + '• ⏱️ <em>Tempo estimado para retorno: cerca de 60 a 75 segundos.</em>',
-              confirmText: 'Sim, Reiniciar Agora',
+              message: T('Deseja reiniciar o roteador ARK?', 'Reboot the ARK router now?', '¿Desea reiniciar el router ARK?') + '<br><br>• ' + T('Conexões Wi-Fi e cabeadas cairão temporariamente.', 'Wi-Fi and wired connections will drop briefly.', 'Las conexiones Wi-Fi y por cable se interrumpirán brevemente.') + '<br>• ⏱️ <em>' + T('Retorno estimado: 60–75s.', 'Estimated return: 60–75s.', 'Retorno estimado: 60–75s.') + '</em>',
+              confirmText: T('Reiniciar Agora', 'Reboot Now', 'Reiniciar Ahora'),
               onConfirm: function() {
                 btn.setAttribute('data-confirmed', 'true');
-                self.showCountdownScreen('Reiniciando o Roteador...', 75, 'Aguarde enquanto os serviços são restabelecidos. O painel será recarregado automaticamente.');
+                self.showCountdownScreen(
+                  T('Reiniciando o Roteador...', 'Rebooting Router...', 'Reiniciando el Router...'),
+                  75,
+                  T('Aguarde o reinício dos serviços. O painel recarregará automaticamente.', 'Please wait while services restart. The dashboard will reload automatically.', 'Espere mientras se reinician los servicios. El panel se recargará automáticamente.')
+                );
                 btn.click();
               }
             });
@@ -1262,14 +1229,18 @@
             e.stopImmediatePropagation();
 
             self.showSafetyDialog({
-              title: 'Restaurar Configurações de Fábrica?',
+              title: T('Restaurar Padrões de Fábrica?', 'Perform Factory Reset?', '¿Restablecer de Fábrica?'),
               icon: '⚠️',
               type: 'danger',
-              message: '<strong style="color:#ef4444;">ATENÇÃO: ESTA AÇÃO É IRREVERSÍVEL!</strong><br><br>' + 'Todas as personalizações, senhas, redes Wi-Fi e regras serão apagadas e substituídas pelo padrão de fábrica.<br><br>' + '• O IP voltará para o padrão (192.168.1.1 ou 192.168.12.1).<br>' + '• ⏱️ <em>Tempo estimado: cerca de 2 minutos.</em>',
-              confirmText: 'Apagar Tudo e Restaurar',
+              message: '<strong style="color:#ef4444;">' + T('AÇÃO IRREVERSÍVEL!', 'IRREVERSIBLE ACTION!', '¡ACCIÓN IRREVERSIBLE!') + '</strong><br><br>' + T('Todas as senhas, redes Wi-Fi e regras serão apagadas.', 'All passwords, Wi-Fi networks, and rules will be erased.', 'Se borrarán todas las contraseñas, redes Wi-Fi y reglas.') + '<br>• ' + T('IP padrão: 192.168.1.1 ou 192.168.12.1.', 'Default IP: 192.168.1.1 or 192.168.12.1.', 'IP predeterminada: 192.168.1.1 o 192.168.12.1.') + '<br>• ⏱️ <em>' + T('Tempo estimado: ~2 min.', 'Estimated time: ~2 min.', 'Tiempo estimado: ~2 min.') + '</em>',
+              confirmText: T('Apagar Tudo e Restaurar', 'Erase All & Reset', 'Borrar Todo y Restablecer'),
               onConfirm: function() {
                 btn.setAttribute('data-confirmed', 'true');
-                self.showCountdownScreen('Restaurando Padrões de Fábrica...', 120, 'Não desligue o equipamento da tomada durante a gravação!');
+                self.showCountdownScreen(
+                  T('Restaurando Padrões de Fábrica...', 'Restoring Factory Defaults...', 'Restableciendo de Fábrica...'),
+                  120,
+                  T('Não desligue da tomada durante a gravação!', 'Do not unplug power during reset!', '¡No desconecte la energía durante el proceso!')
+                );
                 btn.click();
               }
             });
@@ -1296,28 +1267,30 @@
           e.stopPropagation();
           e.stopImmediatePropagation();
 
-          var actionName = btn.value || btn.textContent || 'este item';
+          var actionName = btn.value || btn.textContent || T('este item', 'this item', 'este elemento');
           var sec = btn.closest('.cbi-section') || btn.closest('.cbi-value');
           var secTitle = sec ? (sec.querySelector('h3, legend, .cbi-value-title') ? sec.querySelector('h3, legend, .cbi-value-title').textContent.trim() : '') : '';
 
           var isUhttpdMain = (btn.name && btn.name.indexOf('uhttpd.main') !== -1) ||
                              (location.pathname.indexOf('uhttpd') !== -1 && (secTitle === 'MAIN' || (btn.name && btn.name.indexOf('main') !== -1)));
 
-          var msg = 'Tem certeza de que deseja executar a remoção?<br><br>' + 'Ação: <strong>' + escHtml(actionName) + '</strong>';
+          var msg = T('Confirmar remoção?<br><br>Ação: ', 'Confirm deletion?<br><br>Action: ', '¿Confirmar eliminación?<br><br>Acción: ') + '<strong>' + escHtml(actionName) + '</strong>';
           if (secTitle) {
-            msg += '<br>Seção afetada: <strong>' + escHtml(secTitle) + '</strong>';
+            msg += '<br>' + T('Seção: ', 'Section: ', 'Sección: ') + '<strong>' + escHtml(secTitle) + '</strong>';
           }
           if (isUhttpdMain) {
-            msg += '<br><br><span style="color:#ef4444;font-weight:700;">⚠️ ALERTA CRÍTICO:</span> ' + 'A instância <strong>main</strong> do uHTTPd é o servidor web ativo que exibe este painel de controle. ' + 'Se você apagá-la e salvar, você perderá o acesso à interface web pelo navegador!';
+            msg += '<br><br><span style="color:#ef4444;font-weight:700;">' + T('⚠️ ALERTA:', '⚠️ CRITICAL:', '⚠️ ALERTA:') + '</span> ' + T('A instância <strong>main</strong> do uHTTPd mantém este painel web. Apagá-la e salvar removerá o acesso web!', 'The <strong>main</strong> uHTTPd instance powers this web UI. Deleting and saving it will lock out web access!', 'La instancia <strong>main</strong> de uHTTPd mantiene este panel web. ¡Eliminarla y guardar bloqueará el acceso web!');
           }
-          msg += '<br><br><em>Dica: Se você apagar por engano, utilize o botão <strong>↩️ Desfazer Alterações</strong> no rodapé antes de salvar para recuperar os dados originais.</em>';
+          msg += '<br><br><em>' + T('Dica: use <strong>Desfazer Alterações</strong> antes de salvar para reverter.', 'Tip: click <strong>Reset</strong> before saving to undo.', 'Consejo: use <strong>Deshacer Cambios</strong> antes de guardar para revertir.') + '</em>';
 
           self.showSafetyDialog({
-            title: isUhttpdMain ? '⚠️ Confirmar Exclusão de Instância Crítica' : 'Confirmar Remoção / Exclusão',
+            title: isUhttpdMain
+              ? T('⚠️ Excluir Instância Crítica', '⚠️ Delete Critical Instance', '⚠️ Eliminar Instancia Crítica')
+              : T('Confirmar Exclusão', 'Confirm Deletion', 'Confirmar Eliminación'),
             icon: '🗑️',
             type: 'danger',
             message: msg,
-            confirmText: 'Sim, Desejo Apagar',
+            confirmText: T('Sim, Apagar', 'Yes, Delete', 'Sí, Eliminar'),
             onConfirm: function() {
               btn.setAttribute('data-confirmed', 'true');
               btn.click();
@@ -1337,9 +1310,9 @@
       var overlay = document.createElement('div');
       overlay.id = 'ark-safety-modal';
       overlay.className = 'ark-modal-backdrop';
-      overlay.innerHTML = '' + '<div class="ark-modal-box ' + escHtml(opts.type || 'warning') + '">' + '<div class="ark-modal-header">' + '<span class="ark-modal-icon">' + escHtml(opts.icon || '⚠️') + '</span>' + '<h3>' + escHtml(opts.title) + '</h3>' + '</div>' + '<div class="ark-modal-body">' +
+      overlay.innerHTML = '<div class="ark-modal-box ' + escHtml(opts.type || 'warning') + '"><div class="ark-modal-header"><span class="ark-modal-icon">' + escHtml(opts.icon || '⚠️') + '</span><h3>' + escHtml(opts.title) + '</h3></div><div class="ark-modal-body">' +
             opts.message +
-          '</div>' + '<div class="ark-modal-actions">' + '<button type="button" class="cbi-button cbi-button-neutral ark-modal-cancel">Cancelar</button>' + '<button type="button" class="cbi-button cbi-button-negative ark-modal-confirm">' + escHtml(opts.confirmText || 'Confirmar') + '</button>' + '</div>' + '</div>';
+          '</div><div class="ark-modal-actions"><button type="button" class="cbi-button cbi-button-neutral ark-modal-cancel">' + T('Cancelar', 'Cancel') + '</button><button type="button" class="cbi-button cbi-button-negative ark-modal-confirm">' + escHtml(opts.confirmText || T('Confirmar', 'Confirm')) + '</button></div></div>';
 
       document.body.appendChild(overlay);
 
@@ -1539,52 +1512,32 @@
       container.id = 'ark-smart-survey';
       container.className = 'cbi-section';
       container.style.marginTop = '24px';
-      container.innerHTML = '<h3 style="margin-top:0;">Radar Inteligente (Análise de Ocupação do Espectro)</h3>' + '<div class="cbi-section-descr" style="margin-bottom:15px; color:var(--ark-text-muted, #94a3b8); font-size:12px; line-height:1.5;">' + 'O gráfico acima mostra apenas redes que respondem a sondas ativas (no 5GHz muitos rádios evitam varreduras ativas para não interromper conexões). ' + 'Abaixo, o radar de hardware mede o ruído e o tempo real de ocupação do ar (Airtime Congestion) em cada canal sem desconectar seus aparelhos.</div>' + '<div id="ark-survey-bars" style="display:flex; flex-wrap:wrap; gap:16px;">Carregando espectro via hardware...</div>';
+      container.innerHTML = '<h3 style="margin-top:0;">' + T('Radar Inteligente (Ocupação do Espectro)', 'Smart Radar (Spectrum Occupancy)', 'Radar Inteligente (Ocupación del Espectro)') + '</h3><div class="cbi-section-descr" style="margin-bottom:15px;color:var(--ark-text-muted,#94a3b8);font-size:12px;line-height:1.5;">' + T(
+        'O radar de hardware mede ruído e ocupação real do ar (Airtime) por canal sem desconectar clientes.',
+        'Hardware radar measures real-time channel noise and airtime congestion without disconnecting clients.',
+        'El radar de hardware mide el ruido y la ocupación real del aire (Airtime) por canal sin desconectar clientes.'
+      ) + '</div><div id="ark-survey-bars" style="display:flex;flex-wrap:wrap;gap:16px;">' + T('Carregando espectro...', 'Loading spectrum...', 'Cargando espectro...') + '</div>';
       
       view.appendChild(container);
 
-      var channelMeta = {
-        // 2.4 GHz
-        2412: { ch: 1, badge: 'Recomendado / Sem sobreposição', type: 'gold' },
-        2417: { ch: 2, badge: 'Sobreposição com canais 1 e 6', type: 'warn' },
-        2422: { ch: 3, badge: 'Sobreposição com canais 1 e 6', type: 'warn' },
-        2427: { ch: 4, badge: 'Sobreposição com canais 1 e 6', type: 'warn' },
-        2432: { ch: 5, badge: 'Sobreposição com canais 1 e 6', type: 'warn' },
-        2437: { ch: 6, badge: 'Recomendado / Sem sobreposição', type: 'gold' },
-        2442: { ch: 7, badge: 'Sobreposição com canais 6 e 11', type: 'warn' },
-        2447: { ch: 8, badge: 'Sobreposição com canais 6 e 11', type: 'warn' },
-        2452: { ch: 9, badge: 'Sobreposição com canais 6 e 11', type: 'warn' },
-        2457: { ch: 10, badge: 'Sobreposição com canais 6 e 11', type: 'warn' },
-        2462: { ch: 11, badge: 'Recomendado / Sem sobreposição', type: 'gold' },
-        2467: { ch: 12, badge: 'Pouco usado / Restrito', type: 'info' },
-        2472: { ch: 13, badge: 'Pouco usado / Restrito', type: 'info' },
-        // 5 GHz
-        5180: { ch: 36, badge: 'Recomendado / Âncora 160 MHz / Sem DFS', type: 'gold' },
-        5200: { ch: 40, badge: 'Seguro / Compatível com 160 MHz', type: 'good' },
-        5220: { ch: 44, badge: 'Seguro / Compatível com 160 MHz', type: 'good' },
-        5240: { ch: 48, badge: 'Seguro / Compatível com 160 MHz', type: 'good' },
-        5260: { ch: 52, badge: 'DFS Bloco 2A / Extensão 160 MHz', type: 'dfs' },
-        5280: { ch: 56, badge: 'DFS Bloco 2A', type: 'dfs' },
-        5300: { ch: 60, badge: 'DFS Bloco 2A', type: 'dfs' },
-        5320: { ch: 64, badge: 'DFS Bloco 2A', type: 'dfs' },
-        5500: { ch: 100, badge: 'DFS Espectro Limpo', type: 'dfs' },
-        5520: { ch: 104, badge: 'DFS Espectro Limpo', type: 'dfs' },
-        5540: { ch: 108, badge: 'DFS Espectro Limpo', type: 'dfs' },
-        5560: { ch: 112, badge: 'DFS Espectro Limpo', type: 'dfs' },
-        5580: { ch: 116, badge: 'DFS Espectro Limpo', type: 'dfs' },
-        5600: { ch: 120, badge: '⚠️ Radar TDWR / Espera 10 min', type: 'danger' },
-        5620: { ch: 124, badge: '⚠️ Radar TDWR / Espera 10 min', type: 'danger' },
-        5640: { ch: 128, badge: '⚠️ Radar TDWR / Espera 10 min', type: 'danger' },
-        5660: { ch: 132, badge: 'DFS Espectro Limpo / Máx 80 MHz', type: 'dfs' },
-        5680: { ch: 136, badge: 'DFS Espectro Limpo / Máx 80 MHz', type: 'dfs' },
-        5700: { ch: 140, badge: 'DFS Espectro Limpo / Máx 80 MHz', type: 'dfs' },
-        5720: { ch: 144, badge: 'DFS Espectro Limpo / Máx 80 MHz', type: 'dfs' },
-        5745: { ch: 149, badge: 'Recomendado / Alta Potência / Sem DFS', type: 'gold' },
-        5765: { ch: 153, badge: 'Alta Potência / Sem DFS', type: 'good' },
-        5785: { ch: 157, badge: 'Alta Potência / Sem DFS', type: 'good' },
-        5805: { ch: 161, badge: 'Alta Potência / Sem DFS', type: 'good' },
-        5825: { ch: 165, badge: 'Alta Potência / Somente 20 MHz', type: 'good' }
-      };
+      function getChannelMeta(mhz, is24) {
+        var ch = is24 ? ((mhz - 2407) / 5) : ((mhz - 5000) / 5);
+        if (mhz === 2412 || mhz === 2437 || mhz === 2462) return { ch: ch, badge: T('Recomendado / Sem sobreposição', 'Recommended / Non-overlapping', 'Recomendado / Sin solapamiento'), type: 'gold' };
+        if (mhz >= 2417 && mhz <= 2432) return { ch: ch, badge: T('Sobreposição canais 1 e 6', 'Overlaps ch 1 & 6', 'Solapa canales 1 y 6'), type: 'warn' };
+        if (mhz >= 2442 && mhz <= 2457) return { ch: ch, badge: T('Sobreposição canais 6 e 11', 'Overlaps ch 6 & 11', 'Solapa canales 6 y 11'), type: 'warn' };
+        if (mhz === 2467 || mhz === 2472) return { ch: ch, badge: T('Restrito', 'Restricted', 'Restringido'), type: 'info' };
+        if (mhz === 5180) return { ch: 36, badge: T('Recomendado / Âncora 160 MHz / Sem DFS', 'Recommended / 160 MHz Anchor / Non-DFS', 'Recomendado / Ancla 160 MHz / Sin DFS'), type: 'gold' };
+        if (mhz >= 5200 && mhz <= 5240) return { ch: ch, badge: T('Seguro / 160 MHz', 'Safe / 160 MHz'), type: 'good' };
+        if (mhz === 5260) return { ch: 52, badge: T('DFS Bloco 2A / 160 MHz', 'DFS Block 2A / 160 MHz', 'DFS Bloque 2A / 160 MHz'), type: 'dfs' };
+        if (mhz >= 5280 && mhz <= 5320) return { ch: ch, badge: T('DFS Bloco 2A', 'DFS Block 2A', 'DFS Bloque 2A'), type: 'dfs' };
+        if (mhz >= 5500 && mhz <= 5580) return { ch: ch, badge: T('DFS Limpo', 'DFS Clean', 'DFS Limpio'), type: 'dfs' };
+        if (mhz >= 5600 && mhz <= 5640) return { ch: ch, badge: T('⚠️ Radar TDWR / Espera 10m', '⚠️ TDWR Radar / 10m wait'), type: 'danger' };
+        if (mhz >= 5660 && mhz <= 5720) return { ch: ch, badge: T('DFS Limpo / Máx 80 MHz', 'DFS Clean / Max 80 MHz', 'DFS Limpio / Máx 80 MHz'), type: 'dfs' };
+        if (mhz === 5745) return { ch: 149, badge: T('Recomendado / Alta Potência / Sem DFS', 'Recommended / High Power / Non-DFS', 'Recomendado / Alta Potencia / Sin DFS'), type: 'gold' };
+        if (mhz >= 5765 && mhz <= 5805) return { ch: ch, badge: T('Alta Potência / Sem DFS', 'High Power / Non-DFS', 'Alta Potencia / Sin DFS'), type: 'good' };
+        if (mhz === 5825) return { ch: 165, badge: T('Alta Potência / 20 MHz', 'High Power / 20 MHz', 'Alta Potencia / 20 MHz'), type: 'good' };
+        return { ch: ch, badge: mhz + ' MHz', type: 'info' };
+      }
 
       if (typeof L !== 'undefined' && L.require) {
         L.require('network').then(function(net) {
@@ -1613,7 +1566,7 @@
             Promise.all(devPromises).then(function(allData) {
               var validData = allData.filter(function(x) { return x && x.results && x.results.length > 0; });
               if (validData.length === 0) {
-                document.getElementById('ark-survey-bars').innerHTML = '<div style="color:var(--ark-text-muted);">Nenhum dado espectral suportado pelo driver.</div>';
+                document.getElementById('ark-survey-bars').innerHTML = '<div style="color:var(--ark-text-muted);">' + T('Nenhum dado espectral suportado pelo driver.', 'No spectral survey data supported by the driver.', 'El controlador no proporciona datos espectrales.') + '</div>';
                 return;
               }
 
@@ -1643,20 +1596,16 @@
                   if (isNaN(pct)) pct = 0;
                   if (pct > 100) pct = 100;
                   
-                  var meta = channelMeta[ch.mhz] || {
-                    ch: is24 ? ((ch.mhz - 2407)/5) : ((ch.mhz - 5000)/5),
-                    badge: ch.mhz + ' MHz',
-                    type: 'info'
-                  };
+                  var meta = getChannelMeta(ch.mhz, is24);
 
                   var color = pct < 20 ? '#10b981' : (pct < 60 ? '#f59e0b' : '#ef4444');
-                  var statusLabel = pct < 20 ? 'Excelente' : (pct < 60 ? 'Moderado' : 'Congestionado');
+                  var statusLabel = pct < 20 ? T('Excelente', 'Excellent') : (pct < 60 ? T('Moderado', 'Moderate') : T('Congestionado', 'Congested'));
                   var bStyle = badgeStyles[meta.type] || badgeStyles.info;
                   
                   out += '<div style="margin-bottom:12px;">';
                   out += '<div style="display:flex; justify-content:space-between; align-items:flex-start; font-size:12px; margin-bottom:4px; gap:8px;">';
                   out += '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; flex:1; min-width:0;">';
-                  out += '<span style="font-weight:700; color:#fff; white-space:nowrap;">Canal ' + meta.ch + '</span>';
+                  out += '<span style="font-weight:700; color:#fff; white-space:nowrap;">' + T('Canal ', 'Channel ') + meta.ch + '</span>';
                   out += '<span style="font-size:11px; color:#94a3b8; white-space:nowrap;">(' + ch.mhz + ' MHz)</span>';
                   out += '<span style="font-size:10px; padding:2px 6px; border-radius:4px; ' + bStyle + '; word-break:break-word;">' + meta.badge + '</span>';
                   out += '</div>';
@@ -1675,11 +1624,11 @@
 
               document.getElementById('ark-survey-bars').innerHTML = out;
             }).catch(function(err) {
-              document.getElementById('ark-survey-bars').innerHTML = '<div style="color:var(--ark-red, #ef4444);">Erro ao ler dados de canais: ' + escHtml(err) + '</div>';
+              document.getElementById('ark-survey-bars').innerHTML = '<div style="color:var(--ark-red, #ef4444);">' + T('Erro ao ler dados de canais: ', 'Failed to read channel data: ', 'Error al leer datos de canales: ') + escHtml(err) + '</div>';
             });
           });
         }).catch(function(err) {
-          document.getElementById('ark-survey-bars').innerHTML = '<div style="color:var(--ark-red, #ef4444);">Erro ao carregar módulo network: ' + escHtml(err) + '</div>';
+          document.getElementById('ark-survey-bars').innerHTML = '<div style="color:var(--ark-red, #ef4444);">' + T('Erro ao carregar módulo network: ', 'Failed to load network module: ', 'Error al cargar el módulo network: ') + escHtml(err) + '</div>';
         });
       }
     },
@@ -1692,7 +1641,11 @@
         var bar = document.createElement('div');
         bar.id = 'ark-proc-top-bar';
         bar.className = 'ark-proc-top-bar';
-        bar.innerHTML = '' + '<div class="ark-proc-top-left">' + '<span class="ark-proc-top-icon">⚡</span>' + '<div class="ark-proc-top-text">' + '<strong>Processos Ativos na Memória RAM</strong>' + '<span>Programas em execução no sistema. Para monitoramento interativo em tempo real via terminal (SSH), utilize <code>htop</code>.</span>' + '</div>' + '</div>' + '<div class="ark-proc-top-right">' + '<a href="/cgi-bin/luci/admin/system/startup" class="cbi-button cbi-button-apply ark-proc-srv-btn">' + '⚙️ Gerenciar Serviços (Iniciar / Parar / Reiniciar)' + '</a>' + '</div>';
+        bar.innerHTML = '<div class="ark-proc-top-left"><span class="ark-proc-top-icon">⚡</span><div class="ark-proc-top-text"><strong>' + T('Processos Ativos na RAM', 'Active Processes in RAM', 'Procesos Activos en RAM') + '</strong><span>' + T(
+          'Programas em execução. Para monitor interativo via SSH, use <code>htop</code>.',
+          'Running programs. For interactive SSH monitoring, use <code>htop</code>.',
+          'Programas en ejecución. Para monitoreo interactivo vía SSH, use <code>htop</code>.'
+        ) + '</span></div></div><div class="ark-proc-top-right"><a href="/cgi-bin/luci/admin/system/startup" class="cbi-button cbi-button-apply ark-proc-srv-btn">' + T('⚙️ Gerenciar Serviços', '⚙️ Manage Services', '⚙️ Gestionar Servicios') + '</a></div>';
 
         var guide = document.getElementById('ark-feature-guide');
         if (guide && guide.nextSibling) {
@@ -1732,20 +1685,22 @@
           var isKernel = rawCmd.indexOf('[') === 0 && rawCmd.lastIndexOf(']') === rawCmd.length - 1;
           var badge = document.createElement('span');
           badge.className = 'ark-proc-status ' + (isKernel ? 'kernel' : 'active');
-          badge.title = isKernel ? 'Thread interna do Kernel Linux' : 'Processo ativo e em execução na memória RAM';
-          badge.innerHTML = isKernel ? '⚡ Kernel' : '🟢 Ativo';
+          badge.title = isKernel
+            ? T('Thread do Kernel Linux', 'Linux kernel thread', 'Hilo del Kernel Linux')
+            : T('Processo ativo na RAM', 'Active process in RAM', 'Proceso activo en RAM');
+          badge.innerHTML = isKernel ? '⚡ Kernel' : T('🟢 Ativo', '🟢 Active', '🟢 Activo');
           cmdCell.insertBefore(badge, cmdCell.firstChild);
         }
 
         // Normaliza o Efeito VSZ (Go Lang Virtual Memory) na coluna de RAM (cells[4])
-        // Em programas Go (AdGuard), o VSZ (Virtual Memory) pode passar de 100% da RAM real.
         var cpuCell = cells[3];
         var ramCell = cells[4];
         
         if (ramCell && !ramCell.hasAttribute('data-normalized')) {
            var rawRam = parseFloat(ramCell.textContent);
            if (!isNaN(rawRam) && rawRam > 99) {
-              ramCell.innerHTML = '<span title="Memória Virtual Alocada (VSZ): ' + rawRam + '%. Aplicação moderna com pré-alocação virtual (Go Runtime). O consumo real de memória física (RSS) é apenas uma fração." style="color:var(--ark-orange);font-weight:600;">~ ' + Math.min(99, (rawRam/2)).toFixed(1) + '% <small class="ex-muted" style="font-size:0.75rem;">(RSS est.)</small></span>';
+              var vszTip = T('Memória Virtual (VSZ): ', 'Virtual Memory (VSZ): ', 'Memoria Virtual (VSZ): ') + rawRam + '%. ' + T('Pré-alocação virtual; consumo físico (RSS) é menor.', 'Virtual pre-allocation; physical RSS usage is much lower.', 'Preasignación virtual; el consumo físico (RSS) es menor.');
+              ramCell.innerHTML = '<span title="' + vszTip + '" style="color:var(--ark-orange);font-weight:600;">~ ' + Math.min(99, (rawRam/2)).toFixed(1) + '% <small class="ex-muted" style="font-size:0.75rem;">(RSS est.)</small></span>';
            }
            ramCell.setAttribute('data-normalized', '1');
         }
@@ -1763,19 +1718,19 @@
           var lower = text.toLowerCase();
           btn.classList.add('ark-proc-btn');
 
-          if (lower.indexOf('suspender') !== -1 || lower.indexOf('hangup') !== -1 || lower.indexOf('hup') !== -1 || lower.indexOf('recarregar') !== -1) {
+          if (lower.indexOf('suspender') !== -1 || lower.indexOf('hangup') !== -1 || lower.indexOf('hup') !== -1 || lower.indexOf('recarregar') !== -1 || lower.indexOf('reload') !== -1 || lower.indexOf('recargar') !== -1) {
             btn.classList.add('ark-btn-hup');
-            btn.title = 'Recarregar configurações do serviço (SIGHUP) sem reiniciar nem descarregar da memória';
-            btn.innerHTML = '<span class="ark-btn-icon">🔄</span> Recarregar';
+            btn.title = T('Recarregar configuração (SIGHUP)', 'Reload configuration (SIGHUP)', 'Recargar configuración (SIGHUP)');
+            btn.innerHTML = '<span class="ark-btn-icon">🔄</span> ' + T('Recarregar', 'Reload', 'Recargar');
           } else if (lower.indexOf('terminar') !== -1 || lower.indexOf('term') !== -1) {
             btn.classList.add('ark-btn-term');
-            btn.title = 'Encerrar com segurança permitindo salvar dados (SIGTERM)';
+            btn.title = T('Encerrar com segurança (SIGTERM)', 'Stop gracefully (SIGTERM)', 'Detener con seguridad (SIGTERM)');
             if (!btn.querySelector('.ark-btn-icon')) {
               btn.innerHTML = '<span class="ark-btn-icon">⚠️</span> ' + text;
             }
           } else if (lower.indexOf('matar') !== -1 || lower.indexOf('kill') !== -1) {
             btn.classList.add('ark-btn-kill');
-            btn.title = 'Forçar finalização imediata pelo kernel (SIGKILL)';
+            btn.title = T('Forçar encerramento (SIGKILL)', 'Force kill (SIGKILL)', 'Forzar cierre (SIGKILL)');
             if (!btn.querySelector('.ark-btn-icon')) {
               btn.innerHTML = '<span class="ark-btn-icon">🛑</span> ' + text;
             }
@@ -1840,11 +1795,11 @@
                 var cmdText = String(proc.COMMAND || '');
                 var cmdEl = (typeof E === 'function') ? E('span', { 'style': 'word-break: break-word' }, [cmdText]) : cmdText;
                 var actionsEl = (typeof E === 'function') ? E('div', {}, [
-                  E('button', { 'class': 'btn cbi-button-action', 'click': makeSignalHandler(1, proc.PID) }, 'Recarregar'),
+                  E('button', { 'class': 'btn cbi-button-action', 'click': makeSignalHandler(1, proc.PID) }, T('Recarregar', 'Reload', 'Recargar')),
                   ' ',
-                  E('button', { 'class': 'btn cbi-button-negative', 'click': makeSignalHandler(15, proc.PID) }, 'Terminar'),
+                  E('button', { 'class': 'btn cbi-button-negative', 'click': makeSignalHandler(15, proc.PID) }, T('Terminar', 'Terminate')),
                   ' ',
-                  E('button', { 'class': 'btn cbi-button-negative', 'click': makeSignalHandler(9, proc.PID) }, 'Matar')
+                  E('button', { 'class': 'btn cbi-button-negative', 'click': makeSignalHandler(9, proc.PID) }, T('Matar', 'Kill'))
                 ]) : '';
 
                 rows.push([
@@ -1856,7 +1811,8 @@
                   actionsEl
                 ]);
               }
-              window.cbi_update_table(table, rows, (typeof E === 'function') ? E('em', 'Nenhum processo em execução') : 'Nenhum processo em execução');
+              var noProcTxt = T('Nenhum processo em execução', 'No running processes', 'No hay procesos en ejecución');
+              window.cbi_update_table(table, rows, (typeof E === 'function') ? E('em', noProcTxt) : noProcTxt);
               self.transformStatusProcesses();
             }
           }
@@ -1903,8 +1859,8 @@
               if (headerRow) {
                 var ths = headerRow.querySelectorAll('.th, th');
                 if (ths && ths[4] && !ths[4].hasAttribute('data-rss-labeled')) {
-                  ths[4].innerHTML = 'MEMÓRIA REAL <small class="ex-muted" style="font-size:0.75rem;">(RSS)</small>';
-                  ths[4].title = 'Consumo de memória física real (RSS) no Kernel Linux em MB e % da RAM total';
+                  ths[4].innerHTML = T('MEMÓRIA REAL', 'REAL MEMORY', 'MEMORIA REAL') + ' <small class="ex-muted" style="font-size:0.75rem;">(RSS)</small>';
+                  ths[4].title = T('Memória física real (RSS) em MB e % da RAM', 'Physical memory usage (RSS) in MB and % of RAM', 'Memoria física real (RSS) en MB y % de RAM');
                   ths[4].setAttribute('data-rss-labeled', '1');
                 }
               }
@@ -1926,15 +1882,15 @@
                 var mb = (item.rss_kb / 1024).toFixed(1);
                 var isHeavy = parseFloat(item.percent) >= 5.0;
                 var color = isHeavy ? 'var(--ark-orange, #f59e0b)' : 'var(--ark-blue, #38bdf8)';
-                ramCell.innerHTML = '<span style="font-weight:700; color:' + color + ';">' + mb + ' MB</span> ' + '<small class="ex-muted" style="font-size:0.75rem; color:var(--ark-text-muted);">(' + item.percent + '%)</small>';
-                ramCell.title = 'Consumo Real (RSS): ' + mb + ' MB (' + item.percent + '% da RAM)\nMemória Virtual Alocada (VSZ): ' + (item.vsz_kb / 1024).toFixed(1) + ' MB';
+                ramCell.innerHTML = '<span style="font-weight:700; color:' + color + ';">' + mb + ' MB</span> <small class="ex-muted" style="font-size:0.75rem; color:var(--ark-text-muted);">(' + item.percent + '%)</small>';
+                ramCell.title = 'Real (RSS): ' + mb + ' MB (' + item.percent + '%)\nVSZ: ' + (item.vsz_kb / 1024).toFixed(1) + ' MB';
                 ramCell.setAttribute('data-normalized', '2');
               } else {
                 var rawCmd = cmdCell ? cmdCell.textContent.trim() : '';
                 var isKernel = rawCmd.indexOf('[') === 0 && rawCmd.lastIndexOf(']') === rawCmd.length - 1;
                 if (isKernel) {
                   ramCell.innerHTML = '<span class="ex-muted" style="font-size:0.8rem; color:var(--ark-text-muted);">0.0 MB <small>(Kernel)</small></span>';
-                  ramCell.title = 'Thread interna do kernel compartilhando o espaço de memória do sistema.';
+                  ramCell.title = T('Thread do kernel (memória compartilhada).', 'Kernel thread (shared system memory).', 'Hilo del kernel (memoria compartida).');
                   ramCell.setAttribute('data-normalized', '2');
                 }
               }
@@ -1969,7 +1925,7 @@
         if (!th) return;
 
         th.classList.add('ark-sortable-th');
-        th.title = 'Clique para alternar a ordenação por esta coluna';
+        th.title = T('Clique para alternar a ordenação por esta coluna', 'Click to toggle sorting by this column', 'Haga clic para alternar el orden por esta columna');
         var icon = document.createElement('span');
         icon.className = 'ark-sort-icon';
         icon.textContent = ' ↕';
@@ -2044,7 +2000,7 @@
         var link = document.createElement('a');
         link.href = '/cgi-bin/luci/admin/network/firewall';
         link.className = 'cbi-button cbi-button-apply';
-        link.textContent = '⚙️ Editar Regras de Firewall (Rede -> Firewall)';
+        link.textContent = T('⚙️ Editar Regras de Firewall (Rede -> Firewall)', '⚙️ Edit Firewall Rules (Network -> Firewall)', '⚙️ Editar Reglas de Cortafuegos (Red -> Cortafuegos)');
         link.style.textDecoration = 'none';
         link.style.display = 'inline-flex';
         link.style.alignItems = 'center';
@@ -2059,7 +2015,7 @@
         searchWrap.style.flex = '1';
         searchWrap.style.minWidth = '240px';
         searchWrap.style.maxWidth = '380px';
-        searchWrap.innerHTML = '<div class="ark-table-search-bar" style="margin: 0; width: 100%;"><span class="ark-search-icon">🔍</span><input type="text" class="ark-search-input ark-iptables-search" placeholder="Filtrar regras (IP, porta, protocolo ou ação)..." /></div>';
+        searchWrap.innerHTML = '<div class="ark-table-search-bar" style="margin: 0; width: 100%;"><span class="ark-search-icon">🔍</span><input type="text" class="ark-search-input ark-iptables-search" placeholder="' + T('Filtrar regras (IP, porta, protocolo ou ação)...', 'Filter rules (IP, port, protocol, or target)...', 'Filtrar reglas (IP, puerto, protocolo o acción)...') + '" /></div>';
         bar.appendChild(searchWrap);
 
         bar.appendChild(right);
@@ -2116,48 +2072,51 @@
         hideBtn.style.alignItems = 'center';
         hideBtn.style.gap = '6px';
         var isHidden = (hideBtn.getAttribute('data-hide-empty') === 'true');
-        hideBtn.innerHTML = isHidden ? '👁️ Mostrar Correntes Vazias' : '👁️ Ocultar Correntes Vazias';
+        hideBtn.innerHTML = isHidden
+          ? T('👁️ Mostrar Correntes Vazias', '👁️ Show Empty Chains', '👁️ Mostrar Cadenas Vacías')
+          : T('👁️ Ocultar Correntes Vazias', '👁️ Hide Empty Chains', '👁️ Ocultar Cadenas Vacías');
       }
 
       // Style action buttons
       var btns = bar.querySelectorAll('button');
       btns.forEach(function(b) {
         var txt = b.textContent.trim().toLowerCase();
-        if (txt.indexOf('reset') !== -1 || txt.indexOf('zerar') !== -1 || txt.indexOf('reinicie os contadores') !== -1) {
+        if (txt.indexOf('reset') !== -1 || txt.indexOf('zerar') !== -1 || txt.indexOf('contadores') !== -1) {
           b.className = 'cbi-button cbi-button-neutral';
-          b.innerHTML = '🧹 Zerar Contadores';
-        } else if (txt.indexOf('restart') !== -1 || txt.indexOf('reiniciar firewall') !== -1) {
+          b.innerHTML = T('🧹 Zerar Contadores', '🧹 Reset Counters', '🧹 Reiniciar Contadores');
+        } else if (txt.indexOf('restart') !== -1 || txt.indexOf('reiniciar firewall') !== -1 || txt.indexOf('cortafuegos') !== -1) {
           b.className = 'cbi-button cbi-button-action';
-          b.innerHTML = '🔄 Reiniciar Firewall';
+          b.innerHTML = T('🔄 Reiniciar Firewall', '🔄 Restart Firewall', '🔄 Reiniciar Cortafuegos');
         }
       });
 
       // Chain Descriptions Dictionary
+      var customSuf = T(' — Regras manuais em <em>Rede ➔ Firewall</em>.', ' — Manual rules in <em>Network ➔ Firewall</em>.', ' — Reglas manuales en <em>Red ➔ Cortafuegos</em>.');
       var chainDescs = {
-        'INPUT': '📥 <strong>Tráfego Destinado ao Roteador</strong> — Regras que controlam acessos diretos aos serviços locais do ARK OS (Painel Web LuCI na porta 80/443, SSH porta 22, DNS porta 53). Conexões externas da WAN são bloqueadas por segurança.',
-        'FORWARD': '🔀 <strong>Tráfego de Passagem entre Redes</strong> — Escudo principal de proteção. Filtra dados trafegando entre a internet e seus dispositivos. A política padrão <code>DROP</code> impede invasões não autorizadas.',
-        'OUTPUT': '📤 <strong>Tráfego Emitido pelo Roteador</strong> — Pacotes gerados pelo próprio ARK OS para a rede ou internet (sincronização de horário NTP, testes de rota e atualizações).',
-        'zone_lan_input': '🏠 <strong>Entrada da Rede Local (LAN)</strong> — Conexões originadas pelos dispositivos da sua casa (cabo ou Wi-Fi) em direção ao roteador.',
-        'zone_wan_input': '⚡ <strong>Entrada da Internet (WAN)</strong> — Tentativas de conexões diretas vindas de fora da internet para o roteador. Bloqueadas por padrão para proteção.',
-        'zone_lan_forward': '🏠 ➔ 🌐 <strong>Navegação dos Clientes (LAN ➔ Internet)</strong> — Tráfego de navegação dos computadores e celulares locais saindo para a internet (permitidos).',
-        'zone_wan_forward': '🌐 ➔ 🏠 <strong>Acesso Externo para Clientes (WAN ➔ LAN)</strong> — Bloqueado por padrão. Liberado apenas se você configurar Redirecionamento de Portas (Port Forward).',
-        'syn_flood': '🛡️ <strong>Proteção Anti-DDoS / SYN Flood</strong> — Limita rajadas anômalas de abertura TCP para impedir que ataques saturem o processador do roteador.',
-        'input_rule': '⚙️ <strong>Regras Personalizadas de Entrada</strong> — Regras manuais configuradas pelo administrador em <em>Rede ➔ Firewall</em>.',
-        'forwarding_rule': '⚙️ <strong>Regras Personalizadas de Encaminhamento</strong> — Regras manuais de tráfego configuradas pelo administrador em <em>Rede ➔ Firewall</em>.',
-        'output_rule': '⚙️ <strong>Regras Personalizadas de Saída</strong> — Regras manuais para pacotes gerados pelo próprio roteador configuradas em <em>Rede ➔ Firewall</em>.'
+        'INPUT': '📥 <strong>' + T('Entrada do Roteador', 'Router Input', 'Entrada del Router') + '</strong> — ' + T('Acessos locais (LuCI, SSH, DNS). WAN bloqueada.', 'Local service access (LuCI, SSH, DNS). WAN blocked.', 'Accesos locales (LuCI, SSH, DNS). WAN bloqueada.'),
+        'FORWARD': '🔀 <strong>' + T('Tráfego de Passagem', 'Forwarded Traffic', 'Tráfico Reenviado') + '</strong> — ' + T('Filtra tráfego entre WAN e LAN (padrão <code>DROP</code>).', 'Filters WAN↔LAN traffic (default <code>DROP</code>).', 'Filtra tráfico entre WAN y LAN (política <code>DROP</code>).'),
+        'OUTPUT': '📤 <strong>' + T('Saída do Roteador', 'Router Outbound', 'Salida del Router') + '</strong> — ' + T('Pacotes originados pelo roteador (NTP, DNS, updates).', 'Packets sent by the router (NTP, DNS, updates).', 'Paquetes generados por el router (NTP, DNS, updates).'),
+        'zone_lan_input': '🏠 <strong>' + T('Entrada LAN', 'LAN Input') + '</strong> — ' + T('Conexões da rede local ao roteador.', 'Local network connections to the router.', 'Conexiones de red local al router.'),
+        'zone_wan_input': '⚡ <strong>' + T('Entrada WAN', 'WAN Input') + '</strong> — ' + T('Acessos externos ao roteador (bloqueados).', 'External internet requests to router (blocked).', 'Accesos externos al router (bloqueados).'),
+        'zone_lan_forward': '🏠 ➔ 🌐 <strong>' + T('LAN ➔ Internet', 'LAN ➔ WAN') + '</strong> — ' + T('Tráfego de saída dos clientes locais (permitido).', 'Outbound client internet traffic (allowed).', 'Tráfico saliente de clientes locales (permitido).'),
+        'zone_wan_forward': '🌐 ➔ 🏠 <strong>WAN ➔ LAN</strong> — ' + T('Bloqueado; liberado apenas via Port Forward.', 'Blocked; allowed only via Port Forwarding.', 'Bloqueado; permitido solo con Reenvío de Puertos.'),
+        'syn_flood': '🛡️ <strong>' + T('Proteção SYN Flood', 'SYN Flood Protection', 'Protección SYN Flood') + '</strong> — ' + T('Limita rajadas TCP anômalas.', 'Rate-limits abnormal TCP SYN bursts.', 'Limita ráfagas TCP anómalas.'),
+        'input_rule': '⚙️ <strong>' + T('Regras de Entrada', 'Custom Input', 'Reglas de Entrada') + '</strong>' + customSuf,
+        'forwarding_rule': '⚙️ <strong>' + T('Regras de Encaminhamento', 'Custom Forwarding', 'Reglas de Reenvío') + '</strong>' + customSuf,
+        'output_rule': '⚙️ <strong>' + T('Regras de Saída', 'Custom Output', 'Reglas de Salida') + '</strong>' + customSuf
       };
 
       var colTooltips = [
-        { title: 'PACOTES', tip: 'Total de pacotes processados por esta regra desde a última inicialização.' },
-        { title: 'TRÁFEGO', tip: 'Volume acumulado de dados em Bytes, KB ou MB transferidos.' },
-        { title: 'AÇÃO (ALVO)', tip: 'Ação executada pelo firewall: ACCEPT (Permitir), DROP (Bloquear/Descartar) ou desvio para sub-corrente de regras.' },
-        { title: 'PROTOCOLO', tip: 'Tipo de protocolo: TCP, UDP, ICMP ou ALL (todos).' },
-        { title: 'ENTRADA', tip: 'Interface de rede por onde o pacote entrou (ex: br-lan, eth0.2, lo).' },
-        { title: 'SAÍDA', tip: 'Interface de rede por onde o pacote vai sair.' },
-        { title: 'IP ORIGEM', tip: 'Endereço IP de quem enviou os dados (0.0.0.0/0 significa qualquer IP).' },
-        { title: 'IP DESTINO', tip: 'Endereço IP de destino do pacote.' },
-        { title: 'CONDIÇÃO / ESTADO', tip: 'Condições especiais (ex: RELATED,ESTABLISHED = conexões já autorizadas e ativas).' },
-        { title: 'DESCRIÇÃO', tip: 'Comentário ou identificador descritivo da regra no sistema.' }
+        { title: T('PACOTES', 'PACKETS', 'PAQUETES'), tip: T('Pacotes processados', 'Matched packets', 'Paquetes procesados') },
+        { title: T('TRÁFEGO', 'TRAFFIC', 'TRÁFICO'), tip: T('Volume de dados', 'Data volume', 'Volumen de datos') },
+        { title: T('AÇÃO', 'TARGET', 'ACCIÓN'), tip: 'ACCEPT / DROP / REJECT' },
+        { title: T('PROTOCOLO', 'PROTOCOL'), tip: 'TCP / UDP / ICMP / ALL' },
+        { title: T('ENTRADA', 'IN'), tip: T('Interface de entrada', 'Ingress interface', 'Interfaz de entrada') },
+        { title: T('SAÍDA', 'OUT', 'SALIDA'), tip: T('Interface de saída', 'Egress interface', 'Interfaz de salida') },
+        { title: T('ORIGEM', 'SOURCE', 'ORIGEN'), tip: T('IP de origem', 'Source IP', 'IP de origen') },
+        { title: T('DESTINO', 'DEST'), tip: T('IP de destino', 'Destination IP', 'IP de destino') },
+        { title: T('ESTADO', 'STATE'), tip: 'RELATED,ESTABLISHED' },
+        { title: T('DESCRIÇÃO', 'COMMENT', 'DESCRIPCIÓN'), tip: T('Comentário da regra', 'Rule comment', 'Comentario de regla') }
       ];
 
       // Format each chain
@@ -2172,9 +2131,10 @@
         // Policy badge formatting
         var hHtml = h.innerHTML;
         if (hHtml.indexOf('ark-chip') === -1) {
-          hHtml = hHtml.replace(/Política:\s*<em>ACCEPT<\/em>/i, 'Política: <span class="ark-chip online" style="font-size:10px;padding:2px 8px;">ACCEPT (Permitir)</span>');
-          hHtml = hHtml.replace(/Política:\s*<em>DROP<\/em>/i, 'Política: <span class="ark-chip danger" style="font-size:10px;padding:2px 8px;">DROP (Bloquear)</span>');
-          hHtml = hHtml.replace(/Política:\s*<em>REJECT<\/em>/i, 'Política: <span class="ark-chip warning" style="font-size:10px;padding:2px 8px;">REJECT (Rejeitar)</span>');
+          var polLbl = T('Política: ', 'Policy: ');
+          hHtml = hHtml.replace(/(?:Política|Policy):\s*<em>ACCEPT<\/em>/i, polLbl + '<span class="ark-chip online" style="font-size:10px;padding:2px 8px;">' + T('ACCEPT (Permitir)', 'ACCEPT (Allow)') + '</span>');
+          hHtml = hHtml.replace(/(?:Política|Policy):\s*<em>DROP<\/em>/i, polLbl + '<span class="ark-chip danger" style="font-size:10px;padding:2px 8px;">' + T('DROP (Bloquear)', 'DROP (Block)') + '</span>');
+          hHtml = hHtml.replace(/(?:Política|Policy):\s*<em>REJECT<\/em>/i, polLbl + '<span class="ark-chip warning" style="font-size:10px;padding:2px 8px;">' + T('REJECT (Rejeitar)', 'REJECT', 'REJECT (Rechazar)') + '</span>');
           h.innerHTML = hHtml;
         }
 
@@ -2260,19 +2220,24 @@
         }
       });
 
-      var model = dataMap['model'] || dataMap['modelo'] || 'ARK Router';
-      var uptime = dataMap['uptime'] || dataMap['tempo de atividade'] || 'Ativo';
-      var load = dataMap['load average'] || dataMap['carga média'] || '0.25, 0.20, 0.15';
-      var fw = dataMap['firmware version'] || dataMap['versão do firmware'] || 'OpenWrt';
-      var timeStr = dataMap['local time'] || dataMap['hora local'] || new Date().toLocaleTimeString();
+      var getVal = function(re) {
+        for (var dk in dataMap) { if (re.test(dk)) return dataMap[dk]; }
+        return '';
+      };
+      var model = getVal(/^(?:model|modelo)$/) || 'ARK Router';
+      var uptime = getVal(/^(?:uptime|tempo de atividade|tiempo de actividad)$/) || T('Ativo', 'Active', 'Activo');
+      var load = getVal(/^(?:load average|carga m[eé]dia|carga promedio|carga da cpu)$/) || '0.25, 0.20, 0.15';
+      var timeStr = getVal(/^(?:local time|hora local)$/) || new Date().toLocaleTimeString();
 
       var load1 = parseFloat(load.split(',')[0]) || 0.3;
       var loadPct = Math.min(100, Math.round(load1 * 100));
       var loadColor = loadPct > 80 ? 'red' : (loadPct > 50 ? 'amber' : 'green');
+      var chkLbl = T('Verificando…', 'Checking…', 'Comprobando…');
+      var freeLbl = T(' MB Livres', ' MB Free', ' MB Libres');
 
       var dash = document.createElement('div');
       dash.id = 'ark-overview-dashboard';
-      dash.innerHTML = '' + '<div class="ark-hero-banner">' + '<div class="ark-hero-left">' + '<div class="ark-hero-badge-icon">⚡</div>' + '<div class="ark-hero-details">' + '<h2 id="ark-dash-model">' + escHtml(model) + '</h2>' + '<div class="ark-hero-chips">' + '<span class="ark-chip online">🟢 Online</span>' + '<span class="ark-chip primary">🛡️ ARK Router OS</span>' + '<span class="ark-chip">⏱️ Uptime: ' + escHtml(uptime) + '</span>' + '<span class="ark-chip">🕒 ' + escHtml(timeStr) + '</span>' + '</div>' + '</div>' + '</div>' + '<div class="ark-hero-right" style="display:flex;align-items:center;gap:8px;">' + '<a href="/cgi-bin/luci/admin/equipe-dashboard" class="cbi-button cbi-button-neutral" style="font-size:12px;padding:8px 14px;display:inline-flex;align-items:center;gap:6px;text-decoration:none;background:rgba(59,130,246,0.15);color:#60a5fa;border:1px solid rgba(59,130,246,0.3);">' + '📊 Painel ARK' + '</a>' + '<a href="/cgi-bin/luci/admin/system/reboot" class="cbi-button cbi-button-action" style="font-size:12px;padding:8px 14px;display:inline-flex;align-items:center;gap:6px;text-decoration:none;">' + '🔄 Reiniciar' + '</a>' + '</div>' + '</div>' + '<div class="ark-metrics-grid" id="ark-metrics-grid">' + '<div class="ark-metric-tile">' + '<div class="ark-metric-head">' + '<span class="ark-metric-title">📈 Carga da CPU</span>' + '<span class="ark-metric-value" id="ark-dash-cpu-val">' + loadPct + '%</span>' + '</div>' + '<div class="ark-meter-bar-lg">' + '<div class="ark-meter-bar-fill ' + loadColor + '" id="ark-dash-cpu-bar" style="width:' + loadPct + '%;"></div>' + '</div>' + '<div class="ark-metric-subtext">' + '<span>Médias: ' + escHtml(load) + '</span>' + '<span id="ark-dash-cpu-desc">Processador</span>' + '</div>' + '</div>' + '<div class="ark-metric-tile">' + '<div class="ark-metric-head">' + '<span class="ark-metric-title">🧠 Memória RAM</span>' + '<span class="ark-metric-value" id="ark-dash-mem-val">Verificando…</span>' + '</div>' + '<div class="ark-meter-bar-lg">' + '<div class="ark-meter-bar-fill green" id="ark-dash-mem-bar" style="width:30%;"></div>' + '</div>' + '<div class="ark-metric-subtext">' + '<span id="ark-dash-mem-used">Memória RAM</span>' + '<span id="ark-dash-mem-status" style="color:#34d399;font-weight:600;">Estável</span>' + '</div>' + '</div>' + '<div class="ark-metric-tile">' + '<div class="ark-metric-head">' + '<span class="ark-metric-title">💾 Memória Flash (Overlay)</span>' + '<span class="ark-metric-value" id="ark-dash-flash-val">Verificando…</span>' + '</div>' + '<div class="ark-meter-bar-lg">' + '<div class="ark-meter-bar-fill blue" id="ark-dash-flash-bar" style="width:20%;"></div>' + '</div>' + '<div class="ark-metric-subtext">' + '<span id="ark-dash-flash-type">Memória Flash</span>' + '<span id="ark-dash-flash-pct" style="color:#60a5fa;font-weight:600;">Disponível</span>' + '</div>' + '</div>' + '</div>';
+      dash.innerHTML = '<div class="ark-hero-banner"><div class="ark-hero-left"><div class="ark-hero-badge-icon">⚡</div><div class="ark-hero-details"><h2 id="ark-dash-model">' + escHtml(model) + '</h2><div class="ark-hero-chips"><span class="ark-chip online">🟢 Online</span><span class="ark-chip primary">🛡️ ARK Router OS</span><span class="ark-chip">⏱️ Uptime: ' + escHtml(uptime) + '</span><span class="ark-chip">🕒 ' + escHtml(timeStr) + '</span></div></div></div><div class="ark-hero-right" style="display:flex;align-items:center;gap:8px;"><a href="/cgi-bin/luci/admin/equipe-dashboard" class="cbi-button cbi-button-neutral" style="font-size:12px;padding:8px 14px;display:inline-flex;align-items:center;gap:6px;text-decoration:none;background:rgba(59,130,246,0.15);color:#60a5fa;border:1px solid rgba(59,130,246,0.3);">' + T('📊 Painel ARK', '📊 ARK Dashboard', '📊 Panel ARK') + '</a><a href="/cgi-bin/luci/admin/system/reboot" class="cbi-button cbi-button-action" style="font-size:12px;padding:8px 14px;display:inline-flex;align-items:center;gap:6px;text-decoration:none;">' + T('🔄 Reiniciar', '🔄 Reboot', '🔄 Reiniciar') + '</a></div></div><div class="ark-metrics-grid" id="ark-metrics-grid"><div class="ark-metric-tile"><div class="ark-metric-head"><span class="ark-metric-title">' + T('📈 Carga da CPU', '📈 CPU Load', '📈 Carga de CPU') + '</span><span class="ark-metric-value" id="ark-dash-cpu-val">' + loadPct + '%</span></div><div class="ark-meter-bar-lg"><div class="ark-meter-bar-fill ' + loadColor + '" id="ark-dash-cpu-bar" style="width:' + loadPct + '%;"></div></div><div class="ark-metric-subtext"><span>' + T('Médias: ', 'Load avg: ', 'Promedios: ') + escHtml(load) + '</span><span id="ark-dash-cpu-desc">' + T('Processador', 'Processor', 'Procesador') + '</span></div></div><div class="ark-metric-tile"><div class="ark-metric-head"><span class="ark-metric-title">' + T('🧠 Memória RAM', '🧠 RAM', '🧠 Memoria RAM') + '</span><span class="ark-metric-value" id="ark-dash-mem-val">' + chkLbl + '</span></div><div class="ark-meter-bar-lg"><div class="ark-meter-bar-fill green" id="ark-dash-mem-bar" style="width:30%;"></div></div><div class="ark-metric-subtext"><span id="ark-dash-mem-used">' + T('Memória RAM', 'RAM', 'Memoria RAM') + '</span><span id="ark-dash-mem-status" style="color:#34d399;font-weight:600;">' + T('Estável', 'Healthy', 'Estable') + '</span></div></div><div class="ark-metric-tile"><div class="ark-metric-head"><span class="ark-metric-title">' + T('💾 Memória Flash (Overlay)', '💾 Flash Storage (Overlay)', '💾 Memoria Flash (Overlay)') + '</span><span class="ark-metric-value" id="ark-dash-flash-val">' + chkLbl + '</span></div><div class="ark-meter-bar-lg"><div class="ark-meter-bar-fill blue" id="ark-dash-flash-bar" style="width:20%;"></div></div><div class="ark-metric-subtext"><span id="ark-dash-flash-type">' + T('Memória Flash', 'Flash Storage', 'Memoria Flash') + '</span><span id="ark-dash-flash-pct" style="color:#60a5fa;font-weight:600;">' + T('Disponível', 'Available', 'Disponible') + '</span></div></div></div>';
 
       var firstTarget = main.querySelector('.cbi-map, .cbi-section, h2') || main.firstChild;
       if (firstTarget && firstTarget.parentNode) {
@@ -2316,13 +2281,15 @@
               var mStatus = document.getElementById('ark-dash-mem-status');
               var usedMb = Math.max(0, (mem.total_mb || 0) - (mem.avail_mb || mem.free_mb || 0));
               var usedPct = mem.total_mb ? Math.round(usedMb * 100 / mem.total_mb) : 30;
-              if (mVal) mVal.textContent = (mem.avail_mb || 0) + ' MB Livres';
+              if (mVal) mVal.textContent = (mem.avail_mb || 0) + freeLbl;
               if (mBar) mBar.style.width = Math.min(100, usedPct) + '%';
-              if (mUsed) mUsed.textContent = 'Usada: ~' + usedMb + ' MB / ' + (mem.total_mb || 0) + ' MB';
+              if (mUsed) mUsed.textContent = T('Usada: ~', 'Used: ~', 'Usada: ~') + usedMb + ' MB / ' + (mem.total_mb || 0) + ' MB';
               if (mStatus) {
                 var safeThreshold = (mem.total_mb > 256) ? 120 : 40;
                 var isSafe = (mem.avail_mb || 0) >= safeThreshold;
-                mStatus.textContent = isSafe ? ('Segura (> ' + safeThreshold + ' MB livre)') : 'Atenção: RAM baixa';
+                mStatus.textContent = isSafe
+                  ? T('Segura (> ' + safeThreshold + ' MB livre)', 'Healthy (> ' + safeThreshold + ' MB free)', 'Segura (> ' + safeThreshold + ' MB libres)')
+                  : T('Atenção: RAM baixa', 'Warning: Low RAM', 'Atención: RAM baja');
                 mStatus.style.color = isSafe ? '#34d399' : '#f87171';
               }
             }
@@ -2334,10 +2301,10 @@
               var fPct = document.getElementById('ark-dash-flash-pct');
               var fUsedPct = st.overlay_total_kb ? Math.round((st.overlay_total_kb - st.overlay_avail_kb) * 100 / st.overlay_total_kb) : 20;
               var fFreePct = st.overlay_total_kb ? Math.round(st.overlay_avail_kb * 100 / st.overlay_total_kb) : 80;
-              if (fVal) fVal.textContent = (st.overlay_avail_mb || 0) + ' MB Livres';
+              if (fVal) fVal.textContent = (st.overlay_avail_mb || 0) + freeLbl;
               if (fBar) fBar.style.width = Math.min(100, fUsedPct) + '%';
-              if (fType) fType.textContent = st.flash_type || 'Flash Interna';
-              if (fPct) fPct.textContent = fFreePct + '% Disponível';
+              if (fType) fType.textContent = st.flash_type || T('Flash Interna', 'Internal Flash', 'Flash Interna');
+              if (fPct) fPct.textContent = fFreePct + T('% Disponível', '% Available', '% Disponible');
             }
             if (hw.thermal_sensors && hw.thermal_sensors.length > 0) {
               var grid = document.getElementById('ark-metrics-grid');
@@ -2352,7 +2319,7 @@
                 var tColor = s0.temp_c >= crit0 ? 'red' : (s0.temp_c >= warn0 ? 'amber' : 'green');
                 var valColor = s0.temp_c >= crit0 ? '#ef4444' : (s0.temp_c >= warn0 ? '#f59e0b' : '#34d399');
                 var pct = Math.min(100, Math.round((s0.temp_c / max0) * 100));
-                tTile.innerHTML = '' + '<div class="ark-metric-head">' + '<span class="ark-metric-title">🌡️ Temperatura</span>' + '<span class="ark-metric-value" style="color:' + valColor + ';">' + escHtml(s0.temp_c) + ' °C</span>' + '</div>' + '<div class="ark-meter-bar-lg">' + '<div class="ark-meter-bar-fill ' + tColor + '" style="width:' + pct + '%;"></div>' + '</div>' + '<div class="ark-metric-subtext">' + '<span>' + escHtml(s0.name) + '</span>' + '<span style="color:#60a5fa;font-weight:600;">' + (hw.thermal_sensors.length > 1 ? (hw.thermal_sensors.length + ' sensores') : 'CPU') + '</span>' + '</div>';
+                tTile.innerHTML = '<div class="ark-metric-head"><span class="ark-metric-title">' + T('🌡️ Temperatura', '🌡️ Temperature', '🌡️ Temperatura') + '</span><span class="ark-metric-value" style="color:' + valColor + ';">' + escHtml(s0.temp_c) + ' °C</span></div><div class="ark-meter-bar-lg"><div class="ark-meter-bar-fill ' + tColor + '" style="width:' + pct + '%;"></div></div><div class="ark-metric-subtext"><span>' + escHtml(s0.name) + '</span><span style="color:#60a5fa;font-weight:600;">' + (hw.thermal_sensors.length > 1 ? (hw.thermal_sensors.length + T(' sensores', ' sensors', ' sensores')) : 'CPU') + '</span></div>';
                 grid.appendChild(tTile);
               }
             }
@@ -2394,26 +2361,20 @@
       grid.id = 'ark-flash-grid';
       grid.className = 'ark-action-grid';
 
-      var cardBackup = document.createElement('div');
-      cardBackup.className = 'ark-action-card primary';
-      cardBackup.innerHTML = '' + '<div class="ark-action-header">' + '<span class="ark-action-icon">💾</span>' + '<div>' + '<h3>Backup de Configurações</h3>' + '<span style="font-size:11px;color:#60a5fa;font-weight:600;">Cópia .tar.gz segura</span>' + '</div>' + '</div>' + '<p class="ark-action-desc">' + 'Baixe um arquivo compactado contendo todos os ajustes de Wi-Fi, rede, senhas e serviços do roteador para restauração rápida.' + '</p>' + '<div class="ark-action-btn-wrap" id="ark-backup-slot"></div>';
-
-      var cardRestore = document.createElement('div');
-      cardRestore.className = 'ark-action-card success';
-      cardRestore.innerHTML = '' + '<div class="ark-action-header">' + '<span class="ark-action-icon">📥</span>' + '<div>' + '<h3>Restaurar Backup</h3>' + '<span style="font-size:11px;color:#34d399;font-weight:600;">Subir arquivo .tar.gz</span>' + '</div>' + '</div>' + '<p class="ark-action-desc">' + 'Envie uma cópia de segurança salva anteriormente para restabelecer imediatamente todos os parâmetros e regras do equipamento.' + '</p>' + '<div class="ark-action-btn-wrap" id="ark-restore-slot"></div>';
-
-      var cardFlash = document.createElement('div');
-      cardFlash.className = 'ark-action-card purple';
-      cardFlash.innerHTML = '' + '<div class="ark-action-header">' + '<span class="ark-action-icon">🚀</span>' + '<div>' + '<h3>Atualização de Firmware</h3>' + '<span style="font-size:11px;color:#c084fc;font-weight:600;">Imagem OpenWrt Sysupgrade</span>' + '</div>' + '</div>' + '<p class="ark-action-desc">' + 'Grave uma nova imagem de firmware (.bin). O sistema validará a assinatura e permitirá manter suas configurações atuais.' + '</p>' + '<div class="ark-action-btn-wrap" id="ark-flash-slot"></div>';
-
-      var cardReset = document.createElement('div');
-      cardReset.className = 'ark-action-card danger';
-      cardReset.innerHTML = '' + '<div class="ark-action-header">' + '<span class="ark-action-icon">⚠️</span>' + '<div>' + '<h3>Padrões de Fábrica</h3>' + '<span style="font-size:11px;color:#f87171;font-weight:600;">Apagar todas as configurações</span>' + '</div>' + '</div>' + '<p class="ark-action-desc">' + '<strong style="color:#ef4444;">Ação irreversível!</strong> Apaga todas as redes, senhas e regras, retornando o roteador ao estado original de fábrica.' + '</p>' + '<div class="ark-action-btn-wrap" id="ark-reset-slot"></div>';
-
-      grid.appendChild(cardBackup);
-      grid.appendChild(cardRestore);
-      grid.appendChild(cardFlash);
-      grid.appendChild(cardReset);
+      var flashCards = [
+        ['primary', '💾', T('Backup', 'Backup', 'Copia de Seguridad'), '#60a5fa', '.tar.gz', T('Salve ajustes de Wi-Fi, rede, senhas e serviços.', 'Download Wi-Fi, network, password, and service settings.', 'Guarde ajustes de Wi-Fi, red, contraseñas y servicios.'), 'ark-backup-slot'],
+        ['success', '📥', T('Restaurar Backup', 'Restore Backup', 'Restaurar Copia'), '#34d399', T('Enviar .tar.gz', 'Upload .tar.gz', 'Subir .tar.gz'), T('Envie um backup salvo para restabelecer o roteador.', 'Upload a saved backup to restore router settings.', 'Suba una copia guardada para restablecer el router.'), 'ark-restore-slot'],
+        ['purple', '🚀', T('Atualizar Firmware', 'Firmware Upgrade', 'Actualizar Firmware'), '#c084fc', 'OpenWrt Sysupgrade', T('Grave nova imagem (.bin) mantendo ou não suas configurações.', 'Flash a new firmware image (.bin) with option to keep settings.', 'Grabe una nueva imagen (.bin) conservando o no sus ajustes.'), 'ark-flash-slot'],
+        ['danger', '⚠️', T('Padrões de Fábrica', 'Factory Reset', 'Valores de Fábrica'), '#f87171', T('Apagar tudo', 'Erase all', 'Borrar todo'), '<strong style="color:#ef4444;">' + T('Irreversível!', 'Irreversible!', '¡Irreversible!') + '</strong> ' + T('Apaga redes, senhas e regras.', 'Erases all networks, passwords, and rules.', 'Borra redes, contraseñas y reglas.'), 'ark-reset-slot']
+      ];
+      var cardEls = flashCards.map(function(c) {
+        var el = document.createElement('div');
+        el.className = 'ark-action-card ' + c[0];
+        el.innerHTML = '<div class="ark-action-header"><span class="ark-action-icon">' + c[1] + '</span><div><h3>' + c[2] + '</h3><span style="font-size:11px;color:' + c[3] + ';font-weight:600;">' + c[4] + '</span></div></div><p class="ark-action-desc">' + c[5] + '</p><div class="ark-action-btn-wrap" id="' + c[6] + '"></div>';
+        grid.appendChild(el);
+        return el;
+      });
+      var cardBackup = cardEls[0], cardRestore = cardEls[1], cardFlash = cardEls[2], cardReset = cardEls[3];
 
       var insertTarget = view.querySelector('.cbi-section[data-tab="Actions"], .cbi-map, h2') || view.firstChild;
       if (insertTarget && insertTarget.parentNode) {
@@ -2442,8 +2403,8 @@
       // Tab titles enhancement
       var tabActions = view.querySelector('.cbi-tabmenu li:nth-child(1) a');
       var tabConfig = view.querySelector('.cbi-tabmenu li:nth-child(2) a');
-      if (tabActions) tabActions.innerHTML = '💾 Partições MTD (U-Boot, ART)';
-      if (tabConfig) tabConfig.innerHTML = '⚙️ Arquivos Preservados (sysupgrade.conf)';
+      if (tabActions) tabActions.innerHTML = T('💾 Partições MTD (U-Boot, ART)', '💾 MTD Partitions (U-Boot, ART)', '💾 Particiones MTD (U-Boot, ART)');
+      if (tabConfig) tabConfig.innerHTML = T('⚙️ Arquivos Preservados (sysupgrade.conf)', '⚙️ Preserved Files (sysupgrade.conf)', '⚙️ Archivos Conservados (sysupgrade.conf)');
 
       // Extract and style MTD partition backup into an advanced dedicated card
       var actionSec = view.querySelector('.cbi-section[data-tab="Ações"], .cbi-section[data-tab="actions"], .cbi-section[data-tab="Actions"]');
@@ -2466,7 +2427,7 @@
         card.style.padding = '20px 24px';
         card.style.marginTop = '12px';
 
-        card.innerHTML = '' + '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:16px;">' + '<div style="max-width:680px;">' + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">' + '<span style="font-size:22px;">💾</span>' + '<h3 style="margin:0;font-size:16px;font-weight:700;color:#fff;">Cópia de Segurança de Partições de Baixo Nível (MTD)</h3>' + '<span style="background:rgba(234,179,8,0.15);color:#facc15;font-size:11px;font-weight:600;padding:2px 8px;border-radius:4px;border:1px solid rgba(234,179,8,0.3);">Recurso Avançado</span>' + '</div>' + '<p style="margin:0 0 10px 0;font-size:13px;color:var(--ark-text-muted, #94a3b8);line-height:1.5;">' + 'Permite extrair a imagem binária (.bin) bruta diretamente do chip de memória Flash (16 MB) do roteador.' + '</p>' + '<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:10px;font-size:12px;background:rgba(0,0,0,0.25);padding:10px 14px;border-radius:8px;border-left:3px solid #3b82f6;">' + '<div><strong style="color:#60a5fa;">u-boot (mtd0):</strong> O bootloader ("BIOS") do aparelho. Essencial para recuperar roteadores inoperantes (unbrick).</div>' + '<div><strong style="color:#34d399;">art (mtd9):</strong> Atheros Radio Test. Calibração analógica de fábrica dos rádios Wi-Fi. Guarde como segurança!</div>' + '</div>' + '</div>' + '<div id="ark-mtd-slot" style="display:flex;flex-direction:column;gap:8px;min-width:220px;">' + '<label style="font-size:12px;font-weight:600;color:#cbd5e1;">Selecione a partição MTD:</label>' + '</div>' + '</div>';
+        card.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:16px;"><div style="max-width:680px;"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;"><span style="font-size:22px;">💾</span><h3 style="margin:0;font-size:16px;font-weight:700;color:#fff;">' + T('Backup de Partições MTD', 'MTD Partition Backup', 'Copia de Particiones MTD') + '</h3><span style="background:rgba(234,179,8,0.15);color:#facc15;font-size:11px;font-weight:600;padding:2px 8px;border-radius:4px;border:1px solid rgba(234,179,8,0.3);">' + T('Avançado', 'Advanced', 'Avanzado') + '</span></div><p style="margin:0 0 10px 0;font-size:13px;color:var(--ark-text-muted,#94a3b8);line-height:1.5;">' + T('Extrai a imagem binária (.bin) bruta da memória Flash.', 'Extract a raw binary (.bin) dump from Flash.', 'Extrae la imagen binaria (.bin) de la memoria Flash.') + '</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;background:rgba(0,0,0,0.25);padding:10px 14px;border-radius:8px;border-left:3px solid #3b82f6;"><div><strong style="color:#60a5fa;">u-boot (mtd0):</strong> Bootloader (unbrick).</div><div><strong style="color:#34d399;">art / factory:</strong> ' + T('Calibração Wi-Fi de fábrica.', 'Factory Wi-Fi calibration.', 'Calibración Wi-Fi de fábrica.') + '</div></div></div><div id="ark-mtd-slot" style="display:flex;flex-direction:column;gap:8px;min-width:220px;"><label style="font-size:12px;font-weight:600;color:#cbd5e1;">' + T('Partição MTD:', 'MTD partition:', 'Partición MTD:') + '</label></div></div>';
 
         actionSec.appendChild(card);
         var slot = card.querySelector('#ark-mtd-slot');
@@ -2487,7 +2448,7 @@
         mtdBtn.style.width = '100%';
         mtdBtn.style.padding = '8px 16px';
         mtdBtn.style.fontWeight = '600';
-        mtdBtn.innerHTML = '⬇️ Baixar Partição (.bin)';
+        mtdBtn.innerHTML = T('⬇️ Baixar Partição (.bin)', '⬇️ Download Partition (.bin)', '⬇️ Descargar Partición (.bin)');
         slot.appendChild(mtdBtn);
       } else if (actionSec && !mtdSelect) {
         actionSec.style.display = 'none';
@@ -2500,8 +2461,11 @@
         var h = sec.querySelector('h2, h3, legend');
         if (!h) return;
         var txt = h.textContent.trim().toLowerCase();
-        if (txt.indexOf('cópia de segurança') !== -1 || txt.indexOf('restauração') !== -1 ||
-            txt.indexOf('gravar uma nova') !== -1 || txt.indexOf('salve o conteúdo') !== -1) {
+        if (txt.indexOf('cópia de segurança') !== -1 || txt.indexOf('copia de seguridad') !== -1 ||
+            txt.indexOf('restauração') !== -1 || txt.indexOf('restauración') !== -1 ||
+            txt.indexOf('gravar uma nova') !== -1 || txt.indexOf('grabar una nueva') !== -1 ||
+            txt.indexOf('salve o conteúdo') !== -1 || txt.indexOf('backup') !== -1 ||
+            txt.indexOf('flash new') !== -1 || txt.indexOf('save mtdblock') !== -1) {
           sec.style.display = 'none';
         }
       });
@@ -2525,7 +2489,7 @@
       card.style.maxWidth = '640px';
       card.style.margin = '20px auto';
       card.style.borderTop = '3px solid #3b82f6';
-      card.innerHTML = '' + '<div class="ark-action-header">' + '<span class="ark-action-icon" style="background:rgba(59,130,246,0.15);color:#60a5fa;font-size:28px;width:52px;height:52px;">🔄</span>' + '<div>' + '<h3 style="font-size:18px;">Manutenção e Reinicialização</h3>' + '<span style="font-size:12px;color:#94a3b8;">Reiniciar o sistema operacional com segurança</span>' + '</div>' + '</div>' + '<div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:14px;margin:14px 0;">' + '<div style="font-weight:700;margin-bottom:8px;font-size:13px;color:#f8fafc;">O que esperar durante a reinicialização:</div>' + '<ul style="margin:0;padding-left:18px;font-size:12px;color:#94a3b8;line-height:1.7;">' + '<li>⏱️ <strong>Tempo estimado</strong>: O roteador levará cerca de 60 a 75 segundos para restabelecer os serviços.</li>' + '<li>📶 <strong>Conexões</strong>: A internet Wi-Fi e os cabos de rede serão interrompidos temporariamente.</li>' + '<li>🛡️ <strong>Integridade</strong>: Nenhuma configuração gravada será perdida.</li>' + '</ul>' + '</div>' + '<div class="ark-action-btn-wrap" id="ark-reboot-btn-slot"></div>';
+      card.innerHTML = '<div class="ark-action-header"><span class="ark-action-icon" style="background:rgba(59,130,246,0.15);color:#60a5fa;font-size:28px;width:52px;height:52px;">🔄</span><div><h3 style="font-size:18px;">' + T('Reinicialização Segura', 'Safe Reboot', 'Reinicio Seguro') + '</h3><span style="font-size:12px;color:#94a3b8;">' + T('Reiniciar o sistema com segurança', 'Restart the router safely', 'Reiniciar el sistema con seguridad') + '</span></div></div><div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:14px;margin:14px 0;"><div style="font-weight:700;margin-bottom:8px;font-size:13px;color:#f8fafc;">' + T('Durante a reinicialização:', 'During reboot:', 'Durante el reinicio:') + '</div><ul style="margin:0;padding-left:18px;font-size:12px;color:#94a3b8;line-height:1.7;"><li>⏱️ <strong>' + T('Tempo', 'Time', 'Tiempo') + '</strong>: ' + T('~60–75 segundos.', '~60–75 seconds.', '~60–75 segundos.') + '</li><li>📶 <strong>' + T('Conexões', 'Connections', 'Conexiones') + '</strong>: ' + T('Wi-Fi e cabos cairão brevemente.', 'Wi-Fi and wired links will drop briefly.', 'Wi-Fi y cable se interrumpirán brevemente.') + '</li><li>🛡️ <strong>' + T('Integridade', 'Safety', 'Integridad') + '</strong>: ' + T('Nenhuma configuração será perdida.', 'No saved settings will be lost.', 'No se perderá ninguna configuración.') + '</li></ul></div><div class="ark-action-btn-wrap" id="ark-reboot-btn-slot"></div>';
 
       var form = rebootBtn.closest('form');
       var target = view.querySelector('.cbi-map, h2') || view.firstChild;
@@ -2563,15 +2527,15 @@
 
       var pingCard = document.createElement('div');
       pingCard.className = 'ark-diag-card';
-      pingCard.innerHTML = '' + '<div class="ark-diag-card-title"><span>📡</span> Teste de Ping (Latência)</div>' + '<div class="ark-diag-card-desc">Verifica conectividade e tempo de resposta em milissegundos.</div>' + '<div class="ark-preset-pills">' + '<button type="button" class="ark-preset-btn" data-host="8.8.8.8">🌐 Google DNS</button>' + '<button type="button" class="ark-preset-btn" data-host="1.1.1.1">⚡ Cloudflare</button>' + '<button type="button" class="ark-preset-btn" data-host="openwrt.org">🐧 OpenWrt</button>' + '<button type="button" class="ark-preset-btn" data-host="registro.br">🇧🇷 Registro.br</button>' + '</div>' + '<div id="ark-ping-slot"></div>';
+      pingCard.innerHTML = '<div class="ark-diag-card-title"><span>📡</span> ' + T('Ping (Latência)', 'Ping (Latency)', 'Ping (Latencia)') + '</div><div class="ark-diag-card-desc">' + T('Mede conectividade e latência (ms).', 'Measures reachability and latency (ms).', 'Mide conectividad y latencia (ms).') + '</div><div class="ark-preset-pills"><button type="button" class="ark-preset-btn" data-host="8.8.8.8">🌐 Google DNS</button><button type="button" class="ark-preset-btn" data-host="1.1.1.1">⚡ Cloudflare</button><button type="button" class="ark-preset-btn" data-host="openwrt.org">🐧 OpenWrt</button><button type="button" class="ark-preset-btn" data-host="registro.br">🇧🇷 Registro.br</button></div><div id="ark-ping-slot"></div>';
 
       var traceCard = document.createElement('div');
       traceCard.className = 'ark-diag-card';
-      traceCard.innerHTML = '' + '<div class="ark-diag-card-title"><span>🗺️</span> Traceroute (Rotas)</div>' + '<div class="ark-diag-card-desc">Mapeia cada salto e roteador intermediário até o servidor de destino.</div>' + '<div id="ark-trace-slot" style="margin-top:auto;"></div>';
+      traceCard.innerHTML = '<div class="ark-diag-card-title"><span>🗺️</span> ' + T('Traceroute (Rotas)', 'Traceroute (Hops)', 'Traceroute (Rutas)') + '</div><div class="ark-diag-card-desc">' + T('Mapeia os saltos até o destino.', 'Maps network hops to destination.', 'Mapea los saltos hasta el destino.') + '</div><div id="ark-trace-slot" style="margin-top:auto;"></div>';
 
       var nsCard = document.createElement('div');
       nsCard.className = 'ark-diag-card';
-      nsCard.innerHTML = '' + '<div class="ark-diag-card-title"><span>🔍</span> Consulta DNS (Nslookup)</div>' + '<div class="ark-diag-card-desc">Resolve nomes de domínio em endereços IP para detectar falhas no provedor.</div>' + '<div id="ark-ns-slot" style="margin-top:auto;"></div>';
+      nsCard.innerHTML = '<div class="ark-diag-card-title"><span>🔍</span> ' + T('Consulta DNS (Nslookup)', 'DNS Lookup (Nslookup)') + '</div><div class="ark-diag-card-desc">' + T('Resolve domínios em IPs.', 'Resolves domains to IP addresses.', 'Resuelve dominios en IPs.') + '</div><div id="ark-ns-slot" style="margin-top:auto;"></div>';
 
       grid.appendChild(pingCard);
       grid.appendChild(traceCard);
@@ -2600,10 +2564,6 @@
       var view = document.getElementById('view') || document.getElementById('maincontent');
       if (!view) return;
 
-      var lang = (document.documentElement.lang || 'pt').toLowerCase();
-      var isEn = (lang.indexOf('en') === 0);
-      var isEs = (lang.indexOf('es') === 0);
-
       var map = document.getElementById('cbi-network');
       if (map) {
         map.style.setProperty('max-width', '100%', 'important');
@@ -2620,7 +2580,7 @@
           var hint = document.createElement('div');
           hint.className = 'ark-table-swipe-hint';
           hint.style.cssText = 'margin-bottom: 8px;';
-          hint.textContent = '↔ ' + (isEn ? 'Swipe table to view metric, table & actions' : (isEs ? 'Deslice para ver métrica, tabla y acciones' : 'Deslize para ver métrica, tabela e ações'));
+          hint.textContent = '↔ ' + T('Deslize para ver métrica, tabela e ações', 'Swipe table to view metric, table & actions', 'Deslice para ver métrica, tabla y acciones');
           var tbl = sec.querySelector('table, .table');
           if (tbl) {
             sec.insertBefore(hint, tbl);
@@ -2632,10 +2592,6 @@
     transformNetworkWireless: function() {
       var view = document.getElementById('view') || document.getElementById('maincontent');
       if (!view) return;
-
-      var lang = (document.documentElement.lang || 'pt').toLowerCase();
-      var isEn = (lang.indexOf('en') === 0);
-      var isEs = (lang.indexOf('es') === 0);
 
       var wifiSec = document.getElementById('cbi-wireless-wifi-device');
       if (!wifiSec) return;
@@ -2660,7 +2616,7 @@
           card = document.createElement('div');
           card.id = cardId;
           card.className = 'ark-radio-card ' + cardClass;
-          card.innerHTML = '' + '<div class="ark-radio-header">' + '<div class="ark-radio-title-wrap">' + '<h3>' + titleText + '</h3>' + '<div class="ark-radio-meta" id="ark-r' + rKey + '-meta">' + (isEn ? 'Identifying hardware...' : (isEs ? 'Identificando hardware...' : 'Identificando hardware...')) + '</div>' + '<div class="ark-radio-badges" id="ark-r' + rKey + '-badges">' + '<span class="ark-chip primary" id="ark-r' + rKey + '-chan-chip">' + (isEn ? 'Channel --' : (isEs ? 'Canal --' : 'Canal --')) + '</span>' + '<span class="ark-chip info" id="ark-r' + rKey + '-bitrate-chip" style="display:none;"></span>' + '<span class="ark-chip online" id="ark-r' + rKey + '-status-chip">🟢 ' + (isEn ? 'Radio Active' : (isEs ? 'Radio Activa' : 'Rádio Ativo')) + '</span>' + '</div>' + '</div>' + '<div class="ark-radio-actions" id="ark-r' + rKey + '-actions"></div>' + '</div>' + '<div style="font-size:12px;font-weight:700;color:#94a3b8;margin-top:8px;">' + (isEn ? 'Broadcasted Wi-Fi Networks:' : (isEs ? 'Redes Wi-Fi Transmitidas:' : 'Redes Wi-Fi Transmitidas:')) + '</div>' + '<div class="ark-ssid-list" id="ark-r' + rKey + '-ssids"></div>';
+          card.innerHTML = '<div class="ark-radio-header"><div class="ark-radio-title-wrap"><h3>' + titleText + '</h3><div class="ark-radio-meta" id="ark-r' + rKey + '-meta">' + T('Identificando hardware...', 'Identifying hardware...') + '</div><div class="ark-radio-badges" id="ark-r' + rKey + '-badges"><span class="ark-chip primary" id="ark-r' + rKey + '-chan-chip">' + T('Canal --', 'Channel --') + '</span><span class="ark-chip info" id="ark-r' + rKey + '-bitrate-chip" style="display:none;"></span><span class="ark-chip online" id="ark-r' + rKey + '-status-chip">🟢 ' + T('Rádio Ativo', 'Radio Active', 'Radio Activa') + '</span></div></div><div class="ark-radio-actions" id="ark-r' + rKey + '-actions"></div></div><div style="font-size:12px;font-weight:700;color:#94a3b8;margin-top:8px;">' + T('Redes Wi-Fi Transmitidas:', 'Broadcasted Wi-Fi Networks:') + '</div><div class="ark-ssid-list" id="ark-r' + rKey + '-ssids"></div>';
           grid.appendChild(card);
         }
         return card;
@@ -2681,7 +2637,7 @@
           var rowLower = rowText.toLowerCase();
 
           var rKey = '2g';
-          var titleText = '<span>📡</span> ' + (isEn ? '2.4 GHz Radio (Long Range)' : (isEs ? 'Radio 2.4 GHz (Largo Alcance)' : 'Rádio 2.4 GHz (Longo Alcance)'));
+          var titleText = '<span>📡</span> ' + T('Rádio 2.4 GHz (Longo Alcance)', '2.4 GHz Radio (Long Range)', 'Radio 2.4 GHz (Largo Alcance)');
           var cardClass = 'radio-2g';
 
           var has2gFreq = /\b2\.4[0-9]*\s*ghz\b/i.test(rowLower) || rowLower.indexOf('2.4ghz') !== -1 || rowLower.indexOf('2.4 ghz') !== -1 || /802\.11[a-z/]*b\/g/i.test(rowLower);
@@ -2690,17 +2646,17 @@
 
           if (has6gFreq || (!has2gFreq && !has5gFreq && (sid === 'wifi2' || sid === 'radio2'))) {
             rKey = '6g';
-            titleText = '<span>⚡</span> ' + (isEn ? '6 GHz Radio (Ultra Speed)' : (isEs ? 'Radio 6 GHz (Ultra Velocidad)' : 'Rádio 6 GHz (Ultra Velocidade)'));
+            titleText = '<span>⚡</span> ' + T('Rádio 6 GHz (Ultra Velocidade)', '6 GHz Radio (Ultra Speed)', 'Radio 6 GHz (Ultra Velocidad)');
             cardClass = 'radio-6g';
           } else if (!has2gFreq && (has5gFreq || sid === 'wifi1' || sid === 'radio1')) {
             rKey = '5g';
-            titleText = '<span>⚡</span> ' + (isEn ? '5 GHz Radio (High Speed)' : (isEs ? 'Radio 5 GHz (Alta Velocidad)' : 'Rádio 5 GHz (Alta Velocidade)'));
+            titleText = '<span>⚡</span> ' + T('Rádio 5 GHz (Alta Velocidade)', '5 GHz Radio (High Speed)', 'Radio 5 GHz (Alta Velocidad)');
             cardClass = 'radio-5g';
           }
 
           if (usedKeys[rKey] && usedKeys[rKey] !== sid) {
             rKey = rKey + '-2';
-            titleText = '<span>⚡</span> ' + (isEn ? 'Radio ' + rKey.toUpperCase() + ' (Secondary/Gaming)' : (isEs ? 'Radio ' + rKey.toUpperCase() + ' (Secundario/Gaming)' : 'Rádio ' + rKey.toUpperCase() + ' (Secundário/Gaming)'));
+            titleText = '<span>⚡</span> ' + T('Rádio ', 'Radio ', 'Radio ') + rKey.toUpperCase() + T(' (Secundário/Gaming)', ' (Secondary/Gaming)', ' (Secundario/Gaming)');
           }
 
           usedKeys[rKey] = sid;
@@ -2716,7 +2672,7 @@
           // Mapeamento dinâmico de hardware e velocidade teórica
           var metaEl = document.getElementById('ark-r' + currentRadio + '-meta');
           if (metaEl) {
-            var upToStr = isEn ? 'Up to ' : (isEs ? 'Hasta ' : 'Até ');
+            var upToStr = T('Até ', 'Up to ', 'Hasta ');
             var isQcaQsdk = (sid === 'wifi0' || sid === 'wifi1' || sid === 'wifi2' || rowLower.indexOf('ipq5332') !== -1 || (rowLower.indexOf('generic 802.11') !== -1 && sid.indexOf('wifi') === 0));
 
             if (isQcaQsdk) {
@@ -2756,7 +2712,7 @@
           if (chanBadge && chanMatch) {
             var ch = chanMatch[1];
             var f = chanMatch[2] ? ' (' + chanMatch[2] + ')' : '';
-            chanBadge.textContent = (isEn ? 'Channel ' : (isEs ? 'Canal ' : 'Canal ')) + ch + f;
+            chanBadge.textContent = T('Canal ', 'Channel ') + ch + f;
           }
 
           var bitBadge = document.getElementById('ark-r' + currentRadio + '-bitrate-chip');
@@ -2774,10 +2730,10 @@
             var isOff = (rowLower.indexOf('disabled') !== -1 || rowLower.indexOf('desativado') !== -1 || (chanMatch && chanMatch[1] === '0'));
             if (isOff) {
               statusBadge.className = 'ark-chip offline';
-              statusBadge.textContent = '🔴 ' + (isEn ? 'Radio Disabled' : (isEs ? 'Radio Desactivada' : 'Rádio Desativado'));
+              statusBadge.textContent = '🔴 ' + T('Rádio Desativado', 'Radio Disabled', 'Radio Desactivada');
             } else {
               statusBadge.className = 'ark-chip online';
-              statusBadge.textContent = '🟢 ' + (isEn ? 'Radio Active' : (isEs ? 'Radio Activa' : 'Rádio Ativo'));
+              statusBadge.textContent = '🟢 ' + T('Rádio Ativo', 'Radio Active', 'Radio Activa');
             }
           }
 
@@ -2800,14 +2756,14 @@
           if (mSsid) ssidText = mSsid[1].trim().replace(/^["']|["']$/g, '');
 
           var mMode = statTxt.match(/Mode:\s*(Master|Client|Mesh|Ad-Hoc|AP|[A-Za-z]+)/i);
-          var modeText = mMode ? mMode[1].replace(/BSSID.*/i, '').trim() : 'Ponto de Acesso';
-          if (modeText.toLowerCase() === 'master') modeText = 'Ponto de Acesso (Master)';
+          var modeText = mMode ? mMode[1].replace(/BSSID.*/i, '').trim() : T('Ponto de Acesso', 'Access Point', 'Punto de Acceso');
+          if (modeText.toLowerCase() === 'master') modeText = T('Ponto de Acesso (Master)', 'Access Point (Master)', 'Punto de Acceso (Master)');
 
-          var mEnc = statTxt.match(/Encryption:\s*([^|\n\r]+?)(?:\s*(?:Desativar|Editar|Remover)|$)/i);
+          var mEnc = statTxt.match(/Encryption:\s*([^|\n\r]+?)(?:\s*(?:Desativar|Editar|Remover|Disable|Edit|Remove|Desactivar|Eliminar)|$)/i);
           var encText = mEnc ? mEnc[1].replace(/BSSID:[^|]+\|?/i, '').trim() : 'WPA2/WPA3 PSK';
 
           var mSig = statTxt.match(/(-?[0-9]+(?:\/-?[0-9]+)?\s*dBm)/i);
-          var sigText = mSig ? (' • Sinal: ' + mSig[1]) : '';
+          var sigText = mSig ? (T(' • Sinal: ', ' • Signal: ', ' • Señal: ') + mSig[1]) : '';
 
           var actionsCell = r.querySelector('.cbi-section-actions');
 
@@ -2828,7 +2784,7 @@
           strong.textContent = ssidText;
 
           var span = document.createElement('span');
-          span.textContent = 'Modo ' + modeText + ' • ' + encText + sigText;
+          span.textContent = T('Modo ', 'Mode: ', 'Modo ') + modeText + ' • ' + encText + sigText;
 
           details.appendChild(strong);
           details.appendChild(span);
@@ -2881,14 +2837,14 @@
           prevNode = prevNode.previousElementSibling;
         }
 
-        var titleStr = isEn ? 'Associated Stations (Connected Devices)' : (isEs ? 'Dispositivos Conectados (Estaciones Wi-Fi)' : 'Dispositivos Conectados no Wi-Fi');
+        var titleStr = T('Dispositivos Conectados no Wi-Fi', 'Associated Stations (Connected Devices)', 'Dispositivos Conectados (Wi-Fi)');
         if (prevH3) {
           prevH3.style.display = 'none';
         }
 
         var aHeader = document.createElement('div');
         aHeader.className = 'ark-assoclist-header';
-        aHeader.innerHTML = '' + '<div class="ark-assoclist-title-wrap">' + '<h3>📶 ' + titleStr + '</h3>' + '<span class="ark-chip primary" id="ark-assoclist-count">' + (isEn ? 'Scanning...' : (isEs ? 'Buscando...' : 'Buscando...')) + '</span>' + '</div>' + '<div class="ark-table-swipe-hint">↔ ' + (isEn ? 'Swipe table to view signal & rates' : (isEs ? 'Deslice para ver señal y tasas' : 'Deslize para ver sinal e taxas')) + '</div>';
+        aHeader.innerHTML = '<div class="ark-assoclist-title-wrap"><h3>📶 ' + titleStr + '</h3><span class="ark-chip primary" id="ark-assoclist-count">' + T('Buscando...', 'Scanning...') + '</span></div><div class="ark-table-swipe-hint">↔ ' + T('Deslize para ver sinal e taxas', 'Swipe table to view signal & rates', 'Deslice para ver señal y tasas') + '</div>';
 
         var respWrap = document.createElement('div');
         respWrap.className = 'ark-table-responsive';
@@ -2905,9 +2861,9 @@
         var numRows = assocTable.querySelectorAll('.tr:not(.table-titles), tr:not(.table-titles)').length;
         var emptyNotice = assocTable.querySelector('.spinning, em');
         if (emptyNotice || numRows === 0) {
-          assocCountBadge.textContent = isEn ? 'Connecting...' : (isEs ? 'Conectando...' : 'Carregando...');
+          assocCountBadge.textContent = T('Carregando...', 'Loading...', 'Cargando...');
         } else {
-          assocCountBadge.textContent = numRows + ' ' + (isEn ? (numRows === 1 ? 'device' : 'devices') : (isEs ? (numRows === 1 ? 'dispositivo' : 'dispositivos') : (numRows === 1 ? 'dispositivo' : 'dispositivos')));
+          assocCountBadge.textContent = numRows + ' ' + (numRows === 1 ? T('dispositivo', 'device', 'dispositivo') : T('dispositivos', 'devices', 'dispositivos'));
         }
       }
     },
@@ -2955,11 +2911,12 @@
         var tx = txMatch ? txMatch[1].trim().replace(/\([^\)]+\)/, '').trim() : '0 B';
 
         var upMatch = descHTML.match(/<strong>(?:Tempo de atividade|Uptime|Tiempo de actividad):\s*<\/strong>\s*([^<]+)/i);
-        var uptime = upMatch ? upMatch[1].trim() : 'Ativo';
+        var uptime = upMatch ? upMatch[1].trim() : T('Ativo', 'Active', 'Activo');
 
         // Extract member devices cleanly from tooltip containers (multilingual PT/EN/ES)
         var ifaceBody = r.querySelector('.ifacebox-body');
         var memberBadgesHTML = '';
+        var connTxt = T('● Conectado', '● Connected', '● Conectado');
         if (ifaceBody) {
           var ttList = ifaceBody.querySelectorAll('.cbi-tooltip-container');
           ttList.forEach(function(tt) {
@@ -2985,20 +2942,20 @@
                 friendlyName = 'Wi-Fi 5 GHz';
               } else if (devName.indexOf('eth0.1') !== -1) {
                 devIcon = '🔌';
-                friendlyName = 'Portas LAN (Cabo)';
+                friendlyName = T('Portas LAN (Cabo)', 'LAN Ports (Wired)', 'Puertos LAN (Cable)');
               } else if (devName.indexOf('eth0.2') !== -1) {
                 devIcon = '🌐';
-                friendlyName = 'Porta WAN (Internet)';
+                friendlyName = T('Porta WAN (Internet)', 'WAN Port (Internet)', 'Puerto WAN (Internet)');
               } else if (/ponte|bridge|puente/i.test(devType)) {
                 devIcon = '🌉';
-                friendlyName = 'Ponte de Rede (' + devName + ')';
+                friendlyName = T('Ponte de Rede (', 'Network Bridge (', 'Puente de Red (') + devName + ')';
               }
 
               var dotClass = isConnected ? 'online' : 'offline';
-              var dotText = isConnected ? '● Conectado' : '○ Standby';
+              var dotText = isConnected ? connTxt : T('○ Standby', '○ Standby', '○ En espera');
               var badgeActive = isConnected ? 'active' : '';
 
-              memberBadgesHTML += '' + '<span class="ark-member-badge ' + badgeActive + '" title="' + escHtml(devName + ' (' + devType + ')' + (subMac ? ' - MAC: ' + subMac : '')) + '">' + '<span class="icon">' + devIcon + '</span>' + '<span class="name"><strong>' + escHtml(friendlyName) + '</strong></span>' + '<span class="dot ' + dotClass + '">' + dotText + '</span>' + '</span>';
+              memberBadgesHTML += '<span class="ark-member-badge ' + badgeActive + '" title="' + escHtml(devName + ' (' + devType + ')' + (subMac ? ' - MAC: ' + subMac : '')) + '"><span class="icon">' + devIcon + '</span><span class="name"><strong>' + escHtml(friendlyName) + '</strong></span><span class="dot ' + dotClass + '">' + dotText + '</span></span>';
             }
           });
         }
@@ -3006,13 +2963,15 @@
         // If no subdevices extracted, provide default chip using actual device name
         if (!memberBadgesHTML) {
           var defIcon = (sid.indexOf('wan') !== -1) ? '🌐' : '🔌';
-          var defLabel = (sid.indexOf('wan') !== -1) ? ('Porta WAN (' + device + ')') : ('Porta LAN (' + device + ')');
-          memberBadgesHTML = '' + '<span class="ark-member-badge active">' + '<span class="icon">' + defIcon + '</span>' + '<span class="name"><strong>' + escHtml(defLabel) + '</strong></span>' + '<span class="dot online">● Conectado</span>' + '</span>';
+          var defLabel = (sid.indexOf('wan') !== -1)
+            ? (T('Porta WAN (', 'WAN Port (', 'Puerto WAN (') + device + ')')
+            : (T('Porta LAN (', 'LAN Port (', 'Puerto LAN (') + device + ')');
+          memberBadgesHTML = '<span class="ark-member-badge active"><span class="icon">' + defIcon + '</span><span class="name"><strong>' + escHtml(defLabel) + '</strong></span><span class="dot online">' + connTxt + '</span></span>';
         }
 
         var card = document.createElement('div');
         card.className = 'ark-iface-card ' + escHtml(cardClass);
-        card.innerHTML = '' + '<div class="ark-iface-head">' + '<div class="ark-iface-name"><span>' + icon + '</span> ' + escHtml(name) + '</div>' + '<div class="ark-iface-chips">' + '<span class="ark-chip online" style="font-size:11px;">🟢 ' + escHtml(uptime) + '</span>' + '<span class="ark-chip proto">🏷️ ' + escHtml(proto) + '</span>' + '</div>' + '</div>' + '<div class="ark-iface-stats">' + '<div class="ark-iface-stat-tile">' + '<span class="label">Endereço IPv4:</span>' + '<span class="val" style="color:#60a5fa;font-size:14px;">' + escHtml(ip) + '</span>' + '</div>' + '<div class="ark-iface-stat-tile">' + '<span class="label">Dispositivo Principal / MAC:</span>' + '<span class="val">' + escHtml(device) + (mac ? ' <span style="font-size:10px;color:var(--ark-text-dim);">(' + escHtml(mac) + ')</span>' : '') + '</span>' + '</div>' + '<div class="ark-iface-stat-tile">' + '<span class="label">Download Total (RX):</span>' + '<span class="val" style="color:#34d399;">⬇️ ' + escHtml(rx) + '</span>' + '</div>' + '<div class="ark-iface-stat-tile">' + '<span class="label">Upload Total (TX):</span>' + '<span class="val" style="color:#a78bfa;">⬆️ ' + escHtml(tx) + '</span>' + '</div>' + '</div>' + '<div class="ark-iface-members">' + '<div class="ark-iface-members-title">Portas e Dispositivos Físicos Vinculados:</div>' + '<div class="ark-iface-member-list">' + memberBadgesHTML + '</div>' + '</div>' + '<div class="ark-iface-actions"></div>';
+        card.innerHTML = '<div class="ark-iface-head"><div class="ark-iface-name"><span>' + icon + '</span> ' + escHtml(name) + '</div><div class="ark-iface-chips"><span class="ark-chip online" style="font-size:11px;">🟢 ' + escHtml(uptime) + '</span><span class="ark-chip proto">🏷️ ' + escHtml(proto) + '</span></div></div><div class="ark-iface-stats"><div class="ark-iface-stat-tile"><span class="label">' + T('Endereço IPv4:', 'IPv4 Address:', 'Dirección IPv4:') + '</span><span class="val" style="color:#60a5fa;font-size:14px;">' + escHtml(ip) + '</span></div><div class="ark-iface-stat-tile"><span class="label">' + T('Dispositivo Principal / MAC:', 'Main Device / MAC:', 'Dispositivo Principal / MAC:') + '</span><span class="val">' + escHtml(device) + (mac ? ' <span style="font-size:10px;color:var(--ark-text-dim);">(' + escHtml(mac) + ')</span>' : '') + '</span></div><div class="ark-iface-stat-tile"><span class="label">' + T('Download Total (RX):', 'Total Download (RX):', 'Descarga Total (RX):') + '</span><span class="val" style="color:#34d399;">⬇️ ' + escHtml(rx) + '</span></div><div class="ark-iface-stat-tile"><span class="label">' + T('Upload Total (TX):', 'Total Upload (TX):', 'Subida Total (TX):') + '</span><span class="val" style="color:#a78bfa;">⬆️ ' + escHtml(tx) + '</span></div></div><div class="ark-iface-members"><div class="ark-iface-members-title">' + T('Portas e Dispositivos Físicos Vinculados:', 'Linked Physical Ports & Devices:', 'Puertos y Dispositivos Físicos Vinculados:') + '</div><div class="ark-iface-member-list">' + memberBadgesHTML + '</div></div><div class="ark-iface-actions"></div>';
 
         var actWrap = card.querySelector('.ark-iface-actions');
         var actions = r.querySelector('.cbi-section-actions');
@@ -3035,8 +2994,8 @@
             var cloneEdit = document.createElement('button');
             cloneEdit.type = 'button';
             cloneEdit.className = 'cbi-button cbi-button-apply';
-            cloneEdit.innerHTML = '✏️ Editar';
-            cloneEdit.title = 'Configurar interface ' + name;
+            cloneEdit.innerHTML = T('✏️ Editar', '✏️ Edit', '✏️ Editar');
+            cloneEdit.title = T('Configurar interface ', 'Configure interface ', 'Configurar interfaz ') + name;
             cloneEdit.addEventListener('click', function(e) {
               e.preventDefault();
               e.stopPropagation();
@@ -3049,12 +3008,12 @@
           otherBtns.forEach(function(b) {
             var clone = b.cloneNode(true);
             var bText = (b.textContent || '').trim().toLowerCase();
-            if (bText.indexOf('reinicie') !== -1 || bText.indexOf('restart') !== -1) {
-              clone.innerHTML = '🔄 Reiniciar';
-            } else if (bText.indexOf('parar') !== -1 || bText.indexOf('stop') !== -1) {
-              clone.innerHTML = '⏹️ Parar';
-            } else if (bText.indexOf('apagar') !== -1 || bText.indexOf('delete') !== -1) {
-              clone.innerHTML = '🗑️ Apagar';
+            if (bText.indexOf('reinic') !== -1 || bText.indexOf('restart') !== -1) {
+              clone.innerHTML = T('🔄 Reiniciar', '🔄 Restart', '🔄 Reiniciar');
+            } else if (bText.indexOf('parar') !== -1 || bText.indexOf('stop') !== -1 || bText.indexOf('detener') !== -1) {
+              clone.innerHTML = T('⏹️ Parar', '⏹️ Stop', '⏹️ Detener');
+            } else if (bText.indexOf('apagar') !== -1 || bText.indexOf('delete') !== -1 || bText.indexOf('eliminar') !== -1) {
+              clone.innerHTML = T('🗑️ Apagar', '🗑️ Delete', '🗑️ Eliminar');
             }
             clone.addEventListener('click', function(e) {
               e.preventDefault();
@@ -3090,17 +3049,13 @@
       var pw2 = document.getElementById('cbi-json-password-pw2');
       if (!pw1 || !pw2) return;
 
-      var lang = (document.documentElement.lang || 'pt').toLowerCase();
-      var isEn = (lang.indexOf('en') === 0);
-      var isEs = (lang.indexOf('es') === 0);
-
-      var title = isEn ? 'Administrator Access Credentials (Root)' : (isEs ? 'Credenciales de Acceso del Administrador (Root)' : 'Credenciais de Acesso do Administrador (Root)');
-      var desc = isEn ? 'Change the access password for the "root" account. The same password is required for the Web panel and secure SSH connections.' : (isEs ? 'Cambie la contraseña de la cuenta "root". Se requiere para el panel Web y terminal SSH seguro.' : 'Altere a senha de acesso da conta "root". Esta mesma senha é exigida para o painel Web e para conexão SSH segura.');
+      var title = T('Credenciais de Acesso do Administrador (Root)', 'Administrator Access Credentials (Root)', 'Credenciales de Acceso del Administrador (Root)');
+      var desc = T('Altere a senha de acesso da conta "root". Esta mesma senha é exigida para o painel Web e para conexão SSH segura.', 'Change the access password for the "root" account. The same password is required for the Web panel and secure SSH connections.', 'Cambie la contraseña de la cuenta "root". Se requiere para el panel Web y terminal SSH seguro.');
 
       var card = document.createElement('div');
       card.id = 'ark-admin-card';
       card.className = 'ark-admin-card';
-      card.innerHTML = '' + '<div class="ark-admin-card-head">' + '<div class="icon">🔐</div>' + '<div>' + '<h3>' + title + '</h3>' + '<p>' + desc + '</p>' + '</div>' + '</div>' + '<div class="ark-grid-2" id="ark-pw-grid-slot"></div>';
+      card.innerHTML = '<div class="ark-admin-card-head"><div class="icon">🔐</div><div><h3>' + title + '</h3><p>' + desc + '</p></div></div><div class="ark-grid-2" id="ark-pw-grid-slot"></div>';
 
       pwSection.parentNode.insertBefore(card, pwSection);
 
@@ -3110,7 +3065,7 @@
 
       var lbl2 = pw2.querySelector('label');
       if (lbl2 && (lbl2.textContent.trim() === 'Confirmation' || lbl2.textContent.trim() === 'Confirmation:')) {
-        lbl2.textContent = isEn ? 'Confirmation' : (isEs ? 'Confirmar Contraseña' : 'Confirmar Senha');
+        lbl2.textContent = T('Confirmar Senha', 'Confirmation', 'Confirmar Contraseña');
       }
 
       var legacyDescrs = card.querySelectorAll('.cbi-value-description');
@@ -3129,9 +3084,47 @@
       var table = view.querySelector('.table, table.cbi-section-table');
       if (!table) return;
 
+      var swatches = [
+        ['#00FF00', '#000', T('Verde', 'Green')],
+        ['#00E5FF', '#000', T('Ciano', 'Cyan', 'Cian')],
+        ['#3B82F6', '#fff', T('Azul', 'Blue')],
+        ['#8B5CF6', '#fff', T('Roxo', 'Purple', 'Morado')],
+        ['#EC4899', '#fff', T('Rosa', 'Pink')],
+        ['#F59E0B', '#000', T('Âmbar', 'Amber', 'Ámbar')],
+        ['#EF4444', '#fff', T('Vermelho', 'Red', 'Rojo')],
+        ['#FFFFFF', '#000', T('Branco', 'White', 'Blanco')]
+      ];
+      var swatchHtml = swatches.map(function(s) {
+        return '<button type="button" class="ark-color-swatch-btn" data-color="' + s[0] + '" style="background:' + s[0] + ';color:' + s[1] + ';" title="' + s[2] + ' (' + s[0] + ')">' + s[2] + '</button>';
+      }).join('');
+
+      var presetList = [
+        ['smart', T('🟢 Internet Conectada (Verde Fixo)', '🟢 Internet Connected (Solid Green)', '🟢 Internet Conectada (Verde Fijo)'), T('LED verde fixo quando online, sem piscar.', 'Solid green LED when online, no flashing.', 'LED verde fijo al estar en línea, sin parpadeo.')],
+        ['night', T('🌙 Modo Noturno (Desligado)', '🌙 Night Mode (All Off)', '🌙 Modo Nocturno (Apagado)'), T('Apaga todos os LEDs frontais.', 'Turns off all front LEDs.', 'Apaga todos los LEDs frontales.')],
+        ['default', T('↺ Padrão de Fábrica', '↺ Factory Defaults', '↺ Valores de Fábrica'), T('Restaura gatilhos originais dos LEDs.', 'Restores original factory LED triggers.', 'Restaura los disparadores originales.')]
+      ];
+      var presetHtml = presetList.map(function(p) {
+        return '<button type="button" class="ark-preset-tile" data-led-preset="' + p[0] + '"><div class="ark-preset-tile-title">' + p[1] + '</div><div class="ark-preset-tile-desc">' + p[2] + '</div></button>';
+      }).join('');
+
+      var effLabels = {
+        solid: T('Estático', 'Static', 'Estático'),
+        breathe: T('Respiração', 'Breathing', 'Respiración'),
+        rainbow: T('Arco-Íris', 'Rainbow', 'Arcoíris')
+      };
+      var spdLabels = {
+        slow: T('Lenta', 'Slow'),
+        normal: 'Normal',
+        fast: T('Rápida', 'Fast')
+      };
+      var hexErrShort = T('Cor HEX inválida (use #RRGGBB)', 'Invalid HEX color (use #RRGGBB)', 'Color HEX no válido (use #RRGGBB)');
+      var errApplyPrefix = T('⚠️ Erro ao aplicar: ', '⚠️ Failed to apply: ', '⚠️ Error al aplicar: ');
+      var hwPanelTitle = T('LEDs Físicos Frontais', 'Front Panel Physical LEDs', 'LEDs Físicos Frontales');
+      var selStyle = 'height:36px;padding:0 10px;border:1px solid rgba(255,255,255,0.25);border-radius:8px;background:rgba(0,0,0,0.4);color:#fff;font-size:12px;cursor:pointer;';
+
       var container = document.createElement('div');
       container.id = 'ark-led-control-center';
-      container.innerHTML = '' + '<div class="ark-presets-box">' + '<div style="display:flex;align-items:center;gap:10px;">' + '<span style="font-size:24px;">💡</span>' + '<div>' + '<h3 style="margin:0;font-size:16px;color:#fff;">Perfis Rápidos de Iluminação (1 Clique)</h3>' + '<p style="margin:2px 0 0;font-size:12px;color:var(--ark-text-muted);">Configure os LEDs do painel frontal instantaneamente para diferentes momentos e necessidades.</p>' + '</div>' + '</div>' + '<div class="ark-preset-cards">' + '<button type="button" class="ark-preset-tile" data-led-preset="smart">' + '<div class="ark-preset-tile-title">🟢 Internet Conectada (Verde Fixo)</div>' + '<div class="ark-preset-tile-desc">LED frontal verde contínuo e estável quando conectado; sem piscar com tráfego de pacotes ou Wi-Fi.</div>' + '</button>' + '<button type="button" class="ark-preset-tile" data-led-preset="night">' + '<div class="ark-preset-tile-title">🌙 Modo Noturno (Tudo Desligado)</div>' + '<div class="ark-preset-tile-desc">Desliga todos os LEDs frontais para quartos e ambientes de descanso. Roteador 100% escuro sem claridade.</div>' + '</button>' + '<button type="button" class="ark-preset-tile" data-led-preset="default">' + '<div class="ark-preset-tile-title">↺ Restaurar Padrão de Fábrica</div>' + '<div class="ark-preset-tile-desc">Restaura a iluminação original e gatilhos padrão de fábrica do seu roteador com 1 clique.</div>' + '</button>' + '</div>' + '<!-- Seção de Personalização Visual de Cor RGB -->' + '<div id="ark-rgb-picker-section" class="ark-rgb-box" style="display:none;">' + '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">' + '<div style="display:flex;align-items:center;gap:8px;">' + '<span style="font-size:22px;">🎨</span>' + '<div>' + '<h4 style="margin:0;font-size:14px;color:#fff;">Personalizar Cor do LED RGB Frontal</h4>' + '<p style="margin:2px 0 0;font-size:12px;color:var(--ark-text-muted);">Escolha a cor antes de aplicar: utilize a paleta visual, selecione um tom rápido ou digite o código HEX / RGB:</p>' + '</div>' + '</div>' + '<div id="ark-rgb-preview-badge" style="display:flex;align-items:center;gap:8px;padding:5px 12px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:20px;">' + '<span id="ark-rgb-preview-dot" style="width:14px;height:14px;border-radius:50%;background:#00FF00;box-shadow:0 0 10px #00FF00;display:inline-block;transition:all 0.2s ease;"></span>' + '<span id="ark-rgb-preview-text" style="font-size:12px;font-weight:700;font-family:monospace;color:#fff;">#00FF00</span>' + '</div>' + '</div>' + '<div style="display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap;">' + '<div style="display:flex;align-items:center;gap:8px;">' + '<input type="color" id="ark-rgb-color-native" value="#00ff00" style="width:40px;height:36px;padding:2px;border:1px solid rgba(255,255,255,0.25);border-radius:8px;background:transparent;cursor:pointer;" title="Clique para abrir a paleta de cores completa">' + '<input type="text" id="ark-rgb-hex-manual" value="#00FF00" maxlength="20" style="width:120px;height:36px;padding:0 10px;border:1px solid rgba(255,255,255,0.25);border-radius:8px;background:rgba(0,0,0,0.3);color:#fff;font-family:monospace;font-weight:700;font-size:13px;text-transform:uppercase;" placeholder="#00FF00">' + '</div>' + '<div style="display:flex;align-items:center;gap:6px;">' + '<label for="ark-rgb-effect-select" style="font-size:12px;color:var(--ark-text-muted);font-weight:600;">Efeito:</label>' + '<select id="ark-rgb-effect-select" style="height:36px;padding:0 10px;border:1px solid rgba(255,255,255,0.25);border-radius:8px;background:rgba(0,0,0,0.4);color:#fff;font-size:12px;cursor:pointer;">' + '<option value="breathe" selected>🌊 Respiração Suave (Breathing)</option>' + '<option value="solid">💡 Estático (Fixo)</option>' + '<option value="rainbow">🌈 Arco-Íris Fluido (Rainbow)</option>' + '</select>' + '</div>' + '<div id="ark-rgb-speed-group" style="display:flex;align-items:center;gap:6px;">' + '<label for="ark-rgb-speed-select" style="font-size:12px;color:var(--ark-text-muted);font-weight:600;">Velocidade:</label>' + '<select id="ark-rgb-speed-select" style="height:36px;padding:0 10px;border:1px solid rgba(255,255,255,0.25);border-radius:8px;background:rgba(0,0,0,0.4);color:#fff;font-size:12px;cursor:pointer;">' + '<option value="slow">🐢 Lenta (Zen)</option>' + '<option value="normal" selected>⚖️ Normal</option>' + '<option value="fast">⚡ Rápida (Dinâmica)</option>' + '</select>' + '</div>' + '<button type="button" id="ark-rgb-apply-btn" class="cbi-button cbi-button-apply" style="height:36px;display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px;padding:0 16px;">' + '<span>✨</span> Aplicar no LED' + '</button>' + '</div>' + '<div style="display:flex;align-items:center;gap:6px;margin-top:12px;flex-wrap:wrap;">' + '<span style="font-size:11px;color:var(--ark-text-muted);margin-right:4px;">Cores rápidas:</span>' + '<button type="button" class="ark-color-swatch-btn" data-color="#00FF00" style="background:#00FF00;color:#000;" title="Verde Esmeralda">Verde</button>' + '<button type="button" class="ark-color-swatch-btn" data-color="#00E5FF" style="background:#00E5FF;color:#000;" title="Azul Ciano / Predador">Ciano</button>' + '<button type="button" class="ark-color-swatch-btn" data-color="#3B82F6" style="background:#3B82F6;color:#fff;" title="Azul Royal">Azul</button>' + '<button type="button" class="ark-color-swatch-btn" data-color="#8B5CF6" style="background:#8B5CF6;color:#fff;" title="Roxo Cyberpunk">Roxo</button>' + '<button type="button" class="ark-color-swatch-btn" data-color="#EC4899" style="background:#EC4899;color:#fff;" title="Rosa / Magenta">Rosa</button>' + '<button type="button" class="ark-color-swatch-btn" data-color="#F59E0B" style="background:#F59E0B;color:#000;" title="Âmbar / Laranja">Âmbar</button>' + '<button type="button" class="ark-color-swatch-btn" data-color="#EF4444" style="background:#EF4444;color:#fff;" title="Vermelho Gamer">Vermelho</button>' + '<button type="button" class="ark-color-swatch-btn" data-color="#FFFFFF" style="background:#FFFFFF;color:#000;" title="Branco Puro">Branco</button>' + '</div>' + '</div>' + '<div id="ark-led-feedback" style="display:none;margin-top:12px;font-size:12px;font-weight:600;padding:8px 12px;border-radius:6px;"></div>' + '</div>' + '<div id="ark-led-hardware-header" style="margin:20px 0 10px;font-size:14px;font-weight:700;color:#fff;display:flex;align-items:center;gap:6px;">' + '<span>🎛️</span> <span id="ark-led-hardware-title">Painel Frontal dos LEDs Físicos:</span>' + '</div>' + '<div class="ark-led-grid" id="ark-led-tiles"></div>';
+      container.innerHTML = '<div class="ark-presets-box"><div style="display:flex;align-items:center;gap:10px;"><span style="font-size:24px;">💡</span><div><h3 style="margin:0;font-size:16px;color:#fff;">' + T('Perfis Rápidos de LEDs', 'Quick LED Profiles', 'Perfiles Rápidos de LEDs') + '</h3><p style="margin:2px 0 0;font-size:12px;color:var(--ark-text-muted);">' + T('Ajuste os LEDs frontais em 1 clique.', 'Configure front-panel LEDs in 1 click.', 'Ajuste los LEDs frontales en 1 clic.') + '</p></div></div><div class="ark-preset-cards">' + presetHtml + '</div><div id="ark-rgb-picker-section" class="ark-rgb-box" style="display:none;"><div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;"><div style="display:flex;align-items:center;gap:8px;"><span style="font-size:22px;">🎨</span><div><h4 style="margin:0;font-size:14px;color:#fff;">' + T('Cor do LED RGB Frontal', 'Front RGB LED Color', 'Color del LED RGB Frontal') + '</h4><p style="margin:2px 0 0;font-size:12px;color:var(--ark-text-muted);">' + T('Escolha na paleta, cor rápida ou código HEX:', 'Pick from palette, quick swatch, or HEX code:', 'Elija en la paleta, tono rápido o código HEX:') + '</p></div></div><div id="ark-rgb-preview-badge" style="display:flex;align-items:center;gap:8px;padding:5px 12px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:20px;"><span id="ark-rgb-preview-dot" style="width:14px;height:14px;border-radius:50%;background:#00FF00;box-shadow:0 0 10px #00FF00;display:inline-block;transition:all 0.2s ease;"></span><span id="ark-rgb-preview-text" style="font-size:12px;font-weight:700;font-family:monospace;color:#fff;">#00FF00</span></div></div><div style="display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap;"><div style="display:flex;align-items:center;gap:8px;"><input type="color" id="ark-rgb-color-native" value="#00ff00" style="width:40px;height:36px;padding:2px;border:1px solid rgba(255,255,255,0.25);border-radius:8px;background:transparent;cursor:pointer;" title="' + T('Abrir paleta de cores', 'Open color picker', 'Abrir paleta de colores') + '"><input type="text" id="ark-rgb-hex-manual" value="#00FF00" maxlength="20" style="width:120px;height:36px;padding:0 10px;border:1px solid rgba(255,255,255,0.25);border-radius:8px;background:rgba(0,0,0,0.3);color:#fff;font-family:monospace;font-weight:700;font-size:13px;text-transform:uppercase;" placeholder="#00FF00"></div><div style="display:flex;align-items:center;gap:6px;"><label for="ark-rgb-effect-select" style="font-size:12px;color:var(--ark-text-muted);font-weight:600;">' + T('Efeito:', 'Effect:', 'Efecto:') + '</label><select id="ark-rgb-effect-select" style="' + selStyle + '"><option value="breathe" selected>🌊 ' + effLabels.breathe + '</option><option value="solid">💡 ' + effLabels.solid + '</option><option value="rainbow">🌈 ' + effLabels.rainbow + '</option></select></div><div id="ark-rgb-speed-group" style="display:flex;align-items:center;gap:6px;"><label for="ark-rgb-speed-select" style="font-size:12px;color:var(--ark-text-muted);font-weight:600;">' + T('Velocidade:', 'Speed:', 'Velocidad:') + '</label><select id="ark-rgb-speed-select" style="' + selStyle + '"><option value="slow">🐢 ' + spdLabels.slow + '</option><option value="normal" selected>⚖️ ' + spdLabels.normal + '</option><option value="fast">⚡ ' + spdLabels.fast + '</option></select></div><button type="button" id="ark-rgb-apply-btn" class="cbi-button cbi-button-apply" style="height:36px;display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px;padding:0 16px;"><span>✨</span> ' + T('Aplicar no LED', 'Apply to LED', 'Aplicar al LED') + '</button></div><div style="display:flex;align-items:center;gap:6px;margin-top:12px;flex-wrap:wrap;"><span style="font-size:11px;color:var(--ark-text-muted);margin-right:4px;">' + T('Cores rápidas:', 'Quick colors:', 'Colores rápidos:') + '</span>' + swatchHtml + '</div></div><div id="ark-led-feedback" style="display:none;margin-top:12px;font-size:12px;font-weight:600;padding:8px 12px;border-radius:6px;"></div></div><div id="ark-led-hardware-header" style="margin:20px 0 10px;font-size:14px;font-weight:700;color:#fff;display:flex;align-items:center;gap:6px;"><span>🎛️</span> <span id="ark-led-hardware-title">' + hwPanelTitle + ':</span></div><div class="ark-led-grid" id="ark-led-tiles"></div>';
 
       table.parentNode.insertBefore(container, table);
 
@@ -3166,7 +3159,7 @@
             previewDot.style.background = '';
             previewDot.style.boxShadow = '';
           }
-          if (previewText) previewText.textContent = '🌈 ARCO-ÍRIS';
+          if (previewText) previewText.textContent = T('🌈 ARCO-ÍRIS', '🌈 RAINBOW', '🌈 ARCOÍRIS');
         } else {
           if (speedGroup) speedGroup.style.display = 'flex';
           if (previewDot) {
@@ -3196,7 +3189,7 @@
           updateEffectUI();
         } else if (source === 'manual' && hexManual) {
           hexManual.value = val;
-          if (typeof hexManual.setCustomValidity === 'function') hexManual.setCustomValidity('Cor HEX inválida (use #RRGGBB)');
+          if (typeof hexManual.setCustomValidity === 'function') hexManual.setCustomValidity(hexErrShort);
           if (previewText) previewText.textContent = val;
         }
       }
@@ -3229,12 +3222,12 @@
           var rawColor = String((hexManual && hexManual.value) || (colorNative && colorNative.value) || '#00FF00').trim();
           var fb = document.getElementById('ark-led-feedback');
           if (!/^#?[0-9a-fA-F]{6}$/.test(rawColor)) {
-            if (hexManual && typeof hexManual.setCustomValidity === 'function') hexManual.setCustomValidity('Cor HEX inválida (use #RRGGBB)');
+            if (hexManual && typeof hexManual.setCustomValidity === 'function') hexManual.setCustomValidity(hexErrShort);
             if (fb) {
               fb.style.display = 'block';
               fb.style.background = 'rgba(239, 68, 68, 0.2)';
               fb.style.color = '#f87171';
-              fb.textContent = '⚠️ Cor HEX inválida. Informe 6 dígitos hexadecimais (ex: #00FF00).';
+              fb.textContent = T('⚠️ Cor HEX inválida. Informe 6 dígitos hexadecimais (ex: #00FF00).', '⚠️ Invalid HEX color. Enter 6 hex digits (e.g., #00FF00).', '⚠️ Color HEX no válido. Ingrese 6 dígitos hexadecimales (ej: #00FF00).');
             }
             return;
           }
@@ -3243,36 +3236,24 @@
           if (hexManual) hexManual.value = chosenColor;
           var chosenEffect = (effectSelect && effectSelect.value) || 'breathe';
           var chosenSpeed = (speedSelect && speedSelect.value) || 'normal';
-          var effectLabels = {
-            solid: 'Estático (Fixo)',
-            breathe: 'Respiração Suave',
-            rainbow: 'Arco-Íris Fluido'
-          };
-          var effectLabel = effectLabels[chosenEffect] || chosenEffect;
-          var speedLabels = { slow: 'Lenta', normal: 'Normal', fast: 'Rápida' };
-          var speedLabel = speedLabels[chosenSpeed] || chosenSpeed;
+          var effectLabel = effLabels[chosenEffect] || chosenEffect;
+          var speedLabel = spdLabels[chosenSpeed] || chosenSpeed;
           if (fb) {
             fb.style.display = 'block';
             fb.style.background = 'rgba(59, 130, 246, 0.15)';
             fb.style.color = '#60a5fa';
-            var msg = (chosenEffect === 'rainbow')
-              ? ('⏳ Ativando efeito Arco-Íris Fluido (Velocidade ' + speedLabel + ')...')
-              : ('⏳ Aplicando cor ' + chosenColor + ' (' + effectLabel + ' - ' + speedLabel + ') no LED RGB...');
-            fb.textContent = msg;
+            fb.textContent = T('⏳ Aplicando ', '⏳ Applying ') + (chosenEffect === 'rainbow' ? (effLabels.rainbow + ' (' + speedLabel + ')') : (chosenColor + ' (' + effectLabel + ')')) + '...';
           }
           if (callExec) {
             callExec('/usr/libexec/ark-theme-led', ['set-led-rgb-color', chosenColor, chosenEffect, chosenSpeed]).then(function(res) {
               if (!res || res.code !== 0) {
-                var detail = (res && ((res.stderr || '').trim() || (res.stdout || '').trim())) || ('código ' + (res ? res.code : 'desconhecido'));
+                var detail = (res && ((res.stderr || '').trim() || (res.stdout || '').trim())) || (T('código ', 'code ') + (res ? res.code : T('desconhecido', 'unknown', 'desconocido')));
                 throw new Error(detail);
               }
               if (fb) {
                 fb.style.background = 'rgba(16, 185, 129, 0.2)';
                 fb.style.color = '#34d399';
-                var okMsg = (chosenEffect === 'rainbow')
-                  ? ('✅ Efeito Arco-Íris Fluido ativado com sucesso!')
-                  : ('✅ Cor ' + chosenColor + ' (' + effectLabel + ') aplicada com sucesso!');
-                fb.textContent = okMsg;
+                fb.textContent = '✅ ' + (chosenEffect === 'rainbow' ? effLabels.rainbow : (chosenColor + ' (' + effectLabel + ')')) + T(' aplicado!', ' applied!');
                 setTimeout(function() { fb.style.display = 'none'; }, 4000);
               }
 
@@ -3283,45 +3264,21 @@
                 indCls += ' breathing speed-' + chosenSpeed;
               }
 
-              var rgbInd = document.getElementById('ind-rgb_status');
-              if (rgbInd) {
-                rgbInd.className = indCls;
-                if (chosenEffect === 'rainbow') {
-                  rgbInd.style.background = '';
-                  rgbInd.style.boxShadow = '';
-                } else {
-                  rgbInd.style.background = chosenColor;
-                  rgbInd.style.boxShadow = '0 0 12px ' + chosenColor;
-                }
-              }
-              var awFront = document.getElementById('ind-aw21018_front');
-              if (awFront) {
-                awFront.className = (chosenEffect === 'rainbow') ? ('ark-led-indicator rainbow speed-' + chosenSpeed) : 'ark-led-indicator';
-                if (chosenEffect === 'rainbow') {
-                  awFront.style.background = '';
-                  awFront.style.boxShadow = '';
-                } else {
-                  awFront.style.background = chosenColor;
-                  awFront.style.boxShadow = '0 0 12px ' + chosenColor;
-                }
-              }
-              var awTop = document.getElementById('ind-aw21018_top');
-              if (awTop) {
-                awTop.className = indCls;
-                if (chosenEffect === 'rainbow') {
-                  awTop.style.background = '';
-                  awTop.style.boxShadow = '';
-                } else {
-                  awTop.style.background = chosenColor;
-                  awTop.style.boxShadow = '0 0 12px ' + chosenColor;
-                }
-              }
+              ['ind-rgb_status', 'ind-aw21018_front', 'ind-aw21018_top'].forEach(function(id) {
+                var indEl = document.getElementById(id);
+                if (!indEl) return;
+                indEl.className = (id === 'ind-aw21018_front')
+                  ? ((chosenEffect === 'rainbow') ? ('ark-led-indicator rainbow speed-' + chosenSpeed) : 'ark-led-indicator')
+                  : indCls;
+                indEl.style.background = (chosenEffect === 'rainbow') ? '' : chosenColor;
+                indEl.style.boxShadow = (chosenEffect === 'rainbow') ? '' : ('0 0 12px ' + chosenColor);
+              });
             }).catch(function(err) {
               if (fb) {
                 fb.style.display = 'block';
                 fb.style.background = 'rgba(239, 68, 68, 0.2)';
                 fb.style.color = '#f87171';
-                fb.textContent = '⚠️ Erro ao aplicar: ' + ((err && err.message) ? err.message : String(err));
+                fb.textContent = errApplyPrefix + ((err && err.message) ? err.message : String(err));
               }
             });
           }
@@ -3355,7 +3312,7 @@
         hardwareInfo = info;
         var titleEl = document.getElementById('ark-led-hardware-title');
         if (titleEl && info.model) {
-          titleEl.textContent = 'Painel Frontal dos LEDs Físicos (' + info.model + '):';
+          titleEl.textContent = hwPanelTitle + ' (' + info.model + '):';
         }
 
         if (info.has_rgb) {
@@ -3394,7 +3351,8 @@
             indClass += ' breathing speed-' + activeSpeed;
           }
 
-          card.innerHTML = '' + '<div class="ark-led-header">' + '<span class="' + escHtml(indClass) + '" id="ind-' + domId + '"></span>' + '<div>' + '<div class="ark-led-title">' + escHtml(l.name) + '</div>' + '<div class="ark-led-sub">' + escHtml(l.sub) + '</div>' + '</div>' + '</div>' + '<div style="font-size:12px;color:var(--ark-text-muted);">' + 'Gatilho ativo: <code style="color:var(--ark-text);">' + escHtml(activeEffect === 'rainbow' ? 'arco-íris' : (l.trigger || 'padrão')) + '</code>' + '</div>';
+          var trigVal = activeEffect === 'rainbow' ? T('arco-íris', 'rainbow', 'arcoíris') : (l.trigger || T('padrão', 'default', 'predeterminado'));
+          card.innerHTML = '<div class="ark-led-header"><span class="' + escHtml(indClass) + '" id="ind-' + domId + '"></span><div><div class="ark-led-title">' + escHtml(l.name) + '</div><div class="ark-led-sub">' + escHtml(l.sub) + '</div></div></div><div style="font-size:12px;color:var(--ark-text-muted);">' + T('Gatilho ativo: ', 'Active trigger: ', 'Disparador activo: ') + '<code style="color:var(--ark-text);">' + escHtml(trigVal) + '</code></div>';
 
           grid.appendChild(card);
 
@@ -3443,37 +3401,35 @@
       var applyPreset = function(presetName) {
         var fb = document.getElementById('ark-led-feedback');
         var labels = {
-          smart: '🟢 Internet Conectada (Verde Fixo)',
-          night: '🌙 Modo Noturno',
-          alert: '🛡️ Alerta de Queda Silencioso',
-          'default': '↺ Restaurar Padrão de Fábrica'
+          smart: presetList[0][1],
+          night: presetList[1][1],
+          alert: T('🛡️ Alerta Silencioso', '🛡️ Silent Alert', '🛡️ Alerta Silenciosa'),
+          'default': presetList[2][1]
         };
         var label = labels[presetName] || presetName;
         if (fb) {
           fb.style.display = 'block';
           fb.style.background = 'rgba(59, 130, 246, 0.15)';
           fb.style.color = '#60a5fa';
-          fb.textContent = '⏳ Aplicando "' + label + '" no roteador...';
+          fb.textContent = T('⏳ Aplicando ', '⏳ Applying ') + label + '...';
         }
 
         if (callExec) {
           callExec('/usr/libexec/ark-theme-led', ['set-led-preset', presetName]).then(function(res) {
             if (!res || res.code !== 0) {
-              var detail = (res && ((res.stderr || '').trim() || (res.stdout || '').trim())) || ('código ' + (res ? res.code : 'desconhecido'));
+              var detail = (res && ((res.stderr || '').trim() || (res.stdout || '').trim())) || (T('código ', 'code ') + (res ? res.code : T('desconhecido', 'unknown', 'desconocido')));
               throw new Error(detail);
             }
             if (fb) {
               fb.style.background = 'rgba(16, 185, 129, 0.2)';
               fb.style.color = '#34d399';
-              if (presetName === 'default') {
-                fb.textContent = '✅ Configurações de iluminação restauradas para o padrão de fábrica!';
-              } else if (presetName === 'night') {
-                fb.textContent = '✅ Modo Noturno ativado: todos os LEDs foram apagados!';
-              } else if (presetName === 'alert') {
-                fb.textContent = '✅ Alerta Silencioso ativado: LEDs apagados em uso normal, acionando alerta se a conexão cair.';
-              } else {
-                fb.textContent = '✅ Perfil Internet Conectada aplicado: LED verde contínuo e estável!';
-              }
+              var okMap = {
+                'default': T('✅ Padrão de fábrica restaurado!', '✅ Factory defaults restored!', '✅ ¡Valores de fábrica restaurados!'),
+                night: T('✅ Modo Noturno ativado!', '✅ Night Mode enabled!', '✅ ¡Modo Nocturno activado!'),
+                alert: T('✅ Alerta Silencioso ativado!', '✅ Silent Alert enabled!', '✅ ¡Alerta Silenciosa activada!'),
+                smart: T('✅ Perfil aplicado!', '✅ Profile applied!', '✅ ¡Perfil aplicado!')
+              };
+              fb.textContent = okMap[presetName] || okMap.smart;
               setTimeout(function() { fb.style.display = 'none'; }, 4000);
             }
             updateIndicators(presetName);
@@ -3491,7 +3447,7 @@
               fb.style.display = 'block';
               fb.style.background = 'rgba(239, 68, 68, 0.2)';
               fb.style.color = '#f87171';
-              fb.textContent = '⚠️ Erro ao aplicar: ' + ((err && err.message) ? err.message : String(err));
+              fb.textContent = errApplyPrefix + ((err && err.message) ? err.message : String(err));
             }
           });
         }

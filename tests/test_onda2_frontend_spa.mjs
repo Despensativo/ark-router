@@ -1394,5 +1394,91 @@ await test('PPPoE profiles save and restore VLAN (including clearing VLAN) and D
 	assert.ok(saveCalls[1].includes('plan_ul=800000'), `Expected plan_ul=800000 in ${JSON.stringify(saveCalls[1])}`);
 });
 
+await test('SQM asymmetric margin helpers & _buildMarginControlBar split/unify workflow', async () => {
+	const sb = makeModuleSandbox(['src/core/formatters.js', 'src/core/helpers.js', 'src/modules/network.js']);
+	const { arkParseSqmMargin, arkCalcSqmMarginMbps, arkFormatSqmPlanDisplay, networkMethods } = sb.ctx;
+
+	// Helper parsing & normalization
+	assert.deepEqual({ ...arkParseSqmMargin('pct_10_15', true) }, {
+		mode: 'pct_10_15', isManual: false, pct: 10, dlPct: 10, ulPct: 15, isSplit: true
+	});
+	assert.deepEqual({ ...arkParseSqmMargin('pct_10_10', true) }, {
+		mode: 'pct_10', isManual: false, pct: 10, dlPct: 10, ulPct: 10, isSplit: false
+	});
+	assert.deepEqual({ ...arkParseSqmMargin('', true) }, {
+		mode: 'pct_10', isManual: false, pct: 10, dlPct: 10, ulPct: 10, isSplit: false
+	});
+	assert.deepEqual({ ...arkParseSqmMargin('pct_0_15', true) }, {
+		mode: 'pct_0_15', isManual: false, pct: 0, dlPct: 0, ulPct: 15, isSplit: true
+	});
+
+	// Calculation
+	assert.equal(arkCalcSqmMarginMbps(800, 'download', 'pct_10_15'), 720);
+	assert.equal(arkCalcSqmMarginMbps(800, 'upload', 'pct_10_15'), 680);
+	assert.equal(arkCalcSqmMarginMbps(800, 'download', 'pct_0_15'), 800);
+	assert.equal(arkCalcSqmMarginMbps(800, 'upload', 'pct_0_15'), 680);
+	assert.equal(arkCalcSqmMarginMbps(800, 'upload', 'pct_10'), 720);
+
+	// Plan display formatting
+	const netSec = { ark_plan_dl_kbps: '800000', ark_plan_ul_kbps: '800000' };
+	assert.equal(arkFormatSqmPlanDisplay(netSec, { ark_margin_mode: 'pct_10' }, false), '↓ 800 Mbps  •  ↑ 800 Mbps  •  -10%');
+	assert.equal(arkFormatSqmPlanDisplay(netSec, { ark_margin_mode: 'pct_10_15' }, false), '↓ 800 Mbps (-10%)  •  ↑ 800 Mbps (-15%)');
+	assert.equal(arkFormatSqmPlanDisplay(netSec, { ark_margin_mode: 'pct_0_15' }, false), '↓ 800 Mbps (0%)  •  ↑ 800 Mbps (-15%)');
+	assert.equal(arkFormatSqmPlanDisplay(netSec, { ark_margin_mode: 'pct_10_15' }, true), '800 / 800 Mbps');
+
+	// Interactive UI control: default starts unified at 10%
+	let changes = 0;
+	const ctrl = networkMethods._buildMarginControlBar(arkParseSqmMargin('pct_10', true), () => { changes++; });
+	assert.equal(ctrl.getMode(), 'pct_10');
+	assert.equal(ctrl.isSplit(), false);
+	const toggleBtn = ctrl.el.findOne(el => el.classList.contains('ark-margin-split-toggle'));
+	const splitGrid = ctrl.el.findOne(el => el.classList.contains('ark-margin-split-grid'));
+	const hintEl = ctrl.el.findOne(el => el.tagName === 'SMALL');
+	assert.equal(toggleBtn.textContent, 'Separar ↓ / ↑');
+	assert.equal(splitGrid.style.display, 'none');
+
+	// Expand split controls and adjust Upload to 15%
+	await clickEl(toggleBtn);
+	assert.equal(ctrl.isSplit(), true);
+	assert.equal(toggleBtn.textContent, 'Unificar ↓ = ↑');
+	assert.equal(splitGrid.style.display, 'grid');
+	assert.equal(ctrl.getMode(), 'pct_10'); // still equal -> clean pct_10
+
+	const ulPlus = ctrl.el.findOne(el => el.getAttribute('aria-label') === 'Aumentar desconto de Upload em 1%');
+	for (let i = 0; i < 5; i++) await clickEl(ulPlus);
+	assert.equal(ctrl.getDlPct(), 10);
+	assert.equal(ctrl.getUlPct(), 15);
+	assert.equal(ctrl.getMode(), 'pct_10_15');
+	assert.ok(changes >= 5);
+	assert.ok(hintEl.textContent.includes('-10%') && hintEl.textContent.includes('-15%'));
+
+	// Unify collapses back to symmetric Download %
+	await clickEl(toggleBtn);
+	assert.equal(ctrl.isSplit(), false);
+	assert.equal(ctrl.getDlPct(), 10);
+	assert.equal(ctrl.getUlPct(), 10);
+	assert.equal(ctrl.getMode(), 'pct_10');
+	assert.equal(splitGrid.style.display, 'none');
+
+	// Pre-loaded asymmetric state opens already expanded
+	const splitCtrl = networkMethods._buildMarginControlBar(arkParseSqmMargin('pct_10_15', true), null);
+	assert.equal(splitCtrl.isSplit(), true);
+	assert.equal(splitCtrl.getMode(), 'pct_10_15');
+	assert.equal(splitCtrl.el.findOne(el => el.classList.contains('ark-margin-split-grid')).style.display, 'grid');
+
+	// Clicking a preset unifies and collapses
+	const preset15 = splitCtrl.el.findOne(el => el.tagName === 'BUTTON' && el.textContent === '-15%');
+	await clickEl(preset15);
+	assert.equal(splitCtrl.isSplit(), false);
+	assert.equal(splitCtrl.getMode(), 'pct_15');
+
+	// Manual mode hides split toggle and grid
+	const manualBtn = splitCtrl.el.findOne(el => el.tagName === 'BUTTON' && el.textContent === 'Ajuste Manual');
+	await clickEl(manualBtn);
+	assert.equal(splitCtrl.isManual(), true);
+	assert.equal(splitCtrl.getMode(), 'custom');
+	assert.equal(splitCtrl.el.findOne(el => el.classList.contains('ark-margin-split-toggle')).style.display, 'none');
+});
+
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

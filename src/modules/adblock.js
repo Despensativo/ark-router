@@ -10,13 +10,13 @@ const adblockMethods = {
 		const isFull = (profile === 'full');
 		const self = this;
 
-		let statusText = 'OPCIONAL';
+		let statusText = _t('OPCIONAL');
 		let pillClass = 'standby';
 		if (active) {
-			statusText = (mode === 'local') ? 'ATIVO (LOCAL)' : 'ATIVO (NUVEM)';
+			statusText = (mode === 'local') ? _t('ATIVO (LOCAL)') : _t('ATIVO (NUVEM)');
 			pillClass = 'online';
 		} else if (installed) {
-			statusText = 'DESLIGADO';
+			statusText = _t('DESLIGADO');
 			pillClass = 'standby';
 		}
 
@@ -31,7 +31,7 @@ const adblockMethods = {
 				input.disabled = true;
 				self.runFeatureMutation('adblock', ['feature-toggle', 'adblock', desired ? '1' : '0'],
 					{ active: desired, user_disabled: !desired },
-					desired ? 'Bloqueador ativado e painel sincronizado.' : 'Bloqueador desativado, DNS restaurado e painel sincronizado.', false
+					desired ? _t('Bloqueador ativado e painel sincronizado.') : _t('Bloqueador desativado, DNS restaurado e painel sincronizado.'), false
 				).then(function(confirmed) {
 					if (!confirmed && input.isConnected) {
 						input.checked = !desired;
@@ -43,7 +43,7 @@ const adblockMethods = {
 		toggleInput.checked = !!active;
 
 		const switchControl = E('div', { class: 'ex-device-switch-control' }, [
-			E('strong', { class: 'ex-device-switch-state' }, [active ? 'LIGADA' : 'DESLIGADA']),
+			E('strong', { class: 'ex-device-switch-state' }, [active ? _t('LIGADA') : _t('DESLIGADA')]),
 			E('label', { class: 'ex-switch' }, [
 				toggleInput,
 				E('span', { class: 'ex-switch-slider' })
@@ -51,15 +51,15 @@ const adblockMethods = {
 		]);
 
 		const cacheLabel = (mode === 'local') ?
-			((f.cache_size_mb || 64) + ' MB em RAM') :
-			((f.cloud_cache ? Number(f.cloud_cache).toLocaleString('pt-BR') : '25.000') + ' domínios (0ms)');
+			_t('%s MB em RAM').replace('%s', f.cache_size_mb || 64) :
+			_t('%s domínios (0ms)').replace('%s', f.cloud_cache ? Number(f.cloud_cache).toLocaleString('pt-BR') : '25.000');
 
 		const activeProtections = [];
-		if (f.protection_enabled !== false) activeProtections.push('🛡️ Malware');
-		if (f.parental_enabled) activeProtections.push('👨‍👩‍👧 Adulto');
-		if (f.safesearch_enabled) activeProtections.push('🔍 SafeSearch');
-		if (f.dns_intercept !== false) activeProtections.push('📺 Smart TVs');
-		const protectionsText = activeProtections.length ? activeProtections.join(' • ') : 'Padrão';
+		if (f.protection_enabled !== false) activeProtections.push(_t('🛡️ Malware'));
+		if (f.parental_enabled) activeProtections.push(_t('👨‍👩‍👧 Adulto'));
+		if (f.safesearch_enabled) activeProtections.push(_t('🔍 SafeSearch'));
+		if (f.dns_intercept !== false) activeProtections.push(_t('📺 Smart TVs'));
+		const protectionsText = activeProtections.length ? activeProtections.join(' • ') : _t('Padrão');
 
 		const adblockPill = E('span', { class: 'ex-pill ' + pillClass }, [statusText]);
 		const adblockTitleActions = E('div', { class: 'ex-card-title-actions' }, [
@@ -67,8 +67,8 @@ const adblockMethods = {
 		]);
 		const adblockTitle = E('div', { class: 'ex-card-title' }, [
 			E('div', {}, [
-				E('span', { class: 'ex-kicker' }, ['SEGURANÇA & PRIVACIDADE']),
-				E('h3', {}, ['Bloqueador de Anúncios'])
+				E('span', { class: 'ex-kicker' }, [_t('SEGURANÇA & PRIVACIDADE')]),
+				E('h3', {}, [_t('Bloqueador de Anúncios')])
 			]),
 			adblockTitleActions
 		]);
@@ -76,23 +76,23 @@ const adblockMethods = {
 		const adblockBody = E('div', { class: 'ex-card-collapse-body' }, [
 			E('div', { class: 'ex-card-collapse-inner' }, [
 				E('p', { class: 'ex-muted' }, [
-					'Bloqueia propagandas, popups invasivos, anúncios em Smart TVs e rastreadores na rede inteira antes mesmo de chegarem aos aparelhos.'
+					_t('Bloqueia propagandas, popups invasivos, anúncios em Smart TVs e rastreadores na rede inteira antes mesmo de chegarem aos aparelhos.')
 				]),
 				active ? E('div', { class: 'ex-grid ex-grid-4 ex-qos-grid', style: 'margin-bottom: 12px;' }, [
 					E('div', { class: 'ex-row' }, [
-						E('span', {}, ['Modo']),
-						E('strong', {}, [mode === 'local' ? 'AdGuard Home (Local)' : 'Anycast (Nuvem)'])
+						E('span', {}, [_t('Modo')]),
+						E('strong', {}, [mode === 'local' ? _t('AdGuard Home (Local)') : _t('Anycast (Nuvem)')])
 					]),
 					E('div', { class: 'ex-row' }, [
-						E('span', {}, ['Filtragem']),
-						E('strong', {}, [rules > 0 ? (rules.toLocaleString('pt-BR') + ' regras') : 'Ativa'])
+						E('span', {}, [_t('Filtragem')]),
+						E('strong', {}, [rules > 0 ? _t('%s regras').replace('%s', rules.toLocaleString('pt-BR')) : _t('Ativa')])
 					]),
 					E('div', { class: 'ex-row' }, [
-						E('span', {}, ['Cache em RAM']),
+						E('span', {}, [_t('Cache em RAM')]),
 						E('strong', {}, [cacheLabel])
 					]),
 					E('div', { class: 'ex-row' }, [
-						E('span', {}, ['Proteções']),
+						E('span', {}, [_t('Proteções')]),
 						E('strong', {}, [protectionsText])
 					])
 				]) : '',
@@ -101,22 +101,22 @@ const adblockMethods = {
 					style: 'margin-bottom: 12px; background: rgba(16, 185, 129, 0.06); border: 1px solid rgba(16, 185, 129, 0.2); border-radius: 8px; padding: 10px 12px;'
 				}, [
 					E('div', { class: 'ex-row' }, [
-						E('span', {}, ['Status DNS']),
+						E('span', {}, [_t('Status DNS')]),
 						E('strong', { style: 'color: #10b981;' }, ['🟢 Online (127.0.0.1:5335)'])
 					]),
 					E('div', { class: 'ex-row' }, [
-						E('span', {}, ['Consultas DNS']),
+						E('span', {}, [_t('Consultas DNS')]),
 						E('strong', {}, [(Number(f.stat_queries || 0)).toLocaleString('pt-BR')])
 					]),
 					E('div', { class: 'ex-row' }, [
-						E('span', {}, ['Anúncios Bloqueados']),
+						E('span', {}, [_t('Anúncios Bloqueados')]),
 						E('strong', { style: 'color: #ef4444;' }, [
 							(Number(f.stat_blocked || 0)).toLocaleString('pt-BR') + 
 							(f.stat_blocked_pct ? (' (' + f.stat_blocked_pct + '%)') : '')
 						])
 					]),
 					E('div', { class: 'ex-row' }, [
-						E('span', {}, ['Tempo de Resposta']),
+						E('span', {}, [_t('Tempo de Resposta')]),
 						E('strong', {}, [(f.stat_avg_ms || '0.0') + ' ms'])
 					])
 				]) : '',
@@ -125,32 +125,32 @@ const adblockMethods = {
 						class: 'ex-mini-button',
 						style: 'font-weight: 700;',
 						click: function() { self.openAdblockSetupModal(f); }
-					}, ['▶ Ativar Bloqueador']) : switchControl,
+					}, [_t('▶ Ativar Bloqueador')]) : switchControl,
 					(active && mode === 'local') ? E('button', {
 						class: 'ex-mini-button',
 						style: 'font-weight: 700;',
 						click: function() { self.openAdguardWithSSO(f); }
-					}, ['Abrir Painel AdGuard ↗']) : '',
+					}, [_t('Abrir Painel AdGuard ↗')]) : '',
 					(active && mode === 'local' && f.zt_web_url) ? E('a', {
 						class: 'ex-mini-button',
 						style: 'background: rgba(16, 185, 129, 0.18); border-color: rgba(16, 185, 129, 0.4);',
 						href: f.zt_web_url,
 						target: '_blank',
 						rel: 'noopener noreferrer'
-					}, ['Abrir via ZeroTier ↗']) : '',
+					}, [_t('Abrir via ZeroTier ↗')]) : '',
 					active ? E('button', {
 						class: 'ex-mini-button',
 						style: 'font-weight: 750; padding: 7px 12px; margin-left: 6px;',
 						click: function() { self.openAdblockSetupModal(f); }
-					}, ['⚙️ Configurar Bloqueio']) : '',
+					}, [_t('⚙️ Configurar Bloqueio')]) : '',
 					hasAdguard ? E('button', {
 						class: 'ex-mini-button',
 						style: 'color: #ef4444; border-color: rgba(239, 68, 68, 0.35); margin-left: auto; font-weight: 700;',
 						click: function() { self.openAdguardUninstallModal(f); }
-					}, ['🗑️ Desinstalar AdGuard Home']) : ''
+					}, [_t('🗑️ Desinstalar AdGuard Home')]) : ''
 				]),
 				E('small', { class: 'ex-muted' }, [
-					active ? (mode === 'local' ? ('AdGuard Home operando em RAM com cache de ' + (f.cache_size_mb || 64) + ' MB e DoH.') : ('Nuvem filtrada ativa com super cache dnsmasq respondendo em 0ms.')) : (isFull ? ('💡 Hardware potente (' + (f.mem_total_mb || '1024') + ' MB RAM): suporte completo ao AdGuard Home local em RAM.') : ((f.mem_total_mb >= 300) ? ('⚠️ RAM compatível (' + f.mem_total_mb + ' MB), mas armazenamento interno livre (' + (f.overlay_free_mb || Math.round((f.overlay_free_kb || 0)/1024)) + ' MB) menor que 15 MB. Libere espaço na Flash para desbloquear o AdGuard Home local completo.') : '💡 Hardware compacto: filtragem em nuvem com super-cache dnsmasq em 0ms.'))
+					active ? (mode === 'local' ? _t('AdGuard Home operando em RAM com cache de %s MB e DoH.').replace('%s', f.cache_size_mb || 64) : _t('Nuvem filtrada ativa com super cache dnsmasq respondendo em 0ms.')) : (isFull ? _t('💡 Hardware potente (%s MB RAM): suporte completo ao AdGuard Home local em RAM.').replace('%s', f.mem_total_mb || '1024') : ((f.mem_total_mb >= 300) ? _t('⚠️ RAM compatível (%s MB), mas armazenamento interno livre (%s MB) menor que 15 MB. Libere espaço na Flash para desbloquear o AdGuard Home local completo.').replace('%s', f.mem_total_mb).replace('%s', f.overlay_free_mb || Math.round((f.overlay_free_kb || 0)/1024)) : _t('💡 Hardware compacto: filtragem em nuvem com super-cache dnsmasq em 0ms.')))
 				])
 			])
 		]);
@@ -209,7 +209,7 @@ const adblockMethods = {
 			type: 'password',
 			class: 'cbi-input-text',
 			style: 'width: 100%; margin-top: 6px;',
-			placeholder: 'Digite a senha do AdGuard / Roteador'
+			placeholder: _t('Digite a senha do AdGuard / Roteador')
 		});
 		const statusMsg = E('div', { style: 'color: #ef4444; font-size: 13px; margin-top: 6px; display: none;' });
 
@@ -219,7 +219,7 @@ const adblockMethods = {
 				const pass = pwdInput.value.trim();
 				if (!pass) return;
 				submitBtn.disabled = true;
-				submitBtn.textContent = 'Conectando…';
+				submitBtn.textContent = _t('Conectando…');
 				statusMsg.style.display = 'none';
 
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['adblock-sso-login', pass]).then(function(r) {
@@ -233,33 +233,33 @@ const adblockMethods = {
 						window.open(targetUrl, '_blank', 'noopener,noreferrer');
 					} else {
 						submitBtn.disabled = false;
-						submitBtn.textContent = 'Conectar e Abrir Painel';
-						statusMsg.textContent = res.message || 'Senha incorreta. Tente novamente.';
+						submitBtn.textContent = _t('Conectar e Abrir Painel');
+						statusMsg.textContent = res.message || _t('Senha incorreta. Tente novamente.');
 						statusMsg.style.display = 'block';
 					}
 				}).catch(function(err) {
 					submitBtn.disabled = false;
-					submitBtn.textContent = 'Conectar e Abrir Painel';
-					statusMsg.textContent = 'Erro ao conectar: ' + (err && err.message ? err.message : err);
+					submitBtn.textContent = _t('Conectar e Abrir Painel');
+					statusMsg.textContent = _t('Erro ao conectar: %s').replace('%s', err && err.message ? err.message : err);
 					statusMsg.style.display = 'block';
 				});
 			}
-		}, ['Conectar e Abrir Painel']);
+		}, [_t('Conectar e Abrir Painel')]);
 
-		ui.showModal('Acesso Direto AdGuard Home (1-Clique)', [
-			E('p', {}, ['Para sincronizar o acesso direto com 1 clique a partir do ARK Router, digite a senha da conta ', E('b', {}, ['admin']), ' do AdGuard Home (geralmente a mesma senha do roteador):']),
+		ui.showModal(_t('Acesso Direto AdGuard Home (1-Clique)'), [
+			E('p', {}, [_t('Para sincronizar o acesso direto com 1 clique a partir do ARK Router, digite a senha da conta'), ' ', E('b', {}, ['admin']), ' ', _t('do AdGuard Home (geralmente a mesma senha do roteador):')]),
 			E('div', { class: 'cbi-value' }, [
-				E('label', { class: 'cbi-value-title' }, ['Senha do AdGuard:']),
+				E('label', { class: 'cbi-value-title' }, [_t('Senha do AdGuard:')]),
 				E('div', { class: 'cbi-value-field' }, [pwdInput, statusMsg])
 			]),
 			E('p', { class: 'ex-muted', style: 'margin-top: 10px; font-size: 12px;' }, [
-				'💡 A senha é armazenada de forma protegida e segura pelo sistema (root). Dispositivos que acessarem a porta 3000 por fora continuarão sendo barrados na tela de login por senha.'
+				_t('💡 A senha é armazenada de forma protegida e segura pelo sistema (root). Dispositivos que acessarem a porta 3000 por fora continuarão sendo barrados na tela de login por senha.')
 			]),
 			E('div', { class: 'right', style: 'margin-top: 16px;' }, [
 				E('button', {
 					class: 'btn cbi-button cbi-button-neutral',
 					click: ui.hideModal
-				}, ['Cancelar']),
+				}, [_t('Cancelar')]),
 				' ',
 				E('a', {
 					class: 'btn cbi-button',
@@ -268,7 +268,7 @@ const adblockMethods = {
 					target: '_blank',
 					rel: 'noopener noreferrer',
 					click: ui.hideModal
-				}, ['Abrir tela de login tradicional ↗']),
+				}, [_t('Abrir tela de login tradicional ↗')]),
 				' ',
 				submitBtn
 			])
@@ -289,31 +289,31 @@ const adblockMethods = {
 				if (timer) { clearInterval(timer); timer = null; }
 				confirmBtn.disabled = true;
 
-				ui.showModal('Desinstalando AdGuard Home', [
-					E('p', {}, ['Encerrando serviços, removendo pacotes/arquivos e religando o DNS padrão e DNS Turbo (All-Servers)…']),
-					E('div', { class: 'spinning', style: 'margin: 16px auto; text-align: center;' }, ['Aguarde…'])
+				ui.showModal(_t('Desinstalando AdGuard Home'), [
+					E('p', {}, [_t('Encerrando serviços, removendo pacotes/arquivos e religando o DNS padrão e DNS Turbo (All-Servers)…')]),
+					E('div', { class: 'spinning', style: 'margin: 16px auto; text-align: center;' }, [_t('Aguarde…')])
 				]);
 
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['adblock-uninstall']).then(function(r) {
-					if (r && r.code) throw new Error(r.stderr || 'Falha ao desinstalar AdGuard Home');
-					ui.addNotification(null, E('p', {}, ['AdGuard Home desinstalado com sucesso. DNS padrão e DNS Turbo (All-Servers) religados. Recarregando painel…']));
+					if (r && r.code) throw new Error(r.stderr || _t('Falha ao desinstalar AdGuard Home'));
+					ui.addNotification(null, E('p', {}, [_t('AdGuard Home desinstalado com sucesso. DNS padrão e DNS Turbo (All-Servers) religados. Recarregando painel…')]));
 					window.setTimeout(function(){
 						window.location.reload();
 					}, 1600);
 				}).catch(function(err) {
 					var msg = (err && err.message) ? err.message : String(err || '');
 					if (msg.indexOf('XHR') !== -1 || msg.indexOf('NetworkError') !== -1 || msg.indexOf('Failed to fetch') !== -1) {
-						ui.addNotification(null, E('p', {}, ['AdGuard Home desinstalado com sucesso. Recarregando painel…']));
+						ui.addNotification(null, E('p', {}, [_t('AdGuard Home desinstalado com sucesso. Recarregando painel…')]));
 						window.setTimeout(function(){
 							window.location.reload();
 						}, 1600);
 						return;
 					}
 					ui.hideModal();
-					ui.addNotification(null, E('p', {}, ['Erro ao desinstalar AdGuard Home: ' + msg]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t('Erro ao desinstalar AdGuard Home: %s').replace('%s', msg)]), 'danger');
 				});
 			}
-		}, ['Desinstalar agora (5s)']);
+		}, [_t('Desinstalar agora (%ss)').replace('%s', 5)]);
 
 		const cancelBtn = E('button', {
 			class: 'btn cbi-button cbi-button-neutral',
@@ -321,7 +321,7 @@ const adblockMethods = {
 				if (timer) { clearInterval(timer); timer = null; }
 				ui.hideModal();
 			}
-		}, ['Cancelar']);
+		}, [_t('Cancelar')]);
 
 		timer = setInterval(function() {
 			if (!document.contains(confirmBtn)) {
@@ -331,35 +331,38 @@ const adblockMethods = {
 			}
 			countdown--;
 			if (countdown > 0) {
-				confirmBtn.textContent = 'Desinstalar agora (' + countdown + 's)';
+				confirmBtn.textContent = _t('Desinstalar agora (%ss)').replace('%s', countdown);
 			} else {
 				clearInterval(timer);
 				timer = null;
 				confirmBtn.disabled = false;
 				confirmBtn.style.opacity = '1';
 				confirmBtn.style.cursor = 'pointer';
-				confirmBtn.textContent = 'Confirmar Desinstalação';
+				confirmBtn.textContent = _t('Confirmar Desinstalação');
 			}
 		}, 1000);
 
-		ui.showModal('⚠️ Desinstalar AdGuard Home Completamente', [
+		ui.showModal(_t('⚠️ Desinstalar AdGuard Home Completamente'), [
 			E('div', { class: 'alert-message danger', style: 'margin-bottom: 14px;' }, [
-				E('strong', {}, ['⚠️ Atenção: ']),
-				'Esta ação removerá completamente o AdGuard Home deste roteador.'
+				E('strong', {}, [_t('⚠️ Atenção:')]),
+				' ',
+				_t('Esta ação removerá completamente o AdGuard Home deste roteador.')
 			]),
 			E('ul', { style: 'margin-left: 20px; line-height: 1.6; font-size: 13px;' }, [
-				E('li', {}, ['O serviço AdGuard Home será encerrado e desativado imediatamente.']),
-				E('li', {}, ['O binário executável, configurações, regras salvas e diretórios em Flash/RAM serão excluídos.']),
-				E('li', {}, ['Todas as regras personalizadas e portas de firewall serão limpas sem resíduos.']),
+				E('li', {}, [_t('O serviço AdGuard Home será encerrado e desativado imediatamente.')]),
+				E('li', {}, [_t('O binário executável, configurações, regras salvas e diretórios em Flash/RAM serão excluídos.')]),
+				E('li', {}, [_t('Todas as regras personalizadas e portas de firewall serão limpas sem resíduos.')]),
 				E('li', {}, [
-					E('b', {}, ['O DNS do sistema será religado automaticamente']),
-					' para os servidores padrão ultra-rápidos (Cloudflare / Google) e o ',
-					E('b', { style: 'color: #10b981;' }, ['DNS Turbo Paralelo (All-Servers) será reativado']),
+					E('b', {}, [_t('O DNS do sistema será religado automaticamente')]),
+					' ',
+					_t('para os servidores padrão ultra-rápidos (Cloudflare / Google) e o'),
+					' ',
+					E('b', { style: 'color: #10b981;' }, [_t('DNS Turbo Paralelo (All-Servers) será reativado')]),
 					'.'
 				])
 			]),
 			E('p', { class: 'ex-muted', style: 'margin-top: 14px; font-size: 12px;' }, [
-				'Para evitar cliques acidentais, aguarde 5 segundos para liberar a confirmação.'
+				_t('Para evitar cliques acidentais, aguarde 5 segundos para liberar a confirmação.')
 			]),
 			E('div', { class: 'right', style: 'margin-top: 18px; display: flex; gap: 8px; justify-content: flex-end;' }, [
 				cancelBtn,
@@ -388,11 +391,11 @@ const adblockMethods = {
 		const recCache = f.recommended_cache_mb || (f.mem_total_mb >= 700 ? 64 : (f.mem_total_mb >= 380 ? 32 : 16));
 		const curCache = f.cache_size_mb || recCache;
 		const cacheSelect = E('select', { class: 'cbi-input-select', style: 'width: 100%; margin-top: 6px;' }, [
-			E('option', { value: '8' }, ['8 MB em RAM (Econômico — Roteadores de 256MB a 300MB)']),
-			E('option', { value: '16' }, ['16 MB em RAM (Equilibrado — Roteadores de 300MB a 512MB)']),
-			E('option', { value: '32' }, ['32 MB em RAM (Ideal para roteadores de 512MB)']),
-			E('option', { value: '64' }, ['64 MB em RAM (Alto Desempenho — Roteadores de 1GB)']),
-			E('option', { value: '128' }, ['128 MB em RAM (Extremo — 1GB+ e x86)'])
+			E('option', { value: '8' }, [_t('8 MB em RAM (Econômico — Roteadores de 256MB a 300MB)')]),
+			E('option', { value: '16' }, [_t('16 MB em RAM (Equilibrado — Roteadores de 300MB a 512MB)')]),
+			E('option', { value: '32' }, [_t('32 MB em RAM (Ideal para roteadores de 512MB)')]),
+			E('option', { value: '64' }, [_t('64 MB em RAM (Alto Desempenho — Roteadores de 1GB)')]),
+			E('option', { value: '128' }, [_t('128 MB em RAM (Extremo — 1GB+ e x86)')])
 		]);
 		cacheSelect.value = String(curCache);
 
@@ -505,30 +508,32 @@ const adblockMethods = {
 
 		const portRow = E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding: 10px 12px; background: rgba(255,255,255,.03); border-radius: 8px;' }, [
 			E('div', { style: 'flex: 1 1 auto; min-width: 0;' }, [
-				E('strong', { style: 'font-size: 0.88rem; display: block;' }, ['🔌 Porta Web do AdGuard']),
+				E('strong', { style: 'font-size: 0.88rem; display: block;' }, [_t('🔌 Porta Web do AdGuard')]),
 				E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px; line-height: 1.35;' }, [
-					'Porta usada para acessar a interface administrativa local (padrão: 3000).'
+					_t('Porta usada para acessar a interface administrativa local (padrão: 3000).')
 				])
 			]),
 			portInput
 		]);
 
 		const protZeroTier = makeToggleRow(
-			'🌐 Permitir Acesso Remoto via ZeroTier',
-			'Abre a porta do AdGuard no firewall para conexões vindas da sua rede virtual ZeroTier. Quando desativado, apenas a rede local (LAN) consegue abrir o painel.',
+			_t('🌐 Permitir Acesso Remoto via ZeroTier'),
+			_t('Abre a porta do AdGuard no firewall para conexões vindas da sua rede virtual ZeroTier. Quando desativado, apenas a rede local (LAN) consegue abrir o painel.'),
 			f.zerotier_access !== false
 		);
 
 		const localConfigWrap = E('div', { style: 'margin-top: 10px; padding: 12px; background: rgba(255,255,255,.02); border-radius: 8px;' }, [
-			E('label', { style: 'font-size: 0.85rem; font-weight: 600;' }, ['Tamanho do Cache DNS em RAM']),
+			E('label', { style: 'font-size: 0.85rem; font-weight: 600;' }, [_t('Tamanho do Cache DNS em RAM')]),
 			cacheSelect,
 			E('small', { class: 'ex-muted', style: 'display: block; margin-top: 4px;' }, [
-				'💡 Hardware: ' + (f.mem_total_mb ? f.mem_total_mb + ' MB de RAM total detectada. ' : '') + 'Recomendado para este modelo: ' + recCache + ' MB.'
+				f.mem_total_mb
+					? _t('💡 Hardware: %s MB de RAM total detectada. Recomendado para este modelo: %s MB.').replace('%s', f.mem_total_mb).replace('%s', recCache)
+					: _t('💡 Hardware: Recomendado para este modelo: %s MB.').replace('%s', recCache)
 			]),
-			E('div', { style: 'margin-top: 14px; font-size: 0.85rem; font-weight: 600;' }, ['Acesso & Rede']),
+			E('div', { style: 'margin-top: 14px; font-size: 0.85rem; font-weight: 600;' }, [_t('Acesso & Rede')]),
 			portRow,
 			protZeroTier.row,
-			E('div', { style: 'margin-top: 14px; font-size: 0.85rem; font-weight: 600;' }, ['Proteções Essenciais']),
+			E('div', { style: 'margin-top: 14px; font-size: 0.85rem; font-weight: 600;' }, [_t('Proteções Essenciais')]),
 			protMalware.row,
 			protParental.row,
 			protSafeSearch.row
@@ -536,15 +541,15 @@ const adblockMethods = {
 
 		// Nuvem (Lite)
 		const providerSelect = E('select', { class: 'cbi-input-select', style: 'width: 100%; margin-top: 6px;' }, [
-			E('option', { value: 'adguard_dns' }, ['AdGuard DNS (Anúncios + Rastreadores — Anycast SP ~14ms)']),
-			E('option', { value: 'cloudflare_security' }, ['Cloudflare 1.1.1.2 Segurança (Malware & Phishing — ~6ms)']),
-			E('option', { value: 'cloudflare_family' }, ['Cloudflare 1.1.1.3 Família (Malware + Pornografia/Adulto — ~6ms)']),
-			E('option', { value: 'quad9' }, ['Quad9 9.9.9.9 Segurança (Cibersegurança +20 Órgãos Globais — ~8ms)']),
-			E('option', { value: 'opendns_family' }, ['OpenDNS FamilyShield (Cisco Anycast Adulto + Phishing — ~12ms)']),
-			E('option', { value: 'cleanbrowsing_adult' }, ['CleanBrowsing Adult Filter (Pornografia e Explícito — ~18ms)']),
-			E('option', { value: 'cleanbrowsing_family' }, ['CleanBrowsing Family Filter (Adulto + Apostas/Bets + SafeSearch — ~18ms)']),
-			E('option', { value: 'controld_full' }, ['Control D Full Blocker (Anúncios + Pornografia + Cassinos/Apostas — ~15ms)']),
-			E('option', { value: 'nextdns' }, ['NextDNS Personalizado (Seu Perfil com ID — Anycast BR ~12ms)'])
+			E('option', { value: 'adguard_dns' }, [_t('AdGuard DNS (Anúncios + Rastreadores — Anycast SP ~14ms)')]),
+			E('option', { value: 'cloudflare_security' }, [_t('Cloudflare 1.1.1.2 Segurança (Malware & Phishing — ~6ms)')]),
+			E('option', { value: 'cloudflare_family' }, [_t('Cloudflare 1.1.1.3 Família (Malware + Pornografia/Adulto — ~6ms)')]),
+			E('option', { value: 'quad9' }, [_t('Quad9 9.9.9.9 Segurança (Cibersegurança +20 Órgãos Globais — ~8ms)')]),
+			E('option', { value: 'opendns_family' }, [_t('OpenDNS FamilyShield (Cisco Anycast Adulto + Phishing — ~12ms)')]),
+			E('option', { value: 'cleanbrowsing_adult' }, [_t('CleanBrowsing Adult Filter (Pornografia e Explícito — ~18ms)')]),
+			E('option', { value: 'cleanbrowsing_family' }, [_t('CleanBrowsing Family Filter (Adulto + Apostas/Bets + SafeSearch — ~18ms)')]),
+			E('option', { value: 'controld_full' }, [_t('Control D Full Blocker (Anúncios + Pornografia + Cassinos/Apostas — ~15ms)')]),
+			E('option', { value: 'nextdns' }, [_t('NextDNS Personalizado (Seu Perfil com ID — Anycast BR ~12ms)')])
 		]);
 		providerSelect.value = chosenProvider;
 
@@ -552,7 +557,7 @@ const adblockMethods = {
 			type: 'text',
 			class: 'cbi-input-text',
 			style: 'width: 100%; margin-top: 6px; font-family: monospace; font-weight: 700;',
-			placeholder: 'Ex: a1b2c3',
+			placeholder: _t('Ex: a1b2c3'),
 			value: f.nextdns_id || ''
 		});
 
@@ -560,7 +565,7 @@ const adblockMethods = {
 			class: 'alert-message warning',
 			style: 'margin-top: 6px; font-size: 0.78rem; line-height: 1.35; display: ' + ((f.nextdns_id || '').trim() ? 'none' : 'block') + ';'
 		}, [
-			'⚠️ Digite o ID de 6 caracteres do seu perfil NextDNS para aplicar suas listas personalizadas (via DoH https://dns.nextdns.io/<id> quando https-dns-proxy estiver instalado).'
+			_t('⚠️ Digite o ID de 6 caracteres do seu perfil NextDNS para aplicar suas listas personalizadas (via DoH https://dns.nextdns.io/<id> quando https-dns-proxy estiver instalado).')
 		]);
 		nextdnsIdInput.addEventListener('input', function() {
 			nextdnsWarn.style.display = nextdnsIdInput.value.trim() ? 'none' : 'block';
@@ -569,13 +574,15 @@ const adblockMethods = {
 		const nextdnsWrap = E('div', {
 			style: 'margin-top: 10px; padding: 10px 12px; background: rgba(59,130,246,.08); border-radius: 8px; border: 1px solid rgba(59,130,246,.25);'
 		}, [
-			E('label', { style: 'font-size: 0.82rem; font-weight: 700; color: var(--ex-primary-safe, #3b82f6);' }, ['ID de Configuração do NextDNS']),
+			E('label', { style: 'font-size: 0.82rem; font-weight: 700; color: var(--ex-primary-safe, #3b82f6);' }, [_t('ID de Configuração do NextDNS')]),
 			nextdnsIdInput,
 			nextdnsWarn,
 			E('small', { class: 'ex-muted', style: 'display: block; margin-top: 5px; font-size: 0.78rem; line-height: 1.35;' }, [
-				'💡 O NextDNS opera com servidores Anycast de baixíssima latência no Brasil (SP, RJ, Fortaleza e Curitiba — ~12ms). Requer criar uma conta gratuita no site ',
+				_t('💡 O NextDNS opera com servidores Anycast de baixíssima latência no Brasil (SP, RJ, Fortaleza e Curitiba — ~12ms). Requer criar uma conta gratuita no site'),
+				' ',
 				E('a', { href: 'https://nextdns.io', target: '_blank', rel: 'noopener noreferrer', style: 'font-weight: 700; text-decoration: underline;' }, ['nextdns.io']),
-				' para gerar o seu ID de perfil personalizado.'
+				' ',
+				_t('para gerar o seu ID de perfil personalizado.')
 			])
 		]);
 
@@ -586,9 +593,9 @@ const adblockMethods = {
 		updateNextDnsVisibility();
 
 		const cloudCacheSelect = E('select', { class: 'cbi-input-select', style: 'width: 100%; margin-top: 6px;' }, [
-			E('option', { value: '10000' }, ['10.000 domínios (~1 MB RAM — Roteadores de 128MB)']),
-			E('option', { value: '25000' }, ['25.000 domínios (~2.5 MB RAM — Recomendado)']),
-			E('option', { value: '50000' }, ['50.000 domínios (~5 MB RAM — Roteadores com folga)'])
+			E('option', { value: '10000' }, [_t('10.000 domínios (~1 MB RAM — Roteadores de 128MB)')]),
+			E('option', { value: '25000' }, [_t('25.000 domínios (~2.5 MB RAM — Recomendado)')]),
+			E('option', { value: '50000' }, [_t('50.000 domínios (~5 MB RAM — Roteadores com folga)')])
 		]);
 		cloudCacheSelect.value = String(f.cloud_cache || 25000);
 
@@ -597,19 +604,20 @@ const adblockMethods = {
 			style: 'margin-bottom: 8px; font-size: 0.79rem; padding: 7px 10px; line-height: 1.45;'
 		}, [
 			E('div', { style: 'width: 100%;' }, [
-				E('strong', {}, ['🔒 DoH Criptografado Ativo (https-dns-proxy): ']),
-				'O provedor em nuvem selecionado será consultado via HTTPS/TLS 1.3 (portas locais 5053/5054) com super-cache em RAM.'
+				E('strong', {}, [_t('🔒 DoH Criptografado Ativo (https-dns-proxy):')]),
+				' ',
+				_t('O provedor em nuvem selecionado será consultado via HTTPS/TLS 1.3 (portas locais 5053/5054) com super-cache em RAM.')
 			])
 		]) : '';
 
 		const cloudWrap = E('div', { style: 'margin-top: 10px; padding: 12px; background: rgba(255,255,255,.03); border-radius: 8px;' }, [
 			cloudDohNote,
-			E('label', { style: 'font-size: 0.85rem; font-weight: 600;' }, ['Provedor em Nuvem']),
+			E('label', { style: 'font-size: 0.85rem; font-weight: 600;' }, [_t('Provedor em Nuvem')]),
 			providerSelect,
 			nextdnsWrap,
-			E('label', { style: 'font-size: 0.85rem; font-weight: 600; display: block; margin-top: 10px;' }, ['Super-Cache dnsmasq em RAM']),
+			E('label', { style: 'font-size: 0.85rem; font-weight: 600; display: block; margin-top: 10px;' }, [_t('Super-Cache dnsmasq em RAM')]),
 			cloudCacheSelect,
-			E('small', { class: 'ex-muted', style: 'display: block; margin-top: 4px;' }, ['O super-cache no dnsmasq responde em 0ms para todas as consultas repetidas da casa.'])
+			E('small', { class: 'ex-muted', style: 'display: block; margin-top: 4px;' }, [_t('O super-cache no dnsmasq responde em 0ms para todas as consultas repetidas da casa.')])
 		]);
 
 		const updateVisibility = function() {
@@ -627,11 +635,11 @@ const adblockMethods = {
 			click: function(ev) {
 				const btn = ev.currentTarget;
 				btn.disabled = true;
-				btn.textContent = '🔄 Sincronizando…';
+				btn.textContent = _t('🔄 Sincronizando…');
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['adblock-blacklist-sync']).then(function(r) {
 					btn.disabled = false;
-					btn.textContent = '🔄 Sincronizar Bets & Ameaças';
-					if (r.code) throw new Error(r.stderr || 'Falha ao sincronizar lista negra');
+					btn.textContent = _t('🔄 Sincronizar Bets & Ameaças');
+					if (r.code) throw new Error(r.stderr || _t('Falha ao sincronizar lista negra'));
 					let data = {};
 					try { data = JSON.parse(r.stdout); } catch(e) {}
 					const added = data.added || 0;
@@ -641,23 +649,23 @@ const adblockMethods = {
 					}
 					ui.addNotification(null, E('p', {}, [
 						added > 0
-							? ('✅ Lista de bloqueios sincronizada: ' + added + ' novas regras adicionadas sem duplicatas! (' + total + ' regras ativas).')
-							: ('✅ Lista de bloqueios atualizada! Todos os domínios de apostas e golpes já constam na lista (' + total + ' regras ativas). Nenhuma duplicata criada.')
+							? _t('✅ Lista de bloqueios sincronizada: %s novas regras adicionadas sem duplicatas! (%s regras ativas).').replace('%s', added).replace('%s', total)
+							: _t('✅ Lista de bloqueios atualizada! Todos os domínios de apostas e golpes já constam na lista (%s regras ativas). Nenhuma duplicata criada.').replace('%s', total)
 					]), 'success');
 				}).catch(function(err) {
 					btn.disabled = false;
-					btn.textContent = '🔄 Sincronizar Bets & Ameaças';
-					ui.addNotification(null, E('p', {}, ['Erro ao sincronizar lista negra: ' + err.message]), 'danger');
+					btn.textContent = _t('🔄 Sincronizar Bets & Ameaças');
+					ui.addNotification(null, E('p', {}, [_t('Erro ao sincronizar lista negra: %s').replace('%s', err.message)]), 'danger');
 				});
 			}
-		}, ['🔄 Sincronizar Bets & Ameaças']);
+		}, [_t('🔄 Sincronizar Bets & Ameaças')]);
 
 		const blacklistText = (f.custom_blacklist || '').replace(/,/g, ', ');
 		const blacklistTextarea = E('textarea', {
 			class: 'ex-blacklist-input',
 			rows: 3,
 			style: 'width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,.25); border: 1px solid rgba(148,163,184,.25); color: #f8fafc; font-family: monospace; font-size: 0.82rem; resize: vertical; line-height: 1.4;',
-			placeholder: 'Ex: bet365.com, blaze.com, tigrinho.vip, tiktok.com'
+			placeholder: _t('Ex: bet365.com, blaze.com, tigrinho.vip, tiktok.com')
 		}, [ blacklistText ]);
 		blacklistTextarea.value = blacklistText;
 
@@ -666,13 +674,13 @@ const adblockMethods = {
 			style: 'margin-top: 12px; padding: 12px; border-radius: 10px; background: rgba(239,68,68,.05); border: 1px solid rgba(239,68,68,.22);'
 		}, [
 			E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; flex-wrap: wrap;' }, [
-				E('strong', { style: 'font-size: 0.88rem; color: #ef4444;' }, ['🚫 Bloquear Sites Específicos (Lista Negra da Rede)']),
+				E('strong', { style: 'font-size: 0.88rem; color: #ef4444;' }, [_t('🚫 Bloquear Sites Específicos (Lista Negra da Rede)')]),
 				blacklistSyncBtn
 			]),
 			E('p', { class: 'ex-muted', style: 'margin: 0; font-size: 0.81rem; line-height: 1.4;' }, [
-				'Corta o domínio principal e todos os seus subdomínios instantaneamente em 0ms para todos os aparelhos da casa. Separe múltiplos domínios por vírgula ou espaço.',
+				_t('Corta o domínio principal e todos os seus subdomínios instantaneamente em 0ms para todos os aparelhos da casa. Separe múltiplos domínios por vírgula ou espaço.'),
 				E('span', { style: 'display: block; margin-top: 4px; font-size: 0.77rem; color: #94a3b8;' }, [
-					'💡 O botão baixa e adiciona novos domínios catalogados (Bets, Cassinos e Golpes BR) sem apagar as suas regras existentes e sem duplicar.'
+					_t('💡 O botão baixa e adiciona novos domínios catalogados (Bets, Cassinos e Golpes BR) sem apagar as suas regras existentes e sem duplicar.')
 				])
 			]),
 			blacklistTextarea
@@ -684,11 +692,11 @@ const adblockMethods = {
 			click: function(ev) {
 				const btn = ev.currentTarget;
 				btn.disabled = true;
-				btn.textContent = '🔄 Sincronizando…';
+				btn.textContent = _t('🔄 Sincronizando…');
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['adblock-whitelist-sync']).then(function(r) {
 					btn.disabled = false;
-					btn.textContent = '🔄 Sincronizar Regras de Exceção';
-					if (r.code) throw new Error(r.stderr || 'Falha ao sincronizar lista branca');
+					btn.textContent = _t('🔄 Sincronizar Regras de Exceção');
+					if (r.code) throw new Error(r.stderr || _t('Falha ao sincronizar lista branca'));
 					let data = {};
 					try { data = JSON.parse(r.stdout); } catch(e) {}
 					const added = data.added || 0;
@@ -698,23 +706,23 @@ const adblockMethods = {
 					}
 					ui.addNotification(null, E('p', {}, [
 						added > 0
-							? ('✅ Lista de exceções sincronizada: ' + added + ' novas regras adicionadas sem duplicatas! (' + total + ' regras ativas).')
-							: ('✅ Lista atualizada! Todas as regras oficiais já estão ativas (' + total + ' regras). Nenhuma duplicata criada.')
+							? _t('✅ Lista de exceções sincronizada: %s novas regras adicionadas sem duplicatas! (%s regras ativas).').replace('%s', added).replace('%s', total)
+							: _t('✅ Lista atualizada! Todas as regras oficiais já estão ativas (%s regras). Nenhuma duplicata criada.').replace('%s', total)
 					]), 'success');
 				}).catch(function(err) {
 					btn.disabled = false;
-					btn.textContent = '🔄 Sincronizar Regras de Exceção';
-					ui.addNotification(null, E('p', {}, ['Erro ao sincronizar lista branca: ' + err.message]), 'danger');
+					btn.textContent = _t('🔄 Sincronizar Regras de Exceção');
+					ui.addNotification(null, E('p', {}, [_t('Erro ao sincronizar lista branca: %s').replace('%s', err.message)]), 'danger');
 				});
 			}
-		}, ['🔄 Sincronizar Regras de Exceção']);
+		}, [_t('🔄 Sincronizar Regras de Exceção')]);
 
 		const whitelistText = (f.custom_whitelist || '').replace(/,/g, ', ');
 		const whitelistTextarea = E('textarea', {
 			class: 'ex-whitelist-input',
 			rows: 3,
 			style: 'width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,.25); border: 1px solid rgba(148,163,184,.25); color: #f8fafc; font-family: monospace; font-size: 0.82rem; resize: vertical; line-height: 1.4;',
-			placeholder: 'Ex: apple.com, play.google.com, github.com, whatsapp.com, gov.br, bb.com.br'
+			placeholder: _t('Ex: apple.com, play.google.com, github.com, whatsapp.com, gov.br, bb.com.br')
 		}, [ whitelistText ]);
 		whitelistTextarea.value = whitelistText;
 
@@ -723,20 +731,20 @@ const adblockMethods = {
 			style: 'margin-top: 12px; padding: 12px; border-radius: 10px; background: rgba(59,130,246,.05); border: 1px solid rgba(59,130,246,.22);'
 		}, [
 			E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; flex-wrap: wrap;' }, [
-				E('strong', { style: 'font-size: 0.88rem; color: #38bdf8;' }, ['✅ Lista Branca de Serviços Essenciais (Brasil & Mundial)']),
+				E('strong', { style: 'font-size: 0.88rem; color: #38bdf8;' }, [_t('✅ Lista Branca de Serviços Essenciais (Brasil & Mundial)')]),
 				whitelistSyncBtn
 			]),
 			E('p', { class: 'ex-muted', style: 'margin: 0; font-size: 0.81rem; line-height: 1.4;' }, [
-				'Desbloqueia automaticamente serviços críticos (Apple App Store, Google Play, WhatsApp, GitHub, Gov.br, Bancos BR e PIX) para que filtros agressivos não causem falso-positivos.',
+				_t('Desbloqueia automaticamente serviços críticos (Apple App Store, Google Play, WhatsApp, GitHub, Gov.br, Bancos BR e PIX) para que filtros agressivos não causem falso-positivos.'),
 				E('span', { style: 'display: block; margin-top: 4px; font-size: 0.77rem; color: #94a3b8;' }, [
-					'💡 O botão compara o que há de novo e adiciona somente as regras faltantes, sem remover suas regras personalizadas e sem criar duplicatas.'
+					_t('💡 O botão compara o que há de novo e adiciona somente as regras faltantes, sem remover suas regras personalizadas e sem criar duplicatas.')
 				])
 			]),
 			whitelistTextarea
 		]);
 
 		const modalContent = [
-			E('p', {}, [active ? 'Ajuste a memória RAM alocada e as proteções do bloqueador de anúncios:' : 'Escolha como deseja ativar o bloqueio de anúncios e rastreadores neste roteador:']),
+			E('p', {}, [active ? _t('Ajuste a memória RAM alocada e as proteções do bloqueador de anúncios:') : _t('Escolha como deseja ativar o bloqueio de anúncios e rastreadores neste roteador:')]),
 			E('div', {
 				class: 'ex-device-config-block' + (!isFull ? ' is-restricted' : ''),
 				style: 'margin-bottom: 10px; cursor: pointer;' + (!isFull ? ' opacity: 0.88; border: 1px dashed rgba(245, 158, 11, 0.4);' : ''),
@@ -744,8 +752,8 @@ const adblockMethods = {
 					if (!isFull) {
 						ui.addNotification(null, E('p', {}, [
 							(f.mem_total_mb < 300)
-								? ('O AdGuard Home local exige pelo menos 300 MB de RAM física (detectado: ' + f.mem_total_mb + ' MB). Recomendamos a Proteção em Nuvem para este roteador.')
-								: ('O AdGuard Home local exige pelo menos 15 MB de espaço livre no armazenamento interno para download e instalação (espaço livre atual: ' + (f.overlay_free_mb || Math.round((f.overlay_free_kb || 0) / 1024)) + ' MB). Libere espaço na Flash para desbloquear a versão completa.')
+								? _t('O AdGuard Home local exige pelo menos 300 MB de RAM física (detectado: %s MB). Recomendamos a Proteção em Nuvem para este roteador.').replace('%s', f.mem_total_mb)
+								: _t('O AdGuard Home local exige pelo menos 15 MB de espaço livre no armazenamento interno para download e instalação (espaço livre atual: %s MB). Libere espaço na Flash para desbloquear a versão completa.').replace('%s', f.overlay_free_mb || Math.round((f.overlay_free_kb || 0) / 1024))
 						]), 'warning');
 						return;
 					}
@@ -756,19 +764,21 @@ const adblockMethods = {
 				}
 			}, [
 				E('div', { style: 'display: flex; align-items: flex-start; gap: 10px;' }, [
-					isFull ? localRadio : E('span', { class: 'ex-pill standby', style: 'font-size: 0.7rem;' }, ['BLOQUEADO']),
+					isFull ? localRadio : E('span', { class: 'ex-pill standby', style: 'font-size: 0.7rem;' }, [_t('BLOQUEADO')]),
 					E('div', {}, [
 						E('strong', {}, [
-							'🏋️ Motor Local (AdGuard Home) — Versão Completa',
-							(active && f.mode === 'local') ? E('span', { class: 'ex-pill online', style: 'margin-left: 8px; font-size: 0.72rem; vertical-align: middle;' }, ['ATIVO NO ROTEADOR']) : '',
+							_t('🏋️ Motor Local (AdGuard Home) — Versão Completa'),
+							(active && f.mode === 'local') ? E('span', { class: 'ex-pill online', style: 'margin-left: 8px; font-size: 0.72rem; vertical-align: middle;' }, [_t('ATIVO NO ROTEADOR')]) : '',
 							!isFull ? E('span', { class: 'ex-pill offline', style: 'margin-left: 8px; font-size: 0.7rem; vertical-align: middle;' }, [
-								f.mem_total_mb < 300 ? 'REQUER 300MB RAM' : ('REQUER 15MB LIVRES (' + (f.overlay_free_mb || Math.round((f.overlay_free_kb || 0)/1024)) + 'MB DISPONÍVEIS)')
+								f.mem_total_mb < 300 ? _t('REQUER 300MB RAM') : _t('REQUER 15MB LIVRES (%sMB DISPONÍVEIS)').replace('%s', f.overlay_free_mb || Math.round((f.overlay_free_kb || 0)/1024))
 							]) : ''
 						]),
 						E('p', { style: 'margin: 4px 0 0 0; font-size: 0.83rem; line-height: 1.4;' }, [
 							isFull
-								? 'Roda 100% dentro da memória RAM do seu roteador. Mais de 100.000 regras ativas, cache local em 0ms, DoH criptografado e painel avançado.'
-								: ('Versão completa com painel local, estatísticas e listas personalizadas. ' + (f.mem_total_mb < 300 ? ('Requer roteador com 300MB+ de RAM (este possui ' + f.mem_total_mb + ' MB).') : ('Requer 15 MB livres no disco interno para baixar o binário (atualmente ' + (f.overlay_free_mb || Math.round((f.overlay_free_kb || 0)/1024)) + ' MB livres). Libere espaço para ativar.')))
+								? _t('Roda 100% dentro da memória RAM do seu roteador. Mais de 100.000 regras ativas, cache local em 0ms, DoH criptografado e painel avançado.')
+								: (f.mem_total_mb < 300
+									? _t('Versão completa com painel local, estatísticas e listas personalizadas. Requer roteador com 300MB+ de RAM (este possui %s MB).').replace('%s', f.mem_total_mb)
+									: _t('Versão completa com painel local, estatísticas e listas personalizadas. Requer 15 MB livres no disco interno para baixar o binário (atualmente %s MB livres). Libere espaço para ativar.').replace('%s', f.overlay_free_mb || Math.round((f.overlay_free_kb || 0)/1024)))
 						])
 					])
 				]),
@@ -788,11 +798,11 @@ const adblockMethods = {
 					cloudRadio,
 					E('div', {}, [
 						E('strong', {}, [
-							'🪶 Proteção em Nuvem (Anycast Brasil)',
-							(active && f.mode === 'cloud') ? E('span', { class: 'ex-pill online', style: 'margin-left: 8px; font-size: 0.72rem; vertical-align: middle;' }, ['ATIVO NO ROTEADOR']) : ''
+							_t('🪶 Proteção em Nuvem (Anycast Brasil)'),
+							(active && f.mode === 'cloud') ? E('span', { class: 'ex-pill online', style: 'margin-left: 8px; font-size: 0.72rem; vertical-align: middle;' }, [_t('ATIVO NO ROTEADOR')]) : ''
 						]),
 						E('p', { style: 'margin: 4px 0 0 0; font-size: 0.83rem; line-height: 1.4;' }, [
-							'Ultraleve, consome zero espaço flash. Utiliza servidores seguros no Brasil em conjunto com o super-cache em RAM do dnsmasq.'
+							_t('Ultraleve, consome zero espaço flash. Utiliza servidores seguros no Brasil em conjunto com o super-cache em RAM do dnsmasq.')
 						])
 					])
 				]),
@@ -802,22 +812,22 @@ const adblockMethods = {
 			blacklistBlock,
 			whitelistBlock,
 			E('p', { class: 'alert-message warning', style: 'margin-top: 14px;' }, [
-				'O modo All-Servers do DNS Turbo permanece protegido para que consultas paralelas não vazem requisições não filtradas.'
+				_t('O modo All-Servers do DNS Turbo permanece protegido para que consultas paralelas não vazem requisições não filtradas.')
 			]),
 			E('div', { class: 'right', style: 'margin-top: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;' }, [
 				(f.installed || f.local_installed || f.mode === 'local') ? E('button', {
 					class: 'btn cbi-button cbi-button-negative',
 					style: 'font-weight: 700;',
 					click: function() { closeModal(); self.openAdguardUninstallModal(f); }
-				}, ['🗑️ Desinstalar AdGuard Home']) : E('span', {}),
+				}, [_t('🗑️ Desinstalar AdGuard Home')]) : E('span', {}),
 				E('div', { style: 'margin-left: auto; display: flex; gap: 8px;' }, [
-					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, ['Cancelar']),
+					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Cancelar')]),
 					E('button', {
 					class: 'btn cbi-button cbi-button-positive',
 					click: function(ev) {
 						const b = ev.currentTarget;
 						b.disabled = true;
-						b.textContent = active ? 'Salvando…' : 'Ativando…';
+						b.textContent = active ? _t('Salvando…') : _t('Ativando…');
 						const mode = localRadio.checked ? 'local' : 'cloud';
 						const cacheMb = cacheSelect.value;
 						const prot = protMalware.input.checked ? '1' : '0';
@@ -836,21 +846,21 @@ const adblockMethods = {
 						const args = [cmd, mode, cacheMb, prot, par, ss, prov, cCache, String(webPort), ztAcc, rawBlacklist, nextdnsId, rawWhitelist, dnsIntercept];
 
 						fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
-							if (r.code) throw new Error(r.stderr || 'Falha ao configurar bloqueador');
+							if (r.code) throw new Error(r.stderr || _t('Falha ao configurar bloqueador'));
 							closeModal();
 							self.confirmFeatureChange('adblock', { active: true, mode: mode },
-								active ? 'Configurações do bloqueador salvas e painel sincronizado!' : 'Bloqueador de anúncios ativado e painel sincronizado!', false);
+								active ? _t('Configurações do bloqueador salvas e painel sincronizado!') : _t('Bloqueador de anúncios ativado e painel sincronizado!'), false);
 						}).catch(function(e) {
 							b.disabled = false;
-							b.textContent = active ? 'Salvar Alterações' : 'Confirmar e Ativar';
+							b.textContent = active ? _t('Salvar Alterações') : _t('Confirmar e Ativar');
 							ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 						});
 					}
-				}, [active ? 'Salvar Alterações' : 'Confirmar e Ativar'])
+				}, [active ? _t('Salvar Alterações') : _t('Confirmar e Ativar')])
 				])
 			])
 		];
 
-		ui.showModal(active ? '🛡️ Configurações do Bloqueador de Anúncios' : '🛡️ Ativar Bloqueador de Anúncios', modalContent);
+		ui.showModal(active ? _t('🛡️ Configurações do Bloqueador de Anúncios') : _t('🛡️ Ativar Bloqueador de Anúncios'), modalContent);
 	}
 };

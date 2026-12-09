@@ -706,6 +706,34 @@ class TestOnda2WifiMeshDoctor(unittest.TestCase):
         self.assertEqual(chk_iot["status"], "WARN")
         self.assertIn("20:f1:b2:0a:76:99", chk_iot["message"])
 
+    def test_16_doctor_mwan3_no_false_positive_in_ap_satellite_mode(self):
+        """Modo AP/Satelite com network.wan.auto=0 e mwan3.wan.enabled=0 nao pode gerar WARN falso positivo nem disparar mwan3 reload."""
+        self.sb.uci_set("equipe_dashboard.main=settings")
+        self.sb.uci_set("equipe_dashboard.main.network_mode=ap")
+        self.sb.uci_set("network.wan=interface")
+        self.sb.uci_set("network.wan.device=wan")
+        self.sb.uci_set("network.wan.proto=dhcp")
+        self.sb.uci_set("network.wan.auto=0")
+        self.sb.uci_set("network.wan.disabled=1")
+        self.sb.uci_set("mwan3.wan=interface")
+        self.sb.uci_set("mwan3.wan.enabled=0")
+
+        r = self.sb.run_control("ark-doctor", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        checks = json.loads(r.stdout)["checks"]
+        mwan = next(c for c in checks if "Integridade do Multi-WAN" in c["name"])
+        self.assertEqual(mwan["status"], "OK", f"Falso positivo mwan3 em modo AP: {mwan}")
+        self.assertIn("AP", mwan["message"])
+
+        # Em modo router normal com orfao real (mwan3.wan3.enabled=1), continua acusando WARN
+        self.sb.uci_set("equipe_dashboard.main.network_mode=router")
+        self.sb.uci_set("mwan3.wan3=interface")
+        self.sb.uci_set("mwan3.wan3.enabled=1")
+        r_rt = self.sb.run_control("ark-doctor", "--json")
+        self.assertEqual(r_rt.returncode, 0, r_rt.stderr)
+        mwan_rt = next(c for c in json.loads(r_rt.stdout)["checks"] if "Integridade do Multi-WAN" in c["name"])
+        self.assertEqual(mwan_rt["status"], "WARN", f"Orfao real em modo router deveria acusar WARN: {mwan_rt}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,6 +1,18 @@
 // /src/modules/lifecycle.js - ARK Router LuCI View Module
+var _t = (typeof _t === 'function') ? _t : function(s) { return typeof translateText === 'function' ? translateText(s) : s; };
 const lifecycleMethods = {
 	board: {}, countries: [], capabilities: {features:{}}, previous: {}, trafficPrevious: {}, trafficAt: 0, currentData: null, recommendedChannels: null, speedResults: {}, refreshTimer: null, clockTimer: null, dashboardRoot: null, deviceSortKey: 'total', deviceSortDir: 'desc', starlinkTelemetryTimer: null, starlinkTelemetryStopTimer: null, starlinkTelemetryActive: false, starlinkTelemetryWan: null, starlinkWanOrder: [], starlinkResults: {},
+	_resolveEffectiveLang: function(capLang) {
+		let docLang = '';
+		if (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang) {
+			const rawDoc = String(document.documentElement.lang).trim().toLowerCase().replace(/_/g, '-');
+			if (rawDoc.indexOf('en') === 0) docLang = 'en';
+			else if (rawDoc.indexOf('es') === 0) docLang = 'es';
+			else if (rawDoc.indexOf('pt') === 0) docLang = 'pt-br';
+		}
+		const baseLang = capLang || 'pt-br';
+		return (docLang && docLang !== baseLang) ? docLang : baseLang;
+	},
 	fetchCapabilities: function(forceRefresh){
 		const self = this;
 		if (forceRefresh) this._capabilityGeneration = (this._capabilityGeneration || 0) + 1;
@@ -15,6 +27,13 @@ const lifecycleMethods = {
 		if (typeof window !== 'undefined' && window._arkCapabilities && window._arkCapabilities.features) {
 			const memVer = (window._arkCapabilities.update && window._arkCapabilities.update.current) || '';
 			if (!expectedVer || !memVer || memVer === expectedVer) {
+				const memLang = self._resolveEffectiveLang(window._arkCapabilities.language);
+				if (memLang !== window._arkCapabilities.language) window._arkCapabilities.language = memLang;
+				dashboardLanguage = memLang;
+				window.dashboardLanguage = memLang;
+				if (typeof loadDashboardLanguage === 'function') {
+					return loadDashboardLanguage(memLang).then(function() { return window._arkCapabilities; });
+				}
 				return Promise.resolve(window._arkCapabilities);
 			}
 			delete window._arkCapabilities;
@@ -26,8 +45,9 @@ const lifecycleMethods = {
 				if (expectedVer && cachedVer && cachedVer !== expectedVer) {
 					sessionStorage.removeItem('ark_caps');
 				} else if (cached && cached.features && Object.keys(cached.features).length > 0) {
+					const lang = self._resolveEffectiveLang(cached.language);
+					if (lang !== cached.language) cached.language = lang;
 					if (typeof window !== 'undefined') window._arkCapabilities = cached;
-					const lang = cached.language || 'pt-br';
 					dashboardLanguage = lang;
 					if (typeof window !== 'undefined') window.dashboardLanguage = lang;
 					const cacheEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
@@ -36,14 +56,31 @@ const lifecycleMethods = {
 							const c = JSON.parse((r && r.stdout) || '{}');
 							const currentEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
 							if (r && !r.code && c && c.features && Object.keys(c.features).length > 0 && currentEpoch === cacheEpoch && (self._capabilityGeneration || 0) === requestGeneration && !Object.keys(self._featureMutationPending || {}).length) {
+								const prevLang = (typeof dashboardLanguage !== 'undefined' && dashboardLanguage) || lang;
+								const nextLang = c.language || 'pt-br';
 								sessionStorage.setItem('ark_caps', JSON.stringify(c));
 								if (typeof window !== 'undefined') window._arkCapabilities = c;
 								self.capabilities = c;
-								if (self.dashboardRoot && self.currentData) {
-									self.applyAppearance();
-									self.update(self.currentData);
-									if (typeof self.refreshFeatureCenterRows === 'function') self.refreshFeatureCenterRows();
+								const applyRefreshed = function() {
+									if (self.dashboardRoot && self.currentData) {
+										self.applyAppearance();
+										self.update(self.currentData);
+										if (typeof self.refreshFeatureCenterRows === 'function') self.refreshFeatureCenterRows();
+										if (typeof dashboardLanguage !== 'undefined' && dashboardLanguage !== 'pt-br' && typeof document !== 'undefined' && document.body) {
+											if (typeof enableTranslation === 'function') enableTranslation();
+											else if (typeof translateTree === 'function') translateTree(document.body);
+										}
+									}
+								};
+								if (nextLang !== prevLang) {
+									dashboardLanguage = nextLang;
+									if (typeof window !== 'undefined') window.dashboardLanguage = nextLang;
+									if (typeof loadDashboardLanguage === 'function') {
+										loadDashboardLanguage(nextLang).then(applyRefreshed);
+										return;
+									}
 								}
+								applyRefreshed();
 							}
 						} catch(e) {}
 					}).catch(function(){});
@@ -56,7 +93,7 @@ const lifecycleMethods = {
 		}
 		return safe(fs.exec('/usr/sbin/equipe-dashboard-control',['features']),null, 15000).then(function(r){
 			try{
-				if (forceRefresh && (self._capabilityGeneration || 0) !== requestGeneration) throw new Error('Leitura de recursos substituída por uma mais recente');
+				if (forceRefresh && (self._capabilityGeneration || 0) !== requestGeneration) throw new Error(_t('Leitura de recursos substituída por uma mais recente'));
 				const c=JSON.parse((r&&!r.code&&r.stdout)||'{}');
 				if(c && c.features && Object.keys(c.features).length > 0){
 					if(typeof window!=='undefined'){
@@ -80,11 +117,17 @@ const lifecycleMethods = {
 					}
 					return window._arkCapabilities;
 				}
-				if (forceRefresh) throw new Error('Não foi possível confirmar o estado dos recursos');
+				if (forceRefresh) throw new Error(_t('Não foi possível confirmar o estado dos recursos'));
 				return c;
 			}catch(e){
 				if (forceRefresh) throw e;
 				if(typeof window!=='undefined' && window._arkCapabilities && window._arkCapabilities.features){
+					const fbLang = window._arkCapabilities.language || 'pt-br';
+					dashboardLanguage = fbLang;
+					window.dashboardLanguage = fbLang;
+					if (typeof loadDashboardLanguage === 'function') {
+						return loadDashboardLanguage(fbLang).then(function() { return window._arkCapabilities; });
+					}
 					return window._arkCapabilities;
 				}
 				return {language:'pt-br',package_manager:'none',features:{}};
@@ -139,11 +182,11 @@ const lifecycleMethods = {
 			this.applyAppearance();
 			this.update(data);
 			if (typeof this.refreshFeatureCenterRows === 'function') this.refreshFeatureCenterRows();
-			if (message) ui.addNotification(null, E('p', {}, [message]), type || 'info');
+			if (message) ui.addNotification(null, E('p', {}, [_t(message)]), type || 'info');
 			return true;
 		}, this)).catch(function(err) {
 			console.warn('[ARK] Erro no hot-refresh dinâmico:', err);
-			if (!silentFailure) ui.addNotification(null, E('p', {}, ['O estado visual ainda não foi confirmado. Verifique a conexão antes de repetir a ação.']), 'warning');
+			if (!silentFailure) ui.addNotification(null, E('p', {}, [_t('O estado visual ainda não foi confirmado. Verifique a conexão antes de repetir a ação.')]), 'warning');
 			return false;
 		});
 	},
@@ -154,41 +197,41 @@ const lifecycleMethods = {
 		const autoEnableSqm = E('input', {type: 'checkbox', checked: ''});
 		autoEnableSqm.checked = true;
 		const modalElements = [
-			E('p', {}, [isGamer ? 'Ativar o Modo Gamer (Baixa Latência)?' : 'Voltar ao Modo Padrão / Controlado?']),
-			E('p', {class: 'alert-message warning'}, [isGamer ? 'O ARK Router ativará o tema Vermelho Gamer, aplicará otimizações de baixa latência e anti-bufferbloat (CAKE ack-filter) e priorizará pacotes de jogos em tempo real (DSCP EF).' : 'O ARK Router retornará ao tema visual padrão e aplicará o equilíbrio padrão de tráfego.'])
+			E('p', {}, [isGamer ? _t('Ativar o Modo Gamer (Baixa Latência)?') : _t('Voltar ao Modo Padrão / Controlado?')]),
+			E('p', {class: 'alert-message warning'}, [isGamer ? _t('O ARK Router ativará o tema Vermelho Gamer, aplicará otimizações de baixa latência e anti-bufferbloat (CAKE ack-filter) e priorizará pacotes de jogos em tempo real (DSCP EF).') : _t('O ARK Router retornará ao tema visual padrão e aplicará o equilíbrio padrão de tráfego.')])
 		];
 		if (isGamer && !qosActive) {
 			modalElements.push(E('div', {style: 'margin-top: 12px; padding: 10px 14px; background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.3); border-radius: 8px;'}, [
-				E('p', {style: 'margin: 0 0 8px 0; font-weight: 600; color: var(--ex-text);'}, ['💡 O SQM / CAKE está desligado no momento.']),
+				E('p', {style: 'margin: 0 0 8px 0; font-weight: 600; color: var(--ex-text);'}, [_t('💡 O SQM / CAKE está desligado no momento.')]),
 				E('label', {style: 'display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; color: var(--ex-text);'}, [
 					autoEnableSqm,
-					E('span', {}, ['Ligar e ativar o SQM / CAKE automaticamente'])
+					E('span', {}, [_t('Ligar e ativar o SQM / CAKE automaticamente')])
 				])
 			]));
 		}
 		modalElements.push(E('div', {class: 'right', style: 'margin-top: 16px;'}, [
-			E('button', {class: 'btn cbi-button cbi-button-neutral', 'click': closeModal}, ['Cancelar']), ' ',
+			E('button', {class: 'btn cbi-button cbi-button-neutral', 'click': closeModal}, [_t('Cancelar')]), ' ',
 			E('button', {class: 'btn cbi-button ' + (isGamer ? 'cbi-button-negative' : 'cbi-button-positive'), 'click': L.bind(function(){
 				const shouldTurnOnSqm = isGamer && !qosActive && autoEnableSqm.checked;
 				return fs.exec('/usr/sbin/equipe-dashboard-control', ['profile', targetMode]).then(L.bind(function(res){
 					res = res || {};
-					if(res.code) throw new Error(res.stderr || 'Falha ao alterar perfil operacional');
+					if(res.code) throw new Error(_t(res.stderr || 'Falha ao alterar perfil operacional'));
 					if (!shouldTurnOnSqm) return res;
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['sqm-toggle', '1']).then(function(res2){
 						res2 = res2 || {};
-						if(res2.code) throw new Error(res2.stderr || 'Falha ao ativar SQM / CAKE');
+						if(res2.code) throw new Error(_t(res2.stderr || 'Falha ao ativar SQM / CAKE'));
 						return res2;
 					});
 				}, this)).then(L.bind(function(){
 					ui.hideModal();
-					const msg = isGamer ? (shouldTurnOnSqm ? 'Modo Gamer e SQM / CAKE ativados com sucesso!' : 'Modo Gamer ativado com sucesso!') : 'Modo Padrão restaurado.';
+					const msg = isGamer ? (shouldTurnOnSqm ? _t('Modo Gamer e SQM / CAKE ativados com sucesso!') : _t('Modo Gamer ativado com sucesso!')) : _t('Modo Padrão restaurado.');
 					this.triggerImmediateRefresh(msg, 'info');
 				}, this)).catch(function(e){
-					ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 				});
-			}, this)}, [isGamer ? 'Confirmar e Ativar Gamer' : 'Confirmar'])
+			}, this)}, [isGamer ? _t('Confirmar e Ativar Gamer') : _t('Confirmar')])
 		]));
-		ui.showModal(isGamer ? 'Ativar Modo Gamer' : 'Voltar ao Modo Padrão', modalElements);
+		ui.showModal(isGamer ? _t('Ativar Modo Gamer') : _t('Voltar ao Modo Padrão'), modalElements);
 	},
 	applyBrand: function(title){
 		title=String(title||'ARK Router');document.title=title+' · OpenWrt';
@@ -455,7 +498,7 @@ const lifecycleMethods = {
 		const self = this;
 		const p = new Promise(L.bind(function(resolve,reject){
 			let done=false;
-			const timer=window.setTimeout(function(){if(done)return;done=true;self._inflightFetch=null;reject(new Error('Tempo esgotado ao atualizar o painel'));},timeoutMs||9000);
+			const timer=window.setTimeout(function(){if(done)return;done=true;self._inflightFetch=null;reject(new Error(_t('Tempo esgotado ao atualizar o painel')));},timeoutMs||9000);
 			this.fetchData(false, !!fastPollOnly).then(function(data){if(done)return;done=true;self._inflightFetch=null;window.clearTimeout(timer);resolve(data);}).catch(function(err){if(done)return;done=true;self._inflightFetch=null;window.clearTimeout(timer);reject(err);});
 		},this));
 		this._inflightFetch = p;
@@ -621,18 +664,22 @@ const lifecycleMethods = {
 		const isEco = this.isEconomicHardware(data);
 		const sec = this.adaptiveRefreshSeconds(data);
 		const idleMs = this._getIdleMs();
-		const suffix = this.devicesExpanded() ? ' • lista aberta' : '';
+		const suffix = this.devicesExpanded() ? (' • ' + _t('lista aberta')) : '';
 		let modeTag = '';
 		if (idleMs >= 900000) {
-			modeTag = ' • modo vigília';
+			modeTag = ' • ' + _t('modo vigília');
 		} else if (idleMs >= 180000) {
-			modeTag = ' • modo repouso';
+			modeTag = ' • ' + _t('modo repouso');
 		} else if (isEco) {
-			modeTag = ' • modo econômico';
+			modeTag = ' • ' + _t('modo econômico');
 		} else if (data && data.hardwareInfo && data.hardwareInfo.cpu && data.hardwareInfo.cpu.cores >= 4 && sec <= 3) {
-			modeTag = ' • modo turbo';
+			modeTag = ' • ' + _t('modo turbo');
 		}
-		text('ex-refresh-summary', 'sessão de 12 horas • atualização a cada ' + sec + ' segundo' + (sec === 1 ? '' : 's') + modeTag + suffix);
+		const baseSummary = (sec === 1
+			? _t('sessão de 12 horas • atualização a cada %s segundo')
+			: _t('sessão de 12 horas • atualização a cada %s segundos')
+		).replace('%s', String(sec));
+		text('ex-refresh-summary', baseSummary + modeTag + suffix);
 	},
 	scheduleAdaptiveRefresh: function(delay) {
 		if(this.refreshTimer){window.clearTimeout(this.refreshTimer);this.refreshTimer=null;}
@@ -674,7 +721,7 @@ const lifecycleMethods = {
 	update: function(data) {
 		this.currentData=data; this.updateRefreshSummary(data); const r=this.calculateRates(data), dr=this.deviceRates(data); this.lastDeviceRates=dr; const wan=iface(data.interfaces,'wan'), mi=data.mwan.interfaces||{}, sqm=values(data.sqm), qosValues=values(data.qos), qos=qosValues.main||{}, qosGuest=qosValues.guest||{};
 		let lanStatus={};try{lanStatus=JSON.parse((data.lanStatus&&data.lanStatus.stdout)||'{}');}catch(e){}
-		text('ex-download',formatRate(r.down)); text('ex-upload',formatRate(r.up)); text('ex-down-total','Total recebido: '+formatBytes(r.rx)); text('ex-up-total','Total enviado: '+formatBytes(r.tx));
+		text('ex-download',formatRate(r.down)); text('ex-upload',formatRate(r.up)); text('ex-down-total',_t('Total recebido: %s').replace('%s',formatBytes(r.rx))); text('ex-up-total',_t('Total enviado: %s').replace('%s',formatBytes(r.tx)));
 		const activeWans=getActiveWanList(data);
 		const wanDaily={};
 		String(data.wanDaily||'').trim().split(/\n/).forEach(function(line){const p=line.split(',');if(p.length<4)return;const rx=Number(p[2]),tx=Number(p[3]);if(!p[1]||!isFinite(rx)||!isFinite(tx))return;wanDaily[p[1]]={rx:rx,tx:tx,date:p[0]};});
@@ -722,7 +769,7 @@ const lifecycleMethods = {
 			const localIp = (data.networkConfig && data.networkConfig.values && data.networkConfig.values.lan && data.networkConfig.values.lan.ipaddr) || '192.168.73.2';
 			text('ex-ap-uplink-gw', gwIp + ' (' + _t('Roteador Mestre') + ')');
 			text('ex-ap-uplink-ip', localIp);
-			text('ex-ap-uplink-port', (uplink === 'eth0' ? 'Porta 2.5 Gbps (eth0)' : uplink) + ' • ' + (hw.max_speed || '2.5G'));
+			text('ex-ap-uplink-port', (uplink === 'eth0' ? _t('Porta 2.5 Gbps (eth0)') : uplink) + ' • ' + (hw.max_speed || '2.5G'));
 			text('ex-ap-uplink-link', isLinkUp ? (speedStr + ' • ' + duplexStr) : _t('sem link físico'));
 			const stats = dev.statistics || {};
 			text('ex-ap-uplink-rx-day', formatBytes(Number(stats.rx_bytes) || 0));
@@ -743,8 +790,8 @@ const lifecycleMethods = {
 			const isOnline = !!(lanLive && lanLive.up);
 			setPill('ex-global-status', isOnline ? 'online' : 'offline', isOnline ? _t('MODO AP • ATIVO') : _t('SEM CONEXÃO'));
 		} else {
-			const active = activeWanLabels.length ? activeWanLabels.join(' + ') : 'SEM INTERNET';
-			setPill('ex-global-status',active==='SEM INTERNET'?'offline':'online',active+' ATIVA');
+			const hasOnlineWan = activeWanLabels.length > 0;
+			setPill('ex-global-status', hasOnlineWan ? 'online' : 'offline', hasOnlineWan ? _t('%s ATIVA').replace('%s', activeWanLabels.join(' + ')) : _t('SEM INTERNET'));
 		}
 		const sf=this.feature('speedify')||{}, sfTop=document.getElementById('ex-speedify-top');
 		if(sfTop){
@@ -756,7 +803,7 @@ const lifecycleMethods = {
 				sfTop.className = 'ex-hero-speedify ' + (sfConnected ? 'online' : 'standby');
 				sfTop.replaceChildren(
 					E('span',{},['Speedify']),
-					E('strong',{},[sfConnected ? 'CONECTADO' : (sf.state || 'INICIANDO')]),
+					E('strong',{},[sfConnected ? _t('CONECTADO') : _t(sf.state || 'INICIANDO')]),
 					E('small',{},[speedifyModeLabel(sf.runtime_mode || sf.bonding_mode) + ' • IP ' + (sf.tunnel_ip || '—')])
 				);
 			}
@@ -765,34 +812,35 @@ const lifecycleMethods = {
 		let dhcpDisplay = '—';
 		if (isApLan) {
 			dhcpDisplay = (isHubMode(data) || lanStatus.network_mode === 'hub')
-				? 'Desativado (Modo HUB / Switch)'
-				: 'Desativado (Modo Ponto de Acesso)';
+				? _t('Desativado (Modo HUB / Switch)')
+				: _t('Desativado (Modo Ponto de Acesso)');
 		} else if (lanStatus.dhcp_enabled === false || lanStatus.dhcp_disabled === true) {
-			dhcpDisplay = 'Desativado (IP Fixo)';
+			dhcpDisplay = _t('Desativado (IP Fixo)');
 		} else if (lanStatus.dhcp_start && lanStatus.dhcp_end) {
 			dhcpDisplay = lanStatus.dhcp_start + ' → ' + lanStatus.dhcp_end;
 		}
 		text('ex-lan-ip', lanStatus.ipaddr || '—');
 		text('ex-lan-dhcp', dhcpDisplay);
 		text('ex-lan-mask', lanStatus.netmask || '—');
-		text('ex-lan-dns', Array.isArray(lanStatus.dns) && lanStatus.dns.length ? lanStatus.dns.join('  •  ') : 'Sem DNS fixo');
+		text('ex-lan-dns', Array.isArray(lanStatus.dns) && lanStatus.dns.length ? lanStatus.dns.join('  •  ') : _t('Sem DNS fixo'));
 		const v6Mode = lanStatus.ipv6_mode || (data.equipeDashboardConfig && data.equipeDashboardConfig.values && data.equipeDashboardConfig.values.ipv6 && data.equipeDashboardConfig.values.ipv6.mode) || 'dual_stack';
 		const isRelay = lanStatus.ipv6_relay === '1' || (data.dhcpConfig && data.dhcpConfig.values && data.dhcpConfig.values.lan && data.dhcpConfig.values.lan.ndp === 'relay');
-		let ipv6Label = lanStatus.ipv6_label;
+		const isIpv6Disabled = v6Mode === 'ipv4_only' || (lanStatus.ipv6_label && String(lanStatus.ipv6_label).indexOf('Desativado') !== -1);
+		let ipv6Label = lanStatus.ipv6_label ? _t(lanStatus.ipv6_label) : '';
 		if (isRelay) {
-			ipv6Label = 'Cascata (NDP Relay)';
+			ipv6Label = _t('Cascata (NDP Relay)');
 		} else if (v6Mode === 'nptv6') {
-			ipv6Label = 'NPTv6 Inteligente (Multi-WAN)';
+			ipv6Label = _t('NPTv6 Inteligente (Multi-WAN)');
 		} else if (v6Mode === 'ipv6_clat') {
-			ipv6Label = 'WAN 100% IPv6 + LAN IPv4 (Anycast)';
+			ipv6Label = _t('WAN 100% IPv6 + LAN IPv4 (Anycast)');
 		} else if (v6Mode === 'selective') {
-			ipv6Label = 'IPv6 Seletivo por MAC';
+			ipv6Label = _t('IPv6 Seletivo por MAC');
 		} else if (v6Mode === 'ipv4_only') {
-			ipv6Label = 'Desativado (IPv4 Puro)';
+			ipv6Label = _t('Desativado (IPv4 Puro)');
 		} else if (v6Mode === 'ipv6_only') {
-			ipv6Label = 'IPv6-Only (Futurista)';
-		} else if (!ipv6Label || ipv6Label === 'Pilha Dupla Global') {
-			ipv6Label = 'Pilha Dupla Global';
+			ipv6Label = _t('IPv6-Only (Futurista)');
+		} else if (!lanStatus.ipv6_label || lanStatus.ipv6_label === 'Pilha Dupla Global') {
+			ipv6Label = _t('Pilha Dupla Global');
 		}
 		text('ex-lan-ipv6', ipv6Label);
 
@@ -820,17 +868,17 @@ const lifecycleMethods = {
 		}
 
 		if (isRelay) {
-			ipv6Prefix = pubPrefix ? ('Repasse NDP • ' + pubPrefix) : 'Repasse NDP WAN ⇄ LAN';
-		} else if (v6Mode === 'ipv4_only' || (ipv6Label && ipv6Label.indexOf('Desativado') !== -1)) {
-			ipv6Prefix = 'Desativado';
+			ipv6Prefix = pubPrefix ? _t('Repasse NDP • %s').replace('%s', pubPrefix) : _t('Repasse NDP WAN ⇄ LAN');
+		} else if (isIpv6Disabled) {
+			ipv6Prefix = _t('Desativado');
 		} else if (v6Mode === 'nptv6') {
 			ipv6Prefix = (ulaPrefix || 'fd73:0192:0168::/48') + ' (NPTv6 1:1)';
 		} else if (v6Mode === 'ipv6_clat') {
 			ipv6Prefix = (pubPrefix || ulaPrefix || 'WAN IPv6') + ' (Anycast / 464XLAT)';
 		} else if (v6Mode === 'selective') {
-			ipv6Prefix = pubPrefix ? (pubPrefix + ' (Seletivo)') : (ulaPrefix ? (ulaPrefix + ' (ULA)') : 'Sem prefixo da operadora');
+			ipv6Prefix = pubPrefix ? (pubPrefix + ' (' + _t('Seletivo') + ')') : (ulaPrefix ? (ulaPrefix + ' (ULA)') : _t('Sem prefixo da operadora'));
 		} else {
-			ipv6Prefix = pubPrefix || (ulaPrefix ? (ulaPrefix + ' (ULA Local)') : 'Sem prefixo da operadora');
+			ipv6Prefix = pubPrefix || (ulaPrefix ? (ulaPrefix + ' (' + _t('ULA Local') + ')') : _t('Sem prefixo da operadora'));
 		}
 		text('ex-lan-ipv6-prefix', ipv6Prefix);
 		const igmpActive = !!lanStatus.igmp_snooping;
@@ -856,19 +904,20 @@ const lifecycleMethods = {
 		const mainLanLeases = leases.filter(function(l){return lanPrefix&&String(l.ipaddr||'').indexOf(lanPrefix)===0;}).length;
 		const guestLanLeases = leases.filter(function(l){return guestPrefix&&String(l.ipaddr||'').indexOf(guestPrefix)===0;}).length;
 
+		const wiredTag = function(n) { return n > 0 ? (' • ' + _t('%s no cabo').replace('%s', String(n))) : ''; };
 		if (isApOrSecondary) {
 			const totalLocal = mainWifiCount + wiredDevCount;
 			text('ex-main-clients', totalLocal > 0 ? totalLocal : mainWifiCount);
-			text('ex-main-wifi', mainWifiCount + ' ' + (mainWifiCount === 1 ? 'conectado no Wi-Fi' : 'conectados no Wi-Fi') + (wiredDevCount > 0 ? (' • ' + wiredDevCount + ' no cabo') : ''));
+			text('ex-main-wifi', (mainWifiCount === 1 ? _t('%s conectado no Wi-Fi') : _t('%s conectados no Wi-Fi')).replace('%s', String(mainWifiCount)) + wiredTag(wiredDevCount));
 			text('ex-guest-clients', guestWifiCount);
-			text('ex-guest-wifi', guestWifiCount + ' ' + (guestWifiCount === 1 ? 'conectado no Wi-Fi' : 'conectados no Wi-Fi'));
+			text('ex-guest-wifi', (guestWifiCount === 1 ? _t('%s conectado no Wi-Fi') : _t('%s conectados no Wi-Fi')).replace('%s', String(guestWifiCount)));
 		} else {
 			const totalMain = Math.max(mainLanLeases, mainWifiCount, mainWifiCount + wiredDevCount);
 			const totalGuest = Math.max(guestLanLeases, guestWifiCount);
 			text('ex-main-clients', totalMain);
-			text('ex-main-wifi', mainWifiCount + ' no Wi-Fi' + (totalMain > mainWifiCount ? (' • ' + (totalMain - mainWifiCount) + ' no cabo') : ''));
+			text('ex-main-wifi', _t('%s no Wi-Fi').replace('%s', String(mainWifiCount)) + wiredTag(totalMain - mainWifiCount));
 			text('ex-guest-clients', totalGuest);
-			text('ex-guest-wifi', guestWifiCount + ' no Wi-Fi');
+			text('ex-guest-wifi', _t('%s no Wi-Fi').replace('%s', String(guestWifiCount)));
 		}
 		const hwInfo=data.hardwareInfo||{}, cpuInfo=hwInfo.cpu||{}, thermalSensors=hwInfo.thermal_sensors||[], storageInfo=hwInfo.storage||{};
 		const mem=data.system.memory||{}, perf=data.perfStatus||{}, root=(data.system.root&&Number(data.system.root.total)>0)?data.system.root:{total:perf.root_total_kb||0,used:perf.root_used_kb||0,free:perf.root_avail_kb||0}, memFree=mem.available||mem.free||0, memUsed=Math.max(0,(mem.total||0)-memFree), rootTotalBytes=(Number(root.total)||0)*1024, rootUsedBytes=(Number(root.used)||0)*1024, mu=mem.total?100*memUsed/mem.total:0, du=root.total?100*root.used/root.total:0, load=data.system.load&&data.system.load[0]!=null?data.system.load[0]/65535:0;
@@ -877,8 +926,8 @@ const lifecycleMethods = {
 		const cpuFreqStr=cpuInfo.freq_str||((this.capabilities&&this.capabilities.hardware&&this.capabilities.hardware.cpu_freq_str)||'');
 		const cpuCores=cpuInfo.cores||((this.capabilities&&this.capabilities.hardware&&this.capabilities.hardware.cpu_cores)||1);
 		const cpuUsage=(cpuInfo.usage_pct!=null)?cpuInfo.usage_pct:0;
-		text('ex-cpu',cpuFreqStr?(cpuFreqStr+' ('+cpuCores+'c)'):(cpuCores+' Núcleos'));
-		text('ex-cpu-detail',cpuUsage+'% em uso • '+(cpuInfo.arch_desc||'CPU'));
+		text('ex-cpu',cpuFreqStr?(cpuFreqStr+' ('+cpuCores+'c)'):_t('%s Núcleos').replace('%s',String(cpuCores)));
+		text('ex-cpu-detail',_t('%s% em uso • %s').replace('%s',String(cpuUsage)).replace('%s',cpuInfo.arch_desc||'CPU'));
 		const cb=document.getElementById('ex-cpu-bar');if(cb)cb.style.width=Math.min(100,Math.max(2,cpuUsage))+'%';
 		text('ex-uptime',formatUptime(data.system.uptime));
 		const tempCrit = (thermalSensors.length && Number(thermalSensors[0].crit_c)) ? Number(thermalSensors[0].crit_c) : 90;
@@ -889,22 +938,22 @@ const lifecycleMethods = {
 		const tempEl=document.getElementById('ex-temperature');if(tempEl&&isFinite(temp)){tempEl.style.color=isTempCrit?'#ef4444':(isTempWarn?'#f59e0b':'');}
 		if(isTempCrit){text('ex-temperature-detail',_t('Temperatura crítica'));}
 		else if(isTempWarn){text('ex-temperature-detail',_t('Temperatura elevada'));}
-		else if(thermalSensors.length>1){text('ex-temperature-detail',thermalSensors.length+' sensores • '+_t('estável'));}
+		else if(thermalSensors.length>1){text('ex-temperature-detail',_t('%s sensores • estável').replace('%s',String(thermalSensors.length)));}
 		else if(isFinite(temp)){text('ex-temperature-detail',_t('Sensor de CPU • estável'));}
 		else{text('ex-temperature-detail',_t('Sem sensor térmico'));}
 		text('ex-memory',mu.toFixed(0)+'%');
-		text('ex-memory-detail','livre '+formatBytes(memFree)+' / total '+formatBytes(mem.total||0));
+		text('ex-memory-detail',_t('livre %s / total %s').replace('%s',formatBytes(memFree)).replace('%s',formatBytes(mem.total||0)));
 		text('ex-load',load.toFixed(2));
-		const loadDetail=(data.system.load&&data.system.load.length>=3)?('1m: '+(data.system.load[0]/65535).toFixed(2)+'  5m: '+(data.system.load[1]/65535).toFixed(2)+'  15m: '+(data.system.load[2]/65535).toFixed(2)):'estabilidade do sistema';
+		const loadDetail=(data.system.load&&data.system.load.length>=3)?('1m: '+(data.system.load[0]/65535).toFixed(2)+'  5m: '+(data.system.load[1]/65535).toFixed(2)+'  15m: '+(data.system.load[2]/65535).toFixed(2)):_t('estabilidade do sistema');
 		text('ex-load-detail',loadDetail);
-		const flashLabel=storageInfo.flash_type||'Flash Interna';
+		const flashLabel=storageInfo.flash_type?_t(storageInfo.flash_type):_t('Flash Interna');
 		text('ex-storage',du.toFixed(0)+'%');
-		text('ex-storage-detail',flashLabel+' • livre '+formatBytes(Math.max(0,rootTotalBytes-rootUsedBytes)));
+		text('ex-storage-detail',_t('%s • livre %s').replace('%s',flashLabel).replace('%s',formatBytes(Math.max(0,rootTotalBytes-rootUsedBytes))));
 		const mb=document.getElementById('ex-memory-bar'),db=document.getElementById('ex-storage-bar');
 		if(mb)mb.style.width=Math.min(100,mu)+'%';
 		if(db)db.style.width=Math.min(100,du)+'%';
 		const healthWarning=isTempCrit||mu>=85||du>=85||load>=1.5;
-		setPill('ex-health-status',healthWarning?'standby':'online',healthWarning?'ATENÇÃO':'NORMAL');
+		setPill('ex-health-status',healthWarning?'standby':'online',healthWarning?_t('ATENÇÃO'):_t('NORMAL'));
 		const qosWanProfiles=sqmWanProfiles(data), qe=(typeof this.isGamerSqmEnabled==='function')?this.isGamerSqmEnabled(data):qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].enabled==='1');}), qosToggle=document.getElementById('ex-qos-toggle'), qosToggleState=document.getElementById('ex-qos-toggle-state');
 		const wfToggle=document.getElementById('ex-qos-waveform-aplus-toggle'), wfToggleState=document.getElementById('ex-qos-waveform-aplus-state');
 		const isWfAplus=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].waveform_aplus==='0');});
@@ -920,28 +969,28 @@ const lifecycleMethods = {
 		const engBtnCake=document.getElementById('ex-qos-engine-btn-cake'), engBtnHfsc=document.getElementById('ex-qos-engine-btn-hfsc'), engPill=document.getElementById('ex-qos-engine-active-pill');
 		const isSat = isSatelliteOrAp(data);
 		if (isSat) {
-			setPill('ex-qos-status', 'standby', 'MESTRE GERENCIA');
+			setPill('ex-qos-status', 'standby', _t('MESTRE GERENCIA'));
 			if (qosToggle) { qosToggle.checked = false; qosToggle.disabled = true; qosToggle.title = _t('SQM / CAKE é exclusivo do Roteador Mestre em Modo Ponto de Acesso (AP).'); }
-			if (qosToggleState) qosToggleState.textContent = 'MESTRE GERENCIA';
+			if (qosToggleState) qosToggleState.textContent = _t('MESTRE GERENCIA');
 			if (wfToggle) { wfToggle.checked = false; wfToggle.disabled = true; }
 			if (gpToggle) { gpToggle.checked = false; gpToggle.disabled = true; }
 			if (psToggle) { psToggle.checked = false; psToggle.disabled = true; }
 		} else {
-			setPill('ex-qos-status',qe?'online':'standby',qe?(isHfscEngine?'ATIVO • HFSC + FQ-CoDel':'ATIVO • CAKE'):'DESLIGADO');
+			setPill('ex-qos-status',qe?'online':'standby',qe?(isHfscEngine?_t('ATIVO • HFSC + FQ-CoDel'):_t('ATIVO • CAKE')):_t('DESLIGADO'));
 			const qosCardHeading=document.getElementById('ex-qos-card-heading');
 			if(qosCardHeading)qosCardHeading.textContent=isHfscEngine?'SQM / QoS (HFSC + FQ-CoDel Turbo)':'SQM / QoS (CAKE Layer Cake)';
 			if(qosToggle&&!this._sqmToggleBusy){qosToggle.checked=qe;qosToggle.disabled=false;}
-			if(qosToggleState&&!this._sqmToggleBusy)qosToggleState.textContent=qe?'Ligado':'Desativado';
+			if(qosToggleState&&!this._sqmToggleBusy)qosToggleState.textContent=qe?_t('Ligado'):_t('Desativado');
 			if(wfToggle&&!wfToggle.disabled){wfToggle.checked=isWfAplus;}
-			if(wfToggleState){wfToggleState.textContent=isWfAplus?'Sobrepõe Ajustes':'Manual';wfToggleState.style.color=isWfAplus?'#34d399':'#94a3b8';}
+			if(wfToggleState){wfToggleState.textContent=isWfAplus?_t('Sobrepõe Ajustes'):_t('Manual');wfToggleState.style.color=isWfAplus?'#34d399':'#94a3b8';}
 			if(gpToggle&&!gpToggle.disabled){gpToggle.checked=isGamingPorts;}
 			if(gpToggleState){
-				gpToggleState.textContent=isGamingPorts?(qe?'ATIVO (Fila < 1 ms)':'Lembrado (Standby)'):'Desativado';
+				gpToggleState.textContent=isGamingPorts?(qe?_t('ATIVO (Fila < 1 ms)'):_t('Lembrado (Standby)')):_t('Desativado');
 				gpToggleState.style.color=isGamingPorts?(qe?'#38bdf8':'#fbbf24'):'#94a3b8';
 			}
 			if(psToggle&&!psToggle.disabled){psToggle.checked=isPacketSteering;}
 			if(psToggleState){
-				psToggleState.textContent=isPacketSteering?'ATIVO (RPS Multi-Core)':'Desativado';
+				psToggleState.textContent=isPacketSteering?_t('ATIVO (RPS Multi-Core)'):_t('Desativado');
 				psToggleState.style.color=isPacketSteering?'#2dd4bf':'#94a3b8';
 			}
 			if(engBtnCake&&engBtnCake.getAttribute('data-busy')!=='1'){
@@ -956,30 +1005,30 @@ const lifecycleMethods = {
 			}
 			const engStateCake=document.getElementById('ex-qos-engine-state-cake'), engStateHfsc=document.getElementById('ex-qos-engine-state-hfsc');
 			if(engStateCake){
-				engStateCake.textContent=!isHfscEngine?'● ATIVO AGORA':'○ Ativar';
+				engStateCake.textContent=!isHfscEngine?_t('● ATIVO AGORA'):_t('○ Ativar');
 				engStateCake.style.background=!isHfscEngine?'#10b981':'rgba(148, 163, 184, 0.14)';
 				engStateCake.style.color=!isHfscEngine?'#052e16':'#94a3b8';
 				engStateCake.style.fontWeight=!isHfscEngine?'800':'600';
 			}
 			if(engStateHfsc){
-				engStateHfsc.textContent=isHfscEngine?'● ATIVO AGORA':'○ Ativar';
+				engStateHfsc.textContent=isHfscEngine?_t('● ATIVO AGORA'):_t('○ Ativar');
 				engStateHfsc.style.background=isHfscEngine?'#38bdf8':'rgba(148, 163, 184, 0.14)';
 				engStateHfsc.style.color=isHfscEngine?'#082f49':'#94a3b8';
 				engStateHfsc.style.fontWeight=isHfscEngine?'800':'600';
 			}
 			if(engPill){
-				engPill.textContent=isHfscEngine?'✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo':'✅ MODELO ATIVO: CAKE (Layer Cake)';
+				engPill.textContent=isHfscEngine?_t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo'):_t('✅ MODELO ATIVO: CAKE (Layer Cake)');
 				engPill.style.color=isHfscEngine?'#38bdf8':'#34d399';
 				engPill.style.background=isHfscEngine?'rgba(56, 189, 248, 0.18)':'rgba(16, 185, 129, 0.18)';
 				engPill.style.borderColor=isHfscEngine?'rgba(56, 189, 248, 0.45)':'rgba(16, 185, 129, 0.45)';
 			}
 		}
-		const fmtLimit=function(v){v=Number(v)||0;return v>0?(v/1000).toFixed(1)+' Mbps':'Ilimitado';};
+		const fmtLimit=function(v){v=Number(v)||0;return v>0?(v/1000).toFixed(1)+' Mbps':_t('Ilimitado');};
 		const netCfgMap=values(data.networkConfig);
 		const guestDownloadLimit=qosGuest.download_kbps||qos.guest_download_kbps||0, guestUploadLimit=qosGuest.upload_kbps||qos.guest_upload_kbps||0;
 		qosWanProfiles.forEach(function(profile){const queue=sqm[profile.section]||{};text('ex-qos-wan-'+portDomId(profile.network),arkFormatSqmPlanDisplay(netCfgMap[profile.network],queue,false)+(queue.enabled==='1'?'':'  •  '+_t('fila desligada')));});
 		text('ex-qos-guest','↓ '+fmtLimit(guestDownloadLimit)+'  •  ↑ '+fmtLimit(guestUploadLimit));
-		text('ex-wifi-guest-limit-val', (guestDownloadLimit > 0 || guestUploadLimit > 0) ? ('↓ ' + fmtLimit(guestDownloadLimit) + '  •  ↑ ' + fmtLimit(guestUploadLimit)) : 'Ilimitado');
+		text('ex-wifi-guest-limit-val', (guestDownloadLimit > 0 || guestUploadLimit > 0) ? ('↓ ' + fmtLimit(guestDownloadLimit) + '  •  ↑ ' + fmtLimit(guestUploadLimit)) : _t('Ilimitado'));
 		text('ex-dns',(wan['dns-server']||['1.1.1.1','8.8.8.8']).join('  •  '));
 		const starlinkPanelEl=document.getElementById('ex-starlink-global-panel');
 		if(starlinkPanelEl){
@@ -1074,19 +1123,19 @@ const lifecycleMethods = {
 			} else if (hasErrors) {
 				pill.className = 'ex-pill offline ex-doctor-pill-btn';
 				const errCount = derivedErrors || 1;
-				pillText.textContent = _t('Ark Doctor: ') + errCount + ' ' + (errCount === 1 ? _t('Falha') : _t('Falhas')) + ' ↗';
+				pillText.textContent = 'Ark Doctor: ' + errCount + ' ' + (errCount === 1 ? _t('Falha') : _t('Falhas')) + ' ↗';
 				const firstFail = (doc.checks || []).find(function(c){ return c.status === 'FAIL'; });
-				pill.title = _t('Falha detectada: ') + (firstFail ? (firstFail.name + ' - ' + firstFail.message) : _t('Clique para reparar'));
+				pill.title = _t('Falha detectada:') + ' ' + (firstFail ? (_t(firstFail.name) + ' - ' + _t(firstFail.message)) : _t('Clique para reparar'));
 			} else if (hasWarnings) {
 				pill.className = 'ex-pill standby ex-doctor-pill-btn';
 				const warnCount = derivedWarnings || 1;
-				pillText.textContent = _t('Ark Doctor: ') + warnCount + ' ' + (warnCount === 1 ? _t('Aviso') : _t('Avisos')) + ' ↗';
+				pillText.textContent = 'Ark Doctor: ' + warnCount + ' ' + (warnCount === 1 ? _t('Aviso') : _t('Avisos')) + ' ↗';
 				const firstWarn = (doc.checks || []).find(function(c){ return c.status === 'WARN'; });
-				pill.title = _t('Aviso: ') + (firstWarn ? (firstWarn.name + ' - ' + firstWarn.message) : _t('Clique para verificar'));
+				pill.title = _t('Aviso:') + ' ' + (firstWarn ? (_t(firstWarn.name) + ' - ' + _t(firstWarn.message)) : _t('Clique para verificar'));
 			}
 			if (v2DocTitle && pillText.textContent) {
 				const raw = pillText.textContent.trim();
-				v2DocTitle.textContent = raw.indexOf('Ark Doctor') === 0 ? (raw + ' • Subsistemas Auditados') : ('Ark Doctor: ' + raw);
+				v2DocTitle.textContent = raw.indexOf('Ark Doctor') === 0 ? (raw + ' • ' + _t('Subsistemas Auditados')) : ('Ark Doctor: ' + raw);
 			}
 		}
 
@@ -1108,7 +1157,7 @@ const lifecycleMethods = {
 					const nonOkChecks = (doc.checks || []).filter(function(c){ return c.status === 'FAIL' || c.status === 'WARN'; });
 					let summaryMsg = '';
 					if (nonOkChecks.length > 0) {
-						summaryMsg = nonOkChecks.slice(0, 2).map(function(c){ return c.name + ': ' + c.message; }).join(' • ');
+						summaryMsg = nonOkChecks.slice(0, 2).map(function(c){ return _t(c.name) + ': ' + _t(c.message); }).join(' • ');
 					} else {
 						summaryMsg = _t('Inconsistências encontradas que exigem atenção.');
 					}

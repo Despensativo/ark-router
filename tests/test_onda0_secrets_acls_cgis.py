@@ -67,6 +67,31 @@ sync_adguard_ipv6 1
         self.assertEqual(stat.S_IMODE(yaml.stat().st_mode), 0o600)
         self.assertFalse((agh_dir / "adguardhome.yaml.bak_ipv6").exists(), ".bak_ipv6 nao foi removido")
 
+    def test_02b_adguard_check_config_reapplies_chown_and_0600_on_success(self):
+        """AdGuard Home 1.0.1 --check-config reescreve adguardhome.yaml como root:root ao migrar schema; chown/chmod 600 devem rodar APOS --check-config."""
+        common_txt = (REPO / "root/usr/lib/ark/common.sh").read_text(encoding="utf-8")
+        m_sync = common_txt.find("sync_adguard_ipv6()")
+        self.assertGreater(m_sync, 0)
+        sync_blk = common_txt[m_sync:m_sync + 2600]
+        chk_pos = sync_blk.find('--check-config')
+        reload_pos = sync_blk.find('/etc/init.d/adguardhome reload')
+        self.assertGreater(chk_pos, 0)
+        self.assertGreater(reload_pos, chk_pos)
+        between = sync_blk[chk_pos:reload_pos]
+        self.assertIn("chown -R adguardhome:adguardhome", between, "sync_adguard_ipv6 precisa restaurar chown apos --check-config antes do reload!")
+        self.assertIn("chmod 600", between, "sync_adguard_ipv6 precisa restaurar chmod 600 apos --check-config antes do reload!")
+
+        ad_txt = (REPO / "root/usr/lib/ark/modules/adblock.sh").read_text(encoding="utf-8")
+        m_cfg = ad_txt.find("adblock_configure()")
+        self.assertGreater(m_cfg, 0)
+        cfg_blk = ad_txt[m_cfg:m_cfg + 9000]
+        chk_pos2 = cfg_blk.find('--check-config')
+        sync_call_pos = cfg_blk.find('sync_adguard_ipv6', chk_pos2)
+        self.assertGreater(chk_pos2, 0)
+        self.assertGreater(sync_call_pos, chk_pos2)
+        after_if = cfg_blk[cfg_blk.find("fi\n\t\t\tfi", chk_pos2):sync_call_pos]
+        self.assertIn("chown -R adguardhome:adguardhome", after_if, "adblock_configure precisa restaurar chown apos --check-config tambem no caminho de sucesso!")
+
     def test_03_adblock_pass_0600_file_and_no_argv_password(self):
         """L5A-P0-01: adblock.sh nunca passa --password= na linha de comando e migra senha para /etc/ark/adguard.pass (0600)."""
         ad_txt = (REPO / "root/usr/lib/ark/modules/adblock.sh").read_text(encoding="utf-8")

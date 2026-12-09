@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.37
+
+- **Atualização Incremental v2.2.37 (08/12/2026)**:
+  - **Internacionalização integral (EN/ES/PT-BR)**: revisão completa dos catálogos (`6.169` chaves PO em 100% de paridade entre `pt-br`/`en`/`es`, `5.960` chaves EN em `i18n.en.js`, zero "Portunglish"), sincronização de idioma em runtime (`luci.main.lang` ↔ `equipe_dashboard.main.language` e `ez-setup-save`), cobertura de atributos e `<optgroup>` no `MutationObserver`, localização das 19 funções de `ark-theme.js`, templates `header.ut`/`header.htm`, `starlink/index.html`, `telemetry.js` e blindagem do auditor `scripts/audit_i18n.py`.
+  - **Compatibilidade OpenWrt 25.12 / AdGuard Home 1.0.1 / LuCI 26.339**: parser de clientes persistentes em `devices.sh` compatível com YAML ordenado A-Z e `ucode` (`[[:cntrl:]]` e `index()` de 2 argumentos), `chown adguardhome:adguardhome` + `chmod 0600` pós-`--check-config` em `adblock.sh`/`common.sh`, higiene de `dhcp.apk-new`/`dhcp-opkg` em `ark_post_upgrade_hygiene` e ajuste visual de `.ifacebox-descr` em `cascade.css`.
+  - **Resiliência 16 MB SPI, Doctor, UPnP & SQM**: staging/rollback de headroom JFFS2 em `ezsetup.sh:ark_install_package_file` para upgrades em flash 16 MB, limpeza `SC2221/SC2222` e guarda anti-falso-positivo de `mwan3` em Modo AP/Satélite no `doctor.sh`, lock/debounce coordenado de UPnP resync (`55-ark-upnp-resync`, `fw4-upnp-resync.sh`, `doctor.sh`) e margens assimétricas de SQM (`pct_<dl>_<ul>` em `sqm.sh`/`network.sh`).
+
 ## 2.2.36
 
 - **Atualização Incremental v2.2.36 (07/12/2026)**:

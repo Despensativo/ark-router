@@ -735,10 +735,11 @@ handle_network() {
 					;;
 				margin_mode)
 					margin_mode_set=1
-					case "$value" in
-						''|auto|conservative|exact|custom|pct_[0-9]|pct_[1-4][0-9]|pct_50) margin_mode="$value" ;;
-						*) echo 'Modo de margem SQM invalido' >&2; exit 2 ;;
-					esac
+					if [ -z "$value" ] || ark_valid_margin_mode "$value"; then
+						margin_mode="$value"
+					else
+						echo 'Modo de margem SQM invalido' >&2; exit 2
+					fi
 					;;
 				*) echo "Campo WAN invalido: $key" >&2; exit 2 ;;
 			esac

@@ -678,8 +678,20 @@ ark_tar_archive_is_safe() {
 	return 0
 }
 
+_ark_jffs2_headroom_restore() {
+	local bak_dir="$1" www_dir="$2" jf
+	[ -n "$bak_dir" ] && [ -d "$bak_dir" ] || return 0
+	for jf in overview.js i18n.en.js i18n.es.js; do
+		if [ -f "$bak_dir/$jf" ] && [ ! -L "$bak_dir/$jf" ]; then
+			cp -f "$bak_dir/$jf" "$www_dir/$jf" 2>/dev/null || true
+		fi
+	done
+	sync 2>/dev/null || true
+	rm -rf "$bak_dir" 2>/dev/null || true
+}
+
 ark_install_package_file() {
-	local pkg pm asset_name install_ok stage_base wrap_dir unpack_dir ctrl_dir cfg abs_pkg unpacked_outer data_file cand ctrl root_p p
+	local pkg pm asset_name install_ok stage_base wrap_dir unpack_dir ctrl_dir cfg abs_pkg unpacked_outer data_file cand ctrl root_p p www_dir jffs2_bak ov_avail_kb tmp_avail_kb jf staged_any
 	pkg="$1"
 	pm="$2"
 	asset_name="${3:-$(basename "$pkg")}"
@@ -691,10 +703,49 @@ ark_install_package_file() {
 		rm -f "$root_p/debian-binary" "$root_p/data.tar.gz" "$root_p/control.tar.gz" 2>/dev/null || true
 	fi
 
+	# Em roteadores 16MB SPI/JFFS2 (/overlay < 3 MiB livres), libera folga temporaria movendo
+	# os 3 JS estaticos grandes do proprio ARK para RAM (/tmp) antes de extrair a nova versao,
+	# com restauracao garantida em caso de falha.
+	www_dir="$root_p/www/luci-static/resources/view/equipe-dashboard"
+	jffs2_bak=""
+	case "$asset_name" in
+		luci-app-ark-router*)
+			ov_avail_kb="${ARK_OVERLAY_AVAIL_KB_OVERRIDE:-}"
+			if [ -z "$ov_avail_kb" ] && [ -z "$root_p" ] && [ -d /overlay ]; then
+				ov_avail_kb="$(df -k /overlay 2>/dev/null | awk 'NR==2 {print $4}')"
+			fi
+			tmp_avail_kb="$(df -k "${TMPDIR:-/tmp}" 2>/dev/null | awk 'NR==2 {print $4}')"
+			case "$ov_avail_kb" in ''|*[!0-9]*) ov_avail_kb=999999 ;; esac
+			case "$tmp_avail_kb" in ''|*[!0-9]*) tmp_avail_kb=0 ;; esac
+			if [ "$ov_avail_kb" -lt 3072 ] && [ "$tmp_avail_kb" -ge 4096 ] && [ -d "$www_dir" ]; then
+				jffs2_bak="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/ark-jffs2-bak.XXXXXX" 2>/dev/null || true)"
+				staged_any=0
+				if [ -n "$jffs2_bak" ] && [ -d "$jffs2_bak" ]; then
+					for jf in overview.js i18n.en.js i18n.es.js; do
+						if [ -f "$www_dir/$jf" ] && [ ! -L "$www_dir/$jf" ]; then
+							if cp -p "$www_dir/$jf" "$jffs2_bak/$jf" 2>/dev/null && [ -s "$jffs2_bak/$jf" ]; then
+								rm -f "$www_dir/$jf" 2>/dev/null || true
+								staged_any=1
+							fi
+						fi
+					done
+					if [ "$staged_any" -eq 1 ]; then
+						sync 2>/dev/null || true
+					else
+						rm -rf "$jffs2_bak" 2>/dev/null || true
+						jffs2_bak=""
+					fi
+				fi
+			fi
+			;;
+	esac
+
 	install_ok=0
 	case "$pm" in
 		apk)
-			if apk add --allow-untrusted --force-overwrite "$pkg" 2>&1; then
+			if apk add --allow-untrusted --force-overwrite --no-network "$pkg" 2>&1; then
+				install_ok=1
+			elif apk add --allow-untrusted --force-overwrite "$pkg" 2>&1; then
 				install_ok=1
 			else
 				apk update >/dev/null 2>&1 || true
@@ -730,7 +781,7 @@ ark_install_package_file() {
 			*) abs_pkg="$(pwd)/$abs_pkg" ;;
 		esac
 		stage_base="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/ark-pkg-stage.XXXXXX" 2>/dev/null || true)"
-		[ -n "$stage_base" ] && [ -d "$stage_base" ] || { echo "Erro: falha ao criar diretorio temporario de extracao." >&2; return 1; }
+		[ -n "$stage_base" ] && [ -d "$stage_base" ] || { _ark_jffs2_headroom_restore "$jffs2_bak" "$www_dir"; echo "Erro: falha ao criar diretorio temporario de extracao." >&2; return 1; }
 		wrap_dir="$stage_base/wrap"
 		unpack_dir="$stage_base/unpack"
 		ctrl_dir="$stage_base/ctrl"
@@ -780,7 +831,7 @@ ark_install_package_file() {
 					fi
 				done
 			else
-				cp -R "$wrap_dir"/. "$unpack_dir"/ 2>/dev/null || { rm -rf "$stage_base"; return 1; }
+				cp -R "$wrap_dir"/. "$unpack_dir"/ 2>/dev/null || { rm -rf "$stage_base"; _ark_jffs2_headroom_restore "$jffs2_bak" "$www_dir"; return 1; }
 			fi
 		fi
 		rm -rf "$wrap_dir"
@@ -789,6 +840,7 @@ ark_install_package_file() {
 		if find "$unpack_dir" -type l 2>/dev/null | grep -q .; then
 			echo "BLOQUEIO DE SEGURANCA: symlink detectado no payload extraido." >&2
 			rm -rf "$stage_base"
+			_ark_jffs2_headroom_restore "$jffs2_bak" "$www_dir"
 			return 1
 		fi
 
@@ -806,6 +858,7 @@ ark_install_package_file() {
 				if ! cp -R "$unpack_dir/." "${root_p:-/}" 2>/dev/null; then
 					echo "Erro: falha ao copiar payload (verifique espaco livre em /overlay)." >&2
 					rm -rf "$stage_base"
+					_ark_jffs2_headroom_restore "$jffs2_bak" "$www_dir"
 					return 1
 				fi
 			fi
@@ -845,7 +898,18 @@ ark_install_package_file() {
 			install_ok=1
 		else
 			rm -rf "$stage_base"
+			_ark_jffs2_headroom_restore "$jffs2_bak" "$www_dir"
 			echo "Erro: Falha na extração de contingência do pacote." >&2
+			return 1
+		fi
+	fi
+
+	# Limpa backup RAM apos sucesso confirmado (ou restaura se overview.js nao foi instalado)
+	if [ -n "$jffs2_bak" ]; then
+		if [ "$install_ok" -eq 1 ] && [ -s "$www_dir/overview.js" ]; then
+			rm -rf "$jffs2_bak" 2>/dev/null || true
+		else
+			_ark_jffs2_headroom_restore "$jffs2_bak" "$www_dir"
 			return 1
 		fi
 	fi
@@ -1719,6 +1783,7 @@ handle_ezsetup() {
 		;;
 	ez-setup-save)
 		shift
+		ez_luci_lang=""
 		uci -q set equipe_dashboard.setup=ezsetup
 		uci -q set equipe_dashboard.setup.state=draft
 		uci -q set equipe_dashboard.setup.applied_step=0
@@ -1728,7 +1793,12 @@ handle_ezsetup() {
 				profile)
 					case "$value" in event|home|starlink|dualwan|internet_single|internet_failover|internet_balance|custom) ;; *) echo 'Perfil invalido' >&2; exit 2 ;; esac ;;
 				language)
-					case "$value" in pt-br|en|es) ;; *) echo 'Idioma invalido' >&2; exit 2 ;; esac
+					case "$value" in
+						pt-br) ez_luci_lang="pt_br" ;;
+						en) ez_luci_lang="en" ;;
+						es) ez_luci_lang="es" ;;
+						*) echo 'Idioma invalido' >&2; exit 2 ;;
+					esac
 					uci -q set equipe_dashboard.main=settings
 					uci -q set "equipe_dashboard.main.language=$value"
 					;;
@@ -1810,6 +1880,13 @@ handle_ezsetup() {
 			ez_set "$key" "$value"
 		done
 		uci commit equipe_dashboard
+		if [ -n "$ez_luci_lang" ]; then
+			uci -q set "luci.main.lang=$ez_luci_lang"
+			uci commit luci
+			rm -f "${ARK_ROOT:-}/tmp/luci-indexcache" 2>/dev/null || true
+			rm -rf "${ARK_ROOT:-}/tmp/luci-modulecache/"* 2>/dev/null || true
+			rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
+		fi
 		chmod 600 "${ARK_ROOT:-}/etc/config/equipe_dashboard" 2>/dev/null || true
 		ez_json
 		;;

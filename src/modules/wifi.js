@@ -6,9 +6,9 @@ const wifiMethods = {
 		if (s2.channel && Number(s2.channel) >= 36 && (!s5.channel || Number(s5.channel) <= 14)) {
 			const tmp = s2; s2 = s5; s5 = tmp;
 		}
-		text('ex-main-ssid',w.main.ssid||'Rede principal');
-		text('ex-guest-ssid',w.guest.ssid||'Visitantes');
-		text('ex-main-key',w.main.key||'sem senha'); text('ex-guest-key',w.guest.key||'sem senha');
+		text('ex-main-ssid',w.main.ssid||_t('Rede principal'));
+		text('ex-guest-ssid',w.guest.ssid||_t('Visitantes'));
+		text('ex-main-key',w.main.key||_t('sem senha')); text('ex-guest-key',w.guest.key||_t('sem senha'));
 
 		const mainRuntime = getWifiRuntimeState(w.main, data.wireless, data.wirelessStatus);
 		setPill('ex-main-wifi-status', mainRuntime.pillClass, mainRuntime.label);
@@ -29,31 +29,46 @@ const wifiMethods = {
 
 		const r2 = w.r2g || w.r0 || {}, r5 = w.r5g || w.r1 || {};
 		const auto2=String(r2.channel||'auto')==='auto', auto5=String(r5.channel||'auto')==='auto';
-		const country=String(r2.country||r5.country||'00').toUpperCase(), countryInfo=this.countries.find(function(x){return String(x.code||x.iso3166).toUpperCase()===country;}); text('ex-country-current',(countryInfo&&countryInfo.country?countryInfo.country:'País')+' ('+country+')');
+		const country=String(r2.country||r5.country||'00').toUpperCase(), countryInfo=this.countries.find(function(x){return String(x.code||x.iso3166).toUpperCase()===country;}); text('ex-country-current',(countryInfo&&countryInfo.country?_t(countryInfo.country):_t('País'))+' ('+country+')');
 		const allAuto=auto2&&auto5, mixed=auto2!==auto5, toggle=document.getElementById('ex-channel-auto-toggle');
 		if(toggle){toggle.checked=allAuto;toggle.indeterminate=mixed;toggle.setAttribute('aria-checked',mixed?'mixed':String(allAuto));}
-		text('ex-channel-mode-summary',mixed?'Configuração mista entre as bandas':(allAuto?'Ligado • Auto Inteligente (1, 6, 11 no 2,4 GHz • Sem radar DFS no 5 GHz)':'Desligado • canais definidos manualmente'));
-		setPill('ex-wifi-2-mode',auto2?'online':'standby',auto2?'AUTO':'MANUAL'); setPill('ex-wifi-5-mode',auto5?'online':'standby',auto5?'AUTO':'MANUAL');
+		text('ex-channel-mode-summary',mixed?_t('Configuração mista entre as bandas'):(allAuto?_t('Ligado • Auto Inteligente (1, 6, 11 no 2,4 GHz • Sem radar DFS no 5 GHz)'):_t('Desligado • canais definidos manualmente')));
+		setPill('ex-wifi-2-mode',auto2?'online':'standby',auto2?_t('AUTO'):_t('MANUAL')); setPill('ex-wifi-5-mode',auto5?'online':'standby',auto5?_t('AUTO'):_t('MANUAL'));
 		const live2St = resolveBandLiveApIfname('2g', data.wireless, data.wirelessStatus);
 		const live5St = resolveBandLiveApIfname('5g', data.wireless, data.wirelessStatus);
 		const rt2Mode = describeBandWidthRuntime('2g', r2, data.iwInfo2, live2St).cardModeText;
 		const rt5Mode = describeBandWidthRuntime('5g', r5, data.iwInfo5, live5St).cardModeText;
-		text('ex-wifi-2','Canal '+(auto2?(s2.channel||'em seleção'):(r2.channel||'—'))+' • '+(auto2?'automático':'manual')+' • '+rt2Mode+' • ocupação '+s2.busy.toFixed(0)+'%');
-		text('ex-wifi-5','Canal '+(auto5?(s5.channel||'em seleção'):(r5.channel||'—'))+' • '+(auto5?'automático':'manual')+' • '+rt5Mode+' • ocupação '+s5.busy.toFixed(0)+'%');
+		text('ex-wifi-2',_t('Canal %s • %s • %s • ocupação %s%')
+			.replace('%s', auto2?(s2.channel||_t('em seleção')):(r2.channel||'—'))
+			.replace('%s', auto2?_t('automático'):_t('manual'))
+			.replace('%s', rt2Mode)
+			.replace('%s', s2.busy.toFixed(0)));
+		text('ex-wifi-5',_t('Canal %s • %s • %s • ocupação %s%')
+			.replace('%s', auto5?(s5.channel||_t('em seleção')):(r5.channel||'—'))
+			.replace('%s', auto5?_t('automático'):_t('manual'))
+			.replace('%s', rt5Mode)
+			.replace('%s', s5.busy.toFixed(0)));
 		if(document.getElementById('ex-wifi-6')){
 			const r6 = w.r6g || w.r2 || {};
 			const auto6 = String(r6.channel||'auto')==='auto';
 			const live6St = resolveBandLiveApIfname('6g', data.wireless, data.wirelessStatus);
 			const rt6Mode = describeBandWidthRuntime('6g', r6, data.iwInfo6, live6St).cardModeText;
-			setPill('ex-wifi-6-mode', auto6 ? 'online' : 'standby', auto6 ? 'AUTO' : 'MANUAL');
-			text('ex-wifi-6', 'Canal ' + (auto6 ? 'automático' : (r6.channel || '—')) + ' • ' + (auto6 ? 'automático' : 'manual') + ' • ' + rt6Mode);
+			setPill('ex-wifi-6-mode', auto6 ? 'online' : 'standby', auto6 ? _t('AUTO') : _t('MANUAL'));
+			text('ex-wifi-6', _t('Canal %s • %s • %s')
+				.replace('%s', auto6 ? _t('automático') : (r6.channel || '—'))
+				.replace('%s', auto6 ? _t('automático') : _t('manual'))
+				.replace('%s', rt6Mode));
 		}
-		const tx2Val = (r2.txpower !== undefined && r2.txpower !== '') ? (r2.txpower + ' dBm') : 'Padrão';
-		const tx5Val = (r5.txpower !== undefined && r5.txpower !== '') ? (r5.txpower + ' dBm') : 'Padrão';
-		let noiseText = 'Ruído: 2,4 GHz '+(isFinite(s2.noise)?s2.noise+' dBm':'—')+' • 5 GHz '+(isFinite(s5.noise)?s5.noise+' dBm':'—')+' • Potência TX: 2.4G '+tx2Val+' / 5G '+tx5Val;
+		const tx2Val = (r2.txpower !== undefined && r2.txpower !== '') ? (r2.txpower + ' dBm') : _t('Padrão');
+		const tx5Val = (r5.txpower !== undefined && r5.txpower !== '') ? (r5.txpower + ' dBm') : _t('Padrão');
+		let noiseText = _t('Ruído: 2,4 GHz %s • 5 GHz %s • Potência TX: 2.4G %s / 5G %s')
+			.replace('%s', isFinite(s2.noise)?s2.noise+' dBm':'—')
+			.replace('%s', isFinite(s5.noise)?s5.noise+' dBm':'—')
+			.replace('%s', tx2Val)
+			.replace('%s', tx5Val);
 		if (w.r6g || w.r2) {
 			const r6 = w.r6g || w.r2 || {};
-			const tx6Val = (r6.txpower !== undefined && r6.txpower !== '') ? (r6.txpower + ' dBm') : 'Padrão';
+			const tx6Val = (r6.txpower !== undefined && r6.txpower !== '') ? (r6.txpower + ' dBm') : _t('Padrão');
 			noiseText += ' / 6G ' + tx6Val;
 		}
 		text('ex-wifi-noise', noiseText);
@@ -67,8 +82,8 @@ const wifiMethods = {
 			const wedSummary = document.getElementById('ex-wed-mode-summary');
 			if(wedSummary){
 				wedSummary.textContent = wedOn
-					? 'Ativo • Despacho direto de pacotes Wi-Fi via DMA/PPE no hardware MediaTek Filogic, liberando os núcleos de CPU.'
-					: 'Desativado • Pacotes Wi-Fi processados pelas filas de software da CPU.';
+					? _t('Ativo • Despacho direto de pacotes Wi-Fi via DMA/PPE no hardware MediaTek Filogic, liberando os núcleos de CPU.')
+					: _t('Desativado • Pacotes Wi-Fi processados pelas filas de software da CPU.');
 			}
 		}
 
@@ -78,12 +93,12 @@ const wifiMethods = {
 				return r && (String(r.he_bss_color_enabled || '') === '1' || (Number(r.he_bss_color || 0) >= 1 && String(r.he_bss_color_enabled || '') !== '0') || r.bss_color === 'auto');
 			});
 			wifi6Toggle.checked = isWifi6Active;
-			setPill('ex-wifi6-pill', isWifi6Active ? 'online' : 'standby', isWifi6Active ? 'ACELERAÇÃO ATIVA' : 'STANDBY');
+			setPill('ex-wifi6-pill', isWifi6Active ? 'online' : 'standby', isWifi6Active ? _t('ACELERAÇÃO ATIVA') : _t('STANDBY'));
 			const wifi6Summary = document.getElementById('ex-wifi6-summary');
 			if(wifi6Summary){
 				wifi6Summary.textContent = isWifi6Active
-					? 'Ativo • BSS Coloring, Spatial Reuse (OBSS PD), SU Beamforming, Airtime Fairness (AQL) e proteção PMF operando nos rádios.'
-					: 'Desativado • Recursos avançados de agregação, reúso espacial e justiça de tempo de ar em espera.';
+					? _t('Ativo • BSS Coloring, Spatial Reuse (OBSS PD), SU Beamforming, Airtime Fairness (AQL) e proteção PMF operando nos rádios.')
+					: _t('Desativado • Recursos avançados de agregação, reúso espacial e justiça de tempo de ar em espera.');
 			}
 		}
 
@@ -92,43 +107,43 @@ const wifiMethods = {
 		const wpsPbcBtn = document.getElementById('ex-wps-pbc-btn');
 		if(wpsPbcBtn && !window._arkWpsInterval) wpsPbcBtn.disabled = !w.wpsEnabled;
 		const wpsPill = document.getElementById('ex-wps-status-pill');
-		if(wpsPill) setPill('ex-wps-status-pill', w.wpsEnabled ? 'online' : 'standby', w.wpsEnabled ? 'ATIVO' : 'DESLIGADO');
+		if(wpsPill) setPill('ex-wps-status-pill', w.wpsEnabled ? 'online' : 'standby', w.wpsEnabled ? _t('ATIVO') : _t('DESLIGADO'));
 		const wpsSummary = document.getElementById('ex-wps-summary');
 		if(wpsSummary && !window._arkWpsInterval){
 			wpsSummary.textContent = w.wpsEnabled
-				? 'Ativo • Pareamento rápido por botão (PBC) habilitado nos rádios.'
-				: 'Desativado • Conexões exigem senha manualmente.';
+				? _t('Ativo • Pareamento rápido por botão (PBC) habilitado nos rádios.')
+				: _t('Desativado • Conexões exigem senha manualmente.');
 		}
 
 		const roamToggle = document.getElementById('ex-roaming-toggle');
 		if(roamToggle && !roamToggle.disabled) roamToggle.checked = !!w.roamingEnabled;
-		setPill('ex-roaming-pill', w.roamingEnabled ? 'online' : 'standby', w.roamingEnabled ? '802.11k/v/r ATIVO' : 'DESLIGADO');
+		setPill('ex-roaming-pill', w.roamingEnabled ? 'online' : 'standby', w.roamingEnabled ? _t('802.11k/v/r ATIVO') : _t('DESLIGADO'));
 		const roamSummary = document.getElementById('ex-roaming-summary');
 		if(roamSummary){
 			roamSummary.textContent = w.roamingEnabled
-				? 'Ativo • Transições em < 50ms (802.11r), relatórios de vizinhos (802.11k) e migração de clientes teimosos (802.11v).'
-				: 'Desativado • Aparelhos realizam reautenticação completa WPA ao trocar de ponto de acesso.';
+				? _t('Ativo • Transições em < 50ms (802.11r), relatórios de vizinhos (802.11k) e migração de clientes teimosos (802.11v).')
+				: _t('Desativado • Aparelhos realizam reautenticação completa WPA ao trocar de ponto de acesso.');
 		}
 
 		const txBalToggle = document.getElementById('ex-txbalance-toggle');
 		if(txBalToggle && !txBalToggle.disabled) txBalToggle.checked = !!w.txBalanced;
-		setPill('ex-txbalance-pill', w.txBalanced ? 'online' : 'standby', w.txBalanced ? '2.4G (15 dBm) / 5G (20 dBm)' : 'PADRÃO');
+		setPill('ex-txbalance-pill', w.txBalanced ? 'online' : 'standby', w.txBalanced ? _t('2.4G (15 dBm) / 5G (20 dBm)') : _t('PADRÃO'));
 		const txBalSummary = document.getElementById('ex-txbalance-summary');
 		if(txBalSummary){
 			txBalSummary.textContent = w.txBalanced
-				? 'Ativo • 2,4 GHz em potência moderada (15 dBm) e 5 GHz no máximo (20 dBm) para prevenir clientes presos.'
-				: 'Desativado • Rádios operando na potência padrão máxima do país.';
+				? _t('Ativo • 2,4 GHz em potência moderada (15 dBm) e 5 GHz no máximo (20 dBm) para prevenir clientes presos.')
+				: _t('Desativado • Rádios operando na potência padrão máxima do país.');
 		}
 
 		const usteerFeat = (this.capabilities && this.capabilities.features && this.capabilities.features.usteer) || {};
 		const usteerToggle = document.getElementById('ex-usteer-toggle');
 		if(usteerToggle && !usteerToggle.disabled) usteerToggle.checked = !!usteerFeat.active;
-		setPill('ex-usteer-pill', usteerFeat.active ? 'online' : 'standby', usteerFeat.active ? 'DAEMON ATIVO (< 1 MB RAM)' : (usteerFeat.installed ? 'STANDBY' : 'NÃO INSTALADO'));
+		setPill('ex-usteer-pill', usteerFeat.active ? 'online' : 'standby', usteerFeat.active ? _t('DAEMON ATIVO (< 1 MB RAM)') : (usteerFeat.installed ? _t('STANDBY') : _t('NÃO INSTALADO')));
 		const usteerSummary = document.getElementById('ex-usteer-summary');
 		if (usteerSummary) {
 			usteerSummary.textContent = usteerFeat.active
-				? 'Ativo • Monitora o sinal de cada dispositivo e orquestra a troca entre roteadores e frequências 2,4 / 5 GHz.'
-				: (usteerFeat.installed ? 'Desativado • O roteador não realiza assistência ativa de roaming.' : 'Módulo ultraleve oficial do OpenWrt disponível para instalação.');
+				? _t('Ativo • Monitora o sinal de cada dispositivo e orquestra a troca entre roteadores e frequências 2,4 / 5 GHz.')
+				: (usteerFeat.installed ? _t('Desativado • O roteador não realiza assistência ativa de roaming.') : _t('Módulo ultraleve oficial do OpenWrt disponível para instalação.'));
 		}
 		this.updateWifiEnhancerUI();
 		this.updateRoamRebindUI();
@@ -151,67 +166,67 @@ const wifiMethods = {
 	},
 
 	changeWifiPassword: function(kind, ssid) {
-		const first=E('input',{type:'password',class:'cbi-input-text',placeholder:'Nova senha',maxlength:63,autocomplete:'new-password',style:'width:100%'});
-		const second=E('input',{type:'password',class:'cbi-input-text',placeholder:'Repita a nova senha',maxlength:63,autocomplete:'new-password',style:'width:100%;margin-top:10px'});
+		const first=E('input',{type:'password',class:'cbi-input-text',placeholder:_t('Nova senha'),maxlength:63,autocomplete:'new-password',style:'width:100%'});
+		const second=E('input',{type:'password',class:'cbi-input-text',placeholder:_t('Repita a nova senha'),maxlength:63,autocomplete:'new-password',style:'width:100%;margin-top:10px'});
 		const show=E('input',{type:'checkbox'});
 		show.addEventListener('change',function(){first.type=second.type=show.checked?'text':'password';});
 		ui.showModal('Alterar senha — ' + arkEscapeHtml(ssid), [
-			E('p',{},['A nova senha será aplicada ao 2,4 e ao 5 GHz desta rede.']),
+			E('p',{},[_t('A nova senha será aplicada ao 2,4 e ao 5 GHz desta rede.')]),
 			first,second,
-			E('label',{class:'ex-show-password'},[show,E('span',{},['Mostrar senha digitada'])]),
-			E('p',{class:'alert-message warning'},['Ao salvar, o Wi‑Fi reiniciará e os aparelhos serão desconectados. Depois, será necessário conectar novamente usando a nova senha.']),
+			E('label',{class:'ex-show-password'},[show,E('span',{},[_t('Mostrar senha digitada')])]),
+			E('p',{class:'alert-message warning'},[_t('Ao salvar, o Wi‑Fi reiniciará e os aparelhos serão desconectados. Depois, será necessário conectar novamente usando a nova senha.')]),
 			E('div',{class:'right'},[
-				E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',
+				E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',
 				E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(ev){
 					const btn = ev && ev.currentTarget;
 					const password=first.value;
-					if(password.length<8||password.length>63){ui.addNotification(null,E('p',{},['A senha precisa ter entre 8 e 63 caracteres.']));return;}
-					if(password!==second.value){ui.addNotification(null,E('p',{},['As duas senhas digitadas não são iguais.']));return;}
-					if (btn) { btn.disabled = true; btn.textContent = 'Salvando nova senha…'; }
+					if(password.length<8||password.length>63){ui.addNotification(null,E('p',{},[_t('A senha precisa ter entre 8 e 63 caracteres.')]));return;}
+					if(password!==second.value){ui.addNotification(null,E('p',{},[_t('As duas senhas digitadas não são iguais.')]));return;}
+					if (btn) { btn.disabled = true; btn.textContent = _t('Salvando nova senha…'); }
 					return fs.exec('/usr/sbin/equipe-dashboard-control',['wifi',kind,password]).then(function(r){
-						if(r.code)throw new Error(r.stderr||'Falha ao alterar a senha');
-						ui.hideModal(); ui.addNotification(null,E('p',{},['Senha salva. O Wi‑Fi reiniciará em alguns segundos.']));
+						if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao alterar a senha'));
+						ui.hideModal(); ui.addNotification(null,E('p',{},[_t('Senha salva. O Wi‑Fi reiniciará em alguns segundos.')]));
 					}).catch(function(e){
-						if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = 'Salvar nova senha'; }
-						if(reloadAfterExpectedDisconnect(e,'Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…',4200))return;
+						if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = _t('Salvar nova senha'); }
+						if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;
 						ui.addNotification(null,E('p',{},[e.message]),'danger');
 					});
-				},this)},['Salvar nova senha'])
+				},this)},[_t('Salvar nova senha')])
 			])
 		]);
 		if (window.innerWidth > 854 && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) first.focus();
 	},
 	showAddWifiModal: function() {
-		const ssid = E('input', { class: 'cbi-input-text', placeholder: 'Ex: MinhaRede_IoT', maxlength: 32, style: 'width:100%' });
+		const ssid = E('input', { class: 'cbi-input-text', placeholder: _t('Ex: MinhaRede_IoT'), maxlength: 32, style: 'width:100%' });
 		const encSelect = E('select', { class: 'cbi-input-select', style: 'width:100%' }, [
-			E('option', { value: 'sae-mixed' }, ['WPA2 / WPA3 Misto (Mais Seguro)']),
-			E('option', { value: 'psk2' }, ['WPA2-PSK (Máxima Compatibilidade IoT)']),
-			E('option', { value: 'sae' }, ['WPA3-SAE Puro (Máxima Segurança Moderna)']),
-			E('option', { value: 'none' }, ['Sem Senha (Rede Aberta)'])
+			E('option', { value: 'sae-mixed' }, [_t('WPA2 / WPA3 Misto (Mais Seguro)')]),
+			E('option', { value: 'psk2' }, [_t('WPA2-PSK (Máxima Compatibilidade IoT)')]),
+			E('option', { value: 'sae' }, [_t('WPA3-SAE Puro (Máxima Segurança Moderna)')]),
+			E('option', { value: 'none' }, [_t('Sem Senha (Rede Aberta)')])
 		]);
-		const password = E('input', { type: 'password', class: 'cbi-input-text', placeholder: 'senha (mínimo 8 caracteres)', maxlength: 63, style: 'width:100%' });
-		const passwordConfirm = E('input', { type: 'password', class: 'cbi-input-text', placeholder: 'repita a senha', maxlength: 63, style: 'width:100%' });
+		const password = E('input', { type: 'password', class: 'cbi-input-text', placeholder: _t('senha (mínimo 8 caracteres)'), maxlength: 63, style: 'width:100%' });
+		const passwordConfirm = E('input', { type: 'password', class: 'cbi-input-text', placeholder: _t('repita a senha'), maxlength: 63, style: 'width:100%' });
 		const show = E('input', { type: 'checkbox' });
 		show.addEventListener('change', function() { password.type = passwordConfirm.type = show.checked ? 'text' : 'password'; });
 		const netSelect = E('select', { class: 'cbi-input-select', style: 'width:100%' }, [
-			E('option', { value: 'lan' }, ['Rede Principal / LAN (mesma faixa de computadores e impressoras)']),
-			E('option', { value: 'guest' }, ['Rede Isolada / Visitantes (sem acesso aos computadores locais)'])
+			E('option', { value: 'lan' }, [_t('Rede Principal / LAN (mesma faixa de computadores e impressoras)')]),
+			E('option', { value: 'guest' }, [_t('Rede Isolada / Visitantes (sem acesso aos computadores locais)')])
 		]);
 		const hw = (this.capabilities && this.capabilities.hardware) || {};
 		const has6g = !!(hw.wifi && hw.wifi.wifi_6g);
 		const bandOptions = [
-			E('option', { value: 'both' }, [has6g ? 'Todas as Bandas (2.4 GHz + 5 GHz + 6 GHz)' : 'Unificada (2.4 GHz + 5 GHz com mesmo nome)']),
-			E('option', { value: '2g' }, ['Apenas 2.4 GHz']),
-			E('option', { value: '5g' }, ['Apenas 5 GHz'])
+			E('option', { value: 'both' }, [has6g ? _t('Todas as Bandas (2.4 GHz + 5 GHz + 6 GHz)') : _t('Unificada (2.4 GHz + 5 GHz com mesmo nome)')]),
+			E('option', { value: '2g' }, [_t('Apenas 2.4 GHz')]),
+			E('option', { value: '5g' }, [_t('Apenas 5 GHz')])
 		];
 		if (has6g) {
-			bandOptions.push(E('option', { value: '6g' }, ['Apenas 6 GHz (Wi-Fi 6E / Wi-Fi 7)']));
+			bandOptions.push(E('option', { value: '6g' }, [_t('Apenas 6 GHz (Wi-Fi 6E / Wi-Fi 7)')]));
 		}
 		const bandSelect = E('select', { class: 'cbi-input-select', style: 'width:100%' }, bandOptions);
 
-		const passRow1 = E('label', { class: 'ex-device-config-block' }, [ E('strong', {}, ['Senha']), password ]);
-		const passRow2 = E('label', { class: 'ex-device-config-block' }, [ E('strong', {}, ['Confirmar senha']), passwordConfirm ]);
-		const showRow = E('label', { class: 'ex-show-password' }, [ show, E('span', {}, ['Mostrar senha digitada']) ]);
+		const passRow1 = E('label', { class: 'ex-device-config-block' }, [ E('strong', {}, [_t('Senha')]), password ]);
+		const passRow2 = E('label', { class: 'ex-device-config-block' }, [ E('strong', {}, [_t('Confirmar senha')]), passwordConfirm ]);
+		const showRow = E('label', { class: 'ex-show-password' }, [ show, E('span', {}, [_t('Mostrar senha digitada')]) ]);
 		const hiddenAddInput = E('input', { type: 'checkbox' });
 		const hiddenAddRow = E('label', { class: 'ex-show-password', style: 'margin-top: 6px;' }, [
 			hiddenAddInput,
@@ -257,62 +272,62 @@ const wifiMethods = {
 		updateEncVisibility();
 
 		const rows = [
-			E('label', { class: 'ex-device-config-block' }, [ E('strong', {}, ['Nome da nova rede Wi‑Fi (SSID)']), ssid ]),
-			E('label', { class: 'ex-device-config-block' }, [ E('strong', {}, ['Segurança / Criptografia']), encSelect, encAlert ]),
-			E('label', { class: 'ex-device-config-block' }, [ E('strong', {}, ['Tipo de rede e isolamento']), netSelect, E('small', { class: 'ex-muted' }, ['Escolha se os aparelhos desta rede podem conversar com outros computadores da casa ou se ficam isolados.']) ]),
-			E('label', { class: 'ex-device-config-block' }, [ E('strong', {}, ['Frequência / Bandas']), bandSelect ]),
+			E('label', { class: 'ex-device-config-block' }, [ E('strong', {}, [_t('Nome da nova rede Wi‑Fi (SSID)')]), ssid ]),
+			E('label', { class: 'ex-device-config-block' }, [ E('strong', {}, [_t('Segurança / Criptografia')]), encSelect, encAlert ]),
+			E('label', { class: 'ex-device-config-block' }, [ E('strong', {}, [_t('Tipo de rede e isolamento')]), netSelect, E('small', { class: 'ex-muted' }, [_t('Escolha se os aparelhos desta rede podem conversar com outros computadores da casa ou se ficam isolados.')]) ]),
+			E('label', { class: 'ex-device-config-block' }, [ E('strong', {}, [_t('Frequência / Bandas')]), bandSelect ]),
 			passRow1,
 			passRow2,
 			showRow,
 			hiddenAddRow,
-			E('p', { class: 'alert-message warning' }, ['Ao salvar, o Wi‑Fi reiniciará para criar os novos pontos de acesso sem fio.']),
+			E('p', { class: 'alert-message warning' }, [_t('Ao salvar, o Wi‑Fi reiniciará para criar os novos pontos de acesso sem fio.')]),
 			E('div', { class: 'right' }, [
-				E('button', { class: 'btn cbi-button cbi-button-neutral', 'click': closeModal }, ['Cancelar']),
+				E('button', { class: 'btn cbi-button cbi-button-neutral', 'click': closeModal }, [_t('Cancelar')]),
 				' ',
 				E('button', { class: 'btn cbi-button cbi-button-positive', 'click': L.bind(function(ev) {
 					const btn = ev.currentTarget;
 					const name = ssid.value.trim(), pass = password.value, enc = encSelect.value;
-					if (!name || name.length > 32) { ui.addNotification(null, E('p', {}, ['O nome da rede precisa ter entre 1 e 32 caracteres.']), 'danger'); return; }
+					if (!name || name.length > 32) { ui.addNotification(null, E('p', {}, [_t('O nome da rede precisa ter entre 1 e 32 caracteres.')]), 'danger'); return; }
 					if (enc !== 'none') {
-						if (pass.length < 8 || pass.length > 63) { ui.addNotification(null, E('p', {}, ['A senha precisa ter entre 8 e 63 caracteres.']), 'danger'); return; }
-						if (pass !== passwordConfirm.value) { ui.addNotification(null, E('p', {}, ['As duas senhas digitadas não conferem.']), 'danger'); return; }
+						if (pass.length < 8 || pass.length > 63) { ui.addNotification(null, E('p', {}, [_t('A senha precisa ter entre 8 e 63 caracteres.')]), 'danger'); return; }
+						if (pass !== passwordConfirm.value) { ui.addNotification(null, E('p', {}, [_t('As duas senhas digitadas não conferem.')]), 'danger'); return; }
 					}
 					btn.disabled = true;
-					btn.textContent = 'Criando rede Wi‑Fi…';
+					btn.textContent = _t('Criando rede Wi‑Fi…');
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-add', name, (enc === 'none' ? '' : pass), netSelect.value, bandSelect.value, enc, (hiddenAddInput.checked ? '1' : '0')]).then(function(r) {
-						if (r.code) throw new Error(r.stderr || 'Falha ao criar rede Wi-Fi');
+						if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao criar rede Wi-Fi'));
 						ui.hideModal();
-						reloadSoon('Nova rede Wi-Fi criada. Reiniciando o rádio…', 1500, false, true);
+						reloadSoon(_t('Nova rede Wi-Fi criada. Reiniciando o rádio…'), 1500, false, true);
 					}).catch(function(e) {
 						btn.disabled = false;
-						btn.textContent = 'Criar Rede Wi-Fi';
+						btn.textContent = _t('Criar Rede Wi-Fi');
 						ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
 					});
-				}, this) }, ['Criar Rede Wi-Fi'])
+				}, this) }, [_t('Criar Rede Wi-Fi')])
 			])
 		];
-		ui.showModal('Adicionar nova rede Wi‑Fi', rows);
+		ui.showModal(_t('Adicionar nova rede Wi‑Fi'), rows);
 		if (window.innerWidth > 854 && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) ssid.focus();
 	},
 	toggleWifiNetwork: function(chk, kind, cfg) {
 		const desired = chk.checked;
-		const ssidName = (cfg && (cfg.ssid || cfg.ssid2 || cfg.ssid5)) || (kind === 'guest' ? 'Visitantes' : 'Rede principal');
+		const ssidName = (cfg && (cfg.ssid || cfg.ssid2 || cfg.ssid5)) || (kind === 'guest' ? _t('Visitantes') : _t('Rede principal'));
 
 		// Fail-Safe: Se tentar desligar a rede principal, alertar que o acesso sem fio será interrompido
 		if (kind === 'main' && !desired) {
 			chk.checked = true;
 			const modalBody = [
 				E('div', { class: 'alert-message warning', style: 'font-size:13px;line-height:1.55;' }, [
-					E('strong', { style: 'display:block;margin-bottom:6px;' }, ['⚠️ Desligar a rede Wi‑Fi principal?']),
-					E('p', {}, ['Se você estiver conectado ao roteador através desta rede Wi‑Fi, sua conexão sem fio cairá imediatamente.']),
-					E('p', {}, ['Para voltar a acessar o painel ou religar o sinal Wi‑Fi, você precisará conectar um cabo de rede em uma das portas LAN.']),
-					E('p', { style: 'margin-bottom:0;font-weight:600;' }, ['Deseja realmente desligar o sinal Wi‑Fi agora?'])
+					E('strong', { style: 'display:block;margin-bottom:6px;' }, [_t('⚠️ Desligar a rede Wi‑Fi principal?')]),
+					E('p', {}, [_t('Se você estiver conectado ao roteador através desta rede Wi‑Fi, sua conexão sem fio cairá imediatamente.')]),
+					E('p', {}, [_t('Para voltar a acessar o painel ou religar o sinal Wi‑Fi, você precisará conectar um cabo de rede em uma das portas LAN.')]),
+					E('p', { style: 'margin-bottom:0;font-weight:600;' }, [_t('Deseja realmente desligar o sinal Wi‑Fi agora?')])
 				]),
 				E('div', { style: 'display:flex;justify-content:flex-end;gap:10px;margin-top:16px;' }, [
 					E('button', {
 						class: 'btn cbi-button cbi-button-neutral',
 						'click': function() { if (window.L && L.ui) L.ui.hideModal(); }
-					}, ['Cancelar']),
+					}, [_t('Cancelar')]),
 					E('button', {
 						class: 'btn cbi-button cbi-button-reset',
 						style: 'font-weight:bold;',
@@ -321,10 +336,10 @@ const wifiMethods = {
 							chk.checked = false;
 							this._executeWifiToggle(chk, kind, cfg, false);
 						}, this)
-					}, ['Sim, Desligar Wi‑Fi'])
+					}, [_t('Sim, Desligar Wi‑Fi')])
 				])
 			];
-			ui.showModal('Confirmar desligamento do Wi‑Fi', modalBody);
+			ui.showModal(_t('Confirmar desligamento do Wi‑Fi'), modalBody);
 			return;
 		}
 
@@ -335,19 +350,19 @@ const wifiMethods = {
 		const pill = document.getElementById('ex-' + kind + '-wifi-status');
 		if (pill) {
 			pill.className = 'ex-pill standby';
-			pill.textContent = desired ? 'LIGANDO…' : 'DESLIGANDO…';
+			pill.textContent = desired ? _t('LIGANDO…') : _t('DESLIGANDO…');
 		}
-		const ssidName = (cfg && (cfg.ssid || cfg.ssid2 || cfg.ssid5)) || (kind === 'guest' ? 'Visitantes' : 'Rede principal');
+		const ssidName = (cfg && (cfg.ssid || cfg.ssid2 || cfg.ssid5)) || (kind === 'guest' ? _t('Visitantes') : _t('Rede principal'));
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-toggle', kind, desired ? '1' : '0'])
 		.then(L.bind(function(r) {
 			chk.disabled = false;
-			if (r.code) throw new Error(r.stderr || 'Falha ao alterar estado do Wi-Fi');
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar estado do Wi-Fi'));
 			if (pill) {
 				pill.className = 'ex-pill ' + (desired ? 'online' : 'standby');
-				pill.textContent = desired ? 'ATIVA' : 'DESLIGADA';
+				pill.textContent = desired ? _t('ATIVA') : _t('DESLIGADA');
 			}
 			ui.addNotification(null, E('p', {}, [
-				'Wi‑Fi "' + ssidName + '" ' + (desired ? 'ligado com sucesso!' : 'desligado.')
+				(desired ? _t('Wi‑Fi "%s" ligado com sucesso!') : _t('Wi‑Fi "%s" desligado.')).replace('%s', function() { return ssidName; })
 			]), desired ? 'success' : 'info');
 		}, this))
 		.catch(L.bind(function(e) {
@@ -355,10 +370,10 @@ const wifiMethods = {
 			chk.checked = !desired;
 			if (pill) {
 				pill.className = 'ex-pill ' + (!desired ? 'online' : 'standby');
-				pill.textContent = !desired ? 'ATIVA' : 'DESLIGADA';
+				pill.textContent = !desired ? _t('ATIVA') : _t('DESLIGADA');
 			}
 			const msg = String(e && e.message || e || '');
-			if (reloadAfterExpectedDisconnect(msg, 'Wi‑Fi reiniciando. Reconecte caso tenha alterado o sinal sem fio.', 4000)) return;
+			if (reloadAfterExpectedDisconnect(msg, _t('Wi‑Fi reiniciando. Reconecte caso tenha alterado o sinal sem fio.'), 4000)) return;
 			ui.addNotification(null, E('p', {}, [msg]), 'danger');
 		}, this));
 	},
@@ -383,7 +398,7 @@ const wifiMethods = {
 		let hwWifiBanner = null;
 		if (isLegacyMips) {
 			hwWifiBanner = E('div', { class: 'alert-message info', style: 'margin-bottom: 12px; font-size: 12px; line-height: 1.45;' }, [
-				E('strong', { style: 'display: block; margin-bottom: 3px;' }, ['🔒 ' + _t('Silício MIPS / Atheros Detectado')]),
+				E('strong', { style: 'display: block; margin-bottom: 3px;' }, [_t('🔒 Silício MIPS / Atheros Detectado')]),
 				_t('Os chips Atheros possuem aceleração de criptografia AES em hardware. O modo WPA2-PSK (AES) entrega a velocidade máxima da rede sem sobrecarregar a CPU. Em 2,4 GHz, recomendamos manter a largura em 20 MHz para evitar retransmissões que afetam a CPU de 1 núcleo.')
 			]);
 		} else if (isModernArm) {
@@ -392,7 +407,7 @@ const wifiMethods = {
 				? _t('Processador com capacidade multicore e aceleração moderna. Suporte nativo a WPA3-SAE com PMF e canais de alta velocidade (80/160/320 MHz) com baixa latência.')
 				: _t('Processador com capacidade multicore e aceleração moderna. Suporte nativo a WPA3-SAE com PMF e canais de alta velocidade (80/160 MHz) com baixa latência.');
 			hwWifiBanner = E('div', { class: 'alert-message info', style: 'margin-bottom: 12px; font-size: 12px; line-height: 1.45;' }, [
-				E('strong', { style: 'display: block; margin-bottom: 3px;' }, ['⚡ ' + _t('Silício Wi-Fi de Alta Performance') + (hasWed ? ' (WED / DMA Direto)' : '')]),
+				E('strong', { style: 'display: block; margin-bottom: 3px;' }, [hasWed ? _t('⚡ Silício Wi-Fi de Alta Performance (WED / DMA Direto)') : _t('⚡ Silício Wi-Fi de Alta Performance')]),
 				bannerDesc
 			]);
 		}
@@ -458,12 +473,12 @@ const wifiMethods = {
 		const encSelect2 = makeEncSelect(curEnc2, '2g');
 		const encSelect5 = makeEncSelect(curEnc5, '5g');
 		const encSelect6 = has6g ? makeEncSelect(curEnc6, '6g') : null;
-		const ssid=E('input',{class:'cbi-input-text',value:current.ssid||'',placeholder:isGuest?'Visitantes':'Rede principal',maxlength:32,style:'width:100%'});
-		const ssid2=E('input',{class:'cbi-input-text',value:current.ssid2||current.ssid||'',placeholder:isGuest?'Visitantes-2G':'Rede-2G',maxlength:32,style:'width:100%'});
-		const ssid5=E('input',{class:'cbi-input-text',value:current.ssid5||current.ssid||'',placeholder:isGuest?'Visitantes-5G':'Rede-5G',maxlength:32,style:'width:100%'});
-		const ssid6=has6g ? E('input',{class:'cbi-input-text',value:current.ssid6||current.ssid||'',placeholder:isGuest?'Visitantes-6G':'Rede-6G',maxlength:32,style:'width:100%'}) : null;
-		const password=E('input',{type:'password',class:'cbi-input-text',value:'',placeholder:'deixe vazio para manter a senha atual',maxlength:63,autocomplete:'new-password',style:'width:100%'});
-		const password2=E('input',{type:'password',class:'cbi-input-text',value:'',placeholder:'repita a nova senha se preencher',maxlength:63,autocomplete:'new-password',style:'width:100%'});
+		const ssid=E('input',{class:'cbi-input-text',value:current.ssid||'',placeholder:isGuest?_t('Visitantes'):_t('Rede principal'),maxlength:32,style:'width:100%'});
+		const ssid2=E('input',{class:'cbi-input-text',value:current.ssid2||current.ssid||'',placeholder:isGuest?_t('Visitantes-2G'):_t('Rede-2G'),maxlength:32,style:'width:100%'});
+		const ssid5=E('input',{class:'cbi-input-text',value:current.ssid5||current.ssid||'',placeholder:isGuest?_t('Visitantes-5G'):_t('Rede-5G'),maxlength:32,style:'width:100%'});
+		const ssid6=has6g ? E('input',{class:'cbi-input-text',value:current.ssid6||current.ssid||'',placeholder:isGuest?_t('Visitantes-6G'):_t('Rede-6G'),maxlength:32,style:'width:100%'}) : null;
+		const password=E('input',{type:'password',class:'cbi-input-text',value:'',placeholder:_t('deixe vazio para manter a senha atual'),maxlength:63,autocomplete:'new-password',style:'width:100%'});
+		const password2=E('input',{type:'password',class:'cbi-input-text',value:'',placeholder:_t('repita a nova senha se preencher'),maxlength:63,autocomplete:'new-password',style:'width:100%'});
 		const show=E('input',{type:'checkbox'});
 		show.addEventListener('change',function(){password.type=password2.type=show.checked?'text':'password';});
 
@@ -503,16 +518,16 @@ const wifiMethods = {
 				unifiedHint.textContent = _t('Transmitindo em 5 GHz e 6 GHz (2,4 GHz desativado).');
 			}
 
-			labelSsid2.textContent = _t('Nome 2,4 GHz') + (b2 ? '' : ' (' + _t('Desativada') + ')');
+			labelSsid2.textContent = b2 ? _t('Nome 2,4 GHz') : _t('Nome 2,4 GHz (Desativada)');
 			ssid2.disabled = !b2;
 			ssid2.style.opacity = b2 ? '1' : '0.55';
 
-			labelSsid5.textContent = _t('Nome 5 GHz') + (b5 ? '' : ' (' + _t('Desativada') + ')');
+			labelSsid5.textContent = b5 ? _t('Nome 5 GHz') : _t('Nome 5 GHz (Desativada)');
 			ssid5.disabled = !b5;
 			ssid5.style.opacity = b5 ? '1' : '0.55';
 
 			if (labelSsid6 && ssid6) {
-				labelSsid6.textContent = _t('Nome 6 GHz') + (b6 ? '' : ' (' + _t('Desativada') + ')');
+				labelSsid6.textContent = b6 ? _t('Nome 6 GHz') : _t('Nome 6 GHz (Desativada)');
 				ssid6.disabled = !b6;
 				ssid6.style.opacity = b6 ? '1' : '0.55';
 			}
@@ -569,9 +584,9 @@ const wifiMethods = {
 		updateSplit();
 		updateWifiHints();
 
-		const passRow1 = E('label',{class:'ex-device-config-block'},[E('strong',{},['Nova senha']),password,E('small',{class:'ex-muted'},['Opcional. Se preencher, use entre 8 e 63 caracteres.'])]);
-		const passRow2 = E('label',{class:'ex-device-config-block'},[E('strong',{},['Confirmar nova senha']),password2]);
-		const showRow = E('label',{class:'ex-show-password'},[show,E('span',{},['Mostrar senha digitada'])]);
+		const passRow1 = E('label',{class:'ex-device-config-block'},[E('strong',{},[_t('Nova senha')]),password,E('small',{class:'ex-muted'},[_t('Opcional. Se preencher, use entre 8 e 63 caracteres.')])]);
+		const passRow2 = E('label',{class:'ex-device-config-block'},[E('strong',{},[_t('Confirmar nova senha')]),password2]);
+		const showRow = E('label',{class:'ex-show-password'},[show,E('span',{},[_t('Mostrar senha digitada')])]);
 
 		const encAlert = E('div', { class: 'alert-message', style: 'margin-top: 6px; font-size: 11.5px; display: none;' });
 		const encAlert2 = E('div', { class: 'alert-message', style: 'margin-top: 6px; font-size: 11.5px; display: none;' });
@@ -773,7 +788,7 @@ const wifiMethods = {
 							}
 						}, [_t('Separar nomes 2,4 GHz e 5 GHz')]);
 						splitEncAlertTip.appendChild(E('div', { style: 'line-height: 1.45;' }, [
-							E('strong', {}, ['⚠️ ' + _t('Alerta de Roaming (Android 13–15 & iOS 16–18):') + ' ']),
+							E('strong', {}, [_t('⚠️ Alerta de Roaming (Android 13–15 & iOS 16–18): ')]),
 							_t('Com o mesmo nome de Wi‑Fi (SSID Único), celulares modernos que conectam no 5 GHz em WPA3 gravam o perfil exigindo WPA3 e bloqueiam a transição automática para o 2,4 GHz em WPA2 Puro (proteção anti-downgrade). Para manter WPA2 Puro no 2,4 GHz sem travar o roaming, separe os nomes das bandas ou use WPA2/WPA3 Misto em ambas:'),
 							E('div', { style: 'display: flex; flex-wrap: wrap; gap: 4px;' }, [fixUnifiedBtn, fixSplitSsidBtn])
 						]));
@@ -891,19 +906,19 @@ const wifiMethods = {
 		].filter(Boolean);
 		let guestDownInput=null, guestUpInput=null;
 		if(isGuest){
-			rows.push(E('div',{class:'ex-device-config-block'},[E('div',{class:'ex-device-config-heading'},[E('div',{},[E('strong',{},['Rede visitante']),E('small',{class:'ex-muted'},['Liga ou desliga o SSID visitante sem apagar a configuração.'])]),E('div',{class:'ex-device-switch-control'},[E('strong',{class:'ex-device-switch-state'},[enabled.checked?'Ligada':'Desligada']),E('label',{class:'ex-switch'},[enabled,E('span',{class:'ex-switch-slider'})])])])]));
+			rows.push(E('div',{class:'ex-device-config-block'},[E('div',{class:'ex-device-config-heading'},[E('div',{},[E('strong',{},[_t('Rede visitante')]),E('small',{class:'ex-muted'},[_t('Liga ou desliga o SSID visitante sem apagar a configuração.')])]),E('div',{class:'ex-device-switch-control'},[E('strong',{class:'ex-device-switch-state'},[enabled.checked?_t('Ligada'):_t('Desligada')]),E('label',{class:'ex-switch'},[enabled,E('span',{class:'ex-switch-slider'})])])])]));
 			const qosValues=values((this.currentData||{}).qos), qosGuest=qosValues.guest||{}, qosMain=qosValues.main||{};
 			const curGuestDown=qosGuest.download_kbps||qosMain.guest_download_kbps||20000;
 			const curGuestUp=qosGuest.upload_kbps||qosMain.guest_upload_kbps||20000;
 			guestDownInput=E('input',{type:'number',class:'cbi-input-text',value:kbpsToMbpsInput(curGuestDown),placeholder:'20',min:'0',max:'2500',step:'1',style:'width:100%'});
 			guestUpInput=E('input',{type:'number',class:'cbi-input-text',value:kbpsToMbpsInput(curGuestUp),placeholder:'20',min:'0',max:'2500',step:'1',style:'width:100%'});
 			rows.push(E('div',{class:'ex-device-config-block'},[
-				E('strong',{},['Limite de velocidade']),
+				E('strong',{},[_t('Limite de velocidade')]),
 				E('div',{class:'ex-grid ex-grid-2',style:'margin-top:8px;gap:10px;'},[
-					E('label',{},[E('small',{class:'ex-muted'},['Download (Mbps)']),guestDownInput]),
-					E('label',{},[E('small',{class:'ex-muted'},['Upload (Mbps)']),guestUpInput])
+					E('label',{},[E('small',{class:'ex-muted'},[_t('Download (Mbps)')]),guestDownInput]),
+					E('label',{},[E('small',{class:'ex-muted'},[_t('Upload (Mbps)')]),guestUpInput])
 				]),
-				E('small',{class:'ex-muted'},['Limita a velocidade total compartilhada entre todos os visitantes. 0 = Ilimitado.'])
+				E('small',{class:'ex-muted'},[_t('Limita a velocidade total compartilhada entre todos os visitantes. 0 = Ilimitado.')])
 			]));
 		}
 		rows.push(passRow1);
@@ -944,9 +959,9 @@ const wifiMethods = {
 			const deleteBox = E('div', { class: 'ex-device-config-block', style: 'border:1px solid rgba(239,68,68,.3);background:rgba(239,68,68,.05);padding:12px;margin-top:14px;border-radius:12px;' });
 			const deleteConfirmBox = E('div', { style: 'display:none;margin-top:10px;padding:12px;border-radius:10px;background:rgba(239,68,68,.14);border:1px solid rgba(239,68,68,.35);' });
 			
-			const btnDeleteInitial = E('button', { class: 'btn cbi-button cbi-button-reset', type: 'button', style: 'margin-top:4px;' }, [ '🗑️ Excluir esta rede Wi‑Fi' ]);
-			const btnDeleteConfirm = E('button', { class: 'btn cbi-button cbi-button-reset', type: 'button', style: 'font-weight:750;' }, [ 'Sim, excluir permanentemente' ]);
-			const btnDeleteCancel = E('button', { class: 'btn cbi-button cbi-button-neutral', type: 'button', style: 'margin-left:8px;' }, [ 'Não, cancelar' ]);
+			const btnDeleteInitial = E('button', { class: 'btn cbi-button cbi-button-reset', type: 'button', style: 'margin-top:4px;' }, [ _t('🗑️ Excluir esta rede Wi‑Fi') ]);
+			const btnDeleteConfirm = E('button', { class: 'btn cbi-button cbi-button-reset', type: 'button', style: 'font-weight:750;' }, [ _t('Sim, excluir permanentemente') ]);
+			const btnDeleteCancel = E('button', { class: 'btn cbi-button cbi-button-neutral', type: 'button', style: 'margin-left:8px;' }, [ _t('Não, cancelar') ]);
 
 			btnDeleteInitial.addEventListener('click', function() {
 				btnDeleteInitial.style.display = 'none';
@@ -962,34 +977,34 @@ const wifiMethods = {
 				const btn = ev.currentTarget;
 				btn.disabled = true;
 				btnDeleteCancel.disabled = true;
-				btn.textContent = 'Excluindo rede…';
+				btn.textContent = _t('Excluindo rede…');
 				const targetId = current.id || kind;
 				return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-delete', targetId]).then(L.bind(function(r) {
-					if (r.code) throw new Error(r.stderr || 'Falha ao excluir rede Wi-Fi');
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao excluir rede Wi-Fi'));
 					ui.hideModal();
-					reloadSoon('Rede Wi‑Fi excluída com sucesso. Recarregando…', 1200, false, true);
+					reloadSoon(_t('Rede Wi‑Fi excluída com sucesso. Recarregando…'), 1200, false, true);
 				}, this)).catch(function(e) {
 					btn.disabled = false;
 					btnDeleteCancel.disabled = false;
-					btn.textContent = 'Sim, excluir permanentemente';
-					if (reloadAfterExpectedDisconnect(e, 'Rede Wi‑Fi excluída. O rádio está reiniciando…', 2000)) return;
+					btn.textContent = _t('Sim, excluir permanentemente');
+					if (reloadAfterExpectedDisconnect(e, _t('Rede Wi‑Fi excluída. O rádio está reiniciando…'), 2000)) return;
 					ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 				});
 			}, this));
 
 			deleteConfirmBox.appendChild(E('p', { style: 'margin:0 0 10px;font-size:0.84rem;color:#fca5a5;line-height:1.4;' }, [
-				'⚠️ Tem certeza que deseja excluir esta rede Wi‑Fi? Esta ação removerá o SSID do rádio e desconectará os aparelhos associados a ela.'
+				_t('⚠️ Tem certeza que deseja excluir esta rede Wi‑Fi? Esta ação removerá o SSID do rádio e desconectará os aparelhos associados a ela.')
 			]));
 			deleteConfirmBox.appendChild(E('div', {}, [ btnDeleteConfirm, btnDeleteCancel ]));
 
-			deleteBox.appendChild(E('strong', { style: 'color:#ef4444;' }, ['Zona de exclusão']));
-			deleteBox.appendChild(E('p', { class: 'ex-muted', style: 'margin:3px 0 6px;font-size:0.83rem;' }, ['Esta rede Wi‑Fi adicional pode ser removida se não for mais necessária.']));
+			deleteBox.appendChild(E('strong', { style: 'color:#ef4444;' }, [_t('Zona de exclusão')]));
+			deleteBox.appendChild(E('p', { class: 'ex-muted', style: 'margin:3px 0 6px;font-size:0.83rem;' }, [_t('Esta rede Wi‑Fi adicional pode ser removida se não for mais necessária.')]));
 			deleteBox.appendChild(btnDeleteInitial);
 			deleteBox.appendChild(deleteConfirmBox);
 			rows.push(deleteBox);
 		}
-		rows.push(E('p',{class:'alert-message warning'},['Ao salvar, o Wi‑Fi reiniciará e aparelhos dessa rede poderão precisar reconectar.']));
-		rows.push(E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(ev){
+		rows.push(E('p',{class:'alert-message warning'},[_t('Ao salvar, o Wi‑Fi reiniciará e aparelhos dessa rede poderão precisar reconectar.')]));
+		rows.push(E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(ev){
 			const btn = ev.currentTarget;
 			const b2 = band2Input.checked;
 			const b5 = band5Input.checked;
@@ -1020,11 +1035,11 @@ const wifiMethods = {
 			}
 			const anyEnc = !isSplitEnc ? (enc !== 'none') : (enc2 !== 'none' || enc5 !== 'none' || (has6g && enc6 !== 'none'));
 			if(anyEnc && (pass||password2.value)){
-				if(pass.length<8||pass.length>63){ui.addNotification(null,E('p',{},['A senha precisa ter entre 8 e 63 caracteres.']),'danger');return;}
-				if(pass!==password2.value){ui.addNotification(null,E('p',{},['As duas senhas digitadas não são iguais.']),'danger');return;}
+				if(pass.length<8||pass.length>63){ui.addNotification(null,E('p',{},[_t('A senha precisa ter entre 8 e 63 caracteres.')]),'danger');return;}
+				if(pass!==password2.value){ui.addNotification(null,E('p',{},[_t('As duas senhas digitadas não são iguais.')]),'danger');return;}
 			}
 			btn.disabled = true;
-			btn.textContent = 'Salvando Wi‑Fi…';
+			btn.textContent = _t('Salvando Wi‑Fi…');
 			const args=['wifi-settings',kind,'split='+(isSplit?'1':'0'),'ssid='+name,'ssid2='+(isSplit?name2:name),'ssid5='+(isSplit?name5:name),'encryption='+enc,'split_enc='+(isSplitEnc?'1':'0'),'encryption2='+(isSplitEnc?enc2:enc),'encryption5='+(isSplitEnc?enc5:enc),'enabled='+(isGuest?(enabled.checked?'1':'0'):'keep'),'hidden='+(hiddenInput.checked?'1':'0'),'enable_2g='+(has2gHw?(b2?'1':'0'):'keep'),'enable_5g='+(has5gHw?(b5?'1':'0'):'keep')];
 			if (has6g) {
 				args.push('enable_6g=' + (b6 ? '1' : '0'));
@@ -1036,11 +1051,11 @@ const wifiMethods = {
 				const gDown=mbpsToKbps(guestDownInput.value)||'0', gUp=mbpsToKbps(guestUpInput.value)||'0';
 				args.push('guest_download='+gDown, 'guest_upload='+gUp);
 			}
-			return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(function(r){if(r.code)throw new Error(r.stderr||'Falha ao salvar Wi‑Fi');ui.hideModal();reloadSoon('Configuração do Wi‑Fi salva. Recarregando após reiniciar o rádio…',1500,false,true);}).catch(function(e){btn.disabled = false; btn.textContent = 'Salvar Wi‑Fi'; const msg=String(e&&e.message||e||'');if(reloadAfterExpectedDisconnect(msg,'Wi‑Fi reiniciando. Se a alteração foi aplicada, reconecte na rede nova e recarregue o painel…',2000))return;ui.addNotification(null,E('p',{},[msg]),'danger');});
-		},this)},['Salvar Wi‑Fi'])]));
-		ui.showModal((isGuest?'Editar rede visitante':'Editar rede principal'),rows);
+			return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar Wi‑Fi'));ui.hideModal();reloadSoon(_t('Configuração do Wi‑Fi salva. Recarregando após reiniciar o rádio…'),1500,false,true);}).catch(function(e){btn.disabled = false; btn.textContent = _t('Salvar Wi‑Fi'); const msg=String(e&&e.message||e||'');if(reloadAfterExpectedDisconnect(msg,_t('Wi‑Fi reiniciando. Se a alteração foi aplicada, reconecte na rede nova e recarregue o painel…'),2000))return;ui.addNotification(null,E('p',{},[msg]),'danger');});
+		},this)},[_t('Salvar Wi‑Fi')])]));
+		ui.showModal((isGuest?_t('Editar rede visitante'):_t('Editar rede principal')),rows);
 		if (window.innerWidth > 854 && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) ssid.focus();
-		if(isGuest){enabled.addEventListener('change',function(){const st=enabled.closest('.ex-device-config-block').querySelector('.ex-device-switch-state');if(st)st.textContent=enabled.checked?'Ligada':'Desligada';});}
+		if(isGuest){enabled.addEventListener('change',function(){const st=enabled.closest('.ex-device-config-block').querySelector('.ex-device-switch-state');if(st)st.textContent=enabled.checked?_t('Ligada'):_t('Desligada');});}
 	},
 	showManualChannelsModal: function() {
 		const cur = this.currentWifiChannels();
@@ -1048,18 +1063,18 @@ const wifiMethods = {
 		const has2gHw = wConf.has2g !== false;
 		const has5gHw = !!wConf.has5g;
 		const ch2Select = E('select', { class: 'cbi-input-select', style: 'width:100%' }, [
-			E('option', { value: 'auto' }, ['Automático Inteligente (1, 6 ou 11)']),
-			E('option', { value: '1' }, ['Canal 1 (2412 MHz — Recomendado / Sem sobreposição)']),
-			E('option', { value: '2' }, ['Canal 2 (2417 MHz — Sobreposição com canais 1 e 6)']),
-			E('option', { value: '3' }, ['Canal 3 (2422 MHz — Sobreposição com canais 1 e 6)']),
-			E('option', { value: '4' }, ['Canal 4 (2427 MHz — Sobreposição com canais 1 e 6)']),
-			E('option', { value: '5' }, ['Canal 5 (2432 MHz — Sobreposição com canais 1 e 6)']),
-			E('option', { value: '6' }, ['Canal 6 (2437 MHz — Recomendado / Sem sobreposição)']),
-			E('option', { value: '7' }, ['Canal 7 (2442 MHz — Sobreposição com canais 6 e 11)']),
-			E('option', { value: '8' }, ['Canal 8 (2447 MHz — Sobreposição com canais 6 e 11)']),
-			E('option', { value: '9' }, ['Canal 9 (2452 MHz — Sobreposição com canais 6 e 11)']),
-			E('option', { value: '10' }, ['Canal 10 (2457 MHz — Sobreposição com canais 6 e 11)']),
-			E('option', { value: '11' }, ['Canal 11 (2462 MHz — Recomendado / Sem sobreposição)'])
+			E('option', { value: 'auto' }, [_t('Automático Inteligente (1, 6 ou 11)')]),
+			E('option', { value: '1' }, [_t('Canal 1 (2412 MHz — Recomendado / Sem sobreposição)')]),
+			E('option', { value: '2' }, [_t('Canal 2 (2417 MHz — Sobreposição com canais 1 e 6)')]),
+			E('option', { value: '3' }, [_t('Canal 3 (2422 MHz — Sobreposição com canais 1 e 6)')]),
+			E('option', { value: '4' }, [_t('Canal 4 (2427 MHz — Sobreposição com canais 1 e 6)')]),
+			E('option', { value: '5' }, [_t('Canal 5 (2432 MHz — Sobreposição com canais 1 e 6)')]),
+			E('option', { value: '6' }, [_t('Canal 6 (2437 MHz — Recomendado / Sem sobreposição)')]),
+			E('option', { value: '7' }, [_t('Canal 7 (2442 MHz — Sobreposição com canais 6 e 11)')]),
+			E('option', { value: '8' }, [_t('Canal 8 (2447 MHz — Sobreposição com canais 6 e 11)')]),
+			E('option', { value: '9' }, [_t('Canal 9 (2452 MHz — Sobreposição com canais 6 e 11)')]),
+			E('option', { value: '10' }, [_t('Canal 10 (2457 MHz — Sobreposição com canais 6 e 11)')]),
+			E('option', { value: '11' }, [_t('Canal 11 (2462 MHz — Recomendado / Sem sobreposição)')])
 		]);
 		ch2Select.value = cur.two || 'auto';
 
@@ -1068,15 +1083,15 @@ const wifiMethods = {
 			const v = ch2Select.value;
 			if (v === '1' || v === '6' || v === '11') {
 				ch2Note.className = 'alert-message success';
-				ch2Note.textContent = '✅ Canal 100% limpo de sobreposição: padrão ouro da indústria para estabilidade de IoT (lâmpadas, tomadas, câmeras) e celulares.';
+				ch2Note.textContent = _t('✅ Canal 100% limpo de sobreposição: padrão ouro da indústria para estabilidade de IoT (lâmpadas, tomadas, câmeras) e celulares.');
 				ch2Note.style.display = 'block';
 			} else if (v === 'auto') {
 				ch2Note.className = 'alert-message success';
-				ch2Note.textContent = '✅ Modo Auto Inteligente: o roteador avaliará o espectro e operará estritamente nos canais 1, 6 ou 11 para eliminar sobreposições de vizinhos.';
+				ch2Note.textContent = _t('✅ Modo Auto Inteligente: o roteador avaliará o espectro e operará estritamente nos canais 1, 6 ou 11 para eliminar sobreposições de vizinhos.');
 				ch2Note.style.display = 'block';
 			} else {
 				ch2Note.className = 'alert-message warning';
-				ch2Note.textContent = '⚠️ Canal com sobreposição espectral: causa interferência adjacente (ACI) com vizinhos, aumentando perda de pacotes em dispositivos fracos. Prefira 1, 6 ou 11.';
+				ch2Note.textContent = _t('⚠️ Canal com sobreposição espectral: causa interferência adjacente (ACI) com vizinhos, aumentando perda de pacotes em dispositivos fracos. Prefira 1, 6 ou 11.');
 				ch2Note.style.display = 'block';
 			}
 		};
@@ -1085,55 +1100,55 @@ const wifiMethods = {
 
 		const has160Support = !!(this.capabilities && this.capabilities.hardware && this.capabilities.hardware.wifi_160_supported);
 		const unii1Label = has160Support
-			? 'UNII-1 — Livre de DFS / Recomendado (Suporta 80/160 MHz)'
-			: 'UNII-1 — Livre de DFS / Recomendado (Até 80 MHz)';
+			? _t('UNII-1 — Livre de DFS / Recomendado (Suporta 80/160 MHz)')
+			: _t('UNII-1 — Livre de DFS / Recomendado (Até 80 MHz)');
 		const ch36Desc = has160Support
-			? 'Canal 36 (5180 MHz — Recomendado / Âncora 160 MHz / Sem DFS)'
-			: 'Canal 36 (5180 MHz — Recomendado / Sem DFS / Até 80 MHz)';
+			? _t('Canal 36 (5180 MHz — Recomendado / Âncora 160 MHz / Sem DFS)')
+			: _t('Canal 36 (5180 MHz — Recomendado / Sem DFS / Até 80 MHz)');
 		const ch40Desc = has160Support
-			? 'Canal 40 (5200 MHz — Seguro / Compatível com 160 MHz)'
-			: 'Canal 40 (5200 MHz — Seguro / Sem DFS / Até 80 MHz)';
+			? _t('Canal 40 (5200 MHz — Seguro / Compatível com 160 MHz)')
+			: _t('Canal 40 (5200 MHz — Seguro / Sem DFS / Até 80 MHz)');
 		const ch44Desc = has160Support
-			? 'Canal 44 (5220 MHz — Seguro / Compatível com 160 MHz)'
-			: 'Canal 44 (5220 MHz — Seguro / Sem DFS / Até 80 MHz)';
+			? _t('Canal 44 (5220 MHz — Seguro / Compatível com 160 MHz)')
+			: _t('Canal 44 (5220 MHz — Seguro / Sem DFS / Até 80 MHz)');
 		const ch48Desc = has160Support
-			? 'Canal 48 (5240 MHz — Seguro / Compatível com 160 MHz)'
-			: 'Canal 48 (5240 MHz — Seguro / Sem DFS / Até 80 MHz)';
+			? _t('Canal 48 (5240 MHz — Seguro / Compatível com 160 MHz)')
+			: _t('Canal 48 (5240 MHz — Seguro / Sem DFS / Até 80 MHz)');
 
 		const ch5Select = E('select', { class: 'cbi-input-select', style: 'width:100%' }, [
-			E('option', { value: 'auto' }, ['Automático Inteligente (Sem DFS / Inicialização imediata)']),
+			E('option', { value: 'auto' }, [_t('Automático Inteligente (Sem DFS / Inicialização imediata)')]),
 			E('optgroup', { label: unii1Label }, [
 				E('option', { value: '36' }, [ch36Desc]),
 				E('option', { value: '40' }, [ch40Desc]),
 				E('option', { value: '44' }, [ch44Desc]),
 				E('option', { value: '48' }, [ch48Desc])
 			]),
-			E('optgroup', { label: 'UNII-3 — Livre de DFS & Alta Potência TX (Máx 80 MHz)' }, [
-				E('option', { value: '149' }, ['Canal 149 (5745 MHz — Recomendado / Maior Potência / Sem DFS)']),
-				E('option', { value: '153' }, ['Canal 153 (5765 MHz — Alta Potência / Sem DFS)']),
-				E('option', { value: '157' }, ['Canal 157 (5785 MHz — Alta Potência / Sem DFS)']),
-				E('option', { value: '161' }, ['Canal 161 (5805 MHz — Alta Potência / Sem DFS)']),
-				E('option', { value: '165' }, ['Canal 165 (5825 MHz — Alta Potência / Somente 20 MHz)'])
+			E('optgroup', { label: _t('UNII-3 — Livre de DFS & Alta Potência TX (Máx 80 MHz)') }, [
+				E('option', { value: '149' }, [_t('Canal 149 (5745 MHz — Recomendado / Maior Potência / Sem DFS)')]),
+				E('option', { value: '153' }, [_t('Canal 153 (5765 MHz — Alta Potência / Sem DFS)')]),
+				E('option', { value: '157' }, [_t('Canal 157 (5785 MHz — Alta Potência / Sem DFS)')]),
+				E('option', { value: '161' }, [_t('Canal 161 (5805 MHz — Alta Potência / Sem DFS)')]),
+				E('option', { value: '165' }, [_t('Canal 165 (5825 MHz — Alta Potência / Somente 20 MHz)')])
 			]),
-			E('optgroup', { label: 'Canais DFS — Espectro Limpo (Espera CAC de 60s)' }, [
-				E('option', { value: '52' }, [has160Support ? 'Canal 52 (5260 MHz — DFS Bloco 2A / Extensão 160 MHz)' : 'Canal 52 (5260 MHz — DFS Bloco 2A)']),
-				E('option', { value: '56' }, ['Canal 56 (5280 MHz — DFS Bloco 2A)']),
-				E('option', { value: '60' }, ['Canal 60 (5300 MHz — DFS Bloco 2A)']),
-				E('option', { value: '64' }, ['Canal 64 (5320 MHz — DFS Bloco 2A)']),
-				E('option', { value: '100' }, ['Canal 100 (5500 MHz — DFS Espectro Limpo)']),
-				E('option', { value: '104' }, ['Canal 104 (5520 MHz — DFS Espectro Limpo)']),
-				E('option', { value: '108' }, ['Canal 108 (5540 MHz — DFS Espectro Limpo)']),
-				E('option', { value: '112' }, ['Canal 112 (5560 MHz — DFS Espectro Limpo)']),
-				E('option', { value: '116' }, ['Canal 116 (5580 MHz — DFS Espectro Limpo)']),
-				E('option', { value: '132' }, ['Canal 132 (5660 MHz — DFS Espectro Limpo / Máx 80 MHz)']),
-				E('option', { value: '136' }, ['Canal 136 (5680 MHz — DFS Espectro Limpo / Máx 80 MHz)']),
-				E('option', { value: '140' }, ['Canal 140 (5700 MHz — DFS Espectro Limpo / Máx 80 MHz)']),
-				E('option', { value: '144' }, ['Canal 144 (5720 MHz — DFS Espectro Limpo / Máx 80 MHz)'])
+			E('optgroup', { label: _t('Canais DFS — Espectro Limpo (Espera CAC de 60s)') }, [
+				E('option', { value: '52' }, [has160Support ? _t('Canal 52 (5260 MHz — DFS Bloco 2A / Extensão 160 MHz)') : _t('Canal 52 (5260 MHz — DFS Bloco 2A)')]),
+				E('option', { value: '56' }, [_t('Canal 56 (5280 MHz — DFS Bloco 2A)')]),
+				E('option', { value: '60' }, [_t('Canal 60 (5300 MHz — DFS Bloco 2A)')]),
+				E('option', { value: '64' }, [_t('Canal 64 (5320 MHz — DFS Bloco 2A)')]),
+				E('option', { value: '100' }, [_t('Canal 100 (5500 MHz — DFS Espectro Limpo)')]),
+				E('option', { value: '104' }, [_t('Canal 104 (5520 MHz — DFS Espectro Limpo)')]),
+				E('option', { value: '108' }, [_t('Canal 108 (5540 MHz — DFS Espectro Limpo)')]),
+				E('option', { value: '112' }, [_t('Canal 112 (5560 MHz — DFS Espectro Limpo)')]),
+				E('option', { value: '116' }, [_t('Canal 116 (5580 MHz — DFS Espectro Limpo)')]),
+				E('option', { value: '132' }, [_t('Canal 132 (5660 MHz — DFS Espectro Limpo / Máx 80 MHz)')]),
+				E('option', { value: '136' }, [_t('Canal 136 (5680 MHz — DFS Espectro Limpo / Máx 80 MHz)')]),
+				E('option', { value: '140' }, [_t('Canal 140 (5700 MHz — DFS Espectro Limpo / Máx 80 MHz)')]),
+				E('option', { value: '144' }, [_t('Canal 144 (5720 MHz — DFS Espectro Limpo / Máx 80 MHz)')])
 			]),
-			E('optgroup', { label: '⚠️ TDWR — Radares Meteorológicos (EVITAR / 10 Minutos de Espera)' }, [
-				E('option', { value: '120' }, ['Canal 120 (5600 MHz — ⚠️ Radar TDWR / Espera obrigatória de 10 min)']),
-				E('option', { value: '124' }, ['Canal 124 (5620 MHz — ⚠️ Radar TDWR / Espera obrigatória de 10 min)']),
-				E('option', { value: '128' }, ['Canal 128 (5640 MHz — ⚠️ Radar TDWR / Espera obrigatória de 10 min)'])
+			E('optgroup', { label: _t('⚠️ TDWR — Radares Meteorológicos (EVITAR / 10 Minutos de Espera)') }, [
+				E('option', { value: '120' }, [_t('Canal 120 (5600 MHz — ⚠️ Radar TDWR / Espera obrigatória de 10 min)')]),
+				E('option', { value: '124' }, [_t('Canal 124 (5620 MHz — ⚠️ Radar TDWR / Espera obrigatória de 10 min)')]),
+				E('option', { value: '128' }, [_t('Canal 128 (5640 MHz — ⚠️ Radar TDWR / Espera obrigatória de 10 min)')])
 			])
 		]);
 		ch5Select.value = cur.five || 'auto';
@@ -1145,27 +1160,29 @@ const wifiMethods = {
 			const num = Number(ch5Select.value);
 			if (ch5Select.value === 'auto') {
 				ch5Note.className = 'alert-message success';
-				ch5Note.textContent = '✅ Modo Auto Inteligente: o roteador selecionará dinamicamente o melhor canal nas faixas UNII-1 e UNII-3, evitando completamente radares DFS (zero espera de CAC, sem quedas e total compatibilidade com Smart TVs e consoles).';
+				ch5Note.textContent = _t('✅ Modo Auto Inteligente: o roteador selecionará dinamicamente o melhor canal nas faixas UNII-1 e UNII-3, evitando completamente radares DFS (zero espera de CAC, sem quedas e total compatibilidade com Smart TVs e consoles).');
 				ch5Note.style.display = 'block';
 			} else if (num === 120 || num === 124 || num === 128) {
 				ch5Note.className = 'alert-message danger';
-				ch5Note.textContent = '⚠️ ALERTA TDWR: Os canais 120 a 128 são reservados para radares meteorológicos Doppler. Por exigência regulatória estrita da Anatel, o roteador deve aguardar 10 MINUTOS (600s) de silêncio absoluto (CAC) antes de ativar o Wi-Fi. Evite estes canais para não ficar sem rede 5 GHz após reinicializações!';
+				ch5Note.textContent = _t('⚠️ ALERTA TDWR: Os canais 120 a 128 são reservados para radares meteorológicos Doppler. Por exigência regulatória estrita da Anatel, o roteador deve aguardar 10 MINUTOS (600s) de silêncio absoluto (CAC) antes de ativar o Wi-Fi. Evite estes canais para não ficar sem rede 5 GHz após reinicializações!');
 				ch5Note.style.display = 'block';
 			} else if (is160Mode && num >= 132) {
 				ch5Note.className = 'alert-message warning';
-				ch5Note.textContent = 'ℹ️ O canal ' + ch5Select.value + ' opera em no máximo 80 MHz. A largura do 5 GHz será ajustada automaticamente para 80 MHz ao salvar para garantir estabilidade.';
+				ch5Note.textContent = _t('ℹ️ O canal %s opera em no máximo 80 MHz. A largura do 5 GHz será ajustada automaticamente para 80 MHz ao salvar para garantir estabilidade.').replace('%s', ch5Select.value);
 				ch5Note.style.display = 'block';
 			} else if ([52, 56, 60, 64, 100, 104, 108, 112, 116, 132, 136, 140, 144].indexOf(num) >= 0) {
 				ch5Note.className = 'alert-message info';
-				ch5Note.textContent = 'ℹ️ Canal DFS: Ao reiniciar ou aplicar, o roteador realiza 60 segundos de escuta inicial silenciosa (CAC) para checagem de radar antes de transmitir.';
+				ch5Note.textContent = _t('ℹ️ Canal DFS: Ao reiniciar ou aplicar, o roteador realiza 60 segundos de escuta inicial silenciosa (CAC) para checagem de radar antes de transmitir.');
 				ch5Note.style.display = 'block';
 			} else if ([36, 40, 44, 48].indexOf(num) >= 0) {
 				ch5Note.className = 'alert-message success';
-				ch5Note.textContent = '✅ Faixa UNII-1: 100% livre de DFS/radar (CAC = 0s, inicialização instantânea). ' + (has160Support ? 'Recomendado como âncora para 160 MHz.' : 'Recomendado para máxima estabilidade em 80 MHz.');
+				ch5Note.textContent = has160Support
+					? _t('✅ Faixa UNII-1: 100% livre de DFS/radar (CAC = 0s, inicialização instantânea). Recomendado como âncora para 160 MHz.')
+					: _t('✅ Faixa UNII-1: 100% livre de DFS/radar (CAC = 0s, inicialização instantânea). Recomendado para máxima estabilidade em 80 MHz.');
 				ch5Note.style.display = 'block';
 			} else if ([149, 153, 157, 161, 165].indexOf(num) >= 0) {
 				ch5Note.className = 'alert-message success';
-				ch5Note.textContent = '✅ Faixa UNII-3: 100% livre de DFS, permite potências de transmissão maiores (até 1W / 30 dBm) e opera na mesma faixa nativa do protocolo awdl0 da Apple (Canal 149), eliminando saltos de canal a cada 500 ms na linha MacBook. Opera em até 80 MHz.';
+				ch5Note.textContent = _t('✅ Faixa UNII-3: 100% livre de DFS, permite potências de transmissão maiores (até 1W / 30 dBm) e opera na mesma faixa nativa do protocolo awdl0 da Apple (Canal 149), eliminando saltos de canal a cada 500 ms na linha MacBook. Opera em até 80 MHz.');
 				ch5Note.style.display = 'block';
 			} else {
 				ch5Note.style.display = 'none';
@@ -1175,31 +1192,31 @@ const wifiMethods = {
 		updateCh5Note();
 
 		const ch5HelpText = has160Support
-			? 'Canais 36-48 e 149-165 não usam DFS (sem pausas por radar). Canais 36-48 e 100-128 suportam 160 MHz; canais 149-165 operam em até 80 MHz.'
-			: 'Canais 36-48 e 149-165 não usam DFS (sem pausas por radar). Este hardware opera com canais de até 80 MHz (VHT80) para máxima estabilidade.';
+			? _t('Canais 36-48 e 149-165 não usam DFS (sem pausas por radar). Canais 36-48 e 100-128 suportam 160 MHz; canais 149-165 operam em até 80 MHz.')
+			: _t('Canais 36-48 e 149-165 não usam DFS (sem pausas por radar). Este hardware opera com canais de até 80 MHz (VHT80) para máxima estabilidade.');
 
 		const macbookAwdlTip = E('div', { class: 'alert-message info', style: 'margin-top: 8px; font-size: 11.5px; line-height: 1.45; display: none;' }, [
 			E('div', { style: 'width: 100%;' }, [
-				E('strong', {}, ['🍎 Linha Apple MacBook (M1/M2/M3/M4/M5) — Canal 149 vs 160 MHz (awdl0): ']),
-				'No macOS, a interface oculta ',
+				E('strong', {}, [_t('🍎 Linha Apple MacBook (M1/M2/M3/M4/M5) — Canal 149 vs 160 MHz (awdl0): ')]),
+				_t('No macOS, a interface oculta '),
 				E('code', {}, ['awdl0']),
-				' opera fixa no ',
-				E('strong', {}, ['Canal 149 (5745 MHz)']),
-				' (mesmo desligando o AirDrop no Finder). Fora do Canal 149, o MacBook salta para o Canal 149 por ~60 ms a cada 0,5s, limitando o Download em ~350–400 Mbps. ',
+				_t(' opera fixa no '),
+				E('strong', {}, [_t('Canal 149 (5745 MHz)')]),
+				_t(' (mesmo desligando o AirDrop no Finder). Fora do Canal 149, o MacBook salta para o Canal 149 por ~60 ms a cada 0,5s, limitando o Download em ~350–400 Mbps. '),
 				E('br'),
 				'• ',
-				E('strong', {}, ['Canal 149 (80 MHz):']),
-				' Sincroniza com o ',
+				E('strong', {}, [_t('Canal 149 (80 MHz):')]),
+				_t(' Sincroniza com o '),
 				E('code', {}, ['awdl0']),
-				', zera os saltos de 500 ms (ping ~2.6 ms) e entrega ~660–740 Mbps mantendo AirDrop/Handoff ativos. ',
+				_t(', zera os saltos de 500 ms (ping ~2.6 ms) e entrega ~660–740 Mbps mantendo AirDrop/Handoff ativos. '),
 				E('br'),
 				'• ',
-				E('strong', {}, ['Canais 36–64 / 100–128 (160 MHz):']),
-				' Para atingir ~840+ Mbps no MacBook em 160 MHz, execute ',
+				E('strong', {}, [_t('Canais 36–64 / 100–128 (160 MHz):')]),
+				_t(' Para atingir ~840+ Mbps no MacBook em 160 MHz, execute '),
 				E('code', {}, ['sudo ifconfig awdl0 down']),
-				' no Terminal do Mac. Desligar o ',
+				_t(' no Terminal do Mac. Desligar o '),
 				E('code', {}, ['awdl0']),
-				' pausa temporariamente AirDrop, Copiar/Colar Universal com iPhone, Espelhamento do iPhone, Handoff e Sidecar (para religar: ',
+				_t(' pausa temporariamente AirDrop, Copiar/Colar Universal com iPhone, Espelhamento do iPhone, Handoff e Sidecar (para religar: '),
 				E('code', {}, ['sudo ifconfig awdl0 up']),
 				').'
 			])
@@ -1214,7 +1231,7 @@ const wifiMethods = {
 
 		const isEcoHw = this.isEconomicHardware ? this.isEconomicHardware(this.currentData) : false;
 		const ecoWifiTip = isEcoHw ? E('div', { class: 'alert-message info', style: 'margin-top: 6px; font-size: 11.5px; line-height: 1.4;' }, [
-			E('strong', {}, ['💡 ' + _t('Dica para CPU de 1 Núcleo / MIPS:') + ' ']),
+			E('strong', {}, [_t('💡 Dica para CPU de 1 Núcleo / MIPS: ')]),
 			_t('Em 2,4 GHz, manter a largura em 20 MHz (HT20) evita colisões de canal de 40 MHz que sobrecarregam a CPU com erros de CRC.')
 		]) : '';
 
@@ -1224,25 +1241,25 @@ const wifiMethods = {
 		let ch6Block = '';
 		if (has6gHw) {
 			ch6Select = E('select', { class: 'cbi-input-select', style: 'width:100%' }, [
-				E('option', { value: 'auto' }, ['Automático Inteligente (Canal PSC 37 — Âncora 320/160 MHz)']),
-				E('optgroup', { label: 'Canais PSC — Anatel UNII-5 (5925–6425 MHz — Padrão Brasil / Sem Radar)' }, [
-					E('option', { value: '37' }, ['Canal 37 (6135 MHz — Padrão Ouro / Centro 1º Bloco 320 MHz / PSC)']),
-					E('option', { value: '5' }, ['Canal 5 (5975 MHz — PSC / UNII-5)']),
-					E('option', { value: '21' }, ['Canal 21 (6055 MHz — PSC / UNII-5)']),
-					E('option', { value: '53' }, ['Canal 53 (6215 MHz — PSC / UNII-5)']),
-					E('option', { value: '69' }, ['Canal 69 (6295 MHz — PSC / UNII-5)']),
-					E('option', { value: '85' }, ['Canal 85 (6375 MHz — PSC / UNII-5)'])
+				E('option', { value: 'auto' }, [_t('Automático Inteligente (Canal PSC 37 — Âncora 320/160 MHz)')]),
+				E('optgroup', { label: _t('Canais PSC — Anatel UNII-5 (5925–6425 MHz — Padrão Brasil / Sem Radar)') }, [
+					E('option', { value: '37' }, [_t('Canal 37 (6135 MHz — Padrão Ouro / Centro 1º Bloco 320 MHz / PSC)')]),
+					E('option', { value: '5' }, [_t('Canal 5 (5975 MHz — PSC / UNII-5)')]),
+					E('option', { value: '21' }, [_t('Canal 21 (6055 MHz — PSC / UNII-5)')]),
+					E('option', { value: '53' }, [_t('Canal 53 (6215 MHz — PSC / UNII-5)')]),
+					E('option', { value: '69' }, [_t('Canal 69 (6295 MHz — PSC / UNII-5)')]),
+					E('option', { value: '85' }, [_t('Canal 85 (6375 MHz — PSC / UNII-5)')])
 				]),
-				E('optgroup', { label: 'Canais PSC — UNII-6 / UNII-7 / UNII-8 (Internacional / FCC)' }, [
-					E('option', { value: '101' }, ['Canal 101 (6455 MHz — PSC / UNII-6)']),
-					E('option', { value: '117' }, ['Canal 117 (6535 MHz — PSC / UNII-7)']),
-					E('option', { value: '133' }, ['Canal 133 (6615 MHz — PSC / UNII-7)']),
-					E('option', { value: '149' }, ['Canal 149 (6695 MHz — PSC / UNII-7)']),
-					E('option', { value: '165' }, ['Canal 165 (6775 MHz — PSC / UNII-7)']),
-					E('option', { value: '181' }, ['Canal 181 (6855 MHz — PSC / UNII-7)']),
-					E('option', { value: '197' }, ['Canal 197 (6935 MHz — PSC / UNII-8)']),
-					E('option', { value: '213' }, ['Canal 213 (7015 MHz — PSC / UNII-8)']),
-					E('option', { value: '229' }, ['Canal 229 (7095 MHz — PSC / UNII-8)'])
+				E('optgroup', { label: _t('Canais PSC — UNII-6 / UNII-7 / UNII-8 (Internacional / FCC)') }, [
+					E('option', { value: '101' }, [_t('Canal 101 (6455 MHz — PSC / UNII-6)')]),
+					E('option', { value: '117' }, [_t('Canal 117 (6535 MHz — PSC / UNII-7)')]),
+					E('option', { value: '133' }, [_t('Canal 133 (6615 MHz — PSC / UNII-7)')]),
+					E('option', { value: '149' }, [_t('Canal 149 (6695 MHz — PSC / UNII-7)')]),
+					E('option', { value: '165' }, [_t('Canal 165 (6775 MHz — PSC / UNII-7)')]),
+					E('option', { value: '181' }, [_t('Canal 181 (6855 MHz — PSC / UNII-7)')]),
+					E('option', { value: '197' }, [_t('Canal 197 (6935 MHz — PSC / UNII-8)')]),
+					E('option', { value: '213' }, [_t('Canal 213 (7015 MHz — PSC / UNII-8)')]),
+					E('option', { value: '229' }, [_t('Canal 229 (7095 MHz — PSC / UNII-8)')])
 				])
 			]);
 			ch6Select.value = cur.six || 'auto';
@@ -1252,15 +1269,15 @@ const wifiMethods = {
 				const v = ch6Select.value;
 				if (v === '37' || v === 'auto') {
 					ch6Note.className = 'alert-message success';
-					ch6Note.textContent = '✅ Canal PSC 37 (Padrão Ouro): Centro exato do 1º bloco de 320 MHz (320-1) e 160 MHz na faixa UNII-5 Anatel. Dispositivos Apple (iPhone 15 Pro/16/16 Pro, Macs M-series) e Android descobrem a rede imediatamente através de quadros FILS Discovery (20 ms) e RNR nos 2,4/5 GHz.';
+					ch6Note.textContent = _t('✅ Canal PSC 37 (Padrão Ouro): Centro exato do 1º bloco de 320 MHz (320-1) e 160 MHz na faixa UNII-5 Anatel. Dispositivos Apple (iPhone 15 Pro/16/16 Pro, Macs M-series) e Android descobrem a rede imediatamente através de quadros FILS Discovery (20 ms) e RNR nos 2,4/5 GHz.');
 					ch6Note.style.display = 'block';
 				} else if ([5, 21, 53, 69, 85].indexOf(Number(v)) >= 0) {
 					ch6Note.className = 'alert-message success';
-					ch6Note.textContent = '✅ Canal PSC Homologado (Anatel UNII-5): Canal de varredura preferencial com transmissão periódica de Reduced Neighbor Report (RNR) nas outras frequências para rápida associação sem consumo de bateria.';
+					ch6Note.textContent = _t('✅ Canal PSC Homologado (Anatel UNII-5): Canal de varredura preferencial com transmissão periódica de Reduced Neighbor Report (RNR) nas outras frequências para rápida associação sem consumo de bateria.');
 					ch6Note.style.display = 'block';
 				} else {
 					ch6Note.className = 'alert-message info';
-					ch6Note.textContent = 'ℹ️ Faixas UNII-6 a UNII-8 (Canais 97–233): Disponíveis em regulamentações internacionais (FCC). Se os seus aparelhos foram homologados fora do Brasil ou suportam espectro estendido, funcionarão normalmente.';
+					ch6Note.textContent = _t('ℹ️ Faixas UNII-6 a UNII-8 (Canais 97–233): Disponíveis em regulamentações internacionais (FCC). Se os seus aparelhos foram homologados fora do Brasil ou suportam espectro estendido, funcionarão normalmente.');
 					ch6Note.style.display = 'block';
 				}
 			};
@@ -1268,11 +1285,11 @@ const wifiMethods = {
 			updateCh6Note();
 
 			ch6Block = E('label', { class: 'ex-device-config-block' }, [
-				E('strong', {}, ['Canal 6 GHz (Wi-Fi 6E / Wi-Fi 7)']),
+				E('strong', {}, [_t('Canal 6 GHz (Wi-Fi 6E / Wi-Fi 7)')]),
 				ch6Select,
 				ch6Note,
 				E('small', { class: 'ex-muted' }, [
-					'A banda de 6 GHz opera com canais PSC (Preferred Scanning Channels) a cada 80 MHz para descoberta instantânea sem varredura lenta. WPA3-SAE obrigatório.'
+					_t('A banda de 6 GHz opera com canais PSC (Preferred Scanning Channels) a cada 80 MHz para descoberta instantânea sem varredura lenta. WPA3-SAE obrigatório.')
 				])
 			]);
 		}
@@ -1280,16 +1297,16 @@ const wifiMethods = {
 		const rows = [];
 		if (has2gHw) {
 			rows.push(E('label', { class: 'ex-device-config-block' }, [
-				E('strong', {}, ['Canal 2,4 GHz']),
+				E('strong', {}, [_t('Canal 2,4 GHz')]),
 				ch2Select,
 				ch2Note,
 				ecoWifiTip,
-				E('small', { class: 'ex-muted' }, ['Canais 1, 6 e 11 são os únicos sem sobreposição no 2,4 GHz. O ARK aplica supressão anti-11b e BSS Coloring para estabilidade de IoT e celulares.'])
+				E('small', { class: 'ex-muted' }, [_t('Canais 1, 6 e 11 são os únicos sem sobreposição no 2,4 GHz. O ARK aplica supressão anti-11b e BSS Coloring para estabilidade de IoT e celulares.')])
 			]));
 		}
 		if (has5gHw) {
 			rows.push(E('label', { class: 'ex-device-config-block' }, [
-				E('strong', {}, ['Canal 5 GHz']),
+				E('strong', {}, [_t('Canal 5 GHz')]),
 				ch5Select,
 				ch5Note,
 				macbookAwdlTip,
@@ -1299,33 +1316,33 @@ const wifiMethods = {
 		if (has6gHw && ch6Block) {
 			rows.push(ch6Block);
 		}
-		rows.push(E('p', { class: 'alert-message warning' }, ['Ao aplicar, os rádios Wi‑Fi reiniciarão no novo canal selecionado.']));
+		rows.push(E('p', { class: 'alert-message warning' }, [_t('Ao aplicar, os rádios Wi‑Fi reiniciarão no novo canal selecionado.')]));
 		rows.push(E('div', { class: 'right' }, [
-			E('button', { class: 'btn cbi-button cbi-button-neutral', 'click': closeModal }, ['Cancelar']),
+			E('button', { class: 'btn cbi-button cbi-button-neutral', 'click': closeModal }, [_t('Cancelar')]),
 			' ',
 			E('button', { class: 'btn cbi-button cbi-button-positive', 'click': L.bind(function(ev) {
 				const btn = ev.currentTarget;
 				btn.disabled = true;
-				btn.textContent = 'Aplicando canais…';
+				btn.textContent = _t('Aplicando canais…');
 				const cmdArgs = ['channels', 'set', has2gHw ? ch2Select.value : '', has5gHw ? ch5Select.value : ''];
 				if (has6gHw && ch6Select) {
 					cmdArgs.push(ch6Select.value);
 				}
 				return fs.exec('/usr/sbin/equipe-dashboard-control', cmdArgs).then(function(r) {
-					if (r.code) throw new Error(r.stderr || 'Falha ao aplicar os canais');
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao aplicar os canais'));
 					ui.hideModal();
-					reloadSoon('Novos canais Wi-Fi aplicados. Recarregando…', 1500);
+					reloadSoon(_t('Novos canais Wi-Fi aplicados. Recarregando…'), 1500);
 				}).catch(function(e) {
 					btn.disabled = false;
-					btn.textContent = 'Aplicar canais';
+					btn.textContent = _t('Aplicar canais');
 					ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
 				});
-			}, this) }, ['Aplicar canais'])
+			}, this) }, [_t('Aplicar canais')])
 		]));
-		ui.showModal('Escolher canais Wi‑Fi manualmente', rows);
+		ui.showModal(_t('Escolher canais Wi‑Fi manualmente'), rows);
 	},
 	analyzeChannels: function(button) {
-		const apply=document.getElementById('ex-apply-channels'); button.disabled=true; if(apply)apply.disabled=true; button.textContent='Analisando…'; text('ex-scan-result','O Wi‑Fi permanece ativo durante a análise.');
+		const apply=document.getElementById('ex-apply-channels'); button.disabled=true; if(apply)apply.disabled=true; button.textContent=_t('Analisando…'); text('ex-scan-result',_t('O Wi‑Fi permanece ativo durante a análise.'));
 		const topology=(this.currentData&&this.currentData.wifiTopology)||wifiTopology({});
 		const wCfgScan = wifiConfig(this.currentData && this.currentData.wireless || {});
 		const has2gHw = wCfgScan.has2g !== false;
@@ -1351,105 +1368,108 @@ const wifiMethods = {
 			this.recommendedChannels={two:String(best2),five:String(best5),alreadyApplied:already};
 			let scanMsg = '';
 			if (has2gHw && has5gHw) {
-				scanMsg = 'Encontradas '+a.length+' redes em 2,4 GHz e '+b.length+' em 5 GHz. Sugestão: canal '+best2+' no 2,4 GHz e '+best5+' no 5 GHz. ';
+				scanMsg = _t('Encontradas %s redes em 2,4 GHz e %s em 5 GHz. Sugestão: canal %s no 2,4 GHz e %s no 5 GHz. ')
+					.replace('%s', a.length).replace('%s', b.length).replace('%s', best2).replace('%s', best5);
 			} else if (has2gHw) {
-				scanMsg = 'Encontradas '+a.length+' redes em 2,4 GHz. Sugestão: canal '+best2+' no 2,4 GHz. ';
+				scanMsg = _t('Encontradas %s redes em 2,4 GHz. Sugestão: canal %s no 2,4 GHz. ')
+					.replace('%s', a.length).replace('%s', best2);
 			} else {
-				scanMsg = 'Encontradas '+b.length+' redes em 5 GHz. Sugestão: canal '+best5+' no 5 GHz. ';
+				scanMsg = _t('Encontradas %s redes em 5 GHz. Sugestão: canal %s no 5 GHz. ')
+					.replace('%s', b.length).replace('%s', best5);
 			}
-			text('ex-scan-result', scanMsg + (already?'Esses canais já estão em uso; nenhuma alteração é necessária.':'Nenhuma alteração foi feita.'));
+			text('ex-scan-result', scanMsg + (already ? _t('Esses canais já estão em uso; nenhuma alteração é necessária.') : _t('Nenhuma alteração foi feita.')));
 			const btnLabel = (has2gHw && has5gHw) ? (best2+' / '+best5) : (best2 || best5);
-			if(apply){apply.disabled=already;apply.textContent=already?'Sugestão já aplicada':'Aplicar sugestão: '+btnLabel;}
-		},this)).catch(function(e){text('ex-scan-result','Não foi possível concluir: '+e.message);}).finally(function(){button.disabled=false;button.textContent='Analisar canais agora';});
+			if(apply){apply.disabled=already;apply.textContent=already?_t('Sugestão já aplicada'):_t('Aplicar sugestão: %s').replace('%s', btnLabel);}
+		},this)).catch(function(e){text('ex-scan-result',_t('Não foi possível concluir: %s').replace('%s', e.message));}).finally(function(){button.disabled=false;button.textContent=_t('Analisar canais agora');});
 	},
 	toggleAutoChannels: function(toggle) {
 		const w=wifiConfig(this.currentData.wireless), isAuto=(!w.has2g || String(w.r0.channel||'auto')==='auto')&&(!w.has5g || String(w.r1.channel||'auto')==='auto');
 		toggle.checked=isAuto;
 		if(isAuto){
-			if(!this.recommendedChannels){ui.addNotification(null,E('p',{},['Para desligar o automático, analise os canais primeiro. Depois, desligue esta chave ou use “Aplicar sugestão”.']));return;}
+			if(!this.recommendedChannels){ui.addNotification(null,E('p',{},[_t('Para desligar o automático, analise os canais primeiro. Depois, desligue esta chave ou use “Aplicar sugestão”.')]));return;}
 			this.changeChannels('fixed');
 		}else this.changeChannels('auto');
 	},
 	changeChannels: function(mode) {
 		const suggested=this.recommendedChannels, fixed=mode==='fixed', w=wifiConfig(this.currentData && this.currentData.wireless || {});
 		const has2gHw = w.has2g !== false, has5gHw = !!w.has5g;
-		if(fixed&&!suggested){ui.addNotification(null,E('p',{},['Execute a análise de canais antes de aplicar uma sugestão.']));return;}
-		if(fixed&&suggested.alreadyApplied){ui.addNotification(null,E('p',{},['Os canais sugeridos já estão aplicados. Nenhuma alteração foi feita.']));return;}
+		if(fixed&&!suggested){ui.addNotification(null,E('p',{},[_t('Execute a análise de canais antes de aplicar uma sugestão.')]));return;}
+		if(fixed&&suggested.alreadyApplied){ui.addNotification(null,E('p',{},[_t('Os canais sugeridos já estão aplicados. Nenhuma alteração foi feita.')]));return;}
 		let fixedDesc = '';
 		if (fixed) {
-			if (has2gHw && has5gHw) fixedDesc = 'Fixar canal '+suggested.two+' no 2,4 GHz e '+suggested.five+' no 5 GHz?';
-			else if (has2gHw) fixedDesc = 'Fixar canal '+suggested.two+' no 2,4 GHz?';
-			else fixedDesc = 'Fixar canal '+suggested.five+' no 5 GHz?';
+			if (has2gHw && has5gHw) fixedDesc = _t('Fixar canal %s no 2,4 GHz e %s no 5 GHz?').replace('%s', suggested.two).replace('%s', suggested.five);
+			else if (has2gHw) fixedDesc = _t('Fixar canal %s no 2,4 GHz?').replace('%s', suggested.two);
+			else fixedDesc = _t('Fixar canal %s no 5 GHz?').replace('%s', suggested.five);
 		}
 		const autoDesc = (has2gHw && has5gHw)
-			? 'Ativar o Modo Auto Inteligente nas duas bandas? O roteador selecionará os melhores canais limpos (1, 6 ou 11 no 2,4 GHz, faixas livres de radares DFS no 5 GHz e Canal PSC 37 no 6 GHz se disponível, para máxima compatibilidade e sem quedas).'
+			? _t('Ativar o Modo Auto Inteligente nas duas bandas? O roteador selecionará os melhores canais limpos (1, 6 ou 11 no 2,4 GHz, faixas livres de radares DFS no 5 GHz e Canal PSC 37 no 6 GHz se disponível, para máxima compatibilidade e sem quedas).')
 			: (has2gHw
-				? 'Ativar o Modo Auto Inteligente no 2,4 GHz? O roteador selecionará o melhor canal limpo (1, 6 ou 11) sem sobreposição.'
-				: 'Ativar o Modo Auto Inteligente no 5 GHz? O roteador selecionará os melhores canais limpos livres de radares DFS.');
+				? _t('Ativar o Modo Auto Inteligente no 2,4 GHz? O roteador selecionará o melhor canal limpo (1, 6 ou 11) sem sobreposição.')
+				: _t('Ativar o Modo Auto Inteligente no 5 GHz? O roteador selecionará os melhores canais limpos livres de radares DFS.'));
 		const description=fixed?fixedDesc:autoDesc;
-		ui.showModal(fixed?'Aplicar canais sugeridos':'Ativar Seleção Automática Inteligente',[
+		ui.showModal(fixed?_t('Aplicar canais sugeridos'):_t('Ativar Seleção Automática Inteligente'),[
 			E('p',{},[description]),
-			E('p',{class:'alert-message warning'},['A alteração reiniciará o Wi‑Fi e desconectará temporariamente os aparelhos conectados.']),
-			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){const args=['channels',mode];if(fixed)args.push(has2gHw?(suggested.two||''):'',has5gHw?(suggested.five||''):'');return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(function(r){if(r.code)throw new Error(r.stderr||'Falha ao aplicar os canais');ui.hideModal();reloadSoon(fixed?'Canais sugeridos salvos. Recarregando após reiniciar o Wi‑Fi…':'Modo Auto Inteligente ativado. Recarregando após reiniciar o Wi‑Fi…',1500);}).catch(L.bind(function(e){if(reloadAfterExpectedDisconnect(e,fixed?'Canais enviados. O Wi‑Fi está reiniciando; recarregando o painel…':'Modo automático enviado. O Wi‑Fi está reiniciando; recarregando o painel…',2000))return;this.updateWifi(this.currentData);ui.addNotification(null,E('p',{},[e.message]));},this));},this)},[fixed?'Confirmar e aplicar':'Confirmar modo automático'])])
+			E('p',{class:'alert-message warning'},[_t('A alteração reiniciará o Wi‑Fi e desconectará temporariamente os aparelhos conectados.')]),
+			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){const args=['channels',mode];if(fixed)args.push(has2gHw?(suggested.two||''):'',has5gHw?(suggested.five||''):'');return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao aplicar os canais'));ui.hideModal();reloadSoon(fixed?_t('Canais sugeridos salvos. Recarregando após reiniciar o Wi‑Fi…'):_t('Modo Auto Inteligente ativado. Recarregando após reiniciar o Wi‑Fi…'),1500);}).catch(L.bind(function(e){if(reloadAfterExpectedDisconnect(e,fixed?_t('Canais enviados. O Wi‑Fi está reiniciando; recarregando o painel…'):_t('Modo automático enviado. O Wi‑Fi está reiniciando; recarregando o painel…'),2000))return;this.updateWifi(this.currentData);ui.addNotification(null,E('p',{},[e.message]));},this));},this)},[fixed?_t('Confirmar e aplicar'):_t('Confirmar modo automático')])])
 		]);
 	},
 	optimizeIot: function() {
-		ui.showModal('Otimização IoT (Casa Inteligente)', [
+		ui.showModal(_t('Otimização IoT (Casa Inteligente)'), [
 			E('p', { class: 'alert-message info' }, [
-				'A otimização IoT elimina a necessidade de manutenção de taxas muito antigas (1 Mbps a 2 Mbps - padrão 802.11b) na rede de 2.4 GHz, forçando uma base mais rápida e eficiente.'
+				_t('A otimização IoT elimina a necessidade de manutenção de taxas muito antigas (1 Mbps a 2 Mbps - padrão 802.11b) na rede de 2.4 GHz, forçando uma base mais rápida e eficiente.')
 			]),
 			E('ul', { style: 'margin-left: 20px;' }, [
-				E('li', {}, ['Libera até 40% a mais de tempo de antena (airtime).']),
-				E('li', {}, ['Aumenta a estabilidade geral da rede Wi-Fi.']),
-				E('li', {}, ['Não afeta dispositivos modernos ou a maioria esmagadora de equipamentos Casa Inteligente (que usam o padrão "G" ou "N").'])
+				E('li', {}, [_t('Libera até 40% a mais de tempo de antena (airtime).')]),
+				E('li', {}, [_t('Aumenta a estabilidade geral da rede Wi-Fi.')]),
+				E('li', {}, [_t('Não afeta dispositivos modernos ou a maioria esmagadora de equipamentos Casa Inteligente (que usam o padrão "G" ou "N").')])
 			]),
 			E('div', { class: 'right', style: 'margin-top: 15px;' }, [
-				E('button', { class: 'btn cbi-button cbi-button-neutral', 'click': ui.hideModal }, ['Cancelar']),
+				E('button', { class: 'btn cbi-button cbi-button-neutral', 'click': ui.hideModal }, [_t('Cancelar')]),
 				' ',
 				E('button', { class: 'btn cbi-button cbi-button-positive', 'click': L.bind(function(ev) {
 					const btn = ev.currentTarget;
 					btn.disabled = true;
-					btn.textContent = 'Aplicando...';
+					btn.textContent = _t('Aplicando...');
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-iot-optimize']).then(function(r) {
-						if (r.code) throw new Error(r.stderr || 'Falha ao aplicar otimização IoT');
+						if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao aplicar otimização IoT'));
 						ui.hideModal();
-						ui.addNotification(null, E('p', {}, ['Otimização IoT aplicada com sucesso! Seu Wi-Fi de 2.4 GHz agora roda com maior eficiência no ar.']), 'info');
+						ui.addNotification(null, E('p', {}, [_t('Otimização IoT aplicada com sucesso! Seu Wi-Fi de 2.4 GHz agora roda com maior eficiência no ar.')]), 'info');
 					}).catch(function(e) {
 						btn.disabled = false;
-						btn.textContent = 'Aplicar otimização';
+						btn.textContent = _t('Aplicar otimização');
 						ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
 					});
-				}, this) }, ['Aplicar otimização'])
+				}, this) }, [_t('Aplicar otimização')])
 			])
 		]);
 	},
 	optimizeDfs: function() {
-		ui.showModal('Otimização de Quedas (Radar DFS)', [
+		ui.showModal(_t('Otimização de Quedas (Radar DFS)'), [
 			E('p', { class: 'alert-message info' }, [
-				'Ativa o protocolo "802.11h CSA (Channel Switch Announcement)" na rede 5 GHz. Se o roteador detectar um radar meteorológico, em vez de derrubar sua rede abruptamente, ele anunciará aos dispositivos para mudarem de canal sem desconectar.'
+				_t('Ativa o protocolo "802.11h CSA (Channel Switch Announcement)" na rede 5 GHz. Se o roteador detectar um radar meteorológico, em vez de derrubar sua rede abruptamente, ele anunciará aos dispositivos para mudarem de canal sem desconectar.')
 			]),
 			E('ul', { style: 'margin-left: 20px;' }, [
-				E('li', {}, ['Mantém chamadas, jogos e downloads ativos mesmo durante mudança forçada de canal.']),
-				E('li', {}, ['Aumenta substancialmente a estabilidade em canais DFS (52 ao 144).']),
-				E('li', {}, ['Compatível com qualquer celular ou placa de rede dos últimos 10 anos.'])
+				E('li', {}, [_t('Mantém chamadas, jogos e downloads ativos mesmo durante mudança forçada de canal.')]),
+				E('li', {}, [_t('Aumenta substancialmente a estabilidade em canais DFS (52 ao 144).')]),
+				E('li', {}, [_t('Compatível com qualquer celular ou placa de rede dos últimos 10 anos.')])
 			]),
 			E('div', { class: 'right', style: 'margin-top: 15px;' }, [
-				E('button', { class: 'btn cbi-button cbi-button-neutral', 'click': ui.hideModal }, ['Cancelar']),
+				E('button', { class: 'btn cbi-button cbi-button-neutral', 'click': ui.hideModal }, [_t('Cancelar')]),
 				' ',
 				E('button', { class: 'btn cbi-button cbi-button-positive', 'click': L.bind(function(ev) {
 					const btn = ev.currentTarget;
 					btn.disabled = true;
-					btn.textContent = 'Aplicando...';
+					btn.textContent = _t('Aplicando...');
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-dfs-optimize']).then(function(r) {
-						if (r.code) throw new Error(r.stderr || 'Falha ao aplicar otimização DFS');
+						if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao aplicar otimização DFS'));
 						ui.hideModal();
-						ui.addNotification(null, E('p', {}, ['Protocolo 802.11h CSA ativado com sucesso no 5 GHz! Sua rede agora fará transição inteligente em caso de radares.']), 'info');
+						ui.addNotification(null, E('p', {}, [_t('Protocolo 802.11h CSA ativado com sucesso no 5 GHz! Sua rede agora fará transição inteligente em caso de radares.')]), 'info');
 					}).catch(function(e) {
 						btn.disabled = false;
-						btn.textContent = 'Aplicar otimização';
+						btn.textContent = _t('Aplicar otimização');
 						ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
 					});
-				}, this) }, ['Ativar Protocolo'])
+				}, this) }, [_t('Ativar Protocolo')])
 			])
 		]);
 	},
@@ -1486,21 +1506,21 @@ const wifiMethods = {
 			return s;
 		};
 		const label40 = rt2.noscanActive
-			? '40 MHz — mais rápido, mais interferência (Trava noscan=1 ativa)'
-			: '40 MHz — mais rápido, mais interferência (Ativará trava noscan=1)';
+			? _t('40 MHz — mais rápido, mais interferência (Trava noscan=1 ativa)')
+			: _t('40 MHz — mais rápido, mais interferência (Ativará trava noscan=1)');
 		const w2 = select(rt2.selectedWidth2g, [
-			['20', '20 MHz — mais alcance/estabilidade (Recomendado)'],
+			['20', _t('20 MHz — mais alcance/estabilidade (Recomendado)')],
 			['40', label40]
 		]);
 		const w2Note = E('div', { class: 'alert-message info', style: 'margin-top: 8px; font-size: 12px; line-height: 1.4; display: none;' });
 		const updateW2Note = function() {
 			if (w2.value === '40') {
 				w2Note.className = 'alert-message warning';
-				w2Note.textContent = '⚠️ Em 40 MHz, o ARK aplica trava real contra queda por interferência (noscan=1 / ht_coex=0), impedindo que iPhones derrubem a rede para 20 MHz. Contudo, em locais com muitos vizinhos ou Bluetooth, 40 MHz no 2,4 GHz pode gerar colisões de canal e instabilidade em dispositivos Casa Inteligente (IoT).';
+				w2Note.textContent = _t('⚠️ Em 40 MHz, o ARK aplica trava real contra queda por interferência (noscan=1 / ht_coex=0), impedindo que iPhones derrubem a rede para 20 MHz. Contudo, em locais com muitos vizinhos ou Bluetooth, 40 MHz no 2,4 GHz pode gerar colisões de canal e instabilidade em dispositivos Casa Inteligente (IoT).');
 				w2Note.style.display = 'block';
 			} else {
 				w2Note.className = 'alert-message success';
-				w2Note.textContent = '✅ 20 MHz (HT20): Padrão ouro de estabilidade e alcance no 2,4 GHz. Opera sem sobreposição nos canais 1, 6 ou 11 e garante 100% de compatibilidade com IoT e Bluetooth.';
+				w2Note.textContent = _t('✅ 20 MHz (HT20): Padrão ouro de estabilidade e alcance no 2,4 GHz. Opera sem sobreposição nos canais 1, 6 ou 11 e garante 100% de compatibilidade com IoT e Bluetooth.');
 				w2Note.style.display = 'block';
 			}
 		};
@@ -1519,9 +1539,9 @@ const wifiMethods = {
 		const has320 = !!(hw.wifi_320_supported || (hw.wifi && (hw.wifi.wifi_320 || hw.wifi.wifi_be)) || hw.wifi_be_supported || curWidth6 === '320' || curHt6.indexOf('320') >= 0 || has6g);
 
 		// 5 GHz: No padrão IEEE 802.11, 5 GHz suporta no máximo 160 MHz (320 MHz existe apenas em 6 GHz)
-		const items5 = [['80', '80 MHz — mais compatível/estável']];
+		const items5 = [['80', _t('80 MHz — mais compatível/estável')]];
 		if (has160) {
-			items5.push(['160', '160 MHz — velocidade máxima perto do roteador']);
+			items5.push(['160', _t('160 MHz — velocidade máxima perto do roteador')]);
 		}
 		const curWidth5 = widthFrom(radio5.htmode);
 		const default5 = (has160 && curWidth5 === '160') ? '160' : '80';
@@ -1531,15 +1551,15 @@ const wifiMethods = {
 			if (w5.value === '160') {
 				if (curCh5 >= 132) {
 					w5Note.className = 'alert-message warning';
-					w5Note.textContent = '⚠️ 160 MHz (HE160 / VHT160): Dobra a largura de banda para velocidade máxima a curta distância. Como o Canal ' + curCh5 + ' suporta até 80 MHz, o rádio será comutado automaticamente para o Canal 36 para total estabilidade.';
+					w5Note.textContent = _t('⚠️ 160 MHz (HE160 / VHT160): Dobra a largura de banda para velocidade máxima a curta distância. Como o Canal %s suporta até 80 MHz, o rádio será comutado automaticamente para o Canal 36 para total estabilidade.').replace('%s', curCh5);
 				} else {
 					w5Note.className = 'alert-message warning';
-					w5Note.textContent = '⚡ 160 MHz (HE160 / VHT160): Largura dupla para velocidade máxima a curta distância. Ocupa 8 canais contínuos (36–64 ou 100–128), podendo sofrer maior atenuação através de paredes ou acionar varredura de radar (DFS).';
+					w5Note.textContent = _t('⚡ 160 MHz (HE160 / VHT160): Largura dupla para velocidade máxima a curta distância. Ocupa 8 canais contínuos (36–64 ou 100–128), podendo sofrer maior atenuação através de paredes ou acionar varredura de radar (DFS).');
 				}
 				w5Note.style.display = 'block';
 			} else {
 				w5Note.className = 'alert-message success';
-				w5Note.textContent = '✅ 80 MHz (HE80 / VHT80): Padrão recomendado de alta velocidade e estabilidade no 5 GHz. Entrega desempenho Gigabit real com excelente penetração de sinal e compatibilidade total com todos os canais (36–64 e 149–165) sem quedas por radar DFS.';
+				w5Note.textContent = _t('✅ 80 MHz (HE80 / VHT80): Padrão recomendado de alta velocidade e estabilidade no 5 GHz. Entrega desempenho Gigabit real com excelente penetração de sinal e compatibilidade total com todos os canais (36–64 e 149–165) sem quedas por radar DFS.');
 				w5Note.style.display = 'block';
 			}
 		};
@@ -1552,9 +1572,9 @@ const wifiMethods = {
 		let airBadge6 = null;
 		if (has6g) {
 			const items6 = [
-				['80', '80 MHz — mais compatível'],
-				['160', '160 MHz — ultra velocidade'],
-				['320', '320 MHz — taxa extrema de dados (Wi-Fi 7)']
+				['80', _t('80 MHz — mais compatível')],
+				['160', _t('160 MHz — ultra velocidade')],
+				['320', _t('320 MHz — taxa extrema de dados (Wi-Fi 7)')]
 			];
 			const default6 = (curWidth6 === '320') ? '320' : ((curWidth6 === '160') ? '160' : (has320 ? '320' : '160'));
 			w6 = select(curWidth6 || default6, items6);
@@ -1563,13 +1583,13 @@ const wifiMethods = {
 			const updateW6Note = function() {
 				if (w6.value === '320') {
 					w6Note.className = 'alert-message info';
-					w6Note.textContent = '🚀 320 MHz (EHT320): Largura ultra-ampla exclusiva do 6 GHz para throughput extremo multi-Gigabit a curta distância (Canal PSC 37 em modo Auto).';
+					w6Note.textContent = _t('🚀 320 MHz (EHT320): Largura ultra-ampla exclusiva do 6 GHz para throughput extremo multi-Gigabit a curta distância (Canal PSC 37 em modo Auto).');
 				} else if (w6.value === '160') {
 					w6Note.className = 'alert-message success';
-					w6Note.textContent = '✅ 160 MHz (HE160 / EHT160): Excelente equilíbrio entre ultra velocidade e estabilidade no espectro limpo de 6 GHz, compatível com todos os clientes Wi-Fi 6E e Wi-Fi 7.';
+					w6Note.textContent = _t('✅ 160 MHz (HE160 / EHT160): Excelente equilíbrio entre ultra velocidade e estabilidade no espectro limpo de 6 GHz, compatível com todos os clientes Wi-Fi 6E e Wi-Fi 7.');
 				} else {
 					w6Note.className = 'alert-message success';
-					w6Note.textContent = '✅ 80 MHz (HE80 / EHT80): Máximo alcance e densidade espectral no 6 GHz, ideal para ambientes com paredes ou múltiplos obstáculos.';
+					w6Note.textContent = _t('✅ 80 MHz (HE80 / EHT80): Máximo alcance e densidade espectral no 6 GHz, ideal para ambientes com paredes ou múltiplos obstáculos.');
 				}
 				w6Note.style.display = 'block';
 			};
@@ -1580,29 +1600,29 @@ const wifiMethods = {
 		const field = function(label, node, hint){ return E('label', { class: 'ex-wan-edit-field' }, [E('span', {}, [label]), node, E('small', { class: 'ex-muted' }, [hint])]); };
 		const gridFields = [];
 		if (has2gHw) {
-			gridFields.push(field('2,4 GHz', E('div', {}, [w2, airBadge2, w2Note]), 'Recomendado: 20 MHz para maior alcance e menos interferência.'));
+			gridFields.push(field('2,4 GHz', E('div', {}, [w2, airBadge2, w2Note]), _t('Recomendado: 20 MHz para maior alcance e menos interferência.')));
 		}
 		if (has5gHw) {
-			gridFields.push(field('5 GHz', E('div', {}, [w5, airBadge5, w5Note]), has160 ? '80 MHz é mais estável e compatível com todos os canais; 160 MHz oferece velocidade máxima nos canais 36-64.' : '80 MHz é a largura máxima suportada pelo hardware deste roteador (VHT80).'));
+			gridFields.push(field('5 GHz', E('div', {}, [w5, airBadge5, w5Note]), has160 ? _t('80 MHz é mais estável e compatível com todos os canais; 160 MHz oferece velocidade máxima nos canais 36-64.') : _t('80 MHz é a largura máxima suportada pelo hardware deste roteador (VHT80).')));
 		}
 		if (has6g && w6) {
-			gridFields.push(field('6 GHz', E('div', {}, [w6, airBadge6, w6Note]), 'Suporta até 320 MHz para throughput extremo no 6 GHz (Canal PSC 37 em modo Auto).'));
+			gridFields.push(field('6 GHz', E('div', {}, [w6, airBadge6, w6Note]), _t('Suporta até 320 MHz para throughput extremo no 6 GHz (Canal PSC 37 em modo Auto).')));
 		}
 
 		const macbookWidthTip = E('div', { class: 'alert-message info', style: 'margin-top: 8px; font-size: 11.5px; line-height: 1.45; display: none;' }, [
 			E('div', { style: 'width: 100%;' }, [
-				E('strong', {}, ['🍎 Recomendação Geral para Linha Apple MacBook (M1/M2/M3/M4/M5): ']),
-				'Em 160 MHz (Canais 36–64 / 100–128), o macOS interrompe o canal por ~60 ms a cada 0,5s para sintonizar a interface ',
+				E('strong', {}, [_t('🍎 Recomendação Geral para Linha Apple MacBook (M1/M2/M3/M4/M5): ')]),
+				_t('Em 160 MHz (Canais 36–64 / 100–128), o macOS interrompe o canal por ~60 ms a cada 0,5s para sintonizar a interface '),
 				E('code', {}, ['awdl0']),
-				' no Canal 149 (limitando o Download em ~350–400 Mbps). Para máxima estabilidade sem mexer no Mac, use ',
-				E('strong', {}, ['80 MHz no Canal 149']),
-				' (~660–740 Mbps, ping ~2.6 ms, AirDrop ativo). Para atingir ',
-				E('strong', {}, ['~840+ Mbps em 160 MHz']),
-				' no MacBook, desligue o ',
+				_t(' no Canal 149 (limitando o Download em ~350–400 Mbps). Para máxima estabilidade sem mexer no Mac, use '),
+				E('strong', {}, [_t('80 MHz no Canal 149')]),
+				_t(' (~660–740 Mbps, ping ~2.6 ms, AirDrop ativo). Para atingir '),
+				E('strong', {}, [_t('~840+ Mbps em 160 MHz')]),
+				_t(' no MacBook, desligue o '),
 				E('code', {}, ['awdl0']),
-				' no Terminal (',
+				_t(' no Terminal ('),
 				E('code', {}, ['sudo ifconfig awdl0 down']),
-				' — pausa AirDrop, Copiar/Colar Universal com iPhone, Espelhamento do iPhone, Handoff e Sidecar até rodar ',
+				_t(' — pausa AirDrop, Copiar/Colar Universal com iPhone, Espelhamento do iPhone, Handoff e Sidecar até rodar '),
 				E('code', {}, ['sudo ifconfig awdl0 up']),
 				').'
 			])
@@ -1613,29 +1633,29 @@ const wifiMethods = {
 		w5.addEventListener('change', syncMacbookWidthTip);
 		syncMacbookWidthTip();
 
-		ui.showModal('Largura e desempenho do Wi‑Fi', [
-			E('p', { class: 'ex-muted' }, ['A largura maior aumenta velocidade máxima, mas também aumenta interferência e pode reduzir alcance estável. Alterar reinicia o Wi‑Fi.']),
+		ui.showModal(_t('Largura e desempenho do Wi‑Fi'), [
+			E('p', { class: 'ex-muted' }, [_t('A largura maior aumenta velocidade máxima, mas também aumenta interferência e pode reduzir alcance estável. Alterar reinicia o Wi‑Fi.')]),
 			E('div', { class: 'ex-wan-edit-grid' }, gridFields),
 			macbookWidthTip,
-			E('p', { class: 'alert-message warning' }, ['A alteração reinicia seletivamente o rádio modificado (aparelhos na outra frequência permanecem conectados).']),
+			E('p', { class: 'alert-message warning' }, [_t('A alteração reinicia seletivamente o rádio modificado (aparelhos na outra frequência permanecem conectados).')]),
 			E('div', { class: 'right' }, [
-				E('button', { class: 'btn cbi-button cbi-button-neutral', 'click': closeModal }, ['Cancelar']),
+				E('button', { class: 'btn cbi-button cbi-button-neutral', 'click': closeModal }, [_t('Cancelar')]),
 				' ',
 				E('button', { class: 'btn cbi-button cbi-button-positive', 'click': L.bind(function(ev){
 					const btn = ev && ev.currentTarget;
-					if (btn) { btn.disabled = true; btn.textContent = 'Aplicando…'; }
+					if (btn) { btn.disabled = true; btn.textContent = _t('Aplicando…'); }
 					const args = ['wifi-width', has2gHw ? w2.value : '', has5gHw ? w5.value : ''];
 					if (w6) args.push(w6.value);
 					return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r){
-						if (r.code) throw new Error(r.stderr || 'Falha ao alterar largura do Wi‑Fi');
+						if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar largura do Wi‑Fi'));
 						ui.hideModal();
-						reloadSoon('Largura salva. Aplicando alteração no Wi‑Fi…', 1500);
+						reloadSoon(_t('Largura salva. Aplicando alteração no Wi‑Fi…'), 1500);
 					}).catch(function(e){
-						if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = 'Salvar e aplicar'; }
-						if (reloadAfterExpectedDisconnect(e, 'Wi‑Fi reiniciando. Recarregando o painel…', 2000)) return;
+						if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = _t('Salvar e aplicar'); }
+						if (reloadAfterExpectedDisconnect(e, _t('Wi‑Fi reiniciando. Recarregando o painel…'), 2000)) return;
 						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 					});
-				}, this) }, ['Salvar e aplicar'])
+				}, this) }, [_t('Salvar e aplicar')])
 			])
 		]);
 		if (typeof callWirelessStatus === 'function' && typeof callIwInfo === 'function') {
@@ -1682,8 +1702,8 @@ const wifiMethods = {
 		const curTx5 = String((r5.txpower !== undefined && r5.txpower !== '') ? r5.txpower : 'auto');
 		const curTx6 = String((r6.txpower !== undefined && r6.txpower !== '') ? r6.txpower : 'auto');
 
-		ui.showModal('Potência de Transmissão Wi‑Fi (dBm)', [
-			E('p', { class: 'spinning' }, ['Consultando potências suportadas pelo hardware…'])
+		ui.showModal(_t('Potência de Transmissão Wi‑Fi (dBm)'), [
+			E('p', { class: 'spinning' }, [_t('Consultando potências suportadas pelo hardware…')])
 		]);
 
 		const promises = [
@@ -1701,15 +1721,15 @@ const wifiMethods = {
 
 			const buildOptions = function(list, curVal, is2g) {
 				const sel = E('select', { class: 'cbi-input-select', style: 'width:100%;' });
-				sel.appendChild(E('option', { value: 'auto' }, ['Automático / Máximo do Hardware e País']));
+				sel.appendChild(E('option', { value: 'auto' }, [_t('Automático / Máximo do Hardware e País')]));
 				if (list && list.length) {
 					list.slice().sort(function(a, b){ return a.dbm - b.dbm; }).forEach(function(item){
 						const dbm = String(item.dbm);
 						const mw = item.mw;
 						let label = dbm + ' dBm (' + mw + ' mW)';
-						if (is2g && dbm === '15') label += ' — Recomendado Anti-Sobreposição';
-						else if (!is2g && dbm === '20') label += ' — Equilibrado';
-						else if (!is2g && dbm === '23') label += ' — Alta Potência';
+						if (is2g && dbm === '15') label = _t('%s dBm (%s mW) — Recomendado Anti-Sobreposição').replace('%s', dbm).replace('%s', mw);
+						else if (!is2g && dbm === '20') label = _t('%s dBm (%s mW) — Equilibrado').replace('%s', dbm).replace('%s', mw);
+						else if (!is2g && dbm === '23') label = _t('%s dBm (%s mW) — Alta Potência').replace('%s', dbm).replace('%s', mw);
 						sel.appendChild(E('option', { value: dbm }, [label]));
 					});
 				} else {
@@ -1720,9 +1740,9 @@ const wifiMethods = {
 						const dStr = String(dbm);
 						const mw = Math.round(Math.pow(10, dbm / 10));
 						let label = dStr + ' dBm (~' + mw + ' mW)';
-						if (is2g && dStr === '15') label += ' — Recomendado Anti-Sobreposição';
-						else if (!is2g && dStr === '20') label += ' — Equilibrado';
-						else if (!is2g && dStr === '23') label += ' — Alta Potência';
+						if (is2g && dStr === '15') label = _t('%s dBm (~%s mW) — Recomendado Anti-Sobreposição').replace('%s', dStr).replace('%s', mw);
+						else if (!is2g && dStr === '20') label = _t('%s dBm (~%s mW) — Equilibrado').replace('%s', dStr).replace('%s', mw);
+						else if (!is2g && dStr === '23') label = _t('%s dBm (~%s mW) — Alta Potência').replace('%s', dStr).replace('%s', mw);
 						sel.appendChild(E('option', { value: dStr }, [label]));
 					});
 				}
@@ -1732,7 +1752,7 @@ const wifiMethods = {
 						if (sel.options[i].value === curVal) { exists = true; break; }
 					}
 					if (!exists) {
-						sel.appendChild(E('option', { value: curVal }, [curVal + ' dBm (Ativo)']));
+						sel.appendChild(E('option', { value: curVal }, [_t('%s dBm (Ativo)').replace('%s', curVal)]));
 					}
 				}
 				sel.value = curVal;
@@ -1757,17 +1777,17 @@ const wifiMethods = {
 					class: 'btn cbi-button cbi-button-neutral',
 					style: 'font-size:12px; padding:4px 10px;',
 					click: function(ev){ ev.preventDefault(); setPreset('auto', 'auto', 'auto'); }
-				}, ['⚡ Máxima do Hardware']),
+				}, [_t('⚡ Máxima do Hardware')]),
 				E('button', {
 					class: 'btn cbi-button cbi-button-neutral',
 					style: 'font-size:12px; padding:4px 10px;',
 					click: function(ev){ ev.preventDefault(); setPreset('15', '20', '23'); }
-				}, [dev5g ? '🟡 Balanceada Anti-Sticky (15 / 20 dBm)' : '🟡 Balanceada Anti-Sticky (15 dBm)']),
+				}, [dev5g ? _t('🟡 Balanceada Anti-Sticky (15 / 20 dBm)') : _t('🟡 Balanceada Anti-Sticky (15 dBm)')]),
 				E('button', {
 					class: 'btn cbi-button cbi-button-neutral',
 					style: 'font-size:12px; padding:4px 10px;',
 					click: function(ev){ ev.preventDefault(); setPreset('12', '14', '15'); }
-				}, [dev5g ? '🟢 Baixa / Apartamento (12 / 14 dBm)' : '🟢 Baixa / Apartamento (12 dBm)'])
+				}, [dev5g ? _t('🟢 Baixa / Apartamento (12 / 14 dBm)') : _t('🟢 Baixa / Apartamento (12 dBm)')])
 			]);
 
 			const field = function(label, node, hint){
@@ -1780,60 +1800,60 @@ const wifiMethods = {
 
 			const gridFields = [];
 			if (dev2g) {
-				gridFields.push(field('2,4 GHz — Antenas de Cobertura Longa & IoT', sel2, 'Recomendado: 15 dBm (~31 mW) a 17 dBm (~50 mW). Potência excessiva prende celulares em conexões lentas.'));
+				gridFields.push(field(_t('2,4 GHz — Antenas de Cobertura Longa & IoT'), sel2, _t('Recomendado: 15 dBm (~31 mW) a 17 dBm (~50 mW). Potência excessiva prende celulares em conexões lentas.')));
 			}
 			if (dev5g) {
-				gridFields.push(field('5 GHz — Antenas de Alta Velocidade & Smartphones', sel5, 'Recomendado: 20 dBm (100 mW) a 23 dBm (~200 mW). Maior potência garante alta velocidade e roaming eficiente.'));
+				gridFields.push(field(_t('5 GHz — Antenas de Alta Velocidade & Smartphones'), sel5, _t('Recomendado: 20 dBm (100 mW) a 23 dBm (~200 mW). Maior potência garante alta velocidade e roaming eficiente.')));
 			}
 			if (sel6) {
-				gridFields.push(field('6 GHz — Wi-Fi 6E / Wi-Fi 7', sel6, 'Recomendado: 20 dBm a 23 dBm para melhor penetração do sinal em paredes.'));
+				gridFields.push(field(_t('6 GHz — Wi-Fi 6E / Wi-Fi 7'), sel6, _t('Recomendado: 20 dBm a 23 dBm para melhor penetração do sinal em paredes.')));
 			}
 
 			const modalContent = [
 				E('p', { class: 'ex-muted', style: 'line-height:1.45; font-size:13px;' }, [
-					'Ajuste o nível de potência de transmissão (dBm) por frequência de rádio. O valor em parênteses mostra a potência equivalente em miliwatts (mW).'
+					_t('Ajuste o nível de potência de transmissão (dBm) por frequência de rádio. O valor em parênteses mostra a potência equivalente em miliwatts (mW).')
 				]),
 				presetBar,
 				E('div', { class: 'ex-wan-edit-grid' }, gridFields),
 				E('div', { class: 'alert-message info', style: 'margin-top:10px; font-size:11.5px; line-height:1.45;' }, [
-					E('strong', {}, ['💡 Dica de Engenharia Sem Fio: ']),
-					'As antenas de smartphones transmitem tipicamente entre 12 e 15 dBm. Configurar o roteador em potências muito altas pode gerar assimetria (o celular mostra sinal cheio, mas a antena dele não consegue responder com força suficiente).'
+					E('strong', {}, [_t('💡 Dica de Engenharia Sem Fio: ')]),
+					_t('As antenas de smartphones transmitem tipicamente entre 12 e 15 dBm. Configurar o roteador em potências muito altas pode gerar assimetria (o celular mostra sinal cheio, mas a antena dele não consegue responder com força suficiente).')
 				]),
 				E('p', { class: 'alert-message warning', style: 'margin-top:8px;' }, [
-					'Ao salvar, os rádios modificados reiniciam rapidamente em ~2 segundos para aplicar os novos ganhos nos amplificadores de RF.'
+					_t('Ao salvar, os rádios modificados reiniciam rapidamente em ~2 segundos para aplicar os novos ganhos nos amplificadores de RF.')
 				]),
 				E('div', { class: 'right', style: 'margin-top:14px;' }, [
-					E('button', { class: 'btn cbi-button cbi-button-neutral', click: function(){ ui.hideModal(); } }, ['Cancelar']),
+					E('button', { class: 'btn cbi-button cbi-button-neutral', click: function(){ ui.hideModal(); } }, [_t('Cancelar')]),
 					' ',
 					E('button', {
 						class: 'btn cbi-button cbi-button-positive',
 						click: L.bind(function(ev){
 							const btn = ev && ev.currentTarget;
-							if (btn) { btn.disabled = true; btn.textContent = 'Aplicando…'; }
+							if (btn) { btn.disabled = true; btn.textContent = _t('Aplicando…'); }
 							const val2 = dev2g ? sel2.value : '';
 							const val5 = dev5g ? sel5.value : '';
 							const args = ['wifi-txpower', val2, val5];
 							if (sel6) args.push(sel6.value);
 							return fs.exec('/usr/sbin/equipe-dashboard-control', args)
 							.then(function(r){
-								if (r.code) throw new Error(r.stderr || 'Falha ao ajustar potência das antenas');
+								if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao ajustar potência das antenas'));
 								ui.hideModal();
-								reloadSoon('Potência das antenas salva com sucesso! Recarregando…', 1500);
+								reloadSoon(_t('Potência das antenas salva com sucesso! Recarregando…'), 1500);
 							})
 							.catch(function(e){
-								if (btn) { btn.disabled = false; btn.textContent = 'Salvar e aplicar'; }
+								if (btn) { btn.disabled = false; btn.textContent = _t('Salvar e aplicar'); }
 								ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
 							});
 						}, self)
-					}, ['Salvar e aplicar'])
+					}, [_t('Salvar e aplicar')])
 				])
 			];
-			ui.showModal('Potência de Transmissão Wi‑Fi (dBm)', modalContent);
+			ui.showModal(_t('Potência de Transmissão Wi‑Fi (dBm)'), modalContent);
 		}).catch(function(err){
-			ui.showModal('Potência de Transmissão Wi‑Fi (dBm)', [
-				E('p', { class: 'alert-message danger' }, ['Erro ao consultar rádios: ' + (err && err.message || err)]),
+			ui.showModal(_t('Potência de Transmissão Wi‑Fi (dBm)'), [
+				E('p', { class: 'alert-message danger' }, [_t('Erro ao consultar rádios: %s').replace('%s', err && err.message || err)]),
 				E('div', { class: 'right' }, [
-					E('button', { class: 'btn cbi-button cbi-button-neutral', click: function(){ ui.hideModal(); } }, ['Fechar'])
+					E('button', { class: 'btn cbi-button cbi-button-neutral', click: function(){ ui.hideModal(); } }, [_t('Fechar')])
 				])
 			]);
 		});
@@ -1848,74 +1868,74 @@ const wifiMethods = {
 				const code=String(item.code||item.iso3166||'').toUpperCase();
 				if(!code || seen[code]) return;
 				seen[code] = 1;
-				select.appendChild(E('option',{value:code},[(item.country||code)+' ('+code+')']));
+				select.appendChild(E('option',{value:code},[_t(item.country||code)+' ('+code+')']));
 			});
 			select.value=current;
 		};
 		const preferred = [
-			['00','Mundo / driver padrão'],
-			['PK','Paquistão (Pakistan)'],
-			['BR','Brasil'],
-			['US','Estados Unidos (United States)'],
-			['PT','Portugal'],
-			['ES','Espanha (Spain)'],
-			['AR','Argentina'],
-			['CL','Chile'],
-			['UY','Uruguai'],
-			['PY','Paraguai'],
-			['BO','Bolívia'],
-			['PE','Peru'],
-			['CO','Colômbia'],
-			['VE','Venezuela'],
-			['EC','Equador'],
-			['MX','México'],
-			['CA','Canadá'],
-			['GB','Reino Unido (United Kingdom)'],
-			['DE','Alemanha (Germany)'],
-			['FR','França (France)'],
-			['IT','Itália (Italy)'],
-			['NL','Holanda (Netherlands)'],
-			['BE','Bélgica (Belgium)'],
-			['CH','Suíça (Switzerland)'],
-			['AT','Áustria (Austria)'],
-			['SE','Suécia (Sweden)'],
-			['NO','Noruega (Norway)'],
-			['DK','Dinamarca (Denmark)'],
-			['FI','Finlândia (Finland)'],
-			['IE','Irlanda (Ireland)'],
-			['PL','Polônia (Poland)'],
-			['CZ','República Tcheca (Czechia)'],
-			['RO','Romênia (Romania)'],
-			['GR','Grécia (Greece)'],
-			['TR','Turquia (Türkiye)'],
-			['RU','Rússia (Russia)'],
-			['UA','Ucrânia (Ukraine)'],
-			['IN','Índia (India)'],
-			['BD','Bangladesh'],
-			['ID','Indonésia (Indonesia)'],
-			['MY','Malásia (Malaysia)'],
-			['SG','Singapura (Singapore)'],
-			['PH','Filipinas (Philippines)'],
-			['TH','Tailândia (Thailand)'],
-			['VN','Vietnã (Vietnam)'],
-			['JP','Japão (Japan)'],
-			['KR','Coreia do Sul (South Korea)'],
-			['CN','China'],
-			['HK','Hong Kong'],
-			['TW','Taiwan'],
-			['AU','Austrália (Australia)'],
-			['NZ','Nova Zelândia (New Zealand)'],
-			['SA','Arábia Saudita (Saudi Arabia)'],
-			['AE','Emirados Árabes (UAE)'],
-			['QA','Catar (Qatar)'],
-			['KW','Kuwait'],
-			['IL','Israel'],
-			['EG','Egito (Egypt)'],
-			['ZA','África do Sul (South Africa)'],
-			['NG','Nigéria (Nigeria)'],
-			['KE','Quênia (Kenya)'],
-			['MA','Marrocos (Morocco)'],
-			['PA','Panamá (Max Power)']
+			['00',_t('Mundo / driver padrão')],
+			['PK',_t('Paquistão (Pakistan)')],
+			['BR',_t('Brasil')],
+			['US',_t('Estados Unidos (United States)')],
+			['PT',_t('Portugal')],
+			['ES',_t('Espanha (Spain)')],
+			['AR',_t('Argentina')],
+			['CL',_t('Chile')],
+			['UY',_t('Uruguai')],
+			['PY',_t('Paraguai')],
+			['BO',_t('Bolívia')],
+			['PE',_t('Peru')],
+			['CO',_t('Colômbia')],
+			['VE',_t('Venezuela')],
+			['EC',_t('Equador')],
+			['MX',_t('México')],
+			['CA',_t('Canadá')],
+			['GB',_t('Reino Unido (United Kingdom)')],
+			['DE',_t('Alemanha (Germany)')],
+			['FR',_t('França (France)')],
+			['IT',_t('Itália (Italy)')],
+			['NL',_t('Holanda (Netherlands)')],
+			['BE',_t('Bélgica (Belgium)')],
+			['CH',_t('Suíça (Switzerland)')],
+			['AT',_t('Áustria (Austria)')],
+			['SE',_t('Suécia (Sweden)')],
+			['NO',_t('Noruega (Norway)')],
+			['DK',_t('Dinamarca (Denmark)')],
+			['FI',_t('Finlândia (Finland)')],
+			['IE',_t('Irlanda (Ireland)')],
+			['PL',_t('Polônia (Poland)')],
+			['CZ',_t('República Tcheca (Czechia)')],
+			['RO',_t('Romênia (Romania)')],
+			['GR',_t('Grécia (Greece)')],
+			['TR',_t('Turquia (Türkiye)')],
+			['RU',_t('Rússia (Russia)')],
+			['UA',_t('Ucrânia (Ukraine)')],
+			['IN',_t('Índia (India)')],
+			['BD',_t('Bangladesh')],
+			['ID',_t('Indonésia (Indonesia)')],
+			['MY',_t('Malásia (Malaysia)')],
+			['SG',_t('Singapura (Singapore)')],
+			['PH',_t('Filipinas (Philippines)')],
+			['TH',_t('Tailândia (Thailand)')],
+			['VN',_t('Vietnã (Vietnam)')],
+			['JP',_t('Japão (Japan)')],
+			['KR',_t('Coreia do Sul (South Korea)')],
+			['CN',_t('China')],
+			['HK',_t('Hong Kong')],
+			['TW',_t('Taiwan')],
+			['AU',_t('Austrália (Australia)')],
+			['NZ',_t('Nova Zelândia (New Zealand)')],
+			['SA',_t('Arábia Saudita (Saudi Arabia)')],
+			['AE',_t('Emirados Árabes (UAE)')],
+			['QA',_t('Catar (Qatar)')],
+			['KW',_t('Kuwait')],
+			['IL',_t('Israel')],
+			['EG',_t('Egito (Egypt)')],
+			['ZA',_t('África do Sul (South Africa)')],
+			['NG',_t('Nigéria (Nigeria)')],
+			['KE',_t('Quênia (Kenya)')],
+			['MA',_t('Marrocos (Morocco)')],
+			['PA',_t('Panamá (Max Power)')]
 		].map(function(p){ return {code:p[0], country:p[1]}; });
 		populate(this.countries && this.countries.length ? this.countries : preferred);
 		if(!this.countries || !this.countries.length) {
@@ -1930,23 +1950,23 @@ const wifiMethods = {
 				}
 			}, this));
 		}
-		ui.showModal('País e domínio regulatório',[
-			E('p',{},['Escolha o país onde o roteador está sendo utilizado. Isso controla legalmente canais e potências disponíveis.']),select,
-			E('p',{class:'alert-message warning'},['Ao alterar o país, as duas bandas voltarão ao modo automático e o Wi‑Fi será reiniciado. Selecione somente o país onde o equipamento está fisicamente instalado.']),
-			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(ev){
+		ui.showModal(_t('País e domínio regulatório'),[
+			E('p',{},[_t('Escolha o país onde o roteador está sendo utilizado. Isso controla legalmente canais e potências disponíveis.')]),select,
+			E('p',{class:'alert-message warning'},[_t('Ao alterar o país, as duas bandas voltarão ao modo automático e o Wi‑Fi será reiniciado. Selecione somente o país onde o equipamento está fisicamente instalado.')]),
+			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(ev){
 				const btn = ev && ev.currentTarget;
-				if (btn) { btn.disabled = true; btn.textContent = 'Aplicando…'; }
+				if (btn) { btn.disabled = true; btn.textContent = _t('Aplicando…'); }
 				const code=select.value,name=select.options[select.selectedIndex].text;
 				return fs.exec('/usr/sbin/equipe-dashboard-control',['country',code]).then(function(r){
-					if(r.code)throw new Error(r.stderr||'Falha ao alterar o país');
+					if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao alterar o país'));
 					ui.hideModal();
-					reloadSoon('País alterado para '+name+'. Recarregando após reiniciar o Wi‑Fi…',1500);
+					reloadSoon(_t('País alterado para %s. Recarregando após reiniciar o Wi‑Fi…').replace('%s', name),1500);
 				}).catch(function(e){
-					if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = 'Confirmar país'; }
-					if(reloadAfterExpectedDisconnect(e,'Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…',2000))return;
+					if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = _t('Confirmar país'); }
+					if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),2000))return;
 					ui.addNotification(null,E('p',{},[e.message]),'danger');
 				});
-			},this)},['Confirmar país'])])
+			},this)},[_t('Confirmar país')])])
 		]);
 	},
 
@@ -1955,18 +1975,18 @@ const wifiMethods = {
 		chk.disabled = true;
 		const summary = document.getElementById('ex-wps-summary');
 		const pbcBtn = document.getElementById('ex-wps-pbc-btn');
-		if (summary) summary.textContent = 'Aplicando alteração no WPS…';
+		if (summary) summary.textContent = _t('Aplicando alteração no WPS…');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-wps-toggle', desired ? '1' : '0'])
 		.then(L.bind(function(r) {
 			chk.disabled = false;
-			if (r.code) throw new Error(r.stderr || 'Falha ao alterar WPS');
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar WPS'));
 			if (pbcBtn) pbcBtn.disabled = !desired;
 			if (summary) summary.textContent = desired
-				? 'Ativo • Pareamento rápido por botão (PBC) habilitado nos rádios.'
-				: 'Desativado • Conexões exigem senha manualmente.';
+				? _t('Ativo • Pareamento rápido por botão (PBC) habilitado nos rádios.')
+				: _t('Desativado • Conexões exigem senha manualmente.');
 			const wpsPill = document.getElementById('ex-wps-status-pill');
-			if (wpsPill) setPill('ex-wps-status-pill', desired ? 'online' : 'standby', desired ? 'ATIVO' : 'DESLIGADO');
-			ui.addNotification(null, E('p', {}, [desired ? 'WPS ativado com sucesso! Pareamento por botão habilitado.' : 'WPS desativado com sucesso.']), 'info');
+			if (wpsPill) setPill('ex-wps-status-pill', desired ? 'online' : 'standby', desired ? _t('ATIVO') : _t('DESLIGADO'));
+			ui.addNotification(null, E('p', {}, [desired ? _t('WPS ativado com sucesso! Pareamento por botão habilitado.') : _t('WPS desativado com sucesso.')]), 'info');
 		}, this))
 		.catch(L.bind(function(e) {
 			chk.disabled = false;
@@ -1979,19 +1999,19 @@ const wifiMethods = {
 	triggerWpsPbc: function(btn) {
 		btn.disabled = true;
 		const originalText = btn.textContent;
-		btn.textContent = 'Iniciando pareamento…';
+		btn.textContent = _t('Iniciando pareamento…');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-wps-pbc'])
 		.then(L.bind(function(r) {
 			let res = {};
 			try { res = JSON.parse(r.stdout || '{}'); } catch(e){}
 			let remaining = res.remaining_seconds || 120;
-			ui.addNotification(null, E('p', {}, ['Pareamento WPS ativado! Pressione o botão WPS no seu aparelho (impressora/TV) nos próximos 2 minutos.']), 'success');
+			ui.addNotification(null, E('p', {}, [_t('Pareamento WPS ativado! Pressione o botão WPS no seu aparelho (impressora/TV) nos próximos 2 minutos.')]), 'success');
 			if (window._arkWpsInterval) window.clearInterval(window._arkWpsInterval);
-			btn.textContent = '⏳ Pareando (' + remaining + 's)';
+			btn.textContent = _t('⏳ Pareando (%ss)').replace('%s', remaining);
 			window._arkWpsInterval = window.setInterval(function() {
 				remaining--;
 				if (remaining > 0) {
-					btn.textContent = '⏳ Pareando (' + remaining + 's)';
+					btn.textContent = _t('⏳ Pareando (%ss)').replace('%s', remaining);
 				} else {
 					window.clearInterval(window._arkWpsInterval);
 					window._arkWpsInterval = null;
@@ -2011,16 +2031,16 @@ const wifiMethods = {
 		const desired = chk.checked;
 		chk.disabled = true;
 		const summary = document.getElementById('ex-roaming-summary');
-		if (summary) summary.textContent = 'Aplicando protocolo 802.11k/v/r nos rádios…';
+		if (summary) summary.textContent = _t('Aplicando protocolo 802.11k/v/r nos rádios…');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-roaming-toggle', desired ? '1' : '0'])
 		.then(L.bind(function(r) {
 			chk.disabled = false;
-			if (r.code) throw new Error(r.stderr || 'Falha ao alterar Roaming Rápido');
-			setPill('ex-roaming-pill', desired ? 'online' : 'standby', desired ? '802.11k/v/r ATIVO' : 'DESLIGADO');
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar Roaming Rápido'));
+			setPill('ex-roaming-pill', desired ? 'online' : 'standby', desired ? _t('802.11k/v/r ATIVO') : _t('DESLIGADO'));
 			if (summary) summary.textContent = desired
-				? 'Ativo • Transições em < 50ms (802.11r), relatórios de vizinhos (802.11k) e migração de clientes teimosos (802.11v).'
-				: 'Desativado • Aparelhos realizam reautenticação completa WPA ao trocar de ponto de acesso.';
-			ui.addNotification(null, E('p', {}, [desired ? 'Roaming Rápido 802.11k/v/r ativado com sucesso!' : 'Roaming Rápido desativado.']), 'info');
+				? _t('Ativo • Transições em < 50ms (802.11r), relatórios de vizinhos (802.11k) e migração de clientes teimosos (802.11v).')
+				: _t('Desativado • Aparelhos realizam reautenticação completa WPA ao trocar de ponto de acesso.');
+			ui.addNotification(null, E('p', {}, [desired ? _t('Roaming Rápido 802.11k/v/r ativado com sucesso!') : _t('Roaming Rápido desativado.')]), 'info');
 		}, this))
 		.catch(L.bind(function(e) {
 			chk.disabled = false;
@@ -2033,14 +2053,14 @@ const wifiMethods = {
 		const desired = chk.checked;
 		chk.disabled = true;
 		const summary = document.getElementById('ex-usteer-summary');
-		if (summary) summary.textContent = 'Alterando estado do assistente usteer…';
+		if (summary) summary.textContent = _t('Alterando estado do assistente usteer…');
 		const usteerFeat = (this.capabilities && this.capabilities.features && this.capabilities.features.usteer) || {};
 		const wasInstalled = !!usteerFeat.installed;
 
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-usteer-toggle', desired ? '1' : '0'])
 		.then(L.bind(function(r) {
 			chk.disabled = false;
-			if (r.code) throw new Error(r.stderr || 'Falha ao alterar usteer');
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar usteer'));
 			if (this.capabilities && this.capabilities.features && this.capabilities.features.usteer) {
 				this.capabilities.features.usteer.active = desired;
 				if (desired && !wasInstalled) {
@@ -2048,15 +2068,15 @@ const wifiMethods = {
 				}
 			}
 			if (desired && !wasInstalled) {
-				setPill('ex-usteer-pill', 'warning', 'INSTALANDO EM 2º PLANO...');
-				if (summary) summary.textContent = 'Instalando módulo usteer em segundo plano via repositório OpenWrt…';
-				ui.addNotification(null, E('p', {}, ['Assistente usteer ativado! O download e inicialização estão ocorrendo em segundo plano.']), 'info');
+				setPill('ex-usteer-pill', 'warning', _t('INSTALANDO EM 2º PLANO...'));
+				if (summary) summary.textContent = _t('Instalando módulo usteer em segundo plano via repositório OpenWrt…');
+				ui.addNotification(null, E('p', {}, [_t('Assistente usteer ativado! O download e inicialização estão ocorrendo em segundo plano.')]), 'info');
 			} else {
-				setPill('ex-usteer-pill', desired ? 'online' : 'standby', desired ? 'DAEMON ATIVO (< 1.5 MB RAM)' : 'STANDBY');
+				setPill('ex-usteer-pill', desired ? 'online' : 'standby', desired ? _t('DAEMON ATIVO (< 1.5 MB RAM)') : _t('STANDBY'));
 				if (summary) summary.textContent = desired
-					? 'Ativo • Monitora o sinal de cada dispositivo e orquestra a troca entre roteadores e frequências 2,4 / 5 GHz.'
-					: 'Desativado • O roteador não realiza assistência ativa de roaming.';
-				ui.addNotification(null, E('p', {}, [desired ? 'Assistente usteer iniciado com sucesso!' : 'Assistente usteer pausado.']), 'info');
+					? _t('Ativo • Monitora o sinal de cada dispositivo e orquestra a troca entre roteadores e frequências 2,4 / 5 GHz.')
+					: _t('Desativado • O roteador não realiza assistência ativa de roaming.');
+				ui.addNotification(null, E('p', {}, [desired ? _t('Assistente usteer iniciado com sucesso!') : _t('Assistente usteer pausado.')]), 'info');
 			}
 		}, this))
 		.catch(L.bind(function(e) {
@@ -2066,10 +2086,10 @@ const wifiMethods = {
 				this.capabilities.features.usteer.active = !desired;
 				this.capabilities.features.usteer.installing = false;
 			}
-			setPill('ex-usteer-pill', !desired ? 'online' : 'standby', !desired ? 'DAEMON ATIVO (< 1.5 MB RAM)' : 'STANDBY');
+			setPill('ex-usteer-pill', !desired ? 'online' : 'standby', !desired ? _t('DAEMON ATIVO (< 1.5 MB RAM)') : _t('STANDBY'));
 			if (summary) summary.textContent = !desired
-				? 'Ativo • Monitora o sinal de cada dispositivo e orquestra a troca entre roteadores e frequências 2,4 / 5 GHz.'
-				: 'Desativado • O roteador não realiza assistência ativa de roaming.';
+				? _t('Ativo • Monitora o sinal de cada dispositivo e orquestra a troca entre roteadores e frequências 2,4 / 5 GHz.')
+				: _t('Desativado • O roteador não realiza assistência ativa de roaming.');
 			ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
 		}, this));
 	},
@@ -2153,7 +2173,7 @@ const wifiMethods = {
 				E('input', {
 					id: 'ex-roam-rebind-toggle',
 					type: 'checkbox',
-					'aria-label': 'Ativar rebalanceamento automático IoT 2,4 GHz',
+					'aria-label': _t('Ativar rebalanceamento automático IoT 2,4 GHz'),
 					change: function(ev) { self.toggleRoamRebind(ev && ev.currentTarget); }
 				}),
 				E('span', { class: 'ex-switch-slider' })
@@ -2336,18 +2356,18 @@ const wifiMethods = {
 		const desired = chk.checked;
 		chk.disabled = true;
 		const summary = document.getElementById('ex-wifi6-summary');
-		if (summary) summary.textContent = 'Aplicando aceleração Wi-Fi 6/7…';
+		if (summary) summary.textContent = _t('Aplicando aceleração Wi-Fi 6/7…');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-wifi6-toggle', desired ? '1' : '0'])
 		.then(L.bind(function(r) {
 			chk.disabled = false;
-			if (r.code) throw new Error(r.stderr || 'Falha ao alterar aceleração Wi-Fi 6/7');
-			setPill('ex-wifi6-pill', desired ? 'online' : 'standby', desired ? 'ACELERAÇÃO ATIVA' : 'STANDBY');
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar aceleração Wi-Fi 6/7'));
+			setPill('ex-wifi6-pill', desired ? 'online' : 'standby', desired ? _t('ACELERAÇÃO ATIVA') : _t('STANDBY'));
 			if (summary) {
 				summary.textContent = desired
-					? 'Ativo • BSS Coloring, TWT, OFDMA, Beamforming e Puncturing operando nos rádios.'
-					: 'Desativado • Recursos avançados de agregação e economia de bateria em espera.';
+					? _t('Ativo • BSS Coloring, TWT, OFDMA, Beamforming e Puncturing operando nos rádios.')
+					: _t('Desativado • Recursos avançados de agregação e economia de bateria em espera.');
 			}
-			ui.addNotification(null, E('p', {}, [desired ? 'Aceleração Wi-Fi 6/7 ativada com sucesso! Rádios reiniciando…' : 'Aceleração Wi-Fi 6/7 desativada.']), 'info');
+			ui.addNotification(null, E('p', {}, [desired ? _t('Aceleração Wi-Fi 6/7 ativada com sucesso! Rádios reiniciando…') : _t('Aceleração Wi-Fi 6/7 desativada.')]), 'info');
 		}, this))
 		.catch(L.bind(function(e) {
 			chk.disabled = false;
@@ -2360,17 +2380,17 @@ const wifiMethods = {
 		const desired = chk.checked;
 		chk.disabled = true;
 		const summary = document.getElementById('ex-wifi-mlo-summary');
-		if (summary) summary.textContent = 'Aplicando Multi-Link Operation (MLO)…';
+		if (summary) summary.textContent = _t('Aplicando Multi-Link Operation (MLO)…');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-mlo-toggle', desired ? '1' : '0'])
 		.then(L.bind(function(r) {
 			chk.disabled = false;
-			if (r.code) throw new Error(r.stderr || 'Falha ao alterar Multi-Link Operation (MLO)');
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar Multi-Link Operation (MLO)'));
 			if (summary) {
 				summary.textContent = desired
-					? 'Ativo • Agregação multi-banda simultânea (STR / EMLSR) em 5 GHz e 6 GHz.'
-					: 'Desativado • Rádios 5 GHz e 6 GHz operando como pontos de acesso individuais.';
+					? _t('Ativo • Agregação multi-banda simultânea (STR / EMLSR) em 5 GHz e 6 GHz.')
+					: _t('Desativado • Rádios 5 GHz e 6 GHz operando como pontos de acesso individuais.');
 			}
-			ui.addNotification(null, E('p', {}, [desired ? 'Multi-Link Operation (MLO) ativado com sucesso!' : 'MLO desativado.']), 'info');
+			ui.addNotification(null, E('p', {}, [desired ? _t('Multi-Link Operation (MLO) ativado com sucesso!') : _t('MLO desativado.')]), 'info');
 		}, this))
 		.catch(L.bind(function(e) {
 			chk.disabled = false;
@@ -2385,17 +2405,17 @@ const wifiMethods = {
 			class: 'btn cbi-button cbi-button-positive',
 			disabled: true,
 			style: 'min-width: 250px; font-weight: 700;'
-		}, ['⏳ Aguarde (' + countdown + 's)...']);
+		}, [_t('⏳ Aguarde (%ss)...').replace('%s', countdown)]);
 
 		const timer = window.setInterval(function() {
 			countdown--;
 			if (countdown > 0) {
-				confirmBtn.textContent = '⏳ Aguarde (' + countdown + 's)...';
+				confirmBtn.textContent = _t('⏳ Aguarde (%ss)...').replace('%s', countdown);
 			} else {
 				window.clearInterval(timer);
 				confirmBtn.removeAttribute('disabled');
 				confirmBtn.disabled = false;
-				confirmBtn.textContent = 'Sim, possuo múltiplos roteadores (Ativar)';
+				confirmBtn.textContent = _t('Sim, possuo múltiplos roteadores (Ativar)');
 			}
 		}, 1000);
 
@@ -2414,7 +2434,7 @@ const wifiMethods = {
 		const body = [
 			E('div', { class: 'alert-message warning', style: 'margin-bottom: 16px;' }, [
 				E('h4', { style: 'margin-top: 0; display: flex; align-items: center; gap: 8px;' }, [
-					'⚠️ ATENÇÃO: RECURSO EXCLUSIVO PARA 2 OU MAIS ROTEADORES'
+					_t('⚠️ ATENÇÃO: RECURSO EXCLUSIVO PARA 2 OU MAIS ROTEADORES')
 				]),
 				E('div', { style: 'font-size: 13px; line-height: 1.5;' }, messageHtml)
 			]),
@@ -2423,7 +2443,7 @@ const wifiMethods = {
 					class: 'btn cbi-button cbi-button-neutral',
 					style: 'font-weight: 600;',
 					click: cancelAction
-				}, ['Cancelar (Uso apenas 1 roteador)']),
+				}, [_t('Cancelar (Uso apenas 1 roteador)')]),
 				confirmBtn
 			])
 		];
@@ -2437,14 +2457,14 @@ const wifiMethods = {
 			chk.checked = false;
 			const warningContent = [
 				E('p', {}, [
-					'Se você utiliza ', E('strong', {}, ['apenas este roteador']), ' na sua residência, ativar a Potência Balanceada reduzirá o alcance da sua rede 2,4 GHz em cerca de 40%, podendo derrubar dispositivos inteligentes na garagem ou nos quartos distantes.'
+					_t('Se você utiliza '), E('strong', {}, [_t('apenas este roteador')]), _t(' na sua residência, ativar a Potência Balanceada reduzirá o alcance da sua rede 2,4 GHz em cerca de 40%, podendo derrubar dispositivos inteligentes na garagem ou nos quartos distantes.')
 				]),
 				E('p', { style: 'margin-top: 8px;' }, [
-					'Esta opção só deve ser ativada se você possuir ', E('strong', {}, ['2 ou mais roteadores']), ' para incentivar os aparelhos a migrarem para o ponto de acesso mais próximo.'
+					_t('Esta opção só deve ser ativada se você possuir '), E('strong', {}, [_t('2 ou mais roteadores')]), _t(' para incentivar os aparelhos a migrarem para o ponto de acesso mais próximo.')
 				])
 			];
 			this.confirmMultiRouterAction(
-				'Confirmar Potência Balanceada Anti-Sobreposição',
+				_t('Confirmar Potência Balanceada Anti-Sobreposição'),
 				warningContent,
 				L.bind(function() {
 					chk.checked = true;
@@ -2462,16 +2482,16 @@ const wifiMethods = {
 	_applyTxBalance: function(chk, desired) {
 		chk.disabled = true;
 		const summary = document.getElementById('ex-txbalance-summary');
-		if (summary) summary.textContent = 'Ajustando potências de transmissão…';
+		if (summary) summary.textContent = _t('Ajustando potências de transmissão…');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-txbalance-toggle', desired ? '1' : '0'])
 		.then(L.bind(function(r) {
 			chk.disabled = false;
-			if (r.code) throw new Error(r.stderr || 'Falha ao ajustar potências');
-			setPill('ex-txbalance-pill', desired ? 'online' : 'standby', desired ? '2.4G (15 dBm) / 5G (20 dBm)' : 'PADRÃO');
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao ajustar potências'));
+			setPill('ex-txbalance-pill', desired ? 'online' : 'standby', desired ? _t('2.4G (15 dBm) / 5G (20 dBm)') : _t('PADRÃO'));
 			if (summary) summary.textContent = desired
-				? 'Ativo • 2,4 GHz em potência moderada (15 dBm) e 5 GHz no máximo (20 dBm) para prevenir clientes presos.'
-				: 'Desativado • Rádios operando na potência padrão máxima do país.';
-			ui.addNotification(null, E('p', {}, [desired ? 'Potência balanceada aplicada com sucesso!' : 'Potência balanceada desativada.']), 'info');
+				? _t('Ativo • 2,4 GHz em potência moderada (15 dBm) e 5 GHz no máximo (20 dBm) para prevenir clientes presos.')
+				: _t('Desativado • Rádios operando na potência padrão máxima do país.');
+			ui.addNotification(null, E('p', {}, [desired ? _t('Potência balanceada aplicada com sucesso!') : _t('Potência balanceada desativada.')]), 'info');
 		}, this))
 		.catch(L.bind(function(e) {
 			chk.disabled = false;
@@ -2482,7 +2502,7 @@ const wifiMethods = {
 
 	showMeshModal: function() {
 		const meshIdInput = E('input', { class: 'cbi-input-text', value: 'ark-mesh', placeholder: 'ark-mesh', maxlength: 32, style: 'width:100%;' });
-		const meshKeyInput = E('input', { type: 'password', class: 'cbi-input-text', value: 'arkmeshkey123', placeholder: 'chave do mesh (mínimo 8 caracteres)', maxlength: 63, style: 'width:100%;' });
+		const meshKeyInput = E('input', { type: 'password', class: 'cbi-input-text', value: '', placeholder: _t('chave do mesh (mínimo 8 caracteres)'), maxlength: 63, style: 'width:100%;' });
 		const showKey = E('input', { type: 'checkbox' });
 		showKey.addEventListener('change', function() { meshKeyInput.type = showKey.checked ? 'text' : 'password'; });
 
@@ -2491,37 +2511,37 @@ const wifiMethods = {
 
 		const body = [
 			E('div', { class: 'alert-message warning', style: 'margin-bottom: 14px;' }, [
-				E('h4', { style: 'margin-top: 0;' }, ['⚠️ Cabo Ethernet vs Mesh Sem Fio']),
+				E('h4', { style: 'margin-top: 0;' }, [_t('⚠️ Cabo Ethernet vs Mesh Sem Fio')]),
 				E('p', { style: 'margin: 4px 0 0; line-height: 1.45;' }, [
-					'Se você conectou um cabo de rede entre os roteadores (Backhaul Ethernet), você já tem a velocidade máxima Gigabit. ',
-					E('strong', { style: 'color: #ef4444;' }, ['NÃO ative o Mesh sem fio neste caso']),
-					', pois cabos entregam 100% de velocidade sem perda de canal. Ative o Mesh apenas se os roteadores estiverem se comunicando puramente pelo ar.'
+					_t('Se você conectou um cabo de rede entre os roteadores (Backhaul Ethernet), você já tem a velocidade máxima Gigabit. '),
+					E('strong', { style: 'color: #ef4444;' }, [_t('NÃO ative o Mesh sem fio neste caso')]),
+					_t(', pois cabos entregam 100% de velocidade sem perda de canal. Ative o Mesh apenas se os roteadores estiverem se comunicando puramente pelo ar.')
 				])
 			]),
-			E('p', {}, ['O enlace Mesh sem fio (802.11s) permite interligar múltiplos roteadores ARK Router pelo ar, sem cabos de rede.']),
+			E('p', {}, [_t('O enlace Mesh sem fio (802.11s) permite interligar múltiplos roteadores ARK Router pelo ar, sem cabos de rede.')]),
 			E('div', { style: 'margin-bottom: 12px; padding: 10px 12px; background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.22); border-radius: 8px; font-size: 12px; line-height: 1.45;' }, [
-				E('strong', { style: 'color: #38bdf8;' }, ['💡 Por que um Nome de Enlace (Mesh ID) separado em vez da sua rede Wi-Fi comum?']),
+				E('strong', { style: 'color: #38bdf8;' }, [_t('💡 Por que um Nome de Enlace (Mesh ID) separado em vez da sua rede Wi-Fi comum?')]),
 				E('p', { class: 'ex-muted', style: 'margin: 4px 0 0;' }, [
-					'O Mesh ID NÃO é uma rede nova para você conectar celulares. Ele funciona como um “cabo de rede virtual invisível pelo ar” com criptografia WPA3-SAE, dedicado exclusivamente para os roteadores transportarem tráfego entre si (Backhaul). ',
-					'Seus celulares, TVs e computadores continuarão usando normalmente o seu Wi-Fi principal (mesmo nome e senha) em todos os cômodos, com transição automática transparente.'
+					_t('O Mesh ID NÃO é uma rede nova para você conectar celulares. Ele funciona como um “cabo de rede virtual invisível pelo ar” com criptografia WPA3-SAE, dedicado exclusivamente para os roteadores transportarem tráfego entre si (Backhaul). '),
+					_t('Seus celulares, TVs e computadores continuarão usando normalmente o seu Wi-Fi principal (mesmo nome e senha) em todos os cômodos, com transição automática transparente.')
 				])
 			]),
 			E('label', { class: 'ex-device-config-block' }, [
-				E('strong', {}, ['Nome do Enlace Mesh (Mesh ID)']),
+				E('strong', {}, [_t('Nome do Enlace Mesh (Mesh ID)')]),
 				meshIdInput,
-				E('small', { class: 'ex-muted' }, ['Deve ser idêntico em todos os nós da sua rede Mesh.'])
+				E('small', { class: 'ex-muted' }, [_t('Deve ser idêntico em todos os nós da sua rede Mesh.')])
 			]),
 			E('label', { class: 'ex-device-config-block' }, [
-				E('strong', {}, ['Chave de Segurança do Enlace (WPA3-SAE)']),
+				E('strong', {}, [_t('Chave de Segurança do Enlace (WPA3-SAE)')]),
 				meshKeyInput,
-				E('small', { class: 'ex-muted' }, ['Chave secreta compartilhada para proteger o tráfego entre os roteadores.'])
+				E('small', { class: 'ex-muted' }, [_t('Chave secreta compartilhada para proteger o tráfego entre os roteadores.')])
 			]),
-			E('label', { class: 'ex-show-password' }, [ showKey, E('span', {}, ['Mostrar chave digitada']) ]),
+			E('label', { class: 'ex-show-password' }, [ showKey, E('span', {}, [_t('Mostrar chave digitada')]) ]),
 			E('div', { style: 'margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25);' }, [
 				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;' }, [
 					E('div', {}, [
-						E('strong', { style: 'font-size: 12.5px; color: #38bdf8; display: block;' }, ['🔑 Pareamento Seguro com Roteador Secundário (Satélite)']),
-						E('small', { class: 'ex-muted' }, ['Gera um código temporário (3 min) para autorizar um Roteador Secundário a importar as credenciais Wi‑Fi e Mesh deste Mestre.'])
+						E('strong', { style: 'font-size: 12.5px; color: #38bdf8; display: block;' }, [_t('🔑 Pareamento Seguro com Roteador Secundário (Satélite)')]),
+						E('small', { class: 'ex-muted' }, [_t('Gera um código temporário (3 min) para autorizar um Roteador Secundário a importar as credenciais Wi‑Fi e Mesh deste Mestre.')])
 					]),
 					E('button', {
 						class: 'btn cbi-button cbi-button-action',
@@ -2530,83 +2550,83 @@ const wifiMethods = {
 						click: function(ev) {
 							const b = ev.currentTarget;
 							b.disabled = true;
-							b.textContent = 'Gerando código…';
+							b.textContent = _t('Gerando código…');
 							fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-mesh-pair-open']).then(function(r) {
 								b.disabled = false;
 								const j = JSON.parse((r && r.stdout) || '{}');
-								if (!j.ok || !j.token) throw new Error('Falha ao gerar código de pareamento');
-								b.textContent = '🔑 Código ativo: ' + j.token + ' (copiar)';
+								if (!j.ok || !j.token) throw new Error(_t('Falha ao gerar código de pareamento'));
+								b.textContent = _t('🔑 Código ativo: %s (copiar)').replace('%s', j.token);
 								b.onclick = function() {
 									if (navigator.clipboard) navigator.clipboard.writeText(j.token);
-									ui.addNotification(null, E('p', {}, ['Código de pareamento copiado: ' + j.token]), 'info');
+									ui.addNotification(null, E('p', {}, [_t('Código de pareamento copiado: %s').replace('%s', j.token)]), 'info');
 								};
-								ui.addNotification(null, E('p', {}, ['Janela de pareamento aberta por 3 minutos! Código: ' + j.token]), 'info');
+								ui.addNotification(null, E('p', {}, [_t('Janela de pareamento aberta por 3 minutos! Código: %s').replace('%s', j.token)]), 'info');
 							}).catch(function(err) {
 								b.disabled = false;
-								b.textContent = '🔑 Gerar Código (3 min)';
+								b.textContent = _t('🔑 Gerar Código (3 min)');
 								ui.addNotification(null, E('p', {}, [String(err && err.message || err)]), 'danger');
 							});
 						}
-					}, ['🔑 Gerar Código (3 min)'])
+					}, [_t('🔑 Gerar Código (3 min)')])
 				])
 			]),
 			E('div', { class: 'right', style: 'margin-top: 16px;' }, [
-				E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, ['Fechar']),
+				E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')]),
 				' ',
 				isMeshActive ? E('button', {
 					class: 'btn cbi-button cbi-button-reset',
 					click: L.bind(function(ev) {
 						const btn = ev.currentTarget;
 						btn.disabled = true;
-						btn.textContent = 'Desativando Mesh…';
+						btn.textContent = _t('Desativando Mesh…');
 						return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-mesh-set', '0'])
 							.then(checkControlResult)
 							.then(function() {
 								ui.hideModal();
-								reloadSoon('Enlace Mesh desativado. Reiniciando rádio…', 1500);
+								reloadSoon(_t('Enlace Mesh desativado. Reiniciando rádio…'), 1500);
 							}).catch(function(e) {
 								btn.disabled = false;
-								btn.textContent = 'Desativar Enlace Mesh';
+								btn.textContent = _t('Desativar Enlace Mesh');
 								ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
 							});
 					}, this)
-				}, ['Desativar Enlace Mesh']) : '',
+				}, [_t('Desativar Enlace Mesh')]) : '',
 				' ',
 				E('button', {
 					class: 'btn cbi-button cbi-button-positive',
 					click: L.bind(function(ev) {
 						const btn = ev.currentTarget;
 						const id = meshIdInput.value.trim(), key = meshKeyInput.value.trim();
-						if (!id || id.length > 32) { ui.addNotification(null, E('p', {}, ['O Mesh ID precisa ter entre 1 e 32 caracteres.']), 'danger'); return; }
-						if (!key || key.length < 8 || key.length > 63) { ui.addNotification(null, E('p', {}, ['A chave Mesh precisa ter entre 8 e 63 caracteres.']), 'danger'); return; }
+						if (!id || id.length > 32) { ui.addNotification(null, E('p', {}, [_t('O Mesh ID precisa ter entre 1 e 32 caracteres.')]), 'danger'); return; }
+						if (!key || key.length < 8 || key.length > 63) { ui.addNotification(null, E('p', {}, [_t('A chave Mesh precisa ter entre 8 e 63 caracteres.')]), 'danger'); return; }
 						
 						this.confirmMultiRouterAction(
-							'Confirmar Ativação do Enlace Mesh (802.11s)',
+							_t('Confirmar Ativação do Enlace Mesh (802.11s)'),
 							[
-								E('p', {}, ['Você está prestes a ativar o enlace Mesh sem fio no rádio de 5 GHz.']),
-								E('p', { style: 'margin-top: 8px;' }, ['Se você possui apenas 1 roteador ou se seus roteadores já estão interligados por cabo de rede, ', E('strong', {}, ['não ative este recurso']), '.']),
-								E('p', { style: 'margin-top: 8px;' }, ['Deseja continuar e ativar o Mesh sem fio pelo ar?'])
+								E('p', {}, [_t('Você está prestes a ativar o enlace Mesh sem fio no rádio de 5 GHz.')]),
+								E('p', { style: 'margin-top: 8px;' }, [_t('Se você possui apenas 1 roteador ou se seus roteadores já estão interligados por cabo de rede, '), E('strong', {}, [_t('não ative este recurso')]), '.']),
+								E('p', { style: 'margin-top: 8px;' }, [_t('Deseja continuar e ativar o Mesh sem fio pelo ar?')])
 							],
 							L.bind(function() {
 								btn.disabled = true;
-								btn.textContent = 'Ativando Mesh…';
+								btn.textContent = _t('Ativando Mesh…');
 								return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-mesh-set', '1', id, key])
 									.then(checkControlResult)
 									.then(function() {
 										ui.hideModal();
-										reloadSoon('Enlace Mesh ativado com sucesso! Wi-Fi 6, Potência Balanceada e Roaming ativados automaticamente.', 1500);
+										reloadSoon(_t('Enlace Mesh ativado com sucesso! Wi-Fi 6, Potência Balanceada e Roaming ativados automaticamente.'), 1500);
 									}).catch(function(e) {
 									btn.disabled = false;
-									btn.textContent = 'Ativar Enlace Mesh (802.11s)';
+									btn.textContent = _t('Ativar Enlace Mesh (802.11s)');
 									ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
 								});
 							}, this)
 						);
 					}, this)
-				}, ['Ativar Enlace Mesh (802.11s)'])
+				}, [_t('Ativar Enlace Mesh (802.11s)')])
 			])
 		];
-		ui.showModal('Configurar Enlace Mesh Sem Fio (802.11s)', body);
+		ui.showModal(_t('Configurar Enlace Mesh Sem Fio (802.11s)'), body);
 	},
 
 	updateWifiEnhancerUI: function() {
@@ -2623,27 +2643,29 @@ const wifiMethods = {
 			window._arkWifiEnhancerData = data;
 
 			if (data.has_wnm) {
-				setPill('ex-enhancer-pill', 'online', 'MOTOR PRO ATIVO (802.11v WNM)');
-				summary.textContent = 'Ativo • Daemon ' + (data.current_pkg || 'wpad-mbedtls') + ' com 802.11v WNM, BSS Transition e anti-queda (disassoc_low_ack=0).';
+				setPill('ex-enhancer-pill', 'online', _t('MOTOR PRO ATIVO (802.11v WNM)'));
+				summary.textContent = _t('Ativo • Daemon %s com 802.11v WNM, BSS Transition e anti-queda (disassoc_low_ack=0).').replace('%s', data.current_pkg || 'wpad-mbedtls');
 				if (btn) {
 					btn.style.display = 'inline-block';
-					btn.textContent = '🔍 Diagnóstico do Motor';
+					btn.textContent = _t('🔍 Diagnóstico do Motor');
 					btn.className = 'ex-mini-button';
 				}
 			} else if (data.capable) {
-				setPill('ex-enhancer-pill', 'warning', 'UPGRADE DISPONÍVEL (1 CLIQUE)');
-				summary.textContent = 'Elegível • Hardware potente (' + data.ram_total_mb + ' MB RAM • ' + data.flash_free_mb + ' MB Flash livres). Motor avançado pronto para instalação.';
+				setPill('ex-enhancer-pill', 'warning', _t('UPGRADE DISPONÍVEL (1 CLIQUE)'));
+				summary.textContent = _t('Elegível • Hardware potente (%s MB RAM • %s MB Flash livres). Motor avançado pronto para instalação.')
+					.replace('%s', data.ram_total_mb)
+					.replace('%s', data.flash_free_mb);
 				if (btn) {
 					btn.style.display = 'inline-block';
-					btn.textContent = '🚀 Turbinar Motor Wi-Fi';
+					btn.textContent = _t('🚀 Turbinar Motor Wi-Fi');
 					btn.className = 'ex-mini-button cbi-button-positive';
 				}
 			} else {
-				setPill('ex-enhancer-pill', 'standby', 'MODO COMPACTO (SEGURANÇA RAM)');
-				summary.textContent = 'Preservado • wpad-basic mantido para resguardar memória e evitar instabilidade em hardware compacto.';
+				setPill('ex-enhancer-pill', 'standby', _t('MODO COMPACTO (SEGURANÇA RAM)'));
+				summary.textContent = _t('Preservado • wpad-basic mantido para resguardar memória e evitar instabilidade em hardware compacto.');
 				if (btn) {
 					btn.style.display = 'inline-block';
-					btn.textContent = 'ℹ️ Detalhes do Hardware';
+					btn.textContent = _t('ℹ️ Detalhes do Hardware');
 					btn.className = 'ex-mini-button';
 				}
 			}
@@ -2662,8 +2684,8 @@ const wifiMethods = {
 			ui.hideModal();
 		};
 
-		ui.showModal('Motor Avançado Wi-Fi — Smart Enhancer', [
-			E('p', { class: 'spinning' }, ['Consultando diagnóstico de hardware e status do daemon Wi-Fi…'])
+		ui.showModal(_t('Motor Avançado Wi-Fi — Smart Enhancer'), [
+			E('p', { class: 'spinning' }, [_t('Consultando diagnóstico de hardware e status do daemon Wi-Fi…')])
 		]);
 
 		fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-enhancer-status']).then(function(res) {
@@ -2671,13 +2693,13 @@ const wifiMethods = {
 			try { data = JSON.parse(res.stdout || '{}'); } catch(e) {}
 
 			const steps = [
-				{ id: 1, name: 'Validação de Hardware (RAM e Armazenamento Flash)' },
-				{ id: 2, name: 'Teste de Conectividade com Repositórios OpenWrt' },
-				{ id: 3, name: 'Catálogo de Pacotes e Remoção de Restrições' },
-				{ id: 4, name: 'Download e Instalação do wpad-mbedtls' },
-				{ id: 5, name: 'Validação da Integridade do hostapd' },
-				{ id: 6, name: 'Sincronização 802.11v BSS Transition & Anti-Queda' },
-				{ id: 7, name: 'Conclusão e Reinicialização Suave do Wi-Fi' }
+				{ id: 1, name: _t('Validação de Hardware (RAM e Armazenamento Flash)') },
+				{ id: 2, name: _t('Teste de Conectividade com Repositórios OpenWrt') },
+				{ id: 3, name: _t('Catálogo de Pacotes e Remoção de Restrições') },
+				{ id: 4, name: _t('Download e Instalação do wpad-mbedtls') },
+				{ id: 5, name: _t('Validação da Integridade do hostapd') },
+				{ id: 6, name: _t('Sincronização 802.11v BSS Transition & Anti-Queda') },
+				{ id: 7, name: _t('Conclusão e Reinicialização Suave do Wi-Fi') }
 			];
 
 			const stepItems = steps.map(function(s) {
@@ -2705,31 +2727,31 @@ const wifiMethods = {
 				id: 'enhancer-modal-stage-badge',
 				class: 'ex-pill ' + (data.has_wnm ? 'online' : (data.capable ? 'warning' : 'standby')),
 				style: 'font-size: 11px;'
-			}, [data.stage_num > 0 ? ('Etapa ' + data.stage_num + '/7: ' + data.stage) : (data.has_wnm ? 'MOTOR PRO ATIVO' : 'PRONTO')]);
+			}, [data.stage_num > 0 ? _t('Etapa %s/7: %s').replace('%s', data.stage_num).replace('%s', _t(data.stage || '')) : (data.has_wnm ? _t('MOTOR PRO ATIVO') : _t('PRONTO'))]);
 
 			const msgText = E('p', {
 				id: 'enhancer-modal-msg',
 				class: 'ex-muted',
 				style: 'margin: 6px 0 14px; font-size: 12px; min-height: 18px;'
-			}, [data.message || 'Pronto para iniciar a promoção para o motor Wi-Fi completo.']);
+			}, [data.message ? _t(data.message) : _t('Pronto para iniciar a promoção para o motor Wi-Fi completo.')]);
 
 			const btnStart = E('button', {
 				class: 'btn cbi-button cbi-button-positive',
 				style: 'font-weight: 700;'
-			}, ['🚀 Iniciar Upgrade Automático']);
+			}, [_t('🚀 Iniciar Upgrade Automático')]);
 
 			const btnCancel = E('button', {
 				class: 'btn cbi-button cbi-button-neutral',
 				click: closeModal
-			}, ['Fechar']);
+			}, [_t('Fechar')]);
 
 			const updateStepperUI = function(d) {
 				if (progressBar) progressBar.style.width = (d.progress || (d.has_wnm ? 100 : 0)) + '%';
 				if (stageBadge) {
-					stageBadge.textContent = d.stage_num > 0 ? ('Etapa ' + d.stage_num + '/7: ' + d.stage) : (d.has_wnm || d.state === 'completed' ? 'MOTOR PRO ATIVO' : 'PRONTO');
+					stageBadge.textContent = d.stage_num > 0 ? _t('Etapa %s/7: %s').replace('%s', d.stage_num).replace('%s', _t(d.stage || '')) : (d.has_wnm || d.state === 'completed' ? _t('MOTOR PRO ATIVO') : _t('PRONTO'));
 					stageBadge.className = 'ex-pill ' + (d.state === 'failed' ? 'danger' : (d.has_wnm || d.state === 'completed' ? 'online' : 'warning'));
 				}
-				if (msgText) msgText.textContent = d.message || '';
+				if (msgText) msgText.textContent = d.message ? _t(d.message) : '';
 
 				steps.forEach(function(s) {
 					const el = document.getElementById('enhancer-step-' + s.id);
@@ -2759,7 +2781,7 @@ const wifiMethods = {
 
 			const startUpgrade = function() {
 				btnStart.disabled = true;
-				btnStart.textContent = 'Executando Upgrade…';
+				btnStart.textContent = _t('Executando Upgrade…');
 				btnCancel.disabled = true;
 
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-enhancer-upgrade']).then(function() {
@@ -2774,13 +2796,13 @@ const wifiMethods = {
 								pollInterval = null;
 								btnStart.style.display = 'none';
 								btnCancel.disabled = false;
-								btnCancel.textContent = 'Concluído (Fechar)';
+								btnCancel.textContent = _t('Concluído (Fechar)');
 								self.updateWifiEnhancerUI();
 							} else if (pData.state === 'failed') {
 								clearInterval(pollInterval);
 								pollInterval = null;
 								btnStart.disabled = false;
-								btnStart.textContent = 'Tentar Novamente';
+								btnStart.textContent = _t('Tentar Novamente');
 								btnCancel.disabled = false;
 							}
 						}).catch(function(){});
@@ -2788,7 +2810,7 @@ const wifiMethods = {
 				}).catch(function(err) {
 					btnStart.disabled = false;
 					btnCancel.disabled = false;
-					if (msgText) msgText.textContent = 'Falha ao iniciar comando: ' + err.message;
+					if (msgText) msgText.textContent = _t('Falha ao iniciar comando: %s').replace('%s', err.message);
 				});
 			};
 
@@ -2797,16 +2819,16 @@ const wifiMethods = {
 			const hardwareCard = E('div', {
 				style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 14px; background: rgba(15, 23, 42, 0.4); padding: 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08); font-size: 12px;'
 			}, [
-				E('div', {}, [ E('span', { class: 'ex-muted' }, ['Memória RAM:']), E('br'), E('strong', {}, [data.ram_total_mb + ' MB']) ]),
-				E('div', {}, [ E('span', { class: 'ex-muted' }, ['Flash Livre:']), E('br'), E('strong', {}, [data.flash_free_mb + ' MB']) ]),
-				E('div', {}, [ E('span', { class: 'ex-muted' }, ['Pacote Atual:']), E('br'), E('strong', {}, [data.current_pkg || 'wpad-basic']) ]),
-				E('div', {}, [ E('span', { class: 'ex-muted' }, ['802.11v WNM:']), E('br'), E('strong', { style: 'color:' + (data.has_wnm ? '#10b981' : '#f59e0b') }, [data.has_wnm ? 'Ativo (Pro)' : 'Inativo (Basic)']) ])
+				E('div', {}, [ E('span', { class: 'ex-muted' }, [_t('Memória RAM:')]), E('br'), E('strong', {}, [data.ram_total_mb + ' MB']) ]),
+				E('div', {}, [ E('span', { class: 'ex-muted' }, [_t('Flash Livre:')]), E('br'), E('strong', {}, [data.flash_free_mb + ' MB']) ]),
+				E('div', {}, [ E('span', { class: 'ex-muted' }, [_t('Pacote Atual:')]), E('br'), E('strong', {}, [data.current_pkg || 'wpad-basic']) ]),
+				E('div', {}, [ E('span', { class: 'ex-muted' }, ['802.11v WNM:']), E('br'), E('strong', { style: 'color:' + (data.has_wnm ? '#10b981' : '#f59e0b') }, [data.has_wnm ? _t('Ativo (Pro)') : _t('Inativo (Basic)')]) ])
 			]);
 
 			const modalContent = [
 				hardwareCard,
 				E('div', { style: 'display:flex; justify-content:space-between; align-items:center;' }, [
-					E('strong', { style: 'font-size: 13px;' }, ['Progresso de Execução da Migração:']),
+					E('strong', { style: 'font-size: 13px;' }, [_t('Progresso de Execução da Migração:')]),
 					stageBadge
 				]),
 				progressContainer,
@@ -2818,13 +2840,13 @@ const wifiMethods = {
 				])
 			];
 
-			ui.showModal('Motor Avançado Wi-Fi — Smart Enhancer', modalContent);
+			ui.showModal(_t('Motor Avançado Wi-Fi — Smart Enhancer'), modalContent);
 			updateStepperUI(data);
 		}).catch(function(err) {
-			ui.showModal('Motor Avançado Wi-Fi — Smart Enhancer', [
-				E('p', { class: 'alert-message danger' }, ['Erro ao consultar status: ' + err.message]),
+			ui.showModal(_t('Motor Avançado Wi-Fi — Smart Enhancer'), [
+				E('p', { class: 'alert-message danger' }, [_t('Erro ao consultar status: %s').replace('%s', err.message)]),
 				E('div', { class: 'right' }, [
-					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, ['Fechar'])
+					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')])
 				])
 			]);
 		});
@@ -2833,9 +2855,9 @@ const wifiMethods = {
 	showSatelliteWizardModal: function() {
 		const closeModal = function() { ui.hideModal(); };
 		const loadingBody = [
-			E('p', { class: 'spinning' }, ['Consultando topologia de rede e procurando roteador principal…'])
+			E('p', { class: 'spinning' }, [_t('Consultando topologia de rede e procurando roteador principal…')])
 		];
-		ui.showModal('📡 Assistente de Roteador Secundário (Ponto Adicional de Wi-Fi)', loadingBody);
+		ui.showModal(_t('📡 Assistente de Roteador Secundário (Ponto Adicional de Wi-Fi)'), loadingBody);
 
 		fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-mesh-satellite-discover']).then(L.bind(function(r) {
 			let d = {};
@@ -2858,14 +2880,14 @@ const wifiMethods = {
 			});
 
 			const backhaulSelect = E('select', { class: 'cbi-input-select', style: 'width: 100%; font-weight: 600;' }, [
-				E('option', { value: 'cable' }, ['🔌 Cabo de Rede (Backhaul Ethernet Gigabit - Recomendado)']),
-				E('option', { value: 'air' }, ['📶 Sem Fio (Enlace Mesh 802.11s pelo Ar)'])
+				E('option', { value: 'cable' }, [_t('🔌 Cabo de Rede (Backhaul Ethernet Gigabit - Recomendado)')]),
+				E('option', { value: 'air' }, [_t('📶 Sem Fio (Enlace Mesh 802.11s pelo Ar)')])
 			]);
 			backhaulSelect.value = activeBackhaul;
 
 			const ipModeSelect = E('select', { class: 'cbi-input-select', style: 'width: 100%; font-weight: 600;' }, [
-				E('option', { value: 'static' }, ['📌 IP Estático Recomendado (Ex: ' + suggestedSatIp + ')']),
-				E('option', { value: 'dhcp' }, ['🔄 IP Automático (DHCP Cliente do Mestre)'])
+				E('option', { value: 'static' }, [_t('📌 IP Estático Recomendado (Ex: %s)').replace('%s', suggestedSatIp)]),
+				E('option', { value: 'dhcp' }, [_t('🔄 IP Automático (DHCP Cliente do Mestre)')])
 			]);
 			ipModeSelect.value = activeIpMode;
 
@@ -2909,26 +2931,26 @@ const wifiMethods = {
 
 			const satIpRow = E('div', { id: 'ex-sat-ip-row', style: 'margin-top: 10px; display: ' + (activeIpMode === 'static' ? 'grid' : 'none') + '; gap: 10px; background: rgba(0,0,0,0.18); padding: 12px; border-radius: 8px;' }, [
 				E('div', {}, [
-					E('strong', { style: 'display: block; font-size: 13px; margin-bottom: 4px; color: #38bdf8;' }, ['IP deste Roteador Secundário (IP do Aparelho)']),
+					E('strong', { style: 'display: block; font-size: 13px; margin-bottom: 4px; color: #38bdf8;' }, [_t('IP deste Roteador Secundário (IP do Aparelho)')]),
 					satIpInput,
-					E('small', { class: 'ex-muted', style: 'display: block; margin-top: 3px;' }, ['Endereço fixo e exclusivo para você acessar o painel deste aparelho na sua rede.'])
+					E('small', { class: 'ex-muted', style: 'display: block; margin-top: 3px;' }, [_t('Endereço fixo e exclusivo para você acessar o painel deste aparelho na sua rede.')])
 				]),
 				E('div', { style: 'display: grid; grid-template-columns: 1fr 1fr; gap: 10px;' }, [
 					E('div', {}, [
-						E('strong', { style: 'display: block; font-size: 12px; margin-bottom: 4px;' }, ['Máscara de Rede']),
+						E('strong', { style: 'display: block; font-size: 12px; margin-bottom: 4px;' }, [_t('Máscara de Rede')]),
 						satNetmaskInput,
-						E('small', { class: 'ex-muted' }, ['Padrão: 255.255.255.0 (/24).'])
+						E('small', { class: 'ex-muted' }, [_t('Padrão: 255.255.255.0 (/24).')])
 					]),
 					E('div', {}, [
-						E('strong', { style: 'display: block; font-size: 12px; margin-bottom: 4px;' }, ['Gateway Padrão (Roteador Principal)']),
+						E('strong', { style: 'display: block; font-size: 12px; margin-bottom: 4px;' }, [_t('Gateway Padrão (Roteador Principal)')]),
 						satGatewayInput,
-						E('small', { class: 'ex-muted' }, ['IP onde a internet chega.'])
+						E('small', { class: 'ex-muted' }, [_t('IP onde a internet chega.')])
 					])
 				]),
 				E('div', {}, [
-					E('strong', { style: 'display: block; font-size: 12px; margin-bottom: 4px;' }, ['Servidores DNS']),
+					E('strong', { style: 'display: block; font-size: 12px; margin-bottom: 4px;' }, [_t('Servidores DNS')]),
 					satDnsInput,
-					E('small', { class: 'ex-muted' }, ['Permite a este roteador consultar relógio NTP e verificar atualizações.'])
+					E('small', { class: 'ex-muted' }, [_t('Permite a este roteador consultar relógio NTP e verificar atualizações.')])
 				])
 			]);
 
@@ -2937,15 +2959,15 @@ const wifiMethods = {
 			});
 
 			// Wi-Fi credentials
-			const ssid2gInput = E('input', { class: 'cbi-input-text', type: 'text', value: d.ssid_2g || '', placeholder: 'Nome da rede 2.4G', style: 'width: 100%;' });
-			const key2gInput = E('input', { class: 'cbi-input-text', type: 'password', value: d.key_2g || '', placeholder: 'Senha do Wi-Fi 2.4G', style: 'width: 100%;' });
+			const ssid2gInput = E('input', { class: 'cbi-input-text', type: 'text', value: d.ssid_2g || '', placeholder: _t('Nome da rede 2.4G'), style: 'width: 100%;' });
+			const key2gInput = E('input', { class: 'cbi-input-text', type: 'password', value: d.key_2g || '', placeholder: _t('Senha do Wi-Fi 2.4G'), style: 'width: 100%;' });
 
-			const ssid5gInput = E('input', { class: 'cbi-input-text', type: 'text', value: d.ssid_5g || '', placeholder: 'Nome da rede 5G', style: 'width: 100%;' });
-			const key5gInput = E('input', { class: 'cbi-input-text', type: 'password', value: d.key_5g || '', placeholder: 'Senha do Wi-Fi 5G', style: 'width: 100%;' });
+			const ssid5gInput = E('input', { class: 'cbi-input-text', type: 'text', value: d.ssid_5g || '', placeholder: _t('Nome da rede 5G'), style: 'width: 100%;' });
+			const key5gInput = E('input', { class: 'cbi-input-text', type: 'password', value: d.key_5g || '', placeholder: _t('Senha do Wi-Fi 5G'), style: 'width: 100%;' });
 
 			const mobDomainInput = E('input', { class: 'cbi-input-text', type: 'text', value: d.mobility_domain || 'a1b2', maxlength: 4, placeholder: 'a1b2', style: 'width: 100%; max-width: 120px; font-family: monospace; font-weight: 700; text-transform: lowercase;' });
-			const targetChannel5gInput = E('input', { class: 'cbi-input-text', type: 'text', value: d.channel_5g || '', placeholder: 'Ex: 149 (cabo) ou canal do Mestre (sem fio)', style: 'width: 100%; font-family: monospace; font-weight: 600;' });
-			const targetChannel2gInput = E('input', { class: 'cbi-input-text', type: 'text', value: d.channel_2g || '', placeholder: 'Ex: 11 ou 6 (canal oposto ao Mestre)', style: 'width: 100%; font-family: monospace; font-weight: 600;' });
+			const targetChannel5gInput = E('input', { class: 'cbi-input-text', type: 'text', value: d.channel_5g || '', placeholder: _t('Ex: 149 (cabo) ou canal do Mestre (sem fio)'), style: 'width: 100%; font-family: monospace; font-weight: 600;' });
+			const targetChannel2gInput = E('input', { class: 'cbi-input-text', type: 'text', value: d.channel_2g || '', placeholder: _t('Ex: 11 ou 6 (canal oposto ao Mestre)'), style: 'width: 100%; font-family: monospace; font-weight: 600;' });
 			let importedMasterData = null;
 			let importedEnc2g = '';
 			let importedEnc5g = '';
@@ -2955,16 +2977,16 @@ const wifiMethods = {
 
 			// Wi-Fi transmit power profile
 			const txPowerSelect = E('select', { class: 'cbi-input-select', style: 'width: 100%; font-weight: 600;' }, [
-				E('option', { value: 'low' }, ['🟢 Baixa / Fundo da Casa (12 dBm no 2.4G / 14 dBm no 5G) — Ideal para cômodo próximo sem vazar para a sala']),
-				E('option', { value: 'balanced' }, ['🟡 Balanceada Anti-Sobreposição (17 dBm no 2.4G / 24 dBm no 5G — Recomendado)']),
-				E('option', { value: 'max' }, ['🔴 Máxima (Padrão do Hardware — Alcance total sem restrições)'])
+				E('option', { value: 'low' }, [_t('🟢 Baixa / Fundo da Casa (12 dBm no 2.4G / 14 dBm no 5G) — Ideal para cômodo próximo sem vazar para a sala')]),
+				E('option', { value: 'balanced' }, [_t('🟡 Balanceada Anti-Sobreposição (17 dBm no 2.4G / 24 dBm no 5G — Recomendado)')]),
+				E('option', { value: 'max' }, [_t('🔴 Máxima (Padrão do Hardware — Alcance total sem restrições)')])
 			]);
 			txPowerSelect.value = (d.txpower_mode === 'low' || d.txpower_mode === 'max') ? d.txpower_mode : 'balanced';
 
 			// Wireless Mesh backhaul options (only shown when backhaulSelect is 'air')
 			const meshIdInput = E('input', { class: 'cbi-input-text', type: 'text', value: d.mesh_id || 'ark-mesh', placeholder: 'ark-mesh', maxlength: 32, style: 'width: 100%;' });
-			const meshKeyInput = E('input', { class: 'cbi-input-text', type: 'password', value: d.mesh_key || '', placeholder: 'Senha Mesh WPA3 (mínimo 8 caracteres)', maxlength: 63, style: 'width: 100%;' });
-			const pairTokenInput = E('input', { class: 'cbi-input-text', type: 'text', value: '', placeholder: 'Código de pareamento gerado no Mestre (3 min)', maxlength: 32, style: 'width: 100%; max-width: 260px; font-family: monospace; font-weight: 700;' });
+			const meshKeyInput = E('input', { class: 'cbi-input-text', type: 'password', value: d.mesh_key || '', placeholder: _t('Senha Mesh WPA3 (mínimo 8 caracteres)'), maxlength: 63, style: 'width: 100%;' });
+			const pairTokenInput = E('input', { class: 'cbi-input-text', type: 'text', value: '', placeholder: _t('Código de pareamento gerado no Mestre (3 min)'), maxlength: 32, style: 'width: 100%; max-width: 260px; font-family: monospace; font-weight: 700;' });
 
 			const channelStatusNote = E('div', { id: 'ex-sat-channel-status-note', style: 'display: none; margin-top: 8px; padding: 8px 12px; background: rgba(34, 197, 94, 0.12); border: 1px solid rgba(34, 197, 94, 0.35); border-radius: 6px; font-size: 12px;' });
 			const scanResultContainer = E('div', { id: 'ex-sat-scan-results', style: 'margin-top: 8px; display: grid; gap: 6px;' });
@@ -2972,21 +2994,21 @@ const wifiMethods = {
 				class: 'btn cbi-button cbi-button-action',
 				type: 'button',
 				style: 'font-size: 12px; font-weight: 700;'
-			}, ['🔍 Escanear Redes do Mestre no Ar']);
+			}, [_t('🔍 Escanear Redes do Mestre no Ar')]);
 
 			const importMasterBtn = E('button', {
 				id: 'ex-sat-pull-master-btn',
 				class: 'btn cbi-button cbi-button-action',
 				type: 'button',
 				style: 'font-size: 11.5px; font-weight: 700; background: #0284c7 !important; border-color: #38bdf8 !important; color: #fff !important; padding: 3px 12px; border-radius: 6px;'
-			}, ['📥 Importar Dados do Mestre']);
+			}, [_t('📥 Importar Dados do Mestre')]);
 
 			const importSyncCard = E('div', {
 				id: 'ex-sat-import-sync-card',
 				style: 'display: block; margin-bottom: 12px; padding: 10px 12px; border-radius: 8px; background: rgba(56, 189, 248, 0.06); border: 1px solid rgba(56, 189, 248, 0.22);'
 			}, [
 				E('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap;' }, [
-					E('span', { style: 'font-size: 11.5px; font-weight: 600;' }, ['🔑 Código do Mestre:']),
+					E('span', { style: 'font-size: 11.5px; font-weight: 600;' }, [_t('🔑 Código do Mestre:')]),
 					pairTokenInput
 				])
 			]);
@@ -2995,17 +3017,17 @@ const wifiMethods = {
 				const targetIp = masterIpInput.value.trim() || '192.168.1.1';
 				const pairTok = pairTokenInput.value.trim();
 				importMasterBtn.disabled = true;
-				importMasterBtn.textContent = '⏳ Buscando no Mestre…';
+				importMasterBtn.textContent = _t('⏳ Buscando no Mestre…');
 				importSyncCard.style.display = 'block';
 				importSyncCard.style.background = 'rgba(56, 189, 248, 0.08)';
 				importSyncCard.style.border = '1px solid rgba(56, 189, 248, 0.3)';
 				importSyncCard.replaceChildren(
 					E('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;' }, [
-						E('span', { style: 'font-size: 11.5px; font-weight: 600;' }, ['🔑 Código do Mestre:']),
+						E('span', { style: 'font-size: 11.5px; font-weight: 600;' }, [_t('🔑 Código do Mestre:')]),
 						pairTokenInput
 					]),
 					E('p', { class: 'spinning', style: 'margin: 0; font-size: 12px; color: #38bdf8;' }, [
-						'Consultando configurações Wi-Fi e Mesh no Roteador Mestre (' + targetIp + ')…'
+						_t('Consultando configurações Wi-Fi e Mesh no Roteador Mestre (%s)…').replace('%s', targetIp)
 					])
 				);
 
@@ -3013,7 +3035,7 @@ const wifiMethods = {
 				if (pairTok) pullArgs.push(pairTok);
 				return fs.exec('/usr/sbin/equipe-dashboard-control', pullArgs).then(function(res) {
 					importMasterBtn.disabled = false;
-					importMasterBtn.textContent = '📥 Importar Dados do Mestre';
+					importMasterBtn.textContent = _t('📥 Importar Dados do Mestre');
 					let data = null;
 					try {
 						if (res && res.stdout) {
@@ -3024,19 +3046,19 @@ const wifiMethods = {
 					}
 
 					if (!data || !data.ok) {
-						const errMsg = (data && data.error) || (res && res.stderr) || ('Não foi possível contatar o Mestre no IP ' + targetIp + '. Verifique se o cabo está conectado ou se o enlace Wi-Fi foi estabelecido.');
+						const errMsg = (data && data.error) ? _t(data.error) : ((res && res.stderr) ? _t(res.stderr) : _t('Não foi possível contatar o Mestre no IP %s. Verifique se o cabo está conectado ou se o enlace Wi-Fi foi estabelecido.').replace('%s', targetIp));
 						importSyncCard.style.background = 'rgba(239, 68, 68, 0.1)';
 						importSyncCard.style.border = '1px solid rgba(239, 68, 68, 0.35)';
 						importSyncCard.innerHTML = '';
 						importSyncCard.appendChild(E('div', {}, [
-							E('strong', { style: 'color: #ef4444; font-size: 12.5px; display: block; margin-bottom: 4px;' }, ['⚠️ Falha ao Importar do Mestre']),
+							E('strong', { style: 'color: #ef4444; font-size: 12.5px; display: block; margin-bottom: 4px;' }, [_t('⚠️ Falha ao Importar do Mestre')]),
 							E('p', { class: 'ex-muted', style: 'margin: 0 0 8px; font-size: 11.5px; line-height: 1.4;' }, [errMsg]),
 							E('button', {
 								class: 'btn cbi-button cbi-button-neutral',
 								type: 'button',
 								style: 'font-size: 11px;',
 								click: function() { triggerImportMaster(); }
-							}, ['🔄 Tentar Novamente'])
+							}, [_t('🔄 Tentar Novamente')])
 						]));
 						return;
 					}
@@ -3066,46 +3088,46 @@ const wifiMethods = {
 
 					const choiceBox = E('div', { style: 'display: grid; gap: 8px;' }, [
 						E('div', { style: 'display: flex; justify-content: space-between; align-items: center;' }, [
-							E('strong', { style: 'color: #38bdf8; font-size: 13px;' }, ['📥 Dados do Roteador Mestre Obtidos com Sucesso!']),
-							E('span', { class: 'ex-pill online', style: 'font-size: 10px; padding: 1px 6px;' }, ['SINCRONIZADO'])
+							E('strong', { style: 'color: #38bdf8; font-size: 13px;' }, [_t('📥 Dados do Roteador Mestre Obtidos com Sucesso!')]),
+							E('span', { class: 'ex-pill online', style: 'font-size: 10px; padding: 1px 6px;' }, [_t('SINCRONIZADO')])
 						]),
 						E('div', { style: 'padding: 8px 10px; background: rgba(0,0,0,0.25); border-radius: 6px; font-size: 11.5px; display: grid; gap: 4px;' }, [
 							E('div', {}, [
-								E('span', { class: 'ex-muted' }, ['Wi-Fi 5 GHz no Mestre: ']),
-								E('strong', { style: 'color: #f8fafc;' }, [data.ssid_5g || '(não configurado)']),
-								data.chan_5g ? E('span', { class: 'ex-muted', style: 'margin-left: 6px;' }, ['(Canal ' + data.chan_5g + (data.enc_5g ? (' • ' + data.enc_5g) : '') + ')']) : ''
+								E('span', { class: 'ex-muted' }, [_t('Wi-Fi 5 GHz no Mestre: ')]),
+								E('strong', { style: 'color: #f8fafc;' }, [data.ssid_5g || _t('(não configurado)')]),
+								data.chan_5g ? E('span', { class: 'ex-muted', style: 'margin-left: 6px;' }, [data.enc_5g ? _t('(Canal %s • %s)').replace('%s', data.chan_5g).replace('%s', data.enc_5g) : _t('(Canal %s)').replace('%s', data.chan_5g)]) : ''
 							]),
 							E('div', {}, [
-								E('span', { class: 'ex-muted' }, ['Wi-Fi 2.4 GHz no Mestre: ']),
-								E('strong', { style: 'color: #f8fafc;' }, [data.ssid_2g || '(não configurado)']),
-								data.chan_2g ? E('span', { class: 'ex-muted', style: 'margin-left: 6px;' }, ['(Canal ' + data.chan_2g + (data.enc_2g ? (' • ' + data.enc_2g) : '') + ')']) : ''
+								E('span', { class: 'ex-muted' }, [_t('Wi-Fi 2.4 GHz no Mestre: ')]),
+								E('strong', { style: 'color: #f8fafc;' }, [data.ssid_2g || _t('(não configurado)')]),
+								data.chan_2g ? E('span', { class: 'ex-muted', style: 'margin-left: 6px;' }, [data.enc_2g ? _t('(Canal %s • %s)').replace('%s', data.chan_2g).replace('%s', data.enc_2g) : _t('(Canal %s)').replace('%s', data.chan_2g)]) : ''
 							]),
 							uniqueMasterNames.length > 1 ? E('div', {}, [
-								E('span', { class: 'ex-muted' }, ['Redes LAN encontradas no Mestre: ']),
+								E('span', { class: 'ex-muted' }, [_t('Redes LAN encontradas no Mestre: ')]),
 								E('strong', { style: 'color: #34d399;' }, [uniqueMasterNames.join(', ')])
 							]) : '',
 							(data.suggested_cable_chan_5g || data.suggested_cable_chan_2g) ? E('div', {}, [
-								E('span', { class: 'ex-muted' }, ['Canais anti-interferência sugeridos (Cabo): ']),
-								E('code', { style: 'color: #22c55e; font-weight: 700;' }, ['5G Canal ' + (data.suggested_cable_chan_5g || '149') + ' • 2.4G Canal ' + (data.suggested_cable_chan_2g || '11')])
+								E('span', { class: 'ex-muted' }, [_t('Canais anti-interferência sugeridos (Cabo): ')]),
+								E('code', { style: 'color: #22c55e; font-weight: 700;' }, [_t('5G Canal %s • 2.4G Canal %s').replace('%s', data.suggested_cable_chan_5g || '149').replace('%s', data.suggested_cable_chan_2g || '11')])
 							]) : '',
 							E('div', {}, [
-								E('span', { class: 'ex-muted' }, ['Roaming 802.11r (Mobility Domain): ']),
+								E('span', { class: 'ex-muted' }, [_t('Roaming 802.11r (Mobility Domain): ')]),
 								E('code', { style: 'color: #38bdf8; font-weight: 700;' }, [data.mobility_domain || 'a1b2']),
-								E('span', { class: 'ex-muted', style: 'margin-left: 8px;' }, ['• Enlace Mesh: ']),
+								E('span', { class: 'ex-muted', style: 'margin-left: 8px;' }, [_t('• Enlace Mesh: ')]),
 								E('code', { style: 'color: #38bdf8;' }, [data.mesh_id || 'ark-mesh'])
 							])
 						]),
 						uniqueMasterNames.length > 1 ? E('label', { style: 'display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; padding: 6px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3);' }, [
 							syncAllLanCheckbox,
-							E('span', {}, ['Clonar todas as redes Wi-Fi LAN do Mestre (criptografia e isolamento): ', E('strong', {}, [uniqueMasterNames.join(' + ')])])
+							E('span', {}, [_t('Clonar todas as redes Wi-Fi LAN do Mestre (criptografia e isolamento): '), E('strong', {}, [uniqueMasterNames.join(' + ')])])
 						]) : '',
 						E('p', { style: 'margin: 4px 0 2px; font-size: 12.5px; font-weight: 600; color: #f8fafc; line-height: 1.4;' }, [
-							'Deseja manter o mesmo nome de Wi-Fi e a mesma senha do Mestre neste ponto adicional?'
+							_t('Deseja manter o mesmo nome de Wi-Fi e a mesma senha do Mestre neste ponto adicional?')
 						]),
 						E('p', { class: 'ex-muted', style: 'margin: 0 0 6px; font-size: 11.5px; line-height: 1.45;' }, [
-							'• ', E('strong', {}, ['Sim (Mesh Unificado Recomendado)']), ': Seus celulares, smart TVs e computadores usarão a mesma rede em toda a residência e alternarão de roteador sem travar vídeos ou chamadas (Roaming Rápido 802.11k/v/r).',
+							'• ', E('strong', {}, [_t('Sim (Mesh Unificado Recomendado)')]), _t(': Seus celulares, smart TVs e computadores usarão a mesma rede em toda a residência e alternarão de roteador sem travar vídeos ou chamadas (Roaming Rápido 802.11k/v/r).'),
 							E('br'),
-							'• ', E('strong', {}, ['Não (Nome/Senha Diferente)']), ': Este aparelho transmitirá um nome ou senha exclusivo de sua escolha, mas continuará conectado e recebendo internet do Mestre.'
+							'• ', E('strong', {}, [_t('Não (Nome/Senha Diferente)')]), _t(': Este aparelho transmitirá um nome ou senha exclusivo de sua escolha, mas continuará conectado e recebendo internet do Mestre.')
 						]),
 						E('div', { style: 'display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px;' }, [
 							E('button', {
@@ -3131,17 +3153,17 @@ const wifiMethods = {
 									importSyncCard.innerHTML = '';
 									importSyncCard.appendChild(E('div', { style: 'display: flex; justify-content: space-between; align-items: center;' }, [
 										E('span', { style: 'color: #22c55e; font-size: 12px; font-weight: 700;' }, [
-											'✔ Wi-Fi Unificado configurado! Nomes, senhas, criptografia, canais otimizados e roaming 802.11r sincronizados com o Mestre.'
+											_t('✔ Wi-Fi Unificado configurado! Nomes, senhas, criptografia, canais otimizados e roaming 802.11r sincronizados com o Mestre.')
 										]),
 										E('button', {
 											class: 'btn cbi-button cbi-button-neutral',
 											type: 'button',
 											style: 'font-size: 10px; padding: 2px 6px;',
 											click: function() { importSyncCard.style.display = 'none'; }
-										}, ['✕ Fechar'])
+										}, [_t('✕ Fechar')])
 									]));
 								}
-							}, ['🚀 Sim, Usar Mesmo Wi-Fi e Mesma Senha (Recomendado)']),
+							}, [_t('🚀 Sim, Usar Mesmo Wi-Fi e Mesma Senha (Recomendado)')]),
 							E('button', {
 								class: 'btn cbi-button cbi-button-neutral',
 								type: 'button',
@@ -3168,30 +3190,30 @@ const wifiMethods = {
 									importSyncCard.innerHTML = '';
 									importSyncCard.appendChild(E('div', { style: 'display: flex; justify-content: space-between; align-items: center;' }, [
 										E('span', { style: 'color: #38bdf8; font-size: 12px; font-weight: 700;' }, [
-											'✏️ Canais e enlace técnico sincronizados. Digite abaixo o nome e a senha desejados para este roteador.'
+											_t('✏️ Canais e enlace técnico sincronizados. Digite abaixo o nome e a senha desejados para este roteador.')
 										]),
 										E('button', {
 											class: 'btn cbi-button cbi-button-neutral',
 											type: 'button',
 											style: 'font-size: 10px; padding: 2px 6px;',
 											click: function() { importSyncCard.style.display = 'none'; }
-										}, ['✕ Fechar'])
+										}, [_t('✕ Fechar')])
 									]));
 									ssid5gInput.focus();
 								}
-							}, ['✏️ Não, Usar Nome ou Senha Diferentes neste Aparelho'])
+							}, [_t('✏️ Não, Usar Nome ou Senha Diferentes neste Aparelho')])
 						])
 					]);
 
 					importSyncCard.appendChild(choiceBox);
 				}).catch(function(err) {
 					importMasterBtn.disabled = false;
-					importMasterBtn.textContent = '📥 Importar Dados do Mestre';
+					importMasterBtn.textContent = _t('📥 Importar Dados do Mestre');
 					importSyncCard.style.background = 'rgba(239, 68, 68, 0.1)';
 					importSyncCard.style.border = '1px solid rgba(239, 68, 68, 0.35)';
 					importSyncCard.innerHTML = '';
 					importSyncCard.appendChild(E('p', { class: 'ex-muted', style: 'margin: 0; font-size: 11.5px; color: #ef4444;' }, [
-						'Erro ao buscar dados do Mestre: ' + (err && err.message || err)
+						_t('Erro ao buscar dados do Mestre: %s').replace('%s', err && err.message || err)
 					]));
 				});
 			};
@@ -3250,14 +3272,16 @@ const wifiMethods = {
 				}
 
 				const sig = Number(meshNet.signal) || -80;
-				let sigLabel = 'Excelente';
-				if (sig < -75) sigLabel = 'Fraco (aproxime os nós)';
-				else if (sig < -65) sigLabel = 'Bom';
+				let sigLabel = _t('Excelente');
+				if (sig < -75) sigLabel = _t('Fraco (aproxime os nós)');
+				else if (sig < -65) sigLabel = _t('Bom');
 
 				channelStatusNote.style.display = 'block';
 				channelStatusNote.innerHTML = '';
-				channelStatusNote.appendChild(E('span', { style: 'color: #22c55e; font-weight: 700;' }, ['✔ Enlace Mesh Selecionado: ' + meshNet.ssid]));
-				const detailText = ' • Canal 5G ' + chan + ' (' + sig + ' dBm - ' + sigLabel + ')' + (matchedAP ? (' • Wi-Fi: ' + matchedAP.ssid) : '');
+				channelStatusNote.appendChild(E('span', { style: 'color: #22c55e; font-weight: 700;' }, [_t('✔ Enlace Mesh Selecionado: %s').replace('%s', function() { return meshNet.ssid; })]));
+				const detailText = matchedAP
+					? _t(' • Canal 5G %s (%s dBm - %s) • Wi-Fi: %s').replace('%s', chan).replace('%s', sig).replace('%s', sigLabel).replace('%s', function() { return matchedAP.ssid; })
+					: _t(' • Canal 5G %s (%s dBm - %s)').replace('%s', chan).replace('%s', sig).replace('%s', sigLabel);
 				channelStatusNote.appendChild(E('span', { class: 'ex-muted', style: 'margin-left: 6px;' }, [detailText]));
 
 				const quickPullBtn = E('button', {
@@ -3269,7 +3293,7 @@ const wifiMethods = {
 						const s4 = document.getElementById('ex-sat-section-4');
 						if (s4) s4.scrollIntoView({ behavior: 'smooth' });
 					}
-				}, ['📥 Importar Wi-Fi e Senhas do Mestre Agora']);
+				}, [_t('📥 Importar Wi-Fi e Senhas do Mestre Agora')]);
 				channelStatusNote.appendChild(E('div', { style: 'margin-top: 6px;' }, [quickPullBtn]));
 			};
 
@@ -3293,21 +3317,21 @@ const wifiMethods = {
 
 				const sig = Number(net.signal) || -80;
 				const chan = net.channel || '?';
-				let sigLabel = 'Excelente';
-				if (sig < -75) sigLabel = 'Fraco (aproxime os nós)';
-				else if (sig < -65) sigLabel = 'Bom';
+				let sigLabel = _t('Excelente');
+				if (sig < -75) sigLabel = _t('Fraco (aproxime os nós)');
+				else if (sig < -65) sigLabel = _t('Bom');
 
 				channelStatusNote.style.display = 'block';
 				channelStatusNote.innerHTML = '';
-				channelStatusNote.appendChild(E('span', { style: 'color: #22c55e; font-weight: 700;' }, ['✔ Mestre Selecionado: ' + net.ssid]));
-				channelStatusNote.appendChild(E('span', { class: 'ex-muted', style: 'margin-left: 8px;' }, ['Canal 5G ' + chan + ' (' + sig + ' dBm - ' + sigLabel + ') sintonizado automaticamente no rádio']));
+				channelStatusNote.appendChild(E('span', { style: 'color: #22c55e; font-weight: 700;' }, [_t('✔ Mestre Selecionado: %s').replace('%s', function() { return net.ssid; })]));
+				channelStatusNote.appendChild(E('span', { class: 'ex-muted', style: 'margin-left: 8px;' }, [_t('Canal 5G %s (%s dBm - %s) sintonizado automaticamente no rádio').replace('%s', chan).replace('%s', sig).replace('%s', sigLabel)]));
 			};
 
 			scanBtn.addEventListener('click', function() {
 				scanBtn.disabled = true;
-				scanBtn.textContent = 'Escaneando frequências no ar…';
+				scanBtn.textContent = _t('Escaneando frequências no ar…');
 				scanResultContainer.innerHTML = '';
-				scanResultContainer.appendChild(E('p', { class: 'spinning', style: 'margin: 6px 0; font-size: 12px;' }, ['Buscando redes de 5 GHz ao redor…']));
+				scanResultContainer.appendChild(E('p', { class: 'spinning', style: 'margin: 6px 0; font-size: 12px;' }, [_t('Buscando redes de 5 GHz ao redor…')]));
 
 				const topology = (viewInstance && viewInstance.currentData && viewInstance.currentData.wifiTopology) || (typeof wifiTopology === 'function' ? wifiTopology({}) : {});
 				let scanDev5 = (topology && topology.scan5) || '';
@@ -3332,7 +3356,7 @@ const wifiMethods = {
 					safe(callScan(scanDev2), { results: [] })
 				]).then(function(res) {
 					scanBtn.disabled = false;
-					scanBtn.textContent = '🔍 Escanear Redes do Mestre no Ar';
+					scanBtn.textContent = _t('🔍 Escanear Redes do Mestre no Ar');
 					scanResultContainer.innerHTML = '';
 
 					const list5 = (res[0] && res[0].results) || [];
@@ -3355,16 +3379,16 @@ const wifiMethods = {
 								list2
 							);
 						}
-					}, ['🧪 Simular Enlace Mesh ark-mesh (Canal 36 / -45 dBm)']);
+					}, [_t('🧪 Simular Enlace Mesh ark-mesh (Canal 36 / -45 dBm)')]);
 
 					if (!valid5.length) {
 						scanResultContainer.appendChild(E('div', {
 							class: 'alert-message warning',
 							style: 'font-size: 11.5px; margin: 4px 0;'
 						}, [
-							E('strong', {}, ['Nenhuma rede 5 GHz detectada no rádio no momento.']),
+							E('strong', {}, [_t('Nenhuma rede 5 GHz detectada no rádio no momento.')]),
 							E('p', { style: 'margin: 3px 0 0;' }, [
-								'Em ambiente de teste virtual (VM sem placa Wi-Fi física) ou se o Mestre estiver distante, você pode preencher o canal manualmente ou usar a simulação abaixo:'
+								_t('Em ambiente de teste virtual (VM sem placa Wi-Fi física) ou se o Mestre estiver distante, você pode preencher o canal manualmente ou usar a simulação abaixo:')
 							]),
 							E('div', { style: 'margin-top: 6px;' }, [mockBtn])
 						]));
@@ -3380,13 +3404,13 @@ const wifiMethods = {
 								type: 'button',
 								style: 'font-size: 11px; padding: 3px 10px; font-weight: 700; border-radius: 6px;' + (filterMode === 'mesh' ? ' background: #0284c7 !important; border-color: #38bdf8 !important; color: #fff !important;' : ''),
 								click: function() { renderFilteredList('mesh'); }
-							}, ['🔗 Apenas Enlaces Mesh (' + meshNetworks.length + ')']),
+							}, [_t('🔗 Apenas Enlaces Mesh (%s)').replace('%s', meshNetworks.length)]),
 							E('button', {
 								class: 'btn cbi-button ' + (filterMode === 'all' ? 'cbi-button-action' : 'cbi-button-neutral'),
 								type: 'button',
 								style: 'font-size: 11px; padding: 3px 10px; font-weight: 600; border-radius: 6px;' + (filterMode === 'all' ? ' background: #0284c7 !important; border-color: #38bdf8 !important; color: #fff !important;' : ''),
 								click: function() { renderFilteredList('all'); }
-							}, ['🌐 Todas as Redes Wi-Fi (' + valid5.length + ')'])
+							}, [_t('🌐 Todas as Redes Wi-Fi (%s)').replace('%s', valid5.length)])
 						]);
 
 						scanResultContainer.appendChild(filterHeader);
@@ -3396,9 +3420,9 @@ const wifiMethods = {
 								class: 'alert-message warning',
 								style: 'font-size: 11.5px; margin: 4px 0;'
 							}, [
-								E('strong', {}, ['Nenhum enlace Mesh 802.11s detectado no ar no momento.']),
+								E('strong', {}, [_t('Nenhum enlace Mesh 802.11s detectado no ar no momento.')]),
 								E('p', { style: 'margin: 3px 0 0;' }, [
-									'Certifique-se de que o Enlace Mesh Sem Fio (802.11s) está ativado no Roteador Principal. Você também pode visualizar todas as redes Wi-Fi normais ou simular:'
+									_t('Certifique-se de que o Enlace Mesh Sem Fio (802.11s) está ativado no Roteador Principal. Você também pode visualizar todas as redes Wi-Fi normais ou simular:')
 								]),
 								E('div', { style: 'display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap;' }, [
 									E('button', {
@@ -3406,7 +3430,7 @@ const wifiMethods = {
 										type: 'button',
 										style: 'font-size: 11px;',
 										click: function() { renderFilteredList('all'); }
-									}, ['🌐 Ver Todas as Redes Wi-Fi (' + valid5.length + ')']),
+									}, [_t('🌐 Ver Todas as Redes Wi-Fi (%s)').replace('%s', valid5.length)]),
 									mockBtn
 								])
 							]));
@@ -3424,13 +3448,13 @@ const wifiMethods = {
 							const sig = Number(net.signal) || -80;
 							const chan = net.channel || '?';
 							let sigColor = '#22c55e';
-							let sigLabel = 'Excelente';
+							let sigLabel = _t('Excelente');
 							if (sig < -75) {
 								sigColor = '#ef4444';
-								sigLabel = 'Fraco (aproxime os nós)';
+								sigLabel = _t('Fraco (aproxime os nós)');
 							} else if (sig < -65) {
 								sigColor = '#eab308';
-								sigLabel = 'Bom';
+								sigLabel = _t('Bom');
 							}
 
 							const borderStyle = isMesh
@@ -3453,23 +3477,23 @@ const wifiMethods = {
 										isMesh ? E('span', {
 											class: 'ex-pill online',
 											style: 'font-size: 10px; padding: 1px 6px; background: rgba(56, 189, 248, 0.2); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); font-weight: 700;'
-										}, ['Enlace 802.11s']) : E('span', {
+										}, [_t('Enlace 802.11s')]) : E('span', {
 											class: 'ex-muted',
 											style: 'font-size: 10px; padding: 1px 6px; background: rgba(255,255,255,0.05); border-radius: 4px;'
-										}, ['Ponto de Acesso'])
+										}, [_t('Ponto de Acesso')])
 									]),
 									E('div', { style: 'display: flex; align-items: center; gap: 8px; margin-top: 2px;' }, [
-										E('span', { class: 'ex-muted', style: 'font-size: 11px;' }, ['Canal ' + chan]),
+										E('span', { class: 'ex-muted', style: 'font-size: 11px;' }, [_t('Canal %s').replace('%s', chan)]),
 										net.bssid ? E('span', { class: 'ex-muted', style: 'font-size: 10px; font-family: monospace;' }, [net.bssid]) : ''
 									])
 								]),
 								E('div', { style: 'display: flex; align-items: center; gap: 8px;' }, [
-									E('span', { style: 'font-size: 11px; font-weight: 700; color: ' + sigColor + ';' }, [sig + ' dBm (' + sigLabel + ')']),
+									E('span', { style: 'font-size: 11px; font-weight: 700; color: ' + sigColor + ';' }, [_t('%s dBm (%s)').replace('%s', sig).replace('%s', sigLabel)]),
 									E('button', {
 										class: 'btn cbi-button ' + (isMesh ? 'cbi-button-positive' : 'cbi-button-action'),
 										type: 'button',
 										style: 'font-size: 10.5px; padding: 3px 10px; font-weight: 700;' + (isMesh ? ' background: #0284c7 !important; border-color: #38bdf8 !important;' : '')
-									}, [isMesh ? 'Conectar a este Enlace' : 'Usar Mestre'])
+									}, [isMesh ? _t('Conectar a este Enlace') : _t('Usar Mestre')])
 								])
 							]);
 
@@ -3480,29 +3504,29 @@ const wifiMethods = {
 					renderFilteredList(meshNetworks.length > 0 ? 'mesh' : 'all');
 				}).catch(function(err) {
 					scanBtn.disabled = false;
-					scanBtn.textContent = '🔍 Escanear Redes do Mestre no Ar';
+					scanBtn.textContent = _t('🔍 Escanear Redes do Mestre no Ar');
 					scanResultContainer.innerHTML = '';
-					scanResultContainer.appendChild(E('p', { class: 'ex-muted', style: 'font-size: 12px; color: #ef4444;' }, ['Falha ao varrer redes: ' + (err && err.message || err)]));
+					scanResultContainer.appendChild(E('p', { class: 'ex-muted', style: 'font-size: 12px; color: #ef4444;' }, [_t('Falha ao varrer redes: %s').replace('%s', err && err.message || err)]));
 				});
 			});
 
 			const wirelessMeshRow = E('div', { id: 'ex-sat-wireless-mesh-fields', style: 'display: ' + (activeBackhaul === 'air' ? 'grid' : 'none') + '; margin-top: 10px; padding: 10px 12px; background: rgba(0,0,0,0.18); border-radius: 8px; gap: 8px;' }, [
-				E('strong', { style: 'display: block; font-size: 13px; color: #38bdf8;' }, ['Parâmetros do Enlace Mesh Sem Fio (802.11s)']),
+				E('strong', { style: 'display: block; font-size: 13px; color: #38bdf8;' }, [_t('Parâmetros do Enlace Mesh Sem Fio (802.11s)')]),
 				E('p', { class: 'ex-muted', style: 'font-size: 12px; margin: 2px 0 6px; line-height: 1.45;' }, [
-					'Cria um canal privado direto pelo ar entre os roteadores (Backhaul em 5 GHz para máxima velocidade de até 1.2 Gbps). Ambos os roteadores continuam transmitindo suas redes Wi-Fi normais em 2.4 GHz e 5 GHz com Roaming Rápido (802.11k/v/r) para todos os seus celulares e computadores.'
+					_t('Cria um canal privado direto pelo ar entre os roteadores (Backhaul em 5 GHz para máxima velocidade de até 1.2 Gbps). Ambos os roteadores continuam transmitindo suas redes Wi-Fi normais em 2.4 GHz e 5 GHz com Roaming Rápido (802.11k/v/r) para todos os seus celulares e computadores.')
 				]),
 				E('div', { style: 'margin-top: 4px;' }, [
-					E('small', { class: 'ex-muted' }, ['Mesh ID (Nome do enlace privado entre roteadores):']),
+					E('small', { class: 'ex-muted' }, [_t('Mesh ID (Nome do enlace privado entre roteadores):')]),
 					meshIdInput
 				]),
 				E('div', { style: 'margin-top: 4px;' }, [
-					E('small', { class: 'ex-muted' }, ['Chave secreta do enlace (WPA3-SAE):']),
+					E('small', { class: 'ex-muted' }, [_t('Chave secreta do enlace (WPA3-SAE):')]),
 					meshKeyInput
 				]),
 				E('div', { style: 'margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;' }, [
 					E('div', {}, [
-						E('strong', { style: 'font-size: 12px; color: #38bdf8;' }, ['Sintonização Automática de Canal no Ar']),
-						E('p', { class: 'ex-muted', style: 'font-size: 11px; margin: 2px 0 0;' }, ['Escaneia e sintoniza no mesmo canal 5 GHz do Mestre para o Mesh fechar pelo ar.'])
+						E('strong', { style: 'font-size: 12px; color: #38bdf8;' }, [_t('Sintonização Automática de Canal no Ar')]),
+						E('p', { class: 'ex-muted', style: 'font-size: 11px; margin: 2px 0 0;' }, [_t('Escaneia e sintoniza no mesmo canal 5 GHz do Mestre para o Mesh fechar pelo ar.')])
 					]),
 					scanBtn
 				]),
@@ -3513,8 +3537,8 @@ const wifiMethods = {
 			if (isAlreadySatellite && activeBackhaul === 'air') {
 				channelStatusNote.style.display = 'block';
 				channelStatusNote.innerHTML = '';
-				channelStatusNote.appendChild(E('span', { style: 'color: #22c55e; font-weight: 700;' }, ['✔ Enlace Mesh 802.11s Ativo: ' + (d.mesh_id || 'ark-mesh')]));
-				const detailText = ' • Canal 5G ' + (d.channel_5g || '36') + ' • Conectado ao Mestre ' + gw;
+				channelStatusNote.appendChild(E('span', { style: 'color: #22c55e; font-weight: 700;' }, [_t('✔ Enlace Mesh 802.11s Ativo: %s').replace('%s', function() { return d.mesh_id || 'ark-mesh'; })]));
+				const detailText = _t(' • Canal 5G %s • Conectado ao Mestre %s').replace('%s', d.channel_5g || '36').replace('%s', gw);
 				channelStatusNote.appendChild(E('span', { class: 'ex-muted', style: 'margin-left: 6px;' }, [detailText]));
 			}
 
@@ -3535,36 +3559,36 @@ const wifiMethods = {
 					class: reachable ? 'alert-message success' : 'alert-message warning',
 					style: 'margin-bottom: 14px;'
 				}, [
-					E('h4', { style: 'margin-top: 0;' }, [reachable ? '✅ Roteador Principal Detectado' : '⚠️ Verificação de Conexão com o Mestre']),
+					E('h4', { style: 'margin-top: 0;' }, [reachable ? _t('✅ Roteador Principal Detectado') : _t('⚠️ Verificação de Conexão com o Mestre')]),
 					E('p', { style: 'margin: 4px 0 0; line-height: 1.45;' }, [
 						reachable
-							? ('Roteador Mestre respondendo no endereço ' + gw + '. Conexão pronta para sincronização.')
-							: 'O roteador principal não respondeu ao teste rápido no gateway. Conecte o cabo de rede vindo do Mestre ou confirme o IP manualmente abaixo.'
+							? _t('Roteador Mestre respondendo no endereço %s. Conexão pronta para sincronização.').replace('%s', gw)
+							: _t('O roteador principal não respondeu ao teste rápido no gateway. Conecte o cabo de rede vindo do Mestre ou confirme o IP manualmente abaixo.')
 					])
 				]),
 
 				isAlreadySatellite ? E('div', { class: 'alert-message info', style: 'margin-bottom: 12px;' }, [
-					E('strong', {}, ['Este roteador já está configurado como Roteador Secundário (Ponto Adicional).']),
-					E('p', { style: 'margin: 4px 0 0;' }, ['Para voltar a utilizá-lo como roteador principal (reativando DHCP e WAN), clique no botão de reversão abaixo.'])
+					E('strong', {}, [_t('Este roteador já está configurado como Roteador Secundário (Ponto Adicional).')]),
+					E('p', { style: 'margin: 4px 0 0;' }, [_t('Para voltar a utilizá-lo como roteador principal (reativando DHCP e WAN), clique no botão de reversão abaixo.')])
 				]) : '',
 
 				E('div', { style: 'display: grid; gap: 12px;' }, [
 					E('label', { class: 'ex-device-config-block' }, [
-						E('strong', {}, ['1. IP do Roteador Principal (Mestre na Rede)']),
+						E('strong', {}, [_t('1. IP do Roteador Principal (Mestre na Rede)')]),
 						masterIpInput,
-						E('small', { class: 'ex-muted' }, ['Endereço onde o roteador principal está operando (ex: 192.168.1.1).'])
+						E('small', { class: 'ex-muted' }, [_t('Endereço onde o roteador principal está operando (ex: 192.168.1.1).')])
 					]),
 
 					E('label', { class: 'ex-device-config-block' }, [
-						E('strong', {}, ['2. Tipo de Conexão deste Roteador Secundário']),
+						E('strong', {}, [_t('2. Tipo de Conexão deste Roteador Secundário')]),
 						backhaulSelect,
-						E('small', { class: 'ex-muted' }, ['Cabos garantem 100% da velocidade. Use sem fio apenas se não houver cabos passando pelas paredes.'])
+						E('small', { class: 'ex-muted' }, [_t('Cabos garantem 100% da velocidade. Use sem fio apenas se não houver cabos passando pelas paredes.')])
 					]),
 
 					wirelessMeshRow,
 
 					E('label', { class: 'ex-device-config-block' }, [
-						E('strong', {}, ['3. Modo de Endereço IP do Roteador Secundário']),
+						E('strong', {}, [_t('3. Modo de Endereço IP do Roteador Secundário')]),
 						ipModeSelect
 					]),
 
@@ -3572,97 +3596,97 @@ const wifiMethods = {
 
 					E('div', { style: 'padding: 10px 12px; background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 8px; font-size: 12px; line-height: 1.45;' }, [
 						E('div', { style: 'display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;' }, [
-							E('strong', { style: 'color: #38bdf8;' }, ['🔒 Amarração e Reserva de MAC no Roteador Principal:']),
-							E('span', { class: 'ex-pill online', style: 'font-size: 10px; padding: 1px 6px;' }, ['PROTEGIDO'])
+							E('strong', { style: 'color: #38bdf8;' }, [_t('🔒 Amarração e Reserva de MAC no Roteador Principal:')]),
+							E('span', { class: 'ex-pill online', style: 'font-size: 10px; padding: 1px 6px;' }, [_t('PROTEGIDO')])
 						]),
-						E('span', {}, ['MAC físico deste aparelho: ']),
-						E('code', { style: 'font-weight: 700; color: #f8fafc;' }, [d.local_mac || 'Detectando…']),
+						E('span', {}, [_t('MAC físico deste aparelho: ')]),
+						E('code', { style: 'font-weight: 700; color: #f8fafc;' }, [d.local_mac || _t('Detectando…')]),
 						E('p', { class: 'ex-muted', style: 'margin: 4px 0 0;' }, [
-							'Este Roteador Secundário assumirá o IP fixo configurado acima (ex: ', E('strong', { style: 'color: #38bdf8;' }, [suggestedSatIp || '192.168.73.2']), '). ',
-							'Para total segurança e evitar que qualquer outro celular ou computador pegue este mesmo endereço, fixe este IP no Roteador Principal salvando o MAC físico acima em “Rede > DHCP > Concessões Estáticas”. Assim, o Mestre sempre manterá este IP reservado exclusivamente para este aparelho.'
+							_t('Este Roteador Secundário assumirá o IP fixo configurado acima (ex: '), E('strong', { style: 'color: #38bdf8;' }, [suggestedSatIp || '192.168.73.2']), '). ',
+							_t('Para total segurança e evitar que qualquer outro celular ou computador pegue este mesmo endereço, fixe este IP no Roteador Principal salvando o MAC físico acima em “Rede > DHCP > Concessões Estáticas”. Assim, o Mestre sempre manterá este IP reservado exclusivamente para este aparelho.')
 						])
 					]),
 
 					E('div', { id: 'ex-sat-section-4', style: 'margin-top: 8px; padding: 12px; background: rgba(127,127,127,0.06); border-radius: 10px; border: 1px solid rgba(127,127,127,0.14);' }, [
 						E('div', { style: 'display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 8px;' }, [
-							E('strong', { style: 'font-size: 13.5px; color: #38bdf8;' }, ['4. Sincronização Wi-Fi & Roaming (802.11k/v/r)']),
+							E('strong', { style: 'font-size: 13.5px; color: #38bdf8;' }, [_t('4. Sincronização Wi-Fi & Roaming (802.11k/v/r)')]),
 							importMasterBtn
 						]),
 						E('p', { class: 'ex-muted', style: 'font-size: 12px; margin-bottom: 10px; line-height: 1.45;' }, [
-							'Ambas as frequências (2.4 GHz e 5 GHz) funcionam e são transmitidas por este aparelho. Insira o nome e a senha idênticos aos do Mestre para que celulares e notebooks transitem automaticamente entre os cômodos sem quedas.'
+							_t('Ambas as frequências (2.4 GHz e 5 GHz) funcionam e são transmitidas por este aparelho. Insira o nome e a senha idênticos aos do Mestre para que celulares e notebooks transitem automaticamente entre os cômodos sem quedas.')
 						]),
 						importSyncCard,
 						E('div', { style: 'display: grid; grid-template-columns: 1fr 1fr; gap: 10px;' }, [
 							E('div', {}, [
-								E('strong', { style: 'display: block; font-size: 12px;' }, ['Wi-Fi 2,4 GHz (SSID)']),
+								E('strong', { style: 'display: block; font-size: 12px;' }, [_t('Wi-Fi 2,4 GHz (SSID)')]),
 								ssid2gInput,
-								E('strong', { style: 'display: block; font-size: 12px; margin-top: 6px;' }, ['Senha 2,4 GHz']),
+								E('strong', { style: 'display: block; font-size: 12px; margin-top: 6px;' }, [_t('Senha 2,4 GHz')]),
 								key2gInput,
-								E('strong', { style: 'display: block; font-size: 12px; margin-top: 6px;' }, ['Canal 2,4 GHz deste Ponto']),
+								E('strong', { style: 'display: block; font-size: 12px; margin-top: 6px;' }, [_t('Canal 2,4 GHz deste Ponto')]),
 								targetChannel2gInput,
-								E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, ['Definido em canal oposto ao Mestre (1, 6 ou 11) para evitar interferência.'])
+								E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, [_t('Definido em canal oposto ao Mestre (1, 6 ou 11) para evitar interferência.')])
 							]),
 							E('div', {}, [
-								E('strong', { style: 'display: block; font-size: 12px;' }, ['Wi-Fi 5 GHz (SSID)']),
+								E('strong', { style: 'display: block; font-size: 12px;' }, [_t('Wi-Fi 5 GHz (SSID)')]),
 								ssid5gInput,
-								E('strong', { style: 'display: block; font-size: 12px; margin-top: 6px;' }, ['Senha 5 GHz']),
+								E('strong', { style: 'display: block; font-size: 12px; margin-top: 6px;' }, [_t('Senha 5 GHz')]),
 								key5gInput,
-								E('strong', { style: 'display: block; font-size: 12px; margin-top: 6px;' }, ['Canal 5 GHz deste Ponto']),
+								E('strong', { style: 'display: block; font-size: 12px; margin-top: 6px;' }, [_t('Canal 5 GHz deste Ponto')]),
 								targetChannel5gInput,
-								E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, ['Via cabo usa canal sem sobreposição (ex: 149); via Mesh sem fio acompanha o Mestre.'])
+								E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, [_t('Via cabo usa canal sem sobreposição (ex: 149); via Mesh sem fio acompanha o Mestre.')])
 							])
 						]),
 						E('div', { style: 'margin-top: 10px;' }, [
-							E('strong', { style: 'display: block; font-size: 12px;' }, ['Mobility Domain (Fast Transition 802.11r)']),
+							E('strong', { style: 'display: block; font-size: 12px;' }, [_t('Mobility Domain (Fast Transition 802.11r)')]),
 							mobDomainInput,
 							E('small', { class: 'ex-muted', style: 'display: block; margin-top: 4px; line-height: 1.45;' }, [
-								'Identificador do grupo de roaming rápido (802.11r). Deve ter ',
-								E('strong', {}, ['exatamente 4 caracteres hexadecimais']),
-								' (dígitos de 0 a 9 e letras de a a f, ex: ',
+								_t('Identificador do grupo de roaming rápido (802.11r). Deve ter '),
+								E('strong', {}, [_t('exatamente 4 caracteres hexadecimais')]),
+								_t(' (dígitos de 0 a 9 e letras de a a f, ex: '),
 								E('code', {}, ['a1b2']),
 								', ',
 								E('code', {}, ['cafe']),
 								', ',
 								E('code', {}, ['0001']),
 								'). ',
-								E('strong', { style: 'color: #38bdf8;' }, ['Deve ser idêntico em todos os roteadores da casa']),
-								' para que celulares troquem de aparelho sem travar chamadas de voz ou jogos.'
+								E('strong', { style: 'color: #38bdf8;' }, [_t('Deve ser idêntico em todos os roteadores da casa')]),
+								_t(' para que celulares troquem de aparelho sem travar chamadas de voz ou jogos.')
 							])
 						])
 					]),
 
 					E('label', { class: 'ex-device-config-block', id: 'ex-sat-section-5' }, [
 						E('div', { style: 'display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;' }, [
-							E('strong', { style: 'font-size: 13.5px; color: #38bdf8;' }, ['5. Potência e Alcance das Antenas (Anti-Sobreposição)']),
-							E('span', { class: 'ex-pill info', style: 'font-size: 10px; padding: 1px 6px;' }, ['ANTI-STICKY'])
+							E('strong', { style: 'font-size: 13.5px; color: #38bdf8;' }, [_t('5. Potência e Alcance das Antenas (Anti-Sobreposição)')]),
+							E('span', { class: 'ex-pill info', style: 'font-size: 10px; padding: 1px 6px;' }, [_t('ANTI-STICKY')])
 						]),
 						txPowerSelect,
 						E('small', { class: 'ex-muted', style: 'display: block; margin-top: 4px; line-height: 1.45;' }, [
-							'Define a intensidade do sinal deste ponto adicional. A opção ',
-							E('strong', {}, ['Baixa']),
-							' é perfeita se este roteador for ficar no fundo da casa ou em um cômodo próximo: atende os aparelhos locais com sinal limpo, sem "brigar" com o sinal do Roteador Principal na sala e evitando que celulares fiquem presos ao sinal distante.'
+							_t('Define a intensidade do sinal deste ponto adicional. A opção '),
+							E('strong', {}, [_t('Baixa')]),
+							_t(' é perfeita se este roteador for ficar no fundo da casa ou em um cômodo próximo: atende os aparelhos locais com sinal limpo, sem "brigar" com o sinal do Roteador Principal na sala e evitando que celulares fiquem presos ao sinal distante.')
 						])
 					]),
 
 					E('div', { style: 'padding: 10px 12px; background: rgba(56, 189, 248, 0.07); border-radius: 8px; font-size: 12px; line-height: 1.45;' }, [
-						E('strong', { style: 'color: #38bdf8;' }, ['💡 Como funciona o isolamento inteligente: ']),
-						'O servidor DHCP local será desligado (eliminando NAT duplo). Os canais e potências de rádio de cada aparelho operam de maneira independente, evitando auto-interferência mesmo misturando roteadores de modelos diferentes (Wi-Fi 7, Wi-Fi 6 ou Wi-Fi 5).'
+						E('strong', { style: 'color: #38bdf8;' }, [_t('💡 Como funciona o isolamento inteligente: ')]),
+						_t('O servidor DHCP local será desligado (eliminando NAT duplo). Os canais e potências de rádio de cada aparelho operam de maneira independente, evitando auto-interferência mesmo misturando roteadores de modelos diferentes (Wi-Fi 7, Wi-Fi 6 ou Wi-Fi 5).')
 					])
 				]),
 
 				E('div', { class: 'right', style: 'margin-top: 18px; display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap;' }, [
-					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, ['Cancelar']),
+					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Cancelar')]),
 					isAlreadySatellite ? E('button', {
 						class: 'btn cbi-button cbi-button-reset',
 						click: L.bind(function(ev) {
 							ev.currentTarget.disabled = true;
-							ev.currentTarget.textContent = 'Revertendo…';
+							ev.currentTarget.textContent = _t('Revertendo…');
 							return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-mesh-satellite-revert']).then(function() {
 								ui.hideModal();
-								reloadSoon('Roteador revertido para Mestre (DHCP reativado). Reconectando em 192.168.1.1…', 3000);
+								reloadSoon(_t('Roteador revertido para Mestre (DHCP reativado). Reconectando em 192.168.1.1…'), 3000);
 							});
 						}, this)
-					}, ['🔄 Reverter para Mestre']) : '',
+					}, [_t('🔄 Reverter para Mestre')]) : '',
 					E('button', {
 						class: 'btn cbi-button cbi-button-positive',
 						style: 'background: #0284c7 !important; border-color: #38bdf8 !important; color: #fff !important; font-weight: 750 !important;',
@@ -3686,27 +3710,27 @@ const wifiMethods = {
 							const targetChan5 = (typeof targetChannel5gInput !== 'undefined' && targetChannel5gInput.value) ? targetChannel5gInput.value.trim() : '';
 							const targetChan2 = (typeof targetChannel2gInput !== 'undefined' && targetChannel2gInput.value) ? targetChannel2gInput.value.trim() : '';
 
-							if (!masterIp) { ui.addNotification(null, E('p', {}, ['Informe o endereço IP do roteador principal.']), 'danger'); return; }
-							if (satIpMode === 'static' && !satIp) { ui.addNotification(null, E('p', {}, ['Informe o IP estático desejado para este Roteador Secundário.']), 'danger'); return; }
+							if (!masterIp) { ui.addNotification(null, E('p', {}, [_t('Informe o endereço IP do roteador principal.')]), 'danger'); return; }
+							if (satIpMode === 'static' && !satIp) { ui.addNotification(null, E('p', {}, [_t('Informe o IP estático desejado para este Roteador Secundário.')]), 'danger'); return; }
 							if (isAir) {
-								if (!meshId) { ui.addNotification(null, E('p', {}, ['Informe o Mesh ID para o enlace sem fio.']), 'danger'); return; }
-								if (!meshKey || meshKey.length < 8) { ui.addNotification(null, E('p', {}, ['A chave Mesh precisa de pelo menos 8 caracteres.']), 'danger'); return; }
+								if (!meshId) { ui.addNotification(null, E('p', {}, [_t('Informe o Mesh ID para o enlace sem fio.')]), 'danger'); return; }
+								if (!meshKey || meshKey.length < 8) { ui.addNotification(null, E('p', {}, [_t('A chave Mesh precisa de pelo menos 8 caracteres.')]), 'danger'); return; }
 							}
 
 							this.confirmMultiRouterAction(
-								'Confirmar Modo Roteador Secundário (Ponto Adicional)',
+								_t('Confirmar Modo Roteador Secundário (Ponto Adicional)'),
 								[
-									E('p', {}, ['Este roteador deixará de distribuir IPs (servidor DHCP desativado) e atuará como extensão do roteador principal ', E('strong', {}, [masterIp]), '.']),
+									E('p', {}, [_t('Este roteador deixará de distribuir IPs (servidor DHCP desativado) e atuará como extensão do roteador principal '), E('strong', {}, [masterIp]), '.']),
 									E('p', { style: 'margin-top: 6px;' }, [
-										'Após aplicar, acesse este painel pelo novo IP: ',
-										E('strong', { style: 'color: #38bdf8;' }, [satIpMode === 'static' ? ('http://' + satIp + '/') : 'IP atribuído pelo roteador principal']),
+										_t('Após aplicar, acesse este painel pelo novo IP: '),
+										E('strong', { style: 'color: #38bdf8;' }, [satIpMode === 'static' ? ('http://' + satIp + '/') : _t('IP atribuído pelo roteador principal')]),
 										'.'
 									]),
-									E('p', { style: 'margin-top: 6px;' }, ['Deseja aplicar o Modo Roteador Secundário agora?'])
+									E('p', { style: 'margin-top: 6px;' }, [_t('Deseja aplicar o Modo Roteador Secundário agora?')])
 								],
 								L.bind(function() {
 									btn.disabled = true;
-									btn.textContent = 'Configurando Roteador Secundário…';
+									btn.textContent = _t('Configurando Roteador Secundário…');
 									const txPowerMode = txPowerSelect.value || 'balanced';
 									const args = [
 										'wifi-mesh-satellite-apply',
@@ -3735,25 +3759,25 @@ const wifiMethods = {
 									return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
 										ui.hideModal();
 										const targetIp = (satIpMode === 'static') ? satIp : masterIp;
-										ui.addNotification(null, E('p', {}, ['Roteador Secundário configurado com sucesso! Redirecionando para ' + targetIp + '…']), 'info');
+										ui.addNotification(null, E('p', {}, [_t('Roteador Secundário configurado com sucesso! Redirecionando para %s…').replace('%s', targetIp)]), 'info');
 										window.setTimeout(function() {
 											window.location.href = 'http://' + targetIp + '/';
 										}, 3500);
 									}).catch(function(e) {
 										btn.disabled = false;
-										btn.textContent = '🚀 Salvar e Ativar Roteador Secundário';
+										btn.textContent = _t('🚀 Salvar e Ativar Roteador Secundário');
 										ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
 									});
 								}, this)
 							);
 						}, this)
-					}, ['🚀 Salvar e Ativar Roteador Secundário'])
+					}, [_t('🚀 Salvar e Ativar Roteador Secundário')])
 				])
 			];
 
-			ui.showModal('📡 Assistente de Roteador Secundário (Ponto Adicional de Wi-Fi)', body);
+			ui.showModal(_t('📡 Assistente de Roteador Secundário (Ponto Adicional de Wi-Fi)'), body);
 		}, this)).catch(function(e) {
-			ui.addNotification(null, E('p', {}, ['Erro ao consultar mestre: ' + e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Erro ao consultar mestre: %s').replace('%s', e.message)]), 'danger');
 			closeModal();
 		});
 	}

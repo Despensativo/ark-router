@@ -416,6 +416,49 @@ exit 0
         self.assertTrue(doc_log.exists(), "fw4-upnp-resync.sh did not invoke ark-doctor --auto")
         self.assertEqual(doc_log.read_text(encoding="utf-8").strip(), "ARGS:--auto")
 
+        # 5. fw4-upnp-resync.sh defers ark-doctor --auto until active UPnP resync lock completes
+        doc_log.unlink()
+        trace_log = self.root / "tmp/upnp_defer_trace.log"
+        upnp_lock = self.root / "tmp/ark_fw4_upnp_resync.lock"
+        upnp_lock.mkdir(parents=True, exist_ok=True)
+        (upnp_lock / "ts").write_text(str(int(time.time())), encoding="utf-8")
+        doc_bin.write_text(
+            f'#!/bin/sh\n'
+            f'if [ -d "{upnp_lock}" ]; then echo "DOCTOR_WHILE_LOCKED" >> "{trace_log}"; '
+            f'else echo "DOCTOR_AFTER_UNLOCK" >> "{trace_log}"; fi\n'
+            f'printf "ARGS:%s\\n" "$*" > "{doc_log}"\n',
+            encoding="utf-8",
+        )
+        doc_bin.chmod(0o755)
+        # Stub sleep to verify wait loop + clear upnp_lock on second tick cleanly without wall-clock stall
+        sleep_bin = Path(self.sb.bin_dir) / "sleep"
+        orig_sleep = sleep_bin.read_text(encoding="utf-8")
+        tick_file = self.root / "tmp/sleep_ticks"
+        sleep_bin.write_text(
+            f'#!/bin/sh\n'
+            f'echo "SLEEP:$1" >> "{trace_log}"\n'
+            f'n=0; [ -f "{tick_file}" ] && read -r n < "{tick_file}"\n'
+            f'n=$((n + 1)); echo "$n" > "{tick_file}"\n'
+            f'[ "$n" -ge 2 ] && rm -rf "{upnp_lock}"\n'
+            f'exit 0\n',
+            encoding="utf-8",
+        )
+        sleep_bin.chmod(0o755)
+        try:
+            r_defer = self.sb.run_sh(
+                f'config() {{ echo "You cannot use UCI in firewall includes!" >&2; exit 1; }}; . "{FW4_RESYNC}"'
+            )
+            self.assertEqual(r_defer.returncode, 0, r_defer.stderr)
+            deadline2 = time.time() + 3.0
+            while time.time() < deadline2 and not doc_log.exists():
+                time.sleep(0.05)
+            self.assertTrue(doc_log.exists(), "ark-doctor --auto did not run after ark_fw4_upnp_resync.lock cleared")
+            trace_lines = trace_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(trace_lines, ["SLEEP:1", "SLEEP:1", "SLEEP:1", "DOCTOR_AFTER_UNLOCK"])
+        finally:
+            sleep_bin.write_text(orig_sleep, encoding="utf-8")
+            sleep_bin.chmod(0o755)
+
     # ------------------------------------------------------------------
     # L1-P1-103: led.sh removes pkill and kills sh/ucode ark-rainbowd via /proc
     # ------------------------------------------------------------------

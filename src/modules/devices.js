@@ -4,7 +4,7 @@ const devicesMethods = {
 		const body=document.getElementById('ex-device-body'); if(!body)return;
 		const leases=data.leases.dhcp_leases||[], main=assocMap(data.mainAssoc), guest=assocMap(data.guestAssoc), names=friendlyMap(data.names), hostHints=data.hostHints||{}, seen={};
 		let lanStatus={};try{lanStatus=JSON.parse((data.lanStatus&&data.lanStatus.stdout)||'{}');}catch(e){}
-		const lanPrefix=prefix24(lanStatus.ipaddr), guestPrefix=prefix24(((values(data.networkConfig).guest)||{}).ipaddr), wifiNames=wifiConfig(data.wireless), mainName=wifiNames.main.ssid||'Rede principal', guestName=wifiNames.guest.ssid||'Visitantes';
+		const lanPrefix=prefix24(lanStatus.ipaddr), guestPrefix=prefix24(((values(data.networkConfig).guest)||{}).ipaddr), wifiNames=wifiConfig(data.wireless), mainName=wifiNames.main.ssid||_t('Rede principal'), guestName=wifiNames.guest.ssid||_t('Visitantes');
 		const isSecondaryRouter = isSatelliteOrAp(data);
 		const masterGwIp = (lanStatus && (lanStatus.gateway || lanStatus.current_gw)) || '192.168.73.1';
 
@@ -240,54 +240,54 @@ const devicesMethods = {
 		const buildCategoryBadges = function(d, reservedIp, quickReserveFn) {
 			const b = [];
 			if (d.category === 'master') {
-				b.push(E('span', { class: 'ex-device-badge badge-master-router', style: 'background:rgba(59,130,246,0.18);color:#60a5fa;border:1px solid rgba(59,130,246,0.45);font-weight:750;font-size:0.7rem;padding:2px 7px;border-radius:6px;white-space:nowrap;', title: 'Roteador Principal da residência conectado ao modem/fibra' }, [ '🌐 Roteador Principal' ]));
+				b.push(E('span', { class: 'ex-device-badge badge-master-router', style: 'background:rgba(59,130,246,0.18);color:#60a5fa;border:1px solid rgba(59,130,246,0.45);font-weight:750;font-size:0.7rem;padding:2px 7px;border-radius:6px;white-space:nowrap;', title: _t('Roteador Principal da residência conectado ao modem/fibra') }, [ _t('🌐 Roteador Principal') ]));
 				return b;
 			}
 			if (d.category === 'secondary') {
-				b.push(E('span', { class: 'ex-device-badge badge-secondary-router', style: 'background:rgba(14,165,233,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.45);font-weight:750;font-size:0.7rem;padding:2px 7px;border-radius:6px;white-space:nowrap;', title: 'Roteador Secundário / Ponto Adicional expandindo a rede Wi-Fi e portas LAN' }, [ '📡 Roteador Secundário' ]));
+				b.push(E('span', { class: 'ex-device-badge badge-secondary-router', style: 'background:rgba(14,165,233,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.45);font-weight:750;font-size:0.7rem;padding:2px 7px;border-radius:6px;white-space:nowrap;', title: _t('Roteador Secundário / Ponto Adicional expandindo a rede Wi-Fi e portas LAN') }, [ _t('📡 Roteador Secundário') ]));
 				if (reservedIp) {
-					b.push(E('span', { class: 'ex-device-badge badge-reserved', style: 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'IP e MAC amarrados e protegidos no DHCP: ' + reservedIp }, [ '🔒 MAC Amarrado (' + reservedIp + ')' ]));
+					b.push(E('span', { class: 'ex-device-badge badge-reserved', style: 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('IP e MAC amarrados e protegidos no DHCP: %s').replace('%s', reservedIp) }, [ _t('🔒 MAC Amarrado (%s)').replace('%s', reservedIp) ]));
 				} else {
-					b.push(E('span', { class: 'ex-device-badge badge-unreserved', style: 'background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'O MAC deste roteador secundário ainda não está amarrado no DHCP. Clique em Amarrar MAC para protegê-lo contra conflitos de IP.' }, [ '⚠️ MAC Não Amarrado' ]));
-					b.push(E('button', { class: 'ex-mini-button', style: 'background:#0284c7;color:#fff;border-color:#38bdf8;font-weight:700;font-size:0.68rem;padding:2px 7px;border-radius:6px;cursor:pointer;line-height:1;', title: 'Amarrar MAC ao IP ' + (d.ip || '192.168.1.2'), click: L.bind(function(ev) { ev.stopPropagation(); quickReserveFn('secondary', d); }, this) }, ['🔒 Amarrar MAC']));
+					b.push(E('span', { class: 'ex-device-badge badge-unreserved', style: 'background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('O MAC deste roteador secundário ainda não está amarrado no DHCP. Clique em Amarrar MAC para protegê-lo contra conflitos de IP.') }, [ _t('⚠️ MAC Não Amarrado') ]));
+					b.push(E('button', { class: 'ex-mini-button', style: 'background:#0284c7;color:#fff;border-color:#38bdf8;font-weight:700;font-size:0.68rem;padding:2px 7px;border-radius:6px;cursor:pointer;line-height:1;', title: _t('Amarrar MAC ao IP %s').replace('%s', d.ip || '192.168.1.2'), click: L.bind(function(ev) { ev.stopPropagation(); quickReserveFn('secondary', d); }, this) }, [_t('🔒 Amarrar MAC')]));
 				}
 				return b;
 			}
 
 			if (d.category === 'iot') {
-				b.push(E('span', { class: 'ex-device-badge badge-iot', style: 'background:rgba(234,179,8,0.18);color:#eab308;border:1px solid rgba(234,179,8,0.38);font-weight:750;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'Dispositivo Smart Home / Automação Residencial (Tuya, Sonoff, Espressif, Alexa, Midea, etc.)' }, [ '💡 Smart Home' ]));
+				b.push(E('span', { class: 'ex-device-badge badge-iot', style: 'background:rgba(234,179,8,0.18);color:#eab308;border:1px solid rgba(234,179,8,0.38);font-weight:750;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Dispositivo Smart Home / Automação Residencial (Tuya, Sonoff, Espressif, Alexa, Midea, etc.)') }, [ _t('💡 Smart Home') ]));
 			} else if (d.category === 'printer') {
-				b.push(E('span', { class: 'ex-device-badge badge-printer', style: 'background:rgba(168,85,247,0.18);color:#c084fc;border:1px solid rgba(168,85,247,0.38);font-weight:750;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'Impressora / Multifuncional de Rede (HP, Epson, Brother, Canon, etc.)' }, [ '🖨️ Impressora' ]));
+				b.push(E('span', { class: 'ex-device-badge badge-printer', style: 'background:rgba(168,85,247,0.18);color:#c084fc;border:1px solid rgba(168,85,247,0.38);font-weight:750;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Impressora / Multifuncional de Rede (HP, Epson, Brother, Canon, etc.)') }, [ _t('🖨️ Impressora') ]));
 			} else if (d.category === 'tv') {
-				b.push(E('span', { class: 'ex-device-badge badge-tv', style: 'background:rgba(6,182,212,0.18);color:#22d3ee;border:1px solid rgba(6,182,212,0.38);font-weight:750;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'Smart TV ou Dispositivo de Streaming (Samsung, LG, Roku, Apple TV, Fire TV, Chromecast, etc.)' }, [ '📺 Smart TV' ]));
+				b.push(E('span', { class: 'ex-device-badge badge-tv', style: 'background:rgba(6,182,212,0.18);color:#22d3ee;border:1px solid rgba(6,182,212,0.38);font-weight:750;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Smart TV ou Dispositivo de Streaming (Samsung, LG, Roku, Apple TV, Fire TV, Chromecast, etc.)') }, [ _t('📺 Smart TV') ]));
 			} else if (d.category === 'console') {
-				b.push(E('span', { class: 'ex-device-badge badge-console', style: 'background:rgba(236,72,153,0.18);color:#f472b6;border:1px solid rgba(236,72,153,0.38);font-weight:750;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'Console de Jogos (PlayStation, Xbox, Nintendo Switch)' }, [ '🎮 Console' ]));
+				b.push(E('span', { class: 'ex-device-badge badge-console', style: 'background:rgba(236,72,153,0.18);color:#f472b6;border:1px solid rgba(236,72,153,0.38);font-weight:750;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Console de Jogos (PlayStation, Xbox, Nintendo Switch)') }, [ _t('🎮 Console') ]));
 			} else if (d.category === 'computer') {
-				b.push(E('span', { class: 'ex-device-badge badge-pc', style: 'background:rgba(99,102,241,0.18);color:#818cf8;border:1px solid rgba(99,102,241,0.38);font-weight:750;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'Computador, Notebook ou PC Gamer' }, [ '💻 Computador' ]));
+				b.push(E('span', { class: 'ex-device-badge badge-pc', style: 'background:rgba(99,102,241,0.18);color:#818cf8;border:1px solid rgba(99,102,241,0.38);font-weight:750;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Computador, Notebook ou PC Gamer') }, [ _t('💻 Computador') ]));
 			} else if (d.category === 'tablet') {
-				b.push(E('span', { class: 'ex-device-badge badge-tablet', style: 'background:rgba(100,116,139,0.18);color:#94a3b8;border:1px solid rgba(100,116,139,0.35);font-weight:750;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'Tablet (iPad, Galaxy Tab, Redmi Pad)' }, [ '📱 Tablet' ]));
+				b.push(E('span', { class: 'ex-device-badge badge-tablet', style: 'background:rgba(100,116,139,0.18);color:#94a3b8;border:1px solid rgba(100,116,139,0.35);font-weight:750;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Tablet (iPad, Galaxy Tab, Redmi Pad)') }, [ _t('📱 Tablet') ]));
 			} else if (d.category === 'phone') {
-				b.push(E('span', { class: 'ex-device-badge badge-phone', style: 'background:rgba(100,116,139,0.18);color:#94a3b8;border:1px solid rgba(100,116,139,0.35);font-weight:750;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'Smartphone / Celular' }, [ '📱 Celular' ]));
+				b.push(E('span', { class: 'ex-device-badge badge-phone', style: 'background:rgba(100,116,139,0.18);color:#94a3b8;border:1px solid rgba(100,116,139,0.35);font-weight:750;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Smartphone / Celular') }, [ _t('📱 Celular') ]));
 			}
 
 			if (d.isPrivateMac) {
-				b.push(E('span', { class: 'ex-device-badge badge-private-mac', style: 'background:rgba(148,163,184,0.12);color:#94a3b8;border:1px dashed rgba(148,163,184,0.4);font-weight:600;font-size:0.65rem;padding:2px 5px;border-radius:6px;white-space:nowrap;', title: 'Aparelho com MAC aleatório/privado gerado pelo sistema (iOS/Android). Para fixar IP permanente, mude para MAC do dispositivo no aparelho.' }, [ '🎭 MAC Privado' ]));
+				b.push(E('span', { class: 'ex-device-badge badge-private-mac', style: 'background:rgba(148,163,184,0.12);color:#94a3b8;border:1px dashed rgba(148,163,184,0.4);font-weight:600;font-size:0.65rem;padding:2px 5px;border-radius:6px;white-space:nowrap;', title: _t('Aparelho com MAC aleatório/privado gerado pelo sistema (iOS/Android). Para fixar IP permanente, mude para MAC do dispositivo no aparelho.') }, [ _t('🎭 MAC Privado') ]));
 			}
 
 			if (reservedIp) {
-				b.push(E('span', { class: 'ex-device-badge badge-reserved', style: 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'IP Fixo Reservado no DHCP: ' + reservedIp }, [ '🔒 IP Fixo' ]));
+				b.push(E('span', { class: 'ex-device-badge badge-reserved', style: 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('IP Fixo Reservado no DHCP: %s').replace('%s', reservedIp) }, [ _t('🔒 IP Fixo') ]));
 			} else if (ipProtoMap[d.mac] !== 'ipv6_only' && (!d.ip || d.ip.indexOf(':') < 0)) {
 				const isFixedRecommend = (d.category === 'iot' || d.category === 'printer' || d.category === 'tv' || d.category === 'console');
 				if (isFixedRecommend) {
-					let tip = 'Recomendado fixar o IP deste aparelho para evitar perdas de conexão e comandos.';
-					if (d.category === 'iot') tip = 'Automação sem IP fixo. Recomendado fixar para que Alexa/Google não percam o controle ao reiniciar o roteador.';
-					else if (d.category === 'printer') tip = 'Impressora sem IP fixo. Recomendado fixar para evitar erro de impressora offline nos computadores.';
-					else if (d.category === 'tv') tip = 'Smart TV sem IP fixo. Recomendado fixar para manter espelhamento, DLNA e controle remoto sempre ativos.';
-					else if (d.category === 'console') tip = 'Console sem IP fixo. Recomendado fixar para facilitar NAT Aberto / Tipo 2 e direcionamento de portas.';
+					let tip = _t('Recomendado fixar o IP deste aparelho para evitar perdas de conexão e comandos.');
+					if (d.category === 'iot') tip = _t('Automação sem IP fixo. Recomendado fixar para que Alexa/Google não percam o controle ao reiniciar o roteador.');
+					else if (d.category === 'printer') tip = _t('Impressora sem IP fixo. Recomendado fixar para evitar erro de impressora offline nos computadores.');
+					else if (d.category === 'tv') tip = _t('Smart TV sem IP fixo. Recomendado fixar para manter espelhamento, DLNA e controle remoto sempre ativos.');
+					else if (d.category === 'console') tip = _t('Console sem IP fixo. Recomendado fixar para facilitar NAT Aberto / Tipo 2 e direcionamento de portas.');
 
-					b.push(E('span', { class: 'ex-device-badge badge-unreserved', style: 'background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: tip }, [ '⚠️ IP Dinâmico' ]));
-					if (d.ip && d.ip !== '—' && d.ip !== 'IPv6 Puro' && d.ip.indexOf(':') < 0) {
-						b.push(E('button', { class: 'ex-mini-button', style: 'background:#eab308;color:#0f172a;border-color:#ca8a04;font-weight:750;font-size:0.68rem;padding:2px 7px;border-radius:6px;cursor:pointer;line-height:1;', title: 'Fixar este IP (' + d.ip + ') no DHCP permanentemente', click: L.bind(function(ev) { ev.stopPropagation(); quickReserveFn('iot', d); }, this) }, ['🔒 Fixar IP']));
+					b.push(E('span', { class: 'ex-device-badge badge-unreserved', style: 'background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: tip }, [ _t('⚠️ IP Dinâmico') ]));
+					if (d.ip && d.ip !== '—' && d.ip !== 'IPv6 Puro' && d.ip !== _t('IPv6 Puro') && d.ip.indexOf(':') < 0) {
+						b.push(E('button', { class: 'ex-mini-button', style: 'background:#eab308;color:#0f172a;border-color:#ca8a04;font-weight:750;font-size:0.68rem;padding:2px 7px;border-radius:6px;cursor:pointer;line-height:1;', title: _t('Fixar este IP (%s) no DHCP permanentemente').replace('%s', d.ip), click: L.bind(function(ev) { ev.stopPropagation(); quickReserveFn('iot', d); }, this) }, [_t('🔒 Fixar IP')]));
 					}
 				}
 			}
@@ -309,7 +309,7 @@ const devicesMethods = {
 				const is6G = (st.band === '6g') || (a && ((a.band === '6g') || (a.bandLabel === '6 GHz') || (a.rx && a.rx.mhz === 320) || (a.tx && a.tx.mhz === 320)));
 				const is5G = !is6G && ((st.band === '5g') || (a && ((a.band === '5g') || (a.bandLabel === '5 GHz') || (a.ifname && (a.ifname.indexOf('phy1') >= 0 || a.ifname.indexOf('radio1') >= 0 || a.ifname.indexOf('5g') >= 0 || a.ifname.indexOf('wlan1') >= 0)) || (a.rx && (a.rx.mhz >= 80 || a.rx.vht)) || (a.tx && (a.tx.mhz >= 80 || a.tx.vht)))));
 				const band = is6G ? '6g' : (is5G ? '5g' : '2g');
-				const bandLabel = is6G ? '6 GHz' : (is5G ? '5 GHz' : '2,4 GHz');
+				const bandLabel = is6G ? '6 GHz' : (is5G ? '5 GHz' : _t('2,4 GHz'));
 				const defaultMainSsid = is6G ? (wifiNames.main.ssid6 || wifiNames.main.ssid || 'CASA_ARK_6G') : (is5G ? (wifiNames.main.ssid5 || wifiNames.main.ssid || 'CASA_ARK_5G') : (wifiNames.main.ssid2 || wifiNames.main.ssid || 'CASA_ARK'));
 				const ssid = (st.ssid) || (a && a.ssid) || (isGuest ? guestName : defaultMainSsid);
 				return {
@@ -329,7 +329,7 @@ const devicesMethods = {
 					rawRate: st.raw_rate || ''
 				};
 			}
-			const wiredNet = isGuest ? (guestName + ' / Cabo') : 'Cabo / LAN';
+			const wiredNet = isGuest ? _t('%s / Cabo').replace('%s', guestName) : _t('Cabo / LAN');
 			return {
 				isWifi: false,
 				ssid: '',
@@ -350,20 +350,20 @@ const devicesMethods = {
 		const renderNetworkCell = function(d) {
 			if (d.isMaster) {
 				return E('div', { class: 'ex-net-info', style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
-					E('strong', { style: 'font-weight:600;color:#38bdf8;' }, ['Enlace Mesh / Mestre']),
+					E('strong', { style: 'font-weight:600;color:#38bdf8;' }, [_t('Enlace Mesh / Mestre')]),
 					E('span', { class: 'ex-device-badge badge-wifi-50', style: 'background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;' }, ['Backhaul'])
 				]);
 			}
 			if (d.isWifi) {
 				const is6G = (d.band === '6g');
 				const is5G = (d.band === '5g');
-				const bandText = d.bandLabel || (is6G ? '6 GHz' : (is5G ? '5 GHz' : '2,4 GHz'));
+				const bandText = d.bandLabel || (is6G ? '6 GHz' : (is5G ? '5 GHz' : _t('2,4 GHz')));
 				const badgeStyle = is6G
 					? 'background:rgba(168,85,247,0.18);color:#c084fc;border:1px solid rgba(168,85,247,0.35);'
 					: (is5G
 						? 'background:rgba(59,130,246,0.18);color:#60a5fa;border:1px solid rgba(59,130,246,0.35);'
 						: 'background:rgba(245,158,11,0.18);color:#f59e0b;border:1px solid rgba(245,158,11,0.35);');
-				const wifiDisplayName = isSecondaryRouter ? ((d.ssid || 'Wi-Fi') + ' (Neste Ponto)') : (d.ssid || d.network || 'Wi-Fi');
+				const wifiDisplayName = isSecondaryRouter ? _t('%s (Neste Ponto)').replace('%s', d.ssid || 'Wi-Fi') : (d.ssid || d.network || 'Wi-Fi');
 				const children = [
 					E('strong', { style: 'font-weight:600;color:var(--ex-text);' }, [wifiDisplayName]),
 					E('span', {
@@ -377,19 +377,19 @@ const devicesMethods = {
 					children.push(E('span', {
 						class: 'ex-device-badge badge-wifi7',
 						style: 'background:rgba(192,132,252,0.22);color:#e879f9;border:1px solid rgba(192,132,252,0.5);font-weight:800;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;',
-						title: 'Conectado via Wi-Fi 7 (802.11be)'
+						title: _t('Conectado via Wi-Fi 7 (802.11be)')
 					}, ['Wi-Fi 7']));
 				} else if (d.generation === 'wifi6') {
 					children.push(E('span', {
 						class: 'ex-device-badge badge-wifi6',
 						style: 'background:rgba(16,185,129,0.18);color:#34d399;border:1px solid rgba(16,185,129,0.35);font-weight:750;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;',
-						title: 'Conectado via Wi-Fi 6 (802.11ax)'
+						title: _t('Conectado via Wi-Fi 6 (802.11ax)')
 					}, ['Wi-Fi 6']));
 				} else if (d.generation === 'wifi5') {
 					children.push(E('span', {
 						class: 'ex-device-badge badge-wifi5',
 						style: 'background:rgba(59,130,246,0.18);color:#60a5fa;border:1px solid rgba(59,130,246,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;',
-						title: 'Conectado via Wi-Fi 5 (802.11ac)'
+						title: _t('Conectado via Wi-Fi 5 (802.11ac)')
 					}, ['Wi-Fi 5']));
 				}
 
@@ -398,7 +398,7 @@ const devicesMethods = {
 					children.push(E('span', {
 						class: 'ex-device-badge badge-mlo',
 						style: 'background:rgba(6,182,212,0.22);color:#22d3ee;border:1px solid rgba(6,182,212,0.45);font-weight:800;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;',
-						title: 'Multi-Link Operation (MLO) ativo: agregando múltiplos rádios simultaneamente'
+						title: _t('Multi-Link Operation (MLO) ativo: agregando múltiplos rádios simultaneamente')
 					}, ['MLO ⚡']));
 				}
 
@@ -420,8 +420,8 @@ const devicesMethods = {
 
 				return E('div', { class: 'ex-net-info', style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, children);
 			} else {
-				const wiredLabel = isSecondaryRouter ? 'Rede Mesh / Roteador Mestre' : (d.network || 'Cabo / LAN');
-				const badgeText = isSecondaryRouter ? 'Mesh / Mestre' : 'Cabo';
+				const wiredLabel = isSecondaryRouter ? _t('Rede Mesh / Roteador Mestre') : (d.network || _t('Cabo / LAN'));
+				const badgeText = isSecondaryRouter ? _t('Mesh / Mestre') : _t('Cabo');
 				return E('div', { class: 'ex-net-info', style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
 					E('strong', { style: 'font-weight:600;color:var(--ex-text);' }, [wiredLabel]),
 					E('span', {
@@ -480,7 +480,7 @@ const devicesMethods = {
 			devices.push({
 				mac: mac,
 				ip: l.ipaddr || '—',
-				name: names[mac] || l.hostname || 'Dispositivo sem nome',
+				name: names[mac] || l.hostname || _t('Dispositivo sem nome'),
 				hostname: l.hostname || '',
 				network: w.network,
 				ssid: w.ssid,
@@ -506,11 +506,11 @@ const devicesMethods = {
 			const hName = (hostHints[mac] || {}).name || '';
 			let fallbackIp = (arpMap[mac] && arpMap[mac].ip) || dhcp6IpMap[mac] || '—';
 			if (fallbackIp && fallbackIp.indexOf('169.254.') === 0) fallbackIp = dhcp6IpMap[mac] || '—';
-			if (ipProtoMap[mac] === 'ipv6_only') fallbackIp = dhcp6IpMap[mac] || 'IPv6 Puro';
+			if (ipProtoMap[mac] === 'ipv6_only') fallbackIp = dhcp6IpMap[mac] || _t('IPv6 Puro');
 			devices.push({
 				mac: mac,
 				ip: fallbackIp,
-				name: names[mac] || hName || 'Dispositivo sem nome',
+				name: names[mac] || hName || _t('Dispositivo sem nome'),
 				hostname: hName,
 				network: w.network,
 				ssid: w.ssid,
@@ -542,7 +542,7 @@ const devicesMethods = {
 
 			seen[mac] = 1;
 			const hint = hostHints[mac] || {};
-			const devName = names[mac] || hint.name || reservedNameMap[mac] || 'Dispositivo sem nome';
+			const devName = names[mac] || hint.name || reservedNameMap[mac] || _t('Dispositivo sem nome');
 			const w = deviceWifiInfo(mac, devIp);
 			devices.push({
 				mac: mac,
@@ -581,8 +581,8 @@ const devicesMethods = {
 			}
 			const hint = hostHints[uMac] || {};
 			const cleanHintName = String(hint.name || '').replace(/\.lan$/i, '');
-			const devName = names[uMac] || reservedNameMap[uMac] || cleanHintName || d.name || 'Aparelho Cabeado';
-			const dispIp = (ipProtoMap[uMac] === 'ipv6_only') ? (dhcp6IpMap[uMac] || (isV6Addr ? rawIp : 'IPv6 Puro')) : (rawIp || dhcp6IpMap[uMac] || '—');
+			const devName = names[uMac] || reservedNameMap[uMac] || cleanHintName || d.name || _t('Aparelho Cabeado');
+			const dispIp = (ipProtoMap[uMac] === 'ipv6_only') ? (dhcp6IpMap[uMac] || (isV6Addr ? rawIp : _t('IPv6 Puro'))) : (rawIp || dhcp6IpMap[uMac] || '—');
 			const w = deviceWifiInfo(uMac, dispIp);
 			devices.push({
 				mac: uMac,
@@ -626,7 +626,7 @@ const devicesMethods = {
 				if (isWifi || isWired) {
 					seen[mac] = 1;
 					const hint = hostHints[mac] || {};
-					const devName = names[mac] || hint.name || h.name || 'Dispositivo sem nome';
+					const devName = names[mac] || hint.name || h.name || _t('Dispositivo sem nome');
 					const w = deviceWifiInfo(mac, devIp);
 					devices.push({
 						mac: mac,
@@ -659,11 +659,11 @@ const devicesMethods = {
 			if (!hasV6Presence) return;
 			seen[mac] = 1;
 			const hint = hostHints[mac] || {};
-			const devName = names[mac] || hint.name || reservedNameMap[mac] || 'Dispositivo IPv6';
+			const devName = names[mac] || hint.name || reservedNameMap[mac] || _t('Dispositivo IPv6');
 			const w = deviceWifiInfo(mac, '');
 			devices.push({
 				mac: mac,
-				ip: dhcp6IpMap[mac] || 'IPv6 Puro',
+				ip: dhcp6IpMap[mac] || _t('IPv6 Puro'),
 				name: devName,
 				hostname: hint.name || '',
 				network: w.network,
@@ -684,15 +684,16 @@ const devicesMethods = {
 			});
 		});
 		const fingerprints = data.deviceFingerprints || {};
+		const unnamedLabel = _t('Dispositivo sem nome');
 		devices.forEach(function(d) {
 			if (isSecondaryRouter && d.ip && (d.ip === masterGwIp || d.ip === '192.168.73.1')) {
 				d.isMaster = true;
-				d.name = 'Roteador Principal (Gateway)';
+				d.name = _t('Roteador Principal (Gateway)');
 				d.category = 'master';
 				return;
 			}
 			const fp = fingerprints[d.mac] || {};
-			if ((!d.name || d.name === 'Dispositivo sem nome') && fp.hostname) {
+			if ((!d.name || d.name === 'Dispositivo sem nome' || d.name === unnamedLabel) && fp.hostname) {
 				d.name = fp.hostname;
 				d.hostname = fp.hostname;
 			}
@@ -701,12 +702,12 @@ const devicesMethods = {
 			d.fingerprint = fp;
 			d.isIot = (d.category === 'iot');
 			d.isPrivateMac = isPrivateMac(d.mac);
-			if (!d.name || d.name === 'Dispositivo sem nome') {
+			if (!d.name || d.name === 'Dispositivo sem nome' || d.name === unnamedLabel) {
 				const uPrefix = String(d.mac || '').toUpperCase().slice(0, 8);
 				if (['84:B4:D2', '08:1A:1E', '14:95:69', '20:67:E0', '84:EA:97', '98:17:3C'].indexOf(uPrefix) >= 0) {
-					d.name = 'Câmera Wi-Fi / Smart';
+					d.name = _t('Câmera Wi-Fi / Smart');
 				} else if (appleOuiPrefixes.indexOf(uPrefix) >= 0) {
-					d.name = d.category === 'computer' ? 'Computador Mac' : (d.category === 'tablet' ? 'iPad' : 'Dispositivo Apple');
+					d.name = d.category === 'computer' ? _t('Computador Mac') : (d.category === 'tablet' ? 'iPad' : _t('Dispositivo Apple'));
 				}
 			}
 		});
@@ -752,39 +753,39 @@ const devicesMethods = {
 					}, this);
 					const badges = buildCategoryBadges(d, reservedIp, quickReserveFn);
 					if (prioDscp === 'EF' || prioDscp === 'AF41') {
-						badges.push(E('span', { class: 'ex-device-badge badge-gamer', title: 'Fila Gamer / Prioridade Máxima (AF41)' }, [ '🎮 Gamer' ]));
+						badges.push(E('span', { class: 'ex-device-badge badge-gamer', title: _t('Fila Gamer / Prioridade Máxima (AF41)') }, [ _t('🎮 Gamer') ]));
 					} else if (prioDscp === 'AF31' || prioDscp === 'AF42') {
-						badges.push(E('span', { class: 'ex-device-badge badge-video', title: 'Fila de Vídeo / Multimídia (AF31)' }, [ '📺 Vídeo' ]));
+						badges.push(E('span', { class: 'ex-device-badge badge-video', title: _t('Fila de Vídeo / Multimídia (AF31)') }, [ _t('📺 Vídeo') ]));
 					}
 					if (lim && lim.enabled && (lim.down > 0 || lim.up > 0)) {
 						const downStr = lim.down > 0 ? lim.down + 'M↓' : '';
 						const upStr = lim.up > 0 ? lim.up + 'M↑' : '';
 						const limText = [downStr, upStr].filter(Boolean).join(' / ');
-						const bypassTip = lim.lanBypass ? ' (Rede Local Livre)' : ' (Intranet Limitada)';
-						badges.push(E('span', { class: 'ex-device-badge badge-limited', title: 'Limite de Banda Ativo: ' + limText + bypassTip }, [ '🛑 ' + limText ]));
+						const limTitle = (lim.lanBypass ? _t('Limite de Banda Ativo: %s (Rede Local Livre)') : _t('Limite de Banda Ativo: %s (Intranet Limitada)')).replace('%s', limText);
+						badges.push(E('span', { class: 'ex-device-badge badge-limited', title: limTitle }, [ '🛑 ' + limText ]));
 					}
 					if (ipProtoMap[d.mac] === 'ipv6_only') {
-						badges.push(E('span', { class: 'ex-device-badge badge-ipv6-only', style: 'background:rgba(168,85,247,0.18);color:#c084fc;border:1px solid rgba(168,85,247,0.4);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'IPv6 Puro: sem concessão DHCPv4 e com IPv4 bloqueado no firewall' }, [ '🟣 IPv6 Puro' ]));
+						badges.push(E('span', { class: 'ex-device-badge badge-ipv6-only', style: 'background:rgba(168,85,247,0.18);color:#c084fc;border:1px solid rgba(168,85,247,0.4);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('IPv6 Puro: sem concessão DHCPv4 e com IPv4 bloqueado no firewall') }, [ _t('🟣 IPv6 Puro') ]));
 					} else if (ipv6Map[d.mac] || dhcp6ActiveMap[d.mac]) {
-						badges.push(E('span', { class: 'ex-device-badge badge-ipv6', style: 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: ipv6Map[d.mac] ? 'IPv6 Permitido para este aparelho' : 'IPv6 Ativo' }, [ '⚡ IPv6' ]));
+						badges.push(E('span', { class: 'ex-device-badge badge-ipv6', style: 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: ipv6Map[d.mac] ? _t('IPv6 Permitido para este aparelho') : _t('IPv6 Ativo') }, [ '⚡ IPv6' ]));
 					}
 					if (this.dmzActive && ((this.dmzDestIp && this.dmzDestIp === d.ip) || (this.dmzMac && this.dmzMac === d.mac))) {
-				badges.push(E('span', { class: 'ex-device-badge badge-dmz', style: 'background:rgba(244,63,94,0.18);color:#f43f5e;border:1px solid rgba(244,63,94,0.4);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'Zona Desmilitarizada (DMZ): Todas as portas da WAN direcionadas para este dispositivo' }, [ '🎯 DMZ Ativa' ]));
+				badges.push(E('span', { class: 'ex-device-badge badge-dmz', style: 'background:rgba(244,63,94,0.18);color:#f43f5e;border:1px solid rgba(244,63,94,0.4);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Zona Desmilitarizada (DMZ): Todas as portas da WAN direcionadas para este dispositivo') }, [ _t('🎯 DMZ Ativa') ]));
 			}
 			if (par && par.mode === 'bypass') {
-						badges.push(E('span', { class: 'ex-device-badge badge-bypass', style: 'background:rgba(59,130,246,0.16);color:#60a5fa;border:1px solid rgba(59,130,246,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'Bypass AdGuard: DNS liberado direto para a Internet (1.1.1.1) sem bloqueio de anúncios ou filtros' }, [ '⚡ Bypass AdGuard' ]));
+						badges.push(E('span', { class: 'ex-device-badge badge-bypass', style: 'background:rgba(59,130,246,0.16);color:#60a5fa;border:1px solid rgba(59,130,246,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Bypass AdGuard: DNS liberado direto para a Internet (1.1.1.1) sem bloqueio de anúncios ou filtros') }, [ _t('⚡ Bypass AdGuard') ]));
 					} else if (par && par.mode === 'custom') {
-						badges.push(E('span', { class: 'ex-device-badge badge-parental', style: 'background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'Filtro Individual / Parental ativo para este aparelho' }, [ '🛡️ Filtro Ativo' ]));
+						badges.push(E('span', { class: 'ex-device-badge badge-parental', style: 'background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Filtro Individual / Parental ativo para este aparelho') }, [ _t('🛡️ Filtro Ativo') ]));
 					}
 					const nameRowEl = row.querySelector('.ex-device-name-row');
 					if (nameRowEl) {
 						nameRowEl.replaceChildren.apply(nameRowEl, [ E('strong', {}, [d.name]) ].concat(badges));
 					}
-					const wifiMeta = d.isWifi ? (' • ' + (d.ssid || 'Wi-Fi') + ' (' + (d.bandLabel || (d.band === '5g' ? '5 GHz' : '2,4 GHz')) + ')') : '';
+					const wifiMeta = d.isWifi ? (' • ' + (d.ssid || 'Wi-Fi') + ' (' + (d.bandLabel || (d.band === '5g' ? '5 GHz' : _t('2,4 GHz'))) + ')') : '';
 					const fpMeta = (d.fingerprint && d.fingerprint.vendor_class) ? (' • ' + d.fingerprint.vendor_class) : '';
 					const metaEl = row.querySelector('.ex-device-meta');
 					if (metaEl) {
-						metaEl.textContent = d.ip + ' • ' + d.mac + (reservedIp && reservedIp !== d.ip ? ' (Fixo: ' + reservedIp + ')' : '') + wifiMeta + fpMeta;
+						metaEl.textContent = d.ip + ' • ' + d.mac + (reservedIp && reservedIp !== d.ip ? ' ' + _t('(Fixo: %s)').replace('%s', reservedIp) : '') + wifiMeta + fpMeta;
 					}
 					const netEl = row.querySelector('.ex-net-cell');
 					if (netEl) {
@@ -794,15 +795,15 @@ const devicesMethods = {
 			}, this));
 			const localWifiCount = devices.filter(function(x){ return x.isWifi; }).length;
 			if (isSecondaryRouter) {
-				text('ex-device-count', localWifiCount + ' neste ponto • ' + devices.length + ' na rede');
+				text('ex-device-count', _t('%s neste ponto • %s na rede').replace('%s', localWifiCount).replace('%s', devices.length));
 			} else {
-				text('ex-device-count', devices.length + ' conectado' + (devices.length === 1 ? '' : 's'));
+				text('ex-device-count', (devices.length === 1 ? _t('%s conectado') : _t('%s conectados')).replace('%s', devices.length));
 			}
 			const flushBtn = document.getElementById('ex-device-flush-btn');
 			if (flushBtn) {
 				if (staleLeasesCount > 0) {
 					flushBtn.style.display = 'inline-flex';
-					flushBtn.textContent = '🧹 ' + translateText('Limpar inativos') + ' (' + staleLeasesCount + ')';
+					flushBtn.textContent = _t('🧹 Limpar inativos (%s)').replace('%s', staleLeasesCount);
 				} else {
 					flushBtn.style.display = 'none';
 				}
@@ -824,35 +825,35 @@ const devicesMethods = {
 			}, this);
 			const badges = buildCategoryBadges(d, reservedIp, quickReserveFn);
 			if (prioDscp === 'EF' || prioDscp === 'AF41') {
-				badges.push(E('span', { class: 'ex-device-badge badge-gamer', title: 'Fila Gamer / Prioridade Máxima (AF41)' }, [ '🎮 Gamer' ]));
+				badges.push(E('span', { class: 'ex-device-badge badge-gamer', title: _t('Fila Gamer / Prioridade Máxima (AF41)') }, [ _t('🎮 Gamer') ]));
 			} else if (prioDscp === 'AF31' || prioDscp === 'AF42') {
-				badges.push(E('span', { class: 'ex-device-badge badge-video', title: 'Fila de Vídeo / Multimídia (AF31)' }, [ '📺 Vídeo' ]));
+				badges.push(E('span', { class: 'ex-device-badge badge-video', title: _t('Fila de Vídeo / Multimídia (AF31)') }, [ _t('📺 Vídeo') ]));
 			}
 			if (lim && lim.enabled && (lim.down > 0 || lim.up > 0)) {
 				const downStr = lim.down > 0 ? lim.down + 'M↓' : '';
 				const upStr = lim.up > 0 ? lim.up + 'M↑' : '';
 				const limText = [downStr, upStr].filter(Boolean).join(' / ');
-				const bypassTip = lim.lanBypass ? ' (Rede Local Livre)' : ' (Intranet Limitada)';
-				badges.push(E('span', { class: 'ex-device-badge badge-limited', title: 'Limite de Banda Ativo: ' + limText + bypassTip }, [ '🛑 ' + limText ]));
+				const limTitle = (lim.lanBypass ? _t('Limite de Banda Ativo: %s (Rede Local Livre)') : _t('Limite de Banda Ativo: %s (Intranet Limitada)')).replace('%s', limText);
+				badges.push(E('span', { class: 'ex-device-badge badge-limited', title: limTitle }, [ '🛑 ' + limText ]));
 			}
 			if (ipProtoMap[d.mac] === 'ipv6_only') {
-				badges.push(E('span', { class: 'ex-device-badge badge-ipv6-only', style: 'background:rgba(168,85,247,0.18);color:#c084fc;border:1px solid rgba(168,85,247,0.4);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'IPv6 Puro: sem concessão DHCPv4 e com IPv4 bloqueado no firewall' }, [ '🟣 IPv6 Puro' ]));
+				badges.push(E('span', { class: 'ex-device-badge badge-ipv6-only', style: 'background:rgba(168,85,247,0.18);color:#c084fc;border:1px solid rgba(168,85,247,0.4);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('IPv6 Puro: sem concessão DHCPv4 e com IPv4 bloqueado no firewall') }, [ _t('🟣 IPv6 Puro') ]));
 			} else if (ipv6Map[d.mac] || dhcp6ActiveMap[d.mac]) {
-				badges.push(E('span', { class: 'ex-device-badge badge-ipv6', style: 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: ipv6Map[d.mac] ? 'IPv6 Permitido para este aparelho' : 'IPv6 Ativo' }, [ '⚡ IPv6' ]));
+				badges.push(E('span', { class: 'ex-device-badge badge-ipv6', style: 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: ipv6Map[d.mac] ? _t('IPv6 Permitido para este aparelho') : _t('IPv6 Ativo') }, [ '⚡ IPv6' ]));
 			}
 			if (par && par.mode === 'bypass') {
-				badges.push(E('span', { class: 'ex-device-badge badge-bypass', style: 'background:rgba(59,130,246,0.16);color:#60a5fa;border:1px solid rgba(59,130,246,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'Bypass AdGuard: DNS liberado direto para a Internet (1.1.1.1) sem bloqueio de anúncios ou filtros' }, [ '⚡ Bypass AdGuard' ]));
+				badges.push(E('span', { class: 'ex-device-badge badge-bypass', style: 'background:rgba(59,130,246,0.16);color:#60a5fa;border:1px solid rgba(59,130,246,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Bypass AdGuard: DNS liberado direto para a Internet (1.1.1.1) sem bloqueio de anúncios ou filtros') }, [ _t('⚡ Bypass AdGuard') ]));
 			} else if (par && par.mode === 'custom') {
-				badges.push(E('span', { class: 'ex-device-badge badge-parental', style: 'background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: 'Filtro Individual / Parental ativo para este aparelho' }, [ '🛡️ Filtro Ativo' ]));
+				badges.push(E('span', { class: 'ex-device-badge badge-parental', style: 'background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Filtro Individual / Parental ativo para este aparelho') }, [ _t('🛡️ Filtro Ativo') ]));
 			}
 
 			const nameRow = E('div', { class: 'ex-device-name-row' }, [
 				E('strong', {}, [d.name])
 			].concat(badges));
 
-			const wifiMeta = d.isWifi ? (' • ' + (d.ssid || 'Wi-Fi') + ' (' + (d.bandLabel || (d.band === '5g' ? '5 GHz' : '2,4 GHz')) + ')') : '';
+			const wifiMeta = d.isWifi ? (' • ' + (d.ssid || 'Wi-Fi') + ' (' + (d.bandLabel || (d.band === '5g' ? '5 GHz' : _t('2,4 GHz'))) + ')') : '';
 			const fpMeta = (d.fingerprint && d.fingerprint.vendor_class) ? (' • ' + d.fingerprint.vendor_class) : '';
-			const metaText = d.ip + ' • ' + d.mac + (reservedIp && reservedIp !== d.ip ? ' (Fixo: ' + reservedIp + ')' : '') + wifiMeta + fpMeta;
+			const metaText = d.ip + ' • ' + d.mac + (reservedIp && reservedIp !== d.ip ? ' ' + _t('(Fixo: %s)').replace('%s', reservedIp) : '') + wifiMeta + fpMeta;
 			const totalBytes = (Number(d.rate.totalRx) || 0) + (Number(d.rate.totalTx) || 0);
 
 			const tr=E('tr',{'data-mac':d.mac},[
@@ -869,24 +870,24 @@ const devicesMethods = {
 						class: 'ex-mini-button',
 						href: 'http://' + (d.ip || '192.168.73.1') + '/',
 						target: '_blank',
-						title: 'Abrir Painel do Roteador Principal (Gateway)',
+						title: _t('Abrir Painel do Roteador Principal (Gateway)'),
 						style: 'text-decoration:none;display:inline-flex;align-items:center;gap:3px;margin-right:4px;background:rgba(59,130,246,0.18);border-color:#3b82f6;color:#60a5fa;font-weight:700;'
 					}, [
-						E('span', { class: 'ex-hide-mobile' }, ['🌐 Painel Mestre']),
+						E('span', { class: 'ex-hide-mobile' }, [_t('🌐 Painel Mestre')]),
 						E('span', { class: 'ex-show-mobile' }, ['🌐'])
 					]) : '',
 					d.isSecondary ? E('a', {
 						class: 'ex-mini-button',
 						href: 'http://' + (d.ip || '192.168.1.2') + '/',
 						target: '_blank',
-						title: 'Abrir Painel do Roteador Secundário',
+						title: _t('Abrir Painel do Roteador Secundário'),
 						style: 'text-decoration:none;display:inline-flex;align-items:center;gap:3px;margin-right:4px;background:rgba(14,165,233,0.18);border-color:#38bdf8;color:#38bdf8;font-weight:700;'
 					}, [
-						E('span', { class: 'ex-hide-mobile' }, ['🌐 Painel']),
+						E('span', { class: 'ex-hide-mobile' }, [_t('🌐 Painel')]),
 						E('span', { class: 'ex-show-mobile' }, ['🌐'])
 					]) : '',
-					E('button',{'class':'ex-mini-button','title':'Configurar dispositivo','click':L.bind(this.configureDevice,this,d)},[
-						E('span',{'class':'ex-hide-mobile'},['Configurar']),
+					E('button',{'class':'ex-mini-button','title':_t('Configurar dispositivo'),'click':L.bind(this.configureDevice,this,d)},[
+						E('span',{'class':'ex-hide-mobile'},[_t('Configurar')]),
 						E('span',{'class':'ex-show-mobile'},['⚙️'])
 					])
 				])
@@ -897,15 +898,15 @@ const devicesMethods = {
 		this.updateSecondaryBanner(devices, reservedMap);
 		const localWifiCountFinal = devices.filter(function(x){ return x.isWifi; }).length;
 		if (isSecondaryRouter) {
-			text('ex-device-count', localWifiCountFinal + ' neste ponto • ' + devices.length + ' na rede');
+			text('ex-device-count', _t('%s neste ponto • %s na rede').replace('%s', localWifiCountFinal).replace('%s', devices.length));
 		} else {
-			text('ex-device-count', devices.length + ' conectado' + (devices.length === 1 ? '' : 's'));
+			text('ex-device-count', (devices.length === 1 ? _t('%s conectado') : _t('%s conectados')).replace('%s', devices.length));
 		}
 		const flushBtn = document.getElementById('ex-device-flush-btn');
 		if (flushBtn) {
 			if (staleLeasesCount > 0) {
 				flushBtn.style.display = 'inline-flex';
-				flushBtn.textContent = '🧹 ' + translateText('Limpar inativos') + ' (' + staleLeasesCount + ')';
+				flushBtn.textContent = _t('🧹 Limpar inativos (%s)').replace('%s', staleLeasesCount);
 			} else {
 				flushBtn.style.display = 'none';
 			}
@@ -940,7 +941,7 @@ const devicesMethods = {
 			if (this.deviceSortKey === 'name') {
 				dirBtn.textContent = this.deviceSortDir === 'asc' ? 'A → Z' : 'Z → A';
 			} else {
-				dirBtn.textContent = this.deviceSortDir === 'desc' ? 'Maior primeiro' : 'Menor primeiro';
+				dirBtn.textContent = this.deviceSortDir === 'desc' ? _t('Maior primeiro') : _t('Menor primeiro');
 			}
 		}
 		this.forceDeviceReorder = true;
@@ -953,7 +954,7 @@ const devicesMethods = {
 			if (this.deviceSortKey === 'name') {
 				button.textContent = this.deviceSortDir === 'asc' ? 'A → Z' : 'Z → A';
 			} else {
-				button.textContent = this.deviceSortDir === 'desc' ? 'Maior primeiro' : 'Menor primeiro';
+				button.textContent = this.deviceSortDir === 'desc' ? _t('Maior primeiro') : _t('Menor primeiro');
 			}
 		}
 		this.forceDeviceReorder = true;
@@ -967,19 +968,19 @@ const devicesMethods = {
 			.then(checkControlResult)
 			.then(L.bind(function(r) {
 				ui.addNotification(null, E('p', {}, [
-					'🔒 MAC ', E('strong', {}, [d.mac]), ' amarrado com sucesso ao IP ', E('strong', {}, [targetIp]), '! Nenhum outro aparelho receberá este IP.'
+					_t('🔒 MAC %s amarrado com sucesso ao IP %s! Nenhum outro aparelho receberá este IP.').replace('%s', d.mac).replace('%s', targetIp)
 				]), 'info');
 				window.setTimeout(function() {
 					window.location.reload();
 				}, 1500);
 			}, this)).catch(function(e) {
-				ui.addNotification(null, E('p', {}, ['Erro ao amarrar MAC: ' + (e.message || e)]), 'danger');
+				ui.addNotification(null, E('p', {}, [_t('Erro ao amarrar MAC: %s').replace('%s', e.message || e)]), 'danger');
 			});
 	},
 	quickReserveIot: function(d) {
 		const targetIp = (d.ip && d.ip !== '—') ? d.ip : '';
 		if (!targetIp) {
-			ui.addNotification(null, E('p', {}, ['Não foi possível identificar o IP atual do dispositivo.']), 'warning');
+			ui.addNotification(null, E('p', {}, [_t('Não foi possível identificar o IP atual do dispositivo.')]), 'warning');
 			return;
 		}
 		let defaultPrefix = 'Smart-';
@@ -987,18 +988,18 @@ const devicesMethods = {
 		else if (d.category === 'printer') defaultPrefix = 'Impressora-';
 		else if (d.category === 'console') defaultPrefix = 'Console-';
 		else if (d.category === 'computer') defaultPrefix = 'PC-';
-		const rawName = (d.name && d.name !== 'Dispositivo sem nome') ? d.name : (defaultPrefix + String(d.mac).slice(-5).replace(':', ''));
+		const rawName = (d.name && d.name !== 'Dispositivo sem nome' && d.name !== _t('Dispositivo sem nome')) ? d.name : (defaultPrefix + String(d.mac).slice(-5).replace(':', ''));
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['device-reserve-quick', d.mac, targetIp, rawName]).then(L.bind(function(r) {
 			if (r.code !== 0) {
-				throw new Error(r.stderr || 'Falha ao fixar IP no DHCP');
+				throw new Error(r.stderr || _t('Falha ao fixar IP no DHCP'));
 			}
-			let catLabel = 'Dispositivos de automação e assistentes (Alexa/Google)';
-			if (d.category === 'printer') catLabel = 'Impressoras de rede';
-			else if (d.category === 'tv') catLabel = 'Smart TVs e aparelhos de streaming';
-			else if (d.category === 'console') catLabel = 'Consoles de videogame';
-			else if (d.category === 'computer') catLabel = 'Computadores e servidores';
+			let catLabel = _t('Dispositivos de automação e assistentes (Alexa/Google)');
+			if (d.category === 'printer') catLabel = _t('Impressoras de rede');
+			else if (d.category === 'tv') catLabel = _t('Smart TVs e aparelhos de streaming');
+			else if (d.category === 'console') catLabel = _t('Consoles de videogame');
+			else if (d.category === 'computer') catLabel = _t('Computadores e servidores');
 			ui.addNotification(null, E('p', {}, [
-				'🔒 IP ', E('strong', {}, [targetIp]), ' fixado com sucesso para ', E('strong', {}, [rawName]), '! ' + catLabel + ' agora manterão sempre o mesmo endereço.'
+				_t('🔒 IP %s fixado com sucesso para %s! %s agora manterão sempre o mesmo endereço.').replace('%s', targetIp).replace('%s', rawName).replace('%s', catLabel)
 			]), 'info');
 			this.forceDeviceReorder = true;
 			window.setTimeout(L.bind(function() {
@@ -1009,7 +1010,7 @@ const devicesMethods = {
 				}
 			}, this), 1200);
 		}, this)).catch(function(e) {
-			ui.addNotification(null, E('p', {}, ['Erro ao fixar IP: ' + (e.message || e)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Erro ao fixar IP: %s').replace('%s', e.message || e)]), 'danger');
 		});
 	},
 	updateSecondaryBanner: function(devices, reservedMap) {
@@ -1032,8 +1033,8 @@ const devicesMethods = {
 					E('strong', { style: 'color: #f8fafc;' }, [sr.name]),
 					E('span', { class: 'ex-muted', style: 'font-size: 12px;' }, ['(' + srIp + ' • ' + sr.mac + ')']),
 					isRes
-						? E('span', { class: 'ex-device-badge badge-reserved', style: 'background: rgba(16,185,129,0.16); color: #10b981; border: 1px solid rgba(16,185,129,0.35); font-weight: 700; font-size: 0.68rem; padding: 2px 6px; border-radius: 6px;' }, ['🔒 MAC Amarrado (.2)'])
-						: E('span', { class: 'ex-device-badge badge-unreserved', style: 'background: rgba(239,68,68,0.16); color: #f87171; border: 1px solid rgba(239,68,68,0.35); font-weight: 700; font-size: 0.68rem; padding: 2px 6px; border-radius: 6px;' }, ['⚠️ MAC Não Amarrado'])
+						? E('span', { class: 'ex-device-badge badge-reserved', style: 'background: rgba(16,185,129,0.16); color: #10b981; border: 1px solid rgba(16,185,129,0.35); font-weight: 700; font-size: 0.68rem; padding: 2px 6px; border-radius: 6px;' }, [_t('🔒 MAC Amarrado (.2)')])
+						: E('span', { class: 'ex-device-badge badge-unreserved', style: 'background: rgba(239,68,68,0.16); color: #f87171; border: 1px solid rgba(239,68,68,0.35); font-weight: 700; font-size: 0.68rem; padding: 2px 6px; border-radius: 6px;' }, [_t('⚠️ MAC Não Amarrado')])
 				]),
 				E('div', { style: 'display: flex; gap: 6px; align-items: center;' }, [
 					!isRes ? E('button', {
@@ -1043,13 +1044,13 @@ const devicesMethods = {
 							ev.stopPropagation();
 							this.quickReserveSecondary(sr);
 						}, this)
-					}, ['🔒 Amarrar MAC (.2)']) : '',
+					}, [_t('🔒 Amarrar MAC (.2)')]) : '',
 					E('a', {
 						class: 'btn cbi-button cbi-button-neutral',
 						href: 'http://' + srIp + '/',
 						target: '_blank',
 						style: 'font-size: 11.5px; font-weight: 700; padding: 3px 8px; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;'
-					}, ['🌐 Abrir Painel'])
+					}, [_t('🌐 Abrir Painel')])
 				])
 			]);
 		}, this));
@@ -1061,14 +1062,17 @@ const devicesMethods = {
 			}, [
 				E('div', { style: 'display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;' }, [
 					E('strong', { style: 'color: #38bdf8; font-size: 14px; display: flex; align-items: center; gap: 6px;' }, [
-						'📡 Roteador' + (secRouters.length > 1 ? 'es Secundários Detectados' : ' Secundário Detectado') + ' (' + secRouters.length + ' ativo' + (secRouters.length > 1 ? 's' : '') + ' expandindo a rede)'
+						(secRouters.length > 1
+							? _t('📡 Roteadores Secundários Detectados (%s ativos expandindo a rede)')
+							: _t('📡 Roteador Secundário Detectado (%s ativo expandindo a rede)')
+						).replace('%s', secRouters.length)
 					]),
 					allReserved
-						? E('span', { class: 'ex-pill online', style: 'font-size: 11px; padding: 2px 8px;' }, ['PROTEGIDO CONTRA CONFLITOS'])
-						: E('span', { class: 'ex-pill offline', style: 'background: rgba(239,68,68,0.2); color: #f87171; border-color: rgba(239,68,68,0.4); font-size: 11px; padding: 2px 8px;' }, ['PENDENTE DE AMARRAÇÃO'])
+						? E('span', { class: 'ex-pill online', style: 'font-size: 11px; padding: 2px 8px;' }, [_t('PROTEGIDO CONTRA CONFLITOS')])
+						: E('span', { class: 'ex-pill offline', style: 'background: rgba(239,68,68,0.2); color: #f87171; border-color: rgba(239,68,68,0.4); font-size: 11px; padding: 2px 8px;' }, [_t('PENDENTE DE AMARRAÇÃO')])
 				]),
 				E('p', { class: 'ex-muted', style: 'margin: 2px 0 6px; font-size: 12px; line-height: 1.4;' }, [
-					'Aparelhos conectados abaixo deste roteador principal operando com Wi-Fi sincronizado e portas cabeadas transparentes. O endereço IP fica reservado pelo MAC para que nenhum outro celular ou computador cause colisão de rede.'
+					_t('Aparelhos conectados abaixo deste roteador principal operando com Wi-Fi sincronizado e portas cabeadas transparentes. O endereço IP fica reservado pelo MAC para que nenhum outro celular ou computador cause colisão de rede.')
 				]),
 				E('div', { style: 'display: flex; flex-direction: column; gap: 4px;' }, items)
 			])
@@ -1078,7 +1082,7 @@ const devicesMethods = {
 		const btn = document.getElementById('ex-device-flush-btn');
 		if (btn) {
 			btn.disabled = true;
-			btn.textContent = translateText('Limpando…');
+			btn.textContent = _t('Limpando…');
 		}
 		fs.exec('/usr/sbin/equipe-dashboard-control', ['flush-stale-leases'])
 			.then(checkControlResult)
@@ -1090,8 +1094,8 @@ const devicesMethods = {
 			} catch(e) {}
 			ui.addNotification(null, E('p', {}, [
 				count > 0
-					? ('🧹 ' + count + ' ' + translateText('concessão(ões) inativa(s) removida(s) com sucesso.'))
-					: translateText('Nenhum dispositivo inativo encontrado no momento.')
+					? (count === 1 ? _t('🧹 %s concessão inativa removida com sucesso.') : _t('🧹 %s concessões inativas removidas com sucesso.')).replace('%s', count)
+					: _t('Nenhum dispositivo inativo encontrado no momento.')
 			]), 'info');
 			if (btn) {
 				btn.disabled = false;
@@ -1101,20 +1105,25 @@ const devicesMethods = {
 		}, this)).catch(L.bind(function(err) {
 			if (btn) {
 				btn.disabled = false;
-				btn.textContent = '🧹 ' + translateText('Limpar inativos');
+				btn.textContent = _t('🧹 Limpar inativos');
 			}
-			ui.addNotification(null, E('p', {}, [translateText('Erro ao limpar inativos: ') + (err.message || err)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Erro ao limpar inativos: %s').replace('%s', err.message || err)]), 'danger');
 		}, this));
 	},
 
-	togglePassword: function(id, button) { const n=document.getElementById(id), hidden=n.dataset.hidden!=='0'; n.dataset.hidden=hidden?'0':'1'; n.style.filter=hidden?'none':'blur(5px)'; button.textContent=hidden?'Ocultar senha':'Ver senha'; },
+	togglePassword: function(id, button) { const n=document.getElementById(id), hidden=n.dataset.hidden!=='0'; n.dataset.hidden=hidden?'0':'1'; n.style.filter=hidden?'none':'blur(5px)'; button.textContent=hidden?_t('Ocultar senha'):_t('Ver senha'); },
 	configureDevice: function(device) {
-		ui.showModal('Configurar dispositivo',[E('p',{class:'ex-muted'},['Carregando configurações…'])]);
+		ui.showModal(_t('Configurar dispositivo'),[E('p',{class:'ex-muted'},[_t('Carregando configurações…')])]);
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['device-status',device.mac]).then(L.bind(function(result){
-			if(result.code)throw new Error(result.stderr||'Falha ao consultar o dispositivo');
-			let state={};try{state=JSON.parse(result.stdout||'{}');}catch(e){throw new Error('Resposta inválida do roteador');}
-			const isAutoName = (!device.name || device.name === 'Dispositivo sem nome' || device.name === 'Câmera Wi-Fi / Smart' || device.name === 'Dispositivo Apple' || device.name === 'Computador Mac' || device.name === 'iPad');
-			const name=E('input',{class:'cbi-input-text',value:isAutoName?'':device.name,placeholder:device.name||'Ex.: Celular da Joyce',maxlength:48,style:'width:100%'});
+			if(result.code)throw new Error(result.stderr||_t('Falha ao consultar o dispositivo'));
+			let state={};try{state=JSON.parse(result.stdout||'{}');}catch(e){throw new Error(_t('Resposta inválida do roteador'));}
+			const isAutoName = (!device.name
+				|| device.name === 'Dispositivo sem nome' || device.name === _t('Dispositivo sem nome')
+				|| device.name === 'Câmera Wi-Fi / Smart' || device.name === _t('Câmera Wi-Fi / Smart')
+				|| device.name === 'Dispositivo Apple' || device.name === _t('Dispositivo Apple')
+				|| device.name === 'Computador Mac' || device.name === _t('Computador Mac')
+				|| device.name === 'iPad');
+			const name=E('input',{class:'cbi-input-text',value:isAutoName?'':device.name,placeholder:device.name||_t('Ex.: Celular da Joyce'),maxlength:48,style:'width:100%'});
 			const ipInput=E('input',{class:'cbi-input-text',value:state.ip||(/^(?:\d{1,3}\.){3}\d{1,3}$/.test(device.ip)?device.ip:''),placeholder:'192.168.73.120',inputmode:'decimal',style:'width:100%'});
 
 			let isReserved = !!state.reserved;
@@ -1122,13 +1131,13 @@ const devicesMethods = {
 				type: 'button',
 				class: 'ex-priority-option-btn' + (!isReserved ? ' active' : ''),
 				click: function() { updateReserveMode(false); }
-			}, [ '⚡ Automático (DHCP)' ]);
+			}, [ _t('⚡ Automático (DHCP)') ]);
 
 			const reserveBtnFixed = E('button', {
 				type: 'button',
 				class: 'ex-priority-option-btn' + (isReserved ? ' active' : ''),
 				click: function() { updateReserveMode(true); }
-			}, [ '🔒 Reservar / IP Fixo' ]);
+			}, [ _t('🔒 Reservar / IP Fixo') ]);
 
 			const reserveDescBox = E('div', { class: 'ex-reserve-box' });
 
@@ -1140,29 +1149,25 @@ const devicesMethods = {
 				if (!isReserved) {
 					reserveDescBox.appendChild(E('div', { style: 'display:flex;flex-direction:column;gap:4px;' }, [
 						E('div', { style: 'display:flex;align-items:center;gap:6px;' }, [
-							E('span', { class: 'ex-pill standby', style: 'font-size:0.75rem;' }, ['DHCP DINÂMICO']),
-							E('strong', { style: 'font-size:0.88rem;' }, ['IP Atribuído Automaticamente'])
+							E('span', { class: 'ex-pill standby', style: 'font-size:0.75rem;' }, [_t('DHCP DINÂMICO')]),
+							E('strong', { style: 'font-size:0.88rem;' }, [_t('IP Atribuído Automaticamente')])
 						]),
 						E('p', { class: 'ex-muted', style: 'margin:4px 0 0;font-size:0.83rem;line-height:1.4;' }, [
-							'O roteador entrega um IP temporário livre da rede. O IP em uso agora é ',
-							E('strong', { style: 'color:#cbd5e1;' }, [device.ip || state.ip || '—']),
-							'. Nenhuma reserva fixa será mantida no sistema.'
+							_t('O roteador entrega um IP temporário livre da rede. O IP em uso agora é %s. Nenhuma reserva fixa será mantida no sistema.').replace('%s', device.ip || state.ip || '—')
 						])
 					]));
 				} else {
 					reserveDescBox.appendChild(E('div', { style: 'display:flex;flex-direction:column;gap:8px;' }, [
 						E('div', { style: 'display:flex;align-items:center;gap:6px;' }, [
-							E('span', { class: 'ex-pill online', style: 'font-size:0.75rem;' }, ['CONCESSÃO ESTÁTICA']),
-							E('strong', { style: 'font-size:0.88rem;' }, ['IP Fixo Vinculado ao MAC'])
+							E('span', { class: 'ex-pill online', style: 'font-size:0.75rem;' }, [_t('CONCESSÃO ESTÁTICA')]),
+							E('strong', { style: 'font-size:0.88rem;' }, [_t('IP Fixo Vinculado ao MAC')])
 						]),
 						E('label', { style: 'display:block;' }, [
-							E('span', { style: 'display:block;font-size:0.82rem;margin-bottom:4px;color:#cbd5e1;' }, ['Endereço IP para fixar exclusivamente para este aparelho:']),
+							E('span', { style: 'display:block;font-size:0.82rem;margin-bottom:4px;color:#cbd5e1;' }, [_t('Endereço IP para fixar exclusivamente para este aparelho:')]),
 							ipInput
 						]),
 						E('p', { class: 'alert-message warning', style: 'margin:0;padding:6px 10px;border-radius:8px;font-size:0.8rem;line-height:1.35;' }, [
-							'🔒 Este IP ficará gravado nas concessões estáticas do DHCP para o MAC ',
-							E('code', {}, [device.mac]),
-							'. Este aparelho sempre receberá o mesmo IP fixo toda vez que conectar.'
+							_t('🔒 Este IP ficará gravado nas concessões estáticas do DHCP para o MAC %s. Este aparelho sempre receberá o mesmo IP fixo toda vez que conectar.').replace('%s', device.mac)
 						])
 					]));
 					ipInput.focus();
@@ -1179,9 +1184,9 @@ const devicesMethods = {
 				const is6G = (device.band === '6g');
 				const is5G = (device.band === '5g');
 				const genTitle = device.generation === 'wifi7'
-					? '🚀 Wi-Fi 7 (802.11be — Próxima Geração)'
+					? _t('🚀 Wi-Fi 7 (802.11be — Próxima Geração)')
 					: (device.generation === 'wifi6'
-						? '⚡ Wi-Fi 6 (802.11ax — Alta Eficiência)'
+						? _t('⚡ Wi-Fi 6 (802.11ax — Alta Eficiência)')
 						: (device.generation === 'wifi5'
 							? '📶 Wi-Fi 5 (802.11ac)'
 							: '📶 Wi-Fi 4 (802.11n)'));
@@ -1193,37 +1198,37 @@ const devicesMethods = {
 
 				const wifiItems = [];
 				wifiItems.push(E('div', {}, [
-					E('small', { class: 'ex-muted', style: 'display:block;font-size:11px;' }, ['Frequência / Canal']),
-					E('strong', { style: 'font-size:12.5px;color:#f8fafc;' }, [device.bandLabel || (is6G ? '6 GHz' : (is5G ? '5 GHz' : '2,4 GHz'))])
+					E('small', { class: 'ex-muted', style: 'display:block;font-size:11px;' }, [_t('Frequência / Canal')]),
+					E('strong', { style: 'font-size:12.5px;color:#f8fafc;' }, [device.bandLabel || (is6G ? '6 GHz' : (is5G ? '5 GHz' : _t('2,4 GHz')))])
 				]));
 				if (device.signal != null) {
 					wifiItems.push(E('div', {}, [
-						E('small', { class: 'ex-muted', style: 'display:block;font-size:11px;' }, ['Sinal RSSI']),
+						E('small', { class: 'ex-muted', style: 'display:block;font-size:11px;' }, [_t('Sinal RSSI')]),
 						E('strong', { style: 'font-size:12.5px;color:#f8fafc;' }, [device.signal + ' dBm'])
 					]));
 				}
 				if (device.txRate && Number(device.txRate) > 0) {
 					wifiItems.push(E('div', {}, [
-						E('small', { class: 'ex-muted', style: 'display:block;font-size:11px;' }, ['Velocidade PHY']),
+						E('small', { class: 'ex-muted', style: 'display:block;font-size:11px;' }, [_t('Velocidade PHY')]),
 						E('strong', { style: 'font-size:12.5px;color:#38bdf8;' }, [device.txRate + ' Mbps'])
 					]));
 				}
 				if (device.width) {
 					wifiItems.push(E('div', {}, [
-						E('small', { class: 'ex-muted', style: 'display:block;font-size:11px;' }, ['Largura']),
+						E('small', { class: 'ex-muted', style: 'display:block;font-size:11px;' }, [_t('Largura')]),
 						E('strong', { style: 'font-size:12.5px;color:#f8fafc;' }, [device.width])
 					]));
 				}
 				if (device.qam) {
 					wifiItems.push(E('div', {}, [
-						E('small', { class: 'ex-muted', style: 'display:block;font-size:11px;' }, ['Modulação']),
+						E('small', { class: 'ex-muted', style: 'display:block;font-size:11px;' }, [_t('Modulação')]),
 						E('strong', { style: 'font-size:12.5px;color:#a78bfa;' }, [device.qam])
 					]));
 				}
 				if (device.mlo) {
 					wifiItems.push(E('div', {}, [
-						E('small', { class: 'ex-muted', style: 'display:block;font-size:11px;' }, ['Operação Multi-Link']),
-						E('strong', { style: 'font-size:12.5px;color:#22d3ee;' }, ['⚡ MLO Ativo'])
+						E('small', { class: 'ex-muted', style: 'display:block;font-size:11px;' }, [_t('Operação Multi-Link')]),
+						E('strong', { style: 'font-size:12.5px;color:#22d3ee;' }, [_t('⚡ MLO Ativo')])
 					]));
 				}
 
@@ -1243,11 +1248,9 @@ const devicesMethods = {
 					class: 'alert-message info',
 					style: 'margin-bottom: 12px; background: rgba(14, 165, 233, 0.08); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 8px; padding: 10px 12px;'
 				}, [
-					E('strong', { style: 'color: #38bdf8; font-size: 13.5px; display: block; margin-bottom: 4px;' }, ['📡 Roteador Secundário Detectado']),
+					E('strong', { style: 'color: #38bdf8; font-size: 13.5px; display: block; margin-bottom: 4px;' }, [_t('📡 Roteador Secundário Detectado')]),
 					E('p', { class: 'ex-muted', style: 'margin: 0; font-size: 12px; line-height: 1.45;' }, [
-						'Este aparelho é um nó secundário expandindo a rede Wi-Fi e portas LAN. É crucial manter o IP amarrado ao MAC (ex: ',
-						E('code', { style: 'font-weight: 700; color: #f8fafc;' }, [device.ip || '192.168.1.2']),
-						') para garantir que nenhum outro celular ou computador cause colisão de IP com este roteador.'
+						_t('Este aparelho é um nó secundário expandindo a rede Wi-Fi e portas LAN. É crucial manter o IP amarrado ao MAC (ex: %s) para garantir que nenhum outro celular ou computador cause colisão de IP com este roteador.').replace('%s', device.ip || '192.168.1.2')
 					])
 				]));
 			} else if (isIot) {
@@ -1255,11 +1258,9 @@ const devicesMethods = {
 					class: 'alert-message warning',
 					style: 'margin-bottom: 12px; background: rgba(234, 179, 8, 0.08); border: 1px solid rgba(234, 179, 8, 0.35); border-radius: 8px; padding: 10px 12px;'
 				}, [
-					E('strong', { style: 'color: #eab308; font-size: 13.5px; display: block; margin-bottom: 4px;' }, ['💡 Dispositivo Smart Home / Automação']),
+					E('strong', { style: 'color: #eab308; font-size: 13.5px; display: block; margin-bottom: 4px;' }, [_t('💡 Dispositivo Smart Home / Automação')]),
 					E('p', { class: 'ex-muted', style: 'margin: 0; font-size: 12px; line-height: 1.45;' }, [
-						'Identificado como dispositivo de automação (Tuya, Sonoff, Espressif, Alexa, etc.). ',
-						'É ', E('strong', { style: 'color: #f8fafc;' }, ['altamente recomendado manter o IP Fixo']),
-						' para evitar que comandos de voz (Alexa / Google Home) ou aplicativos percam a comunicação local caso o roteador seja reiniciado.'
+						_t('Identificado como dispositivo de automação (Tuya, Sonoff, Espressif, Alexa, etc.). É altamente recomendado manter o IP Fixo para evitar que comandos de voz (Alexa / Google Home) ou aplicativos percam a comunicação local caso o roteador seja reiniciado.')
 					])
 				]));
 			} else if (device.category === 'printer') {
@@ -1267,11 +1268,9 @@ const devicesMethods = {
 					class: 'alert-message info',
 					style: 'margin-bottom: 12px; background: rgba(168, 85, 247, 0.08); border: 1px solid rgba(168, 85, 247, 0.35); border-radius: 8px; padding: 10px 12px;'
 				}, [
-					E('strong', { style: 'color: #c084fc; font-size: 13.5px; display: block; margin-bottom: 4px;' }, ['🖨️ Impressora / Scanner de Rede']),
+					E('strong', { style: 'color: #c084fc; font-size: 13.5px; display: block; margin-bottom: 4px;' }, [_t('🖨️ Impressora / Scanner de Rede')]),
 					E('p', { class: 'ex-muted', style: 'margin: 0; font-size: 12px; line-height: 1.45;' }, [
-						'Identificado como impressora de rede. ',
-						'É ', E('strong', { style: 'color: #f8fafc;' }, ['altamente recomendado manter o IP Fixo']),
-						' para que computadores, notebooks e celulares não percam a comunicação ou apresentem erro de impressora offline.'
+						_t('Identificado como impressora de rede. É altamente recomendado manter o IP Fixo para que computadores, notebooks e celulares não percam a comunicação ou apresentem erro de impressora offline.')
 					])
 				]));
 			} else if (device.category === 'tv') {
@@ -1279,10 +1278,9 @@ const devicesMethods = {
 					class: 'alert-message info',
 					style: 'margin-bottom: 12px; background: rgba(6, 182, 212, 0.08); border: 1px solid rgba(6, 182, 212, 0.35); border-radius: 8px; padding: 10px 12px;'
 				}, [
-					E('strong', { style: 'color: #22d3ee; font-size: 13.5px; display: block; margin-bottom: 4px;' }, ['📺 Smart TV / Aparelho de Streaming']),
+					E('strong', { style: 'color: #22d3ee; font-size: 13.5px; display: block; margin-bottom: 4px;' }, [_t('📺 Smart TV / Aparelho de Streaming')]),
 					E('p', { class: 'ex-muted', style: 'margin: 0; font-size: 12px; line-height: 1.45;' }, [
-						'Identificado como Smart TV ou dispositivo de streaming. ',
-						'Recomenda-se fixar o IP para manter espelhamento de tela (AirPlay/Chromecast), controle remoto por app no celular e integrações de ligar/desligar sempre estáveis.'
+						_t('Identificado como Smart TV ou dispositivo de streaming. Recomenda-se fixar o IP para manter espelhamento de tela (AirPlay/Chromecast), controle remoto por app no celular e integrações de ligar/desligar sempre estáveis.')
 					])
 				]));
 			} else if (device.category === 'console') {
@@ -1290,10 +1288,9 @@ const devicesMethods = {
 					class: 'alert-message info',
 					style: 'margin-bottom: 12px; background: rgba(236, 72, 153, 0.08); border: 1px solid rgba(236, 72, 153, 0.35); border-radius: 8px; padding: 10px 12px;'
 				}, [
-					E('strong', { style: 'color: #f472b6; font-size: 13.5px; display: block; margin-bottom: 4px;' }, ['🎮 Console de Jogos']),
+					E('strong', { style: 'color: #f472b6; font-size: 13.5px; display: block; margin-bottom: 4px;' }, [_t('🎮 Console de Jogos')]),
 					E('p', { class: 'ex-muted', style: 'margin: 0; font-size: 12px; line-height: 1.45;' }, [
-						'Identificado como console de videogame. ',
-						'Recomenda-se fixar o IP para manter o NAT Aberto / Tipo 2 (PlayStation/Xbox/Switch) estável e facilitar regras de encaminhamento de portas ou Fila Gamer.'
+						_t('Identificado como console de videogame. Recomenda-se fixar o IP para manter o NAT Aberto / Tipo 2 (PlayStation/Xbox/Switch) estável e facilitar regras de encaminhamento de portas ou Fila Gamer.')
 					])
 				]));
 			}
@@ -1303,10 +1300,9 @@ const devicesMethods = {
 					class: 'alert-message warning',
 					style: 'margin-bottom: 12px; background: rgba(148, 163, 184, 0.08); border: 1px dashed rgba(148, 163, 184, 0.4); border-radius: 8px; padding: 10px 12px;'
 				}, [
-					E('strong', { style: 'color: #94a3b8; font-size: 13.5px; display: block; margin-bottom: 4px;' }, ['🎭 Endereço MAC Privado / Aleatório Detectado']),
+					E('strong', { style: 'color: #94a3b8; font-size: 13.5px; display: block; margin-bottom: 4px;' }, [_t('🎭 Endereço MAC Privado / Aleatório Detectado')]),
 					E('p', { class: 'ex-muted', style: 'margin: 0; font-size: 12px; line-height: 1.45;' }, [
-						'Este aparelho (iOS ou Android) está gerando um MAC privado aleatório nas configurações de Wi-Fi. ',
-						'Se você fixar o IP e o aparelho mudar o MAC futuramente, a reserva deixará de corresponder a ele. Para fixação definitiva, acesse o menu Wi-Fi no dispositivo e mude de "MAC Aleatório" para "MAC do Dispositivo".'
+						_t('Este aparelho (iOS ou Android) está gerando um MAC privado aleatório nas configurações de Wi-Fi. Se você fixar o IP e o aparelho mudar o MAC futuramente, a reserva deixará de corresponder a ele. Para fixação definitiva, acesse o menu Wi-Fi no dispositivo e mude de "MAC Aleatório" para "MAC do Dispositivo".')
 					])
 				]));
 			}
@@ -1316,23 +1312,23 @@ const devicesMethods = {
 					class: 'alert-message info',
 					style: 'margin-bottom: 12px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 8px; padding: 10px 12px;'
 				}, [
-					E('strong', { style: 'color: #60a5fa; font-size: 13px; display: block; margin-bottom: 4px;' }, ['🏷️ Identificação Passiva via DHCP (Option 60)']),
+					E('strong', { style: 'color: #60a5fa; font-size: 13px; display: block; margin-bottom: 4px;' }, [_t('🏷️ Identificação Passiva via DHCP (Option 60)')]),
 					E('p', { class: 'ex-muted', style: 'margin: 0; font-size: 12px; line-height: 1.45;' }, [
-						'Identificador do Fabricante/SO: ',
+						_t('Identificador do Fabricante/SO:') + ' ',
 						E('code', { style: 'font-weight: 700; color: #f8fafc;' }, [device.fingerprint.vendor_class]),
-						(device.fingerprint.opt55 ? (' • Opções Solicitadas: ' + device.fingerprint.opt55) : '')
+						(device.fingerprint.opt55 ? (' • ' + _t('Opções Solicitadas: %s').replace('%s', device.fingerprint.opt55)) : '')
 					])
 				]));
 			}
 			sections.push(
 				E('div',{class:'ex-device-config-block'},[
-					E('label',{},['Nome neste roteador']),
+					E('label',{},[_t('Nome neste roteador')]),
 					name,
-					E('small',{class:'ex-muted'},['Endereço MAC: ' + device.mac])
+					E('small',{class:'ex-muted'},[_t('Endereço MAC: %s').replace('%s', device.mac)])
 				]),
 				E('div',{class:'ex-device-config-block'},[
-					E('strong',{},['Modo do Endereço IP']),
-					E('small',{class:'ex-muted',style:'display:block;margin-top:2px;'},['Escolha se o dispositivo usa IP dinâmico ou se terá um IP fixo reservado:']),
+					E('strong',{},[_t('Modo do Endereço IP')]),
+					E('small',{class:'ex-muted',style:'display:block;margin-top:2px;'},[_t('Escolha se o dispositivo usa IP dinâmico ou se terá um IP fixo reservado:')]),
 					E('div', { class: 'ex-reserve-button-grid' }, [ reserveBtnAuto, reserveBtnFixed ]),
 					reserveDescBox
 				])
@@ -1341,9 +1337,9 @@ const devicesMethods = {
 			const hasQosFeature = (this.feature('sqm')||{}).installed || (this.feature('custom_qos')||{}).installed;
 			if(hasQosFeature && !device.guest){
 				const priorityButtons = [
-					{ id: 'none', label: '⚪ Sem Prioridade', desc: 'Fila padrão justa (CS0). O SQM divide a banda igualmente entre os aparelhos. Recomendado para a maioria dos dispositivos (TVs, celulares e IoT).' },
-					{ id: 'gamer', label: '🎮 Fila Gamer', desc: 'Prioridade máxima interativa (AF41 / Fila de Jogos). Os pacotes deste aparelho têm ultra-baixa latência e furam filas de downloads com total compatibilidade com jogos, web e Apple Store.' },
-					{ id: 'video', label: '📺 Fila de Vídeo', desc: 'Alta prioridade multimídia (AF31 / Fila de Vídeo). Recomendado para chamadas de vídeo (Zoom, Meet, Teams) e transmissões ao vivo.' }
+					{ id: 'none', label: _t('⚪ Sem Prioridade'), desc: _t('Fila padrão justa (CS0). O SQM divide a banda igualmente entre os aparelhos. Recomendado para a maioria dos dispositivos (TVs, celulares e IoT).') },
+					{ id: 'gamer', label: _t('🎮 Fila Gamer'), desc: _t('Prioridade máxima interativa (AF41 / Fila de Jogos). Os pacotes deste aparelho têm ultra-baixa latência e furam filas de downloads com total compatibilidade com jogos, web e Apple Store.') },
+					{ id: 'video', label: _t('📺 Fila de Vídeo'), desc: _t('Alta prioridade multimídia (AF31 / Fila de Vídeo). Recomendado para chamadas de vídeo (Zoom, Meet, Teams) e transmissões ao vivo.') }
 				];
 				const descContainer = E('div', { class: 'ex-priority-desc-box' });
 				const btnList = [];
@@ -1357,7 +1353,7 @@ const devicesMethods = {
 					descContainer.appendChild(E('p', { class: 'ex-priority-desc-text' }, [ matched.desc ]));
 					if (newId === 'gamer') {
 						descContainer.appendChild(E('small', { class: 'alert-message warning', style: 'margin-top:8px;display:block;padding:8px 10px;border-radius:8px;font-size:0.8rem;' }, [
-							'💡 Dica ARK Router: Não ative a Fila Gamer em todos os aparelhos da casa. Priorize apenas onde você joga para manter o benefício anti-lag máximo!'
+							_t('💡 Dica ARK Router: Não ative a Fila Gamer em todos os aparelhos da casa. Priorize apenas onde você joga para manter o benefício anti-lag máximo!')
 						]));
 					}
 				};
@@ -1374,26 +1370,26 @@ const devicesMethods = {
 				updatePrioritySelection(selectedPriority);
 
 				sections.push(E('div',{class:'ex-device-config-block'},[
-					E('strong',{},['Prioridade no SQM / QoS']),
-					E('small',{class:'ex-muted',style:'display:block;margin-top:2px;'},['Escolha o nível de prioridade deste dispositivo na internet:']),
+					E('strong',{},[_t('Prioridade no SQM / QoS')]),
+					E('small',{class:'ex-muted',style:'display:block;margin-top:2px;'},[_t('Escolha o nível de prioridade deste dispositivo na internet:')]),
 					buttonsGrid,
 					descContainer
 				]));
-			}else sections.push(E('small',{class:'ex-muted ex-device-priority-note'},['A prioridade aparece somente na rede principal quando o SQM está ativo.']));
+			}else sections.push(E('small',{class:'ex-muted ex-device-priority-note'},[_t('A prioridade aparece somente na rede principal quando o SQM está ativo.')]));
 
 			const activeWans = getActiveWanList(this.currentData || {});
 			let selectedWanRoute = state.wan_route || 'default';
 			const wanRouteButtons = [
-				{ id: 'default', label: '🌐 Padrão da Rede', desc: 'Segue a política global do Multi‑WAN / Speedify. Recomendado para a maioria dos aparelhos.' },
-				{ id: 'wan', label: '⚡ Forçar WAN1 (Fibra)', desc: 'Rota 100% direta pela Fibra Óptica (WAN1). Menor latência pura, ideal para PC Gamer, consoles e transmissões sem oscilação.' }
+				{ id: 'default', label: _t('🌐 Padrão da Rede'), desc: _t('Segue a política global do Multi‑WAN / Speedify. Recomendado para a maioria dos aparelhos.') },
+				{ id: 'wan', label: _t('⚡ Forçar WAN1 (Fibra)'), desc: _t('Rota 100% direta pela Fibra Óptica (WAN1). Menor latência pura, ideal para PC Gamer, consoles e transmissões sem oscilação.') }
 			];
 			if (activeWans.length > 1) {
 				activeWans.forEach(function(w){
 					if (w.iface !== 'wan' && w.iface !== 'wan1') {
 						wanRouteButtons.push({
 							id: w.iface,
-							label: '🌐 Forçar ' + w.label,
-							desc: 'Todo o tráfego deste dispositivo sairá exclusivamente pela conexão ' + w.label + '.'
+							label: _t('🌐 Forçar %s').replace('%s', w.label),
+							desc: _t('Todo o tráfego deste dispositivo sairá exclusivamente pela conexão %s.').replace('%s', w.label)
 						});
 					}
 				});
@@ -1410,7 +1406,7 @@ const devicesMethods = {
 				wanDescBox.appendChild(E('p', { class: 'ex-priority-desc-text' }, [ matched.desc ]));
 				if (newId === 'wan') {
 					wanDescBox.appendChild(E('small', { class: 'alert-message notice', style: 'margin-top:8px;display:block;padding:8px 10px;border-radius:8px;font-size:0.8rem;' }, [
-						'🎯 Rota Gamer Direta: Este aparelho sai direto pela Fibra com a menor latência possível (sem passar por balanceamento ou VPNs).'
+						_t('🎯 Rota Gamer Direta: Este aparelho sai direto pela Fibra com a menor latência possível (sem passar por balanceamento ou VPNs).')
 					]));
 				}
 			};
@@ -1427,8 +1423,8 @@ const devicesMethods = {
 			updateWanRouteSelection(selectedWanRoute);
 
 			sections.push(E('div', { class: 'ex-device-config-block' }, [
-				E('strong', {}, ['Rota de Saída de Internet (Policy Routing)']),
-				E('small', { class: 'ex-muted', style: 'display:block;margin-top:2px;' }, ['Escolha por qual link de internet este dispositivo deve sair:']),
+				E('strong', {}, [_t('Rota de Saída de Internet (Policy Routing)')]),
+				E('small', { class: 'ex-muted', style: 'display:block;margin-top:2px;' }, [_t('Escolha por qual link de internet este dispositivo deve sair:')]),
 				wanRouteGrid,
 				wanDescBox
 			]));
@@ -1443,7 +1439,7 @@ const devicesMethods = {
 				max: '1000',
 				step: '1',
 				value: limitDown ? String(limitDown) : '',
-				placeholder: '0 = Ilimitado',
+				placeholder: _t('0 = Ilimitado'),
 				class: 'cbi-input-text',
 				style: 'width: 100%; box-sizing: border-box;'
 			});
@@ -1454,7 +1450,7 @@ const devicesMethods = {
 				max: '1000',
 				step: '1',
 				value: limitUp ? String(limitUp) : '',
-				placeholder: '0 = Ilimitado',
+				placeholder: _t('0 = Ilimitado'),
 				class: 'cbi-input-text',
 				style: 'width: 100%; box-sizing: border-box;'
 			});
@@ -1467,7 +1463,7 @@ const devicesMethods = {
 			limitToggle.checked = !!limitEnabled;
 
 			const limitPresets = [
-				{ label: '♾️ Ilimitado', down: 0, up: 0 },
+				{ label: _t('♾️ Ilimitado'), down: 0, up: 0 },
 				{ label: '📱 10M / 2M', down: 10, up: 2 },
 				{ label: '📺 25M / 5M', down: 25, up: 5 },
 				{ label: '🚀 50M / 10M', down: 50, up: 10 },
@@ -1479,11 +1475,11 @@ const devicesMethods = {
 				style: 'margin-top: 10px; gap: 10px; display: ' + (limitEnabled ? 'grid' : 'none') + ';'
 			}, [
 				E('label', { style: 'display: flex; flex-direction: column; gap: 4px; font-weight: 600;' }, [
-					E('span', {}, ['↓ Limite Download (Mbps):']),
+					E('span', {}, [_t('↓ Limite Download (Mbps):')]),
 					downInput
 				]),
 				E('label', { style: 'display: flex; flex-direction: column; gap: 4px; font-weight: 600;' }, [
-					E('span', {}, ['↑ Limite Upload (Mbps):']),
+					E('span', {}, [_t('↑ Limite Upload (Mbps):')]),
 					upInput
 				])
 			]);
@@ -1509,16 +1505,16 @@ const devicesMethods = {
 					limitLanBypassBlock.style.background = 'rgba(56,189,248,.08)';
 					limitLanBypassBlock.style.borderColor = 'rgba(56,189,248,.25)';
 					lanBypassStatusPill.className = 'ex-pill ok';
-					lanBypassStatusPill.textContent = '✓ Rede Local Liberada (Recomendado)';
+					lanBypassStatusPill.textContent = _t('✓ Rede Local Liberada (Recomendado)');
 					lanBypassDescText.style.color = '#cbd5e1';
-					lanBypassDescText.textContent = 'O limite se aplica estritamente à Internet. Transferências para computadores da casa, impressoras, servidores locais e NAS continuam em velocidade máxima da LAN (Gigabit / Wi-Fi 6).';
+					lanBypassDescText.textContent = _t('O limite se aplica estritamente à Internet. Transferências para computadores da casa, impressoras, servidores locais e NAS continuam em velocidade máxima da LAN (Gigabit / Wi-Fi 6).');
 				} else {
 					limitLanBypassBlock.style.background = 'rgba(245,158,11,.08)';
 					limitLanBypassBlock.style.borderColor = 'rgba(245,158,11,.3)';
 					lanBypassStatusPill.className = 'ex-pill warning';
-					lanBypassStatusPill.textContent = '⚠️ Intranet Limitada';
+					lanBypassStatusPill.textContent = _t('⚠️ Intranet Limitada');
 					lanBypassDescText.style.color = '#fef08a';
-					lanBypassDescText.textContent = 'Atenção: O limite de velocidade também será aplicado ao tráfego interno (LAN / Wi-Fi). Transferências de arquivos entre PCs, streaming local ou backups para NAS serão reduzidos a esta velocidade.';
+					lanBypassDescText.textContent = _t('Atenção: O limite de velocidade também será aplicado ao tráfego interno (LAN / Wi-Fi). Transferências de arquivos entre PCs, streaming local ou backups para NAS serão reduzidos a esta velocidade.');
 				}
 			};
 
@@ -1527,7 +1523,7 @@ const devicesMethods = {
 			}, [
 				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 12px;' }, [
 					E('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap;' }, [
-						E('strong', { style: 'font-size: 0.82rem; color: #f8fafc;' }, ['⚡ Bypass de Rede Local']),
+						E('strong', { style: 'font-size: 0.82rem; color: #f8fafc;' }, [_t('⚡ Bypass de Rede Local')]),
 						lanBypassStatusPill
 					]),
 					E('label', { class: 'ex-switch', style: 'flex: 0 0 auto;' }, [
@@ -1589,8 +1585,8 @@ const devicesMethods = {
 			sections.push(E('div', { class: 'ex-device-config-block' }, [
 				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 12px;' }, [
 					E('div', { style: 'flex: 1 1 auto; min-width: 0;' }, [
-						E('strong', {}, ['Limite de Banda Individual']),
-						E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, ['Restrinja a velocidade máxima de download e upload deste aparelho:'])
+						E('strong', {}, [_t('Limite de Banda Individual')]),
+						E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, [_t('Restrinja a velocidade máxima de download e upload deste aparelho:')])
 					]),
 					E('label', { class: 'ex-switch', style: 'flex: 0 0 auto;' }, [
 						limitToggle,
@@ -1615,23 +1611,23 @@ const devicesMethods = {
 				class: 'ex-priority-option-btn' + (selectedIpProtocol === 'dual_stack' ? ' active' : ''),
 				style: 'flex: 1 1 150px; min-height: 40px; font-weight: 700;',
 				click: function() { setIpProtocol('dual_stack', true); }
-			}, [ '⚡ Pilha Dupla (IPv4 + IPv6)' ]);
+			}, [ _t('⚡ Pilha Dupla (IPv4 + IPv6)') ]);
 
 			const ipv6BtnOnly = E('button', {
 				type: 'button',
 				class: 'ex-priority-option-btn' + (selectedIpProtocol === 'ipv6_only' ? ' active' : ''),
 				style: 'flex: 1 1 150px; min-height: 40px; font-weight: 700;' + (globalIpv6Disabled ? ' opacity: 0.5; cursor: not-allowed;' : ''),
 				disabled: globalIpv6Disabled ? '' : null,
-				title: globalIpv6Disabled ? 'Ative o IPv6 global no roteador para usar o modo IPv6 Puro' : 'Bloqueia 100% do IPv4 e impede concessão DHCPv4 para este aparelho',
+				title: globalIpv6Disabled ? _t('Ative o IPv6 global no roteador para usar o modo IPv6 Puro') : _t('Bloqueia 100% do IPv4 e impede concessão DHCPv4 para este aparelho'),
 				click: function() { if (!globalIpv6Disabled) setIpProtocol('ipv6_only', true); }
-			}, [ '🟣 IPv6 Puro (Sem IPv4)' ]);
+			}, [ _t('🟣 IPv6 Puro (Sem IPv4)') ]);
 
 			const ipv6BtnBlocked = E('button', {
 				type: 'button',
 				class: 'ex-priority-option-btn' + (selectedIpProtocol === 'ipv4_only' ? ' active' : ''),
 				style: 'flex: 1 1 150px; min-height: 40px; font-weight: 700;',
 				click: function() { setIpProtocol('ipv4_only', true); }
-			}, [ '🚫 IPv4 Puro (Bloquear IPv6)' ]);
+			}, [ _t('🚫 IPv4 Puro (Bloquear IPv6)') ]);
 
 			const ipv6StatusPill = E('span', {
 				class: 'ex-pill online',
@@ -1650,22 +1646,22 @@ const devicesMethods = {
 				ipv6StatusPill.style.borderColor = '';
 				if (proto === 'dual_stack') {
 					ipv6StatusPill.className = 'ex-pill online';
-					ipv6StatusPill.textContent = '⚡ PILHA DUPLA (LIBERADO)';
-					ipv6DescText.textContent = 'Este aparelho navega livremente com IPv4 e IPv6 em simultâneo. Recomendado para PCs Gamers, consoles e celulares.';
+					ipv6StatusPill.textContent = _t('⚡ PILHA DUPLA (LIBERADO)');
+					ipv6DescText.textContent = _t('Este aparelho navega livremente com IPv4 e IPv6 em simultâneo. Recomendado para PCs Gamers, consoles e celulares.');
 				} else if (proto === 'ipv6_only') {
 					ipv6StatusPill.className = 'ex-pill';
 					ipv6StatusPill.style.background = 'rgba(168, 85, 247, 0.2)';
 					ipv6StatusPill.style.color = '#d8b4fe';
 					ipv6StatusPill.style.borderColor = 'rgba(168, 85, 247, 0.45)';
-					ipv6StatusPill.textContent = 'IPv6 PURO (SEM IPv4)';
-					ipv6DescText.textContent = 'Este aparelho não recebe endereço IPv4 no DHCP e tem 100% do tráfego IPv4 bloqueado no firewall. Reserva de IPv4, DMZ, DNS IPv4 e rota WAN IPv4 são desativados enquanto estiver em IPv6 Puro (sites exclusivamente IPv4 não abrirão sem NAT64).';
+					ipv6StatusPill.textContent = _t('IPv6 PURO (SEM IPv4)');
+					ipv6DescText.textContent = _t('Este aparelho não recebe endereço IPv4 no DHCP e tem 100% do tráfego IPv4 bloqueado no firewall. Reserva de IPv4, DMZ, DNS IPv4 e rota WAN IPv4 são desativados enquanto estiver em IPv6 Puro (sites exclusivamente IPv4 não abrirão sem NAT64).');
 					if (fromClick && isReserved) {
 						updateReserveMode(false);
 					}
 				} else {
 					ipv6StatusPill.className = 'ex-pill warning';
-					ipv6StatusPill.textContent = '🚫 BLOQUEIO ATIVO (IPv4 PURO)';
-					ipv6DescText.textContent = 'O firewall do roteador bloqueia 100% do tráfego IPv6 para este aparelho. Ele operará exclusivamente em IPv4 puro (ideal para TV Box, UniTV, IPTV e saídas dedicadas por WAN2).';
+					ipv6StatusPill.textContent = _t('🚫 BLOQUEIO ATIVO (IPv4 PURO)');
+					ipv6DescText.textContent = _t('O firewall do roteador bloqueia 100% do tráfego IPv6 para este aparelho. Ele operará exclusivamente em IPv4 puro (ideal para TV Box, UniTV, IPTV e saídas dedicadas por WAN2).');
 				}
 			};
 			setIpProtocol(selectedIpProtocol, false);
@@ -1681,7 +1677,7 @@ const devicesMethods = {
 
 			sections.push(E('div', { class: 'ex-device-config-block' }, [
 				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 4px;' }, [
-					E('strong', {}, ['🌐 Protocolo de Internet Deste Aparelho (IPv4 / IPv6)']),
+					E('strong', {}, [_t('🌐 Protocolo de Internet Deste Aparelho (IPv4 / IPv6)')]),
 					ipv6StatusPill
 				]),
 				ipv6ButtonGroup,
@@ -1713,19 +1709,19 @@ const devicesMethods = {
 				type: 'button',
 				class: 'ex-priority-option-btn' + (parentalMode === 'default' ? ' active' : ''),
 				click: function() { updateParentalModeUI('default'); }
-			}, [ '🌐 Padrão da Rede' ]);
+			}, [ _t('🌐 Padrão da Rede') ]);
 
 			const parModeBypassBtn = E('button', {
 				type: 'button',
 				class: 'ex-priority-option-btn' + (parentalMode === 'bypass' ? ' active' : ''),
 				click: function() { updateParentalModeUI('bypass'); }
-			}, [ '⚡ Bypass (Sem Bloqueio)' ]);
+			}, [ _t('⚡ Bypass (Sem Bloqueio)') ]);
 
 			const parModeCustomBtn = E('button', {
 				type: 'button',
 				class: 'ex-priority-option-btn' + (parentalMode === 'custom' ? ' active' : ''),
 				click: function() { updateParentalModeUI('custom'); }
-			}, [ '🛡️ Filtro Individual' ]);
+			}, [ _t('🛡️ Filtro Individual') ]);
 
 			const parDetailContainer = E('div', { style: 'margin-top: 10px;' });
 
@@ -1743,19 +1739,19 @@ const devicesMethods = {
 			};
 
 			const rowParBlock = makeSimpleToggleRow(
-				'🔞 Bloquear Conteúdo Adulto / Pornografia',
-				'Bloqueia sites pornográficos e explícitos exclusivamente para este aparelho.',
+				_t('🔞 Bloquear Conteúdo Adulto / Pornografia'),
+				_t('Bloqueia sites pornográficos e explícitos exclusivamente para este aparelho.'),
 				parBlockToggle
 			);
 
 			const rowSafeSearch = makeSimpleToggleRow(
-				'🔍 Forçar Busca Segura (SafeSearch)',
-				'Obriga o filtro de família no Google, Bing e YouTube para proteger crianças.',
+				_t('🔍 Forçar Busca Segura (SafeSearch)'),
+				_t('Obriga o filtro de família no Google, Bing e YouTube para proteger crianças.'),
 				safeSearchToggle
 			);
 
 			const servicesWrap = E('div', { style: 'margin-top: 10px; padding: 12px; background: rgba(255,255,255,.025); border-radius: 9px; border: 1px solid rgba(127,127,127,.12);' });
-			servicesWrap.appendChild(E('strong', { style: 'font-size: 0.85rem; display: block; margin-bottom: 8px;' }, ['🚫 Bloqueio de Apps e Serviços:']));
+			servicesWrap.appendChild(E('strong', { style: 'font-size: 0.85rem; display: block; margin-bottom: 8px;' }, [_t('🚫 Bloqueio de Apps e Serviços:')]));
 			const chipsRow = E('div', { style: 'display: flex; flex-wrap: wrap; gap: 8px;' });
 
 			serviceOptions.forEach(function(opt) {
@@ -1765,7 +1761,7 @@ const devicesMethods = {
 					if (checked) {
 						btn.appendChild(E('span', { class: 'ex-chip-icon' }, ['🚫']));
 						btn.appendChild(E('span', { class: 'ex-chip-name' }, [opt.name]));
-						btn.appendChild(E('span', { class: 'ex-chip-status' }, ['BLOQUEADO']));
+						btn.appendChild(E('span', { class: 'ex-chip-status' }, [_t('BLOQUEADO')]));
 					} else {
 						btn.appendChild(E('span', { class: 'ex-chip-icon' }, [opt.icon]));
 						btn.appendChild(E('span', { class: 'ex-chip-name' }, [opt.name]));
@@ -1774,17 +1770,17 @@ const devicesMethods = {
 				const chip = E('button', {
 					type: 'button',
 					class: 'ex-service-chip' + (isChecked ? ' active' : ''),
-					title: isChecked ? 'Clique para liberar o ' + opt.name : 'Clique para bloquear o ' + opt.name,
+					title: (isChecked ? _t('Clique para liberar o %s') : _t('Clique para bloquear o %s')).replace('%s', opt.name),
 					click: function() {
 						const nowChecked = !selectedServices.has(opt.id);
 						if (nowChecked) {
 							selectedServices.add(opt.id);
 							chip.classList.add('active');
-							chip.title = 'Clique para liberar o ' + opt.name;
+							chip.title = _t('Clique para liberar o %s').replace('%s', opt.name);
 						} else {
 							selectedServices.delete(opt.id);
 							chip.classList.remove('active');
-							chip.title = 'Clique para bloquear o ' + opt.name;
+							chip.title = _t('Clique para bloquear o %s').replace('%s', opt.name);
 						}
 						renderChip(chip, nowChecked);
 					}
@@ -1810,15 +1806,15 @@ const devicesMethods = {
 				} else if (parentalMode === 'bypass') {
 					parDetailContainer.appendChild(E('div', { style: 'margin-top: 6px; padding: 10px 12px; background: rgba(59,130,246,.08); border-radius: 8px; border: 1px solid rgba(59,130,246,.25);' }, [
 						E('strong', { style: 'font-size: 0.85rem; color: #60a5fa; display: flex; align-items: center; gap: 6px;' }, [
-							'⚡ Modo Direto sem Filtragem (Bypass)'
+							_t('⚡ Modo Direto sem Filtragem (Bypass)')
 						]),
 						E('p', { class: 'ex-muted', style: 'margin: 6px 0 0; font-size: 0.82rem; line-height: 1.4;' }, [
-							'Este aparelho terá tráfego DNS liberado direto para a Internet, contornando o AdGuard Home e qualquer bloqueio ou filtro parental da rede local. Totalmente compatível com DNS manual ou personalizado.'
+							_t('Este aparelho terá tráfego DNS liberado direto para a Internet, contornando o AdGuard Home e qualquer bloqueio ou filtro parental da rede local. Totalmente compatível com DNS manual ou personalizado.')
 						])
 					]));
 				} else {
 					parDetailContainer.appendChild(E('p', { class: 'ex-muted', style: 'margin: 6px 0 0; font-size: 0.82rem; line-height: 1.4;' }, [
-						'Este aparelho segue as proteções gerais configuradas no painel principal do roteador. Nenhuma restrição ou filtro exclusivo será imposto a ele.'
+						_t('Este aparelho segue as proteções gerais configuradas no painel principal do roteador. Nenhuma restrição ou filtro exclusivo será imposto a ele.')
 					]));
 				}
 			};
@@ -1828,8 +1824,8 @@ const devicesMethods = {
 			sections.push(E('div', { class: 'ex-device-config-block' }, [
 				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px;' }, [
 					E('div', { style: 'flex: 1 1 auto; min-width: 0;' }, [
-						E('strong', {}, ['🛡️ Controle Parental & Filtros Deste Aparelho']),
-						E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, ['Defina regras individuais de proteção e restrição para este dispositivo:'])
+						E('strong', {}, [_t('🛡️ Controle Parental & Filtros Deste Aparelho')]),
+						E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, [_t('Defina regras individuais de proteção e restrição para este dispositivo:')])
 					])
 				]),
 				E('div', { class: 'ex-priority-button-grid' }, [
@@ -1845,12 +1841,12 @@ const devicesMethods = {
 				type: 'text',
 				class: 'cbi-input-text',
 				value: curCustomDns,
-				placeholder: 'Padrão da rede (vazio) ou ex.: 8.8.8.8, 8.8.4.4',
+				placeholder: _t('Padrão da rede (vazio) ou ex.: 8.8.8.8, 8.8.4.4'),
 				style: 'width: 100%; box-sizing: border-box;'
 			});
 
 			const dnsPresets = [
-				{ label: '🌐 Padrão da Rede', val: '' },
+				{ label: _t('🌐 Padrão da Rede'), val: '' },
 				{ label: '⚡ Google (8.8.8.8)', val: '8.8.8.8, 8.8.4.4' },
 				{ label: '🛡️ Cloudflare (1.1.1.1)', val: '1.1.1.1, 1.0.0.1' },
 				{ label: '🔒 Quad9 (9.9.9.9)', val: '9.9.9.9, 149.112.112.112' },
@@ -1892,21 +1888,21 @@ const devicesMethods = {
 			const dmzToggle = E('input', {
 				type: 'checkbox',
 				checked: isDmz ? '' : null,
-				'aria-label': 'Ativar DMZ para este dispositivo'
+				'aria-label': _t('Ativar DMZ para este dispositivo')
 			});
 			const dmzSummaryEl = E('small', { class: 'ex-muted', style: 'display: block; margin-top: 3px; font-size: 0.8rem; line-height: 1.35;' }, [
 				isDmz
-					? '⚡ Este aparelho é a DMZ ativa da rede. Todas as portas não solicitadas da WAN vão para ele (NAT Aberto).'
-					: 'Desativado. O firewall bloqueia portas não solicitadas para este aparelho.'
+					? _t('⚡ Este aparelho é a DMZ ativa da rede. Todas as portas não solicitadas da WAN vão para ele (NAT Aberto).')
+					: _t('Desativado. O firewall bloqueia portas não solicitadas para este aparelho.')
 			]);
 			dmzToggle.addEventListener('change', function(ev) {
 				if (ev.currentTarget.checked) {
-					dmzSummaryEl.textContent = '⚡ DMZ será ativada para este aparelho ao salvar. Se o IP não estiver reservado, o ARK Router reservará automaticamente.';
+					dmzSummaryEl.textContent = _t('⚡ DMZ será ativada para este aparelho ao salvar. Se o IP não estiver reservado, o ARK Router reservará automaticamente.');
 					if (!isReserved) {
 						updateReserveMode(true);
 					}
 				} else {
-					dmzSummaryEl.textContent = 'Desativado. O firewall protegerá as portas deste aparelho.';
+					dmzSummaryEl.textContent = _t('Desativado. O firewall protegerá as portas deste aparelho.');
 				}
 			});
 
@@ -1914,8 +1910,8 @@ const devicesMethods = {
 				E('div', { style: 'display:flex; align-items:center; justify-content:space-between; gap:12px;' }, [
 					E('div', {}, [
 						E('div', { style: 'display:flex; align-items:center; gap:8px;' }, [
-							E('strong', {}, ['🎯 Zona Desmilitarizada (DMZ / Host Aberto)']),
-							isDmz ? E('span', { class: 'ex-pill online', style: 'font-size:0.72rem;' }, ['DMZ ATUAL']) : ''
+							E('strong', {}, [_t('🎯 Zona Desmilitarizada (DMZ / Host Aberto)')]),
+							isDmz ? E('span', { class: 'ex-pill online', style: 'font-size:0.72rem;' }, [_t('DMZ ATUAL')]) : ''
 						]),
 						dmzSummaryEl
 					]),
@@ -1925,7 +1921,7 @@ const devicesMethods = {
 					])
 				]),
 				E('p', { class: 'ex-muted', style: 'margin: 6px 0 0; font-size: 0.78rem; line-height: 1.3;' }, [
-					'🎮 Ideal para Consoles (PS5, Xbox, Switch) e PC Gamer para eliminar NAT Restrito/Moderado. Apenas um aparelho por vez pode ser o DMZ da rede.'
+					_t('🎮 Ideal para Consoles (PS5, Xbox, Switch) e PC Gamer para eliminar NAT Restrito/Moderado. Apenas um aparelho por vez pode ser o DMZ da rede.')
 				])
 			]));
 
@@ -1942,9 +1938,9 @@ const devicesMethods = {
 			sections.push(E('div', { class: 'ex-device-config-block' }, [
 				E('div', { style: 'display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;' }, [
 					E('div', {}, [
-						E('strong', {}, ['⚡ Wake-on-LAN (Ligar Aparelho Remotamente)']),
+						E('strong', {}, [_t('⚡ Wake-on-LAN (Ligar Aparelho Remotamente)')]),
 						E('small', { class: 'ex-muted', style: 'display:block; margin-top:2px;' }, [
-							'Envia pacote mágico (Magic Packet) para acordar este dispositivo pela rede cabeada ou fixe-o nos favoritos.'
+							_t('Envia pacote mágico (Magic Packet) para acordar este dispositivo pela rede cabeada ou fixe-o nos favoritos.')
 						])
 					]),
 					E('div', { style: 'display:flex; gap:6px; flex-wrap:wrap;' }, [
@@ -1955,7 +1951,7 @@ const devicesMethods = {
 							click: function(ev) {
 								selfDev.triggerWolWake(device.mac, name.value.trim() || device.name, 'br-lan', ev.currentTarget);
 							}
-						}, ['⚡ Acordar (Wake)']),
+						}, [_t('⚡ Acordar (Wake)')]),
 						E('button', {
 							type: 'button',
 							class: 'ex-mini-button',
@@ -1966,38 +1962,38 @@ const devicesMethods = {
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-target-save', device.mac, name.value.trim() || device.name || 'PC LAN', wolIp, 'br-lan'])
 									.then(checkControlResult)
 									.then(function() {
-										b.textContent = '⭐ Favoritado no WoL!';
+										b.textContent = _t('⭐ Favoritado no WoL!');
 										selfDev.refreshWolCardSummary();
 									}).catch(function(err) {
 										b.disabled = false;
 										ui.addNotification(null, E('p', {}, [err.message || String(err)]), 'danger');
 									});
 							}
-						}, ['⭐ Fixar no WoL'])
+						}, [_t('⭐ Fixar no WoL')])
 					])
 				])
 			]));
 
 			sections.push(E('div', { class: 'ex-device-config-block' }, [
-				E('strong', {}, ['🌐 Servidor DNS Deste Aparelho (DHCP Opção 6)']),
+				E('strong', {}, [_t('🌐 Servidor DNS Deste Aparelho (DHCP Opção 6)')]),
 				E('small', { class: 'ex-muted', style: 'display: block; margin: 2px 0 8px;' }, [
-					'Envie um DNS exclusivo diretamente para este dispositivo via DHCP. Ele falará direto com os servidores sem intermediários:'
+					_t('Envie um DNS exclusivo diretamente para este dispositivo via DHCP. Ele falará direto com os servidores sem intermediários:')
 				]),
 				dnsPresetGrid,
 				E('label', { style: 'display: flex; flex-direction: column; gap: 4px; font-weight: 600;' }, [
-					E('span', {}, ['Endereço(s) DNS personalizado(s):']),
+					E('span', {}, [_t('Endereço(s) DNS personalizado(s):')]),
 					customDnsInput
 				]),
 				E('p', { class: 'ex-muted', style: 'margin: 6px 0 0; font-size: 0.8rem; line-height: 1.35;' }, [
-					'💡 Dica: Se preenchido, o roteador avisa este aparelho para consultar o DNS escolhido. Caso o aparelho já tenha DNS fixo manual (ex.: 8.8.8.8 na TV), o roteador respeita e dá passagem livre automática.'
+					_t('💡 Dica: Se preenchido, o roteador avisa este aparelho para consultar o DNS escolhido. Caso o aparelho já tenha DNS fixo manual (ex.: 8.8.8.8 na TV), o roteador respeita e dá passagem livre automática.')
 				])
 			]));
 
 
-			sections.push(E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(ev){
+			sections.push(E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(ev){
 				const btn = ev.currentTarget;
 				btn.disabled = true;
-				btn.textContent = 'Salvando…';
+				btn.textContent = _t('Salvando…');
 				const prioEnabled = (selectedPriority !== 'none') ? '1' : '0';
 				const dscpVal = (selectedPriority === 'video') ? 'AF31' : 'AF41';
 				const isV6Only = (selectedIpProtocol === 'ipv6_only');
@@ -2017,14 +2013,14 @@ const devicesMethods = {
 				const finalWanRoute = isV6Only ? 'default' : selectedWanRoute;
 				const args=['device-save',device.mac,name.value.trim(),finalMode,finalIp,prioEnabled,dscpVal,finalWanRoute,limEnabled,String(limDown),String(limUp),parentalMode,parBlockVal,safeSearchVal,servList,limLanBypass,ipProtocolVal,customDnsVal,dmzVal];
 				return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(L.bind(function(r){
-					if(r.code)throw new Error(r.stderr||'Falha ao salvar');
+					if(r.code)throw new Error(r.stderr||_t('Falha ao salvar'));
 					ui.hideModal();
-					ui.addNotification(null,E('p',{},['Configurações do dispositivo salvas.']));
+					ui.addNotification(null,E('p',{},[_t('Configurações do dispositivo salvas.')]));
 					this.forceDeviceReorder = true;
 					return this.fetchData().then(L.bind(this.update,this));
-				},this)).catch(function(e){btn.disabled = false; btn.textContent = 'Salvar configurações'; if(reloadAfterExpectedDisconnect(e,'Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…',4200))return;ui.addNotification(null,E('p',{},[e.message]),'danger');});
-			},this)},['Salvar configurações'])]));
-			ui.showModal('Configurar dispositivo',sections);
+				},this)).catch(function(e){btn.disabled = false; btn.textContent = _t('Salvar configurações'); if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]),'danger');});
+			},this)},[_t('Salvar configurações')])]));
+			ui.showModal(_t('Configurar dispositivo'),sections);
 			if (window.innerWidth > 854 && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) name.focus();
 		},this)).catch(function(e){ui.hideModal();ui.addNotification(null,E('p',{},[e.message]),'danger');});
 	}

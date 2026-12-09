@@ -5,7 +5,7 @@ const networkModalsMethods = {
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wan-optimize-status', 'iface=' + iface]).then(L.bind(function(r) {
 			let opt = {};
 			try { opt = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			if (!opt.iface) throw new Error(r.stderr || 'A WAN selecionada não foi encontrada');
+			if (!opt.iface) throw new Error(r.stderr || _t('A WAN selecionada não foi encontrada'));
 			let selectedPreset = opt.saved_profile || 'auto';
 			let tcpTurbo = !!opt.tcp_turbo;
 			let flowOffload = !!opt.flow_offloading;
@@ -21,7 +21,7 @@ const networkModalsMethods = {
 			const isSingleCore = hw.cpu_cores <= 1;
 			const isLowRam = (hw.mem_total_mb || 128) < 256;
 			const irqbalanceFeat = (self.feature && self.feature('irqbalance')) || (self.capabilities && self.capabilities.features && self.capabilities.features.irqbalance) || {};
-			const isNativeHwIrq = !isSingleCore && (!!opt.irqbalance_native || !!irqbalanceFeat.native_hw || (irqbalanceFeat.reason && (irqbalanceFeat.reason.indexOf('nativamente') !== -1 || irqbalanceFeat.reason.indexOf('Desnecessário') !== -1)));
+			const isNativeHwIrq = !isSingleCore && (!!opt.irqbalance_native || !!irqbalanceFeat.native_hw || (irqbalanceFeat.reason && /nativamente|desnecess[aá]rio|natively|unnecessary|innecesario/i.test(irqbalanceFeat.reason)));
 
 			if (isLowRam && selectedPreset === 'auto') {
 				tcpTurbo = false;
@@ -30,53 +30,53 @@ const networkModalsMethods = {
 			const presets = [
 				{
 					id: 'auto',
-					label: '✨ Modo Automático',
-					tag: 'RECOMENDADO (1 CLIQUE)',
-					desc: 'O sistema identifica seu tipo de conexão e calibra automaticamente para máxima estabilidade e menor ping sem risco de erro.'
+					label: _t('✨ Modo Automático'),
+					tag: _t('RECOMENDADO (1 CLIQUE)'),
+					desc: _t('O sistema identifica seu tipo de conexão e calibra automaticamente para máxima estabilidade e menor ping sem risco de erro.')
 				},
 				{
 					id: 'dhcp_cable',
-					label: '🌐 Modem da Operadora (DHCP)',
-					tag: 'CABO / MODEM',
-					desc: 'Para quem conecta o cabo de rede direto no roteador da Claro, Vivo, Oi ou provedor local (já configurado).'
+					label: _t('🌐 Modem da Operadora (DHCP)'),
+					tag: _t('CABO / MODEM'),
+					desc: _t('Para quem conecta o cabo de rede direto no roteador da Claro, Vivo, Oi ou provedor local (já configurado).')
 				},
 				{
 					id: 'xpon_bridge',
-					label: '⚡ Fibra Ótica Direta (PPPoE)',
-					tag: 'FIBRA PPPoE',
-					desc: 'Para conexões onde o usuário e a senha de fibra são autenticados diretamente neste roteador.',
+					label: _t('⚡ Fibra Ótica Direta (PPPoE)'),
+					tag: _t('FIBRA PPPoE'),
+					desc: _t('Para conexões onde o usuário e a senha de fibra são autenticados diretamente neste roteador.'),
 					ll: 'vdsl_44',
 					jumbo: false
 				},
 				{
 					id: 'xpon_vlan',
-					label: '🏷️ Fibra com VLAN da Operadora',
-					tag: 'FIBRA VLAN',
-					desc: 'Para planos de fibra ótica onde a operadora exige configuração de ID de VLAN na conexão.',
+					label: _t('🏷️ Fibra com VLAN da Operadora'),
+					tag: _t('FIBRA VLAN'),
+					desc: _t('Para planos de fibra ótica onde a operadora exige configuração de ID de VLAN na conexão.'),
 					ll: 'vlan_34',
 					jumbo: false
 				},
 				{
 					id: 'mobile_starlink',
-					label: '📡 Satélite (Starlink) ou 4G/5G',
-					tag: 'SEM FIO / MÓVEL',
-					desc: 'Para antenas Starlink, roteadores 4G/5G ou modems celulares com latência dinâmica.'
+					label: _t('📡 Satélite (Starlink) ou 4G/5G'),
+					tag: _t('SEM FIO / MÓVEL'),
+					desc: _t('Para antenas Starlink, roteadores 4G/5G ou modems celulares com latência dinâmica.')
 				},
 				{
 					id: 'dedicated_static',
-					label: '🏢 IP Fixo / Link Corporativo',
-					tag: 'IP ESTÁTICO',
-					desc: 'Para conexões com endereço de IP estático fixo fornecido pela operadora.'
+					label: _t('🏢 IP Fixo / Link Corporativo'),
+					tag: _t('IP ESTÁTICO'),
+					desc: _t('Para conexões com endereço de IP estático fixo fornecido pela operadora.')
 				}
 			];
 			const profileById = function(id) { return presets.find(function(p) { return p.id === id; }) || presets[0]; };
 			const effectiveProfile = function() { return selectedPreset === 'auto' ? profileById(opt.detected_profile) : profileById(selectedPreset); };
 
 			const chips = [
-				{ id: 'none', label: '⚪ Padrão / DHCP (0B)' },
-				{ id: 'pppoe_28', label: '⚡ Fibra PPPoE (28B)' },
-				{ id: 'vlan_34', label: '🏷️ Fibra c/ VLAN (34B)' },
-				{ id: 'vdsl_44', label: '⚡ Fibra GPON (44B)' }
+				{ id: 'none', label: _t('⚪ Padrão / DHCP (0B)') },
+				{ id: 'pppoe_28', label: _t('⚡ Fibra PPPoE (28B)') },
+				{ id: 'vlan_34', label: _t('🏷️ Fibra c/ VLAN (34B)') },
+				{ id: 'vdsl_44', label: _t('⚡ Fibra GPON (44B)') }
 			];
 
 			const presetBtns = [];
@@ -87,12 +87,12 @@ const networkModalsMethods = {
 			if (manualMtu < 1280 || manualMtu > 2000) manualMtu = (opt.proto === 'pppoe' ? 1492 : 1500);
 
 			const mtuChips = [
-				{ val: 1492, label: '⚡ 1492 (Fibra PPPoE)' },
-				{ val: 1500, label: '🌐 1500 (Ethernet Padrão)' },
-				{ val: 1460, label: '🔌 1460 (Túneis / 6in4)' },
-				{ val: 1420, label: '📡 1420 (VPN / 4G / 5G)' },
-				{ val: 1380, label: '🛰️ 1380 (Starlink)' },
-				{ val: 2000, label: '🚀 2000 (Mini Jumbo)' }
+				{ val: 1492, label: _t('⚡ 1492 (Fibra PPPoE)') },
+				{ val: 1500, label: _t('🌐 1500 (Ethernet Padrão)') },
+				{ val: 1460, label: _t('🔌 1460 (Túneis / 6in4)') },
+				{ val: 1420, label: _t('📡 1420 (VPN / 4G / 5G)') },
+				{ val: 1380, label: _t('🛰️ 1380 (Starlink)') },
+				{ val: 2000, label: _t('🚀 2000 (Mini Jumbo)') }
 			];
 			const mtuChipBtns = [];
 
@@ -101,14 +101,14 @@ const networkModalsMethods = {
 				class: 'btn cbi-button',
 				style: 'font-weight:700;font-size:12px;padding:6px 14px;border-radius:8px;',
 				click: function() { mtuMode = 'auto'; babyJumbo = true; updateUI(); }
-			}, ['✨ Automático Inteligente (Fast PMTUD)']);
+			}, [_t('✨ Automático Inteligente (Fast PMTUD)')]);
 
 			const mtuModeManualBtn = E('button', {
 				type: 'button',
 				class: 'btn cbi-button',
 				style: 'font-weight:700;font-size:12px;padding:6px 14px;border-radius:8px;',
 				click: function() { mtuMode = 'manual'; updateUI(); }
-			}, ['✍️ Modo Manual / Personalizado']);
+			}, [_t('✍️ Modo Manual / Personalizado')]);
 
 			const mtuAutoContainer = E('div', { style: 'margin-top:10px;' });
 			const mtuManualContainer = E('div', { style: 'margin-top:10px;' });
@@ -131,10 +131,10 @@ const networkModalsMethods = {
 				const wg = Math.min(Math.max(m - 80, 1280), 1420);
 				while (mtuCascadeHint.firstChild) mtuCascadeHint.removeChild(mtuCascadeHint.firstChild);
 				mtuCascadeHint.appendChild(E('div', {}, [
-					E('strong', { style: 'display:block;margin-bottom:3px;font-size:12px;' }, ['🛡️ Sincronização em Cascata Ativa (Zero Fragmentação):']),
-					'• TCP MSS Clamping: ', E('b', {}, ['IPv4: ' + mss4 + 'B']), ' / ', E('b', {}, ['IPv6: ' + mss6 + 'B']), ' (evita travamento de sites e downloads)', E('br'),
-					'• Anúncio de Rota IPv6 (odhcpd ra_mtu): ', E('b', {}, [ra + 'B']), ' (calibra dispositivos LAN sem alterar rede local)', E('br'),
-					'• Túneis WireGuard (wg0/wgclient): ', E('b', {}, [wg + 'B']), ' (margem segura contra overhead)'
+					E('strong', { style: 'display:block;margin-bottom:3px;font-size:12px;' }, [_t('🛡️ Sincronização em Cascata Ativa (Zero Fragmentação):')]),
+					_t('• TCP MSS Clamping: '), E('b', {}, ['IPv4: ' + mss4 + 'B']), ' / ', E('b', {}, ['IPv6: ' + mss6 + 'B']), ' ' + _t('(evita travamento de sites e downloads)'), E('br'),
+					_t('• Anúncio de Rota IPv6 (odhcpd ra_mtu): '), E('b', {}, [ra + 'B']), ' ' + _t('(calibra dispositivos LAN sem alterar rede local)'), E('br'),
+					_t('• Túneis WireGuard (wg0/wgclient): '), E('b', {}, [wg + 'B']), ' ' + _t('(margem segura contra overhead)')
 				]));
 			};
 
@@ -169,37 +169,37 @@ const networkModalsMethods = {
 				type: 'button',
 				class: 'btn cbi-button cbi-button-action',
 				style: 'font-size:12px;margin-top:8px;font-weight:600;'
-			}, ['🔍 Testar MTU da Rota Agora (PMTUD)']);
+			}, [_t('🔍 Testar MTU da Rota Agora (PMTUD)')]);
 			const probeStatus = E('div', { style: 'margin-top:6px;' });
 
 			probeBtn.addEventListener('click', function() {
 				probeBtn.disabled = true;
-				probeBtn.textContent = '⏳ Sondando MTU na rota…';
+				probeBtn.textContent = _t('⏳ Sondando MTU na rota…');
 				while (probeStatus.firstChild) probeStatus.removeChild(probeStatus.firstChild);
-				probeStatus.appendChild(E('small', { class: 'ex-muted' }, ['Enviando pacotes de teste com bit DF (Don\'t Fragment) via IPv4 e IPv6…']));
+				probeStatus.appendChild(E('small', { class: 'ex-muted' }, [_t('Enviando pacotes de teste com bit DF (Don\'t Fragment) via IPv4 e IPv6…')]));
 
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['wan-probe-mtu', 'iface=' + opt.iface]).then(function(res) {
 					probeBtn.disabled = false;
-					probeBtn.textContent = '🔍 Testar MTU da Rota Novamente';
+					probeBtn.textContent = _t('🔍 Testar MTU da Rota Novamente');
 					let data = {};
 					try { data = JSON.parse(res.stdout || '{}'); } catch(e) {}
 					const detectedMtu = Number(data.mtu) || 1492;
 					while (probeStatus.firstChild) probeStatus.removeChild(probeStatus.firstChild);
 					if (detectedMtu >= 1500) {
 						probeStatus.appendChild(E('small', { class: 'ex-opt-requirement ready', style: 'display:block;font-weight:600;' }, [
-							'✅ Sondagem Concluída: MTU ' + detectedMtu + 'B validado sem fragmentação! Conexão suporta quadro completo (Baby Jumbo).'
+							_t('✅ Sondagem Concluída: MTU %sB validado sem fragmentação! Conexão suporta quadro completo (Baby Jumbo).').replace('%s', detectedMtu)
 						]));
 					} else {
 						probeStatus.appendChild(E('small', { class: 'ex-opt-requirement ready', style: 'display:block;font-weight:600;' }, [
-							'🛡️ Sondagem Concluída: Concentrador upstream limitou a rota em MTU ' + detectedMtu + ' bytes. O Auto-MTU calibrará TCP MSS e IPv6 para ' + detectedMtu + 'B (zero perda / sem travar sites).'
+							_t('🛡️ Sondagem Concluída: Concentrador upstream limitou a rota em MTU %s bytes. O Auto-MTU calibrará TCP MSS e IPv6 para %sB (zero perda / sem travar sites).').replace('%s', detectedMtu).replace('%s', detectedMtu)
 						]));
 					}
 				}).catch(function(err) {
 					probeBtn.disabled = false;
-					probeBtn.textContent = '🔍 Testar MTU da Rota Agora (PMTUD)';
+					probeBtn.textContent = _t('🔍 Testar MTU da Rota Agora (PMTUD)');
 					while (probeStatus.firstChild) probeStatus.removeChild(probeStatus.firstChild);
 					probeStatus.appendChild(E('small', { class: 'ex-opt-requirement warning', style: 'display:block;' }, [
-						'⚠️ Falha na sondagem: ' + (err.message || 'Sem resposta do alvo')
+						_t('⚠️ Falha na sondagem: %s').replace('%s', err.message || _t('Sem resposta do alvo'))
 					]));
 				});
 			});
@@ -212,16 +212,16 @@ const networkModalsMethods = {
 
 				mtuAutoContainer.appendChild(E('div', { class: 'ex-opt-module-info' }, [
 					E('p', { class: 'ex-muted', style: 'font-size:11.5px;margin-bottom:6px;' }, [
-						'O sistema executa sondagem ativa ultrarrápida (PMTUD com flag DF) para descobrir o maior MTU real da sua conexão sem fragmentação. Se a operadora suportar RFC 4638, eleva a porta para 1508B para entregar MTU 1500 real; se limitar a sessão (ex: 1492B), alinha TCP MSS e IPv6 instantaneamente.'
+						_t('O sistema executa sondagem ativa ultrarrápida (PMTUD com flag DF) para descobrir o maior MTU real da sua conexão sem fragmentação. Se a operadora suportar RFC 4638, eleva a porta para 1508B para entregar MTU 1500 real; se limitar a sessão (ex: 1492B), alinha TCP MSS e IPv6 instantaneamente.')
 					]),
 					(function() {
 						if (effMtu >= 1500) {
 							return E('small', { class: 'ex-opt-requirement ready', style: 'display:block;margin-top:4px;font-weight:600;' }, [
-								'✅ Status Atual: MTU ' + effMtu + 'B real sem fragmentação na porta ' + (opt.wan_dev || 'WAN') + '.'
+								_t('✅ Status Atual: MTU %sB real sem fragmentação na porta %s.').replace('%s', effMtu).replace('%s', opt.wan_dev || 'WAN')
 							]);
 						}
 						return E('small', { class: 'ex-opt-requirement ready', style: 'display:block;margin-top:4px;font-weight:600;' }, [
-							'🛡️ Status Atual: Sessão operando em MTU ' + effMtu + ' bytes (sincronizado com o concentrador da operadora, zero perdas).'
+							_t('🛡️ Status Atual: Sessão operando em MTU %s bytes (sincronizado com o concentrador da operadora, zero perdas).').replace('%s', effMtu)
 						]);
 					})(),
 					probeBtn,
@@ -230,13 +230,13 @@ const networkModalsMethods = {
 
 				mtuManualContainer.appendChild(E('div', {}, [
 					E('p', { class: 'ex-muted', style: 'font-size:11.5px;margin-bottom:8px;' }, [
-						'Escolha um valor predefinido comum ou digite o tamanho de MTU desejado (entre 1280 e 2000 bytes). O valor será gravado no kernel e propagado em cascata para todas as camadas de rede.'
+						_t('Escolha um valor predefinido comum ou digite o tamanho de MTU desejado (entre 1280 e 2000 bytes). O valor será gravado no kernel e propagado em cascata para todas as camadas de rede.')
 					]),
 					mtuChipGrid,
 					E('div', { style: 'display:flex;align-items:center;margin-top:8px;gap:8px;' }, [
-						E('span', { style: 'font-weight:600;font-size:12.5px;' }, ['MTU Personalizado:']),
+						E('span', { style: 'font-weight:600;font-size:12.5px;' }, [_t('MTU Personalizado:')]),
 						mtuManualInput,
-						E('span', { class: 'ex-muted', style: 'font-size:12px;' }, ['bytes (intervalo 1280 a 2000)'])
+						E('span', { class: 'ex-muted', style: 'font-size:12px;' }, [_t('bytes (intervalo 1280 a 2000)')])
 					]),
 					mtuCascadeHint
 				]));
@@ -274,7 +274,7 @@ const networkModalsMethods = {
 					]));
 					enableSqmInput.checked = false;
 					enableSqmInput.disabled = true;
-					if (saveButton) saveButton.textContent = '💾 Salvar e Aplicar Otimizações';
+					if (saveButton) saveButton.textContent = _t('💾 Salvar e Aplicar Otimizações');
 					return;
 				}
 				const required = linklayerProfile !== 'none' && !flowOffload;
@@ -282,20 +282,20 @@ const networkModalsMethods = {
 				sqmDependency.className = 'ex-opt-sqm-dependency' + (sqmActive ? ' active' : (!sqmInstalled ? ' missing' : ' warning'));
 				while (sqmDependency.firstChild) sqmDependency.removeChild(sqmDependency.firstChild);
 				if (!required) {
-					if (saveButton) saveButton.textContent = '💾 Salvar e Aplicar Otimizações';
+					if (saveButton) saveButton.textContent = _t('💾 Salvar e Aplicar Otimizações');
 					return;
 				}
 				if (sqmActive) {
-					sqmDependency.appendChild(E('div', {}, [E('strong', {}, ['✅ SQM / CAKE ativo em ' + opt.label]), E('p', {}, ['O overhead será ajustado somente na fila ' + (opt.sqm_section || opt.label) + '.'])]));
-					if (saveButton) saveButton.textContent = '💾 Salvar e Aplicar Otimizações';
+					sqmDependency.appendChild(E('div', {}, [E('strong', {}, [_t('✅ SQM / CAKE ativo em %s').replace('%s', opt.label)]), E('p', {}, [_t('O overhead será ajustado somente na fila %s.').replace('%s', opt.sqm_section || opt.label)])]));
+					if (saveButton) saveButton.textContent = _t('💾 Salvar e Aplicar Otimizações');
 				} else if (sqmInstalled) {
-					sqmDependency.appendChild(E('div', {}, [E('strong', {}, ['💡 Este perfil utiliza SQM / CAKE']), E('p', {}, ['A fila será ativada somente para ' + opt.label + '. As outras WANs não serão modificadas.'])]));
-					sqmDependency.appendChild(E('label', { class: 'ex-opt-sqm-enable' }, [enableSqmInput, E('span', {}, ['Ativar CAKE em ' + opt.label]) ]));
-					if (saveButton) saveButton.textContent = enableSqmInput.checked ? 'Ativar CAKE e Salvar' : 'Salvar Otimizações';
+					sqmDependency.appendChild(E('div', {}, [E('strong', {}, [_t('💡 Este perfil utiliza SQM / CAKE')]), E('p', {}, [_t('A fila será ativada somente para %s. As outras WANs não serão modificadas.').replace('%s', opt.label)])]));
+					sqmDependency.appendChild(E('label', { class: 'ex-opt-sqm-enable' }, [enableSqmInput, E('span', {}, [_t('Ativar CAKE em %s').replace('%s', opt.label)]) ]));
+					if (saveButton) saveButton.textContent = enableSqmInput.checked ? _t('Ativar CAKE e Salvar') : _t('Salvar Otimizações');
 				} else {
-					sqmDependency.appendChild(E('div', {}, [E('strong', {}, ['⚠️ SQM / CAKE ainda não está instalado']), E('p', {}, ['Instale o módulo para ativar controle de filas e prioridades de tráfego.'])]));
-					sqmDependency.appendChild(E('button', { type: 'button', class: 'ex-mini-button', click: function() { self.installFeature('sqm'); } }, ['Instalar SQM / CAKE']));
-					if (saveButton) saveButton.textContent = 'Instalar SQM para continuar';
+					sqmDependency.appendChild(E('div', {}, [E('strong', {}, [_t('⚠️ SQM / CAKE ainda não está instalado')]), E('p', {}, [_t('Instale o módulo para ativar controle de filas e prioridades de tráfego.')])]));
+					sqmDependency.appendChild(E('button', { type: 'button', class: 'ex-mini-button', click: function() { self.installFeature('sqm'); } }, [_t('Instalar SQM / CAKE')]));
+					if (saveButton) saveButton.textContent = _t('Instalar SQM para continuar');
 				}
 			};
 
@@ -322,11 +322,11 @@ const networkModalsMethods = {
 				if (igmpSnooping) {
 					igmpNotice.style.display = 'block';
 					igmpNotice.className = 'ex-opt-requirement ready';
-					igmpNotice.textContent = '✓ Proteção ativa: o tráfego multicast é entregue apenas a quem solicitou, liberando antenas Wi-Fi.';
+					igmpNotice.textContent = _t('✓ Proteção ativa: o tráfego multicast é entregue apenas a quem solicitou, liberando antenas Wi-Fi.');
 				} else {
 					igmpNotice.style.display = 'block';
 					igmpNotice.className = 'ex-opt-requirement warning';
-					igmpNotice.textContent = '⚠️ Desativado: transmissões de vídeo e descoberta mDNS podem ser transmitidas como broadcast no Wi-Fi.';
+					igmpNotice.textContent = _t('⚠️ Desativado: transmissões de vídeo e descoberta mDNS podem ser transmitidas como broadcast no Wi-Fi.');
 				}
 				const effective = effectiveProfile();
 				while (selectedSummary.firstChild) selectedSummary.removeChild(selectedSummary.firstChild);
@@ -338,23 +338,23 @@ const networkModalsMethods = {
 				selectedSummary.style.marginBottom = '12px';
 				selectedSummary.appendChild(E('div', { style: 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;' }, [
 					E('span', { style: 'font-size:12.5px;font-weight:600;' }, [
-						'Perfil ativo para ' + opt.label + ': ',
-						E('b', { style: 'color:var(--ex-primary-safe);' }, [(selectedPreset === 'auto' ? 'Automático (' + effective.label.replace(/^[^A-Za-zÀ-ÿ]+/, '').trim() + ')' : effective.label)])
+						_t('Perfil ativo para %s: ').replace('%s', opt.label),
+						E('b', { style: 'color:var(--ex-primary-safe);' }, [(selectedPreset === 'auto' ? _t('Automático (%s)').replace('%s', effective.label.replace(/^[^A-Za-zÀ-ÿ]+/, '').trim()) : effective.label)])
 					]),
-					E('span', { class: 'ex-pill online', style: 'font-size:11px;font-weight:700;padding:2px 8px;' }, ['✓ Calibrado'])
+					E('span', { class: 'ex-pill online', style: 'font-size:11px;font-weight:700;padding:2px 8px;' }, [_t('✓ Calibrado')])
 				]));
 
 				if (isLowRam) {
 					if (tcpTurbo) {
 						tcpNotice.style.color = '#f59e0b';
-						tcpNotice.textContent = '⚠️ Buffers ampliados ativos. Em roteadores com 128 MB RAM, recomendamos manter desligado para economizar memória.';
+						tcpNotice.textContent = _t('⚠️ Buffers ampliados ativos. Em roteadores com 128 MB RAM, recomendamos manter desligado para economizar memória.');
 					} else {
 						tcpNotice.style.color = '#10b981';
-						tcpNotice.textContent = '✓ Modo econômico seguro ativo. Memória livre preservada para estabilidade total.';
+						tcpNotice.textContent = _t('✓ Modo econômico seguro ativo. Memória livre preservada para estabilidade total.');
 					}
 				} else {
 					tcpNotice.style.color = 'var(--ex-muted)';
-					tcpNotice.textContent = 'Recomendado para conexões de alta velocidade em roteadores com 256 MB ou mais de RAM.';
+					tcpNotice.textContent = _t('Recomendado para conexões de alta velocidade em roteadores com 256 MB ou mais de RAM.');
 				}
 
 				const isSatNode = isSatelliteOrAp(self.currentData);
@@ -366,16 +366,16 @@ const networkModalsMethods = {
 				if (flowOffload) {
 					flowNotice.style.display = 'block';
 					flowNotice.className = 'ex-opt-requirement ready';
-					flowNotice.textContent = '✓ Pronto e ativo: tráfego acelerado no kernel com menor uso de CPU. SQM/CAKE mantido desligado para evitar conflitos.';
+					flowNotice.textContent = _t('✓ Pronto e ativo: tráfego acelerado no kernel com menor uso de CPU. SQM/CAKE mantido desligado para evitar conflitos.');
 				} else if (isSqmConfigured) {
 					flowNotice.style.display = 'block';
 					flowNotice.className = 'ex-opt-requirement warning';
-					flowNotice.textContent = '🛡️ Desativado: SQM / CAKE ativo. Fastpath desabilitado para não desviar pacotes da fila anti-bufferbloat.';
+					flowNotice.textContent = _t('🛡️ Desativado: SQM / CAKE ativo. Fastpath desabilitado para não desviar pacotes da fila anti-bufferbloat.');
 				} else {
 					flowNotice.style.display = 'none';
 				}
 
-				globalWarning.textContent = 'Estas opções de desempenho beneficiam o roteador como um todo.';
+				globalWarning.textContent = _t('Estas opções de desempenho beneficiam o roteador como um todo.');
 				updateSqmDependency();
 			};
 
@@ -408,7 +408,7 @@ const networkModalsMethods = {
 				}, [
 					E('div', { style: 'display:flex;justify-content:space-between;width:100%;align-items:center;margin-bottom:3px;' }, [
 						E('span', { class: 'ex-opt-preset-tag', style: 'font-size:10px;font-weight:700;' }, [p.tag]),
-						isCurrentDetected ? E('span', { class: 'ex-pill online', style: 'font-size:9px;padding:1px 5px;' }, ['SUA CONEXÃO']) : ''
+						isCurrentDetected ? E('span', { class: 'ex-pill online', style: 'font-size:9px;padding:1px 5px;' }, [_t('SUA CONEXÃO')]) : ''
 					]),
 					E('strong', { style: 'display:block;font-size:13px;font-weight:700;margin-bottom:2px;' }, [p.label]),
 					E('small', { style: 'display:block;font-size:11px;line-height:1.35;opacity:0.85;' }, [p.desc])
@@ -458,42 +458,42 @@ const networkModalsMethods = {
 			});
 			applyPreset(selectedPreset, true);
 
-			const protoHuman = { dhcp: 'Modem da Operadora (DHCP)', pppoe: 'Fibra Ótica Direta (PPPoE)', static: 'IP Fixo Estático' };
-			const speedText = Number(opt.link_speed_mbps || 0) > 0 ? (Number(opt.link_speed_mbps) + ' Mbps' + (opt.duplex ? ' • ' + opt.duplex : '')) : 'velocidade física não informada';
+			const protoHuman = { dhcp: _t('Modem da Operadora (DHCP)'), pppoe: _t('Fibra Ótica Direta (PPPoE)'), static: _t('IP Fixo Estático') };
+			const speedText = Number(opt.link_speed_mbps || 0) > 0 ? (Number(opt.link_speed_mbps) + ' Mbps' + (opt.duplex ? ' • ' + opt.duplex : '')) : _t('velocidade física não informada');
 			const detected = profileById(opt.detected_profile);
 
 			const content = [
 				E('div', { class: 'alert-message info', style: 'display:block;margin-bottom:14px;font-size:13px;line-height:1.45;' }, [
-					E('strong', { style: 'display:block;margin-bottom:4px;font-size:13.5px;' }, ['💡 O que esta tela faz?']),
-					'Esta tela calibra o roteador para obter a ',
-					E('b', {}, ['maior velocidade possível']),
-					' e ',
-					E('b', {}, ['menor tempo de resposta (ping)']),
-					' para jogos, downloads e chamadas. ',
-					E('b', {}, ['Ela NÃO altera seu usuário, senha nem tipo de conexão']),
-					'; sua internet continua conectada normalmente.'
+					E('strong', { style: 'display:block;margin-bottom:4px;font-size:13.5px;' }, [_t('💡 O que esta tela faz?')]),
+					_t('Esta tela calibra o roteador para obter a '),
+					E('b', {}, [_t('maior velocidade possível')]),
+					_t(' e '),
+					E('b', {}, [_t('menor tempo de resposta (ping)')]),
+					_t(' para jogos, downloads e chamadas. '),
+					E('b', {}, [_t('Ela NÃO altera seu usuário, senha nem tipo de conexão')]),
+					_t('; sua internet continua conectada normalmente.')
 				]),
 				E('div', { class: 'ex-opt-detected', style: 'display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-radius:12px;margin-bottom:14px;gap:12px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.25);' }, [
 					E('div', {}, [
-						E('span', { class: 'ex-kicker', style: 'display:block;font-size:11px;font-weight:700;color:var(--ex-primary-safe);margin-bottom:2px;' }, ['SUA CONEXÃO ATUAL']),
-						E('strong', { style: 'display:block;font-size:14.5px;margin-bottom:2px;' }, [(protoHuman[opt.proto] || String(opt.proto || '').toUpperCase()) + ' na porta ' + (opt.wan_dev || opt.label)]),
-						E('small', { class: 'ex-muted', style: 'display:block;' }, ['Velocidade da porta: ' + speedText + (opt.starlink ? ' • Link Starlink Detectado' : '') + ' • Status: Conectado e operando'])
+						E('span', { class: 'ex-kicker', style: 'display:block;font-size:11px;font-weight:700;color:var(--ex-primary-safe);margin-bottom:2px;' }, [_t('SUA CONEXÃO ATUAL')]),
+						E('strong', { style: 'display:block;font-size:14.5px;margin-bottom:2px;' }, [_t('%s na porta %s').replace('%s', protoHuman[opt.proto] || String(opt.proto || '').toUpperCase()).replace('%s', opt.wan_dev || opt.label)]),
+						E('small', { class: 'ex-muted', style: 'display:block;' }, [_t('Velocidade da porta: %s').replace('%s', speedText) + (opt.starlink ? ' • ' + _t('Link Starlink Detectado') : '') + ' • ' + _t('Status: Conectado e operando')])
 					]),
-					E('span', { class: 'ex-pill online', style: 'font-weight:700;padding:6px 12px;font-size:12px;' }, ['✅ Perfil Ideal: ' + detected.label.replace(/^[^A-Za-zÀ-ÿ]+/, '').trim()])
+					E('span', { class: 'ex-pill online', style: 'font-weight:700;padding:6px 12px;font-size:12px;' }, [_t('✅ Perfil Ideal: %s').replace('%s', detected.label.replace(/^[^A-Za-zÀ-ÿ]+/, '').trim())])
 				]),
 				E('div', { class: 'ex-opt-section' }, [
 					E('div', { class: 'ex-opt-section-head' }, [
-						E('h4', {}, ['1. TIPO DE CONEXÃO COM A OPERADORA (' + opt.label + ')'])
+						E('h4', {}, [_t('1. TIPO DE CONEXÃO COM A OPERADORA (%s)').replace('%s', opt.label)])
 					]),
 					presetGrid,
 					selectedSummary,
 					E('details', { class: 'ex-opt-advanced', open: (mtuMode === 'manual' || babyJumbo) ? '' : null, style: 'margin-top:8px;padding:10px 14px;border-radius:10px;background:rgba(255,255,255,0.02);border:1px solid rgba(127,127,127,0.15);' }, [
-						E('summary', { style: 'cursor:pointer;font-weight:600;font-size:12.5px;color:var(--ex-muted);' }, ['⚙️ Calibração de MTU e Overhead de Pacotes (Avançado)']),
-						E('p', { class: 'ex-muted', style: 'margin-top:8px;margin-bottom:10px;font-size:11.5px;' }, ['Estes parâmetros calibram o tamanho exato de pacote da sua conexão para eliminar fragmentação e latência oculta.']),
-						E('strong', { style: 'display:block;font-size:12px;margin-bottom:6px;' }, ['Perfil de overhead no SQM / CAKE']),
+						E('summary', { style: 'cursor:pointer;font-weight:600;font-size:12.5px;color:var(--ex-muted);' }, [_t('⚙️ Calibração de MTU e Overhead de Pacotes (Avançado)')]),
+						E('p', { class: 'ex-muted', style: 'margin-top:8px;margin-bottom:10px;font-size:11.5px;' }, [_t('Estes parâmetros calibram o tamanho exato de pacote da sua conexão para eliminar fragmentação e latência oculta.')]),
+						E('strong', { style: 'display:block;font-size:12px;margin-bottom:6px;' }, [_t('Perfil de overhead no SQM / CAKE')]),
 						chipGrid,
 						E('div', { class: 'ex-opt-module-card', style: 'margin-top:12px;padding:12px;' }, [
-							E('strong', { style: 'display:block;font-size:13px;margin-bottom:8px;' }, ['🌐 Controle de MTU da Conexão']),
+							E('strong', { style: 'display:block;font-size:13px;margin-bottom:8px;' }, [_t('🌐 Controle de MTU da Conexão')]),
 							E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;' }, [
 								mtuModeAutoBtn,
 								mtuModeManualBtn
@@ -506,22 +506,22 @@ const networkModalsMethods = {
 				]),
 				E('div', { class: 'ex-opt-section' }, [
 					E('div', { class: 'ex-opt-section-head' }, [
-						E('h4', {}, ['2. ACELERAÇÃO DE DESEMPENHO DO ROTEADOR']), E('span', { class: 'ex-pill standby' }, ['GERAL'])
+						E('h4', {}, [_t('2. ACELERAÇÃO DE DESEMPENHO DO ROTEADOR')]), E('span', { class: 'ex-pill standby' }, [_t('GERAL')])
 					]),
 					globalWarning,
 					E('div', { class: 'ex-opt-module-grid' }, [
 						E('div', { class: 'ex-opt-module-card' }, [
 							E('div', { class: 'ex-opt-module-info' }, [
-								E('strong', {}, [isLowRam ? '🧠 Proteção de Memória RAM (128 MB)' : '🧠 Buffers Estendidos de Memória (TCP Turbo)']),
-								E('p', {}, [isLowRam ? 'Mantém o uso de memória enxuto no roteador para evitar travamentos ou lentidão durante múltiplos downloads pesados (torrents, Steam, streams 4K).' : 'Aumenta os buffers de rede para 8 MB, mantendo velocidade máxima contínua em downloads pesados.']),
+								E('strong', {}, [isLowRam ? _t('🧠 Proteção de Memória RAM (128 MB)') : _t('🧠 Buffers Estendidos de Memória (TCP Turbo)')]),
+								E('p', {}, [isLowRam ? _t('Mantém o uso de memória enxuto no roteador para evitar travamentos ou lentidão durante múltiplos downloads pesados (torrents, Steam, streams 4K).') : _t('Aumenta os buffers de rede para 8 MB, mantendo velocidade máxima contínua em downloads pesados.')]),
 								tcpNotice
 							]),
 							E('label', { class: 'ex-switch' }, [ tcpInput, E('span', { class: 'ex-switch-slider' }) ])
 						]),
 						E('div', { class: 'ex-opt-module-card' }, [
 							E('div', { class: 'ex-opt-module-info' }, [
-								E('strong', {}, ['🚀 Aceleração de Tráfego (Fastpath / Flow Offloading)']),
-								E('p', {}, ['Processa o tráfego de dados diretamente pelo kernel do Linux, reduzindo o uso da CPU para a internet rodar na velocidade máxima sem aquecer o roteador.']),
+								E('strong', {}, [_t('🚀 Aceleração de Tráfego (Fastpath / Flow Offloading)')]),
+								E('p', {}, [_t('Processa o tráfego de dados diretamente pelo kernel do Linux, reduzindo o uso da CPU para a internet rodar na velocidade máxima sem aquecer o roteador.')]),
 								flowNotice
 							]),
 							E('label', { class: 'ex-switch' }, [ flowInput, E('span', { class: 'ex-switch-slider' }) ])
@@ -529,14 +529,14 @@ const networkModalsMethods = {
 						(!isSingleCore) ? E('div', { class: 'ex-opt-module-card' }, [
 							E('div', { class: 'ex-opt-module-info' }, [
 								E('strong', {}, ['⚙️ IRQ Balance']),
-								E('p', {}, [opt.irqbalance_installed ? 'Distribui o processamento de rede entre os núcleos de CPU disponíveis.' : (isNativeHwIrq ? 'Processamento multicore distribuído nativamente por hardware/driver (DMA rings).' : 'Módulo não instalado neste roteador.')])
+								E('p', {}, [opt.irqbalance_installed ? _t('Distribui o processamento de rede entre os núcleos de CPU disponíveis.') : (isNativeHwIrq ? _t('Processamento multicore distribuído nativamente por hardware/driver (DMA rings).') : _t('Módulo não instalado neste roteador.'))])
 							]),
-							isNativeHwIrq ? E('span', { class: 'ex-pill online', style: 'font-weight: 700; padding: 4px 10px; background:rgba(16,185,129,0.15); color:#10b981; border:1px solid rgba(16,185,129,0.3);' }, ['NATIVO']) : E('label', { class: 'ex-switch' }, [irqInput, E('span', { class: 'ex-switch-slider' })])
+							isNativeHwIrq ? E('span', { class: 'ex-pill online', style: 'font-weight: 700; padding: 4px 10px; background:rgba(16,185,129,0.15); color:#10b981; border:1px solid rgba(16,185,129,0.3);' }, [_t('NATIVO')]) : E('label', { class: 'ex-switch' }, [irqInput, E('span', { class: 'ex-switch-slider' })])
 						]) : '',
 						E('div', { class: 'ex-opt-module-card' }, [
 							E('div', { class: 'ex-opt-module-info' }, [
-								E('strong', {}, ['📶 Otimização Multicast / Wi-Fi (IGMP Snooping)']),
-								E('p', {}, ['Evita que transmissões multicast (IPTV, Chromecast, Apple AirPlay, streaming local e mDNS) sejam propagadas como broadcast para todas as antenas Wi-Fi. Direciona os dados exclusivamente para o dispositivo que solicitou a transmissão, economizando tempo de antena (airtime) e mantendo a taxa máxima do Wi-Fi 7.']),
+								E('strong', {}, [_t('📶 Otimização Multicast / Wi-Fi (IGMP Snooping)')]),
+								E('p', {}, [_t('Evita que transmissões multicast (IPTV, Chromecast, Apple AirPlay, streaming local e mDNS) sejam propagadas como broadcast para todas as antenas Wi-Fi. Direciona os dados exclusivamente para o dispositivo que solicitou a transmissão, economizando tempo de antena (airtime) e mantendo a taxa máxima do Wi-Fi 7.')]),
 								igmpNotice
 							]),
 							E('label', { class: 'ex-switch' }, [ igmpInput, E('span', { class: 'ex-switch-slider' }) ])
@@ -544,7 +544,7 @@ const networkModalsMethods = {
 					])
 				]),
 				E('div', { class: 'right', style: 'margin-top:14px;' }, [
-					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, ['Cancelar']),
+					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Cancelar')]),
 					' ',
 					(saveButton = E('button', { class: 'btn cbi-button cbi-button-positive', click: L.bind(function(ev) {
 						const btn = ev.currentTarget;
@@ -559,7 +559,7 @@ const networkModalsMethods = {
 						const effectiveFlowOffload = (!isSqmOn && flowOffload);
 
 						btn.disabled = true;
-						btn.textContent = activateSqm ? 'Ativando CAKE e aplicando…' : 'Aplicando otimizações…';
+						btn.textContent = activateSqm ? _t('Ativando CAKE e aplicando…') : _t('Aplicando otimizações…');
 						const args = [
 							'wan-optimize-set',
 							'iface=' + opt.iface,
@@ -575,28 +575,28 @@ const networkModalsMethods = {
 							'igmp_snooping=' + (igmpSnooping ? '1' : '0')
 						];
 						return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(L.bind(function(res) {
-							if (res.code) throw new Error(res.stderr || 'Falha ao aplicar otimizações');
-							this.triggerImmediateRefresh(activateSqm ? 'SQM / CAKE ativado e otimizações aplicadas com sucesso!' : 'Otimizações de internet aplicadas com sucesso!', 'info');
+							if (res.code) throw new Error(res.stderr || _t('Falha ao aplicar otimizações'));
+							this.triggerImmediateRefresh(activateSqm ? _t('SQM / CAKE ativado e otimizações aplicadas com sucesso!') : _t('Otimizações de internet aplicadas com sucesso!'), 'info');
 						}, this)).catch(function(err) {
 							btn.disabled = false;
-							btn.textContent = 'Salvar e Aplicar Otimizações';
-							if (reloadAfterExpectedDisconnect(err, 'Otimizações enviadas. O roteador está reiniciando serviços…', 4200)) return;
+							btn.textContent = _t('Salvar e Aplicar Otimizações');
+							if (reloadAfterExpectedDisconnect(err, _t('Otimizações enviadas. O roteador está reiniciando serviços…'), 4200)) return;
 							ui.addNotification(null, E('p', {}, [err.message]), 'danger');
 						});
-					}, this) }, ['Salvar e Aplicar Otimizações']))
+					}, this) }, [_t('Salvar e Aplicar Otimizações')]))
 				])
 			];
 			updateSqmDependency();
 
-			ui.showModal('Otimização de Conexão — ' + opt.label + ' (' + (protoHuman[opt.proto] || String(opt.proto || '').toUpperCase()) + ')', content);
+			ui.showModal(_t('Otimização de Conexão — %s (%s)').replace('%s', opt.label).replace('%s', protoHuman[opt.proto] || String(opt.proto || '').toUpperCase()), content);
 		}, this)).catch(function(e) {
-			ui.addNotification(null, E('p', {}, ['Falha ao carregar estado: ' + e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Falha ao carregar estado: %s').replace('%s', e.message)]), 'danger');
 		});
 	},
 	editLan: function(){
 		let state={};try{state=JSON.parse(((this.currentData||{}).lanStatus&&this.currentData.lanStatus.stdout)||'{}');}catch(e){}
 		const makeSelect=function(value,items){const s=E('select',{class:'cbi-input-select'},items.map(function(i){return E('option',{value:i[0]},[i[1]]);}));s.value=value;return s;};
-		const mode=makeSelect(state.preset==='10'?'preset10':(state.preset==='192'?'preset192':'manual'),[['preset192','Padrão 192.168.x.x'],['preset10','Padrão 10.0.x.x'],['manual','Informar manualmente']]);
+		const mode=makeSelect(state.preset==='10'?'preset10':(state.preset==='192'?'preset192':'manual'),[['preset192',_t('Padrão 192.168.x.x')],['preset10',_t('Padrão 10.0.x.x')],['manual',_t('Informar manualmente')]]);
 		const initialRouterIp=state.ipaddr||'192.168.1.1';
 		let lastRouterIp=initialRouterIp;
 		const routerIp=E('input',{class:'cbi-input-text',value:initialRouterIp,placeholder:initialRouterIp,inputmode:'decimal'});
@@ -622,27 +622,27 @@ const networkModalsMethods = {
 			dhcpInput.disabled = true;
 		}
 
-		const dhcpStateText = E('strong', { class: 'ex-device-switch-state' }, [initialDhcpEnabled ? 'LIGADO' : 'DESLIGADO']);
+		const dhcpStateText = E('strong', { class: 'ex-device-switch-state' }, [initialDhcpEnabled ? _t('LIGADO') : _t('DESLIGADO')]);
 		const dhcpSwitch = E('label', { class: 'ex-switch' + (isApMode ? ' disabled' : '') }, [dhcpInput, E('span', { class: 'ex-switch-slider' })]);
 		const dhcpControl = E('div', { class: 'ex-device-switch-control' }, [dhcpStateText, dhcpSwitch]);
 
 		const dhcpNotice = isApMode ? E('p', { class: 'alert-message notice', style: 'margin-top: 10px;' }, [
 			isHub
-				? 'Modo HUB / Switch ativo: o servidor DHCP local está desativado para comutação L2 pura e evitar conflitos de IP. Toda a distribuição de IPs é coordenada pelo roteador principal.'
-				: 'Modo Roteador Secundário / Ponto Adicional ativo: o servidor DHCP local está desativado para evitar conflitos de IP na rede. Toda a distribuição de IPs é coordenada exclusivamente pelo roteador principal.'
+				? _t('Modo HUB / Switch ativo: o servidor DHCP local está desativado para comutação L2 pura e evitar conflitos de IP. Toda a distribuição de IPs é coordenada pelo roteador principal.')
+				: _t('Modo Roteador Secundário / Ponto Adicional ativo: o servidor DHCP local está desativado para evitar conflitos de IP na rede. Toda a distribuição de IPs é coordenada exclusivamente pelo roteador principal.')
 		]) : null;
 
 		const dhcpWarning = E('p', { class: 'alert-message warning', style: 'margin-top: 10px; display: ' + (initialDhcpEnabled || isApMode ? 'none' : 'block') + ';' }, [
-			'Atenção: Com o servidor DHCP desativado, computadores e celulares conectados não receberão endereço IP automaticamente e exigirão configuração manual de IP estático.'
+			_t('Atenção: Com o servidor DHCP desativado, computadores e celulares conectados não receberão endereço IP automaticamente e exigirão configuração manual de IP estático.')
 		]);
 
 		const dhcpEntry = E('div', { class: 'ex-cleanup-entry', style: 'margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,.03);' }, [
 			E('div', {}, [
-				E('strong', {}, ['Distribuição de IPs (Servidor DHCP IPv4)']),
+				E('strong', {}, [_t('Distribuição de IPs (Servidor DHCP IPv4)')]),
 				E('small', { class: 'ex-muted' }, [
 					isApMode
-						? 'Desativado obrigatoriamente no Modo Secundário / Ponto Adicional para evitar conflitos com o Roteador Principal.'
-						: 'Distribui endereços IP automaticamente para celulares, computadores e dispositivos conectados.'
+						? _t('Desativado obrigatoriamente no Modo Secundário / Ponto Adicional para evitar conflitos com o Roteador Principal.')
+						: _t('Distribui endereços IP automaticamente para celulares, computadores e dispositivos conectados.')
 				])
 			]),
 			dhcpControl
@@ -651,18 +651,18 @@ const networkModalsMethods = {
 		const initialIgmpEnabled = (state.igmp_snooping === true || state.igmp_snooping === '1' || state.igmp_snooping === 1 || String(state.igmp_snooping) !== 'false');
 		const igmpLanInput = E('input', { type: 'checkbox', class: 'cbi-input-checkbox', checked: initialIgmpEnabled ? '' : null });
 		igmpLanInput.checked = initialIgmpEnabled;
-		const igmpLanStateText = E('strong', { class: 'ex-device-switch-state' }, [initialIgmpEnabled ? 'LIGADO' : 'DESLIGADO']);
+		const igmpLanStateText = E('strong', { class: 'ex-device-switch-state' }, [initialIgmpEnabled ? _t('LIGADO') : _t('DESLIGADO')]);
 		igmpLanInput.addEventListener('change', function() {
-			igmpLanStateText.textContent = igmpLanInput.checked ? 'LIGADO' : 'DESLIGADO';
+			igmpLanStateText.textContent = igmpLanInput.checked ? _t('LIGADO') : _t('DESLIGADO');
 		});
 		const igmpLanSwitch = E('label', { class: 'ex-switch' }, [igmpLanInput, E('span', { class: 'ex-switch-slider' })]);
 		const igmpLanControl = E('div', { class: 'ex-device-switch-control' }, [igmpLanStateText, igmpLanSwitch]);
 
 		const igmpLanEntry = E('div', { class: 'ex-cleanup-entry', style: 'margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,.03);' }, [
 			E('div', {}, [
-				E('strong', {}, ['📶 Otimização Multicast / Wi-Fi (IGMP Snooping)']),
+				E('strong', {}, [_t('📶 Otimização Multicast / Wi-Fi (IGMP Snooping)')]),
 				E('small', { class: 'ex-muted' }, [
-					'Evita que transmissões multicast (IPTV, Chromecast, Apple AirPlay, streaming local e mDNS) inundem as antenas Wi-Fi. Direciona os pacotes exclusivamente para os dispositivos inscritos, liberando tempo de antena para máxima velocidade Wi-Fi.'
+					_t('Evita que transmissões multicast (IPTV, Chromecast, Apple AirPlay, streaming local e mDNS) inundem as antenas Wi-Fi. Direciona os pacotes exclusivamente para os dispositivos inscritos, liberando tempo de antena para máxima velocidade Wi-Fi.')
 				])
 			]),
 			igmpLanControl
@@ -704,7 +704,7 @@ const networkModalsMethods = {
 
 		const updateDhcpFields=function(){
 			const isDhcpOn = dhcpInput.checked && !isApMode;
-			dhcpStateText.textContent = isDhcpOn ? 'LIGADO' : 'DESLIGADO';
+			dhcpStateText.textContent = isDhcpOn ? _t('LIGADO') : _t('DESLIGADO');
 			if (dhcpWarning) {
 				dhcpWarning.style.display = (isDhcpOn || isApMode) ? 'none' : 'block';
 			}
@@ -762,119 +762,119 @@ const networkModalsMethods = {
 		mode.addEventListener('change',function(){applyPreset(true);});applyPreset(false);
 
 		const modalContent = [
-			E('p',{class:'alert-message warning'},['Alterar o IP principal muda o endereço de acesso do painel e pode desconectar dispositivos. O ARK cria um backup em /tmp antes de aplicar.']),
+			E('p',{class:'alert-message warning'},[_t('Alterar o IP principal muda o endereço de acesso do painel e pode desconectar dispositivos. O ARK cria um backup em /tmp antes de aplicar.')]),
 			dhcpNotice,
 			dhcpWarning,
 			dhcpEntry,
 			igmpLanEntry,
 			E('div',{class:'ex-wan-edit-grid'},[
-				field('Modelo de rede',mode),
-				field('IP do roteador',routerIp,'Endereço usado para abrir o painel'),
-				field('Máscara',netmask,'Nesta versão, use /24: 255.255.255.0'),
-				field('DHCP começa em',dhcpStart, isApMode ? 'Desativado (Modo Secundário)' : ''),
-				field('DHCP termina em',dhcpEnd, isApMode ? 'Desativado (Modo Secundário)' : ''),
-				field('DNS enviado 1',dns1,'Acompanha o IP do roteador se não personalizado'),
-				field('DNS enviado 2',dns2),
-				field('DNS enviado 3',dns3,'Opcional. Apague os três para não enviar DNS fixo.')
+				field(_t('Modelo de rede'),mode),
+				field(_t('IP do roteador'),routerIp,_t('Endereço usado para abrir o painel')),
+				field(_t('Máscara'),netmask,_t('Nesta versão, use /24: 255.255.255.0')),
+				field(_t('DHCP começa em'),dhcpStart, isApMode ? _t('Desativado (Modo Secundário)') : ''),
+				field(_t('DHCP termina em'),dhcpEnd, isApMode ? _t('Desativado (Modo Secundário)') : ''),
+				field(_t('DNS enviado 1'),dns1,_t('Acompanha o IP do roteador se não personalizado')),
+				field(_t('DNS enviado 2'),dns2),
+				field(_t('DNS enviado 3'),dns3,_t('Opcional. Apague os três para não enviar DNS fixo.'))
 			]),
-			E('p',{class:'ex-muted'},['Exemplo: roteador 192.168.25.1 sugere automaticamente DHCP 192.168.25.10 até 192.168.25.254. Depois você pode ajustar só o final. O DHCP não pode incluir o IP do roteador. DNS preenchido será enviado aos aparelhos via DHCP.']),
+			E('p',{class:'ex-muted'},[_t('Exemplo: roteador 192.168.25.1 sugere automaticamente DHCP 192.168.25.10 até 192.168.25.254. Depois você pode ajustar só o final. O DHCP não pode incluir o IP do roteador. DNS preenchido será enviado aos aparelhos via DHCP.')]),
 			E('div',{class:'ex-cleanup-entry',style:'margin-top:14px;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.03);'},[
 				E('div',{},[
-					E('strong',{},['🌐 Conectividade IPv6 e Modo Cascata (NDP Relay)']),
-					E('small',{class:'ex-muted'},['Configure o protocolo IPv6 para esta rede local (Pilha Dupla Global, Seletivo por MAC, Cascata/NDP Relay ou IPv4 Puro).'])
+					E('strong',{},[_t('🌐 Conectividade IPv6 e Modo Cascata (NDP Relay)')]),
+					E('small',{class:'ex-muted'},[_t('Configure o protocolo IPv6 para esta rede local (Pilha Dupla Global, Seletivo por MAC, Cascata/NDP Relay ou IPv4 Puro).')])
 				]),
-				E('button',{class:'ex-mini-button btn-ipv6',style:'min-height:38px;padding:6px 14px;','click':L.bind(function(){closeModal();this.showIpv6Modal();},this)},['🌐 Ajustes IPv6 / Relay'])
+				E('button',{class:'ex-mini-button btn-ipv6',style:'min-height:38px;padding:6px 14px;','click':L.bind(function(){closeModal();this.showIpv6Modal();},this)},[_t('🌐 Ajustes IPv6 / Relay')])
 			]),
 			E('div',{class:'right',style:'margin-top:16px;'},[
-				E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',
+				E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',
 				E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
 					const dns=[dns1.value.trim(),dns2.value.trim(),dns3.value.trim()].filter(Boolean);
 					const isDhcpOn = dhcpInput.checked && !isApMode;
 					const isIgmpOn = igmpLanInput.checked;
 					const next={mode:mode.value,routerIp:routerIp.value.trim(),netmask:netmask.value.trim(),startIp:dhcpStart.value.trim(),endIp:dhcpEnd.value.trim(),dns:dns,dhcpEnabled:isDhcpOn,igmpSnooping:isIgmpOn,oldIp:state.ipaddr||''};
-					ui.showModal('Confirmar alteração da LAN',[
-						E('p',{class:'alert-message warning'},['Essa alteração reinicia a rede/portas LAN e DHCP. O painel pode cair por alguns segundos e os dispositivos podem precisar renovar IP.']),
+					ui.showModal(_t('Confirmar alteração da LAN'),[
+						E('p',{class:'alert-message warning'},[_t('Essa alteração reinicia a rede/portas LAN e DHCP. O painel pode cair por alguns segundos e os dispositivos podem precisar renovar IP.')]),
 						E('div',{class:'ex-qos-edit-grid'},[
 							E('section',{},[
-								E('h3',{},['Novo acesso']),
-								E('p',{},['Roteador: ',E('strong',{},[next.routerIp])]),
-								E('p',{},['Máscara: ',E('strong',{},[next.netmask])])
+								E('h3',{},[_t('Novo acesso')]),
+								E('p',{},[_t('Roteador: '),E('strong',{},[next.routerIp])]),
+								E('p',{},[_t('Máscara: '),E('strong',{},[next.netmask])])
 							]),
 							E('section',{},[
-								E('h3',{},['Servidor DHCP']),
+								E('h3',{},[_t('Servidor DHCP')]),
 								E('p',{},[
 									next.dhcpEnabled
-										? E('span',{class:'ex-badge ok'},['Ativado: ' + next.startIp + ' → ' + next.endIp])
-										: E('span',{class:'ex-badge warn'},['Desativado (IP Fixo / Manual)'])
+										? E('span',{class:'ex-badge ok'},[_t('Ativado: %s → %s').replace('%s', next.startIp).replace('%s', next.endIp)])
+										: E('span',{class:'ex-badge warn'},[_t('Desativado (IP Fixo / Manual)')])
 								])
 							]),
 							E('section',{},[
-								E('h3',{},['Multicast Wi-Fi (IGMP)']),
+								E('h3',{},[_t('Multicast Wi-Fi (IGMP)')]),
 								E('p',{},[
 									next.igmpSnooping
-										? E('span',{class:'ex-badge ok'},['Ativado (Proteção Wi-Fi)'])
-										: E('span',{class:'ex-badge warn'},['Desativado (Broadcast)'])
+										? E('span',{class:'ex-badge ok'},[_t('Ativado (Proteção Wi-Fi)')])
+										: E('span',{class:'ex-badge warn'},[_t('Desativado (Broadcast)')])
 								])
 							]),
 							E('section',{},[
-								E('h3',{},['DNS via DHCP']),
-								E('p',{},[next.dns.length?next.dns.join(' • '):'Sem DNS fixo'])
+								E('h3',{},[_t('DNS via DHCP')]),
+								E('p',{},[next.dns.length?next.dns.join(' • '):_t('Sem DNS fixo')])
 							])
 						]),
-						E('p',{class:'ex-muted'},['O ARK cria backup em /tmp antes de aplicar. Se o IP principal mudar, tentarei abrir automaticamente o painel no novo endereço.']),
+						E('p',{class:'ex-muted'},[_t('O ARK cria backup em /tmp antes de aplicar. Se o IP principal mudar, tentarei abrir automaticamente o painel no novo endereço.')]),
 						E('div',{class:'right'},[
-							E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Voltar']),' ',
+							E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Voltar')]),' ',
 							E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(ev){
 								const btn = ev && ev.currentTarget;
-								if (btn) { btn.disabled = true; btn.textContent = 'Aplicando agora…'; }
+								if (btn) { btn.disabled = true; btn.textContent = _t('Aplicando agora…'); }
 								const args=['lan-save','mode='+next.mode,'router_ip='+next.routerIp,'netmask='+next.netmask,'start_ip='+next.startIp,'end_ip='+next.endIp,'dns='+next.dns.join(' '),'dhcp_enabled='+(next.dhcpEnabled?'1':'0'),'igmp_snooping='+(next.igmpSnooping?'1':'0')];
 								return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(function(r){
-									if(r.code)throw new Error(r.stderr||'Falha ao salvar LAN');
+									if(r.code)throw new Error(r.stderr||_t('Falha ao salvar LAN'));
 									let out={};try{out=JSON.parse(r.stdout||'{}');}catch(e){}
 									ui.hideModal();
-									if((out.new_ip||next.routerIp)!==(out.old_ip||next.oldIp))redirectToRouter(out.new_ip||next.routerIp,'LAN salva. Tentando abrir o painel no novo IP '+(out.new_ip||next.routerIp)+'…',1000);
-									else reloadSoon('Faixa DHCP salva. Recarregando o painel…',1000);
+									if((out.new_ip||next.routerIp)!==(out.old_ip||next.oldIp))redirectToRouter(out.new_ip||next.routerIp,_t('LAN salva. Tentando abrir o painel no novo IP %s…').replace('%s', out.new_ip||next.routerIp),1000);
+									else reloadSoon(_t('Faixa DHCP salva. Recarregando o painel…'),1000);
 								}).catch(function(e){
-									if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = 'Aplicar agora'; }
-									if(reloadAfterExpectedDisconnect(e,'Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…',4200))return;
+									if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = _t('Aplicar agora'); }
+									if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;
 									ui.addNotification(null,E('p',{},[e.message]),'danger');
 								});
-							},this)},['Aplicar agora'])
+							},this)},[_t('Aplicar agora')])
 						])
 					]);
-				},this)},['Continuar'])
+				},this)},[_t('Continuar')])
 			])
 		].filter(Boolean);
 
-		ui.showModal('Editar rede principal / DHCP', modalContent);
+		ui.showModal(_t('Editar rede principal / DHCP'), modalContent);
 	},
 
 	disableIpv6Full: function(){
-		ui.showModal('Desativar IPv6 totalmente',[
-			E('p',{class:'alert-message warning'},['Essa ação cria backup e remove/desativa WAN6, ULA, anúncios RA, DHCPv6/NDP, regras IPv6 do firewall e serviços odhcp6c/odhcpd quando presentes.']),
-			E('p',{class:'ex-muted'},['Use quando o roteador deve operar somente em IPv4. A internet IPv4, Wi‑Fi e DHCP IPv4 continuam funcionando.']),
-			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-negative','click':function(ev){
+		ui.showModal(_t('Desativar IPv6 totalmente'),[
+			E('p',{class:'alert-message warning'},[_t('Essa ação cria backup e remove/desativa WAN6, ULA, anúncios RA, DHCPv6/NDP, regras IPv6 do firewall e serviços odhcp6c/odhcpd quando presentes.')]),
+			E('p',{class:'ex-muted'},[_t('Use quando o roteador deve operar somente em IPv4. A internet IPv4, Wi‑Fi e DHCP IPv4 continuam funcionando.')]),
+			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-negative','click':function(ev){
 				const btn = ev && ev.currentTarget;
-				if (btn) { btn.disabled = true; btn.textContent = 'Desativando IPv6…'; }
+				if (btn) { btn.disabled = true; btn.textContent = _t('Desativando IPv6…'); }
 				return fs.exec('/usr/sbin/equipe-dashboard-control',['ipv6-disable-full']).then(function(r){
-					if(r.code)throw new Error(r.stderr||'Falha ao desativar IPv6');
+					if(r.code)throw new Error(r.stderr||_t('Falha ao desativar IPv6'));
 					let out={};try{out=JSON.parse(r.stdout||'{}');}catch(e){}
 					ui.hideModal();
-					ui.addNotification(null,E('p',{},['IPv6 desativado. Backup: ',out.backup||'/tmp/ark-router-before-cleanup-*.tar.gz']));
+					ui.addNotification(null,E('p',{},[_t('IPv6 desativado. Backup: %s').replace('%s', out.backup||'/tmp/ark-router-before-cleanup-*.tar.gz')]));
 					window.setTimeout(function(){window.location.reload();},1000);
 				}).catch(function(e){
-					if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = 'Criar backup e desativar IPv6'; }
-					if(reloadAfterExpectedDisconnect(e,'Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…',4200))return;
+					if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = _t('Criar backup e desativar IPv6'); }
+					if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;
 					ui.addNotification(null,E('p',{},[e.message]),'danger');
 				});
-			}},['Criar backup e desativar IPv6'])])
+			}},[_t('Criar backup e desativar IPv6')])])
 		]);
 	},
 
 	showIpv6Modal: function() {
 		const self = this;
-		ui.showModal('Central de Conectividade IPv6', [
-			E('p', { class: 'ex-muted' }, ['Consultando status de rede IPv6 do roteador…'])
+		ui.showModal(_t('Central de Conectividade IPv6'), [
+			E('p', { class: 'ex-muted' }, [_t('Consultando status de rede IPv6 do roteador…')])
 		]);
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['ipv6-status']).then(function(r) {
 			let st = {};
@@ -883,19 +883,19 @@ const networkModalsMethods = {
 			const isRelay = !!st.relay;
 
 			const modeBadgeMeta = {
-				ipv4_only: { label: 'Modo 1: IPv4 Apenas', color: '#f59e0b', bg: 'rgba(245,158,11,.15)', border: 'rgba(245,158,11,.35)' },
-				dual_stack: { label: 'Modo 2: Pilha Dupla Global', color: '#10b981', bg: 'rgba(16,185,129,.15)', border: 'rgba(16,185,129,.35)' },
-				selective: { label: 'Modo 3: IPv6 Seletivo por MAC', color: '#38bdf8', bg: 'rgba(56,189,248,.15)', border: 'rgba(56,189,248,.35)' },
-				nptv6: { label: 'Modo 4: NPTv6 Inteligente (Multi-WAN)', color: '#06b6d4', bg: 'rgba(6,182,212,.15)', border: 'rgba(6,182,212,.35)' },
-				ipv6_only: { label: 'Modo 5: IPv6-Only (Single-Stack)', color: '#c084fc', bg: 'rgba(192,132,252,.15)', border: 'rgba(192,132,252,.35)' },
-				ipv6_clat: { label: 'Modo 6: WAN 100% IPv6 + LAN IPv4 (Anycast)', color: '#ec4899', bg: 'rgba(236,72,153,.15)', border: 'rgba(236,72,153,.35)' }
+				ipv4_only: { label: _t('Modo 1: IPv4 Apenas'), color: '#f59e0b', bg: 'rgba(245,158,11,.15)', border: 'rgba(245,158,11,.35)' },
+				dual_stack: { label: _t('Modo 2: Pilha Dupla Global'), color: '#10b981', bg: 'rgba(16,185,129,.15)', border: 'rgba(16,185,129,.35)' },
+				selective: { label: _t('Modo 3: IPv6 Seletivo por MAC'), color: '#38bdf8', bg: 'rgba(56,189,248,.15)', border: 'rgba(56,189,248,.35)' },
+				nptv6: { label: _t('Modo 4: NPTv6 Inteligente (Multi-WAN)'), color: '#06b6d4', bg: 'rgba(6,182,212,.15)', border: 'rgba(6,182,212,.35)' },
+				ipv6_only: { label: _t('Modo 5: IPv6-Only (Single-Stack)'), color: '#c084fc', bg: 'rgba(192,132,252,.15)', border: 'rgba(192,132,252,.35)' },
+				ipv6_clat: { label: _t('Modo 6: WAN 100% IPv6 + LAN IPv4 (Anycast)'), color: '#ec4899', bg: 'rgba(236,72,153,.15)', border: 'rgba(236,72,153,.35)' }
 			};
 			const curBadge = modeBadgeMeta[curMode] || modeBadgeMeta.dual_stack;
 			const prevClatMode = st.saved_clat_prev_mode || 'dual_stack';
 			const prevClatBadge = modeBadgeMeta[prevClatMode] || modeBadgeMeta.dual_stack;
 			const clatEngineLabel = st.clat_engine === 'cloudflare_anycast'
-				? 'Cloudflare Anycast WireGuard IPv6 (~15ms)'
-				: (st.clat_engine === '464xlat' ? 'Kernel 464XLAT + DNS64' : 'Automático (Anycast IPv6 / 464XLAT)');
+				? _t('Cloudflare Anycast WireGuard IPv6 (~15ms)')
+				: (st.clat_engine === '464xlat' ? _t('Kernel 464XLAT + DNS64') : _t('Automático (Anycast IPv6 / 464XLAT)'));
 
 			const statusHeader = E('div', {
 				class: 'ex-priority-desc-box',
@@ -903,7 +903,7 @@ const networkModalsMethods = {
 			}, [
 				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;' }, [
 					E('div', { style: 'display: flex; align-items: center; gap: 8px;' }, [
-						E('strong', { style: 'font-size: 0.95rem; color: #f8fafc;' }, ['Estado Atual:']),
+						E('strong', { style: 'font-size: 0.95rem; color: #f8fafc;' }, [_t('Estado Atual:')]),
 						E('span', {
 							class: 'ex-device-badge',
 							style: 'font-weight: 700; font-size: 0.78rem; padding: 3px 10px; border-radius: 8px; color:' + curBadge.color + '; background:' + curBadge.bg + '; border: 1px solid ' + curBadge.border + ';'
@@ -912,65 +912,65 @@ const networkModalsMethods = {
 					E('span', {
 						class: 'ex-pill ' + (st.odhcpd_active ? 'online' : 'standby'),
 						style: 'font-size: 0.75rem;'
-					}, [ st.odhcpd_active ? (isRelay ? 'odhcpd (Relay Ativo)' : 'odhcpd (Servidor Ativo)') : 'odhcpd desligado' ])
+					}, [ st.odhcpd_active ? (isRelay ? _t('odhcpd (Relay Ativo)') : _t('odhcpd (Servidor Ativo)')) : _t('odhcpd desligado') ])
 				]),
 				E('div', { class: 'ex-grid ex-grid-2', style: 'gap: 8px; font-size: 0.8rem;' }, [
 					E('div', {}, [
-						E('span', { class: 'ex-muted' }, ['Prefixo ISP Delegado: ']),
-						E('strong', { style: 'color: #38bdf8; font-family: monospace;' }, [ st.prefix_delegated && st.prefix_delegated !== 'none' ? st.prefix_delegated : 'Nenhum / Não recebido' ])
+						E('span', { class: 'ex-muted' }, [_t('Prefixo ISP Delegado: ')]),
+						E('strong', { style: 'color: #38bdf8; font-family: monospace;' }, [ st.prefix_delegated && st.prefix_delegated !== 'none' ? st.prefix_delegated : _t('Nenhum / Não recebido') ])
 					]),
 					E('div', {}, [
-						E('span', { class: 'ex-muted' }, ['Prefixo ULA Local: ']),
+						E('span', { class: 'ex-muted' }, [_t('Prefixo ULA Local: ')]),
 						E('strong', { style: 'color: #cbd5e1; font-family: monospace;' }, [ st.ula_prefix && st.ula_prefix !== 'none' ? st.ula_prefix : 'fd73:0192:0168::/48' ])
 					]),
 					E('div', {}, [
-						E('span', { class: 'ex-muted' }, ['Filtro AAAA no DNS: ']),
-						E('strong', { style: 'color: ' + (st.filter_aaaa ? '#f59e0b' : '#10b981') }, [ st.filter_aaaa ? 'Ativo (Bloqueando AAAA)' : 'Desativado (Normal)' ])
+						E('span', { class: 'ex-muted' }, [_t('Filtro AAAA no DNS: ')]),
+						E('strong', { style: 'color: ' + (st.filter_aaaa ? '#f59e0b' : '#10b981') }, [ st.filter_aaaa ? _t('Ativo (Bloqueando AAAA)') : _t('Desativado (Normal)') ])
 					]),
 					E('div', {}, [
-						E('span', { class: 'ex-muted' }, [ curMode === 'ipv6_clat' ? 'Motor de Tradução CLAT: ' : 'Dispositivos Seletivos: ' ]),
+						E('span', { class: 'ex-muted' }, [ curMode === 'ipv6_clat' ? _t('Motor de Tradução CLAT: ') : _t('Dispositivos Seletivos: ') ]),
 						E('strong', { style: 'color: ' + (curMode === 'ipv6_clat' ? '#ec4899;' : '#38bdf8;') }, [
 							curMode === 'ipv6_clat'
 								? clatEngineLabel
-								: ((st.selective_allowed_macs && st.selective_allowed_macs.length) ? (st.selective_allowed_macs.length + ' autorizado(s)') : 'Nenhum aparelho liberado')
+								: ((st.selective_allowed_macs && st.selective_allowed_macs.length) ? _t('%s autorizado(s)').replace('%s', st.selective_allowed_macs.length) : _t('Nenhum aparelho liberado'))
 						])
 					]),
 					E('div', {}, [
-						E('span', { class: 'ex-muted' }, ['Fallback NAT64 (Jool): ']),
+						E('span', { class: 'ex-muted' }, [_t('Fallback NAT64 (Jool): ')]),
 						E('strong', { style: 'color: ' + (st.nat64_active ? '#a855f7' : '#94a3b8') }, [
 							st.nat64_active
-								? ('Ativo (64:ff9b::/96' + ((st.ipv6_only_macs && st.ipv6_only_macs.length) ? (' • ' + st.ipv6_only_macs.length + ' IPv6 Puro') : '') + ')')
-								: (st.jool_installed ? 'Pronto em Standby (0% CPU)' : 'Sob Demanda')
+								? _t('Ativo (64:ff9b::/96%s)').replace('%s', (st.ipv6_only_macs && st.ipv6_only_macs.length) ? (' • ' + _t('%s IPv6 Puro').replace('%s', st.ipv6_only_macs.length)) : '')
+								: (st.jool_installed ? _t('Pronto em Standby (0% CPU)') : _t('Sob Demanda'))
 						])
 					])
 				])
 			]);
 
 			const applyMode = function(newMode, label, promptMsg) {
-				ui.showModal('Aplicar ' + label, [
-					E('p', { class: 'alert-message warning' }, [ promptMsg || 'O roteador reconfigurará o subsistema IPv6 e recarregará as interfaces e firewall. A conexão de rede reiniciará brevemente.' ]),
+				ui.showModal(_t('Aplicar %s').replace('%s', label), [
+					E('p', { class: 'alert-message warning' }, [ promptMsg || _t('O roteador reconfigurará o subsistema IPv6 e recarregará as interfaces e firewall. A conexão de rede reiniciará brevemente.') ]),
 					E('div', { class: 'right' }, [
-						E('button', { class: 'btn cbi-button cbi-button-neutral', click: function(){ self.showIpv6Modal(); } }, ['Voltar']),
+						E('button', { class: 'btn cbi-button cbi-button-neutral', click: function(){ self.showIpv6Modal(); } }, [_t('Voltar')]),
 						' ',
 						E('button', {
 							class: 'btn cbi-button cbi-button-positive',
 							click: function(ev) {
 								const b = ev.currentTarget;
 								b.disabled = true;
-								b.textContent = 'Aplicando…';
+								b.textContent = _t('Aplicando…');
 								return fs.exec('/usr/sbin/equipe-dashboard-control', ['ipv6-mode-set', newMode]).then(function(res) {
-									if (res.code) throw new Error(res.stderr || 'Falha ao aplicar modo IPv6');
+									if (res.code) throw new Error(res.stderr || _t('Falha ao aplicar modo IPv6'));
 									ui.hideModal();
-									ui.addNotification(null, E('p', {}, [label + ' ativado com sucesso.']));
+									ui.addNotification(null, E('p', {}, [_t('%s ativado com sucesso.').replace('%s', label)]));
 									window.setTimeout(function(){ window.location.reload(); }, 2200);
 								}).catch(function(e) {
 									b.disabled = false;
-									b.textContent = 'Confirmar e aplicar';
-									if (reloadAfterExpectedDisconnect(e, 'Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…', 4200)) return;
+									b.textContent = _t('Confirmar e aplicar');
+									if (reloadAfterExpectedDisconnect(e, _t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'), 4200)) return;
 									ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 								});
 							}
-						}, ['Confirmar e aplicar'])
+						}, [_t('Confirmar e aplicar')])
 					])
 				]);
 			};
@@ -984,7 +984,7 @@ const networkModalsMethods = {
 						E('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;' }, [
 							E('strong', { style: 'font-size: 0.92rem; color: #f8fafc;' }, [ title ]),
 							E('span', { class: 'ex-device-badge', style: 'font-size: 0.68rem; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,.1); color: #cbd5e1;' }, [ badgeText ]),
-							isCurrent ? E('span', { class: 'ex-pill ok', style: 'font-size: 0.68rem; padding: 2px 6px;' }, [ 'ATIVO ATUALMENTE' ]) : ''
+							isCurrent ? E('span', { class: 'ex-pill ok', style: 'font-size: 0.68rem; padding: 2px 6px;' }, [ _t('ATIVO ATUALMENTE') ]) : ''
 						]),
 						E('p', { class: 'ex-muted', style: 'font-size: 0.8rem; line-height: 1.4; margin: 4px 0 6px;' }, [ description ]),
 						E('ul', { style: 'margin: 0; padding-left: 18px; font-size: 0.78rem; color: #94a3b8; line-height: 1.45;' }, benefitsList.map(function(b){ return E('li', {}, [ b ]); }))
@@ -996,76 +996,76 @@ const networkModalsMethods = {
 									class: 'ex-mini-button',
 									style: 'min-height: 40px; padding: 8px 14px; font-weight: 600; border-color: rgba(244,63,94,.45); color: #fda4af; background: rgba(244,63,94,.12);',
 									click: onDeactivate
-								}, [ 'Desligar e Restaurar' ])
-								: E('button', { class: 'ex-mini-button', disabled: true, style: 'opacity: .6; cursor: default;' }, [ 'Modo Ativo' ]))
+								}, [ _t('Desligar e Restaurar') ])
+								: E('button', { class: 'ex-mini-button', disabled: true, style: 'opacity: .6; cursor: default;' }, [ _t('Modo Ativo') ]))
 							: E('button', {
 								class: 'ex-mini-button',
 								style: 'min-height: 40px; padding: 8px 14px; font-weight: 600;',
 								click: function(){ applyMode(modeId, title); }
-							}, [ 'Ativar Modo' ])
+							}, [ _t('Ativar Modo') ])
 					])
 				]);
 			};
 
 			const cards = [
-				renderModeCard('dual_stack', 'Modo 2: Pilha Dupla Global', 'Recomendado Padrão',
-					'IPv4 e IPv6 nativos funcionando simultaneamente com máxima performance e compatibilidade global.',
+				renderModeCard('dual_stack', _t('Modo 2: Pilha Dupla Global'), _t('Recomendado Padrão'),
+					_t('IPv4 e IPv6 nativos funcionando simultaneamente com máxima performance e compatibilidade global.'),
 					[
-						'Compatível com PPPoE Fibra e conexões DHCPv6 dinâmicas (IA_PD automático).',
-						'Endereçamento ULA estático permanente (fd73:0192:0168::/48) blindando hostnames locais (.lan) contra trocas de IP da operadora.',
-						'Conformidade RFC 7084: expiração imediata de prefixos antigos (valid_lifetime=0) em quedas do PPPoE.'
+						_t('Compatível com PPPoE Fibra e conexões DHCPv6 dinâmicas (IA_PD automático).'),
+						_t('Endereçamento ULA estático permanente (fd73:0192:0168::/48) blindando hostnames locais (.lan) contra trocas de IP da operadora.'),
+						_t('Conformidade RFC 7084: expiração imediata de prefixos antigos (valid_lifetime=0) em quedas do PPPoE.')
 					],
 					curMode === 'dual_stack'
 				),
-				renderModeCard('nptv6', 'Modo 4: NPTv6 Inteligente (Multi-WAN & Estabilidade)', 'Estabilidade & Multi-WAN',
-					'Prefixo ULA local fixo (fd73:0192:0168::/48) com tradução 1:1 stateless para a WAN ativa (RFC 6296 / Masq6).',
+				renderModeCard('nptv6', _t('Modo 4: NPTv6 Inteligente (Multi-WAN & Estabilidade)'), _t('Estabilidade & Multi-WAN'),
+					_t('Prefixo ULA local fixo (fd73:0192:0168::/48) com tradução 1:1 stateless para a WAN ativa (RFC 6296 / Masq6).'),
 					[
-						'Perfeito para Dual-WAN (Fibra + Starlink): failover de IPv6 transparente sem desconexão.',
-						'Imunidade contra troca de prefixo da operadora: servidores, Docker e Home Assistant mantêm IPs estáveis.',
-						'Sem sobrecarga de portas: cada dispositivo preserva suas 65.535 portas 1:1 sem NAT restrito.'
+						_t('Perfeito para Dual-WAN (Fibra + Starlink): failover de IPv6 transparente sem desconexão.'),
+						_t('Imunidade contra troca de prefixo da operadora: servidores, Docker e Home Assistant mantêm IPs estáveis.'),
+						_t('Sem sobrecarga de portas: cada dispositivo preserva suas 65.535 portas 1:1 sem NAT restrito.')
 					],
 					curMode === 'nptv6'
 				),
-				renderModeCard('ipv6_clat', 'Modo 6: WAN 100% IPv6 + LAN IPv4 (Anycast / 464XLAT)', 'Bypass CGNAT • ~15ms',
-					'Mantém o IPv4 normal na rede interna (LAN), mas força 100% do tráfego externo a sair via IPv6 (direto para sites IPv6 e via túnel Anycast Cloudflare IPv6 / 464XLAT para sites legados IPv4).',
+				renderModeCard('ipv6_clat', _t('Modo 6: WAN 100% IPv6 + LAN IPv4 (Anycast / 464XLAT)'), _t('Bypass CGNAT • ~15ms'),
+					_t('Mantém o IPv4 normal na rede interna (LAN), mas força 100% do tráfego externo a sair via IPv6 (direto para sites IPv6 e via túnel Anycast Cloudflare IPv6 / 464XLAT para sites legados IPv4).'),
 					[
-						'Fuga inteligente do CGNAT da operadora sem quebrar TVs, videogames ou IoTs que dependem de IPv4 na LAN.',
-						'Tráfego IPv6 sai direto na velocidade da fibra (~4,8ms) e tráfego IPv4 é encapsulado em IPv6 via Cloudflare Anycast (~15ms).',
-						'Reversão inteligente com 1 clique: salva o estado original da WAN/DHCP ao ligar e restaura tudo exatamente como estava ao desligar.'
+						_t('Fuga inteligente do CGNAT da operadora sem quebrar TVs, videogames ou IoTs que dependem de IPv4 na LAN.'),
+						_t('Tráfego IPv6 sai direto na velocidade da fibra (~4,8ms) e tráfego IPv4 é encapsulado em IPv6 via Cloudflare Anycast (~15ms).'),
+						_t('Reversão inteligente com 1 clique: salva o estado original da WAN/DHCP ao ligar e restaura tudo exatamente como estava ao desligar.')
 					],
 					curMode === 'ipv6_clat',
 					function() {
 						applyMode(
 							'restore_clat',
-							'Restaurar ' + prevClatBadge.label,
-							'O túnel Anycast/464XLAT será desligado e todas as rotas, DNS e firewall voltarão exatamente ao modo anterior (' + prevClatBadge.label + ').'
+							_t('Restaurar %s').replace('%s', prevClatBadge.label),
+							_t('O túnel Anycast/464XLAT será desligado e todas as rotas, DNS e firewall voltarão exatamente ao modo anterior (%s).').replace('%s', prevClatBadge.label)
 						);
 					}
 				),
-				renderModeCard('selective', 'Modo 3: IPv6 Seletivo por Aparelho', 'Escudo Gamer & IoT',
-					'Apenas aparelhos marcados com "⚡ Permitir IPv6" no painel utilizam IPv6. Dispositivos não autorizados têm o tráfego rejeitado instantaneamente em 0,1ms.',
+				renderModeCard('selective', _t('Modo 3: IPv6 Seletivo por Aparelho'), _t('Escudo Gamer & IoT'),
+					_t('Apenas aparelhos marcados com "⚡ Permitir IPv6" no painel utilizam IPv6. Dispositivos não autorizados têm o tráfego rejeitado instantaneamente em 0,1ms.'),
 					[
-						'Zero lag no Happy Eyeballs: celulares e TVs antigas não congelam esperando timeout de IPv6; caem em 0,1ms no IPv4.',
-						'Otimizado para PC Gamer, PlayStation 5, Xbox Series e iPhones de última geração.',
-						'Gerenciável aparelho por aparelho diretamente no card DISPOSITIVOS.'
+						_t('Zero lag no Happy Eyeballs: celulares e TVs antigas não congelam esperando timeout de IPv6; caem em 0,1ms no IPv4.'),
+						_t('Otimizado para PC Gamer, PlayStation 5, Xbox Series e iPhones de última geração.'),
+						_t('Gerenciável aparelho por aparelho diretamente no card DISPOSITIVOS.')
 					],
 					curMode === 'selective'
 				),
-				renderModeCard('ipv4_only', 'Modo 1: IPv4 Apenas', 'Purga Limpa',
-					'Desliga totalmente o stack IPv6 do kernel, wan6, odhcpd e ULA. Ativa filtro de consultas AAAA no DNS.',
+				renderModeCard('ipv4_only', _t('Modo 1: IPv4 Apenas'), _t('Purga Limpa'),
+					_t('Desliga totalmente o stack IPv6 do kernel, wan6, odhcpd e ULA. Ativa filtro de consultas AAAA no DNS.'),
 					[
-						'Para redes legadas ou operadoras com IPv6 instável.',
-						'Filtro AAAA impede que navegadores percam tempo consultando endereços IPv6 inexistentes.',
-						'Economiza memória RAM e ciclos de CPU desativando daemons IPv6.'
+						_t('Para redes legadas ou operadoras com IPv6 instável.'),
+						_t('Filtro AAAA impede que navegadores percam tempo consultando endereços IPv6 inexistentes.'),
+						_t('Economiza memória RAM e ciclos de CPU desativando daemons IPv6.')
 					],
 					curMode === 'ipv4_only'
 				),
-				renderModeCard('ipv6_only', 'Modo 5: IPv6-Only + NAT64/DNS64 (Jool)', 'Single-Stack + Fallback',
-					'LAN operando 100% em IPv6 como primário (sem DHCP IPv4), com DNS64 + NAT64 em kernel (Jool 64:ff9b::/96) e PREF64 apenas como fallback automático para sites/apps IPv4-only.',
+				renderModeCard('ipv6_only', _t('Modo 5: IPv6-Only + NAT64/DNS64 (Jool)'), _t('Single-Stack + Fallback'),
+					_t('LAN operando 100% em IPv6 como primário (sem DHCP IPv4), com DNS64 + NAT64 em kernel (Jool 64:ff9b::/96) e PREF64 apenas como fallback automático para sites/apps IPv4-only.'),
 					[
-						'Sites com IPv6 saem 100% nativos direto (com aceleração PPE em hardware); destinos exclusivamente IPv4 são traduzidos transparentemente pelo Jool NAT64.',
-						'Suporte nativo a 464XLAT/CLAT em iOS, iPadOS, macOS, Android e Windows 11 via PREF64 e ipv4only.arpa.',
-						'Também pode ser ativado individualmente aparelho por aparelho (sem afetar dispositivos Pilha Dupla) no card DISPOSITIVOS.'
+						_t('Sites com IPv6 saem 100% nativos direto (com aceleração PPE em hardware); destinos exclusivamente IPv4 são traduzidos transparentemente pelo Jool NAT64.'),
+						_t('Suporte nativo a 464XLAT/CLAT em iOS, iPadOS, macOS, Android e Windows 11 via PREF64 e ipv4only.arpa.'),
+						_t('Também pode ser ativado individualmente aparelho por aparelho (sem afetar dispositivos Pilha Dupla) no card DISPOSITIVOS.')
 					],
 					curMode === 'ipv6_only'
 				)
@@ -1085,8 +1085,8 @@ const networkModalsMethods = {
 					const desired = el.checked ? '1' : '0';
 					el.disabled = true;
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ipv6-relay-toggle', desired]).then(function(res) {
-						if (res.code) throw new Error(res.stderr || 'Falha ao alternar NDP Relay');
-						ui.addNotification(null, E('p', {}, [desired === '1' ? 'Modo NDP Relay ativado.' : 'Modo Servidor odhcpd ativado.']));
+						if (res.code) throw new Error(res.stderr || _t('Falha ao alternar NDP Relay'));
+						ui.addNotification(null, E('p', {}, [desired === '1' ? _t('Modo NDP Relay ativado.') : _t('Modo Servidor odhcpd ativado.')]));
 						self.showIpv6Modal();
 					}).catch(function(e) {
 						el.disabled = false;
@@ -1098,20 +1098,20 @@ const networkModalsMethods = {
 			relayToggle.checked = !isRelayLocked && !!isRelay;
 			if (isRelayLocked) relayToggle.disabled = true;
 
-			let pillText = isRelay ? 'RELAY IPV6 ATIVO' : 'SERVIDOR IPV6 DIRETO';
+			let pillText = isRelay ? _t('RELAY IPV6 ATIVO') : _t('SERVIDOR IPV6 DIRETO');
 			let pillClass = isRelay ? 'online' : 'standby';
-			let stateText = isRelay ? 'Ativado' : 'Desativado';
+			let stateText = isRelay ? _t('Ativado') : _t('Desativado');
 			let stateColor = isRelay ? '#38bdf8' : '#94a3b8';
 
 			if (isNptv6) {
-				pillText = 'SERVIDOR DIRETO OBRIGATÓRIO (NPTv6)';
+				pillText = _t('SERVIDOR DIRETO OBRIGATÓRIO (NPTv6)');
 				pillClass = 'standby';
-				stateText = 'Desativado (NPTv6)';
+				stateText = _t('Desativado (NPTv6)');
 				stateColor = '#94a3b8';
 			} else if (isIpv4Only) {
-				pillText = 'DESATIVADO (MODO IPV4)';
+				pillText = _t('DESATIVADO (MODO IPV4)');
 				pillClass = 'standby';
-				stateText = 'Desativado';
+				stateText = _t('Desativado');
 				stateColor = '#94a3b8';
 			}
 
@@ -1121,15 +1121,15 @@ const networkModalsMethods = {
 			}, [
 				E('div', { style: 'flex: 1 1 auto; min-width: 0;' }, [
 					E('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;' }, [
-						E('strong', { style: 'font-size: 0.92rem; color: #f8fafc;' }, ['🔗 Roteador em Cascata (Repasse IPv6 / NDP Relay)']),
+						E('strong', { style: 'font-size: 0.92rem; color: #f8fafc;' }, [_t('🔗 Roteador em Cascata (Repasse IPv6 / NDP Relay)')]),
 						E('span', { class: 'ex-pill ' + pillClass, style: 'font-size: 0.7rem;' }, [ pillText ])
 					]),
 					E('p', { class: 'ex-muted', style: 'font-size: 0.8rem; line-height: 1.4; margin: 4px 0 0;' }, [
 						isNptv6
-							? 'No modo NPTv6, o ARK Router atua obrigatoriamente como Servidor Direto autoritativo (anunciando o prefixo ULA estável fd73:0192:0168::/48 para seus aparelhos e realizando a tradução 1:1 para a WAN ativa). O Repasse de vizinhança (Relay) fica automaticamente desligado.'
+							? _t('No modo NPTv6, o ARK Router atua obrigatoriamente como Servidor Direto autoritativo (anunciando o prefixo ULA estável fd73:0192:0168::/48 para seus aparelhos e realizando a tradução 1:1 para a WAN ativa). O Repasse de vizinhança (Relay) fica automaticamente desligado.')
 							: isIpv4Only
-								? 'O Repasse IPv6 não pode ser utilizado enquanto o protocolo IPv6 estiver totalmente desligado (Modo IPv4 Apenas).'
-								: 'Ative se este ARK Router estiver conectado atrás do modem da operadora (ou outro roteador) e seus aparelhos não estiverem recebendo IPv6 (quando a operadora entrega apenas um prefixo /64). O odhcpd repassa os anúncios de vizinhança IPv6 (NDP) transparentemente para os seus clientes, sem necessidade de DMZ no mestre.'
+								? _t('O Repasse IPv6 não pode ser utilizado enquanto o protocolo IPv6 estiver totalmente desligado (Modo IPv4 Apenas).')
+								: _t('Ative se este ARK Router estiver conectado atrás do modem da operadora (ou outro roteador) e seus aparelhos não estiverem recebendo IPv6 (quando a operadora entrega apenas um prefixo /64). O odhcpd repassa os anúncios de vizinhança IPv6 (NDP) transparentemente para os seus clientes, sem necessidade de DMZ no mestre.')
 					])
 				]),
 				E('div', { style: 'flex: 0 0 auto; margin-left: 14px; display: flex; flex-direction: row; align-items: center; gap: 10px;' }, [
@@ -1141,19 +1141,19 @@ const networkModalsMethods = {
 				])
 			]);
 
-			ui.showModal('Central de Conectividade IPv6', [
+			ui.showModal(_t('Central de Conectividade IPv6'), [
 				statusHeader,
 				E('div', {}, cards),
 				cascadePanel,
 				E('div', { class: 'right', style: 'margin-top: 16px;' }, [
-					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, ['Fechar'])
+					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')])
 				])
 			]);
 		}).catch(function(e) {
-			ui.showModal('Central de Conectividade IPv6', [
-				E('p', { class: 'alert-message danger' }, [ 'Falha ao consultar estado IPv6: ' + e.message ]),
+			ui.showModal(_t('Central de Conectividade IPv6'), [
+				E('p', { class: 'alert-message danger' }, [ _t('Falha ao consultar estado IPv6: %s').replace('%s', e.message) ]),
 				E('div', { class: 'right' }, [
-					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, ['Fechar'])
+					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')])
 				])
 			]);
 		});
@@ -1347,7 +1347,7 @@ const networkModalsMethods = {
 		const self = this;
 		const closeModal = function() { ui.hideModal(); };
 		ui.showModal(_t('Excluir Regra de Roteamento'), [
-			E('p', {}, [_t('Tem certeza que deseja excluir a regra “') + (ruleName || ruleId) + _t('”?')]),
+			E('p', {}, [_t('Tem certeza que deseja excluir a regra “%s”?').replace('%s', ruleName || ruleId)]),
 			E('div', { class: 'right', style: 'margin-top: 14px;' }, [
 				E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Cancelar')]),
 				' ',

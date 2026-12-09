@@ -7,10 +7,28 @@
 	import { getuid, getspnam } from 'luci.core';
 	import * as fs from 'fs';
 	const boardinfo = ubus.call('system', 'board');
-	const ark_v = trim(fs.readfile('/usr/share/ark-router/VERSION') ?? '2.2.36');
+	const ark_v = trim(fs.readfile('/usr/share/ark-router/VERSION') ?? '2.2.37');
 	const ov_mt = fs.stat('/www/luci-static/resources/view/equipe-dashboard/overview.js')?.mtime ?? 0;
 	const th_mt = fs.stat('/www/luci-static/ark/ark-theme.js')?.mtime ?? 0;
 	const ark_rev = `${ark_v}-${ov_mt}-${th_mt}`;
+	function _map_lang(v) {
+		let s = lc(v || '');
+		if (!s || s == 'auto') return '';
+		if (index(s, 'en') == 0) return 'en';
+		if (index(s, 'es') == 0) return 'es';
+		if (index(s, 'pt') == 0) return 'pt-br';
+		return '';
+	}
+	let ark_lang = _map_lang(dispatcher.lang) || 'pt-br';
+	try {
+		let cursor = require('uci').cursor();
+		let mapped_luci = _map_lang(cursor.get('luci', 'main', 'lang'));
+		let mapped_cfg = _map_lang(cursor.get('equipe_dashboard', 'main', 'language'));
+		let mapped_disp = _map_lang(dispatcher.lang);
+		ark_lang = mapped_luci || mapped_cfg || mapped_disp || 'pt-br';
+	} catch(e) {}
+	const is_en = (ark_lang == 'en');
+	const is_es = (ark_lang == 'es');
 	http.prepare_content('text/html; charset=UTF-8');
 -%}
 
@@ -71,7 +89,7 @@
 		{% if (!blank_page): %}
 		{% if (!is_login): %}
 		<div class="ark-mobile-bar">
-			<button type="button" class="ark-menu-toggle" id="ark-menu-toggle" aria-label="Menu">
+			<button type="button" class="ark-menu-toggle" id="ark-menu-toggle" aria-label="{{ is_es ? 'Menú' : 'Menu' }}">
 				<span class="ark-burger-line"></span>
 				<span class="ark-burger-line"></span>
 				<span class="ark-burger-line"></span>
@@ -91,7 +109,7 @@
 					<span class="ark-brand-icon">⚡</span>
 					<span class="ark-brand-name">ARK <span class="ark-brand-accent">Router</span></span>
 				</a>
-				<button type="button" class="ark-sidebar-close" id="ark-sidebar-close" aria-label="Fechar">&times;</button>
+				<button type="button" class="ark-sidebar-close" id="ark-sidebar-close" aria-label="{{ is_en ? 'Close' : (is_es ? 'Cerrar' : 'Fechar') }}">&times;</button>
 			</div>
 			<div class="ark-sidebar-nav">
 				<ul class="nav" id="topmenu" style="display:none"></ul>
@@ -104,33 +122,19 @@
 
 		<div id="maincontent" class="container ark-main-container">
 			{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}
-				{%
-					let ark_lang = 'pt-br';
-					try {
-						let cursor = require('uci').cursor();
-						ark_lang = cursor.get('equipe_dashboard', 'main', 'language');
-						if (!ark_lang || ark_lang == 'auto') {
-							let l_lang = cursor.get('luci', 'main', 'lang') || 'en';
-							if (index(l_lang, 'pt') == 0) ark_lang = 'pt-br';
-							else if (index(l_lang, 'es') == 0) ark_lang = 'es';
-							else ark_lang = 'en';
-						}
-					} catch(e) {}
-					let is_en = (ark_lang == 'en');
-				%}
 				<div class="alert-message warning">
-					<h4>{{ is_en ? _('No password set!') : 'Nenhuma senha definida!' }}</h4>
-					<p>{{ is_en ? _('There is no password set on this router. Please configure a root password to protect the web interface.') : 'Não há nenhuma senha configurada neste roteador. Por favor, configure uma senha para o usuário root a fim de proteger o painel.' }}</p>
+					<h4>{{ is_en ? _('No password set!') : (is_es ? '¡No se ha configurado ninguna contraseña!' : 'Nenhuma senha definida!') }}</h4>
+					<p>{{ is_en ? _('There is no password set on this router. Please configure a root password to protect the web interface.') : (is_es ? 'No hay ninguna contraseña configurada en este router. Configure una contraseña para el usuario root para proteger la interfaz web.' : 'Não há nenhuma senha configurada neste roteador. Por favor, configure uma senha para o usuário root a fim de proteger o painel.') }}</p>
 					{% if (dispatcher.lookup("admin/system/admin")): %}
-					  <div class="right"><a class="btn cbi-button cbi-button-apply" href="{{ dispatcher.build_url("admin/system/admin") }}">{{ is_en ? _('Go to password configuration...') : 'Configurar senha de acesso…' }}</a></div>
+					  <div class="right"><a class="btn cbi-button cbi-button-apply" href="{{ dispatcher.build_url("admin/system/admin") }}">{{ is_en ? _('Go to password configuration...') : (is_es ? 'Configurar contraseña de acceso…' : 'Configurar senha de acesso…') }}</a></div>
 					{% endif %}
 				</div>
 			{% endif %}
 
 			<noscript>
 				<div class="alert-message warning">
-					<h4>JavaScript obrigatório!</h4>
-					<p>Você precisa habilitar o JavaScript no navegador para que o painel funcione corretamente.</p>
+					<h4>{{ is_en ? 'JavaScript required!' : (is_es ? '¡JavaScript obligatorio!' : 'JavaScript obrigatório!') }}</h4>
+					<p>{{ is_en ? 'You must enable JavaScript in your browser for the dashboard to work properly.' : (is_es ? 'Debe habilitar JavaScript en su navegador para que el panel funcione correctamente.' : 'Você precisa habilitar o JavaScript no navegador para que o painel funcione corretamente.') }}</p>
 				</div>
 			</noscript>
 

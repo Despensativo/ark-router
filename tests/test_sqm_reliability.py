@@ -965,6 +965,72 @@ printf 'B:%s\n' "$(ark_qdisc_opt_swap 'besteffort flows wash split-gso rtt 20ms 
         self.assertEqual(res_nosqm.returncode, 0, res_nosqm.stderr)
         self.assertEqual(self.sb.uci_get('network.wan.ark_plan_dl_kbps'), '500000')
 
+    def test_asymmetric_margin_mode_pct_dl_ul(self):
+        self.sb.uci_set('sqm.wan1=queue')
+        self.sb.uci_set('sqm.wan1.enabled=1')
+        self.sb.uci_set('sqm.wan1.interface=pppoe-wan')
+
+        # 1) wan-save com margem assimetrica pct_<dl>_<ul>
+        cases = [
+            ('pct_10_15', '720000', '680000'),
+            ('pct_0_15', '800000', '680000'),
+            ('pct_15_0', '680000', '800000'),
+            ('pct_50_5', '400000', '760000'),
+            ('pct_10_10', '720000', '720000'),
+        ]
+        for mode, exp_dl, exp_ul in cases:
+            res = self.sb.run_control(
+                'wan-save', 'iface=wan', 'mode=wan', 'device=eth1', 'proto=pppoe',
+                'username=u1', 'password=p1', 'metric=10',
+                'plan_dl=800000', 'plan_ul=800000', f'margin_mode={mode}'
+            )
+            self.assertEqual(res.returncode, 0, f'{mode}: {res.stderr}')
+            self.assertEqual(self.sb.uci_get('network.wan.ark_plan_dl_kbps'), '800000')
+            self.assertEqual(self.sb.uci_get('network.wan.ark_plan_ul_kbps'), '800000')
+            self.assertEqual(self.sb.uci_get('sqm.wan1.ark_margin_mode'), mode)
+            self.assertEqual(self.sb.uci_get('sqm.wan1.download'), exp_dl)
+            self.assertEqual(self.sb.uci_get('sqm.wan1.upload'), exp_ul)
+
+        # 2) sqm-save-v2 persiste pct_10_15 e sqm-toggle 1 herda calculo assimetrico do plano
+        res_sqm = self.sb.run_control(
+            'sqm-save-v2',
+            'plan=wan1|800000|800000|pct_10_15',
+            'wan=wan1|wan|pppoe-wan|1|720000|680000|ethernet|34|diffserv4 nat dual-srchost|besteffort nat dual-dsthost ingress',
+            'guest_download=0',
+            'guest_upload=0'
+        )
+        self.assertEqual(res_sqm.returncode, 0, res_sqm.stderr)
+        self.assertEqual(self.sb.uci_get('sqm.wan1.ark_margin_mode'), 'pct_10_15')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.download'), '720000')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.upload'), '680000')
+
+        self.sb.uci_set('sqm.wan1.download=0')
+        self.sb.uci_set('sqm.wan1.upload=0')
+        res_tog = self.sb.run_control('sqm-toggle', '1')
+        self.assertEqual(res_tog.returncode, 0, res_tog.stderr)
+        self.assertEqual(self.sb.uci_get('sqm.wan1.download'), '720000')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.upload'), '680000')
+
+        # 3) Modos malformados, fora da faixa 0..50 ou com zero a esquerda (octal) devem falhar
+        invalid_modes = [
+            'pct_51_10', 'pct_10_51', 'pct_08_10', 'pct_10_09',
+            'pct_10_', 'pct__10', 'pct_10_15_20', 'pct_abc_10', 'pct_-5_10'
+        ]
+        for bad in invalid_modes:
+            r_wan = self.sb.run_control(
+                'wan-save', 'iface=wan', 'mode=wan', 'device=eth1', 'proto=dhcp', 'metric=10',
+                'plan_dl=800000', 'plan_ul=800000', f'margin_mode={bad}'
+            )
+            self.assertEqual(r_wan.returncode, 2, f'wan-save deveria rejeitar {bad}')
+            r_sq = self.sb.run_control(
+                'sqm-save-v2',
+                f'plan=wan1|800000|800000|{bad}',
+                'wan=wan1|wan|pppoe-wan|1|720000|680000|ethernet|34|diffserv4 nat|besteffort nat ingress',
+                'guest_download=0',
+                'guest_upload=0'
+            )
+            self.assertEqual(r_sq.returncode, 2, f'sqm-save-v2 deveria rejeitar {bad}')
+
     def test_autorate_blackout_shield_93s_and_confirm_ticks(self):
         self.sb.uci_set('sqm.wan1=queue')
         self.sb.uci_set('sqm.wan1.enabled=1')

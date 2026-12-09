@@ -72,14 +72,34 @@ fi
 # Reaplica politicas persistidas pelo usuario (recursos desativados ou removidos) apos atualizacao
 [ -x /usr/sbin/equipe-dashboard-control ] && /usr/sbin/equipe-dashboard-control feature-enforce-policies >/dev/null 2>&1 || true
 
-# Define idioma padrao para Portugues do Brasil (PT-BR) se nao configurado
+# Define idioma padrao para PT-BR apenas na primeira instalacao sem idioma explicito,
+# preservando escolhas em luci.main.lang (Sistema -> Idioma) e migrando ez-setup-save legado.
 cur_lang="$(uci -q get equipe_dashboard.main.language 2>/dev/null || true)"
-if [ -z "$cur_lang" ] || [ "$cur_lang" = "auto" ]; then
-	uci -q set equipe_dashboard.main.language='pt-br'
-fi
 cur_luci_lang="$(uci -q get luci.main.lang 2>/dev/null || true)"
+if [ "$cur_luci_lang" = "pt_br" ] && [ "$cur_lang" != "pt-br" ]; then
+	setup_lang="$(uci -q get equipe_dashboard.setup.language 2>/dev/null || true)"
+	if [ "$setup_lang" = "$cur_lang" ] && { [ "$cur_lang" = "en" ] || [ "$cur_lang" = "es" ]; }; then
+		uci -q set "luci.main.lang=$cur_lang"
+		cur_luci_lang="$cur_lang"
+	fi
+fi
 if [ -z "$cur_luci_lang" ] || [ "$cur_luci_lang" = "auto" ]; then
-	uci -q set luci.main.lang='pt_br'
+	case "$cur_lang" in
+		en) uci -q set luci.main.lang='en' ;;
+		es) uci -q set luci.main.lang='es' ;;
+		*) uci -q set luci.main.lang='pt_br' ;;
+	esac
+else
+	case "$cur_luci_lang" in
+		en*|es*)
+			if [ "$cur_lang" = "pt-br" ] || [ "$cur_lang" = "auto" ]; then
+				uci -q delete equipe_dashboard.main.language 2>/dev/null || true
+			fi
+			;;
+	esac
+fi
+if [ "$cur_lang" = "auto" ]; then
+	uci -q delete equipe_dashboard.main.language 2>/dev/null || true
 fi
 uci commit equipe_dashboard 2>/dev/null || true
 uci commit luci 2>/dev/null || true

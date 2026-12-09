@@ -5,7 +5,7 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.36"
+ARK_ROUTER_VERSION="2.2.37"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
@@ -410,21 +410,25 @@ ark_ap_uplink_dev() {
 }
 
 ark_language() {
-	local lang="$(uci -q get equipe_dashboard.main.language || true)"
-	if [ -z "$lang" ] || [ "$lang" = "auto" ]; then
-		local luci_lang="$(uci -q get luci.main.lang || true)"
-		case "$luci_lang" in
+	local lang luci_lang mapped_luci sys_lang
+	lang="$(uci -q get equipe_dashboard.main.language 2>/dev/null || true)"
+	luci_lang="$(uci -q get luci.main.lang 2>/dev/null || true)"
+	mapped_luci=""
+	case "$luci_lang" in
+		en*) mapped_luci="en" ;;
+		es*) mapped_luci="es" ;;
+		pt*) mapped_luci="pt-br" ;;
+	esac
+	if [ -n "$mapped_luci" ]; then
+		if [ -z "$lang" ] || [ "$lang" = "auto" ] || [ "$lang" != "$mapped_luci" ]; then
+			lang="$mapped_luci"
+		fi
+	elif [ -z "$lang" ] || [ "$lang" = "auto" ]; then
+		sys_lang="${LANG:-${LC_ALL:-}}"
+		case "$sys_lang" in
 			en*) lang="en" ;;
 			es*) lang="es" ;;
-			pt*) lang="pt-br" ;;
-			*)
-				local sys_lang="${LANG:-${LC_ALL:-}}"
-				case "$sys_lang" in
-					en*) lang="en" ;;
-					es*) lang="es" ;;
-					*) lang="pt-br" ;;
-				esac
-				;;
+			*) lang="pt-br" ;;
 		esac
 	fi
 	[ -n "$lang" ] || lang="pt-br"
@@ -746,6 +750,7 @@ ark_check_post_upgrade_drift() {
 	fi
 	for rf in "${ARK_ROOT}/etc/config/luci.apk-new" "${ARK_ROOT}/etc/config/luci-opkg" \
 	          "${ARK_ROOT}/etc/config/uhttpd.apk-new" "${ARK_ROOT}/etc/config/uhttpd-opkg" \
+	          "${ARK_ROOT}/etc/config/dhcp.apk-new" "${ARK_ROOT}/etc/config/dhcp-opkg" \
 	          "${ARK_ROOT}/etc/init.d/adguardhome.apk-new" "${ARK_ROOT}/etc/init.d/adguardhome-opkg"; do
 		[ -f "$rf" ] && res_files="${res_files} $(basename "$rf")"
 	done
@@ -803,6 +808,9 @@ ark_post_upgrade_hygiene() {
 	done
 	for rf in "${ARK_ROOT}/etc/config/uhttpd.apk-new" "${ARK_ROOT}/etc/config/uhttpd-opkg"; do
 		[ -f "$rf" ] && [ -f "${ARK_ROOT}/etc/config/uhttpd" ] && rm -f "$rf" 2>/dev/null || true
+	done
+	for rf in "${ARK_ROOT}/etc/config/dhcp.apk-new" "${ARK_ROOT}/etc/config/dhcp-opkg"; do
+		[ -f "$rf" ] && [ -f "${ARK_ROOT}/etc/config/dhcp" ] && rm -f "$rf" 2>/dev/null || true
 	done
 	for rf in "${ARK_ROOT}/etc/init.d/adguardhome.apk-new" "${ARK_ROOT}/etc/init.d/adguardhome-opkg"; do
 		[ -f "$rf" ] && [ -f "${ARK_ROOT}/etc/init.d/adguardhome" ] && grep -q 'ARK Router Circuit Breaker' "${ARK_ROOT}/etc/init.d/adguardhome" 2>/dev/null && rm -f "$rf" 2>/dev/null || true
@@ -2886,6 +2894,8 @@ sync_adguard_ipv6() {
 	chmod 600 "$yaml" 2>/dev/null || true
 	if [ -z "${ARK_ROOT:-}" ] && [ -x /usr/bin/AdGuardHome ] && pgrep -f 'AdGuardHome' >/dev/null 2>&1 && [ "$(uci -q get equipe_perf.settings.adblock_enabled || echo 0)" = "1" ] && [ "$(uci -q get equipe_perf.settings.adguard_enabled || echo 0)" = "1" ]; then
 		if /usr/bin/AdGuardHome --config "$yaml" --check-config >/dev/null 2>&1; then
+			chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
+			chmod 600 "$yaml" 2>/dev/null || true
 			/etc/init.d/adguardhome reload >/dev/null 2>&1 || /etc/init.d/adguardhome restart >/dev/null 2>&1 || true
 		else
 			logger -t ark-adguard "Configuracao YAML do AdGuard corrompida ao sincronizar IPv6. Revertendo."

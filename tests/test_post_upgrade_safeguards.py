@@ -269,5 +269,32 @@ boot() {
         self.assertEqual(res_hyg.returncode, 0, res_hyg.stderr)
         self.assertEqual(self.sb.uci_get("upnpd.config.enabled"), "1")
 
+    def test_08_dhcp_apk_new_cleaned_while_third_party_preserved(self):
+        """Upgrade de dnsmasq gera /etc/config/dhcp.apk-new; higiene deve detectar e limpar sem tocar em terceiros."""
+        etc_cfg = os.path.join(self.root, "etc", "config")
+        os.makedirs(etc_cfg, exist_ok=True)
+        dhcp_cfg = os.path.join(etc_cfg, "dhcp")
+        with open(dhcp_cfg, "w") as f:
+            f.write("config dnsmasq\n\toption domainneeded '1'\n")
+        dhcp_res = os.path.join(etc_cfg, "dhcp.apk-new")
+        with open(dhcp_res, "w") as f:
+            f.write("# upstream default dhcp\n")
+        custom_res = os.path.join(etc_cfg, "custom_service.apk-new")
+        with open(custom_res, "w") as f:
+            f.write("# custom user package\n")
+
+        res_audit = self.sb.run_control("ark-doctor", "--json")
+        self.assertEqual(res_audit.returncode, 0)
+        data_audit = json.loads(res_audit.stdout)
+        check_audit = next(c for c in data_audit["checks"] if "Higiene Pós-Upgrade" in c["name"])
+        self.assertEqual(check_audit["status"], "WARN")
+        self.assertIn("dhcp.apk-new", check_audit["message"])
+
+        res_fix = self.sb.run_control("post-upgrade-hygiene")
+        self.assertEqual(res_fix.returncode, 0)
+        self.assertFalse(os.path.exists(dhcp_res), "dhcp.apk-new deveria ter sido removido")
+        self.assertTrue(os.path.exists(dhcp_cfg), "/etc/config/dhcp ativo deve ser preservado")
+        self.assertTrue(os.path.exists(custom_res), "custom_service.apk-new NAO pode ser apagado")
+
 if __name__ == "__main__":
     unittest.main()

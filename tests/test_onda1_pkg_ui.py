@@ -201,6 +201,21 @@ class TestOnda1PkgUi(unittest.TestCase):
         gz_total = sum(len(gzip.compress((base_dir / n).read_bytes(), compresslevel=6)) for n in names)
         self.assertLess(gz_total, 60 * 1024, f"Theme core gzip ({gz_total} B) exceeded 60 KiB budget")
 
+    def test_02b_cascade_css_supports_luci_ifacebox_descr(self):
+        """LuCI 26.339 (commit f47fdd4): .ifacebox-descr estilizada no tema ARK com truncamento seguro."""
+        css = (REPO / "root" / "www" / "luci-static" / "ark" / "cascade.css").read_text(encoding="utf-8")
+        m = re.search(r"\.ifacebox-descr\s*\{([^}]*)\}", css, re.S)
+        self.assertIsNotNone(m, "cascade.css precisa declarar .ifacebox-descr para compatibilidade com LuCI 26.339+")
+        body = m.group(1)
+        for decl in (
+            r"display\s*:\s*block",
+            r"overflow\s*:\s*hidden",
+            r"white-space\s*:\s*nowrap",
+            r"text-overflow\s*:\s*ellipsis",
+            r"min-width\s*:\s*0",
+        ):
+            self.assertRegex(body, decl, f".ifacebox-descr sem declaracao esperada: {decl}")
+
     def test_03_makefile_perms_and_noarch_starlink_policy(self):
         """L7-P0-02 & L7-P0-03 in Makefile."""
         mk = (REPO / "Makefile").read_text(encoding="utf-8")

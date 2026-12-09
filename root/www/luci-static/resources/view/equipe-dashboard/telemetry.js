@@ -18,22 +18,46 @@ function tmSafe(promise, fallback) {
 	return Promise.resolve(promise).catch(function() { return fallback; });
 }
 
+function _tLookup(dict, key) {
+	if (!dict || key == null || !Object.prototype.hasOwnProperty.call(dict, key)) return undefined;
+	const v = dict[key];
+	return (typeof v === 'string' && v) ? v : undefined;
+}
+
 function _t(text) {
+	const s = String(text == null ? '' : text);
 	const lang = (typeof window !== 'undefined' && window.dashboardLanguage) || 'pt-br';
-	if (lang === 'en' && typeof window !== 'undefined' && window.ARK_I18N_EN && window.ARK_I18N_EN[text]) {
-		return window.ARK_I18N_EN[text];
-	}
-	if (lang === 'es' && typeof window !== 'undefined' && window.ARK_I18N_ES && window.ARK_I18N_ES[text]) {
-		return window.ARK_I18N_ES[text];
-	}
-	return text;
+	if (lang === 'pt-br' || !s) return s;
+	const dict = (lang === 'en') ? (typeof window !== 'undefined' && window.ARK_I18N_EN) : (lang === 'es' ? (typeof window !== 'undefined' && window.ARK_I18N_ES) : null);
+	if (!dict) return s;
+
+	const leadMatch = s.match(/^\s*/);
+	const trailMatch = s.match(/\s*$/);
+	const lead = leadMatch ? leadMatch[0] : '';
+	const trail = trailMatch ? trailMatch[0] : '';
+	const trimmed = s.slice(lead.length, s.length - (trail ? trail.length : 0));
+	if (!trimmed) return s;
+
+	const iconMatch = trimmed.match(/^((?:[\uD800-\uDBFF][\uDC00-\uDFFF]|\uFE0F|[\u2000-\u3300]|\uD83C[\uDF00-\uDFFF]|\uD83D[\uDC00-\uDE4F]|\uD83E[\uDD00-\uDDFF]|[\u2600-\u27BF]|●|↓|↑)\s*)+/);
+	const iconPrefix = iconMatch ? iconMatch[0] : '';
+	const coreText = iconPrefix ? trimmed.slice(iconPrefix.length) : trimmed;
+	const normTrimmed = trimmed.replace(/\u2011/g, '-');
+	const normCore = coreText.replace(/\u2011/g, '-');
+
+	let hit;
+	if ((hit = _tLookup(dict, s))) return hit;
+	if ((hit = _tLookup(dict, trimmed))) return lead + hit + trail;
+	if ((hit = _tLookup(dict, normTrimmed))) return lead + hit + trail;
+	if (iconPrefix && (hit = _tLookup(dict, coreText))) return lead + iconPrefix + hit + trail;
+	if (iconPrefix && (hit = _tLookup(dict, normCore))) return lead + iconPrefix + hit + trail;
+	return s;
 }
 
 function tmLoadCss() {
 	if (typeof document === 'undefined') return;
 	const head = document.head || document.querySelector('head') || document.documentElement;
 	if (!head || document.querySelector('link[href*="equipe-dashboard/telemetry.css"]')) return;
-	const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : '2.2.36';
+	const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : '2.2.37';
 	const href = ((typeof L !== 'undefined' && L.resource) ? L.resource('view/equipe-dashboard/telemetry.css') : '/luci-static/resources/view/equipe-dashboard/telemetry.css') + '?v=' + ver;
 	const link = document.createElement('link');
 	link.rel = 'stylesheet';
@@ -52,7 +76,7 @@ function tmLoadLanguage(lang) {
 	if (typeof document === 'undefined') return Promise.resolve();
 	return new Promise(function(resolve) {
 		const s = document.createElement('script');
-		const ver = window.ARK_ASSET_REV || window.ARK_BUILD_VERSION || '2.2.36';
+		const ver = window.ARK_ASSET_REV || window.ARK_BUILD_VERSION || '2.2.37';
 		const srcBase = (typeof L !== 'undefined' && L.resource) ? L.resource('view/equipe-dashboard/i18n.' + normalized + '.js') : ('/luci-static/resources/view/equipe-dashboard/i18n.' + normalized + '.js');
 		s.type = 'text/javascript';
 		s.src = srcBase + '?v=' + ver;
@@ -512,8 +536,19 @@ return view.extend({
 			tmSafe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-processes-telemetry' ]), {})
 		]).then(function(res) {
 			const eqCfg = (res[6] && res[6].values) || {};
-			const cfgLang = (eqCfg.main && eqCfg.main.language) || (typeof document !== 'undefined' && (document.documentElement.lang || '').slice(0, 2)) || 'pt-br';
-			const normLang = cfgLang.indexOf('en') === 0 ? 'en' : (cfgLang.indexOf('es') === 0 ? 'es' : 'pt-br');
+			const rawCfgLang = (eqCfg.main && eqCfg.main.language) ? String(eqCfg.main.language).trim().toLowerCase().replace(/_/g, '-') : '';
+			const normCfgLang = (rawCfgLang && rawCfgLang !== 'auto')
+				? (rawCfgLang.indexOf('en') === 0 ? 'en' : (rawCfgLang.indexOf('es') === 0 ? 'es' : (rawCfgLang.indexOf('pt') === 0 ? 'pt-br' : '')))
+				: '';
+			let docLang = '';
+			if (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang) {
+				const rawDoc = String(document.documentElement.lang).trim().toLowerCase().replace(/_/g, '-');
+				if (rawDoc.indexOf('en') === 0) docLang = 'en';
+				else if (rawDoc.indexOf('es') === 0) docLang = 'es';
+				else if (rawDoc.indexOf('pt') === 0) docLang = 'pt-br';
+			}
+			const baseLang = normCfgLang || 'pt-br';
+			const normLang = (docLang && docLang !== baseLang) ? docLang : baseLang;
 			return tmLoadLanguage(normLang).then(function() {
 				let hwInfo = {};
 				try { hwInfo = JSON.parse((res[1] && res[1].stdout) || '{}'); } catch(e) {}
@@ -671,7 +706,7 @@ return view.extend({
 			this._dom.sensorCards = [];
 			const frag = document.createDocumentFragment();
 			sensors.forEach(function(s, idx) {
-				const sName = s.name || s.label || s.zone || 'Sensor';
+				const sName = s.name || s.label || s.zone || _t('Sensor');
 				const valEl = E('div', { class: 'ark-tm-sensor-val' }, [ (s.temp_c || 0) + ' °C' ]);
 				const metaEl = E('div', { class: 'ark-tm-sensor-meta' }, [ '' ]);
 				const card = E('div', { class: 'ark-tm-sensor' }, [

@@ -4,7 +4,7 @@
 # Never call exit at top-level or source /lib/functions.sh (fw4 poisons config()).
 
 ark_fw4_upnp_resync_hook() {
-	local lease_f="/var/run/miniupnpd.leases" now_ts=0 lock_d="/tmp/ark_fw4_upnp_resync.lock" old_ts=0
+	local lease_f="/var/run/miniupnpd.leases" now_ts=0 lock_d="${ARK_ROOT:-}/tmp/ark_fw4_upnp_resync.lock" old_ts=0
 	[ -x /etc/init.d/miniupnpd ] || return 0
 	pidof miniupnpd >/dev/null 2>&1 || return 0
 	command -v nft >/dev/null 2>&1 || return 0
@@ -29,8 +29,8 @@ ark_fw4_upnp_resync_hook() {
 	if mkdir "$lock_d" 2>/dev/null; then
 		printf '%s\n' "$now_ts" > "$lock_d/ts" 2>/dev/null || true
 		(
+			trap 'rm -rf "$lock_d" 2>/dev/null' EXIT
 			sleep 4
-			rm -rf "$lock_d" 2>/dev/null || true
 			if pidof miniupnpd >/dev/null 2>&1 && ! nft list chain inet fw4 upnp_prerouting 2>/dev/null | grep -q 'dnat'; then
 				/etc/init.d/miniupnpd restart >/dev/null 2>&1 || true
 			fi
@@ -71,9 +71,10 @@ ark_fw4_gaming_ports_resync_hook() {
 ark_fw4_doctor_auto_hook() {
 	# F0-P1-01: fw4 nunca invoca /etc/hotplug.d/firewall/*; acionar ark-doctor --auto de forma segura
 	# e nao-bloqueante no hook run_includes() sem jamais chamar exit ou config().
-	local doc_bin="/usr/sbin/ark-doctor" lock_d="/tmp/ark_fw4_doctor_auto.lock" now_ts=0 old_ts=0
+	local doc_bin="/usr/sbin/ark-doctor" tmp_dir="/tmp" lock_d="/tmp/ark_fw4_doctor_auto.lock" now_ts=0 old_ts=0 _w=0
 	if [ -n "${ARK_ROOT:-}" ]; then
 		doc_bin="${ARK_ROOT}/usr/sbin/ark-doctor"
+		tmp_dir="${ARK_ROOT}/tmp"
 		lock_d="${ARK_ROOT}/tmp/ark_fw4_doctor_auto.lock"
 	fi
 	[ -x "$doc_bin" ] || return 0
@@ -90,6 +91,12 @@ ark_fw4_doctor_auto_hook() {
 		printf '%s\n' "$now_ts" > "$lock_d/ts" 2>/dev/null || true
 		(
 			trap 'rm -rf "$lock_d" 2>/dev/null' EXIT
+			_w=0
+			while [ "$_w" -lt 10 ] && { [ -d "${tmp_dir}/ark_fw4_upnp_resync.lock" ] || [ -d "${tmp_dir}/ark_upnp_resync.lock" ]; }; do
+				sleep 1
+				_w=$((_w + 1))
+			done
+			[ "$_w" -gt 0 ] && sleep 1
 			"$doc_bin" --auto </dev/null >/dev/null 2>&1 || true
 		) </dev/null >/dev/null 2>&1 &
 	fi

@@ -99,7 +99,7 @@ const speedtestMethods = {
 			return ifc && ifc.up;
 		});
 
-		const statusPill = E('span', {class:'ex-pill standby'}, ['⏳ CONECTANDO']);
+		const statusPill = E('span', {class:'ex-pill standby'}, [_t('⏳ CONECTANDO')]);
 		const wanBadge = E('span', {
 			class:'ex-pill online',
 			style:'font-size:11px;font-weight:700;letter-spacing:0.5px;'
@@ -115,11 +115,11 @@ const speedtestMethods = {
 			}, this)
 		}, ['🔄 ' + _t('Trocar WAN')]) : null;
 
-		const clientInfo = E('span', {class:'ex-muted', style:'font-size:12px;'}, ['Identificando rota…']);
+		const clientInfo = E('span', {class:'ex-muted', style:'font-size:12px;'}, [_t('Identificando rota…')]);
 		
 		const speedNumber = E('span', {style:'font-size:64px;font-weight:850;font-family:monospace;letter-spacing:-1px;color:#3b82f6;line-height:1;'}, ['0']);
 		const speedUnit = E('span', {style:'font-size:20px;font-weight:700;color:#94a3b8;margin-left:6px;'}, ['Mbps']);
-		const phaseBadge = E('div', {style:'margin-top:6px;font-size:13px;font-weight:750;text-transform:uppercase;letter-spacing:1px;color:#10b981;'}, ['Conectando ao CDN Netflix']);
+		const phaseBadge = E('div', {style:'margin-top:6px;font-size:13px;font-weight:750;text-transform:uppercase;letter-spacing:1px;color:#10b981;'}, [_t('Conectando ao CDN Netflix')]);
 		
 		const pingVal = E('strong', {style:'font-size:20px;color:#fff;'}, ['—']);
 		const downVal = E('strong', {style:'font-size:20px;color:#3b82f6;'}, ['—']);
@@ -133,11 +133,11 @@ const speedtestMethods = {
 		const applySqmBtn = E('button', {class:'btn cbi-button cbi-button-action', style:'display:none;font-weight:700;', 'click': L.bind(function(){
 			ui.hideModal();
 			this.editSqmLimits(lastDown, lastUp, targetWan);
-		}, this)}, ['⚙️ Aplicar limites no SQM (' + targetWanLabel + ' -7%)']);
+		}, this)}, [_t('⚙️ Aplicar limites no SQM (%s -7%)').replace('%s', targetWanLabel)]);
 		
 		const restartBtn = E('button', {class:'btn cbi-button cbi-button-neutral', disabled:true, 'click': function(){
 			runEngine();
-		}}, ['🔄 Repetir Teste']);
+		}}, [_t('🔄 Repetir Teste')]);
 		
 		let activeAbort = null;
 		
@@ -150,9 +150,9 @@ const speedtestMethods = {
 			downVal.textContent = '…';
 			upVal.textContent = '…';
 			progressBar.style.width = '5%';
-			phaseBadge.textContent = 'Obtendo servidores Netflix OCA…';
+			phaseBadge.textContent = _t('Obtendo servidores Netflix OCA…');
 			statusPill.className = 'ex-pill standby';
-			statusPill.textContent = 'CONECTANDO';
+			statusPill.textContent = _t('CONECTANDO');
 			
 			const abortCtrl = new AbortController();
 			activeAbort = abortCtrl;
@@ -162,16 +162,16 @@ const speedtestMethods = {
 				let metaData = {};
 				try { metaData = JSON.parse(metaRes.stdout || '{}'); } catch(e) {}
 				const targets = (metaData.targets || []).map(function(t){ return t.url; });
-				if (!targets.length) throw new Error('Não foi possível obter servidores Netflix OCA no momento.');
+				if (!targets.length) throw new Error(_t('Não foi possível obter servidores Netflix OCA no momento.'));
 				
 				if (metaData.client) {
 					clientInfo.textContent = (metaData.client.ip || '') + ' (' + (metaData.client.asn ? 'AS' + metaData.client.asn : '') + (metaData.client.location && metaData.client.location.city ? ' • ' + metaData.client.location.city : '') + ')';
-					serverVal.textContent = 'Netflix CDN (' + (metaData.client.location && metaData.client.location.city ? metaData.client.location.city : 'Brasil') + ')';
+					serverVal.textContent = 'Netflix CDN (' + (metaData.client.location && metaData.client.location.city ? metaData.client.location.city : _t('Automático')) + ')';
 				}
 				
 				// 1. PING
-				phaseBadge.textContent = '1/3 • Medindo Latência e Jitter…';
-				statusPill.textContent = 'LATÊNCIA';
+				phaseBadge.textContent = _t('1/3 • Medindo Latência e Jitter…');
+				statusPill.textContent = _t('LATÊNCIA');
 				statusPill.className = 'ex-pill online';
 				progressBar.style.width = '15%';
 				
@@ -187,8 +187,8 @@ const speedtestMethods = {
 				progressBar.style.width = '25%';
 				
 				// 2. DOWNLOAD (Multi-stream 8-10 conexoes)
-				phaseBadge.textContent = '2/3 • Testando Download (Netflix OCA 800M)…';
-				statusPill.textContent = 'DOWNLOAD';
+				phaseBadge.textContent = _t('2/3 • Testando Download (Netflix OCA 800M)…');
+				statusPill.textContent = _t('DOWNLOAD');
 				statusPill.className = 'ex-pill online';
 				speedNumber.style.color = '#3b82f6';
 				
@@ -245,8 +245,8 @@ const speedtestMethods = {
 				progressBar.style.width = '60%';
 				
 				// 3. UPLOAD AUTOMATICO (Multi-stream POST)
-				phaseBadge.textContent = '3/3 • Testando Upload (Automático)…';
-				statusPill.textContent = 'UPLOAD';
+				phaseBadge.textContent = _t('3/3 • Testando Upload (Automático)…');
+				statusPill.textContent = _t('UPLOAD');
 				statusPill.className = 'ex-pill online';
 				speedNumber.style.color = '#a855f7';
 				
@@ -299,15 +299,15 @@ const speedtestMethods = {
 				lastUp = finalUpMbps;
 				window._lastSpeedtestResult = { down: finalDownMbps, up: finalUpMbps, ping: avgPing };
 
-				phaseBadge.textContent = '✅ Teste Completo Finalizado!';
+				phaseBadge.textContent = _t('✅ Teste Completo Finalizado!');
 				statusPill.className = 'ex-pill online';
-				statusPill.textContent = 'CONCLUÍDO';
+				statusPill.textContent = _t('CONCLUÍDO');
 				applySqmBtn.style.display = 'inline-block';
 			} catch(err) {
 				if (abortCtrl.signal.aborted) return;
-				phaseBadge.textContent = 'Falha no teste: ' + (err.message || String(err));
+				phaseBadge.textContent = _t('Falha no teste: %s').replace('%s', err.message || String(err));
 				statusPill.className = 'ex-pill offline';
-				statusPill.textContent = 'ERRO';
+				statusPill.textContent = _t('ERRO');
 			} finally {
 				restartBtn.removeAttribute('disabled');
 				restartBtn.disabled = false;
@@ -336,19 +336,19 @@ const speedtestMethods = {
 				progressWrap,
 				E('div', {style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:14px;text-align:left;'}, [
 					E('div', {style:'background:rgba(255,255,255,.04);border-radius:10px;padding:10px 12px;border:1px solid rgba(255,255,255,.06);'}, [
-						E('small', {class:'ex-muted', style:'display:block;font-size:11px;'}, ['⚡ Latência']),
+						E('small', {class:'ex-muted', style:'display:block;font-size:11px;'}, [_t('⚡ Latência')]),
 						pingVal
 					]),
 					E('div', {style:'background:rgba(255,255,255,.04);border-radius:10px;padding:10px 12px;border:1px solid rgba(255,255,255,.06);'}, [
-						E('small', {class:'ex-muted', style:'display:block;font-size:11px;'}, ['⬇️ Download']),
+						E('small', {class:'ex-muted', style:'display:block;font-size:11px;'}, [_t('⬇️ Download')]),
 						downVal
 					]),
 					E('div', {style:'background:rgba(255,255,255,.04);border-radius:10px;padding:10px 12px;border:1px solid rgba(255,255,255,.06);'}, [
-						E('small', {class:'ex-muted', style:'display:block;font-size:11px;'}, ['⬆️ Upload']),
+						E('small', {class:'ex-muted', style:'display:block;font-size:11px;'}, [_t('⬆️ Upload')]),
 						upVal
 					]),
 					E('div', {style:'background:rgba(255,255,255,.04);border-radius:10px;padding:10px 12px;border:1px solid rgba(255,255,255,.06);'}, [
-						E('small', {class:'ex-muted', style:'display:block;font-size:11px;'}, ['🏢 Servidor / ISP']),
+						E('small', {class:'ex-muted', style:'display:block;font-size:11px;'}, [_t('🏢 Servidor / ISP')]),
 						serverVal
 					])
 				]),
@@ -362,7 +362,7 @@ const speedtestMethods = {
 				E('button', {class:'btn cbi-button cbi-button-neutral', 'click': function(){
 					if (activeAbort) activeAbort.abort();
 					closeModal();
-				}}, ['Fechar'])
+				}}, [_t('Fechar')])
 			])
 		]);
 
@@ -389,9 +389,9 @@ const speedtestMethods = {
 
 	runSpeedtest: function(wan){
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedtest-start',wan]).then(L.bind(function(r){
-			if(r.code)throw new Error(r.stderr||'Falha ao iniciar o teste');
+			if(r.code)throw new Error(r.stderr||_t('Falha ao iniciar o teste'));
 			const n=document.getElementById('ex-speedtest-'+wan+'-result');
-			if(n)this.renderSpeedtestProgress(wan,5,'Preparando teste');
+			if(n)this.renderSpeedtestProgress(wan,5,_t('Preparando teste'));
 			this.pollSpeedtest(wan,0);
 		},this));
 	},
@@ -399,34 +399,34 @@ const speedtestMethods = {
 		const node=document.getElementById('ex-speedtest-'+wan+'-result');if(!node)return;
 		percent=Math.max(0,Math.min(99,Number(percent)||0));
 		node.replaceChildren(E('div',{class:'ex-speedtest-progress'},[
-			E('div',{class:'ex-speedtest-progress-head'},[E('strong',{},[percent+'%']),E('span',{},[message||'Teste em andamento…'])]),
+			E('div',{class:'ex-speedtest-progress-head'},[E('strong',{},[percent+'%']),E('span',{},[message||_t('Teste em andamento…')])]),
 			E('div',{class:'ex-speedtest-progress-bar'},[E('i',{style:'width:'+percent+'%'})]),
-			E('small',{class:'ex-muted'},['Não feche esta tela se quiser acompanhar o progresso. O teste continua no roteador.'])
+			E('small',{class:'ex-muted'},[_t('Não feche esta tela se quiser acompanhar o progresso. O teste continua no roteador.')])
 		]));
 	},
 	startSpeedtest: function(wan,label){
 		const sf=this.feature('speedify')||{}, speedifyOn=sf&&sf.state==='CONNECTED';
-		ui.showModal('Iniciar teste',[E('p',{},[label]),speedifyOn?E('p',{class:'alert-message warning'},['Speedify está conectado. Para calibrar WAN/SQM real, desconecte antes; caso contrário o teste pode medir o túnel ou uma rota alterada.']):'',E('p',{class:'alert-message warning'},['O teste faz uma medição completa e mais duas de upload. O SQM desta WAN será pausado e restaurado automaticamente. Durante o teste, o link ficará ocupado.']),E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){return this.runSpeedtest(wan).then(function(){ui.hideModal();}).catch(function(e){if(reloadAfterExpectedDisconnect(e,'Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…',4200))return;ui.addNotification(null,E('p',{},[e.message]));});},this)},['Iniciar teste'])])]);
+		ui.showModal(_t('Iniciar teste'),[E('p',{},[label]),speedifyOn?E('p',{class:'alert-message warning'},[_t('Speedify está conectado. Para calibrar WAN/SQM real, desconecte antes; caso contrário o teste pode medir o túnel ou uma rota alterada.')]):'',E('p',{class:'alert-message warning'},[_t('O teste faz uma medição completa e mais duas de upload. O SQM desta WAN será pausado e restaurado automaticamente. Durante o teste, o link ficará ocupado.')]),E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){return this.runSpeedtest(wan).then(function(){ui.hideModal();}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]));});},this)},[_t('Iniciar teste')])])]);
 	},
 	startConnectedSpeedtests: function(){
 		const data=this.currentData||{}, wans=[['wan','WAN1',!!iface(data.interfaces,'wan').up],['wan2','WAN2',!!iface(data.interfaces,'wan2').up]].filter(function(x){return x[2];}), sf=this.feature('speedify')||{}, speedifyOn=sf&&sf.state==='CONNECTED';
-		if(!wans.length){ui.addNotification(null,E('p',{},['Nenhuma WAN conectada para testar.']),'warning');return;}
-		ui.showModal('Testar WANs conectadas',[
-			E('p',{},['Serão testadas individualmente: '+wans.map(function(x){return x[1];}).join(' e ')+'.']),
-			speedifyOn?E('p',{class:'alert-message warning'},['Speedify está conectado. Para calibrar WAN/SQM real, desconecte antes de rodar os testes.']):'',
-			E('p',{class:'alert-message warning'},['Os testes rodam em paralelo visualmente, mas cada WAN é medida pela sua interface/IP. O link ficará ocupado durante a medição.']),
-			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
+		if(!wans.length){ui.addNotification(null,E('p',{},[_t('Nenhuma WAN conectada para testar.')]),'warning');return;}
+		ui.showModal(_t('Testar WANs conectadas'),[
+			E('p',{},[_t('Serão testadas individualmente: %s.').replace('%s', wans.map(function(x){return x[1];}).join(', '))]),
+			speedifyOn?E('p',{class:'alert-message warning'},[_t('Speedify está conectado. Para calibrar WAN/SQM real, desconecte antes de rodar os testes.')]):'',
+			E('p',{class:'alert-message warning'},[_t('Os testes rodam em paralelo visualmente, mas cada WAN é medida pela sua interface/IP. O link ficará ocupado durante a medição.')]),
+			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
 				ui.hideModal();
 				wans.forEach(L.bind(function(w){this.runSpeedtest(w[0]).catch(function(e){ui.addNotification(null,E('p',{},[w[1]+': '+e.message]),'danger');});},this));
-			},this)},['Iniciar testes'])])
+			},this)},[_t('Iniciar testes')])])
 		]);
 	},
 	pollSpeedtest: function(wan,attempt){
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedtest-status',wan]).then(L.bind(function(r){
 			const raw=String(r.stdout||'').trim(), parts=raw.split('|'), state=parts[0];
-			if(state==='done')return this.loadSpeedtestResult(wan).then(function(){ui.addNotification(null,E('p',{},['Teste concluído.']));});
-			if(state==='error'||attempt>300){ui.addNotification(null,E('p',{},['O teste não foi concluído. O SQM já foi restaurado.']));return;}
-			if(state==='running')this.renderSpeedtestProgress(wan,parts[1]||15,parts[2]||'Teste em andamento…');
+			if(state==='done')return this.loadSpeedtestResult(wan).then(function(){ui.addNotification(null,E('p',{},[_t('Teste concluído.')]));});
+			if(state==='error'||attempt>300){ui.addNotification(null,E('p',{},[_t('O teste não foi concluído. O SQM já foi restaurado.')]));return;}
+			if(state==='running')this.renderSpeedtestProgress(wan,parts[1]||15,parts[2]||_t('Teste em andamento…'));
 			window.setTimeout(L.bind(this.pollSpeedtest,this,wan,attempt+1),2000);
 		},this));
 	},
@@ -437,11 +437,11 @@ const speedtestMethods = {
 		const node=document.getElementById('ex-speedtest-'+wan+'-result');if(!node)return;const runs=(data.upload_runs_mbps||[]).map(function(v){return Number(v).toFixed(2)+' Mbps';}).join(' • '), suggestions=data.suggested_kbps||{};
 		const history=data.history||{}, avg=history.average||{}, items=history.items||[];
 		const blocks=[];
-		if(data.suggested_kbps)blocks.push(E('div',{class:'ex-speedtest-metrics'},[E('div',{},[E('span',{},['Medições de upload']),E('strong',{},[runs||'—'])]),E('div',{},[E('span',{},['Download medido']),E('strong',{},[Number(data.download_mbps||0).toFixed(2)+' Mbps'])]),E('div',{},[E('span',{},['Latência']),E('strong',{},[Number(data.latency_ms||0).toFixed(1)+' ms'])])]),E('div',{class:'ex-speedtest-suggestion'},[E('span',{},['Sugestão conservadora']),E('strong',{},[formatRate(Number(suggestions.conservative||0)*1000)]),E('div',{},[['conservative','Aplicar 85%'],['balanced','Aplicar 90%'],['aggressive','Aplicar 95%']].map(L.bind(function(item){return E('button',{class:'ex-mini-button','click':L.bind(this.applySpeedtestSuggestion,this,wan,suggestions[item[0]])},[item[1]]);},this))) ]));
-		if(items.length)blocks.push(E('div',{class:'ex-speedtest-history'},[E('strong',{},['Últimos '+items.length+' testes']),E('small',{class:'ex-muted'},['Média: ↓ '+Number(avg.download_mbps||0).toFixed(2)+' Mbps • ↑ '+formatRate(Number((avg.suggested_kbps||{}).balanced||0)*1000)+' • '+Number(avg.latency_ms||0).toFixed(1)+' ms']),E('div',{},items.map(function(it){return E('small',{},[(it.time||'').replace('T',' ').replace(/[+-][0-9]{4}$/,''),' • ↓ ',Number(it.download_mbps||0).toFixed(2),' Mbps • ↑ ',formatRate(Number(((it.suggested_kbps||{}).balanced)||0)*1000),' • ',Number(it.latency_ms||0).toFixed(1),' ms']);}))]));
-		node.replaceChildren.apply(node,blocks.length?blocks:[E('span',{class:'ex-muted'},['Sem resultado nesta sessão.'])]);translateTree(node);
+		if(data.suggested_kbps)blocks.push(E('div',{class:'ex-speedtest-metrics'},[E('div',{},[E('span',{},[_t('Medições de upload')]),E('strong',{},[runs||'—'])]),E('div',{},[E('span',{},[_t('Download medido')]),E('strong',{},[Number(data.download_mbps||0).toFixed(2)+' Mbps'])]),E('div',{},[E('span',{},[_t('Latência')]),E('strong',{},[Number(data.latency_ms||0).toFixed(1)+' ms'])])]),E('div',{class:'ex-speedtest-suggestion'},[E('span',{},[_t('Sugestão conservadora')]),E('strong',{},[formatRate(Number(suggestions.conservative||0)*1000)]),E('div',{},[['conservative',_t('Aplicar 85%')],['balanced',_t('Aplicar 90%')],['aggressive',_t('Aplicar 95%')]].map(L.bind(function(item){return E('button',{class:'ex-mini-button','click':L.bind(this.applySpeedtestSuggestion,this,wan,suggestions[item[0]])},[item[1]]);},this))) ]));
+		if(items.length)blocks.push(E('div',{class:'ex-speedtest-history'},[E('strong',{},[_t('Últimos %s testes').replace('%s', items.length)]),E('small',{class:'ex-muted'},[_t('Média: ↓ %s Mbps • ↑ %s • %s ms').replace('%s', Number(avg.download_mbps||0).toFixed(2)).replace('%s', formatRate(Number((avg.suggested_kbps||{}).balanced||0)*1000)).replace('%s', Number(avg.latency_ms||0).toFixed(1))]),E('div',{},items.map(function(it){return E('small',{},[(it.time||'').replace('T',' ').replace(/[+-][0-9]{4}$/,''),' • ↓ ',Number(it.download_mbps||0).toFixed(2),' Mbps • ↑ ',formatRate(Number(((it.suggested_kbps||{}).balanced)||0)*1000),' • ',Number(it.latency_ms||0).toFixed(1),' ms']);}))]));
+		node.replaceChildren.apply(node,blocks.length?blocks:[E('span',{class:'ex-muted'},[_t('Sem resultado nesta sessão.')])]);translateTree(node);
 	},
 	applySpeedtestSuggestion: function(wan,kbps){
-		kbps=Math.round(Number(kbps)||0);if(!kbps)return;ui.showModal('Aplicar sugestão ao SQM',[E('p',{},[(wan==='wan'?'WAN1':'WAN2')+': '+formatRate(kbps*1000)]),E('p',{class:'alert-message warning'},['O novo limite será salvo e o SQM será reiniciado.']),E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},['Cancelar']),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){return fs.exec('/usr/sbin/equipe-dashboard-control',['speedtest-apply',wan,String(kbps)]).then(L.bind(function(r){if(r.code)throw new Error(r.stderr||'Falha ao aplicar');this.triggerImmediateRefresh('Sugestão de velocidade aplicada ao SQM com sucesso!','info');},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,'Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…',4200))return;ui.addNotification(null,E('p',{},[e.message]));});},this)},['Aplicar'])])]);
+		kbps=Math.round(Number(kbps)||0);if(!kbps)return;ui.showModal(_t('Aplicar sugestão ao SQM'),[E('p',{},[(wan==='wan'?'WAN1':'WAN2')+': '+formatRate(kbps*1000)]),E('p',{class:'alert-message warning'},[_t('O novo limite será salvo e o SQM será reiniciado.')]),E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){return fs.exec('/usr/sbin/equipe-dashboard-control',['speedtest-apply',wan,String(kbps)]).then(L.bind(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao aplicar'));this.triggerImmediateRefresh(_t('Sugestão de velocidade aplicada ao SQM com sucesso!'),'info');},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]));});},this)},[_t('Aplicar')])])]);
 	}
 };

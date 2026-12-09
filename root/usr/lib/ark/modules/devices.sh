@@ -1367,15 +1367,22 @@ if idx_p == -1:
 eol_p = content.find('\n', idx_p)
 if eol_p == -1:
     eol_p = len(content)
-idx_log = content.find('\nlog:\n', idx_p)
-if idx_log == -1:
-    idx_log = content.find('\nlog:', idx_p)
-if idx_log == -1:
-    idx_log = len(content)
+idx_end = len(content)
+pos = eol_p + 1
+while pos < len(content):
+    nl = content.find('\n', pos)
+    line_end = len(content) if nl == -1 else nl
+    line_txt = content[pos:line_end]
+    if re.match(r'^[^\s#]|^  [^\s#-]', line_txt):
+        idx_end = pos
+        break
+    if nl == -1:
+        break
+    pos = nl + 1
 
 before = content[:idx_p] + '  persistent:'
-after = content[idx_log:]
-mid = content[eol_p:idx_log]
+after = content[idx_end:]
+mid = content[eol_p:idx_end]
 
 client_blocks = []
 current = []
@@ -1393,7 +1400,7 @@ mac_lc = mac.lower()
 name_lc = name.lower()
 for block in client_blocks:
     b_lc = block.lower()
-    if (block_has_exact_mac(block, mac_lc)) or (block_has_exact_ip(block, ip)) or (name_lc and ('name: \"' + name_lc + '\"' in b_lc or 'name: ' + name_lc + '\n' in b_lc)):
+    if (block_has_exact_mac(block, mac_lc)) or (block_has_exact_ip(block, ip)) or (name_lc and ('name: \"' + name_lc + '\"' in b_lc or 'name: ' + name_lc + '\n' in (b_lc + '\n'))):
         continue
     filtered_blocks.append(block)
 
@@ -1461,10 +1468,10 @@ if mode in ('custom', 'bypass'):
 
 if filtered_blocks:
     new_mid = '\n' + '\n'.join([b.strip('\n') for b in filtered_blocks]) + '\n'
-    new_content = before + new_mid + '\n' + after.lstrip('\n')
+    new_content = before + new_mid + after
 else:
     new_mid = ' []\n'
-    new_content = before + new_mid + after.lstrip('\n')
+    new_content = before + new_mid + after
 
 parent_dir = os.path.dirname(os.path.abspath(yaml_path))
 fd, tmp_path = tempfile.mkstemp(prefix='.ark_agh_', dir=parent_dir)
@@ -1506,26 +1513,35 @@ except Exception:
 		if (umask 077; ucode -e '
 			let fs = require("fs");
 			let mac = trim(ARGV[0] || ""), ip = trim(ARGV[1] || ""), raw_name = ARGV[2] || mac, mode = ARGV[3] || "default";
-			let name = trim(replace(raw_name, /[\x00-\x1f\x7f]/g, " ")) || mac;
+			let name = trim(replace(raw_name, /[[:cntrl:]]/g, " ")) || mac;
 			let p_block = (ARGV[4] == "1"), s_safe = (ARGV[5] == "1"), svcs_raw = ARGV[6] || "", ypath = ARGV[7];
 			let content = fs.readfile(ypath);
 			if (!content) exit(1);
 			let idx_p = index(content, "  persistent:");
 			if (idx_p < 0) exit(1);
-			let eol_p = index(content, "\n", idx_p);
-			if (eol_p < 0) eol_p = length(content);
-			let idx_log = index(content, "\nlog:", idx_p);
-			if (idx_log < 0) idx_log = length(content);
+			let rel_eol = index(substr(content, idx_p), "\n");
+			let eol_p = (rel_eol >= 0) ? (idx_p + rel_eol) : length(content);
+			let idx_end = length(content);
+			let pos = eol_p;
+			let first_l = true;
+			for (let rl in split(substr(content, eol_p), "\n")) {
+				if (first_l) { first_l = false; pos += length(rl) + 1; continue; }
+				if (match(rl, /^[^ \t\r#]/) || match(rl, /^  [^ \t\r#-]/)) {
+					idx_end = pos;
+					break;
+				}
+				pos += length(rl) + 1;
+			}
 			let before = substr(content, 0, idx_p) + "  persistent:";
-			let after = substr(content, idx_log);
-			let mid = substr(content, eol_p, idx_log - eol_p);
+			let after = substr(content, idx_end);
+			let mid = substr(content, eol_p, idx_end - eol_p);
 			let lines = split(mid, "\n");
 			let blocks = [], cur = [];
 			for (let l in lines) {
 				if (substr(l, 0, 6) == "    - ") {
 					if (length(cur) > 0) { push(blocks, join("\n", cur)); cur = []; }
 				}
-				if (length(cur) > 0 || substr(l, 0, 6) == "    - ") push(cur, l);
+				if (length(trim(l)) > 0 && (length(cur) > 0 || substr(l, 0, 6) == "    - ")) push(cur, l);
 			}
 			if (length(cur) > 0) push(blocks, join("\n", cur));
 			function blk_has_id(b, target) {
@@ -1542,7 +1558,7 @@ except Exception:
 			let kept = [];
 			for (let b in blocks) {
 				let bc = lc(b);
-				if (blk_has_id(bc, mac_lc) || blk_has_id(bc, ip) || (name_clean && index(bc, "name: \"" + name_clean + "\"") >= 0)) continue;
+				if (blk_has_id(bc, mac_lc) || blk_has_id(bc, ip) || (name_clean && (index(bc, "name: \"" + name_clean + "\"") >= 0 || index(bc + "\n", "name: " + name_clean + "\n") >= 0))) continue;
 				push(kept, b);
 			}
 			if (mode == "custom" || mode == "bypass") {
@@ -1561,7 +1577,7 @@ except Exception:
 				let sblk = length(s_ids) > 0 ? ("      blocked_services:\n        schedule:\n          time_zone: UTC\n        ids:\n" + join("\n", s_ids)) : "      blocked_services:\n        schedule:\n          time_zone: UTC\n        ids: []";
 				push(kept, "    - name: \"" + ne + "\"\n      ids:\n" + ids + "\n      use_global_settings: false\n      filtering_enabled: " + filt + "\n      parental_enabled: " + pb + "\n      safesearch_enabled: " + ss + "\n      safe_search:\n        enabled: " + ss + "\n        bing: " + ss + "\n        duckduckgo: " + ss + "\n        ecosia: " + ss + "\n        google: " + ss + "\n        pixabay: " + ss + "\n        yandex: " + ss + "\n        youtube: " + ss + "\n      use_global_blocked_services: false\n" + sblk);
 			}
-			let out = length(kept) > 0 ? (before + "\n" + join("\n", kept) + "\n\n" + ltrim(after, "\n")) : (before + " []\n" + ltrim(after, "\n"));
+			let out = length(kept) > 0 ? (before + "\n" + join("\n", kept) + "\n" + after) : (before + " []\n" + after);
 			fs.writefile(ypath, out);
 		' "$p_mac" "$p_ip" "$p_name" "$p_mode" "$p_block" "$p_safe" "$p_services" "$agh_yaml" 2>/dev/null); then
 			agh_updated=1

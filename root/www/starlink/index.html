@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
-<title>ARK Starlink · Alinhamento Simultâneo Multi-Antena</title>
+<title>ARK Starlink · Simultaneous Multi-Dish Alignment</title>
 <style>
 :root{
   color-scheme:dark;
@@ -356,26 +356,26 @@ svg .dots{fill:#475569}
   <header>
     <div>
       <h1>ARK Starlink</h1>
-      <p>Telemetria em tempo real & alinhamento simultâneo multi-antena · zero pausas de rota</p>
+      <p id="hdr-sub">Real-time telemetry &amp; simultaneous multi-dish alignment · zero route pauses</p>
     </div>
     <div class="badge-header">
-      <span>📡 Portas Dedicadas 9201 / 9202</span>
+      <span id="hdr-badge">📡 Dedicated Ports 9201 / 9202</span>
     </div>
   </header>
 
   <section class="panel">
-    <div id="loading" class="message">Detectando conexões Starlink e portas locais…</div>
+    <div id="loading" class="message">Detecting Starlink connections and local ports…</div>
     <div id="main-content" hidden>
       
       <div class="top-bar">
         <div id="mode-selector" class="mode-toggle-group">
-          <button id="mode-dual" class="mode-btn active" type="button">👥 Alinhamento Duplo Simultâneo</button>
-          <button id="mode-single" class="mode-btn" type="button">🎯 Antena Individual</button>
+          <button id="mode-dual" class="mode-btn active" type="button">👥 Dual Simultaneous Alignment</button>
+          <button id="mode-single" class="mode-btn" type="button">🎯 Single Dish</button>
         </div>
         <div class="actions">
-          <button id="btn-refresh" class="btn primary" type="button">🔄 Consultar Agora</button>
-          <button id="btn-live" class="btn" type="button">⚡ Ajuste ao Vivo (1 s)</button>
-          <button id="btn-stop" class="btn" type="button" disabled>⏹️ Parar Ajuste</button>
+          <button id="btn-refresh" class="btn primary" type="button">🔄 Query Now</button>
+          <button id="btn-live" class="btn" type="button">⚡ Live Alignment (1 s)</button>
+          <button id="btn-stop" class="btn" type="button" disabled>⏹️ Stop Live</button>
         </div>
       </div>
 
@@ -384,8 +384,8 @@ svg .dots{fill:#475569}
       <div id="dishes-container" class="dishes-grid dual"></div>
 
       <div class="port-direct-links">
-        <span>🔗 Acesso direto local:</span>
-        <span id="direct-links-list">Carregando portas…</span>
+        <span id="direct-links-lbl">🔗 Direct local access:</span>
+        <span id="direct-links-list">Loading ports…</span>
       </div>
 
     </div>
@@ -397,6 +397,170 @@ svg .dots{fill:#475569}
   'use strict';
   const api = '/cgi-bin/ark-starlink-telemetry';
   const q = s => document.querySelector(s);
+
+  const detectLang = () => {
+    let l = '';
+    try { l = new URLSearchParams(window.location.search).get('lang') || ''; } catch (e) {}
+    if (!l) {
+      try { l = localStorage.getItem('ark_lang') || ''; } catch (e) {}
+    }
+    if (!l) l = (navigator.language || (navigator.languages && navigator.languages[0]) || 'en');
+    l = String(l).toLowerCase();
+    return l.startsWith('pt') ? 'pt' : (l.startsWith('es') ? 'es' : 'en');
+  };
+  const LANG = detectLang();
+  const I18N = {
+    en: {
+      htmlLang: 'en',
+      title: 'ARK Starlink · Simultaneous Multi-Dish Alignment',
+      hdrSub: 'Real-time telemetry & simultaneous multi-dish alignment · zero route pauses',
+      hdrBadge: '📡 Dedicated Ports 9201 / 9202',
+      loading: 'Detecting Starlink connections and local ports…',
+      modeDual: '👥 Dual Simultaneous Alignment',
+      modeSingle: '🎯 Single Dish',
+      btnRefresh: '🔄 Query Now',
+      btnLive: '⚡ Live Alignment (1 s)',
+      btnStop: '⏹️ Stop Live',
+      directLbl: '🔗 Direct local access:',
+      loadingPorts: 'Loading ports…',
+      invalidResp: 'Invalid response',
+      port: 'Port',
+      primaryTitle: 'Active route on default port 9200 (Official Starlink App)',
+      primaryBadge: '🎯 PRIMARY ROUTE',
+      noIp: 'No IP',
+      appActive: '✓ Official App Active',
+      appUse: '🎯 Use in Official App (9200)',
+      waiting: 'WAITING',
+      obs: 'Obstruction',
+      lat: 'Latency',
+      gps: 'GPS Satellites',
+      upt: 'Uptime',
+      loss: 'Packet Loss',
+      eth: 'Ethernet',
+      azTitle: '1. Horizontal rotation (Azimuth)',
+      elTitle: '2. Vertical tilt (Elevation)',
+      waitTelem: 'Waiting for telemetry…',
+      noneSelected: 'No Starlink selected',
+      east: 'E', west: 'W', horizon: 'HORIZON', sky: 'SKY',
+      azOk: '✓ Aligned — do not rotate',
+      azTurn: (right, deg) => `Rotate ${right ? 'right' : 'left'} · ~${deg}°`,
+      curTarget: (cur, tgt) => `Current ${cur}° · target ${tgt}°`,
+      elOk: '✓ Aligned — do not tilt',
+      elTilt: (lower, deg) => `${lower ? 'Lower' : 'Raise'} the edge · ~${deg}°`,
+      aligned: 'ALIGNED',
+      adjust: 'ADJUST',
+      sats: 'satellites',
+      noResp: 'Dish did not respond on this port',
+      errRoute: 'Error activating Starlink route: ',
+      errNoWan: 'No active WAN interface found.',
+      errInit: 'Error initializing Starlink: '
+    },
+    es: {
+      htmlLang: 'es',
+      title: 'ARK Starlink · Alineación Simultánea Multi-Antena',
+      hdrSub: 'Telemetría en tiempo real y alineación simultánea multi-antena · cero pausas de ruta',
+      hdrBadge: '📡 Puertos Dedicados 9201 / 9202',
+      loading: 'Detectando conexiones Starlink y puertos locales…',
+      modeDual: '👥 Alineación Doble Simultánea',
+      modeSingle: '🎯 Antena Individual',
+      btnRefresh: '🔄 Consultar Ahora',
+      btnLive: '⚡ Ajuste en Vivo (1 s)',
+      btnStop: '⏹️ Detener Ajuste',
+      directLbl: '🔗 Acceso directo local:',
+      loadingPorts: 'Cargando puertos…',
+      invalidResp: 'Respuesta no válida',
+      port: 'Puerto',
+      primaryTitle: 'Ruta activa en el puerto predeterminado 9200 (App Oficial de Starlink)',
+      primaryBadge: '🎯 RUTA PRINCIPAL',
+      noIp: 'Sin IP',
+      appActive: '✓ App Oficial Activa',
+      appUse: '🎯 Usar en App Oficial (9200)',
+      waiting: 'ESPERANDO',
+      obs: 'Obstrucción',
+      lat: 'Latencia',
+      gps: 'Satélites GPS',
+      upt: 'Uptime',
+      loss: 'Pérdida',
+      eth: 'Ethernet',
+      azTitle: '1. Rotación horizontal (Azimut)',
+      elTitle: '2. Inclinación vertical (Elevación)',
+      waitTelem: 'Esperando telemetría…',
+      noneSelected: 'Ninguna Starlink seleccionada',
+      east: 'E', west: 'O', horizon: 'HORIZONTE', sky: 'CIELO',
+      azOk: '✓ Alineada — no girar',
+      azTurn: (right, deg) => `Gire a la ${right ? 'derecha' : 'izquierda'} · ~${deg}°`,
+      curTarget: (cur, tgt) => `Actual ${cur}° · objetivo ${tgt}°`,
+      elOk: '✓ Alineada — no inclinar',
+      elTilt: (lower, deg) => `${lower ? 'Baje' : 'Suba'} el borde · ~${deg}°`,
+      aligned: 'ALINEADA',
+      adjust: 'AJUSTAR',
+      sats: 'satélites',
+      noResp: 'La antena no respondió en este puerto',
+      errRoute: 'Error al activar ruta de Starlink: ',
+      errNoWan: 'No se encontró ninguna interfaz WAN activa.',
+      errInit: 'Error al inicializar Starlink: '
+    },
+    pt: {
+      htmlLang: 'pt-BR',
+      title: 'ARK Starlink · Alinhamento Simultâneo Multi-Antena',
+      hdrSub: 'Telemetria em tempo real & alinhamento simultâneo multi-antena · zero pausas de rota',
+      hdrBadge: '📡 Portas Dedicadas 9201 / 9202',
+      loading: 'Detectando conexões Starlink e portas locais…',
+      modeDual: '👥 Alinhamento Duplo Simultâneo',
+      modeSingle: '🎯 Antena Individual',
+      btnRefresh: '🔄 Consultar Agora',
+      btnLive: '⚡ Ajuste ao Vivo (1 s)',
+      btnStop: '⏹️ Parar Ajuste',
+      directLbl: '🔗 Acesso direto local:',
+      loadingPorts: 'Carregando portas…',
+      invalidResp: 'Resposta inválida',
+      port: 'Porta',
+      primaryTitle: 'Rota ativa na porta padrão 9200 (App Oficial da Starlink)',
+      primaryBadge: '🎯 ROTA PRINCIPAL',
+      noIp: 'Sem IP',
+      appActive: '✓ App Oficial Ativo',
+      appUse: '🎯 Usar no App Oficial (9200)',
+      waiting: 'AGUARDANDO',
+      obs: 'Obstrução',
+      lat: 'Latência',
+      gps: 'Satélites GPS',
+      upt: 'Uptime',
+      loss: 'Perda',
+      eth: 'Ethernet',
+      azTitle: '1. Rotação horizontal (Azimute)',
+      elTitle: '2. Inclinação vertical (Elevação)',
+      waitTelem: 'Aguardando telemetria…',
+      noneSelected: 'Nenhuma Starlink selecionada',
+      east: 'L', west: 'O', horizon: 'HORIZONTE', sky: 'CÉU',
+      azOk: '✓ Alinhada — não gire',
+      azTurn: (right, deg) => `Gire para a ${right ? 'direita' : 'esquerda'} · ~${deg}°`,
+      curTarget: (cur, tgt) => `Atual ${cur}° · alvo ${tgt}°`,
+      elOk: '✓ Alinhada — não incline',
+      elTilt: (lower, deg) => `${lower ? 'Abaixe' : 'Levante'} a borda · ~${deg}°`,
+      aligned: 'ALINHADA',
+      adjust: 'AJUSTAR',
+      sats: 'satélites',
+      noResp: 'Antena não respondeu nesta porta',
+      errRoute: 'Erro ao ativar rota da Starlink: ',
+      errNoWan: 'Nenhuma interface WAN ativa foi encontrada.',
+      errInit: 'Erro ao inicializar Starlink: '
+    }
+  };
+  const S = I18N[LANG] || I18N.en;
+
+  document.documentElement.lang = S.htmlLang;
+  document.title = S.title;
+  q('#hdr-sub').textContent = S.hdrSub;
+  q('#hdr-badge').textContent = S.hdrBadge;
+  q('#loading').textContent = S.loading;
+  q('#mode-dual').textContent = S.modeDual;
+  q('#mode-single').textContent = S.modeSingle;
+  q('#btn-refresh').textContent = S.btnRefresh;
+  q('#btn-live').textContent = S.btnLive;
+  q('#btn-stop').textContent = S.btnStop;
+  q('#direct-links-lbl').textContent = S.directLbl;
+  q('#direct-links-list').textContent = S.loadingPorts;
+
   let wans = [];
   let activeRouteWan = 'wan';
   let viewMode = 'dual'; // 'dual' or 'single'
@@ -418,7 +582,7 @@ svg .dots{fill:#475569}
 
   async function fetchJson(url) {
     const r = await fetch(url, { cache: 'no-store', credentials: 'omit' });
-    const d = await r.json().catch(() => ({ ok: false, error: 'Resposta inválida' }));
+    const d = await r.json().catch(() => ({ ok: false, error: S.invalidResp }));
     if (!r.ok || !d.ok) throw new Error(d.error || `HTTP ${r.status}`);
     return d;
   }
@@ -452,39 +616,39 @@ svg .dots{fill:#475569}
           <div class="dish-title">
             <strong>
               ${esc(w.label)}
-              <span class="dish-port-tag">Porta ${port}</span>
-              ${isAct ? '<span title="Rota ativa na porta padrão 9200 (App Oficial da Starlink)">🎯 ROTA PRINCIPAL</span>' : ''}
+              <span class="dish-port-tag">${esc(S.port)} ${port}</span>
+              ${isAct ? `<span title="${esc(S.primaryTitle)}">${esc(S.primaryBadge)}</span>` : ''}
             </strong>
-            <span class="dish-sub">${esc(w.ip || 'Sem IP')} · ${esc(w.device || '—')}</span>
+            <span class="dish-sub">${esc(w.ip || S.noIp)} · ${esc(w.device || '—')}</span>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
             <button class="app-route-btn ${isAct ? 'active' : ''}" onclick="window.setActiveRoute('${esc(w.name)}')">
-              ${isAct ? '✓ App Oficial Ativo' : '🎯 Usar no App Oficial (9200)'}
+              ${esc(isAct ? S.appActive : S.appUse)}
             </button>
-            <span class="pill wait" id="pill-${esc(w.name)}">AGUARDANDO</span>
+            <span class="pill wait" id="pill-${esc(w.name)}">${esc(S.waiting)}</span>
           </div>
         </div>
 
         <div class="metrics">
-          <div class="metric"><span>Obstrução</span><strong id="obs-${esc(w.name)}">—</strong></div>
-          <div class="metric"><span>Latência</span><strong id="lat-${esc(w.name)}">—</strong></div>
-          <div class="metric"><span>Satélites GPS</span><strong id="gps-${esc(w.name)}">—</strong></div>
-          <div class="metric"><span>Uptime</span><strong id="upt-${esc(w.name)}">—</strong></div>
-          <div class="metric"><span>Perda</span><strong id="loss-${esc(w.name)}">—</strong></div>
-          <div class="metric"><span>Ethernet</span><strong id="eth-${esc(w.name)}">—</strong></div>
+          <div class="metric"><span>${esc(S.obs)}</span><strong id="obs-${esc(w.name)}">—</strong></div>
+          <div class="metric"><span>${esc(S.lat)}</span><strong id="lat-${esc(w.name)}">—</strong></div>
+          <div class="metric"><span>${esc(S.gps)}</span><strong id="gps-${esc(w.name)}">—</strong></div>
+          <div class="metric"><span>${esc(S.upt)}</span><strong id="upt-${esc(w.name)}">—</strong></div>
+          <div class="metric"><span>${esc(S.loss)}</span><strong id="loss-${esc(w.name)}">—</strong></div>
+          <div class="metric"><span>${esc(S.eth)}</span><strong id="eth-${esc(w.name)}">—</strong></div>
         </div>
 
         <div class="dials">
           <div class="dial">
-            <h3>1. Rotação horizontal (Azimute)</h3>
+            <h3>${esc(S.azTitle)}</h3>
             <svg id="azdial-${esc(w.name)}" viewBox="0 0 200 200"></svg>
-            <em id="azhint-${esc(w.name)}">Aguardando telemetria…</em>
+            <em id="azhint-${esc(w.name)}">${esc(S.waitTelem)}</em>
             <small id="azval-${esc(w.name)}">—</small>
           </div>
           <div class="dial">
-            <h3>2. Inclinação vertical (Elevação)</h3>
+            <h3>${esc(S.elTitle)}</h3>
             <svg id="eldial-${esc(w.name)}" viewBox="0 0 200 200"></svg>
-            <em id="elhint-${esc(w.name)}">Aguardando telemetria…</em>
+            <em id="elhint-${esc(w.name)}">${esc(S.waitTelem)}</em>
             <small id="elval-${esc(w.name)}">—</small>
           </div>
         </div>
@@ -520,7 +684,7 @@ svg .dots{fill:#475569}
         tabs.style.display = 'none';
       }
       const targetWan = wans.find(w => w.name === singleSelectedWan) || wans[0];
-      grid.innerHTML = targetWan ? renderDishCardHtml(targetWan) : '<div class="message">Nenhuma Starlink selecionada</div>';
+      grid.innerHTML = targetWan ? renderDishCardHtml(targetWan) : `<div class="message">${esc(S.noneSelected)}</div>`;
     }
   }
 
@@ -544,7 +708,7 @@ svg .dots{fill:#475569}
     if (azSvg) {
       azSvg.innerHTML = `${dots}
         <path class="acceptable" d="${sector(100, 100, 75, azt, 20)}"/>
-        <text x="100" y="14">N</text><text x="187" y="104">L</text><text x="100" y="196">S</text><text x="13" y="104">O</text>
+        <text x="100" y="14">N</text><text x="187" y="104">${S.east}</text><text x="100" y="196">S</text><text x="13" y="104">${S.west}</text>
         <g transform="rotate(${az} 100 100)">
           <rect class="dish" x="82" y="77" width="36" height="46" rx="3"/>
           <line class="current" x1="100" y1="100" x2="100" y2="24"/>
@@ -553,11 +717,11 @@ svg .dots{fill:#475569}
     }
     const azHint = q(`#azhint-${wanName}`);
     if (azHint) {
-      azHint.textContent = azok ? '✓ Alinhada — não gire' : `Gire para a ${turn > 0 ? 'direita' : 'esquerda'} · ~${Math.round(Math.abs(turn))}°`;
+      azHint.textContent = azok ? S.azOk : S.azTurn(turn > 0, Math.round(Math.abs(turn)));
       azHint.style.color = azok ? 'var(--green)' : 'var(--yellow)';
     }
     const azVal = q(`#azval-${wanName}`);
-    if (azVal) azVal.textContent = `Atual ${azText}° · alvo ${aztText}°`;
+    if (azVal) azVal.textContent = S.curTarget(azText, aztText);
 
     // Elevation SVG
     let td = '';
@@ -569,7 +733,7 @@ svg .dots{fill:#475569}
     if (elSvg) {
       elSvg.innerHTML = `${td}
         <path class="acceptable" d="${sector(34, 166, 130, 90 - elt, 16)}"/>
-        <text x="36" y="193">HORIZONTE</text><text x="165" y="28">CÉU</text>
+        <text x="36" y="193">${S.horizon}</text><text x="165" y="28">${S.sky}</text>
         <line x1="8" y1="183" x2="80" y2="183" stroke="#64767e"/>
         <g transform="rotate(${-el} 34 166)"><line class="current" x1="34" y1="166" x2="166" y2="166"/></g>
         <g transform="rotate(${90 - el} 34 166)"><rect class="dish" x="0" y="159" width="68" height="14" rx="4"/></g>
@@ -577,21 +741,21 @@ svg .dots{fill:#475569}
     }
     const elHint = q(`#elhint-${wanName}`);
     if (elHint) {
-      elHint.textContent = elok ? '✓ Alinhada — não incline' : `${el > elt ? 'Abaixe' : 'Levante'} a borda · ~${Math.round(Math.abs(el - elt))}°`;
+      elHint.textContent = elok ? S.elOk : S.elTilt(el > elt, Math.round(Math.abs(el - elt)));
       elHint.style.color = elok ? 'var(--green)' : 'var(--yellow)';
     }
     const elVal = q(`#elval-${wanName}`);
-    if (elVal) elVal.textContent = `Atual ${el.toFixed(1)}° · alvo ${elt.toFixed(1)}°`;
+    if (elVal) elVal.textContent = S.curTarget(el.toFixed(1), elt.toFixed(1));
 
     // Status pill
     const pill = q(`#pill-${wanName}`);
     if (pill) {
       if (azok && elok) {
         pill.className = 'pill ok';
-        pill.textContent = 'ALINHADA';
+        pill.textContent = S.aligned;
       } else {
         pill.className = 'pill warn';
-        pill.textContent = 'AJUSTAR';
+        pill.textContent = S.adjust;
       }
     }
 
@@ -601,7 +765,7 @@ svg .dots{fill:#475569}
     const latEl = q(`#lat-${wanName}`);
     if (latEl) latEl.textContent = `${Number(d.latency_ms || 0).toFixed(0)} ms`;
     const gpsEl = q(`#gps-${wanName}`);
-    if (gpsEl) gpsEl.textContent = `${d.gps_sats || 0} satélites`;
+    if (gpsEl) gpsEl.textContent = `${d.gps_sats || 0} ${S.sats}`;
     const uptEl = q(`#upt-${wanName}`);
     if (uptEl) {
       const up = Number(d.uptime || 0);
@@ -624,7 +788,7 @@ svg .dots{fill:#475569}
         pill.textContent = 'OFFLINE';
       }
       const azHint = q(`#azhint-${wanName}`);
-      if (azHint) azHint.textContent = 'Antena não respondeu nesta porta';
+      if (azHint) azHint.textContent = S.noResp;
     }
   }
 
@@ -650,7 +814,7 @@ svg .dots{fill:#475569}
       const errBanner = q('#global-error') || document.createElement('div');
       errBanner.id = 'global-error';
       errBanner.style.cssText = 'margin:10px 0;padding:10px 14px;border-radius:8px;background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.4);color:#fca5a5;font-size:13px;';
-      errBanner.textContent = 'Erro ao ativar rota da Starlink: ' + e.message;
+      errBanner.textContent = S.errRoute + e.message;
       const host = q('.container') || document.body;
       if (!errBanner.parentNode) host.insertBefore(errBanner, host.firstChild);
     }
@@ -667,7 +831,7 @@ svg .dots{fill:#475569}
       const listData = await fetchJson(`${api}?action=list`);
       wans = listData.wans || [];
       activeRouteWan = listData.active_wan || (wans[0] && wans[0].name) || 'wan';
-      if (!wans.length) throw new Error('Nenhuma interface WAN ativa foi encontrada.');
+      if (!wans.length) throw new Error(S.errNoWan);
 
       singleSelectedWan = wans.find(w => w.name === activeRouteWan)?.name || wans[0].name;
       if (wans.length < 2) {
@@ -683,7 +847,7 @@ svg .dots{fill:#475569}
       renderLayout();
       queryAll(false);
     } catch (e) {
-      q('#loading').textContent = 'Erro ao inicializar Starlink: ' + e.message;
+      q('#loading').textContent = S.errInit + e.message;
       q('#loading').className = 'message error';
     }
   }

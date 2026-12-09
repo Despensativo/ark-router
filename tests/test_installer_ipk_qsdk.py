@@ -340,6 +340,67 @@ exit 0
         finally:
             sb.cleanup()
 
+    def test_05b_ezsetup_jffs2_16mb_headroom_stage_and_rollback(self):
+        """Roteador 16MB (/overlay < 3 MiB): move JS estaticos para RAM antes do apk add, limpa no sucesso e restaura na falha."""
+        sb = RouterSandbox()
+        try:
+            www_dir = Path(sb.temp_dir) / "www/luci-static/resources/view/equipe-dashboard"
+            www_dir.mkdir(parents=True, exist_ok=True)
+            for fname, body in (
+                ("overview.js", "/* old overview */"),
+                ("i18n.en.js", "/* old en */"),
+                ("i18n.es.js", "/* old es */"),
+            ):
+                (www_dir / fname).write_text(body, encoding="utf-8")
+
+            fake_apk = Path(sb.temp_dir) / "tmp/luci-app-ark-router-2.2.36.apk"
+            fake_apk.parent.mkdir(parents=True, exist_ok=True)
+            fake_apk.write_bytes(b"not-a-tar-valid-apk-header")
+
+            # Caso A: apk add so passa se overview.js ja tiver sido liberado antes da extracao; grava novo overview.js
+            apk_spy = Path(sb.bin_dir) / "apk"
+            apk_spy.write_text(
+                f"""#!/bin/sh
+if [ "$1" = "add" ]; then
+    [ -f "{www_dir}/overview.js" ] && {{ echo "No space left on device" >&2; exit 1; }}
+    printf '/* new overview 2.2.36 */' > "{www_dir}/overview.js"
+    printf '/* new en 2.2.36 */' > "{www_dir}/i18n.en.js"
+    printf '/* new es 2.2.36 */' > "{www_dir}/i18n.es.js"
+    exit 0
+fi
+exit 0
+""",
+                encoding="utf-8",
+            )
+            apk_spy.chmod(0o755)
+
+            r_ok = sb.run_sh(
+                f'export ARK_OVERLAY_AVAIL_KB_OVERRIDE=1400\n'
+                f'. "$ARK_LIB_DIR/common.sh"\n'
+                f'. "$ARK_LIB_DIR/modules/ezsetup.sh"\n'
+                f'ark_install_package_file "{fake_apk}" apk "luci-app-ark-router-2.2.36.apk"\n'
+            )
+            self.assertEqual(r_ok.returncode, 0, f"stdout:\n{r_ok.stdout}\nstderr:\n{r_ok.stderr}")
+            self.assertEqual((www_dir / "overview.js").read_text(encoding="utf-8"), "/* new overview 2.2.36 */")
+            self.assertFalse(list(Path(sb.temp_dir, "tmp").glob("ark-jffs2-bak.*")), "Backup temporario em /tmp nao foi limpo!")
+
+            # Caso B: apk add falha e contingencia falha (arquivo nao-tar) -> DEVE restaurar os 3 JS antigos intactos!
+            apk_spy.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            apk_spy.chmod(0o755)
+            r_fail = sb.run_sh(
+                f'export ARK_OVERLAY_AVAIL_KB_OVERRIDE=1400\n'
+                f'. "$ARK_LIB_DIR/common.sh"\n'
+                f'. "$ARK_LIB_DIR/modules/ezsetup.sh"\n'
+                f'ark_install_package_file "{fake_apk}" apk "luci-app-ark-router-2.2.36.apk"\n'
+            )
+            self.assertNotEqual(r_fail.returncode, 0, "Instalacao com apk invalido deveria falhar")
+            self.assertEqual((www_dir / "overview.js").read_text(encoding="utf-8"), "/* new overview 2.2.36 */")
+            self.assertEqual((www_dir / "i18n.en.js").read_text(encoding="utf-8"), "/* new en 2.2.36 */")
+            self.assertEqual((www_dir / "i18n.es.js").read_text(encoding="utf-8"), "/* new es 2.2.36 */")
+            self.assertFalse(list(Path(sb.temp_dir, "tmp").glob("ark-jffs2-bak.*")), "Backup temporario em /tmp vazou apos erro!")
+        finally:
+            sb.cleanup()
+
     def test_06_t7_documentation_accuracy_in_readmes_and_compatibility_matrix(self):
         for fname in ("README.md", "README.en.md", "README.es.md"):
             lines = (REPO / fname).read_text(encoding="utf-8").splitlines()

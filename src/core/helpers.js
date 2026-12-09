@@ -1,3 +1,4 @@
+var _t = (typeof _t === 'function') ? _t : function(s) { return typeof translateText === 'function' ? translateText(s) : s; };
 function iface(dump, name) {
 	if (!dump) return {};
 	if (Array.isArray(dump.interface)) return dump.interface.find(function(x) { return x && x.interface === name; }) || {};
@@ -172,24 +173,24 @@ function lanPortsFromNetwork(networkConfig, hardwareInfo) {
 	});
 }
 function portLabel(port, data) {
-	if (!port) return 'PORTA';
+	if (!port) return _t('PORTA');
 	if (data) {
 		const meta = getPortMeta(data, port);
-		if (meta && meta.label) return meta.label;
+		if (meta && meta.label) return _t(meta.label);
 	}
 	if (port === 'eth1.1') return 'LAN 1';
 	if (port === 'eth1.2') return 'LAN 2';
-	if (port === 'lan5' || port === 'port5' || port === 'wan' || port === 'eth0.2') return 'PORTA WAN';
-	if (port === 'eth1') return 'PORTA WAN (ETH1)';
+	if (port === 'lan5' || port === 'port5' || port === 'wan' || port === 'eth0.2') return _t('PORTA WAN');
+	if (port === 'eth1') return _t('PORTA WAN (ETH1)');
 	const m=String(port||'').match(/^lan([0-9]+)$/i);
 	if (m) return 'LAN '+m[1];
 	const pm=String(port||'').match(/^port([0-9]+)$/i);
-	if (pm) return 'Porta '+pm[1];
+	if (pm) return _t('Porta %s').replace('%s', pm[1]);
 	const sm=String(port||'').match(/^sfp([0-9]+)$/i);
 	if (sm) return 'SFP '+sm[1];
 	const um=String(port||'').match(/^usb([0-9]+)$/i);
 	if (um) return 'USB '+um[1];
-	return String(port||'porta').toUpperCase();
+	return String(port||_t('porta')).toUpperCase();
 }
 function portDomId(port) { return String(port||'port').replace(/[^A-Za-z0-9_-]/g,'_'); }
 function isCompanionOrVirtualIpv6Wan(name, cfg, live) {
@@ -351,16 +352,32 @@ function sqmWanProfiles(data) {
 }
 function arkParseSqmMargin(rawMode, hasPlan) {
 	const raw = String(rawMode || '').trim();
-	if (raw === 'custom') return { mode: 'custom', isManual: true, pct: 10 };
+	if (raw === 'custom') return { mode: 'custom', isManual: true, pct: 10, dlPct: 10, ulPct: 10, isSplit: false };
+	const mSplit = raw.match(/^pct_([0-9]{1,2})_([0-9]{1,2})$/);
+	if (mSplit) {
+		const dl = Math.max(0, Math.min(50, parseInt(mSplit[1], 10) || 0));
+		const ul = Math.max(0, Math.min(50, parseInt(mSplit[2], 10) || 0));
+		const split = dl !== ul;
+		return {
+			mode: split ? ('pct_' + dl + '_' + ul) : ('pct_' + dl),
+			isManual: false,
+			pct: dl,
+			dlPct: dl,
+			ulPct: ul,
+			isSplit: split
+		};
+	}
 	const mPct = raw.match(/^pct_([0-9]{1,2})$/);
 	if (mPct) {
 		const n = Math.max(0, Math.min(50, parseInt(mPct[1], 10) || 0));
-		return { mode: 'pct_' + n, isManual: false, pct: n };
+		return { mode: 'pct_' + n, isManual: false, pct: n, dlPct: n, ulPct: n, isSplit: false };
 	}
-	if (raw === 'exact') return { mode: 'pct_0', isManual: false, pct: 0 };
-	if (raw === 'auto') return { mode: 'pct_10', isManual: false, pct: 10 };
-	if (raw === 'conservative') return { mode: 'pct_15', isManual: false, pct: 15 };
-	return hasPlan ? { mode: 'pct_10', isManual: false, pct: 10 } : { mode: 'custom', isManual: true, pct: 10 };
+	if (raw === 'exact') return { mode: 'pct_0', isManual: false, pct: 0, dlPct: 0, ulPct: 0, isSplit: false };
+	if (raw === 'auto') return { mode: 'pct_10', isManual: false, pct: 10, dlPct: 10, ulPct: 10, isSplit: false };
+	if (raw === 'conservative') return { mode: 'pct_15', isManual: false, pct: 15, dlPct: 15, ulPct: 15, isSplit: false };
+	return hasPlan
+		? { mode: 'pct_10', isManual: false, pct: 10, dlPct: 10, ulPct: 10, isSplit: false }
+		: { mode: 'custom', isManual: true, pct: 10, dlPct: 10, ulPct: 10, isSplit: false };
 }
 function arkCalcSqmMarginMbps(planMbps, dir, mode) {
 	const val = Number(planMbps);
@@ -369,14 +386,22 @@ function arkCalcSqmMarginMbps(planMbps, dir, mode) {
 	const m = String(mode || 'pct_10').trim();
 	if (m === 'custom') return null;
 	let factor = 1;
-	const mPct = m.match(/^pct_([0-9]{1,2})$/);
-	if (mPct) {
-		const n = Math.max(0, Math.min(50, parseInt(mPct[1], 10) || 0));
+	const mSplit = m.match(/^pct_([0-9]{1,2})_([0-9]{1,2})$/);
+	if (mSplit) {
+		const dl = Math.max(0, Math.min(50, parseInt(mSplit[1], 10) || 0));
+		const ul = Math.max(0, Math.min(50, parseInt(mSplit[2], 10) || 0));
+		const n = (dir === 'upload') ? ul : dl;
 		factor = (100 - n) / 100;
-	} else if (m === 'conservative') {
-		factor = (dir === 'upload') ? 0.93 : 0.875;
-	} else if (m === 'auto') {
-		factor = (dir === 'upload') ? 0.93 : 0.90;
+	} else {
+		const mPct = m.match(/^pct_([0-9]{1,2})$/);
+		if (mPct) {
+			const n = Math.max(0, Math.min(50, parseInt(mPct[1], 10) || 0));
+			factor = (100 - n) / 100;
+		} else if (m === 'conservative') {
+			factor = (dir === 'upload') ? 0.93 : 0.875;
+		} else if (m === 'auto') {
+			factor = (dir === 'upload') ? 0.93 : 0.90;
+		}
 	}
 	return Math.round(val * factor * 10) / 10;
 }
@@ -393,7 +418,12 @@ function arkFormatSqmPlanDisplay(netSec, queue, compact) {
 		const dStr = planDl > 0 ? kbpsToMbpsInput(planDl) : '0';
 		const uStr = planUl > 0 ? kbpsToMbpsInput(planUl) : '0';
 		if (compact) return dStr + ' / ' + uStr + ' Mbps';
-		return '↓ ' + fmtKbps(planDl) + '  •  ↑ ' + fmtKbps(planUl) + (parsed.pct > 0 ? ('  •  -' + parsed.pct + '%') : '');
+		if (parsed.dlPct !== parsed.ulPct) {
+			const dlTag = parsed.dlPct > 0 ? (' (-' + parsed.dlPct + '%)') : ' (0%)';
+			const ulTag = parsed.ulPct > 0 ? (' (-' + parsed.ulPct + '%)') : ' (0%)';
+			return '↓ ' + fmtKbps(planDl) + (planDl > 0 ? dlTag : '') + '  •  ↑ ' + fmtKbps(planUl) + (planUl > 0 ? ulTag : '');
+		}
+		return '↓ ' + fmtKbps(planDl) + '  •  ↑ ' + fmtKbps(planUl) + (parsed.dlPct > 0 ? ('  •  -' + parsed.dlPct + '%') : '');
 	}
 	const qDl = Number((queue && queue.download) || 0);
 	const qUl = Number((queue && queue.upload) || 0);
@@ -411,15 +441,15 @@ const PING_TARGET_PRESETS = [
 		title: 'Cloudflare DNS',
 		shortLabel: '⚡ Cloudflare',
 		ip: '1.1.1.1',
-		desc: 'Rede Anycast global com centenas de PoPs mundiais e altíssima velocidade para CDN e web.',
-		badge: 'Recomendado'
+		get desc() { return _t('Rede Anycast global com centenas de PoPs mundiais e altíssima velocidade para CDN e web.'); },
+		get badge() { return _t('Recomendado'); }
 	},
 	{
 		id: 'google',
 		title: 'Google Public DNS',
 		shortLabel: '🌐 Google',
 		ip: '8.8.8.8',
-		desc: 'Serviço global do Google, padrão consagrado para testes de estabilidade e rotas internacionais.',
+		get desc() { return _t('Serviço global do Google, padrão consagrado para testes de estabilidade e rotas internacionais.'); },
 		badge: 'Global'
 	},
 	{
@@ -427,15 +457,15 @@ const PING_TARGET_PRESETS = [
 		title: 'Quad9 Security DNS',
 		shortLabel: '🛡️ Quad9',
 		ip: '9.9.9.9',
-		desc: 'Anycast seguro com bloqueio automático contra malwares, phishing e ameaças.',
-		badge: 'Segurança'
+		get desc() { return _t('Anycast seguro com bloqueio automático contra malwares, phishing e ameaças.'); },
+		get badge() { return _t('Segurança'); }
 	},
 	{
 		id: 'isp',
-		title: 'DNS da Operadora (Dinâmico)',
-		shortLabel: '📡 Operadora',
-		ip: 'dinâmico',
-		desc: 'Mede o tempo de resposta do primeiro salto até a infraestrutura do seu provedor de internet.',
+		get title() { return _t('DNS da Operadora (Dinâmico)'); },
+		get shortLabel() { return _t('📡 Operadora'); },
+		get ip() { return _t('dinâmico'); },
+		get desc() { return _t('Mede o tempo de resposta do primeiro salto até a infraestrutura do seu provedor de internet.'); },
 		badge: 'Local'
 	},
 	{
@@ -443,7 +473,7 @@ const PING_TARGET_PRESETS = [
 		title: 'Cloudflare DNS (IPv6)',
 		shortLabel: '⚡ Cloudflare v6',
 		ip: '2606:4700:4700::1111',
-		desc: 'Rede Anycast global da Cloudflare via IPv6 nativo com altíssima velocidade para CDN e web.',
+		get desc() { return _t('Rede Anycast global da Cloudflare via IPv6 nativo com altíssima velocidade para CDN e web.'); },
 		badge: 'IPv6'
 	},
 	{
@@ -451,7 +481,7 @@ const PING_TARGET_PRESETS = [
 		title: 'Google Public DNS (IPv6)',
 		shortLabel: '🌐 Google v6',
 		ip: '2001:4860:4860::8888',
-		desc: 'Serviço Anycast do Google via IPv6, padrão mundial para aferição de rotas de próxima geração.',
+		get desc() { return _t('Serviço Anycast do Google via IPv6, padrão mundial para aferição de rotas de próxima geração.'); },
 		badge: 'IPv6'
 	},
 	{
@@ -459,16 +489,16 @@ const PING_TARGET_PRESETS = [
 		title: 'Quad9 Security DNS (IPv6)',
 		shortLabel: '🛡️ Quad9 v6',
 		ip: '2620:fe::fe',
-		desc: 'Anycast seguro via IPv6 com proteção integrada contra malwares, phishing e ameaças.',
+		get desc() { return _t('Anycast seguro via IPv6 com proteção integrada contra malwares, phishing e ameaças.'); },
 		badge: 'IPv6'
 	},
 	{
 		id: 'custom',
-		title: 'Servidor Personalizado',
-		shortLabel: '✍️ Custom',
-		ip: 'personalizado',
-		desc: 'Insira qualquer IP ou domínio (IPv4 ou IPv6: 1.0.0.1, 2606:4700::1111, jogos ou VPNs).',
-		badge: 'Manual'
+		get title() { return _t('Servidor Personalizado'); },
+		get shortLabel() { return _t('✍️ Custom'); },
+		get ip() { return _t('personalizado'); },
+		get desc() { return _t('Insira qualquer IP ou domínio (IPv4 ou IPv6: 1.0.0.1, 2606:4700::1111, jogos ou VPNs).'); },
+		get badge() { return _t('Manual'); }
 	}
 ];
 function getPingTargetInfo(data) {
@@ -508,7 +538,7 @@ function getPingTargetInfo(data) {
 function getPingTargetShortLabel(target, customIp) {
 	if (target === 'custom') {
 		const clean = (customIp || '').trim();
-		return clean ? ('✍️ ' + clean) : '✍️ Custom';
+		return clean ? ('✍️ ' + clean) : _t('✍️ Custom');
 	}
 	const p = PING_TARGET_PRESETS.find(function(item) { return item.id === target; });
 	return p ? p.shortLabel : '⚡ Cloudflare';
@@ -571,13 +601,13 @@ function wanDns(i) {
 }
 function wanProtoLabel(i, cfg) {
 	const proto=String((i&&i.proto)||(cfg&&cfg.proto)||'').toLowerCase();
-	const labels={dhcp:'DHCP automático',pppoe:'PPPoE',static:'IP fixo / estático',qmi:'Modem móvel (QMI)',mbim:'Modem móvel (MBIM)',ncm:'Modem móvel (NCM)',wwan:'Wi-Fi como internet',none:'Desativada'};
+	const labels={dhcp:_t('DHCP automático'),pppoe:'PPPoE',static:_t('IP fixo / estático'),qmi:_t('Modem móvel (QMI)'),mbim:_t('Modem móvel (MBIM)'),ncm:_t('Modem móvel (NCM)'),wwan:_t('Wi-Fi como internet'),none:_t('Desativada')};
 	return labels[proto]||proto.toUpperCase()||'—';
 }
 function metricCard(icon, label, valueId, hintId, color) {
 	return E('div', { 'class': 'ex-card ex-metric', 'style': '--accent:' + color }, [
 		E('div', { 'class': 'ex-metric-icon' }, [ icon ]),
-		E('div', { 'class': 'ex-metric-copy' }, [ E('span', { 'class': 'ex-label' }, [ label ]), E('strong', { 'id': valueId, 'class': 'ex-value' }, [ '—' ]), E('small', { 'id': hintId, 'class': 'ex-muted' }, [ 'aguardando leitura' ]) ])
+		E('div', { 'class': 'ex-metric-copy' }, [ E('span', { 'class': 'ex-label' }, [ label ]), E('strong', { 'id': valueId, 'class': 'ex-value' }, [ '—' ]), E('small', { 'id': hintId, 'class': 'ex-muted' }, [ _t('aguardando leitura') ]) ])
 	]);
 }
 function assocMap(groups) {
@@ -899,7 +929,7 @@ function getWifiRuntimeState(cfg, wirelessConfig, wirelessStatus) {
 	if (!statusKeys.length) {
 		return {
 			state: isUciDisabled ? 'disabled' : 'active',
-			label: isUciDisabled ? 'DESLIGADA' : 'ATIVA',
+			label: isUciDisabled ? _t('DESLIGADA') : _t('ATIVA'),
 			pillClass: isUciDisabled ? 'standby' : 'online',
 			checked: !isUciDisabled
 		};
@@ -932,7 +962,7 @@ function getWifiRuntimeState(cfg, wirelessConfig, wirelessStatus) {
 	if (driverFailed) {
 		return {
 			state: 'error',
-			label: 'ERRO NO DRIVER',
+			label: _t('ERRO NO DRIVER'),
 			pillClass: 'offline',
 			checked: false,
 			error: true
@@ -942,7 +972,7 @@ function getWifiRuntimeState(cfg, wirelessConfig, wirelessStatus) {
 	if (isUciDisabled) {
 		return {
 			state: 'disabled',
-			label: 'DESLIGADA',
+			label: _t('DESLIGADA'),
 			pillClass: 'standby',
 			checked: false
 		};
@@ -951,7 +981,7 @@ function getWifiRuntimeState(cfg, wirelessConfig, wirelessStatus) {
 	if (anyIfaceUp || (anyRadioUp && !driverFailed)) {
 		return {
 			state: 'active',
-			label: 'ATIVA',
+			label: _t('ATIVA'),
 			pillClass: 'online',
 			checked: true
 		};
@@ -959,7 +989,7 @@ function getWifiRuntimeState(cfg, wirelessConfig, wirelessStatus) {
 
 	return {
 		state: 'starting',
-		label: 'INICIANDO (DFS / RADAR)',
+		label: _t('INICIANDO (DFS / RADAR)'),
 		pillClass: 'standby',
 		checked: true
 	};
@@ -1157,46 +1187,48 @@ function describeBandWidthRuntime(band, radioUci, iwInfoObj, liveState) {
 	let modalBadgeText = '';
 
 	if (air.active) {
-		const chInfo = 'Canal ' + air.channel + (air.center1 && air.center1 !== air.channel ? ', Centro ' + air.center1 : '');
+		const chInfo = (air.center1 && air.center1 !== air.channel)
+			? _t('Canal %s, Centro %s').replace('%s', String(air.channel)).replace('%s', String(air.center1))
+			: _t('Canal %s').replace('%s', String(air.channel));
 		if (band === '2g') {
 			if (air.widthMhz === '40' && noscanActive) {
-				cardModeText = air.htmode + ' (40 MHz no ar • noscan=1)';
+				cardModeText = _t('%s (40 MHz no ar • noscan=1)').replace('%s', air.htmode);
 				modalBadgeClass = 'success';
-				modalBadgeText = '📡 Largura real negociada no ar: 40 MHz (' + air.htmode + ' • ' + chInfo + ') — Trava noscan=1 confirmada no UCI e ativa no rádio.';
+				modalBadgeText = _t('📡 Largura real negociada no ar: 40 MHz (%s • %s) — Trava noscan=1 confirmada no UCI e ativa no rádio.').replace('%s', air.htmode).replace('%s', chInfo);
 			} else if (air.widthMhz === '40' && !noscanActive) {
-				cardModeText = air.htmode + ' (40 MHz no ar • auto s/ noscan)';
+				cardModeText = _t('%s (40 MHz no ar • auto s/ noscan)').replace('%s', air.htmode);
 				modalBadgeClass = 'info';
-				modalBadgeText = '📡 Largura real negociada no ar: 40 MHz (' + air.htmode + ' • ' + chInfo + ') — Operando em 20/40 MHz Automático (sem trava noscan=1 no UCI; pode recuar para 20 MHz se surgir interferência).';
+				modalBadgeText = _t('📡 Largura real negociada no ar: 40 MHz (%s • %s) — Operando em 20/40 MHz Automático (sem trava noscan=1 no UCI; pode recuar para 20 MHz se surgir interferência).').replace('%s', air.htmode).replace('%s', chInfo);
 			} else if (air.widthMhz === '20' && uciWidth === '40' && !noscanActive) {
-				cardModeText = air.htmode + ' (20 MHz no ar • recuo OBSS)';
+				cardModeText = _t('%s (20 MHz no ar • recuo OBSS)').replace('%s', air.htmode);
 				modalBadgeClass = 'info';
-				modalBadgeText = '📡 Largura real negociada no ar: 20 MHz (' + air.htmode + ' • ' + chInfo + ') — UCI em ' + uciHt + ' Automático (sem noscan=1); o rádio recuou sozinho para 20 MHz por coexistência com redes vizinhas.';
+				modalBadgeText = _t('📡 Largura real negociada no ar: 20 MHz (%s • %s) — UCI em %s Automático (sem noscan=1); o rádio recuou sozinho para 20 MHz por coexistência com redes vizinhas.').replace('%s', air.htmode).replace('%s', chInfo).replace('%s', uciHt);
 			} else if (air.widthMhz === '20' && uciWidth === '40' && noscanActive) {
-				cardModeText = air.htmode + ' (20 MHz no ar • limitado pelo driver)';
+				cardModeText = _t('%s (20 MHz no ar • limitado pelo driver)').replace('%s', air.htmode);
 				modalBadgeClass = 'warning';
-				modalBadgeText = '⚠️ Largura real negociada no ar: 20 MHz (' + air.htmode + ' • ' + chInfo + ') — Apesar de ' + uciHt + ' + noscan=1 no UCI, o driver ou domínio regulatório limitou a portadora a 20 MHz.';
+				modalBadgeText = _t('⚠️ Largura real negociada no ar: 20 MHz (%s • %s) — Apesar de %s + noscan=1 no UCI, o driver ou domínio regulatório limitou a portadora a 20 MHz.').replace('%s', air.htmode).replace('%s', chInfo).replace('%s', uciHt);
 			} else {
-				cardModeText = air.htmode + ' (20 MHz no ar)';
+				cardModeText = _t('%s (20 MHz no ar)').replace('%s', air.htmode);
 				modalBadgeClass = 'success';
-				modalBadgeText = '📡 Largura real negociada no ar: 20 MHz (' + air.htmode + ' • ' + chInfo + ') — Sincronizado com o UCI.';
+				modalBadgeText = _t('📡 Largura real negociada no ar: 20 MHz (%s • %s) — Sincronizado com o UCI.').replace('%s', air.htmode).replace('%s', chInfo);
 			}
 		} else {
 			if (uciWidth && air.widthMhz !== uciWidth) {
-				cardModeText = air.htmode + ' (' + air.widthMhz + ' MHz no ar • UCI ' + uciHt + ')';
+				cardModeText = _t('%s (%s MHz no ar • UCI %s)').replace('%s', air.htmode).replace('%s', air.widthMhz).replace('%s', uciHt);
 				modalBadgeClass = 'warning';
-				modalBadgeText = '📡 Largura real negociada no ar: ' + air.widthMhz + ' MHz (' + air.htmode + ' • ' + chInfo + ') — Configurado como ' + uciHt + ' no UCI, mas operando em ' + air.widthMhz + ' MHz no ar (ajuste automático de canal/DFS/hardware).';
+				modalBadgeText = _t('📡 Largura real negociada no ar: %s MHz (%s • %s) — Configurado como %s no UCI, mas operando em %s MHz no ar (ajuste automático de canal/DFS/hardware).').replace('%s', air.widthMhz).replace('%s', air.htmode).replace('%s', chInfo).replace('%s', uciHt).replace('%s', air.widthMhz);
 			} else {
-				cardModeText = air.htmode + ' (' + air.widthMhz + ' MHz no ar)';
+				cardModeText = _t('%s (%s MHz no ar)').replace('%s', air.htmode).replace('%s', air.widthMhz);
 				modalBadgeClass = 'success';
-				modalBadgeText = '📡 Largura real negociada no ar: ' + air.widthMhz + ' MHz (' + air.htmode + ' • ' + chInfo + ') — Sincronizado com o UCI.';
+				modalBadgeText = _t('📡 Largura real negociada no ar: %s MHz (%s • %s) — Sincronizado com o UCI.').replace('%s', air.widthMhz).replace('%s', air.htmode).replace('%s', chInfo);
 			}
 		}
 	} else if (liveState && liveState.pending) {
 		modalBadgeClass = 'info';
-		modalBadgeText = '⏳ Rádio iniciando ou em escuta regulatória (DFS/CAC) — largura real no ar aguardando ativação da portadora (UCI: ' + (uciHt || 'padrão') + ').';
+		modalBadgeText = _t('⏳ Rádio iniciando ou em escuta regulatória (DFS/CAC) — largura real no ar aguardando ativação da portadora (UCI: %s).').replace('%s', uciHt || _t('padrão'));
 	} else {
 		modalBadgeClass = 'info';
-		modalBadgeText = 'ℹ️ Largura real no ar indisponível no momento (rádio desligado ou sem portadora ativa • UCI: ' + (uciHt || 'padrão') + ').';
+		modalBadgeText = _t('ℹ️ Largura real no ar indisponível no momento (rádio desligado ou sem portadora ativa • UCI: %s).').replace('%s', uciHt || _t('padrão'));
 	}
 
 	return {
@@ -1211,7 +1243,7 @@ function describeBandWidthRuntime(band, radioUci, iwInfoObj, liveState) {
 	};
 }
 function speedifyModeLabel(mode) {
-	return ({ speed: 'Velocidade', streaming: 'Streaming', redundant: 'Redundante' })[mode] || mode || '—';
+	return ({ speed: _t('Velocidade'), streaming: 'Streaming', redundant: _t('Redundante') })[mode] || mode || '—';
 }
 function trafficMap(report) {
 	const out = {}, cols = {};
@@ -1441,25 +1473,27 @@ function setupCardAccordion(options) {
 	let isExpanded = stateInfo.isExpanded;
 	let hasSavedState = stateInfo.hasUserPreference;
 
-	const labelRecolher = (typeof _t === 'function' ? _t('Recolher painel') : 'Recolher painel');
-	const labelExpandir = (typeof _t === 'function' ? _t('Expandir painel') : 'Expandir painel');
-	const textRecolher = (typeof _t === 'function' ? _t('Recolher ▴') : 'Recolher ▴');
-	const textExpandir = (typeof _t === 'function' ? _t('Expandir ▾') : 'Expandir ▾');
+	const getAccordionAriaLabel = function(exp) {
+		return exp ? _t('Recolher painel') : _t('Expandir painel');
+	};
+	const getAccordionBtnText = function(exp) {
+		return exp ? _t('Recolher ▴') : _t('Expandir ▾');
+	};
 
 	const expandBtn = E('button', {
 		class: 'ex-mini-button ex-accordion-toggle-btn',
 		type: 'button',
 		'aria-expanded': isExpanded ? 'true' : 'false',
-		'aria-label': isExpanded ? labelRecolher : labelExpandir
-	}, [isExpanded ? textRecolher : textExpandir]);
+		'aria-label': getAccordionAriaLabel(isExpanded)
+	}, [getAccordionBtnText(isExpanded)]);
 
 	function applyState(expanded, userInitiated) {
 		isExpanded = !!expanded;
 		if (expandBtn) {
-			expandBtn.textContent = isExpanded ? textRecolher : textExpandir;
+			expandBtn.textContent = getAccordionBtnText(isExpanded);
 			if (typeof expandBtn.setAttribute === 'function') {
 				expandBtn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
-				expandBtn.setAttribute('aria-label', isExpanded ? labelRecolher : labelExpandir);
+				expandBtn.setAttribute('aria-label', getAccordionAriaLabel(isExpanded));
 			}
 		}
 
@@ -1535,8 +1569,8 @@ function withButtonFeedback(button, actionFn, options) {
 	if (!button || button.disabled) return Promise.resolve();
 	options = options || {};
 	const origHtml = button.innerHTML;
-	const loadingText = options.loadingText || (button.textContent.trim() + '…');
-	const successText = options.successText || '✓ ' + (options.doneText || 'Concluído');
+	const loadingText = options.loadingText ? _t(options.loadingText) : (button.textContent.trim() + '…');
+	const successText = options.successText ? _t(options.successText) : '✓ ' + _t(options.doneText || 'Concluído');
 
 	button.disabled = true;
 	button.classList.add('is-busy');
@@ -1549,7 +1583,7 @@ function withButtonFeedback(button, actionFn, options) {
 			button.classList.add('is-success');
 			button.innerHTML = successText;
 			if (options.successToast) {
-				ui.addNotification(null, E('p', {}, [options.successToast]), 'info');
+				ui.addNotification(null, E('p', {}, [_t(options.successToast)]), 'info');
 			}
 			window.setTimeout(function() {
 				button.classList.remove('is-success');
@@ -1562,8 +1596,8 @@ function withButtonFeedback(button, actionFn, options) {
 		.catch(function(err) {
 			button.classList.remove('is-busy');
 			button.classList.add('is-error');
-			button.innerHTML = '❌ ' + (options.errorText || 'Erro');
-			const msg = (err && (err.message || err.stderr)) || 'Falha ao executar operação';
+			button.innerHTML = '❌ ' + _t(options.errorText || 'Erro');
+			const msg = (err && (err.message || err.stderr)) ? _t(err.message || err.stderr) : _t('Falha ao executar operação');
 			ui.addNotification(null, E('p', {}, [msg]), 'danger');
 			window.setTimeout(function() {
 				button.classList.remove('is-error');

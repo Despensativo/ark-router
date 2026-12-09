@@ -30,8 +30,8 @@ fi
 if mkdir "$_lock_dir" 2>/dev/null; then
 	date +%s > "$_lock_dir/ts" 2>/dev/null || true
 	(
+		trap 'rm -rf "$_lock_dir" 2>/dev/null' EXIT
 		sleep 4
-		rm -rf "$_lock_dir" 2>/dev/null || true
 		if [ "$(uci -q get upnpd.config.enabled 2>/dev/null || echo 0)" = "1" ]; then
 			/etc/init.d/miniupnpd restart >/dev/null 2>&1 || true
 		fi

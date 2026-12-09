@@ -319,6 +319,85 @@ exit 0
         self.assertNotIn('umount "$dev" 2>/dev/null || true', st_txt, "checkfs nao pode rodar fsck se umount falhar")
         self.assertNotIn('dd if=/dev/zero of="$tf" bs=1M count=32 conv=fsync >/dev/null 2>&1 || true', st_txt)
 
+    def test_10_device_apply_parental_adguard_v1_alphabetical_yaml(self):
+        """AdGuard Home 1.0.1 (schema_version: 35) ordena chaves alfabeticamente (persistent -> runtime_sources -> dhcp -> dns -> ... -> log)."""
+        import yaml
+
+        agh_dir = self.root / "etc/adguardhome"
+        agh_dir.mkdir(parents=True, exist_ok=True)
+        agh_yaml = agh_dir / "adguardhome.yaml"
+        agh_yaml.write_text(
+            'auth_attempts: 5\n'
+            'clients:\n'
+            '  persistent:\n'
+            '    - blocked_services:\n'
+            '        ids: []\n'
+            '        schedule:\n'
+            '          time_zone: UTC\n'
+            '      filtering_enabled: false\n'
+            '      ids:\n'
+            '        - 192.168.73.90\n'
+            '        - 24:4b:fe:0c:88:82\n'
+            '      name: GAMER\n'
+            '      use_global_settings: false\n'
+            '  runtime_sources:\n'
+            '    arp: true\n'
+            '    hosts: true\n'
+            'dhcp:\n'
+            '  enabled: false\n'
+            'dns:\n'
+            '  port: 5335\n'
+            'filtering:\n'
+            '  filtering_enabled: true\n'
+            'http:\n'
+            '  address: 192.168.73.1:3000\n'
+            'log:\n'
+            '  enabled: true\n'
+            'schema_version: 35\n',
+            encoding="utf-8",
+        )
+        os.chmod(agh_yaml, 0o600)
+
+        # 1. Adicionar novo cliente custom sem destruir runtime_sources/dhcp/dns/filtering/http
+        r_add = self.sb.run_sh(r"""
+. "$ARK_LIB_DIR/common.sh"
+. "$ARK_LIB_DIR/modules/devices.sh"
+device_apply_parental "AA:BB:CC:DD:EE:09" "192.168.73.99" "KidPad" "custom" "1" "1" "tiktok"
+""")
+        self.assertEqual(r_add.returncode, 0, r_add.stderr)
+        parsed = yaml.safe_load(agh_yaml.read_text(encoding="utf-8"))
+        for key in ("auth_attempts", "clients", "dhcp", "dns", "filtering", "http", "log", "schema_version"):
+            self.assertIn(key, parsed, f"Secao '{key}' foi apagada no YAML do AdGuard 1.0.1!")
+        self.assertIn("runtime_sources", parsed["clients"], "clients.runtime_sources foi apagado!")
+        self.assertEqual(parsed["dns"]["port"], 5335)
+        self.assertEqual(parsed["http"]["address"], "192.168.73.1:3000")
+        names = [c["name"] for c in parsed["clients"]["persistent"]]
+        self.assertIn("GAMER", names)
+        self.assertIn("KidPad", names)
+
+        # 2. Remover cliente existente com nome sem aspas (GAMER) preservando KidPad e demais secoes
+        r_del = self.sb.run_sh(r"""
+. "$ARK_LIB_DIR/common.sh"
+. "$ARK_LIB_DIR/modules/devices.sh"
+device_apply_parental "24:4B:FE:0C:88:82" "192.168.73.90" "GAMER" "default" "0" "0" ""
+""")
+        self.assertEqual(r_del.returncode, 0, r_del.stderr)
+        parsed2 = yaml.safe_load(agh_yaml.read_text(encoding="utf-8"))
+        self.assertIn("runtime_sources", parsed2["clients"])
+        self.assertIn("dns", parsed2)
+        names2 = [c["name"] for c in parsed2["clients"]["persistent"]]
+        self.assertNotIn("GAMER", names2)
+        self.assertIn("KidPad", names2)
+        self.assertEqual(stat.S_IMODE(agh_yaml.stat().st_mode), 0o600)
+
+        # 3. Nem Python nem fallback ucode podem depender de '\nlog:' como delimitador de persistent:,
+        #    regex literal ucode nunca pode conter \x00 (byte NUL trunca regcomp em C) e ucode index() so aceita 2 args.
+        dev_txt = (REPO / "root/usr/lib/ark/modules/devices.sh").read_text(encoding="utf-8")
+        self.assertNotIn("content.find('\\nlog:", dev_txt)
+        self.assertNotIn('index(content, "\\nlog:"', dev_txt)
+        self.assertNotIn('/[\\x00', dev_txt)
+        self.assertNotIn('index(content, "\\n",', dev_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

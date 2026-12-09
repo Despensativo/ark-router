@@ -587,6 +587,20 @@ body > .cbi-tooltip::after {
 	font-size: 12px !important;
 	letter-spacing: 0.03em;
 }
+.ifacebox-descr {
+	display: block;
+	font-weight: 400;
+	font-size: 0.85em;
+	line-height: 1.25;
+	text-transform: none;
+	letter-spacing: 0;
+	opacity: 0.85;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	max-width: 100%;
+	min-width: 0;
+}
 .ifacebox-body {
 	display: flex !important;
 	flex-wrap: wrap !important;
@@ -647,6 +661,7 @@ div[style*="grid-template-columns"] > .ifacebox > .ifacebox-head:first-child {
 	padding: 3px 8px !important;
 	margin: 0 0 6px 0 !important;
 	display: inline-flex !important;
+	flex-direction: column !important;
 	align-items: center !important;
 	justify-content: center !important;
 	font-size: 11px !important;
