@@ -11,6 +11,9 @@
 #   * bit 6     (0x40): fluxo WAN com DSCP lavado (impede offload prematuro em ark_hybrid_ft
 #                       para que NF_STOLEN nunca contorne o wash antes do Wi-Fi WMM).
 #   * bit 7     (0x80): fluxo classificado/evictado (statemask do act_ctinfo).
+# - Contrato de meta mark (skb->mark):
+#   * bit 24 (0x01000000): DSCP intencional gravado pelo ARK; preservado por table netdev ark_egress_wash
+#                          enquanto pacotes NF_STOLEN (@ark_ft, meta mark == 0) tem DSCP WAN lavado para CS0.
 # - Em ark_hybrid_ft (hw-tune.sh), apenas fluxos established com (ct mark & 0xff) em {0x00, 0x80}
 #   e DSCP CS0 apos > 256 KB e avgpkt > 700 entram em @ark_ft. Fluxos marcados (0xa0/0xa2/0x88)
 #   ou lavados da WAN (0x40/0xc0) jamais sofrem NF_STOLEN prematuro.
@@ -46,10 +49,10 @@ chain ark_dscp_prerouting {
 	# Dynamic Bulk Flow Detection (qosify-grade native nftables):
 	# Sustained high-rate (> 40 Mbps) large-packet (> 1100B) HTTP/HTTPS/QUIC downloads after 128 MB
 	# are demoted to CS1 (Bulk/Scavenger) in Conntrack, keeping web browsing, 4K streaming, and speedtests unaffected.
-	iifname != "lo" iifname != "br-*" ct mark & 0x0000003f == 0 meta length > 1100 ct bytes > 134217728 tcp sport { 80, 443 } update @ark_bulk_v4_5t { ip saddr . ip daddr . meta l4proto . tcp sport . tcp dport limit rate over 5 mbytes/second burst 10 mbytes } ip dscp set cs1 ct mark set (ct mark & 0xffffff00) | 0x00000088 comment "ARK: Dynamic Bulk TCP IPv4 Demotion"
-	iifname != "lo" iifname != "br-*" ct mark & 0x0000003f == 0 meta length > 1100 ct bytes > 134217728 udp sport { 80, 443 } update @ark_bulk_v4_5t { ip saddr . ip daddr . meta l4proto . udp sport . udp dport limit rate over 5 mbytes/second burst 10 mbytes } ip dscp set cs1 ct mark set (ct mark & 0xffffff00) | 0x00000088 comment "ARK: Dynamic Bulk UDP IPv4 Demotion"
-	iifname != "lo" iifname != "br-*" ct mark & 0x0000003f == 0 meta length > 1100 ct bytes > 134217728 tcp sport { 80, 443 } update @ark_bulk_v6_5t { ip6 saddr . ip6 daddr . meta l4proto . tcp sport . tcp dport limit rate over 5 mbytes/second burst 10 mbytes } ip6 dscp set cs1 ct mark set (ct mark & 0xffffff00) | 0x00000088 comment "ARK: Dynamic Bulk TCP IPv6 Demotion"
-	iifname != "lo" iifname != "br-*" ct mark & 0x0000003f == 0 meta length > 1100 ct bytes > 134217728 udp sport { 80, 443 } update @ark_bulk_v6_5t { ip6 saddr . ip6 daddr . meta l4proto . udp sport . udp dport limit rate over 5 mbytes/second burst 10 mbytes } ip6 dscp set cs1 ct mark set (ct mark & 0xffffff00) | 0x00000088 comment "ARK: Dynamic Bulk UDP IPv6 Demotion"
+	iifname != "lo" iifname != "br-*" ct mark & 0x0000003f == 0 meta length > 1100 ct bytes > 134217728 tcp sport { 80, 443 } update @ark_bulk_v4_5t { ip saddr . ip daddr . meta l4proto . tcp sport . tcp dport limit rate over 5 mbytes/second burst 10 mbytes } ip dscp set cs1 ct mark set (ct mark & 0xffffff00) | 0x00000088 meta mark set meta mark | 0x01000000 comment "ARK: Dynamic Bulk TCP IPv4 Demotion"
+	iifname != "lo" iifname != "br-*" ct mark & 0x0000003f == 0 meta length > 1100 ct bytes > 134217728 udp sport { 80, 443 } update @ark_bulk_v4_5t { ip saddr . ip daddr . meta l4proto . udp sport . udp dport limit rate over 5 mbytes/second burst 10 mbytes } ip dscp set cs1 ct mark set (ct mark & 0xffffff00) | 0x00000088 meta mark set meta mark | 0x01000000 comment "ARK: Dynamic Bulk UDP IPv4 Demotion"
+	iifname != "lo" iifname != "br-*" ct mark & 0x0000003f == 0 meta length > 1100 ct bytes > 134217728 tcp sport { 80, 443 } update @ark_bulk_v6_5t { ip6 saddr . ip6 daddr . meta l4proto . tcp sport . tcp dport limit rate over 5 mbytes/second burst 10 mbytes } ip6 dscp set cs1 ct mark set (ct mark & 0xffffff00) | 0x00000088 meta mark set meta mark | 0x01000000 comment "ARK: Dynamic Bulk TCP IPv6 Demotion"
+	iifname != "lo" iifname != "br-*" ct mark & 0x0000003f == 0 meta length > 1100 ct bytes > 134217728 udp sport { 80, 443 } update @ark_bulk_v6_5t { ip6 saddr . ip6 daddr . meta l4proto . udp sport . udp dport limit rate over 5 mbytes/second burst 10 mbytes } ip6 dscp set cs1 ct mark set (ct mark & 0xffffff00) | 0x00000088 meta mark set meta mark | 0x01000000 comment "ARK: Dynamic Bulk UDP IPv6 Demotion"
 
 	# Fast-path exit for normal WAN TCP/UDP download data packets (ct mark bit 0x80 not set).
 	# Avoids evaluating 30+ LAN classification rules at 65,000+ pps during Gigabit downloads.
@@ -66,64 +69,64 @@ chain ark_dscp_prerouting {
 
 	# Restore verified bidirectional flow DSCP from Conntrack (ct mark lower byte: 0x80 valid bit | 6-bit DSCP).
 	# Never split UDP game flows by packet length (<= 512B), because teamfight snapshots (520B-960B) on the same UDP socket would be demoted to CS0 and overtaken by 45B-200B ticks!
-	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a0 ip dscp set cs4 comment "ARK: Restore Conntrack CS4 Voice/Gaming IPv4"
-	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a0 ip6 dscp set cs4 comment "ARK: Restore Conntrack CS4 Voice/Gaming IPv6"
-	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a2 ip dscp set af41 comment "ARK: Restore Conntrack AF41 Video IPv4"
-	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a2 ip6 dscp set af41 comment "ARK: Restore Conntrack AF41 Video IPv6"
-	ct mark & 0x000000ff == 0x00000088 ip dscp set cs1 comment "ARK: Restore Conntrack CS1 Bulk IPv4"
-	ct mark & 0x000000ff == 0x00000088 ip6 dscp set cs1 comment "ARK: Restore Conntrack CS1 Bulk IPv6"
+	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a0 ip dscp set cs4 meta mark set meta mark | 0x01000000 comment "ARK: Restore Conntrack CS4 Voice/Gaming IPv4"
+	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a0 ip6 dscp set cs4 meta mark set meta mark | 0x01000000 comment "ARK: Restore Conntrack CS4 Voice/Gaming IPv6"
+	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a2 ip dscp set af41 meta mark set meta mark | 0x01000000 comment "ARK: Restore Conntrack AF41 Video IPv4"
+	meta l4proto { tcp, udp } ct mark & 0x000000ff == 0x000000a2 ip6 dscp set af41 meta mark set meta mark | 0x01000000 comment "ARK: Restore Conntrack AF41 Video IPv6"
+	ct mark & 0x000000ff == 0x00000088 ip dscp set cs1 meta mark set meta mark | 0x01000000 comment "ARK: Restore Conntrack CS1 Bulk IPv4"
+	ct mark & 0x000000ff == 0x00000088 ip6 dscp set cs1 meta mark set meta mark | 0x01000000 comment "ARK: Restore Conntrack CS1 Bulk IPv6"
 	# L2-P0-301: Fast-return incondicional para fluxos ja classificados/evictados (0x80/0x88/0xa0/0xa2/0xc0),
 	# impedindo que ACKs <= 256B reavaliem regras de promocao e causem ping-pong entre tins.
 	ct mark & 0x00000080 != 0 return comment "ARK: Fast-path already-classified Conntrack flow"
 
 	# L4S (Low Latency, Low Loss, Scalable Throughput - RFC 9332):
 	# Interactive ECT(1) UDP packets (<= 512B) from LAN bridges -> CS4 (only unclassified flows)
-	iifname "br-*" ct mark & 0x00000080 == 0 meta l4proto udp ip ecn == ect1 meta length <= 512 ip dscp set cs4 comment "ARK: L4S ECT(1) Interactive IPv4 priority"
-	iifname "br-*" ct mark & 0x00000080 == 0 meta l4proto udp ip6 ecn == ect1 meta length <= 512 ip6 dscp set cs4 comment "ARK: L4S ECT(1) Interactive IPv6 priority"
+	iifname "br-*" ct mark & 0x00000080 == 0 meta l4proto udp ip ecn == ect1 meta length <= 512 ip dscp set cs4 meta mark set meta mark | 0x01000000 comment "ARK: L4S ECT(1) Interactive IPv4 priority"
+	iifname "br-*" ct mark & 0x00000080 == 0 meta l4proto udp ip6 ecn == ect1 meta length <= 512 ip6 dscp set cs4 meta mark set meta mark | 0x01000000 comment "ARK: L4S ECT(1) Interactive IPv6 priority"
 
 	# ICMP & ICMPv6 Ping / Control (bounded size prevents 1500B WAN ICMP floods from saturating CS6)
-	ip protocol icmp meta length <= 128 ip dscp set cs6 comment "ARK: ICMP Echo priority"
-	ip6 nexthdr ipv6-icmp meta length <= 256 ip6 dscp set cs6 comment "ARK: ICMPv6 Echo priority"
+	ip protocol icmp meta length <= 128 ip dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: ICMP Echo priority"
+	ip6 nexthdr ipv6-icmp meta length <= 256 ip6 dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: ICMPv6 Echo priority"
 
 	# DNS Queries (UDP & TCP port 53, 853, 5353) -> CS6
-	iifname "br-*" udp dport { 53, 853, 5353 } meta length <= 512 ip dscp set cs6 comment "ARK: DNS IPv4 priority"
-	iifname "br-*" tcp dport { 53, 853, 5353 } meta length <= 512 ip dscp set cs6 comment "ARK: DNS TCP IPv4 priority"
-	iifname "br-*" udp dport { 53, 853, 5353 } meta length <= 512 ip6 dscp set cs6 comment "ARK: DNS IPv6 priority"
-	iifname "br-*" tcp dport { 53, 853, 5353 } meta length <= 512 ip6 dscp set cs6 comment "ARK: DNS TCP IPv6 priority"
+	iifname "br-*" udp dport { 53, 853, 5353 } meta length <= 512 ip dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: DNS IPv4 priority"
+	iifname "br-*" tcp dport { 53, 853, 5353 } meta length <= 512 ip dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: DNS TCP IPv4 priority"
+	iifname "br-*" udp dport { 53, 853, 5353 } meta length <= 512 ip6 dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: DNS IPv6 priority"
+	iifname "br-*" tcp dport { 53, 853, 5353 } meta length <= 512 ip6 dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: DNS TCP IPv6 priority"
 
 	# NTP Time Sync & DHCPv4/v6 Control -> CS6
-	udp dport { 67, 68, 123 } meta length <= 512 ip dscp set cs6 comment "ARK: NTP/DHCP IPv4 priority"
-	udp dport { 123, 546, 547 } meta length <= 512 ip6 dscp set cs6 comment "ARK: NTP/DHCPv6 IPv6 priority"
+	udp dport { 67, 68, 123 } meta length <= 512 ip dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: NTP/DHCP IPv4 priority"
+	udp dport { 123, 546, 547 } meta length <= 512 ip6 dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: NTP/DHCPv6 IPv6 priority"
 
 	# TCP Connection Handshake (SYN/RST without data) -> CS5 (Voice Tin)
 	# Never promote mid-stream TCP PSH/FIN segments to CS5 to avoid intra-flow reordering and cwnd collapse.
-	tcp flags & (syn | rst) != 0 meta length <= 128 ip dscp set cs5 comment "ARK: TCP Control IPv4 priority"
-	tcp flags & (syn | rst) != 0 meta length <= 128 ip6 dscp set cs5 comment "ARK: TCP Control IPv6 priority"
+	tcp flags & (syn | rst) != 0 meta length <= 128 ip dscp set cs5 meta mark set meta mark | 0x01000000 comment "ARK: TCP Control IPv4 priority"
+	tcp flags & (syn | rst) != 0 meta length <= 128 ip6 dscp set cs5 meta mark set meta mark | 0x01000000 comment "ARK: TCP Control IPv6 priority"
 
 	# Real-Time Video & Conferencing (WhatsApp / WebRTC / STUN / TURN / Teams / Zoom) -> AF41 (Video Tin)
-	iifname "br-*" ct mark & 0x00000080 == 0 udp dport { 3478-3497, 5349, 8801-8810 } ip dscp set af41 comment "ARK: WebRTC/Zoom Outgoing IPv4 Video priority"
-	ct state established ct mark & 0x00000080 == 0 udp sport { 3478-3497, 5349, 8801-8810 } ip dscp set af41 comment "ARK: WebRTC/Zoom Incoming IPv4 Video priority"
-	iifname "br-*" ct mark & 0x00000080 == 0 udp dport { 3478-3497, 5349, 8801-8810 } ip6 dscp set af41 comment "ARK: WebRTC/Zoom Outgoing IPv6 Video priority"
-	ct state established ct mark & 0x00000080 == 0 udp sport { 3478-3497, 5349, 8801-8810 } ip6 dscp set af41 comment "ARK: WebRTC/Zoom Incoming IPv6 Video priority"
+	iifname "br-*" ct mark & 0x00000080 == 0 udp dport { 3478-3497, 5349, 8801-8810 } ip dscp set af41 meta mark set meta mark | 0x01000000 comment "ARK: WebRTC/Zoom Outgoing IPv4 Video priority"
+	ct state established ct mark & 0x00000080 == 0 udp sport { 3478-3497, 5349, 8801-8810 } ip dscp set af41 meta mark set meta mark | 0x01000000 comment "ARK: WebRTC/Zoom Incoming IPv4 Video priority"
+	iifname "br-*" ct mark & 0x00000080 == 0 udp dport { 3478-3497, 5349, 8801-8810 } ip6 dscp set af41 meta mark set meta mark | 0x01000000 comment "ARK: WebRTC/Zoom Outgoing IPv6 Video priority"
+	ct state established ct mark & 0x00000080 == 0 udp sport { 3478-3497, 5349, 8801-8810 } ip6 dscp set af41 meta mark set meta mark | 0x01000000 comment "ARK: WebRTC/Zoom Incoming IPv6 Video priority"
 
 	# Real-Time Voice & Discord RTC / SIP VoIP -> CS4 (CAKE diffserv4 Voice/Gaming Tin)
-	iifname "br-*" ct mark & 0x00000080 == 0 udp dport { 5060, 5061, 50000-50100 } meta length <= 256 ip dscp set cs4 comment "ARK: Discord/VoIP Outgoing IPv4 Voice priority"
-	ct state established ct mark & 0x00000080 == 0 udp sport { 5060, 5061, 50000-50100 } meta length <= 256 ip dscp set cs4 comment "ARK: Discord/VoIP Incoming IPv4 Voice priority"
-	iifname "br-*" ct mark & 0x00000080 == 0 udp dport { 5060, 5061, 50000-50100 } meta length <= 256 ip6 dscp set cs4 comment "ARK: Discord/VoIP Outgoing IPv6 Voice priority"
-	ct state established ct mark & 0x00000080 == 0 udp sport { 5060, 5061, 50000-50100 } meta length <= 256 ip6 dscp set cs4 comment "ARK: Discord/VoIP Incoming IPv6 Voice priority"
+	iifname "br-*" ct mark & 0x00000080 == 0 udp dport { 5060, 5061, 50000-50100 } meta length <= 256 ip dscp set cs4 meta mark set meta mark | 0x01000000 comment "ARK: Discord/VoIP Outgoing IPv4 Voice priority"
+	ct state established ct mark & 0x00000080 == 0 udp sport { 5060, 5061, 50000-50100 } meta length <= 256 ip dscp set cs4 meta mark set meta mark | 0x01000000 comment "ARK: Discord/VoIP Incoming IPv4 Voice priority"
+	iifname "br-*" ct mark & 0x00000080 == 0 udp dport { 5060, 5061, 50000-50100 } meta length <= 256 ip6 dscp set cs4 meta mark set meta mark | 0x01000000 comment "ARK: Discord/VoIP Outgoing IPv6 Voice priority"
+	ct state established ct mark & 0x00000080 == 0 udp sport { 5060, 5061, 50000-50100 } meta length <= 256 ip6 dscp set cs4 meta mark set meta mark | 0x01000000 comment "ARK: Discord/VoIP Incoming IPv6 Voice priority"
 
 	# Competitive Gaming Ports (L2-P0-303): surgical real gaming ports only — excludes IPsec (500, 4500),
 	# WireGuard/Tailscale/OpenVPN, and Linux (32768-60999) / IANA (49152-65535) ephemeral ranges.
-	iifname "br-*" ct mark & 0x00000080 == 0 udp dport { 3074-3079, 3658-3659, 4379-4380, 5000-5500, 6112-6120, 6672, 7000-8100, 9000-9100, 9295-9308, 9987, 19132, 27015-27050 } meta length <= 512 ip dscp set cs4 comment "ARK: Competitive Gaming Ports IPv4 priority"
-	iifname "br-*" ct mark & 0x00000080 == 0 udp dport { 3074-3079, 3658-3659, 4379-4380, 5000-5500, 6112-6120, 6672, 7000-8100, 9000-9100, 9295-9308, 9987, 19132, 27015-27050 } meta length <= 512 ip6 dscp set cs4 comment "ARK: Competitive Gaming Ports IPv6 priority"
-	iifname "br-*" ct mark & 0x00000080 == 0 tcp dport { 3074, 3659, 6112-6120, 7889, 8013, 8088, 8393-8400, 10000-10500, 11920, 13004, 14000, 15692, 18081, 19132, 20000-20400, 25565, 27014-27050 } meta length <= 512 ip dscp set cs4 comment "ARK: Competitive Gaming TCP Control IPv4 priority"
-	iifname "br-*" ct mark & 0x00000080 == 0 tcp dport { 3074, 3659, 6112-6120, 7889, 8013, 8088, 8393-8400, 10000-10500, 11920, 13004, 14000, 15692, 18081, 19132, 20000-20400, 25565, 27014-27050 } meta length <= 512 ip6 dscp set cs4 comment "ARK: Competitive Gaming TCP Control IPv6 priority"
+	iifname "br-*" ct mark & 0x00000080 == 0 udp dport { 3074-3079, 3658-3659, 4379-4380, 5000-5500, 6112-6120, 6672, 7000-8100, 9000-9100, 9295-9308, 9987, 19132, 27015-27050 } meta length <= 512 ip dscp set cs4 meta mark set meta mark | 0x01000000 comment "ARK: Competitive Gaming Ports IPv4 priority"
+	iifname "br-*" ct mark & 0x00000080 == 0 udp dport { 3074-3079, 3658-3659, 4379-4380, 5000-5500, 6112-6120, 6672, 7000-8100, 9000-9100, 9295-9308, 9987, 19132, 27015-27050 } meta length <= 512 ip6 dscp set cs4 meta mark set meta mark | 0x01000000 comment "ARK: Competitive Gaming Ports IPv6 priority"
+	iifname "br-*" ct mark & 0x00000080 == 0 tcp dport { 3074, 3659, 6112-6120, 7889, 8013, 8088, 8393-8400, 10000-10500, 11920, 13004, 14000, 15692, 18081, 19132, 20000-20400, 25565, 27014-27050 } meta length <= 512 ip dscp set cs4 meta mark set meta mark | 0x01000000 comment "ARK: Competitive Gaming TCP Control IPv4 priority"
+	iifname "br-*" ct mark & 0x00000080 == 0 tcp dport { 3074, 3659, 6112-6120, 7889, 8013, 8088, 8393-8400, 10000-10500, 11920, 13004, 14000, 15692, 18081, 19132, 20000-20400, 25565, 27014-27050 } meta length <= 512 ip6 dscp set cs4 meta mark set meta mark | 0x01000000 comment "ARK: Competitive Gaming TCP Control IPv6 priority"
 
 	# P2P / BitTorrent Default Ports -> CS1 (CAKE diffserv4 Bulk / Scavenger Tin)
-	ct mark & 0x00000080 == 0 tcp dport { 2710, 6881-6889, 6969, 8999, 16881, 51413 } ip dscp set cs1 comment "ARK: P2P Bulk TCP IPv4 demotion"
-	ct mark & 0x00000080 == 0 udp dport { 2710, 6881-6889, 6969, 8999, 16881, 51413 } ip dscp set cs1 comment "ARK: P2P Bulk UDP IPv4 demotion"
-	ct mark & 0x00000080 == 0 tcp dport { 2710, 6881-6889, 6969, 8999, 16881, 51413 } ip6 dscp set cs1 comment "ARK: P2P Bulk TCP IPv6 demotion"
-	ct mark & 0x00000080 == 0 udp dport { 2710, 6881-6889, 6969, 8999, 16881, 51413 } ip6 dscp set cs1 comment "ARK: P2P Bulk UDP IPv6 demotion"
+	ct mark & 0x00000080 == 0 tcp dport { 2710, 6881-6889, 6969, 8999, 16881, 51413 } ip dscp set cs1 meta mark set meta mark | 0x01000000 comment "ARK: P2P Bulk TCP IPv4 demotion"
+	ct mark & 0x00000080 == 0 udp dport { 2710, 6881-6889, 6969, 8999, 16881, 51413 } ip dscp set cs1 meta mark set meta mark | 0x01000000 comment "ARK: P2P Bulk UDP IPv4 demotion"
+	ct mark & 0x00000080 == 0 tcp dport { 2710, 6881-6889, 6969, 8999, 16881, 51413 } ip6 dscp set cs1 meta mark set meta mark | 0x01000000 comment "ARK: P2P Bulk TCP IPv6 demotion"
+	ct mark & 0x00000080 == 0 udp dport { 2710, 6881-6889, 6969, 8999, 16881, 51413 } ip6 dscp set cs1 meta mark set meta mark | 0x01000000 comment "ARK: P2P Bulk UDP IPv6 demotion"
 
 	# Persist verified explicit VoIP/Gaming/Bulk LAN flow DSCP into Conntrack mark lower byte (0x80 | DSCP)
 	iifname "br-*" ct mark & 0x00000080 == 0 meta l4proto { tcp, udp } ip dscp == cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 comment "ARK: Save CS4 Voice/Gaming to ct mark IPv4"
@@ -138,28 +141,28 @@ chain ark_dscp_output {
 	type filter hook output priority mangle - 5; policy accept;
 
 	# Router Local ICMP & ICMPv6 Replies -> CS6
-	ip protocol icmp meta length <= 128 ip dscp set cs6 comment "ARK: Local ICMP Reply priority"
-	ip6 nexthdr ipv6-icmp meta length <= 256 ip6 dscp set cs6 comment "ARK: Local ICMPv6 Reply priority"
+	ip protocol icmp meta length <= 128 ip dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: Local ICMP Reply priority"
+	ip6 nexthdr ipv6-icmp meta length <= 256 ip6 dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: Local ICMPv6 Reply priority"
 
 	# Router Local DNS Responses & Outbound Queries -> CS6
-	udp sport { 53, 853, 5353 } ip dscp set cs6 comment "ARK: Local DNS Reply priority"
-	tcp sport { 53, 853, 5353 } ip dscp set cs6 comment "ARK: Local DNS TCP Reply priority"
-	udp sport { 53, 853, 5353 } ip6 dscp set cs6 comment "ARK: Local DNS IPv6 Reply priority"
-	tcp sport { 53, 853, 5353 } ip6 dscp set cs6 comment "ARK: Local DNS TCP IPv6 Reply priority"
-	udp dport { 53, 853, 5353 } ip dscp set cs6 comment "ARK: Local Outbound DNS IPv4 priority"
-	tcp dport { 53, 853, 5353 } ip dscp set cs6 comment "ARK: Local Outbound DNS TCP IPv4 priority"
-	udp dport { 53, 853, 5353 } ip6 dscp set cs6 comment "ARK: Local Outbound DNS IPv6 priority"
-	tcp dport { 53, 853, 5353 } ip6 dscp set cs6 comment "ARK: Local Outbound DNS TCP IPv6 priority"
+	udp sport { 53, 853, 5353 } ip dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: Local DNS Reply priority"
+	tcp sport { 53, 853, 5353 } ip dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: Local DNS TCP Reply priority"
+	udp sport { 53, 853, 5353 } ip6 dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: Local DNS IPv6 Reply priority"
+	tcp sport { 53, 853, 5353 } ip6 dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: Local DNS TCP IPv6 Reply priority"
+	udp dport { 53, 853, 5353 } ip dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: Local Outbound DNS IPv4 priority"
+	tcp dport { 53, 853, 5353 } ip dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: Local Outbound DNS TCP IPv4 priority"
+	udp dport { 53, 853, 5353 } ip6 dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: Local Outbound DNS IPv6 priority"
+	tcp dport { 53, 853, 5353 } ip6 dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: Local Outbound DNS TCP IPv6 priority"
 
 	# Dual-DoH Encrypted DNS (https-dns-proxy running as nobody / UID 65534, bounded size) -> CS6
-	meta skuid 65534 tcp dport 443 meta length <= 512 ip dscp set cs6 comment "ARK: Dual-DoH HTTPS IPv4 priority"
-	meta skuid 65534 udp dport 443 meta length <= 512 ip dscp set cs6 comment "ARK: Dual-DoH QUIC IPv4 priority"
-	meta skuid 65534 tcp dport 443 meta length <= 512 ip6 dscp set cs6 comment "ARK: Dual-DoH HTTPS IPv6 priority"
-	meta skuid 65534 udp dport 443 meta length <= 512 ip6 dscp set cs6 comment "ARK: Dual-DoH QUIC IPv6 priority"
+	meta skuid 65534 tcp dport 443 meta length <= 512 ip dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: Dual-DoH HTTPS IPv4 priority"
+	meta skuid 65534 udp dport 443 meta length <= 512 ip dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: Dual-DoH QUIC IPv4 priority"
+	meta skuid 65534 tcp dport 443 meta length <= 512 ip6 dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: Dual-DoH HTTPS IPv6 priority"
+	meta skuid 65534 udp dport 443 meta length <= 512 ip6 dscp set cs6 meta mark set meta mark | 0x01000000 comment "ARK: Dual-DoH QUIC IPv6 priority"
 
 	# Router Local TCP Connection Control (SYN/RST only, cs0 guard avoids downgrading DNS/DoH CS6) -> CS5
-	ip dscp == cs0 tcp flags & (syn | rst) != 0 meta length <= 128 ip dscp set cs5 comment "ARK: Local TCP Control IPv4 priority"
-	ip6 dscp == cs0 tcp flags & (syn | rst) != 0 meta length <= 128 ip6 dscp set cs5 comment "ARK: Local TCP Control IPv6 priority"
+	ip dscp == cs0 tcp flags & (syn | rst) != 0 meta length <= 128 ip dscp set cs5 meta mark set meta mark | 0x01000000 comment "ARK: Local TCP Control IPv4 priority"
+	ip6 dscp == cs0 tcp flags & (syn | rst) != 0 meta length <= 128 ip6 dscp set cs5 meta mark set meta mark | 0x01000000 comment "ARK: Local TCP Control IPv6 priority"
 }
 
 # L2-P0-302: NAT por zona delegado integralmente ao fw4 srcnat (priority 100), preservando

@@ -917,8 +917,8 @@ ark_sync_gaming_ports_and_bql
         self.assertEqual(r1.returncode, 0, r1.stderr)
         self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '14000')
         self.assertEqual((dbg / 'phy0' / 'aql_txq_limit').read_text().strip(), '3 1500 3000')
-        self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '20000')
-        self.assertEqual((dbg / 'phy1' / 'aql_txq_limit').read_text().strip(), '3 1500 3500')
+        self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '10000')
+        self.assertEqual((dbg / 'phy1' / 'aql_txq_limit').read_text().strip(), '3 1000 2000')
 
         self.sb.uci_set('sqm.wan1.enabled=0')
         r2 = self.sb.run_sh('''
@@ -930,7 +930,7 @@ ark_sync_gaming_ports_and_bql
 ''')
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '16000')
-        self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '24000')
+        self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '10000')
 
     def test_qdisc_opt_swap_deduplicates_simple_flags_preserving_kv_pairs(self):
         res = self.sb.run_sh('''
@@ -1199,7 +1199,7 @@ ark_sync_gaming_ports_and_bql
         self.assertIn('-A eth0 autoneg off rx off tx off', et_log)
         self.assertIn('-A eth1 autoneg off rx off tx off', et_log)
         self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '14000')
-        self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '20000')
+        self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '10000')
 
         # Desligando SQM restaura eth0 limit_max para 1879048192 e AQL para padrao
         self.sb.uci_set('sqm.wan1.enabled=0')

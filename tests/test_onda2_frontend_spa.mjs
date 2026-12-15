@@ -1786,6 +1786,25 @@ await test('Wave 1: network.js editSqmLimits puts WAN list first, auto-arms queu
 	const saveCall = savedCmds.find(a => a[0] === 'sqm-save-v2');
 	assert.ok(saveCall, 'sqm-save-v2 must be invoked');
 	assert.ok(saveCall.includes('hybrid_flow_offload=auto'), 'sqm-save-v2 must send hybrid_flow_offload=auto when toggled inline');
+
+	// Verify Hybrid Wi-Fi SQM selector + optional Wi-Fi download limit input
+	const wifiBox = hybridCallout.findOne(el => el.classList.contains('ex-qos-hybrid-wifi-box'));
+	assert.ok(wifiBox, 'ex-qos-hybrid-wifi-box must exist inside hybrid callout');
+	assert.equal(wifiBox.style.display, 'grid', 'hybrid Wi-Fi box visible when hybrid offload is active');
+	const wifiSel = wifiBox.findOne(el => el.tagName === 'SELECT');
+	const wifiDlInput = wifiBox.findOne(el => el.tagName === 'INPUT' && el.type === 'number');
+	assert.ok(wifiSel && wifiDlInput, 'hybrid Wi-Fi mode select and download input must exist');
+	wifiSel.value = 'sqm';
+	await changeEl(wifiSel);
+	wifiDlInput.value = '650';
+	await inputEl(wifiDlInput);
+	savedCmds.length = 0;
+	await clickEl(saveBtn);
+	await flushMicrotasks();
+	const saveCallWifi = savedCmds.find(a => a[0] === 'sqm-save-v2');
+	assert.ok(saveCallWifi, 'second sqm-save-v2 must be invoked');
+	assert.ok(saveCallWifi.includes('hybrid_wifi_mode=sqm'), 'sqm-save-v2 must send hybrid_wifi_mode=sqm');
+	assert.ok(saveCallWifi.includes('hybrid_wifi_dl_kbps=650000'), 'sqm-save-v2 must send hybrid_wifi_dl_kbps=650000');
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);

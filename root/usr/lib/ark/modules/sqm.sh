@@ -515,6 +515,7 @@ ark_promote_cake_mq() {
 		fi
 	done
 	ark_sync_gaming_ports_and_bql
+	command -v ark_sync_hybrid_wifi_cake_rate >/dev/null 2>&1 && ark_sync_hybrid_wifi_cake_rate
 	return 0
 }
 
@@ -817,12 +818,12 @@ table inet fw4 {
 		meta length > 512 return comment "ARK: Skip bulk packets > 512B"
 		ct mark & 0x00000080 != 0x00000000 return comment "ARK: Fast-path already-classified flow"
 		ct bytes > 33554432 return comment "ARK: Never promote elephant flows > 32MB to Voice Tin"
-		udp dport { 3074-3079, 3658-3659, 4379-4380, 5000-5500, 5060-5062, 6112-6120, 6672, 7000-8100, 9000-9100, 9295-9308, 9987, 19132, 27015-27050 } meta length <= 512 ip dscp set cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 comment "ARK: BufferSpeed Games UDP IPv4 Priority"
-		udp dport { 3074-3079, 3658-3659, 4379-4380, 5000-5500, 5060-5062, 6112-6120, 6672, 7000-8100, 9000-9100, 9295-9308, 9987, 19132, 27015-27050 } meta length <= 512 ip6 dscp set cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 comment "ARK: BufferSpeed Games UDP IPv6 Priority"
-		udp dport { 10000-10612, 11000-11500, 12000-14100 } meta length <= 512 ip dscp set cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 comment "ARK: Competitive Relay UDP Gaming IPv4 Priority"
-		udp dport { 10000-10612, 11000-11500, 12000-14100 } meta length <= 512 ip6 dscp set cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 comment "ARK: Competitive Relay UDP Gaming IPv6 Priority"
-		tcp dport { 3074, 3659, 6112-6120, 7889, 8013, 8088, 8393-8400, 10000-10500, 11920, 13004, 14000, 15692, 18081, 19132, 20000-20400, 25565, 27014-27050 } meta length <= 512 ip dscp set cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 comment "ARK: BufferSpeed Games TCP Control IPv4"
-		tcp dport { 3074, 3659, 6112-6120, 7889, 8013, 8088, 8393-8400, 10000-10500, 11920, 13004, 14000, 15692, 18081, 19132, 20000-20400, 25565, 27014-27050 } meta length <= 512 ip6 dscp set cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 comment "ARK: BufferSpeed Games TCP Control IPv6"
+		udp dport { 3074-3079, 3658-3659, 4379-4380, 5000-5500, 5060-5062, 6112-6120, 6672, 7000-8100, 9000-9100, 9295-9308, 9987, 19132, 27015-27050 } meta length <= 512 ip dscp set cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 meta mark set meta mark | 0x01000000 comment "ARK: BufferSpeed Games UDP IPv4 Priority"
+		udp dport { 3074-3079, 3658-3659, 4379-4380, 5000-5500, 5060-5062, 6112-6120, 6672, 7000-8100, 9000-9100, 9295-9308, 9987, 19132, 27015-27050 } meta length <= 512 ip6 dscp set cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 meta mark set meta mark | 0x01000000 comment "ARK: BufferSpeed Games UDP IPv6 Priority"
+		udp dport { 10000-10612, 11000-11500, 12000-14100 } meta length <= 512 ip dscp set cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 meta mark set meta mark | 0x01000000 comment "ARK: Competitive Relay UDP Gaming IPv4 Priority"
+		udp dport { 10000-10612, 11000-11500, 12000-14100 } meta length <= 512 ip6 dscp set cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 meta mark set meta mark | 0x01000000 comment "ARK: Competitive Relay UDP Gaming IPv6 Priority"
+		tcp dport { 3074, 3659, 6112-6120, 7889, 8013, 8088, 8393-8400, 10000-10500, 11920, 13004, 14000, 15692, 18081, 19132, 20000-20400, 25565, 27014-27050 } meta length <= 512 ip dscp set cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 meta mark set meta mark | 0x01000000 comment "ARK: BufferSpeed Games TCP Control IPv4"
+		tcp dport { 3074, 3659, 6112-6120, 7889, 8013, 8088, 8393-8400, 10000-10500, 11920, 13004, 14000, 15692, 18081, 19132, 20000-20400, 25565, 27014-27050 } meta length <= 512 ip6 dscp set cs4 ct mark set (ct mark & 0xffffff00) | 0x000000a0 meta mark set meta mark | 0x01000000 comment "ARK: BufferSpeed Games TCP Control IPv6"
 	}
 }
 EOF
@@ -1085,7 +1086,7 @@ get_system_hardware_sqm_audit() {
 			break
 		done
 	fi
-	local wan_media tunnel_type shape_dev cpu_cake_ceiling_kbps hybrid_raw hybrid_flow_offload upload_only_recommended=0
+	local wan_media tunnel_type shape_dev cpu_cake_ceiling_kbps hybrid_raw hybrid_flow_offload hybrid_wifi_mode hybrid_wifi_dl_kbps upload_only_recommended=0
 	local max_plan_dl=0 _chk_w _chk_s _chk_pdl _chk_sdl docsis_lld_compat=0 sqm_local_low_rtt=0
 	wan_media="$(_ark_sqm_wan_media "$primary_wan")"
 	tunnel_type="none"
@@ -1101,6 +1102,10 @@ get_system_hardware_sqm_audit() {
 		2|force) hybrid_flow_offload="force" ;;
 		*) hybrid_flow_offload="0" ;;
 	esac
+	hybrid_wifi_mode="$(uci -q get equipe_perf.settings.hybrid_wifi_mode 2>/dev/null || echo fast)"
+	[ "$hybrid_wifi_mode" = "sqm" ] || hybrid_wifi_mode="fast"
+	hybrid_wifi_dl_kbps="$(uci -q get equipe_perf.settings.hybrid_wifi_dl_kbps 2>/dev/null || echo 0)"
+	case "$hybrid_wifi_dl_kbps" in ''|*[!0-9]*) hybrid_wifi_dl_kbps=0 ;; esac
 	for _chk_w in $(active_wan_networks 2>/dev/null); do
 		_chk_pdl="$(uci -q get "network.${_chk_w}.ark_plan_dl_kbps" 2>/dev/null || echo 0)"
 		case "$_chk_pdl" in ''|*[!0-9]*) _chk_pdl=0 ;; esac
@@ -1118,8 +1123,8 @@ get_system_hardware_sqm_audit() {
 	[ "$(uci -q get equipe_dashboard.main.docsis_lld_compat 2>/dev/null || uci -q get equipe_dashboard.settings.docsis_lld_compat 2>/dev/null || echo 0)" = "1" ] && docsis_lld_compat=1
 	[ "$(uci -q get equipe_dashboard.main.sqm_local_low_rtt 2>/dev/null || uci -q get equipe_dashboard.settings.sqm_local_low_rtt 2>/dev/null || echo 0)" = "1" ] && sqm_local_low_rtt=1
 
-	printf '{"is_low_end_mips":%s,"cpu_arch":"%s","cpu_cores":%d,"cpu_model":"%s","suggested_cut_off_mbps":%d,"fastpath_active":%s,"hw_flowoffload_capable":%s,"hw_flowoffload_active":%s,"cake_memlimit":"%s","waveform_aplus_mode":%s,"cake_mq_capable":%s,"cake_mq_active":%s,"auto_dscp_active":%s,"ctinfo_capable":%s,"l4s_active":%s,"autorate_enabled":%s,"sqm_engine":"%s","cake_ingress_mode":"%s","cake_ingress_cutoff_mbps":%d,"hybrid_cutoff_mbps":%d,"gaming_ports_enabled":%s,"gaming_ports_active":%s,"packet_steering_enabled":%s,"packet_steering_active":%s,"bql_tuned":%s,"ipv6_mode":"%s","ark_wan_media":"%s","tunnel_type":"%s","shape_dev":"%s","cpu_cake_ceiling_kbps":%d,"hybrid_flow_offload":"%s","upload_only_recommended":%s,"docsis_lld_compat":%s,"sqm_local_low_rtt":%s}\n' \
-		"$(bool "$is_low_end_mips")" "$cpu_arch" "$cpu_cores" "$(json_escape "$cpu_model")" "$suggested_cut_off_mbps" "$fastpath_active" "$(bool "$hw_flowoffload_capable")" "$(bool "$hw_flowoffload_active")" "$cake_memlimit" "$(bool "$waveform_aplus")" "$(bool "$cake_mq_capable")" "$(bool "$cake_mq_active")" "$(bool "$auto_dscp_active")" "$(bool "$ctinfo_capable")" "$(bool "$l4s_active")" "$(bool "$autorate_enabled")" "$sqm_engine" "$(json_escape "$cake_ingress_mode")" "$cake_ingress_cutoff_mbps" "$hybrid_cutoff_mbps" "$(bool "$gaming_ports_enabled")" "$(bool "$gaming_ports_active")" "$(bool "$packet_steering_enabled")" "$(bool "$packet_steering_active")" "$(bool "$bql_tuned")" "$(json_escape "$ipv6_mode")" "$(json_escape "$wan_media")" "$(json_escape "$tunnel_type")" "$(json_escape "$shape_dev")" "$cpu_cake_ceiling_kbps" "$(json_escape "$hybrid_flow_offload")" "$(bool "$upload_only_recommended")" "$(bool "$docsis_lld_compat")" "$(bool "$sqm_local_low_rtt")"
+	printf '{"is_low_end_mips":%s,"cpu_arch":"%s","cpu_cores":%d,"cpu_model":"%s","suggested_cut_off_mbps":%d,"fastpath_active":%s,"hw_flowoffload_capable":%s,"hw_flowoffload_active":%s,"cake_memlimit":"%s","waveform_aplus_mode":%s,"cake_mq_capable":%s,"cake_mq_active":%s,"auto_dscp_active":%s,"ctinfo_capable":%s,"l4s_active":%s,"autorate_enabled":%s,"sqm_engine":"%s","cake_ingress_mode":"%s","cake_ingress_cutoff_mbps":%d,"hybrid_cutoff_mbps":%d,"gaming_ports_enabled":%s,"gaming_ports_active":%s,"packet_steering_enabled":%s,"packet_steering_active":%s,"bql_tuned":%s,"ipv6_mode":"%s","ark_wan_media":"%s","tunnel_type":"%s","shape_dev":"%s","cpu_cake_ceiling_kbps":%d,"hybrid_flow_offload":"%s","hybrid_wifi_mode":"%s","hybrid_wifi_dl_kbps":%d,"upload_only_recommended":%s,"docsis_lld_compat":%s,"sqm_local_low_rtt":%s}\n' \
+		"$(bool "$is_low_end_mips")" "$cpu_arch" "$cpu_cores" "$(json_escape "$cpu_model")" "$suggested_cut_off_mbps" "$fastpath_active" "$(bool "$hw_flowoffload_capable")" "$(bool "$hw_flowoffload_active")" "$cake_memlimit" "$(bool "$waveform_aplus")" "$(bool "$cake_mq_capable")" "$(bool "$cake_mq_active")" "$(bool "$auto_dscp_active")" "$(bool "$ctinfo_capable")" "$(bool "$l4s_active")" "$(bool "$autorate_enabled")" "$sqm_engine" "$(json_escape "$cake_ingress_mode")" "$cake_ingress_cutoff_mbps" "$hybrid_cutoff_mbps" "$(bool "$gaming_ports_enabled")" "$(bool "$gaming_ports_active")" "$(bool "$packet_steering_enabled")" "$(bool "$packet_steering_active")" "$(bool "$bql_tuned")" "$(json_escape "$ipv6_mode")" "$(json_escape "$wan_media")" "$(json_escape "$tunnel_type")" "$(json_escape "$shape_dev")" "$cpu_cake_ceiling_kbps" "$(json_escape "$hybrid_flow_offload")" "$(json_escape "$hybrid_wifi_mode")" "$hybrid_wifi_dl_kbps" "$(bool "$upload_only_recommended")" "$(bool "$docsis_lld_compat")" "$(bool "$sqm_local_low_rtt")"
 }
 
 sqm_apply_upload_only() {
@@ -3163,6 +3168,8 @@ handle_sqm() {
 		gaming_ports_override=""
 		packet_steering_override=""
 		hybrid_flow_offload_override=""
+		hybrid_wifi_mode_override=""
+		hybrid_wifi_dl_kbps_override=""
 		upload_only_override=""
 		docsis_lld_compat_override=""
 		sqm_local_low_rtt_override=""
@@ -3235,6 +3242,17 @@ handle_sqm() {
 						*) echo 'Estado Hybrid Flow Offload invalido' >&2; exit 2 ;;
 					esac
 					;;
+				hybrid_wifi_mode)
+					case "$value" in
+						fast|sqm) hybrid_wifi_mode_override="$value" ;;
+						*) echo 'Modo Wi-Fi Hibrido invalido' >&2; exit 2 ;;
+					esac
+					;;
+				hybrid_wifi_dl_kbps)
+					[ -n "$value" ] || value=0
+					valid_sqm_rate "$value" || { echo 'Velocidade Wi-Fi SQM invalida' >&2; exit 2; }
+					hybrid_wifi_dl_kbps_override="$value"
+					;;
 				upload_only)
 					case "$value" in 0|1) upload_only_override="$value" ;; *) echo 'Estado Upload-Only invalido' >&2; exit 2 ;; esac
 					;;
@@ -3261,7 +3279,7 @@ handle_sqm() {
 				*) echo "Campo SQM invalido: $key" >&2; exit 2 ;;
 			esac
 		done
-		if [ "$wan_count" -eq 0 ] && [ -z "$hybrid_flow_offload_override" ] && [ -z "$upload_only_override" ] && [ -z "$docsis_lld_compat_override" ] && [ -z "$sqm_local_low_rtt_override" ]; then
+		if [ "$wan_count" -eq 0 ] && [ -z "$hybrid_flow_offload_override" ] && [ -z "$hybrid_wifi_mode_override" ] && [ -z "$hybrid_wifi_dl_kbps_override" ] && [ -z "$upload_only_override" ] && [ -z "$docsis_lld_compat_override" ] && [ -z "$sqm_local_low_rtt_override" ]; then
 			echo 'Nenhuma WAN enviada para o SQM' >&2; exit 2
 		fi
 		# WAN-09: validar tambem upload_only=1 com upload=0 em fila ativa
@@ -3314,10 +3332,12 @@ handle_sqm() {
 			uci -q set "equipe_dashboard.main.sqm_local_low_rtt=$sqm_local_low_rtt_override"
 			uci commit equipe_dashboard 2>/dev/null || return 1
 		fi
-		if [ -n "$hybrid_flow_offload_override" ]; then
+		if [ -n "$hybrid_flow_offload_override" ] || [ -n "$hybrid_wifi_mode_override" ] || [ -n "$hybrid_wifi_dl_kbps_override" ]; then
 			[ -f "${ARK_ROOT:-}/etc/config/equipe_perf" ] || touch "${ARK_ROOT:-}/etc/config/equipe_perf" 2>/dev/null || true
 			uci -q set equipe_perf.settings=settings
-			uci -q set "equipe_perf.settings.hybrid_flow_offload=$hybrid_flow_offload_override"
+			[ -n "$hybrid_flow_offload_override" ] && uci -q set "equipe_perf.settings.hybrid_flow_offload=$hybrid_flow_offload_override"
+			[ -n "$hybrid_wifi_mode_override" ] && uci -q set "equipe_perf.settings.hybrid_wifi_mode=$hybrid_wifi_mode_override"
+			[ -n "$hybrid_wifi_dl_kbps_override" ] && uci -q set "equipe_perf.settings.hybrid_wifi_dl_kbps=$hybrid_wifi_dl_kbps_override"
 			uci commit equipe_perf 2>/dev/null || return 1
 		fi
 		if [ "$wan_count" -eq 0 ]; then

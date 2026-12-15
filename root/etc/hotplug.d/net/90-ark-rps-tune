@@ -87,6 +87,9 @@ _ark_rps_wifi_post() {
 		command -v ark_hw_apply_rps_all >/dev/null 2>&1 && ark_hw_apply_rps_all >/dev/null 2>&1 || true
 	fi
 	command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && ark_hw_apply_wifi_aql "$(_ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'" && echo sqm || echo restore)" >/dev/null 2>&1 || true
+	if [ "$(_ark_hw_uci get equipe_perf.settings.hybrid_wifi_mode || echo fast)" = "sqm" ]; then
+		command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ARK_FORCE_WIFI_TAG_RELOAD=1 ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+	fi
 	return 0
 }
 

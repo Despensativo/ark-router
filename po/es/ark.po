@@ -21765,3 +21765,27 @@ msgstr "Opcional (Sky UK / FTTH): acepta texto ASCII o hexadecimal."
 
 msgid "Client ID (Option 61) invalido"
 msgstr "Client ID (Option 61) inválido"
+
+msgid "Modo Wi-Fi no Híbrido"
+msgstr "Modo Wi-Fi en Híbrido"
+
+msgid "Velocidade Máxima no Wi-Fi (Fastpath + AQL 2.5 ms)"
+msgstr "Velocidad Máxima en Wi-Fi (Fastpath + AQL 2.5 ms)"
+
+msgid "SQM Dedicado no Wi-Fi (Nota A+ • Cabo em Fastpath)"
+msgstr "SQM Dedicado en Wi-Fi (Nota A+ • Cable en Fastpath)"
+
+msgid "Limite Download Wi-Fi (Mbps)"
+msgstr "Límite de Descarga Wi-Fi (Mbps)"
+
+msgid "Padrão: mesmo do SQM WAN"
+msgstr "Por defecto: igual al SQM WAN"
+
+msgid "Zero peso extra de RAM/CPU: reutiliza o CAKE da WAN só para o Wi-Fi enquanto o cabo usa Fastpath."
+msgstr "Cero carga extra de RAM/CPU: reutiliza el CAKE de la WAN solo para Wi-Fi mientras el cable sigue en Fastpath."
+
+msgid "Modo Wi-Fi Hibrido invalido"
+msgstr "Modo Wi-Fi Híbrido inválido"
+
+msgid "Velocidade Wi-Fi SQM invalida"
+msgstr "Velocidad Wi-Fi SQM inválida"

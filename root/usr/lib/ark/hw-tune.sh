@@ -1823,10 +1823,20 @@ ark_sync_packet_steering() {
 }
 
 _ark_write_hybrid_ft_nft() {
-	local nft_file="$1" devs_str="$2" allow_dl="${3:-1}" allow_ul="${4:-0}" nft_devs="" d rules_str=""
+	local nft_file="$1" devs_str="$2" allow_dl="${3:-1}" allow_ul="${4:-0}" wifi_sqm="${5:-0}" nft_devs="" d rules_str="" wifi_ct_chain="" wifi_skip_rule=""
 	for d in $devs_str; do
 		nft_devs="${nft_devs:+${nft_devs}, }\"${d}\""
 	done
+	if [ "$wifi_sqm" = "1" ]; then
+		wifi_ct_chain="
+	chain ark_wifi_ct_tag {
+		type filter hook prerouting priority mangle - 7; policy accept;
+		meta mark & 0x02000000 != 0 ct mark & 0x01000000 == 0 ct mark set ct mark | 0x01000000
+	}
+"
+		wifi_skip_rule="		ct mark & 0x01000000 != 0 return
+"
+	fi
 	if [ "$allow_dl" -eq 1 ]; then
 		rules_str="		meta l4proto { tcp, udp } ct reply bytes > 262144 ct reply avgpkt > 700 counter flow add @ark_ft"
 	fi
@@ -1843,14 +1853,14 @@ table inet ark_hybrid_ft {
 		devices = { ${nft_devs} };
 		counter;
 	}
-
+${wifi_ct_chain}
 	chain ark_selective_offload {
 		type filter hook forward priority filter + 5; policy accept;
 		# Coordenacao com 15-ark-dscp-priority.nft (L2-P0-305):
 		# - ct mark & 0xff == 0x40/0xc0 (WAN DSCP lavado) ou 0xa0/0xa2/0x88 (QoS Voice/Video/Bulk)
 		#   nunca entram em @ark_ft, evitando NF_STOLEN prematuro antes de wash/classificacao/eviccao.
 		ct state != established return
-		ct mark & 0x000000ff != 0x00000000 ct mark & 0x000000ff != 0x00000080 return
+${wifi_skip_rule}		ct mark & 0x000000ff != 0x00000000 ct mark & 0x000000ff != 0x00000080 return
 		ip dscp != cs0 return
 		ip6 dscp != cs0 return
 		tcp flags & (syn | fin | rst) != 0 return
@@ -1858,6 +1868,280 @@ ${rules_str}
 	}
 }
 EOF
+}
+
+_ark_write_egress_wash_nft() {
+	local nft_file="$1" lan_devs_str="$2" nft_lan_devs="" d
+	for d in $lan_devs_str; do
+		nft_lan_devs="${nft_lan_devs:+${nft_lan_devs}, }\"${d}\""
+	done
+	[ -n "$nft_lan_devs" ] || return 1
+	cat > "$nft_file" <<EOF
+table netdev ark_egress_wash
+delete table netdev ark_egress_wash
+table netdev ark_egress_wash {
+	chain wash_untrusted_wan_dscp {
+		type filter hook egress devices = { ${nft_lan_devs} } priority 0; policy accept;
+		meta mark & 0x01000000 == 0 ip dscp != cs0 counter ip dscp set cs0
+		meta mark & 0x01000000 == 0 ip6 dscp != cs0 counter ip6 dscp set cs0
+	}
+}
+EOF
+}
+
+_ark_clear_egress_wash_tc() {
+	local root_prefix="${ARK_ROOT:-}" state_f="${ARK_ROOT:-}/tmp/ark-egress-wash-tc.devs" d
+	[ -f "$state_f" ] || return 0
+	if [ -z "$root_prefix" ] && command -v tc >/dev/null 2>&1; then
+		for d in $(cat "$state_f" 2>/dev/null || true); do
+			[ -n "$d" ] || continue
+			tc filter del dev "$d" egress pref 49150 2>/dev/null || true
+			tc filter del dev "$d" egress pref 49151 2>/dev/null || true
+		done
+	fi
+	rm -f "$state_f" 2>/dev/null || true
+}
+
+_ark_sync_egress_wash() {
+	local mode="$1" dev_list="${2:-}" wan_devs="${3:-}" allow_nft="${4:-0}"
+	local root_prefix="${ARK_ROOT:-}"
+	local wash_file="${root_prefix}/tmp/ark-egress-wash.nft"
+	local wash_new="${wash_file}.new"
+	local tc_state="${root_prefix}/tmp/ark-egress-wash-tc.devs"
+	local lan_devs="" d
+
+	if [ "$mode" != "enable" ]; then
+		rm -f "$wash_file" "$wash_new" 2>/dev/null || true
+		if [ -z "$root_prefix" ] && command -v nft >/dev/null 2>&1; then
+			nft delete table netdev ark_egress_wash 2>/dev/null || true
+		fi
+		_ark_clear_egress_wash_tc
+		return 0
+	fi
+
+	for d in $dev_list; do
+		case " $wan_devs " in
+			*" $d "*) continue ;;
+		esac
+		case " $lan_devs " in
+			*" $d "*) ;;
+			*) lan_devs="${lan_devs:+$lan_devs }$d" ;;
+		esac
+	done
+	if [ -z "$lan_devs" ]; then
+		_ark_sync_egress_wash disable
+		return 0
+	fi
+
+	mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+	_ark_write_egress_wash_nft "$wash_new" "$lan_devs" || return 0
+	if [ "$allow_nft" -eq 1 ]; then
+		if [ -f "$wash_file" ] && cmp -s "$wash_new" "$wash_file" 2>/dev/null && nft list table netdev ark_egress_wash >/dev/null 2>&1; then
+			rm -f "$wash_new" 2>/dev/null || true
+			return 0
+		fi
+		if nft -c -f "$wash_new" >/dev/null 2>&1; then
+			_ark_clear_egress_wash_tc
+			mv -f "$wash_new" "$wash_file" 2>/dev/null || true
+			nft -f "$wash_file" 2>/dev/null || {
+				nft delete table netdev ark_egress_wash 2>/dev/null || true
+				nft -f "$wash_file" 2>/dev/null || true
+			}
+		else
+			rm -f "$wash_new" "$wash_file" 2>/dev/null || true
+			nft delete table netdev ark_egress_wash 2>/dev/null || true
+			# Fallback for older kernels (< 5.16) without CONFIG_NETFILTER_EGRESS
+			if command -v tc >/dev/null 2>&1 && [ -d /sys/class/net/br-lan ]; then
+				_ark_clear_egress_wash_tc
+				tc qdisc add dev br-lan clsact 2>/dev/null || true
+				if tc filter add dev br-lan egress protocol ip pref 49150 u32 match mark 0x0 0x01000000 action pedit ex munge ip dsfield set 0x0 retain 0x3 pipe action csum ip4h 2>/dev/null; then
+					tc filter add dev br-lan egress protocol ipv6 pref 49151 u32 match mark 0x0 0x01000000 action pedit ex munge ip6 traffic_class set 0x0 retain 0x3 2>/dev/null || true
+					printf 'br-lan\n' > "$tc_state"
+				fi
+			fi
+		fi
+	else
+		if [ -f "$wash_file" ] && cmp -s "$wash_new" "$wash_file" 2>/dev/null; then
+			rm -f "$wash_new" 2>/dev/null || true
+		else
+			mv -f "$wash_new" "$wash_file" 2>/dev/null || true
+		fi
+	fi
+	return 0
+}
+
+_ark_write_wifi_tag_nft() {
+	local nft_file="$1" wifi_devs_str="$2" nft_wifi_devs="" d
+	for d in $wifi_devs_str; do
+		nft_wifi_devs="${nft_wifi_devs:+${nft_wifi_devs}, }\"${d}\""
+	done
+	[ -n "$nft_wifi_devs" ] || return 1
+	cat > "$nft_file" <<EOF
+table netdev ark_wifi_tag
+delete table netdev ark_wifi_tag
+table netdev ark_wifi_tag {
+	chain tag_wifi_ingress {
+		type filter hook ingress devices = { ${nft_wifi_devs} } priority -100; policy accept;
+		meta mark set meta mark | 0x02000000
+	}
+}
+EOF
+}
+
+_ark_sync_wifi_tag() {
+	local mode="$1" wifi_devs="${2:-}" allow_nft="${3:-0}"
+	local root_prefix="${ARK_ROOT:-}"
+	local tag_file="${root_prefix}/tmp/ark-wifi-tag.nft"
+	local tag_new="${tag_file}.new"
+	local live_tbl="" all_present=1 d
+
+	if [ "$mode" != "enable" ]; then
+		rm -f "$tag_file" "$tag_new" 2>/dev/null || true
+		if [ -z "$root_prefix" ] && command -v nft >/dev/null 2>&1; then
+			nft delete table netdev ark_wifi_tag 2>/dev/null || true
+		fi
+		return 0
+	fi
+	if [ -z "$wifi_devs" ]; then
+		rm -f "$tag_file" "$tag_new" 2>/dev/null || true
+		if [ -z "$root_prefix" ] && command -v nft >/dev/null 2>&1; then
+			nft delete table netdev ark_wifi_tag 2>/dev/null || true
+		fi
+		return 1
+	fi
+
+	mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+	_ark_write_wifi_tag_nft "$tag_new" "$wifi_devs" || return 1
+	if [ "$allow_nft" -eq 1 ]; then
+		if [ "${ARK_FORCE_WIFI_TAG_RELOAD:-0}" != "1" ] && [ -f "$tag_file" ] && cmp -s "$tag_new" "$tag_file" 2>/dev/null; then
+			live_tbl="$(nft list table netdev ark_wifi_tag 2>/dev/null || true)"
+			if [ -n "$live_tbl" ]; then
+				all_present=1
+				for d in $wifi_devs; do
+					case "$live_tbl" in
+						*"\"$d\""*|*" $d "*|*" $d,"*|*" $d;"*) ;;
+						*) all_present=0; break ;;
+					esac
+				done
+				if [ "$all_present" -eq 1 ]; then
+					rm -f "$tag_new" 2>/dev/null || true
+					return 0
+				fi
+			fi
+		fi
+		if nft -c -f "$tag_new" >/dev/null 2>&1; then
+			mv -f "$tag_new" "$tag_file" 2>/dev/null || true
+			nft -f "$tag_file" 2>/dev/null || {
+				nft delete table netdev ark_wifi_tag 2>/dev/null || true
+				nft -f "$tag_file" 2>/dev/null || return 1
+			}
+			return 0
+		fi
+		rm -f "$tag_new" "$tag_file" 2>/dev/null || true
+		nft delete table netdev ark_wifi_tag 2>/dev/null || true
+		return 1
+	fi
+
+	if [ -f "$tag_file" ] && cmp -s "$tag_new" "$tag_file" 2>/dev/null; then
+		rm -f "$tag_new" 2>/dev/null || true
+	else
+		mv -f "$tag_new" "$tag_file" 2>/dev/null || true
+	fi
+	return 0
+}
+
+# Zero-bloat dedicated Wi-Fi WAN download shaper rate sync on existing ifb4<wan> CAKE qdisc.
+# Only overrides ifb4<wan> when ark_hybrid_ft (download) AND ark_wifi_tag are both active so wired
+# bulk downloads stay on @ark_ft while Wi-Fi WAN downloads use the optional custom Wi-Fi rate.
+ark_sync_hybrid_wifi_cake_rate() {
+	local root_prefix="${ARK_ROOT:-}"
+	local state_file="${root_prefix}/tmp/ark_hybrid_wifi_cake.state"
+	local allow_tc=0 wifi_mode wifi_dl hybrid_wifi_active=0
+	local sqm_sec sqm_en sqm_dl iface want_dl qinfo qkind cur_kbps new_state=""
+
+	if command -v tc >/dev/null 2>&1; then
+		if [ -z "$root_prefix" ]; then
+			allow_tc=1
+		else
+			case "$(command -v tc 2>/dev/null)" in
+				"${root_prefix}"*|/tmp/*|/var/folders/*) allow_tc=1 ;;
+			esac
+		fi
+	fi
+
+	wifi_mode="$(_ark_hw_uci get equipe_perf.settings.hybrid_wifi_mode || echo fast)"
+	wifi_dl="$(_ark_hw_uci get equipe_perf.settings.hybrid_wifi_dl_kbps || echo 0)"
+	case "$wifi_dl" in ''|*[!0-9]*) wifi_dl=0 ;; esac
+
+	if [ -z "$root_prefix" ]; then
+		if command -v nft >/dev/null 2>&1 && \
+		   nft list table inet ark_hybrid_ft 2>/dev/null | grep -q 'ct reply bytes' && \
+		   nft list table netdev ark_wifi_tag >/dev/null 2>&1; then
+			hybrid_wifi_active=1
+		fi
+	else
+		if [ -f "${root_prefix}/tmp/ark-hybrid-offload.nft" ] && \
+		   grep -q 'ct reply bytes' "${root_prefix}/tmp/ark-hybrid-offload.nft" 2>/dev/null && \
+		   [ -f "${root_prefix}/tmp/ark-wifi-tag.nft" ]; then
+			hybrid_wifi_active=1
+		fi
+	fi
+
+	for sqm_sec in $(_ark_hw_uci show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
+		sqm_en="$(_ark_hw_uci get "sqm.${sqm_sec}.enabled" || echo 0)"
+		[ "$sqm_en" = "1" ] || continue
+		sqm_dl="$(_ark_hw_uci get "sqm.${sqm_sec}.download" || echo 0)"
+		case "$sqm_dl" in ''|*[!0-9]*) sqm_dl=0 ;; esac
+		[ "$sqm_dl" -gt 0 ] 2>/dev/null || continue
+		iface="$(_ark_hw_uci get "sqm.${sqm_sec}.interface" || true)"
+		[ -n "$iface" ] || continue
+
+		if [ "$wifi_mode" = "sqm" ] && [ "$wifi_dl" -gt 0 ] 2>/dev/null && [ "$hybrid_wifi_active" -eq 1 ]; then
+			want_dl="$wifi_dl"
+			new_state="${new_state}${iface}|${want_dl}
+"
+		else
+			want_dl="$sqm_dl"
+		fi
+
+		if [ "$allow_tc" -eq 1 ] && [ -d "${root_prefix}/sys/class/net/ifb4${iface}" ]; then
+			qinfo="$(tc qdisc show dev "ifb4${iface}" 2>/dev/null | awk '
+				/^qdisc (cake|cake_mq) / {
+					qk = $2; kbps = ""
+					for (i = 1; i <= NF; i++) {
+						if ($i == "bandwidth" && i < NF) {
+							v = $(i + 1)
+							if (v ~ /Gbit$/) { sub(/Gbit$/, "", v); kbps = int(v * 1000000 + 0.5) }
+							else if (v ~ /Mbit$/) { sub(/Mbit$/, "", v); kbps = int(v * 1000 + 0.5) }
+							else if (v ~ /Kbit$/) { sub(/Kbit$/, "", v); kbps = int(v + 0.5) }
+							else if (v ~ /bit$/) { sub(/bit$/, "", v); kbps = int(v / 1000 + 0.5) }
+							break
+						}
+					}
+					print qk " " kbps
+					exit
+				}
+			')"
+			qkind="${qinfo%% *}"
+			cur_kbps=""
+			[ "$qinfo" != "$qkind" ] && cur_kbps="${qinfo#* }"
+			if [ -n "$qkind" ]; then
+				if [ "$want_dl" != "$sqm_dl" ] || [ -f "$state_file" ] || { [ -n "$cur_kbps" ] && [ "$cur_kbps" != "$want_dl" ]; }; then
+					if [ -z "$cur_kbps" ] || [ "$cur_kbps" != "$want_dl" ]; then
+						tc qdisc change dev "ifb4${iface}" root "$qkind" bandwidth "${want_dl}Kbit" >/dev/null 2>&1 || true
+					fi
+				fi
+			fi
+		fi
+	done
+
+	if [ -n "$new_state" ]; then
+		mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+		printf '%s' "$new_state" > "$state_file" 2>/dev/null || true
+	else
+		rm -f "$state_file" 2>/dev/null || true
+	fi
+	return 0
 }
 
 # Return CPU-based SQM ingress bandwidth cutoff (kbps) above which selective hybrid flowtable offload activates automatically.
@@ -1992,7 +2276,9 @@ _ark_sync_hybrid_flow_offload_fw3() {
 		fi
 
 		if [ "$mwan_cnt" -lt 2 ] && [ "$fullcone_on" -eq 0 ] && [ "$dev_limits" -eq 0 ]; then
-			if [ "${ARK_TEST_FW3_FLOWOFFLOAD:-0}" = "1" ]; then
+			if [ "$(_ark_hw_uci get equipe_perf.settings.hybrid_wifi_mode || echo fast)" = "sqm" ]; then
+				offload_ok=0
+			elif [ "${ARK_TEST_FW3_FLOWOFFLOAD:-0}" = "1" ]; then
 				offload_ok=1
 			elif [ -z "$root_prefix" ] && command -v iptables >/dev/null 2>&1 && \
 			     iptables -j FLOWOFFLOAD -h >/dev/null 2>&1 && iptables -m connbytes -h >/dev/null 2>&1; then
@@ -2248,7 +2534,7 @@ ark_sync_hybrid_flow_offload() {
 	local nft_file="${root_prefix}/tmp/ark-hybrid-offload.nft"
 	local lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
 	local fw4_ok=1 hybrid_en hybrid_allow=0 hybrid_dl=0 hybrid_ul=0 max_sqm_dl=0 max_sqm_ul=0 sqm_sec sqm_en sqm_dl sqm_ul has_en_sqm=0 cutoff_kbps mwan_cnt=0 msec fullcone_on=0 fc_mode dev_limits=0
-	local wan_devs d dev_list="" base_dev_list="" ifd br_d br_name brif_p br_parent="" extra_br="" wifi_direct=0 allow_nft=0 nft_new=""
+	local wan_devs d dev_list="" base_dev_list="" ifd br_d br_name brif_p br_parent="" extra_br="" wifi_direct=0 wifi_br_devs="" wifi_mode="" wifi_sqm=0 is_wifi_port=0 allow_nft=0 nft_new=""
 
 	if [ -f "${lib_dir}/common.sh" ] && { ! command -v is_fw4 >/dev/null 2>&1 || ! command -v ark_has_active_device_limits >/dev/null 2>&1; }; then
 		. "${lib_dir}/common.sh" 2>/dev/null || true
@@ -2383,10 +2669,20 @@ ark_sync_hybrid_flow_offload() {
 					case "$d" in
 						lo|veth*|teql*|ifb*|wg*|tun*|tap*) continue ;;
 					esac
-					if [ "$wifi_direct" != "1" ]; then
+					is_wifi_port=0
+					if [ -d "${root_prefix}/sys/class/net/${d}/phy80211" ] || [ -d "${root_prefix}/sys/class/net/${d}/wireless" ]; then
+						is_wifi_port=1
+					else
 						case "$d" in
-							phy*|wlan*|ath*|ra*|mld*) continue ;;
+							phy*|wlan*|ath*|ra*|mld*) is_wifi_port=1 ;;
 						esac
+					fi
+					if [ "$is_wifi_port" -eq 1 ]; then
+						case " $wifi_br_devs " in
+							*" $d "*) ;;
+							*) wifi_br_devs="${wifi_br_devs:+$wifi_br_devs }$d" ;;
+						esac
+						[ "$wifi_direct" != "1" ] && continue
 					fi
 					case " $dev_list " in
 						*" $d "*) ;;
@@ -2429,18 +2725,29 @@ ark_sync_hybrid_flow_offload() {
 			if [ -n "$dev_list" ]; then
 				mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
 				nft_new="${nft_file}.new"
-				_ark_write_hybrid_ft_nft "$nft_new" "$dev_list" "$hybrid_dl" "$hybrid_ul"
 				if [ -z "$root_prefix" ] && command -v nft >/dev/null 2>&1; then
 					allow_nft=1
 				fi
+				wifi_mode="$(_ark_hw_uci get equipe_perf.settings.hybrid_wifi_mode || echo fast)"
+				wifi_sqm=0
+				if [ "$wifi_mode" = "sqm" ] && [ -n "$wifi_br_devs" ]; then
+					if _ark_sync_wifi_tag enable "$wifi_br_devs" "$allow_nft"; then
+						wifi_sqm=1
+					fi
+				else
+					_ark_sync_wifi_tag disable
+				fi
+				_ark_write_hybrid_ft_nft "$nft_new" "$dev_list" "$hybrid_dl" "$hybrid_ul" "$wifi_sqm"
 				if [ "$allow_nft" -eq 1 ]; then
 					if ! nft -c -f "$nft_new" >/dev/null 2>&1; then
 						if [ -n "$base_dev_list" ] && [ "$base_dev_list" != "$dev_list" ]; then
-							_ark_write_hybrid_ft_nft "$nft_new" "$base_dev_list" "$hybrid_dl" "$hybrid_ul"
+							_ark_write_hybrid_ft_nft "$nft_new" "$base_dev_list" "$hybrid_dl" "$hybrid_ul" "$wifi_sqm"
 						fi
 					fi
 					if [ -f "$nft_file" ] && cmp -s "$nft_new" "$nft_file" 2>/dev/null && nft list table inet ark_hybrid_ft >/dev/null 2>&1; then
 						rm -f "$nft_new" 2>/dev/null || true
+						_ark_sync_egress_wash enable "$dev_list" "$wan_devs" "$allow_nft"
+						ark_sync_hybrid_wifi_cake_rate
 						return 0
 					fi
 					if nft -c -f "$nft_new" >/dev/null 2>&1; then
@@ -2449,8 +2756,13 @@ ark_sync_hybrid_flow_offload() {
 							nft delete table inet ark_hybrid_ft 2>/dev/null || true
 							nft -f "$nft_file" 2>/dev/null || true
 						}
+						_ark_sync_egress_wash enable "$dev_list" "$wan_devs" "$allow_nft"
+						ark_sync_hybrid_wifi_cake_rate
 					else
 						rm -f "$nft_new" 2>/dev/null || true
+						_ark_sync_wifi_tag disable
+						_ark_sync_egress_wash disable
+						ark_sync_hybrid_wifi_cake_rate
 					fi
 				else
 					if [ -f "$nft_file" ] && cmp -s "$nft_new" "$nft_file" 2>/dev/null; then
@@ -2458,6 +2770,8 @@ ark_sync_hybrid_flow_offload() {
 					else
 						mv -f "$nft_new" "$nft_file" 2>/dev/null || true
 					fi
+					_ark_sync_egress_wash enable "$dev_list" "$wan_devs" "$allow_nft"
+					ark_sync_hybrid_wifi_cake_rate
 				fi
 				return 0
 			fi
@@ -2468,6 +2782,9 @@ ark_sync_hybrid_flow_offload() {
 	if [ -z "$root_prefix" ] && command -v nft >/dev/null 2>&1; then
 		nft delete table inet ark_hybrid_ft 2>/dev/null || true
 	fi
+	_ark_sync_wifi_tag disable
+	_ark_sync_egress_wash disable
+	ark_sync_hybrid_wifi_cake_rate
 	return 0
 }
 
@@ -2509,8 +2826,8 @@ ark_sync_priority_devices_nft() {
 			CS1) nft_dscp="cs1"; ct_mark="0x00000088" ;;
 			*) nft_dscp="af41"; ct_mark="0x000000a2" ;;
 		esac
-		rules="${rules}		iifname \"br-*\" ether saddr ${pmac} ct mark & 0x00000080 == 0 ip dscp set ${nft_dscp} ct mark set (ct mark & 0xffffff00) | ${ct_mark}
-		iifname \"br-*\" ether saddr ${pmac} ct mark & 0x00000080 == 0 ip6 dscp set ${nft_dscp} ct mark set (ct mark & 0xffffff00) | ${ct_mark}
+		rules="${rules}		iifname \"br-*\" ether saddr ${pmac} ct mark & 0x00000080 == 0 ip dscp set ${nft_dscp} ct mark set (ct mark & 0xffffff00) | ${ct_mark} meta mark set meta mark | 0x01000000
+		iifname \"br-*\" ether saddr ${pmac} ct mark & 0x00000080 == 0 ip6 dscp set ${nft_dscp} ct mark set (ct mark & 0xffffff00) | ${ct_mark} meta mark set meta mark | 0x01000000
 "
 	done
 
@@ -2683,40 +3000,39 @@ ark_hw_apply_wifi_aql() {
 
 		case "$max_width" in
 			320)
-				thr=32000
-				vo_lim="1500 3000"
-				vi_lim="3000 6000"
-				be_lim="4000 8000"
-				bk_lim="2000 4000"
+				thr=16000
+				vo_lim="1000 2000"
+				vi_lim="1500 3000"
+				be_lim="2000 3500"
+				bk_lim="1000 2500"
 				fql=8192; fqm=33554432; fqq=1200
 				[ "$low_ram" -eq 1 ] && { fql=4096; fqm=16777216; }
 				;;
 			160)
-				thr=24000
-				vo_lim="1500 3000"
-				vi_lim="2500 5000"
-				be_lim="3000 6000"
-				bk_lim="1500 3500"
+				thr=12000
+				vo_lim="1000 2000"
+				vi_lim="1500 2500"
+				be_lim="1500 2500"
+				bk_lim="1000 2000"
 				fql=8192; fqm=33554432; fqq=1200
 				[ "$low_ram" -eq 1 ] && { fql=4096; fqm=16777216; }
 				;;
 			80)
-				thr=20000
-				[ "$mode" = "restore" ] && thr=24000
-				vo_lim="1500 3000"
-				vi_lim="2000 4000"
-				be_lim="2500 5000"
-				bk_lim="1500 3500"
+				thr=10000
+				vo_lim="1000 2000"
+				vi_lim="1500 2500"
+				be_lim="1500 2500"
+				bk_lim="1000 2000"
 				fql=4096; fqm=25165824; fqq=300
 				[ "$low_ram" -eq 1 ] && { fql=2048; fqm=8388608; }
 				;;
 			40)
-				thr=18000
-				[ "$mode" = "restore" ] && thr=20000
-				vo_lim="1500 3000"
-				vi_lim="2000 4000"
-				be_lim="2500 5000"
-				bk_lim="1500 3000"
+				thr=13000
+				[ "$mode" = "restore" ] && thr=15000
+				vo_lim="1000 2000"
+				vi_lim="1500 2500"
+				be_lim="1500 3000"
+				bk_lim="1000 2500"
 				fql=4096; fqm=16777216; fqq=300
 				[ "$low_ram" -eq 1 ] && { fql=2048; fqm=8388608; }
 				;;

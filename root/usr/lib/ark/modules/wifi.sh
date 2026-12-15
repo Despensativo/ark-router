@@ -243,6 +243,11 @@ _ark_sat_apply_ap_iface() {
 		uci -q delete "wireless.$sec.bss_transition" 2>/dev/null || true
 	fi
 	uci -q delete "wireless.$sec.wnm_sleep_mode" 2>/dev/null || true
+	if [ "$(uci -q get equipe_dashboard.wifi.wifi6_accel 2>/dev/null || echo 1)" != "0" ]; then
+		uci -q set "wireless.$sec.iw_qos_map_set=0,0,8,1,48,0,56,0,2,16,1,1,255,255,18,22,24,38,40,40,44,46,255,255"
+	else
+		uci -q delete "wireless.$sec.iw_qos_map_set" 2>/dev/null || true
+	fi
 	ark_roaming_apply_6g_discovery "$sec" || true
 	ark_roaming_apply_11r_iface "$sec" "${md:-a1b2}" || true
 }

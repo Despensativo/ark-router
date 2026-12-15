@@ -1161,6 +1161,10 @@ const networkMethods = {
 			const isArm64NoCakeMqRss = (rawCpuArch.indexOf('aarch64') !== -1 || rawCpuArch.indexOf('arm64') !== -1 || rawCpuArch.indexOf('armv8') !== -1) && !audit.cake_mq_active;
 			let selectedHybridOffload = (audit.hybrid_flow_offload && String(audit.hybrid_flow_offload) !== '0') ? 'auto' : '0';
 			let hybridOffloadTouched = false;
+			let selectedHybridWifiMode = (audit.hybrid_wifi_mode === 'sqm') ? 'sqm' : 'fast';
+			const initHybridWifiDlKbps = parseInt(audit.hybrid_wifi_dl_kbps, 10) || 0;
+			let selectedHybridWifiDlMbps = initHybridWifiDlKbps > 0 ? kbpsToMbpsInput(initHybridWifiDlKbps) : '';
+			let hybridWifiTouched = false;
 			const hybridSyncCbs = [];
 			const syncAllHybridCallouts = function() {
 				hybridSyncCbs.forEach(function(cb) { cb(); });
@@ -1232,6 +1236,49 @@ const networkMethods = {
 					}
 				});
 				const hybridInlineState = E('strong', { style: 'font-size: 11.5px;' }, []);
+				const hybridWifiModeSelect = E('select', {
+					class: 'cbi-input-select',
+					style: 'width:100%;min-height:40px;',
+					change: function(ev) {
+						selectedHybridWifiMode = ev.currentTarget.value === 'sqm' ? 'sqm' : 'fast';
+						hybridWifiTouched = true;
+						syncAllHybridCallouts();
+					}
+				}, [
+					E('option', { value: 'fast' }, [_t('Velocidade Máxima no Wi-Fi (Fastpath + AQL 2.5 ms)')]),
+					E('option', { value: 'sqm' }, [_t('SQM Dedicado no Wi-Fi (Nota A+ • Cabo em Fastpath)')])
+				]);
+				hybridWifiModeSelect.value = selectedHybridWifiMode;
+				const hybridWifiDlInput = E('input', {
+					type: 'number',
+					class: 'cbi-input-text',
+					min: 0,
+					max: 100000,
+					step: '0.1',
+					placeholder: _t('Padrão: mesmo do SQM WAN'),
+					value: selectedHybridWifiDlMbps,
+					style: 'width:100%;min-height:40px;',
+					input: function(ev) {
+						selectedHybridWifiDlMbps = String(ev.currentTarget.value || '').trim();
+						hybridWifiTouched = true;
+						syncAllHybridCallouts();
+					}
+				});
+				const hybridWifiDlWrap = E('label', { style: 'display:none;flex-direction:column;gap:4px;min-width:0;' }, [
+					E('span', { style: 'font-size:11.5px;font-weight:600;color:#cbd5e1;' }, [_t('Limite Download Wi-Fi (Mbps)')]),
+					hybridWifiDlInput,
+					E('small', { class: 'ex-muted', style: 'font-size:10.5px;line-height:1.35;' }, [_t('Zero peso extra de RAM/CPU: reutiliza o CAKE da WAN só para o Wi-Fi enquanto o cabo usa Fastpath.')])
+				]);
+				const hybridWifiBox = E('div', {
+					class: 'ex-qos-hybrid-wifi-box',
+					style: 'display:none;width:100%;padding-top:10px;border-top:1px solid rgba(245,158,11,0.22);grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;align-items:start;'
+				}, [
+					E('label', { style: 'display:flex;flex-direction:column;gap:4px;min-width:0;' }, [
+						E('span', { style: 'font-size:11.5px;font-weight:600;color:#cbd5e1;' }, [_t('Modo Wi-Fi no Híbrido')]),
+						hybridWifiModeSelect
+					]),
+					hybridWifiDlWrap
+				]);
 				const hybridInlineCallout = E('div', {
 					class: 'ex-qos-hybrid-inline-callout',
 					style: 'display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.34);align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;'
@@ -1243,16 +1290,21 @@ const networkMethods = {
 					E('div', { style: 'display:flex;align-items:center;gap:8px;' }, [
 						hybridInlineState,
 						E('label', { class: 'ex-switch' }, [hybridInlineInput, E('span', { class: 'ex-switch-slider' })])
-					])
+					]),
+					hybridWifiBox
 				]);
 
 				const syncHybridInline = function() {
 					const effDl = Math.max(parseFloat(planDlInput.value || 0) || 0, parseFloat(download.node.value || 0) || 0);
-					hybridInlineCallout.style.display = (isArm64NoCakeMqRss && effDl >= 550) ? 'flex' : 'none';
 					const on = selectedHybridOffload !== '0';
+					hybridInlineCallout.style.display = ((isArm64NoCakeMqRss && effDl >= 550) || on) ? 'flex' : 'none';
 					hybridInlineInput.checked = on;
 					hybridInlineState.textContent = on ? _t('Ativo') : _t('Desativado');
 					hybridInlineState.style.color = on ? '#34d399' : '#94a3b8';
+					hybridWifiBox.style.display = on ? 'grid' : 'none';
+					if (hybridWifiModeSelect.value !== selectedHybridWifiMode) hybridWifiModeSelect.value = selectedHybridWifiMode;
+					if (document.activeElement !== hybridWifiDlInput && hybridWifiDlInput.value !== selectedHybridWifiDlMbps) hybridWifiDlInput.value = selectedHybridWifiDlMbps;
+					hybridWifiDlWrap.style.display = (on && selectedHybridWifiMode === 'sqm') ? 'flex' : 'none';
 				};
 				hybridSyncCbs.push(syncHybridInline);
 
@@ -1960,6 +2012,14 @@ const networkMethods = {
 				if (hybridVal) args.push('hybrid_flow_offload=' + hybridVal);
 				if (opts.uploadOnly) args.push('upload_only=' + opts.uploadOnly);
 				let invalid = false;
+				if (hybridWifiTouched || opts.hybridWifiMode != null) {
+					const wMode = (opts.hybridWifiMode || selectedHybridWifiMode) === 'sqm' ? 'sqm' : 'fast';
+					const wRaw = String(opts.hybridWifiDlMbps != null ? opts.hybridWifiDlMbps : (selectedHybridWifiDlMbps || '')).trim();
+					const wKbps = (wRaw === '' || wRaw === '0') ? '0' : mbpsToKbps(wRaw);
+					if (wKbps == null) invalid = true;
+					args.push('hybrid_wifi_mode=' + wMode);
+					args.push('hybrid_wifi_dl_kbps=' + (wKbps || '0'));
+				}
 				let zeroRateEnabled = false;
 				editors.forEach(function(editor) {
 					if (editor.syncEffectiveRates) editor.syncEffectiveRates();

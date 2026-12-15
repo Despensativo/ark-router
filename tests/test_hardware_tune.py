@@ -1674,7 +1674,7 @@ esac
         r = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_apply_wifi_aql sqm')
         self.assertEqual(r.returncode, 0, r.stderr)
 
-        expected_thr = ["14000", "18000", "20000", "24000", "32000"]
+        expected_thr = ["14000", "13000", "10000", "12000", "16000"]
         expected_q = ["fq_quantum 300", "fq_quantum 300", "fq_quantum 300", "fq_quantum 1200", "fq_quantum 1200"]
         for idx, (exp_t, exp_q) in enumerate(zip(expected_thr, expected_q)):
             pdir = os.path.join(dbg, f"phy{idx}")
@@ -2015,6 +2015,203 @@ echo "spread0=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
         self.assertEqual(lv["spread1_wifi"], "3")
         self.assertEqual(lv["spread1_wired"], "7")
         self.assertEqual(lv["spread0"], "1")
+
+    def test_37_egress_dscp_wash_netdev_and_intentional_mark_0x01000000(self):
+        """Valida Tier 1 Wi-Fi A+: ark_egress_wash netdev, bit 0x01000000 em DSCP intencional e iw_qos_map_set em AP clone."""
+        base = self.sb.temp_dir
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        wash_nft = os.path.join(base, "tmp", "ark-egress-wash.nft")
+        hyb_nft = os.path.join(base, "tmp", "ark-hybrid-offload.nft")
+
+        os.makedirs(os.path.join(self.sb.sys_net, "eth1"), exist_ok=True)
+        os.makedirs(os.path.join(self.sb.sys_net, "br-lan", "brif"), exist_ok=True)
+        for port in ("lan1", "lan2", "lan3"):
+            os.makedirs(os.path.join(self.sb.sys_net, port), exist_ok=True)
+            os.symlink(os.path.join(self.sb.sys_net, "br-lan"), os.path.join(self.sb.sys_net, port, "master"))
+            os.symlink(os.path.join(self.sb.sys_net, port), os.path.join(self.sb.sys_net, "br-lan", "brif", port))
+        os.makedirs(os.path.join(base, "sbin"), exist_ok=True)
+        fw4_bin = os.path.join(base, "sbin", "fw4")
+        with open(fw4_bin, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(fw4_bin, 0o755)
+
+        self.sb.uci_set("network.wan=interface")
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1")
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.interface=pppoe-wan")
+        self.sb.uci_set("sqm.wan1.download=720000")
+        self.sb.uci_set("sqm.wan1.upload=558000")
+        self.sb.uci_set("sqm.wan2.enabled=0")
+        self.sb.uci_set("mwan3.wan2.enabled=0")
+        self.sb.uci_set("equipe_perf.settings=performance")
+        self.sb.uci_set("equipe_perf.settings.hybrid_flow_offload=force")
+
+        r_on = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(r_on.returncode, 0, r_on.stderr)
+        self.assertTrue(os.path.isfile(hyb_nft))
+        self.assertTrue(os.path.isfile(wash_nft))
+        with open(wash_nft, encoding="utf-8") as f:
+            wtxt = f.read()
+        self.assertIn("table netdev ark_egress_wash", wtxt)
+        self.assertIn("type filter hook egress devices = {", wtxt)
+        self.assertIn('"br-lan"', wtxt)
+        self.assertIn('"lan1"', wtxt)
+        self.assertNotIn('"eth1"', wtxt)
+        self.assertIn("meta mark & 0x01000000 == 0 ip dscp != cs0 counter ip dscp set cs0", wtxt)
+        self.assertIn("meta mark & 0x01000000 == 0 ip6 dscp != cs0 counter ip6 dscp set cs0", wtxt)
+
+        # Desligar hybrid_flow_offload limpa ark-egress-wash.nft junto com ark-hybrid-offload.nft
+        self.sb.uci_set("equipe_perf.settings.hybrid_flow_offload=0")
+        r_off = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(r_off.returncode, 0, r_off.stderr)
+        self.assertFalse(os.path.exists(hyb_nft))
+        self.assertFalse(os.path.exists(wash_nft))
+
+        # 15-ark-dscp-priority.nft, ark_gaming_ports e ark_prio_devices carimbam 0x01000000
+        with open(os.path.join(repo_root, "root", "etc", "nftables.d", "15-ark-dscp-priority.nft"), encoding="utf-8") as f:
+            dscp_txt = f.read()
+        self.assertGreaterEqual(dscp_txt.count("meta mark set meta mark | 0x01000000"), 40)
+        # Regras de wash para cs0 nao devem receber 0x01000000
+        for ln in dscp_txt.splitlines():
+            if "ip dscp set cs0" in ln or "ip6 dscp set cs0" in ln:
+                self.assertNotIn("0x01000000", ln)
+
+        # ark_prio_devices carimba 0x01000000
+        self.sb.uci_set("firewall.ark_priority_112233445566=rule")
+        self.sb.uci_set("firewall.ark_priority_112233445566.src_mac=11:22:33:44:55:66")
+        self.sb.uci_set("firewall.ark_priority_112233445566.set_dscp=CS4")
+        self.sb.uci_set("firewall.ark_priority_112233445566.enabled=1")
+        r_pr = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_priority_devices_nft')
+        self.assertEqual(r_pr.returncode, 0, r_pr.stderr)
+        with open(os.path.join(base, "tmp", "ark-prio-devices.nft"), encoding="utf-8") as f:
+            self.assertEqual(f.read().count("meta mark set meta mark | 0x01000000"), 2)
+
+        # _ark_sat_apply_ap_iface sincroniza iw_qos_map_set respeitando wifi6_accel
+        self.sb.uci_set("equipe_dashboard.wifi=settings")
+        self.sb.uci_set("equipe_dashboard.wifi.wifi6_accel=1")
+        r_sat1 = self.sb.run_sh('. "$ARK_LIB_DIR/modules/wifi.sh"; _ark_sat_apply_ap_iface ark_clone_5g_2 radio1 5g TestSSID TestPass123 psk2 1 0 a1b2 0')
+        self.assertEqual(r_sat1.returncode, 0, r_sat1.stderr)
+        self.assertEqual(
+            self.sb.uci_get("wireless.ark_clone_5g_2.iw_qos_map_set"),
+            "0,0,8,1,48,0,56,0,2,16,1,1,255,255,18,22,24,38,40,40,44,46,255,255",
+        )
+        self.sb.uci_set("equipe_dashboard.wifi.wifi6_accel=0")
+        r_sat0 = self.sb.run_sh('. "$ARK_LIB_DIR/modules/wifi.sh"; _ark_sat_apply_ap_iface ark_clone_5g_2 radio1 5g TestSSID TestPass123 psk2 1 0 a1b2 0')
+        self.assertEqual(r_sat0.returncode, 0, r_sat0.stderr)
+        self.assertIsNone(self.sb.uci_get("wireless.ark_clone_5g_2.iw_qos_map_set"))
+
+    def test_38_hybrid_wifi_sqm_mode_and_zero_bloat_wifi_dl_rate(self):
+        """Valida Option B (T2-1) + SQM dedicado no Wi-Fi zero-bloat (ark_wifi_tag 0x02000000 -> ct mark 0x01000000 + tc change ifb4)."""
+        base = self.sb.temp_dir
+        tag_nft = os.path.join(base, "tmp", "ark-wifi-tag.nft")
+        hyb_nft = os.path.join(base, "tmp", "ark-hybrid-offload.nft")
+        state_f = os.path.join(base, "tmp", "ark_hybrid_wifi_cake.state")
+        tc_log = os.path.join(base, "tmp", "tc_calls.log")
+        tc_rate = os.path.join(base, "tmp", "tc_cur_rate.txt")
+
+        os.makedirs(os.path.join(self.sb.sys_net, "eth1"), exist_ok=True)
+        os.makedirs(os.path.join(self.sb.sys_net, "ifb4pppoe-wan"), exist_ok=True)
+        os.makedirs(os.path.join(self.sb.sys_net, "br-lan", "brif"), exist_ok=True)
+        for port in ("lan1", "phy1-ap0"):
+            os.makedirs(os.path.join(self.sb.sys_net, port), exist_ok=True)
+            os.symlink(os.path.join(self.sb.sys_net, "br-lan"), os.path.join(self.sb.sys_net, port, "master"))
+            os.symlink(os.path.join(self.sb.sys_net, port), os.path.join(self.sb.sys_net, "br-lan", "brif", port))
+        os.makedirs(os.path.join(base, "sbin"), exist_ok=True)
+        fw4_bin = os.path.join(base, "sbin", "fw4")
+        with open(fw4_bin, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(fw4_bin, 0o755)
+
+        with open(tc_rate, "w", encoding="utf-8") as f:
+            f.write("720Mbit\n")
+        mock_bin = os.path.join(base, "mock_bin")
+        os.makedirs(mock_bin, exist_ok=True)
+        tc_bin = os.path.join(mock_bin, "tc")
+        with open(tc_bin, "w", encoding="utf-8") as f:
+            f.write(
+                "#!/bin/sh\n"
+                f"echo \"$*\" >> '{tc_log}'\n"
+                "if [ \"$1\" = 'qdisc' ] && [ \"$2\" = 'show' ]; then\n"
+                f"  r=\"$(cat '{tc_rate}' 2>/dev/null || echo 720Mbit)\"\n"
+                "  echo \"qdisc cake 800a: root refcnt 2 bandwidth $r besteffort flows nonat wash split-gso ingress rtt 100ms raw overhead 44 mpu 64 memlimit 64Mb\"\n"
+                "  exit 0\n"
+                "fi\n"
+                "if [ \"$1\" = 'qdisc' ] && [ \"$2\" = 'change' ]; then\n"
+                "  while [ $# -gt 0 ]; do\n"
+                "    if [ \"$1\" = 'bandwidth' ]; then\n"
+                f"      printf '%s\\n' \"$2\" > '{tc_rate}'\n"
+                "      break\n"
+                "    fi\n"
+                "    shift\n"
+                "  done\n"
+                "  exit 0\n"
+                "fi\n"
+                "exit 0\n"
+            )
+        os.chmod(tc_bin, 0o755)
+
+        self.sb.uci_set("network.wan=interface")
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1")
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.interface=pppoe-wan")
+        self.sb.uci_set("sqm.wan1.download=720000")
+        self.sb.uci_set("sqm.wan1.upload=558000")
+        self.sb.uci_set("sqm.wan2.enabled=0")
+        self.sb.uci_set("mwan3.wan2.enabled=0")
+        self.sb.uci_set("equipe_perf.settings=settings")
+        self.sb.uci_set("equipe_perf.settings.hybrid_flow_offload=force")
+        self.sb.uci_set("equipe_perf.settings.hybrid_wifi_mode=fast")
+
+        # 1. Default fast mode: no ark-wifi-tag.nft and no 0x01000000 exclusion in ark_selective_offload
+        r_fast = self.sb.run_sh(f'PATH="{mock_bin}:$PATH"; export PATH; . "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(r_fast.returncode, 0, r_fast.stderr)
+        self.assertTrue(os.path.isfile(hyb_nft))
+        self.assertFalse(os.path.exists(tag_nft))
+        self.assertFalse(os.path.exists(state_f))
+        with open(hyb_nft, encoding="utf-8") as f:
+            self.assertNotIn("0x01000000", f.read())
+
+        # 2. Switch via standalone sqm-save-v2 to hybrid_wifi_mode=sqm + hybrid_wifi_dl_kbps=650000
+        r_save = self.sb.run_control("sqm-save-v2", "hybrid_wifi_mode=sqm", "hybrid_wifi_dl_kbps=650000")
+        self.assertEqual(r_save.returncode, 0, r_save.stderr)
+        self.assertEqual(self.sb.uci_get("equipe_perf.settings.hybrid_wifi_mode"), "sqm")
+        self.assertEqual(self.sb.uci_get("equipe_perf.settings.hybrid_wifi_dl_kbps"), "650000")
+
+        r_audit = self.sb.run_control("system-hardware-sqm-audit")
+        self.assertEqual(r_audit.returncode, 0, r_audit.stderr)
+        audit_j = json.loads(r_audit.stdout)
+        self.assertEqual(audit_j.get("hybrid_wifi_mode"), "sqm")
+        self.assertEqual(audit_j.get("hybrid_wifi_dl_kbps"), 650000)
+
+        r_sqm = self.sb.run_sh(f'PATH="{mock_bin}:$PATH"; export PATH; . "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(r_sqm.returncode, 0, r_sqm.stderr)
+        self.assertTrue(os.path.isfile(tag_nft))
+        with open(tag_nft, encoding="utf-8") as f:
+            ttxt = f.read()
+        self.assertIn("table netdev ark_wifi_tag", ttxt)
+        self.assertIn('"phy1-ap0"', ttxt)
+        self.assertIn("meta mark set meta mark | 0x02000000", ttxt)
+        with open(hyb_nft, encoding="utf-8") as f:
+            htxt = f.read()
+        self.assertIn("chain ark_wifi_ct_tag", htxt)
+        self.assertIn("meta mark & 0x02000000 != 0 ct mark & 0x01000000 == 0 ct mark set ct mark | 0x01000000", htxt)
+        self.assertIn("ct mark & 0x01000000 != 0 return", htxt)
+        self.assertTrue(os.path.isfile(state_f))
+        with open(tc_log, encoding="utf-8") as f:
+            self.assertIn("qdisc change dev ifb4pppoe-wan root cake bandwidth 650000Kbit", f.read())
+
+        # 3. Revert back to hybrid_wifi_mode=fast: tears down ark-wifi-tag.nft and restores 720000Kbit
+        self.sb.uci_set("equipe_perf.settings.hybrid_wifi_mode=fast")
+        r_rev = self.sb.run_sh(f'PATH="{mock_bin}:$PATH"; export PATH; . "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(r_rev.returncode, 0, r_rev.stderr)
+        self.assertFalse(os.path.exists(tag_nft))
+        self.assertFalse(os.path.exists(state_f))
+        with open(tc_log, encoding="utf-8") as f:
+            self.assertIn("qdisc change dev ifb4pppoe-wan root cake bandwidth 720000Kbit", f.read())
 
 
 if __name__ == "__main__":

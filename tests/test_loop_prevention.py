@@ -55,20 +55,40 @@ class TestLoopPreventionGuardrails(unittest.TestCase):
         self.assertIn(f"window.ARK_BUILD_VERSION || '{current_ver}'", loader_content, f"loader.js deve ter fallback de versão ({current_ver})")
 
     def test_03_zero_table_netdev_and_ipv6_selective_architecture(self):
-        """Loop 3: Garante erradicação total de 'table netdev' e uso de 'table inet' para bloqueio IPv6."""
-        # Varredura em root/ e src/ por qualquer criação de table netdev
+        """Loop 3: Garante erradicação de 'table netdev' destrutivas (IPv6) e policy accept estrito no datapath QoS."""
+        allowed_qos_netdev = ("table netdev ark_egress_wash", "table netdev ark_wifi_tag")
+        # Varredura em root/ e src/ por qualquer criação de table netdev fora das tabelas QoS não-destrutivas de hw-tune.sh
         for root_dir in [os.path.join(REPO_DIR, "root"), os.path.join(REPO_DIR, "src")]:
             for root, _, files in os.walk(root_dir):
                 for file in files:
                     if file.endswith((".sh", ".nft", ".js")):
                         file_path = os.path.join(root, file)
+                        is_hw_tune = os.path.basename(file_path) == "hw-tune.sh"
                         with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
                             lines = f.readlines()
                         for i, line in enumerate(lines, start=1):
-                            # Permitir apenas comandos de limpeza preventiva: 'nft delete table netdev' ou grep em list tables
+                            stripped = line.lstrip()
+                            if stripped.startswith("#") or stripped.startswith("//"):
+                                continue
+                            # Permitir apenas limpeza preventiva ou tabelas QoS não-destrutivas allowlisted em hw-tune.sh
                             if "table netdev" in line:
                                 is_cleanup = any(k in line for k in ["delete table netdev", "grep 'table netdev", "grep -E 'table netdev"])
-                                self.assertTrue(is_cleanup, f"Criação perigosa de 'table netdev' encontrada em {file_path}:{i}: {line.strip()}")
+                                is_allowed_qos = is_hw_tune and any(k in line for k in allowed_qos_netdev)
+                                self.assertTrue(
+                                    is_cleanup or is_allowed_qos,
+                                    f"Criação perigosa de 'table netdev' encontrada em {file_path}:{i}: {line.strip()}",
+                                )
+
+        # Garante que as tabelas QoS netdev em hw-tune.sh são estritamente não-destrutivas (policy accept, zero drop/reject)
+        hw_tune_sh = os.path.join(REPO_DIR, "root", "usr", "lib", "ark", "hw-tune.sh")
+        with open(hw_tune_sh, "r", encoding="utf-8") as f:
+            hw_content = f.read()
+        for fn_name in ("_ark_write_egress_wash_nft", "_ark_write_wifi_tag_nft"):
+            m = re.search(rf"{fn_name}\(\)\s*\{{.*?\n\}}", hw_content, re.S)
+            self.assertIsNotNone(m, f"{fn_name} deve existir em hw-tune.sh")
+            block = m.group(0)
+            self.assertIn("policy accept;", block, f"{fn_name} deve usar policy accept;")
+            self.assertNotRegex(block, r"\b(drop|reject)\b", f"{fn_name} nunca pode conter drop ou reject")
 
         # Valida que network_ipv6_mwan.sh usa table inet e descarta Router Solicitations + DHCPv6
         mwan_v6 = os.path.join(REPO_DIR, "root", "usr", "lib", "ark", "modules", "network_ipv6_mwan.sh")

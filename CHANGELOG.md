@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.2.40
+
+- **Atualização Incremental v2.2.40 (15/12/2026)**:
+  - **Estabilização de Wi-Fi Bufferbloat por Padrão — Opção A (`hw-tune.sh`, `15-ark-dscp-priority.nft`, `wifi.sh`)**:
+    - Lavagem DSCP de egressão em `netdev` (`ark_egress_wash` em `br-lan` e portas LAN) para pacotes acelerados por flow offload (`ark_hybrid_ft`), neutralizando DSCPs não confiáveis vindos da WAN (`CS4`/`AF41`/`EF` espúrios que inflam filas WMM `AC_VI`/`AC_VO`) enquanto preserva integralmente marcações intencionais via bit `0x01000000` em `15-ark-dscp-priority.nft`.
+    - Calibração Wi-Fi AQL sweet spot de `2.5 ms` (`1500/2500` para `BE`/`VI`) em rádios `HE160`/`HE80` para reduzir picos de latência sob carga sem sacrificar throughput Gigabit/Wi-Fi 6.
+    - Sincronização de `iw_qos_map_set` (RFC 8325) também na clonagem de interfaces AP/Satélite (`wifi.sh:_ark_sat_apply_ap_iface`) quando `wifi6_accel != 0`.
+  - **Modo Híbrido Wi-Fi SQM Opt-In — Opção B (`hw-tune.sh`, `sqm.sh`, `90-ark-rps-tune`, `src/modules/network.js`, `po/{pt-br,en,es}/ark.po`)**:
+    - Novo modo opt-in `equipe_perf.settings.hybrid_wifi_mode` (`fast` padrão | `sqm`) com teto opcional `hybrid_wifi_dl_kbps` (zero bloat em modo `fast`, sem tabelas extras quando desativado).
+    - Isolamento seletivo de tráfego Wi-Fi via `ark_wifi_tag` (`netdev`) e `ark_wifi_ct_tag` (`inet`) para rotear downloads de clientes sem fio pelo shaper SQM CAKE enquanto mantém clientes cabeados acelerados no flow offload, com resincronização automática em hotplug de VAPs (`90-ark-rps-tune`).
+    - Controles dedicados na aba Rede → QoS/SQM do LuCI (`src/modules/network.js`) com paridade 100% PT-BR / EN / ES (`7.254` chaves PO) e cobertura completa de testes automatizados (`test_hardware_tune.py`, `test_sqm_reliability.py`, `test_onda3_boot_datapath_p1.py`, `test_loop_prevention.py`, `test_onda2_frontend_spa.mjs`).
+
 ## 2.2.39
 
 - **Atualização Incremental v2.2.39 (15/12/2026)**:
