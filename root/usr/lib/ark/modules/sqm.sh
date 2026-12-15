@@ -651,54 +651,90 @@ ark_sync_gaming_ports_and_bql() {
 		done
 	fi
 
-	if [ "$sqm_on" = "1" ] && { [ -z "${ARK_ROOT:-}" ] || [ "${ARK_SQM_TEST_BQL:-0}" = "1" ]; }; then
-		local _p_wan_list=""
-		command -v ark_hw_list_wan_phys_devs >/dev/null 2>&1 && _p_wan_list="$(ark_hw_list_wan_phys_devs)"
-		for pdev in wan $_p_wan_list; do
-			[ -d "${ARK_ROOT:-}/sys/class/net/$pdev" ] || continue
-			command -v ethtool >/dev/null 2>&1 && ethtool -A "$pdev" autoneg off rx off tx off 2>/dev/null || true
-		done
-	fi
-
-	if [ "$sqm_on" = "1" ] && [ "$gaming_on" = "1" ]; then
+	if [ "$sqm_on" = "1" ]; then
 		if [ -z "${ARK_ROOT:-}" ] || [ "${ARK_SQM_TEST_BQL:-0}" = "1" ]; then
-			local has_ul_sqm=0 _ul_sec _ul_val
-			for _ul_sec in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
-				[ "$(uci -q get "sqm.$_ul_sec.enabled" 2>/dev/null || echo 0)" = "1" ] || continue
-				_ul_val="$(uci -q get "sqm.$_ul_sec.upload" 2>/dev/null || echo 0)"
-				case "$_ul_val" in ''|*[!0-9]*) _ul_val=0 ;; esac
-				[ "$_ul_val" -gt 0 ] 2>/dev/null && { has_ul_sqm=1; break; }
-			done
-			# F0-P1-09: Condicionar dev_weight=256 / netdev_budget=1200 apenas a tiers high-speed multi-core (nunca Low-Spec)
-			if command -v ark_hw_apply_gaming_napi_budget >/dev/null 2>&1; then
-				ark_hw_apply_gaming_napi_budget || true
-			else
-				local _g_mem_kb _g_cores
-				_g_mem_kb="$(awk '/^MemTotal:/ {print $2; exit}' "${ARK_ROOT:-}/proc/meminfo" 2>/dev/null || echo 0)"
-				_g_cores="$(grep -c '^processor' "${ARK_ROOT:-}/proc/cpuinfo" 2>/dev/null || echo 1)"
-				case "$_g_mem_kb" in ''|*[!0-9]*) _g_mem_kb=0 ;; esac
-				case "$_g_cores" in ''|*[!0-9]*) _g_cores=1 ;; esac
-				if [ -z "${ARK_ROOT:-}" ] && [ "$_g_mem_kb" -gt 524288 ] && [ "$_g_cores" -ge 2 ]; then
-					sysctl -w net.core.dev_weight=256 net.core.netdev_budget=1200 >/dev/null 2>&1 || true
-				fi
-			fi
-			local _g_wan_list=""
-			command -v ark_hw_list_wan_phys_devs >/dev/null 2>&1 && _g_wan_list="$(ark_hw_list_wan_phys_devs)"
-			for pdev in wan $_g_wan_list; do
+			local _p_wan_list=""
+			command -v ark_hw_list_wan_phys_devs >/dev/null 2>&1 && _p_wan_list="$(ark_hw_list_wan_phys_devs)"
+			for pdev in wan $_p_wan_list; do
 				[ -d "${ARK_ROOT:-}/sys/class/net/$pdev" ] || continue
-				if [ "$has_ul_sqm" = "1" ]; then
+				command -v ethtool >/dev/null 2>&1 && ethtool -A "$pdev" autoneg off rx off tx off 2>/dev/null || true
+			done
+
+			# LAN switch master (eth0 when not WAN): keep tight 5ms fq_codel + 256KB BQL ceiling + PAUSE off
+			# whenever SQM is active (independent of gaming_ports) so 2.5G/Wi-Fi->1G bursts cannot build LAN queue latency.
+			case " $_p_wan_list " in
+				*" eth0 "*) ;;
+				*)
+					if [ -d "${ARK_ROOT:-}/sys/class/net/eth0" ]; then
+						command -v ethtool >/dev/null 2>&1 && ethtool -A eth0 autoneg off rx off tx off 2>/dev/null || true
+						for bql_f in "${ARK_ROOT:-}/sys/class/net/eth0"/queues/tx-*/byte_queue_limits/limit_max; do
+							[ -w "$bql_f" ] && echo 262144 > "$bql_f" 2>/dev/null || true
+						done
+						for bql_f in "${ARK_ROOT:-}/sys/class/net/eth0"/queues/tx-*/byte_queue_limits/limit_min; do
+							[ -w "$bql_f" ] && echo 0 > "$bql_f" 2>/dev/null || true
+						done
+						if [ -z "${ARK_ROOT:-}" ] && tc qdisc show dev eth0 2>/dev/null | grep -q "qdisc mq"; then
+							for fq_parent in $(tc qdisc show dev eth0 2>/dev/null | awk '/qdisc fq_codel/ {for(i=1;i<=NF;i++) if($i=="parent") print $(i+1)}'); do
+								tc qdisc replace dev eth0 parent "$fq_parent" fq_codel limit 10240 quantum 1514 target 5ms interval 100ms ecn 2>/dev/null || true
+							done
+						fi
+					fi
+					;;
+			esac
+
+			if [ "$gaming_on" = "1" ]; then
+				local has_ul_sqm=0 _ul_sec _ul_val
+				for _ul_sec in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
+					[ "$(uci -q get "sqm.$_ul_sec.enabled" 2>/dev/null || echo 0)" = "1" ] || continue
+					_ul_val="$(uci -q get "sqm.$_ul_sec.upload" 2>/dev/null || echo 0)"
+					case "$_ul_val" in ''|*[!0-9]*) _ul_val=0 ;; esac
+					[ "$_ul_val" -gt 0 ] 2>/dev/null && { has_ul_sqm=1; break; }
+				done
+				# F0-P1-09: Condicionar dev_weight=256 / netdev_budget=1200 apenas a tiers high-speed multi-core (nunca Low-Spec)
+				if command -v ark_hw_apply_gaming_napi_budget >/dev/null 2>&1; then
+					ark_hw_apply_gaming_napi_budget || true
+				else
+					local _g_mem_kb _g_cores
+					_g_mem_kb="$(awk '/^MemTotal:/ {print $2; exit}' "${ARK_ROOT:-}/proc/meminfo" 2>/dev/null || echo 0)"
+					_g_cores="$(grep -c '^processor' "${ARK_ROOT:-}/proc/cpuinfo" 2>/dev/null || echo 1)"
+					case "$_g_mem_kb" in ''|*[!0-9]*) _g_mem_kb=0 ;; esac
+					case "$_g_cores" in ''|*[!0-9]*) _g_cores=1 ;; esac
+					if [ -z "${ARK_ROOT:-}" ] && [ "$_g_mem_kb" -gt 524288 ] && [ "$_g_cores" -ge 2 ]; then
+						sysctl -w net.core.dev_weight=256 net.core.netdev_budget=1200 >/dev/null 2>&1 || true
+					fi
+				fi
+				for pdev in wan $_p_wan_list; do
+					[ -d "${ARK_ROOT:-}/sys/class/net/$pdev" ] || continue
+					if [ "$has_ul_sqm" = "1" ]; then
+						for bql_f in "${ARK_ROOT:-}/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_max; do
+							[ -w "$bql_f" ] && echo 1879048192 > "$bql_f" 2>/dev/null || true
+						done
+						for bql_f in "${ARK_ROOT:-}/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_min; do
+							[ -w "$bql_f" ] && echo 16384 > "$bql_f" 2>/dev/null || true
+						done
+						if [ -z "${ARK_ROOT:-}" ] && tc qdisc show dev "$pdev" 2>/dev/null | grep -q "qdisc mq"; then
+							for fq_parent in $(tc qdisc show dev "$pdev" 2>/dev/null | awk '/qdisc fq_codel/ {for(i=1;i<=NF;i++) if($i=="parent") print $(i+1)}'); do
+								tc qdisc replace dev "$pdev" parent "$fq_parent" fq_codel limit 10240 quantum 1514 target 50ms interval 500ms ecn 2>/dev/null || true
+							done
+						fi
+					else
+						for bql_f in "${ARK_ROOT:-}/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_min; do
+							[ -w "$bql_f" ] && echo 0 > "$bql_f" 2>/dev/null || true
+						done
+						if [ -z "${ARK_ROOT:-}" ] && tc qdisc show dev "$pdev" 2>/dev/null | grep -q "qdisc mq"; then
+							for fq_parent in $(tc qdisc show dev "$pdev" 2>/dev/null | awk '/qdisc fq_codel/ {for(i=1;i<=NF;i++) if($i=="parent") print $(i+1)}'); do
+								tc qdisc replace dev "$pdev" parent "$fq_parent" fq_codel limit 10240 quantum 1514 target 5ms interval 100ms ecn 2>/dev/null || true
+							done
+						fi
+					fi
+				done
+			else
+				# gaming_ports=0 com SQM ativo: restaura apenas BQL minimo da WAN fisica (preserva LAN eth0 256KB BQL + PAUSE off + AQL)
+				for pdev in wan $_p_wan_list; do
+					[ -d "${ARK_ROOT:-}/sys/class/net/$pdev" ] || continue
 					for bql_f in "${ARK_ROOT:-}/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_max; do
 						[ -w "$bql_f" ] && echo 1879048192 > "$bql_f" 2>/dev/null || true
 					done
-					for bql_f in "${ARK_ROOT:-}/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_min; do
-						[ -w "$bql_f" ] && echo 16384 > "$bql_f" 2>/dev/null || true
-					done
-					if [ -z "${ARK_ROOT:-}" ] && tc qdisc show dev "$pdev" 2>/dev/null | grep -q "qdisc mq"; then
-						for fq_parent in $(tc qdisc show dev "$pdev" 2>/dev/null | awk '/qdisc fq_codel/ {for(i=1;i<=NF;i++) if($i=="parent") print $(i+1)}'); do
-							tc qdisc replace dev "$pdev" parent "$fq_parent" fq_codel limit 10240 quantum 1514 target 50ms interval 500ms ecn 2>/dev/null || true
-						done
-					fi
-				else
 					for bql_f in "${ARK_ROOT:-}/sys/class/net/$pdev"/queues/tx-*/byte_queue_limits/limit_min; do
 						[ -w "$bql_f" ] && echo 0 > "$bql_f" 2>/dev/null || true
 					done
@@ -707,43 +743,26 @@ ark_sync_gaming_ports_and_bql() {
 							tc qdisc replace dev "$pdev" parent "$fq_parent" fq_codel limit 10240 quantum 1514 target 5ms interval 100ms ecn 2>/dev/null || true
 						done
 					fi
-				fi
-			done
-			# LAN switch master (eth0 when not WAN): keep tight 5ms fq_codel + 256KB BQL ceiling so 2.5G->1G bursts cannot build LAN queue latency
-			case " $_g_wan_list " in
-				*" eth0 "*) ;;
-				*)
-					if [ -d "/sys/class/net/eth0" ]; then
-						command -v ethtool >/dev/null 2>&1 && ethtool -A eth0 autoneg off rx off tx off 2>/dev/null || true
-						for bql_f in /sys/class/net/eth0/queues/tx-*/byte_queue_limits/limit_max; do
-							[ -w "$bql_f" ] && echo 262144 > "$bql_f" 2>/dev/null || true
-						done
-						for bql_f in /sys/class/net/eth0/queues/tx-*/byte_queue_limits/limit_min; do
-							[ -w "$bql_f" ] && echo 0 > "$bql_f" 2>/dev/null || true
-						done
-						if tc qdisc show dev eth0 2>/dev/null | grep -q "qdisc mq"; then
-							for fq_parent in $(tc qdisc show dev eth0 2>/dev/null | awk '/qdisc fq_codel/ {for(i=1;i<=NF;i++) if($i=="parent") print $(i+1)}'); do
-								tc qdisc replace dev eth0 parent "$fq_parent" fq_codel limit 10240 quantum 1514 target 5ms interval 100ms ecn 2>/dev/null || true
-							done
-						fi
-					fi
-					;;
-			esac
-			# Re-sync decoupled RPS topology (preserves wired-only 4-core CPU2 unlock & multi-queue RSS, zeroes eth*/ifb*)
-			if command -v ark_hw_apply_rps_all >/dev/null 2>&1; then
-				ark_hw_apply_rps_all
-			elif command -v ark_hw_compute_rps_target >/dev/null 2>&1; then
-				local _cores _wifi_on=0 _ifd _ifn _rps_v _rq
-				_cores="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)"
-				ark_hw_detect_wifi_active && _wifi_on=1
-				for _ifd in /sys/class/net/pppoe* /sys/class/net/phy* /sys/class/net/wlan* /sys/class/net/lan[0-9]*; do
-					[ -d "$_ifd" ] || continue
-					_ifn="${_ifd##*/}"
-					_rps_v="$(ark_hw_compute_rps_target "$_ifn" "$_cores" "$_wifi_on" "$_g_wan_list")"
-					for _rq in "$_ifd"/queues/rx-*/rps_cpus; do
-						[ -w "$_rq" ] && echo "$_rps_v" > "$_rq" 2>/dev/null || true
-					done
 				done
+			fi
+
+			# Re-sync decoupled RPS topology (preserves wired-only 4-core CPU2 unlock & multi-queue RSS, zeroes eth*/ifb*)
+			if [ -z "${ARK_ROOT:-}" ]; then
+				if command -v ark_hw_apply_rps_all >/dev/null 2>&1; then
+					ark_hw_apply_rps_all
+				elif command -v ark_hw_compute_rps_target >/dev/null 2>&1; then
+					local _cores _wifi_on=0 _ifd _ifn _rps_v _rq
+					_cores="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)"
+					ark_hw_detect_wifi_active && _wifi_on=1
+					for _ifd in /sys/class/net/pppoe* /sys/class/net/phy* /sys/class/net/wlan* /sys/class/net/lan[0-9]*; do
+						[ -d "$_ifd" ] || continue
+						_ifn="${_ifd##*/}"
+						_rps_v="$(ark_hw_compute_rps_target "$_ifn" "$_cores" "$_wifi_on" "$_p_wan_list")"
+						for _rq in "$_ifd"/queues/rx-*/rps_cpus; do
+							[ -w "$_rq" ] && echo "$_rps_v" > "$_rq" 2>/dev/null || true
+						done
+					done
+				fi
 			fi
 			_ark_sqm_apply_wifi_aql sqm
 		fi
@@ -1420,13 +1439,44 @@ ark_sqm_ingress_mode_opt() {
 }
 
 ark_sqm_ifb_cake_mq_min_kbps() {
-	local net_sec="${1:-wan1}" override
+	local net_sec="${1:-wan1}" override kver k_maj k_rest k_min cores=1 iface=""
 	if [ -n "$net_sec" ]; then
 		override="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "sqm.$net_sec.ark_ifb_mq_min_kbps" 2>/dev/null || true)"
 		case "$override" in
+			0) printf '0\n'; return 0 ;;
 			''|*[!0-9]*) ;;
 			*) [ "$override" -gt 0 ] 2>/dev/null && { printf '%s\n' "$override"; return 0; } ;;
 		esac
+	fi
+	# [AL-ARK-024][AL-ARK-035] Stock OpenWrt 25.12 (Linux 6.12) lacks Linux 7.2 fix 701-03 (a3729e0df005)
+	# that stops cake_mq from purging unused tins every 200us; auto-unlock ONLY on Linux >= 7.2 + >= 4 cores.
+	kver="${ARK_TEST_KVER:-}"
+	if [ -z "$kver" ]; then
+		if [ -r "${ARK_ROOT:-}/proc/sys/kernel/osrelease" ]; then
+			kver="$(cat "${ARK_ROOT:-}/proc/sys/kernel/osrelease" 2>/dev/null || echo 0.0)"
+		elif [ -z "${ARK_ROOT:-}" ] && [ "$(uname -s 2>/dev/null || true)" = "Linux" ]; then
+			kver="$(uname -r 2>/dev/null || echo 0.0)"
+		else
+			kver="0.0"
+		fi
+	fi
+	k_maj="${kver%%.*}"
+	k_rest="${kver#*.}"
+	k_min="${k_rest%%[!0-9]*}"
+	case "$k_maj" in ''|*[!0-9]*) k_maj=0 ;; esac
+	case "$k_min" in ''|*[!0-9]*) k_min=0 ;; esac
+	if { [ "$k_maj" -gt 7 ] 2>/dev/null || { [ "$k_maj" -eq 7 ] && [ "$k_min" -ge 2 ]; } 2>/dev/null; } && ark_has_cake_mq; then
+		if [ -r "${ARK_ROOT:-}/proc/cpuinfo" ]; then
+			cores="$(grep -c '^processor' "${ARK_ROOT:-}/proc/cpuinfo" 2>/dev/null || echo 1)"
+			case "$cores" in ''|*[!0-9]*) cores=1 ;; esac
+		fi
+		if [ "$cores" -ge 4 ] 2>/dev/null; then
+			[ -n "$net_sec" ] && iface="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "sqm.$net_sec.interface" 2>/dev/null || true)"
+			case "$iface" in
+				pppoe*|ppp*) printf '500000\n'; return 0 ;;
+				*) printf '1000000\n'; return 0 ;;
+			esac
+		fi
 	fi
 	printf '0\n'
 }

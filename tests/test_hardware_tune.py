@@ -1925,6 +1925,97 @@ esac
         self.assertIn("-p 2 439", ts_hp98)
         self.assertIn("-p 8 440", ts_hp98)
 
+    def test_36_4core_rss_wifi_3cpu_spread_rxhash_guard_and_lan_rps_spread(self):
+        """Valida: (a) 4-core RSS+Wi-Fi espalha 4 IRQs ETH em 3 nucleos (CPU1,3,0) isolando CPU2;
+        (b) ark_hw_sync_pppoe_parent_rxhash preserva rxhash em NIC RSS (rx-1);
+        (c) equipe_perf.settings.lan_rps_spread controla RPS de lan* em 4-core."""
+        base = self.sb.temp_dir
+        proc_dir = os.path.join(base, "proc")
+        irq_dir = os.path.join(proc_dir, "irq")
+        os.makedirs(irq_dir, exist_ok=True)
+        with open(os.path.join(proc_dir, "cpuinfo"), "w", encoding="utf-8") as f:
+            f.write("".join(f"processor\t: {i}\n" for i in range(4)))
+
+        # Simula MT7986A com patch RSS 4 aneis (rx-0..rx-3) + Wi-Fi ativo
+        for q in range(4):
+            os.makedirs(os.path.join(self.sb.sys_net, "eth1", "queues", f"rx-{q}"), exist_ok=True)
+        phy0_dir = os.path.join(self.sb.sys_net, "phy0-ap0")
+        os.makedirs(os.path.join(phy0_dir, "wireless"), exist_ok=True)
+        with open(os.path.join(phy0_dir, "operstate"), "w", encoding="utf-8") as f:
+            f.write("up\n")
+        with open(os.path.join(proc_dir, "interrupts"), "w", encoding="utf-8") as f:
+            f.write("           CPU0       CPU1       CPU2       CPU3\n")
+            f.write("119: 10 0 0 0 GICv3 245 mt7915e\n")
+            for idx, irq_n in enumerate((221, 222, 223, 224)):
+                f.write(f"{irq_n}: 10 0 0 0 GICv3 {189+idx} 15100000.ethernet\n")
+                d = os.path.join(irq_dir, str(irq_n))
+                os.makedirs(d, exist_ok=True)
+                with open(os.path.join(d, "smp_affinity"), "w", encoding="utf-8") as af:
+                    af.write("f\n")
+        os.makedirs(os.path.join(irq_dir, "119"), exist_ok=True)
+        with open(os.path.join(irq_dir, "119", "smp_affinity"), "w", encoding="utf-8") as af:
+            af.write("f\n")
+
+        r_irq = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_tune_irq_affinity 4')
+        self.assertEqual(r_irq.returncode, 0, r_irq.stderr)
+        eth_aff = []
+        for i in (221, 222, 223, 224):
+            with open(os.path.join(irq_dir, str(i), "smp_affinity"), encoding="utf-8") as af:
+                eth_aff.append(af.read().strip())
+        with open(os.path.join(irq_dir, "119", "smp_affinity"), encoding="utf-8") as af:
+            wifi_aff = af.read().strip()
+        self.assertEqual(wifi_aff, "4")  # CPU2 isolada para Wi-Fi
+        self.assertEqual(eth_aff, ["2", "8", "1", "2"])  # 3 cores (CPU1, CPU3, CPU0) sem colidir CPU2
+
+        # (b) rxhash guard: eth1 tem rx-1 -> NAO desliga rxhash mesmo com pppoe-wan RPS ativo
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1")
+        os.makedirs(os.path.join(self.sb.sys_net, "pppoe-wan", "queues", "rx-0"), exist_ok=True)
+        with open(os.path.join(self.sb.sys_net, "pppoe-wan", "queues", "rx-0", "rps_cpus"), "w", encoding="utf-8") as f:
+            f.write("2\n")
+        fake_bin = os.path.join(base, "bin_rxhash_rss")
+        os.makedirs(fake_bin, exist_ok=True)
+        eth_log = os.path.join(base, "ethtool_rxhash_rss.log")
+        et_path = os.path.join(fake_bin, "ethtool")
+        with open(et_path, "w", encoding="utf-8") as f:
+            f.write(f"""#!/bin/sh
+printf '%s\\n' "$*" >> "{eth_log}"
+if [ "$1" = "-k" ]; then
+    echo "receive-hashing: on"
+fi
+exit 0
+""")
+        os.chmod(et_path, 0o755)
+        r_rxh = self.sb.run_sh(f'PATH="{fake_bin}:$PATH"; . "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_sync_pppoe_parent_rxhash')
+        self.assertEqual(r_rxh.returncode, 0, r_rxh.stderr)
+        self.assertFalse(os.path.exists(os.path.join(base, "tmp", "ark_rxhash_eth1.saved")))
+        calls = open(eth_log, encoding="utf-8").read() if os.path.exists(eth_log) else ""
+        self.assertNotIn("-K eth1 rxhash off", calls)
+
+        # (c) lan_rps_spread sob SQM upload mono-fila em 4-core
+        os.makedirs(os.path.join(self.sb.sys_net, "lan1", "queues", "rx-0"), exist_ok=True)
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.interface=pppoe-wan")
+        self.sb.uci_set("sqm.wan1.download=640000")
+        self.sb.uci_set("sqm.wan1.upload=640000")
+        self.sb.uci_set("equipe_perf.settings=performance")
+        r_lan = self.sb.run_sh('''
+. "$ARK_LIB_DIR/hw-tune.sh"
+echo "auto=$(ark_hw_compute_rps_target lan1 4 1 eth1)"
+uci -q set equipe_perf.settings.lan_rps_spread=1
+echo "spread1_wifi=$(ark_hw_compute_rps_target lan1 4 1 eth1)"
+echo "spread1_wired=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
+uci -q set equipe_perf.settings.lan_rps_spread=0
+echo "spread0=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
+''')
+        self.assertEqual(r_lan.returncode, 0, r_lan.stderr)
+        lv = dict(line.split("=", 1) for line in r_lan.stdout.strip().splitlines())
+        self.assertEqual(lv["auto"], "1")
+        self.assertEqual(lv["spread1_wifi"], "3")
+        self.assertEqual(lv["spread1_wired"], "7")
+        self.assertEqual(lv["spread0"], "1")
+
 
 if __name__ == "__main__":
     unittest.main()

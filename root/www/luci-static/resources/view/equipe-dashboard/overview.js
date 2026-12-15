@@ -27,7 +27,7 @@ if (typeof dom !== 'undefined' && dom) {
 	}
 }
 
-const ARK_BUILD_VERSION = '2.2.38';
+const ARK_BUILD_VERSION = '2.2.39';
 if (typeof window !== 'undefined') {
 	window.ARK_BUILD_VERSION = ARK_BUILD_VERSION;
 	window.ARK_VERSION = ARK_BUILD_VERSION;
@@ -165,7 +165,7 @@ function loadDashboardLanguage(lang) {
 		}
 		const s = document.createElement('script');
 		s.type = 'text/javascript';
-		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' ? (window.ARK_BUILD_VERSION || '2.2.38') : '2.2.31'));
+		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' ? (window.ARK_BUILD_VERSION || '2.2.39') : '2.2.31'));
 		s.src = L.resource('view/equipe-dashboard/i18n.' + targetLang + '.js') + '?v=' + ver;
 		s.onload = function() {
 			delete _arkI18nInflight[targetLang];
@@ -9869,6 +9869,24 @@ const networkMethods = {
 			);
 			const wanMedia = makeSelect(initWanMedia, arkWanMediaSelectItems());
 			const wanMediaSummary = E('small', { class: 'ex-muted', style: 'display: block; margin-top: 4px; line-height: 1.35;' }, ['']);
+			const arkFormatDhcpClientIdForInput = function(rawVal) {
+				const s = String(rawVal || '').trim();
+				if (!s || s.length < 4 || (s.length % 2) !== 0 || !/^[0-9a-fA-F]+$/.test(s)) return s;
+				let ascii = '';
+				for (let i = 0; i < s.length; i += 2) {
+					const b = parseInt(s.slice(i, i + 2), 16);
+					if (b < 0x20 || b > 0x7e) return s;
+					ascii += String.fromCharCode(b);
+				}
+				if (ascii.length >= 12 && (ascii.length % 2) === 0 && /^[0-9a-fA-F]+$/.test(ascii)) return s;
+				return ascii;
+			};
+			const dhcpClientId = E('input', {
+				class: 'cbi-input-text',
+				maxlength: '128',
+				value: arkFormatDhcpClientIdForInput(cfg.clientid || ''),
+				placeholder: _t('Ex: usuario@skydsl|senha ou hex (opcional)')
+			});
 			const dslitePeeraddr = E('input', { class: 'cbi-input-text', value: cfg.peeraddr || '', placeholder: _t('Ex: aftr.operadora.com ou 2001:db8::1') });
 			const dsliteTunlink = E('input', { class: 'cbi-input-text', value: cfg.tunlink || (isPrimary ? 'wan6' : (which + '_6')), placeholder: isPrimary ? 'wan6' : (which + '_6') });
 			const username=E('input',{class:'cbi-input-text',value:cfg.username||'',placeholder:_t('usuário PPPoE')});
@@ -10314,6 +10332,9 @@ const networkMethods = {
 
 			const field=function(label,node,hint,extraClass){return E('label',{class:'ex-wan-edit-field'+(extraClass?(' '+extraClass):'')},[E('span',{},[label]),node,(hint instanceof Node)?hint:(hint?E('small',{class:'ex-muted'},[hint]):'')]);};
 			const vlanField = field(_t('VLAN de Internet (Operadora)'), E('div', {}, [vlanPreset, vlanCustomWrap, vlanRemoveNotice]), _t('Necessário em conexões de fibra com modem em Bridge quando a operadora exige tag VLAN.'));
+			const dhcpBlock=E('div',{class:'ex-wan-proto-block'},[
+				field(_t('DHCP Option 61 (Client ID)'),dhcpClientId,_t('Opcional (Sky UK / FTTH): aceita texto ASCII ou hexadecimal.'),'ex-wan-field-wide')
+			]);
 			const pppoeBlock=E('div',{class:'ex-wan-proto-block'},[
 				pppoeProfileBar,
 				field(_t('Usuário PPPoE'),username),
@@ -10361,6 +10382,7 @@ const networkMethods = {
 				}
 				proto.disabled=lanMode;
 				wanMedia.disabled=lanMode;
+				dhcpClientId.disabled=lanMode;
 				dslitePeeraddr.disabled=lanMode;
 				dsliteTunlink.disabled=lanMode;
 				macaddr.disabled=lanMode;
@@ -10377,6 +10399,7 @@ const networkMethods = {
 					ipv6Input.checked = true;
 				}
 				if (lanMode) delegateInput.disabled = true; else updateDelegateState();
+				dhcpBlock.style.display=(!lanMode&&proto.value==='dhcp')?'contents':'none';
 				pppoeBlock.style.display=(!lanMode&&proto.value==='pppoe')?'contents':'none';
 				staticBlock.style.display=(!lanMode&&proto.value==='static')?'contents':'none';
 				dsliteBlock.style.display=(!lanMode&&proto.value==='dslite')?'contents':'none';
@@ -10431,6 +10454,7 @@ const networkMethods = {
 				swapInfoBox,
 				field(_t('Protocolo'),proto),
 				field(_t('Tipo de Internet (Acesso)'),wanMedia,wanMediaSummary),
+				dhcpBlock,
 				dsliteBlock,
 				pppoeBlock,
 				staticBlock,
@@ -10532,6 +10556,7 @@ const networkMethods = {
 						const chosenPeeraddr = (proto.value === 'dslite') ? dslitePeeraddr.value.trim() : '';
 						const chosenTunlink = (proto.value === 'dslite') ? (dsliteTunlink.value.trim() || (isPrimary ? 'wan6' : (which + '_6'))) : '';
 						const args = ['wan-save', 'iface=' + which, 'mode=' + role.value, 'device=' + device.value, 'proto=' + proto.value, 'ark_wan_media=' + wanMedia.value, 'peeraddr=' + chosenPeeraddr, 'tunlink=' + chosenTunlink, 'metric=' + chosenMetric, 'ipv6=' + chosenIpv6, 'delegate=' + chosenDelegate, 'username=' + username.value, 'password=' + password.value, 'ipaddr=' + ipaddr.value, 'netmask=' + netmask.value, 'gateway=' + gateway.value, 'dns=' + dns, 'macaddr=' + macaddr.value.trim(), 'modem_ip=' + modemIp.value.trim(), 'vlan=' + chosenVlan, 'plan_dl=' + pDlKbps, 'plan_ul=' + pUlKbps, 'margin_mode=' + wanMarginCtrl.getMode()];
+						if (proto.value === 'dhcp') args.push('clientid=' + dhcpClientId.value.trim());
 						return fs.exec('/usr/sbin/equipe-dashboard-control', args)
 							.then(checkControlResult)
 							.then(function(r) {

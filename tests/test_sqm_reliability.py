@@ -1153,6 +1153,91 @@ printf 'B:%s\n' "$(ark_qdisc_opt_swap 'besteffort flows wash split-gso rtt 20ms 
         self.assertEqual(r_c2['high_streak'], 2)
         self.assertEqual(r_c2['cur_dl_kbps'], 616000)
 
+    def test_lan_eth0_bql_pause_aql_decoupled_from_gaming_ports_and_ifb_mq_kernel_gate(self):
+        # 1. LAN eth0 BQL 256KB + PAUSE off + Wi-Fi AQL aplicam sempre que SQM=1 mesmo com gaming_ports=0
+        eth0_bql = Path(self.sb.sys_net) / 'eth0' / 'queues' / 'tx-0' / 'byte_queue_limits'
+        eth1_bql = Path(self.sb.sys_net) / 'eth1' / 'queues' / 'tx-0' / 'byte_queue_limits'
+        eth0_bql.mkdir(parents=True, exist_ok=True)
+        eth1_bql.mkdir(parents=True, exist_ok=True)
+        (eth0_bql / 'limit_max').write_text('1879048192\n')
+        (eth0_bql / 'limit_min').write_text('0\n')
+        (eth1_bql / 'limit_max').write_text('1879048192\n')
+        (eth1_bql / 'limit_min').write_text('16384\n')
+
+        dbg = Path(self.sb.temp_dir) / 'sys' / 'kernel' / 'debug' / 'ieee80211'
+        for phy in ('phy0', 'phy1'):
+            pdir = dbg / phy
+            pdir.mkdir(parents=True, exist_ok=True)
+            for fname in ('aqm', 'aql_threshold', 'aql_txq_limit'):
+                (pdir / fname).write_text('')
+        self.sb.uci_set('wireless.radio0=wifi-device')
+        self.sb.uci_set('wireless.radio0.band=2g')
+        self.sb.uci_set('wireless.radio1=wifi-device')
+        self.sb.uci_set('wireless.radio1.band=5g')
+        self.sb.uci_set('network.wan.device=eth1')
+        self.sb.uci_set('sqm.wan1=queue')
+        self.sb.uci_set('sqm.wan1.enabled=1')
+        self.sb.uci_set('sqm.wan1.interface=pppoe-wan')
+        self.sb.uci_set('sqm.wan1.download=640000')
+        self.sb.uci_set('sqm.wan1.upload=640000')
+        self.sb.uci_set('equipe_dashboard.settings=dashboard')
+        self.sb.uci_set('equipe_dashboard.settings.sqm_gaming_ports=0')
+        self.sb.uci_set('sqm.wan1.gaming_ports=0')
+
+        r_on = self.sb.run_sh('''
+ARK_SQM_TEST_BQL=1
+export ARK_SQM_TEST_BQL
+. "$ARK_LIB_DIR/modules/sqm.sh"
+ethtool() { printf '%s\\n' "$*" >> "$ARK_ROOT/ethtool_dec.log"; return 0; }
+ark_sync_gaming_ports_and_bql
+''')
+        self.assertEqual(r_on.returncode, 0, r_on.stderr)
+        self.assertEqual((eth0_bql / 'limit_max').read_text().strip(), '262144')
+        self.assertEqual((eth0_bql / 'limit_min').read_text().strip(), '0')
+        self.assertEqual((eth1_bql / 'limit_min').read_text().strip(), '0')
+        et_log = (Path(self.sb.temp_dir) / 'ethtool_dec.log').read_text()
+        self.assertIn('-A eth0 autoneg off rx off tx off', et_log)
+        self.assertIn('-A eth1 autoneg off rx off tx off', et_log)
+        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '14000')
+        self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '20000')
+
+        # Desligando SQM restaura eth0 limit_max para 1879048192 e AQL para padrao
+        self.sb.uci_set('sqm.wan1.enabled=0')
+        r_off = self.sb.run_sh('''
+ARK_SQM_TEST_BQL=1
+export ARK_SQM_TEST_BQL
+. "$ARK_LIB_DIR/modules/sqm.sh"
+ethtool() { return 0; }
+ark_sync_gaming_ports_and_bql
+''')
+        self.assertEqual(r_off.returncode, 0, r_off.stderr)
+        self.assertEqual((eth0_bql / 'limit_max').read_text().strip(), '1879048192')
+        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '16000')
+
+        # 2. Gate de kernel Linux >= 7.2 para auto-unlock de cake_mq em ifb4* (AL-ARK-035)
+        (Path(self.sb.temp_dir) / 'sys' / 'module' / 'sch_cake_mq').mkdir(parents=True, exist_ok=True)
+        (Path(self.sb.temp_dir) / 'proc').mkdir(parents=True, exist_ok=True)
+        (Path(self.sb.temp_dir) / 'proc' / 'cpuinfo').write_text(''.join(f'processor\t: {i}\n' for i in range(4)))
+        self.sb.uci_set('sqm.wan1.enabled=1')
+        self.sb.uci_set('sqm.wan1.interface=pppoe-wan')
+        r_k = self.sb.run_sh('''
+. "$ARK_LIB_DIR/modules/sqm.sh"
+printf 'k612_pppoe=%s\\n' "$(ARK_TEST_KVER=6.12.112 ark_sqm_ifb_cake_mq_min_kbps wan1)"
+printf 'k71_pppoe=%s\\n' "$(ARK_TEST_KVER=7.1.9 ark_sqm_ifb_cake_mq_min_kbps wan1)"
+printf 'k72_pppoe=%s\\n' "$(ARK_TEST_KVER=7.2.0 ark_sqm_ifb_cake_mq_min_kbps wan1)"
+uci -q set sqm.wan1.interface=eth1
+printf 'k72_eth1=%s\\n' "$(ARK_TEST_KVER=7.2.0 ark_sqm_ifb_cake_mq_min_kbps wan1)"
+uci -q set sqm.wan1.ark_ifb_mq_min_kbps=0
+printf 'k72_force0=%s\\n' "$(ARK_TEST_KVER=7.2.0 ark_sqm_ifb_cake_mq_min_kbps wan1)"
+''')
+        self.assertEqual(r_k.returncode, 0, r_k.stderr)
+        vals = dict(line.split('=', 1) for line in r_k.stdout.strip().splitlines())
+        self.assertEqual(vals['k612_pppoe'], '0')
+        self.assertEqual(vals['k71_pppoe'], '0')
+        self.assertEqual(vals['k72_pppoe'], '500000')
+        self.assertEqual(vals['k72_eth1'], '1000000')
+        self.assertEqual(vals['k72_force0'], '0')
+
 
 if __name__ == '__main__':
     unittest.main()

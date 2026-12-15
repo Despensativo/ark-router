@@ -21753,3 +21753,15 @@ msgstr "BLOQUEIO DE SEGURANCA: Desative o acesso SMB pela WAN antes de habilitar
 
 msgid "BLOQUEIO DE SEGURANCA: Expor SMB (TCP 445/139) na WAN exige desativar acesso convidado (guest_ok=0) e cadastrar pelo menos um usuario autenticado."
 msgstr "BLOQUEIO DE SEGURANCA: Expor SMB (TCP 445/139) na WAN exige desativar acesso convidado (guest_ok=0) e cadastrar pelo menos um usuario autenticado."
+
+msgid "DHCP Option 61 (Client ID)"
+msgstr "DHCP Option 61 (Client ID)"
+
+msgid "Ex: usuario@skydsl|senha ou hex (opcional)"
+msgstr "Ex: usuario@skydsl|senha ou hex (opcional)"
+
+msgid "Opcional (Sky UK / FTTH): aceita texto ASCII ou hexadecimal."
+msgstr "Opcional (Sky UK / FTTH): aceita texto ASCII ou hexadecimal."
+
+msgid "Client ID (Option 61) invalido"
+msgstr "Client ID (Option 61) invalido"

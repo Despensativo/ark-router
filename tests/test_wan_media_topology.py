@@ -1116,6 +1116,81 @@ class TestWanMediaTopology(unittest.TestCase):
         self.assertIn("dslite|map|464xlat", mwan_script)
         self.assertIn("qmi|mbim|ncm|modemmanager|wwan", mwan_script)
 
+    # ------------------------------------------------------------------
+    # 30. DHCP Option 61 (clientid) ASCII/hex encoder and wan-save persistence
+    # ------------------------------------------------------------------
+    def test_30_dhcp_option61_clientid_encode_and_wan_save(self):
+        r_enc = self.sb.run_sh(
+            '. "$ARK_LIB_DIR/modules/network.sh"; '
+            'a="$(ark_encode_dhcp_clientid "user@skydsl|pass")"; '
+            'b="$(ark_encode_dhcp_clientid "hex:01:AA:bb")"; '
+            'c="$(ark_encode_dhcp_clientid "0xDE:AD:BE:EF")"; '
+            'd="$(ark_encode_dhcp_clientid "01:AA:bb")"; '
+            'e="$(ark_encode_dhcp_clientid "010203040506")"; '
+            'f="$(ark_encode_dhcp_clientid "")"; '
+            'printf "%s|%s|%s|%s|%s|%s\n" "$a" "$b" "$c" "$d" "$e" "$f"'
+        )
+        self.assertEqual(r_enc.returncode, 0, r_enc.stderr)
+        self.assertEqual(
+            r_enc.stdout.strip(),
+            "7573657240736b7964736c7c70617373|01aabb|deadbeef|01aabb|010203040506|",
+        )
+
+        # Control chars and odd-length hex must fail with rc=2
+        r_ctrl = self.sb.run_sh(
+            '. "$ARK_LIB_DIR/modules/network.sh"; '
+            'bad="$(printf "user\\001bad")"; '
+            'ark_encode_dhcp_clientid "$bad"'
+        )
+        self.assertEqual(r_ctrl.returncode, 2)
+
+        r_odd = self.sb.run_sh(
+            '. "$ARK_LIB_DIR/modules/network.sh"; '
+            'ark_encode_dhcp_clientid "hex:abc"'
+        )
+        self.assertEqual(r_odd.returncode, 2)
+
+        # wan-save proto=dhcp persists encoded clientid, preserves when omitted, clears when empty
+        _reset_single_wan(self.sb, proto="dhcp", device="eth1", media="auto")
+        r_set = self.sb.run_control(
+            "wan-save", "iface=wan", "mode=wan", "device=eth1", "proto=dhcp",
+            "clientid=user@skydsl|pass",
+        )
+        self.assertEqual(r_set.returncode, 0, r_set.stderr)
+        self.assertEqual(
+            self.sb.uci_get("network.wan.clientid"),
+            "7573657240736b7964736c7c70617373",
+        )
+
+        # Omitting clientid preserves previously stored Option 61
+        r_keep = self.sb.run_control(
+            "wan-save", "iface=wan", "mode=wan", "device=eth1", "proto=dhcp",
+        )
+        self.assertEqual(r_keep.returncode, 0, r_keep.stderr)
+        self.assertEqual(
+            self.sb.uci_get("network.wan.clientid"),
+            "7573657240736b7964736c7c70617373",
+        )
+
+        # Invalid clientid rejects with rc=2 without clearing stored value
+        r_bad = self.sb.run_control(
+            "wan-save", "iface=wan", "mode=wan", "device=eth1", "proto=dhcp",
+            "clientid=0x123",
+        )
+        self.assertEqual(r_bad.returncode, 2)
+        self.assertEqual(
+            self.sb.uci_get("network.wan.clientid"),
+            "7573657240736b7964736c7c70617373",
+        )
+
+        # Empty clientid clears network.wan.clientid
+        r_clr = self.sb.run_control(
+            "wan-save", "iface=wan", "mode=wan", "device=eth1", "proto=dhcp",
+            "clientid=",
+        )
+        self.assertEqual(r_clr.returncode, 0, r_clr.stderr)
+        self.assertIsNone(self.sb.uci_get("network.wan.clientid"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -586,7 +586,7 @@ ark_hw_compute_rps_target() {
 	local wifi_active="$3"
 	local wan_phys_list="${4:-}"
 	local root_prefix="${ARK_ROOT:-}"
-	local rx_q cpu_list c is_ipoe_wan=0 ccd_cpus ipoe_sw_boost=0 orig_iface="$iface" _ing_slot=""
+	local rx_q cpu_list c is_ipoe_wan=0 ccd_cpus ipoe_sw_boost=0 orig_iface="$iface" _ing_slot="" _lan_spread=""
 
 	case "$cpu_cores" in ''|*[!0-9]*) cpu_cores=1 ;; esac
 	if [ "$cpu_cores" -le 1 ]; then
@@ -699,7 +699,16 @@ ark_hw_compute_rps_target() {
 			elif [ "$cpu_cores" -eq 3 ]; then
 				printf '3\n'
 			elif [ "$cpu_cores" -eq 4 ]; then
-				if _ark_hw_has_singleq_egress_sqm; then
+				_lan_spread="$(_ark_hw_uci get equipe_perf.settings.lan_rps_spread 2>/dev/null || echo auto)"
+				if [ "$_lan_spread" = "0" ]; then
+					printf '1\n'
+				elif [ "$_lan_spread" = "1" ]; then
+					if [ "$wifi_active" -eq 1 ]; then
+						printf '3\n'
+					else
+						printf '7\n'
+					fi
+				elif _ark_hw_has_singleq_egress_sqm; then
 					# Pin LAN upload RPS onto CPU0 (0x1) to avoid egress CAKE root_lock bouncing and decouple from CPU1/CPU2 ingress SQM
 					printf '1\n'
 				elif [ "$wifi_active" -eq 1 ]; then
@@ -1054,8 +1063,10 @@ ark_hw_tune_irq_affinity() {
 					rss_count=$((rss_count + 1))
 					c=$((c + 1))
 				done
-				# If wired-only and queue count >= cores, append CPU0 as final slot for 1:1 RSS mapping
-				if [ "$wifi_active" -eq 0 ] && [ "$eth_irq_count" -ge "$cores" ]; then
+				# Append CPU0 as final RSS slot for 1:1 wired-only mapping, or on 4-core Wi-Fi+RSS (>=4 ETH IRQs)
+				# so 4 RX rings spread across 3 cores (CPU1, CPU3, CPU0) instead of folding onto 2 while keeping CPU2 for Wi-Fi.
+				if { [ "$wifi_active" -eq 0 ] && [ "$eth_irq_count" -ge "$cores" ]; } || \
+				   { [ "$cores" -eq 4 ] && [ "$wifi_active" -eq 1 ] && [ "$has_rx_rss" -eq 1 ] && [ "$eth_irq_count" -ge 4 ]; }; then
 					rss_cpus="${rss_cpus:+$rss_cpus }0"
 					rss_count=$((rss_count + 1))
 				fi
@@ -1699,6 +1710,10 @@ ark_hw_sync_pppoe_parent_rxhash() {
 		[ -n "$wdev" ] || continue
 		phys_dev="$(ark_hw_resolve_phys_dev "$wdev")"
 		[ -n "$phys_dev" ] && [ -d "${root_prefix}/sys/class/net/${phys_dev}" ] || continue
+		# Preserve hardware rxhash on true multi-queue RSS parent NICs (rx-1+)
+		if [ "$(ark_hw_netdev_rx_queues "$phys_dev")" -gt 1 ] 2>/dev/null; then
+			continue
+		fi
 
 		case "$active_devs" in
 			*" $phys_dev "*) ;;

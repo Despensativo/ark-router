@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.39
+
+- **Atualização Incremental v2.2.39 (15/12/2026)**:
+  - **Desacoplamento LAN BQL / `fq_codel` / PAUSE / Wi-Fi AQL sob SQM (`sqm.sh`)**: `eth0` `BQL limit_max=262144` (`256 KB`), `fq_codel target 5ms`, desativação de quadros PAUSE (`rx`/`tx`), re-sincronização RPS e Wi-Fi AQL por banda agora aplicam sempre que o SQM está ativo (`sqm_on=1`), independentemente de `gaming_ports` (mantendo `eth1` `limit_min=16384` e `netdev_budget` sob `gaming_ports=1`).
+  - **Prontidão Linux `>= 7.2` para `cake_mq` & Proteção `mtk_soc_eth` (`sqm.sh`, `qos-resources.sh`)**: gate de kernel em `ark_sqm_ifb_cake_mq_min_kbps()` (leitura determinística via `osrelease` sem vazamento de host, mantendo `0` em OpenWrt `24.10` `6.6` e `25.12` `6.12` sem o patch upstream `701-03` e destravando automaticamente `500000` Kbps em PPPoE / `1000000` Kbps em Ethernet no Linux `>= 7.2` com `>= 4` núcleos); bloqueio de `cake_mq` egress padrão em `mtk_soc_eth` (`mtk_select_queue()` ignora `xps_cpus`, preservando override `sqm.<sec>.ark_egress_mq=1`) e limitação de `dl_children`/`children` pelo nº de núcleos ativos para evitar diluição de `memlimit` por 16 filas.
+  - **Afinidade IRQ RSS 4-Core (3 CPUs), Guarda `rxhash` & `lan_rps_spread` (`hw-tune.sh`)**: distribuição de IRQs Ethernet multi-queue RSS em 3 núcleos (`CPU1`, `CPU3`, `CPU0`) mantendo `CPU2` isolada para Wi-Fi em roteadores 4-core; proteção de NICs pai multi-queue RSS (`rx_queues > 1`) contra `ethtool -K <phys> rxhash off`; novo ajuste opt-in `equipe_perf.settings.lan_rps_spread` (`auto` | `1` | `0`).
+  - **DHCP Option 61 (`clientid`) Nativo & i18n Triplo (`network.sh`, `src/modules/network.js`, `po/{pt-br,en,es}/ark.po`)**: codificador `ark_encode_dhcp_clientid()` (`hexdump` primário com fallbacks `od`/`awk`, compatível com BusyBox e `RE_DUP_MAX=255` do `musl`, aceitando ASCII `usuario@skydsl|senha`, `hex:`, `0x`, `aa:bb:...` e hex puro `>= 12`), integrado ao `wan-save` (`proto=dhcp`), modal `editWan()` com decodificação reversa amigável para ASCII e `7.246` chaves i18n em 100% de paridade (`PT-BR`/`EN`/`ES`).
+
 ## 2.2.38
 
 - **Atualização Incremental v2.2.38 (14/12/2026)**:

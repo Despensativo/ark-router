@@ -48,7 +48,7 @@ ark_qos_mq_candidate() {
 }
 
 ark_qos_egress_mq_eligible() {
-    local iface="$1" sec="${2:-}" tx1_dir rx1_dir uev_file drv_link drv_name devtype="" force=""
+    local iface="$1" sec="${2:-}" tx1_dir uev_file drv_link drv_name devtype="" force=""
     case "$iface" in
         ''|lo|ifb*|pppoe*|ppp*|br-*|wg*|tailscale*|zt*|tun*|tap*|veth*|sit*|gre*|gretap*|ip6tnl*|ip6gre*|erspan*|teql*|wlan*|phy*|ath*|ra*|mld*|*.*|*@*|*[!a-zA-Z0-9_.:@-]*)
             return 1 ;;
@@ -78,14 +78,9 @@ ark_qos_egress_mq_eligible() {
         drv_name="$(readlink "$drv_link" 2>/dev/null || true)"
         drv_name="${drv_name##*/}"
         case "$drv_name" in
-            mtk_soc_eth)
-                # [AL-ARK-024] Stock mtk_soc_eth has only rx-0 (1 NAPI RX ring); unlock egress
-                # cake_mq ONLY when true kernel multi-RX RSS queues (rx-1) are present.
-                rx1_dir="${ARK_ROOT:-}/sys/class/net/${iface}/queues/rx-1"
-                [ -n "${ARK_ROOT:-}" ] || [ -d "$rx1_dir" ] || rx1_dir="/sys/class/net/${iface}/queues/rx-1"
-                [ -d "$rx1_dir" ] || return 1
-                ;;
-            mt7530*|ess_edma|qca*|ag71xx|ar933x*|*dwmac*|stmmac*|bcm4908*|bcm63xx*|bgmac*|b53*|mvneta|mvpp2|fec|r8152|ax88179*|cdc_*|rndis_*|smsc*)
+            mtk_soc_eth|mt7530*|ess_edma|qca*|ag71xx|ar933x*|*dwmac*|stmmac*|bcm4908*|bcm63xx*|bgmac*|b53*|mvneta|mvpp2|fec|r8152|ax88179*|cdc_*|rndis_*|smsc*)
+                # [AL-ARK-024][AL-ARK-035] mtk_soc_eth mtk_select_queue() hardcodes queue=mac->id ignoring xps_cpus
+                # even when RX RSS (rx-1) exists; keep blocked unless explicit UCI sqm.<sec>.ark_egress_mq=1.
                 return 1 ;;
         esac
     fi
@@ -95,8 +90,12 @@ ark_qos_egress_mq_eligible() {
 ark_qos_shaper_units() {
     # Reserve a common share per active direction and per potential cake_mq child.
     # Keep at least two shares so upload-only never doubles the old per-root cap.
-    local mq_candidate=0
+    local mq_candidate=0 cores=0
     ark_qos_mq_candidate && mq_candidate=1
+    if [ -r "${ARK_ROOT:-}/proc/cpuinfo" ]; then
+        cores="$(grep -c '^processor' "${ARK_ROOT:-}/proc/cpuinfo" 2>/dev/null || echo 0)"
+        case "$cores" in ''|*[!0-9]*) cores=0 ;; esac
+    fi
     uci -q show sqm 2>/dev/null | awk -F= '
         { split($1, p, "."); sec=p[2]; key=p[3]; val=$2;
           gsub(/\047/, "", val);
@@ -122,6 +121,9 @@ ark_qos_shaper_units() {
                         [ ! -d "$path" ] || dl_children=$((dl_children + 1))
                     done
                     [ "$dl_children" -gt 0 ] || dl_children=1
+                    if [ "$cores" -gt 1 ] && [ "$dl_children" -gt "$cores" ]; then
+                        dl_children="$cores"
+                    fi
                 fi
                 units=$((units + dl_children))
             fi
@@ -133,6 +135,9 @@ ark_qos_shaper_units() {
                     [ ! -d "$path" ] || children=$((children + 1))
                 done
                 [ "$children" -gt 0 ] || children=1
+                if [ "$cores" -gt 1 ] && [ "$children" -gt "$cores" ]; then
+                    children="$cores"
+                fi
             fi
             units=$((units + children))
         done

@@ -1,3 +1,14 @@
+# ARK Router — Otimizações SQM/BQL/AQL, Gate Linux 7.2 `cake_mq`, RSS 4-Core & DHCP Option 61 (`v2.2.39`)
+
+- **Data**: 15/12/2026
+- **Objetivo**: Integrar otimizações de userspace e prontidão para kernels futuros validadas no estudo MilkFlint vs. ARK Router (`sqm.sh`, `qos-resources.sh`, `hw-tune.sh`, `network.sh`, `src/modules/network.js`), com testes completos, VM ARM64 e validação A/B ao vivo (`73.1` & `73.10`).
+- **Etapas**:
+  1. [x] **QoS, SQM & Hardware Tuning**: Desacoplamento LAN `eth0` `256 KB` BQL / `5ms fq_codel` / PAUSE off / Wi-Fi AQL sob `sqm_on=1`; gate Linux `>= 7.2` em `ark_sqm_ifb_cake_mq_min_kbps()`; proteção `mtk_soc_eth` egress `cake_mq` e teto de `dl_children`/`children` por nº de núcleos; RSS 4-core em 3 CPUs (`1,3,0` isolando Wi-Fi `CPU2`), guarda `rxhash` em NICs RSS e opt-in `lan_rps_spread` (`auto` confirmado em A/B real).
+  2. [x] **DHCP Option 61 (`clientid`) & i18n Triplo**: `ark_encode_dhcp_clientid()` POSIX/BusyBox (`hexdump`/`od`/`awk`, `RE_DUP_MAX<=255`), persistência em `wan-save` (`proto=dhcp`), campo no modal `editWan()` e `7.246` chaves em `po/{pt-br,en,es}/ark.po`.
+  3. [x] **QA, VM ARM64, Deploy Real & Release `v2.2.39`**: Suíte local `100%`, VM OpenWrt 24.10.1 ARM64 `-snapshot`, Waveform `A+` (`788,3/513,1 Mbps`, `+2/+0 ms`, P95 `< 20 ms`), upgrade ao vivo em `73.1` (`-full`, `40/40 OK`) e `73.10` (`-ap`, `34/34 OK`), push `origin main` e GitHub Release `v2.2.39` (`21` assets).
+
+---
+
 # ARK Router — Revisão Integral i18n EN/ES, OpenWrt 25.12 / AdGuard 1.0.1 & Headroom JFFS2 16 MB (`v2.2.37`)
 
 - **Data**: 08/12/2026

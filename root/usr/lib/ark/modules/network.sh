@@ -139,14 +139,63 @@ _ark_apply_sqm_framing_to_section() {
 	esac
 }
 
+ark_encode_dhcp_clientid() {
+	local raw="$1" cleaned hval
+	[ -n "$raw" ] || { printf '\n'; return 0; }
+	cleaned="$(printf '%s' "$raw" | tr -cd '\040-\176')"
+	if [ "$cleaned" != "$raw" ] || [ "${#raw}" -gt 128 ]; then
+		echo 'Client ID (Option 61) invalido' >&2
+		return 2
+	fi
+	case "$raw" in
+		hex:*|HEX:*)
+			hval="$(printf '%s' "${raw#*:}" | tr -d ':' | tr 'A-F' 'a-f')"
+			if [ "${#hval}" -lt 2 ] || [ "${#hval}" -gt 256 ] || [ $(( ${#hval} % 2 )) -ne 0 ] || ! printf '%s' "$hval" | grep -Eq '^[0-9a-f]+$'; then
+				echo 'Client ID (Option 61) invalido' >&2
+				return 2
+			fi
+			printf '%s\n' "$hval"
+			return 0
+			;;
+		0x*|0X*)
+			hval="$(printf '%s' "${raw#??}" | tr -d ':' | tr 'A-F' 'a-f')"
+			if [ "${#hval}" -lt 2 ] || [ "${#hval}" -gt 256 ] || [ $(( ${#hval} % 2 )) -ne 0 ] || ! printf '%s' "$hval" | grep -Eq '^[0-9a-f]+$'; then
+				echo 'Client ID (Option 61) invalido' >&2
+				return 2
+			fi
+			printf '%s\n' "$hval"
+			return 0
+			;;
+	esac
+	if printf '%s' "$raw" | grep -Eq '^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2})+$'; then
+		printf '%s\n' "$(printf '%s' "$raw" | tr -d ':' | tr 'A-F' 'a-f')"
+		return 0
+	fi
+	if [ "${#raw}" -ge 12 ] && [ $(( ${#raw} % 2 )) -eq 0 ] && printf '%s' "$raw" | grep -Eq '^[0-9A-Fa-f]+$'; then
+		printf '%s\n' "$(printf '%s' "$raw" | tr 'A-F' 'a-f')"
+		return 0
+	fi
+	if command -v hexdump >/dev/null 2>&1; then
+		hval="$(printf '%s' "$raw" | hexdump -ve '1/1 "%02x"' 2>/dev/null || true)"
+	elif command -v od >/dev/null 2>&1; then
+		hval="$(printf '%s' "$raw" | od -An -tx1 2>/dev/null | tr -d ' \t\r\n' | tr 'A-F' 'a-f')"
+	else
+		hval="$(printf '%s' "$raw" | awk 'BEGIN{for(i=32;i<=126;i++) ord[sprintf("%c",i)]=i} {for(i=1;i<=length($0);i++) printf "%02x", ord[substr($0,i,1)]}' 2>/dev/null || true)"
+	fi
+	[ -n "$hval" ] || { echo 'Client ID (Option 61) invalido' >&2; return 2; }
+	printf '%s\n' "$hval"
+	return 0
+}
+
 apply_wan_proto() {
 	local iface proto username password ipaddr netmask gateway dns macaddr server
-	local host_uniq ac service host_uniq_set ac_set service_set peeraddr tunlink wan_media wan_media_set
+	local host_uniq ac service host_uniq_set ac_set service_set peeraddr tunlink wan_media wan_media_set clientid clientid_set
 	local cur_dev_mtu wan_phys_dev wan_base_phys ipv6_mode_cfg cur_ka cur_pppd_opts clean_pppd_opts opt_tok has_holdoff cur_v6 cur_mtu norm_media tl_dev
 	iface="$1"; proto="$2"; username="$3"; password="$4"; ipaddr="$5"; netmask="$6"; gateway="$7"; dns="$8"; macaddr="$9"
 	host_uniq="${10:-}"; ac="${11:-}"; service="${12:-}"
 	host_uniq_set="${13:-0}"; ac_set="${14:-0}"; service_set="${15:-0}"
 	peeraddr="${16:-}"; tunlink="${17:-}"; wan_media="${18:-}"; wan_media_set="${19:-0}"
+	clientid="${20:-}"; clientid_set="${21:-0}"
 
 	# Validacao completa de todos os inputs ANTES de qualquer mutacao UCI (L3-P0-201)
 	case "$proto" in
@@ -322,6 +371,13 @@ apply_wan_proto() {
 		uci -q delete "network.$iface.host_uniq"
 		uci -q delete "network.$iface.ac"
 		uci -q delete "network.$iface.service"
+		if [ "$clientid_set" = "1" ]; then
+			if [ -n "$clientid" ]; then
+				uci -q set "network.$iface.clientid=$clientid"
+			else
+				uci -q delete "network.$iface.clientid" 2>/dev/null || true
+			fi
+		fi
 		[ "$(uci -q get "network.$iface.mtu")" = "1492" ] && uci -q delete "network.$iface.mtu"
 		uci -q delete "network.$iface.device_mtu"
 		rm -f "/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
@@ -759,6 +815,7 @@ handle_network() {
 		iface='' mode='wan' device='' proto='dhcp' username='' password='' ipaddr='' netmask='' gateway='' dns='' macaddr='' modem_ip='' metric='' ipv6='' delegate='' vlan=''
 		dns_set=0 macaddr_set=0 modem_ip_set=0
 		host_uniq='' ac='' service='' host_uniq_set=0 ac_set=0 service_set=0
+		clientid='' clientid_set=0
 		ark_wan_media='' ark_wan_media_set=0 peeraddr='' tunlink=''
 		plan_dl='' plan_ul='' margin_mode='' plan_dl_set=0 plan_ul_set=0 margin_mode_set=0
 		vlan_specified=0
@@ -876,6 +933,14 @@ handle_network() {
 						service="$value"
 					else
 						service=''
+					fi
+					;;
+				clientid)
+					clientid_set=1
+					if [ -n "$value" ]; then
+						clientid="$(ark_encode_dhcp_clientid "$value")" || exit 2
+					else
+						clientid=''
 					fi
 					;;
 				plan_dl)
@@ -1346,7 +1411,7 @@ handle_network() {
 		if [ "$macaddr_set" = "0" ]; then
 			macaddr="$(uci -q get "network.$iface.macaddr" 2>/dev/null || true)"
 		fi
-		apply_wan_proto "$iface" "$proto" "$username" "$password" "$ipaddr" "$netmask" "$gateway" "$dns" "$macaddr" "$host_uniq" "$ac" "$service" "$host_uniq_set" "$ac_set" "$service_set" "$peeraddr" "$tunlink" "$ark_wan_media" "$ark_wan_media_set" || exit $?
+		apply_wan_proto "$iface" "$proto" "$username" "$password" "$ipaddr" "$netmask" "$gateway" "$dns" "$macaddr" "$host_uniq" "$ac" "$service" "$host_uniq_set" "$ac_set" "$service_set" "$peeraddr" "$tunlink" "$ark_wan_media" "$ark_wan_media_set" "$clientid" "$clientid_set" || exit $?
 		_is_tun_proto=0
 		case "$proto" in dslite|map|464xlat|6rd|6in4) _is_tun_proto=1 ;; esac
 		if [ "$_is_tun_proto" = "1" ]; then

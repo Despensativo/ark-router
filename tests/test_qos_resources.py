@@ -389,7 +389,7 @@ class QosResources(unittest.TestCase):
             'full',
         )
 
-    def test_mtk_soc_eth_rss_rx1_unlocks_egress_cake_mq(self):
+    def test_mtk_soc_eth_blocks_default_egress_mq_and_caps_shaper_units_by_cores(self):
         (self.root / 'sys/module/sch_cake_mq').mkdir(parents=True)
         (self.root / 'proc/cpuinfo').write_text(''.join(f'processor\t: {i}\n' for i in range(4)))
         self.sb.uci_set('sqm.wan1.enabled=1')
@@ -397,23 +397,26 @@ class QosResources(unittest.TestCase):
         self.sb.uci_set('sqm.wan1.download=500000')
         self.sb.uci_set('sqm.wan1.upload=500000')
 
-        for q in range(4):
+        for q in range(16):
             (self.root / f'sys/class/net/eth1/queues/tx-{q}').mkdir(parents=True, exist_ok=True)
         (self.root / 'sys/class/net/eth1/queues/rx-0').mkdir(parents=True, exist_ok=True)
+        (self.root / 'sys/class/net/eth1/queues/rx-1').mkdir(parents=True, exist_ok=True)
         drv_parent = self.root / 'sys/class/net/eth1/device'
         drv_parent.mkdir(parents=True, exist_ok=True)
         (drv_parent / 'driver').symlink_to('/sys/bus/platform/drivers/mtk_soc_eth')
 
-        # Sem rx-1 (QDMA single-RX padrao): egress cake_mq bloqueado (AL-ARK-024), 2 unidades
+        # [AL-ARK-035] Mesmo com rx-1 (RSS RX) e 16 filas TX, mtk_select_queue() ignora xps_cpus:
+        # egress cake_mq permanece bloqueado por padrao (2 unidades, sem 15 sub-cakes ociosas).
         self.assertEqual(self.call('ark_qos_egress_mq_eligible eth1 wan1 && echo yes || echo no'), 'no')
         self.assertEqual(self.call('ark_qos_shaper_units'), '2')
 
-        # Com rx-1 real no kernel (RSS habilitado no driver): egress cake_mq liberado, 5 unidades
-        (self.root / 'sys/class/net/eth1/queues/rx-1').mkdir(parents=True, exist_ok=True)
+        # Override explicito ark_egress_mq=1 (ex: kernel custom com TX spread 999-9915) desbloqueia,
+        # e ark_qos_shaper_units limita children aos 4 nucleos ativos (5 unidades, nunca 17!).
+        self.sb.uci_set('sqm.wan1.ark_egress_mq=1')
         self.assertEqual(self.call('ark_qos_egress_mq_eligible eth1 wan1 && echo yes || echo no'), 'yes')
         self.assertEqual(self.call('ark_qos_shaper_units'), '5')
 
-        # Override explicito ark_egress_mq=0 continua bloqueando mesmo com rx-1
+        # Override explicito ark_egress_mq=0 bloqueia novamente
         self.sb.uci_set('sqm.wan1.ark_egress_mq=0')
         self.assertEqual(self.call('ark_qos_egress_mq_eligible eth1 wan1 && echo yes || echo no'), 'no')
         self.assertEqual(self.call('ark_qos_shaper_units'), '2')
