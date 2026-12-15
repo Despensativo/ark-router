@@ -1159,6 +1159,12 @@ const networkMethods = {
 			let cakeIngressModeBanner = null;
 			const rawCpuArch = String(audit.cpu_arch || '').toLowerCase();
 			const isArm64NoCakeMqRss = (rawCpuArch.indexOf('aarch64') !== -1 || rawCpuArch.indexOf('arm64') !== -1 || rawCpuArch.indexOf('armv8') !== -1) && !audit.cake_mq_active;
+			const isArkKernelCustom = !!audit.ark_kernel_custom;
+			let selectedKernelAccel = (audit.ark_kernel_accel === 'off') ? 'off' : 'auto';
+			let kernelAccelTouched = false;
+			const isEffectiveSfoPostIfb = function() {
+				return !!((audit.ark_kernel_sfo_post_ifb || (isArkKernelCustom && kernelAccelTouched)) && selectedKernelAccel !== 'off');
+			};
 			let selectedHybridOffload = (audit.hybrid_flow_offload && String(audit.hybrid_flow_offload) !== '0') ? 'auto' : '0';
 			let hybridOffloadTouched = false;
 			let selectedHybridWifiMode = (audit.hybrid_wifi_mode === 'sqm') ? 'sqm' : 'fast';
@@ -1279,6 +1285,10 @@ const networkMethods = {
 					]),
 					hybridWifiDlWrap
 				]);
+				const hybridArkKernelNote = E('div', {
+					class: 'ex-qos-hybrid-ark-kernel-note',
+					style: 'display:none;width:100%;padding:8px 10px;border-radius:8px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.34);font-size:11.5px;color:#a7f3d0;line-height:1.4;'
+				}, [_t('⚡ Kernel ARK ativo: Wi-Fi + Cabo já protegidos nativamente por cake_mq + SFO pós-IFB (sem perda de velocidade nem modo separado).')]);
 				const hybridInlineCallout = E('div', {
 					class: 'ex-qos-hybrid-inline-callout',
 					style: 'display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.34);align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;'
@@ -1291,20 +1301,23 @@ const networkMethods = {
 						hybridInlineState,
 						E('label', { class: 'ex-switch' }, [hybridInlineInput, E('span', { class: 'ex-switch-slider' })])
 					]),
+					hybridArkKernelNote,
 					hybridWifiBox
 				]);
 
 				const syncHybridInline = function() {
 					const effDl = Math.max(parseFloat(planDlInput.value || 0) || 0, parseFloat(download.node.value || 0) || 0);
 					const on = selectedHybridOffload !== '0';
-					hybridInlineCallout.style.display = ((isArm64NoCakeMqRss && effDl >= 550) || on) ? 'flex' : 'none';
-					hybridInlineInput.checked = on;
-					hybridInlineState.textContent = on ? _t('Ativo') : _t('Desativado');
-					hybridInlineState.style.color = on ? '#34d399' : '#94a3b8';
-					hybridWifiBox.style.display = on ? 'grid' : 'none';
+					const nativePostIfb = isEffectiveSfoPostIfb();
+					hybridInlineCallout.style.display = ((isArm64NoCakeMqRss && effDl >= 550) || on || nativePostIfb) ? 'flex' : 'none';
+					hybridInlineInput.checked = on || nativePostIfb;
+					hybridInlineState.textContent = (on || nativePostIfb) ? _t('Ativo') : _t('Desativado');
+					hybridInlineState.style.color = (on || nativePostIfb) ? '#34d399' : '#94a3b8';
+					hybridArkKernelNote.style.display = nativePostIfb ? 'block' : 'none';
+					hybridWifiBox.style.display = (on && !nativePostIfb) ? 'grid' : 'none';
 					if (hybridWifiModeSelect.value !== selectedHybridWifiMode) hybridWifiModeSelect.value = selectedHybridWifiMode;
 					if (document.activeElement !== hybridWifiDlInput && hybridWifiDlInput.value !== selectedHybridWifiDlMbps) hybridWifiDlInput.value = selectedHybridWifiDlMbps;
-					hybridWifiDlWrap.style.display = (on && selectedHybridWifiMode === 'sqm') ? 'flex' : 'none';
+					hybridWifiDlWrap.style.display = (on && !nativePostIfb && selectedHybridWifiMode === 'sqm') ? 'flex' : 'none';
 				};
 				hybridSyncCbs.push(syncHybridInline);
 
@@ -1766,6 +1779,60 @@ const networkMethods = {
 				])
 			]);
 
+			const kernelProfileTitle = E('strong', { style: 'font-size: 12.5px;' }, []);
+			const kernelProfileDesc = E('small', { class: 'ex-muted', style: 'display:block;font-size:11px;line-height:1.4;' }, []);
+			const kernelAccelState = E('strong', { style: 'font-size: 11.5px;' }, []);
+			const kernelAccelInput = E('input', {
+				type: 'checkbox',
+				checked: selectedKernelAccel !== 'off' ? '' : null,
+				change: function(ev) {
+					selectedKernelAccel = ev.currentTarget.checked ? 'auto' : 'off';
+					kernelAccelTouched = true;
+					syncKernelProfileBanner();
+					syncAllHybridCallouts();
+				}
+			});
+			const kernelProfileBanner = E('div', {
+				class: 'ex-qos-kernel-profile-banner',
+				style: 'margin-bottom: 14px; padding: 10px 14px; border-radius: 12px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;'
+			}, [
+				E('div', { style: 'flex: 1 1 260px; min-width: 0;' }, [
+					kernelProfileTitle,
+					kernelProfileDesc
+				]),
+				isArkKernelCustom ? E('div', { style: 'display: flex; align-items: center; gap: 8px;' }, [
+					E('span', { class: 'ex-muted', style: 'font-size: 11px;' }, [_t('Acelerações Kernel ARK')]),
+					kernelAccelState,
+					E('label', { class: 'ex-switch' }, [kernelAccelInput, E('span', { class: 'ex-switch-slider' })])
+				]) : ''
+			]);
+			const syncKernelProfileBanner = function() {
+				if (isArkKernelCustom && selectedKernelAccel !== 'off') {
+					kernelProfileBanner.style.background = 'rgba(16, 185, 129, 0.10)';
+					kernelProfileBanner.style.border = '1px solid rgba(16, 185, 129, 0.35)';
+					kernelProfileTitle.style.color = '#34d399';
+					kernelProfileTitle.textContent = _t('⚡ ARK Turbo Kernel');
+					kernelProfileDesc.textContent = _t('cake_mq + SFO pós-IFB ativos: Wi-Fi e cabo recebem SQM completo com CPU aliviada.');
+					kernelAccelState.textContent = _t('Ativo (Auto)');
+					kernelAccelState.style.color = '#34d399';
+				} else if (isArkKernelCustom) {
+					kernelProfileBanner.style.background = 'rgba(245, 158, 11, 0.10)';
+					kernelProfileBanner.style.border = '1px solid rgba(245, 158, 11, 0.35)';
+					kernelProfileTitle.style.color = '#fbbf24';
+					kernelProfileTitle.textContent = _t('⏸️ ARK Kernel (Modo Compatibilidade Stock)');
+					kernelProfileDesc.textContent = _t('Acelerações exclusivas do Kernel ARK pausadas para teste A/B no comportamento Stock.');
+					kernelAccelState.textContent = _t('Pausado (Stock A/B)');
+					kernelAccelState.style.color = '#fbbf24';
+				} else {
+					kernelProfileBanner.style.background = 'rgba(15, 23, 42, 0.45)';
+					kernelProfileBanner.style.border = '1px solid rgba(148, 163, 184, 0.22)';
+					kernelProfileTitle.style.color = '#cbd5e1';
+					kernelProfileTitle.textContent = _t('🐧 Kernel Stock OpenWrt');
+					kernelProfileDesc.textContent = _t('Perfil padrão estável (Opção A/B). Nenhuma aceleração de kernel customizado ativa.');
+				}
+			};
+			syncKernelProfileBanner();
+
 			const modalEngineBanner = E('div', {
 				style: 'margin-bottom: 14px; padding: 14px 16px; border-radius: 12px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.18);'
 			}, [
@@ -2010,6 +2077,9 @@ const networkMethods = {
 				];
 				const hybridVal = opts.hybridFlowOffload || (hybridOffloadTouched ? selectedHybridOffload : '');
 				if (hybridVal) args.push('hybrid_flow_offload=' + hybridVal);
+				if (kernelAccelTouched || opts.arkKernelAccel != null) {
+					args.push('ark_kernel_accel=' + (opts.arkKernelAccel || selectedKernelAccel));
+				}
 				if (opts.uploadOnly) args.push('upload_only=' + opts.uploadOnly);
 				let invalid = false;
 				if (hybridWifiTouched || opts.hybridWifiMode != null) {
@@ -2230,6 +2300,7 @@ const networkMethods = {
 				uploadOnlyRecommendedCard,
 				flowOffloadNotice,
 				mipsNotice,
+				kernelProfileBanner,
 				modalEngineBanner,
 				cakeIngressModeBanner,
 				waveformAplusBanner,

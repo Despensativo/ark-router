@@ -2213,6 +2213,154 @@ echo "spread0=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
         with open(tc_log, encoding="utf-8") as f:
             self.assertIn("qdisc change dev ifb4pppoe-wan root cake bandwidth 720000Kbit", f.read())
 
+    def test_39_ark_custom_kernel_sfo_post_ifb_nat64_doctor_netwatch_and_ab_toggle(self):
+        """Dual-profile test (Stock vs ARK Custom Kernel): SFO post-IFB on pppoe-wan, sysfs sync, Wi-Fi tag auto-off, NAT64 guard, NetWatch L3, Doctor SW vs HW, A/B toggle."""
+        base = self.sb.temp_dir
+        hyb_nft = os.path.join(base, "tmp", "ark-hybrid-offload.nft")
+        tag_nft = os.path.join(base, "tmp", "ark-wifi-tag.nft")
+        sfo_mk = os.path.join(base, "tmp", "ark-hybrid-sfo-post-ifb.active")
+        sqm_compat = os.path.join(base, "sys", "module", "nf_flow_table", "parameters", "sqm_compat")
+        nf_ingress = os.path.join(base, "sys", "module", "ifb", "parameters", "nf_ingress")
+        ark_caps = os.path.join(base, "sys", "kernel", "ark_caps")
+
+        for d in (
+            os.path.join(self.sb.sys_net, "eth1", "statistics"),
+            os.path.join(self.sb.sys_net, "pppoe-wan", "statistics"),
+            os.path.join(self.sb.sys_net, "ifb4pppoe-wan", "queues", "tx-0"),
+            os.path.join(self.sb.sys_net, "ifb4pppoe-wan", "queues", "tx-1"),
+            os.path.join(self.sb.sys_net, "br-lan", "brif"),
+            os.path.join(self.sb.sys_net, "lan1"),
+            os.path.join(self.sb.sys_net, "phy1-ap0", "phy80211"),
+            os.path.dirname(sqm_compat),
+            os.path.dirname(nf_ingress),
+            os.path.dirname(ark_caps),
+            os.path.join(base, "sys", "module", "sch_cake_mq"),
+            os.path.join(base, "proc", "sys", "kernel"),
+            os.path.join(base, "etc", "apk", "repositories.d"),
+        ):
+            os.makedirs(d, exist_ok=True)
+        for p in ("lan1", "phy1-ap0"):
+            open(os.path.join(self.sb.sys_net, "br-lan", "brif", p), "w").close()
+        with open(os.path.join(base, "proc", "cpuinfo"), "w", encoding="utf-8") as f:
+            f.write("".join(f"processor\t: {i}\n" for i in range(4)))
+        with open(os.path.join(base, "proc", "sys", "kernel", "osrelease"), "w", encoding="utf-8") as f:
+            f.write("6.12.112\n")
+        with open(sqm_compat, "w", encoding="utf-8") as f:
+            f.write("0\n")
+        with open(nf_ingress, "w", encoding="utf-8") as f:
+            f.write("0\n")
+        with open(ark_caps, "w", encoding="utf-8") as f:
+            f.write("cake_mq_701_03=1\nsfo_post_ifb=1\nsfo_bridger_999_714=1\nprofile=ark-25.12\n")
+
+        self.sb.uci_set("network.wan=interface")
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1")
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.interface=pppoe-wan")
+        self.sb.uci_set("sqm.wan1.download=720000")
+        self.sb.uci_set("sqm.wan1.upload=558000")
+        self.sb.uci_set("sqm.wan2.enabled=0")
+        self.sb.uci_set("mwan3.wan2.enabled=0")
+        self.sb.uci_set("equipe_perf.settings=settings")
+        self.sb.uci_set("equipe_perf.settings.hybrid_flow_offload=auto")
+        self.sb.uci_set("equipe_perf.settings.hybrid_wifi_mode=sqm")
+
+        # 1. Custom Kernel auto mode: attaches pppoe-wan (NOT eth1), 65536 threshold, sysfs=1, skips ark_wifi_tag, sets marker
+        r1 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertTrue(os.path.isfile(hyb_nft))
+        self.assertTrue(os.path.isfile(sfo_mk))
+        self.assertFalse(os.path.exists(tag_nft), "ark_wifi_tag must be skipped under SFO post-IFB")
+        with open(hyb_nft, encoding="utf-8") as f:
+            htxt = f.read()
+        self.assertIn('"pppoe-wan"', htxt)
+        self.assertNotIn('"eth1"', htxt)
+        self.assertIn("ct reply bytes > 65536", htxt)
+        self.assertNotIn("ark_wifi_ct_tag", htxt)
+        with open(sqm_compat, encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "1")
+        with open(nf_ingress, encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "1")
+
+        # 1b. 4-core + Wi-Fi + multi-queue ifb4pppoe-wan -> RPS mask 0xb (CPU0,1,3 isolating CPU2 for mt7915e)
+        r_rps = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_compute_rps_target pppoe-wan 4 1')
+        self.assertEqual(r_rps.stdout.strip(), "b")
+
+        # 1c. NetWatch skips eth1 RX fallback when ark-hybrid-sfo-post-ifb.active exists (pppoe-wan already sees 100%)
+        with open(os.path.join(self.sb.sys_net, "pppoe-wan", "statistics", "rx_bytes"), "w", encoding="utf-8") as f:
+            f.write("500000\n")
+        with open(os.path.join(self.sb.sys_net, "pppoe-wan", "statistics", "tx_bytes"), "w", encoding="utf-8") as f:
+            f.write("100000\n")
+        with open(os.path.join(self.sb.sys_net, "pppoe-wan", "statistics", "rx_dropped"), "w", encoding="utf-8") as f:
+            f.write("0\n")
+        with open(os.path.join(self.sb.sys_net, "eth1", "statistics", "rx_bytes"), "w", encoding="utf-8") as f:
+            f.write("9999999\n")
+        with open(os.path.join(self.sb.sys_net, "eth1", "statistics", "rx_packets"), "w", encoding="utf-8") as f:
+            f.write("100\n")
+        r_nw = self.sb.run_sh('. "$ARK_LIB_DIR/modules/netwatch.sh"; _netwatch_read_wan_counters pppoe-wan eth1')
+        self.assertTrue(r_nw.stdout.strip().startswith("500000|"), f"Expected L3 rx_bytes 500000 under SFO post-IFB, got {r_nw.stdout}")
+
+        # 2. Standalone sqm-save-v2 ark_kernel_accel=off (A/B Stock Compatibility Mode)
+        r_off = self.sb.run_control("sqm-save-v2", "ark_kernel_accel=off")
+        self.assertEqual(r_off.returncode, 0, r_off.stderr)
+        self.assertEqual(self.sb.uci_get("equipe_perf.settings.ark_kernel_accel"), "off")
+        self.assertFalse(os.path.exists(sfo_mk))
+        with open(sqm_compat, encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "0")
+        with open(nf_ingress, encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "0")
+        with open(hyb_nft, encoding="utf-8") as f:
+            stxt = f.read()
+        self.assertIn('"eth1"', stxt)
+        self.assertIn("ct reply bytes > 262144", stxt)
+        self.assertTrue(os.path.isfile(tag_nft), "In Stock A/B mode with hybrid_wifi_mode=sqm, ark_wifi_tag must activate")
+
+        r_aud = self.sb.run_control("system-hardware-sqm-audit")
+        self.assertEqual(r_aud.returncode, 0, r_aud.stderr)
+        aud = json.loads(r_aud.stdout)
+        self.assertTrue(aud["ark_kernel_custom"])
+        self.assertEqual(aud["ark_kernel_accel"], "off")
+        self.assertFalse(aud["ark_kernel_sfo_post_ifb"])
+        self.assertFalse(aud["ark_kernel_cake_mq_safe"])
+
+        # 3. Re-enable auto + verify Jool NAT64 / ipv6_only guard blocks ark_hybrid_ft and resets sysfs=0
+        self.sb.uci_set("equipe_perf.settings.ark_kernel_accel=auto")
+        self.sb.uci_set("equipe_dashboard.ipv6=settings")
+        self.sb.uci_set("equipe_dashboard.ipv6.mode=ipv6_only")
+        r_nat64 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(r_nat64.returncode, 0, r_nat64.stderr)
+        self.assertFalse(os.path.exists(hyb_nft))
+        self.assertFalse(os.path.exists(sfo_mk))
+        with open(sqm_compat, encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "0")
+        with open(nf_ingress, encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "0")
+
+        # 4. Doctor check: SW flow_offloading=1 OK on SFO post-IFB; HW flow_offloading_hw=1 MUST ALWAYS FAIL; kmod feed WARN -> OK
+        self.sb.uci_set("equipe_dashboard.ipv6.mode=dual")
+        self.sb.uci_set("firewall.@defaults[0].flow_offloading=1")
+        self.sb.uci_set("firewall.@defaults[0].flow_offloading_hw=0")
+        r_doc1 = self.sb.run_control("doctor-run")
+        self.assertEqual(r_doc1.returncode, 0, r_doc1.stderr)
+        doc1 = json.loads(r_doc1.stdout)["checks"]
+        fo1 = [c for c in doc1 if c["name"] == "Flow Offload vs SQM"][0]
+        self.assertEqual(fo1["status"], "OK", f"SW SFO post-IFB should be OK in doctor: {fo1}")
+        km1 = [c for c in doc1 if c["name"] == "Feed kmod (Kernel Customizado)"][0]
+        self.assertEqual(km1["status"], "WARN", f"Missing custom kmod feed should WARN: {km1}")
+
+        # Add signed ARK kmod feed & enable flow_offloading_hw=1 -> HW offload MUST FAIL, kmod feed becomes OK
+        with open(os.path.join(base, "etc", "apk", "repositories.d", "distfeeds.list"), "w", encoding="utf-8") as f:
+            f.write("https://pkgs.ark-router.org/25.12.6/targets/mediatek/filogic/kmods/6.12.112-1-abc/packages.adb\n")
+        self.sb.uci_set("firewall.@defaults[0].flow_offloading_hw=1")
+        r_doc2 = self.sb.run_control("doctor-run")
+        self.assertEqual(r_doc2.returncode, 0, r_doc2.stderr)
+        doc2 = json.loads(r_doc2.stdout)["checks"]
+        fo2 = [c for c in doc2 if c["name"] == "Flow Offload vs SQM"][0]
+        self.assertEqual(fo2["status"], "FAIL", f"HW offload + SQM MUST FAIL even on ARK Custom Kernel: {fo2}")
+        km2 = [c for c in doc2 if c["name"] == "Feed kmod (Kernel Customizado)"][0]
+        self.assertEqual(km2["status"], "OK", f"Configured ARK kmod feed should be OK: {km2}")
+
 
 if __name__ == "__main__":
     unittest.main()

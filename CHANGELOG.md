@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.41
+
+- **Atualização Incremental v2.2.41 (15/12/2026)**:
+  - **Separação Limpa Kernel Stock vs. Kernel Customizado ARK (`qos-resources.sh`, `hw-tune.sh`, `sqm.sh`, `doctor.sh`, `netwatch.sh`, `ark-netwatchd.uc`, `src/modules/network.js`)**:
+    - Contrato fail-closed `ark_kernel_caps_load()` com detecção ao vivo via `sysfs` (`nf_flow_table/parameters/sqm_compat` + `ifb/parameters/nf_ingress` e `/sys/kernel/ark_caps`), fallback ROM validado estritamente por `uname -r`/`/proc/version`, suporte nativo a Linux `>= 7.2` e interruptor A/B `equipe_perf.settings.ark_kernel_accel` (`auto` | `off`).
+    - Integração SFO pós-`ifb` nativa via `ark_hybrid_ft` (dispositivo L3/SQM `pppoe-wan`, limiar `65536 B`, sincronização automática de `sqm_compat`/`nf_ingress`, auto-desativação de `ark_wifi_tag` redundante, bypass de fallback RX no `netwatch.sh`/`ark-netwatchd.uc` e RPS `0xb` para `cake_mq` 4-core + Wi-Fi).
+    - Pré-requisitos de segurança e confiabilidade para Kernel Customizado & Stock: correção do `memlimit` multi-fila `999-9915` em `mtk_soc_eth` (evitando sub-reserva `4×` de RAM), previsão de sub-filas `ifb4*` antes da promoção (`doctor.sh` sem falsos `WARN`), guarda `Jool NAT64` / `ipv6_only` em `ark_sync_hybrid_flow_offload()`, guarda anti-regressão `WireGuard`/`AmneziaWG` em `ark_sqm_ifb_cake_mq_min_kbps()`, desbloqueio dual-core Filogic 820 (`MT7981B`) no Kernel ARK e preservação da taxa `_ifb_gro_sz` em `ark_promote_cake_mq()`.
+    - `doctor.sh`: separação explícita SW vs. HW offload (`flow_offloading_hw=1` + SQM permanece sempre `FAIL`) + checagens exclusivas do Kernel Customizado (consistência `sysfs` e feed `apk` de `kmods`), com zero alteração de checks em OpenWrt Stock.
+    - LuCI Rede → QoS/SQM: banner de perfil do kernel (`Kernel Stock OpenWrt` vs. `ARK Turbo Kernel`) com switch A/B ao vivo, paridade 100% PT-BR / EN / ES (`7.276` chaves PO) e suíte de testes duplos Stock vs. Kernel ARK (`test_qos_resources.py`, `test_hardware_tune.py`, `test_onda2_frontend_spa.mjs`).
+
 ## 2.2.40
 
 - **Atualização Incremental v2.2.40 (15/12/2026)**:

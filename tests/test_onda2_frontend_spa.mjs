@@ -1805,6 +1805,80 @@ await test('Wave 1: network.js editSqmLimits puts WAN list first, auto-arms queu
 	assert.ok(saveCallWifi, 'second sqm-save-v2 must be invoked');
 	assert.ok(saveCallWifi.includes('hybrid_wifi_mode=sqm'), 'sqm-save-v2 must send hybrid_wifi_mode=sqm');
 	assert.ok(saveCallWifi.includes('hybrid_wifi_dl_kbps=650000'), 'sqm-save-v2 must send hybrid_wifi_dl_kbps=650000');
+
+	// Verify Stock Kernel profile banner has no A/B switch
+	const stockBanner = modal.findOne(el => el.classList.contains('ex-qos-kernel-profile-banner'));
+	assert.ok(stockBanner && stockBanner.textContent.includes('Kernel Stock OpenWrt'), 'Stock kernel shows stock profile banner');
+	assert.equal(stockBanner.findOne(el => el.tagName === 'INPUT' && el.type === 'checkbox'), null, 'Stock kernel hides A/B switch');
+});
+
+await test('Etapa 1: network.js separates ARK Custom Kernel UI (badge, native SFO note, A/B Stock toggle)', async () => {
+	const sb = makeModuleSandbox(['src/core/formatters.js', 'src/core/helpers.js', 'src/modules/network.js'], {
+		isSatelliteOrAp: () => false,
+		netList: () => [],
+		iface: () => ({}),
+		net: () => ({}),
+		sqmWanProfiles: () => [{
+			section: 'wan1', network: 'wan', label: 'WAN1', device: 'pppoe-wan',
+			wanMedia: 'ftth_pon', recLayer: 'ethernet', recOverhead: 44
+		}]
+	});
+	const savedCmds = [];
+	sb.fsApi.exec = async (_bin, args) => {
+		if (args[0] === 'system-hardware-sqm-audit') {
+			return {
+				code: 0,
+				stdout: JSON.stringify({
+					cpu_arch: 'aarch64', cpu_cores: 4, cake_mq_active: true, cake_memlimit: '26214K',
+					waveform_aplus_mode: true, gaming_ports_enabled: true, packet_steering_enabled: true,
+					sqm_engine: 'cake', cake_ingress_mode: 'auto', cake_ingress_cutoff_mbps: 2500,
+					hybrid_flow_offload: 'auto', hybrid_wifi_mode: 'fast', hybrid_wifi_dl_kbps: 0,
+					ark_kernel_custom: true, ark_kernel_accel: 'auto', ark_kernel_sfo_post_ifb: true,
+					ark_kernel_cake_mq_safe: true, ark_kernel_mtk_wan_tx_mq: true, ark_kernel_profile: 'ark-25.12'
+				})
+			};
+		}
+		if (args[0] === 'sqm-save-v2') {
+			savedCmds.push(args);
+			return { code: 0, stdout: 'ok' };
+		}
+		return { code: 0, stdout: '{}' };
+	};
+	const nView = Object.assign(Object.create(sb.ctx.networkMethods), {
+		currentData: {
+			networkConfig: { values: { wan: { proto: 'pppoe', device: 'eth1', ark_plan_dl_kbps: '800000', ark_plan_ul_kbps: '558000' } } },
+			sqm: { values: { wan1: { enabled: '1', download: '720000', upload: '502200', interface: 'pppoe-wan', linklayer: 'ethernet', overhead: '44' } } },
+			qos: { values: {} }, firewallConfig: { values: {} }
+		},
+		fetchData: async () => ({}),
+		update: () => {}
+	});
+
+	await nView.editSqmLimits();
+	const modal = sb.modals.at(-1).root;
+	const kBanner = modal.findOne(el => el.classList.contains('ex-qos-kernel-profile-banner'));
+	assert.ok(kBanner && kBanner.textContent.includes('ARK Turbo Kernel'), 'ARK Custom Kernel shows turbo banner');
+	const kSwitch = kBanner.findOne(el => el.tagName === 'INPUT' && el.type === 'checkbox');
+	assert.ok(kSwitch && kSwitch.checked === true, 'ARK Custom Kernel A/B switch starts checked (auto)');
+
+	const hybridCallout = modal.findOne(el => el.classList.contains('ex-qos-hybrid-inline-callout'));
+	const arkNote = hybridCallout.findOne(el => el.classList.contains('ex-qos-hybrid-ark-kernel-note'));
+	const wifiBox = hybridCallout.findOne(el => el.classList.contains('ex-qos-hybrid-wifi-box'));
+	assert.equal(arkNote.style.display, 'block', 'Native SFO post-IFB note visible on ARK Kernel');
+	assert.equal(wifiBox.style.display, 'none', 'Redundant Hybrid Wi-Fi selector hidden under native SFO post-IFB');
+
+	// Toggle A/B switch OFF -> switches banner to Stock Compatibility Mode, reveals Hybrid Wi-Fi box, sends ark_kernel_accel=off
+	kSwitch.checked = false;
+	await changeEl(kSwitch);
+	assert.ok(kBanner.textContent.includes('Modo Compatibilidade Stock'), 'Paused banner updates immediately');
+	assert.equal(arkNote.style.display, 'none', 'Native SFO note hides in Stock A/B mode');
+	assert.equal(wifiBox.style.display, 'grid', 'Hybrid Wi-Fi selector reappears in Stock A/B mode');
+
+	const saveBtn = modal.findOne(el => el.tagName === 'BUTTON' && el.textContent.includes('Salvar e reiniciar SQM'));
+	await clickEl(saveBtn);
+	await flushMicrotasks();
+	const saveCall = savedCmds.find(a => a[0] === 'sqm-save-v2');
+	assert.ok(saveCall && saveCall.includes('ark_kernel_accel=off'), 'sqm-save-v2 must send ark_kernel_accel=off');
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);

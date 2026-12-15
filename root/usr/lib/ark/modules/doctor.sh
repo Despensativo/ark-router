@@ -780,7 +780,16 @@ ark_doctor_audit() {
 
 	# 5. Checagem de Conflitos: Flow Offloading vs SQM vs Multi-WAN vs Limites por Dispositivo vs Modo AP/HUB vs Full Cone / NAT64
 	flow_offload="$(_doc_uci get firewall.@defaults[0].flow_offloading || echo 0)"
+	flow_offload_hw="$(_doc_uci get firewall.@defaults[0].flow_offloading_hw || echo 0)"
 	flow_user_disabled="$(_doc_uci get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)"
+	if [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/qos-resources.sh" ] && ! command -v ark_kernel_caps_load >/dev/null 2>&1; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/qos-resources.sh" 2>/dev/null || true
+	fi
+	if command -v ark_kernel_caps_load >/dev/null 2>&1; then
+		ark_kernel_caps_load
+	else
+		ARK_KCAP_RAW_CUSTOM=0; ARK_KCAP_SFO_POST_IFB=0; ARK_KCAP_ACCEL_MODE="auto"
+	fi
 	local has_dev_limits=0 is_ap_or_hub=0 has_fullcone=0 has_nat64_v6only=0 ecm_active_rt=0 _ecm_v4="" _ecm_v6=""
 	ark_has_active_device_limits && has_dev_limits=1
 	if ark_is_satellite_or_ap || ark_is_hub_mode; then
@@ -833,8 +842,20 @@ ark_doctor_audit() {
 		fi
 	fi
 
-	if [ "$sqm_has_active" = "1" ] && { [ "$flow_offload" = "1" ] || [ "$ecm_active_rt" = "1" ]; }; then
+	local _doc_tun_for_sfo=0
+	command -v ark_has_tunnel_wan >/dev/null 2>&1 && ark_has_tunnel_wan && _doc_tun_for_sfo=1
+	if [ "$sqm_has_active" = "1" ] && { [ "$flow_offload_hw" = "1" ] || [ "$ecm_active_rt" = "1" ]; }; then
 		if [ "$auto_fix" = 1 ]; then
+			_doc_disable_offload_with_snapshot
+			fixes_applied=$((fixes_applied + 1))
+			add_check "Flow Offload vs SQM" "FIXED" "Conflito detectado. Fastpath em silicio (PPE/ECM) desativado com snapshot salvo para permitir funcionamento prioritario do SQM/CAKE."
+		else
+			add_check "Flow Offload vs SQM" "FAIL" "Fastpath em hardware (PPE/ECM) ativo junto com SQM/CAKE. O silicio ignora o enfileiramento CAKE."
+		fi
+	elif [ "$sqm_has_active" = "1" ] && [ "$flow_offload" = "1" ]; then
+		if [ "${ARK_KCAP_SFO_POST_IFB:-0}" = "1" ] && [ "$mwan_active_count" -lt 2 ] && [ "$has_dev_limits" = "0" ] && [ "$has_fullcone" = "0" ] && [ "$has_nat64_v6only" = "0" ] && [ "$_doc_tun_for_sfo" = "0" ]; then
+			add_check "Flow Offload vs SQM" "OK" "SFO pos-IFB (SW) compativel com SQM/cake_mq ativo no kernel ARK (hardware offload mantido desligado)."
+		elif [ "$auto_fix" = 1 ]; then
 			_doc_disable_offload_with_snapshot
 			fixes_applied=$((fixes_applied + 1))
 			add_check "Flow Offload vs SQM" "FIXED" "Conflito detectado. Fastpath desativado com snapshot salvo para permitir funcionamento prioritario do SQM/CAKE."
@@ -959,6 +980,38 @@ ark_doctor_audit() {
 		fi
 	else
 		add_check "Hardware Offload em Silicio" "OK" "Configuracao de aceleracao condizente com a arquitetura do processador."
+	fi
+
+	# 6b. Checagens exclusivas do Kernel Customizado ARK (zero impacto em OpenWrt Stock)
+	if [ "${ARK_KCAP_RAW_CUSTOM:-0}" = "1" ]; then
+		if [ "${ARK_KCAP_ACCEL_MODE:-auto}" = "off" ]; then
+			add_check "Kernel ARK (Perfil)" "OK" "Kernel customizado em Modo Compatibilidade Stock (ark_kernel_accel=off) para teste A/B."
+		elif [ "${ARK_KCAP_SFO_POST_IFB:-0}" = "1" ] && [ -f "${ARK_ROOT:-}/tmp/ark-hybrid-sfo-post-ifb.active" ]; then
+			local _sc _ni
+			_sc="$(cat "${ARK_ROOT:-}/sys/module/nf_flow_table/parameters/sqm_compat" 2>/dev/null | tr -d ' \t\r\n' || true)"
+			_ni="$(cat "${ARK_ROOT:-}/sys/module/ifb/parameters/nf_ingress" 2>/dev/null | tr -d ' \t\r\n' || true)"
+			if { [ "$_sc" = "1" ] || [ "$_sc" = "Y" ] || [ "$_sc" = "y" ]; } && { [ "$_ni" = "1" ] || [ "$_ni" = "Y" ] || [ "$_ni" = "y" ]; }; then
+				add_check "Kernel ARK (SFO pos-IFB)" "OK" "Kernel ARK ativo com sqm_compat=1 e ifb.nf_ingress=1 sincronizados com ark_hybrid_ft."
+			else
+				add_check "Kernel ARK (SFO pos-IFB)" "WARN" "ark_hybrid_ft pos-IFB ativo, mas parametros sysfs (sqm_compat ou nf_ingress) nao estao habilitados."
+			fi
+		fi
+		if [ -d "${ARK_ROOT:-}/etc/apk/repositories.d" ]; then
+			local _krel_doc _has_kmod_feed=0 _rf
+			_krel_doc="${ARK_TEST_KVER:-$(cat "${ARK_ROOT:-}/proc/sys/kernel/osrelease" 2>/dev/null || uname -r 2>/dev/null || true)}"
+			for _rf in "${ARK_ROOT:-}/etc/apk/repositories.d"/*.list; do
+				[ -r "$_rf" ] || continue
+				if grep -Eq "kmods/${_krel_doc}|pkgs\.ark-router|ark-kernel" "$_rf" 2>/dev/null; then
+					_has_kmod_feed=1
+					break
+				fi
+			done
+			if [ "$_has_kmod_feed" = "1" ]; then
+				add_check "Feed kmod (Kernel Customizado)" "OK" "Repositorio apk de modulos kmod compativel com o kernel customizado configurado."
+			else
+				add_check "Feed kmod (Kernel Customizado)" "WARN" "Nenhum feed apk de kmods correspondente ao kernel customizado encontrado em /etc/apk/repositories.d; instalacoes de kmod-* podem falhar por vermagic."
+			fi
+		fi
 	fi
 
 	# 7. Checagem de Clientes e Leases

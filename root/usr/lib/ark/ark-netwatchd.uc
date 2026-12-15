@@ -1453,6 +1453,7 @@ collect_tick = function() {
 	let rx_src = "l3";
 	let is_pppoe_wan = (wan.wan_proto == "pppoe" || substr(wan.l3_dev, 0, 6) == "pppoe-");
 	if (wan.phys_dev && wan.phys_dev != wan.l3_dev && fs.stat("/tmp/ark-hybrid-offload.nft") &&
+	    !fs.stat("/tmp/ark-hybrid-sfo-post-ifb.active") &&
 	    fs.stat("/sys/class/net/" + wan.phys_dev + "/statistics/rx_bytes")) {
 		let p_rx = read_sys_int("/sys/class/net/" + wan.phys_dev + "/statistics/rx_bytes", 0);
 		let p_pkts = read_sys_int("/sys/class/net/" + wan.phys_dev + "/statistics/rx_packets", 0);

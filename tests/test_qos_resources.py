@@ -429,6 +429,81 @@ class QosResources(unittest.TestCase):
             (self.root / f'sys/class/net/{vdev}/queues/rx-1').mkdir(parents=True, exist_ok=True)
             self.assertEqual(self.call(f'ark_qos_egress_mq_eligible "{vdev}" wan1 && echo yes || echo no'), 'no')
 
+    def test_ark_kernel_caps_fail_closed_dual_stock_vs_custom_and_999_9915_memlimit(self):
+        """Dual-profile test: Stock OpenWrt vs ARK Custom Kernel (caps fail-closed, A/B off, 999-9915 memlimit, WG guard, 2-core Filogic 820)."""
+        (self.root / 'sys/module/sch_cake_mq').mkdir(parents=True, exist_ok=True)
+        (self.root / 'proc/cpuinfo').write_text(''.join(f'processor\t: {i}\n' for i in range(4)))
+        (self.root / 'proc/sys/kernel').mkdir(parents=True, exist_ok=True)
+        (self.root / 'proc/sys/kernel/osrelease').write_text('6.12.112\n')
+        (self.root / 'proc/version').write_text('Linux version 6.12.112 (ark-test)\n')
+
+        # 1. Pure Stock 6.12.112 -> all custom flags=0, ifb cake_mq=0, units=2
+        st = self.call('ark_kernel_caps_load; printf "%s,%s,%s,%s,%s" "$ARK_KCAP_RAW_CUSTOM" "$ARK_KCAP_CAKE_MQ_SAFE" "$ARK_KCAP_SFO_POST_IFB" "$ARK_KCAP_MTK_WAN_TX_MQ" "$ARK_KCAP_ACCEL_MODE"')
+        self.assertEqual(st, '0,0,0,0,auto')
+        self.assertEqual(self.call('ark_qos_shaper_units'), '2')
+
+        # 2. Stale ROM manifest (wrong kernel_release after rollback to Stock) -> MUST fail-closed to 0
+        (self.root / 'etc/ark-kernel-caps').write_text('kernel_release=6.12.99\ncake_mq_701_03=1\nsfo_post_ifb=1\n')
+        stale = self.call('ark_kernel_caps_load; printf "%s,%s,%s" "$ARK_KCAP_RAW_CUSTOM" "$ARK_KCAP_CAKE_MQ_SAFE" "$ARK_KCAP_SFO_POST_IFB"')
+        self.assertEqual(stale, '0,0,0')
+        (self.root / 'etc/ark-kernel-caps').unlink()
+
+        # 3. ARK Custom Kernel (live sysfs probe + /sys/kernel/ark_caps): predictive IFB units (4 DL + 1 UL = 5)
+        (self.root / 'sys/module/nf_flow_table/parameters').mkdir(parents=True, exist_ok=True)
+        (self.root / 'sys/module/nf_flow_table/parameters/sqm_compat').write_text('0\n')
+        (self.root / 'sys/module/ifb/parameters').mkdir(parents=True, exist_ok=True)
+        (self.root / 'sys/module/ifb/parameters/nf_ingress').write_text('0\n')
+        (self.root / 'sys/kernel').mkdir(parents=True, exist_ok=True)
+        (self.root / 'sys/kernel/ark_caps').write_text('cake_mq_701_03=1\nmtk_wan_tx_mq=1\nmtk_wan_tx_queues=8\npppoe_rcu=1\nprofile=ark-25.12\n')
+
+        ck = self.call('ark_kernel_caps_load; printf "%s,%s,%s,%s,%s,%s" "$ARK_KCAP_RAW_CUSTOM" "$ARK_KCAP_CAKE_MQ_SAFE" "$ARK_KCAP_SFO_POST_IFB" "$ARK_KCAP_MTK_WAN_TX_MQ" "$ARK_KCAP_MTK_WAN_TX_QUEUES" "$ARK_KCAP_PROFILE"')
+        self.assertEqual(ck, '1,1,1,1,8,ark-25.12')
+        # Predictive IFB units before ifb4pppoe-wan/queues/tx-1 exists -> 4 DL + 1 UL = 5 units (fixes doctor.sh memlimit WARN)
+        self.assertEqual(self.call('ark_qos_shaper_units'), '5')
+        self.assertEqual(self.call('. "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ifb_cake_mq_min_kbps wan1'), '500000')
+
+        # 4. 999-9915 on mtk_soc_eth eth1 (16 TX queues, 4 cores): unlocks egress_mq and reserves 8 active TX queues (not 4!)
+        self.sb.uci_set('sqm.wan1.interface=eth1')
+        self.sb.uci_set('sqm.wan1.download=500000')
+        for q in range(16):
+            (self.root / f'sys/class/net/eth1/queues/tx-{q}').mkdir(parents=True, exist_ok=True)
+        drv_parent = self.root / 'sys/class/net/eth1/device'
+        drv_parent.mkdir(parents=True, exist_ok=True)
+        (drv_parent / 'driver').symlink_to('/sys/bus/platform/drivers/mtk_soc_eth')
+        self.assertEqual(self.call('ark_qos_egress_mq_eligible eth1 wan1 && echo yes || echo no'), 'yes')
+        # 1 DL (500M < 1000M IPoE IFB cutoff) + 8 UL (mtk_wan_tx_queues=8) = 9 units (prevents 2x RAM overshoot)
+        self.assertEqual(self.call('ark_qos_shaper_units'), '9')
+        # Without mtk_wan_tx_queues hint, conservatively reserves all 16 exposed TX queues (1 + 16 = 17 units, prevents 4x RAM overshoot)
+        (self.root / 'sys/kernel/ark_caps').write_text('cake_mq_701_03=1\nmtk_wan_tx_mq=1\n')
+        self.assertEqual(self.call('ark_qos_shaper_units'), '17')
+
+        # 5. A/B Separation toggle: equipe_perf.settings.ark_kernel_accel=off restores pure Stock behavior while keeping RAW_CUSTOM=1
+        self.sb.uci_set('equipe_perf.settings=settings')
+        self.sb.uci_set('equipe_perf.settings.ark_kernel_accel=off')
+        ab = self.call('ark_kernel_caps_load; printf "%s,%s,%s,%s,%s" "$ARK_KCAP_RAW_CUSTOM" "$ARK_KCAP_CAKE_MQ_SAFE" "$ARK_KCAP_SFO_POST_IFB" "$ARK_KCAP_MTK_WAN_TX_MQ" "$ARK_KCAP_ACCEL_MODE"')
+        self.assertEqual(ab, '1,0,0,0,off')
+        self.assertEqual(self.call('ark_qos_egress_mq_eligible eth1 wan1 && echo yes || echo no'), 'no')
+        self.assertEqual(self.call('ark_qos_shaper_units'), '2')
+        self.sb.uci_set('equipe_perf.settings.ark_kernel_accel=auto')
+
+        # 6. WireGuard full-tunnel regression guard (pesa1234 9314674d): disables ifb4* cake_mq even on Custom Kernel
+        self.sb.uci_set('sqm.wan1.interface=pppoe-wan')
+        self.sb.uci_set('sqm.wan1.download=720000')
+        self.sb.uci_set('network.wg0=interface')
+        self.sb.uci_set('network.wg0.proto=wireguard')
+        self.sb.uci_set('network.wg0.disabled=0')
+        self.sb.uci_set('network.wgpeer=wireguard_wg0')
+        self.sb.uci_set('network.wgpeer.route_allowed_ips=1')
+        self.sb.uci_set('network.wgpeer.allowed_ips=0.0.0.0/0')
+        self.assertEqual(self.call('. "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ifb_cake_mq_min_kbps wan1'), '0')
+        self.assertEqual(self.call('ark_qos_shaper_units'), '2')
+
+        # 7. 2-core Filogic 820 (MT7981B) main router on Custom Kernel (without WG) unlocks 250M PPPoE threshold
+        self.sb.uci_set('network.wg0.disabled=1')
+        (self.root / 'proc/cpuinfo').write_text('processor\t: 0\nprocessor\t: 1\n')
+        self.assertEqual(self.call('. "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ifb_cake_mq_min_kbps wan1'), '250000')
+        self.assertEqual(self.call('ark_qos_shaper_units'), '3')
+
 
 if __name__ == '__main__':
     unittest.main()

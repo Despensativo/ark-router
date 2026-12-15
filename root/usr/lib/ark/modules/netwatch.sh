@@ -782,7 +782,7 @@ _netwatch_read_wan_counters() {
 		read -r car_chg < "$d/carrier_changes" 2>/dev/null || car_chg=0
 		read -r crc < "$d/statistics/rx_crc_errors" 2>/dev/null || crc=0
 		read -r spd < "$d/speed" 2>/dev/null || spd=1000
-		if [ -n "$phys_dev" ] && [ "$phys_dev" != "$l3_dev" ] && [ -f "${ARK_ROOT:-}/tmp/ark-hybrid-offload.nft" ] && [ -r "$d/statistics/rx_bytes" ]; then
+		if [ -n "$phys_dev" ] && [ "$phys_dev" != "$l3_dev" ] && [ -f "${ARK_ROOT:-}/tmp/ark-hybrid-offload.nft" ] && [ ! -f "${ARK_ROOT:-}/tmp/ark-hybrid-sfo-post-ifb.active" ] && [ -r "$d/statistics/rx_bytes" ]; then
 			local _prx=0 _ppkts=0 _ovh=0 _adj=0
 			read -r _prx < "$d/statistics/rx_bytes" 2>/dev/null || _prx=0
 			read -r _ppkts < "$d/statistics/rx_packets" 2>/dev/null || _ppkts=0

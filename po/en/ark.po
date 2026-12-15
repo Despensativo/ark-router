@@ -21789,3 +21789,69 @@ msgstr "Invalid Hybrid Wi-Fi Mode"
 
 msgid "Velocidade Wi-Fi SQM invalida"
 msgstr "Invalid Wi-Fi SQM speed"
+
+msgid "Modo Kernel ARK invalido"
+msgstr "Invalid ARK Kernel Mode"
+
+msgid "⚡ ARK Turbo Kernel"
+msgstr "⚡ ARK Turbo Kernel"
+
+msgid "⏸️ ARK Kernel (Modo Compatibilidade Stock)"
+msgstr "⏸️ ARK Kernel (Stock Compatibility Mode)"
+
+msgid "🐧 Kernel Stock OpenWrt"
+msgstr "🐧 Stock OpenWrt Kernel"
+
+msgid "cake_mq + SFO pós-IFB ativos: Wi-Fi e cabo recebem SQM completo com CPU aliviada."
+msgstr "cake_mq + post-IFB SFO active: both Wi-Fi and wired get full SQM with lower CPU load."
+
+msgid "Acelerações exclusivas do Kernel ARK pausadas para teste A/B no comportamento Stock."
+msgstr "ARK Custom Kernel accelerations paused for A/B testing under Stock behavior."
+
+msgid "Perfil padrão estável (Opção A/B). Nenhuma aceleração de kernel customizado ativa."
+msgstr "Default stable profile (Option A/B). No custom kernel acceleration active."
+
+msgid "Acelerações Kernel ARK"
+msgstr "ARK Kernel Accel"
+
+msgid "Ativo (Auto)"
+msgstr "Active (Auto)"
+
+msgid "Pausado (Stock A/B)"
+msgstr "Paused (Stock A/B)"
+
+msgid "⚡ Kernel ARK ativo: Wi-Fi + Cabo já protegidos nativamente por cake_mq + SFO pós-IFB (sem perda de velocidade nem modo separado)."
+msgstr "⚡ ARK Kernel active: Wi-Fi + Wired are natively protected by cake_mq + post-IFB SFO (no speed loss or separate mode needed)."
+
+msgid "Conflito detectado. Fastpath em silicio (PPE/ECM) desativado com snapshot salvo para permitir funcionamento prioritario do SQM/CAKE."
+msgstr "Conflict detected. Hardware fastpath (PPE/ECM) disabled with snapshot saved so SQM/CAKE takes priority."
+
+msgid "Fastpath em hardware (PPE/ECM) ativo junto com SQM/CAKE. O silicio ignora o enfileiramento CAKE."
+msgstr "Hardware fastpath (PPE/ECM) active alongside SQM/CAKE. Silicon offload bypasses CAKE queuing."
+
+msgid "SFO pos-IFB (SW) compativel com SQM/cake_mq ativo no kernel ARK (hardware offload mantido desligado)."
+msgstr "Post-IFB SW flow offloading active with SQM/cake_mq on ARK kernel (hardware offload kept off)."
+
+msgid "Kernel ARK (Perfil)"
+msgstr "ARK Kernel (Profile)"
+
+msgid "Kernel customizado em Modo Compatibilidade Stock (ark_kernel_accel=off) para teste A/B."
+msgstr "Custom kernel running in Stock Compatibility Mode (ark_kernel_accel=off) for A/B testing."
+
+msgid "Kernel ARK (SFO pos-IFB)"
+msgstr "ARK Kernel (Post-IFB SFO)"
+
+msgid "Kernel ARK ativo com sqm_compat=1 e ifb.nf_ingress=1 sincronizados com ark_hybrid_ft."
+msgstr "ARK kernel active with sqm_compat=1 and ifb.nf_ingress=1 synced with ark_hybrid_ft."
+
+msgid "ark_hybrid_ft pos-IFB ativo, mas parametros sysfs (sqm_compat ou nf_ingress) nao estao habilitados."
+msgstr "Post-IFB ark_hybrid_ft is active, but sysfs parameters (sqm_compat or nf_ingress) are not enabled."
+
+msgid "Feed kmod (Kernel Customizado)"
+msgstr "kmod Feed (Custom Kernel)"
+
+msgid "Repositorio apk de modulos kmod compativel com o kernel customizado configurado."
+msgstr "Compatible apk kmod repository configured for the custom kernel."
+
+msgid "Nenhum feed apk de kmods correspondente ao kernel customizado encontrado em /etc/apk/repositories.d; instalacoes de kmod-* podem falhar por vermagic."
+msgstr "No matching custom-kernel kmod apk feed found in /etc/apk/repositories.d; kmod-* installs may fail due to vermagic mismatch."

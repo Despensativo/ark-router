@@ -473,7 +473,7 @@ ark_promote_cake_mq() {
 					ip link del dev "ifb4${iface}" 2>/dev/null || true
 					if ip link add name "ifb4${iface}" numtxqueues "$ifb_queues" numrxqueues "$ifb_queues" type ifb 2>/dev/null && \
 					   ip link set dev "ifb4${iface}" up 2>/dev/null; then
-						ark_sqm_apply_link_caps "ifb4${iface}" 8192 8192 1000
+						ark_sqm_apply_link_caps "ifb4${iface}" "${_ifb_gro_sz:-8192}" "${_ifb_gro_sz:-8192}" 1000
 						command -v ethtool >/dev/null 2>&1 && ethtool -K "ifb4${iface}" rx-gro-list off 2>/dev/null || true
 						tc qdisc show dev "$iface" 2>/dev/null | grep -q "qdisc ingress" || tc qdisc add dev "$iface" handle ffff: ingress 2>/dev/null || true
 						tc filter add dev "$iface" parent ffff: protocol all prio 10 u32 \
@@ -1122,9 +1122,19 @@ get_system_hardware_sqm_audit() {
 	fi
 	[ "$(uci -q get equipe_dashboard.main.docsis_lld_compat 2>/dev/null || uci -q get equipe_dashboard.settings.docsis_lld_compat 2>/dev/null || echo 0)" = "1" ] && docsis_lld_compat=1
 	[ "$(uci -q get equipe_dashboard.main.sqm_local_low_rtt 2>/dev/null || uci -q get equipe_dashboard.settings.sqm_local_low_rtt 2>/dev/null || echo 0)" = "1" ] && sqm_local_low_rtt=1
+	local k_custom=0 k_accel="auto" k_sfo=0 k_cmq=0 k_mtk_tx=0 k_prof="stock"
+	if command -v ark_kernel_caps_load >/dev/null 2>&1; then
+		ark_kernel_caps_load
+		k_custom="${ARK_KCAP_RAW_CUSTOM:-0}"
+		k_accel="${ARK_KCAP_ACCEL_MODE:-auto}"
+		k_sfo="${ARK_KCAP_SFO_POST_IFB:-0}"
+		k_cmq="${ARK_KCAP_CAKE_MQ_SAFE:-0}"
+		k_mtk_tx="${ARK_KCAP_MTK_WAN_TX_MQ:-0}"
+		k_prof="${ARK_KCAP_PROFILE:-stock}"
+	fi
 
-	printf '{"is_low_end_mips":%s,"cpu_arch":"%s","cpu_cores":%d,"cpu_model":"%s","suggested_cut_off_mbps":%d,"fastpath_active":%s,"hw_flowoffload_capable":%s,"hw_flowoffload_active":%s,"cake_memlimit":"%s","waveform_aplus_mode":%s,"cake_mq_capable":%s,"cake_mq_active":%s,"auto_dscp_active":%s,"ctinfo_capable":%s,"l4s_active":%s,"autorate_enabled":%s,"sqm_engine":"%s","cake_ingress_mode":"%s","cake_ingress_cutoff_mbps":%d,"hybrid_cutoff_mbps":%d,"gaming_ports_enabled":%s,"gaming_ports_active":%s,"packet_steering_enabled":%s,"packet_steering_active":%s,"bql_tuned":%s,"ipv6_mode":"%s","ark_wan_media":"%s","tunnel_type":"%s","shape_dev":"%s","cpu_cake_ceiling_kbps":%d,"hybrid_flow_offload":"%s","hybrid_wifi_mode":"%s","hybrid_wifi_dl_kbps":%d,"upload_only_recommended":%s,"docsis_lld_compat":%s,"sqm_local_low_rtt":%s}\n' \
-		"$(bool "$is_low_end_mips")" "$cpu_arch" "$cpu_cores" "$(json_escape "$cpu_model")" "$suggested_cut_off_mbps" "$fastpath_active" "$(bool "$hw_flowoffload_capable")" "$(bool "$hw_flowoffload_active")" "$cake_memlimit" "$(bool "$waveform_aplus")" "$(bool "$cake_mq_capable")" "$(bool "$cake_mq_active")" "$(bool "$auto_dscp_active")" "$(bool "$ctinfo_capable")" "$(bool "$l4s_active")" "$(bool "$autorate_enabled")" "$sqm_engine" "$(json_escape "$cake_ingress_mode")" "$cake_ingress_cutoff_mbps" "$hybrid_cutoff_mbps" "$(bool "$gaming_ports_enabled")" "$(bool "$gaming_ports_active")" "$(bool "$packet_steering_enabled")" "$(bool "$packet_steering_active")" "$(bool "$bql_tuned")" "$(json_escape "$ipv6_mode")" "$(json_escape "$wan_media")" "$(json_escape "$tunnel_type")" "$(json_escape "$shape_dev")" "$cpu_cake_ceiling_kbps" "$(json_escape "$hybrid_flow_offload")" "$(json_escape "$hybrid_wifi_mode")" "$hybrid_wifi_dl_kbps" "$(bool "$upload_only_recommended")" "$(bool "$docsis_lld_compat")" "$(bool "$sqm_local_low_rtt")"
+	printf '{"is_low_end_mips":%s,"cpu_arch":"%s","cpu_cores":%d,"cpu_model":"%s","suggested_cut_off_mbps":%d,"fastpath_active":%s,"hw_flowoffload_capable":%s,"hw_flowoffload_active":%s,"cake_memlimit":"%s","waveform_aplus_mode":%s,"cake_mq_capable":%s,"cake_mq_active":%s,"auto_dscp_active":%s,"ctinfo_capable":%s,"l4s_active":%s,"autorate_enabled":%s,"sqm_engine":"%s","cake_ingress_mode":"%s","cake_ingress_cutoff_mbps":%d,"hybrid_cutoff_mbps":%d,"gaming_ports_enabled":%s,"gaming_ports_active":%s,"packet_steering_enabled":%s,"packet_steering_active":%s,"bql_tuned":%s,"ipv6_mode":"%s","ark_wan_media":"%s","tunnel_type":"%s","shape_dev":"%s","cpu_cake_ceiling_kbps":%d,"hybrid_flow_offload":"%s","hybrid_wifi_mode":"%s","hybrid_wifi_dl_kbps":%d,"upload_only_recommended":%s,"docsis_lld_compat":%s,"sqm_local_low_rtt":%s,"ark_kernel_custom":%s,"ark_kernel_accel":"%s","ark_kernel_sfo_post_ifb":%s,"ark_kernel_cake_mq_safe":%s,"ark_kernel_mtk_wan_tx_mq":%s,"ark_kernel_profile":"%s"}\n' \
+		"$(bool "$is_low_end_mips")" "$cpu_arch" "$cpu_cores" "$(json_escape "$cpu_model")" "$suggested_cut_off_mbps" "$fastpath_active" "$(bool "$hw_flowoffload_capable")" "$(bool "$hw_flowoffload_active")" "$cake_memlimit" "$(bool "$waveform_aplus")" "$(bool "$cake_mq_capable")" "$(bool "$cake_mq_active")" "$(bool "$auto_dscp_active")" "$(bool "$ctinfo_capable")" "$(bool "$l4s_active")" "$(bool "$autorate_enabled")" "$sqm_engine" "$(json_escape "$cake_ingress_mode")" "$cake_ingress_cutoff_mbps" "$hybrid_cutoff_mbps" "$(bool "$gaming_ports_enabled")" "$(bool "$gaming_ports_active")" "$(bool "$packet_steering_enabled")" "$(bool "$packet_steering_active")" "$(bool "$bql_tuned")" "$(json_escape "$ipv6_mode")" "$(json_escape "$wan_media")" "$(json_escape "$tunnel_type")" "$(json_escape "$shape_dev")" "$cpu_cake_ceiling_kbps" "$(json_escape "$hybrid_flow_offload")" "$(json_escape "$hybrid_wifi_mode")" "$hybrid_wifi_dl_kbps" "$(bool "$upload_only_recommended")" "$(bool "$docsis_lld_compat")" "$(bool "$sqm_local_low_rtt")" "$(bool "$k_custom")" "$(json_escape "$k_accel")" "$(bool "$k_sfo")" "$(bool "$k_cmq")" "$(bool "$k_mtk_tx")" "$(json_escape "$k_prof")"
 }
 
 sqm_apply_upload_only() {
@@ -1444,7 +1454,7 @@ ark_sqm_ingress_mode_opt() {
 }
 
 ark_sqm_ifb_cake_mq_min_kbps() {
-	local net_sec="${1:-wan1}" override kver k_maj k_rest k_min cores=1 iface=""
+	local net_sec="${1:-wan1}" override cores=1 iface=""
 	if [ -n "$net_sec" ]; then
 		override="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "sqm.$net_sec.ark_ifb_mq_min_kbps" 2>/dev/null || true)"
 		case "$override" in
@@ -1453,33 +1463,36 @@ ark_sqm_ifb_cake_mq_min_kbps() {
 			*) [ "$override" -gt 0 ] 2>/dev/null && { printf '%s\n' "$override"; return 0; } ;;
 		esac
 	fi
-	# [AL-ARK-024][AL-ARK-035] Stock OpenWrt 25.12 (Linux 6.12) lacks Linux 7.2 fix 701-03 (a3729e0df005)
-	# that stops cake_mq from purging unused tins every 200us; auto-unlock ONLY on Linux >= 7.2 + >= 4 cores.
-	kver="${ARK_TEST_KVER:-}"
-	if [ -z "$kver" ]; then
-		if [ -r "${ARK_ROOT:-}/proc/sys/kernel/osrelease" ]; then
-			kver="$(cat "${ARK_ROOT:-}/proc/sys/kernel/osrelease" 2>/dev/null || echo 0.0)"
-		elif [ -z "${ARK_ROOT:-}" ] && [ "$(uname -s 2>/dev/null || true)" = "Linux" ]; then
-			kver="$(uname -r 2>/dev/null || echo 0.0)"
-		else
-			kver="0.0"
-		fi
+	# WireGuard/AmneziaWG/L3 tunnel WAN shares a single outer UDP/IP tuple: ifb4* cake_mq collapses
+	# onto 1 of N queues and worsens latency (pesa1234 9314674d) -> keep single-queue CAKE.
+	if command -v ark_has_tunnel_wan >/dev/null 2>&1 && ark_has_tunnel_wan; then
+		printf '0\n'
+		return 0
 	fi
-	k_maj="${kver%%.*}"
-	k_rest="${kver#*.}"
-	k_min="${k_rest%%[!0-9]*}"
-	case "$k_maj" in ''|*[!0-9]*) k_maj=0 ;; esac
-	case "$k_min" in ''|*[!0-9]*) k_min=0 ;; esac
-	if { [ "$k_maj" -gt 7 ] 2>/dev/null || { [ "$k_maj" -eq 7 ] && [ "$k_min" -ge 2 ]; } 2>/dev/null; } && ark_has_cake_mq; then
+	# [AL-ARK-024][AL-ARK-035] Stock OpenWrt 25.12 (Linux 6.12) lacks Linux 7.2 fix 701-03 (a3729e0df005);
+	# auto-unlock ONLY when Linux >= 7.2 OR ARK Custom Kernel advertises 701-03 (and accel != off).
+	if command -v ark_kernel_caps_load >/dev/null 2>&1; then
+		ark_kernel_caps_load
+	else
+		ARK_KCAP_CAKE_MQ_SAFE=0
+		ARK_KCAP_RAW_CUSTOM=0
+	fi
+	if [ "${ARK_KCAP_CAKE_MQ_SAFE:-0}" = "1" ] && ark_has_cake_mq; then
 		if [ -r "${ARK_ROOT:-}/proc/cpuinfo" ]; then
 			cores="$(grep -c '^processor' "${ARK_ROOT:-}/proc/cpuinfo" 2>/dev/null || echo 1)"
 			case "$cores" in ''|*[!0-9]*) cores=1 ;; esac
 		fi
+		[ -n "$net_sec" ] && iface="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "sqm.$net_sec.interface" 2>/dev/null || true)"
 		if [ "$cores" -ge 4 ] 2>/dev/null; then
-			[ -n "$net_sec" ] && iface="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "sqm.$net_sec.interface" 2>/dev/null || true)"
 			case "$iface" in
 				pppoe*|ppp*) printf '500000\n'; return 0 ;;
 				*) printf '1000000\n'; return 0 ;;
+			esac
+		elif [ "$cores" -ge 2 ] 2>/dev/null && [ "${ARK_KCAP_RAW_CUSTOM:-0}" = "1" ]; then
+			# 2-core Filogic 820 (MT7981B) main router on ARK Custom Kernel scales CAKE across both cores
+			case "$iface" in
+				pppoe*|ppp*) printf '250000\n'; return 0 ;;
+				*) printf '350000\n'; return 0 ;;
 			esac
 		fi
 	fi
@@ -3170,6 +3183,7 @@ handle_sqm() {
 		hybrid_flow_offload_override=""
 		hybrid_wifi_mode_override=""
 		hybrid_wifi_dl_kbps_override=""
+		ark_kernel_accel_override=""
 		upload_only_override=""
 		docsis_lld_compat_override=""
 		sqm_local_low_rtt_override=""
@@ -3253,6 +3267,13 @@ handle_sqm() {
 					valid_sqm_rate "$value" || { echo 'Velocidade Wi-Fi SQM invalida' >&2; exit 2; }
 					hybrid_wifi_dl_kbps_override="$value"
 					;;
+				ark_kernel_accel)
+					case "$value" in
+						auto|1) ark_kernel_accel_override="auto" ;;
+						off|0) ark_kernel_accel_override="off" ;;
+						*) echo 'Modo Kernel ARK invalido' >&2; exit 2 ;;
+					esac
+					;;
 				upload_only)
 					case "$value" in 0|1) upload_only_override="$value" ;; *) echo 'Estado Upload-Only invalido' >&2; exit 2 ;; esac
 					;;
@@ -3279,7 +3300,7 @@ handle_sqm() {
 				*) echo "Campo SQM invalido: $key" >&2; exit 2 ;;
 			esac
 		done
-		if [ "$wan_count" -eq 0 ] && [ -z "$hybrid_flow_offload_override" ] && [ -z "$hybrid_wifi_mode_override" ] && [ -z "$hybrid_wifi_dl_kbps_override" ] && [ -z "$upload_only_override" ] && [ -z "$docsis_lld_compat_override" ] && [ -z "$sqm_local_low_rtt_override" ]; then
+		if [ "$wan_count" -eq 0 ] && [ -z "$hybrid_flow_offload_override" ] && [ -z "$hybrid_wifi_mode_override" ] && [ -z "$hybrid_wifi_dl_kbps_override" ] && [ -z "$ark_kernel_accel_override" ] && [ -z "$upload_only_override" ] && [ -z "$docsis_lld_compat_override" ] && [ -z "$sqm_local_low_rtt_override" ]; then
 			echo 'Nenhuma WAN enviada para o SQM' >&2; exit 2
 		fi
 		# WAN-09: validar tambem upload_only=1 com upload=0 em fila ativa
@@ -3332,12 +3353,13 @@ handle_sqm() {
 			uci -q set "equipe_dashboard.main.sqm_local_low_rtt=$sqm_local_low_rtt_override"
 			uci commit equipe_dashboard 2>/dev/null || return 1
 		fi
-		if [ -n "$hybrid_flow_offload_override" ] || [ -n "$hybrid_wifi_mode_override" ] || [ -n "$hybrid_wifi_dl_kbps_override" ]; then
+		if [ -n "$hybrid_flow_offload_override" ] || [ -n "$hybrid_wifi_mode_override" ] || [ -n "$hybrid_wifi_dl_kbps_override" ] || [ -n "$ark_kernel_accel_override" ]; then
 			[ -f "${ARK_ROOT:-}/etc/config/equipe_perf" ] || touch "${ARK_ROOT:-}/etc/config/equipe_perf" 2>/dev/null || true
 			uci -q set equipe_perf.settings=settings
 			[ -n "$hybrid_flow_offload_override" ] && uci -q set "equipe_perf.settings.hybrid_flow_offload=$hybrid_flow_offload_override"
 			[ -n "$hybrid_wifi_mode_override" ] && uci -q set "equipe_perf.settings.hybrid_wifi_mode=$hybrid_wifi_mode_override"
 			[ -n "$hybrid_wifi_dl_kbps_override" ] && uci -q set "equipe_perf.settings.hybrid_wifi_dl_kbps=$hybrid_wifi_dl_kbps_override"
+			[ -n "$ark_kernel_accel_override" ] && uci -q set "equipe_perf.settings.ark_kernel_accel=$ark_kernel_accel_override"
 			uci commit equipe_perf 2>/dev/null || return 1
 		fi
 		if [ "$wan_count" -eq 0 ]; then
@@ -3359,6 +3381,8 @@ handle_sqm() {
 				if uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
 					ark_sqm_restart_checked >/dev/null 2>&1 || true
 				fi
+			elif [ -n "$ark_kernel_accel_override" ]; then
+				ark_sqm_sync_memory_limits >/dev/null 2>&1 || true
 			fi
 			if ! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
 				. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
@@ -3731,6 +3755,12 @@ handle_sqm() {
 		fi
 		[ -n "$_sqm_bak" ] && rm -f "$_sqm_bak" 2>/dev/null || true
 		sync_sqm_flow_offload || return 1
+		if [ -n "$hybrid_flow_offload_override" ] || [ -n "$hybrid_wifi_mode_override" ] || [ -n "$hybrid_wifi_dl_kbps_override" ] || [ -n "$ark_kernel_accel_override" ]; then
+			if ! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+				. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
+			fi
+			command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+		fi
 		ark_promote_cake_mq
 		apply_guest_tc_limit >/dev/null 2>&1 || true
 		echo ok

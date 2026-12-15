@@ -658,8 +658,13 @@ ark_hw_compute_rps_target() {
 						printf '4\n'
 					fi
 				elif [ "$wifi_active" -eq 1 ]; then
-					# Non-SQM (or upload-only / multi-queue IFB): CPU0..1 (0x3) isolates CPU2 (Wi-Fi) and CPU3 (Eth DMA RX)
-					printf '3\n'
+					if [ -d "${root_prefix}/sys/class/net/ifb4${orig_iface}/queues/tx-1" ]; then
+						# Multi-queue IFB (cake_mq) on 4-core + Wi-Fi: spread across CPU0,1,3 (0xb) isolating CPU2 for Wi-Fi IRQ
+						printf 'b\n'
+					else
+						# Non-SQM (or upload-only): CPU0..1 (0x3) isolates CPU2 (Wi-Fi) and CPU3 (Eth DMA RX)
+						printf '3\n'
+					fi
 				else
 					# Wired-only 4-core (or Wi-Fi disabled): unlock CPU2 -> CPU0..2 (0x7)
 					printf '7\n'
@@ -1823,7 +1828,8 @@ ark_sync_packet_steering() {
 }
 
 _ark_write_hybrid_ft_nft() {
-	local nft_file="$1" devs_str="$2" allow_dl="${3:-1}" allow_ul="${4:-0}" wifi_sqm="${5:-0}" nft_devs="" d rules_str="" wifi_ct_chain="" wifi_skip_rule=""
+	local nft_file="$1" devs_str="$2" allow_dl="${3:-1}" allow_ul="${4:-0}" wifi_sqm="${5:-0}" ct_bytes_thr="${6:-262144}" nft_devs="" d rules_str="" wifi_ct_chain="" wifi_skip_rule=""
+	case "$ct_bytes_thr" in ''|*[!0-9]*) ct_bytes_thr=262144 ;; esac
 	for d in $devs_str; do
 		nft_devs="${nft_devs:+${nft_devs}, }\"${d}\""
 	done
@@ -1838,11 +1844,11 @@ _ark_write_hybrid_ft_nft() {
 "
 	fi
 	if [ "$allow_dl" -eq 1 ]; then
-		rules_str="		meta l4proto { tcp, udp } ct reply bytes > 262144 ct reply avgpkt > 700 counter flow add @ark_ft"
+		rules_str="		meta l4proto { tcp, udp } ct reply bytes > ${ct_bytes_thr} ct reply avgpkt > 700 counter flow add @ark_ft"
 	fi
 	if [ "$allow_ul" -eq 1 ]; then
 		rules_str="${rules_str:+${rules_str}
-}		meta l4proto { tcp, udp } ct original bytes > 262144 ct original avgpkt > 700 counter flow add @ark_ft"
+}		meta l4proto { tcp, udp } ct original bytes > ${ct_bytes_thr} ct original avgpkt > 700 counter flow add @ark_ft"
 	fi
 	cat > "$nft_file" <<EOF
 table inet ark_hybrid_ft
@@ -2073,7 +2079,9 @@ ark_sync_hybrid_wifi_cake_rate() {
 	wifi_dl="$(_ark_hw_uci get equipe_perf.settings.hybrid_wifi_dl_kbps || echo 0)"
 	case "$wifi_dl" in ''|*[!0-9]*) wifi_dl=0 ;; esac
 
-	if [ -z "$root_prefix" ]; then
+	if [ -f "${root_prefix}/tmp/ark-hybrid-sfo-post-ifb.active" ]; then
+		hybrid_wifi_active=0
+	elif [ -z "$root_prefix" ]; then
 		if command -v nft >/dev/null 2>&1 && \
 		   nft list table inet ark_hybrid_ft 2>/dev/null | grep -q 'ct reply bytes' && \
 		   nft list table netdev ark_wifi_tag >/dev/null 2>&1; then
@@ -2545,7 +2553,19 @@ ark_sync_hybrid_flow_offload() {
 		fw4_ok=0
 	fi
 
-	hybrid_en="$(_ark_hw_uci get equipe_perf.settings.hybrid_flow_offload || echo 0)"
+	if [ -f "${lib_dir}/qos-resources.sh" ] && ! command -v ark_kernel_caps_load >/dev/null 2>&1; then
+		. "${lib_dir}/qos-resources.sh" 2>/dev/null || true
+	fi
+	local sfo_post_ifb=0 sfo_marker="${root_prefix}/tmp/ark-hybrid-sfo-post-ifb.active" ct_bytes_thr=262144
+	if command -v ark_kernel_caps_load >/dev/null 2>&1; then
+		ark_kernel_caps_load
+		[ "${ARK_KCAP_SFO_POST_IFB:-0}" = "1" ] && sfo_post_ifb=1
+	fi
+
+	hybrid_en="$(_ark_hw_uci get equipe_perf.settings.hybrid_flow_offload || echo '')"
+	if [ -z "$hybrid_en" ]; then
+		[ "$sfo_post_ifb" -eq 1 ] && hybrid_en="auto" || hybrid_en="0"
+	fi
 	case "$hybrid_en" in
 		2|force)
 			hybrid_dl=1
@@ -2566,9 +2586,9 @@ ark_sync_hybrid_flow_offload() {
 				[ "$sqm_ul" -gt "$max_sqm_ul" ] 2>/dev/null && max_sqm_ul="$sqm_ul"
 			done
 			if [ "$has_en_sqm" -eq 1 ]; then
-				# Upload-Only (max_sqm_dl=0, max_sqm_ul>0) ou DOCSIS assimetrico (DL > cutoff, UL <= cutoff):
-				# acelera apenas download em flowtable SW (dl=1, ul=0) sem flags offload, preservando CAKE no upload!
-				if [ "$max_sqm_dl" -eq 0 ] || [ "$max_sqm_dl" -gt "$cutoff_kbps" ] 2>/dev/null; then
+				# Upload-Only (max_sqm_dl=0, max_sqm_ul>0), DOCSIS assimetrico (DL > cutoff), ou Kernel ARK SFO pos-IFB:
+				# em SFO pos-IFB (999-714..717), todo download atravessa ifb4* CAKE/cake_mq antes de entrar em @ark_ft.
+				if [ "$sfo_post_ifb" -eq 1 ] || [ "$max_sqm_dl" -eq 0 ] || [ "$max_sqm_dl" -gt "$cutoff_kbps" ] 2>/dev/null; then
 					hybrid_dl=1
 				fi
 				if [ "$max_sqm_ul" -gt "$cutoff_kbps" ] 2>/dev/null; then
@@ -2634,9 +2654,31 @@ ark_sync_hybrid_flow_offload() {
 		if command -v ark_has_tunnel_wan >/dev/null 2>&1 && ark_has_tunnel_wan; then
 			dev_limits=1
 		fi
+		# Bloqueia hybrid flowtable com Jool NAT64 / IPv6-only (impede curto-circuito na traducao NAT64)
+		if [ "$(_ark_hw_uci get equipe_dashboard.ipv6.mode || true)" = "ipv6_only" ] || \
+		   { command -v ark_jool_instance_running >/dev/null 2>&1 && ark_jool_instance_running "ark_nat64" 2>/dev/null; }; then
+			dev_limits=1
+		fi
 
 		if [ "$mwan_cnt" -lt 2 ] && [ "$fullcone_on" -eq 0 ] && [ "$dev_limits" -eq 0 ]; then
-			wan_devs="$(ark_hw_list_wan_phys_devs)"
+			if [ "$sfo_post_ifb" -eq 1 ]; then
+				# SFO pos-IFB (999-714..717): anexa o dispositivo L3/SQM da WAN (ex: pppoe-wan) no flowtable
+				# para que 100% do download passe por ifb4* (cake_mq) antes do NF_STOLEN em ifb_ri_tasklet.
+				ct_bytes_thr=65536
+				wan_devs=""
+				for sqm_sec in $(_ark_hw_uci show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
+					[ "$(_ark_hw_uci get "sqm.${sqm_sec}.enabled" || echo 0)" = "1" ] || continue
+					d="$(_ark_hw_uci get "sqm.${sqm_sec}.interface" || true)"
+					[ -n "$d" ] && [ -d "${root_prefix}/sys/class/net/${d}" ] || continue
+					case " $wan_devs " in
+						*" $d "*) ;;
+						*) wan_devs="${wan_devs:+$wan_devs }$d" ;;
+					esac
+				done
+				[ -n "$wan_devs" ] || wan_devs="$(ark_hw_list_wan_phys_devs)"
+			else
+				wan_devs="$(ark_hw_list_wan_phys_devs)"
+			fi
 			for d in $wan_devs; do
 				[ -d "${root_prefix}/sys/class/net/${d}" ] || continue
 				case " $dev_list " in
@@ -2730,22 +2772,32 @@ ark_sync_hybrid_flow_offload() {
 				fi
 				wifi_mode="$(_ark_hw_uci get equipe_perf.settings.hybrid_wifi_mode || echo fast)"
 				wifi_sqm=0
-				if [ "$wifi_mode" = "sqm" ] && [ -n "$wifi_br_devs" ]; then
+				if [ "$sfo_post_ifb" -eq 1 ]; then
+					# Sob SFO pos-IFB, Wi-Fi ja passa por ifb4* cake_mq antes de @ark_ft: ark_wifi_tag e redundante.
+					_ark_sync_wifi_tag disable
+				elif [ "$wifi_mode" = "sqm" ] && [ -n "$wifi_br_devs" ]; then
 					if _ark_sync_wifi_tag enable "$wifi_br_devs" "$allow_nft"; then
 						wifi_sqm=1
 					fi
 				else
 					_ark_sync_wifi_tag disable
 				fi
-				_ark_write_hybrid_ft_nft "$nft_new" "$dev_list" "$hybrid_dl" "$hybrid_ul" "$wifi_sqm"
+				if [ "$sfo_post_ifb" -eq 1 ]; then
+					command -v ark_kernel_sfo_sysfs_set >/dev/null 2>&1 && ark_kernel_sfo_sysfs_set 1
+				else
+					rm -f "$sfo_marker" 2>/dev/null || true
+					command -v ark_kernel_sfo_sysfs_set >/dev/null 2>&1 && ark_kernel_sfo_sysfs_set 0
+				fi
+				_ark_write_hybrid_ft_nft "$nft_new" "$dev_list" "$hybrid_dl" "$hybrid_ul" "$wifi_sqm" "$ct_bytes_thr"
 				if [ "$allow_nft" -eq 1 ]; then
 					if ! nft -c -f "$nft_new" >/dev/null 2>&1; then
 						if [ -n "$base_dev_list" ] && [ "$base_dev_list" != "$dev_list" ]; then
-							_ark_write_hybrid_ft_nft "$nft_new" "$base_dev_list" "$hybrid_dl" "$hybrid_ul" "$wifi_sqm"
+							_ark_write_hybrid_ft_nft "$nft_new" "$base_dev_list" "$hybrid_dl" "$hybrid_ul" "$wifi_sqm" "$ct_bytes_thr"
 						fi
 					fi
 					if [ -f "$nft_file" ] && cmp -s "$nft_new" "$nft_file" 2>/dev/null && nft list table inet ark_hybrid_ft >/dev/null 2>&1; then
 						rm -f "$nft_new" 2>/dev/null || true
+						[ "$sfo_post_ifb" -eq 1 ] && printf '1\n' > "$sfo_marker" 2>/dev/null || rm -f "$sfo_marker" 2>/dev/null || true
 						_ark_sync_egress_wash enable "$dev_list" "$wan_devs" "$allow_nft"
 						ark_sync_hybrid_wifi_cake_rate
 						return 0
@@ -2756,10 +2808,12 @@ ark_sync_hybrid_flow_offload() {
 							nft delete table inet ark_hybrid_ft 2>/dev/null || true
 							nft -f "$nft_file" 2>/dev/null || true
 						}
+						[ "$sfo_post_ifb" -eq 1 ] && printf '1\n' > "$sfo_marker" 2>/dev/null || rm -f "$sfo_marker" 2>/dev/null || true
 						_ark_sync_egress_wash enable "$dev_list" "$wan_devs" "$allow_nft"
 						ark_sync_hybrid_wifi_cake_rate
 					else
-						rm -f "$nft_new" 2>/dev/null || true
+						rm -f "$nft_new" "$sfo_marker" 2>/dev/null || true
+						command -v ark_kernel_sfo_sysfs_set >/dev/null 2>&1 && ark_kernel_sfo_sysfs_set 0
 						_ark_sync_wifi_tag disable
 						_ark_sync_egress_wash disable
 						ark_sync_hybrid_wifi_cake_rate
@@ -2770,6 +2824,7 @@ ark_sync_hybrid_flow_offload() {
 					else
 						mv -f "$nft_new" "$nft_file" 2>/dev/null || true
 					fi
+					[ "$sfo_post_ifb" -eq 1 ] && printf '1\n' > "$sfo_marker" 2>/dev/null || rm -f "$sfo_marker" 2>/dev/null || true
 					_ark_sync_egress_wash enable "$dev_list" "$wan_devs" "$allow_nft"
 					ark_sync_hybrid_wifi_cake_rate
 				fi
@@ -2778,7 +2833,8 @@ ark_sync_hybrid_flow_offload() {
 		fi
 	fi
 
-	rm -f "$nft_file" "${nft_file}.new" 2>/dev/null || true
+	rm -f "$nft_file" "${nft_file}.new" "$sfo_marker" 2>/dev/null || true
+	command -v ark_kernel_sfo_sysfs_set >/dev/null 2>&1 && ark_kernel_sfo_sysfs_set 0
 	if [ -z "$root_prefix" ] && command -v nft >/dev/null 2>&1; then
 		nft delete table inet ark_hybrid_ft 2>/dev/null || true
 	fi
