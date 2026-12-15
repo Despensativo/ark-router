@@ -37,6 +37,20 @@ system_perf_status_json() {
 	cat "$perf_cache"
 }
 
+_ark_sys_speedify_cli() {
+	local p
+	if ! command -v speedify_cli_path >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/modules/speedify.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/modules/speedify.sh"
+	fi
+	if command -v speedify_cli_path >/dev/null 2>&1; then
+		speedify_cli_path 2>/dev/null || true
+		return 0
+	fi
+	p="$(command -v speedify_cli 2>/dev/null || true)"
+	[ -n "$p" ] && [ -x "$p" ] && printf '%s' "$p"
+	return 0
+}
+
 system_perf_status_raw() {
 	local conntrack_recycle ram_autopurge speedify_encryption speedify_installed speedify_cli_bin speedify_log_cap nlbwmon_lite irq_installed irq_active conntrack_count conntrack_max mem_total_kb
 	local mem_avail_kb dns_allservers saved_allservers saved_servers clean_saved s clean_s dns_servers raw_servers clean_servers blocker_name dns_blocker_active
@@ -51,7 +65,7 @@ system_perf_status_raw() {
 	[ "$(uci -q get equipe_perf.settings.speedify_encryption || printf 1)" = 0 ] && speedify_encryption=false
 
 	speedify_installed=false
-	speedify_cli_bin="$(which speedify_cli 2>/dev/null || echo '')"
+	speedify_cli_bin="$(_ark_sys_speedify_cli)"
 	[ -n "$speedify_cli_bin" ] && speedify_installed=true
 
 	speedify_log_cap=false
@@ -123,7 +137,8 @@ system_perf_status_raw() {
 	wifi_supplicant_disable=false
 	[ "$(uci -q get wireless.globals.supplicant || printf 1)" = 0 ] && wifi_supplicant_disable=true
 
-	ram_trim_interval="$(uci -q get equipe_perf.settings.ram_trim_interval || printf 0)"
+	# SYS-16: ram_trim_interval via cron foi descontinuado (evita thrashing em SquashFS/OverlayFS); reportar sempre 0
+	ram_trim_interval="0"
 
 	igmp_snooping=false
 	[ "$(uci -q get network.lan.igmp_snooping || printf 0)" = 1 ] && igmp_snooping=true
@@ -140,7 +155,8 @@ dmz_status_json() {
 	dest_ip=""
 	mac=""
 	device_name=""
-	src_zone="wan"
+	src_zone="$(uci -q get firewall.ark_dmz.src 2>/dev/null || echo wan)"
+	[ -n "$src_zone" ] || src_zone="wan"
 
 	cur_dest="$(uci -q get firewall.ark_dmz.dest_ip || true)"
 	cur_enabled="$(uci -q get firewall.ark_dmz.enabled || printf 1)"
@@ -185,7 +201,11 @@ dmz_status_json() {
 }
 
 dmz_set() {
-	local enable ip mac name wan_src suffix sec_name host clean_host_name
+	local enable ip mac name wan_src suffix sec_name host clean_host_name cur_host_ip existing_ip_mac
+	if ark_is_satellite_or_ap || ark_is_hub_mode; then
+		echo "DMZ indisponível em modo AP/HUB." >&2
+		return 3
+	fi
 	enable="${1:-0}"
 	ip="$(printf '%s' "${2:-}" | tr -d ' ,;\t\r\n')"
 	mac="$(printf '%s' "${3:-}" | tr '-' ':' | tr 'a-f' 'A-F' | tr -d ' ')"
@@ -210,24 +230,42 @@ dmz_set() {
 
 			if [ -n "$mac" ]; then
 				valid_mac "$mac" || { echo "Endereço MAC inválido" >&2; return 2; }
-				suffix="$(device_suffix "$mac")"
-				sec_name="device_$(printf '%s' "$mac" | tr -d ':')"
+				# WAN-04 / SYS-23: nunca sobrescrever reserva DHCP estatica de outro dispositivo ou de IP divergente
+				existing_ip_mac=""
+				if [ -f /tmp/dhcp.leases ]; then
+					existing_ip_mac="$(awk -v tip="$ip" '$3==tip {print toupper($2); exit}' /tmp/dhcp.leases 2>/dev/null || true)"
+				fi
+				if [ -z "$existing_ip_mac" ]; then
+					existing_ip_mac="$(ip neigh show 2>/dev/null | awk -v tip="$ip" '$1==tip && $5 ~ /:/ {print toupper($5); exit}' || true)"
+				fi
 				host="$(find_dhcp_host "$mac")"
-				[ -n "$host" ] || host="ark_$suffix"
-				clean_host_name="$(printf '%s' "${name:-ark-$suffix}" | sed 's/[^a-zA-Z0-9-]/-/g; s/-\{2,\}/-/g; s/^-//; s/-$//')"
-				[ -n "$clean_host_name" ] || clean_host_name="ark-$suffix"
+				cur_host_ip=""
+				[ -n "$host" ] && cur_host_ip="$(uci -q get "dhcp.$host.ip" 2>/dev/null || true)"
+				if [ -n "$existing_ip_mac" ] && [ "$existing_ip_mac" != "$mac" ]; then
+					mac=""
+					name=""
+				elif [ -n "$cur_host_ip" ] && [ "$cur_host_ip" != "$ip" ]; then
+					mac=""
+					name=""
+				else
+					suffix="$(device_suffix "$mac")"
+					sec_name="device_$(printf '%s' "$mac" | tr -d ':')"
+					[ -n "$host" ] || host="ark_$suffix"
+					clean_host_name="$(printf '%s' "${name:-ark-$suffix}" | sed 's/[^a-zA-Z0-9-]/-/g; s/-\{2,\}/-/g; s/^-//; s/-$//')"
+					[ -n "$clean_host_name" ] || clean_host_name="ark-$suffix"
 
-				uci -q set "dhcp.$host=host"
-				uci -q set "dhcp.$host.name=$clean_host_name"
-				uci -q set "dhcp.$host.mac=$mac"
-				uci -q set "dhcp.$host.ip=$ip"
-				uci commit dhcp
-				/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
+					uci -q set "dhcp.$host=host"
+					uci -q set "dhcp.$host.name=$clean_host_name"
+					uci -q set "dhcp.$host.mac=$mac"
+					uci -q set "dhcp.$host.ip=$ip"
+					uci commit dhcp
+					/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
 
-				uci -q set "equipe_devices.$sec_name=device"
-				[ -n "$name" ] && uci -q set "equipe_devices.$sec_name.name=$name"
-				uci -q set "equipe_devices.$sec_name.mac=$mac"
-				uci commit equipe_devices
+					uci -q set "equipe_devices.$sec_name=device"
+					[ -n "$name" ] && uci -q set "equipe_devices.$sec_name.name=$name"
+					uci -q set "equipe_devices.$sec_name.mac=$mac"
+					uci commit equipe_devices
+				fi
 			fi
 
 			uci -q set firewall.ark_dmz=redirect
@@ -243,8 +281,16 @@ dmz_set() {
 			uci -q set equipe_dashboard.dmz=dmz
 			uci -q set equipe_dashboard.dmz.enabled='1'
 			uci -q set "equipe_dashboard.dmz.dest_ip=$ip"
-			[ -n "$mac" ] && uci -q set "equipe_dashboard.dmz.mac=$mac"
-			[ -n "$name" ] && uci -q set "equipe_dashboard.dmz.name=$name"
+			if [ -n "$mac" ]; then
+				uci -q set "equipe_dashboard.dmz.mac=$mac"
+			else
+				uci -q delete equipe_dashboard.dmz.mac 2>/dev/null || true
+			fi
+			if [ -n "$name" ]; then
+				uci -q set "equipe_dashboard.dmz.name=$name"
+			else
+				uci -q delete equipe_dashboard.dmz.name 2>/dev/null || true
+			fi
 			uci commit equipe_dashboard
 
 			if is_fw4; then
@@ -354,7 +400,11 @@ upnp_status_json() {
 	[ -n "$upnp_pid" ] && upnp_running=1
 
 	upnp_installed=0
-	if [ -x /etc/init.d/miniupnpd ] || [ -f /etc/config/upnpd ] || command -v miniupnpd >/dev/null 2>&1; then
+	if [ -z "${ARK_ROOT:-}" ]; then
+		if [ -x /etc/init.d/miniupnpd ] || command -v miniupnpd >/dev/null 2>&1; then
+			upnp_installed=1
+		fi
+	elif [ -x "${ARK_ROOT}/etc/init.d/miniupnpd" ] || [ -f "${ARK_ROOT}/etc/config/upnpd" ]; then
 		upnp_installed=1
 	fi
 
@@ -423,8 +473,37 @@ EOF
 		"$leases_json"
 }
 
+_ark_upnp_ensure_fw4_resync() {
+	local _fw_inc_chg=0
+	if is_fw4 && { [ -f "${ARK_ROOT:-}/etc/config/firewall" ] || [ -f /etc/config/firewall ]; }; then
+		[ "$(uci -q get firewall.ark_upnp_resync || true)" = "include" ] || { uci -q set firewall.ark_upnp_resync='include'; _fw_inc_chg=1; }
+		[ "$(uci -q get firewall.ark_upnp_resync.type || true)" = "script" ] || { uci -q set firewall.ark_upnp_resync.type='script'; _fw_inc_chg=1; }
+		[ "$(uci -q get firewall.ark_upnp_resync.path || true)" = "/usr/lib/ark/fw4-upnp-resync.sh" ] || { uci -q set firewall.ark_upnp_resync.path='/usr/lib/ark/fw4-upnp-resync.sh'; _fw_inc_chg=1; }
+		[ "$(uci -q get firewall.ark_upnp_resync.fw4_compatible || true)" = "1" ] || { uci -q set firewall.ark_upnp_resync.fw4_compatible='1'; _fw_inc_chg=1; }
+		# F0-P1-01: Nao gravar option reload '1' sob fw4 (marcada UNSUPPORTED em fw4.uc:L3214)
+		if [ -n "$(uci -q get firewall.ark_upnp_resync.reload || true)" ]; then
+			uci -q delete firewall.ark_upnp_resync.reload
+			_fw_inc_chg=1
+		fi
+		[ "$_fw_inc_chg" = "1" ] && uci -q commit firewall 2>/dev/null || true
+	fi
+}
+
+_ark_upnp_set_external_iface() {
+	local wan_p wan1_dis
+	wan1_dis="$(uci -q get equipe_dashboard.main.wan1_disabled 2>/dev/null || echo 0)"
+	wan_p="$(uci -q get network.wan.proto 2>/dev/null || echo '')"
+	if [ "$wan1_dis" != "1" ] && [ -n "$wan_p" ] && [ "$wan_p" != "none" ] && [ "$wan_p" != "dhcpv6" ]; then
+		uci -q set upnpd.config.external_iface='wan'
+	fi
+}
+
 upnp_save() {
 	local enabled enable_upnp enable_natpmp secure_mode use_stun stun_host clean_interval listen_port down_mbps up_mbps down_kbs up_kbs igdv1_arg ipv6_pinholes_arg igdv1_val ipv6_dis_val
+	if ark_is_satellite_or_ap || ark_is_hub_mode; then
+		echo "UPnP indisponível em modo AP/HUB." >&2
+		return 3
+	fi
 	enabled="${1:-0}"
 	enable_upnp="${2:-1}"
 	enable_natpmp="${3:-1}"
@@ -453,12 +532,24 @@ upnp_save() {
 		[ "$listen_port" -le 65535 ] 2>/dev/null || listen_port=5000
 	fi
 
+	if [ "$enabled" = 1 ] && [ -z "${ARK_ROOT:-}" ] && [ ! -x /etc/init.d/miniupnpd ] && ! command -v miniupnpd >/dev/null 2>&1; then
+		echo "Serviço miniupnpd não instalado neste roteador. Instale UPnP na Central de Recursos." >&2
+		return 3
+	fi
+
 	uci -q set upnpd.config=upnpd
 	uci -q set "upnpd.config.enabled=$enabled"
 	uci -q set "upnpd.config.enable_upnp=$enable_upnp"
 	uci -q set "upnpd.config.enable_natpmp=$enable_natpmp"
 	uci -q set "upnpd.config.secure_mode=$secure_mode"
 	uci -q set "upnpd.config.use_stun=$use_stun"
+	uci -q set equipe_dashboard.upnp=feature
+	if [ "$use_stun" = "0" ]; then
+		uci -q set equipe_dashboard.upnp.stun_user_disabled='1'
+	else
+		uci -q set equipe_dashboard.upnp.stun_user_disabled='0'
+	fi
+	uci commit equipe_dashboard 2>/dev/null || true
 	if [ -n "$igdv1_arg" ]; then
 		case "$igdv1_arg" in 1|true|on) igdv1_val=1 ;; *) igdv1_val=0 ;; esac
 		uci -q set "upnpd.config.igdv1=$igdv1_val"
@@ -472,10 +563,7 @@ upnp_save() {
 	uci -q set "upnpd.config.clean_ruleset_interval=$clean_interval"
 	uci -q set "upnpd.config.port=$listen_port"
 	uci -q set upnpd.config.upnp_lease_file='/var/run/miniupnpd.leases'
-	local wan_p="$(uci -q get network.wan.proto || echo '')"
-	if [ -n "$wan_p" ] && [ "$wan_p" != "none" ] && [ "$wan_p" != "dhcpv6" ]; then
-		uci -q set upnpd.config.external_iface='wan'
-	fi
+	_ark_upnp_set_external_iface
 
 	case "$down_mbps" in
 		''|*[!0-9]*) ;;
@@ -500,24 +588,15 @@ upnp_save() {
 
 	if [ "$enabled" = 1 ]; then
 		ark_clear_feature_user_disabled upnp || true
-		if is_fw4 && { [ -f "${ARK_ROOT:-}/etc/config/firewall" ] || [ -f /etc/config/firewall ]; }; then
-			local _fw_inc_chg=0
-			[ "$(uci -q get firewall.ark_upnp_resync || true)" = "include" ] || { uci -q set firewall.ark_upnp_resync='include'; _fw_inc_chg=1; }
-			[ "$(uci -q get firewall.ark_upnp_resync.type || true)" = "script" ] || { uci -q set firewall.ark_upnp_resync.type='script'; _fw_inc_chg=1; }
-			[ "$(uci -q get firewall.ark_upnp_resync.path || true)" = "/usr/lib/ark/fw4-upnp-resync.sh" ] || { uci -q set firewall.ark_upnp_resync.path='/usr/lib/ark/fw4-upnp-resync.sh'; _fw_inc_chg=1; }
-			[ "$(uci -q get firewall.ark_upnp_resync.fw4_compatible || true)" = "1" ] || { uci -q set firewall.ark_upnp_resync.fw4_compatible='1'; _fw_inc_chg=1; }
-			# F0-P1-01: Nao gravar option reload '1' sob fw4 (marcada UNSUPPORTED em fw4.uc:L3214)
-			if [ -n "$(uci -q get firewall.ark_upnp_resync.reload || true)" ]; then
-				uci -q delete firewall.ark_upnp_resync.reload
-				_fw_inc_chg=1
-			fi
-			[ "$_fw_inc_chg" = "1" ] && uci -q commit firewall 2>/dev/null || true
-		fi
+		_ark_upnp_ensure_fw4_resync
 		[ -x /etc/init.d/miniupnpd ] && {
 			/etc/init.d/miniupnpd enable >/dev/null 2>&1 || true
 			/etc/init.d/miniupnpd restart >/dev/null 2>&1 || true
 		}
 	else
+		uci -q set equipe_dashboard.upnp=feature
+		uci -q set equipe_dashboard.upnp.user_disabled='1'
+		uci commit equipe_dashboard 2>/dev/null || true
 		[ -x /etc/init.d/miniupnpd ] && {
 			/etc/init.d/miniupnpd stop >/dev/null 2>&1 || true
 			/etc/init.d/miniupnpd disable >/dev/null 2>&1 || true
@@ -642,9 +721,58 @@ EOF
 		"$warnings_json"
 }
 
+_ark_nat_fullcone_sync_offload() {
+	local fc_mode="$1" cur_fo cur_fo_hw saved_fo saved_fo_hw can_restore=1
+	if [ "$fc_mode" = "1" ] || [ "$fc_mode" = "2" ]; then
+		saved_fo="$(uci -q get equipe_dashboard.nat.saved_flow_offloading 2>/dev/null || true)"
+		if [ -z "$saved_fo" ]; then
+			cur_fo="$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null || true)"
+			cur_fo_hw="$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || true)"
+			uci -q set "equipe_dashboard.nat.saved_flow_offloading=${cur_fo:-__unset__}"
+			uci -q set "equipe_dashboard.nat.saved_flow_offloading_hw=${cur_fo_hw:-__unset__}"
+		fi
+		uci -q set firewall.@defaults[0].flow_offloading='0'
+		uci -q set firewall.@defaults[0].flow_offloading_hw='0'
+	else
+		saved_fo="$(uci -q get equipe_dashboard.nat.saved_flow_offloading 2>/dev/null || true)"
+		saved_fo_hw="$(uci -q get equipe_dashboard.nat.saved_flow_offloading_hw 2>/dev/null || true)"
+		if [ -n "$saved_fo" ]; then
+			if uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" || \
+			   [ "$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || echo '')" = "ipv6_only" ] || \
+			   (command -v ark_has_tunnel_wan >/dev/null 2>&1 && ark_has_tunnel_wan); then
+				can_restore=0
+			fi
+			if [ "$can_restore" = "1" ]; then
+				if [ "$saved_fo" = "__unset__" ]; then
+					uci -q delete firewall.@defaults[0].flow_offloading >/dev/null 2>&1 || true
+				else
+					uci -q set "firewall.@defaults[0].flow_offloading=$saved_fo"
+				fi
+				if [ "$saved_fo_hw" = "__unset__" ]; then
+					uci -q delete firewall.@defaults[0].flow_offloading_hw >/dev/null 2>&1 || true
+				elif [ -n "$saved_fo_hw" ]; then
+					uci -q set "firewall.@defaults[0].flow_offloading_hw=$saved_fo_hw"
+				fi
+			fi
+			uci -q delete equipe_dashboard.nat.saved_flow_offloading >/dev/null 2>&1 || true
+			uci -q delete equipe_dashboard.nat.saved_flow_offloading_hw >/dev/null 2>&1 || true
+		fi
+	fi
+	uci commit firewall 2>/dev/null || true
+	uci commit equipe_dashboard 2>/dev/null || true
+	if ! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
+	fi
+	command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+}
+
 nat_fullcone_set() {
 	local mode="${1:-0}"
 	local saved_fc cur_fc z init_einat
+	if ark_is_satellite_or_ap || ark_is_hub_mode; then
+		echo "Full Cone NAT indisponível em modo AP/HUB." >&2
+		exit 3
+	fi
 	case "$mode" in
 		0|1|2) ;;
 		*)
@@ -675,6 +803,7 @@ nat_fullcone_set() {
 			uci -q set "equipe_dashboard.nat.fullcone_mode=$mode"
 			uci commit firewall 2>/dev/null || true
 			uci commit equipe_dashboard 2>/dev/null || true
+			_ark_nat_fullcone_sync_offload "$mode"
 			ark_fw4_reload_preserving_upnp
 			echo ok
 		elif ark_has_einat_ebpf; then
@@ -695,6 +824,7 @@ nat_fullcone_set() {
 			fi
 			uci -q set "equipe_dashboard.nat.fullcone_mode=$mode"
 			uci commit equipe_dashboard 2>/dev/null || true
+			_ark_nat_fullcone_sync_offload "$mode"
 			init_einat="/etc/init.d/einat"
 			[ -n "${ARK_ROOT:-}" ] && [ -x "${ARK_ROOT}/etc/init.d/einat" ] && init_einat="${ARK_ROOT}/etc/init.d/einat"
 			if [ -x "$init_einat" ]; then
@@ -742,6 +872,7 @@ nat_fullcone_set() {
 		uci -q set "equipe_dashboard.nat.fullcone_mode=$mode"
 		uci commit firewall 2>/dev/null || true
 		uci commit equipe_dashboard 2>/dev/null || true
+		_ark_nat_fullcone_sync_offload "$mode"
 		[ -x "${ARK_ROOT}/etc/init.d/firewall" ] && "${ARK_ROOT}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
 		echo ok
 	fi
@@ -1079,7 +1210,9 @@ dns_turbo_status_json() {
 	if command -v ark_has_doh_proxy >/dev/null 2>&1 && ark_has_doh_proxy; then
 		doh_installed=true
 		if uci -q get dhcp.@dnsmasq[0].server 2>/dev/null | grep -q '127\.0\.0\.1#5053'; then
-			doh_active=true
+			if [ -n "${ARK_ROOT:-}" ] || pgrep -f 'https-dns-proxy' >/dev/null 2>&1; then
+				doh_active=true
+			fi
 		fi
 	fi
 	cachesize="$(uci -q get dhcp.@dnsmasq[0].cachesize || echo 150)"
@@ -1092,6 +1225,10 @@ dns_turbo_status_json() {
 dns_turbo_save() {
 	local allservers dns1 dns2 dns3 dns4 fallback cache_sz valid_servers raw_ip blocker_name actual_allservers domain_servers
 	local s ds cur_ipv6 lan_ip
+	if ark_is_satellite_or_ap || ark_is_hub_mode; then
+		echo "DNS Turbo indisponível em modo AP/HUB." >&2
+		return 3
+	fi
 	allservers="${1:-1}"
 	dns1="$2"
 	dns2="$3"
@@ -1253,10 +1390,24 @@ dns_turbo_save() {
 }
 
 dns_turbo_doh_toggle() {
-	local enable="${1:-1}" alls fallback cache_sz servers s1 s2 s3 s4
+	local enable="${1:-1}" alls fallback cache_sz servers s1 s2 s3 s4 _doh_avail _was_ab_cloud
+	local _ab_cache _ab_prot _ab_par _ab_safe _ab_prov _ab_ccache _ab_wport _ab_zt _ab_ndns _ab_int
+	if ark_is_satellite_or_ap || ark_is_hub_mode; then
+		echo "DNS sobre HTTPS (DoH) indisponível em modo AP/HUB." >&2
+		return 3
+	fi
 	case "$enable" in 1|true|on|install) enable=1 ;; *) enable=0 ;; esac
 	if [ "$enable" = "1" ]; then
 		if ! ark_has_doh_proxy; then
+			if [ -z "${ARK_ROOT:-}" ]; then
+				_doh_avail="$(df -Pk /overlay 2>/dev/null | awk 'NR==2 {print $4}')"
+				[ -n "$_doh_avail" ] || _doh_avail="$(df -Pk / 2>/dev/null | awk 'NR==2 {print $4}')"
+				case "$_doh_avail" in ''|*[!0-9]*) _doh_avail=0 ;; esac
+				if [ "$_doh_avail" -lt 1024 ] 2>/dev/null; then
+					echo "Espaço insuficiente na Flash para instalar https-dns-proxy (disponível: ${_doh_avail} KB, mínimo: 1024 KB)." >&2
+					return 3
+				fi
+			fi
 			if command -v apk >/dev/null 2>&1; then
 				apk add https-dns-proxy >/dev/null 2>&1 || { apk update >/dev/null 2>&1 || true; apk add https-dns-proxy >/dev/null 2>&1; } || true
 			elif command -v opkg >/dev/null 2>&1; then
@@ -1268,34 +1419,61 @@ dns_turbo_doh_toggle() {
 			return 1
 		fi
 	fi
-	mkdir -p /etc/config
-	[ -f /etc/config/equipe_perf ] || touch /etc/config/equipe_perf
+	_was_ab_cloud="$(uci -q get equipe_perf.settings.adblock_cloud 2>/dev/null || echo 0)"
+	mkdir -p "${ARK_ROOT:-}/etc/config"
+	[ -f "${ARK_ROOT:-}/etc/config/equipe_perf" ] || touch "${ARK_ROOT:-}/etc/config/equipe_perf"
 	uci -q set equipe_perf.settings=performance
 	uci -q set "equipe_perf.settings.dns_doh_enabled=$enable"
 	uci commit equipe_perf
 
-	alls="$(uci -q get equipe_perf.settings.dns_allservers || uci -q get dhcp.@dnsmasq[0].allservers || echo 1)"
-	fallback="$(uci -q get equipe_perf.settings.dns_dhcp_fallback || echo 1)"
-	cache_sz="$(uci -q get dhcp.@dnsmasq[0].cachesize || echo 2500)"
-	servers="$(uci -q get equipe_perf.settings.dns_servers || echo '')"
-	if [ -z "$servers" ]; then
-		local wan_proto="" w_p
-		for w_p in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\(wan[0-9]*\)=interface$/\1/p'); do
-			[ "$(uci -q get "network.$w_p.proto" 2>/dev/null)" = "pppoe" ] && wan_proto="pppoe"
-		done
-		if [ "$wan_proto" = "pppoe" ]; then
-			servers='8.8.8.8 2001:4860:4860::8888 1.1.1.1 2606:4700:4700::1111'
-		else
-			servers='1.1.1.1 2606:4700:4700::1111 8.8.8.8 2001:4860:4860::8888'
+	if [ "$_was_ab_cloud" = "1" ]; then
+		# SEC-03: preservar AdBlock Cloud ativo ao ligar/desligar DoH
+		if ! command -v adblock_configure >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/modules/adblock.sh" ]; then
+			. "${ARK_LIB_DIR:-/usr/lib/ark}/modules/adblock.sh"
 		fi
+		if command -v adblock_configure >/dev/null 2>&1; then
+			_ab_cache="$(uci -q get equipe_perf.settings.adblock_cache_mb 2>/dev/null || echo 64)"
+			_ab_prot="$(uci -q get equipe_perf.settings.adblock_protection 2>/dev/null || echo 1)"
+			_ab_par="$(uci -q get equipe_perf.settings.adblock_parental 2>/dev/null || echo 0)"
+			_ab_safe="$(uci -q get equipe_perf.settings.adblock_safesearch 2>/dev/null || echo 0)"
+			_ab_prov="$(uci -q get equipe_perf.settings.adblock_cloud_provider 2>/dev/null || echo adguard_dns)"
+			_ab_ccache="$(uci -q get dhcp.@dnsmasq[0].cachesize 2>/dev/null || echo 5000)"
+			_ab_wport="$(uci -q get equipe_perf.settings.adblock_web_port 2>/dev/null || echo 3000)"
+			_ab_zt="$(uci -q get equipe_perf.settings.adblock_zt_access 2>/dev/null || echo 0)"
+			_ab_ndns="$(uci -q get equipe_perf.settings.adblock_nextdns_id 2>/dev/null || echo '')"
+			_ab_int="$(uci -q get equipe_perf.settings.dns_intercept 2>/dev/null || echo 1)"
+			adblock_configure cloud "$_ab_cache" "$_ab_prot" "$_ab_par" "$_ab_safe" "$_ab_prov" "$_ab_ccache" "$_ab_wport" "$_ab_zt" "__KEEP_EXISTING__" "$_ab_ndns" "__KEEP_EXISTING__" "$_ab_int" >/dev/null 2>&1 || true
+		fi
+	else
+		alls="$(uci -q get equipe_perf.settings.dns_allservers || uci -q get dhcp.@dnsmasq[0].allservers || echo 1)"
+		fallback="$(uci -q get equipe_perf.settings.dns_dhcp_fallback || echo 1)"
+		cache_sz="$(uci -q get dhcp.@dnsmasq[0].cachesize || echo 2500)"
+		servers="$(uci -q get equipe_perf.settings.dns_servers || echo '')"
+		if [ -z "$servers" ]; then
+			local wan_proto="" w_p
+			for w_p in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\(wan[0-9]*\)=interface$/\1/p'); do
+				[ "$(uci -q get "network.$w_p.proto" 2>/dev/null)" = "pppoe" ] && wan_proto="pppoe"
+			done
+			if [ "$wan_proto" = "pppoe" ]; then
+				servers='8.8.8.8 2001:4860:4860::8888 1.1.1.1 2606:4700:4700::1111'
+			else
+				servers='1.1.1.1 2606:4700:4700::1111 8.8.8.8 2001:4860:4860::8888'
+			fi
+		fi
+		# shellcheck disable=SC2086
+		set -- $servers
+		s1="${1:-1.1.1.1}"
+		s2="${2:-8.8.8.8}"
+		s3="${3:-}"
+		s4="${4:-}"
+		dns_turbo_save "$alls" "$s1" "$s2" "$s3" "$s4" "$fallback" "$cache_sz" >/dev/null
 	fi
-	# shellcheck disable=SC2086
-	set -- $servers
-	s1="${1:-1.1.1.1}"
-	s2="${2:-8.8.8.8}"
-	s3="${3:-}"
-	s4="${4:-}"
-	dns_turbo_save "$alls" "$s1" "$s2" "$s3" "$s4" "$fallback" "$cache_sz" >/dev/null
+	if [ "$enable" = "1" ] && [ -z "${ARK_ROOT:-}" ] && ! pgrep -f 'https-dns-proxy' >/dev/null 2>&1; then
+		uci -q set equipe_perf.settings.dns_doh_enabled='0'
+		uci commit equipe_perf 2>/dev/null || true
+		echo "O daemon https-dns-proxy não respondeu nas portas 5053/5054; DoH foi revertido para evitar perda de DNS." >&2
+		return 1
+	fi
 	dns_turbo_status_json
 }
 
@@ -1468,6 +1646,7 @@ network_capacity_status_json() {
 
 network_capacity_save() {
 	local ct_max fwd_max cache_sz lease_time tcp_timeout sysctl_dir tcp_cc
+	local meminfo_p mem_total_kb mem_total_mb max_ct_cap max_cache_cap is_ap_hub=0
 	ct_max="${1:-131072}"
 	fwd_max="${2:-2000}"
 	cache_sz="${3:-10000}"
@@ -1480,6 +1659,40 @@ network_capacity_save() {
 	case "$cache_sz" in ''|*[!0-9]*) cache_sz=10000 ;; esac
 	case "$tcp_timeout" in ''|*[!0-9]*) tcp_timeout=432000 ;; esac
 	[ -n "$lease_time" ] || lease_time="2h"
+
+	# SYS-19: validar sintaxe estrita de lease_time antes de gravar no dnsmasq
+	if ! printf '%s' "$lease_time" | grep -Eq '^([1-9][0-9]*[mhd]|infinite)$'; then
+		echo "Tempo de lease DHCP inválido: $lease_time (use ex.: 2h, 12h, 1d, 30m ou infinite)" >&2
+		return 2
+	fi
+
+	# SYS-19: impor teto proporcional a MemTotal (evita OOM-crash em roteadores 128 MB / 256 MB)
+	meminfo_p="/proc/meminfo"
+	[ -n "${ARK_ROOT:-}" ] && [ -r "${ARK_ROOT}/proc/meminfo" ] && meminfo_p="${ARK_ROOT}/proc/meminfo"
+	if [ -r "$meminfo_p" ]; then
+		mem_total_kb="$(awk '/MemTotal:/ {print $2; exit}' "$meminfo_p" 2>/dev/null || echo 1048576)"
+	else
+		mem_total_kb=1048576
+	fi
+	case "$mem_total_kb" in ''|*[!0-9]*) mem_total_kb=1048576 ;; esac
+	mem_total_mb=$((mem_total_kb / 1024))
+	if [ "$mem_total_mb" -le 192 ]; then
+		max_ct_cap=32768
+		max_cache_cap=1500
+	elif [ "$mem_total_mb" -le 384 ]; then
+		max_ct_cap=65536
+		max_cache_cap=5000
+	else
+		max_ct_cap=262144
+		max_cache_cap=20000
+	fi
+	[ "$ct_max" -lt 4096 ] && ct_max=4096
+	[ "$ct_max" -gt "$max_ct_cap" ] && ct_max="$max_ct_cap"
+	[ "$cache_sz" -lt 150 ] && cache_sz=150
+	[ "$cache_sz" -gt "$max_cache_cap" ] && cache_sz="$max_cache_cap"
+	[ "$fwd_max" -lt 150 ] && fwd_max=150
+	[ "$fwd_max" -gt 10000 ] && fwd_max=10000
+	(ark_is_satellite_or_ap || ark_is_hub_mode) && is_ap_hub=1
 
 	sysctl_dir="/etc/sysctl.d"
 	[ -n "${ARK_ROOT}" ] && sysctl_dir="${ARK_ROOT}/etc/sysctl.d"
@@ -1523,25 +1736,29 @@ network_capacity_save() {
 		_agh_cap_active=1
 	fi
 
-	uci -q set "dhcp.@dnsmasq[0].dnsforwardmax=$fwd_max"
-	uci -q delete dhcp.@dnsmasq[0].dns_forward_max 2>/dev/null || true
-	if [ "$_agh_cap_active" = "1" ]; then
-		uci -q set "equipe_perf.settings.saved_dns_cachesize=$cache_sz"
-		uci -q set "dhcp.@dnsmasq[0].cachesize=0"
+	if [ "$is_ap_hub" != "1" ]; then
+		uci -q set "dhcp.@dnsmasq[0].dnsforwardmax=$fwd_max"
+		uci -q delete dhcp.@dnsmasq[0].dns_forward_max 2>/dev/null || true
+		if [ "$_agh_cap_active" = "1" ]; then
+			uci -q set "equipe_perf.settings.saved_dns_cachesize=$cache_sz"
+			uci -q set "dhcp.@dnsmasq[0].cachesize=0"
+		else
+			uci -q set "dhcp.@dnsmasq[0].cachesize=$cache_sz"
+		fi
+		uci commit equipe_perf
+		uci -q set "dhcp.lan.leasetime=$lease_time"
+		uci commit dhcp
+		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 	else
-		uci -q set "dhcp.@dnsmasq[0].cachesize=$cache_sz"
+		uci commit equipe_perf
 	fi
-	uci commit equipe_perf
-	uci -q set "dhcp.lan.leasetime=$lease_time"
-	uci commit dhcp
-	/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 
 	echo ok
 }
 
 system_perf_save() {
 	local conntrack_recycle ram_autopurge speedify_encryption speedify_log_cap nlbwmon_lite dns_allservers wifi_supplicant_disable ram_trim_interval igmp_snooping blocker_name actual_dns_allservers has_global_server
-	local s saved_servers lan_ip sysctl_dir cur_rmem target_rmem logf
+	local s saved_servers lan_ip sysctl_dir cur_rmem target_rmem logf prev_nlbw_lite _sp_cli _nlbw_sc _nlbw_sl _nlbw_cfg igmp_val _perf_is_ap=0
 	conntrack_recycle="${1:-0}"
 	ram_autopurge="${2:-0}"
 	speedify_encryption="${3:-1}"
@@ -1559,7 +1776,10 @@ system_perf_save() {
 	case "$nlbwmon_lite" in 1|true) nlbwmon_lite=1 ;; *) nlbwmon_lite=0 ;; esac
 	case "$dns_allservers" in 1|true) dns_allservers=1 ;; *) dns_allservers=0 ;; esac
 	case "$wifi_supplicant_disable" in 1|true) wifi_supplicant_disable=1 ;; *) wifi_supplicant_disable=0 ;; esac
-	case "$ram_trim_interval" in 1h|2h|6h|12h|24h) ;; *) ram_trim_interval=0 ;; esac
+	# SYS-16: manter compatibilidade de parametro posicional mas nunca gravar placebo cron
+	ram_trim_interval=0
+	(ark_is_satellite_or_ap || ark_is_hub_mode) && _perf_is_ap=1
+	prev_nlbw_lite="$(uci -q get equipe_perf.settings.nlbwmon_lite 2>/dev/null || echo 0)"
 
 	blocker_name="$(detect_dns_blocker 2>/dev/null || true)"
 	actual_dns_allservers="$dns_allservers"
@@ -1580,8 +1800,8 @@ system_perf_save() {
 	uci -q set "equipe_perf.settings.ram_trim_interval=$ram_trim_interval"
 	uci commit equipe_perf
 
-	# DNS All-Servers
-	if [ -z "$blocker_name" ]; then
+	# DNS All-Servers (L3 apenas — nunca tocar em dnsmasq em modo AP/HUB)
+	if [ "$_perf_is_ap" != "1" ] && [ -z "$blocker_name" ]; then
 		if [ "$(uci -q get dhcp.@dnsmasq[0].allservers)" != "$actual_dns_allservers" ]; then
 			uci -q set "dhcp.@dnsmasq[0].allservers=$actual_dns_allservers"
 			if [ "$actual_dns_allservers" = 1 ]; then
@@ -1694,33 +1914,55 @@ system_perf_save() {
 		/etc/init.d/cron restart >/dev/null 2>&1 || true
 	fi
 
-	if command -v speedify_cli >/dev/null 2>&1; then
+	_sp_cli="$(_ark_sys_speedify_cli)"
+	if [ -n "$_sp_cli" ] && [ -x "$_sp_cli" ]; then
 		if [ "$speedify_encryption" = 0 ]; then
-			speedify_cli encryption off >/dev/null 2>&1 || true
+			"$_sp_cli" encryption off >/dev/null 2>&1 || true
 		else
-			speedify_cli encryption on >/dev/null 2>&1 || true
+			"$_sp_cli" encryption on >/dev/null 2>&1 || true
 		fi
 	fi
 
 	if [ "$speedify_log_cap" = 1 ]; then
-		for logf in /tmp/speedify*.log /var/log/speedify*.log /usr/share/speedify/logs/*.log; do
+		for logf in /tmp/speedify*.log /tmp/speedify-logs/* /tmp/ark-speedify-*.log /var/log/speedify*.log /usr/share/speedify/logs/*.log; do
 			[ -f "$logf" ] && [ "$(wc -c < "$logf" 2>/dev/null | tr -d ' ' || echo 0)" -gt 2097152 ] && : > "$logf"
 		done
 	fi
 
-	if [ -f /etc/config/nlbwmon ]; then
+	_nlbw_cfg="${ARK_ROOT:-}/etc/config/nlbwmon"
+	if [ -f "$_nlbw_cfg" ]; then
 		if [ "$nlbwmon_lite" = 1 ]; then
+			if [ -z "$(uci -q get equipe_perf.settings.saved_nlbw_compress 2>/dev/null || true)" ]; then
+				uci -q set "equipe_perf.settings.saved_nlbw_compress=$(uci -q get nlbwmon.@nlbwmon[0].compress_interval 2>/dev/null || echo 24h)"
+				uci -q set "equipe_perf.settings.saved_nlbw_limit=$(uci -q get nlbwmon.@nlbwmon[0].database_limit 2>/dev/null || echo 10000)"
+				uci commit equipe_perf 2>/dev/null || true
+			fi
 			uci -q set nlbwmon.@nlbwmon[0].compress_interval=1h
 			uci -q set nlbwmon.@nlbwmon[0].database_limit=2000
+			uci commit nlbwmon 2>/dev/null || true
+		elif [ "$prev_nlbw_lite" = "1" ]; then
+			_nlbw_sc="$(uci -q get equipe_perf.settings.saved_nlbw_compress 2>/dev/null || echo 24h)"
+			_nlbw_sl="$(uci -q get equipe_perf.settings.saved_nlbw_limit 2>/dev/null || echo 10000)"
+			uci -q set "nlbwmon.@nlbwmon[0].compress_interval=$_nlbw_sc"
+			uci -q set "nlbwmon.@nlbwmon[0].database_limit=$_nlbw_sl"
+			uci commit nlbwmon 2>/dev/null || true
 		fi
-		/etc/init.d/nlbwmon restart >/dev/null 2>&1 || true
+		if [ "$nlbwmon_lite" != "$prev_nlbw_lite" ] && [ "$_perf_is_ap" != "1" ] && \
+		   [ "$(uci -q get equipe_dashboard.nlbwmon.user_disabled 2>/dev/null || echo 0)" != "1" ] && \
+		   [ -x /etc/init.d/nlbwmon ] && { pidof nlbwmon >/dev/null 2>&1 || /etc/init.d/nlbwmon enabled >/dev/null 2>&1; }; then
+			/etc/init.d/nlbwmon restart >/dev/null 2>&1 || true
+		fi
 	fi
 
 	if [ -n "$igmp_snooping" ]; then
 		case "$igmp_snooping" in 1|true) igmp_val=1 ;; *) igmp_val=0 ;; esac
-		uci -q set "network.lan.igmp_snooping=$igmp_val"
-		uci commit network 2>/dev/null || true
-		[ -f /sys/class/net/br-lan/bridge/multicast_snooping ] && echo "$igmp_val" > /sys/class/net/br-lan/bridge/multicast_snooping 2>/dev/null || true
+		if command -v ark_set_igmp_snooping >/dev/null 2>&1; then
+			ark_set_igmp_snooping "$igmp_val"
+		else
+			uci -q set "network.lan.igmp_snooping=$igmp_val"
+			uci commit network 2>/dev/null || true
+			[ -f /sys/class/net/br-lan/bridge/multicast_snooping ] && echo "$igmp_val" > /sys/class/net/br-lan/bridge/multicast_snooping 2>/dev/null || true
+		fi
 	fi
 
 	[ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune start >/dev/null 2>&1 || true
@@ -1745,10 +1987,15 @@ system_processes_telemetry() {
 }
 
 system_memory_purge() {
-	local free_kb
+	local free_kb sp_logf
 	sync
 	echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
-	rm -f /tmp/speedify*.log.1 /tmp/*.tmp /tmp/ark-router-*.log 2>/dev/null || true
+	rm -f /tmp/speedify*.log.1 /tmp/speedify-logs/*.log.1 /tmp/*.tmp /tmp/ark-router-*.log 2>/dev/null || true
+	if [ "$(uci -q get equipe_perf.settings.speedify_log_cap 2>/dev/null || echo 0)" = "1" ]; then
+		for sp_logf in /tmp/speedify-logs/* /tmp/ark-speedify-*.log; do
+			[ -f "$sp_logf" ] && [ "$(wc -c < "$sp_logf" 2>/dev/null | tr -d ' ' || echo 0)" -gt 2097152 ] && : > "$sp_logf"
+		done
+	fi
 	free_kb="$(awk '/MemAvailable:/ {print $2; exit}' /proc/meminfo 2>/dev/null || awk '/MemFree:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
 	printf '{"ok":true,"mem_available_kb":%s}\n' "$free_kb"
 }
@@ -1821,7 +2068,7 @@ zram_status_json() {
 }
 
 zram_toggle() {
-	local state="${1:-0}"
+	local state="${1:-0}" _perf_cfg _ram_auto
 	case "$state" in 1|true) state=1 ;; *) state=0 ;; esac
 	local mem_total_kb="$(awk '/MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 262144)"
 	local cpu_cores="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)"
@@ -1830,6 +2077,12 @@ zram_toggle() {
 	case "$cpu_arch" in
 		mips*) [ "$cpu_cores" -le 1 ] && is_low_end_mips=1 ;;
 	esac
+
+	_perf_cfg="${ARK_ROOT:-}/etc/config/equipe_perf"
+	mkdir -p "${ARK_ROOT:-}/etc/config" 2>/dev/null || true
+	[ -f "$_perf_cfg" ] || touch "$_perf_cfg"
+	uci -q set equipe_perf.settings=performance
+	_ram_auto="$(uci -q get equipe_perf.settings.ram_autopurge 2>/dev/null || echo 0)"
 
 	if [ "$state" = 1 ]; then
 		ark_clear_feature_user_disabled zram || true
@@ -1847,8 +2100,17 @@ zram_toggle() {
 			fi
 		fi
 
+		if [ -z "${ARK_ROOT:-}" ] && ! grep -q zram /proc/swaps 2>/dev/null; then
+			uci -q set equipe_perf.settings.zram_enabled='0'
+			uci commit equipe_perf 2>/dev/null || true
+			echo "Falha ao ativar ZRAM: módulo kmod-zram ou /dev/zram0 indisponível neste kernel." >&2
+			return 3
+		fi
+
 		if [ "$is_low_end_mips" = 1 ]; then
 			sysctl -q -w vm.swappiness=15 2>/dev/null || true
+		elif [ "$_ram_auto" = "1" ]; then
+			sysctl -q -w vm.swappiness=30 2>/dev/null || true
 		else
 			sysctl -q -w vm.swappiness=60 2>/dev/null || true
 		fi
@@ -1948,14 +2210,26 @@ ntp_sync_browser() {
 					case "$target_offset_min" in
 						''|*[!0-9-]*) ;;
 						*)
-							local offset_hours=$((target_offset_min / 60))
-							if [ "$offset_hours" -gt 0 ]; then
-								posix_tz="<-0${offset_hours}>${offset_hours}"
-							elif [ "$offset_hours" -lt 0 ]; then
-								local pos_hours=$(( -offset_hours ))
-								posix_tz="<+0${pos_hours}>-${pos_hours}"
-							else
+							local abs_min=0 sign_disp="" sign_posix="" tz_h=0 tz_m=0
+							if [ "$target_offset_min" -gt 0 ] 2>/dev/null; then
+								abs_min="$target_offset_min"
+								sign_disp="-"
+								sign_posix=""
+							elif [ "$target_offset_min" -lt 0 ] 2>/dev/null; then
+								abs_min=$(( -target_offset_min ))
+								sign_disp="+"
+								sign_posix="-"
+							fi
+							if [ "$abs_min" -eq 0 ]; then
 								posix_tz="UTC"
+							else
+								tz_h=$(( abs_min / 60 ))
+								tz_m=$(( abs_min % 60 ))
+								if [ "$tz_m" -eq 0 ]; then
+									posix_tz="$(printf '<%s%02d>%s%d' "$sign_disp" "$tz_h" "$sign_posix" "$tz_h")"
+								else
+									posix_tz="$(printf '<%s%02d%02d>%s%d:%02d' "$sign_disp" "$tz_h" "$tz_m" "$sign_posix" "$tz_h" "$tz_m")"
+								fi
 							fi
 							;;
 					esac
@@ -2014,11 +2288,24 @@ ntp_configure_smart() {
 
 ntp_intercept_toggle() {
 	local state="$1"
+	if ark_is_satellite_or_ap || ark_is_hub_mode; then
+		echo "Interceptação NTP indisponível em modo AP/HUB." >&2
+		return 3
+	fi
 	case "$state" in
 		1|true) state=1 ;;
 		*) state=0 ;;
 	esac
 
+	if [ "$state" = "1" ] && [ -z "$(uci -q get firewall.ark_ntp_intercept 2>/dev/null || true)" ]; then
+		uci -q set firewall.ark_ntp_intercept=redirect
+		uci -q set firewall.ark_ntp_intercept.name='Interceptar NTP UDP 123'
+		uci -q set firewall.ark_ntp_intercept.src='lan'
+		uci -q set firewall.ark_ntp_intercept.proto='udp'
+		uci -q set firewall.ark_ntp_intercept.src_dport='123'
+		uci -q set firewall.ark_ntp_intercept.dest_port='123'
+		uci -q set firewall.ark_ntp_intercept.target='DNAT'
+	fi
 	uci -q set "firewall.ark_ntp_intercept.enabled=$state"
 	uci commit firewall
 
@@ -2075,25 +2362,38 @@ handle_system() {
 		;;
 	upnp-toggle)
 		shift
+		if ark_is_satellite_or_ap || ark_is_hub_mode; then
+			echo "UPnP indisponível em modo AP/HUB." >&2
+			exit 3
+		fi
 		state="${1:-0}"
 		case "$state" in 1|true) state=1 ;; *) state=0 ;; esac
 		if [ "$state" = 1 ]; then
+			if [ -z "${ARK_ROOT:-}" ] && [ ! -x /etc/init.d/miniupnpd ] && ! command -v miniupnpd >/dev/null 2>&1; then
+				echo "Serviço miniupnpd não instalado neste roteador. Instale UPnP na Central de Recursos." >&2
+				exit 3
+			fi
 			uci -q set upnpd.config=upnpd
 			uci -q set upnpd.config.enabled='1'
 			uci -q set upnpd.config.enable_upnp='1'
 			uci -q set upnpd.config.enable_natpmp='1'
 			[ -n "$(uci -q get upnpd.config.secure_mode)" ] || uci -q set upnpd.config.secure_mode='1'
-			[ "$(uci -q get upnpd.config.use_stun)" = "1" ] || uci -q set upnpd.config.use_stun='1'
+			[ -n "$(uci -q get upnpd.config.use_stun)" ] || uci -q set upnpd.config.use_stun='1'
 			[ -n "$(uci -q get upnpd.config.stun_host)" ] || uci -q set upnpd.config.stun_host='stun.cloudflare.com'
 			uci -q set upnpd.config.upnp_lease_file='/var/run/miniupnpd.leases'
+			_ark_upnp_set_external_iface
 			uci commit upnpd 2>/dev/null || true
 			ark_clear_feature_user_disabled upnp || true
+			_ark_upnp_ensure_fw4_resync
 			[ -x /etc/init.d/miniupnpd ] && { /etc/init.d/miniupnpd enable >/dev/null 2>&1 || true; /etc/init.d/miniupnpd restart >/dev/null 2>&1 || true; }
 		else
 			uci -q set upnpd.config.enabled='0'
 			uci -q set upnpd.config.enable_upnp='0'
 			uci -q set upnpd.config.enable_natpmp='0'
 			uci commit upnpd 2>/dev/null || true
+			uci -q set equipe_dashboard.upnp=feature
+			uci -q set equipe_dashboard.upnp.user_disabled='1'
+			uci commit equipe_dashboard 2>/dev/null || true
 			[ -x /etc/init.d/miniupnpd ] && { /etc/init.d/miniupnpd stop >/dev/null 2>&1 || true; /etc/init.d/miniupnpd disable >/dev/null 2>&1 || true; }
 		fi
 		echo ok
@@ -2173,15 +2473,30 @@ handle_system() {
 		;;
 	fast-targets)
 		count="${2:-8}"
+		case "$count" in ''|*[!0-9]*) count=8 ;; esac
 		target_wan="${3:-}"
+		case "$target_wan" in -*|*[!a-zA-Z0-9_-]*) target_wan="" ;; esac
 		token="YXNkZmFzZGxmbnNkYWZoYXNkZmhrYWxm"
 		source_ip=""
+		source_dev=""
 		if [ -n "$target_wan" ]; then
-			source_ip="$(ubus call "network.interface.$target_wan" status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null || true)"
+			ft_st="$(ubus call "network.interface.$target_wan" status 2>/dev/null || true)"
+			source_ip="$(printf '%s' "$ft_st" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null || true)"
+			if [ -z "$source_ip" ]; then
+				source_ip="$(printf '%s' "$ft_st" | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null || true)"
+			fi
+			if [ -z "$source_ip" ]; then
+				for ft_v6 in "${target_wan}6" "${target_wan}_6"; do
+					source_ip="$(ubus call "network.interface.$ft_v6" status 2>/dev/null | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null || true)"
+					[ -n "$source_ip" ] && break
+				done
+			fi
+			source_dev="$(printf '%s' "$ft_st" | jsonfilter -e '@.l3_device' 2>/dev/null || true)"
 		fi
 		fast_meta=""
-		if [ -n "$source_ip" ] && command -v curl >/dev/null 2>&1; then
-			fast_meta="$(curl -s --interface "$source_ip" --max-time 4 "https://api.fast.com/netflix/speedtest/v2?https=true&token=${token}&urlCount=${count}" 2>/dev/null || true)"
+		ft_bind="${source_ip:-$source_dev}"
+		if [ -n "$ft_bind" ] && command -v curl >/dev/null 2>&1; then
+			fast_meta="$(curl -s --interface "$ft_bind" --max-time 4 "https://api.fast.com/netflix/speedtest/v2?https=true&token=${token}&urlCount=${count}" 2>/dev/null || true)"
 		fi
 		if [ -z "$fast_meta" ]; then
 			bind_arg=""
@@ -2280,7 +2595,8 @@ handle_system() {
 			lpd="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get transmission.@transmission[0].lpd_enabled || echo 1)"
 			utp="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get transmission.@transmission[0].utp_enabled || echo true)"
 			p_torrent="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get transmission.@transmission[0].peer_limit_per_torrent || echo 250)"
-			printf '{"installed":true,"port_forwarding_enabled":"%s","encryption":"%s","lpd_enabled":"%s","utp_enabled":"%s","peer_limit_per_torrent":"%s"}\n' "$port_fwd" "$enc" "$lpd" "$utp" "$p_torrent"
+			printf '{"installed":true,"port_forwarding_enabled":"%s","encryption":"%s","lpd_enabled":"%s","utp_enabled":"%s","peer_limit_per_torrent":"%s"}\n' \
+				"$(json_escape "$port_fwd")" "$(json_escape "$enc")" "$(json_escape "$lpd")" "$(json_escape "$utp")" "$(json_escape "$p_torrent")"
 		fi
 		;;
 	safe-storage-reboot)

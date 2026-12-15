@@ -10,6 +10,8 @@ const storageWolMethods = {
 		const f = this.feature('ksmbd') || {};
 		const installed = !!f.installed;
 		const active = !!f.active;
+		const canInstall = (f.installable !== false);
+		self._ksmbdRunning = active;
 
 		let statusText = _t('OPCIONAL');
 		let pillClass = 'standby';
@@ -55,8 +57,10 @@ const storageWolMethods = {
 			(!installed) ? E('button', {
 				id: 'ex-ksmbd-install-btn',
 				class: 'ex-mini-button',
+				disabled: !canInstall ? true : null,
+				title: (!canInstall && f.reason) ? _t(f.reason) : null,
 				style: 'background:rgba(16,185,129,0.18); color:#34d399; border:1px solid rgba(16,185,129,0.4); font-weight:750;',
-				click: function() { self.installFeature('ksmbd'); }
+				click: function() { if (canInstall) self.installFeature('ksmbd'); }
 			}, [_t('📦 Instalar KSMBD (Servidor USB)')]) : '',
 			E('button', {
 				class: 'ex-mini-button',
@@ -72,7 +76,7 @@ const storageWolMethods = {
 					const cmd = self._ksmbdRunning ? 'pause' : 'start';
 					if (btn) btn.disabled = true;
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', cmd]).then(function(r) {
-						if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao controlar servidor KSMBD'));
+						if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao controlar servidor KSMBD'));
 						ui.addNotification(null, E('p', {}, [cmd === 'start' ? _t('Servidor KSMBD iniciado.') : _t('Servidor KSMBD pausado.')]));
 						self.refreshKsmbdCardSummary();
 					}).catch(function(err) {
@@ -117,83 +121,109 @@ const storageWolMethods = {
 		return cardEl;
 	},
 
-	refreshKsmbdCardSummary: function() {
+	_applyKsmbdCardSummary: function(st) {
 		const self = this;
+		st = st || {};
+		self._ksmbdLastStatus = st;
+		self._ksmbdRunning = !!st.running;
+
+		const pill = document.getElementById('ex-ksmbd-pill');
+		if (pill) {
+			if (st.running) {
+				pill.className = 'ex-pill online';
+				pill.textContent = _t('ATIVO (SMB 3.1.1)');
+			} else if (st.installed) {
+				pill.className = 'ex-pill standby';
+				pill.textContent = _t('PAUSADO');
+			} else {
+				pill.className = 'ex-pill standby';
+				pill.textContent = _t('OPCIONAL');
+			}
+		}
+
+		const engEl = document.getElementById('ex-ksmbd-engine-state');
+		if (engEl) {
+			engEl.textContent = st.running ? _t('🟢 Em Execução (Kernel)') : (st.installed ? _t('⏸️ Em Espera') : _t('📦 Opcional (Pronto p/ Instalar)'));
+		}
+
+		const instBtn = document.getElementById('ex-ksmbd-install-btn');
+		if (instBtn) {
+			instBtn.style.display = st.installed ? 'none' : '';
+		}
+
+		const disks = Array.isArray(st.disks) ? st.disks : [];
+		const mountedCount = disks.filter(function(d) { return !!d.mounted; }).length;
+		const dEl = document.getElementById('ex-ksmbd-disks-count');
+		if (dEl) {
+			dEl.textContent = disks.length > 0
+				? _t('%s de %s unidade(s) montada(s)').replace('%s', mountedCount).replace('%s', disks.length)
+				: _t('Nenhum disco USB conectado');
+		}
+
+		const pathEl = document.getElementById('ex-ksmbd-share-path');
+		if (pathEl && st.lan_ip) {
+			pathEl.textContent = '\\\\' + st.lan_ip;
+		}
+
+		const zEl = document.getElementById('ex-ksmbd-net-zones');
+		if (zEl && st.interfaces) {
+			const zones = [];
+			if (st.interfaces.lan !== false) zones.push('🏠 LAN');
+			if (st.interfaces.guest) zones.push(_t('👥 Guest'));
+			if (st.interfaces.iot) zones.push('💡 IoT');
+			if (st.interfaces.wan) zones.push('🌐 WAN (445)');
+			zEl.textContent = zones.length ? zones.join(' • ') : _t('🏠 LAN Principal');
+		}
+
+		const qBtn = document.getElementById('ex-ksmbd-quick-toggle-btn');
+		if (qBtn) {
+			qBtn.textContent = st.running ? _t('⏸️ Pausar Servidor') : _t('▶️ Iniciar Servidor');
+		}
+	},
+
+	refreshKsmbdCardSummary: function(preloadedStatus) {
+		const self = this;
+		if (preloadedStatus && typeof preloadedStatus === 'object') {
+			self._applyKsmbdCardSummary(preloadedStatus);
+			return Promise.resolve(preloadedStatus);
+		}
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-status']).then(function(r) {
 			let st = {};
 			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			self._ksmbdLastStatus = st;
-			self._ksmbdRunning = !!st.running;
-
-			const pill = document.getElementById('ex-ksmbd-pill');
-			if (pill) {
-				if (st.running) {
-					pill.className = 'ex-pill online';
-					pill.textContent = _t('ATIVO (SMB 3.1.1)');
-				} else if (st.installed) {
-					pill.className = 'ex-pill standby';
-					pill.textContent = _t('PAUSADO');
-				} else {
-					pill.className = 'ex-pill standby';
-					pill.textContent = _t('OPCIONAL');
-				}
-			}
-
-			const engEl = document.getElementById('ex-ksmbd-engine-state');
-			if (engEl) {
-				engEl.textContent = st.running ? _t('🟢 Em Execução (Kernel)') : (st.installed ? _t('⏸️ Em Espera') : _t('📦 Opcional (Pronto p/ Instalar)'));
-			}
-
-			const instBtn = document.getElementById('ex-ksmbd-install-btn');
-			if (instBtn) {
-				instBtn.style.display = st.installed ? 'none' : '';
-			}
-
-			const disks = Array.isArray(st.disks) ? st.disks : [];
-			const mountedCount = disks.filter(function(d) { return !!d.mounted; }).length;
-			const dEl = document.getElementById('ex-ksmbd-disks-count');
-			if (dEl) {
-				dEl.textContent = disks.length > 0
-					? _t('%s de %s unidade(s) montada(s)').replace('%s', mountedCount).replace('%s', disks.length)
-					: _t('Nenhum disco USB conectado');
-			}
-
-			const pathEl = document.getElementById('ex-ksmbd-share-path');
-			if (pathEl && st.lan_ip) {
-				pathEl.textContent = '\\\\' + st.lan_ip;
-			}
-
-			const zEl = document.getElementById('ex-ksmbd-net-zones');
-			if (zEl && st.interfaces) {
-				const zones = [];
-				if (st.interfaces.lan !== false) zones.push('🏠 LAN');
-				if (st.interfaces.guest) zones.push(_t('👥 Guest'));
-				if (st.interfaces.iot) zones.push('💡 IoT');
-				if (st.interfaces.wan) zones.push('🌐 WAN (445)');
-				zEl.textContent = zones.length ? zones.join(' • ') : _t('🏠 LAN Principal');
-			}
-
-			const qBtn = document.getElementById('ex-ksmbd-quick-toggle-btn');
-			if (qBtn) {
-				qBtn.textContent = st.running ? _t('⏸️ Pausar Servidor') : _t('▶️ Iniciar Servidor');
-			}
+			self._applyKsmbdCardSummary(st);
 		}).catch(function() {});
 	},
 
 	openKsmbdFormatConfirmModal: function(disk) {
 		const self = this;
+		const rawCaps = (self._ksmbdLastStatus && self._ksmbdLastStatus.mkfs_caps) || {};
+		const caps = {
+			exfat: rawCaps.exfat !== false,
+			ext4: rawCaps.ext4 !== false,
+			vfat: rawCaps.vfat !== false
+		};
+		const defaultFs = caps.exfat ? 'exfat' : (caps.ext4 ? 'ext4' : (caps.vfat ? 'vfat' : 'ext4'));
 		const fsSelect = E('select', { class: 'cbi-input-select', style: 'width:100%;' }, [
-			E('option', { value: 'exfat' }, [_t('exFAT (Recomendado — Windows, macOS, Linux, arquivos > 4 GB)')]),
-			E('option', { value: 'ext4' }, [_t('EXT4 (Máxima Performance Nativa Linux / OpenWrt)')]),
-			E('option', { value: 'vfat' }, [_t('FAT32 (Compatibilidade Universal / Smart TVs Antigas — limite 4 GB/arq)')])
+			E('option', { value: 'exfat', disabled: !caps.exfat ? true : null }, [_t('exFAT (Recomendado — Windows, macOS, Linux, arquivos > 4 GB)')]),
+			E('option', { value: 'ext4', disabled: !caps.ext4 ? true : null }, [_t('EXT4 (Máxima Performance Nativa Linux / OpenWrt)')]),
+			E('option', { value: 'vfat', disabled: !caps.vfat ? true : null }, [_t('FAT32 (Compatibilidade Universal / Smart TVs Antigas — limite 4 GB/arq)')])
 		]);
+		fsSelect.value = defaultFs;
+		const initLabel = (disk.label && disk.label !== disk.name) ? disk.label : 'ARK_USB';
 		const labelInput = E('input', {
 			type: 'text',
 			class: 'cbi-input-text',
-			value: (disk.label && disk.label !== disk.name) ? disk.label : 'ARK_USB',
-			maxlength: 16,
+			value: defaultFs === 'vfat' ? String(initLabel).toUpperCase().slice(0, 11) : initLabel,
+			maxlength: defaultFs === 'vfat' ? 11 : 16,
 			placeholder: _t('ex: ARK_USB')
 		});
+		const syncLabelLimit = function() {
+			const isVfat = (fsSelect.value === 'vfat');
+			labelInput.maxLength = isVfat ? 11 : 16;
+			if (isVfat && labelInput.value) {
+				labelInput.value = String(labelInput.value).toUpperCase().slice(0, 11);
+			}
+		};
 		const confirmInput = E('input', {
 			type: 'text',
 			class: 'cbi-input-text',
@@ -217,20 +247,28 @@ const storageWolMethods = {
 			return v === 'SIM' || v === 'YES' || v === 'SI' || v === 'SÍ';
 		};
 
+		const isFsSupported = function() {
+			const v = fsSelect.value || defaultFs;
+			return caps[v] !== false;
+		};
+
 		const formatBtn = E('button', {
 			class: 'btn cbi-button cbi-button-negative',
 			disabled: true,
 			click: function() {
-				if (!isConfirmTyped() || !formatToken || formatting) return;
+				if (!isConfirmTyped() || !formatToken || formatting || !isFsSupported()) return;
 				const usedToken = formatToken;
 				formatToken = '';
 				formatting = true;
 				formatBtn.disabled = true;
 				formatBtn.textContent = _t('Formatando unidade…');
-				const args = ['ksmbd-disk-action', 'format', disk.device, fsSelect.value, labelInput.value.trim() || 'ARK_USB', usedToken];
+				const chosenFs = fsSelect.value || defaultFs;
+				let chosenLabel = labelInput.value.trim() || 'ARK_USB';
+				if (chosenFs === 'vfat') chosenLabel = chosenLabel.toUpperCase().slice(0, 11) || 'ARK_USB';
+				const args = ['ksmbd-disk-action', 'format', disk.device, chosenFs, chosenLabel, usedToken];
 				fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
-					if (r.code) throw new Error(r.stderr || _t('Falha ao formatar unidade'));
-					ui.addNotification(null, E('p', {}, [_t('Unidade %s formatada com sucesso em %s!').replace('%s', disk.device).replace('%s', fsSelect.value.toUpperCase())]));
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao formatar unidade'));
+					ui.addNotification(null, E('p', {}, [_t('Unidade %s formatada com sucesso em %s!').replace('%s', disk.device).replace('%s', chosenFs.toUpperCase())]));
 					self.openKsmbdModal();
 				}).catch(function(e) {
 					formatting = false;
@@ -245,7 +283,7 @@ const storageWolMethods = {
 				formatBtn.disabled = true;
 				return;
 			}
-			const ready = (isConfirmTyped() && !!formatToken);
+			const ready = (isConfirmTyped() && !!formatToken && isFsSupported());
 			formatBtn.disabled = !ready;
 			if (tokenLoading) {
 				formatBtn.textContent = _t('Preparando token…');
@@ -270,7 +308,7 @@ const storageWolMethods = {
 			syncFormatBtn();
 			return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'format-prepare', disk.device]).then(function(r) {
 				if (seq !== tokenReqSeq) return;
-				if (r && r.code) throw new Error(r.stderr || _t('Falha ao preparar token de formatação'));
+				if (r && r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao preparar token de formatação'));
 				let parsed = {};
 				try {
 					parsed = JSON.parse((r && r.stdout) || '{}');
@@ -294,6 +332,10 @@ const storageWolMethods = {
 			});
 		};
 
+		fsSelect.addEventListener('change', function() {
+			syncLabelLimit();
+			syncFormatBtn();
+		});
 		confirmInput.addEventListener('input', syncFormatBtn);
 		requestFormatToken();
 
@@ -368,11 +410,12 @@ const storageWolMethods = {
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-status']).then(function(r) {
 			let st = {};
 			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			self._ksmbdLastStatus = st;
-			self.refreshKsmbdCardSummary();
+			self._applyKsmbdCardSummary(st);
 
 			const isInst = !!st.installed;
 			const isRun = !!st.running;
+			const featKsmbd = (typeof self.feature === 'function' ? self.feature('ksmbd') : null) || {};
+			const canInstall = (featKsmbd.installable !== false);
 			const lanIp = st.lan_ip || '192.168.1.1';
 			const disks = Array.isArray(st.disks) ? st.disks : [];
 			const users = Array.isArray(st.users) ? st.users : [];
@@ -388,13 +431,16 @@ const storageWolMethods = {
 						E('strong', { style: 'font-size:0.95rem; color:#f8fafc;' }, [_t('Pacote ksmbd-server ainda não instalado na Flash')])
 					]),
 					E('small', { class: 'ex-muted', style: 'display:block; line-height:1.4;' }, [
-						_t('Toda a interface web, usuários SMB, permissões e regras de rede já estão prontos abaixo! Você pode pré-configurar tudo agora e instalar o motor KSMBD com 1 clique quando desejar.')
+						(!canInstall && featKsmbd.reason) ? _t(featKsmbd.reason) : _t('Toda a interface web, usuários SMB, permissões e regras de rede já estão prontos abaixo! Você pode pré-configurar tudo agora e instalar o motor KSMBD com 1 clique quando desejar.')
 					])
 				]),
 				E('button', {
 					class: 'btn cbi-button cbi-button-positive',
+					disabled: !canInstall ? true : null,
+					title: (!canInstall && featKsmbd.reason) ? _t(featKsmbd.reason) : null,
 					style: 'font-weight:750;',
 					click: function() {
+						if (!canInstall) return;
 						closeModal();
 						self.installFeature('ksmbd');
 					}
@@ -419,8 +465,10 @@ const storageWolMethods = {
 					E('div', { style: 'display:flex; flex-wrap:wrap; gap:6px;' }, [
 						E('button', {
 							class: 'ex-mini-button',
+							disabled: !isInst ? true : null,
 							style: 'background:rgba(16,185,129,0.18); color:#34d399; border:1px solid rgba(16,185,129,0.35); font-weight:700;',
 							click: function() {
+								if (!isInst) return;
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', 'start'])
 									.then(checkControlResult)
 									.then(function() {
@@ -434,7 +482,9 @@ const storageWolMethods = {
 						}, [_t('▶️ Iniciar / Ativar')]),
 						E('button', {
 							class: 'ex-mini-button',
+							disabled: !isInst ? true : null,
 							click: function() {
+								if (!isInst) return;
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', 'restart'])
 									.then(checkControlResult)
 									.then(function() {
@@ -448,7 +498,9 @@ const storageWolMethods = {
 						}, [_t('🔄 Reiniciar')]),
 						E('button', {
 							class: 'ex-mini-button',
+							disabled: !isInst ? true : null,
 							click: function() {
+								if (!isInst) return;
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', 'pause'])
 									.then(checkControlResult)
 									.then(function() {
@@ -462,8 +514,10 @@ const storageWolMethods = {
 						}, [_t('⏸️ Pausar')]),
 						E('button', {
 							class: 'ex-mini-button',
+							disabled: !isInst ? true : null,
 							style: 'background:rgba(239,68,68,0.15); color:#f87171; border:1px solid rgba(239,68,68,0.3);',
 							click: function() {
+								if (!isInst) return;
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', 'disable'])
 									.then(checkControlResult)
 									.then(function() {
@@ -496,7 +550,7 @@ const storageWolMethods = {
 								const desired = desiredBool ? 'keepalive_on' : 'keepalive_off';
 								el.disabled = true;
 								return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', desired]).then(function(r) {
-									if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao alterar keepalive do disco'));
+									if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao alterar keepalive do disco'));
 									ui.addNotification(null, E('p', {}, [desired === 'keepalive_on' ? _t('Keepalive de HD externo ativado.') : _t('Keepalive de HD externo desativado.')]));
 								}).catch(function(err) {
 									el.checked = !desiredBool;
@@ -541,7 +595,7 @@ const storageWolMethods = {
 								ev.currentTarget.disabled = true;
 								ev.currentTarget.textContent = _t('Ejetando…');
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'umount', d.device]).then(function(res) {
-									if (res.code) throw new Error(res.stderr || _t('Falha ao ejetar'));
+									if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao ejetar'));
 									ui.addNotification(null, E('p', {}, [_t('Unidade %s ejetada com segurança.').replace('%s', d.device)]));
 									self.openKsmbdModal();
 								}).catch(function(err) {
@@ -556,7 +610,7 @@ const storageWolMethods = {
 								ev.currentTarget.disabled = true;
 								ev.currentTarget.textContent = _t('Montando…');
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'mount', d.device]).then(function(res) {
-									if (res.code) throw new Error(res.stderr || _t('Falha ao montar'));
+									if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao montar'));
 									ui.addNotification(null, E('p', {}, [_t('Unidade %s montada e compartilhada!').replace('%s', d.device)]));
 									self.openKsmbdModal();
 								}).catch(function(err) {
@@ -574,7 +628,7 @@ const storageWolMethods = {
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'benchmark', d.device]).then(function(res) {
 									btn.disabled = false;
 									btn.textContent = _t('🚀 Benchmark de Velocidade');
-									if (res.code) throw new Error(res.stderr || _t('Falha no benchmark'));
+									if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha no benchmark'));
 									let bm = {};
 									try { bm = JSON.parse(res.stdout || '{}'); } catch(e) {}
 									benchResultEl.style.display = 'block';
@@ -595,11 +649,11 @@ const storageWolMethods = {
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'checkfs', d.device]).then(function(res) {
 									btn.disabled = false;
 									btn.textContent = _t('🩺 Verificar / Reparar (FSCK)');
-									if (res.code) throw new Error(res.stderr || _t('Falha no FSCK'));
+									if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha no FSCK'));
 									let ck = {};
 									try { ck = JSON.parse(res.stdout || '{}'); } catch(e) {}
 									benchResultEl.style.display = 'block';
-									benchResultEl.textContent = _t('🩺 Diagnóstico FSCK: %s').replace('%s', ck.output || _t('Verificação concluída sem erros.'));
+									benchResultEl.textContent = _t('🩺 Diagnóstico FSCK: %s').replace('%s', ck.output ? _t(ck.output) : _t('Verificação concluída sem erros.'));
 								}).catch(function(err) {
 									btn.disabled = false;
 									btn.textContent = _t('🩺 Verificar / Reparar (FSCK)');
@@ -628,7 +682,7 @@ const storageWolMethods = {
 							const btn = ev && ev.currentTarget;
 							if (btn) btn.disabled = true;
 							return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'sync_shares']).then(function(r) {
-								if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao sincronizar compartilhamentos /mnt'));
+								if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao sincronizar compartilhamentos /mnt'));
 								self.openKsmbdModal();
 							}).catch(function(err) {
 								ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');
@@ -691,6 +745,7 @@ const storageWolMethods = {
 								ui.addNotification(null, E('p', {}, [desired ? _t('Acesso KSMBD na rede %s ativado.').replace('%s', z.title) : _t('Acesso KSMBD na rede %s bloqueado.').replace('%s', z.title)]));
 								self.openKsmbdModal();
 							}).catch(function(err) {
+								input.checked = !desired;
 								ui.addNotification(null, E('p', {}, [err.message || String(err)]), 'danger');
 								self.openKsmbdModal();
 							});
@@ -720,10 +775,8 @@ const storageWolMethods = {
 			// 5. SMB Users, Permissions & Global Settings
 			const wgInput = E('input', { type: 'text', class: 'cbi-input-text', value: st.workgroup || 'WORKGROUP', maxlength: 32 });
 			const descInput = E('input', { type: 'text', class: 'cbi-input-text', value: st.description || 'ARK Router SMB Server', maxlength: 64 });
-			const guestChk = E('input', { type: 'checkbox', checked: st.guest_ok !== false ? '' : null });
-			guestChk.checked = (st.guest_ok !== false);
-			const smbv1Chk = E('input', { type: 'checkbox', checked: st.smbv1_legacy ? '' : null });
-			smbv1Chk.checked = !!st.smbv1_legacy;
+			const guestChk = E('input', { type: 'checkbox', checked: st.guest_ok ? '' : null });
+			guestChk.checked = !!st.guest_ok;
 
 			const newUserInput = E('input', { type: 'text', class: 'cbi-input-text', placeholder: _t('ex: admin_usb ou familia'), maxlength: 32 });
 			const newPassInput = E('input', { type: 'password', class: 'cbi-input-text', placeholder: _t('Senha exclusiva do SMB'), maxlength: 64 });
@@ -781,7 +834,9 @@ const storageWolMethods = {
 			}) : [
 				E('tr', {}, [
 					E('td', { colspan: 3, class: 'ex-muted', style: 'text-align:center; padding:10px;' }, [
-						_t('Nenhuma conta com senha cadastrada (Acesso Convidado / Guest ativo na LAN).')
+						st.guest_ok
+							? _t('Nenhuma conta com senha cadastrada (Acesso Convidado / Guest ativo na LAN).')
+							: _t('Nenhuma conta cadastrada e acesso convidado desativado — cadastre um usuário ou habilite Guest.')
 					])
 				])
 			];
@@ -826,8 +881,8 @@ const storageWolMethods = {
 								ui.addNotification(null, E('p', {}, [_t('Informe o nome de usuário e a senha SMB.')]), 'warning');
 								return;
 							}
-							fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-user-action', 'add', u, p, newPermSelect.value]).then(function(res) {
-								if (res.code) throw new Error(res.stderr || _t('Falha ao salvar usuário SMB'));
+							fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-user-action', 'add', u, '-', newPermSelect.value], { ARK_KSMBD_PASS: p }).then(function(res) {
+								if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao salvar usuário SMB'));
 								ui.addNotification(null, E('p', {}, [_t('Usuário SMB %s salvo com sucesso!').replace('%s', u)]));
 								self.openKsmbdModal();
 							}).catch(function(err) {
@@ -846,10 +901,6 @@ const storageWolMethods = {
 						guestChk,
 						E('span', {}, [_t('Permitir Acesso Convidado (Guest sem senha na LAN)')])
 					]),
-					E('label', { style: 'display:flex; align-items:center; gap:8px; font-size:0.84rem; cursor:pointer;' }, [
-						smbv1Chk,
-						E('span', {}, [_t('Compatibilidade SMBv1 Legado (TV Box / PS2 / Impressoras antigas)')])
-					]),
 					E('button', {
 						class: 'ex-mini-button',
 						style: 'font-weight:700;',
@@ -859,9 +910,9 @@ const storageWolMethods = {
 								wgInput.value.trim() || 'WORKGROUP',
 								descInput.value.trim() || 'ARK Router SMB Server',
 								guestChk.checked ? '1' : '0',
-								smbv1Chk.checked ? '1' : '0'
+								'0'
 							]).then(function(res) {
-								if (res.code) throw new Error(res.stderr || _t('Falha ao salvar configuração KSMBD'));
+								if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao salvar configuração KSMBD'));
 								ui.addNotification(null, E('p', {}, [_t('Configurações globais do KSMBD salvas com sucesso!')]));
 								self.openKsmbdModal();
 							}).catch(function(err) {
@@ -916,6 +967,7 @@ const storageWolMethods = {
 		const self = this;
 		const f = this.feature('wol') || {};
 		const installed = !!f.installed;
+		const canInstall = (f.installable !== false);
 
 		const pillEl = E('span', { id: 'ex-wol-pill', class: 'ex-pill ' + (installed && f.active ? 'online' : 'standby') }, [
 			installed ? (f.active ? _t('PRONTO (ETHERWAKE)') : _t('PAUSADO')) : _t('OPCIONAL')
@@ -954,8 +1006,10 @@ const storageWolMethods = {
 			(!installed) ? E('button', {
 				id: 'ex-wol-install-btn',
 				class: 'ex-mini-button',
+				disabled: !canInstall ? true : null,
+				title: (!canInstall && f.reason) ? _t(f.reason) : null,
 				style: 'background:rgba(16,185,129,0.18); color:#34d399; border:1px solid rgba(16,185,129,0.4); font-weight:750;',
-				click: function() { self.installFeature('wol'); }
+				click: function() { if (canInstall) self.installFeature('wol'); }
 			}, [_t('📦 Instalar Wake-on-LAN (etherwake)')]) : '',
 			E('button', {
 				class: 'ex-mini-button',
@@ -998,62 +1052,72 @@ const storageWolMethods = {
 		return cardEl;
 	},
 
-	refreshWolCardSummary: function() {
+	_applyWolCardSummary: function(st) {
 		const self = this;
+		st = st || {};
+		self._wolLastStatus = st;
+		const devs = Array.isArray(st.devices) ? st.devices : [];
+		const favs = devs.filter(function(d) { return !!d.favorite; });
+
+		const pill = document.getElementById('ex-wol-pill');
+		if (pill) {
+			const active = !!(typeof self.feature === 'function' && (self.feature('wol') || {}).active);
+			pill.className = 'ex-pill ' + (st.installed && active ? 'online' : 'standby');
+			pill.textContent = st.installed ? (active ? _t('PRONTO (ETHERWAKE)') : _t('PAUSADO')) : _t('OPCIONAL');
+		}
+		const eng = document.getElementById('ex-wol-engine-state');
+		if (eng) {
+			eng.textContent = st.installed ? '⚡ etherwake (L2 0x0842)' : _t('📦 Opcional (~30 KB)');
+		}
+		const instBtn = document.getElementById('ex-wol-install-btn');
+		if (instBtn) {
+			instBtn.style.display = st.installed ? 'none' : '';
+		}
+		const ifEl = document.getElementById('ex-wol-lan-iface');
+		if (ifEl && st.lan_iface) {
+			ifEl.textContent = st.lan_iface;
+		}
+		const hEl = document.getElementById('ex-wol-hosts-count');
+		if (hEl) {
+			hEl.textContent = _t('%s aparelho(s) na LAN').replace('%s', devs.length);
+		}
+		const fEl = document.getElementById('ex-wol-favs-count');
+		if (fEl) {
+			fEl.textContent = _t('%s favorito(s)').replace('%s', favs.length);
+		}
+
+		const strip = document.getElementById('ex-wol-quick-strip');
+		if (strip) {
+			if (favs.length > 0) {
+				strip.style.display = 'flex';
+				strip.style.flexWrap = 'wrap';
+				strip.style.gap = '8px';
+				strip.replaceChildren.apply(strip, favs.map(function(fv) {
+					return E('button', {
+						class: 'ex-mini-button',
+						style: 'background:rgba(56,189,248,0.12); color:#38bdf8; border:1px solid rgba(56,189,248,0.3); font-weight:700;',
+						title: _t('Disparar Magic Packet para %s').replace('%s', fv.mac),
+						click: function() {
+							self.triggerWolWake(fv.mac, fv.name, fv.iface || st.lan_iface || 'br-lan');
+						}
+					}, [_t('⚡ Acordar %s (%s)').replace('%s', fv.name).replace('%s', fv.mac)]);
+				}));
+			} else {
+				strip.style.display = 'none';
+			}
+		}
+	},
+
+	refreshWolCardSummary: function(preloadedStatus) {
+		const self = this;
+		if (preloadedStatus && typeof preloadedStatus === 'object') {
+			self._applyWolCardSummary(preloadedStatus);
+			return Promise.resolve(preloadedStatus);
+		}
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-status']).then(function(r) {
 			let st = {};
 			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			self._wolLastStatus = st;
-			const devs = Array.isArray(st.devices) ? st.devices : [];
-			const favs = devs.filter(function(d) { return !!d.favorite; });
-
-			const pill = document.getElementById('ex-wol-pill');
-			if (pill) {
-				const active = !!(self.feature('wol') || {}).active;
-				pill.className = 'ex-pill ' + (st.installed && active ? 'online' : 'standby');
-				pill.textContent = st.installed ? (active ? _t('PRONTO (ETHERWAKE)') : _t('PAUSADO')) : _t('OPCIONAL');
-			}
-			const eng = document.getElementById('ex-wol-engine-state');
-			if (eng) {
-				eng.textContent = st.installed ? '⚡ etherwake (L2 0x0842)' : _t('📦 Opcional (~30 KB)');
-			}
-			const instBtn = document.getElementById('ex-wol-install-btn');
-			if (instBtn) {
-				instBtn.style.display = st.installed ? 'none' : '';
-			}
-			const ifEl = document.getElementById('ex-wol-lan-iface');
-			if (ifEl && st.lan_iface) {
-				ifEl.textContent = st.lan_iface;
-			}
-			const hEl = document.getElementById('ex-wol-hosts-count');
-			if (hEl) {
-				hEl.textContent = _t('%s aparelho(s) na LAN').replace('%s', devs.length);
-			}
-			const fEl = document.getElementById('ex-wol-favs-count');
-			if (fEl) {
-				fEl.textContent = _t('%s favorito(s)').replace('%s', favs.length);
-			}
-
-			const strip = document.getElementById('ex-wol-quick-strip');
-			if (strip) {
-				if (favs.length > 0) {
-					strip.style.display = 'flex';
-					strip.style.flexWrap = 'wrap';
-					strip.style.gap = '8px';
-					strip.replaceChildren.apply(strip, favs.map(function(fv) {
-						return E('button', {
-							class: 'ex-mini-button',
-							style: 'background:rgba(56,189,248,0.12); color:#38bdf8; border:1px solid rgba(56,189,248,0.3); font-weight:700;',
-							title: _t('Disparar Magic Packet para %s').replace('%s', fv.mac),
-							click: function() {
-								self.triggerWolWake(fv.mac, fv.name, fv.iface || st.lan_iface || 'br-lan');
-							}
-						}, [_t('⚡ Acordar %s (%s)').replace('%s', fv.name).replace('%s', fv.mac)]);
-					}));
-				} else {
-					strip.style.display = 'none';
-				}
-			}
+			self._applyWolCardSummary(st);
 		}).catch(function() {});
 	},
 
@@ -1066,7 +1130,7 @@ const storageWolMethods = {
 			btnEl.textContent = _t('⚡ Enviando…');
 		}
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-wake', mac, iface || 'br-lan']).then(function(r) {
-			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao enviar Magic Packet'));
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao enviar Magic Packet'));
 			if (btnEl) {
 				btnEl.disabled = false;
 				btnEl.textContent = _t('✅ Pacote Enviado!');
@@ -1091,10 +1155,11 @@ const storageWolMethods = {
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-status']).then(function(r) {
 			let st = {};
 			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			self._wolLastStatus = st;
-			self.refreshWolCardSummary();
+			self._applyWolCardSummary(st);
 
 			const isInst = !!st.installed;
+			const featWol = (typeof self.feature === 'function' ? self.feature('wol') : null) || {};
+			const canInstall = (featWol.installable !== false);
 			const lanIface = st.lan_iface || 'br-lan';
 			const devs = Array.isArray(st.devices) ? st.devices : [];
 
@@ -1114,13 +1179,16 @@ const storageWolMethods = {
 						E('strong', { style: 'font-size:0.95rem; color:#f8fafc;' }, [_t('Utilitário etherwake ainda não instalado')])
 					]),
 					E('small', { class: 'ex-muted', style: 'display:block; line-height:1.4;' }, [
-						_t('A lista de dispositivos da sua rede e o cadastro de PCs favoritos já estão prontos abaixo! Instale o pacote ultraleve etherwake com 1 clique para disparar pacotes mágicos físicos na camada 2.')
+						(!canInstall && featWol.reason) ? _t(featWol.reason) : _t('A lista de dispositivos da sua rede e o cadastro de PCs favoritos já estão prontos abaixo! Instale o pacote ultraleve etherwake com 1 clique para disparar pacotes mágicos físicos na camada 2.')
 					])
 				]),
 				E('button', {
 					class: 'btn cbi-button cbi-button-positive',
+					disabled: !canInstall ? true : null,
+					title: (!canInstall && featWol.reason) ? _t(featWol.reason) : null,
 					style: 'font-weight:750;',
 					click: function() {
+						if (!canInstall) return;
 						closeModal();
 						self.installFeature('wol');
 					}
@@ -1171,7 +1239,7 @@ const storageWolMethods = {
 								return;
 							}
 							fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-target-save', m, n, '', ifc]).then(function(res) {
-								if (res.code) throw new Error(res.stderr || _t('Falha ao salvar favorito'));
+								if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao salvar favorito'));
 								ui.addNotification(null, E('p', {}, [_t('⭐ %s (%s) salvo nos favoritos do Wake-on-LAN!').replace('%s', n).replace('%s', m)]));
 								self.openWolModal();
 							}).catch(function(err) {
@@ -1236,7 +1304,7 @@ const storageWolMethods = {
 									? ['wol-target-delete', d.mac]
 									: ['wol-target-save', d.mac, d.name || _t('PC LAN'), d.ip || '', d.iface || lanIface];
 								return fs.exec('/usr/sbin/equipe-dashboard-control', cmd).then(function(r) {
-									if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao atualizar favorito WoL'));
+									if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao atualizar favorito WoL'));
 									self.openWolModal();
 								}).catch(function(err) {
 									ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');

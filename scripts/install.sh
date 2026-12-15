@@ -12,6 +12,9 @@ FULL_MIN_RAM_KB="${ARK_ROUTER_FULL_MIN_RAM_KB:-480000}"
 FULL_MIN_OVERLAY_KB="${ARK_ROUTER_FULL_MIN_OVERLAY_KB:-35000}"
 LITE_MIN_OVERLAY_KB="${ARK_ROUTER_LITE_MIN_OVERLAY_KB:-3500}"
 LITE_WARN_OVERLAY_KB="${ARK_ROUTER_LITE_WARN_OVERLAY_KB:-6000}"
+AP_MIN_OVERLAY_KB="${ARK_ROUTER_AP_MIN_OVERLAY_KB:-1500}"
+AP_WARN_OVERLAY_KB="${ARK_ROUTER_AP_WARN_OVERLAY_KB:-2500}"
+UPGRADE_MIN_OVERLAY_KB="${ARK_ROUTER_UPGRADE_MIN_OVERLAY_KB:-650}"
 BASE_URL="${ARK_ROUTER_BASE_URL:-https://github.com/$REPO/releases/latest/download}"
 SOURCE_URL="${ARK_ROUTER_SOURCE_URL:-https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH}"
 
@@ -76,6 +79,11 @@ check_storage_safety() {
 	# If /overlay is not mounted or returns 0, df might be in a rootfs-only or ramfs environment (e.g. x86 full disk)
 	[ "$avail" -gt 0 ] || return 0
 
+	is_upgrade=0
+	if [ -f "$ARK_ROOT/usr/share/ark-router/VERSION" ] || { [ -n "${IPKG_INSTROOT:-}" ] && [ -f "${IPKG_INSTROOT}/usr/share/ark-router/VERSION" ]; }; then
+		is_upgrade=1
+	fi
+
 	case "$target" in
 		full)
 			if ! can_run_aarch64; then
@@ -83,26 +91,56 @@ check_storage_safety() {
 				echo "The Full profile contains pre-bundled 64-bit AArch64 binaries which cannot run on this CPU." >&2
 				echo "Recommend using the Lite profile instead: ARK_ROUTER_PROFILE=lite" >&2
 			fi
-			if [ "$avail" -lt "$FULL_MIN_OVERLAY_KB" ]; then
+			req_kb="$FULL_MIN_OVERLAY_KB"
+			[ "$is_upgrade" = 1 ] && req_kb="$UPGRADE_MIN_OVERLAY_KB"
+			if [ "$avail" -lt "$req_kb" ]; then
 				echo "ERROR: Insufficient /overlay space for Full profile." >&2
-				echo "Required: at least $((FULL_MIN_OVERLAY_KB / 1024)) MB free. Available: $((avail / 1024)) MB." >&2
+				if [ "$is_upgrade" = 1 ]; then
+					echo "Required for upgrade: at least ${req_kb} KB free. Available: ${avail} KB." >&2
+				else
+					echo "Required: at least $((FULL_MIN_OVERLAY_KB / 1024)) MB free. Available: $((avail / 1024)) MB." >&2
+				fi
 				echo "ARK Router Full includes heavy binaries (like speedtest-go and zerotier) which will exhaust your storage." >&2
 				echo "Please use the Lite profile instead: ARK_ROUTER_PROFILE=lite" >&2
 				return 1
 			fi
 			;;
 		lite)
-			if [ "$avail" -lt "$LITE_MIN_OVERLAY_KB" ]; then
+			req_kb="$LITE_MIN_OVERLAY_KB"
+			[ "$is_upgrade" = 1 ] && req_kb="$UPGRADE_MIN_OVERLAY_KB"
+			if [ "$avail" -lt "$req_kb" ]; then
 				echo "ERROR: Insufficient /overlay space for ARK Router Lite." >&2
-				echo "Required: at least $((LITE_MIN_OVERLAY_KB / 1024)) MB free. Available: $((avail / 1024)) MB." >&2
+				if [ "$is_upgrade" = 1 ]; then
+					echo "Required for upgrade: at least ${req_kb} KB free. Available: ${avail} KB." >&2
+				else
+					echo "Required: at least $((LITE_MIN_OVERLAY_KB / 1024)) MB free. Available: $((avail / 1024)) MB." >&2
+				fi
 				echo "Installing now would exhaust flash storage and risk corrupting LuCI and UCI settings." >&2
-				echo "Please remove unused packages or free up space before installing." >&2
+				echo "For Access Points / mesh satellites (16 MB flash), try ARK_ROUTER_PROFILE=ap (>= 1.5 MB free)." >&2
 				return 1
 			fi
-			if [ "$avail" -lt "$LITE_WARN_OVERLAY_KB" ]; then
+			if [ "$is_upgrade" = 0 ] && [ "$avail" -lt "$LITE_WARN_OVERLAY_KB" ]; then
 				echo "WARNING: Limited /overlay space detected ($((avail / 1024)) MB free)." >&2
 				echo "This is typical for 16MB SPI flash routers (e.g. Cudy WR3000, D-Link DGL-5500)." >&2
 				echo "ARK Router Lite will install (~1.8 MB), but avoid installing heavy optional packages afterwards." >&2
+			fi
+			;;
+		ap)
+			req_kb="$AP_MIN_OVERLAY_KB"
+			[ "$is_upgrade" = 1 ] && req_kb="$UPGRADE_MIN_OVERLAY_KB"
+			if [ "$avail" -lt "$req_kb" ]; then
+				echo "ERROR: Insufficient /overlay space for ARK Router AP." >&2
+				if [ "$is_upgrade" = 1 ]; then
+					echo "Required for upgrade/migration: at least ${req_kb} KB free. Available: ${avail} KB." >&2
+				else
+					echo "Required: at least ${AP_MIN_OVERLAY_KB} KB (~1.5 MB) free. Available: ${avail} KB." >&2
+				fi
+				echo "Installing now would exhaust flash storage and risk corrupting LuCI and UCI settings." >&2
+				return 1
+			fi
+			if [ "$is_upgrade" = 0 ] && [ "$avail" -lt "$AP_WARN_OVERLAY_KB" ]; then
+				echo "WARNING: Tight /overlay space for ARK Router AP (${avail} KB free)." >&2
+				echo "Avoid installing extra packages on 16 MB SPI flash satellites." >&2
 			fi
 			;;
 	esac
@@ -131,10 +169,12 @@ installed_profile() {
 	pm="$(manager)"
 	case "$pm" in
 		apk)
+			apk info -e luci-app-ark-router-ap >/dev/null 2>&1 && { echo ap; return 0; }
 			apk info -e luci-app-ark-router-full >/dev/null 2>&1 && { echo full; return 0; }
 			apk info -e luci-app-ark-router >/dev/null 2>&1 && { echo lite; return 0; }
 			;;
 		opkg)
+			opkg status luci-app-ark-router-ap 2>/dev/null | grep -q '^Status:.* installed' && { echo ap; return 0; }
 			opkg status luci-app-ark-router-full 2>/dev/null | grep -q '^Status:.* installed' && { echo full; return 0; }
 			opkg status luci-app-ark-router 2>/dev/null | grep -q '^Status:.* installed' && { echo lite; return 0; }
 			;;
@@ -189,16 +229,16 @@ is_qsdk_hybrid() {
 warn_qsdk_t7_preflight() {
 	is_qsdk_hybrid || return 0
 	if [ -f "$ARK_ROOT/ini/internal/QCN9224_i.ini" ] && grep -Eq '^[[:space:]]*dp_mlo_reo_rings_map[[:space:]]*=[[:space:]]*0x7' "$ARK_ROOT/ini/internal/QCN9224_i.ini" 2>/dev/null; then
-		echo "Aviso QSDK/T7: dp_mlo_reo_rings_map=0x7 detectado em /ini/internal/QCN9224_i.ini (recomendado =0 para prevenir panic MLO/Q6 no boot)." >&2
+		echo "QSDK/T7 warning: dp_mlo_reo_rings_map=0x7 detected in /ini/internal/QCN9224_i.ini (=0 recommended to prevent MLO/Q6 boot panic)." >&2
 	fi
 	if [ -f "$ARK_ROOT/etc/sysctl.conf" ] && ! grep -Eq '^[[:space:]]*kernel\.panic[[:space:]]*=[[:space:]]*0' "$ARK_ROOT/etc/sysctl.conf" 2>/dev/null; then
-		echo "Aviso QSDK/T7: kernel.panic=0 nao encontrado em /etc/sysctl.conf (recomendado para conter panics sem boot loop)." >&2
+		echo "QSDK/T7 warning: kernel.panic=0 not found in /etc/sysctl.conf (recommended to prevent boot loops on panic)." >&2
 	fi
 	if [ -x "$ARK_ROOT/etc/init.d/lighttpd" ] && ls "$ARK_ROOT"/etc/rc.d/S*lighttpd >/dev/null 2>&1; then
-		echo "Aviso QSDK/T7: lighttpd OEM habilitado nas portas 80/443; desative lighttpd/monitord antes de expor uhttpd na porta 80." >&2
+		echo "QSDK/T7 warning: OEM lighttpd is enabled on ports 80/443; disable lighttpd/monitord before exposing uhttpd on port 80." >&2
 	fi
 	if [ -x "$ARK_ROOT/etc/init.d/predator_dev" ] && ls "$ARK_ROOT"/etc/rc.d/S*predator_dev >/dev/null 2>&1; then
-		echo "Aviso QSDK/T7: predator_dev ativo (dual-boot failsafe <75s pode alternar slots A/B se ocorrer queda no boot)." >&2
+		echo "QSDK/T7 warning: predator_dev is active (dual-boot failsafe <75s may switch A/B slots if a boot crash occurs)." >&2
 	fi
 }
 
@@ -209,7 +249,7 @@ prepare_opkg_environment() {
 	info_dir="$ARK_ROOT/usr/lib/opkg/info"
 
 	# Heal broken 19.07-SNAPSHOT feeds on ARMv7 Qualcomm QSDK routers (e.g. Acer Predator Connect T7)
-	# Protecao ABI QSDK: mantem openwrt_base (Linux 4.14) comentado para impedir sobrescrita de libubox/libuci/wpad/uhttpd/procd.
+	# QSDK ABI protection: keep openwrt_base (Linux 4.14) commented out to prevent overwriting vendor core libs/daemons (libubox/libuci/wpad/uhttpd/procd).
 	if [ -f "$distfeeds" ] && grep -q "19.07-SNAPSHOT" "$distfeeds" 2>/dev/null; then
 		is_qsdk_armv7=0
 		case "$(cpu_arch)" in
@@ -270,6 +310,7 @@ ensure_ark_exec_perms() {
 		"$ARK_ROOT/usr/lib/ark/modules/"*.sh \
 		"$ARK_ROOT/usr/lib/sqm/"*.qos \
 		"$ARK_ROOT/etc/ppp/ip-up.d/"* \
+		"$ARK_ROOT/etc/odhcp6c.user.d/"* \
 		"$ARK_ROOT/usr/libexec/ark-"* \
 		"$ARK_ROOT/www/cgi-bin/ark-"* \
 		"$ARK_ROOT/etc/init.d/equipe-"* \
@@ -396,74 +437,248 @@ extract_and_install_package() {
 	return 0
 }
 
-can_download_https() {
-	# 1. Test wget (uclient-fetch or GNU wget)
-	if command -v wget >/dev/null 2>&1; then
-		err="$(wget --no-check-certificate -q -O /dev/null -T 2 https://127.0.0.1 2>&1 || true)"
-		case "$err" in
-			*"SSL support not available"*|*"not supported"*) ;;
-			*) return 0 ;;
-		esac
-	fi
-	# 2. Test curl
+has_ca_bundle() {
+	[ -s "$ARK_ROOT/etc/ssl/certs/ca-certificates.crt" ] && return 0
+	[ -s "$ARK_ROOT/etc/ssl/cert.pem" ] && return 0
+	for _ca_f in "$ARK_ROOT/etc/ssl/certs/"*.crt "$ARK_ROOT/etc/ssl/certs/"*.pem; do
+		[ -s "$_ca_f" ] && return 0
+	done
+	return 1
+}
+
+has_strict_tls_client() {
+	# 1. curl with HTTPS protocol support
 	if command -v curl >/dev/null 2>&1; then
 		if curl -V 2>/dev/null | grep -qi "https"; then
 			return 0
 		fi
 	fi
-	# 3. Test uclient-fetch directly
-	if command -v uclient-fetch >/dev/null 2>&1; then
-		err="$(uclient-fetch --no-check-certificate -q -O /dev/null -T 2 https://127.0.0.1 2>&1 || true)"
+	# 2. wget (uclient-fetch or GNU/BusyBox wget) tested WITHOUT --no-check-certificate
+	if command -v wget >/dev/null 2>&1; then
+		err="$(wget -T 2 -q -O /dev/null https://127.0.0.1 2>&1 || true)"
 		case "$err" in
-			*"SSL support not available"*|*"not supported"*) ;;
+			*"SSL support not available"*|*"not supported"*|*"not an http"*|*"failed to load"*|*"libustream"*) ;;
+			*) return 0 ;;
+		esac
+	fi
+	# 3. uclient-fetch directly tested WITHOUT --no-check-certificate
+	if command -v uclient-fetch >/dev/null 2>&1; then
+		err="$(uclient-fetch -T 2 -q -O /dev/null https://127.0.0.1 2>&1 || true)"
+		case "$err" in
+			*"SSL support not available"*|*"not supported"*|*"not an http"*|*"failed to load"*|*"libustream"*) ;;
 			*) return 0 ;;
 		esac
 	fi
 	return 1
 }
 
+can_download_https() {
+	has_ca_bundle || return 1
+	has_strict_tls_client
+}
+
+_parse_http_date_utc() {
+	awk '
+	BEGIN {
+		m["Jan"]="01"; m["Feb"]="02"; m["Mar"]="03"; m["Apr"]="04";
+		m["May"]="05"; m["Jun"]="06"; m["Jul"]="07"; m["Aug"]="08";
+		m["Sep"]="09"; m["Oct"]="10"; m["Nov"]="11"; m["Dec"]="12";
+	}
+	/^[[:space:]]*[Dd]ate:/ {
+		sub(/\r$/, "");
+		for (i = 2; i <= NF; i++) {
+			if ($i ~ /^[0-9][0-9]?$/ && (i + 3) <= NF && ($(i + 1) in m) && $(i + 2) ~ /^[0-9][0-9][0-9][0-9]$/ && $(i + 3) ~ /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/) {
+				printf "%04d-%s-%02d %s\n", $(i + 2) + 0, m[$(i + 1)], $i + 0, $(i + 3);
+				exit 0;
+			}
+		}
+	}'
+}
+
+_fetch_http_date_utc() {
+	hdr_out=""
+	for probe_url in "${ARK_ROUTER_HTTP_DATE_URL:-http://connectivitycheck.gstatic.com/generate_204}" "http://captive.apple.com/hotspot-detect.html"; do
+		[ -n "$probe_url" ] || continue
+		if command -v curl >/dev/null 2>&1; then
+			hdr_out="$(curl -sI -m 4 "$probe_url" 2>/dev/null || true)"
+		elif command -v wget >/dev/null 2>&1 && wget --help 2>&1 | grep -q -- '-S'; then
+			hdr_out="$(wget -S -T 4 -q -O /dev/null "$probe_url" 2>&1 || true)"
+		elif command -v nc >/dev/null 2>&1; then
+			host_part="${probe_url#http://}"
+			path_part="/${host_part#*/}"
+			host_only="${host_part%%/*}"
+			[ "$path_part" = "/$host_part" ] && path_part="/"
+			hdr_out="$(printf 'HEAD %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n' "$path_part" "$host_only" | nc -w 3 "$host_only" 80 2>/dev/null || true)"
+		fi
+		parsed_dt="$(printf '%s\n' "$hdr_out" | _parse_http_date_utc 2>/dev/null || true)"
+		case "$parsed_dt" in
+			202[6-9]-[01][0-9]-[0-3][0-9]\ [0-2][0-9]:[0-5][0-9]:[0-5][0-9]|20[3-9][0-9]-[01][0-9]-[0-3][0-9]\ [0-2][0-9]:[0-5][0-9]:[0-5][0-9])
+				printf '%s' "$parsed_dt"
+				return 0
+				;;
+		esac
+	done
+	return 1
+}
+
+ensure_https_prerequisites() {
+	pm="$(manager)"
+	avail_kb="$(overlay_avail_kb)"
+	case "$avail_kb" in ""|*[!0-9]*) avail_kb=0 ;; esac
+	install_curl=0
+	if [ "$avail_kb" -eq 0 ] || [ "$avail_kb" -ge "$LITE_WARN_OVERLAY_KB" ]; then
+		install_curl=1
+	fi
+
+	case "$pm" in
+		apk)
+			apk update >/dev/null 2>&1 || true
+			apk add ca-bundle libustream-mbedtls >/dev/null 2>&1 || true
+			if [ "$install_curl" -eq 1 ] && ! command -v curl >/dev/null 2>&1; then
+				apk add curl >/dev/null 2>&1 || true
+			fi
+			;;
+		opkg)
+			opkg update >/dev/null 2>&1 || true
+			if ! opkg install ca-bundle libustream-mbedtls >/dev/null 2>&1; then
+				# Bootstrap over HTTPS opkg feeds only if CA bundle is missing
+				if ! has_ca_bundle; then
+					opkg --no-check-certificate update >/dev/null 2>&1 || true
+					opkg --no-check-certificate install ca-bundle libustream-mbedtls >/dev/null 2>&1 || true
+				fi
+			fi
+			if [ "$install_curl" -eq 1 ] && ! command -v curl >/dev/null 2>&1; then
+				opkg install curl >/dev/null 2>&1 || true
+			fi
+			;;
+	esac
+
+	# Last-resort CA bundle bootstrap (-k / --no-check-certificate ONLY for CA bundle)
+	if ! has_ca_bundle && has_strict_tls_client; then
+		ca_dest="$ARK_ROOT/etc/ssl/certs/ca-certificates.crt"
+		ca_dir="$(dirname "$ca_dest")"
+		ca_tmp="$TMP_DIR/ark-ca-bootstrap.$$.crt"
+		mkdir -p "$ca_dir" 2>/dev/null || true
+		for ca_url in "${ARK_ROUTER_CA_BOOTSTRAP_URL:-https://curl.se/ca/cacert.pem}" "https://raw.githubusercontent.com/bagder/ca-bundle/master/ca-bundle.crt"; do
+			rm -f "$ca_tmp" 2>/dev/null || true
+			if command -v curl >/dev/null 2>&1; then
+				curl -kfsSL -m 20 -o "$ca_tmp" -- "$ca_url" 2>/dev/null || true
+			elif command -v wget >/dev/null 2>&1; then
+				wget --no-check-certificate -T 20 -q -O "$ca_tmp" -- "$ca_url" 2>/dev/null || true
+			elif command -v uclient-fetch >/dev/null 2>&1; then
+				uclient-fetch --no-check-certificate -T 20 -q -O "$ca_tmp" -- "$ca_url" 2>/dev/null || true
+			fi
+			ca_sz=0
+			[ -f "$ca_tmp" ] && ca_sz="$(wc -c < "$ca_tmp" 2>/dev/null | tr -d ' \t\r\n' || echo 0)"
+			case "$ca_sz" in ""|*[!0-9]*) ca_sz=0 ;; esac
+			if [ "$ca_sz" -ge 10240 ] && grep -q -- "-----BEGIN CERTIFICATE-----" "$ca_tmp" 2>/dev/null; then
+				mv -f "$ca_tmp" "$ca_dest" 2>/dev/null && chmod 0644 "$ca_dest" 2>/dev/null || true
+				echo "[Pre-flight] Bootstrapped TLS CA bundle to $ca_dest." >&2
+				break
+			fi
+			rm -f "$ca_tmp" 2>/dev/null || true
+		done
+	fi
+}
+
 preflight_check_and_fix() {
 	[ "$DRY_RUN" = 1 ] && return 0
 
 	# 1. Clock sanity check (RTC check)
-	# Router hardware lacks RTC battery. If year < 2024 (e.g. 1970), TLS handshake fails
-	# because GitHub's certificate validity period appears to be in the distant future.
-	curr_year="$(date +%Y 2>/dev/null || echo 1970)"
-	case "$curr_year" in
-		""|*[!0-9]*) curr_year=1970 ;;
+	# Router hardware lacks RTC battery. Current GitHub certificates require >= 2026-12-14.
+	min_epoch=1797206400
+	fallback_utc="2026-12-14 00:00:00"
+	curr_epoch="$(date +%s 2>/dev/null || echo 0)"
+	case "$curr_epoch" in
+		""|*[!0-9]*) curr_epoch=0 ;;
 	esac
-	if [ "$curr_year" -lt 2024 ]; then
-		echo "[Pre-flight] Router clock uninitialized (year $curr_year). Attempting NTP synchronization..."
+	if [ "$curr_epoch" -lt "$min_epoch" ]; then
+		curr_year="$(date +%Y 2>/dev/null || echo 1970)"
+		echo "[Pre-flight] Router clock behind baseline (year $curr_year, epoch $curr_epoch). Attempting NTP synchronization..."
 		if command -v ntpd >/dev/null 2>&1; then
 			ntpd -q -n -p pool.ntp.org -p time.google.com -p time.cloudflare.com 2>/dev/null || true
 		fi
-		curr_year="$(date +%Y 2>/dev/null || echo 1970)"
-		case "$curr_year" in
-			""|*[!0-9]*) curr_year=1970 ;;
+		curr_epoch="$(date +%s 2>/dev/null || echo 0)"
+		case "$curr_epoch" in
+			""|*[!0-9]*) curr_epoch=0 ;;
 		esac
-		if [ "$curr_year" -lt 2024 ]; then
-			echo "[Pre-flight] NTP unreachable. Setting provisional clock baseline (2026-01-01) for SSL compatibility..."
-			date -s "2026-01-01 00:00:00" >/dev/null 2>&1 || true
+		if [ "$curr_epoch" -lt "$min_epoch" ]; then
+			http_dt="$(_fetch_http_date_utc 2>/dev/null || true)"
+			if [ -n "$http_dt" ]; then
+				echo "[Pre-flight] NTP unreachable. Setting provisional UTC clock from HTTP Date header ($http_dt)..."
+				date -u -s "$http_dt" >/dev/null 2>&1 || date -s "$http_dt" >/dev/null 2>&1 || true
+			else
+				echo "[Pre-flight] NTP and HTTP Date unreachable. Setting provisional clock baseline ($fallback_utc UTC) for TLS compatibility..."
+				date -u -s "$fallback_utc" >/dev/null 2>&1 || date -s "$fallback_utc" >/dev/null 2>&1 || true
+			fi
 		else
 			echo "[Pre-flight] Clock synchronized: $(date 2>/dev/null || true)"
 		fi
 	fi
 
-	# 2. Check if a working HTTPS download client exists (wget with SSL backend or curl)
-	pm="$(manager)"
+	# 2. Check CA bundle presence and strict TLS download client capability
 	if ! can_download_https; then
-		echo "[Pre-flight] Wget lacks SSL support and curl is unavailable. Installing SSL prerequisites..."
-		case "$pm" in
-			apk)
-				apk update >/dev/null 2>&1 || true
-				apk add ca-bundle libustream-mbedtls curl >/dev/null 2>&1 || true
-				;;
-			opkg)
-				opkg update >/dev/null 2>&1 || true
-				opkg install ca-bundle libustream-mbedtls curl >/dev/null 2>&1 || true
-				;;
-		esac
+		echo "[Pre-flight] Missing CA bundle or TLS client support. Installing TLS prerequisites..."
+		ensure_https_prerequisites
 	fi
+}
+
+_strict_dl_attempt() {
+	url="$1"
+	dest="$2"
+	ua_hdr="$3"
+	extra_header="$4"
+	visible="${5:-0}"
+	rm -f "$dest"
+
+	if [ -z "$ARK_ROOT" ] || [ "${ARK_TLS_STRICT:-0}" = "1" ]; then
+		if ! has_ca_bundle; then
+			echo "Error: TLS CA bundle missing (/etc/ssl/certs/ca-certificates.crt). Install ca-bundle and verify system clock." >&2
+			return 1
+		fi
+	fi
+
+	# 1. Prefer curl when available (handles >4KB GitHub CSP headers cleanly)
+	if command -v curl >/dev/null 2>&1; then
+		set -- -fsSL --proto =https --proto-redir =https -m 35
+		[ -n "$ua_hdr" ] && set -- "$@" -H "$ua_hdr"
+		[ -n "$extra_header" ] && set -- "$@" -H "$extra_header"
+		if [ "$visible" = "1" ]; then
+			curl "$@" -o "$dest" -- "$url" && [ -s "$dest" ] && return 0
+			curl -4 "$@" -o "$dest" -- "$url" && [ -s "$dest" ] && return 0
+		else
+			curl "$@" -o "$dest" -- "$url" 2>/dev/null && [ -s "$dest" ] && return 0
+			curl -4 "$@" -o "$dest" -- "$url" 2>/dev/null && [ -s "$dest" ] && return 0
+		fi
+		rm -f "$dest"
+	fi
+
+	# 2. Try wget with strict TLS verification (standard OpenWrt default)
+	if command -v wget >/dev/null 2>&1; then
+		set -- -T 35 -q
+		[ -n "$ua_hdr" ] && set -- "$@" --header="$ua_hdr"
+		[ -n "$extra_header" ] && set -- "$@" --header="$extra_header"
+		if [ "$visible" = "1" ]; then
+			wget "$@" -O "$dest" -- "$url" && [ -s "$dest" ] && return 0
+		else
+			wget "$@" -O "$dest" -- "$url" 2>/dev/null && [ -s "$dest" ] && return 0
+		fi
+		rm -f "$dest"
+	fi
+
+	# 3. Fallback to uclient-fetch directly with strict TLS verification
+	if command -v uclient-fetch >/dev/null 2>&1; then
+		set -- -T 35 -q
+		[ -n "$ua_hdr" ] && set -- "$@" --header="$ua_hdr"
+		[ -n "$extra_header" ] && set -- "$@" --header="$extra_header"
+		if [ "$visible" = "1" ]; then
+			uclient-fetch "$@" -O "$dest" -- "$url" && [ -s "$dest" ] && return 0
+		else
+			uclient-fetch "$@" -O "$dest" -- "$url" 2>/dev/null && [ -s "$dest" ] && return 0
+		fi
+		rm -f "$dest"
+	fi
+	return 1
 }
 
 download_file() {
@@ -478,86 +693,24 @@ download_file() {
 	case "$url" in
 		https://api.github.com/*) ua_hdr="User-Agent: ARK-Router" ;;
 	esac
-	rm -f "$dest"
 
-	# 1. Prefer curl when available (handles >4KB GitHub CSP headers cleanly)
-	if command -v curl >/dev/null 2>&1; then
-		set -- -kfsSL -m 35
-		[ -n "$ua_hdr" ] && set -- "$@" -H "$ua_hdr"
-		[ -n "$extra_header" ] && set -- "$@" -H "$extra_header"
-		if curl "$@" "$url" -o "$dest" 2>/dev/null; then
-			[ -s "$dest" ] && return 0
-			rm -f "$dest"
-		fi
+	if _strict_dl_attempt "$url" "$dest" "$ua_hdr" "$extra_header" 0; then
+		return 0
 	fi
 
-	# 2. Try wget with --no-check-certificate and timeout (standard OpenWrt default)
-	if command -v wget >/dev/null 2>&1; then
-		set -- --no-check-certificate -T 35 -q
-		[ -n "$ua_hdr" ] && set -- "$@" --header="$ua_hdr"
-		[ -n "$extra_header" ] && set -- "$@" --header="$extra_header"
-		if wget "$@" -O "$dest" "$url" 2>/dev/null; then
-			[ -s "$dest" ] && return 0
-			rm -f "$dest"
-		fi
+	# If strict TLS prerequisites were missing, try auto-healing them before visible retry
+	if ! can_download_https; then
+		echo "[Download] Strict HTTPS prerequisites missing. Attempting to install TLS prerequisites..." >&2
+		ensure_https_prerequisites
 	fi
-
-	# 3. Fallback to uclient-fetch directly
-	if command -v uclient-fetch >/dev/null 2>&1; then
-		set -- --no-check-certificate -T 35 -q
-		[ -n "$ua_hdr" ] && set -- "$@" --header="$ua_hdr"
-		[ -n "$extra_header" ] && set -- "$@" --header="$extra_header"
-		if uclient-fetch "$@" -O "$dest" "$url" 2>/dev/null; then
-			[ -s "$dest" ] && return 0
-			rm -f "$dest"
-		fi
-	fi
-
-	# If all quiet attempts failed, try auto-healing SSL support via opkg/apk
-	pm="$(manager)"
-	echo "[Download] Initial download failed. Attempting to install SSL prerequisites..." >&2
-	case "$pm" in
-		apk)
-			apk update >/dev/null 2>&1 || true
-			apk add ca-bundle libustream-mbedtls curl >/dev/null 2>&1 || true
-			;;
-		opkg)
-			opkg update >/dev/null 2>&1 || true
-			opkg install ca-bundle libustream-mbedtls curl >/dev/null 2>&1 || true
-			;;
-	esac
 
 	# Retry with visible output for full debugging
-	echo "Retrying download with visible output..." >&2
-	if command -v curl >/dev/null 2>&1; then
-		set -- -kfsSL -m 35
-		[ -n "$ua_hdr" ] && set -- "$@" -H "$ua_hdr"
-		[ -n "$extra_header" ] && set -- "$@" -H "$extra_header"
-		if curl "$@" "$url" -o "$dest"; then
-			[ -s "$dest" ] && return 0
-			rm -f "$dest"
-		fi
-	fi
-	if command -v wget >/dev/null 2>&1; then
-		set -- --no-check-certificate -T 35
-		[ -n "$ua_hdr" ] && set -- "$@" --header="$ua_hdr"
-		[ -n "$extra_header" ] && set -- "$@" --header="$extra_header"
-		if wget "$@" -O "$dest" "$url"; then
-			[ -s "$dest" ] && return 0
-			rm -f "$dest"
-		fi
-	fi
-	if command -v uclient-fetch >/dev/null 2>&1; then
-		set -- --no-check-certificate -T 35
-		[ -n "$ua_hdr" ] && set -- "$@" --header="$ua_hdr"
-		[ -n "$extra_header" ] && set -- "$@" --header="$extra_header"
-		if uclient-fetch "$@" -O "$dest" "$url"; then
-			[ -s "$dest" ] && return 0
-			rm -f "$dest"
-		fi
+	echo "Retrying download with strict TLS and visible output..." >&2
+	if _strict_dl_attempt "$url" "$dest" "$ua_hdr" "$extra_header" 1; then
+		return 0
 	fi
 
-	echo "Error: Failed to download $url using wget, curl or uclient-fetch." >&2
+	echo "Error: Failed to download $url using curl, wget or uclient-fetch." >&2
 	return 1
 }
 
@@ -570,13 +723,7 @@ resolve_github_release_asset_api_url() {
 		*[!A-Za-z0-9._-]*) return 1 ;;
 	esac
 	rm -f "$meta_tmp" 2>/dev/null || true
-	if command -v curl >/dev/null 2>&1; then
-		curl -kfsSL -m 15 -H "User-Agent: ARK-Router" "https://api.github.com/repos/$REPO/releases/latest" -o "$meta_tmp" 2>/dev/null || true
-	elif command -v wget >/dev/null 2>&1; then
-		wget --no-check-certificate -T 15 -q --header="User-Agent: ARK-Router" -O "$meta_tmp" "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null || true
-	elif command -v uclient-fetch >/dev/null 2>&1; then
-		uclient-fetch --no-check-certificate -T 15 -q --header="User-Agent: ARK-Router" -O "$meta_tmp" "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null || true
-	fi
+	_strict_dl_attempt "https://api.github.com/repos/$REPO/releases/latest" "$meta_tmp" "User-Agent: ARK-Router" "" 0 || true
 	if [ -s "$meta_tmp" ]; then
 		if command -v jsonfilter >/dev/null 2>&1; then
 			api_url="$(jsonfilter -i "$meta_tmp" -e "@.assets[@.name=\"$asset_name\"].url" 2>/dev/null | head -n 1 | tr -d '\r\n')"
@@ -612,30 +759,33 @@ remove_opposite_profile() {
 	pm="$1"
 	pkg_base="$2"
 	case "$pkg_base" in
-		luci-app-ark-router-full) old_pkg="luci-app-ark-router" ;;
-		luci-app-ark-router) old_pkg="luci-app-ark-router-full" ;;
+		luci-app-ark-router-full) old_pkgs="luci-app-ark-router luci-app-ark-router-ap" ;;
+		luci-app-ark-router-ap) old_pkgs="luci-app-ark-router luci-app-ark-router-full" ;;
+		luci-app-ark-router) old_pkgs="luci-app-ark-router-full luci-app-ark-router-ap" ;;
 		*) return 0 ;;
 	esac
-	case "$pm" in
-		apk) apk info -e "$old_pkg" >/dev/null 2>&1 || return 0 ;;
-		opkg) opkg status "$old_pkg" 2>/dev/null | grep -q '^Status:.* installed' || return 0 ;;
-		*) return 0 ;;
-	esac
-	echo "Switching ARK Router profile: removing old package $old_pkg before installing $pkg_base"
-	backup_dir="$TMP_DIR/ark-router-profile-switch-backup"
-	rm -rf "$backup_dir"
-	mkdir -p "$backup_dir/etc/config"
-	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
-		[ -f "$ARK_ROOT/etc/config/$cfg" ] && cp "$ARK_ROOT/etc/config/$cfg" "$backup_dir/etc/config/$cfg" || true
+	for old_pkg in $old_pkgs; do
+		case "$pm" in
+			apk) apk info -e "$old_pkg" >/dev/null 2>&1 || continue ;;
+			opkg) opkg status "$old_pkg" 2>/dev/null | grep -q '^Status:.* installed' || continue ;;
+			*) return 0 ;;
+		esac
+		echo "Switching ARK Router profile: removing old package $old_pkg before installing $pkg_base"
+		backup_dir="$TMP_DIR/ark-router-profile-switch-backup"
+		rm -rf "$backup_dir"
+		mkdir -p "$backup_dir/etc/config"
+		for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+			[ -f "$ARK_ROOT/etc/config/$cfg" ] && cp "$ARK_ROOT/etc/config/$cfg" "$backup_dir/etc/config/$cfg" || true
+		done
+		case "$pm" in
+			apk) apk del "$old_pkg" || return 1 ;;
+			opkg) opkg remove "$old_pkg" || return 1 ;;
+		esac
+		for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+			[ -f "$backup_dir/etc/config/$cfg" ] && cp "$backup_dir/etc/config/$cfg" "$ARK_ROOT/etc/config/$cfg" || true
+		done
+		rm -rf "$backup_dir"
 	done
-	case "$pm" in
-		apk) apk del "$old_pkg" || return 1 ;;
-		opkg) opkg remove "$old_pkg" || return 1 ;;
-	esac
-	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
-		[ -f "$backup_dir/etc/config/$cfg" ] && cp "$backup_dir/etc/config/$cfg" "$ARK_ROOT/etc/config/$cfg" || true
-	done
-	rm -rf "$backup_dir"
 }
 
 install_release() {
@@ -643,6 +793,7 @@ install_release() {
 	case "$PROFILE" in
 		lite|default|"") pkg_base="luci-app-ark-router"; PROFILE=lite ;;
 		full) pkg_base="luci-app-ark-router-full" ;;
+		ap) pkg_base="luci-app-ark-router-ap" ;;
 		auto)
 			PROFILE="$(installed_profile 2>/dev/null || best_profile)"
 			bits="$(cpu_bitness)"
@@ -652,10 +803,14 @@ install_release() {
 				echo "Selecting Lite profile for optimal CPU compatibility and zero wasted storage."
 				PROFILE=lite
 			fi
-			if [ "$PROFILE" = full ]; then pkg_base="luci-app-ark-router-full"; else pkg_base="luci-app-ark-router"; fi
+			case "$PROFILE" in
+				full) pkg_base="luci-app-ark-router-full" ;;
+				ap) pkg_base="luci-app-ark-router-ap" ;;
+				*) pkg_base="luci-app-ark-router" ;;
+			esac
 			echo "Auto profile selected: $PROFILE (CPU $arch ${bits}-bit, RAM $(mem_total_kb) KB, overlay free $(overlay_avail_kb) KB)"
 			;;
-		*) echo "Invalid ARK_ROUTER_PROFILE: $PROFILE. Use auto, lite or full." >&2; return 2 ;;
+		*) echo "Invalid ARK_ROUTER_PROFILE: $PROFILE. Use auto, lite, full or ap." >&2; return 2 ;;
 	esac
 	check_storage_safety "$PROFILE" || return 1
 	case "$pm" in
@@ -749,7 +904,7 @@ install_release() {
 				;;
 		esac
 		if [ "$install_ok" -ne 1 ]; then
-			echo "Aviso: '$install_cmd' falhou. Aplicando extração direta e segura do payload do pacote..."
+			echo "Warning: '$install_cmd' failed. Falling back to safe direct package payload extraction..."
 			extract_and_install_package "$pkg_file" || return 1
 			echo "[OK] ARK Router payload extracted and verified."
 		fi
@@ -828,7 +983,7 @@ install_source() {
 	# Source installs follow the same hardware profile policy as releases.
 	# Keep the ~1.4 MiB client only on Full; Lite downloads it on demand.
 	source_profile="$PROFILE"
-	[ "$source_profile" = auto ] && source_profile="$(best_profile)"
+	[ "$source_profile" = auto ] && source_profile="$(installed_profile 2>/dev/null || best_profile)"
 	check_storage_safety "$source_profile" || return 1
 
 	rm -f "$rootdir/root/www/luci-static/resources/view/equipe-dashboard/overview_v2.js" \
@@ -879,7 +1034,8 @@ fi
 
 if [ "$DRY_RUN" != 1 ] && [ -z "$ARK_ROOT" ]; then
 	avail_kb="$(overlay_avail_kb)"
-	if [ "$avail_kb" -gt 10000 ]; then
+	case "$avail_kb" in ""|*[!0-9]*) avail_kb=0 ;; esac
+	if [ "$avail_kb" -eq 0 ] || [ "$avail_kb" -gt 10000 ]; then
 		pkg_mgr="$(manager)"
 		case "$pkg_mgr" in
 			apk)
@@ -895,6 +1051,23 @@ if [ "$DRY_RUN" != 1 ] && [ -z "$ARK_ROOT" ]; then
 				;;
 		esac
 	fi
+	# Install PT-BR LuCI addon translations only when PT locale is explicitly active and flash permits
+	_inst_lang="${ARK_ROUTER_LANG:-$(uci -q get equipe_dashboard.main.language 2>/dev/null || uci -q get luci.main.lang 2>/dev/null || true)}"
+	if [ -z "$_inst_lang" ] || [ "$_inst_lang" = "auto" ]; then
+		_inst_lang="${LC_ALL:-${LANG:-}}"
+	fi
+	case "$_inst_lang" in
+		pt*|PT*)
+			_inst_prof="$(installed_profile 2>/dev/null || echo "$PROFILE")"
+			if [ "$_inst_prof" != "ap" ] && { [ "$avail_kb" -eq 0 ] || [ "$avail_kb" -ge "$LITE_WARN_OVERLAY_KB" ]; }; then
+				pkg_mgr="$(manager)"
+				case "$pkg_mgr" in
+					apk) apk add luci-i18n-mwan3-pt-br luci-i18n-nlbwmon-pt-br luci-i18n-sqm-pt-br luci-i18n-upnp-pt-br >/dev/null 2>&1 || true ;;
+					opkg) opkg install luci-i18n-mwan3-pt-br luci-i18n-nlbwmon-pt-br luci-i18n-sqm-pt-br luci-i18n-upnp-pt-br >/dev/null 2>&1 || true ;;
+				esac
+			fi
+			;;
+	esac
 fi
 
 if [ "$DRY_RUN" = 1 ]; then

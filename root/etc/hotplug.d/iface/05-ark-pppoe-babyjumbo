@@ -82,6 +82,13 @@ fi
 # dispara sondagem assincrona em background para auto-detectar o MTU da rota se em modo auto
 case "$DEVICE" in
 	pppoe-*) ;;
+	ds-*|map-*|464-*|6rd-*|6in4-*)
+		# Tuneis L3 ja possuem MTU encapsulado calculado pelo netifd/kernel;
+		# nao sobrescrever /tmp/ark-mtu-probed-$INTERFACE com sonda Ethernet 1500.
+		command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
+		command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ark_ipv6_prefix_hygiene
+		exit 0
+		;;
 	*)
 		if [ "$mtu_mode" = "auto" ] || [ -z "$mtu_mode" ]; then
 			(
@@ -131,7 +138,7 @@ if [ -n "$req_mtu" ] && [ "$req_mtu" -lt 1500 ] 2>/dev/null; then
 	exit 0
 fi
 
-if [ "$dev_mtu" != "1508" ] || [ "$req_mtu" != "1500" ]; then
+if [ "$req_mtu" != "1500" ]; then
 	cur_ppp_mtu="$(cat "${root_prefix}/sys/class/net/$DEVICE/mtu" 2>/dev/null || echo 1492)"
 	printf '%s\n' "$cur_ppp_mtu" > "${root_prefix}/tmp/ark-mtu-probed-$INTERFACE" 2>/dev/null || true
 	command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
@@ -202,6 +209,19 @@ _ark_pppoe_tr_v6_ok() {
 		return 0
 	fi
 	return 1
+}
+
+_ark_pppoe_clear_babyjumbo_uci() {
+	local _s _dname _base_d=""
+	$uci_cmd delete "network.$INTERFACE.device_mtu" 2>/dev/null || true
+	[ -n "$wan_dev" ] || return 0
+	case "$wan_dev" in *.*) _base_d="${wan_dev%%.*}" ;; esac
+	for _s in $($uci_cmd show network 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
+		_dname="$($uci_cmd get "network.$_s.name" 2>/dev/null || true)"
+		if [ "$_dname" = "$wan_dev" ] || { [ -n "$_base_d" ] && [ "$_dname" = "$_base_d" ]; }; then
+			[ "$($uci_cmd get "network.$_s.mtu" 2>/dev/null || true)" = "1508" ] && $uci_cmd set "network.$_s.mtu=1500"
+		fi
+	done
 }
 
 # 2. Valida na fibra com flag Don't Fragment real (1500 -> 1492 -> 1480 -> 1460 -> 1420) e sincroniza TCP MSS (rt mtu) + IPv6 RA MTU (ra_mtu).
@@ -290,10 +310,13 @@ _ark_pppoe_probe_worker() {
 		fi
 	fi
 
-	# Se a operadora aceitou LCP 1500 mas a rota real truncou abaixo de lcp_mtu, persiste no UCI sem bloquear locks alheios
-	if [ "$best_mtu" -lt "$lcp_mtu" ] 2>/dev/null; then
+	# Se a operadora aceitou LCP 1500 mas a rota real truncou abaixo de lcp_mtu, ou device_mtu=1508 ficou obsoleto (WAN-18), persiste no UCI sem bloquear locks alheios
+	local cur_uci_dmtu=""
+	cur_uci_dmtu="$($uci_cmd get "network.$INTERFACE.device_mtu" 2>/dev/null || true)"
+	if [ "$best_mtu" -lt "$lcp_mtu" ] 2>/dev/null || { [ "$best_mtu" -lt 1500 ] 2>/dev/null && [ "$cur_uci_dmtu" = "1508" ]; }; then
 		if ark_mutation_lock_is_held 2>/dev/null; then
 			$uci_cmd set "network.$INTERFACE.mtu=$best_mtu"
+			[ "$best_mtu" -lt 1500 ] 2>/dev/null && _ark_pppoe_clear_babyjumbo_uci
 			uci ${root_prefix:+-c "$root_prefix/etc/config"} commit network 2>/dev/null || true
 		elif command -v ark_try_lock_dir >/dev/null 2>&1 && ark_try_lock_dir "${root_prefix}/tmp/ark_mutation.lock"; then
 			_ark_has_mut_lock=1
@@ -303,6 +326,7 @@ _ark_pppoe_probe_worker() {
 			date +%s > "${root_prefix}/tmp/ark_mutation.lock/ts" 2>/dev/null || true
 			echo "hotplug_pmtud" > "${root_prefix}/tmp/ark_mutation.lock/cmd" 2>/dev/null || true
 			$uci_cmd set "network.$INTERFACE.mtu=$best_mtu"
+			[ "$best_mtu" -lt 1500 ] 2>/dev/null && _ark_pppoe_clear_babyjumbo_uci
 			uci ${root_prefix:+-c "$root_prefix/etc/config"} commit network 2>/dev/null || true
 			command -v ark_release_mutation_lock >/dev/null 2>&1 && ark_release_mutation_lock
 		fi

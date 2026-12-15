@@ -42,8 +42,8 @@ if [ -z "${PYTHON_CMD:-}" ]; then
 		fi
 	fi
 fi
-# Suítes extensas (ex.: test_wan_matrix.py com 44 casos) podem exceder 60s sob carga alta no Mac
-export ANTIGRAVITY_PYTHON_TIMEOUT="${ANTIGRAVITY_PYTHON_TIMEOUT:-180}"
+# Suítes extensas (ex.: test_wan_matrix.py com 47 casos) podem exceder 180s sob carga alta no Mac
+export ANTIGRAVITY_PYTHON_TIMEOUT="${ANTIGRAVITY_PYTHON_TIMEOUT:-300}"
 
 # 1. Validação de Sintaxe Shell e Auditoria Preventiva Anti-Colisão
 printf "${YELLOW}[1/5] Verificando sintaxe BusyBox ash e colisões entre módulos (.sh)...${NC}\n"
@@ -83,12 +83,15 @@ check_node_syntax "$REPO_DIR/root/www/luci-static/ark/ark-guides.js"
 "$NODE_CMD" "$SCRIPT_DIR/test_onda0_frontend_security.mjs"
 "$NODE_CMD" "$SCRIPT_DIR/test_onda2_frontend_spa.mjs"
 "$NODE_CMD" "$SCRIPT_DIR/test_onda3_sec_wifi_spa_p1.mjs"
+"$NODE_CMD" "$SCRIPT_DIR/test_rrm_ui_module.mjs"
+"$NODE_CMD" "$SCRIPT_DIR/test_rrm_adv_ui.mjs"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_feature_remove_failures.py"
 printf "${GREEN}✓ Código JavaScript e sincronia do bundle válidos!${NC}\n\n"
 
 # 3. Execução da Matriz de Testes Unitários e Integração (Python)
 printf "${YELLOW}[3/5] Executando matriz de testes de WAN, SQM, MTU, ARK Doctor e Cenários Lite vs Full...${NC}\n"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_wan_matrix.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_wan_media_topology.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_sqm_reliability.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_qos_resources.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_qos_ingress.py"
@@ -140,6 +143,15 @@ printf "${YELLOW}[3/5] Executando matriz de testes de WAN, SQM, MTU, ARK Doctor 
 "$PYTHON_CMD" "$SCRIPT_DIR/test_port_topology_remap.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_onda3_contracts_p1.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_onda3_boot_datapath_p1.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_ui_deep_audit_fixes.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_ap_package_flavor.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_smart_rrm_phase0.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_ipv6_hygiene_and_eee.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_ark_cluster_and_rrm_sh.py"
+"$PYTHON_CMD" -m pytest -v "$SCRIPT_DIR/test_ark_rrmd_solver_and_tpc.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_roam_rebind_submod3.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_rrm_phase4_adv.py"
+"$PYTHON_CMD" -m pytest -v "$SCRIPT_DIR/test_ark_rrmd_11k_e4.py"
 printf "${GREEN}✓ Todos os testes unitários e de cenários passaram com sucesso!${NC}\n\n"
 
 # 4. Auditoria de Contratos Funcionais, Preservação de Estado, Documentação e i18n

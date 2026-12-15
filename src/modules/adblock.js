@@ -20,7 +20,7 @@ const adblockMethods = {
 			pillClass = 'standby';
 		}
 
-		const hasAdguard = !!(f.installed || f.local_installed || mode === 'local' || f.adguard_installed);
+		const hasAdguard = (typeof f.adguard_installed === 'boolean') ? f.adguard_installed : !!(f.installed || f.local_installed || mode === 'local');
 
 		const toggleInput = E('input', {
 			type: 'checkbox',
@@ -81,7 +81,7 @@ const adblockMethods = {
 				active ? E('div', { class: 'ex-grid ex-grid-4 ex-qos-grid', style: 'margin-bottom: 12px;' }, [
 					E('div', { class: 'ex-row' }, [
 						E('span', {}, [_t('Modo')]),
-						E('strong', {}, [mode === 'local' ? _t('AdGuard Home (Local)') : _t('Anycast (Nuvem)')])
+						E('strong', {}, [mode === 'local' ? (hasAdguard ? _t('AdGuard Home (Local)') : _t('Adblock (Local)')) : _t('Anycast (Nuvem)')])
 					]),
 					E('div', { class: 'ex-row' }, [
 						E('span', {}, [_t('Filtragem')]),
@@ -126,12 +126,12 @@ const adblockMethods = {
 						style: 'font-weight: 700;',
 						click: function() { self.openAdblockSetupModal(f); }
 					}, [_t('▶ Ativar Bloqueador')]) : switchControl,
-					(active && mode === 'local') ? E('button', {
+					(active && mode === 'local' && hasAdguard) ? E('button', {
 						class: 'ex-mini-button',
 						style: 'font-weight: 700;',
 						click: function() { self.openAdguardWithSSO(f); }
 					}, [_t('Abrir Painel AdGuard ↗')]) : '',
-					(active && mode === 'local' && f.zt_web_url) ? E('a', {
+					(active && mode === 'local' && hasAdguard && f.zt_web_url) ? E('a', {
 						class: 'ex-mini-button',
 						style: 'background: rgba(16, 185, 129, 0.18); border-color: rgba(16, 185, 129, 0.4);',
 						href: f.zt_web_url,
@@ -171,10 +171,13 @@ const adblockMethods = {
 
 		return adblockCardEl;
 	},
-	_setAdguardSessionCookie: function(token) {
+	_setAdguardSessionCookie: function(token, targetUrl) {
 		const cleanToken = String(token || '').trim();
 		if (!cleanToken || !/^[A-Za-z0-9._-]+$/.test(cleanToken)) return false;
-		const secureAttr = (typeof window !== 'undefined' && window.location && window.location.protocol === 'https:') ? '; Secure' : '';
+		const isTargetHttps = (typeof targetUrl === 'string' && targetUrl)
+			? /^https:\/\//i.test(targetUrl)
+			: (typeof window !== 'undefined' && window.location && window.location.protocol === 'https:');
+		const secureAttr = isTargetHttps ? '; Secure' : '';
 		document.cookie = 'agh_session=' + cleanToken + '; path=/; max-age=43200; SameSite=Strict' + secureAttr;
 		return true;
 	},
@@ -193,7 +196,7 @@ const adblockMethods = {
 			try { res = JSON.parse(r.stdout || '{}'); } catch(e) {}
 			if (res.status === 'ok') {
 				if (res.token) {
-					self._setAdguardSessionCookie(res.token);
+					self._setAdguardSessionCookie(res.token, targetUrl);
 				}
 				window.open(targetUrl, '_blank', 'noopener,noreferrer');
 				return;
@@ -222,25 +225,25 @@ const adblockMethods = {
 				submitBtn.textContent = _t('Conectando…');
 				statusMsg.style.display = 'none';
 
-				fs.exec('/usr/sbin/equipe-dashboard-control', ['adblock-sso-login', pass]).then(function(r) {
+				fs.exec('/usr/sbin/equipe-dashboard-control', ['adblock-sso-login', '--env'], { ARK_ADGUARD_SSO_PASS: pass }).then(function(r) {
 					let res = {};
 					try { res = JSON.parse(r.stdout || '{}'); } catch(e) {}
 					if (res.status === 'ok') {
 						if (res.token) {
-							self._setAdguardSessionCookie(res.token);
+							self._setAdguardSessionCookie(res.token, targetUrl);
 						}
 						ui.hideModal();
 						window.open(targetUrl, '_blank', 'noopener,noreferrer');
 					} else {
 						submitBtn.disabled = false;
 						submitBtn.textContent = _t('Conectar e Abrir Painel');
-						statusMsg.textContent = res.message || _t('Senha incorreta. Tente novamente.');
+						statusMsg.textContent = res.message ? _t(res.message) : _t('Senha incorreta. Tente novamente.');
 						statusMsg.style.display = 'block';
 					}
 				}).catch(function(err) {
 					submitBtn.disabled = false;
 					submitBtn.textContent = _t('Conectar e Abrir Painel');
-					statusMsg.textContent = _t('Erro ao conectar: %s').replace('%s', err && err.message ? err.message : err);
+					statusMsg.textContent = _t('Erro ao conectar: %s').replace('%s', _t(err && err.message ? err.message : err));
 					statusMsg.style.display = 'block';
 				});
 			}
@@ -253,7 +256,9 @@ const adblockMethods = {
 				E('div', { class: 'cbi-value-field' }, [pwdInput, statusMsg])
 			]),
 			E('p', { class: 'ex-muted', style: 'margin-top: 10px; font-size: 12px;' }, [
-				_t('💡 A senha é armazenada de forma protegida e segura pelo sistema (root). Dispositivos que acessarem a porta 3000 por fora continuarão sendo barrados na tela de login por senha.')
+				(f && f.auth_configured === false)
+					? _t('⚠️ Nenhuma senha de administrador foi detectada no AdGuard Home. Defina uma senha na tela do AdGuard Home para proteger a porta 3000.')
+					: _t('💡 A senha é armazenada de forma protegida e segura pelo sistema (root). Dispositivos que acessarem a porta 3000 por fora continuarão sendo barrados na tela de login por senha.')
 			]),
 			E('div', { class: 'right', style: 'margin-top: 16px;' }, [
 				E('button', {
@@ -295,7 +300,7 @@ const adblockMethods = {
 				]);
 
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['adblock-uninstall']).then(function(r) {
-					if (r && r.code) throw new Error(r.stderr || _t('Falha ao desinstalar AdGuard Home'));
+					if (r && r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao desinstalar AdGuard Home'));
 					ui.addNotification(null, E('p', {}, [_t('AdGuard Home desinstalado com sucesso. DNS padrão e DNS Turbo (All-Servers) religados. Recarregando painel…')]));
 					window.setTimeout(function(){
 						window.location.reload();
@@ -303,14 +308,14 @@ const adblockMethods = {
 				}).catch(function(err) {
 					var msg = (err && err.message) ? err.message : String(err || '');
 					if (msg.indexOf('XHR') !== -1 || msg.indexOf('NetworkError') !== -1 || msg.indexOf('Failed to fetch') !== -1) {
-						ui.addNotification(null, E('p', {}, [_t('AdGuard Home desinstalado com sucesso. Recarregando painel…')]));
+						ui.addNotification(null, E('p', {}, [_t('Conexão interrompida durante o reinício de serviços. Recarregando para verificar o estado real do roteador…')]), 'warning');
 						window.setTimeout(function(){
 							window.location.reload();
-						}, 1600);
+						}, 2400);
 						return;
 					}
 					ui.hideModal();
-					ui.addNotification(null, E('p', {}, [_t('Erro ao desinstalar AdGuard Home: %s').replace('%s', msg)]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t('Erro ao desinstalar AdGuard Home: %s').replace('%s', _t(msg))]), 'danger');
 				});
 			}
 		}, [_t('Desinstalar agora (%ss)').replace('%s', 5)]);
@@ -473,7 +478,7 @@ const adblockMethods = {
 				}, [_t('DNAT + RFC 7858 REJECT')])
 			],
 			_t('Força Smart TVs, Chromecasts e celulares com DNS privado a passarem pelo bloqueador do roteador (redireciona porta 53 em 0ms e rejeita evasão DoT na porta 853).'),
-			f.dns_intercept !== false && f.prot_dns_intercept !== false
+			active ? (f.dns_intercept !== false && f.prot_dns_intercept !== false) : (f.dns_intercept_pref !== false)
 		);
 
 		const dnsInterceptWarn = E('div', {
@@ -519,7 +524,7 @@ const adblockMethods = {
 		const protZeroTier = makeToggleRow(
 			_t('🌐 Permitir Acesso Remoto via ZeroTier'),
 			_t('Abre a porta do AdGuard no firewall para conexões vindas da sua rede virtual ZeroTier. Quando desativado, apenas a rede local (LAN) consegue abrir o painel.'),
-			f.zerotier_access !== false
+			!!f.zerotier_access
 		);
 
 		const localConfigWrap = E('div', { style: 'margin-top: 10px; padding: 12px; background: rgba(255,255,255,.02); border-radius: 8px;' }, [
@@ -586,8 +591,15 @@ const adblockMethods = {
 			])
 		]);
 
+		const cloudParental = makeToggleRow(
+			_t('👨‍👩‍👧 Controle Parental (AdGuard DNS Família)'),
+			_t('Usa os servidores AdGuard Family (94.140.14.15) para bloquear conteúdo adulto além de anúncios.'),
+			(f.mode === 'cloud') ? !!f.parental_enabled : false
+		);
+
 		const updateNextDnsVisibility = function() {
 			nextdnsWrap.style.display = (providerSelect.value === 'nextdns') ? 'block' : 'none';
+			cloudParental.row.style.display = (providerSelect.value === 'adguard_dns') ? 'flex' : 'none';
 		};
 		providerSelect.addEventListener('change', updateNextDnsVisibility);
 		updateNextDnsVisibility();
@@ -615,6 +627,7 @@ const adblockMethods = {
 			E('label', { style: 'font-size: 0.85rem; font-weight: 600;' }, [_t('Provedor em Nuvem')]),
 			providerSelect,
 			nextdnsWrap,
+			cloudParental.row,
 			E('label', { style: 'font-size: 0.85rem; font-weight: 600; display: block; margin-top: 10px;' }, [_t('Super-Cache dnsmasq em RAM')]),
 			cloudCacheSelect,
 			E('small', { class: 'ex-muted', style: 'display: block; margin-top: 4px;' }, [_t('O super-cache no dnsmasq responde em 0ms para todas as consultas repetidas da casa.')])
@@ -639,9 +652,10 @@ const adblockMethods = {
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['adblock-blacklist-sync']).then(function(r) {
 					btn.disabled = false;
 					btn.textContent = _t('🔄 Sincronizar Bets & Ameaças');
-					if (r.code) throw new Error(r.stderr || _t('Falha ao sincronizar lista negra'));
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao sincronizar lista negra'));
 					let data = {};
-					try { data = JSON.parse(r.stdout); } catch(e) {}
+					try { data = JSON.parse(r.stdout || '{}'); } catch(e) { throw new Error(_t('Resposta inválida ao sincronizar lista negra')); }
+					if (data.status === 'error' || data.ok === false) throw new Error((data.message || data.error) ? _t(data.message || data.error) : _t('Falha ao sincronizar lista negra'));
 					const added = data.added || 0;
 					const total = data.total || 0;
 					if (data.blacklist) {
@@ -655,7 +669,7 @@ const adblockMethods = {
 				}).catch(function(err) {
 					btn.disabled = false;
 					btn.textContent = _t('🔄 Sincronizar Bets & Ameaças');
-					ui.addNotification(null, E('p', {}, [_t('Erro ao sincronizar lista negra: %s').replace('%s', err.message)]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t('Erro ao sincronizar lista negra: %s').replace('%s', _t(err.message))]), 'danger');
 				});
 			}
 		}, [_t('🔄 Sincronizar Bets & Ameaças')]);
@@ -696,9 +710,10 @@ const adblockMethods = {
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['adblock-whitelist-sync']).then(function(r) {
 					btn.disabled = false;
 					btn.textContent = _t('🔄 Sincronizar Regras de Exceção');
-					if (r.code) throw new Error(r.stderr || _t('Falha ao sincronizar lista branca'));
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao sincronizar lista branca'));
 					let data = {};
-					try { data = JSON.parse(r.stdout); } catch(e) {}
+					try { data = JSON.parse(r.stdout || '{}'); } catch(e) { throw new Error(_t('Resposta inválida ao sincronizar lista branca')); }
+					if (data.status === 'error' || data.ok === false) throw new Error((data.message || data.error) ? _t(data.message || data.error) : _t('Falha ao sincronizar lista branca'));
 					const added = data.added || 0;
 					const total = data.total || 0;
 					if (data.whitelist) {
@@ -712,7 +727,7 @@ const adblockMethods = {
 				}).catch(function(err) {
 					btn.disabled = false;
 					btn.textContent = _t('🔄 Sincronizar Regras de Exceção');
-					ui.addNotification(null, E('p', {}, [_t('Erro ao sincronizar lista branca: %s').replace('%s', err.message)]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t('Erro ao sincronizar lista branca: %s').replace('%s', _t(err.message))]), 'danger');
 				});
 			}
 		}, [_t('🔄 Sincronizar Regras de Exceção')]);
@@ -815,7 +830,7 @@ const adblockMethods = {
 				_t('O modo All-Servers do DNS Turbo permanece protegido para que consultas paralelas não vazem requisições não filtradas.')
 			]),
 			E('div', { class: 'right', style: 'margin-top: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;' }, [
-				(f.installed || f.local_installed || f.mode === 'local') ? E('button', {
+				((typeof f.adguard_installed === 'boolean') ? f.adguard_installed : !!(f.installed || f.local_installed || f.mode === 'local')) ? E('button', {
 					class: 'btn cbi-button cbi-button-negative',
 					style: 'font-weight: 700;',
 					click: function() { closeModal(); self.openAdguardUninstallModal(f); }
@@ -831,9 +846,9 @@ const adblockMethods = {
 						const mode = localRadio.checked ? 'local' : 'cloud';
 						const cacheMb = cacheSelect.value;
 						const prot = protMalware.input.checked ? '1' : '0';
-						const par = protParental.input.checked ? '1' : '0';
-						const ss = protSafeSearch.input.checked ? '1' : '0';
 						const prov = providerSelect.value;
+						const par = (mode === 'local' ? protParental.input.checked : (prov === 'adguard_dns' && cloudParental.input.checked)) ? '1' : '0';
+						const ss = protSafeSearch.input.checked ? '1' : '0';
 						const cCache = cloudCacheSelect.value;
 						const webPort = parseInt(portInput.value, 10) || 3000;
 						const ztAcc = protZeroTier.input.checked ? '1' : '0';
@@ -846,14 +861,21 @@ const adblockMethods = {
 						const args = [cmd, mode, cacheMb, prot, par, ss, prov, cCache, String(webPort), ztAcc, rawBlacklist, nextdnsId, rawWhitelist, dnsIntercept];
 
 						fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
-							if (r.code) throw new Error(r.stderr || _t('Falha ao configurar bloqueador'));
+							if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao configurar bloqueador'));
+							if (r.stdout && r.stdout.trim().charAt(0) === '{') {
+								let parsed = {};
+								try { parsed = JSON.parse(r.stdout); } catch(e) {}
+								if (parsed.status === 'error' || parsed.ok === false) {
+									throw new Error((parsed.message || parsed.error) ? _t(parsed.message || parsed.error) : _t('Falha ao configurar bloqueador'));
+								}
+							}
 							closeModal();
 							self.confirmFeatureChange('adblock', { active: true, mode: mode },
 								active ? _t('Configurações do bloqueador salvas e painel sincronizado!') : _t('Bloqueador de anúncios ativado e painel sincronizado!'), false);
 						}).catch(function(e) {
 							b.disabled = false;
 							b.textContent = active ? _t('Salvar Alterações') : _t('Confirmar e Ativar');
-							ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+							ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 						});
 					}
 				}, [active ? _t('Salvar Alterações') : _t('Confirmar e Ativar')])

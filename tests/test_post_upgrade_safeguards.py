@@ -252,6 +252,8 @@ boot() {
 
         # 2. Ao rodar sqm-toggle 1 partindo de user_disabled=1, user_disabled vai para 0 e SQM permanece ativo
         self.sb.uci_set("sqm.wan1.enabled=0")
+        self.sb.uci_set("sqm.wan1.download=500000")
+        self.sb.uci_set("sqm.wan1.upload=250000")
         res_tog = self.sb.run_control("sqm-toggle", "1")
         self.assertEqual(res_tog.returncode, 0, res_tog.stderr)
         self.assertEqual(self.sb.uci_get("equipe_dashboard.sqm.user_disabled"), "0")

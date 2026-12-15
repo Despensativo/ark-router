@@ -32,6 +32,9 @@ Diretrizes e limites de recursos físicos para manter a estabilidade do ARK Rout
     - **Corte Duro (Abortar):** Exige **>= 3.5 MB livres** no `/overlay` (`LITE_MIN_OVERLAY_KB=3500`).
     - **Zona de Alerta (Warning):** Entre **3.5 MB e 6.0 MB livres** (`LITE_WARN_OVERLAY_KB=6000`).
     - Rationale: Permite que aparelhos de 16 MB (Cudy WR3000 v1 / DGL-5500 com ~4.5 MB livres) instalem o Lite com segurança (~1.8 MB de pacote), preservando a margem de respiração de > 1.5 MB para o UCI. Abaixo de 3.5 MB livres, a instalação é categoricamente impedida.
+  - **Perfil AP Satélite (`luci-app-ark-router-ap`)**:
+    - **Corte Duro (Abortar):** Exige **>= 1.5 MB livres** (`1500 KB`) no `/overlay` (`AP_MIN_OVERLAY_KB=1500`; aviso abaixo de `2500 KB`).
+    - Rationale: Dedicado a Pontos de Acesso e satélites Mesh de 16 MB SPI NOR (ex.: Cudy WR3000 v1 com `wpad-mbedtls` + `usteer` + `bridger`). Elimina ~3,3 MB descompactados (~1,8–2,1 MiB em JFFS2) de dependências exclusivas de roteador de borda (`mwan3`, `sqm`, `tc-full`, `miniupnpd`, `nlbwmon`, `irqbalance`, `kmod-tun`) e não habilita `ark-pppoe-early`, `ark-zerotier-ram` ou `ark-firewall-guard` no `postinst`, preservando `~2,7–3,0 MiB` livres no `/overlay`. Ver [`docs/ARK_SMART_RRM_AND_ROAMING_PLAN.md`](ARK_SMART_RRM_AND_ROAMING_PLAN.md).
 - **Diretrizes para Inclusão e Remoção de Módulos (Governança de Tamanho)**:
   - **Critério de Inclusão no Core/Lite**:
     - O módulo deve ser em Shell POSIX ou JavaScript minificado (< 150 KB).

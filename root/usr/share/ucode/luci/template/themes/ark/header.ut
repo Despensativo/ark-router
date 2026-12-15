@@ -7,7 +7,7 @@
 	import { getuid, getspnam } from 'luci.core';
 	import * as fs from 'fs';
 	const boardinfo = ubus.call('system', 'board');
-	const ark_v = trim(fs.readfile('/usr/share/ark-router/VERSION') ?? '2.2.37');
+	const ark_v = trim(fs.readfile('/usr/share/ark-router/VERSION') ?? '2.2.38');
 	const ov_mt = fs.stat('/www/luci-static/resources/view/equipe-dashboard/overview.js')?.mtime ?? 0;
 	const th_mt = fs.stat('/www/luci-static/ark/ark-theme.js')?.mtime ?? 0;
 	const ark_rev = `${ark_v}-${ov_mt}-${th_mt}`;
@@ -36,7 +36,7 @@
 <html lang="{{ dispatcher.lang }}" data-darkmode="true">
 	<head>
 		<meta charset="utf-8">
-		<title>{{ striptags(`${boardinfo.hostname ?? 'ARK Router'}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`) }}</title>
+		<title>{{ striptags(`${boardinfo?.hostname ?? 'ARK Router'}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`) }}</title>
 		<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 		<meta name="color-scheme" content="dark">
 		<meta name="theme-color" content="#0f172a">
@@ -85,7 +85,7 @@
 		<script src="{{ media }}/ark-theme.js?v={{ ark_rev }}"></script>
 	</head>
 	{% let is_login = !(ctx?.authsession || dispatcher?.context?.authsession); %}
-	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }} {{ is_login ? 'ark-login-page' : 'ark-app-page' }} ark-theme" data-page="{{ entityencode(join('-', ctx.request_path), true) }}">
+	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }} {{ is_login ? 'ark-login-page' : 'ark-app-page' }} ark-theme" data-page="{{ entityencode(join('-', ctx?.request_path ?? []), true) }}">
 		{% if (!blank_page): %}
 		{% if (!is_login): %}
 		<div class="ark-mobile-bar">
@@ -123,10 +123,10 @@
 		<div id="maincontent" class="container ark-main-container">
 			{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}
 				<div class="alert-message warning">
-					<h4>{{ is_en ? _('No password set!') : (is_es ? '¡No se ha configurado ninguna contraseña!' : 'Nenhuma senha definida!') }}</h4>
-					<p>{{ is_en ? _('There is no password set on this router. Please configure a root password to protect the web interface.') : (is_es ? 'No hay ninguna contraseña configurada en este router. Configure una contraseña para el usuario root para proteger la interfaz web.' : 'Não há nenhuma senha configurada neste roteador. Por favor, configure uma senha para o usuário root a fim de proteger o painel.') }}</p>
+					<h4>{{ is_en ? 'No password set!' : (is_es ? '¡No se ha configurado ninguna contraseña!' : 'Nenhuma senha definida!') }}</h4>
+					<p>{{ is_en ? 'There is no password set on this router. Please configure a root password to protect the web interface.' : (is_es ? 'No hay ninguna contraseña configurada en este router. Configure una contraseña para el usuario root para proteger la interfaz web.' : 'Não há nenhuma senha configurada neste roteador. Por favor, configure uma senha para o usuário root a fim de proteger o painel.') }}</p>
 					{% if (dispatcher.lookup("admin/system/admin")): %}
-					  <div class="right"><a class="btn cbi-button cbi-button-apply" href="{{ dispatcher.build_url("admin/system/admin") }}">{{ is_en ? _('Go to password configuration...') : (is_es ? 'Configurar contraseña de acceso…' : 'Configurar senha de acesso…') }}</a></div>
+					  <div class="right"><a class="btn cbi-button cbi-button-apply" href="{{ dispatcher.build_url("admin/system/admin") }}">{{ is_en ? 'Go to password configuration...' : (is_es ? 'Configurar contraseña de acceso…' : 'Configurar senha de acesso…') }}</a></div>
 					{% endif %}
 				</div>
 			{% endif %}

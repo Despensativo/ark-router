@@ -473,6 +473,14 @@ ark_led_apply_preset() {
 
 	local topol="$(ark_led_detect_topology)"
 	local led_base="$(_get_led_sys)"
+	local _has_any_led=0
+	for _led_p in "$led_base"/*; do
+		[ -e "$_led_p" ] && { _has_any_led=1; break; }
+	done
+	if [ "$_has_any_led" -eq 0 ] && [ "$topol" != "$TOPOLOGY_I2C_MATRIX" ]; then
+		printf '{"success":false,"error":"no_leds","message":"Nenhum LED fisico controlavel detectado neste hardware."}\n'
+		return 1
+	fi
 
 	case "$preset" in
 		night)
@@ -481,7 +489,7 @@ ark_led_apply_preset() {
 			rm -f /etc/config/ark_led_alert_mode /etc/hotplug.d/iface/99-ark-led-alert /etc/hotplug.d/net/99-ark-led-alert
 
 			# Apaga todos os LEDs via HAL
-			ark_led_set_effect all "000000" off
+			ark_led_set_effect all "000000" off >/dev/null
 
 			# Atualiza nós sysfs globais
 			for _led_p in "$led_base"/*; do
@@ -519,8 +527,8 @@ ark_led_apply_preset() {
 			touch /etc/config/ark_led_alert_mode
 
 			# Pulso vermelho suave / alerta
-			ark_led_set_effect top "ff0000" breathe
-			ark_led_set_effect front "ff0000" solid
+			ark_led_set_effect top "ff0000" breathe >/dev/null
+			ark_led_set_effect front "ff0000" solid >/dev/null
 
 			# LEDs de Wi-Fi apagados no modo alerta para destacar a perda de sinal de internet
 			for _wf_p in "$led_base"/*; do
@@ -541,7 +549,7 @@ ark_led_apply_preset() {
 			uci -q set "system.led_status.hex_color=#FF0000"
 			uci commit system 2>/dev/null || true
 
-			ark_led_update_wan_status
+			ark_led_update_wan_status >/dev/null
 			;;
 
 		custom|gamer)
@@ -561,13 +569,13 @@ ark_led_apply_preset() {
 			ark_led_normalize_hex "$chosen_hex"
 			ark_led_set_speed "$chosen_spd" >/dev/null 2>&1
 			if [ "$chosen_effect" = "rainbow" ]; then
-				ark_led_start_rainbow "$chosen_spd"
+				ark_led_start_rainbow "$chosen_spd" >/dev/null 2>&1 || true
 			elif [ "$chosen_effect" = "solid" ]; then
 				ark_led_stop_rainbow
-				ark_led_set_effect all "$clean_hex" solid "$chosen_spd"
+				ark_led_set_effect all "$clean_hex" solid "$chosen_spd" >/dev/null
 			else
 				ark_led_stop_rainbow
-				ark_led_set_effect all "$clean_hex" breathe "$chosen_spd"
+				ark_led_set_effect all "$clean_hex" breathe "$chosen_spd" >/dev/null
 			fi
 
 			[ -n "$(uci -q get system.led_status)" ] || uci -q set system.led_status=led
@@ -580,7 +588,7 @@ ark_led_apply_preset() {
 			uci -q set "system.led_status.speed=$chosen_spd"
 			uci commit system 2>/dev/null || true
 
-			ark_led_update_wan_status
+			ark_led_update_wan_status >/dev/null
 			;;
 
 		smart|default|*)
@@ -594,8 +602,8 @@ ark_led_apply_preset() {
 				done
 			fi
 
-			ark_led_calibrate_curves
-			ark_led_set_effect all "00ff00" breathe
+			ark_led_calibrate_curves >/dev/null 2>&1 || true
+			ark_led_set_effect all "00ff00" breathe >/dev/null
 
 			[ -n "$(uci -q get system.led_status)" ] || uci -q set system.led_status=led
 			uci -q set "system.led_status.name=Iluminação Inteligente ARK"
@@ -605,7 +613,7 @@ ark_led_apply_preset() {
 			uci -q set "system.led_status.hex_color=#00FF00"
 			uci commit system 2>/dev/null || true
 
-			ark_led_update_wan_status
+			ark_led_update_wan_status >/dev/null
 			;;
 	esac
 
@@ -692,20 +700,30 @@ ark_led_update_wan_status() {
 	if [ "$topol" = "$TOPOLOGY_I2C_MATRIX" ]; then
 		if [ -f /etc/config/ark_led_alert_mode ] && [ "$has_link" = "0" ]; then
 			# Alerta ativo e internet desconectada: Pulsa em vermelho
-			ark_led_set_effect top "ff0000" breathe
-			ark_led_set_effect front "ff0000" blink
+			ark_led_set_effect top "ff0000" breathe >/dev/null
+			ark_led_set_effect front "ff0000" blink >/dev/null
 		elif [ "$has_link" = "1" ]; then
 			local cur_color="$(uci -q get system.led_status.hex_color || echo '#00FF00')"
 			local cur_preset="$(uci -q get system.led_status.preset || echo 'smart')"
+			local cur_eff="$(uci -q get system.led_status.effect || echo 'breathe')"
+			local cur_spd="$(uci -q get system.led_status.speed || echo 'normal')"
 			case "$cur_preset" in
 				night|off) ;;
 				rainbow)
-					ark_led_set_effect top "$cur_color" rainbow
-					ark_led_set_effect front "$cur_color" rainbow
+					ark_led_start_rainbow "$cur_spd" >/dev/null 2>&1 || true
+					;;
+				custom|gamer)
+					if [ "$cur_eff" = "rainbow" ]; then
+						ark_led_start_rainbow "$cur_spd" >/dev/null 2>&1 || true
+					elif [ "$cur_eff" = "solid" ]; then
+						ark_led_set_effect all "$cur_color" solid "$cur_spd" >/dev/null
+					else
+						ark_led_set_effect all "$cur_color" breathe "$cur_spd" >/dev/null
+					fi
 					;;
 				*)
-					ark_led_set_effect top "$cur_color" breathe
-					ark_led_set_effect front "$cur_color" solid
+					ark_led_set_effect top "$cur_color" breathe >/dev/null
+					ark_led_set_effect front "$cur_color" solid >/dev/null
 					;;
 			esac
 		fi
@@ -745,7 +763,8 @@ ark_led_update_wan_status() {
 				esac
 			fi
 			local alert_val="255 0 0"
-			[ "$mc_order" != "grb" ] || alert_val="0 255 0"
+			[ "$mc_order" = "grb" ] && alert_val="0 255 0"
+			[ "$mc_order" = "bgr" ] && alert_val="0 0 255"
 			echo "$alert_val" > "$led_base/$inet_led/multi_intensity" 2>/dev/null || true
 			echo timer > "$led_base/$inet_led/trigger" 2>/dev/null || true
 			echo 500 > "$led_base/$inet_led/delay_on" 2>/dev/null || true

@@ -29,16 +29,60 @@ printf '%s\n' "$now_ts" > "$ts_file" 2>/dev/null || true
 [ -f "${lib_dir}/common.sh" ] || exit 0
 . "${lib_dir}/common.sh"
 
+# SYS-02 / WAN-01 / WIF-01: em modo AP/Satelite/HUB nunca rodar hygiene/DNS IPv6 LAN nem reiniciar odhcpd
+if { command -v ark_is_satellite_or_ap >/dev/null 2>&1 && ark_is_satellite_or_ap; } || { command -v ark_is_hub_mode >/dev/null 2>&1 && ark_is_hub_mode; }; then
+	exit 0
+fi
+
 if command -v ark_sync_clat_p2p_routes >/dev/null 2>&1; then
 	ark_sync_clat_p2p_routes >/dev/null 2>&1 || true
 fi
 
 if command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1; then
+	last_pfx_file="${root_prefix}/tmp/ark-ipv6-last-prefix"
+	cur_pfx=""
+	if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+		_wan_list="wan6 wan_6 wan lan"
+		case "$INTERFACE" in
+			wan*) _wan_list="$INTERFACE wan6 wan_6 wan lan" ;;
+		esac
+		for _iface in $_wan_list; do
+			cur_pfx="$(ubus call "network.interface.${_iface}" status 2>/dev/null \
+				| jsonfilter -e '@["ipv6-prefix"][*].address' -e '@["ipv6-prefix-assignment"][*].address' 2>/dev/null \
+				| cut -d'/' -f1 | grep ':' || true)"
+			[ -n "$cur_pfx" ] && break
+		done
+		if [ -n "$cur_pfx" ]; then
+			if command -v ark_ipv6_expand_prefix64 >/dev/null 2>&1; then
+				cur_pfx="$(printf '%s\n' "$cur_pfx" | ark_ipv6_expand_prefix64 | sort -u | tr '\n' ' ' | sed 's/ $//')"
+			else
+				cur_pfx="$(printf '%s\n' "$cur_pfx" | sort -u | tr '\n' ' ' | sed 's/ $//')"
+			fi
+		fi
+	fi
+	last_pfx="$(cat "$last_pfx_file" 2>/dev/null || true)"
+	need_force=0
+	case "$ACTION" in
+		ifup) need_force=1 ;;
+		ifupdate)
+			if [ ! -f "$last_pfx_file" ] && [ -n "$cur_pfx" ]; then
+				need_force=1
+			elif [ "$cur_pfx" != "$last_pfx" ]; then
+				need_force=1
+			fi
+			;;
+	esac
+	if [ ! -f "$last_pfx_file" ] || [ "$cur_pfx" != "$last_pfx" ]; then
+		printf '%s\n' "$cur_pfx" > "$last_pfx_file" 2>/dev/null || true
+	fi
 	ark_ipv6_prefix_hygiene >/dev/null 2>&1 || true
 	printf '%s\n' "$now_ts" > "${root_prefix}/tmp/ark-ipv6-hygiene.ts" 2>/dev/null || true
-	if [ -z "$root_prefix" ]; then
+	if [ "$need_force" -eq 1 ] && { [ -z "$root_prefix" ] || [ "${ARK_IPV6_HYGIENE_TEST_BG:-0}" = "1" ]; }; then
 		(
 			sleep 3
+			if { command -v ark_is_satellite_or_ap >/dev/null 2>&1 && ark_is_satellite_or_ap; } || { command -v ark_is_hub_mode >/dev/null 2>&1 && ark_is_hub_mode; }; then
+				exit 0
+			fi
 			ARK_IPV6_HYGIENE_FORCE=1 ark_ipv6_prefix_hygiene
 			command -v ark_sync_clat_p2p_routes >/dev/null 2>&1 && ark_sync_clat_p2p_routes
 			if [ -f "${lib_dir}/validation.sh" ] && [ -f "${lib_dir}/modules/network_ipv6_mwan.sh" ]; then

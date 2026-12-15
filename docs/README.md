@@ -1,6 +1,6 @@
 # ARK Router — Mapa Mestre de Documentação Técnica e Navegação (`.md`)
 
-> **Versão Homologada**: [`2.2.37`](../VERSION) | **Status**: Ativo & Validado  
+> **Versão Homologada**: [`2.2.38`](../VERSION) | **Status**: Ativo & Validado  
 > **Finalidade**: Catálogo mestre e índice de navegação de alta eficiência de toda a documentação técnica do ARK Router. Organizado em **5 Camadas Estritas** para garantir que desenvolvedores e agentes de IA encontrem imediatamente as fontes de verdade canônicas sem queimar contexto com relatórios históricos ou estudos datados.
 
 ---
@@ -48,16 +48,17 @@ Para iniciar qualquer tarefa de desenvolvimento ou manutenção sem perder tempo
 | **Tratado Científico de QoS & AQM** | [`docs/TRATADO_DEFINITIVO_QOS_AQM_LINUX_OPENWRT.md`](TRATADO_DEFINITIVO_QOS_AQM_LINUX_OPENWRT.md) | Fundamentação de baixo nível net/sched, RFC 8290/8289/9332 (L4S), CAKE, FQ-CoDel e modelos de latência zero. |
 | **Engenharia QoS Dual-Engine & MTU** | [`docs/ENGENHARIA_QOS_DUAL_ENGINE_E_MTU_2026_11.md`](ENGENHARIA_QOS_DUAL_ENGINE_E_MTU_2026_11.md) | Filtros Real-Time `<= 511B`, promoção UDP `<= 256B` com guarda porta 443, exclusão STUN e MTU inteligente por perfil WAN. |
 | **Engenharia de Rede & Checklist** | [`docs/NETWORK_ENGINEERING_FIXES_AND_TEST_CHECKLIST.md`](NETWORK_ENGINEERING_FIXES_AND_TEST_CHECKLIST.md) | Correções oficiais de Baby Jumbo 1508 (RFC 4638), VLAN 802.1Q, `ra_mtu`, Conntrack RFC 5382 e DoT 853. |
-| **Wi-Fi 6/7, WPAD & Roaming** | [`docs/WPAD_UPGRADE_AND_WIFI6_ROAMING.md`](WPAD_UPGRADE_AND_WIFI6_ROAMING.md) | Migração atômica para `wpad-mbedtls`, roaming `802.11k/v` (`bss_transition=1`, `rnr=1`), `usteer` consultivo e armadilha FT-SAE (`T-039`). |
+| **Wi-Fi 6/7, WPAD & Roaming** | [`docs/WPAD_UPGRADE_AND_WIFI6_ROAMING.md`](WPAD_UPGRADE_AND_WIFI6_ROAMING.md) | Migração atômica para `wpad-mbedtls`, roaming `802.11k/v` (`bss_transition=1`, `rnr=1`), `usteer` consultivo, `ark-roam-rebind.uc` e armadilha FT-SAE (`T-039`). |
+| **Plano Mestre Smart RRM & Roaming 2.0** | [`docs/ARK_SMART_RRM_AND_ROAMING_PLAN.md`](ARK_SMART_RRM_AND_ROAMING_PLAN.md) | Arquitetura RRM Multi-AP em 4 camadas (`ark-cluster`, Smart Auto Channel 2.0, Auto-TPC com CHD IoT, Roaming 2.0), Fase 4 Opt-In (FT-SAE centralizado, Preamble Puncturing, 802.11k E-4, AFC Readiness) e 3º sabor `luci-app-ark-router-ap`. |
 | **AmneziaWG & Anti-DPI VPN** | [`docs/AMNEZIAWG_FEASIBILITY_AND_COMPILATION_GUIDE.md`](AMNEZIAWG_FEASIBILITY_AND_COMPILATION_GUIDE.md) | Estudo de viabilidade, compilação de kmod e integração LuCI para túneis ofuscados WireGuard. |
 | **Design System, UI & Mobile QA** | [`docs/UI_DESIGN_SYSTEM_AND_QA.md`](UI_DESIGN_SYSTEM_AND_QA.md) & [`docs/ark-ui-rules.md`](ark-ui-rules.md) | Padrões DOM LuCI, contenção mobile (`360px`–`390px`), modais, touch targets de `40px+` e validação visual obrigatória. |
-| **Internacionalização (i18n Triplo)** | [`docs/I18N_TRANSLATION_GUIDE.md`](I18N_TRANSLATION_GUIDE.md) & [`docs/I18N_CATALOG_SUMMARY.md`](I18N_CATALOG_SUMMARY.md) | Fluxo de desenvolvimento em PT-BR, Pre-Release Gate (`audit_i18n.py --strict`) e catálogos `po/{pt-br,en,es}/ark.po` (5.064 chaves). |
+| **Internacionalização (i18n Triplo)** | [`docs/I18N_TRANSLATION_GUIDE.md`](I18N_TRANSLATION_GUIDE.md) & [`docs/I18N_CATALOG_SUMMARY.md`](I18N_CATALOG_SUMMARY.md) | Fluxo de desenvolvimento em PT-BR, Pre-Release Gate (`audit_i18n.py --strict`) e catálogos gettext `po/{pt-br,en,es}/ark.po` sincronizados (100% PT-BR/EN/ES). |
 | **Diagnósticos & Ark Doctor** | [`docs/network-diagnostics.md`](network-diagnostics.md) & [`docs/DOCTOR_SAFETY_MODEL.md`](DOCTOR_SAFETY_MODEL.md) | Checagens de integridade e autocura do `ark-doctor`, política de reparo seguro e resolução de anomalias. |
 | **Uso Prático & Troubleshooting** | [`docs/USAGE_AND_TROUBLESHOOTING.md`](USAGE_AND_TROUBLESHOOTING.md) | Guia prático de operação do painel, estados de serviço e restauração de parâmetros. |
 | **Catálogo de Whitelist AdBlock** | [`docs/ADBLOCK_WHITELIST_CATALOG.md`](ADBLOCK_WHITELIST_CATALOG.md) | Domínios essenciais protegidos (bancos, pagamentos, governo, streaming e jogos). |
 | **Segurança & ACLs** | [`docs/SECURITY.md`](SECURITY.md) & [`docs/security-rules.md`](security-rules.md) | Políticas de segurança, sanitização de inputs POSIX, tokens efêmeros em `/tmp` e ACLs `rpcd`. |
 | **Perfis de Hardware & Orçamento** | [`docs/MODULES_AND_HARDWARE_PROFILES.md`](MODULES_AND_HARDWARE_PROFILES.md) & [`docs/hardware-budget.md`](hardware-budget.md) | Matriz de hardware (128 MB MIPS até 1 GB+ Filogic/IPQ), limites de RAM e proteção de `/overlay`. |
-| **Perfis de Pacote (Lite vs Full)** | [`docs/PACKAGE_PROFILES.md`](PACKAGE_PROFILES.md) | Limiares de seleção de pacotes opcionais, dependências e orçamento de armazenamento flash. |
+| **Perfis de Pacote (Lite vs Full vs AP)** | [`docs/PACKAGE_PROFILES.md`](PACKAGE_PROFILES.md) | Limiares de seleção dos 3 sabores (`luci-app-ark-router`, `-full`, `-ap`), dependências e orçamento de armazenamento flash. |
 
 ---
 

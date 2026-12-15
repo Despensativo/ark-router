@@ -571,14 +571,14 @@ ark_port_label_for_dev() {
 			;;
 		sfp*)
 			n="$(printf '%s' "$dev" | tr -cd '0-9')"
-			if [ -n "$n" ]; then printf 'SFP %s' "$n"; else printf '%s' "$dev" | tr '[:lower:]' '[:upper:]'; fi
+			if [ -n "$n" ]; then printf 'SFP %s' "$n"; else printf '%s' "$dev" | tr 'a-z' 'A-Z'; fi
 			;;
 		usb*)
 			n="$(printf '%s' "$dev" | tr -cd '0-9')"
-			if [ -n "$n" ]; then printf 'USB %s' "$n"; else printf '%s' "$dev" | tr '[:lower:]' '[:upper:]'; fi
+			if [ -n "$n" ]; then printf 'USB %s' "$n"; else printf '%s' "$dev" | tr 'a-z' 'A-Z'; fi
 			;;
 		*)
-			printf '%s' "$dev" | tr '[:lower:]' '[:upper:]'
+			printf '%s' "$dev" | tr 'a-z' 'A-Z'
 			;;
 	esac
 }

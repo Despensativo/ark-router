@@ -205,17 +205,19 @@ class TestRoamingCalibrationAndRebind(unittest.TestCase):
 
         solo_expected = {
             "local_mode": "1",
-            "roam_scan_snr": "-74",
-            "roam_trigger_snr": "-78",
-            "signal_diff_threshold": "8",
+            "roam_scan_snr": "0",
+            "roam_trigger_snr": "0",
+            "signal_diff_threshold": "10",
             "roam_scan_interval": "10000",
-            "roam_trigger_interval": "30000",
+            "roam_scan_timeout": "60000",
+            "roam_scan_tries": "2",
+            "roam_trigger_interval": "60000",
             "roam_kick_delay": "15000",
-            "steer_reject_timeout": "60000",
+            "steer_reject_timeout": "120000",
             "local_sta_timeout": "120000",
             "seen_policy_timeout": "30000",
             "band_steering_interval": "120000",
-            "band_steering_min_snr": "-70",
+            "band_steering_min_snr": "-65",
             "max_retry_band": "5",
             "load_balancing_threshold": "0",
             "load_kick_enabled": "0",
@@ -253,19 +255,22 @@ class TestRoamingCalibrationAndRebind(unittest.TestCase):
 
         multi_expected = {
             "local_mode": "0",
-            "roam_scan_snr": "-68",
-            "roam_trigger_snr": "-75",
-            "signal_diff_threshold": "7",
-            "roam_scan_interval": "3000",
-            "roam_trigger_interval": "15000",
-            "roam_kick_delay": "10000",
-            "steer_reject_timeout": "15000",
+            "roam_scan_snr": "0",
+            "roam_trigger_snr": "0",
+            "signal_diff_threshold": "10",
+            "roam_scan_interval": "10000",
+            "roam_scan_timeout": "60000",
+            "roam_scan_tries": "2",
+            "roam_trigger_interval": "60000",
+            "roam_kick_delay": "15000",
+            "steer_reject_timeout": "120000",
             "local_sta_timeout": "60000",
             "seen_policy_timeout": "15000",
-            "band_steering_interval": "60000",
-            "band_steering_min_snr": "-68",
+            "band_steering_interval": "120000",
+            "band_steering_min_snr": "-65",
             "max_retry_band": "5",
             "load_balancing_threshold": "0",
+            "load_kick_enabled": "0",
             "min_snr": "0",
             "min_connect_snr": "0",
             "assoc_steering": "0",
@@ -287,13 +292,16 @@ class TestRoamingCalibrationAndRebind(unittest.TestCase):
         r = self.sb.run_control("wifi-roaming-toggle", "1")
         self.assertEqual(r.returncode, 0, r.stderr)
 
-        # 5G psk2 -> 802.11r enabled with reassociation_deadline=20000, max_inactivity=60
+        # 2.4G + 5G psk2 (isolate!=1) -> symmetric 802.11r enabled with reassociation_deadline=20000
+        self.assertEqual(self.sb.uci_get("wireless.default_radio0.ieee80211r"), "1")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio0.reassociation_deadline"), "20000")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio0.max_inactivity"), "120")
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.ieee80211r"), "1")
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.reassociation_deadline"), "20000")
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.rrm_beacon_report"), "0")
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.max_inactivity"), "60")
 
-        # 5G sae-mixed, none, owe -> NEVER enable 802.11r
+        # 5G sae-mixed, none, owe -> NEVER enable 802.11r (T-039)
         for sec in ("wpa3_radio1", "open_radio1", "owe_radio1"):
             self.assertNotEqual(
                 self.sb.uci_get(f"wireless.{sec}.ieee80211r"),
@@ -301,10 +309,9 @@ class TestRoamingCalibrationAndRebind(unittest.TestCase):
                 f"{sec} must NEVER have ieee80211r=1",
             )
 
-        # 2.4G -> NEVER enable 802.11r, max_inactivity=120
-        for sec in ("default_radio0", "iot_radio0"):
-            self.assertNotEqual(self.sb.uci_get(f"wireless.{sec}.ieee80211r"), "1")
-            self.assertEqual(self.sb.uci_get(f"wireless.{sec}.max_inactivity"), "120")
+        # 2.4G isolate=1 IoT -> NEVER enable 802.11r, max_inactivity=120
+        self.assertNotEqual(self.sb.uci_get("wireless.iot_radio0.ieee80211r"), "1")
+        self.assertEqual(self.sb.uci_get("wireless.iot_radio0.max_inactivity"), "120")
 
         # Guest network untouched
         self.assertEqual(self.sb.uci_get("wireless.guest_radio0.disabled"), "1")
@@ -351,20 +358,23 @@ class TestRoamingCalibrationAndRebind(unittest.TestCase):
         self.assertEqual(r1.returncode, 0, r1.stderr)
 
         # Must run calibration despite defaults_applied=1 and stale wifi_user_disabled=1
-        self.assertEqual(self.sb.uci_get("equipe_dashboard.wifi.roam_calib_ver"), "2")
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.wifi.roam_calib_ver"), "3")
         self.assertEqual(self.sb.uci_get("usteer.@usteer[0].local_mode"), "0")
-        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_scan_snr"), "-68")
-        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_trigger_snr"), "-75")
-        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_scan_interval"), "3000")
-        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_kick_delay"), "10000")
+        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_scan_snr"), "0")
+        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_trigger_snr"), "0")
+        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_scan_interval"), "10000")
+        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_kick_delay"), "15000")
         self.assertEqual(self.sb.uci_get("usteer.@usteer[0].max_retry_band"), "5")
         self.assertIsNone(self.sb.uci_get("usteer.@usteer[0].max_retries"))
 
-        # Active LAN AP ifaces calibrated
+        # Active LAN AP ifaces calibrated (symmetric 11r on Casa_Ark_6G 2.4G + 5G; off on CASA_ARK isolate=1)
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.max_inactivity"), "60")
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.rrm_beacon_report"), "0")
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.reassociation_deadline"), "20000")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio0.ieee80211r"), "1")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio0.reassociation_deadline"), "20000")
         self.assertEqual(self.sb.uci_get("wireless.default_radio0.max_inactivity"), "120")
+        self.assertNotEqual(self.sb.uci_get("wireless.iot_radio0.ieee80211r"), "1")
         self.assertEqual(self.sb.uci_get("wireless.iot_radio0.max_inactivity"), "120")
 
         # L4-P0-08 preservation: disabled radio/iface, dtim_period=3, channel, txpower, Guest untouched!
@@ -379,11 +389,11 @@ class TestRoamingCalibrationAndRebind(unittest.TestCase):
         self.assertEqual(self.sb.uci_get("wireless.guest_radio0.disabled"), "1")
         self.assertEqual(self.sb.uci_get("wireless.guest_radio0.dtim_period"), "3")
 
-        # Idempotency check (upgrade #2 when roam_calib_ver == 2): custom override must NOT be overwritten
+        # Idempotency check (upgrade #2 when roam_calib_ver == 3): custom override must NOT be overwritten
         self.sb.uci_set("usteer.@usteer[0].roam_scan_snr=-65")
         r2 = self.sb.run_sh(f'sh "{UCI_WIFI}"')
         self.assertEqual(r2.returncode, 0, r2.stderr)
-        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_scan_snr"), "-65", "Migration must be idempotent when roam_calib_ver >= 2")
+        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_scan_snr"), "-65", "Migration must be idempotent when roam_calib_ver >= 3")
 
     # ------------------------------------------------------------------
     # 4. Upgrade migration guards: QSDK skip & usteer.user_disabled=1
@@ -426,7 +436,7 @@ class TestRoamingCalibrationAndRebind(unittest.TestCase):
             sb_q.uci_set("equipe_dashboard.mesh.multi_ap=1")
             r_q = sb_q.run_sh(f'sh "{UCI_WIFI}"')
             self.assertEqual(r_q.returncode, 0, r_q.stderr)
-            self.assertNotEqual(sb_q.uci_get("equipe_dashboard.wifi.roam_calib_ver"), "2")
+            self.assertNotEqual(sb_q.uci_get("equipe_dashboard.wifi.roam_calib_ver"), "3")
             self.assertEqual(sb_q.uci_get("wireless.ath0.max_inactivity"), "300")
         finally:
             sb_q.cleanup()
@@ -470,10 +480,10 @@ class TestRoamingCalibrationAndRebind(unittest.TestCase):
         self.assertIsNotNone(usteer_fix)
         self.assertEqual(usteer_fix["status"], "FIXED", f"Expected FIXED: {usteer_fix}")
         self.assertEqual(self.sb.uci_get("usteer.@usteer[0].local_mode"), "0")
-        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_scan_snr"), "-68")
-        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_trigger_snr"), "-75")
-        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_scan_interval"), "3000")
-        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_kick_delay"), "10000")
+        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_scan_snr"), "0")
+        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_trigger_snr"), "0")
+        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_scan_interval"), "10000")
+        self.assertEqual(self.sb.uci_get("usteer.@usteer[0].roam_kick_delay"), "15000")
         self.assertEqual(self.sb.uci_get("usteer.@usteer[0].max_retry_band"), "5")
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.max_inactivity"), "60")
         self.assertEqual(self.sb.uci_get("wireless.default_radio0.max_inactivity"), "120")
@@ -506,8 +516,8 @@ class TestRoamingCalibrationAndRebind(unittest.TestCase):
             r_sf = sb_solo.run_control("doctor-fix")
             self.assertEqual(r_sf.returncode, 0, r_sf.stderr)
             self.assertEqual(sb_solo.uci_get("usteer.@usteer[0].local_mode"), "1")
-            self.assertEqual(sb_solo.uci_get("usteer.@usteer[0].roam_scan_snr"), "-74")
-            self.assertEqual(sb_solo.uci_get("usteer.@usteer[0].roam_trigger_snr"), "-78")
+            self.assertEqual(sb_solo.uci_get("usteer.@usteer[0].roam_scan_snr"), "0")
+            self.assertEqual(sb_solo.uci_get("usteer.@usteer[0].roam_trigger_snr"), "0")
             self.assertEqual(sb_solo.uci_get("wireless.default_radio0.max_inactivity"), "600", "Solo <300 (120) must auto-fix to 600")
             self.assertEqual(sb_solo.uci_get("wireless.default_radio1.max_inactivity"), "300", "Solo 300 (wifi-iot-optimize 0) must be preserved without false WARN")
         finally:
@@ -605,15 +615,124 @@ const vm = require('node:vm');
 const UC_PATH = process.argv[1];
 const RAW_SRC = nodeFs.readFileSync(UC_PATH, 'utf8');
 
+function transpilePosixRegexLiteral(rxLiteral) {
+    const lastSlash = rxLiteral.lastIndexOf('/');
+    const body = rxLiteral.slice(1, lastSlash);
+    const flags = rxLiteral.slice(lastSlash + 1);
+    if (/\(\?/.test(body)) throw new SyntaxError('musl POSIX ERE forbids (?...) in ucode regex: ' + rxLiteral);
+    if (/\\x00/.test(body)) throw new SyntaxError('ucode POSIX ERE forbids \\x00 in regex: ' + rxLiteral);
+    const posixMap = {
+        '[:space:]': '\\x20\\t\\n\\v\\f\\r', '[:digit:]': '0-9', '[:xdigit:]': '0-9A-Fa-f',
+        '[:alpha:]': 'A-Za-z', '[:alnum:]': 'A-Za-z0-9', '[:upper:]': 'A-Z',
+        '[:lower:]': 'a-z', '[:cntrl:]': '\\x00-\\x1f\\x7f'
+    };
+    let out = '', i = 0, n = body.length;
+    while (i < n) {
+        if (body[i] === '\\') { out += body.slice(i, i + 2); i += 2; continue; }
+        if (body[i] === '[') {
+            out += '['; i++;
+            if (i < n && body[i] === '^') { out += '^'; i++; }
+            if (i < n && body[i] === ']') { out += '\\]'; i++; }
+            while (i < n && body[i] !== ']') {
+                if (body.startsWith('[:', i)) {
+                    const end = body.indexOf(':]', i + 2);
+                    if (end !== -1) {
+                        const cls = body.slice(i, end + 2);
+                        if (!posixMap[cls]) throw new SyntaxError('Unsupported POSIX class ' + cls + ' in ' + rxLiteral);
+                        out += posixMap[cls]; i = end + 2; continue;
+                    }
+                }
+                if (body[i] === '\\') {
+                    if (body[i + 1] !== '/') throw new SyntaxError('musl POSIX ERE treats \\ escapes literally inside [...]: ' + rxLiteral);
+                    out += '\\/'; i += 2; continue;
+                }
+                out += body[i++];
+            }
+            if (i < n && body[i] === ']') { out += ']'; i++; }
+            continue;
+        }
+        out += body[i++];
+    }
+    return '/' + out + '/' + flags;
+}
+
 function transpileUcode(src) {
-    let s = src.replace(/^#!.*\n/, '');
-    // for (let k, v in expr) -> for (let [k, v] of __uc_kv(expr))
-    s = s.replace(/for\s*\(\s*let\s+([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s+in\s+([^\)]+)\)/g,
-        'for (let [$1, $2] of __uc_kv($3))');
-    // for (let x in expr) -> for (let x of __uc_iter(expr))
-    s = s.replace(/for\s*\(\s*let\s+([A-Za-z_]\w*)\s+in\s+([^\)]+)\)/g,
-        'for (let $1 of __uc_iter($2))');
-    return s;
+    let code = src.replace(/^#!.*\n/, '');
+    let out = '', i = 0, n = code.length, prevTok = 'START';
+    while (i < n) {
+        const ch = code[i];
+        if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') { out += code[i++]; continue; }
+        if (code.startsWith('//', i)) { while (i < n && code[i] !== '\n') out += code[i++]; continue; }
+        if (code.startsWith('/*', i)) {
+            out += '/*'; i += 2;
+            while (i < n && !code.startsWith('*/', i)) out += code[i++];
+            if (i < n) { out += '*/'; i += 2; }
+            continue;
+        }
+        if (ch === '"' || ch === "'") {
+            const q = ch; out += code[i++];
+            while (i < n) {
+                const c = code[i++]; out += c;
+                if (c === '\\' && i < n) out += code[i++];
+                else if (c === q) break;
+            }
+            prevTok = 'VAL'; continue;
+        }
+        if (ch === '/' && (prevTok === 'START' || prevTok === 'OP' || prevTok === 'KW')) {
+            const start = i; i++; let inCls = false;
+            while (i < n) {
+                const rc = code[i];
+                if (rc === '\\') { i += 2; continue; }
+                if (rc === '[' && !inCls) {
+                    inCls = true; i++;
+                    if (i < n && code[i] === '^') i++;
+                    if (i < n && code[i] === ']') i++;
+                    continue;
+                }
+                if (inCls && code.startsWith('[:', i)) {
+                    const endCc = code.indexOf(':]', i + 2);
+                    if (endCc !== -1) { i = endCc + 2; continue; }
+                }
+                if (rc === ']' && inCls) { inCls = false; i++; continue; }
+                if (rc === '/' && !inCls) { i++; while (i < n && /[A-Za-z]/.test(code[i])) i++; break; }
+                i++;
+            }
+            out += transpilePosixRegexLiteral(code.slice(start, i));
+            prevTok = 'VAL'; continue;
+        }
+        if (code.startsWith('for', i) && (i === 0 || !/[A-Za-z0-9_$]/.test(code[i - 1]))) {
+            const slice = code.slice(i);
+            const m = slice.match(/^for\s*\(\s*let\s+([A-Za-z_]\w*)(?:\s*,\s*([A-Za-z_]\w*))?\s+in\s+/);
+            if (m) {
+                let j = i + m[0].length, depth = 1;
+                while (j < n && depth > 0) {
+                    const c = code[j];
+                    if (c === '(') depth++;
+                    else if (c === ')') depth--;
+                    if (depth > 0) j++;
+                }
+                const expr = transpileUcode(code.slice(i + m[0].length, j));
+                out += m[2]
+                    ? `for (let [${m[1]}, ${m[2]}] of __uc_kv(${expr}))`
+                    : `for (let ${m[1]} of __uc_iter(${expr}))`;
+                i = j + 1; prevTok = 'OP'; continue;
+            }
+        }
+        if (/[A-Za-z_$]/.test(ch)) {
+            const j = i;
+            while (i < n && /[A-Za-z0-9_$]/.test(code[i])) out += code[i++];
+            const ident = code.slice(j, i);
+            prevTok = ['return', 'case', 'throw', 'in', 'delete', 'typeof', 'else'].includes(ident) ? 'KW' : 'VAL';
+            continue;
+        }
+        if (/[0-9]/.test(ch)) {
+            while (i < n && /[A-Za-z0-9_.]/.test(code[i])) out += code[i++];
+            prevTok = 'VAL'; continue;
+        }
+        out += code[i++];
+        prevTok = (ch === ')' || ch === ']') ? 'VAL' : 'OP';
+    }
+    return out;
 }
 
 const JS_SRC = transpileUcode(RAW_SRC);
@@ -1233,9 +1352,15 @@ vm.runInNewContext(code + '\nthis.__wifi = wifiMethods;', ctx);
                 "config wifi-iface 'default_radio1'\n"
                 "\toption device 'radio1'\n\toption network 'lan'\n\toption mode 'ap'\n"
                 "\toption ssid 'Casa_Ark_6G'\n\toption encryption 'psk2'\n\toption key 'SenhaForte123'\n"
-                "\toption disabled '0'\n\toption wpa_group_rekey '0'\n\toption disassoc_low_ack '0'\n"
+                "\toption disabled '0'\n\toption wpa_group_rekey '86400'\n\toption disassoc_low_ack '0'\n"
                 "\toption skip_inactivity_poll '0'\n\toption max_inactivity '60'\n"
                 "\toption multicast_to_unicast '1'\n\n"
+                "config wifi-iface 'iot_radio0'\n"
+                "\toption device 'radio0'\n\toption network 'lan'\n\toption mode 'ap'\n"
+                "\toption ssid 'CASA_ARK'\n\toption encryption 'psk2'\n\toption key 'SenhaCasa123'\n"
+                "\toption isolate '1'\n\toption disabled '0'\n\toption wpa_group_rekey '0'\n\toption disassoc_low_ack '0'\n"
+                "\toption skip_inactivity_poll '0'\n\toption max_inactivity '120'\n"
+                "\toption multicast_to_unicast '0'\n\toption dtim_period '1'\n\n"
                 "config wifi-iface 'guest_radio1'\n"
                 "\toption device 'radio1'\n\toption network 'guest'\n\toption mode 'ap'\n"
                 "\toption ssid 'Visitantes'\n\toption encryption 'psk2'\n\toption key 'GuestPass123'\n"

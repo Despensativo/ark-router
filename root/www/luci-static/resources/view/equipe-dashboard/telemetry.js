@@ -57,7 +57,7 @@ function tmLoadCss() {
 	if (typeof document === 'undefined') return;
 	const head = document.head || document.querySelector('head') || document.documentElement;
 	if (!head || document.querySelector('link[href*="equipe-dashboard/telemetry.css"]')) return;
-	const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : '2.2.37';
+	const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : '2.2.38';
 	const href = ((typeof L !== 'undefined' && L.resource) ? L.resource('view/equipe-dashboard/telemetry.css') : '/luci-static/resources/view/equipe-dashboard/telemetry.css') + '?v=' + ver;
 	const link = document.createElement('link');
 	link.rel = 'stylesheet';
@@ -76,7 +76,7 @@ function tmLoadLanguage(lang) {
 	if (typeof document === 'undefined') return Promise.resolve();
 	return new Promise(function(resolve) {
 		const s = document.createElement('script');
-		const ver = window.ARK_ASSET_REV || window.ARK_BUILD_VERSION || '2.2.37';
+		const ver = window.ARK_ASSET_REV || window.ARK_BUILD_VERSION || '2.2.38';
 		const srcBase = (typeof L !== 'undefined' && L.resource) ? L.resource('view/equipe-dashboard/i18n.' + normalized + '.js') : ('/luci-static/resources/view/equipe-dashboard/i18n.' + normalized + '.js');
 		s.type = 'text/javascript';
 		s.src = srcBase + '?v=' + ver;
@@ -362,7 +362,7 @@ return view.extend({
 		Object.keys(netVals).forEach(function(key) {
 			const cfg = netVals[key];
 			if (!cfg || cfg['.type'] !== 'interface') return;
-			if (!/^wan([0-9]+)?$/.test(key) || key === 'wan6' || /_6$/.test(key)) return;
+			if (!/^(?:wan|wwan|modem)([0-9]+)?$/.test(key) || key === 'wan6' || key === 'wwan6' || /_6$/.test(key)) return;
 			if (!cfg.proto || cfg.proto === 'none' || cfg.proto === 'dhcpv6') return;
 			const live = liveByName[key] || {};
 			const logicalDev = live.l3_device || live.device || cfg.device || cfg.ifname || key;
@@ -376,7 +376,9 @@ return view.extend({
 				physicalDev: physicalDev
 			});
 		});
-		wans.sort(function(a, b) { return a.iface.localeCompare(b.iface); });
+		wans.sort(function(a, b) {
+			return a.iface.localeCompare(b.iface, undefined, { numeric: true, sensitivity: 'base' });
+		});
 		wans.forEach(function(w) {
 			w.exclusivePhys = (w.physicalDev !== w.logicalDev) && (physCount[w.physicalDev] === 1);
 		});
@@ -819,7 +821,9 @@ return view.extend({
 							upPps += r.rxPps || 0;
 						}
 					});
-					const cliCount = (stationsList || []).filter(function(st) { return st.bandLabel === rad.bandLabel; }).length;
+					const cliCount = (stationsList || []).filter(function(st) {
+						return st.radio ? (st.radio === rad.radio) : (st.bandLabel === rad.bandLabel);
+					}).length;
 					c.downEl.textContent = '↓ ' + tmFormatBps(downBps);
 					c.upEl.textContent = '↑ ' + tmFormatBps(upBps);
 					c.ppsEl.textContent = _t('Pacotes/s:') + ' ↓ ' + tmFormatPps(downPps) + ' · ↑ ' + tmFormatPps(upPps);
@@ -910,7 +914,7 @@ return view.extend({
 				}
 			}
 
-			const stList = [];
+			const stByMac = {};
 			const elapsed = self._lastWifiAt ? Math.max(0.2, (nowMs - self._lastWifiAt) / 1000) : Math.max(1, dtSecFallback || 3);
 			const nextWifiPrev = {};
 			wifiIfs.forEach(function(entry, idx) {
@@ -919,20 +923,23 @@ return view.extend({
 				results.forEach(function(st) {
 					if (!st || !st.mac) return;
 					const mac = String(st.mac).toUpperCase();
+					const prevKey = entry.meta.ifname + '|' + mac;
 					const rxBytes = Number(st.rx && st.rx.bytes) || 0;
 					const txBytes = Number(st.tx && st.tx.bytes) || 0;
-					const prev = self._wifiPrevBytes[mac];
+					const prev = self._wifiPrevBytes[prevKey] || self._wifiPrevBytes[mac];
 					let downBps = 0, upBps = 0;
 					if (prev && elapsed > 0 && elapsed <= 30) {
 						downBps = txBytes >= prev.txBytes ? ((txBytes - prev.txBytes) * 8) / elapsed : 0;
 						upBps = rxBytes >= prev.rxBytes ? ((rxBytes - prev.rxBytes) * 8) / elapsed : 0;
 					}
-					nextWifiPrev[mac] = { rxBytes: rxBytes, txBytes: txBytes };
+					nextWifiPrev[prevKey] = { rxBytes: rxBytes, txBytes: txBytes };
 					const txInfo = st.tx || {};
 					const rxInfo = st.rx || {};
-					stList.push({
+					const candidate = {
 						mac: mac,
 						host: self._macHostMap[mac] || '',
+						radio: entry.radio.radio,
+						ifname: entry.meta.ifname,
 						bandLabel: entry.radio.bandLabel,
 						isGuest: entry.meta.isGuest,
 						signal: st.signal != null ? Number(st.signal) : null,
@@ -944,9 +951,23 @@ return view.extend({
 						upBps: upBps,
 						rxBps: upBps,
 						txBps: downBps
-					});
+					};
+					// Deduplicate clients across dual-5GHz / roaming VIFs by MAC, preferring active traffic or stronger signal
+					const existing = stByMac[mac];
+					if (!existing) {
+						stByMac[mac] = candidate;
+					} else {
+						const curScore = (candidate.downBps + candidate.upBps) > 0 ? 1 : 0;
+						const prevScore = (existing.downBps + existing.upBps) > 0 ? 1 : 0;
+						const curSig = candidate.signal != null ? candidate.signal : -999;
+						const prevSig = existing.signal != null ? existing.signal : -999;
+						if (curScore > prevScore || (curScore === prevScore && curSig > prevSig)) {
+							stByMac[mac] = candidate;
+						}
+					}
 				});
 			});
+			const stList = Object.keys(stByMac).map(function(mac) { return stByMac[mac]; });
 			self._wifiPrevBytes = nextWifiPrev;
 			self._lastWifiAt = nowMs;
 			self._lastStationsList = stList;
@@ -1406,7 +1427,7 @@ return view.extend({
 		this._timer = window.setTimeout(L.bind(this._pollOnce, this), waitMs);
 	},
 
-	_stopPolling: function() {
+	_stopPolling: function(preservePageShow) {
 		this._stopped = true;
 		if (this._timer) {
 			window.clearTimeout(this._timer);
@@ -1415,6 +1436,67 @@ return view.extend({
 		if (this._abortCtrl) {
 			try { this._abortCtrl.abort(); } catch(e) {}
 			this._abortCtrl = null;
+		}
+		if (!preservePageShow && this._onPageShow && typeof window !== 'undefined') {
+			window.removeEventListener('pageshow', this._onPageShow);
+			this._onPageShow = null;
+		}
+	},
+
+	_bindLifecycleListeners: function() {
+		const self = this;
+		if (typeof AbortController !== 'function' || typeof document === 'undefined') return;
+		if (this._abortCtrl) {
+			try { this._abortCtrl.abort(); } catch(e) {}
+		}
+		this._abortCtrl = new AbortController();
+		const sig = this._abortCtrl.signal;
+		const onActivity = function() {
+			const wasIdle = self._pauseState && self._pauseState !== 'active';
+			self._lastActivityAt = Date.now();
+			if (wasIdle && !self._manualPaused) {
+				self._pauseState = 'active';
+				self._updateStatusUi();
+				self._pollOnce();
+			}
+		};
+		['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(function(ev) {
+			document.addEventListener(ev, onActivity, { passive: true, signal: sig });
+		});
+		document.addEventListener('visibilitychange', function() {
+			if (document.hidden) {
+				if (self._timer) {
+					window.clearTimeout(self._timer);
+					self._timer = null;
+				}
+			} else if (!self._stopped && !self._manualPaused && self._pauseState !== 'idle_paused') {
+				self._lastActivityAt = Date.now();
+				self._pollOnce();
+			}
+		}, { signal: sig });
+		if (typeof window !== 'undefined') {
+			window.addEventListener('pagehide', function(ev) {
+				self._stopPolling(!!(ev && ev.persisted));
+			}, { signal: sig });
+			if (!this._onPageShow) {
+				this._onPageShow = function(ev) {
+					if (!ev || !ev.persisted) return;
+					if (self._rootEl && document.body && !document.body.contains(self._rootEl)) {
+						self._stopPolling(false);
+						return;
+					}
+					if (self._stopped) {
+						self._stopped = false;
+						self._pollInFlight = false;
+						self._lastActivityAt = Date.now();
+						self._bindLifecycleListeners();
+						if (!self._manualPaused && self._pauseState !== 'idle_paused') {
+							self._pollOnce();
+						}
+					}
+				};
+				window.addEventListener('pageshow', this._onPageShow);
+			}
 		}
 	},
 
@@ -1910,37 +1992,8 @@ return view.extend({
 			}, 0);
 		}
 
-		// Listeners limpos com AbortController
-		if (typeof AbortController === 'function' && typeof document !== 'undefined') {
-			this._abortCtrl = new AbortController();
-			const sig = this._abortCtrl.signal;
-			const onActivity = function() {
-				const wasIdle = self._pauseState && self._pauseState !== 'active';
-				self._lastActivityAt = Date.now();
-				if (wasIdle && !self._manualPaused) {
-					self._pauseState = 'active';
-					self._updateStatusUi();
-					self._pollOnce();
-				}
-			};
-			['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(function(ev) {
-				document.addEventListener(ev, onActivity, { passive: true, signal: sig });
-			});
-			document.addEventListener('visibilitychange', function() {
-				if (document.hidden) {
-					if (self._timer) {
-						window.clearTimeout(self._timer);
-						self._timer = null;
-					}
-				} else if (!self._stopped && !self._manualPaused && self._pauseState !== 'idle_paused') {
-					self._lastActivityAt = Date.now();
-					self._pollOnce();
-				}
-			}, { signal: sig });
-			if (typeof window !== 'undefined') {
-				window.addEventListener('pagehide', function() { self._stopPolling(); }, { signal: sig });
-			}
-		}
+		// Listeners limpos com AbortController (+ suporte a bfcache via pageshow)
+		this._bindLifecycleListeners();
 
 		// Dispara 1º ciclo rápido após 250ms para obter deltas de taxa imediatamente
 		if (typeof window !== 'undefined' && window.setTimeout) {

@@ -1,6 +1,6 @@
 #!/bin/sh
 # /etc/hotplug.d/net/90-ark-rps-tune - Auto-assign decoupled multicore RPS & unified latency profile
-[ "$ACTION" = "add" ] || [ "$ACTION" = "bind" ] || exit 0
+[ "$ACTION" = "add" ] || [ "$ACTION" = "bind" ] || [ "$ACTION" = "move" ] || exit 0
 [ -n "$INTERFACE" ] || exit 0
 case "$INTERFACE" in
 	lo|br-*|veth*|mld-wifi*|soc[0-9]*) exit 0 ;;
@@ -78,16 +78,44 @@ done
 command -v ark_hw_apply_xps_all >/dev/null 2>&1 && ark_hw_apply_xps_all
 command -v ark_hw_sync_pppoe_parent_rxhash >/dev/null 2>&1 && ark_hw_sync_pppoe_parent_rxhash
 
+_ark_rps_wifi_post() {
+	local _rp="$1" _lib="$2" _cores="$3" _delay="${4:-0}" _job="${5:-}"
+	[ "$_delay" -gt 0 ] 2>/dev/null && sleep "$_delay"
+	[ -n "$_job" ] && rmdir "${_job}.pending" 2>/dev/null || true
+	command -v ark_hw_tune_irq_affinity >/dev/null 2>&1 && ark_hw_tune_irq_affinity "$_cores" "wifi" >/dev/null 2>&1 || true
+	if command -v ark_is_packet_steering_enabled >/dev/null 2>&1 && ark_is_packet_steering_enabled; then
+		command -v ark_hw_apply_rps_all >/dev/null 2>&1 && ark_hw_apply_rps_all >/dev/null 2>&1 || true
+	fi
+	command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && ark_hw_apply_wifi_aql "$(_ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'" && echo sqm || echo restore)" >/dev/null 2>&1 || true
+	return 0
+}
+
+_ark_rps_reload_post() {
+	local _rp="$1" _delay="${2:-0}" _job="${3:-}"
+	[ "$_delay" -gt 0 ] 2>/dev/null && sleep "$_delay"
+	[ -n "$_job" ] && rmdir "${_job}.pending" 2>/dev/null || true
+	[ -x "${_rp}/etc/init.d/ark-hardware-tune" ] && "${_rp}/etc/init.d/ark-hardware-tune" reload >/dev/null 2>&1 || true
+	return 0
+}
+
 if [ -z "$root_prefix" ] || [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
 	case "$INTERFACE" in
 		phy*|wlan*|ath*|ra*)
-			# RPS/XPS/latency already applied inline above; sync only width-aware Wi-Fi AQL/AQM to avoid full hotplug reload storms
+			# RPS/XPS/latency already applied inline above; pin Wi-Fi IRQ/kthreads + AQL coalesced via serialized job (avoids boot storms)
 			# Em Qualcomm QSDK (qcawificfg80211), evita chamar iw dev durante coldboot (probe lock DNR-03)
 			if [ "$_is_qca_wifi" != "1" ]; then
+				command -v ark_hw_tune_irq_affinity >/dev/null 2>&1 && ark_hw_tune_irq_affinity "$cpu_cores" "wifi" >/dev/null 2>&1 || true
 				if [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
-					command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && ark_hw_apply_wifi_aql "$(_ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'" && echo sqm || echo restore)" >/dev/null 2>&1 || true
+					_ark_rps_wifi_post "$root_prefix" "$lib_dir" "$cpu_cores" 0 ""
+				elif [ -f "${lib_dir}/serialized-job.sh" ]; then
+					mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+					(
+						. "${lib_dir}/serialized-job.sh"
+						_wj="${root_prefix}/tmp/ark-rps-wifi"
+						ark_serialized_job "$_wj" _ark_rps_wifi_post "$root_prefix" "$lib_dir" "$cpu_cores" 1 "$_wj"
+					) </dev/null >/dev/null 2>&1 &
 				else
-					( sleep 1; command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && ark_hw_apply_wifi_aql "$(_ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'" && echo sqm || echo restore)" ) </dev/null >/dev/null 2>&1 &
+					( sleep 1; _ark_rps_wifi_post "$root_prefix" "$lib_dir" "$cpu_cores" 0 "" ) </dev/null >/dev/null 2>&1 &
 				fi
 			fi
 			;;
@@ -95,6 +123,13 @@ if [ -z "$root_prefix" ] || [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
 			if [ -x "${root_prefix}/etc/init.d/ark-hardware-tune" ]; then
 				if [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
 					"${root_prefix}/etc/init.d/ark-hardware-tune" reload >/dev/null 2>&1 || true
+				elif [ -f "${lib_dir}/serialized-job.sh" ]; then
+					mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+					(
+						. "${lib_dir}/serialized-job.sh"
+						_rj="${root_prefix}/tmp/ark-rps-reload"
+						ark_serialized_job "$_rj" _ark_rps_reload_post "$root_prefix" 1 "$_rj"
+					) </dev/null >/dev/null 2>&1 &
 				else
 					( sleep 1; "${root_prefix}/etc/init.d/ark-hardware-tune" reload ) </dev/null >/dev/null 2>&1 &
 				fi

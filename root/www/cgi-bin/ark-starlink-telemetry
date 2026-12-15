@@ -5,22 +5,34 @@
 
 enabled="$(uci -q get equipe_dashboard.starlink.public_view 2>/dev/null || printf 0)"
 
+json_escape_cgi() {
+	printf '%s' "$1" | tr '\r\n\t' '   ' | sed 's/[\\"]/\\&/g; s/[[:cntrl:]]/ /g'
+}
+
+normalize_remote() {
+	local r="${1:-}"
+	case "$r" in
+		::[fF][fF][fF][fF]:*.*.*.*) r="${r#::[fF][fF][fF][fF]:}" ;;
+	esac
+	printf '%s' "$r"
+}
+
 reply_error() {
 	status="$1"; message="$2"
 	printf 'Status: %s\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n' "$status"
-	printf '{"ok":false,"error":"%s"}\n' "$(printf '%s' "$message" | sed 's/[\\"]/\\&/g')"
+	printf '{"ok":false,"error":"%s"}\n' "$(json_escape_cgi "$message")"
 	exit 0
 }
 
 client_is_authorized() {
-	remote="${REMOTE_ADDR:-}"
+	local remote dev="" wan_devs="" sec="" d="" st="" lan_l3_dev=""
+	remote="$(normalize_remote "${REMOTE_ADDR:-}")"
 	[ -n "$remote" ] || return 1
 	if [ "$remote" = "127.0.0.1" ] || [ "$remote" = "::1" ]; then
 		return 0
 	fi
 
 	# Fast kernel routing check
-	local dev=""
 	case "$remote" in
 		[fF][eE]80:*%*)
 			dev="${remote#*%}"
@@ -37,26 +49,35 @@ client_is_authorized() {
 			;;
 	esac
 
-	local wan_devs="" sec="" d=""
 	for sec in $(uci -q show network 2>/dev/null | grep -E '=interface$' | cut -d. -f2 | cut -d= -f1); do
 		case "$sec" in
 			wan|wan[0-9]*|wwan*)
-				for d in $(uci -q get "network.$sec.device" 2>/dev/null || true) $(uci -q get "network.$sec.ifname" 2>/dev/null || true); do
+				st="$(ubus call "network.interface.$sec" status 2>/dev/null || true)"
+				for d in \
+					$(uci -q get "network.$sec.device" 2>/dev/null || true) \
+					$(uci -q get "network.$sec.ifname" 2>/dev/null || true) \
+					$(printf '%s' "$st" | jsonfilter -e '@.l3_device' 2>/dev/null || true) \
+					$(printf '%s' "$st" | jsonfilter -e '@.device' 2>/dev/null || true); do
 					[ -n "$d" ] && wan_devs="$wan_devs $d"
 				done
 				;;
 		esac
 	done
+	lan_l3_dev="$(ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null || true)"
+	[ -n "$lan_l3_dev" ] || lan_l3_dev="br-lan"
 	if [ -n "$dev" ]; then
 		case "$dev" in pppoe-*|wwan*|br-guest*|guest*) return 1 ;; esac
 		for d in $wan_devs; do
 			[ "$dev" = "$d" ] && return 1
 		done
+		if [ "$dev" = "$lan_l3_dev" ]; then
+			return 0
+		fi
 		case "$dev" in
-			br-lan|br-lan.*|lan*|lo) return 0 ;; # Local LAN (IPv4 / IPv6)
-			wg*|wireguard*)          return 0 ;; # WireGuard VPN
-			zt*|zerotier*)           return 0 ;; # ZeroTier VPN
-			*)                       return 1 ;; # Any other known interface (e.g. guest/untrusted) is denied
+			br-lan|br-lan.*|lo) return 0 ;; # Local LAN bridge (never bare DSA lan* ports detached from br-lan)
+			wg*|wireguard*)     return 0 ;; # WireGuard VPN
+			zt*|zerotier*)      return 0 ;; # ZeroTier VPN
+			*)                  return 1 ;; # Any other interface (detached DSA port, guest, DMZ, untrusted) is denied
 		esac
 	fi
 
@@ -85,7 +106,7 @@ _ipv4_in_cidr() {
 }
 
 client_is_lan() {
-	remote="${REMOTE_ADDR:-}"
+	remote="$(normalize_remote "${REMOTE_ADDR:-}")"
 	[ "$remote" = 127.0.0.1 ] && return 0
 	# Never blindly trust IPv6 fe80::/fd00:: without kernel route verification
 	case "$remote" in *:*) return 1 ;; esac
@@ -97,21 +118,20 @@ client_is_lan() {
 }
 
 client_is_wireguard() {
-	remote="${REMOTE_ADDR:-}"
+	remote="$(normalize_remote "${REMOTE_ADDR:-}")"
 	[ -n "$remote" ] || return 1
 	case "$remote" in *:*) return 1 ;; esac
 	for wg_cidr in $(ip -4 -o addr show 2>/dev/null | awk '/: wg/{print $4}'); do
 		wg_ip="${wg_cidr%%/*}"
 		wg_mask="${wg_cidr##*/}"
 		[ -n "$wg_ip" ] && [ -n "$wg_mask" ] || continue
-		[ "$wg_mask" = "32" ] && wg_mask=24
 		_ipv4_in_cidr "$remote" "$wg_ip" "$wg_mask" && return 0
 	done
 	return 1
 }
 
 client_is_zerotier() {
-	remote="${REMOTE_ADDR:-}"
+	remote="$(normalize_remote "${REMOTE_ADDR:-}")"
 	[ -n "$remote" ] || return 1
 	case "$remote" in *:*) return 1 ;; esac
 	if command -v zerotier-cli >/dev/null 2>&1; then
@@ -155,14 +175,24 @@ case "$action" in
 		valid_wan_name "$wan" || { printf '{"ok":false,"error":"WAN inválida."}\n'; exit 0; }
 		[ "$(uci -q get "network.$wan")" = interface ] || { printf '{"ok":false,"error":"WAN não configurada."}\n'; exit 0; }
 		case "$(uci -q get "network.$wan.proto")" in dhcp|pppoe|static) ;; *) printf '{"ok":false,"error":"WAN não está ativa."}\n'; exit 0 ;; esac
-		err_file="/tmp/ark-starlink-public.$$.err"
+		err_file="$(umask 077; mktemp /tmp/ark-starlink-public.XXXXXX 2>/dev/null || printf '/tmp/ark-starlink-public.%s.err' "$$")"
+		trap 'rm -f "$err_file" 2>/dev/null || true' EXIT
 		if output="$(/usr/sbin/equipe-dashboard-control starlink-telemetry "$wan" 2>"$err_file")"; then
 			rm -f "$err_file" 2>/dev/null || true
-			printf '{"ok":true,"wan":"%s","telemetry":%s}\n' "$wan" "$output"
+			out_trimmed="$(printf '%s' "$output" | tr '\r\n' '  ' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+			if [ -n "$out_trimmed" ] && printf '%s' "$output" | jsonfilter -e '@' >/dev/null 2>&1; then
+				case "$out_trimmed" in
+					'{'*'}')
+						printf '{"ok":true,"wan":"%s","telemetry":%s}\n' "$wan" "$out_trimmed"
+						exit 0
+						;;
+				esac
+			fi
+			printf '{"ok":false,"wan":"%s","error":"Resposta de telemetria inválida."}\n' "$wan"
 		else
-			error="$(cat "$err_file" 2>/dev/null)"
+			error="$(cat "$err_file" 2>/dev/null || true)"
 			rm -f "$err_file" 2>/dev/null || true
-			printf '{"ok":false,"wan":"%s","error":"%s"}\n' "$wan" "$(printf '%s' "$error" | sed 's/[\\"]/\\&/g; s/[[:cntrl:]]/ /g')"
+			printf '{"ok":false,"wan":"%s","error":"%s"}\n' "$wan" "$(json_escape_cgi "$error")"
 		fi
 		;;
 	set_active)

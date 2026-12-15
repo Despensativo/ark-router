@@ -7,6 +7,8 @@
 				"/tmp/equipe-traffic-history.csv": [ "read" ],
 				"/tmp/equipe-wan-daily.csv": [ "read" ],
 				"/tmp/ark-doctor-last.json": [ "read" ],
+				"/tmp/ark-cluster-peers.json": [ "read" ],
+				"/tmp/ark-rrm-state.json": [ "read" ],
 				"/var/log/ark-doctor.log": [ "read" ],
 				"/tmp/log/ark-doctor.log": [ "read" ],
 				"/proc/net/arp": [ "read" ],
@@ -40,7 +42,7 @@
 				"system": [ "board", "info" ],
 				"uci": [ "changes", "get" ]
 			},
-			"uci": [ "attendedsysupgrade", "dhcp", "equipe_dashboard", "equipe_devices", "equipe_perf", "firewall", "luci", "mwan3", "network", "qos_equipe", "sqm", "starlink_telemetry", "system", "transmission", "wireless" ]
+			"uci": [ "attendedsysupgrade", "dhcp", "equipe_dashboard", "equipe_devices", "equipe_perf", "firewall", "luci", "mwan3", "network", "qos_equipe", "sqm", "system", "wireless" ]
 		},
 		"write": {
 			"file": {
@@ -51,7 +53,7 @@
 				"file": [ "exec" ],
 				"uci": [ "add", "apply", "commit", "delete", "set" ]
 			},
-			"uci": [ "attendedsysupgrade", "dhcp", "equipe_dashboard", "equipe_devices", "equipe_perf", "firewall", "luci", "mwan3", "network", "qos_equipe", "sqm", "starlink_telemetry", "system", "transmission", "wireless" ]
+			"uci": [ "attendedsysupgrade", "dhcp", "equipe_dashboard", "equipe_devices", "equipe_perf", "firewall", "luci", "mwan3", "network", "qos_equipe", "sqm", "system", "wireless" ]
 		}
 	}
 }

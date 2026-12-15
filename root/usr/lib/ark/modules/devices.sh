@@ -18,7 +18,15 @@ _ARK_DEVICES_SH_LOADED=1
 flush_stale_leases() {
 	local wif a_mac wlist wifi_macs active_arp dead_arp tmp_leases purged_count
 	local raw_line ts mac ip name clid umac is_dead root_pfx lease_file arp_file dnsmasq_init
+	local dm_was_running=0 probe_dir probe_cnt=0 p_idx=0 p_ip p_mac p_line
 	root_pfx="${ARK_ROOT:-}"
+	# WIF-01: NUNCA iniciar/tocar dnsmasq em modos L2 (AP/Satelite/HUB) — evita criar servidor DHCP Rogue na LAN
+	if { command -v ark_is_satellite_or_ap >/dev/null 2>&1 && ark_is_satellite_or_ap; } || \
+	   { command -v ark_is_hub_mode >/dev/null 2>&1 && ark_is_hub_mode; }; then
+		rm -f "${root_pfx}/tmp/ark-stations-cache.json" "${root_pfx}/tmp/ark-stations-cache.ts" "${root_pfx}/tmp/ark-fp-cache.json" "${root_pfx}/tmp/ark-fp-cache.ts" 2>/dev/null || true
+		printf '{"ok":true,"purged":0,"skipped":"l2_mode"}\n'
+		return 0
+	fi
 	lease_file="$(uci -q get dhcp.@dnsmasq[0].leasefile 2>/dev/null || true)"
 	[ -n "$lease_file" ] || lease_file="/tmp/dhcp.leases"
 	lease_file="${root_pfx}${lease_file}"
@@ -32,7 +40,7 @@ flush_stale_leases() {
 		done
 	fi
 	if command -v iw >/dev/null 2>&1; then
-		for wif in $(iw dev 2>/dev/null | grep Interface | cut -d' ' -f2); do
+		for wif in $(iw dev 2>/dev/null | awk '/^[[:space:]]*Interface[[:space:]]+/{if(i!="" && t!="mesh point" && t!="managed" && t!="monitor") print i; i=$2; t=""} /^[[:space:]]*type[[:space:]]+/{sub(/^[[:space:]]*type[[:space:]]+/,""); t=$0} END{if(i!="" && t!="mesh point" && t!="managed" && t!="monitor") print i}'); do
 			wlist="$(iw dev "$wif" station dump 2>/dev/null | grep -oE 'Station ([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}' | cut -d' ' -f2 | tr 'a-f' 'A-F' | tr '\n' ' ')"
 			[ -n "$wlist" ] && wifi_macs="$wifi_macs $wlist"
 		done
@@ -55,6 +63,32 @@ flush_stale_leases() {
 			fi
 		done < "$arp_file"
 	fi
+
+	# Sondagem paralela em lotes (<= 8 concorrentes) para nunca estourar TTL de 30s do ark_mutation.lock
+	probe_dir="${root_pfx}/tmp/ark-flush-probe.$$"
+	mkdir -p "$probe_dir" 2>/dev/null || true
+	while IFS= read -r raw_line; do
+		case "$raw_line" in ''|'duid '*|'duid	'*) continue ;; esac
+		ts=""; mac=""; ip=""; name=""; clid=""
+		read -r ts mac ip name clid <<EOF_PROBE
+$raw_line
+EOF_PROBE
+		[ -n "$mac" ] && [ -n "$ip" ] || continue
+		umac="$(printf '%s' "$mac" | tr 'a-f' 'A-F')"
+		case " $wifi_macs " in *" $umac "*) continue ;; esac
+		case " $active_arp " in *" $umac "*) continue ;; esac
+		case " $dead_arp " in *" $umac "*) continue ;; esac
+		p_idx=$((p_idx + 1))
+		( ping -c 1 -W 1 "$ip" >/dev/null 2>&1 && printf 'alive\n' > "${probe_dir}/${umac}" || printf 'dead\n' > "${probe_dir}/${umac}" ) &
+		probe_cnt=$((probe_cnt + 1))
+		if [ "$probe_cnt" -ge 8 ]; then
+			wait
+			probe_cnt=0
+			[ -d "${root_pfx}/tmp/ark_mutation.lock" ] && date +%s > "${root_pfx}/tmp/ark_mutation.lock/ts" 2>/dev/null || true
+		fi
+	done < "$lease_file"
+	[ "$probe_cnt" -gt 0 ] && wait
+	[ -d "${root_pfx}/tmp/ark_mutation.lock" ] && date +%s > "${root_pfx}/tmp/ark_mutation.lock/ts" 2>/dev/null || true
 
 	tmp_leases="${root_pfx}/tmp/dhcp.leases.tmp.$$"
 	purged_count=0
@@ -83,7 +117,7 @@ EOF_LEASE
 						case " $dead_arp " in
 							*" $umac "*) is_dead=1 ;;
 							*)
-								if ! ping -c 1 -W 1 "$ip" >/dev/null 2>&1; then
+								if [ "$(cat "${probe_dir}/${umac}" 2>/dev/null || echo dead)" != "alive" ]; then
 									is_dead=1
 								fi
 								;;
@@ -99,29 +133,40 @@ EOF_LEASE
 			printf '%s\n' "$raw_line" >> "$tmp_leases"
 		fi
 	done < "$lease_file"
+	rm -rf "$probe_dir" 2>/dev/null || true
 
 	if [ "$purged_count" -gt 0 ]; then
 		dnsmasq_init="${root_pfx}/etc/init.d/dnsmasq"
-		(
-			_dm_stopped=0
-			_flush_restore_dm() {
-				trap - EXIT INT TERM
-				if [ "$_dm_stopped" = "1" ] && [ -x "$dnsmasq_init" ]; then
-					"$dnsmasq_init" start >/dev/null 2>&1 || true
-					_dm_stopped=0
-				fi
-			}
-			trap _flush_restore_dm EXIT INT TERM
-			if [ -x "$dnsmasq_init" ]; then
+		if [ -z "$root_pfx" ]; then
+			if pidof dnsmasq >/dev/null 2>&1 || pgrep -x dnsmasq >/dev/null 2>&1; then
+				dm_was_running=1
+			fi
+		else
+			if [ -x "$dnsmasq_init" ] && [ "$(uci -q get dhcp.lan.ignore 2>/dev/null || echo 0)" != "1" ] && "$dnsmasq_init" enabled >/dev/null 2>&1; then
+				dm_was_running=1
+			fi
+		fi
+		if [ "$dm_was_running" = "1" ] && [ -x "$dnsmasq_init" ]; then
+			(
+				_dm_stopped=0
+				_flush_restore_dm() {
+					trap - EXIT INT TERM
+					if [ "$_dm_stopped" = "1" ] && [ -x "$dnsmasq_init" ]; then
+						"$dnsmasq_init" start >/dev/null 2>&1 || true
+						_dm_stopped=0
+					fi
+				}
+				trap _flush_restore_dm EXIT INT TERM
 				"$dnsmasq_init" stop >/dev/null 2>&1 || true
 				_dm_stopped=1
-			fi
-			cat "$tmp_leases" > "$lease_file"
-			if [ "$_dm_stopped" = "1" ] && [ -x "$dnsmasq_init" ]; then
+				cat "$tmp_leases" > "$lease_file"
 				"$dnsmasq_init" start >/dev/null 2>&1 || true
 				_dm_stopped=0
-			fi
-		)
+			)
+		else
+			cat "$tmp_leases" > "$lease_file"
+		fi
+		rm -f "${root_pfx}/tmp/ark-stations-cache.json" "${root_pfx}/tmp/ark-stations-cache.ts" "${root_pfx}/tmp/ark-fp-cache.json" "${root_pfx}/tmp/ark-fp-cache.ts" 2>/dev/null || true
 	fi
 	rm -f "$tmp_leases" 2>/dev/null || true
 	printf '{"ok":true,"purged":%d}\n' "$purged_count"
@@ -186,15 +231,45 @@ device_get_stations_raw() {
 
 	local ifaces=""
 	if command -v iw >/dev/null 2>&1; then
-		ifaces="$(iw dev 2>/dev/null | grep Interface | awk '{print $2}')"
+		# WIF-14: excluir peers Mesh 802.11s (type mesh point), sta (managed) e monitor da contagem de clientes Wi-Fi
+		ifaces="$(iw dev 2>/dev/null | awk '
+			/^[[:space:]]*Interface[[:space:]]+/ {
+				if (iface != "" && itype != "mesh point" && itype != "managed" && itype != "monitor" && itype != "IBSS") print iface
+				iface = $2; itype = ""
+				next
+			}
+			/^[[:space:]]*type[[:space:]]+/ {
+				sub(/^[[:space:]]*type[[:space:]]+/, "")
+				itype = $0
+			}
+			END {
+				if (iface != "" && itype != "mesh point" && itype != "managed" && itype != "monitor" && itype != "IBSS") print iface
+			}
+		')"
 	fi
 	if [ -z "$ifaces" ] && command -v iwinfo >/dev/null 2>&1; then
-		ifaces="$(iwinfo 2>/dev/null | grep 'ESSID:' | awk '{print $1}')"
+		ifaces="$(iwinfo 2>/dev/null | awk '/ESSID:/{dev=$1; next} /Mode: Master/{if(dev!="") print dev; dev=""}')"
+		[ -n "$ifaces" ] || ifaces="$(iwinfo 2>/dev/null | grep 'ESSID:' | awk '{print $1}')"
 	fi
 	if [ -z "$ifaces" ]; then
 		local sys_net="/sys/class/net"
 		[ -n "${ARK_ROOT}" ] && [ -d "${ARK_ROOT}/sys/class/net" ] && sys_net="${ARK_ROOT}/sys/class/net"
 		ifaces="$(ls "$sys_net" 2>/dev/null | grep -E '^(wlan|ath|ra|phy)')"
+	fi
+
+	# Mapa exato ifname -> secao UCI via ubus (resolve radios invertidos e multi-SSID/Guest sem adivinhacao)
+	local ubus_w_map=""
+	if [ -z "${ARK_ROOT:-}" ] && command -v ubus >/dev/null 2>&1 && command -v ucode >/dev/null 2>&1; then
+		ubus_w_map="$(ubus call network.wireless status 2>/dev/null | ucode -e '
+			let d = null; try { d = json(stdin.read("all") || "{}"); } catch(e) {}
+			if (type(d) == "object") {
+				for (let rname, robj in d) {
+					for (let itf in (robj && robj.interfaces || [])) {
+						if (itf && itf.ifname && itf.section) printf("%s=%s\n", itf.ifname, itf.section);
+					}
+				}
+			}
+		' 2>/dev/null || true)"
 	fi
 
 	local seen_macs=""
@@ -209,26 +284,48 @@ device_get_stations_raw() {
 		local if_ssid="$main_ssid"
 		local if_band="2g"
 		local if_band_label="2,4 GHz"
-		local iw_ssid=""
+		local iw_ssid="" ubus_sec="" phy_idx="" uci_r_band=""
 
+		# WIF-14: consultar banda real do radio correspondente na UCI antes da heuristica posicional (corrige radio0=5g, radio1=2g)
 		case "$wif" in
-			*5g*|*phy1*|*wlan1*|*ath1*|*rai0*) if_band="5g"; if_band_label="5 GHz" ;;
-			*6g*|*phy2*|*wlan2*|*ath2*) if_band="6g"; if_band_label="6 GHz" ;;
+			phy[0-9]*|wlan[0-9]*|ath[0-9]*)
+				phy_idx="$(printf '%s' "$wif" | sed -n 's/^[a-z]*\([0-9][0-9]*\).*/\1/p')"
+				if [ -n "$phy_idx" ]; then
+					uci_r_band="$(uci -q get "wireless.radio${phy_idx}.band" 2>/dev/null || uci -q get "wireless.wifi${phy_idx}.band" 2>/dev/null || true)"
+				fi
+				;;
+		esac
+		case "$uci_r_band" in
+			2g|2.4g|2G|2.4G) if_band="2g"; if_band_label="2,4 GHz" ;;
+			5g|5G) if_band="5g"; if_band_label="5 GHz" ;;
+			6g|6G) if_band="6g"; if_band_label="6 GHz" ;;
+			*)
+				case "$wif" in
+					*5g*|*phy1*|*wlan1*|*ath1*|*rai0*) if_band="5g"; if_band_label="5 GHz" ;;
+					*6g*|*phy2*|*wlan2*|*ath2*) if_band="6g"; if_band_label="6 GHz" ;;
+				esac
+				;;
 		esac
 
 		if command -v iw >/dev/null 2>&1; then
 			iw_ssid="$(iw dev "$wif" info 2>/dev/null | awk '/^[[:space:]]*ssid /{sub(/^[[:space:]]*ssid /,""); print; exit}')"
 			[ -n "$iw_ssid" ] && if_ssid="$iw_ssid"
 		fi
+		if [ -n "$ubus_w_map" ]; then
+			ubus_sec="$(printf '%s\n' "$ubus_w_map" | awk -F= -v w="$wif" '$1==w {print $2; exit}')"
+		fi
 
 		for s in $(uci -q show wireless 2>/dev/null | grep '=wifi-iface' | cut -d. -f2 | cut -d= -f1); do
 			[ "$(uci -q get "wireless.$s.disabled" || echo 0)" = "1" ] && continue
+			[ "$(uci -q get "wireless.$s.mode" || echo ap)" = "ap" ] || continue
 			local cur_ifname="$(uci -q get "wireless.$s.ifname" || true)"
 			local s_ssid="$(uci -q get "wireless.$s.ssid" || true)"
 			local dev="$(uci -q get "wireless.$s.device" || true)"
 			local b="$(uci -q get "wireless.$dev.band" || true)"
 			local match_sec=0
-			if [ "$cur_ifname" = "$wif" ] || [ "$s" = "$wif" ]; then
+			if [ -n "$ubus_sec" ] && [ "$s" = "$ubus_sec" ]; then
+				match_sec=1
+			elif [ "$cur_ifname" = "$wif" ] || [ "$s" = "$wif" ]; then
 				match_sec=1
 			elif [ -n "$iw_ssid" ] && [ "$s_ssid" = "$iw_ssid" ]; then
 				if [ -z "$b" ] || [ "$b" = "$if_band" ]; then
@@ -241,11 +338,11 @@ device_get_stations_raw() {
 					*guest*) is_guest=1; if_ssid="${s_ssid:-$guest_ssid}" ;;
 					*) [ -n "$s_ssid" ] && if_ssid="$s_ssid" ;;
 				esac
-				if [ "$b" = "5g" ] || [ "$b" = "6g" ]; then
-					if_band="$b"
-					[ "$b" = "5g" ] && if_band_label="5 GHz"
-					[ "$b" = "6g" ] && if_band_label="6 GHz"
-				fi
+				case "$b" in
+					2g|2.4g|2G|2.4G) if_band="2g"; if_band_label="2,4 GHz" ;;
+					5g|5G) if_band="5g"; if_band_label="5 GHz" ;;
+					6g|6G) if_band="6g"; if_band_label="6 GHz" ;;
+				esac
 				break
 			fi
 		done
@@ -556,8 +653,14 @@ device_get_stations_raw() {
 					fi
 					[ -z "$dev_name" ] || [ "$dev_name" = "*" ] && dev_name="Aparelho Cabeado"
 
+					local w_is_guest="false" guest_br_dev=""
+					guest_br_dev="$(uci -q get network.guest.device 2>/dev/null || uci -q get network.guest.ifname 2>/dev/null || echo br-guest)"
+					case "$a_dev" in
+						br-guest|br-guest.*|guest*) w_is_guest="true" ;;
+						*) [ -n "$guest_br_dev" ] && [ "$a_dev" = "$guest_br_dev" ] && w_is_guest="true" ;;
+					esac
 					[ "$first_wired" = 1 ] && first_wired=0 || wired_json="${wired_json},"
-					wired_json="${wired_json}{\"mac\":\"$u_mac\",\"ip\":\"$a_ip\",\"name\":\"$(json_escape "$dev_name")\",\"device\":\"$a_dev\",\"is_guest\":false}"
+					wired_json="${wired_json}{\"mac\":\"$u_mac\",\"ip\":\"$a_ip\",\"name\":\"$(json_escape "$dev_name")\",\"device\":\"$a_dev\",\"is_guest\":$w_is_guest}"
 					wired_count=$((wired_count + 1))
 					;;
 			esac
@@ -706,6 +809,7 @@ _st_uptime_s() {
 
 speedtest_download_fallback_mbps() {
 	local wan_src bind_opt curl_bind token fast_meta urls start pids count u end dt total_bytes tmp_dir i f b dl_sz
+	local warmup_start warm_sz warm_ok=0 w_u _iter _rc
 	wan_src="$1"
 	bind_opt=""
 	curl_bind=""
@@ -719,7 +823,7 @@ speedtest_download_fallback_mbps() {
 	tmp_dir="${ARK_ROOT:-}/tmp/ark-st-dl-$$"
 	mkdir -p "$tmp_dir" 2>/dev/null || true
 
-	# 1. Tenta obter multiplos alvos da Netflix CDN (Fast.com) para multi-stream paralelo
+	# 1. Tenta obter multiplos alvos da Netflix CDN (Fast.com) para multi-stream paralelo (compativel IPv4 e IPv6)
 	token="YXNkZmFzZGxmbnNkYWZoYXNkZmhrYWxm"
 	if command -v curl >/dev/null 2>&1; then
 		fast_meta="$(ark_curl_tls -fsS -m 4 $curl_bind "https://api.fast.com/netflix/speedtest/v2?https=true&token=${token}&urlCount=4" 2>/dev/null || true)"
@@ -728,25 +832,60 @@ speedtest_download_fallback_mbps() {
 	fi
 	urls="$(printf '%s' "$fast_meta" | grep -o 'https://[^"]*')"
 
+	# P1-4: Fase de aquecimento anti-PowerBoost (~5s descartados antes da janela sustentada de 10s)
+	warmup_start="$(_st_uptime_s)"
 	if [ -n "$urls" ]; then
+		w_u="$(printf '%s\n' "$urls" | head -n 1)"
+		_iter=0
+		while [ "$_iter" -lt 12 ]; do
+			_iter=$((_iter + 1))
+			warm_sz=0
+			_rc=0
+			if command -v curl >/dev/null 2>&1; then
+				warm_sz="$(ark_curl_tls -fsS -m 5 $curl_bind -o /dev/null -w '%{size_download}' "${w_u}&range=0-26214400" 2>/dev/null)" || _rc=$?
+			else
+				warm_sz="$(ark_wget_tls $bind_opt -T 5 -qO- "${w_u}&range=0-26214400" 2>/dev/null | wc -c | tr -dc '0-9')" || _rc=$?
+			fi
+			case "$warm_sz" in ''|*[!0-9]*) warm_sz=0 ;; esac
+			if [ "$warm_sz" -le 0 ]; then
+				break
+			fi
+			warm_ok=1
+			[ "$_rc" -eq 28 ] && break
+			[ "$_rc" -ne 0 ] && break
+			awk -v s="$warmup_start" -v n="$(_st_uptime_s)" 'BEGIN{exit !((n - s) >= 5.0)}' && break
+		done
+	fi
+
+	if [ -n "$urls" ] && [ "$warm_ok" = "1" ]; then
 		start="$(_st_uptime_s)"
 		pids=""
 		count=0
-		for u in $urls $urls; do
+		for u in $urls; do
 			count=$((count + 1))
-			[ "$count" -gt 8 ] && break
-			if command -v curl >/dev/null 2>&1; then
-				(
-					dl_sz="$(ark_curl_tls -fsS -m 15 $curl_bind -o /dev/null -w '%{size_download}' "${u}&range=0-26214400" 2>/dev/null || true)"
+			[ "$count" -gt 4 ] && break
+			(
+				_acc=0
+				_siter=0
+				while [ "$_siter" -lt 20 ]; do
+					_siter=$((_siter + 1))
+					_rem="$(awk -v s="$start" -v n="$(_st_uptime_s)" 'BEGIN{r=int(10-(n-s)); if(r<1) r=0; print r}')"
+					[ "${_rem:-0}" -le 0 ] && break
+					_src=0
+					if command -v curl >/dev/null 2>&1; then
+						dl_sz="$(ark_curl_tls -fsS -m "$_rem" $curl_bind -o /dev/null -w '%{size_download}' "${u}&range=0-26214400" 2>/dev/null)" || _src=$?
+					else
+						dl_sz="$(ark_wget_tls $bind_opt -T "$_rem" -qO- "${u}&range=0-26214400" 2>/dev/null | wc -c | tr -dc '0-9')" || _src=$?
+					fi
 					case "$dl_sz" in ''|*[!0-9]*) dl_sz=0 ;; esac
-					printf '%s' "$dl_sz"
-				) > "$tmp_dir/s$count" &
-			else
-				(
-					dl_sz="$(ark_wget_tls $bind_opt -T 15 -qO- "${u}&range=0-26214400" 2>/dev/null | wc -c | tr -dc '0-9' || true)"
-					printf '%s' "${dl_sz:-0}"
-				) > "$tmp_dir/s$count" &
-			fi
+					[ "$dl_sz" -le 0 ] && break
+					_acc=$((_acc + dl_sz))
+					[ "$_src" -eq 28 ] && break
+					[ "$_src" -ne 0 ] && break
+					awk -v s="$start" -v n="$(_st_uptime_s)" 'BEGIN{exit !((n - s) >= 10.0)}' && break
+				done
+				printf '%s' "$_acc"
+			) > "$tmp_dir/s$count" &
 			pids="$pids $!"
 		done
 		wait $pids 2>/dev/null || true
@@ -759,8 +898,9 @@ speedtest_download_fallback_mbps() {
 		done
 		rm -rf "$tmp_dir" 2>/dev/null || true
 		if [ "$total_bytes" -gt 0 ]; then
-			awk -v s="$start" -v e="$end" -v bytes="$total_bytes" 'BEGIN{
+			awk -v s="$start" -v ws="$warmup_start" -v e="$end" -v bytes="$total_bytes" 'BEGIN{
 				dt=e-s
+				if (dt <= 0.001 && (e - ws) > 0.001) dt=e-ws
 				if (dt < 0.2) dt=0.2
 				mbps=(bytes * 8.0) / (dt * 1000000.0)
 				if (mbps > 0) printf "%.2f", mbps
@@ -771,22 +911,59 @@ speedtest_download_fallback_mbps() {
 		mkdir -p "$tmp_dir" 2>/dev/null || true
 	fi
 
-	# 2. Fallback Cloudflare Multi-Stream validando bytes reais transferidos (zero falso positivo em falha)
+	# 2. Fallback Cloudflare Multi-Stream (descarta ~5s PowerBoost, mede 10s sustentados; zero falso positivo em falha)
+	warmup_start="$(_st_uptime_s)"
+	warm_ok=0
+	_iter=0
+	while [ "$_iter" -lt 12 ]; do
+		_iter=$((_iter + 1))
+		warm_sz=0
+		_rc=0
+		if command -v curl >/dev/null 2>&1; then
+			warm_sz="$(ark_curl_tls -fsS -m 5 $curl_bind -A 'Mozilla/5.0' -o /dev/null -w '%{size_download}' "https://speed.cloudflare.com/__down?bytes=25000000" 2>/dev/null)" || _rc=$?
+		else
+			warm_sz="$(ark_wget_tls $bind_opt -T 5 -qO- --header='User-Agent: Mozilla/5.0' "https://speed.cloudflare.com/__down?bytes=25000000" 2>/dev/null | wc -c | tr -dc '0-9')" || _rc=$?
+		fi
+		case "$warm_sz" in ''|*[!0-9]*) warm_sz=0 ;; esac
+		if [ "$warm_sz" -le 0 ]; then
+			break
+		fi
+		warm_ok=1
+		[ "$_rc" -eq 28 ] && break
+		[ "$_rc" -ne 0 ] && break
+		awk -v s="$warmup_start" -v n="$(_st_uptime_s)" 'BEGIN{exit !((n - s) >= 5.0)}' && break
+	done
+	if [ "$warm_ok" != "1" ]; then
+		rm -rf "$tmp_dir" 2>/dev/null || true
+		printf '0'
+		return 1
+	fi
+
 	start="$(_st_uptime_s)"
 	pids=""
 	for i in 1 2 3 4; do
-		if command -v curl >/dev/null 2>&1; then
-			(
-				dl_sz="$(ark_curl_tls -fsS -m 15 $curl_bind -A 'Mozilla/5.0' -o /dev/null -w '%{size_download}' "https://speed.cloudflare.com/__down?bytes=25000000" 2>/dev/null || true)"
+		(
+			_acc=0
+			_siter=0
+			while [ "$_siter" -lt 20 ]; do
+				_siter=$((_siter + 1))
+				_rem="$(awk -v s="$start" -v n="$(_st_uptime_s)" 'BEGIN{r=int(10-(n-s)); if(r<1) r=0; print r}')"
+				[ "${_rem:-0}" -le 0 ] && break
+				_src=0
+				if command -v curl >/dev/null 2>&1; then
+					dl_sz="$(ark_curl_tls -fsS -m "$_rem" $curl_bind -A 'Mozilla/5.0' -o /dev/null -w '%{size_download}' "https://speed.cloudflare.com/__down?bytes=25000000" 2>/dev/null)" || _src=$?
+				else
+					dl_sz="$(ark_wget_tls $bind_opt -T "$_rem" -qO- --header='User-Agent: Mozilla/5.0' "https://speed.cloudflare.com/__down?bytes=25000000" 2>/dev/null | wc -c | tr -dc '0-9')" || _src=$?
+				fi
 				case "$dl_sz" in ''|*[!0-9]*) dl_sz=0 ;; esac
-				printf '%s' "$dl_sz"
-			) > "$tmp_dir/c$i" &
-		else
-			(
-				dl_sz="$(ark_wget_tls $bind_opt -T 15 -qO- --header='User-Agent: Mozilla/5.0' "https://speed.cloudflare.com/__down?bytes=25000000" 2>/dev/null | wc -c | tr -dc '0-9' || true)"
-				printf '%s' "${dl_sz:-0}"
-			) > "$tmp_dir/c$i" &
-		fi
+				[ "$dl_sz" -le 0 ] && break
+				_acc=$((_acc + dl_sz))
+				[ "$_src" -eq 28 ] && break
+				[ "$_src" -ne 0 ] && break
+				awk -v s="$start" -v n="$(_st_uptime_s)" 'BEGIN{exit !((n - s) >= 10.0)}' && break
+			done
+			printf '%s' "$_acc"
+		) > "$tmp_dir/c$i" &
 		pids="$pids $!"
 	done
 	wait $pids 2>/dev/null || true
@@ -802,8 +979,9 @@ speedtest_download_fallback_mbps() {
 		printf '0'
 		return 1
 	fi
-	awk -v s="$start" -v e="$end" -v bytes="$total_bytes" 'BEGIN{
+	awk -v s="$start" -v ws="$warmup_start" -v e="$end" -v bytes="$total_bytes" 'BEGIN{
 		dt=e-s
+		if (dt <= 0.001 && (e - ws) > 0.001) dt=e-ws
 		if (dt < 0.2) dt=0.2
 		mbps=(bytes * 8.0) / (dt * 1000000.0)
 		if (mbps > 0) printf "%.2f", mbps
@@ -812,7 +990,8 @@ speedtest_download_fallback_mbps() {
 }
 
 speedtest_upload_fallback_mbps() {
-	local wan_src bind_opt up_file start curl_bind end ok=0
+	local wan_src bind_opt up_file curl_bind chunk_bytes=1048576
+	local warmup_start meas_start end sent_sz total_bytes=0 ok=0 _rem _tmp_dir pids i f b _iter _rc
 	wan_src="$1"
 	bind_opt=""
 	curl_bind=""
@@ -823,35 +1002,110 @@ speedtest_upload_fallback_mbps() {
 		fi
 	fi
 
-	# Upload probe para Cloudflare Speedtest (~4MB POST) validando exit code real
+	# P1-4: Envio temporal sustentado (~13-15s total, descartando 5s iniciais de PowerBoost)
+	# usando bloco reutilizavel de 1 MiB em /tmp (seguro para roteadores 128 MiB RAM)
 	up_file="${ARK_ROOT:-}/tmp/ark-speedtest-up-$$.dat"
-	dd if=/dev/zero of="$up_file" bs=1048576 count=4 >/dev/null 2>&1 || true
+	dd if=/dev/zero of="$up_file" bs=262144 count=4 >/dev/null 2>&1 || true
 	if [ ! -s "$up_file" ]; then
 		rm -f "$up_file"
 		printf '0'
 		return 1
 	fi
 
-	start="$(_st_uptime_s)"
-	if command -v curl >/dev/null 2>&1; then
-		if ark_curl_tls -fsS -m 15 $curl_bind -X POST --data-binary @"$up_file" "https://speed.cloudflare.com/__up" >/dev/null 2>&1; then
-			ok=1
+	# Fase 1: Warmup (~5s descartados para drenar PowerBoost; falha imediata se offline)
+	warmup_start="$(_st_uptime_s)"
+	_iter=0
+	while [ "$_iter" -lt 12 ]; do
+		_iter=$((_iter + 1))
+		sent_sz=0
+		_rc=0
+		if command -v curl >/dev/null 2>&1; then
+			sent_sz="$(ark_curl_tls -fsS -m 8 $curl_bind -X POST --data-binary @"$up_file" -o /dev/null -w '%{size_upload}' "https://speed.cloudflare.com/__up" 2>/dev/null)" || _rc=$?
+			case "$sent_sz" in ''|*[!0-9]*) sent_sz=0 ;; esac
+			if [ "$_rc" -eq 0 ]; then
+				[ "$sent_sz" -gt 0 ] || sent_sz="$chunk_bytes"
+			elif [ "$_rc" -ne 28 ]; then
+				sent_sz=0
+			fi
+		elif command -v wget >/dev/null 2>&1; then
+			if ark_wget_tls $bind_opt -T 8 -qO- --post-file="$up_file" "https://speed.cloudflare.com/__up" >/dev/null 2>&1; then
+				sent_sz="$chunk_bytes"
+			else
+				_rc=$?
+			fi
 		fi
-	elif command -v wget >/dev/null 2>&1; then
-		if ark_wget_tls $bind_opt -T 15 -qO- --post-file="$up_file" "https://speed.cloudflare.com/__up" >/dev/null 2>&1; then
-			ok=1
+		if [ "$sent_sz" -le 0 ]; then
+			break
 		fi
-	fi
-	end="$(_st_uptime_s)"
-	rm -f "$up_file"
+		ok=1
+		[ "$_rc" -eq 28 ] && break
+		[ "$_rc" -ne 0 ] && break
+		awk -v s="$warmup_start" -v n="$(_st_uptime_s)" 'BEGIN{exit !((n - s) >= 5.0)}' && break
+	done
 	if [ "$ok" != "1" ]; then
+		rm -f "$up_file"
 		printf '0'
 		return 1
 	fi
-	awk -v s="$start" -v e="$end" 'BEGIN{
+
+	# Fase 2: Janela sustentada (~9s pos-PowerBoost) com 2 fluxos paralelos
+	_tmp_dir="${ARK_ROOT:-}/tmp/ark-st-ul-$$"
+	mkdir -p "$_tmp_dir" 2>/dev/null || true
+	meas_start="$(_st_uptime_s)"
+	pids=""
+	for i in 1 2; do
+		(
+			_acc=0
+			_siter=0
+			while [ "$_siter" -lt 20 ]; do
+				_siter=$((_siter + 1))
+				_rem="$(awk -v s="$meas_start" -v n="$(_st_uptime_s)" 'BEGIN{r=int(10-(n-s)); if(r<1) r=0; print r}')"
+				[ "${_rem:-0}" -le 0 ] && break
+				sent_sz=0
+				_src=0
+				if command -v curl >/dev/null 2>&1; then
+					sent_sz="$(ark_curl_tls -fsS -m "$_rem" $curl_bind -X POST --data-binary @"$up_file" -o /dev/null -w '%{size_upload}' "https://speed.cloudflare.com/__up" 2>/dev/null)" || _src=$?
+					case "$sent_sz" in ''|*[!0-9]*) sent_sz=0 ;; esac
+					if [ "$_src" -eq 0 ]; then
+						[ "$sent_sz" -gt 0 ] || sent_sz="$chunk_bytes"
+					elif [ "$_src" -ne 28 ]; then
+						sent_sz=0
+					fi
+				elif command -v wget >/dev/null 2>&1; then
+					if ark_wget_tls $bind_opt -T "$_rem" -qO- --post-file="$up_file" "https://speed.cloudflare.com/__up" >/dev/null 2>&1; then
+						sent_sz="$chunk_bytes"
+					else
+						_src=$?
+					fi
+				fi
+				[ "$sent_sz" -le 0 ] && break
+				_acc=$((_acc + sent_sz))
+				[ "$_src" -eq 28 ] && break
+				[ "$_src" -ne 0 ] && break
+				awk -v s="$meas_start" -v n="$(_st_uptime_s)" 'BEGIN{exit !((n - s) >= 9.0)}' && break
+			done
+			printf '%s' "$_acc"
+		) > "$_tmp_dir/u$i" &
+		pids="$pids $!"
+	done
+	wait $pids 2>/dev/null || true
+	end="$(_st_uptime_s)"
+	total_bytes=0
+	for f in "$_tmp_dir"/u*; do
+		[ -f "$f" ] || continue
+		b="$(tr -dc '0-9' < "$f" 2>/dev/null || echo 0)"
+		[ -n "$b" ] && total_bytes=$((total_bytes + b))
+	done
+	rm -rf "$_tmp_dir" "$up_file" 2>/dev/null || true
+	if [ "$total_bytes" -le 0 ]; then
+		printf '0'
+		return 1
+	fi
+	awk -v s="$meas_start" -v ws="$warmup_start" -v e="$end" -v bytes="$total_bytes" 'BEGIN{
 		dt=e-s
+		if (dt <= 0.001 && (e - ws) > 0.001) dt=e-ws
 		if (dt < 0.2) dt=0.2
-		mbps=(4.194304 * 8) / dt
+		mbps=(bytes * 8.0) / (dt * 1000000.0)
 		if (mbps > 0) printf "%.2f", mbps
 		else printf "0"
 	}'
@@ -879,17 +1133,132 @@ device_limits_json() {
 	printf '}\n'
 }
 
+_ark_lan_ipv6_gua_prefixes() {
+	local lan_json="" out="" pfx=""
+	[ -z "${ARK_ROOT:-}" ] || return 0
+	if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+		lan_json="$(ubus call network.interface.lan status 2>/dev/null || true)"
+		if [ -n "$lan_json" ]; then
+			out="$(printf '%s\n' "$lan_json" | jsonfilter -e '@["ipv6-prefix-assignment"][*].address' 2>/dev/null | while IFS= read -r addr; do
+				[ -n "$addr" ] || continue
+				case "$addr" in fe80:*|fc*|fd*|::1) continue ;; esac
+				printf '%s/64\n' "$addr"
+			done)"
+		fi
+	fi
+	if [ -z "$out" ] && command -v ip >/dev/null 2>&1; then
+		local lan_br
+		lan_br="$(uci -q get network.lan.device 2>/dev/null || echo br-lan)"
+		out="$(ip -6 addr show dev "${lan_br:-br-lan}" scope global 2>/dev/null | awk '/inet6 / { split($2, a, "/"); if (a[1] !~ /^(fe80|fc|fd)/ && a[2] ~ /^[0-9]+$/) print $2 }')"
+	fi
+	for pfx in $out; do
+		printf '%s\n' "$pfx" | grep -Eq '^[0-9A-Fa-f:]+/[0-9]{1,3}$' && printf '%s\n' "$pfx"
+	done | sort -u
+}
+
+# WIF-06: Unifica snapshot de Flow Offload com sqm.ark_offload_snapshot (AL-ARK-017),
+# pausa Qualcomm ECM e aciona ark_sync_hybrid_flow_offload em fw4/fw3.
+_ark_device_limits_sync_offload() {
+	local has_rules="$1"
+	local cur_fo cur_fo_hw saved_fo saved_fo_hw fo_user_dis sqm_any_on mwan_cnt mif
+	local ecm_dir="${ARK_ROOT:-}/sys/kernel/debug/ecm" stop_f ecm_val opt
+	if [ "$has_rules" = "1" ]; then
+		cur_fo="$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null || echo 0)"
+		cur_fo_hw="$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo 0)"
+		# Semeia sqm.ark_offload_snapshot (AL-ARK-017) se ainda nao existir para que SQM nunca sobrescreva com 0,0
+		if [ "$(uci -q get sqm.ark_offload_snapshot 2>/dev/null || true)" != "state" ]; then
+			if [ "$cur_fo" = "1" ] || [ "$cur_fo_hw" = "1" ] || [ -f "$ecm_dir/front_end_ipv4_stop" ] || [ -f "$ecm_dir/front_end_ipv6_stop" ]; then
+				if command -v ark_sqm_save_offload_state >/dev/null 2>&1; then
+					ark_sqm_save_offload_state >/dev/null 2>&1 || true
+				else
+					uci -q set sqm.ark_offload_snapshot=state 2>/dev/null || true
+					uci -q set sqm.ark_offload_snapshot.enabled=0 2>/dev/null || true
+					uci -q set "sqm.ark_offload_snapshot.saved_flow_offloading=${cur_fo:-__unset__}" 2>/dev/null || true
+					uci -q set "sqm.ark_offload_snapshot.saved_flow_offloading_hw=${cur_fo_hw:-__unset__}" 2>/dev/null || true
+					for opt in ipv4 ipv6; do
+						stop_f="$ecm_dir/front_end_${opt}_stop"
+						ecm_val="__unset__"
+						[ -f "$stop_f" ] && read -r ecm_val < "$stop_f" 2>/dev/null || true
+						uci -q set "sqm.ark_offload_snapshot.saved_ecm_${opt}=${ecm_val:-__unset__}" 2>/dev/null || true
+					done
+					uci -q set sqm.ark_offload_snapshot.ready=1 2>/dev/null || true
+					uci commit sqm 2>/dev/null || true
+				fi
+			fi
+		fi
+		if [ "$cur_fo" = "1" ] || [ "$cur_fo_hw" = "1" ]; then
+			if [ -z "$(uci -q get equipe_devices.ark_offload_snapshot.saved_flow_offloading 2>/dev/null)" ]; then
+				uci -q set equipe_devices.ark_offload_snapshot=snapshot
+				uci -q set "equipe_devices.ark_offload_snapshot.saved_flow_offloading=$cur_fo"
+				uci -q set "equipe_devices.ark_offload_snapshot.saved_flow_offloading_hw=$cur_fo_hw"
+				uci -q commit equipe_devices 2>/dev/null || true
+			fi
+			uci -q set firewall.@defaults[0].flow_offloading='0'
+			uci -q set firewall.@defaults[0].flow_offloading_hw='0'
+			uci commit firewall
+			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+			if [ -z "${ARK_ROOT:-}" ] && is_fw4 && command -v nft >/dev/null 2>&1; then
+				nft delete flowtable inet fw4 ft 2>/dev/null || true
+			fi
+		else
+			uci commit firewall
+		fi
+		# Pausa Qualcomm QSDK ECM para impedir bypass de limites em hardware
+		for opt in ipv4 ipv6; do
+			stop_f="$ecm_dir/front_end_${opt}_stop"
+			[ -f "$stop_f" ] && printf '1\n' > "$stop_f" 2>/dev/null || true
+		done
+		[ -f "$ecm_dir/ecm_db/defunct_all" ] && printf '1\n' > "$ecm_dir/ecm_db/defunct_all" 2>/dev/null || true
+	else
+		saved_fo="$(uci -q get equipe_devices.ark_offload_snapshot.saved_flow_offloading 2>/dev/null || true)"
+		saved_fo_hw="$(uci -q get equipe_devices.ark_offload_snapshot.saved_flow_offloading_hw 2>/dev/null || true)"
+		if [ -n "$saved_fo" ]; then
+			uci -q delete equipe_devices.ark_offload_snapshot 2>/dev/null || true
+			uci -q commit equipe_devices 2>/dev/null || true
+		fi
+		sqm_any_on=0
+		uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && sqm_any_on=1
+		uci commit firewall
+		if [ "$sqm_any_on" = "0" ] && ! ark_is_satellite_or_ap && ! ark_is_hub_mode; then
+			if [ "$(uci -q get sqm.ark_offload_snapshot 2>/dev/null || true)" = "state" ] && command -v sync_sqm_flow_offload >/dev/null 2>&1; then
+				sync_sqm_flow_offload >/dev/null 2>&1 || true
+			elif [ -n "$saved_fo" ]; then
+				fo_user_dis="$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)"
+				mwan_cnt=0
+				for mif in $(uci -q show mwan3 2>/dev/null | sed -n 's/^mwan3\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
+					[ "$(uci -q get "mwan3.$mif.enabled" 2>/dev/null)" = "1" ] && mwan_cnt=$((mwan_cnt + 1))
+				done
+				if [ "$fo_user_dis" != "1" ] && [ "$mwan_cnt" -lt 2 ] && { ! command -v ark_has_tunnel_wan >/dev/null 2>&1 || ! ark_has_tunnel_wan; }; then
+					uci -q set "firewall.@defaults[0].flow_offloading=$saved_fo"
+					[ -n "$saved_fo_hw" ] && uci -q set "firewall.@defaults[0].flow_offloading_hw=$saved_fo_hw"
+					uci commit firewall
+				fi
+				for opt in ipv4 ipv6; do
+					stop_f="$ecm_dir/front_end_${opt}_stop"
+					[ -f "$stop_f" ] && printf '0\n' > "$stop_f" 2>/dev/null || true
+				done
+			fi
+		fi
+		[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+	fi
+	if ! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+	fi
+	command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+}
+
 _ark_apply_device_limits_fw3() {
 	is_fw3 || return 0
 	local ark_etc_dir apply_sh tmp_sh has_rules=0 has_hashlimit=0 idx=0
 	local sec enabled down_mbps up_mbps dev_mac lan_bypass dev_ip hsec dev_ip6_list ip6_addr
 	local down_kbps down_burst up_kbps up_burst down_pps down_pburst up_pps up_pburst
-	local cur_fo cur_fo_hw saved_fo saved_fo_hw fo_user_dis sqm_any_on mwan_cnt mif _ft _fch
+	local lan_v6_guas gua_pfx _ft _fch
 	ark_etc_dir="${ARK_ROOT:-}/etc/ark"
 	[ -f "${ARK_ROOT:-}/etc/config/equipe_devices" ] || [ -f /etc/config/equipe_devices ] || return 0
 	mkdir -p "$ark_etc_dir"
 	apply_sh="${ark_etc_dir}/apply_limits.sh"
 	tmp_sh="${ARK_ROOT:-}/tmp/ark_apply_limits_fw3.sh.$$"
+	lan_v6_guas="$(_ark_lan_ipv6_gua_prefixes)"
 
 	if [ "${ARK_TEST_FW3_HASHLIMIT:-0}" = "1" ]; then
 		has_hashlimit=1
@@ -1001,6 +1370,9 @@ EOF
 			if [ "$lan_bypass" = 1 ]; then
 				printf '\tip6tables -A ARK_DL_%d -s fe80::/10 -j RETURN\n' "$idx" >> "$tmp_sh"
 				printf '\tip6tables -A ARK_DL_%d -s fc00::/7 -j RETURN\n' "$idx" >> "$tmp_sh"
+				for gua_pfx in $lan_v6_guas; do
+					printf '\tip6tables -A ARK_DL_%d -s %s -j RETURN\n' "$idx" "$gua_pfx" >> "$tmp_sh"
+				done
 			fi
 			if [ "$has_hashlimit" = 1 ]; then
 				printf '\tip6tables -A ARK_DL_%d -m hashlimit --hashlimit-above %dkb/s --hashlimit-burst %dkb --hashlimit-mode dstip --hashlimit-name ark_dl6_%d -j DROP\n' "$idx" "$down_kbps" "$down_burst" "$idx" >> "$tmp_sh"
@@ -1039,6 +1411,9 @@ EOF
 			if [ "$lan_bypass" = 1 ]; then
 				printf '\tip6tables -A ARK_UL_%d -d fe80::/10 -j RETURN\n' "$idx" >> "$tmp_sh"
 				printf '\tip6tables -A ARK_UL_%d -d fc00::/7 -j RETURN\n' "$idx" >> "$tmp_sh"
+				for gua_pfx in $lan_v6_guas; do
+					printf '\tip6tables -A ARK_UL_%d -d %s -j RETURN\n' "$idx" "$gua_pfx" >> "$tmp_sh"
+				done
 			fi
 			if [ "$has_hashlimit" = 1 ]; then
 				printf '\tip6tables -A ARK_UL_%d -m hashlimit --hashlimit-above %dkb/s --hashlimit-burst %dkb --hashlimit-mode srcip --hashlimit-name ark_ul6_%d -j DROP\n' "$idx" "$up_kbps" "$up_burst" "$idx" >> "$tmp_sh"
@@ -1060,22 +1435,7 @@ EOF
 		uci -q set "firewall.ark_limits.path=/etc/ark/apply_limits.sh"
 		uci -q set firewall.ark_limits.reload='1'
 		uci -q delete firewall.ark_limits.fw4_compatible 2>/dev/null || true
-		cur_fo="$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null || echo 0)"
-		cur_fo_hw="$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo 0)"
-		if [ "$cur_fo" = "1" ] || [ "$cur_fo_hw" = "1" ]; then
-			if [ -z "$(uci -q get equipe_devices.ark_offload_snapshot.saved_flow_offloading 2>/dev/null)" ]; then
-				uci -q set equipe_devices.ark_offload_snapshot=snapshot
-				uci -q set "equipe_devices.ark_offload_snapshot.saved_flow_offloading=$cur_fo"
-				uci -q set "equipe_devices.ark_offload_snapshot.saved_flow_offloading_hw=$cur_fo_hw"
-				uci -q commit equipe_devices 2>/dev/null || true
-			fi
-			uci -q set firewall.@defaults[0].flow_offloading='0'
-			uci -q set firewall.@defaults[0].flow_offloading_hw='0'
-			uci commit firewall
-			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
-		else
-			uci commit firewall
-		fi
+		_ark_device_limits_sync_offload 1
 		[ -z "${ARK_ROOT:-}" ] && /bin/sh "$apply_sh" >/dev/null 2>&1 || true
 	else
 		rm -f "$tmp_sh" "$apply_sh" "${ark_etc_dir}/ark_device_limits.nft" 2>/dev/null || true
@@ -1092,25 +1452,7 @@ EOF
 			done
 		fi
 		uci -q delete firewall.ark_limits 2>/dev/null || true
-		saved_fo="$(uci -q get equipe_devices.ark_offload_snapshot.saved_flow_offloading 2>/dev/null || true)"
-		saved_fo_hw="$(uci -q get equipe_devices.ark_offload_snapshot.saved_flow_offloading_hw 2>/dev/null || true)"
-		if [ -n "$saved_fo" ]; then
-			fo_user_dis="$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)"
-			sqm_any_on=0
-			uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && sqm_any_on=1
-			mwan_cnt=0
-			for mif in $(uci -q show mwan3 2>/dev/null | sed -n 's/^mwan3\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
-				[ "$(uci -q get "mwan3.$mif.enabled" 2>/dev/null)" = "1" ] && mwan_cnt=$((mwan_cnt + 1))
-			done
-			if [ "$fo_user_dis" != "1" ] && [ "$sqm_any_on" = "0" ] && [ "$mwan_cnt" -lt 2 ] && ! ark_is_satellite_or_ap && ! ark_is_hub_mode; then
-				uci -q set "firewall.@defaults[0].flow_offloading=$saved_fo"
-				[ -n "$saved_fo_hw" ] && uci -q set "firewall.@defaults[0].flow_offloading_hw=$saved_fo_hw"
-			fi
-			uci -q delete equipe_devices.ark_offload_snapshot 2>/dev/null || true
-			uci -q commit equipe_devices 2>/dev/null || true
-		fi
-		uci commit firewall
-		[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+		_ark_device_limits_sync_offload 0
 	fi
 	return 0
 }
@@ -1122,6 +1464,7 @@ apply_device_bandwidth_limits() {
 	fi
 	local nft_file apply_sh tmp_nft has_rules sec enabled down_mbps up_mbps dev_mac lan_bypass dev_ip hsec
 	local dev_ip6_list down_kbps down_burst up_kbps up_burst ip6_addr ark_etc_dir nft_bin
+	local lan_v6_guas lan_v6_set gua_pfx idx=0 mark_hex pre_rules="" dev_chains="" fwd_rules=""
 	ark_etc_dir="${ARK_ROOT:-}/etc/ark"
 	[ -f "${ARK_ROOT:-}/etc/config/equipe_devices" ] || [ -f /etc/config/equipe_devices ] || return 0
 	mkdir -p "$ark_etc_dir"
@@ -1134,7 +1477,11 @@ apply_device_bandwidth_limits() {
 	# Clean up any legacy file that might break fw4
 	rm -f "${ARK_ROOT:-}/etc/nftables.d/ark_device_limits.nft" 2>/dev/null || true
 
-	printf 'table inet ark_device_limits\ndelete table inet ark_device_limits\ntable inet ark_device_limits {\n\tchain forward_limits {\n\t\ttype filter hook forward priority filter - 5; policy accept;\n' > "$tmp_nft"
+	lan_v6_set="fe80::/10, fc00::/7"
+	lan_v6_guas="$(_ark_lan_ipv6_gua_prefixes)"
+	for gua_pfx in $lan_v6_guas; do
+		lan_v6_set="${lan_v6_set}, ${gua_pfx}"
+	done
 
 	for sec in $(uci -q show equipe_devices 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
 		enabled="$(uci -q get "equipe_devices.$sec.limit_enabled" || printf 0)"
@@ -1176,67 +1523,64 @@ apply_device_bandwidth_limits() {
 		up_burst=$((up_kbps / 4))
 		[ "$up_burst" -lt 64 ] && up_burst=64
 
-		if [ -n "$dev_ip" ]; then
+		idx=$((idx + 1))
+		[ "$idx" -le 254 ] || continue
+		# WIF-23: ct mark bits 16-23 (0x00ff0000) nao colidem com DSCP (0x00ff) nem mwan3 (0x3f00);
+		# chains dl_<idx>/ul_<idx> compartilham 1 unico bucket IPv4+IPv6+SLAAC e isentam LAN IPv6 GUA.
+		mark_hex="$(printf '0x%08x' $((idx * 65536)))"
+		pre_rules="${pre_rules}		iifname \"br-*\" ether saddr ${dev_mac} ct mark set (ct mark & 0xff00ffff) | ${mark_hex}
+"
+		if [ "$down_mbps" -gt 0 ]; then
+			dev_chains="${dev_chains}	chain dl_${idx} {
+"
 			if [ "$lan_bypass" = 1 ]; then
-				if [ "$down_mbps" -gt 0 ]; then
-					printf '\t\tip daddr %s ip saddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } limit rate over %d kbytes/second burst %d kbytes drop\n' "$dev_ip" "$down_kbps" "$down_burst" >> "$tmp_nft"
-					for ip6_addr in $dev_ip6_list; do
-						valid_ipv6 "$ip6_addr" || continue
-						printf '\t\tip6 daddr %s ip6 saddr != { fe80::/10, fc00::/7 } limit rate over %d kbytes/second burst %d kbytes drop\n' "$ip6_addr" "$down_kbps" "$down_burst" >> "$tmp_nft"
-					done
-					has_rules=1
-				fi
-				if [ "$up_mbps" -gt 0 ]; then
-					printf '\t\tip saddr %s ip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } limit rate over %d kbytes/second burst %d kbytes drop\n' "$dev_ip" "$up_kbps" "$up_burst" >> "$tmp_nft"
-					printf '\t\tether saddr %s ip6 daddr != { fe80::/10, fc00::/7 } limit rate over %d kbytes/second burst %d kbytes drop\n' "$dev_mac" "$up_kbps" "$up_burst" >> "$tmp_nft"
-					has_rules=1
-				fi
-			else
-				if [ "$down_mbps" -gt 0 ]; then
-					printf '\t\tip daddr %s limit rate over %d kbytes/second burst %d kbytes drop\n' "$dev_ip" "$down_kbps" "$down_burst" >> "$tmp_nft"
-					for ip6_addr in $dev_ip6_list; do
-						valid_ipv6 "$ip6_addr" || continue
-						printf '\t\tip6 daddr %s limit rate over %d kbytes/second burst %d kbytes drop\n' "$ip6_addr" "$down_kbps" "$down_burst" >> "$tmp_nft"
-					done
-					has_rules=1
-				fi
-				if [ "$up_mbps" -gt 0 ]; then
-					printf '\t\tip saddr %s limit rate over %d kbytes/second burst %d kbytes drop\n' "$dev_ip" "$up_kbps" "$up_burst" >> "$tmp_nft"
-					printf '\t\tether saddr %s meta nfproto ipv6 limit rate over %d kbytes/second burst %d kbytes drop\n' "$dev_mac" "$up_kbps" "$up_burst" >> "$tmp_nft"
-					has_rules=1
-				fi
+				dev_chains="${dev_chains}		ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } return
+		ip6 saddr { ${lan_v6_set} } return
+"
 			fi
-		else
+			dev_chains="${dev_chains}		limit rate over ${down_kbps} kbytes/second burst ${down_burst} kbytes drop
+	}
+"
+			fwd_rules="${fwd_rules}		oifname \"br-*\" ct mark & 0x00ff0000 == ${mark_hex} jump dl_${idx}
+"
+			if [ -n "$dev_ip" ]; then
+				fwd_rules="${fwd_rules}		ip daddr ${dev_ip} ct mark & 0x00ff0000 != ${mark_hex} jump dl_${idx}
+"
+			fi
+			for ip6_addr in $dev_ip6_list; do
+				valid_ipv6 "$ip6_addr" || continue
+				fwd_rules="${fwd_rules}		ip6 daddr ${ip6_addr} ct mark & 0x00ff0000 != ${mark_hex} jump dl_${idx}
+"
+			done
+			has_rules=1
+		fi
+		if [ "$up_mbps" -gt 0 ]; then
+			dev_chains="${dev_chains}	chain ul_${idx} {
+"
 			if [ "$lan_bypass" = 1 ]; then
-				if [ "$down_mbps" -gt 0 ] && [ -n "$dev_ip6_list" ]; then
-					for ip6_addr in $dev_ip6_list; do
-						valid_ipv6 "$ip6_addr" || continue
-						printf '\t\tip6 daddr %s ip6 saddr != { fe80::/10, fc00::/7 } limit rate over %d kbytes/second burst %d kbytes drop\n' "$ip6_addr" "$down_kbps" "$down_burst" >> "$tmp_nft"
-					done
-					has_rules=1
-				fi
-				if [ "$up_mbps" -gt 0 ]; then
-					printf '\t\tether saddr %s ip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } limit rate over %d kbytes/second burst %d kbytes drop\n' "$dev_mac" "$up_kbps" "$up_burst" >> "$tmp_nft"
-					printf '\t\tether saddr %s ip6 daddr != { fe80::/10, fc00::/7 } limit rate over %d kbytes/second burst %d kbytes drop\n' "$dev_mac" "$up_kbps" "$up_burst" >> "$tmp_nft"
-					has_rules=1
-				fi
-			else
-				if [ "$down_mbps" -gt 0 ] && [ -n "$dev_ip6_list" ]; then
-					for ip6_addr in $dev_ip6_list; do
-						valid_ipv6 "$ip6_addr" || continue
-						printf '\t\tip6 daddr %s limit rate over %d kbytes/second burst %d kbytes drop\n' "$ip6_addr" "$down_kbps" "$down_burst" >> "$tmp_nft"
-					done
-					has_rules=1
-				fi
-				if [ "$up_mbps" -gt 0 ]; then
-					printf '\t\tether saddr %s limit rate over %d kbytes/second burst %d kbytes drop\n' "$dev_mac" "$up_kbps" "$up_burst" >> "$tmp_nft"
-					has_rules=1
-				fi
+				dev_chains="${dev_chains}		ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } return
+		ip6 daddr { ${lan_v6_set} } return
+"
 			fi
+			dev_chains="${dev_chains}		limit rate over ${up_kbps} kbytes/second burst ${up_burst} kbytes drop
+	}
+"
+			fwd_rules="${fwd_rules}		ether saddr ${dev_mac} jump ul_${idx}
+"
+			has_rules=1
 		fi
 	done
 
-	printf '\t}\n}\n' >> "$tmp_nft"
+	{
+		printf 'table inet ark_device_limits\ndelete table inet ark_device_limits\ntable inet ark_device_limits {\n'
+		printf '\tchain prerouting_mark {\n\t\ttype filter hook prerouting priority mangle + 5; policy accept;\n'
+		printf '%s' "$pre_rules"
+		printf '\t}\n'
+		printf '%s' "$dev_chains"
+		printf '\tchain forward_limits {\n\t\ttype filter hook forward priority filter - 5; policy accept;\n'
+		printf '%s' "$fwd_rules"
+		printf '\t}\n}\n'
+	} > "$tmp_nft"
 
 	if [ "$has_rules" = 1 ]; then
 		if [ -z "${ARK_ROOT:-}" ] && is_fw3; then
@@ -1262,49 +1606,12 @@ EOF
 		uci -q set "firewall.ark_limits.path=/etc/ark/apply_limits.sh"
 		uci -q set firewall.ark_limits.fw4_compatible='1'
 		uci -q set firewall.ark_limits.reload='1'
-		# Desativa Flow Offloading com snapshot saved_* para impedir bypass do hook forward
-		local cur_fo cur_fo_hw
-		cur_fo="$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null || echo 0)"
-		cur_fo_hw="$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo 0)"
-		if [ "$cur_fo" = "1" ] || [ "$cur_fo_hw" = "1" ]; then
-			if [ -z "$(uci -q get equipe_devices.ark_offload_snapshot.saved_flow_offloading 2>/dev/null)" ]; then
-				uci -q set equipe_devices.ark_offload_snapshot=snapshot
-				uci -q set "equipe_devices.ark_offload_snapshot.saved_flow_offloading=$cur_fo"
-				uci -q set "equipe_devices.ark_offload_snapshot.saved_flow_offloading_hw=$cur_fo_hw"
-				uci -q commit equipe_devices 2>/dev/null || true
-			fi
-			uci -q set firewall.@defaults[0].flow_offloading='0'
-			uci -q set firewall.@defaults[0].flow_offloading_hw='0'
-			uci commit firewall
-			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
-			[ -z "${ARK_ROOT:-}" ] && command -v nft >/dev/null 2>&1 && nft delete flowtable inet fw4 ft 2>/dev/null || true
-		else
-			uci commit firewall
-		fi
+		_ark_device_limits_sync_offload 1
 	else
 		rm -f "$tmp_nft" "$nft_file" "$apply_sh" 2>/dev/null || true
 		"$nft_bin" delete table inet ark_device_limits 2>/dev/null || true
 		uci -q delete firewall.ark_limits 2>/dev/null || true
-		local saved_fo saved_fo_hw fo_user_dis sqm_any_on mwan_cnt mif
-		saved_fo="$(uci -q get equipe_devices.ark_offload_snapshot.saved_flow_offloading 2>/dev/null || true)"
-		saved_fo_hw="$(uci -q get equipe_devices.ark_offload_snapshot.saved_flow_offloading_hw 2>/dev/null || true)"
-		if [ -n "$saved_fo" ]; then
-			fo_user_dis="$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)"
-			sqm_any_on=0
-			uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && sqm_any_on=1
-			mwan_cnt=0
-			for mif in $(uci -q show mwan3 2>/dev/null | sed -n 's/^mwan3\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
-				[ "$(uci -q get "mwan3.$mif.enabled" 2>/dev/null)" = "1" ] && mwan_cnt=$((mwan_cnt + 1))
-			done
-			if [ "$fo_user_dis" != "1" ] && [ "$sqm_any_on" = "0" ] && [ "$mwan_cnt" -lt 2 ] && ! ark_is_satellite_or_ap && ! ark_is_hub_mode; then
-				uci -q set "firewall.@defaults[0].flow_offloading=$saved_fo"
-				[ -n "$saved_fo_hw" ] && uci -q set "firewall.@defaults[0].flow_offloading_hw=$saved_fo_hw"
-			fi
-			uci -q delete equipe_devices.ark_offload_snapshot 2>/dev/null || true
-			uci -q commit equipe_devices 2>/dev/null || true
-		fi
-		uci commit firewall
-		[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+		_ark_device_limits_sync_offload 0
 	fi
 }
 
@@ -1321,7 +1628,8 @@ device_apply_parental() {
 	[ -z "$p_ip" ] || valid_ipv4 "$p_ip" || p_ip=""
 	p_suffix="$(device_suffix "$p_mac")"
 
-	local agh_yaml="${ARK_ROOT:-}/etc/adguardhome/adguardhome.yaml" agh_updated=0
+	local agh_yaml agh_updated=0
+	agh_yaml="$(ark_adguard_config_path 2>/dev/null || printf '%s' "${ARK_ROOT:-}/etc/adguardhome/adguardhome.yaml")"
 	agh_active=0
 	if { [ -x /usr/bin/AdGuardHome ] || [ -n "${ARK_ROOT:-}" ]; } && [ "$(uci -q get equipe_perf.settings.adblock_cloud || echo 0)" != "1" ] && [ -f "$agh_yaml" ]; then
 		agh_active=1
@@ -1399,12 +1707,20 @@ filtered_blocks = []
 mac_lc = mac.lower()
 name_lc = name.lower()
 for block in client_blocks:
-    b_lc = block.lower()
-    if (block_has_exact_mac(block, mac_lc)) or (block_has_exact_ip(block, ip)) or (name_lc and ('name: \"' + name_lc + '\"' in b_lc or 'name: ' + name_lc + '\n' in (b_lc + '\n'))):
+    if (block_has_exact_mac(block, mac_lc)) or (block_has_exact_ip(block, ip)):
         continue
     filtered_blocks.append(block)
 
 if mode in ('custom', 'bypass'):
+    # WIF-13: nunca remover outro aparelho pelo nome; desambiguar nome duplicado com sufixo do MAC
+    used_names = set()
+    for blk in filtered_blocks:
+        m_n = re.search(r'(?m)^\s*-\s*name:\s*[\"\']?(.*?)[\"\']?\s*$', blk)
+        if m_n:
+            used_names.add(m_n.group(1).strip().lower())
+    if name_lc in used_names:
+        mac_tag = mac_lc.replace(':', '')[-4:].upper()
+        name = f'{name} [{mac_tag}]'
     ids_lines = ('        - \"' + ip + '\"\n') if ip else ''
     if mac:
         ids_lines += '        - \"' + mac_lc + '\"'
@@ -1503,6 +1819,7 @@ except Exception:
 			rm -f "${agh_yaml}.ark.bak" 2>/dev/null || true
 		fi
 		[ -z "${ARK_ROOT:-}" ] && chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
+		[ -z "${ARK_ROOT:-}" ] && chown adguardhome:adguardhome "$agh_yaml" 2>/dev/null || true
 		chmod 600 "$agh_yaml" 2>/dev/null || true
 		if [ -z "${ARK_ROOT:-}" ] && [ "$agh_updated" = "1" ] && pgrep -f 'AdGuardHome' >/dev/null 2>&1 && [ "$(uci -q get equipe_perf.settings.adblock_enabled || echo 0)" = "1" ] && [ "$(uci -q get equipe_perf.settings.adguard_enabled || echo 0)" = "1" ]; then
 			/etc/init.d/adguardhome restart >/dev/null 2>&1 || true
@@ -1558,10 +1875,19 @@ except Exception:
 			let kept = [];
 			for (let b in blocks) {
 				let bc = lc(b);
-				if (blk_has_id(bc, mac_lc) || blk_has_id(bc, ip) || (name_clean && (index(bc, "name: \"" + name_clean + "\"") >= 0 || index(bc + "\n", "name: " + name_clean + "\n") >= 0))) continue;
+				if (blk_has_id(bc, mac_lc) || blk_has_id(bc, ip)) continue;
 				push(kept, b);
 			}
 			if (mode == "custom" || mode == "bypass") {
+				let dup_name = false;
+				for (let kb in kept) {
+					let kbc = lc(kb);
+					if (name_clean && (index(kbc, "name: \"" + name_clean + "\"") >= 0 || index(kbc + "\n", "name: " + name_clean + "\n") >= 0)) { dup_name = true; break; }
+				}
+				if (dup_name) {
+					let mtag = uc(substr(replace(mac_lc, /:/g, ""), -4));
+					name = name + " [" + mtag + "]";
+				}
 				let ids = (ip ? ("        - \"" + ip + "\"\n") : "") + (mac ? ("        - \"" + mac_lc + "\"") : "");
 				let ne = replace(replace(name, "\\", "\\\\"), "\"", "\\\"");
 				let pb = (mode == "custom" && p_block) ? "true" : "false";
@@ -1591,6 +1917,7 @@ except Exception:
 			[ -f "${agh_yaml}.ark.bak" ] && mv -f "${agh_yaml}.ark.bak" "$agh_yaml" 2>/dev/null || true
 		fi
 		[ -z "${ARK_ROOT:-}" ] && chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
+		[ -z "${ARK_ROOT:-}" ] && chown adguardhome:adguardhome "$agh_yaml" 2>/dev/null || true
 		chmod 600 "$agh_yaml" 2>/dev/null || true
 		if [ -z "${ARK_ROOT:-}" ] && [ "$agh_updated" = "1" ] && pgrep -f 'AdGuardHome' >/dev/null 2>&1 && [ "$(uci -q get equipe_perf.settings.adblock_enabled || echo 0)" = "1" ] && [ "$(uci -q get equipe_perf.settings.adguard_enabled || echo 0)" = "1" ]; then
 			/etc/init.d/adguardhome restart >/dev/null 2>&1 || true
@@ -1635,6 +1962,40 @@ except Exception:
 			uci commit firewall
 			/etc/init.d/firewall reload >/dev/null 2>&1 || true
 		fi
+	fi
+}
+
+# WIF-13: Isenta dispositivos com custom_dns ou parental_mode=bypass (sem AdGuard local) do DNS-Intercept/DoT global no fw4
+_ark_sync_dns_intercept_bypass() {
+	local root_p="${ARK_ROOT:-}" dst_dir fwd_dir dst_f fwd_f macs="" sec dmac cdns pmode agh_local=0 agh_y
+	dst_dir="${root_p}/usr/share/nftables.d/chain-pre/dstnat_lan"
+	fwd_dir="${root_p}/usr/share/nftables.d/chain-pre/forward_lan"
+	dst_f="${dst_dir}/10-ark-dns-bypass.nft"
+	fwd_f="${fwd_dir}/10-ark-dns-bypass.nft"
+	if ! is_fw4; then
+		rm -f "$dst_f" "$fwd_f" 2>/dev/null || true
+		return 0
+	fi
+	agh_y="$(ark_adguard_config_path 2>/dev/null || true)"
+	if [ -f "$agh_y" ] && [ "$(uci -q get equipe_perf.settings.adblock_cloud 2>/dev/null || echo 0)" != "1" ] && \
+	   [ "$(uci -q get equipe_perf.settings.adguard_enabled 2>/dev/null || echo 0)" = "1" ]; then
+		agh_local=1
+	fi
+	for sec in $(uci -q show equipe_devices 2>/dev/null | sed -n 's/^equipe_devices\.\([^.=]*\)=device$/\1/p'); do
+		dmac="$(uci -q get "equipe_devices.$sec.mac" 2>/dev/null | tr 'A-F' 'a-f')"
+		valid_mac_anycase "$dmac" || continue
+		cdns="$(uci -q get "equipe_devices.$sec.custom_dns" 2>/dev/null || true)"
+		pmode="$(uci -q get "equipe_devices.$sec.parental_mode" 2>/dev/null || true)"
+		if [ -n "$cdns" ] || { [ "$pmode" = "bypass" ] && [ "$agh_local" = "0" ]; }; then
+			macs="${macs:+${macs}, }${dmac}"
+		fi
+	done
+	if [ -n "$macs" ]; then
+		mkdir -p "$dst_dir" "$fwd_dir" 2>/dev/null || true
+		printf 'ether saddr { %s } meta l4proto { tcp, udp } th dport 53 return comment "ARK: DNS-Intercept bypass (custom_dns/parental_bypass)"\n' "$macs" > "$dst_f" 2>/dev/null || true
+		printf 'ether saddr { %s } meta l4proto { tcp, udp } th dport 853 accept comment "ARK: DoT bypass (custom_dns/parental_bypass)"\n' "$macs" > "$fwd_f" 2>/dev/null || true
+	else
+		rm -f "$dst_f" "$fwd_f" 2>/dev/null || true
 	fi
 }
 
@@ -1726,39 +2087,81 @@ prepare_speedtest() {
 }
 
 satellite_sync_master_leases_if_needed() {
-	local role="$(uci -q get equipe_dashboard.general.role || true)"
-	local net_mode="$(uci -q get equipe_dashboard.main.network_mode || true)"
-	local dhcp_off="$(uci -q get dhcp.lan.ignore || true)"
+	local role net_mode dhcp_off gw leases_path now mtime diff tmp_file tmp_clean cluster_tok auth_hdr ca_f
+	role="$(uci -q get equipe_dashboard.general.role || true)"
+	net_mode="$(uci -q get equipe_dashboard.main.network_mode || true)"
+	dhcp_off="$(uci -q get dhcp.lan.ignore || true)"
 
 	# Only in secondary / AP / HUB mode
 	if [ "$role" != "secondary" ] && [ "$role" != "satellite" ] && [ "$role" != "hub" ] && [ "$net_mode" != "ap" ] && [ "$net_mode" != "hub" ] && [ "$dhcp_off" != "1" ]; then
 		return 0
 	fi
 
-	local gw="$(uci -q get network.lan.gateway || true)"
+	gw="$(uci -q get equipe_dashboard.mesh.master_ip || uci -q get equipe_dashboard.general.master_ip || uci -q get network.lan.gateway || true)"
 	[ -n "$gw" ] || gw="$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="via") print $(i+1)}' | head -n 1)"
 	[ -n "$gw" ] || gw="192.168.73.1"
 	valid_ipv4 "$gw" || return 0
 
-	local leases_path="${ARK_ROOT:-}/tmp/dhcp.leases"
+	leases_path="${ARK_ROOT:-}/tmp/dhcp.leases"
 	# Throttle / Cache: 15 seconds
-	local now="$(date +%s)"
-	local mtime=0
+	now="$(date +%s)"
+	mtime=0
 	if [ -f "$leases_path" ]; then
 		mtime="$(date -r "$leases_path" +%s 2>/dev/null || stat -c %Y "$leases_path" 2>/dev/null || echo 0)"
 	fi
-	local diff=$((now - mtime))
+	diff=$((now - mtime))
 	if [ "$diff" -lt 15 ] && [ -s "$leases_path" ]; then
 		return 0
 	fi
 
-	local tmp_file tmp_clean
 	tmp_file="$(umask 077; mktemp "${ARK_ROOT:-}/tmp/dhcp.leases.XXXXXX" 2>/dev/null || printf '%s' "${ARK_ROOT:-}/tmp/dhcp.leases.tmp.$$")"
 	tmp_clean="${tmp_file}.clean"
+	cluster_tok="$(uci -q get equipe_dashboard.mesh.cluster_token 2>/dev/null | tr -cd 'A-Za-z0-9_-' || true)"
+	auth_hdr=""
+	[ -n "$cluster_tok" ] && auth_hdr="Authorization: Bearer ${cluster_tok}"
+
+	ca_f="${ARK_ROOT:-}/etc/ark-router/cluster-master.crt"
+	[ -s "$ca_f" ] || ca_f="${ARK_ROOT:-}/etc/ark-router/ark-router-ca.crt"
+
 	if command -v uclient-fetch >/dev/null 2>&1; then
-		uclient-fetch -q -T 2 -O "$tmp_file" "http://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || rm -f "$tmp_file"
+		if [ -n "$auth_hdr" ]; then
+			if [ -s "$ca_f" ]; then
+				ark_uclient_tls --ca-certificate="$ca_f" -q -T 2 --header="${auth_hdr}" -O "$tmp_file" "https://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || \
+					uclient-fetch -q -T 2 --header="${auth_hdr}" -O "$tmp_file" "http://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || rm -f "$tmp_file"
+			else
+				ark_uclient_tls -q -T 2 --header="${auth_hdr}" -O "$tmp_file" "https://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || \
+					uclient-fetch -q -T 2 --header="${auth_hdr}" -O "$tmp_file" "http://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || rm -f "$tmp_file"
+			fi
+		else
+			ark_uclient_tls -q -T 2 -O "$tmp_file" "https://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || \
+				uclient-fetch -q -T 2 -O "$tmp_file" "http://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || rm -f "$tmp_file"
+		fi
 	elif command -v wget >/dev/null 2>&1; then
-		wget -qO "$tmp_file" -T 2 "http://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || rm -f "$tmp_file"
+		if [ -n "$auth_hdr" ]; then
+			if [ -s "$ca_f" ]; then
+				ark_wget_tls --ca-certificate="$ca_f" -qO "$tmp_file" -T 2 --header="${auth_hdr}" "https://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || \
+					wget -qO "$tmp_file" -T 2 --header="${auth_hdr}" "http://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || rm -f "$tmp_file"
+			else
+				ark_wget_tls -qO "$tmp_file" -T 2 --header="${auth_hdr}" "https://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || \
+					wget -qO "$tmp_file" -T 2 --header="${auth_hdr}" "http://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || rm -f "$tmp_file"
+			fi
+		else
+			ark_wget_tls -qO "$tmp_file" -T 2 "https://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || \
+				wget -qO "$tmp_file" -T 2 "http://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || rm -f "$tmp_file"
+		fi
+	elif command -v curl >/dev/null 2>&1; then
+		if [ -n "$auth_hdr" ]; then
+			if [ -s "$ca_f" ]; then
+				ark_curl_tls --cacert "$ca_f" -fsS -m 2 -H "${auth_hdr}" -o "$tmp_file" "https://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || \
+					curl -fsS -m 2 -H "${auth_hdr}" -o "$tmp_file" "http://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || rm -f "$tmp_file"
+			else
+				ark_curl_tls -fsS -m 2 -H "${auth_hdr}" -o "$tmp_file" "https://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || \
+					curl -fsS -m 2 -H "${auth_hdr}" -o "$tmp_file" "http://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || rm -f "$tmp_file"
+			fi
+		else
+			ark_curl_tls -fsS -m 2 -o "$tmp_file" "https://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || \
+				curl -fsS -m 2 -o "$tmp_file" "http://${gw}/cgi-bin/ark-mesh-export?action=leases" 2>/dev/null || rm -f "$tmp_file"
+		fi
 	fi
 
 	if [ -s "$tmp_file" ]; then
@@ -1786,7 +2189,8 @@ get_device_fingerprints_raw() {
 	if [ -f "$leases_path" ]; then
 		while read -r l_ts l_mac l_ip l_name l_clid; do
 			valid_mac_anycase "$l_mac" || continue
-			l_mac="$(printf '%s' "$l_mac" | tr 'A-F' 'a-f')"
+			# WIF-09: normalizar MAC em MAIUSCULAS para casar com device-stations e devices.js
+			l_mac="$(printf '%s' "$l_mac" | tr 'a-f' 'A-F')"
 			case "$l_ts" in ''|*[!0-9]*) l_ts=0 ;; esac
 			local fp_file="$fp_dir/$l_mac"
 			if [ ! -e "$fp_file" ] && [ ! -L "$fp_file" ] && [ -n "$l_name" ] && [ "$l_name" != "*" ]; then
@@ -1794,7 +2198,7 @@ get_device_fingerprints_raw() {
 			fi
 		done < "$leases_path"
 	fi
-	local first=1
+	local first=1 seen_fp_macs=" "
 	printf '{'
 	for f in "$fp_dir"/*; do
 		[ -f "$f" ] && [ ! -L "$f" ] || continue
@@ -1811,6 +2215,9 @@ get_device_fingerprints_raw() {
 		done < "$f"
 		[ -n "$fmac" ] || fmac="$(basename "$f")"
 		valid_mac_anycase "$fmac" || continue
+		fmac="$(printf '%s' "$fmac" | tr 'a-f' 'A-F')"
+		case "$seen_fp_macs" in *" $fmac "*) continue ;; esac
+		seen_fp_macs="${seen_fp_macs}${fmac} "
 		case "$fts" in ''|*[!0-9]*) fts=0 ;; esac
 		[ "$first" = 1 ] && first=0 || printf ','
 		printf '"%s":{"ip":"%s","hostname":"%s","vendor_class":"%s","opt55":"%s","ts":%s}' \
@@ -1896,7 +2303,20 @@ handle_devices() {
 		setup_dhcp_fingerprint_hook
 		;;
 	speedtest-start)
-		case "$2" in wan) network=wan; sqm_section=wan1 ;; wan2) network=wan2; sqm_section=wan2 ;; *) echo 'WAN invalida' >&2; exit 2 ;; esac
+		# WAN-26: aceitar wan, wan2..wanN, wwan* (qualquer WAN valida)
+		case "$2" in
+			wan) network=wan; sqm_section=wan1 ;;
+			wan[0-9]*|wwan*)
+				printf '%s' "$2" | grep -Eq '^(wan[0-9]{1,2}|wwan[0-9a-z_]*)$' || { echo 'WAN invalida' >&2; exit 2; }
+				network="$2"
+				if command -v sqm_section_for_network >/dev/null 2>&1; then
+					sqm_section="$(sqm_section_for_network "$2" 2>/dev/null || printf '%s' "$2")"
+				else
+					sqm_section="$2"
+				fi
+				;;
+			*) echo 'WAN invalida' >&2; exit 2 ;;
+		esac
 		selected_wan="$2"
 		st_root="${ARK_ROOT:-}"
 		[ -f "${ARK_LIB_DIR}/modules/ezsetup.sh" ] && . "${ARK_LIB_DIR}/modules/ezsetup.sh"
@@ -1922,10 +2342,44 @@ handle_devices() {
 			esac
 		fi
 		ifstatus_json="$(ubus call "network.interface.$network" status 2>/dev/null)"
-		source_ip="$(printf '%s\n' "$ifstatus_json" | jsonfilter -e '@["ipv4-address"][0].address')"
-		[ -n "$source_ip" ] || { echo 'A interface nao possui IPv4 ativo' >&2; exit 3; }
-		device="$(printf '%s\n' "$ifstatus_json" | jsonfilter -e '@.l3_device' 2>/dev/null)"
-		[ -n "$device" ] || device="$(printf '%s\n' "$ifstatus_json" | jsonfilter -e '@.device' 2>/dev/null)"
+		source_ip="$(printf '%s\n' "$ifstatus_json" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null || true)"
+		device="$(printf '%s\n' "$ifstatus_json" | jsonfilter -e '@.l3_device' 2>/dev/null || true)"
+		[ -n "$device" ] || device="$(printf '%s\n' "$ifstatus_json" | jsonfilter -e '@.device' 2>/dev/null || true)"
+		# P1-4: Permitir WAN IPv6-only e DS-Lite (buscar endereco IPv6/tunel em $network ou companion wan6/tunlink)
+		if [ -z "$source_ip" ]; then
+			source_ip="$(printf '%s\n' "$ifstatus_json" | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null || true)"
+		fi
+		if [ -z "$source_ip" ]; then
+			local _st_v6_cand _st_tunlink _st_v6_json _st_v6_cands
+			_st_tunlink="$(uci -q get "network.$network.tunlink" 2>/dev/null || true)"
+			# WAN-14: somente incluir wan6/wan_6 quando medindo wan principal (nunca contaminar wan2/wan3 com IPv6 da wan1!)
+			if [ "$network" = "wan" ]; then
+				_st_v6_cands="$_st_tunlink ${network}6 ${network}_6 wan6 wan_6"
+			else
+				_st_v6_cands="$_st_tunlink ${network}6 ${network}_6"
+			fi
+			for _st_v6_cand in $_st_v6_cands; do
+				[ -n "$_st_v6_cand" ] || continue
+				_st_v6_json="$(ubus call "network.interface.$_st_v6_cand" status 2>/dev/null || true)"
+				[ -n "$_st_v6_json" ] || continue
+				source_ip="$(printf '%s\n' "$_st_v6_json" | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null || true)"
+				[ -n "$source_ip" ] || source_ip="$(printf '%s\n' "$_st_v6_json" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null || true)"
+				if [ -n "$source_ip" ]; then
+					[ -n "$device" ] || device="$(printf '%s\n' "$_st_v6_json" | jsonfilter -e '@.l3_device' 2>/dev/null || printf '%s\n' "$_st_v6_json" | jsonfilter -e '@.device' 2>/dev/null || true)"
+					break
+				fi
+			done
+		fi
+		if [ -z "$source_ip" ]; then
+			local _st_up=""
+			_st_up="$(printf '%s\n' "$ifstatus_json" | jsonfilter -e '@.up' 2>/dev/null || true)"
+			case "$device" in
+				ds-*|map-*|464-*)
+					[ "$_st_up" = "true" ] && source_ip="$device"
+					;;
+			esac
+		fi
+		[ -n "$source_ip" ] || { echo 'A interface nao possui conectividade IPv4 ou IPv6 ativa' >&2; exit 3; }
 		if [ -n "$device" ] && [ -r "${st_root}/sys/class/net/$device/carrier" ]; then
 			[ "$(cat "${st_root}/sys/class/net/$device/carrier" 2>/dev/null)" = 1 ] || { echo 'A interface esta sem link fisico' >&2; exit 3; }
 		fi
@@ -1985,8 +2439,10 @@ handle_devices() {
 				"${st_root}/etc/init.d/sqm" stop >/dev/null 2>&1 || true
 				[ -z "$st_root" ] && sleep 2
 			fi
-			ok=0; uploads=''; download=0; latency=0; run=1
-			if [ -x "$bin" ]; then
+			ok=0; uploads=''; download=0; latency=0; run=1; upload_failed=0; upload_error=""
+			local st_is_ipv4=0
+			printf '%s' "$source_ip" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' && st_is_ipv4=1
+			if [ -x "$bin" ] && [ "$st_is_ipv4" = "1" ]; then
 				while [ "$run" -le 3 ]; do
 					file="${st_root}/tmp/ark-speedtest-$selected_wan-run$run.json"
 					if [ "$run" = 1 ]; then
@@ -2008,7 +2464,7 @@ handle_devices() {
 				done
 			fi
 			if [ "$ok" -lt 2 ] || ! awk -v v="$download" 'BEGIN{exit !((v + 0) > 0)}'; then
-				echo 'running|40|Medindo download nativo (Fast.com/Cloudflare)' >"$status"
+				echo 'running|40|Medindo download sustentado (pos-PowerBoost)' >"$status"
 				fallback_mbps="$(speedtest_download_fallback_mbps "$source_ip")"
 				dl_ok=0
 				if awk -v v="$fallback_mbps" 'BEGIN{exit !((v + 0) > 0)}'; then
@@ -2019,7 +2475,7 @@ handle_devices() {
 					echo "download_fallback_failed" >>"$log"
 					download=0
 				fi
-				echo 'running|70|Medindo upload nativo' >"$status"
+				echo 'running|70|Medindo upload sustentado (pos-PowerBoost)' >"$status"
 				up_mbps="$(speedtest_upload_fallback_mbps "$source_ip")"
 				ul_ok=0
 				if awk -v v="$up_mbps" 'BEGIN{exit !((v + 0) > 0)}'; then
@@ -2029,18 +2485,26 @@ handle_devices() {
 					echo "upload_fallback_failed" >>"$log"
 					up_mbps=0
 				fi
-				# L5A-P0-310: Zero Falso Positivo — se download e upload falharem (offline), reportar erro real sem piso u=5 nem latency=15000000
+				# L5A-P0-310 + P1-4: Zero Falso Positivo — nunca inventar estimativa u = down * 0.35 se upload falhar
 				if [ "$dl_ok" = "0" ] && [ "$ul_ok" = "0" ]; then
 					ok=0
 				else
 					if [ "$ul_ok" = "0" ]; then
-						up_mbps="$(awk -v d="$fallback_mbps" 'BEGIN{u=d*0.35; if(u>100)u=100; printf "%.2f", u}')"
-						echo "upload_fallback_estimated_mbps=$up_mbps" >>"$log"
+						up_mbps=0
+						upload_failed=1
+						upload_error="Falha ao medir velocidade de upload"
+						echo "upload_fallback_zero_no_estimate=1" >>"$log"
 					fi
 					u_bytes="$(awk -v v="$up_mbps" 'BEGIN{printf "%.2f", v*1000000/8}')"
 					uploads="$u_bytes $u_bytes $u_bytes"
 					if [ -z "$latency" ] || [ "$latency" = "0" ]; then
 						rtt_ms="$(ping -c 1 -W 2 1.1.1.1 2>/dev/null | sed -n 's/.*time=\([0-9.]*\).*/\1/p' | head -n 1)"
+						if [ -z "$rtt_ms" ]; then
+							rtt_ms="$(ping -6 -c 1 -W 2 2606:4700:4700::1111 2>/dev/null | sed -n 's/.*time=\([0-9.]*\).*/\1/p' | head -n 1)"
+						fi
+						if [ -z "$rtt_ms" ] && command -v ping6 >/dev/null 2>&1; then
+							rtt_ms="$(ping6 -c 1 -W 2 2606:4700:4700::1111 2>/dev/null | sed -n 's/.*time=\([0-9.]*\).*/\1/p' | head -n 1)"
+						fi
 						case "$rtt_ms" in
 							''|*[!0-9.]*) latency="0" ;;
 							*) latency="$(awk -v m="$rtt_ms" 'BEGIN{printf "%.0f", m*1000000}')" ;;
@@ -2063,10 +2527,10 @@ handle_devices() {
 			set +f
 			speedify_state="$(speedify_state_value)"
 			base="${st_root}/tmp/ark-speedtest-$selected_wan-base.json"
-			printf '{"wan":"%s","source_ip":"%s","speedify_state":"%s","download_mbps":%s,"upload_runs_mbps":[%s,%s,%s],"latency_ms":%s,"suggested_kbps":{"conservative":%s,"balanced":%s,"aggressive":%s}}\n' "$selected_wan" "$(json_escape "$source_ip")" "$(json_escape "$speedify_state")" "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" >"$base"
+			printf '{"wan":"%s","source_ip":"%s","speedify_state":"%s","download_mbps":%s,"upload_runs_mbps":[%s,%s,%s],"upload_failed":%s,"error":"%s","latency_ms":%s,"suggested_kbps":{"conservative":%s,"balanced":%s,"aggressive":%s}}\n' "$selected_wan" "$(json_escape "$source_ip")" "$(json_escape "$speedify_state")" "$1" "$2" "$3" "$4" "$(bool "$upload_failed")" "$(json_escape "$upload_error")" "$5" "$6" "$7" "$8" >"$base"
 			speedtest_history_append "$selected_wan" "$base"
 			history="$(speedtest_history_json "$selected_wan")"
-			printf '{"wan":"%s","source_ip":"%s","speedify_state":"%s","download_mbps":%s,"upload_runs_mbps":[%s,%s,%s],"latency_ms":%s,"suggested_kbps":{"conservative":%s,"balanced":%s,"aggressive":%s},"history":%s}\n' "$selected_wan" "$(json_escape "$source_ip")" "$(json_escape "$speedify_state")" "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$history" >"${result}.tmp.$$" && mv -f "${result}.tmp.$$" "$result"
+			printf '{"wan":"%s","source_ip":"%s","speedify_state":"%s","download_mbps":%s,"upload_runs_mbps":[%s,%s,%s],"upload_failed":%s,"error":"%s","latency_ms":%s,"suggested_kbps":{"conservative":%s,"balanced":%s,"aggressive":%s},"history":%s}\n' "$selected_wan" "$(json_escape "$source_ip")" "$(json_escape "$speedify_state")" "$1" "$2" "$3" "$4" "$(bool "$upload_failed")" "$(json_escape "$upload_error")" "$5" "$6" "$7" "$8" "$history" >"${result}.tmp.$$" && mv -f "${result}.tmp.$$" "$result"
 			speedtest_schedule_weak_cleanup
 			echo 'running|98|Restaurando SQM' >"$status"
 			_st_finished=1
@@ -2076,11 +2540,17 @@ handle_devices() {
 		echo started
 		;;
 	speedtest-status)
-		case "$2" in wan|wan2) ;; *) echo 'WAN invalida' >&2; exit 2 ;; esac
+		case "$2" in
+			wan|wan[0-9]*|wwan*) printf '%s' "$2" | grep -Eq '^(wan|wan[0-9]{1,2}|wwan[0-9a-z_]*)$' || { echo 'WAN invalida' >&2; exit 2; } ;;
+			*) echo 'WAN invalida' >&2; exit 2 ;;
+		esac
 		cat "${ARK_ROOT:-}/tmp/ark-speedtest-$2.status" 2>/dev/null || echo idle
 		;;
 	speedtest-result)
-		case "$2" in wan|wan2) ;; *) echo 'WAN invalida' >&2; exit 2 ;; esac
+		case "$2" in
+			wan|wan[0-9]*|wwan*) printf '%s' "$2" | grep -Eq '^(wan|wan[0-9]{1,2}|wwan[0-9a-z_]*)$' || { echo 'WAN invalida' >&2; exit 2; } ;;
+			*) echo 'WAN invalida' >&2; exit 2 ;;
+		esac
 		if [ ! -s "${ARK_ROOT:-}/tmp/ark-speedtest-$2.json" ]; then
 			printf '{"wan":"%s","history":%s}\n' "$2" "$(speedtest_history_json "$2")"
 			exit 0
@@ -2088,14 +2558,56 @@ handle_devices() {
 		cat "${ARK_ROOT:-}/tmp/ark-speedtest-$2.json"
 		;;
 	speedtest-apply)
-		case "$2" in wan) sqm_section=wan1 ;; wan2) sqm_section=wan2 ;; *) echo 'WAN invalida' >&2; exit 2 ;; esac
+		# WAN-14 + WAN-26: validar modo roteador, SQM instalado, criar secao via ensure_sqm_section e gravar user_disabled=0 (AL-ARK-021) antes de subir
+		if { command -v ark_is_satellite_or_ap >/dev/null 2>&1 && ark_is_satellite_or_ap; } || \
+		   { command -v ark_is_hub_mode >/dev/null 2>&1 && ark_is_hub_mode; }; then
+			echo 'SQM nao disponivel em modo AP/Satelite/HUB' >&2; exit 3
+		fi
+		case "$2" in
+			wan) sqm_section=wan1 ;;
+			wan[0-9]*|wwan*)
+				printf '%s' "$2" | grep -Eq '^(wan[0-9]{1,2}|wwan[0-9a-z_]*)$' || { echo 'WAN invalida' >&2; exit 2; }
+				if command -v sqm_section_for_network >/dev/null 2>&1; then
+					sqm_section="$(sqm_section_for_network "$2" 2>/dev/null || printf '%s' "$2")"
+				else
+					sqm_section="$2"
+				fi
+				;;
+			*) echo 'WAN invalida' >&2; exit 2 ;;
+		esac
 		printf '%s' "$3" | grep -Eq '^[0-9]{3,7}$' || { echo 'Velocidade invalida' >&2; exit 2; }
 		[ "$3" -ge 100 ] && [ "$3" -le 1000000 ] || { echo 'Velocidade fora do intervalo' >&2; exit 2; }
-		uci -q set "sqm.$sqm_section.upload=$3"; uci -q set "sqm.$sqm_section.enabled=1"; uci commit sqm
-		/etc/init.d/sqm enable >/dev/null 2>&1 || true
-		/etc/init.d/sqm restart >/dev/null 2>&1 || true
-		command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload
-		command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq
+		_sqm_init="${ARK_ROOT:-}/etc/init.d/sqm"
+		[ -x "$_sqm_init" ] || [ -x /etc/init.d/sqm ] || { echo 'SQM (sqm-scripts) nao instalado' >&2; exit 3; }
+		[ -x "$_sqm_init" ] || _sqm_init="/etc/init.d/sqm"
+		_cur_sqm_up="$(uci -q get "sqm.$sqm_section.upload" 2>/dev/null || true)"
+		_st_sqm_dev=""
+		command -v sqm_device_for_network >/dev/null 2>&1 && _st_sqm_dev="$(sqm_device_for_network "$2" 2>/dev/null || true)"
+		if command -v ensure_sqm_section >/dev/null 2>&1 && [ -n "$_st_sqm_dev" ]; then
+			ensure_sqm_section "$sqm_section" "$_st_sqm_dev" >/dev/null 2>&1 || uci -q set "sqm.$sqm_section=queue"
+		else
+			uci -q get "sqm.$sqm_section" >/dev/null 2>&1 || uci -q set "sqm.$sqm_section=queue"
+		fi
+		uci -q set "sqm.$sqm_section.upload=$3"
+		uci -q set "sqm.$sqm_section.enabled=1"
+		uci commit sqm
+		if command -v ark_sqm_sync_feature_state >/dev/null 2>&1; then
+			ark_sqm_sync_feature_state 1 >/dev/null 2>&1 || true
+		else
+			uci -q set equipe_dashboard.sqm=feature 2>/dev/null || true
+			uci -q set equipe_dashboard.sqm.enabled=1 2>/dev/null || true
+			uci -q set equipe_dashboard.sqm.user_disabled=0 2>/dev/null || true
+			uci commit equipe_dashboard 2>/dev/null || true
+		fi
+		"$_sqm_init" enable >/dev/null 2>&1 || true
+		"$_sqm_init" restart >/dev/null 2>&1 || true
+		command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload >/dev/null 2>&1 || true
+		if ! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+			. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+		fi
+		command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+		command -v ark_sync_gaming_ports_and_bql >/dev/null 2>&1 && ark_sync_gaming_ports_and_bql >/dev/null 2>&1 || true
+		command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq >/dev/null 2>&1 || true
 		echo ok
 		;;
 	rename)
@@ -2119,22 +2631,48 @@ handle_devices() {
 		ip="$(printf '%s' "$3" | tr -d ' ,;\t\r\n')"
 		name="$(printf '%s' "$4" | tr -d '\r\n\000-\037')"
 		valid_mac "$mac" || { echo 'MAC invalido' >&2; exit 2; }
+		# WIF-22: se IP nao informado, escolher primeiro IP livre .2..250 sem apagar reserva alheia
 		if [ -z "$ip" ] || ! valid_ipv4 "$ip"; then
 			lan_ip="$(uci -q get network.lan.ipaddr || printf '192.168.1.1')"
 			subnet="${lan_ip%.*}"
-			ip="${subnet}.2"
+			ip=""
+			_oct=2
+			while [ "$_oct" -le 250 ]; do
+				_cand="${subnet}.${_oct}"
+				if [ "$_cand" != "$lan_ip" ]; then
+					_taken=0
+					for h in $(uci -q show dhcp 2>/dev/null | grep -E '\.mac=' | cut -d. -f2 | cut -d= -f1); do
+						hmac="$(uci -q get "dhcp.$h.mac" | tr 'a-f' 'A-F')"
+						hip="$(uci -q get "dhcp.$h.ip")"
+						if [ "$hip" = "$_cand" ] && [ "$hmac" != "$mac" ]; then
+							_taken=1; break
+						fi
+					done
+					if [ "$_taken" = "0" ]; then
+						ip="$_cand"; break
+					fi
+				fi
+				_oct=$((_oct + 1))
+			done
+			[ -n "$ip" ] || { echo 'Nenhum IP disponivel na sub-rede LAN' >&2; exit 2; }
 		fi
 		same_managed_subnet "$ip" || { echo 'IP fora da sub-rede LAN gerenciada' >&2; exit 2; }
 		suffix="$(device_suffix "$mac")"
 		[ -n "$name" ] || name="ARK-Secundario-${suffix}"
 		dns_host_name="$(printf '%s' "$name" | sed 's/[^a-zA-Z0-9_-]/-/g; s/-\{2,\}/-/g; s/^-//; s/-$//')"
 		[ -n "$dns_host_name" ] || dns_host_name="ark-sec-$suffix"
+		# WIF-22: recusar colisao de IP com outro MAC (nunca deletar reserva alheia)
 		for h in $(uci -q show dhcp 2>/dev/null | grep -E '\.mac=' | cut -d. -f2 | cut -d= -f1); do
 			hmac="$(uci -q get "dhcp.$h.mac" | tr 'a-f' 'A-F')"
 			hip="$(uci -q get "dhcp.$h.ip")"
-			if [ "$hmac" = "$mac" ] || [ "$hip" = "$ip" ]; then
-				uci -q delete "dhcp.$h"
+			if [ "$hip" = "$ip" ] && [ "$hmac" != "$mac" ]; then
+				echo 'Esse IP ja esta reservado para outro dispositivo' >&2
+				exit 2
 			fi
+		done
+		for h in $(uci -q show dhcp 2>/dev/null | grep -E '\.mac=' | cut -d. -f2 | cut -d= -f1); do
+			hmac="$(uci -q get "dhcp.$h.mac" | tr 'a-f' 'A-F')"
+			[ "$hmac" = "$mac" ] && uci -q delete "dhcp.$h"
 		done
 		host="ark_sec_$suffix"
 		uci -q set "dhcp.$host=host"
@@ -2163,12 +2701,18 @@ handle_devices() {
 		[ -n "$name" ] || name="Dispositivo-${suffix}"
 		dns_host_name="$(printf '%s' "$name" | sed 's/[^a-zA-Z0-9_-]/-/g; s/-\{2,\}/-/g; s/^-//; s/-$//')"
 		[ -n "$dns_host_name" ] || dns_host_name="ark-$suffix"
+		# WIF-22: recusar colisao de IP com outro MAC (nunca deletar reserva alheia)
 		for h in $(uci -q show dhcp 2>/dev/null | grep -E '\.mac=' | cut -d. -f2 | cut -d= -f1); do
 			hmac="$(uci -q get "dhcp.$h.mac" | tr 'a-f' 'A-F')"
 			hip="$(uci -q get "dhcp.$h.ip")"
-			if [ "$hmac" = "$mac" ] || [ "$hip" = "$ip" ]; then
-				uci -q delete "dhcp.$h"
+			if [ "$hip" = "$ip" ] && [ "$hmac" != "$mac" ]; then
+				echo 'Esse IP ja esta reservado para outro dispositivo' >&2
+				exit 2
 			fi
+		done
+		for h in $(uci -q show dhcp 2>/dev/null | grep -E '\.mac=' | cut -d. -f2 | cut -d= -f1); do
+			hmac="$(uci -q get "dhcp.$h.mac" | tr 'a-f' 'A-F')"
+			[ "$hmac" = "$mac" ] && uci -q delete "dhcp.$h"
 		done
 		host="ark_$suffix"
 		uci -q set "dhcp.$host=host"
@@ -2276,6 +2820,28 @@ handle_devices() {
 		mac="$(printf '%s' "$2" | tr '-' ':' | tr 'a-f' 'A-F' | tr -d ' ')"; name="$(printf '%s' "$3" | tr -d '\r\n\000-\037')"; mode="$4"; ip="$(printf '%s' "$5" | tr -d ' ,;\t\r\n')"; priority="$6"; target_dscp="$7"; wan_route="${8:-default}"; limit_enabled="${9:-0}"; limit_down="${10:-0}"; limit_up="${11:-0}"; parental_mode="${12:-default}"; parental_block="${13:-0}"; safesearch="${14:-0}"; blocked_services="${15:-}"; limit_lan_bypass="${16:-1}"; ipv6_allowed="${17:-0}"; custom_dns="${18:-}"; dmz_enabled="${19:-0}"
 		valid_mac "$mac" || { echo 'MAC invalido' >&2; exit 2; }
 		valid_plain "$name" 48 || { echo 'Nome invalido ou muito longo' >&2; exit 2; }
+		# WIF-15: em modos AP/Satelite/HUB (L2), permitir apenas nome amigavel e recusar mutacoes L3/DHCP/QoS/Firewall
+		if { command -v ark_is_satellite_or_ap >/dev/null 2>&1 && ark_is_satellite_or_ap; } || \
+		   { command -v ark_is_hub_mode >/dev/null 2>&1 && ark_is_hub_mode; }; then
+			if [ "$mode" = "reserved" ] || [ "$priority" = "1" ] || [ "$wan_route" != "default" ] || \
+			   [ "$limit_enabled" = "1" ] || [ "$limit_enabled" = "true" ] || \
+			   [ "$parental_mode" != "default" ] || [ "$ipv6_allowed" = "ipv6_only" ] || [ "$ipv6_allowed" = "2" ] || \
+			   [ -n "$custom_dns" ] || [ "$dmz_enabled" = "1" ] || [ "$dmz_enabled" = "true" ] || [ "$dmz_enabled" = "on" ]; then
+				echo 'Controles de roteamento, DHCP, QoS, Parental e DMZ estao disponiveis apenas no Roteador Mestre.' >&2
+				exit 3
+			fi
+			name_section="device_$(printf '%s' "$mac" | tr -d ':')"
+			uci -q set "equipe_devices.$name_section=device"
+			uci -q set "equipe_devices.$name_section.mac=$mac"
+			if [ -z "$name" ]; then
+				uci -q delete "equipe_devices.$name_section.name" 2>/dev/null || true
+			else
+				uci -q set "equipe_devices.$name_section.name=$name"
+			fi
+			uci commit equipe_devices
+			echo ok
+			return 0
+		fi
 		[ -z "$ip" ] || valid_ipv4 "$ip" || { echo 'IP invalido' >&2; exit 2; }
 		case "$mode" in automatic|reserved) ;; *) echo 'Modo de IP invalido' >&2; exit 2 ;; esac
 		case "$priority" in 0|1|keep) ;; *) echo 'Prioridade invalida' >&2; exit 2 ;; esac
@@ -2469,11 +3035,25 @@ handle_devices() {
 			uci -q set "mwan3.$mwan3_rule.dest_ip=0.0.0.0/0"
 			uci -q set "mwan3.$mwan3_rule.src_ip=$ip"
 			uci -q set "mwan3.$mwan3_rule.use_policy=$policy"
+			# WIF-32: regra IPv6 companheira no mwan3 se existir interface IPv6 correspondente e IPv6 GUA conhecido
+			uci -q delete "mwan3.${mwan3_rule}_v6" 2>/dev/null || true
+			if [ -z "${ARK_ROOT:-}" ] && { uci -q get "mwan3.${wan_route}6" >/dev/null 2>&1 || uci -q get "mwan3.${wan_route}_6" >/dev/null 2>&1; }; then
+				_mw_v6="$(ip -6 neigh show 2>/dev/null | awk -v m="$(printf '%s' "$mac" | tr 'A-F' 'a-f')" 'tolower($0) ~ m && $1 ~ /:/ && $1 !~ /^(fe80|fc|fd):/ {print $1; exit}')"
+				if [ -n "$_mw_v6" ] && valid_ipv6 "$_mw_v6"; then
+					uci -q set "mwan3.${mwan3_rule}_v6=rule"
+					uci -q set "mwan3.${mwan3_rule}_v6.family=ipv6"
+					uci -q set "mwan3.${mwan3_rule}_v6.proto=all"
+					uci -q set "mwan3.${mwan3_rule}_v6.dest_ip=::/0"
+					uci -q set "mwan3.${mwan3_rule}_v6.src_ip=$_mw_v6"
+					uci -q set "mwan3.${mwan3_rule}_v6.use_policy=$policy"
+				fi
+			fi
 			mwan3_changed=1
 		else
 			uci -q delete "equipe_devices.$name_section.wan_route" 2>/dev/null || true
-			if [ -n "$(uci -q get "mwan3.$mwan3_rule" 2>/dev/null)" ] || [ -n "$(uci -q get "mwan3.ark_dev_$suffix" 2>/dev/null)" ]; then
+			if [ -n "$(uci -q get "mwan3.$mwan3_rule" 2>/dev/null)" ] || [ -n "$(uci -q get "mwan3.${mwan3_rule}_v6" 2>/dev/null)" ] || [ -n "$(uci -q get "mwan3.ark_dev_$suffix" 2>/dev/null)" ]; then
 				uci -q delete "mwan3.$mwan3_rule" 2>/dev/null || true
+				uci -q delete "mwan3.${mwan3_rule}_v6" 2>/dev/null || true
 				uci -q delete "mwan3.ark_dev_$suffix" 2>/dev/null || true
 				mwan3_changed=1
 			fi
@@ -2517,6 +3097,7 @@ handle_devices() {
 		apply_device_bandwidth_limits
 		sanitize_dhcp_hostnames
 		device_apply_parental "$mac" "$ip" "$name" "$parental_mode" "$parental_block" "$safesearch" "$blocked_services"
+		_ark_sync_dns_intercept_bypass
 		sync_ipv6_selective_firewall
 		case "$dmz_enabled" in
 			1|true|on)

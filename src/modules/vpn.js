@@ -4,7 +4,7 @@ const vpnMethods = {
 		const self = this;
 		ui.showModal(_t('Ativar ZeroTier'),[E('p',{},[_t('Iniciando serviço ZeroTier e conectando à rede virtual…')])]);
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['zerotier-enable']).then(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao iniciar ZeroTier'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao iniciar ZeroTier'));
 			ui.hideModal();
 			self.triggerImmediateRefresh(_t('ZeroTier ativado com sucesso!'), 'info');
 		}).catch(function(e){
@@ -22,7 +22,7 @@ const vpnMethods = {
 					const btn = ev && ev.currentTarget;
 					if (btn) { btn.disabled = true; btn.textContent = _t('Desligando…'); }
 					return fs.exec('/usr/sbin/equipe-dashboard-control',['zerotier-disable']).then(function(r){
-						if(r.code)throw new Error(r.stderr||_t('Falha ao desligar ZeroTier'));
+						if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao desligar ZeroTier'));
 						ui.hideModal();
 						self.triggerImmediateRefresh(_t('ZeroTier desligado com sucesso!'), 'info');
 					}).catch(function(e){
@@ -46,10 +46,11 @@ const vpnMethods = {
 				if (!id) return;
 				if (btn) { btn.disabled = true; btn.textContent = _t('Conectando…'); }
 				return fs.exec('/usr/sbin/equipe-dashboard-control',['zerotier-join',id]).then(function(r){
-					if(r.code)throw new Error(r.stderr||_t('Falha ao entrar na rede ZeroTier'));
+					if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao entrar na rede ZeroTier'));
 					ui.hideModal();
 					self.triggerImmediateRefresh(_t('ZeroTier configurado! Autorize o roteador no ZeroTier Central.'), 'info');
 				}).catch(function(e){
+					if (reloadAfterExpectedDisconnect(e, _t('ZeroTier configurado! Recarregando painel…'), 2500)) return;
 					if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = _t('Entrar'); }
 					ui.addNotification(null,E('p',{},[e.message]),'danger');
 				});
@@ -62,7 +63,7 @@ const vpnMethods = {
 			const btn = ev && ev.currentTarget;
 			if (btn) { btn.disabled = true; btn.textContent = _t('Saindo…'); }
 			return fs.exec('/usr/sbin/equipe-dashboard-control',['zerotier-leave',id]).then(function(r){
-				if(r.code)throw new Error(r.stderr||_t('Falha ao sair da rede'));
+				if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao sair da rede'));
 				ui.hideModal();
 				self.triggerImmediateRefresh(_t('ZeroTier desconectado da rede com sucesso!'), 'info');
 			}).catch(function(e){
@@ -111,7 +112,7 @@ const vpnMethods = {
 									const val = input.checked ? '1' : '0';
 									f.autostart = input.checked;
 									fs.exec('/usr/sbin/equipe-dashboard-control', ['zerotier-autostart-toggle', val]).then(function(r) {
-										if (r.code) throw new Error(r.stderr || _t('Falha ao alterar inicialização'));
+										if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar inicialização'));
 										ui.addNotification(null, E('p', {}, [val === '1' ? _t('ZeroTier configurado para iniciar automaticamente no boot.') : _t('ZeroTier não irá mais iniciar sozinho no boot.')]), 'info');
 									}).catch(function(e) {
 										input.checked = !input.checked;
@@ -129,7 +130,7 @@ const vpnMethods = {
 					])
 				]) : '',
 				E('div',{class:'ex-speedify-actions'},[
-					installed?'':(f.installable!==false?E('button',{class:'ex-mini-button','click':L.bind(this.installFeature,this,'zerotier')},[_t('Instalar ZeroTier')]):E('span',{class:'ex-pill standby',style:'padding:6px 12px;font-weight:700;',title:f.reason||''},[_t('Flash insuficiente')])),
+					installed?'':(f.installable!==false?E('button',{class:'ex-mini-button','click':L.bind(this.installFeature,this,'zerotier')},[_t('Instalar ZeroTier')]):E('span',{class:'ex-pill standby',style:'padding:6px 12px;font-weight:700;',title:f.reason?_t(f.reason):''},[_t('Flash insuficiente')])),
 					installed && !active ? E('button',{class:'ex-mini-button','click':L.bind(this.enableZerotier,this)},[_t('▶ Ativar ZeroTier')]) : '',
 					installed && active ? E('button',{class:'ex-mini-button','click':L.bind(this.joinZerotier,this)},[_t('Entrar / trocar rede')]) : '',
 					(active && f.ip && f.ip!=='—') ? E('a',{class:'ex-mini-button',href:'http://'+String(f.ip).replace(/\/.*$/,''),target:'_blank',rel:'noopener noreferrer'},[_t('Abrir ARK remoto')]) : '',
@@ -159,7 +160,7 @@ const vpnMethods = {
 		const self = this;
 		ui.showModal(_t('Ativar WireGuard'), [E('p', {}, [_t('Iniciando servidor WireGuard no kernel Linux…')])]);
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-enable']).then(function(r){
-			if(r.code) throw new Error(r.stderr || _t('Falha ao iniciar WireGuard'));
+			if(r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao iniciar WireGuard'));
 			ui.hideModal();
 			self.triggerImmediateRefresh(_t('WireGuard ativado com sucesso!'), 'info');
 		}).catch(function(e){
@@ -178,7 +179,7 @@ const vpnMethods = {
 					const btn = ev && ev.currentTarget;
 					if (btn) { btn.disabled = true; btn.textContent = _t('Desligando…'); }
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-disable']).then(function(r){
-						if(r.code) throw new Error(r.stderr || _t('Falha ao desligar WireGuard'));
+						if(r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao desligar WireGuard'));
 						ui.hideModal();
 						self.triggerImmediateRefresh(_t('WireGuard desligado com sucesso!'), 'info');
 					}).catch(function(e){
@@ -193,7 +194,15 @@ const vpnMethods = {
 	showWireGuardQrModal: function(peerName, confText, qrSvg){
 		const qrContainer = E('div', {class:'ex-wireguard-qr-box'}, []);
 		if(qrSvg){
-			qrContainer.innerHTML = qrSvg;
+			let safeSvg = String(qrSvg).trim();
+			if(safeSvg.indexOf('<svg') !== -1 && safeSvg.indexOf('xmlns=') === -1){
+				safeSvg = safeSvg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+			}
+			qrContainer.appendChild(E('img', {
+				src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(safeSvg),
+				alt: _t('QR Code WireGuard'),
+				style: 'max-width: 240px; width: 100%; height: auto; display: block; margin: 0 auto;'
+			}));
 		} else {
 			qrContainer.appendChild(E('p', {class:'ex-muted'}, [_t('QR Code não disponível (instale o pacote qrencode). Use a configuração abaixo.')]));
 		}
@@ -232,7 +241,7 @@ const vpnMethods = {
 			}
 		}, [_t('📋 Copiar Texto')]);
 
-		ui.showModal('Conectar Cliente: ' + arkEscapeHtml(peerName), [
+		ui.showModal(_t('Conectar Cliente: %s').replace('%s', peerName || ''), [
 			E('p', {class:'ex-muted'}, [_t('Escaneie o QR Code no app WireGuard (iOS/Android) ou baixe o arquivo .conf para Windows/Mac.')]),
 			qrContainer,
 			E('div', {style:'margin-top:12px;'}, [
@@ -251,13 +260,27 @@ const vpnMethods = {
 		ui.showModal(_t('Carregando WireGuard'), [E('p', {}, [_t('Obtendo estado dos pares e configurações…')])]);
 
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-status']).then(function(r){
-			if(r.code) throw new Error(r.stderr || _t('Falha ao obter status do WireGuard'));
+			if(r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao obter status do WireGuard'));
 			let status = {};
 			try { status = JSON.parse(r.stdout); } catch(e){ throw new Error(_t('Resposta JSON inválida do backend')); }
 			ui.hideModal();
 
 			const peers = status.peers || [];
-			const nextIp = '10.14.0.' + (peers.length + 2);
+			const nextIp = status.next_ip || (function(){
+				const used = {};
+				const srvIp = String(status.ip || '10.14.0.1/24').split('/')[0];
+				const parts = srvIp.split('.');
+				const pfx = (parts.length === 4) ? (parts[0] + '.' + parts[1] + '.' + parts[2]) : '10.14.0';
+				if(parts.length === 4) used[parts[3]] = true;
+				peers.forEach(function(p){
+					String(p.allowed_ips || '').split(/[\s,]+/).forEach(function(tok){
+						const ipOnly = tok.split('/')[0];
+						if(ipOnly.indexOf(pfx + '.') === 0) used[ipOnly.slice(pfx.length + 1)] = true;
+					});
+				});
+				for(let h = 2; h <= 254; h++){ if(!used[String(h)]) return pfx + '.' + h; }
+				return pfx + '.2';
+			})();
 
 			const hasCgnat = !!status.is_cgnat;
 			const epIpv4 = status.endpoint_ipv4 || '';
@@ -328,7 +351,7 @@ const vpnMethods = {
 							}
 							ui.showModal(_t('Gerando Chaves & QR Code'), [E('p', {}, [_t('Criando credenciais criptográficas WireGuard…')])]);
 							return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-peer-add', name, ip, ep, mode]).then(function(res){
-								if(res.code) throw new Error(res.stderr || _t('Falha ao criar par WireGuard'));
+								if(res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao criar par WireGuard'));
 								let rData = {};
 								try { rData = JSON.parse(res.stdout); } catch(err){ throw new Error(_t('Falha ao processar resposta')); }
 								ui.hideModal();
@@ -380,7 +403,7 @@ const vpnMethods = {
 								click: function(){
 									ui.showModal(_t('Carregando QR Code'), [E('p', {}, [_t('Lendo dados do cliente…')])]);
 									fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-peer-qr', p.name]).then(function(qrRes){
-										if(qrRes.code) throw new Error(qrRes.stderr || _t('Falha ao obter QR'));
+										if(qrRes.code) throw new Error(qrRes.stderr ? _t(qrRes.stderr) : _t('Falha ao obter QR'));
 										let qd = JSON.parse(qrRes.stdout);
 										ui.hideModal();
 										self.showWireGuardQrModal(p.name, qd.conf, qd.qr_svg);
@@ -393,14 +416,14 @@ const vpnMethods = {
 								class:'ex-feature-link',
 								style:'color:#ef4444; min-height:36px; padding:0 8px;',
 								click: function(){
-									ui.showModal('Excluir ' + arkEscapeHtml(p.name), [
+									ui.showModal(_t('Excluir %s').replace('%s', p.name || ''), [
 										E('p', {}, [_t('Remover o dispositivo %s do servidor WireGuard? O acesso deste dispositivo será bloqueado imediatamente.').replace('%s', p.name)]),
 										E('div', {class:'right'}, [
 											E('button', {class:'btn cbi-button cbi-button-neutral', click:closeModal}, [_t('Cancelar')]),
 											' ',
 											E('button', {class:'btn cbi-button cbi-button-negative', click:function(){
 												return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-peer-delete', p.public_key]).then(function(delRes){
-													if(delRes.code) throw new Error(delRes.stderr || _t('Falha ao remover cliente'));
+													if(delRes.code) throw new Error(delRes.stderr ? _t(delRes.stderr) : _t('Falha ao remover cliente'));
 													ui.addNotification(null, E('p', {}, [_t('Cliente %s removido com sucesso!').replace('%s', p.name)]), 'info');
 													self.showWireGuardModal();
 													self.triggerImmediateRefresh(null, null, false);
@@ -459,7 +482,7 @@ const vpnMethods = {
 		return Promise.all([statusPromise, confPromise]).then(function(results){
 			const r = results[0];
 			const confRes = results[1];
-			if(r.code) throw new Error(r.stderr || _t('Falha ao obter status do cliente WireGuard'));
+			if(r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao obter status do cliente WireGuard'));
 			let status = {};
 			try { status = JSON.parse(r.stdout); } catch(e){ throw new Error(_t('Resposta JSON inválida do backend')); }
 			ui.hideModal();
@@ -481,8 +504,9 @@ const vpnMethods = {
 			const curAccessMode = status.access_mode || 'admin';
 			const curAllowedRanges = status.allowed_ranges || '';
 			const curAdminPorts = status.admin_ports || '22 80 443';
+			const curKillSwitch = !!status.killswitch;
 
-			function buildWgClientAccessControls(initialMode, initialRanges, showInstantSaveBtn){
+			function buildWgClientAccessControls(initialMode, initialRanges, initialKillSwitch, showInstantSaveBtn){
 				const modeSelect = E('select', {
 					class:'cbi-input-select',
 					style:'width:100%; font-weight:600;'
@@ -512,6 +536,23 @@ const vpnMethods = {
 					])
 				]);
 
+				const ksInput = E('input', { type: 'checkbox' });
+				ksInput.checked = !!initialKillSwitch;
+				const ksRow = E('div', {
+					style:'display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:10px; padding:8px 10px; border-radius:8px; background:rgba(239,68,68,0.06); border:1px solid rgba(239,68,68,0.22);'
+				}, [
+					E('div', {style:'flex:1 1 auto; min-width:0;'}, [
+						E('strong', {style:'font-size:0.8rem; display:block;'}, [_t('🛑 Kill-Switch (Bloqueio Anti-Vazamento WAN & IPv6)')]),
+						E('small', {class:'ex-muted', style:'display:block; margin-top:2px; line-height:1.35;'}, [
+							_t('Bloqueia saída direta da LAN pela WAN caso o túnel caia ou o arquivo .conf não inclua rota IPv6 (::/0). Desative se usar Split-Tunnel.')
+						])
+					]),
+					E('label', {class:'ex-switch', style:'flex:0 0 auto;'}, [
+						ksInput,
+						E('span', {class:'ex-switch-slider'})
+					])
+				]);
+
 				const modeHint = E('small', {class:'ex-muted', style:'display:block; margin-top:6px; line-height:1.4;'}, []);
 				function syncHint(){
 					rangesWrap.style.display = (modeSelect.value === 'ranges') ? 'block' : 'none';
@@ -534,7 +575,8 @@ const vpnMethods = {
 					]),
 					modeSelect,
 					modeHint,
-					rangesWrap
+					rangesWrap,
+					ksRow
 				];
 
 				if(showInstantSaveBtn){
@@ -544,17 +586,18 @@ const vpnMethods = {
 						click: function(){
 							const selMode = modeSelect.value;
 							const selRanges = (rangesInput.value || '').trim();
+							const selKs = ksInput.checked ? '1' : '0';
 							if(selMode === 'ranges' && !selRanges){
 								ui.addNotification(null, E('p', {}, [_t('Informe pelo menos um IP ou faixa CIDR da LAN (ex: 192.168.73.10).')]), 'warning');
 								return;
 							}
 							applyAccessBtn.disabled = true;
 							applyAccessBtn.textContent = _t('Aplicando firewall…');
-							fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-client-access-set', selMode, selRanges]).then(function(res){
+							fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-client-access-set', selMode, selRanges, selKs]).then(function(res){
 								applyAccessBtn.disabled = false;
 								applyAccessBtn.textContent = _t('💾 Salvar Permissão de Entrada');
-								if(res.code) throw new Error(res.stderr || _t('Falha ao atualizar regras de firewall da VPN'));
-								ui.addNotification(null, E('p', {}, [_t('Política de acesso de entrada da VPN atualizada com sucesso!')]), 'info');
+								if(res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao atualizar regras de firewall da VPN'));
+								ui.addNotification(null, E('p', {}, [_t('Política de acesso e Kill-Switch da VPN atualizados com sucesso!')]), 'info');
 							}).catch(function(err){
 								applyAccessBtn.disabled = false;
 								applyAccessBtn.textContent = _t('💾 Salvar Permissão de Entrada');
@@ -569,7 +612,12 @@ const vpnMethods = {
 					style:'padding:12px 14px; border-radius:10px; background:rgba(56,189,248,0.06); border:1px solid rgba(56,189,248,0.22); margin-bottom:14px;'
 				}, children);
 
-				return { box: box, getMode: function(){ return modeSelect.value; }, getRanges: function(){ return (rangesInput.value || '').trim(); } };
+				return {
+					box: box,
+					getMode: function(){ return modeSelect.value; },
+					getRanges: function(){ return (rangesInput.value || '').trim(); },
+					getKillSwitch: function(){ return ksInput.checked ? '1' : '0'; }
+				};
 			}
 
 			// Mode 1: Configured and NOT in edit mode -> Show status / control dashboard
@@ -587,7 +635,9 @@ const vpnMethods = {
 					statusTitle = _t('CONECTADO E OPERACIONAL');
 					statusDesc = status.is_amneziawg
 						? _t('Túnel ativo com handshake recente e ofuscação Anti-DPI (AmneziaWG). O tráfego está camuflado contra bloqueios, censura e inspeção profunda.')
-						: _t('Túnel ativo com handshake recente. O tráfego do roteador está protegido via WireGuard.');
+						: (status.killswitch
+							? _t('Túnel ativo com handshake recente e Kill-Switch ligado. O tráfego da LAN está protegido contra vazamentos pela WAN.')
+							: _t('Túnel ativo com handshake recente via WireGuard. Ative o Kill-Switch abaixo se quiser bloquear vazamentos em caso de queda ou IPv6.'));
 					badgeColor = '#22c55e';
 					badgeBg = 'rgba(34, 197, 94, 0.12)';
 					dot = '🟢';
@@ -662,6 +712,31 @@ const vpnMethods = {
 						]),
 						E('span', {style:'background:#a855f7; color:#fff; font-size:0.7rem; font-weight:800; padding:2px 8px; border-radius:4px; text-transform:uppercase; letter-spacing:0.5px;'}, ['Bypassing DPI'])
 					]));
+				} else if(status.awg_jc || status.awg_h1){
+					metricsGrid.appendChild(E('div', {class:'alert-message warning', style:'grid-column: 1 / -1; margin:0; font-size:0.8rem;'}, [
+						E('strong', {}, [_t('⚠️ Ofuscação AmneziaWG INATIVA:') + ' ']),
+						_t('Parâmetros AmneziaWG foram encontrados na configuração, mas o pacote amneziawg-tools (/usr/bin/awg) não está ativo. O túnel está operando sem ofuscação Anti-DPI.')
+					]));
+				}
+
+				const wgAlerts = [];
+				if(status.ipv6_leak_risk){
+					wgAlerts.push(E('div', {class:'alert-message warning', style:'margin-bottom:10px; font-size:0.8rem; line-height:1.4;'}, [
+						E('strong', {}, [_t('⚠️ Risco de Vazamento IPv6:') + ' ']),
+						_t('O arquivo .conf cobre apenas IPv4 (0.0.0.0/0) sem rota IPv6 (::/0) e o Kill-Switch está desligado. Ative o Kill-Switch abaixo para impedir vazamento do IP real via IPv6.')
+					]));
+				}
+				if(status.dns_overridden_by_adblock){
+					wgAlerts.push(E('div', {class:'alert-message warning', style:'margin-bottom:10px; font-size:0.8rem; line-height:1.4;'}, [
+						E('strong', {}, [_t('ℹ️ DNS do .conf (%s) não sobrescreveu o Bloqueador de Anúncios:').replace('%s', status.vpn_dns || '—') + ' ']),
+						_t('O AdGuard Home / AdBlock ativo no roteador continua controlando a resolução DNS da LAN.')
+					]));
+				}
+				if(status.sqm_conflict){
+					wgAlerts.push(E('div', {class:'alert-message warning', style:'margin-bottom:10px; font-size:0.8rem; line-height:1.4;'}, [
+						E('strong', {}, [_t('ℹ️ SQM/QoS ativo em conjunto com VPN full-tunnel:') + ' ']),
+						_t('O encapsulamento WireGuard reduz o throughput efetivo da WAN; ajuste as velocidades do SQM se notar perda de banda.')
+					]));
 				}
 
 				const pubKeySection = status.public_key ? E('div', {style:'margin-bottom:16px;'}, [
@@ -687,14 +762,14 @@ const vpnMethods = {
 						const targetState = status.active ? '0' : '1';
 						ui.showModal(status.active ? _t('Pausando Cliente VPN') : _t('Conectando Cliente VPN'), [E('p', {}, [_t('Enviando comando à interface…')])]);
 						return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-client-toggle', targetState]).then(function(res){
-							if(res.code) throw new Error(res.stderr || _t('Falha ao alterar estado da conexão'));
+							if(res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alterar estado da conexão'));
 							ui.hideModal();
 							ui.addNotification(null, E('p', {}, [targetState === '1' ? _t('Cliente ativado. Tentando conectar…') : _t('Cliente pausado.')]), 'info');
 							self.fetchCapabilities(true).then(function(c){
 								self.capabilities = c;
 								if(self.dashboardRoot && self.currentData) self.update(self.currentData);
 							});
-							setTimeout(function(){ self.showWireGuardClientModal(false); }, 800);
+							setTimeout(function(){ self.showWireGuardClientModal(false); }, 1200);
 						}).catch(function(err){
 							if(reloadAfterExpectedDisconnect(err, _t('Comando enviado ao cliente WireGuard. Recarregando…'), 2500)) return;
 							ui.showModal(_t('Erro'), [E('p', {class:'alert-message warning'}, [err.message]), E('div', {class:'right'}, [E('button', {class:'btn cbi-button cbi-button-neutral', click:closeModal}, [_t('Fechar')])])]);
@@ -736,11 +811,12 @@ const vpnMethods = {
 					}
 				}, [_t('🗑 Excluir')]);
 
-				const statusAccessCtrl = buildWgClientAccessControls(curAccessMode, curAllowedRanges, true);
+				const statusAccessCtrl = buildWgClientAccessControls(curAccessMode, curAllowedRanges, curKillSwitch, true);
 
 				ui.showModal(_t('Cliente WireGuard (Conexão VPN)'), [
 					statusBox,
-					metricsGrid,
+					metricsGrid
+				].concat(wgAlerts).concat([
 					statusAccessCtrl.box,
 					pubKeySection,
 					E('div', {class:'right', style:'margin-top:16px; display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap;'}, [
@@ -749,12 +825,12 @@ const vpnMethods = {
 						deleteBtn,
 						E('button', {class:'btn cbi-button cbi-button-neutral', style:'min-height:40px;', click:closeModal}, [_t('Fechar')])
 					])
-				]);
+				]));
 				return;
 			}
 
 			// Mode 2: NOT configured OR in edit mode -> File upload / paste form
-			const importAccessCtrl = buildWgClientAccessControls(curAccessMode, curAllowedRanges, false);
+			const importAccessCtrl = buildWgClientAccessControls(curAccessMode, curAllowedRanges, curKillSwitch, false);
 			const confTextarea = E('textarea', {
 				class:'cbi-input-textarea',
 				rows: 9,
@@ -821,7 +897,7 @@ const vpnMethods = {
 
 			function updatePreview(){
 				const p = parseConf(confTextarea.value);
-				previewContainer.innerHTML = '';
+				previewContainer.textContent = '';
 
 				if(!p.has_privkey && !p.has_pubkey && !p.endpoint){
 					previewContainer.appendChild(E('span', {class:'ex-muted'}, [_t('Aguardando inserção de configuração válida…')]));
@@ -876,8 +952,8 @@ const vpnMethods = {
 					p.endpoint ? _t('✓ Endpoint Servidor') : _t('✗ Falta Endpoint')
 				]));
 				if(p.is_amneziawg){
-					checks.push(E('span', {style:'font-size:0.75rem; color:#c084fc; font-weight:700; background:rgba(168,85,247,0.15); padding:2px 8px; border-radius:4px; border:1px solid rgba(168,85,247,0.3);'}, [
-						_t('🛡️ AmneziaWG Ativo')
+					checks.push(E('span', {style:'font-size:0.75rem; color:' + (status.has_awg ? '#c084fc' : '#f59e0b') + '; font-weight:700; background:' + (status.has_awg ? 'rgba(168,85,247,0.15)' : 'rgba(245,158,11,0.15)') + '; padding:2px 8px; border-radius:4px; border:1px solid ' + (status.has_awg ? 'rgba(168,85,247,0.3)' : 'rgba(245,158,11,0.4)') + ';'}, [
+						status.has_awg ? _t('🛡️ AmneziaWG Detectado') : _t('⚠️ Requer pacote amneziawg-tools (awg)')
 					]));
 				}
 
@@ -923,14 +999,15 @@ const vpnMethods = {
 
 					const chosenMode = importAccessCtrl.getMode();
 					const chosenRanges = importAccessCtrl.getRanges();
+					const chosenKillSwitch = importAccessCtrl.getKillSwitch();
 					if(chosenMode === 'ranges' && !chosenRanges){
 						ui.addNotification(null, E('p', {}, [_t('Informe pelo menos um IP ou faixa CIDR da LAN para liberar na VPN')]), 'warning');
 						return;
 					}
 
 					ui.showModal(_t('Salvando Cliente VPN'), [E('p', {}, [_t('Configurando interface wgclient, chaves e firewall…')])]);
-					return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-client-import', b64, chosenMode, chosenRanges]).then(function(saveRes){
-						if(saveRes.code) throw new Error(saveRes.stderr || _t('Falha ao importar cliente WireGuard'));
+					return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-client-import', '--env', chosenMode, chosenRanges, chosenKillSwitch], { ARK_WG_CLIENT_CONF_B64: b64 }).then(function(saveRes){
+						if(saveRes.code) throw new Error(saveRes.stderr ? _t(saveRes.stderr) : _t('Falha ao importar cliente WireGuard'));
 						ui.hideModal();
 						ui.addNotification(null, E('p', {}, [_t('Cliente WireGuard importado e conectado com sucesso!')]), 'info');
 						self.fetchCapabilities(true).then(function(c){
@@ -989,14 +1066,13 @@ const vpnMethods = {
 	wireguardCard: function(){
 		const f = this.feature('wireguard') || {};
 		const installed = !!f.installed;
-		const active = !!f.active;
-		const peersCount = Number(f.peers_count || 0);
-		const peersActive = Number(f.peers_active || 0);
-
 		const clientConfigured = !!f.client_configured;
 		const clientActive = !!f.client_active;
 		const clientOnline = !!f.client_online;
 		const clientEndpoint = f.client_endpoint || '';
+		const serverActive = (typeof f.server_active === 'boolean') ? f.server_active : (!!f.active && !clientActive);
+		const peersCount = Number(f.peers_count || 0);
+		const peersActive = Number(f.peers_active || 0);
 
 		let pillClass = 'offline';
 		let pillText = _t('OPCIONAL');
@@ -1006,7 +1082,7 @@ const vpnMethods = {
 		} else if(clientActive){
 			pillClass = 'standby';
 			pillText = _t('CLIENTE CONECTANDO');
-		} else if(active){
+		} else if(serverActive){
 			pillClass = 'online';
 			pillText = _t('SERVIDOR ATIVO');
 		} else if(installed){
@@ -1054,11 +1130,11 @@ const vpnMethods = {
 					]),
 					E('div', {class:'ex-row'}, [
 						E('span', {}, [_t('Servidor Local')]),
-						E('strong', {}, [active ? _t('Ativo (:%s)').replace('%s', f.listen_port || '51820') : (installed ? _t('Desligado') : _t('Não instalado'))])
+						E('strong', {}, [serverActive ? _t('Ativo (:%s)').replace('%s', f.listen_port || '51820') : (installed ? _t('Desligado') : _t('Não instalado'))])
 					]),
 					E('div', {class:'ex-row'}, [
 						E('span', {}, [_t('Dispositivos Servidor')]),
-						E('strong', {}, [active ? _t('%s ativos (%s total)').replace('%s', peersActive).replace('%s', peersCount) : _t('%s cadastrados').replace('%s', peersCount)])
+						E('strong', {}, [serverActive ? _t('%s ativos (%s total)').replace('%s', peersActive).replace('%s', peersCount) : _t('%s cadastrados').replace('%s', peersCount)])
 					])
 				]),
 				installed ? E('div', { class: 'ex-device-config-block', style: 'margin-top: 10px; margin-bottom: 8px;' }, [
@@ -1079,7 +1155,7 @@ const vpnMethods = {
 									const val = input.checked ? '1' : '0';
 									f.autostart = input.checked;
 									fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-autostart-toggle', val]).then(function(r) {
-										if (r.code) throw new Error(r.stderr || _t('Falha ao alterar inicialização'));
+										if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar inicialização'));
 										ui.addNotification(null, E('p', {}, [val === '1' ? _t('WireGuard configurado para iniciar automaticamente no boot.') : _t('WireGuard não irá mais iniciar sozinho no boot.')]), 'info');
 									}).catch(function(e) {
 										input.checked = !input.checked;
@@ -1097,7 +1173,9 @@ const vpnMethods = {
 					])
 				]) : '',
 				E('div', {class:'ex-speedify-actions'}, [
-					installed ? '' : E('button', {class:'ex-mini-button', style:'min-height:40px;', click:L.bind(this.installFeature, this, 'wireguard')}, [_t('Instalar WireGuard')]),
+					installed ? '' : (f.installable !== false
+						? E('button', {class:'ex-mini-button', style:'min-height:40px;', click:L.bind(this.installFeature, this, 'wireguard')}, [_t('Instalar WireGuard')])
+						: E('span', {class:'ex-pill standby', style:'padding:6px 12px;font-weight:700;', title:f.reason ? _t(f.reason) : ''}, [_t('Indisponível')])),
 					installed ? E('button', {
 						class:'btn cbi-button cbi-button-action ex-mini-button',
 						style:'min-height:40px; font-weight:600; padding:0 14px; user-select:none; -webkit-tap-highlight-color:transparent;',
@@ -1110,16 +1188,17 @@ const vpnMethods = {
 						style:'min-height:40px; padding:0 14px; user-select:none; -webkit-tap-highlight-color:transparent;',
 						click:L.bind(this.showWireGuardModal, this)
 					}, [
-						active ? _t('📱 Servidor Local (%s)').replace('%s', peersCount) : _t('📱 Servidor Local')
+						serverActive ? _t('📱 Servidor Local (%s)').replace('%s', peersCount) : _t('📱 Servidor Local')
 					]) : '',
-					installed && !active ? E('button', {class:'ex-feature-link', style:'min-height:40px;', click:L.bind(this.enableWireguard, this)}, [_t('▶ Ligar Servidor')]) : '',
-					installed && active ? E('button', {class:'ex-feature-link', style:'min-height:40px; color:#ef4444;', click:L.bind(this.disableWireguard, this)}, [_t('⏹ Desligar Servidor')]) : '',
+					installed && !serverActive ? E('button', {class:'ex-feature-link', style:'min-height:40px;', click:L.bind(this.enableWireguard, this)}, [_t('▶ Ligar Servidor')]) : '',
+					installed && serverActive ? E('button', {class:'ex-feature-link', style:'min-height:40px; color:#ef4444;', click:L.bind(this.disableWireguard, this)}, [_t('⏹ Desligar Servidor')]) : '',
 					E('a', {class:'ex-text-link', href:L.url('admin/network/network'), target:'_blank', rel:'noopener noreferrer'}, [_t('Interfaces LuCI →')])
 				]),
+				(!installed && f.reason) ? E('small', {class:'ex-feature-reason', style:'color:#ef4444;font-weight:600;display:block;margin-top:6px;'}, ['⚠️ ' + _t(f.reason)]) : '',
 				E('small', {class:'ex-muted'}, [
-					clientOnline ? _t('Túnel Cliente conectado a %s. O tráfego do roteador está protegido via VPN.').replace('%s', clientEndpoint) :
+					clientOnline ? _t('Túnel Cliente conectado a %s. Tráfego roteado pelo túnel WireGuard.').replace('%s', clientEndpoint) :
 					(clientActive ? _t('Túnel Cliente ativo, aguardando resposta de %s.').replace('%s', clientEndpoint) :
-					(active ? _t('Servidor WireGuard ativo e pronto para tráfego seguro. Toque em “Servidor Local” para parear celulares via QR Code.') :
+					(serverActive ? _t('Servidor WireGuard ativo e pronto para tráfego seguro. Toque em “Servidor Local” para parear celulares via QR Code.') :
 					_t('WireGuard pronto para uso. Toque em “Conectar a Servidor” para usar como cliente VPN ou configure o servidor local.')))
 				])
 			])
@@ -1133,7 +1212,7 @@ const vpnMethods = {
 			cardEl: wgCardEl,
 			titleEl: wgTitle,
 			bodyEl: wgBody,
-			isActive: clientOnline || clientActive || active
+			isActive: clientOnline || clientActive || serverActive
 		});
 		wgTitleActions.appendChild(wgAccordion.expandBtn);
 		return wgCardEl;

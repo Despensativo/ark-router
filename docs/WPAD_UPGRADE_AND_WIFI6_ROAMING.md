@@ -75,7 +75,7 @@ uci commit wireless
 wifi reload
 ```
 
-> **Nota Crítica (`v2.0.0`)**: A opção `wnm_sleep_mode='1'` **não** deve ser ativada junto ao `bss_transition='1'`, pois retém quadros multicast/GTK durante a suspensão WNM e causa atrasos de entrega de notificações em Android/iOS. O daemon `ark-wifi-roam-guard` mantém `bss_transition='1'` + `ieee80211k='1'` + `rnr='1'` e remove automaticamente qualquer `wnm_sleep_mode` residual.
+> **Nota Crítica (`v2.2.38+`)**: A opção `wnm_sleep_mode='1'` **não** deve ser ativada junto ao `bss_transition='1'`, pois retém quadros multicast/GTK durante a suspensão WNM e causa atrasos de entrega de notificações em Android/iOS. A higiene de roaming é mantida por **`root/usr/lib/ark/roaming.sh`**, **`usteer`** (sincronização 802.11k `rrm_nr_list` e band-steering suave sem kick) e o daemon **`ark-roam-rebind.uc`** (`/etc/init.d/ark-roam-rebind`, substituto do antigo `ark-wifi-roam-guard`), preservando `bss_transition='1'` (somente quando `wpad-mbedtls`/`wpad-openssl` expõe WNM), `rrm_neighbor_report='1'` + `rnr='1'` e removendo qualquer `wnm_sleep_mode` residual. Veja a especificação completa em [`docs/ARK_SMART_RRM_AND_ROAMING_PLAN.md`](ARK_SMART_RRM_AND_ROAMING_PLAN.md).
 
 ### Evidências da Validação no Dispositivo Real
 - **Status Hostapd (`ubus call hostapd.phy1-ap0 get_status`)**:
@@ -132,12 +132,12 @@ Detectar automaticamente se o roteador possui hardware qualificado e oferecer ou
 3. **Comportamento Correto com `skip_inactivity_poll=0`**: Quando o tempo de inatividade expira, o `hostapd` envia um frame nulo leve. O **hardware de rede do próprio smartphone responde com um quadro ACK em nível físico**, sem acordar o sistema operacional e sem gastar bateria. O `hostapd` renova a sessão.
 4. **Penalização no Android (`WifiBlocklistMonitor`)**: Desconexões repetidas durante a madrugada fazem o Android classificar a rede Wi-Fi como instável, alternando a rota de dados silenciosamente para o 4G/5G da operadora.
 5. **Chutes Forçados pelo `usteer`**: `min_snr > 0` (ex: `15`) e `roam_scan_snr < 0` (ex: `-75`) forçam comandos `del_client` via ubus quando o aparelho em repouso recusa BTM (802.11v).
-6. **Configuração Homologada Imune a Quedas**:
+6. **Configuração Homologada Imune a Quedas** *(ver arquitetura unificada em [`docs/ARK_SMART_RRM_AND_ROAMING_PLAN.md`](ARK_SMART_RRM_AND_ROAMING_PLAN.md))*:
    - `option skip_inactivity_poll '0'` (preserva a sondagem leve respondida pelo chip em hardware).
    - `option max_inactivity '86400'` (24 horas de tolerância contínua).
-   - `option wpa_group_rekey '0'` (elimina desincronização de chave GTK em repouso).
+   - `option wpa_group_rekey '86400'` em redes modernas/5 GHz/6 GHz (`L4-P0-48`), preservando `wpa_group_rekey '0'` em SSIDs 2.4 GHz IoT (`isolate='1'`) para proteger dispositivos legados sem MFP.
    - `option disassoc_low_ack '0'`.
-   - `usteer`: `min_snr '0'`, `roam_scan_snr '-74'`, `roam_trigger_snr '-78'`, `signal_diff_threshold '8'`, `load_kick_enabled '0'` (roaming suave via 802.11v BSS Transition sem chutes forçados).
+   - `usteer`: `min_snr '0'`, `roam_scan_snr '0'`, `roam_trigger_snr '0'`, `assoc_steering '0'`, `load_balancing_threshold '0'`, `load_kick_enabled '0'`, `signal_diff_threshold '10'`, `roam_kick_delay '15000'`, `band_steering_interval '120000'`, `band_steering_min_snr '-65'` (evita bugs de `usteer@1d6524c6` e delega purga de zumbis / clientes presos ao daemon `ark-roam-rebind.uc`).
 
 ---
 

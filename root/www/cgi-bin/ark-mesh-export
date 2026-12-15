@@ -85,14 +85,14 @@ is_authorized() {
 
 	if [ -n "$dev" ]; then
 		case "$dev" in
-			pppoe-*|wwan*|br-guest*|guest*) return 1 ;;
+			pppoe-*|wwan*|br-guest*|guest*|wgclient*) return 1 ;;
 		esac
 		for d in $wan_devs; do
 			[ "$dev" = "$d" ] && return 1
 		done
 
 		case "$dev" in
-			br-lan|br-lan.*|lan*|lo|wg*|wireguard*|zt*|zerotier*) return 0 ;;
+			br-lan|br-lan.*|lo|wg0|zt*|zerotier*) return 0 ;;
 		esac
 
 		for d in $(uci -q get network.lan.device 2>/dev/null || true) $(uci -q get network.lan.ifname 2>/dev/null || true); do
@@ -135,8 +135,8 @@ is_valid_host_header() {
 }
 
 extract_pair_token() {
-	local tok="" auth_hdr="${HTTP_AUTHORIZATION:-}" kv
-	# L5B-P0-304: priorizar Authorization: Bearer <token> (presente na whitelist fixa de 16 headers do uhttpd)
+	local tok="" auth_hdr="${HTTP_AUTHORIZATION:-}"
+	# L5B-P0-304 / SEC-14: aceitar apenas headers Authorization: Bearer (whitelist uhttpd) ou X-Ark-Mesh-Token (nunca QUERY_STRING)
 	if [ -n "$auth_hdr" ]; then
 		case "$auth_hdr" in
 			[Bb][Ee][Aa][Rr][Ee][Rr]\ *)
@@ -148,17 +148,10 @@ extract_pair_token() {
 	if [ -z "$tok" ] && [ -n "${HTTP_X_ARK_MESH_TOKEN:-}" ]; then
 		tok="${HTTP_X_ARK_MESH_TOKEN}"
 	fi
-	if [ -z "$tok" ] && [ -n "${QUERY_STRING:-}" ]; then
-		set -f
-		for kv in $(printf '%s' "$QUERY_STRING" | tr '&' ' '); do
-			case "$kv" in
-				token=*) tok="${kv#token=}"; break ;;
-			esac
-		done
-		set +f
-	fi
 	printf '%s' "$tok" | tr -cd 'A-Za-z0-9_-'
 }
+
+AUTH_VIA=""
 
 has_valid_pair_token() {
 	local client_tok pair_file saved_tok saved_exp now cluster_tok
@@ -173,12 +166,14 @@ has_valid_pair_token() {
 		case "$saved_exp" in ''|*[!0-9]*) saved_exp=0 ;; esac
 		case "$now" in ''|*[!0-9]*) now=0 ;; esac
 		if [ -n "$saved_tok" ] && [ "$now" -gt 0 ] && [ "$saved_exp" -gt 0 ] && [ "$now" -le "$saved_exp" ] && [ "$client_tok" = "$saved_tok" ]; then
+			AUTH_VIA="pair"
 			return 0
 		fi
 	fi
 
-	cluster_tok="$(uci -q get equipe_dashboard.mesh.cluster_token 2>/dev/null || true)"
+	cluster_tok="$(uci -q get equipe_dashboard.mesh.cluster_token 2>/dev/null | tr -cd 'A-Za-z0-9_-' || true)"
 	if [ -n "$cluster_tok" ] && [ "${#cluster_tok}" -ge 12 ] && [ "$client_tok" = "$cluster_tok" ]; then
+		AUTH_VIA="cluster"
 		return 0
 	fi
 	return 1
@@ -189,14 +184,19 @@ if ! is_valid_host_header || ! is_authorized; then
 	exit 0
 fi
 
-if [ "${QUERY_STRING:-}" = "leases" ] || [ "${QUERY_STRING:-}" = "action=leases" ]; then
-	printf 'Status: 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\r\n'
-	[ -f /tmp/dhcp.leases ] && cat /tmp/dhcp.leases
+if ! has_valid_pair_token; then
+	printf 'Status: 403 Forbidden\r\nContent-Type: application/json\r\n\r\n{"ok":false,"error":"Pareamento bloqueado: gere um codigo de pareamento temporario no Roteador Mestre antes de importar credenciais Wi-Fi/Mesh."}\n'
 	exit 0
 fi
 
-if ! has_valid_pair_token; then
-	printf 'Status: 403 Forbidden\r\nContent-Type: application/json\r\n\r\n{"ok":false,"error":"Pareamento bloqueado: gere um codigo de pareamento temporario no Roteador Mestre antes de importar credenciais Wi-Fi/Mesh."}\n'
+if [ "${QUERY_STRING:-}" = "leases" ] || [ "${QUERY_STRING:-}" = "action=leases" ]; then
+	printf 'Status: 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\r\n'
+	[ -f "${ARK_ROOT:-}/tmp/dhcp.leases" ] && cat "${ARK_ROOT:-}/tmp/dhcp.leases"
+	exit 0
+fi
+
+if [ "$AUTH_VIA" = "cluster" ]; then
+	printf 'Status: 403 Forbidden\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n{"ok":false,"cluster_token":"","error":"Cluster bearer token restricted to leases sync; open 180s pairing window on Master to export Wi-Fi/Mesh credentials."}\n'
 	exit 0
 fi
 
@@ -213,36 +213,135 @@ json_escape() {
 		}'
 }
 
-# Identify radios
+# Identify radios (mac80211 + Qualcomm QSDK 11beg/11bea/11axg/11axa)
 r2=""
 r5=""
 r6=""
 for dev in $(uci -q show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut -d= -f1); do
-	b="$(uci -q get wireless.$dev.band || true)"
-	[ -n "$b" ] || b="$(uci -q get wireless.$dev.hwmode || true)"
-	if [ -z "$r2" ] && echo "$b" | grep -qE '2g|11g|11b'; then
-		r2="$dev"
-	elif [ -z "$r5" ] && echo "$b" | grep -qE '5g|11a'; then
-		r5="$dev"
-	elif [ -z "$r6" ] && echo "$b" | grep -qE '6g'; then
-		r6="$dev"
-	fi
+	b="$(uci -q get "wireless.$dev.band" || true)"
+	hw="$(uci -q get "wireless.$dev.hwmode" || true)"
+	ht="$(uci -q get "wireless.$dev.htmode" || true)"
+	case "$b" in
+		2g|2.4g|2G|2.4G|1) [ -z "$r2" ] && r2="$dev" ;;
+		5g|5G|2) [ -z "$r5" ] && r5="$dev" ;;
+		6g|6G|3) [ -z "$r6" ] && r6="$dev" ;;
+		*)
+			case "$hw" in
+				*6g*) [ -z "$r6" ] && r6="$dev" ;;
+				11g|11b|11bg|11bgn|*beg*|*axg*) [ -z "$r2" ] && r2="$dev" ;;
+				11a|*bea*|*axa*|*11ac*)
+					case "$ht" in
+						*320*) [ -z "$r6" ] && r6="$dev" ;;
+						*) [ -z "$r5" ] && r5="$dev" ;;
+					esac
+					;;
+				*)
+					case "$ht" in
+						*320*) [ -z "$r6" ] && r6="$dev" ;;
+						EHT160|VHT*|HE160|HE80|HT160|HT80) [ -z "$r5" ] && r5="$dev" ;;
+						HT20|HT40|HE20|HE40|EHT20|EHT40) [ -z "$r2" ] && r2="$dev" || { [ -z "$r5" ] && r5="$dev"; } ;;
+					esac
+					;;
+			esac
+			;;
+	esac
 done
-[ -n "$r2" ] || r2="radio0"
-[ -n "$r5" ] || r5="radio1"
+if [ -z "$r2" ] && [ "$r5" != "radio0" ] && [ "$r6" != "radio0" ]; then
+	r2="radio0"
+fi
+if [ -z "$r5" ] && [ "$r2" != "radio1" ] && [ "$r6" != "radio1" ]; then
+	r5="radio1"
+fi
+
+get_live_radio_rf() {
+	local radio="$1" out="" cand="" sec="" dev="" ifn="" ch="" ht=""
+	[ -n "$radio" ] || return 1
+	command -v iwinfo >/dev/null 2>&1 || return 1
+	out="$(iwinfo "$radio" info 2>/dev/null || true)"
+	if ! printf '%s\n' "$out" | grep -q 'Channel:'; then
+		for sec in $(uci -q show wireless 2>/dev/null | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+			dev="$(uci -q get "wireless.$sec.device" 2>/dev/null || true)"
+			[ "$dev" = "$radio" ] || continue
+			ifn="$(uci -q get "wireless.$sec.ifname" 2>/dev/null || true)"
+			[ -n "$ifn" ] || continue
+			cand="$(iwinfo "$ifn" info 2>/dev/null || true)"
+			if printf '%s\n' "$cand" | grep -q 'Channel:'; then
+				out="$cand"
+				break
+			fi
+		done
+	fi
+	if ! printf '%s\n' "$out" | grep -q 'Channel:' && command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+		ifn="$(ubus call network.wireless status 2>/dev/null | jsonfilter -e "@.${radio}.interfaces[0].ifname" 2>/dev/null || true)"
+		if [ -n "$ifn" ]; then
+			cand="$(iwinfo "$ifn" info 2>/dev/null || true)"
+			printf '%s\n' "$cand" | grep -q 'Channel:' && out="$cand"
+		fi
+	fi
+	[ -n "$out" ] || return 1
+	ch="$(printf '%s\n' "$out" | awk '
+		/Channel:/ {
+			if (match($0, /Channel:[[:space:]]*[0-9]+/)) {
+				v = substr($0, RSTART, RLENGTH)
+				sub(/^Channel:[[:space:]]*/, "", v)
+				if ((v + 0) > 0) { print v; exit }
+			}
+		}')"
+	ht="$(printf '%s\n' "$out" | awk '
+		/HT Mode:/ {
+			if (match($0, /HT Mode:[[:space:]]*[A-Za-z0-9_+-]+/)) {
+				v = substr($0, RSTART, RLENGTH)
+				sub(/^HT Mode:[[:space:]]*/, "", v)
+				if (v != "" && v != "NOHT" && v != "unknown") { print v; exit }
+			}
+		}')"
+	printf '%s|%s\n' "$ch" "$ht"
+	[ -n "$ch" ] || [ -n "$ht" ]
+}
 
 ssid_2g=""
 key_2g=""
 enc_2g=""
 pmf_2g=""
-chan_2g="$(uci -q get wireless.$r2.channel || echo 'auto')"
+chan_2g="$(uci -q get "wireless.$r2.channel" 2>/dev/null || echo 'auto')"
+htmode_2g="$(uci -q get "wireless.$r2.htmode" 2>/dev/null || echo 'HE20')"
+if live_rf="$(get_live_radio_rf "$r2" 2>/dev/null || true)" && [ -n "$live_rf" ]; then
+	live_c="${live_rf%%|*}"; live_h="${live_rf#*|}"
+	[ -n "$live_c" ] && chan_2g="$live_c"
+	[ -n "$live_h" ] && htmode_2g="$live_h"
+fi
 
 ssid_5g=""
 key_5g=""
 enc_5g=""
 pmf_5g=""
-chan_5g="$(uci -q get wireless.$r5.channel || echo 'auto')"
-htmode_5g="$(uci -q get wireless.$r5.htmode || echo 'HE80')"
+chan_5g="$(uci -q get "wireless.$r5.channel" 2>/dev/null || echo 'auto')"
+htmode_5g="$(uci -q get "wireless.$r5.htmode" 2>/dev/null || echo 'HE80')"
+if live_rf="$(get_live_radio_rf "$r5" 2>/dev/null || true)" && [ -n "$live_rf" ]; then
+	live_c="${live_rf%%|*}"; live_h="${live_rf#*|}"
+	[ -n "$live_c" ] && chan_5g="$live_c"
+	[ -n "$live_h" ] && htmode_5g="$live_h"
+fi
+
+has_6g=0
+ssid_6g=""
+key_6g=""
+enc_6g=""
+pmf_6g=""
+chan_6g=""
+htmode_6g=""
+suggested_cable_chan_6g=""
+if [ -n "$r6" ]; then
+	has_6g=1
+	chan_6g="$(uci -q get "wireless.$r6.channel" 2>/dev/null || echo '37')"
+	htmode_6g="$(uci -q get "wireless.$r6.htmode" 2>/dev/null || echo 'EHT160')"
+	if live_rf="$(get_live_radio_rf "$r6" 2>/dev/null || true)" && [ -n "$live_rf" ]; then
+		live_c="${live_rf%%|*}"; live_h="${live_rf#*|}"
+		[ -n "$live_c" ] && chan_6g="$live_c"
+		[ -n "$live_h" ] && htmode_6g="$live_h"
+	fi
+fi
+
 mob_domain="$(uci -q get equipe_dashboard.mesh.mobility_domain 2>/dev/null || true)"
 [ -n "$mob_domain" ] || mob_domain="a1b2"
 
@@ -253,11 +352,77 @@ case "$chan_2g" in
 	5|6|7|8|9|10|11|12|13|14) suggested_cable_chan_2g="1" ;;
 	*) suggested_cable_chan_2g="11" ;;
 esac
-suggested_cable_chan_5g="149"
+c5_country="$(uci -q get "wireless.$r5.country" 2>/dev/null || uci -q get "wireless.$r2.country" 2>/dev/null || printf '00')"
+c5_country="$(printf '%s' "$c5_country" | tr 'a-z' 'A-Z')"
+unii3_ok=0
+case "$c5_country" in
+	BR|US|CA|AU|MX|AR|CL|CO|PE|NZ|TW|IN|SG|PA) unii3_ok=1 ;;
+esac
+if [ "$unii3_ok" = "1" ]; then
+	suggested_cable_chan_5g="149"
+	case "$chan_5g" in
+		149|153|157|161|165) suggested_cable_chan_5g="36" ;;
+		36|40|44|48|52|56|60|64|100|104|108|112|116|120|124|128|132|136|140|144) suggested_cable_chan_5g="149" ;;
+		*) suggested_cable_chan_5g="149" ;;
+	esac
+else
+	# B6: fora da UNII-3 (ETSI/EU/JP/00) — nunca colidir 36/48 no mesmo bloco 80/160 MHz
+	case "$htmode_5g" in
+		*20*|*40*)
+			case "$chan_5g" in
+				36|40) suggested_cable_chan_5g="44" ;;
+				44|48) suggested_cable_chan_5g="36" ;;
+				*) suggested_cable_chan_5g="36" ;;
+			esac
+			;;
+		*)
+			case "$chan_5g" in
+				36|40|44|48|52|56|60|64) suggested_cable_chan_5g="100" ;;
+				100|104|108|112|116|120|124|128|132|136|140|144|149|153|157|161|165) suggested_cable_chan_5g="36" ;;
+				*) suggested_cable_chan_5g="100" ;;
+			esac
+			;;
+	esac
+fi
+
+# B6: 6 GHz nao-sobreposto (BR Anatel Ato 10.400 / EU Lower 6G vs US FCC Full 6G)
+if [ "$has_6g" = "1" ]; then
+	c6_country="$(uci -q get "wireless.$r6.country" 2>/dev/null || printf '%s' "$c5_country")"
+	c6_country="$(printf '%s' "$c6_country" | tr 'a-z' 'A-Z')"
+	case "$c6_country" in
+		US|CA|KR|SA|CL|CO|PE|GT|HN|CR|DO|EC)
+			case "$chan_6g" in
+				''|*[!0-9]*) suggested_cable_chan_6g="101" ;;
+				*) [ "$chan_6g" -le 61 ] && suggested_cable_chan_6g="101" || suggested_cable_chan_6g="37" ;;
+			esac
+			;;
+		*)
+			case "$chan_6g" in
+				''|*[!0-9]*) suggested_cable_chan_6g="69" ;;
+				*) [ "$chan_6g" -le 61 ] && suggested_cable_chan_6g="69" || suggested_cable_chan_6g="37" ;;
+			esac
+			;;
+	esac
+fi
+
+# B6: 802.11s wireless mesh backhaul exige o MESMO canal ao vivo do Mestre (nunca auto ou canal oposto)
+mesh_active=0
+mesh_band=""
+for m_if in $(uci -q show wireless 2>/dev/null | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+	if [ "$(uci -q get "wireless.$m_if.mode" 2>/dev/null || echo '')" = "mesh" ] && \
+	   [ "$(uci -q get "wireless.$m_if.disabled" 2>/dev/null || echo '0')" != "1" ]; then
+		mesh_active=1
+		m_dev="$(uci -q get "wireless.$m_if.device" 2>/dev/null || true)"
+		if [ "$m_dev" = "$r5" ]; then mesh_band="5g"
+		elif [ -n "$r6" ] && [ "$m_dev" = "$r6" ]; then mesh_band="6g"
+		else mesh_band="2g"
+		fi
+		break
+	fi
+done
 case "$chan_5g" in
-	149|153|157|161|165) suggested_cable_chan_5g="36" ;;
-	36|40|44|48|52|56|60|64|100|104|108|112|116|120|124|128|132|136|140|144) suggested_cable_chan_5g="149" ;;
-	*) suggested_cable_chan_5g="149" ;;
+	''|*[!0-9]*) suggested_mesh_chan_5g="36" ;;
+	*) suggested_mesh_chan_5g="$chan_5g" ;;
 esac
 
 lan_ssids_json="["
@@ -307,6 +472,12 @@ for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut
 	elif [ -n "$r6" ] && [ "$dev" = "$r6" ]; then
 		i_band="6g"
 		[ -n "$i_enc" ] || i_enc="sae"
+		if [ -z "$ssid_6g" ]; then
+			ssid_6g="$i_ssid"
+			key_6g="$i_key"
+			enc_6g="$i_enc"
+			pmf_6g="$i_pmf"
+		fi
 	else
 		continue
 	fi
@@ -347,13 +518,31 @@ for sec in $(uci -q show equipe_devices 2>/dev/null | grep -E "=device$" | cut -
 done
 names_json="${names_json}}"
 
+export_cluster_tok=""
+export_cluster_ca_pem=""
+if [ "$AUTH_VIA" = "pair" ]; then
+	export_cluster_tok="$(uci -q get equipe_dashboard.mesh.cluster_token 2>/dev/null | tr -cd 'A-Za-z0-9_-' || true)"
+	for _crt in "${ARK_ROOT:-}/etc/ark-router/ark-router-ca.crt" "${ARK_ROOT:-}/etc/uhttpd.crt"; do
+		[ -s "$_crt" ] && [ ! -L "$_crt" ] || continue
+		if grep -q 'BEGIN CERTIFICATE' "$_crt" 2>/dev/null; then
+			export_cluster_ca_pem="${export_cluster_ca_pem}${export_cluster_ca_pem:+
+}$(cat "$_crt" 2>/dev/null || true)"
+		elif command -v openssl >/dev/null 2>&1; then
+			_pem="$(openssl x509 -inform DER -in "$_crt" -outform PEM 2>/dev/null || true)"
+			[ -n "$_pem" ] && export_cluster_ca_pem="${export_cluster_ca_pem}${export_cluster_ca_pem:+
+}${_pem}"
+		fi
+	done
+fi
+
 printf 'Status: 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n\r\n'
-printf '{"ok":true,"ssid_2g":"%s","key_2g":"%s","enc_2g":"%s","ieee80211w_2g":"%s","chan_2g":"%s","suggested_cable_chan_2g":"%s","ssid_5g":"%s","key_5g":"%s","enc_5g":"%s","ieee80211w_5g":"%s","chan_5g":"%s","htmode_5g":"%s","suggested_cable_chan_5g":"%s","mobility_domain":"%s","mesh_id":"%s","mesh_key":"%s","master_ip":"%s","master_name":"%s","wifi6_accel":%s,"txbalance_enabled":%s,"usteer_enabled":%s,"lan_ssids":%s,"leases":%s,"device_names":%s}\n' \
+printf '{"ok":true,"ssid_2g":"%s","key_2g":"%s","enc_2g":"%s","ieee80211w_2g":"%s","chan_2g":"%s","htmode_2g":"%s","suggested_cable_chan_2g":"%s","ssid_5g":"%s","key_5g":"%s","enc_5g":"%s","ieee80211w_5g":"%s","chan_5g":"%s","htmode_5g":"%s","suggested_cable_chan_5g":"%s","suggested_mesh_chan_5g":"%s","has_6g":%s,"ssid_6g":"%s","key_6g":"%s","enc_6g":"%s","ieee80211w_6g":"%s","chan_6g":"%s","htmode_6g":"%s","suggested_cable_chan_6g":"%s","mesh_active":%s,"mesh_band":"%s","cluster_token":"%s","cluster_ca_pem":"%s","mobility_domain":"%s","mesh_id":"%s","mesh_key":"%s","master_ip":"%s","master_name":"%s","wifi6_accel":%s,"txbalance_enabled":%s,"usteer_enabled":%s,"lan_ssids":%s,"leases":%s,"device_names":%s}\n' \
 	"$(json_escape "$ssid_2g")" \
 	"$(json_escape "$key_2g")" \
 	"$(json_escape "$enc_2g")" \
 	"$(json_escape "$pmf_2g")" \
 	"$(json_escape "$chan_2g")" \
+	"$(json_escape "$htmode_2g")" \
 	"$(json_escape "$suggested_cable_chan_2g")" \
 	"$(json_escape "$ssid_5g")" \
 	"$(json_escape "$key_5g")" \
@@ -362,6 +551,19 @@ printf '{"ok":true,"ssid_2g":"%s","key_2g":"%s","enc_2g":"%s","ieee80211w_2g":"%
 	"$(json_escape "$chan_5g")" \
 	"$(json_escape "$htmode_5g")" \
 	"$(json_escape "$suggested_cable_chan_5g")" \
+	"$(json_escape "$suggested_mesh_chan_5g")" \
+	"$([ "$has_6g" = 1 ] && echo true || echo false)" \
+	"$(json_escape "$ssid_6g")" \
+	"$(json_escape "$key_6g")" \
+	"$(json_escape "$enc_6g")" \
+	"$(json_escape "$pmf_6g")" \
+	"$(json_escape "$chan_6g")" \
+	"$(json_escape "$htmode_6g")" \
+	"$(json_escape "$suggested_cable_chan_6g")" \
+	"$([ "$mesh_active" = 1 ] && echo true || echo false)" \
+	"$(json_escape "$mesh_band")" \
+	"$(json_escape "$export_cluster_tok")" \
+	"$(json_escape "$export_cluster_ca_pem")" \
 	"$(json_escape "$mob_domain")" \
 	"$(json_escape "$mesh_id")" \
 	"$(json_escape "$mesh_key")" \

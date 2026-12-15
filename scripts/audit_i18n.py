@@ -425,23 +425,80 @@ def load_dictionaries():
     return set(cats["en"]["entries"].keys()), set(cats["es"]["entries"].keys())
 
 
-def load_formatters_en_regexes():
-    """Extract English fallback .replace(/.../, '...') rules from src/core/formatters.js."""
+BACKEND_ES_PT_LEAK_RE = re.compile(
+    r"(?<![.\w-])(?:"
+    r"nao|não|invalido|invalida|inválido|inválida|indisponivel|indisponível|"
+    r"configuracao|configuração|silício|protecao|proteção|conexao|conexão|"
+    r"usuário|roteador|desnecessario|desnecessário|relogio|relógio|"
+    r"armazenamento|operacao|operação|verificacao|verificação|atualizacao|atualização|"
+    r"instalacao|instalação|seguranca|segurança|requisicao|requisição|padrao|padrão|"
+    r"falha|desativar|ativar|rejeitado|particoes|partições|removiveis|removíveis|remocao|remoção|"
+    r"baixar|pela|pelo|exige|sem\s+conexao|sem\s+acesso"
+    r")(?![\w-])",
+    re.IGNORECASE,
+)
+
+# Additional ASCII PT-BR stems commonly written unaccented in POSIX shell stderr/messages
+BACKEND_ASCII_PT_LEAK_RE = re.compile(
+    r"(?<![.\w-])(?:"
+    r"nao|invalido|invalida|indisponivel|indisponiveis|configuracao|silicio|protecao|conexao|"
+    r"memoria|obrigatorio|obrigatoria|usuario|roteador|autorizado|autorizada|desnecessario|"
+    r"relogio|armazenamento|parametro|parametros|operacao|verificacao|atualizacao|instalacao|"
+    r"seguranca|requisicao|padrao|minimo|maximo|saude|coerencia|travessia|resolucao|deduplicacao"
+    r")(?![\w-])",
+    re.IGNORECASE,
+)
+
+BACKEND_UI_MODULES = [
+    "root/usr/lib/ark/modules/ezsetup.sh",
+    "root/usr/lib/ark/modules/doctor.sh",
+    "root/usr/lib/ark/modules/sqm.sh",
+    "root/usr/lib/ark/modules/network.sh",
+    "root/usr/lib/ark/modules/network_ipv6_mwan.sh",
+    "root/usr/lib/ark/modules/wifi.sh",
+    "root/usr/lib/ark/modules/devices.sh",
+    "root/usr/lib/ark/modules/rrm.sh",
+    "root/usr/lib/ark/modules/rrm_adv.sh",
+    "root/usr/lib/ark/modules/speedify.sh",
+    "root/usr/lib/ark/modules/vpn.sh",
+    "root/usr/lib/ark/modules/adblock.sh",
+    "root/usr/lib/ark/modules/system_hardware_leds.sh",
+    "root/usr/lib/ark/modules/system.sh",
+    "root/usr/lib/ark/modules/storage_wol.sh",
+    "root/usr/lib/ark/modules/starlink.sh",
+    "root/usr/lib/ark/modules/netwatch.sh",
+    "root/usr/lib/ark/common.sh",
+    "root/usr/lib/ark/led.sh",
+    "root/usr/libexec/ark-starlink-telemetry",
+    "root/www/cgi-bin/ark-mesh-export",
+    "root/www/cgi-bin/ark-starlink-telemetry",
+    "root/usr/sbin/equipe-dashboard-control",
+]
+
+BACKEND_MACHINE_TOKENS = frozenset({
+    "sysfs", "name", "type", "color", "trigger", "brightness", "hex_color", "none",
+    "applied", "platform_or_driver_blocked", "wpad_not_full", "invalid_ft_sae_key",
+    "no_eligible_sae_ssid", "qsdk_blocked", "apply_preset_failed", "daemon_not_found",
+    "no_leds", "speedify-connect-failed", "speedify-standby-awaiting-login",
+    "speedify-runtime-failed", "error: missing card_id",
+})
+
+
+def load_formatters_block_regexes(block_kind):
+    """Extract .replace(/.../, '...') rules from ptCore, en, or es block in formatters.js."""
     rules = []
     if not os.path.isfile(FORMATTERS_FILE):
         return rules
     with open(FORMATTERS_FILE, "r", encoding="utf-8") as f:
         code = f.read()
-    m_en = re.search(
-        r"if\s*\(\s*dashboardLanguage\s*===\s*['\"]en['\"]\s*\)\s*\{(.*?)\n\t\}",
-        code,
-        re.S,
-    )
-    if not m_en:
+    if block_kind == "ptCore":
+        m = re.search(r"const ptCore = coreText(.*?);\s*\n\tif \(typeof dashboardLanguage", code, re.S)
+    else:
+        m = re.search(rf"if\s*\(\s*dashboardLanguage\s*===\s*['\"]{block_kind}['\"]\s*\)\s*\{{(.*?)\n\t\}}", code, re.S)
+    if not m:
         return rules
-    block = m_en.group(1)
-    for m in re.finditer(r"\.replace\(\s*/((?:\\.|[^/\\])+)/([gim]*)\s*,\s*(['\"])((?:\\.|(?!\3).)*)\3\s*\)", block):
-        pat, flags_s, _, rep = m.groups()
+    for rm in re.finditer(r"\.replace\(\s*/((?:\\.|[^/\\])+)/([gim]*)\s*,\s*(['\"])((?:\\.|(?!\3).)*)\3\s*\)", m.group(1)):
+        pat, flags_s, _, rep = rm.groups()
         flags = re.IGNORECASE if "i" in flags_s else 0
         py_rep = re.sub(r"\$(\d+)", r"\\\1", rep)
         try:
@@ -449,6 +506,236 @@ def load_formatters_en_regexes():
         except re.error:
             pass
     return rules
+
+
+def load_formatters_en_regexes():
+    """Extract English fallback .replace(/.../, '...') rules from src/core/formatters.js."""
+    return load_formatters_block_regexes("en")
+
+
+def _extract_balanced_dq(text, open_quote_idx):
+    """Parse a shell double-quoted string respecting $(...) substitutions and escapes."""
+    i = open_quote_idx + 1
+    n = len(text)
+    buf = []
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            buf.append(text[i:i + 2])
+            i += 2
+            continue
+        if ch == "$" and i + 1 < n and text[i + 1] == "(":
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if text[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if text[j] == "(":
+                    depth += 1
+                elif text[j] == ")":
+                    depth -= 1
+                j += 1
+            buf.append(text[i:j])
+            i = j
+            continue
+        if ch == '"':
+            return "".join(buf), i + 1
+        buf.append(ch)
+        i += 1
+    return None, open_quote_idx + 1
+
+
+def _extract_shell_token(text, idx):
+    """Extract one shell double- or single-quoted argument token starting near idx."""
+    n = len(text)
+    while idx < n and text[idx].isspace():
+        idx += 1
+    if idx >= n:
+        return None, idx
+    q = text[idx]
+    if q == '"':
+        val, end_i = _extract_balanced_dq(text, idx)
+        if val is not None and text[end_i:end_i + 2] == '\'"':
+            # Join adjacent '...''"$var"'"..." concatenations common in JSON printf templates
+            pass
+        return val, end_i
+    if q == "'":
+        end_i = text.find("'", idx + 1)
+        if end_i == -1:
+            return None, idx + 1
+        return text[idx + 1:end_i], end_i + 1
+    return None, idx
+
+
+def _norm_shell_samples(raw):
+    """Expand shell variables and format placeholders into representative runtime samples."""
+    def _def_sub(m):
+        inner = m.group(1)
+        if ":-" in inner:
+            dflt = inner.split(":-", 1)[1]
+            return dflt if dflt else "10"
+        return "10"
+
+    base = re.sub(r"\$\(\([^)]+\)\)", "128", raw)
+    base = re.sub(r"\$\([^)]+\)", "DMZ", base)
+    base_nonempty = re.sub(r"\$\{([^}]+)\}", _def_sub, base)
+    base_nonempty = re.sub(r"\$[A-Za-z0-9_]+", "10", base_nonempty).replace("%s", "10").replace("%d", "10")
+
+    # Also build variant where trailing optional ${var} (no default, e.g. ${intercept_desc}) expands to empty
+    base_opt_empty = re.sub(r"\$\{([a-zA-Z0-9_]+)\}", lambda m: "" if any(s in m.group(1) for s in ("desc", "suffix", "extra", "note")) else "10", base)
+    base_opt_empty = re.sub(r"\$\{([^}]+)\}", _def_sub, base_opt_empty)
+    base_opt_empty = re.sub(r"\$[A-Za-z0-9_]+", "10", base_opt_empty).replace("%s", "10").replace("%d", "10")
+
+    samples = [base_nonempty]
+    if base_opt_empty != base_nonempty:
+        samples.append(base_opt_empty)
+    return samples
+
+
+def _apply_regex_rules(text, rules):
+    """Apply ordered formatters.js regexes and report (result_text, matched_any)."""
+    out = text
+    matched = False
+    for rx, rep in rules:
+        if rx.search(out):
+            matched = True
+            out = rx.sub(rep, out)
+    return out, matched
+
+
+def _check_backend_string_covered(raw, en_entries, es_entries, en_rules, es_rules, pt_norm_rules):
+    """Verify whether a backend UI string is covered in EN and ES via PO or formatters.js."""
+    s = raw.replace('\\"', '"').replace("\\'", "'").replace("\\n", "").strip()
+    if not s or len(s) < 2 or s in BACKEND_MACHINE_TOKENS or s.startswith("$"):
+        return True, True, s
+    if s == "CPU ($t_label)" or (re.fullmatch(r"[0-9A-Za-z_./:\-]+", s) and not re.search(r"[A-Za-z]{3,}", s)):
+        return True, True, s
+
+    en_ok = lookup_in_po(s, en_entries, require_non_identity_pt=True)
+    es_ok = lookup_in_po(s, es_entries, require_non_identity_pt=False)
+    if en_ok and es_ok:
+        return True, True, s
+
+    for sample in _norm_shell_samples(s):
+        pt_normed, _ = _apply_regex_rules(sample, pt_norm_rules)
+        if not en_ok:
+            if pt_normed != sample and lookup_in_po(pt_normed, en_entries, require_non_identity_pt=True):
+                en_ok = True
+            else:
+                out_en, m_en = _apply_regex_rules(pt_normed, en_rules)
+                if m_en and not is_en_translation_pt_leak("x", out_en) and not BACKEND_ASCII_PT_LEAK_RE.search(out_en):
+                    en_ok = True
+        if not es_ok:
+            if pt_normed != sample and lookup_in_po(pt_normed, es_entries, require_non_identity_pt=False):
+                es_ok = True
+            else:
+                out_es, m_es = _apply_regex_rules(pt_normed, es_rules)
+                if m_es and not PT_DIACRITIC_RE.search(out_es.replace("á", "").replace("é", "").replace("í", "").replace("ó", "").replace("ú", "").replace("ñ", "").replace("ü", "")) and not BACKEND_ES_PT_LEAK_RE.search(out_es):
+                    es_ok = True
+    return en_ok, es_ok, s
+
+
+def scan_backend_ui_strings(en_entries, es_entries, en_rules, es_rules, pt_norm_rules):
+    """Audit extractable user-facing backend strings across shell, ucode, and CGI endpoints."""
+    leaks = []
+    audited_count = 0
+    seen_audited = set()
+
+    for rel in BACKEND_UI_MODULES:
+        path = os.path.join(REPO_DIR, rel)
+        if not os.path.isfile(path):
+            continue
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+
+        for ln, line in enumerate(lines, 1):
+            st = line.strip()
+            if not st or st.startswith("#"):
+                continue
+
+            extracted = []
+
+            # 1. add_check "<name>" "<status>" "<msg>" with balanced $(...) handling
+            ac_idx = line.find("add_check ")
+            if ac_idx != -1:
+                c_name, p1 = _extract_shell_token(line, ac_idx + len("add_check "))
+                _, p2 = _extract_shell_token(line, p1)
+                c_msg, _ = _extract_shell_token(line, p2)
+                if c_name:
+                    extracted.append(("check_name", c_name))
+                if c_msg:
+                    extracted.append(("check_msg", c_msg))
+
+            # 2. stderr error messages directed to >&2
+            if ">&2" in line:
+                for qm in re.finditer(r'(?:echo|printf)\s+(?:"((?:\\.|[^"\\])+)"|\'((?:\\.|[^\'\\])+)\')', line):
+                    val = qm.group(1) if qm.group(1) is not None else qm.group(2)
+                    if val and val not in ("%s", "%s\\n", "%s\n"):
+                        extracted.append(("stderr", val))
+
+            # 3. JSON user-facing status/error/reason/summary literals (skip multi-field object defs without sentences)
+            if not re.search(r'"sysfs"\s*:\s*"%s"', line):
+                clean_json_line = re.sub(r"""'\s*"(\$[a-zA-Z0-9_{}]+)"\s*'""", r"\1", line)
+                for jm in re.finditer(r'"(?:error|message|reason|summary)"\s*:\s*"((?:\\.|[^"\\]){2,})"', clean_json_line):
+                    val = jm.group(1)
+                    if val not in ("%s", "ok", "true", "false"):
+                        extracted.append(("json_msg", val))
+
+            # 4. wifi_enhancer_update_status messages & stage/summary labels in wifi.sh
+            if rel.endswith("wifi.sh"):
+                m_we = re.search(r'wifi_enhancer_update_status\s+"([^"]+)"\s+"([^"]+)"\s+\S+\s+\S+\s+"([^"]+)"', line)
+                if m_we:
+                    extracted.append(("wifi_stage", m_we.group(2)))
+                    extracted.append(("wifi_enh", m_we.group(3)))
+                elif 534 <= ln <= 544:
+                    m_wm = re.search(r'message="([^"]+)"', line)
+                    if m_wm:
+                        extracted.append(("wifi_enh", m_wm.group(1)))
+
+            # 5. ezsetup.sh cleanup catalog & feature *_reason fields
+            if rel.endswith("ezsetup.sh"):
+                if 101 <= ln <= 123:
+                    m_c = re.search(r"printf\s+'([^']+)'", line)
+                    if m_c and m_c.group(1) != "%s":
+                        extracted.append(("cleanup", m_c.group(1)))
+                m_r = re.search(r'(?:[a-z0-9_]+_reason|reason)=["\']([^"\']+)["\']', line)
+                if m_r and not m_r.group(1).startswith("$"):
+                    extracted.append(("feat_reason", m_r.group(1)))
+
+            # 6. system_hardware_leds.sh hardware/silicon/thermal/LED labels
+            if rel.endswith("system_hardware_leds.sh"):
+                m_hw = re.search(r'(?:offload_reason|irq_action|silicon_name|silicon_tuning_profile|silicon_ram_tier_desc|flash_type|cpu_arch_desc|cpu_freq_str|name|sub|label|hlabel)="([^"]+)"', line)
+                if m_hw and not m_hw.group(1).startswith("$"):
+                    extracted.append(("hw_label", m_hw.group(1)))
+
+            # 7. speedify.sh power status & devices.sh speedtest progress/error strings
+            if rel.endswith("speedify.sh"):
+                m_sp = re.search(r'speedify_power_status_write\s+"[^"]+"\s+"([^"]+)"', line)
+                if m_sp and not m_sp.group(1).startswith("$"):
+                    extracted.append(("speedify_msg", m_sp.group(1)))
+            if rel.endswith("devices.sh"):
+                for m_st in re.finditer(r"'running\|[0-9]+\|([^']+)'", line):
+                    extracted.append(("speedtest_msg", m_st.group(1)))
+                m_ue = re.search(r'upload_error="([^"]+)"', line)
+                if m_ue and m_ue.group(1):
+                    extracted.append(("speedtest_err", m_ue.group(1)))
+
+            for kind, raw in extracted:
+                seen_audited.add(raw)
+                en_ok, es_ok, clean = _check_backend_string_covered(
+                    raw, en_entries, es_entries, en_rules, es_rules, pt_norm_rules
+                )
+                if not en_ok or not es_ok:
+                    miss = []
+                    if not en_ok:
+                        miss.append("EN")
+                    if not es_ok:
+                        miss.append("ES")
+                    leaks.append((rel, ln, kind, ",".join(miss), clean))
+
+    audited_count = len(seen_audited)
+    return leaks, audited_count
 
 
 def handled_by_formatters_regex(fragment, rules):
@@ -468,7 +755,7 @@ def handled_by_formatters_regex(fragment, rules):
         out = sample
         for rx, rep in rules:
             out = rx.sub(rep, out)
-        if out != sample and not is_pt_source_text(out):
+        if out != sample and is_en_translation_pt_leak("x", out) is None:
             return True
     return False
 
@@ -1348,18 +1635,24 @@ def main():
     pt_entries = pt_cat["entries"]
 
     formatters_rules = load_formatters_en_regexes()
+    es_formatters_rules = load_formatters_block_regexes("es")
+    pt_norm_rules = load_formatters_block_regexes("ptCore")
     ui_map, unwrapped_concats, telemetry_unwrapped = scan_frontend_js(formatters_rules)
 
     theme_leaks = audit_theme_js(ARK_THEME_FILE)
     guides_leaks = audit_theme_js(ARK_GUIDES_FILE)
     template_leaks = audit_template_file(HEADER_UT_FILE) + audit_template_file(HEADER_HTM_FILE)
     starlink_leaks = audit_starlink_html(STARLINK_HTML_FILE)
+    backend_leaks, backend_ui_count = scan_backend_ui_strings(
+        en_entries, es_entries, formatters_rules, es_formatters_rules, pt_norm_rules
+    )
 
     print("=" * 68)
     print("ARK ROUTER: AUDITORIA DE INTERNACIONALIZAÇÃO (i18n)")
     print("=" * 68)
     print(f"  Chaves PO: EN={len(en_entries)} | ES={len(es_entries)} | PT-BR={len(pt_entries)}")
     print(f"  Strings visíveis rastreadas no código JS: {len(ui_map)}")
+    print(f"  Strings UI de backend auditadas: {backend_ui_count}")
 
     # 1. PO structural & EN quality checks
     po_syntax_all = []
@@ -1595,6 +1888,15 @@ def main():
             max_show,
         )
         errors += len(starlink_leaks)
+
+    if backend_leaks:
+        _print_issue_list(
+            "Strings UI do backend sem cobertura EN/ES em PO ou formatters.js",
+            backend_leaks,
+            lambda x: f"{x[0]}:{x[1]} [{x[2]}|miss={x[3]}] {x[4][:85]!r}",
+            max_show,
+        )
+        errors += len(backend_leaks)
 
     if diff_en_es:
         label = "FALHA" if args.strict else "AVISO"

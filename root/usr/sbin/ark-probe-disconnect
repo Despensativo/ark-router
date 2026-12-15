@@ -112,7 +112,7 @@ run_client() {
 
 	if command -v python3 >/dev/null 2>&1; then
 		exec python3 -c '
-import signal, socket, time, sys, select
+import os, signal, socket, time, sys, select
 
 def _on_term(_signum, _frame):
     raise KeyboardInterrupt()
@@ -131,19 +131,38 @@ except Exception as exc:
     sys.stderr.write(f"Falha ao resolver alvo {target}: {exc}\n")
     sys.exit(2)
 
-so_bind = getattr(socket, "SO_BINDTODEVICE", 25)
+so_bind = getattr(socket, "SO_BINDTODEVICE", None)
+strict_bind = sys.platform.startswith("linux") and not target_ip.startswith("127.") and (not hasattr(os, "geteuid") or os.geteuid() == 0)
 
 s1 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-try:
-    s1.setsockopt(socket.SOL_SOCKET, so_bind, w1_dev.encode("ascii"))
-except Exception:
-    pass
+s1_bound = False
+if so_bind is not None:
+    try:
+        s1.setsockopt(socket.SOL_SOCKET, so_bind, w1_dev.encode("ascii") + b"\0")
+        s1_bound = True
+    except Exception as exc:
+        if strict_bind:
+            s1.close()
+            sys.stderr.write(f"Falha ao vincular socket WAN1 ({w1_dev}) via SO_BINDTODEVICE: {exc}\n")
+            sys.exit(3)
+        sys.stderr.write(f"Aviso: falha ao vincular socket WAN1 ({w1_dev}) via SO_BINDTODEVICE ({exc}); executando em modo rota unica sem duplicacao Dual-WAN.\n")
+        sys.stderr.flush()
+else:
+    sys.stderr.write("Aviso: SO_BINDTODEVICE indisponivel nesta plataforma; executando em modo rota unica sem duplicacao Dual-WAN.\n")
+    sys.stderr.flush()
 
-s2 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-try:
-    s2.setsockopt(socket.SOL_SOCKET, so_bind, w2_dev.encode("ascii"))
-except Exception:
-    pass
+s2 = None
+if s1_bound and so_bind is not None and w2_dev and w2_dev != w1_dev:
+    s2_cand = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s2_cand.setsockopt(socket.SOL_SOCKET, so_bind, w2_dev.encode("ascii") + b"\0")
+        s2 = s2_cand
+    except Exception as exc:
+        s2_cand.close()
+        sys.stderr.write(f"Aviso: falha ao vincular socket WAN2 ({w2_dev}) via SO_BINDTODEVICE ({exc}); sondagem seguira apenas em WAN1.\n")
+        sys.stderr.flush()
+
+active_socks = [s for s in (s1, s2) if s is not None]
 
 seq = 0
 s1_sent = 0
@@ -165,15 +184,16 @@ try:
         except Exception:
             pass
 
-        try:
-            s2.sendto((msg + w2_dev).encode("utf-8"), (target_ip, port))
-            s2_sent += 1
-        except Exception:
-            pass
+        if s2 is not None:
+            try:
+                s2.sendto((msg + w2_dev).encode("utf-8"), (target_ip, port))
+                s2_sent += 1
+            except Exception:
+                pass
 
         timeout_loop = now + interval
         while time.monotonic() < timeout_loop:
-            r, _, _ = select.select([s1, s2], [], [], 0.005)
+            r, _, _ = select.select(active_socks, [], [], 0.005)
             for s in r:
                 data, _ = s.recvfrom(1024)
                 ack_now = time.monotonic()
@@ -185,9 +205,9 @@ try:
                 resp = data.decode("utf-8", errors="replace").strip().split("|")
                 ack_wan = resp[2] if len(resp) > 2 else ""
 
-                if w1_dev in ack_wan:
+                if ack_wan == w1_dev:
                     s1_ack += 1
-                else:
+                elif ack_wan == w2_dev:
                     s2_ack += 1
 
                 status = "LISO (Vencedor)"

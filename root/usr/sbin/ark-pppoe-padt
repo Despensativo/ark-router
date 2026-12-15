@@ -51,7 +51,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 							if command -v hexdump >/dev/null 2>&1; then
 								_elf_hdr="$(dd if="$_elf_bin" bs=1 count=6 2>/dev/null | hexdump -ve '1/1 "%02x"' 2>/dev/null || true)"
 							elif command -v od >/dev/null 2>&1; then
-								_elf_hdr="$(dd if="$_elf_bin" bs=1 count=6 2>/dev/null | od -An -tx1 2>/dev/null | tr -d '[:space:]' || true)"
+								_elf_hdr="$(dd if="$_elf_bin" bs=1 count=6 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \t\r\n' || true)"
 							fi
 						fi
 						case "$_elf_hdr" in
@@ -103,8 +103,8 @@ if ! command -v python3 >/dev/null 2>&1; then
 							;;
 					esac
 					_cpe_mac=""
-					[ -r "${_root_p}/sys/class/net/${_dev}/address" ] && _cpe_mac="$(tr 'A-F' 'a-f' < "${_root_p}/sys/class/net/${_dev}/address" 2>/dev/null | tr -d '[:space:]')"
-					[ -n "$_cpe_mac" ] || { [ -r "${_root_p}/sys/class/net/${_parent}/address" ] && _cpe_mac="$(tr 'A-F' 'a-f' < "${_root_p}/sys/class/net/${_parent}/address" 2>/dev/null | tr -d '[:space:]')"; }
+					[ -r "${_root_p}/sys/class/net/${_dev}/address" ] && _cpe_mac="$(tr 'A-F' 'a-f' < "${_root_p}/sys/class/net/${_dev}/address" 2>/dev/null | tr -d ' \t\r\n')"
+					[ -n "$_cpe_mac" ] || { [ -r "${_root_p}/sys/class/net/${_parent}/address" ] && _cpe_mac="$(tr 'A-F' 'a-f' < "${_root_p}/sys/class/net/${_parent}/address" 2>/dev/null | tr -d ' \t\r\n')"; }
 					[ -n "$_cpe_mac" ] || continue
 					_ifname="$_dev"
 					_host_uniq=""

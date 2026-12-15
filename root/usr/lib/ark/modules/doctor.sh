@@ -15,6 +15,9 @@ fi
 if [ -f "${_lib}/roaming.sh" ] && ! command -v ark_usteer_expected_local_mode >/dev/null 2>&1; then
 	. "${_lib}/roaming.sh"
 fi
+if [ -f "${_lib}/modules/rrm.sh" ] && ! command -v ark_ap_sanitize_dhcp_lan >/dev/null 2>&1; then
+	. "${_lib}/modules/rrm.sh"
+fi
 if [ -f "${_lib}/modules/sqm.sh" ] && ! command -v sqm_section_for_network >/dev/null 2>&1; then
 	. "${_lib}/modules/sqm.sh"
 fi
@@ -326,71 +329,147 @@ ark_doctor_audit() {
 				cur_mpu="$(uci -q get "sqm.$sqm_sec.tcMPU" 2>/dev/null || true)"
 				[ -n "$cur_mpu" ] || cur_mpu="$(uci -q get "sqm.$sqm_sec.mpu" 2>/dev/null || true)"
 
+				local wan_media="auto" _doc_fr _doc_fr_rest exp_kw="none"
+				if command -v ark_wan_get_media >/dev/null 2>&1; then
+					wan_media="$(ark_wan_get_media "$wan" 2>/dev/null || echo auto)"
+				elif command -v _ark_sqm_wan_media >/dev/null 2>&1; then
+					wan_media="$(_ark_sqm_wan_media "$wan" 2>/dev/null || echo auto)"
+				fi
 				exp_ov=""
 				exp_ll="ethernet"
 				exp_mpu="64"
 				ov_reason=""
-
-				if [ "$proto" = "pppoe" ]; then
+				if command -v ark_wan_recommended_framing >/dev/null 2>&1; then
+					_doc_fr="$(ark_wan_recommended_framing "$wan" 2>/dev/null || true)"
+				elif command -v _ark_sqm_wan_framing >/dev/null 2>&1; then
+					_doc_fr="$(_ark_sqm_wan_framing "$wan" 2>/dev/null || true)"
+				fi
+				if [ -n "$_doc_fr" ]; then
+					exp_ll="${_doc_fr%% *}"; _doc_fr_rest="${_doc_fr#* }"
+					exp_ov="${_doc_fr_rest%% *}"; _doc_fr_rest="${_doc_fr_rest#* }"
+					exp_mpu="${_doc_fr_rest%% *}"; exp_kw="${_doc_fr_rest#* }"
+				elif [ "$proto" = "pppoe" ]; then
 					exp_ov="44"
-					exp_mpu="64"
-					ov_reason="Fibra GPON/PPPoE (cobertura total L1/L2 anti-bufferbloat)"
+					exp_mpu="84"
 				elif [ "$proto" = "dhcp" ] || [ "$proto" = "static" ]; then
 					exp_ov="18"
 					exp_mpu="64"
-					ov_reason="Cabo DOCSIS/Ethernet DHCP (enquadramento L2 padrao)"
 				fi
+				case "$wan_media:$proto" in
+					docsis:*) ov_reason="Cabo DOCSIS (enquadramento L2 18B/mpu 64)" ;;
+					ftth_pon:pppoe) ov_reason="Fibra FTTH/PPPoE (cobertura L1/L2 anti-bufferbloat)" ;;
+					ftth_pon:*) ov_reason="Fibra FTTH/IPoE (enquadramento L1/L2 Ethernet)" ;;
+					vdsl_ptm:*) ov_reason="VDSL2 PTM (enquadramento 64/65B + keyword ptm)" ;;
+					adsl_atm:*) ov_reason="ADSL ATM (celulas 53B, linklayer=atm)" ;;
+					starlink_leo:*) ov_reason="Starlink LEO (enquadramento Ethernet L2)" ;;
+					lte_5g_fwa:*) ov_reason="4G/5G FWA (enquadramento portadora celular)" ;;
+					wisp_radio:*) ov_reason="Radio Fixo / WISP (enquadramento Ethernet L2)" ;;
+					ethernet_direct:*) ov_reason="Ethernet Direta / Link Dedicado" ;;
+					*:pppoe) ov_reason="Fibra GPON/PPPoE (cobertura total L1/L2 anti-bufferbloat)" ;;
+					*) ov_reason="Ethernet / Cabo DOCSIS (enquadramento L2 padrao)" ;;
+				esac
 
-				if [ "$cur_ll" = "atm" ]; then
-					add_check "SQM Overhead $wan" "OK" "Enquadramento ADSL/ATM preservado (${cur_ov:-0}B, linklayer=atm, mpu=${cur_mpu:-0})."
+				local wf_aplus_doc
+				wf_aplus_doc="$(uci -q get "sqm.$sqm_sec.waveform_aplus" 2>/dev/null || uci -q get equipe_dashboard.settings.waveform_aplus_mode 2>/dev/null || echo 1)"
+				if [ "$wf_aplus_doc" = "0" ]; then
+					add_check "SQM Overhead $wan" "OK" "Modo Manual ativo (${cur_ov:-0}B, linklayer=${cur_ll:-none}); preferencia do usuario preservada."
+				elif [ "$cur_ll" = "none" ] && { [ -z "$cur_ov" ] || [ "$cur_ov" = "0" ]; }; then
+					add_check "SQM Overhead $wan" "OK" "Sem overhead (0B, linklayer=none) configurado explicitamente e preservado."
+				elif [ "$cur_ll" = "atm" ]; then
+					add_check "SQM Overhead $wan" "OK" "Enquadramento ADSL/ATM preservado (${cur_ov:-0}B, linklayer=atm)."
+				elif [ "$exp_ll" = "atm" ]; then
+					if [ "$auto_fix" = 1 ]; then
+						uci -q set "sqm.$sqm_sec.linklayer=atm"
+						uci -q set "sqm.$sqm_sec.overhead=${exp_ov:-44}"
+						uci -q delete "sqm.$sqm_sec.tcMPU"
+						uci -q delete "sqm.$sqm_sec.mpu"
+						uci commit sqm
+						[ -z "${ARK_ROOT:-}" ] && [ "$sqm_enabled" = 1 ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart >/dev/null 2>&1 || true
+						[ "$is_cake_sqm" = "1" ] && command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq
+						fixes_applied=$((fixes_applied + 1))
+						add_check "SQM Overhead $wan" "FIXED" "Overhead corrigido para ${exp_ov:-44}B (linklayer=atm) para $ov_reason."
+					else
+						add_check "SQM Overhead $wan" "FAIL" "Desalinhado: configurado '${cur_ov:-0}B' (${cur_ll:-none}), esperado ${exp_ov:-44}B (linklayer=atm) para $ov_reason."
+					fi
 				elif [ -n "$exp_ov" ]; then
 					ov_mismatch=0
-					if [ "$proto" = "pppoe" ]; then
-						if { [ "$cur_ov" != "44" ] && [ "$cur_ov" != "34" ] && [ "$cur_ov" != "28" ]; } || [ "$cur_ll" != "ethernet" ] || { [ "$cur_mpu" != "64" ] && [ "$cur_mpu" != "84" ]; }; then
-							ov_mismatch=1
-						fi
-					elif [ "$proto" = "dhcp" ] || [ "$proto" = "static" ]; then
-						if { [ "$cur_ov" != "18" ] && [ "$cur_ov" != "38" ]; } || [ "$cur_ll" != "ethernet" ] || { [ "$cur_mpu" != "64" ] && [ "$cur_mpu" != "84" ]; }; then
-							ov_mismatch=1
-						fi
+					if [ "$cur_ll" != "$exp_ll" ]; then
+						ov_mismatch=1
+					elif [ "$cur_mpu" != "64" ] && [ "$cur_mpu" != "84" ]; then
+						ov_mismatch=1
+					elif [ "$cur_ov" != "$exp_ov" ]; then
+						case "$wan_media:$proto" in
+							docsis:*)
+								case "$cur_ov" in 18|22|26) ;; *) ov_mismatch=1 ;; esac
+								;;
+							vdsl_ptm:*)
+								case "$cur_ov" in 22|26|30|34) ;; *) ov_mismatch=1 ;; esac
+								;;
+							ftth_pon:pppoe|auto:pppoe)
+								case "$cur_ov" in 44|48|52|34|28) ;; *) ov_mismatch=1 ;; esac
+								;;
+							ftth_pon:*|ethernet_direct:*)
+								case "$cur_ov" in 38|42|46|44|34) ;; *) ov_mismatch=1 ;; esac
+								;;
+							*)
+								case "$cur_ov" in 18|22|26|38|42) ;; *) ov_mismatch=1 ;; esac
+								;;
+						esac
 					fi
 
 					if [ "$ov_mismatch" = 1 ]; then
+						local fix_mpu="${exp_mpu:-64}"
+						case "$fix_mpu" in ''|0|*[!0-9]*) fix_mpu=64 ;; esac
 						if [ "$auto_fix" = 1 ]; then
 							uci -q set "sqm.$sqm_sec.linklayer=$exp_ll"
 							uci -q set "sqm.$sqm_sec.linklayer_advanced=1"
 							uci -q set "sqm.$sqm_sec.overhead=$exp_ov"
 							uci -q set "sqm.$sqm_sec.tcMTU=2047"
 							uci -q set "sqm.$sqm_sec.tcTSIZE=512"
-							uci -q set "sqm.$sqm_sec.tcMPU=$exp_mpu"
-							uci -q set "sqm.$sqm_sec.mpu=$exp_mpu"
+							uci -q set "sqm.$sqm_sec.tcMPU=$fix_mpu"
+							uci -q set "sqm.$sqm_sec.mpu=$fix_mpu"
 							uci -q set "sqm.$sqm_sec.linklayer_adaptation_mechanism=default"
 							uci commit sqm
 							[ -z "${ARK_ROOT:-}" ] && [ "$sqm_enabled" = 1 ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart >/dev/null 2>&1 || true
 							[ "$is_cake_sqm" = "1" ] && command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq
 							fixes_applied=$((fixes_applied + 1))
-							add_check "SQM Overhead $wan" "FIXED" "Overhead corrigido de '${cur_ov:-0}B' para ${exp_ov}B ($exp_ll, mpu $exp_mpu) para $ov_reason."
+							add_check "SQM Overhead $wan" "FIXED" "Overhead corrigido de '${cur_ov:-0}B' para ${exp_ov}B ($exp_ll, mpu $fix_mpu) para $ov_reason."
 						else
-							add_check "SQM Overhead $wan" "FAIL" "Desalinhado: configurado '${cur_ov:-0}B' (${cur_ll:-none}, mpu=${cur_mpu:-0}), esperado ${exp_ov}B ($exp_ll, mpu $exp_mpu) para $ov_reason."
+							add_check "SQM Overhead $wan" "FAIL" "Desalinhado: configurado '${cur_ov:-0}B' (${cur_ll:-none}, mpu=${cur_mpu:-0}), esperado ${exp_ov}B ($exp_ll, mpu $fix_mpu) para $ov_reason."
 						fi
 					else
 						add_check "SQM Overhead $wan" "OK" "Enquadramento calibrado: ${cur_ov}B ($cur_ll, mpu $cur_mpu)."
 					fi
 				fi
 
-				if [ "$is_cake_sqm" = "1" ]; then
+				if [ "$is_cake_sqm" = "1" ] && [ "$wf_aplus_doc" = "0" ]; then
+					add_check "SQM CAKE $wan" "OK" "Modo Manual ativo (waveform_aplus=0); opcoes CAKE customizadas preservadas."
+				elif [ "$is_cake_sqm" = "1" ]; then
 					local exp_mlim="64M"
 					command -v ark_cake_memlimit >/dev/null 2>&1 && exp_mlim="$(ark_cake_memlimit)"
 					local down_doc="$(uci -q get "sqm.$sqm_sec.download" || echo 0)"
 					local up_doc="$(uci -q get "sqm.$sqm_sec.upload" || echo 0)"
 					local exp_ack="no-ack-filter"
-					command -v ark_sqm_ack_filter_opt >/dev/null 2>&1 && exp_ack="$(ark_sqm_ack_filter_opt "$down_doc" "$up_doc")"
+					command -v ark_sqm_ack_filter_opt >/dev/null 2>&1 && exp_ack="$(ark_sqm_ack_filter_opt "$down_doc" "$up_doc" "$wan")"
 					local exp_irtt="rtt 100ms"
-					command -v ark_sqm_ingress_rtt_opt >/dev/null 2>&1 && exp_irtt="$(ark_sqm_ingress_rtt_opt "$wan" "$down_doc")"
-					local exp_imode=""
+					command -v ark_sqm_ingress_rtt_opt >/dev/null 2>&1 && exp_irtt="$(ark_sqm_ingress_rtt_opt "$down_doc" "$wan")"
+					local exp_imode="ingress"
 					command -v ark_sqm_ingress_mode_opt >/dev/null 2>&1 && exp_imode="$(ark_sqm_ingress_mode_opt "$down_doc" "$wan")"
-					local exp_gso="split-gso"
-					command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm && exp_gso="no-split-gso"
+					local exp_egso="split-gso" exp_igso="split-gso" exp_ewash="wash"
+					if command -v ark_sqm_gso_opt >/dev/null 2>&1; then
+						exp_egso="$(ark_sqm_gso_opt "$up_doc")"
+						exp_igso="$(ark_sqm_gso_opt "$down_doc")"
+					elif command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm; then
+						exp_egso="no-split-gso"
+						exp_igso="no-split-gso"
+					fi
+					if command -v ark_sqm_egress_wash_opt >/dev/null 2>&1; then
+						exp_ewash="$(ark_sqm_egress_wash_opt "$wan")"
+					fi
+					local doc_need_ptm=0
+					if [ "$exp_kw" = "ptm" ] || [ "$wan_media" = "vdsl_ptm" ]; then
+						doc_need_ptm=1
+					fi
 					local exp_itin="diffserv4"
 					local exp_ihost="dual-dsthost"
 					if command -v ark_cake_use_besteffort_ingress >/dev/null 2>&1; then
@@ -415,7 +494,11 @@ ark_doctor_audit() {
 						elif [ "$exp_itin" = "diffserv4" ] && _doc_has_token "$cur_iq" 'besteffort'; then
 							iq_mismatch=1
 						fi
-						if ! _doc_has_token "$cur_iq" "$exp_irtt"; then
+						if [ "$wf_aplus_doc" != "0" ]; then
+							if ! _doc_has_token "$cur_iq" "$exp_irtt"; then
+								iq_mismatch=1
+							fi
+						elif ! printf '%s' "$cur_iq" | grep -qE '(^| )(rtt|regional|metro|lan|datacentre|internet|oceanic|satellite|interplanetary)( |$)'; then
 							iq_mismatch=1
 						fi
 						if [ -z "$exp_imode" ] && _doc_has_token "$cur_iq" 'ingress'; then
@@ -423,9 +506,12 @@ ark_doctor_audit() {
 						elif [ -n "$exp_imode" ] && ! _doc_has_token "$cur_iq" 'ingress'; then
 							iq_mismatch=1
 						fi
-						if [ "$exp_gso" = "split-gso" ] && _doc_has_token "$cur_iq" 'no-split-gso'; then
+						if [ "$exp_igso" = "split-gso" ] && _doc_has_token "$cur_iq" 'no-split-gso'; then
 							iq_mismatch=1
-						elif [ "$exp_gso" = "no-split-gso" ] && ! _doc_has_token "$cur_iq" 'no-split-gso'; then
+						elif [ "$exp_igso" = "no-split-gso" ] && ! _doc_has_token "$cur_iq" 'no-split-gso'; then
+							iq_mismatch=1
+						fi
+						if [ "$doc_need_ptm" = "1" ] && ! _doc_has_token "$cur_iq" 'ptm'; then
 							iq_mismatch=1
 						fi
 						if ! _doc_has_token "$cur_iq" "memlimit $exp_mlim"; then
@@ -433,7 +519,7 @@ ark_doctor_audit() {
 						fi
 					fi
 					local eq_mismatch=0
-					if _doc_has_token "$cur_eq" 'rtt 50ms' || ! _doc_has_token "$cur_eq" "$exp_ack" || ! _doc_has_token "$cur_eq" "memlimit $exp_mlim"; then
+					if _doc_has_token "$cur_eq" 'rtt 50ms' || ! _doc_has_token "$cur_eq" "$exp_ack" || ! _doc_has_token "$cur_eq" "$exp_ewash" || ! _doc_has_token "$cur_eq" "memlimit $exp_mlim"; then
 						eq_mismatch=1
 					fi
 					if [ "$exp_ack" = "ack-filter" ] && _doc_has_token "$cur_eq" 'no-ack-filter'; then
@@ -441,9 +527,12 @@ ark_doctor_audit() {
 					elif [ "$exp_ack" = "no-ack-filter" ] && _doc_has_token "$cur_eq" 'ack-filter'; then
 						eq_mismatch=1
 					fi
-					if [ "$exp_gso" = "split-gso" ] && _doc_has_token "$cur_eq" 'no-split-gso'; then
+					if [ "$exp_egso" = "split-gso" ] && _doc_has_token "$cur_eq" 'no-split-gso'; then
 						eq_mismatch=1
-					elif [ "$exp_gso" = "no-split-gso" ] && ! _doc_has_token "$cur_eq" 'no-split-gso'; then
+					elif [ "$exp_egso" = "no-split-gso" ] && ! _doc_has_token "$cur_eq" 'no-split-gso'; then
+						eq_mismatch=1
+					fi
+					if [ "$doc_need_ptm" = "1" ] && ! _doc_has_token "$cur_eq" 'ptm'; then
 						eq_mismatch=1
 					fi
 					if [ "$iq_mismatch" = 1 ] || [ "$eq_mismatch" = 1 ]; then
@@ -451,33 +540,48 @@ ark_doctor_audit() {
 							uci -q set "sqm.$sqm_sec.qdisc_advanced=1"
 							uci -q set "sqm.$sqm_sec.qdisc_really_really_advanced=1"
 							if [ "$exp_itin" = "besteffort" ]; then
-								[ -n "$cur_iq" ] || cur_iq="besteffort flows wash split-gso"
-								cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++){if($i=="diffserv4")$i="besteffort";else if($i=="dual-dsthost")$i="flows"} print}')"
-								cur_iq="$(printf '%s' "$cur_iq" | sed -E 's/(^| )nat( |$)/ /g' | tr -s ' ' | sed 's/^ //; s/ $//')"
+								[ -n "$cur_iq" ] || cur_iq="besteffort flows nonat wash $exp_igso"
+								cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++){if($i=="diffserv4")$i="besteffort";else if($i=="dual-dsthost")$i="flows";else if($i=="nat")$i="nonat"} print}')"
+								_doc_has_token "$cur_iq" 'nonat' || cur_iq="$cur_iq nonat"
 							else
-								[ -n "$cur_iq" ] || cur_iq="diffserv4 nat dual-dsthost wash split-gso"
-								cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++){if($i=="besteffort")$i="diffserv4";else if($i=="flows")$i="dual-dsthost"} print}')"
+								[ -n "$cur_iq" ] || cur_iq="diffserv4 nat dual-dsthost wash $exp_igso"
+								cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++){if($i=="besteffort")$i="diffserv4";else if($i=="flows")$i="dual-dsthost";else if($i=="nonat")$i="nat"} print}')"
 								_doc_has_token "$cur_iq" 'nat' || cur_iq="$cur_iq nat"
 							fi
-							_doc_has_token "$cur_iq" 'wash' || cur_iq="$cur_iq wash"
-							if [ "$exp_gso" = "split-gso" ]; then
+							if _doc_has_token "$cur_iq" 'nowash'; then
+								cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++) if($i=="nowash") $i="wash"; print}')"
+							elif ! _doc_has_token "$cur_iq" 'wash'; then
+								cur_iq="$cur_iq wash"
+							fi
+							if [ "$exp_igso" = "split-gso" ]; then
 								if _doc_has_token "$cur_iq" 'no-split-gso'; then
 									cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++) if($i=="no-split-gso") $i="split-gso"; print}')"
 								elif ! _doc_has_token "$cur_iq" 'split-gso'; then
 									cur_iq="$cur_iq split-gso"
 								fi
 							else
-								_doc_has_token "$cur_iq" 'no-split-gso' || cur_iq="$cur_iq no-split-gso"
+								if _doc_has_token "$cur_iq" 'split-gso'; then
+									cur_iq="$(printf '%s\n' "$cur_iq" | awk '{for(i=1;i<=NF;i++) if($i=="split-gso") $i="no-split-gso"; print}')"
+								elif ! _doc_has_token "$cur_iq" 'no-split-gso'; then
+									cur_iq="$cur_iq no-split-gso"
+								fi
 							fi
-							if printf '%s' "$cur_iq" | grep -qE '(^| )rtt [0-9]+ms( |$)'; then
-								cur_iq="$(printf '%s' "$cur_iq" | sed -E "s/rtt [0-9]+ms/$exp_irtt/g")"
-							elif ! printf '%s' "$cur_iq" | grep -qE '(^| )(rtt|regional|metro|lan|datacentre)( |$)'; then
+							if [ "$wf_aplus_doc" != "0" ]; then
+								if printf '%s' "$cur_iq" | grep -qE '(^| )rtt [0-9]+ms( |$)'; then
+									cur_iq="$(printf '%s' "$cur_iq" | sed -E "s/rtt [0-9]+ms/$exp_irtt/g")"
+								elif ! printf '%s' "$cur_iq" | grep -qE '(^| )(rtt|regional|metro|lan|datacentre|internet|oceanic|satellite|interplanetary)( |$)'; then
+									cur_iq="$cur_iq $exp_irtt"
+								fi
+							elif ! printf '%s' "$cur_iq" | grep -qE '(^| )(rtt|regional|metro|lan|datacentre|internet|oceanic|satellite|interplanetary)( |$)'; then
 								cur_iq="$cur_iq $exp_irtt"
 							fi
 							if [ -z "$exp_imode" ] && _doc_has_token "$cur_iq" 'ingress'; then
 								cur_iq="$(printf '%s' "$cur_iq" | sed -E 's/(^| )ingress( |$)/ /g' | tr -s ' ' | sed 's/^ //; s/ $//')"
 							elif [ -n "$exp_imode" ] && ! _doc_has_token "$cur_iq" 'ingress'; then
 								cur_iq="$cur_iq ingress"
+							fi
+							if [ "$doc_need_ptm" = "1" ] && ! _doc_has_token "$cur_iq" 'ptm'; then
+								cur_iq="$cur_iq ptm"
 							fi
 							if _doc_has_token "$cur_iq" 'memlimit'; then
 								cur_iq="$(printf '%s' "$cur_iq" | sed "s/memlimit [0-9]*[kKmMgGbB]*/memlimit $exp_mlim/g")"
@@ -486,11 +590,23 @@ ark_doctor_audit() {
 							fi
 							uci -q set "sqm.$sqm_sec.iqdisc_opts=$(printf '%s' "$cur_iq" | tr -s ' ' | sed 's/^ //; s/ $//')"
 
-							[ -n "$cur_eq" ] || cur_eq="diffserv4 nat dual-srchost wash $exp_ack"
-							_doc_has_token "$cur_eq" 'wash' || cur_eq="$cur_eq wash"
+							[ -n "$cur_eq" ] || cur_eq="diffserv4 nat dual-srchost $exp_ewash $exp_ack $exp_egso"
+							if [ "$exp_ewash" = "nowash" ]; then
+								if _doc_has_token "$cur_eq" 'wash'; then
+									cur_eq="$(printf '%s\n' "$cur_eq" | awk '{for(i=1;i<=NF;i++) if($i=="wash") $i="nowash"; print}')"
+								elif ! _doc_has_token "$cur_eq" 'nowash'; then
+									cur_eq="$cur_eq nowash"
+								fi
+							else
+								if _doc_has_token "$cur_eq" 'nowash'; then
+									cur_eq="$(printf '%s\n' "$cur_eq" | awk '{for(i=1;i<=NF;i++) if($i=="nowash") $i="wash"; print}')"
+								elif ! _doc_has_token "$cur_eq" 'wash'; then
+									cur_eq="$cur_eq wash"
+								fi
+							fi
 							# Egress uses standard 100ms RTT / 5ms target - strip rtt 50ms from upload
 							cur_eq="$(printf '%s' "$cur_eq" | sed 's/ *rtt 50ms//g')"
-							# Symmetrical vs Asymmetrical (>= 5:1) ACK Filter intelligence (exact token match)
+							# Symmetrical vs Asymmetrical ACK Filter intelligence (exact token match)
 							if ! _doc_has_token "$cur_eq" "$exp_ack" || _doc_has_token "$cur_eq" 'no-no-ack-filter' || \
 							   { [ "$exp_ack" = "ack-filter" ] && _doc_has_token "$cur_eq" 'no-ack-filter'; } || \
 							   { [ "$exp_ack" = "no-ack-filter" ] && _doc_has_token "$cur_eq" 'ack-filter'; }; then
@@ -512,10 +628,21 @@ ark_doctor_audit() {
 							else
 								cur_eq="$cur_eq memlimit $exp_mlim"
 							fi
-							if [ "$exp_gso" = "split-gso" ]; then
-								cur_eq="$(printf '%s' "$cur_eq" | sed -E 's/(^| )no-split-gso( |$)/ /g' | tr -s ' ' | sed 's/^ //; s/ $//')"
+							if [ "$exp_egso" = "split-gso" ]; then
+								if _doc_has_token "$cur_eq" 'no-split-gso'; then
+									cur_eq="$(printf '%s\n' "$cur_eq" | awk '{for(i=1;i<=NF;i++) if($i=="no-split-gso") $i="split-gso"; print}')"
+								elif ! _doc_has_token "$cur_eq" 'split-gso'; then
+									cur_eq="$cur_eq split-gso"
+								fi
 							else
-								_doc_has_token "$cur_eq" 'no-split-gso' || cur_eq="$cur_eq no-split-gso"
+								if _doc_has_token "$cur_eq" 'split-gso'; then
+									cur_eq="$(printf '%s\n' "$cur_eq" | awk '{for(i=1;i<=NF;i++) if($i=="split-gso") $i="no-split-gso"; print}')"
+								elif ! _doc_has_token "$cur_eq" 'no-split-gso'; then
+									cur_eq="$cur_eq no-split-gso"
+								fi
+							fi
+							if [ "$doc_need_ptm" = "1" ] && ! _doc_has_token "$cur_eq" 'ptm'; then
+								cur_eq="$cur_eq ptm"
 							fi
 							uci -q set "sqm.$sqm_sec.eqdisc_opts=$(printf '%s' "$cur_eq" | tr -s ' ' | sed 's/^ //; s/ $//')"
 
@@ -523,9 +650,9 @@ ark_doctor_audit() {
 							[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart >/dev/null 2>&1 || true
 							command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq
 							fixes_applied=$((fixes_applied + 1))
-							add_check "SQM CAKE $wan" "FIXED" "Opcoes CAKE (iqdisc_opts/eqdisc_opts) recalibradas ($exp_itin, $exp_ack, $exp_gso, memlimit $exp_mlim)."
+							add_check "SQM CAKE $wan" "FIXED" "Opcoes CAKE (iqdisc_opts/eqdisc_opts) recalibradas ($exp_itin, $exp_ack, UL=$exp_egso/DL=$exp_igso, memlimit $exp_mlim)."
 						else
-							add_check "SQM CAKE $wan" "WARN" "Opcoes CAKE (iqdisc_opts/eqdisc_opts) desalinhadas em $wan (esperado: $exp_itin, $exp_ack, $exp_gso, memlimit $exp_mlim)."
+							add_check "SQM CAKE $wan" "WARN" "Opcoes CAKE (iqdisc_opts/eqdisc_opts) desalinhadas em $wan (esperado: $exp_itin, $exp_ack, UL=$exp_egso/DL=$exp_igso, memlimit $exp_mlim)."
 						fi
 					fi
 				fi
@@ -643,7 +770,9 @@ ark_doctor_audit() {
 	done
 	if [ "$auto_fix" = 1 ]; then
 		command -v ark_ensure_wan_mtu_fix >/dev/null 2>&1 && ark_ensure_wan_mtu_fix
-		command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
+		if ! ark_is_satellite_or_ap && ! ark_is_hub_mode; then
+			command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
+		fi
 	fi
 
 	has_ppe=0
@@ -668,6 +797,12 @@ ark_doctor_audit() {
 		case "$(_doc_uci get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" in
 			1|2) has_fullcone=1 ;;
 		esac
+		if [ "$has_fullcone" = "0" ]; then
+			local _fc_z
+			for _fc_z in $(_doc_uci show firewall 2>/dev/null | sed -n 's/^firewall\.\([^.=]*\)=zone$/\1/p'); do
+				case "$(_doc_uci get "firewall.${_fc_z}.fullcone" 2>/dev/null || echo 0)" in 1|2) has_fullcone=1; break ;; esac
+			done
+		fi
 	fi
 	if [ -f "${ARK_ROOT:-}/sys/kernel/debug/ecm/front_end_ipv4_stop" ]; then
 		read -r _ecm_v4 < "${ARK_ROOT:-}/sys/kernel/debug/ecm/front_end_ipv4_stop" 2>/dev/null || true
@@ -722,6 +857,22 @@ ark_doctor_audit() {
 		else
 			add_check "Flow Offload vs Limites por Dispositivo" "WARN" "Fastpath ativo contorna os limites de banda por dispositivo (nftables hook forward)."
 		fi
+	elif [ "$flow_offload" = "1" ] && [ "$has_fullcone" = "1" ]; then
+		if [ "$auto_fix" = 1 ]; then
+			_doc_disable_offload_with_snapshot
+			fixes_applied=$((fixes_applied + 1))
+			add_check "Flow Offload vs Full Cone NAT" "FIXED" "Conflito detectado. Fastpath desativado com snapshot salvo para preservar mapeamento Full Cone NAT."
+		else
+			add_check "Flow Offload vs Full Cone NAT" "WARN" "Fastpath ativo junto com Full Cone NAT: o fast-path pode contornar o mapeamento fullcone."
+		fi
+	elif [ "$flow_offload" = "1" ] && [ "$has_nat64_v6only" = "1" ]; then
+		if [ "$auto_fix" = 1 ]; then
+			_doc_disable_offload_with_snapshot
+			fixes_applied=$((fixes_applied + 1))
+			add_check "Flow Offload vs NAT64 Jool" "FIXED" "Conflito detectado. Fastpath desativado com snapshot salvo para evitar quebra na traducao NAT64."
+		else
+			add_check "Flow Offload vs NAT64 Jool" "WARN" "Fastpath ativo junto com NAT64 (Jool IPv6-Only): fast-path pode quebrar traducao IPv6/IPv4."
+		fi
 	elif [ "$flow_offload" = "1" ] && command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; then
 		if [ "$auto_fix" = 1 ]; then
 			_doc_uci set firewall.@defaults[0].flow_offloading=0
@@ -735,8 +886,17 @@ ark_doctor_audit() {
 		fi
 	elif [ "$flow_offload" = "0" ] && command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; then
 		add_check "Aceleracao de Rede" "OK" "Aceleracao Qualcomm NSS/ECM nativa ativa (flow_offloading mantido desligado para evitar conflito com qca-nss-ecm)."
-	elif [ "$flow_offload" = "0" ] && [ "$sqm_has_active" = "0" ] && [ "$mwan_active_count" -lt 2 ] && [ "$has_dev_limits" = "0" ] && [ "$is_ap_or_hub" = "0" ] && [ "$has_fullcone" = "0" ] && [ "$has_nat64_v6only" = "0" ] && [ "$flow_user_disabled" != "1" ]; then
-		if [ "$auto_fix" = 1 ]; then
+	elif [ "$flow_offload" = "0" ] && [ "$sqm_has_active" = "0" ] && [ "$mwan_active_count" -lt 2 ] && [ "$has_dev_limits" = "0" ] && [ "$is_ap_or_hub" = "0" ] && [ "$has_fullcone" = "0" ] && [ "$has_nat64_v6only" = "0" ] && [ "$flow_user_disabled" != "1" ] && ! { command -v ark_has_tunnel_wan >/dev/null 2>&1 && ark_has_tunnel_wan; }; then
+		local _doc_has_tun_fb=0 _doc_ts _doc_tp
+		if ! command -v ark_has_tunnel_wan >/dev/null 2>&1; then
+			for _doc_ts in $($uci_cmd show network 2>/dev/null | sed -n 's/^network\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
+				_doc_tp="$($uci_cmd get "network.$_doc_ts.proto" 2>/dev/null || echo '')"
+				case "$_doc_tp" in dslite|map|464xlat|6rd|6in4) _doc_has_tun_fb=1; break ;; esac
+			done
+		fi
+		if [ "$_doc_has_tun_fb" = "1" ]; then
+			add_check "Aceleracao de Rede" "OK" "Fastpath/PPE mantido desativado para compatibilidade com tunel WAN (DS-Lite/MAP/464XLAT)."
+		elif [ "$auto_fix" = 1 ]; then
 			_doc_uci set firewall.@defaults[0].flow_offloading=1
 			if [ "$has_ppe" = "1" ]; then
 				_doc_uci set firewall.@defaults[0].flow_offloading_hw=1
@@ -745,16 +905,26 @@ ark_doctor_audit() {
 			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
 			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune reload >/dev/null 2>&1 || true
 			fixes_applied=$((fixes_applied + 1))
-			add_check "Aceleracao de Rede" "FIXED" "Sem SQM ou Multi-WAN detectado. Fastpath e Hardware Offload religados para maxima vazao."
+			add_check "Aceleracao de Rede" "FIXED" "Sem SQM, Multi-WAN ou tunel incompatível detectado. Fastpath e Hardware Offload religados para maxima vazao."
 		else
-			add_check "Aceleracao de Rede" "WARN" "Fastpath desativado, mas nao ha SQM nem Multi-WAN para justifica-lo. Habilite-o para ganhar maxima vazao."
+			add_check "Aceleracao de Rede" "WARN" "Fastpath desativado, mas nao ha SQM, Multi-WAN nem tunel para justifica-lo. Habilite-o para ganhar maxima vazao."
 		fi
 	else
-		add_check "Aceleracao de Rede" "OK" "Sem conflitos entre Fastpath, SQM, Multi-WAN, Full Cone NAT, NAT64 e Limites por Dispositivo."
+		add_check "Aceleracao de Rede" "OK" "Sem conflitos entre Fastpath, SQM, Multi-WAN, tuneis WAN, Full Cone NAT, NAT64 e Limites por Dispositivo."
 	fi
 
-	# 6. Checagem de Hardware Offload vs Capacidade do Silicio
+	# 6. Checagem de Hardware Offload vs Capacidade do Silicio e Tuneis WAN
+	flow_offload="$(uci -q get firewall.@defaults[0].flow_offloading || echo 0)"
 	flow_offload_hw="$(uci -q get firewall.@defaults[0].flow_offloading_hw || echo 0)"
+	local doc_tunnel_wan=0 _dt_s _dt_p
+	if command -v ark_has_tunnel_wan >/dev/null 2>&1; then
+		ark_has_tunnel_wan && doc_tunnel_wan=1
+	else
+		for _dt_s in $($uci_cmd show network 2>/dev/null | sed -n 's/^network\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
+			_dt_p="$($uci_cmd get "network.$_dt_s.proto" 2>/dev/null || echo '')"
+			case "$_dt_p" in dslite|map|464xlat|6rd|6in4) doc_tunnel_wan=1; break ;; esac
+		done
+	fi
 	if [ "$flow_offload_hw" = "1" ] && command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; then
 		if [ "$auto_fix" = 1 ]; then
 			uci -q set firewall.@defaults[0].flow_offloading=0
@@ -765,6 +935,17 @@ ark_doctor_audit() {
 			add_check "Hardware Offload em Silicio" "FIXED" "Qualcomm qca-nss-ecm gerencia o offload nativo. flow_offloading_hw corrigido para 0 para evitar conflito com xt_FLOWOFFLOAD."
 		else
 			add_check "Hardware Offload em Silicio" "WARN" "flow_offloading_hw ativado em firmware Qualcomm QSDK com qca-nss-ecm (conflito potencial com offload nativo ECM/PPE)."
+		fi
+	elif [ "$doc_tunnel_wan" = "1" ] && { [ "$flow_offload" = "1" ] || [ "$flow_offload_hw" = "1" ]; }; then
+		if [ "$auto_fix" = 1 ]; then
+			uci -q set firewall.@defaults[0].flow_offloading=0
+			uci -q set firewall.@defaults[0].flow_offloading_hw=0
+			uci commit firewall
+			[ -z "${ARK_ROOT:-}" ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+			fixes_applied=$((fixes_applied + 1))
+			add_check "Hardware Offload em Silicio" "FIXED" "Tunel WAN (DS-Lite/MAP/464XLAT/WireGuard) incompativel com Flow Offloading SW/HW. flow_offloading e flow_offloading_hw corrigidos para 0."
+		else
+			add_check "Hardware Offload em Silicio" "WARN" "Flow Offloading SW/HW ativo com tunel WAN (DS-Lite/MAP/464XLAT/WireGuard) pode corromper pacotes ou quebrar NAT46/MTU."
 		fi
 	elif [ "$flow_offload_hw" = "1" ] && [ "$has_ppe" = "0" ]; then
 		if [ "$auto_fix" = 1 ]; then
@@ -781,9 +962,33 @@ ark_doctor_audit() {
 	fi
 
 	# 7. Checagem de Clientes e Leases
-	local lan_dhcp_ignore="$(uci -q get dhcp.lan.ignore || echo 0)"
+	local lan_dhcp_ignore="$($uci_cmd get dhcp.lan.ignore 2>/dev/null || echo 0)"
 	dnsmasq_pid="$(pidof dnsmasq 2>/dev/null || pgrep -x dnsmasq 2>/dev/null || echo '')"
-	if [ -z "$dnsmasq_pid" ] && [ -x /etc/init.d/dnsmasq ] && ! ark_is_satellite_or_ap; then
+	if ark_is_satellite_or_ap || ark_is_hub_mode; then
+		local ap_l_v4="$($uci_cmd get dhcp.lan.dhcpv4 2>/dev/null || echo '')"
+		local ap_l_v6="$($uci_cmd get dhcp.lan.dhcpv6 2>/dev/null || echo '')"
+		local ap_l_ra="$($uci_cmd get dhcp.lan.ra 2>/dev/null || echo '')"
+		local ap_l_opt="$($uci_cmd get dhcp.lan.dhcp_option 2>/dev/null || echo '')"
+		local ap_l_dns="$($uci_cmd get dhcp.lan.dns 2>/dev/null || echo '')"
+		local ap_legacy_items=""
+		[ "$lan_dhcp_ignore" != "1" ] && ap_legacy_items="${ap_legacy_items} ignore=${lan_dhcp_ignore}"
+		[ "$ap_l_v4" = "server" ] && ap_legacy_items="${ap_legacy_items} dhcpv4=server"
+		[ "$ap_l_v6" = "server" ] && ap_legacy_items="${ap_legacy_items} dhcpv6=server"
+		[ "$ap_l_ra" = "server" ] && ap_legacy_items="${ap_legacy_items} ra=server"
+		[ -n "$ap_l_opt" ] && ap_legacy_items="${ap_legacy_items} dhcp_option"
+		[ -n "$ap_l_dns" ] && ap_legacy_items="${ap_legacy_items} dns"
+		if [ -n "$ap_legacy_items" ]; then
+			if [ "$auto_fix" = 1 ]; then
+				ark_ap_sanitize_dhcp_lan mesh
+				fixes_applied=$((fixes_applied + 1))
+				add_check "Tabela de Clientes" "FIXED" "Modo AP/Ponte: residuos legados em dhcp.lan (${ap_legacy_items# }) e /tmp/dhcp.leases limpos (DHCP gerenciado pelo Roteador Mestre)."
+			else
+				add_check "Tabela de Clientes" "WARN" "Modo AP/Ponte com opcoes DHCP legadas em dhcp.lan (${ap_legacy_items# }) — dnsmasq local desligado; remova residuos para evitar conflito com o Mestre."
+			fi
+		else
+			add_check "Tabela de Clientes" "OK" "Modo AP/Ponte ativo: servidor DHCP local (dnsmasq) desativado intencionalmente (concessoes gerenciadas pelo Roteador Mestre)."
+		fi
+	elif [ -z "$dnsmasq_pid" ] && [ -x /etc/init.d/dnsmasq ]; then
 		if [ "$auto_fix" = 1 ]; then
 			/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 			fixes_applied=$((fixes_applied + 1))
@@ -791,7 +996,7 @@ ark_doctor_audit() {
 		else
 			add_check "Tabela de Clientes" "FAIL" "Servidor DHCP/DNS (dnsmasq) inativo! Clientes podem ficar sem IP."
 		fi
-	elif ! ark_is_satellite_or_ap && [ "$lan_dhcp_ignore" = "1" ]; then
+	elif [ "$lan_dhcp_ignore" = "1" ]; then
 		doc_v6_mode="$($uci_cmd get equipe_dashboard.ipv6.mode 2>/dev/null || echo 'dual_stack')"
 		if [ "$doc_v6_mode" = "ipv6_only" ]; then
 			add_check "Tabela de Clientes" "OK" "Modo IPv6-Only Global ativo: DHCPv4 desativado intencionalmente (endereçamento via RA/DHCPv6 + NAT64)."
@@ -799,8 +1004,8 @@ ark_doctor_audit() {
 			add_check "Tabela de Clientes" "WARN" "Servidor DHCP local desativado (dhcp.lan.ignore=1). Aparelhos locais exigem IP estatico."
 		fi
 	else
-		lease_file="/tmp/dhcp.leases"
-		[ -f "$lease_file" ] || lease_file="/var/dhcp.leases"
+		lease_file="${ARK_ROOT:-}/tmp/dhcp.leases"
+		[ -f "$lease_file" ] || [ -n "${ARK_ROOT:-}" ] || lease_file="/var/dhcp.leases"
 		lease_count=0
 		if [ -f "$lease_file" ]; then
 			lease_count="$(wc -l < "$lease_file" 2>/dev/null || echo 0)"
@@ -809,21 +1014,24 @@ ark_doctor_audit() {
 		add_check "Tabela de Clientes" "OK" "${lease_count} dispositivo(s) com concessao DHCP ativa (dnsmasq operacional)."
 	fi
 
-	# 8. Checagem de Consistência de Modo Ponto de Acesso (AP)
-	if ark_is_satellite_or_ap; then
-		# 8a. DHCP Server no Ponto de Acesso (Risco de Rogue DHCP e Duplo NAT)
-		dhcp_ignore="$(uci -q get dhcp.lan.ignore || echo 0)"
-		if [ "$dhcp_ignore" != "1" ]; then
+	# 8. Checagem de Consistência de Modo Ponto de Acesso (AP / HUB)
+	if ark_is_satellite_or_ap || ark_is_hub_mode; then
+		# 8a. DHCP/RA Server no Ponto de Acesso/HUB (Risco de Rogue DHCP/RA e Duplo NAT)
+		dhcp_ignore="$($uci_cmd get dhcp.lan.ignore 2>/dev/null || echo 0)"
+		local ap_ra_cur="$($uci_cmd get dhcp.lan.ra 2>/dev/null || echo '')"
+		local ap_v6_cur="$($uci_cmd get dhcp.lan.dhcpv6 2>/dev/null || echo '')"
+		local ap_v4_cur="$($uci_cmd get dhcp.lan.dhcpv4 2>/dev/null || echo '')"
+		local ap_opt_cur="$($uci_cmd get dhcp.lan.dhcp_option 2>/dev/null || echo '')"
+		local ap_dns_cur="$($uci_cmd get dhcp.lan.dns 2>/dev/null || echo '')"
+		if [ "$dhcp_ignore" != "1" ] || [ "$ap_ra_cur" = "server" ] || [ "$ap_v6_cur" = "server" ] || [ "$ap_v4_cur" = "server" ] || [ -n "$ap_opt_cur" ] || [ -n "$ap_dns_cur" ]; then
 			if [ "$auto_fix" = 1 ]; then
-				uci -q set dhcp.lan.ignore='1'
-				uci -q set dhcp.lan.ra='disabled'
-				uci -q set dhcp.lan.dhcpv6='disabled'
-				uci commit dhcp
-				/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
+				ark_ap_sanitize_dhcp_lan mesh
+				[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/dnsmasq ] && { /etc/init.d/dnsmasq stop >/dev/null 2>&1 || true; /etc/init.d/dnsmasq disable >/dev/null 2>&1 || true; }
+				[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/odhcpd ] && { /etc/init.d/odhcpd stop >/dev/null 2>&1 || true; /etc/init.d/odhcpd disable >/dev/null 2>&1 || true; }
 				fixes_applied=$((fixes_applied + 1))
-				add_check "Blindagem AP: DHCP" "FIXED" "Servidor DHCP desativado no Ponto de Acesso (AP) para evitar Rogue DHCP e Duplo NAT."
+				add_check "Blindagem AP: DHCP" "FIXED" "Servidor DHCP/RA e opcoes legadas desativados no Ponto de Acesso (AP/HUB) para evitar Rogue DHCP/RA e Duplo NAT."
 			else
-				add_check "Blindagem AP: DHCP" "FAIL" "Servidor DHCP ativo em Ponto de Acesso (AP) (Risco de Rogue DHCP e Duplo NAT)."
+				add_check "Blindagem AP: DHCP" "FAIL" "Servidor DHCP/RA ou opcoes legadas ativos em Ponto de Acesso (AP/HUB) (Risco de Rogue DHCP e Duplo NAT)."
 			fi
 		else
 			add_check "Blindagem AP: DHCP" "OK" "Servidor DHCP local devidamente desativado (Mestre distribui IPs)."
@@ -879,7 +1087,10 @@ ark_doctor_audit() {
 				if [ "${ARK_BRIDGER_ACTIVE:-false}" = "true" ]; then
 					add_check "Blindagem AP: WED + Bridger" "OK" "MediaTek WED ativo com acelerador bridger operacional na bridge L2 (PPE + WED acelerando Wi-Fi sem sobrecarregar a CPU)."
 				elif [ "${ARK_BRIDGER_INSTALLED:-false}" = "true" ]; then
-					if [ "$auto_fix" = 1 ]; then
+					local _br_udis="$($uci_cmd get equipe_dashboard.bridger.user_disabled 2>/dev/null || echo 0)"
+					if [ "$_br_udis" = "1" ]; then
+						add_check "Blindagem AP: WED + Bridger" "WARN" "MediaTek WED ativo em modo AP, mas bridger foi desativado manualmente pelo usuario (preservado)."
+					elif [ "$auto_fix" = 1 ]; then
 						command -v ark_hw_bridger_ensure_uplink >/dev/null 2>&1 && ark_hw_bridger_ensure_uplink 2>/dev/null || true
 						command -v ark_clear_feature_user_disabled >/dev/null 2>&1 && ark_clear_feature_user_disabled bridger 2>/dev/null || true
 						if [ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/bridger ]; then
@@ -923,12 +1134,16 @@ ark_doctor_audit() {
 			add_check "Protecao Multicast (IGMP Snooping)" "OK" "IGMP Snooping ativo no kernel e persistido na configuracao da bridge br-lan."
 		else
 			if [ "$auto_fix" = 1 ]; then
-				uci -q set network.lan.igmp_snooping=1
-				for s in $(uci -q show network 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
-					[ "$(uci -q get "network.$s.name")" = "br-lan" ] && uci -q set "network.$s.igmp_snooping=1"
-				done
-				uci commit network 2>/dev/null || true
-				[ -f /sys/class/net/br-lan/bridge/multicast_snooping ] && echo 1 > /sys/class/net/br-lan/bridge/multicast_snooping 2>/dev/null || true
+				if command -v ark_set_igmp_snooping >/dev/null 2>&1; then
+					ark_set_igmp_snooping 1
+				else
+					uci -q set network.lan.igmp_snooping=1
+					for s in $(uci -q show network 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
+						[ "$(uci -q get "network.$s.name")" = "br-lan" ] && uci -q set "network.$s.igmp_snooping=1"
+					done
+					uci commit network 2>/dev/null || true
+					[ -f /sys/class/net/br-lan/bridge/multicast_snooping ] && echo 1 > /sys/class/net/br-lan/bridge/multicast_snooping 2>/dev/null || true
+				fi
 				fixes_applied=$((fixes_applied + 1))
 				add_check "Protecao Multicast (IGMP Snooping)" "FIXED" "IGMP Snooping ativado no kernel e persistido na configuracao da br-lan."
 			else
@@ -1049,6 +1264,7 @@ ark_doctor_audit() {
 
 		has_bad_wan6_dev=0
 		has_wan6_configured=0
+		seen_wan6_parents=""
 		for sec in $($uci_cmd show network 2>/dev/null | sed -n 's/^network\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
 			[ "$($uci_cmd get "network.$sec.proto" || echo '')" = "dhcpv6" ] || continue
 			has_wan6_configured=1
@@ -1079,7 +1295,27 @@ ark_doctor_audit() {
 					seen_wan6_parents="$seen_wan6_parents $parent_wan"
 					;;
 			esac
-			if [ "$dev" != "@$parent_wan" ]; then
+			local _p_proto _w6_tunlink=0 _ts_chk _tp_chk
+			_p_proto="$($uci_cmd get "network.$parent_wan.proto" 2>/dev/null || echo '')"
+			for _ts_chk in $($uci_cmd show network 2>/dev/null | sed -n 's/^network\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
+				_tp_chk="$($uci_cmd get "network.$_ts_chk.proto" 2>/dev/null || echo '')"
+				case "$_tp_chk" in
+					dslite|map|464xlat)
+						if [ "$($uci_cmd get "network.$_ts_chk.tunlink" 2>/dev/null || echo '')" = "$sec" ]; then
+							_w6_tunlink=1
+							break
+						fi
+						;;
+				esac
+			done
+			# P0-1: Alias @wan so e canonico quando a WAN pai usa PPPoE e nao ha tunel DS-Lite/MAP/464XLAT com tunlink=wan6.
+			if [ "$_p_proto" = "pppoe" ] && [ "$_w6_tunlink" = "0" ]; then
+				if [ "$dev" != "@$parent_wan" ]; then
+					has_bad_wan6_dev=1
+					break
+				fi
+			elif [ "$_w6_tunlink" = "1" ] && [ "$dev" = "@$parent_wan" ]; then
+				# Loop circular perigoso (wan6 -> @wan -> tunlink wan6)
 				has_bad_wan6_dev=1
 				break
 			fi
@@ -1093,12 +1329,18 @@ ark_doctor_audit() {
 
 		if [ "$missing_wan6" = 1 ]; then
 			if [ "$auto_fix" = 1 ]; then
-				# L4-P0-75: recriar apenas wan6 + zona WAN sem sobrescrever equipe_dashboard.ipv6.mode
+				# L4-P0-75 + P0-1: recriar apenas wan6 + zona WAN sem sobrescrever equipe_dashboard.ipv6.mode
+				local _new_w6_dev="@wan" _w1_proto_chk
+				_w1_proto_chk="$($uci_cmd get network.wan.proto 2>/dev/null || echo '')"
+				if [ "$_w1_proto_chk" != "pppoe" ]; then
+					_new_w6_dev="$($uci_cmd get network.wan.device 2>/dev/null || $uci_cmd get network.wan.ifname 2>/dev/null || echo 'wan')"
+					case "$_new_w6_dev" in ''|@*) _new_w6_dev="wan" ;; esac
+				fi
 				_doc_uci set network.wan6=interface
 				_doc_uci set network.wan6.proto='dhcpv6'
-				_doc_uci set network.wan6.device='@wan'
+				_doc_uci set "network.wan6.device=$_new_w6_dev"
 				if command -v ark_is_legacy_owrt >/dev/null 2>&1 && ark_is_legacy_owrt; then
-					_doc_uci set network.wan6.ifname='@wan'
+					_doc_uci set "network.wan6.ifname=$_new_w6_dev"
 				else
 					_doc_uci delete network.wan6.ifname 2>/dev/null || true
 				fi
@@ -1118,7 +1360,7 @@ ark_doctor_audit() {
 				if _doc_uci commit network 2>/dev/null; then
 					[ -z "$root_prefix" ] && ifup wan6 >/dev/null 2>&1 || true
 					fixes_applied=$((fixes_applied + 1))
-					add_check "Blindagem WAN6 e DHCPv6" "FIXED" "Interface wan6 ausente em modo $v6_mode. Criada e vinculada a @wan com DHCPv6 client ativo (modo $v6_mode preservado)."
+					add_check "Blindagem WAN6 e DHCPv6" "FIXED" "Interface wan6 ausente em modo $v6_mode. Criada e vinculada a $_new_w6_dev com DHCPv6 client ativo (modo $v6_mode preservado)."
 				else
 					add_check "Blindagem WAN6 e DHCPv6" "FAIL" "Falha ao gravar interface wan6 em /etc/config/network."
 				fi
@@ -1134,12 +1376,12 @@ ark_doctor_audit() {
 					[ -z "${ARK_ROOT}" ] && ifup "$s" >/dev/null 2>&1 || true
 				done
 				fixes_applied=$((fixes_applied + 1))
-				add_check "Blindagem WAN6 e DHCPv6" "FIXED" "Processo zumbi eliminado e device @wan sanitizado sem loops."
+				add_check "Blindagem WAN6 e DHCPv6" "FIXED" "Processo zumbi eliminado e topologia WAN6 sanitizada sem loops."
 			else
-				add_check "Blindagem WAN6 e DHCPv6" "WARN" "Configuracao WAN6 sem alias @wan ou processos odhcp6c orfaos detectados."
+				add_check "Blindagem WAN6 e DHCPv6" "WARN" "Desalinhamento em WAN6 (PPPoE sem @wan, loop de tunel ou processos odhcp6c orfaos detectados)."
 			fi
 		else
-			add_check "Blindagem WAN6 e DHCPv6" "OK" "Interfaces IPv6 canonicas (@wan) e zero processos orfaos."
+			add_check "Blindagem WAN6 e DHCPv6" "OK" "Interfaces IPv6 canonicas e zero processos orfaos."
 		fi
 	fi
 
@@ -1385,7 +1627,7 @@ ark_doctor_audit() {
 	fi
 
 	# 11c. Coerência do Protocolo IPv6 (Dashboard vs WAN vs LAN)
-	if ! ark_is_satellite_or_ap; then
+	if ! ark_is_satellite_or_ap && ! ark_is_hub_mode; then
 		ipv6_mode="$($uci_cmd get equipe_dashboard.ipv6.mode 2>/dev/null || echo '')"
 		[ -n "$ipv6_mode" ] || ipv6_mode="dual_stack"
 
@@ -1543,14 +1785,8 @@ ark_doctor_audit() {
 					z_idx=$((z_idx + 1))
 				done
 				mwan_cnt=0
-				for w in wan wan2 wan3 wan4; do
-					w_auto="$($uci_cmd get "network.$w.auto" 2>/dev/null || echo '1')"
-					w_dis="$($uci_cmd get "network.$w.disabled" 2>/dev/null || echo '0')"
-					w_proto="$($uci_cmd get "network.$w.proto" 2>/dev/null || echo 'none')"
-					w_dev="$($uci_cmd get "network.$w.device" 2>/dev/null || $uci_cmd get "network.$w.ifname" 2>/dev/null || echo '')"
-					if [ "$w_auto" != "0" ] && [ "$w_dis" != "1" ] && [ "$w_proto" != "none" ] && [ "$w_proto" != "dhcpv6" ] && [ -n "$w_dev" ]; then
-						mwan_cnt=$((mwan_cnt + 1))
-					fi
+				for w in $(active_wan_networks 2>/dev/null); do
+					[ -n "$w" ] && mwan_cnt=$((mwan_cnt + 1))
 				done
 				if [ "$mwan_cnt" -ge 2 ]; then
 					if [ "$wan_masq6" != "1" ]; then
@@ -1567,18 +1803,7 @@ ark_doctor_audit() {
 					fi
 				else
 					if [ "$wan_masq6" = "1" ]; then
-						if [ "$auto_fix" = 1 ]; then
-							$uci_cmd delete "firewall.@zone[$z_idx].masq6" 2>/dev/null || true
-							$uci_cmd commit firewall
-							$uci_cmd set equipe_dashboard.ipv6=ipv6
-							$uci_cmd set equipe_dashboard.ipv6.mode='dual_stack'
-							$uci_cmd commit equipe_dashboard
-							[ -z "$root_prefix" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
-							fixes_applied=$((fixes_applied + 1))
-							add_check "Masquerade NPTv6 (Firewall WAN)" "FIXED" "Single-WAN detectado: masq6 desativado e migrado para Pilha Dupla Global (libera WebRTC P2P e PPE Offload)."
-						else
-							add_check "Masquerade NPTv6 (Firewall WAN)" "WARN" "Single-WAN com masq6=1 ativo (quebra IPv6 P2P WebRTC e aceleração PPE)."
-						fi
+						add_check "Masquerade NPTv6 (Firewall WAN)" "WARN" "Single-WAN com modo NPTv6 (masq6=1) ativo por escolha do usuario (em link unico, Pilha Dupla nativa preserva WebRTC P2P e PPE)."
 					else
 						add_check "Masquerade NPTv6 (Firewall WAN)" "OK" "Single-WAN operando sem masq6 (IPv6 P2P direto e PPE Offload preservados)."
 					fi
@@ -1720,6 +1945,7 @@ ark_doctor_audit() {
 			net_proto="$($uci_cmd get "network.$m_iface.proto" 2>/dev/null || echo '')"
 			net_auto="$($uci_cmd get "network.$m_iface.auto" 2>/dev/null || echo '1')"
 			net_dev="$($uci_cmd get "network.$m_iface.device" 2>/dev/null || $uci_cmd get "network.$m_iface.ifname" 2>/dev/null || echo '')"
+			[ -n "$net_dev" ] || case "$net_proto" in dslite|map|464xlat|6rd|6in4) net_dev="$($uci_cmd get "network.$m_iface.tunlink" 2>/dev/null || echo '')" ;; esac
 			if [ -z "$net_proto" ] || [ "$net_proto" = "none" ] || [ "$net_auto" = "0" ] || [ -z "$net_dev" ]; then
 				orphan_mwan_found=1
 				orphan_names="${orphan_names:+$orphan_names, }$m_iface"
@@ -1731,6 +1957,7 @@ ark_doctor_audit() {
 			if [ -n "$target_if" ]; then
 				t_proto="$($uci_cmd get "network.$target_if.proto" 2>/dev/null || echo '')"
 				t_dev="$($uci_cmd get "network.$target_if.device" 2>/dev/null || $uci_cmd get "network.$target_if.ifname" 2>/dev/null || echo '')"
+				[ -n "$t_dev" ] || case "$t_proto" in dslite|map|464xlat|6rd|6in4) t_dev="$($uci_cmd get "network.$target_if.tunlink" 2>/dev/null || echo '')" ;; esac
 				if [ -z "$t_proto" ] || [ "$t_proto" = "none" ] || [ -z "$t_dev" ]; then
 					orphan_mwan_found=1
 					orphan_names="${orphan_names:+$orphan_names, }member:$m_mem"
@@ -1742,7 +1969,11 @@ ark_doctor_audit() {
 			if [ "$auto_fix" = 1 ]; then
 				ensure_mwan3_ark_config >/dev/null 2>&1 || true
 				$uci_cmd commit mwan3 >/dev/null 2>&1 || true
-				[ -z "$root_prefix" ] && [ -x /etc/init.d/mwan3 ] && /etc/init.d/mwan3 reload >/dev/null 2>&1 || true
+				local _mwan_udis="$($uci_cmd get equipe_dashboard.mwan.user_disabled 2>/dev/null || echo 0)"
+				local _sp_des="$($uci_cmd get equipe_dashboard.speedify.desired_state 2>/dev/null || echo '')"
+				if [ -z "$root_prefix" ] && [ "$_mwan_udis" != "1" ] && [ "$_sp_des" != "connected" ] && [ -x /etc/init.d/mwan3 ] && /etc/init.d/mwan3 enabled >/dev/null 2>&1; then
+					/etc/init.d/mwan3 reload >/dev/null 2>&1 || true
+				fi
 				fixes_applied=$((fixes_applied + 1))
 				add_check "Integridade do Multi-WAN (mwan3)" "FIXED" "Configurações órfãs do mwan3 ($orphan_names) removidas e saneadas."
 			else
@@ -1757,27 +1988,37 @@ ark_doctor_audit() {
 
 	# 12. Blindagem de Radios Wi-Fi (Auto-Ativacao de Fabrica com Preservacao de Escolha)
 	user_wifi_disabled="$($uci_cmd get equipe_dashboard.main.wifi_user_disabled 2>/dev/null || echo 0)"
-	if [ "$user_wifi_disabled" = "1" ]; then
-		add_check "Blindagem de Radios Wi-Fi" "OK" "Radios Wi-Fi desativados voluntariamente pelo usuario (preservado)."
-	else
-		total_radios=0
-		disabled_radios=0
-		for r in $($uci_cmd show wireless 2>/dev/null | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)=wifi-device$/\1/p'); do
-			total_radios=$((total_radios + 1))
-			[ "$($uci_cmd get "wireless.$r.disabled" || echo 0)" = "1" ] && disabled_radios=$((disabled_radios + 1))
-		done
+	total_radios=0
+	disabled_radios=0
+	for r in $($uci_cmd show wireless 2>/dev/null | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)=wifi-device$/\1/p'); do
+		total_radios=$((total_radios + 1))
+		[ "$($uci_cmd get "wireless.$r.disabled" 2>/dev/null || echo 0)" = "1" ] && disabled_radios=$((disabled_radios + 1))
+	done
 
-		if [ "$total_radios" -gt 0 ] && [ "$total_radios" -eq "$disabled_radios" ]; then
-			if [ "$auto_fix" = 1 ]; then
-				ark_auto_enable_factory_wifi >/dev/null 2>&1 || true
-				fixes_applied=$((fixes_applied + 1))
-				add_check "Blindagem de Radios Wi-Fi" "FIXED" "Radios Wi-Fi ativados do padrao virgem de fabrica do OpenWrt."
-			else
-				add_check "Blindagem de Radios Wi-Fi" "WARN" "Radios Wi-Fi bloqueados pelo padrao virgem de fabrica do OpenWrt."
-			fi
+	if [ "$total_radios" -gt 0 ] && [ "$total_radios" -eq "$disabled_radios" ]; then
+		if [ "$user_wifi_disabled" = "1" ]; then
+			add_check "Blindagem de Radios Wi-Fi" "OK" "Radios Wi-Fi desativados voluntariamente pelo usuario (preservado)."
+		elif [ "$auto_fix" = 1 ]; then
+			ark_auto_enable_factory_wifi >/dev/null 2>&1 || true
+			fixes_applied=$((fixes_applied + 1))
+			add_check "Blindagem de Radios Wi-Fi" "FIXED" "Radios Wi-Fi ativados do padrao virgem de fabrica do OpenWrt."
 		else
-			add_check "Blindagem de Radios Wi-Fi" "OK" "Radios Wi-Fi operacionais e transmitindo."
+			add_check "Blindagem de Radios Wi-Fi" "WARN" "Radios Wi-Fi bloqueados pelo padrao virgem de fabrica do OpenWrt."
 		fi
+	elif [ "$total_radios" -gt 0 ] && [ "$user_wifi_disabled" = "1" ]; then
+		if [ "$auto_fix" = 1 ]; then
+			$uci_cmd set equipe_dashboard.main=settings 2>/dev/null || true
+			$uci_cmd set equipe_dashboard.main.wifi_user_disabled=0
+			$uci_cmd commit equipe_dashboard 2>/dev/null || true
+			[ -n "$($uci_cmd get equipe_dashboard.mesh.cluster_token 2>/dev/null || true)" ] && \
+				chmod 600 "${ARK_ROOT:-}/etc/config/equipe_dashboard" 2>/dev/null || true
+			fixes_applied=$((fixes_applied + 1))
+			add_check "Blindagem de Radios Wi-Fi" "FIXED" "Radios Wi-Fi operacionais e transmitindo (flag obsoleto wifi_user_disabled=1 limpo)."
+		else
+			add_check "Blindagem de Radios Wi-Fi" "OK" "Radios Wi-Fi operacionais e transmitindo (flag obsoleto wifi_user_disabled=1 ignorado)."
+		fi
+	else
+		add_check "Blindagem de Radios Wi-Fi" "OK" "Radios Wi-Fi operacionais e transmitindo."
 	fi
 
 	# 12b. Coerência Criptográfica Wi-Fi (SSID Unificado & Roaming 802.11v)
@@ -1911,8 +2152,14 @@ ark_doctor_audit() {
 
 	# 12b. Auditoria e Autocura de Compatibilidade WPA3 vs 802.11r (FT-SAE)
 	# Em redes WPA3 (sae/sae-mixed), ft_psk_generate_local=1 quebra a associação de clientes Wi-Fi 6/6E/7
-	local ft_sae_conflicts=0
-	local wnm_sleep_cleaned=0
+	local ft_sae_conflicts=0 ft_sae_valid=0 wnm_sleep_cleaned=0 _ft_k
+	if [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/modules/rrm_adv.sh" ]; then
+		if [ "$($uci_cmd get equipe_dashboard.roaming.ft_sae_enabled 2>/dev/null || echo '0')" = "1" ] || \
+		   [ "$($uci_cmd get equipe_dashboard.rrm_adv.punct_enabled 2>/dev/null || echo '0')" = "1" ] || \
+		   [ "$($uci_cmd get equipe_dashboard.afc.enabled 2>/dev/null || echo '0')" = "1" ]; then
+			. "${ARK_LIB_DIR:-/usr/lib/ark}/modules/rrm_adv.sh"
+		fi
+	fi
 	for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
 		local chk_wsm="$($uci_cmd get "wireless.$iface.wnm_sleep_mode" || echo '0')"
 		if [ "$chk_wsm" = "1" ] && [ "$auto_fix" = 1 ]; then
@@ -1925,13 +2172,16 @@ ark_doctor_audit() {
 		case "$chk_enc" in
 			*sae*|*owe*)
 				if [ "$chk_r11" = "1" ]; then
-					ft_sae_conflicts=$((ft_sae_conflicts + 1))
-					if [ "$auto_fix" = 1 ]; then
-						$uci_cmd delete "wireless.$iface.ieee80211r"
-						$uci_cmd delete "wireless.$iface.ft_over_ds"
-						$uci_cmd delete "wireless.$iface.ft_psk_generate_local"
-						$uci_cmd delete "wireless.$iface.mobility_domain"
-						wifi_needs_reload=1
+					if command -v ark_ftsae_iface_is_valid >/dev/null 2>&1 && ark_ftsae_iface_is_valid "$iface"; then
+						ft_sae_valid=$((ft_sae_valid + 1))
+					else
+						ft_sae_conflicts=$((ft_sae_conflicts + 1))
+						if [ "$auto_fix" = 1 ]; then
+							for _ft_k in ieee80211r ft_over_ds ft_psk_generate_local mobility_domain reassociation_deadline r0kh r1kh pmk_r1_push r0_key_lifetime nasid r1_key_holder ft_iface rxkh_file; do
+								$uci_cmd delete "wireless.$iface.${_ft_k}" 2>/dev/null || true
+							done
+							wifi_needs_reload=1
+						fi
 					fi
 				fi
 				;;
@@ -1947,9 +2197,12 @@ ark_doctor_audit() {
 		else
 			add_check "Compatibilidade WPA3 e Roaming" "WARN" "802.11r (FT-SAE) ativo em rede WPA3 ($ft_sae_conflicts interface(s)). Causa rejeição de autenticação em clientes Wi-Fi 6/6E/7."
 		fi
+	elif [ "$ft_sae_valid" -gt 0 ]; then
+		add_check "Compatibilidade WPA3 e Roaming" "OK" "OK (FT-SAE centralizado): ${ft_sae_valid} interface(s) WPA3 com r0kh/r1kh sincronizados e portões validados."
 	else
 		add_check "Compatibilidade WPA3 e Roaming" "OK" "Handshake WPA3 protegido e imune a rejeições de chave FT-SAE."
 	fi
+	command -v ark_rrm_adv_doctor_check >/dev/null 2>&1 && ark_rrm_adv_doctor_check "$auto_fix"
 
 	# 12c. Auditoria e Autocura de Band Steering (usteer / Qualcomm QSDK / SON)
 	local has_qca_son=0
@@ -2026,9 +2279,21 @@ ark_doctor_audit() {
 
 		local wnm_capable=0
 		ark_hostapd_has_wnm && wnm_capable=1
+		local roam_profile="residential"
+		command -v ark_roaming_profile >/dev/null 2>&1 && roam_profile="$(ark_roaming_profile)"
+		local exp_br="0"
+		command -v ark_roaming_expected_beacon_report >/dev/null 2>&1 && exp_br="$(ark_roaming_expected_beacon_report)"
+		local kv_label="802.11k (sem 802.11v — wpad-basic)"
+		[ "$wnm_capable" = 1 ] && kv_label="802.11k/v"
+		local exp_sig_diff="10" exp_bs_int="120000" exp_bs_snr="-65"
+		if command -v ark_usteer_expected_param >/dev/null 2>&1; then
+			exp_sig_diff="$(ark_usteer_expected_param signal_diff_threshold "$exp_usteer_lm" "$roam_profile")"
+			exp_bs_int="$(ark_usteer_expected_param band_steering_interval "$exp_usteer_lm" "$roam_profile")"
+			exp_bs_snr="$(ark_usteer_expected_param band_steering_min_snr "$exp_usteer_lm" "$roam_profile")"
+		fi
 
 		if [ "$usteer_installed" = 1 ] && [ "$usteer_active" = 1 ]; then
-			# Verifica se 802.11k (rrm), 802.11v (bss_transition se suportado), RNR, auth_cache e anti-desconexão (disassoc_low_ack=0) estão configurados nas seções AP LAN
+			# Verifica se 802.11k (rrm), 802.11v (bss_transition se suportado), RNR, FILS 6G, auth_cache e anti-desconexão estão configurados nas seções AP LAN
 			local missing_kv_secs=""
 			for chk_sec in $ap_sections; do
 				local d_ack="$($uci_cmd get "wireless.$chk_sec.disassoc_low_ack" 2>/dev/null || echo 1)"
@@ -2045,13 +2310,18 @@ ark_doctor_audit() {
 				local ac_v="$($uci_cmd get "wireless.$chk_sec.auth_cache" 2>/dev/null || echo '')"
 				local r11_v="$($uci_cmd get "wireless.$chk_sec.ieee80211r" 2>/dev/null || echo '0')"
 				local rdl_v="$($uci_cmd get "wireless.$chk_sec.reassociation_deadline" 2>/dev/null || echo '')"
+				local chk_dev="$($uci_cmd get "wireless.$chk_sec.device" 2>/dev/null || echo '')"
+				local chk_band="2g"
+				command -v _ark_roaming_radio_band >/dev/null 2>&1 && chk_band="$(_ark_roaming_radio_band "$chk_dev")"
 				kv_enc="$($uci_cmd get "wireless.$chk_sec.encryption" 2>/dev/null || echo 'none')"
 				[ -n "$kv_enc" ] || kv_enc='none'
-				if [ "$k" != "1" ] || [ "$rnr_v" != "1" ] || [ "$br_v" != "0" ]; then
+				if [ "$k" != "1" ] || [ "$rnr_v" != "1" ] || [ "$br_v" != "$exp_br" ]; then
 					missing_kv_secs="$missing_kv_secs $chk_sec"
 				elif [ "$kv_enc" != "none" ] && [ "$ac_v" != "1" ]; then
 					missing_kv_secs="$missing_kv_secs $chk_sec"
 				elif [ "$r11_v" = "1" ] && [ "$rdl_v" != "20000" ]; then
+					missing_kv_secs="$missing_kv_secs $chk_sec"
+				elif [ "$chk_band" = "6g" ] && { [ "$($uci_cmd get "wireless.$chk_sec.fils_discovery_max_interval" 2>/dev/null || echo '')" != "20" ] || [ "$($uci_cmd get "wireless.$chk_sec.unsol_bcast_probe_resp_interval" 2>/dev/null || echo '')" != "20" ]; }; then
 					missing_kv_secs="$missing_kv_secs $chk_sec"
 				elif [ "$wnm_capable" = 1 ] && [ "$bt" != "1" ]; then
 					missing_kv_secs="$missing_kv_secs $chk_sec"
@@ -2061,10 +2331,10 @@ ark_doctor_audit() {
 				fi
 			done
 
-			# Verifica calibracao Solo vs Multi-AP via roaming.sh (local_mode, SNR, intervalos, max_retry_band, zero chutes, ssid_list)
+			# Verifica calibracao via roaming.sh respeitando o perfil ativo (conservative | residential | dense)
 			local usteer_needs_calib=0
 			usteer_ssid_mismatch=0
-			if ark_usteer_needs_calibration "$exp_usteer_lm"; then
+			if ark_usteer_needs_calibration "$exp_usteer_lm" "$roam_profile"; then
 				usteer_needs_calib=1
 			fi
 			if ark_usteer_ssids_dirty "$exp_usteer_lm"; then
@@ -2080,7 +2350,7 @@ ark_doctor_audit() {
 						if [ "$($uci_cmd get "wireless.$kv_sec.network" 2>/dev/null || echo lan)" = "lan" ]; then
 							$uci_cmd set "wireless.$kv_sec.ieee80211k=1"
 							$uci_cmd set "wireless.$kv_sec.rrm_neighbor_report=1"
-							$uci_cmd set "wireless.$kv_sec.rrm_beacon_report=0"
+							$uci_cmd set "wireless.$kv_sec.rrm_beacon_report=$exp_br"
 							$uci_cmd set "wireless.$kv_sec.rnr=1"
 							kv_enc="$($uci_cmd get "wireless.$kv_sec.encryption" 2>/dev/null || echo 'none')"
 							[ -n "$kv_enc" ] || kv_enc='none'
@@ -2095,6 +2365,7 @@ ark_doctor_audit() {
 								$uci_cmd delete "wireless.$kv_sec.ieee80211v" 2>/dev/null || true
 								$uci_cmd delete "wireless.$kv_sec.bss_transition" 2>/dev/null || true
 							fi
+							command -v ark_roaming_apply_6g_discovery >/dev/null 2>&1 && ark_roaming_apply_6g_discovery "$kv_sec" || true
 						fi
 					done
 					[ -n "$missing_kv_secs" ] && {
@@ -2103,28 +2374,28 @@ ark_doctor_audit() {
 					}
 
 					if [ "$usteer_needs_calib" = 1 ]; then
-						ark_usteer_apply_defaults
+						ark_usteer_apply_defaults "$roam_profile"
 						[ -x "$u_init_script" ] && "$u_init_script" restart >/dev/null 2>&1 || /etc/init.d/usteer restart >/dev/null 2>&1 || true
 					fi
 
 					fixes_applied=$((fixes_applied + 1))
 					if [ "$exp_usteer_lm" = "0" ]; then
-						add_check "Band Steering (usteer)" "FIXED" "Daemon usteer calibrado em modo Multi-AP com ssid_list sincronizado, histerese (7 dB), roaming 802.11v (-68/-75 dBm, 3s/10s), max_retry_band=5, zero chutes forçados (min_snr=0, load_kick=0) e subida para 5GHz (-68 dBm)."
+						add_check "Band Steering (usteer)" "FIXED" "Daemon usteer calibrado em modo Multi-AP (perfil ${roam_profile}) com ${kv_label}, ssid_list sincronizado, histerese (${exp_sig_diff} dB), roam_scan/trigger=0/0, band_steering=${exp_bs_int}ms/${exp_bs_snr} dBm, max_retry_band=5 e zero chutes forçados."
 					else
-						add_check "Band Steering (usteer)" "FIXED" "Daemon usteer calibrado em modo Solo com ssid_list sincronizado, histerese (8 dB), roaming suave 802.11v (-74/-78 dBm, 10s/15s), max_retry_band=5, zero chutes forçados (min_snr=0, load_kick=0) e subida para 5GHz (-70 dBm)."
+						add_check "Band Steering (usteer)" "FIXED" "Daemon usteer calibrado em modo Solo (perfil ${roam_profile}) com ${kv_label}, ssid_list sincronizado, histerese (${exp_sig_diff} dB), roam_scan/trigger=0/0, band_steering=${exp_bs_int}ms/${exp_bs_snr} dBm, max_retry_band=5 e zero chutes forçados."
 					fi
 				else
 					if [ "$usteer_ssid_mismatch" = 1 ]; then
-						add_check "Band Steering (usteer)" "WARN" "usteer ativo, mas lista ssid_list desatualizada em relação aos SSIDs LAN ativos (impede 802.11k/v e band steering)."
+						add_check "Band Steering (usteer)" "WARN" "usteer ativo, mas lista ssid_list desatualizada em relação aos SSIDs LAN ativos (impede ${kv_label} e band steering)."
 					else
-						add_check "Band Steering (usteer)" "WARN" "usteer ativo, mas parâmetros de roaming 802.11k/RNR, rrm_beacon_report, auth_cache, histerese, max_retry_band ou anti-chute descalibrados."
+						add_check "Band Steering (usteer)" "WARN" "usteer ativo, mas parâmetros de roaming (${kv_label}, RNR, rrm_beacon_report, auth_cache, perfil ${roam_profile} ou anti-chute) descalibrados."
 					fi
 				fi
 			else
 				if [ "$exp_usteer_lm" = "0" ]; then
-					add_check "Band Steering (usteer)" "OK" "Assistente de Band Steering (usteer) ativo em modo Multi-AP com 802.11k/v (-68/-75 dBm, 3s/10s), histerese (7 dB), max_retry_band=5 e zero chutes forçados."
+					add_check "Band Steering (usteer)" "OK" "Assistente de Band Steering (usteer) ativo em modo Multi-AP (perfil ${roam_profile}) com ${kv_label}, histerese (${exp_sig_diff} dB), roam_scan/trigger=0/0, max_retry_band=5 e zero chutes forçados."
 				else
-					add_check "Band Steering (usteer)" "OK" "Assistente de Band Steering (usteer) ativo com 802.11v (bss_transition -74/-78 dBm), histerese (8 dB), max_retry_band=5, zero chutes forçados e calibração de alta velocidade."
+					add_check "Band Steering (usteer)" "OK" "Assistente de Band Steering (usteer) ativo em modo Solo (perfil ${roam_profile}) com ${kv_label}, histerese (${exp_sig_diff} dB), roam_scan/trigger=0/0, max_retry_band=5 e zero chutes forçados."
 				fi
 			fi
 
@@ -2137,7 +2408,7 @@ ark_doctor_audit() {
 					[ "$($uci_cmd get "wireless.$kv_sec.network" 2>/dev/null || echo lan)" = "lan" ] || continue
 					$uci_cmd set "wireless.$kv_sec.ieee80211k=1"
 					$uci_cmd set "wireless.$kv_sec.rrm_neighbor_report=1"
-					$uci_cmd set "wireless.$kv_sec.rrm_beacon_report=0"
+					$uci_cmd set "wireless.$kv_sec.rrm_beacon_report=$exp_br"
 					$uci_cmd set "wireless.$kv_sec.rnr=1"
 					kv_enc="$($uci_cmd get "wireless.$kv_sec.encryption" 2>/dev/null || echo 'none')"
 					[ -n "$kv_enc" ] || kv_enc='none'
@@ -2149,6 +2420,7 @@ ark_doctor_audit() {
 						$uci_cmd delete "wireless.$kv_sec.ieee80211v" 2>/dev/null || true
 						$uci_cmd delete "wireless.$kv_sec.bss_transition" 2>/dev/null || true
 					fi
+					command -v ark_roaming_apply_6g_discovery >/dev/null 2>&1 && ark_roaming_apply_6g_discovery "$kv_sec" || true
 				done
 				$uci_cmd commit wireless 2>/dev/null || true
 				# L4-P0-77 + AL-ARK-021: gravar politica/user_disabled=0 ANTES de iniciar o daemon usteer
@@ -2156,14 +2428,14 @@ ark_doctor_audit() {
 				$uci_cmd set equipe_dashboard.wifi=settings 2>/dev/null || true
 				$uci_cmd set equipe_dashboard.wifi.usteer_enabled=1
 				$uci_cmd commit equipe_dashboard 2>/dev/null || true
-				ark_usteer_apply_defaults
+				ark_usteer_apply_defaults "$roam_profile"
 				[ -x "$u_init_script" ] && {
 					"$u_init_script" enable >/dev/null 2>&1 || true
 					"$u_init_script" restart >/dev/null 2>&1 || true
 				}
 				wifi_needs_reload=1
 				fixes_applied=$((fixes_applied + 1))
-				add_check "Band Steering (usteer)" "FIXED" "Assistente usteer ativado com calibração de alta velocidade (-70 dBm) e parâmetros 802.11k/RNR configurados."
+				add_check "Band Steering (usteer)" "FIXED" "Assistente usteer ativado (perfil ${roam_profile}) com ${kv_label}, band_steering=${exp_bs_snr} dBm e RNR configurados."
 			else
 				add_check "Band Steering (usteer)" "WARN" "Rede Wi-Fi unificada (${unified_ssids# }) com Band Steering (usteer) inativo. Aparelhos tendem a ficar presos no 2.4GHz mais lento."
 			fi
@@ -2197,7 +2469,7 @@ ark_doctor_audit() {
 								[ "$($uci_cmd get "wireless.$kv_sec.network" 2>/dev/null || echo lan)" = "lan" ] || continue
 								$uci_cmd set "wireless.$kv_sec.ieee80211k=1"
 								$uci_cmd set "wireless.$kv_sec.rrm_neighbor_report=1"
-								$uci_cmd set "wireless.$kv_sec.rrm_beacon_report=0"
+								$uci_cmd set "wireless.$kv_sec.rrm_beacon_report=$exp_br"
 								$uci_cmd set "wireless.$kv_sec.rnr=1"
 								kv_enc="$($uci_cmd get "wireless.$kv_sec.encryption" 2>/dev/null || echo 'none')"
 								[ -n "$kv_enc" ] || kv_enc='none'
@@ -2209,6 +2481,7 @@ ark_doctor_audit() {
 									$uci_cmd delete "wireless.$kv_sec.ieee80211v" 2>/dev/null || true
 									$uci_cmd delete "wireless.$kv_sec.bss_transition" 2>/dev/null || true
 								fi
+								command -v ark_roaming_apply_6g_discovery >/dev/null 2>&1 && ark_roaming_apply_6g_discovery "$kv_sec" || true
 							done
 							$uci_cmd commit wireless 2>/dev/null || true
 							# L4-P0-77 + AL-ARK-021: gravar politica/user_disabled=0 ANTES de iniciar o daemon usteer
@@ -2216,12 +2489,12 @@ ark_doctor_audit() {
 							$uci_cmd set equipe_dashboard.wifi=settings 2>/dev/null || true
 							$uci_cmd set equipe_dashboard.wifi.usteer_enabled=1
 							$uci_cmd commit equipe_dashboard 2>/dev/null || true
-							ark_usteer_apply_defaults
+							ark_usteer_apply_defaults "$roam_profile"
 							/etc/init.d/usteer enable >/dev/null 2>&1 || true
 							/etc/init.d/usteer restart >/dev/null 2>&1 || true
 							wifi_needs_reload=1
 							fixes_applied=$((fixes_applied + 1))
-							add_check "Band Steering (usteer)" "FIXED" "Módulo usteer instalado e ativado com calibração -70 dBm e 802.11k/RNR configurados."
+							add_check "Band Steering (usteer)" "FIXED" "Módulo usteer instalado e ativado (perfil ${roam_profile}) com ${kv_label}, band_steering=${exp_bs_snr} dBm e RNR configurados."
 						else
 							add_check "Band Steering (usteer)" "WARN" "Rede Wi-Fi unificada sem usteer. Falha ao baixar o pacote dos repositórios OpenWrt."
 						fi
@@ -2313,12 +2586,9 @@ ark_doctor_audit() {
 	done
 
 	if [ -n "$all_ap_secs" ]; then
-		local rekey_mismatch=0
-		local lowack_missing=0
-		local skip_poll_forced=0
-		local inactivity_short=0
-		local mcast2ucast_missing=0
-		local dtim_missing=0
+		local rekey_mismatch=0 rekey_zero_drift_secs="" lowack_missing=0 skip_poll_forced=0
+		local inactivity_short=0 mcast2ucast_missing=0 dtim_missing=0
+		local rekey_has_zero=0 rekey_has_off_zero=0 rekey_has_86400=0
 		for chk_iface in $all_ap_secs; do
 			local cur_net="$($uci_cmd get "wireless.$chk_iface.network" 2>/dev/null || echo 'lan')"
 			local is_guest_iface=0
@@ -2327,17 +2597,22 @@ ark_doctor_audit() {
 			esac
 
 			if [ "$is_guest_iface" = "0" ]; then
+				local target_rekey="86400"
+				command -v ark_roaming_target_rekey >/dev/null 2>&1 && target_rekey="$(ark_roaming_target_rekey "$chk_iface")"
 				local cur_rekey="$($uci_cmd get "wireless.$chk_iface.wpa_group_rekey" 2>/dev/null || echo '')"
 				local rekey_ok=0
 				if [ "$cur_rekey" = "0" ]; then
 					rekey_ok=1
-				elif [ -n "$cur_rekey" ] && [ "$cur_rekey" -ge 86400 ] 2>/dev/null; then
-					rekey_ok=1
+					if [ "$target_rekey" = "0" ]; then rekey_has_zero=1
+					else rekey_has_off_zero=1; rekey_zero_drift_secs="$rekey_zero_drift_secs $chk_iface"; fi
+				elif [ "$target_rekey" != "0" ] && [ -n "$cur_rekey" ] && [ "$cur_rekey" -ge 86400 ] 2>/dev/null; then
+					rekey_ok=1; rekey_has_86400=1
 				fi
 				if [ "$rekey_ok" = "0" ]; then
 					rekey_mismatch=$((rekey_mismatch + 1))
 					if [ "$auto_fix" = 1 ]; then
-						$uci_cmd set "wireless.$chk_iface.wpa_group_rekey=0"
+						$uci_cmd set "wireless.$chk_iface.wpa_group_rekey=$target_rekey"
+						[ "$target_rekey" = "0" ] && rekey_has_zero=1 || rekey_has_86400=1
 						wifi_needs_reload=1
 					fi
 				fi
@@ -2485,18 +2760,35 @@ ark_doctor_audit() {
 			fi
 		fi
 
+		if [ "$mobile_iot_issues" -gt 0 ] && [ "$auto_fix" = 1 ] && [ -n "$rekey_zero_drift_secs" ]; then
+			for chk_iface in $rekey_zero_drift_secs; do
+				local drift_target="86400"
+				command -v ark_roaming_target_rekey >/dev/null 2>&1 && drift_target="$(ark_roaming_target_rekey "$chk_iface")"
+				$uci_cmd set "wireless.$chk_iface.wpa_group_rekey=$drift_target"
+				[ "$drift_target" = "0" ] && rekey_has_zero=1 || rekey_has_86400=1
+				wifi_needs_reload=1
+			done
+			rekey_has_off_zero=0
+		fi
+		local rekey_label="wpa_group_rekey=86400"
+		if [ "$rekey_has_zero" = "1" ] && [ "$rekey_has_86400" = "1" ]; then rekey_label="wpa_group_rekey=86400 (0 em IoT 2.4G isolado)"
+		elif [ "$rekey_has_zero" = "1" ]; then rekey_label="wpa_group_rekey=0 (IoT 2.4G isolado)"
+		elif [ "$rekey_has_off_zero" = "1" ] && [ "$rekey_has_86400" = "1" ]; then rekey_label="wpa_group_rekey=86400/0 (rotação GTK desligada/24h)"
+		elif [ "$rekey_has_off_zero" = "1" ]; then rekey_label="wpa_group_rekey=0 (rotação GTK desligada)"
+		fi
+
 		if [ "$mobile_iot_issues" -gt 0 ]; then
 			if [ "$auto_fix" = 1 ]; then
 				$uci_cmd commit wireless 2>/dev/null || true
 				fixes_applied=$((fixes_applied + 1))
 				local inact_label="600"
 				[ "$exp_usteer_lm" = "0" ] && inact_label="60/120"
-				add_check "Estabilidade Wi-Fi Mobile & IoT" "FIXED" "Parâmetros blindados: wpa_group_rekey=0 (fim das quedas cíclicas), sono blindado por hardware (skip_inactivity_poll=0, max_inactivity=${inact_label}), disassoc_low_ack=0, multicast_to_unicast calibrado (0 em 2.4G / 1 em 5G), dtim_period=1 em 2.4G, legacy_rates=0 e he_twt_required=0 seguro."
+				add_check "Estabilidade Wi-Fi Mobile & IoT" "FIXED" "Parâmetros blindados: ${rekey_label} (fim das quedas cíclicas), sono blindado por hardware (skip_inactivity_poll=0, max_inactivity=${inact_label}), disassoc_low_ack=0, multicast_to_unicast calibrado (0 em 2.4G / 1 em 5G), dtim_period=1 em 2.4G, legacy_rates=0 e he_twt_required=0 seguro."
 			else
 				add_check "Estabilidade Wi-Fi Mobile & IoT" "WARN" "Configuração vulnerável a quedas no Galaxy S24 e IoT em repouso:${mobile_iot_details}."
 			fi
 		else
-			add_check "Estabilidade Wi-Fi Mobile & IoT" "OK" "Imune a quedas em repouso (wpa_group_rekey=0, sono blindado 24h, skip_inactivity_poll=0, disassoc_low_ack=0, multicast_to_unicast calibrado, dtim_period=1 em 2.4G, legacy_rates=0 e he_twt_required=0 seguro)."
+			add_check "Estabilidade Wi-Fi Mobile & IoT" "OK" "Imune a quedas em repouso (${rekey_label}, sono blindado 24h, skip_inactivity_poll=0, disassoc_low_ack=0, multicast_to_unicast calibrado, dtim_period=1 em 2.4G, legacy_rates=0 e he_twt_required=0 seguro)."
 		fi
 	fi
 
@@ -2626,6 +2918,10 @@ EOF
 		add_check "Higiene de Ar Wi-Fi IoT (2.4 GHz)" "OK" "Ar 2.4 GHz desobstruído (nenhum nó fantasma/zumbi com inatividade >10 min e falhas contínuas detectado)."
 	fi
 
+	if [ "$auto_fix" = "1" ] && [ -n "$($uci_cmd get equipe_dashboard.roaming.ft_sae_key 2>/dev/null || true)" ] && [ -f "${UCI_CONFIG_DIR:-${ARK_ROOT:-}/etc/config}/wireless" ]; then
+		chmod 600 "${UCI_CONFIG_DIR:-${ARK_ROOT:-}/etc/config}/wireless" 2>/dev/null || true
+	fi
+
 	if [ "$wifi_needs_reload" = "1" ] && [ "$auto_fix" = "1" ]; then
 		(
 			sleep 1
@@ -2653,6 +2949,7 @@ EOF
 			_doc_uci set system.@system[0].timezone='<-03>3'
 			_doc_uci commit system
 			fixes_applied=$((fixes_applied + 1))
+			add_check "Fuso Horario (TZ)" "FIXED" "Fuso horario obsoleto (BRST) normalizado para <-03>3."
 		fi
 	fi
 
@@ -2672,27 +2969,31 @@ EOF
 			add_check "Sincronizacao de Horario (NTP)" "WARN" "Relogio desatualizado (${cur_year}). Isso pode invalidar certificados TLS e o LuCI."
 		fi
 	else
-		# L4-P0-70: modo observacional e ARK_ROOT NUNCA gravam /etc/ark-clock.epoch na Flash SPI
-		# Garante servidor NTP local ativo para a LAN e daemon de preservacao habilitado apenas em --fix
+		local _ntp_fixed=0
 		ntp_srv_en="$(_doc_uci get system.ntp.enable_server || echo '0')"
 		if [ "$ntp_srv_en" != "1" ] && [ "$auto_fix" = 1 ]; then
 			_doc_uci set system.ntp.enable_server='1'
 			_doc_uci commit system
 			[ -z "$root_prefix" ] && [ -x /etc/init.d/sysntpd ] && /etc/init.d/sysntpd restart >/dev/null 2>&1 || true
 			fixes_applied=$((fixes_applied + 1))
+			_ntp_fixed=1
 		fi
-		# L4-P0-77 + AL-ARK-021: respeitar clock_preserver.user_disabled/user_removed evitando briga com Bloco #26
 		if [ -z "$root_prefix" ] && [ -x /etc/init.d/ark-clock-preserver ] && [ ! -f /etc/rc.d/S01ark-clock-preserver ] && [ "$auto_fix" = 1 ] && \
 		   [ "$(_doc_uci get equipe_dashboard.clock_preserver.user_disabled 2>/dev/null || echo 0)" != "1" ] && \
 		   [ "$(_doc_uci get equipe_dashboard.clock_preserver.user_removed 2>/dev/null || echo 0)" != "1" ]; then
 			/etc/init.d/ark-clock-preserver enable >/dev/null 2>&1 || true
 			fixes_applied=$((fixes_applied + 1))
+			_ntp_fixed=1
 		fi
 
 		intercept_status="$(_doc_uci get firewall.ark_ntp_intercept.enabled || echo 0)"
 		intercept_desc=""
 		[ "$intercept_status" = "1" ] && intercept_desc=" • Intercept UDP 123 ativo"
-		add_check "Sincronizacao de Horario (NTP)" "OK" "Relogio sincronizado (${cur_date_str:-OK})${intercept_desc}. Certificados TLS validos."
+		if [ "$_ntp_fixed" = "1" ]; then
+			add_check "Sincronizacao de Horario (NTP)" "FIXED" "Servidor NTP local/preservacao de relogio habilitado (${cur_date_str:-OK})${intercept_desc}."
+		else
+			add_check "Sincronizacao de Horario (NTP)" "OK" "Relogio sincronizado (${cur_date_str:-OK})${intercept_desc}. Certificados TLS validos."
+		fi
 	fi
 
 	# 14. Checagem da Tabela NAT (Conntrack)
@@ -2722,25 +3023,32 @@ EOF
 	if [ -z "${ARK_ROOT}" ] && [ "$cpu_cores_chk" -gt 1 ]; then
 		[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
 		local cur_ps="$($uci_cmd get network.globals.packet_steering 2>/dev/null || echo '0')"
+		local exp_ps="1"
 		local ps_svc_drift=0
-		if [ -x /etc/init.d/ark-hardware-tune ]; then
+		local _ht_udis="$($uci_cmd get equipe_dashboard.hardware_tune.user_disabled 2>/dev/null || echo 0)"
+		local _ht_en="$($uci_cmd get equipe_dashboard.hardware_tune.enabled 2>/dev/null || echo 1)"
+		if [ -x /etc/init.d/ark-hardware-tune ] && [ "$_ht_udis" != "1" ] && [ "$_ht_en" = "1" ]; then
+			# P1-5/SYS-21: Quando ark-hardware-tune ativo gerencia RPS manualmente, packet_steering=0 e o estado correto
+			exp_ps="0"
 			[ -L /etc/rc.d/S25packet_steering ] && ps_svc_drift=1
 		elif [ -x /etc/init.d/packet_steering ] && [ ! -L /etc/rc.d/S25packet_steering ]; then
 			ps_svc_drift=1
 		fi
 		if command -v ark_is_packet_steering_enabled >/dev/null 2>&1 && ark_is_packet_steering_enabled; then
-			if [ "$cur_ps" != "1" ] || [ "$ps_svc_drift" = "1" ]; then
+			if [ "$cur_ps" != "$exp_ps" ] || [ "$ps_svc_drift" = "1" ]; then
 				if [ "$auto_fix" = 1 ]; then
 					ark_sync_packet_steering
 					fixes_applied=$((fixes_applied + 1))
+					add_check "Packet Steering (RPS)" "FIXED" "Estado de packet_steering sincronizado com ark-hardware-tune (packet_steering=$exp_ps)."
 				fi
 			fi
 		else
 			if [ "$cur_ps" != "0" ] || [ -L /etc/rc.d/S25packet_steering ]; then
 				if [ "$auto_fix" = 1 ]; then
 					command -v ark_sync_packet_steering >/dev/null 2>&1 && ark_sync_packet_steering
-					[ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune reload </dev/null >/dev/null 2>&1 || true
+					[ "$_ht_udis" != "1" ] && [ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune reload </dev/null >/dev/null 2>&1 || true
 					fixes_applied=$((fixes_applied + 1))
+					add_check "Packet Steering (RPS)" "FIXED" "Packet Steering desativado conforme preferencia do usuario."
 				fi
 			fi
 		fi
@@ -2776,6 +3084,8 @@ EOF
 			if [ "$auto_fix" = 1 ]; then
 				[ -x /etc/init.d/irqbalance ] && /etc/init.d/irqbalance stop >/dev/null 2>&1 || true
 				[ -x /etc/init.d/irqbalance ] && /etc/init.d/irqbalance disable >/dev/null 2>&1 || true
+				$uci_cmd set irqbalance.irqbalance.enabled='0' 2>/dev/null || true
+				$uci_cmd commit irqbalance 2>/dev/null || true
 				killall -9 irqbalance >/dev/null 2>&1 || true
 				fixes_applied=$((fixes_applied + 1))
 				if [ "$has_native_hw_queues" = true ]; then
@@ -2801,8 +3111,8 @@ EOF
 		fi
 	fi
 
-	# 16. Blindagem de Modo Ponto de Acesso (AP / Secundário)
-	if ark_is_satellite_or_ap; then
+	# 16. Blindagem de Modo Ponto de Acesso (AP / HUB / Secundário)
+	if ark_is_satellite_or_ap || ark_is_hub_mode; then
 		ap_conflict_found=0
 		ap_conflict_svcs=""
 		if pidof miniupnpd >/dev/null 2>&1 || { [ -x /etc/init.d/miniupnpd ] && /etc/init.d/miniupnpd enabled >/dev/null 2>&1; }; then
@@ -2852,30 +3162,43 @@ EOF
 
 	# 17. Auditoria de Travessia CGNAT / STUN no UPnP (quando UPnP ativo no modo Gateway)
 	[ "$auto_fix" = 1 ] && command -v ark_sync_clat_p2p_routes >/dev/null 2>&1 && ark_sync_clat_p2p_routes >/dev/null 2>&1 || true
-	if ! ark_is_satellite_or_ap && [ -f "${ARK_ROOT}/etc/config/upnpd" -o -f /etc/config/upnpd ]; then
+	if ! ark_is_satellite_or_ap && ! ark_is_hub_mode && [ -f "${ARK_ROOT}/etc/config/upnpd" -o -f /etc/config/upnpd ]; then
 		local upnp_enabled="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get upnpd.config.enabled || echo 0)"
 		if [ "$upnp_enabled" = "1" ]; then
 			local cur_stun="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get upnpd.config.use_stun || echo 0)"
 			local cur_host="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get upnpd.config.stun_host || echo '')"
+			local stun_user_dis="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_dashboard.upnp.stun_user_disabled || echo 0)"
 			local cur_ext="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get upnpd.config.external_iface || echo '')"
 			local wan_p="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get network.wan.proto || echo '')"
-			local need_ext_fix=0
-			if [ -n "$wan_p" ] && [ "$wan_p" != "none" ] && [ "$wan_p" != "dhcpv6" ]; then
+			local wan1_dis_u="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get network.ark_ports.wan1_disabled || echo 0)"
+			local need_ext_fix=0 need_stun_fix=0
+			if [ "$wan1_dis_u" != "1" ] && [ -n "$wan_p" ] && [ "$wan_p" != "none" ] && [ "$wan_p" != "dhcpv6" ]; then
 				[ -z "$cur_ext" -o "$cur_ext" = "ark_clat6" ] && need_ext_fix=1
 			fi
-			if [ "$cur_stun" != "1" ] || [ -z "$cur_host" ] || [ "$need_ext_fix" = "1" ]; then
+			# WAN-08: respeitar opt-out explicito do usuario (stun_user_disabled=1 ou stun_host preenchido com use_stun=0),
+			# mantendo auto-ativacao apenas em config stock nao configurada (use_stun=0 com stun_host vazio) ou host ausente com use_stun=1
+			if [ "$cur_stun" = "1" ] && [ -z "$cur_host" ]; then
+				need_stun_fix=1
+			elif [ "$cur_stun" != "1" ] && [ "$stun_user_dis" != "1" ] && [ -z "$cur_host" ]; then
+				need_stun_fix=1
+			fi
+			if [ "$need_stun_fix" = "1" ] || [ "$need_ext_fix" = "1" ]; then
 				if [ "$auto_fix" = 1 ]; then
-					uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set upnpd.config.use_stun='1'
-					[ -z "$cur_host" ] && uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set upnpd.config.stun_host='stun.cloudflare.com'
-					[ "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get upnpd.config.stun_port)" = "3478" ] || uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set upnpd.config.stun_port='3478'
+					if [ "$need_stun_fix" = "1" ]; then
+						uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set upnpd.config.use_stun='1'
+						[ -z "$cur_host" ] && uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set upnpd.config.stun_host='stun.cloudflare.com'
+						[ -n "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get upnpd.config.stun_port)" ] || uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set upnpd.config.stun_port='3478'
+					fi
 					[ "$need_ext_fix" = "1" ] && uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set upnpd.config.external_iface='wan'
 					uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} commit upnpd
 					[ -z "${ARK_ROOT}" ] && [ -x /etc/init.d/miniupnpd ] && /etc/init.d/miniupnpd restart >/dev/null 2>&1 || true
 					fixes_applied=$((fixes_applied + 1))
-					add_check "Travessia CGNAT UPnP (STUN)" "FIXED" "STUN Anycast (stun.cloudflare.com) e interface WAN nativa vinculados ao UPnP."
+					add_check "Travessia CGNAT UPnP (STUN)" "FIXED" "Configuracao UPnP (interface externa/STUN) saneada preservando preferencias do usuario."
 				else
-					add_check "Travessia CGNAT UPnP (STUN)" "WARN" "STUN desativado ou UPnP preso em tunel virtual. Conexoes sob CGNAT podem sofrer rejeicao de portas."
+					add_check "Travessia CGNAT UPnP (STUN)" "WARN" "UPnP sem auxilio STUN configurado ou preso em tunel virtual."
 				fi
+			elif [ "$cur_stun" != "1" ]; then
+				add_check "Travessia CGNAT UPnP (STUN)" "OK" "UPnP ativo com auxilio STUN desativado por escolha do usuario."
 			else
 				local _upnp_lease_f _upnp_now _has_valid_leases=0
 				if [ -z "${ARK_ROOT:-}" ] && is_fw4 && pidof miniupnpd >/dev/null 2>&1; then

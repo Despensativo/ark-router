@@ -19,7 +19,7 @@ const netwatchMethods = {
 		return (list || []).map(function(t) {
 			return [
 				String(t.host || '').trim(),
-				String(t.label || t.host || '').replace(/[|;\r\n"]/g, ' ').trim(),
+				String(t.label || t.host || '').replace(/[|;\\\r\n"]/g, ' ').trim(),
 				String(t.proto || 'both').trim(),
 				String(Number(t.port) || 53)
 			].join('|');
@@ -579,6 +579,12 @@ const netwatchMethods = {
 			avgLossAgg = cntL ? (sumL / cntL) : 0;
 		}
 
+		const _tlTParts = (this._netwatchLastStatus && this._netwatchLastStatus.targets_raw)
+			? String(this._netwatchLastStatus.targets_raw).split(';').filter(Boolean).map(function(e) { return (e.split('|')[0] || '').trim(); }).filter(Boolean)
+			: [];
+		const _p1Lbl = _tlTParts[0] || '1.1.1.1';
+		const _p2Lbl = _tlTParts[1] || '8.8.8.8';
+
 		pts.forEach(function(pt, idx) {
 			const code = String(pt.code || 'HEALTHY');
 			const loss = Number(pt.loss_pct) || 0;
@@ -676,12 +682,12 @@ const netwatchMethods = {
 				}
 			}
 
-			const i2Part = (Number(pt.icmp2_ms) > 0) ? (' • 8.8.8.8 ' + Number(pt.icmp2_ms).toFixed(1) + 'ms') : '';
+			const i2Part = (Number(pt.icmp2_ms) > 0) ? (' • ' + _p2Lbl + ' ' + Number(pt.icmp2_ms).toFixed(1) + 'ms') : '';
 			const uPart = (Number(pt.udp_ms) > 0) ? (' • UDP ' + Number(pt.udp_ms).toFixed(1) + 'ms') : '';
 			const drpPart = drp > 0 ? (' ' + _t('(%ss perdidos)').replace('%s', drp)) : '';
 			const desc = isNoData
 				? _t('%s • Sem coleta neste horário').replace('%s', pt.label || '—')
-				: ((pt.label || '—') + ' • ' + code + ' • 1.1.1.1 ' + (Number(pt.icmp_ms) || 0).toFixed(1) + 'ms' + i2Part + uPart + ' • ' + _t('Jitter %sms • Perda %s%').replace('%s', jit.toFixed(1)).replace('%s', loss) + drpPart);
+				: ((pt.label || '—') + ' • ' + code + ' • ' + _p1Lbl + ' ' + (Number(pt.icmp_ms) || 0).toFixed(1) + 'ms' + i2Part + uPart + ' • ' + _t('Jitter %sms • Perda %s%').replace('%s', jit.toFixed(1)).replace('%s', loss) + drpPart);
 			const hitSlot = document.createElementNS(ns, 'rect');
 			hitSlot.setAttribute('x', xSlot.toFixed(2));
 			hitSlot.setAttribute('y', '0');
@@ -752,6 +758,7 @@ const netwatchMethods = {
 		return svg;
 	},
 	_netwatchRenderChartSvg: function(points, mode, probeMode, inspectEl, slotSec, histObj, onSelectTs) {
+		const self = this;
 		const _t = (typeof window !== 'undefined' && typeof window._t === 'function')
 			? window._t
 			: (typeof globalThis !== 'undefined' && typeof globalThis._t === 'function' ? globalThis._t : function(s) { return s; });
@@ -1396,13 +1403,18 @@ const netwatchMethods = {
 				if (isNoData) {
 					inspectEl.textContent = _t('%s • Sem coleta neste período').replace('%s', pt.label || '—');
 				} else {
+					const _cTParts = (self._netwatchLastStatus && self._netwatchLastStatus.targets_raw)
+						? String(self._netwatchLastStatus.targets_raw).split(';').filter(Boolean).map(function(e) { return (e.split('|')[0] || '').trim(); }).filter(Boolean)
+						: [];
+					const _cP1 = _cTParts[0] || '1.1.1.1';
+					const _cP2 = _cTParts[1] || '8.8.8.8';
 					const drp = Number(pt.drops) || 0;
 					const loss = Number(pt.loss_pct || 0);
-					const i2 = Number(pt.icmp2_ms) > 0 ? (' • 8.8.8.8 ' + Number(pt.icmp2_ms).toFixed(1) + 'ms') : '';
+					const i2 = Number(pt.icmp2_ms) > 0 ? (' • ' + _cP2 + ' ' + Number(pt.icmp2_ms).toFixed(1) + 'ms') : '';
 					const ud = Number(pt.udp_ms) > 0 ? (' • UDP ' + Number(pt.udp_ms).toFixed(1) + 'ms') : '';
 					const availPart = isAgg ? (' • ' + _t('%s% online').replace('%s', Math.max(0, 100 - loss).toFixed(loss > 0 && loss < 1 ? 2 : 1))) : (' • ' + pt.code);
 					const drpPart = drp > 0 ? (scnt > 1 ? (' (' + drp + 's/' + scnt + 's)') : (' ' + _t('(%ss perdidos)').replace('%s', drp))) : '';
-					inspectEl.textContent = (pt.label || '—') + availPart + ' • 1.1.1.1 ' + Number(pt.icmp_ms || 0).toFixed(1) + 'ms' + i2 + ud +
+					inspectEl.textContent = (pt.label || '—') + availPart + ' • ' + _cP1 + ' ' + Number(pt.icmp_ms || 0).toFixed(1) + 'ms' + i2 + ud +
 						' • ' + _t('Jitter %sms • Perda %s%').replace('%s', Number(pt.jitter_ms || 0).toFixed(1)).replace('%s', loss.toFixed(1)) + drpPart;
 				}
 			}
@@ -1427,6 +1439,7 @@ const netwatchMethods = {
 		const self = this;
 		if (running && !this._netwatchLiveTimer) {
 			this._netwatchLiveTimer = window.setInterval(function() {
+				if (typeof document !== 'undefined' && document.hidden) return;
 				const card = document.getElementById('ex-netwatch-section');
 				if (!card || !document.body.contains(card) || !self._netwatchLastStatus || !self._netwatchLastStatus.running) {
 					window.clearInterval(self._netwatchLiveTimer);
@@ -1498,7 +1511,7 @@ const netwatchMethods = {
 			banner.className = 'ex-netwatch-verdict is-' + vMeta.cls;
 			const remStr = (running && Number(statusObj.remaining_sec) > 0) ? (' • ' + _t('Resta %s').replace('%s', this._netwatchFmtSec(statusObj.remaining_sec))) : '';
 			const wanTraffic = (verdict.wan_rx_mbps !== undefined) ? (' • WAN: ↓' + Number(verdict.wan_rx_mbps || 0).toFixed(1) + ' / ↑' + Number(verdict.wan_tx_mbps || 0).toFixed(1) + ' Mbps') : '';
-			const traceText = (verdict.trace_hint && verdict.code && verdict.code !== 'HEALTHY' && verdict.code !== 'IDLE') ? (' • ' + verdict.trace_hint) : '';
+			const traceText = (verdict.trace_hint && verdict.code && verdict.code !== 'HEALTHY' && verdict.code !== 'IDLE') ? (' • ' + _t(verdict.trace_hint)) : '';
 			banner.replaceChildren(
 				E('div', { class: 'ex-netwatch-verdict-main' }, [
 					E('span', { class: 'ex-netwatch-verdict-icon' }, [vMeta.icon]),
@@ -1529,6 +1542,7 @@ const netwatchMethods = {
 		const modeSel = document.getElementById('ex-netwatch-mode-sel');
 		const durInput = document.getElementById('ex-netwatch-duration-input');
 		const probeModeSel = document.getElementById('ex-netwatch-probemode-sel');
+		const wanSel = document.getElementById('ex-netwatch-wan-sel');
 		if (modeSel && document.activeElement !== modeSel && statusObj.mode) modeSel.value = statusObj.mode;
 		if (durInput && document.activeElement !== durInput && statusObj.duration_value) {
 			durInput.value = String(statusObj.duration_value);
@@ -1537,6 +1551,28 @@ const netwatchMethods = {
 		if (probeModeSel && document.activeElement !== probeModeSel && statusObj.probe_mode) {
 			probeModeSel.value = statusObj.probe_mode;
 		}
+		if (wanSel && document.activeElement !== wanSel && statusObj.wan_iface) {
+			const wVal = String(statusObj.wan_iface);
+			const opts = wanSel.options || wanSel.children || [];
+			let hasOpt = false;
+			for (let oi = 0; oi < opts.length; oi++) {
+				const ov = opts[oi] && (opts[oi].value !== undefined ? opts[oi].value : (opts[oi].attrs && opts[oi].attrs.value));
+				if (ov === wVal) { hasOpt = true; break; }
+			}
+			if (!hasOpt && typeof wanSel.appendChild === 'function') {
+				wanSel.appendChild(E('option', { value: wVal }, [wVal.toUpperCase()]));
+			}
+			wanSel.value = wVal;
+		}
+
+		// Sync chart legend labels with configured targets (NW-11)
+		const parsedCfgTargets = this._netwatchParseTargets(statusObj.targets_raw);
+		const legP1 = document.getElementById('ex-netwatch-leg-p1');
+		const legP2 = document.getElementById('ex-netwatch-leg-p2');
+		const legUdp = document.getElementById('ex-netwatch-leg-udp');
+		if (legP1) legP1.textContent = '━━ ' + ((parsedCfgTargets[0] && parsedCfgTargets[0].host) || '1.1.1.1') + ' ICMP';
+		if (legP2) legP2.textContent = '━━ ' + ((parsedCfgTargets[1] && parsedCfgTargets[1].host) || '8.8.8.8') + ' ICMP';
+		if (legUdp) legUdp.textContent = '╌╌ UDP (:' + ((parsedCfgTargets[0] && parsedCfgTargets[0].port) || 53) + ')';
 
 		// Render targets table
 		const tbody = document.getElementById('ex-netwatch-targets-tbody');
@@ -1682,7 +1718,7 @@ const netwatchMethods = {
 						E('td', { class: 'td' }, [ev.wan_mbps || '—']),
 						E('td', { class: 'td' }, [
 							E('span', {}, [ev.summary ? _t(ev.summary) : '—']),
-							ev.trace_hint ? E('small', { class: 'ex-muted', style: 'display:block;' }, [ev.trace_hint]) : ''
+							ev.trace_hint ? E('small', { class: 'ex-muted', style: 'display:block;' }, [_t(ev.trace_hint)]) : ''
 						])
 					]);
 				}, this)));
@@ -1727,7 +1763,7 @@ const netwatchMethods = {
 		if (btn) btn.disabled = true;
 		if (running) {
 			return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-stop']).then(function(r) {
-				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao parar monitoramento'));
+				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao parar monitoramento'));
 				let st = null;
 				try { st = JSON.parse(r.stdout || ''); } catch(e) {}
 				if (st && typeof st === 'object' && Object.keys(st).length > 0) {
@@ -1735,7 +1771,7 @@ const netwatchMethods = {
 				}
 				ui.addNotification(null, E('p', {}, [_t('Monitoramento de estabilidade pausado. Histórico e incidentes preservados.')]), 'info');
 			}).catch(function(e) {
-				ui.addNotification(null, E('p', {}, [_t('Erro ao parar monitoramento: %s').replace('%s', (e && e.message) ? e.message : String(e))]), 'danger');
+				ui.addNotification(null, E('p', {}, [_t('Erro ao parar monitoramento: %s').replace('%s', _t((e && e.message) ? e.message : String(e)))]), 'danger');
 			}).finally(function() { if (btn) btn.disabled = false; });
 		}
 		const modeEl = document.getElementById('ex-netwatch-mode-sel');
@@ -1743,11 +1779,16 @@ const netwatchMethods = {
 		const pModeEl = document.getElementById('ex-netwatch-probemode-sel');
 		const wanEl = document.getElementById('ex-netwatch-wan-sel');
 		const mode = (modeEl && modeEl.value) || 'continuous';
-		const dur = (durEl && durEl.value) ? String(Math.max(1, parseInt(durEl.value, 10) || 60)) : '60';
+		const rawDur = (durEl && durEl.value) ? parseInt(durEl.value, 10) : 60;
+		let durNum = isNaN(rawDur) ? 60 : rawDur;
+		if (mode === 'hours') durNum = Math.min(720, Math.max(1, durNum));
+		else if (mode === 'seconds') durNum = Math.min(604800, Math.max(5, durNum));
+		else durNum = Math.min(604800, Math.max(1, durNum));
+		const dur = String(durNum);
 		const wanIf = (wanEl && wanEl.value) || 'auto';
 		const pMode = (pModeEl && pModeEl.value) || 'both';
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-start', mode, dur, '1', wanIf, pMode]).then(function(r) {
-			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao iniciar monitoramento'));
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao iniciar monitoramento'));
 			let st = null;
 			try { st = JSON.parse(r.stdout || ''); } catch(e) {}
 			if (st && typeof st === 'object' && Object.keys(st).length > 0) {
@@ -1756,14 +1797,14 @@ const netwatchMethods = {
 			self.refreshNetwatchSummary(self.currentData, true);
 			ui.addNotification(null, E('p', {}, [_t('Monitoramento contínuo 1s iniciado com sucesso!')]), 'info');
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [_t('Erro ao iniciar monitoramento: %s').replace('%s', (e && e.message) ? e.message : String(e))]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Erro ao iniciar monitoramento: %s').replace('%s', _t((e && e.message) ? e.message : String(e)))]), 'danger');
 		}).finally(function() { if (btn) btn.disabled = false; });
 	},
 	_netwatchProbeOnce: function(btn) {
 		const self = this;
 		if (btn) { btn.disabled = true; btn.textContent = _t('Sondando…'); }
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-probe-once']).then(function(r) {
-			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha na sonda imediata'));
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha na sonda imediata'));
 			let st = null;
 			try { st = JSON.parse(r.stdout || ''); } catch(e) {}
 			if (st && typeof st === 'object' && Object.keys(st).length > 0) {
@@ -1771,7 +1812,7 @@ const netwatchMethods = {
 			}
 			return self.refreshNetwatchSummary(self.currentData, true);
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [_t('Falha na sonda imediata: %s').replace('%s', (e && e.message) ? e.message : String(e))]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Falha na sonda imediata: %s').replace('%s', _t((e && e.message) ? e.message : String(e)))]), 'danger');
 		}).finally(function() {
 			if (btn) { btn.disabled = false; btn.textContent = _t('⚡ Sondar Agora (1x)'); }
 		});
@@ -2195,7 +2236,10 @@ const netwatchMethods = {
 		});
 
 		// --- Sheet 3: Série Temporal (cronológica, pronta para gráfico) ---
-		const tsHeaders = [_t('Data/Hora'), _t('Estado'), 'Ping 1.1.1.1', 'Ping 8.8.8.8', 'Ping UDP', _t('Jitter'), _t('Perda')];
+		const xlsxTargets = self._netwatchParseTargets(st.targets_raw);
+		const xlsxP1 = (xlsxTargets[0] && xlsxTargets[0].host) || '1.1.1.1';
+		const xlsxP2 = (xlsxTargets[1] && xlsxTargets[1].host) || '8.8.8.8';
+		const tsHeaders = [_t('Data/Hora'), _t('Estado'), 'Ping ' + xlsxP1, 'Ping ' + xlsxP2, 'Ping UDP', _t('Jitter'), _t('Perda')];
 		const tsRowsXml = [
 			'<row r="1" ht="26" customHeight="1">' + tsHeaders.map(function(h, idx) { return cellStr(1, idx, h, 3); }).join('') + '</row>'
 		];
@@ -2346,6 +2390,7 @@ const netwatchMethods = {
 		const self = this;
 		if (btn) btn.disabled = true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-export']).then(function(r) {
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Sem dados coletados para exportar.'));
 			const csv = r.stdout || '';
 			if (!csv) throw new Error(_t('Sem dados coletados para exportar.'));
 			const urlApi = window.URL || window.webkitURL;
@@ -2369,7 +2414,7 @@ const netwatchMethods = {
 			}, 1000);
 			ui.addNotification(null, E('p', {}, [_t('Planilha Excel (.xlsx) de quedas e latência baixada com sucesso!')]), 'info');
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [_t('Falha ao exportar planilha: %s').replace('%s', e.message || e)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Falha ao exportar planilha: %s').replace('%s', _t(e.message || e))]), 'danger');
 		}).finally(function() { if (btn) btn.disabled = false; });
 	},
 	openNetwatchConfigModal: function() {
@@ -2482,14 +2527,14 @@ const netwatchMethods = {
 					'on_drop_traceroute=' + (onDropTr ? '1' : '0'),
 					'storage_policy=' + storagePolicy
 				]).then(function(r) {
-					if (r.code) throw new Error(r.stderr || _t('Parâmetros inválidos'));
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Parâmetros inválidos'));
 					let nextSt = {};
 					try { nextSt = JSON.parse(r.stdout || '{}'); } catch(e) {}
 					self._netwatchRenderDashboardState(nextSt, null);
 					ui.hideModal();
 					ui.addNotification(null, E('p', {}, [_t('Parâmetros e endereços do monitor salvos com sucesso!')]), 'info');
 				}).catch(function(e) {
-					ui.addNotification(null, E('p', {}, [_t('Erro ao salvar: %s').replace('%s', e.message || e)]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t('Erro ao salvar: %s').replace('%s', _t(e.message || e))]), 'danger');
 				}).finally(function() {
 					saveBtn.disabled = false;
 					saveBtn.textContent = _t('Salvar Configurações');
@@ -2594,8 +2639,8 @@ const netwatchMethods = {
 			id: 'ex-netwatch-duration-input',
 			class: 'cbi-input-text',
 			type: 'number',
-			min: '1',
-			max: '86400',
+			min: initialMode === 'hours' ? '1' : '5',
+			max: initialMode === 'hours' ? '720' : '604800',
 			value: String(initialDur),
 			'aria-label': _t('Valor da duração'),
 			style: (initialMode === 'continuous' ? 'display:none;' : '') + 'width:84px;'
@@ -2603,8 +2648,15 @@ const netwatchMethods = {
 
 		modeSel.addEventListener('change', function() {
 			durInput.style.display = (modeSel.value === 'continuous') ? 'none' : '';
-			if (modeSel.value === 'hours' && Number(durInput.value) > 24) durInput.value = '6';
-			if (modeSel.value === 'seconds' && Number(durInput.value) < 10) durInput.value = '60';
+			if (modeSel.value === 'hours') {
+				durInput.min = '1';
+				durInput.max = '720';
+				if (Number(durInput.value) > 720 || Number(durInput.value) < 1) durInput.value = '6';
+			} else if (modeSel.value === 'seconds') {
+				durInput.min = '5';
+				durInput.max = '604800';
+				if (Number(durInput.value) < 5) durInput.value = '60';
+			}
 		});
 
 		const precisionPill = E('span', {
@@ -2622,7 +2674,7 @@ const netwatchMethods = {
 			const val = probeModeSel.value;
 			probeModeSel.disabled = true;
 			fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-config-set', 'probe_mode=' + val]).then(function(r) {
-				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao alterar modo de sonda'));
+				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao alterar modo de sonda'));
 				currentProbeMode = val;
 				let nextSt = null;
 				try { nextSt = JSON.parse(r.stdout || ''); } catch(e) {}
@@ -2641,8 +2693,30 @@ const netwatchMethods = {
 		const wanOpts = [E('option', { value: 'auto' }, [_t('WAN Automática')])].concat(activeWans.map(function(w) {
 			return E('option', { value: w.iface }, [w.label || w.iface.toUpperCase()]);
 		}));
+		if (initialWan && initialWan !== 'auto' && !activeWans.some(function(w) { return w.iface === initialWan; })) {
+			wanOpts.push(E('option', { value: initialWan }, [initialWan.toUpperCase()]));
+		}
 		const wanSel = E('select', { id: 'ex-netwatch-wan-sel', class: 'cbi-input-select', 'aria-label': _t('Interface WAN testada') }, wanOpts);
 		wanSel.value = initialWan;
+		let currentWanIface = initialWan;
+		wanSel.addEventListener('change', function() {
+			const val = wanSel.value || 'auto';
+			wanSel.disabled = true;
+			fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-config-set', 'wan_iface=' + val]).then(function(r) {
+				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Parâmetros inválidos'));
+				currentWanIface = val;
+				let nextSt = null;
+				try { nextSt = JSON.parse(r.stdout || ''); } catch(e) {}
+				if (nextSt && typeof nextSt === 'object' && Object.keys(nextSt).length > 0) {
+					self._netwatchRenderDashboardState(nextSt, null);
+				}
+			}).catch(function(e) {
+				wanSel.value = currentWanIface;
+				ui.addNotification(null, E('p', {}, [(e && e.message) ? e.message : String(e)]), 'danger');
+			}).finally(function() {
+				wanSel.disabled = false;
+			});
+		});
 
 		const toggleBtn = E('button', {
 			id: 'ex-netwatch-toggle-btn',
@@ -2675,7 +2749,8 @@ const netwatchMethods = {
 			E('option', { value: '15m' }, [_t('Últimos 15 min')]),
 			E('option', { value: '1h' }, [_t('Última 1 hora')]),
 			E('option', { value: '6h' }, [_t('Últimas 6 horas')]),
-			E('option', { value: '24h' }, [_t('Últimas 24 horas')])
+			E('option', { value: '24h' }, [_t('Últimas 24 horas')]),
+			E('option', { value: '7d' }, [_t('Últimos 7 dias')])
 		]);
 		winSelect.value = this._netwatchWindow;
 		winSelect.addEventListener('change', function() {
@@ -2700,7 +2775,7 @@ const netwatchMethods = {
 			click: function() {
 				clearBtn.disabled = true;
 				return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-clear']).then(function(r) {
-					if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao limpar histórico do monitor'));
+					if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao limpar histórico do monitor'));
 					let st = null;
 					try { st = JSON.parse(r.stdout || ''); } catch(e) {}
 					if (st && typeof st === 'object' && Object.keys(st).length > 0) {
@@ -2763,9 +2838,9 @@ const netwatchMethods = {
 					E('div', { id: 'ex-netwatch-timeline-wrap', class: 'ex-netwatch-timeline-wrap' }, []),
 					E('div', { id: 'ex-netwatch-chart-wrap', class: 'ex-netwatch-chart-wrap' }, []),
 					E('div', { class: 'ex-netwatch-legend' }, [
-						E('span', { style: 'color:#38bdf8;' }, ['━━ 1.1.1.1 ICMP']),
-						E('span', { style: 'color:#34d399;' }, ['━━ 8.8.8.8 ICMP']),
-						E('span', { style: 'color:#a855f7;' }, ['╌╌ UDP (:53)']),
+						E('span', { id: 'ex-netwatch-leg-p1', style: 'color:#38bdf8;' }, ['━━ 1.1.1.1 ICMP']),
+						E('span', { id: 'ex-netwatch-leg-p2', style: 'color:#34d399;' }, ['━━ 8.8.8.8 ICMP']),
+						E('span', { id: 'ex-netwatch-leg-udp', style: 'color:#a855f7;' }, ['╌╌ UDP (:53)']),
 						E('span', { style: 'color:#f59e0b;' }, [_t('● Ritmo Δt (ciclo)')]),
 						E('span', { style: 'color:#fbbf24;' }, [_t('▮ Perdas: Âmbar <3% • Laranja 3–15% • Vermelho ≥15%')])
 					])

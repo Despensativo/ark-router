@@ -36,7 +36,16 @@ function loadDashboardLanguage(lang) {
 	lang = normalizeArkLanguage(lang);
 	dashboardLanguage = lang;
 	if (typeof window !== 'undefined') window.dashboardLanguage = lang;
-	if (lang === 'pt-br') return Promise.resolve();
+	if (lang === 'pt-br') {
+		if (typeof translationObserver !== 'undefined' && translationObserver && typeof translationObserver.disconnect === 'function') {
+			translationObserver.disconnect();
+			translationObserver = null;
+		}
+		if (typeof restoreOriginalTree === 'function' && typeof document !== 'undefined' && document.body) {
+			restoreOriginalTree(document.body);
+		}
+		return Promise.resolve();
+	}
 	if (lang === 'en' && typeof window !== 'undefined' && window.ARK_I18N_EN && Object.keys(window.ARK_I18N_EN).length > 0) {
 		Object.assign(EN, window.ARK_I18N_EN);
 		_applyLoadedLanguageDom('en');
@@ -56,7 +65,7 @@ function loadDashboardLanguage(lang) {
 		}
 		const s = document.createElement('script');
 		s.type = 'text/javascript';
-		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' ? (window.ARK_BUILD_VERSION || '2.2.37') : '2.2.31'));
+		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' ? (window.ARK_BUILD_VERSION || '2.2.38') : '2.2.31'));
 		s.src = L.resource('view/equipe-dashboard/i18n.' + targetLang + '.js') + '?v=' + ver;
 		s.onload = function() {
 			delete _arkI18nInflight[targetLang];
@@ -84,7 +93,7 @@ if (typeof window !== 'undefined') {
 	window.loadDashboardLanguage = loadDashboardLanguage;
 	window._t = _t;
 	window.setClientLanguage = function(lang) {
-		dashboardLanguage = lang || 'pt-br';
+		dashboardLanguage = normalizeArkLanguage(lang || 'pt-br');
 		window.dashboardLanguage = dashboardLanguage;
 		return loadDashboardLanguage(dashboardLanguage);
 	};

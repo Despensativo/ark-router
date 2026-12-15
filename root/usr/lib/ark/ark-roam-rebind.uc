@@ -1,5 +1,5 @@
 #!/usr/bin/ucode
-// /usr/lib/ark/ark-roam-rebind.uc — ARK Router Unified Roaming Zombie Purge & 2.4G IoT Rebind Daemon
+// /usr/lib/ark/ark-roam-rebind.uc — ARK Router Unified Roaming Zombie Purge, 2.4G IoT Rebind & 5/6G Sticky Safety Net
 // RAM-only state in /tmp/ark-roam-rebind/ (zero flash writes, zero steady-state forks).
 
 let fs = require("fs");
@@ -9,14 +9,19 @@ let ubus = req("ubus"), uloop = req("uloop"), uci = req("uci"), rtnl = req("rtnl
 const C = {
 	tick_ms: 3000, settle: 25, peer_cd: 600, sweep_cap: 20, quar_ttl: 86400, cd_ttl: 900,
 	ver_min: 8, ver_abs: 45, ver_max: 180, bps: 25600, pps: 30, awake_ms: 15000,
-	z_inact: 3000, z_conn: 5, cold_up: 360
+	z_inact: 3000, z_conn: 5, cold_up: 360,
+	s56_hits: 3, s56_btm_wait: 3, s56_btm_stale: 18, s56_ban_time: 5000, s56_btm_timer: 100,
+	voip_pps: 30, voip_const_pps: 15, voip_max_pkt: 350, voip_inact_ms: 500
+};
+const S56_PROF = {
+	residential: { local_max: -82, peer_min: -72, min_delta: 10 },
+	dense: { local_max: -78, peer_min: -70, min_delta: 8 }
 };
 const ARK_ROOT = replace(getenv("ARK_ROOT") || "", /\/+$/, "");
 const MOCK_PATH = getenv("ARK_REBIND_MOCK_JSON") || "";
 const MY_PID = int(split(fs.readfile("/proc/self/stat") || "0", " ")[0]) || 1;
-let STATE_DIR = getenv("ARK_REBIND_STATE_DIR") || "/tmp/ark-roam-rebind";
-
 function rpath(p) { return ARK_ROOT ? (ARK_ROOT + p) : p; }
+let STATE_DIR = getenv("ARK_REBIND_STATE_DIR") || rpath("/tmp/ark-roam-rebind");
 function to_i(v, d) {
 	if (type(v) == "int") return v;
 	if (type(v) == "double") return int(v);
@@ -58,14 +63,14 @@ function is_qsdk(m) {
 		fs.stat(rpath("/usr/sbin/qca-hostapd")) || fs.stat(rpath("/var/run/hostapd-wifi0"))) return true;
 	return index(fs.readfile(rpath("/etc/config/wireless")) || "", "qcawificfg80211") >= 0;
 }
-function has_mut_lock(m) { return (m && m.mutation_lock !== null) ? !!m.mutation_lock : !!fs.stat(rpath("/var/lock/ark_mutation.lock")); }
+function has_mut_lock(m) { return (m && m.mutation_lock !== null) ? !!m.mutation_lock : !!(fs.stat(rpath("/tmp/ark_mutation.lock")) || fs.stat(rpath("/var/lock/ark_mutation.lock"))); }
 function has_usteer_bin() {
 	return !!(fs.stat(rpath("/sbin/usteerd")) || fs.stat(rpath("/usr/sbin/usteerd")) || fs.stat(rpath("/usr/sbin/usteer")) || fs.stat(rpath("/etc/init.d/usteer")));
 }
 
 // ---- Runtime & Mock-Aware Providers ----
-let ub_conn = null, mock_actions = [], btm_cache = {}, traffic_prev = {}, scen_a_hits = {};
-let manual_sweep = null, usteer_miss = 0, state_dirty = false, shutting_down = false, tick_timer = null;
+let ub_conn = null, mock_actions = [], btm_cache = {}, traffic_prev = {}, scen_a_hits = {}, sticky56_hits = {};
+let manual_sweep = null, usteer_miss = 0, state_dirty = false, shutting_down = false, tick_timer = null, last_profile = "residential";
 
 function ub_reconn() {
 	if (ub_conn) { try { ub_conn.disconnect(); } catch (e) {} ub_conn = null; }
@@ -81,6 +86,15 @@ function ub_call(obj, method, params, m) {
 			if (method == "get_clients") return (m.hostapd && m.hostapd[dev]) ? m.hostapd[dev] : null;
 			if (method == "del_client") {
 				push(mock_actions, { ts: m.now || time(), iface: dev, addr: params.addr, reason: params.reason, deauth: !!params.deauth, ban_time: params.ban_time });
+				return {};
+			}
+			if (method == "bss_transition_request") {
+				push(mock_actions, {
+					ts: m.now || time(), method: "bss_transition_request", iface: dev,
+					addr: params.addr, disassociation_imminent: !!params.disassociation_imminent,
+					abridged: !!params.abridged, disassociation_timer: params.disassociation_timer,
+					neighbors: params.neighbors || []
+				});
 				return {};
 			}
 		}
@@ -99,28 +113,33 @@ function ub_call(obj, method, params, m) {
 }
 
 function ap_has_btm(L_if, m) {
-	if (m && m.hostapd_btm && m.hostapd_btm[L_if] != null) return !!m.hostapd_btm[L_if];
+	if (m) return !!(m.hostapd_btm && m.hostapd_btm[L_if]);
 	if (btm_cache[L_if] != null) return btm_cache[L_if];
-	let ok = false;
-	if (!m && (ub_conn || ub_reconn())) {
+	let ok = false, got = false;
+	if (ub_conn || ub_reconn()) {
 		try {
 			let sig = ub_conn.list("hostapd." + L_if);
-			if (type(sig) == "array" && length(sig) > 0 && type(sig[0]) == "object")
-				ok = (sig[0].bss_transition_request != null) || !!(sig[0].bss_mgmt_enable && sig[0].bss_mgmt_enable.bss_transition != null);
+			let obj = (type(sig) == "array" && length(sig) > 0 && type(sig[0]) == "object") ? sig[0] : ((type(sig) == "object") ? sig : null);
+			if (obj) {
+				got = true;
+				ok = (obj.bss_transition_request != null);
+			}
 		} catch (e) {}
 	}
-	btm_cache[L_if] = ok;
+	if (got) btm_cache[L_if] = ok;
 	return ok;
 }
 
 function load_cfg(m) {
-	let cfg = { enabled: "1", ban_time: 6000, exclude: {}, uci_lm: null };
+	let cfg = { enabled: "1", ban_time: 6000, exclude: {}, uci_lm: null, roaming_profile: "residential" };
 	let src = (m && m.config) ? m.config : null;
+	let rsrc = (m && m.roaming) ? m.roaming : null;
 	if (!src && uci) {
 		try {
 			let cur = ARK_ROOT ? uci.cursor(rpath("/etc/config")) : uci.cursor();
 			if (cur) {
 				src = cur.get_all("equipe_dashboard", "wifi") || {};
+				if (!rsrc) rsrc = cur.get_all("equipe_dashboard", "roaming") || {};
 				cur.foreach("usteer", "usteer", (s) => { if (cfg.uci_lm == null && s.local_mode != null) cfg.uci_lm = "" + s.local_mode; });
 			}
 		} catch (e) {}
@@ -129,9 +148,13 @@ function load_cfg(m) {
 		if (src.iot_rebind_enabled != null) cfg.enabled = "" + src.iot_rebind_enabled;
 		if (src.iot_rebind_ban_time != null) cfg.ban_time = to_i(src.iot_rebind_ban_time, 6000);
 		if (src.local_mode != null) cfg.uci_lm = "" + src.local_mode;
-		let ex = (type(src.iot_rebind_exclude) == "string") ? split(src.iot_rebind_exclude, /[\s,]+/) : (src.iot_rebind_exclude || []);
+		if (src.roaming_profile != null) cfg.roaming_profile = "" + src.roaming_profile;
+		let ex = (type(src.iot_rebind_exclude) == "string") ? split(src.iot_rebind_exclude, /[[:space:],]+/) : (src.iot_rebind_exclude || []);
 		for (let mac in ex) if (valid_mac(mac)) cfg.exclude[lc(mac)] = true;
 	}
+	if (rsrc && rsrc.profile != null) cfg.roaming_profile = "" + rsrc.profile;
+	let rp = lc(trim("" + cfg.roaming_profile));
+	cfg.roaming_profile = (rp == "conservative" || rp == "residential" || rp == "dense") ? rp : "residential";
 	cfg.ban_time = (cfg.ban_time < 4000) ? 4000 : ((cfg.ban_time > 8000) ? 8000 : cfg.ban_time);
 	return cfg;
 }
@@ -244,12 +267,17 @@ function lazy_iw(L_if, mac, m) {
 	if ((x = match(txt, /connected time:\s+([0-9]+)\s*seconds/))) st.connected_time = to_i(x[1], 0);
 	if ((x = match(txt, /tx failed:\s+([0-9]+)/))) st.tx_failed = to_i(x[1], 0);
 	if ((x = match(txt, /tx packets:\s+([0-9]+)/))) st.tx_packets = to_i(x[1], 0);
-	if ((x = match(txt, /tx bitrate:\s+([0-9]+(?:\.[0-9]+)?)\s*MBit\/s/))) st.tx_rate_kbps = int((+x[1]) * 1000);
+	if ((x = match(txt, /tx bitrate:[[:space:]]+([0-9]+(\.[0-9]+)?)[[:space:]]*MBit\/s/))) st.tx_rate_kbps = int((+x[1]) * 1000);
 	return st;
 }
 
 // ---- RAM-Only State (keyed by boot_id) ----
-let state = { boot_id: "", boot_seeded: false, coldstart_done: false, peers: {}, quarantine: {}, cooldown: {}, verifying: {}, last_peer_sweep: {}, zombies_purged: 0, iot_rebinds: 0, recent_events: [] };
+let state = {
+	boot_id: "", boot_seeded: false, coldstart_done: false, peers: {}, quarantine: {}, cooldown: {},
+	verifying: {}, sticky56_pending: {}, last_peer_sweep: {},
+	zombies_purged: 0, iot_rebinds: 0, sticky56_rebinds: 0, sticky56_btm_sent: 0, sticky56_btm_success: 0,
+	recent_events: []
+};
 
 function log_ev(now, kind, detail) {
 	push(state.recent_events, { ts: now, kind: kind, detail: detail });
@@ -261,7 +289,7 @@ function load_state(bid) {
 	state.boot_id = bid;
 	let s = rjson(STATE_DIR + "/state.json");
 	if (s && s.boot_id == bid)
-		for (let k in ["boot_seeded", "coldstart_done", "peers", "quarantine", "cooldown", "verifying", "last_peer_sweep", "zombies_purged", "iot_rebinds", "recent_events"])
+		for (let k in ["boot_seeded", "coldstart_done", "peers", "quarantine", "cooldown", "verifying", "sticky56_pending", "last_peer_sweep", "zombies_purged", "iot_rebinds", "sticky56_rebinds", "sticky56_btm_sent", "sticky56_btm_success", "recent_events"])
 			if (s[k] != null) state[k] = s[k];
 	if (fs.stat(STATE_DIR + "/coldstart_done")) state.coldstart_done = true;
 }
@@ -273,14 +301,112 @@ function status_obj(now, run, en, lm, st, rsn) {
 	for (let ip, p in state.peers) ps[ip] = { state: p.state, id: p.id || "", last_seen: p.last_seen || 0 };
 	return {
 		supported: true, running: run, enabled: en, local_mode: lm, state: st, reason: rsn || "",
+		roaming_profile: last_profile,
 		pid: MY_PID, ts: now, boot_id: state.boot_id, coldstart_done: !!state.coldstart_done,
 		peers_count: length(keys(state.peers)), peers: ps,
 		zombies_purged: state.zombies_purged || 0, iot_rebinds: state.iot_rebinds || 0,
+		sticky56_rebinds: state.sticky56_rebinds || 0, sticky56_btm_sent: state.sticky56_btm_sent || 0,
+		sticky56_btm_success: state.sticky56_btm_success || 0,
+		sticky56_pending_count: length(keys(state.sticky56_pending || {})),
 		quarantined_count: length(keys(state.quarantine)), cooldown_count: length(keys(state.cooldown)),
 		verifying_count: length(keys(state.verifying)), quarantined: state.quarantine, recent_events: state.recent_events
 	};
 }
 function write_status(now, run, en, lm, st, rsn) { awrite(STATE_DIR + "/status.json", sprintf("%J\n", status_obj(now, run, en, lm, st, rsn)), 0o600); }
+
+function freq_to_ch(fq) {
+	if (fq == 2484) return 14;
+	if (fq >= 2412 && fq <= 2472) return int((fq - 2407) / 5);
+	if (fq >= 5180 && fq <= 5900) return int((fq - 5000) / 5);
+	if (fq >= 5955 && fq <= 7115) return int((fq - 5950) / 5);
+	return 0;
+}
+
+function build_rrm_nr(rm) {
+	if (!rm) return null;
+	if (type(rm.rrm_nr) == "array" && length(rm.rrm_nr) >= 3 && type(rm.rrm_nr[2]) == "string" && match(rm.rrm_nr[2], /^[0-9a-fA-F]{26,}$/))
+		return lc(rm.rrm_nr[2]);
+	if (type(rm.rrm_nr) == "string" && match(rm.rrm_nr, /^[0-9a-fA-F]{26,}$/))
+		return lc(rm.rrm_nr);
+	if (!valid_mac(rm.bssid)) return null;
+	let bhex = replace(lc(rm.bssid), /:/g, "");
+	let fq = to_i(rm.freq, 0);
+	let ch = to_i(rm.channel, 0) || freq_to_ch(fq);
+	let oc = to_i(rm.op_class, 0);
+	if (oc <= 0) {
+		if (fq >= 5925) oc = 131;
+		else if (fq >= 5745) oc = 124;
+		else if (fq >= 5500) oc = 121;
+		else if (fq >= 5260) oc = 118;
+		else if (fq >= 5000) oc = 115;
+		else oc = 81;
+	}
+	let phy = (fq >= 5925) ? 14 : ((fq >= 5000) ? 9 : 7);
+	return sprintf("%s8f000000%02x%02x%02x", bhex, oc & 255, ch & 255, phy & 255);
+}
+
+function client_has_btm(hcs, conn_if, mac) {
+	let ext = hcs && hcs.extended_capabilities;
+	if (type(ext) == "array" && length(ext) >= 3 && ((to_i(ext[2], 0) & 8) != 0)) return true;
+	if (hcs && hcs.bss_transition === true) return true;
+	return !!(conn_if && conn_if[mac] && conn_if[mac]["bss-transition-management"]);
+}
+
+function sample_traffic(ckey, now, hcs, nl) {
+	let cb = (hcs && hcs.bytes && (hcs.bytes.rx != null || hcs.bytes.tx != null))
+		? (to_i(hcs.bytes.rx, 0) + to_i(hcs.bytes.tx, 0))
+		: ((nl && (nl.rx_bytes != null || nl.tx_bytes != null)) ? (to_i(nl.rx_bytes, 0) + to_i(nl.tx_bytes, 0)) : 0);
+	let cp = (hcs && hcs.packets && (hcs.packets.rx != null || hcs.packets.tx != null))
+		? (to_i(hcs.packets.rx, 0) + to_i(hcs.packets.tx, 0))
+		: ((nl && (nl.rx_packets != null || nl.tx_packets != null)) ? (to_i(nl.rx_packets, 0) + to_i(nl.tx_packets, 0)) : 0);
+	let db = 0, dp = 0, bps = 0, pps = 0, avg_pkt = 0, tp = traffic_prev[ckey];
+	if (tp && now > tp.ts && cb >= tp.b && cp >= tp.p) {
+		let dt = now - tp.ts;
+		db = cb - tp.b; dp = cp - tp.p;
+		bps = db / dt; pps = dp / dt;
+		if (dp > 0) avg_pkt = db / dp;
+	}
+	traffic_prev[ckey] = { ts: now, b: cb, p: cp };
+	return { bps: bps, pps: pps, avg_pkt: avg_pkt, db: db, dp: dp };
+}
+
+function is_voip_burst(tr, inact) {
+	if (tr.dp <= 0) return false;
+	if (tr.pps >= C.voip_pps && tr.avg_pkt < C.voip_max_pkt) return true;
+	if (inact >= 0 && inact < C.voip_inact_ms && tr.pps >= C.voip_const_pps && tr.avg_pkt < C.voip_max_pkt) return true;
+	return false;
+}
+
+function peer_connected(gc, mac) {
+	let mnodes = gc[mac] || {};
+	for (let rk, rv in mnodes) {
+		if (substr(rk, 0, 8) != "hostapd." && rv && rv.connected === true) return true;
+	}
+	return false;
+}
+
+function best_sticky56_peer(mac, ssid, lrssi, thr, gc, ri) {
+	let best56 = null, mnodes = gc[mac] || {};
+	for (let rk, rv in mnodes) {
+		if (substr(rk, 0, 8) == "hostapd." || !rv || rv.signal == null) continue;
+		let rm = ri[rk], pip = split(rk, "#")[0];
+		if (!rm || rm.ssid != ssid || to_i(rm.freq, 0) < 5000) continue;
+		if (to_i(rm.max_assoc, 0) > 0 && to_i(rm.n_assoc, 0) >= to_i(rm.max_assoc, 0)) continue;
+		if (!state.peers[pip] || state.peers[pip].state == "ABSENT" || state.peers[pip].state == "SETTLING") continue;
+		let rs = to_i(rv.signal, -999);
+		if (rs < thr.peer_min || (rs - lrssi) < thr.min_delta) continue;
+		let cand = { rk: rk, rm: rm, rs: rs, ip: pip };
+		if (!best56 || rs > best56.rs) best56 = cand;
+	}
+	return best56;
+}
+
+function live_peer_ok(rk, ssid, ri) {
+	let rm = ri && ri[rk];
+	if (!rm || rm.ssid != ssid || to_i(rm.freq, 0) <= 0) return false;
+	let ma = to_i(rm.max_assoc, 0);
+	return (ma == 0 || to_i(rm.n_assoc, 0) < ma);
+}
 
 function peer_epoch(ip, rh, ri) {
 	let objs = rh[ip] ? [rh[ip]] : [], pfx = ip + "#";
@@ -325,6 +451,7 @@ function run_tick(now, m) {
 		fs.unlink(STATE_DIR + "/trigger.req"); manual_sweep = { active: true, started: now, kicks: 0, done: {}, samples: {} };
 	}
 	let cfg = load_cfg(m);
+	last_profile = cfg.roaming_profile;
 	if (has_mut_lock(m)) { write_status(now, true, cfg.enabled != "0", (cfg.uci_lm == "1") ? 1 : 0, "paused_mutation_lock", "mutation_lock"); return "ok"; }
 
 	let u_cfg = ub_call("usteer", "get_config", null, m), local_info = ub_call("usteer", "local_info", null, m);
@@ -381,7 +508,12 @@ function run_tick(now, m) {
 		if (substr(lk, 0, 8) == "hostapd." && lv && to_i(lv.freq, 0) > 0 && to_i(lv.freq, 0) < 3000 && lv.ssid) l2g[lv.ssid] = true;
 	let cur_p = {};
 	for (let ip, hv in remote_hosts) cur_p[ip] = { id: (hv && hv.id != null) ? ("" + hv.id) : "" };
-	for (let rk in remote_info) { let ip = split(rk, "#")[0]; if (ip && !cur_p[ip]) cur_p[ip] = { id: "" }; }
+	for (let rk, rv in remote_info) {
+		let ip = split(rk, "#")[0];
+		if (!ip) continue;
+		if (!cur_p[ip]) cur_p[ip] = { id: "" };
+		if (rv && to_i(rv.freq, 0) >= 5000) cur_p[ip].has56 = true;
+	}
 	for (let ip, cp in cur_p) { cp.epoch = peer_epoch(ip, remote_hosts, remote_info); cp.bss2g = peer_2g_bss(ip, remote_info, l2g); }
 
 	if (!state.boot_seeded) {
@@ -395,15 +527,21 @@ function run_tick(now, m) {
 	} else {
 		for (let ip, p in state.peers) {
 			let cp = cur_p[ip];
-			if (!cp || (length(p.bss2g || []) > 0 && length(cp.bss2g) == 0)) {
+			let lost2g = !!(cp && length(p.bss2g || []) > 0 && length(cp.bss2g) == 0);
+			if (!cp || (lost2g && !cp.has56)) {
 				if (p.state != "ABSENT") { p.state = "ABSENT"; p.down_since = now; p.sweep_reason = ""; p.sweep_done = {}; p.sweep_samples = {}; state_dirty = true; }
 				continue;
+			}
+			if (lost2g) {
+				p.down_since = now;
+				if (p.state == "SETTLING" || p.state == "SWEEPING") { p.state = "ONLINE"; p.sweep_reason = ""; p.sweep_done = {}; p.sweep_samples = {}; state_dirty = true; }
 			}
 			let reap = (p.state == "ABSENT"), id_c = (p.id != "" && cp.id != "" && p.id != cp.id);
 			let ep_c = (cp.epoch != "" && p.epoch != cp.epoch), bss_a = has_new_bss(p.bss2g, cp.bss2g);
 			p.last_seen = now; if (cp.id != "") p.id = cp.id; p.epoch = cp.epoch; p.bss2g = cp.bss2g;
 			if (reap || id_c || ep_c || bss_a) {
-				let od = (reap && p.down_since > 0) ? ((now - p.down_since > 0) ? (now - p.down_since) : 1) : 60;
+				let od = ((reap || bss_a) && p.down_since > 0) ? ((now - p.down_since > 0) ? (now - p.down_since) : 1) : 60;
+				p.down_since = 0;
 				let lsw = state.last_peer_sweep[ip] || 0;
 				if (lsw > 0 && (now - lsw) < C.peer_cd) { if (p.state != "SETTLING") p.state = "ONLINE"; }
 				else if (length(cp.bss2g) > 0) {
@@ -431,14 +569,22 @@ function run_tick(now, m) {
 		}
 	}
 
-	// Sub-module 2B: TTL Expiry, 2.4G Client Snapshot & Post-Kick Verification
+	// Sub-module 2B: TTL Expiry, Client Snapshot (2.4G + 5/6G) & Post-Kick Verification
 	for (let k, u in state.quarantine) if (u <= now) { delete state.quarantine[k]; state_dirty = true; }
 	for (let k, u in state.cooldown) if (u <= now) { delete state.cooldown[k]; state_dirty = true; }
-	let hc_map = {};
+	let ver_ifs = {};
+	for (let ckey, v in state.verifying) if (v && v.iface) ver_ifs[v.iface] = true;
+	let sp_map = state.sticky56_pending || {};
+	for (let ckey, p in sp_map) if (p && p.iface) ver_ifs[p.iface] = true;
+	let hc_map = {}, seen_sta = {};
 	for (let lk, lv in local_info) {
-		if (substr(lk, 0, 8) != "hostapd." || !lv || to_i(lv.freq, 0) <= 0 || to_i(lv.freq, 0) >= 3000) continue;
-		let L_if = substr(lk, 8), hc = ub_call(lk, "get_clients", null, m), nc = {};
-		if (hc && type(hc.clients) == "object") for (let cm, cv in hc.clients) nc[lc(cm)] = cv;
+		if (substr(lk, 0, 8) != "hostapd." || !lv) continue;
+		let fq = to_i(lv.freq, 0), L_if = substr(lk, 8);
+		let want_2g = (fq > 0 && fq < 3000);
+		let want_56 = (fq >= 5000 && (cfg.roaming_profile != "conservative" || ver_ifs[L_if]));
+		if (!want_2g && !want_56) continue;
+		let hc = ub_call(lk, "get_clients", null, m), nc = {};
+		if (hc && type(hc.clients) == "object") for (let cm, cv in hc.clients) { let ml = lc(cm); nc[ml] = cv; seen_sta[ml + "@" + L_if] = true; }
 		hc_map[L_if] = nc;
 		if (!nl_c[L_if]) nl_c[L_if] = query_nl_stas(L_if, m);
 	}
@@ -452,7 +598,7 @@ function run_tick(now, m) {
 	}
 
 	// Sub-module 2C: 8-Gate Legacy 2.4 GHz IoT Rebind
-	let kicked = false, sw_pend = {};
+	let kicked = false, sw_pend = {}, seen_2g = {};
 	for (let lk, lv in local_info) {
 		if (substr(lk, 0, 8) != "hostapd." || !lv || to_i(lv.freq, 0) <= 0 || to_i(lv.freq, 0) >= 3000) continue;
 		let L_if = substr(lk, 8), ssid = lv.ssid || "";
@@ -461,6 +607,7 @@ function run_tick(now, m) {
 		for (let mac, hcs in (hc_map[L_if] || {})) {
 			if (!valid_mac(mac) || dual_macs[mac]) continue;
 			let ckey = mac + "@" + L_if, nl = nl_c[L_if][mac] || null;
+			seen_2g[ckey] = true;
 			let cb = (hcs.bytes && hcs.bytes.rx != null) ? (to_i(hcs.bytes.rx, 0) + to_i(hcs.bytes.tx, 0)) : ((nl && nl.rx_bytes != null) ? (to_i(nl.rx_bytes, 0) + to_i(nl.tx_bytes, 0)) : 0);
 			let cp = (hcs.packets && hcs.packets.rx != null) ? (to_i(hcs.packets.rx, 0) + to_i(hcs.packets.tx, 0)) : ((nl && nl.rx_packets != null) ? (to_i(nl.rx_packets, 0) + to_i(nl.tx_packets, 0)) : 0);
 			let bps = 0, pps = 0, tp = traffic_prev[ckey];
@@ -471,7 +618,7 @@ function run_tick(now, m) {
 			let ext = hcs.extended_capabilities;
 			let has_btm = (type(ext) == "array" && length(ext) >= 3 && ((to_i(ext[2], 0) & 8) != 0)) || !!(conn_clients[lk] && conn_clients[lk][mac] && conn_clients[lk][mac]["bss-transition-management"]);
 			if (has_btm && ap_btm && (hcs.vht === true || hcs.he === true)) continue;
-			if (bps >= C.bps || pps >= C.pps) { scen_a_hits[ckey] = 0; continue; }
+			if (bps >= C.bps || pps >= C.pps) { delete scen_a_hits[ckey]; continue; }
 			let lrssi = (hcs.signal != null) ? to_i(hcs.signal, 0) : ((nl && nl.signal != null) ? to_i(nl.signal, 0) : 0);
 			if (lrssi >= 0) continue;
 
@@ -484,10 +631,14 @@ function run_tick(now, m) {
 				if (!state.peers[pip] || state.peers[pip].state != "ONLINE") continue;
 				let rs = to_i(rv.signal, -999); if (rs > best_r) best_r = rs;
 			}
-			if (best_r >= -68 && lrssi <= -74 && (best_r - lrssi) >= 12) {
+			let txp = (nl && nl.tx_packets) ? to_i(nl.tx_packets, 0) : ((hcs.packets && hcs.packets.tx) ? to_i(hcs.packets.tx, 0) : 0);
+			let txf = (nl && nl.tx_failed != null) ? to_i(nl.tx_failed, 0) : 0;
+			let sa_weak = (best_r >= -68 && lrssi <= -74 && (best_r - lrssi) >= 12);
+			let sa_fail = (best_r >= -55 && lrssi <= -66 && (best_r - lrssi) >= 20 && txp >= 50 && txf * 100 >= txp * 10);
+			if (sa_weak || sa_fail) {
 				scen_a_hits[ckey] = (scen_a_hits[ckey] || 0) + 1;
 				if (scen_a_hits[ckey] >= 3) mode = "Scenario-A";
-			} else scen_a_hits[ckey] = 0;
+			} else delete scen_a_hits[ckey];
 
 			let csec = (nl && nl.connected_time != null) ? to_i(nl.connected_time, -1) : ((conn_clients[lk] && conn_clients[lk][mac] && conn_clients[lk][mac].connected != null) ? int(to_i(conn_clients[lk][mac].connected, 0) / 1000) : -1);
 			if (!mode) {
@@ -497,8 +648,6 @@ function run_tick(now, m) {
 					let wk = false;
 					if (p.sweep_reason == "B-Reboot") wk = (lrssi <= -76 && csec >= 0 && csec <= (p.outage_dur + 120));
 					else if (p.sweep_reason == "B-ColdStart") {
-						let txp = (nl && nl.tx_packets) ? to_i(nl.tx_packets, 0) : ((hcs.packets && hcs.packets.tx) ? to_i(hcs.packets.tx, 0) : 0);
-						let txf = (nl && nl.tx_failed != null) ? to_i(nl.tx_failed, 0) : 0;
 						let rtx = (nl && nl.tx_rate_kbps > 0) ? nl.tx_rate_kbps : ((hcs.rate && hcs.rate.tx > 0) ? ((hcs.rate.tx > 100000) ? int(hcs.rate.tx / 100) : hcs.rate.tx) : 0);
 						wk = (lrssi <= -78) || (lrssi <= -76 && ((txp > 0 && txf * 100 > txp * 5) || (rtx > 0 && rtx <= 13000)));
 					}
@@ -529,7 +678,7 @@ function run_tick(now, m) {
 			ub_call("hostapd." + L_if, "del_client", { addr: mac, reason: 5, deauth: true, ban_time: cfg.ban_time }, m);
 			state.verifying[ckey] = { mac: mac, iface: L_if, kicked_at: now, mode: mode, local_rssi: lrssi };
 			state.iot_rebinds = (state.iot_rebinds || 0) + 1;
-			scen_a_hits[ckey] = 0; kicked = true;
+			delete scen_a_hits[ckey]; kicked = true;
 			if (tpeer == "__m__" && manual_sweep) { manual_sweep.kicks++; manual_sweep.done[ckey] = true; }
 			else if (tpeer && state.peers[tpeer]) { state.peers[tpeer].sweep_kicks++; state.peers[tpeer].sweep_done[ckey] = true; }
 			log_ev(now, "iot_rebind:" + mode, mac + "@" + L_if + " rssi=" + lrssi);
@@ -543,6 +692,115 @@ function run_tick(now, m) {
 	if (manual_sweep && manual_sweep.active && (manual_sweep.kicks >= C.sweep_cap || (now - manual_sweep.started) >= 120 || ((now - manual_sweep.started) >= 9 && !sw_pend["__m__"])))
 		manual_sweep = null;
 
+	// Sub-module 3: Peer-Verified 5/6 GHz Sticky Client Safety Net
+	let s56_thr = S56_PROF[cfg.roaming_profile] || null;
+	if (!s56_thr) {
+		if (length(keys(state.sticky56_pending || {})) > 0) { state.sticky56_pending = {}; state_dirty = true; }
+		sticky56_hits = {};
+	} else {
+		let pend_keys = keys(state.sticky56_pending || {});
+		for (let ckey in pend_keys) {
+			let pend = state.sticky56_pending[ckey];
+			if (!pend) continue;
+			let on_loc = !!(hc_map[pend.iface] && hc_map[pend.iface][pend.mac]);
+			if (!on_loc || peer_connected(gc, pend.mac)) {
+				delete state.sticky56_pending[ckey];
+				delete sticky56_hits[ckey];
+				state.sticky56_btm_success = (state.sticky56_btm_success || 0) + 1;
+				state.cooldown[ckey] = now + C.cd_ttl;
+				log_ev(now, "sticky56_btm_ok", ckey);
+				continue;
+			}
+			if ((now - pend.sent_at) >= C.s56_btm_stale) {
+				delete state.sticky56_pending[ckey];
+				state_dirty = true;
+			}
+		}
+
+		let seen_s56 = {};
+		for (let lk, lv in local_info) {
+			if (substr(lk, 0, 8) != "hostapd." || !lv || to_i(lv.freq, 0) < 5000) continue;
+			let L_if = substr(lk, 8), ssid = lv.ssid || "";
+			if (!ssid) continue;
+			let ap_btm = ap_has_btm(L_if, m);
+			let clients_if = hc_map[L_if] || {};
+			for (let mac, hcs in clients_if) {
+				if (!valid_mac(mac) || dual_macs[mac]) continue;
+				let ckey = mac + "@" + L_if;
+				seen_s56[ckey] = true;
+				let nl = (nl_c[L_if] && nl_c[L_if][mac]) ? nl_c[L_if][mac] : null;
+				let tr = sample_traffic(ckey, now, hcs, nl);
+				if (cfg.exclude[mac] || state.quarantine[ckey] || state.cooldown[ckey] || state.verifying[ckey]) {
+					sticky56_hits[ckey] = 0;
+					if (state.sticky56_pending[ckey]) { delete state.sticky56_pending[ckey]; state_dirty = true; }
+					continue;
+				}
+				let inact = (nl && nl.inactive_time != null) ? to_i(nl.inactive_time, -1) : ((hcs.inactive_time != null) ? to_i(hcs.inactive_time, -1) : -1);
+				if (inact < 0 && !m && tr.pps >= C.voip_const_pps && tr.avg_pkt < C.voip_max_pkt) {
+					let iw_st = lazy_iw(L_if, mac, m);
+					if (iw_st && iw_st.inactive_time != null) inact = to_i(iw_st.inactive_time, -1);
+				}
+				let voip = is_voip_burst(tr, inact);
+				let lrssi = (hcs.signal != null) ? to_i(hcs.signal, 0) : ((nl && nl.signal != null) ? to_i(nl.signal, 0) : ((gc[mac] && gc[mac][lk] && gc[mac][lk].signal != null) ? to_i(gc[mac][lk].signal, 0) : 0));
+				let chosen = (lrssi < 0 && lrssi < s56_thr.local_max) ? best_sticky56_peer(mac, ssid, lrssi, s56_thr, gc, remote_info) : null;
+
+				let pend = state.sticky56_pending[ckey];
+				if (pend) {
+					if (voip) {
+						delete state.sticky56_pending[ckey]; sticky56_hits[ckey] = 0; state_dirty = true;
+						continue;
+					}
+					if ((now - pend.sent_at) < C.s56_btm_wait) continue;
+					delete state.sticky56_pending[ckey]; state_dirty = true;
+					if (!chosen) { sticky56_hits[ckey] = 0; continue; }
+					let live_ri = m ? remote_info : (ub_call("usteer", "remote_info", null, null) || {});
+					if (!live_peer_ok(chosen.rk, ssid, live_ri)) { sticky56_hits[ckey] = 0; continue; }
+					ub_call("hostapd." + L_if, "del_client", { addr: mac, reason: 5, deauth: true, ban_time: C.s56_ban_time }, m);
+					state.verifying[ckey] = { mac: mac, iface: L_if, kicked_at: now, mode: "Sticky56", local_rssi: lrssi };
+					state.sticky56_rebinds = (state.sticky56_rebinds || 0) + 1;
+					sticky56_hits[ckey] = 0;
+					log_ev(now, "sticky56_rebind", mac + "@" + L_if + " rssi=" + lrssi + " peer=" + chosen.rs + " via=btm_fallback");
+					continue;
+				}
+
+				if (voip || !chosen) { sticky56_hits[ckey] = 0; continue; }
+				sticky56_hits[ckey] = (sticky56_hits[ckey] || 0) + 1;
+				if (sticky56_hits[ckey] < C.s56_hits) continue;
+
+				let live_ri = m ? remote_info : (ub_call("usteer", "remote_info", null, null) || {});
+				if (!live_peer_ok(chosen.rk, ssid, live_ri)) { sticky56_hits[ckey] = 0; continue; }
+
+				let c_btm = client_has_btm(hcs, conn_clients[lk], mac);
+				if (ap_btm && c_btm) {
+					let nr = build_rrm_nr(live_ri[chosen.rk] || chosen.rm);
+					let btm_p = { addr: mac, disassociation_imminent: true, abridged: true, disassociation_timer: C.s56_btm_timer };
+					if (nr) btm_p.neighbors = [ nr ];
+					ub_call("hostapd." + L_if, "bss_transition_request", btm_p, m);
+					state.sticky56_pending[ckey] = { mac: mac, iface: L_if, sent_at: now, target: chosen.rk, local_rssi: lrssi, peer_rssi: chosen.rs };
+					state.sticky56_btm_sent = (state.sticky56_btm_sent || 0) + 1;
+					sticky56_hits[ckey] = 0;
+					log_ev(now, "sticky56_btm", mac + "@" + L_if + " rssi=" + lrssi + " peer=" + chosen.rs);
+				} else {
+					ub_call("hostapd." + L_if, "del_client", { addr: mac, reason: 5, deauth: true, ban_time: C.s56_ban_time }, m);
+					state.verifying[ckey] = { mac: mac, iface: L_if, kicked_at: now, mode: "Sticky56", local_rssi: lrssi };
+					state.sticky56_rebinds = (state.sticky56_rebinds || 0) + 1;
+					sticky56_hits[ckey] = 0;
+					log_ev(now, "sticky56_rebind", mac + "@" + L_if + " rssi=" + lrssi + " peer=" + chosen.rs + " via=direct");
+				}
+			}
+		}
+		let hkeys = keys(sticky56_hits);
+		for (let ck in hkeys) if (!seen_s56[ck]) delete sticky56_hits[ck];
+	}
+
+	for (let ck in keys(traffic_prev)) {
+		let tp = traffic_prev[ck];
+		if (!tp || !seen_sta[ck] || (now - tp.ts) > 60) delete traffic_prev[ck];
+	}
+	for (let ck in keys(scen_a_hits)) {
+		if (!seen_2g[ck] || !scen_a_hits[ck]) delete scen_a_hits[ck];
+	}
+
 	save_state();
 	write_status(now, true, true, 0, "active", "");
 	return "ok";
@@ -552,10 +810,12 @@ function run_tick(now, m) {
 function cmd_status() {
 	if (is_qsdk(null)) { printf("%J\n", { supported: false, running: false, reason: "qsdk_unsupported" }); return 0; }
 	let cfg = load_cfg(null), en = (cfg.enabled != "0"), lm = (cfg.uci_lm == "1") ? 1 : 0;
+	last_profile = cfg.roaming_profile;
 	let st = rjson(STATE_DIR + "/status.json");
 	if (st) {
 		if (st.running && st.pid && !fs.stat("/proc/" + st.pid + "/stat")) st.running = false;
 		st.enabled = en;
+		st.roaming_profile = cfg.roaming_profile;
 		if (!st.running) {
 			st.local_mode = lm;
 			st.state = (lm == 1) ? "solo_idle" : (!en ? "disabled" : "stopped");
@@ -625,7 +885,7 @@ function cmd_daemon() {
 }
 
 function cmd_selftest() {
-	let prev = STATE_DIR; STATE_DIR = "/tmp/ark-roam-rebind-selftest." + MY_PID; ensure_dir(STATE_DIR);
+	let prev = STATE_DIR; STATE_DIR = rpath("/tmp/ark-roam-rebind-selftest." + MY_PID); ensure_dir(STATE_DIR);
 	let checks = [], sys = { "phy1-ap0": { master: "br-lan", ifindex: 12 }, "lan3": { master: "br-lan", ifindex: 5 } };
 	let li = { "hostapd.phy0-ap0": { ssid: "CASA_ARK", freq: 2412 }, "hostapd.phy1-ap0": { ssid: "Casa_5G", freq: 5180 } };
 	let rh = { "192.168.73.1": { id: -1394428793 } };
@@ -646,6 +906,30 @@ function cmd_selftest() {
 	push(checks, { name: "scenario_a_3ticks_ban6000", ok: length(mock_actions) == 1 && mock_actions[0].reason == 5 && mock_actions[0].ban_time == 6000 });
 	run_tick(1022, mk(1022, sgc, sh, [], snl));
 	push(checks, { name: "quarantine_24h_on_return", ok: state.quarantine["aa:bb:cc:11:22:33@phy0-ap0"] != null });
+	// Sub-module 3 selftest: isolated 5G protected + Firm BTM -> fallback del_client(5000)
+	mock_actions = [];
+	let mk56 = (t, gc, h, btm, prof) => ({ now: t, uptime: 500, boot_id: "st", qsdk: false, mutation_lock: false, config: { iot_rebind_enabled: "1", local_mode: "0" }, roaming: { profile: prof || "residential" }, usteer: { get_config: { local_mode: false }, local_info: li, remote_hosts: rh, remote_info: ri, get_clients: gc, connected_clients: {} }, hostapd: h, hostapd_btm: btm, sysfs: sys, fdb: [], nl80211: {} });
+	let iso5 = { "de:ad:be:ef:00:01": { "hostapd.phy1-ap0": { connected: true, signal: -85 } } };
+	let isoh = { "phy1-ap0": { clients: { "de:ad:be:ef:00:01": { signal: -85, extended_capabilities: [0, 0, 8], bytes: { rx: 10, tx: 10 }, packets: { rx: 1, tx: 1 } } } } };
+	for (let t in [1030, 1033, 1036]) run_tick(t, mk56(t, iso5, isoh, { "phy1-ap0": true }, "residential"));
+	push(checks, { name: "sticky56_isolated_protected", ok: length(mock_actions) == 0 });
+	mock_actions = [];
+	let st5 = { "de:ad:be:ef:00:02": { "hostapd.phy1-ap0": { connected: true, signal: -84 }, "192.168.73.1#hostapd.phy1-ap0": { connected: false, signal: -66 } } };
+	let sth = { "phy1-ap0": { clients: { "de:ad:be:ef:00:02": { signal: -84, extended_capabilities: [0, 0, 8], bytes: { rx: 10, tx: 10 }, packets: { rx: 1, tx: 1 } } } } };
+	for (let t in [1040, 1043, 1046]) run_tick(t, mk56(t, st5, sth, { "phy1-ap0": true }, "residential"));
+	let btm_ok = (length(mock_actions) == 1 && mock_actions[0].method == "bss_transition_request" && mock_actions[0].disassociation_imminent === true && mock_actions[0].disassociation_timer == 100 && length(mock_actions[0].neighbors) == 1);
+	run_tick(1049, mk56(1049, st5, sth, { "phy1-ap0": true }, "residential"));
+	let fb_ok = (length(mock_actions) == 2 && mock_actions[1].reason == 5 && mock_actions[1].ban_time == 5000);
+	push(checks, { name: "sticky56_btm_then_fallback", ok: btm_ok && fb_ok });
+	let prune_ok = (traffic_prev["de:ad:be:ef:00:01@phy1-ap0"] == null && traffic_prev["aa:bb:cc:11:22:33@phy0-ap0"] == null && length(keys(scen_a_hits)) == 0);
+	let ri_5only = { "192.168.73.1#hostapd.phy1-ap0": ri["192.168.73.1#hostapd.phy1-ap0"] };
+	let st5_only = { "de:ad:be:ef:00:09": { "hostapd.phy1-ap0": { connected: true, signal: -84 }, "192.168.73.1#hostapd.phy1-ap0": { connected: false, signal: -65 } } };
+	let sth_only = { "phy1-ap0": { clients: { "de:ad:be:ef:00:09": { signal: -84, extended_capabilities: [0, 0, 8], bytes: { rx: 10, tx: 10 }, packets: { rx: 1, tx: 1 } } } } };
+	let tk_5only = mk56(1200, st5_only, sth_only, { "phy1-ap0": true }, "residential");
+	tk_5only.usteer.remote_info = ri_5only;
+	run_tick(1200, tk_5only);
+	let p56_ok = (state.peers["192.168.73.1"].state == "ONLINE" && best_sticky56_peer("de:ad:be:ef:00:09", "Casa_5G", -84, S56_PROF.residential, st5_only, ri_5only) != null);
+	push(checks, { name: "heap_prune_and_56only_peer", ok: prune_ok && p56_ok });
 	let ok = true; for (let c in checks) if (!c.ok) ok = false;
 	for (let f in (fs.lsdir(STATE_DIR) || [])) fs.unlink(STATE_DIR + "/" + f);
 	fs.rmdir(STATE_DIR); STATE_DIR = prev;

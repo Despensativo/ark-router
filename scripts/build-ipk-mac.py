@@ -20,10 +20,10 @@ chmod +x /usr/sbin/equipe-traffic-history 2>/dev/null || true
 chmod +x /usr/sbin/ark-autowan-daemon 2>/dev/null || true
 chmod +x /usr/sbin/ark-port-ledd /usr/sbin/ark-rainbowd /usr/sbin/ark-* /usr/sbin/starlink-* 2>/dev/null || true
 chmod +x /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/ark-control 2>/dev/null || true
-chmod +x /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /lib/netifd/proto/*.sh 2>/dev/null || true
+chmod +x /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /etc/odhcp6c.user.d/* /lib/netifd/proto/*.sh 2>/dev/null || true
 chmod +x /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro /usr/libexec/ark-theme-led 2>/dev/null || true
 chmod 0600 /etc/config/starlink_telemetry 2>/dev/null || true
-chmod +x /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export 2>/dev/null || true
+chmod +x /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 chmod +x /etc/init.d/ark-* /etc/init.d/equipe-* /etc/init.d/starlink-* 2>/dev/null || true
 chmod +x /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* 2>/dev/null || true
 rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
@@ -57,9 +57,32 @@ rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
 [ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history restart >/dev/null 2>&1 || true
 [ -x /etc/init.d/ark-netwatch ] && /etc/init.d/ark-netwatch enable >/dev/null 2>&1 || true
-chmod 0755 /usr/lib/ark/roaming.sh /usr/lib/ark/ark-roam-rebind.uc /usr/sbin/ark-roam-rebind /etc/init.d/ark-roam-rebind 2>/dev/null || true
+chmod 0755 /usr/lib/ark/roaming.sh /usr/lib/ark/ark-roam-rebind.uc /usr/sbin/ark-roam-rebind /etc/init.d/ark-roam-rebind /usr/lib/ark/ark-rrmd.uc /usr/lib/ark/ark-rrmd-11k.uc /etc/init.d/ark-rrmd /www/cgi-bin/ark-cluster-api 2>/dev/null || true
+chmod 0644 /usr/lib/ark/modules/rrm.sh /usr/lib/ark/modules/rrm_adv.sh 2>/dev/null || true
 [ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind restart >/dev/null 2>&1 || true
+_rrm_rp="${ARK_ROOT:-}"
+if [ -x "${_rrm_rp}/etc/init.d/ark-rrmd" ] && command -v ucode >/dev/null 2>&1; then
+	_rrm_qca=0
+	if [ -f "${_rrm_rp}/usr/lib/ark/common.sh" ] && (. "${_rrm_rp}/usr/lib/ark/common.sh" >/dev/null 2>&1 && ark_has_qca_wifi); then
+		_rrm_qca=1
+	elif [ -d "${_rrm_rp}/sys/module/qca_nss_ecm" ] || [ -d "${_rrm_rp}/sys/kernel/debug/ecm" ] || [ -x "${_rrm_rp}/usr/sbin/cfg80211tool" ] || grep -q "qcawificfg80211" "${_rrm_rp}/etc/config/wireless" 2>/dev/null; then
+		_rrm_qca=1
+	fi
+	_rrm_mem_kb="$(awk '/MemTotal:/ {print $2; exit}' "${_rrm_rp}/proc/meminfo" 2>/dev/null || echo 0)"
+	case "$_rrm_mem_kb" in ''|*[!0-9]*) _rrm_mem_kb=0 ;; esac
+	if [ -n "$_rrm_rp" ]; then
+		_rrm_udis="$(uci -q -c "${_rrm_rp}/etc/config" get equipe_dashboard.rrm.user_disabled 2>/dev/null || echo 0)"
+		_rrm_en="$(uci -q -c "${_rrm_rp}/etc/config" get equipe_dashboard.rrm.enabled 2>/dev/null || echo 1)"
+	else
+		_rrm_udis="$(uci -q get equipe_dashboard.rrm.user_disabled 2>/dev/null || echo 0)"
+		_rrm_en="$(uci -q get equipe_dashboard.rrm.enabled 2>/dev/null || echo 1)"
+	fi
+	if [ "$_rrm_qca" -eq 0 ] && [ "$((_rrm_mem_kb / 1024))" -ge 192 ] && [ "$_rrm_udis" != "1" ] && [ "$_rrm_en" != "0" ]; then
+		"${_rrm_rp}/etc/init.d/ark-rrmd" enable >/dev/null 2>&1 || true
+		"${_rrm_rp}/etc/init.d/ark-rrmd" restart >/dev/null 2>&1 || true
+	fi
+fi
 [ -x /usr/sbin/equipe-dashboard-control ] && /usr/sbin/equipe-dashboard-control netwatch-status >/dev/null 2>&1 || true
 [ -x /usr/sbin/equipe-dashboard-control ] && /usr/sbin/equipe-dashboard-control feature-enforce-policies >/dev/null 2>&1 || true
 [ -x /usr/sbin/ark-doctor ] && (/usr/sbin/ark-doctor --auto </dev/null >/dev/null 2>&1 &) || true
@@ -110,7 +133,7 @@ PRERM_SCRIPT = """#!/bin/sh
 [ -n "${IPKG_INSTROOT}" ] && exit 0
 [ "${IPKG_NO_SCRIPT}" = "1" ] && exit 0
 case "${1:-}:${2:-}" in *upgrade*) exit 0 ;; esac
-for svc in ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch ark-roam-rebind; do
+for svc in ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch ark-roam-rebind ark-rrmd; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" stop >/dev/null 2>&1 || true
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable >/dev/null 2>&1 || true
 done
@@ -125,7 +148,13 @@ uci -q delete luci.themes.ARK 2>/dev/null || true
 uci -q commit luci 2>/dev/null || true
 uci -q delete firewall.ark_upnp_resync 2>/dev/null || true
 uci -q delete firewall.ark_fw3_resync 2>/dev/null || true
+uci -q delete firewall.ark_ksmbd_wan 2>/dev/null || true
+uci -q delete firewall.ark_ksmbd_guest 2>/dev/null || true
+uci -q delete firewall.ark_ksmbd_iot 2>/dev/null || true
+uci -q delete firewall.ark_starlink 2>/dev/null || true
 uci -q commit firewall 2>/dev/null || true
+rm -f /etc/ark/apply_starlink.sh /etc/ark/ark_starlink.nft /etc/msmtprc 2>/dev/null || true
+[ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
 exit 0
 """
 
@@ -145,8 +174,43 @@ CONFFILES_CONTENT = """/etc/config/equipe_dashboard
 /etc/config/starlink_telemetry
 """
 
-def build_ipk_variant(pkg_name, pkg_version, depends, description, is_full=False):
-    depends = augment_qos_dependencies(depends, "opkg")
+ALL_VARIANTS = ("luci-app-ark-router", "luci-app-ark-router-full", "luci-app-ark-router-ap")
+AP_SKIP_INIT_SERVICES = ("ark-zerotier-ram", "ark-firewall-guard", "ark-pppoe-early")
+
+
+def _make_preinst_script(is_full=False, is_ap=False):
+    fresh_min_kb = 1500 if is_ap else (35000 if is_full else 2500)
+    return f"""#!/bin/sh
+[ -n "${{IPKG_INSTROOT}}" ] && exit 0
+[ "${{IPKG_NO_SCRIPT}}" = "1" ] && exit 0
+_ark_rp="${{ARK_ROOT:-}}"
+avail="$(df -Pk /overlay 2>/dev/null | awk 'NR==2{{print $4; exit}}')"
+if [ -n "$avail" ] && [ "$avail" -gt 0 ]; then
+	if [ -f "${{_ark_rp}}/usr/share/ark-router/VERSION" ]; then
+		if [ "$avail" -lt 650 ]; then
+			echo "ARK Router (upgrade): Insufficient /overlay space (${{avail}} KB available, >= 650 KB required)." >&2
+			exit 1
+		fi
+	elif [ "$avail" -lt {fresh_min_kb} ]; then
+		echo "ARK Router: Insufficient /overlay space (${{avail}} KB available, >= {fresh_min_kb} KB required)." >&2
+		exit 1
+	fi
+fi
+exit 0
+"""
+
+
+def _filter_ap_postinst(script_text):
+    return "\n".join(
+        line for line in script_text.splitlines()
+        if not any(f"/etc/init.d/{svc} " in line for svc in AP_SKIP_INIT_SERVICES)
+    ) + "\n"
+
+
+def build_ipk_variant(pkg_name, pkg_version, depends, description, is_full=False, is_ap=False):
+    is_ap = is_ap or (pkg_name == "luci-app-ark-router-ap")
+    if not is_ap:
+        depends = augment_qos_dependencies(depends, "opkg")
     out_dir = os.environ.get("ARK_PACKAGE_OUTPUT_DIR", os.path.join(REPO_DIR, "dist", "sdk"))
     os.makedirs(out_dir, exist_ok=True)
     out_file = os.path.join(out_dir, f"{pkg_name}-{pkg_version}.ipk")
@@ -250,19 +314,23 @@ def build_ipk_variant(pkg_name, pkg_version, depends, description, is_full=False
                     f_info.pax_headers = {}
 
                     is_exec = (
-                        arc_path.startswith("./usr/sbin/")
-                        or arc_path.startswith("./usr/bin/")
-                        or arc_path.startswith("./usr/libexec/")
-                        or arc_path.startswith("./www/cgi-bin/")
-                        or arc_path.startswith("./etc/init.d/")
-                        or arc_path.startswith("./etc/uci-defaults/")
-                        or arc_path.startswith("./etc/hotplug.d/")
-                        or arc_path.startswith("./etc/ppp/ip-up.d/")
-                        or arc_path.startswith("./lib/netifd/proto/")
-                        or arc_path == "./usr/lib/ark/ark-control"
-                        or arc_path.endswith(".sh")
-                        or arc_path.endswith(".uc")
-                        or arc_path.endswith(".qos")
+                        arc_path not in ("./usr/lib/ark/modules/rrm.sh", "./usr/lib/ark/modules/rrm_adv.sh")
+                        and (
+                            arc_path.startswith("./usr/sbin/")
+                            or arc_path.startswith("./usr/bin/")
+                            or arc_path.startswith("./usr/libexec/")
+                            or arc_path.startswith("./www/cgi-bin/")
+                            or arc_path.startswith("./etc/init.d/")
+                            or arc_path.startswith("./etc/uci-defaults/")
+                            or arc_path.startswith("./etc/hotplug.d/")
+                            or arc_path.startswith("./etc/ppp/ip-up.d/")
+                            or arc_path.startswith("./etc/odhcp6c.user.d/")
+                            or arc_path.startswith("./lib/netifd/proto/")
+                            or arc_path == "./usr/lib/ark/ark-control"
+                            or arc_path.endswith(".sh")
+                            or arc_path.endswith(".uc")
+                            or arc_path.endswith(".qos")
+                        )
                     )
                     f_info.mode = 0o755 if is_exec else 0o644
 
@@ -272,11 +340,12 @@ def build_ipk_variant(pkg_name, pkg_version, depends, description, is_full=False
         data_bytes = data_buf.getvalue()
 
         # 7. Build control.tar.gz in memory
-        conflict_pkg = "luci-app-ark-router" if is_full else "luci-app-ark-router-full"
+        conflict_pkgs = ", ".join(p for p in ALL_VARIANTS if p != pkg_name)
         control_content = f"""Package: {pkg_name}
 Version: {pkg_version}
 Depends: {depends}
-Conflicts: {conflict_pkg}
+Conflicts: {conflict_pkgs}
+Replaces: {conflict_pkgs}
 Section: luci
 Architecture: all
 Maintainer: ARK Router contributors
@@ -324,9 +393,23 @@ Description: {description}
             cf_info.pax_headers = {}
             tar.addfile(cf_info, io.BytesIO(cf_data))
 
+            # File: ./preinst
+            pre_in_info = tarfile.TarInfo(name="./preinst")
+            pre_in_data = _make_preinst_script(is_full=is_full, is_ap=is_ap).encode("utf-8")
+            pre_in_info.size = len(pre_in_data)
+            pre_in_info.mode = 0o755
+            pre_in_info.mtime = now
+            pre_in_info.uid = 0
+            pre_in_info.gid = 0
+            pre_in_info.uname = "root"
+            pre_in_info.gname = "root"
+            pre_in_info.pax_headers = {}
+            tar.addfile(pre_in_info, io.BytesIO(pre_in_data))
+
             # File: ./postinst
             p_info = tarfile.TarInfo(name="./postinst")
-            p_data = POSTINST_SCRIPT.encode("utf-8")
+            postinst_body = _filter_ap_postinst(POSTINST_SCRIPT) if is_ap else POSTINST_SCRIPT
+            p_data = postinst_body.encode("utf-8")
             p_info.size = len(p_data)
             p_info.mode = 0o755
             p_info.mtime = now
@@ -438,8 +521,9 @@ def main():
     print(f"ARK ROUTER: COMPILAÇÃO LOCAL DE PACOTES IPK (MAC) v{pkg_version}")
     print("=" * 60)
 
-    lite_depends = "luci-base, rpcd, rpcd-mod-file, rpcd-mod-luci"
-    full_depends = "luci-base, rpcd, rpcd-mod-file, rpcd-mod-luci"
+    lite_depends = "luci-base, rpcd, rpcd-mod-file, rpcd-mod-luci, ca-bundle, curl"
+    full_depends = "luci-base, rpcd, rpcd-mod-file, rpcd-mod-luci, ca-bundle, curl"
+    ap_depends = "luci-base, rpcd, rpcd-mod-file, rpcd-mod-luci, iwinfo"
 
     # 1. Build Lite IPK
     lite_desc = "Executive Control & Operational Dashboard for OpenWrt / LuCI (Lite)"
@@ -456,6 +540,13 @@ def main():
 
     # Aliases
     shutil.copyfile(full_file, os.path.join(out_dir, "luci-app-ark-router-full.ipk"))
+
+    # 3. Build AP Satellite IPK (lean 16 MB Flash flavor without edge-router/QoS deps)
+    ap_desc = "Executive Control & Operational Dashboard for OpenWrt / LuCI (AP Satellite)"
+    ap_file = build_ipk_variant("luci-app-ark-router-ap", pkg_version, ap_depends, ap_desc, is_full=False, is_ap=True)
+
+    # Aliases
+    shutil.copyfile(ap_file, os.path.join(out_dir, "luci-app-ark-router-ap.ipk"))
 
     print("=" * 60)
     print("Todos os pacotes IPK foram construídos com sucesso:")

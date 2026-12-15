@@ -21,7 +21,7 @@ _w_uci() {
 	fi
 }
 
-# Migracao idempotente de calibracao de roaming/usteer em upgrades (roam_calib_ver < 2):
+# Migracao idempotente de calibracao de roaming/usteer em upgrades (roam_calib_ver < 3):
 # Executa antes do early-exit de defaults_applied=1 (apos blindagem QSDK), preservando L4-P0-08.
 if command -v ark_roaming_upgrade_migrate >/dev/null 2>&1; then
 	ark_roaming_upgrade_migrate || true
@@ -80,7 +80,13 @@ done
 
 changed=0
 
-# 1. Ativação Nativa Out-of-the-Box dos Rádios (respeitando wifi_user_disabled=1)
+# 1. Ativação Nativa Out-of-the-Box dos Rádios (respeitando wifi_user_disabled=1 e neutralidade internacional)
+_sys_zone="$(_w_uci get system.@system[0].zonename 2>/dev/null || true)"
+_luci_lang="$(_w_uci get luci.main.lang 2>/dev/null || true)"
+_default_country="00"
+if [ "$_sys_zone" = "America/Sao_Paulo" ] || [ "$_luci_lang" = "pt_br" ]; then
+	_default_country="BR"
+fi
 for dev in $(_w_uci show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut -d= -f1); do
 	if [ "$wifi_user_disabled" != "1" ]; then
 		is_dis="$(_w_uci get "wireless.$dev.disabled")"
@@ -89,19 +95,20 @@ for dev in $(_w_uci show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut 
 			changed=1
 		fi
 	fi
-	# Define código de país seguro se não existir para evitar bloqueio regulatório nos drivers
+	# Preserva codigo de pais existente; se vazio, aplica BR apenas se timezone/idioma forem BR, senao '00'
 	cur_country="$(_w_uci get "wireless.$dev.country")"
 	if [ -z "$cur_country" ]; then
-		_w_uci set "wireless.$dev.country=BR"
+		_w_uci set "wireless.$dev.country=$_default_country"
 		changed=1
 	fi
 done
 
 # 2. Ativação e Nomeação Amigável apenas das Interfaces AP padrão de fábrica (nunca reativar Guest/mesh/sta desligadas)
 for iface in $(_w_uci show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+	iface_mode="$(_w_uci get "wireless.$iface.mode" || echo ap)"
 	case "$iface" in
 		default_radio*|wifi*_ap)
-			if [ "$wifi_user_disabled" != "1" ] && [ "$(_w_uci get "wireless.$iface.mode" || echo ap)" = "ap" ]; then
+			if [ "$wifi_user_disabled" != "1" ] && [ "$iface_mode" = "ap" ]; then
 				is_if_dis="$(_w_uci get "wireless.$iface.disabled")"
 				if [ "$is_if_dis" = "1" ]; then
 					_w_uci set "wireless.$iface.disabled=0"
@@ -110,17 +117,19 @@ for iface in $(_w_uci show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut
 			fi
 			;;
 	esac
-	cur_ssid="$(_w_uci get "wireless.$iface.ssid")"
-	if [ "$cur_ssid" = "OpenWrt" ] || [ -z "$cur_ssid" ]; then
-		dev_of_iface="$(_w_uci get "wireless.$iface.device")"
-		if [ -n "$radio6" ] && [ "$dev_of_iface" = "$radio6" ]; then
-			_w_uci set "wireless.$iface.ssid=ARK Router 6G"
-		elif [ -n "$radio5" ] && [ "$dev_of_iface" = "$radio5" ]; then
-			_w_uci set "wireless.$iface.ssid=ARK Router 5G"
-		else
-			_w_uci set "wireless.$iface.ssid=ARK Router"
+	if [ "$iface_mode" = "ap" ]; then
+		cur_ssid="$(_w_uci get "wireless.$iface.ssid")"
+		if [ "$cur_ssid" = "OpenWrt" ] || [ -z "$cur_ssid" ]; then
+			dev_of_iface="$(_w_uci get "wireless.$iface.device")"
+			if [ -n "$radio6" ] && [ "$dev_of_iface" = "$radio6" ]; then
+				_w_uci set "wireless.$iface.ssid=ARK Router 6G"
+			elif [ -n "$radio5" ] && [ "$dev_of_iface" = "$radio5" ]; then
+				_w_uci set "wireless.$iface.ssid=ARK Router 5G"
+			else
+				_w_uci set "wireless.$iface.ssid=ARK Router"
+			fi
+			changed=1
 		fi
-		changed=1
 	fi
 done
 
@@ -154,10 +163,11 @@ if [ -n "$radio2" ]; then
 	done
 fi
 
-# 4. Otimizações de Canal e Salvaguarda UNII-3 para 5 GHz
+# 4. Otimizações de Canal e Salvaguarda UNII-3 por Domínio Regulatório para 5 GHz
 if [ -n "$radio5" ]; then
 	cur_ht5="$(_w_uci get "wireless.$radio5.htmode")"
 	ch5="$(_w_uci get "wireless.$radio5.channel")"
+	c5_country="$(_w_uci get "wireless.$radio5.country" 2>/dev/null | tr 'a-z' 'A-Z')"
 	if [ "$ch5" = "auto" ] || [ -z "$ch5" ]; then
 		curr_channels="$(_w_uci get "wireless.$radio5.channels")"
 		if [ -z "$curr_channels" ]; then
@@ -165,7 +175,15 @@ if [ -n "$radio5" ]; then
 			if [ "$cur_ht5" != "HE160" ] && [ "$cur_ht5" != "VHT160" ] && [ "$cur_ht5" != "EHT160" ]; then
 				_w_uci set "wireless.$radio5.channel=auto"
 				_w_uci set "wireless.$radio5.acs_exclude_dfs=1"
-				for ch in 36 40 44 48 149 153 157 161; do
+				if command -v ark_wifi_acs5_channels_for_country >/dev/null 2>&1; then
+					acs5_channels="$(ark_wifi_acs5_channels_for_country "$c5_country")"
+				else
+					case "$c5_country" in
+						BR|US|CA|AU|MX|AR|CL|CO|PE|NZ|TW|IN|SG|PA) acs5_channels="36 40 44 48 149 153 157 161" ;;
+						*) acs5_channels="36 40 44 48" ;;
+					esac
+				fi
+				for ch in $acs5_channels; do
 					_w_uci add_list "wireless.$radio5.channels=$ch"
 				done
 			fi
@@ -182,11 +200,12 @@ if [ -n "$radio5" ]; then
 	fi
 fi
 
-# 5. Otimizações para Rádio 6 GHz (Wi-Fi 6E / Wi-Fi 7)
+# 5. Otimizações para Rádio 6 GHz (Wi-Fi 6E / Wi-Fi 7 — B3: PSC inicial seguro 37 em mac80211/mt76 em vez de auto)
 if [ -n "$radio6" ]; then
 	ch6="$(_w_uci get "wireless.$radio6.channel")"
 	if [ "$ch6" = "auto" ] || [ -z "$ch6" ]; then
-		_w_uci set "wireless.$radio6.channel=auto"
+		_w_uci set "wireless.$radio6.channel=37"
+		_w_uci delete "wireless.$radio6.channels" 2>/dev/null || true
 		changed=1
 	fi
 fi
@@ -227,12 +246,21 @@ for iface in $(_w_uci show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut
 		iface_dev="$(_w_uci get "wireless.$iface.device" || true)"
 		iface_band="$(_w_uci get "wireless.$iface_dev.band" || true)"
 		_w_uci set "wireless.$iface.disassoc_low_ack=0"
-		_w_uci set "wireless.$iface.wpa_group_rekey=0"
+		_rk_target="86400"
+		command -v ark_roaming_target_rekey >/dev/null 2>&1 && _rk_target="$(ark_roaming_target_rekey "$iface")"
+		_w_uci set "wireless.$iface.wpa_group_rekey=$_rk_target"
 		_w_uci set "wireless.$iface.skip_inactivity_poll=0"
 		_w_uci set "wireless.$iface.max_inactivity=600"
 		_w_uci set "wireless.$iface.iw_qos_map_set=0,0,8,1,48,0,56,0,2,16,1,1,255,255,18,22,24,38,40,40,44,46,255,255"
 		case "$iface_band" in
 			5g|6g|5G|6G) _w_uci set "wireless.$iface.multicast_to_unicast=1" ;;
+		esac
+		case "$iface_band" in
+			6g|6G|3)
+				_w_uci set "wireless.$iface.fils_discovery_max_interval=20"
+				_w_uci set "wireless.$iface.unsol_bcast_probe_resp_interval=20"
+				_w_uci set "wireless.$iface.rnr=1"
+				;;
 		esac
 		_w_uci delete "wireless.$iface.wnm_sleep_mode" 2>/dev/null || true
 		changed=1

@@ -1,5 +1,5 @@
 #!/bin/sh /etc/rc.common
-# /etc/init.d/ark-roam-rebind — ARK Router Roaming Zombie Purge & 2.4 GHz IoT Rebind Service
+# /etc/init.d/ark-roam-rebind — ARK Router Roaming Zombie Purge, 2.4 GHz IoT Rebind & 5/6 GHz Sticky Safety Net Service
 
 USE_PROCD=1
 START=96
@@ -56,5 +56,7 @@ reload_service() {
 }
 
 service_triggers() {
-	procd_add_reload_trigger "usteer" "wireless" "equipe_dashboard"
+	# Reload only on usteer/wireless changes; equipe_dashboard profile/toggle updates are hot-reloaded each tick
+	# (or explicitly restarted by wifi-roam-rebind-toggle / rrm-config-set), avoiding churn on unrelated UI commits.
+	procd_add_reload_trigger "usteer" "wireless"
 }

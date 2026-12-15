@@ -27,7 +27,7 @@ if (typeof dom !== 'undefined' && dom) {
 	}
 }
 
-const ARK_BUILD_VERSION = '2.2.37';
+const ARK_BUILD_VERSION = '2.2.38';
 if (typeof window !== 'undefined') {
 	window.ARK_BUILD_VERSION = ARK_BUILD_VERSION;
 	window.ARK_VERSION = ARK_BUILD_VERSION;
@@ -136,7 +136,16 @@ function loadDashboardLanguage(lang) {
 	lang = normalizeArkLanguage(lang);
 	dashboardLanguage = lang;
 	if (typeof window !== 'undefined') window.dashboardLanguage = lang;
-	if (lang === 'pt-br') return Promise.resolve();
+	if (lang === 'pt-br') {
+		if (typeof translationObserver !== 'undefined' && translationObserver && typeof translationObserver.disconnect === 'function') {
+			translationObserver.disconnect();
+			translationObserver = null;
+		}
+		if (typeof restoreOriginalTree === 'function' && typeof document !== 'undefined' && document.body) {
+			restoreOriginalTree(document.body);
+		}
+		return Promise.resolve();
+	}
 	if (lang === 'en' && typeof window !== 'undefined' && window.ARK_I18N_EN && Object.keys(window.ARK_I18N_EN).length > 0) {
 		Object.assign(EN, window.ARK_I18N_EN);
 		_applyLoadedLanguageDom('en');
@@ -156,7 +165,7 @@ function loadDashboardLanguage(lang) {
 		}
 		const s = document.createElement('script');
 		s.type = 'text/javascript';
-		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' ? (window.ARK_BUILD_VERSION || '2.2.37') : '2.2.31'));
+		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' ? (window.ARK_BUILD_VERSION || '2.2.38') : '2.2.31'));
 		s.src = L.resource('view/equipe-dashboard/i18n.' + targetLang + '.js') + '?v=' + ver;
 		s.onload = function() {
 			delete _arkI18nInflight[targetLang];
@@ -184,7 +193,7 @@ if (typeof window !== 'undefined') {
 	window.loadDashboardLanguage = loadDashboardLanguage;
 	window._t = _t;
 	window.setClientLanguage = function(lang) {
-		dashboardLanguage = lang || 'pt-br';
+		dashboardLanguage = normalizeArkLanguage(lang || 'pt-br');
 		window.dashboardLanguage = dashboardLanguage;
 		return loadDashboardLanguage(dashboardLanguage);
 	};
@@ -226,7 +235,13 @@ function installDashboardNotifications(){
 		if(!stack){stack=E('div',{id:'ex-toast-stack',class:'ex-toast-stack','aria-live':'polite'});document.body.appendChild(stack);}
 		const body=E('div',{class:'ex-toast-body'},[]), toast=E('div',{class:'ex-toast '+(severity||'info'),role:severity==='danger'?'alert':'status'}), close=E('button',{class:'ex-toast-close',type:'button','aria-label':translateText('Fechar aviso')},['×']);
 		if(title)body.appendChild(E('strong',{class:'ex-toast-title'},[title]));
-		if(content instanceof Node)body.appendChild(content);else body.appendChild(document.createTextNode(String(content||'')));
+		var appendContent=function(item){
+			if(item==null||item===''||item===false)return;
+			if(Array.isArray(item)){item.forEach(appendContent);return;}
+			if((typeof Node!=='undefined'&&item instanceof Node)||(item&&typeof item==='object'&&item.nodeType)){body.appendChild(item);return;}
+			body.appendChild(document.createTextNode(String(item)));
+		};
+		appendContent(content);
 		toast.appendChild(body);toast.appendChild(close);toast.appendChild(E('i',{class:'ex-toast-timer'}));stack.appendChild(toast);translateTree(toast);
 		let removed=false,timer=null;const remove=function(){if(removed)return;removed=true;window.clearTimeout(timer);toast.classList.add('is-leaving');window.setTimeout(function(){toast.remove();if(stack&&!stack.children.length)stack.remove();},180);};
 		close.addEventListener('click',function(ev){ev.preventDefault();ev.stopPropagation();remove();});
@@ -255,7 +270,7 @@ function _arkDictLookup(dict, key) {
 }
 function translateText(value){
 	let s=String(value==null?'':value);
-	if (typeof dashboardLanguage === 'undefined' || dashboardLanguage === 'pt-br' || !s) return s;
+	if (!s) return s;
 
 	const leadMatch = s.match(/^\s*/);
 	const trailMatch = s.match(/\s*$/);
@@ -270,6 +285,71 @@ function translateText(value){
 	const normCore = coreText.replace(/\u2011/g, '-');
 	const normTrimmed = trimmed.replace(/\u2011/g, '-');
 
+	const ptCore = coreText
+		.replace(/^TLS_NO_CA(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Certificados CA do sistema ausentes (instale ca-bundle para verificar HTTPS com segurança).' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^TLS_CLOCK(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Relógio do roteador dessincronizado (sincronize o NTP para validar o certificado TLS).' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^TLS_POLICY(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Bloqueio de política TLS (somente URLs HTTPS válidas sem espaços ou cabeçalhos inválidos).' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^HTTP_404(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Pacote ou release não encontrado no GitHub (HTTP 404).' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^HTTP_403_RATELIMIT(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Limite de requisições da API do GitHub atingido (HTTP 403). Tente novamente em alguns minutos ou use instalação manual.' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^UCLIENT_CSP_TIMEOUT(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Falha no uclient-fetch com resposta HTTPS do GitHub; tente novamente ou use instalação manual.' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^NET_TIMEOUT(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Tempo limite de conexão esgotado ao baixar do GitHub.' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^NET_ERROR(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Falha de rede ao conectar ao GitHub.' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^Fatal error: Failed to download (.+?) with valid TLS verification \((.+)\)\.$/, 'Erro fatal: Falha ao baixar $1 com verificação TLS válida ($2).')
+		.replace(/\(TLS_NO_CA(?:\s*[:\-]\s*[^)]*)?\)/gi, '(Certificados CA do sistema ausentes)')
+		.replace(/\(TLS_CLOCK(?:\s*[:\-]\s*[^)]*)?\)/gi, '(Relógio do roteador dessincronizado)')
+		.replace(/\(TLS_POLICY(?:\s*[:\-]\s*[^)]*)?\)/gi, '(Bloqueio de política TLS)')
+		.replace(/\(HTTP_404(?:\s*[:\-]\s*[^)]*)?\)/gi, '(HTTP 404 não encontrado)')
+		.replace(/\(HTTP_403_RATELIMIT(?:\s*[:\-]\s*[^)]*)?\)/gi, '(Limite da API do GitHub HTTP 403)')
+		.replace(/\(UCLIENT_CSP_TIMEOUT(?:\s*[:\-]\s*[^)]*)?\)/gi, '(Falha uclient-fetch CSP HTTPS)')
+		.replace(/\(NET_TIMEOUT(?:\s*[:\-]\s*[^)]*)?\)/gi, '(Tempo limite de conexão esgotado)')
+		.replace(/\(NET_ERROR(?:\s*[:\-]\s*[^)]*)?\)/gi, '(Falha de rede ao conectar)')
+		.replace(/^Package manager unavailable$/, 'Gerenciador de pacotes indisponível')
+		.replace(/^Package asset unavailable$/, 'Arquivo de pacote indisponível')
+		.replace(/^GitHub Releases unreachable$/, 'Não foi possível consultar o GitHub Releases')
+		.replace(/^Update package asset unavailable$/, 'Pacote de atualização indisponível')
+		.replace(/^Update failed\.$/, 'Falha na atualização.')
+		.replace(/^Downgrade blocked: installed version \((.+)\) is newer than release \((.+)\)\.$/, 'Downgrade bloqueado: a versão instalada ($1) é mais recente que o release ($2).')
+		.replace(/^Insufficient \/overlay flash space: only (\d+) KB free \(minimum (\d+) KB required\)\.$/, 'Espaço insuficiente na Flash (/overlay): apenas $1 KB livres (mínimo necessário: $2 KB).')
+		.replace(/^Update downloaded, but installed version remains older \((.+) < (.+)\)\. Release asset may be outdated or rejected by package manager\.$/, 'Atualização baixada, mas a versão instalada continua antiga ($1 < $2). O arquivo do release pode estar desatualizado ou rejeitado pelo gerenciador.')
+		.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: downgrade blocked \(installed=(.+) downloaded=(.+)\)\.$/, 'BLOQUEIO DE SEGURANÇA: downgrade bloqueado (instalada=$1 baixada=$2).')
+		.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: missing resolved release tag or sha256sum for (.+) \(used_latest_fallback=(.+)\)\.$/, 'BLOQUEIO DE SEGURANÇA: tag do release ou sha256sum ausente para $1 (used_latest_fallback=$2).')
+		.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: failed to download (.+) with strict TLS\.$/, 'BLOQUEIO DE SEGURANÇA: falha ao baixar $1 com TLS estrito.')
+		.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: asset (.+) missing in (.+)\.$/, 'BLOQUEIO DE SEGURANÇA: asset $1 ausente em $2.')
+		.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: SHA-256 mismatch for (.+) \(expected=(.+) got=(.+)\)\.$/, 'BLOQUEIO DE SEGURANÇA: SHA-256 divergente para $1 (esperado=$2 obtido=$3).')
+		.replace(/^IRQ Balance is unnecessary and contraindicated on this hardware: interrupts and DMA rings are distributed natively in silicon\.$/, 'O IRQ Balance é desnecessário e contraindicado neste hardware: interrupções e anéis de DMA são distribuídos nativamente em silício.')
+		.replace(/^irqbalance cannot be enabled on routers with native hardware Ethernet\/PPE queues\.$/, 'O irqbalance não pode ser ativado em roteadores com filas Ethernet/PPE nativas em hardware.')
+		.replace(/^Skipping irqbalance: hardware handles queues natively in silicon\.$/, 'Ignorando irqbalance: o hardware gerencia as filas nativamente em silício.')
+		.replace(/^Downloading from GitHub Release v(.+)\.\.\.$/, 'Baixando do GitHub Release v$1...')
+		.replace(/^Downloading primary URL: (.+)$/, 'Baixando URL principal: $1')
+		.replace(/^Fallback downloading from releases\/latest\.\.\.$/, 'Baixando fallback de releases/latest...')
+		.replace(/^Downloading (.+) via GitHub Release Asset API\.\.\.$/, 'Baixando $1 via API de Assets do GitHub Release...')
+		.replace(/^Installed version after update: (.+)$/, 'Versão instalada após a atualização: $1')
+		.replace(/^Blocked: hardware distributes interrupts natively in silicon\.$/, 'Bloqueado: o hardware distribui interrupções nativamente em silício.')
+		.replace(/^Hardware tuning applied$/, 'Calibração de hardware aplicada')
+		.replace(/^QSDK coldboot busy$/, 'Rádio Qualcomm QSDK ainda inicializando (coldboot); aguarde alguns segundos')
+		.replace(/^No remote IP$/, 'IP remoto não identificado')
+		.replace(/^Access restricted to local LAN\/Mesh peers$/, 'Acesso restrito a dispositivos locais da rede LAN/Mesh')
+		.replace(/^Cluster bearer token restricted to leases sync; open 180s pairing window on Master to export Wi-Fi\/Mesh credentials\.$/, 'Token do cluster restrito à sincronização de leases; abra a janela de pareamento de 180s no Mestre para exportar credenciais Wi-Fi/Mesh.')
+		.replace(/^mesh_80211s_floor_-65dbm$/, 'Piso do backhaul Mesh 802.11s (-65 dBm)')
+		.replace(/^chd_floor_locked:(.+?)dBm$/, 'Piso de potência TX travado: $1 dBm')
+		.replace(/^auto_revert:\+2dB\((.+)\)$/, 'Reversão automática (+2 dB) por cliente fraco: $1')
+		.replace(/^chd_boost:\+3dB\((.+)\)$/, 'Reforço emergencial (+3 dB) por cliente fraco: $1')
+		.replace(/^chd_veto:(.+?)\((.+)\)$/, 'Proteção CHD ($1): $2')
+		.replace(/^STA (.+?) tx_failed (.+)$/, 'STA $1 falha TX $2')
+		.replace(/^STA (.+?) retries (.+)$/, 'STA $1 retentativas $2')
+		.replace(/^STARTING$/, 'Iniciando')
+		.replace(/^PREFLIGHT$/, 'Pré-verificação')
+		.replace(/^CONNECTIVITY$/, 'Conectividade')
+		.replace(/^PREPARING$/, 'Preparando')
+		.replace(/^INSTALLING$/, 'Instalando')
+		.replace(/^VERIFYING$/, 'Verificando')
+		.replace(/^CONFIGURING$/, 'Configurando')
+		.replace(/^COMPLETED$/, 'Concluído');
+
+	if (typeof dashboardLanguage === 'undefined' || dashboardLanguage === 'pt-br') {
+		return ptCore !== coreText ? (lead + iconPrefix + ptCore + trail) : s;
+	}
+
 	if (dashboardLanguage === 'en') {
 		const dict = (typeof EN !== 'undefined' && EN) ? EN : null;
 		if (dict) {
@@ -279,8 +359,9 @@ function translateText(value){
 			if ((hit = _arkDictLookup(dict, normTrimmed))) return lead + hit + trail;
 			if (iconPrefix && (hit = _arkDictLookup(dict, coreText))) return lead + iconPrefix + hit + trail;
 			if (iconPrefix && (hit = _arkDictLookup(dict, normCore))) return lead + iconPrefix + hit + trail;
+			if (ptCore !== coreText && (hit = _arkDictLookup(dict, ptCore))) return lead + iconPrefix + hit + trail;
 		}
-		let t = coreText;
+		let t = ptCore;
 		t = t
 			.replace(/^Total recebido: /, 'Total received: ')
 			.replace(/^Total enviado: /, 'Total sent: ')
@@ -310,8 +391,8 @@ function translateText(value){
 			.replace(/ o roteador escolhe os canais/, ' the router selects channels')
 			.replace(/^LIGADA$/, 'ON')
 			.replace(/^DESLIGADA$/, 'OFF')
-			.replace(/Recolher\s*[▴▲^]?/g, 'Collapse ▴')
-			.replace(/Expandir\s*[▾▼v]?/g, 'Expand ▾')
+			.replace(/^\s*Recolher\s*[▴▲^]?\s*$/, 'Collapse ▴')
+			.replace(/^\s*Expandir\s*[▾▼v]?\s*$/, 'Expand ▾')
 			.replace(/^PADRÃO$/, 'DEFAULT')
 			.replace(/^Ativo • /, 'Active • ')
 			.replace(/^Desativado • /, 'Disabled • ')
@@ -389,6 +470,13 @@ function translateText(value){
 			.replace(/^Sua Internet está OK • Perda isolada apenas no servidor \((.+)\)$/, 'Your Internet is OK • Isolated packet loss on server only ($1)')
 			.replace(/^Oscilação ou perda parcial detectada \(latência elevada\)$/, 'Instability or partial packet loss detected (high latency)')
 			.replace(/^Oscilação ou perda parcial detectada \((.+)\)$/, 'Instability or partial packet loss detected ($1)')
+			.replace(/^RAM \+ Flash Compactada \(7 dias\)$/, 'RAM + Compressed Flash (7 days)')
+			.replace(/^RAM \+ USB Externo \(30 dias\)$/, 'RAM + External USB (30 days)')
+			.replace(/^RAM \+ Snapshot Seguro \(48h\)$/, 'RAM + Safe Snapshot (48h)')
+			.replace(/^RAM \+ Snapshot Seguro \(24h\)$/, 'RAM + Safe Snapshot (24h)')
+			.replace(/^RAM Circular \(Compacto\)$/, 'Circular RAM (Compact)')
+			.replace(/^RAM Circular$/, 'Circular RAM')
+			.replace(/^Último salto responsivo até (.+): salto (\d+) \((.+)\)$/, 'Last responsive hop to $1: hop $2 ($3)')
 			.replace(/^Arquitetura Universal Multicore \((.+)\)$/, 'Universal Multicore Architecture ($1)')
 			.replace(/^Arquitetura Universal Embarcada \((.+)\)$/, 'Universal Embedded Architecture ($1)')
 			.replace(/^Ultra-Leve \(< 128 MB\)$/, 'Ultra-Light (< 128 MB)')
@@ -462,7 +550,23 @@ function translateText(value){
 			.replace(/^802\.11r \(FT-SAE\) ativo em rede WPA3 \((.+) interface\(s\)\)\. Causa rejeição de autenticação em clientes Wi-Fi 6\/6E\/7\.$/, '802.11r (FT-SAE) enabled on WPA3 network ($1 interface(s)). Causes authentication rejections on Wi-Fi 6/6E/7 clients.')
 			.replace(/^Rede Wi-Fi unificada \((.+)\) com Band Steering \(usteer\) inativo\. Aparelhos tendem a ficar presos no 2\.4GHz mais lento\.$/, 'Unified Wi-Fi network ($1) has Band Steering (usteer) inactive. Devices tend to stay stuck on slower 2.4 GHz.')
 			.replace(/^Rede Wi-Fi unificada \((.+)\) sem módulo de Band Steering \(usteer\)\. Hardware suporta instalação \(~73 KB com > 1\.2MB livres em \/overlay\)\.$/, 'Unified Wi-Fi network ($1) without Band Steering module (usteer). Hardware supports installation (~73 KB with >1.2 MB free in /overlay).')
+			.replace(/^Estabilidade Wi-Fi Mobile & IoT$/, 'Mobile & IoT Wi-Fi Stability')
 			.replace(/^Configuração vulnerável a quedas no Galaxy S24 e IoT em repouso:(.+)\.$/, 'Configuration prone to disconnects on Galaxy S24 and sleeping IoT devices:$1.')
+			.replace(/ • Rotação periódica de chave GTK ativa \((\d+) interface\(s\)\)/g, ' • Periodic GTK key rotation active ($1 interface(s))')
+			.replace(/ • Proteção disassoc_low_ack ausente \((\d+) interface\(s\)\)/g, ' • Missing disassoc_low_ack protection ($1 interface(s))')
+			.replace(/ • Sondagem hostapd desligada causando expulsão prematura \((\d+) interface\(s\)\)/g, ' • hostapd inactivity polling disabled causing premature disconnects ($1 interface(s))')
+			.replace(/ • Inatividade Multi-AP fora do alvo 60s\/120s \((\d+) interface\(s\)\)/g, ' • Multi-AP inactivity timeout outside 60s/120s target ($1 interface(s))')
+			.replace(/ • Tolerância de inatividade abaixo de 300s \((\d+) interface\(s\)\)/g, ' • Inactivity timeout below 300s ($1 interface(s))')
+			.replace(/ • Otimização Multicast-to-Unicast descalibrada \((\d+) interface\(s\)\)/g, ' • Multicast-to-Unicast optimization uncalibrated ($1 interface(s))')
+			.replace(/ • Sincronismo DTIM descalibrado em 2\.4G \((\d+) interface\(s\)\)/g, ' • Uncalibrated 2.4G DTIM period ($1 interface(s))')
+			.replace(/ • Taxas legadas 802\.11b ativas \((\d+) rádio\(s\) 2\.4G\)/g, ' • Legacy 802.11b rates active ($1 2.4G radio(s))')
+			.replace(/ • TWT Required ativo \((\d+) rádio\(s\)\)/g, ' • TWT Required active ($1 radio(s))')
+			.replace(/^Imune a quedas em repouso \((.+), sono blindado 24h, skip_inactivity_poll=0, disassoc_low_ack=0, multicast_to_unicast calibrado, dtim_period=1 em 2\.4G, legacy_rates=0 e he_twt_required=0 seguro\)\.$/, 'Immune to sleep disconnects ($1, 24h sleep shield, skip_inactivity_poll=0, disassoc_low_ack=0, calibrated multicast_to_unicast, 2.4G dtim_period=1, legacy_rates=0, and safe he_twt_required=0).')
+			.replace(/^Parâmetros blindados: (.+) \(fim das quedas cíclicas\), sono blindado por hardware \(skip_inactivity_poll=0, max_inactivity=(.+)\), disassoc_low_ack=0, multicast_to_unicast calibrado \(0 em 2\.4G \/ 1 em 5G\), dtim_period=1 em 2\.4G, legacy_rates=0 e he_twt_required=0 seguro\.$/, 'Hardened parameters: $1 (no cyclic drops), hardware sleep shield (skip_inactivity_poll=0, max_inactivity=$2), disassoc_low_ack=0, calibrated multicast_to_unicast (0 on 2.4G / 1 on 5G), 2.4G dtim_period=1, legacy_rates=0, and safe he_twt_required=0.')
+			.replace(/\(0 em IoT 2\.4G isolado\)/g, '(0 on isolated 2.4G IoT)')
+			.replace(/\(IoT 2\.4G isolado\)/g, '(isolated 2.4G IoT)')
+			.replace(/\(rotação GTK desligada\/24h\)/g, '(GTK rotation disabled/24h)')
+			.replace(/\(rotação GTK desligada\)/g, '(GTK rotation disabled)')
 			.replace(/^Purga de nó\(s\) zumbi\(s\) concluída \((\d+) nó\(s\):(.*)\)\. Ar 2\.4 GHz liberado para câmeras e dispositivos ativos\.$/, 'Zombie node purge completed ($1 node(s):$2). 2.4 GHz airtime freed for active cameras and devices.')
 			.replace(/^Nó\(s\) zumbi\(s\) IoT detectado\(s\) em 2\.4 GHz \((\d+) nó\(s\):(.*)\) inativo\(s\) há >10 min acumulando falhas contínuas de transmissão\.$/, 'IoT zombie node(s) detected on 2.4 GHz ($1 node(s):$2) idle for >10 min with continuous TX failures.')
 			.replace(/^Relogio desatualizado \((.+)\)\. Isso pode invalidar certificados TLS e o LuCI\.$/, 'System clock out of sync ($1). This can invalidate TLS certificates and LuCI.')
@@ -495,7 +599,316 @@ function translateText(value){
 			.replace(/^All-Servers ativo com (\d+) servidores \(ou provedor duplicado\): gera rajadas redundantes por consulta\. Recomendado 2 provedores distintos\.$/, 'All-Servers active with $1 servers (or duplicate provider): generates redundant query bursts. 2 distinct providers recommended.')
 			.replace(/^All-Servers otimizado com (\d+) provedor\(es\) distinto\(s\) sem rajada duplicada\.$/, 'All-Servers optimized with $1 distinct provider(s) and no duplicate bursts.')
 			.replace(/^Transporte TCP otimizado \(Algoritmo: (.+), Low-Bufferbloat: (.+) B, TFO: (.+)\)\.$/, 'TCP transport optimized (Algorithm: $1, Low-Bufferbloat: $2 B, TFO: $3).')
-			.replace(/^Transporte TCP padrao do sistema operacional \(Algoritmo: (.+)\)\.$/, 'Default OS TCP transport (Algorithm: $1).');
+			.replace(/^Transporte TCP padrao do sistema operacional \(Algoritmo: (.+)\)\.$/, 'Default OS TCP transport (Algorithm: $1).')
+			.replace(/^Certificados CA do sistema ausentes \(instale ca-bundle para verificar HTTPS com segurança\)\.(.*)$/, 'System CA certificates missing (install ca-bundle to verify HTTPS securely).$1')
+			.replace(/^Relógio do roteador dessincronizado \(sincronize o NTP para validar o certificado TLS\)\.(.*)$/, 'Router clock out of sync (sync NTP to validate the TLS certificate).$1')
+			.replace(/^Pacote ou release não encontrado no GitHub \(HTTP 404\)\.(.*)$/, 'Package or release not found on GitHub (HTTP 404).$1')
+			.replace(/^Limite de requisições da API do GitHub atingido \(HTTP 403\)\. Tente novamente em alguns minutos ou use instalação manual\.(.*)$/, 'GitHub API rate limit reached (HTTP 403). Try again in a few minutes or use manual installation.$1')
+			.replace(/^Falha no uclient-fetch com resposta HTTPS do GitHub; tente novamente ou use instalação manual\.(.*)$/, 'uclient-fetch failed on GitHub HTTPS response; retry or use manual installation.$1')
+			.replace(/^Vers[aã]o instalada: (.+)$/, 'Installed version: $1')
+			.replace(/^Arquivo: (.+)$/, 'File: $1')
+			.replace(/^Erro fatal: N[aã]o foi poss[ií]vel baixar o arquivo (.+) com verifica[cç][aã]o TLS v[aá]lida\.$/, 'Fatal error: Could not download file $1 with valid TLS verification.')
+			.replace(/^Erro de seguran[cç]a TLS: apenas URLs https:\/\/ s[aã]o permitidas\.$/, 'TLS security error: only https:// URLs are allowed.')
+			.replace(/^Erro de seguran[cç]a TLS: URL inv[aá]lida\.$/, 'TLS security error: invalid URL.')
+			.replace(/^Erro de seguran[cç]a TLS: cabe[cç]alho HTTP inv[aá]lido\.$/, 'TLS security error: invalid HTTP header.')
+			.replace(/^Erro de seguran[cç]a TLS: certificado CA ausente ou rel[oó]gio dessincronizado(.*)$/, 'TLS security error: missing CA certificate or clock out of sync$1')
+			.replace(/^uclient-fetch legado sem suporte a --header; instale curl ou wget-ssl\.$/, 'Legacy uclient-fetch lacks --header support; install curl or wget-ssl.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: vers[aã]o alvo indefinida ou sha256sum ausente para validar (.+)\.$/, 'SECURITY BLOCK: target version undefined or sha256sum missing to validate $1.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: falha ao baixar (.+) com TLS v[aá]lido\.$/, 'SECURITY BLOCK: failed to download $1 with valid TLS.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: asset (.+) ausente em (.+)\.$/, 'SECURITY BLOCK: asset $1 missing in $2.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: SHA-256 divergente para (.+) \(esperado=(.+) obtido=(.+)\)\.$/, 'SECURITY BLOCK: SHA-256 mismatch for $1 (expected=$2 actual=$3).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: downgrade blocked \(installed=(.+) downloaded=(.+)\)\.$/, 'SECURITY BLOCK: downgrade blocked (installed=$1 downloaded=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: missing resolved release tag or sha256sum for (.+) \(used_latest_fallback=(.+)\)\.$/, 'SECURITY BLOCK: missing resolved release tag or sha256sum for $1 (used_latest_fallback=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: failed to download (.+) with strict TLS\.$/, 'SECURITY BLOCK: failed to download $1 with strict TLS.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: asset (.+) missing in (.+)\.$/, 'SECURITY BLOCK: asset $1 missing in $2.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: SHA-256 mismatch for (.+) \(expected=(.+) got=(.+)\)\.$/, 'SECURITY BLOCK: SHA-256 mismatch for $1 (expected=$2 got=$3).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: pacote contem entrada insegura(.*)$/, 'SECURITY BLOCK: package contains unsafe entry$1')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: symlink detectado no payload extraido\.$/, 'SECURITY BLOCK: symlink detected in extracted payload.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: downgrade bloqueado \(instalada=(.+) baixada=(.+)\)\.$/, 'SECURITY BLOCK: downgrade blocked (installed=$1 downloaded=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: tag do release ou sha256sum ausente para (.+) \(used_latest_fallback=(.+)\)\.$/, 'SECURITY BLOCK: missing resolved release tag or sha256sum for $1 (used_latest_fallback=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: falha ao baixar (.+) com TLS estrito\.$/, 'SECURITY BLOCK: failed to download $1 with strict TLS.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: asset (.+) ausente em (.+)\.$/, 'SECURITY BLOCK: asset $1 missing in $2.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: SHA-256 divergente para (.+) \(esperado=(.+) obtido=(.+)\)\.$/, 'SECURITY BLOCK: SHA-256 mismatch for $1 (expected=$2 got=$3).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: Dispositivo '(.+?)' rejeitado \(apenas particoes USB removiveis externas sao permitidas; flash interna MTD\/UBI\/eMMC\/NVMe\/Rootfs protegida\)\.$/, "SECURITY BLOCK: Device '$1' rejected (only external removable USB partitions are allowed; internal MTD/UBI/eMMC/NVMe/Rootfs flash protected).")
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: (.+)$/, 'SECURITY BLOCK: $1')
+			.replace(/^SHA-256 verificado com sucesso: (.+)$/, 'SHA-256 verified successfully: $1')
+			.replace(/^Atualiza[cç][aã]o baixada, mas a vers[aã]o instalada continua antiga \((.+) < (.+)\)\.$/, 'Update downloaded, but installed version remained older ($1 < $2).')
+			.replace(/^Isso normalmente indica asset de release antigo\/incompleto ou pacote rejeitado pelo gerenciador\.$/, 'This usually indicates an old/incomplete release asset or a package rejected by the package manager.')
+			.replace(/^Gerenciador de pacotes indispon[ií]vel para remocao$/, 'Package manager unavailable for removal')
+			.replace(/^Gerenciador de pacotes indispon[ií]vel(.*)$/, 'Package manager unavailable$1')
+			.replace(/^Tipo de pacote indispon[ií]vel$/, 'Package type unavailable')
+			.replace(/^N[aã]o foi poss[ií]vel consultar o GitHub Releases$/, 'Could not query GitHub Releases')
+			.replace(/^Nenhuma atualiza[cç][aã]o mais nova dispon[ií]vel$/, 'No newer update available')
+			.replace(/^Arquivo de atualiza[cç][aã]o indispon[ií]vel$/, 'Update file unavailable')
+			.replace(/^Iniciando processo de atualiza[cç][aã]o\.\.\.$/, 'Starting update process...')
+			.replace(/^Falha na atualiza[cç][aã]o\.$/, 'Update failed.')
+			.replace(/^Iniciando instala[cç][aã]o manual offline\.\.\.$/, 'Starting manual offline installation...')
+			.replace(/^Falha na instala[cç][aã]o manual do pacote\.$/, 'Manual package installation failed.')
+			.replace(/^Atualizando [ií]ndice de pacotes\.\.\.$/, 'Updating package index...')
+			.replace(/^Todos os recursos leves j[aá] estavam instalados\.$/, 'All lightweight features were already installed.')
+			.replace(/^Todos os recursos foram instalados com sucesso!$/, 'All features installed successfully!')
+			.replace(/^Ocorreu uma falha durante a instala[cç][aã]o\. Verifique o log\.$/, 'An error occurred during installation. Check the log.')
+			.replace(/^Nenhum m[oó]dulo pendente para instalar\.$/, 'No pending modules to install.')
+			.replace(/^M[oó]dulos do Ark - Setup instalados com sucesso!$/, 'Ark Setup modules installed successfully!')
+			.replace(/^Ocorreu uma falha ao instalar m[oó]dulos\. Verifique o log\.$/, 'An error occurred installing modules. Check the log.')
+			.replace(/^Espa[cç]o insuficiente na Flash \(\/overlay\): apenas (\d+) KB livres\. O ponto de corte m[ií]nimo [eé] de (\d+) KB para garantir a integridade do sistema\.$/, 'Insufficient Flash space (/overlay): only $1 KB free. Minimum threshold is $2 KB to ensure system integrity.')
+			.replace(/^Espa[cç]o insuficiente na Flash: ZeroTier exige ~8 MB livres \(dispon[ií]vel: (\d+) MB\)\. Recomendado utilizar WireGuard nativo do kernel\.$/, 'Insufficient Flash space: ZeroTier requires ~8 MB free (available: $1 MB). Kernel-native WireGuard is recommended.')
+			.replace(/^Espa[cç]o insuficiente na Flash para pacotes VPN \(dispon[ií]vel: (\d+) MB\)\.$/, 'Insufficient Flash space for VPN packages (available: $1 MB).')
+			.replace(/^Exclusivo para roteadores de alto desempenho \(requer no m[ií]nimo (\d+) MB de RAM total; atual: (\d+) MB\)\.$/, 'Exclusive to high-performance routers (requires at least $1 MB total RAM; current: $2 MB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para utilit[aá]rio de terminal \(requer ~1\.5 MB livres; dispon[ií]vel: (\d+) MB\)\.$/, 'Insufficient Flash space for terminal utility (requires ~1.5 MB free; available: $1 MB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para o servidor SMB e drivers de sistema de arquivos USB \(requer ~1\.2 MB livres; dispon[ií]vel: (\d+) MB\)\.$/, 'Insufficient Flash space for SMB server and USB filesystem drivers (requires ~1.2 MB free; available: $1 MB).')
+			.replace(/^Espa[cç]o insuficiente na Flash: bridger e m[oó]dulos eBPF exigem ~400 KB livres \(dispon[ií]vel: (\d+) KB\)\.$/, 'Insufficient Flash space: bridger and eBPF modules require ~400 KB free (available: $1 KB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para instalar https-dns-proxy \(dispon[ií]vel: (\d+) KB, m[ií]nimo: (\d+) KB\)\.$/, 'Insufficient Flash space to install https-dns-proxy (available: $1 KB, minimum: $2 KB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para ksmbd \(dispon[ií]vel: (\d+) KB, m[ií]nimo: (\d+) KB\)$/, 'Insufficient Flash space for ksmbd (available: $1 KB, minimum: $2 KB)')
+			.replace(/^Espa[cç]o insuficiente na Flash para Wake-on-LAN \(dispon[ií]vel: (\d+) KB, m[ií]nimo: (\d+) KB\)$/, 'Insufficient Flash space for Wake-on-LAN (available: $1 KB, minimum: $2 KB)')
+			.replace(/^Espa[cç]o Flash em overlay insuficiente \(< 1200KB\) para instalar o usteer sem comprometer atualiza[cç][oõ]es do Ark Panel\.$/, 'Insufficient /overlay Flash space (< 1200 KB) to install usteer without risking Ark Panel updates.')
+			.replace(/^Fastpath desativado \(Full Cone NAT ativo exige travessia completa de hooks NAT\)$/, 'Fastpath disabled (active Full Cone NAT requires full NAT hook traversal)')
+			.replace(/^Qualcomm NSS\/ECM nativo em sil[ií]cio \(flow_offloading mantido em 0 para evitar conflito com qca-nss-ecm\)$/, 'Native Qualcomm NSS/ECM in silicon (flow_offloading kept at 0 to avoid qca-nss-ecm conflict)')
+			.replace(/^Hardware PPE desativado \(T[uú]nel WAN DS-Lite\/MAP\/464XLAT ou VPN de rota padr[aã]o incompat[ií]vel com PPE\)$/, 'Hardware PPE disabled (DS-Lite/MAP/464XLAT WAN tunnel or default-route VPN incompatible with PPE)')
+			.replace(/^Hardware PPE em Sil[ií]cio \(Vaz[aã]o m[aá]xima com CPU livre\)$/, 'Hardware PPE in Silicon (Maximum throughput with zero CPU load)')
+			.replace(/^Software Flowtable \(Est[aá]vel e otimizado para a arquitetura\)$/, 'Software Flowtable (Stable and tuned for this architecture)')
+			.replace(/^Nativo por hardware \(an[eé]is de DMA dedicados, irqbalance dispensado\)$/, 'Native hardware DMA rings (irqbalance not needed)')
+			.replace(/^Desativado manualmente pelo usu[aá]rio \(irqbalance preservado\)$/, 'Manually disabled by user (irqbalance preserved)')
+			.replace(/^Ativado \(distribui tarefas entre os (\d+) n[uú]cleos\)$/, 'Enabled (distributes tasks across $1 cores)')
+			.replace(/^Multicore detectado \((\d+) n[uú]cleos\)$/, 'Multicore detected ($1 cores)')
+			.replace(/^Desativado \(CPU de 1 n[uú]cleo dispensa troca de contexto\)$/, 'Disabled (single-core CPU avoids context switching)')
+			.replace(/^Overhead corrigido para (.+?) \(linklayer=atm\) para (.+)\.$/, 'Overhead fixed to $1 (linklayer=atm) for $2.')
+			.replace(/^Desalinhado: configurado '(.+?)' \((.+?)\), esperado (.+?) \(linklayer=atm\) para (.+)\.$/, "Mismatched: configured '$1' ($2), expected $3 (linklayer=atm) for $4.")
+			.replace(/^Overhead corrigido de '(.+?)' para (.+?) \((.+?), mpu (\d+)\) para (.+)\.$/, "Overhead fixed from '$1' to $2 ($3, mpu $4) for $5.")
+			.replace(/^Desalinhado: configurado '(.+?)' \((.+?), mpu=(.+?)\), esperado (.+?) \((.+?), mpu (\d+)\) para (.+)\.$/, "Mismatched: configured '$1' ($2, mpu=$3), expected $4 ($5, mpu $6) for $7.")
+			.replace(/^Desalinhado: configurado '(.+?)', esperado '(.+?)'\.$/, "Mismatched: configured '$1', expected '$2'.")
+			.replace(/Cabo DOCSIS \(enquadramento L2 18B\/mpu 64\)/g, 'DOCSIS Cable (18B L2 framing / mpu 64)')
+			.replace(/Fibra FTTH\/PPPoE \(cobertura L1\/L2 anti-bufferbloat\)/g, 'FTTH Fiber/PPPoE (L1/L2 anti-bufferbloat overhead)')
+			.replace(/Fibra FTTH\/IPoE \(enquadramento L1\/L2 Ethernet\)/g, 'FTTH Fiber/IPoE (Ethernet L1/L2 framing)')
+			.replace(/VDSL2 PTM \(enquadramento 64\/65B \+ keyword ptm\)/g, 'VDSL2 PTM (64/65B framing + ptm keyword)')
+			.replace(/ADSL ATM \(celulas 53B, linklayer=atm\)/g, 'ADSL ATM (53-byte cells, linklayer=atm)')
+			.replace(/Starlink LEO \(enquadramento Ethernet L2\)/g, 'Starlink LEO (Ethernet L2 framing)')
+			.replace(/4G\/5G FWA \(enquadramento portadora celular\)/g, '4G/5G FWA (cellular carrier framing)')
+			.replace(/Radio Fixo \/ WISP \(enquadramento Ethernet L2\)/g, 'Fixed Wireless / WISP (Ethernet L2 framing)')
+			.replace(/Ethernet Direta \/ Link Dedicado/g, 'Direct Ethernet / Dedicated Fiber')
+			.replace(/Fibra GPON\/PPPoE \(cobertura total L1\/L2 anti-bufferbloat\)/g, 'GPON Fiber/PPPoE (full L1/L2 anti-bufferbloat overhead)')
+			.replace(/Ethernet \/ Cabo DOCSIS \(enquadramento L2 padrao\)/g, 'Ethernet / DOCSIS Cable (standard L2 framing)')
+			.replace(/^Modo Manual ativo \((.+?), linklayer=(.+?)\); preferencia do usuario preservada\.$/, 'Manual mode active ($1, linklayer=$2); user preference preserved.')
+			.replace(/^Sem overhead \(0B, linklayer=none\) configurado explicitamente e preservado\.$/, 'Zero overhead (0B, linklayer=none) explicitly configured and preserved.')
+			.replace(/^Enquadramento ADSL\/ATM preservado \((.+?), linklayer=atm\)\.$/, 'ADSL/ATM framing preserved ($1, linklayer=atm).')
+			.replace(/^Conflito detectado\. Fastpath desativado com snapshot salvo para preservar mapeamento Full Cone NAT\.$/, 'Conflict detected. Fastpath disabled with saved snapshot to preserve Full Cone NAT mapping.')
+			.replace(/^Fastpath ativo junto com Full Cone NAT: o fast-path pode contornar o mapeamento fullcone\.$/, 'Fastpath active alongside Full Cone NAT: fast-path may bypass full-cone mapping.')
+			.replace(/^Conflito detectado\. Fastpath desativado com snapshot salvo para evitar quebra na traducao NAT64\.$/, 'Conflict detected. Fastpath disabled with saved snapshot to prevent breaking NAT64 translation.')
+			.replace(/^Fastpath ativo junto com NAT64 \(Jool IPv6-Only\): fast-path pode quebrar traducao IPv6\/IPv4\.$/, 'Fastpath active alongside NAT64 (Jool IPv6-Only): fast-path may break IPv6/IPv4 translation.')
+			.replace(/^Conflito Qualcomm QSDK detectado: flow_offloading\/xt_FLOWOFFLOAD desativado porque qca-nss-ecm\/PPE ja acelera em silicio\.$/, 'Qualcomm QSDK conflict detected: flow_offloading/xt_FLOWOFFLOAD disabled because qca-nss-ecm/PPE already accelerates in silicon.')
+			.replace(/^flow_offloading ativo junto com Qualcomm qca-nss-ecm\/PPE pode causar conflito de conntrack ou instabilidade no kernel QSDK\.$/, 'flow_offloading active alongside Qualcomm qca-nss-ecm/PPE may cause conntrack conflicts or QSDK kernel instability.')
+			.replace(/^Aceleracao Qualcomm NSS\/ECM nativa ativa \(flow_offloading mantido desligado para evitar conflito com qca-nss-ecm\)\.$/, 'Native Qualcomm NSS/ECM acceleration active (flow_offloading kept off to avoid qca-nss-ecm conflict).')
+			.replace(/^Fastpath\/PPE mantido desativado para compatibilidade com tunel WAN \(DS-Lite\/MAP\/464XLAT\)\.$/, 'Fastpath/PPE kept disabled for WAN tunnel compatibility (DS-Lite/MAP/464XLAT).')
+			.replace(/^Sem SQM, Multi-WAN ou tunel incompat[ií]vel detectado\. Fastpath e Hardware Offload religados para maxima vazao\.$/, 'No SQM, Multi-WAN, or incompatible tunnel detected. Fastpath and Hardware Offload re-enabled for maximum throughput.')
+			.replace(/^Fastpath desativado, mas nao ha SQM, Multi-WAN nem tunel para justifica-lo\. Habilite-o para ganhar maxima vazao\.$/, 'Fastpath disabled, with no SQM, Multi-WAN, or tunnel requiring it. Enable it for maximum throughput.')
+			.replace(/^Sem conflitos entre Fastpath, SQM, Multi-WAN, tuneis WAN, Full Cone NAT, NAT64 e Limites por Dispositivo\.$/, 'No conflicts between Fastpath, SQM, Multi-WAN, WAN tunnels, Full Cone NAT, NAT64, and Per-Device Limits.')
+			.replace(/^Qualcomm qca-nss-ecm gerencia o offload nativo\. flow_offloading_hw corrigido para 0 para evitar conflito com xt_FLOWOFFLOAD\.$/, 'Qualcomm qca-nss-ecm manages native offload. flow_offloading_hw set to 0 to avoid xt_FLOWOFFLOAD conflict.')
+			.replace(/^flow_offloading_hw ativado em firmware Qualcomm QSDK com qca-nss-ecm \(conflito potencial com offload nativo ECM\/PPE\)\.$/, 'flow_offloading_hw enabled on Qualcomm QSDK firmware with qca-nss-ecm (potential conflict with native ECM/PPE offload).')
+			.replace(/^Tunel WAN \(DS-Lite\/MAP\/464XLAT\/WireGuard\) incompativel com Flow Offloading SW\/HW\. flow_offloading e flow_offloading_hw corrigidos para 0\.$/, 'WAN tunnel (DS-Lite/MAP/464XLAT/WireGuard) incompatible with SW/HW Flow Offloading. flow_offloading and flow_offloading_hw set to 0.')
+			.replace(/^Flow Offloading SW\/HW ativo com tunel WAN \(DS-Lite\/MAP\/464XLAT\/WireGuard\) pode corromper pacotes ou quebrar NAT46\/MTU\.$/, 'SW/HW Flow Offloading active with WAN tunnel (DS-Lite/MAP/464XLAT/WireGuard) may corrupt packets or break NAT46/MTU.')
+			.replace(/^Modo AP\/Ponte: residuos legados em dhcp\.lan \((.+)\) e \/tmp\/dhcp\.leases limpos \(DHCP gerenciado pelo Roteador Mestre\)\.$/, 'AP/Bridge mode: legacy entries in dhcp.lan ($1) and /tmp/dhcp.leases cleared (DHCP managed by Master Router).')
+			.replace(/^Modo AP\/Ponte com opcoes DHCP legadas em dhcp\.lan \((.+)\) — dnsmasq local desligado; remova residuos para evitar conflito com o Mestre\.$/, 'AP/Bridge mode with legacy DHCP options in dhcp.lan ($1) — local dnsmasq off; remove leftovers to avoid conflicts with Master.')
+			.replace(/^Modo AP\/Ponte ativo: servidor DHCP local \(dnsmasq\) desativado intencionalmente \(concessoes gerenciadas pelo Roteador Mestre\)\.$/, 'AP/Bridge mode active: local DHCP server (dnsmasq) intentionally disabled (leases managed by Master Router).')
+			.replace(/^Servidor DHCP\/RA e opcoes legadas desativados no Ponto de Acesso \(AP\/HUB\) para evitar Rogue DHCP\/RA e Duplo NAT\.$/, 'DHCP/RA server and legacy options disabled on Access Point (AP/HUB) to prevent Rogue DHCP/RA and Double NAT.')
+			.replace(/^Servidor DHCP\/RA ou opcoes legadas ativos em Ponto de Acesso \(AP\/HUB\) \(Risco de Rogue DHCP e Duplo NAT\)\.$/, 'DHCP/RA server or legacy options active on Access Point (AP/HUB) (Risk of Rogue DHCP and Double NAT).')
+			.replace(/^Servidor DHCP local devidamente desativado \(Mestre distribui IPs\)\.$/, 'Local DHCP server properly disabled (Master assigns IPs).')
+			.replace(/^Assistente usteer ativado \(perfil (.+?)\) com (.+?), band_steering=(.+?) dBm e RNR configurados\.$/, 'usteer assistant enabled ($1 profile) with $2, band_steering=$3 dBm, and RNR configured.')
+			.replace(/^M[oó]dulo usteer instalado e ativado \(perfil (.+?)\) com (.+?), band_steering=(.+?) dBm e RNR configurados\.$/, 'usteer module installed and enabled ($1 profile) with $2, band_steering=$3 dBm, and RNR configured.')
+			.replace(/^Rede Wi-Fi unificada sem usteer\. Falha ao baixar o pacote dos reposit[oó]rios OpenWrt\.$/, 'Unified Wi-Fi network without usteer. Failed to download package from OpenWrt repositories.')
+			.replace(/^Rede Wi-Fi unificada sem usteer\. Download adiado por falta de conex[aã]o [àa] internet\.$/, 'Unified Wi-Fi network without usteer. Download deferred due to no internet connection.')
+			.replace(/^WAN (.+) n[aã]o configurada$/, 'WAN $1 not configured')
+			.replace(/^WAN (.+) inativa$/, 'WAN $1 inactive')
+			.replace(/^Dispositivo SQM inv[aá]lido para (.+)$/, 'Invalid SQM device for $1')
+			.replace(/^Dispositivo SQM n[aã]o corresponde a (.+)$/, 'SQM device does not match $1')
+			.replace(/^Falha ao restaurar SQM; snapshot preservado em (.+)$/, 'Failed to restore SQM; snapshot preserved at $1')
+			.replace(/^Campo (SQM|Wi-Fi|WAN|LAN) inv[aá]lido: (.+)$/, 'Invalid $1 field: $2')
+			.replace(/^Campo inv[aá]lido: (.+)$/, 'Invalid field: $1')
+			.replace(/^MLO bloqueado em Qualcomm QSDK \(mlo_mbssid=0\): radio (.+) possui (\d+) VAPs ativos; desative VAPs secundarios antes de habilitar MLO\.$/, 'MLO blocked on Qualcomm QSDK (mlo_mbssid=0): radio $1 has $2 active VAPs; disable secondary VAPs before enabling MLO.')
+			.replace(/^802\.11h e obrigatorio no canal DFS (\d+); altere para um canal nao-DFS antes de desativar\.$/, '802.11h is required on DFS channel $1; switch to a non-DFS channel before disabling.')
+			.replace(/^Endere[cç]o IPv4 do Roteador Mestre inv[aá]lido: (.+)$/, 'Invalid Master Router IPv4 address: $1')
+			.replace(/^Roteador Mestre em (.+) n[aã]o respondeu ou recusou o c[oó]digo de pareamento$/, 'Master Router at $1 did not respond or rejected the pairing code')
+			.replace(/^IP da ONU\/Modem inv[aá]lido: (.+)$/, 'Invalid ONT/Modem IP: $1')
+			.replace(/^O IP da ONU \((.+)\) n[aã]o pode estar na mesma faixa da rede local LAN \((.+)\)$/, 'ONT IP ($1) cannot be in the same subnet as local LAN ($2)')
+			.replace(/^A porta (.+) j[aá] est[aá] em uso pela interface (.+)\. Libere-a primeiro\.$/, 'Port $1 is already in use by interface $2. Release it first.')
+			.replace(/^Conflito de prioridade: A interface (.+) j[aá] utiliza a m[eé]trica (.+)\. Cada WAN deve ter um peso exclusivo para evitar instabilidade de rotas\.$/, 'Priority conflict: Interface $1 already uses metric $2. Each WAN must have a unique metric to avoid routing instability.')
+			.replace(/^A rede LAN \((.+)\) n[aã]o pode usar a mesma faixa da interface (.+) \((.+)\)\.$/, 'LAN subnet ($1) cannot overlap with interface $2 ($3).')
+			.replace(/^Driver ou hardware n[aã]o suporta MTU (\d+) na porta (.+)$/, 'Driver or hardware does not support MTU $1 on port $2')
+			.replace(/^IP (.+) j[aá] est[aá] em uso pelo dispositivo '(.+)'\. Escolha outro IP ou deixe vazio para alocacao automatica\.$/, "IP $1 is already in use by device '$2'. Choose another IP or leave empty for automatic allocation.")
+			.replace(/^Atualizador de firmware via LuCI$/, 'LuCI firmware updater')
+			.replace(/^Gerenciador LuCI de pacotes$/, 'LuCI package manager')
+			.replace(/^IPv6 cliente\/servidor$/, 'IPv6 client/server')
+			.replace(/^Tradu[cç][oõ]es dos apps LuCI extras$/, 'Extra LuCI app translations')
+			.replace(/^Res[ií]duos de instala[cç][oõ]es incompletas$/, 'Leftovers from incomplete installations')
+			.replace(/^Dispens[aá]vel quando o ARK Router controla atualiza[cç][aã]o\/backup\.$/, 'Optional when ARK Router manages updates and backups.')
+			.replace(/^Neste firmware fica preso [àa] cole[cç][aã]o LuCI; n[aã]o [eé] seguro remover sem remover o LuCI base\.$/, 'Bundled with LuCI metapackage on this firmware; unsafe to remove without removing core LuCI.')
+			.replace(/^Remove cliente\/servidor IPv6 quando presentes\. O protocolo LuCI pode ficar protegido pela cole[cç][aã]o LuCI base\.$/, 'Removes IPv6 client/server when present. LuCI protocol package may remain protected by base LuCI.')
+			.replace(/^Opcional\. O ARK Router mant[eé]m ingl[eê]s fixo como fallback e usa seu pr[oó]prio idioma selecionado\.$/, 'Optional. ARK Router keeps English fallback and uses its own selected language.')
+			.replace(/^Opcional\. Remova somente se n[aã]o precisa abrir portas automaticamente para consoles\/apps\.$/, 'Optional. Remove only if consoles/apps do not need automatic port forwarding.')
+			.replace(/^Remove arquivos tempor[aá]rios e res[ií]duos pr[oó]prios do Speedify quando n[aã]o estiver instalado\.$/, 'Removes temporary files and Speedify leftovers when Speedify is not installed.')
+			.replace(/^Bloqueio de política TLS \(somente URLs HTTPS válidas sem espaços ou cabeçalhos inválidos\)\.(.*)$/, 'TLS policy violation (only valid HTTPS URLs without spaces or invalid headers).$1')
+			.replace(/^Tempo limite de conexão esgotado ao baixar do GitHub\.(.*)$/, 'Connection timed out while downloading from GitHub.$1')
+			.replace(/^Falha de rede ao conectar ao GitHub\.(.*)$/, 'Network error while connecting to GitHub.$1')
+			.replace(/^Erro fatal: Falha ao baixar (.+?) com verificação TLS válida \((.+)\)\.$/, 'Fatal error: Failed to download $1 with valid TLS verification ($2).')
+			.replace(/\(Certificados CA do sistema ausentes\)/g, '(System CA certificates missing)')
+			.replace(/\(Relógio do roteador dessincronizado\)/g, '(Router clock out of sync)')
+			.replace(/\(Bloqueio de política TLS\)/g, '(TLS policy violation)')
+			.replace(/\(HTTP 404 não encontrado\)/g, '(HTTP 404 not found)')
+			.replace(/\(Limite da API do GitHub HTTP 403\)/g, '(GitHub API HTTP 403 rate limit)')
+			.replace(/\(Falha uclient-fetch CSP HTTPS\)/g, '(uclient-fetch HTTPS CSP failure)')
+			.replace(/\(Tempo limite de conexão esgotado\)/g, '(Connection timed out)')
+			.replace(/\(Falha de rede ao conectar\)/g, '(Network connection failure)')
+			.replace(/^Arquivo de pacote indispon[ií]vel$/, 'Package asset unavailable')
+			.replace(/^Pacote de atualiza[cç][aã]o indispon[ií]vel$/, 'Update package asset unavailable')
+			.replace(/^Downgrade bloqueado: a vers[aã]o instalada \((.+)\) [eé] mais recente que o release \((.+)\)\.$/, 'Downgrade blocked: installed version ($1) is newer than release ($2).')
+			.replace(/^Espa[cç]o insuficiente na Flash \(\/overlay\): apenas (\d+) KB livres \(m[ií]nimo necess[aá]rio: (\d+) KB\)\.$/, 'Insufficient /overlay flash space: only $1 KB free (minimum $2 KB required).')
+			.replace(/^Atualiza[cç][aã]o baixada, mas a vers[aã]o instalada continua antiga \((.+) < (.+)\)\. O arquivo do release pode estar desatualizado ou rejeitado pelo gerenciador\.$/, 'Update downloaded, but installed version remains older ($1 < $2). Release asset may be outdated or rejected by package manager.')
+			.replace(/^O IRQ Balance [eé] desnecess[aá]rio e contraindicado neste hardware: interrup[cç][oõ]es e an[eé]is de DMA s[aã]o distribu[ií]dos nativamente em sil[ií]cio\.$/, 'IRQ Balance is unnecessary and contraindicated on this hardware: interrupts and DMA rings are distributed natively in silicon.')
+			.replace(/^O irqbalance n[aã]o pode ser ativado em roteadores com filas Ethernet\/PPE nativas em hardware\.$/, 'irqbalance cannot be enabled on routers with native hardware Ethernet/PPE queues.')
+			.replace(/^Ignorando irqbalance: o hardware gerencia as filas nativamente em sil[ií]cio\.$/, 'Skipping irqbalance: hardware handles queues natively in silicon.')
+			.replace(/^Baixando do GitHub Release v(.+)\.\.\.$/, 'Downloading from GitHub Release v$1...')
+			.replace(/^Baixando URL principal: (.+)$/, 'Downloading primary URL: $1')
+			.replace(/^Baixando fallback de releases\/latest\.\.\.$/, 'Fallback downloading from releases/latest...')
+			.replace(/^Baixando (.+) via API de Assets do GitHub Release\.\.\.$/, 'Downloading $1 via GitHub Release Asset API...')
+			.replace(/^Vers[aã]o instalada ap[oó]s a atualiza[cç][aã]o: (.+)$/, 'Installed version after update: $1')
+			.replace(/^Bloqueado: o hardware distribui interrup[cç][oõ]es nativamente em sil[ií]cio\.$/, 'Blocked: hardware distributes interrupts natively in silicon.')
+			.replace(/^Calibra[cç][aã]o de hardware aplicada$/, 'Hardware tuning applied')
+			.replace(/^R[aá]dio Qualcomm QSDK ainda inicializando \(coldboot\); aguarde alguns segundos$/, 'Qualcomm QSDK radio still initializing (coldboot); wait a few seconds')
+			.replace(/^IP remoto n[aã]o identificado$/, 'No remote IP')
+			.replace(/^Acesso restrito a dispositivos locais da rede LAN\/Mesh$/, 'Access restricted to local LAN/Mesh peers')
+			.replace(/^Token do cluster restrito [àa] sincroniza[cç][aã]o de leases; abra a janela de pareamento de 180s no Mestre para exportar credenciais Wi-Fi\/Mesh\.$/, 'Cluster bearer token restricted to leases sync; open 180s pairing window on Master to export Wi-Fi/Mesh credentials.')
+			.replace(/^Piso do backhaul Mesh 802\.11s \(-65 dBm\)$/, 'Mesh 802.11s backhaul floor (-65 dBm)')
+			.replace(/^Piso de pot[eê]ncia TX travado: (.+?) dBm$/, 'TX power floor locked: $1 dBm')
+			.replace(/^Revers[aã]o autom[aá]tica \(\+2 dB\) por cliente fraco: (.+)$/, 'Auto-revert (+2 dB) for weak client: $1')
+			.replace(/^Refor[cç]o emergencial \(\+3 dB\) por cliente fraco: (.+)$/, 'Emergency boost (+3 dB) for weak client: $1')
+			.replace(/^Prote[cç][aã]o CHD \((.+?)\): (.+)$/, 'CHD protection ($1): $2')
+			.replace(/^STA (.+?) falha TX (.+)$/, 'STA $1 TX failure $2')
+			.replace(/^STA (.+?) retentativas (.+)$/, 'STA $1 retries $2')
+			.replace(/^STA (.+?) RSSI (.+) dBm$/, 'STA $1 signal $2 dBm')
+			.replace(/^STA (.+?) MCS (.+)$/, 'STA $1 rate MCS $2')
+			.replace(/^Item inv[aá]lido: (.+)$/, 'Invalid item: $1')
+			.replace(/^Item protegido ou vinculado a depend[eê]ncia base: (.+)$/, 'Protected item or linked to base dependency: $1')
+			.replace(/^Servidor AFTR de (.+) inv[aá]lido$/, 'Invalid AFTR server for $1')
+			.replace(/^Interface tunlink de (.+) inv[aá]lida$/, 'Invalid tunlink interface for $1')
+			.replace(/^Par[aâ]metro (.+?) inv[aá]lido$/, 'Invalid parameter $1')
+			.replace(/^DNS WAN1 inv[aá]lido: (.+)$/, 'Invalid WAN1 DNS: $1')
+			.replace(/^DNS WAN2 inv[aá]lido: (.+)$/, 'Invalid WAN2 DNS: $1')
+			.replace(/^DNS WAN inv[aá]lido: (.+)$/, 'Invalid WAN DNS: $1')
+			.replace(/^DNS inv[aá]lido para modo AP\/HUB: (.+)$/, 'Invalid DNS for AP/HUB mode: $1')
+			.replace(/^DNS do sat[eé]lite inv[aá]lido: (.+)$/, 'Invalid satellite DNS: $1')
+			.replace(/^DNS inv[aá]lido: (.+)$/, 'Invalid DNS: $1')
+			.replace(/^MAC WAN inv[aá]lido: (.+)$/, 'Invalid WAN MAC: $1')
+			.replace(/^MAC de (.+) inv[aá]lido$/, 'Invalid MAC for $1')
+			.replace(/^IP do modem de (.+) inv[aá]lido$/, 'Invalid modem IP for $1')
+			.replace(/^M[oó]dulo inv[aá]lido: (.+)$/, 'Invalid module: $1')
+			.replace(/^SQM Overhead (.+)$/, 'SQM Overhead ($1)')
+			.replace(/^SQM CAKE (.+)$/, 'SQM CAKE ($1)')
+			.replace(/^SQM (.+)$/, 'SQM ($1)')
+			.replace(/^MTU Baby Jumbo \((.+)\)$/, 'Baby Jumbo MTU ($1)')
+			.replace(/^Interface wan6 ausente em modo (.+?)\. Criada e vinculada a (.+?) com DHCPv6 client ativo \(modo (.+?) preservado\)\.$/, 'Interface wan6 missing in $1 mode. Created and bound to $2 with active DHCPv6 client ($3 mode preserved).')
+			.replace(/^OK \(FT-SAE centralizado\): (\d+) interface\(s\) WPA3 com r0kh\/r1kh sincronizados e port[oõ]es validados\.$/, 'OK (centralized FT-SAE): $1 WPA3 interface(s) with synced r0kh/r1kh and validated gates.')
+			.replace(/^Daemon usteer calibrado em modo (Multi-AP|Solo) \(perfil (.+?)\) com (.+?), ssid_list sincronizado, histerese \((.+?) dB\), roam_scan\/trigger=0\/0, band_steering=(.+?)ms\/(.+?) dBm, max_retry_band=5 e zero chutes for[cç]ados\.$/, 'usteer daemon calibrated in $1 mode ($2 profile) with $3, synced ssid_list, hysteresis ($4 dB), roam_scan/trigger=0/0, band_steering=$5ms/$6 dBm, max_retry_band=5, and zero forced kicks.')
+			.replace(/^usteer ativo, mas lista ssid_list desatualizada em rela[cç][aã]o aos SSIDs LAN ativos \(impede (.+?) e band steering\)\.$/, 'usteer active, but ssid_list is out of sync with active LAN SSIDs (blocks $1 and band steering).')
+			.replace(/^usteer ativo, mas par[aâ]metros de roaming \((.+?), RNR, rrm_beacon_report, auth_cache, perfil (.+?) ou anti-chute\) descalibrados\.$/, 'usteer active, but roaming parameters ($1, RNR, rrm_beacon_report, auth_cache, $2 profile, or anti-kick) are miscalibrated.')
+			.replace(/^Assistente de Band Steering \(usteer\) ativo em modo (Multi-AP|Solo) \(perfil (.+?)\) com (.+?), histerese \((.+?) dB\), roam_scan\/trigger=0\/0, max_retry_band=5 e zero chutes for[cç]ados\.$/, 'Band Steering assistant (usteer) active in $1 mode ($2 profile) with $3, hysteresis ($4 dB), roam_scan/trigger=0/0, max_retry_band=5, and zero forced kicks.')
+			.replace(/^Servidor NTP local\/preserva[cç][aã]o de rel[oó]gio habilitado \((.+?)\) • Intercept UDP 123 ativo\.$/, 'Local NTP server / clock preservation enabled ($1) • UDP 123 intercept active.')
+			.replace(/^Servidor NTP local\/preserva[cç][aã]o de rel[oó]gio habilitado \((.+?)\)\.$/, 'Local NTP server / clock preservation enabled ($1).')
+			.replace(/^Estado de packet_steering sincronizado com ark-hardware-tune \(packet_steering=(.+)\)\.$/, 'packet_steering state synchronized with ark-hardware-tune (packet_steering=$1).')
+			.replace(/^NAT Aberto ativo via (.+)\.$/, 'Open NAT active via $1.')
+			.replace(/^Raiz SQM ausente ou inesperada em (.+)$/, 'Missing or unexpected SQM root qdisc on $1')
+			.replace(/^Folha FQ-CoDel ausente na classe 1:(.+?) de (.+)$/, 'Missing FQ-CoDel leaf in class 1:$1 on $2')
+			.replace(/^Classe HFSC 1:(.+?) ausente em (.+)$/, 'Missing HFSC class 1:$1 on $2')
+			.replace(/^Redirecionamento IFB ausente em (.+)$/, 'Missing IFB redirect on $1')
+			.replace(/^Dispositivo f[ií]sico inv[aá]lido para (.+)$/, 'Invalid physical device for $1')
+			.replace(/^Modo inv[aá]lido: (.+?) \(use: (.+)\)$/, 'Invalid mode: $1 (use: $2)')
+			.replace(/^(?:Canal|Channel) 2,4 GHz inv[aá]lido \((.+)\)$/, 'Invalid 2.4 GHz channel ($1)')
+			.replace(/^(?:Canal|Channel) 5 GHz inv[aá]lido$/, 'Invalid 5 GHz channel')
+			.replace(/^(?:Canal|Channel) 5 GHz (.+?) \(UNII-3\) n[aã]o autorizado para o pa[ií]s (.+)$/, '5 GHz channel $1 (UNII-3) not authorized for country $2')
+			.replace(/^(?:Canal|Channel) 6 GHz inv[aá]lido \((.+)\)$/, 'Invalid 6 GHz channel ($1)')
+			.replace(/^(?:Canal|Channel) 5G inv[aá]lido$/, 'Invalid 5G channel')
+			.replace(/^(?:Canal|Channel) 2\.4G inv[aá]lido$/, 'Invalid 2.4G channel')
+			.replace(/^Modo de canais RRM inv[aá]lido: (.+)$/, 'Invalid RRM channel mode: $1')
+			.replace(/^Modo de potencia TX inv[aá]lido: (.+)$/, 'Invalid TX power mode: $1')
+			.replace(/^Perfil de roaming inv[aá]lido: (.+)$/, 'Invalid roaming profile: $1')
+			.replace(/^Janela silenciosa inv[aá]lida: (.+)$/, 'Invalid quiet window: $1')
+			.replace(/^Par[aâ]metro allow_dfs_160 inv[aá]lido: (.+)$/, 'Invalid allow_dfs_160 parameter: $1')
+			.replace(/^Pol[ií]tica 6 GHz 2-AP inv[aá]lida: (.+)$/, 'Invalid 6 GHz 2-AP policy: $1')
+			.replace(/^Modo rrm-apply inv[aá]lido: (.+?) \(use now ou schedule\)$/, 'Invalid rrm-apply mode: $1 (use now or schedule)')
+			.replace(/^Falha ao sincronizar cluster_token do Mestre \((.+?)\): abra a janela de 180s no Mestre e informe o c[oó]digo\.$/, 'Failed to sync cluster_token from Master ($1): open the 180s pairing window on Master and enter the code.')
+			.replace(/^Comando RRM\/Cluster desconhecido: (.+)$/, 'Unknown RRM/Cluster command: $1')
+			.replace(/^FT-SAE bloqueado pelo port[aã]o: (.+)$/, 'FT-SAE blocked by gate: $1')
+			.replace(/^Limiar punct_acs_threshold inv[aá]lido: (.+?) \(use 0 ou 50\.\.90; padrao 75\)$/, 'Invalid punct_acs_threshold: $1 (use 0 or 50..90; default 75)')
+			.replace(/^Limiar punct_acs_threshold fora da faixa segura \(50\.\.90; recomendado 75, nunca 20\): (.+)$/, 'punct_acs_threshold out of safe range (50..90; recommended 75, never 20): $1')
+			.replace(/^Preamble Puncturing bloqueado: (.+)$/, 'Preamble Puncturing blocked: $1')
+			.replace(/^AFC Standard Power bloqueado: (.+?) \((.+)\)$/, 'AFC Standard Power blocked: $1 ($2)')
+			.replace(/^Coleta 802\.11k E-4 bloqueada: (.+)$/, '802.11k E-4 collection blocked: $1')
+			.replace(/^FT-SAE ativo com port[aã]o violado \((.+)\)\.$/, 'FT-SAE active with violated gate ($1).')
+			.replace(/^Puncturing removido por incompatibilidade atual \((.+)\)\.$/, 'Puncturing removed due to current incompatibility ($1).')
+			.replace(/^Puncturing ativo fora das precondi[cç][oõ]es \((.+)\)\.$/, 'Puncturing active outside preconditions ($1).')
+			.replace(/^AFC n[aã]o ativo em SP \(estado: (.+?)\)\. R[aá]dio protegido em LPI\.$/, 'AFC not active in SP (state: $1). Radio protected in LPI.')
+			.replace(/^Comando RRM Fase 4 desconhecido: (.+)$/, 'Unknown RRM Phase 4 command: $1')
+			.replace(/^Formato de pacote Speedify n[aã]o reconhecido para extra[cç][aã]o: (.+)$/, 'Unrecognized Speedify package format for extraction: $1')
+			.replace(/^Espa[cç]o interno insuficiente para Speedify\. Livre: (\d+) KB; recomendado: (\d+) KB\. Use armazenamento externo\/extroot ou modo RAM experimental\.$/, 'Insufficient internal space for Speedify. Free: $1 KB; recommended: $2 KB. Use external storage/extroot or experimental RAM mode.')
+			.replace(/^Usando pacote Speedify em cache: (.+)$/, 'Using cached Speedify package: $1')
+			.replace(/^Runtime Speedify inv[aá]lido em (.+)\.$/, 'Invalid Speedify runtime in $1.')
+			.replace(/^Destino externo inv[aá]lido: (.+)$/, 'Invalid external destination: $1')
+			.replace(/^Armazenamento externo n[aã]o encontrado em (.+)\.$/, 'External storage not found at $1.')
+			.replace(/^Espa[cç]o externo insuficiente em (.+)\.$/, 'Insufficient external storage space at $1.')
+			.replace(/^Sem espa[cç]o suficiente para Speedify\. Interno livre: (\d+) KB, precisa (\d+) KB\. \/tmp livre: (\d+) KB, precisa (\d+) KB\. Use armazenamento externo\/extroot ou libere espa[cç]o\.$/, 'Insufficient space for Speedify. Internal free: $1 KB, needs $2 KB. /tmp free: $3 KB, needs $4 KB. Use external storage/extroot or free up space.')
+			.replace(/^A[cç][aã]o Speedify desconhecida: (.+)$/, 'Unknown Speedify action: $1')
+			.replace(/^IP do cliente conflita com o endere[cç]o do servidor WireGuard \((.+)\)$/, 'Client IP conflicts with WireGuard server address ($1)')
+			.replace(/^IP (.+?) est[aá] fora da sub-rede do servidor WireGuard \((.+)\)$/, 'IP $1 is outside the WireGuard server subnet ($2)')
+			.replace(/^IP ou faixa CIDR inv[aá]lida: (.+)$/, 'Invalid IP or CIDR range: $1')
+			.replace(/^Modo de acesso VPN inv[aá]lido: (.+)$/, 'Invalid VPN access mode: $1')
+			.replace(/^Endere[cç]o \(Address\) inv[aá]lido no \.conf: (.+)$/, 'Invalid Address in .conf: $1')
+			.replace(/^Servidor DNS inv[aá]lido no \.conf: (.+)$/, 'Invalid DNS server in .conf: $1')
+			.replace(/^Faixa AllowedIPs inv[aá]lida no \.conf: (.+)$/, 'Invalid AllowedIPs range in .conf: $1')
+			.replace(/^A[cç][aã]o VPN desconhecida: (.+)$/, 'Unknown VPN action: $1')
+			.replace(/^A[cç][aã]o Adblock desconhecida: (.+)$/, 'Unknown Adblock action: $1')
+			.replace(/^Conectividade WAN \((.+?)\) — Online$/, 'WAN Connectivity ($1) — Online')
+			.replace(/^Conectividade WAN \((.+?)\) — Sem Conex[aã]o \/ Alerta$/, 'WAN Connectivity ($1) — Offline / Alert')
+			.replace(/^Conectividade WAN \((.+?)\)$/, 'WAN Connectivity ($1)')
+			.replace(/^Link Ativo \((.+?)\)$/, 'Active Link ($1)')
+			.replace(/^Porta LAN (\d+)$/, 'LAN Port $1')
+			.replace(/^Atividade da porta local (\d+)$/, 'Local port $1 activity')
+			.replace(/^Sensor de Sil[ií]cio \((.+)\)$/, 'Silicon Sensor ($1)')
+			.replace(/^Modo Full Cone inv[aá]lido: (.+?) \(use 0, 1 ou 2\)$/, 'Invalid Full Cone mode: $1 (use 0, 1, or 2)')
+			.replace(/^Tempo de lease DHCP inv[aá]lido: (.+?) \(use ex\.: (.+)\)$/, 'Invalid DHCP lease time: $1 (e.g.: $2)')
+			.replace(/^A[cç][aã]o Sistema desconhecida: (.+)$/, 'Unknown System action: $1')
+			.replace(/^Subcomando KSMBD inv[aá]lido: (.+)$/, 'Invalid KSMBD subcommand: $1')
+			.replace(/^Zona de rede inv[aá]lida: (.+)$/, 'Invalid network zone: $1')
+			.replace(/^A[cç][aã]o de usu[aá]rio SMB inv[aá]lida: (.+)$/, 'Invalid SMB user action: $1')
+			.replace(/^Falha ao montar (.+?) em (.+)$/, 'Failed to mount $1 on $2')
+			.replace(/^Sistema de arquivos inv[aá]lido: (.+)$/, 'Invalid filesystem: $1')
+			.replace(/^Utilit[aá]rio (.+?) n[aã]o instalado\. Instale e2fsprogs\/exfat-mkfs\/dosfstools\.$/, 'Utility $1 not installed. Install e2fsprogs/exfat-mkfs/dosfstools.')
+			.replace(/^Falha ao formatar em (.+)$/, 'Failed to format as $1')
+			.replace(/^A[cç][aã]o de disco inv[aá]lida: (.+)$/, 'Invalid disk action: $1')
+			.replace(/^Endere[cç]o MAC inv[aá]lido: (.+)$/, 'Invalid MAC address: $1')
+			.replace(/^Interface de rede inv[aá]lida: (.+)$/, 'Invalid network interface: $1')
+			.replace(/^Interface de rede n[aã]o encontrada: (.+)$/, 'Network interface not found: $1')
+			.replace(/^Falha ao enviar Magic Packet via (.+?) na interface (.+)\.$/, 'Failed to send Magic Packet via $1 on interface $2.')
+			.replace(/^Comando storage\/wol desconhecido: (.+)$/, 'Unknown storage/wol command: $1')
+			.replace(/^Valor inv[aá]lido \(caracteres de controle bloqueados\) para (.+)$/, 'Invalid value (control characters blocked) for $1')
+			.replace(/^Par[aâ]metro desconhecido: (.+)$/, 'Unknown parameter: $1')
+			.replace(/^Relat[oó]rio executivo enviado com sucesso!(.*)$/, 'Executive report sent successfully!$1')
+			.replace(/^A[cç][aã]o Starlink desconhecida: (.*)$/, 'Unknown Starlink action: $1')
+			.replace(/^Sem resposta nos saltos iniciais at[eé] (.+)$/, 'No response on initial hops to $1')
+			.replace(/^Modo inv[aá]lido: (.+)$/, 'Invalid mode: $1')
+			.replace(/^Dura[cç][aã]o inv[aá]lida: (.+)$/, 'Invalid duration: $1')
+			.replace(/^Intervalo inv[aá]lido \(cad[eê]ncia fixa de 1s\): (.+)$/, 'Invalid interval (fixed 1s cadence): $1')
+			.replace(/^Modo de sonda inv[aá]lido \(use both ou icmp\): (.+)$/, 'Invalid probe mode (use both or icmp): $1')
+			.replace(/^Comando netwatch desconhecido: (.+)$/, 'Unknown netwatch command: $1')
+			.replace(/^A antena (.+?) est[aá] sendo consultada\. Tente novamente\.$/, 'Dish $1 is currently being queried. Try again.')
+			.replace(/^Interface (.+?) n[aã]o encontrada\.$/, 'Interface $1 not found.')
+			.replace(/^Interface (.+?) est[aá] offline\.$/, 'Interface $1 is offline.')
+			.replace(/^Dispositivo f[ií]sico de (.+?) n[aã]o identificado\.$/, 'Physical device for $1 not identified.')
+			.replace(/^A antena n[aã]o respondeu pela WAN (.+?) \(porta (.+?)\) em (\d+)s\.$/, 'Dish did not respond via WAN $1 (port $2) within $3s.')
+			.replace(/^Uso: (.+?) <comando> \[args\.\.\.\]$/, 'Usage: $1 <command> [args...]')
+			.replace(/^Uso: (.+?) <comando> \[argumentos\.\.\.\]$/, 'Usage: $1 <command> [arguments...]')
+			.replace(/^Comando desconhecido: (.+)$/, 'Unknown command: $1')
+			.replace(/^Falha ao iniciar o runtime do Speedify \((.+)\)\.$/, 'Failed to start Speedify runtime ($1).')
+			.replace(/^Aviso: pacotes permaneceram na Flash \(protegidos por depend[eê]ncia reversa de DEPENDS\): (.+)$/, 'Warning: packages remained in Flash (protected by reverse DEPENDS): $1')
+			.replace(/^M[oó]dulo (.+?) desativado \(user_disabled=1\), mas os pacotes permaneceram na Flash \(protegidos por depend[eê]ncia reversa de DEPENDS\): (.+)$/, 'Module $1 disabled (user_disabled=1), but packages remained in Flash (protected by reverse DEPENDS): $2')
+			.replace(/^M[oó]dulo (.+?) desativado \(user_disabled=1\), mas houve falha ao remover pacotes da Flash\.$/, 'Module $1 disabled (user_disabled=1), but failed to remove packages from Flash.');
 		return t !== coreText ? (lead + iconPrefix + t + trail) : s;
 	}
 	if (dashboardLanguage === 'es') {
@@ -507,8 +920,9 @@ function translateText(value){
 			if ((hit = _arkDictLookup(dict, normTrimmed))) return lead + hit + trail;
 			if (iconPrefix && (hit = _arkDictLookup(dict, coreText))) return lead + iconPrefix + hit + trail;
 			if (iconPrefix && (hit = _arkDictLookup(dict, normCore))) return lead + iconPrefix + hit + trail;
+			if (ptCore !== coreText && (hit = _arkDictLookup(dict, ptCore))) return lead + iconPrefix + hit + trail;
 		}
-		let t = coreText;
+		let t = ptCore;
 		t = t
 			.replace(/^Total recebido: /, 'Total recibido: ')
 			.replace(/^Total enviado: /, 'Total enviado: ')
@@ -539,8 +953,8 @@ function translateText(value){
 			.replace(/ o roteador escolhe os canais/, ' el router elige los canales')
 			.replace(/^LIGADA$/, 'ACTIVADA')
 			.replace(/^DESLIGADA$/, 'DESACTIVADA')
-			.replace(/Recolher\s*[▴▲^]?/g, 'Colapsar ▴')
-			.replace(/Expandir\s*[▾▼v]?/g, 'Expandir ▾')
+			.replace(/^\s*Recolher\s*[▴▲^]?\s*$/, 'Colapsar ▴')
+			.replace(/^\s*Expandir\s*[▾▼v]?\s*$/, 'Expandir ▾')
 			.replace(/^PADRÃO$/, 'POR DEFECTO')
 			.replace(/^Ativo • /, 'Activo • ')
 			.replace(/^Desativado • /, 'Desactivado • ')
@@ -617,6 +1031,13 @@ function translateText(value){
 			.replace(/^Sua Internet está OK • Perda isolada apenas no servidor \((.+)\)$/, 'Tu Internet está OK • Pérdida aislada solo en el servidor ($1)')
 			.replace(/^Oscilação ou perda parcial detectada \(latência elevada\)$/, 'Oscilación o pérdida parcial detectada (latencia elevada)')
 			.replace(/^Oscilação ou perda parcial detectada \((.+)\)$/, 'Oscilación o pérdida parcial detectada ($1)')
+			.replace(/^RAM \+ Flash Compactada \(7 dias\)$/, 'RAM + Flash Comprimida (7 días)')
+			.replace(/^RAM \+ USB Externo \(30 dias\)$/, 'RAM + USB Externo (30 días)')
+			.replace(/^RAM \+ Snapshot Seguro \(48h\)$/, 'RAM + Snapshot Seguro (48h)')
+			.replace(/^RAM \+ Snapshot Seguro \(24h\)$/, 'RAM + Snapshot Seguro (24h)')
+			.replace(/^RAM Circular \(Compacto\)$/, 'RAM Circular (Compacto)')
+			.replace(/^RAM Circular$/, 'RAM Circular')
+			.replace(/^Último salto responsivo até (.+): salto (\d+) \((.+)\)$/, 'Último salto responsivo hasta $1: salto $2 ($3)')
 			.replace(/^Arquitetura Universal Multicore \((.+)\)$/, 'Arquitectura Universal Multicore ($1)')
 			.replace(/^Arquitetura Universal Embarcada \((.+)\)$/, 'Arquitectura Universal Embebida ($1)')
 			.replace(/^Ultra-Leve \(< 128 MB\)$/, 'Ultraligera (< 128 MB)')
@@ -690,7 +1111,23 @@ function translateText(value){
 			.replace(/^802\.11r \(FT-SAE\) ativo em rede WPA3 \((.+) interface\(s\)\)\. Causa rejeição de autenticação em clientes Wi-Fi 6\/6E\/7\.$/, '802.11r (FT-SAE) activo en red WPA3 ($1 interfaz(ces)). Causa rechazo de autenticación en clientes Wi-Fi 6/6E/7.')
 			.replace(/^Rede Wi-Fi unificada \((.+)\) com Band Steering \(usteer\) inativo\. Aparelhos tendem a ficar presos no 2\.4GHz mais lento\.$/, 'Red Wi-Fi unificada ($1) con Band Steering (usteer) inactivo. Los dispositivos tienden a quedarse en 2.4 GHz.')
 			.replace(/^Rede Wi-Fi unificada \((.+)\) sem módulo de Band Steering \(usteer\)\. Hardware suporta instalação \(~73 KB com > 1\.2MB livres em \/overlay\)\.$/, 'Red Wi-Fi unificada ($1) sin módulo Band Steering (usteer). El hardware admite instalación (~73 KB con >1.2 MB libres en /overlay).')
+			.replace(/^Estabilidade Wi-Fi Mobile & IoT$/, 'Estabilidad Wi-Fi Móvil e IoT')
 			.replace(/^Configuração vulnerável a quedas no Galaxy S24 e IoT em repouso:(.+)\.$/, 'Configuración vulnerable a desconexiones en Galaxy S24 e IoT en reposo:$1.')
+			.replace(/ • Rotação periódica de chave GTK ativa \((\d+) interface\(s\)\)/g, ' • Rotación periódica de clave GTK activa ($1 interfaz(ces))')
+			.replace(/ • Proteção disassoc_low_ack ausente \((\d+) interface\(s\)\)/g, ' • Protección disassoc_low_ack ausente ($1 interfaz(ces))')
+			.replace(/ • Sondagem hostapd desligada causando expulsão prematura \((\d+) interface\(s\)\)/g, ' • Sondeo hostapd desactivado causando expulsión prematura ($1 interfaz(ces))')
+			.replace(/ • Inatividade Multi-AP fora do alvo 60s\/120s \((\d+) interface\(s\)\)/g, ' • Inactividad Multi-AP fuera del objetivo 60s/120s ($1 interfaz(ces))')
+			.replace(/ • Tolerância de inatividade abaixo de 300s \((\d+) interface\(s\)\)/g, ' • Tolerancia de inactividad inferior a 300s ($1 interfaz(ces))')
+			.replace(/ • Otimização Multicast-to-Unicast descalibrada \((\d+) interface\(s\)\)/g, ' • Optimización Multicast-to-Unicast descalibrada ($1 interfaz(ces))')
+			.replace(/ • Sincronismo DTIM descalibrado em 2\.4G \((\d+) interface\(s\)\)/g, ' • Sincronismo DTIM descalibrado en 2.4G ($1 interfaz(ces))')
+			.replace(/ • Taxas legadas 802\.11b ativas \((\d+) rádio\(s\) 2\.4G\)/g, ' • Tasas heredadas 802.11b activas ($1 radio(s) 2.4G)')
+			.replace(/ • TWT Required ativo \((\d+) rádio\(s\)\)/g, ' • TWT Required activo ($1 radio(s))')
+			.replace(/^Imune a quedas em repouso \((.+), sono blindado 24h, skip_inactivity_poll=0, disassoc_low_ack=0, multicast_to_unicast calibrado, dtim_period=1 em 2\.4G, legacy_rates=0 e he_twt_required=0 seguro\)\.$/, 'Inmune a desconexiones en reposo ($1, reposo blindado 24h, skip_inactivity_poll=0, disassoc_low_ack=0, multicast_to_unicast calibrado, dtim_period=1 en 2.4G, legacy_rates=0 y he_twt_required=0 seguro).')
+			.replace(/^Parâmetros blindados: (.+) \(fim das quedas cíclicas\), sono blindado por hardware \(skip_inactivity_poll=0, max_inactivity=(.+)\), disassoc_low_ack=0, multicast_to_unicast calibrado \(0 em 2\.4G \/ 1 em 5G\), dtim_period=1 em 2\.4G, legacy_rates=0 e he_twt_required=0 seguro\.$/, 'Parámetros blindados: $1 (fin de caídas cíclicas), reposo blindado por hardware (skip_inactivity_poll=0, max_inactivity=$2), disassoc_low_ack=0, multicast_to_unicast calibrado (0 en 2.4G / 1 en 5G), dtim_period=1 en 2.4G, legacy_rates=0 y he_twt_required=0 seguro.')
+			.replace(/\(0 em IoT 2\.4G isolado\)/g, '(0 en IoT 2.4G aislado)')
+			.replace(/\(IoT 2\.4G isolado\)/g, '(IoT 2.4G aislado)')
+			.replace(/\(rotação GTK desligada\/24h\)/g, '(rotación GTK desactivada/24h)')
+			.replace(/\(rotação GTK desligada\)/g, '(rotación GTK desactivada)')
 			.replace(/^Purga de nó\(s\) zumbi\(s\) concluída \((\d+) nó\(s\):(.*)\)\. Ar 2\.4 GHz liberado para câmeras e dispositivos ativos\.$/, 'Purga de nodo(s) zombi completada ($1 nodo(s):$2). Aire 2.4 GHz liberado para cámaras y dispositivos activos.')
 			.replace(/^Nó\(s\) zumbi\(s\) IoT detectado\(s\) em 2\.4 GHz \((\d+) nó\(s\):(.*)\) inativo\(s\) há >10 min acumulando falhas contínuas de transmissão\.$/, 'Nodo(s) zombi IoT detectado(s) en 2.4 GHz ($1 nodo(s):$2) inactivo(s) >10 min acumulando fallos continuos de transmisión.')
 			.replace(/^Relogio desatualizado \((.+)\)\. Isso pode invalidar certificados TLS e o LuCI\.$/, 'Reloj desactualizado ($1). Esto puede invalidar certificados TLS y LuCI.')
@@ -723,10 +1160,328 @@ function translateText(value){
 			.replace(/^All-Servers ativo com (\d+) servidores \(ou provedor duplicado\): gera rajadas redundantes por consulta\. Recomendado 2 provedores distintos\.$/, 'All-Servers activo con $1 servidores (o proveedor duplicado): genera ráfagas redundantes por consulta. Se recomiendan 2 proveedores distintos.')
 			.replace(/^All-Servers otimizado com (\d+) provedor\(es\) distinto\(s\) sem rajada duplicada\.$/, 'All-Servers optimizado con $1 proveedor(es) distinto(s) sin ráfagas duplicadas.')
 			.replace(/^Transporte TCP otimizado \(Algoritmo: (.+), Low-Bufferbloat: (.+) B, TFO: (.+)\)\.$/, 'Transporte TCP optimizado (Algoritmo: $1, Low-Bufferbloat: $2 B, TFO: $3).')
-			.replace(/^Transporte TCP padrao do sistema operacional \(Algoritmo: (.+)\)\.$/, 'Transporte TCP estándar del sistema operativo (Algoritmo: $1).');
+			.replace(/^Transporte TCP padrao do sistema operacional \(Algoritmo: (.+)\)\.$/, 'Transporte TCP estándar del sistema operativo (Algoritmo: $1).')
+			.replace(/^Certificados CA do sistema ausentes \(instale ca-bundle para verificar HTTPS com segurança\)\.(.*)$/, 'Faltan certificados CA del sistema (instale ca-bundle para verificar HTTPS de forma segura).$1')
+			.replace(/^Relógio do roteador dessincronizado \(sincronize o NTP para validar o certificado TLS\)\.(.*)$/, 'Reloj del router desincronizado (sincronice NTP para validar el certificado TLS).$1')
+			.replace(/^Pacote ou release não encontrado no GitHub \(HTTP 404\)\.(.*)$/, 'Paquete o versión no encontrada en GitHub (HTTP 404).$1')
+			.replace(/^Limite de requisições da API do GitHub atingido \(HTTP 403\)\. Tente novamente em alguns minutos ou use instalação manual\.(.*)$/, 'Límite de solicitudes de la API de GitHub alcanzado (HTTP 403). Intente de nuevo en unos minutos o use la instalación manual.$1')
+			.replace(/^Falha no uclient-fetch com resposta HTTPS do GitHub; tente novamente ou use instalação manual\.(.*)$/, 'Error de uclient-fetch con la respuesta HTTPS de GitHub; reintente o use instalación manual.$1')
+			.replace(/^Backup: (.+)$/, 'Respaldo: $1')
+			.replace(/^Downloading from GitHub Release v(.+)\.\.\.$/, 'Descargando desde GitHub Release v$1...')
+			.replace(/^Downloading primary URL: (.+)$/, 'Descargando URL principal: $1')
+			.replace(/^Fallback downloading from releases\/latest\.\.\.$/, 'Descargando respaldo desde releases/latest...')
+			.replace(/^Downloading (.+) via GitHub Release Asset API\.\.\.$/, 'Descargando $1 mediante API de Release Assets de GitHub...')
+			.replace(/^Installed version after update: (.+)$/, 'Versión instalada tras actualizar: $1')
+			.replace(/^Vers[aã]o instalada: (.+)$/, 'Versión instalada: $1')
+			.replace(/^Arquivo: (.+)$/, 'Archivo: $1')
+			.replace(/^Erro fatal: N[aã]o foi poss[ií]vel baixar o arquivo (.+) com verifica[cç][aã]o TLS v[aá]lida\.$/, 'Error fatal: No se pudo descargar el archivo $1 con verificación TLS válida.')
+			.replace(/^Erro de seguran[cç]a TLS: apenas URLs https:\/\/ s[aã]o permitidas\.$/, 'Error de seguridad TLS: solo se permiten URLs https://.')
+			.replace(/^Erro de seguran[cç]a TLS: URL inv[aá]lida\.$/, 'Error de seguridad TLS: URL no válida.')
+			.replace(/^Erro de seguran[cç]a TLS: cabe[cç]alho HTTP inv[aá]lido\.$/, 'Error de seguridad TLS: encabezado HTTP no válido.')
+			.replace(/^Erro de seguran[cç]a TLS: certificado CA ausente ou rel[oó]gio dessincronizado(.*)$/, 'Error de seguridad TLS: falta certificado CA o reloj desincronizado$1')
+			.replace(/^uclient-fetch legado sem suporte a --header; instale curl ou wget-ssl\.$/, 'uclient-fetch heredado sin soporte para --header; instale curl o wget-ssl.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: vers[aã]o alvo indefinida ou sha256sum ausente para validar (.+)\.$/, 'BLOQUEO DE SEGURIDAD: versión objetivo indefinida o falta sha256sum para validar $1.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: falha ao baixar (.+) com TLS v[aá]lido\.$/, 'BLOQUEO DE SEGURIDAD: error al descargar $1 con TLS válido.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: asset (.+) ausente em (.+)\.$/, 'BLOQUEO DE SEGURIDAD: recurso $1 ausente en $2.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: SHA-256 divergente para (.+) \(esperado=(.+) obtido=(.+)\)\.$/, 'BLOQUEO DE SEGURIDAD: SHA-256 no coincide para $1 (esperado=$2 obtenido=$3).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: downgrade blocked \(installed=(.+) downloaded=(.+)\)\.$/, 'BLOQUEO DE SEGURIDAD: downgrade bloqueado (instalado=$1 descargado=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: missing resolved release tag or sha256sum for (.+) \(used_latest_fallback=(.+)\)\.$/, 'BLOQUEO DE SEGURIDAD: falta etiqueta resuelta o sha256sum para $1 (used_latest_fallback=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: failed to download (.+) with strict TLS\.$/, 'BLOQUEO DE SEGURIDAD: error al descargar $1 con TLS estricto.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: asset (.+) missing in (.+)\.$/, 'BLOQUEO DE SEGURIDAD: recurso $1 ausente en $2.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: SHA-256 mismatch for (.+) \(expected=(.+) got=(.+)\)\.$/, 'BLOQUEO DE SEGURIDAD: SHA-256 no coincide para $1 (esperado=$2 obtenido=$3).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: pacote contem entrada insegura(.*)$/, 'BLOQUEO DE SEGURIDAD: el paquete contiene una entrada insegura$1')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: symlink detectado no payload extraido\.$/, 'BLOQUEO DE SEGURIDAD: enlace simbólico detectado en el paquete extraído.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: downgrade bloqueado \(instalada=(.+) baixada=(.+)\)\.$/, 'BLOQUEO DE SEGURIDAD: downgrade bloqueado (instalado=$1 descargado=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: tag do release ou sha256sum ausente para (.+) \(used_latest_fallback=(.+)\)\.$/, 'BLOQUEO DE SEGURIDAD: falta etiqueta resuelta o sha256sum para $1 (used_latest_fallback=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: falha ao baixar (.+) com TLS estrito\.$/, 'BLOQUEO DE SEGURIDAD: error al descargar $1 con TLS estricto.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: asset (.+) ausente em (.+)\.$/, 'BLOQUEO DE SEGURIDAD: recurso $1 ausente en $2.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: SHA-256 divergente para (.+) \(esperado=(.+) obtido=(.+)\)\.$/, 'BLOQUEO DE SEGURIDAD: SHA-256 no coincide para $1 (esperado=$2 obtenido=$3).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: Dispositivo '(.+?)' rejeitado \(apenas particoes USB removiveis externas sao permitidas; flash interna MTD\/UBI\/eMMC\/NVMe\/Rootfs protegida\)\.$/, "BLOQUEO DE SEGURIDAD: Dispositivo '$1' rechazado (solo se permiten particiones USB extraíbles externas; flash interna MTD/UBI/eMMC/NVMe/Rootfs protegida).")
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: (.+)$/, 'BLOQUEO DE SEGURIDAD: $1')
+			.replace(/^SHA-256 verificado com sucesso: (.+)$/, 'SHA-256 verificado correctamente: $1')
+			.replace(/^Atualiza[cç][aã]o baixada, mas a vers[aã]o instalada continua antiga \((.+) < (.+)\)\.$/, 'Actualización descargada, pero la versión instalada sigue siendo anterior ($1 < $2).')
+			.replace(/^Isso normalmente indica asset de release antigo\/incompleto ou pacote rejeitado pelo gerenciador\.$/, 'Esto suele indicar un archivo de release antiguo/incompleto o un paquete rechazado por el gestor.')
+			.replace(/^Gerenciador de pacotes indispon[ií]vel para remocao$/, 'Gestor de paquetes no disponible para eliminación')
+			.replace(/^Gerenciador de pacotes indispon[ií]vel(.*)$/, 'Gestor de paquetes no disponible$1')
+			.replace(/^Tipo de pacote indispon[ií]vel$/, 'Tipo de paquete no disponible')
+			.replace(/^N[aã]o foi poss[ií]vel consultar o GitHub Releases$/, 'No se pudo consultar GitHub Releases')
+			.replace(/^Nenhuma atualiza[cç][aã]o mais nova dispon[ií]vel$/, 'No hay ninguna actualización más nueva disponible')
+			.replace(/^Arquivo de atualiza[cç][aã]o indispon[ií]vel$/, 'Archivo de actualización no disponible')
+			.replace(/^Iniciando processo de atualiza[cç][aã]o\.\.\.$/, 'Iniciando proceso de actualización...')
+			.replace(/^Falha na atualiza[cç][aã]o\.$/, 'Error en la actualización.')
+			.replace(/^Iniciando instala[cç][aã]o manual offline\.\.\.$/, 'Iniciando instalación manual sin conexión...')
+			.replace(/^Falha na instala[cç][aã]o manual do pacote\.$/, 'Error en la instalación manual del paquete.')
+			.replace(/^Atualizando [ií]ndice de pacotes\.\.\.$/, 'Actualizando índice de paquetes...')
+			.replace(/^Todos os recursos leves j[aá] estavam instalados\.$/, 'Todas las funciones ligeras ya estaban instaladas.')
+			.replace(/^Todos os recursos foram instalados com sucesso!$/, '¡Todas las funciones se instalaron correctamente!')
+			.replace(/^Ocorreu uma falha durante a instala[cç][aã]o\. Verifique o log\.$/, 'Ocurrió un error durante la instalación. Revise el registro.')
+			.replace(/^Nenhum m[oó]dulo pendente para instalar\.$/, 'No hay módulos pendientes por instalar.')
+			.replace(/^M[oó]dulos do Ark - Setup instalados com sucesso!$/, '¡Módulos de Ark Setup instalados correctamente!')
+			.replace(/^Ocorreu uma falha ao instalar m[oó]dulos\. Verifique o log\.$/, 'Ocurrió un error al instalar los módulos. Revise el registro.')
+			.replace(/^Espa[cç]o insuficiente na Flash \(\/overlay\): apenas (\d+) KB livres\. O ponto de corte m[ií]nimo [eé] de (\d+) KB para garantir a integridade do sistema\.$/, 'Espacio insuficiente en Flash (/overlay): solo $1 KB libres. El umbral mínimo es de $2 KB para garantizar la integridad del sistema.')
+			.replace(/^Espa[cç]o insuficiente na Flash: ZeroTier exige ~8 MB livres \(dispon[ií]vel: (\d+) MB\)\. Recomendado utilizar WireGuard nativo do kernel\.$/, 'Espacio insuficiente en Flash: ZeroTier requiere ~8 MB libres (disponible: $1 MB). Se recomienda usar WireGuard nativo del kernel.')
+			.replace(/^Espa[cç]o insuficiente na Flash para pacotes VPN \(dispon[ií]vel: (\d+) MB\)\.$/, 'Espacio insuficiente en Flash para paquetes VPN (disponible: $1 MB).')
+			.replace(/^Exclusivo para roteadores de alto desempenho \(requer no m[ií]nimo (\d+) MB de RAM total; atual: (\d+) MB\)\.$/, 'Exclusivo para routers de alto rendimiento (requiere al menos $1 MB de RAM total; actual: $2 MB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para utilit[aá]rio de terminal \(requer ~1\.5 MB livres; dispon[ií]vel: (\d+) MB\)\.$/, 'Espacio insuficiente en Flash para la utilidad de terminal (requiere ~1.5 MB libres; disponible: $1 MB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para o servidor SMB e drivers de sistema de arquivos USB \(requer ~1\.2 MB livres; dispon[ií]vel: (\d+) MB\)\.$/, 'Espacio insuficiente en Flash para el servidor SMB y controladores USB (requiere ~1.2 MB libres; disponible: $1 MB).')
+			.replace(/^Espa[cç]o insuficiente na Flash: bridger e m[oó]dulos eBPF exigem ~400 KB livres \(dispon[ií]vel: (\d+) KB\)\.$/, 'Espacio insuficiente en Flash: bridger y módulos eBPF requieren ~400 KB libres (disponible: $1 KB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para instalar https-dns-proxy \(dispon[ií]vel: (\d+) KB, m[ií]nimo: (\d+) KB\)\.$/, 'Espacio insuficiente en Flash para instalar https-dns-proxy (disponible: $1 KB, mínimo: $2 KB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para ksmbd \(dispon[ií]vel: (\d+) KB, m[ií]nimo: (\d+) KB\)$/, 'Espacio insuficiente en Flash para ksmbd (disponible: $1 KB, mínimo: $2 KB)')
+			.replace(/^Espa[cç]o insuficiente na Flash para Wake-on-LAN \(dispon[ií]vel: (\d+) KB, m[ií]nimo: (\d+) KB\)$/, 'Espacio insuficiente en Flash para Wake-on-LAN (disponible: $1 KB, mínimo: $2 KB)')
+			.replace(/^Espa[cç]o Flash em overlay insuficiente \(< 1200KB\) para instalar o usteer sem comprometer atualiza[cç][oõ]es do Ark Panel\.$/, 'Espacio Flash insuficiente en /overlay (< 1200 KB) para instalar usteer sin comprometer actualizaciones de Ark Panel.')
+			.replace(/^Fastpath desativado \(Full Cone NAT ativo exige travessia completa de hooks NAT\)$/, 'Fastpath desactivado (Full Cone NAT activo exige recorrido completo de hooks NAT)')
+			.replace(/^Qualcomm NSS\/ECM nativo em sil[ií]cio \(flow_offloading mantido em 0 para evitar conflito com qca-nss-ecm\)$/, 'Qualcomm NSS/ECM nativo en silicio (flow_offloading mantenido en 0 para evitar conflicto con qca-nss-ecm)')
+			.replace(/^Hardware PPE desativado \(T[uú]nel WAN DS-Lite\/MAP\/464XLAT ou VPN de rota padr[aã]o incompat[ií]vel com PPE\)$/, 'PPE por hardware desactivado (Túnel WAN DS-Lite/MAP/464XLAT o VPN de ruta predeterminada incompatible con PPE)')
+			.replace(/^Hardware PPE em Sil[ií]cio \(Vaz[aã]o m[aá]xima com CPU livre\)$/, 'PPE por hardware en silicio (Máximo rendimiento sin carga de CPU)')
+			.replace(/^Software Flowtable \(Est[aá]vel e otimizado para a arquitetura\)$/, 'Flowtable por software (Estable y optimizado para esta arquitectura)')
+			.replace(/^Nativo por hardware \(an[eé]is de DMA dedicados, irqbalance dispensado\)$/, 'Anillos DMA nativos por hardware (no requiere irqbalance)')
+			.replace(/^Desativado manualmente pelo usu[aá]rio \(irqbalance preservado\)$/, 'Desactivado manualmente por el usuario (irqbalance conservado)')
+			.replace(/^Ativado \(distribui tarefas entre os (\d+) n[uú]cleos\)$/, 'Activado (distribuye tareas entre los $1 núcleos)')
+			.replace(/^Multicore detectado \((\d+) n[uú]cleos\)$/, 'Multinúcleo detectado ($1 núcleos)')
+			.replace(/^Desativado \(CPU de 1 n[uú]cleo dispensa troca de contexto\)$/, 'Desactivado (CPU de 1 núcleo evita cambios de contexto)')
+			.replace(/^Overhead corrigido para (.+?) \(linklayer=atm\) para (.+)\.$/, 'Overhead corregido a $1 (linklayer=atm) para $2.')
+			.replace(/^Desalinhado: configurado '(.+?)' \((.+?)\), esperado (.+?) \(linklayer=atm\) para (.+)\.$/, "Desalineado: configurado '$1' ($2), esperado $3 (linklayer=atm) para $4.")
+			.replace(/^Overhead corrigido de '(.+?)' para (.+?) \((.+?), mpu (\d+)\) para (.+)\.$/, "Overhead corregido de '$1' a $2 ($3, mpu $4) para $5.")
+			.replace(/^Desalinhado: configurado '(.+?)' \((.+?), mpu=(.+?)\), esperado (.+?) \((.+?), mpu (\d+)\) para (.+)\.$/, "Desalineado: configurado '$1' ($2, mpu=$3), esperado $4 ($5, mpu $6) para $7.")
+			.replace(/^Desalinhado: configurado '(.+?)', esperado '(.+?)'\.$/, "Desalineado: configurado '$1', esperado '$2'.")
+			.replace(/Cabo DOCSIS \(enquadramento L2 18B\/mpu 64\)/g, 'Cable DOCSIS (encuadre L2 18B / mpu 64)')
+			.replace(/Fibra FTTH\/PPPoE \(cobertura L1\/L2 anti-bufferbloat\)/g, 'Fibra FTTH/PPPoE (encuadre L1/L2 anti-bufferbloat)')
+			.replace(/Fibra FTTH\/IPoE \(enquadramento L1\/L2 Ethernet\)/g, 'Fibra FTTH/IPoE (encuadre Ethernet L1/L2)')
+			.replace(/VDSL2 PTM \(enquadramento 64\/65B \+ keyword ptm\)/g, 'VDSL2 PTM (encuadre 64/65B + palabra clave ptm)')
+			.replace(/ADSL ATM \(celulas 53B, linklayer=atm\)/g, 'ADSL ATM (celdas 53B, linklayer=atm)')
+			.replace(/Starlink LEO \(enquadramento Ethernet L2\)/g, 'Starlink LEO (encuadre Ethernet L2)')
+			.replace(/4G\/5G FWA \(enquadramento portadora celular\)/g, '4G/5G FWA (encuadre de operador celular)')
+			.replace(/Radio Fixo \/ WISP \(enquadramento Ethernet L2\)/g, 'Radio fijo / WISP (encuadre Ethernet L2)')
+			.replace(/Ethernet Direta \/ Link Dedicado/g, 'Ethernet directo / Enlace dedicado')
+			.replace(/Fibra GPON\/PPPoE \(cobertura total L1\/L2 anti-bufferbloat\)/g, 'Fibra GPON/PPPoE (encuadre total L1/L2 anti-bufferbloat)')
+			.replace(/Ethernet \/ Cabo DOCSIS \(enquadramento L2 padrao\)/g, 'Ethernet / Cable DOCSIS (encuadre L2 estándar)')
+			.replace(/^Modo Manual ativo \((.+?), linklayer=(.+?)\); preferencia do usuario preservada\.$/, 'Modo manual activo ($1, linklayer=$2); preferencia del usuario conservada.')
+			.replace(/^Sem overhead \(0B, linklayer=none\) configurado explicitamente e preservado\.$/, 'Sin overhead (0B, linklayer=none) configurado explícitamente y conservado.')
+			.replace(/^Enquadramento ADSL\/ATM preservado \((.+?), linklayer=atm\)\.$/, 'Encuadre ADSL/ATM conservado ($1, linklayer=atm).')
+			.replace(/^Conflito detectado\. Fastpath desativado com snapshot salvo para preservar mapeamento Full Cone NAT\.$/, 'Conflicto detectado. Fastpath desactivado con respaldo guardado para preservar el mapeo Full Cone NAT.')
+			.replace(/^Fastpath ativo junto com Full Cone NAT: o fast-path pode contornar o mapeamento fullcone\.$/, 'Fastpath activo junto con Full Cone NAT: fast-path puede omitir el mapeo full-cone.')
+			.replace(/^Conflito detectado\. Fastpath desativado com snapshot salvo para evitar quebra na traducao NAT64\.$/, 'Conflicto detectado. Fastpath desactivado con respaldo guardado para evitar fallos en la traducción NAT64.')
+			.replace(/^Fastpath ativo junto com NAT64 \(Jool IPv6-Only\): fast-path pode quebrar traducao IPv6\/IPv4\.$/, 'Fastpath activo junto con NAT64 (Jool solo IPv6): fast-path puede romper la traducción IPv6/IPv4.')
+			.replace(/^Conflito Qualcomm QSDK detectado: flow_offloading\/xt_FLOWOFFLOAD desativado porque qca-nss-ecm\/PPE ja acelera em silicio\.$/, 'Conflicto Qualcomm QSDK detectado: flow_offloading/xt_FLOWOFFLOAD desactivado porque qca-nss-ecm/PPE ya acelera en silicio.')
+			.replace(/^flow_offloading ativo junto com Qualcomm qca-nss-ecm\/PPE pode causar conflito de conntrack ou instabilidade no kernel QSDK\.$/, 'flow_offloading activo junto con Qualcomm qca-nss-ecm/PPE puede causar conflicto de conntrack o inestabilidad en el kernel QSDK.')
+			.replace(/^Aceleracao Qualcomm NSS\/ECM nativa ativa \(flow_offloading mantido desligado para evitar conflito com qca-nss-ecm\)\.$/, 'Aceleración Qualcomm NSS/ECM nativa activa (flow_offloading mantenido apagado para evitar conflicto con qca-nss-ecm).')
+			.replace(/^Fastpath\/PPE mantido desativado para compatibilidade com tunel WAN \(DS-Lite\/MAP\/464XLAT\)\.$/, 'Fastpath/PPE mantenido desactivado por compatibilidad con túnel WAN (DS-Lite/MAP/464XLAT).')
+			.replace(/^Sem SQM, Multi-WAN ou tunel incompat[ií]vel detectado\. Fastpath e Hardware Offload religados para maxima vazao\.$/, 'No se detectó SQM, Multi-WAN ni túnel incompatible. Fastpath y descarga por hardware reactivados para máximo rendimiento.')
+			.replace(/^Fastpath desativado, mas nao ha SQM, Multi-WAN nem tunel para justifica-lo\. Habilite-o para ganhar maxima vazao\.$/, 'Fastpath desactivado, sin SQM, Multi-WAN ni túnel que lo justifique. Actívelo para obtener máximo rendimiento.')
+			.replace(/^Sem conflitos entre Fastpath, SQM, Multi-WAN, tuneis WAN, Full Cone NAT, NAT64 e Limites por Dispositivo\.$/, 'Sin conflictos entre Fastpath, SQM, Multi-WAN, túneles WAN, Full Cone NAT, NAT64 y límites por dispositivo.')
+			.replace(/^Qualcomm qca-nss-ecm gerencia o offload nativo\. flow_offloading_hw corrigido para 0 para evitar conflito com xt_FLOWOFFLOAD\.$/, 'Qualcomm qca-nss-ecm gestiona la descarga nativa. flow_offloading_hw ajustado a 0 para evitar conflicto con xt_FLOWOFFLOAD.')
+			.replace(/^flow_offloading_hw ativado em firmware Qualcomm QSDK com qca-nss-ecm \(conflito potencial com offload nativo ECM\/PPE\)\.$/, 'flow_offloading_hw activado en firmware Qualcomm QSDK con qca-nss-ecm (posible conflicto con descarga nativa ECM/PPE).')
+			.replace(/^Tunel WAN \(DS-Lite\/MAP\/464XLAT\/WireGuard\) incompativel com Flow Offloading SW\/HW\. flow_offloading e flow_offloading_hw corrigidos para 0\.$/, 'Túnel WAN (DS-Lite/MAP/464XLAT/WireGuard) incompatible con Flow Offloading SW/HW. flow_offloading y flow_offloading_hw ajustados a 0.')
+			.replace(/^Flow Offloading SW\/HW ativo com tunel WAN \(DS-Lite\/MAP\/464XLAT\/WireGuard\) pode corromper pacotes ou quebrar NAT46\/MTU\.$/, 'Flow Offloading SW/HW activo con túnel WAN (DS-Lite/MAP/464XLAT/WireGuard) puede corromper paquetes o romper NAT46/MTU.')
+			.replace(/^Modo AP\/Ponte: residuos legados em dhcp\.lan \((.+)\) e \/tmp\/dhcp\.leases limpos \(DHCP gerenciado pelo Roteador Mestre\)\.$/, 'Modo AP/Puente: residuos heredados en dhcp.lan ($1) y /tmp/dhcp.leases limpiados (DHCP gestionado por el Router Maestro).')
+			.replace(/^Modo AP\/Ponte com opcoes DHCP legadas em dhcp\.lan \((.+)\) — dnsmasq local desligado; remova residuos para evitar conflito com o Mestre\.$/, 'Modo AP/Puente con opciones DHCP heredadas en dhcp.lan ($1) — dnsmasq local apagado; elimine residuos para evitar conflictos con el Maestro.')
+			.replace(/^Modo AP\/Ponte ativo: servidor DHCP local \(dnsmasq\) desativado intencionalmente \(concessoes gerenciadas pelo Roteador Mestre\)\.$/, 'Modo AP/Puente activo: servidor DHCP local (dnsmasq) desactivado intencionalmente (concesiones gestionadas por el Router Maestro).')
+			.replace(/^Servidor DHCP\/RA e opcoes legadas desativados no Ponto de Acesso \(AP\/HUB\) para evitar Rogue DHCP\/RA e Duplo NAT\.$/, 'Servidor DHCP/RA y opciones heredadas desactivados en el Punto de Acceso (AP/HUB) para evitar DHCP/RA no autorizado y Doble NAT.')
+			.replace(/^Servidor DHCP\/RA ou opcoes legadas ativos em Ponto de Acesso \(AP\/HUB\) \(Risco de Rogue DHCP e Duplo NAT\)\.$/, 'Servidor DHCP/RA u opciones heredadas activos en Punto de Acceso (AP/HUB) (Riesgo de DHCP no autorizado y Doble NAT).')
+			.replace(/^Servidor DHCP local devidamente desativado \(Mestre distribui IPs\)\.$/, 'Servidor DHCP local debidamente desactivado (el Maestro asigna IPs).')
+			.replace(/^Assistente usteer ativado \(perfil (.+?)\) com (.+?), band_steering=(.+?) dBm e RNR configurados\.$/, 'Asistente usteer activado (perfil $1) con $2, band_steering=$3 dBm y RNR configurados.')
+			.replace(/^M[oó]dulo usteer instalado e ativado \(perfil (.+?)\) com (.+?), band_steering=(.+?) dBm e RNR configurados\.$/, 'Módulo usteer instalado y activado (perfil $1) con $2, band_steering=$3 dBm y RNR configurados.')
+			.replace(/^Rede Wi-Fi unificada sem usteer\. Falha ao baixar o pacote dos reposit[oó]rios OpenWrt\.$/, 'Red Wi-Fi unificada sin usteer. Error al descargar el paquete desde los repositorios OpenWrt.')
+			.replace(/^Rede Wi-Fi unificada sem usteer\. Download adiado por falta de conex[aã]o [àa] internet\.$/, 'Red Wi-Fi unificada sin usteer. Descarga aplazada por falta de conexión a internet.')
+			.replace(/^WAN (.+) n[aã]o configurada$/, 'WAN $1 no configurada')
+			.replace(/^WAN (.+) inativa$/, 'WAN $1 inactiva')
+			.replace(/^Dispositivo SQM inv[aá]lido para (.+)$/, 'Dispositivo SQM no válido para $1')
+			.replace(/^Dispositivo SQM n[aã]o corresponde a (.+)$/, 'El dispositivo SQM no coincide con $1')
+			.replace(/^Falha ao restaurar SQM; snapshot preservado em (.+)$/, 'Error al restaurar SQM; respaldo conservado en $1')
+			.replace(/^Campo (SQM|Wi-Fi|WAN|LAN) inv[aá]lido: (.+)$/, 'Campo $1 no válido: $2')
+			.replace(/^Campo inv[aá]lido: (.+)$/, 'Campo no válido: $1')
+			.replace(/^MLO bloqueado em Qualcomm QSDK \(mlo_mbssid=0\): radio (.+) possui (\d+) VAPs ativos; desative VAPs secundarios antes de habilitar MLO\.$/, 'MLO bloqueado en Qualcomm QSDK (mlo_mbssid=0): radio $1 tiene $2 VAPs activos; desactive VAPs secundarios antes de activar MLO.')
+			.replace(/^802\.11h e obrigatorio no canal DFS (\d+); altere para um canal nao-DFS antes de desativar\.$/, '802.11h es obligatorio en el canal DFS $1; cambie a un canal no-DFS antes de desactivar.')
+			.replace(/^Endere[cç]o IPv4 do Roteador Mestre inv[aá]lido: (.+)$/, 'Dirección IPv4 del Router Maestro no válida: $1')
+			.replace(/^Roteador Mestre em (.+) n[aã]o respondeu ou recusou o c[oó]digo de pareamento$/, 'El Router Maestro en $1 no respondió o rechazó el código de emparejamiento')
+			.replace(/^IP da ONU\/Modem inv[aá]lido: (.+)$/, 'IP de la ONT/Módem no válida: $1')
+			.replace(/^O IP da ONU \((.+)\) n[aã]o pode estar na mesma faixa da rede local LAN \((.+)\)$/, 'La IP de la ONT ($1) no puede estar en la misma subred que la LAN local ($2)')
+			.replace(/^A porta (.+) j[aá] est[aá] em uso pela interface (.+)\. Libere-a primeiro\.$/, 'El puerto $1 ya está en uso por la interfaz $2. Libérelo primero.')
+			.replace(/^Conflito de prioridade: A interface (.+) j[aá] utiliza a m[eé]trica (.+)\. Cada WAN deve ter um peso exclusivo para evitar instabilidade de rotas\.$/, 'Conflicto de prioridad: La interfaz $1 ya usa la métrica $2. Cada WAN debe tener una métrica exclusiva para evitar inestabilidad de rutas.')
+			.replace(/^A rede LAN \((.+)\) n[aã]o pode usar a mesma faixa da interface (.+) \((.+)\)\.$/, 'La subred LAN ($1) no puede solaparse con la interfaz $2 ($3).')
+			.replace(/^Driver ou hardware n[aã]o suporta MTU (\d+) na porta (.+)$/, 'El controlador o hardware no admite MTU $1 en el puerto $2')
+			.replace(/^IP (.+) j[aá] est[aá] em uso pelo dispositivo '(.+)'\. Escolha outro IP ou deixe vazio para alocacao automatica\.$/, "La IP $1 ya está en uso por el dispositivo '$2'. Elija otra IP o déjela vacía para asignación automática.")
+			.replace(/^Atualizador de firmware via LuCI$/, 'Actualizador de firmware vía LuCI')
+			.replace(/^Gerenciador LuCI de pacotes$/, 'Gestor de paquetes LuCI')
+			.replace(/^IPv6 cliente\/servidor$/, 'Cliente/servidor IPv6')
+			.replace(/^Tradu[cç][oõ]es dos apps LuCI extras$/, 'Traducciones de apps LuCI adicionales')
+			.replace(/^Res[ií]duos de instala[cç][oõ]es incompletas$/, 'Residuos de instalaciones incompletas')
+			.replace(/^Dispens[aá]vel quando o ARK Router controla atualiza[cç][aã]o\/backup\.$/, 'Opcional cuando ARK Router gestiona actualizaciones y respaldos.')
+			.replace(/^Neste firmware fica preso [àa] cole[cç][aã]o LuCI; n[aã]o [eé] seguro remover sem remover o LuCI base\.$/, 'En este firmware está vinculado al metapaquete LuCI; no es seguro eliminarlo sin eliminar LuCI base.')
+			.replace(/^Remove cliente\/servidor IPv6 quando presentes\. O protocolo LuCI pode ficar protegido pela cole[cç][aã]o LuCI base\.$/, 'Elimina cliente/servidor IPv6 si están presentes. El paquete de protocolo LuCI puede permanecer protegido por LuCI base.')
+			.replace(/^Opcional\. O ARK Router mant[eé]m ingl[eê]s fixo como fallback e usa seu pr[oó]prio idioma selecionado\.$/, 'Opcional. ARK Router mantiene inglés de respaldo y usa su propio idioma seleccionado.')
+			.replace(/^Opcional\. Remova somente se n[aã]o precisa abrir portas automaticamente para consoles\/apps\.$/, 'Opcional. Elimínelo solo si no necesita abrir puertos automáticamente para consolas/apps.')
+			.replace(/^Remove arquivos tempor[aá]rios e res[ií]duos pr[oó]prios do Speedify quando n[aã]o estiver instalado\.$/, 'Elimina archivos temporales y residuos propios de Speedify cuando no está instalado.')
+			.replace(/^Bloqueio de política TLS \(somente URLs HTTPS válidas sem espaços ou cabeçalhos inválidos\)\.(.*)$/, 'Violación de política TLS (solo se permiten URLs HTTPS válidas sin espacios ni encabezados inválidos).$1')
+			.replace(/^Tempo limite de conexão esgotado ao baixar do GitHub\.(.*)$/, 'Tiempo de espera agotado al descargar desde GitHub.$1')
+			.replace(/^Falha de rede ao conectar ao GitHub\.(.*)$/, 'Error de red al conectar con GitHub.$1')
+			.replace(/^Erro fatal: Falha ao baixar (.+?) com verificação TLS válida \((.+)\)\.$/, 'Error fatal: Error al descargar $1 con verificación TLS válida ($2).')
+			.replace(/\(Certificados CA do sistema ausentes\)/g, '(Faltan certificados CA del sistema)')
+			.replace(/\(Relógio do roteador dessincronizado\)/g, '(Reloj del router desincronizado)')
+			.replace(/\(Bloqueio de política TLS\)/g, '(Violación de política TLS)')
+			.replace(/\(HTTP 404 não encontrado\)/g, '(HTTP 404 no encontrado)')
+			.replace(/\(Limite da API do GitHub HTTP 403\)/g, '(Límite de API de GitHub HTTP 403)')
+			.replace(/\(Falha uclient-fetch CSP HTTPS\)/g, '(Error uclient-fetch CSP HTTPS)')
+			.replace(/\(Tempo limite de conexão esgotado\)/g, '(Tiempo de espera agotado)')
+			.replace(/\(Falha de rede ao conectar\)/g, '(Error de red al conectar)')
+			.replace(/^Arquivo de pacote indispon[ií]vel$/, 'Archivo de paquete no disponible')
+			.replace(/^Pacote de atualiza[cç][aã]o indispon[ií]vel$/, 'Paquete de actualización no disponible')
+			.replace(/^Downgrade bloqueado: a vers[aã]o instalada \((.+)\) [eé] mais recente que o release \((.+)\)\.$/, 'Downgrade bloqueado: la versión instalada ($1) es más reciente que el release ($2).')
+			.replace(/^Espa[cç]o insuficiente na Flash \(\/overlay\): apenas (\d+) KB livres \(m[ií]nimo necess[aá]rio: (\d+) KB\)\.$/, 'Espacio insuficiente en Flash (/overlay): solo $1 KB libres (mínimo requerido: $2 KB).')
+			.replace(/^Atualiza[cç][aã]o baixada, mas a vers[aã]o instalada continua antiga \((.+) < (.+)\)\. O arquivo do release pode estar desatualizado ou rejeitado pelo gerenciador\.$/, 'Actualización descargada, pero la versión instalada sigue siendo anterior ($1 < $2). El paquete del release puede estar desactualizado o rechazado por el gestor.')
+			.replace(/^O IRQ Balance [eé] desnecess[aá]rio e contraindicado neste hardware: interrup[cç][oõ]es e an[eé]is de DMA s[aã]o distribu[ií]dos nativamente em sil[ií]cio\.$/, 'IRQ Balance es innecesario y contraindicado en este hardware: las interrupciones y anillos DMA se distribuyen de forma nativa en silicio.')
+			.replace(/^O irqbalance n[aã]o pode ser ativado em roteadores com filas Ethernet\/PPE nativas em hardware\.$/, 'irqbalance no puede activarse en routers con colas Ethernet/PPE nativas por hardware.')
+			.replace(/^Ignorando irqbalance: o hardware gerencia as filas nativamente em sil[ií]cio\.$/, 'Omitiendo irqbalance: el hardware gestiona las colas de forma nativa en silicio.')
+			.replace(/^Baixando do GitHub Release v(.+)\.\.\.$/, 'Descargando desde GitHub Release v$1...')
+			.replace(/^Baixando URL principal: (.+)$/, 'Descargando URL principal: $1')
+			.replace(/^Baixando fallback de releases\/latest\.\.\.$/, 'Descargando respaldo desde releases/latest...')
+			.replace(/^Baixando (.+) via API de Assets do GitHub Release\.\.\.$/, 'Descargando $1 mediante API de Release Assets de GitHub...')
+			.replace(/^Vers[aã]o instalada ap[oó]s a atualiza[cç][aã]o: (.+)$/, 'Versión instalada tras actualizar: $1')
+			.replace(/^Bloqueado: o hardware distribui interrup[cç][oõ]es nativamente em sil[ií]cio\.$/, 'Bloqueado: el hardware distribuye interrupciones de forma nativa en silicio.')
+			.replace(/^Calibra[cç][aã]o de hardware aplicada$/, 'Calibración de hardware aplicada')
+			.replace(/^R[aá]dio Qualcomm QSDK ainda inicializando \(coldboot\); aguarde alguns segundos$/, 'Radio Qualcomm QSDK aún inicializándose (coldboot); espere unos segundos')
+			.replace(/^IP remoto n[aã]o identificado$/, 'IP remota no identificada')
+			.replace(/^Acesso restrito a dispositivos locais da rede LAN\/Mesh$/, 'Acceso restringido a dispositivos locales de la red LAN/Mesh')
+			.replace(/^Token do cluster restrito [àa] sincroniza[cç][aã]o de leases; abra a janela de pareamento de 180s no Mestre para exportar credenciais Wi-Fi\/Mesh\.$/, 'Token del clúster restringido a la sincronización de concesiones; abra la ventana de emparejamiento de 180s en el Maestro para exportar credenciales Wi-Fi/Mesh.')
+			.replace(/^Piso do backhaul Mesh 802\.11s \(-65 dBm\)$/, 'Piso del backhaul Mesh 802.11s (-65 dBm)')
+			.replace(/^Piso de pot[eê]ncia TX travado: (.+?) dBm$/, 'Piso de potencia TX bloqueado: $1 dBm')
+			.replace(/^Revers[aã]o autom[aá]tica \(\+2 dB\) por cliente fraco: (.+)$/, 'Reversión automática (+2 dB) por cliente débil: $1')
+			.replace(/^Refor[cç]o emergencial \(\+3 dB\) por cliente fraco: (.+)$/, 'Refuerzo de emergencia (+3 dB) por cliente débil: $1')
+			.replace(/^Prote[cç][aã]o CHD \((.+?)\): (.+)$/, 'Protección CHD ($1): $2')
+			.replace(/^STA (.+?) falha TX (.+)$/, 'STA $1 fallo TX $2')
+			.replace(/^STA (.+?) retentativas (.+)$/, 'STA $1 reintentos $2')
+			.replace(/^STA (.+?) RSSI (.+) dBm$/, 'STA $1 señal $2 dBm')
+			.replace(/^STA (.+?) MCS (.+)$/, 'STA $1 tasa MCS $2')
+			.replace(/^Item inv[aá]lido: (.+)$/, 'Elemento no válido: $1')
+			.replace(/^Item protegido ou vinculado a depend[eê]ncia base: (.+)$/, 'Elemento protegido o vinculado a dependencia base: $1')
+			.replace(/^Servidor AFTR de (.+) inv[aá]lido$/, 'Servidor AFTR de $1 no válido')
+			.replace(/^Interface tunlink de (.+) inv[aá]lida$/, 'Interfaz tunlink de $1 no válida')
+			.replace(/^Par[aâ]metro (.+?) inv[aá]lido$/, 'Parámetro $1 no válido')
+			.replace(/^DNS WAN1 inv[aá]lido: (.+)$/, 'DNS WAN1 no válido: $1')
+			.replace(/^DNS WAN2 inv[aá]lido: (.+)$/, 'DNS WAN2 no válido: $1')
+			.replace(/^DNS WAN inv[aá]lido: (.+)$/, 'DNS WAN no válido: $1')
+			.replace(/^DNS inv[aá]lido para modo AP\/HUB: (.+)$/, 'DNS no válido para modo AP/HUB: $1')
+			.replace(/^DNS do sat[eé]lite inv[aá]lido: (.+)$/, 'DNS del satélite no válido: $1')
+			.replace(/^DNS inv[aá]lido: (.+)$/, 'DNS no válido: $1')
+			.replace(/^MAC WAN inv[aá]lido: (.+)$/, 'MAC WAN no válida: $1')
+			.replace(/^MAC de (.+) inv[aá]lido$/, 'MAC de $1 no válida')
+			.replace(/^IP do modem de (.+) inv[aá]lido$/, 'IP del módem de $1 no válida')
+			.replace(/^M[oó]dulo inv[aá]lido: (.+)$/, 'Módulo no válido: $1')
+			.replace(/^SQM Overhead (.+)$/, 'Overhead SQM ($1)')
+			.replace(/^SQM CAKE (.+)$/, 'SQM CAKE ($1)')
+			.replace(/^SQM (.+)$/, 'SQM ($1)')
+			.replace(/^MTU Baby Jumbo \((.+)\)$/, 'MTU Baby Jumbo ($1)')
+			.replace(/^Interface wan6 ausente em modo (.+?)\. Criada e vinculada a (.+?) com DHCPv6 client ativo \(modo (.+?) preservado\)\.$/, 'Interfaz wan6 ausente en modo $1. Creada y vinculada a $2 con cliente DHCPv6 activo (modo $3 conservado).')
+			.replace(/^OK \(FT-SAE centralizado\): (\d+) interface\(s\) WPA3 com r0kh\/r1kh sincronizados e port[oõ]es validados\.$/, 'OK (FT-SAE centralizado): $1 interfaz(ces) WPA3 con r0kh/r1kh sincronizadas y puertas validadas.')
+			.replace(/^Daemon usteer calibrado em modo (Multi-AP|Solo) \(perfil (.+?)\) com (.+?), ssid_list sincronizado, histerese \((.+?) dB\), roam_scan\/trigger=0\/0, band_steering=(.+?)ms\/(.+?) dBm, max_retry_band=5 e zero chutes for[cç]ados\.$/, 'Demonio usteer calibrado en modo $1 (perfil $2) con $3, ssid_list sincronizada, histéresis ($4 dB), roam_scan/trigger=0/0, band_steering=$5ms/$6 dBm, max_retry_band=5 y cero expulsiones forzadas.')
+			.replace(/^usteer ativo, mas lista ssid_list desatualizada em rela[cç][aã]o aos SSIDs LAN ativos \(impede (.+?) e band steering\)\.$/, 'usteer activo, pero la lista ssid_list está desactualizada respecto a los SSID LAN activos (impide $1 y band steering).')
+			.replace(/^usteer ativo, mas par[aâ]metros de roaming \((.+?), RNR, rrm_beacon_report, auth_cache, perfil (.+?) ou anti-chute\) descalibrados\.$/, 'usteer activo, pero los parámetros de roaming ($1, RNR, rrm_beacon_report, auth_cache, perfil $2 o anti-expulsión) están descalibrados.')
+			.replace(/^Assistente de Band Steering \(usteer\) ativo em modo (Multi-AP|Solo) \(perfil (.+?)\) com (.+?), histerese \((.+?) dB\), roam_scan\/trigger=0\/0, max_retry_band=5 e zero chutes for[cç]ados\.$/, 'Asistente de Band Steering (usteer) activo en modo $1 (perfil $2) con $3, histéresis ($4 dB), roam_scan/trigger=0/0, max_retry_band=5 y cero expulsiones forzadas.')
+			.replace(/^Servidor NTP local\/preserva[cç][aã]o de rel[oó]gio habilitado \((.+?)\) • Intercept UDP 123 ativo\.$/, 'Servidor NTP local / preservación de reloj habilitado ($1) • Intercepción UDP 123 activa.')
+			.replace(/^Servidor NTP local\/preserva[cç][aã]o de rel[oó]gio habilitado \((.+?)\)\.$/, 'Servidor NTP local / preservación de reloj habilitado ($1).')
+			.replace(/^Estado de packet_steering sincronizado com ark-hardware-tune \(packet_steering=(.+)\)\.$/, 'Estado de packet_steering sincronizado con ark-hardware-tune (packet_steering=$1).')
+			.replace(/^NAT Aberto ativo via (.+)\.$/, 'NAT abierto activo mediante $1.')
+			.replace(/^Raiz SQM ausente ou inesperada em (.+)$/, 'Raíz SQM ausente o inesperada en $1')
+			.replace(/^Folha FQ-CoDel ausente na classe 1:(.+?) de (.+)$/, 'Hoja FQ-CoDel ausente en clase 1:$1 de $2')
+			.replace(/^Classe HFSC 1:(.+?) ausente em (.+)$/, 'Clase HFSC 1:$1 ausente en $2')
+			.replace(/^Redirecionamento IFB ausente em (.+)$/, 'Redirección IFB ausente en $1')
+			.replace(/^Dispositivo f[ií]sico inv[aá]lido para (.+)$/, 'Dispositivo físico no válido para $1')
+			.replace(/^Modo inv[aá]lido: (.+?) \(use: (.+)\)$/, 'Modo no válido: $1 (use: $2)')
+			.replace(/^Canal 2,4 GHz inv[aá]lido \((.+)\)$/, 'Canal de 2,4 GHz no válido ($1)')
+			.replace(/^Canal 5 GHz inv[aá]lido$/, 'Canal de 5 GHz no válido')
+			.replace(/^Canal 5 GHz (.+?) \(UNII-3\) n[aã]o autorizado para o pa[ií]s (.+)$/, 'Canal 5 GHz $1 (UNII-3) no autorizado para el país $2')
+			.replace(/^Canal 6 GHz inv[aá]lido \((.+)\)$/, 'Canal de 6 GHz no válido ($1)')
+			.replace(/^Canal 5G inv[aá]lido$/, 'Canal 5G no válido')
+			.replace(/^Canal 2\.4G inv[aá]lido$/, 'Canal 2.4G no válido')
+			.replace(/^Modo de canais RRM inv[aá]lido: (.+)$/, 'Modo de canales RRM no válido: $1')
+			.replace(/^Modo de potencia TX inv[aá]lido: (.+)$/, 'Modo de potencia TX no válido: $1')
+			.replace(/^Perfil de roaming inv[aá]lido: (.+)$/, 'Perfil de roaming no válido: $1')
+			.replace(/^Janela silenciosa inv[aá]lida: (.+)$/, 'Ventana silenciosa no válida: $1')
+			.replace(/^Par[aâ]metro allow_dfs_160 inv[aá]lido: (.+)$/, 'Parámetro allow_dfs_160 no válido: $1')
+			.replace(/^Pol[ií]tica 6 GHz 2-AP inv[aá]lida: (.+)$/, 'Política 6 GHz 2-AP no válida: $1')
+			.replace(/^Modo rrm-apply inv[aá]lido: (.+?) \(use now ou schedule\)$/, 'Modo rrm-apply no válido: $1 (use now o schedule)')
+			.replace(/^Falha ao sincronizar cluster_token do Mestre \((.+?)\): abra a janela de 180s no Mestre e informe o c[oó]digo\.$/, 'Error al sincronizar cluster_token del Maestro ($1): abra la ventana de 180s en el Maestro e ingrese el código.')
+			.replace(/^Comando RRM\/Cluster desconhecido: (.+)$/, 'Comando RRM/Cluster desconocido: $1')
+			.replace(/^FT-SAE bloqueado pelo port[aã]o: (.+)$/, 'FT-SAE bloqueado por puerta: $1')
+			.replace(/^Limiar punct_acs_threshold inv[aá]lido: (.+?) \(use 0 ou 50\.\.90; padrao 75\)$/, 'Umbral punct_acs_threshold no válido: $1 (use 0 o 50..90; predeterminado 75)')
+			.replace(/^Limiar punct_acs_threshold fora da faixa segura \(50\.\.90; recomendado 75, nunca 20\): (.+)$/, 'Umbral punct_acs_threshold fuera del rango seguro (50..90; recomendado 75, nunca 20): $1')
+			.replace(/^Preamble Puncturing bloqueado: (.+)$/, 'Preamble Puncturing bloqueado: $1')
+			.replace(/^AFC Standard Power bloqueado: (.+?) \((.+)\)$/, 'AFC Standard Power bloqueado: $1 ($2)')
+			.replace(/^Coleta 802\.11k E-4 bloqueada: (.+)$/, 'Recopilación 802.11k E-4 bloqueada: $1')
+			.replace(/^FT-SAE ativo com port[aã]o violado \((.+)\)\.$/, 'FT-SAE activo con puerta violada ($1).')
+			.replace(/^Puncturing removido por incompatibilidade atual \((.+)\)\.$/, 'Puncturing eliminado por incompatibilidad actual ($1).')
+			.replace(/^Puncturing ativo fora das precondi[cç][oõ]es \((.+)\)\.$/, 'Puncturing activo fuera de las precondiciones ($1).')
+			.replace(/^AFC n[aã]o ativo em SP \(estado: (.+?)\)\. R[aá]dio protegido em LPI\.$/, 'AFC no activo en SP (estado: $1). Radio protegido en LPI.')
+			.replace(/^Comando RRM Fase 4 desconhecido: (.+)$/, 'Comando RRM Fase 4 desconocido: $1')
+			.replace(/^Formato de pacote Speedify n[aã]o reconhecido para extra[cç][aã]o: (.+)$/, 'Formato de paquete Speedify no reconocido para extracción: $1')
+			.replace(/^Espa[cç]o interno insuficiente para Speedify\. Livre: (\d+) KB; recomendado: (\d+) KB\. Use armazenamento externo\/extroot ou modo RAM experimental\.$/, 'Espacio interno insuficiente para Speedify. Libre: $1 KB; recomendado: $2 KB. Use almacenamiento externo/extroot o modo RAM experimental.')
+			.replace(/^Usando pacote Speedify em cache: (.+)$/, 'Usando paquete Speedify en caché: $1')
+			.replace(/^Runtime Speedify inv[aá]lido em (.+)\.$/, 'Runtime Speedify no válido en $1.')
+			.replace(/^Destino externo inv[aá]lido: (.+)$/, 'Destino externo no válido: $1')
+			.replace(/^Armazenamento externo n[aã]o encontrado em (.+)\.$/, 'Almacenamiento externo no encontrado en $1.')
+			.replace(/^Espa[cç]o externo insuficiente em (.+)\.$/, 'Espacio externo insuficiente en $1.')
+			.replace(/^Sem espa[cç]o suficiente para Speedify\. Interno livre: (\d+) KB, precisa (\d+) KB\. \/tmp livre: (\d+) KB, precisa (\d+) KB\. Use armazenamento externo\/extroot ou libere espa[cç]o\.$/, 'Sin espacio suficiente para Speedify. Interno libre: $1 KB, requiere $2 KB. /tmp libre: $3 KB, requiere $4 KB. Use almacenamiento externo/extroot o libere espacio.')
+			.replace(/^A[cç][aã]o Speedify desconhecida: (.+)$/, 'Acción Speedify desconocida: $1')
+			.replace(/^IP do cliente conflita com o endere[cç]o do servidor WireGuard \((.+)\)$/, 'La IP del cliente entra en conflicto con la dirección del servidor WireGuard ($1)')
+			.replace(/^IP (.+?) est[aá] fora da sub-rede do servidor WireGuard \((.+)\)$/, 'La IP $1 está fuera de la subred del servidor WireGuard ($2)')
+			.replace(/^IP ou faixa CIDR inv[aá]lida: (.+)$/, 'IP o rango CIDR no válido: $1')
+			.replace(/^Modo de acesso VPN inv[aá]lido: (.+)$/, 'Modo de acceso VPN no válido: $1')
+			.replace(/^Endere[cç]o \(Address\) inv[aá]lido no \.conf: (.+)$/, 'Dirección (Address) no válida en .conf: $1')
+			.replace(/^Servidor DNS inv[aá]lido no \.conf: (.+)$/, 'Servidor DNS no válido en .conf: $1')
+			.replace(/^Faixa AllowedIPs inv[aá]lida no \.conf: (.+)$/, 'Rango AllowedIPs no válido en .conf: $1')
+			.replace(/^A[cç][aã]o VPN desconhecida: (.+)$/, 'Acción VPN desconocida: $1')
+			.replace(/^A[cç][aã]o Adblock desconhecida: (.+)$/, 'Acción Adblock desconocida: $1')
+			.replace(/^Conectividade WAN \((.+?)\) — Online$/, 'Conectividad WAN ($1) — En línea')
+			.replace(/^Conectividade WAN \((.+?)\) — Sem Conex[aã]o \/ Alerta$/, 'Conectividad WAN ($1) — Sin conexión / Alerta')
+			.replace(/^Conectividade WAN \((.+?)\)$/, 'Conectividad WAN ($1)')
+			.replace(/^Link Ativo \((.+?)\)$/, 'Enlace activo ($1)')
+			.replace(/^Porta LAN (\d+)$/, 'Puerto LAN $1')
+			.replace(/^Atividade da porta local (\d+)$/, 'Actividad del puerto local $1')
+			.replace(/^Sensor de Sil[ií]cio \((.+)\)$/, 'Sensor de silicio ($1)')
+			.replace(/^Modo Full Cone inv[aá]lido: (.+?) \(use 0, 1 ou 2\)$/, 'Modo Full Cone no válido: $1 (use 0, 1 o 2)')
+			.replace(/^Tempo de lease DHCP inv[aá]lido: (.+?) \(use ex\.: (.+)\)$/, 'Tiempo de concesión DHCP no válido: $1 (ej.: $2)')
+			.replace(/^A[cç][aã]o Sistema desconhecida: (.+)$/, 'Acción de Sistema desconocida: $1')
+			.replace(/^Subcomando KSMBD inv[aá]lido: (.+)$/, 'Subcomando KSMBD no válido: $1')
+			.replace(/^Zona de rede inv[aá]lida: (.+)$/, 'Zona de red no válida: $1')
+			.replace(/^A[cç][aã]o de usu[aá]rio SMB inv[aá]lida: (.+)$/, 'Acción de usuario SMB no válida: $1')
+			.replace(/^Falha ao montar (.+?) em (.+)$/, 'Error al montar $1 en $2')
+			.replace(/^Sistema de arquivos inv[aá]lido: (.+)$/, 'Sistema de archivos no válido: $1')
+			.replace(/^Utilit[aá]rio (.+?) n[aã]o instalado\. Instale e2fsprogs\/exfat-mkfs\/dosfstools\.$/, 'Utilidad $1 no instalada. Instale e2fsprogs/exfat-mkfs/dosfstools.')
+			.replace(/^Falha ao formatar em (.+)$/, 'Error al formatear en $1')
+			.replace(/^A[cç][aã]o de disco inv[aá]lida: (.+)$/, 'Acción de disco no válida: $1')
+			.replace(/^Endere[cç]o MAC inv[aá]lido: (.+)$/, 'Dirección MAC no válida: $1')
+			.replace(/^Interface de rede inv[aá]lida: (.+)$/, 'Interfaz de red no válida: $1')
+			.replace(/^Interface de rede n[aã]o encontrada: (.+)$/, 'Interfaz de red no encontrada: $1')
+			.replace(/^Falha ao enviar Magic Packet via (.+?) na interface (.+)\.$/, 'Error al enviar Magic Packet mediante $1 en la interfaz $2.')
+			.replace(/^Comando storage\/wol desconhecido: (.+)$/, 'Comando storage/wol desconocido: $1')
+			.replace(/^Valor inv[aá]lido \(caracteres de controle bloqueados\) para (.+)$/, 'Valor no válido (caracteres de control bloqueados) para $1')
+			.replace(/^Par[aâ]metro desconhecido: (.+)$/, 'Parámetro desconocido: $1')
+			.replace(/^Relat[oó]rio executivo enviado com sucesso!(.*)$/, '¡Informe ejecutivo enviado con éxito!$1')
+			.replace(/^A[cç][aã]o Starlink desconhecida: (.*)$/, 'Acción Starlink desconocida: $1')
+			.replace(/^Sem resposta nos saltos iniciais at[eé] (.+)$/, 'Sin respuesta en los saltos iniciales hasta $1')
+			.replace(/^Modo inv[aá]lido: (.+)$/, 'Modo no válido: $1')
+			.replace(/^Dura[cç][aã]o inv[aá]lida: (.+)$/, 'Duración no válida: $1')
+			.replace(/^Intervalo inv[aá]lido \(cad[eê]ncia fixa de 1s\): (.+)$/, 'Intervalo no válido (cadencia fija de 1s): $1')
+			.replace(/^Modo de sonda inv[aá]lido \(use both ou icmp\): (.+)$/, 'Modo de sondeo no válido (use both o icmp): $1')
+			.replace(/^Comando netwatch desconhecido: (.+)$/, 'Comando netwatch desconocido: $1')
+			.replace(/^A antena (.+?) est[aá] sendo consultada\. Tente novamente\.$/, 'La antena $1 está siendo consultada. Inténtelo de nuevo.')
+			.replace(/^Interface (.+?) n[aã]o encontrada\.$/, 'Interfaz $1 no encontrada.')
+			.replace(/^Interface (.+?) est[aá] offline\.$/, 'Interfaz $1 está sin conexión.')
+			.replace(/^Dispositivo f[ií]sico de (.+?) n[aã]o identificado\.$/, 'Dispositivo físico de $1 no identificado.')
+			.replace(/^A antena n[aã]o respondeu pela WAN (.+?) \(porta (.+?)\) em (\d+)s\.$/, 'La antena no respondió por WAN $1 (puerto $2) en $3s.')
+			.replace(/^Uso: (.+?) <comando> \[args\.\.\.\]$/, 'Uso: $1 <comando> [args...]')
+			.replace(/^Uso: (.+?) <comando> \[argumentos\.\.\.\]$/, 'Uso: $1 <comando> [argumentos...]')
+			.replace(/^Comando desconhecido: (.+)$/, 'Comando desconocido: $1')
+			.replace(/^Falha ao iniciar o runtime do Speedify \((.+)\)\.$/, 'Error al iniciar el runtime de Speedify ($1).')
+			.replace(/^Aviso: pacotes permaneceram na Flash \(protegidos por depend[eê]ncia reversa de DEPENDS\): (.+)$/, 'Aviso: permanecieron paquetes en Flash (protegidos por dependencia inversa DEPENDS): $1')
+			.replace(/^M[oó]dulo (.+?) desativado \(user_disabled=1\), mas os pacotes permaneceram na Flash \(protegidos por depend[eê]ncia reversa de DEPENDS\): (.+)$/, 'Módulo $1 desactivado (user_disabled=1), pero permanecieron paquetes en Flash (protegidos por dependencia inversa DEPENDS): $2')
+			.replace(/^M[oó]dulo (.+?) desativado \(user_disabled=1\), mas houve falha ao remover pacotes da Flash\.$/, 'Módulo $1 desactivado (user_disabled=1), pero falló la eliminación de paquetes en Flash.');
 		return t !== coreText ? (lead + iconPrefix + t + trail) : s;
 	}
 	return s;
+}
+function arkTranslateBackendText(text){
+	return translateText(text);
 }
 
 const ARK_TRANSLATE_ATTRS = ['title', 'placeholder', 'aria-label', 'label'];
@@ -741,25 +1496,73 @@ let _arkTranslatingDom = false;
 
 function translateAttributes(el){
 	if(!el||el.nodeType!==Node.ELEMENT_NODE)return;
+	const origMap = el._arkOrigAttrs || (el._arkOrigAttrs = {});
 	if(el.hasAttribute('title')){
-		const orig=el.getAttribute('title'), t=translateText(orig);
-		if(t!==orig)el.setAttribute('title',t);
+		const cur=el.getAttribute('title'), src=(origMap.title!==undefined)?origMap.title:cur, t=translateText(src);
+		if(t!==cur){if(origMap.title===undefined)origMap.title=cur;el.setAttribute('title',t);}
 	}
 	if(el.hasAttribute('placeholder')){
-		const orig=el.getAttribute('placeholder'), p=translateText(orig);
-		if(p!==orig)el.setAttribute('placeholder',p);
+		const cur=el.getAttribute('placeholder'), src=(origMap.placeholder!==undefined)?origMap.placeholder:cur, p=translateText(src);
+		if(p!==cur){if(origMap.placeholder===undefined)origMap.placeholder=cur;el.setAttribute('placeholder',p);}
 	}
 	if(el.hasAttribute('aria-label')){
-		const orig=el.getAttribute('aria-label'), a=translateText(orig);
-		if(a!==orig)el.setAttribute('aria-label',a);
+		const cur=el.getAttribute('aria-label'), src=(origMap['aria-label']!==undefined)?origMap['aria-label']:cur, a=translateText(src);
+		if(a!==cur){if(origMap['aria-label']===undefined)origMap['aria-label']=cur;el.setAttribute('aria-label',a);}
 	}
 	if(/^OPTGROUP$/i.test(el.tagName||'')&&el.hasAttribute('label')){
-		const orig=el.getAttribute('label'), lbl=translateText(orig);
-		if(lbl!==orig)el.setAttribute('label',lbl);
+		const cur=el.getAttribute('label'), src=(origMap.label!==undefined)?origMap.label:cur, lbl=translateText(src);
+		if(lbl!==cur){if(origMap.label===undefined)origMap.label=cur;el.setAttribute('label',lbl);}
 	}
 	if(el.tagName === 'INPUT' && /^(button|submit|reset)$/i.test(el.type) && el.value){
-		const v=translateText(el.value);
-		if(v!==el.value)el.value=v;
+		const cur=el.value, src=(origMap.value!==undefined)?origMap.value:cur, v=translateText(src);
+		if(v!==cur){if(origMap.value===undefined)origMap.value=cur;el.value=v;}
+	}
+}
+function restoreOriginalAttributes(el){
+	if(!el||el.nodeType!==Node.ELEMENT_NODE||!el._arkOrigAttrs)return;
+	const origMap=el._arkOrigAttrs;
+	if(origMap.title!==undefined&&el.hasAttribute&&el.hasAttribute('title'))el.setAttribute('title',origMap.title);
+	if(origMap.placeholder!==undefined&&el.hasAttribute&&el.hasAttribute('placeholder'))el.setAttribute('placeholder',origMap.placeholder);
+	if(origMap['aria-label']!==undefined&&el.hasAttribute&&el.hasAttribute('aria-label'))el.setAttribute('aria-label',origMap['aria-label']);
+	if(origMap.label!==undefined&&/^OPTGROUP$/i.test(el.tagName||'')&&el.hasAttribute&&el.hasAttribute('label'))el.setAttribute('label',origMap.label);
+	if(origMap.value!==undefined&&el.tagName==='INPUT'&&/^(button|submit|reset)$/i.test(el.type))el.value=origMap.value;
+	delete el._arkOrigAttrs;
+}
+function restoreOriginalTree(root){
+	if(!root)return;
+	const ownGuard=!_arkTranslatingDom;
+	if(ownGuard)_arkTranslatingDom=true;
+	try{
+		if(root.nodeType===Node.TEXT_NODE){
+			if(root._arkOrigText!==undefined){
+				root.nodeValue=root._arkOrigText;
+				delete root._arkOrigText;
+			}
+			return;
+		}
+		if(root.nodeType===Node.ELEMENT_NODE){
+			restoreOriginalAttributes(root);
+			if(typeof root.querySelectorAll==='function'){
+				const tagged=root.querySelectorAll('[title],[placeholder],[aria-label],optgroup[label],input[type="button"],input[type="submit"],input[type="reset"]');
+				for(let i=0;i<tagged.length;i++)restoreOriginalAttributes(tagged[i]);
+			}
+		}
+		if(typeof document==='undefined'||typeof document.createTreeWalker!=='function')return;
+		const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+		let n;
+		while((n=walker.nextNode())){
+			if(n._arkOrigText!==undefined){
+				n.nodeValue=n._arkOrigText;
+				delete n._arkOrigText;
+			}
+		}
+	}finally{
+		if(ownGuard){
+			if(typeof translationObserver!=='undefined'&&translationObserver&&typeof translationObserver.takeRecords==='function'){
+				translationObserver.takeRecords();
+			}
+			_arkTranslatingDom=false;
+		}
 	}
 }
 function translateTree(root){
@@ -769,8 +1572,12 @@ function translateTree(root){
 	try{
 		if(root.nodeType===Node.TEXT_NODE){
 			if(!root.parentNode||!/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(root.parentNode.nodeName)){
-				const v=translateText(root.nodeValue);
-				if(v!==root.nodeValue)root.nodeValue=v;
+				const src=(root._arkOrigText!==undefined)?root._arkOrigText:root.nodeValue;
+				const v=translateText(src);
+				if(v!==root.nodeValue){
+					if(root._arkOrigText===undefined)root._arkOrigText=root.nodeValue;
+					root.nodeValue=v;
+				}
 			}
 			return;
 		}
@@ -786,8 +1593,12 @@ function translateTree(root){
 		let n;
 		while((n=walker.nextNode())){
 			if(n.parentNode&&/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(n.parentNode.nodeName))continue;
-			const v=translateText(n.nodeValue);
-			if(v!==n.nodeValue)n.nodeValue=v;
+			const src=(n._arkOrigText!==undefined)?n._arkOrigText:n.nodeValue;
+			const v=translateText(src);
+			if(v!==n.nodeValue){
+				if(n._arkOrigText===undefined)n._arkOrigText=n.nodeValue;
+				n.nodeValue=v;
+			}
 		}
 	}finally{
 		if(ownGuard){
@@ -813,10 +1624,12 @@ function enableTranslation(){
 					r.addedNodes.forEach(function(n){translateTree(n);});
 				}else if(r.type==='characterData'&&r.target){
 					if(r.target.parentNode&&/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(r.target.parentNode.nodeName))return;
+					r.target._arkOrigText=r.target.nodeValue;
 					const v=translateText(r.target.nodeValue);
 					if(v!==r.target.nodeValue)r.target.nodeValue=v;
 				}else if(r.type==='attributes'&&r.target&&r.target.nodeType===Node.ELEMENT_NODE){
 					if(/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(r.target.nodeName))return;
+					if(r.target._arkOrigAttrs&&r.attributeName)delete r.target._arkOrigAttrs[r.attributeName];
 					translateAttributes(r.target);
 				}
 			});
@@ -968,10 +1781,10 @@ function classifyArkMutation(cmd, args) {
 	if (
 		!act ||
 		/(-status|-status-.*|-get|-list|-check|-audit|-info|-discover|-fingerprints|-stations|-processes|-logs|-log|-telemetry|-qr|-stage)$/.test(act) ||
-		/^(features|fast-targets|doctor-run|card-state-save|starlink-telemetry|autowan-can-convert|autowan-can-convert-wan|speedify-user|led-detect-topology|led-calibrate-curves|update-wan-led|update-led-alert|nat-stun-probe)$/.test(act) ||
-		/^netwatch-(status|history|export|probe-once|start|stop|clear|config-set|flush)$/.test(act) ||
+		/^(features|fast-targets|doctor-run|card-state-save|starlink-telemetry|autowan-can-convert|autowan-can-convert-wan|speedify-user|led-detect-topology|led-calibrate-curves|update-wan-led|update-led-alert|nat-stun-probe|rpc-disconnect-test)$/.test(act) ||
+		/^netwatch-(status|history|export|probe-once)$/.test(act) ||
 		/^speedtest-(status|result|start|stop)$/.test(act) ||
-		(act === 'ksmbd-disk-action' && sub === 'format-prepare') ||
+		(act === 'ksmbd-disk-action' && (sub === 'format-prepare' || sub === 'benchmark')) ||
 		/^(status|get|list|check|scan|discover|audit|info)$/.test(sub)
 	) {
 		return { readOnly: true };
@@ -1106,39 +1919,29 @@ function installArkTransactionCoordinator() {
 			const profile = classifyArkMutation(cmd, args);
 			const st = window._arkTxState;
 			if (profile.readOnly) {
-				const hasContains = typeof document !== 'undefined' && document.body && document.body.classList && typeof document.body.classList.contains === 'function';
-				const bodyHasModal = hasContains && document.body.classList.contains('modal-overlay-active');
-				const startModalOpen = !!((st && st.modalOpen) || bodyHasModal);
-				const startModalSeq = (st && st.modalSeq) || 0;
-				return origExec.apply(this, arguments).then(function(res) {
-					const nowBodyModal = hasContains ? document.body.classList.contains('modal-overlay-active') : !!(st && st.modalOpen);
-					if (startModalOpen && st && (!nowBodyModal || !st.modalOpen || st.modalSeq !== startModalSeq)) {
-						st.staleModalCallbackDepth = (st.staleModalCallbackDepth || 0) + 1;
-						if (typeof window !== 'undefined' && window.setTimeout) {
-							window.setTimeout(function() {
-								st.staleModalCallbackDepth = Math.max(0, (st.staleModalCallbackDepth || 1) - 1);
-							}, 0);
-						}
-					}
-					return res;
-				});
+				return origExec.apply(this, arguments);
 			}
 			const now = Date.now();
-			if (isMutationLocked() && (now - st.startedAt > 120)) {
+			const actName = String((args && args[0]) || 'config');
+			if (isMutationLocked() && ((now - st.startedAt > 120) || (st.currentCmd && st.currentCmd === actName))) {
 				if (now - (st.lastBusyToastAt || 0) > 1500 && typeof ui !== 'undefined' && ui.addNotification) {
 					st.lastBusyToastAt = now;
 					ui.addNotification(null, E('p', {}, [_t('⏳ Aguarde a operação atual concluir antes de enviar outra alteração.')]), 'warning');
 				}
 				return Promise.reject(new Error(_t('Operação em andamento. Aguarde concluir.')));
 			}
+			const hasContains = typeof document !== 'undefined' && document.body && document.body.classList && typeof document.body.classList.contains === 'function';
+			const bodyHasModal = hasContains && document.body.classList.contains('modal-overlay-active');
+			const startModalOpen = !!((st && st.modalOpen) || bodyHasModal);
+			const startModalSeq = (st && st.modalSeq) || 0;
 			if (st.activeCount === 0) {
 				st.startedAt = now;
-				st.currentCmd = String((args && args[0]) || 'config');
+				st.currentCmd = actName;
 				ensureArkTxBanner(profile);
 				if (st.escapeTimer) window.clearTimeout(st.escapeTimer);
 				st.escapeTimer = window.setTimeout(function() {
 					const unlockBtn = typeof document !== 'undefined' && document.getElementById('ark-tx-unlock-btn');
-					if (unlockBtn && isMutationLocked()) unlockBtn.style.display = 'inline-block';
+					if (unlockBtn && (isMutationLocked() || st.reloadPending)) unlockBtn.style.display = 'inline-block';
 				}, Math.max(6000, profile.estSec * 1500));
 			}
 			st.activeCount++;
@@ -1167,10 +1970,21 @@ function installArkTransactionCoordinator() {
 					}, 220);
 				}
 			};
+			const markIfModalStale = function() {
+				const nowBodyModal = hasContains ? document.body.classList.contains('modal-overlay-active') : !!(st && st.modalOpen);
+				if (startModalOpen && st && (!nowBodyModal || !st.modalOpen || st.modalSeq !== startModalSeq)) {
+					st.staleModalCallbackDepth = (st.staleModalCallbackDepth || 0) + 1;
+					if (typeof window !== 'undefined' && window.setTimeout) {
+						window.setTimeout(function() {
+							st.staleModalCallbackDepth = Math.max(0, (st.staleModalCallbackDepth || 1) - 1);
+						}, 0);
+					}
+				}
+			};
 
 			return origExec.apply(this, arguments).then(
-				function(res) { finalize(); return res; },
-				function(err) { finalize(); throw err; }
+				function(res) { finalize(); markIfModalStale(); return res; },
+				function(err) { finalize(); markIfModalStale(); throw err; }
 			);
 		};
 	}
@@ -1178,13 +1992,19 @@ function installArkTransactionCoordinator() {
 	if (typeof document !== 'undefined' && typeof document.addEventListener === 'function' && !window._arkDomGuardInstalled) {
 		window._arkDomGuardInstalled = true;
 		const guardHandler = function(ev) {
-			if (!isMutationLocked()) return;
 			const st = window._arkTxState;
-			if (!st || (Date.now() - st.startedAt <= 120)) return;
 			const t = ev && ev.target;
 			if (!t || typeof t.closest !== 'function') return;
-			if (t.closest('#ark-tx-banner, .ex-toast-close, .ex-accordion-toggle-btn, .cbi-button-neutral, .ex-doctor-tab-btn, #ark-emulator-bar, .ex-v2-sidebar, .ex-v2-nav-btn, .ex-v2-quick-pill, .ex-v2-modules-wrap, .modal, #modal_overlay, [role="dialog"], .cbi-modal, .ark-modal-backdrop')) return;
 			const interactive = t.closest('button, input[type="checkbox"], input[type="radio"], .cbi-button, .ex-mini-button, .ex-switch');
+			if (!isMutationLocked()) {
+				if (st && ev.type === 'click' && interactive) {
+					st.lastGuardEl = interactive;
+				}
+				return;
+			}
+			const isSameBtnRepeat = !!(interactive && ev.type === 'click' && st && st.lastGuardEl === interactive && t.type !== 'checkbox' && t.type !== 'radio');
+			if (!st || (!isSameBtnRepeat && (Date.now() - st.startedAt <= 120))) return;
+			if (t.closest('#ark-tx-banner, .ex-toast-close, .ex-accordion-toggle-btn, .cbi-button-neutral, .ex-doctor-tab-btn, #ark-emulator-bar, .ex-v2-sidebar, .ex-v2-nav-btn, .ex-v2-quick-pill, .ex-v2-modules-wrap, .modal, #modal_overlay, [role="dialog"], .cbi-modal, .ark-modal-backdrop')) return;
 			if (interactive) {
 				if (ev.type === 'change' && (t.type === 'checkbox' || t.type === 'radio')) {
 					t.checked = !t.checked;
@@ -1207,12 +2027,26 @@ function reloadSoon(message, delay, uncertain, structural) {
 	ui.addNotification(null, E('p', {}, [ _t('Sincronizando o painel com o roteador…') ]), 'info');
 	const st = (typeof window !== 'undefined' && window._arkTxState) || null;
 	const waitMs = delay || 800;
+	const syncDeadline = Date.now() + Math.max(25000, waitMs + 22000);
 	if (st) {
 		st.reloadPending = true;
 		st.cooldownUntil = Date.now() + waitMs + 5000;
 		ensureArkTxBanner({ estSec: Math.max(2, Math.ceil(waitMs / 1000) + 1), label: _t('Sincronizando painel com o roteador…') });
+		if (st.escapeTimer) window.clearTimeout(st.escapeTimer);
+		st.escapeTimer = window.setTimeout(function() {
+			const unlockBtn = typeof document !== 'undefined' && document.getElementById('ark-tx-unlock-btn');
+			if (unlockBtn && (st.reloadPending || isMutationLocked())) unlockBtn.style.display = 'inline-block';
+		}, Math.min(15000, Math.max(6000, waitMs + 5000)));
+		if (st.watchdogTimer) window.clearTimeout(st.watchdogTimer);
+		st.watchdogTimer = window.setTimeout(function() {
+			if (st.reloadPending) {
+				forceReleaseMutationLock('hot_sync_timeout');
+				ui.addNotification(null, E('p', {}, [_t('Não foi possível confirmar o estado no roteador. Verifique a conexão antes de repetir a ação.')]), 'warning');
+			}
+		}, Math.max(26000, waitMs + 23000));
 	}
 	window.setTimeout(function() {
+		if (st && !st.reloadPending) return;
 		if (structural) {
 			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 			forceReleaseMutationLock('structural_reload');
@@ -1223,15 +2057,18 @@ function reloadSoon(message, delay, uncertain, structural) {
 		if (typeof window !== 'undefined' && window._arkViewInstance && typeof window._arkViewInstance.triggerImmediateRefresh === 'function') {
 			let attempts = 0;
 			const tryHotSync = function() {
+				if (st && !st.reloadPending) return;
 				attempts++;
 				Promise.resolve(window._arkViewInstance.triggerImmediateRefresh(null, 'info', true, true))
 					.then(function(synced) {
+						if (st && !st.reloadPending) return;
 						if (synced !== true) throw new Error(_t('Estado ainda não confirmado'));
 						forceReleaseMutationLock('hot_sync_ok');
 						ui.addNotification(null, E('p', {}, [uncertain ? _t('Painel sincronizado. Confira o estado antes de repetir a ação.') : (message ? _t(message) : _t('Painel atualizado com sucesso.'))]), 'info');
 					})
 					.catch(function() {
-						if (attempts < 5) {
+						if (st && !st.reloadPending) return;
+						if (attempts < 5 && Date.now() < syncDeadline) {
 							window.setTimeout(tryHotSync, 800);
 						} else {
 							forceReleaseMutationLock('hot_sync_fallback');
@@ -1283,15 +2120,36 @@ function checkControlResult(res, fallbackErrorMsg) {
 		const detail = (res.stderr && res.stderr.trim()) || (res.stdout && res.stdout.trim()) || _t('Código de saída %s').replace('%s', String(res.code));
 		throw new Error((fallbackErrorMsg ? _t(fallbackErrorMsg) + ': ' : '') + _t(detail));
 	}
-	if (typeof res.stdout === 'string' && res.stdout.trim().charAt(0) === '{') {
-		let parsed = null;
-		try {
-			parsed = JSON.parse(res.stdout.trim());
-		} catch (e) {
-			parsed = null;
-		}
-		if (parsed && (parsed.ok === false || parsed.status === 'error' || parsed.error)) {
-			throw new Error(_t(parsed.error || parsed.message || fallbackErrorMsg || 'Erro retornado pelo roteador.'));
+	if (typeof res.stdout === 'string') {
+		const trimmed = res.stdout.trim();
+		if (trimmed) {
+			let jsonCandidate = null;
+			if (trimmed.charAt(0) === '{') {
+				jsonCandidate = trimmed;
+			} else {
+				const lines = trimmed.split(/\r?\n/);
+				for (let i = lines.length - 1; i >= 0; i--) {
+					if (lines[i].trim().charAt(0) === '{') {
+						jsonCandidate = lines.slice(i).join('\n').trim();
+						break;
+					}
+				}
+				if (jsonCandidate === null) {
+					const objIdx = trimmed.lastIndexOf('{"');
+					if (objIdx >= 0) jsonCandidate = trimmed.slice(objIdx);
+				}
+			}
+			if (jsonCandidate !== null) {
+				let parsed = null;
+				try {
+					parsed = JSON.parse(jsonCandidate);
+				} catch (e) {
+					throw new Error((fallbackErrorMsg ? _t(fallbackErrorMsg) + ': ' : '') + _t('Resposta JSON inválida do roteador.'));
+				}
+				if (parsed && (parsed.ok === false || parsed.status === 'error' || parsed.error)) {
+					throw new Error(_t(parsed.error || parsed.message || fallbackErrorMsg || 'Erro retornado pelo roteador.'));
+				}
+			}
 		}
 	}
 	return res;
@@ -1301,7 +2159,9 @@ installArkTransactionCoordinator();
 
 if (typeof window !== 'undefined') {
 	window.translateText = translateText;
+	window.arkTranslateBackendText = arkTranslateBackendText;
 	window.translateTree = translateTree;
+	window.restoreOriginalTree = restoreOriginalTree;
 	window.enableTranslation = enableTranslation;
 	window.isMutationLocked = isMutationLocked;
 	window.isPollingSuppressed = isPollingSuppressed;
@@ -1509,11 +2369,179 @@ function isCompanionOrVirtualIpv6Wan(name, cfg, live) {
 	const n = String(name || '').toLowerCase();
 	if (n === 'wan6' || /_6$/i.test(n) || /^wan[0-9]*_6$/i.test(n)) return true;
 	const proto = String((cfg && cfg.proto) || (live && live.proto) || '').toLowerCase();
-	if (proto === 'dhcpv6' || proto === '6in4' || proto === '6to4' || proto === '6rd') return true;
+	if (proto === 'dhcpv6' || proto === '6to4') return true;
+	if ((proto === '6in4' || proto === '6rd') && /6$/i.test(n)) return true;
 	const dev = String((cfg && cfg.device) || (live && (live.l3_device || live.device)) || '');
 	if (dev.charAt(0) === '@') return true;
 	return false;
 }
+
+const ARK_SUPPORTED_WAN_PROTO_RE = /^(dhcp|pppoe|static|dslite|map|464xlat|6rd|6in4|qmi|mbim|ncm|modemmanager|wwan|pppoa)$/i;
+const ARK_TUNNEL_WAN_PROTO_RE = /^(dslite|map|464xlat|6rd|6in4)$/i;
+
+const ARK_WAN_MEDIA_OPTIONS = [
+	{ value: 'auto', get label() { return _t('Automático (Padrão Seguro)'); } },
+	{ value: 'ftth_pon', get label() { return _t('Fibra Óptica (FTTH / GPON / XGS-PON)'); } },
+	{ value: 'docsis', get label() { return _t('Cabo Coaxial (DOCSIS — Claro/NET, Xfinity, Vodafone)'); } },
+	{ value: 'vdsl_ptm', get label() { return _t('VDSL2 / G.fast (PTM)'); } },
+	{ value: 'adsl_atm', get label() { return _t('ADSL / ADSL2+ (ATM Antigo)'); } },
+	{ value: 'starlink_leo', get label() { return _t('Starlink (Satélite LEO)'); } },
+	{ value: 'lte_5g_fwa', get label() { return _t('4G / 5G FWA (Modem Celular)'); } },
+	{ value: 'wisp_radio', get label() { return _t('Rádio Fixo / WISP'); } },
+	{ value: 'ethernet_direct', get label() { return _t('Ethernet Direta / Link Dedicado'); } }
+];
+
+function arkNormalizeWanMedia(val) {
+	const raw = String(val || '').trim().toLowerCase();
+	if (!raw || raw === 'auto' || raw === 'custom') return 'auto';
+	if (raw === 'ftth_pon' || raw === 'xpon_bridge' || raw === 'xpon_vlan' || raw === 'ftth' || raw === 'fiber' || raw === 'fibra') return 'ftth_pon';
+	if (raw === 'docsis' || raw === 'dhcp_cable' || raw === 'cable' || raw === 'hfc') return 'docsis';
+	if (raw === 'vdsl_ptm' || raw === 'vdsl' || raw === 'vdsl2' || raw === 'gfast' || raw === 'ptm') return 'vdsl_ptm';
+	if (raw === 'adsl_atm' || raw === 'adsl' || raw === 'adsl2' || raw === 'atm') return 'adsl_atm';
+	if (raw === 'starlink_leo' || raw === 'mobile_starlink' || raw === 'starlink') return 'starlink_leo';
+	if (raw === 'lte_5g_fwa' || raw === 'lte' || raw === '5g' || raw === '4g' || raw === 'cellular' || raw === 'fwa' || raw === 'mobile') return 'lte_5g_fwa';
+	if (raw === 'wisp_radio' || raw === 'wisp' || raw === 'radio') return 'wisp_radio';
+	if (raw === 'ethernet_direct' || raw === 'ethernet' || raw === 'direct' || raw === 'dedicated_static') return 'ethernet_direct';
+	return 'auto';
+}
+
+function arkWanMediaLabel(val) {
+	const norm = arkNormalizeWanMedia(val);
+	const found = ARK_WAN_MEDIA_OPTIONS.find(function(opt) { return opt.value === norm; });
+	return found ? found.label : ARK_WAN_MEDIA_OPTIONS[0].label;
+}
+
+function arkWanMediaSelectItems() {
+	return ARK_WAN_MEDIA_OPTIONS.map(function(opt) { return [opt.value, opt.label]; });
+}
+
+function arkWanProtoLabel(proto) {
+	const p = String(proto || 'dhcp').trim().toLowerCase();
+	if (p === 'dhcp') return _t('DHCP automático');
+	if (p === 'pppoe') return 'PPPoE';
+	if (p === 'static') return _t('IP fixo / estático');
+	if (p === 'dslite') return _t('DS-Lite (IPv4 sobre IPv6)');
+	if (p === 'map') return _t('MAP-E / MAP-T (Túnel IPv6)');
+	if (p === '464xlat') return _t('464XLAT (CLAT IPv6)');
+	if (p === '6rd') return '6rd';
+	if (p === '6in4') return '6in4';
+	if (p === 'qmi') return _t('Modem Celular (QMI)');
+	if (p === 'mbim') return _t('Modem Celular (MBIM)');
+	if (p === 'ncm') return _t('Modem Celular (NCM)');
+	if (p === 'modemmanager') return _t('Modem Celular (ModemManager)');
+	if (p === 'wwan') return _t('Modem Celular (WWAN)');
+	if (p === 'pppoa') return _t('ADSL (PPPoA)');
+	return p.toUpperCase();
+}
+
+function arkDetectWanTunnel(wanName, netCfg) {
+	const net = netCfg || {};
+	const cfg = net[wanName] || {};
+	const checkProto = function(sec) {
+		const p = String((sec && sec.proto) || '').toLowerCase();
+		if (p === 'dslite') return 'dslite';
+		if (p === 'map') return String((sec && sec.type) || '').toLowerCase() === 'map-t' ? 'mapt' : 'mape';
+		if (p === '464xlat') return '464xlat';
+		if (p === '6rd') return '6rd';
+		if (p === '6in4') return '6in4';
+		return 'none';
+	};
+	const direct = checkProto(cfg);
+	if (direct !== 'none') return direct;
+	const keys = Object.keys(net);
+	for (let i = 0; i < keys.length; i++) {
+		const sec = net[keys[i]] || {};
+		const t = checkProto(sec);
+		if (t === 'none') continue;
+		const tl = String(sec.tunlink || '').toLowerCase();
+		if (!tl || tl === wanName || (wanName === 'wan' && (tl === 'wan6' || tl === 'wan_6')) || tl === (wanName + '6') || tl === (wanName + '_6')) {
+			return t;
+		}
+	}
+	return 'none';
+}
+
+function arkResolveWanShapeDev(wanName, cfg, live, netCfg, dump) {
+	const c = cfg || {};
+	const l = live || {};
+	const net = netCfg || {};
+	const p = String(c.proto || l.proto || '').toLowerCase();
+	if (ARK_TUNNEL_WAN_PROTO_RE.test(p)) {
+		const tlName = String(c.tunlink || (wanName === 'wan' ? 'wan6' : (wanName + '6')));
+		const tlCfg = net[tlName] || {};
+		const tlLive = iface(dump || {}, tlName);
+		let outerDev = String(tlLive.l3_device || tlLive.device || tlCfg.device || '');
+		if (outerDev.charAt(0) === '@') {
+			const parentName = outerDev.slice(1);
+			const pLive = iface(dump || {}, parentName);
+			const pCfg = net[parentName] || {};
+			outerDev = String(pLive.l3_device || pLive.device || pCfg.device || outerDev);
+		}
+		if (outerDev && outerDev.charAt(0) !== '@') return outerDev;
+	}
+	const isUp = !!l.up || (Array.isArray(l['ipv4-address']) && l['ipv4-address'].length > 0);
+	return String(l.l3_device || (p === 'pppoe' && isUp ? ('pppoe-' + wanName) : '') || l.device || c.device || c.ifname || wanName);
+}
+
+function arkWanRecommendedFraming(media, proto, hasVlan) {
+	const m = arkNormalizeWanMedia(media);
+	const p = String(proto || 'dhcp').toLowerCase();
+	const vlanAdd = hasVlan ? 4 : 0;
+	let linklayer = 'ethernet', overhead = 18, mpu = 64, extra = 'none';
+	if (m === 'docsis') {
+		overhead = 18 + vlanAdd + (p === 'pppoe' ? 8 : 0);
+		mpu = 64;
+	} else if (m === 'ftth_pon') {
+		overhead = (p === 'pppoe' ? 44 : 38) + vlanAdd;
+		mpu = 84;
+	} else if (m === 'vdsl_ptm') {
+		overhead = (p === 'pppoe' ? 30 : 22) + vlanAdd;
+		mpu = 64;
+		extra = 'ptm';
+	} else if (m === 'adsl_atm') {
+		linklayer = 'atm';
+		overhead = (p === 'pppoa') ? 10 : (p === 'pppoe' ? 44 : 32);
+		mpu = 0;
+	} else if (m === 'starlink_leo' || m === 'lte_5g_fwa' || m === 'wisp_radio') {
+		overhead = 18 + vlanAdd + (p === 'pppoe' ? 8 : 0);
+		mpu = 64;
+	} else if (m === 'ethernet_direct') {
+		overhead = 38 + vlanAdd + (p === 'pppoe' ? 8 : 0);
+		mpu = 84;
+	} else {
+		if (p === 'pppoe') {
+			overhead = 44 + vlanAdd;
+			mpu = 84;
+		} else {
+			overhead = 18 + vlanAdd;
+			mpu = 64;
+		}
+	}
+	let overheadVal = (linklayer === 'atm') ? ('atm|' + overhead) : (extra === 'ptm' ? ('ptm|' + overhead) : ('ethernet|' + overhead));
+	return { linklayer: linklayer, overhead: overhead, mpu: mpu, extra_keyword: extra, overheadVal: overheadVal };
+}
+
+function arkWanAutoSummaryText(media, proto, hasVlan, tunnelType) {
+	const m = arkNormalizeWanMedia(media);
+	const f = arkWanRecommendedFraming(m, proto, hasVlan);
+	let base = '';
+	if (m === 'adsl_atm') {
+		base = _t('SQM automático: ATM %sB (célula 53B) • rtt 100ms').replace('%s', f.overhead);
+	} else if (m === 'vdsl_ptm') {
+		base = _t('SQM automático: VDSL2 PTM %sB / MPU %s • rtt 100ms').replace('%s', f.overhead).replace('%s', f.mpu);
+	} else if (m === 'starlink_leo') {
+		base = _t('SQM automático: %sB / MPU %s • rtt 150ms • banda variável (autorate recomendado)').replace('%s', f.overhead).replace('%s', f.mpu);
+	} else if (m === 'lte_5g_fwa') {
+		base = _t('SQM automático: %sB / MPU %s • rtt 150ms • banda variável (4G/5G)').replace('%s', f.overhead).replace('%s', f.mpu);
+	} else {
+		base = _t('SQM automático: %sB / MPU %s • rtt 100ms').replace('%s', f.overhead).replace('%s', f.mpu);
+	}
+	if (tunnelType && tunnelType !== 'none') {
+		base += ' • ' + _t('PPE desativado automaticamente para compatibilidade com túnel');
+	}
+	return base;
+}
+
 function getActiveWanList(data) {
 	if (isSatelliteOrAp(data)) return [];
 	if (data && Array.isArray(data.activeWans) && data.activeWans.length > 0) return data.activeWans;
@@ -1523,27 +2551,31 @@ function getActiveWanList(data) {
 	const isAllLan = !!(net.ark_ports && String(net.ark_ports.wan1_disabled) === '1');
 	const wanDisabled = isAllLan || (isWanToLan && !isWanPromoted);
 	const otherWans = Object.keys(net).filter(function(k){
-		if (!/^wan([0-9]+)$/i.test(k)) return false;
+		if (!/^(?:wan|wwan)([0-9]*)$/i.test(k) || k === 'wan') return false;
 		const cfg = net[k] || {}, live = iface(dump, k);
 		if (isCompanionOrVirtualIpv6Wan(k, cfg, live)) return false;
-		const proto = String(cfg.proto || live.proto || ''), dev = String(cfg.device || live.l3_device || live.device || '');
-		return proto !== 'none' && proto && dev;
+		const proto = String(cfg.proto || live.proto || ''), dev = arkResolveWanShapeDev(k, cfg, live, net, dump);
+		return proto !== 'none' && proto && (dev || ARK_TUNNEL_WAN_PROTO_RE.test(proto));
 	});
 	// Se a porta WAN1 opera como LAN (tudo LAN ou Auto-WAN) e existe outra WAN (ex: WAN2),
 	// não exibe a WAN1 como um card vazio no topo. Caso contrário, exibe para permitir reativação em 1 clique.
 	if (!wanDisabled || !otherWans.length) {
+		const w1Cfg = net.wan || {}, w1Live = iface(dump, 'wan');
 		list.push({
 			iface:'wan',
 			label:'WAN1',
 			domId:'wan1',
 			isPrimary:true,
 			disabledAllLan: isAllLan,
-			device:(net.wan&&(net.wan.ark_phys_port||net.wan.device||net.wan.ifname))||'wan'
+			device:(w1Cfg.ark_phys_port||w1Cfg.device||w1Cfg.ifname)||arkResolveWanShapeDev('wan', w1Cfg, w1Live, net, dump)||'wan',
+			shape_dev: arkResolveWanShapeDev('wan', w1Cfg, w1Live, net, dump),
+			ark_wan_media: arkNormalizeWanMedia(w1Cfg.ark_wan_media),
+			tunnel_type: arkDetectWanTunnel('wan', net)
 		});
 		seen.wan=1;
 	}
 	Object.keys(net).filter(function(k){
-		if (!/^wan([0-9]+)$/i.test(k)) return false;
+		if (!/^(?:wan|wwan)([0-9]*)$/i.test(k) || k === 'wan') return false;
 		const cfg = net[k] || {}, live = iface(dump, k);
 		if (isCompanionOrVirtualIpv6Wan(k, cfg, live)) return false;
 		return true;
@@ -1551,13 +2583,24 @@ function getActiveWanList(data) {
 		.sort(function(a,b){ return Number(a.replace(/\D/g,'')) - Number(b.replace(/\D/g,'')); })
 		.forEach(function(name){
 			const cfg=net[name]||{}, live=iface(dump,name);
-			const proto=String(cfg.proto||live.proto||''), dev=String(cfg.device||live.l3_device||live.device||'');
-			if(proto==='none' || proto==='dhcpv6' || !proto || !dev || dev.charAt(0) === '@') return;
+			const proto=String(cfg.proto||live.proto||'');
+			const dev=arkResolveWanShapeDev(name, cfg, live, net, dump);
+			if(proto==='none' || proto==='dhcpv6' || !proto || (!dev && !ARK_TUNNEL_WAN_PROTO_RE.test(proto)) || dev.charAt(0) === '@') return;
 			const num=name.replace(/\D/g,'');
 			const ifaceKey=name.toLowerCase();
+			const lbl = /^wwan/i.test(name) ? name.toUpperCase() : ('WAN' + (num || ''));
 			if(!seen[ifaceKey]){
 				seen[ifaceKey]=1;
-				list.push({iface:ifaceKey, label:'WAN'+num, domId:'wan'+num, isPrimary:false, device:dev});
+				list.push({
+					iface:ifaceKey,
+					label:lbl,
+					domId:ifaceKey,
+					isPrimary:false,
+					device:dev,
+					shape_dev:dev,
+					ark_wan_media: arkNormalizeWanMedia(cfg.ark_wan_media),
+					tunnel_type: arkDetectWanTunnel(name, net)
+				});
 			}
 		});
 	return list;
@@ -1605,66 +2648,108 @@ function isHubMode(data) {
 
 function isSatelliteOrAp(data) {
 	const globalCaps = (typeof window !== 'undefined' && (window.EQUIPE_CAPABILITIES || window._arkCapabilities)) || null;
-	if (!data && globalCaps) {
-		if (globalCaps.role === 'master' || globalCaps.role === 'primary' || globalCaps.role === 'gateway' || globalCaps.network_mode === 'router') return false;
-		if (globalCaps.role === 'secondary' || globalCaps.role === 'satellite' || globalCaps.role === 'hub' || globalCaps.network_mode === 'ap' || globalCaps.network_mode === 'hub' || globalCaps.operation_profile === 'ap' || globalCaps.operation_profile === 'hub' || globalCaps.operation_profile === 'satellite') return true;
+	const evalCaps = function(caps) {
+		if (!caps) return null;
+		if (caps.network_mode === 'ap' || caps.network_mode === 'hub' || caps.network_mode === 'satellite') return true;
+		if (caps.network_mode === 'router') return false;
+		if (caps.operation_profile === 'ap' || caps.operation_profile === 'hub' || caps.operation_profile === 'satellite') return true;
+		if (caps.role === 'secondary' || caps.role === 'satellite' || caps.role === 'ap' || caps.role === 'hub') return true;
+		if (caps.role === 'master' || caps.role === 'primary' || caps.role === 'gateway') return false;
+		return null;
+	};
+	if (!data) {
+		return evalCaps(globalCaps) === true;
 	}
-	if (!data) return false;
 	const dashboardCfg = values((data || {}).equipeDashboardConfig || (data || {}).dashboardConfig);
-	const generalRole = (dashboardCfg.general && dashboardCfg.general.role) || (dashboardCfg.mesh && dashboardCfg.mesh.role) || (dashboardCfg.main && dashboardCfg.main.role) || '';
-	if (generalRole === 'master' || generalRole === 'primary' || generalRole === 'gateway') return false;
-	if (generalRole === 'secondary' || generalRole === 'satellite' || generalRole === 'ap' || generalRole === 'hub') return true;
 	const dashNetMode = (dashboardCfg.main && dashboardCfg.main.network_mode) || (dashboardCfg.general && dashboardCfg.general.network_mode) || '';
+	if (dashNetMode === 'ap' || dashNetMode === 'hub' || dashNetMode === 'satellite') return true;
 	if (dashNetMode === 'router') return false;
-	if (dashNetMode === 'ap' || dashNetMode === 'hub') return true;
-	const dashOpProfile = (dashboardCfg.main && dashboardCfg.main.operation_profile) || (dashboardCfg.general && dashboardCfg.general.operation_profile) || '';
-	if (dashOpProfile === 'ap' || dashOpProfile === 'hub' || dashOpProfile === 'satellite') return true;
 	const netCfg = values((data || {}).networkConfig);
+	if (netCfg && netCfg.general && (netCfg.general.network_mode === 'ap' || netCfg.general.network_mode === 'hub' || netCfg.general.network_mode === 'satellite')) return true;
 	if (netCfg && netCfg.general && netCfg.general.network_mode === 'router') return false;
-	if (netCfg && netCfg.general && (netCfg.general.network_mode === 'ap' || netCfg.general.network_mode === 'hub')) return true;
 	let lanStatus = (data || {}).lanStatus;
 	if (lanStatus && typeof lanStatus.stdout === 'string') {
 		try { lanStatus = JSON.parse(lanStatus.stdout); } catch(e) {}
 	}
-	const lanGw = (lanStatus && lanStatus.gateway) || (netCfg && netCfg.lan && netCfg.lan.gateway) || '';
 	if (lanStatus && (lanStatus.network_mode === 'ap' || lanStatus.network_mode === 'hub' || lanStatus.mode === 'ap' || lanStatus.mode === 'hub')) return true;
+	const dashOpProfile = (dashboardCfg.main && dashboardCfg.main.operation_profile) || (dashboardCfg.general && dashboardCfg.general.operation_profile) || '';
+	if (dashOpProfile === 'ap' || dashOpProfile === 'hub' || dashOpProfile === 'satellite') return true;
+	const generalRole = (dashboardCfg.general && dashboardCfg.general.role) || (dashboardCfg.mesh && dashboardCfg.mesh.role) || (dashboardCfg.main && dashboardCfg.main.role) || '';
+	if (generalRole === 'secondary' || generalRole === 'satellite' || generalRole === 'ap' || generalRole === 'hub') return true;
+	if (generalRole === 'master' || generalRole === 'primary' || generalRole === 'gateway') return false;
+	const lanGw = (lanStatus && lanStatus.gateway) || (netCfg && netCfg.lan && netCfg.lan.gateway) || '';
 	if (lanStatus && (lanStatus.dhcp_disabled || lanStatus.dhcp_enabled === false) && lanGw) return true;
 	const dhcpCfg = values((data || {}).dhcpConfig || (data || {}).dhcpLeasesConfig || (data || {}).dhcp);
 	const dhcpLanIgnore = dhcpCfg && dhcpCfg.lan && String(dhcpCfg.lan.ignore) === '1';
 	if (dhcpLanIgnore && lanGw) return true;
-	if (globalCaps) {
-		if (globalCaps.role === 'master' || globalCaps.role === 'primary' || globalCaps.role === 'gateway' || globalCaps.network_mode === 'router') return false;
-		if (globalCaps.role === 'secondary' || globalCaps.role === 'satellite' || globalCaps.role === 'ap' || globalCaps.role === 'hub' || globalCaps.network_mode === 'ap' || globalCaps.network_mode === 'hub' || globalCaps.operation_profile === 'ap' || globalCaps.operation_profile === 'hub' || globalCaps.operation_profile === 'satellite') return true;
-	}
+	const capsRes = evalCaps(globalCaps);
+	if (capsRes !== null) return capsRes;
 	return false;
 }
 
 function sqmWanProfiles(data) {
 	const net=values((data||{}).networkConfig), dump=(data||{}).interfaces||{}, result=[], seen={};
-	Object.keys(net).filter(function(name){return /^wan(?:[0-9]+)?$/i.test(name);}).sort(function(a,b){if(a==='wan')return -1;if(b==='wan')return 1;return Number(a.replace(/\D/g,''))-Number(b.replace(/\D/g,''));}).forEach(function(name){
-		const cfg=net[name]||{}, live=iface(dump,name), proto=String(cfg.proto||''), hasIpv4=Array.isArray(live['ipv4-address'])&&live['ipv4-address'].length>0;
-		if(isCompanionOrVirtualIpv6Wan(name, cfg, live) || proto==='none'||proto==='dhcpv6'||(!/^(dhcp|pppoe|static)$/i.test(proto)&&!hasIpv4))return;
+	const dashCfg = values((data||{}).equipeDashboardConfig || (data||{}).dashboardConfig);
+	const dashMain = dashCfg.main || {};
+	const dashStarlink = String(dashMain.starlink_mode || '') === '1';
+	const dashWanProf = dashMain.wan_profile || '';
+	const apiWans = (data && Array.isArray(data.activeWans)) ? data.activeWans : [];
+	const apiMap = {};
+	apiWans.forEach(function(item) { if (item && item.iface) apiMap[item.iface] = item; });
+	const audit = (data && (data.sqmAudit || data.sqmStatus)) || null;
+	Object.keys(net).filter(function(name){return /^(?:wan|wwan)(?:[0-9]+)?$/i.test(name);}).sort(function(a,b){
+		if(a==='wan')return -1;
+		if(b==='wan')return 1;
+		const aW = /^wwan/i.test(a) ? 1 : 0, bW = /^wwan/i.test(b) ? 1 : 0;
+		if (aW !== bW) return aW - bW;
+		return Number(a.replace(/\D/g,'')) - Number(b.replace(/\D/g,''));
+	}).forEach(function(name){
+		const cfg=net[name]||{}, live=iface(dump,name), proto=String(cfg.proto||live.proto||'').toLowerCase();
+		const hasIpv4=Array.isArray(live['ipv4-address'])&&live['ipv4-address'].length>0;
+		const hasIpv6=Array.isArray(live['ipv6-address'])&&live['ipv6-address'].length>0;
+		if(isCompanionOrVirtualIpv6Wan(name, cfg, live) || proto==='none'||proto==='dhcpv6'||(!ARK_SUPPORTED_WAN_PROTO_RE.test(proto)&&!hasIpv4))return;
 		const section=name==='wan'?'wan1':name.toLowerCase();if(seen[section])return;seen[section]=1;
-		const isUp=!!live.up||hasIpv4;
-		const resolvedDev=String(live.l3_device||(proto==='pppoe'&&isUp?('pppoe-'+name):'')||live.device||cfg.device||name);
-		result.push({network:name,section:section,label:name==='wan'?'WAN1':name.toUpperCase(),device:resolvedDev,online:isUp,proto:proto});
+		const isUp=!!live.up||hasIpv4||hasIpv6;
+		const apiWan = apiMap[name] || {};
+		const auditMatch = (audit && name === 'wan') ? audit : {};
+		const shapeDev = String(apiWan.shape_dev || auditMatch.shape_dev || arkResolveWanShapeDev(name, cfg, live, net, dump));
+		const wanMedia = arkNormalizeWanMedia(apiWan.ark_wan_media || cfg.ark_wan_media || auditMatch.ark_wan_media || (dashStarlink && name === 'wan' ? 'starlink_leo' : '') || (name === 'wan' ? dashWanProf : ''));
+		const tunnelType = String(apiWan.tunnel_type || auditMatch.tunnel_type || arkDetectWanTunnel(name, net) || 'none');
+		result.push({
+			network: name,
+			section: section,
+			label: name==='wan' ? 'WAN1' : name.toUpperCase(),
+			device: shapeDev,
+			shape_dev: shapeDev,
+			online: isUp,
+			proto: proto,
+			ark_wan_media: wanMedia,
+			tunnel_type: tunnelType
+		});
 	});
 	if (!result.length) {
-		const defaultDev = (dump.wan && (dump.wan.l3_device || dump.wan.device)) || (net.wan && net.wan.device) || 'eth0';
+		const wCfg = net.wan || {};
+		const wLive = iface(dump, 'wan');
+		const apiWan = apiMap.wan || {};
+		const auditMatch = audit || {};
+		const defaultDev = String(apiWan.shape_dev || auditMatch.shape_dev || arkResolveWanShapeDev('wan', wCfg, wLive, net, dump) || 'eth0');
 		result.push({
 			network: 'wan',
 			section: 'wan1',
 			label: 'WAN1',
-			device: String(defaultDev),
+			device: defaultDev,
+			shape_dev: defaultDev,
 			online: false,
-			proto: (net.wan && net.wan.proto) || 'dhcp'
+			proto: String(wCfg.proto || 'dhcp').toLowerCase(),
+			ark_wan_media: arkNormalizeWanMedia(apiWan.ark_wan_media || wCfg.ark_wan_media || auditMatch.ark_wan_media || (dashStarlink ? 'starlink_leo' : '') || dashWanProf),
+			tunnel_type: String(apiWan.tunnel_type || auditMatch.tunnel_type || arkDetectWanTunnel('wan', net) || 'none')
 		});
 	}
 	return result;
 }
 function arkParseSqmMargin(rawMode, hasPlan) {
 	const raw = String(rawMode || '').trim();
-	if (raw === 'custom') return { mode: 'custom', isManual: true, pct: 10, dlPct: 10, ulPct: 10, isSplit: false };
+	if (raw === 'custom' || raw === 'manual') return { mode: 'custom', isManual: true, pct: 10, dlPct: 10, ulPct: 10, isSplit: false };
 	const mSplit = raw.match(/^pct_([0-9]{1,2})_([0-9]{1,2})$/);
 	if (mSplit) {
 		const dl = Math.max(0, Math.min(50, parseInt(mSplit[1], 10) || 0));
@@ -1696,7 +2781,7 @@ function arkCalcSqmMarginMbps(planMbps, dir, mode) {
 	if (!isFinite(val) || val < 0) return null;
 	if (val === 0) return 0;
 	const m = String(mode || 'pct_10').trim();
-	if (m === 'custom') return null;
+	if (m === 'custom' || m === 'manual') return null;
 	let factor = 1;
 	const mSplit = m.match(/^pct_([0-9]{1,2})_([0-9]{1,2})$/);
 	if (mSplit) {
@@ -2052,7 +3137,7 @@ function deviceParentalMap(config) {
 	});
 	return out;
 }
-function wifiConfig(config) {
+function wifiConfig(config, dashboardConfig) {
 	const v = values(config);
 	const bandOfSection=function(section){
 		const radio=v[section.device]||{}, band=String(radio.band||'').toLowerCase(), ht=String(radio.htmode||'').toLowerCase(), hw=String(radio.hwmode||'').toLowerCase(), dev=String(section.device||'').toLowerCase();
@@ -2202,9 +3287,35 @@ function wifiConfig(config) {
 	const radio5g = (dev5g && v[dev5g]) || {};
 	const radio6g = (dev6g && v[dev6g]) || {};
 	const isWpsEnabled = Object.keys(v).some(function(k){ return v[k] && v[k]['.type'] === 'wifi-iface' && String(v[k].wps_pushbutton || '') === '1'; });
-	const isRoamingEnabled = Object.keys(v).some(function(k){ return v[k] && v[k]['.type'] === 'wifi-iface' && String(v[k].ieee80211r || '') === '1'; });
-	const isMeshActive = Object.keys(v).some(function(k){ return v[k] && v[k]['.type'] === 'wifi-iface' && v[k].mode === 'mesh'; });
-	const isTxBalanced = !!(radio2g.txpower && radio5g.txpower && String(radio2g.txpower) === '15' && String(radio5g.txpower) === '20');
+	const isRoamingEnabled = Object.keys(v).some(function(k){
+		const s = v[k];
+		if (!s || s['.type'] !== 'wifi-iface' || (s.mode && s.mode !== 'ap') || s.network === 'guest' || String(s.disabled || '0') === '1') return false;
+		return String(s.ieee80211r || '') === '1' || (String(s.ieee80211k || '') === '1' && String(s.bss_transition || '') === '1');
+	});
+	const isMeshActive = Object.keys(v).some(function(k){ return v[k] && v[k]['.type'] === 'wifi-iface' && v[k].mode === 'mesh' && String(v[k].disabled || '0') !== '1'; });
+	const isMloEnabled = Object.keys(v).some(function(k){
+		const s = v[k];
+		if (!s || String(s.disabled || '0') === '1') return false;
+		return (s['.type'] === 'wifi-mld') || (s['.type'] === 'wifi-iface' && String(s.mlo || '') === '1');
+	});
+	const dashWifi = (function(){
+		const dCfg = dashboardConfig || (typeof window !== 'undefined' && window._arkViewInstance && window._arkViewInstance.currentData && window._arkViewInstance.currentData.equipeDashboardConfig) || null;
+		const dv = values(dCfg);
+		return (dv && dv.wifi) || {};
+	})();
+	const txFlag = String(dashWifi.txbalance_enabled != null ? dashWifi.txbalance_enabled : (dashWifi.txpower_balanced != null ? dashWifi.txpower_balanced : ''));
+	const tx2 = String(radio2g.txpower || ''), tx5 = String(radio5g.txpower || ''), tx6 = String(radio6g.txpower || '');
+	const tx6Balanced = !dev6g || tx6 === '23' || tx6 === '24';
+	const isTxBalanced = txFlag === '1'
+		? true
+		: (txFlag === '0' ? false : !!(
+			(tx2 && tx5 && tx6Balanced && (
+				(tx2 === '17' && tx5 === '20') ||
+				(tx2 === '15' && tx5 === '20') ||
+				(tx2 === '17' && tx5 === '24')
+			)) ||
+			(tx2 && !dev5g && !dev6g && (tx2 === '17' || tx2 === '15'))
+		));
 	return {
 		hasRadios: hasRadios,
 		main: mergeWifi(main2, main5, 'main', 'main', main6),
@@ -2231,6 +3342,7 @@ function wifiConfig(config) {
 		wpsEnabled: isWpsEnabled,
 		roamingEnabled: isRoamingEnabled,
 		meshActive: isMeshActive,
+		mloEnabled: isMloEnabled,
 		txBalanced: isTxBalanced
 	};
 }
@@ -2250,22 +3362,53 @@ function getWifiRuntimeState(cfg, wirelessConfig, wirelessStatus) {
 	let driverFailed = false;
 	let anyRadioUp = false;
 	let anyIfaceUp = false;
+	let hasIfaceReport = false;
 
 	const dev2 = cfg.dev2 || 'radio0';
 	const dev5 = cfg.dev5 || 'radio1';
 	const dev6 = cfg.dev6;
-	const relevantRadios = [dev2, dev5, dev6].filter(Boolean);
+	const targetedRadios = [];
+	const hasBandHints = !!(cfg.has2g || cfg.has5g || cfg.has6g || cfg.sec2 || cfg.sec5 || cfg.sec6 || cfg.ssid2 || cfg.ssid5 || cfg.ssid6);
+	if (hasBandHints) {
+		if ((cfg.has2g || cfg.sec2 || cfg.ssid2) && cfg.disabled2 !== '1' && dev2) targetedRadios.push(dev2);
+		if ((cfg.has5g || cfg.sec5 || cfg.ssid5) && cfg.disabled5 !== '1' && dev5) targetedRadios.push(dev5);
+		if ((cfg.has6g || cfg.sec6 || cfg.ssid6) && cfg.disabled6 !== '1' && dev6) targetedRadios.push(dev6);
+	}
+	const rawRadios = targetedRadios.length ? targetedRadios : [dev2, dev5, dev6].filter(Boolean);
+	const relevantRadios = [];
+	rawRadios.forEach(function(rName) {
+		if (rName && relevantRadios.indexOf(rName) < 0) relevantRadios.push(rName);
+	});
+	const isMainCfg = (cfg.kind === 'main' || cfg.id === 'main');
+	const isGuestCfg = (cfg.kind === 'guest' || cfg.id === 'guest');
 
 	relevantRadios.forEach(function(rName) {
 		const rStat = wirelessStatus[rName];
 		if (rStat) {
 			if (rStat.retry_setup_failed) driverFailed = true;
 			if (rStat.up) anyRadioUp = true;
+			if (Array.isArray(rStat.interfaces)) hasIfaceReport = true;
 			const ifaces = rStat.interfaces || [];
 			ifaces.forEach(function(ifc) {
+				if (!ifc) return;
+				const m = String((ifc.config && ifc.config.mode) || 'ap').toLowerCase();
+				if (m === 'mesh' || m === 'sta' || m === 'monitor' || m === 'adhoc') return;
 				const sec = ifc.section;
-				const matchSec = sec && (sec === cfg.sec2 || sec === cfg.sec5 || sec === cfg.id || sec === ('default_' + rName) || sec === ('guest_' + rName));
-				const matchSsid = ifc.config && (ifc.config.ssid === cfg.ssid || ifc.config.ssid === cfg.ssid2 || ifc.config.ssid === cfg.ssid5);
+				const matchSec = !!(sec && (
+					(cfg.sec2 && sec === cfg.sec2) ||
+					(cfg.sec5 && sec === cfg.sec5) ||
+					(cfg.sec6 && sec === cfg.sec6) ||
+					(cfg.id && sec === cfg.id) ||
+					(isMainCfg && sec === ('default_' + rName)) ||
+					(isGuestCfg && sec === ('guest_' + rName))
+				));
+				const ifSsid = ifc.config && ifc.config.ssid;
+				const matchSsid = !!(ifSsid && (
+					(cfg.ssid && ifSsid === cfg.ssid) ||
+					(cfg.ssid2 && ifSsid === cfg.ssid2) ||
+					(cfg.ssid5 && ifSsid === cfg.ssid5) ||
+					(cfg.ssid6 && ifSsid === cfg.ssid6)
+				));
 				if ((matchSec || matchSsid) && ifc.ifname) anyIfaceUp = true;
 			});
 		}
@@ -2290,11 +3433,20 @@ function getWifiRuntimeState(cfg, wirelessConfig, wirelessStatus) {
 		};
 	}
 
-	if (anyIfaceUp || (anyRadioUp && !driverFailed)) {
+	if (anyIfaceUp || (anyRadioUp && !hasIfaceReport && !driverFailed)) {
 		return {
 			state: 'active',
 			label: _t('ATIVA'),
 			pillClass: 'online',
+			checked: true
+		};
+	}
+
+	if (anyRadioUp && hasIfaceReport) {
+		return {
+			state: 'stopped',
+			label: _t('PARADA'),
+			pillClass: 'standby',
 			checked: true
 		};
 	}
@@ -2314,27 +3466,33 @@ function wifiBand(radioName, radio) {
 	return '';
 }
 function wifiTopology(status, wirelessUci) {
-	const topo={ mainIfnames:[], guestIfnames:[], ifaceMeta:{}, survey2:'phy0-ap0', survey5:'phy1-ap0', scan2:'phy0-ap0', scan5:'phy1-ap0', dynamic:false };
+	const topo={ mainIfnames:[], guestIfnames:[], ifaceMeta:{}, survey2:'phy0-ap0', survey5:'phy1-ap0', survey6:'', scan2:'phy0-ap0', scan5:'phy1-ap0', scan6:'', dynamic:false };
 	const uciMeta = {};
 	let hasWirelessUci = false;
 	let hasGuestUci = false, guestHas2g = false, guestHas5g = false;
+	let dev6gUci = '', uciIf6 = '';
 	if (wirelessUci) {
 		try {
 			const wUciVals = values(wirelessUci);
 			hasWirelessUci = Object.keys(wUciVals).length > 0;
 			const w = wifiConfig(wirelessUci);
+			if (w.has6g && w.dev6g) dev6gUci = w.dev6g;
 			if (w.r2g && w.r2g.ssid) uciMeta['2g_main'] = w.r2g.ssid;
 			if (w.r5g && w.r5g.ssid) uciMeta['5g_main'] = w.r5g.ssid;
+			if (w.r6g && w.r6g.ssid) uciMeta['6g_main'] = w.r6g.ssid;
 			if (w.main && w.main.ssid2) uciMeta['2g_main'] = w.main.ssid2;
 			if (w.main && w.main.ssid5) uciMeta['5g_main'] = w.main.ssid5;
+			if (w.main && w.main.ssid6) uciMeta['6g_main'] = w.main.ssid6;
 			if (w.guest && w.guest.ssid) uciMeta['guest'] = w.guest.ssid;
 
 			Object.keys(wUciVals).forEach(function(k) {
 				const ifc = wUciVals[k];
 				if (!ifc || ifc['.type'] !== 'wifi-iface') return;
+				const ifMode = String(ifc.mode || 'ap').toLowerCase();
+				if (ifMode === 'mesh' || ifMode === 'sta' || ifMode === 'monitor' || ifMode === 'adhoc') return;
 				const nets = Array.isArray(ifc.network) ? ifc.network : String(ifc.network || '').split(/\s+/).filter(Boolean);
 				const isG = (nets.indexOf('guest') >= 0);
-				if (isG && String(ifc.disabled || '0') !== '1' && ifc.mode === 'ap') {
+				if (isG && String(ifc.disabled || '0') !== '1' && ifMode === 'ap') {
 					hasGuestUci = true;
 					const devSec = (ifc.device && wUciVals[ifc.device]) || {};
 					const b = String(devSec.band || '').toLowerCase();
@@ -2345,18 +3503,20 @@ function wifiTopology(status, wirelessUci) {
 				if (ifn && typeof ifn === 'string') {
 					if (isG && topo.guestIfnames.indexOf(ifn) < 0) topo.guestIfnames.push(ifn);
 					else if (!isG && topo.mainIfnames.indexOf(ifn) < 0) topo.mainIfnames.push(ifn);
+					if (!isG && dev6gUci && ifc.device === dev6gUci && !uciIf6) uciIf6 = ifn;
 				}
 			});
 		} catch(e) {}
 	}
 	Object.keys(status||{}).forEach(function(radioName) {
-		const radio=status[radioName]||{}, band=wifiBand(radioName, radio), ifaces=radio.interfaces||[];
+		const radio=status[radioName]||{}, band=(dev6gUci && radioName === dev6gUci) ? '6g' : wifiBand(radioName, radio), ifaces=radio.interfaces||[];
 		const bandLabel = (band === '5g' ? '5 GHz' : (band === '6g' ? '6 GHz' : '2,4 GHz'));
 		let firstAp='';
 		ifaces.forEach(function(iface) {
 			if (!iface) return;
 			const ifname=iface.ifname, cfg=iface.config||{}, networks=Array.isArray(cfg.network)?cfg.network:[cfg.network].filter(Boolean);
-			if (!ifname) return;
+			const ifMode = String(cfg.mode || 'ap').toLowerCase();
+			if (!ifname || ifMode === 'mesh' || ifMode === 'sta' || ifMode === 'monitor' || ifMode === 'adhoc') return;
 			if (!firstAp) firstAp=ifname;
 			const isGuest = (networks.indexOf('guest') >= 0);
 			if (isGuest) {
@@ -2364,7 +3524,7 @@ function wifiTopology(status, wirelessUci) {
 			} else if (networks.indexOf('lan') >= 0 || networks.length === 0) {
 				if (topo.mainIfnames.indexOf(ifname) < 0) topo.mainIfnames.push(ifname);
 			}
-			const fallbackSsid = isGuest ? (uciMeta['guest'] || '') : (band === '5g' ? (uciMeta['5g_main'] || '') : (uciMeta['2g_main'] || ''));
+			const fallbackSsid = isGuest ? (uciMeta['guest'] || '') : (band === '6g' ? (uciMeta['6g_main'] || uciMeta['5g_main'] || '') : (band === '5g' ? (uciMeta['5g_main'] || '') : (uciMeta['2g_main'] || '')));
 			topo.ifaceMeta[ifname] = {
 				ifname: ifname,
 				radio: radioName,
@@ -2376,7 +3536,9 @@ function wifiTopology(status, wirelessUci) {
 		});
 		if (firstAp && band === '2g') topo.survey2=topo.scan2=firstAp;
 		if (firstAp && band === '5g') topo.survey5=topo.scan5=firstAp;
+		if (firstAp && band === '6g') topo.survey6=topo.scan6=firstAp;
 	});
+	if (!topo.survey6 && (uciIf6 || dev6gUci)) topo.survey6 = topo.scan6 = (uciIf6 || dev6gUci);
 	topo.dynamic = topo.mainIfnames.length > 0 || topo.guestIfnames.length > 0;
 	if (!topo.mainIfnames.length) {
 		topo.mainIfnames=['wlan0','wlan1','phy0-ap0','phy1-ap0'].filter(function(n) { return topo.guestIfnames.indexOf(n) < 0; });
@@ -2570,6 +3732,38 @@ function trafficMap(report) {
 	});
 	return out;
 }
+function surveyChannelFromMhz(mhz) {
+	mhz = Number(mhz) || 0;
+	if (mhz === 2484) return 14;
+	if (mhz >= 2412 && mhz <= 2472) return Math.round((mhz - 2407) / 5);
+	if (mhz >= 5000 && mhz <= 5900) return Math.round((mhz - 5000) / 5);
+	if (mhz === 5935) return 2;
+	if (mhz >= 5955 && mhz <= 7115) return Math.round((mhz - 5950) / 5);
+	return null;
+}
+function wifi6gPscPool(country) {
+	const cc = String(country || '00').toUpperCase();
+	if (cc === 'US' || cc === 'CA' || cc === 'PR' || cc === 'KR' || cc === 'SA') {
+		return [5, 21, 37, 53, 69, 85, 101, 117, 133, 149, 165, 181, 197, 213];
+	}
+	return [5, 21, 37, 53, 69, 85];
+}
+function surveyExtUtilMap(s) {
+	const out = {};
+	const rows = (s && Array.isArray(s.results)) ? s.results : [];
+	rows.forEach(function(r) {
+		if (!r) return;
+		const ch = r.channel ? Number(r.channel) : surveyChannelFromMhz(r.mhz);
+		const act = Number(r.active_time), busy = Number(r.busy_time);
+		if (!ch || !isFinite(act) || act <= 0 || !isFinite(busy)) return;
+		const tx = (r.tx_time != null && r.tx_time !== '' && isFinite(Number(r.tx_time))) ? Math.max(0, Number(r.tx_time)) : 0;
+		const uExt = Math.min(1, Math.max(0, busy - tx) / Math.max(1, act - tx));
+		const rawN = (r.noise != null && r.noise !== '' && isFinite(Number(r.noise))) ? Number(r.noise) : NaN;
+		const signedN = isFinite(rawN) ? (rawN > 127 ? rawN - 256 : rawN) : NaN;
+		out[ch] = { uExt: uExt, noisePen: isFinite(signedN) ? Math.max(0, signedN + 95) : 0 };
+	});
+	return out;
+}
 function surveyInfo(s, activeMhz) {
 	const rows = (s && s.results) || [];
 	const targetMhz = Number(activeMhz) || 0;
@@ -2591,12 +3785,7 @@ function surveyInfo(s, activeMhz) {
 	const rawNoise = active.noise;
 	const noise = (rawNoise == null || rawNoise === '') ? NaN : Number(rawNoise);
 	const busy = Number(active.busy_time), time = Number(active.active_time), mhz = Number(active.mhz);
-	let channel = null;
-	if (mhz === 2484) channel = 14;
-	else if (mhz >= 2412 && mhz <= 2472) channel = Math.round((mhz - 2407) / 5);
-	else if (mhz >= 5000 && mhz <= 5900) channel = Math.round((mhz - 5000) / 5);
-	else if (mhz === 5935) channel = 2;
-	else if (mhz >= 5955 && mhz <= 7115) channel = Math.round((mhz - 5950) / 5);
+	const channel = surveyChannelFromMhz(mhz);
 	return { noise: isFinite(noise) ? (noise > 127 ? noise - 256 : noise) : NaN, busy: time > 0 ? busy * 100 / time : 0, channel: channel };
 }
 function prefix24(ip) {
@@ -2631,7 +3820,7 @@ function setCookie(name, val, maxAgeSeconds) {
 
 const _arkCardStatesCache = {};
 let _arkUciCardStatesInitialized = false;
-let _saveCardStateTimer = null;
+const _saveCardStateTimers = Object.create(null);
 
 function parseCardStatesString(str) {
 	const res = {};
@@ -2755,18 +3944,20 @@ function saveCardAccordionState(cardId, isExpanded) {
 		setCookie('ark_card_states', serialized, 31536000);
 	} catch(e) {}
 
-	// 3. Router UCI (debounced background RPC)
+	// 3. Router UCI (debounced background RPC per cardId)
 	if (typeof fs !== 'undefined' && typeof fs.exec === 'function') {
-		if (_saveCardStateTimer && typeof window !== 'undefined') {
-			window.clearTimeout(_saveCardStateTimer);
+		if (_saveCardStateTimers[cardId] && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+			window.clearTimeout(_saveCardStateTimers[cardId]);
+			delete _saveCardStateTimers[cardId];
 		}
 		const saveTask = function() {
+			delete _saveCardStateTimers[cardId];
 			try {
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['card-state-save', cardId, val ? '1' : '0']).catch(function() {});
 			} catch(e) {}
 		};
 		if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
-			_saveCardStateTimer = window.setTimeout(saveTask, 300);
+			_saveCardStateTimers[cardId] = window.setTimeout(saveTask, 300);
 		} else {
 			saveTask();
 		}
@@ -2880,26 +4071,46 @@ function setupCardAccordion(options) {
 function withButtonFeedback(button, actionFn, options) {
 	if (!button || button.disabled) return Promise.resolve();
 	options = options || {};
-	const origHtml = button.innerHTML;
-	const loadingText = options.loadingText ? _t(options.loadingText) : (button.textContent.trim() + '…');
-	const successText = options.successText ? _t(options.successText) : '✓ ' + _t(options.doneText || 'Concluído');
+	const origNodes = Array.prototype.slice.call(button.childNodes || []).map(function(n) {
+		return (n && typeof n.cloneNode === 'function') ? n.cloneNode(true) : n;
+	});
+	const origText = (button.textContent || '').trim();
+	const loadingText = options.loadingText ? _t(options.loadingText) : (origText + '…');
+	const successText = options.successText ? _t(options.successText) : ('✓ ' + _t(options.doneText || 'Concluído'));
+	const restoreOrig = function() {
+		button.textContent = '';
+		if (origNodes.length > 0 && typeof button.appendChild === 'function') {
+			origNodes.forEach(function(n) {
+				button.appendChild((n && typeof n.cloneNode === 'function') ? n.cloneNode(true) : n);
+			});
+		} else {
+			button.textContent = origText;
+		}
+	};
 
 	button.disabled = true;
 	button.classList.add('is-busy');
-	button.innerHTML = '<span class="ex-spinner-inline"></span> ' + loadingText;
+	button.textContent = '';
+	const spinner = (typeof E === 'function') ? E('span', { class: 'ex-spinner-inline' }) : (typeof document !== 'undefined' && typeof document.createElement === 'function' ? (function(){ const s = document.createElement('span'); s.className = 'ex-spinner-inline'; return s; })() : null);
+	if (spinner && typeof button.appendChild === 'function') {
+		button.appendChild(spinner);
+		button.appendChild(document.createTextNode(' ' + loadingText));
+	} else {
+		button.textContent = loadingText;
+	}
 
 	return Promise.resolve()
 		.then(function() { return actionFn(); })
 		.then(function(res) {
 			button.classList.remove('is-busy');
 			button.classList.add('is-success');
-			button.innerHTML = successText;
+			button.textContent = successText;
 			if (options.successToast) {
 				ui.addNotification(null, E('p', {}, [_t(options.successToast)]), 'info');
 			}
 			window.setTimeout(function() {
 				button.classList.remove('is-success');
-				button.innerHTML = origHtml;
+				restoreOrig();
 				button.disabled = false;
 				if (typeof options.onSuccess === 'function') options.onSuccess(res);
 			}, options.resetDelay || 1500);
@@ -2908,12 +4119,12 @@ function withButtonFeedback(button, actionFn, options) {
 		.catch(function(err) {
 			button.classList.remove('is-busy');
 			button.classList.add('is-error');
-			button.innerHTML = '❌ ' + _t(options.errorText || 'Erro');
+			button.textContent = '❌ ' + _t(options.errorText || 'Erro');
 			const msg = (err && (err.message || err.stderr)) ? _t(err.message || err.stderr) : _t('Falha ao executar operação');
 			ui.addNotification(null, E('p', {}, [msg]), 'danger');
 			window.setTimeout(function() {
 				button.classList.remove('is-error');
-				button.innerHTML = origHtml;
+				restoreOrig();
 				button.disabled = false;
 				if (typeof options.onError === 'function') options.onError(err);
 			}, 2500);
@@ -2925,16 +4136,46 @@ function withButtonFeedback(button, actionFn, options) {
 var _t = (typeof _t === 'function') ? _t : function(s) { return typeof translateText === 'function' ? translateText(s) : s; };
 const lifecycleMethods = {
 	board: {}, countries: [], capabilities: {features:{}}, previous: {}, trafficPrevious: {}, trafficAt: 0, currentData: null, recommendedChannels: null, speedResults: {}, refreshTimer: null, clockTimer: null, dashboardRoot: null, deviceSortKey: 'total', deviceSortDir: 'desc', starlinkTelemetryTimer: null, starlinkTelemetryStopTimer: null, starlinkTelemetryActive: false, starlinkTelemetryWan: null, starlinkWanOrder: [], starlinkResults: {},
-	_resolveEffectiveLang: function(capLang) {
-		let docLang = '';
-		if (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang) {
-			const rawDoc = String(document.documentElement.lang).trim().toLowerCase().replace(/_/g, '-');
-			if (rawDoc.indexOf('en') === 0) docLang = 'en';
-			else if (rawDoc.indexOf('es') === 0) docLang = 'es';
-			else if (rawDoc.indexOf('pt') === 0) docLang = 'pt-br';
+	_mapLangToken: function(raw) {
+		const token = String(raw || '').trim().toLowerCase().replace(/_/g, '-');
+		if (!token || token === 'auto') return '';
+		if (token.indexOf('en') === 0) return 'en';
+		if (token.indexOf('es') === 0) return 'es';
+		if (token.indexOf('pt') === 0) return 'pt-br';
+		return '';
+	},
+	_resolveBrowserLang: function() {
+		if (typeof navigator === 'undefined') return '';
+		const list = (Array.isArray(navigator.languages) && navigator.languages.length)
+			? navigator.languages
+			: (navigator.language ? [navigator.language] : []);
+		for (let i = 0; i < list.length; i++) {
+			const mapped = this._mapLangToken(list[i]);
+			if (mapped) return mapped;
+			const raw = String(list[i] || '').trim().toLowerCase();
+			if (raw && raw !== 'auto') return 'en';
 		}
-		const baseLang = capLang || 'pt-br';
-		return (docLang && docLang !== baseLang) ? docLang : baseLang;
+		return '';
+	},
+	_resolveEffectiveLang: function(capLang, capObj) {
+		const rawDoc = (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang)
+			? document.documentElement.lang : '';
+		const docLang = this._mapLangToken(rawDoc);
+		let storedLang = '';
+		try {
+			if (typeof localStorage !== 'undefined') storedLang = this._mapLangToken(localStorage.getItem('ark_lang'));
+		} catch (e) {}
+		const mappedCap = this._mapLangToken(capLang);
+		const hasExplicitMeta = !!(capObj && (typeof capObj.language_explicit === 'boolean' || typeof capObj.language_mode === 'string'));
+		const isBackendAuto = hasExplicitMeta
+			? (capObj.language_explicit === false || String(capObj.language_mode || '').toLowerCase() === 'auto')
+			: !mappedCap;
+		if (docLang) return docLang;
+		if (storedLang) return storedLang;
+		if (!isBackendAuto && mappedCap) return mappedCap;
+		const browserLang = this._resolveBrowserLang();
+		if (browserLang) return browserLang;
+		return mappedCap || 'pt-br';
 	},
 	fetchCapabilities: function(forceRefresh){
 		const self = this;
@@ -2950,7 +4191,10 @@ const lifecycleMethods = {
 		if (typeof window !== 'undefined' && window._arkCapabilities && window._arkCapabilities.features) {
 			const memVer = (window._arkCapabilities.update && window._arkCapabilities.update.current) || '';
 			if (!expectedVer || !memVer || memVer === expectedVer) {
-				const memLang = self._resolveEffectiveLang(window._arkCapabilities.language);
+				const memLang = self._resolveEffectiveLang(window._arkCapabilities.language, window._arkCapabilities);
+				if (typeof document !== 'undefined' && document.documentElement && (!document.documentElement.lang || String(document.documentElement.lang).trim().toLowerCase() === 'auto')) {
+					document.documentElement.lang = memLang;
+				}
 				if (memLang !== window._arkCapabilities.language) window._arkCapabilities.language = memLang;
 				dashboardLanguage = memLang;
 				window.dashboardLanguage = memLang;
@@ -2968,7 +4212,10 @@ const lifecycleMethods = {
 				if (expectedVer && cachedVer && cachedVer !== expectedVer) {
 					sessionStorage.removeItem('ark_caps');
 				} else if (cached && cached.features && Object.keys(cached.features).length > 0) {
-					const lang = self._resolveEffectiveLang(cached.language);
+					const lang = self._resolveEffectiveLang(cached.language, cached);
+					if (typeof document !== 'undefined' && document.documentElement && (!document.documentElement.lang || String(document.documentElement.lang).trim().toLowerCase() === 'auto')) {
+						document.documentElement.lang = lang;
+					}
 					if (lang !== cached.language) cached.language = lang;
 					if (typeof window !== 'undefined') window._arkCapabilities = cached;
 					dashboardLanguage = lang;
@@ -2980,7 +4227,10 @@ const lifecycleMethods = {
 							const currentEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
 							if (r && !r.code && c && c.features && Object.keys(c.features).length > 0 && currentEpoch === cacheEpoch && (self._capabilityGeneration || 0) === requestGeneration && !Object.keys(self._featureMutationPending || {}).length) {
 								const prevLang = (typeof dashboardLanguage !== 'undefined' && dashboardLanguage) || lang;
-								const nextLang = c.language || 'pt-br';
+								const nextLang = self._resolveEffectiveLang(c.language, c);
+								if (c.language_mode === 'auto' || c.language_explicit === false) {
+									if (nextLang !== c.language) c.language = nextLang;
+								}
 								sessionStorage.setItem('ark_caps', JSON.stringify(c));
 								if (typeof window !== 'undefined') window._arkCapabilities = c;
 								self.capabilities = c;
@@ -2998,6 +4248,9 @@ const lifecycleMethods = {
 								if (nextLang !== prevLang) {
 									dashboardLanguage = nextLang;
 									if (typeof window !== 'undefined') window.dashboardLanguage = nextLang;
+									if (typeof document !== 'undefined' && document.documentElement && (!document.documentElement.lang || String(document.documentElement.lang).trim().toLowerCase() === 'auto')) {
+										document.documentElement.lang = nextLang;
+									}
 									if (typeof loadDashboardLanguage === 'function') {
 										loadDashboardLanguage(nextLang).then(applyRefreshed);
 										return;
@@ -3014,7 +4267,7 @@ const lifecycleMethods = {
 				}
 			} catch(e) {}
 		}
-		return safe(fs.exec('/usr/sbin/equipe-dashboard-control',['features']),null, 15000).then(function(r){
+		return safe(fs.exec('/usr/sbin/equipe-dashboard-control', forceRefresh ? ['features', 'force'] : ['features']), null, 15000).then(function(r){
 			try{
 				if (forceRefresh && (self._capabilityGeneration || 0) !== requestGeneration) throw new Error(_t('Leitura de recursos substituída por uma mais recente'));
 				const c=JSON.parse((r&&!r.code&&r.stdout)||'{}');
@@ -3023,7 +4276,13 @@ const lifecycleMethods = {
 						window._arkCapabilities=c;
 						try { sessionStorage.setItem('ark_caps', JSON.stringify(c)); } catch(e){}
 					}
-					const lang = c.language || 'pt-br';
+					const lang = self._resolveEffectiveLang(c.language, c);
+					if ((c.language_mode === 'auto' || c.language_explicit === false) && lang !== c.language) {
+						c.language = lang;
+					}
+					if (typeof document !== 'undefined' && document.documentElement && (!document.documentElement.lang || String(document.documentElement.lang).trim().toLowerCase() === 'auto')) {
+						document.documentElement.lang = lang;
+					}
 					dashboardLanguage = lang;
 					if (typeof window !== 'undefined') window.dashboardLanguage = lang;
 					if (typeof loadDashboardLanguage === 'function') {
@@ -3032,7 +4291,7 @@ const lifecycleMethods = {
 					return c;
 				}
 				if(typeof window!=='undefined' && window._arkCapabilities && window._arkCapabilities.features){
-					const lang = window._arkCapabilities.language || 'pt-br';
+					const lang = self._resolveEffectiveLang(window._arkCapabilities.language, window._arkCapabilities);
 					dashboardLanguage = lang;
 					if (typeof window !== 'undefined') window.dashboardLanguage = lang;
 					if (typeof loadDashboardLanguage === 'function') {
@@ -3045,7 +4304,7 @@ const lifecycleMethods = {
 			}catch(e){
 				if (forceRefresh) throw e;
 				if(typeof window!=='undefined' && window._arkCapabilities && window._arkCapabilities.features){
-					const fbLang = window._arkCapabilities.language || 'pt-br';
+					const fbLang = self._resolveEffectiveLang(window._arkCapabilities.language, window._arkCapabilities);
 					dashboardLanguage = fbLang;
 					window.dashboardLanguage = fbLang;
 					if (typeof loadDashboardLanguage === 'function') {
@@ -3053,7 +4312,14 @@ const lifecycleMethods = {
 					}
 					return window._arkCapabilities;
 				}
-				return {language:'pt-br',package_manager:'none',features:{}};
+				const defaultLang = self._resolveEffectiveLang('', null);
+				dashboardLanguage = defaultLang;
+				if (typeof window !== 'undefined') window.dashboardLanguage = defaultLang;
+				const fallbackCaps = {language:defaultLang,package_manager:'none',features:{}};
+				if (typeof loadDashboardLanguage === 'function') {
+					return loadDashboardLanguage(defaultLang).then(function() { return fallbackCaps; });
+				}
+				return fallbackCaps;
 			}
 		});
 	},
@@ -3081,7 +4347,8 @@ const lifecycleMethods = {
 		document.documentElement.style.setProperty('--ex-primary',primary);
 		document.documentElement.style.setProperty('--ex-secondary',secondary);
 		document.documentElement.setAttribute('data-ex-appearance',mode);
-		document.documentElement.setAttribute('data-ex-profile','standard');
+		const opProfile=(this.capabilities&&this.capabilities.operation_profile)||'standard';
+		document.documentElement.setAttribute('data-ex-profile',/^(standard|gamer)$/.test(opProfile)?opProfile:'standard');
 	},
 	triggerImmediateRefresh: function(message, type, hideModal, silentFailure) {
 		if (hideModal !== false) {
@@ -3098,7 +4365,7 @@ const lifecycleMethods = {
 			return this.fetchData(false, false).then(function(data) { return { caps: caps, data: data }; });
 		}, this)).then(L.bind(function(res) {
 			const curEpoch = (typeof window !== 'undefined' && window._arkTxState) ? window._arkTxState.epoch : 0;
-			if (curEpoch !== reqEpoch) return true;
+			if (curEpoch !== reqEpoch) return false;
 			const caps = res.caps, data = res.data;
 			this.capabilities = caps;
 			if (typeof window !== 'undefined') window._arkCapabilities = caps;
@@ -3134,15 +4401,19 @@ const lifecycleMethods = {
 		}
 		modalElements.push(E('div', {class: 'right', style: 'margin-top: 16px;'}, [
 			E('button', {class: 'btn cbi-button cbi-button-neutral', 'click': closeModal}, [_t('Cancelar')]), ' ',
-			E('button', {class: 'btn cbi-button ' + (isGamer ? 'cbi-button-negative' : 'cbi-button-positive'), 'click': L.bind(function(){
+			E('button', {class: 'btn cbi-button ' + (isGamer ? 'cbi-button-negative' : 'cbi-button-positive'), 'click': L.bind(function(ev){
+				const confirmBtn = ev && ev.currentTarget;
+				if (confirmBtn && confirmBtn.disabled) return;
+				const origLabel = confirmBtn ? confirmBtn.textContent : '';
+				if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = _t('Aplicando…'); }
 				const shouldTurnOnSqm = isGamer && !qosActive && autoEnableSqm.checked;
 				return fs.exec('/usr/sbin/equipe-dashboard-control', ['profile', targetMode]).then(L.bind(function(res){
 					res = res || {};
-					if(res.code) throw new Error(_t(res.stderr || 'Falha ao alterar perfil operacional'));
+					if(res.code) throw new Error(res.stderr?_t(res.stderr):_t('Falha ao alterar perfil operacional'));
 					if (!shouldTurnOnSqm) return res;
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['sqm-toggle', '1']).then(function(res2){
 						res2 = res2 || {};
-						if(res2.code) throw new Error(_t(res2.stderr || 'Falha ao ativar SQM / CAKE'));
+						if(res2.code) throw new Error(res2.stderr?_t(res2.stderr):_t('Falha ao ativar SQM / CAKE'));
 						return res2;
 					});
 				}, this)).then(L.bind(function(){
@@ -3150,6 +4421,7 @@ const lifecycleMethods = {
 					const msg = isGamer ? (shouldTurnOnSqm ? _t('Modo Gamer e SQM / CAKE ativados com sucesso!') : _t('Modo Gamer ativado com sucesso!')) : _t('Modo Padrão restaurado.');
 					this.triggerImmediateRefresh(msg, 'info');
 				}, this)).catch(function(e){
+					if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = origLabel; }
 					ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 				});
 			}, this)}, [isGamer ? _t('Confirmar e Ativar Gamer') : _t('Confirmar')])
@@ -3189,6 +4461,9 @@ const lifecycleMethods = {
 	_stopLifecycleTimers: function() {
 		if (this.refreshTimer) { window.clearTimeout(this.refreshTimer); this.refreshTimer = null; }
 		if (this.clockTimer) { window.clearInterval(this.clockTimer); this.clockTimer = null; }
+		if (this._netwatchLiveTimer) { window.clearInterval(this._netwatchLiveTimer); this._netwatchLiveTimer = null; }
+		if (this.starlinkTelemetryTimer) { window.clearInterval(this.starlinkTelemetryTimer); this.starlinkTelemetryTimer = null; }
+		if (this.starlinkTelemetryStopTimer) { window.clearTimeout(this.starlinkTelemetryStopTimer); this.starlinkTelemetryStopTimer = null; }
 		if (this._lifecycleAbort) {
 			try { this._lifecycleAbort.abort(); } catch(e) {}
 			this._lifecycleAbort = null;
@@ -3206,9 +4481,11 @@ const lifecycleMethods = {
 		const needStations = forceFull || devicesOpen || !this._lastStationsSyncAt || ((nowMs - this._lastStationsSyncAt) >= 15000);
 		const needSurvey = !isInitial && !this.isEconomicHardware(this.currentData) && (forceFull || wifiVisible || !this._lastSurveySyncAt || ((nowMs - this._lastSurveySyncAt) >= 30000));
 		const skipIdlePing = !!fastPollOnly && (this._getIdleMs() >= 900000);
+		const curNetVals = values((this.currentData || {}).networkConfig);
 		const isApMode = (this.capabilities && (this.capabilities.network_mode === 'ap' || this.capabilities.network_mode === 'hub')) ||
 			(typeof window !== 'undefined' && window._arkCapabilities && (window._arkCapabilities.network_mode === 'ap' || window._arkCapabilities.network_mode === 'hub')) ||
-			(this.currentData && this.currentData.networkConfig && this.currentData.networkConfig.lan && this.currentData.networkConfig.lan.proto === 'dhcp');
+			isSatelliteOrAp(this.currentData) ||
+			(curNetVals && curNetVals.lan && curNetVals.lan.proto === 'dhcp');
 		const activeWansList = (this.currentData && (this.currentData.activeWans || getActiveWanList(this.currentData))) || null;
 		const activeWansCount = activeWansList ? activeWansList.length : 2;
 		const mwanPromise = (!isApMode && activeWansCount > 1)
@@ -3300,10 +4577,12 @@ const lifecycleMethods = {
 				wanPromises.push(safe(callDeviceStatus(physicalDev),{}).then(function(s){wanPhysicalDevicesMap[w.iface]=s;}));
 				if(!isInitial && !skipIdlePing && live.up && logicalDev){
 					const pingTarget = resolvePingTarget(pingCfg.target, pingCfg.customIp, live, cfg);
-					const isV6 = pingTarget && pingTarget.indexOf(':') !== -1;
-					const ip = (live['ipv4-address'] && live['ipv4-address'][0] && live['ipv4-address'][0].address) || '';
-					const bindTarget = isV6 ? logicalDev : (ip || logicalDev);
-					wanPromises.push(safe(fs.exec('/bin/ping',['-c','1','-W','2','-I',bindTarget,pingTarget]),{}).then(function(p){wanPingsMap[w.iface]=p;}));
+					if (pingTarget && !/^-/.test(String(pingTarget))) {
+						const isV6 = pingTarget.indexOf(':') !== -1;
+						const ip = (live['ipv4-address'] && live['ipv4-address'][0] && live['ipv4-address'][0].address) || '';
+						const bindTarget = isV6 ? logicalDev : (ip || logicalDev);
+						wanPromises.push(safe(fs.exec('/bin/ping',['-c','1','-W','2','-I',bindTarget,pingTarget]),{}).then(function(p){wanPingsMap[w.iface]=p;}));
+					}
 				} else if (skipIdlePing && self.currentData && self.currentData.wanPingsMap && self.currentData.wanPingsMap[w.iface]) {
 					wanPingsMap[w.iface] = self.currentData.wanPingsMap[w.iface];
 				}
@@ -3313,6 +4592,9 @@ const lifecycleMethods = {
 			const live2Info = canQueryIwInfo ? resolveBandLiveApIfname('2g', r[6], r[15]) : null;
 			const live5Info = canQueryIwInfo ? resolveBandLiveApIfname('5g', r[6], r[15]) : null;
 			const live6Info = canQueryIwInfo ? resolveBandLiveApIfname('6g', r[6], r[15]) : null;
+			if (!topology.survey6 && live6Info && live6Info.ifname) topology.survey6 = live6Info.ifname;
+			if (!topology.scan6 && topology.survey6) topology.scan6 = topology.survey6;
+			const survey6Dev = topology.survey6 || topology.scan6 || '';
 			return Promise.all([
 				Promise.all(wanPromises),
 				Promise.all(topology.mainIfnames.map(function(n){
@@ -3330,7 +4612,8 @@ const lifecycleMethods = {
 				Promise.all(lanPorts.map(function(port){ return safe(callDeviceStatus(port), {}); })),
 				(live2Info && live2Info.ifname) ? safe(callIwInfo(live2Info.ifname), {}) : Promise.resolve((!canQueryIwInfo && self.currentData && self.currentData.iwInfo2) || {}),
 				(live5Info && live5Info.ifname) ? safe(callIwInfo(live5Info.ifname), {}) : Promise.resolve((!canQueryIwInfo && self.currentData && self.currentData.iwInfo5) || {}),
-				(live6Info && live6Info.ifname) ? safe(callIwInfo(live6Info.ifname), {}) : Promise.resolve((!canQueryIwInfo && self.currentData && self.currentData.iwInfo6) || {})
+				(live6Info && live6Info.ifname) ? safe(callIwInfo(live6Info.ifname), {}) : Promise.resolve((!canQueryIwInfo && self.currentData && self.currentData.iwInfo6) || {}),
+				(survey6Dev && needSurvey) ? safe(callSurvey(survey6Dev), { results: [] }) : Promise.resolve((survey6Dev && self.currentData && self.currentData.survey6) || { results: [] })
 			]).then(function(x) {
 				const deviceStations = (function(){ try { return JSON.parse((r[24] && r[24].stdout) || '{}'); } catch(e){ return {}; } })();
 				const stationList = deviceStations.stations || [];
@@ -3360,7 +4643,7 @@ const lifecycleMethods = {
 				wanDevicesMap:wanDevicesMap, wanPhysicalDevicesMap:wanPhysicalDevicesMap, wanPingsMap:wanPingsMap,
 				activeWans: activeWans,
 				mwan:r[2], leases:r[3], mainAssoc:x[1], guestAssoc:x[2],
-				survey2:x[3], survey5:x[4], sqm:r[4], qos:r[5], wireless:r[6], mwanConfig:r[7], names:r[8], networkConfig:r[9], lanStatus:r[10], temperature:r[11], pingWan:wanPingsMap.wan||null, pingWan2:wanPingsMap.wan2||null,
+				survey2:x[3], survey5:x[4], survey6:x[9]||{results:[]}, sqm:r[4], qos:r[5], wireless:r[6], mwanConfig:r[7], names:r[8], networkConfig:r[9], lanStatus:r[10], temperature:r[11], pingWan:wanPingsMap.wan||null, pingWan2:wanPingsMap.wan2||null,
 				perfStatus: (function(){ try { return JSON.parse((r[12] && r[12].stdout) || '{}'); } catch(e){ return {}; } })(),
 				traffic:r[13], history:r[14], wirelessStatus:r[15], wifiTopology:topology, lanPorts:lanPorts, lanDevices:x[5]||[],
 				iwInfo2: x[6] || {}, iwInfo5: x[7] || {}, iwInfo6: x[8] || {},
@@ -3368,7 +4651,16 @@ const lifecycleMethods = {
 				hostHints: r[19] || {}, arpTable: r[20] || '',
 				hardwareInfo: hardwareInfo,
 				equipeDashboardConfig: equipeDashboardConfig,
-				deviceFingerprints: (function(){ try { return JSON.parse((r[23] && r[23].stdout) || '{}'); } catch(e){ return {}; } })(),
+				deviceFingerprints: (function(){
+					try {
+						const raw = JSON.parse((r[23] && r[23].stdout) || '{}');
+						const out = {};
+						if (raw && typeof raw === 'object') {
+							Object.keys(raw).forEach(function(k) { out[String(k).toUpperCase()] = raw[k]; });
+						}
+						return out;
+					} catch(e){ return {}; }
+				})(),
 				deviceStations: deviceStations,
 				apUplink: apUplink,
 				doctorStatus: (function(){ try { return (r[25] && r[25].trim()) ? JSON.parse(r[25]) : null; } catch(e){ return null; } })(),
@@ -3393,13 +4685,15 @@ const lifecycleMethods = {
 					const logicalDev=live.l3_device||live.device||cfg.device||w.iface;
 					if(live.up && logicalDev){
 						const pingTarget = resolvePingTarget(pingCfg.target, pingCfg.customIp, live, cfg);
-						const isV6 = pingTarget && pingTarget.indexOf(':') !== -1;
-						const ip = (live['ipv4-address'] && live['ipv4-address'][0] && live['ipv4-address'][0].address) || '';
-						const bindTarget = isV6 ? logicalDev : (ip || logicalDev);
-						bgPingPromises.push(safe(fs.exec('/bin/ping',['-c','1','-W','2','-I',bindTarget,pingTarget]),{}).then(function(p){
-							wanPingsMap[w.iface]=p;
-							if(self.currentData && self.currentData.wanPingsMap) self.currentData.wanPingsMap[w.iface]=p;
-						}));
+						if (pingTarget && !/^-/.test(String(pingTarget))) {
+							const isV6 = pingTarget.indexOf(':') !== -1;
+							const ip = (live['ipv4-address'] && live['ipv4-address'][0] && live['ipv4-address'][0].address) || '';
+							const bindTarget = isV6 ? logicalDev : (ip || logicalDev);
+							bgPingPromises.push(safe(fs.exec('/bin/ping',['-c','1','-W','2','-I',bindTarget,pingTarget]),{}).then(function(p){
+								wanPingsMap[w.iface]=p;
+								if(self.currentData && self.currentData.wanPingsMap) self.currentData.wanPingsMap[w.iface]=p;
+							}));
+						}
 					}
 				});
 				if (bgPingPromises.length > 0) {
@@ -3697,7 +4991,7 @@ const lifecycleMethods = {
 			const stats = dev.statistics || {};
 			text('ex-ap-uplink-rx-day', formatBytes(Number(stats.rx_bytes) || 0));
 			text('ex-ap-uplink-tx-day', formatBytes(Number(stats.tx_bytes) || 0));
-			const uptimeSec = (data.systemInfo && data.systemInfo.uptime) || 0;
+			const uptimeSec = (data.system && data.system.uptime) || 0;
 			text('ex-ap-uplink-uptime', formatUptime(uptimeSec));
 		}
 		const mwanRunning=Object.keys(mi).some(function(k){return !!mi[k].running;});
@@ -3824,23 +5118,26 @@ const lifecycleMethods = {
 		const mainWifiCount = (devStats.main_wifi_count != null && devStats.main_wifi_count > Object.keys(main).length) ? devStats.main_wifi_count : Object.keys(main).length;
 		const guestWifiCount = (devStats.guest_wifi_count != null && devStats.guest_wifi_count > Object.keys(guest).length) ? devStats.guest_wifi_count : Object.keys(guest).length;
 		const wiredDevCount = (devStats.total_wired_count != null) ? devStats.total_wired_count : 0;
-		const mainLanLeases = leases.filter(function(l){return lanPrefix&&String(l.ipaddr||'').indexOf(lanPrefix)===0;}).length;
-		const guestLanLeases = leases.filter(function(l){return guestPrefix&&String(l.ipaddr||'').indexOf(guestPrefix)===0;}).length;
+		const wiredList = Array.isArray(devStats.wired) ? devStats.wired : null;
+		const mainWiredOnline = wiredList ? wiredList.filter(function(d){ return d && !d.is_guest; }).length : wiredDevCount;
+		const guestWiredOnline = wiredList ? wiredList.filter(function(d){ return d && !!d.is_guest; }).length : 0;
+		const wiredCount = mainWiredOnline;
+		this._lastWifiClientsCount = mainWifiCount + guestWifiCount;
 
 		const wiredTag = function(n) { return n > 0 ? (' • ' + _t('%s no cabo').replace('%s', String(n))) : ''; };
 		if (isApOrSecondary) {
-			const totalLocal = mainWifiCount + wiredDevCount;
-			text('ex-main-clients', totalLocal > 0 ? totalLocal : mainWifiCount);
-			text('ex-main-wifi', (mainWifiCount === 1 ? _t('%s conectado no Wi-Fi') : _t('%s conectados no Wi-Fi')).replace('%s', String(mainWifiCount)) + wiredTag(wiredDevCount));
-			text('ex-guest-clients', guestWifiCount);
-			text('ex-guest-wifi', (guestWifiCount === 1 ? _t('%s conectado no Wi-Fi') : _t('%s conectados no Wi-Fi')).replace('%s', String(guestWifiCount)));
+			const totalLocal = mainWifiCount + wiredCount;
+			text('ex-main-clients', totalLocal);
+			text('ex-main-wifi', (mainWifiCount === 1 ? _t('%s conectado no Wi-Fi') : _t('%s conectados no Wi-Fi')).replace('%s', String(mainWifiCount)) + wiredTag(wiredCount));
+			text('ex-guest-clients', guestWifiCount + guestWiredOnline);
+			text('ex-guest-wifi', (guestWifiCount === 1 ? _t('%s conectado no Wi-Fi') : _t('%s conectados no Wi-Fi')).replace('%s', String(guestWifiCount)) + wiredTag(guestWiredOnline));
 		} else {
-			const totalMain = Math.max(mainLanLeases, mainWifiCount, mainWifiCount + wiredDevCount);
-			const totalGuest = Math.max(guestLanLeases, guestWifiCount);
+			const totalMain = mainWifiCount + wiredCount;
+			const totalGuest = guestWifiCount + guestWiredOnline;
 			text('ex-main-clients', totalMain);
-			text('ex-main-wifi', _t('%s no Wi-Fi').replace('%s', String(mainWifiCount)) + wiredTag(totalMain - mainWifiCount));
+			text('ex-main-wifi', _t('%s no Wi-Fi').replace('%s', String(mainWifiCount)) + wiredTag(wiredCount));
 			text('ex-guest-clients', totalGuest);
-			text('ex-guest-wifi', _t('%s no Wi-Fi').replace('%s', String(guestWifiCount)));
+			text('ex-guest-wifi', _t('%s no Wi-Fi').replace('%s', String(guestWifiCount)) + wiredTag(guestWiredOnline));
 		}
 		const hwInfo=data.hardwareInfo||{}, cpuInfo=hwInfo.cpu||{}, thermalSensors=hwInfo.thermal_sensors||[], storageInfo=hwInfo.storage||{};
 		const mem=data.system.memory||{}, perf=data.perfStatus||{}, root=(data.system.root&&Number(data.system.root.total)>0)?data.system.root:{total:perf.root_total_kb||0,used:perf.root_used_kb||0,free:perf.root_avail_kb||0}, memFree=mem.available||mem.free||0, memUsed=Math.max(0,(mem.total||0)-memFree), rootTotalBytes=(Number(root.total)||0)*1024, rootUsedBytes=(Number(root.used)||0)*1024, mu=mem.total?100*memUsed/mem.total:0, du=root.total?100*root.used/root.total:0, load=data.system.load&&data.system.load[0]!=null?data.system.load[0]/65535:0;
@@ -3849,8 +5146,8 @@ const lifecycleMethods = {
 		const cpuFreqStr=cpuInfo.freq_str||((this.capabilities&&this.capabilities.hardware&&this.capabilities.hardware.cpu_freq_str)||'');
 		const cpuCores=cpuInfo.cores||((this.capabilities&&this.capabilities.hardware&&this.capabilities.hardware.cpu_cores)||1);
 		const cpuUsage=(cpuInfo.usage_pct!=null)?cpuInfo.usage_pct:0;
-		text('ex-cpu',cpuFreqStr?(cpuFreqStr+' ('+cpuCores+'c)'):_t('%s Núcleos').replace('%s',String(cpuCores)));
-		text('ex-cpu-detail',_t('%s% em uso • %s').replace('%s',String(cpuUsage)).replace('%s',cpuInfo.arch_desc||'CPU'));
+		text('ex-cpu',cpuFreqStr?(_t(cpuFreqStr)+' ('+cpuCores+'c)'):_t('%s Núcleos').replace('%s',String(cpuCores)));
+		text('ex-cpu-detail',_t('%s% em uso • %s').replace('%s',String(cpuUsage)).replace('%s',cpuInfo.arch_desc?_t(cpuInfo.arch_desc):'CPU'));
 		const cb=document.getElementById('ex-cpu-bar');if(cb)cb.style.width=Math.min(100,Math.max(2,cpuUsage))+'%';
 		text('ex-uptime',formatUptime(data.system.uptime));
 		const tempCrit = (thermalSensors.length && Number(thermalSensors[0].crit_c)) ? Number(thermalSensors[0].crit_c) : 90;
@@ -3880,13 +5177,14 @@ const lifecycleMethods = {
 		const qosWanProfiles=sqmWanProfiles(data), qe=(typeof this.isGamerSqmEnabled==='function')?this.isGamerSqmEnabled(data):qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].enabled==='1');}), qosToggle=document.getElementById('ex-qos-toggle'), qosToggleState=document.getElementById('ex-qos-toggle-state');
 		const wfToggle=document.getElementById('ex-qos-waveform-aplus-toggle'), wfToggleState=document.getElementById('ex-qos-waveform-aplus-state');
 		const isWfAplus=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].waveform_aplus==='0');});
+		const eqVals = values(data.equipeDashboardConfig);
 		const gpToggle=document.getElementById('ex-qos-gaming-ports-toggle'), gpToggleState=document.getElementById('ex-qos-gaming-ports-state');
-		const isGamingPorts=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].gaming_ports==='0');})&&!((data.equipeDashboardConfig&&data.equipeDashboardConfig.settings&&data.equipeDashboardConfig.settings.sqm_gaming_ports==='0'));
+		const isGamingPorts=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].gaming_ports==='0');})&&!((eqVals.settings&&eqVals.settings.sqm_gaming_ports==='0'));
 		const psToggle=document.getElementById('ex-qos-packet-steering-toggle'), psToggleState=document.getElementById('ex-qos-packet-steering-state');
-		const isPacketSteering=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].packet_steering==='0');})&&!((data.equipeDashboardConfig&&data.equipeDashboardConfig.settings&&data.equipeDashboardConfig.settings.sqm_packet_steering==='0'));
+		const isPacketSteering=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].packet_steering==='0');})&&!((eqVals.settings&&eqVals.settings.sqm_packet_steering==='0'));
 		if (typeof this.syncGamerSqmUi === 'function') this.syncGamerSqmUi(data);
 		const clatWarnEl=document.getElementById('ex-qos-clat-warning');
-		const curIpv6Mode=(data.equipeDashboardConfig&&data.equipeDashboardConfig.ipv6&&data.equipeDashboardConfig.ipv6.mode)||'';
+		const curIpv6Mode=(eqVals.ipv6&&eqVals.ipv6.mode)||'';
 		if(clatWarnEl)clatWarnEl.style.display=(!isSatelliteOrAp(data)&&curIpv6Mode==='ipv6_clat')?'flex':'none';
 		const isHfscEngine=qosWanProfiles.some(function(profile){const q=sqm[profile.section];return !!(q&&(q.ark_engine==='hfsc_fq_codel'||q.script==='ark_hfsc_fqcodel.qos'));});
 		const engBtnCake=document.getElementById('ex-qos-engine-btn-cake'), engBtnHfsc=document.getElementById('ex-qos-engine-btn-hfsc'), engPill=document.getElementById('ex-qos-engine-active-pill');
@@ -3917,31 +5215,31 @@ const lifecycleMethods = {
 				psToggleState.style.color=isPacketSteering?'#2dd4bf':'#94a3b8';
 			}
 			if(engBtnCake&&engBtnCake.getAttribute('data-busy')!=='1'){
-				engBtnCake.style.background=!isHfscEngine?'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 78, 59, 0.25))':'rgba(15, 23, 42, 0.45)';
-				engBtnCake.style.border=!isHfscEngine?'2px solid #10b981':'1px solid rgba(148, 163, 184, 0.18)';
+				engBtnCake.style.background=!isHfscEngine?'linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(6, 78, 59, 0.12))':'var(--ex-surface, rgba(127, 127, 127, 0.06))';
+				engBtnCake.style.border=!isHfscEngine?'2px solid #10b981':'1px solid rgba(127, 127, 127, 0.24)';
 				engBtnCake.style.boxShadow=!isHfscEngine?'0 0 18px rgba(16, 185, 129, 0.18)':'none';
 			}
 			if(engBtnHfsc&&engBtnHfsc.getAttribute('data-busy')!=='1'){
-				engBtnHfsc.style.background=isHfscEngine?'linear-gradient(135deg, rgba(56, 189, 248, 0.18), rgba(12, 74, 110, 0.28))':'rgba(15, 23, 42, 0.45)';
-				engBtnHfsc.style.border=isHfscEngine?'2px solid #38bdf8':'1px solid rgba(148, 163, 184, 0.18)';
+				engBtnHfsc.style.background=isHfscEngine?'linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(12, 74, 110, 0.14))':'var(--ex-surface, rgba(127, 127, 127, 0.06))';
+				engBtnHfsc.style.border=isHfscEngine?'2px solid #38bdf8':'1px solid rgba(127, 127, 127, 0.24)';
 				engBtnHfsc.style.boxShadow=isHfscEngine?'0 0 18px rgba(56, 189, 248, 0.18)':'none';
 			}
 			const engStateCake=document.getElementById('ex-qos-engine-state-cake'), engStateHfsc=document.getElementById('ex-qos-engine-state-hfsc');
 			if(engStateCake){
 				engStateCake.textContent=!isHfscEngine?_t('● ATIVO AGORA'):_t('○ Ativar');
-				engStateCake.style.background=!isHfscEngine?'#10b981':'rgba(148, 163, 184, 0.14)';
-				engStateCake.style.color=!isHfscEngine?'#052e16':'#94a3b8';
+				engStateCake.style.background=!isHfscEngine?'#10b981':'rgba(127, 127, 127, 0.14)';
+				engStateCake.style.color=!isHfscEngine?'#052e16':'var(--ex-muted, inherit)';
 				engStateCake.style.fontWeight=!isHfscEngine?'800':'600';
 			}
 			if(engStateHfsc){
 				engStateHfsc.textContent=isHfscEngine?_t('● ATIVO AGORA'):_t('○ Ativar');
-				engStateHfsc.style.background=isHfscEngine?'#38bdf8':'rgba(148, 163, 184, 0.14)';
-				engStateHfsc.style.color=isHfscEngine?'#082f49':'#94a3b8';
+				engStateHfsc.style.background=isHfscEngine?'#38bdf8':'rgba(127, 127, 127, 0.14)';
+				engStateHfsc.style.color=isHfscEngine?'#082f49':'var(--ex-muted, inherit)';
 				engStateHfsc.style.fontWeight=isHfscEngine?'800':'600';
 			}
 			if(engPill){
 				engPill.textContent=isHfscEngine?_t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo'):_t('✅ MODELO ATIVO: CAKE (Layer Cake)');
-				engPill.style.color=isHfscEngine?'#38bdf8':'#34d399';
+				engPill.style.color=isHfscEngine?'#0284c7':'#059669';
 				engPill.style.background=isHfscEngine?'rgba(56, 189, 248, 0.18)':'rgba(16, 185, 129, 0.18)';
 				engPill.style.borderColor=isHfscEngine?'rgba(56, 189, 248, 0.45)':'rgba(16, 185, 129, 0.45)';
 			}
@@ -3966,8 +5264,14 @@ const lifecycleMethods = {
 				return slDns||(cgnat&&slGw)||slRouterMode;
 			});
 			const slPub=(this.capabilities.features&&this.capabilities.features.starlink_public)||{};
-			const slAlwaysShow=!!(this.capabilities.features&&this.capabilities.features.starlink_always_show)||(localStorage.getItem('ark_starlink_always_show')==='1');
-			starlinkPanelEl.style.display=(hasStarlink||slPub.enabled||slAlwaysShow)?'':'none';
+			const capSlAlways=(this.capabilities&&this.capabilities.features)?this.capabilities.features.starlink_always_show:undefined;
+			let slAlwaysShow=false;
+			if(typeof capSlAlways==='boolean'){
+				slAlwaysShow=capSlAlways;
+			}else{
+				try{slAlwaysShow=(typeof localStorage!=='undefined'&&localStorage.getItem('ark_starlink_always_show')==='1');}catch(e){}
+			}
+			starlinkPanelEl.style.display=(!isSatelliteOrAp(data)&&(hasStarlink||slPub.enabled||slAlwaysShow))?'':'none';
 		}
 		this.updateDoctorStatus(data.doctorStatus);
 		this.updateWifi(data); this.updateMwanMode(data); this.updateHistory(data.history); this.renderDevices(data,dr);
@@ -4061,6 +5365,39 @@ const lifecycleMethods = {
 				v2DocTitle.textContent = raw.indexOf('Ark Doctor') === 0 ? (raw + ' • ' + _t('Subsistemas Auditados')) : ('Ark Doctor: ' + raw);
 			}
 		}
+		const v2DocSub = document.getElementById('ex-v2-doc-sub');
+		const totalChecks = hasChecks ? doc.checks.length : 0;
+		const navDocBadge = document.getElementById('ex-v2-nav-doctor-badge');
+		if (navDocBadge) {
+			if (hasErrors) {
+				navDocBadge.textContent = derivedErrors + ' ' + (derivedErrors === 1 ? _t('FALHA') : _t('FALHAS'));
+			} else if (hasWarnings) {
+				navDocBadge.textContent = derivedWarnings + ' ' + (derivedWarnings === 1 ? _t('AVISO') : _t('AVISOS'));
+			} else if (totalChecks > 0) {
+				navDocBadge.textContent = totalChecks + ' CHECKS';
+			} else {
+				navDocBadge.textContent = 'OK';
+			}
+		}
+		if (v2DocSub) {
+			const hwDoc = (this.currentData && this.currentData.hardwareInfo) || (this.capabilities && this.capabilities.hardware) || {};
+			const silDoc = hwDoc.silicon || {};
+			const silBadgeDoc = silDoc.hw_offload_capable ? 'PPE Offload' : 'Flowtable';
+			if (hasErrors || hasWarnings) {
+				const nonOk = (doc.checks || []).filter(function(c){ return c && (c.status === 'FAIL' || c.status === 'ERROR' || c.status === 'WARN'); });
+				v2DocSub.textContent = nonOk.length
+					? nonOk.slice(0, 2).map(function(c){ return _t(c.name) + ': ' + _t(c.message); }).join(' • ')
+					: _t('Inconsistências encontradas que exigem atenção.');
+			} else {
+				const parts = ['Kernel', silBadgeDoc];
+				const sqmOn = (typeof this.isGamerSqmEnabled === 'function') ? this.isGamerSqmEnabled(this.currentData) : false;
+				if (sqmOn) parts.push('SQM');
+				const wCfg = this.currentData ? wifiConfig(this.currentData.wireless, this.currentData.equipeDashboardConfig) : null;
+				if (wCfg && wCfg.roamingEnabled) parts.push('Roaming 802.11k/v');
+				parts.push(totalChecks > 0 ? (_t('%s verificações aprovadas').replace('%s', String(totalChecks))) : _t('Subsistemas saudáveis'));
+				v2DocSub.textContent = parts.join(' • ');
+			}
+		}
 
 		// Atualização do Banner Fixo na Home
 		if (banner) {
@@ -4068,7 +5405,8 @@ const lifecycleMethods = {
 				banner.style.display = 'none';
 				banner.replaceChildren();
 			} else {
-				const dismissedTs = localStorage.getItem('ark_doctor_banner_dismissed_ts');
+				let dismissedTs = null;
+				try { dismissedTs = typeof localStorage !== 'undefined' ? localStorage.getItem('ark_doctor_banner_dismissed_ts') : null; } catch(e) {}
 				if (dismissedTs && Number(dismissedTs) >= Number(doc.timestamp || 0)) {
 					banner.style.display = 'none';
 				} else {
@@ -4107,7 +5445,7 @@ const lifecycleMethods = {
 								class: 'cbi-button cbi-button-neutral ex-doctor-banner-btn ex-doctor-banner-close',
 								title: _t('Ocultar aviso até a próxima auditoria'),
 								click: function() {
-									localStorage.setItem('ark_doctor_banner_dismissed_ts', String(doc.timestamp || Date.now()));
+									try { if (typeof localStorage !== 'undefined') localStorage.setItem('ark_doctor_banner_dismissed_ts', String(doc.timestamp || Date.now())); } catch(e) {}
 									banner.style.display = 'none';
 								}
 							}, ['✕ ' + _t('Ocultar')])
@@ -4127,6 +5465,7 @@ const devicesMethods = {
 		let lanStatus={};try{lanStatus=JSON.parse((data.lanStatus&&data.lanStatus.stdout)||'{}');}catch(e){}
 		const lanPrefix=prefix24(lanStatus.ipaddr), guestPrefix=prefix24(((values(data.networkConfig).guest)||{}).ipaddr), wifiNames=wifiConfig(data.wireless), mainName=wifiNames.main.ssid||_t('Rede principal'), guestName=wifiNames.guest.ssid||_t('Visitantes');
 		const isSecondaryRouter = isSatelliteOrAp(data);
+		const isL2Topology = isSecondaryRouter || (typeof isHubMode === 'function' && isHubMode(data));
 		const masterGwIp = (lanStatus && (lanStatus.gateway || lanStatus.current_gw)) || '192.168.73.1';
 
 		const dhcpValues = values(data.dhcpConfig);
@@ -4148,7 +5487,7 @@ const devicesMethods = {
 		const priorityMap = {};
 		Object.keys(firewallValues).forEach(function(k) {
 			const r = firewallValues[k];
-			if (r && r['.type'] === 'rule' && String(r.enabled) === '1' && r.src_mac) {
+			if (r && r['.type'] === 'rule' && String(r.enabled) === '1' && r.src_mac && (r.target === 'DSCP' || k.indexOf('ark_priority_') === 0)) {
 				const dscp = r.set_dscp || 'EF';
 				const macs = Array.isArray(r.src_mac) ? r.src_mac : String(r.src_mac).split(/\s+/);
 				macs.forEach(function(m) {
@@ -4368,7 +5707,7 @@ const devicesMethods = {
 				b.push(E('span', { class: 'ex-device-badge badge-secondary-router', style: 'background:rgba(14,165,233,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.45);font-weight:750;font-size:0.7rem;padding:2px 7px;border-radius:6px;white-space:nowrap;', title: _t('Roteador Secundário / Ponto Adicional expandindo a rede Wi-Fi e portas LAN') }, [ _t('📡 Roteador Secundário') ]));
 				if (reservedIp) {
 					b.push(E('span', { class: 'ex-device-badge badge-reserved', style: 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('IP e MAC amarrados e protegidos no DHCP: %s').replace('%s', reservedIp) }, [ _t('🔒 MAC Amarrado (%s)').replace('%s', reservedIp) ]));
-				} else {
+				} else if (quickReserveFn) {
 					b.push(E('span', { class: 'ex-device-badge badge-unreserved', style: 'background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('O MAC deste roteador secundário ainda não está amarrado no DHCP. Clique em Amarrar MAC para protegê-lo contra conflitos de IP.') }, [ _t('⚠️ MAC Não Amarrado') ]));
 					b.push(E('button', { class: 'ex-mini-button', style: 'background:#0284c7;color:#fff;border-color:#38bdf8;font-weight:700;font-size:0.68rem;padding:2px 7px;border-radius:6px;cursor:pointer;line-height:1;', title: _t('Amarrar MAC ao IP %s').replace('%s', d.ip || '192.168.1.2'), click: L.bind(function(ev) { ev.stopPropagation(); quickReserveFn('secondary', d); }, this) }, [_t('🔒 Amarrar MAC')]));
 				}
@@ -4397,7 +5736,7 @@ const devicesMethods = {
 
 			if (reservedIp) {
 				b.push(E('span', { class: 'ex-device-badge badge-reserved', style: 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('IP Fixo Reservado no DHCP: %s').replace('%s', reservedIp) }, [ _t('🔒 IP Fixo') ]));
-			} else if (ipProtoMap[d.mac] !== 'ipv6_only' && (!d.ip || d.ip.indexOf(':') < 0)) {
+			} else if (quickReserveFn && ipProtoMap[d.mac] !== 'ipv6_only' && (!d.ip || d.ip.indexOf(':') < 0)) {
 				const isFixedRecommend = (d.category === 'iot' || d.category === 'printer' || d.category === 'tv' || d.category === 'console');
 				if (isFixedRecommend) {
 					let tip = _t('Recomendado fixar o IP deste aparelho para evitar perdas de conexão e comandos.');
@@ -4424,11 +5763,12 @@ const devicesMethods = {
 
 		const deviceWifiInfo = function(mac, ip) {
 			const a = main[mac] || guest[mac];
-			const isGuest = !!guest[mac] || (guestPrefix && String(ip || '').indexOf(guestPrefix) === 0);
 			const st = devStationsMap[mac] || {};
+			const isGuest = !!guest[mac] || !!st.is_guest || (guestPrefix && String(ip || '').indexOf(guestPrefix) === 0);
 			if (a || st.mac) {
-				const is6G = (st.band === '6g') || (a && ((a.band === '6g') || (a.bandLabel === '6 GHz') || (a.rx && a.rx.mhz === 320) || (a.tx && a.tx.mhz === 320)));
-				const is5G = !is6G && ((st.band === '5g') || (a && ((a.band === '5g') || (a.bandLabel === '5 GHz') || (a.ifname && (a.ifname.indexOf('phy1') >= 0 || a.ifname.indexOf('radio1') >= 0 || a.ifname.indexOf('5g') >= 0 || a.ifname.indexOf('wlan1') >= 0)) || (a.rx && (a.rx.mhz >= 80 || a.rx.vht)) || (a.tx && (a.tx.mhz >= 80 || a.tx.vht)))));
+				const stBand = (st.band === '2g' || st.band === '5g' || st.band === '6g') ? st.band : '';
+				const is6G = (stBand === '6g') || (!stBand && a && ((a.band === '6g') || (a.bandLabel === '6 GHz') || (a.rx && a.rx.mhz === 320) || (a.tx && a.tx.mhz === 320)));
+				const is5G = !is6G && ((stBand === '5g') || (!stBand && a && ((a.band === '5g') || (a.bandLabel === '5 GHz') || (a.ifname && (a.ifname.indexOf('phy1') >= 0 || a.ifname.indexOf('radio1') >= 0 || a.ifname.indexOf('5g') >= 0 || a.ifname.indexOf('wlan1') >= 0)) || (a.rx && (a.rx.mhz >= 80 || a.rx.vht)) || (a.tx && (a.tx.mhz >= 80 || a.tx.vht)))));
 				const band = is6G ? '6g' : (is5G ? '5g' : '2g');
 				const bandLabel = is6G ? '6 GHz' : (is5G ? '5 GHz' : _t('2,4 GHz'));
 				const defaultMainSsid = is6G ? (wifiNames.main.ssid6 || wifiNames.main.ssid || 'CASA_ARK_6G') : (is5G ? (wifiNames.main.ssid5 || wifiNames.main.ssid || 'CASA_ARK_5G') : (wifiNames.main.ssid2 || wifiNames.main.ssid || 'CASA_ARK'));
@@ -4658,7 +5998,7 @@ const devicesMethods = {
 			const devIp = arpInfo.ip;
 			if (!devIp || devIp.indexOf('169.254.') === 0) return;
 			const isLan = (lanPrefix && devIp.indexOf(lanPrefix) === 0) || (arpInfo.device === 'br-lan');
-			const isGuest = !!(guestPrefix && devIp.indexOf(guestPrefix) === 0);
+			const isGuest = !!(guestPrefix && devIp.indexOf(guestPrefix) === 0) || (arpInfo.device === 'br-guest');
 			if (!isLan && !isGuest) return;
 
 			seen[mac] = 1;
@@ -4710,12 +6050,12 @@ const devicesMethods = {
 				ip: dispIp,
 				name: devName,
 				hostname: cleanHintName || '',
-				network: w.network,
+				network: d.is_guest ? guestName : w.network,
 				ssid: w.ssid,
 				band: w.band,
 				bandLabel: w.bandLabel,
 				isWifi: false,
-				guest: !!d.is_guest,
+				guest: !!(d.is_guest || w.isGuest),
 				signal: null,
 				generation: '',
 				generationLabel: '',
@@ -4813,7 +6153,7 @@ const devicesMethods = {
 				d.category = 'master';
 				return;
 			}
-			const fp = fingerprints[d.mac] || {};
+			const fp = fingerprints[d.mac] || fingerprints[String(d.mac || '').toUpperCase()] || fingerprints[String(d.mac || '').toLowerCase()] || {};
 			if ((!d.name || d.name === 'Dispositivo sem nome' || d.name === unnamedLabel) && fp.hostname) {
 				d.name = fp.hostname;
 				d.hostname = fp.hostname;
@@ -4851,6 +6191,44 @@ const devicesMethods = {
 			(this.deviceSortKey === 'now' && (nowTime - (this.lastDeviceReorderTime || 0)) < 4000)
 		);
 
+		const quickReserveFn = isL2Topology ? null : L.bind(function(type, dev) {
+			if (type === 'secondary') this.quickReserveSecondary(dev);
+			else this.quickReserveIot(dev);
+		}, this);
+
+		const buildDeviceBadges = L.bind(function(d, reservedIp) {
+			const prioDscp = priorityMap[d.mac];
+			const lim = limitsMap[d.mac];
+			const par = parentalMap[d.mac];
+			const badges = buildCategoryBadges(d, reservedIp, quickReserveFn);
+			if (prioDscp === 'EF' || prioDscp === 'AF41') {
+				badges.push(E('span', { class: 'ex-device-badge badge-gamer', title: _t('Fila Gamer / Prioridade Máxima (AF41)') }, [ _t('🎮 Gamer') ]));
+			} else if (prioDscp === 'AF31' || prioDscp === 'AF42') {
+				badges.push(E('span', { class: 'ex-device-badge badge-video', title: _t('Fila de Vídeo / Multimídia (AF31)') }, [ _t('📺 Vídeo') ]));
+			}
+			if (lim && lim.enabled && (lim.down > 0 || lim.up > 0)) {
+				const downStr = lim.down > 0 ? lim.down + 'M↓' : '';
+				const upStr = lim.up > 0 ? lim.up + 'M↑' : '';
+				const limText = [downStr, upStr].filter(Boolean).join(' / ');
+				const limTitle = (lim.lanBypass ? _t('Limite de Banda Ativo: %s (Rede Local Livre)') : _t('Limite de Banda Ativo: %s (Intranet Limitada)')).replace('%s', limText);
+				badges.push(E('span', { class: 'ex-device-badge badge-limited', title: limTitle }, [ '🛑 ' + limText ]));
+			}
+			if (ipProtoMap[d.mac] === 'ipv6_only') {
+				badges.push(E('span', { class: 'ex-device-badge badge-ipv6-only', style: 'background:rgba(168,85,247,0.18);color:#c084fc;border:1px solid rgba(168,85,247,0.4);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('IPv6 Puro: sem concessão DHCPv4 e com IPv4 bloqueado no firewall') }, [ _t('🟣 IPv6 Puro') ]));
+			} else if (ipv6Map[d.mac] || dhcp6ActiveMap[d.mac]) {
+				badges.push(E('span', { class: 'ex-device-badge badge-ipv6', style: 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: ipv6Map[d.mac] ? _t('IPv6 Permitido para este aparelho') : _t('IPv6 Ativo') }, [ '⚡ IPv6' ]));
+			}
+			if (this.dmzActive && ((this.dmzDestIp && this.dmzDestIp === d.ip) || (this.dmzMac && this.dmzMac === d.mac))) {
+				badges.push(E('span', { class: 'ex-device-badge badge-dmz', style: 'background:rgba(244,63,94,0.18);color:#f43f5e;border:1px solid rgba(244,63,94,0.4);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Zona Desmilitarizada (DMZ): Todas as portas da WAN direcionadas para este dispositivo') }, [ _t('🎯 DMZ Ativa') ]));
+			}
+			if (par && par.mode === 'bypass') {
+				badges.push(E('span', { class: 'ex-device-badge badge-bypass', style: 'background:rgba(59,130,246,0.16);color:#60a5fa;border:1px solid rgba(59,130,246,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Bypass AdGuard: DNS liberado direto para a Internet (1.1.1.1) sem bloqueio de anúncios ou filtros') }, [ _t('⚡ Bypass AdGuard') ]));
+			} else if (par && par.mode === 'custom') {
+				badges.push(E('span', { class: 'ex-device-badge badge-parental', style: 'background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Filtro Individual / Parental ativo para este aparelho') }, [ _t('🛡️ Filtro Ativo') ]));
+			}
+			return badges;
+		}, this);
+
 		if (shouldKeepInPlace) {
 			devices.forEach(L.bind(function(d) {
 				const row = body.querySelector('tr[data-mac="' + d.mac + '"]');
@@ -4865,39 +6243,7 @@ const devicesMethods = {
 						totEl.textContent = tot > 0 ? formatBytes(tot) : '—';
 					}
 					const reservedIp = reservedMap[d.mac];
-					const prioDscp = priorityMap[d.mac];
-					const lim = limitsMap[d.mac];
-					const par = parentalMap[d.mac];
-					const quickReserveFn = L.bind(function(type, dev) {
-						if (type === 'secondary') this.quickReserveSecondary(dev);
-						else this.quickReserveIot(dev);
-					}, this);
-					const badges = buildCategoryBadges(d, reservedIp, quickReserveFn);
-					if (prioDscp === 'EF' || prioDscp === 'AF41') {
-						badges.push(E('span', { class: 'ex-device-badge badge-gamer', title: _t('Fila Gamer / Prioridade Máxima (AF41)') }, [ _t('🎮 Gamer') ]));
-					} else if (prioDscp === 'AF31' || prioDscp === 'AF42') {
-						badges.push(E('span', { class: 'ex-device-badge badge-video', title: _t('Fila de Vídeo / Multimídia (AF31)') }, [ _t('📺 Vídeo') ]));
-					}
-					if (lim && lim.enabled && (lim.down > 0 || lim.up > 0)) {
-						const downStr = lim.down > 0 ? lim.down + 'M↓' : '';
-						const upStr = lim.up > 0 ? lim.up + 'M↑' : '';
-						const limText = [downStr, upStr].filter(Boolean).join(' / ');
-						const limTitle = (lim.lanBypass ? _t('Limite de Banda Ativo: %s (Rede Local Livre)') : _t('Limite de Banda Ativo: %s (Intranet Limitada)')).replace('%s', limText);
-						badges.push(E('span', { class: 'ex-device-badge badge-limited', title: limTitle }, [ '🛑 ' + limText ]));
-					}
-					if (ipProtoMap[d.mac] === 'ipv6_only') {
-						badges.push(E('span', { class: 'ex-device-badge badge-ipv6-only', style: 'background:rgba(168,85,247,0.18);color:#c084fc;border:1px solid rgba(168,85,247,0.4);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('IPv6 Puro: sem concessão DHCPv4 e com IPv4 bloqueado no firewall') }, [ _t('🟣 IPv6 Puro') ]));
-					} else if (ipv6Map[d.mac] || dhcp6ActiveMap[d.mac]) {
-						badges.push(E('span', { class: 'ex-device-badge badge-ipv6', style: 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: ipv6Map[d.mac] ? _t('IPv6 Permitido para este aparelho') : _t('IPv6 Ativo') }, [ '⚡ IPv6' ]));
-					}
-					if (this.dmzActive && ((this.dmzDestIp && this.dmzDestIp === d.ip) || (this.dmzMac && this.dmzMac === d.mac))) {
-				badges.push(E('span', { class: 'ex-device-badge badge-dmz', style: 'background:rgba(244,63,94,0.18);color:#f43f5e;border:1px solid rgba(244,63,94,0.4);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Zona Desmilitarizada (DMZ): Todas as portas da WAN direcionadas para este dispositivo') }, [ _t('🎯 DMZ Ativa') ]));
-			}
-			if (par && par.mode === 'bypass') {
-						badges.push(E('span', { class: 'ex-device-badge badge-bypass', style: 'background:rgba(59,130,246,0.16);color:#60a5fa;border:1px solid rgba(59,130,246,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Bypass AdGuard: DNS liberado direto para a Internet (1.1.1.1) sem bloqueio de anúncios ou filtros') }, [ _t('⚡ Bypass AdGuard') ]));
-					} else if (par && par.mode === 'custom') {
-						badges.push(E('span', { class: 'ex-device-badge badge-parental', style: 'background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Filtro Individual / Parental ativo para este aparelho') }, [ _t('🛡️ Filtro Ativo') ]));
-					}
+					const badges = buildDeviceBadges(d, reservedIp);
 					const nameRowEl = row.querySelector('.ex-device-name-row');
 					if (nameRowEl) {
 						nameRowEl.replaceChildren.apply(nameRowEl, [ E('strong', {}, [d.name]) ].concat(badges));
@@ -4922,7 +6268,7 @@ const devicesMethods = {
 			}
 			const flushBtn = document.getElementById('ex-device-flush-btn');
 			if (flushBtn) {
-				if (staleLeasesCount > 0) {
+				if (!isL2Topology && staleLeasesCount > 0) {
 					flushBtn.style.display = 'inline-flex';
 					flushBtn.textContent = _t('🧹 Limpar inativos (%s)').replace('%s', staleLeasesCount);
 				} else {
@@ -4937,36 +6283,7 @@ const devicesMethods = {
 		body.replaceChildren();
 		devices.forEach(L.bind(function(d) {
 			const reservedIp = reservedMap[d.mac];
-			const prioDscp = priorityMap[d.mac];
-			const lim = limitsMap[d.mac];
-			const par = parentalMap[d.mac];
-			const quickReserveFn = L.bind(function(type, dev) {
-				if (type === 'secondary') this.quickReserveSecondary(dev);
-				else this.quickReserveIot(dev);
-			}, this);
-			const badges = buildCategoryBadges(d, reservedIp, quickReserveFn);
-			if (prioDscp === 'EF' || prioDscp === 'AF41') {
-				badges.push(E('span', { class: 'ex-device-badge badge-gamer', title: _t('Fila Gamer / Prioridade Máxima (AF41)') }, [ _t('🎮 Gamer') ]));
-			} else if (prioDscp === 'AF31' || prioDscp === 'AF42') {
-				badges.push(E('span', { class: 'ex-device-badge badge-video', title: _t('Fila de Vídeo / Multimídia (AF31)') }, [ _t('📺 Vídeo') ]));
-			}
-			if (lim && lim.enabled && (lim.down > 0 || lim.up > 0)) {
-				const downStr = lim.down > 0 ? lim.down + 'M↓' : '';
-				const upStr = lim.up > 0 ? lim.up + 'M↑' : '';
-				const limText = [downStr, upStr].filter(Boolean).join(' / ');
-				const limTitle = (lim.lanBypass ? _t('Limite de Banda Ativo: %s (Rede Local Livre)') : _t('Limite de Banda Ativo: %s (Intranet Limitada)')).replace('%s', limText);
-				badges.push(E('span', { class: 'ex-device-badge badge-limited', title: limTitle }, [ '🛑 ' + limText ]));
-			}
-			if (ipProtoMap[d.mac] === 'ipv6_only') {
-				badges.push(E('span', { class: 'ex-device-badge badge-ipv6-only', style: 'background:rgba(168,85,247,0.18);color:#c084fc;border:1px solid rgba(168,85,247,0.4);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('IPv6 Puro: sem concessão DHCPv4 e com IPv4 bloqueado no firewall') }, [ _t('🟣 IPv6 Puro') ]));
-			} else if (ipv6Map[d.mac] || dhcp6ActiveMap[d.mac]) {
-				badges.push(E('span', { class: 'ex-device-badge badge-ipv6', style: 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: ipv6Map[d.mac] ? _t('IPv6 Permitido para este aparelho') : _t('IPv6 Ativo') }, [ '⚡ IPv6' ]));
-			}
-			if (par && par.mode === 'bypass') {
-				badges.push(E('span', { class: 'ex-device-badge badge-bypass', style: 'background:rgba(59,130,246,0.16);color:#60a5fa;border:1px solid rgba(59,130,246,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Bypass AdGuard: DNS liberado direto para a Internet (1.1.1.1) sem bloqueio de anúncios ou filtros') }, [ _t('⚡ Bypass AdGuard') ]));
-			} else if (par && par.mode === 'custom') {
-				badges.push(E('span', { class: 'ex-device-badge badge-parental', style: 'background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-weight:700;font-size:0.68rem;padding:2px 6px;border-radius:6px;white-space:nowrap;', title: _t('Filtro Individual / Parental ativo para este aparelho') }, [ _t('🛡️ Filtro Ativo') ]));
-			}
+			const badges = buildDeviceBadges(d, reservedIp);
 
 			const nameRow = E('div', { class: 'ex-device-name-row' }, [
 				E('strong', {}, [d.name])
@@ -5025,7 +6342,7 @@ const devicesMethods = {
 		}
 		const flushBtn = document.getElementById('ex-device-flush-btn');
 		if (flushBtn) {
-			if (staleLeasesCount > 0) {
+			if (!isL2Topology && staleLeasesCount > 0) {
 				flushBtn.style.display = 'inline-flex';
 				flushBtn.textContent = _t('🧹 Limpar inativos (%s)').replace('%s', staleLeasesCount);
 			} else {
@@ -5095,7 +6412,7 @@ const devicesMethods = {
 					window.location.reload();
 				}, 1500);
 			}, this)).catch(function(e) {
-				ui.addNotification(null, E('p', {}, [_t('Erro ao amarrar MAC: %s').replace('%s', e.message || e)]), 'danger');
+				ui.addNotification(null, E('p', {}, [_t('Erro ao amarrar MAC: %s').replace('%s', _t(e.message || e))]), 'danger');
 			});
 	},
 	quickReserveIot: function(d) {
@@ -5112,7 +6429,7 @@ const devicesMethods = {
 		const rawName = (d.name && d.name !== 'Dispositivo sem nome' && d.name !== _t('Dispositivo sem nome')) ? d.name : (defaultPrefix + String(d.mac).slice(-5).replace(':', ''));
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['device-reserve-quick', d.mac, targetIp, rawName]).then(L.bind(function(r) {
 			if (r.code !== 0) {
-				throw new Error(r.stderr || _t('Falha ao fixar IP no DHCP'));
+				throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao fixar IP no DHCP'));
 			}
 			let catLabel = _t('Dispositivos de automação e assistentes (Alexa/Google)');
 			if (d.category === 'printer') catLabel = _t('Impressoras de rede');
@@ -5131,13 +6448,15 @@ const devicesMethods = {
 				}
 			}, this), 1200);
 		}, this)).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [_t('Erro ao fixar IP: %s').replace('%s', e.message || e)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Erro ao fixar IP: %s').replace('%s', _t(e.message || e))]), 'danger');
 		});
 	},
 	updateSecondaryBanner: function(devices, reservedMap) {
 		const banner = document.getElementById('ex-secondary-routers-banner');
 		if (!banner) return;
-		const secRouters = (devices || []).filter(function(d) { return d.isSecondary; });
+		const isL2 = (typeof isSatelliteOrAp === 'function' && isSatelliteOrAp(this.currentData))
+			|| (typeof isHubMode === 'function' && isHubMode(this.currentData));
+		const secRouters = isL2 ? [] : (devices || []).filter(function(d) { return d.isSecondary; });
 		if (!secRouters || secRouters.length === 0) {
 			banner.style.display = 'none';
 			banner.replaceChildren();
@@ -5200,6 +6519,12 @@ const devicesMethods = {
 		);
 	},
 	flushStaleLeases: function() {
+		const isL2 = (typeof isSatelliteOrAp === 'function' && isSatelliteOrAp(this.currentData))
+			|| (typeof isHubMode === 'function' && isHubMode(this.currentData));
+		if (isL2) {
+			ui.addNotification(null, E('p', {}, [_t('Em modo AP / Satélite / HUB o DHCP é gerenciado pelo Roteador Principal.')]), 'info');
+			return;
+		}
 		const btn = document.getElementById('ex-device-flush-btn');
 		if (btn) {
 			btn.disabled = true;
@@ -5228,7 +6553,7 @@ const devicesMethods = {
 				btn.disabled = false;
 				btn.textContent = _t('🧹 Limpar inativos');
 			}
-			ui.addNotification(null, E('p', {}, [_t('Erro ao limpar inativos: %s').replace('%s', err.message || err)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Erro ao limpar inativos: %s').replace('%s', _t(err.message || err))]), 'danger');
 		}, this));
 	},
 
@@ -5236,7 +6561,7 @@ const devicesMethods = {
 	configureDevice: function(device) {
 		ui.showModal(_t('Configurar dispositivo'),[E('p',{class:'ex-muted'},[_t('Carregando configurações…')])]);
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['device-status',device.mac]).then(L.bind(function(result){
-			if(result.code)throw new Error(result.stderr||_t('Falha ao consultar o dispositivo'));
+			if(result.code)throw new Error(result.stderr?_t(result.stderr):_t('Falha ao consultar o dispositivo'));
 			let state={};try{state=JSON.parse(result.stdout||'{}');}catch(e){throw new Error(_t('Resposta inválida do roteador'));}
 			const isAutoName = (!device.name
 				|| device.name === 'Dispositivo sem nome' || device.name === _t('Dispositivo sem nome')
@@ -5441,6 +6766,89 @@ const devicesMethods = {
 					])
 				]));
 			}
+			const isL2Mode = (typeof isSatelliteOrAp === 'function' && isSatelliteOrAp(this.currentData))
+				|| (typeof isHubMode === 'function' && isHubMode(this.currentData))
+				|| !!state.l2_mode;
+			const selfDev = this;
+			const isStrictIpv4 = function(v) {
+				const s = String(v || '').trim();
+				if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(s)) return false;
+				return s.split('.').every(function(oct) {
+					if (oct.length > 1 && oct.charAt(0) === '0') return false;
+					const n = Number(oct);
+					return n >= 0 && n <= 255;
+				});
+			};
+			if (isL2Mode) {
+				sections.push(E('div', {
+					class: 'alert-message info',
+					style: 'margin-bottom: 12px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 8px; padding: 10px 12px;'
+				}, [
+					E('strong', { style: 'color: #60a5fa; font-size: 13px; display: block; margin-bottom: 4px;' }, [_t('ℹ️ Modo AP / Satélite / HUB (Ponte L2)')]),
+					E('p', { class: 'ex-muted', style: 'margin: 0; font-size: 12px; line-height: 1.45;' }, [
+						_t('Controles de IP fixo (DHCP), SQM, limite de banda, Policy Routing, IPv6, Controle Parental, DNS e DMZ são gerenciados pelo Roteador Principal (Gateway). Aqui você pode personalizar o nome amigável e acionar Wake-on-LAN.')
+					])
+				]));
+				sections.push(E('div',{class:'ex-device-config-block'},[
+					E('label',{},[_t('Nome neste roteador')]),
+					name,
+					E('small',{class:'ex-muted'},[_t('Endereço MAC: %s').replace('%s', device.mac)])
+				]));
+				sections.push(E('div', { class: 'ex-device-config-block' }, [
+					E('div', { style: 'display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;' }, [
+						E('div', {}, [
+							E('strong', {}, [_t('⚡ Wake-on-LAN (Ligar Aparelho Remotamente)')]),
+							E('small', { class: 'ex-muted', style: 'display:block; margin-top:2px;' }, [
+								_t('Envia pacote mágico (Magic Packet) para acordar este dispositivo pela rede cabeada ou fixe-o nos favoritos.')
+							])
+						]),
+						E('div', { style: 'display:flex; gap:6px; flex-wrap:wrap;' }, [
+							E('button', {
+								type: 'button',
+								class: 'ex-mini-button',
+								style: 'background:rgba(56,189,248,0.16); color:#38bdf8; border:1px solid rgba(56,189,248,0.35); font-weight:750;',
+								click: function(ev) {
+									selfDev.triggerWolWake(device.mac, name.value.trim() || device.name, 'br-lan', ev.currentTarget);
+								}
+							}, [_t('⚡ Acordar (Wake)')]),
+							E('button', {
+								type: 'button',
+								class: 'ex-mini-button',
+								click: function(ev) {
+									const b = ev.currentTarget;
+									b.disabled = true;
+									const wolIp = [device.ip, state.ip].find(isStrictIpv4) || '';
+									fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-target-save', device.mac, name.value.trim() || device.name || 'PC LAN', wolIp, 'br-lan'])
+										.then(checkControlResult)
+										.then(function() {
+											b.textContent = _t('⭐ Favoritado no WoL!');
+											selfDev.refreshWolCardSummary();
+										}).catch(function(err) {
+											b.disabled = false;
+											ui.addNotification(null, E('p', {}, [err.message || String(err)]), 'danger');
+										});
+								}
+							}, [_t('⭐ Fixar no WoL')])
+						])
+					])
+				]));
+				sections.push(E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(ev){
+					const btn = ev.currentTarget;
+					btn.disabled = true;
+					btn.textContent = _t('Salvando…');
+					const args=['device-save',device.mac,name.value.trim(),'automatic','','keep','AF41','default','0','0','0','default','0','0','','1','dual_stack','','0'];
+					return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(L.bind(function(r){
+						if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar'));
+						ui.hideModal();
+						ui.addNotification(null,E('p',{},[_t('Configurações do dispositivo salvas.')]));
+						this.forceDeviceReorder = true;
+						return this.fetchData().then(L.bind(this.update,this));
+					},this)).catch(function(e){btn.disabled = false; btn.textContent = _t('Salvar configurações'); ui.addNotification(null,E('p',{},[e.message]),'danger');});
+				},this)},[_t('Salvar configurações')])]));
+				ui.showModal(_t('Configurar dispositivo'),sections);
+				if (window.innerWidth > 854 && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) name.focus();
+				return;
+			}
 			sections.push(
 				E('div',{class:'ex-device-config-block'},[
 					E('label',{},[_t('Nome neste roteador')]),
@@ -5455,7 +6863,7 @@ const devicesMethods = {
 				])
 			);
 			let selectedPriority = !state.priority ? 'none' : ((state.dscp === 'AF31' || state.dscp === 'AF42') ? 'video' : 'gamer');
-			const hasQosFeature = (this.feature('sqm')||{}).installed || (this.feature('custom_qos')||{}).installed;
+			const hasQosFeature = !!(state.qos_active || (this.feature('sqm')||{}).active || (this.feature('custom_qos')||{}).active);
 			if(hasQosFeature && !device.guest){
 				const priorityButtons = [
 					{ id: 'none', label: _t('⚪ Sem Prioridade'), desc: _t('Fila padrão justa (CS0). O SQM divide a banda igualmente entre os aparelhos. Recomendado para a maioria dos dispositivos (TVs, celulares e IoT).') },
@@ -5499,56 +6907,62 @@ const devicesMethods = {
 			}else sections.push(E('small',{class:'ex-muted ex-device-priority-note'},[_t('A prioridade aparece somente na rede principal quando o SQM está ativo.')]));
 
 			const activeWans = getActiveWanList(this.currentData || {});
+			const mwan3Feat = (typeof this.feature === 'function' ? this.feature('mwan3') : null) || {};
+			const speedifyFeat = (typeof this.feature === 'function' ? this.feature('speedify') : null) || {};
+			const speedifyActive = !!(speedifyFeat.active || speedifyFeat.state === 'CONNECTED');
+			const hasMultiWanRouting = !!((mwan3Feat.installed && activeWans.length >= 2) || speedifyActive || (state.wan_route && state.wan_route !== 'default'));
 			let selectedWanRoute = state.wan_route || 'default';
-			const wanRouteButtons = [
-				{ id: 'default', label: _t('🌐 Padrão da Rede'), desc: _t('Segue a política global do Multi‑WAN / Speedify. Recomendado para a maioria dos aparelhos.') },
-				{ id: 'wan', label: _t('⚡ Forçar WAN1 (Fibra)'), desc: _t('Rota 100% direta pela Fibra Óptica (WAN1). Menor latência pura, ideal para PC Gamer, consoles e transmissões sem oscilação.') }
-			];
-			if (activeWans.length > 1) {
-				activeWans.forEach(function(w){
-					if (w.iface !== 'wan' && w.iface !== 'wan1') {
-						wanRouteButtons.push({
-							id: w.iface,
-							label: _t('🌐 Forçar %s').replace('%s', w.label),
-							desc: _t('Todo o tráfego deste dispositivo sairá exclusivamente pela conexão %s.').replace('%s', w.label)
-						});
-					}
-				});
-			}
-			const wanDescBox = E('div', { class: 'ex-priority-desc-box', style: 'margin-top:6px;' });
-			const wanBtnList = [];
-			const updateWanRouteSelection = function(newId) {
-				selectedWanRoute = newId;
-				wanBtnList.forEach(function(item) {
-					item.btn.classList.toggle('active', item.id === newId);
-				});
-				const matched = wanRouteButtons.find(function(p){ return p.id === newId; }) || wanRouteButtons[0];
-				wanDescBox.innerHTML = '';
-				wanDescBox.appendChild(E('p', { class: 'ex-priority-desc-text' }, [ matched.desc ]));
-				if (newId === 'wan') {
-					wanDescBox.appendChild(E('small', { class: 'alert-message notice', style: 'margin-top:8px;display:block;padding:8px 10px;border-radius:8px;font-size:0.8rem;' }, [
-						_t('🎯 Rota Gamer Direta: Este aparelho sai direto pela Fibra com a menor latência possível (sem passar por balanceamento ou VPNs).')
-					]));
+			if (hasMultiWanRouting) {
+				const wanRouteButtons = [
+					{ id: 'default', label: _t('🌐 Padrão da Rede'), desc: _t('Segue a política global do Multi‑WAN / Speedify. Recomendado para a maioria dos aparelhos.') },
+					{ id: 'wan', label: _t('⚡ Forçar WAN1 (Fibra)'), desc: _t('Rota 100% direta pela Fibra Óptica (WAN1). Menor latência pura, ideal para PC Gamer, consoles e transmissões sem oscilação.') }
+				];
+				if (activeWans.length > 1) {
+					activeWans.forEach(function(w){
+						if (w.iface !== 'wan' && w.iface !== 'wan1') {
+							wanRouteButtons.push({
+								id: w.iface,
+								label: _t('🌐 Forçar %s').replace('%s', w.label),
+								desc: _t('Todo o tráfego deste dispositivo sairá exclusivamente pela conexão %s.').replace('%s', w.label)
+							});
+						}
+					});
 				}
-			};
-			const wanRouteGrid = E('div', { class: 'ex-priority-button-grid' });
-			wanRouteButtons.forEach(function(item) {
-				const b = E('button', {
-					type: 'button',
-					class: 'ex-priority-option-btn' + (item.id === selectedWanRoute ? ' active' : ''),
-					click: function() { updateWanRouteSelection(item.id); }
-				}, [ item.label ]);
-				wanBtnList.push({ id: item.id, btn: b });
-				wanRouteGrid.appendChild(b);
-			});
-			updateWanRouteSelection(selectedWanRoute);
+				const wanDescBox = E('div', { class: 'ex-priority-desc-box', style: 'margin-top:6px;' });
+				const wanBtnList = [];
+				const updateWanRouteSelection = function(newId) {
+					selectedWanRoute = newId;
+					wanBtnList.forEach(function(item) {
+						item.btn.classList.toggle('active', item.id === newId);
+					});
+					const matched = wanRouteButtons.find(function(p){ return p.id === newId; }) || wanRouteButtons[0];
+					wanDescBox.innerHTML = '';
+					wanDescBox.appendChild(E('p', { class: 'ex-priority-desc-text' }, [ matched.desc ]));
+					if (newId === 'wan') {
+						wanDescBox.appendChild(E('small', { class: 'alert-message notice', style: 'margin-top:8px;display:block;padding:8px 10px;border-radius:8px;font-size:0.8rem;' }, [
+							_t('🎯 Rota Gamer Direta: Este aparelho sai direto pela Fibra com a menor latência possível (sem passar por balanceamento ou VPNs).')
+						]));
+					}
+				};
+				const wanRouteGrid = E('div', { class: 'ex-priority-button-grid' });
+				wanRouteButtons.forEach(function(item) {
+					const b = E('button', {
+						type: 'button',
+						class: 'ex-priority-option-btn' + (item.id === selectedWanRoute ? ' active' : ''),
+						click: function() { updateWanRouteSelection(item.id); }
+					}, [ item.label ]);
+					wanBtnList.push({ id: item.id, btn: b });
+					wanRouteGrid.appendChild(b);
+				});
+				updateWanRouteSelection(selectedWanRoute);
 
-			sections.push(E('div', { class: 'ex-device-config-block' }, [
-				E('strong', {}, [_t('Rota de Saída de Internet (Policy Routing)')]),
-				E('small', { class: 'ex-muted', style: 'display:block;margin-top:2px;' }, [_t('Escolha por qual link de internet este dispositivo deve sair:')]),
-				wanRouteGrid,
-				wanDescBox
-			]));
+				sections.push(E('div', { class: 'ex-device-config-block' }, [
+					E('strong', {}, [_t('Rota de Saída de Internet (Policy Routing)')]),
+					E('small', { class: 'ex-muted', style: 'display:block;margin-top:2px;' }, [_t('Escolha por qual link de internet este dispositivo deve sair:')]),
+					wanRouteGrid,
+					wanDescBox
+				]));
+			}
 
 			let limitEnabled = !!state.limit_enabled;
 			let limitDown = Number(state.limit_down) || 0;
@@ -6046,16 +7460,6 @@ const devicesMethods = {
 				])
 			]));
 
-			const selfDev = this;
-			const isStrictIpv4 = function(v) {
-				const s = String(v || '').trim();
-				if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(s)) return false;
-				return s.split('.').every(function(oct) {
-					if (oct.length > 1 && oct.charAt(0) === '0') return false;
-					const n = Number(oct);
-					return n >= 0 && n <= 255;
-				});
-			};
 			sections.push(E('div', { class: 'ex-device-config-block' }, [
 				E('div', { style: 'display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;' }, [
 					E('div', {}, [
@@ -6115,7 +7519,7 @@ const devicesMethods = {
 				const btn = ev.currentTarget;
 				btn.disabled = true;
 				btn.textContent = _t('Salvando…');
-				const prioEnabled = (selectedPriority !== 'none') ? '1' : '0';
+				const prioEnabled = (!hasQosFeature || device.guest) ? 'keep' : ((selectedPriority !== 'none') ? '1' : '0');
 				const dscpVal = (selectedPriority === 'video') ? 'AF31' : 'AF41';
 				const isV6Only = (selectedIpProtocol === 'ipv6_only');
 				const finalMode = isV6Only ? 'automatic' : (isReserved ? 'reserved' : 'automatic');
@@ -6134,7 +7538,7 @@ const devicesMethods = {
 				const finalWanRoute = isV6Only ? 'default' : selectedWanRoute;
 				const args=['device-save',device.mac,name.value.trim(),finalMode,finalIp,prioEnabled,dscpVal,finalWanRoute,limEnabled,String(limDown),String(limUp),parentalMode,parBlockVal,safeSearchVal,servList,limLanBypass,ipProtocolVal,customDnsVal,dmzVal];
 				return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(L.bind(function(r){
-					if(r.code)throw new Error(r.stderr||_t('Falha ao salvar'));
+					if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar'));
 					ui.hideModal();
 					ui.addNotification(null,E('p',{},[_t('Configurações do dispositivo salvas.')]));
 					this.forceDeviceReorder = true;
@@ -6418,7 +7822,7 @@ const networkMethods = {
 			btn.disabled = true;
 			btn.textContent = _t('Aplicando…');
 			return fs.exec('/usr/sbin/equipe-dashboard-control',['mwan',mode]).then(L.bind(function(r){
-				if(r.code)throw new Error(r.stderr||_t('Falha ao aplicar'));
+				if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao aplicar'));
 				const syncAutoWan = (mode === 'balanced' || mode === 'failover')
 					? fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-policy-set', mode]).catch(function(){})
 					: Promise.resolve();
@@ -6463,7 +7867,7 @@ const networkMethods = {
 		}
 		const desired=!!input.checked;input.disabled=true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['mwan3-toggle',desired?'1':'0']).then(L.bind(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao alterar o Multi-WAN'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao alterar o Multi-WAN'));
 			ui.addNotification(null,E('p',{},[String(r.stdout||'').trim()==='paused'?_t('Preferência salva. O Multi-WAN continuará pausado enquanto o Speedify estiver ativo.'):(desired?_t('Multi-WAN ativado.'):_t('Multi-WAN desativado.'))]));
 			return this.fetchData().then(L.bind(this.update,this));
 		},this)).catch(L.bind(function(e){
@@ -6517,7 +7921,7 @@ const networkMethods = {
 				let res = {};
 				try { res = JSON.parse(r.stdout || '{}'); } catch(e) {}
 				if (r.code && !res.success) {
-					throw new Error(r.stderr || _t('Falha ao alterar IGMP Snooping'));
+					throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar IGMP Snooping'));
 				}
 				const isNowActive = (res.igmp_snooping === 1 || res.igmp_snooping === true || desired);
 				input.checked = isNowActive;
@@ -6643,10 +8047,27 @@ const networkMethods = {
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['sqm-toggle', desired ? '1' : '0'])
 			.then(L.bind(function(res) {
 				res = res || {};
-				if (res.code) throw new Error(res.stderr || _t('Falha ao alterar o Modo Gamer SQM'));
+				let parsed = null;
+				try { parsed = JSON.parse(String(res.stdout || '').trim()); } catch(e) {}
+				if (parsed && parsed.needs_rates) {
+					this._sqmToggleBusy = false;
+					this.syncGamerSqmUi(this.currentData);
+					if (qosToggle) {
+						qosToggle.disabled = false;
+						qosToggle.checked = this.isGamerSqmEnabled(this.currentData);
+					}
+					if (qosToggleState) qosToggleState.textContent = (qosToggle && qosToggle.checked) ? _t('Ligado') : _t('Desativado');
+					ui.addNotification(null, E('p', {}, [
+						_t('Informe primeiro a velocidade do seu plano (Download e Upload) para ativar o SQM com segurança.')
+					]), 'warning');
+					this.editSqmLimits();
+					return { _needsRatesHandled: true };
+				}
+				if (res.code) throw new Error((parsed && parsed.error) ? _t(parsed.error) : (res.stderr ? _t(res.stderr) : _t('Falha ao alterar o Modo Gamer SQM')));
 				return this.triggerImmediateRefresh(null, 'info', true, true);
 			}, this))
-			.then(L.bind(function() {
+			.then(L.bind(function(refreshResult) {
+				if (refreshResult && refreshResult._needsRatesHandled) return false;
 				this._sqmToggleBusy = false;
 				const actual = this.isGamerSqmEnabled(this.currentData);
 				this.syncGamerSqmUi(this.currentData);
@@ -6783,7 +8204,7 @@ const networkMethods = {
 		if (pillEl) pillEl.textContent = _t('⏳ Aplicando motor de QoS…');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['sqm-engine-select', targetEngine])
 			.then(L.bind(function(res) {
-				if (res.code) throw new Error(res.stderr || _t('Falha ao alternar motor de QoS'));
+				if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alternar motor de QoS'));
 				const isHfsc = targetEngine === 'hfsc_fq_codel';
 				if (this.arkSqmAuditCache) this.arkSqmAuditCache.sqm_engine = targetEngine;
 				if (btnCake) {
@@ -6848,7 +8269,7 @@ const networkMethods = {
 		if (stateEl) stateEl.textContent = _t('Aplicando…');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['sqm-waveform-aplus', desired ? '1' : '0'])
 			.then(L.bind(function(res) {
-				if (res.code) throw new Error(res.stderr || _t('Falha ao alternar Modo A+ Waveform'));
+				if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alternar Modo A+ Waveform'));
 				if (input) input.disabled = false;
 				if (stateEl) {
 					stateEl.textContent = desired ? _t('Sobrepõe Ajustes') : _t('Manual');
@@ -6884,7 +8305,7 @@ const networkMethods = {
 		if (stateEl) stateEl.textContent = _t('Aplicando…');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['sqm-gaming-ports', desired ? '1' : '0'])
 			.then(L.bind(function(res) {
-				if (res.code) throw new Error(res.stderr || _t('Falha ao alternar Portas de Jogos & NAT Aberto'));
+				if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alternar Portas de Jogos & NAT Aberto'));
 				if (input) input.disabled = false;
 				if (stateEl) {
 					stateEl.textContent = desired ? (isSqmOn ? _t('ATIVO (Fila < 1 ms)') : _t('Lembrado (Standby)')) : _t('Desativado');
@@ -6918,15 +8339,15 @@ const networkMethods = {
 		if (stateEl) stateEl.textContent = _t('Aplicando…');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['sqm-packet-steering', desired ? '1' : '0'])
 			.then(L.bind(function(res) {
-				if (res.code) throw new Error(res.stderr || _t('Falha ao alternar Packet Steering Multi-Core'));
+				if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alternar Packet Steering Multi-Core'));
 				if (input) input.disabled = false;
 				if (stateEl) {
 					stateEl.textContent = desired ? _t('ATIVO (RPS Multi-Core)') : _t('Desativado');
 					stateEl.style.color = desired ? '#2dd4bf' : '#94a3b8';
 				}
 				const msg = desired
-					? _t('⚡ Packet Steering Multi-Core ativado (network.globals.packet_steering=1)! Recepção física distribuída entre os núcleos da CPU para máximo throughput Gigabit e menor latência.')
-					: _t('⏸️ Packet Steering Multi-Core desativado (network.globals.packet_steering=0). Filas RPS físicas retornadas à afinidade manual.');
+					? _t('Packet Steering Multi-Core ativado (RPS ARK Tune)! Recepção física distribuída entre os núcleos da CPU para máximo throughput Gigabit e menor latência.')
+					: _t('Packet Steering Multi-Core desativado. Filas RPS físicas retornadas à afinidade manual.');
 				this.triggerImmediateRefresh(msg, 'info');
 			}, this))
 			.catch(function(e) {
@@ -7264,7 +8685,7 @@ const networkMethods = {
 			try { audit = JSON.parse(auditRes.stdout || '{}'); } catch(e) {}
 			const data=this.currentData||{}, netMap=values(data.networkConfig), sqm=values(data.sqm), qosValues=values(data.qos), qos=qosValues.main||{}, qosGuest=qosValues.guest||{};
 			const field=function(label,value,hint){const node=E('input',{type:'number',class:'cbi-input-text',min:0,max:100000,step:'0.1',placeholder:_t('0 (ilimitado)'),value:kbpsToMbpsInput(value)});return {node:node,row:E('label',{class:'ex-qos-edit-field'},[E('span',{},[label+' (Mbps)']),node,E('small',{class:'ex-muted'},[hint||_t('Mbps • 0 ou vazio = ilimitado')])])};};
-			const profiles=sqmWanProfiles(data);
+			const profiles=sqmWanProfiles(Object.assign({}, data, { sqmAudit: audit }));
 			const guestDownloadLimit=qosGuest.download_kbps||qos.guest_download_kbps||0, guestUploadLimit=qosGuest.upload_kbps||qos.guest_upload_kbps||0;
 			const fwDefs = Object.values(values(data.firewallConfig)).find(function(s) { return s && s['.type'] === 'defaults'; }) || {};
 			const isFlowOffloadActive = fwDefs.flow_offloading === '1';
@@ -7289,18 +8710,30 @@ const networkMethods = {
 				: ((firstQueueMode === 'turbo' || firstQueueMode === 'full' || firstQueueMode === 'auto') ? firstQueueMode : 'auto');
 			let updateCakeIngressHint = function() {};
 			let cakeIngressModeBanner = null;
+			const rawCpuArch = String(audit.cpu_arch || '').toLowerCase();
+			const isArm64NoCakeMqRss = (rawCpuArch.indexOf('aarch64') !== -1 || rawCpuArch.indexOf('arm64') !== -1 || rawCpuArch.indexOf('armv8') !== -1) && !audit.cake_mq_active;
+			let selectedHybridOffload = (audit.hybrid_flow_offload && String(audit.hybrid_flow_offload) !== '0') ? 'auto' : '0';
+			let hybridOffloadTouched = false;
+			const hybridSyncCbs = [];
+			const syncAllHybridCallouts = function() {
+				hybridSyncCbs.forEach(function(cb) { cb(); });
+			};
 
 			const editors=profiles.map(L.bind(function(profile){
 				const netSec=netMap[profile.network]||{};
 				const queue=sqm[profile.section]||{},enabled=E('input',{type:'checkbox'}),download=field(_t('Limite Manual Download'),queue.download),upload=field(_t('Limite Manual Upload'),queue.upload);
 				enabled.checked=queue.enabled==='1';
+				let userTouchedEnabled = false;
+				let autoArmedQueue = false;
+				const queueStateHint = E('small', { class: 'ex-qos-queue-hint', style: 'font-size: 11px; color: #94a3b8;' }, []);
 
 				const initPlanDl = Number(netSec.ark_plan_dl_kbps || 0) > 0 ? kbpsToMbpsInput(netSec.ark_plan_dl_kbps) : '';
 				const initPlanUl = Number(netSec.ark_plan_ul_kbps || 0) > 0 ? kbpsToMbpsInput(netSec.ark_plan_ul_kbps) : '';
 				const hasInitPlan = !!(initPlanDl || initPlanUl);
-				const parsedMargin = arkParseSqmMargin(queue.ark_margin_mode, hasInitPlan);
-				const planDlInput = E('input', { type: 'number', class: 'cbi-input-text', min: 0, max: 100000, step: '0.1', placeholder: _t('Ex: 800'), value: initPlanDl, style: 'min-width:0;' });
-				const planUlInput = E('input', { type: 'number', class: 'cbi-input-text', min: 0, max: 100000, step: '0.1', placeholder: _t('Ex: 800'), value: initPlanUl, style: 'min-width:0;' });
+				const hasManualRatesOnly = !hasInitPlan && (Number(queue.download || 0) > 0 || Number(queue.upload || 0) > 0);
+				const parsedMargin = arkParseSqmMargin(queue.ark_margin_mode, !hasManualRatesOnly);
+				const planDlInput = E('input', { type: 'number', class: 'cbi-input-text', min: 0, max: 100000, step: '0.1', placeholder: _t('Ex: 800'), value: initPlanDl, style: 'min-width:0;min-height:40px;' });
+				const planUlInput = E('input', { type: 'number', class: 'cbi-input-text', min: 0, max: 100000, step: '0.1', placeholder: _t('Ex: 800'), value: initPlanUl, style: 'min-width:0;min-height:40px;' });
 
 				const manualDirGrid = E('div', { class: 'ex-qos-dir-grid', style: 'display: none; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 12px;' }, [
 					E('div', { class: 'ex-qos-dir-box', style: 'background: rgba(245,158,11,0.06); border: 1px solid rgba(245,158,11,0.22); border-radius: 10px; padding: 12px;' }, [
@@ -7342,11 +8775,80 @@ const networkMethods = {
 					updateCakeIngressHint();
 				};
 
+				const hybridInlineInput = E('input', {
+					type: 'checkbox',
+					checked: selectedHybridOffload !== '0' ? '' : null,
+					change: function(ev) {
+						selectedHybridOffload = ev.currentTarget.checked ? 'auto' : '0';
+						hybridOffloadTouched = true;
+						syncAllHybridCallouts();
+					}
+				});
+				const hybridInlineState = E('strong', { style: 'font-size: 11.5px;' }, []);
+				const hybridInlineCallout = E('div', {
+					class: 'ex-qos-hybrid-inline-callout',
+					style: 'display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.34);align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;'
+				}, [
+					E('div', { style: 'flex:1 1 260px;min-width:0;' }, [
+						E('strong', { style: 'display:block;font-size:12px;color:#fbbf24;' }, [_t('⚡ Modo Híbrido (Hybrid Flow Offload)')]),
+						E('small', { class: 'ex-muted', style: 'display:block;font-size:11px;line-height:1.4;' }, [_t('Plano >= 550 Mbps em ARM64 sem cake_mq RSS: ative para manter a velocidade total do download sem saturar a CPU.')])
+					]),
+					E('div', { style: 'display:flex;align-items:center;gap:8px;' }, [
+						hybridInlineState,
+						E('label', { class: 'ex-switch' }, [hybridInlineInput, E('span', { class: 'ex-switch-slider' })])
+					])
+				]);
+
+				const syncHybridInline = function() {
+					const effDl = Math.max(parseFloat(planDlInput.value || 0) || 0, parseFloat(download.node.value || 0) || 0);
+					hybridInlineCallout.style.display = (isArm64NoCakeMqRss && effDl >= 550) ? 'flex' : 'none';
+					const on = selectedHybridOffload !== '0';
+					hybridInlineInput.checked = on;
+					hybridInlineState.textContent = on ? _t('Ativo') : _t('Desativado');
+					hybridInlineState.style.color = on ? '#34d399' : '#94a3b8';
+				};
+				hybridSyncCbs.push(syncHybridInline);
+
+				const updateQueueToggleFeedback = function() {
+					const hasPos = (parseFloat(planDlInput.value || 0) || 0) > 0 || (parseFloat(planUlInput.value || 0) || 0) > 0 || (parseFloat(download.node.value || 0) || 0) > 0 || (parseFloat(upload.node.value || 0) || 0) > 0;
+					if (enabled.checked && autoArmedQueue) {
+						queueStateHint.textContent = _t('Ativada automaticamente ao definir velocidade');
+						queueStateHint.style.color = '#34d399';
+					} else if (enabled.checked) {
+						queueStateHint.textContent = _t('Fila ativa ao salvar');
+						queueStateHint.style.color = '#93c5fd';
+					} else if (!enabled.checked && userTouchedEnabled && hasPos) {
+						queueStateHint.textContent = _t('Desativada manualmente (limites salvos em espera)');
+						queueStateHint.style.color = '#fbbf24';
+					} else {
+						queueStateHint.textContent = _t('Desativada');
+						queueStateHint.style.color = '#94a3b8';
+					}
+				};
+
+				const maybeAutoArmQueue = function(isUserEdit) {
+					const hasPos = (parseFloat(planDlInput.value || 0) || 0) > 0 || (parseFloat(planUlInput.value || 0) || 0) > 0 || (parseFloat(download.node.value || 0) || 0) > 0 || (parseFloat(upload.node.value || 0) || 0) > 0;
+					if (isUserEdit && hasPos && !enabled.checked && !userTouchedEnabled) {
+						enabled.checked = true;
+						autoArmedQueue = true;
+					}
+					updateQueueToggleFeedback();
+					syncHybridInline();
+				};
+
+				enabled.addEventListener('change', function() {
+					userTouchedEnabled = true;
+					autoArmedQueue = false;
+					updateQueueToggleFeedback();
+				});
+
 				const marginCtrl = this._buildMarginControlBar(parsedMargin, syncEffectiveRates);
-				planDlInput.addEventListener('input', syncEffectiveRates);
-				planUlInput.addEventListener('input', syncEffectiveRates);
-				download.node.addEventListener('input', function() { updateCakeIngressHint(); });
+				planDlInput.addEventListener('input', function() { syncEffectiveRates(); maybeAutoArmQueue(true); });
+				planUlInput.addEventListener('input', function() { syncEffectiveRates(); maybeAutoArmQueue(true); });
+				download.node.addEventListener('input', function() { updateCakeIngressHint(); maybeAutoArmQueue(true); });
+				upload.node.addEventListener('input', function() { maybeAutoArmQueue(true); });
 				syncEffectiveRates();
+				maybeAutoArmQueue(false);
 
 				const planSyncBar = E('div', { style: 'padding: 12px 14px; border-radius: 12px; background: rgba(59,130,246,0.08); border: 1px solid rgba(59,130,246,0.24);' }, [
 					E('div', { style: 'display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:10px;' }, [
@@ -7357,6 +8859,7 @@ const networkMethods = {
 						E('label', { class: 'ex-qos-edit-field', style: 'margin:0;' }, [E('span', {}, ['📥 ' + _t('Plano Download (Mbps)')]), planDlInput]),
 						E('label', { class: 'ex-qos-edit-field', style: 'margin:0;' }, [E('span', {}, ['📤 ' + _t('Plano Upload (Mbps)')]), planUlInput])
 					]),
+					hybridInlineCallout,
 					marginCtrl.el
 				]);
 
@@ -7367,47 +8870,70 @@ const networkMethods = {
 				const curIqdisc = queue.iqdisc_opts || ('besteffort nat dual-dsthost wash ingress rtt 100ms memlimit ' + cakeMemlimit);
 
 				const isPppoe = profile.proto === 'pppoe' || String(profile.device || '').indexOf('pppoe') === 0;
-				const optimalOverheadVal = isPppoe ? 'ethernet|44' : 'ethernet|18';
-				let targetOverheadVal = 'none|0';
-				if (curLinklayer === 'ethernet' && (curOverhead === 18 || curOverhead === 28 || curOverhead === 34 || curOverhead === 44)) {
+				const hasVlan = /\.[0-9]+$/.test(String(netSec.device || profile.shape_dev || profile.device || '')) || /^[1-9][0-9]*$/.test(String(netSec.ark_vlan || ''));
+				const wanMedia = arkNormalizeWanMedia(profile.ark_wan_media || netSec.ark_wan_media || '');
+				const recommendedFraming = arkWanRecommendedFraming(wanMedia, profile.proto, hasVlan);
+				const optimalOverheadVal = recommendedFraming.overheadVal;
+				const curHasPtm = /(?:^|\s)ptm(?:\s|$)/.test(curEqdisc + ' ' + curIqdisc);
+				let targetOverheadVal = optimalOverheadVal;
+				if (curLinklayer === 'atm') {
+					targetOverheadVal = (curOverhead === 10 || curOverhead === 14 || curOverhead === 32 || curOverhead === 44) ? ('atm|' + curOverhead) : 'atm|44';
+				} else if (curLinklayer === 'ethernet' && curHasPtm) {
+					targetOverheadVal = (curOverhead === 22 || curOverhead === 30 || curOverhead === 34) ? ('ptm|' + curOverhead) : 'ptm|30';
+				} else if (curLinklayer === 'ethernet' && (curOverhead === 18 || curOverhead === 28 || curOverhead === 34 || curOverhead === 38 || curOverhead === 42 || curOverhead === 44 || curOverhead === 48)) {
 					targetOverheadVal = 'ethernet|' + curOverhead;
-				} else if (curLinklayer === 'atm' && curOverhead === 44) {
-					targetOverheadVal = 'atm|44';
-				} else if (isPppoe) {
-					targetOverheadVal = 'ethernet|44';
-				} else if (curLinklayer === 'ethernet') {
-					targetOverheadVal = 'ethernet|18';
+				} else if (curLinklayer === 'none' && !queue.linklayer) {
+					targetOverheadVal = optimalOverheadVal;
+				} else if (curLinklayer === 'none') {
+					targetOverheadVal = 'none|0';
 				}
 
-				const overheadSelect = E('select', { class: 'cbi-input-select', style: 'width: 100%; margin-top: 4px;' }, [
+				const overheadSelect = E('select', { class: 'cbi-input-select', style: 'width: 100%; margin-top: 4px; min-height: 40px;' }, [
 					E('option', { value: 'none|0' }, [_t('Nenhum / Ethernet Pura (0 bytes overhead)')]),
-					E('option', { value: 'ethernet|18' }, [_t('Cabo DOCSIS / Ethernet Padrão (18 bytes)') + (!isPppoe ? ' — ' + _t('Recomendado Cabo/DHCP') : '')]),
+					E('option', { value: 'ethernet|18' }, [_t('Cabo DOCSIS / Ethernet Padrão (18 bytes)') + (optimalOverheadVal === 'ethernet|18' ? ' — ' + _t('Recomendado para esta WAN') : '')]),
+					E('option', { value: 'ptm|22' }, [_t('VDSL2 / G.fast IPoE (PTM 22 bytes)') + (optimalOverheadVal === 'ptm|22' ? ' — ' + _t('Recomendado para esta WAN') : '')]),
 					E('option', { value: 'ethernet|28' }, [_t('Fibra GPON / PPPoE Direto (28 bytes)')]),
+					E('option', { value: 'ptm|30' }, [_t('VDSL2 / G.fast PPPoE (PTM 30 bytes)') + (optimalOverheadVal === 'ptm|30' ? ' — ' + _t('Recomendado para esta WAN') : '')]),
+					E('option', { value: 'ptm|34' }, [_t('VDSL2 / G.fast PPPoE + VLAN (PTM 34 bytes)') + (optimalOverheadVal === 'ptm|34' ? ' — ' + _t('Recomendado para esta WAN') : '')]),
 					E('option', { value: 'ethernet|34' }, [_t('Fibra PPPoE / VLAN (34 bytes)')]),
-					E('option', { value: 'ethernet|44' }, [_t('Fibra GPON / PPPoE Conservador (44 bytes)') + (isPppoe ? ' — ' + _t('Recomendado para esta WAN') : '')]),
-					E('option', { value: 'atm|44' }, [_t('Linha ADSL Antiga (ATM 44 bytes)')])
+					E('option', { value: 'ethernet|38' }, [_t('Fibra FTTH IPoE / Ethernet Direta (38 bytes)') + (optimalOverheadVal === 'ethernet|38' ? ' — ' + _t('Recomendado para esta WAN') : '')]),
+					E('option', { value: 'ethernet|42' }, [_t('Fibra FTTH IPoE + VLAN (42 bytes)') + (optimalOverheadVal === 'ethernet|42' ? ' — ' + _t('Recomendado para esta WAN') : '')]),
+					E('option', { value: 'ethernet|44' }, [_t('Fibra FTTH / GPON PPPoE (44 bytes)') + (optimalOverheadVal === 'ethernet|44' ? ' — ' + _t('Recomendado para esta WAN') : '')]),
+					E('option', { value: 'ethernet|48' }, [_t('Fibra FTTH PPPoE + VLAN (48 bytes)') + (optimalOverheadVal === 'ethernet|48' ? ' — ' + _t('Recomendado para esta WAN') : '')]),
+					E('option', { value: 'atm|10' }, [_t('ADSL PPPoA VC-Mux (ATM 10 bytes)') + (optimalOverheadVal === 'atm|10' ? ' — ' + _t('Recomendado para esta WAN') : '')]),
+					E('option', { value: 'atm|14' }, [_t('ADSL PPPoA LLC (ATM 14 bytes)')]),
+					E('option', { value: 'atm|32' }, [_t('ADSL IPoE / Bridge (ATM 32 bytes)') + (optimalOverheadVal === 'atm|32' ? ' — ' + _t('Recomendado para esta WAN') : '')]),
+					E('option', { value: 'atm|44' }, [_t('ADSL / ADSL2+ PPPoE (ATM 44 bytes)') + (optimalOverheadVal === 'atm|44' ? ' — ' + _t('Recomendado para esta WAN') : '')])
 				]);
 				overheadSelect.value = targetOverheadVal;
 
+				const shouldAutoAckFilter = function() {
+					const dVal = parseFloat(download.node.value || planDlInput.value || 0) || 0;
+					const uVal = parseFloat(upload.node.value || planUlInput.value || 0) || 0;
+					if (uVal <= 0 || dVal <= 0) return false;
+					const ratio = (wanMedia === 'docsis' || wanMedia === 'adsl_atm' || wanMedia === 'vdsl_ptm') ? 4 : 5;
+					return dVal >= uVal * ratio;
+				};
+
 				const chkNat = E('input', { type: 'checkbox', checked: /(?:^|\s)nat(?:\s|$)/.test(curEqdisc) ? '' : null });
 				const chkHostFair = E('input', { type: 'checkbox', checked: (curEqdisc.indexOf('dual-srchost') !== -1 || curIqdisc.indexOf('dual-dsthost') !== -1) ? '' : null });
-				const chkAck = E('input', { type: 'checkbox', checked: /(?:^|\s)ack-filter(?:\s|$)/.test(curEqdisc) ? '' : null });
-				const chkWash = E('input', { type: 'checkbox', checked: curEqdisc.indexOf('wash') !== -1 ? '' : null });
+				const chkAck = E('input', { type: 'checkbox', checked: (/(?:^|\s)ack-filter(?:\s|$)/.test(curEqdisc) || (initialWaveformAplus && shouldAutoAckFilter())) ? '' : null });
+				const chkWash = E('input', { type: 'checkbox', checked: /(?:^|\s)wash(?:\s|$)/.test(curEqdisc) ? '' : null });
 				const chkDiffserv = E('input', { type: 'checkbox', checked: curEqdisc.indexOf('diffserv4') !== -1 ? '' : null });
 				const aplusLockBadge = E('div', {
 					style: 'display: ' + (initialWaveformAplus ? 'block' : 'none') + '; padding: 6px 10px; border-radius: 8px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35); color: #34d399; font-size: 11.5px; font-weight: 600;'
 				}, [
-					_t('🔒 Parâmetros sobrepostos pelo Modo A+ Waveform (memlimit %s, Cobalt AQM, Ingress adaptativo por CPU, diffserv4 no-ack-filter). Desative o Modo A+ acima se quiser customizar manualmente.').replace('%s', cakeMemlimit)
+					_t('Parâmetros calibrados pelo Modo A+ Waveform (memlimit %s, Cobalt AQM rtt 100ms / 150ms Starlink, ack-filter automático em links assimétricos, preserva ATM/PTM). Desative o Modo A+ acima para ajuste manual livre.').replace('%s', cakeMemlimit)
 				]);
 
 				const advancedDetails = E('details', { style: 'margin-top: 12px; padding: 12px 14px; background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px;' }, [
-					E('summary', { style: 'cursor: pointer; font-weight: 700; font-size: 12px; color: #93c5fd;' }, [_t('⚙️ Parâmetros Avançados do CAKE & Enquadramento (Overhead)')]),
+					E('summary', { style: 'cursor: pointer; font-weight: 700; font-size: 12px; color: #93c5fd;' }, [_t('Parâmetros Avançados do CAKE & Enquadramento (Overhead)')]),
 					E('div', { style: 'margin-top: 10px; display: flex; flex-direction: column; gap: 8px;' }, [
 						aplusLockBadge,
 						E('label', { style: 'display: block;' }, [
 							E('span', { style: 'font-weight: 600; font-size: 11.5px; display: block;' }, [_t('Tipo de Link / Overhead de Linha:')]),
 							overheadSelect,
-							E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, [_t('Compensa os cabeçalhos de fibra/cabo no shaper para precisão absoluta anti-bufferbloat.')])
+							E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, [_t('Compensa cabeçalhos de Cabo DOCSIS (18B), VDSL2 PTM (30–34B), ADSL ATM (44B) ou Fibra FTTH (38–44B) para precisão anti-bufferbloat.')])
 						]),
 						E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; margin-top: 4px;' }, [
 							E('label', { style: 'display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;' }, [
@@ -7420,7 +8946,7 @@ const networkMethods = {
 							]),
 							E('label', { style: 'display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;' }, [
 								chkAck,
-								E('span', {}, [E('strong', {}, [_t('Filtro de ACK TCP (ack-filter): ')]), _t('Reduz ACKs em linhas assimétricas (ADSL/Cabo 10:1). Em fibra simétrica, mantenha desligado para evitar travamento de upload.')])
+								E('span', {}, [E('strong', {}, [_t('Filtro de ACK TCP (ack-filter): ')]), _t('Ativado automaticamente em links assimétricos (razão ≥ 4–5:1, como DOCSIS/ADSL) e desativado em fibra simétrica.')])
 							]),
 							E('label', { style: 'display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;' }, [
 								chkWash,
@@ -7436,15 +8962,19 @@ const networkMethods = {
 
 				const applyAplusLock = function(locked) {
 					aplusLockBadge.style.display = locked ? 'block' : 'none';
+					const curOvVal = String(overheadSelect.value || '');
+					const keepAtmOrPtm = curOvVal.indexOf('atm|') === 0 || curOvVal.indexOf('ptm|') === 0 || wanMedia === 'adsl_atm' || wanMedia === 'vdsl_ptm';
 					if (locked) {
-						overheadSelect.value = optimalOverheadVal;
+						if (!keepAtmOrPtm) {
+							overheadSelect.value = optimalOverheadVal;
+						}
 						chkNat.checked = true;
 						chkHostFair.checked = true;
-						chkAck.checked = false;
-						chkWash.checked = true;
+						chkAck.checked = shouldAutoAckFilter();
+						chkWash.checked = !(audit.docsis_lld_compat && wanMedia === 'docsis');
 						chkDiffserv.checked = true;
 					}
-					overheadSelect.disabled = locked;
+					overheadSelect.disabled = locked && !keepAtmOrPtm;
 					chkNat.disabled = locked;
 					chkHostFair.disabled = locked;
 					chkAck.disabled = locked;
@@ -7452,9 +8982,18 @@ const networkMethods = {
 					chkDiffserv.disabled = locked;
 				};
 				applyAplusLock(initialWaveformAplus);
+				const syncAutoAckWhenLocked = function() {
+					if (chkAck.disabled) chkAck.checked = shouldAutoAckFilter();
+				};
+				planDlInput.addEventListener('input', syncAutoAckWhenLocked);
+				planUlInput.addEventListener('input', syncAutoAckWhenLocked);
+				download.node.addEventListener('input', syncAutoAckWhenLocked);
+				upload.node.addEventListener('input', syncAutoAckWhenLocked);
 
 				return {
 					profile: profile,
+					wanMedia: wanMedia,
+					curIqdisc: curIqdisc,
 					enabled: enabled,
 					download: download,
 					upload: upload,
@@ -7469,22 +9008,28 @@ const networkMethods = {
 					chkWash: chkWash,
 					chkDiffserv: chkDiffserv,
 					applyAplusLock: applyAplusLock,
+					maybeAutoArmQueue: maybeAutoArmQueue,
 					section: E('section', { class: 'ex-qos-wan-section', style: 'padding: 16px; border: 1px solid rgba(127,127,127,.18); border-radius: 14px; background: rgba(127,127,127,.05); margin-bottom: 14px;' }, [
 						E('div', { style: 'display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid rgba(127,127,127,.12);' }, [
-							E('div', {}, [
-								E('h3', { style: 'margin: 0; font-size: 1.1rem; display: flex; align-items: center; gap: 8px;' }, [
-									'🌐 ' + profile.label,
+							E('div', { style: 'min-width: 0;' }, [
+								E('h3', { style: 'margin: 0; font-size: 1.1rem; display: flex; align-items: center; flex-wrap: wrap; gap: 8px;' }, [
+									profile.label,
 									E('span', { class: 'ex-pill ' + (profile.online ? 'online' : 'standby'), style: 'font-size: 0.75rem;' }, [
 										profile.online ? _t('Online') : _t('Sem link')
-									])
+									]),
+									wanMedia !== 'auto' ? E('span', { class: 'ex-pill standby', style: 'font-size: 0.72rem;' }, [arkWanMediaLabel(wanMedia)]) : '',
+									(profile.tunnel_type && profile.tunnel_type !== 'none') ? E('span', { class: 'ex-pill standby', style: 'font-size: 0.72rem;' }, [String(profile.tunnel_type).toUpperCase()]) : ''
 								]),
 								E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, [
-									_t('Interface %s • dispositivo %s').replace('%s', profile.network).replace('%s', profile.device)
+									_t('Interface %s • dispositivo %s').replace('%s', profile.network).replace('%s', profile.shape_dev || profile.device)
 								])
 							]),
-							E('label', { class: 'ex-qos-edit-toggle', style: 'margin: 0; cursor: pointer; display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,0.04); padding: 6px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08);' }, [
-								enabled,
-								E('span', { style: 'font-weight: 650; font-size: 13px;' }, [_t('Ativar fila %s').replace('%s', profile.label)])
+							E('div', { style: 'display: flex; flex-direction: column; align-items: flex-end; gap: 4px;' }, [
+								E('label', { class: 'ex-qos-edit-toggle', style: 'margin: 0; min-height: 40px; cursor: pointer; display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,0.04); padding: 6px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08);' }, [
+									enabled,
+									E('span', { style: 'font-weight: 650; font-size: 13px;' }, [_t('Ativar fila %s').replace('%s', profile.label)])
+								]),
+								queueStateHint
 							])
 						]),
 						planSyncBar,
@@ -7525,7 +9070,7 @@ const networkMethods = {
 							}, [_t('🔗 Abrir Teste Waveform Bufferbloat ↗')])
 						]),
 						E('small', { class: 'ex-muted', style: 'display: block; margin-top: 3px; line-height: 1.4;' }, [
-							_t('Quando ativo, sobrepõe os ajustes manuais do usuário com todas as otimizações oficiais ARK (memlimit %s, Cobalt AQM, Ingress adaptativo por CPU, diffserv4 no-ack-filter, WAN DSCP Wash e Wi-Fi AQL).').replace('%s', cakeMemlimit)
+							_t('Quando ativo, aplica as otimizações oficiais ARK (memlimit %s, Cobalt AQM rtt 100ms / 150ms Starlink, Ingress adaptativo por CPU, diffserv4 com ack-filter automático em links assimétricos, preservação de ATM/PTM, WAN DSCP Wash e Wi-Fi AQL).').replace('%s', cakeMemlimit)
 						])
 					]),
 					E('div', { class: 'ex-device-switch-control' }, [
@@ -7535,7 +9080,7 @@ const networkMethods = {
 				]),
 				E('details', { style: 'margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.5;' }, [
 					E('summary', { style: 'cursor: pointer; font-weight: 700; color: #93c5fd; user-select: none;' }, [
-						_t('🔬 Detalhes Técnicos da Engenharia Modo A+ (memlimit progressivo %s, rtt 50ms, Cobalt AQM & Wi-Fi AQL)').replace('%s', cakeMemlimit)
+						_t('Detalhes Técnicos da Engenharia Modo A+ (memlimit progressivo %s, rtt 100ms / 150ms Starlink, Cobalt AQM & Wi-Fi AQL)').replace('%s', cakeMemlimit)
 					]),
 					E('div', { style: 'margin-top: 8px; display: flex; flex-direction: column; gap: 8px; color: rgba(255,255,255,0.88);' }, [
 						E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.22); border-left: 3px solid #f59e0b;' }, [
@@ -7543,8 +9088,8 @@ const networkMethods = {
 							_t('No Linux 6.12 com Page Pool e skb->truesize ~4KB, conexões gigabit (>700M) com múltiplos fluxos simultâneos demandam cerca de 30-40 MB de buffer transitório. O memlimit antigo de 32M forçava descartes prematuros em rajadas. A calibração progressiva aloca %s de forma proporcional à memória RAM instalada, garantindo 0ms de fila e eliminando qualquer queda de velocidade.').replace('%s', cakeMemlimit)
 						]),
 						E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.22); border-left: 3px solid #10b981;' }, [
-							E('strong', { style: 'display: block; color: #34d399; margin-bottom: 2px;' }, ['Ingress rtt 50ms (target 2.5ms):']),
-							_t('Em conexões de fibra óptica modernas, o perfil rtt 50ms no Ingress calibra o relógio do Cobalt AQM para target 2.5ms e intervalo 50ms (o dobro da velocidade de reação do padrão de 100ms), eliminando o atraso de fila em downloads intensos e garantindo 0ms no cabo e <5ms no Wi-Fi.')
+							E('strong', { style: 'display: block; color: #34d399; margin-bottom: 2px;' }, [_t('Ingress rtt 100ms (padrão seguro) / 150ms (Starlink e 4G/5G):')]),
+							_t('Usa rtt 100ms com modo ingress como padrão seguro para Fibra FTTH, Cabo DOCSIS e xDSL (evitando descartes prematuros em rotas internacionais), e ajusta automaticamente para rtt 150ms em Starlink e 4G/5G FWA.')
 						])
 					])
 				])
@@ -7613,6 +9158,7 @@ const networkMethods = {
 							if (presetDown > 0 && ed.planDlInput) ed.planDlInput.value = String(Math.round(presetDown * 10) / 10);
 							if (presetUp > 0 && ed.planUlInput) ed.planUlInput.value = String(Math.round(presetUp * 10) / 10);
 							if (ed.marginCtrl) ed.marginCtrl.setPct(10);
+							if (ed.maybeAutoArmQueue) ed.maybeAutoArmQueue(true);
 						});
 						updateCakeIngressHint();
 						ui.addNotification(null, E('p', {}, [_t('Velocidade medida aplicada ao plano com -10% de folga anti-bufferbloat!')]), 'info');
@@ -7863,7 +9409,7 @@ const networkMethods = {
 							E('strong', { style: 'color: #2dd4bf; font-size: 13.5px;' }, [_t('⚡ Packet Steering Multi-Core (RPS Físico WAN/LAN)')]),
 							E('span', {
 								style: 'font-size: 10.5px; font-weight: 700; color: #99f6e4; padding: 2px 8px; border-radius: 6px; background: rgba(20, 184, 166, 0.18); border: 1px solid rgba(45, 212, 191, 0.38);'
-							}, ['network.globals.packet_steering=1'])
+							}, [_t('RPS Multi-Core (ARK Tune)')])
 						]),
 						E('small', { class: 'ex-muted', style: 'display: block; margin-top: 3px; line-height: 1.4;' }, [
 							_t('Distribui a recepção física (eth0/eth1 e portas LAN) entre os múltiplos núcleos da CPU antes do desencapsulamento VLAN/PPPoE, destravando o download Gigabit e reduzindo a latência sob carga. Ativo por padrão.')
@@ -7950,6 +9496,219 @@ const networkMethods = {
 				])
 			]);
 
+			let saveSqmBtn = null;
+			const submitSqmForm = L.bind(function(opts) {
+				opts = opts || {};
+				const btn = opts.btn || saveSqmBtn;
+				const origText = opts.origText || _t('Salvar e reiniciar SQM');
+				const args = [
+					'sqm-save-v2',
+					'waveform_aplus=' + (modalWaveformInput.checked ? '1' : '0'),
+					'sqm_engine=' + selectedModalEngine,
+					'cake_ingress_mode=' + (modalCakeIngressSelect.value || 'auto'),
+					'gaming_ports=' + (modalGamingPortsInput.checked ? '1' : '0'),
+					'packet_steering=' + (modalPacketSteeringInput.checked ? '1' : '0')
+				];
+				const hybridVal = opts.hybridFlowOffload || (hybridOffloadTouched ? selectedHybridOffload : '');
+				if (hybridVal) args.push('hybrid_flow_offload=' + hybridVal);
+				if (opts.uploadOnly) args.push('upload_only=' + opts.uploadOnly);
+				let invalid = false;
+				let zeroRateEnabled = false;
+				editors.forEach(function(editor) {
+					if (editor.syncEffectiveRates) editor.syncEffectiveRates();
+					const profile = editor.profile;
+					const dRaw = String(editor.download.node.value || '').trim();
+					const uRaw = String(editor.upload.node.value || '').trim();
+					const download = (dRaw === '' || dRaw === '0') ? '0' : mbpsToKbps(dRaw);
+					const upload = (uRaw === '' || uRaw === '0') ? '0' : mbpsToKbps(uRaw);
+					if (download == null || upload == null) invalid = true;
+					if (editor.enabled.checked && Number(download) === 0 && Number(upload) === 0) zeroRateEnabled = true;
+
+					const parts = (editor.overheadSelect.value || 'none|0').split('|');
+					const rawLayer = parts[0] || 'none';
+					const isPtm = (rawLayer === 'ptm');
+					const linklayer = isPtm ? 'ethernet' : rawLayer;
+					const overhead = parts[1] || '0';
+					let eqOpts = [];
+					let iqOpts = [];
+					const saveMemlimit = audit.cake_memlimit || '32M';
+					const defaultRtt = (editor.wanMedia === 'starlink_leo' || editor.wanMedia === 'lte_5g_fwa') ? '150ms' : '100ms';
+					const isAplusOn = !!(modalWaveformInput && modalWaveformInput.checked);
+					const isLocalLowRtt = !!(isAplusOn && audit.sqm_local_low_rtt && (editor.wanMedia === 'ftth_pon' || editor.wanMedia === 'ethernet_direct') && Number(download || 0) > 500000);
+					let rttToken = 'rtt ' + defaultRtt;
+					if (!isAplusOn) {
+						const mRtt = String(editor.curIqdisc || '').match(/(?:^|\s)(rtt\s+[0-9]+ms|regional|metro|lan|datacentre|internet|oceanic|satellite|interplanetary)(?:\s|$)/);
+						if (mRtt && mRtt[1]) rttToken = mRtt[1];
+					} else if (isLocalLowRtt) {
+						rttToken = 'rtt 30ms';
+					}
+					const ingressPrefix = isLocalLowRtt ? '' : 'ingress ';
+					if (editor.chkDiffserv.checked) { eqOpts.push('diffserv4'); iqOpts.push((modalCakeIngressSelect.value || 'auto') === 'turbo' ? 'besteffort' : 'diffserv4'); } else { eqOpts.push('besteffort'); iqOpts.push('besteffort'); }
+					if (editor.chkNat.checked) { eqOpts.push('nat'); iqOpts.push('nat'); }
+					if (editor.chkHostFair.checked) { eqOpts.push('dual-srchost'); iqOpts.push('dual-dsthost'); }
+					if (editor.chkAck.checked) { eqOpts.push('ack-filter'); } else { eqOpts.push('no-ack-filter'); }
+					eqOpts.push(editor.chkWash.checked ? 'wash' : 'nowash');
+					if (!isAplusOn && !editor.chkWash.checked) {
+						iqOpts.push('nowash');
+					} else {
+						iqOpts.push('wash');
+					}
+					if (isPtm) { eqOpts.push('ptm'); iqOpts.push('ptm'); }
+					eqOpts.push('memlimit ' + saveMemlimit);
+					iqOpts.push((ingressPrefix + rttToken + ' memlimit ' + saveMemlimit).trim());
+					const eqStr = eqOpts.join(' ');
+					const iqStr = iqOpts.join(' ');
+
+					const pDRaw = String(editor.planDlInput ? editor.planDlInput.value : '').trim();
+					const pURaw = String(editor.planUlInput ? editor.planUlInput.value : '').trim();
+					const planDl = (pDRaw === '' || pDRaw === '0') ? '0' : mbpsToKbps(pDRaw);
+					const planUl = (pURaw === '' || pURaw === '0') ? '0' : mbpsToKbps(pURaw);
+					if (planDl == null || planUl == null) invalid = true;
+					// WAN-09: enviar wan= antes de plan= para garantir criacao da secao sqm antes do sync de ark_margin_mode
+					args.push('wan=' + [
+						profile.section,
+						profile.network,
+						profile.shape_dev || profile.device,
+						editor.enabled.checked ? '1' : '0',
+						download,
+						upload,
+						linklayer,
+						overhead,
+						eqStr,
+						iqStr
+					].join('|'));
+					args.push('plan=' + [
+						profile.section,
+						planDl || '0',
+						planUl || '0',
+						(editor.marginCtrl && editor.marginCtrl.getMode()) || 'pct_10'
+					].join('|'));
+				});
+				const gDRaw = String(guestDown.node.value || '').trim();
+				const gURaw = String(guestUp.node.value || '').trim();
+				const guestDownload = (gDRaw === '' || gDRaw === '0') ? '0' : mbpsToKbps(gDRaw);
+				const guestUpload = (gURaw === '' || gURaw === '0') ? '0' : mbpsToKbps(gURaw);
+				if (zeroRateEnabled) {
+					ui.addNotification(null, E('p', {}, [_t('Defina a velocidade de download ou upload antes de ativar a fila SQM.')]), 'warning');
+					return;
+				}
+				if (invalid || guestDownload == null || guestUpload == null) {
+					ui.addNotification(null, E('p', {}, [_t('Informe velocidades válidas em Mbps ou 0 para ilimitado.')]), 'danger');
+					return;
+				}
+				if (btn) {
+					btn.disabled = true;
+					btn.classList.add('is-busy');
+					btn.innerHTML = '<span class="ex-spinner-inline"></span> ' + _t('Salvando SQM…');
+				}
+				args.push('guest_download=' + guestDownload, 'guest_upload=' + guestUpload);
+				return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(L.bind(function(r) {
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao salvar limites'));
+					if (btn) {
+						btn.classList.remove('is-busy');
+						btn.classList.add('is-success');
+						btn.textContent = _t('SQM Salvo!');
+					}
+					window.setTimeout(L.bind(function() {
+						ui.hideModal();
+						this.triggerImmediateRefresh(opts.successMsg || _t('Limites de velocidade SQM / CAKE salvos com sucesso!'), 'info');
+					}, this), 600);
+				}, this)).catch(function(e) {
+					if (btn) {
+						btn.classList.remove('is-busy');
+						btn.removeAttribute('disabled');
+						btn.disabled = false;
+						btn.textContent = origText;
+					}
+					if (reloadAfterExpectedDisconnect(e, _t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'), 4200)) return;
+					ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+				});
+			}, this);
+
+			const cpuCeilingMbps = Math.round((Number(audit.cpu_cake_ceiling_kbps) || 0) / 1000);
+			const hybridCurrentlyOn = !!(audit.hybrid_flow_offload && String(audit.hybrid_flow_offload) !== '0');
+			const uploadOnlyRecommendedCard = audit.upload_only_recommended ? (function() {
+				const hybridBtnLabel = _t('Ativar Modo Híbrido SW (ark_hybrid_ft)');
+				const uploadOnlyBtnLabel = _t('SQM Apenas no Upload');
+				const hybridBtn = E('button', {
+					type: 'button',
+					class: 'btn cbi-button cbi-button-action',
+					style: 'min-height: 40px; font-weight: 700; padding: 8px 14px; user-select: none; -webkit-tap-highlight-color: transparent;',
+					click: function(ev) {
+						editors.forEach(function(ed) {
+							ed.enabled.checked = true;
+							const curDl = parseFloat(ed.download.node.value || 0) || 0;
+							const planDlVal = parseFloat(ed.planDlInput && ed.planDlInput.value || 0) || 0;
+							if (curDl <= 0 && planDlVal > 0) {
+								const rawMode = (ed.marginCtrl && ed.marginCtrl.getMode) ? ed.marginCtrl.getMode() : 'pct_10';
+								const mode = (rawMode && rawMode !== 'manual' && rawMode !== 'custom' && rawMode !== 'upload_only') ? rawMode : 'pct_10';
+								const cDl = arkCalcSqmMarginMbps(planDlVal, 'download', mode);
+								if (cDl != null) ed.download.node.value = String(cDl);
+							}
+						});
+						submitSqmForm({
+							btn: ev.currentTarget,
+							origText: hybridBtnLabel,
+							hybridFlowOffload: 'auto',
+							uploadOnly: '0',
+							successMsg: _t('Modo Híbrido SW (ark_hybrid_ft) ativado com sucesso!')
+						});
+					}
+				}, [hybridBtnLabel]);
+				const uploadOnlyBtn = E('button', {
+					type: 'button',
+					class: 'btn cbi-button cbi-button-neutral',
+					style: 'min-height: 40px; font-weight: 700; padding: 8px 14px; user-select: none; -webkit-tap-highlight-color: transparent;',
+					click: function(ev) {
+						editors.forEach(function(ed) {
+							if (ed.marginCtrl) ed.marginCtrl.setManual();
+							ed.download.node.value = '0';
+							const curUl = parseFloat(ed.upload.node.value || 0) || 0;
+							const planUlVal = parseFloat(ed.planUlInput && ed.planUlInput.value || 0) || 0;
+							if (curUl <= 0 && planUlVal > 0) {
+								const cUl = arkCalcSqmMarginMbps(planUlVal, 'upload', 'pct_10');
+								if (cUl != null) ed.upload.node.value = String(cUl);
+							}
+							ed.enabled.checked = true;
+						});
+						submitSqmForm({
+							btn: ev.currentTarget,
+							origText: uploadOnlyBtnLabel,
+							uploadOnly: '1',
+							successMsg: _t('SQM Apenas no Upload aplicado! Download liberado e upload com latência controlada.')
+						});
+					}
+				}, [uploadOnlyBtnLabel]);
+				return E('div', {
+					class: 'alert-message warning',
+					style: 'margin-bottom: 14px; padding: 12px 14px; border-radius: 12px; border-left: 4px solid #f59e0b; font-size: 12.5px; line-height: 1.45;'
+				}, [
+					E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 6px;' }, [
+						E('strong', { style: 'font-size: 13px;' }, [
+							cpuCeilingMbps > 0
+								? _t('Plano de download acima do teto de CPU do roteador (%s Mbps)').replace('%s', cpuCeilingMbps)
+								: _t('Plano de download acima do teto de CPU do roteador')
+						]),
+						hybridCurrentlyOn ? E('span', { class: 'ex-pill online', style: 'font-size: 10.5px;' }, [_t('Modo Híbrido SW ativo')]) : ''
+					]),
+					E('p', { style: 'margin: 0 0 10px 0;' }, [
+						_t('Mantenha a velocidade total de download e zere a latência do upload sem saturar a CPU escolhendo uma ação rápida:')
+					]),
+					E('div', { style: 'display: flex; flex-wrap: wrap; gap: 8px;' }, [
+						hybridBtn,
+						uploadOnlyBtn
+					])
+				]);
+			})() : '';
+
+			saveSqmBtn = E('button', {
+				class: 'btn cbi-button cbi-button-positive',
+				style: 'min-height: 40px;',
+				'click': function(ev) {
+					submitSqmForm({ btn: ev.currentTarget, origText: _t('Salvar e reiniciar SQM') });
+				}
+			}, [_t('Salvar e reiniciar SQM')]);
+
 			ui.showModal(_t('Editar SQM / CAKE'),[
 				E('div',{style:'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;'},[
 					E('p',{class:'ex-muted',style:'margin:0;'},[_t('Defina os limites em Mbps. Exemplo: 1,2 Gbps = 1200 Mbps. Use 0 ou deixe em branco quando não quiser limitar aquela direção (ilimitado).')]),
@@ -7959,96 +9718,20 @@ const networkMethods = {
 						E('a',{href:'https://bufferspeed.com/',target:'_blank',rel:'noopener noreferrer',class:'ex-mini-button',style:'text-decoration:none;background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.4);color:#38bdf8;font-weight:700;'},[_t('⚡ Testar no BufferSpeed ↗')])
 					])
 				]),
+				speedtestBanner,
+				E('div',{class:'ex-qos-wan-list',style:'display:flex;flex-direction:column;gap:14px;'},editors.map(function(editor){return editor.section;})),
+				uploadOnlyRecommendedCard,
+				flowOffloadNotice,
+				mipsNotice,
 				modalEngineBanner,
 				cakeIngressModeBanner,
 				waveformAplusBanner,
 				gamingPortsBanner,
 				packetSteeringBanner,
 				dscpMatrixBanner,
-				speedtestBanner,
-				flowOffloadNotice,
-				mipsNotice,
-				E('div',{class:'ex-qos-wan-list',style:'display:flex;flex-direction:column;gap:14px;'},editors.map(function(editor){return editor.section;})),
 				guestSection,
-				E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(ev){
-			const btn = ev.currentTarget;
-			const args=['sqm-save-v2', 'waveform_aplus=' + (modalWaveformInput.checked ? '1' : '0'), 'sqm_engine=' + selectedModalEngine, 'cake_ingress_mode=' + (modalCakeIngressSelect.value || 'auto'), 'gaming_ports=' + (modalGamingPortsInput.checked ? '1' : '0'), 'packet_steering=' + (modalPacketSteeringInput.checked ? '1' : '0')];let invalid=false;
-			editors.forEach(function(editor){
-				if (editor.syncEffectiveRates) editor.syncEffectiveRates();
-				const profile=editor.profile;
-				const dRaw=String(editor.download.node.value||'').trim();
-				const uRaw=String(editor.upload.node.value||'').trim();
-				const download=(dRaw===''||dRaw==='0')?'0':mbpsToKbps(dRaw);
-				const upload=(uRaw===''||uRaw==='0')?'0':mbpsToKbps(uRaw);
-				if(download==null||upload==null)invalid=true;
-
-				const parts = (editor.overheadSelect.value || 'none|0').split('|');
-				const linklayer = parts[0] || 'none';
-				const overhead = parts[1] || '0';
-				let eqOpts = [];
-				let iqOpts = [];
-				const saveMemlimit = audit.cake_memlimit || '32M';
-				if (editor.chkDiffserv.checked) { eqOpts.push('diffserv4'); iqOpts.push((modalCakeIngressSelect.value || 'auto') === 'turbo' ? 'besteffort' : 'diffserv4'); } else { eqOpts.push('besteffort'); iqOpts.push('besteffort'); }
-				if (editor.chkNat.checked) { eqOpts.push('nat'); iqOpts.push('nat'); }
-				if (editor.chkHostFair.checked) { eqOpts.push('dual-srchost'); iqOpts.push('dual-dsthost'); }
-				if (editor.chkAck.checked) { eqOpts.push('ack-filter'); } else { eqOpts.push('no-ack-filter'); }
-				if (editor.chkWash.checked) { eqOpts.push('wash'); iqOpts.push('wash'); }
-				eqOpts.push('memlimit ' + saveMemlimit);
-				iqOpts.push('ingress rtt 100ms memlimit ' + saveMemlimit);
-				const eqStr = eqOpts.join(' ');
-				const iqStr = iqOpts.join(' ');
-
-				const pDRaw=String(editor.planDlInput ? editor.planDlInput.value : '').trim();
-				const pURaw=String(editor.planUlInput ? editor.planUlInput.value : '').trim();
-				const planDl=(pDRaw===''||pDRaw==='0')?'0':mbpsToKbps(pDRaw);
-				const planUl=(pURaw===''||pURaw==='0')?'0':mbpsToKbps(pURaw);
-				if(planDl==null||planUl==null)invalid=true;
-				args.push('plan='+[
-					profile.section,
-					planDl||'0',
-					planUl||'0',
-					(editor.marginCtrl && editor.marginCtrl.getMode()) || 'pct_10'
-				].join('|'));
-				args.push('wan='+[
-					profile.section,
-					profile.network,
-					profile.device,
-					editor.enabled.checked?'1':'0',
-					download,
-					upload,
-					linklayer,
-					overhead,
-					eqStr,
-					iqStr
-				].join('|'));
-			});
-			const gDRaw=String(guestDown.node.value||'').trim();
-			const gURaw=String(guestUp.node.value||'').trim();
-			const guestDownload=(gDRaw===''||gDRaw==='0')?'0':mbpsToKbps(gDRaw);
-			const guestUpload=(gURaw===''||gURaw==='0')?'0':mbpsToKbps(gURaw);
-			if(invalid||guestDownload==null||guestUpload==null){ui.addNotification(null,E('p',{},[_t('Informe velocidades válidas em Mbps ou 0 para ilimitado.')]),'danger');return;}
-			btn.disabled = true;
-			btn.classList.add('is-busy');
-			btn.innerHTML = '<span class="ex-spinner-inline"></span> ' + _t('Salvando SQM…');
-			args.push('guest_download='+guestDownload,'guest_upload='+guestUpload);
-			return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(L.bind(function(r){
-				if(r.code)throw new Error(r.stderr||_t('Falha ao salvar limites'));
-				btn.classList.remove('is-busy');
-				btn.classList.add('is-success');
-				btn.innerHTML = '✓ ' + _t('SQM Salvo!');
-				window.setTimeout(L.bind(function() {
-					ui.hideModal();
-					this.triggerImmediateRefresh(_t('Limites de velocidade SQM / CAKE salvos com sucesso!'), 'info');
-				}, this), 600);
-			}, this)).catch(function(e){
-				btn.classList.remove('is-busy');
-				btn.removeAttribute('disabled');
-				btn.disabled = false;
-				btn.textContent = _t('Salvar e reiniciar SQM');
-				if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;
-				ui.addNotification(null,E('p',{},[e.message]),'danger');
-			});
-		},this)},[_t('Salvar e reiniciar SQM')])])]);
+				E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral',style:'min-height: 40px;','click':closeModal},[_t('Cancelar')]),' ',saveSqmBtn])
+			]);
 		}, this));
 	},
 	editWan: function(which, preferredDevice){
@@ -8164,7 +9847,30 @@ const networkMethods = {
 			const role=makeSelect(initialRole, roleOptions);
 			const device=makeSelect(targetDev||(!isPrimary?'lan1':nativeWanPort),wanPorts);
 			device.disabled = isPrimary ? (role.value !== 'wan') : true;
-			const proto=makeSelect(cfg.proto==='pppoe'?'pppoe':(cfg.proto==='static'?'static':'dhcp'),[['dhcp',_t('DHCP automático')],['pppoe','PPPoE'],['static',_t('IP fixo / estático')]]);
+			const curProtoRaw = String(cfg.proto || 'dhcp').toLowerCase();
+			const baseProtoOptions = [
+				['dhcp', _t('DHCP automático')],
+				['pppoe', 'PPPoE'],
+				['static', _t('IP fixo / estático')],
+				['dslite', _t('DS-Lite (IPv4 sobre IPv6)')]
+			];
+			const isBaseProto = baseProtoOptions.some(function(item) { return item[0] === curProtoRaw; });
+			if (curProtoRaw && curProtoRaw !== 'none' && !isBaseProto && ARK_SUPPORTED_WAN_PROTO_RE.test(curProtoRaw)) {
+				baseProtoOptions.push([curProtoRaw, arkWanProtoLabel(curProtoRaw)]);
+			}
+			const initialProtoVal = (curProtoRaw && curProtoRaw !== 'none' && baseProtoOptions.some(function(item) { return item[0] === curProtoRaw; })) ? curProtoRaw : 'dhcp';
+			const proto = makeSelect(initialProtoVal, baseProtoOptions);
+			const dashCfg = values((this.currentData || {}).equipeDashboardConfig || (this.currentData || {}).dashboardConfig);
+			const dashMain = dashCfg.main || {};
+			const initWanMedia = arkNormalizeWanMedia(
+				cfg.ark_wan_media ||
+				(isPrimary && String(dashMain.starlink_mode || '') === '1' ? 'starlink_leo' : '') ||
+				(isPrimary ? dashMain.wan_profile : '')
+			);
+			const wanMedia = makeSelect(initWanMedia, arkWanMediaSelectItems());
+			const wanMediaSummary = E('small', { class: 'ex-muted', style: 'display: block; margin-top: 4px; line-height: 1.35;' }, ['']);
+			const dslitePeeraddr = E('input', { class: 'cbi-input-text', value: cfg.peeraddr || '', placeholder: _t('Ex: aftr.operadora.com ou 2001:db8::1') });
+			const dsliteTunlink = E('input', { class: 'cbi-input-text', value: cfg.tunlink || (isPrimary ? 'wan6' : (which + '_6')), placeholder: isPrimary ? 'wan6' : (which + '_6') });
 			const username=E('input',{class:'cbi-input-text',value:cfg.username||'',placeholder:_t('usuário PPPoE')});
 			const password=E('input',{type:'password',class:'cbi-input-text',value:cfg.password||'',placeholder:_t('senha PPPoE')});
 			const passToggleBtn=E('button',{
@@ -8180,8 +9886,10 @@ const networkMethods = {
 			const ipaddr=E('input',{class:'cbi-input-text',value:cfg.ipaddr||'',placeholder:'192.0.2.10'});
 			const netmask=E('input',{class:'cbi-input-text',value:cfg.netmask||'255.255.255.0',placeholder:'255.255.255.0'});
 			const gateway=E('input',{class:'cbi-input-text',value:cfg.gateway||'',placeholder:'192.0.2.1'});
-			const dnsList=Array.isArray(cfg.dns)?cfg.dns:String(cfg.dns||'1.1.1.1 8.8.8.8').split(/\s+/);
-			const dns1=E('input',{class:'cbi-input-text',value:dnsList[0]||'1.1.1.1'}), dns2=E('input',{class:'cbi-input-text',value:dnsList[1]||'8.8.8.8'}), dns3=E('input',{class:'cbi-input-text',value:dnsList[2]||'',placeholder:_t('opcional')});
+			// WAN-21: preservar peerdns=1 deixando DNS vazios com placeholder quando cfg.dns estiver ausente
+			const hasCustomDns = !!(cfg.dns && (Array.isArray(cfg.dns) ? cfg.dns.filter(Boolean).length : String(cfg.dns).trim())) && String(cfg.peerdns) !== '1';
+			const dnsList = hasCustomDns ? (Array.isArray(cfg.dns) ? cfg.dns : String(cfg.dns).trim().split(/\s+/)) : [];
+			const dns1=E('input',{class:'cbi-input-text',value:dnsList[0]||'',placeholder:_t('Automático (ISP) — ex: 1.1.1.1')}), dns2=E('input',{class:'cbi-input-text',value:dnsList[1]||'',placeholder:_t('Automático (ISP) — ex: 8.8.8.8')}), dns3=E('input',{class:'cbi-input-text',value:dnsList[2]||'',placeholder:_t('opcional')});
 			let clonedMac=cfg.macaddr||'';
 			if(!clonedMac && rawDev) {
 				for(let k in net) {
@@ -8203,7 +9911,8 @@ const networkMethods = {
 			}
 			const macaddr=E('input',{class:'cbi-input-text',value:clonedMac,placeholder:_t('vazio = MAC físico do roteador')});
 			const macClear=E('button',{class:'ex-feature-link',type:'button','click':function(){macaddr.value='';}},[_t('Usar MAC físico')]);
-			const modemIp=E('input',{class:'cbi-input-text',value:cfg.modem_ip||'',placeholder:_t('ex: 192.168.1.3 (opcional)')});
+			const modemIp=E('input',{class:'cbi-input-text',value:cfg.modem_ip||'',placeholder:_t('ex: 192.168.100.1 (opcional)')});
+			const modemIpHint=E('small',{class:'ex-muted'},['']);
 			const sqmMap=values((this.currentData||{}).sqm);
 			const wanSqmSec=(which==='wan'?'wan1':which);
 			const wanSqmCfg=sqmMap[wanSqmSec]||{};
@@ -8339,7 +10048,7 @@ const networkMethods = {
 					deleteProfileBtn.disabled = true;
 					deleteProfileBtn.textContent = _t('Excluindo…');
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['pppoe-profile-delete', found.id]).then(function(r){
-						if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao excluir perfil PPPoE'));
+						if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao excluir perfil PPPoE'));
 						let data = {}; try { data = JSON.parse(r.stdout || '{}'); } catch(e) {}
 						if (Array.isArray(data.profiles)) {
 							savedProfiles = data.profiles;
@@ -8538,7 +10247,7 @@ const networkMethods = {
 					'plan_dl=' + pDlKbps,
 					'plan_ul=' + pUlKbps
 				]).then(function(r){
-					if (r.code) throw new Error(r.stderr || _t('Falha ao salvar perfil'));
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao salvar perfil'));
 					let data = {}; try { data = JSON.parse(r.stdout || '{}'); } catch(e) {}
 					savedProfiles = data.profiles || [];
 					const newly = savedProfiles.find(function(item){ return item.name === profName; });
@@ -8608,10 +10317,13 @@ const networkMethods = {
 			const pppoeBlock=E('div',{class:'ex-wan-proto-block'},[
 				pppoeProfileBar,
 				field(_t('Usuário PPPoE'),username),
-				field(_t('Senha PPPoE'),passWrap,_t('Deixe vazio para manter/definir vazia conforme operadora'),'ex-wan-field-wide'),
-				field(_t('IP de Acesso ao Modem / ONU'),modemIp,_t('Opcional: permite abrir o painel web da ONU em Bridge (ex: 192.168.1.3 ou 192.168.51.2)'),'ex-wan-field-wide')
+				field(_t('Senha PPPoE'),passWrap,_t('Deixe vazio para manter/definir vazia conforme operadora'),'ex-wan-field-wide')
 			]);
 			const staticBlock=E('div',{class:'ex-wan-proto-block'},[field('IPv4',ipaddr),field(_t('Máscara'),netmask),field('Gateway',gateway)]);
+			const dsliteBlock=E('div',{class:'ex-wan-proto-block'},[
+				field(_t('Servidor AFTR (peeraddr)'),dslitePeeraddr,_t('Endereço IPv6 ou hostname AFTR informado pela operadora (opcional se automático via DHCPv6).')),
+				field(_t('Interface IPv6 (tunlink)'),dsliteTunlink,_t('Interface IPv6 portadora do túnel (padrão: wan6).'))
+			]);
 			const isNewWan = !!(preferredDevice && (!cfg.proto || cfg.proto === 'none'));
 			const isExistingWan = !isNewWan && !!(cfg.proto && cfg.proto !== 'none');
 			const optButton = isExistingWan ? E('div', { class: 'ex-wan-opt-wrap', style: 'grid-column: 1 / -1; margin-top: 6px; padding-top: 10px; border-top: 1px solid rgba(127,127,127,.15);' }, [
@@ -8626,12 +10338,34 @@ const networkMethods = {
 				}, [_t('⚡ Otimizar Velocidade e Desempenho desta WAN →')])
 			]) : null;
 			const swapInfoBox = E('div', { style: 'grid-column: 1 / -1; display: none;' }, []);
+			const updateWanMediaSummary = function() {
+				const hasVlan = (vlanPreset.value === 'custom' && !!vlanCustomInput.value.trim());
+				const curProtoVal = String(proto.value || 'dhcp').toLowerCase();
+				let effTunnel = 'none';
+				if (curProtoVal === 'dslite') effTunnel = 'dslite';
+				else if (curProtoVal === 'map') effTunnel = (String(cfg.type || '').toLowerCase() === 'map-t') ? 'mapt' : 'mape';
+				else if (ARK_TUNNEL_WAN_PROTO_RE.test(curProtoVal)) effTunnel = curProtoVal;
+				else effTunnel = arkDetectWanTunnel(which, net);
+				wanMediaSummary.textContent = arkWanAutoSummaryText(wanMedia.value, curProtoVal, hasVlan, effTunnel);
+				wanMediaSummary.style.color = (effTunnel !== 'none') ? '#fbbf24' : '';
+				const isDocsisOrStarlink = (wanMedia.value === 'docsis' || wanMedia.value === 'starlink_leo');
+				modemIp.placeholder = isDocsisOrStarlink ? _t('ex: 192.168.100.1 (opcional)') : _t('ex: 192.168.1.1 ou 192.168.100.1 (opcional)');
+				modemIpHint.textContent = isDocsisOrStarlink
+					? _t('Opcional: permite acessar o modem DOCSIS/Starlink em Bridge (ex: 192.168.100.1).')
+					: _t('Opcional: permite abrir o painel web do modem/ONU em Bridge sem trocar cabos.');
+			};
 			const sync=L.bind(function(){
 				const lanMode = (!isPrimary && role.value === 'lan') || (isPrimary && role.value === 'all_lan');
 				if (isPrimary) {
 					device.disabled = (role.value !== 'wan');
 				}
 				proto.disabled=lanMode;
+				wanMedia.disabled=lanMode;
+				dslitePeeraddr.disabled=lanMode;
+				dsliteTunlink.disabled=lanMode;
+				macaddr.disabled=lanMode;
+				macClear.disabled=lanMode;
+				modemIp.disabled=lanMode;
 				vlanPreset.disabled=lanMode;
 				vlanCustomInput.disabled=lanMode;
 				metricInput.disabled=lanMode;
@@ -8639,9 +10373,14 @@ const networkMethods = {
 				wanPlanUl.disabled=lanMode;
 				wanMarginCtrl.setDisabled(lanMode);
 				ipv6Input.disabled=lanMode;
+				if (!lanMode && proto.value === 'dslite' && !ipv6Input.checked) {
+					ipv6Input.checked = true;
+				}
 				if (lanMode) delegateInput.disabled = true; else updateDelegateState();
 				pppoeBlock.style.display=(!lanMode&&proto.value==='pppoe')?'contents':'none';
 				staticBlock.style.display=(!lanMode&&proto.value==='static')?'contents':'none';
+				dsliteBlock.style.display=(!lanMode&&proto.value==='dslite')?'contents':'none';
+				updateWanMediaSummary();
 				const optWrap = document.querySelector('.ex-wan-opt-wrap');
 				if (optWrap) optWrap.style.display = lanMode ? 'none' : 'block';
 
@@ -8684,22 +10423,25 @@ const networkMethods = {
 					swapInfoBox.style.display = 'none';
 				}
 			}, this);
-			role.addEventListener('change',sync);device.addEventListener('change',sync);proto.addEventListener('change',sync);sync();
+			role.addEventListener('change',sync);device.addEventListener('change',sync);proto.addEventListener('change',sync);wanMedia.addEventListener('change',updateWanMediaSummary);vlanPreset.addEventListener('change',updateWanMediaSummary);vlanCustomInput.addEventListener('input',updateWanMediaSummary);sync();
 			const modalTitle = isNewWan ? _t('Configurar %s como %s').replace('%s', chosenPortLabel).replace('%s', whichLabel) : _t('Editar %s (%s)').replace('%s', whichLabel).replace('%s', chosenPortLabel);
 			const gridChildren = [
 				field(_t('Função'),role),
 				field(_t('Porta física'),device, isPrimary ? _t('Qualquer porta livre pode assumir a WAN1; a porta anterior vira LAN.') : _t('Porta vinculada ao card selecionado')),
 				swapInfoBox,
-				field(_t('Tipo de conexão'),proto),
+				field(_t('Protocolo'),proto),
+				field(_t('Tipo de Internet (Acesso)'),wanMedia,wanMediaSummary),
+				dsliteBlock,
+				pppoeBlock,
+				staticBlock,
 				vlanField,
 				field(_t('Prioridade / Métrica (Peso)'),metricInput,_t('Menor número = maior prioridade (ex: WAN1=10, WAN2=20). Não pode haver WANs com o mesmo peso.')),
 				field(_t('Conectividade IPv6'),ipv6Switch,_t('Habilita requisição de endereço e rota IPv6 nesta conexão WAN.')),
 				field(_t('Distribuir IPv6 na LAN'),delegateSwitch,delegateHint),
-				pppoeBlock,
-				staticBlock,
 				field('DNS 1',dns1),
 				field('DNS 2',dns2),
 				field('DNS 3',dns3,_t('Opcional')),
+				field(_t('IP de Acesso ao Modem / ONU'),modemIp,modemIpHint),
 				field(_t('Clonar MAC da WAN'),E('div',{class:'ex-wan-mac-control'},[macaddr,macClear]),clonedMac?_t('MAC clonado atual. Apague para voltar ao físico.'):_t('Sem clone: usa o MAC físico da porta.'),'ex-wan-field-wide'),
 				field(_t('Velocidade Contratada — Download (Mbps)'),wanPlanDl,_t('Sincroniza automaticamente com o SQM desta WAN.')),
 				field(_t('Velocidade Contratada — Upload (Mbps)'),wanPlanUl,_t('Sincroniza automaticamente com o SQM desta WAN.')),
@@ -8787,7 +10529,9 @@ const networkMethods = {
 							return;
 						}
 						const dns = [dns1.value.trim(), dns2.value.trim(), dns3.value.trim()].filter(Boolean).join(' ');
-						const args = ['wan-save', 'iface=' + which, 'mode=' + role.value, 'device=' + device.value, 'proto=' + proto.value, 'metric=' + chosenMetric, 'ipv6=' + chosenIpv6, 'delegate=' + chosenDelegate, 'username=' + username.value, 'password=' + password.value, 'ipaddr=' + ipaddr.value, 'netmask=' + netmask.value, 'gateway=' + gateway.value, 'dns=' + dns, 'macaddr=' + macaddr.value.trim(), 'modem_ip=' + modemIp.value.trim(), 'vlan=' + chosenVlan, 'plan_dl=' + pDlKbps, 'plan_ul=' + pUlKbps, 'margin_mode=' + wanMarginCtrl.getMode()];
+						const chosenPeeraddr = (proto.value === 'dslite') ? dslitePeeraddr.value.trim() : '';
+						const chosenTunlink = (proto.value === 'dslite') ? (dsliteTunlink.value.trim() || (isPrimary ? 'wan6' : (which + '_6'))) : '';
+						const args = ['wan-save', 'iface=' + which, 'mode=' + role.value, 'device=' + device.value, 'proto=' + proto.value, 'ark_wan_media=' + wanMedia.value, 'peeraddr=' + chosenPeeraddr, 'tunlink=' + chosenTunlink, 'metric=' + chosenMetric, 'ipv6=' + chosenIpv6, 'delegate=' + chosenDelegate, 'username=' + username.value, 'password=' + password.value, 'ipaddr=' + ipaddr.value, 'netmask=' + netmask.value, 'gateway=' + gateway.value, 'dns=' + dns, 'macaddr=' + macaddr.value.trim(), 'modem_ip=' + modemIp.value.trim(), 'vlan=' + chosenVlan, 'plan_dl=' + pDlKbps, 'plan_ul=' + pUlKbps, 'margin_mode=' + wanMarginCtrl.getMode()];
 						return fs.exec('/usr/sbin/equipe-dashboard-control', args)
 							.then(checkControlResult)
 							.then(function(r) {
@@ -8834,7 +10578,7 @@ const networkMethods = {
 								]),
 								E('section', {}, [
 									E('h3', {}, [_t('Nova função')]),
-									E('p', {}, [E('strong', { style: 'color: #34d399;' }, [whichLabel + ' (' + (proto.value === 'pppoe' ? 'PPPoE' : (proto.value === 'static' ? _t('IP Estático') : _t('DHCP Automático'))) + ')'])])
+									E('p', {}, [E('strong', { style: 'color: #34d399;' }, [whichLabel + ' (' + arkWanProtoLabel(proto.value) + ')'])])
 								]),
 								E('section', {}, [
 									E('h3', {}, [_t('Acesso local (LAN)')]),
@@ -8902,14 +10646,16 @@ const networkMethods = {
 			statusBadge.className = 'ex-pill standby';
 
 			const lines = linesSelect.value || '120';
-			return fs.exec('/usr/sbin/equipe-dashboard-control', ['pppoe-log', lines]).then(function(res) {
+			// WAN-17: filtrar pppoe-log por interface e detectar logs vazios mesmo com prefixo [Diagnostico ARK:]
+			const logArgs = iface ? ['pppoe-log', iface, lines] : ['pppoe-log', lines];
+			return fs.exec('/usr/sbin/equipe-dashboard-control', logArgs).then(function(res) {
 				refreshBtn.disabled = false;
 				refreshBtn.textContent = _t('🔄 Atualizar');
 				rawLogText = (res.stdout || '').trim();
 
-				if (!rawLogText || rawLogText.indexOf('(Nenhum evento') === 0 || /^\((No PPPoE event|Ning[uú]n evento)/i.test(rawLogText)) {
+				if (!rawLogText || rawLogText.indexOf('(Nenhum evento') !== -1 || /\((No PPPoE event|Ning[uú]n evento)/i.test(rawLogText)) {
 					logContainer.innerHTML = '';
-					const isCleanActive = !!(rawLogText && (rawLogText.indexOf('ativa e estável') !== -1 || /active and stable|activa y estable/i.test(rawLogText)));
+					const isCleanActive = !!(rawLogText && (rawLogText.indexOf('SESSION_UP') !== -1 || rawLogText.indexOf('ativa e estável') !== -1 || /active and stable|activa y estable/i.test(rawLogText)));
 					if (isCleanActive) {
 						statusBadge.textContent = _t('● Conectado & Estável (0 erros)');
 						statusBadge.className = 'ex-pill online';
@@ -8930,12 +10676,15 @@ const networkMethods = {
 				}
 
 				const recentLines = rawLogText.split('\n').slice(-5).join(' ');
-				if (/local\s+IP address|CHAP authentication succeeded/i.test(recentLines)) {
+				if (/local\s+IP address|CHAP authentication succeeded|SESSION_UP/i.test(recentLines)) {
 					statusBadge.textContent = _t('● Autenticado & Conectado');
 					statusBadge.className = 'ex-pill online';
-				} else if (/Modem hangup|Connection terminated|Timeout waiting|failed/i.test(recentLines)) {
+				} else if (/Modem hangup|Connection terminated|Timeout waiting|failed|AUTH_FAILED|PADO_TIMEOUT/i.test(recentLines)) {
 					statusBadge.textContent = _t('▲ Desconectado / Reconectando');
 					statusBadge.className = 'ex-pill offline';
+				} else if (/Diagnostico ARK:\s*UNKNOWN/i.test(rawLogText)) {
+					statusBadge.textContent = _t('Sem eventos recentes');
+					statusBadge.className = 'ex-pill standby';
 				} else {
 					statusBadge.textContent = _t('● Ativo');
 					statusBadge.className = 'ex-pill online';
@@ -8971,7 +10720,7 @@ const networkMethods = {
 				statusBadge.textContent = _t('Erro');
 				statusBadge.className = 'ex-pill offline';
 				logContainer.innerHTML = '';
-				logContainer.appendChild(E('span', { style: 'color:#f87171;' }, [_t('Erro ao consultar logs: %s').replace('%s', err.message || err)]));
+				logContainer.appendChild(E('span', { style: 'color:#f87171;' }, [_t('Erro ao consultar logs: %s').replace('%s', _t(err.message || err))]));
 			});
 		}, this);
 
@@ -9155,7 +10904,7 @@ const networkMethods = {
 				});
 
 				const allPresetPromises = PING_TARGET_PRESETS.map(function(preset) {
-					if (preset.id === 'custom' && !customVal) {
+					if (preset.id === 'custom' && (!customVal || !/^[a-zA-Z0-9][a-zA-Z0-9.:_-]{0,63}$/.test(customVal))) {
 						return Promise.resolve({ presetId: preset.id, skip: true });
 					}
 					const wanPromises = activeWans.map(function(w) {
@@ -9163,10 +10912,13 @@ const networkMethods = {
 						const cfg = ((values((this.currentData||{}).networkConfig))[w.iface]) || {};
 						const logicalDev = live ? (live.l3_device || live.device || cfg.device || w.iface) : w.iface;
 						const targetHost = resolvePingTarget(preset.id, customVal, live, cfg);
-						const isV6 = targetHost && targetHost.indexOf(':') !== -1;
+						if (!targetHost || !/^[a-zA-Z0-9][a-zA-Z0-9.:_-]{0,63}$/.test(targetHost)) {
+							return Promise.resolve({ wan: w.label, ping: null });
+						}
+						const isV6 = targetHost.indexOf(':') !== -1;
 						const ip = (live && live['ipv4-address'] && live['ipv4-address'][0] && live['ipv4-address'][0].address) || '';
 						const bindTarget = isV6 ? logicalDev : (ip || logicalDev);
-						return safe(fs.exec('/bin/ping', ['-c', '1', '-W', '2', '-I', bindTarget, targetHost]), {}).then(function(res) {
+						return safe(fs.exec('/bin/ping', ['-c', '1', '-W', '2', '-I', bindTarget, '--', targetHost]), {}).then(function(res) {
 							return { wan: w.label, ping: parsePing(res) };
 						});
 					}, this);
@@ -9262,7 +11014,7 @@ const networkMethods = {
 					testBtn.disabled = false;
 					testBtn.textContent = _t('⚡ Testar Todas as Rotas');
 					const lt = document.getElementById('ex-ping-live-text');
-					if (lt) lt.textContent = _t('Erro ao executar teste comparativo: %s').replace('%s', e.message || e);
+					if (lt) lt.textContent = _t('Erro ao executar teste comparativo: %s').replace('%s', _t(e.message || e));
 				});
 			}, this)
 		}, [ _t('⚡ Testar Todas as Rotas') ]);
@@ -9278,8 +11030,8 @@ const networkMethods = {
 						ui.addNotification(null, E('p', {}, [_t('Informe um IP ou domínio válido para o servidor personalizado.')]), 'warning');
 						return;
 					}
-					if (!/^[a-zA-Z0-9.:_-]+$/.test(customVal)) {
-						ui.addNotification(null, E('p', {}, [_t('O endereço inserido contém caracteres inválidos.')]), 'warning');
+					if (!/^[a-zA-Z0-9][a-zA-Z0-9.:_-]{0,63}$/.test(customVal)) {
+						ui.addNotification(null, E('p', {}, [_t('O endereço inserido contém caracteres inválidos ou começa com hífen.')]), 'warning');
 						return;
 					}
 				}
@@ -9291,7 +11043,7 @@ const networkMethods = {
 
 				return fs.exec('/usr/sbin/equipe-dashboard-control', ['ping-target-set', selectedTarget, customVal]).then(L.bind(function(res) {
 					if (!res || res.code !== 0) {
-						throw new Error((res && ((res.stderr || '').trim() || (res.stdout || '').trim())) || _t('Falha ao salvar servidor de latência'));
+						throw new Error((res && ((res.stderr || '').trim() || (res.stdout || '').trim())) ? _t((res.stderr || '').trim() || (res.stdout || '').trim()) : _t('Falha ao salvar servidor de latência'));
 					}
 					if (this.currentData) {
 						if (!this.currentData.equipeDashboardConfig) this.currentData.equipeDashboardConfig = { values: {} };
@@ -9347,11 +11099,11 @@ const networkMethods = {
 // ARK Router: Network Modals (WAN Optimizations, LAN, IPv6 & Multi-WAN Rules)
 const networkModalsMethods = {
 	showWanOptimizationsModal: function(iface) {
-		iface = (/^wan([0-9]+)?$/.test(String(iface || '')) && String(iface).toLowerCase() !== 'wan6') ? String(iface) : 'wan';
+		iface = (/^(?:wan|wwan)([0-9]+)?$/.test(String(iface || '')) && String(iface).toLowerCase() !== 'wan6') ? String(iface) : 'wan';
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wan-optimize-status', 'iface=' + iface]).then(L.bind(function(r) {
 			let opt = {};
 			try { opt = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			if (!opt.iface) throw new Error(r.stderr || _t('A WAN selecionada não foi encontrada'));
+			if (!opt.iface) throw new Error(r.stderr ? _t(r.stderr) : _t('A WAN selecionada não foi encontrada'));
 			let selectedPreset = opt.saved_profile || 'auto';
 			let tcpTurbo = !!opt.tcp_turbo;
 			let flowOffload = !!opt.flow_offloading;
@@ -9376,27 +11128,29 @@ const networkModalsMethods = {
 			const presets = [
 				{
 					id: 'auto',
-					label: _t('✨ Modo Automático'),
+					label: _t('Modo Automático'),
 					tag: _t('RECOMENDADO (1 CLIQUE)'),
 					desc: _t('O sistema identifica seu tipo de conexão e calibra automaticamente para máxima estabilidade e menor ping sem risco de erro.')
 				},
 				{
 					id: 'dhcp_cable',
-					label: _t('🌐 Modem da Operadora (DHCP)'),
-					tag: _t('CABO / MODEM'),
-					desc: _t('Para quem conecta o cabo de rede direto no roteador da Claro, Vivo, Oi ou provedor local (já configurado).')
+					label: _t('Cabo Coaxial / Modem (DOCSIS / DHCP)'),
+					tag: _t('CABO DOCSIS'),
+					desc: _t('Para Cabo Coaxial DOCSIS (Claro/NET, Xfinity, Vodafone) ou modem da operadora via DHCP (enquadramento 18B / MPU 64).'),
+					ll: 'docsis_18',
+					jumbo: false
 				},
 				{
 					id: 'xpon_bridge',
-					label: _t('⚡ Fibra Ótica Direta (PPPoE)'),
+					label: _t('Fibra Óptica Direta (FTTH PPPoE)'),
 					tag: _t('FIBRA PPPoE'),
-					desc: _t('Para conexões onde o usuário e a senha de fibra são autenticados diretamente neste roteador.'),
+					desc: _t('Para conexões de fibra FTTH/GPON onde o usuário e a senha são autenticados diretamente neste roteador (44B / MPU 84).'),
 					ll: 'vdsl_44',
 					jumbo: false
 				},
 				{
 					id: 'xpon_vlan',
-					label: _t('🏷️ Fibra com VLAN da Operadora'),
+					label: _t('Fibra com VLAN da Operadora'),
 					tag: _t('FIBRA VLAN'),
 					desc: _t('Para planos de fibra ótica onde a operadora exige configuração de ID de VLAN na conexão.'),
 					ll: 'vlan_34',
@@ -9404,41 +11158,55 @@ const networkModalsMethods = {
 				},
 				{
 					id: 'mobile_starlink',
-					label: _t('📡 Satélite (Starlink) ou 4G/5G'),
+					label: _t('Satélite (Starlink) ou 4G/5G FWA'),
 					tag: _t('SEM FIO / MÓVEL'),
-					desc: _t('Para antenas Starlink, roteadores 4G/5G ou modems celulares com latência dinâmica.')
+					desc: _t('Para antenas Starlink, roteadores 4G/5G FWA ou modems celulares com latência dinâmica (18B / rtt 150ms).'),
+					ll: 'docsis_18',
+					jumbo: false
 				},
 				{
 					id: 'dedicated_static',
-					label: _t('🏢 IP Fixo / Link Corporativo'),
+					label: _t('IP Fixo / Ethernet Direta'),
 					tag: _t('IP ESTÁTICO'),
-					desc: _t('Para conexões com endereço de IP estático fixo fornecido pela operadora.')
+					desc: _t('Para conexões Ethernet dedicadas ou com endereço IP estático fornecido pela operadora (38B / MPU 84).'),
+					ll: 'ftth_38',
+					jumbo: false
 				}
 			];
 			const profileById = function(id) { return presets.find(function(p) { return p.id === id; }) || presets[0]; };
 			const effectiveProfile = function() { return selectedPreset === 'auto' ? profileById(opt.detected_profile) : profileById(selectedPreset); };
 
 			const chips = [
-				{ id: 'none', label: _t('⚪ Padrão / DHCP (0B)') },
-				{ id: 'pppoe_28', label: _t('⚡ Fibra PPPoE (28B)') },
-				{ id: 'vlan_34', label: _t('🏷️ Fibra c/ VLAN (34B)') },
-				{ id: 'vdsl_44', label: _t('⚡ Fibra GPON (44B)') }
+				{ id: 'none', label: _t('Sem overhead (0B)') },
+				{ id: 'docsis_18', label: _t('18B (DOCSIS)') },
+				{ id: 'ptm_30', label: _t('30B (VDSL2 PTM)') },
+				{ id: 'ptm_34', label: _t('34B (VDSL2 PTM + VLAN)') },
+				{ id: 'vlan_34', label: _t('34B (Fibra VLAN)') },
+				{ id: 'ftth_38', label: _t('38B (Fibra FTTH IPoE)') },
+				{ id: 'vdsl_44', label: _t('44B (Fibra FTTH PPPoE)') },
+				{ id: 'ftth_48', label: _t('48B (Fibra PPPoE + VLAN)') },
+				{ id: 'ftth_52', label: _t('52B (Fibra PPPoE + QinQ)') },
+				{ id: 'atm', label: _t('44B (ADSL ATM)') }
 			];
 
 			const presetBtns = [];
 			const chipBtns = [];
 
 			let mtuMode = opt.mtu_mode || (opt.baby_jumbo ? 'auto' : (Number(opt.manual_mtu) > 0 ? 'manual' : 'auto'));
-			let manualMtu = Number(opt.manual_mtu || opt.l3_mtu || (opt.proto === 'pppoe' ? 1492 : 1500));
-			if (manualMtu < 1280 || manualMtu > 2000) manualMtu = (opt.proto === 'pppoe' ? 1492 : 1500);
+			let mtuModeTouched = false;
+			let babyJumboTouched = false;
+			const isFullConeBlocked = (opt.ppe_blocked_reason === 'fullcone_nat');
+			let manualMtu = Number(opt.manual_mtu || opt.l3_mtu || (opt.proto === 'pppoe' ? 1492 : (opt.proto === 'dslite' ? 1460 : 1500)));
+			if (manualMtu < 1280 || manualMtu > 2000) manualMtu = (opt.proto === 'pppoe' ? 1492 : (opt.proto === 'dslite' ? 1460 : 1500));
 
 			const mtuChips = [
-				{ val: 1492, label: _t('⚡ 1492 (Fibra PPPoE)') },
-				{ val: 1500, label: _t('🌐 1500 (Ethernet Padrão)') },
-				{ val: 1460, label: _t('🔌 1460 (Túneis / 6in4)') },
-				{ val: 1420, label: _t('📡 1420 (VPN / 4G / 5G)') },
-				{ val: 1380, label: _t('🛰️ 1380 (Starlink)') },
-				{ val: 2000, label: _t('🚀 2000 (Mini Jumbo)') }
+				{ val: 1500, label: _t('1500 (Ethernet / DOCSIS / Starlink)') },
+				{ val: 1492, label: _t('1492 (PPPoE)') },
+				{ val: 1480, label: _t('1480 (6in4 / MAP-T / 464XLAT)') },
+				{ val: 1460, label: _t('1460 (DS-Lite / MAP-E)') },
+				{ val: 1420, label: _t('1420 (WireGuard)') },
+				{ val: 1380, label: _t('1380 (WireGuard + DS-Lite / 5G)') },
+				{ val: 2000, label: _t('2000 (Mini Jumbo)') }
 			];
 			const mtuChipBtns = [];
 
@@ -9446,14 +11214,14 @@ const networkModalsMethods = {
 				type: 'button',
 				class: 'btn cbi-button',
 				style: 'font-weight:700;font-size:12px;padding:6px 14px;border-radius:8px;',
-				click: function() { mtuMode = 'auto'; babyJumbo = true; updateUI(); }
+				click: function() { mtuMode = 'auto'; mtuModeTouched = true; babyJumboTouched = false; updateUI(); }
 			}, [_t('✨ Automático Inteligente (Fast PMTUD)')]);
 
 			const mtuModeManualBtn = E('button', {
 				type: 'button',
 				class: 'btn cbi-button',
 				style: 'font-weight:700;font-size:12px;padding:6px 14px;border-radius:8px;',
-				click: function() { mtuMode = 'manual'; updateUI(); }
+				click: function() { mtuMode = 'manual'; mtuModeTouched = true; updateUI(); }
 			}, [_t('✍️ Modo Manual / Personalizado')]);
 
 			const mtuAutoContainer = E('div', { style: 'margin-top:10px;' });
@@ -9485,13 +11253,14 @@ const networkModalsMethods = {
 			};
 
 			mtuManualInput.addEventListener('input', function() {
-				let val = parseInt(mtuManualInput.value, 10);
-				if (!isNaN(val)) {
-					if (val >= 1280 && val <= 2000) {
-						manualMtu = val;
-						mtuChipBtns.forEach(function(item) { item.btn.classList.toggle('active', item.val === manualMtu); });
-					}
+				const val = parseInt(mtuManualInput.value, 10);
+				if (!isNaN(val) && val >= 1280 && val <= 2000) {
+					manualMtu = val;
+					mtuManualInput.style.borderColor = '';
+					mtuChipBtns.forEach(function(item) { item.btn.classList.toggle('active', item.val === manualMtu); });
 					updateMtuCascadeHint();
+				} else {
+					mtuManualInput.style.borderColor = '#ef4444';
 				}
 			});
 
@@ -9545,7 +11314,7 @@ const networkModalsMethods = {
 					probeBtn.textContent = _t('🔍 Testar MTU da Rota Agora (PMTUD)');
 					while (probeStatus.firstChild) probeStatus.removeChild(probeStatus.firstChild);
 					probeStatus.appendChild(E('small', { class: 'ex-opt-requirement warning', style: 'display:block;' }, [
-						_t('⚠️ Falha na sondagem: %s').replace('%s', err.message || _t('Sem resposta do alvo'))
+						_t('⚠️ Falha na sondagem: %s').replace('%s', err.message ? _t(err.message) : _t('Sem resposta do alvo'))
 					]));
 				});
 			});
@@ -9628,6 +11397,7 @@ const networkModalsMethods = {
 				sqmDependency.className = 'ex-opt-sqm-dependency' + (sqmActive ? ' active' : (!sqmInstalled ? ' missing' : ' warning'));
 				while (sqmDependency.firstChild) sqmDependency.removeChild(sqmDependency.firstChild);
 				if (!required) {
+					if (!sqmActive) enableSqmInput.checked = false;
 					if (saveButton) saveButton.textContent = _t('💾 Salvar e Aplicar Otimizações');
 					return;
 				}
@@ -9637,11 +11407,12 @@ const networkModalsMethods = {
 				} else if (sqmInstalled) {
 					sqmDependency.appendChild(E('div', {}, [E('strong', {}, [_t('💡 Este perfil utiliza SQM / CAKE')]), E('p', {}, [_t('A fila será ativada somente para %s. As outras WANs não serão modificadas.').replace('%s', opt.label)])]));
 					sqmDependency.appendChild(E('label', { class: 'ex-opt-sqm-enable' }, [enableSqmInput, E('span', {}, [_t('Ativar CAKE em %s').replace('%s', opt.label)]) ]));
-					if (saveButton) saveButton.textContent = enableSqmInput.checked ? _t('Ativar CAKE e Salvar') : _t('Salvar Otimizações');
+					if (saveButton) saveButton.textContent = enableSqmInput.checked ? _t('Ativar CAKE e Salvar') : _t('💾 Salvar e Aplicar Otimizações');
 				} else {
-					sqmDependency.appendChild(E('div', {}, [E('strong', {}, [_t('⚠️ SQM / CAKE ainda não está instalado')]), E('p', {}, [_t('Instale o módulo para ativar controle de filas e prioridades de tráfego.')])]));
+					enableSqmInput.checked = false;
+					sqmDependency.appendChild(E('div', {}, [E('strong', {}, [_t('⚠️ SQM / CAKE ainda não está instalado')]), E('p', {}, [_t('Instale o módulo para ativar controle de filas e prioridades de tráfego. Demais otimizações podem ser salvas normalmente.')])]));
 					sqmDependency.appendChild(E('button', { type: 'button', class: 'ex-mini-button', click: function() { self.installFeature('sqm'); } }, [_t('Instalar SQM / CAKE')]));
-					if (saveButton) saveButton.textContent = _t('Instalar SQM para continuar');
+					if (saveButton) saveButton.textContent = _t('💾 Salvar e Aplicar Otimizações');
 				}
 			};
 
@@ -9663,7 +11434,11 @@ const networkModalsMethods = {
 				updateMtuCascadeHint();
 				irqInput.checked = !isSingleCore && (irqBalance || isNativeHwIrq);
 				irqInput.disabled = isSingleCore || isNativeHwIrq || !opt.irqbalance_installed;
-				flowInput.disabled = false;
+				flowInput.disabled = isFullConeBlocked;
+				if (isFullConeBlocked) {
+					flowOffload = false;
+					flowInput.checked = false;
+				}
 				igmpInput.checked = igmpSnooping;
 				if (igmpSnooping) {
 					igmpNotice.style.display = 'block';
@@ -9709,14 +11484,24 @@ const networkModalsMethods = {
 					flowOffload = false;
 					flowInput.checked = false;
 				}
-				if (flowOffload) {
+				if (isFullConeBlocked) {
+					flowNotice.style.display = 'block';
+					flowNotice.className = 'ex-opt-requirement warning';
+					flowNotice.textContent = _t('🛡️ Desativado: Full Cone NAT ativo. Flow Offloading permanece bloqueado para evitar conflito com o mapeamento Full Cone.');
+				} else if (flowOffload) {
 					flowNotice.style.display = 'block';
 					flowNotice.className = 'ex-opt-requirement ready';
-					flowNotice.textContent = _t('✓ Pronto e ativo: tráfego acelerado no kernel com menor uso de CPU. SQM/CAKE mantido desligado para evitar conflitos.');
+					flowNotice.textContent = (opt.tunnel_type && opt.tunnel_type !== 'none')
+						? _t('PPE desativado automaticamente para compatibilidade com túnel')
+						: _t('✓ Pronto e ativo: tráfego acelerado no kernel com menor uso de CPU. SQM/CAKE mantido desligado para evitar conflitos.');
 				} else if (isSqmConfigured) {
 					flowNotice.style.display = 'block';
 					flowNotice.className = 'ex-opt-requirement warning';
 					flowNotice.textContent = _t('🛡️ Desativado: SQM / CAKE ativo. Fastpath desabilitado para não desviar pacotes da fila anti-bufferbloat.');
+				} else if (opt.tunnel_type && opt.tunnel_type !== 'none') {
+					flowNotice.style.display = 'block';
+					flowNotice.className = 'ex-opt-requirement warning';
+					flowNotice.textContent = _t('PPE desativado automaticamente para compatibilidade com túnel');
 				} else {
 					flowNotice.style.display = 'none';
 				}
@@ -9730,14 +11515,12 @@ const networkModalsMethods = {
 				const p = presets.find(function(x) { return x.id === presetId; });
 				const effective = presetId === 'auto' ? profileById(opt.detected_profile) : p;
 				if (effective && presetId !== 'custom') {
-					linklayerProfile = effective.ll || 'none';
-					if (!isInit) {
-						babyJumbo = !!effective.jumbo;
+					if (!(isInit && opt.linklayer_profile && opt.linklayer_profile !== 'none')) {
+						linklayerProfile = sqmInstalled ? (effective.ll || 'docsis_18') : 'none';
 					}
-					if (linklayerProfile !== 'none') {
-						if (!flowOffload && (sqmActive || sqmInstalled)) {
-							enableSqmInput.checked = true;
-						}
+					// WAN-02/WAN-06: preset nunca desliga Baby Jumbo existente nem liga SQM oculto
+					if (linklayerProfile !== 'none' && !flowOffload && sqmActive) {
+						enableSqmInput.checked = true;
 					}
 				}
 				updateUI();
@@ -9774,7 +11557,9 @@ const networkModalsMethods = {
 						if (c.id !== 'none') {
 							flowOffload = false;
 							flowInput.checked = false;
-							enableSqmInput.checked = true;
+							if (sqmInstalled) enableSqmInput.checked = true;
+						} else {
+							enableSqmInput.checked = false;
 						}
 						updateUI();
 					}
@@ -9792,7 +11577,7 @@ const networkModalsMethods = {
 				updateSqmDependency();
 				updateUI();
 			});
-			jumboInput.addEventListener('change', function() { babyJumbo = jumboInput.checked; updateUI(); });
+			jumboInput.addEventListener('change', function() { babyJumbo = jumboInput.checked; babyJumboTouched = true; updateUI(); });
 			irqInput.addEventListener('change', function() { irqBalance = irqInput.checked; updateUI(); });
 			enableSqmInput.addEventListener('change', function() {
 				if (enableSqmInput.checked) {
@@ -9804,9 +11589,11 @@ const networkModalsMethods = {
 			});
 			applyPreset(selectedPreset, true);
 
-			const protoHuman = { dhcp: _t('Modem da Operadora (DHCP)'), pppoe: _t('Fibra Ótica Direta (PPPoE)'), static: _t('IP Fixo Estático') };
+			const protoText = arkWanProtoLabel(opt.proto);
 			const speedText = Number(opt.link_speed_mbps || 0) > 0 ? (Number(opt.link_speed_mbps) + ' Mbps' + (opt.duplex ? ' • ' + opt.duplex : '')) : _t('velocidade física não informada');
 			const detected = profileById(opt.detected_profile);
+			const wanMediaText = (opt.ark_wan_media && opt.ark_wan_media !== 'auto') ? (' • ' + arkWanMediaLabel(opt.ark_wan_media)) : '';
+			const tunnelNoticeText = (opt.tunnel_type && opt.tunnel_type !== 'none') ? (' • ' + _t('Túnel %s (PPE off)').replace('%s', String(opt.tunnel_type).toUpperCase())) : '';
 
 			const content = [
 				E('div', { class: 'alert-message info', style: 'display:block;margin-bottom:14px;font-size:13px;line-height:1.45;' }, [
@@ -9822,8 +11609,8 @@ const networkModalsMethods = {
 				E('div', { class: 'ex-opt-detected', style: 'display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-radius:12px;margin-bottom:14px;gap:12px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.25);' }, [
 					E('div', {}, [
 						E('span', { class: 'ex-kicker', style: 'display:block;font-size:11px;font-weight:700;color:var(--ex-primary-safe);margin-bottom:2px;' }, [_t('SUA CONEXÃO ATUAL')]),
-						E('strong', { style: 'display:block;font-size:14.5px;margin-bottom:2px;' }, [_t('%s na porta %s').replace('%s', protoHuman[opt.proto] || String(opt.proto || '').toUpperCase()).replace('%s', opt.wan_dev || opt.label)]),
-						E('small', { class: 'ex-muted', style: 'display:block;' }, [_t('Velocidade da porta: %s').replace('%s', speedText) + (opt.starlink ? ' • ' + _t('Link Starlink Detectado') : '') + ' • ' + _t('Status: Conectado e operando')])
+						E('strong', { style: 'display:block;font-size:14.5px;margin-bottom:2px;' }, [_t('%s na porta %s').replace('%s', protoText).replace('%s', opt.shape_dev || opt.wan_dev || opt.label)]),
+						E('small', { class: 'ex-muted', style: 'display:block;' }, [_t('Velocidade da porta: %s').replace('%s', speedText) + wanMediaText + tunnelNoticeText + (opt.starlink ? ' • ' + _t('Link Starlink Detectado') : '') + ' • ' + _t('Status: Conectado e operando')])
 					]),
 					E('span', { class: 'ex-pill online', style: 'font-weight:700;padding:6px 12px;font-size:12px;' }, [_t('✅ Perfil Ideal: %s').replace('%s', detected.label.replace(/^[^A-Za-zÀ-ÿ]+/, '').trim())])
 				]),
@@ -9895,14 +11682,34 @@ const networkModalsMethods = {
 					(saveButton = E('button', { class: 'btn cbi-button cbi-button-positive', click: L.bind(function(ev) {
 						const btn = ev.currentTarget;
 						const isSatNode = isSatelliteOrAp(this.currentData);
-						const requiresSqm = linklayerProfile !== 'none' && !flowOffload;
-						if (requiresSqm && !sqmInstalled) {
+						const isSqmOn = !isSatNode && !flowOffload && !!(enableSqmInput && enableSqmInput.checked);
+						if (isSqmOn && !sqmInstalled) {
 							this.installFeature('sqm');
 							return;
 						}
-						const isSqmOn = !isSatNode && !flowOffload && (requiresSqm || (sqmActive && enableSqmInput.checked) || enableSqmInput.checked);
-						const activateSqm = !isSatNode && requiresSqm && !sqmActive && enableSqmInput.checked;
-						const effectiveFlowOffload = (!isSqmOn && flowOffload);
+						if (mtuMode === 'manual') {
+							const rawManual = parseInt(mtuManualInput.value, 10);
+							if (isNaN(rawManual) || rawManual < 1280 || rawManual > 2000) {
+								mtuManualInput.style.borderColor = '#ef4444';
+								mtuManualInput.focus();
+								ui.addNotification(null, E('p', {}, [_t('MTU manual inválido. Informe um valor entre 1280 e 2000 bytes.')]), 'warning');
+								return;
+							}
+							manualMtu = rawManual;
+						}
+						const activateSqm = isSqmOn && !sqmActive;
+						const effectiveFlowOffload = (!isSqmOn && !isFullConeBlocked && flowOffload);
+						if (activateSqm) {
+							const netMap = values((this.currentData || {}).networkConfig);
+							const wNetCfg = (netMap && netMap[opt.iface]) || {};
+							const hasRates = Number(opt.sqm_download || 0) > 0 || Number(opt.sqm_upload || 0) > 0 || Number(wNetCfg.ark_plan_dl_kbps || 0) > 0 || Number(wNetCfg.ark_plan_ul_kbps || 0) > 0;
+							if (!hasRates) {
+								ui.addNotification(null, E('p', {}, [_t('Informe primeiro a velocidade do seu plano (Download e Upload) para ativar o SQM com segurança.')]), 'warning');
+								closeModal();
+								this.editSqmLimits(null, null, opt.iface);
+								return;
+							}
+						}
 
 						btn.disabled = true;
 						btn.textContent = activateSqm ? _t('Ativando CAKE e aplicando…') : _t('Aplicando otimizações…');
@@ -9912,17 +11719,31 @@ const networkModalsMethods = {
 							'preset=' + selectedPreset,
 							'tcp_turbo=' + (tcpTurbo ? '1' : '0'),
 							'flow_offload=' + (effectiveFlowOffload ? '1' : '0'),
-							'linklayer_profile=' + (effectiveFlowOffload ? 'none' : linklayerProfile),
-							'baby_jumbo=' + (babyJumbo ? '1' : '0'),
-							'mtu_mode=' + mtuMode,
-							'manual_mtu=' + manualMtu,
 							'enable_sqm=' + (isSqmOn ? '1' : '0'),
 							'irqbalance=' + (irqBalance ? '1' : '0'),
 							'igmp_snooping=' + (igmpSnooping ? '1' : '0')
 						];
+						// WAN-02: enviar baby_jumbo/mtu_mode apenas quando explicito ou manual (nao mata PMTUD nem Baby Jumbo)
+						if (mtuMode === 'manual') {
+							args.push('mtu_mode=manual', 'manual_mtu=' + manualMtu);
+						} else if (babyJumboTouched) {
+							args.push('mtu_mode=auto', 'baby_jumbo=' + (babyJumbo ? '1' : '0'));
+						} else if (mtuModeTouched) {
+							args.push('mtu_mode=auto', 'baby_jumbo=probe');
+						}
+						if (!effectiveFlowOffload) {
+							if (sqmInstalled && linklayerProfile) {
+								args.push('linklayer_profile=' + linklayerProfile);
+							}
+						}
 						return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(L.bind(function(res) {
-							if (res.code) throw new Error(res.stderr || _t('Falha ao aplicar otimizações'));
-							this.triggerImmediateRefresh(activateSqm ? _t('SQM / CAKE ativado e otimizações aplicadas com sucesso!') : _t('Otimizações de internet aplicadas com sucesso!'), 'info');
+							if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao aplicar otimizações'));
+							const fcWarn = /Full Cone/i.test(res.stderr || '');
+							if (fcWarn) {
+								this.triggerImmediateRefresh(_t('Otimizações salvas, mas Flow Offloading permaneceu desligado por conflito com Full Cone NAT.'), 'warning');
+							} else {
+								this.triggerImmediateRefresh(activateSqm ? _t('SQM / CAKE ativado e otimizações aplicadas com sucesso!') : _t('Otimizações de internet aplicadas com sucesso!'), 'info');
+							}
 						}, this)).catch(function(err) {
 							btn.disabled = false;
 							btn.textContent = _t('Salvar e Aplicar Otimizações');
@@ -9934,9 +11755,9 @@ const networkModalsMethods = {
 			];
 			updateSqmDependency();
 
-			ui.showModal(_t('Otimização de Conexão — %s (%s)').replace('%s', opt.label).replace('%s', protoHuman[opt.proto] || String(opt.proto || '').toUpperCase()), content);
+			ui.showModal(_t('Otimização de Conexão — %s (%s)').replace('%s', opt.label).replace('%s', protoText), content);
 		}, this)).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [_t('Falha ao carregar estado: %s').replace('%s', e.message)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Falha ao carregar estado: %s').replace('%s', _t(e.message))]), 'danger');
 		});
 	},
 	editLan: function(){
@@ -10124,13 +11945,13 @@ const networkModalsMethods = {
 				field(_t('DNS enviado 3'),dns3,_t('Opcional. Apague os três para não enviar DNS fixo.'))
 			]),
 			E('p',{class:'ex-muted'},[_t('Exemplo: roteador 192.168.25.1 sugere automaticamente DHCP 192.168.25.10 até 192.168.25.254. Depois você pode ajustar só o final. O DHCP não pode incluir o IP do roteador. DNS preenchido será enviado aos aparelhos via DHCP.')]),
-			E('div',{class:'ex-cleanup-entry',style:'margin-top:14px;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.03);'},[
+			!isApMode ? E('div',{class:'ex-cleanup-entry',style:'margin-top:14px;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.03);'},[
 				E('div',{},[
 					E('strong',{},[_t('🌐 Conectividade IPv6 e Modo Cascata (NDP Relay)')]),
 					E('small',{class:'ex-muted'},[_t('Configure o protocolo IPv6 para esta rede local (Pilha Dupla Global, Seletivo por MAC, Cascata/NDP Relay ou IPv4 Puro).')])
 				]),
 				E('button',{class:'ex-mini-button btn-ipv6',style:'min-height:38px;padding:6px 14px;','click':L.bind(function(){closeModal();this.showIpv6Modal();},this)},[_t('🌐 Ajustes IPv6 / Relay')])
-			]),
+			]) : null,
 			E('div',{class:'right',style:'margin-top:16px;'},[
 				E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',
 				E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
@@ -10175,7 +11996,7 @@ const networkModalsMethods = {
 								if (btn) { btn.disabled = true; btn.textContent = _t('Aplicando agora…'); }
 								const args=['lan-save','mode='+next.mode,'router_ip='+next.routerIp,'netmask='+next.netmask,'start_ip='+next.startIp,'end_ip='+next.endIp,'dns='+next.dns.join(' '),'dhcp_enabled='+(next.dhcpEnabled?'1':'0'),'igmp_snooping='+(next.igmpSnooping?'1':'0')];
 								return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(function(r){
-									if(r.code)throw new Error(r.stderr||_t('Falha ao salvar LAN'));
+									if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar LAN'));
 									let out={};try{out=JSON.parse(r.stdout||'{}');}catch(e){}
 									ui.hideModal();
 									if((out.new_ip||next.routerIp)!==(out.old_ip||next.oldIp))redirectToRouter(out.new_ip||next.routerIp,_t('LAN salva. Tentando abrir o painel no novo IP %s…').replace('%s', out.new_ip||next.routerIp),1000);
@@ -10203,7 +12024,7 @@ const networkModalsMethods = {
 				const btn = ev && ev.currentTarget;
 				if (btn) { btn.disabled = true; btn.textContent = _t('Desativando IPv6…'); }
 				return fs.exec('/usr/sbin/equipe-dashboard-control',['ipv6-disable-full']).then(function(r){
-					if(r.code)throw new Error(r.stderr||_t('Falha ao desativar IPv6'));
+					if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao desativar IPv6'));
 					let out={};try{out=JSON.parse(r.stdout||'{}');}catch(e){}
 					ui.hideModal();
 					ui.addNotification(null,E('p',{},[_t('IPv6 desativado. Backup: %s').replace('%s', out.backup||'/tmp/ark-router-before-cleanup-*.tar.gz')]));
@@ -10219,6 +12040,18 @@ const networkModalsMethods = {
 
 	showIpv6Modal: function() {
 		const self = this;
+		if (isSatelliteOrAp(this.currentData) || (typeof isHubMode === 'function' && isHubMode(this.currentData))) {
+			ui.showModal(_t('Central de Conectividade IPv6'), [
+				E('div', { class: 'alert-message warning' }, [
+					E('p', { style: 'font-weight:600;margin-bottom:6px;' }, [_t('🛡️ Indisponível em Modo Ponto de Acesso / HUB')]),
+					E('p', {}, [_t('O gerenciamento de IPv6, SLAAC/DHCPv6 e NDP Relay é exclusivo do Roteador Principal (Gateway) para evitar conflitos de rede.')])
+				]),
+				E('div', { class: 'right', style: 'margin-top:14px;' }, [
+					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Entendido')])
+				])
+			]);
+			return;
+		}
 		ui.showModal(_t('Central de Conectividade IPv6'), [
 			E('p', { class: 'ex-muted' }, [_t('Consultando status de rede IPv6 do roteador…')])
 		]);
@@ -10305,7 +12138,7 @@ const networkModalsMethods = {
 								b.disabled = true;
 								b.textContent = _t('Aplicando…');
 								return fs.exec('/usr/sbin/equipe-dashboard-control', ['ipv6-mode-set', newMode]).then(function(res) {
-									if (res.code) throw new Error(res.stderr || _t('Falha ao aplicar modo IPv6'));
+									if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao aplicar modo IPv6'));
 									ui.hideModal();
 									ui.addNotification(null, E('p', {}, [_t('%s ativado com sucesso.').replace('%s', label)]));
 									window.setTimeout(function(){ window.location.reload(); }, 2200);
@@ -10431,7 +12264,7 @@ const networkModalsMethods = {
 					const desired = el.checked ? '1' : '0';
 					el.disabled = true;
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ipv6-relay-toggle', desired]).then(function(res) {
-						if (res.code) throw new Error(res.stderr || _t('Falha ao alternar NDP Relay'));
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alternar NDP Relay'));
 						ui.addNotification(null, E('p', {}, [desired === '1' ? _t('Modo NDP Relay ativado.') : _t('Modo Servidor odhcpd ativado.')]));
 						self.showIpv6Modal();
 					}).catch(function(e) {
@@ -10497,7 +12330,7 @@ const networkModalsMethods = {
 			]);
 		}).catch(function(e) {
 			ui.showModal(_t('Central de Conectividade IPv6'), [
-				E('p', { class: 'alert-message danger' }, [ _t('Falha ao consultar estado IPv6: %s').replace('%s', e.message) ]),
+				E('p', { class: 'alert-message danger' }, [ _t('Falha ao consultar estado IPv6: %s').replace('%s', _t(e.message)) ]),
 				E('div', { class: 'right' }, [
 					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')])
 				])
@@ -10523,8 +12356,10 @@ const networkModalsMethods = {
 		];
 
 		clients.forEach(function(c) {
-			const label = (c.hostname || c.name || _t('Dispositivo')) + ' (' + (c.ip || c.mac) + ')';
-			clientOptions.push(E('option', { value: c.ip }, [label]));
+			const ipStr = (c && c.ip) ? String(c.ip).trim() : '';
+			if (!/^([0-9]{1,3}\.){3}[0-9]{1,3}$/.test(ipStr)) return;
+			const label = (c.hostname || c.name || _t('Dispositivo')) + ' (' + ipStr + ')';
+			clientOptions.push(E('option', { value: ipStr }, [label]));
 		});
 
 		const deviceSelect = E('select', {
@@ -10575,9 +12410,9 @@ const networkModalsMethods = {
 			class: 'cbi-input-select',
 			style: 'width: 100%;'
 		}, [
-			E('option', { value: 'balanced' }, [_t('⚖️ Balancear pelas 2 Internets (Multi-WAN)')]),
-			E('option', { value: 'wan_only' }, [_t('🔵 Somente WAN1 (Claro)')]),
-			E('option', { value: 'wan2_only' }, [_t('🟣 Somente WAN2 (Link Telecom)')]),
+			E('option', { value: 'balanced' }, [_t('⚖️ Balancear pelas Internets (Multi-WAN)')]),
+			E('option', { value: 'wan_only' }, [_t('🔵 Somente WAN1 (Link Principal)')]),
+			E('option', { value: 'wan2_only' }, [_t('🟣 Somente WAN2 (Link Secundário)')]),
 			E('option', { value: 'wan_then_wan2' }, [_t('🛡️ WAN1 principal (Failover para WAN2)')]),
 			E('option', { value: 'wan2_then_wan' }, [_t('🛡️ WAN2 principal (Failover para WAN1)')])
 		]);
@@ -10672,7 +12507,7 @@ const networkModalsMethods = {
 							'port_end=' + pEnd,
 							'policy=' + policySelect.value
 						]).then(function(res) {
-							if (res.code) throw new Error(res.stderr || _t('Falha ao adicionar regra'));
+							if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao adicionar regra'));
 							ui.hideModal();
 							ui.addNotification(null, E('p', {}, [_t('Regra criada com sucesso!')]), 'info');
 							return self.fetchData().then(L.bind(self.update, self));
@@ -10704,7 +12539,7 @@ const networkModalsMethods = {
 						btn.disabled = true;
 						btn.textContent = _t('Excluindo…');
 						return fs.exec('/usr/sbin/equipe-dashboard-control', ['mwan-rule-delete', ruleId]).then(function(res) {
-							if (res.code) throw new Error(res.stderr || _t('Falha ao excluir regra'));
+							if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao excluir regra'));
 							ui.hideModal();
 							ui.addNotification(null, E('p', {}, [_t('Regra excluída com sucesso!')]), 'info');
 							return self.fetchData().then(L.bind(self.update, self));
@@ -10719,15 +12554,21 @@ const networkModalsMethods = {
 		]);
 	},
 
-	toggleMwanRule: function(ruleId, isChecked) {
+	toggleMwanRule: function(ruleId, isChecked, chkEl) {
 		const self = this;
+		if (chkEl) chkEl.disabled = true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['mwan-rule-toggle', ruleId, isChecked ? '1' : '0']).then(function(res) {
-			if (res.code) throw new Error(res.stderr || _t('Falha ao alternar regra'));
+			if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alternar regra'));
+			if (chkEl) chkEl.disabled = false;
 			ui.addNotification(null, E('p', {}, [isChecked ? _t('Regra ativada com sucesso!') : _t('Regra desativada!')]), 'info');
 			setTimeout(function() {
 				self.fetchData().then(L.bind(self.update, self)).catch(function(){});
 			}, 800);
 		}).catch(function(err) {
+			if (chkEl) {
+				chkEl.disabled = false;
+				chkEl.checked = !isChecked;
+			}
 			if (err && (err.message || '').toLowerCase().indexOf('xhr') >= 0) {
 				setTimeout(function() {
 					self.fetchData().then(L.bind(self.update, self)).catch(function(){});
@@ -10746,7 +12587,7 @@ const networkModalsMethods = {
 		const targetIp = currentIp || '0.0.0.0';
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['mwan-torrent-toggle', isChecked ? '1' : '0', ports, targetIp]).then(function(res) {
 			input.disabled = false;
-			if (res.code) throw new Error(res.stderr || _t('Falha ao alternar aceleração P2P'));
+			if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alternar aceleração P2P'));
 			ui.addNotification(null, E('p', {}, [isChecked ? _t('Aceleração BitTorrent/P2P nas 2 conexões ATIVADA!') : _t('Aceleração BitTorrent/P2P DESATIVADA.')]), 'info');
 			setTimeout(function() {
 				self.fetchData().then(L.bind(self.update, self)).catch(function(){});
@@ -10932,7 +12773,7 @@ const networkModalsMethods = {
 						if (!selectedIp) selectedIp = '0.0.0.0';
 
 						return fs.exec('/usr/sbin/equipe-dashboard-control', ['mwan-torrent-toggle', '1', selectedPorts, selectedIp]).then(function(res) {
-							if (res.code) throw new Error(res.stderr || _t('Falha ao aplicar portas de BitTorrent'));
+							if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao aplicar portas de BitTorrent'));
 							ui.hideModal();
 							ui.addNotification(null, E('p', {}, [_t('Configurações de BitTorrent/P2P atualizadas com sucesso!')]), 'info');
 							setTimeout(function() {
@@ -10965,6 +12806,7 @@ const wifiMethods = {
 	updateWifi: function(data) {
 		const w=wifiConfig(data.wireless);
 		let s2=surveyInfo(data.survey2), s5=surveyInfo(data.survey5);
+		const s6=surveyInfo(data.survey6);
 		if (s2.channel && Number(s2.channel) >= 36 && (!s5.channel || Number(s5.channel) <= 14)) {
 			const tmp = s2; s2 = s5; s5 = tmp;
 		}
@@ -10989,10 +12831,12 @@ const wifiMethods = {
 			if (extraToggle && !extraToggle.disabled) extraToggle.checked = extraRuntime.checked;
 		});
 
-		const r2 = w.r2g || w.r0 || {}, r5 = w.r5g || w.r1 || {};
-		const auto2=String(r2.channel||'auto')==='auto', auto5=String(r5.channel||'auto')==='auto';
-		const country=String(r2.country||r5.country||'00').toUpperCase(), countryInfo=this.countries.find(function(x){return String(x.code||x.iso3166).toUpperCase()===country;}); text('ex-country-current',(countryInfo&&countryInfo.country?_t(countryInfo.country):_t('País'))+' ('+country+')');
-		const allAuto=auto2&&auto5, mixed=auto2!==auto5, toggle=document.getElementById('ex-channel-auto-toggle');
+		const r2 = w.r2g || w.r0 || {}, r5 = w.r5g || w.r1 || {}, r6 = w.r6g || w.r2 || {};
+		const auto2=String(r2.channel||'auto')==='auto', auto5=String(r5.channel||'auto')==='auto', auto6=String(r6.channel||'auto')==='auto';
+		const country=String(r2.country||r5.country||r6.country||'00').toUpperCase(), countryInfo=this.countries.find(function(x){return String(x.code||x.iso3166).toUpperCase()===country;}); text('ex-country-current',(countryInfo&&countryInfo.country?_t(countryInfo.country):_t('País'))+' ('+country+')');
+		const autoFlags=[];
+		if(w.has2g!==false)autoFlags.push(auto2); if(w.has5g)autoFlags.push(auto5); if(w.has6g)autoFlags.push(auto6);
+		const allAuto=autoFlags.length?autoFlags.every(Boolean):(auto2&&auto5), mixed=autoFlags.some(Boolean)&&!allAuto, toggle=document.getElementById('ex-channel-auto-toggle');
 		if(toggle){toggle.checked=allAuto;toggle.indeterminate=mixed;toggle.setAttribute('aria-checked',mixed?'mixed':String(allAuto));}
 		text('ex-channel-mode-summary',mixed?_t('Configuração mista entre as bandas'):(allAuto?_t('Ligado • Auto Inteligente (1, 6, 11 no 2,4 GHz • Sem radar DFS no 5 GHz)'):_t('Desligado • canais definidos manualmente')));
 		setPill('ex-wifi-2-mode',auto2?'online':'standby',auto2?_t('AUTO'):_t('MANUAL')); setPill('ex-wifi-5-mode',auto5?'online':'standby',auto5?_t('AUTO'):_t('MANUAL'));
@@ -11011,15 +12855,14 @@ const wifiMethods = {
 			.replace('%s', rt5Mode)
 			.replace('%s', s5.busy.toFixed(0)));
 		if(document.getElementById('ex-wifi-6')){
-			const r6 = w.r6g || w.r2 || {};
-			const auto6 = String(r6.channel||'auto')==='auto';
 			const live6St = resolveBandLiveApIfname('6g', data.wireless, data.wirelessStatus);
 			const rt6Mode = describeBandWidthRuntime('6g', r6, data.iwInfo6, live6St).cardModeText;
 			setPill('ex-wifi-6-mode', auto6 ? 'online' : 'standby', auto6 ? _t('AUTO') : _t('MANUAL'));
-			text('ex-wifi-6', _t('Canal %s • %s • %s')
-				.replace('%s', auto6 ? _t('automático') : (r6.channel || '—'))
+			text('ex-wifi-6', _t('Canal %s • %s • %s • ocupação %s%')
+				.replace('%s', auto6 ? (s6.channel || (data.iwInfo6 && data.iwInfo6.channel) || _t('em seleção')) : (r6.channel || '—'))
 				.replace('%s', auto6 ? _t('automático') : _t('manual'))
-				.replace('%s', rt6Mode));
+				.replace('%s', rt6Mode)
+				.replace('%s', s6.busy.toFixed(0)));
 		}
 		const tx2Val = (r2.txpower !== undefined && r2.txpower !== '') ? (r2.txpower + ' dBm') : _t('Padrão');
 		const tx5Val = (r5.txpower !== undefined && r5.txpower !== '') ? (r5.txpower + ' dBm') : _t('Padrão');
@@ -11028,10 +12871,9 @@ const wifiMethods = {
 			.replace('%s', isFinite(s5.noise)?s5.noise+' dBm':'—')
 			.replace('%s', tx2Val)
 			.replace('%s', tx5Val);
-		if (w.r6g || w.r2) {
-			const r6 = w.r6g || w.r2 || {};
+		if (w.has6g) {
 			const tx6Val = (r6.txpower !== undefined && r6.txpower !== '') ? (r6.txpower + ' dBm') : _t('Padrão');
-			noiseText += ' / 6G ' + tx6Val;
+			noiseText += ' / 6G ' + tx6Val + (isFinite(s6.noise) ? (' (' + s6.noise + ' dBm)') : '');
 		}
 		text('ex-wifi-noise', noiseText);
 
@@ -11077,24 +12919,66 @@ const wifiMethods = {
 				: _t('Desativado • Conexões exigem senha manualmente.');
 		}
 
+		const wirelessVals = (data && data.wireless && data.wireless.values) || {};
+		const dashWifi = (data && data.equipeDashboard && data.equipeDashboard.values && data.equipeDashboard.values.wifi) || {};
+		const roamOn = !!(w.roamingEnabled || Object.keys(wirelessVals).some(function(k) {
+			const s = wirelessVals[k];
+			if (!s || s['.type'] !== 'wifi-iface' || s.mode !== 'ap' || s.network === 'guest' || String(s.disabled || '0') === '1') return false;
+			return String(s.ieee80211r || '') === '1' || (String(s.ieee80211k || '') === '1' && String(s.bss_transition || '') === '1');
+		}));
 		const roamToggle = document.getElementById('ex-roaming-toggle');
-		if(roamToggle && !roamToggle.disabled) roamToggle.checked = !!w.roamingEnabled;
-		setPill('ex-roaming-pill', w.roamingEnabled ? 'online' : 'standby', w.roamingEnabled ? _t('802.11k/v/r ATIVO') : _t('DESLIGADO'));
+		if(roamToggle && !roamToggle.disabled) roamToggle.checked = roamOn;
+		setPill('ex-roaming-pill', roamOn ? 'online' : 'standby', roamOn ? _t('802.11k/v/r ATIVO') : _t('DESLIGADO'));
 		const roamSummary = document.getElementById('ex-roaming-summary');
 		if(roamSummary){
-			roamSummary.textContent = w.roamingEnabled
-				? _t('Ativo • Transições em < 50ms (802.11r), relatórios de vizinhos (802.11k) e migração de clientes teimosos (802.11v).')
+			roamSummary.textContent = roamOn
+				? _t('Ativo • Transições rápidas com relatórios de vizinhos (802.11k), migração assistida (802.11v) e 802.11r (WPA2).')
 				: _t('Desativado • Aparelhos realizam reautenticação completa WPA ao trocar de ponto de acesso.');
 		}
 
+		const txBalOn = !!(w.txBalanced || String(dashWifi.txbalance_enabled || '') === '1' || String(dashWifi.txpower_balanced || '') === '1');
 		const txBalToggle = document.getElementById('ex-txbalance-toggle');
-		if(txBalToggle && !txBalToggle.disabled) txBalToggle.checked = !!w.txBalanced;
-		setPill('ex-txbalance-pill', w.txBalanced ? 'online' : 'standby', w.txBalanced ? _t('2.4G (15 dBm) / 5G (20 dBm)') : _t('PADRÃO'));
+		if(txBalToggle && !txBalToggle.disabled) txBalToggle.checked = txBalOn;
+		const txBalParts = [];
+		if (txBalOn) {
+			if (w.has2g !== false) txBalParts.push('2.4G (' + ((w.r2g && w.r2g.txpower) || '17') + ' dBm)');
+			if (w.has5g) txBalParts.push('5G (' + ((w.r5g && w.r5g.txpower) || '20') + ' dBm)');
+			if (w.has6g) txBalParts.push('6G (' + ((w.r6g && w.r6g.txpower) || '23') + ' dBm)');
+		}
+		const txBalLabel = txBalOn ? (txBalParts.join(' / ') || '2.4G (17 dBm) / 5G (20 dBm)') : _t('PADRÃO');
+		setPill('ex-txbalance-pill', txBalOn ? 'online' : 'standby', txBalLabel);
 		const txBalSummary = document.getElementById('ex-txbalance-summary');
 		if(txBalSummary){
-			txBalSummary.textContent = w.txBalanced
-				? _t('Ativo • 2,4 GHz em potência moderada (15 dBm) e 5 GHz no máximo (20 dBm) para prevenir clientes presos.')
+			txBalSummary.textContent = txBalOn
+				? (w.has6g
+					? _t('Ativo • Potência equilibrada entre 2,4 GHz, 5 GHz e 6 GHz para prevenir clientes presos no sinal fraco.')
+					: _t('Ativo • Potência equilibrada entre 2,4 GHz e 5 GHz para prevenir clientes presos no sinal fraco.'))
 				: _t('Desativado • Rádios operando na potência padrão máxima do país.');
+		}
+
+		// WIF-25: sincronizar switch MLO com estado real na UCI (wifi-mld ou option mlo='1')
+		const mloToggle = document.getElementById('ex-wifi-mlo-toggle');
+		if (mloToggle && !mloToggle.disabled) {
+			const mloOn = Object.keys(wirelessVals).some(function(k) {
+				const s = wirelessVals[k];
+				if (!s || String(s.disabled || '0') === '1') return false;
+				return (s['.type'] === 'wifi-mld') || (s['.type'] === 'wifi-iface' && String(s.mlo || '') === '1');
+			});
+			mloToggle.checked = mloOn;
+			setPill('ex-wifi-mlo-pill', mloOn ? 'online' : 'standby', mloOn ? _t('MLO ATIVO') : _t('STANDBY'));
+		}
+
+		// WIF-29: sincronizar switch Estabilidade IoT baseado na flag real iot_stability='1'
+		const iotToggle = document.getElementById('ex-iot-toggle');
+		if (iotToggle && !iotToggle.disabled) {
+			const iotOn = String((w.r2g && w.r2g.iot_stability) || '') === '1';
+			iotToggle.checked = iotOn;
+			const iotSum = document.getElementById('ex-iot-mode-summary');
+			if (iotSum) {
+				iotSum.textContent = iotOn
+					? _t('Ativo • Proteção anti-desconexão para tomadas, lâmpadas e câmeras 2,4 GHz.')
+					: _t('Desativado • Rádio 2,4 GHz operando em perfil padrão de desempenho.');
+			}
 		}
 
 		const usteerFeat = (this.capabilities && this.capabilities.features && this.capabilities.features.usteer) || {};
@@ -11109,10 +12993,14 @@ const wifiMethods = {
 		}
 		this.updateWifiEnhancerUI();
 		this.updateRoamRebindUI();
+		if (typeof this.updateRrmUI === 'function') {
+			this.updateRrmUI(data);
+		}
 	},
 	currentWifiChannels: function() {
 		const data=this.currentData||{}, w=wifiConfig(data.wireless);
 		let s2=surveyInfo(data.survey2), s5=surveyInfo(data.survey5);
+		const s6=surveyInfo(data.survey6);
 		if (s2.channel && Number(s2.channel) >= 36 && (!s5.channel || Number(s5.channel) <= 14)) {
 			const tmp = s2; s2 = s5; s5 = tmp;
 		}
@@ -11120,7 +13008,7 @@ const wifiMethods = {
 		return {
 			two: currentChannelValue(r2.channel, s2),
 			five: currentChannelValue(r5.channel, s5),
-			six: currentChannelValue(r6.channel, null) || (r6.channel || 'auto'),
+			six: currentChannelValue(r6.channel, s6) || (r6.channel || 'auto'),
 			auto2: String(r2.channel||'auto')==='auto',
 			auto5: String(r5.channel||'auto')==='auto',
 			auto6: String(r6.channel||'auto')==='auto'
@@ -11132,7 +13020,7 @@ const wifiMethods = {
 		const second=E('input',{type:'password',class:'cbi-input-text',placeholder:_t('Repita a nova senha'),maxlength:63,autocomplete:'new-password',style:'width:100%;margin-top:10px'});
 		const show=E('input',{type:'checkbox'});
 		show.addEventListener('change',function(){first.type=second.type=show.checked?'text':'password';});
-		ui.showModal('Alterar senha — ' + arkEscapeHtml(ssid), [
+		ui.showModal(_t('Alterar senha — %s').replace('%s', String(ssid || '')), [
 			E('p',{},[_t('A nova senha será aplicada ao 2,4 e ao 5 GHz desta rede.')]),
 			first,second,
 			E('label',{class:'ex-show-password'},[show,E('span',{},[_t('Mostrar senha digitada')])]),
@@ -11364,7 +13252,7 @@ const wifiMethods = {
 				_t('Os chips Atheros possuem aceleração de criptografia AES em hardware. O modo WPA2-PSK (AES) entrega a velocidade máxima da rede sem sobrecarregar a CPU. Em 2,4 GHz, recomendamos manter a largura em 20 MHz para evitar retransmissões que afetam a CPU de 1 núcleo.')
 			]);
 		} else if (isModernArm) {
-			const has320 = !!(hw.wifi && (hw.wifi.wifi_320 || hw.wifi.wifi_be)) || (current.has6g) || (current.htmode && current.htmode.indexOf('320') >= 0);
+			const has320 = !!(hw.wifi && (hw.wifi.wifi_320 || hw.wifi.wifi_be)) || !!hw.wifi_320_supported || !!hw.wifi_be_supported || (current.htmode && current.htmode.indexOf('320') >= 0);
 			const bannerDesc = has320
 				? _t('Processador com capacidade multicore e aceleração moderna. Suporte nativo a WPA3-SAE com PMF e canais de alta velocidade (80/160/320 MHz) com baixa latência.')
 				: _t('Processador com capacidade multicore e aceleração moderna. Suporte nativo a WPA3-SAE com PMF e canais de alta velocidade (80/160 MHz) com baixa latência.');
@@ -11995,8 +13883,10 @@ const wifiMethods = {
 					return;
 				}
 			}
-			const anyEnc = !isSplitEnc ? (enc !== 'none') : (enc2 !== 'none' || enc5 !== 'none' || (has6g && enc6 !== 'none'));
-			if(anyEnc && (pass||password2.value)){
+			const anyEnc = !isSplitEnc ? (enc !== 'none') : ((b2 && enc2 !== 'none') || (b5 && enc5 !== 'none') || (has6g && b6 && enc6 !== 'none'));
+			const hadKey = !!(current.key || current.key2 || current.key5 || current.key6);
+			const wasOpen = String(current.sec || current.encryption || '').toLowerCase() === 'none' || !hadKey;
+			if(anyEnc && (pass || password2.value || wasOpen)){
 				if(pass.length<8||pass.length>63){ui.addNotification(null,E('p',{},[_t('A senha precisa ter entre 8 e 63 caracteres.')]),'danger');return;}
 				if(pass!==password2.value){ui.addNotification(null,E('p',{},[_t('As duas senhas digitadas não são iguais.')]),'danger');return;}
 			}
@@ -12024,7 +13914,11 @@ const wifiMethods = {
 		const wConf = wifiConfig(this.currentData && this.currentData.wireless || {});
 		const has2gHw = wConf.has2g !== false;
 		const has5gHw = !!wConf.has5g;
-		const ch2Select = E('select', { class: 'cbi-input-select', style: 'width:100%' }, [
+		const radioCountry = String((wConf.r5g && wConf.r5g.country) || (wConf.r2g && wConf.r2g.country) || (wConf.r0 && wConf.r0.country) || '00').toUpperCase();
+		const allowCh1213 = ['US', 'CA', 'MX', 'TW'].indexOf(radioCountry) === -1 || cur.two === '12' || cur.two === '13';
+		const unii3Countries = ['BR', 'US', 'CA', 'AU', 'MX', 'AR', 'CL', 'CO', 'PE', 'NZ', 'TW', 'IN', 'SG', 'PA'];
+		const allowUnii3 = unii3Countries.indexOf(radioCountry) >= 0 || Number(cur.five) >= 149;
+		const ch2Opts = [
 			E('option', { value: 'auto' }, [_t('Automático Inteligente (1, 6 ou 11)')]),
 			E('option', { value: '1' }, [_t('Canal 1 (2412 MHz — Recomendado / Sem sobreposição)')]),
 			E('option', { value: '2' }, [_t('Canal 2 (2417 MHz — Sobreposição com canais 1 e 6)')]),
@@ -12037,7 +13931,12 @@ const wifiMethods = {
 			E('option', { value: '9' }, [_t('Canal 9 (2452 MHz — Sobreposição com canais 6 e 11)')]),
 			E('option', { value: '10' }, [_t('Canal 10 (2457 MHz — Sobreposição com canais 6 e 11)')]),
 			E('option', { value: '11' }, [_t('Canal 11 (2462 MHz — Recomendado / Sem sobreposição)')])
-		]);
+		];
+		if (allowCh1213) {
+			ch2Opts.push(E('option', { value: '12' }, [_t('Canal 12 (2467 MHz — Regulatório EU/BR / Sobreposição com 11)')]));
+			ch2Opts.push(E('option', { value: '13' }, [_t('Canal 13 (2472 MHz — Regulatório EU/BR / Evite para IoT US)')]));
+		}
+		const ch2Select = E('select', { class: 'cbi-input-select', style: 'width:100%' }, ch2Opts);
 		ch2Select.value = cur.two || 'auto';
 
 		const ch2Note = E('div', { class: 'alert-message info', style: 'margin-top: 6px; font-size: 11.5px; display: none;' });
@@ -12077,21 +13976,25 @@ const wifiMethods = {
 			? _t('Canal 48 (5240 MHz — Seguro / Compatível com 160 MHz)')
 			: _t('Canal 48 (5240 MHz — Seguro / Sem DFS / Até 80 MHz)');
 
-		const ch5Select = E('select', { class: 'cbi-input-select', style: 'width:100%' }, [
+		const ch5Groups = [
 			E('option', { value: 'auto' }, [_t('Automático Inteligente (Sem DFS / Inicialização imediata)')]),
 			E('optgroup', { label: unii1Label }, [
 				E('option', { value: '36' }, [ch36Desc]),
 				E('option', { value: '40' }, [ch40Desc]),
 				E('option', { value: '44' }, [ch44Desc]),
 				E('option', { value: '48' }, [ch48Desc])
-			]),
-			E('optgroup', { label: _t('UNII-3 — Livre de DFS & Alta Potência TX (Máx 80 MHz)') }, [
+			])
+		];
+		if (allowUnii3) {
+			ch5Groups.push(E('optgroup', { label: _t('UNII-3 — Livre de DFS & Alta Potência TX (Máx 80 MHz)') }, [
 				E('option', { value: '149' }, [_t('Canal 149 (5745 MHz — Recomendado / Maior Potência / Sem DFS)')]),
 				E('option', { value: '153' }, [_t('Canal 153 (5765 MHz — Alta Potência / Sem DFS)')]),
 				E('option', { value: '157' }, [_t('Canal 157 (5785 MHz — Alta Potência / Sem DFS)')]),
 				E('option', { value: '161' }, [_t('Canal 161 (5805 MHz — Alta Potência / Sem DFS)')]),
 				E('option', { value: '165' }, [_t('Canal 165 (5825 MHz — Alta Potência / Somente 20 MHz)')])
-			]),
+			]));
+		}
+		ch5Groups.push(
 			E('optgroup', { label: _t('Canais DFS — Espectro Limpo (Espera CAC de 60s)') }, [
 				E('option', { value: '52' }, [has160Support ? _t('Canal 52 (5260 MHz — DFS Bloco 2A / Extensão 160 MHz)') : _t('Canal 52 (5260 MHz — DFS Bloco 2A)')]),
 				E('option', { value: '56' }, [_t('Canal 56 (5280 MHz — DFS Bloco 2A)')]),
@@ -12112,8 +14015,37 @@ const wifiMethods = {
 				E('option', { value: '124' }, [_t('Canal 124 (5620 MHz — ⚠️ Radar TDWR / Espera obrigatória de 10 min)')]),
 				E('option', { value: '128' }, [_t('Canal 128 (5640 MHz — ⚠️ Radar TDWR / Espera obrigatória de 10 min)')])
 			])
-		]);
+		);
+		const ch5Select = E('select', { class: 'cbi-input-select', style: 'width:100%' }, ch5Groups);
 		ch5Select.value = cur.five || 'auto';
+		// WIF-27 / B8: filtrar canais dinamicamente com callFreqList real + pool PSC regulatorio (6 GHz)
+		const topo = (typeof wifiTopology === 'function') ? wifiTopology(this.currentData && this.currentData.wirelessStatus, this.currentData && this.currentData.wireless) : {};
+		const applyOptWhitelist = function(sel, allowedMap, curVal) {
+			Array.prototype.forEach.call(sel.querySelectorAll('option'), function(opt) {
+				if (opt.value === 'auto' || opt.value === String(curVal)) { opt.disabled = false; return; }
+				opt.disabled = !allowedMap[opt.value];
+			});
+		};
+		const filterSelectByFreqList = function(sel, devName, curVal, regPool) {
+			const regMap = {};
+			if (Array.isArray(regPool) && regPool.length) {
+				regPool.forEach(function(c) { regMap[String(c)] = true; });
+				applyOptWhitelist(sel, regMap, curVal);
+			}
+			if (typeof callFreqList !== 'function' || !devName) return;
+			safe(callFreqList(devName), { results: [] }).then(function(res) {
+				const items = (res && Array.isArray(res.results)) ? res.results : [];
+				const allowed = {};
+				items.forEach(function(it) {
+					if (!it || !it.channel || it.restricted) return;
+					const ch = String(it.channel);
+					if (!regPool || regMap[ch]) allowed[ch] = true;
+				});
+				if (Object.keys(allowed).length) applyOptWhitelist(sel, allowed, curVal);
+			});
+		};
+		if (has2gHw) filterSelectByFreqList(ch2Select, topo.scan2 || wConf.dev2g, cur.two);
+		if (has5gHw) filterSelectByFreqList(ch5Select, topo.scan5 || wConf.dev5g, cur.five);
 
 		const radio5Obj = wConf.r5g || wConf.r1 || {};
 		const is160Mode = String(radio5Obj.htmode || '').indexOf('160') >= 0;
@@ -12225,6 +14157,8 @@ const wifiMethods = {
 				])
 			]);
 			ch6Select.value = cur.six || 'auto';
+			const reg6Cc = String((wConf.r6g && wConf.r6g.country) || (wConf.r5g && wConf.r5g.country) || (wConf.r2g && wConf.r2g.country) || '00').toUpperCase();
+			filterSelectByFreqList(ch6Select, topo.scan6 || topo.survey6 || wConf.dev6g, cur.six, wifi6gPscPool(reg6Cc));
 
 			ch6Note = E('div', { class: 'alert-message info', style: 'margin-top: 6px; font-size: 11.5px; display: none;' });
 			const updateCh6Note = function() {
@@ -12305,29 +14239,48 @@ const wifiMethods = {
 	},
 	analyzeChannels: function(button) {
 		const apply=document.getElementById('ex-apply-channels'); button.disabled=true; if(apply)apply.disabled=true; button.textContent=_t('Analisando…'); text('ex-scan-result',_t('O Wi‑Fi permanece ativo durante a análise.'));
-		const topology=(this.currentData&&this.currentData.wifiTopology)||wifiTopology({});
+		const topology=(this.currentData&&this.currentData.wifiTopology)||wifiTopology(this.currentData&&this.currentData.wirelessStatus,this.currentData&&this.currentData.wireless);
 		const wCfgScan = wifiConfig(this.currentData && this.currentData.wireless || {});
-		const has2gHw = wCfgScan.has2g !== false;
-		const has5gHw = !!wCfgScan.has5g;
+		const has2gHw = wCfgScan.has2g !== false, has5gHw = !!wCfgScan.has5g, has6gHw = !!wCfgScan.has6g;
+		const scan6Dev = has6gHw ? (topology.scan6 || topology.survey6 || wCfgScan.dev6g || '') : '';
 		return Promise.all([
 			has2gHw ? safe(callScan(topology.scan2),{results:[]}) : Promise.resolve({results:[]}),
 			has5gHw ? safe(callScan(topology.scan5),{results:[]}) : Promise.resolve({results:[]}),
 			has2gHw ? safe(callFreqList(topology.scan2),{results:[]}) : Promise.resolve({results:[]}),
-			has5gHw ? safe(callFreqList(topology.scan5),{results:[]}) : Promise.resolve({results:[]})
+			has5gHw ? safe(callFreqList(topology.scan5),{results:[]}) : Promise.resolve({results:[]}),
+			(has6gHw && scan6Dev) ? safe(callScan(scan6Dev),{results:[]}) : Promise.resolve({results:[]}),
+			(has6gHw && scan6Dev) ? safe(callFreqList(scan6Dev),{results:[]}) : Promise.resolve({results:[]}),
+			(has6gHw && scan6Dev && typeof callSurvey === 'function') ? safe(callSurvey(scan6Dev),{results:[]}) : Promise.resolve((this.currentData && this.currentData.survey6) || {results:[]})
 		]).then(L.bind(function(r){
-			const a=r[0].results||[], b=r[1].results||[], score2={1:0,6:0,11:0}; a.forEach(function(n){[1,6,11].forEach(function(c){const d=Math.abs((Number(n.channel)||0)-c);if(d<5)score2[c]+=(5-d)*Math.pow(10,((Number(n.signal)||-100)+100)/20);});});
+			const a=r[0].results||[], b=r[1].results||[], c6=r[4].results||[];
+			const u2=surveyExtUtilMap(this.currentData&&this.currentData.survey2), u5=surveyExtUtilMap(this.currentData&&this.currentData.survey5);
+			const u6=surveyExtUtilMap((r[6]&&r[6].results&&r[6].results.length)?r[6]:(this.currentData&&this.currentData.survey6));
+			const score2={1:0,6:0,11:0};
+			a.forEach(function(n){[1,6,11].forEach(function(c){const d=Math.abs((Number(n.channel)||0)-c);if(d<5)score2[c]+=(5-d)*Math.pow(10,((Number(n.signal)||-100)+100)/20);});});
+			[1,6,11].forEach(function(c){if(u2[c])score2[c]+=25*u2[c].uExt+u2[c].noisePen;});
 			const allowed2=(r[2].results||[]).filter(function(x){return !x.restricted&&[1,6,11].indexOf(Number(x.channel))>=0;}).map(function(x){return String(x.channel);}); Object.keys(score2).forEach(function(c){if(allowed2.length&&allowed2.indexOf(c)<0)delete score2[c];});
 			const wConf = wifiConfig(this.currentData && this.currentData.wireless || {});
-			const radio5Obj = wConf.r5g || wConf.r1 || {};
+			const radio5Obj = wConf.r5g || wConf.r1 || {}, radio6Obj = wConf.r6g || wConf.r2 || {};
 			const is160Mode = String(radio5Obj.htmode || '').indexOf('160') >= 0;
 			const allowed5Pool = is160Mode ? [36,40,44,48] : [36,40,44,48,149,153,157,161];
 			let candidates=(r[3].results||[]).filter(function(x){return !x.restricted&&allowed5Pool.indexOf(Number(x.channel))>=0;}).map(function(x){return Number(x.channel);}); if(has5gHw && !candidates.length)candidates=[36,40,44,48];
-			const score5={}; candidates.forEach(function(c){score5[c]=0;}); b.forEach(function(n){candidates.forEach(function(c){if(Math.abs((Number(n.channel)||0)-c)<=12)score5[c]+=Math.pow(10,((Number(n.signal)||-100)+100)/20);});});
+			const score5={}; candidates.forEach(function(c){score5[c]=u5[c]?(25*u5[c].uExt+u5[c].noisePen):0;}); b.forEach(function(n){candidates.forEach(function(c){if(Math.abs((Number(n.channel)||0)-c)<=12)score5[c]+=Math.pow(10,((Number(n.signal)||-100)+100)/20);});});
+			const psc6 = wifi6gPscPool(String(radio6Obj.country || radio5Obj.country || (wConf.r2g && wConf.r2g.country) || '00').toUpperCase());
+			let cand6 = (r[5].results||[]).filter(function(x){return x && !x.restricted && psc6.indexOf(Number(x.channel))>=0;}).map(function(x){return Number(x.channel);});
+			if (has6gHw && !cand6.length) cand6 = psc6.slice();
+			const score6={};
+			cand6.forEach(function(c){
+				let iLin = 0;
+				const blkC = Math.floor((c - 1) / 16);
+				c6.forEach(function(n){const nCh=Number(n.channel)||0;if(nCh>0&&Math.floor((nCh-1)/16)===blkC)iLin+=Math.pow(10,((Number(n.signal)||-100)+100)/10);});
+				score6[c] = (10 * Math.log10(1 + iLin)) + (u6[c] ? (25 * u6[c].uExt + u6[c].noisePen) : 0);
+			});
 			const best2 = has2gHw ? (Object.keys(score2).sort(function(x,y){return score2[x]-score2[y];})[0]||'1') : '';
 			const best5 = has5gHw ? (candidates.sort(function(x,y){return score5[x]-score5[y];})[0]||'36') : '';
+			const best6 = has6gHw ? (cand6.sort(function(x,y){return (score6[x]-score6[y]) || (x===37?-1:(y===37?1:x-y));})[0]||'37') : '';
 			const current=this.currentWifiChannels();
-			const already=(!has2gHw || current.two===String(best2)) && (!has5gHw || current.five===String(best5));
-			this.recommendedChannels={two:String(best2),five:String(best5),alreadyApplied:already};
+			const already=(!has2gHw || current.two===String(best2)) && (!has5gHw || current.five===String(best5)) && (!has6gHw || current.six===String(best6));
+			this.recommendedChannels={two:String(best2),five:String(best5),six:String(best6),alreadyApplied:already};
 			let scanMsg = '';
 			if (has2gHw && has5gHw) {
 				scanMsg = _t('Encontradas %s redes em 2,4 GHz e %s em 5 GHz. Sugestão: canal %s no 2,4 GHz e %s no 5 GHz. ')
@@ -12335,17 +14288,19 @@ const wifiMethods = {
 			} else if (has2gHw) {
 				scanMsg = _t('Encontradas %s redes em 2,4 GHz. Sugestão: canal %s no 2,4 GHz. ')
 					.replace('%s', a.length).replace('%s', best2);
-			} else {
+			} else if (has5gHw) {
 				scanMsg = _t('Encontradas %s redes em 5 GHz. Sugestão: canal %s no 5 GHz. ')
 					.replace('%s', b.length).replace('%s', best5);
 			}
+			if (has6gHw) scanMsg += _t('6 GHz: %s redes encontradas, sugestão canal PSC %s. ').replace('%s', c6.length).replace('%s', best6);
 			text('ex-scan-result', scanMsg + (already ? _t('Esses canais já estão em uso; nenhuma alteração é necessária.') : _t('Nenhuma alteração foi feita.')));
-			const btnLabel = (has2gHw && has5gHw) ? (best2+' / '+best5) : (best2 || best5);
+			const btnLabel = [has2gHw?best2:'', has5gHw?best5:'', has6gHw?best6:''].filter(Boolean).join(' / ');
 			if(apply){apply.disabled=already;apply.textContent=already?_t('Sugestão já aplicada'):_t('Aplicar sugestão: %s').replace('%s', btnLabel);}
-		},this)).catch(function(e){text('ex-scan-result',_t('Não foi possível concluir: %s').replace('%s', e.message));}).finally(function(){button.disabled=false;button.textContent=_t('Analisar canais agora');});
+		},this)).catch(function(e){text('ex-scan-result',_t('Não foi possível concluir: %s').replace('%s', _t(e.message)));}).finally(function(){button.disabled=false;button.textContent=_t('Analisar canais agora');});
 	},
 	toggleAutoChannels: function(toggle) {
-		const w=wifiConfig(this.currentData.wireless), isAuto=(!w.has2g || String(w.r0.channel||'auto')==='auto')&&(!w.has5g || String(w.r1.channel||'auto')==='auto');
+		const w=wifiConfig(this.currentData.wireless), r2=w.r2g||w.r0||{}, r5=w.r5g||w.r1||{}, r6=w.r6g||w.r2||{};
+		const isAuto=(!w.has2g || String(r2.channel||'auto')==='auto')&&(!w.has5g || String(r5.channel||'auto')==='auto')&&(!w.has6g || String(r6.channel||'auto')==='auto');
 		toggle.checked=isAuto;
 		if(isAuto){
 			if(!this.recommendedChannels){ui.addNotification(null,E('p',{},[_t('Para desligar o automático, analise os canais primeiro. Depois, desligue esta chave ou use “Aplicar sugestão”.')]));return;}
@@ -12354,7 +14309,7 @@ const wifiMethods = {
 	},
 	changeChannels: function(mode) {
 		const suggested=this.recommendedChannels, fixed=mode==='fixed', w=wifiConfig(this.currentData && this.currentData.wireless || {});
-		const has2gHw = w.has2g !== false, has5gHw = !!w.has5g;
+		const has2gHw = w.has2g !== false, has5gHw = !!w.has5g, has6gHw = !!w.has6g;
 		if(fixed&&!suggested){ui.addNotification(null,E('p',{},[_t('Execute a análise de canais antes de aplicar uma sugestão.')]));return;}
 		if(fixed&&suggested.alreadyApplied){ui.addNotification(null,E('p',{},[_t('Os canais sugeridos já estão aplicados. Nenhuma alteração foi feita.')]));return;}
 		let fixedDesc = '';
@@ -12362,6 +14317,7 @@ const wifiMethods = {
 			if (has2gHw && has5gHw) fixedDesc = _t('Fixar canal %s no 2,4 GHz e %s no 5 GHz?').replace('%s', suggested.two).replace('%s', suggested.five);
 			else if (has2gHw) fixedDesc = _t('Fixar canal %s no 2,4 GHz?').replace('%s', suggested.two);
 			else fixedDesc = _t('Fixar canal %s no 5 GHz?').replace('%s', suggested.five);
+			if (has6gHw && suggested.six) fixedDesc = fixedDesc.replace(/\?$/, '') + _t(' e PSC %s no 6 GHz?').replace('%s', suggested.six);
 		}
 		const autoDesc = (has2gHw && has5gHw)
 			? _t('Ativar o Modo Auto Inteligente nas duas bandas? O roteador selecionará os melhores canais limpos (1, 6 ou 11 no 2,4 GHz, faixas livres de radares DFS no 5 GHz e Canal PSC 37 no 6 GHz se disponível, para máxima compatibilidade e sem quedas).')
@@ -12372,7 +14328,7 @@ const wifiMethods = {
 		ui.showModal(fixed?_t('Aplicar canais sugeridos'):_t('Ativar Seleção Automática Inteligente'),[
 			E('p',{},[description]),
 			E('p',{class:'alert-message warning'},[_t('A alteração reiniciará o Wi‑Fi e desconectará temporariamente os aparelhos conectados.')]),
-			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){const args=['channels',mode];if(fixed)args.push(has2gHw?(suggested.two||''):'',has5gHw?(suggested.five||''):'');return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao aplicar os canais'));ui.hideModal();reloadSoon(fixed?_t('Canais sugeridos salvos. Recarregando após reiniciar o Wi‑Fi…'):_t('Modo Auto Inteligente ativado. Recarregando após reiniciar o Wi‑Fi…'),1500);}).catch(L.bind(function(e){if(reloadAfterExpectedDisconnect(e,fixed?_t('Canais enviados. O Wi‑Fi está reiniciando; recarregando o painel…'):_t('Modo automático enviado. O Wi‑Fi está reiniciando; recarregando o painel…'),2000))return;this.updateWifi(this.currentData);ui.addNotification(null,E('p',{},[e.message]));},this));},this)},[fixed?_t('Confirmar e aplicar'):_t('Confirmar modo automático')])])
+			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){const args=['channels',mode];if(fixed){args.push(has2gHw?(suggested.two||''):'',has5gHw?(suggested.five||''):'');if(has6gHw&&suggested.six)args.push(suggested.six);}return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao aplicar os canais'));ui.hideModal();reloadSoon(fixed?_t('Canais sugeridos salvos. Recarregando após reiniciar o Wi‑Fi…'):_t('Modo Auto Inteligente ativado. Recarregando após reiniciar o Wi‑Fi…'),1500);}).catch(L.bind(function(e){if(reloadAfterExpectedDisconnect(e,fixed?_t('Canais enviados. O Wi‑Fi está reiniciando; recarregando o painel…'):_t('Modo automático enviado. O Wi‑Fi está reiniciando; recarregando o painel…'),2000))return;this.updateWifi(this.currentData);ui.addNotification(null,E('p',{},[e.message]));},this));},this)},[fixed?_t('Confirmar e aplicar'):_t('Confirmar modo automático')])])
 		]);
 	},
 	optimizeIot: function() {
@@ -12498,7 +14454,7 @@ const wifiMethods = {
 		const curHt6 = String(radio6.htmode || '');
 		const curWidth6 = widthFrom(radio6.htmode);
 		const has6g = !!(w.has6g || hw.wifi_6g_supported || (hw.wifi && hw.wifi.wifi_6g) || curHt6.indexOf('320') >= 0 || radio6.device);
-		const has320 = !!(hw.wifi_320_supported || (hw.wifi && (hw.wifi.wifi_320 || hw.wifi.wifi_be)) || hw.wifi_be_supported || curWidth6 === '320' || curHt6.indexOf('320') >= 0 || has6g);
+		const has320 = !!(hw.wifi_320_supported || (hw.wifi && (hw.wifi.wifi_320 || hw.wifi.wifi_be)) || hw.wifi_be_supported || curWidth6 === '320' || curHt6.indexOf('320') >= 0 || curHt6.indexOf('EHT') === 0);
 
 		// 5 GHz: No padrão IEEE 802.11, 5 GHz suporta no máximo 160 MHz (320 MHz existe apenas em 6 GHz)
 		const items5 = [['80', _t('80 MHz — mais compatível/estável')]];
@@ -12535,11 +14491,11 @@ const wifiMethods = {
 		if (has6g) {
 			const items6 = [
 				['80', _t('80 MHz — mais compatível')],
-				['160', _t('160 MHz — ultra velocidade')],
-				['320', _t('320 MHz — taxa extrema de dados (Wi-Fi 7)')]
+				['160', _t('160 MHz — ultra velocidade')]
 			];
-			const default6 = (curWidth6 === '320') ? '320' : ((curWidth6 === '160') ? '160' : (has320 ? '320' : '160'));
-			w6 = select(curWidth6 || default6, items6);
+			if (has320) items6.push(['320', _t('320 MHz — taxa extrema de dados (Wi-Fi 7)')]);
+			const default6 = (has320 && curWidth6 === '320') ? '320' : ((curWidth6 === '160' || !has320) ? '160' : '320');
+			w6 = select((!has320 && curWidth6 === '320') ? '160' : (curWidth6 || default6), items6);
 			airBadge6 = makeAirBadge(rt6);
 			w6Note = E('div', { class: 'alert-message info', style: 'margin-top: 8px; font-size: 12px; line-height: 1.4; display: none;' });
 			const updateW6Note = function() {
@@ -12681,31 +14637,29 @@ const wifiMethods = {
 			const list5 = (resList[1] && resList[1].results) || [];
 			const list6 = dev6g ? ((resList[2] && resList[2].results) || []) : [];
 
-			const buildOptions = function(list, curVal, is2g) {
+			const buildOptions = function(list, curVal, band) {
 				const sel = E('select', { class: 'cbi-input-select', style: 'width:100%;' });
 				sel.appendChild(E('option', { value: 'auto' }, [_t('Automático / Máximo do Hardware e País')]));
+				const tagLabel = function(dbm, mw, approx) {
+					const mwTxt = approx ? ('~' + mw) : String(mw);
+					if (band === '2g' && dbm === '17') return _t('%s dBm (%s mW) — Equilibrado').replace('%s', dbm).replace('%s', mwTxt);
+					if (band === '5g' && dbm === '20') return _t('%s dBm (%s mW) — Equilibrado').replace('%s', dbm).replace('%s', mwTxt);
+					if (band === '6g' && dbm === '23') return _t('%s dBm (%s mW) — Equilibrado').replace('%s', dbm).replace('%s', mwTxt);
+					if (band === '5g' && dbm === '23') return _t('%s dBm (%s mW) — Alta Potência').replace('%s', dbm).replace('%s', mwTxt);
+					return dbm + ' dBm (' + mwTxt + ' mW)';
+				};
 				if (list && list.length) {
 					list.slice().sort(function(a, b){ return a.dbm - b.dbm; }).forEach(function(item){
 						const dbm = String(item.dbm);
-						const mw = item.mw;
-						let label = dbm + ' dBm (' + mw + ' mW)';
-						if (is2g && dbm === '15') label = _t('%s dBm (%s mW) — Recomendado Anti-Sobreposição').replace('%s', dbm).replace('%s', mw);
-						else if (!is2g && dbm === '20') label = _t('%s dBm (%s mW) — Equilibrado').replace('%s', dbm).replace('%s', mw);
-						else if (!is2g && dbm === '23') label = _t('%s dBm (%s mW) — Alta Potência').replace('%s', dbm).replace('%s', mw);
-						sel.appendChild(E('option', { value: dbm }, [label]));
+						sel.appendChild(E('option', { value: dbm }, [tagLabel(dbm, item.mw, false)]));
 					});
 				} else {
-					const fallbackDbm = is2g
+					const fallbackDbm = band === '2g'
 						? [10, 12, 14, 15, 17, 18, 20, 22, 23]
-						: [12, 14, 15, 17, 18, 20, 22, 23, 25, 27, 30];
+						: [12, 14, 15, 16, 17, 18, 20, 22, 23, 25, 27, 30];
 					fallbackDbm.forEach(function(dbm){
 						const dStr = String(dbm);
-						const mw = Math.round(Math.pow(10, dbm / 10));
-						let label = dStr + ' dBm (~' + mw + ' mW)';
-						if (is2g && dStr === '15') label = _t('%s dBm (~%s mW) — Recomendado Anti-Sobreposição').replace('%s', dStr).replace('%s', mw);
-						else if (!is2g && dStr === '20') label = _t('%s dBm (~%s mW) — Equilibrado').replace('%s', dStr).replace('%s', mw);
-						else if (!is2g && dStr === '23') label = _t('%s dBm (~%s mW) — Alta Potência').replace('%s', dStr).replace('%s', mw);
-						sel.appendChild(E('option', { value: dStr }, [label]));
+						sel.appendChild(E('option', { value: dStr }, [tagLabel(dStr, Math.round(Math.pow(10, dbm / 10)), true)]));
 					});
 				}
 				if (curVal !== 'auto') {
@@ -12721,11 +14675,11 @@ const wifiMethods = {
 				return sel;
 			};
 
-			const sel2 = buildOptions(list2, curTx2, true);
-			const sel5 = buildOptions(list5, curTx5, false);
+			const sel2 = buildOptions(list2, curTx2, '2g');
+			const sel5 = buildOptions(list5, curTx5, '5g');
 			let sel6 = null;
 			if (dev6g) {
-				sel6 = buildOptions(list6, curTx6, false);
+				sel6 = buildOptions(list6, curTx6, '6g');
 			}
 
 			const setPreset = function(v2, v5, v6) {
@@ -12734,22 +14688,28 @@ const wifiMethods = {
 				if (sel6 && v6) sel6.value = v6;
 			};
 
+			const balPresetLabel = dev6g
+				? _t('Equilibrada (17 / 20 / 23 dBm)')
+				: (dev5g ? _t('Equilibrada (17 / 20 dBm)') : _t('Equilibrada (17 dBm)'));
+			const lowPresetLabel = dev6g
+				? _t('Baixa / Apartamento (12 / 16 / 18 dBm)')
+				: (dev5g ? _t('Baixa / Apartamento (12 / 16 dBm)') : _t('Baixa / Apartamento (12 dBm)'));
 			const presetBar = E('div', { style: 'display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;' }, [
 				E('button', {
 					class: 'btn cbi-button cbi-button-neutral',
-					style: 'font-size:12px; padding:4px 10px;',
+					style: 'font-size:12px; min-height:40px; padding:8px 12px;',
 					click: function(ev){ ev.preventDefault(); setPreset('auto', 'auto', 'auto'); }
-				}, [_t('⚡ Máxima do Hardware')]),
+				}, [_t('Máxima do Hardware')]),
 				E('button', {
 					class: 'btn cbi-button cbi-button-neutral',
-					style: 'font-size:12px; padding:4px 10px;',
-					click: function(ev){ ev.preventDefault(); setPreset('15', '20', '23'); }
-				}, [dev5g ? _t('🟡 Balanceada Anti-Sticky (15 / 20 dBm)') : _t('🟡 Balanceada Anti-Sticky (15 dBm)')]),
+					style: 'font-size:12px; min-height:40px; padding:8px 12px;',
+					click: function(ev){ ev.preventDefault(); setPreset('17', '20', '23'); }
+				}, [balPresetLabel]),
 				E('button', {
 					class: 'btn cbi-button cbi-button-neutral',
-					style: 'font-size:12px; padding:4px 10px;',
-					click: function(ev){ ev.preventDefault(); setPreset('12', '14', '15'); }
-				}, [dev5g ? _t('🟢 Baixa / Apartamento (12 / 14 dBm)') : _t('🟢 Baixa / Apartamento (12 dBm)')])
+					style: 'font-size:12px; min-height:40px; padding:8px 12px;',
+					click: function(ev){ ev.preventDefault(); setPreset('12', '16', '18'); }
+				}, [lowPresetLabel])
 			]);
 
 			const field = function(label, node, hint){
@@ -12813,7 +14773,7 @@ const wifiMethods = {
 			ui.showModal(_t('Potência de Transmissão Wi‑Fi (dBm)'), modalContent);
 		}).catch(function(err){
 			ui.showModal(_t('Potência de Transmissão Wi‑Fi (dBm)'), [
-				E('p', { class: 'alert-message danger' }, [_t('Erro ao consultar rádios: %s').replace('%s', err && err.message || err)]),
+				E('p', { class: 'alert-message danger' }, [_t('Erro ao consultar rádios: %s').replace('%s', _t(err && err.message || err))]),
 				E('div', { class: 'right' }, [
 					E('button', { class: 'btn cbi-button cbi-button-neutral', click: function(){ ui.hideModal(); } }, [_t('Fechar')])
 				])
@@ -12821,7 +14781,8 @@ const wifiMethods = {
 		});
 	},
 	changeCountry: function() {
-		const current=String((wifiConfig(this.currentData.wireless).r0.country)||'00').toUpperCase();
+		const wc = wifiConfig(this.currentData.wireless);
+		const current=String((wc.r0 && wc.r0.country) || (wc.r1 && wc.r1.country) || (wc.r2 && wc.r2.country) || '00').toUpperCase();
 		const select=E('select',{class:'cbi-input-select',style:'width:100%'});
 		const populate = function(list) {
 			select.innerHTML = '';
@@ -12966,6 +14927,9 @@ const wifiMethods = {
 		.then(L.bind(function(r) {
 			let res = {};
 			try { res = JSON.parse(r.stdout || '{}'); } catch(e){}
+			if (r.code || res.ok === false) {
+				throw new Error(res.error ? _t(res.error) : (r.stderr ? _t(r.stderr) : _t('WPS PBC indisponível neste roteador.')));
+			}
 			let remaining = res.remaining_seconds || 120;
 			ui.addNotification(null, E('p', {}, [_t('Pareamento WPS ativado! Pressione o botão WPS no seu aparelho (impressora/TV) nos próximos 2 minutos.')]), 'success');
 			if (window._arkWpsInterval) window.clearInterval(window._arkWpsInterval);
@@ -13023,6 +14987,13 @@ const wifiMethods = {
 		.then(L.bind(function(r) {
 			chk.disabled = false;
 			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar usteer'));
+			if (String((r && r.stdout) || '').trim() === 'qualcomm_son_active') {
+				chk.checked = false;
+				setPill('ex-usteer-pill', 'online', _t('QUALCOMM SON NATIVO'));
+				if (summary) summary.textContent = _t('Gerenciado nativamente pelo motor Qualcomm SON em silício (usteer não é necessário neste hardware).');
+				ui.addNotification(null, E('p', {}, [_t('Este roteador Qualcomm utiliza steering nativo em silício (Qualcomm SON); o usteer não deve ser ativado.')]), 'info');
+				return;
+			}
 			if (this.capabilities && this.capabilities.features && this.capabilities.features.usteer) {
 				this.capabilities.features.usteer.active = desired;
 				if (desired && !wasInstalled) {
@@ -13449,9 +15420,13 @@ const wifiMethods = {
 		.then(L.bind(function(r) {
 			chk.disabled = false;
 			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao ajustar potências'));
-			setPill('ex-txbalance-pill', desired ? 'online' : 'standby', desired ? _t('2.4G (15 dBm) / 5G (20 dBm)') : _t('PADRÃO'));
+			const wCur = wifiConfig(this.currentData && this.currentData.wireless || {});
+			const balLbl = wCur.has6g ? '2.4G (17 dBm) / 5G (20 dBm) / 6G (23 dBm)' : '2.4G (17 dBm) / 5G (20 dBm)';
+			setPill('ex-txbalance-pill', desired ? 'online' : 'standby', desired ? balLbl : _t('PADRÃO'));
 			if (summary) summary.textContent = desired
-				? _t('Ativo • 2,4 GHz em potência moderada (15 dBm) e 5 GHz no máximo (20 dBm) para prevenir clientes presos.')
+				? (wCur.has6g
+					? _t('Ativo • Potência equilibrada entre 2,4 GHz, 5 GHz e 6 GHz para prevenir clientes presos no sinal fraco.')
+					: _t('Ativo • Potência equilibrada entre 2,4 GHz e 5 GHz para prevenir clientes presos no sinal fraco.'))
 				: _t('Desativado • Rádios operando na potência padrão máxima do país.');
 			ui.addNotification(null, E('p', {}, [desired ? _t('Potência balanceada aplicada com sucesso!') : _t('Potência balanceada desativada.')]), 'info');
 		}, this))
@@ -13505,31 +15480,42 @@ const wifiMethods = {
 						E('strong', { style: 'font-size: 12.5px; color: #38bdf8; display: block;' }, [_t('🔑 Pareamento Seguro com Roteador Secundário (Satélite)')]),
 						E('small', { class: 'ex-muted' }, [_t('Gera um código temporário (3 min) para autorizar um Roteador Secundário a importar as credenciais Wi‑Fi e Mesh deste Mestre.')])
 					]),
-					E('button', {
-						class: 'btn cbi-button cbi-button-action',
-						type: 'button',
-						style: 'font-size: 12px; font-weight: 700;',
-						click: function(ev) {
-							const b = ev.currentTarget;
-							b.disabled = true;
-							b.textContent = _t('Gerando código…');
-							fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-mesh-pair-open']).then(function(r) {
-								b.disabled = false;
-								const j = JSON.parse((r && r.stdout) || '{}');
-								if (!j.ok || !j.token) throw new Error(_t('Falha ao gerar código de pareamento'));
-								b.textContent = _t('🔑 Código ativo: %s (copiar)').replace('%s', j.token);
-								b.onclick = function() {
-									if (navigator.clipboard) navigator.clipboard.writeText(j.token);
-									ui.addNotification(null, E('p', {}, [_t('Código de pareamento copiado: %s').replace('%s', j.token)]), 'info');
-								};
-								ui.addNotification(null, E('p', {}, [_t('Janela de pareamento aberta por 3 minutos! Código: %s').replace('%s', j.token)]), 'info');
-							}).catch(function(err) {
-								b.disabled = false;
-								b.textContent = _t('🔑 Gerar Código (3 min)');
-								ui.addNotification(null, E('p', {}, [String(err && err.message || err)]), 'danger');
-							});
-						}
-					}, [_t('🔑 Gerar Código (3 min)')])
+					(function() {
+						let activePairToken = null;
+						let pairExpireTimer = null;
+						return E('button', {
+							class: 'btn cbi-button cbi-button-action',
+							type: 'button',
+							style: 'font-size: 12px; font-weight: 700;',
+							click: function(ev) {
+								const b = ev.currentTarget;
+								if (activePairToken) {
+									if (navigator.clipboard) navigator.clipboard.writeText(activePairToken).catch(function(){});
+									ui.addNotification(null, E('p', {}, [_t('Código de pareamento copiado: %s').replace('%s', activePairToken)]), 'info');
+									return;
+								}
+								b.disabled = true;
+								b.textContent = _t('Gerando código…');
+								fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-mesh-pair-open']).then(checkControlResult).then(function(r) {
+									b.disabled = false;
+									const j = JSON.parse((r && r.stdout) || '{}');
+									if (!j.ok || !j.token) throw new Error(_t('Falha ao gerar código de pareamento'));
+									activePairToken = j.token;
+									if (pairExpireTimer) window.clearTimeout(pairExpireTimer);
+									pairExpireTimer = window.setTimeout(function() {
+										activePairToken = null;
+										b.textContent = _t('🔑 Gerar Código (3 min)');
+									}, (j.expires_in || 180) * 1000);
+									b.textContent = _t('🔑 Código ativo: %s (copiar)').replace('%s', j.token);
+									ui.addNotification(null, E('p', {}, [_t('Janela de pareamento aberta por 3 minutos! Código: %s').replace('%s', j.token)]), 'info');
+								}).catch(function(err) {
+									b.disabled = false;
+									b.textContent = _t('🔑 Gerar Código (3 min)');
+									ui.addNotification(null, E('p', {}, [String(err && err.message || err)]), 'danger');
+								});
+							}
+						}, [_t('🔑 Gerar Código (3 min)')]);
+					})()
 				])
 			]),
 			E('div', { class: 'right', style: 'margin-top: 16px;' }, [
@@ -13746,9 +15732,20 @@ const wifiMethods = {
 				btnStart.textContent = _t('Executando Upgrade…');
 				btnCancel.disabled = true;
 
-				fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-enhancer-upgrade']).then(function() {
+				fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-enhancer-upgrade']).then(function(r) {
+					if (r && r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao iniciar upgrade do motor Wi-Fi'));
 					pollInterval = setInterval(function() {
+						if (!document.body.contains(msgText)) {
+							clearInterval(pollInterval);
+							pollInterval = null;
+							return;
+						}
 						fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-enhancer-status']).then(function(pRes) {
+							if (!document.body.contains(msgText)) {
+								clearInterval(pollInterval);
+								pollInterval = null;
+								return;
+							}
 							let pData = {};
 							try { pData = JSON.parse(pRes.stdout || '{}'); } catch(e) {}
 							updateStepperUI(pData);
@@ -13771,8 +15768,9 @@ const wifiMethods = {
 					}, 1000);
 				}).catch(function(err) {
 					btnStart.disabled = false;
+					btnStart.textContent = _t('Tentar Novamente');
 					btnCancel.disabled = false;
-					if (msgText) msgText.textContent = _t('Falha ao iniciar comando: %s').replace('%s', err.message);
+					if (msgText) msgText.textContent = _t('Falha ao iniciar comando: %s').replace('%s', _t(err.message));
 				});
 			};
 
@@ -13806,7 +15804,7 @@ const wifiMethods = {
 			updateStepperUI(data);
 		}).catch(function(err) {
 			ui.showModal(_t('Motor Avançado Wi-Fi — Smart Enhancer'), [
-				E('p', { class: 'alert-message danger' }, [_t('Erro ao consultar status: %s').replace('%s', err.message)]),
+				E('p', { class: 'alert-message danger' }, [_t('Erro ao consultar status: %s').replace('%s', _t(err.message))]),
 				E('div', { class: 'right' }, [
 					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')])
 				])
@@ -13965,6 +15963,7 @@ const wifiMethods = {
 				style: 'font-size: 11.5px; font-weight: 700; background: #0284c7 !important; border-color: #38bdf8 !important; color: #fff !important; padding: 3px 12px; border-radius: 6px;'
 			}, [_t('📥 Importar Dados do Mestre')]);
 
+			const importStatusBox = E('div', { style: 'margin-top: 8px;' });
 			const importSyncCard = E('div', {
 				id: 'ex-sat-import-sync-card',
 				style: 'display: block; margin-bottom: 12px; padding: 10px 12px; border-radius: 8px; background: rgba(56, 189, 248, 0.06); border: 1px solid rgba(56, 189, 248, 0.22);'
@@ -13972,7 +15971,8 @@ const wifiMethods = {
 				E('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap;' }, [
 					E('span', { style: 'font-size: 11.5px; font-weight: 600;' }, [_t('🔑 Código do Mestre:')]),
 					pairTokenInput
-				])
+				]),
+				importStatusBox
 			]);
 
 			const triggerImportMaster = function() {
@@ -13983,11 +15983,7 @@ const wifiMethods = {
 				importSyncCard.style.display = 'block';
 				importSyncCard.style.background = 'rgba(56, 189, 248, 0.08)';
 				importSyncCard.style.border = '1px solid rgba(56, 189, 248, 0.3)';
-				importSyncCard.replaceChildren(
-					E('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;' }, [
-						E('span', { style: 'font-size: 11.5px; font-weight: 600;' }, [_t('🔑 Código do Mestre:')]),
-						pairTokenInput
-					]),
+				importStatusBox.replaceChildren(
 					E('p', { class: 'spinning', style: 'margin: 0; font-size: 12px; color: #38bdf8;' }, [
 						_t('Consultando configurações Wi-Fi e Mesh no Roteador Mestre (%s)…').replace('%s', targetIp)
 					])
@@ -14011,8 +16007,7 @@ const wifiMethods = {
 						const errMsg = (data && data.error) ? _t(data.error) : ((res && res.stderr) ? _t(res.stderr) : _t('Não foi possível contatar o Mestre no IP %s. Verifique se o cabo está conectado ou se o enlace Wi-Fi foi estabelecido.').replace('%s', targetIp));
 						importSyncCard.style.background = 'rgba(239, 68, 68, 0.1)';
 						importSyncCard.style.border = '1px solid rgba(239, 68, 68, 0.35)';
-						importSyncCard.innerHTML = '';
-						importSyncCard.appendChild(E('div', {}, [
+						importStatusBox.replaceChildren(E('div', {}, [
 							E('strong', { style: 'color: #ef4444; font-size: 12.5px; display: block; margin-bottom: 4px;' }, [_t('⚠️ Falha ao Importar do Mestre')]),
 							E('p', { class: 'ex-muted', style: 'margin: 0 0 8px; font-size: 11.5px; line-height: 1.4;' }, [errMsg]),
 							E('button', {
@@ -14175,7 +16170,7 @@ const wifiMethods = {
 					importSyncCard.style.border = '1px solid rgba(239, 68, 68, 0.35)';
 					importSyncCard.innerHTML = '';
 					importSyncCard.appendChild(E('p', { class: 'ex-muted', style: 'margin: 0; font-size: 11.5px; color: #ef4444;' }, [
-						_t('Erro ao buscar dados do Mestre: %s').replace('%s', err && err.message || err)
+						_t('Erro ao buscar dados do Mestre: %s').replace('%s', _t(err && err.message || err))
 					]));
 				});
 			};
@@ -14218,10 +16213,10 @@ const wifiMethods = {
 				}
 
 				if (matchedAP) {
-					if (!ssid5gInput.value || ssid5gInput.value === 'ARK_Router_5G' || ssid5gInput.value === 'Equipe-X' || ssid5gInput.value === 'Tv casa') {
+					if (!ssid5gInput.value || ssid5gInput.value === 'ARK_Router_5G' || ssid5gInput.value === 'ARK Router 5G') {
 						ssid5gInput.value = matchedAP.ssid;
 					}
-					if (!ssid2gInput.value || ssid2gInput.value === 'ARK_Router_2.4G' || ssid2gInput.value === 'Equipe-X' || ssid2gInput.value === 'Tv casa') {
+					if (!ssid2gInput.value || ssid2gInput.value === 'ARK_Router_2.4G' || ssid2gInput.value === 'ARK Router') {
 						const baseName = (matchedAP.ssid || '').replace(/_?5G$/i, '').replace(/-5G$/i, '');
 						let matched2g = null;
 						if (Array.isArray(list2)) {
@@ -14229,8 +16224,6 @@ const wifiMethods = {
 						}
 						ssid2gInput.value = matched2g ? matched2g.ssid : (baseName || ssid5gInput.value);
 					}
-					if (key5gInput.value === 'equipe0100@') key5gInput.value = '';
-					if (key2gInput.value === 'equipe0100@') key2gInput.value = '';
 				}
 
 				const sig = Number(meshNet.signal) || -80;
@@ -14468,7 +16461,7 @@ const wifiMethods = {
 					scanBtn.disabled = false;
 					scanBtn.textContent = _t('🔍 Escanear Redes do Mestre no Ar');
 					scanResultContainer.innerHTML = '';
-					scanResultContainer.appendChild(E('p', { class: 'ex-muted', style: 'font-size: 12px; color: #ef4444;' }, [_t('Falha ao varrer redes: %s').replace('%s', err && err.message || err)]));
+					scanResultContainer.appendChild(E('p', { class: 'ex-muted', style: 'font-size: 12px; color: #ef4444;' }, [_t('Falha ao varrer redes: %s').replace('%s', _t(err && err.message || err))]));
 				});
 			});
 
@@ -14641,11 +16634,24 @@ const wifiMethods = {
 					isAlreadySatellite ? E('button', {
 						class: 'btn cbi-button cbi-button-reset',
 						click: L.bind(function(ev) {
-							ev.currentTarget.disabled = true;
-							ev.currentTarget.textContent = _t('Revertendo…');
-							return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-mesh-satellite-revert']).then(function() {
+							const rBtn = ev.currentTarget;
+							rBtn.disabled = true;
+							rBtn.textContent = _t('Revertendo…');
+							return fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-mesh-satellite-revert']).then(checkControlResult).then(function(r) {
+								let prevIp = '192.168.1.1';
+								try {
+									const parsed = JSON.parse((r && r.stdout) || '{}');
+									if (parsed && parsed.prev_lan_ip) prevIp = parsed.prev_lan_ip;
+								} catch (e) {}
 								ui.hideModal();
-								reloadSoon(_t('Roteador revertido para Mestre (DHCP reativado). Reconectando em 192.168.1.1…'), 3000);
+								ui.addNotification(null, E('p', {}, [_t('Roteador revertido para Mestre (DHCP reativado). Reconectando em %s…').replace('%s', prevIp)]), 'info');
+								window.setTimeout(function() {
+									window.location.href = 'http://' + prevIp + '/';
+								}, 3000);
+							}).catch(function(e) {
+								rBtn.disabled = false;
+								rBtn.textContent = _t('🔄 Reverter para Mestre');
+								ui.addNotification(null, E('p', {}, [String(e && e.message || e)]), 'danger');
 							});
 						}, this)
 					}, [_t('🔄 Reverter para Mestre')]) : '',
@@ -14718,7 +16724,7 @@ const wifiMethods = {
 										importedPmf5g || '',
 										(syncAllLanCheckbox && syncAllLanCheckbox.checked) ? '1' : '0'
 									];
-									return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
+									return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(checkControlResult).then(function(r) {
 										ui.hideModal();
 										const targetIp = (satIpMode === 'static') ? satIp : masterIp;
 										ui.addNotification(null, E('p', {}, [_t('Roteador Secundário configurado com sucesso! Redirecionando para %s…').replace('%s', targetIp)]), 'info');
@@ -14739,8 +16745,525 @@ const wifiMethods = {
 
 			ui.showModal(_t('📡 Assistente de Roteador Secundário (Ponto Adicional de Wi-Fi)'), body);
 		}, this)).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [_t('Erro ao consultar mestre: %s').replace('%s', e.message)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Erro ao consultar mestre: %s').replace('%s', _t(e.message))]), 'danger');
 			closeModal();
+		});
+	}
+};
+
+// /src/modules/rrm.js - ARK Router Smart RRM, Auto-TPC & Multi-AP RF Panel
+const _rrm = {
+	ids: ['channel-mode', 'tpc-mode', 'roaming-profile', 'quiet-hour', 'allow-dfs-160', 'policy-6g-2ap'],
+	css: (function() {
+		const m = 'min-width:0;', t = 'min-height:40px;user-select:none;touch-action:manipulation;', fl = 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;' + m;
+		return {
+			b: t + 'padding:8px 14px;display:inline-flex;align-items:center;gap:6px;font-weight:700',
+			s: 'min-height:40px;width:100%;' + m + 'box-sizing:border-box;padding:6px 10px;border-radius:8px;touch-action:manipulation',
+			x: 'border:1px solid #8884;border-radius:10px;background:#8881;' + m,
+			g: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;' + m,
+			r: fl, sp: fl + 'justify-content:space-between;', c: 'display:flex;flex-direction:column;gap:5px;' + m,
+			n: 'font-variant-numeric:tabular-nums;', sm: 'font-size:12px;opacity:.9;', t40: t + 'cursor:pointer;',
+			th: 'text-align:left;padding:8px 10px;font-size:12px;font-weight:800;white-space:nowrap;border-bottom:1px solid #8884',
+			td: 'padding:8px 10px;font-size:12.5px;white-space:nowrap;border-bottom:1px solid #8882;',
+			el: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' + m
+		};
+	})(),
+	id: i => 'ex-rrm-' + _rrm.ids[i],
+	el: i => document.getElementById(typeof i === 'number' ? _rrm.id(i) : i),
+	arr: x => Array.isArray(x) ? x : [],
+	ok: v => v != null && v !== '',
+	bool: v => v === true || v === 1 || /^(1|true)$/i.test(String(v || '')),
+	json: s => { try { const o = typeof s === 'string' && s.trim() ? JSON.parse(s) : null; return o && typeof o === 'object' ? o : null; } catch (e) { return null; } },
+	band: b => /^2/.test(b || '') ? '2,4 GHz' : (/^5/.test(b || '') ? '5 GHz' : (/^6/.test(b || '') ? '6 GHz' : String(b || '—'))),
+	pill: (k, t, tip) => E('span', tip ? { class: 'ex-pill ' + k, title: tip } : { class: 'ex-pill ' + k }, [t]),
+	div: (st, ch) => E('div', { style: st }, ch),
+	ui: (m, ...a) => typeof ui !== 'undefined' && ui[m] ? ui[m](...a) : null,
+	note: (msg, lv) => _rrm.ui('addNotification', null, E('p', {}, [msg]), lv || 'info'),
+	close: ev => typeof closeModal === 'function' ? closeModal(ev) : _rrm.ui('hideModal'),
+	read: p => typeof fs !== 'undefined' && fs.read ? Promise.resolve(fs.read(p)).catch(() => '') : Promise.resolve(''),
+	peers: r => Array.isArray(r) ? r : (r && typeof r === 'object' ? (r.peers || r.nodes ? _rrm.arr(r.peers || r.nodes) : Object.keys(r).reduce((a, k) => (r[k] && typeof r[k] === 'object' && a.push(Object.assign({ node_id: k }, r[k])), a), [])) : []),
+	icon: k => {
+		const d = { rf: 'M5 13a10 10 0 0 1 14 0M2 9a15 15 0 0 1 20 0M9 16a5 5 0 0 1 6 0M12 20h.1', sl: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6', mp: 'M1 6v16l7-4 8 4 7-4V2l-7 4-8-4-7 4zm7-4v16m8-12v16', sv: 'M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2zM17 21v-8H7v8M7 3v5h8', lk: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l2-2' };
+		const s = E('span', { 'aria-hidden': 'true', style: 'display:inline-flex;flex-shrink:0' });
+		s.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="' + (d[k] || d.rf) + '"/></svg>';
+		return s;
+	},
+	btn: (id, kind, lbl, ic, fn, dis) => E('button', Object.assign({ id, type: 'button', class: kind === 'mini' ? 'ex-mini-button' : 'btn cbi-button cbi-button-' + kind, style: _rrm.css.b, click: fn }, dis ? { disabled: '' } : {}), ic ? [_rrm.icon(ic), lbl] : [lbl]),
+	defCfg: data => {
+		const R = _rrm, w = (data && data.wireless && data.wireless.values) || {}, byB = {};
+		Object.values(w).forEach(s => {
+			if (!s || s['.type'] !== 'wifi-device') return;
+			const b = (s.band || '') + '|' + (s.hwmode || ''), n = /^2|g/i.test(b) ? '2g' : (/^6/i.test(b) ? '6g' : (/^5|a/i.test(b) ? '5g' : ''));
+			if (!n || byB[n]) return;
+			const tx = +s.txpower, has = isFinite(tx) && R.ok(s.txpower);
+			byB[n] = { band: n, channel: s.channel || 'auto', txpower: has ? tx : null, eirp: has ? tx + 3 : null };
+		});
+		const d = (data && data.equipeDashboard && data.equipeDashboard.values) || {}, r = d.rrm || {}, rm = d.roaming || {}, m = d.mesh || {}, g = d.general || {}, rl = String(m.role || g.role || 'solo').toLowerCase();
+		return { ok: false, channel_mode: r.channel_mode || 'local_auto', tpc_mode: r.tpc_mode || 'balanced', roaming_profile: rm.profile || r.roaming_profile || 'residential', quiet_hour: r.quiet_hour || '03:00', allow_dfs_160: R.bool(r.allow_dfs_160), policy_6g_2ap: r.policy_6g_2ap || 'asymmetric', role: rl === 'master' ? 'master' : (/^(secondary|satellite|ap|hub)$/.test(rl) ? 'secondary' : 'solo'), has_cluster_token: !!m.cluster_token, master_ip: m.master_ip || g.master_ip || '', peers: [], local_radios: ['2g', '5g', '6g'].map(b => byB[b]).filter(Boolean), state: {} };
+	},
+	pills: (box, radios, peers) => {
+		const R = _rrm, c = R.css, host = box || R.el('ex-rrm-band-pills'), list = R.arr(radios);
+		if (!host) return;
+		host.textContent = '';
+		const close = R.arr(peers).some(p => p && (p.proximity_warn || (p.rssi_dbm != null && +p.rssi_dbm > -48) || (p.pathloss_db != null && +p.pathloss_db > 0 && +p.pathloss_db < 48)));
+		if (!list.length) return host.appendChild(R.pill('standby', _t('Aguardando telemetria dos rádios')));
+		list.forEach(r => {
+			if (!r) return;
+			const tx = R.ok(r.txpower) ? r.txpower + ' dBm' : _t('Auto'), eirp = R.ok(r.eirp) ? ' / ' + r.eirp + ' dBm EIRP' : '';
+			const chip = R.div(c.x + c.r + 'display:inline-flex;padding:6px 10px;font-size:12px;', [E('strong', {}, [R.band(r.band)]), E('span', { style: c.n }, [tx + eirp + (r.channel ? ' • ch ' + r.channel : '')])]);
+			if (R.bool(r.chd_veto)) chip.appendChild(R.pill('standby', _t('Proteção CHD'), r.chd_reason ? _t(String(r.chd_reason)) : _t('Cliente isolado protegido')));
+			if (R.bool(r.proximity_warn) || close) chip.appendChild(R.pill('standby', _t('Proximidade alta'), _t('Roteadores próximos detectados')));
+			host.appendChild(chip);
+		});
+	}
+};
+
+const rrmMethods = {
+	rrmCard: function(data) {
+		const R = _rrm, ex = R.el('ex-wifi-rrm-section');
+		if (ex) return ex;
+		const c = R.css, cfg = R.defCfg(data || this.currentData || {}), dirty = ev => { if (ev && ev.currentTarget) ev.currentTarget._dirty = true; };
+		this._rrmState = cfg;
+		const sel = (i, lbl, opts, val) => {
+			const elId = R.id(i), s = E('select', { id: elId, class: 'cbi-input-select', 'aria-label': lbl, style: c.s, change: dirty }, opts.map(o => E('option', { value: o[0], selected: o[0] === val ? '' : null }, [o[1]])));
+			s.value = val;
+			return R.div(c.c, [E('label', { 'for': elId, style: 'font-weight:700' }, [lbl]), s]);
+		};
+		const tAct = E('div', { class: 'ex-card-title-actions' }, [E('span', { id: 'ex-rrm-status-pill', class: 'ex-pill standby' }, [_t('AUTO LOCAL')])]);
+		const title = E('div', { class: 'ex-card-title' }, [R.div('min-width:0', [E('span', { class: 'ex-kicker' }, [_t('OTIMIZAÇÃO DE RÁDIO & FROTA')]), E('h3', {}, [E('span', { class: 'ex-rrm-h3-title', style: 'display:inline-flex;align-items:center;gap:8px' }, [R.icon('rf'), _t('Smart RRM & Multi-AP')])])]), tAct]);
+		const hrs = '00,01,02,03,04,05,06,22,23'.split(',').map(h => [h + ':00', h + ':00']);
+		const recInputs = E('div', { id: 'ex-rrm-reconnect-inputs', style: 'display:none;' + c.r + 'flex:2 1 250px' }, [
+			E('input', { id: 'ex-rrm-pair-token', type: 'text', class: 'cbi-input-text', 'aria-label': _t('Código de Pareamento (180s)'), placeholder: _t('Código de Pareamento (180s)'), style: c.s + ';width:auto;flex:1 1 140px', change: dirty }),
+			E('input', { id: 'ex-rrm-master-ip', type: 'text', class: 'cbi-input-text', 'aria-label': _t('IP do Mestre (opcional)'), placeholder: _t('IP do Mestre (opcional)'), value: cfg.master_ip || '', style: c.s + ';width:auto;flex:1 1 130px', change: dirty })
+		]);
+		const adv = E('details', { id: 'ex-rrm-advanced-details', style: 'margin-top:12px;' + c.x }, [
+			E('summary', { id: 'ex-rrm-advanced-summary', style: c.t40 + 'padding:8px 12px;font-weight:700;' + c.sp }, [E('span', { style: c.r }, [R.icon('sl'), _t('Opções Avançadas')]), E('span', { style: c.sm }, [_t('Expandir / Recolher')])]),
+			R.div('padding:4px 12px 14px;' + c.c + 'gap:12px', [
+				R.div(c.g, [R.div(c.c, [sel(3, _t('Janela Silenciosa'), hrs, cfg.quiet_hour), E('small', { style: c.sm }, [_t('Atua somente com tráfego < 2 Mbps.')])]), sel(5, _t('Política 6 GHz (2 APs)'), [['asymmetric', _t('Assimétrica 320+160 MHz')], ['symmetric', _t('Simétrica 160+160 MHz')]], cfg.policy_6g_2ap)]),
+				E('label', { 'for': R.id(4), style: c.t40 + 'padding:6px 10px;' + c.x + c.r }, [E('input', { id: R.id(4), type: 'checkbox', checked: cfg.allow_dfs_160 ? '' : null, change: dirty, style: 'width:18px;height:18px' }), _t('Permitir 5 GHz 160 MHz com DFS (canais 36 / 100)')]),
+				E('div', { id: 'ex-rrm-reconnect-row', style: 'display:none;padding:10px 12px;border-radius:10px;border:1px solid #f59e0b66;background:#f59e0b14;' + c.sp }, [
+					R.div(c.c + 'flex:1 1 190px', [
+						R.div(c.r, [E('strong', {}, [_t('Token do Cluster')]), E('span', { id: 'ex-rrm-pair-code', class: 'ex-pill online', style: 'display:none;font-family:monospace;user-select:all;' + c.n }, [])]),
+						E('small', { id: 'ex-rrm-reconnect-hint', style: c.sm }, [_t('Reconecta satélites sem refazer o pareamento.')])
+					]),
+					recInputs,
+					R.btn('ex-rrm-reconnect-btn', 'action', _t('Reconectar Cluster (180s)'), 'lk', ev => this.reconnectRrmCluster(ev && ev.currentTarget))
+				])
+			])
+		]);
+		const sels = [
+			[0, _t('Modo de Canais'), [['manual', _t('Manual')], ['local_auto', _t('Auto Inteligente (Local)')], ['multi_ap', _t('Auto Coordenado Multi-AP (RRM)')]], cfg.channel_mode],
+			[1, _t('Potência TX'), [['manual', _t('Manual')], ['balanced', _t('Equilibrado (Estático)')], ['auto_tpc', _t('Auto-TPC Inteligente')]], cfg.tpc_mode],
+			[2, _t('Perfil de Roaming & Balanceamento'), [['conservative', _t('Conservador (IoT Seguro)')], ['residential', _t('Residencial Equilibrado')], ['dense', _t('Denso / Escritório (Airtime)')]], cfg.roaming_profile]
+		];
+		const body = E('div', { class: 'ex-card-collapse-body' }, [E('div', { class: 'ex-card-collapse-inner' }, [
+			E('p', { id: 'ex-rrm-summary', style: 'margin:4px 0 10px' }, [_t('Coordena canais, potência TX (CHD) e perfil de roaming.')]),
+			E('div', { id: 'ex-rrm-band-pills', style: c.r + 'margin-bottom:12px' }),
+			R.div(c.g, sels.map(s => sel(s[0], s[1], s[2], s[3]))), adv,
+			R.div(c.r + 'margin-top:14px', [
+				R.btn('ex-rrm-save-btn', 'positive', _t('Salvar Preferências RRM'), 'sv', ev => this.saveRrmConfig(ev && ev.currentTarget)),
+				R.btn('ex-rrm-simulate-btn', 'mini', _t('Simular Otimização / Mapa de RF'), 'mp', () => this.openRrmSimulateModal())
+			]),
+			this.rrmAdvSection ? this.rrmAdvSection(data) : ''
+		])]);
+		const card = E('section', { id: 'ex-wifi-rrm-section', class: 'ex-card ex-rrm-card', 'data-ark-panels': 'wifi all', style: 'margin:0 0 20px' }, [title, body]);
+		if (typeof setupCardAccordion === 'function') {
+			const acc = setupCardAccordion({ id: 'rrm', cardEl: card, titleEl: title, bodyEl: body, isActive: cfg.channel_mode === 'multi_ap' || cfg.tpc_mode === 'auto_tpc' });
+			if (acc && acc.expandBtn) tAct.appendChild(acc.expandBtn);
+		}
+		R.pills(card.querySelector ? card.querySelector('#ex-rrm-band-pills') : null, cfg.local_radios, cfg.peers);
+		return card;
+	},
+
+	_rrmDom: function(st) {
+		if (!st) return;
+		const R = _rrm;
+		this._rrmState = st;
+		[st.channel_mode || 'local_auto', st.tpc_mode || 'balanced', st.roaming_profile || 'residential', st.quiet_hour || '03:00', null, st.policy_6g_2ap || 'asymmetric'].forEach((v, i) => {
+			const e = R.el(i); if (e && !e._dirty) { if (i === 4) e.checked = R.bool(st.allow_dfs_160); else e.value = String(v); }
+		});
+		const peers = R.peers(st.peers), on = peers.filter(p => p && p.online !== false && p.status !== 'offline').length;
+		const role = String(st.role || 'solo').toLowerCase(), tok = R.bool(st.has_cluster_token), secNoTok = role === 'secondary' && !tok;
+		const pSt = st.channel_mode === 'multi_ap' || st.tpc_mode === 'auto_tpc' ? 'online' : 'standby', pLb = st.channel_mode === 'multi_ap' ? _t('MULTI-AP ATIVO') : (st.channel_mode === 'manual' ? _t('MANUAL') : _t('AUTO LOCAL'));
+		if (typeof setPill === 'function') setPill('ex-rrm-status-pill', pSt, pLb);
+		else { const p = R.el('ex-rrm-status-pill'); if (p) { p.className = 'ex-pill ' + pSt; p.textContent = pLb; } }
+		const sum = R.el('ex-rrm-summary'), row = R.el('ex-rrm-reconnect-row'), hint = R.el('ex-rrm-reconnect-hint'), inps = R.el('ex-rrm-reconnect-inputs'), mip = R.el('ex-rrm-master-ip'), ce = R.el('ex-rrm-pair-code');
+		if (sum) sum.textContent = _t('Papel: %s • Peers online: %s • Janela: %s').replace('%s', role === 'master' ? _t('Mestre') : (role === 'secondary' ? _t('Sub-roteador') : _t('Solo'))).replace('%s', on).replace('%s', st.quiet_hour || '03:00');
+		if (row) { row.style.display = secNoTok || role === 'master' ? 'flex' : 'none'; if (hint) hint.textContent = secNoTok ? _t('Token ausente. Reconecte sem refazer o Wi-Fi.') : _t('Abre janela de 180s no Mestre para satélites legados.'); }
+		if (inps) inps.style.display = secNoTok ? 'flex' : 'none';
+		if (mip && !mip._dirty && !mip.value && st.master_ip) mip.value = String(st.master_ip);
+		if (ce && (!this._rrmPairCode || Date.now() > this._rrmPairCode.exp || role === 'secondary')) ce.style.display = 'none';
+		R.pills(null, st.local_radios, peers);
+	},
+
+	updateRrmUI: function(data, force) {
+		const R = _rrm, cur = data || this.currentData || {};
+		if (!R.el('ex-wifi-rrm-section')) { const m = R.el('ex-wifi-mesh-section'); if (m && m.parentNode) m.parentNode.insertBefore(this.rrmCard(cur), m.nextSibling); else return Promise.resolve(); }
+		const now = Date.now();
+		if ((!force && this._rrmTs && now - this._rrmTs < 8000) || this._rrmBusy) return Promise.resolve();
+		this._rrmBusy = true; this._rrmTs = now;
+		const base = R.defCfg(cur), rpcP = typeof fs !== 'undefined' && fs.exec ? Promise.resolve(fs.exec('/usr/sbin/equipe-dashboard-control', ['rrm-status'])).catch(() => null) : Promise.resolve(null);
+		return Promise.all([rpcP, R.read('/tmp/ark-cluster-peers.json'), R.read('/tmp/ark-rrm-state.json')]).then(r => {
+			this._rrmBusy = false;
+			const rpc = r[0] && r[0].code === 0 ? R.json(r[0].stdout) : null, fP = R.peers(R.json(r[1])), fS = R.json(r[2]), out = Object.assign({}, base, rpc && Object.keys(rpc).length ? rpc : {});
+			if (!R.peers(out.peers).length && fP.length) out.peers = fP;
+			if (fS && (!out.state || !Object.keys(out.state).length)) out.state = fS;
+			if (!R.arr(out.local_radios).length) out.local_radios = base.local_radios;
+			this._rrmDom(out);
+			if (this.updateRrmAdvUI) this.updateRrmAdvUI(cur);
+			return out;
+		}).catch(() => { this._rrmBusy = false; this._rrmDom(base); return base; });
+	},
+
+	_rrmRpc: function(prom, err, btn, ok, onOk, disc) {
+		if (btn) btn.disabled = true;
+		return Promise.resolve(prom).then(res => {
+			if (typeof checkControlResult === 'function') checkControlResult(res, err);
+			else if (!res || res.code) throw new Error((res && res.stderr) ? _t(res.stderr) : _t(err));
+			if (btn) btn.disabled = false;
+			if (onOk) onOk(res);
+			if (ok) _rrm.note(ok, 'info');
+			return this.updateRrmUI(this.currentData, true);
+		}).catch(e => {
+			if (btn) btn.disabled = false;
+			if (disc && typeof reloadAfterExpectedDisconnect === 'function' && reloadAfterExpectedDisconnect(e, _t('Otimização RRM enviada. Reconectando…'), 2000)) return;
+			_rrm.note(_t(String((e && e.message) || e || err)), 'danger');
+		});
+	},
+
+	saveRrmConfig: function(btn) {
+		const R = _rrm, g = (i, d) => (R.el(i) || {}).value || d;
+		const args = ['rrm-config-set', g(0, 'local_auto'), g(1, 'balanced'), g(2, 'residential'), g(3, '03:00'), (R.el(4) || {}).checked ? '1' : '0', g(5, 'asymmetric')];
+		return this._rrmRpc(fs.exec('/usr/sbin/equipe-dashboard-control', args), _t('Falha ao salvar RRM'), btn, _t('Preferências RRM salvas com sucesso.'), () => R.ids.forEach((_, i) => { const e = R.el(i); if (e) e._dirty = false; }));
+	},
+
+	reconnectRrmCluster: function(btn) {
+		const R = _rrm, st = this._rrmState || {}, isSec = String(st.role || '').toLowerCase() === 'secondary' && !R.bool(st.has_cluster_token);
+		if (isSec) {
+			const tok = String((R.el('ex-rrm-pair-token') || {}).value || '').trim(), mip = String((R.el('ex-rrm-master-ip') || {}).value || '').trim();
+			if (!tok) { R.note(_t('Informe o código de pareamento (180s) gerado no Roteador Mestre.'), 'warning'); return Promise.resolve(false); }
+			return this._rrmRpc(fs.exec('/usr/sbin/equipe-dashboard-control', ['cluster-reconnect', tok, mip]), _t('Falha ao reconectar cluster'), btn, _t('Sub-roteador reconectado ao cluster com sucesso.'));
+		}
+		return this._rrmRpc(fs.exec('/usr/sbin/equipe-dashboard-control', ['cluster-reconnect']), _t('Falha ao reconectar cluster'), btn, null, res => {
+			const j = R.json(res && res.stdout) || {}, tk = String(j.token || '').trim(), ex = +j.expires_in || 180, ce = R.el('ex-rrm-pair-code');
+			if (tk) {
+				this._rrmPairCode = { token: tk, exp: Date.now() + ex * 1000 };
+				if (ce) { ce.style.display = 'inline-flex'; ce.textContent = _t('Código (%ss): %s').replace('%s', String(ex)).replace('%s', tk); }
+				R.note(_t('Janela de reconexão (%ss) aberta. Código: %s').replace('%s', String(ex)).replace('%s', tk), 'info');
+			} else R.note(_t('Janela de reconexão (180s) ativada.'), 'info');
+		});
+	},
+
+	applyRrmPlan: function(mode, btn) {
+		const act = mode === 'schedule' ? 'schedule' : 'now';
+		return this._rrmRpc(fs.exec('/usr/sbin/equipe-dashboard-control', ['rrm-apply', act]), _t('Falha ao aplicar plano RRM'), btn, act === 'schedule' ? _t('Otimização agendada.') : _t('Otimização aplicada na frota.'), () => _rrm.close(), act === 'now');
+	},
+
+	_rrmSim: function(box, sim) {
+		box.textContent = '';
+		const R = _rrm, c = R.css, nm = x => String(x.hostname || x.node_id || 'AP'), h4 = t => E('h4', { style: 'margin:6px 0' }, [t]), ps = (t, tip) => R.pill('standby', t, tip);
+		const nodes = R.arr(sim && sim.nodes), links = R.arr(sim && sim.links), chs = R.arr(sim && sim.changes);
+		if (!sim || (!sim.ok && !nodes.length && !chs.length)) return box.appendChild(R.div(c.x + 'padding:14px', [_t('Simulação indisponível no modo offline ou sem telemetria ativa.')]));
+		const topo = E('div', { id: 'ex-rrm-sim-topology', style: c.g + 'margin:8px 0 16px' });
+		if (!nodes.length) topo.appendChild(R.div(c.sm, [_t('Apenas o roteador local detectado.')]));
+		else nodes.forEach(n => {
+			if (!n) return;
+			const on = n.online !== false && n.status !== 'offline', mst = /^master$/i.test(n.role || '');
+			const lk = mst ? {} : (links.find(l => l && [l.to, l.from].some(x => x === n.node_id || x === n.hostname)) || {});
+			const mesh = /mesh|80211|wireless/i.test(n.backhaul_type || lk.backhaul_type || ''), rssi = n.rssi_dbm != null ? n.rssi_dbm : lk.rssi_dbm, pl = n.pathloss_db != null ? n.pathloss_db : lk.pathloss_db;
+			const met = rssi != null || pl != null ? 'RSSI ' + (rssi != null ? rssi + ' dBm' : '—') + ' • Pathloss ' + (pl != null ? pl + ' dB' : '—') : _t('Enlace local de referência');
+			topo.appendChild(R.div(c.x + 'padding:10px 12px;' + c.c, [R.div(c.sp, [E('strong', { style: c.el }, [nm(n)]), R.pill(on ? 'online' : 'offline', on ? _t('Online') : _t('Offline'))]), R.div(c.r, [ps(mst ? _t('Mestre') : _t('Sub-roteador')), R.pill(mesh ? 'standby' : 'online', mesh ? _t('Mesh 802.11s') : _t('Cabeado'))]), E('small', { style: c.sm + c.n }, [met])]));
+		});
+		const tb = E('tbody', {});
+		if (!chs.length) tb.appendChild(E('tr', {}, [E('td', { colspan: '5', style: 'padding:12px 10px' }, [_t('Nenhuma alteração necessária; frota já otimizada.')])]));
+		else chs.forEach(ch => {
+			if (!ch) return;
+			const fC = (v, w) => (v != null ? v : '—') + (w ? ' (' + w + ' MHz)' : ''), fT = v => v != null ? v + ' dBm' : '—', gDb = +ch.gain_db, gPct = +ch.gain_pct, gp = [], bdg = [], m = String(ch.method || 'none').toLowerCase();
+			if (isFinite(gDb) && gDb) gp.push('-' + Math.abs(gDb).toFixed(1).replace(/\.0$/, '') + ' dB');
+			if (isFinite(gPct) && gPct > 0) gp.push('+' + Math.round(gPct) + '%');
+			if (R.bool(ch.chd_veto)) bdg.push(ps(_t('Proteção CHD'), ch.chd_reason ? _t(String(ch.chd_reason)) : _t('Cliente isolado protegido')));
+			if (m === 'csa' || m === 'live_tx') bdg.push(R.pill('online', _t('Sem queda (CSA)')));
+			else if (m === 'reload' || m === 'reconf') bdg.push(ps(_t('Reinício breve (~15s)')));
+			else if (!bdg.length) bdg.push(ps(_t('Sem alteração')));
+			const cells = [['', [E('strong', {}, [nm(ch)]), ' • ', R.band(ch.band)]], [c.n, [fC(ch.cur_channel, ch.cur_width) + ' → ' + fC(ch.new_channel, ch.new_width)]], [c.n, [fT(ch.cur_txpower) + ' → ' + fT(ch.new_txpower)]], [c.n + 'font-weight:700', [gp.length ? gp.join(' / ') : _t('Estável')]], ['', [R.div(c.r, bdg)]]];
+			tb.appendChild(E('tr', {}, cells.map(x => E('td', { style: c.td + x[0] }, x[1]))));
+		});
+		const wrap = E('div', { class: 'ex-table-wrap ark-table-responsive', style: 'overflow-x:auto;max-width:100%;' + c.x }, [E('table', { id: 'ex-rrm-sim-table', style: 'width:100%;min-width:540px;border-collapse:collapse' }, [E('thead', {}, [E('tr', {}, [_t('Nó / Banda'), _t('Canal / Largura'), _t('Potência TX'), _t('Ganho estimado'), _t('Impacto / Proteção')].map(h => E('th', { style: c.th }, [h])))]), tb])]);
+		[h4(_t('Topologia da Frota')), topo, h4(_t('Plano Antes → Depois por Nó e Banda')), wrap].forEach(n => box.appendChild(n));
+	},
+
+	openRrmSimulateModal: function() {
+		const R = _rrm, qh = (R.el(3) || {}).value || (this._rrmState && this._rrmState.quiet_hour) || '03:00';
+		const box = E('div', { id: 'ex-rrm-sim-content', style: 'min-width:0;max-width:100%' }, [E('p', { style: R.css.sm }, [_t('Analisando espectro, vizinhos e proteção CHD…')])]);
+		const btn = (id, k, l, f) => R.btn(id, k, l, null, f, k !== 'neutral');
+		const app = btn('ex-rrm-apply-now-btn', 'positive', _t('Aplicar Agora'), ev => this.applyRrmPlan('now', ev && ev.currentTarget));
+		const sch = btn('ex-rrm-apply-schedule-btn', 'action', _t('Agendar para %s').replace('%s', qh), ev => this.applyRrmPlan('schedule', ev && ev.currentTarget));
+		const cls = btn('ex-rrm-modal-close-btn', 'neutral', _t('Fechar'), ev => R.close(ev));
+		R.ui('showModal', _t('Simular Otimização / Mapa de RF'), [box, E('div', { class: 'ex-rrm-modal-actions', style: R.css.r + 'justify-content:flex-end;margin-top:16px' }, [app, sch, cls])]);
+		if (typeof fs === 'undefined' || !fs.exec) { this._rrmSim(box, null); return Promise.resolve(null); }
+		return Promise.resolve(fs.exec('/usr/sbin/equipe-dashboard-control', ['rrm-simulate'])).then(res => {
+			const sim = res && res.code === 0 ? R.json(res.stdout) : null;
+			this._rrmSim(box, sim); app.disabled = !(sim && sim.ok); sch.disabled = !(sim && sim.ok); return sim;
+		}).catch(() => { this._rrmSim(box, null); return null; });
+	}
+};
+
+// /src/modules/rrm_adv.js - ARK Router Phase 4 Opt-In Controls (FT-SAE, Puncturing, 11k E-4, AFC)
+const _rrmAdv = {
+	sock: '/var/run/afcd.sock',
+	afcIds: ['afc-serial', 'afc-cert', 'afc-lat', 'afc-lon', 'afc-height', 'afc-sock'],
+	css: (function() {
+		const m = 'min-width:0;', t = 'min-height:40px;user-select:none;touch-action:manipulation;', fl = 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;' + m;
+		return {
+			x: 'border:1px solid #8884;border-radius:10px;background:#8881;' + m,
+			r: fl, sp: fl + 'justify-content:space-between;', c: 'display:flex;flex-direction:column;gap:5px;' + m,
+			g: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;' + m,
+			b: t + 'padding:8px 14px;display:inline-flex;align-items:center;gap:6px;font-weight:700',
+			in: 'min-height:40px;width:100%;' + m + 'box-sizing:border-box;padding:6px 10px;border-radius:8px;touch-action:manipulation',
+			t40: t + 'cursor:pointer;', sm: 'font-size:12px;opacity:.9;'
+		};
+	})(),
+	id: k => 'ex-rrm-adv-' + k,
+	el: k => document.getElementById('ex-rrm-adv-' + k),
+	bool: v => v === true || v === 1 || /^(1|true)$/i.test(String(v || '')),
+	json: s => { try { const o = typeof s === 'string' && s.trim() ? JSON.parse(s) : null; return o && typeof o === 'object' ? o : null; } catch (e) { return null; } },
+	div: (st, ch) => E('div', { style: st }, ch),
+	pill: (k, cls, txt) => E('span', { id: _rrmAdv.id(k), class: 'ex-pill ' + cls }, [txt]),
+	setPill: (k, cls, txt) => { const e = _rrmAdv.el(k); if (e) { e.className = 'ex-pill ' + cls; e.textContent = txt; } },
+	setTxt: (k, txt) => { const e = _rrmAdv.el(k); if (e) e.textContent = txt; },
+	setChk: (k, on, dis) => {
+		const e = _rrmAdv.el(k);
+		if (!e) return;
+		e.checked = !!on; e.disabled = !!dis;
+		if (e.parentNode && e.parentNode.classList) { if (dis) e.parentNode.classList.add('is-disabled'); else e.parentNode.classList.remove('is-disabled'); }
+	},
+	notify: (msg, lv) => { if (typeof ui !== 'undefined' && ui.addNotification) ui.addNotification(null, E('p', {}, [msg]), lv || 'info'); },
+	reason: (code, fb) => {
+		const k = String(code || '').trim();
+		if (!k) return fb || '';
+		const qsdk = _t('Indisponível em firmware QSDK/Qualcomm proprietário.'), drv = _t('Driver Wi-Fi incompatível com FT-SAE centralizado.');
+		const cons = _t('Desativado no perfil Conservador (IoT Seguro); selecione Residencial ou Denso.'), noBe = _t('O wpad/hostapd atual não possui suporte Wi-Fi 7 (802.11be / Puncturing).');
+		const ehtAuto = _t('Requer rádio 5 GHz ou 6 GHz em EHT80/160/320 com canal em modo auto.'), notPerm = _t('Operação Standard Power (AFC) não permitida pela regulação deste país.');
+		const waitAfcd = _t('Aguardando daemon afcd ativo e certificação Standard Power.'), off = _t('Modo offline ou sem suporte ativo para este recurso.');
+		const m = {
+			qsdk_forbidden: qsdk, qsdk_unsupported: qsdk, qsdk_blocked: qsdk, driver_blocked: drv, driver_unsupported: drv, profile_conservative: cons, conservative_profile: cons,
+			qsdk_vendor_managed: _t('Gerenciado pelo driver proprietário QSDK (fora do controle UCI/afcd).'),
+			usteer_active_steering: _t('Requer usteer sem steering ativo de probe ou associação.'),
+			wpad_basic_or_missing: _t('Requer pacote wpad completo com suporte a FT-SAE e 802.11v (WNM).'),
+			requires_multi_ap_cluster: _t('Requer cluster Multi-AP pareado com ao menos um satélite online.'),
+			peer_wpad_not_full: _t('Um ou mais satélites usam wpad-basic sem suporte completo a FT-SAE.'),
+			mlo_active_blocked: _t('Incompatível com MLO ativo na mesma interface WPA3.'),
+			no_eligible_sae_ssid: _t('Nenhum SSID WPA3 (SAE) ativo elegível encontrado.'),
+			wpad_no_ieee80211be: noBe, hostapd_no_punct_support: noBe, requires_eht_5g_6g_auto_channel: ehtAuto, requires_eht_80_160_320: ehtAuto,
+			driver_no_punct_feature: _t('Driver ou rádio sem suporte a Preamble Puncturing ([ PUNCT ]).'),
+			no_eht_capability: _t('Nenhum rádio Wi-Fi 7 (EHT) detectado neste equipamento.'),
+			no_5g_6g_radio: _t('Nenhum rádio 5 GHz ou 6 GHz ativo encontrado.'),
+			requires_auto_channel_acs: _t('Requer canal em modo automático (ACS) no rádio Wi-Fi 7.'),
+			ucode_missing: _t('Interpretador ucode ausente no sistema.'), ubus_missing: _t('Barramento ubus indisponível no sistema.'),
+			hostapd_no_rrm_beacon_req: _t('O hostapd atual não expõe rrm_beacon_req via ubus (requer wpad completo).'),
+			no_6g_radio: _t('Nenhum rádio 6 GHz detectado neste equipamento.'), country_not_permitted: notPerm, regulatory_not_permitted: notPerm,
+			country_not_eligible: _t('País atual restrito ao modo LPI (Low Power Indoor) em 6 GHz.'),
+			regulatory_pending_br: _t('Anatel (BR): AFC Standard Power em implantação regulatória (opera em LPI).'),
+			wpad_no_config_afc: _t('O wpad instalado não foi compilado com suporte a AFC (CONFIG_AFC).'),
+			afcd_missing_or_stopped: waitAfcd, afcd_socket_missing: waitAfcd, user_disabled: off, unsupported: off,
+			afcd_sock_down: _t('Fallback automático para LPI: socket do daemon afcd indisponível.'),
+			radio_6g_channel_zero: _t('Fallback automático para LPI: rádio 6 GHz sem canal autorizado pelo AFC.'),
+			fallback_lpi: _t('Operando em modo seguro LPI após fallback do watchdog AFC.'),
+			active_standard_power: _t('Operando em Standard Power 6 GHz com supervisão de watchdog LPI.'),
+			ready_opt_in: _t('Hardware e daemon afcd prontos para ativação Standard Power.')
+		};
+		return m[k] || (/^[a-z0-9_]+$/.test(k) ? (fb || off) : k);
+	},
+	icon: () => {
+		const s = E('span', { 'aria-hidden': 'true', style: 'display:inline-flex;flex-shrink:0' });
+		s.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L3 6v6c0 5.5 3.8 10.3 9 12 5.2-1.7 9-6.5 9-12V6l-9-4z"/></svg>';
+		return s;
+	},
+	chk: (k, fn) => E('label', { 'for': _rrmAdv.id(k), class: 'ex-rrm-chk-label is-disabled', style: _rrmAdv.css.t40 + 'padding:4px 10px;border:1px solid #8884;border-radius:8px;display:inline-flex;align-items:center;gap:8px;font-weight:600' }, [
+		E('input', { id: _rrmAdv.id(k), type: 'checkbox', disabled: '', change: fn, style: 'width:18px;height:18px' }), _t('Ativar')
+	]),
+	inp: (k, lbl, ph) => _rrmAdv.div(_rrmAdv.css.c, [
+		E('label', { 'for': _rrmAdv.id(k), style: _rrmAdv.css.sm + 'font-weight:700' }, [lbl]),
+		E('input', { id: _rrmAdv.id(k), type: 'text', class: 'cbi-input-text', placeholder: ph || '', disabled: '', style: _rrmAdv.css.in, change: ev => { if (ev && ev.currentTarget) ev.currentTarget._dirty = true; } })
+	]),
+	def: () => ({
+		ok: false,
+		ft_sae: { enabled: false, eligible: false, reason: '', wpad_full: false, peers_online: 0, peers_capable: 0, sae_ssids: 0, has_sae_mixed: false },
+		puncturing: { enabled: false, threshold: 75, eligible: false, reason: '', phy_punct: false, is_auto: false, has_eht: false },
+		beacon_11k: { enabled: false, eligible: false, reason: '', count: 0, entries: [] },
+		afc: { enabled: false, state: 'unavailable', reason: '', country: '', country_policy: 'not_permitted', has_6g: false, wpad_has_afc: false, afcd_ready: false, freq_range: '', fallback_lpi: true, last_fallback_reason: '', serial_number: '', cert_id: '', lat: '', lon: '', height_m: '', afcd_sock: _rrmAdv.sock }
+	})
+};
+
+const rrmAdvMethods = {
+	rrmAdvSection: function() {
+		const A = _rrmAdv, ex = A.el('phase4');
+		if (ex) return ex;
+		const c = A.css, rowCss = c.x + 'padding:10px 12px;' + c.c + 'gap:8px';
+		const pSel = E('select', {
+			id: A.id('punct-thresh'), class: 'cbi-input-select', 'aria-label': _t('Limiar ACS'), disabled: '', style: c.in + ';width:auto;min-width:155px',
+			change: ev => { const k = A.el('punct-toggle'); if (k && k.checked) return this.saveRrmPuncturing(ev && ev.currentTarget); }
+		}, [['75', _t('75 (Recomendado)')], ['60', '60'], ['85', '85']].map(o => E('option', { value: o[0], selected: o[0] === '75' ? '' : null }, [o[1]])));
+		pSel.value = '75';
+
+		const ftRow = A.div(rowCss, [
+			A.div(c.sp, [E('strong', {}, [_t('FT-SAE Centralizado (WPA3 + 802.11r)')]), A.pill('ftsae-pill', 'standby', _t('Indisponível'))]),
+			E('small', { id: A.id('ftsae-msg'), style: c.sm }, [_t('Modo offline ou sem suporte ativo para este recurso.')]),
+			E('small', { id: A.id('ftsae-mixed'), style: 'display:none;' + c.sm }, [_t('Aviso: SSID em modo sae-mixed detectado; prefira WPA3 puro (sae) para melhor estabilidade.')]),
+			A.div(c.r, [
+				A.chk('ftsae-toggle', ev => this.toggleRrmFtSae(ev && ev.currentTarget)),
+				E('button', { id: A.id('ftsae-sync'), type: 'button', class: 'btn cbi-button cbi-button-action', disabled: '', style: c.b, click: ev => this.syncRrmFtSae(ev && ev.currentTarget) }, [_t('Sincronizar Chaves')])
+			])
+		]);
+
+		const punctRow = A.div(rowCss, [
+			A.div(c.sp, [E('strong', {}, [_t('Preamble Puncturing (Wi-Fi 7 ACS)')]), A.pill('punct-pill', 'standby', _t('Indisponível neste hardware/driver'))]),
+			E('small', { id: A.id('punct-msg'), style: c.sm }, [_t('Requer rádio Wi-Fi 7 (EHT), suporte [ PUNCT ] e canal em modo auto.')]),
+			A.div(c.r, [A.chk('punct-toggle', ev => this.saveRrmPuncturing(ev && ev.currentTarget)), pSel])
+		]);
+
+		const k11Row = A.div(rowCss, [
+			A.div(c.sp, [E('strong', {}, [_t('Coleta 802.11k Tabela E-4')]), A.div(c.r, [A.pill('11k-count', 'standby', _t('Relatórios coletados: %s').replace('%s', '0')), A.pill('11k-pill', 'standby', _t('Indisponível'))])]),
+			E('small', { id: A.id('11k-msg'), style: c.sm }, [_t('Modo offline ou sem suporte ativo para este recurso.')]),
+			A.div(c.r, [A.chk('11k-toggle', ev => this.toggleRrm11k(ev && ev.currentTarget))])
+		]);
+
+		const afcFields = [
+			[A.afcIds[0], _t('Número de série'), 'SN-0001'], [A.afcIds[1], _t('Cert ID'), 'US_47_CFR_PART_15_SUBPART_E:ID'],
+			[A.afcIds[2], _t('Latitude'), '37.7749'], [A.afcIds[3], _t('Longitude'), '-122.4194'],
+			[A.afcIds[4], _t('Altura (m)'), '3'], [A.afcIds[5], _t('Socket afcd'), A.sock]
+		];
+		const afcRow = A.div(rowCss, [
+			A.div(c.sp, [E('strong', {}, [_t('AFC 6 GHz (Standard Power)')]), A.pill('afc-pill', 'standby', _t('Indisponível no hardware/wpad'))]),
+			E('small', { id: A.id('afc-msg'), style: c.sm }, [_t('Modo offline ou sem suporte ativo para este recurso.')]),
+			E('div', { id: A.id('afc-fields'), style: c.g }, afcFields.map(f => A.inp(f[0], f[1], f[2]))),
+			A.div(c.r, [
+				A.chk('afc-enable', () => {}),
+				E('button', { id: A.id('afc-save'), type: 'button', class: 'btn cbi-button cbi-button-positive', disabled: '', style: c.b, click: ev => this.saveRrmAfc(ev && ev.currentTarget) }, [_t('Salvar AFC')])
+			])
+		]);
+
+		return E('details', {
+			id: A.id('phase4'), style: 'margin-top:12px;' + c.x,
+			toggle: ev => (ev && ev.currentTarget && ev.currentTarget.open) ? this.updateRrmAdvUI(true) : undefined
+		}, [
+			E('summary', { id: A.id('phase4-summary'), style: c.t40 + 'padding:8px 12px;font-weight:700;' + c.sp }, [
+				E('span', { style: c.r }, [A.icon(), _t('Recursos Avançados (Opt-In)')]),
+				E('span', { style: c.sm }, [_t('Expandir / Recolher')])
+			]),
+			A.div('padding:4px 12px 14px;' + c.c + 'gap:10px', [
+				E('small', { style: c.sm }, [_t('Recursos experimentais desligados por padrão e protegidos por validação de hardware.')]),
+				ftRow, punctRow, k11Row, afcRow
+			])
+		]);
+	},
+
+	_rrmAdvApplyDom: function(st) {
+		const A = _rrmAdv, def = A.def(), s = st || def, off = _t('Modo offline ou sem suporte ativo para este recurso.');
+		const ft = Object.assign({}, def.ft_sae, s.ft_sae), pu = Object.assign({}, def.puncturing, s.puncturing);
+		const k11 = Object.assign({}, def.beacon_11k, s.beacon_11k), afc = Object.assign({}, def.afc, s.afc);
+		this._rrmAdvState = { ok: !!s.ok, ft_sae: ft, puncturing: pu, beacon_11k: k11, afc };
+
+		const ftOn = A.bool(ft.enabled), ftElig = A.bool(ft.eligible);
+		A.setPill('ftsae-pill', ftOn || ftElig ? 'online' : 'standby', ftOn ? _t('Ativo') : (ftElig ? _t('Elegível') : _t('Indisponível')));
+		const ftDef = (ftOn || ftElig) ? _t('Peers capazes: %s/%s').replace('%s', String(ft.peers_capable || 0)).replace('%s', String(ft.peers_online || 0)) : off;
+		A.setTxt('ftsae-msg', (!ft.reason || ft.reason === 'ready') ? ftDef : A.reason(ft.reason, ftDef));
+		const ftMix = A.el('ftsae-mixed'), ftSync = A.el('ftsae-sync');
+		if (ftMix) ftMix.style.display = A.bool(ft.has_sae_mixed) ? 'block' : 'none';
+		A.setChk('ftsae-toggle', ftOn, !ftElig && !ftOn);
+		if (ftSync) ftSync.disabled = !ftElig || !ftOn;
+
+		const puOn = A.bool(pu.enabled), puElig = A.bool(pu.eligible), puSel = A.el('punct-thresh');
+		const puDef = (puOn || puElig) ? _t('Pronto para canais largos Wi-Fi 7 (EHT) em modo automático.') : _t('Requer rádio Wi-Fi 7 (EHT), suporte [ PUNCT ] e canal em modo auto.');
+		A.setPill('punct-pill', puOn || puElig ? 'online' : 'standby', puOn ? _t('Ativo') : (puElig ? _t('Suportado') : _t('Indisponível neste hardware/driver')));
+		A.setTxt('punct-msg', (!pu.reason || pu.reason === 'ready') ? puDef : A.reason(pu.reason, puDef));
+		A.setChk('punct-toggle', puOn, !puElig && !puOn);
+		if (puSel) { const th = +pu.threshold; puSel.value = th >= 50 && th <= 90 ? String(th) : '75'; puSel.disabled = !puElig; }
+
+		const kOn = A.bool(k11.enabled), kElig = A.bool(k11.eligible), kCnt = +k11.count || 0;
+		const kDef = (kOn || kElig) ? _t('Coleta passiva e Beacon Table via ubus pronta sem impacto em clientes IoT.') : off;
+		A.setPill('11k-pill', kOn || kElig ? 'online' : 'standby', kOn ? _t('Ativo') : (kElig ? _t('Suportado') : _t('Indisponível')));
+		A.setPill('11k-count', kCnt > 0 ? 'online' : 'standby', _t('Relatórios coletados: %s').replace('%s', String(kCnt)));
+		A.setTxt('11k-msg', (!k11.reason || k11.reason === 'ready') ? kDef : A.reason(k11.reason, kDef));
+		A.setChk('11k-toggle', kOn, !kElig && !kOn);
+
+		const afcOn = A.bool(afc.enabled), afcSt = String(afc.state || 'unavailable'), pol = String(afc.country_policy || '');
+		const canAfc = A.bool(afc.has_6g) && A.bool(afc.wpad_has_afc) && A.bool(afc.afcd_ready) && pol === 'eligible_commercial';
+		let aCls = 'standby', aLbl = _t('Indisponível no hardware/wpad');
+		if (afcSt === 'active_sp') { aCls = 'online'; aLbl = _t('Ativo (Standard Power)'); }
+		else if (afcSt === 'fallback_lpi') aLbl = _t('Fallback LPI');
+		else if (afcSt === 'regulatory_pending' || (afcSt !== 'unavailable' && pol === 'regulatory_pending')) aLbl = _t('BR: Regulatório em implantação (Lower 6 GHz)');
+		else if (afcSt === 'ready_pending') aLbl = _t('Pronto — aguardando afcd/certificação');
+		A.setPill('afc-pill', aCls, aLbl);
+		const afcRaw = afc.last_fallback_reason || afc.reason || '';
+		const afcBase = (!afcRaw || afcRaw === 'ready') ? (canAfc ? _t('Hardware e daemon afcd prontos para ativação Standard Power.') : off) : A.reason(afcRaw, off);
+		A.setTxt('afc-msg', [afcBase, afc.freq_range ? _t('Faixa permitida: %s MHz').replace('%s', String(afc.freq_range)) : ''].filter(Boolean).join(' • '));
+		[afc.serial_number, afc.cert_id, afc.lat, afc.lon, afc.height_m, afc.afcd_sock || A.sock].forEach((val, i) => {
+			const el = A.el(A.afcIds[i]); if (el) { if (!el._dirty) el.value = val != null ? String(val) : ''; el.disabled = !canAfc; }
+		});
+		const aSave = A.el('afc-save');
+		A.setChk('afc-enable', afcOn, !canAfc && !afcOn);
+		if (aSave) aSave.disabled = !canAfc && !afcOn;
+	},
+
+	updateRrmAdvUI: function(dataOrForce, force, disc) {
+		const A = _rrmAdv, det = A.el('phase4'), isForce = dataOrForce === true || force === true;
+		if (!det || (!isForce && !det.open)) return Promise.resolve();
+		const now = Date.now();
+		if ((!isForce && this._rrmAdvTs && now - this._rrmAdvTs < 8000) || this._rrmAdvBusy) return Promise.resolve();
+		this._rrmAdvBusy = true; this._rrmAdvTs = now;
+		if (typeof fs === 'undefined' || !fs.exec) { this._rrmAdvBusy = false; this._rrmAdvApplyDom(A.def()); return Promise.resolve(A.def()); }
+		return Promise.resolve(fs.exec('/usr/sbin/equipe-dashboard-control', ['rrm-adv-status'])).then(res => {
+			this._rrmAdvBusy = false;
+			const st = (res && res.code === 0 ? A.json(res.stdout) : null) || A.def();
+			this._rrmAdvApplyDom(st); return st;
+		}).catch(err => {
+			this._rrmAdvBusy = false;
+			if (disc && typeof reloadAfterExpectedDisconnect === 'function') reloadAfterExpectedDisconnect(err, _t('Configuração Wi-Fi aplicada. Reconectando ao roteador…'), 2500);
+			const fb = A.def(); this._rrmAdvApplyDom(fb); return fb;
+		});
+	},
+	_rrmAdvRun: function(prom, ctrl, okMsg, onErr, disc) {
+		const A = _rrmAdv, errFb = _t('Falha ao atualizar recurso avançado RRM');
+		if (ctrl) ctrl.disabled = true;
+		return Promise.resolve(prom).then(res => {
+			if (typeof checkControlResult === 'function') checkControlResult(res, errFb);
+			else if (!res || res.code) throw new Error((res && res.stderr) ? _t(res.stderr) : _t(errFb));
+			const j = A.json(res && res.stdout);
+			if (j && j.ok === false) throw new Error((res && res.stderr) || A.reason(j.reason || j.error, errFb));
+			if (ctrl) ctrl.disabled = false;
+			if (okMsg) A.notify(okMsg, 'info');
+			return this.updateRrmAdvUI(true, true, disc).then(() => true);
+		}).catch(e => {
+			if (ctrl) ctrl.disabled = false;
+			if (disc && typeof reloadAfterExpectedDisconnect === 'function' && reloadAfterExpectedDisconnect(e, _t('Configuração Wi-Fi aplicada. Reconectando ao roteador…'), 2500)) return false;
+			if (onErr) onErr();
+			A.notify(_t(String((e && e.message) || e || errFb)), 'danger');
+			return false;
+		});
+	},
+	toggleRrmFtSae: function(chk) {
+		const on = !!(chk && chk.checked);
+		return this._rrmAdvRun(fs.exec('/usr/sbin/equipe-dashboard-control', ['rrm-ftsae-toggle', on ? '1' : '0']), chk, _t('Alteração aplicada com sucesso.'), () => { if (chk) _rrmAdv.setChk('ftsae-toggle', !on, false); }, true);
+	},
+	syncRrmFtSae: function(btn) {
+		return this._rrmAdvRun(fs.exec('/usr/sbin/equipe-dashboard-control', ['rrm-ftsae-sync']), btn, _t('Chaves FT-SAE sincronizadas com a frota.'));
+	},
+	saveRrmPuncturing: function(ctrl) {
+		const A = _rrmAdv, chk = A.el('punct-toggle'), sel = A.el('punct-thresh');
+		const on = !!(chk && chk.checked), th = +(sel && sel.value) || 75, val = on ? String(th >= 50 && th <= 90 ? th : 75) : '0';
+		return this._rrmAdvRun(fs.exec('/usr/sbin/equipe-dashboard-control', ['rrm-punct-set', val]), ctrl, _t('Alteração aplicada com sucesso.'), () => { if (ctrl === chk && chk) A.setChk('punct-toggle', !on, false); }, true);
+	},
+	toggleRrm11k: function(chk) {
+		const on = !!(chk && chk.checked);
+		return this._rrmAdvRun(fs.exec('/usr/sbin/equipe-dashboard-control', ['rrm-11k-toggle', on ? '1' : '0']), chk, _t('Alteração aplicada com sucesso.'), () => { if (chk) _rrmAdv.setChk('11k-toggle', !on, false); });
+	},
+	saveRrmAfc: function(btn) {
+		const A = _rrmAdv, gv = i => String((A.el(A.afcIds[i]) || {}).value || '').trim(), on = !!((A.el('afc-enable') || {}).checked);
+		const args = ['rrm-afc-set', on ? '1' : '0', gv(0), gv(1), gv(2), gv(3), gv(4), gv(5) || A.sock];
+		return this._rrmAdvRun(fs.exec('/usr/sbin/equipe-dashboard-control', args), btn, _t('Alteração aplicada com sucesso.'), null, true).then(ok => {
+			if (ok === true) A.afcIds.forEach(k => { const el = A.el(k); if (el) el._dirty = false; });
+			return ok;
 		});
 	}
 };
@@ -14751,7 +17274,7 @@ const vpnMethods = {
 		const self = this;
 		ui.showModal(_t('Ativar ZeroTier'),[E('p',{},[_t('Iniciando serviço ZeroTier e conectando à rede virtual…')])]);
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['zerotier-enable']).then(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao iniciar ZeroTier'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao iniciar ZeroTier'));
 			ui.hideModal();
 			self.triggerImmediateRefresh(_t('ZeroTier ativado com sucesso!'), 'info');
 		}).catch(function(e){
@@ -14769,7 +17292,7 @@ const vpnMethods = {
 					const btn = ev && ev.currentTarget;
 					if (btn) { btn.disabled = true; btn.textContent = _t('Desligando…'); }
 					return fs.exec('/usr/sbin/equipe-dashboard-control',['zerotier-disable']).then(function(r){
-						if(r.code)throw new Error(r.stderr||_t('Falha ao desligar ZeroTier'));
+						if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao desligar ZeroTier'));
 						ui.hideModal();
 						self.triggerImmediateRefresh(_t('ZeroTier desligado com sucesso!'), 'info');
 					}).catch(function(e){
@@ -14793,10 +17316,11 @@ const vpnMethods = {
 				if (!id) return;
 				if (btn) { btn.disabled = true; btn.textContent = _t('Conectando…'); }
 				return fs.exec('/usr/sbin/equipe-dashboard-control',['zerotier-join',id]).then(function(r){
-					if(r.code)throw new Error(r.stderr||_t('Falha ao entrar na rede ZeroTier'));
+					if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao entrar na rede ZeroTier'));
 					ui.hideModal();
 					self.triggerImmediateRefresh(_t('ZeroTier configurado! Autorize o roteador no ZeroTier Central.'), 'info');
 				}).catch(function(e){
+					if (reloadAfterExpectedDisconnect(e, _t('ZeroTier configurado! Recarregando painel…'), 2500)) return;
 					if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = _t('Entrar'); }
 					ui.addNotification(null,E('p',{},[e.message]),'danger');
 				});
@@ -14809,7 +17333,7 @@ const vpnMethods = {
 			const btn = ev && ev.currentTarget;
 			if (btn) { btn.disabled = true; btn.textContent = _t('Saindo…'); }
 			return fs.exec('/usr/sbin/equipe-dashboard-control',['zerotier-leave',id]).then(function(r){
-				if(r.code)throw new Error(r.stderr||_t('Falha ao sair da rede'));
+				if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao sair da rede'));
 				ui.hideModal();
 				self.triggerImmediateRefresh(_t('ZeroTier desconectado da rede com sucesso!'), 'info');
 			}).catch(function(e){
@@ -14858,7 +17382,7 @@ const vpnMethods = {
 									const val = input.checked ? '1' : '0';
 									f.autostart = input.checked;
 									fs.exec('/usr/sbin/equipe-dashboard-control', ['zerotier-autostart-toggle', val]).then(function(r) {
-										if (r.code) throw new Error(r.stderr || _t('Falha ao alterar inicialização'));
+										if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar inicialização'));
 										ui.addNotification(null, E('p', {}, [val === '1' ? _t('ZeroTier configurado para iniciar automaticamente no boot.') : _t('ZeroTier não irá mais iniciar sozinho no boot.')]), 'info');
 									}).catch(function(e) {
 										input.checked = !input.checked;
@@ -14876,7 +17400,7 @@ const vpnMethods = {
 					])
 				]) : '',
 				E('div',{class:'ex-speedify-actions'},[
-					installed?'':(f.installable!==false?E('button',{class:'ex-mini-button','click':L.bind(this.installFeature,this,'zerotier')},[_t('Instalar ZeroTier')]):E('span',{class:'ex-pill standby',style:'padding:6px 12px;font-weight:700;',title:f.reason||''},[_t('Flash insuficiente')])),
+					installed?'':(f.installable!==false?E('button',{class:'ex-mini-button','click':L.bind(this.installFeature,this,'zerotier')},[_t('Instalar ZeroTier')]):E('span',{class:'ex-pill standby',style:'padding:6px 12px;font-weight:700;',title:f.reason?_t(f.reason):''},[_t('Flash insuficiente')])),
 					installed && !active ? E('button',{class:'ex-mini-button','click':L.bind(this.enableZerotier,this)},[_t('▶ Ativar ZeroTier')]) : '',
 					installed && active ? E('button',{class:'ex-mini-button','click':L.bind(this.joinZerotier,this)},[_t('Entrar / trocar rede')]) : '',
 					(active && f.ip && f.ip!=='—') ? E('a',{class:'ex-mini-button',href:'http://'+String(f.ip).replace(/\/.*$/,''),target:'_blank',rel:'noopener noreferrer'},[_t('Abrir ARK remoto')]) : '',
@@ -14906,7 +17430,7 @@ const vpnMethods = {
 		const self = this;
 		ui.showModal(_t('Ativar WireGuard'), [E('p', {}, [_t('Iniciando servidor WireGuard no kernel Linux…')])]);
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-enable']).then(function(r){
-			if(r.code) throw new Error(r.stderr || _t('Falha ao iniciar WireGuard'));
+			if(r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao iniciar WireGuard'));
 			ui.hideModal();
 			self.triggerImmediateRefresh(_t('WireGuard ativado com sucesso!'), 'info');
 		}).catch(function(e){
@@ -14925,7 +17449,7 @@ const vpnMethods = {
 					const btn = ev && ev.currentTarget;
 					if (btn) { btn.disabled = true; btn.textContent = _t('Desligando…'); }
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-disable']).then(function(r){
-						if(r.code) throw new Error(r.stderr || _t('Falha ao desligar WireGuard'));
+						if(r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao desligar WireGuard'));
 						ui.hideModal();
 						self.triggerImmediateRefresh(_t('WireGuard desligado com sucesso!'), 'info');
 					}).catch(function(e){
@@ -14940,7 +17464,15 @@ const vpnMethods = {
 	showWireGuardQrModal: function(peerName, confText, qrSvg){
 		const qrContainer = E('div', {class:'ex-wireguard-qr-box'}, []);
 		if(qrSvg){
-			qrContainer.innerHTML = qrSvg;
+			let safeSvg = String(qrSvg).trim();
+			if(safeSvg.indexOf('<svg') !== -1 && safeSvg.indexOf('xmlns=') === -1){
+				safeSvg = safeSvg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+			}
+			qrContainer.appendChild(E('img', {
+				src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(safeSvg),
+				alt: _t('QR Code WireGuard'),
+				style: 'max-width: 240px; width: 100%; height: auto; display: block; margin: 0 auto;'
+			}));
 		} else {
 			qrContainer.appendChild(E('p', {class:'ex-muted'}, [_t('QR Code não disponível (instale o pacote qrencode). Use a configuração abaixo.')]));
 		}
@@ -14979,7 +17511,7 @@ const vpnMethods = {
 			}
 		}, [_t('📋 Copiar Texto')]);
 
-		ui.showModal('Conectar Cliente: ' + arkEscapeHtml(peerName), [
+		ui.showModal(_t('Conectar Cliente: %s').replace('%s', peerName || ''), [
 			E('p', {class:'ex-muted'}, [_t('Escaneie o QR Code no app WireGuard (iOS/Android) ou baixe o arquivo .conf para Windows/Mac.')]),
 			qrContainer,
 			E('div', {style:'margin-top:12px;'}, [
@@ -14998,13 +17530,27 @@ const vpnMethods = {
 		ui.showModal(_t('Carregando WireGuard'), [E('p', {}, [_t('Obtendo estado dos pares e configurações…')])]);
 
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-status']).then(function(r){
-			if(r.code) throw new Error(r.stderr || _t('Falha ao obter status do WireGuard'));
+			if(r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao obter status do WireGuard'));
 			let status = {};
 			try { status = JSON.parse(r.stdout); } catch(e){ throw new Error(_t('Resposta JSON inválida do backend')); }
 			ui.hideModal();
 
 			const peers = status.peers || [];
-			const nextIp = '10.14.0.' + (peers.length + 2);
+			const nextIp = status.next_ip || (function(){
+				const used = {};
+				const srvIp = String(status.ip || '10.14.0.1/24').split('/')[0];
+				const parts = srvIp.split('.');
+				const pfx = (parts.length === 4) ? (parts[0] + '.' + parts[1] + '.' + parts[2]) : '10.14.0';
+				if(parts.length === 4) used[parts[3]] = true;
+				peers.forEach(function(p){
+					String(p.allowed_ips || '').split(/[\s,]+/).forEach(function(tok){
+						const ipOnly = tok.split('/')[0];
+						if(ipOnly.indexOf(pfx + '.') === 0) used[ipOnly.slice(pfx.length + 1)] = true;
+					});
+				});
+				for(let h = 2; h <= 254; h++){ if(!used[String(h)]) return pfx + '.' + h; }
+				return pfx + '.2';
+			})();
 
 			const hasCgnat = !!status.is_cgnat;
 			const epIpv4 = status.endpoint_ipv4 || '';
@@ -15075,7 +17621,7 @@ const vpnMethods = {
 							}
 							ui.showModal(_t('Gerando Chaves & QR Code'), [E('p', {}, [_t('Criando credenciais criptográficas WireGuard…')])]);
 							return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-peer-add', name, ip, ep, mode]).then(function(res){
-								if(res.code) throw new Error(res.stderr || _t('Falha ao criar par WireGuard'));
+								if(res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao criar par WireGuard'));
 								let rData = {};
 								try { rData = JSON.parse(res.stdout); } catch(err){ throw new Error(_t('Falha ao processar resposta')); }
 								ui.hideModal();
@@ -15127,7 +17673,7 @@ const vpnMethods = {
 								click: function(){
 									ui.showModal(_t('Carregando QR Code'), [E('p', {}, [_t('Lendo dados do cliente…')])]);
 									fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-peer-qr', p.name]).then(function(qrRes){
-										if(qrRes.code) throw new Error(qrRes.stderr || _t('Falha ao obter QR'));
+										if(qrRes.code) throw new Error(qrRes.stderr ? _t(qrRes.stderr) : _t('Falha ao obter QR'));
 										let qd = JSON.parse(qrRes.stdout);
 										ui.hideModal();
 										self.showWireGuardQrModal(p.name, qd.conf, qd.qr_svg);
@@ -15140,14 +17686,14 @@ const vpnMethods = {
 								class:'ex-feature-link',
 								style:'color:#ef4444; min-height:36px; padding:0 8px;',
 								click: function(){
-									ui.showModal('Excluir ' + arkEscapeHtml(p.name), [
+									ui.showModal(_t('Excluir %s').replace('%s', p.name || ''), [
 										E('p', {}, [_t('Remover o dispositivo %s do servidor WireGuard? O acesso deste dispositivo será bloqueado imediatamente.').replace('%s', p.name)]),
 										E('div', {class:'right'}, [
 											E('button', {class:'btn cbi-button cbi-button-neutral', click:closeModal}, [_t('Cancelar')]),
 											' ',
 											E('button', {class:'btn cbi-button cbi-button-negative', click:function(){
 												return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-peer-delete', p.public_key]).then(function(delRes){
-													if(delRes.code) throw new Error(delRes.stderr || _t('Falha ao remover cliente'));
+													if(delRes.code) throw new Error(delRes.stderr ? _t(delRes.stderr) : _t('Falha ao remover cliente'));
 													ui.addNotification(null, E('p', {}, [_t('Cliente %s removido com sucesso!').replace('%s', p.name)]), 'info');
 													self.showWireGuardModal();
 													self.triggerImmediateRefresh(null, null, false);
@@ -15206,7 +17752,7 @@ const vpnMethods = {
 		return Promise.all([statusPromise, confPromise]).then(function(results){
 			const r = results[0];
 			const confRes = results[1];
-			if(r.code) throw new Error(r.stderr || _t('Falha ao obter status do cliente WireGuard'));
+			if(r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao obter status do cliente WireGuard'));
 			let status = {};
 			try { status = JSON.parse(r.stdout); } catch(e){ throw new Error(_t('Resposta JSON inválida do backend')); }
 			ui.hideModal();
@@ -15228,8 +17774,9 @@ const vpnMethods = {
 			const curAccessMode = status.access_mode || 'admin';
 			const curAllowedRanges = status.allowed_ranges || '';
 			const curAdminPorts = status.admin_ports || '22 80 443';
+			const curKillSwitch = !!status.killswitch;
 
-			function buildWgClientAccessControls(initialMode, initialRanges, showInstantSaveBtn){
+			function buildWgClientAccessControls(initialMode, initialRanges, initialKillSwitch, showInstantSaveBtn){
 				const modeSelect = E('select', {
 					class:'cbi-input-select',
 					style:'width:100%; font-weight:600;'
@@ -15259,6 +17806,23 @@ const vpnMethods = {
 					])
 				]);
 
+				const ksInput = E('input', { type: 'checkbox' });
+				ksInput.checked = !!initialKillSwitch;
+				const ksRow = E('div', {
+					style:'display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:10px; padding:8px 10px; border-radius:8px; background:rgba(239,68,68,0.06); border:1px solid rgba(239,68,68,0.22);'
+				}, [
+					E('div', {style:'flex:1 1 auto; min-width:0;'}, [
+						E('strong', {style:'font-size:0.8rem; display:block;'}, [_t('🛑 Kill-Switch (Bloqueio Anti-Vazamento WAN & IPv6)')]),
+						E('small', {class:'ex-muted', style:'display:block; margin-top:2px; line-height:1.35;'}, [
+							_t('Bloqueia saída direta da LAN pela WAN caso o túnel caia ou o arquivo .conf não inclua rota IPv6 (::/0). Desative se usar Split-Tunnel.')
+						])
+					]),
+					E('label', {class:'ex-switch', style:'flex:0 0 auto;'}, [
+						ksInput,
+						E('span', {class:'ex-switch-slider'})
+					])
+				]);
+
 				const modeHint = E('small', {class:'ex-muted', style:'display:block; margin-top:6px; line-height:1.4;'}, []);
 				function syncHint(){
 					rangesWrap.style.display = (modeSelect.value === 'ranges') ? 'block' : 'none';
@@ -15281,7 +17845,8 @@ const vpnMethods = {
 					]),
 					modeSelect,
 					modeHint,
-					rangesWrap
+					rangesWrap,
+					ksRow
 				];
 
 				if(showInstantSaveBtn){
@@ -15291,17 +17856,18 @@ const vpnMethods = {
 						click: function(){
 							const selMode = modeSelect.value;
 							const selRanges = (rangesInput.value || '').trim();
+							const selKs = ksInput.checked ? '1' : '0';
 							if(selMode === 'ranges' && !selRanges){
 								ui.addNotification(null, E('p', {}, [_t('Informe pelo menos um IP ou faixa CIDR da LAN (ex: 192.168.73.10).')]), 'warning');
 								return;
 							}
 							applyAccessBtn.disabled = true;
 							applyAccessBtn.textContent = _t('Aplicando firewall…');
-							fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-client-access-set', selMode, selRanges]).then(function(res){
+							fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-client-access-set', selMode, selRanges, selKs]).then(function(res){
 								applyAccessBtn.disabled = false;
 								applyAccessBtn.textContent = _t('💾 Salvar Permissão de Entrada');
-								if(res.code) throw new Error(res.stderr || _t('Falha ao atualizar regras de firewall da VPN'));
-								ui.addNotification(null, E('p', {}, [_t('Política de acesso de entrada da VPN atualizada com sucesso!')]), 'info');
+								if(res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao atualizar regras de firewall da VPN'));
+								ui.addNotification(null, E('p', {}, [_t('Política de acesso e Kill-Switch da VPN atualizados com sucesso!')]), 'info');
 							}).catch(function(err){
 								applyAccessBtn.disabled = false;
 								applyAccessBtn.textContent = _t('💾 Salvar Permissão de Entrada');
@@ -15316,7 +17882,12 @@ const vpnMethods = {
 					style:'padding:12px 14px; border-radius:10px; background:rgba(56,189,248,0.06); border:1px solid rgba(56,189,248,0.22); margin-bottom:14px;'
 				}, children);
 
-				return { box: box, getMode: function(){ return modeSelect.value; }, getRanges: function(){ return (rangesInput.value || '').trim(); } };
+				return {
+					box: box,
+					getMode: function(){ return modeSelect.value; },
+					getRanges: function(){ return (rangesInput.value || '').trim(); },
+					getKillSwitch: function(){ return ksInput.checked ? '1' : '0'; }
+				};
 			}
 
 			// Mode 1: Configured and NOT in edit mode -> Show status / control dashboard
@@ -15334,7 +17905,9 @@ const vpnMethods = {
 					statusTitle = _t('CONECTADO E OPERACIONAL');
 					statusDesc = status.is_amneziawg
 						? _t('Túnel ativo com handshake recente e ofuscação Anti-DPI (AmneziaWG). O tráfego está camuflado contra bloqueios, censura e inspeção profunda.')
-						: _t('Túnel ativo com handshake recente. O tráfego do roteador está protegido via WireGuard.');
+						: (status.killswitch
+							? _t('Túnel ativo com handshake recente e Kill-Switch ligado. O tráfego da LAN está protegido contra vazamentos pela WAN.')
+							: _t('Túnel ativo com handshake recente via WireGuard. Ative o Kill-Switch abaixo se quiser bloquear vazamentos em caso de queda ou IPv6.'));
 					badgeColor = '#22c55e';
 					badgeBg = 'rgba(34, 197, 94, 0.12)';
 					dot = '🟢';
@@ -15409,6 +17982,31 @@ const vpnMethods = {
 						]),
 						E('span', {style:'background:#a855f7; color:#fff; font-size:0.7rem; font-weight:800; padding:2px 8px; border-radius:4px; text-transform:uppercase; letter-spacing:0.5px;'}, ['Bypassing DPI'])
 					]));
+				} else if(status.awg_jc || status.awg_h1){
+					metricsGrid.appendChild(E('div', {class:'alert-message warning', style:'grid-column: 1 / -1; margin:0; font-size:0.8rem;'}, [
+						E('strong', {}, [_t('⚠️ Ofuscação AmneziaWG INATIVA:') + ' ']),
+						_t('Parâmetros AmneziaWG foram encontrados na configuração, mas o pacote amneziawg-tools (/usr/bin/awg) não está ativo. O túnel está operando sem ofuscação Anti-DPI.')
+					]));
+				}
+
+				const wgAlerts = [];
+				if(status.ipv6_leak_risk){
+					wgAlerts.push(E('div', {class:'alert-message warning', style:'margin-bottom:10px; font-size:0.8rem; line-height:1.4;'}, [
+						E('strong', {}, [_t('⚠️ Risco de Vazamento IPv6:') + ' ']),
+						_t('O arquivo .conf cobre apenas IPv4 (0.0.0.0/0) sem rota IPv6 (::/0) e o Kill-Switch está desligado. Ative o Kill-Switch abaixo para impedir vazamento do IP real via IPv6.')
+					]));
+				}
+				if(status.dns_overridden_by_adblock){
+					wgAlerts.push(E('div', {class:'alert-message warning', style:'margin-bottom:10px; font-size:0.8rem; line-height:1.4;'}, [
+						E('strong', {}, [_t('ℹ️ DNS do .conf (%s) não sobrescreveu o Bloqueador de Anúncios:').replace('%s', status.vpn_dns || '—') + ' ']),
+						_t('O AdGuard Home / AdBlock ativo no roteador continua controlando a resolução DNS da LAN.')
+					]));
+				}
+				if(status.sqm_conflict){
+					wgAlerts.push(E('div', {class:'alert-message warning', style:'margin-bottom:10px; font-size:0.8rem; line-height:1.4;'}, [
+						E('strong', {}, [_t('ℹ️ SQM/QoS ativo em conjunto com VPN full-tunnel:') + ' ']),
+						_t('O encapsulamento WireGuard reduz o throughput efetivo da WAN; ajuste as velocidades do SQM se notar perda de banda.')
+					]));
 				}
 
 				const pubKeySection = status.public_key ? E('div', {style:'margin-bottom:16px;'}, [
@@ -15434,14 +18032,14 @@ const vpnMethods = {
 						const targetState = status.active ? '0' : '1';
 						ui.showModal(status.active ? _t('Pausando Cliente VPN') : _t('Conectando Cliente VPN'), [E('p', {}, [_t('Enviando comando à interface…')])]);
 						return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-client-toggle', targetState]).then(function(res){
-							if(res.code) throw new Error(res.stderr || _t('Falha ao alterar estado da conexão'));
+							if(res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alterar estado da conexão'));
 							ui.hideModal();
 							ui.addNotification(null, E('p', {}, [targetState === '1' ? _t('Cliente ativado. Tentando conectar…') : _t('Cliente pausado.')]), 'info');
 							self.fetchCapabilities(true).then(function(c){
 								self.capabilities = c;
 								if(self.dashboardRoot && self.currentData) self.update(self.currentData);
 							});
-							setTimeout(function(){ self.showWireGuardClientModal(false); }, 800);
+							setTimeout(function(){ self.showWireGuardClientModal(false); }, 1200);
 						}).catch(function(err){
 							if(reloadAfterExpectedDisconnect(err, _t('Comando enviado ao cliente WireGuard. Recarregando…'), 2500)) return;
 							ui.showModal(_t('Erro'), [E('p', {class:'alert-message warning'}, [err.message]), E('div', {class:'right'}, [E('button', {class:'btn cbi-button cbi-button-neutral', click:closeModal}, [_t('Fechar')])])]);
@@ -15483,11 +18081,12 @@ const vpnMethods = {
 					}
 				}, [_t('🗑 Excluir')]);
 
-				const statusAccessCtrl = buildWgClientAccessControls(curAccessMode, curAllowedRanges, true);
+				const statusAccessCtrl = buildWgClientAccessControls(curAccessMode, curAllowedRanges, curKillSwitch, true);
 
 				ui.showModal(_t('Cliente WireGuard (Conexão VPN)'), [
 					statusBox,
-					metricsGrid,
+					metricsGrid
+				].concat(wgAlerts).concat([
 					statusAccessCtrl.box,
 					pubKeySection,
 					E('div', {class:'right', style:'margin-top:16px; display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap;'}, [
@@ -15496,12 +18095,12 @@ const vpnMethods = {
 						deleteBtn,
 						E('button', {class:'btn cbi-button cbi-button-neutral', style:'min-height:40px;', click:closeModal}, [_t('Fechar')])
 					])
-				]);
+				]));
 				return;
 			}
 
 			// Mode 2: NOT configured OR in edit mode -> File upload / paste form
-			const importAccessCtrl = buildWgClientAccessControls(curAccessMode, curAllowedRanges, false);
+			const importAccessCtrl = buildWgClientAccessControls(curAccessMode, curAllowedRanges, curKillSwitch, false);
 			const confTextarea = E('textarea', {
 				class:'cbi-input-textarea',
 				rows: 9,
@@ -15568,7 +18167,7 @@ const vpnMethods = {
 
 			function updatePreview(){
 				const p = parseConf(confTextarea.value);
-				previewContainer.innerHTML = '';
+				previewContainer.textContent = '';
 
 				if(!p.has_privkey && !p.has_pubkey && !p.endpoint){
 					previewContainer.appendChild(E('span', {class:'ex-muted'}, [_t('Aguardando inserção de configuração válida…')]));
@@ -15623,8 +18222,8 @@ const vpnMethods = {
 					p.endpoint ? _t('✓ Endpoint Servidor') : _t('✗ Falta Endpoint')
 				]));
 				if(p.is_amneziawg){
-					checks.push(E('span', {style:'font-size:0.75rem; color:#c084fc; font-weight:700; background:rgba(168,85,247,0.15); padding:2px 8px; border-radius:4px; border:1px solid rgba(168,85,247,0.3);'}, [
-						_t('🛡️ AmneziaWG Ativo')
+					checks.push(E('span', {style:'font-size:0.75rem; color:' + (status.has_awg ? '#c084fc' : '#f59e0b') + '; font-weight:700; background:' + (status.has_awg ? 'rgba(168,85,247,0.15)' : 'rgba(245,158,11,0.15)') + '; padding:2px 8px; border-radius:4px; border:1px solid ' + (status.has_awg ? 'rgba(168,85,247,0.3)' : 'rgba(245,158,11,0.4)') + ';'}, [
+						status.has_awg ? _t('🛡️ AmneziaWG Detectado') : _t('⚠️ Requer pacote amneziawg-tools (awg)')
 					]));
 				}
 
@@ -15670,14 +18269,15 @@ const vpnMethods = {
 
 					const chosenMode = importAccessCtrl.getMode();
 					const chosenRanges = importAccessCtrl.getRanges();
+					const chosenKillSwitch = importAccessCtrl.getKillSwitch();
 					if(chosenMode === 'ranges' && !chosenRanges){
 						ui.addNotification(null, E('p', {}, [_t('Informe pelo menos um IP ou faixa CIDR da LAN para liberar na VPN')]), 'warning');
 						return;
 					}
 
 					ui.showModal(_t('Salvando Cliente VPN'), [E('p', {}, [_t('Configurando interface wgclient, chaves e firewall…')])]);
-					return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-client-import', b64, chosenMode, chosenRanges]).then(function(saveRes){
-						if(saveRes.code) throw new Error(saveRes.stderr || _t('Falha ao importar cliente WireGuard'));
+					return fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-client-import', '--env', chosenMode, chosenRanges, chosenKillSwitch], { ARK_WG_CLIENT_CONF_B64: b64 }).then(function(saveRes){
+						if(saveRes.code) throw new Error(saveRes.stderr ? _t(saveRes.stderr) : _t('Falha ao importar cliente WireGuard'));
 						ui.hideModal();
 						ui.addNotification(null, E('p', {}, [_t('Cliente WireGuard importado e conectado com sucesso!')]), 'info');
 						self.fetchCapabilities(true).then(function(c){
@@ -15736,14 +18336,13 @@ const vpnMethods = {
 	wireguardCard: function(){
 		const f = this.feature('wireguard') || {};
 		const installed = !!f.installed;
-		const active = !!f.active;
-		const peersCount = Number(f.peers_count || 0);
-		const peersActive = Number(f.peers_active || 0);
-
 		const clientConfigured = !!f.client_configured;
 		const clientActive = !!f.client_active;
 		const clientOnline = !!f.client_online;
 		const clientEndpoint = f.client_endpoint || '';
+		const serverActive = (typeof f.server_active === 'boolean') ? f.server_active : (!!f.active && !clientActive);
+		const peersCount = Number(f.peers_count || 0);
+		const peersActive = Number(f.peers_active || 0);
 
 		let pillClass = 'offline';
 		let pillText = _t('OPCIONAL');
@@ -15753,7 +18352,7 @@ const vpnMethods = {
 		} else if(clientActive){
 			pillClass = 'standby';
 			pillText = _t('CLIENTE CONECTANDO');
-		} else if(active){
+		} else if(serverActive){
 			pillClass = 'online';
 			pillText = _t('SERVIDOR ATIVO');
 		} else if(installed){
@@ -15801,11 +18400,11 @@ const vpnMethods = {
 					]),
 					E('div', {class:'ex-row'}, [
 						E('span', {}, [_t('Servidor Local')]),
-						E('strong', {}, [active ? _t('Ativo (:%s)').replace('%s', f.listen_port || '51820') : (installed ? _t('Desligado') : _t('Não instalado'))])
+						E('strong', {}, [serverActive ? _t('Ativo (:%s)').replace('%s', f.listen_port || '51820') : (installed ? _t('Desligado') : _t('Não instalado'))])
 					]),
 					E('div', {class:'ex-row'}, [
 						E('span', {}, [_t('Dispositivos Servidor')]),
-						E('strong', {}, [active ? _t('%s ativos (%s total)').replace('%s', peersActive).replace('%s', peersCount) : _t('%s cadastrados').replace('%s', peersCount)])
+						E('strong', {}, [serverActive ? _t('%s ativos (%s total)').replace('%s', peersActive).replace('%s', peersCount) : _t('%s cadastrados').replace('%s', peersCount)])
 					])
 				]),
 				installed ? E('div', { class: 'ex-device-config-block', style: 'margin-top: 10px; margin-bottom: 8px;' }, [
@@ -15826,7 +18425,7 @@ const vpnMethods = {
 									const val = input.checked ? '1' : '0';
 									f.autostart = input.checked;
 									fs.exec('/usr/sbin/equipe-dashboard-control', ['wireguard-autostart-toggle', val]).then(function(r) {
-										if (r.code) throw new Error(r.stderr || _t('Falha ao alterar inicialização'));
+										if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar inicialização'));
 										ui.addNotification(null, E('p', {}, [val === '1' ? _t('WireGuard configurado para iniciar automaticamente no boot.') : _t('WireGuard não irá mais iniciar sozinho no boot.')]), 'info');
 									}).catch(function(e) {
 										input.checked = !input.checked;
@@ -15844,7 +18443,9 @@ const vpnMethods = {
 					])
 				]) : '',
 				E('div', {class:'ex-speedify-actions'}, [
-					installed ? '' : E('button', {class:'ex-mini-button', style:'min-height:40px;', click:L.bind(this.installFeature, this, 'wireguard')}, [_t('Instalar WireGuard')]),
+					installed ? '' : (f.installable !== false
+						? E('button', {class:'ex-mini-button', style:'min-height:40px;', click:L.bind(this.installFeature, this, 'wireguard')}, [_t('Instalar WireGuard')])
+						: E('span', {class:'ex-pill standby', style:'padding:6px 12px;font-weight:700;', title:f.reason ? _t(f.reason) : ''}, [_t('Indisponível')])),
 					installed ? E('button', {
 						class:'btn cbi-button cbi-button-action ex-mini-button',
 						style:'min-height:40px; font-weight:600; padding:0 14px; user-select:none; -webkit-tap-highlight-color:transparent;',
@@ -15857,16 +18458,17 @@ const vpnMethods = {
 						style:'min-height:40px; padding:0 14px; user-select:none; -webkit-tap-highlight-color:transparent;',
 						click:L.bind(this.showWireGuardModal, this)
 					}, [
-						active ? _t('📱 Servidor Local (%s)').replace('%s', peersCount) : _t('📱 Servidor Local')
+						serverActive ? _t('📱 Servidor Local (%s)').replace('%s', peersCount) : _t('📱 Servidor Local')
 					]) : '',
-					installed && !active ? E('button', {class:'ex-feature-link', style:'min-height:40px;', click:L.bind(this.enableWireguard, this)}, [_t('▶ Ligar Servidor')]) : '',
-					installed && active ? E('button', {class:'ex-feature-link', style:'min-height:40px; color:#ef4444;', click:L.bind(this.disableWireguard, this)}, [_t('⏹ Desligar Servidor')]) : '',
+					installed && !serverActive ? E('button', {class:'ex-feature-link', style:'min-height:40px;', click:L.bind(this.enableWireguard, this)}, [_t('▶ Ligar Servidor')]) : '',
+					installed && serverActive ? E('button', {class:'ex-feature-link', style:'min-height:40px; color:#ef4444;', click:L.bind(this.disableWireguard, this)}, [_t('⏹ Desligar Servidor')]) : '',
 					E('a', {class:'ex-text-link', href:L.url('admin/network/network'), target:'_blank', rel:'noopener noreferrer'}, [_t('Interfaces LuCI →')])
 				]),
+				(!installed && f.reason) ? E('small', {class:'ex-feature-reason', style:'color:#ef4444;font-weight:600;display:block;margin-top:6px;'}, ['⚠️ ' + _t(f.reason)]) : '',
 				E('small', {class:'ex-muted'}, [
-					clientOnline ? _t('Túnel Cliente conectado a %s. O tráfego do roteador está protegido via VPN.').replace('%s', clientEndpoint) :
+					clientOnline ? _t('Túnel Cliente conectado a %s. Tráfego roteado pelo túnel WireGuard.').replace('%s', clientEndpoint) :
 					(clientActive ? _t('Túnel Cliente ativo, aguardando resposta de %s.').replace('%s', clientEndpoint) :
-					(active ? _t('Servidor WireGuard ativo e pronto para tráfego seguro. Toque em “Servidor Local” para parear celulares via QR Code.') :
+					(serverActive ? _t('Servidor WireGuard ativo e pronto para tráfego seguro. Toque em “Servidor Local” para parear celulares via QR Code.') :
 					_t('WireGuard pronto para uso. Toque em “Conectar a Servidor” para usar como cliente VPN ou configure o servidor local.')))
 				])
 			])
@@ -15880,7 +18482,7 @@ const vpnMethods = {
 			cardEl: wgCardEl,
 			titleEl: wgTitle,
 			bodyEl: wgBody,
-			isActive: clientOnline || clientActive || active
+			isActive: clientOnline || clientActive || serverActive
 		});
 		wgTitleActions.appendChild(wgAccordion.expandBtn);
 		return wgCardEl;
@@ -15909,7 +18511,7 @@ const adblockMethods = {
 			pillClass = 'standby';
 		}
 
-		const hasAdguard = !!(f.installed || f.local_installed || mode === 'local' || f.adguard_installed);
+		const hasAdguard = (typeof f.adguard_installed === 'boolean') ? f.adguard_installed : !!(f.installed || f.local_installed || mode === 'local');
 
 		const toggleInput = E('input', {
 			type: 'checkbox',
@@ -15970,7 +18572,7 @@ const adblockMethods = {
 				active ? E('div', { class: 'ex-grid ex-grid-4 ex-qos-grid', style: 'margin-bottom: 12px;' }, [
 					E('div', { class: 'ex-row' }, [
 						E('span', {}, [_t('Modo')]),
-						E('strong', {}, [mode === 'local' ? _t('AdGuard Home (Local)') : _t('Anycast (Nuvem)')])
+						E('strong', {}, [mode === 'local' ? (hasAdguard ? _t('AdGuard Home (Local)') : _t('Adblock (Local)')) : _t('Anycast (Nuvem)')])
 					]),
 					E('div', { class: 'ex-row' }, [
 						E('span', {}, [_t('Filtragem')]),
@@ -16015,12 +18617,12 @@ const adblockMethods = {
 						style: 'font-weight: 700;',
 						click: function() { self.openAdblockSetupModal(f); }
 					}, [_t('▶ Ativar Bloqueador')]) : switchControl,
-					(active && mode === 'local') ? E('button', {
+					(active && mode === 'local' && hasAdguard) ? E('button', {
 						class: 'ex-mini-button',
 						style: 'font-weight: 700;',
 						click: function() { self.openAdguardWithSSO(f); }
 					}, [_t('Abrir Painel AdGuard ↗')]) : '',
-					(active && mode === 'local' && f.zt_web_url) ? E('a', {
+					(active && mode === 'local' && hasAdguard && f.zt_web_url) ? E('a', {
 						class: 'ex-mini-button',
 						style: 'background: rgba(16, 185, 129, 0.18); border-color: rgba(16, 185, 129, 0.4);',
 						href: f.zt_web_url,
@@ -16060,10 +18662,13 @@ const adblockMethods = {
 
 		return adblockCardEl;
 	},
-	_setAdguardSessionCookie: function(token) {
+	_setAdguardSessionCookie: function(token, targetUrl) {
 		const cleanToken = String(token || '').trim();
 		if (!cleanToken || !/^[A-Za-z0-9._-]+$/.test(cleanToken)) return false;
-		const secureAttr = (typeof window !== 'undefined' && window.location && window.location.protocol === 'https:') ? '; Secure' : '';
+		const isTargetHttps = (typeof targetUrl === 'string' && targetUrl)
+			? /^https:\/\//i.test(targetUrl)
+			: (typeof window !== 'undefined' && window.location && window.location.protocol === 'https:');
+		const secureAttr = isTargetHttps ? '; Secure' : '';
 		document.cookie = 'agh_session=' + cleanToken + '; path=/; max-age=43200; SameSite=Strict' + secureAttr;
 		return true;
 	},
@@ -16082,7 +18687,7 @@ const adblockMethods = {
 			try { res = JSON.parse(r.stdout || '{}'); } catch(e) {}
 			if (res.status === 'ok') {
 				if (res.token) {
-					self._setAdguardSessionCookie(res.token);
+					self._setAdguardSessionCookie(res.token, targetUrl);
 				}
 				window.open(targetUrl, '_blank', 'noopener,noreferrer');
 				return;
@@ -16111,25 +18716,25 @@ const adblockMethods = {
 				submitBtn.textContent = _t('Conectando…');
 				statusMsg.style.display = 'none';
 
-				fs.exec('/usr/sbin/equipe-dashboard-control', ['adblock-sso-login', pass]).then(function(r) {
+				fs.exec('/usr/sbin/equipe-dashboard-control', ['adblock-sso-login', '--env'], { ARK_ADGUARD_SSO_PASS: pass }).then(function(r) {
 					let res = {};
 					try { res = JSON.parse(r.stdout || '{}'); } catch(e) {}
 					if (res.status === 'ok') {
 						if (res.token) {
-							self._setAdguardSessionCookie(res.token);
+							self._setAdguardSessionCookie(res.token, targetUrl);
 						}
 						ui.hideModal();
 						window.open(targetUrl, '_blank', 'noopener,noreferrer');
 					} else {
 						submitBtn.disabled = false;
 						submitBtn.textContent = _t('Conectar e Abrir Painel');
-						statusMsg.textContent = res.message || _t('Senha incorreta. Tente novamente.');
+						statusMsg.textContent = res.message ? _t(res.message) : _t('Senha incorreta. Tente novamente.');
 						statusMsg.style.display = 'block';
 					}
 				}).catch(function(err) {
 					submitBtn.disabled = false;
 					submitBtn.textContent = _t('Conectar e Abrir Painel');
-					statusMsg.textContent = _t('Erro ao conectar: %s').replace('%s', err && err.message ? err.message : err);
+					statusMsg.textContent = _t('Erro ao conectar: %s').replace('%s', _t(err && err.message ? err.message : err));
 					statusMsg.style.display = 'block';
 				});
 			}
@@ -16142,7 +18747,9 @@ const adblockMethods = {
 				E('div', { class: 'cbi-value-field' }, [pwdInput, statusMsg])
 			]),
 			E('p', { class: 'ex-muted', style: 'margin-top: 10px; font-size: 12px;' }, [
-				_t('💡 A senha é armazenada de forma protegida e segura pelo sistema (root). Dispositivos que acessarem a porta 3000 por fora continuarão sendo barrados na tela de login por senha.')
+				(f && f.auth_configured === false)
+					? _t('⚠️ Nenhuma senha de administrador foi detectada no AdGuard Home. Defina uma senha na tela do AdGuard Home para proteger a porta 3000.')
+					: _t('💡 A senha é armazenada de forma protegida e segura pelo sistema (root). Dispositivos que acessarem a porta 3000 por fora continuarão sendo barrados na tela de login por senha.')
 			]),
 			E('div', { class: 'right', style: 'margin-top: 16px;' }, [
 				E('button', {
@@ -16184,7 +18791,7 @@ const adblockMethods = {
 				]);
 
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['adblock-uninstall']).then(function(r) {
-					if (r && r.code) throw new Error(r.stderr || _t('Falha ao desinstalar AdGuard Home'));
+					if (r && r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao desinstalar AdGuard Home'));
 					ui.addNotification(null, E('p', {}, [_t('AdGuard Home desinstalado com sucesso. DNS padrão e DNS Turbo (All-Servers) religados. Recarregando painel…')]));
 					window.setTimeout(function(){
 						window.location.reload();
@@ -16192,14 +18799,14 @@ const adblockMethods = {
 				}).catch(function(err) {
 					var msg = (err && err.message) ? err.message : String(err || '');
 					if (msg.indexOf('XHR') !== -1 || msg.indexOf('NetworkError') !== -1 || msg.indexOf('Failed to fetch') !== -1) {
-						ui.addNotification(null, E('p', {}, [_t('AdGuard Home desinstalado com sucesso. Recarregando painel…')]));
+						ui.addNotification(null, E('p', {}, [_t('Conexão interrompida durante o reinício de serviços. Recarregando para verificar o estado real do roteador…')]), 'warning');
 						window.setTimeout(function(){
 							window.location.reload();
-						}, 1600);
+						}, 2400);
 						return;
 					}
 					ui.hideModal();
-					ui.addNotification(null, E('p', {}, [_t('Erro ao desinstalar AdGuard Home: %s').replace('%s', msg)]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t('Erro ao desinstalar AdGuard Home: %s').replace('%s', _t(msg))]), 'danger');
 				});
 			}
 		}, [_t('Desinstalar agora (%ss)').replace('%s', 5)]);
@@ -16362,7 +18969,7 @@ const adblockMethods = {
 				}, [_t('DNAT + RFC 7858 REJECT')])
 			],
 			_t('Força Smart TVs, Chromecasts e celulares com DNS privado a passarem pelo bloqueador do roteador (redireciona porta 53 em 0ms e rejeita evasão DoT na porta 853).'),
-			f.dns_intercept !== false && f.prot_dns_intercept !== false
+			active ? (f.dns_intercept !== false && f.prot_dns_intercept !== false) : (f.dns_intercept_pref !== false)
 		);
 
 		const dnsInterceptWarn = E('div', {
@@ -16408,7 +19015,7 @@ const adblockMethods = {
 		const protZeroTier = makeToggleRow(
 			_t('🌐 Permitir Acesso Remoto via ZeroTier'),
 			_t('Abre a porta do AdGuard no firewall para conexões vindas da sua rede virtual ZeroTier. Quando desativado, apenas a rede local (LAN) consegue abrir o painel.'),
-			f.zerotier_access !== false
+			!!f.zerotier_access
 		);
 
 		const localConfigWrap = E('div', { style: 'margin-top: 10px; padding: 12px; background: rgba(255,255,255,.02); border-radius: 8px;' }, [
@@ -16475,8 +19082,15 @@ const adblockMethods = {
 			])
 		]);
 
+		const cloudParental = makeToggleRow(
+			_t('👨‍👩‍👧 Controle Parental (AdGuard DNS Família)'),
+			_t('Usa os servidores AdGuard Family (94.140.14.15) para bloquear conteúdo adulto além de anúncios.'),
+			(f.mode === 'cloud') ? !!f.parental_enabled : false
+		);
+
 		const updateNextDnsVisibility = function() {
 			nextdnsWrap.style.display = (providerSelect.value === 'nextdns') ? 'block' : 'none';
+			cloudParental.row.style.display = (providerSelect.value === 'adguard_dns') ? 'flex' : 'none';
 		};
 		providerSelect.addEventListener('change', updateNextDnsVisibility);
 		updateNextDnsVisibility();
@@ -16504,6 +19118,7 @@ const adblockMethods = {
 			E('label', { style: 'font-size: 0.85rem; font-weight: 600;' }, [_t('Provedor em Nuvem')]),
 			providerSelect,
 			nextdnsWrap,
+			cloudParental.row,
 			E('label', { style: 'font-size: 0.85rem; font-weight: 600; display: block; margin-top: 10px;' }, [_t('Super-Cache dnsmasq em RAM')]),
 			cloudCacheSelect,
 			E('small', { class: 'ex-muted', style: 'display: block; margin-top: 4px;' }, [_t('O super-cache no dnsmasq responde em 0ms para todas as consultas repetidas da casa.')])
@@ -16528,9 +19143,10 @@ const adblockMethods = {
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['adblock-blacklist-sync']).then(function(r) {
 					btn.disabled = false;
 					btn.textContent = _t('🔄 Sincronizar Bets & Ameaças');
-					if (r.code) throw new Error(r.stderr || _t('Falha ao sincronizar lista negra'));
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao sincronizar lista negra'));
 					let data = {};
-					try { data = JSON.parse(r.stdout); } catch(e) {}
+					try { data = JSON.parse(r.stdout || '{}'); } catch(e) { throw new Error(_t('Resposta inválida ao sincronizar lista negra')); }
+					if (data.status === 'error' || data.ok === false) throw new Error((data.message || data.error) ? _t(data.message || data.error) : _t('Falha ao sincronizar lista negra'));
 					const added = data.added || 0;
 					const total = data.total || 0;
 					if (data.blacklist) {
@@ -16544,7 +19160,7 @@ const adblockMethods = {
 				}).catch(function(err) {
 					btn.disabled = false;
 					btn.textContent = _t('🔄 Sincronizar Bets & Ameaças');
-					ui.addNotification(null, E('p', {}, [_t('Erro ao sincronizar lista negra: %s').replace('%s', err.message)]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t('Erro ao sincronizar lista negra: %s').replace('%s', _t(err.message))]), 'danger');
 				});
 			}
 		}, [_t('🔄 Sincronizar Bets & Ameaças')]);
@@ -16585,9 +19201,10 @@ const adblockMethods = {
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['adblock-whitelist-sync']).then(function(r) {
 					btn.disabled = false;
 					btn.textContent = _t('🔄 Sincronizar Regras de Exceção');
-					if (r.code) throw new Error(r.stderr || _t('Falha ao sincronizar lista branca'));
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao sincronizar lista branca'));
 					let data = {};
-					try { data = JSON.parse(r.stdout); } catch(e) {}
+					try { data = JSON.parse(r.stdout || '{}'); } catch(e) { throw new Error(_t('Resposta inválida ao sincronizar lista branca')); }
+					if (data.status === 'error' || data.ok === false) throw new Error((data.message || data.error) ? _t(data.message || data.error) : _t('Falha ao sincronizar lista branca'));
 					const added = data.added || 0;
 					const total = data.total || 0;
 					if (data.whitelist) {
@@ -16601,7 +19218,7 @@ const adblockMethods = {
 				}).catch(function(err) {
 					btn.disabled = false;
 					btn.textContent = _t('🔄 Sincronizar Regras de Exceção');
-					ui.addNotification(null, E('p', {}, [_t('Erro ao sincronizar lista branca: %s').replace('%s', err.message)]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t('Erro ao sincronizar lista branca: %s').replace('%s', _t(err.message))]), 'danger');
 				});
 			}
 		}, [_t('🔄 Sincronizar Regras de Exceção')]);
@@ -16704,7 +19321,7 @@ const adblockMethods = {
 				_t('O modo All-Servers do DNS Turbo permanece protegido para que consultas paralelas não vazem requisições não filtradas.')
 			]),
 			E('div', { class: 'right', style: 'margin-top: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;' }, [
-				(f.installed || f.local_installed || f.mode === 'local') ? E('button', {
+				((typeof f.adguard_installed === 'boolean') ? f.adguard_installed : !!(f.installed || f.local_installed || f.mode === 'local')) ? E('button', {
 					class: 'btn cbi-button cbi-button-negative',
 					style: 'font-weight: 700;',
 					click: function() { closeModal(); self.openAdguardUninstallModal(f); }
@@ -16720,9 +19337,9 @@ const adblockMethods = {
 						const mode = localRadio.checked ? 'local' : 'cloud';
 						const cacheMb = cacheSelect.value;
 						const prot = protMalware.input.checked ? '1' : '0';
-						const par = protParental.input.checked ? '1' : '0';
-						const ss = protSafeSearch.input.checked ? '1' : '0';
 						const prov = providerSelect.value;
+						const par = (mode === 'local' ? protParental.input.checked : (prov === 'adguard_dns' && cloudParental.input.checked)) ? '1' : '0';
+						const ss = protSafeSearch.input.checked ? '1' : '0';
 						const cCache = cloudCacheSelect.value;
 						const webPort = parseInt(portInput.value, 10) || 3000;
 						const ztAcc = protZeroTier.input.checked ? '1' : '0';
@@ -16735,14 +19352,21 @@ const adblockMethods = {
 						const args = [cmd, mode, cacheMb, prot, par, ss, prov, cCache, String(webPort), ztAcc, rawBlacklist, nextdnsId, rawWhitelist, dnsIntercept];
 
 						fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
-							if (r.code) throw new Error(r.stderr || _t('Falha ao configurar bloqueador'));
+							if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao configurar bloqueador'));
+							if (r.stdout && r.stdout.trim().charAt(0) === '{') {
+								let parsed = {};
+								try { parsed = JSON.parse(r.stdout); } catch(e) {}
+								if (parsed.status === 'error' || parsed.ok === false) {
+									throw new Error((parsed.message || parsed.error) ? _t(parsed.message || parsed.error) : _t('Falha ao configurar bloqueador'));
+								}
+							}
 							closeModal();
 							self.confirmFeatureChange('adblock', { active: true, mode: mode },
 								active ? _t('Configurações do bloqueador salvas e painel sincronizado!') : _t('Bloqueador de anúncios ativado e painel sincronizado!'), false);
 						}).catch(function(e) {
 							b.disabled = false;
 							b.textContent = active ? _t('Salvar Alterações') : _t('Confirmar e Ativar');
-							ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+							ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 						});
 					}
 				}, [active ? _t('Salvar Alterações') : _t('Confirmar e Ativar')])
@@ -16758,11 +19382,11 @@ const adblockMethods = {
 const speedifyMethods = {
 	prepareSpeedifyWans: function(){
 		ui.showModal(_t('Preparar WANs para Speedify'),[
-			E('p',{},[_t('Essa ação cria backup, ajusta métricas de WAN1/WAN2 e garante que as duas interfaces estejam na zona de firewall WAN. Se WAN2 ainda não existir e o roteador tiver portas LAN suficientes, a LAN1 será convertida em WAN2 DHCP automaticamente.')]),
+			E('p',{},[_t('Essa ação cria backup, ajusta métricas das WANs já configuradas (WAN1/WAN2/WAN3/WAN4) e garante que elas estejam na zona de firewall WAN. Interfaces WAN adicionais devem ser configuradas previamente no painel de rede.')]),
 			E('p',{class:'ex-muted'},[_t('Métrica é prioridade de rota: número menor vence. WAN1 fica 10 e WAN2 fica 20, então a WAN1 continua preferida pelo OpenWrt enquanto a WAN2 fica pronta para failover/Speedify.')]),
 			E('p',{class:'alert-message warning'},[_t('A rede pode pausar por alguns segundos. Isso não instala nem conecta o Speedify.')]),
 			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
-				return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-prepare']).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao preparar WANs'));ui.hideModal();reloadSoon(_t('WANs preparadas para Speedify. Recarregando…'),1800,false,true);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]),'danger');});
+				return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-prepare']).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao preparar WANs'));try{sessionStorage.removeItem('ark_caps');}catch(e){}ui.hideModal();reloadSoon(_t('WANs preparadas para Speedify. Recarregando…'),1800,false,true);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});
 			},this)},[_t('Preparar WANs')])])
 		]);
 	},
@@ -16777,33 +19401,34 @@ const speedifyMethods = {
 			E('p',{},[warnings[mode]||'']),
 			E('p',{class:'alert-message warning'},[_t('O Speedify exige licença Speedify Router. O modo interno usa o instalador oficial; externo/RAM dependem de armazenamento adequado.')]),
 			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
-				return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-install-mode',mode]).then(L.bind(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao iniciar'));ui.hideModal();ui.addNotification(null,E('p',{},[_t('Processo Speedify iniciado.')]));this.pollFeatureInstall('speedify',0);},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]),'danger');});
+				return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-install-mode',mode]).then(L.bind(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao iniciar'));ui.hideModal();ui.addNotification(null,E('p',{},[_t('Processo Speedify iniciado.')]));this.pollFeatureInstall('speedify',0);},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});
 			},this)},[_t('Confirmar')])])
 		]);
 	},
 	saveSpeedifyConfig: function(){
-		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-save-config']).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao salvar configurações'));ui.addNotification(null,E('p',{},[_t('Configurações Speedify salvas quando disponíveis.')]));}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]),'danger');});
+		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-save-config']).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar configurações'));ui.addNotification(null,E('p',{},[_t('Configurações Speedify salvas quando disponíveis.')]));}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});
 	},
 	pairSpeedify: function(){
 		ui.showModal(_t('Parear Speedify Router'),[
 			E('p',{},[_t('Gerando código de ativação no roteador…')])
 		]);
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-pairing']).then(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao gerar pareamento'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao gerar pareamento'));
 			let data={}; try{ data=JSON.parse(r.stdout||'{}'); }catch(e){}
-			const url=data.activationUrl||'', code=data.activationCode||'';
+			const rawUrl=String(data.activationUrl||'').trim(), code=String(data.activationCode||'');
+			const safeUrl=/^https:\/\/[^\s]+$/i.test(rawUrl)?rawUrl:'';
 			ui.showModal(_t('Parear Speedify Router'),[
 				E('p',{},[_t('Abra o link abaixo em qualquer navegador, faça login na sua conta Speedify e conclua a ativação. O token fica salvo localmente no roteador.')]),
 				code?E('div',{class:'ex-row'},[E('span',{},[_t('Código')]),E('strong',{},[code])]):'',
-				E('p',{},[E('a',{class:'ex-text-link',href:url,target:'_blank',rel:'noopener noreferrer'},[url||_t('Link indisponível')])]),
+				E('p',{},[safeUrl?E('a',{class:'ex-text-link',href:safeUrl,target:'_blank',rel:'noopener noreferrer'},[safeUrl]):E('span',{class:'ex-muted'},[_t('Link indisponível')])]),
 				E('p',{class:'alert-message warning'},[_t('Não coloque senha aqui. O login acontece no portal da Speedify; o ARK Router só recebe o resultado do pareamento.')]),
-				E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Fechar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':function(){window.open(url,'_blank','noopener');}},[_t('Abrir link')])])
+				E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Fechar')]),safeUrl?' ':'',safeUrl?E('button',{class:'btn cbi-button cbi-button-positive','click':function(){window.open(safeUrl,'_blank','noopener,noreferrer');}},[_t('Abrir link')]):''])
 			]);
 		}).catch(function(e){ui.showModal(_t('Parear Speedify Router'),[E('p',{class:'alert-message warning'},[e.message]),E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Fechar')])])]);});
 	},
 	checkSpeedifyUser: function(){
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-user']).then(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao verificar login'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao verificar login'));
 			let data={}; try{ data=JSON.parse(r.stdout||'{}'); }catch(e){}
 			ui.showModal(_t('Conta Speedify'),[
 				E('div',{class:'ex-grid ex-grid-2 ex-qos-grid'},[
@@ -16821,13 +19446,53 @@ const speedifyMethods = {
 		const desired=input.checked?'1':'0';
 		input.disabled=true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-autostart',desired]).then(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao alterar auto recuperação'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao alterar auto recuperação'));
+			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 			ui.addNotification(null,E('p',{},[desired==='1'?_t('Auto recuperação ativada. Se o BONDING REAL estiver ligado, ele voltará após o próximo reboot.'):_t('Auto recuperação desativada; o Speedify não iniciará no próximo reboot.')]));
 			input.disabled=false;
 		}).catch(function(e){
 			input.checked=!input.checked;
 			ui.addNotification(null,E('p',{},[e.message]),'danger');
 		}).finally(function(){input.disabled=false;});
+	},
+	pollSpeedifyPower: function(input, attempt){
+		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-power-status']).then(L.bind(function(r){
+			let st={};
+			try { st=JSON.parse((r&&r.stdout)||'{}'); } catch(e) {}
+			const state=String(st.state||'');
+			if(state==='connected'){
+				try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
+				ui.addNotification(null,E('p',{},[_t('BONDING REAL conectado com sucesso. Recarregando painel…')]));
+				window.setTimeout(function(){ window.location.reload(); }, 1200);
+				return;
+			}
+			if(state==='awaiting_login'){
+				try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
+				ui.addNotification(null,E('p',{},[st.message?_t(st.message):_t('Daemon Speedify iniciado, mas aguardando pareamento/login na conta Speedify.')]),'warning');
+				window.setTimeout(function(){ window.location.reload(); }, 1500);
+				return;
+			}
+			if(state==='error'){
+				try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
+				if(input){ input.checked=false; input.disabled=false; }
+				ui.addNotification(null,E('p',{},[st.message?_t(st.message):_t('Falha ao conectar o Speedify. WAN normal restaurada.')]),'danger');
+				return;
+			}
+			if(attempt>=35){
+				try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
+				if(input){ input.disabled=false; }
+				ui.addNotification(null,E('p',{},[_t('A ativação do Speedify ainda está em andamento. Atualize o painel em instantes para confirmar o estado.')]),'warning');
+				return;
+			}
+			window.setTimeout(L.bind(this.pollSpeedifyPower,this,input,attempt+1),2000);
+		},this)).catch(L.bind(function(e){
+			if(attempt<35){
+				window.setTimeout(L.bind(this.pollSpeedifyPower,this,input,attempt+1),2000);
+				return;
+			}
+			if(input){ input.disabled=false; }
+			ui.addNotification(null,E('p',{},[(e&&e.message)||_t('Não foi possível verificar o estado do Speedify.')]),'warning');
+		},this));
 	},
 	toggleSpeedifyPower: function(input){
 		if (isSatelliteOrAp(this.currentData)) {
@@ -16863,10 +19528,10 @@ const speedifyMethods = {
 					E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
 						input.disabled=true;
 						return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-prepare']).then(L.bind(function(r){
-							if(r.code)throw new Error(r.stderr||_t('Falha ao preparar WANs'));
+							if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao preparar WANs'));
 							return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-install-mode',rec]);
 						},this)).then(L.bind(function(r){
-							if(r.code)throw new Error(r.stderr||_t('Falha ao iniciar instalação do Speedify'));
+							if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao iniciar instalação do Speedify'));
 							ui.hideModal();
 							ui.addNotification(null,E('p',{},[_t('Instalação do BONDING REAL iniciada. Ao terminar, o painel tentará atualizar o estado.')]));
 							this.pollFeatureInstall('speedify',0);
@@ -16880,14 +19545,19 @@ const speedifyMethods = {
 			return;
 		}
 		input.disabled=true;
-		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-power',desired]).then(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao alterar Speedify'));
+		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-power',desired]).then(L.bind(function(r){
+			if(r&&r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao alterar Speedify'));
 			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
-			ui.addNotification(null,E('p',{},[desired==='1'?_t('BONDING REAL ativado. Recarregando painel…'):_t('BONDING REAL desligado; rotas restauradas e daemon encerrado. Recarregando painel…')]));
-			window.setTimeout(function(){
-				window.location.reload();
-			}, 1400);
-		}).catch(function(e){
+			if(desired==='1'){
+				ui.addNotification(null,E('p',{},[_t('Iniciando BONDING REAL em segundo plano… Aguardando confirmação do túnel.')]),'info');
+				this.pollSpeedifyPower(input,0);
+			} else {
+				ui.addNotification(null,E('p',{},[_t('BONDING REAL desligado; rotas restauradas e daemon encerrado. Recarregando painel…')]));
+				window.setTimeout(function(){
+					window.location.reload();
+				}, 1400);
+			}
+		},this)).catch(function(e){
 			input.checked=!input.checked;
 			ui.addNotification(null,E('p',{},[e.message]),'danger');
 			input.disabled=false;
@@ -16898,7 +19568,7 @@ const speedifyMethods = {
 			E('p',{},[label]),
 			E('p',{class:'alert-message warning'},[_t('Essa ação chama o Speedify CLI local. É necessário que o Speedify esteja instalado e ativado/licenciado.')]),
 			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
-				return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify',action]).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha no Speedify'));ui.hideModal();ui.addNotification(null,E('p',{},[_t('Comando enviado ao Speedify.')]));window.setTimeout(function(){window.location.reload();},1400);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]),'danger');});
+				return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify',action]).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha no Speedify'));try{sessionStorage.removeItem('ark_caps');}catch(e){}ui.hideModal();ui.addNotification(null,E('p',{},[_t('Comando enviado ao Speedify.')]));window.setTimeout(function(){window.location.reload();},1400);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});
 			},this)},[_t('Executar')])])
 		]);
 	},
@@ -16906,7 +19576,8 @@ const speedifyMethods = {
 		const desired=!!input.checked;input.disabled=true;
 		if(row) row.classList.toggle('is-active', desired);
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-bypass-service',title,desired?'on':'off']).then(L.bind(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao alterar o Bypass'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao alterar o Bypass'));
+			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 			return this.fetchCapabilities(true).then(L.bind(function(c){
 				this.capabilities=c;
 				const data=(c.features&&c.features.speedify_bypass)||{}, item=(data.services||[]).find(function(s){return String(s.title||'')===title;}), actual=item?!!item.enabled:desired;
@@ -16924,7 +19595,8 @@ const speedifyMethods = {
 			stateEl.style.color=desired?'#f59e0b':'';
 		}
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-bypass-master',desired?'on':'off']).then(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao alterar Bypass geral'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao alterar Bypass geral'));
+			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 			ui.addNotification(null,E('p',{},[desired?_t('Bypass geral ligado.'):_t('Bypass geral desligado.')]));
 		}).catch(function(e){
 			input.checked=!desired;
@@ -16936,10 +19608,10 @@ const speedifyMethods = {
 		}).finally(function(){input.disabled=false;});
 	},
 	saveSpeedifyAdapterPriority: function(id, value){
-		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-adapter-priority',id,value]).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao salvar prioridade'));ui.addNotification(null,E('p',{},[_t('Prioridade de %s salva: %s').replace('%s', id).replace('%s', value)]));}).catch(function(e){ui.addNotification(null,E('p',{},[e.message]),'danger');});
+		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-adapter-priority',id,value]).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar prioridade'));try{sessionStorage.removeItem('ark_caps');}catch(e){}ui.addNotification(null,E('p',{},[_t('Prioridade de %s salva: %s').replace('%s', id).replace('%s', value)]));}).catch(function(e){ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});
 	},
 	saveSpeedifyAdapterRate: function(id, down, up){
-		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-adapter-rate',id,down||'unlimited',up||'unlimited']).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao salvar limites'));ui.addNotification(null,E('p',{},[_t('Limites de %s salvos.').replace('%s', id)]));}).catch(function(e){ui.addNotification(null,E('p',{},[e.message]),'danger');});
+		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-adapter-rate',id,down||'unlimited',up||'unlimited']).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar limites'));try{sessionStorage.removeItem('ark_caps');}catch(e){}ui.addNotification(null,E('p',{},[_t('Limites de %s salvos.').replace('%s', id)]));}).catch(function(e){ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});
 	},
 	uninstallSpeedify: function(){
 		var remaining = 5;
@@ -16954,18 +19626,16 @@ const speedifyMethods = {
 					E('div', { class: 'spinning', style: 'margin: 16px auto; text-align: center;' }, [_t('Aguarde…')])
 				]);
 				return fs.exec('/usr/sbin/equipe-dashboard-control', ['speedify-uninstall']).then(function(r){
-					if(r && r.code) throw new Error(r.stderr || _t('Falha ao desinstalar Speedify'));
+					if(r && r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao desinstalar Speedify'));
+					try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 					ui.addNotification(null, E('p', {}, [_t('Speedify desinstalado com sucesso. Memória e espaço em disco liberados. Recarregando painel…')]));
 					window.setTimeout(function(){
 						window.location.reload();
 					}, 1600);
 				}).catch(function(e){
 					var msg = (e && e.message) ? e.message : String(e || '');
-					if (msg.indexOf('XHR') !== -1 || msg.indexOf('NetworkError') !== -1 || msg.indexOf('Failed to fetch') !== -1) {
-						ui.addNotification(null, E('p', {}, [_t('Speedify desinstalado com sucesso. Recarregando painel…')]));
-						window.setTimeout(function(){
-							window.location.reload();
-						}, 1600);
+					try { sessionStorage.removeItem('ark_caps'); } catch(err) {}
+					if (reloadAfterExpectedDisconnect(e, _t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'), 4200)) {
 						return;
 					}
 					ui.hideModal();
@@ -17187,7 +19857,9 @@ const speedifyMethods = {
 									E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',
 									E('button',{class:'btn cbi-button cbi-button-negative','click':L.bind(function(){
 										ui.hideModal();
-										return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-power','0']).then(L.bind(function(){
+										return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-power','0']).then(L.bind(function(r){
+											if(r&&r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao encerrar daemon do Speedify'));
+											try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 											ui.addNotification(null,E('p',{},[_t('Processo do Speedify encerrado e memória liberada. Recarregando…')]));
 											window.setTimeout(function(){ window.location.reload(); }, 1200);
 										},this)).catch(function(e){
@@ -17350,10 +20022,11 @@ const starlinkMethods = {
 					ipParts = address.split('.').map(Number),
 					cgnatIp = ipParts.length === 4 && ipParts[0] === 100 && ipParts[1] >= 64 && ipParts[1] <= 127,
 					starlinkGateway = String(gateway) === '100.64.0.1',
+					starlinkRouterMode = String(gateway) === '192.168.1.1',
 					starlinkDns = Array.isArray(dns) && dns.some(function(server){ return /^198\.54\.100\./.test(String(server)); }),
 					device = String(i.l3_device || i.device || ''),
 					confirmed = starlinkDns || (cgnatIp && starlinkGateway);
-				return { name: name, label: name.toUpperCase(), address: address, gateway: gateway, dns: dns, device: device, likely: confirmed, strong: confirmed };
+				return { name: name, label: name.toUpperCase(), address: address, gateway: gateway, dns: dns, device: device, likely: confirmed || starlinkRouterMode, strong: confirmed };
 			});
 		let starlinkWans = wanCandidates.filter(function(w){
 			if (w.likely) return true;
@@ -17388,10 +20061,29 @@ const starlinkMethods = {
 					style: 'border-color: rgba(56, 189, 248, 0.45); color: #38bdf8;',
 					click: L.bind(function(){
 						fs.exec('/usr/sbin/equipe-dashboard-control', ['starlink-active-wan-set', w.name]).then(L.bind(function(r){
-							if (r.code) throw new Error(r.stderr || _t('Falha ao ativar rota'));
-							this.triggerImmediateRefresh(_t('Rota 192.168.100.1 e App Starlink apontados para %s!').replace('%s', w.label), 'info');
+							if (r && r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao ativar rota'));
+							try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
+							if (this.capabilities && this.capabilities.features) {
+								this.capabilities.features.starlink_public = Object.assign({}, this.capabilities.features.starlink_public || {}, { active_wan: w.name });
+							}
+							if (typeof window !== 'undefined' && window._arkCapabilities && window._arkCapabilities.features) {
+								window._arkCapabilities.features.starlink_public = Object.assign({}, window._arkCapabilities.features.starlink_public || {}, { active_wan: w.name });
+							}
+							const oldPanel = document.getElementById('ex-starlink-global-panel');
+							if (oldPanel && oldPanel.parentNode) {
+								const wasOpen = !!oldPanel.open;
+								const freshPanel = this.starlinkCard({ features: this.capabilities && this.capabilities.features, detectionData: this.currentData || detectionData });
+								if (freshPanel) {
+									freshPanel.open = wasOpen;
+									oldPanel.parentNode.replaceChild(freshPanel, oldPanel);
+								}
+							}
+							ui.addNotification(null, E('p', {}, [_t('Rota 192.168.100.1 e App Starlink apontados para %s!').replace('%s', w.label)]), 'info');
+							if (typeof this.triggerImmediateRefresh === 'function') {
+								this.triggerImmediateRefresh(null, 'info');
+							}
 						}, this)).catch(function(e){
-							ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+							ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 						});
 					}, this)
 				}, [_t('🎯 Definir como Antena Ativa')]));
@@ -17413,7 +20105,13 @@ const starlinkMethods = {
 			]);
 			return panel;
 		}, this));
-		const starlinkAlwaysShow = !!(this.capabilities.features && (this.capabilities.features.starlink_always_show === 1 || this.capabilities.features.starlink_always_show === true || this.capabilities.features.starlink_always_show === '1')) || (localStorage.getItem('ark_starlink_always_show') === '1');
+		const uciAlwaysShow = (this.capabilities && this.capabilities.features && this.capabilities.features.starlink_always_show !== undefined)
+			? (this.capabilities.features.starlink_always_show === 1 || this.capabilities.features.starlink_always_show === true || this.capabilities.features.starlink_always_show === '1')
+			: null;
+		const starlinkAlwaysShow = (uciAlwaysShow !== null) ? uciAlwaysShow : (typeof localStorage !== 'undefined' && localStorage.getItem('ark_starlink_always_show') === '1');
+		if (uciAlwaysShow !== null) {
+			try { localStorage.setItem('ark_starlink_always_show', uciAlwaysShow ? '1' : '0'); } catch(e) {}
+		}
 		const showStarlinkPanel = starlinkDetected || starlinkAlwaysShow;
 		const luci = !!(f && f.luci);
 		const starlinkPanel = E('details', { id: 'ex-starlink-global-panel', class: 'ex-starlink-panel ' + (starlinkProblem ? 'problem' : (starlinkDetected ? 'detected' : 'idle')), style: showStarlinkPanel ? '' : 'display:none;' }, [
@@ -17451,7 +20149,8 @@ const starlinkMethods = {
 	toggleStarlinkPublic: function(input){
 		const desired=!!input.checked;input.disabled=true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['starlink-public-toggle',desired?'1':'0']).then(L.bind(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao alterar o acesso sem login'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao alterar o acesso sem login'));
+			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 			const feature=(this.capabilities.features&&this.capabilities.features.starlink_public)||{};
 			feature.enabled=desired;
 			if(this.capabilities.features)this.capabilities.features.starlink_public=feature;
@@ -17464,8 +20163,12 @@ const starlinkMethods = {
 	toggleStarlinkAlwaysShow: function(input){
 		const desired = !!input.checked; input.disabled = true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['starlink-always-show-toggle', desired ? '1' : '0']).then(L.bind(function(r){
-			if (r.code) throw new Error(r.stderr || _t('Falha ao alterar visibilidade do painel Starlink'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar visibilidade do painel Starlink'));
+			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 			if (this.capabilities.features) this.capabilities.features.starlink_always_show = desired;
+			if (typeof window !== 'undefined' && window._arkCapabilities && window._arkCapabilities.features) {
+				window._arkCapabilities.features.starlink_always_show = desired;
+			}
 			try { localStorage.setItem('ark_starlink_always_show', desired ? '1' : '0'); } catch(e){}
 			const panel = document.getElementById('ex-starlink-global-panel');
 			if (panel) {
@@ -17495,7 +20198,7 @@ const starlinkMethods = {
 			ui.addNotification(null, E('p', {}, [desired ? _t('Painel Starlink fixado como visível no Visão Geral.') : _t('Painel Starlink voltará a ser exibido apenas quando uma antena física for detectada.')]), 'info');
 		}, this)).catch(function(e){
 			input.checked = !desired;
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		}).finally(function(){ input.disabled = false; });
 	},
 	saveStarlinkTelemetrySettings: function(params, btn){
@@ -17505,12 +20208,14 @@ const starlinkMethods = {
 			args.push(k + '=' + params[k]);
 		});
 		return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(L.bind(function(r){
-			if (r.code) throw new Error(r.stderr || _t('Falha ao salvar configurações'));
+			if (r && r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao salvar configurações'));
+			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 			const isTelActive = (params.enabled === '1' || params.enabled === 1 || params.enabled === true);
 			const isEmailActive = (params.email_enabled === '1' || params.email_enabled === 1 || params.email_enabled === true);
 			const isAttachCsv = (params.attach_csv === '1' || params.attach_csv === 1 || params.attach_csv === true);
 			const isPurgeBoot = (params.purge_boot_email === '1' || params.purge_boot_email === 1 || params.purge_boot_email === true);
 			const isAlwaysShow = (params.always_show === '1' || params.always_show === 1 || params.always_show === true);
+			// SL-01: Nunca armazenar segredos (resend_api_key / smtp_pass) em memoria global / window._arkCapabilities
 			const normalized = Object.assign({}, params, {
 				enabled: isTelActive,
 				email_enabled: isEmailActive,
@@ -17519,21 +20224,35 @@ const starlinkMethods = {
 				always_show: isAlwaysShow,
 				email_interval: (params.email_interval !== undefined && params.email_interval !== null && params.email_interval !== '') ? String(params.email_interval) : '24'
 			});
+			if (params.resend_api_key !== undefined) {
+				normalized.resend_api_key_configured = (params.resend_api_key !== '' && params.resend_api_key !== '__CLEAR__');
+			}
+			if (params.smtp_pass !== undefined) {
+				normalized.smtp_pass_configured = (params.smtp_pass !== '' && params.smtp_pass !== '__CLEAR__');
+			}
+			delete normalized.resend_api_key;
+			delete normalized.smtp_pass;
 
 			if (this.capabilities && this.capabilities.features) {
 				this.capabilities.features.starlink_telemetry = Object.assign(this.capabilities.features.starlink_telemetry || {}, normalized);
+				delete this.capabilities.features.starlink_telemetry.resend_api_key;
+				delete this.capabilities.features.starlink_telemetry.smtp_pass;
 				this.capabilities.features.starlink_always_show = isAlwaysShow;
 			}
 			if (typeof window !== 'undefined' && window._arkCapabilities && window._arkCapabilities.features) {
 				window._arkCapabilities.features.starlink_telemetry = Object.assign(window._arkCapabilities.features.starlink_telemetry || {}, normalized);
+				delete window._arkCapabilities.features.starlink_telemetry.resend_api_key;
+				delete window._arkCapabilities.features.starlink_telemetry.smtp_pass;
 				window._arkCapabilities.features.starlink_always_show = isAlwaysShow;
 			}
 			if (btn) {
 				ui.addNotification(null, E('p', {}, [_t('Configurações de telemetria e e-mail salvas com sucesso!')]), 'info');
 			}
 			this.updateStarlinkTelemetryStatusBadge();
+			return true;
 		}, this)).catch(function(e){
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
+			return false;
 		}).finally(function(){
 			if (btn) { btn.disabled = false; btn.textContent = _t('💾 Salvar Configurações'); }
 		});
@@ -17541,26 +20260,34 @@ const starlinkMethods = {
 	triggerStarlinkTestEmail: function(btn){
 		if (btn) { btn.disabled = true; btn.textContent = _t('✉️ Disparando e-mail de teste…'); }
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['starlink-telemetry-send-test']).then(L.bind(function(r){
+			if (r && r.code) {
+				let errRes = {};
+				try { errRes = JSON.parse(r.stdout || '{}'); } catch(e){}
+				const rawErr = (errRes.message || r.stderr || r.stdout || '').trim(); throw new Error(rawErr ? _t(rawErr) : _t('Falha ao iniciar envio de e-mail de teste.'));
+			}
 			let res = {};
-			try { res = JSON.parse(r.stdout || '{}'); } catch(e){}
+			try { res = JSON.parse((r && r.stdout) || '{}'); } catch(e){}
 			// Se já respondeu finalizado (modo síncrono/erro imediato)
 			if (res.success !== undefined) {
 				if (res.success) {
-					ui.addNotification(null, E('p', {}, [res.message || _t('Relatório executivo enviado com sucesso por e-mail!')]), 'info');
+					ui.addNotification(null, E('p', {}, [res.message ? _t(res.message) : _t('Relatório executivo enviado com sucesso por e-mail!')]), 'info');
 				} else {
-					ui.addNotification(null, E('p', {}, [res.message || res.output || _t('Falha ao enviar e-mail. Verifique a chave Resend API e conexão.')]), 'danger');
+					ui.addNotification(null, E('p', {}, [res.message ? _t(res.message) : (res.output ? _t(res.output) : _t('Falha ao enviar e-mail. Verifique a chave Resend API e conexão.'))]), 'danger');
 				}
 				if (btn) { btn.disabled = false; btn.textContent = _t('✉️ Disparar E-mail de Teste Agora'); }
 				return;
 			}
-			// Processo disparado em segundo plano: efetua polling reativo
-			this.pollStarlinkTestEmail(btn, 0);
+			if (!res.started) {
+				throw new Error(res.message ? _t(res.message) : _t('Resposta inesperada ao iniciar envio de e-mail de teste.'));
+			}
+			// Processo disparado em segundo plano: efetua polling reativo correlacionado por run_id
+			this.pollStarlinkTestEmail(btn, 0, res.run_id || '');
 		}, this)).catch(L.bind(function(e){
-			ui.addNotification(null, E('p', {}, [_t('Erro ao disparar e-mail: %s').replace('%s', e.message)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Erro ao disparar e-mail: %s').replace('%s', _t(e.message))]), 'danger');
 			if (btn) { btn.disabled = false; btn.textContent = _t('✉️ Disparar E-mail de Teste Agora'); }
 		}, this));
 	},
-	pollStarlinkTestEmail: function(btn, attempt){
+	pollStarlinkTestEmail: function(btn, attempt, runId){
 		if (attempt > 30) { // 30 * 1.5s = 45s máx de espera
 			ui.addNotification(null, E('p', {}, [_t('O envio está demorando mais do que o esperado e continua rodando em segundo plano no roteador. Verifique o log do sistema (logread -t starlink-mailer).')]), 'warning');
 			if (btn) { btn.disabled = false; btn.textContent = _t('✉️ Disparar E-mail de Teste Agora'); }
@@ -17573,29 +20300,33 @@ const starlinkMethods = {
 		window.setTimeout(L.bind(function(){
 			fs.exec('/usr/sbin/equipe-dashboard-control', ['starlink-telemetry-test-status']).then(L.bind(function(r){
 				let st = {};
-				try { st = JSON.parse(r.stdout || '{}'); } catch(e){}
+				try { st = JSON.parse((r && r.stdout) || '{}'); } catch(e){}
+				if (runId && st.run_id && st.run_id !== runId) {
+					this.pollStarlinkTestEmail(btn, attempt + 1, runId);
+					return;
+				}
 				if (st.status === 'done') {
 					if (st.success) {
-						ui.addNotification(null, E('p', {}, [st.message || _t('Relatório executivo enviado com sucesso por e-mail!')]), 'info');
+						ui.addNotification(null, E('p', {}, [st.message ? _t(st.message) : _t('Relatório executivo enviado com sucesso por e-mail!')]), 'info');
 					} else {
-						ui.addNotification(null, E('p', {}, [(st.message || _t('Falha ao enviar e-mail')) + (st.output ? ': ' + st.output : '')]), 'danger');
+						ui.addNotification(null, E('p', {}, [(st.message ? _t(st.message) : _t('Falha ao enviar e-mail')) + (st.output ? ': ' + _t(st.output) : '')]), 'danger');
 					}
 					if (btn) { btn.disabled = false; btn.textContent = _t('✉️ Disparar E-mail de Teste Agora'); }
 					return;
 				}
-				this.pollStarlinkTestEmail(btn, attempt + 1);
+				this.pollStarlinkTestEmail(btn, attempt + 1, runId);
 			}, this)).catch(L.bind(function(){
-				this.pollStarlinkTestEmail(btn, attempt + 1);
+				this.pollStarlinkTestEmail(btn, attempt + 1, runId);
 			}, this));
 		}, this), 1500);
 	},
 	flushStarlinkTelemetryRam: function(btn){
 		if (btn) { btn.disabled = true; btn.textContent = _t('Compactando…'); }
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['starlink-telemetry-flush']).then(function(r){
-			if (r.code) throw new Error(r.stderr || _t('Falha ao descarregar RAM'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao descarregar RAM'));
 			ui.addNotification(null, E('p', {}, [_t('Amostras em RAM sincronizadas e compactadas na Flash com sucesso!')]), 'info');
 		}).catch(function(e){
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		}).finally(function(){
 			if (btn) { btn.disabled = false; btn.textContent = _t('⚡ Sincronizar RAM para Flash'); }
 		});
@@ -17626,7 +20357,10 @@ const starlinkMethods = {
 	},
 	renderStarlinkTelemetrySection: function(){
 		const telData = (this.capabilities.features && this.capabilities.features.starlink_telemetry) || {};
-		const telAlwaysShow = !!(this.capabilities.features && this.capabilities.features.starlink_always_show);
+		const uciTelAlwaysShow = (this.capabilities && this.capabilities.features && this.capabilities.features.starlink_always_show !== undefined)
+			? (this.capabilities.features.starlink_always_show === 1 || this.capabilities.features.starlink_always_show === true || this.capabilities.features.starlink_always_show === '1')
+			: null;
+		const telAlwaysShow = (uciTelAlwaysShow !== null) ? uciTelAlwaysShow : (typeof localStorage !== 'undefined' && localStorage.getItem('ark_starlink_always_show') === '1');
 		const telEnabled = !!telData.enabled;
 		const sampleMode = telData.sample_mode || 'auto';
 		const maxHistoryHours = String(telData.max_history_hours || 25);
@@ -17952,13 +20686,43 @@ const starlinkMethods = {
 			return params;
 		};
 
+		const clearSecretInputsOnSuccess = function(params) {
+			if (params.resend_api_key) {
+				apiKeyInput.value = '';
+				apiKeyInput.type = 'password';
+				toggleApiKeyBtn.textContent = _t('Ver');
+				apiKeyInput.placeholder = _t('Chave salva (deixe vazio para manter)');
+			}
+			if (params.smtp_pass) {
+				smtpPassInput.value = '';
+				smtpPassInput.type = 'password';
+				toggleSmtpPassBtn.textContent = _t('Ver');
+				smtpPassInput.placeholder = _t('Senha salva (deixe vazio para manter)');
+			}
+		};
+
 		emailEnabledInput.addEventListener('change', L.bind(function() {
 			const isEmailActive = emailEnabledInput.checked;
+			emailEnabledInput.disabled = true;
 			emailFieldsContainer.style.display = isEmailActive ? 'grid' : 'none';
 			emailSwitchState.textContent = isEmailActive ? _t('ATIVO') : _t('DESLIGADO');
 			emailSwitchState.className = 'ex-https-switch-state ' + (isEmailActive ? 'online' : 'standby');
 			emailPanel.classList.toggle('is-enabled', isEmailActive);
-			this.saveStarlinkTelemetrySettings(collectParams());
+			const params = collectParams();
+			this.saveStarlinkTelemetrySettings(params).then(function(ok) {
+				if (ok === true) {
+					clearSecretInputsOnSuccess(params);
+				} else {
+					const prev = !isEmailActive;
+					emailEnabledInput.checked = prev;
+					emailFieldsContainer.style.display = prev ? 'grid' : 'none';
+					emailSwitchState.textContent = prev ? _t('ATIVO') : _t('DESLIGADO');
+					emailSwitchState.className = 'ex-https-switch-state ' + (prev ? 'online' : 'standby');
+					emailPanel.classList.toggle('is-enabled', prev);
+				}
+			}).finally(function() {
+				emailEnabledInput.disabled = false;
+			});
 		}, this));
 
 		providerSelect.addEventListener('change', function() {
@@ -17977,7 +20741,10 @@ const starlinkMethods = {
 		}, [_t('💾 Salvar Configurações')]);
 
 		saveBtn.addEventListener('click', L.bind(function() {
-			this.saveStarlinkTelemetrySettings(collectParams(), saveBtn);
+			const params = collectParams();
+			this.saveStarlinkTelemetrySettings(params, saveBtn).then(function(ok) {
+				if (ok === true) clearSecretInputsOnSuccess(params);
+			});
 		}, this));
 
 		const saveBtnTop = E('button', {
@@ -17987,7 +20754,10 @@ const starlinkMethods = {
 		}, [_t('💾 Salvar Configurações')]);
 
 		saveBtnTop.addEventListener('click', L.bind(function() {
-			this.saveStarlinkTelemetrySettings(collectParams(), saveBtnTop);
+			const params = collectParams();
+			this.saveStarlinkTelemetrySettings(params, saveBtnTop).then(function(ok) {
+				if (ok === true) clearSecretInputsOnSuccess(params);
+			});
 		}, this));
 
 		const testEmailBtn = E('button', {
@@ -18044,26 +20814,45 @@ const starlinkMethods = {
 			])
 		]);
 
-		// Master Toggle behavior: expands/collapses details, and auto-saves enabled state immediately
-		telEnabledInput.addEventListener('change', L.bind(function() {
-			const active = telEnabledInput.checked;
+		// Master Toggle behavior: expands/collapses details, uses dedicated toggle endpoint and rolls back on error
+		const applyMasterUi = function(active, pending) {
 			masterSwitchState.textContent = active ? _t('ATIVO') : _t('DESLIGADO');
 			masterSwitchState.className = 'ex-https-switch-state ' + (active ? 'online' : 'standby');
 			masterToggleCard.classList.toggle('is-enabled', active);
 			const title = masterToggleCard.querySelector('strong');
 			if (title) title.style.color = active ? '#38bdf8' : 'inherit';
-
-			if (active) {
-				detailsContainer.style.display = 'grid';
-				statusBadge.textContent = _t('ATIVANDO…');
+			detailsContainer.style.display = active ? 'grid' : 'none';
+			if (pending) {
+				statusBadge.textContent = active ? _t('ATIVANDO…') : _t('DESATIVANDO…');
 				statusBadge.className = 'ex-pill standby';
 			} else {
-				detailsContainer.style.display = 'none';
-				statusBadge.textContent = _t('DESATIVANDO…');
-				statusBadge.className = 'ex-pill standby';
+				statusBadge.textContent = active ? _t('ATIVO') : _t('DESLIGADO');
+				statusBadge.className = 'ex-pill ' + (active ? 'online' : 'offline');
 			}
-			const params = collectParams();
-			this.saveStarlinkTelemetrySettings(params);
+		};
+
+		telEnabledInput.addEventListener('change', L.bind(function() {
+			const active = telEnabledInput.checked;
+			telEnabledInput.disabled = true;
+			applyMasterUi(active, true);
+			fs.exec('/usr/sbin/equipe-dashboard-control', ['starlink-telemetry-toggle', active ? '1' : '0']).then(L.bind(function(r) {
+				if (r && r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar coleta de telemetria'));
+				try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
+				if (this.capabilities && this.capabilities.features) {
+					this.capabilities.features.starlink_telemetry = Object.assign(this.capabilities.features.starlink_telemetry || {}, { enabled: active });
+				}
+				if (typeof window !== 'undefined' && window._arkCapabilities && window._arkCapabilities.features) {
+					window._arkCapabilities.features.starlink_telemetry = Object.assign(window._arkCapabilities.features.starlink_telemetry || {}, { enabled: active });
+				}
+				this.updateStarlinkTelemetryStatusBadge();
+			}, this)).catch(function(e) {
+				const prev = !active;
+				telEnabledInput.checked = prev;
+				applyMasterUi(prev, false);
+				ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
+			}).finally(function() {
+				telEnabledInput.disabled = false;
+			});
 		}, this));
 
 		window.setTimeout(L.bind(this.updateStarlinkTelemetryStatusBadge, this), 100);
@@ -18098,10 +20887,14 @@ const starlinkMethods = {
 	readStarlinkTelemetry: function(wanName){
 		wanName=String(wanName||this.starlinkTelemetryWan||'wan');const wanId=portDomId(wanName),box=document.getElementById('ex-starlink-telemetry-'+wanId);
 		if(box && !this.starlinkTelemetryActive)box.textContent=_t('Consultando a antena…');
-		/* cgi-exec avoids the rpcd command timeout on routers where the dish query briefly waits for 192.168.100.1. */
-		return fs.exec_direct('/usr/sbin/equipe-dashboard-control',['starlink-telemetry',wanName],'json',false,true).then(L.bind(function(r){
-			if(r.code)throw new Error(r.stderr||_t('A antena não respondeu'));
-			let d={};try{if(r&&r.stdout)d=JSON.parse(r.stdout);else d=(r&&r.telemetry)||r||{};}catch(e){throw new Error(_t('Resposta de telemetria inválida'));}
+		return fs.exec('/usr/sbin/equipe-dashboard-control',['starlink-telemetry',wanName]).then(L.bind(function(r){
+			if(!r || typeof r !== 'object')throw new Error(_t('A antena não respondeu'));
+			if(r.code)throw new Error((r.stderr||'').trim()?_t((r.stderr||'').trim()):_t('A antena não respondeu'));
+			let d={};try{if(r.stdout)d=JSON.parse(r.stdout);else d=(r.telemetry)||r||{};}catch(e){throw new Error(_t('Resposta de telemetria inválida'));}
+			if(!d || typeof d !== 'object' || (d.state === undefined && d.bore_azimuth_deg === undefined && d.elevation_deg === undefined)){
+				throw new Error(_t('Telemetria Starlink incompleta ou antena inacessível'));
+			}
+			this._starlinkLiveErrors = 0;
 			const azTolerance=10, elTolerance=8, pct=(Number(d.fraction_obstructed||0)*100).toFixed(1), down=(Number(d.downlink_bps||0)/1000000).toFixed(1), up=(Number(d.uplink_bps||0)/1000000).toFixed(1), azValue=Number(d.bore_azimuth_deg||0), azTargetValue=Number(d.desired_azimuth_deg||0), elValue=Number(d.elevation_deg||0), elTargetValue=Number(d.desired_elevation_deg||0), az=(((azValue%360)+360)%360).toFixed(1), azTarget=(((azTargetValue%360)+360)%360).toFixed(1), el=elValue.toFixed(1), elTarget=elTargetValue.toFixed(1), tilt=Number(d.tilt_angle_deg||0).toFixed(1), attitude=String(d.attitude||'—').replace(/_/g,' '), azDiff=Math.abs(((azValue-azTargetValue+540)%360)-180), elDiff=Math.abs(elValue-elTargetValue), alignmentHint=(azDiff<=azTolerance&&elDiff<=elTolerance)?_t('ALINHADA • dentro da margem'):_t('AJUSTE RECOMENDADO');
 			if(box)box.innerHTML=arkEscapeHtml(_t('Obstrução'))+' <strong>'+arkEscapeHtml(pct)+'%</strong>  •  '+arkEscapeHtml(_t('Latência'))+' <strong>'+arkEscapeHtml(Number(d.latency_ms||0).toFixed(0))+' ms</strong>  •  ↓ '+arkEscapeHtml(down)+' Mbps  •  ↑ '+arkEscapeHtml(up)+' Mbps  •  GPS '+arkEscapeHtml(Number(d.gps_sats||0))+' '+arkEscapeHtml(_t('satélites'))+'  •  '+arkEscapeHtml(_t('Atitude'))+' <strong>'+arkEscapeHtml(attitude)+'</strong>  •  <strong>'+arkEscapeHtml(alignmentHint)+'</strong>  •  '+arkEscapeHtml(_t('Azimute'))+' '+arkEscapeHtml(az)+'° ('+arkEscapeHtml(_t('alvo'))+' '+arkEscapeHtml(azTarget)+'°)  •  '+arkEscapeHtml(_t('Elevação'))+' '+arkEscapeHtml(el)+'° ('+arkEscapeHtml(_t('alvo'))+' '+arkEscapeHtml(elTarget)+'°)  •  '+arkEscapeHtml(_t('Inclinação'))+' '+arkEscapeHtml(tilt)+'°  •  Firmware '+arkEscapeHtml(d.software||'—');
 			const orientation=document.getElementById('ex-starlink-orientation-'+wanId);
@@ -18110,14 +20903,26 @@ const starlinkMethods = {
 				const sector=function(cx,cy,r,centerDeg,spanDeg){const rad=Math.PI/180,start=(centerDeg-spanDeg/2)*rad,end=(centerDeg+spanDeg/2)*rad,x1=cx+r*Math.cos(start),y1=cy+r*Math.sin(start),x2=cx+r*Math.cos(end),y2=cy+r*Math.sin(end);return 'M'+cx+','+cy+' L'+x1.toFixed(2)+','+y1.toFixed(2)+' A'+r+','+r+' 0 '+(spanDeg>180?1:0)+' 1 '+x2.toFixed(2)+','+y2.toFixed(2)+' Z';};
 				let rotationDots='',tiltDots='';for(let i=0;i<72;i++){const pos=i%18;if(pos!==0&&pos!==1&&pos!==17){const a=(i*5-90)*Math.PI/180;rotationDots+='<circle cx="'+(100+78*Math.cos(a)).toFixed(2)+'" cy="'+(100+78*Math.sin(a)).toFixed(2)+'" r="1.4"/>';}}for(let i=0;i<=18;i++){const a=i*5*Math.PI/180;tiltDots+='<circle cx="'+(34+132*Math.cos(a)).toFixed(2)+'" cy="'+(166-132*Math.sin(a)).toFixed(2)+'" r="1.4"/>';}
 				const direction=horizontalOk?_t('Dentro da faixa — não gire'):(turn>0?_t('Gire a base para a DIREITA'):_t('Gire a base para a ESQUERDA')), vertical=verticalOk?_t('Dentro da faixa — não incline'):(elValue>elTargetValue?_t('ABAIXE a borda da frente'):_t('LEVANTE a borda da frente')), finish=allOk?_t('Tudo certo: alinhamento dentro da margem aceita pelo aplicativo'):_t('Ajuste somente o mostrador vermelho e consulte novamente');
-				const azRangeTxt = _t('Atual %s° • faixa aceita %s° a %s°').replace('%s', az).replace('%s', (target-azTolerance).toFixed(0)).replace('%s', (target+azTolerance).toFixed(0));
+				const azRangeTxt = _t('Atual %s° • faixa aceita %s° a %s°').replace('%s', az).replace('%s', norm(target-azTolerance).toFixed(0)).replace('%s', norm(target+azTolerance).toFixed(0));
 				const elRangeTxt = _t('Atual %s° • faixa aceita %s° a %s°').replace('%s', el).replace('%s', Math.max(0,elTargetValue-elTolerance).toFixed(0)).replace('%s', Math.min(90,elTargetValue+elTolerance).toFixed(0));
 				orientation.innerHTML='<div class="ex-alignment-head"><strong>'+arkEscapeHtml(alignmentHint)+'</strong><small>'+arkEscapeHtml(_t('Faixa sombreada = posição aceita • agulha laranja = posição atual'))+'</small></div><div class="ex-alignment-dials"><section class="ex-alignment-dial '+(horizontalOk?'ok':'bad')+'"><div class="ex-dial-head"><b>'+arkEscapeHtml(_t('1. ROTAÇÃO HORIZONTAL'))+'</b><span>'+arkEscapeHtml(horizontalOk?_t('ALINHADA'):_t('AJUSTAR'))+'</span></div><svg viewBox="0 0 200 200" role="img" aria-label="'+arkEscapeHtml(_t('Mostrador de rotação horizontal'))+'">'+rotationDots+'<path class="ex-dial-wedge" d="'+sector(100,100,77,target-90,azTolerance*2)+'"/><text x="100" y="16">N</text><text x="184" y="104">'+arkEscapeHtml(_t('L'))+'</text><text x="100" y="193">S</text><text x="16" y="104">'+arkEscapeHtml(_t('O'))+'</text><g class="ex-dial-pointer" transform="rotate('+current+' 100 100)"><rect x="83" y="77" width="34" height="46" rx="3"/><line x1="100" y1="100" x2="100" y2="24"/></g><circle class="ex-dial-pivot" cx="100" cy="100" r="5"/></svg><em>'+arkEscapeHtml(direction)+(horizontalOk?'':' • ~'+turnDeg+'°')+'</em><small>'+arkEscapeHtml(azRangeTxt)+'</small></section><section class="ex-alignment-dial '+(verticalOk?'ok':'bad')+'"><div class="ex-dial-head"><b>'+arkEscapeHtml(_t('2. INCLINAÇÃO VERTICAL'))+'</b><span>'+arkEscapeHtml(verticalOk?_t('ALINHADA'):_t('AJUSTAR'))+'</span></div><svg viewBox="0 0 200 200" role="img" aria-label="'+arkEscapeHtml(_t('Vista lateral da inclinação da antena'))+'">'+tiltDots+'<path class="ex-dial-wedge" d="'+sector(34,166,130,-elTargetValue,elTolerance*2)+'"/><text x="28" y="190">'+arkEscapeHtml(_t('HORIZONTE 0°'))+'</text><text x="157" y="32">'+arkEscapeHtml(_t('CÉU 90°'))+'</text><line class="ex-dial-ground" x1="8" y1="183" x2="82" y2="183"/><line class="ex-dial-mast" x1="34" y1="183" x2="34" y2="166"/><g class="ex-dial-pointer" transform="rotate('+(-elValue)+' 34 166)"><line x1="34" y1="166" x2="166" y2="166"/></g><g class="ex-dial-dish" transform="rotate('+(90-elValue)+' 34 166)"><rect x="0" y="159" width="68" height="14" rx="4"/></g><circle class="ex-dial-pivot" cx="34" cy="166" r="5"/></svg><em>'+arkEscapeHtml(vertical)+(verticalOk?'':' • ~'+verticalDeg+'°')+'</em><small>'+arkEscapeHtml(_t('A placa branca inclina; a agulha laranja mostra para onde ela aponta'))+'</small><small>'+arkEscapeHtml(elRangeTxt)+'</small></section></div><small class="ex-align-finish">3. '+arkEscapeHtml(finish)+'</small>';
-				const dropRate=Number(d.drop_rate),obstructionNow=String(d.currently_obstructed||'').toLowerCase()==='true',uptime=Number(d.uptime||0),obDur=Number(d.avg_obstruction_dur),snr=String(d.snr_above_noise||'').toLowerCase()==='true',eth=Number(d.eth_speed_mbps),alerts=['al_heating','al_motors','al_psu_throttle','al_throttle','al_slow_eth','al_unexpected_location'].filter(function(k){return String(d[k]||'').toLowerCase()==='true';});
-				if(box){const old=box.querySelector('.ex-starlink-diagnostics');if(old)old.remove();const fmtUp=uptime?Math.floor(uptime/3600)+' h '+Math.floor((uptime%3600)/60)+' min':'—',fmtDur=Number.isFinite(obDur)&&obDur?obDur.toFixed(1)+' s':'—',fmtDrop=Number.isFinite(dropRate)?dropRate.toFixed(2)+'%':'—';box.insertAdjacentHTML('beforeend','<div class="ex-starlink-diagnostics"><strong>'+arkEscapeHtml(_t('Diagnóstico'))+'</strong><span>'+arkEscapeHtml(_t('Perda'))+' <b>'+fmtDrop+'</b></span><span>'+arkEscapeHtml(_t('Obstruída agora'))+' <b>'+arkEscapeHtml(obstructionNow?_t('sim'):_t('não'))+'</b></span><span>'+arkEscapeHtml(_t('Tempo obstrução'))+' <b>'+fmtDur+'</b></span><span>Uptime <b>'+fmtUp+'</b></span><span>SNR <b>'+arkEscapeHtml(snr?_t('normal'):_t('baixo/não informado'))+'</b></span><span>Ethernet <b>'+(eth?eth+' Mbps':'—')+'</b></span><span>'+arkEscapeHtml(_t('Alertas'))+' <b>'+arkEscapeHtml(alerts.length?alerts.join(', '):_t('nenhum'))+'</b></span></div>');}
+				const dropRate=(d.drop_rate!==undefined&&d.drop_rate!==null&&d.drop_rate!=='')?Number(d.drop_rate):NaN,obstructionNow=String(d.currently_obstructed||'').toLowerCase()==='true',uptime=Number(d.uptime||0),obDur=Number(d.avg_obstruction_dur),snr=String(d.snr_above_noise||'').toLowerCase()==='true',eth=Number(d.eth_speed_mbps),alerts=['al_heating','al_motors','al_psu_throttle','al_throttle','al_slow_eth','al_unexpected_location'].filter(function(k){return String(d[k]||'').toLowerCase()==='true';});
+				if(box){const old=box.querySelector('.ex-starlink-diagnostics');if(old)old.remove();const fmtUp=uptime?Math.floor(uptime/3600)+' h '+Math.floor((uptime%3600)/60)+' min':'—',fmtDur=Number.isFinite(obDur)&&obDur?obDur.toFixed(1)+' s':'—',fmtDrop=Number.isFinite(dropRate)?dropRate.toFixed(2)+'%':'—';box.insertAdjacentHTML('beforeend','<div class="ex-starlink-diagnostics"><strong>'+arkEscapeHtml(_t('Diagnóstico'))+'</strong><span>'+arkEscapeHtml(_t('Perda'))+' <b>'+fmtDrop+'</b></span><span>'+arkEscapeHtml(_t('Obstruída agora'))+' <b>'+arkEscapeHtml(obstructionNow?_t('sim'):_t('não'))+'</b></span><span>'+arkEscapeHtml(_t('Tempo obstrução'))+' <b>'+fmtDur+'</b></span><span>Uptime <b>'+fmtUp+'</b></span><span>SNR <b>'+arkEscapeHtml(snr?_t('normal'):_t('baixo/não informado'))+'</b></span><span>Ethernet <b>'+(eth>0?eth+' Mbps':'—')+'</b></span><span>'+arkEscapeHtml(_t('Alertas'))+' <b>'+arkEscapeHtml(alerts.length?alerts.join(', '):_t('nenhum'))+'</b></span></div>');}
 			}
 			this.starlinkResults[wanName]={aligned:azDiff<=azTolerance&&elDiff<=elTolerance,at:Date.now(),obstruction:pct};const statusPill=document.getElementById('ex-starlink-result-'+wanId);if(statusPill){statusPill.className='ex-pill '+(this.starlinkResults[wanName].aligned?'online':'offline');statusPill.textContent=this.starlinkResults[wanName].aligned?_t('ALINHADA'):_t('AJUSTAR');}if(this.starlinkTelemetryActive&&this.starlinkTelemetryWan===wanName)this.starlinkTelemetryTimer=window.setTimeout(L.bind(this.readStarlinkTelemetry,this,wanName),1000);
-		},this)).catch(function(e){if(box)box.textContent=_t('Telemetria indisponível: %s').replace('%s', e.message);ui.addNotification(null,E('p',{},[e.message]),'danger');});
+		},this)).catch(L.bind(function(e){
+			const msg=(e&&e.message)?e.message:String(e||_t('Falha ao consultar antena'));
+			if(box)box.textContent=_t('Telemetria indisponível: %s').replace('%s', msg);
+			if(this.starlinkTelemetryActive&&this.starlinkTelemetryWan===wanName){
+				this._starlinkLiveErrors=(this._starlinkLiveErrors||0)+1;
+				if(this._starlinkLiveErrors<3){
+					this.starlinkTelemetryTimer=window.setTimeout(L.bind(this.readStarlinkTelemetry,this,wanName),2500);
+					return;
+				}
+				this.stopStarlinkAlignment();
+			}
+			ui.addNotification(null,E('p',{},[msg]),'danger');
+		},this));
 	}
 };
 
@@ -18159,6 +20964,8 @@ const speedtestMethods = {
 			} else if (proto === 'static') {
 				icon = '🏢';
 				typeLabel = _t('IP Fixo Estático');
+			} else if (proto && proto !== 'dhcp') {
+				typeLabel = arkWanProtoLabel(proto);
 			}
 
 			const titleSpan = E('span', {style:'font-weight:700;font-size:14px;color:#fff;display:flex;align-items:center;gap:6px;'}, [
@@ -18222,6 +21029,12 @@ const speedtestMethods = {
 			return ifc && ifc.up;
 		});
 
+		const targetNetCfg = (values(data.networkConfig)[targetWan]) || {};
+		const targetWanMedia = arkNormalizeWanMedia((targetWanObj && targetWanObj.ark_wan_media) || targetNetCfg.ark_wan_media || '');
+		const isDocsisLike = (targetWanMedia === 'docsis' || targetWanMedia === 'auto');
+		const PHASE_DURATION_MS = 15000;
+		const WARMUP_MS = 5000;
+
 		const statusPill = E('span', {class:'ex-pill standby'}, [_t('⏳ CONECTANDO')]);
 		const wanBadge = E('span', {
 			class:'ex-pill online',
@@ -18243,6 +21056,7 @@ const speedtestMethods = {
 		const speedNumber = E('span', {style:'font-size:64px;font-weight:850;font-family:monospace;letter-spacing:-1px;color:#3b82f6;line-height:1;'}, ['0']);
 		const speedUnit = E('span', {style:'font-size:20px;font-weight:700;color:#94a3b8;margin-left:6px;'}, ['Mbps']);
 		const phaseBadge = E('div', {style:'margin-top:6px;font-size:13px;font-weight:750;text-transform:uppercase;letter-spacing:1px;color:#10b981;'}, [_t('Conectando ao CDN Netflix')]);
+		const burstNote = E('div', {style:'margin-top:4px;font-size:11.5px;color:#94a3b8;min-height:16px;'}, ['']);
 		
 		const pingVal = E('strong', {style:'font-size:20px;color:#fff;'}, ['—']);
 		const downVal = E('strong', {style:'font-size:20px;color:#3b82f6;'}, ['—']);
@@ -18256,7 +21070,7 @@ const speedtestMethods = {
 		const applySqmBtn = E('button', {class:'btn cbi-button cbi-button-action', style:'display:none;font-weight:700;', 'click': L.bind(function(){
 			ui.hideModal();
 			this.editSqmLimits(lastDown, lastUp, targetWan);
-		}, this)}, [_t('⚙️ Aplicar limites no SQM (%s -7%)').replace('%s', targetWanLabel)]);
+		}, this)}, [_t('⚙️ Aplicar limites no SQM (%s -10%)').replace('%s', targetWanLabel)]);
 		
 		const restartBtn = E('button', {class:'btn cbi-button cbi-button-neutral', disabled:true, 'click': function(){
 			runEngine();
@@ -18274,6 +21088,7 @@ const speedtestMethods = {
 			upVal.textContent = '…';
 			progressBar.style.width = '5%';
 			phaseBadge.textContent = _t('Obtendo servidores Netflix OCA…');
+			burstNote.textContent = '';
 			statusPill.className = 'ex-pill standby';
 			statusPill.textContent = _t('CONECTANDO');
 			
@@ -18309,13 +21124,16 @@ const speedtestMethods = {
 				pingVal.textContent = avgPing + ' ms';
 				progressBar.style.width = '25%';
 				
-				// 2. DOWNLOAD (Multi-stream 8-10 conexoes)
-				phaseBadge.textContent = _t('2/3 • Testando Download (Netflix OCA 800M)…');
+				// 2. DOWNLOAD (Multi-stream 15s descartando primeiros 5s de aquecimento/PowerBoost)
+				phaseBadge.textContent = _t('2/3 • Testando Download (15s pós-burst)…');
+				burstNote.textContent = _t('Aquecendo link (descartando primeiros 5s de burst inicial)…');
 				statusPill.textContent = _t('DOWNLOAD');
 				statusPill.className = 'ex-pill online';
 				speedNumber.style.color = '#3b82f6';
 				
 				let bytesDown = 0;
+				let downWarmupBytes = -1;
+				let downWarmupTs = 0;
 				let downRunning = true;
 				const tStartDown = performance.now();
 				const downPromises = [];
@@ -18339,12 +21157,24 @@ const speedtestMethods = {
 				}
 				
 				const downInterval = setInterval(function(){
-					const el = (performance.now() - tStartDown) / 1000;
+					const now = performance.now();
+					const elMs = now - tStartDown;
+					const el = elMs / 1000;
+					if (elMs >= WARMUP_MS && downWarmupTs === 0) {
+						downWarmupTs = now;
+						downWarmupBytes = bytesDown;
+						burstNote.textContent = _t('Medindo taxa sustentada (pós-burst)...');
+					}
 					if (el > 0.4) {
-						const curMbps = Math.round((bytesDown * 8) / (el * 1000000));
+						let curMbps = 0;
+						if (downWarmupTs > 0 && (now - downWarmupTs) >= 400 && bytesDown > downWarmupBytes) {
+							curMbps = Math.round(((bytesDown - downWarmupBytes) * 8) / (((now - downWarmupTs) / 1000) * 1000000));
+						} else {
+							curMbps = Math.round((bytesDown * 8) / (el * 1000000));
+						}
 						speedNumber.textContent = curMbps;
 						downVal.textContent = curMbps + ' Mbps';
-						progressBar.style.width = Math.min(60, 25 + (el / 7) * 35) + '%';
+						progressBar.style.width = Math.min(60, 25 + (elMs / PHASE_DURATION_MS) * 35) + '%';
 					}
 				}, 120);
 				
@@ -18356,27 +21186,35 @@ const speedtestMethods = {
 					});
 				};
 
-				await waitAbortable(7000, abortCtrl.signal);
+				await waitAbortable(PHASE_DURATION_MS, abortCtrl.signal);
 				downRunning = false;
 				clearInterval(downInterval);
 				if (abortCtrl.signal.aborted) return;
 				
-				const finalDownEl = (performance.now() - tStartDown) / 1000;
-				const finalDownMbps = Math.round((bytesDown * 8) / (finalDownEl * 1000000));
+				const tEndDown = performance.now();
+				const finalDownEl = (tEndDown - tStartDown) / 1000;
+				const sustainedDownEl = downWarmupTs > 0 ? ((tEndDown - downWarmupTs) / 1000) : 0;
+				const sustainedDownBytes = downWarmupTs > 0 ? Math.max(0, bytesDown - downWarmupBytes) : 0;
+				const finalDownMbps = (sustainedDownEl >= 1 && sustainedDownBytes > 0)
+					? Math.round((sustainedDownBytes * 8) / (sustainedDownEl * 1000000))
+					: Math.round((bytesDown * 8) / (Math.max(0.1, finalDownEl) * 1000000));
 				speedNumber.textContent = finalDownMbps;
 				downVal.textContent = finalDownMbps + ' Mbps';
 				progressBar.style.width = '60%';
 				
-				// 3. UPLOAD AUTOMATICO (Multi-stream POST)
-				phaseBadge.textContent = _t('3/3 • Testando Upload (Automático)…');
+				// 3. UPLOAD AUTOMATICO (Multi-stream POST 15s descartando primeiros 5s de burst)
+				phaseBadge.textContent = _t('3/3 • Testando Upload (15s pós-burst)…');
+				burstNote.textContent = _t('Aquecendo upload (descartando primeiros 5s de burst inicial)…');
 				statusPill.textContent = _t('UPLOAD');
 				statusPill.className = 'ex-pill online';
 				speedNumber.style.color = '#a855f7';
 				
 				let bytesUp = 0;
+				let upWarmupBytes = -1;
+				let upWarmupTs = 0;
 				let upRunning = true;
 				const tStartUp = performance.now();
-				const payload = new Uint8Array(1024 * 1024 * 2); // 2MB
+				const payload = new Uint8Array(1024 * 512); // 512KB para amostragem pós-burst precisa
 				
 				for (let i = 0; i < 8; i++) {
 					const url = targets[i % targets.length];
@@ -18397,22 +21235,39 @@ const speedtestMethods = {
 				}
 				
 				const upInterval = setInterval(function(){
-					const el = (performance.now() - tStartUp) / 1000;
+					const now = performance.now();
+					const elMs = now - tStartUp;
+					const el = elMs / 1000;
+					if (elMs >= WARMUP_MS && upWarmupTs === 0) {
+						upWarmupTs = now;
+						upWarmupBytes = bytesUp;
+						burstNote.textContent = _t('Medindo taxa sustentada (pós-burst)...');
+					}
 					if (el > 0.4) {
-						const curMbps = Math.round((bytesUp * 8) / (el * 1000000));
+						let curMbps = 0;
+						if (upWarmupTs > 0 && (now - upWarmupTs) >= 400 && bytesUp > upWarmupBytes) {
+							curMbps = Math.round(((bytesUp - upWarmupBytes) * 8) / (((now - upWarmupTs) / 1000) * 1000000));
+						} else {
+							curMbps = Math.round((bytesUp * 8) / (el * 1000000));
+						}
 						speedNumber.textContent = curMbps;
 						upVal.textContent = curMbps + ' Mbps';
-						progressBar.style.width = Math.min(100, 60 + (el / 7) * 40) + '%';
+						progressBar.style.width = Math.min(100, 60 + (elMs / PHASE_DURATION_MS) * 40) + '%';
 					}
 				}, 120);
 				
-				await waitAbortable(7000, abortCtrl.signal);
+				await waitAbortable(PHASE_DURATION_MS, abortCtrl.signal);
 				upRunning = false;
 				clearInterval(upInterval);
 				if (abortCtrl.signal.aborted) return;
 				
-				const finalUpEl = (performance.now() - tStartUp) / 1000;
-				const finalUpMbps = Math.round((bytesUp * 8) / (finalUpEl * 1000000));
+				const tEndUp = performance.now();
+				const finalUpEl = (tEndUp - tStartUp) / 1000;
+				const sustainedUpEl = upWarmupTs > 0 ? ((tEndUp - upWarmupTs) / 1000) : 0;
+				const sustainedUpBytes = upWarmupTs > 0 ? Math.max(0, bytesUp - upWarmupBytes) : 0;
+				const finalUpMbps = (sustainedUpEl >= 1 && sustainedUpBytes > 0)
+					? Math.round((sustainedUpBytes * 8) / (sustainedUpEl * 1000000))
+					: Math.round((bytesUp * 8) / (Math.max(0.1, finalUpEl) * 1000000));
 				upVal.textContent = finalUpMbps + ' Mbps';
 				speedNumber.textContent = finalDownMbps;
 				speedNumber.style.color = '#10b981';
@@ -18420,15 +21275,18 @@ const speedtestMethods = {
 				
 				lastDown = finalDownMbps;
 				lastUp = finalUpMbps;
-				window._lastSpeedtestResult = { down: finalDownMbps, up: finalUpMbps, ping: avgPing };
+				window._lastSpeedtestResult = { down: finalDownMbps, up: finalUpMbps, ping: avgPing, sustained: true };
 
-				phaseBadge.textContent = _t('✅ Teste Completo Finalizado!');
+				phaseBadge.textContent = _t('Teste Completo Finalizado!');
+				burstNote.textContent = isDocsisLike
+					? _t('Taxa sustentada pós-burst (janela 5s–15s) calculada sem o pico inicial para calibrar o SQM com precisão.')
+					: _t('Taxa sustentada (janela 5s–15s) pronta para calibrar o SQM com precisão.');
 				statusPill.className = 'ex-pill online';
 				statusPill.textContent = _t('CONCLUÍDO');
 				applySqmBtn.style.display = 'inline-block';
 			} catch(err) {
 				if (abortCtrl.signal.aborted) return;
-				phaseBadge.textContent = _t('Falha no teste: %s').replace('%s', err.message || String(err));
+				phaseBadge.textContent = _t('Falha no teste: %s').replace('%s', _t(err.message || String(err)));
 				statusPill.className = 'ex-pill offline';
 				statusPill.textContent = _t('ERRO');
 			} finally {
@@ -18452,6 +21310,7 @@ const speedtestMethods = {
 			]),
 			E('div', {style:'background:#0f172a;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:22px;text-align:center;box-shadow:inset 0 2px 10px rgba(0,0,0,.5);'}, [
 				phaseBadge,
+				burstNote,
 				E('div', {style:'margin:12px 0;display:flex;align-items:baseline;justify-content:center;'}, [
 					speedNumber,
 					speedUnit
@@ -18512,7 +21371,7 @@ const speedtestMethods = {
 
 	runSpeedtest: function(wan){
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedtest-start',wan]).then(L.bind(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao iniciar o teste'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao iniciar o teste'));
 			const n=document.getElementById('ex-speedtest-'+wan+'-result');
 			if(n)this.renderSpeedtestProgress(wan,5,_t('Preparando teste'));
 			this.pollSpeedtest(wan,0);
@@ -18532,7 +21391,13 @@ const speedtestMethods = {
 		ui.showModal(_t('Iniciar teste'),[E('p',{},[label]),speedifyOn?E('p',{class:'alert-message warning'},[_t('Speedify está conectado. Para calibrar WAN/SQM real, desconecte antes; caso contrário o teste pode medir o túnel ou uma rota alterada.')]):'',E('p',{class:'alert-message warning'},[_t('O teste faz uma medição completa e mais duas de upload. O SQM desta WAN será pausado e restaurado automaticamente. Durante o teste, o link ficará ocupado.')]),E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){return this.runSpeedtest(wan).then(function(){ui.hideModal();}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]));});},this)},[_t('Iniciar teste')])])]);
 	},
 	startConnectedSpeedtests: function(){
-		const data=this.currentData||{}, wans=[['wan','WAN1',!!iface(data.interfaces,'wan').up],['wan2','WAN2',!!iface(data.interfaces,'wan2').up]].filter(function(x){return x[2];}), sf=this.feature('speedify')||{}, speedifyOn=sf&&sf.state==='CONNECTED';
+		const data=this.currentData||{};
+		const activeWans=(typeof getActiveWanList==='function'?getActiveWanList(data):[{iface:'wan',label:'WAN1'},{iface:'wan2',label:'WAN2'}]);
+		const wans=activeWans.map(function(w){
+			const ifc=iface(data.interfaces,w.iface);
+			return [w.iface, w.label||String(w.iface||'').toUpperCase(), !!(ifc&&ifc.up)];
+		}).filter(function(x){return x[2];});
+		const sf=this.feature('speedify')||{}, speedifyOn=sf&&sf.state==='CONNECTED';
 		if(!wans.length){ui.addNotification(null,E('p',{},[_t('Nenhuma WAN conectada para testar.')]),'warning');return;}
 		ui.showModal(_t('Testar WANs conectadas'),[
 			E('p',{},[_t('Serão testadas individualmente: %s.').replace('%s', wans.map(function(x){return x[1];}).join(', '))]),
@@ -18540,7 +21405,7 @@ const speedtestMethods = {
 			E('p',{class:'alert-message warning'},[_t('Os testes rodam em paralelo visualmente, mas cada WAN é medida pela sua interface/IP. O link ficará ocupado durante a medição.')]),
 			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
 				ui.hideModal();
-				wans.forEach(L.bind(function(w){this.runSpeedtest(w[0]).catch(function(e){ui.addNotification(null,E('p',{},[w[1]+': '+e.message]),'danger');});},this));
+				wans.forEach(L.bind(function(w){this.runSpeedtest(w[0]).catch(function(e){ui.addNotification(null,E('p',{},[w[1]+': '+_t(e.message)]),'danger');});},this));
 			},this)},[_t('Iniciar testes')])])
 		]);
 	},
@@ -18549,23 +21414,37 @@ const speedtestMethods = {
 			const raw=String(r.stdout||'').trim(), parts=raw.split('|'), state=parts[0];
 			if(state==='done')return this.loadSpeedtestResult(wan).then(function(){ui.addNotification(null,E('p',{},[_t('Teste concluído.')]));});
 			if(state==='error'||attempt>300){ui.addNotification(null,E('p',{},[_t('O teste não foi concluído. O SQM já foi restaurado.')]));return;}
-			if(state==='running')this.renderSpeedtestProgress(wan,parts[1]||15,parts[2]||_t('Teste em andamento…'));
+			if(state==='running')this.renderSpeedtestProgress(wan,parts[1]||15,parts[2]?_t(parts[2]):_t('Teste em andamento…'));
 			window.setTimeout(L.bind(this.pollSpeedtest,this,wan,attempt+1),2000);
 		},this));
 	},
 	loadSpeedtestResult: function(wan){
-		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedtest-result',wan]).then(L.bind(function(r){try{const data=JSON.parse(r.stdout||'{}');if(data&&(data.suggested_kbps||data.history)){this.speedResults[wan]=data;this.renderSpeedtestResult(wan,data);}}catch(e){}},this));
+		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedtest-result',wan]).then(L.bind(function(r){try{const data=JSON.parse(r.stdout||'{}');if(data&&(data.suggested_kbps||data.history||data.upload_failed||data.error)){this.speedResults[wan]=data;this.renderSpeedtestResult(wan,data);}}catch(e){}},this));
 	},
 	renderSpeedtestResult: function(wan,data){
 		const node=document.getElementById('ex-speedtest-'+wan+'-result');if(!node)return;const runs=(data.upload_runs_mbps||[]).map(function(v){return Number(v).toFixed(2)+' Mbps';}).join(' • '), suggestions=data.suggested_kbps||{};
 		const history=data.history||{}, avg=history.average||{}, items=history.items||[];
 		const blocks=[];
-		if(data.suggested_kbps)blocks.push(E('div',{class:'ex-speedtest-metrics'},[E('div',{},[E('span',{},[_t('Medições de upload')]),E('strong',{},[runs||'—'])]),E('div',{},[E('span',{},[_t('Download medido')]),E('strong',{},[Number(data.download_mbps||0).toFixed(2)+' Mbps'])]),E('div',{},[E('span',{},[_t('Latência')]),E('strong',{},[Number(data.latency_ms||0).toFixed(1)+' ms'])])]),E('div',{class:'ex-speedtest-suggestion'},[E('span',{},[_t('Sugestão conservadora')]),E('strong',{},[formatRate(Number(suggestions.conservative||0)*1000)]),E('div',{},[['conservative',_t('Aplicar 85%')],['balanced',_t('Aplicar 90%')],['aggressive',_t('Aplicar 95%')]].map(L.bind(function(item){return E('button',{class:'ex-mini-button','click':L.bind(this.applySpeedtestSuggestion,this,wan,suggestions[item[0]])},[item[1]]);},this))) ]));
+		const uploadFailed=!!data.upload_failed;
+		const hasValidSuggestion=!uploadFailed&&(Number(suggestions.conservative||0)>0||Number(suggestions.balanced||0)>0||Number(suggestions.aggressive||0)>0);
+		if(uploadFailed){
+			blocks.push(E('div',{class:'ex-speedtest-metrics'},[E('div',{},[E('span',{},[_t('Medições de upload')]),E('strong',{style:'color:#f87171;'},[_t('Falha no upload')])]),E('div',{},[E('span',{},[_t('Download medido')]),E('strong',{},[Number(data.download_mbps||0).toFixed(2)+' Mbps'])]),E('div',{},[E('span',{},[_t('Latência')]),E('strong',{},[Number(data.latency_ms||0).toFixed(1)+' ms'])])]));
+			blocks.push(E('div',{class:'alert-message warning',style:'margin-top:8px;padding:8px 10px;border-radius:8px;font-size:12px;'},[data.error?_t(data.error):_t('Não foi possível medir o upload desta WAN. Verifique a conexão e tente novamente.')]));
+		}else if(data.suggested_kbps){
+			blocks.push(E('div',{class:'ex-speedtest-metrics'},[E('div',{},[E('span',{},[_t('Medições de upload')]),E('strong',{},[runs||'—'])]),E('div',{},[E('span',{},[_t('Download medido')]),E('strong',{},[Number(data.download_mbps||0).toFixed(2)+' Mbps'])]),E('div',{},[E('span',{},[_t('Latência')]),E('strong',{},[Number(data.latency_ms||0).toFixed(1)+' ms'])])]));
+			if(hasValidSuggestion){
+				blocks.push(E('div',{class:'ex-speedtest-suggestion'},[E('span',{},[_t('Sugestão conservadora')]),E('strong',{},[formatRate(Number(suggestions.conservative||0)*1000)]),E('div',{},[['conservative',_t('Aplicar 85%')],['balanced',_t('Aplicar 90%')],['aggressive',_t('Aplicar 95%')]].map(L.bind(function(item){return E('button',{class:'ex-mini-button','click':L.bind(this.applySpeedtestSuggestion,this,wan,suggestions[item[0]])},[item[1]]);},this))) ]));
+			}
+		}
 		if(items.length)blocks.push(E('div',{class:'ex-speedtest-history'},[E('strong',{},[_t('Últimos %s testes').replace('%s', items.length)]),E('small',{class:'ex-muted'},[_t('Média: ↓ %s Mbps • ↑ %s • %s ms').replace('%s', Number(avg.download_mbps||0).toFixed(2)).replace('%s', formatRate(Number((avg.suggested_kbps||{}).balanced||0)*1000)).replace('%s', Number(avg.latency_ms||0).toFixed(1))]),E('div',{},items.map(function(it){return E('small',{},[(it.time||'').replace('T',' ').replace(/[+-][0-9]{4}$/,''),' • ↓ ',Number(it.download_mbps||0).toFixed(2),' Mbps • ↑ ',formatRate(Number(((it.suggested_kbps||{}).balanced)||0)*1000),' • ',Number(it.latency_ms||0).toFixed(1),' ms']);}))]));
 		node.replaceChildren.apply(node,blocks.length?blocks:[E('span',{class:'ex-muted'},[_t('Sem resultado nesta sessão.')])]);translateTree(node);
 	},
 	applySpeedtestSuggestion: function(wan,kbps){
-		kbps=Math.round(Number(kbps)||0);if(!kbps)return;ui.showModal(_t('Aplicar sugestão ao SQM'),[E('p',{},[(wan==='wan'?'WAN1':'WAN2')+': '+formatRate(kbps*1000)]),E('p',{class:'alert-message warning'},[_t('O novo limite será salvo e o SQM será reiniciado.')]),E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){return fs.exec('/usr/sbin/equipe-dashboard-control',['speedtest-apply',wan,String(kbps)]).then(L.bind(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao aplicar'));this.triggerImmediateRefresh(_t('Sugestão de velocidade aplicada ao SQM com sucesso!'),'info');},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]));});},this)},[_t('Aplicar')])])]);
+		kbps=Math.round(Number(kbps)||0);if(!kbps)return;
+		const activeWans=(typeof getActiveWanList==='function'?getActiveWanList(this.currentData||{}):[]);
+		const wanObj=activeWans.find(function(w){return w.iface===wan;});
+		const wanLabel=(wanObj&&wanObj.label)||(wan==='wan'?'WAN1':String(wan||'').toUpperCase());
+		ui.showModal(_t('Aplicar sugestão ao SQM'),[E('p',{},[wanLabel+': '+formatRate(kbps*1000)]),E('p',{class:'alert-message warning'},[_t('O novo limite será salvo e o SQM será reiniciado.')]),E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){return fs.exec('/usr/sbin/equipe-dashboard-control',['speedtest-apply',wan,String(kbps)]).then(L.bind(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao aplicar'));ui.hideModal();this.triggerImmediateRefresh(_t('Sugestão de velocidade aplicada ao SQM com sucesso!'),'info');},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});},this)},[_t('Aplicar')])])]);
 	}
 };
 
@@ -18574,6 +21453,8 @@ const systemMethods = {
 	setDashboardLanguage: function(language){
 		try {
 			if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem('ark_caps');
+			if (typeof localStorage !== 'undefined') localStorage.setItem('ark_lang', language);
+			if (typeof document !== 'undefined' && document.documentElement) document.documentElement.lang = language;
 			if (typeof window !== 'undefined') {
 				delete window._arkCapabilities;
 				window.dashboardLanguage = language;
@@ -18582,15 +21463,15 @@ const systemMethods = {
 			if (this.capabilities) this.capabilities.language = language;
 		} catch(e) {}
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['language',language]).then(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao salvar o idioma'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar o idioma'));
 			window.location.reload();
 		}).catch(function(e){
 			if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;
-			ui.addNotification(null,E('p',{},[e.message]));
+			ui.addNotification(null,E('p',{},[_t(e.message)]));
 		});
 	},
 	showLanguageModal: function(){
-		const current = this.capabilities.language || dashboardLanguage || 'pt-br';
+		const current = (typeof dashboardLanguage !== 'undefined' && dashboardLanguage) || ((this.capabilities && this.capabilities.language && this.capabilities.language !== 'auto') ? this.capabilities.language : 'pt-br');
 		const languages = [
 			{ code: 'pt-br', flag: '🇧🇷', name: 'Português (Brasil)', desc: _t('Idioma nativo padrão do ARK Router') },
 			{ code: 'en', flag: '🇺🇸', name: 'English', desc: _t('International English with technical networking terms') },
@@ -18637,14 +21518,14 @@ const systemMethods = {
 		]);
 	},
 	setDashboardTitle: function(title){
-		title=String(title||'').trim();return fs.exec('/usr/sbin/equipe-dashboard-control',['title',title]).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao salvar o nome'));ui.addNotification(null,E('p',{},[_t('Nome salvo. Recarregando o painel…')]));window.setTimeout(function(){window.location.reload();},500);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]));});
+		title=String(title||'').trim();return fs.exec('/usr/sbin/equipe-dashboard-control',['title',title]).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar o nome'));ui.addNotification(null,E('p',{},[_t('Nome salvo. Recarregando o painel…')]));window.setTimeout(function(){window.location.reload();},500);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]));});
 	},
 	setAppearance: function(mode,primary,secondary){
-		return fs.exec('/usr/sbin/equipe-dashboard-control',['appearance',mode,primary,secondary]).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao salvar a aparência'));ui.addNotification(null,E('p',{},[_t('Aparência salva. Recarregando o painel…')]));window.setTimeout(function(){window.location.reload();},500);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]));});
+		return fs.exec('/usr/sbin/equipe-dashboard-control',['appearance',mode,primary,secondary]).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar a aparência'));ui.addNotification(null,E('p',{},[_t('Aparência salva. Recarregando o painel…')]));window.setTimeout(function(){window.location.reload();},500);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]));});
 	},
 	changeHttpsRedirect: function(input){
 		const desired=!!input.checked;input.checked=!desired;
-		ui.showModal(desired?_t('Ativar redirecionamento HTTPS'):_t('Desativar redirecionamento HTTPS'),[E('p',{},[desired?_t('Depois de ativar, o navegador abrirá o painel em HTTPS e poderá exibir um aviso sobre o certificado local.'):_t('O HTTP continuará disponível sem redirecionamento. O HTTPS permanecerá funcionando.')]),E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){return fs.exec('/usr/sbin/equipe-dashboard-control',['https-redirect',desired?'1':'0']).then(L.bind(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao alterar o HTTPS'));input.checked=desired;input.setAttribute('aria-checked',desired?'true':'false');this.capabilities.https=this.capabilities.https||{};this.capabilities.https.redirect=desired;const panel=input.closest('.ex-https-panel'),summary=panel&&panel.querySelector('.ex-https-summary'),state=panel&&panel.querySelector('.ex-https-switch-state');if(panel)panel.classList.toggle('is-enabled',desired);if(summary)summary.textContent=desired?_t('Ligado • todo acesso HTTP vai para HTTPS'):_t('Desligado • HTTP e HTTPS disponíveis');if(state){state.textContent=desired?_t('ATIVO'):_t('DESLIGADO');state.className='ex-https-switch-state '+(desired?'online':'standby');}ui.hideModal();ui.addNotification(null,E('p',{},[desired?_t('Redirecionamento HTTPS ativado.'):_t('Redirecionamento HTTPS desativado.')]));if(desired&&window.location.protocol!=='https:')window.setTimeout(function(){window.location.href='https://'+window.location.hostname+window.location.pathname;},1600);},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]));});},this)},[_t('Confirmar alteração')])])]);
+		ui.showModal(desired?_t('Ativar redirecionamento HTTPS'):_t('Desativar redirecionamento HTTPS'),[E('p',{},[desired?_t('Depois de ativar, o navegador abrirá o painel em HTTPS e poderá exibir um aviso sobre o certificado local.'):_t('O HTTP continuará disponível sem redirecionamento. O HTTPS permanecerá funcionando.')]),E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){return fs.exec('/usr/sbin/equipe-dashboard-control',['https-redirect',desired?'1':'0']).then(L.bind(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao alterar o HTTPS'));input.checked=desired;input.setAttribute('aria-checked',desired?'true':'false');this.capabilities.https=this.capabilities.https||{};this.capabilities.https.redirect=desired;const panel=input.closest('.ex-https-panel'),summary=panel&&panel.querySelector('.ex-https-summary'),state=panel&&panel.querySelector('.ex-https-switch-state');if(panel)panel.classList.toggle('is-enabled',desired);if(summary)summary.textContent=desired?_t('Ligado • todo acesso HTTP vai para HTTPS'):_t('Desligado • HTTP e HTTPS disponíveis');if(state){state.textContent=desired?_t('ATIVO'):_t('DESLIGADO');state.className='ex-https-switch-state '+(desired?'online':'standby');}ui.hideModal();ui.addNotification(null,E('p',{},[desired?_t('Redirecionamento HTTPS ativado.'):_t('Redirecionamento HTTPS desativado.')]));if(desired&&window.location.protocol!=='https:')window.setTimeout(function(){window.location.href='https://'+window.location.hostname+window.location.pathname;},1600);},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]));});},this)},[_t('Confirmar alteração')])])]);
 	},
 	showCertificateHelp: function(){
 		const https=this.capabilities.https||{}, fingerprint=String(https.ca_fingerprint||'').replace(/(.{4})/g,'$1 ').trim();
@@ -18661,8 +21542,8 @@ const systemMethods = {
 		info=info||{};
 		const update=this.capabilities.update||{}, manager=info.manager||update.manager||this.capabilities.package_manager||'opkg';
 		const current=info.current||update.current||'—', latest=info.latest||'—';
-		const profileUpgrade=!!info.available&&info.profile==='full'&&info.actual_profile!=='full'&&current===latest;
-		const state=info.error?_t('Erro: %s').replace('%s', info.error):(info.available?(profileUpgrade?_t('Upgrade para Full disponível'):_t('Atualização disponível')):_t('Sem atualização mais nova'));
+		const profileUpgrade=!!info.available&&info.profile==='full'&&info.actual_profile!=='full'&&info.actual_profile!=='ap'&&current===latest;
+		const state=info.error?_t('Erro: %s').replace('%s', _t(info.error)):(info.available?(profileUpgrade?_t('Upgrade para Full disponível'):_t('Atualização disponível')):_t('Sem atualização mais nova'));
 		const stateClass=info.error?'offline':(info.available?'online':'standby');
 		const actions=[];
 		if(info.available){
@@ -18683,9 +21564,10 @@ const systemMethods = {
 		];
 
 		if(info.error){
-			const asset = info.asset || ((manager === 'apk') ? 'luci-app-ark-router-full.apk' : 'luci-app-ark-router.ipk');
+			const prof = info.actual_profile || info.profile || this.capabilities.actual_profile || this.capabilities.profile || 'lite';
+			const asset = info.asset || ('luci-app-ark-router' + (prof === 'ap' ? '-ap' : (prof === 'full' ? '-full' : '')) + (manager === 'apk' ? '.apk' : '.ipk'));
 			const repo = info.repo || update.repo || 'Despensativo/ark-router';
-			const dlUrl = info.url || ('https://github.com/' + repo + '/raw/main/dist/sdk/' + asset);
+			const dlUrl = info.url || ('https://github.com/' + repo + '/releases/latest/download/' + asset);
 			const relUrl = 'https://github.com/' + repo + '/releases/latest';
 
 			children.push(E('div',{class:'ex-manual-update-box'},[
@@ -18714,7 +21596,7 @@ const systemMethods = {
 		const args = ['self-update-check'];
 		if(force !== false) args.push('force');
 		return fs.exec('/usr/sbin/equipe-dashboard-control',args,20000).then(L.bind(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao verificar atualização'));
+			if(r.code)throw new Error((r.stderr&&r.stderr.trim())?_t(r.stderr.trim()):_t('Falha ao verificar atualização'));
 			let info={};
 			try{
 				info=JSON.parse(r.stdout||'{}');
@@ -18747,9 +21629,17 @@ const systemMethods = {
 			if(info.available){
 				this.showUpdateConfirmModal(info);
 			}
-		},this)).catch(function(e){if(node)node.replaceChildren(E('div',{class:'ex-update-card'},[E('p',{class:'alert-message warning'},[e.message])]));}).finally(function(){if(button){button.disabled=false;button.textContent=_t('Verificar atualização');}});
+		},this)).catch(function(e){if(node)node.replaceChildren(E('div',{class:'ex-update-card'},[E('p',{class:'alert-message warning'},[(e&&e.message)?_t(e.message):_t('Falha ao verificar atualização')])]));}).finally(function(){if(button){button.disabled=false;button.textContent=_t('Verificar atualização');}});
 	},
-	pollSelfUpdate: function(attempt, liveContainer, updateInfo){
+	pollSelfUpdate: function(attempt, liveContainer, updateInfo, errCount){
+		const self = this;
+		const restoreCloseBtn = function() {
+			const modalDialog = document.querySelector('.cbi-modal') || document.querySelector('.modal');
+			if (modalDialog) {
+				const closeBtn = modalDialog.querySelector('.btn-close, .close, [aria-label="Close"], button.close');
+				if (closeBtn) closeBtn.style.display = '';
+			}
+		};
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['self-update-status']).then(L.bind(function(r){
 			let raw = String(r.stdout || '').trim();
 			let data = { state: raw, percent: 30, message: _t('Atualização em andamento…') };
@@ -18760,6 +21650,7 @@ const systemMethods = {
 			const node = liveContainer || cardNode;
 
 			if (data.state === 'done') {
+				restoreCloseBtn();
 				if (node) {
 					node.replaceChildren(E('div', { class: 'ex-update-live-box', style: 'border-color:rgba(16,185,129,0.4);' }, [
 						E('div', { style: 'font-size:2.2rem;margin-bottom:8px;' }, ['🎉']),
@@ -18792,9 +21683,10 @@ const systemMethods = {
 				return;
 			}
 			if (data.state === 'error' || attempt > 180) {
+				restoreCloseBtn();
 				return fs.exec('/usr/sbin/equipe-dashboard-control',['self-update-log']).then(L.bind(function(log){
 					const lines = String(log.stdout||'').split(/\r?\n/).map(function(line){return line.trim();}).filter(Boolean);
-					const detail = lines.length ? lines.slice(-5).join(' | ') : _t('A atualização não foi concluída.');
+					const detail = lines.length ? lines.slice(-5).map(function(line){return _t(line);}).join(' | ') : _t('A atualização não foi concluída.');
 					if (node) {
 						node.replaceChildren(E('div', { class: 'ex-update-live-box', style: 'border-color:rgba(239,68,68,0.4);' }, [
 							E('div', { style: 'font-size:2.2rem;margin-bottom:8px;' }, ['⚠️']),
@@ -18809,7 +21701,9 @@ const systemMethods = {
 						]));
 					}
 					ui.addNotification(null, E('p',{},[detail]), 'danger');
-				}, this));
+				}, this)).catch(function() {
+					ui.addNotification(null, E('p', {}, [_t('A atualização não foi concluída.')]), 'danger');
+				});
 			}
 			if (node) {
 				const pct = data.percent || Math.min(15 + attempt * 2, 90);
@@ -18836,8 +21730,30 @@ const systemMethods = {
 					])
 				]));
 			}
-			window.setTimeout(L.bind(this.pollSelfUpdate, this, attempt + 1, liveContainer, updateInfo), 1500);
-		}, this));
+			window.setTimeout(L.bind(this.pollSelfUpdate, this, attempt + 1, liveContainer, updateInfo, 0), 1500);
+		}, this)).catch(function(err) {
+			const nextErr = (errCount || 0) + 1;
+			if (nextErr < 8) {
+				window.setTimeout(L.bind(self.pollSelfUpdate, self, attempt + 1, liveContainer, updateInfo, nextErr), 2000);
+				return;
+			}
+			restoreCloseBtn();
+			const cardNode = document.getElementById('ex-self-update-result');
+			const node = liveContainer || cardNode;
+			const msg = (err && err.message) ? _t(err.message) : _t('Conexão perdida durante a atualização. Recarregue a página para verificar a versão instalada.');
+			if (node) {
+				node.replaceChildren(E('div', { class: 'ex-update-live-box', style: 'border-color:rgba(245,158,11,0.45);' }, [
+					E('div', { style: 'font-size:2.2rem;margin-bottom:8px;' }, ['⚠️']),
+					E('strong', { style: 'color:#f59e0b;font-size:1.05rem;display:block;' }, [_t('Conexão interrompida durante o acompanhamento')]),
+					E('p', { style: 'font-size:0.85rem;color:#fde68a;margin:8px 0 16px 0;' }, [msg]),
+					E('div', { style: 'display:flex;justify-content:center;gap:10px;margin-top:14px;' }, [
+						E('button', { class: 'btn cbi-button cbi-button-neutral', click: ui.hideModal }, [_t('Fechar')]),
+						E('button', { class: 'btn cbi-button cbi-button-action', click: function() { window.location.reload(); } }, [_t('Recarregar página')])
+					])
+				]));
+			}
+			ui.addNotification(null, E('p', {}, [msg]), 'warning');
+		});
 	},
 	showUpdateConfirmModal: function(info){
 		info=info||{};
@@ -18846,7 +21762,8 @@ const systemMethods = {
 		const current=info.current||update.current||'—';
 		const latest=info.latest||'—';
 		const manager=info.manager||update.manager||this.capabilities.package_manager||'apk';
-		const asset=info.asset||('luci-app-ark-router.'+(manager==='apk'?'apk':'ipk'));
+		const prof=info.actual_profile||info.profile||this.capabilities.actual_profile||this.capabilities.profile||'lite';
+		const asset=info.asset||('luci-app-ark-router'+(prof==='ap'?'-ap':(prof==='full'?'-full':''))+'.'+(manager==='apk'?'apk':'ipk'));
 		const isSameVersion = (current && latest && current !== '—' && latest !== '—' && current === latest);
 
 		const overlayFreeKb=Number(info.overlay_free_kb||0);
@@ -18921,9 +21838,12 @@ const systemMethods = {
 					style: 'padding:6px 14px;font-weight:700;',
 					click: function() {
 						ui.hideModal();
-						fs.exec('/usr/sbin/equipe-dashboard-control', ['system-storage-purge']).then(function() {
+						fs.exec('/usr/sbin/equipe-dashboard-control', ['system-storage-purge']).then(function(r) {
+							if (r && r.code) throw new Error((r.stderr && r.stderr.trim()) ? _t(r.stderr.trim()) : _t('Falha ao otimizar espaço na Flash'));
 							ui.addNotification(null, E('p', {}, [_t('Espaço Flash otimizado! Verificando novamente…')]));
 							self.checkSelfUpdate(null, true);
+						}).catch(function(e) {
+							ui.addNotification(null, E('p', {}, [(e && e.message) ? _t(e.message) : _t('Falha ao otimizar espaço na Flash')]), 'danger');
 						});
 					}
 				}, [_t('🧹 Otimizar Espaço Flash Agora')])
@@ -18966,21 +21886,23 @@ const systemMethods = {
 					]));
 				}
 
-				const cmdArgs = ['self-update-start', 'force'];
+				const allowForceReinstall = !!(info.force || isSameVersion);
+				const cmdArgs = allowForceReinstall ? ['self-update-start', 'force'] : ['self-update-start'];
 
 				fs.exec('/usr/sbin/equipe-dashboard-control', cmdArgs).then(L.bind(function(r) {
-					if (r.code) throw new Error(r.stderr || _t('Falha ao iniciar atualização'));
+					if (r.code) throw new Error((r.stderr && r.stderr.trim()) ? _t(r.stderr.trim()) : _t('Falha ao iniciar atualização'));
 					this.pollSelfUpdate(0, liveContainer, info);
 				}, this)).catch(L.bind(function(e) {
 					if (reloadAfterExpectedDisconnect(e, _t('Comando enviado. O painel recarregará quando o roteador concluir a atualização.'), 4500)) return;
+					const errText = (e && e.message) ? _t(e.message) : _t('Falha ao iniciar atualização');
 					if (liveContainer) {
 						liveContainer.replaceChildren(E('div', { class: 'ex-update-live-box', style: 'border-color:rgba(239,68,68,0.4);' }, [
 							E('strong', { style: 'color:#ef4444;font-size:1.05rem;display:block;' }, [_t('Erro ao iniciar atualização')]),
-							E('p', { style: 'font-size:0.85rem;color:#fca5a5;margin:8px 0 16px 0;' }, [e.message]),
+							E('p', { style: 'font-size:0.85rem;color:#fca5a5;margin:8px 0 16px 0;' }, [errText]),
 							E('button', { class: 'btn cbi-button cbi-button-neutral', click: ui.hideModal }, [_t('Fechar')])
 						]));
 					} else {
-						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+						ui.addNotification(null, E('p', {}, [errText]), 'danger');
 					}
 				}, this));
 			}, this)
@@ -19138,11 +22060,10 @@ const systemMethods = {
 		info=info||{};
 		const update=this.capabilities.update||{}, manager=info.manager||update.manager||this.capabilities.package_manager||'opkg';
 		const ext=(manager==='apk')?'.apk':'.ipk';
-		const asset=info.asset || ((manager==='apk')
-			? (this.capabilities.actual_profile==='lite'?'luci-app-ark-router.apk':'luci-app-ark-router-full.apk')
-			: (this.capabilities.actual_profile==='full'?'luci-app-ark-router-full.ipk':'luci-app-ark-router.ipk'));
+		const prof = info.actual_profile || info.profile || this.capabilities.actual_profile || this.capabilities.profile || 'lite';
+		const asset = info.asset || ('luci-app-ark-router' + (prof === 'ap' ? '-ap' : (prof === 'full' ? '-full' : '')) + ext);
 		const repo=info.repo||update.repo||'Despensativo/ark-router';
-		const dlUrl=info.url || ('https://github.com/' + repo + '/raw/main/dist/sdk/' + asset);
+		const dlUrl=info.url || ('https://github.com/' + repo + '/releases/latest/download/' + asset);
 		const relUrl='https://github.com/' + repo + '/releases/latest';
 		const self=this;
 
@@ -19183,18 +22104,18 @@ const systemMethods = {
 						closeModal();
 						ui.addNotification(null,E('p',{},[_t('Instalação manual iniciada. O painel avisará quando terminar.')]));
 						return fs.exec('/usr/sbin/equipe-dashboard-control',['manual-update-start', targetPath]).then(function(r){
-							if(r.code)throw new Error(r.stderr||_t('Falha ao iniciar instalação manual'));
+							if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao iniciar instalação manual'));
 							self.pollSelfUpdate(0);
 						}).catch(function(e){
 							if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;
-							ui.addNotification(null,E('p',{},[e.message]),'danger');
+							ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');
 						});
 					}},[_t('Confirmar e Instalar')])
 				])
 			]);
 		}).catch(function(err){
 			if(err && err.message && err.message.includes('cancelled')) return;
-			ui.addNotification(null, E('p',{},[_t('Upload cancelado ou falhou: %s').replace('%s', err ? err.message : '')]), 'warning');
+			ui.addNotification(null, E('p',{},[_t('Upload cancelado ou falhou: %s').replace('%s', err && err.message ? _t(err.message) : '')]), 'warning');
 		});
 	},
 	selfUpdatePanel: function(){
@@ -19221,7 +22142,7 @@ const systemMethods = {
 				asuStatePill.textContent = desired ? _t('LIGADA (AVISOS ATIVOS)') : _t('DESLIGADA (RECOMENDADO)');
 				asuStatePill.className = 'ex-device-switch-state ' + (desired ? 'online' : 'standby');
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['asu-check-toggle', desired ? '1' : '0']).then(L.bind(function(r) {
-					if (r.code) throw new Error(r.stderr || _t('Falha ao alterar preferência'));
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar preferência'));
 					if (this.capabilities && this.capabilities.update) {
 						this.capabilities.update.asu_check = desired;
 					}
@@ -19235,7 +22156,7 @@ const systemMethods = {
 					input.disabled = false;
 					asuStatePill.textContent = (!desired) ? _t('LIGADA (AVISOS ATIVOS)') : _t('DESLIGADA (RECOMENDADO)');
 					asuStatePill.className = 'ex-device-switch-state ' + ((!desired) ? 'online' : 'standby');
-					ui.addNotification(null, E('p', {}, [err.message]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
 				}, this));
 			}, this)
 		});
@@ -19308,7 +22229,8 @@ const systemMethods = {
 			asuRow
 		]);
 	},
-	pollFeatureInstall: function(key,attempt){
+	pollFeatureInstall: function(key,attempt,errCount){
+		const self = this;
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['feature-install-status',key]).then(L.bind(function(r){
 			const state=String(r.stdout||'').trim();
 			if(state==='done'){
@@ -19320,12 +22242,21 @@ const systemMethods = {
 			if(state==='error'||attempt>150){
 				return this.loadFeatureInstallLog(key).then(function(log){
 					const lines=(log||'').split(/\r?\n/).map(function(line){return line.trim();}).filter(Boolean);
-					const detail=lines.length ? lines.slice(-4).join(' | ') : _t('A instalação não foi concluída.');
-					ui.addNotification(null,E('p',{},[detail]));
+					const detail=lines.length ? lines.slice(-4).map(function(line){return _t(line);}).join(' | ') : _t('A instalação não foi concluída.');
+					ui.addNotification(null,E('p',{},[detail]),'danger');
+				}).catch(function(){
+					ui.addNotification(null,E('p',{},[_t('A instalação não foi concluída.')]),'danger');
 				});
 			}
-			window.setTimeout(L.bind(this.pollFeatureInstall,this,key,attempt+1),2000);
-		},this));
+			window.setTimeout(L.bind(this.pollFeatureInstall,this,key,attempt+1,0),2000);
+		},this)).catch(function(err){
+			const nextErr = (errCount || 0) + 1;
+			if (nextErr < 8) {
+				window.setTimeout(L.bind(self.pollFeatureInstall, self, key, attempt + 1, nextErr), 2500);
+				return;
+			}
+			ui.addNotification(null, E('p', {}, [(err && err.message) ? _t(err.message) : _t('Conexão perdida ao acompanhar a instalação. Recarregue a página para verificar o status.')]), 'warning');
+		});
 	},
 	showPackageInstallProgressModal: function(opts){
 		opts = opts || {};
@@ -19499,7 +22430,7 @@ const systemMethods = {
 				if (btn) { btn.disabled = true; btn.textContent = _t('Iniciando…'); }
 				return fs.exec('/usr/sbin/equipe-dashboard-control',['feature-install-missing']).then(L.bind(function(r){
 					const state=String(r.stdout||'').trim();
-					if(r.code)throw new Error(r.stderr||_t('Falha ao iniciar instalação em lote'));
+					if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao iniciar instalação em lote'));
 					if(state==='installed'){
 						ui.hideModal();
 						ui.addNotification(null,E('p',{},[_t('Todos os recursos leves já estavam instalados.')]));
@@ -19516,7 +22447,7 @@ const systemMethods = {
 				},this)).catch(function(e){
 					if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = _t('Instalar tudo'); }
 					if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;
-					ui.addNotification(null,E('p',{},[e.message]),'danger');
+					ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');
 				});
 			},this)},[_t('Instalar tudo')])])
 		]);
@@ -19524,6 +22455,10 @@ const systemMethods = {
 
 	installFeature: function(key){
 		const meta=FEATURE_META[key], feature=this.feature(key);
+		if(feature && feature.installable === false){
+			ui.addNotification(null, E('p', {}, [feature.reason ? _t(feature.reason) : _t('Este recurso não está disponível para instalação neste roteador.')]), 'warning');
+			return;
+		}
 		if(key==='speedtest' && feature.storage && feature.storage.recommended==='fast_manual'){
 			ui.showModal(_t('Medidor leve / Fast.com'),[
 				E('p',{},[_t('Este roteador tem pouca RAM livre para o medidor automático. Recomendação: usar Fast.com pelo navegador e informar o resultado manualmente no SQM.')]),
@@ -19541,7 +22476,7 @@ const systemMethods = {
 				if (btn) { btn.disabled = true; btn.textContent = _t('Iniciando…'); }
 				return fs.exec('/usr/sbin/equipe-dashboard-control',['feature-install',key]).then(L.bind(function(r){
 					const state=String(r.stdout||'').trim();
-					if(r.code)throw new Error(r.stderr||_t('Falha ao iniciar a instalação'));
+					if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao iniciar a instalação'));
 					ui.hideModal();
 					if(state==='installed'){
 						ui.addNotification(null,E('p',{},[key==='speedtest'?_t('Medidor já estava pronto na memória.'):(key==='speedify'?_t('Speedify já estava disponível.'):(key==='usteer'?_t('Assistente usteer ativado com sucesso.'):_t('Esse recurso já estava disponível e foi ativado.')))]));
@@ -19558,7 +22493,7 @@ const systemMethods = {
 				},this)).catch(function(e){
 					if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = _t('Confirmar instalação'); }
 					if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;
-					ui.addNotification(null,E('p',{},[e.message]),'danger');
+					ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');
 				});
 			},this)},[_t('Confirmar instalação')])])
 		]);
@@ -19574,12 +22509,12 @@ const systemMethods = {
 				' ',
 				E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
 					return fs.exec('/usr/sbin/equipe-dashboard-control',['theme',key]).then(function(r){
-						if(r.code)throw new Error(r.stderr||_t('Falha ao selecionar o tema'));
+						if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao selecionar o tema'));
 						ui.hideModal();
 						reloadSoon(_t('Tema %s ativado. Recarregando…').replace('%s', name),400,false,true);
 					}).catch(function(e){
 						if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;
-						ui.addNotification(null,E('p',{},[e.message]),'danger');
+						ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');
 					});
 				},this)},[_t('Usar tema')])
 			])
@@ -19588,13 +22523,13 @@ const systemMethods = {
 
 	requestReboot: function(){
 		ui.showModal(_t('Primeira confirmação'),[E('p',{},[_t('Deseja preparar o reinício do roteador? Nenhuma configuração será apagada.')]),E('p',{class:'alert-message warning'},[_t('A internet e o painel ficarão indisponíveis por alguns minutos.')]),E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
-			return fs.exec('/usr/sbin/equipe-dashboard-control',['reboot-prepare']).then(L.bind(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao preparar o reinício'));const token=String(r.stdout||'').trim();if(!/^[0-9a-f]{8,64}$/.test(token))throw new Error(_t('Confirmação inválida recebida do roteador'));this.showRebootConfirmation(token);},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]),'danger');});
+			return fs.exec('/usr/sbin/equipe-dashboard-control',['reboot-prepare']).then(L.bind(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao preparar o reinício'));const token=String(r.stdout||'').trim();if(!/^[0-9a-f]{8,64}$/.test(token))throw new Error(_t('Confirmação inválida recebida do roteador'));this.showRebootConfirmation(token);},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});
 		},this)},[_t('Continuar')])])]);
 	},
 	showRebootConfirmation: function(token){
 		const finalButton=E('button',{class:'btn cbi-button cbi-button-negative',disabled:true},[_t('Aguarde %s s').replace('%s', 2)]);
 		const started=Date.now(), timer=window.setInterval(function(){const left=Math.ceil((2000-(Date.now()-started))/1000);if(left>0){finalButton.textContent=_t('Aguarde %s s').replace('%s', left);return;}window.clearInterval(timer);finalButton.removeAttribute('disabled');finalButton.disabled=false;finalButton.textContent=_t('Reiniciar agora');},100);
-		finalButton.addEventListener('click',L.bind(function(){finalButton.disabled=true;finalButton.textContent=_t('Salvando dados e reiniciando…');return fs.exec('/usr/sbin/equipe-dashboard-control',['reboot-confirm',token]).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao reiniciar'));ui.hideModal();ui.addNotification(null,E('p',{},[_t('Protegendo unidades externas e reiniciando o roteador. A conexão será interrompida.')]));}).catch(function(e){finalButton.removeAttribute('disabled');finalButton.disabled=false;finalButton.textContent=_t('Reiniciar agora');ui.addNotification(null,E('p',{},[e.message]),'danger');});},this));
+		finalButton.addEventListener('click',L.bind(function(){finalButton.disabled=true;finalButton.textContent=_t('Salvando dados e reiniciando…');return fs.exec('/usr/sbin/equipe-dashboard-control',['reboot-confirm',token]).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao reiniciar'));ui.hideModal();ui.addNotification(null,E('p',{},[_t('Protegendo unidades externas e reiniciando o roteador. A conexão será interrompida.')]));}).catch(function(e){finalButton.removeAttribute('disabled');finalButton.disabled=false;finalButton.textContent=_t('Reiniciar agora');ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});},this));
 		ui.showModal(_t('Confirmação final'),[
 			E('p',{class:'alert-message warning'},[_t('O roteador será reiniciado imediatamente. Aguarde a rede voltar antes de abrir o painel novamente.')]),
 			E('p',{class:'alert-message info',style:'margin-top:8px;font-size:0.9rem;'},[_t('Proteção de armazenamento ativa: o roteador pausará serviços em execução (servidores, downloads e compartilhamentos), descarregará dados da memória RAM e protegerá unidades externas contra corrupção antes de reiniciar.')]),
@@ -19775,11 +22710,11 @@ const systemMethods = {
 	setNatFullconeMode: function(modeVal) {
 		const self = this;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['nat-fullcone-set', String(modeVal)]).then(function(r) {
-			if (r.code) throw new Error(r.stderr || _t('Falha ao aplicar modo Full Cone'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao aplicar modo Full Cone'));
 			ui.addNotification(null, E('p', {}, [_t('Modo Full Cone atualizado com sucesso.')]));
 			return self.updateNatStatus();
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		});
 	},
 	runNatStunProbe: function() {
@@ -19794,7 +22729,7 @@ const systemMethods = {
 			if (!out) return;
 			if (!res.ok) {
 				out.style.color = '#fca5a5';
-				out.textContent = res.error || r.stderr || _t('Não foi possível concluir a sondagem STUN.');
+				out.textContent = (res.error || r.stderr) ? _t(res.error || r.stderr) : _t('Não foi possível concluir a sondagem STUN.');
 				return;
 			}
 			const mapDesc = res.mapping_behavior === 'EIM'
@@ -19809,7 +22744,7 @@ const systemMethods = {
 				.replace('%s', res.probe_method || 'stun');
 		}).catch(function(e) {
 			if (btn) { btn.disabled = false; btn.textContent = _t('🔍 Testar NAT ao Vivo (STUN)'); }
-			if (out) { out.style.color = '#fca5a5'; out.textContent = e.message || _t('Erro ao executar teste STUN.'); }
+			if (out) { out.style.color = '#fca5a5'; out.textContent = e.message ? _t(e.message) : _t('Erro ao executar teste STUN.'); }
 		});
 	},
 	upnpCard: function() {
@@ -19888,10 +22823,17 @@ const systemMethods = {
 		ipv6PinholesInput.checked = true;
 
 		[enableInput, secureInput, igdInput, natpmpInput, stunInput, igdv1Input, ipv6PinholesInput].forEach(function(inp) {
+			if (!isInstalled) inp.disabled = true;
 			inp.addEventListener('change', function() {
 				self.saveUpnpSettings(true);
 			});
 		});
+
+		const notInstalledNotice = E('div', {
+			id: 'ex-upnp-not-installed-banner',
+			class: 'alert-message warning',
+			style: 'display:' + (isInstalled ? 'none' : 'block') + '; margin-bottom: 12px; font-size: 12.5px;'
+		}, [_t('O serviço miniupnpd não está instalado neste roteador. Instale UPnP na Central de Recursos para habilitar.')]);
 
 		const cleanIntervalInput = E('input', {
 			id: 'ex-upnp-clean-interval',
@@ -20096,6 +23038,7 @@ const systemMethods = {
 						id: 'ex-upnp-restart-btn',
 						type: 'button',
 						class: 'btn cbi-button cbi-button-neutral',
+						disabled: !isInstalled ? '' : null,
 						style: 'min-height: 40px; font-weight: 700; border-radius: 8px; padding: 6px 14px;',
 						click: function() { self.restartUpnpDaemon(); }
 					}, [_t('🔄 Reiniciar miniupnpd')]),
@@ -20103,12 +23046,17 @@ const systemMethods = {
 						id: 'ex-upnp-save-btn',
 						type: 'button',
 						class: 'btn cbi-button cbi-button-positive',
+						disabled: !isInstalled ? '' : null,
 						style: 'min-height: 40px; font-weight: 700; border-radius: 8px; padding: 6px 16px;',
 						click: function() { self.saveUpnpSettings(false); }
 					}, [_t('💾 Salvar e Aplicar Ajustes UPnP')])
 				])
 			])
 		]);
+
+		[cleanIntervalInput, listenPortInput, stunHostInput, downMbpsInput, upMbpsInput].forEach(function(inp) {
+			if (!isInstalled) inp.disabled = true;
+		});
 
 		const leasesBadge = E('span', {
 			id: 'ex-upnp-leases-badge',
@@ -20162,6 +23110,7 @@ const systemMethods = {
 		const upnpBody = E('div', { class: 'ex-card-collapse-body' }, [
 			E('div', { class: 'ex-card-collapse-inner' }, [
 				summaryTextEl,
+				notInstalledNotice,
 				settingsGrid,
 				leasesSection
 			])
@@ -20190,8 +23139,9 @@ const systemMethods = {
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['upnp-status']).then(function(r) {
 			let st = {};
 			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			const isEnabled = !!st.enabled;
-			const isRunning = !!st.running;
+			const isInstalled = (st.installed !== undefined) ? !!st.installed : true;
+			const isEnabled = isInstalled && !!st.enabled;
+			const isRunning = isInstalled && !!st.running;
 			const pid = st.pid || '';
 			const leases = Array.isArray(st.leases) ? st.leases : [];
 			const fwEng = st.fw_engine || 'fw4';
@@ -20199,8 +23149,15 @@ const systemMethods = {
 			const upnpFeat = (self.feature && self.feature('upnp')) || null;
 			if (upnpFeat) {
 				upnpFeat.active = isEnabled;
-				if (st.installed !== undefined) upnpFeat.installed = !!st.installed;
+				if (st.installed !== undefined) upnpFeat.installed = isInstalled;
 			}
+
+			const notInstBanner = document.getElementById('ex-upnp-not-installed-banner');
+			if (notInstBanner) notInstBanner.style.display = isInstalled ? 'none' : 'block';
+			['ex-upnp-enable-toggle', 'ex-upnp-secure-toggle', 'ex-upnp-igd-toggle', 'ex-upnp-natpmp-toggle', 'ex-upnp-stun-toggle', 'ex-upnp-igdv1-toggle', 'ex-upnp-ipv6-toggle', 'ex-upnp-clean-interval', 'ex-upnp-listen-port', 'ex-upnp-stun-host', 'ex-upnp-down-mbps', 'ex-upnp-up-mbps', 'ex-upnp-save-btn', 'ex-upnp-restart-btn', 'ex-upnp-clear-btn'].forEach(function(id) {
+				const ctrl = document.getElementById(id);
+				if (ctrl) ctrl.disabled = !isInstalled;
+			});
 
 			if (self._upnpAccordion) {
 				self._upnpAccordion.updateActiveState(isEnabled);
@@ -20209,11 +23166,13 @@ const systemMethods = {
 			const pill = document.getElementById('ex-upnp-pill');
 			if (pill) {
 				pill.className = 'ex-pill ' + (isEnabled ? 'online' : 'standby');
-				pill.textContent = isEnabled
-					? (pid
-						? (leases.length === 1 ? _t('ATIVO (PID %s) • %s PORTA') : _t('ATIVO (PID %s) • %s PORTAS')).replace('%s', pid).replace('%s', leases.length)
-						: (leases.length === 1 ? _t('ATIVO • %s PORTA') : _t('ATIVO • %s PORTAS')).replace('%s', leases.length))
-					: _t('MODO SEGURO (DESATIVADO)');
+				pill.textContent = !isInstalled
+					? _t('NÃO INSTALADO')
+					: (isEnabled
+						? (pid
+							? (leases.length === 1 ? _t('ATIVO (PID %s) • %s PORTA') : _t('ATIVO (PID %s) • %s PORTAS')).replace('%s', pid).replace('%s', leases.length)
+							: (leases.length === 1 ? _t('ATIVO • %s PORTA') : _t('ATIVO • %s PORTAS')).replace('%s', leases.length))
+						: _t('MODO SEGURO (DESATIVADO)'));
 			}
 
 			const navBadge = document.getElementById('ex-v2-nav-upnp-badge');
@@ -20349,6 +23308,11 @@ const systemMethods = {
 	},
 	saveUpnpSettings: function(silentToggle) {
 		const self = this;
+		const upnpFeat = (this.feature && this.feature('upnp')) || null;
+		if (upnpFeat && upnpFeat.installed === false) {
+			ui.addNotification(null, E('p', {}, [_t('O serviço miniupnpd não está instalado neste roteador. Instale UPnP na Central de Recursos para habilitar.')]), 'warning');
+			return Promise.resolve();
+		}
 		const enableToggle = document.getElementById('ex-upnp-enable-toggle');
 		const secureToggle = document.getElementById('ex-upnp-secure-toggle');
 		const igdToggle = document.getElementById('ex-upnp-igd-toggle');
@@ -20400,7 +23364,7 @@ const systemMethods = {
 				saveBtn.disabled = false;
 				saveBtn.textContent = _t('💾 Salvar e Aplicar Ajustes UPnP');
 			}
-			if (r.code) throw new Error(r.stderr || _t('Falha ao salvar ajustes do UPnP'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao salvar ajustes do UPnP'));
 			if (!silentToggle) {
 				ui.addNotification(null, E('p', {}, [_t('Ajustes do UPnP / NAT‑PMP salvos e aplicados com sucesso.')]));
 			}
@@ -20423,11 +23387,11 @@ const systemMethods = {
 	deleteUpnpLease: function(proto, extPort) {
 		const self = this;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['upnp-delete-lease', String(proto), String(extPort)]).then(function(r) {
-			if (r.code) throw new Error(r.stderr || _t('Falha ao revogar porta UPnP'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao revogar porta UPnP'));
 			ui.addNotification(null, E('p', {}, [_t('Porta %s %s revogada do firewall com sucesso.').replace('%s', proto).replace('%s', extPort)]));
 			return self.updateUpnpStatus();
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		});
 	},
 	clearUpnpLeases: function() {
@@ -20436,12 +23400,12 @@ const systemMethods = {
 		if (btn) btn.disabled = true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['upnp-clear-leases']).then(function(r) {
 			if (btn) btn.disabled = false;
-			if (r.code) throw new Error(r.stderr || _t('Falha ao limpar mapeamentos UPnP'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao limpar mapeamentos UPnP'));
 			ui.addNotification(null, E('p', {}, [_t('Todos os redirecionamentos dinâmicos UPnP foram limpos com sucesso.')]));
 			return self.updateUpnpStatus();
 		}).catch(function(e) {
 			if (btn) btn.disabled = false;
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		});
 	},
 	restartUpnpDaemon: function() {
@@ -20456,7 +23420,7 @@ const systemMethods = {
 				btn.disabled = false;
 				btn.textContent = _t('🔄 Reiniciar miniupnpd');
 			}
-			if (r.code) throw new Error(r.stderr || _t('Falha ao reiniciar miniupnpd'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao reiniciar miniupnpd'));
 			ui.addNotification(null, E('p', {}, [_t('Daemon miniupnpd reiniciado com sucesso.')]));
 			return self.updateUpnpStatus();
 		}).catch(function(e) {
@@ -20464,7 +23428,7 @@ const systemMethods = {
 				btn.disabled = false;
 				btn.textContent = _t('🔄 Reiniciar miniupnpd');
 			}
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		});
 	},
 	dmzCard: function() {
@@ -20489,13 +23453,14 @@ const systemMethods = {
 				chk.disabled = true;
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['dmz-set', '0']).then(function(r) {
 					chk.disabled = false;
-					if (r.code) throw new Error(r.stderr || _t('Falha ao desativar DMZ'));
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao desativar DMZ'));
 					ui.addNotification(null, E('p', {}, [_t('DMZ desativada com sucesso.')]));
 					self.updateDmzStatus();
+					if (typeof self.updateNatStatus === 'function') self.updateNatStatus();
 				}).catch(function(e) {
 					chk.disabled = false;
 					chk.checked = true;
-					ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 				});
 			}
 		});
@@ -20612,11 +23577,12 @@ const systemMethods = {
 							title: _t('Desativar DMZ'),
 							click: function() {
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['dmz-set', '0']).then(function(res) {
-									if (res.code) throw new Error(res.stderr || _t('Falha ao desativar DMZ'));
+									if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao desativar DMZ'));
 									ui.addNotification(null, E('p', {}, [_t('DMZ desativada.')]));
 									self.updateDmzStatus();
+									if (typeof self.updateNatStatus === 'function') self.updateNatStatus();
 								}).catch(function(err) {
-									ui.addNotification(null, E('p', {}, [err.message]), 'danger');
+									ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
 								});
 							}
 						}, [ _t('Desativar') ])
@@ -20807,6 +23773,14 @@ const systemMethods = {
 
 			ipInput.addEventListener('input', function() {
 				selectedIp = ipInput.value.trim();
+				const exact = knownDevices.find(function(d){ return d.ip && d.ip === selectedIp; });
+				if (exact) {
+					selectedMac = exact.mac || '';
+					selectedName = exact.name || '';
+				} else {
+					selectedMac = '';
+					selectedName = '';
+				}
 				deviceCardEls.forEach(function(item) {
 					const match = (selectedIp && item.ip && item.ip === selectedIp);
 					item.el.classList.toggle('is-active', !!match);
@@ -20850,14 +23824,15 @@ const systemMethods = {
 					btn.disabled = true;
 					btn.textContent = _t('Desativando…');
 					fs.exec('/usr/sbin/equipe-dashboard-control', ['dmz-set', '0']).then(function(res) {
-						if (res.code) throw new Error(res.stderr || _t('Falha ao desativar DMZ'));
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao desativar DMZ'));
 						closeModal();
 						ui.addNotification(null, E('p', {}, [_t('DMZ desativada com sucesso.')]));
 						self.updateDmzStatus();
+						if (typeof self.updateNatStatus === 'function') self.updateNatStatus();
 					}).catch(function(err) {
 						btn.disabled = false;
 						btn.textContent = _t('Desativar DMZ');
-						ui.addNotification(null, E('p', {}, [err.message]), 'danger');
+						ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
 					});
 				}
 			}, [_t('Desativar DMZ')]) : '';
@@ -20876,18 +23851,19 @@ const systemMethods = {
 					btn.textContent = _t('Aplicando DMZ…');
 
 					const matched = knownDevices.find(function(d){ return d.ip === finalIp; });
-					const finalMac = (matched && matched.mac) ? matched.mac : selectedMac;
-					const finalName = (matched && matched.name) ? matched.name : selectedName;
+					const finalMac = matched ? (matched.mac || '') : ((finalIp && st && finalIp === st.dest_ip) ? selectedMac : '');
+					const finalName = matched ? (matched.name || '') : ((finalIp && st && finalIp === st.dest_ip) ? selectedName : '');
 
 					fs.exec('/usr/sbin/equipe-dashboard-control', ['dmz-set', '1', finalIp, finalMac, finalName]).then(function(res) {
-						if (res.code) throw new Error(res.stderr || _t('Falha ao salvar DMZ'));
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao salvar DMZ'));
 						closeModal();
 						ui.addNotification(null, E('p', {}, [_t('DMZ ativada com sucesso para %s!').replace('%s', finalName || finalIp)]));
 						self.updateDmzStatus();
+						if (typeof self.updateNatStatus === 'function') self.updateNatStatus();
 					}).catch(function(err) {
 						btn.disabled = false;
 						btn.textContent = _t('Salvar e Ativar DMZ');
-						ui.addNotification(null, E('p', {}, [err.message]), 'danger');
+						ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
 					});
 				}
 			}, [_t('Salvar e Ativar DMZ')]);
@@ -20907,7 +23883,7 @@ const systemMethods = {
 			ui.showModal(_t('Zona Desmilitarizada (DMZ) • Host Gamer'), modalBody);
 		}).catch(function(e) {
 			ui.hideModal();
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		});
 	},
 
@@ -20937,7 +23913,7 @@ const systemMethods = {
 				style: 'padding:14px 16px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:10px;display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;'
 			}, [
 				E('div', {}, [
-					E('strong', { style: 'display:block;font-size:0.95rem;color:#fff;' }, [s.name]),
+					E('strong', { style: 'display:block;font-size:0.95rem;color:#fff;' }, [_t(s.name)]),
 					E('small', { style: 'color:var(--ark-text-muted, #94a3b8);' }, [_t('Tipo: %s • %s').replace('%s', s.type || _t('genérico')).replace('%s', statusText) + limitText])
 				]),
 				E('div', { style: 'text-align:right;' }, [
@@ -21030,8 +24006,45 @@ const systemMethods = {
 				])
 			]);
 
-			apIpDhcpRadio.addEventListener('change', function() { staticFieldsBox.style.display = 'none'; });
-			apIpStaticRadio.addEventListener('change', function() { staticFieldsBox.style.display = 'grid'; });
+			const computeSafeRescueIp = function(proto, ipVal, gwVal) {
+				const ipv4Re = /^(\d{1,3}\.){3}\d{1,3}$/;
+				const subOf = function(v) { return (v && ipv4Re.test(v)) ? v.split('.').slice(0, 3).join('.') : ''; };
+				const collides = function(cand) {
+					const cSub = subOf(cand);
+					const ipSub = subOf(ipVal), gwSub = subOf(gwVal), curSub = subOf(diag.current_gw || '');
+					if (ipVal && (cand === ipVal || (ipSub && cSub === ipSub))) return true;
+					if (gwVal && (cand === gwVal || (gwSub && cSub === gwSub))) return true;
+					if (proto === 'dhcp') {
+						if (curSub && cSub === curSub) return true;
+						if (cSub === '192.168.1' || cSub === '192.168.0') return true;
+					}
+					return false;
+				};
+				const initial = diag.rescue_ip || diag.lan_ip || '192.168.12.1';
+				if (!collides(initial)) return { ip: initial, adjusted: false };
+				const fallbacks = ['192.168.12.1', '192.168.13.1', '192.168.254.1', '192.168.254.254'];
+				for (let i = 0; i < fallbacks.length; i++) {
+					if (!collides(fallbacks[i])) return { ip: fallbacks[i], adjusted: true };
+				}
+				return { ip: '192.168.254.254', adjusted: true };
+			};
+
+			const rescueInfoText = E('span', { id: 'ark-rescue-ip-text' }, []);
+			const updateRescuePreview = function() {
+				const proto = apIpStaticRadio.checked ? 'static' : 'dhcp';
+				const ipVal = apIpStaticRadio.checked ? String(staticIpInput.value || '').trim() : '';
+				const gwVal = apIpStaticRadio.checked ? String(staticGwInput.value || '').trim() : '';
+				const res = computeSafeRescueIp(proto, ipVal, gwVal);
+				rescueInfoText.textContent = res.adjusted
+					? _t('Para evitar colisão de IP com a rede do Mestre, o IP de Resgate será ajustado automaticamente para %s no switch. Se desconectar do mestre e plugar o PC direto nele com IP manual nessa faixa, sempre conseguirá abrir este painel!').replace('%s', res.ip)
+					: _t('Mesmo operando na rede do Mestre, o ARK Router manterá o IP de Resgate fixo (%s) ativo no switch. Se você desconectar do mestre e plugar o PC direto nele com IP manual, sempre conseguirá abrir este painel!').replace('%s', res.ip);
+			};
+
+			apIpDhcpRadio.addEventListener('change', function() { staticFieldsBox.style.display = 'none'; updateRescuePreview(); });
+			apIpStaticRadio.addEventListener('change', function() { staticFieldsBox.style.display = 'grid'; updateRescuePreview(); });
+			staticIpInput.addEventListener('input', updateRescuePreview);
+			staticGwInput.addEventListener('input', updateRescuePreview);
+			updateRescuePreview();
 
 			const hubWifiBox = E('div', {
 				id: 'ark-hub-wifi-box',
@@ -21094,7 +24107,7 @@ const systemMethods = {
 				E('div', { class: 'alert-message info', style: 'margin-top: 12px; margin-bottom: 0; font-size: 12px; line-height: 1.5;' }, [
 					E('div', {}, [
 						E('strong', { style: 'display:block; margin-bottom:4px;' }, [_t('🛡️ Salvaguarda Anti-Lockout (IP de Resgate Permanente):')]),
-						_t('Mesmo operando na rede do Mestre, o ARK Router manterá o IP de Resgate fixo (%s) ativo no switch. Se você desconectar do mestre e plugar o PC direto nele com IP manual, sempre conseguirá abrir este painel!').replace('%s', diag.rescue_ip || '192.168.12.1')
+						rescueInfoText
 					])
 				])
 			]);
@@ -21254,6 +24267,7 @@ const systemMethods = {
 							}
 
 							const cmdArgs = ['system-network-mode-set', selectedMode];
+							let effRescueIp = diag.rescue_ip || diag.lan_ip || '192.168.12.1';
 							if (selectedMode === 'ap' || selectedMode === 'hub') {
 								if (apIpStaticRadio.checked) {
 									const ip = String(staticIpInput.value || '').trim();
@@ -21264,8 +24278,14 @@ const systemMethods = {
 										ui.addNotification(null, E('p', {}, [_t('Informe um endereço IP válido para o modo estático.')]), 'danger');
 										return;
 									}
+									if (gw && ip === gw) {
+										ui.addNotification(null, E('p', {}, [_t('O IP deste aparelho não pode ser igual ao Gateway do Roteador Mestre (%s).').replace('%s', gw)]), 'danger');
+										return;
+									}
+									effRescueIp = computeSafeRescueIp('static', ip, gw).ip;
 									cmdArgs.push('static', ip, mask, gw, dns);
 								} else {
+									effRescueIp = computeSafeRescueIp('dhcp', '', '').ip;
 									cmdArgs.push('dhcp');
 								}
 								if (selectedMode === 'hub') {
@@ -21274,12 +24294,12 @@ const systemMethods = {
 							}
 
 							const loadingMsg = selectedMode === 'hub'
-								? _t('Ativando Modo HUB (Switch Gigabit L2 Otimizado). IP de resgate: %s').replace('%s', diag.rescue_ip || diag.lan_ip || '192.168.12.1')
+								? _t('Ativando Modo HUB (Switch Gigabit L2 Otimizado). IP de resgate: %s').replace('%s', effRescueIp)
 								: (selectedMode === 'ap'
-									? _t('Convertendo para Ponto de Acesso e Switch. O roteador reiniciará a rede. IP de resgate: %s').replace('%s', diag.rescue_ip || diag.lan_ip || '192.168.12.1')
+									? _t('Convertendo para Ponto de Acesso e Switch. O roteador reiniciará a rede. IP de resgate: %s').replace('%s', effRescueIp)
 									: _t('Restaurando Modo Roteador Principal. O servidor DHCP e a porta WAN padrão foram reativados…'));
 
-							this.showNetworkModeConfirmation(selectedMode, cmdArgs, diag, loadingMsg);
+							this.showNetworkModeConfirmation(selectedMode, cmdArgs, Object.assign({}, diag, { rescue_ip: effRescueIp }), loadingMsg);
 						}, this)
 					}, [_t('Continuar para Confirmação')])
 				])
@@ -21287,7 +24307,7 @@ const systemMethods = {
 
 			ui.showModal(_t('Modo de Operação de Rede'), modalBody);
 		}, this)).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [_t('Falha ao carregar modos de rede: %s').replace('%s', e.message)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Falha ao carregar modos de rede: %s').replace('%s', _t(e.message))]), 'danger');
 		});
 	},
 	showNetworkModeConfirmation: function(selectedMode, cmdArgs, diag, loadingMsg) {
@@ -21380,10 +24400,13 @@ const systemMethods = {
 			const finalCmdArgs = isBridge ? cmdArgs : ['system-network-mode-set', 'router', dhcpRestoreChoice];
 			fs.exec('/usr/sbin/equipe-dashboard-control', finalCmdArgs)
 			.then(function(r) {
+				if (r && r.code !== 0) {
+					throw new Error((r.stderr && r.stderr.trim()) || (r.stdout && r.stdout.trim()) ? _t((r.stderr && r.stderr.trim()) || (r.stdout && r.stdout.trim())) : _t('Falha ao alterar o modo de operação de rede.'));
+				}
 				reloadSoon(loadingMsg, 1500, false, true);
 			}).catch(function(e) {
 				if (reloadAfterExpectedDisconnect(e, loadingMsg, 4500)) return;
-				ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+				ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 			});
 		}, this), true);
 
@@ -21443,7 +24466,7 @@ const systemMethods = {
 		const fwDesc = (hwInfo.firewall && hwInfo.firewall.desc) ? _t(hwInfo.firewall.desc) : (fwEngine === 'fw4' ? _t('Moderno (nftables puro)') : _t('Legado (iptables)'));
 		const sysRows = [
 			infoItem(_t('Modelo do Equipamento'), hwInfo.model || this.board.model || 'ARK Router'),
-			infoItem(_t('Perfil ARK Router'), profileName === 'FULL' ? _t('FULL (Alto Desempenho)') : _t('LITE (Compacto)'), _t('ATIVO')),
+			infoItem(_t('Perfil ARK Router'), profileName === 'AP' ? _t('Modo Ponto de Acesso (AP)') : (profileName === 'FULL' ? _t('FULL (Alto Desempenho)') : _t('LITE (Compacto)')), _t('ATIVO')),
 			infoItem(_t('Motor de Firewall'), fwDesc, fwEngine.toUpperCase()),
 			infoItem(_t('Placa / Target'), (hwInfo.board || this.board.board_name || '') + ' (' + (hwInfo.target || '') + ')'),
 			infoItem(_t('Sistema Operacional'), hwInfo.release || 'OpenWrt'),
@@ -21452,9 +24475,9 @@ const systemMethods = {
 
 		const cpuRows = [
 			infoItem(_t('Processador'), cpu.model || 'ARM Cortex / MIPS'),
-			infoItem(_t('Frequência de Clock'), cpu.freq_str || _t('Padrão'), (cpu.freq_mhz > 0 && cpu.freq_str !== (cpu.freq_mhz + ' MHz') ? (cpu.freq_mhz + ' MHz') : null)),
+			infoItem(_t('Frequência de Clock'), cpu.freq_str ? _t(cpu.freq_str) : _t('Padrão'), (cpu.freq_mhz > 0 && cpu.freq_str !== (cpu.freq_mhz + ' MHz') ? (cpu.freq_mhz + ' MHz') : null)),
 			infoItem(_t('Núcleos Físicos'), (Number(cpu.cores) === 1 ? _t('%s Núcleo') : _t('%s Núcleos')).replace('%s', cpu.cores || 1)),
-			infoItem(_t('Arquitetura'), cpu.arch_desc || cpu.arch || '64-bit'),
+			infoItem(_t('Arquitetura'), cpu.arch_desc ? _t(cpu.arch_desc) : (cpu.arch || '64-bit')),
 			infoItem(_t('Uso Instantâneo'), (cpu.usage_pct != null ? cpu.usage_pct : 0) + '%'),
 			infoItem(_t('Carga Média (Load)'), (this.currentData && this.currentData.system && this.currentData.system.load && this.currentData.system.load.length >= 3) ? ((this.currentData.system.load[0]/65535).toFixed(2) + ' • ' + (this.currentData.system.load[1]/65535).toFixed(2) + ' • ' + (this.currentData.system.load[2]/65535).toFixed(2)) : '—')
 		];
@@ -21477,7 +24500,7 @@ const systemMethods = {
 			const warn = Number(s.warn_c) || 75;
 			const crit = Number(s.crit_c) || 90;
 			const badge = temp >= crit ? _t('CRÍTICO') : (temp >= warn ? _t('ELEVADO') : _t('NORMAL'));
-			return infoItem(s.name, temp + ' °C', badge);
+			return infoItem(_t(s.name), temp + ' °C', badge);
 		}) : [ infoItem(_t('Sensores Térmicos'), _t('Nenhum sensor físico integrado neste modelo')) ];
 
 		const portNames = Object.keys(ports);
@@ -21553,10 +24576,10 @@ const systemMethods = {
 						ui.hideModal();
 						self.triggerImmediateRefresh(_t('Hardware calibrado com sucesso!'), 'info', false);
 					} else {
-						throw new Error(r.stderr || _t('Falha na calibração de hardware'));
+						throw new Error(r.stderr ? _t(r.stderr) : _t('Falha na calibração de hardware'));
 					}
 				}).catch(function(e) {
-					ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 				}).finally(function() {
 					btn.disabled = false;
 					btn.textContent = _t('⚡ Otimizar Automaticamente por Hardware');
@@ -21888,7 +24911,7 @@ const systemMethods = {
 			])
 		]);
 
-		const isSat = isSatelliteOrAp(this.currentData || this.capabilities);
+		const isSat = isSatelliteOrAp(this.currentData || this.capabilities) || (typeof isHubMode === 'function' && isHubMode(this.currentData || this.capabilities));
 		const bulkKeys=['sqm','mwan3','nlbwmon','upnp'].filter(L.bind(function(key){const f=this.feature(key)||{};return !f.installed&&f.installable&&!(isSat&&(key==='sqm'||key==='mwan3'||key==='speedify'||key==='upnp'||key==='adblock'||key==='nlbwmon'));},this));
 		const bulkPanel=E('section',{class:'ex-cleanup-entry'},[E('div',{},[E('strong',{},[_t('Instalação rápida')]),E('small',{class:'ex-muted'},[bulkKeys.length?_t('Instala todos os recursos leves faltantes: %s').replace('%s', bulkKeys.map(function(k){return (FEATURE_META[k]&&_t(FEATURE_META[k].name))||k;}).join(', ')):_t('Todos os recursos leves compatíveis já estão instalados ou indisponíveis neste roteador.')])]),E('button',{class:'ex-mini-button','click':L.bind(this.installMissingFeatures,this,bulkKeys),disabled:!bulkKeys.length ? '' : null},[_t('Instalar tudo')])]);
 		const ipv6Panel=E('section',{class:'ex-cleanup-entry'},[
@@ -21971,15 +24994,15 @@ const systemMethods = {
 
 		ui.showModal(_t('RECURSOS E COMPATIBILIDADE'),[
 			devModePanel,
-			wanOptPanel,
+			isSat ? '' : wanOptPanel,
 			doctorPanel,
 			E('div',{class:'ex-brand-row'},[E('label',{},[_t('Nome do painel')]),brandName,E('button',{class:'ex-mini-button','click':L.bind(function(){this.setDashboardTitle(brandName.value);},this)},[_t('Salvar nome')])]),
 			E('div',{class:'ex-language-row'},[E('label',{},[_t('Idioma do painel')]),language,E('button',{class:'ex-mini-button','click':L.bind(function(){this.setDashboardLanguage(language.value);},this)},[_t('Salvar idioma')])]),
 			this.selfUpdatePanel(),
 			bulkPanel,
-			ipv6Panel,
+			isSat ? '' : ipv6Panel,
 			ntpPanel,
-			starlinkModalPanel,
+			isSat ? '' : starlinkModalPanel,
 			E('section', { class: 'ex-appearance-panel' }, [
 				E('div', { class: 'ex-appearance-heading' }, [
 					E('div', {}, [
@@ -22055,7 +25078,7 @@ const systemMethods = {
 		if (inputEl) inputEl.disabled = true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['feature-dev-mode', desired ? '1' : '0']).then(L.bind(function(r) {
 			if (inputEl) inputEl.disabled = false;
-			if (r.code) throw new Error(r.stderr || _t('Falha ao alternar Modo DEV'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alternar Modo DEV'));
 			if (!this.capabilities) this.capabilities = {};
 			this.capabilities.dev_mode = desired;
 			try {
@@ -22083,7 +25106,7 @@ const systemMethods = {
 				inputEl.disabled = false;
 				inputEl.checked = !desired;
 			}
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		});
 	},
 	toggleShowUninstalledMenus: function(inputEl) {
@@ -22091,7 +25114,7 @@ const systemMethods = {
 		if (inputEl) inputEl.disabled = true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['feature-menu-policy', desired ? '1' : '0']).then(L.bind(function(r) {
 			if (inputEl) inputEl.disabled = false;
-			if (r.code) throw new Error(r.stderr || _t('Falha ao salvar política de menus'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao salvar política de menus'));
 			if (!this.capabilities) this.capabilities = {};
 			this.capabilities.show_uninstalled_menus = desired;
 			try {
@@ -22115,7 +25138,7 @@ const systemMethods = {
 				inputEl.disabled = false;
 				inputEl.checked = !desired;
 			}
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		});
 	},
 	confirmFeatureChange: function(key, expected, message, reopenCenter) {
@@ -22163,12 +25186,12 @@ const systemMethods = {
 		if (pending[key]) return Promise.resolve(false);
 		pending[key] = true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(L.bind(function(r) {
-			if (r.code) throw new Error(r.stderr || _t('Falha ao alterar recurso'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar recurso'));
 			if (reopenCenter) ui.hideModal();
 			return this.confirmFeatureChange(key, expected, message, reopenCenter);
 		}, this)).catch(function(e) {
 			if (reloadAfterExpectedDisconnect(e, null, 3500)) return false;
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 			return false;
 		}).then(function(result) {
 			delete pending[key];
@@ -22281,10 +25304,10 @@ const systemMethods = {
 						E('span', { class: 'ex-muted' }, [_t('Fuso do seu Aparelho:') + ' ']),
 						E('strong', { style: 'color: #a78bfa;' }, [ browserTz + ' (' + browserDateStr + ')' ])
 					]),
-					E('div', {}, [
+					((isSatelliteOrAp(self.currentData || self.capabilities) || (typeof isHubMode === 'function' && isHubMode(self.currentData || self.capabilities))) ? '' : E('div', {}, [
 						E('span', { class: 'ex-muted' }, [_t('Interceptação UDP 123:') + ' ']),
 						E('strong', { style: 'color: ' + (st.intercept_active ? '#10b981' : '#f59e0b') }, [ st.intercept_active ? _t('Ativa (1ms de resposta p/ IoT)') : _t('Desativada') ])
-					]),
+					])),
 					E('div', {}, [
 						E('span', { class: 'ex-muted' }, [_t('Fake RTC Clock Preserver:') + ' ']),
 						E('strong', { style: 'color: ' + (st.clock_preserver_active ? '#10b981' : '#94a3b8') }, [ st.clock_preserver_active ? _t('Ativo (timestamp salvo)') : _t('Aguardando primeiro boot') ])
@@ -22300,13 +25323,13 @@ const systemMethods = {
 					const desired = el.checked ? '1' : '0';
 					el.disabled = true;
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-intercept-toggle', desired]).then(function(res) {
-						if (res.code) throw new Error(res.stderr || _t('Falha ao alterar interceptação NTP'));
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alterar interceptação NTP'));
 						ui.addNotification(null, E('p', {}, [desired === '1' ? _t('Interceptação NTP UDP 123 ativada.') : _t('Interceptação NTP desativada.')]));
 						self.showNtpModal();
 					}).catch(function(e) {
 						el.disabled = false;
 						el.checked = (desired !== '1');
-						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+						ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 					});
 				}
 			});
@@ -22355,13 +25378,13 @@ const systemMethods = {
 					b.textContent = _t('Sincronizando…');
 					const nowEpoch = Math.floor(Date.now() / 1000);
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-sync-browser', String(nowEpoch), browserTz, String(browserOffsetMin)]).then(function(res) {
-						if (res.code) throw new Error(res.stderr || _t('Falha ao sincronizar relógio'));
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao sincronizar relógio'));
 						ui.addNotification(null, E('p', {}, [_t('Relógio do roteador e fuso horário (%s) sincronizados com sucesso.').replace('%s', browserTz)]));
 						self.showNtpModal();
 					}).catch(function(err) {
 						b.disabled = false;
 						b.textContent = _t('⏱️ Sincronizar com Navegador Agora');
-						ui.addNotification(null, E('p', {}, [err.message]), 'danger');
+						ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
 					});
 				}
 			}, [_t('⏱️ Sincronizar Fuso & Relógio com este Navegador')]);
@@ -22374,20 +25397,21 @@ const systemMethods = {
 					b.disabled = true;
 					b.textContent = _t('Aplicando…');
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-configure-smart']).then(function(res) {
-						if (res.code) throw new Error(res.stderr || _t('Falha ao reconfigurar pool'));
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao reconfigurar pool'));
 						ui.addNotification(null, E('p', {}, [_t('Pool resiliente (NTP.br + Cloudflare + Google) e Interceptação aplicados.')]));
 						self.showNtpModal();
 					}).catch(function(err) {
 						b.disabled = false;
 						b.textContent = _t('⚡ Aplicar Pool Resiliente Padrão');
-						ui.addNotification(null, E('p', {}, [err.message]), 'danger');
+						ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
 					});
 				}
 			}, [_t('⚡ Aplicar Pool Resiliente Padrão')]);
 
+			const isBridgeNtp = isSatelliteOrAp(self.currentData || self.capabilities) || (typeof isHubMode === 'function' && isHubMode(self.currentData || self.capabilities));
 			ui.showModal(_t('⏰ Sincronização Inteligente de Horário & NTP'), [
 				statusBox,
-				interceptCard,
+				isBridgeNtp ? '' : interceptCard,
 				serversCard,
 				E('div', { class: 'right', style: 'display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap;' }, [
 					resetPoolBtn,
@@ -22397,7 +25421,7 @@ const systemMethods = {
 			]);
 		}).catch(function(e) {
 			ui.showModal(_t('⏰ Sincronização de Horário'), [
-				E('p', { class: 'alert-message warning' }, [ e.message ]),
+				E('p', { class: 'alert-message warning' }, [ _t(e.message) ]),
 				E('div', { class: 'right' }, [ E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')]) ])
 			]);
 		});
@@ -22460,7 +25484,9 @@ const ezsetupMethods = {
 
 			const language = select(this.capabilities.language||dashboardLanguage||'pt-br', [['pt-br','Português (Brasil)'],['en','English'],['es','Español']]);
 			const routerName = input('text', saved.router_name || 'ARK Router', {maxlength:40});
-			const country = select(saved.country || 'BR', []);
+			const detectedCountry = String(saved.country || ((this.capabilities && this.capabilities.hardware && this.capabilities.hardware.wifi_country) || '') || '').trim().toUpperCase();
+			const initialCountry = detectedCountry || '00';
+			const country = select(initialCountry, []);
 			const preferredCountries = [
 				['00',_t('Mundo / driver padrão')],
 				['PK',_t('Paquistão (Pakistan)')],
@@ -22534,7 +25560,7 @@ const ezsetupMethods = {
 				seenCountries[code]=1;
 				country.appendChild(E('option',{value:code},[_t(item.country||code)+' ('+code+')']));
 			});
-			country.value = saved.country || 'BR';
+			country.value = initialCountry;
 
 			const isValidIpv4 = function(ip){
 				const parts = String(ip || '').trim().split('.');
@@ -22550,14 +25576,24 @@ const ezsetupMethods = {
 			};
 
 			// WAN 1 Configuration
-			const wan1Proto = select(saved.wan1_proto || 'dhcp', [
-				['dhcp', _t('Modem da Operadora / Starlink / Cabo (DHCP Automático - Plug & Play)')],
-				['pppoe', _t('Fibra Ótica com Login (PPPoE - Usuário e Senha)')],
-				['static', _t('IP Fixo / Manual (Estático)')]
-			]);
+			const wan1ProtoRaw = String(saved.wan1_proto || 'dhcp').toLowerCase();
+			const wan1ProtoItems = [
+				['dhcp', _t('DHCP Automático (Modem / Cabo / Starlink)')],
+				['pppoe', _t('PPPoE (Fibra com Usuário e Senha)')],
+				['static', _t('IP Fixo / Manual (Estático)')],
+				['dslite', _t('DS-Lite (IPv4 sobre IPv6)')]
+			];
+			if (wan1ProtoRaw && !wan1ProtoItems.some(function(i){ return i[0] === wan1ProtoRaw; }) && ARK_SUPPORTED_WAN_PROTO_RE.test(wan1ProtoRaw)) {
+				wan1ProtoItems.push([wan1ProtoRaw, arkWanProtoLabel(wan1ProtoRaw)]);
+			}
+			const wan1Proto = select(wan1ProtoItems.some(function(i){ return i[0] === wan1ProtoRaw; }) ? wan1ProtoRaw : 'dhcp', wan1ProtoItems);
+			const wan1Media = select(arkNormalizeWanMedia(saved.wan1_media), arkWanMediaSelectItems());
+			const wan1MediaSummary = E('small', { class: 'ex-muted', style: 'display: block; margin-top: 4px; line-height: 1.35;' }, ['']);
+			const wan1Peeraddr = input('text', saved.wan1_peeraddr || '', { placeholder: _t('Ex: aftr.operadora.com ou 2001:db8::1') });
+			const wan1Tunlink = input('text', saved.wan1_tunlink || 'wan6', { placeholder: 'wan6' });
 			const wan1Username = input('text', saved.wan1_username || '', { placeholder: _t('ex: usuario@provedor') });
 			const wan1PasswordWrap = passwordWithToggle(saved.wan1_password || '', _t('senha PPPoE do provedor'));
-			const wan1ModemIp = input('text', saved.wan1_modem_ip || '', { placeholder: _t('ex: 192.168.1.1 ou 192.168.18.1') });
+			const wan1ModemIp = input('text', saved.wan1_modem_ip || '', { placeholder: _t('ex: 192.168.100.1 ou 192.168.1.1') });
 			const wan1Macaddr = input('text', saved.wan1_macaddr || '', { placeholder: _t('ex: AA:BB:CC:DD:EE:FF (vazio = MAC de fábrica)') });
 			const wan1Ip = input('text', saved.wan1_ipaddr || '', { placeholder: _t('ex: 192.168.1.50') });
 			const wan1Mask = input('text', saved.wan1_netmask || '255.255.255.0', { placeholder: '255.255.255.0' });
@@ -22566,9 +25602,7 @@ const ezsetupMethods = {
 
 			const pppoeBox = E('div', { class: 'ex-ez-grid', style: 'margin-top: 10px; display: none;' }, [
 				this.ezField(_t('Usuário PPPoE'), wan1Username, _t('Fornecido pelo seu provedor de internet.')),
-				this.ezField(_t('Senha PPPoE'), wan1PasswordWrap, _t('Senha do seu provedor de internet.')),
-				this.ezField(_t('IP de Acesso ao Modem / ONU'), wan1ModemIp, _t('Opcional: permite abrir a tela do modem/ONU em Bridge sem trocar cabos.')),
-				this.ezField(_t('Clonar MAC da WAN'), wan1Macaddr, _t('Opcional: copie o MAC do roteador anterior se o provedor exigir.'))
+				this.ezField(_t('Senha PPPoE'), wan1PasswordWrap, _t('Senha do seu provedor de internet.'))
 			]);
 			const staticBox = E('div', { class: 'ex-ez-grid', style: 'margin-top: 10px; display: none;' }, [
 				this.ezField(_t('Endereço IPv4 Fixo'), wan1Ip),
@@ -22576,41 +25610,61 @@ const ezsetupMethods = {
 				this.ezField(_t('Gateway Padrão'), wan1Gw),
 				this.ezField(_t('Servidores DNS'), wan1Dns)
 			]);
+			const dsliteBox = E('div', { class: 'ex-ez-grid', style: 'margin-top: 10px; display: none;' }, [
+				this.ezField(_t('Servidor AFTR (peeraddr)'), wan1Peeraddr, _t('Opcional se obtido automaticamente via DHCPv6.')),
+				this.ezField(_t('Interface IPv6 (tunlink)'), wan1Tunlink, _t('Interface IPv6 portadora do túnel (padrão: wan6).'))
+			]);
+			const wan1ExtraBox = E('div', { class: 'ex-ez-grid', style: 'margin-top: 10px;' }, [
+				this.ezField(_t('IP de Acesso ao Modem / ONU'), wan1ModemIp, _t('Opcional: acesso ao modem/ONU em Bridge (ex: 192.168.100.1 em cabo/Starlink).')),
+				this.ezField(_t('Clonar MAC da WAN'), wan1Macaddr, _t('Opcional: copie o MAC do roteador anterior se o provedor exigir.'))
+			]);
 
 			const syncWan1Proto = function(){
-				if(wan1Proto.value === 'pppoe'){
-					pppoeBox.style.display = '';
-					staticBox.style.display = 'none';
-				} else if(wan1Proto.value === 'static'){
-					pppoeBox.style.display = 'none';
-					staticBox.style.display = '';
-				} else {
-					pppoeBox.style.display = 'none';
-					staticBox.style.display = 'none';
-				}
+				pppoeBox.style.display = (wan1Proto.value === 'pppoe') ? '' : 'none';
+				staticBox.style.display = (wan1Proto.value === 'static') ? '' : 'none';
+				dsliteBox.style.display = (wan1Proto.value === 'dslite') ? '' : 'none';
+				const tunnel = ARK_TUNNEL_WAN_PROTO_RE.test(wan1Proto.value) ? wan1Proto.value : 'none';
+				wan1MediaSummary.textContent = arkWanAutoSummaryText(wan1Media.value, wan1Proto.value, false, tunnel);
+				wan1MediaSummary.style.color = (tunnel !== 'none') ? '#fbbf24' : '';
+				const isDocsisOrStarlink = (wan1Media.value === 'docsis' || wan1Media.value === 'starlink_leo');
+				wan1ModemIp.placeholder = isDocsisOrStarlink ? _t('ex: 192.168.100.1 (opcional)') : _t('ex: 192.168.100.1 ou 192.168.1.1');
 			};
 			wan1Proto.addEventListener('change', syncWan1Proto);
+			wan1Media.addEventListener('change', syncWan1Proto);
 			syncWan1Proto();
 
 			// WAN 2 Configuration (Optional)
 			const wan2Enabled = checkbox(saved.wan2_enabled === true);
-			const availableLanPorts = (this.currentData && this.currentData.lanPorts && this.currentData.lanPorts.length) ? this.currentData.lanPorts : ['lan1', 'lan2', 'lan3'];
+			const availableLanPorts = ((this.currentData && this.currentData.lanPorts && this.currentData.lanPorts.length) ? this.currentData.lanPorts : ['lan1', 'lan2', 'lan3']).slice();
+			if (saved.wan2_port && availableLanPorts.indexOf(saved.wan2_port) === -1) {
+				availableLanPorts.unshift(saved.wan2_port);
+			}
 			const portOptions = availableLanPorts.map(function(p) { return [p, _t('%s (porta física %s)').replace('%s', portLabel(p)).replace('%s', p)]; });
-			const wan2Port = select(saved.wan2_port || 'lan1', portOptions);
+			const wan2Port = select(saved.wan2_port || availableLanPorts[0] || 'lan1', portOptions);
 			const wanMode = select(saved.wan_mode || 'failover', [
 				['failover', _t('Failover (WAN1 principal, WAN2 reserva se cair)')],
 				['balanced', _t('Balanceamento (dividir conexões entre as duas)')],
 				['single', _t('Somente WAN1')],
 				['wan2', _t('Forçar somente WAN2')]
 			]);
-			const wan2Proto = select(saved.wan2_proto || 'dhcp', [
-				['dhcp', _t('Modem da Operadora / Starlink / Cabo (DHCP Automático)')],
-				['pppoe', _t('Fibra Ótica com Login (PPPoE - Usuário e Senha)')],
-				['static', _t('IP Fixo / Manual (Estático)')]
-			]);
+			const wan2ProtoRaw = String(saved.wan2_proto || 'dhcp').toLowerCase();
+			const wan2ProtoItems = [
+				['dhcp', _t('DHCP Automático (Modem / Cabo / Starlink)')],
+				['pppoe', _t('PPPoE (Fibra com Usuário e Senha)')],
+				['static', _t('IP Fixo / Manual (Estático)')],
+				['dslite', _t('DS-Lite (IPv4 sobre IPv6)')]
+			];
+			if (wan2ProtoRaw && !wan2ProtoItems.some(function(i){ return i[0] === wan2ProtoRaw; }) && ARK_SUPPORTED_WAN_PROTO_RE.test(wan2ProtoRaw)) {
+				wan2ProtoItems.push([wan2ProtoRaw, arkWanProtoLabel(wan2ProtoRaw)]);
+			}
+			const wan2Proto = select(wan2ProtoItems.some(function(i){ return i[0] === wan2ProtoRaw; }) ? wan2ProtoRaw : 'dhcp', wan2ProtoItems);
+			const wan2Media = select(arkNormalizeWanMedia(saved.wan2_media), arkWanMediaSelectItems());
+			const wan2MediaSummary = E('small', { class: 'ex-muted', style: 'display: block; margin-top: 4px; line-height: 1.35;' }, ['']);
+			const wan2Peeraddr = input('text', saved.wan2_peeraddr || '', { placeholder: _t('Ex: aftr.operadora.com ou 2001:db8::1') });
+			const wan2Tunlink = input('text', saved.wan2_tunlink || 'wan2_6', { placeholder: 'wan2_6' });
 			const wan2Username = input('text', saved.wan2_username || '', { placeholder: _t('ex: usuario@provedor2') });
 			const wan2PasswordWrap = passwordWithToggle(saved.wan2_password || '', _t('senha PPPoE da WAN2'));
-			const wan2ModemIp = input('text', saved.wan2_modem_ip || '', { placeholder: _t('ex: 192.168.2.1 ou 192.168.18.1') });
+			const wan2ModemIp = input('text', saved.wan2_modem_ip || '', { placeholder: _t('ex: 192.168.100.1 ou 192.168.2.1') });
 			const wan2Macaddr = input('text', saved.wan2_macaddr || '', { placeholder: _t('ex: AA:BB:CC:DD:EE:FF (vazio = MAC de fábrica)') });
 			const wan2Ip = input('text', saved.wan2_ipaddr || '', { placeholder: _t('ex: 192.168.2.50') });
 			const wan2Mask = input('text', saved.wan2_netmask || '255.255.255.0', { placeholder: '255.255.255.0' });
@@ -22619,9 +25673,7 @@ const ezsetupMethods = {
 
 			const wan2PppoeBox = E('div', { class: 'ex-ez-grid', style: 'margin-top: 10px; display: none;' }, [
 				this.ezField(_t('Usuário PPPoE (WAN2)'), wan2Username, _t('Fornecido pelo segundo provedor de internet.')),
-				this.ezField(_t('Senha PPPoE (WAN2)'), wan2PasswordWrap, _t('Senha do segundo provedor.')),
-				this.ezField(_t('IP de Acesso ao Modem / ONU (WAN2)'), wan2ModemIp, _t('Opcional: permite abrir o painel da ONU 2 em Bridge.')),
-				this.ezField(_t('Clonar MAC da WAN 2'), wan2Macaddr, _t('Opcional: se o provedor 2 exigir o MAC do roteador anterior.'))
+				this.ezField(_t('Senha PPPoE (WAN2)'), wan2PasswordWrap, _t('Senha do segundo provedor.'))
 			]);
 			const wan2StaticBox = E('div', { class: 'ex-ez-grid', style: 'margin-top: 10px; display: none;' }, [
 				this.ezField(_t('Endereço IPv4 Fixo (WAN2)'), wan2Ip),
@@ -22629,30 +25681,38 @@ const ezsetupMethods = {
 				this.ezField(_t('Gateway Padrão (WAN2)'), wan2Gw),
 				this.ezField(_t('Servidores DNS (WAN2)'), wan2Dns)
 			]);
+			const wan2DsliteBox = E('div', { class: 'ex-ez-grid', style: 'margin-top: 10px; display: none;' }, [
+				this.ezField(_t('Servidor AFTR (WAN2)'), wan2Peeraddr, _t('Opcional se obtido automaticamente via DHCPv6.')),
+				this.ezField(_t('Interface IPv6 (WAN2)'), wan2Tunlink, _t('Interface IPv6 portadora do túnel (padrão: wan2_6).'))
+			]);
+			const wan2ExtraBox = E('div', { class: 'ex-ez-grid', style: 'margin-top: 10px;' }, [
+				this.ezField(_t('IP de Acesso ao Modem / ONU (WAN2)'), wan2ModemIp, _t('Opcional: permite abrir o painel do modem/ONU 2 em Bridge (ex: 192.168.100.1).')),
+				this.ezField(_t('Clonar MAC da WAN 2'), wan2Macaddr, _t('Opcional: se o provedor 2 exigir o MAC do roteador anterior.'))
+			]);
 
 			const syncWan2Proto = function(){
-				if(wan2Proto.value === 'pppoe'){
-					wan2PppoeBox.style.display = '';
-					wan2StaticBox.style.display = 'none';
-				} else if(wan2Proto.value === 'static'){
-					wan2PppoeBox.style.display = 'none';
-					wan2StaticBox.style.display = '';
-				} else {
-					wan2PppoeBox.style.display = 'none';
-					wan2StaticBox.style.display = 'none';
-				}
+				wan2PppoeBox.style.display = (wan2Proto.value === 'pppoe') ? '' : 'none';
+				wan2StaticBox.style.display = (wan2Proto.value === 'static') ? '' : 'none';
+				wan2DsliteBox.style.display = (wan2Proto.value === 'dslite') ? '' : 'none';
+				const tunnel2 = ARK_TUNNEL_WAN_PROTO_RE.test(wan2Proto.value) ? wan2Proto.value : 'none';
+				wan2MediaSummary.textContent = arkWanAutoSummaryText(wan2Media.value, wan2Proto.value, false, tunnel2);
+				wan2MediaSummary.style.color = (tunnel2 !== 'none') ? '#fbbf24' : '';
 			};
 			wan2Proto.addEventListener('change', syncWan2Proto);
+			wan2Media.addEventListener('change', syncWan2Proto);
 			syncWan2Proto();
 
 			const wan2Box = E('div', { style: 'margin-top: 12px; display: ' + (wan2Enabled.checked ? '' : 'none') + ';' }, [
-				E('div', { class: 'ex-ez-grid ex-ez-grid-3' }, [
+				E('div', { class: 'ex-ez-grid' }, [
 					this.ezField(_t('Modo de Operação'), wanMode, _t('Failover troca se a WAN1 cair; Balanceamento divide tráfego.')),
 					this.ezField(_t('Porta Física para WAN2'), wan2Port, _t('Porta do aparelho que receberá a segunda internet.')),
-					this.ezField(_t('Tipo de Conexão (WAN2)'), wan2Proto, _t('Protocolo de internet da segunda porta.'))
+					this.ezField(_t('Protocolo (WAN2)'), wan2Proto, _t('Protocolo de internet da segunda porta.')),
+					this.ezField(_t('Tipo de Internet (WAN2)'), wan2Media, wan2MediaSummary)
 				]),
 				wan2PppoeBox,
 				wan2StaticBox,
+				wan2DsliteBox,
+				wan2ExtraBox,
 				E('div', { class: 'alert-message info', style: 'margin-top: 10px; font-size: 0.8rem; line-height: 1.4;' }, [
 					E('strong', {}, [_t('📌 Dica: ')]),
 					_t('Confira a numeração das portas na carcaça do aparelho (ex: LAN1, LAN2) para conectar o cabo do segundo modem.')
@@ -22663,21 +25723,23 @@ const ezsetupMethods = {
 			});
 
 			// Wi-Fi Principal (Suporte a Unificado ou Redes Separadas 2.4G e 5G)
+			const wConfEz = (typeof wifiConfig === 'function') ? wifiConfig((this.currentData && this.currentData.wireless) || {}) : {};
+			const hasWifiRadios = !!(wConfEz.has2g || wConfEz.has5g || wConfEz.has6g || (wConfEz.radios && wConfEz.radios.length > 0));
 			const wifiMode = select(saved.wifi_mode || 'unified', [
 				['unified', _t('Unificar 2,4 GHz e 5 GHz (Recomendado - Band Steering)')],
 				['split', _t('Separar redes em 2,4 GHz e 5 GHz independentes')]
 			]);
 			const mainSsid = input('text', saved.main_ssid || 'ARK Router', { maxlength: 32 });
-			const mainKeyWrap = passwordWithToggle(saved.main_key || '', saved.main_key ? _t('manter senha atual (%s)').replace('%s', function(){ return saved.main_key; }) : _t('mínimo 8 caracteres'));
+			const mainKeyWrap = passwordWithToggle('', saved.main_key ? _t('manter senha atual') : _t('mínimo 8 caracteres'));
 
 			const mainSsid2g = input('text', saved.main_ssid_2g || saved.main_ssid || 'ARK Router-2.4G', { maxlength: 32 });
-			const mainKey2gWrap = passwordWithToggle(saved.main_key_2g || saved.main_key || '', saved.main_key ? _t('manter senha atual') : _t('mínimo 8 caracteres'));
+			const mainKey2gWrap = passwordWithToggle('', saved.main_key ? _t('manter senha atual') : _t('mínimo 8 caracteres'));
 			const mainSsid5g = input('text', saved.main_ssid_5g || (saved.main_ssid ? saved.main_ssid + '_5G' : 'ARK Router-5G'), { maxlength: 32 });
-			const mainKey5gWrap = passwordWithToggle(saved.main_key_5g || saved.main_key || '', (saved.main_key_5g || saved.main_key) ? _t('manter senha atual') : _t('mínimo 8 caracteres'));
+			const mainKey5gWrap = passwordWithToggle('', (saved.main_key_5g || saved.main_key) ? _t('manter senha atual') : _t('mínimo 8 caracteres'));
 
 			const unifiedWifiBox = E('div', { class: 'ex-ez-grid' }, [
 				this.ezField(_t('Nome da Rede (SSID Único)'), mainSsid, _t('Mesmo nome para 2,4 GHz e 5 GHz.')),
-				this.ezField(_t('Senha do Wi-Fi'), mainKeyWrap, saved.main_key ? _t('Deixe em branco para manter a senha atual (%s) ou digite uma nova.').replace('%s', function(){ return saved.main_key; }) : _t('Mínimo 8 caracteres.'))
+				this.ezField(_t('Senha do Wi-Fi'), mainKeyWrap, saved.main_key ? _t('Deixe em branco para manter a senha atual ou digite nova.') : _t('Mínimo 8 caracteres.'))
 			]);
 
 			const splitWifiBox = E('div', {}, [
@@ -22765,14 +25827,40 @@ const ezsetupMethods = {
 			// SQM CAKE
 			const sqmEnabled = checkbox(!!saved.sqm_enabled);
 			const sqmStrategy = select(saved.sqm_strategy || 'manual', [
-				['manual', _t('Definir limites manualmente')],
-				['calibrate_later', _t('Medir depois pelo painel')],
+				['manual', _t('Definir limites agora (ativar SQM)')],
+				['calibrate_later', _t('Medir depois pelo painel (adiado)')],
 				['off', _t('Não configurar SQM agora')]
 			]);
 			const sqmWanUp = input('number', kbpsToMbpsInput(saved.sqm_wan_upload), { placeholder: _t('ex.: 15'), min: 0, max: 100000, step: '0.1' });
 			const sqmWanDown = input('number', kbpsToMbpsInput(saved.sqm_wan_download), { placeholder: _t('ex.: 1200'), min: 0, max: 100000, step: '0.1' });
 			const sqmWan2Up = input('number', kbpsToMbpsInput(saved.sqm_wan2_upload), { placeholder: _t('opcional'), min: 0, max: 100000, step: '0.1' });
 			const sqmWan2Down = input('number', kbpsToMbpsInput(saved.sqm_wan2_download), { placeholder: _t('opcional'), min: 0, max: 100000, step: '0.1' });
+			const sqmRatesGrid = E('div', { class: 'ex-ez-grid', style: 'margin-top: 10px;' }, [
+				this.ezField(_t('Download da WAN1 (Mbps)'), sqmWanDown, _t('Insira 90% a 95% do seu plano contratado.')),
+				this.ezField(_t('Upload da WAN1 (Mbps)'), sqmWanUp, _t('Insira 90% a 95% do upload contratado.')),
+				this.ezField(_t('Download da WAN2 (Mbps)'), sqmWan2Down, _t('Opcional (se tiver WAN2 ativa).')),
+				this.ezField(_t('Upload da WAN2 (Mbps)'), sqmWan2Up, _t('Opcional (se tiver WAN2 ativa).'))
+			]);
+			const sqmStateCallout = E('div', { class: 'alert-message info', style: 'font-size: 0.82rem; line-height: 1.45; margin: 10px 0 0 0;' }, []);
+			const sqmStatusPill = E('span', { class: 'ex-pill standby', style: 'font-size: 0.72rem;' }, []);
+
+			const syncSqmStep = function() {
+				const en = !!sqmEnabled.checked;
+				const strat = sqmStrategy.value || 'manual';
+				sqmBox.style.display = en ? '' : 'none';
+				const isActiveOnApply = en && strat === 'manual';
+				sqmRatesGrid.style.display = isActiveOnApply ? '' : 'none';
+				sqmStatusPill.className = 'ex-pill ' + (isActiveOnApply ? 'online' : 'standby');
+				sqmStatusPill.textContent = isActiveOnApply ? _t('ATIVO AO APLICAR') : (en && strat === 'calibrate_later' ? _t('ADIADO') : _t('DESATIVADO'));
+				sqmStateCallout.className = 'alert-message ' + (isActiveOnApply ? 'success' : 'info');
+				if (isActiveOnApply) {
+					sqmStateCallout.textContent = _t('SQM ativo ao aplicar: os limites de Download e Upload abaixo serão aplicados na WAN.');
+				} else if (en && strat === 'calibrate_later') {
+					sqmStateCallout.textContent = _t('SQM adiado: as velocidades abaixo ficam ocultas e o SQM permanecerá desligado até você configurá-lo na aba SQM & Desempenho.');
+				} else {
+					sqmStateCallout.textContent = _t('SQM desativado: o Fastpath por hardware permanece ativo.');
+				}
+			};
 
 			const sqmBox = E('div', { style: 'margin-top: 12px; display: ' + (sqmEnabled.checked ? '' : 'none') + ';' }, [
 				E('div', { class: 'alert-message info', style: 'font-size: 0.82rem; line-height: 1.45; margin-bottom: 12px;' }, [
@@ -22780,16 +25868,24 @@ const ezsetupMethods = {
 					_t('O SQM CAKE elimina o lag em jogos e reuniões durante downloads pesados. Para planos acima de 500 Mbps, recomenda-se deixar desativado para utilizar o Fastpath por hardware.')
 				]),
 				E('div', { class: 'ex-ez-grid' }, [
-					this.ezField(_t('Estratégia'), sqmStrategy),
-					this.ezField(_t('Download da WAN1 (Mbps)'), sqmWanDown, _t('Insira 90% a 95% do seu plano contratado.')),
-					this.ezField(_t('Upload da WAN1 (Mbps)'), sqmWanUp, _t('Insira 90% a 95% do upload contratado.')),
-					this.ezField(_t('Download da WAN2 (Mbps)'), sqmWan2Down, _t('Opcional (se tiver WAN2 ativa).')),
-					this.ezField(_t('Upload da WAN2 (Mbps)'), sqmWan2Up, _t('Opcional (se tiver WAN2 ativa).'))
-				])
+					this.ezField(_t('Estratégia'), sqmStrategy)
+				]),
+				sqmStateCallout,
+				sqmRatesGrid
 			]);
 			sqmEnabled.addEventListener('change', function(){
-				sqmBox.style.display = sqmEnabled.checked ? '' : 'none';
+				if (sqmEnabled.checked && sqmStrategy.value === 'off') {
+					sqmStrategy.value = 'manual';
+				}
+				syncSqmStep();
 			});
+			sqmStrategy.addEventListener('change', function(){
+				if (sqmStrategy.value === 'off') {
+					sqmEnabled.checked = false;
+				}
+				syncSqmStep();
+			});
+			syncSqmStep();
 
 			// DNS e Segurança
 			const dnsMode = select(saved.dns_mode || 'recommended', [
@@ -22846,7 +25942,7 @@ const ezsetupMethods = {
 			}, this));
 
 			const progress = E('div', { class: 'ex-ez-progress' }, [
-				E('strong', {}, [_t('Progresso salvo: etapa %s/7').replace('%s', String(saved.applied_step || 0))]),
+				E('strong', {}, [saved.state === 'applied' ? _t('Configuração concluída (etapa %s/7)').replace('%s', String(saved.applied_step || 7)) : _t('Progresso salvo: etapa %s/7').replace('%s', String(saved.applied_step || 0))]),
 				E('small', { class: 'ex-muted' }, [
 					saved.state === 'applied' ? _t('Configuração já aplicada anteriormente.') : (saved.last_step ? _t('Última etapa: %s').replace('%s', saved.last_step) : _t('Rascunho pronto para editar.'))
 				]),
@@ -22866,30 +25962,28 @@ const ezsetupMethods = {
 						return false;
 					}
 				}
-				if(wan1Proto.value === 'pppoe'){
-					if(!wan1Username.value.trim()){
-						ui.addNotification(null, E('p', {}, [_t('Informe o usuário da sua conexão de fibra PPPoE (WAN 1).')]), 'warning');
-						return false;
-					}
-					const mIp = wan1ModemIp.value.trim();
-					if(mIp && !isValidIpv4(mIp)){
-						ui.addNotification(null, E('p', {}, [_t('O IP do Modem / ONU da WAN 1 é inválido (ex: 192.168.1.1).')]), 'warning');
-						return false;
-					}
-					const mMac = wan1Macaddr.value.trim();
-					if(mMac && !isValidMac(mMac)){
-						ui.addNotification(null, E('p', {}, [_t('O MAC clonado da WAN 1 é inválido (formato: AA:BB:CC:DD:EE:FF).')]), 'warning');
-						return false;
-					}
+				if(wan1Proto.value === 'pppoe' && !wan1Username.value.trim()){
+					ui.addNotification(null, E('p', {}, [_t('Informe o usuário da sua conexão de fibra PPPoE (WAN 1).')]), 'warning');
+					return false;
 				}
-				if(wan2Enabled.checked && wan2Proto.value === 'pppoe'){
-					if(!wan2Username.value.trim()){
+				const mIp = wan1ModemIp.value.trim();
+				if(mIp && !isValidIpv4(mIp)){
+					ui.addNotification(null, E('p', {}, [_t('O IP do Modem / ONU da WAN 1 é inválido (ex: 192.168.100.1).')]), 'warning');
+					return false;
+				}
+				const mMac = wan1Macaddr.value.trim();
+				if(mMac && !isValidMac(mMac)){
+					ui.addNotification(null, E('p', {}, [_t('O MAC clonado da WAN 1 é inválido (formato: AA:BB:CC:DD:EE:FF).')]), 'warning');
+					return false;
+				}
+				if(wan2Enabled.checked){
+					if(wan2Proto.value === 'pppoe' && !wan2Username.value.trim()){
 						ui.addNotification(null, E('p', {}, [_t('Informe o usuário da conexão PPPoE da WAN 2.')]), 'warning');
 						return false;
 					}
 					const mIp2 = wan2ModemIp.value.trim();
 					if(mIp2 && !isValidIpv4(mIp2)){
-						ui.addNotification(null, E('p', {}, [_t('O IP do Modem / ONU da WAN 2 é inválido (ex: 192.168.2.1).')]), 'warning');
+						ui.addNotification(null, E('p', {}, [_t('O IP do Modem / ONU da WAN 2 é inválido (ex: 192.168.100.1).')]), 'warning');
 						return false;
 					}
 					const mMac2 = wan2Macaddr.value.trim();
@@ -22910,36 +26004,46 @@ const ezsetupMethods = {
 						return false;
 					}
 				}
-				if(wifiMode.value === 'split'){
-					if(!mainSsid2g.value.trim() || !mainSsid5g.value.trim()){
-						ui.addNotification(null, E('p', {}, [_t('Os nomes das redes Wi-Fi 2,4 GHz e 5 GHz não podem ficar em branco.')]), 'warning');
-						return false;
+				if(hasWifiRadios){
+					if(wifiMode.value === 'split'){
+						if(!mainSsid2g.value.trim() || !mainSsid5g.value.trim()){
+							ui.addNotification(null, E('p', {}, [_t('Os nomes das redes Wi-Fi 2,4 GHz e 5 GHz não podem ficar em branco.')]), 'warning');
+							return false;
+						}
+						const mk2 = mainKey2gWrap.getValue();
+						if(mk2 && mk2.length < 8){
+							ui.addNotification(null, E('p', {}, [_t('A senha do Wi-Fi 2,4 GHz deve ter no mínimo 8 caracteres.')]), 'warning');
+							return false;
+						}
+						const mk5 = mainKey5gWrap.getValue();
+						if(mk5 && mk5.length < 8){
+							ui.addNotification(null, E('p', {}, [_t('A senha do Wi-Fi 5 GHz deve ter no mínimo 8 caracteres.')]), 'warning');
+							return false;
+						}
+					} else {
+						if(!mainSsid.value.trim()){
+							ui.addNotification(null, E('p', {}, [_t('O nome do Wi-Fi principal não pode ficar em branco.')]), 'warning');
+							return false;
+						}
+						const mk = mainKeyWrap.getValue();
+						if(mk && mk.length < 8){
+							ui.addNotification(null, E('p', {}, [_t('A senha do Wi-Fi principal deve ter no mínimo 8 caracteres.')]), 'warning');
+							return false;
+						}
 					}
-					const mk2 = mainKey2gWrap.getValue();
-					if(mk2 && mk2.length < 8){
-						ui.addNotification(null, E('p', {}, [_t('A senha do Wi-Fi 2,4 GHz deve ter no mínimo 8 caracteres.')]), 'warning');
-						return false;
-					}
-					const mk5 = mainKey5gWrap.getValue();
-					if(mk5 && mk5.length < 8){
-						ui.addNotification(null, E('p', {}, [_t('A senha do Wi-Fi 5 GHz deve ter no mínimo 8 caracteres.')]), 'warning');
-						return false;
-					}
-				} else {
-					if(!mainSsid.value.trim()){
-						ui.addNotification(null, E('p', {}, [_t('O nome do Wi-Fi principal não pode ficar em branco.')]), 'warning');
-						return false;
-					}
-					const mk = mainKeyWrap.getValue();
-					if(mk && mk.length < 8){
-						ui.addNotification(null, E('p', {}, [_t('A senha do Wi-Fi principal deve ter no mínimo 8 caracteres.')]), 'warning');
-						return false;
+					if(guestEnabled.checked){
+						const gk = guestKeyWrap.getValue().trim();
+						const effectiveGk = gk || String(saved.guest_key || '').trim();
+						if(!effectiveGk || effectiveGk.length < 8){
+							ui.addNotification(null, E('p', {}, [_t('A senha da rede visitante deve ter no mínimo 8 caracteres.')]), 'warning');
+							return false;
+						}
 					}
 				}
-				if(guestEnabled.checked){
-					const gk = guestKeyWrap.getValue();
-					if(gk && gk.length < 8){
-						ui.addNotification(null, E('p', {}, [_t('A senha da rede visitante deve ter no mínimo 8 caracteres.')]), 'warning');
+				if(sqmEnabled.checked && sqmStrategy.value === 'manual'){
+					const hasWan1Rate = (parseFloat(sqmWanDown.value) > 0) || (parseFloat(sqmWanUp.value) > 0);
+					if(!hasWan1Rate){
+						ui.addNotification(null, E('p', {}, [_t('Informe a velocidade de Download ou Upload da WAN1 para ativar o SQM, ou selecione "Medir depois pelo painel (adiado)".')]), 'warning');
 						return false;
 					}
 				}
@@ -22960,26 +26064,32 @@ const ezsetupMethods = {
 					'main_ssid_2g=' + mainSsid2g.value.trim(),
 					'main_ssid_5g=' + mainSsid5g.value.trim(),
 					'wan1_proto=' + wan1Proto.value,
+					'wan1_media=' + wan1Media.value,
+					'wan1_peeraddr=' + (wan1Proto.value === 'dslite' ? wan1Peeraddr.value.trim() : ''),
+					'wan1_tunlink=' + (wan1Proto.value === 'dslite' ? (wan1Tunlink.value.trim() || 'wan6') : ''),
 					'wan1_username=' + wan1Username.value.trim(),
 					'wan1_password=' + wan1PasswordWrap.getValue().trim(),
 					'wan1_ipaddr=' + wan1Ip.value.trim(),
 					'wan1_netmask=' + wan1Mask.value.trim(),
 					'wan1_gateway=' + wan1Gw.value.trim(),
 					'wan1_dns=' + wan1Dns.value.trim(),
-					'wan1_macaddr=' + (wan1Proto.value === 'pppoe' ? wan1Macaddr.value.trim() : ''),
-					'wan1_modem_ip=' + (wan1Proto.value === 'pppoe' ? wan1ModemIp.value.trim() : ''),
+					'wan1_macaddr=' + wan1Macaddr.value.trim(),
+					'wan1_modem_ip=' + wan1ModemIp.value.trim(),
 					'wan2_enabled=' + (wan2Enabled.checked ? '1' : '0'),
 					'wan2_port=' + wan2Port.value,
 					'wan_mode=' + wanMode.value,
 					'wan2_proto=' + wan2Proto.value,
+					'wan2_media=' + wan2Media.value,
+					'wan2_peeraddr=' + ((wan2Enabled.checked && wan2Proto.value === 'dslite') ? wan2Peeraddr.value.trim() : ''),
+					'wan2_tunlink=' + ((wan2Enabled.checked && wan2Proto.value === 'dslite') ? (wan2Tunlink.value.trim() || 'wan2_6') : ''),
 					'wan2_username=' + wan2Username.value.trim(),
 					'wan2_password=' + wan2PasswordWrap.getValue().trim(),
 					'wan2_ipaddr=' + wan2Ip.value.trim(),
 					'wan2_netmask=' + wan2Mask.value.trim(),
 					'wan2_gateway=' + wan2Gw.value.trim(),
 					'wan2_dns=' + wan2Dns.value.trim(),
-					'wan2_macaddr=' + ((wan2Enabled.checked && wan2Proto.value === 'pppoe') ? wan2Macaddr.value.trim() : ''),
-					'wan2_modem_ip=' + ((wan2Enabled.checked && wan2Proto.value === 'pppoe') ? wan2ModemIp.value.trim() : ''),
+					'wan2_macaddr=' + (wan2Enabled.checked ? wan2Macaddr.value.trim() : ''),
+					'wan2_modem_ip=' + (wan2Enabled.checked ? wan2ModemIp.value.trim() : ''),
 					'guest_enabled=' + (guestEnabled.checked ? '1' : '0'),
 					'guest_ssid=' + guestSsid.value,
 					'guest_limit_enabled=' + (guestLimitEnabled.checked ? '1' : '0'),
@@ -22989,10 +26099,10 @@ const ezsetupMethods = {
 					'admin_password=' + (adminToggle.checked ? adminPassWrap.getValue().trim() : ''),
 					'sqm_enabled=' + (sqmEnabled.checked ? '1' : '0'),
 					'sqm_strategy=' + sqmStrategy.value,
-					'sqm_wan_upload=' + mbpsToKbps(sqmWanUp.value),
-					'sqm_wan_download=' + mbpsToKbps(sqmWanDown.value),
-					'sqm_wan2_upload=' + mbpsToKbps(sqmWan2Up.value),
-					'sqm_wan2_download=' + mbpsToKbps(sqmWan2Down.value),
+					'sqm_wan_upload=' + (sqmEnabled.checked ? mbpsToKbps(sqmWanUp.value) : ''),
+					'sqm_wan_download=' + (sqmEnabled.checked ? mbpsToKbps(sqmWanDown.value) : ''),
+					'sqm_wan2_upload=' + (sqmEnabled.checked ? mbpsToKbps(sqmWan2Up.value) : ''),
+					'sqm_wan2_download=' + (sqmEnabled.checked ? mbpsToKbps(sqmWan2Down.value) : ''),
 					'dns_mode=' + dnsMode.value,
 					'dns_servers=' + dnsServers,
 					'disable_ipv6=' + (ipv6Select.value === 'disable' ? '1' : '0'),
@@ -23012,16 +26122,30 @@ const ezsetupMethods = {
 			const saveDraft = L.bind(function(){
 				if(!validateForm()) return Promise.reject(new Error(_t('Validação pendente')));
 				return fs.exec('/usr/sbin/equipe-dashboard-control', collect()).then(L.bind(function(r){
-					if(r.code) throw new Error(r.stderr || _t('Falha ao salvar o Ark - Setup'));
+					if(r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao salvar o Ark - Setup'));
 					try {
 						if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem('ark_caps');
 					} catch(e) {}
 					if (typeof window !== 'undefined') window._arkCapabilities = null;
 					if (this.capabilities) this.capabilities.language = language.value;
-					if (typeof loadDashboardLanguage === 'function' && language.value && language.value !== dashboardLanguage) {
-						loadDashboardLanguage(language.value);
+					if (typeof document !== 'undefined' && document.documentElement && language.value) {
+						document.documentElement.lang = (language.value === 'pt-br') ? 'pt-BR' : language.value;
 					}
-					ui.addNotification(null, E('p', {}, [_t('Rascunho do Ark - Setup salvo com sucesso.')]));
+					try {
+						if (typeof localStorage !== 'undefined' && language.value) localStorage.setItem('ark_lang', language.value);
+					} catch(e) {}
+					const langSync = (typeof loadDashboardLanguage === 'function' && language.value && language.value !== dashboardLanguage)
+						? Promise.resolve(loadDashboardLanguage(language.value))
+						: Promise.resolve();
+					return langSync.then(L.bind(function() {
+						if (typeof translateTree === 'function' && typeof document !== 'undefined' && document.body && typeof dashboardLanguage !== 'undefined' && dashboardLanguage !== 'pt-br') {
+							translateTree(document.body);
+						}
+						if (typeof this.update === 'function' && this.currentData) {
+							try { this.update(this.currentData); } catch(e) {}
+						}
+						ui.addNotification(null, E('p', {}, [_t('Rascunho do Ark - Setup salvo com sucesso.')]));
+					}, this));
 				}, this)).catch(function(e){
 					if(!reloadAfterExpectedDisconnect(e, _t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'), 4200)) {
 						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
@@ -23059,7 +26183,7 @@ const ezsetupMethods = {
 								applyBtn.disabled = true;
 								applyBtn.textContent = _t('Aplicando…');
 								return fs.exec('/usr/sbin/equipe-dashboard-control', ['ez-setup-apply']).then(function(r){
-									if(r.code) throw new Error(r.stderr || _t('Falha ao aplicar o Ark - Setup'));
+									if(r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao aplicar o Ark - Setup'));
 									try {
 										if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem('ark_caps');
 									} catch(e) {}
@@ -23105,7 +26229,7 @@ const ezsetupMethods = {
 							' ',
 							E('button', { class: 'btn cbi-button cbi-button-positive', 'click': L.bind(function(){
 								return fs.exec('/usr/sbin/equipe-dashboard-control', ['ez-setup-install-modules']).then(L.bind(function(r){
-									if(r.code) throw new Error(r.stderr || _t('Falha ao iniciar instalação'));
+									if(r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao iniciar instalação'));
 									const state = String(r.stdout || '').trim();
 									if(state === 'installed'){
 										ui.hideModal();
@@ -23130,7 +26254,8 @@ const ezsetupMethods = {
 			}, this);
 
 			const reset = L.bind(function(){
-				return fs.exec('/usr/sbin/equipe-dashboard-control', ['ez-setup-reset']).then(function(){
+				return fs.exec('/usr/sbin/equipe-dashboard-control', ['ez-setup-reset']).then(function(r){
+					if(r && r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao apagar o rascunho do Ark - Setup'));
 					ui.hideModal();
 					ui.addNotification(null, E('p', {}, [_t('Rascunho do Ark - Setup apagado.')]));
 				}).catch(function(e){
@@ -23163,10 +26288,13 @@ const ezsetupMethods = {
 						])
 					]),
 					E('div', { class: 'ex-ez-grid' }, [
-						this.ezField(_t('Tipo de Conexão (WAN1)'), wan1Proto, _t('Escolha como o cabo do modem ou fibra chega ao roteador.'))
+						this.ezField(_t('Protocolo (WAN1)'), wan1Proto, _t('Escolha como o cabo do modem ou fibra chega ao roteador.')),
+						this.ezField(_t('Tipo de Internet'), wan1Media, wan1MediaSummary)
 					]),
 					pppoeBox,
 					staticBox,
+					dsliteBox,
+					wan1ExtraBox,
 					E('hr', { style: 'margin: 16px 0; border: none; border-top: 1px solid rgba(127,127,127,0.15);' }),
 					E('div', { style: 'display:flex; align-items:center; gap:8px;' }, [
 						wan2Enabled,
@@ -23174,22 +26302,22 @@ const ezsetupMethods = {
 					]),
 					wan2Box
 				]),
-				E('section', { class: 'ex-ez-section' }, [
+				hasWifiRadios ? E('section', { class: 'ex-ez-section' }, [
 					E('h3', {}, [_t('3. Wi‑Fi principal')]),
 					E('div', { class: 'ex-ez-grid', style: 'margin-bottom: 12px;' }, [
 						this.ezField(_t('Modo de Frequência Wi-Fi'), wifiMode, _t('Unificado usa Band Steering automático; Separado permite nomes e senhas distintos para 2,4 GHz e 5 GHz.'))
 					]),
 					unifiedWifiBox,
 					splitWifiBox
-				]),
-				E('section', { class: 'ex-ez-section' }, [
+				]) : '',
+				hasWifiRadios ? E('section', { class: 'ex-ez-section' }, [
 					E('div', { style: 'display:flex; align-items:center; gap:8px; margin-bottom: 6px;' }, [
 						guestEnabled,
 						E('h3', { style: 'margin:0 !important;' }, [_t('4. Habilitar rede de visitantes')])
 					]),
 					E('p', { class: 'ex-muted', style: 'margin:0 0 6px 0; font-size:0.82rem;' }, [_t('Cria uma rede isolada para visitas, sem acesso aos computadores e arquivos da sua rede interna.')]),
 					guestBox
-				]),
+				]) : '',
 				E('section', { class: 'ex-ez-section' }, [
 					E('div', { style: 'display:flex; align-items:center; gap:8px; margin-bottom: 6px;' }, [
 						adminToggle,
@@ -23208,9 +26336,12 @@ const ezsetupMethods = {
 					customDnsBox
 				]),
 				E('section', { class: 'ex-ez-section' }, [
-					E('div', { style: 'display:flex; align-items:center; gap:8px; margin-bottom: 6px;' }, [
-						sqmEnabled,
-						E('h3', { style: 'margin:0 !important;' }, [_t('7. Anti-Lag para Jogos (SQM CAKE)')])
+					E('div', { style: 'display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom: 6px;' }, [
+						E('div', { style: 'display:flex; align-items:center; gap:8px;' }, [
+							sqmEnabled,
+							E('h3', { style: 'margin:0 !important;' }, [_t('7. Anti-Lag para Jogos (SQM CAKE)')])
+						]),
+						sqmStatusPill
 					]),
 					E('p', { class: 'ex-muted', style: 'margin:0 0 6px 0; font-size:0.82rem;' }, [_t('Gerenciamento inteligente de fila de pacotes para manter ping estável mesmo com downloads pesados na casa.')]),
 					sqmBox
@@ -23240,7 +26371,7 @@ const ezsetupMethods = {
 	},
 	showArkCleanup: function(){
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['cleanup-status']).then(L.bind(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao analisar otimização'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao analisar otimização'));
 			let data={items:[]};try{data=JSON.parse(r.stdout||'{}');}catch(e){}
 			const total=data.overlay_total_kb||0, avail=data.overlay_avail_kb||0, used=total?Math.max(0,Math.round((total-avail)*100/total)):0;
 			const boxes={};
@@ -23263,7 +26394,7 @@ const ezsetupMethods = {
 					E('p',{},[_t('Selecionados: %s').replace('%s', selected.join(', '))]),
 					E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-negative','click':L.bind(function(){
 						return fs.exec('/usr/sbin/equipe-dashboard-control',['cleanup-apply'].concat(selected)).then(function(res){
-							if(res.code)throw new Error(res.stderr||_t('Falha ao aplicar otimização'));
+							if(res.code)throw new Error(res.stderr?_t(res.stderr):_t('Falha ao aplicar otimização'));
 							ui.hideModal();
 							const m=String(res.stdout||'').match(/Backup:\s*(\S+)/);
 							ui.addNotification(null,E('p',{},[_t('Otimização aplicada. Backup: %s').replace('%s', m?m[1]:_t('gerado em /tmp'))]));
@@ -23311,7 +26442,7 @@ const doctorPerfMethods = {
 			finalButton.disabled = true;
 			finalButton.textContent = _t('Ativando ZRAM…');
 			return fs.exec('/usr/sbin/equipe-dashboard-control', ['zram-toggle', '1']).then(function(r) {
-				if (r.code) throw new Error(r.stderr || _t('Falha ao ativar ZRAM'));
+				if (!r || r.code !== 0) throw new Error((r && r.stderr && r.stderr.trim()) ? _t(r.stderr.trim()) : _t('Falha ao ativar ZRAM'));
 				ui.hideModal();
 				ui.addNotification(null, E('p', {}, [_t('Compressão de memória (ZRAM) ativada em modo forçado pelo usuário.')]));
 				window.setTimeout(function() { window.location.reload(); }, 900);
@@ -23349,7 +26480,7 @@ const doctorPerfMethods = {
 			confirmBtn.disabled = true;
 			confirmBtn.textContent = _t('Ativando ZRAM protegido…');
 			return fs.exec('/usr/sbin/equipe-dashboard-control', ['zram-toggle', '1']).then(function(r) {
-				if (r.code) throw new Error(r.stderr || _t('Falha ao ativar ZRAM'));
+				if (!r || r.code !== 0) throw new Error((r && r.stderr && r.stderr.trim()) ? _t(r.stderr.trim()) : _t('Falha ao ativar ZRAM'));
 				ui.hideModal();
 				ui.addNotification(null, E('p', {}, [_t('Compressão ZRAM ativada em modo protegido (swappiness=15, máx 32 MB).')]));
 				window.setTimeout(function() { window.location.reload(); }, 900);
@@ -23567,7 +26698,7 @@ const doctorPerfMethods = {
 					benchmarkResultsBox.style.display = 'block';
 					benchmarkResultsBox.textContent = _t('Medindo tempo real de resolução DNS (Cloudflare, Google, Quad9, ControlD, AdGuard e ISP)…');
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['dns-turbo-benchmark']).then(function(res) {
-						if (res.code) throw new Error(res.stderr || _t('Falha ao executar benchmark DNS'));
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao executar benchmark DNS'));
 						let data = {};
 						try { data = JSON.parse(res.stdout || '{}'); } catch(e) { data = {}; }
 						const list = Array.isArray(data.results) ? data.results : [];
@@ -23591,7 +26722,7 @@ const doctorPerfMethods = {
 							? _t('🏆 Top 2 aplicados (%s) — %s').replace('%s', rec.join(' + ')).replace('%s', summary)
 							: _t('Nenhum servidor respondeu ao teste DNS. %s').replace('%s', summary);
 					}).catch(function(e) {
-						benchmarkResultsBox.textContent = _t('Erro no benchmark DNS: %s').replace('%s', e.message);
+						benchmarkResultsBox.textContent = _t('Erro no benchmark DNS: %s').replace('%s', _t(e.message));
 					}).finally(function() {
 						btn.disabled = false;
 						btn.textContent = _t('🚀 Auto-Escolher Melhor DNS');
@@ -23680,7 +26811,12 @@ const doctorPerfMethods = {
 					? (status.doh_installed ? _t('Ativando Dual-DoH…') : _t('Instalando e ativando Dual-DoH…'))
 					: _t('Desativando Dual-DoH…');
 				return fs.exec('/usr/sbin/equipe-dashboard-control', ['dns-turbo-doh', enableVal]).then(function(r) {
-					if (r.code) throw new Error(r.stderr || _t('Falha ao alternar Dual-DoH'));
+					if (!r || r.code !== 0) throw new Error((r && r.stderr && r.stderr.trim()) ? _t(r.stderr.trim()) : _t('Falha ao alternar Dual-DoH'));
+					let resData = null;
+					try { resData = JSON.parse(r.stdout || '{}'); } catch(e) {}
+					if (enableVal === '1' && resData && resData.doh_active === false) {
+						throw new Error(_t('O serviço https-dns-proxy não ficou ativo nas portas 5053/5054. DoH mantido desativado para proteger a navegação.'));
+					}
 					ui.addNotification(null, E('p', {}, [
 						enableVal === '1'
 							? _t('🔒 Transporte Criptografado Dual-DoH (127.0.0.1:5053 & :5054) instalado e ativado com sucesso!')
@@ -23689,11 +26825,12 @@ const doctorPerfMethods = {
 					return self.openDnsTurboModal();
 				}).catch(function(e) {
 					btn.disabled = false;
-					btn.textContent = enableVal === '1' ? _t('🔒 Instalar e Ativar Dual-DoH') : _t('Desativar DoH');
+					btn.textContent = enableVal === '1' ? (status.doh_installed ? _t('🔒 Ativar Dual-DoH Agora') : _t('🔒 Instalar e Ativar Dual-DoH')) : _t('Desativar DoH');
 					ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 				});
 			};
 
+			const canToggleDoh = !hasDnsBlocker || /cloud/i.test(blockerName);
 			const dohBanner = status.doh_active ? E('div', {
 				class: 'alert-message success',
 				style: 'margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border-radius: 8px; line-height: 1.45;'
@@ -23710,7 +26847,7 @@ const doctorPerfMethods = {
 					style: 'flex: 0 0 auto; white-space: nowrap;',
 					click: function(ev) { return toggleDohAction('0', ev); }
 				}, [_t('Desativar DoH')])
-			]) : (!hasDnsBlocker ? E('div', {
+			]) : (canToggleDoh ? E('div', {
 				class: 'alert-message info',
 				style: 'margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 8px; line-height: 1.45;'
 			}, [
@@ -23799,7 +26936,7 @@ const doctorPerfMethods = {
 							const selectedCache = cacheSelect.value === 'custom' ? (parseInt(customCacheInput.value, 10) || 150) : (parseInt(cacheSelect.value, 10) || 10000);
 							const args = ['dns-turbo-save', alls, s1, s2, '', '', '0', String(selectedCache)];
 							return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
-								if (r.code) throw new Error(r.stderr || _t('Falha ao salvar DNS'));
+								if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao salvar DNS'));
 								ui.hideModal();
 								ui.addNotification(null, E('p', {}, [_t('Configurações de DNS Turbo salvas e aplicadas com sucesso!')]));
 								return self.fetchData().then(L.bind(self.update, self));
@@ -23826,31 +26963,39 @@ const doctorPerfMethods = {
 			let status = { conntrack_max: 131072, conntrack_count: 0, dns_forward_max: 2000, cachesize: 10000, dhcp_leasetime: '2h', mem_total_mb: 1024 };
 			try { status = JSON.parse(r.stdout || '{}'); } catch(e){}
 
-			const ctInput = E('input', { class: 'cbi-input-text', type: 'number', value: status.conntrack_max || 131072, min: 16384, max: 524288, step: 4096, style: 'width: 100%; box-sizing: border-box;' });
-			const fwdInput = E('input', { class: 'cbi-input-text', type: 'number', value: status.dns_forward_max || 2000, min: 150, max: 10000, step: 100, style: 'width: 100%; box-sizing: border-box;' });
-
 			const capMemMb = Number(status.mem_total_mb || 0);
+			const isLow128 = capMemMb > 0 && capMemMb <= 192;
+			const isMid256 = capMemMb > 192 && capMemMb <= 384;
+			const maxCtCap = isLow128 ? 32768 : (isMid256 ? 65536 : 262144);
+			const maxCacheCap = isLow128 ? 1500 : (isMid256 ? 5000 : 20000);
+			const defaultCt = isLow128 ? 16384 : (isMid256 ? 32768 : 131072);
+			const ramClassLabel = capMemMb >= 700 ? _t('CLASSE 1 GB') : (capMemMb >= 380 ? _t('CLASSE 512 MB') : (capMemMb > 192 ? _t('CLASSE 256 MB') : _t('CLASSE 128 MB')));
+
+			const ctInput = E('input', { class: 'cbi-input-text', type: 'number', value: Math.min(Number(status.conntrack_max || defaultCt), maxCtCap), min: 4096, max: maxCtCap, step: 4096, style: 'width: 100%; box-sizing: border-box;' });
+			const fwdInput = E('input', { class: 'cbi-input-text', type: 'number', value: status.dns_forward_max || (isLow128 ? 500 : 2000), min: 150, max: 10000, step: 100, style: 'width: 100%; box-sizing: border-box;' });
+
 			let capRecCache = 10000;
-			if (capMemMb > 0 && capMemMb < 200) capRecCache = 1000;
-			else if (capMemMb >= 200 && capMemMb < 400) capRecCache = 2500;
-			else if (capMemMb >= 400 && capMemMb < 700) capRecCache = 5000;
+			if (isLow128) capRecCache = 1000;
+			else if (isMid256) capRecCache = 2500;
+			else if (capMemMb >= 385 && capMemMb < 700) capRecCache = 5000;
 			else capRecCache = 10000;
 
-			const capCurCache = Number(status.cachesize || 10000);
-			const capPresets = [10000, 5000, 2500, 1000, 150];
+			const capCurCache = Math.min(Number(status.cachesize || capRecCache), maxCacheCap);
+			const capPresets = [10000, 5000, 2500, 1000, 150].filter(function(v) { return v <= maxCacheCap; });
 			const capIsKnown = capPresets.indexOf(capCurCache) !== -1;
+
+			const capCacheOptions = [];
+			if (maxCacheCap >= 10000) capCacheOptions.push(E('option', { value: '10000' }, [_t('🚀 10.000 domínios (~1,5 MB RAM)') + (capRecCache === 10000 ? ' ' + _t('⭐ (Recomendado)') : '')]));
+			if (maxCacheCap >= 5000) capCacheOptions.push(E('option', { value: '5000' }, [_t('⚡ 5.000 domínios (~800 KB RAM)') + (capRecCache === 5000 ? ' ' + _t('⭐ (Recomendado)') : '')]));
+			if (maxCacheCap >= 2500) capCacheOptions.push(E('option', { value: '2500' }, [_t('🔹 2.500 domínios (~400 KB RAM)') + (capRecCache === 2500 ? ' ' + _t('⭐ (Recomendado)') : '')]));
+			if (maxCacheCap >= 1000) capCacheOptions.push(E('option', { value: '1000' }, [_t('🔸 1.000 domínios (~160 KB RAM)') + (capRecCache === 1000 ? ' ' + _t('⭐ (Recomendado)') : '')]));
+			capCacheOptions.push(E('option', { value: '150' }, [_t('🐢 150 domínios (Padrão OpenWrt)') + (capRecCache === 150 ? ' ' + _t('⭐ (Recomendado)') : '')]));
+			capCacheOptions.push(E('option', { value: 'custom' }, [_t('✏️ Personalizado (Digitar valor)')]));
 
 			const capCacheSelect = E('select', {
 				class: 'cbi-input-select',
 				style: 'width: 100%; box-sizing: border-box; font-size: 0.88rem; padding: 6px 10px; font-weight: 550;'
-			}, [
-				E('option', { value: '10000' }, [_t('🚀 10.000 domínios (~1,5 MB RAM)') + (capRecCache === 10000 ? ' ' + _t('⭐ (Recomendado)') : '')]),
-				E('option', { value: '5000' }, [_t('⚡ 5.000 domínios (~800 KB RAM)') + (capRecCache === 5000 ? ' ' + _t('⭐ (Recomendado)') : '')]),
-				E('option', { value: '2500' }, [_t('🔹 2.500 domínios (~400 KB RAM)') + (capRecCache === 2500 ? ' ' + _t('⭐ (Recomendado)') : '')]),
-				E('option', { value: '1000' }, [_t('🔸 1.000 domínios (~160 KB RAM)') + (capRecCache === 1000 ? ' ' + _t('⭐ (Recomendado)') : '')]),
-				E('option', { value: '150' }, [_t('🐢 150 domínios (Padrão OpenWrt)') + (capRecCache === 150 ? ' ' + _t('⭐ (Recomendado)') : '')]),
-				E('option', { value: 'custom' }, [_t('✏️ Personalizado (Digitar valor)')])
-			]);
+			}, capCacheOptions);
 
 			if (capIsKnown) {
 				capCacheSelect.value = String(capCurCache);
@@ -23863,8 +27008,8 @@ const doctorPerfMethods = {
 				type: 'number',
 				value: capCurCache,
 				min: 150,
-				max: 50000,
-				step: 500,
+				max: maxCacheCap,
+				step: 100,
 				style: 'width: 100%; box-sizing: border-box;' + (capIsKnown ? ' display: none;' : ' margin-top: 6px;')
 			});
 
@@ -23907,26 +27052,44 @@ const doctorPerfMethods = {
 				if (timeout) timeoutSelect.value = timeout;
 			};
 
-			const presetBtns = [
-				E('button', {
+			const presetBtns = [];
+			if (isLow128) {
+				presetBtns.push(E('button', {
 					type: 'button',
 					class: 'ex-priority-option-btn',
 					style: 'padding: 9px 10px; font-size: 0.82rem; font-weight: 600; text-align: center; white-space: normal; height: auto; min-height: 42px; display: flex; align-items: center; justify-content: center;',
-					click: function(){ applyPreset(131072, 2000, 10000, '2h', '3600'); }
-				}, [_t('🏢 Alta Densidade (250+ disp / 512MB-1GB)')]),
-				E('button', {
+					click: function(){ applyPreset(16384, 500, 1000, '12h', '432000'); }
+				}, [_t('🏠 Compacto Seguro (128 MB RAM)')]));
+				presetBtns.push(E('button', {
 					type: 'button',
 					class: 'ex-priority-option-btn',
 					style: 'padding: 9px 10px; font-size: 0.82rem; font-weight: 600; text-align: center; white-space: normal; height: auto; min-height: 42px; display: flex; align-items: center; justify-content: center;',
-					click: function(){ applyPreset(262144, 3000, 20000, '1h', '1800'); }
-				}, [_t('🚀 Extremo / Eventos (500+ disp / 1GB RAM)')]),
-				E('button', {
+					click: function(){ applyPreset(32768, 800, 1500, '2h', '3600'); }
+				}, [_t('⚡ Teto Seguro 128 MB (32.768 conexões)')]));
+			} else {
+				if (maxCtCap >= 131072) {
+					presetBtns.push(E('button', {
+						type: 'button',
+						class: 'ex-priority-option-btn',
+						style: 'padding: 9px 10px; font-size: 0.82rem; font-weight: 600; text-align: center; white-space: normal; height: auto; min-height: 42px; display: flex; align-items: center; justify-content: center;',
+						click: function(){ applyPreset(131072, 2000, 10000, '2h', '3600'); }
+					}, [_t('🏢 Alta Densidade (250+ disp / 512MB-1GB)')]));
+				}
+				if (maxCtCap >= 262144) {
+					presetBtns.push(E('button', {
+						type: 'button',
+						class: 'ex-priority-option-btn',
+						style: 'padding: 9px 10px; font-size: 0.82rem; font-weight: 600; text-align: center; white-space: normal; height: auto; min-height: 42px; display: flex; align-items: center; justify-content: center;',
+						click: function(){ applyPreset(262144, 3000, 20000, '1h', '1800'); }
+					}, [_t('🚀 Extremo / Eventos (500+ disp / 1GB RAM)')]));
+				}
+				presetBtns.push(E('button', {
 					type: 'button',
 					class: 'ex-priority-option-btn',
 					style: 'padding: 9px 10px; font-size: 0.82rem; font-weight: 600; text-align: center; white-space: normal; height: auto; min-height: 42px; display: flex; align-items: center; justify-content: center;',
-					click: function(){ applyPreset(65536, 1000, 5000, '12h', '432000'); }
-				}, [_t('🏠 Residencial (até 50 disp / 256MB-512MB)')])
-			];
+					click: function(){ applyPreset(Math.min(65536, maxCtCap), 1000, Math.min(5000, maxCacheCap), '12h', '432000'); }
+				}, [_t('🏠 Residencial (até 50 disp / 256MB-512MB)')]));
+			}
 
 			const content = [
 				E('div', { class: 'ex-device-config-block', style: 'background: rgba(59,130,246,0.06); border: 1px solid rgba(59,130,246,0.25); border-radius: 8px; padding: 12px; margin-bottom: 12px;' }, [
@@ -23939,7 +27102,7 @@ const doctorPerfMethods = {
 								' / ' + (status.conntrack_max || 131072)
 							])
 						]),
-						E('span', { class: 'ex-perf-badge badge-green' }, [(status.mem_total_mb >= 700 ? _t('CLASSE 1 GB') : (status.mem_total_mb >= 380 ? _t('CLASSE 512 MB') : _t('CLASSE 256 MB')))])
+						E('span', { class: 'ex-perf-badge badge-green' }, [ramClassLabel])
 					])
 				]),
 
@@ -24001,22 +27164,35 @@ const doctorPerfMethods = {
 						class: 'btn cbi-button cbi-button-positive',
 						click: function(ev) {
 							const btn = ev.currentTarget;
+							const ctNum = parseInt(ctInput.value.trim(), 10) || defaultCt;
+							const fwdNum = parseInt(fwdInput.value.trim(), 10) || 2000;
+							const rawCache = capCacheSelect.value === 'custom' ? (parseInt(cacheInput.value.trim(), 10) || 150) : parseInt(capCacheSelect.value, 10);
+							const leaseVal = (leaseSelect.value || '2h').trim();
+							if (!/^([1-9][0-9]*[mhd]|infinite)$/.test(leaseVal)) {
+								ui.addNotification(null, E('p', {}, [_t('Tempo de concessão DHCP inválido.')]), 'danger');
+								return;
+							}
+							if (ctNum > maxCtCap || rawCache > maxCacheCap) {
+								ui.addNotification(null, E('p', {}, [_t('Os valores excedem o teto seguro de RAM para este hardware (máx. Conntrack: %s, máx. Cache DNS: %s).').replace('%s', maxCtCap).replace('%s', maxCacheCap)]), 'warning');
+								ctInput.value = String(Math.min(ctNum, maxCtCap));
+								cacheInput.value = String(Math.min(rawCache, maxCacheCap));
+								return;
+							}
 							btn.disabled = true;
 							btn.textContent = _t('Aplicando…');
-							const ctVal = ctInput.value.trim() || '131072';
-							const fwdVal = fwdInput.value.trim() || '2000';
-							const cacheVal = capCacheSelect.value === 'custom' ? (cacheInput.value.trim() || '150') : capCacheSelect.value;
-							const leaseVal = leaseSelect.value || '2h';
+							const ctVal = String(Math.max(4096, Math.min(ctNum, maxCtCap)));
+							const fwdVal = String(Math.max(150, Math.min(fwdNum, 10000)));
+							const cacheVal = String(Math.max(150, Math.min(rawCache, maxCacheCap)));
 							const timeoutVal = timeoutSelect.value || '432000';
 							const args = ['network-capacity-save', ctVal, fwdVal, cacheVal, leaseVal, timeoutVal];
 							return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
-								if (r.code) throw new Error(r.stderr || _t('Falha ao salvar limites'));
+								if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao salvar limites'));
 								ui.hideModal();
 								ui.addNotification(null, E('p', {}, [_t('Limites de capacidade aplicados e persistidos com sucesso!')]));
 								return self.fetchData().then(L.bind(self.update, self));
 							}).catch(function(e) {
 								btn.disabled = false;
-								btn.textContent = _t('Salvar configurações');
+								btn.textContent = _t('Salvar Limites');
 								ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 							});
 						}
@@ -24024,7 +27200,7 @@ const doctorPerfMethods = {
 				])
 			];
 
-			ui.showModal(_t('🌐 Dimensionamento de Rede & Conexões (512MB / 1GB)'), content);
+			ui.showModal(_t('🌐 Dimensionamento de Rede & Conexões (%s)').replace('%s', ramClassLabel), content);
 		}).catch(function(e) {
 			ui.showModal(_t('Dimensionamento de Rede'), [ E('p', { class: 'alert-message warning' }, [ e.message ]), E('div', { class: 'right' }, [ E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')]) ]) ]);
 		});
@@ -24057,20 +27233,21 @@ const doctorPerfMethods = {
 		const conntrackMax = this.perfState.conntrack_max || 16384;
 		const conntrackPercent = conntrackMax > 0 ? Math.min(100, Math.round((conntrackCount / conntrackMax) * 100)) : 0;
 
+		const isBridgeAp = isSatelliteOrAp(data || this.currentData || this.capabilities) || (typeof isHubMode === 'function' && isHubMode(data || this.currentData || this.capabilities));
+
 		const countActive = function() {
 			let c = 0;
-			if (self.perfState.conntrack_recycle) c++;
+			if (!isBridgeAp && self.perfState.conntrack_recycle) c++;
 			if (self.perfState.ram_autopurge) c++;
-			if (self.perfState.ram_trim_interval && self.perfState.ram_trim_interval !== '0') c++;
-			if (hasSpeedify && !self.perfState.speedify_encryption) c++;
-			if (hasSpeedify && self.perfState.speedify_log_cap) c++;
-			if (self.perfState.nlbwmon_lite) c++;
+			if (!isBridgeAp && hasSpeedify && !self.perfState.speedify_encryption) c++;
+			if (!isBridgeAp && hasSpeedify && self.perfState.speedify_log_cap) c++;
+			if (!isBridgeAp && self.perfState.nlbwmon_lite) c++;
 			const isNativeIrq = !!irqbalance.native_hw || (!irqbalance.installable && irqbalance.reason && /nativamente|desnecess[aá]rio|natively|unnecessary|innecesario/i.test(irqbalance.reason));
 			if ((cpuCores > 1 && irqbalance.installed && irqbalance.active) || isNativeIrq) c++;
-			if (self.perfState.dns_allservers) c++;
+			if (!isBridgeAp && self.perfState.dns_allservers) c++;
 			if (self.perfState.igmp_snooping) c++;
 			if (zramFeat.installed && zramFeat.active) c++;
-			if (upnpFeat.installed && upnpFeat.active) c++;
+			if (!isBridgeAp && upnpFeat.installed && upnpFeat.active) c++;
 			return c;
 		};
 
@@ -24181,13 +27358,13 @@ const doctorPerfMethods = {
 				self.perfState.nlbwmon_lite ? '1' : '0',
 				self.perfState.dns_allservers ? '1' : '0',
 				'0',
-				self.perfState.ram_trim_interval || '0',
+				'0',
 				self.perfState.igmp_snooping ? '1' : '0'
 			];
 			console.log('[PERF_SAVE] Iniciando:', key, '=', val, 'args:', args);
 			return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
 				console.log('[PERF_SAVE] Resposta r:', r);
-				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao salvar ajustes de desempenho'));
+				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao salvar ajustes de desempenho'));
 				ui.addNotification(null, E('p', {}, [_t('Ajuste de desempenho aplicado!')]));
 			}).catch(function(e) {
 				console.error('[PERF_SAVE] Erro no salvamento:', e);
@@ -24288,7 +27465,7 @@ const doctorPerfMethods = {
 					style: 'padding: 6px 12px; font-weight: 700;',
 					click: function() {
 						fs.exec('/usr/sbin/equipe-dashboard-control', ['irqbalance-toggle', '0']).then(function(r) {
-							if (r.code) throw new Error(r.stderr || _t('Falha ao desativar IRQ Balance'));
+							if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao desativar IRQ Balance'));
 							self.triggerImmediateRefresh(_t('IRQ Balance desativado. Modo nativo por hardware restaurado!'), 'info', false);
 						}).catch(function(e) {
 							ui.addNotification(null, E('p', {}, [e.message]), 'danger');
@@ -24315,7 +27492,7 @@ const doctorPerfMethods = {
 					const desired = !!input.checked;
 					irqStatePill.textContent = desired ? _t('LIGADA') : _t('DESLIGADA');
 					fs.exec('/usr/sbin/equipe-dashboard-control', ['irqbalance-toggle', desired ? '1' : '0']).then(function(r) {
-						if (r.code) throw new Error(r.stderr || _t('Falha ao alterar IRQ Balance'));
+						if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar IRQ Balance'));
 						self.triggerImmediateRefresh(desired ? _t('IRQ Balance ativado com sucesso!') : _t('IRQ Balance desativado com sucesso!'), 'info', false);
 					}).catch(function(e) {
 						input.checked = !desired;
@@ -24438,13 +27615,16 @@ const doctorPerfMethods = {
 						input.checked = false;
 						return self.showLowEndMipsZramConfirmModal(zramFeat);
 					}
+					input.disabled = true;
 					zramStatePill.textContent = desired ? (zramFeat.zram_size_mb ? (zramFeat.zram_size_mb + ' MB') : _t('LIGADA')) : _t('DESLIGADA');
 					fs.exec('/usr/sbin/equipe-dashboard-control', ['zram-toggle', desired ? '1' : '0']).then(function(r) {
-						if (r.code) throw new Error(r.stderr || _t('Falha ao alterar ZRAM'));
+						input.disabled = false;
+						if (!r || r.code !== 0) throw new Error((r && r.stderr && r.stderr.trim()) ? _t(r.stderr.trim()) : _t('Falha ao alterar ZRAM'));
 						zramFeat.active = desired;
 						updateBadges();
 						self.triggerImmediateRefresh(desired ? _t('Compressão de memória (ZRAM) ativada com sucesso!') : _t('Compressão de memória (ZRAM) desativada com sucesso.'), 'info', false);
 					}).catch(function(e) {
+						input.disabled = false;
 						input.checked = !desired;
 						zramStatePill.textContent = !desired ? (zramFeat.zram_size_mb ? (zramFeat.zram_size_mb + ' MB') : _t('LIGADA')) : _t('DESLIGADA');
 						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
@@ -24489,7 +27669,7 @@ const doctorPerfMethods = {
 		}
 
 		let upnpRow = null;
-		if (upnpFeat.installed || upnpFeat.installable) {
+		if (!isBridgeAp && (upnpFeat.installed || upnpFeat.installable)) {
 			const upnpStatePill = E('strong', {
 				class: 'ex-device-switch-state',
 				style: 'margin-right: 12px;'
@@ -24503,7 +27683,7 @@ const doctorPerfMethods = {
 					const desired = !!input.checked;
 					upnpStatePill.textContent = desired ? _t('LIGADA') : _t('DESLIGADA');
 					fs.exec('/usr/sbin/equipe-dashboard-control', ['upnp-toggle', desired ? '1' : '0']).then(function(r) {
-						if (r.code) throw new Error(r.stderr || _t('Falha ao alterar UPnP'));
+						if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar UPnP'));
 						upnpFeat.active = desired;
 						updateBadges();
 						self.triggerImmediateRefresh(desired ? _t('UPnP ativado. Atenção: portas podem ser abertas na WAN sem autenticação.') : _t('UPnP desativado com sucesso (modo seguro).'), 'info', false);
@@ -24558,7 +27738,7 @@ const doctorPerfMethods = {
 		}
 
 		const rows = [
-			makePerfRow(
+			isBridgeAp ? null : makePerfRow(
 				'⚡',
 				hasDnsBlocker ? _t('DNS Protegido por Bloqueador') : _t('DNS Turbo Paralelo (All-Servers)'),
 				hasDnsBlocker ? _t('BLOQUEADOR ATIVO') : _t('RESPOSTA EM 0ms'),
@@ -24608,7 +27788,7 @@ const doctorPerfMethods = {
 				]),
 				autoTunePerfBtn
 			]),
-			makePerfRow(
+			isBridgeAp ? null : makePerfRow(
 				'🛡️',
 				_t('Capacidade & Conexões NAT (Conntrack)'),
 				conntrackBadge,
@@ -24638,44 +27818,9 @@ const doctorPerfMethods = {
 			)
 		];
 
-		const trimSelect = E('select', {
-			class: 'cbi-input-select',
-			style: 'min-width: 140px; padding: 6px 10px; border-radius: 8px; font-weight: 600; cursor: pointer;',
-			change: function(ev) {
-				const sel = ev.currentTarget;
-				const prevVal = self.perfState.ram_trim_interval || '0';
-				const val = sel.value;
-				savePerf('ram_trim_interval', val, sel, null, { prevVal: prevVal });
-			}
-		}, [
-			E('option', { value: '0' }, [_t('Desativado')]),
-			E('option', { value: '1h' }, [_t('A cada 1 hora')]),
-			E('option', { value: '2h' }, [_t('A cada 2 horas')]),
-			E('option', { value: '6h' }, [_t('A cada 6 horas')]),
-			E('option', { value: '12h' }, [_t('A cada 12 horas')]),
-			E('option', { value: '24h' }, [_t('Diário (04:30 - Recomendado)')])
-		]);
-		trimSelect.value = this.perfState.ram_trim_interval || '0';
-
-		const trimRow = E('div', { class: 'ex-perf-item' }, [
-			E('div', { class: 'ex-perf-item-content' }, [
-				E('div', { class: 'ex-perf-item-head' }, [
-					E('span', { class: 'ex-perf-icon' }, ['🌙']),
-					E('strong', {}, [_t('Auto-Trim Periódico de Cache de RAM')]),
-					E('span', { class: 'ex-perf-badge badge-blue' }, [_t('LIMPEZA PROGRAMADA')])
-				]),
-				E('p', { class: 'ex-perf-desc' }, [_t('Recicla periodicamente caches de arquivos lidos da flash retidos na memória pelo kernel (drop_caches). Seguro e transparente: zero impacto em conexões ativas, downloads e jogos.')]),
-				E('small', { class: 'ex-perf-hw-advice' }, [_t('💡 Escolha a frequência de reciclagem desejada para manter a memória RAM sempre livre.')])
-			]),
-			E('div', { class: 'ex-perf-item-actions', style: 'display: flex; align-items: center; gap: 10px;' }, [
-				trimSelect
-			])
-		]);
-
-		rows.push(trimRow);
 		if (zramRow) rows.push(zramRow);
 
-		if (hasSpeedify) {
+		if (!isBridgeAp && hasSpeedify) {
 			rows.push(makePerfRow(
 				'🚀',
 				_t('Modo Turbo Speedify (Desligar Criptografia Interna)'),
@@ -24702,18 +27847,20 @@ const doctorPerfMethods = {
 			));
 		}
 
-		rows.push(makePerfRow(
-			'📊',
-			_t('Modo Leve do Monitor de Tráfego (nlbwmon Lite)'),
-			_t('ECONOMIA EM EVENTOS'),
-			'badge-blue',
-			_t('Agrupa métricas apenas por dispositivo (MAC/IP local), sem salvar o histórico detalhado de cada IP externo remoto da internet na memória.'),
-			_t('Recomendado em eventos e redes públicas para evitar crescimento do banco de dados na RAM.'),
-			!!this.perfState.nlbwmon_lite,
-			true,
-			'nlbwmon_lite',
-			false
-		));
+		if (!isBridgeAp) {
+			rows.push(makePerfRow(
+				'📊',
+				_t('Modo Leve do Monitor de Tráfego (nlbwmon Lite)'),
+				_t('ECONOMIA EM EVENTOS'),
+				'badge-blue',
+				_t('Agrupa métricas apenas por dispositivo (MAC/IP local), sem salvar o histórico detalhado de cada IP externo remoto da internet na memória.'),
+				_t('Recomendado em eventos e redes públicas para evitar crescimento do banco de dados na RAM.'),
+				!!this.perfState.nlbwmon_lite,
+				true,
+				'nlbwmon_lite',
+				false
+			));
+		}
 
 		rows.push(irqRow);
 
@@ -24977,7 +28124,7 @@ const doctorPerfMethods = {
 		}
 		ui.addNotification(null, E('p', {}, [_t('Executando auditoria completa com Ark Doctor…')]), 'info');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['doctor-run']).then(function(r) {
-			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao executar auditoria do Ark Doctor'));
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao executar auditoria do Ark Doctor'));
 			const rawOut = String(r.stdout || '').trim();
 			if (!rawOut) throw new Error(_t('Resposta vazia do Ark Doctor'));
 			let doc = null;
@@ -24990,7 +28137,7 @@ const doctorPerfMethods = {
 			ui.addNotification(null, E('p', {}, [_t('Auditoria do Ark Doctor concluída!')]), 'info');
 			self.showDoctorModal('diagnosis');
 		}).catch(function(err) {
-			ui.addNotification(null, E('p', {}, [_t('Falha ao executar auditoria: %s').replace('%s', err.message || err)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Falha ao executar auditoria: %s').replace('%s', _t(err.message || err))]), 'danger');
 			if (btn) {
 				btn.disabled = false;
 				btn.textContent = '🔍 ' + _t('Executar Diagnóstico');
@@ -25008,7 +28155,7 @@ const doctorPerfMethods = {
 		ui.addNotification(null, E('p', {}, [_t('Executando autocura com Ark Doctor (--fix)…')]), 'info');
 		localStorage.removeItem('ark_doctor_banner_dismissed_ts');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['doctor-fix']).then(function(r) {
-			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao aplicar autocura do Ark Doctor'));
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao aplicar autocura do Ark Doctor'));
 			const rawOut = String(r.stdout || '').trim();
 			if (!rawOut) throw new Error(_t('Resposta vazia do Ark Doctor'));
 			let doc = null;
@@ -25022,7 +28169,7 @@ const doctorPerfMethods = {
 			ui.addNotification(null, E('p', {}, [_t('Ark Doctor aplicou %s reparos com sucesso!').replace('%s', fixes)]), 'info');
 			self.showDoctorModal('diagnosis');
 		}).catch(function(err) {
-			ui.addNotification(null, E('p', {}, [_t('Falha ao aplicar autocura: %s').replace('%s', err.message || err)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Falha ao aplicar autocura: %s').replace('%s', _t(err.message || err))]), 'danger');
 			if (btn) {
 				btn.disabled = false;
 				btn.textContent = '🔧 ' + _t('Reparar Tudo (--fix)');
@@ -25043,6 +28190,8 @@ const storageWolMethods = {
 		const f = this.feature('ksmbd') || {};
 		const installed = !!f.installed;
 		const active = !!f.active;
+		const canInstall = (f.installable !== false);
+		self._ksmbdRunning = active;
 
 		let statusText = _t('OPCIONAL');
 		let pillClass = 'standby';
@@ -25088,8 +28237,10 @@ const storageWolMethods = {
 			(!installed) ? E('button', {
 				id: 'ex-ksmbd-install-btn',
 				class: 'ex-mini-button',
+				disabled: !canInstall ? true : null,
+				title: (!canInstall && f.reason) ? _t(f.reason) : null,
 				style: 'background:rgba(16,185,129,0.18); color:#34d399; border:1px solid rgba(16,185,129,0.4); font-weight:750;',
-				click: function() { self.installFeature('ksmbd'); }
+				click: function() { if (canInstall) self.installFeature('ksmbd'); }
 			}, [_t('📦 Instalar KSMBD (Servidor USB)')]) : '',
 			E('button', {
 				class: 'ex-mini-button',
@@ -25105,7 +28256,7 @@ const storageWolMethods = {
 					const cmd = self._ksmbdRunning ? 'pause' : 'start';
 					if (btn) btn.disabled = true;
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', cmd]).then(function(r) {
-						if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao controlar servidor KSMBD'));
+						if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao controlar servidor KSMBD'));
 						ui.addNotification(null, E('p', {}, [cmd === 'start' ? _t('Servidor KSMBD iniciado.') : _t('Servidor KSMBD pausado.')]));
 						self.refreshKsmbdCardSummary();
 					}).catch(function(err) {
@@ -25150,83 +28301,109 @@ const storageWolMethods = {
 		return cardEl;
 	},
 
-	refreshKsmbdCardSummary: function() {
+	_applyKsmbdCardSummary: function(st) {
 		const self = this;
+		st = st || {};
+		self._ksmbdLastStatus = st;
+		self._ksmbdRunning = !!st.running;
+
+		const pill = document.getElementById('ex-ksmbd-pill');
+		if (pill) {
+			if (st.running) {
+				pill.className = 'ex-pill online';
+				pill.textContent = _t('ATIVO (SMB 3.1.1)');
+			} else if (st.installed) {
+				pill.className = 'ex-pill standby';
+				pill.textContent = _t('PAUSADO');
+			} else {
+				pill.className = 'ex-pill standby';
+				pill.textContent = _t('OPCIONAL');
+			}
+		}
+
+		const engEl = document.getElementById('ex-ksmbd-engine-state');
+		if (engEl) {
+			engEl.textContent = st.running ? _t('🟢 Em Execução (Kernel)') : (st.installed ? _t('⏸️ Em Espera') : _t('📦 Opcional (Pronto p/ Instalar)'));
+		}
+
+		const instBtn = document.getElementById('ex-ksmbd-install-btn');
+		if (instBtn) {
+			instBtn.style.display = st.installed ? 'none' : '';
+		}
+
+		const disks = Array.isArray(st.disks) ? st.disks : [];
+		const mountedCount = disks.filter(function(d) { return !!d.mounted; }).length;
+		const dEl = document.getElementById('ex-ksmbd-disks-count');
+		if (dEl) {
+			dEl.textContent = disks.length > 0
+				? _t('%s de %s unidade(s) montada(s)').replace('%s', mountedCount).replace('%s', disks.length)
+				: _t('Nenhum disco USB conectado');
+		}
+
+		const pathEl = document.getElementById('ex-ksmbd-share-path');
+		if (pathEl && st.lan_ip) {
+			pathEl.textContent = '\\\\' + st.lan_ip;
+		}
+
+		const zEl = document.getElementById('ex-ksmbd-net-zones');
+		if (zEl && st.interfaces) {
+			const zones = [];
+			if (st.interfaces.lan !== false) zones.push('🏠 LAN');
+			if (st.interfaces.guest) zones.push(_t('👥 Guest'));
+			if (st.interfaces.iot) zones.push('💡 IoT');
+			if (st.interfaces.wan) zones.push('🌐 WAN (445)');
+			zEl.textContent = zones.length ? zones.join(' • ') : _t('🏠 LAN Principal');
+		}
+
+		const qBtn = document.getElementById('ex-ksmbd-quick-toggle-btn');
+		if (qBtn) {
+			qBtn.textContent = st.running ? _t('⏸️ Pausar Servidor') : _t('▶️ Iniciar Servidor');
+		}
+	},
+
+	refreshKsmbdCardSummary: function(preloadedStatus) {
+		const self = this;
+		if (preloadedStatus && typeof preloadedStatus === 'object') {
+			self._applyKsmbdCardSummary(preloadedStatus);
+			return Promise.resolve(preloadedStatus);
+		}
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-status']).then(function(r) {
 			let st = {};
 			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			self._ksmbdLastStatus = st;
-			self._ksmbdRunning = !!st.running;
-
-			const pill = document.getElementById('ex-ksmbd-pill');
-			if (pill) {
-				if (st.running) {
-					pill.className = 'ex-pill online';
-					pill.textContent = _t('ATIVO (SMB 3.1.1)');
-				} else if (st.installed) {
-					pill.className = 'ex-pill standby';
-					pill.textContent = _t('PAUSADO');
-				} else {
-					pill.className = 'ex-pill standby';
-					pill.textContent = _t('OPCIONAL');
-				}
-			}
-
-			const engEl = document.getElementById('ex-ksmbd-engine-state');
-			if (engEl) {
-				engEl.textContent = st.running ? _t('🟢 Em Execução (Kernel)') : (st.installed ? _t('⏸️ Em Espera') : _t('📦 Opcional (Pronto p/ Instalar)'));
-			}
-
-			const instBtn = document.getElementById('ex-ksmbd-install-btn');
-			if (instBtn) {
-				instBtn.style.display = st.installed ? 'none' : '';
-			}
-
-			const disks = Array.isArray(st.disks) ? st.disks : [];
-			const mountedCount = disks.filter(function(d) { return !!d.mounted; }).length;
-			const dEl = document.getElementById('ex-ksmbd-disks-count');
-			if (dEl) {
-				dEl.textContent = disks.length > 0
-					? _t('%s de %s unidade(s) montada(s)').replace('%s', mountedCount).replace('%s', disks.length)
-					: _t('Nenhum disco USB conectado');
-			}
-
-			const pathEl = document.getElementById('ex-ksmbd-share-path');
-			if (pathEl && st.lan_ip) {
-				pathEl.textContent = '\\\\' + st.lan_ip;
-			}
-
-			const zEl = document.getElementById('ex-ksmbd-net-zones');
-			if (zEl && st.interfaces) {
-				const zones = [];
-				if (st.interfaces.lan !== false) zones.push('🏠 LAN');
-				if (st.interfaces.guest) zones.push(_t('👥 Guest'));
-				if (st.interfaces.iot) zones.push('💡 IoT');
-				if (st.interfaces.wan) zones.push('🌐 WAN (445)');
-				zEl.textContent = zones.length ? zones.join(' • ') : _t('🏠 LAN Principal');
-			}
-
-			const qBtn = document.getElementById('ex-ksmbd-quick-toggle-btn');
-			if (qBtn) {
-				qBtn.textContent = st.running ? _t('⏸️ Pausar Servidor') : _t('▶️ Iniciar Servidor');
-			}
+			self._applyKsmbdCardSummary(st);
 		}).catch(function() {});
 	},
 
 	openKsmbdFormatConfirmModal: function(disk) {
 		const self = this;
+		const rawCaps = (self._ksmbdLastStatus && self._ksmbdLastStatus.mkfs_caps) || {};
+		const caps = {
+			exfat: rawCaps.exfat !== false,
+			ext4: rawCaps.ext4 !== false,
+			vfat: rawCaps.vfat !== false
+		};
+		const defaultFs = caps.exfat ? 'exfat' : (caps.ext4 ? 'ext4' : (caps.vfat ? 'vfat' : 'ext4'));
 		const fsSelect = E('select', { class: 'cbi-input-select', style: 'width:100%;' }, [
-			E('option', { value: 'exfat' }, [_t('exFAT (Recomendado — Windows, macOS, Linux, arquivos > 4 GB)')]),
-			E('option', { value: 'ext4' }, [_t('EXT4 (Máxima Performance Nativa Linux / OpenWrt)')]),
-			E('option', { value: 'vfat' }, [_t('FAT32 (Compatibilidade Universal / Smart TVs Antigas — limite 4 GB/arq)')])
+			E('option', { value: 'exfat', disabled: !caps.exfat ? true : null }, [_t('exFAT (Recomendado — Windows, macOS, Linux, arquivos > 4 GB)')]),
+			E('option', { value: 'ext4', disabled: !caps.ext4 ? true : null }, [_t('EXT4 (Máxima Performance Nativa Linux / OpenWrt)')]),
+			E('option', { value: 'vfat', disabled: !caps.vfat ? true : null }, [_t('FAT32 (Compatibilidade Universal / Smart TVs Antigas — limite 4 GB/arq)')])
 		]);
+		fsSelect.value = defaultFs;
+		const initLabel = (disk.label && disk.label !== disk.name) ? disk.label : 'ARK_USB';
 		const labelInput = E('input', {
 			type: 'text',
 			class: 'cbi-input-text',
-			value: (disk.label && disk.label !== disk.name) ? disk.label : 'ARK_USB',
-			maxlength: 16,
+			value: defaultFs === 'vfat' ? String(initLabel).toUpperCase().slice(0, 11) : initLabel,
+			maxlength: defaultFs === 'vfat' ? 11 : 16,
 			placeholder: _t('ex: ARK_USB')
 		});
+		const syncLabelLimit = function() {
+			const isVfat = (fsSelect.value === 'vfat');
+			labelInput.maxLength = isVfat ? 11 : 16;
+			if (isVfat && labelInput.value) {
+				labelInput.value = String(labelInput.value).toUpperCase().slice(0, 11);
+			}
+		};
 		const confirmInput = E('input', {
 			type: 'text',
 			class: 'cbi-input-text',
@@ -25250,20 +28427,28 @@ const storageWolMethods = {
 			return v === 'SIM' || v === 'YES' || v === 'SI' || v === 'SÍ';
 		};
 
+		const isFsSupported = function() {
+			const v = fsSelect.value || defaultFs;
+			return caps[v] !== false;
+		};
+
 		const formatBtn = E('button', {
 			class: 'btn cbi-button cbi-button-negative',
 			disabled: true,
 			click: function() {
-				if (!isConfirmTyped() || !formatToken || formatting) return;
+				if (!isConfirmTyped() || !formatToken || formatting || !isFsSupported()) return;
 				const usedToken = formatToken;
 				formatToken = '';
 				formatting = true;
 				formatBtn.disabled = true;
 				formatBtn.textContent = _t('Formatando unidade…');
-				const args = ['ksmbd-disk-action', 'format', disk.device, fsSelect.value, labelInput.value.trim() || 'ARK_USB', usedToken];
+				const chosenFs = fsSelect.value || defaultFs;
+				let chosenLabel = labelInput.value.trim() || 'ARK_USB';
+				if (chosenFs === 'vfat') chosenLabel = chosenLabel.toUpperCase().slice(0, 11) || 'ARK_USB';
+				const args = ['ksmbd-disk-action', 'format', disk.device, chosenFs, chosenLabel, usedToken];
 				fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
-					if (r.code) throw new Error(r.stderr || _t('Falha ao formatar unidade'));
-					ui.addNotification(null, E('p', {}, [_t('Unidade %s formatada com sucesso em %s!').replace('%s', disk.device).replace('%s', fsSelect.value.toUpperCase())]));
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao formatar unidade'));
+					ui.addNotification(null, E('p', {}, [_t('Unidade %s formatada com sucesso em %s!').replace('%s', disk.device).replace('%s', chosenFs.toUpperCase())]));
 					self.openKsmbdModal();
 				}).catch(function(e) {
 					formatting = false;
@@ -25278,7 +28463,7 @@ const storageWolMethods = {
 				formatBtn.disabled = true;
 				return;
 			}
-			const ready = (isConfirmTyped() && !!formatToken);
+			const ready = (isConfirmTyped() && !!formatToken && isFsSupported());
 			formatBtn.disabled = !ready;
 			if (tokenLoading) {
 				formatBtn.textContent = _t('Preparando token…');
@@ -25303,7 +28488,7 @@ const storageWolMethods = {
 			syncFormatBtn();
 			return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'format-prepare', disk.device]).then(function(r) {
 				if (seq !== tokenReqSeq) return;
-				if (r && r.code) throw new Error(r.stderr || _t('Falha ao preparar token de formatação'));
+				if (r && r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao preparar token de formatação'));
 				let parsed = {};
 				try {
 					parsed = JSON.parse((r && r.stdout) || '{}');
@@ -25327,6 +28512,10 @@ const storageWolMethods = {
 			});
 		};
 
+		fsSelect.addEventListener('change', function() {
+			syncLabelLimit();
+			syncFormatBtn();
+		});
 		confirmInput.addEventListener('input', syncFormatBtn);
 		requestFormatToken();
 
@@ -25401,11 +28590,12 @@ const storageWolMethods = {
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-status']).then(function(r) {
 			let st = {};
 			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			self._ksmbdLastStatus = st;
-			self.refreshKsmbdCardSummary();
+			self._applyKsmbdCardSummary(st);
 
 			const isInst = !!st.installed;
 			const isRun = !!st.running;
+			const featKsmbd = (typeof self.feature === 'function' ? self.feature('ksmbd') : null) || {};
+			const canInstall = (featKsmbd.installable !== false);
 			const lanIp = st.lan_ip || '192.168.1.1';
 			const disks = Array.isArray(st.disks) ? st.disks : [];
 			const users = Array.isArray(st.users) ? st.users : [];
@@ -25421,13 +28611,16 @@ const storageWolMethods = {
 						E('strong', { style: 'font-size:0.95rem; color:#f8fafc;' }, [_t('Pacote ksmbd-server ainda não instalado na Flash')])
 					]),
 					E('small', { class: 'ex-muted', style: 'display:block; line-height:1.4;' }, [
-						_t('Toda a interface web, usuários SMB, permissões e regras de rede já estão prontos abaixo! Você pode pré-configurar tudo agora e instalar o motor KSMBD com 1 clique quando desejar.')
+						(!canInstall && featKsmbd.reason) ? _t(featKsmbd.reason) : _t('Toda a interface web, usuários SMB, permissões e regras de rede já estão prontos abaixo! Você pode pré-configurar tudo agora e instalar o motor KSMBD com 1 clique quando desejar.')
 					])
 				]),
 				E('button', {
 					class: 'btn cbi-button cbi-button-positive',
+					disabled: !canInstall ? true : null,
+					title: (!canInstall && featKsmbd.reason) ? _t(featKsmbd.reason) : null,
 					style: 'font-weight:750;',
 					click: function() {
+						if (!canInstall) return;
 						closeModal();
 						self.installFeature('ksmbd');
 					}
@@ -25452,8 +28645,10 @@ const storageWolMethods = {
 					E('div', { style: 'display:flex; flex-wrap:wrap; gap:6px;' }, [
 						E('button', {
 							class: 'ex-mini-button',
+							disabled: !isInst ? true : null,
 							style: 'background:rgba(16,185,129,0.18); color:#34d399; border:1px solid rgba(16,185,129,0.35); font-weight:700;',
 							click: function() {
+								if (!isInst) return;
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', 'start'])
 									.then(checkControlResult)
 									.then(function() {
@@ -25467,7 +28662,9 @@ const storageWolMethods = {
 						}, [_t('▶️ Iniciar / Ativar')]),
 						E('button', {
 							class: 'ex-mini-button',
+							disabled: !isInst ? true : null,
 							click: function() {
+								if (!isInst) return;
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', 'restart'])
 									.then(checkControlResult)
 									.then(function() {
@@ -25481,7 +28678,9 @@ const storageWolMethods = {
 						}, [_t('🔄 Reiniciar')]),
 						E('button', {
 							class: 'ex-mini-button',
+							disabled: !isInst ? true : null,
 							click: function() {
+								if (!isInst) return;
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', 'pause'])
 									.then(checkControlResult)
 									.then(function() {
@@ -25495,8 +28694,10 @@ const storageWolMethods = {
 						}, [_t('⏸️ Pausar')]),
 						E('button', {
 							class: 'ex-mini-button',
+							disabled: !isInst ? true : null,
 							style: 'background:rgba(239,68,68,0.15); color:#f87171; border:1px solid rgba(239,68,68,0.3);',
 							click: function() {
+								if (!isInst) return;
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', 'disable'])
 									.then(checkControlResult)
 									.then(function() {
@@ -25529,7 +28730,7 @@ const storageWolMethods = {
 								const desired = desiredBool ? 'keepalive_on' : 'keepalive_off';
 								el.disabled = true;
 								return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-control', desired]).then(function(r) {
-									if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao alterar keepalive do disco'));
+									if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao alterar keepalive do disco'));
 									ui.addNotification(null, E('p', {}, [desired === 'keepalive_on' ? _t('Keepalive de HD externo ativado.') : _t('Keepalive de HD externo desativado.')]));
 								}).catch(function(err) {
 									el.checked = !desiredBool;
@@ -25574,7 +28775,7 @@ const storageWolMethods = {
 								ev.currentTarget.disabled = true;
 								ev.currentTarget.textContent = _t('Ejetando…');
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'umount', d.device]).then(function(res) {
-									if (res.code) throw new Error(res.stderr || _t('Falha ao ejetar'));
+									if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao ejetar'));
 									ui.addNotification(null, E('p', {}, [_t('Unidade %s ejetada com segurança.').replace('%s', d.device)]));
 									self.openKsmbdModal();
 								}).catch(function(err) {
@@ -25589,7 +28790,7 @@ const storageWolMethods = {
 								ev.currentTarget.disabled = true;
 								ev.currentTarget.textContent = _t('Montando…');
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'mount', d.device]).then(function(res) {
-									if (res.code) throw new Error(res.stderr || _t('Falha ao montar'));
+									if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao montar'));
 									ui.addNotification(null, E('p', {}, [_t('Unidade %s montada e compartilhada!').replace('%s', d.device)]));
 									self.openKsmbdModal();
 								}).catch(function(err) {
@@ -25607,7 +28808,7 @@ const storageWolMethods = {
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'benchmark', d.device]).then(function(res) {
 									btn.disabled = false;
 									btn.textContent = _t('🚀 Benchmark de Velocidade');
-									if (res.code) throw new Error(res.stderr || _t('Falha no benchmark'));
+									if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha no benchmark'));
 									let bm = {};
 									try { bm = JSON.parse(res.stdout || '{}'); } catch(e) {}
 									benchResultEl.style.display = 'block';
@@ -25628,11 +28829,11 @@ const storageWolMethods = {
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'checkfs', d.device]).then(function(res) {
 									btn.disabled = false;
 									btn.textContent = _t('🩺 Verificar / Reparar (FSCK)');
-									if (res.code) throw new Error(res.stderr || _t('Falha no FSCK'));
+									if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha no FSCK'));
 									let ck = {};
 									try { ck = JSON.parse(res.stdout || '{}'); } catch(e) {}
 									benchResultEl.style.display = 'block';
-									benchResultEl.textContent = _t('🩺 Diagnóstico FSCK: %s').replace('%s', ck.output || _t('Verificação concluída sem erros.'));
+									benchResultEl.textContent = _t('🩺 Diagnóstico FSCK: %s').replace('%s', ck.output ? _t(ck.output) : _t('Verificação concluída sem erros.'));
 								}).catch(function(err) {
 									btn.disabled = false;
 									btn.textContent = _t('🩺 Verificar / Reparar (FSCK)');
@@ -25661,7 +28862,7 @@ const storageWolMethods = {
 							const btn = ev && ev.currentTarget;
 							if (btn) btn.disabled = true;
 							return fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-disk-action', 'sync_shares']).then(function(r) {
-								if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao sincronizar compartilhamentos /mnt'));
+								if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao sincronizar compartilhamentos /mnt'));
 								self.openKsmbdModal();
 							}).catch(function(err) {
 								ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');
@@ -25724,6 +28925,7 @@ const storageWolMethods = {
 								ui.addNotification(null, E('p', {}, [desired ? _t('Acesso KSMBD na rede %s ativado.').replace('%s', z.title) : _t('Acesso KSMBD na rede %s bloqueado.').replace('%s', z.title)]));
 								self.openKsmbdModal();
 							}).catch(function(err) {
+								input.checked = !desired;
 								ui.addNotification(null, E('p', {}, [err.message || String(err)]), 'danger');
 								self.openKsmbdModal();
 							});
@@ -25753,10 +28955,8 @@ const storageWolMethods = {
 			// 5. SMB Users, Permissions & Global Settings
 			const wgInput = E('input', { type: 'text', class: 'cbi-input-text', value: st.workgroup || 'WORKGROUP', maxlength: 32 });
 			const descInput = E('input', { type: 'text', class: 'cbi-input-text', value: st.description || 'ARK Router SMB Server', maxlength: 64 });
-			const guestChk = E('input', { type: 'checkbox', checked: st.guest_ok !== false ? '' : null });
-			guestChk.checked = (st.guest_ok !== false);
-			const smbv1Chk = E('input', { type: 'checkbox', checked: st.smbv1_legacy ? '' : null });
-			smbv1Chk.checked = !!st.smbv1_legacy;
+			const guestChk = E('input', { type: 'checkbox', checked: st.guest_ok ? '' : null });
+			guestChk.checked = !!st.guest_ok;
 
 			const newUserInput = E('input', { type: 'text', class: 'cbi-input-text', placeholder: _t('ex: admin_usb ou familia'), maxlength: 32 });
 			const newPassInput = E('input', { type: 'password', class: 'cbi-input-text', placeholder: _t('Senha exclusiva do SMB'), maxlength: 64 });
@@ -25814,7 +29014,9 @@ const storageWolMethods = {
 			}) : [
 				E('tr', {}, [
 					E('td', { colspan: 3, class: 'ex-muted', style: 'text-align:center; padding:10px;' }, [
-						_t('Nenhuma conta com senha cadastrada (Acesso Convidado / Guest ativo na LAN).')
+						st.guest_ok
+							? _t('Nenhuma conta com senha cadastrada (Acesso Convidado / Guest ativo na LAN).')
+							: _t('Nenhuma conta cadastrada e acesso convidado desativado — cadastre um usuário ou habilite Guest.')
 					])
 				])
 			];
@@ -25859,8 +29061,8 @@ const storageWolMethods = {
 								ui.addNotification(null, E('p', {}, [_t('Informe o nome de usuário e a senha SMB.')]), 'warning');
 								return;
 							}
-							fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-user-action', 'add', u, p, newPermSelect.value]).then(function(res) {
-								if (res.code) throw new Error(res.stderr || _t('Falha ao salvar usuário SMB'));
+							fs.exec('/usr/sbin/equipe-dashboard-control', ['ksmbd-user-action', 'add', u, '-', newPermSelect.value], { ARK_KSMBD_PASS: p }).then(function(res) {
+								if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao salvar usuário SMB'));
 								ui.addNotification(null, E('p', {}, [_t('Usuário SMB %s salvo com sucesso!').replace('%s', u)]));
 								self.openKsmbdModal();
 							}).catch(function(err) {
@@ -25879,10 +29081,6 @@ const storageWolMethods = {
 						guestChk,
 						E('span', {}, [_t('Permitir Acesso Convidado (Guest sem senha na LAN)')])
 					]),
-					E('label', { style: 'display:flex; align-items:center; gap:8px; font-size:0.84rem; cursor:pointer;' }, [
-						smbv1Chk,
-						E('span', {}, [_t('Compatibilidade SMBv1 Legado (TV Box / PS2 / Impressoras antigas)')])
-					]),
 					E('button', {
 						class: 'ex-mini-button',
 						style: 'font-weight:700;',
@@ -25892,9 +29090,9 @@ const storageWolMethods = {
 								wgInput.value.trim() || 'WORKGROUP',
 								descInput.value.trim() || 'ARK Router SMB Server',
 								guestChk.checked ? '1' : '0',
-								smbv1Chk.checked ? '1' : '0'
+								'0'
 							]).then(function(res) {
-								if (res.code) throw new Error(res.stderr || _t('Falha ao salvar configuração KSMBD'));
+								if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao salvar configuração KSMBD'));
 								ui.addNotification(null, E('p', {}, [_t('Configurações globais do KSMBD salvas com sucesso!')]));
 								self.openKsmbdModal();
 							}).catch(function(err) {
@@ -25949,6 +29147,7 @@ const storageWolMethods = {
 		const self = this;
 		const f = this.feature('wol') || {};
 		const installed = !!f.installed;
+		const canInstall = (f.installable !== false);
 
 		const pillEl = E('span', { id: 'ex-wol-pill', class: 'ex-pill ' + (installed && f.active ? 'online' : 'standby') }, [
 			installed ? (f.active ? _t('PRONTO (ETHERWAKE)') : _t('PAUSADO')) : _t('OPCIONAL')
@@ -25987,8 +29186,10 @@ const storageWolMethods = {
 			(!installed) ? E('button', {
 				id: 'ex-wol-install-btn',
 				class: 'ex-mini-button',
+				disabled: !canInstall ? true : null,
+				title: (!canInstall && f.reason) ? _t(f.reason) : null,
 				style: 'background:rgba(16,185,129,0.18); color:#34d399; border:1px solid rgba(16,185,129,0.4); font-weight:750;',
-				click: function() { self.installFeature('wol'); }
+				click: function() { if (canInstall) self.installFeature('wol'); }
 			}, [_t('📦 Instalar Wake-on-LAN (etherwake)')]) : '',
 			E('button', {
 				class: 'ex-mini-button',
@@ -26031,62 +29232,72 @@ const storageWolMethods = {
 		return cardEl;
 	},
 
-	refreshWolCardSummary: function() {
+	_applyWolCardSummary: function(st) {
 		const self = this;
+		st = st || {};
+		self._wolLastStatus = st;
+		const devs = Array.isArray(st.devices) ? st.devices : [];
+		const favs = devs.filter(function(d) { return !!d.favorite; });
+
+		const pill = document.getElementById('ex-wol-pill');
+		if (pill) {
+			const active = !!(typeof self.feature === 'function' && (self.feature('wol') || {}).active);
+			pill.className = 'ex-pill ' + (st.installed && active ? 'online' : 'standby');
+			pill.textContent = st.installed ? (active ? _t('PRONTO (ETHERWAKE)') : _t('PAUSADO')) : _t('OPCIONAL');
+		}
+		const eng = document.getElementById('ex-wol-engine-state');
+		if (eng) {
+			eng.textContent = st.installed ? '⚡ etherwake (L2 0x0842)' : _t('📦 Opcional (~30 KB)');
+		}
+		const instBtn = document.getElementById('ex-wol-install-btn');
+		if (instBtn) {
+			instBtn.style.display = st.installed ? 'none' : '';
+		}
+		const ifEl = document.getElementById('ex-wol-lan-iface');
+		if (ifEl && st.lan_iface) {
+			ifEl.textContent = st.lan_iface;
+		}
+		const hEl = document.getElementById('ex-wol-hosts-count');
+		if (hEl) {
+			hEl.textContent = _t('%s aparelho(s) na LAN').replace('%s', devs.length);
+		}
+		const fEl = document.getElementById('ex-wol-favs-count');
+		if (fEl) {
+			fEl.textContent = _t('%s favorito(s)').replace('%s', favs.length);
+		}
+
+		const strip = document.getElementById('ex-wol-quick-strip');
+		if (strip) {
+			if (favs.length > 0) {
+				strip.style.display = 'flex';
+				strip.style.flexWrap = 'wrap';
+				strip.style.gap = '8px';
+				strip.replaceChildren.apply(strip, favs.map(function(fv) {
+					return E('button', {
+						class: 'ex-mini-button',
+						style: 'background:rgba(56,189,248,0.12); color:#38bdf8; border:1px solid rgba(56,189,248,0.3); font-weight:700;',
+						title: _t('Disparar Magic Packet para %s').replace('%s', fv.mac),
+						click: function() {
+							self.triggerWolWake(fv.mac, fv.name, fv.iface || st.lan_iface || 'br-lan');
+						}
+					}, [_t('⚡ Acordar %s (%s)').replace('%s', fv.name).replace('%s', fv.mac)]);
+				}));
+			} else {
+				strip.style.display = 'none';
+			}
+		}
+	},
+
+	refreshWolCardSummary: function(preloadedStatus) {
+		const self = this;
+		if (preloadedStatus && typeof preloadedStatus === 'object') {
+			self._applyWolCardSummary(preloadedStatus);
+			return Promise.resolve(preloadedStatus);
+		}
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-status']).then(function(r) {
 			let st = {};
 			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			self._wolLastStatus = st;
-			const devs = Array.isArray(st.devices) ? st.devices : [];
-			const favs = devs.filter(function(d) { return !!d.favorite; });
-
-			const pill = document.getElementById('ex-wol-pill');
-			if (pill) {
-				const active = !!(self.feature('wol') || {}).active;
-				pill.className = 'ex-pill ' + (st.installed && active ? 'online' : 'standby');
-				pill.textContent = st.installed ? (active ? _t('PRONTO (ETHERWAKE)') : _t('PAUSADO')) : _t('OPCIONAL');
-			}
-			const eng = document.getElementById('ex-wol-engine-state');
-			if (eng) {
-				eng.textContent = st.installed ? '⚡ etherwake (L2 0x0842)' : _t('📦 Opcional (~30 KB)');
-			}
-			const instBtn = document.getElementById('ex-wol-install-btn');
-			if (instBtn) {
-				instBtn.style.display = st.installed ? 'none' : '';
-			}
-			const ifEl = document.getElementById('ex-wol-lan-iface');
-			if (ifEl && st.lan_iface) {
-				ifEl.textContent = st.lan_iface;
-			}
-			const hEl = document.getElementById('ex-wol-hosts-count');
-			if (hEl) {
-				hEl.textContent = _t('%s aparelho(s) na LAN').replace('%s', devs.length);
-			}
-			const fEl = document.getElementById('ex-wol-favs-count');
-			if (fEl) {
-				fEl.textContent = _t('%s favorito(s)').replace('%s', favs.length);
-			}
-
-			const strip = document.getElementById('ex-wol-quick-strip');
-			if (strip) {
-				if (favs.length > 0) {
-					strip.style.display = 'flex';
-					strip.style.flexWrap = 'wrap';
-					strip.style.gap = '8px';
-					strip.replaceChildren.apply(strip, favs.map(function(fv) {
-						return E('button', {
-							class: 'ex-mini-button',
-							style: 'background:rgba(56,189,248,0.12); color:#38bdf8; border:1px solid rgba(56,189,248,0.3); font-weight:700;',
-							title: _t('Disparar Magic Packet para %s').replace('%s', fv.mac),
-							click: function() {
-								self.triggerWolWake(fv.mac, fv.name, fv.iface || st.lan_iface || 'br-lan');
-							}
-						}, [_t('⚡ Acordar %s (%s)').replace('%s', fv.name).replace('%s', fv.mac)]);
-					}));
-				} else {
-					strip.style.display = 'none';
-				}
-			}
+			self._applyWolCardSummary(st);
 		}).catch(function() {});
 	},
 
@@ -26099,7 +29310,7 @@ const storageWolMethods = {
 			btnEl.textContent = _t('⚡ Enviando…');
 		}
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-wake', mac, iface || 'br-lan']).then(function(r) {
-			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao enviar Magic Packet'));
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao enviar Magic Packet'));
 			if (btnEl) {
 				btnEl.disabled = false;
 				btnEl.textContent = _t('✅ Pacote Enviado!');
@@ -26124,10 +29335,11 @@ const storageWolMethods = {
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-status']).then(function(r) {
 			let st = {};
 			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			self._wolLastStatus = st;
-			self.refreshWolCardSummary();
+			self._applyWolCardSummary(st);
 
 			const isInst = !!st.installed;
+			const featWol = (typeof self.feature === 'function' ? self.feature('wol') : null) || {};
+			const canInstall = (featWol.installable !== false);
 			const lanIface = st.lan_iface || 'br-lan';
 			const devs = Array.isArray(st.devices) ? st.devices : [];
 
@@ -26147,13 +29359,16 @@ const storageWolMethods = {
 						E('strong', { style: 'font-size:0.95rem; color:#f8fafc;' }, [_t('Utilitário etherwake ainda não instalado')])
 					]),
 					E('small', { class: 'ex-muted', style: 'display:block; line-height:1.4;' }, [
-						_t('A lista de dispositivos da sua rede e o cadastro de PCs favoritos já estão prontos abaixo! Instale o pacote ultraleve etherwake com 1 clique para disparar pacotes mágicos físicos na camada 2.')
+						(!canInstall && featWol.reason) ? _t(featWol.reason) : _t('A lista de dispositivos da sua rede e o cadastro de PCs favoritos já estão prontos abaixo! Instale o pacote ultraleve etherwake com 1 clique para disparar pacotes mágicos físicos na camada 2.')
 					])
 				]),
 				E('button', {
 					class: 'btn cbi-button cbi-button-positive',
+					disabled: !canInstall ? true : null,
+					title: (!canInstall && featWol.reason) ? _t(featWol.reason) : null,
 					style: 'font-weight:750;',
 					click: function() {
+						if (!canInstall) return;
 						closeModal();
 						self.installFeature('wol');
 					}
@@ -26204,7 +29419,7 @@ const storageWolMethods = {
 								return;
 							}
 							fs.exec('/usr/sbin/equipe-dashboard-control', ['wol-target-save', m, n, '', ifc]).then(function(res) {
-								if (res.code) throw new Error(res.stderr || _t('Falha ao salvar favorito'));
+								if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao salvar favorito'));
 								ui.addNotification(null, E('p', {}, [_t('⭐ %s (%s) salvo nos favoritos do Wake-on-LAN!').replace('%s', n).replace('%s', m)]));
 								self.openWolModal();
 							}).catch(function(err) {
@@ -26269,7 +29484,7 @@ const storageWolMethods = {
 									? ['wol-target-delete', d.mac]
 									: ['wol-target-save', d.mac, d.name || _t('PC LAN'), d.ip || '', d.iface || lanIface];
 								return fs.exec('/usr/sbin/equipe-dashboard-control', cmd).then(function(r) {
-									if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao atualizar favorito WoL'));
+									if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao atualizar favorito WoL'));
 									self.openWolModal();
 								}).catch(function(err) {
 									ui.addNotification(null, E('p', {}, [(err && err.message) ? err.message : String(err)]), 'danger');
@@ -26363,7 +29578,7 @@ const netwatchMethods = {
 		return (list || []).map(function(t) {
 			return [
 				String(t.host || '').trim(),
-				String(t.label || t.host || '').replace(/[|;\r\n"]/g, ' ').trim(),
+				String(t.label || t.host || '').replace(/[|;\\\r\n"]/g, ' ').trim(),
 				String(t.proto || 'both').trim(),
 				String(Number(t.port) || 53)
 			].join('|');
@@ -26923,6 +30138,12 @@ const netwatchMethods = {
 			avgLossAgg = cntL ? (sumL / cntL) : 0;
 		}
 
+		const _tlTParts = (this._netwatchLastStatus && this._netwatchLastStatus.targets_raw)
+			? String(this._netwatchLastStatus.targets_raw).split(';').filter(Boolean).map(function(e) { return (e.split('|')[0] || '').trim(); }).filter(Boolean)
+			: [];
+		const _p1Lbl = _tlTParts[0] || '1.1.1.1';
+		const _p2Lbl = _tlTParts[1] || '8.8.8.8';
+
 		pts.forEach(function(pt, idx) {
 			const code = String(pt.code || 'HEALTHY');
 			const loss = Number(pt.loss_pct) || 0;
@@ -27020,12 +30241,12 @@ const netwatchMethods = {
 				}
 			}
 
-			const i2Part = (Number(pt.icmp2_ms) > 0) ? (' • 8.8.8.8 ' + Number(pt.icmp2_ms).toFixed(1) + 'ms') : '';
+			const i2Part = (Number(pt.icmp2_ms) > 0) ? (' • ' + _p2Lbl + ' ' + Number(pt.icmp2_ms).toFixed(1) + 'ms') : '';
 			const uPart = (Number(pt.udp_ms) > 0) ? (' • UDP ' + Number(pt.udp_ms).toFixed(1) + 'ms') : '';
 			const drpPart = drp > 0 ? (' ' + _t('(%ss perdidos)').replace('%s', drp)) : '';
 			const desc = isNoData
 				? _t('%s • Sem coleta neste horário').replace('%s', pt.label || '—')
-				: ((pt.label || '—') + ' • ' + code + ' • 1.1.1.1 ' + (Number(pt.icmp_ms) || 0).toFixed(1) + 'ms' + i2Part + uPart + ' • ' + _t('Jitter %sms • Perda %s%').replace('%s', jit.toFixed(1)).replace('%s', loss) + drpPart);
+				: ((pt.label || '—') + ' • ' + code + ' • ' + _p1Lbl + ' ' + (Number(pt.icmp_ms) || 0).toFixed(1) + 'ms' + i2Part + uPart + ' • ' + _t('Jitter %sms • Perda %s%').replace('%s', jit.toFixed(1)).replace('%s', loss) + drpPart);
 			const hitSlot = document.createElementNS(ns, 'rect');
 			hitSlot.setAttribute('x', xSlot.toFixed(2));
 			hitSlot.setAttribute('y', '0');
@@ -27096,6 +30317,7 @@ const netwatchMethods = {
 		return svg;
 	},
 	_netwatchRenderChartSvg: function(points, mode, probeMode, inspectEl, slotSec, histObj, onSelectTs) {
+		const self = this;
 		const _t = (typeof window !== 'undefined' && typeof window._t === 'function')
 			? window._t
 			: (typeof globalThis !== 'undefined' && typeof globalThis._t === 'function' ? globalThis._t : function(s) { return s; });
@@ -27740,13 +30962,18 @@ const netwatchMethods = {
 				if (isNoData) {
 					inspectEl.textContent = _t('%s • Sem coleta neste período').replace('%s', pt.label || '—');
 				} else {
+					const _cTParts = (self._netwatchLastStatus && self._netwatchLastStatus.targets_raw)
+						? String(self._netwatchLastStatus.targets_raw).split(';').filter(Boolean).map(function(e) { return (e.split('|')[0] || '').trim(); }).filter(Boolean)
+						: [];
+					const _cP1 = _cTParts[0] || '1.1.1.1';
+					const _cP2 = _cTParts[1] || '8.8.8.8';
 					const drp = Number(pt.drops) || 0;
 					const loss = Number(pt.loss_pct || 0);
-					const i2 = Number(pt.icmp2_ms) > 0 ? (' • 8.8.8.8 ' + Number(pt.icmp2_ms).toFixed(1) + 'ms') : '';
+					const i2 = Number(pt.icmp2_ms) > 0 ? (' • ' + _cP2 + ' ' + Number(pt.icmp2_ms).toFixed(1) + 'ms') : '';
 					const ud = Number(pt.udp_ms) > 0 ? (' • UDP ' + Number(pt.udp_ms).toFixed(1) + 'ms') : '';
 					const availPart = isAgg ? (' • ' + _t('%s% online').replace('%s', Math.max(0, 100 - loss).toFixed(loss > 0 && loss < 1 ? 2 : 1))) : (' • ' + pt.code);
 					const drpPart = drp > 0 ? (scnt > 1 ? (' (' + drp + 's/' + scnt + 's)') : (' ' + _t('(%ss perdidos)').replace('%s', drp))) : '';
-					inspectEl.textContent = (pt.label || '—') + availPart + ' • 1.1.1.1 ' + Number(pt.icmp_ms || 0).toFixed(1) + 'ms' + i2 + ud +
+					inspectEl.textContent = (pt.label || '—') + availPart + ' • ' + _cP1 + ' ' + Number(pt.icmp_ms || 0).toFixed(1) + 'ms' + i2 + ud +
 						' • ' + _t('Jitter %sms • Perda %s%').replace('%s', Number(pt.jitter_ms || 0).toFixed(1)).replace('%s', loss.toFixed(1)) + drpPart;
 				}
 			}
@@ -27771,6 +30998,7 @@ const netwatchMethods = {
 		const self = this;
 		if (running && !this._netwatchLiveTimer) {
 			this._netwatchLiveTimer = window.setInterval(function() {
+				if (typeof document !== 'undefined' && document.hidden) return;
 				const card = document.getElementById('ex-netwatch-section');
 				if (!card || !document.body.contains(card) || !self._netwatchLastStatus || !self._netwatchLastStatus.running) {
 					window.clearInterval(self._netwatchLiveTimer);
@@ -27842,7 +31070,7 @@ const netwatchMethods = {
 			banner.className = 'ex-netwatch-verdict is-' + vMeta.cls;
 			const remStr = (running && Number(statusObj.remaining_sec) > 0) ? (' • ' + _t('Resta %s').replace('%s', this._netwatchFmtSec(statusObj.remaining_sec))) : '';
 			const wanTraffic = (verdict.wan_rx_mbps !== undefined) ? (' • WAN: ↓' + Number(verdict.wan_rx_mbps || 0).toFixed(1) + ' / ↑' + Number(verdict.wan_tx_mbps || 0).toFixed(1) + ' Mbps') : '';
-			const traceText = (verdict.trace_hint && verdict.code && verdict.code !== 'HEALTHY' && verdict.code !== 'IDLE') ? (' • ' + verdict.trace_hint) : '';
+			const traceText = (verdict.trace_hint && verdict.code && verdict.code !== 'HEALTHY' && verdict.code !== 'IDLE') ? (' • ' + _t(verdict.trace_hint)) : '';
 			banner.replaceChildren(
 				E('div', { class: 'ex-netwatch-verdict-main' }, [
 					E('span', { class: 'ex-netwatch-verdict-icon' }, [vMeta.icon]),
@@ -27873,6 +31101,7 @@ const netwatchMethods = {
 		const modeSel = document.getElementById('ex-netwatch-mode-sel');
 		const durInput = document.getElementById('ex-netwatch-duration-input');
 		const probeModeSel = document.getElementById('ex-netwatch-probemode-sel');
+		const wanSel = document.getElementById('ex-netwatch-wan-sel');
 		if (modeSel && document.activeElement !== modeSel && statusObj.mode) modeSel.value = statusObj.mode;
 		if (durInput && document.activeElement !== durInput && statusObj.duration_value) {
 			durInput.value = String(statusObj.duration_value);
@@ -27881,6 +31110,28 @@ const netwatchMethods = {
 		if (probeModeSel && document.activeElement !== probeModeSel && statusObj.probe_mode) {
 			probeModeSel.value = statusObj.probe_mode;
 		}
+		if (wanSel && document.activeElement !== wanSel && statusObj.wan_iface) {
+			const wVal = String(statusObj.wan_iface);
+			const opts = wanSel.options || wanSel.children || [];
+			let hasOpt = false;
+			for (let oi = 0; oi < opts.length; oi++) {
+				const ov = opts[oi] && (opts[oi].value !== undefined ? opts[oi].value : (opts[oi].attrs && opts[oi].attrs.value));
+				if (ov === wVal) { hasOpt = true; break; }
+			}
+			if (!hasOpt && typeof wanSel.appendChild === 'function') {
+				wanSel.appendChild(E('option', { value: wVal }, [wVal.toUpperCase()]));
+			}
+			wanSel.value = wVal;
+		}
+
+		// Sync chart legend labels with configured targets (NW-11)
+		const parsedCfgTargets = this._netwatchParseTargets(statusObj.targets_raw);
+		const legP1 = document.getElementById('ex-netwatch-leg-p1');
+		const legP2 = document.getElementById('ex-netwatch-leg-p2');
+		const legUdp = document.getElementById('ex-netwatch-leg-udp');
+		if (legP1) legP1.textContent = '━━ ' + ((parsedCfgTargets[0] && parsedCfgTargets[0].host) || '1.1.1.1') + ' ICMP';
+		if (legP2) legP2.textContent = '━━ ' + ((parsedCfgTargets[1] && parsedCfgTargets[1].host) || '8.8.8.8') + ' ICMP';
+		if (legUdp) legUdp.textContent = '╌╌ UDP (:' + ((parsedCfgTargets[0] && parsedCfgTargets[0].port) || 53) + ')';
 
 		// Render targets table
 		const tbody = document.getElementById('ex-netwatch-targets-tbody');
@@ -28026,7 +31277,7 @@ const netwatchMethods = {
 						E('td', { class: 'td' }, [ev.wan_mbps || '—']),
 						E('td', { class: 'td' }, [
 							E('span', {}, [ev.summary ? _t(ev.summary) : '—']),
-							ev.trace_hint ? E('small', { class: 'ex-muted', style: 'display:block;' }, [ev.trace_hint]) : ''
+							ev.trace_hint ? E('small', { class: 'ex-muted', style: 'display:block;' }, [_t(ev.trace_hint)]) : ''
 						])
 					]);
 				}, this)));
@@ -28071,7 +31322,7 @@ const netwatchMethods = {
 		if (btn) btn.disabled = true;
 		if (running) {
 			return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-stop']).then(function(r) {
-				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao parar monitoramento'));
+				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao parar monitoramento'));
 				let st = null;
 				try { st = JSON.parse(r.stdout || ''); } catch(e) {}
 				if (st && typeof st === 'object' && Object.keys(st).length > 0) {
@@ -28079,7 +31330,7 @@ const netwatchMethods = {
 				}
 				ui.addNotification(null, E('p', {}, [_t('Monitoramento de estabilidade pausado. Histórico e incidentes preservados.')]), 'info');
 			}).catch(function(e) {
-				ui.addNotification(null, E('p', {}, [_t('Erro ao parar monitoramento: %s').replace('%s', (e && e.message) ? e.message : String(e))]), 'danger');
+				ui.addNotification(null, E('p', {}, [_t('Erro ao parar monitoramento: %s').replace('%s', _t((e && e.message) ? e.message : String(e)))]), 'danger');
 			}).finally(function() { if (btn) btn.disabled = false; });
 		}
 		const modeEl = document.getElementById('ex-netwatch-mode-sel');
@@ -28087,11 +31338,16 @@ const netwatchMethods = {
 		const pModeEl = document.getElementById('ex-netwatch-probemode-sel');
 		const wanEl = document.getElementById('ex-netwatch-wan-sel');
 		const mode = (modeEl && modeEl.value) || 'continuous';
-		const dur = (durEl && durEl.value) ? String(Math.max(1, parseInt(durEl.value, 10) || 60)) : '60';
+		const rawDur = (durEl && durEl.value) ? parseInt(durEl.value, 10) : 60;
+		let durNum = isNaN(rawDur) ? 60 : rawDur;
+		if (mode === 'hours') durNum = Math.min(720, Math.max(1, durNum));
+		else if (mode === 'seconds') durNum = Math.min(604800, Math.max(5, durNum));
+		else durNum = Math.min(604800, Math.max(1, durNum));
+		const dur = String(durNum);
 		const wanIf = (wanEl && wanEl.value) || 'auto';
 		const pMode = (pModeEl && pModeEl.value) || 'both';
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-start', mode, dur, '1', wanIf, pMode]).then(function(r) {
-			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao iniciar monitoramento'));
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao iniciar monitoramento'));
 			let st = null;
 			try { st = JSON.parse(r.stdout || ''); } catch(e) {}
 			if (st && typeof st === 'object' && Object.keys(st).length > 0) {
@@ -28100,14 +31356,14 @@ const netwatchMethods = {
 			self.refreshNetwatchSummary(self.currentData, true);
 			ui.addNotification(null, E('p', {}, [_t('Monitoramento contínuo 1s iniciado com sucesso!')]), 'info');
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [_t('Erro ao iniciar monitoramento: %s').replace('%s', (e && e.message) ? e.message : String(e))]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Erro ao iniciar monitoramento: %s').replace('%s', _t((e && e.message) ? e.message : String(e)))]), 'danger');
 		}).finally(function() { if (btn) btn.disabled = false; });
 	},
 	_netwatchProbeOnce: function(btn) {
 		const self = this;
 		if (btn) { btn.disabled = true; btn.textContent = _t('Sondando…'); }
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-probe-once']).then(function(r) {
-			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha na sonda imediata'));
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha na sonda imediata'));
 			let st = null;
 			try { st = JSON.parse(r.stdout || ''); } catch(e) {}
 			if (st && typeof st === 'object' && Object.keys(st).length > 0) {
@@ -28115,7 +31371,7 @@ const netwatchMethods = {
 			}
 			return self.refreshNetwatchSummary(self.currentData, true);
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [_t('Falha na sonda imediata: %s').replace('%s', (e && e.message) ? e.message : String(e))]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Falha na sonda imediata: %s').replace('%s', _t((e && e.message) ? e.message : String(e)))]), 'danger');
 		}).finally(function() {
 			if (btn) { btn.disabled = false; btn.textContent = _t('⚡ Sondar Agora (1x)'); }
 		});
@@ -28539,7 +31795,10 @@ const netwatchMethods = {
 		});
 
 		// --- Sheet 3: Série Temporal (cronológica, pronta para gráfico) ---
-		const tsHeaders = [_t('Data/Hora'), _t('Estado'), 'Ping 1.1.1.1', 'Ping 8.8.8.8', 'Ping UDP', _t('Jitter'), _t('Perda')];
+		const xlsxTargets = self._netwatchParseTargets(st.targets_raw);
+		const xlsxP1 = (xlsxTargets[0] && xlsxTargets[0].host) || '1.1.1.1';
+		const xlsxP2 = (xlsxTargets[1] && xlsxTargets[1].host) || '8.8.8.8';
+		const tsHeaders = [_t('Data/Hora'), _t('Estado'), 'Ping ' + xlsxP1, 'Ping ' + xlsxP2, 'Ping UDP', _t('Jitter'), _t('Perda')];
 		const tsRowsXml = [
 			'<row r="1" ht="26" customHeight="1">' + tsHeaders.map(function(h, idx) { return cellStr(1, idx, h, 3); }).join('') + '</row>'
 		];
@@ -28690,6 +31949,7 @@ const netwatchMethods = {
 		const self = this;
 		if (btn) btn.disabled = true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-export']).then(function(r) {
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Sem dados coletados para exportar.'));
 			const csv = r.stdout || '';
 			if (!csv) throw new Error(_t('Sem dados coletados para exportar.'));
 			const urlApi = window.URL || window.webkitURL;
@@ -28713,7 +31973,7 @@ const netwatchMethods = {
 			}, 1000);
 			ui.addNotification(null, E('p', {}, [_t('Planilha Excel (.xlsx) de quedas e latência baixada com sucesso!')]), 'info');
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [_t('Falha ao exportar planilha: %s').replace('%s', e.message || e)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Falha ao exportar planilha: %s').replace('%s', _t(e.message || e))]), 'danger');
 		}).finally(function() { if (btn) btn.disabled = false; });
 	},
 	openNetwatchConfigModal: function() {
@@ -28826,14 +32086,14 @@ const netwatchMethods = {
 					'on_drop_traceroute=' + (onDropTr ? '1' : '0'),
 					'storage_policy=' + storagePolicy
 				]).then(function(r) {
-					if (r.code) throw new Error(r.stderr || _t('Parâmetros inválidos'));
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Parâmetros inválidos'));
 					let nextSt = {};
 					try { nextSt = JSON.parse(r.stdout || '{}'); } catch(e) {}
 					self._netwatchRenderDashboardState(nextSt, null);
 					ui.hideModal();
 					ui.addNotification(null, E('p', {}, [_t('Parâmetros e endereços do monitor salvos com sucesso!')]), 'info');
 				}).catch(function(e) {
-					ui.addNotification(null, E('p', {}, [_t('Erro ao salvar: %s').replace('%s', e.message || e)]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t('Erro ao salvar: %s').replace('%s', _t(e.message || e))]), 'danger');
 				}).finally(function() {
 					saveBtn.disabled = false;
 					saveBtn.textContent = _t('Salvar Configurações');
@@ -28938,8 +32198,8 @@ const netwatchMethods = {
 			id: 'ex-netwatch-duration-input',
 			class: 'cbi-input-text',
 			type: 'number',
-			min: '1',
-			max: '86400',
+			min: initialMode === 'hours' ? '1' : '5',
+			max: initialMode === 'hours' ? '720' : '604800',
 			value: String(initialDur),
 			'aria-label': _t('Valor da duração'),
 			style: (initialMode === 'continuous' ? 'display:none;' : '') + 'width:84px;'
@@ -28947,8 +32207,15 @@ const netwatchMethods = {
 
 		modeSel.addEventListener('change', function() {
 			durInput.style.display = (modeSel.value === 'continuous') ? 'none' : '';
-			if (modeSel.value === 'hours' && Number(durInput.value) > 24) durInput.value = '6';
-			if (modeSel.value === 'seconds' && Number(durInput.value) < 10) durInput.value = '60';
+			if (modeSel.value === 'hours') {
+				durInput.min = '1';
+				durInput.max = '720';
+				if (Number(durInput.value) > 720 || Number(durInput.value) < 1) durInput.value = '6';
+			} else if (modeSel.value === 'seconds') {
+				durInput.min = '5';
+				durInput.max = '604800';
+				if (Number(durInput.value) < 5) durInput.value = '60';
+			}
 		});
 
 		const precisionPill = E('span', {
@@ -28966,7 +32233,7 @@ const netwatchMethods = {
 			const val = probeModeSel.value;
 			probeModeSel.disabled = true;
 			fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-config-set', 'probe_mode=' + val]).then(function(r) {
-				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao alterar modo de sonda'));
+				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao alterar modo de sonda'));
 				currentProbeMode = val;
 				let nextSt = null;
 				try { nextSt = JSON.parse(r.stdout || ''); } catch(e) {}
@@ -28985,8 +32252,30 @@ const netwatchMethods = {
 		const wanOpts = [E('option', { value: 'auto' }, [_t('WAN Automática')])].concat(activeWans.map(function(w) {
 			return E('option', { value: w.iface }, [w.label || w.iface.toUpperCase()]);
 		}));
+		if (initialWan && initialWan !== 'auto' && !activeWans.some(function(w) { return w.iface === initialWan; })) {
+			wanOpts.push(E('option', { value: initialWan }, [initialWan.toUpperCase()]));
+		}
 		const wanSel = E('select', { id: 'ex-netwatch-wan-sel', class: 'cbi-input-select', 'aria-label': _t('Interface WAN testada') }, wanOpts);
 		wanSel.value = initialWan;
+		let currentWanIface = initialWan;
+		wanSel.addEventListener('change', function() {
+			const val = wanSel.value || 'auto';
+			wanSel.disabled = true;
+			fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-config-set', 'wan_iface=' + val]).then(function(r) {
+				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Parâmetros inválidos'));
+				currentWanIface = val;
+				let nextSt = null;
+				try { nextSt = JSON.parse(r.stdout || ''); } catch(e) {}
+				if (nextSt && typeof nextSt === 'object' && Object.keys(nextSt).length > 0) {
+					self._netwatchRenderDashboardState(nextSt, null);
+				}
+			}).catch(function(e) {
+				wanSel.value = currentWanIface;
+				ui.addNotification(null, E('p', {}, [(e && e.message) ? e.message : String(e)]), 'danger');
+			}).finally(function() {
+				wanSel.disabled = false;
+			});
+		});
 
 		const toggleBtn = E('button', {
 			id: 'ex-netwatch-toggle-btn',
@@ -29019,7 +32308,8 @@ const netwatchMethods = {
 			E('option', { value: '15m' }, [_t('Últimos 15 min')]),
 			E('option', { value: '1h' }, [_t('Última 1 hora')]),
 			E('option', { value: '6h' }, [_t('Últimas 6 horas')]),
-			E('option', { value: '24h' }, [_t('Últimas 24 horas')])
+			E('option', { value: '24h' }, [_t('Últimas 24 horas')]),
+			E('option', { value: '7d' }, [_t('Últimos 7 dias')])
 		]);
 		winSelect.value = this._netwatchWindow;
 		winSelect.addEventListener('change', function() {
@@ -29044,7 +32334,7 @@ const netwatchMethods = {
 			click: function() {
 				clearBtn.disabled = true;
 				return fs.exec('/usr/sbin/equipe-dashboard-control', ['netwatch-clear']).then(function(r) {
-					if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao limpar histórico do monitor'));
+					if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao limpar histórico do monitor'));
 					let st = null;
 					try { st = JSON.parse(r.stdout || ''); } catch(e) {}
 					if (st && typeof st === 'object' && Object.keys(st).length > 0) {
@@ -29107,9 +32397,9 @@ const netwatchMethods = {
 					E('div', { id: 'ex-netwatch-timeline-wrap', class: 'ex-netwatch-timeline-wrap' }, []),
 					E('div', { id: 'ex-netwatch-chart-wrap', class: 'ex-netwatch-chart-wrap' }, []),
 					E('div', { class: 'ex-netwatch-legend' }, [
-						E('span', { style: 'color:#38bdf8;' }, ['━━ 1.1.1.1 ICMP']),
-						E('span', { style: 'color:#34d399;' }, ['━━ 8.8.8.8 ICMP']),
-						E('span', { style: 'color:#a855f7;' }, ['╌╌ UDP (:53)']),
+						E('span', { id: 'ex-netwatch-leg-p1', style: 'color:#38bdf8;' }, ['━━ 1.1.1.1 ICMP']),
+						E('span', { id: 'ex-netwatch-leg-p2', style: 'color:#34d399;' }, ['━━ 8.8.8.8 ICMP']),
+						E('span', { id: 'ex-netwatch-leg-udp', style: 'color:#a855f7;' }, ['╌╌ UDP (:53)']),
 						E('span', { style: 'color:#f59e0b;' }, [_t('● Ritmo Δt (ciclo)')]),
 						E('span', { style: 'color:#fbbf24;' }, [_t('▮ Perdas: Âmbar <3% • Laranja 3–15% • Vermelho ≥15%')])
 					])
@@ -29166,7 +32456,7 @@ const renderMethods = {
 	render: function(loaded) {
 		const self = this;
 		if (typeof window !== 'undefined') window._arkViewInstance = this;
-		this.board=loaded[0]||{}; this.countries=(loaded[1]&&loaded[1].results)||[]; this.capabilities=loaded[2]||{features:{}}; dashboardLanguage=this.capabilities.language||'pt-br';if(typeof window!=='undefined'){window.dashboardLanguage=dashboardLanguage;}this.applyAppearance();this.applyBrand(this.capabilities.title);if(typeof loadDashboardLanguage==='function'){loadDashboardLanguage(dashboardLanguage).then(enableTranslation);}else{enableTranslation();} const data=loaded[3]; if(typeof initCardStatesFromUci==='function'&&data&&data.equipeDashboardConfig){initCardStatesFromUci(data.equipeDashboardConfig);} const w=wifiConfig(data.wireless), release=((this.board.release||{}).description||'').split(' ').slice(0,2).join(' '), panelTitle=this.capabilities.title||'ARK Router';
+		this.board=loaded[0]||{}; this.countries=(loaded[1]&&loaded[1].results)||[]; this.capabilities=loaded[2]||{features:{}}; dashboardLanguage=this.capabilities.language||'pt-br';if(typeof window!=='undefined'){window.dashboardLanguage=dashboardLanguage;}this.applyAppearance();this.applyBrand(this.capabilities.title);if(typeof loadDashboardLanguage==='function'){loadDashboardLanguage(dashboardLanguage).then(enableTranslation);}else{enableTranslation();} const data=loaded[3]; if(typeof initCardStatesFromUci==='function'&&data&&data.equipeDashboardConfig){initCardStatesFromUci(data.equipeDashboardConfig);} const w=wifiConfig(data.wireless, data.equipeDashboardConfig), release=((this.board.release||{}).description||'').split(' ').slice(0,2).join(' '), panelTitle=this.capabilities.title||'ARK Router';
 		try {
 			if (typeof window !== 'undefined' && window.history && window.history.replaceState && window.location.search) {
 				var sp = new URLSearchParams(window.location.search);
@@ -29508,22 +32798,64 @@ const renderMethods = {
 					class: 'ex-mini-button ex-wan-edit-button',
 					click: L.bind(function(ev) {
 						const btn = ev.currentTarget;
-						const doRestoreWan1 = function() {
+						let restoredMac = wan1Cfg.macaddr || '';
+						if (!restoredMac) {
+							Object.keys(netCfgValues || {}).some(function(k) {
+								const sec = netCfgValues[k];
+								if (sec && (sec['.type'] === 'device' || sec.name) && (sec.name === wan1CurDev || sec.name === port) && sec.macaddr) {
+									restoredMac = sec.macaddr;
+									return true;
+								}
+								return false;
+							});
+						}
+						const rawProto = String(wan1Cfg.proto || 'dhcp').toLowerCase();
+						const wanProto = (rawProto && rawProto !== 'none' && typeof ARK_SUPPORTED_WAN_PROTO_RE !== 'undefined' && ARK_SUPPORTED_WAN_PROTO_RE.test(rawProto))
+							? rawProto
+							: ((rawProto === 'pppoe' || rawProto === 'static') ? rawProto : 'dhcp');
+						const doRestoreWan1 = function(confirmEv) {
+							const confirmBtn = confirmEv && confirmEv.currentTarget;
+							if (confirmBtn && confirmBtn.disabled) return;
+							if (btn && !confirmBtn && btn.disabled) return;
 							if (btn) { btn.disabled = true; btn.textContent = _t('Restaurando WAN1…'); }
-							const wanProto = (wan1Cfg.proto === 'pppoe' || wan1Cfg.proto === 'static') ? wan1Cfg.proto : 'dhcp';
+							if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = _t('Restaurando WAN1…'); }
 							const restoreArgs = ['wan-save', 'iface=wan', 'mode=wan', 'device=' + port, 'proto=' + wanProto];
-							if (wanProto === 'pppoe' && wan1Cfg.username) {
-								restoreArgs.push('username=' + wan1Cfg.username);
+							if (wanProto === 'pppoe') {
+								if (wan1Cfg.username) restoreArgs.push('username=' + wan1Cfg.username);
 								if (wan1Cfg.password) restoreArgs.push('password=' + wan1Cfg.password);
+								if (wan1Cfg.host_uniq) restoreArgs.push('host_uniq=' + wan1Cfg.host_uniq);
+								if (wan1Cfg.ac) restoreArgs.push('ac=' + wan1Cfg.ac);
+								if (wan1Cfg.service) restoreArgs.push('service=' + wan1Cfg.service);
 							} else if (wanProto === 'static' && wan1Cfg.ipaddr && wan1Cfg.netmask) {
 								restoreArgs.push('ipaddr=' + wan1Cfg.ipaddr, 'netmask=' + wan1Cfg.netmask);
 								if (wan1Cfg.gateway) restoreArgs.push('gateway=' + wan1Cfg.gateway);
 							}
+							if (restoredMac) restoreArgs.push('macaddr=' + restoredMac);
+							if (wan1Cfg.modem_ip) restoreArgs.push('modem_ip=' + wan1Cfg.modem_ip);
+							const rawDns = Array.isArray(wan1Cfg.dns) ? wan1Cfg.dns.filter(Boolean).join(' ') : String(wan1Cfg.dns || '').trim();
+							if (rawDns) restoreArgs.push('dns=' + rawDns);
+							let wanVlan = String(wan1Cfg.ark_vlan || wan1Cfg.vlan || '').trim();
+							if (!wanVlan) {
+								const vMatch = String(wan1Cfg.device || wan1Cfg.ifname || '').match(/\.([0-9]+)$/);
+								if (vMatch) wanVlan = vMatch[1];
+							}
+							if (wanVlan) restoreArgs.push('vlan=' + wanVlan);
+							if (wan1Cfg.ark_wan_media) restoreArgs.push('ark_wan_media=' + wan1Cfg.ark_wan_media);
+							if (wan1Cfg.peeraddr) restoreArgs.push('peeraddr=' + wan1Cfg.peeraddr);
+							if (wan1Cfg.tunlink) restoreArgs.push('tunlink=' + wan1Cfg.tunlink);
+							if (wan1Cfg.metric) restoreArgs.push('metric=' + wan1Cfg.metric);
+							if (wan1Cfg.ipv6 !== undefined && wan1Cfg.ipv6 !== '') restoreArgs.push('ipv6=' + (String(wan1Cfg.ipv6) === '0' ? '0' : '1'));
+							const wan6Cfg = (netCfgValues && netCfgValues.wan6) || {};
+							const delVal = (wan1Cfg.delegate !== undefined && wan1Cfg.delegate !== '') ? wan1Cfg.delegate : wan6Cfg.delegate;
+							if (delVal !== undefined && delVal !== '') restoreArgs.push('delegate=' + (String(delVal) === '0' ? '0' : '1'));
+							if (wan1Cfg.ark_plan_dl_kbps) restoreArgs.push('plan_dl=' + wan1Cfg.ark_plan_dl_kbps);
+							if (wan1Cfg.ark_plan_ul_kbps) restoreArgs.push('plan_ul=' + wan1Cfg.ark_plan_ul_kbps);
 							fs.exec('/usr/sbin/equipe-dashboard-control', restoreArgs).then(checkControlResult).then(function(r) {
 								ui.hideModal();
 								reloadSoon(_t('Porta WAN física restaurada como WAN1 com todas as configurações mantidas! Recarregando…'), 1500, false, true);
 							}).catch(function(e) {
 								if (btn) { btn.disabled = false; btn.textContent = _t('Restaurar como WAN1'); }
+								if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = _t('Confirmar e Restaurar WAN1'); }
 								if (reloadAfterExpectedDisconnect(e, _t('Restaurando porta WAN1… Recarregando painel…'), 3500)) return;
 								ui.addNotification(null, E('p', {}, [e.message || _t('Erro ao restaurar WAN1')]), 'danger');
 							});
@@ -29533,9 +32865,11 @@ const renderMethods = {
 							return;
 						}
 						const oldPortLbl = portLabel(wan1CurDev, data);
-						const protoLbl = wan1Cfg.proto === 'pppoe'
+						const protoLbl = wanProto === 'pppoe'
 							? (wan1Cfg.username ? _t('PPPoE (%s)').replace('%s', wan1Cfg.username) : 'PPPoE')
-							: (wan1Cfg.proto === 'static' ? _t('IP Fixo (%s)').replace('%s', wan1Cfg.ipaddr || '') : _t('DHCP Automático'));
+							: (wanProto === 'static'
+								? _t('IP Fixo (%s)').replace('%s', wan1Cfg.ipaddr || '')
+								: (wanProto === 'dhcp' ? _t('DHCP Automático') : (typeof arkWanProtoLabel === 'function' ? arkWanProtoLabel(wanProto) : wanProto.toUpperCase())));
 						ui.showModal(_t('🔄 Restaurar Porta WAN Física como WAN1'), [
 							E('div', { class: 'alert-message notice', style: 'border-left: 4px solid #38bdf8; background: rgba(56, 189, 248, 0.12); padding: 14px 16px; border-radius: 10px; margin-bottom: 14px;' }, [
 								E('strong', { style: 'display:block; margin-bottom:6px; color:#38bdf8; font-size:1rem;' }, [
@@ -29549,7 +32883,7 @@ const renderMethods = {
 								]),
 								E('ul', { style: 'margin:0; padding-left:18px; line-height:1.5; font-size:0.9rem;' }, [
 									E('li', {}, [_t('Conexão preservada: '), E('strong', {}, [protoLbl])]),
-									wan1Cfg.macaddr ? E('li', {}, [_t('MAC Clonado preservado: '), E('strong', {}, [wan1Cfg.macaddr])]) : null,
+									restoredMac ? E('li', {}, [_t('MAC Clonado preservado: '), E('strong', {}, [restoredMac])]) : null,
 									wan1Cfg.modem_ip ? E('li', {}, [_t('Acesso à ONU preservado: '), E('strong', {}, [wan1Cfg.modem_ip])]) : null,
 									E('li', {}, [_t('Após confirmar, conecte o cabo de internet na '), E('strong', {}, [portLabel(port, data)])])
 								].filter(Boolean))
@@ -29726,7 +33060,7 @@ const renderMethods = {
 		]);
 
 		const root=E('div',{class:'ex-dashboard'},[
-			E('section',{class:'ex-hero'},[E('div',{},[E('span',{class:'ex-eyebrow'},[heroEyebrow]),E('h2',{},[panelTitle]),E('p',{},[this.board.model||'OpenWrt','  •  ',release,'  •  ARK Router ',arkVersion]),E('div',{style:'display:flex;flex-wrap:wrap;gap:8px;align-items:center;'},[E('div',{id:'ex-gamer-sqm-top',class:'ex-hero-speedify online ex-hero-gamer-chip',style:(!initHeroSat&&initSqmInstalled&&initSqmOn)?'':'display:none'},[E('span',{},[_t('Modo Gamer SQM')]),E('strong',{id:'ex-hero-gamer-top-engine'},[_t('ATIVO')]),E('small',{id:'ex-hero-gamer-top-rates'},['—'])]),E('div',{id:'ex-speedify-top',class:'ex-hero-speedify standby',style:'display:none'},[E('span',{},['Speedify']),E('strong',{},['—']),E('small',{},['—'])])])]),E('div',{class:'ex-hero-status'},[E('span',{id:'ex-global-status',class:'ex-pill standby'},[_t('VERIFICANDO')]),E('div',{id:'ex-clock-wrap',class:'ex-clock-wrap',style:'cursor:pointer;display:flex;flex-direction:column;align-items:inherit;gap:2px;margin:2px 0;',title:_t('Ajustar relógio e fuso horário do roteador'),'click':L.bind(this.showNtpModal,this)},[E('span',{id:'ex-date',style:'font-size:0.78rem;font-weight:600;opacity:0.85;letter-spacing:0.02em;'},['--/--/----']),E('strong',{id:'ex-clock',style:'font-size:1.45rem;font-variant-numeric:tabular-nums;line-height:1.15;'},['--:--:--'])]),E('small',{id:'ex-refresh-summary'},[_t('sessão de 12 horas • atualização a cada 3 segundos')]),E('div',{class:'ex-hero-actions'},[opModeButton,gamerSqmButton,languageButton,E('button',{class:'ex-hero-feature-button ex-hero-setup-button','click':L.bind(this.showEzSetup,this)},['Ark - Setup']),E('button',{class:'ex-hero-feature-button','click':L.bind(this.showFeatureCenter,this)},[_t('Recursos')])])])]),
+			E('section',{class:'ex-hero'},[E('div',{},[E('span',{class:'ex-eyebrow'},[heroEyebrow]),E('h2',{},[panelTitle]),E('p',{},[this.board.model||'OpenWrt','  •  ',release,'  •  ARK Router ',arkVersion]),E('div',{style:'display:flex;flex-wrap:wrap;gap:8px;align-items:center;'},[E('div',{id:'ex-gamer-sqm-top',class:'ex-hero-speedify online ex-hero-gamer-chip',style:(!initHeroSat&&initSqmInstalled&&initSqmOn)?'':'display:none'},[E('span',{},[_t('Modo Gamer SQM')]),E('strong',{id:'ex-hero-gamer-top-engine'},[_t('ATIVO')]),E('small',{id:'ex-hero-gamer-top-rates'},['—'])]),E('div',{id:'ex-speedify-top',class:'ex-hero-speedify standby',style:'display:none'},[E('span',{},['Speedify']),E('strong',{},['—']),E('small',{},['—'])])])]),E('div',{class:'ex-hero-status'},[E('span',{id:'ex-global-status',class:'ex-pill standby'},[_t('VERIFICANDO')]),E('div',{id:'ex-clock-wrap',class:'ex-clock-wrap',style:'cursor:pointer;display:flex;flex-direction:column;align-items:inherit;gap:2px;margin:2px 0;',title:_t('Ajustar relógio e fuso horário do roteador'),'click':L.bind(this.showNtpModal,this)},[E('span',{id:'ex-date',style:'font-size:0.78rem;font-weight:600;opacity:0.85;letter-spacing:0.02em;'},['--/--/----']),E('strong',{id:'ex-clock',style:'font-size:1.45rem;font-variant-numeric:tabular-nums;line-height:1.15;'},['--:--:--'])]),E('small',{id:'ex-refresh-summary'},[_t('sessão de 12 horas • atualização a cada 3 segundos')]),E('div',{class:'ex-hero-actions'},[opModeButton,gamerSqmButton,languageButton,(!initHeroSat?E('button',{class:'ex-hero-feature-button ex-hero-setup-button','click':L.bind(this.showEzSetup,this)},['Ark - Setup']):null),E('button',{class:'ex-hero-feature-button','click':L.bind(this.showFeatureCenter,this)},[_t('Recursos')])].filter(Boolean))])]),
 			E('div',{id:'ex-update-banner-container'}),
 			E('div',{id:'ex-doctor-banner',class:'ex-doctor-banner',style:'display:none;'}),
 			E('section',{class:'ex-card ex-health-strip'},[
@@ -29757,7 +33091,7 @@ const renderMethods = {
 			E('div',{class:'ex-grid ex-grid-2'},[metricCard('↓',_t('Download agora'),'ex-download','ex-down-total','#3b82f6'),metricCard('↑',_t('Upload agora'),'ex-upload','ex-up-total','#a855f7')]),
 			E('div',{class:'ex-grid ex-grid-2 ex-history-grid'},[historyCard('down',_t('Download ao longo do dia'),'#3b82f6'),historyCard('up',_t('Upload ao longo do dia'),'#a855f7')]),
 			E('p',{id:'ex-history-samples',class:'ex-history-caption'},[_t('A primeira amostra aparecerá em até 1 minuto')]),
-			(function(){
+			isApNode ? '' : (function(){
 				const netCfg = values(data.networkConfig);
 				const isAutoWanActive = !!(netCfg.autowan && String(netCfg.autowan.enabled) === '1');
 				const isWanToLanActive = !!(netCfg.autowan && String(netCfg.autowan.wan_to_lan) === '1');
@@ -29777,6 +33111,7 @@ const renderMethods = {
 						wanToLanSummaryEl.textContent = _t('Restaurando porta WAN para modo padrão…');
 						fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-wan-to-lan', '0'])
 						.then(function(r) {
+							checkControlResult(r, _t('Falha ao aplicar configuração de Auto-WAN.'));
 							chk.disabled = false;
 							chk.checked = false;
 							wanToLanSummaryEl.textContent = _t('Desativado • A porta WAN física opera exclusivamente como entrada de internet principal.');
@@ -29784,6 +33119,7 @@ const renderMethods = {
 						}).catch(function(e) {
 							chk.disabled = false;
 							chk.checked = true;
+							wanToLanSummaryEl.textContent = _t('Ativo • A porta WAN física opera como rede local (LAN) com detecção automática de internet.');
 							ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 						});
 						return;
@@ -29823,12 +33159,16 @@ const renderMethods = {
 								E('button', {
 									class: 'btn cbi-button cbi-button-positive',
 									style: 'font-weight:bold;',
-									'click': function() {
+									'click': function(ev) {
+										const cBtn = ev && ev.currentTarget;
+										if (cBtn && cBtn.disabled) return;
+										if (cBtn) cBtn.disabled = true;
 										ui.hideModal();
 										chk.disabled = true;
 										wanToLanSummaryEl.textContent = _t('Convertendo porta WAN em LAN…');
 										fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-wan-to-lan', '1'])
 										.then(function(r) {
+											checkControlResult(r, _t('Falha ao aplicar configuração de Auto-WAN.'));
 											chk.disabled = false;
 											chk.checked = true;
 											wanToLanSummaryEl.textContent = _t('Ativo • A porta WAN física opera como rede local (LAN) com detecção automática de internet.');
@@ -29836,6 +33176,7 @@ const renderMethods = {
 										}).catch(function(e) {
 											chk.disabled = false;
 											chk.checked = false;
+											wanToLanSummaryEl.textContent = _t('Desativado • A porta WAN física opera exclusivamente como entrada de internet principal.');
 											ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 										});
 									}
@@ -29846,7 +33187,7 @@ const renderMethods = {
 						ui.showModal(_t('Converter porta WAN em LAN?'), modalBody);
 					}).catch(function(e) {
 						chk.disabled = false;
-						ui.addNotification(null, E('p', {}, [_t('Falha ao verificar status da porta WAN: %s').replace('%s', e.message)]), 'danger');
+						ui.addNotification(null, E('p', {}, [_t('Falha ao verificar status da porta WAN: %s').replace('%s', _t(e.message))]), 'danger');
 					});
 				};
 
@@ -29860,6 +33201,7 @@ const renderMethods = {
 						if (summaryEl) summaryEl.textContent = _t('Desativando Auto-WAN…');
 						fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-toggle', '0'])
 						.then(function(r) {
+							checkControlResult(r, _t('Falha ao aplicar configuração de Auto-WAN.'));
 							chk.disabled = false;
 							if (summaryEl) summaryEl.textContent = _t('Desativado • As portas físicas permanecem fixas conforme a topologia padrão.');
 							if (pillEl) { pillEl.className = 'ex-pill standby'; pillEl.textContent = _t('STANDBY'); }
@@ -29876,6 +33218,7 @@ const renderMethods = {
 						}).catch(function(e) {
 							chk.disabled = false;
 							chk.checked = true;
+							if (summaryEl) summaryEl.textContent = _t('Ativo • Portas vagas monitoradas para detecção inteligente de novas conexões.');
 							ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 						});
 						return;
@@ -29902,12 +33245,16 @@ const renderMethods = {
 							E('button', {
 								class: 'btn cbi-button cbi-button-positive',
 								style: 'font-weight:bold;',
-								'click': function() {
+								'click': function(ev) {
+									const cBtn = ev && ev.currentTarget;
+									if (cBtn && cBtn.disabled) return;
+									if (cBtn) cBtn.disabled = true;
 									ui.hideModal();
 									chk.disabled = true;
 									if (summaryEl) summaryEl.textContent = _t('Ativando Auto-WAN…');
 									fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-toggle', '1'])
 									.then(function(r) {
+										checkControlResult(r, _t('Falha ao aplicar configuração de Auto-WAN.'));
 										chk.disabled = false;
 										chk.checked = true;
 										if (summaryEl) summaryEl.textContent = _t('Ativo • Portas vagas monitoradas para detecção inteligente de novas conexões.');
@@ -29928,6 +33275,7 @@ const renderMethods = {
 									}).catch(function(e) {
 										chk.disabled = false;
 										chk.checked = false;
+										if (summaryEl) summaryEl.textContent = _t('Desativado • As portas físicas permanecem fixas conforme a topologia padrão.');
 										ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 									});
 								}
@@ -29946,6 +33294,7 @@ const renderMethods = {
 					if (btnFail) btnFail.disabled = true;
 					fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-policy-set', pol])
 					.then(function(r) {
+						checkControlResult(r, _t('Falha ao aplicar configuração de Auto-WAN.'));
 						if (btnBal) {
 							btnBal.disabled = false;
 							btnBal.className = 'btn cbi-button ' + (pol === 'balanced' ? 'cbi-button-positive' : 'cbi-button-neutral');
@@ -30182,20 +33531,21 @@ const renderMethods = {
 					sqmPill
 				]);
 				const sqmTitle = E('div',{class:'ex-card-title'},[
-					E('div',{},[E('span',{class:'ex-kicker'},[_t('CONTROLE DE FILAS & LATÊNCIA')]),E('h3',{id:'ex-qos-card-heading'},[isHfscEngineInit ? _t('SQM / QoS (HFSC + FQ-CoDel Turbo)') : _t('SQM / QoS (CAKE Layer Cake)')])]),
+					E('div',{},[E('span',{class:'ex-kicker'},[_t('CONTROLE DE FILAS & LATÊNCIA')]),E('h3',{id:'ex-qos-card-heading'},[isHfscEngineInit ? _t('SQM / QoS (HFSC + FQ-CoDel Turbo)') : _t('SQM / QoS (CAKE Layer Cake)')]),E('small',{class:'ex-muted',style:'display:block;margin-top:2px;font-size:0.78rem;'},[isSqmActive ? _t('Filas ativas. Ajuste velocidades ou motor de QoS abaixo.') : _t('Defina a velocidade do seu plano de internet para eliminar o bufferbloat.')])]),
 					sqmTitleActions
 				]);
 				const sqmToggleInput = E('input',{id:'ex-qos-toggle',type:'checkbox','change':L.bind(function(ev){self.toggleSqm(ev.currentTarget);},self)});
 				const isWaveformAplusInit = !isSatNode && !qosWanProfiles.some(function(profile){
 					return !!(sqmVals[profile.section] && sqmVals[profile.section].waveform_aplus === '0');
 				});
+				const eqValsInit = values(data.equipeDashboardConfig);
 				const isGamingPortsInit = !isSatNode && !qosWanProfiles.some(function(profile){
 					return !!(sqmVals[profile.section] && sqmVals[profile.section].gaming_ports === '0');
-				}) && !((data.equipeDashboardConfig && data.equipeDashboardConfig.settings && data.equipeDashboardConfig.settings.sqm_gaming_ports === '0'));
+				}) && !((eqValsInit.settings && eqValsInit.settings.sqm_gaming_ports === '0'));
 				const isPacketSteeringInit = !isSatNode && !qosWanProfiles.some(function(profile){
 					return !!(sqmVals[profile.section] && sqmVals[profile.section].packet_steering === '0');
-				}) && !((data.equipeDashboardConfig && data.equipeDashboardConfig.settings && data.equipeDashboardConfig.settings.sqm_packet_steering === '0'));
-				const ipv6ModeInit = (data.equipeDashboardConfig && data.equipeDashboardConfig.ipv6 && data.equipeDashboardConfig.ipv6.mode) || '';
+				}) && !((eqValsInit.settings && eqValsInit.settings.sqm_packet_steering === '0'));
+				const ipv6ModeInit = (eqValsInit.ipv6 && eqValsInit.ipv6.mode) || '';
 				const waveformToggleInput = E('input',{id:'ex-qos-waveform-aplus-toggle',type:'checkbox','change':L.bind(function(ev){self.toggleWaveformAplus(ev.currentTarget);},self)});
 				waveformToggleInput.checked = isWaveformAplusInit;
 				const gamingPortsToggleInput = E('input',{id:'ex-qos-gaming-ports-toggle',type:'checkbox','change':L.bind(function(ev){self.toggleGamingPorts(ev.currentTarget);},self)});
@@ -30221,20 +33571,18 @@ const renderMethods = {
 						]) : '',
 						!isSatNode ? E('div', {
 							id: 'ex-qos-clat-warning',
-							style: 'display: ' + (ipv6ModeInit === 'ipv6_clat' ? 'flex' : 'none') + '; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; padding: 12px 14px; border-radius: 12px; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45); color: #fef3c7; font-size: 12.5px; line-height: 1.45;'
+							style: 'display: ' + (ipv6ModeInit === 'ipv6_clat' ? 'flex' : 'none') + '; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; padding: 12px 14px; border-radius: 12px; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45); color: var(--ex-ink, inherit); font-size: 12.5px; line-height: 1.45;'
 						}, [
 							E('div', { style: 'flex: 1 1 260px;' }, [
-								E('strong', { style: 'display: block; color: #fbbf24; margin-bottom: 2px;' }, [_t('⚠️ Conflito Detectado: Modo 6 IPv6 (Túnel 464XLAT / Cloudflare) Ativo')]),
+								E('strong', { style: 'display: block; color: var(--ex-warn-ink, #d97706); margin-bottom: 2px;' }, [_t('⚠️ Conflito Detectado: Modo 6 IPv6 (Túnel 464XLAT / Cloudflare) Ativo')]),
 								_t('O túnel virtual ark_clat6 encapsula o tráfego IPv4 por fora do Ingress do SQM e adiciona ~25 ms de latência base. Para Nota A+ real (+0 ms Download/Upload), utilize o Modo 2 (Pilha Dupla Global).')
 							]),
 							E('button', {
 								type: 'button',
 								class: 'btn cbi-button cbi-button-action ex-mini-button',
 								style: 'font-weight: 700; white-space: nowrap;',
-								click: L.bind(function() {
-									if (typeof self.applyIpv6Mode === 'function') {
-										self.applyIpv6Mode('dual_stack');
-									}
+								click: L.bind(function(ev) {
+									self.applyIpv6Mode('dual_stack', ev && ev.currentTarget);
 								}, self)
 							}, [_t('⚡ Mudar para Modo 2 (Pilha Dupla)')])
 						]) : '',
@@ -30264,13 +33612,13 @@ const renderMethods = {
 						]),
 						!isSatNode ? E('div', {
 							id: 'ex-qos-engine-selector-box',
-							style: 'margin: 12px 0; padding: 14px 16px; border-radius: 12px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.18);'
+							style: 'margin: 12px 0; padding: 14px 16px; border-radius: 12px; background: var(--ex-surface, rgba(127, 127, 127, 0.08)); border: 1px solid rgba(127, 127, 127, 0.24);'
 						}, [
 							E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;' }, [
-								E('strong', { style: 'font-size: 13.5px; color: #f8fafc;' }, [_t('⚙️ Motor de QoS (Escolha entre as 2 Opções):')]),
+								E('strong', { style: 'font-size: 13.5px; color: var(--ex-ink, inherit);' }, [_t('⚙️ Motor de QoS (Escolha entre as 2 Opções):')]),
 								E('span', {
 									id: 'ex-qos-engine-active-pill',
-									style: 'font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 999px; white-space: nowrap; background: ' + (isHfscEngineInit ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)') + '; color: ' + (isHfscEngineInit ? '#38bdf8' : '#34d399') + '; border: 1px solid ' + (isHfscEngineInit ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)') + ';'
+									style: 'font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 999px; white-space: nowrap; background: ' + (isHfscEngineInit ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)') + '; color: ' + (isHfscEngineInit ? '#0284c7' : '#059669') + '; border: 1px solid ' + (isHfscEngineInit ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)') + ';'
 								}, [isHfscEngineInit ? _t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo') : _t('✅ MODELO ATIVO: CAKE (Layer Cake)')])
 							]),
 							E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px;' }, [
@@ -30278,85 +33626,85 @@ const renderMethods = {
 									role: 'button',
 									tabindex: '0',
 									id: 'ex-qos-engine-btn-cake',
-									style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: #f8fafc; transition: all .18s ease; background: ' + (!isHfscEngineInit ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 78, 59, 0.25))' : 'rgba(15, 23, 42, 0.45)') + '; border: ' + (!isHfscEngineInit ? '2px solid #10b981' : '1px solid rgba(148, 163, 184, 0.18)') + '; box-shadow: ' + (!isHfscEngineInit ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none') + ';',
+									style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: var(--ex-ink, inherit); transition: all .18s ease; background: ' + (!isHfscEngineInit ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(6, 78, 59, 0.12))' : 'var(--ex-surface, rgba(127, 127, 127, 0.06))') + '; border: ' + (!isHfscEngineInit ? '2px solid #10b981' : '1px solid rgba(127, 127, 127, 0.24)') + '; box-shadow: ' + (!isHfscEngineInit ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none') + ';',
 									click: L.bind(function() { self.selectSqmEngine('cake'); }, self)
 								}, [
 									E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap;' }, [
-										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #34d399; white-space: nowrap;' }, [_t('🛡️ Opção 1: CAKE (Layer Cake)')]),
+										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #10b981; white-space: nowrap;' }, [_t('🛡️ Opção 1: CAKE (Layer Cake)')]),
 										E('span', {
 											id: 'ex-qos-engine-state-cake',
 											style: !isHfscEngineInit
 												? 'font-size: 10.5px; font-weight: 800; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: #10b981; color: #052e16;'
-												: 'font-size: 10.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: rgba(148, 163, 184, 0.14); color: #94a3b8;'
+												: 'font-size: 10.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: rgba(127, 127, 127, 0.14); color: var(--ex-muted, inherit);'
 										}, [!isHfscEngineInit ? _t('● ATIVO AGORA') : _t('○ Ativar')])
 									]),
 									E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px;' }, [
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.30);' }, [_t('👥 Isolamento Justo por IP')]),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.22);' }, [_t('📊 4 Filas DiffServ')]),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.22);' }, [_t('👨‍👩‍👧‍👦 Ideal Residências')])
+										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.14); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.30);' }, [_t('👥 Isolamento Justo por IP')]),
+										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.25);' }, [_t('📊 4 Filas DiffServ')]),
+										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.25);' }, [_t('👨‍👩‍👧‍👦 Ideal Residências')])
 									]),
-									E('div', { style: 'font-size: 12px; line-height: 1.45; color: #e2e8f0;' }, [
+									E('div', { style: 'font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit);' }, [
 										_t('Divide a internet cirurgicamente por aparelho da casa (dual-srchost / dual-dsthost), impedindo que um streaming 4K ou download puxe toda a banda. '),
-										E('strong', { style: 'color: #34d399;' }, [_t('Recomendado para casas com muitos usuários e dezenas de aparelhos em conexões de até ~700–800 Mbps.')])
+										E('strong', { style: 'color: #10b981;' }, [_t('Recomendado para casas com muitos usuários e dezenas de aparelhos em conexões de até ~700–800 Mbps.')])
 									])
 								]),
 								E('div', {
 									role: 'button',
 									tabindex: '0',
 									id: 'ex-qos-engine-btn-hfsc',
-									style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: #f8fafc; transition: all .18s ease; background: ' + (isHfscEngineInit ? 'linear-gradient(135deg, rgba(56, 189, 248, 0.18), rgba(12, 74, 110, 0.28))' : 'rgba(15, 23, 42, 0.45)') + '; border: ' + (isHfscEngineInit ? '2px solid #38bdf8' : '1px solid rgba(148, 163, 184, 0.18)') + '; box-shadow: ' + (isHfscEngineInit ? '0 0 18px rgba(56, 189, 248, 0.18)' : 'none') + ';',
+									style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: var(--ex-ink, inherit); transition: all .18s ease; background: ' + (isHfscEngineInit ? 'linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(12, 74, 110, 0.14))' : 'var(--ex-surface, rgba(127, 127, 127, 0.06))') + '; border: ' + (isHfscEngineInit ? '2px solid #38bdf8' : '1px solid rgba(127, 127, 127, 0.24)') + '; box-shadow: ' + (isHfscEngineInit ? '0 0 18px rgba(56, 189, 248, 0.18)' : 'none') + ';',
 									click: L.bind(function() { self.selectSqmEngine('hfsc_fq_codel'); }, self)
 								}, [
 									E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap;' }, [
-										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #38bdf8; white-space: nowrap;' }, [_t('🚀 Opção 2: HFSC + FQ-CoDel Turbo')]),
+										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #0ea5e9; white-space: nowrap;' }, [_t('🚀 Opção 2: HFSC + FQ-CoDel Turbo')]),
 										E('span', {
 											id: 'ex-qos-engine-state-hfsc',
 											style: isHfscEngineInit
 												? 'font-size: 10.5px; font-weight: 800; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: #38bdf8; color: #082f49;'
-												: 'font-size: 10.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: rgba(148, 163, 184, 0.14); color: #94a3b8;'
+												: 'font-size: 10.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: rgba(127, 127, 127, 0.14); color: var(--ex-muted, inherit);'
 										}, [isHfscEngineInit ? _t('● ATIVO AGORA') : _t('○ Ativar')])
 									]),
 									E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px;' }, [
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.32);' }, [_t('🎮 Curva Gamer < 1 ms')]),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.10); color: #bae6fd; border: 1px solid rgba(56, 189, 248, 0.22);' }, ['⚡ -40% CPU']),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(245, 158, 11, 0.20); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.40);' }, [_t('🔥 Essencial ≥ 800M / 1 Gbps')])
+										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.16); color: #0284c7; border: 1px solid rgba(56, 189, 248, 0.32);' }, [_t('🎮 Curva Gamer < 1 ms')]),
+										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.10); color: #0284c7; border: 1px solid rgba(56, 189, 248, 0.25);' }, ['⚡ -40% CPU']),
+										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(245, 158, 11, 0.18); color: #d97706; border: 1px solid rgba(245, 158, 11, 0.40);' }, [_t('🔥 Essencial ≥ 800M / 1 Gbps')])
 									]),
-									E('div', { style: 'font-size: 12px; line-height: 1.45; color: #e2e8f0;' }, [
+									E('div', { style: 'font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit);' }, [
 										_t('Reserva canal em Tempo Real (< 1 ms) para Jogos, VoIP e Ping com zero descarte, e usa FQ-CoDel Turbo (quantum 1514). '),
-										E('strong', { style: 'color: #fbbf24;' }, [_t('Essencial a partir de 800 Mbps, 1 Gbps ou Multi-Gigabit')]),
+										E('strong', { style: 'color: #d97706;' }, [_t('Essencial a partir de 800 Mbps, 1 Gbps ou Multi-Gigabit')]),
 										_t(', onde o CAKE satura a CPU em 100% e causa gargalo de processamento no roteador.')
 									])
 								])
 							]),
 							E('div', {
-								style: 'margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: rgba(0, 0, 0, 0.28); border-left: 3px solid #38bdf8; font-size: 11.5px; line-height: 1.5; color: #cbd5e1;'
+								style: 'margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: var(--ex-surface, rgba(127, 127, 127, 0.08)); border-left: 3px solid #38bdf8; font-size: 11.5px; line-height: 1.5; color: var(--ex-ink, inherit);'
 							}, [
 								E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;' }, [
-									E('strong', { style: 'color: #f8fafc; font-size: 12px;' }, [_t('💡 Guia de Engenharia: Quando escolher cada motor?')]),
-									E('span', { style: 'color: #fbbf24; font-weight: 700; font-size: 11px;' }, [_t('⚡ A partir de 800 Mbps / 1 Gbps: Use HFSC Turbo')])
+									E('strong', { style: 'color: var(--ex-ink, inherit); font-size: 12px;' }, [_t('💡 Guia de Engenharia: Quando escolher cada motor?')]),
+									E('span', { style: 'color: #d97706; font-weight: 700; font-size: 11px;' }, [_t('⚡ A partir de 800 Mbps / 1 Gbps: Use HFSC Turbo')])
 								]),
 								E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px;' }, [
 									E('div', {}, [
-										E('strong', { style: 'color: #34d399;' }, ['🛡️ CAKE (Layer Cake): ']),
+										E('strong', { style: 'color: #10b981;' }, ['🛡️ CAKE (Layer Cake): ']),
 										_t('Melhor para '), E('strong', {}, [_t('casas com muitos usuários')]), _t('. Divide a banda igualmente por aparelho (IP), impedindo que um único download de TV ou celular abafe os demais. Ideal em conexões de até ~700–800 Mbps.')
 									]),
 									E('div', {}, [
-										E('strong', { style: 'color: #38bdf8;' }, ['🚀 HFSC + FQ-CoDel Turbo: ']),
+										E('strong', { style: 'color: #0ea5e9;' }, ['🚀 HFSC + FQ-CoDel Turbo: ']),
 										_t('Melhor para '), E('strong', {}, [_t('Jogos (< 1 ms), chamadas e velocidade pura')]), _t('. Economiza ~40% de CPU. '),
-										E('strong', { style: 'color: #fbbf24;' }, [_t('Essencial a partir de 800 Mbps a 1 Gbps+')]),
+										E('strong', { style: 'color: #d97706;' }, [_t('Essencial a partir de 800 Mbps a 1 Gbps+')]),
 										_t(', onde o cálculo do CAKE satura os núcleos do roteador em 100% e limita a velocidade da sua fibra.')
 									])
 								])
 							]),
 							E('details', {
 								class: 'ex-qos-matrix-details',
-								style: 'margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(148, 163, 184, 0.22); font-size: 12px; line-height: 1.45;'
+								style: 'margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: var(--ex-surface, rgba(127, 127, 127, 0.06)); border: 1px solid rgba(127, 127, 127, 0.22); font-size: 12px; line-height: 1.45;'
 							}, [
 								E('summary', { style: 'cursor: pointer; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; user-select: none;' }, [
 									E('div', { style: 'display: flex; align-items: center; gap: 8px;' }, [
-										E('strong', { style: 'font-size: 13.5px; color: #f8fafc;' }, [_t('📊 Matriz de Classificação por Aplicação (L7 / DSCP)')]),
+										E('strong', { style: 'font-size: 13.5px; color: var(--ex-ink, inherit);' }, [_t('📊 Matriz de Classificação por Aplicação (L7 / DSCP)')]),
 										E('span', {
-											style: 'font-size: 10.5px; font-weight: 700; color: #34d399; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.35);'
+											style: 'font-size: 10.5px; font-weight: 700; color: #10b981; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.35);'
 										}, [_t('4 Filas DiffServ & HFSC RT')])
 									]),
 									E('span', { class: 'ex-pill online', style: 'font-size: 11px;' }, [_t('Ativo em Hardware (fw4 / nftables)')])
@@ -30368,11 +33716,11 @@ const renderMethods = {
 									E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px;' }, [
 										E('div', { style: 'padding: 10px 12px; border-radius: 10px; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25);' }, [
 											E('div', { style: 'display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;' }, [
-												E('strong', { style: 'color: #f87171; font-size: 12.5px;' }, [_t('🔴 Fila 1: Latência Zero / Voice (< 1 ms)')]),
-												E('span', { style: 'font-size: 10px; font-weight: 700; color: #fca5a5; padding: 1px 6px; border-radius: 4px; background: rgba(239, 68, 68, 0.2);' }, ['CS6 / CS5 / CS4 / EF'])
+												E('strong', { style: 'color: #ef4444; font-size: 12.5px;' }, [_t('🔴 Fila 1: Latência Zero / Voice (< 1 ms)')]),
+												E('span', { style: 'font-size: 10px; font-weight: 700; color: #dc2626; padding: 1px 6px; border-radius: 4px; background: rgba(239, 68, 68, 0.16);' }, ['CS6 / CS5 / CS4 / EF'])
 											]),
-											E('div', { style: 'font-size: 11.5px; color: #e2e8f0; line-height: 1.4;' }, [
-												E('strong', { style: 'color: #fca5a5;' }, [_t('Destino: ')]), _t('CAKE Voice Tin • HFSC Classe 1:10 (Real-Time)'), E('br'),
+											E('div', { style: 'font-size: 11.5px; color: var(--ex-ink, inherit); line-height: 1.4;' }, [
+												E('strong', { style: 'color: #ef4444;' }, [_t('Destino: ')]), _t('CAKE Voice Tin • HFSC Classe 1:10 (Real-Time)'), E('br'),
 												E('span', { class: 'ex-muted', style: 'font-size: 11px;' }, [
 													_t('🎮 80+ Jogos (CS2, Valorant, LoL, Dota, CoD, Fortnite), Consoles (PS5/Xbox/Switch), Discord RTC, VoIP (SIP/RTP), ICMP Ping, DNS (53/853), Handshakes TCP e L4S ECT(1).')
 												])
@@ -30380,11 +33728,11 @@ const renderMethods = {
 										]),
 										E('div', { style: 'padding: 10px 12px; border-radius: 10px; background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.25);' }, [
 											E('div', { style: 'display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;' }, [
-												E('strong', { style: 'color: #fbbf24; font-size: 12.5px;' }, [_t('🟡 Fila 2: Interativo / Videoconferência')]),
-												E('span', { style: 'font-size: 10px; font-weight: 700; color: #fde68a; padding: 1px 6px; border-radius: 4px; background: rgba(245, 158, 11, 0.2);' }, ['AF41 / CS5'])
+												E('strong', { style: 'color: #d97706; font-size: 12.5px;' }, [_t('🟡 Fila 2: Interativo / Videoconferência')]),
+												E('span', { style: 'font-size: 10px; font-weight: 700; color: #b45309; padding: 1px 6px; border-radius: 4px; background: rgba(245, 158, 11, 0.18);' }, ['AF41 / CS5'])
 											]),
-											E('div', { style: 'font-size: 11.5px; color: #e2e8f0; line-height: 1.4;' }, [
-												E('strong', { style: 'color: #fde68a;' }, [_t('Destino: ')]), _t('CAKE Video Tin • HFSC Classe 1:20 (Turbo)'), E('br'),
+											E('div', { style: 'font-size: 11.5px; color: var(--ex-ink, inherit); line-height: 1.4;' }, [
+												E('strong', { style: 'color: #d97706;' }, [_t('Destino: ')]), _t('CAKE Video Tin • HFSC Classe 1:20 (Turbo)'), E('br'),
 												E('span', { class: 'ex-muted', style: 'font-size: 11px;' }, [
 													_t('👥 Zoom, Microsoft Teams, Google Meet, Webex, WhatsApp Voz & Vídeo, STUN/TURN e tráfego interativo WebRTC.')
 												])
@@ -30392,11 +33740,11 @@ const renderMethods = {
 										]),
 										E('div', { style: 'padding: 10px 12px; border-radius: 10px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25);' }, [
 											E('div', { style: 'display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;' }, [
-												E('strong', { style: 'color: #34d399; font-size: 12.5px;' }, [_t('🟢 Fila 3: Navegação Geral & Streaming')]),
-												E('span', { style: 'font-size: 10px; font-weight: 700; color: #a7f3d0; padding: 1px 6px; border-radius: 4px; background: rgba(16, 185, 129, 0.2);' }, [_t('CS0 (Padrão)')])
+												E('strong', { style: 'color: #10b981; font-size: 12.5px;' }, [_t('🟢 Fila 3: Navegação Geral & Streaming')]),
+												E('span', { style: 'font-size: 10px; font-weight: 700; color: #059669; padding: 1px 6px; border-radius: 4px; background: rgba(16, 185, 129, 0.16);' }, [_t('CS0 (Padrão)')])
 											]),
-											E('div', { style: 'font-size: 11.5px; color: #e2e8f0; line-height: 1.4;' }, [
-												E('strong', { style: 'color: #a7f3d0;' }, [_t('Destino: ')]), _t('CAKE Best Effort • HFSC Classe 1:20 (Geral)'), E('br'),
+											E('div', { style: 'font-size: 11.5px; color: var(--ex-ink, inherit); line-height: 1.4;' }, [
+												E('strong', { style: 'color: #10b981;' }, [_t('Destino: ')]), _t('CAKE Best Effort • HFSC Classe 1:20 (Geral)'), E('br'),
 												E('span', { class: 'ex-muted', style: 'font-size: 11px;' }, [
 													_t('🌐 Navegação Web (HTTP/HTTPS/QUIC), Redes Sociais (Instagram, TikTok, X), Streaming de Vídeo (YouTube, Netflix, Prime Video, Twitch).')
 												])
@@ -30404,19 +33752,19 @@ const renderMethods = {
 										]),
 										E('div', { style: 'padding: 10px 12px; border-radius: 10px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.25);' }, [
 											E('div', { style: 'display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;' }, [
-												E('strong', { style: 'color: #60a5fa; font-size: 12.5px;' }, [_t('🔵 Fila 4: Fila de Fundo (Bulk / Scavenger)')]),
-												E('span', { style: 'font-size: 10px; font-weight: 700; color: #bfdbfe; padding: 1px 6px; border-radius: 4px; background: rgba(59, 130, 246, 0.2);' }, ['CS1 (Scavenger)'])
+												E('strong', { style: 'color: #3b82f6; font-size: 12.5px;' }, [_t('🔵 Fila 4: Fila de Fundo (Bulk / Scavenger)')]),
+												E('span', { style: 'font-size: 10px; font-weight: 700; color: #2563eb; padding: 1px 6px; border-radius: 4px; background: rgba(59, 130, 246, 0.16);' }, ['CS1 (Scavenger)'])
 											]),
-											E('div', { style: 'font-size: 11.5px; color: #e2e8f0; line-height: 1.4;' }, [
-												E('strong', { style: 'color: #bfdbfe;' }, [_t('Destino: ')]), _t('CAKE Bulk Tin • HFSC Classe 1:30 (Elástico)'), E('br'),
+											E('div', { style: 'font-size: 11.5px; color: var(--ex-ink, inherit); line-height: 1.4;' }, [
+												E('strong', { style: 'color: #3b82f6;' }, [_t('Destino: ')]), _t('CAKE Bulk Tin • HFSC Classe 1:30 (Elástico)'), E('br'),
 												E('span', { class: 'ex-muted', style: 'font-size: 11px;' }, [
 													_t('📥 BitTorrent, qBittorrent, Transmission, downloads pesados em segundo plano. Cede 100% da banda instantaneamente quando qualquer outra fila solicita tráfego.')
 												])
 											])
 										])
 									]),
-									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.25); border-left: 3px solid #38bdf8; font-size: 11.5px; color: #94a3b8;' }, [
-										E('strong', { style: 'color: #38bdf8;' }, [_t('💡 Fast-Path Conntrack: ')]),
+									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: var(--ex-surface, rgba(127, 127, 127, 0.08)); border-left: 3px solid #38bdf8; font-size: 11.5px; color: var(--ex-muted, inherit);' }, [
+										E('strong', { style: 'color: #0ea5e9;' }, [_t('💡 Fast-Path Conntrack: ')]),
 										_t('Uma vez classificado o primeiro pacote da conexão, o kernel memoriza a prioridade no conntrack mark (0x80 | DSCP). Pacotes Gigabit subsequentes fluem direto sem reavaliar as tabelas, mantendo taxa de linha total.')
 									])
 								])
@@ -30452,21 +33800,21 @@ const renderMethods = {
 									E('label', { class: 'ex-switch' }, [waveformToggleInput, E('span', { class: 'ex-switch-slider' })])
 								])
 							]),
-							E('details', { style: 'margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.5;' }, [
-								E('summary', { style: 'cursor: pointer; font-weight: 700; color: #93c5fd; user-select: none;' }, [
+							E('details', { style: 'margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(127,127,127,0.18); font-size: 12px; line-height: 1.5;' }, [
+								E('summary', { style: 'cursor: pointer; font-weight: 700; color: var(--ex-primary-safe, #2563eb); user-select: none;' }, [
 									_t('🔬 Detalhes Técnicos da Engenharia Modo A+ (memlimit progressivo 64M, rtt 50ms, Cobalt AQM & Wi-Fi AQL)')
 								]),
-								E('div', { style: 'margin-top: 8px; display: flex; flex-direction: column; gap: 8px; color: rgba(255,255,255,0.88);' }, [
-									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.22); border-left: 3px solid #f59e0b;' }, [
-										E('strong', { style: 'display: block; color: #fbbf24; margin-bottom: 2px;' }, [_t('1. Por que o memlimit progressivo (64M em 1GB RAM) é a escala ideal?')]),
+								E('div', { style: 'margin-top: 8px; display: flex; flex-direction: column; gap: 8px; color: var(--ex-ink, inherit);' }, [
+									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: var(--ex-surface, rgba(127,127,127,0.08)); border-left: 3px solid #f59e0b;' }, [
+										E('strong', { style: 'display: block; color: #d97706; margin-bottom: 2px;' }, [_t('1. Por que o memlimit progressivo (64M em 1GB RAM) é a escala ideal?')]),
 										_t('No Linux 6.12 com Page Pool e skb->truesize ~4KB, conexões gigabit (>700M) demandam cerca de 30-40 MB de buffer transitório. O memlimit 32M forçava descartes prematuros em rajadas. A calibração progressiva aloca 64M no hardware de 1GB RAM (como o Acer W6x), escalando até 128M/256M em roteadores maiores e 16M-32M em hardwares compactos, garantindo vazão máxima estável e 0ms de fila sem estouro de memória.')
 									]),
-									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.22); border-left: 3px solid #10b981;' }, [
-										E('strong', { style: 'display: block; color: #34d399; margin-bottom: 2px;' }, [_t('2. Ingress rtt 50ms (target 2.5ms):')]),
+									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: var(--ex-surface, rgba(127,127,127,0.08)); border-left: 3px solid #10b981;' }, [
+										E('strong', { style: 'display: block; color: #10b981; margin-bottom: 2px;' }, [_t('2. Ingress rtt 50ms (target 2.5ms):')]),
 										_t('Em conexões de fibra óptica modernas, o perfil rtt 50ms no Ingress calibra o relógio do Cobalt AQM para target 2.5ms e intervalo 50ms (o dobro da velocidade de reação do padrão de 100ms), eliminando o atraso de fila em downloads intensos e garantindo 0ms no cabo e <5ms no Wi-Fi.')
 									]),
-									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.22); border-left: 3px solid #3b82f6;' }, [
-										E('strong', { style: 'display: block; color: #60a5fa; margin-bottom: 2px;' }, [_t('3. Parâmetros que o Modo A+ sobrepõe e crava automaticamente:')]),
+									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: var(--ex-surface, rgba(127,127,127,0.08)); border-left: 3px solid #3b82f6;' }, [
+										E('strong', { style: 'display: block; color: #2563eb; margin-bottom: 2px;' }, [_t('3. Parâmetros que o Modo A+ sobrepõe e crava automaticamente:')]),
 										E('ul', { style: 'margin: 4px 0 0 16px; padding: 0;' }, [
 											E('li', {}, [E('strong', {}, ['Download (iqdisc_opts): ']), _t('adaptativo por CPU — diffserv4 nat dual-dsthost até o corte do hardware e besteffort flows em altas taxas, com memlimit progressivo (64M).')]),
 											E('li', {}, [E('strong', {}, ['Upload (eqdisc_opts): ']), _t('diffserv4 nat dual-srchost no-ack-filter wash memlimit progressivo (64M) + NOECN — 4 prioridades (Voz/Jogos > Vídeo > Normal > Bulk), rtt padrão 100ms para TCP Slow-Start e no-ack-filter para conexões simétricas (evitando ACK compression e stalls).')]),
@@ -30502,17 +33850,17 @@ const renderMethods = {
 									E('label', { class: 'ex-switch' }, [gamingPortsToggleInput, E('span', { class: 'ex-switch-slider' })])
 								])
 							]),
-							E('details', { style: 'margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.5;' }, [
-								E('summary', { style: 'cursor: pointer; font-weight: 700; color: #7dd3fc; user-select: none;' }, [
+							E('details', { style: 'margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(127,127,127,0.18); font-size: 12px; line-height: 1.5;' }, [
+								E('summary', { style: 'cursor: pointer; font-weight: 700; color: var(--ex-primary-safe, #0284c7); user-select: none;' }, [
 									_t('🎯 Ver lista de Jogos, Consoles, Portas e Calibração BQL Físico (eth0/eth1)')
 								]),
-								E('div', { style: 'margin-top: 8px; display: flex; flex-direction: column; gap: 6px; color: rgba(255,255,255,0.88);' }, [
-									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.22); border-left: 3px solid #38bdf8;' }, [
-										E('strong', { style: 'display: block; color: #38bdf8; margin-bottom: 2px;' }, [_t('1. Base BufferSpeed de 80+ Jogos & Consoles (Marcação Bidirecional CS4 + 0xa0):')]),
+								E('div', { style: 'margin-top: 8px; display: flex; flex-direction: column; gap: 6px; color: var(--ex-ink, inherit);' }, [
+									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: var(--ex-surface, rgba(127,127,127,0.08)); border-left: 3px solid #38bdf8;' }, [
+										E('strong', { style: 'display: block; color: #0284c7; margin-bottom: 2px;' }, [_t('1. Base BufferSpeed de 80+ Jogos & Consoles (Marcação Bidirecional CS4 + 0xa0):')]),
 										_t('Identifica automaticamente PS5/PSN (UDP 3478-3480, 3658), Xbox Live (UDP/TCP 3074), Nintendo Switch, Steam/CS2/Dota 2 (UDP 27000-27100), Valorant (UDP 7000-8000), Call of Duty/Warzone (UDP 3074-3076, 30000-45000), Fortnite/Epic, EA FC/FIFA/Apex (UDP 3659), League of Legends (UDP 5000-5500), Overwatch 2, Rainbow Six Siege, Roblox, Minecraft, Discord Voz (UDP 50000-65535) e Cloud Gaming (GeForce NOW, Xbox Cloud, PS Remote Play, Parsec).')
 									]),
-									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.22); border-left: 3px solid #a78bfa;' }, [
-										E('strong', { style: 'display: block; color: #c4b5fd; margin-bottom: 2px;' }, [_t('2. NAT Aberto Assistido, RPS Multi-Core 7/3 & BQL Físico abaixo do PPPoE (512 KB + quantum 1514):')]),
+									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: var(--ex-surface, rgba(127,127,127,0.08)); border-left: 3px solid #a78bfa;' }, [
+										E('strong', { style: 'display: block; color: #7c3aed; margin-bottom: 2px;' }, [_t('2. NAT Aberto Assistido, RPS Multi-Core 7/3 & BQL Físico abaixo do PPPoE (512 KB + quantum 1514):')]),
 										_t('Acelera o retorno de pacotes UDP de jogos no Firewall (ark_gaming_forward), amplia o timeout de sessões UDP de jogos para 180s (evitando quedas de lobby/party), distribui o tráfego bidirecional entre os núcleos (RPS LAN=7 / WAN=3 + NAPI 256/1200), isola Pause Frames IEEE 802.3x e calibra o Byte Queue Limits (BQL) das portas físicas eth0/eth1 em 512 KB com target 50ms e quantum 1514, zerando descartes secundários e o atraso oculto abaixo do PPPoE.')
 									])
 								])
@@ -30566,16 +33914,17 @@ const renderMethods = {
 							return '';
 						})(),
 						E('div',{class:'ex-grid ex-grid-3 ex-qos-grid'},qosWanRows.concat([infoRow(_t('Rede visitante'),'ex-qos-guest'),infoRow(_t('DNS do roteador'),'ex-dns')])),
-						E('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));margin-top:14px;gap:10px;'},[
-							E('button',{class:'ex-button ex-qos-edit-button',style:'margin-top:0;','click':L.bind(function(){
+						!isSatNode ? E('p',{class:'ex-muted',style:'margin:12px 0 0 0;font-size:0.8rem;'},[_t('Informe Download e Upload contratados para ativar o controle anti-bufferbloat e liberar a vazão máxima.')]) : null,
+						E('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));margin-top:10px;gap:10px;'},[
+							!isSatNode ? E('button',{class:'ex-button cbi-button-action ex-qos-edit-button',style:'margin-top:0;min-height:40px;font-weight:750;','click':L.bind(function(){
 								Promise.resolve().then(L.bind(self.editSqmLimits, self)).catch(function(e){
 									ui.addNotification(null,E('p',{},[e.message||String(e)]),'danger');
 								});
-							},self)},[_t('Editar limites')]),
-							E('button',{class:'ex-button',style:'margin-top:0;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.1);font-weight:650;cursor:pointer;','click':L.bind(self.openFastCom,self)},[_t('🎬 Testar velocidade (Fast.com)')]),
-							E('a',{href:'https://www.waveform.com/tools/bufferbloat',target:'_blank',rel:'noopener noreferrer',class:'ex-button',style:'margin-top:0;display:flex;align-items:center;justify-content:center;text-decoration:none;background:rgba(16,185,129,.15);border:1px solid rgba(16,185,129,.38);color:#34d399;font-weight:700;cursor:pointer;'},[_t('🏆 Testar no Waveform ↗')]),
-							E('a',{href:'https://bufferspeed.com/',target:'_blank',rel:'noopener noreferrer',class:'ex-button',style:'margin-top:0;display:flex;align-items:center;justify-content:center;text-decoration:none;background:rgba(56,189,248,.16);border:1px solid rgba(56,189,248,.42);color:#38bdf8;font-weight:700;cursor:pointer;'},[_t('⚡ Testar no BufferSpeed ↗')])
-						])
+							},self)},[_t('Configurar Velocidade e SQM')]) : null,
+							E('button',{class:'ex-button',style:'margin-top:0;background:var(--ex-surface,rgba(127,127,127,.10));border:1px solid rgba(127,127,127,.24);font-weight:650;cursor:pointer;','click':L.bind(self.openFastCom,self)},[_t('🎬 Testar velocidade (Fast.com)')]),
+							E('a',{href:'https://www.waveform.com/tools/bufferbloat',target:'_blank',rel:'noopener noreferrer',class:'ex-button',style:'margin-top:0;display:flex;align-items:center;justify-content:center;text-decoration:none;background:rgba(16,185,129,.15);border:1px solid rgba(16,185,129,.38);color:#10b981;font-weight:700;cursor:pointer;'},[_t('🏆 Testar no Waveform ↗')]),
+							E('a',{href:'https://bufferspeed.com/',target:'_blank',rel:'noopener noreferrer',class:'ex-button',style:'margin-top:0;display:flex;align-items:center;justify-content:center;text-decoration:none;background:rgba(56,189,248,.16);border:1px solid rgba(56,189,248,.42);color:#0284c7;font-weight:700;cursor:pointer;'},[_t('⚡ Testar no BufferSpeed ↗')])
+						].filter(Boolean))
 					])
 				]);
 				const sqmCard = E('section',{class:'ex-card ex-qos-card', id:'ex-qos-section'},[
@@ -30599,29 +33948,29 @@ const renderMethods = {
 						E('h3',{},['LAN / DHCP'])
 					]),
 					E('div',{style:'display:flex;align-items:center;gap:8px;flex-wrap:wrap;'},[
-						E('button',{
+						!isApNode ? E('button',{
 							class:'ex-mini-button btn-ipv6',
 							title:_t('Alternar modo IPv6 (Pilha Dupla, Seletivo por MAC, Cascata NDP Relay ou IPv4)'),
 							click:L.bind(function(){this.showIpv6Modal();},this)
-						},[_t('🌐 Ajustes IPv6')]),
+						},[_t('🌐 Ajustes IPv6')]) : null,
 						E('button',{class:'ex-mini-button',click:L.bind(function(){this.editLan();},this)},[_t('Editar IP & DHCP')])
-					])
+					].filter(Boolean))
 				]),
 				E('div',{class:'ex-grid ex-grid-3 ex-qos-grid'},[
 					infoRow(_t('IP do roteador'),'ex-lan-ip'),
 					infoRow(_t('Faixa DHCP'),'ex-lan-dhcp'),
 					infoRow(_t('Máscara'),'ex-lan-mask'),
 					infoRow(_t('DNS enviado'),'ex-lan-dns'),
-					E('div', {
+					isApNode ? infoRow(_t('Modo IPv6'), 'ex-lan-ipv6') : E('div', {
 						class: 'ex-row ex-row-clickable',
 						style: 'cursor:pointer;',
 						title: _t('Clique para alternar modos IPv6 (Pilha Dupla, NPTv6, Seletivo por MAC, Cascata ou IPv4 Puro)'),
 						click: L.bind(function(){ this.showIpv6Modal(); }, this)
 					}, [
 						E('span', {}, [_t('Modo IPv6')]),
-						E('strong', { id: 'ex-lan-ipv6', style: 'color:#c084fc;font-weight:700;' }, ['—'])
+						E('strong', { id: 'ex-lan-ipv6', style: 'color:#9333ea;font-weight:700;' }, ['—'])
 					]),
-					E('div', {
+					isApNode ? infoRow(_t('Prefixo IPv6 (PD)'), 'ex-lan-ipv6-prefix') : E('div', {
 						class: 'ex-row ex-row-clickable',
 						style: 'cursor:pointer;',
 						title: _t('Clique para gerenciar o prefixo IPv6 e modos de rede'),
@@ -30657,8 +34006,8 @@ const renderMethods = {
 						])
 					])
 				]),
-				E('div', { style: 'margin-top: 10px; padding: 10px 12px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.2); border-radius: 6px; font-size: 12px; line-height: 1.45; color: rgba(255, 255, 255, 0.85);' }, [
-					E('strong', { style: 'color: #60a5fa;' }, [_t('💡 Por que ativar o IGMP Snooping? ')]),
+				E('div', { style: 'margin-top: 10px; padding: 10px 12px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.24); border-radius: 6px; font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit);' }, [
+					E('strong', { style: 'color: #2563eb;' }, [_t('💡 Por que ativar o IGMP Snooping? ')]),
 					_t('Em redes com TV Box, IPTV ou caixas de som inteligentes, sem o IGMP Snooping a ponte L2 (br-lan) replica todo o fluxo multimídia como broadcast para todas as portas e antenas simultaneamente, causando saturação severa e travamentos no Wi-Fi.')
 				])
 			]),
@@ -30738,7 +34087,7 @@ const renderMethods = {
 										fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-wed-toggle', enable ? '1' : '0'])
 										.then(L.bind(function(r){
 											chk.disabled = false;
-											if (r.code) throw new Error(r.stderr || _t('Falha ao alterar aceleração WED'));
+											if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar aceleração WED'));
 											const out = String(r.stdout || '').trim();
 											const needsReboot = out.indexOf('reboot_required') !== -1;
 											if (self.capabilities && self.capabilities.hardware) self.capabilities.hardware.wifi_wed_enabled = enable;
@@ -30811,11 +34160,12 @@ const renderMethods = {
 					]);
 				})();
 
+				const isIotInit = String((w.r2g && w.r2g.iot_stability) || '') === '1';
 				const iotControl = w.has2g ? E('div',{class:'ex-channel-mode-control'},[
 					E('div',{},[
 						E('strong',{},[_t('Modo Estabilidade Casa Inteligente / Alexas (2,4 GHz)')]),
 						E('small',{id:'ex-iot-mode-summary',class:'ex-muted'},[
-							(String((w.r2g && w.r2g.iot_stability) || '') === '1' || (String((w.r2g && w.r2g.iot_stability) || '') !== '0' && !((w.r2g && w.r2g.legacy_rates) === '0') && !((w.r2g && w.r2g.basic_rate))))
+							isIotInit
 								? _t('Ativo • Proteção anti-desconexão (disassoc_low_ack=0), DTIM sincronizado e rota estável AWS IoT.')
 								: _t('Desativado • Configuração padrão do OpenWrt.')
 						])
@@ -30824,7 +34174,7 @@ const renderMethods = {
 						E('input',{
 							id:'ex-iot-toggle',
 							type:'checkbox',
-							checked: (String((w.r2g && w.r2g.iot_stability) || '') === '1' || (String((w.r2g && w.r2g.iot_stability) || '') !== '0' && !((w.r2g && w.r2g.legacy_rates) === '0') && !((w.r2g && w.r2g.basic_rate)))) ? '' : null,
+							checked: isIotInit ? '' : null,
 							'aria-label':_t('Modo Estabilidade Casa Inteligente Alexas'),
 							'change': L.bind(function(ev){
 								const chk = ev.currentTarget;
@@ -31036,9 +34386,12 @@ const renderMethods = {
 								E('span', { class: 'ex-switch-slider' })
 							])
 						]),
-						(isWifi7 ? E('div', { class: 'ex-channel-mode-control', style: 'margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.08);' }, [
+						(isWifi7 ? E('div', { class: 'ex-channel-mode-control', style: 'margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(127,127,127,0.18);' }, [
 							E('div', {}, [
-								E('strong', { style: 'color: #22d3ee;' }, ['⚡ Multi-Link Operation (MLO — STR / EMLSR)']),
+								E('div', { style: 'display:flex; align-items:center; gap:8px; flex-wrap:wrap;' }, [
+									E('strong', { style: 'color: #0ea5e9;' }, ['⚡ Multi-Link Operation (MLO — STR / EMLSR)']),
+									E('span', { id: 'ex-wifi-mlo-pill', class: 'ex-pill ' + (w.mloEnabled ? 'online' : 'standby') }, [w.mloEnabled ? _t('MLO ATIVO') : _t('STANDBY')])
+								]),
 								E('small', { id: 'ex-wifi-mlo-summary', class: 'ex-muted' }, [
 									_t('Agregação multi-banda simultânea (5 GHz + 6 GHz) para throughput de pico e comutação instantânea anti-lag.')
 								])
@@ -31047,6 +34400,7 @@ const renderMethods = {
 								E('input', {
 									id: 'ex-wifi-mlo-toggle',
 									type: 'checkbox',
+									checked: w.mloEnabled ? '' : null,
 									'aria-label': _t('Ativar Multi-Link Operation (MLO)'),
 									change: L.bind(function(ev){ self.toggleWifiMlo(ev.currentTarget); }, self)
 								}),
@@ -31054,21 +34408,21 @@ const renderMethods = {
 							])
 						]) : ''),
 						E('div', { class: 'ex-grid ex-grid-2', style: 'margin-top: 14px; gap: 10px;' }, [
-							E('div', { style: 'background: rgba(255,255,255,0.03); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.06);' }, [
+							E('div', { style: 'background: var(--ex-surface, rgba(127,127,127,0.06)); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(127,127,127,0.16);' }, [
 								E('strong', { style: 'font-size: 12.5px; display: block; margin-bottom: 2px;' }, ['🎨 BSS Coloring & Spatial Reuse (OBSS PD)']),
-								E('span', { style: 'font-size: 12px; color: rgba(255,255,255,0.65); line-height: 1.4;' }, [_t('Marca quadros com cor de célula (he_bss_color) e reusa o espectro ignorando redes vizinhas distantes.')])
+								E('span', { class: 'ex-muted', style: 'font-size: 12px; line-height: 1.4;' }, [_t('Marca quadros com cor de célula (he_bss_color) e reusa o espectro ignorando redes vizinhas distantes.')])
 							]),
-							E('div', { style: 'background: rgba(255,255,255,0.03); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.06);' }, [
+							E('div', { style: 'background: var(--ex-surface, rgba(127,127,127,0.06)); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(127,127,127,0.16);' }, [
 								E('strong', { style: 'font-size: 12.5px; display: block; margin-bottom: 2px;' }, [_t('⚖️ Airtime Fairness & Controle AQL')]),
-								E('span', { style: 'font-size: 12px; color: rgba(255,255,255,0.65); line-height: 1.4;' }, [_t('Contabiliza TX/RX no kernel (airtime_flags=3 e AQL) para impedir que clientes 1x1 lentos roubem tempo de ar.')])
+								E('span', { class: 'ex-muted', style: 'font-size: 12px; line-height: 1.4;' }, [_t('Contabiliza TX/RX no kernel (airtime_flags=3 e AQL) para impedir que clientes 1x1 lentos roubem tempo de ar.')])
 							]),
-							E('div', { style: 'background: rgba(255,255,255,0.03); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.06);' }, [
+							E('div', { style: 'background: var(--ex-surface, rgba(127,127,127,0.06)); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(127,127,127,0.16);' }, [
 								E('strong', { style: 'font-size: 12.5px; display: block; margin-bottom: 2px;' }, [_t('📡 SU Beamforming Direcional (iBF / eBF)')]),
-								E('span', { style: 'font-size: 12px; color: rgba(255,255,255,0.65); line-height: 1.4;' }, [_t('Focaliza o feixe de rádio Single-User diretamente no cliente sem perdas de sounding MU-MIMO em 160 MHz.')])
+								E('span', { class: 'ex-muted', style: 'font-size: 12px; line-height: 1.4;' }, [_t('Focaliza o feixe de rádio Single-User diretamente no cliente sem perdas de sounding MU-MIMO em 160 MHz.')])
 							]),
-							E('div', { style: 'background: rgba(255,255,255,0.03); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.06);' }, [
+							E('div', { style: 'background: var(--ex-surface, rgba(127,127,127,0.06)); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(127,127,127,0.16);' }, [
 								E('strong', { style: 'font-size: 12.5px; display: block; margin-bottom: 2px;' }, [_t('🛡️ Proteção PMF (802.11w) & Sono Mobile')]),
-								E('span', { style: 'font-size: 12px; color: rgba(255,255,255,0.65); line-height: 1.4;' }, [_t('Criptografa quadros de gerência e blinda sessões em repouso (TWT desligado e inatividade 24h) para iOS/Android.')])
+								E('span', { class: 'ex-muted', style: 'font-size: 12px; line-height: 1.4;' }, [_t('Criptografa quadros de gerência e blinda sessões em repouso (TWT desligado e inatividade 24h) para iOS/Android.')])
 							])
 						])
 					])
@@ -31088,7 +34442,7 @@ const renderMethods = {
 				return wifi6Card;
 			})() : ''),
 			(w.hasRadios ? (function(){
-				const isMeshActive = !!(w.roamingEnabled || (w.mesh && w.mesh.active));
+				const isMeshActive = !!(w.roamingEnabled || w.meshActive);
 				const meshPill = E('span', { id: 'ex-mesh-roaming-pill', class: 'ex-pill ' + (isMeshActive ? 'online' : 'standby') }, [
 					isMeshActive ? _t('ATIVO') : _t('DESLIGADO')
 				]);
@@ -31111,10 +34465,10 @@ const renderMethods = {
 							class: 'ex-alert-box',
 							style: 'background: rgba(234, 179, 8, 0.09); border-left: 4px solid #eab308; padding: 12px 16px; border-radius: 6px; margin: 4px 0 16px;'
 						}, [
-							E('div', { style: 'font-weight: 700; color: #facc15; font-size: 13px; display: flex; align-items: center; gap: 6px;' }, [
+							E('div', { style: 'font-weight: 700; color: var(--ex-warn-ink, #d97706); font-size: 13px; display: flex; align-items: center; gap: 6px;' }, [
 								_t('⚠️ ATENÇÃO: RECURSOS RECOMENDADOS PARA RESIDÊNCIAS COM 2 OU MAIS ROTEADORES')
 							]),
-							E('p', { style: 'margin: 6px 0 0; font-size: 12.5px; color: rgba(255,255,255,0.85); line-height: 1.45;' }, [
+							E('p', { style: 'margin: 6px 0 0; font-size: 12.5px; color: var(--ex-ink, inherit); line-height: 1.45;' }, [
 								'• ', E('strong', {}, [_t('Usa apenas 1 roteador?')]), _t(' Mantenha a Potência Balanceada e o Mesh '), E('strong', {}, [_t('DESLIGADOS')]), _t(' para ter o alcance máximo das suas antenas.'), E('br', {}),
 								'• ', E('strong', {}, [_t('Passou cabo de rede entre os cômodos?')]), _t(' Excelente! O cabo (Backhaul Ethernet) já entrega velocidade máxima Gigabit com zero perda pelo ar. '),
 								E('strong', { style: 'color: #38bdf8;' }, [_t('Não ative o Mesh sem fio pelo ar')]), _t(' neste caso — basta usar o Roaming Rápido com o mesmo nome de rede e senha em ambos os aparelhos!')
@@ -31314,6 +34668,7 @@ const renderMethods = {
 				meshTitleActions.appendChild(meshAccordion.expandBtn);
 				return meshCard;
 			})() : ''),
+			(w.hasAnyWifi && typeof this.rrmCard === 'function' ? this.rrmCard(data) : ''),
 			(function(){
 				const isDevicesActive = true;
 				const devicePill = E('span',{id:'ex-device-count',class:'ex-pill online'},[_t('0 conectados')]);
@@ -31534,11 +34889,11 @@ const renderMethods = {
 
 				rulesElements.push(E('div', {
 					class: 'ex-channel-mode-control',
-					style: 'margin-top: 8px; padding: 10px 12px; background: rgba(255,255,255,0.025); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;'
+					style: 'margin-top: 8px; padding: 10px 12px; background: var(--ex-surface, rgba(127,127,127,0.06)); border: 1px solid rgba(127,127,127,0.16); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;'
 				}, [
 					E('div', { style: 'flex: 1 1 auto; min-width: 200px;' }, [
 						E('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 3px;' }, [
-							E('strong', { style: 'font-size: 13px; color: #f8fafc;' }, [name]),
+							E('strong', { style: 'font-size: 13px; color: var(--ex-ink, inherit);' }, [name]),
 							E('span', { class: 'ex-pill ' + (r.use_policy === 'balanced' ? 'online' : 'standby'), style: 'font-size: 11px; padding: 2px 8px;' }, [polLabel])
 						]),
 						E('small', { class: 'ex-muted', style: 'display: block; font-size: 12px;' }, [
@@ -31553,7 +34908,7 @@ const renderMethods = {
 								'aria-label': _t('Ativar ou desativar regra %s').replace('%s', function(){ return name; }),
 								change: L.bind(function(ev){
 									if (typeof self.toggleMwanRule === 'function') {
-										self.toggleMwanRule(r._id, ev.currentTarget.checked);
+										self.toggleMwanRule(r._id, ev.currentTarget.checked, ev.currentTarget);
 									}
 								}, self)
 							}),
@@ -31561,7 +34916,7 @@ const renderMethods = {
 						]),
 						E('button', {
 							class: 'ex-mini-button',
-							style: 'padding: 4px 8px; min-height: 28px; background: rgba(239, 68, 68, 0.12); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 6px;',
+							style: 'padding: 8px 12px; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; background: rgba(239, 68, 68, 0.12); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.28); border-radius: 6px;',
 							title: _t('Excluir regra %s').replace('%s', function(){ return name; }),
 							click: L.bind(function(){
 								if (typeof self.deleteMwanRule === 'function') {
@@ -31653,7 +35008,7 @@ const renderMethods = {
 				E('span', { class: 'ex-v2-doctor-icon' }, ['🩺']),
 				E('div', { class: 'ex-v2-doctor-copy' }, [
 					E('strong', { id: 'ex-v2-doc-title' }, [_t('Ark Doctor: Subsistemas Saudáveis')]),
-					E('small', { id: 'ex-v2-doc-sub' }, [_t('Kernel • %s • SQM CAKE • Roaming 802.11k/v • Firewall 100% Blindados').replace('%s', silBadge)])
+					E('small', { id: 'ex-v2-doc-sub' }, [_t('Kernel • %s • Auditoria contínua de subsistemas').replace('%s', silBadge)])
 				])
 			]),
 			E('div', { class: 'ex-v2-doctor-actions' }, [
@@ -31672,6 +35027,7 @@ const renderMethods = {
 	},
 	renderV2QuickStatusStrip: function(data) {
 		const self = this;
+		const isApQuick = isSatelliteOrAp(data);
 		const makePill = function(icon, label, valueId, defaultVal, onClick, featureKey) {
 			const attrs = {
 				type: 'button',
@@ -31690,15 +35046,15 @@ const renderMethods = {
 			class: 'ex-v2-quick-strip',
 			'data-ark-panels': 'always'
 		}, [
-			makePill('🛡️', 'AdBlock', 'ex-v2-pill-adblock', _t('Ativo'), L.bind(function() { self.switchV2Panel('adblock', 'ex-adblock-section'); }, self), 'adblock'),
-			makePill('⚡', 'QoS SQM', 'ex-v2-pill-sqm', _t('Ativo'), L.bind(function() { self.switchV2Panel('sqm_perf', 'ex-qos-section'); }, self), 'sqm'),
+			!isApQuick ? makePill('🛡️', 'AdBlock', 'ex-v2-pill-adblock', _t('Ativo'), L.bind(function() { self.switchV2Panel('adblock', 'ex-adblock-section'); }, self), 'adblock') : null,
+			!isApQuick ? makePill('⚡', 'QoS SQM', 'ex-v2-pill-sqm', _t('Ativo'), L.bind(function() { self.switchV2Panel('sqm_perf', 'ex-qos-section'); }, self), 'sqm') : null,
 			makePill('📡', _t('Estabilidade'), 'ex-v2-pill-netwatch', _t('Pronto'), L.bind(function() { self.switchV2Panel('wan', 'ex-netwatch-section'); }, self), null),
-			makePill('🧠', _t('Cache DNS'), 'ex-v2-pill-dns', 'RAM 0ms', L.bind(function() { self.openDnsTurboModal(); }, self), null),
+			!isApQuick ? makePill('🧠', _t('Cache DNS'), 'ex-v2-pill-dns', 'RAM 0ms', L.bind(function() { self.openDnsTurboModal(); }, self), null) : null,
 			makePill('🔒', 'WireGuard', 'ex-v2-pill-wg', _t('Standby'), L.bind(function() { self.switchV2Panel('wireguard', 'ex-wireguard-section'); }, self), 'wireguard'),
 			makePill('🗄️', 'USB KSMBD', 'ex-v2-pill-ksmbd', _t('Pronto'), L.bind(function() { self.switchV2Panel('ksmbd', 'ex-ksmbd-section'); }, self), 'ksmbd'),
 			makePill('⚡', 'Wake-on-LAN', 'ex-v2-pill-wol', _t('Pronto'), L.bind(function() { self.switchV2Panel('wol', 'ex-wol-section'); }, self), 'wol'),
 			makePill('🚀', _t('Aceleração'), 'ex-v2-pill-accel', 'Flow Offload', L.bind(function() { self.showHardwareModal(); }, self), 'hardware_tune')
-		]);
+		].filter(Boolean));
 	},
 	renderV2SwitchPortsCard: function(data) {
 		const portsGrid = E('div', { id: 'ex-v2-switch-ports-grid', class: 'ex-v2-switch-ports-grid' }, []);
@@ -31860,6 +35216,12 @@ const renderMethods = {
 	},
 	renderV2CockpitStatusOverview: function(data) {
 		const self = this;
+		const isApOverview = isSatelliteOrAp(data);
+		const isHubOverview = isHubMode(data);
+		const dhcpValsOverview = values(data && data.dhcpConfig);
+		const dhcpOffOverview = isApOverview || isHubOverview || !!(dhcpValsOverview && dhcpValsOverview.lan && String(dhcpValsOverview.lan.ignore) === '1');
+		const lanPillInitClass = dhcpOffOverview ? 'standby' : 'online';
+		const lanPillInitText = isHubOverview ? _t('MODO HUB L2') : (isApOverview ? _t('PONTE L2') : (dhcpOffOverview ? _t('DHCP DESATIVADO') : _t('DHCP ATIVO')));
 		const makeRow = function(label, valId, defaultVal) {
 			return E('div', { class: 'ex-v2-stat-row' }, [
 				E('span', { class: 'ex-v2-stat-k' }, [label]),
@@ -31915,18 +35277,40 @@ const renderMethods = {
 						E('span', { class: 'ex-kicker' }, [_t('REDE LOCAL & CLIENTES')]),
 						E('h3', {}, [_t('📱 Dispositivos & LAN')])
 					]),
-					E('span', { id: 'ex-v2-stat-lan-pill', class: 'ex-pill online' }, [_t('DHCP ATIVO')])
+					E('span', { id: 'ex-v2-stat-lan-pill', class: 'ex-pill ' + lanPillInitClass }, [lanPillInitText])
 				]),
 				E('div', { class: 'ex-v2-stat-body' }, [
 					makeRow(_t('Gateway LAN'), 'ex-v2-stat-lan-ip', '192.168.1.1'),
 					makeRow(_t('Dispositivos Ativos'), 'ex-v2-stat-dev-count', _t('0 online')),
-					makeRow(_t('Controle de Filas (SQM)'), 'ex-v2-stat-sqm', _t('CAKE Ativo'))
+					E('button', {
+						type: 'button',
+						id: 'ex-v2-stat-sqm-btn',
+						class: 'ex-v2-stat-row ex-v2-stat-row-link',
+						style: 'width:100%;background:transparent;border:none;padding:6px 0;min-height:40px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;text-align:left;color:inherit;',
+						click: L.bind(function() { self.switchV2Panel('sqm_perf', 'ex-qos-section'); }, self)
+					}, [
+						E('span', { class: 'ex-v2-stat-k' }, [_t('Controle de Filas (SQM)')]),
+						E('span', { style: 'display:inline-flex;align-items:center;gap:6px;' }, [
+							E('strong', { id: 'ex-v2-stat-sqm', class: 'ex-v2-stat-v' }, [_t('CAKE Ativo')]),
+							E('span', { class: 'ex-muted', 'aria-hidden': 'true' }, ['→'])
+						])
+					])
 				]),
-				E('button', {
-					type: 'button',
-					class: 'ex-v2-stat-jump-btn',
-					click: L.bind(function() { self.switchV2Panel('devices'); }, self)
-				}, [_t('⚙️ Gerenciar em Dispositivos →')])
+				E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;' }, [
+					E('button', {
+						type: 'button',
+						id: 'ex-v2-jump-sqm-btn',
+						class: 'ex-v2-stat-jump-btn',
+						style: 'min-height:40px;',
+						click: L.bind(function() { self.switchV2Panel('sqm_perf', 'ex-qos-section'); }, self)
+					}, [_t('⚡ Configurar SQM →')]),
+					E('button', {
+						type: 'button',
+						class: 'ex-v2-stat-jump-btn',
+						style: 'min-height:40px;',
+						click: L.bind(function() { self.switchV2Panel('devices'); }, self)
+					}, [_t('⚙️ Gerenciar em Dispositivos →')])
+				])
 			])
 		]);
 	},
@@ -32005,6 +35389,9 @@ const renderMethods = {
 			} else if (el.classList.contains('ex-mesh-roaming-card')) {
 				panels = 'wifi all';
 				assignId = 'ex-wifi-mesh-section';
+			} else if (el.id === 'ex-wifi-rrm-section' || el.classList.contains('ex-rrm-card')) {
+				panels = 'wifi all';
+				assignId = 'ex-wifi-rrm-section';
 			} else if (el.classList.contains('ex-devices')) {
 				panels = 'devices all';
 				assignId = 'ex-devices-section';
@@ -32120,7 +35507,7 @@ const renderMethods = {
 				(badgeText || featureKey) ? E('span', { id: badgeId || null, class: 'ex-v2-nav-badge' }, [badgeText || '']) : ''
 			]);
 		};
-		const actionNavBtn = function(icon, label, badgeText, onClick) {
+		const actionNavBtn = function(icon, label, badgeText, onClick, badgeId) {
 			return E('button', {
 				type: 'button',
 				class: 'ex-v2-nav-btn ex-v2-nav-action',
@@ -32130,7 +35517,7 @@ const renderMethods = {
 					E('span', { class: 'ex-v2-nav-icon' }, [icon]),
 					E('span', { class: 'ex-v2-nav-label' }, [label])
 				]),
-				badgeText ? E('span', { class: 'ex-v2-nav-badge action' }, [badgeText]) : ''
+				badgeText ? E('span', { id: badgeId || null, class: 'ex-v2-nav-badge action' }, [badgeText]) : ''
 			]);
 		};
 
@@ -32175,13 +35562,13 @@ const renderMethods = {
 					]),
 					E('span', { class: 'ex-v2-nav-badge action' }, ['LIVE ↗'])
 				]),
-				navBtn('wan', '🌐', _t('Internet & Multi-WAN'), 'ex-v2-nav-wan-badge', 'DUAL'),
+				navBtn('wan', '🌐', _t('Internet & Multi-WAN'), 'ex-v2-nav-wan-badge', isSatelliteOrAp(data) ? (isHubMode(data) ? 'HUB' : 'AP') : (getActiveWanList(data).length >= 2 ? 'DUAL' : 'WAN')),
 				navBtn('wifi', '📶', 'Wi-Fi', 'ex-v2-nav-wifi-badge', ''),
 				navBtn('devices', '📱', _t('Dispositivos'), 'ex-v2-nav-devices-badge', '0')
 			]),
 			E('div', { class: 'ex-v2-nav-group' }, [
 				E('div', { class: 'ex-v2-nav-group-title' }, [_t('OTIMIZAÇÃO, REDE & SEGURANÇA')]),
-				navBtn('sqm_perf', '⚡', _t('SQM CAKE & Desempenho'), 'ex-v2-nav-sqm-badge', '0ms LAG'),
+				navBtn('sqm_perf', '⚡', _t('SQM CAKE & Desempenho'), 'ex-v2-nav-sqm-badge', isSatelliteOrAp(data) ? 'L2' : ((typeof this.isGamerSqmEnabled === 'function' && this.isGamerSqmEnabled(data)) ? _t('ATIVO') : 'OFF')),
 				navBtn('adblock', '🛡️', _t('Bloqueador AdBlock'), 'ex-v2-nav-adblock-badge', 'DNS', 'adblock'),
 				navBtn('upnp_dmz', '🎮', _t('UPnP & Portas (DMZ)'), 'ex-v2-nav-upnp-badge', 'NAT', 'upnp'),
 				navBtn('wireguard', '🔒', 'WireGuard VPN', 'ex-v2-nav-wg-badge', 'VPN', 'wireguard'),
@@ -32193,7 +35580,7 @@ const renderMethods = {
 			]),
 			E('div', { class: 'ex-v2-nav-group' }, [
 				E('div', { class: 'ex-v2-nav-group-title' }, [_t('MÓDULOS & SISTEMA')]),
-				actionNavBtn('🩺', _t('Ark Doctor & Autocura'), '28 CHECKS', L.bind(function() { self.showDoctorModal('diagnosis'); }, self)),
+				actionNavBtn('🩺', _t('Ark Doctor & Autocura'), 'CHECKS', L.bind(function() { self.showDoctorModal('diagnosis'); }, self), 'ex-v2-nav-doctor-badge'),
 				actionNavBtn('📦', _t('Central de Plugins'), _t('LOJA'), L.bind(function() { self.showFeatureCenter(); }, self)),
 				actionNavBtn('🔍', _t('Hardware & Silício'), 'SPECS', L.bind(function() { self.showHardwareModal(); }, self))
 			]),
@@ -32241,6 +35628,23 @@ const renderMethods = {
 		this.switchV2Panel(savedPanel);
 		this.updateV2CockpitStatus(data);
 	},
+	_pluginLifecycleSig: function(key, compact) {
+		const f = (this.feature && this.feature(key)) || {};
+		const devMode = (typeof this.isDevMode === 'function') ? this.isDevMode() : false;
+		const langNow = (typeof dashboardLanguage !== 'undefined' && dashboardLanguage) || 'pt-br';
+		return [
+			key,
+			compact ? '1' : '0',
+			f.installed ? '1' : '0',
+			f.active ? '1' : '0',
+			f.user_disabled ? '1' : '0',
+			f.user_removed ? '1' : '0',
+			f.installable === false ? '0' : '1',
+			f.package || '',
+			devMode ? '1' : '0',
+			langNow
+		].join('|');
+	},
 	renderPluginLifecycleBar: function(key, compact) {
 		const self = this;
 		const meta = (typeof FEATURE_META !== 'undefined' && FEATURE_META[key]) || { name: key, canToggle: true, canRemove: true };
@@ -32248,11 +35652,13 @@ const renderMethods = {
 		const installed = !!f.installed;
 		const active = !!f.active;
 		const devMode = (typeof this.isDevMode === 'function') ? this.isDevMode() : false;
+		const sig = this._pluginLifecycleSig(key, compact);
 
 		if (!installed) {
 			return E('div', {
 				class: 'ex-plugin-lifecycle-bar is-uninstalled' + (compact ? ' is-compact' : ''),
-				'data-lifecycle-key': key
+				'data-lifecycle-key': key,
+				'data-ark-lc-sig': sig
 			}, [
 				E('div', { class: 'ex-plc-copy' }, [
 					E('div', { class: 'ex-plc-badges' }, [
@@ -32309,7 +35715,8 @@ const renderMethods = {
 
 		return E('div', {
 			class: 'ex-plugin-lifecycle-bar is-installed' + (compact ? ' is-compact' : ''),
-			'data-lifecycle-key': key
+			'data-lifecycle-key': key,
+			'data-ark-lc-sig': sig
 		}, [
 			E('div', { class: 'ex-plc-copy' }, [
 				E('div', { class: 'ex-plc-badges' }, [
@@ -32375,6 +35782,10 @@ const renderMethods = {
 				if (oldBar && oldBar.parentNode) oldBar.parentNode.removeChild(oldBar);
 				return;
 			}
+			const nextSig = self._pluginLifecycleSig(key, false);
+			if (oldBar && oldBar.getAttribute('data-ark-lc-sig') === nextSig) {
+				return;
+			}
 			const newBar = self.renderPluginLifecycleBar(key, false);
 			if (oldBar && oldBar.parentNode) {
 				oldBar.parentNode.replaceChild(newBar, oldBar);
@@ -32401,14 +35812,17 @@ const renderMethods = {
 		const meshSec = root.querySelector('#ex-wifi-mesh-section');
 		if (meshSec) {
 			const oldUsteerBar = meshSec.querySelector('.ex-plugin-lifecycle-bar[data-lifecycle-key="usteer"]');
-			const newUsteerBar = self.renderPluginLifecycleBar('usteer', true);
-			if (oldUsteerBar && oldUsteerBar.parentNode) {
-				oldUsteerBar.parentNode.replaceChild(newUsteerBar, oldUsteerBar);
-			} else {
-				const usteerCtrl = meshSec.querySelector('#ex-usteer-pill');
-				const usteerRow = usteerCtrl ? usteerCtrl.closest('.ex-channel-mode-control') : null;
-				if (usteerRow && usteerRow.parentNode) {
-					usteerRow.parentNode.insertBefore(newUsteerBar, usteerRow.nextSibling);
+			const nextUsteerSig = self._pluginLifecycleSig('usteer', true);
+			if (!oldUsteerBar || oldUsteerBar.getAttribute('data-ark-lc-sig') !== nextUsteerSig) {
+				const newUsteerBar = self.renderPluginLifecycleBar('usteer', true);
+				if (oldUsteerBar && oldUsteerBar.parentNode) {
+					oldUsteerBar.parentNode.replaceChild(newUsteerBar, oldUsteerBar);
+				} else {
+					const usteerCtrl = meshSec.querySelector('#ex-usteer-pill');
+					const usteerRow = usteerCtrl ? usteerCtrl.closest('.ex-channel-mode-control') : null;
+					if (usteerRow && usteerRow.parentNode) {
+						usteerRow.parentNode.insertBefore(newUsteerBar, usteerRow.nextSibling);
+					}
 				}
 			}
 		}
@@ -32601,12 +36015,31 @@ const renderMethods = {
 		if (typeof this.applyFeatureVisibilityAndLifecycle === 'function') {
 			this.applyFeatureVisibilityAndLifecycle(this.dashboardRoot);
 		}
-		// 1. Update Devices badge in sidebar
+		// 1. Update Devices, WAN and SQM badges in sidebar
 		const devCountEl = document.getElementById('ex-device-count');
 		const navDevBadge = document.getElementById('ex-v2-nav-devices-badge');
 		if (devCountEl && navDevBadge) {
 			const m = String(devCountEl.textContent || '').match(/\d+/);
 			navDevBadge.textContent = m ? m[0] : '0';
+		}
+		const isApCockpit = isSatelliteOrAp(data);
+		const isHubCockpit = isHubMode(data);
+		const navWanBadge = document.getElementById('ex-v2-nav-wan-badge');
+		if (navWanBadge) {
+			if (isHubCockpit) navWanBadge.textContent = 'HUB';
+			else if (isApCockpit) navWanBadge.textContent = 'AP';
+			else {
+				const wCount = getActiveWanList(data).length;
+				navWanBadge.textContent = wCount >= 2 ? (wCount === 2 ? 'DUAL' : (wCount + ' WAN')) : 'SINGLE';
+			}
+		}
+		const navSqmBadge = document.getElementById('ex-v2-nav-sqm-badge');
+		if (navSqmBadge) {
+			if (isApCockpit) navSqmBadge.textContent = 'L2';
+			else {
+				const sqmActiveNav = (typeof this.isGamerSqmEnabled === 'function') ? this.isGamerSqmEnabled(data) : false;
+				navSqmBadge.textContent = sqmActiveNav ? _t('ATIVO') : 'OFF';
+			}
 		}
 
 		// 2. Update Quick Status Strip Pills
@@ -32896,13 +36329,11 @@ const renderMethods = {
 
 		const mainSsidEl = document.getElementById('ex-main-ssid');
 		const guestSsidEl = document.getElementById('ex-guest-ssid');
-		const mainClientsEl = document.getElementById('ex-main-clients');
-		const guestClientsEl = document.getElementById('ex-guest-clients');
 		const wifiCfgVals = values(data && data.wireless);
 		const wifiRadioCount = Object.keys(wifiCfgVals).filter(function(k) {
 			return wifiCfgVals[k] && wifiCfgVals[k]['.type'] === 'wifi-device';
 		}).length;
-		const mainWifiPill = document.getElementById('ex-main-status');
+		const mainWifiPill = document.getElementById('ex-main-wifi-status');
 		const wifiStatPill = document.getElementById('ex-v2-stat-wifi-pill');
 		if (wifiRadioCount === 0 && !mainWifiPill) {
 			if (wifiStatPill) {
@@ -32916,20 +36347,32 @@ const renderMethods = {
 			if (wifiStatPill) {
 				if (mainWifiPill && mainWifiPill.classList.contains('offline')) {
 					wifiStatPill.className = 'ex-pill offline';
-					wifiStatPill.textContent = _t('DESLIGADO');
+					wifiStatPill.textContent = (mainWifiPill.textContent || '').trim() || _t('DESLIGADO');
 				} else if (mainWifiPill && mainWifiPill.classList.contains('standby')) {
 					wifiStatPill.className = 'ex-pill standby';
-					wifiStatPill.textContent = _t('STANDBY');
-				} else {
+					wifiStatPill.textContent = (mainWifiPill.textContent || '').trim() || _t('STANDBY');
+				} else if (mainWifiPill && mainWifiPill.classList.contains('online')) {
 					wifiStatPill.className = 'ex-pill online';
 					wifiStatPill.textContent = _t('ATIVO');
+				} else {
+					wifiStatPill.className = 'ex-pill standby';
+					wifiStatPill.textContent = _t('VERIFICANDO');
 				}
 			}
 			if (mainSsidEl && mainSsidEl.textContent) setTxt('ex-v2-stat-ssid', mainSsidEl.textContent.trim());
 			if (guestSsidEl && guestSsidEl.textContent) setTxt('ex-v2-stat-guest', guestSsidEl.textContent.trim());
-			const mc = parseInt((mainClientsEl && mainClientsEl.textContent) || '0', 10) || 0;
-			const gc = parseInt((guestClientsEl && guestClientsEl.textContent) || '0', 10) || 0;
-			setTxt('ex-v2-stat-wifi-clients', _t('%s clientes sem fio').replace('%s', mc + gc));
+			let wifiClientsCount = 0;
+			if (typeof this._lastWifiClientsCount === 'number') {
+				wifiClientsCount = this._lastWifiClientsCount;
+			} else {
+				const ds = (data && data.deviceStations) || {};
+				const mAssoc = Object.keys(assocMap((data && data.mainAssoc) || [])).length;
+				const gAssoc = Object.keys(assocMap((data && data.guestAssoc) || [])).length;
+				const mWifi = (ds.main_wifi_count != null && ds.main_wifi_count > mAssoc) ? ds.main_wifi_count : mAssoc;
+				const gWifi = (ds.guest_wifi_count != null && ds.guest_wifi_count > gAssoc) ? ds.guest_wifi_count : gAssoc;
+				wifiClientsCount = mWifi + gWifi;
+			}
+			setTxt('ex-v2-stat-wifi-clients', _t('%s clientes sem fio').replace('%s', wifiClientsCount));
 		}
 
 		const lanIpEl = document.getElementById('ex-lan-ip');
@@ -32937,14 +36380,59 @@ const renderMethods = {
 		const lanIp = (lanIpDom && lanIpDom !== '—')
 			? lanIpDom
 			: ((data.networkConfig && data.networkConfig.values && data.networkConfig.values.lan && data.networkConfig.values.lan.ipaddr) || (data.lan && data.lan.ipaddr) || '192.168.1.1');
-		setTxt('ex-v2-stat-lan-ip', _t('%s (DHCP Ativo)').replace('%s', lanIp));
+		const dhcpCfgCockpit = values(data && data.dhcpConfig);
+		let lanStatCockpit = {};
+		try { lanStatCockpit = JSON.parse((data && data.lanStatus && data.lanStatus.stdout) || '{}'); } catch(e) {}
+		const dhcpOffCockpit = isApCockpit || isHubCockpit || !!(dhcpCfgCockpit && dhcpCfgCockpit.lan && String(dhcpCfgCockpit.lan.ignore) === '1') || lanStatCockpit.dhcp_enabled === false || lanStatCockpit.dhcp_disabled === true;
+		const lanStatPill = document.getElementById('ex-v2-stat-lan-pill');
+		if (lanStatPill) {
+			if (isHubCockpit) {
+				lanStatPill.className = 'ex-pill standby';
+				lanStatPill.textContent = _t('MODO HUB L2');
+			} else if (isApCockpit) {
+				lanStatPill.className = 'ex-pill standby';
+				lanStatPill.textContent = _t('PONTE L2');
+			} else if (dhcpOffCockpit) {
+				lanStatPill.className = 'ex-pill standby';
+				lanStatPill.textContent = _t('DHCP DESATIVADO');
+			} else {
+				lanStatPill.className = 'ex-pill online';
+				lanStatPill.textContent = _t('DHCP ATIVO');
+			}
+		}
+		setTxt('ex-v2-stat-lan-ip', (dhcpOffCockpit ? _t('%s (DHCP Desativado)') : _t('%s (DHCP Ativo)')).replace('%s', lanIp));
 		if (devCountEl && devCountEl.textContent) {
 			const dm = String(devCountEl.textContent).match(/\d+/);
 			setTxt('ex-v2-stat-dev-count', _t('%s dispositivos na rede').replace('%s', dm ? dm[0] : '0'));
 		}
-		if (sqmEl && sqmEl.textContent) {
+		if (isApCockpit) {
+			setTxt('ex-v2-stat-sqm', _t('MESTRE GERENCIA'));
+		} else if (sqmEl && sqmEl.textContent) {
 			setTxt('ex-v2-stat-sqm', sqmEl.textContent.trim());
 		}
+	},
+	applyIpv6Mode: function(mode, triggerBtn) {
+		const targetMode = String(mode || 'dual_stack').trim();
+		if (!targetMode) return Promise.resolve();
+		if (triggerBtn && triggerBtn.disabled) return Promise.resolve();
+		const origLabel = triggerBtn ? triggerBtn.textContent : '';
+		if (triggerBtn) {
+			triggerBtn.disabled = true;
+			triggerBtn.textContent = _t('Aplicando…');
+		}
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['ipv6-mode-set', targetMode])
+			.then(function(res) {
+				checkControlResult(res, _t('Falha ao aplicar modo IPv6'));
+				reloadSoon(_t('Modo IPv6 alterado com sucesso.'), 1800, false, true);
+			})
+			.catch(function(e) {
+				if (triggerBtn) {
+					triggerBtn.disabled = false;
+					triggerBtn.textContent = origLabel;
+				}
+				if (reloadAfterExpectedDisconnect(e, _t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'), 4200)) return;
+				ui.addNotification(null, E('p', {}, [(e && e.message) || _t('Falha ao aplicar modo IPv6')]), 'danger');
+			});
 	},
 	handleSaveApply:null, handleSave:null, handleReset:null
 };
@@ -32957,6 +36445,8 @@ return view.extend(Object.assign(
 	networkMethods,
 	networkModalsMethods,
 	wifiMethods,
+	rrmMethods,
+	rrmAdvMethods,
 	vpnMethods,
 	adblockMethods,
 	speedifyMethods,

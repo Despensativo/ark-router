@@ -85,6 +85,8 @@ let last_trace_ts = 0;
 let last_pmtud_ts = 0;
 let ram_bytes_est = 0;
 let dns_cache = {};
+let dns_inflight = {};
+let uloop_active = false;
 let dirty_ram = false;
 let dirty_events = false;
 
@@ -148,14 +150,37 @@ function read_sys_int(path, def_v) {
 	return to_int(trim(raw), def_v);
 }
 
+function is_regular_file(p) {
+	let lst = fs.lstat(p);
+	return !!(lst && lst.type == "file");
+}
+
+function clock_ready(now_ts, sys_up) {
+	if (now_ts < 1704067200)
+		return false;
+	if (fs.stat("/tmp/ark-ntp-synced") || fs.stat("/var/state/ntp_synced"))
+		return true;
+	if (sys_up < 120)
+		return false;
+	let saved_raw = fs.readfile("/etc/ark-clock.epoch");
+	if (saved_raw) {
+		let saved_ep = to_int(trim(saved_raw), 0);
+		if (saved_ep > 0 && now_ts <= (saved_ep + 5))
+			return false;
+	}
+	return true;
+}
+
 function valid_host(h) {
 	if (!h || length(h) > 96)
 		return false;
-	if (!match(h, /^[A-Za-z0-9.:_-]+$/))
+	if (index(h, ":") >= 0)
 		return false;
-	if (substr(h, 0, 1) == "-" || index(h, "..") >= 0 || index(h, "__") >= 0)
+	if (!match(h, /^[A-Za-z0-9._-]+$/))
 		return false;
-	if (h == "0.0.0.0" || h == "::" || h == "0:0:0:0:0:0:0:0")
+	if (substr(h, 0, 1) == "-" || index(h, "..") >= 0 || index(h, "__") >= 0 || index(h, ".") <= 0)
+		return false;
+	if (h == "0.0.0.0")
 		return false;
 	return true;
 }
@@ -246,12 +271,78 @@ function load_config() {
 }
 
 function is_safe_usb_partition(dev) {
-	if (!dev || !match(dev, /^\/dev\/(sd[a-z][0-9]*|nvme[0-9]+n[0-9]+p[0-9]+|mmcblk[0-9]+p[0-9]+)$/))
+	if (!dev || !match(dev, /^\/dev\/(sd[a-z][0-9]+|nvme[0-9]+n[0-9]+p[0-9]+|mmcblk[0-9]+p[0-9]+)$/))
+		return false;
+	let lst = fs.lstat(dev);
+	if (!lst || lst.type == "link")
 		return false;
 	let bname = replace(dev, /^.*\//, "");
+	let parent = "";
+	let m_sd = match(bname, /^(sd[a-z])[0-9]+$/);
+	let m_nv = match(bname, /^(nvme[0-9]+n[0-9]+)p[0-9]+$/);
+	let m_mm = match(bname, /^(mmcblk[0-9]+)p[0-9]+$/);
+	if (m_sd) parent = m_sd[1];
+	else if (m_nv) parent = m_nv[1];
+	else if (m_mm) parent = m_mm[1];
+	else return false;
+
 	let sp = fs.realpath("/sys/class/block/" + bname);
-	if (sp && match(sp, /(mtd|ubi|rom|boot|kernel|rootfs|zram|loop)/))
+	if (!sp || match(sp, /(mtd|ubi|rom|boot|kernel|rootfs|zram|loop|dm-|md[0-9]|nbd|ram[0-9])/))
 		return false;
+	if (fs.stat("/sys/class/block/" + parent + "boot0") || fs.stat("/sys/class/block/" + parent + "boot1"))
+		return false;
+	let dtype = trim(fs.readfile("/sys/class/block/" + parent + "/device/type") || "");
+	if (dtype == "MMC")
+		return false;
+	let uev = fs.readfile("/sys/class/block/" + bname + "/uevent") || "";
+	for (let uln in split(uev, "\n")) {
+		if (substr(uln, 0, 9) == "PARTNAME=") {
+			let pn = lc(trim(substr(uln, 9)));
+			if (match(pn, /(u-boot|uboot|bl2|fip|factory|art|kernel|rootfs|boot|efi|recovery|nvram|persist|reserved|sbl|tz|rpm|cdt|mibib|appsbl|qsee|devcfg|xbl|ddr|misc|caldata|firmware|overlay|swap)/))
+				return false;
+		}
+	}
+	let rem_s = trim(fs.readfile("/sys/class/block/" + parent + "/removable") || "");
+	let dev_real = fs.realpath("/sys/class/block/" + parent + "/device") || "";
+	let is_usb = (match(sp + " " + dev_real, /(\/usb[0-9]*\/|\/usb\/|usb-storage|uas)/) != null);
+	if (!is_usb && rem_s != "1")
+		return false;
+
+	let cmdline = fs.readfile("/proc/cmdline") || "";
+	if (index(cmdline, "root=/dev/" + parent) >= 0)
+		return false;
+	let mounts = fs.readfile("/proc/mounts") || "";
+	let p_prefix = "/dev/" + parent;
+	for (let line in split(mounts, "\n")) {
+		let f = split(line, " ");
+		if (length(f) < 2) continue;
+		let mdev = f[0], mmp = f[1];
+		if (mdev == dev) {
+			if (mmp == "/" || mmp == "/rom" || mmp == "/overlay" || mmp == "/boot" || substr(mmp, 0, 6) == "/boot/" ||
+			    mmp == "/etc" || mmp == "/usr" || mmp == "/var" || mmp == "/tmp")
+				return false;
+		}
+		if (substr(mdev, 0, length(p_prefix)) == p_prefix) {
+			let tail = substr(mdev, length(p_prefix));
+			if (tail == "" || match(tail, /^p?[0-9]+$/)) {
+				if (mmp == "/" || mmp == "/rom" || mmp == "/overlay" || mmp == "/boot" || substr(mmp, 0, 6) == "/boot/")
+					return false;
+			}
+		}
+	}
+	let swaps = fs.readfile("/proc/swaps") || "";
+	for (let line in split(swaps, "\n")) {
+		let f = split(trim(line), /\s+/);
+		if (length(f) >= 1 && f[0] == dev)
+			return false;
+	}
+	let bdirs = fs.lsdir("/sys/block") || [];
+	for (let bd in bdirs) {
+		if (substr(bd, 0, 4) != "loop") continue;
+		let bf = trim(fs.readfile("/sys/block/" + bd + "/loop/backing_file") || "");
+		if (bf == dev || substr(bf, 0, length(p_prefix)) == p_prefix)
+			return false;
+	}
 	return true;
 }
 
@@ -315,6 +406,14 @@ function detect_storage_tier() {
 			tier.fine_max = 1800;
 			tier.min_max = 2880;
 			tier.evt_max = 800;
+			tier.can_persist = 1;
+		} else if (cfg.storage_policy == "persist" && overlay_kb > 2048) {
+			tier.tier = "mid";
+			tier.label = "RAM + Snapshot Seguro (24h)";
+			tier.persist_dir = "/etc/ark_netwatch";
+			tier.fine_max = 600;
+			tier.min_max = 1440;
+			tier.evt_max = 200;
 			tier.can_persist = 1;
 		}
 	}
@@ -408,13 +507,24 @@ function refresh_wan_and_sqm() {
 	let st = null;
 
 	if (!chosen || chosen == "auto") {
-		for (let cand in ["wan", "wan2", "wan3", "wan4", "wan5", "wan6"]) {
+		let fallback_cand = null, fallback_st = null;
+		for (let cand in ["wan", "wan2", "wan3", "wan4", "wan5"]) {
 			let res = ubus_call_safe("network.interface." + cand, "status", null);
 			if (res && res.up === true) {
-				chosen = cand;
-				st = res;
-				break;
+				if (!fallback_cand) {
+					fallback_cand = cand;
+					fallback_st = res;
+				}
+				if (type(res["ipv4-address"]) == "array" && length(res["ipv4-address"]) > 0 && res["ipv4-address"][0].address) {
+					chosen = cand;
+					st = res;
+					break;
+				}
 			}
+		}
+		if ((!chosen || chosen == "auto") && fallback_cand) {
+			chosen = fallback_cand;
+			st = fallback_st;
 		}
 		if (!chosen || chosen == "auto")
 			chosen = "wan";
@@ -547,6 +657,50 @@ function ensure_icmp_socket(dev) {
 	return s;
 }
 
+function schedule_async_dns(host, now) {
+	if (!valid_host(host))
+		return;
+	let inf = dns_inflight[host];
+	if (inf && (now - inf.ts) < 5)
+		return;
+	let key = replace(host, /[^A-Za-z0-9._-]/g, "_");
+	let out_path = STATE_DIR + "/dns_" + key + ".res";
+	fs.unlink(out_path);
+	let helper = 'let s=require("socket"), f=require("fs"); let a=s.addrinfo(ARGV[0], null, {family:s.AF_INET}); let ip=(a && length(a)>0) ? ((a[0].addr && a[0].addr.address) ? a[0].addr.address : (a[0].address || "")) : ""; if (ip) f.writefile(ARGV[1], ip + "\\n");';
+	let finished = false;
+	let kill_tm = null;
+	let proc = uloop.process("/usr/bin/ucode", ["-e", helper, host, out_path], null, () => {
+		finished = true;
+		if (kill_tm) { try { kill_tm.cancel(); } catch(e) {} kill_tm = null; }
+		delete dns_inflight[host];
+		let raw = is_regular_file(out_path) ? trim(fs.readfile(out_path) || "") : "";
+		fs.unlink(out_path);
+		let tnow = time();
+		if (raw && match(raw, /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/)) {
+			dns_cache[host] = { ip: raw, ts: tnow };
+		} else {
+			let prev = dns_cache[host];
+			if (prev && prev.ip)
+				dns_cache[host] = { ip: prev.ip, ts: tnow - 285 };
+			else
+				dns_cache[host] = { ip: null, ts: tnow };
+		}
+	});
+	if (proc) {
+		dns_inflight[host] = { ts: now, proc: proc };
+		kill_tm = uloop.timer(2500, () => {
+			kill_tm = null;
+			if (!finished) {
+				try { proc.terminate(); } catch(e) {}
+				delete dns_inflight[host];
+				let prev = dns_cache[host];
+				if (!prev || !prev.ip)
+					dns_cache[host] = { ip: null, ts: time() };
+			}
+		});
+	}
+}
+
 function resolve_ipv4(host, now) {
 	if (match(host, /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/))
 		return host;
@@ -555,6 +709,16 @@ function resolve_ipv4(host, now) {
 		return c.ip;
 	if (c && !c.ip && (now - c.ts) < 30)
 		return null;
+	if (!wan.wan_ip && !wan.gw_ip) {
+		if (c && c.ip)
+			return c.ip;
+		dns_cache[host] = { ip: null, ts: now };
+		return null;
+	}
+	if (uloop_active) {
+		schedule_async_dns(host, now);
+		return (c && c.ip) ? c.ip : null;
+	}
 	let addrs = socket.addrinfo(host, null, { family: socket.AF_INET });
 	let resolved = (addrs && length(addrs) > 0)
 		? ((addrs[0].addr && addrs[0].addr.address) ? addrs[0].addr.address : (addrs[0].address || null))
@@ -569,6 +733,12 @@ function resolve_ipv4(host, now) {
 	}
 	dns_cache[host] = { ip: null, ts: now };
 	return null;
+}
+
+function build_icmp_payload(t0, tick, idx) {
+	let sc = (t0 && length(t0) >= 1) ? (t0[0] & 0xffff) : 0;
+	let ns = (t0 && length(t0) >= 2) ? (t0[1] & 0xffffffff) : 0;
+	return sprintf("ARKNW%04x%08x%02x%01x", sc, ns, tick & 0xff, idx & 0x0f);
 }
 
 function build_udp_payload(port, t0) {
@@ -607,7 +777,8 @@ function run_multi_probes(targets, bind_dev, now) {
 		}
 	}
 
-	let base_seq = ((tick_count & 0x07ff) << 5) & 0xffff;
+	let seq_stride = (n > 16) ? 32 : 16;
+	let base_seq = (tick_count * seq_stride) & 0xffff;
 	let icmp_pending = {};
 	let icmp_wait = 0;
 	let udp_socks = [];
@@ -624,12 +795,12 @@ function run_multi_probes(targets, bind_dev, now) {
 			results[i].icmp_st = "DOWN";
 			if (ip && s_icmp) {
 				let seq = (base_seq + i) & 0xffff;
+				let t_icmp_sent = clock(true);
 				let h0 = chr(8) + chr(0) + chr(0) + chr(0) +
 					chr((icmp_id >> 8) & 255) + chr(icmp_id & 255) +
-					chr((seq >> 8) & 255) + chr(seq & 255) + "ARKNW001";
+					chr((seq >> 8) & 255) + chr(seq & 255) + build_icmp_payload(t_icmp_sent, tick_count, i);
 				let ck = icmp_checksum(h0);
 				let pkt = chr(8) + chr(0) + chr((ck >> 8) & 255) + chr(ck & 255) + substr(h0, 4);
-				let t_icmp_sent = clock(true);
 				let sent = s_icmp.send(pkt, 0, { family: socket.AF_INET, address: ip, port: 0 });
 				if (!sent || sent <= 0) {
 					try { icmp_sock.close(); } catch(e) {}
@@ -1080,14 +1251,14 @@ function bootstrap_from_tmpfs() {
 		system('/bin/sh -c ". /usr/lib/ark/common.sh; . /usr/lib/ark/logging.sh; . /usr/lib/ark/validation.sh; . /usr/lib/ark/modules/netwatch.sh; netwatch_restore_persist >/dev/null 2>&1 || true"');
 	}
 
-	let fraw = fs.readfile(RAM_DIR + "/fine.csv");
+	let fraw = is_regular_file(RAM_DIR + "/fine.csv") ? fs.readfile(RAM_DIR + "/fine.csv") : null;
 	if (fraw) {
 		fine_rows = filter(split(trim(fraw), "\n"), (l) => length(l) > 0);
 		if (length(fine_rows) > tier.fine_max)
 			fine_rows = slice(fine_rows, -tier.fine_max);
 	}
 
-	let mraw = fs.readfile(RAM_DIR + "/minute.csv");
+	let mraw = is_regular_file(RAM_DIR + "/minute.csv") ? fs.readfile(RAM_DIR + "/minute.csv") : null;
 	if (mraw) {
 		minute_rows = filter(split(trim(mraw), "\n"), (l) => length(l) > 0);
 		if (length(minute_rows) > tier.min_max)
@@ -1106,7 +1277,7 @@ function bootstrap_from_tmpfs() {
 		}
 	}
 
-	let eraw = fs.readfile(RAM_DIR + "/events.tsv");
+	let eraw = is_regular_file(RAM_DIR + "/events.tsv") ? fs.readfile(RAM_DIR + "/events.tsv") : null;
 	if (eraw) {
 		events_rows = filter(split(trim(eraw), "\n"), (l) => length(l) > 0);
 		if (length(events_rows) > tier.evt_max)
@@ -1175,7 +1346,7 @@ function spawn_ondrop_trace(host, bind_dev) {
 function spawn_persist_flush_async() {
 	flush_ram_to_tmpfs(false);
 	uloop.process("/bin/sh", ["-c",
-		'. /usr/lib/ark/common.sh; . /usr/lib/ark/logging.sh; . /usr/lib/ark/validation.sh; . /usr/lib/ark/modules/netwatch.sh; netwatch_flush_persist >/dev/null 2>&1 || true'
+		'ARK_NETWATCH_SKIP_SYNC=1; export ARK_NETWATCH_SKIP_SYNC; . /usr/lib/ark/common.sh; . /usr/lib/ark/logging.sh; . /usr/lib/ark/validation.sh; . /usr/lib/ark/modules/netwatch.sh; netwatch_flush_persist --no-sync >/dev/null 2>&1 || true'
 	], null, () => {});
 }
 
@@ -1188,7 +1359,7 @@ function graceful_shutdown() {
 		tick_timer = null;
 	}
 	flush_ram_to_tmpfs(false);
-	system('/bin/sh -c ". /usr/lib/ark/common.sh; . /usr/lib/ark/logging.sh; . /usr/lib/ark/validation.sh; . /usr/lib/ark/modules/netwatch.sh; netwatch_flush_persist >/dev/null 2>&1 || true"');
+	system('/bin/sh -c "ARK_NETWATCH_SKIP_SYNC=1; export ARK_NETWATCH_SKIP_SYNC; . /usr/lib/ark/common.sh; . /usr/lib/ark/logging.sh; . /usr/lib/ark/validation.sh; . /usr/lib/ark/modules/netwatch.sh; netwatch_flush_persist --no-sync >/dev/null 2>&1 || true"');
 	if (icmp_sock) {
 		try { icmp_sock.close(); } catch(e) {}
 		icmp_sock = null;
@@ -1199,6 +1370,29 @@ function graceful_shutdown() {
 	}
 	fs.unlink(PID_FILE);
 	uloop.end();
+}
+
+function apply_pending_clear(now_ts) {
+	fs.unlink(STATE_DIR + "/clear.req");
+	fine_rows = [];
+	minute_rows = [];
+	cur_min = null;
+	events_rows = [];
+	closed_events_json = "";
+	target_states = {};
+	open_inc = null;
+	global_stats = { worst_gap: 0, avg_jit: "0.0" };
+	trace_hint_cache = "";
+	dirty_ram = false;
+	dirty_events = false;
+	for (let fn in ["fine.csv", "minute.csv", "events.tsv", "last_trace.txt"])
+		fs.unlink(RAM_DIR + "/" + fn);
+	for (let sn in (fs.lsdir(STATE_DIR) || [])) {
+		if (sn == "." || sn == ".." || sn == "clear.req") continue;
+		fs.unlink(STATE_DIR + "/" + sn);
+	}
+	estimate_ram_bytes();
+	write_status_json(now_ts, true, false, "IDLE", "Aguardando início ou primeira sonda", "0.00", "0.00", "", "");
 }
 
 let collect_tick = null;
@@ -1222,6 +1416,9 @@ collect_tick = function() {
 		return;
 	let t_start = clock(true);
 	let now = time();
+
+	if (fs.stat(STATE_DIR + "/clear.req"))
+		apply_pending_clear(now);
 
 	if ((tick_count % 5) == 0) {
 		load_config();
@@ -1579,12 +1776,14 @@ collect_tick = function() {
 			if (tick_max_jit > open_inc.jit) open_inc.jit = tick_max_jit;
 			if (tick_loss_pct > open_inc.loss) open_inc.loss = tick_loss_pct;
 			open_inc.last_ts = now;
-			open_inc.code = verdict_code;
+			if (sev_rank(verdict_code) >= sev_rank(open_inc.code)) {
+				open_inc.code = verdict_code;
+				open_inc.sum = verdict_text;
+			}
 			if (affected_list != "") open_inc.aff = affected_list;
 			if (proto_affected != "") open_inc.proto = proto_affected;
 			open_inc.wan = wan_snap;
-			open_inc.sum = verdict_text;
-			open_inc.tr = trace_hint_cache;
+			if (trace_hint_cache != "") open_inc.tr = trace_hint_cache;
 
 			if (cfg.on_drop_traceroute == "1" && cur_dur >= 2 && (now - last_trace_ts) >= 600 &&
 				(verdict_code == "ISP_OUTAGE" || verdict_code == "TARGET_ONLY" || verdict_code == "UDP_THROTTLE_CGNAT" || verdict_code == "ROUTE_SHIFT" || verdict_code == "DEGRADED")) {
@@ -1633,10 +1832,10 @@ collect_tick = function() {
 		}
 	}
 
-	// Timed expiration check
+	// Timed expiration check (NW-01: guarded against pre-NTP clock jump)
 	let running = true;
 	let completed = false;
-	if (cfg.enabled == "1" && cfg.stop_at > 0 && now >= cfg.stop_at) {
+	if (cfg.enabled == "1" && cfg.stop_at > 0 && now >= cfg.stop_at && clock_ready(now, sys_up)) {
 		let cur = uci.cursor();
 		if (cur) {
 			cur.set("equipe_dashboard", "netwatch", "enabled", "0");
@@ -1666,7 +1865,7 @@ collect_tick = function() {
 		return;
 	}
 
-	if (dirty_ram && (tick_count % 30) == 0)
+	if (dirty_ram && ((open_inc && (tick_count % 5) == 0) || (tick_count % 30) == 0))
 		flush_ram_to_tmpfs(false);
 	if ((tick_count % 300) == 0)
 		spawn_persist_flush_async();
@@ -1695,6 +1894,7 @@ bootstrap_from_tmpfs();
 refresh_wan_and_sqm();
 
 uloop.init();
+uloop_active = true;
 
 let sig_usr1 = uloop.signal("SIGUSR1", () => {
 	flush_ram_to_tmpfs(true);
@@ -1704,20 +1904,8 @@ let sig_hup = uloop.signal("SIGHUP", () => {
 	load_config();
 	detect_storage_tier();
 	refresh_wan_and_sqm();
-	if (!fs.stat(RAM_DIR + "/fine.csv") && !fs.stat(RAM_DIR + "/events.tsv")) {
-		fine_rows = [];
-		minute_rows = [];
-		cur_min = null;
-		events_rows = [];
-		closed_events_json = "";
-		target_states = {};
-		open_inc = null;
-		global_stats = { worst_gap: 0, avg_jit: "0.0" };
-		trace_hint_cache = "";
-		dirty_ram = false;
-		dirty_events = false;
-		estimate_ram_bytes();
-		write_status_json(time(), true, false, "IDLE", "Aguardando início ou primeira sonda", "0.00", "0.00", "", "");
+	if (fs.stat(STATE_DIR + "/clear.req") || (!fs.stat(RAM_DIR + "/fine.csv") && !fs.stat(RAM_DIR + "/events.tsv"))) {
+		apply_pending_clear(time());
 	}
 });
 

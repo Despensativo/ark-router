@@ -39,11 +39,11 @@ LuCI `luci-i18n-*` language packages are not part of ARK Router's dependency mod
 
 ## Installation and update flow
 
-The preferred public path is a GitHub Release package. The SSH installer detects `apk` or `opkg`, auto-selects the profile from router resources and restarts LuCI services. The automatic selector chooses Full when RAM is at least 480000 KB and `/overlay` has at least 35000 KB free; otherwise it chooses Lite. `ARK_ROUTER_PROFILE=lite` or `ARK_ROUTER_PROFILE=full` can force a profile. Lite uses `luci-app-ark-router.apk` / `.ipk`; Full uses `luci-app-ark-router-full.apk` / `.ipk`.
+The preferred public path is a GitHub Release package. The SSH installer detects `apk` or `opkg`, auto-selects the profile from router resources (or preserves an already-installed flavor) and restarts LuCI services. The automatic selector chooses Full when RAM is at least 480000 KB and `/overlay` has at least 35000 KB free; otherwise it chooses Lite. `ARK_ROUTER_PROFILE=lite`, `ARK_ROUTER_PROFILE=full`, or `ARK_ROUTER_PROFILE=ap` can force a profile. Lite uses `luci-app-ark-router.apk` / `.ipk`; Full uses `luci-app-ark-router-full.apk` / `.ipk`; AP Satellite (lean 16 MB SPI flash flavor without `mwan3`/`sqm`/`tc-full`/`upnp`/`nlbwmon`/`irqbalance`/`kmod-tun`) uses `luci-app-ark-router-ap.apk` / `.ipk`.
 
 When a package asset is not available, source mode downloads the GitHub source archive, creates a temporary backup under `/tmp/ark-router-install-backup-*.tar.gz`, preserves existing ARK Router UCI config files and copies the project `root/` tree into place. Source mode is a fallback for early testing and emergency updates; it does not register an OpenWrt package.
 
-The dashboard self-updater uses GitHub Releases only. It checks the latest tag, compares it with the installed version marker and installs only after administrator confirmation. It uses the same hardware selector. If Full is already installed, the updater keeps Full; otherwise it chooses Lite or Full from current RAM/overlay resources.
+The dashboard self-updater uses GitHub Releases only. It checks the latest tag, compares it with the installed version marker and installs only after administrator confirmation. It uses the same hardware selector: if **AP** (`luci-app-ark-router-ap`) is already installed, it strictly preserves AP (never repulling edge-router packages); if Full is already installed, it keeps Full; otherwise it chooses Lite or Full from current RAM/overlay resources.
 
 ## Ark - Setup
 
@@ -185,6 +185,8 @@ $$\text{Overlay Space} = 16\text{ MB} - (\text{Bootloader} + \text{Kernel} + \te
 3. **Minification Pipeline (`scripts/build_minified_assets.py`)**:
    - Development code remains fully formatted and commented in `root/www/...`.
    - Direct deployments and package builds pass through an automated minification pass (via `esbuild`/`terser`), shrinking assets by ~60-70% and validating syntax with `node --check`.
+4. **AP Satellite Flavor (`luci-app-ark-router-ap`)**:
+   - On 16 MB SPI flash Access Points / mesh satellites (such as Cudy WR3000 v1), `luci-app-ark-router-ap` removes ~3.3 MB unpacked of unused edge-router dependencies (`mwan3`, `sqm`, `tc-full`, `miniupnpd`, `nlbwmon`, `irqbalance`, `kmod-tun`), enforces a `>= 1500 KB` `/overlay` preinst guardrail, and omits edge-router daemon enablement (`ark-pppoe-early`, `ark-zerotier-ram`, `ark-firewall-guard`) in `postinst`. See [`docs/PACKAGE_PROFILES.md`](PACKAGE_PROFILES.md) and [`docs/ARK_SMART_RRM_AND_ROAMING_PLAN.md`](ARK_SMART_RRM_AND_ROAMING_PLAN.md).
 
 ## ZeroTier Resource Tuning (`local.conf`)
 

@@ -197,11 +197,179 @@ function isCompanionOrVirtualIpv6Wan(name, cfg, live) {
 	const n = String(name || '').toLowerCase();
 	if (n === 'wan6' || /_6$/i.test(n) || /^wan[0-9]*_6$/i.test(n)) return true;
 	const proto = String((cfg && cfg.proto) || (live && live.proto) || '').toLowerCase();
-	if (proto === 'dhcpv6' || proto === '6in4' || proto === '6to4' || proto === '6rd') return true;
+	if (proto === 'dhcpv6' || proto === '6to4') return true;
+	if ((proto === '6in4' || proto === '6rd') && /6$/i.test(n)) return true;
 	const dev = String((cfg && cfg.device) || (live && (live.l3_device || live.device)) || '');
 	if (dev.charAt(0) === '@') return true;
 	return false;
 }
+
+const ARK_SUPPORTED_WAN_PROTO_RE = /^(dhcp|pppoe|static|dslite|map|464xlat|6rd|6in4|qmi|mbim|ncm|modemmanager|wwan|pppoa)$/i;
+const ARK_TUNNEL_WAN_PROTO_RE = /^(dslite|map|464xlat|6rd|6in4)$/i;
+
+const ARK_WAN_MEDIA_OPTIONS = [
+	{ value: 'auto', get label() { return _t('Automático (Padrão Seguro)'); } },
+	{ value: 'ftth_pon', get label() { return _t('Fibra Óptica (FTTH / GPON / XGS-PON)'); } },
+	{ value: 'docsis', get label() { return _t('Cabo Coaxial (DOCSIS — Claro/NET, Xfinity, Vodafone)'); } },
+	{ value: 'vdsl_ptm', get label() { return _t('VDSL2 / G.fast (PTM)'); } },
+	{ value: 'adsl_atm', get label() { return _t('ADSL / ADSL2+ (ATM Antigo)'); } },
+	{ value: 'starlink_leo', get label() { return _t('Starlink (Satélite LEO)'); } },
+	{ value: 'lte_5g_fwa', get label() { return _t('4G / 5G FWA (Modem Celular)'); } },
+	{ value: 'wisp_radio', get label() { return _t('Rádio Fixo / WISP'); } },
+	{ value: 'ethernet_direct', get label() { return _t('Ethernet Direta / Link Dedicado'); } }
+];
+
+function arkNormalizeWanMedia(val) {
+	const raw = String(val || '').trim().toLowerCase();
+	if (!raw || raw === 'auto' || raw === 'custom') return 'auto';
+	if (raw === 'ftth_pon' || raw === 'xpon_bridge' || raw === 'xpon_vlan' || raw === 'ftth' || raw === 'fiber' || raw === 'fibra') return 'ftth_pon';
+	if (raw === 'docsis' || raw === 'dhcp_cable' || raw === 'cable' || raw === 'hfc') return 'docsis';
+	if (raw === 'vdsl_ptm' || raw === 'vdsl' || raw === 'vdsl2' || raw === 'gfast' || raw === 'ptm') return 'vdsl_ptm';
+	if (raw === 'adsl_atm' || raw === 'adsl' || raw === 'adsl2' || raw === 'atm') return 'adsl_atm';
+	if (raw === 'starlink_leo' || raw === 'mobile_starlink' || raw === 'starlink') return 'starlink_leo';
+	if (raw === 'lte_5g_fwa' || raw === 'lte' || raw === '5g' || raw === '4g' || raw === 'cellular' || raw === 'fwa' || raw === 'mobile') return 'lte_5g_fwa';
+	if (raw === 'wisp_radio' || raw === 'wisp' || raw === 'radio') return 'wisp_radio';
+	if (raw === 'ethernet_direct' || raw === 'ethernet' || raw === 'direct' || raw === 'dedicated_static') return 'ethernet_direct';
+	return 'auto';
+}
+
+function arkWanMediaLabel(val) {
+	const norm = arkNormalizeWanMedia(val);
+	const found = ARK_WAN_MEDIA_OPTIONS.find(function(opt) { return opt.value === norm; });
+	return found ? found.label : ARK_WAN_MEDIA_OPTIONS[0].label;
+}
+
+function arkWanMediaSelectItems() {
+	return ARK_WAN_MEDIA_OPTIONS.map(function(opt) { return [opt.value, opt.label]; });
+}
+
+function arkWanProtoLabel(proto) {
+	const p = String(proto || 'dhcp').trim().toLowerCase();
+	if (p === 'dhcp') return _t('DHCP automático');
+	if (p === 'pppoe') return 'PPPoE';
+	if (p === 'static') return _t('IP fixo / estático');
+	if (p === 'dslite') return _t('DS-Lite (IPv4 sobre IPv6)');
+	if (p === 'map') return _t('MAP-E / MAP-T (Túnel IPv6)');
+	if (p === '464xlat') return _t('464XLAT (CLAT IPv6)');
+	if (p === '6rd') return '6rd';
+	if (p === '6in4') return '6in4';
+	if (p === 'qmi') return _t('Modem Celular (QMI)');
+	if (p === 'mbim') return _t('Modem Celular (MBIM)');
+	if (p === 'ncm') return _t('Modem Celular (NCM)');
+	if (p === 'modemmanager') return _t('Modem Celular (ModemManager)');
+	if (p === 'wwan') return _t('Modem Celular (WWAN)');
+	if (p === 'pppoa') return _t('ADSL (PPPoA)');
+	return p.toUpperCase();
+}
+
+function arkDetectWanTunnel(wanName, netCfg) {
+	const net = netCfg || {};
+	const cfg = net[wanName] || {};
+	const checkProto = function(sec) {
+		const p = String((sec && sec.proto) || '').toLowerCase();
+		if (p === 'dslite') return 'dslite';
+		if (p === 'map') return String((sec && sec.type) || '').toLowerCase() === 'map-t' ? 'mapt' : 'mape';
+		if (p === '464xlat') return '464xlat';
+		if (p === '6rd') return '6rd';
+		if (p === '6in4') return '6in4';
+		return 'none';
+	};
+	const direct = checkProto(cfg);
+	if (direct !== 'none') return direct;
+	const keys = Object.keys(net);
+	for (let i = 0; i < keys.length; i++) {
+		const sec = net[keys[i]] || {};
+		const t = checkProto(sec);
+		if (t === 'none') continue;
+		const tl = String(sec.tunlink || '').toLowerCase();
+		if (!tl || tl === wanName || (wanName === 'wan' && (tl === 'wan6' || tl === 'wan_6')) || tl === (wanName + '6') || tl === (wanName + '_6')) {
+			return t;
+		}
+	}
+	return 'none';
+}
+
+function arkResolveWanShapeDev(wanName, cfg, live, netCfg, dump) {
+	const c = cfg || {};
+	const l = live || {};
+	const net = netCfg || {};
+	const p = String(c.proto || l.proto || '').toLowerCase();
+	if (ARK_TUNNEL_WAN_PROTO_RE.test(p)) {
+		const tlName = String(c.tunlink || (wanName === 'wan' ? 'wan6' : (wanName + '6')));
+		const tlCfg = net[tlName] || {};
+		const tlLive = iface(dump || {}, tlName);
+		let outerDev = String(tlLive.l3_device || tlLive.device || tlCfg.device || '');
+		if (outerDev.charAt(0) === '@') {
+			const parentName = outerDev.slice(1);
+			const pLive = iface(dump || {}, parentName);
+			const pCfg = net[parentName] || {};
+			outerDev = String(pLive.l3_device || pLive.device || pCfg.device || outerDev);
+		}
+		if (outerDev && outerDev.charAt(0) !== '@') return outerDev;
+	}
+	const isUp = !!l.up || (Array.isArray(l['ipv4-address']) && l['ipv4-address'].length > 0);
+	return String(l.l3_device || (p === 'pppoe' && isUp ? ('pppoe-' + wanName) : '') || l.device || c.device || c.ifname || wanName);
+}
+
+function arkWanRecommendedFraming(media, proto, hasVlan) {
+	const m = arkNormalizeWanMedia(media);
+	const p = String(proto || 'dhcp').toLowerCase();
+	const vlanAdd = hasVlan ? 4 : 0;
+	let linklayer = 'ethernet', overhead = 18, mpu = 64, extra = 'none';
+	if (m === 'docsis') {
+		overhead = 18 + vlanAdd + (p === 'pppoe' ? 8 : 0);
+		mpu = 64;
+	} else if (m === 'ftth_pon') {
+		overhead = (p === 'pppoe' ? 44 : 38) + vlanAdd;
+		mpu = 84;
+	} else if (m === 'vdsl_ptm') {
+		overhead = (p === 'pppoe' ? 30 : 22) + vlanAdd;
+		mpu = 64;
+		extra = 'ptm';
+	} else if (m === 'adsl_atm') {
+		linklayer = 'atm';
+		overhead = (p === 'pppoa') ? 10 : (p === 'pppoe' ? 44 : 32);
+		mpu = 0;
+	} else if (m === 'starlink_leo' || m === 'lte_5g_fwa' || m === 'wisp_radio') {
+		overhead = 18 + vlanAdd + (p === 'pppoe' ? 8 : 0);
+		mpu = 64;
+	} else if (m === 'ethernet_direct') {
+		overhead = 38 + vlanAdd + (p === 'pppoe' ? 8 : 0);
+		mpu = 84;
+	} else {
+		if (p === 'pppoe') {
+			overhead = 44 + vlanAdd;
+			mpu = 84;
+		} else {
+			overhead = 18 + vlanAdd;
+			mpu = 64;
+		}
+	}
+	let overheadVal = (linklayer === 'atm') ? ('atm|' + overhead) : (extra === 'ptm' ? ('ptm|' + overhead) : ('ethernet|' + overhead));
+	return { linklayer: linklayer, overhead: overhead, mpu: mpu, extra_keyword: extra, overheadVal: overheadVal };
+}
+
+function arkWanAutoSummaryText(media, proto, hasVlan, tunnelType) {
+	const m = arkNormalizeWanMedia(media);
+	const f = arkWanRecommendedFraming(m, proto, hasVlan);
+	let base = '';
+	if (m === 'adsl_atm') {
+		base = _t('SQM automático: ATM %sB (célula 53B) • rtt 100ms').replace('%s', f.overhead);
+	} else if (m === 'vdsl_ptm') {
+		base = _t('SQM automático: VDSL2 PTM %sB / MPU %s • rtt 100ms').replace('%s', f.overhead).replace('%s', f.mpu);
+	} else if (m === 'starlink_leo') {
+		base = _t('SQM automático: %sB / MPU %s • rtt 150ms • banda variável (autorate recomendado)').replace('%s', f.overhead).replace('%s', f.mpu);
+	} else if (m === 'lte_5g_fwa') {
+		base = _t('SQM automático: %sB / MPU %s • rtt 150ms • banda variável (4G/5G)').replace('%s', f.overhead).replace('%s', f.mpu);
+	} else {
+		base = _t('SQM automático: %sB / MPU %s • rtt 100ms').replace('%s', f.overhead).replace('%s', f.mpu);
+	}
+	if (tunnelType && tunnelType !== 'none') {
+		base += ' • ' + _t('PPE desativado automaticamente para compatibilidade com túnel');
+	}
+	return base;
+}
+
 function getActiveWanList(data) {
 	if (isSatelliteOrAp(data)) return [];
 	if (data && Array.isArray(data.activeWans) && data.activeWans.length > 0) return data.activeWans;
@@ -211,27 +379,31 @@ function getActiveWanList(data) {
 	const isAllLan = !!(net.ark_ports && String(net.ark_ports.wan1_disabled) === '1');
 	const wanDisabled = isAllLan || (isWanToLan && !isWanPromoted);
 	const otherWans = Object.keys(net).filter(function(k){
-		if (!/^wan([0-9]+)$/i.test(k)) return false;
+		if (!/^(?:wan|wwan)([0-9]*)$/i.test(k) || k === 'wan') return false;
 		const cfg = net[k] || {}, live = iface(dump, k);
 		if (isCompanionOrVirtualIpv6Wan(k, cfg, live)) return false;
-		const proto = String(cfg.proto || live.proto || ''), dev = String(cfg.device || live.l3_device || live.device || '');
-		return proto !== 'none' && proto && dev;
+		const proto = String(cfg.proto || live.proto || ''), dev = arkResolveWanShapeDev(k, cfg, live, net, dump);
+		return proto !== 'none' && proto && (dev || ARK_TUNNEL_WAN_PROTO_RE.test(proto));
 	});
 	// Se a porta WAN1 opera como LAN (tudo LAN ou Auto-WAN) e existe outra WAN (ex: WAN2),
 	// não exibe a WAN1 como um card vazio no topo. Caso contrário, exibe para permitir reativação em 1 clique.
 	if (!wanDisabled || !otherWans.length) {
+		const w1Cfg = net.wan || {}, w1Live = iface(dump, 'wan');
 		list.push({
 			iface:'wan',
 			label:'WAN1',
 			domId:'wan1',
 			isPrimary:true,
 			disabledAllLan: isAllLan,
-			device:(net.wan&&(net.wan.ark_phys_port||net.wan.device||net.wan.ifname))||'wan'
+			device:(w1Cfg.ark_phys_port||w1Cfg.device||w1Cfg.ifname)||arkResolveWanShapeDev('wan', w1Cfg, w1Live, net, dump)||'wan',
+			shape_dev: arkResolveWanShapeDev('wan', w1Cfg, w1Live, net, dump),
+			ark_wan_media: arkNormalizeWanMedia(w1Cfg.ark_wan_media),
+			tunnel_type: arkDetectWanTunnel('wan', net)
 		});
 		seen.wan=1;
 	}
 	Object.keys(net).filter(function(k){
-		if (!/^wan([0-9]+)$/i.test(k)) return false;
+		if (!/^(?:wan|wwan)([0-9]*)$/i.test(k) || k === 'wan') return false;
 		const cfg = net[k] || {}, live = iface(dump, k);
 		if (isCompanionOrVirtualIpv6Wan(k, cfg, live)) return false;
 		return true;
@@ -239,13 +411,24 @@ function getActiveWanList(data) {
 		.sort(function(a,b){ return Number(a.replace(/\D/g,'')) - Number(b.replace(/\D/g,'')); })
 		.forEach(function(name){
 			const cfg=net[name]||{}, live=iface(dump,name);
-			const proto=String(cfg.proto||live.proto||''), dev=String(cfg.device||live.l3_device||live.device||'');
-			if(proto==='none' || proto==='dhcpv6' || !proto || !dev || dev.charAt(0) === '@') return;
+			const proto=String(cfg.proto||live.proto||'');
+			const dev=arkResolveWanShapeDev(name, cfg, live, net, dump);
+			if(proto==='none' || proto==='dhcpv6' || !proto || (!dev && !ARK_TUNNEL_WAN_PROTO_RE.test(proto)) || dev.charAt(0) === '@') return;
 			const num=name.replace(/\D/g,'');
 			const ifaceKey=name.toLowerCase();
+			const lbl = /^wwan/i.test(name) ? name.toUpperCase() : ('WAN' + (num || ''));
 			if(!seen[ifaceKey]){
 				seen[ifaceKey]=1;
-				list.push({iface:ifaceKey, label:'WAN'+num, domId:'wan'+num, isPrimary:false, device:dev});
+				list.push({
+					iface:ifaceKey,
+					label:lbl,
+					domId:ifaceKey,
+					isPrimary:false,
+					device:dev,
+					shape_dev:dev,
+					ark_wan_media: arkNormalizeWanMedia(cfg.ark_wan_media),
+					tunnel_type: arkDetectWanTunnel(name, net)
+				});
 			}
 		});
 	return list;
@@ -293,66 +476,108 @@ function isHubMode(data) {
 
 function isSatelliteOrAp(data) {
 	const globalCaps = (typeof window !== 'undefined' && (window.EQUIPE_CAPABILITIES || window._arkCapabilities)) || null;
-	if (!data && globalCaps) {
-		if (globalCaps.role === 'master' || globalCaps.role === 'primary' || globalCaps.role === 'gateway' || globalCaps.network_mode === 'router') return false;
-		if (globalCaps.role === 'secondary' || globalCaps.role === 'satellite' || globalCaps.role === 'hub' || globalCaps.network_mode === 'ap' || globalCaps.network_mode === 'hub' || globalCaps.operation_profile === 'ap' || globalCaps.operation_profile === 'hub' || globalCaps.operation_profile === 'satellite') return true;
+	const evalCaps = function(caps) {
+		if (!caps) return null;
+		if (caps.network_mode === 'ap' || caps.network_mode === 'hub' || caps.network_mode === 'satellite') return true;
+		if (caps.network_mode === 'router') return false;
+		if (caps.operation_profile === 'ap' || caps.operation_profile === 'hub' || caps.operation_profile === 'satellite') return true;
+		if (caps.role === 'secondary' || caps.role === 'satellite' || caps.role === 'ap' || caps.role === 'hub') return true;
+		if (caps.role === 'master' || caps.role === 'primary' || caps.role === 'gateway') return false;
+		return null;
+	};
+	if (!data) {
+		return evalCaps(globalCaps) === true;
 	}
-	if (!data) return false;
 	const dashboardCfg = values((data || {}).equipeDashboardConfig || (data || {}).dashboardConfig);
-	const generalRole = (dashboardCfg.general && dashboardCfg.general.role) || (dashboardCfg.mesh && dashboardCfg.mesh.role) || (dashboardCfg.main && dashboardCfg.main.role) || '';
-	if (generalRole === 'master' || generalRole === 'primary' || generalRole === 'gateway') return false;
-	if (generalRole === 'secondary' || generalRole === 'satellite' || generalRole === 'ap' || generalRole === 'hub') return true;
 	const dashNetMode = (dashboardCfg.main && dashboardCfg.main.network_mode) || (dashboardCfg.general && dashboardCfg.general.network_mode) || '';
+	if (dashNetMode === 'ap' || dashNetMode === 'hub' || dashNetMode === 'satellite') return true;
 	if (dashNetMode === 'router') return false;
-	if (dashNetMode === 'ap' || dashNetMode === 'hub') return true;
-	const dashOpProfile = (dashboardCfg.main && dashboardCfg.main.operation_profile) || (dashboardCfg.general && dashboardCfg.general.operation_profile) || '';
-	if (dashOpProfile === 'ap' || dashOpProfile === 'hub' || dashOpProfile === 'satellite') return true;
 	const netCfg = values((data || {}).networkConfig);
+	if (netCfg && netCfg.general && (netCfg.general.network_mode === 'ap' || netCfg.general.network_mode === 'hub' || netCfg.general.network_mode === 'satellite')) return true;
 	if (netCfg && netCfg.general && netCfg.general.network_mode === 'router') return false;
-	if (netCfg && netCfg.general && (netCfg.general.network_mode === 'ap' || netCfg.general.network_mode === 'hub')) return true;
 	let lanStatus = (data || {}).lanStatus;
 	if (lanStatus && typeof lanStatus.stdout === 'string') {
 		try { lanStatus = JSON.parse(lanStatus.stdout); } catch(e) {}
 	}
-	const lanGw = (lanStatus && lanStatus.gateway) || (netCfg && netCfg.lan && netCfg.lan.gateway) || '';
 	if (lanStatus && (lanStatus.network_mode === 'ap' || lanStatus.network_mode === 'hub' || lanStatus.mode === 'ap' || lanStatus.mode === 'hub')) return true;
+	const dashOpProfile = (dashboardCfg.main && dashboardCfg.main.operation_profile) || (dashboardCfg.general && dashboardCfg.general.operation_profile) || '';
+	if (dashOpProfile === 'ap' || dashOpProfile === 'hub' || dashOpProfile === 'satellite') return true;
+	const generalRole = (dashboardCfg.general && dashboardCfg.general.role) || (dashboardCfg.mesh && dashboardCfg.mesh.role) || (dashboardCfg.main && dashboardCfg.main.role) || '';
+	if (generalRole === 'secondary' || generalRole === 'satellite' || generalRole === 'ap' || generalRole === 'hub') return true;
+	if (generalRole === 'master' || generalRole === 'primary' || generalRole === 'gateway') return false;
+	const lanGw = (lanStatus && lanStatus.gateway) || (netCfg && netCfg.lan && netCfg.lan.gateway) || '';
 	if (lanStatus && (lanStatus.dhcp_disabled || lanStatus.dhcp_enabled === false) && lanGw) return true;
 	const dhcpCfg = values((data || {}).dhcpConfig || (data || {}).dhcpLeasesConfig || (data || {}).dhcp);
 	const dhcpLanIgnore = dhcpCfg && dhcpCfg.lan && String(dhcpCfg.lan.ignore) === '1';
 	if (dhcpLanIgnore && lanGw) return true;
-	if (globalCaps) {
-		if (globalCaps.role === 'master' || globalCaps.role === 'primary' || globalCaps.role === 'gateway' || globalCaps.network_mode === 'router') return false;
-		if (globalCaps.role === 'secondary' || globalCaps.role === 'satellite' || globalCaps.role === 'ap' || globalCaps.role === 'hub' || globalCaps.network_mode === 'ap' || globalCaps.network_mode === 'hub' || globalCaps.operation_profile === 'ap' || globalCaps.operation_profile === 'hub' || globalCaps.operation_profile === 'satellite') return true;
-	}
+	const capsRes = evalCaps(globalCaps);
+	if (capsRes !== null) return capsRes;
 	return false;
 }
 
 function sqmWanProfiles(data) {
 	const net=values((data||{}).networkConfig), dump=(data||{}).interfaces||{}, result=[], seen={};
-	Object.keys(net).filter(function(name){return /^wan(?:[0-9]+)?$/i.test(name);}).sort(function(a,b){if(a==='wan')return -1;if(b==='wan')return 1;return Number(a.replace(/\D/g,''))-Number(b.replace(/\D/g,''));}).forEach(function(name){
-		const cfg=net[name]||{}, live=iface(dump,name), proto=String(cfg.proto||''), hasIpv4=Array.isArray(live['ipv4-address'])&&live['ipv4-address'].length>0;
-		if(isCompanionOrVirtualIpv6Wan(name, cfg, live) || proto==='none'||proto==='dhcpv6'||(!/^(dhcp|pppoe|static)$/i.test(proto)&&!hasIpv4))return;
+	const dashCfg = values((data||{}).equipeDashboardConfig || (data||{}).dashboardConfig);
+	const dashMain = dashCfg.main || {};
+	const dashStarlink = String(dashMain.starlink_mode || '') === '1';
+	const dashWanProf = dashMain.wan_profile || '';
+	const apiWans = (data && Array.isArray(data.activeWans)) ? data.activeWans : [];
+	const apiMap = {};
+	apiWans.forEach(function(item) { if (item && item.iface) apiMap[item.iface] = item; });
+	const audit = (data && (data.sqmAudit || data.sqmStatus)) || null;
+	Object.keys(net).filter(function(name){return /^(?:wan|wwan)(?:[0-9]+)?$/i.test(name);}).sort(function(a,b){
+		if(a==='wan')return -1;
+		if(b==='wan')return 1;
+		const aW = /^wwan/i.test(a) ? 1 : 0, bW = /^wwan/i.test(b) ? 1 : 0;
+		if (aW !== bW) return aW - bW;
+		return Number(a.replace(/\D/g,'')) - Number(b.replace(/\D/g,''));
+	}).forEach(function(name){
+		const cfg=net[name]||{}, live=iface(dump,name), proto=String(cfg.proto||live.proto||'').toLowerCase();
+		const hasIpv4=Array.isArray(live['ipv4-address'])&&live['ipv4-address'].length>0;
+		const hasIpv6=Array.isArray(live['ipv6-address'])&&live['ipv6-address'].length>0;
+		if(isCompanionOrVirtualIpv6Wan(name, cfg, live) || proto==='none'||proto==='dhcpv6'||(!ARK_SUPPORTED_WAN_PROTO_RE.test(proto)&&!hasIpv4))return;
 		const section=name==='wan'?'wan1':name.toLowerCase();if(seen[section])return;seen[section]=1;
-		const isUp=!!live.up||hasIpv4;
-		const resolvedDev=String(live.l3_device||(proto==='pppoe'&&isUp?('pppoe-'+name):'')||live.device||cfg.device||name);
-		result.push({network:name,section:section,label:name==='wan'?'WAN1':name.toUpperCase(),device:resolvedDev,online:isUp,proto:proto});
+		const isUp=!!live.up||hasIpv4||hasIpv6;
+		const apiWan = apiMap[name] || {};
+		const auditMatch = (audit && name === 'wan') ? audit : {};
+		const shapeDev = String(apiWan.shape_dev || auditMatch.shape_dev || arkResolveWanShapeDev(name, cfg, live, net, dump));
+		const wanMedia = arkNormalizeWanMedia(apiWan.ark_wan_media || cfg.ark_wan_media || auditMatch.ark_wan_media || (dashStarlink && name === 'wan' ? 'starlink_leo' : '') || (name === 'wan' ? dashWanProf : ''));
+		const tunnelType = String(apiWan.tunnel_type || auditMatch.tunnel_type || arkDetectWanTunnel(name, net) || 'none');
+		result.push({
+			network: name,
+			section: section,
+			label: name==='wan' ? 'WAN1' : name.toUpperCase(),
+			device: shapeDev,
+			shape_dev: shapeDev,
+			online: isUp,
+			proto: proto,
+			ark_wan_media: wanMedia,
+			tunnel_type: tunnelType
+		});
 	});
 	if (!result.length) {
-		const defaultDev = (dump.wan && (dump.wan.l3_device || dump.wan.device)) || (net.wan && net.wan.device) || 'eth0';
+		const wCfg = net.wan || {};
+		const wLive = iface(dump, 'wan');
+		const apiWan = apiMap.wan || {};
+		const auditMatch = audit || {};
+		const defaultDev = String(apiWan.shape_dev || auditMatch.shape_dev || arkResolveWanShapeDev('wan', wCfg, wLive, net, dump) || 'eth0');
 		result.push({
 			network: 'wan',
 			section: 'wan1',
 			label: 'WAN1',
-			device: String(defaultDev),
+			device: defaultDev,
+			shape_dev: defaultDev,
 			online: false,
-			proto: (net.wan && net.wan.proto) || 'dhcp'
+			proto: String(wCfg.proto || 'dhcp').toLowerCase(),
+			ark_wan_media: arkNormalizeWanMedia(apiWan.ark_wan_media || wCfg.ark_wan_media || auditMatch.ark_wan_media || (dashStarlink ? 'starlink_leo' : '') || dashWanProf),
+			tunnel_type: String(apiWan.tunnel_type || auditMatch.tunnel_type || arkDetectWanTunnel('wan', net) || 'none')
 		});
 	}
 	return result;
 }
 function arkParseSqmMargin(rawMode, hasPlan) {
 	const raw = String(rawMode || '').trim();
-	if (raw === 'custom') return { mode: 'custom', isManual: true, pct: 10, dlPct: 10, ulPct: 10, isSplit: false };
+	if (raw === 'custom' || raw === 'manual') return { mode: 'custom', isManual: true, pct: 10, dlPct: 10, ulPct: 10, isSplit: false };
 	const mSplit = raw.match(/^pct_([0-9]{1,2})_([0-9]{1,2})$/);
 	if (mSplit) {
 		const dl = Math.max(0, Math.min(50, parseInt(mSplit[1], 10) || 0));
@@ -384,7 +609,7 @@ function arkCalcSqmMarginMbps(planMbps, dir, mode) {
 	if (!isFinite(val) || val < 0) return null;
 	if (val === 0) return 0;
 	const m = String(mode || 'pct_10').trim();
-	if (m === 'custom') return null;
+	if (m === 'custom' || m === 'manual') return null;
 	let factor = 1;
 	const mSplit = m.match(/^pct_([0-9]{1,2})_([0-9]{1,2})$/);
 	if (mSplit) {
@@ -740,7 +965,7 @@ function deviceParentalMap(config) {
 	});
 	return out;
 }
-function wifiConfig(config) {
+function wifiConfig(config, dashboardConfig) {
 	const v = values(config);
 	const bandOfSection=function(section){
 		const radio=v[section.device]||{}, band=String(radio.band||'').toLowerCase(), ht=String(radio.htmode||'').toLowerCase(), hw=String(radio.hwmode||'').toLowerCase(), dev=String(section.device||'').toLowerCase();
@@ -890,9 +1115,35 @@ function wifiConfig(config) {
 	const radio5g = (dev5g && v[dev5g]) || {};
 	const radio6g = (dev6g && v[dev6g]) || {};
 	const isWpsEnabled = Object.keys(v).some(function(k){ return v[k] && v[k]['.type'] === 'wifi-iface' && String(v[k].wps_pushbutton || '') === '1'; });
-	const isRoamingEnabled = Object.keys(v).some(function(k){ return v[k] && v[k]['.type'] === 'wifi-iface' && String(v[k].ieee80211r || '') === '1'; });
-	const isMeshActive = Object.keys(v).some(function(k){ return v[k] && v[k]['.type'] === 'wifi-iface' && v[k].mode === 'mesh'; });
-	const isTxBalanced = !!(radio2g.txpower && radio5g.txpower && String(radio2g.txpower) === '15' && String(radio5g.txpower) === '20');
+	const isRoamingEnabled = Object.keys(v).some(function(k){
+		const s = v[k];
+		if (!s || s['.type'] !== 'wifi-iface' || (s.mode && s.mode !== 'ap') || s.network === 'guest' || String(s.disabled || '0') === '1') return false;
+		return String(s.ieee80211r || '') === '1' || (String(s.ieee80211k || '') === '1' && String(s.bss_transition || '') === '1');
+	});
+	const isMeshActive = Object.keys(v).some(function(k){ return v[k] && v[k]['.type'] === 'wifi-iface' && v[k].mode === 'mesh' && String(v[k].disabled || '0') !== '1'; });
+	const isMloEnabled = Object.keys(v).some(function(k){
+		const s = v[k];
+		if (!s || String(s.disabled || '0') === '1') return false;
+		return (s['.type'] === 'wifi-mld') || (s['.type'] === 'wifi-iface' && String(s.mlo || '') === '1');
+	});
+	const dashWifi = (function(){
+		const dCfg = dashboardConfig || (typeof window !== 'undefined' && window._arkViewInstance && window._arkViewInstance.currentData && window._arkViewInstance.currentData.equipeDashboardConfig) || null;
+		const dv = values(dCfg);
+		return (dv && dv.wifi) || {};
+	})();
+	const txFlag = String(dashWifi.txbalance_enabled != null ? dashWifi.txbalance_enabled : (dashWifi.txpower_balanced != null ? dashWifi.txpower_balanced : ''));
+	const tx2 = String(radio2g.txpower || ''), tx5 = String(radio5g.txpower || ''), tx6 = String(radio6g.txpower || '');
+	const tx6Balanced = !dev6g || tx6 === '23' || tx6 === '24';
+	const isTxBalanced = txFlag === '1'
+		? true
+		: (txFlag === '0' ? false : !!(
+			(tx2 && tx5 && tx6Balanced && (
+				(tx2 === '17' && tx5 === '20') ||
+				(tx2 === '15' && tx5 === '20') ||
+				(tx2 === '17' && tx5 === '24')
+			)) ||
+			(tx2 && !dev5g && !dev6g && (tx2 === '17' || tx2 === '15'))
+		));
 	return {
 		hasRadios: hasRadios,
 		main: mergeWifi(main2, main5, 'main', 'main', main6),
@@ -919,6 +1170,7 @@ function wifiConfig(config) {
 		wpsEnabled: isWpsEnabled,
 		roamingEnabled: isRoamingEnabled,
 		meshActive: isMeshActive,
+		mloEnabled: isMloEnabled,
 		txBalanced: isTxBalanced
 	};
 }
@@ -938,22 +1190,53 @@ function getWifiRuntimeState(cfg, wirelessConfig, wirelessStatus) {
 	let driverFailed = false;
 	let anyRadioUp = false;
 	let anyIfaceUp = false;
+	let hasIfaceReport = false;
 
 	const dev2 = cfg.dev2 || 'radio0';
 	const dev5 = cfg.dev5 || 'radio1';
 	const dev6 = cfg.dev6;
-	const relevantRadios = [dev2, dev5, dev6].filter(Boolean);
+	const targetedRadios = [];
+	const hasBandHints = !!(cfg.has2g || cfg.has5g || cfg.has6g || cfg.sec2 || cfg.sec5 || cfg.sec6 || cfg.ssid2 || cfg.ssid5 || cfg.ssid6);
+	if (hasBandHints) {
+		if ((cfg.has2g || cfg.sec2 || cfg.ssid2) && cfg.disabled2 !== '1' && dev2) targetedRadios.push(dev2);
+		if ((cfg.has5g || cfg.sec5 || cfg.ssid5) && cfg.disabled5 !== '1' && dev5) targetedRadios.push(dev5);
+		if ((cfg.has6g || cfg.sec6 || cfg.ssid6) && cfg.disabled6 !== '1' && dev6) targetedRadios.push(dev6);
+	}
+	const rawRadios = targetedRadios.length ? targetedRadios : [dev2, dev5, dev6].filter(Boolean);
+	const relevantRadios = [];
+	rawRadios.forEach(function(rName) {
+		if (rName && relevantRadios.indexOf(rName) < 0) relevantRadios.push(rName);
+	});
+	const isMainCfg = (cfg.kind === 'main' || cfg.id === 'main');
+	const isGuestCfg = (cfg.kind === 'guest' || cfg.id === 'guest');
 
 	relevantRadios.forEach(function(rName) {
 		const rStat = wirelessStatus[rName];
 		if (rStat) {
 			if (rStat.retry_setup_failed) driverFailed = true;
 			if (rStat.up) anyRadioUp = true;
+			if (Array.isArray(rStat.interfaces)) hasIfaceReport = true;
 			const ifaces = rStat.interfaces || [];
 			ifaces.forEach(function(ifc) {
+				if (!ifc) return;
+				const m = String((ifc.config && ifc.config.mode) || 'ap').toLowerCase();
+				if (m === 'mesh' || m === 'sta' || m === 'monitor' || m === 'adhoc') return;
 				const sec = ifc.section;
-				const matchSec = sec && (sec === cfg.sec2 || sec === cfg.sec5 || sec === cfg.id || sec === ('default_' + rName) || sec === ('guest_' + rName));
-				const matchSsid = ifc.config && (ifc.config.ssid === cfg.ssid || ifc.config.ssid === cfg.ssid2 || ifc.config.ssid === cfg.ssid5);
+				const matchSec = !!(sec && (
+					(cfg.sec2 && sec === cfg.sec2) ||
+					(cfg.sec5 && sec === cfg.sec5) ||
+					(cfg.sec6 && sec === cfg.sec6) ||
+					(cfg.id && sec === cfg.id) ||
+					(isMainCfg && sec === ('default_' + rName)) ||
+					(isGuestCfg && sec === ('guest_' + rName))
+				));
+				const ifSsid = ifc.config && ifc.config.ssid;
+				const matchSsid = !!(ifSsid && (
+					(cfg.ssid && ifSsid === cfg.ssid) ||
+					(cfg.ssid2 && ifSsid === cfg.ssid2) ||
+					(cfg.ssid5 && ifSsid === cfg.ssid5) ||
+					(cfg.ssid6 && ifSsid === cfg.ssid6)
+				));
 				if ((matchSec || matchSsid) && ifc.ifname) anyIfaceUp = true;
 			});
 		}
@@ -978,11 +1261,20 @@ function getWifiRuntimeState(cfg, wirelessConfig, wirelessStatus) {
 		};
 	}
 
-	if (anyIfaceUp || (anyRadioUp && !driverFailed)) {
+	if (anyIfaceUp || (anyRadioUp && !hasIfaceReport && !driverFailed)) {
 		return {
 			state: 'active',
 			label: _t('ATIVA'),
 			pillClass: 'online',
+			checked: true
+		};
+	}
+
+	if (anyRadioUp && hasIfaceReport) {
+		return {
+			state: 'stopped',
+			label: _t('PARADA'),
+			pillClass: 'standby',
 			checked: true
 		};
 	}
@@ -1002,27 +1294,33 @@ function wifiBand(radioName, radio) {
 	return '';
 }
 function wifiTopology(status, wirelessUci) {
-	const topo={ mainIfnames:[], guestIfnames:[], ifaceMeta:{}, survey2:'phy0-ap0', survey5:'phy1-ap0', scan2:'phy0-ap0', scan5:'phy1-ap0', dynamic:false };
+	const topo={ mainIfnames:[], guestIfnames:[], ifaceMeta:{}, survey2:'phy0-ap0', survey5:'phy1-ap0', survey6:'', scan2:'phy0-ap0', scan5:'phy1-ap0', scan6:'', dynamic:false };
 	const uciMeta = {};
 	let hasWirelessUci = false;
 	let hasGuestUci = false, guestHas2g = false, guestHas5g = false;
+	let dev6gUci = '', uciIf6 = '';
 	if (wirelessUci) {
 		try {
 			const wUciVals = values(wirelessUci);
 			hasWirelessUci = Object.keys(wUciVals).length > 0;
 			const w = wifiConfig(wirelessUci);
+			if (w.has6g && w.dev6g) dev6gUci = w.dev6g;
 			if (w.r2g && w.r2g.ssid) uciMeta['2g_main'] = w.r2g.ssid;
 			if (w.r5g && w.r5g.ssid) uciMeta['5g_main'] = w.r5g.ssid;
+			if (w.r6g && w.r6g.ssid) uciMeta['6g_main'] = w.r6g.ssid;
 			if (w.main && w.main.ssid2) uciMeta['2g_main'] = w.main.ssid2;
 			if (w.main && w.main.ssid5) uciMeta['5g_main'] = w.main.ssid5;
+			if (w.main && w.main.ssid6) uciMeta['6g_main'] = w.main.ssid6;
 			if (w.guest && w.guest.ssid) uciMeta['guest'] = w.guest.ssid;
 
 			Object.keys(wUciVals).forEach(function(k) {
 				const ifc = wUciVals[k];
 				if (!ifc || ifc['.type'] !== 'wifi-iface') return;
+				const ifMode = String(ifc.mode || 'ap').toLowerCase();
+				if (ifMode === 'mesh' || ifMode === 'sta' || ifMode === 'monitor' || ifMode === 'adhoc') return;
 				const nets = Array.isArray(ifc.network) ? ifc.network : String(ifc.network || '').split(/\s+/).filter(Boolean);
 				const isG = (nets.indexOf('guest') >= 0);
-				if (isG && String(ifc.disabled || '0') !== '1' && ifc.mode === 'ap') {
+				if (isG && String(ifc.disabled || '0') !== '1' && ifMode === 'ap') {
 					hasGuestUci = true;
 					const devSec = (ifc.device && wUciVals[ifc.device]) || {};
 					const b = String(devSec.band || '').toLowerCase();
@@ -1033,18 +1331,20 @@ function wifiTopology(status, wirelessUci) {
 				if (ifn && typeof ifn === 'string') {
 					if (isG && topo.guestIfnames.indexOf(ifn) < 0) topo.guestIfnames.push(ifn);
 					else if (!isG && topo.mainIfnames.indexOf(ifn) < 0) topo.mainIfnames.push(ifn);
+					if (!isG && dev6gUci && ifc.device === dev6gUci && !uciIf6) uciIf6 = ifn;
 				}
 			});
 		} catch(e) {}
 	}
 	Object.keys(status||{}).forEach(function(radioName) {
-		const radio=status[radioName]||{}, band=wifiBand(radioName, radio), ifaces=radio.interfaces||[];
+		const radio=status[radioName]||{}, band=(dev6gUci && radioName === dev6gUci) ? '6g' : wifiBand(radioName, radio), ifaces=radio.interfaces||[];
 		const bandLabel = (band === '5g' ? '5 GHz' : (band === '6g' ? '6 GHz' : '2,4 GHz'));
 		let firstAp='';
 		ifaces.forEach(function(iface) {
 			if (!iface) return;
 			const ifname=iface.ifname, cfg=iface.config||{}, networks=Array.isArray(cfg.network)?cfg.network:[cfg.network].filter(Boolean);
-			if (!ifname) return;
+			const ifMode = String(cfg.mode || 'ap').toLowerCase();
+			if (!ifname || ifMode === 'mesh' || ifMode === 'sta' || ifMode === 'monitor' || ifMode === 'adhoc') return;
 			if (!firstAp) firstAp=ifname;
 			const isGuest = (networks.indexOf('guest') >= 0);
 			if (isGuest) {
@@ -1052,7 +1352,7 @@ function wifiTopology(status, wirelessUci) {
 			} else if (networks.indexOf('lan') >= 0 || networks.length === 0) {
 				if (topo.mainIfnames.indexOf(ifname) < 0) topo.mainIfnames.push(ifname);
 			}
-			const fallbackSsid = isGuest ? (uciMeta['guest'] || '') : (band === '5g' ? (uciMeta['5g_main'] || '') : (uciMeta['2g_main'] || ''));
+			const fallbackSsid = isGuest ? (uciMeta['guest'] || '') : (band === '6g' ? (uciMeta['6g_main'] || uciMeta['5g_main'] || '') : (band === '5g' ? (uciMeta['5g_main'] || '') : (uciMeta['2g_main'] || '')));
 			topo.ifaceMeta[ifname] = {
 				ifname: ifname,
 				radio: radioName,
@@ -1064,7 +1364,9 @@ function wifiTopology(status, wirelessUci) {
 		});
 		if (firstAp && band === '2g') topo.survey2=topo.scan2=firstAp;
 		if (firstAp && band === '5g') topo.survey5=topo.scan5=firstAp;
+		if (firstAp && band === '6g') topo.survey6=topo.scan6=firstAp;
 	});
+	if (!topo.survey6 && (uciIf6 || dev6gUci)) topo.survey6 = topo.scan6 = (uciIf6 || dev6gUci);
 	topo.dynamic = topo.mainIfnames.length > 0 || topo.guestIfnames.length > 0;
 	if (!topo.mainIfnames.length) {
 		topo.mainIfnames=['wlan0','wlan1','phy0-ap0','phy1-ap0'].filter(function(n) { return topo.guestIfnames.indexOf(n) < 0; });
@@ -1258,6 +1560,38 @@ function trafficMap(report) {
 	});
 	return out;
 }
+function surveyChannelFromMhz(mhz) {
+	mhz = Number(mhz) || 0;
+	if (mhz === 2484) return 14;
+	if (mhz >= 2412 && mhz <= 2472) return Math.round((mhz - 2407) / 5);
+	if (mhz >= 5000 && mhz <= 5900) return Math.round((mhz - 5000) / 5);
+	if (mhz === 5935) return 2;
+	if (mhz >= 5955 && mhz <= 7115) return Math.round((mhz - 5950) / 5);
+	return null;
+}
+function wifi6gPscPool(country) {
+	const cc = String(country || '00').toUpperCase();
+	if (cc === 'US' || cc === 'CA' || cc === 'PR' || cc === 'KR' || cc === 'SA') {
+		return [5, 21, 37, 53, 69, 85, 101, 117, 133, 149, 165, 181, 197, 213];
+	}
+	return [5, 21, 37, 53, 69, 85];
+}
+function surveyExtUtilMap(s) {
+	const out = {};
+	const rows = (s && Array.isArray(s.results)) ? s.results : [];
+	rows.forEach(function(r) {
+		if (!r) return;
+		const ch = r.channel ? Number(r.channel) : surveyChannelFromMhz(r.mhz);
+		const act = Number(r.active_time), busy = Number(r.busy_time);
+		if (!ch || !isFinite(act) || act <= 0 || !isFinite(busy)) return;
+		const tx = (r.tx_time != null && r.tx_time !== '' && isFinite(Number(r.tx_time))) ? Math.max(0, Number(r.tx_time)) : 0;
+		const uExt = Math.min(1, Math.max(0, busy - tx) / Math.max(1, act - tx));
+		const rawN = (r.noise != null && r.noise !== '' && isFinite(Number(r.noise))) ? Number(r.noise) : NaN;
+		const signedN = isFinite(rawN) ? (rawN > 127 ? rawN - 256 : rawN) : NaN;
+		out[ch] = { uExt: uExt, noisePen: isFinite(signedN) ? Math.max(0, signedN + 95) : 0 };
+	});
+	return out;
+}
 function surveyInfo(s, activeMhz) {
 	const rows = (s && s.results) || [];
 	const targetMhz = Number(activeMhz) || 0;
@@ -1279,12 +1613,7 @@ function surveyInfo(s, activeMhz) {
 	const rawNoise = active.noise;
 	const noise = (rawNoise == null || rawNoise === '') ? NaN : Number(rawNoise);
 	const busy = Number(active.busy_time), time = Number(active.active_time), mhz = Number(active.mhz);
-	let channel = null;
-	if (mhz === 2484) channel = 14;
-	else if (mhz >= 2412 && mhz <= 2472) channel = Math.round((mhz - 2407) / 5);
-	else if (mhz >= 5000 && mhz <= 5900) channel = Math.round((mhz - 5000) / 5);
-	else if (mhz === 5935) channel = 2;
-	else if (mhz >= 5955 && mhz <= 7115) channel = Math.round((mhz - 5950) / 5);
+	const channel = surveyChannelFromMhz(mhz);
 	return { noise: isFinite(noise) ? (noise > 127 ? noise - 256 : noise) : NaN, busy: time > 0 ? busy * 100 / time : 0, channel: channel };
 }
 function prefix24(ip) {
@@ -1319,7 +1648,7 @@ function setCookie(name, val, maxAgeSeconds) {
 
 const _arkCardStatesCache = {};
 let _arkUciCardStatesInitialized = false;
-let _saveCardStateTimer = null;
+const _saveCardStateTimers = Object.create(null);
 
 function parseCardStatesString(str) {
 	const res = {};
@@ -1443,18 +1772,20 @@ function saveCardAccordionState(cardId, isExpanded) {
 		setCookie('ark_card_states', serialized, 31536000);
 	} catch(e) {}
 
-	// 3. Router UCI (debounced background RPC)
+	// 3. Router UCI (debounced background RPC per cardId)
 	if (typeof fs !== 'undefined' && typeof fs.exec === 'function') {
-		if (_saveCardStateTimer && typeof window !== 'undefined') {
-			window.clearTimeout(_saveCardStateTimer);
+		if (_saveCardStateTimers[cardId] && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+			window.clearTimeout(_saveCardStateTimers[cardId]);
+			delete _saveCardStateTimers[cardId];
 		}
 		const saveTask = function() {
+			delete _saveCardStateTimers[cardId];
 			try {
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['card-state-save', cardId, val ? '1' : '0']).catch(function() {});
 			} catch(e) {}
 		};
 		if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
-			_saveCardStateTimer = window.setTimeout(saveTask, 300);
+			_saveCardStateTimers[cardId] = window.setTimeout(saveTask, 300);
 		} else {
 			saveTask();
 		}
@@ -1568,26 +1899,46 @@ function setupCardAccordion(options) {
 function withButtonFeedback(button, actionFn, options) {
 	if (!button || button.disabled) return Promise.resolve();
 	options = options || {};
-	const origHtml = button.innerHTML;
-	const loadingText = options.loadingText ? _t(options.loadingText) : (button.textContent.trim() + '…');
-	const successText = options.successText ? _t(options.successText) : '✓ ' + _t(options.doneText || 'Concluído');
+	const origNodes = Array.prototype.slice.call(button.childNodes || []).map(function(n) {
+		return (n && typeof n.cloneNode === 'function') ? n.cloneNode(true) : n;
+	});
+	const origText = (button.textContent || '').trim();
+	const loadingText = options.loadingText ? _t(options.loadingText) : (origText + '…');
+	const successText = options.successText ? _t(options.successText) : ('✓ ' + _t(options.doneText || 'Concluído'));
+	const restoreOrig = function() {
+		button.textContent = '';
+		if (origNodes.length > 0 && typeof button.appendChild === 'function') {
+			origNodes.forEach(function(n) {
+				button.appendChild((n && typeof n.cloneNode === 'function') ? n.cloneNode(true) : n);
+			});
+		} else {
+			button.textContent = origText;
+		}
+	};
 
 	button.disabled = true;
 	button.classList.add('is-busy');
-	button.innerHTML = '<span class="ex-spinner-inline"></span> ' + loadingText;
+	button.textContent = '';
+	const spinner = (typeof E === 'function') ? E('span', { class: 'ex-spinner-inline' }) : (typeof document !== 'undefined' && typeof document.createElement === 'function' ? (function(){ const s = document.createElement('span'); s.className = 'ex-spinner-inline'; return s; })() : null);
+	if (spinner && typeof button.appendChild === 'function') {
+		button.appendChild(spinner);
+		button.appendChild(document.createTextNode(' ' + loadingText));
+	} else {
+		button.textContent = loadingText;
+	}
 
 	return Promise.resolve()
 		.then(function() { return actionFn(); })
 		.then(function(res) {
 			button.classList.remove('is-busy');
 			button.classList.add('is-success');
-			button.innerHTML = successText;
+			button.textContent = successText;
 			if (options.successToast) {
 				ui.addNotification(null, E('p', {}, [_t(options.successToast)]), 'info');
 			}
 			window.setTimeout(function() {
 				button.classList.remove('is-success');
-				button.innerHTML = origHtml;
+				restoreOrig();
 				button.disabled = false;
 				if (typeof options.onSuccess === 'function') options.onSuccess(res);
 			}, options.resetDelay || 1500);
@@ -1596,12 +1947,12 @@ function withButtonFeedback(button, actionFn, options) {
 		.catch(function(err) {
 			button.classList.remove('is-busy');
 			button.classList.add('is-error');
-			button.innerHTML = '❌ ' + _t(options.errorText || 'Erro');
+			button.textContent = '❌ ' + _t(options.errorText || 'Erro');
 			const msg = (err && (err.message || err.stderr)) ? _t(err.message || err.stderr) : _t('Falha ao executar operação');
 			ui.addNotification(null, E('p', {}, [msg]), 'danger');
 			window.setTimeout(function() {
 				button.classList.remove('is-error');
-				button.innerHTML = origHtml;
+				restoreOrig();
 				button.disabled = false;
 				if (typeof options.onError === 'function') options.onError(err);
 			}, 2500);

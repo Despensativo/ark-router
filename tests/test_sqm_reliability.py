@@ -225,6 +225,8 @@ handle_sqm sqm-toggle 0
         self.sb.run_sh("uci -q delete network.wan2 || true")
         self.sb.uci_set('network.wan.proto=pppoe')
         self.sb.uci_set('network.wan.device=eth1.100')
+        self.sb.uci_set('sqm.wan1.download=500000')
+        self.sb.uci_set('sqm.wan1.upload=250000')
         self.sb.uci_set('sqm.wan2=queue')
         self.sb.uci_set('sqm.wan2.interface=wan2')
         self.sb.uci_set('sqm.wan2.enabled=1')
@@ -240,6 +242,8 @@ handle_sqm sqm-toggle 0
 
     def test_sqm_toggle_disables_stale_wan2_and_syncs_feature_state(self):
         self.sb.run_sh("uci -q delete network.wan2 || true")
+        self.sb.uci_set('sqm.wan1.download=500000')
+        self.sb.uci_set('sqm.wan1.upload=250000')
         self.sb.uci_set('sqm.wan2=queue')
         self.sb.uci_set('sqm.wan2.interface=wan2')
         self.sb.uci_set('sqm.wan2.enabled=1')
@@ -263,6 +267,8 @@ handle_sqm sqm-toggle 0
         self.sb.uci_set('firewall.@defaults[0].flow_offloading=1')
         self.sb.uci_set('firewall.@defaults[0].flow_offloading_hw=1')
         self.sb.uci_set('sqm.wan1.enabled=0')
+        self.sb.uci_set('sqm.wan1.download=500000')
+        self.sb.uci_set('sqm.wan1.upload=250000')
         cache_file = Path(self.sb.temp_dir) / 'tmp' / 'ark-features.cache'
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         cache_file.write_text('{"features":{"sqm":{"active":false}}}')
@@ -321,6 +327,91 @@ handle_sqm sqm-toggle 0
         r_save = self.sb.run_control('sqm-save', 'wan1_enabled=1', 'wan1_download=500000', 'wan1_upload=250000')
         self.assertEqual(r_save.returncode, 0, r_save.stderr)
         self.assertIsNone(self.sb.uci_get('sqm.wan2'))
+
+    def test_ingress_besteffort_skips_redundant_tin_filters_and_cleans_stale(self):
+        root = Path(self.sb.temp_dir)
+        for iface in ('pppoe-wan', 'ifb4pppoe-wan'):
+            (root / f'sys/class/net/{iface}/queues/rx-0').mkdir(parents=True, exist_ok=True)
+        for mod in ('act_pedit', 'act_csum', 'act_ctinfo'):
+            (root / f'sys/module/{mod}').mkdir(parents=True, exist_ok=True)
+        cpuinfo = root / 'proc/cpuinfo'
+        cpuinfo.parent.mkdir(parents=True, exist_ok=True)
+        cpuinfo.write_text(''.join(f'processor\t: {i}\n' for i in range(4)))
+
+        tc_log = root / 'tc_calls.log'
+        tc_qdisc_ifb = root / 'tc_qdisc_ifb.txt'
+        tc_qdisc_wan = root / 'tc_qdisc_wan.txt'
+        tc_filter_wan = root / 'tc_filter_wan.txt'
+        tc_bin = Path(self.sb.bin_dir) / 'tc'
+        tc_bin.write_text(
+            '#!/bin/sh\n'
+            'printf "%s\\n" "$*" >> "$TC_CALLS_LOG"\n'
+            'case "$*" in\n'
+            '  "qdisc show dev ifb4pppoe-wan"*) cat "$TC_QDISC_IFB" 2>/dev/null || true ;; \n'
+            '  "qdisc show dev pppoe-wan"*) cat "$TC_QDISC_WAN" 2>/dev/null || true ;; \n'
+            '  "filter show dev pppoe-wan parent ffff:"*) cat "$TC_FILTER_WAN" 2>/dev/null || true ;; \n'
+            'esac\n'
+            'exit 0\n'
+        )
+        tc_bin.chmod(0o755)
+
+        self.sb.uci_set('sqm.wan1=queue')
+        self.sb.uci_set('sqm.wan1.enabled=1')
+        self.sb.uci_set('sqm.wan1.interface=pppoe-wan')
+        self.sb.uci_set('sqm.wan1.download=500000')
+
+        # Caso 1: CAKE besteffort wash (>330M ARM64) com filtros pref 1..9 antigos e sem mirred ainda ->
+        # deve limpar pref 1..9, instalar mirred pref 10, e pular skbedit/pedit/csum/ctinfo.
+        tc_qdisc_ifb.write_text('qdisc cake 8001: root refcnt 5 bandwidth 500Mbit besteffort flows nonat wash\n')
+        tc_qdisc_wan.write_text('qdisc ingress ffff: parent ffff:fff1 ----------------\n')
+        tc_filter_wan.write_text(
+            'filter parent ffff: protocol ip pref 1 u32\n'
+            '  action order 1: pedit action offset 0\n'
+            'filter parent ffff: protocol all pref 4 u32\n'
+            '  action order 1: ctinfo dscp 0xfc000000 0x01000000\n'
+        )
+        tc_log.write_text('')
+        env_prefix = (
+            f'ARK_SQM_TEST_TC=1 ARK_TEST_ARCH=aarch64 '
+            f'TC_CALLS_LOG={shlex.quote(str(tc_log))} '
+            f'TC_QDISC_IFB={shlex.quote(str(tc_qdisc_ifb))} '
+            f'TC_QDISC_WAN={shlex.quote(str(tc_qdisc_wan))} '
+            f'TC_FILTER_WAN={shlex.quote(str(tc_filter_wan))}; '
+            'export ARK_SQM_TEST_TC ARK_TEST_ARCH TC_CALLS_LOG TC_QDISC_IFB TC_QDISC_WAN TC_FILTER_WAN; '
+        )
+        r1 = self.sb.run_sh(env_prefix + '. "$ARK_LIB_DIR/modules/sqm.sh"; ark_apply_ingress_voice_tin_filters pppoe-wan')
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        calls1 = tc_log.read_text()
+        self.assertNotIn('skbedit', calls1)
+        self.assertNotIn('pedit', calls1)
+        self.assertNotIn('ctinfo', calls1)
+        self.assertIn('filter del dev pppoe-wan parent ffff: pref 1', calls1)
+        self.assertIn('mirred egress redirect dev ifb4pppoe-wan', calls1)
+
+        # Caso 2: besteffort explicito em iqdisc_opts abaixo de 330M -> tambem pula filtros sem wash no dump via UCI
+        self.sb.uci_set('sqm.wan1.download=150000')
+        self.sb.uci_set('sqm.wan1.iqdisc_opts=besteffort dual-dsthost')
+        tc_qdisc_ifb.write_text('qdisc cake 8001: root refcnt 5 bandwidth 150Mbit besteffort dual-dsthost nowash\n')
+        tc_filter_wan.write_text('filter parent ffff: protocol all pref 10 u32 (Egress Redirect to device ifb4pppoe-wan)\n')
+        tc_log.write_text('')
+        r2 = self.sb.run_sh(env_prefix + '. "$ARK_LIB_DIR/modules/sqm.sh"; ark_apply_ingress_voice_tin_filters pppoe-wan')
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        calls2 = tc_log.read_text()
+        self.assertNotIn('filter add', calls2)
+
+        # Caso 3: modo diffserv4 (cake_ingress_mode=full) deve instalar filtros ctinfo/skbedit normalmente
+        self.sb.uci_set('sqm.wan1.download=800000')
+        self.sb.uci_set('sqm.wan1.iqdisc_opts=diffserv4 dual-dsthost')
+        self.sb.uci_set('sqm.wan1.cake_ingress_mode=full')
+        tc_qdisc_ifb.write_text('qdisc cake 8001: root refcnt 5 bandwidth 800Mbit diffserv4 dual-dsthost nat nowash\n')
+        tc_filter_wan.write_text('')
+        tc_log.write_text('')
+        r3 = self.sb.run_sh(env_prefix + '. "$ARK_LIB_DIR/modules/sqm.sh"; ark_apply_ingress_voice_tin_filters pppoe-wan')
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        calls3 = tc_log.read_text()
+        self.assertIn('ctinfo', calls3)
+        self.assertIn('skbedit priority 8001:2', calls3)
+        self.assertIn('mirred egress redirect dev ifb4pppoe-wan', calls3)
 
 
 class HfscInstallation(unittest.TestCase):
@@ -861,7 +952,7 @@ printf 'B:%s\n' "$(ark_qdisc_opt_swap 'besteffort flows wash split-gso rtt 20ms 
         r_norm = self.sb.run_sh('ARK_TEST_ARCH=aarch64; export ARK_TEST_ARCH; . "$ARK_LIB_DIR/modules/sqm.sh"; ensure_sqm_section wan1 pppoe-wan')
         self.assertEqual(r_norm.returncode, 0, r_norm.stderr)
         iq_out = self.sb.uci_get('sqm.wan1.iqdisc_opts')
-        self.assertEqual(iq_out, 'besteffort flows wash split-gso rtt 20ms memlimit 4M nonat')
+        self.assertEqual(iq_out, 'besteffort flows wash no-split-gso rtt 100ms memlimit 4M nonat ingress')
 
     def test_wan_sqm_bidirectional_plan_sync_and_margin(self):
         # 1) wan-save com plano 800/800 auto -> SQM recebe 720/744, overhead 34 PPPoE e hybrid_ft ativo (>400M no W6x)
@@ -889,7 +980,7 @@ printf 'B:%s\n' "$(ark_qdisc_opt_swap 'besteffort flows wash split-gso rtt 20ms 
         self.assertEqual(self.sb.uci_get('sqm.wan1.download'), '720000')
         self.assertEqual(self.sb.uci_get('sqm.wan1.upload'), '744000')
         self.assertEqual(self.sb.uci_get('sqm.wan1.ark_margin_mode'), 'auto')
-        self.assertEqual(self.sb.uci_get('sqm.wan1.overhead'), '34')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.overhead'), '44')
         self.assertTrue(os.path.isfile(os.path.join(self.sb.temp_dir, 'tmp', 'ark-hybrid-offload.nft')))
 
         # 2) Reduzindo plano para 300/300 -> SQM vai para 270/279 (<= 400M) e Auto-Gate desativa hybrid_ft

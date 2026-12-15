@@ -389,6 +389,43 @@ class QosResources(unittest.TestCase):
             'full',
         )
 
+    def test_mtk_soc_eth_rss_rx1_unlocks_egress_cake_mq(self):
+        (self.root / 'sys/module/sch_cake_mq').mkdir(parents=True)
+        (self.root / 'proc/cpuinfo').write_text(''.join(f'processor\t: {i}\n' for i in range(4)))
+        self.sb.uci_set('sqm.wan1.enabled=1')
+        self.sb.uci_set('sqm.wan1.interface=eth1')
+        self.sb.uci_set('sqm.wan1.download=500000')
+        self.sb.uci_set('sqm.wan1.upload=500000')
+
+        for q in range(4):
+            (self.root / f'sys/class/net/eth1/queues/tx-{q}').mkdir(parents=True, exist_ok=True)
+        (self.root / 'sys/class/net/eth1/queues/rx-0').mkdir(parents=True, exist_ok=True)
+        drv_parent = self.root / 'sys/class/net/eth1/device'
+        drv_parent.mkdir(parents=True, exist_ok=True)
+        (drv_parent / 'driver').symlink_to('/sys/bus/platform/drivers/mtk_soc_eth')
+
+        # Sem rx-1 (QDMA single-RX padrao): egress cake_mq bloqueado (AL-ARK-024), 2 unidades
+        self.assertEqual(self.call('ark_qos_egress_mq_eligible eth1 wan1 && echo yes || echo no'), 'no')
+        self.assertEqual(self.call('ark_qos_shaper_units'), '2')
+
+        # Com rx-1 real no kernel (RSS habilitado no driver): egress cake_mq liberado, 5 unidades
+        (self.root / 'sys/class/net/eth1/queues/rx-1').mkdir(parents=True, exist_ok=True)
+        self.assertEqual(self.call('ark_qos_egress_mq_eligible eth1 wan1 && echo yes || echo no'), 'yes')
+        self.assertEqual(self.call('ark_qos_shaper_units'), '5')
+
+        # Override explicito ark_egress_mq=0 continua bloqueando mesmo com rx-1
+        self.sb.uci_set('sqm.wan1.ark_egress_mq=0')
+        self.assertEqual(self.call('ark_qos_egress_mq_eligible eth1 wan1 && echo yes || echo no'), 'no')
+        self.assertEqual(self.call('ark_qos_shaper_units'), '2')
+        self.sb.run_sh('uci -q delete sqm.wan1.ark_egress_mq; uci commit sqm')
+
+        # Dispositivos virtuais (ifb4*, pppoe*, VLAN eth1.10) NUNCA recebem egress cake_mq mesmo com rx-1
+        for vdev in ('ifb4eth1', 'ifb4pppoe-wan', 'pppoe-wan', 'eth1.10'):
+            (self.root / f'sys/class/net/{vdev}/queues/tx-0').mkdir(parents=True, exist_ok=True)
+            (self.root / f'sys/class/net/{vdev}/queues/tx-1').mkdir(parents=True, exist_ok=True)
+            (self.root / f'sys/class/net/{vdev}/queues/rx-1').mkdir(parents=True, exist_ok=True)
+            self.assertEqual(self.call(f'ark_qos_egress_mq_eligible "{vdev}" wan1 && echo yes || echo no'), 'no')
+
 
 if __name__ == '__main__':
     unittest.main()

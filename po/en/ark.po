@@ -18534,3 +18534,3222 @@ msgstr "4/4 Clearing caches and reloading web services..."
 
 msgid "No Linux 6.12 com Page Pool e skb->truesize ~4KB, conexões gigabit (>700M) demandam cerca de 30-40 MB de buffer transitório. O memlimit 32M forçava descartes prematuros em rajadas. A calibração progressiva aloca 64M no hardware de 1GB RAM (como o Acer W6x), escalando até 128M/256M em roteadores maiores e 16M-32M em hardwares compactos, garantindo vazão máxima estável e 0ms de fila sem estouro de memória."
 msgstr "On Linux 6.12 with Page Pool and ~4 KB skb->truesize, Gigabit links (>700 Mbps) need ~30–40 MB of transient queue memory. The legacy 32M memlimit caused premature burst drops. Progressive memlimit allocates 64M on 1 GB RAM routers (like Acer W6x), scaling up to 128M/256M on larger systems and 16M–32M on compact hardware for steady peak throughput without OOM risk."
+
+msgid "2/3 • Testando Download (15s pós-burst)…"
+msgstr "2/3 • Testing Download (15s post-burst)…"
+
+msgid "3/3 • Testando Upload (15s pós-burst)…"
+msgstr "3/3 • Testing Upload (15s post-burst)…"
+
+msgid "Aquecendo link (descartando primeiros 5s de burst inicial)…"
+msgstr "Warming up link (discarding initial 5s burst window)…"
+
+msgid "Aquecendo upload (descartando primeiros 5s de burst inicial)…"
+msgstr "Warming up upload (discarding initial 5s burst window)…"
+
+msgid "Medindo taxa sustentada (pós-burst)..."
+msgstr "Measuring sustained throughput (post-burst)..."
+
+msgid "Taxa sustentada (janela 5s–15s) pronta para calibrar o SQM com precisão."
+msgstr "Sustained throughput (5s–15s window) ready for accurate SQM calibration."
+
+msgid "Taxa sustentada pós-burst (janela 5s–15s) calculada sem o pico inicial para calibrar o SQM com precisão."
+msgstr "Post-burst sustained throughput (5s–15s window) measured without the initial burst spike for accurate SQM calibration."
+
+msgid "Teste Completo Finalizado!"
+msgstr "Full Speedtest Complete!"
+
+msgid "Automático (Padrão Seguro)"
+msgstr "Automatic (Safe Default)"
+
+msgid "Fibra Óptica (FTTH / GPON / XGS-PON)"
+msgstr "Optical Fiber (FTTH / GPON / XGS-PON)"
+
+msgid "Cabo Coaxial (DOCSIS — Claro/NET, Xfinity, Vodafone)"
+msgstr "Coaxial Cable (DOCSIS — Xfinity, Vodafone, Claro/NET)"
+
+msgid "VDSL2 / G.fast (PTM)"
+msgstr "VDSL2 / G.fast (PTM)"
+
+msgid "ADSL / ADSL2+ (ATM Antigo)"
+msgstr "ADSL / ADSL2+ (Legacy ATM)"
+
+msgid "Starlink (Satélite LEO)"
+msgstr "Starlink (LEO Satellite)"
+
+msgid "4G / 5G FWA (Modem Celular)"
+msgstr "4G / 5G FWA (Cellular Modem)"
+
+msgid "Rádio Fixo / WISP"
+msgstr "Fixed Wireless / WISP"
+
+msgid "Ethernet Direta / Link Dedicado"
+msgstr "Direct Ethernet / Dedicated Link"
+
+msgid "DS-Lite (IPv4 sobre IPv6)"
+msgstr "DS-Lite (IPv4 over IPv6)"
+
+msgid "MAP-E / MAP-T (Túnel IPv6)"
+msgstr "MAP-E / MAP-T (IPv6 Tunnel)"
+
+msgid "464XLAT (CLAT IPv6)"
+msgstr "464XLAT (IPv6 CLAT)"
+
+msgid "ADSL (PPPoA)"
+msgstr "ADSL (PPPoA)"
+
+msgid "Modem Celular (QMI)"
+msgstr "Cellular Modem (QMI)"
+
+msgid "Modem Celular (MBIM)"
+msgstr "Cellular Modem (MBIM)"
+
+msgid "Modem Celular (NCM)"
+msgstr "Cellular Modem (NCM)"
+
+msgid "Modem Celular (ModemManager)"
+msgstr "Cellular Modem (ModemManager)"
+
+msgid "Modem Celular (WWAN)"
+msgstr "Cellular Modem (WWAN)"
+
+msgid "DHCP Automático (Modem / Cabo / Starlink)"
+msgstr "Automatic DHCP (Modem / Cable / Starlink)"
+
+msgid "PPPoE (Fibra com Usuário e Senha)"
+msgstr "PPPoE (Fiber with Username & Password)"
+
+msgid "Tipo de Internet"
+msgstr "Internet Type"
+
+msgid "Tipo de Internet (Acesso)"
+msgstr "Internet Access Type"
+
+msgid "Tipo de Internet (WAN2)"
+msgstr "Internet Type (WAN2)"
+
+msgid "Protocolo (WAN1)"
+msgstr "Protocol (WAN1)"
+
+msgid "Protocolo (WAN2)"
+msgstr "Protocol (WAN2)"
+
+msgid "Servidor AFTR (peeraddr)"
+msgstr "AFTR Server (peeraddr)"
+
+msgid "Servidor AFTR (WAN2)"
+msgstr "AFTR Server (WAN2)"
+
+msgid "Endereço IPv6 ou hostname AFTR informado pela operadora (opcional se automático via DHCPv6)."
+msgstr "IPv6 address or AFTR hostname provided by your ISP (optional if auto-discovered via DHCPv6)."
+
+msgid "Ex: aftr.operadora.com ou 2001:db8::1"
+msgstr "e.g., aftr.isp.com or 2001:db8::1"
+
+msgid "Opcional se obtido automaticamente via DHCPv6."
+msgstr "Optional if obtained automatically via DHCPv6."
+
+msgid "Interface IPv6 (tunlink)"
+msgstr "IPv6 Interface (tunlink)"
+
+msgid "Interface IPv6 (WAN2)"
+msgstr "IPv6 Interface (WAN2)"
+
+msgid "Interface IPv6 portadora do túnel (padrão: wan6)."
+msgstr "Underlying IPv6 carrier interface for the tunnel (default: wan6)."
+
+msgid "Interface IPv6 portadora do túnel (padrão: wan2_6)."
+msgstr "Underlying IPv6 carrier interface for the tunnel (default: wan2_6)."
+
+msgid "O IP do Modem / ONU da WAN 1 é inválido (ex: 192.168.100.1)."
+msgstr "WAN 1 Modem / ONT IP address is invalid (e.g., 192.168.100.1)."
+
+msgid "O IP do Modem / ONU da WAN 2 é inválido (ex: 192.168.100.1)."
+msgstr "WAN 2 Modem / ONT IP address is invalid (e.g., 192.168.100.1)."
+
+msgid "Opcional: acesso ao modem/ONU em Bridge (ex: 192.168.100.1 em cabo/Starlink)."
+msgstr "Optional: access your bridged modem/ONT web UI (e.g., 192.168.100.1 on cable/Starlink)."
+
+msgid "Opcional: permite abrir o painel do modem/ONU 2 em Bridge (ex: 192.168.100.1)."
+msgstr "Optional: access the bridged WAN 2 modem/ONT web UI (e.g., 192.168.100.1)."
+
+msgid "Opcional: permite abrir o painel web do modem/ONU em Bridge sem trocar cabos."
+msgstr "Optional: reach your bridged modem/ONT web interface without swapping cables."
+
+msgid "Opcional: permite acessar o modem DOCSIS/Starlink em Bridge (ex: 192.168.100.1)."
+msgstr "Optional: reach your bridged DOCSIS/Starlink modem web UI (e.g., 192.168.100.1)."
+
+msgid "ex: 192.168.1.1 ou 192.168.100.1 (opcional)"
+msgstr "e.g., 192.168.1.1 or 192.168.100.1 (optional)"
+
+msgid "ex: 192.168.100.1 (opcional)"
+msgstr "e.g., 192.168.100.1 (optional)"
+
+msgid "ex: 192.168.100.1 ou 192.168.1.1"
+msgstr "e.g., 192.168.100.1 or 192.168.1.1"
+
+msgid "ex: 192.168.100.1 ou 192.168.2.1"
+msgstr "e.g., 192.168.100.1 or 192.168.2.1"
+
+msgid "PPE desativado automaticamente para compatibilidade com túnel"
+msgstr "Hardware PPE automatically disabled for tunnel compatibility"
+
+msgid "Túnel %s (PPE off)"
+msgstr "%s Tunnel (PPE off)"
+
+msgid "SQM automático: %sB / MPU %s • rtt 100ms"
+msgstr "Auto SQM: %sB / MPU %s • rtt 100ms"
+
+msgid "SQM automático: %sB / MPU %s • rtt 150ms • banda variável (4G/5G)"
+msgstr "Auto SQM: %sB / MPU %s • rtt 150ms • variable bandwidth (4G/5G)"
+
+msgid "SQM automático: %sB / MPU %s • rtt 150ms • banda variável (autorate recomendado)"
+msgstr "Auto SQM: %sB / MPU %s • rtt 150ms • variable bandwidth (autorate recommended)"
+
+msgid "SQM automático: ATM %sB (célula 53B) • rtt 100ms"
+msgstr "Auto SQM: ATM %sB (53B cell) • rtt 100ms"
+
+msgid "SQM automático: VDSL2 PTM %sB / MPU %s • rtt 100ms"
+msgstr "Auto SQM: VDSL2 PTM %sB / MPU %s • rtt 100ms"
+
+msgid "Sem overhead (0B)"
+msgstr "No overhead (0B)"
+
+msgid "18B (DOCSIS)"
+msgstr "18B (DOCSIS)"
+
+msgid "30B (VDSL2 PTM)"
+msgstr "30B (VDSL2 PTM)"
+
+msgid "34B (VDSL2 PTM + VLAN)"
+msgstr "34B (VDSL2 PTM + VLAN)"
+
+msgid "38B (Fibra FTTH IPoE)"
+msgstr "38B (FTTH Fiber IPoE)"
+
+msgid "44B (ADSL ATM)"
+msgstr "44B (ADSL ATM)"
+
+msgid "44B (Fibra FTTH PPPoE)"
+msgstr "44B (FTTH Fiber PPPoE)"
+
+msgid "1380 (WireGuard + DS-Lite / 5G)"
+msgstr "1380 (WireGuard + DS-Lite / 5G)"
+
+msgid "1420 (WireGuard)"
+msgstr "1420 (WireGuard)"
+
+msgid "1460 (DS-Lite / MAP-E)"
+msgstr "1460 (DS-Lite / MAP-E)"
+
+msgid "1480 (6in4 / MAP-T / 464XLAT)"
+msgstr "1480 (6in4 / MAP-T / 464XLAT)"
+
+msgid "1492 (PPPoE)"
+msgstr "1492 (PPPoE)"
+
+msgid "1500 (Ethernet / DOCSIS / Starlink)"
+msgstr "1500 (Ethernet / DOCSIS / Starlink)"
+
+msgid "2000 (Mini Jumbo)"
+msgstr "2000 (Mini Jumbo)"
+
+msgid "Fibra FTTH / GPON PPPoE (44 bytes)"
+msgstr "FTTH / GPON Fiber PPPoE (44 bytes)"
+
+msgid "Fibra FTTH IPoE + VLAN (42 bytes)"
+msgstr "FTTH Fiber IPoE + VLAN (42 bytes)"
+
+msgid "Fibra FTTH IPoE / Ethernet Direta (38 bytes)"
+msgstr "FTTH Fiber IPoE / Direct Ethernet (38 bytes)"
+
+msgid "Fibra FTTH PPPoE + VLAN (48 bytes)"
+msgstr "FTTH Fiber PPPoE + VLAN (48 bytes)"
+
+msgid "VDSL2 / G.fast IPoE (PTM 22 bytes)"
+msgstr "VDSL2 / G.fast IPoE (PTM 22 bytes)"
+
+msgid "VDSL2 / G.fast PPPoE (PTM 30 bytes)"
+msgstr "VDSL2 / G.fast PPPoE (PTM 30 bytes)"
+
+msgid "VDSL2 / G.fast PPPoE + VLAN (PTM 34 bytes)"
+msgstr "VDSL2 / G.fast PPPoE + VLAN (PTM 34 bytes)"
+
+msgid "ADSL / ADSL2+ PPPoE (ATM 44 bytes)"
+msgstr "ADSL / ADSL2+ PPPoE (ATM 44 bytes)"
+
+msgid "ADSL IPoE / Bridge (ATM 32 bytes)"
+msgstr "ADSL IPoE / Bridge (ATM 32 bytes)"
+
+msgid "ADSL PPPoA LLC (ATM 14 bytes)"
+msgstr "ADSL PPPoA LLC (ATM 14 bytes)"
+
+msgid "ADSL PPPoA VC-Mux (ATM 10 bytes)"
+msgstr "ADSL PPPoA VC-Mux (ATM 10 bytes)"
+
+msgid "CABO DOCSIS"
+msgstr "DOCSIS CABLE"
+
+msgid "Cabo Coaxial / Modem (DOCSIS / DHCP)"
+msgstr "Coaxial Cable / Modem (DOCSIS / DHCP)"
+
+msgid "Fibra com VLAN da Operadora"
+msgstr "Fiber with ISP VLAN"
+
+msgid "Fibra Óptica Direta (FTTH PPPoE)"
+msgstr "Direct Optical Fiber (FTTH PPPoE)"
+
+msgid "IP Fixo / Ethernet Direta"
+msgstr "Static IP / Direct Ethernet"
+
+msgid "Modo Automático"
+msgstr "Automatic Mode"
+
+msgid "Satélite (Starlink) ou 4G/5G FWA"
+msgstr "Satellite (Starlink) or 4G/5G FWA"
+
+msgid "Para Cabo Coaxial DOCSIS (Claro/NET, Xfinity, Vodafone) ou modem da operadora via DHCP (enquadramento 18B / MPU 64)."
+msgstr "For DOCSIS Coaxial Cable (Xfinity, Vodafone, Claro/NET) or ISP modem via DHCP (18B overhead / MPU 64)."
+
+msgid "Para antenas Starlink, roteadores 4G/5G FWA ou modems celulares com latência dinâmica (18B / rtt 150ms)."
+msgstr "For Starlink dishes, 4G/5G FWA routers, or cellular modems with variable latency (18B / rtt 150ms)."
+
+msgid "Para conexões Ethernet dedicadas ou com endereço IP estático fornecido pela operadora (38B / MPU 84)."
+msgstr "For dedicated Ethernet links or ISP-assigned static IP connections (38B / MPU 84)."
+
+msgid "Para conexões de fibra FTTH/GPON onde o usuário e a senha são autenticados diretamente neste roteador (44B / MPU 84)."
+msgstr "For FTTH/GPON fiber links where your PPPoE username and password are authenticated directly on this router (44B / MPU 84)."
+
+msgid "Ativado automaticamente em links assimétricos (razão ≥ 4–5:1, como DOCSIS/ADSL) e desativado em fibra simétrica."
+msgstr "Enabled automatically on asymmetric links (ratio ≥ 4–5:1, such as DOCSIS/ADSL) and disabled on symmetric fiber."
+
+msgid "Ativar Modo Híbrido SW (ark_hybrid_ft)"
+msgstr "Enable SW Hybrid Mode (ark_hybrid_ft)"
+
+msgid "Compensa cabeçalhos de Cabo DOCSIS (18B), VDSL2 PTM (30–34B), ADSL ATM (44B) ou Fibra FTTH (38–44B) para precisão anti-bufferbloat."
+msgstr "Accounts for framing overhead on DOCSIS Cable (18B), VDSL2 PTM (30–34B), ADSL ATM (44B), or FTTH Fiber (38–44B) for accurate anti-bufferbloat shaping."
+
+msgid "Detalhes Técnicos da Engenharia Modo A+ (memlimit progressivo %s, rtt 100ms / 150ms Starlink, Cobalt AQM & Wi-Fi AQL)"
+msgstr "Mode A+ Engineering Technical Details (progressive memlimit %s, rtt 100ms / 150ms Starlink, Cobalt AQM & Wi-Fi AQL)"
+
+msgid "Informe primeiro a velocidade do seu plano (Download e Upload) para ativar o SQM com segurança."
+msgstr "Enter your internet plan speeds (Download and Upload) first to safely enable SQM."
+
+msgid "Ingress rtt 100ms (padrão seguro) / 150ms (Starlink e 4G/5G):"
+msgstr "Ingress rtt 100ms (safe default) / 150ms (Starlink & 4G/5G):"
+
+msgid "Mantenha a velocidade total de download e zere a latência do upload sem saturar a CPU escolhendo uma ação rápida:"
+msgstr "Keep full download speed and eliminate upload latency without saturating the CPU by choosing a quick action:"
+
+msgid "Modo Híbrido SW (ark_hybrid_ft) ativado com sucesso!"
+msgstr "SW Hybrid Mode (ark_hybrid_ft) enabled successfully!"
+
+msgid "Modo Híbrido SW ativo"
+msgstr "SW Hybrid Mode active"
+
+msgid "Packet Steering Multi-Core ativado (RPS ARK Tune)! Recepção física distribuída entre os núcleos da CPU para máximo throughput Gigabit e menor latência."
+msgstr "Multi-Core Packet Steering enabled (ARK Tune RPS)! Physical receive queues are distributed across CPU cores for maximum Gigabit throughput and lower latency."
+
+msgid "Packet Steering Multi-Core desativado. Filas RPS físicas retornadas à afinidade manual."
+msgstr "Multi-Core Packet Steering disabled. Physical RPS queues restored to manual affinity."
+
+msgid "Parâmetros Avançados do CAKE & Enquadramento (Overhead)"
+msgstr "Advanced CAKE Parameters & Framing Overhead"
+
+msgid "Parâmetros calibrados pelo Modo A+ Waveform (memlimit %s, Cobalt AQM rtt 100ms / 150ms Starlink, ack-filter automático em links assimétricos, preserva ATM/PTM). Desative o Modo A+ acima para ajuste manual livre."
+msgstr "Parameters calibrated by Waveform Mode A+ (memlimit %s, Cobalt AQM rtt 100ms / 150ms Starlink, automatic ack-filter on asymmetric links, ATM/PTM preserved). Disable Mode A+ above for full manual tuning."
+
+msgid "Plano de download acima do teto de CPU do roteador"
+msgstr "Download plan exceeds router CPU shaping ceiling"
+
+msgid "Plano de download acima do teto de CPU do roteador (%s Mbps)"
+msgstr "Download plan exceeds router CPU shaping ceiling (%s Mbps)"
+
+msgid "Quando ativo, aplica as otimizações oficiais ARK (memlimit %s, Cobalt AQM rtt 100ms / 150ms Starlink, Ingress adaptativo por CPU, diffserv4 com ack-filter automático em links assimétricos, preservação de ATM/PTM, WAN DSCP Wash e Wi-Fi AQL)."
+msgstr "When enabled, applies official ARK optimizations (memlimit %s, Cobalt AQM rtt 100ms / 150ms Starlink, CPU-adaptive Ingress, diffserv4 with automatic ack-filter on asymmetric links, ATM/PTM preservation, WAN DSCP Wash, and Wi-Fi AQL)."
+
+msgid "RPS Multi-Core (ARK Tune)"
+msgstr "Multi-Core RPS (ARK Tune)"
+
+msgid "SQM Apenas no Upload"
+msgstr "Upload-Only SQM"
+
+msgid "SQM Apenas no Upload aplicado! Download liberado e upload com latência controlada."
+msgstr "Upload-Only SQM applied! Full download speed unlocked with low-latency upload shaping."
+
+msgid "Usa rtt 100ms com modo ingress como padrão seguro para Fibra FTTH, Cabo DOCSIS e xDSL (evitando descartes prematuros em rotas internacionais), e ajusta automaticamente para rtt 150ms em Starlink e 4G/5G FWA."
+msgstr "Uses rtt 100ms with ingress mode as a safe default for FTTH Fiber, DOCSIS Cable, and xDSL (avoiding premature drops on international routes), and automatically switches to rtt 150ms for Starlink and 4G/5G FWA."
+
+msgid "Defina a velocidade do seu plano antes de ativar o SQM."
+msgstr "Set your internet plan speed before enabling SQM."
+
+msgid "Falha ao medir velocidade de upload"
+msgstr "Failed to measure upload speed"
+
+msgid "A interface nao possui conectividade IPv4 ou IPv6 ativa"
+msgstr "The interface has no active IPv4 or IPv6 connectivity"
+
+msgid "%s (DHCP Desativado)"
+msgstr "%s (DHCP Disabled)"
+
+msgid "%s verificações aprovadas"
+msgstr "%s checks passed"
+
+msgid "34B (Fibra VLAN)"
+msgstr "34B (Fiber VLAN)"
+
+msgid "48B (Fibra PPPoE + VLAN)"
+msgstr "48B (Fiber PPPoE + VLAN)"
+
+msgid "52B (Fibra PPPoE + QinQ)"
+msgstr "52B (Fiber PPPoE + QinQ)"
+
+msgid "A ativação do Speedify ainda está em andamento. Atualize o painel em instantes para confirmar o estado."
+msgstr "Speedify activation is still in progress. Refresh the dashboard in a moment to confirm its status."
+
+msgid "Alterar senha — %s"
+msgstr "Change password — %s"
+
+msgid "Ativo • Potência equilibrada entre 2,4 GHz e 5 GHz para prevenir clientes presos no sinal fraco."
+msgstr "Active • Balanced power between 2.4 GHz and 5 GHz to prevent clients from sticking to weak signals."
+
+msgid "Ativo • Proteção anti-desconexão para tomadas, lâmpadas e câmeras 2,4 GHz."
+msgstr "Active • Anti-disconnect protection for 2.4 GHz smart plugs, bulbs, and cameras."
+
+msgid "Ativo • Transições rápidas com relatórios de vizinhos (802.11k), migração assistida (802.11v) e 802.11r (WPA2)."
+msgstr "Active • Fast transitions with neighbor reports (802.11k), assisted roaming (802.11v), and 802.11r (WPA2)."
+
+msgid "Automático (ISP) — ex: 1.1.1.1"
+msgstr "Automatic (ISP) — e.g., 1.1.1.1"
+
+msgid "Automático (ISP) — ex: 8.8.8.8"
+msgstr "Automatic (ISP) — e.g., 8.8.8.8"
+
+msgid "BONDING REAL conectado com sucesso. Recarregando painel…"
+msgstr "Real Bonding connected successfully. Reloading dashboard…"
+
+msgid "Bloqueia saída direta da LAN pela WAN caso o túnel caia ou o arquivo .conf não inclua rota IPv6 (::/0). Desative se usar Split-Tunnel."
+msgstr "Blocks direct LAN-to-WAN traffic if the tunnel drops or the .conf file lacks an IPv6 route (::/0). Disable if using Split-Tunnel."
+
+msgid "Canal 12 (2467 MHz — Regulatório EU/BR / Sobreposição com 11)"
+msgstr "Channel 12 (2467 MHz — EU/BR Regulatory / Overlaps with 11)"
+
+msgid "Canal 13 (2472 MHz — Regulatório EU/BR / Evite para IoT US)"
+msgstr "Channel 13 (2472 MHz — EU/BR Regulatory / Avoid for US IoT)"
+
+msgid "Conexão interrompida durante o acompanhamento"
+msgstr "Connection interrupted while monitoring progress"
+
+msgid "Conexão interrompida durante o reinício de serviços. Recarregando para verificar o estado real do roteador…"
+msgstr "Connection interrupted while restarting services. Reloading to check the router's actual state…"
+
+msgid "Conexão perdida ao acompanhar a instalação. Recarregue a página para verificar o status."
+msgstr "Connection lost while tracking installation. Reload the page to check its status."
+
+msgid "Conexão perdida durante a atualização. Recarregue a página para verificar a versão instalada."
+msgstr "Connection lost during the update. Reload the page to verify the installed version."
+
+msgid "Configuração concluída (etapa %s/7)"
+msgstr "Configuration complete (step %s/7)"
+
+msgid "Controles de IP fixo (DHCP), SQM, limite de banda, Policy Routing, IPv6, Controle Parental, DNS e DMZ são gerenciados pelo Roteador Principal (Gateway). Aqui você pode personalizar o nome amigável e acionar Wake-on-LAN."
+msgstr "Static IP (DHCP), SQM, bandwidth limit, Policy Routing, IPv6, Parental Control, DNS, and DMZ controls are managed by the Main Router (Gateway). Here you can customize the friendly name and trigger Wake-on-LAN."
+
+msgid "DHCP DESATIVADO"
+msgstr "DHCP DISABLED"
+
+msgid "Daemon Speedify iniciado, mas aguardando pareamento/login na conta Speedify."
+msgstr "Speedify daemon started, awaiting Speedify account pairing/login."
+
+msgid "Defina a velocidade de download ou upload antes de ativar a fila SQM."
+msgstr "Set download or upload speed before enabling the SQM queue."
+
+msgid "Desativado • Rádio 2,4 GHz operando em perfil padrão de desempenho."
+msgstr "Disabled • 2.4 GHz radio operating on standard performance profile."
+
+msgid "Em modo AP / Satélite / HUB o DHCP é gerenciado pelo Roteador Principal."
+msgstr "In AP / Satellite / HUB mode, DHCP is managed by the Main Router."
+
+msgid "Essa ação cria backup, ajusta métricas das WANs já configuradas (WAN1/WAN2/WAN3/WAN4) e garante que elas estejam na zona de firewall WAN. Interfaces WAN adicionais devem ser configuradas previamente no painel de rede."
+msgstr "This action creates a backup, adjusts metrics for already configured WANs (WAN1/WAN2/WAN3/WAN4), and ensures they are in the WAN firewall zone. Additional WAN interfaces must be configured beforehand in the network panel."
+
+msgid "Este recurso não está disponível para instalação neste roteador."
+msgstr "This feature is not available for installation on this router."
+
+msgid "Este roteador Qualcomm utiliza steering nativo em silício (Qualcomm SON); o usteer não deve ser ativado."
+msgstr "This Qualcomm router uses native silicon band steering (Qualcomm SON); usteer should not be enabled."
+
+msgid "Excluir %s"
+msgstr "Delete %s"
+
+msgid "Falha ao alterar coleta de telemetria"
+msgstr "Failed to toggle telemetry collection"
+
+msgid "Falha ao alterar o modo de operação de rede."
+msgstr "Failed to change network operating mode."
+
+msgid "Falha ao apagar o rascunho do Ark - Setup"
+msgstr "Failed to clear Ark - Setup draft"
+
+msgid "Falha ao aplicar configuração de Auto-WAN."
+msgstr "Failed to apply Auto-WAN configuration."
+
+msgid "Falha ao conectar o Speedify. WAN normal restaurada."
+msgstr "Failed to connect Speedify. Standard WAN restored."
+
+msgid "Falha ao consultar antena"
+msgstr "Failed to query dish"
+
+msgid "Falha ao encerrar daemon do Speedify"
+msgstr "Failed to stop Speedify daemon"
+
+msgid "Falha ao iniciar envio de e-mail de teste."
+msgstr "Failed to start sending test email."
+
+msgid "Falha ao iniciar upgrade do motor Wi-Fi"
+msgstr "Failed to start Wi-Fi engine upgrade"
+
+msgid "Falha ao otimizar espaço na Flash"
+msgstr "Failed to optimize Flash space"
+
+msgid "Falha no upload"
+msgstr "Upload failed"
+
+msgid "Gerenciado nativamente pelo motor Qualcomm SON em silício (usteer não é necessário neste hardware)."
+msgstr "Managed natively by the Qualcomm SON silicon engine (usteer is not needed on this hardware)."
+
+msgid "Iniciando BONDING REAL em segundo plano… Aguardando confirmação do túnel."
+msgstr "Starting Real Bonding in the background… Awaiting tunnel confirmation."
+
+msgid "Instale o módulo para ativar controle de filas e prioridades de tráfego. Demais otimizações podem ser salvas normalmente."
+msgstr "Install this module to enable queue management and traffic priorities. Other optimizations can still be saved normally."
+
+msgid "Kernel • %s • Auditoria contínua de subsistemas"
+msgstr "Kernel • %s • Continuous subsystem audit"
+
+msgid "MLO ATIVO"
+msgstr "MLO ACTIVE"
+
+msgid "MODO HUB L2"
+msgstr "L2 HUB MODE"
+
+msgid "MTU manual inválido. Informe um valor entre 1280 e 2000 bytes."
+msgstr "Invalid manual MTU. Enter a value between 1280 and 2000 bytes."
+
+msgid "Modo IPv6 alterado com sucesso."
+msgstr "IPv6 mode changed successfully."
+
+msgid "Nenhuma conta cadastrada e acesso convidado desativado — cadastre um usuário ou habilite Guest."
+msgstr "No accounts registered and guest access disabled — add a user or enable Guest."
+
+msgid "Não foi possível medir o upload desta WAN. Verifique a conexão e tente novamente."
+msgstr "Could not measure upload speed on this WAN. Check the connection and try again."
+
+msgid "Não foi possível verificar o estado do Speedify."
+msgstr "Could not verify Speedify status."
+
+msgid "O AdGuard Home / AdBlock ativo no roteador continua controlando a resolução DNS da LAN."
+msgstr "The active AdGuard Home / AdBlock on the router continues to control LAN DNS resolution."
+
+msgid "O IP deste aparelho não pode ser igual ao Gateway do Roteador Mestre (%s)."
+msgstr "This device's IP cannot be the same as the Main Router Gateway (%s)."
+
+msgid "O arquivo .conf cobre apenas IPv4 (0.0.0.0/0) sem rota IPv6 (::/0) e o Kill-Switch está desligado. Ative o Kill-Switch abaixo para impedir vazamento do IP real via IPv6."
+msgstr "The .conf file only covers IPv4 (0.0.0.0/0) with no IPv6 route (::/0) and Kill-Switch is off. Enable Kill-Switch below to prevent real IP leaks over IPv6."
+
+msgid "O encapsulamento WireGuard reduz o throughput efetivo da WAN; ajuste as velocidades do SQM se notar perda de banda."
+msgstr "WireGuard encapsulation reduces effective WAN throughput; adjust SQM speeds if you notice bandwidth loss."
+
+msgid "O endereço inserido contém caracteres inválidos ou começa com hífen."
+msgstr "The entered address contains invalid characters or starts with a hyphen."
+
+msgid "O gerenciamento de IPv6, SLAAC/DHCPv6 e NDP Relay é exclusivo do Roteador Principal (Gateway) para evitar conflitos de rede."
+msgstr "IPv6, SLAAC/DHCPv6, and NDP Relay management is exclusive to the Main Router (Gateway) to avoid network conflicts."
+
+msgid "O serviço https-dns-proxy não ficou ativo nas portas 5053/5054. DoH mantido desativado para proteger a navegação."
+msgstr "The https-dns-proxy service did not become active on ports 5053/5054. DoH kept disabled to protect browsing."
+
+msgid "O serviço miniupnpd não está instalado neste roteador. Instale UPnP na Central de Recursos para habilitar."
+msgstr "The miniupnpd service is not installed on this router. Install UPnP in the Feature Center to enable it."
+
+msgid "Os valores excedem o teto seguro de RAM para este hardware (máx. Conntrack: %s, máx. Cache DNS: %s)."
+msgstr "Values exceed the safe RAM ceiling for this hardware (max Conntrack: %s, max DNS Cache: %s)."
+
+msgid "Otimizações salvas, mas Flow Offloading permaneceu desligado por conflito com Full Cone NAT."
+msgstr "Optimizations saved, but Flow Offloading remained disabled due to a conflict with Full Cone NAT."
+
+msgid "PONTE L2"
+msgstr "L2 BRIDGE"
+
+msgid "Para evitar colisão de IP com a rede do Mestre, o IP de Resgate será ajustado automaticamente para %s no switch. Se desconectar do mestre e plugar o PC direto nele com IP manual nessa faixa, sempre conseguirá abrir este painel!"
+msgstr "To avoid an IP collision with the Main Router network, the Rescue IP will be automatically set to %s on the switch. If you disconnect from the main router and plug a PC directly into it with a static IP in that subnet, you will always be able to open this dashboard!"
+
+msgid "Parâmetros AmneziaWG foram encontrados na configuração, mas o pacote amneziawg-tools (/usr/bin/awg) não está ativo. O túnel está operando sem ofuscação Anti-DPI."
+msgstr "AmneziaWG parameters were found in the configuration, but the amneziawg-tools package (/usr/bin/awg) is not active. The tunnel is operating without Anti-DPI obfuscation."
+
+msgid "Política de acesso e Kill-Switch da VPN atualizados com sucesso!"
+msgstr "VPN access policy and Kill-Switch updated successfully!"
+
+msgid "Recarregar página"
+msgstr "Reload page"
+
+msgid "Resposta JSON inválida do roteador."
+msgstr "Invalid JSON response from router."
+
+msgid "Resposta inválida ao sincronizar lista branca"
+msgstr "Invalid response while syncing whitelist"
+
+msgid "Resposta inválida ao sincronizar lista negra"
+msgstr "Invalid response while syncing blacklist"
+
+msgid "Roteador revertido para Mestre (DHCP reativado). Reconectando em %s…"
+msgstr "Router reverted to Main (DHCP re-enabled). Reconnecting at %s…"
+
+msgid "Subsistemas saudáveis"
+msgstr "Subsystems healthy"
+
+msgid "Telemetria Starlink incompleta ou antena inacessível"
+msgstr "Incomplete Starlink telemetry or dish unreachable"
+
+msgid "Tempo de concessão DHCP inválido."
+msgstr "Invalid DHCP lease time."
+
+msgid "Túnel Cliente conectado a %s. Tráfego roteado pelo túnel WireGuard."
+msgstr "Client tunnel connected to %s. Traffic routed through the WireGuard tunnel."
+
+msgid "Túnel ativo com handshake recente e Kill-Switch ligado. O tráfego da LAN está protegido contra vazamentos pela WAN."
+msgstr "Tunnel active with recent handshake and Kill-Switch enabled. LAN traffic is protected against WAN leaks."
+
+msgid "Túnel ativo com handshake recente via WireGuard. Ative o Kill-Switch abaixo se quiser bloquear vazamentos em caso de queda ou IPv6."
+msgstr "Tunnel active with recent handshake via WireGuard. Enable Kill-Switch below to block leaks on drop or over IPv6."
+
+msgid "Usa os servidores AdGuard Family (94.140.14.15) para bloquear conteúdo adulto além de anúncios."
+msgstr "Uses AdGuard Family servers (94.140.14.15) to block adult content in addition to ads."
+
+msgid "WPS PBC indisponível neste roteador."
+msgstr "WPS PBC unavailable on this router."
+
+msgid "ZeroTier configurado! Recarregando painel…"
+msgstr "ZeroTier configured! Reloading dashboard…"
+
+msgid "Últimos 7 dias"
+msgstr "Last 7 days"
+
+msgid "ℹ️ DNS do .conf (%s) não sobrescreveu o Bloqueador de Anúncios:"
+msgstr "ℹ️ DNS from .conf (%s) did not override the Ad Blocker:"
+
+msgid "ℹ️ Modo AP / Satélite / HUB (Ponte L2)"
+msgstr "ℹ️ AP / Satellite / HUB Mode (L2 Bridge)"
+
+msgid "ℹ️ SQM/QoS ativo em conjunto com VPN full-tunnel:"
+msgstr "ℹ️ SQM/QoS active alongside full-tunnel VPN:"
+
+msgid "⚙️ Aplicar limites no SQM (%s -10%)"
+msgstr "⚙️ Apply limits to SQM (%s -10%)"
+
+msgid "⚠️ Nenhuma senha de administrador foi detectada no AdGuard Home. Defina uma senha na tela do AdGuard Home para proteger a porta 3000."
+msgstr "⚠️ No administrator password was detected in AdGuard Home. Set a password in the AdGuard Home UI to protect port 3000."
+
+msgid "⚠️ Ofuscação AmneziaWG INATIVA:"
+msgstr "⚠️ AmneziaWG Obfuscation INACTIVE:"
+
+msgid "⚠️ Requer pacote amneziawg-tools (awg)"
+msgstr "⚠️ Requires amneziawg-tools (awg) package"
+
+msgid "⚡ Teto Seguro 128 MB (32.768 conexões)"
+msgstr "⚡ Safe Ceiling 128 MB (32,768 connections)"
+
+msgid "🌐 Dimensionamento de Rede & Conexões (%s)"
+msgstr "🌐 Network & Connections Sizing (%s)"
+
+msgid "🏠 Compacto Seguro (128 MB RAM)"
+msgstr "🏠 Safe Compact (128 MB RAM)"
+
+msgid "👨‍👩‍👧 Controle Parental (AdGuard DNS Família)"
+msgstr "👨‍👩‍👧 Parental Control (AdGuard DNS Family)"
+
+msgid "🛑 Kill-Switch (Bloqueio Anti-Vazamento WAN & IPv6)"
+msgstr "🛑 Kill-Switch (WAN & IPv6 Leak Protection)"
+
+msgid "🛡️ AmneziaWG Detectado"
+msgstr "🛡️ AmneziaWG Detected"
+
+msgid "🛡️ Desativado: Full Cone NAT ativo. Flow Offloading permanece bloqueado para evitar conflito com o mapeamento Full Cone."
+msgstr "🛡️ Disabled: Full Cone NAT active. Flow Offloading remains locked to avoid conflicting with Full Cone mapping."
+
+msgid "🛡️ Indisponível em Modo Ponto de Acesso / HUB"
+msgstr "🛡️ Unavailable in Access Point / HUB Mode"
+
+msgid "🟣 Somente WAN2 (Link Secundário)"
+msgstr "🟣 WAN2 Only (Secondary Link)"
+
+msgid "AVISOS"
+msgstr "WARNINGS"
+
+msgid "Adblock (Local)"
+msgstr "Adblock (Local)"
+
+msgid "CLASSE 128 MB"
+msgstr "128 MB CLASS"
+
+msgid "Conectar Cliente: %s"
+msgstr "Connect Client: %s"
+
+msgid "FALHAS"
+msgstr "FAILURES"
+
+msgid "PARADA"
+msgstr "STOPPED"
+
+msgid "QR Code WireGuard"
+msgstr "WireGuard QR Code"
+
+msgid "QUALCOMM SON NATIVO"
+msgstr "NATIVE QUALCOMM SON"
+
+msgid "Resposta inesperada ao iniciar envio de e-mail de teste."
+msgstr "Unexpected response while starting test email delivery."
+
+msgid "⚖️ Balancear pelas Internets (Multi-WAN)"
+msgstr "⚖️ Load Balance Across Internet Links (Multi-WAN)"
+
+msgid "⚠️ Risco de Vazamento IPv6:"
+msgstr "⚠️ IPv6 Leak Risk:"
+
+msgid "🔵 Somente WAN1 (Link Principal)"
+msgstr "🔵 WAN1 Only (Primary Link)"
+
+msgid "6 GHz: %s redes encontradas, sugestão canal PSC %s."
+msgstr "6 GHz: %s networks found, suggested PSC channel %s."
+
+msgid "Ativo • Potência equilibrada entre 2,4 GHz, 5 GHz e 6 GHz para prevenir clientes presos no sinal fraco."
+msgstr "Active • Balanced power between 2.4 GHz, 5 GHz, and 6 GHz to prevent clients from sticking to weak signals."
+
+msgid "Máxima do Hardware"
+msgstr "Hardware Maximum"
+
+msgid "Abre janela de 180s no Mestre para satélites legados."
+msgstr "Opens a 180s window on the Main Router for legacy satellites."
+
+msgid "Aguardando telemetria dos rádios"
+msgstr "Waiting for radio telemetry"
+
+msgid "Analisando espectro, vizinhos e proteção CHD…"
+msgstr "Analyzing spectrum, neighbors, and CHD protection…"
+
+msgid "Apenas o roteador local detectado."
+msgstr "Only the local router was detected."
+
+msgid "Aplicar Agora"
+msgstr "Apply Now"
+
+msgid "Assimétrica 320+160 MHz"
+msgstr "Asymmetric 320+160 MHz"
+
+msgid "Atua somente com tráfego < 2 Mbps."
+msgstr "Runs only when traffic is < 2 Mbps."
+
+msgid "Canal / Largura"
+msgstr "Channel / Width"
+
+msgid "Conservador (IoT Seguro)"
+msgstr "Conservative (IoT Safe)"
+
+msgid "Coordena canais, potência TX (CHD) e perfil de roaming."
+msgstr "Coordinates channels, TX power (CHD), and roaming profile."
+
+msgid "Denso / Escritório (Airtime)"
+msgstr "Dense / Office (Airtime)"
+
+msgid "Enlace local de referência"
+msgstr "Local reference link"
+
+msgid "Equilibrado (Estático)"
+msgstr "Balanced (Static)"
+
+msgid "Estável"
+msgstr "Stable"
+
+msgid "Expandir / Recolher"
+msgstr "Expand / Collapse"
+
+msgid "Falha ao aplicar plano RRM"
+msgstr "Failed to apply RRM plan"
+
+msgid "Falha ao reconectar cluster"
+msgstr "Failed to reconnect cluster"
+
+msgid "Falha ao salvar RRM"
+msgstr "Failed to save RRM settings"
+
+msgid "Impacto / Proteção"
+msgstr "Impact / Protection"
+
+msgid "Janela Silenciosa"
+msgstr "Quiet Window"
+
+msgid "Janela de reconexão (180s) ativada."
+msgstr "Reconnection window (180s) enabled."
+
+msgid "MULTI-AP ATIVO"
+msgstr "MULTI-AP ACTIVE"
+
+msgid "Mestre"
+msgstr "Main"
+
+msgid "Modo de Canais"
+msgstr "Channel Mode"
+
+msgid "Nenhuma alteração necessária; frota já otimizada."
+msgstr "No changes needed; fleet is already optimized."
+
+msgid "Nó / Banda"
+msgstr "Node / Band"
+
+msgid "OTIMIZAÇÃO DE RÁDIO & FROTA"
+msgstr "RADIO & FLEET OPTIMIZATION"
+
+msgid "Opções Avançadas"
+msgstr "Advanced Options"
+
+msgid "Otimização RRM enviada. Reconectando…"
+msgstr "RRM optimization sent. Reconnecting…"
+
+msgid "Otimização agendada."
+msgstr "Optimization scheduled."
+
+msgid "Otimização aplicada na frota."
+msgstr "Optimization applied across the fleet."
+
+msgid "Papel: %s • Peers online: %s • Janela: %s"
+msgstr "Role: %s • Online peers: %s • Window: %s"
+
+msgid "Perfil de Roaming & Balanceamento"
+msgstr "Roaming & Steering Profile"
+
+msgid "Permitir 5 GHz 160 MHz com DFS (canais 36 / 100)"
+msgstr "Allow 5 GHz 160 MHz with DFS (channels 36 / 100)"
+
+msgid "Plano Antes → Depois por Nó e Banda"
+msgstr "Before → After Plan by Node and Band"
+
+msgid "Política 6 GHz (2 APs)"
+msgstr "6 GHz Policy (2 APs)"
+
+msgid "Potência TX"
+msgstr "TX Power"
+
+msgid "Preferências RRM salvas com sucesso."
+msgstr "RRM preferences saved successfully."
+
+msgid "Proteção CHD"
+msgstr "CHD Protection"
+
+msgid "Reconecta satélites sem refazer o pareamento."
+msgstr "Reconnects satellites without redoing pairing."
+
+msgid "Reinício breve (~15s)"
+msgstr "Brief restart (~15s)"
+
+msgid "Roteadores próximos detectados"
+msgstr "Nearby routers detected"
+
+msgid "Salvar Preferências RRM"
+msgstr "Save RRM Preferences"
+
+msgid "Sem alteração"
+msgstr "No change"
+
+msgid "Simular Otimização / Mapa de RF"
+msgstr "Simulate Optimization / RF Map"
+
+msgid "Simulação indisponível no modo offline ou sem telemetria ativa."
+msgstr "Simulation unavailable in offline mode or without active telemetry."
+
+msgid "Simétrica 160+160 MHz"
+msgstr "Symmetric 160+160 MHz"
+
+msgid "75 (Recomendado)"
+msgstr "75 (Recommended)"
+
+msgid "Alteração aplicada com sucesso."
+msgstr "Change applied successfully."
+
+msgid "Ativar"
+msgstr "Enable"
+
+msgid "Ativo (Standard Power)"
+msgstr "Active (Standard Power)"
+
+msgid "Aviso: SSID em modo sae-mixed detectado; prefira WPA3 puro (sae) para melhor estabilidade."
+msgstr "Warning: SSID in sae-mixed mode detected; prefer pure WPA3 (sae) for better stability."
+
+msgid "BR: Regulatório em implantação (Lower 6 GHz)"
+msgstr "BR: Regulation pending rollout (Lower 6 GHz)"
+
+msgid "Chaves FT-SAE sincronizadas com a frota."
+msgstr "FT-SAE keys synchronized across the fleet."
+
+msgid "Coleta 802.11k Tabela E-4"
+msgstr "802.11k Table E-4 Collection"
+
+msgid "Elegível"
+msgstr "Eligible"
+
+msgid "Faixa permitida: %s MHz"
+msgstr "Allowed range: %s MHz"
+
+msgid "Falha ao atualizar recurso avançado RRM"
+msgstr "Failed to update advanced RRM feature"
+
+msgid "Indisponível neste hardware/driver"
+msgstr "Unavailable on this hardware/driver"
+
+msgid "Indisponível no hardware/wpad"
+msgstr "Unavailable on hardware/wpad"
+
+msgid "Modo offline ou sem suporte ativo para este recurso."
+msgstr "Offline mode or no active support for this feature."
+
+msgid "Número de série"
+msgstr "Serial number"
+
+msgid "Pronto — aguardando afcd/certificação"
+msgstr "Ready — awaiting afcd/certification"
+
+msgid "Recursos Avançados (Opt-In)"
+msgstr "Advanced Features (Opt-In)"
+
+msgid "Recursos experimentais desligados por padrão e protegidos por validação de hardware."
+msgstr "Experimental features disabled by default and guarded by hardware validation."
+
+msgid "Relatórios coletados: %s"
+msgstr "Collected reports: %s"
+
+msgid "Requer rádio Wi-Fi 7 (EHT), suporte [ PUNCT ] e canal em modo auto."
+msgstr "Requires Wi-Fi 7 (EHT) radio, [ PUNCT ] support, and auto channel mode."
+
+msgid "Salvar AFC"
+msgstr "Save AFC"
+
+msgid "Sincronizar Chaves"
+msgstr "Synchronize Keys"
+
+msgid " e PSC %s no 6 GHz?"
+msgstr " and PSC %s on 6 GHz?"
+
+msgid "Equilibrada (17 / 20 / 23 dBm)"
+msgstr "Balanced (17 / 20 / 23 dBm)"
+
+msgid "Equilibrada (17 / 20 dBm)"
+msgstr "Balanced (17 / 20 dBm)"
+
+msgid "Equilibrada (17 dBm)"
+msgstr "Balanced (17 dBm)"
+
+msgid "Baixa / Apartamento (12 / 16 / 18 dBm)"
+msgstr "Low / Apartment (12 / 16 / 18 dBm)"
+
+msgid "Baixa / Apartamento (12 / 16 dBm)"
+msgstr "Low / Apartment (12 / 16 dBm)"
+
+msgid "Baixa / Apartamento (12 dBm)"
+msgstr "Low / Apartment (12 dBm)"
+
+msgid "AUTO LOCAL"
+msgstr "LOCAL AUTO"
+
+msgid "Agendar para %s"
+msgstr "Schedule for %s"
+
+msgid "Auto Coordenado Multi-AP (RRM)"
+msgstr "Multi-AP Coordinated Auto (RRM)"
+
+msgid "Auto Inteligente (Local)"
+msgstr "Smart Auto (Local)"
+
+msgid "Auto-TPC Inteligente"
+msgstr "Smart Auto-TPC"
+
+msgid "Cabeado"
+msgstr "Wired"
+
+msgid "Cliente isolado protegido"
+msgstr "Isolated client protected"
+
+msgid "Código (%ss): %s"
+msgstr "Code (%ss): %s"
+
+msgid "Código de Pareamento (180s)"
+msgstr "Pairing Code (180s)"
+
+msgid "Ganho estimado"
+msgstr "Estimated gain"
+
+msgid "IP do Mestre (opcional)"
+msgstr "Main Router IP (optional)"
+
+msgid "Informe o código de pareamento (180s) gerado no Roteador Mestre."
+msgstr "Enter the pairing code (180s) generated on the Main Router."
+
+msgid "Janela de reconexão (%ss) aberta. Código: %s"
+msgstr "Reconnection window (%ss) opened. Code: %s"
+
+msgid "Proximidade alta"
+msgstr "Close proximity"
+
+msgid "Reconectar Cluster (180s)"
+msgstr "Reconnect Cluster (180s)"
+
+msgid "Residencial Equilibrado"
+msgstr "Balanced Residential"
+
+msgid "Sem queda (CSA)"
+msgstr "Seamless (CSA)"
+
+msgid "Sub-roteador"
+msgstr "Satellite Router"
+
+msgid "Sub-roteador reconectado ao cluster com sucesso."
+msgstr "Satellite router reconnected to the cluster successfully."
+
+msgid "Token ausente. Reconecte sem refazer o Wi-Fi."
+msgstr "Token missing. Reconnect without reconfiguring Wi-Fi."
+
+msgid "Token do Cluster"
+msgstr "Cluster Token"
+
+msgid "Topologia da Frota"
+msgstr "Fleet Topology"
+
+msgid "AFC 6 GHz (Standard Power)"
+msgstr "6 GHz AFC (Standard Power)"
+
+msgid "Aguardando daemon afcd ativo e certificação Standard Power."
+msgstr "Waiting for active afcd daemon and Standard Power certification."
+
+msgid "Altura (m)"
+msgstr "Height (m)"
+
+msgid "Anatel (BR): AFC Standard Power em implantação regulatória (opera em LPI)."
+msgstr "Anatel (BR): AFC Standard Power pending regulatory rollout (operating in LPI)."
+
+msgid "Barramento ubus indisponível no sistema."
+msgstr "System ubus bus is unavailable."
+
+msgid "Coleta passiva e Beacon Table via ubus pronta sem impacto em clientes IoT."
+msgstr "Passive and Beacon Table collection via ubus ready with zero impact on IoT clients."
+
+msgid "Configuração Wi-Fi aplicada. Reconectando ao roteador…"
+msgstr "Wi-Fi configuration applied. Reconnecting to router…"
+
+msgid "Desativado no perfil Conservador (IoT Seguro); selecione Residencial ou Denso."
+msgstr "Disabled in Conservative (IoT Safe) profile; select Residential or Dense."
+
+msgid "Driver Wi-Fi incompatível com FT-SAE centralizado."
+msgstr "Wi-Fi driver incompatible with centralized FT-SAE."
+
+msgid "Driver ou rádio sem suporte a Preamble Puncturing ([ PUNCT ])."
+msgstr "Driver or radio lacks Preamble Puncturing ([ PUNCT ]) support."
+
+msgid "FT-SAE Centralizado (WPA3 + 802.11r)"
+msgstr "Centralized FT-SAE (WPA3 + 802.11r)"
+
+msgid "Fallback LPI"
+msgstr "LPI Fallback"
+
+msgid "Fallback automático para LPI: rádio 6 GHz sem canal autorizado pelo AFC."
+msgstr "Automatic fallback to LPI: 6 GHz radio has no AFC-authorized channel."
+
+msgid "Fallback automático para LPI: socket do daemon afcd indisponível."
+msgstr "Automatic fallback to LPI: afcd daemon socket is unavailable."
+
+msgid "Gerenciado pelo driver proprietário QSDK (fora do controle UCI/afcd)."
+msgstr "Managed by proprietary QSDK driver (outside UCI/afcd control)."
+
+msgid "Hardware e daemon afcd prontos para ativação Standard Power."
+msgstr "Hardware and afcd daemon ready for Standard Power activation."
+
+msgid "Incompatível com MLO ativo na mesma interface WPA3."
+msgstr "Incompatible with active MLO on the same WPA3 interface."
+
+msgid "Indisponível em firmware QSDK/Qualcomm proprietário."
+msgstr "Unavailable on proprietary QSDK/Qualcomm firmware."
+
+msgid "Interpretador ucode ausente no sistema."
+msgstr "System ucode interpreter is missing."
+
+msgid "Latitude"
+msgstr "Latitude"
+
+msgid "Limiar ACS"
+msgstr "ACS Threshold"
+
+msgid "Longitude"
+msgstr "Longitude"
+
+msgid "Nenhum SSID WPA3 (SAE) ativo elegível encontrado."
+msgstr "No eligible active WPA3 (SAE) SSID found."
+
+msgid "Nenhum rádio 5 GHz ou 6 GHz ativo encontrado."
+msgstr "No active 5 GHz or 6 GHz radio found."
+
+msgid "Nenhum rádio 6 GHz detectado neste equipamento."
+msgstr "No 6 GHz radio detected on this device."
+
+msgid "Nenhum rádio Wi-Fi 7 (EHT) detectado neste equipamento."
+msgstr "No Wi-Fi 7 (EHT) radio detected on this device."
+
+msgid "O hostapd atual não expõe rrm_beacon_req via ubus (requer wpad completo)."
+msgstr "Current hostapd does not expose rrm_beacon_req via ubus (requires full wpad)."
+
+msgid "O wpad instalado não foi compilado com suporte a AFC (CONFIG_AFC)."
+msgstr "Installed wpad was not compiled with AFC support (CONFIG_AFC)."
+
+msgid "O wpad/hostapd atual não possui suporte Wi-Fi 7 (802.11be / Puncturing)."
+msgstr "Current wpad/hostapd lacks Wi-Fi 7 (802.11be / Puncturing) support."
+
+msgid "Operando em Standard Power 6 GHz com supervisão de watchdog LPI."
+msgstr "Operating in 6 GHz Standard Power with LPI watchdog supervision."
+
+msgid "Operando em modo seguro LPI após fallback do watchdog AFC."
+msgstr "Operating in safe LPI mode after AFC watchdog fallback."
+
+msgid "Operação Standard Power (AFC) não permitida pela regulação deste país."
+msgstr "Standard Power (AFC) operation is not permitted by this country's regulations."
+
+msgid "País atual restrito ao modo LPI (Low Power Indoor) em 6 GHz."
+msgstr "Current country is restricted to LPI (Low Power Indoor) mode on 6 GHz."
+
+msgid "Peers capazes: %s/%s"
+msgstr "Capable peers: %s/%s"
+
+msgid "Preamble Puncturing (Wi-Fi 7 ACS)"
+msgstr "Preamble Puncturing (Wi-Fi 7 ACS)"
+
+msgid "Pronto para canais largos Wi-Fi 7 (EHT) em modo automático."
+msgstr "Ready for wide Wi-Fi 7 (EHT) channels in automatic mode."
+
+msgid "Requer canal em modo automático (ACS) no rádio Wi-Fi 7."
+msgstr "Requires automatic channel mode (ACS) on the Wi-Fi 7 radio."
+
+msgid "Requer cluster Multi-AP pareado com ao menos um satélite online."
+msgstr "Requires a paired Multi-AP cluster with at least one online satellite."
+
+msgid "Requer pacote wpad completo com suporte a FT-SAE e 802.11v (WNM)."
+msgstr "Requires full wpad package with FT-SAE and 802.11v (WNM) support."
+
+msgid "Requer rádio 5 GHz ou 6 GHz em EHT80/160/320 com canal em modo auto."
+msgstr "Requires a 5 GHz or 6 GHz radio in EHT80/160/320 with auto channel mode."
+
+msgid "Requer usteer sem steering ativo de probe ou associação."
+msgstr "Requires usteer without active probe or association steering."
+
+msgid "Socket afcd"
+msgstr "afcd Socket"
+
+msgid "Suportado"
+msgstr "Supported"
+
+msgid "Um ou mais satélites usam wpad-basic sem suporte completo a FT-SAE."
+msgstr "One or more satellites run wpad-basic without full FT-SAE support."
+
+msgid "ATIVO AO APLICAR"
+msgstr "ACTIVE ON APPLY"
+
+msgid "Ativada automaticamente ao definir velocidade"
+msgstr "Enabled automatically when setting speed"
+
+msgid "Configurar Velocidade e SQM"
+msgstr "Configure Speed & SQM"
+
+msgid "Defina a velocidade do seu plano de internet para eliminar o bufferbloat."
+msgstr "Set your internet plan speed to eliminate bufferbloat."
+
+msgid "Definir limites agora (ativar SQM)"
+msgstr "Set limits now (enable SQM)"
+
+msgid "Desativada manualmente (limites salvos em espera)"
+msgstr "Disabled manually (saved limits on standby)"
+
+msgid "Fila ativa ao salvar"
+msgstr "Queue active on save"
+
+msgid "Filas ativas. Ajuste velocidades ou motor de QoS abaixo."
+msgstr "Active queues. Adjust speeds or QoS engine below."
+
+msgid "Informe Download e Upload contratados para ativar o controle anti-bufferbloat e liberar a vazão máxima."
+msgstr "Enter contracted Download and Upload speeds to enable anti-bufferbloat control and unlock maximum throughput."
+
+msgid "Informe a velocidade de Download ou Upload da WAN1 para ativar o SQM, ou selecione \"Medir depois pelo painel (adiado)\"."
+msgstr "Enter the WAN1 Download or Upload speed to enable SQM, or select \"Measure later from dashboard (deferred)\"."
+
+msgid "Medir depois pelo painel (adiado)"
+msgstr "Measure later from dashboard (deferred)"
+
+msgid "Plano >= 550 Mbps em ARM64 sem cake_mq RSS: ative para manter a velocidade total do download sem saturar a CPU."
+msgstr "Plan >= 550 Mbps on ARM64 without cake_mq RSS: enable to maintain full download speed without saturating the CPU."
+
+msgid "SQM adiado: as velocidades abaixo ficam ocultas e o SQM permanecerá desligado até você configurá-lo na aba SQM & Desempenho."
+msgstr "SQM deferred: the speeds below remain hidden and SQM will stay off until you configure it in the SQM & Performance tab."
+
+msgid "SQM ativo ao aplicar: os limites de Download e Upload abaixo serão aplicados na WAN."
+msgstr "SQM active on apply: the Download and Upload limits below will be applied to WAN."
+
+msgid "SQM desativado: o Fastpath por hardware permanece ativo."
+msgstr "SQM disabled: hardware Fastpath remains active."
+
+msgid "⚡ Configurar SQM →"
+msgstr "⚡ Configure SQM →"
+
+msgid "⚡ Modo Híbrido (Hybrid Flow Offload)"
+msgstr "⚡ Hybrid Mode (Hybrid Flow Offload)"
+
+msgid "Auto"
+msgstr "Auto"
+
+msgid "Smart RRM & Multi-AP"
+msgstr "Smart RRM & Multi-AP"
+
+msgid "Solo"
+msgstr "Solo"
+
+msgid "Offline"
+msgstr "Offline"
+
+msgid "Mesh 802.11s"
+msgstr "Mesh 802.11s"
+
+msgid "Cert ID"
+msgstr "Cert ID"
+
+msgid "STARTING"
+msgstr "Starting"
+
+msgid "PREFLIGHT"
+msgstr "Preflight"
+
+msgid "CONNECTIVITY"
+msgstr "Connectivity"
+
+msgid "PREPARING"
+msgstr "Preparing"
+
+msgid "INSTALLING"
+msgstr "Installing"
+
+msgid "VERIFYING"
+msgstr "Verifying"
+
+msgid "CONFIGURING"
+msgstr "Configuring"
+
+msgid "COMPLETED"
+msgstr "Completed"
+
+msgid "Pausando SQM"
+msgstr "Pausing SQM"
+
+msgid "Medindo download e upload"
+msgstr "Measuring download and upload"
+
+msgid "Medindo upload 2/3"
+msgstr "Measuring upload 2/3"
+
+msgid "Medindo upload 3/3"
+msgstr "Measuring upload 3/3"
+
+msgid "Medindo download sustentado (pos-PowerBoost)"
+msgstr "Measuring sustained download (post-PowerBoost)"
+
+msgid "Medindo upload sustentado (pos-PowerBoost)"
+msgstr "Measuring sustained upload (post-PowerBoost)"
+
+msgid "Calculando médias"
+msgstr "Calculating averages"
+
+msgid "Restaurando SQM"
+msgstr "Restoring SQM"
+
+msgid "Iniciando runtime e validando tunel Speedify..."
+msgstr "Starting runtime and validating Speedify tunnel..."
+
+msgid "Processo de ativacao do Speedify encerrou inesperadamente."
+msgstr "Speedify activation process exited unexpectedly."
+
+msgid "Processo de ativacao do Speedify encerrou sem concluir."
+msgstr "Speedify activation process exited without completing."
+
+msgid "Outra alteracao ainda esta sendo aplicada no roteador. Tente novamente."
+msgstr "Another change is still being applied on the router. Try again."
+
+msgid "Tunel Speedify conectado e validado."
+msgstr "Speedify tunnel connected and validated."
+
+msgid "Falha ao conectar o tunel Speedify; WAN normal restaurada."
+msgstr "Failed to connect Speedify tunnel; standard WAN restored."
+
+msgid "Speedify desligado e rotas restauradas."
+msgstr "Speedify disabled and routes restored."
+
+msgid "Aguardando conexão inicial da WAN (PPPoE/DHCP) pós-boot..."
+msgstr "Waiting for initial WAN connection (PPPoE/DHCP) after boot..."
+
+msgid "Monitoramento pausado"
+msgstr "Monitoring paused"
+
+msgid "Canal 2,4 GHz invalido"
+msgstr "Invalid 2.4 GHz channel"
+
+msgid "Canal 5 GHz invalido"
+msgstr "Invalid 5 GHz channel"
+
+msgid "Canal 6 GHz invalido (1-233)"
+msgstr "Invalid 6 GHz channel (1-233)"
+
+msgid "Canal 5G invalido"
+msgstr "Invalid 5G channel"
+
+msgid "Canal 2.4G invalido"
+msgstr "Invalid 2.4G channel"
+
+msgid "Extrema (1 GB+)"
+msgstr "Extreme (1 GB+)"
+
+msgid "MIPS Legado / Recursos Compactos"
+msgstr "Legacy MIPS / Compact Resources"
+
+msgid "UPnP / NAT-PMP"
+msgstr "UPnP / NAT-PMP"
+
+msgid "Nenhum item selecionado"
+msgstr "No item selected"
+
+msgid "Erro: falha ao remover um ou mais pacotes selecionados."
+msgstr "Error: failed to remove one or more selected packages."
+
+msgid "Estado de recurso invalido"
+msgstr "Invalid feature state"
+
+msgid "Recurso desconhecido"
+msgstr "Unknown feature"
+
+msgid "Erro: arquivo de pacote ausente ou vazio."
+msgstr "Error: package file missing or empty."
+
+msgid "Erro: falha ao criar diretorio temporario de extracao."
+msgstr "Error: failed to create temporary extraction directory."
+
+msgid "Erro: falha ao copiar payload (verifique espaco livre em /overlay)."
+msgstr "Error: failed to copy payload (check free space in /overlay)."
+
+msgid "Erro: Falha na extração de contingência do pacote."
+msgstr "Error: fallback package extraction failed."
+
+msgid "Perfil operacional invalido"
+msgstr "Invalid operational profile"
+
+msgid "Perfil invalido"
+msgstr "Invalid profile"
+
+msgid "Idioma invalido"
+msgstr "Invalid language"
+
+msgid "Nome do roteador invalido"
+msgstr "Invalid router name"
+
+msgid "Pais invalido"
+msgstr "Invalid country"
+
+msgid "Modo Wi-Fi invalido"
+msgstr "Invalid Wi-Fi mode"
+
+msgid "SSID invalido"
+msgstr "Invalid SSID"
+
+msgid "Senha Wi-Fi invalida (minimo 8 caracteres)"
+msgstr "Invalid Wi-Fi password (minimum 8 characters)"
+
+msgid "Senha de administrador invalida"
+msgstr "Invalid administrator password"
+
+msgid "Limite visitante invalido"
+msgstr "Invalid guest limit"
+
+msgid "Protocolo WAN1 invalido"
+msgstr "Invalid WAN1 protocol"
+
+msgid "Usuario PPPoE invalido"
+msgstr "Invalid PPPoE username"
+
+msgid "Senha PPPoE invalida"
+msgstr "Invalid PPPoE password"
+
+msgid "DNS WAN1 invalido"
+msgstr "Invalid WAN1 DNS"
+
+msgid "Protocolo WAN2 invalido"
+msgstr "Invalid WAN2 protocol"
+
+msgid "Usuario PPPoE WAN2 invalido"
+msgstr "Invalid WAN2 PPPoE username"
+
+msgid "Senha PPPoE WAN2 invalida"
+msgstr "Invalid WAN2 PPPoE password"
+
+msgid "DNS WAN2 invalido"
+msgstr "Invalid WAN2 DNS"
+
+msgid "Modo WAN invalido"
+msgstr "Invalid WAN mode"
+
+msgid "Porta WAN2 invalida"
+msgstr "Invalid WAN2 port"
+
+msgid "Estrategia SQM invalida"
+msgstr "Invalid SQM strategy"
+
+msgid "Velocidade SQM invalida"
+msgstr "Invalid SQM speed"
+
+msgid "Modo DNS invalido"
+msgstr "Invalid DNS mode"
+
+msgid "DNS invalido"
+msgstr "Invalid DNS"
+
+msgid "Lista de modulos invalida"
+msgstr "Invalid module list"
+
+msgid "Senha da rede visitante obrigatoria (minimo 8 caracteres)"
+msgstr "Guest network password required (minimum 8 characters)"
+
+msgid "Ark - Setup de roteador indisponivel em Modo AP/HUB/Satelite."
+msgstr "Ark - Router Setup unavailable in AP/HUB/Satellite mode."
+
+msgid "Falha ao criar backup de seguranca"
+msgstr "Failed to create safety backup"
+
+msgid "Falha ao alterar senha de administrador (root)"
+msgstr "Failed to change administrator (root) password"
+
+msgid "Senha da rede principal invalida (minimo 8 caracteres)"
+msgstr "Invalid main network password (minimum 8 characters)"
+
+msgid "Senha da rede visitante invalida (minimo 8 caracteres)"
+msgstr "Invalid guest network password (minimum 8 characters)"
+
+msgid "Exclusivo do Roteador Mestre (Gateway). Túneis VPN WireGuard exigem roteamento L3/NAT."
+msgstr "Master Router (Gateway) only. WireGuard VPN tunnels require L3/NAT routing."
+
+msgid "Caminho de upload manual bloqueado por seguranca (permitido apenas /tmp/upload.{apk,ipk})"
+msgstr "Manual upload path blocked for security (only /tmp/upload.{apk,ipk} allowed)"
+
+msgid "Arquivo de pacote invalido, symlink ou nao encontrado"
+msgstr "Invalid package file, symlink, or not found"
+
+msgid "O nome deve ter entre 1 e 40 caracteres"
+msgstr "Name must be between 1 and 40 characters"
+
+msgid "O nome contem caracteres de controle invalidos"
+msgstr "Name contains invalid control characters"
+
+msgid "Nenhum backup anterior encontrado"
+msgstr "No previous backup found"
+
+msgid "Modo de aparencia invalido"
+msgstr "Invalid appearance mode"
+
+msgid "Cor primaria invalida"
+msgstr "Invalid primary color"
+
+msgid "Cor secundaria invalida"
+msgstr "Invalid secondary color"
+
+msgid "Recurso invalido"
+msgstr "Invalid feature"
+
+msgid "Preferencia invalida"
+msgstr "Invalid preference"
+
+msgid "Valor invalido"
+msgstr "Invalid value"
+
+msgid "Tema invalido"
+msgstr "Invalid theme"
+
+msgid "Tema ARK nao encontrado"
+msgstr "ARK theme not found"
+
+msgid "Tema Bootstrap nao encontrado"
+msgstr "Bootstrap theme not found"
+
+msgid "Memoria RAM"
+msgstr "RAM Memory"
+
+msgid "Coerencia de ZRAM"
+msgstr "ZRAM Coherence"
+
+msgid "Saude do Storage (/overlay)"
+msgstr "Storage Health (/overlay)"
+
+msgid "OOM Killer (Kernel)"
+msgstr "OOM Killer (Kernel)"
+
+msgid "Eventos de falta de memoria (Out of memory) registrados recentemente no dmesg."
+msgstr "Out-of-memory events recently logged in dmesg."
+
+msgid "Modo Manual ativo (waveform_aplus=0); opcoes CAKE customizadas preservadas."
+msgstr "Manual Mode active (waveform_aplus=0); custom CAKE options preserved."
+
+msgid "Conflito QoS (qosify vs SQM)"
+msgstr "QoS Conflict (qosify vs SQM)"
+
+msgid "Flow Offload vs SQM"
+msgstr "Flow Offload vs SQM"
+
+msgid "Flow Offload vs Multi-WAN"
+msgstr "Flow Offload vs Multi-WAN"
+
+msgid "Flow Offload vs Full Cone NAT"
+msgstr "Flow Offload vs Full Cone NAT"
+
+msgid "Flow Offload vs NAT64 Jool"
+msgstr "Flow Offload vs NAT64 Jool"
+
+msgid "Hardware Offload em Silicio"
+msgstr "Silicon Hardware Offload"
+
+msgid "Blindagem AP: DHCP"
+msgstr "AP Shield: DHCP"
+
+msgid "Blindagem AP: SQM"
+msgstr "AP Shield: SQM"
+
+msgid "Blindagem AP: Multi-WAN"
+msgstr "AP Shield: Multi-WAN"
+
+msgid "Blindagem AP: WED + Bridger"
+msgstr "AP Shield: WED + Bridger"
+
+msgid "MediaTek WED ativo em modo AP, mas bridger foi desativado manualmente pelo usuario (preservado)."
+msgstr "MediaTek WED active in AP mode, while bridger was manually disabled by user (preserved)."
+
+msgid "Protecao Multicast (IGMP Snooping)"
+msgstr "Multicast Protection (IGMP Snooping)"
+
+msgid "IGMP Snooping ativado no kernel e persistido na configuracao da br-lan."
+msgstr "IGMP Snooping enabled in kernel and persisted in br-lan configuration."
+
+msgid "Interfaces Mesh Orfas"
+msgstr "Orphaned Mesh Interfaces"
+
+msgid "Pureza do Firewall (fw4 Puro)"
+msgstr "Firewall Purity (Pure fw4)"
+
+msgid "Backend nftables detectado; nenhum indicio legado nas fontes consultadas. Nao comprova ausencia de todas as regras legadas."
+msgstr "nftables backend detected; no legacy traces found in checked sources. Does not prove absence of all legacy rules."
+
+msgid "Integridade do Firewall (fw3 iptables)"
+msgstr "Firewall Integrity (fw3 iptables)"
+
+msgid "Integridade do Firewall"
+msgstr "Firewall Integrity"
+
+msgid "Backend nao identificado; nenhuma regra foi alterada."
+msgstr "Backend not identified; no rules were modified."
+
+msgid "Blindagem WAN6 e DHCPv6"
+msgstr "WAN6 & DHCPv6 Shielding"
+
+msgid "Processo zumbi eliminado e topologia WAN6 sanitizada sem loops."
+msgstr "Zombie process terminated and WAN6 topology sanitized without loops."
+
+msgid "Desalinhamento em WAN6 (PPPoE sem @wan, loop de tunel ou processos odhcp6c orfaos detectados)."
+msgstr "WAN6 misalignment (PPPoE missing @wan, tunnel loop, or orphaned odhcp6c processes detected)."
+
+msgid "Interfaces IPv6 canonicas e zero processos orfaos."
+msgstr "Canonical IPv6 interfaces and zero orphaned processes."
+
+msgid "Compatibilidade SLAAC Apple"
+msgstr "Apple SLAAC Compatibility"
+
+msgid "Unicidade de MAC WAN/LAN"
+msgstr "WAN/LAN MAC Uniqueness"
+
+msgid "Tabelas netdev parasitas removidas do firewall de bridge."
+msgstr "Stray netdev tables removed from bridge firewall."
+
+msgid "Masquerade NPTv6 (Firewall WAN)"
+msgstr "NPTv6 Masquerade (WAN Firewall)"
+
+msgid "Single-WAN com modo NPTv6 (masq6=1) ativo por escolha do usuario (em link unico, Pilha Dupla nativa preserva WebRTC P2P e PPE)."
+msgstr "Single-WAN with NPTv6 mode (masq6=1) active by user choice (on single link, native Dual-Stack preserves WebRTC P2P and PPE)."
+
+msgid "NAT64 / DNS64 (Jool IPv6 Puro)"
+msgstr "NAT64 / DNS64 (Jool IPv6-Only)"
+
+msgid "Integridade do Multi-WAN (mwan3)"
+msgstr "Multi-WAN Integrity (mwan3)"
+
+msgid "Blindagem de Radios Wi-Fi"
+msgstr "Wi-Fi Radio Shielding"
+
+msgid "Radios Wi-Fi desativados voluntariamente pelo usuario (preservado)."
+msgstr "Wi-Fi radios disabled voluntarily by user (preserved)."
+
+msgid "Radios Wi-Fi ativados do padrao virgem de fabrica do OpenWrt."
+msgstr "Wi-Fi radios enabled from OpenWrt factory default state."
+
+msgid "Radios Wi-Fi bloqueados pelo padrao virgem de fabrica do OpenWrt."
+msgstr "Wi-Fi radios blocked by OpenWrt factory default state."
+
+msgid "Radios Wi-Fi operacionais e transmitindo (flag obsoleto wifi_user_disabled=1 limpo)."
+msgstr "Wi-Fi radios operational and transmitting (stale wifi_user_disabled=1 flag cleared)."
+
+msgid "Radios Wi-Fi operacionais e transmitindo (flag obsoleto wifi_user_disabled=1 ignorado)."
+msgstr "Wi-Fi radios operational and transmitting (stale wifi_user_disabled=1 flag ignored)."
+
+msgid "Radios Wi-Fi operacionais e transmitindo."
+msgstr "Wi-Fi radios operational and transmitting."
+
+msgid "Coerencia de Senha Wi-Fi"
+msgstr "Wi-Fi Password Coherence"
+
+msgid "Coerencia Criptografica Wi-Fi"
+msgstr "Wi-Fi Encryption Coherence"
+
+msgid "Criptografia e credenciais unificadas em todas as bandas dos SSIDs ativos."
+msgstr "Encryption and credentials unified across all active SSID bands."
+
+msgid "Compatibilidade WPA3 e Roaming"
+msgstr "WPA3 & Roaming Compatibility"
+
+msgid "Band Steering & Roaming (Qualcomm QSDK)"
+msgstr "Band Steering & Roaming (Qualcomm QSDK)"
+
+msgid "Qualcomm QSDK detectado (usteer dispensado), mas flags rrm=1 / bss_transition=1 ausentes em algumas interfaces."
+msgstr "Qualcomm QSDK detected (usteer not needed), but rrm=1 / bss_transition=1 flags are missing on some interfaces."
+
+msgid "Band Steering (usteer)"
+msgstr "Band Steering (usteer)"
+
+msgid "Higiene Roaming 802.11k (Sync Legado)"
+msgstr "802.11k Roaming Hygiene (Legacy Sync)"
+
+msgid "Roaming Multi-AP & Rebind IoT"
+msgstr "Multi-AP Roaming & IoT Rebind"
+
+msgid "Higiene de Ar Wi-Fi IoT (2.4 GHz)"
+msgstr "IoT Wi-Fi Airtime Hygiene (2.4 GHz)"
+
+msgid "Fuso Horario (TZ)"
+msgstr "Time Zone (TZ)"
+
+msgid "Fuso horario obsoleto (BRST) normalizado para <-03>3."
+msgstr "Obsolete time zone (BRST) normalized to <-03>3."
+
+msgid "Sincronizacao de Horario (NTP)"
+msgstr "Time Synchronization (NTP)"
+
+msgid "Packet Steering (RPS)"
+msgstr "Packet Steering (RPS)"
+
+msgid "Packet Steering desativado conforme preferencia do usuario."
+msgstr "Packet Steering disabled per user preference."
+
+msgid "Governanca de CPU (IRQ Balance)"
+msgstr "CPU Governance (IRQ Balance)"
+
+msgid "Travessia CGNAT UPnP (STUN)"
+msgstr "UPnP CGNAT Traversal (STUN)"
+
+msgid "Configuracao UPnP (interface externa/STUN) saneada preservando preferencias do usuario."
+msgstr "UPnP configuration (external interface/STUN) sanitized preserving user preferences."
+
+msgid "UPnP sem auxilio STUN configurado ou preso em tunel virtual."
+msgstr "UPnP without STUN assistance configured or bound to a virtual tunnel."
+
+msgid "UPnP ativo com auxilio STUN desativado por escolha do usuario."
+msgstr "UPnP active with STUN assistance disabled by user choice."
+
+msgid "Regras nftables do UPnP (upnp_prerouting) recriadas apos reload do fw4."
+msgstr "UPnP nftables rules (upnp_prerouting) recreated after fw4 reload."
+
+msgid "Topologia NAT & Full Cone"
+msgstr "NAT & Full Cone Topology"
+
+msgid "Transporte Criptografado Dual-DoH"
+msgstr "Dual-DoH Encrypted Transport"
+
+msgid "Vinculo Dual-DoH (127.0.0.1#5053 e #5054) restaurado no dnsmasq."
+msgstr "Dual-DoH binding (127.0.0.1#5053 and #5054) restored in dnsmasq."
+
+msgid "Dual-DoH habilitado, porem o daemon https-dns-proxy nao esta em execucao."
+msgstr "Dual-DoH enabled, but the https-dns-proxy daemon is not running."
+
+msgid "Proxy Dual-DoH (5053/5054) nao respondia resolucao real e foi reiniciado."
+msgstr "Dual-DoH proxy (5053/5054) failed real DNS resolution and was restarted."
+
+msgid "Resolucao Real AdGuard Home"
+msgstr "AdGuard Home Real Resolution"
+
+msgid "AdGuard Home (127.0.0.1:5335) falhou na sonda DNS real e foi reiniciado."
+msgstr "AdGuard Home (127.0.0.1:5335) failed real DNS probe and was restarted."
+
+msgid "Deduplicacao de Cache DNS"
+msgstr "DNS Cache Deduplication"
+
+msgid "Roteamento DNS LAN (IPv4)"
+msgstr "LAN DNS Routing (IPv4)"
+
+msgid "Roteamento DNS LAN (IPv6)"
+msgstr "LAN DNS Routing (IPv6)"
+
+msgid "Isolamento Upstream DNS (noresolv)"
+msgstr "Upstream DNS Isolation (noresolv)"
+
+msgid "Transporte TCP & Low-Bufferbloat"
+msgstr "TCP Transport & Low-Bufferbloat"
+
+msgid "Aguarde a auditoria atual; nenhuma nova verificacao foi executada."
+msgstr "Wait for the current audit; no new verification was executed."
+
+msgid "O controle de Bufferbloat (SQM/CAKE) é exclusivo do Roteador Mestre (Gateway). Desativado em modo Ponto de Acesso (AP)."
+msgstr "Bufferbloat control (SQM/CAKE) is exclusive to the Master Router (Gateway). Disabled in Access Point (AP) mode."
+
+msgid "Velocidade de upload invalida"
+msgstr "Invalid upload speed"
+
+msgid "Interface da rede visitante nao encontrada para aplicar limite."
+msgstr "Guest network interface not found to apply limit."
+
+msgid "Snapshot de offload invalido"
+msgstr "Invalid offload snapshot"
+
+msgid "Estado Autorate invalido"
+msgstr "Invalid Autorate state"
+
+msgid "Autorate desligado"
+msgstr "Autorate off"
+
+msgid "Amostra Autorate invalida"
+msgstr "Invalid Autorate sample"
+
+msgid "Amostra Autorate fora do intervalo"
+msgstr "Autorate sample out of range"
+
+msgid "Amostra loss_pct invalida"
+msgstr "Invalid loss_pct sample"
+
+msgid "Amostra loss_pct fora do intervalo"
+msgstr "loss_pct sample out of range"
+
+msgid "Amostra blackout_sec invalida"
+msgstr "Invalid blackout_sec sample"
+
+msgid "Amostra blackout_sec fora do intervalo"
+msgstr "blackout_sec sample out of range"
+
+msgid "Falha tambem ao reconstruir o motor SQM anterior"
+msgstr "Also failed to rebuild the previous SQM engine"
+
+msgid "Falha ao aplicar motor SQM; configuracao anterior restaurada"
+msgstr "Failed to apply SQM engine; previous configuration restored"
+
+msgid "Falha tambem ao reconstruir modo Ingress anterior"
+msgstr "Also failed to rebuild previous Ingress mode"
+
+msgid "Falha ao aplicar modo de Download CAKE; configuracao anterior restaurada"
+msgstr "Failed to apply CAKE Download mode; previous configuration restored"
+
+msgid "Estado SQM invalido"
+msgstr "Invalid SQM state"
+
+msgid "SQM indisponivel em Modo AP/HUB/Satelite"
+msgstr "SQM unavailable in AP/HUB/Satellite mode"
+
+msgid "SQM nao instalado"
+msgstr "SQM not installed"
+
+msgid "Servico SQM indisponivel"
+msgstr "SQM service unavailable"
+
+msgid "Nenhuma WAN ativa encontrada"
+msgstr "No active WAN found"
+
+msgid "Motor SQM invalido"
+msgstr "Invalid SQM engine"
+
+msgid "Modo de Download CAKE invalido"
+msgstr "Invalid CAKE Download mode"
+
+msgid "Estado do irqbalance invalido"
+msgstr "Invalid irqbalance state"
+
+msgid "irqbalance nao instalado"
+msgstr "irqbalance not installed"
+
+msgid "IRQ Balance desnecessario e contraindicado neste hardware: a distribuicao de interrupcoes e aneis de DMA ja e realizada nativamente pelo silicio."
+msgstr "IRQ Balance unnecessary and contraindicated on this hardware: interrupts and DMA rings are natively distributed by silicon."
+
+msgid "Estado Waveform A+ invalido"
+msgstr "Invalid Waveform A+ state"
+
+msgid "Estado Gaming Ports invalido"
+msgstr "Invalid Gaming Ports state"
+
+msgid "Estado Packet Steering invalido"
+msgstr "Invalid Packet Steering state"
+
+msgid "Perfil WAN SQM invalido"
+msgstr "Invalid SQM WAN profile"
+
+msgid "Secao SQM WAN invalida"
+msgstr "Invalid SQM WAN section"
+
+msgid "Interface logica WAN invalida"
+msgstr "Invalid logical WAN interface"
+
+msgid "Mapeamento SQM invalido"
+msgstr "Invalid SQM mapping"
+
+msgid "Secao SQM nao corresponde a WAN"
+msgstr "SQM section does not match WAN"
+
+msgid "Defina a velocidade de download ou upload antes de ativar o SQM."
+msgstr "Set download or upload speed before enabling SQM."
+
+msgid "Camada de enlace SQM invalida"
+msgstr "Invalid SQM link layer"
+
+msgid "Overhead SQM invalido"
+msgstr "Invalid SQM overhead"
+
+msgid "Opcoes qdisc egress SQM invalidas"
+msgstr "Invalid SQM egress qdisc options"
+
+msgid "Opcoes qdisc ingress SQM invalidas"
+msgstr "Invalid SQM ingress qdisc options"
+
+msgid "Velocidade visitante invalida"
+msgstr "Invalid guest speed"
+
+msgid "Estado Hybrid Flow Offload invalido"
+msgstr "Invalid Hybrid Flow Offload state"
+
+msgid "Estado Upload-Only invalido"
+msgstr "Invalid Upload-Only state"
+
+msgid "Estado DOCSIS LLD invalido"
+msgstr "Invalid DOCSIS LLD state"
+
+msgid "Estado Local Low RTT invalido"
+msgstr "Invalid Local Low RTT state"
+
+msgid "Perfil de plano WAN SQM invalido"
+msgstr "Invalid SQM WAN plan profile"
+
+msgid "Secao de plano SQM invalida"
+msgstr "Invalid SQM plan section"
+
+msgid "Velocidade de plano SQM invalida"
+msgstr "Invalid SQM plan speed"
+
+msgid "Modo de margem SQM invalido"
+msgstr "Invalid SQM headroom mode"
+
+msgid "Nenhuma WAN enviada para o SQM"
+msgstr "No WAN submitted for SQM"
+
+msgid "Defina a velocidade de upload antes de ativar o SQM Upload-Only."
+msgstr "Set upload speed before enabling Upload-Only SQM."
+
+msgid "Usuario PPPoE obrigatorio"
+msgstr "PPPoE username required"
+
+msgid "IPv4 estatico invalido"
+msgstr "Invalid static IPv4"
+
+msgid "Gateway invalido"
+msgstr "Invalid gateway"
+
+msgid "Servidor AFTR DS-Lite invalido"
+msgstr "Invalid DS-Lite AFTR server"
+
+msgid "Interface IPv6 (tunlink) invalida"
+msgstr "Invalid IPv6 interface (tunlink)"
+
+msgid "Protocolo WAN invalido"
+msgstr "Invalid WAN protocol"
+
+msgid "Estado do Multi-WAN invalido"
+msgstr "Invalid Multi-WAN state"
+
+msgid "O pacote Multi-WAN (mwan3) não está instalado neste roteador."
+msgstr "The Multi-WAN package (mwan3) is not installed on this router."
+
+msgid "Multi-WAN requer pelo menos 2 conexões WAN configuradas para operar."
+msgstr "Multi-WAN requires at least 2 configured WAN connections to operate."
+
+msgid "VLAN ID invalido (deve ser entre 1 e 4094)"
+msgstr "Invalid VLAN ID (must be between 1 and 4094)"
+
+msgid "Delegate IPv6 invalido"
+msgstr "Invalid IPv6 delegation"
+
+msgid "IPv6 WAN invalido"
+msgstr "Invalid WAN IPv6"
+
+msgid "Metrica WAN deve estar entre 1 e 255"
+msgstr "WAN metric must be between 1 and 255"
+
+msgid "Metrica WAN invalida"
+msgstr "Invalid WAN metric"
+
+msgid "WAN invalida"
+msgstr "Invalid WAN"
+
+msgid "Modo da porta invalido"
+msgstr "Invalid port mode"
+
+msgid "Porta fisica invalida"
+msgstr "Invalid physical port"
+
+msgid "Protocolo invalido"
+msgstr "Invalid protocol"
+
+msgid "IP estatico invalido"
+msgstr "Invalid static IP"
+
+msgid "Mascara invalida"
+msgstr "Invalid netmask"
+
+msgid "MAC WAN invalido"
+msgstr "Invalid WAN MAC"
+
+msgid "IP da ONU/Modem invalido"
+msgstr "Invalid ONT/Modem IP"
+
+msgid "IP da ONU/Modem deve ser um endereco de host valido (1-254)"
+msgstr "ONT/Modem IP must be a valid host address (1-254)"
+
+msgid "Host-Uniq invalido (informe hexadecimal)"
+msgstr "Invalid Host-Uniq (enter hexadecimal)"
+
+msgid "AC-Name invalido"
+msgstr "Invalid AC-Name"
+
+msgid "Service-Name invalido"
+msgstr "Invalid Service-Name"
+
+msgid "Velocidade de download contratada invalida"
+msgstr "Invalid contracted download speed"
+
+msgid "Velocidade de upload contratada invalida"
+msgstr "Invalid contracted upload speed"
+
+msgid "WAN ausente"
+msgstr "Missing WAN"
+
+msgid "Falha ao criar backup antes da alteracao WAN"
+msgstr "Failed to create backup before WAN change"
+
+msgid "Use mode=all_lan para desativar a WAN1 fisica e manter todas as portas em LAN"
+msgstr "Use mode=all_lan to disable physical WAN1 and keep all ports in LAN"
+
+msgid "A porta selecionada e um barramento interno do switch (CPU) e nao pode ser usada como WAN."
+msgstr "The selected port is an internal switch CPU bus and cannot be used as WAN."
+
+msgid "Bloqueado por protecao anti-lockout: o roteador ficaria sem nenhuma porta LAN acessivel."
+msgstr "Blocked by anti-lockout protection: the router would be left without any accessible LAN port."
+
+msgid "Modo LAN invalido"
+msgstr "Invalid LAN mode"
+
+msgid "Use IP e mascara IPv4 validos para a LAN."
+msgstr "Use valid IPv4 address and netmask for LAN."
+
+msgid "Use IPs validos na mesma rede /24. O DHCP deve comecar antes de terminar e nao pode incluir o IP do roteador."
+msgstr "Use valid IPs in the same /24 subnet. DHCP range start must precede end and cannot include the router IP."
+
+msgid "DNS DHCP invalido. Use ate 3 enderecos IPv4 validos ou deixe vazio para nao enviar DNS fixo."
+msgstr "Invalid DHCP DNS. Use up to 3 valid IPv4 addresses or leave blank not to push fixed DNS."
+
+msgid "A LAN principal nao pode usar a mesma rede da visitante."
+msgstr "Main LAN cannot use the same subnet as guest network."
+
+msgid "Falha ao criar backup antes da alteracao da LAN"
+msgstr "Failed to create backup before LAN change"
+
+msgid "Falha ao ajustar uHTTPd para o novo IP LAN"
+msgstr "Failed to adjust uHTTPd for the new LAN IP"
+
+msgid "Modo invalido"
+msgstr "Invalid mode"
+
+msgid "Nome da regra obrigatorio ou invalido"
+msgstr "Rule name required or invalid"
+
+msgid "IP/CIDR de origem invalido"
+msgstr "Invalid source IP/CIDR"
+
+msgid "Protocolo da regra invalido"
+msgstr "Invalid rule protocol"
+
+msgid "Porta inicial invalida (1..65535)"
+msgstr "Invalid start port (1..65535)"
+
+msgid "Porta final invalida (1..65535)"
+msgstr "Invalid end port (1..65535)"
+
+msgid "Porta final deve ser maior ou igual a porta inicial"
+msgstr "End port must be greater than or equal to start port"
+
+msgid "Porta inicial obrigatoria quando porta final for informada"
+msgstr "Start port required when end port is specified"
+
+msgid "Politica mwan3 invalida"
+msgstr "Invalid mwan3 policy"
+
+msgid "Politica mwan3 nao encontrada"
+msgstr "mwan3 policy not found"
+
+msgid "ID da regra obrigatorio"
+msgstr "Rule ID required"
+
+msgid "ID da regra invalido"
+msgstr "Invalid rule ID"
+
+msgid "Estado da regra invalido (0 ou 1)"
+msgstr "Invalid rule state (0 or 1)"
+
+msgid "IP/CIDR de destino torrent invalido"
+msgstr "Invalid torrent destination IP/CIDR"
+
+msgid "Politica Auto-WAN invalida (use balanced ou failover)"
+msgstr "Invalid Auto-WAN policy (use balanced or failover)"
+
+msgid "Auto-WAN deve estar ativado primeiro"
+msgstr "Auto-WAN must be enabled first"
+
+msgid "Interface WAN invalida"
+msgstr "Invalid WAN interface"
+
+msgid "Interface WAN nao encontrada"
+msgstr "WAN interface not found"
+
+msgid "Estado IRQ Balance invalido"
+msgstr "Invalid IRQ Balance state"
+
+msgid "Preset invalido"
+msgstr "Invalid preset"
+
+msgid "SQM / CAKE nao instalado. Instale o recurso antes de aplicar o perfil de overhead."
+msgstr "SQM / CAKE not installed. Install the feature before applying the overhead profile."
+
+msgid "SQM / CAKE nao instalado"
+msgstr "SQM / CAKE not installed"
+
+msgid "WARN: Flow Offloading bloqueado enquanto Full Cone NAT esta ativo"
+msgstr "WARN: Flow Offloading blocked while Full Cone NAT is active"
+
+msgid "IRQ Balance nao instalado"
+msgstr "IRQ Balance not installed"
+
+msgid "Nao foi possivel iniciar IRQ Balance"
+msgstr "Could not start IRQ Balance"
+
+msgid "MTU Manual invalido (informe entre 1280 e 2000)"
+msgstr "Invalid Manual MTU (enter between 1280 and 2000)"
+
+msgid "MTU Manual fora do intervalo permitido (1280 a 2000)"
+msgstr "Manual MTU out of allowed range (1280 to 2000)"
+
+msgid "Nome do perfil invalido"
+msgstr "Invalid profile name"
+
+msgid "MAC do perfil invalido"
+msgstr "Invalid profile MAC"
+
+msgid "IP da ONU invalido"
+msgstr "Invalid ONT IP"
+
+msgid "Nome do perfil obrigatorio"
+msgstr "Profile name required"
+
+msgid "ID do perfil obrigatorio"
+msgstr "Profile ID required"
+
+msgid "Alvo de ping personalizado invalido"
+msgstr "Invalid custom ping target"
+
+msgid "Falha ao criar backup antes de desativar IPv6"
+msgstr "Failed to create backup before disabling IPv6"
+
+msgid "IP ou mascara estatica invalida para modo AP/HUB"
+msgstr "Invalid static IP or netmask for AP/HUB mode"
+
+msgid "Gateway invalido para modo AP/HUB"
+msgstr "Invalid gateway for AP/HUB mode"
+
+msgid "Erro de sintaxe nftables no filtro IPv6"
+msgstr "nftables syntax error in IPv6 filter"
+
+msgid "Modo ipv6_clat abortado: Cloudflare WARP indisponivel e protocolo 464xlat (/lib/netifd/proto/464xlat.sh) ausente. Rota default IPv4 preservada."
+msgstr "ipv6_clat mode aborted: Cloudflare WARP unavailable and 464xlat protocol (/lib/netifd/proto/464xlat.sh) missing. Default IPv4 route preserved."
+
+msgid "Ajustes IPv6 indisponiveis em Modo AP/HUB/Satelite"
+msgstr "IPv6 settings unavailable in AP/HUB/Satellite mode"
+
+msgid "Modo IPv6-Only bloqueado: pacote Jool NAT64 (jool-tools-netfilter) indisponivel neste roteador. DHCPv4 da LAN preservado para evitar perda de conectividade."
+msgstr "IPv6-Only mode blocked: Jool NAT64 package (jool-tools-netfilter) unavailable on this router. LAN DHCPv4 preserved to avoid connectivity loss."
+
+msgid "NDP Relay indisponivel em Modo AP/HUB/Satelite"
+msgstr "NDP Relay unavailable in AP/HUB/Satellite mode"
+
+msgid "O modo NDP Relay e incompativel com NPTv6 (NPTv6 exige Servidor Direto de ULA)"
+msgstr "NDP Relay mode is incompatible with NPTv6 (NPTv6 requires Direct ULA Server)"
+
+msgid "NDP Relay nao pode ser ativado no modo IPv4 Puro"
+msgstr "NDP Relay cannot be enabled in IPv4-Only mode"
+
+msgid "MAC invalido"
+msgstr "Invalid MAC"
+
+msgid "Motor nativo Qualcomm QSDK (qca-hostapd-11be) com 802.11k/v, RNR Co-located (1 7) e FILS (20 ms) em silicio."
+msgstr "Native Qualcomm QSDK engine (qca-hostapd-11be) with 802.11k/v, RNR Co-located (1 7), and FILS (20 ms) in silicon."
+
+msgid "Motor Pro wpad-mbedtls com 802.11v WNM e BSS Transition totalmente ativo."
+msgstr "Pro engine wpad-mbedtls with 802.11v WNM and BSS Transition fully active."
+
+msgid "Motor compacto wpad-basic ativo. Hardware potente elegivel para upgrade com 1 clique."
+msgstr "Compact wpad-basic engine active. Capable hardware eligible for 1-click upgrade."
+
+msgid "Motor compacto wpad-basic ativo. Preservado para protecao de memoria e estabilidade."
+msgstr "Compact wpad-basic engine active. Preserved for memory protection and stability."
+
+msgid "Detectado driver Qualcomm QSDK (qcawificfg80211): preservando qca-hostapd-11be e calibrando 802.11k/v, RNR 6GHz (1 7) e FILS (20 ms)..."
+msgstr "Qualcomm QSDK driver detected (qcawificfg80211): preserving qca-hostapd-11be and calibrating 802.11k/v, RNR 6GHz (1 7), and FILS (20 ms)..."
+
+msgid "Calibracao Qualcomm QSDK concluida! qca-hostapd-11be preservado com 802.11k/v, RNR Co-located (1 7) e FILS (20 ms) ativos."
+msgstr "Qualcomm QSDK calibration completed! qca-hostapd-11be preserved with 802.11k/v, RNR Co-located (1 7), and FILS (20 ms) active."
+
+msgid "Validando elegibilidade de hardware (RAM e armazenamento Flash)..."
+msgstr "Validating hardware eligibility (RAM and Flash storage)..."
+
+msgid "Falha na Etapa 1: Memória RAM insuficiente (< 256 MB)."
+msgstr "Step 1 Failed: Insufficient RAM (< 256 MB)."
+
+msgid "Falha na Etapa 1: Armazenamento Flash insuficiente (< 4 MB livres em /overlay)."
+msgstr "Step 1 Failed: Insufficient Flash storage (< 4 MB free in /overlay)."
+
+msgid "Testando conexao com os repositorios oficiais do OpenWrt..."
+msgstr "Testing connection to official OpenWrt repositories..."
+
+msgid "Falha na Etapa 2: Sem conexao de internet para baixar o pacote. Verifique a WAN."
+msgstr "Step 2 Failed: No internet connection to download the package. Check WAN."
+
+msgid "Atualizando listas de pacotes e preparando remocao de restricoes virtuais..."
+msgstr "Updating package lists and preparing removal of virtual restrictions..."
+
+msgid "Falha na Etapa 3: Nao foi possivel atualizar o catalogo de pacotes (apk update)."
+msgstr "Step 3 Failed: Could not update package catalog (apk update)."
+
+msgid "Falha na Etapa 3: Nao foi possivel atualizar o catalogo de pacotes (opkg update)."
+msgstr "Step 3 Failed: Could not update package catalog (opkg update)."
+
+msgid "Baixando e instalando pacote completo wpad-mbedtls com 802.11v nativo..."
+msgstr "Downloading and installing full wpad-mbedtls package with native 802.11v..."
+
+msgid "Falha na Etapa 4: Erro ao instalar wpad-mbedtls. Rollback de protecao executado."
+msgstr "Step 4 Failed: Failed to install wpad-mbedtls. Safety rollback executed."
+
+msgid "Validando integridade do binario hostapd e suporte a WNM..."
+msgstr "Validating hostapd binary integrity and WNM support..."
+
+msgid "Falha na Etapa 5: Binario hostapd ausente ou sem suporte a WNM (802.11v) apos instalacao. Rollback executado."
+msgstr "Step 5 Failed: hostapd binary missing or lacks WNM (802.11v) support after installation. Rollback executed."
+
+msgid "Sincronizando 802.11v BSS Transition, anti-queda (disassoc_low_ack=0) e reiniciando daemons..."
+msgstr "Syncing 802.11v BSS Transition, anti-drop (disassoc_low_ack=0), and restarting daemons..."
+
+msgid "Upgrade concluido com sucesso! Motor Pro wpad-mbedtls 100% ativo e operacional."
+msgstr "Upgrade completed successfully! Pro engine wpad-mbedtls 100% active and operational."
+
+msgid "Defina uma senha Wi-Fi antes de ativar MLO em Qualcomm QSDK."
+msgstr "Set a Wi-Fi password before enabling MLO on Qualcomm QSDK."
+
+msgid "Nenhuma interface Wi-Fi 7 (EHT 5/6 GHz) elegivel encontrada para ativar MLO."
+msgstr "No eligible Wi-Fi 7 (EHT 5/6 GHz) interface found to enable MLO."
+
+msgid "Rede invalida"
+msgstr "Invalid network"
+
+msgid "A senha deve ter entre 8 e 63 caracteres"
+msgstr "Password must be between 8 and 63 characters"
+
+msgid "A senha contem caracteres de controle invalidos"
+msgstr "Password contains invalid control characters"
+
+msgid "Identificador de rede invalido"
+msgstr "Invalid network identifier"
+
+msgid "Rede nao encontrada"
+msgstr "Network not found"
+
+msgid "Identificador de rede adicional invalido"
+msgstr "Invalid additional network identifier"
+
+msgid "Rede adicional nao encontrada"
+msgstr "Additional network not found"
+
+msgid "Estado da rede invalido"
+msgstr "Invalid network state"
+
+msgid "Estado do SSID oculto invalido"
+msgstr "Invalid hidden SSID state"
+
+msgid "Estado 2,4 GHz invalido"
+msgstr "Invalid 2.4 GHz state"
+
+msgid "Estado 5 GHz invalido"
+msgstr "Invalid 5 GHz state"
+
+msgid "Estado 6 GHz invalido"
+msgstr "Invalid 6 GHz state"
+
+msgid "Ao menos uma frequencia de Wi-Fi deve permanecer ativa"
+msgstr "At least one Wi-Fi band must remain active"
+
+msgid "Os nomes das redes 2,4 GHz e 5 GHz devem ter entre 1 e 32 caracteres"
+msgstr "2.4 GHz and 5 GHz network names must be between 1 and 32 characters"
+
+msgid "O nome da rede 6 GHz deve ter entre 1 e 32 caracteres"
+msgstr "6 GHz network name must be between 1 and 32 characters"
+
+msgid "O nome da rede deve ter entre 1 e 32 caracteres"
+msgstr "Network name must be between 1 and 32 characters"
+
+msgid "Defina uma senha de 8 a 63 caracteres ao ativar criptografia WPA2/WPA3"
+msgstr "Set an 8 to 63 character password when enabling WPA2/WPA3 encryption"
+
+msgid "A rede principal nao pode ser desligada por este atalho"
+msgstr "Primary network cannot be turned off via this shortcut"
+
+msgid "Falha ao criar backup antes da alteracao do Wi-Fi"
+msgstr "Failed to create backup before Wi-Fi change"
+
+msgid "Nenhum radio Wi-Fi encontrado"
+msgstr "No Wi-Fi radio found"
+
+msgid "Radio 2,4 GHz nao encontrado"
+msgstr "2.4 GHz radio not found"
+
+msgid "Radio 5 GHz nao encontrado"
+msgstr "5 GHz radio not found"
+
+msgid "Radio 6 GHz nao encontrado"
+msgstr "6 GHz radio not found"
+
+msgid "Identificador invalido"
+msgstr "Invalid identifier"
+
+msgid "Identificador protegido"
+msgstr "Protected identifier"
+
+msgid "Modo de canal invalido"
+msgstr "Invalid channel mode"
+
+msgid "Largura 2,4 GHz invalida"
+msgstr "Invalid 2.4 GHz channel width"
+
+msgid "Largura 5 GHz invalida"
+msgstr "Invalid 5 GHz channel width"
+
+msgid "Largura 320 MHz requer hardware Wi-Fi 7 (EHT); este radio 6 GHz (Wi-Fi 6E) suporta ate 160 MHz."
+msgstr "320 MHz width requires Wi-Fi 7 (EHT) hardware; this 6 GHz radio (Wi-Fi 6E) supports up to 160 MHz."
+
+msgid "Largura 6 GHz invalida"
+msgstr "Invalid 6 GHz channel width"
+
+msgid "Potencia TX invalida (use auto, max ou 1-30 dBm)"
+msgstr "Invalid TX power (use auto, max, or 1-30 dBm)"
+
+msgid "802.11h (DFS) e obrigatorio em 160 MHz (bloco 36-64 inclui canais DFS 52-64); reduza a largura para 80 MHz antes de desativar."
+msgstr "802.11h (DFS) is required on 160 MHz (block 36-64 includes DFS channels 52-64); reduce width to 80 MHz before disabling."
+
+msgid "Driver Wi-Fi compativel com WED (mt7915e/mt7996e) nao encontrado neste hardware."
+msgstr "WED-compatible Wi-Fi driver (mt7915e/mt7996e) not found on this hardware."
+
+msgid "WPS PBC indisponivel (nenhum AP ativo aceitou wps_start; verifique wpad completo e WPS habilitado)"
+msgstr "WPS PBC unavailable (no active AP accepted wps_start; check full wpad and WPS enabled)"
+
+msgid "Mesh 802.11s via mac80211 nao e suportado em driver Qualcomm QSDK."
+msgstr "802.11s Mesh via mac80211 is not supported on Qualcomm QSDK driver."
+
+msgid "Mesh 802.11s requer wpad completo (wpad-mbedtls/wpad-mesh); atualize o motor Wi-Fi antes de ativar."
+msgstr "802.11s Mesh requires full wpad (wpad-mbedtls/wpad-mesh); upgrade the Wi-Fi engine before enabling."
+
+msgid "O driver Wi-Fi deste hardware nao suporta interfaces mesh point (802.11s)."
+msgstr "This hardware Wi-Fi driver does not support mesh point (802.11s) interfaces."
+
+msgid "Mesh ID invalido (1 a 32 caracteres sem controle)"
+msgstr "Invalid Mesh ID (1 to 32 characters, no control chars)"
+
+msgid "Chave Mesh WPA3 invalida (8 a 63 caracteres)"
+msgstr "Invalid WPA3 Mesh key (8 to 63 characters)"
+
+msgid "IP do mestre invalido"
+msgstr "Invalid Master IP"
+
+msgid "Modo de IP invalido"
+msgstr "Invalid IP mode"
+
+msgid "IP do satelite invalido"
+msgstr "Invalid Satellite IP"
+
+msgid "Estado de mesh sem fio invalido"
+msgstr "Invalid wireless mesh state"
+
+msgid "Mesh ID invalido"
+msgstr "Invalid Mesh ID"
+
+msgid "Chave mesh invalida (8-63 caracteres)"
+msgstr "Invalid mesh key (8-63 characters)"
+
+msgid "Chave mesh invalida"
+msgstr "Invalid mesh key"
+
+msgid "SSID 2.4G invalido"
+msgstr "Invalid 2.4G SSID"
+
+msgid "Senha Wi-Fi 2.4G invalida"
+msgstr "Invalid 2.4G Wi-Fi password"
+
+msgid "SSID 5G invalido"
+msgstr "Invalid 5G SSID"
+
+msgid "Senha Wi-Fi 5G invalida"
+msgstr "Invalid 5G Wi-Fi password"
+
+msgid "Dominio de mobilidade invalido"
+msgstr "Invalid mobility domain"
+
+msgid "Mascara de rede invalida"
+msgstr "Invalid subnet mask"
+
+msgid "Modo de potencia TX invalido"
+msgstr "Invalid TX power mode"
+
+msgid "Criptografia 2.4G invalida"
+msgstr "Invalid 2.4G encryption"
+
+msgid "Criptografia 5G invalida"
+msgstr "Invalid 5G encryption"
+
+msgid "PMF 2.4G invalido"
+msgstr "Invalid 2.4G PMF"
+
+msgid "PMF 5G invalido"
+msgstr "Invalid 5G PMF"
+
+msgid "Flag sync_all_lan invalida"
+msgstr "Invalid sync_all_lan flag"
+
+msgid "DNS do satelite invalido"
+msgstr "Invalid Satellite DNS"
+
+msgid "Hardware não suporta Wi-Fi 6 ou Wi-Fi 7"
+msgstr "Hardware does not support Wi-Fi 6 or Wi-Fi 7"
+
+msgid "Codigo de pais invalido"
+msgstr "Invalid country code"
+
+msgid "Iniciando atualizacao do motor Wi-Fi..."
+msgstr "Starting Wi-Fi engine upgrade..."
+
+msgid "Estado MLO invalido (use 1 ou 0)"
+msgstr "Invalid MLO state (use 1 or 0)"
+
+msgid "Estado invalido para wifi-roam-rebind-toggle (use 1 ou 0)"
+msgstr "Invalid state for wifi-roam-rebind-toggle (use 1 or 0)"
+
+msgid "Limites de banda por dispositivo via nftables indisponiveis em firewall3 (fw3)."
+msgstr "Per-device bandwidth limits via nftables unavailable on firewall3 (fw3)."
+
+msgid "Erro de sintaxe nftables no arquivo de limites"
+msgstr "nftables syntax error in limits file"
+
+msgid "RAM /tmp insuficiente para medidor automatico. Use Fast.com/manual."
+msgstr "Insufficient /tmp RAM for automatic speedtest. Use Fast.com/manual."
+
+msgid "Medidor indisponivel"
+msgstr "Speedtest unavailable"
+
+msgid "A interface esta sem link fisico"
+msgstr "Interface has no physical link"
+
+msgid "SQM nao disponivel em modo AP/Satelite/HUB"
+msgstr "SQM not available in AP/Satellite/HUB mode"
+
+msgid "Velocidade invalida"
+msgstr "Invalid speed"
+
+msgid "Velocidade fora do intervalo"
+msgstr "Speed out of range"
+
+msgid "SQM (sqm-scripts) nao instalado"
+msgstr "SQM (sqm-scripts) not installed"
+
+msgid "Nome muito longo"
+msgstr "Name too long"
+
+msgid "Nenhum IP disponivel na sub-rede LAN"
+msgstr "No available IP in the LAN subnet"
+
+msgid "IP fora da sub-rede LAN gerenciada"
+msgstr "IP outside the managed LAN subnet"
+
+msgid "Esse IP ja esta reservado para outro dispositivo"
+msgstr "That IP is already reserved for another device"
+
+msgid "IP invalido"
+msgstr "Invalid IP"
+
+msgid "Nome invalido ou muito longo"
+msgstr "Invalid or too long name"
+
+msgid "Controles de roteamento, DHCP, QoS, Parental e DMZ estao disponiveis apenas no Roteador Mestre."
+msgstr "Routing, DHCP, QoS, Parental, and DMZ controls are only available on the Master Router."
+
+msgid "Prioridade invalida"
+msgstr "Invalid priority"
+
+msgid "Ative o IPv6 no roteador antes de definir um aparelho como IPv6 Puro"
+msgstr "Enable IPv6 on the router before setting a device to IPv6-Only"
+
+msgid "Use um IPv4 valido de uma rede local, diferente do endereco do roteador"
+msgstr "Use a valid IPv4 address from a local subnet, different from the router IP"
+
+msgid "Ative o SQM antes de priorizar o dispositivo"
+msgstr "Enable SQM before prioritizing the device"
+
+msgid "Nao e possivel definir rota exclusiva de WAN sem um endereco IP valido para o dispositivo."
+msgstr "Cannot set an exclusive WAN route without a valid IP address for the device."
+
+msgid "Confirmacao de reinicio invalida"
+msgstr "Invalid reboot confirmation"
+
+msgid "A confirmacao expirou; tente novamente"
+msgstr "Confirmation expired; please try again"
+
+msgid "Aguarde os 2 segundos de seguranca"
+msgstr "Please wait the 2-second safety delay"
+
+msgid "IP do Roteador Mestre nao configurado para reconexao do cluster."
+msgstr "Master Router IP not configured for cluster reconnection."
+
+msgid "Chave ft_sae_key ausente para sincronizacao."
+msgstr "Missing ft_sae_key for synchronization."
+
+msgid "Serial AFC invalido"
+msgstr "Invalid AFC serial"
+
+msgid "Cert ID AFC invalido"
+msgstr "Invalid AFC Cert ID"
+
+msgid "Latitude AFC invalida"
+msgstr "Invalid AFC latitude"
+
+msgid "Longitude AFC invalida"
+msgstr "Invalid AFC longitude"
+
+msgid "Altura AFC invalida"
+msgstr "Invalid AFC height"
+
+msgid "Socket afcd invalido"
+msgstr "Invalid afcd socket"
+
+msgid "Campos obrigatorios AFC ausentes."
+msgstr "Required AFC fields missing."
+
+msgid "Valor invalido para rrm-11k-toggle (use 0 ou 1)"
+msgstr "Invalid value for rrm-11k-toggle (use 0 or 1)"
+
+msgid "FT-SAE Centralizado"
+msgstr "Centralized FT-SAE"
+
+msgid "Portoes FT-SAE degradados; revertido com seguranca para 802.11r desligado em WPA3."
+msgstr "FT-SAE gates degraded; safely reverted to 802.11r off on WPA3."
+
+msgid "Preamble Puncturing"
+msgstr "Preamble Puncturing"
+
+msgid "AFC 6 GHz"
+msgstr "6 GHz AFC"
+
+msgid "Uso: rrm-ftsae-toggle <0|1>"
+msgstr "Usage: rrm-ftsae-toggle <0|1>"
+
+msgid "Processo encerrado"
+msgstr "Process exited"
+
+msgid "Arquitetura nao suportada pelo Speedify. Requer aarch64 ou x86_64."
+msgstr "Architecture unsupported by Speedify. Requires aarch64 or x86_64."
+
+msgid "Nenhum cliente HTTP (curl/wget/uclient-fetch) encontrado"
+msgstr "No HTTP client (curl/wget/uclient-fetch) found"
+
+msgid "Instalador get.speedify.com falhou. Tentando pacote oficial direto..."
+msgstr "get.speedify.com installer failed. Trying direct official package..."
+
+msgid "Falha ao instalar Speedify oficial."
+msgstr "Failed to install official Speedify."
+
+msgid "Nenhuma configuracao local do Speedify encontrada para salvar."
+msgstr "No local Speedify configuration found to save."
+
+msgid "Arquitetura Speedify sem pacote conhecido."
+msgstr "No known Speedify package for this architecture."
+
+msgid "Falha ao baixar pacote Speedify com TLS valido. Se o roteador estiver sem Internet ou CA, envie o pacote para /tmp/ark-speedify-cache/speedify.apk e tente novamente."
+msgstr "Failed to download Speedify package with valid TLS. If router lacks Internet or CA certs, upload the package to /tmp/ark-speedify-cache/speedify.apk and retry."
+
+msgid "Download Speedify vazio ou invalido."
+msgstr "Empty or invalid Speedify download."
+
+msgid "Falha ao instalar kmod-tun. O Speedify precisa de /dev/net/tun."
+msgstr "Failed to install kmod-tun. Speedify requires /dev/net/tun."
+
+msgid "Gerenciador de pacotes nao encontrado para instalar kmod-tun. Instale kmod-tun manualmente."
+msgstr "Package manager not found to install kmod-tun. Install kmod-tun manually."
+
+msgid "kmod-tun instalado/verificado, mas /dev/net/tun ainda nao existe."
+msgstr "kmod-tun installed/verified, but /dev/net/tun still does not exist."
+
+msgid "Arquitetura nao suportada pelo Speedify."
+msgstr "Architecture not supported by Speedify."
+
+msgid "Armazenamento externo nao encontrado. Monte um pendrive USB real em /mnt/sda1, /mnt/usb ou configure ARK_SPEEDIFY_EXTERNAL_TARGET."
+msgstr "External storage not found. Mount a real USB drive at /mnt/sda1, /mnt/usb, or set ARK_SPEEDIFY_EXTERNAL_TARGET."
+
+msgid "Armazenamento externo salvo nao encontrado."
+msgstr "Saved external storage not found."
+
+msgid "RAM /tmp insuficiente para Speedify temporario."
+msgstr "Insufficient /tmp RAM for temporary Speedify."
+
+msgid "WAN2 nao configurada e porta LAN1 nao encontrada."
+msgstr "WAN2 not configured and LAN1 port not found."
+
+msgid "WAN2 nao configurada. Este roteador nao tem portas LAN sobrando suficientes para converter LAN1 automaticamente."
+msgstr "WAN2 not configured. This router lacks enough spare LAN ports to auto-convert LAN1."
+
+msgid "WAN2 criada automaticamente na porta LAN1 por DHCP."
+msgstr "WAN2 automatically created on port LAN1 via DHCP."
+
+msgid "Este roteador nao esta em arquitetura Speedify suportada."
+msgstr "This router is not on a Speedify-supported architecture."
+
+msgid "WAN1 nao configurada."
+msgstr "WAN1 not configured."
+
+msgid "Falha ao criar backup antes da preparacao Speedify."
+msgstr "Failed to create backup before Speedify preparation."
+
+msgid "Nenhuma WAN valida encontrada."
+msgstr "No valid WAN found."
+
+msgid "Speedify CLI nao encontrado. Instale e faca login no Speedify primeiro."
+msgstr "Speedify CLI not found. Install and log in to Speedify first."
+
+msgid "Acao Speedify invalida"
+msgstr "Invalid Speedify action"
+
+msgid "Speedify conectado sem rota de Internet verificavel; revertendo para WAN normal."
+msgstr "Speedify connected without a verifiable Internet route; reverting to standard WAN."
+
+msgid "Speedify CLI nao encontrado. Inicie o Speedify primeiro."
+msgstr "Speedify CLI not found. Start Speedify first."
+
+msgid "Speedify nao retornou URL de ativacao."
+msgstr "Speedify did not return an activation URL."
+
+msgid "Speedify retornou URL de ativacao invalida (esperado https://)."
+msgstr "Speedify returned an invalid activation URL (expected https://)."
+
+msgid "Speedify retornou URL de ativacao malformada."
+msgstr "Speedify returned a malformed activation URL."
+
+msgid "Valor invalido para auto recuperacao Speedify"
+msgstr "Invalid value for Speedify auto recovery"
+
+msgid "O Speedify atua no agrupamento de links de operadora e deve ser executado exclusivamente no Roteador Mestre."
+msgstr "Speedify handles ISP link bonding and must run exclusively on the Master Router."
+
+msgid "Valor invalido para Speedify"
+msgstr "Invalid value for Speedify"
+
+msgid "Servico invalido"
+msgstr "Invalid service"
+
+msgid "Estado Bypass invalido"
+msgstr "Invalid Bypass state"
+
+msgid "Nome de servico invalido"
+msgstr "Invalid service name"
+
+msgid "Speedify indisponivel"
+msgstr "Speedify unavailable"
+
+msgid "Falha ao alterar Bypass"
+msgstr "Failed to toggle Bypass"
+
+msgid "Estado mestre Bypass invalido"
+msgstr "Invalid master Bypass state"
+
+msgid "Adaptador invalido"
+msgstr "Invalid adapter"
+
+msgid "Limite invalido"
+msgstr "Invalid limit"
+
+msgid "Falha ao salvar limite"
+msgstr "Failed to save limit"
+
+msgid "rpc-disconnect-test disponivel apenas em Modo Desenvolvedor (dev_mode=1)"
+msgstr "rpc-disconnect-test available only in Developer Mode (dev_mode=1)"
+
+msgid "Testador ark-probe-disconnect nao encontrado"
+msgstr "Tester ark-probe-disconnect not found"
+
+msgid "Modo Speedify invalido"
+msgstr "Invalid Speedify mode"
+
+msgid "ZeroTier indisponivel neste firmware."
+msgstr "ZeroTier unavailable in this firmware."
+
+msgid "Network ID ZeroTier invalido. Use 16 caracteres hexadecimais."
+msgstr "Invalid ZeroTier Network ID. Use 16 hexadecimal characters."
+
+msgid "Network ID ZeroTier invalido ou ausente."
+msgstr "Invalid or missing ZeroTier Network ID."
+
+msgid "WireGuard indisponivel no modo Ponto de Acesso / Satelite / HUB (exclusivo do Roteador Mestre para evitar perda de acesso de gestao)."
+msgstr "WireGuard unavailable in Access Point / Satellite / HUB mode (Master Router only to prevent loss of management access)."
+
+msgid "Nome do cliente obrigatorio"
+msgstr "Client name required"
+
+msgid "IP do cliente invalido"
+msgstr "Invalid client IP"
+
+msgid "Endpoint personalizado invalido"
+msgstr "Invalid custom endpoint"
+
+msgid "Sub-rede WireGuard esgotada (maximo de 253 clientes na faixa /24)"
+msgstr "WireGuard subnet exhausted (maximum 253 clients in /24 range)"
+
+msgid "Chave ou nome do peer obrigatorio"
+msgstr "Peer key or name required"
+
+msgid "Identificador de peer invalido"
+msgstr "Invalid peer identifier"
+
+msgid "Nome ou chave do peer obrigatorio"
+msgstr "Peer name or key required"
+
+msgid "Arquivo de configuracao .conf nao encontrado para este cliente"
+msgstr ".conf configuration file not found for this client"
+
+msgid "Informe pelo menos um IP ou faixa CIDR valida (ex: 192.168.73.10 ou 192.168.73.0/24)"
+msgstr "Enter at least one valid IP or CIDR range (e.g., 192.168.73.10 or 192.168.73.0/24)"
+
+msgid "Conteudo da configuracao vazio"
+msgstr "Empty configuration content"
+
+msgid "Informe pelo menos um IP ou faixa CIDR valida para o modo de faixas especificas"
+msgstr "Enter at least one valid IP or CIDR range for specific ranges mode"
+
+msgid "Falha ao decodificar arquivo .conf"
+msgstr "Failed to decode .conf file"
+
+msgid "Chave Privada (PrivateKey) nao encontrada no .conf"
+msgstr "PrivateKey not found in .conf"
+
+msgid "Chave Privada (PrivateKey) invalida no .conf (esperado Base64 de 44 caracteres)"
+msgstr "Invalid PrivateKey in .conf (expected 44-character Base64)"
+
+msgid "Chave Publica do Servidor (PublicKey) nao encontrada no .conf"
+msgstr "Server PublicKey not found in .conf"
+
+msgid "Chave Publica (PublicKey) invalida no .conf (esperado Base64 de 44 caracteres)"
+msgstr "Invalid PublicKey in .conf (expected 44-character Base64)"
+
+msgid "Chave PresharedKey invalida no .conf (esperado Base64 de 44 caracteres)"
+msgstr "Invalid PresharedKey in .conf (expected 44-character Base64)"
+
+msgid "Endpoint do Servidor nao encontrado no .conf"
+msgstr "Server Endpoint not found in .conf"
+
+msgid "PersistentKeepalive invalido no .conf"
+msgstr "Invalid PersistentKeepalive in .conf"
+
+msgid "Endpoint IPv6 invalido no .conf"
+msgstr "Invalid IPv6 Endpoint in .conf"
+
+msgid "Endpoint IPv6 invalido no .conf (use [ipv6]:porta)"
+msgstr "Invalid IPv6 Endpoint in .conf (use [ipv6]:port)"
+
+msgid "Host do Endpoint invalido no .conf"
+msgstr "Invalid Endpoint host in .conf"
+
+msgid "Porta do Endpoint invalida no .conf"
+msgstr "Invalid Endpoint port in .conf"
+
+msgid "Parametro numerico AmneziaWG (Jc/Jmin/Jmax/S1/S2) invalido no .conf"
+msgstr "Invalid AmneziaWG numeric parameter (Jc/Jmin/Jmax/S1/S2) in .conf"
+
+msgid "Parametro AmneziaWG H1..H4 invalido no .conf"
+msgstr "Invalid AmneziaWG parameter H1..H4 in .conf"
+
+msgid "Configuracao AmneziaWG detectada, mas o binario /usr/bin/awg (pacote amneziawg-tools) nao esta instalado neste roteador. Instale amneziawg-tools para usar ofuscacao Anti-DPI."
+msgstr "AmneziaWG configuration detected, but /usr/bin/awg binary (amneziawg-tools package) is not installed on this router. Install amneziawg-tools to use Anti-DPI obfuscation."
+
+msgid "Erro: AdGuard Home nao pode ser instalado nos repositorios. O modo Nuvem anterior foi preservado."
+msgstr "Error: AdGuard Home could not be installed from repositories. Previous Cloud mode was preserved."
+
+msgid "Erro: AdGuard Home nao pode ser instalado. O pacote nao esta disponivel nos repositorios. O DNS padrao foi mantido."
+msgstr "Error: AdGuard Home could not be installed. Package unavailable in repositories. Default DNS was kept."
+
+msgid "Erro: AdGuard Home falhou ao iniciar na porta 5335. O modo Nuvem anterior foi preservado."
+msgstr "Error: AdGuard Home failed to start on port 5335. Previous Cloud mode was preserved."
+
+msgid "Erro: AdGuard Home falhou ao iniciar na porta 5335. O DNS padrao foi mantido para evitar queda de conexao."
+msgstr "Error: AdGuard Home failed to start on port 5335. Default DNS was kept to prevent connection loss."
+
+msgid "AdGuard Home nao esta em execucao."
+msgstr "AdGuard Home is not running."
+
+msgid "Senha incorreta do AdGuard Home."
+msgstr "Incorrect AdGuard Home password."
+
+msgid "LED Físico"
+msgstr "Physical LED"
+
+msgid "Painel Frontal (Verde Fixo)"
+msgstr "Front Panel (Solid Green)"
+
+msgid "LED Frontal de Conectividade / Status"
+msgstr "Front Connectivity / Status LED"
+
+msgid "Painel Superior (Predator Shield - Verde Pulsante)"
+msgstr "Top Panel (Predator Shield - Pulsing Green)"
+
+msgid "Efeito Respiração / Iluminação Superior"
+msgstr "Breathing Effect / Top Lighting"
+
+msgid "Painel Frontal Multi-Estado (Status, WAN e Cores)"
+msgstr "Multi-State Front Panel (Status, WAN & Colors)"
+
+msgid "Link óptico de alta velocidade"
+msgstr "High-speed optical link"
+
+msgid "Armazenamento ou modem externo"
+msgstr "Storage or external modem"
+
+msgid "WPS (Pareamento)"
+msgstr "WPS (Pairing)"
+
+msgid "Conexão Wi-Fi protegida"
+msgstr "Protected Wi-Fi connection"
+
+msgid "Conectividade celular"
+msgstr "Cellular connectivity"
+
+msgid "Sincronização entre nós sem fio"
+msgstr "Sync between wireless nodes"
+
+msgid "Faixa limpa de 6 GHz (Wi-Fi 6E/7)"
+msgstr "Clean 6 GHz band (Wi-Fi 6E/7)"
+
+msgid "MediaTek Filogic (802.11ax / Wi-Fi 6)"
+msgstr "MediaTek Filogic (802.11ax / Wi-Fi 6)"
+
+msgid "Wi-Fi 2.4 GHz (Longo Alcance)"
+msgstr "2.4 GHz Wi-Fi (Long Range)"
+
+msgid "Qualcomm Atheros (Até 1300+ Mbps)"
+msgstr "Qualcomm Atheros (Up to 1300+ Mbps)"
+
+msgid "Qualcomm Atheros (Até 450 Mbps)"
+msgstr "Qualcomm Atheros (Up to 450 Mbps)"
+
+msgid "Realtek (802.11ac/ax)"
+msgstr "Realtek (802.11ac/ax)"
+
+msgid "Realtek (802.11n/ax)"
+msgstr "Realtek (802.11n/ax)"
+
+msgid "LED Bicolor (Verde: Operação Normal)"
+msgstr "Dual-Color LED (Green: Normal Operation)"
+
+msgid "LED Bicolor (Laranja: Alerta / Boot)"
+msgstr "Dual-Color LED (Amber: Alert / Boot)"
+
+msgid "LED Bicolor Verde / Laranja"
+msgstr "Dual-Color Green / Amber LED"
+
+msgid "Wi-Fi 2.4 GHz"
+msgstr "2.4 GHz Wi-Fi"
+
+msgid "LED do Painel Frontal (2.4 GHz)"
+msgstr "Front Panel LED (2.4 GHz)"
+
+msgid "Wi-Fi 5 GHz"
+msgstr "5 GHz Wi-Fi"
+
+msgid "LED do Painel Frontal (5 GHz)"
+msgstr "Front Panel LED (5 GHz)"
+
+msgid "Atividade de portas locais"
+msgstr "Local port activity"
+
+msgid "Alimentação e status do sistema"
+msgstr "System power and status"
+
+msgid "MediaTek Filogic 880 (MT7988 Quad-Core 1.8 GHz)"
+msgstr "MediaTek Filogic 880 (MT7988 Quad-Core 1.8 GHz)"
+
+msgid "Filogic 880 (PPE v3 + WED 10GbE)"
+msgstr "Filogic 880 (PPE v3 + WED 10GbE)"
+
+msgid "MediaTek Filogic 830 (MT7986 Quad-Core 2.0 GHz)"
+msgstr "MediaTek Filogic 830 (MT7986 Quad-Core 2.0 GHz)"
+
+msgid "Filogic 830 (PPE v2 + WED 2.5GbE)"
+msgstr "Filogic 830 (PPE v2 + WED 2.5GbE)"
+
+msgid "MediaTek Filogic 820 (MT7981 Dual-Core 1.3 GHz)"
+msgstr "MediaTek Filogic 820 (MT7981 Dual-Core 1.3 GHz)"
+
+msgid "Filogic 820 (PPE v2 + WED Gigabit)"
+msgstr "Filogic 820 (PPE v2 + WED Gigabit)"
+
+msgid "MediaTek MT7622 (Dual-Core 1.35 GHz)"
+msgstr "MediaTek MT7622 (Dual-Core 1.35 GHz)"
+
+msgid "MediaTek MT7622 (PPE + WED)"
+msgstr "MediaTek MT7622 (PPE + WED)"
+
+msgid "MediaTek MT7621A (Dual-Core 4T 880 MHz)"
+msgstr "MediaTek MT7621A (Dual-Core 4T 880 MHz)"
+
+msgid "MT7621A (PPE v1 HW NAT + Multicore)"
+msgstr "MT7621A (PPE v1 HW NAT + Multicore)"
+
+msgid "Qualcomm IPQ5332 (Acer Predator Connect T7)"
+msgstr "Qualcomm IPQ5332 (Acer Predator Connect T7)"
+
+msgid "Qualcomm IPQ5332 (Flowtable Multicore + Wi-Fi 7 BE11000)"
+msgstr "Qualcomm IPQ5332 (Multicore Flowtable + Wi-Fi 7 BE11000)"
+
+msgid "Qualcomm IPQ (ARMv8 Multicore High-Speed)"
+msgstr "Qualcomm IPQ (High-Speed ARMv8 Multicore)"
+
+msgid "Qualcomm IPQ (SFE / Flowtable Multicore)"
+msgstr "Qualcomm IPQ (SFE / Multicore Flowtable)"
+
+msgid "Qualcomm IPQ4019 / Dakota (Quad-Core 717 MHz)"
+msgstr "Qualcomm IPQ4019 / Dakota (Quad-Core 717 MHz)"
+
+msgid "Qualcomm IPQ40xx (Quad-Core SFE / RPS)"
+msgstr "Qualcomm IPQ40xx (Quad-Core SFE / RPS)"
+
+msgid "Rockchip ARM (GMAC Multiqueue + Big.LITTLE)"
+msgstr "Rockchip ARM (GMAC Multiqueue + Big.LITTLE)"
+
+msgid "Raspberry Pi / Broadcom ARM"
+msgstr "Raspberry Pi / Broadcom ARM"
+
+msgid "Broadcom ARM (Multicore Fastpath)"
+msgstr "Broadcom ARM (Multicore Fastpath)"
+
+msgid "Broadcom BCM4908 / BCM4912 (Quad-Core ARM)"
+msgstr "Broadcom BCM4908 / BCM4912 (Quad-Core ARM)"
+
+msgid "Broadcom High-End (Multicore Fastpath)"
+msgstr "Broadcom High-End (Multicore Fastpath)"
+
+msgid "Universal Multicore (Flowtable + RPS)"
+msgstr "Universal Multicore (Flowtable + RPS)"
+
+msgid "ARMv8 (64-bit)"
+msgstr "ARMv8 (64-bit)"
+
+msgid "ARM (32-bit)"
+msgstr "ARM (32-bit)"
+
+msgid "MIPS (64-bit)"
+msgstr "MIPS (64-bit)"
+
+msgid "MIPS (32-bit)"
+msgstr "MIPS (32-bit)"
+
+msgid "x86 (64-bit)"
+msgstr "x86 (64-bit)"
+
+msgid "x86 (32-bit)"
+msgstr "x86 (32-bit)"
+
+msgid "NAND Flash (UBI)"
+msgstr "NAND Flash (UBI)"
+
+msgid "SPI Flash (NOR)"
+msgstr "SPI Flash (NOR)"
+
+msgid "eMMC / MicroSD"
+msgstr "eMMC / MicroSD"
+
+msgid "SSD NVMe PCIe"
+msgstr "NVMe PCIe SSD"
+
+msgid "USB / Pendrive Externo"
+msgstr "External USB Flash Drive"
+
+msgid "Disco Virtual (VM)"
+msgstr "Virtual Disk (VM)"
+
+msgid "SSD / Disco Local"
+msgstr "SSD / Local Disk"
+
+msgid "Flash Overlay"
+msgstr "Flash Overlay"
+
+msgid "Processador (CPU)"
+msgstr "Processor (CPU)"
+
+msgid "Cluster SoC / NPU"
+msgstr "SoC / NPU Cluster"
+
+msgid "SSD NVMe"
+msgstr "NVMe SSD"
+
+msgid "Socket CPU"
+msgstr "CPU Socket"
+
+msgid "Switch Ethernet"
+msgstr "Ethernet Switch"
+
+msgid "DMZ indisponível em modo AP/HUB."
+msgstr "DMZ unavailable in AP/HUB mode."
+
+msgid "Endereço IPv4 inválido para DMZ"
+msgstr "Invalid IPv4 address for DMZ"
+
+msgid "O IP do DMZ deve pertencer à mesma rede local (LAN) do roteador"
+msgstr "DMZ IP must belong to the same local network (LAN) as the router"
+
+msgid "Zona WAN inválida para DMZ"
+msgstr "Invalid WAN zone for DMZ"
+
+msgid "Endereço MAC inválido"
+msgstr "Invalid MAC address"
+
+msgid "UPnP indisponível em modo AP/HUB."
+msgstr "UPnP unavailable in AP/HUB mode."
+
+msgid "Serviço miniupnpd não instalado neste roteador. Instale UPnP na Central de Recursos."
+msgstr "miniupnpd service not installed on this router. Install UPnP from the Feature Center."
+
+msgid "Protocolo inválido"
+msgstr "Invalid protocol"
+
+msgid "Porta inválida"
+msgstr "Invalid port"
+
+msgid "Full Cone NAT indisponível em modo AP/HUB."
+msgstr "Full Cone NAT unavailable in AP/HUB mode."
+
+msgid "einat-ebpf suporta apenas ativar (1) ou desativar (0)."
+msgstr "einat-ebpf only supports enable (1) or disable (0)."
+
+msgid "Firmware OpenWrt oficial sem kmod-nft-fullcone nem einat-ebpf no kernel. O ARK mantém Cone EIM (masquerade persistent) e UPnP/DMZ."
+msgstr "Official OpenWrt firmware without kmod-nft-fullcone or einat-ebpf in kernel. ARK keeps EIM Cone (persistent masquerade) and UPnP/DMZ."
+
+msgid "fw3 (iptables) suporta apenas Full Cone (1) ou Desativado (0)."
+msgstr "fw3 (iptables) only supports Full Cone (1) or Disabled (0)."
+
+msgid "Módulo xt_FULLCONENAT (kmod-ipt-fullconenat) não encontrado neste firmware."
+msgstr "xt_FULLCONENAT module (kmod-ipt-fullconenat) not found in this firmware."
+
+msgid "Zona WAN não encontrada em /etc/config/firewall"
+msgstr "WAN zone not found in /etc/config/firewall"
+
+msgid "Host STUN inválido"
+msgstr "Invalid STUN host"
+
+msgid "Porta STUN inválida"
+msgstr "Invalid STUN port"
+
+msgid "Porta STUN fora do intervalo (1-65535)"
+msgstr "STUN port out of range (1-65535)"
+
+msgid "Sem resposta UDP STUN (verifique conectividade WAN ou bloqueio UDP 3478)."
+msgstr "No UDP STUN response (check WAN connectivity or UDP 3478 blocking)."
+
+msgid "DNS Turbo indisponível em modo AP/HUB."
+msgstr "Turbo DNS unavailable in AP/HUB mode."
+
+msgid "DNS sobre HTTPS (DoH) indisponível em modo AP/HUB."
+msgstr "DNS over HTTPS (DoH) unavailable in AP/HUB mode."
+
+msgid "Nao foi possivel instalar o pacote https-dns-proxy neste sistema."
+msgstr "Could not install the https-dns-proxy package on this system."
+
+msgid "O daemon https-dns-proxy não respondeu nas portas 5053/5054; DoH foi revertido para evitar perda de DNS."
+msgstr "The https-dns-proxy daemon did not respond on ports 5053/5054; DoH was reverted to prevent DNS loss."
+
+msgid "Falha ao ativar ZRAM: módulo kmod-zram ou /dev/zram0 indisponível neste kernel."
+msgstr "Failed to enable ZRAM: kmod-zram module or /dev/zram0 unavailable in this kernel."
+
+msgid "Interceptação NTP indisponível em modo AP/HUB."
+msgstr "NTP interception unavailable in AP/HUB mode."
+
+msgid "Preferencia HTTPS invalida"
+msgstr "Invalid HTTPS preference"
+
+msgid "HTTPS ou certificado indisponivel"
+msgstr "HTTPS or certificate unavailable"
+
+msgid "Pacote ksmbd-server nao esta instalado."
+msgstr "ksmbd-server package is not installed."
+
+msgid "Servico /etc/init.d/ksmbd nao encontrado."
+msgstr "Service /etc/init.d/ksmbd not found."
+
+msgid "Falha ao iniciar o servico KSMBD."
+msgstr "Failed to start KSMBD service."
+
+msgid "Servico KSMBD nao permaneceu em execucao apos iniciar."
+msgstr "KSMBD service did not stay running after startup."
+
+msgid "Workgroup invalido"
+msgstr "Invalid workgroup"
+
+msgid "Descricao invalida"
+msgstr "Invalid description"
+
+msgid "Pelo menos uma interface deve permanecer ativa para o KSMBD (nao e possivel bloquear a ultima rede ativa)."
+msgstr "At least one interface must remain active for KSMBD (cannot block the last active network)."
+
+msgid "Nome de usuario SMB invalido"
+msgstr "Invalid SMB username"
+
+msgid "Senha SMB invalida"
+msgstr "Invalid SMB password"
+
+msgid "Utilitario ksmbd.adduser (ksmbd-utils) nao instalado. Instale o pacote KSMBD antes de cadastrar contas."
+msgstr "ksmbd.adduser utility (ksmbd-utils) not installed. Install KSMBD package before adding accounts."
+
+msgid "Falha ao registrar usuario SMB via ksmbd.adduser"
+msgstr "Failed to register SMB user via ksmbd.adduser"
+
+msgid "Permissao invalida"
+msgstr "Invalid permission"
+
+msgid "Unidade em uso; nao foi possivel desmontar com seguranca."
+msgstr "Drive in use; could not unmount safely."
+
+msgid "Unidade nao esta montada para benchmark"
+msgstr "Drive is not mounted for benchmark"
+
+msgid "Espaco livre insuficiente na unidade USB para benchmark (minimo 48 MB livres)."
+msgstr "Insufficient free space on USB drive for benchmark (minimum 48 MB free)."
+
+msgid "Falha ao gravar arquivo de benchmark na unidade"
+msgstr "Failed to write benchmark file on drive"
+
+msgid "Falha ao ler arquivo de benchmark na unidade"
+msgstr "Failed to read benchmark file on drive"
+
+msgid "Unidade em uso; nao foi possivel desmontar com seguranca para fsck"
+msgstr "Drive in use; could not safely unmount for fsck"
+
+msgid "Confirmacao de formatacao expirada ou ausente. Reabra o assistente de formatacao."
+msgstr "Format confirmation expired or missing. Reopen the format wizard."
+
+msgid "Unidade em uso; nao foi possivel desmontar com seguranca para formatar."
+msgstr "Drive in use; could not safely unmount to format."
+
+msgid "Pacote etherwake ainda nao instalado. Instale o recurso Wake-on-LAN para disparar quadros L2 0x0842 na rede."
+msgstr "etherwake package not yet installed. Install the Wake-on-LAN feature to send L2 0x0842 frames on the network."
+
+msgid "Endereco MAC invalido"
+msgstr "Invalid MAC address"
+
+msgid "Nome do dispositivo invalido"
+msgstr "Invalid device name"
+
+msgid "Endereco IPv4 invalido"
+msgstr "Invalid IPv4 address"
+
+msgid "WAN nao encontrada"
+msgstr "WAN not found"
+
+msgid "Módulo Starlink do ARK não instalado."
+msgstr "ARK Starlink module not installed."
+
+msgid "Estado da visualização Starlink inválido"
+msgstr "Invalid Starlink display state"
+
+msgid "Estado invalido (0 ou 1)"
+msgstr "Invalid state (0 or 1)"
+
+msgid "Valor invalido para always_show"
+msgstr "Invalid value for always_show"
+
+msgid "Valor invalido para enabled"
+msgstr "Invalid value for enabled"
+
+msgid "Modo de telemetria invalido"
+msgstr "Invalid telemetry mode"
+
+msgid "Retencao invalida (1-720 horas)"
+msgstr "Invalid retention (1-720 hours)"
+
+msgid "Valor invalido para purge_boot_email"
+msgstr "Invalid value for purge_boot_email"
+
+msgid "Valor invalido para email_enabled"
+msgstr "Invalid value for email_enabled"
+
+msgid "Provedor de email invalido"
+msgstr "Invalid email provider"
+
+msgid "resend_api_key invalida"
+msgstr "Invalid resend_api_key"
+
+msgid "email_to invalido"
+msgstr "Invalid email_to"
+
+msgid "Formato de email_to invalido"
+msgstr "Invalid email_to format"
+
+msgid "email_from invalido"
+msgstr "Invalid email_from"
+
+msgid "Formato de email_from invalido"
+msgstr "Invalid email_from format"
+
+msgid "Valor invalido para attach_csv"
+msgstr "Invalid value for attach_csv"
+
+msgid "Servidor SMTP invalido"
+msgstr "Invalid SMTP server"
+
+msgid "Porta SMTP invalida"
+msgstr "Invalid SMTP port"
+
+msgid "Valor invalido para smtp_tls"
+msgstr "Invalid value for smtp_tls"
+
+msgid "smtp_user nao pode conter espacos"
+msgstr "smtp_user cannot contain spaces"
+
+msgid "Intervalo de email invalido (0-10080)"
+msgstr "Invalid email interval (0-10080)"
+
+msgid "Falha no envio do relatório por e-mail"
+msgstr "Failed to send email report"
+
+msgid "Disparo de e-mail de teste iniciado..."
+msgstr "Test email dispatch started..."
+
+msgid "Envio de e-mail de teste iniciado em segundo plano"
+msgstr "Test email sending started in background"
+
+msgid "Mailer nao encontrado"
+msgstr "Mailer not found"
+
+msgid "Nenhum teste recente"
+msgstr "No recent test"
+
+msgid "Daemon nao encontrado"
+msgstr "Daemon not found"
+
+msgid "Interface WAN inválida"
+msgstr "Invalid WAN interface"
+
+msgid "Endereco IPv6 literal nao suportado no NetWatch (use IPv4 ou dominio FQDN)"
+msgstr "Literal IPv6 address not supported in NetWatch (use IPv4 or FQDN domain)"
+
+msgid "Lista de endereços inválida"
+msgstr "Invalid address list"
+
+msgid "Outra alteração ainda está sendo aplicada no roteador. Aguarde concluir."
+msgstr "Another change is still being applied on the router. Please wait for completion."
+
+msgid "Nenhum LED fisico controlavel detectado neste hardware."
+msgstr "No controllable physical LEDs detected on this hardware."
+
+msgid "Telemetria Starlink automática disponível somente em aarch64 neste momento."
+msgstr "Automatic Starlink telemetry is currently available on aarch64 only."
+
+msgid "Nenhum cliente HTTP (curl/wget/uclient-fetch) disponível para preparar a telemetria."
+msgstr "No HTTP client (curl/wget/uclient-fetch) available to prepare telemetry."
+
+msgid "Outro download do cliente Starlink está em andamento. Tente novamente."
+msgstr "Another Starlink client download is already in progress. Try again."
+
+msgid "RAM temporária insuficiente para o cliente Starlink."
+msgstr "Insufficient temporary RAM for the Starlink client."
+
+msgid "Download do binário Starlink bloqueado: CA TLS ausente ou relógio não sincronizado (ajuste NTP e ca-bundle antes de baixar binário executável)."
+msgstr "Starlink binary download blocked: missing TLS CA or unsynchronized clock (set NTP and ca-bundle before downloading executable binary)."
+
+msgid "Não foi possível baixar o cliente Starlink para a RAM."
+msgstr "Could not download Starlink client to RAM."
+
+msgid "Download do cliente Starlink rejeitado: arquivo baixado não é um binário ELF válido."
+msgstr "Starlink client download rejected: downloaded file is not a valid ELF binary."
+
+msgid "Download do cliente Starlink rejeitado: divergência de SHA-256."
+msgstr "Starlink client download rejected: SHA-256 mismatch."
+
+msgid "Interface WAN inválida."
+msgstr "Invalid WAN interface."
+
+msgid "Uso: ark-starlink-telemetry query <interface-wan>"
+msgstr "Usage: ark-starlink-telemetry query <wan-interface>"
+
+msgid "Pareamento bloqueado: gere um codigo de pareamento temporario no Roteador Mestre antes de importar credenciais Wi-Fi/Mesh."
+msgstr "Pairing blocked: generate a temporary pairing code on the Master Router before importing Wi-Fi/Mesh credentials."
+
+msgid "WAN inválida."
+msgstr "Invalid WAN."
+
+msgid "WAN não configurada."
+msgstr "WAN not configured."
+
+msgid "WAN não está ativa."
+msgstr "WAN is not active."
+
+msgid "Resposta de telemetria inválida."
+msgstr "Invalid telemetry response."
+
+msgid "Endpoint público somente leitura: altere a rota Starlink autenticado no painel ARK Router."
+msgstr "Read-only public endpoint: change the Starlink route while authenticated in the ARK Router dashboard."
+
+msgid "Ação inválida."
+msgstr "Invalid action."
+
+msgid "Gerenciador de pacotes indisponivel para remocao"
+msgstr "Package manager unavailable for removal"
+
+msgid "BLOQUEIO DE SEGURANCA: Desative o acesso SMB pela WAN antes de habilitar acesso convidado (guest_ok)."
+msgstr "SECURITY BLOCK: Disable SMB access via WAN before enabling guest access (guest_ok)."
+
+msgid "BLOQUEIO DE SEGURANCA: Expor SMB (TCP 445/139) na WAN exige desativar acesso convidado (guest_ok=0) e cadastrar pelo menos um usuario autenticado."
+msgstr "SECURITY BLOCK: Exposing SMB (TCP 445/139) on WAN requires disabling guest access (guest_ok=0) and registering at least one authenticated user."

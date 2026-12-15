@@ -246,7 +246,7 @@ class TestSuperManualP0Fixes(unittest.TestCase):
         self.assertNotIn("memlimit [0-9]*[Mm][Bb]*", san_src)
         self.assertIn("memlimit [0-9]*[kKmMgGbB]*", doc_src)
         self.assertIn("memlimit [0-9]*[kKmMgGbB]*", san_src)
-        self.assertIn("_sq_is_gigabit", san_src)
+        self.assertIn("_sq_high_dl", san_src)
 
         # Validacao real da regex sed com 512K
         r = self.sb.run_sh("printf 'diffserv4 memlimit 512K ingress' | sed 's/memlimit [0-9]*[kKmMgGbB]*/memlimit 4M/g'")

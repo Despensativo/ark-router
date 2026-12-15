@@ -11,11 +11,25 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
 VERSION_FILE = os.path.join(REPO_DIR, "VERSION")
 
-LITE_DEPENDS = "attendedsysupgrade-common irqbalance iwinfo kmod-ifb kmod-sched-act-police kmod-sched-cake kmod-tun luci-app-attendedsysupgrade luci-app-mwan3 luci-app-nlbwmon luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base luci-i18n-mwan3-pt-br luci-i18n-nlbwmon-pt-br luci-i18n-sqm-pt-br luci-i18n-uhttpd-pt-br luci-i18n-upnp-pt-br miniupnpd-nftables nlbwmon owut rpcd tc-full"
-FULL_DEPENDS = "attendedsysupgrade-common irqbalance iwinfo jool-tools-netfilter kmod-ifb kmod-jool-netfilter kmod-sched-act-police kmod-sched-cake kmod-tun luci-app-attendedsysupgrade luci-app-mwan3 luci-app-nlbwmon luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base luci-i18n-mwan3-pt-br luci-i18n-nlbwmon-pt-br luci-i18n-sqm-pt-br luci-i18n-uhttpd-pt-br luci-i18n-upnp-pt-br miniupnpd-nftables nlbwmon owut rpcd tc-full zerotier"
+LITE_DEPENDS = "attendedsysupgrade-common ca-bundle curl irqbalance iwinfo kmod-ifb kmod-sched-act-police kmod-sched-cake kmod-tun luci-app-attendedsysupgrade luci-app-mwan3 luci-app-nlbwmon luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base miniupnpd-nftables nlbwmon owut rpcd tc-full"
+FULL_DEPENDS = "attendedsysupgrade-common ca-bundle curl irqbalance iwinfo jool-tools-netfilter kmod-ifb kmod-jool-netfilter kmod-sched-act-police kmod-sched-cake kmod-tun luci-app-attendedsysupgrade luci-app-mwan3 luci-app-nlbwmon luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base miniupnpd-nftables nlbwmon owut rpcd tc-full zerotier"
+AP_DEPENDS = "attendedsysupgrade-common iwinfo luci-app-attendedsysupgrade luci-app-package-manager luci-app-uhttpd luci-base luci-i18n-uhttpd-pt-br owut rpcd"
+ALL_VARIANTS = ("luci-app-ark-router", "luci-app-ark-router-full", "luci-app-ark-router-ap")
 
-def build_apk_variant(pkg_name, pkg_version, depends, description, is_full=False):
-    depends = augment_qos_dependencies(depends, "apk")
+AP_SKIP_INIT_SERVICES = ("ark-zerotier-ram", "ark-firewall-guard", "ark-pppoe-early")
+
+
+def _filter_ap_postinst(script_text):
+    return "\n".join(
+        line for line in script_text.splitlines()
+        if not any(f"/etc/init.d/{svc} " in line for svc in AP_SKIP_INIT_SERVICES)
+    ) + "\n"
+
+
+def build_apk_variant(pkg_name, pkg_version, depends, description, is_full=False, is_ap=False):
+    is_ap = is_ap or (pkg_name == "luci-app-ark-router-ap")
+    if not is_ap:
+        depends = augment_qos_dependencies(depends, "apk")
     out_dir = os.environ.get("ARK_PACKAGE_OUTPUT_DIR", os.path.join(REPO_DIR, "dist", "sdk"))
     os.makedirs(out_dir, exist_ok=True)
     out_file = os.path.join(out_dir, f"{pkg_name}-{pkg_version}.apk")
@@ -68,9 +82,25 @@ def build_apk_variant(pkg_name, pkg_version, depends, description, is_full=False
             sys.exit(2)
 
         # 5. Criar scripts de pre-install e post-install oficiais
+        fresh_min_kb = 1500 if is_ap else (35000 if is_full else 2500)
         pre_install = os.path.join(temp_dir, "pre-install")
         with open(pre_install, "w", encoding="utf-8") as f:
-            f.write("""#!/bin/sh
+            f.write(f"""#!/bin/sh
+if [ -z "${{IPKG_INSTROOT:-}}" ] && [ "${{IPKG_NO_SCRIPT:-0}}" != "1" ]; then
+	_ark_rp="${{ARK_ROOT:-}}"
+	avail="$(df -Pk /overlay 2>/dev/null | awk 'NR==2{{print $4; exit}}')"
+	if [ -n "$avail" ] && [ "$avail" -gt 0 ]; then
+		if [ -f "${{_ark_rp}}/usr/share/ark-router/VERSION" ]; then
+			if [ "$avail" -lt 650 ]; then
+				echo "ARK Router (upgrade): Insufficient /overlay space (${{avail}} KB available, >= 650 KB required)." >&2
+				exit 1
+			fi
+		elif [ "$avail" -lt {fresh_min_kb} ]; then
+			echo "ARK Router: Insufficient /overlay space (${{avail}} KB available, >= {fresh_min_kb} KB required)." >&2
+			exit 1
+		fi
+	fi
+fi
 mkdir -p /tmp/ark-cfg-preserve 2>/dev/null || true
 for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
 	[ -f "/etc/config/$cfg" ] && cp -af "/etc/config/$cfg" "/tmp/ark-cfg-preserve/$cfg" 2>/dev/null || true
@@ -81,8 +111,7 @@ exit 0
         os.chmod(pre_install, 0o755)
 
         post_install = os.path.join(temp_dir, "post-install")
-        with open(post_install, "w", encoding="utf-8") as f:
-            f.write("""#!/bin/sh
+        post_install_body = """#!/bin/sh
 for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
 	[ -f "/tmp/ark-cfg-preserve/$cfg" ] && cp -af "/tmp/ark-cfg-preserve/$cfg" "/etc/config/$cfg" 2>/dev/null || true
 	rm -f "/etc/config/$cfg.apk-new" 2>/dev/null || true
@@ -95,10 +124,10 @@ for apknew in /etc/init.d/ark-*.apk-new /etc/init.d/equipe-*.apk-new /etc/hotplu
 done
 chmod 0644 /usr/share/ark-router/VERSION 2>/dev/null || true
 chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-doctor /usr/sbin/equipe-traffic-history /usr/sbin/ark-* /usr/sbin/starlink-* 2>/dev/null || true
-chmod +x /usr/lib/ark/ark-control /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /lib/netifd/proto/*.sh 2>/dev/null || true
+chmod +x /usr/lib/ark/ark-control /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /etc/odhcp6c.user.d/* /lib/netifd/proto/*.sh 2>/dev/null || true
 chmod +x /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro /usr/libexec/ark-theme-led 2>/dev/null || true
 chmod 0600 /etc/config/starlink_telemetry 2>/dev/null || true
-chmod +x /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export 2>/dev/null || true
+chmod +x /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 chmod +x /etc/init.d/ark-* /etc/init.d/equipe-* /etc/init.d/starlink-* 2>/dev/null || true
 chmod +x /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* 2>/dev/null || true
 chown -R root:root /www/luci-static/ark /www/luci-static/resources/view/equipe-dashboard /usr/lib/ark /usr/sbin/equipe-dashboard-control 2>/dev/null || true
@@ -132,9 +161,32 @@ rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
 [ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history restart >/dev/null 2>&1 || true
 [ -x /etc/init.d/ark-netwatch ] && /etc/init.d/ark-netwatch enable >/dev/null 2>&1 || true
-chmod 0755 /usr/lib/ark/roaming.sh /usr/lib/ark/ark-roam-rebind.uc /usr/sbin/ark-roam-rebind /etc/init.d/ark-roam-rebind 2>/dev/null || true
+chmod 0755 /usr/lib/ark/roaming.sh /usr/lib/ark/ark-roam-rebind.uc /usr/sbin/ark-roam-rebind /etc/init.d/ark-roam-rebind /usr/lib/ark/ark-rrmd.uc /usr/lib/ark/ark-rrmd-11k.uc /etc/init.d/ark-rrmd /www/cgi-bin/ark-cluster-api 2>/dev/null || true
+chmod 0644 /usr/lib/ark/modules/rrm.sh /usr/lib/ark/modules/rrm_adv.sh 2>/dev/null || true
 [ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind restart >/dev/null 2>&1 || true
+_rrm_rp="${ARK_ROOT:-}"
+if [ -x "${_rrm_rp}/etc/init.d/ark-rrmd" ] && command -v ucode >/dev/null 2>&1; then
+	_rrm_qca=0
+	if [ -f "${_rrm_rp}/usr/lib/ark/common.sh" ] && (. "${_rrm_rp}/usr/lib/ark/common.sh" >/dev/null 2>&1 && ark_has_qca_wifi); then
+		_rrm_qca=1
+	elif [ -d "${_rrm_rp}/sys/module/qca_nss_ecm" ] || [ -d "${_rrm_rp}/sys/kernel/debug/ecm" ] || [ -x "${_rrm_rp}/usr/sbin/cfg80211tool" ] || grep -q "qcawificfg80211" "${_rrm_rp}/etc/config/wireless" 2>/dev/null; then
+		_rrm_qca=1
+	fi
+	_rrm_mem_kb="$(awk '/MemTotal:/ {print $2; exit}' "${_rrm_rp}/proc/meminfo" 2>/dev/null || echo 0)"
+	case "$_rrm_mem_kb" in ''|*[!0-9]*) _rrm_mem_kb=0 ;; esac
+	if [ -n "$_rrm_rp" ]; then
+		_rrm_udis="$(uci -q -c "${_rrm_rp}/etc/config" get equipe_dashboard.rrm.user_disabled 2>/dev/null || echo 0)"
+		_rrm_en="$(uci -q -c "${_rrm_rp}/etc/config" get equipe_dashboard.rrm.enabled 2>/dev/null || echo 1)"
+	else
+		_rrm_udis="$(uci -q get equipe_dashboard.rrm.user_disabled 2>/dev/null || echo 0)"
+		_rrm_en="$(uci -q get equipe_dashboard.rrm.enabled 2>/dev/null || echo 1)"
+	fi
+	if [ "$_rrm_qca" -eq 0 ] && [ "$((_rrm_mem_kb / 1024))" -ge 192 ] && [ "$_rrm_udis" != "1" ] && [ "$_rrm_en" != "0" ]; then
+		"${_rrm_rp}/etc/init.d/ark-rrmd" enable >/dev/null 2>&1 || true
+		"${_rrm_rp}/etc/init.d/ark-rrmd" restart >/dev/null 2>&1 || true
+	fi
+fi
 [ -x /usr/sbin/equipe-dashboard-control ] && /usr/sbin/equipe-dashboard-control netwatch-status >/dev/null 2>&1 || true
 [ -x /usr/sbin/equipe-dashboard-control ] && /usr/sbin/equipe-dashboard-control feature-enforce-policies >/dev/null 2>&1 || true
 [ -x /usr/sbin/ark-doctor ] && (/usr/sbin/ark-doctor --auto </dev/null >/dev/null 2>&1 &) || true
@@ -179,13 +231,15 @@ chmod 0755 /usr/lib/ark/roaming.sh /usr/lib/ark/ark-roam-rebind.uc /usr/sbin/ark
 	fi
 ) </dev/null >/dev/null 2>&1 &
 exit 0
-""")
+"""
+        with open(post_install, "w", encoding="utf-8") as f:
+            f.write(_filter_ap_postinst(post_install_body) if is_ap else post_install_body)
         os.chmod(post_install, 0o755)
 
         pre_deinstall = os.path.join(temp_dir, "pre-deinstall")
         with open(pre_deinstall, "w", encoding="utf-8") as f:
             f.write("""#!/bin/sh
-for svc in ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch ark-roam-rebind; do
+for svc in ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch ark-roam-rebind ark-rrmd; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" stop >/dev/null 2>&1 || true
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable >/dev/null 2>&1 || true
 done
@@ -224,21 +278,25 @@ exit 0
                 if f.startswith("._") or f == ".DS_Store":
                     os.remove(file_path)
                     continue
-                rel_path = os.path.relpath(file_path, payload_dir)
+                rel_path = os.path.relpath(file_path, payload_dir).replace(os.sep, "/")
                 is_exec = (
-                    rel_path.startswith("usr/sbin/")
-                    or rel_path.startswith("usr/bin/")
-                    or rel_path.startswith("usr/libexec/")
-                    or rel_path.startswith("www/cgi-bin/")
-                    or rel_path.startswith("etc/init.d/")
-                    or rel_path.startswith("etc/uci-defaults/")
-                    or rel_path.startswith("etc/hotplug.d/")
-                    or rel_path.startswith("etc/ppp/ip-up.d/")
-                    or rel_path.startswith("lib/netifd/proto/")
-                    or rel_path == "usr/lib/ark/ark-control"
-                    or rel_path.endswith(".sh")
-                    or rel_path.endswith(".uc")
-                    or rel_path.endswith(".qos")
+                    rel_path not in ("usr/lib/ark/modules/rrm.sh", "usr/lib/ark/modules/rrm_adv.sh")
+                    and (
+                        rel_path.startswith("usr/sbin/")
+                        or rel_path.startswith("usr/bin/")
+                        or rel_path.startswith("usr/libexec/")
+                        or rel_path.startswith("www/cgi-bin/")
+                        or rel_path.startswith("etc/init.d/")
+                        or rel_path.startswith("etc/uci-defaults/")
+                        or rel_path.startswith("etc/hotplug.d/")
+                        or rel_path.startswith("etc/ppp/ip-up.d/")
+                        or rel_path.startswith("etc/odhcp6c.user.d/")
+                        or rel_path.startswith("lib/netifd/proto/")
+                        or rel_path == "usr/lib/ark/ark-control"
+                        or rel_path.endswith(".sh")
+                        or rel_path.endswith(".uc")
+                        or rel_path.endswith(".qos")
+                    )
                 )
                 os.chmod(file_path, 0o755 if is_exec else 0o644)
 
@@ -252,8 +310,10 @@ exit 0
             subprocess.run(["xattr", "-cr", payload_dir], capture_output=True)
         env = os.environ.copy()
         env["COPYFILE_DISABLE"] = "1"
-        conflict_pkg = "luci-app-ark-router" if is_full else "luci-app-ark-router-full"
-        apk_depends = f"{depends} !{conflict_pkg}".strip()
+        conflict_pkgs = [p for p in ALL_VARIANTS if p != pkg_name]
+        neg_deps = " ".join(f"!{p}" for p in conflict_pkgs)
+        replaces_val = " ".join(conflict_pkgs)
+        apk_depends = f"{depends} {neg_deps}".strip()
         cmd = [
             apk_bin, "mkpkg", "--xattrs=no",
             "-I", f"name:{pkg_name}",
@@ -264,7 +324,7 @@ exit 0
             "-I", "license:MIT",
             "-I", f"depends:{apk_depends}",
             "-I", "provides:luci-app-ark-router-any=1",
-            "-I", f"replaces:{conflict_pkg}",
+            "-I", f"replaces:{replaces_val}",
             "-I", "tags:openwrt:section=luci",
             "-s", f"pre-install:{pre_install}",
             "-s", f"pre-upgrade:{pre_install}",
@@ -367,6 +427,14 @@ def main():
     # Create Full aliases
     _safe_copy(full_file, os.path.join(out_dir, f"luci-app-ark-router-full-{version}-r1.apk"))
     _safe_copy(full_file, os.path.join(out_dir, "luci-app-ark-router-full.apk"))
+
+    # 3. Build AP Satellite APK (lean 16 MB Flash flavor without edge-router deps)
+    ap_desc = "ARK Router AP Satellite dashboard for OpenWrt (16 MB Flash, Mac Native Build)"
+    ap_file = build_apk_variant("luci-app-ark-router-ap", pkg_version, AP_DEPENDS, ap_desc, is_full=False, is_ap=True)
+
+    # Create AP aliases
+    _safe_copy(ap_file, os.path.join(out_dir, f"luci-app-ark-router-ap-{version}-r1.apk"))
+    _safe_copy(ap_file, os.path.join(out_dir, "luci-app-ark-router-ap.apk"))
 
     print("=" * 60)
     print("Todos os pacotes APK foram construídos com sucesso:")

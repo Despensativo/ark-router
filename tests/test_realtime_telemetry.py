@@ -271,6 +271,7 @@ const ctx = {{
   lanPortsFromNetwork: () => [],
   getActiveWanList: () => [],
   getPingTargetInfo: () => ({{ target: '1.1.1.1' }}),
+  isSatelliteOrAp: () => false,
   values: (x) => (x && x.values) || {{}},
   iface: () => ({{}}),
   L: {{ bind: (fn, s) => fn.bind(s) }},

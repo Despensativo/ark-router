@@ -1,12 +1,96 @@
 #!/bin/sh
-# Observacao do endpoint HTTP local. Porta 80 sem resposta nao identifica
+# Observacao do endpoint HTTP/HTTPS local. Sem resposta nao identifica
 # servidor, configuracao ou causa; nunca autoriza kill/restart ou mudanca de ACL.
 
-if wget -q -T 3 -O /dev/null http://127.0.0.1/ >/dev/null 2>&1; then
-    exit 0
+_extract_port() {
+	local raw="$1" def="$2" tok="" port=""
+	for tok in $raw; do
+		port="${tok##*:}"
+		case "$port" in
+			''|*[!0-9]*) port="" ;;
+			*)
+				if [ "$port" -ge 1 ] && [ "$port" -le 65535 ] 2>/dev/null; then
+					printf '%s' "$port"
+					return 0
+				fi
+				;;
+		esac
+	done
+	printf '%s' "$def"
+}
+
+_read_uhttpd_cfg() {
+	local cfg="${ARK_ROOT:-}/etc/config/uhttpd"
+	[ -r "$cfg" ] || { printf '0|||/etc/uhttpd.crt\n'; return 0; }
+	awk '
+	BEGIN { in_main = 0; redir = "0"; lhttp = ""; lhttps = ""; cert = "/etc/uhttpd.crt" }
+	/^[[:space:]]*config[[:space:]]+/ {
+		in_main = ($0 ~ /^[[:space:]]*config[[:space:]]+uhttpd[[:space:]]+['"'"'"]?main['"'"'"]?([[:space:]]|$)/) ? 1 : 0
+		next
+	}
+	!in_main { next }
+	{
+		line = $0
+		sub(/^[[:space:]]+/, "", line)
+		if (line ~ /^(option|list)[[:space:]]+/) {
+			sub(/^(option|list)[[:space:]]+/, "", line)
+			key = line
+			sub(/[[:space:]].*$/, "", key)
+			val = line
+			sub(/^[^[:space:]]+[[:space:]]+/, "", val)
+			gsub(/^['"'"'"]|['"'"'"]$/, "", val)
+			if (key == "redirect_https") redir = val
+			else if (key == "listen_http") lhttp = (lhttp != "" ? lhttp " " : "") val
+			else if (key == "listen_https") lhttps = (lhttps != "" ? lhttps " " : "") val
+			else if (key == "cert" && val != "") cert = val
+		}
+	}
+	END { printf "%s|%s|%s|%s\n", redir, lhttp, lhttps, cert }
+	' "$cfg" 2>/dev/null || printf '0|||/etc/uhttpd.crt\n'
+}
+
+_probe_https_local() {
+	local p_https="$1" cert_file="$2" p_http="$3"
+	if command -v curl >/dev/null 2>&1 && [ -r "$cert_file" ]; then
+		curl -sI --max-time 3 --cacert "$cert_file" -o /dev/null "https://127.0.0.1:${p_https}/" >/dev/null 2>&1 && return 0
+	fi
+	if command -v nc >/dev/null 2>&1; then
+		nc -z -w 3 127.0.0.1 "$p_https" >/dev/null 2>&1 && return 0
+	fi
+	if [ -n "$p_http" ] && command -v curl >/dev/null 2>&1; then
+		curl -s --max-time 3 -o /dev/null "http://127.0.0.1:${p_http}/" >/dev/null 2>&1 && return 0
+	fi
+	return 1
+}
+
+_probe_local_web() {
+	local cfg_line="" redir="0" l_http="" l_https="" cert_file="/etc/uhttpd.crt" p_http="80" p_https="443"
+	cfg_line="$(_read_uhttpd_cfg)"
+	IFS='|' read -r redir l_http l_https cert_file <<EOF
+$cfg_line
+EOF
+	[ -n "$l_http" ] && p_http="$(_extract_port "$l_http" "80")"
+	[ -n "$l_https" ] && p_https="$(_extract_port "$l_https" "443")"
+	[ -n "$cert_file" ] || cert_file="/etc/uhttpd.crt"
+
+	if [ "$redir" = "1" ] || { [ -n "$l_https" ] && [ -z "$l_http" ]; }; then
+		_probe_https_local "$p_https" "$cert_file" "$([ -n "$l_http" ] && printf '%s' "$p_http")" && return 0
+		return 1
+	fi
+	if wget -q -T 3 -O /dev/null "http://127.0.0.1:${p_http}/" >/dev/null 2>&1; then
+		return 0
+	fi
+	if [ -n "$l_https" ]; then
+		_probe_https_local "$p_https" "$cert_file" "" && return 0
+	fi
+	return 1
+}
+
+if _probe_local_web; then
+	exit 0
 fi
 sleep 1
-if ! wget -q -T 3 -O /dev/null http://127.0.0.1/ >/dev/null 2>&1; then
-    logger -t ark-watchdog "AVISO: HTTP local na porta 80 sem resposta. Confira servidor, porta e logs; nenhuma configuracao ou servico foi alterado."
+if ! _probe_local_web; then
+	logger -t ark-watchdog "AVISO: Endpoint HTTP/HTTPS local do painel sem resposta. Confira servidor, porta e logs; nenhuma configuracao ou servico foi alterado."
 fi
 exit 0

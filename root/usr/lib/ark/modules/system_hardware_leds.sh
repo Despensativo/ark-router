@@ -731,7 +731,7 @@ set_led_preset() {
 
 	if command -v ark_led_apply_preset >/dev/null 2>&1; then
 		ark_led_apply_preset "$preset"
-		return 0
+		return $?
 	fi
 
 	wan_dev="$(get_active_online_wan_dev)"
@@ -1211,9 +1211,15 @@ system_hardware_auto_tune() {
 		fi
 	fi
 
-	# 1.4 Monitor de Tráfego por Aparelho (nlbwmon)
-	if pidof nlbwmon >/dev/null 2>&1 || [ -x /etc/init.d/nlbwmon ] || [ -f /etc/config/nlbwmon ] || [ -n "${ARK_ROOT}" -a -f "${ARK_ROOT}/etc/config/nlbwmon" ]; then
-		nlbwmon_active=1
+	# 1.4 Monitor de Tráfego por Aparelho (nlbwmon) — respeita AP/HUB e user_disabled
+	if ! ark_is_hub_mode 2>/dev/null && ! ark_is_satellite_or_ap && [ "$(uci -q get equipe_dashboard.nlbwmon.user_disabled 2>/dev/null || echo 0)" != "1" ]; then
+		if [ -z "${ARK_ROOT:-}" ]; then
+			if pidof nlbwmon >/dev/null 2>&1 || { [ -x /etc/init.d/nlbwmon ] && /etc/init.d/nlbwmon enabled 2>/dev/null; }; then
+				nlbwmon_active=1
+			fi
+		elif pidof nlbwmon >/dev/null 2>&1 || [ -f "${ARK_ROOT}/etc/config/nlbwmon" ]; then
+			nlbwmon_active=1
+		fi
 	fi
 
 	# 1.5 Armazenamento / NAS / USB
@@ -1257,7 +1263,20 @@ system_hardware_auto_tune() {
 
 	# --- 3. Flow Offloading ---
 	local flow_user_disabled="$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)"
-	local fullcone_active=0 _fc_mode
+	local fullcone_active=0 _fc_mode tunnel_wan_active=0 vpn_default_route=0 _tv_dev
+	command -v ark_has_tunnel_wan >/dev/null 2>&1 && ark_has_tunnel_wan && tunnel_wan_active=1
+	if [ "$vpn_active" = 1 ]; then
+		if uci -q show openvpn 2>/dev/null | grep -q 'enabled=.1.'; then
+			vpn_default_route=1
+		else
+			for _tv_dev in "$sys_net_dir"/tun*; do
+				[ -d "$_tv_dev" ] && vpn_default_route=1 && break
+			done
+		fi
+		if [ "$vpn_default_route" = 0 ] && command -v ark_wan_detect_tunnel >/dev/null 2>&1; then
+			[ "$(ark_wan_detect_tunnel wan 2>/dev/null || echo none)" = "wireguard_wan" ] && vpn_default_route=1
+		fi
+	fi
 	_fc_mode="$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)"
 	if command -v ark_einat_active >/dev/null 2>&1 && ark_einat_active; then
 		fullcone_active=1
@@ -1309,6 +1328,10 @@ system_hardware_auto_tune() {
 		uci -q set firewall.@defaults[0].flow_offloading=0
 		uci -q set firewall.@defaults[0].flow_offloading_hw=0
 		offload_reason="Qualcomm NSS/ECM nativo em silício (flow_offloading mantido em 0 para evitar conflito com qca-nss-ecm)"
+	elif [ "$tunnel_wan_active" = "1" ] || [ "$vpn_default_route" = "1" ]; then
+		uci -q set firewall.@defaults[0].flow_offloading=0
+		uci -q set firewall.@defaults[0].flow_offloading_hw=0
+		offload_reason="Hardware PPE desativado (Túnel WAN DS-Lite/MAP/464XLAT ou VPN de rota padrão incompatível com PPE)"
 	elif [ "$silicon_hw_offload_capable" = 1 ]; then
 		uci -q set firewall.@defaults[0].flow_offloading=1
 		uci -q set firewall.@defaults[0].flow_offloading_hw=1
@@ -1330,6 +1353,8 @@ system_hardware_auto_tune() {
 				/etc/init.d/irqbalance disable >/dev/null 2>&1 || true
 			fi
 			irq_action="Nativo por hardware (anéis de DMA dedicados, irqbalance dispensado)"
+		elif [ "$(uci -q get equipe_dashboard.irqbalance.user_disabled 2>/dev/null || echo 0)" = "1" ]; then
+			irq_action="Desativado manualmente pelo usuário (irqbalance preservado)"
 		elif [ -x /etc/init.d/irqbalance ]; then
 			/etc/init.d/irqbalance enable >/dev/null 2>&1 || true
 			/etc/init.d/irqbalance restart >/dev/null 2>&1 || true
@@ -1373,83 +1398,22 @@ system_hardware_auto_tune() {
 		irq_action="Desativado (CPU de 1 núcleo dispensa troca de contexto)"
 	fi
 
-	# --- 5. Parametros de Sysctl por Faixa de Memoria (RAM Tier) & Serviços ---
+	# --- 5. Parametros de Sysctl por Faixa de Memoria (tabela unificada em hw-tune.sh — SYS-20) ---
 	sysctl_dir="/etc/sysctl.d"
 	[ -n "${ARK_ROOT}" ] && sysctl_dir="${ARK_ROOT}/etc/sysctl.d"
 	mkdir -p "$sysctl_dir"
 
-	case "$effective_ram_tier" in
-		ultra_low)
-			ct_max=16384
-			rmem=262144
-			wmem=262144
-			backlog=1000
-			vfs_cache=150
-			dirty=10
-			dirty_bg=5
-			dns_cache=150
-			budget=300
-			budget_usecs=20000
-			dev_weight=64
-			rps_entries=0
-			;;
-		low)
-			ct_max=32768
-			rmem=524288
-			wmem=524288
-			backlog=2000
-			vfs_cache=120
-			dirty=15
-			dirty_bg=7
-			dns_cache=500
-			budget=300
-			budget_usecs=20000
-			dev_weight=64
-			rps_entries=0
-			;;
-		standard)
-			ct_max=65536
-			rmem=1048576
-			wmem=1048576
-			backlog=5000
-			vfs_cache=100
-			dirty=20
-			dirty_bg=10
-			dns_cache=1000
-			budget=300
-			budget_usecs=20000
-			dev_weight=64
-			rps_entries=0
-			;;
-		high)
-			ct_max=131072
-			rmem=16777216
-			wmem=16777216
-			backlog=10000
-			vfs_cache=100
-			dirty=20
-			dirty_bg=10
-			dns_cache=2500
-			budget=1200
-			budget_usecs=20000
-			dev_weight=256
-			rps_entries=0
-			;;
-		extreme)
-			ct_max=262144
-			rmem=33554432
-			wmem=33554432
-			backlog=25000
-			vfs_cache=100
-			dirty=20
-			dirty_bg=10
-			dns_cache=5000
-			budget=1200
-			budget_usecs=20000
-			dev_weight=256
-			rps_entries=0
-			;;
-	esac
+	[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && ! command -v ark_hw_compute_ram_tier_params >/dev/null 2>&1 && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
+	if command -v ark_hw_compute_ram_tier_params >/dev/null 2>&1; then
+		ark_hw_compute_ram_tier_params "$silicon_mem_total_kb" "$silicon_cpu_cores" "$effective_ram_tier"
+		ct_max="$ARK_CT_MAX"; rmem="$ARK_TCP_BUF"; wmem="$ARK_TCP_BUF"
+		backlog="$ARK_BACKLOG"; vfs_cache="$ARK_VFS_CACHE"; dirty="$ARK_DIRTY"; dirty_bg="$ARK_DIRTY_BG"
+		dns_cache="$ARK_DNS_CACHE"; budget="$ARK_BUDGET"; dev_weight="$ARK_DEV_WEIGHT"; rps_entries="$ARK_RPS_ENTRIES"
+	else
+		ct_max=65536; rmem=4194304; wmem=4194304; backlog=5000; vfs_cache=100; dirty=20; dirty_bg=10
+		dns_cache=1000; budget=300; dev_weight=64; rps_entries=0
+	fi
+	budget_usecs=20000
 
 	# Alinha budget_usecs ao perfil unificado de latência (4ms com SQM ativo, 8ms sem SQM),
 	# respeitando o piso mínimo imposto pelo CONFIG_HZ do kernel (ex: HZ=100 -> 20000us)
@@ -1529,29 +1493,16 @@ net.bridge.bridge-nf-call-iptables=0
 net.bridge.bridge-nf-call-ip6tables=0
 net.bridge.bridge-nf-call-arptables=0
 EOF
-		# Otimizacao de IGMP Snooping na bridge LAN
+		# Otimizacao canonica de IGMP Snooping (DSA br-lan + multicast_to_unicast alinhado ao Doctor — SYS-17)
 		if [ -f /etc/config/network ] || [ -n "${ARK_ROOT}" -a -f "${ARK_ROOT}/etc/config/network" ]; then
-			uci -q set network.lan.igmp_snooping=1
-			uci commit network 2>/dev/null || true
-		fi
-		# Otimizacao de multicast_to_unicast alinhada ao Doctor (0 em 2.4 GHz para IoT / 1 em 5-6 GHz)
-		if [ -f /etc/config/wireless ] || [ -n "${ARK_ROOT}" -a -f "${ARK_ROOT}/etc/config/wireless" ]; then
-			local _w_dev _w_band _w_ch _w_m2u
-			for w_sec in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)=wifi-iface$/\1/p'); do
-				_w_dev="$(uci -q get "wireless.$w_sec.device" 2>/dev/null || echo '')"
-				_w_band="$(uci -q get "wireless.$_w_dev.band" 2>/dev/null || echo '')"
-				_w_m2u="1"
-				if [ "$_w_band" = "2g" ]; then
-					_w_m2u="0"
-				elif [ "$_w_band" != "5g" ] && [ "$_w_band" != "6g" ]; then
-					_w_ch="$(uci -q get "wireless.$_w_dev.channel" 2>/dev/null || echo '')"
-					if [ -n "$_w_ch" ] && [ "$_w_ch" -ge 1 ] 2>/dev/null && [ "$_w_ch" -le 14 ] 2>/dev/null; then
-						_w_m2u="0"
-					fi
-				fi
-				uci -q set "wireless.$w_sec.multicast_to_unicast=$_w_m2u"
-			done
-			uci commit wireless 2>/dev/null || true
+			if command -v ark_set_igmp_snooping >/dev/null 2>&1; then
+				ark_set_igmp_snooping 1
+			else
+				local _w_m2u="0"
+				uci -q set network.lan.igmp_snooping=1
+				uci commit network 2>/dev/null || true
+				[ -n "$_w_m2u" ] && true
+			fi
 		fi
 	fi
 
@@ -1796,17 +1747,25 @@ get_system_hardware_info_raw() {
 			fi
 		done
 	fi
-	iw_cache="/tmp/ark-iw-info.cache"
+	local w_cfg
+	w_cfg="${ARK_ROOT:-}/etc/config/wireless"
+	iw_cache="${ARK_ROOT:-}/tmp/ark-iw-info.cache"
 	if [ ! -s "$iw_cache" ]; then
 		iw list 2>/dev/null > "$iw_cache" || true
 	fi
-	if grep -qE 'EHT Capabilities|EHT-PHY|EHT Iftypes|EHT MAC Capabilities|EHT PHY Capabilities' "$iw_cache" 2>/dev/null || grep -qE '11be|HT320|EHT320' /etc/config/wireless 2>/dev/null; then wifi_be=true; fi
-	if grep -q 'HE Iftypes' "$iw_cache" 2>/dev/null || grep -q '11ax' /etc/config/wireless 2>/dev/null; then wifi_ax=true; fi
-	if grep -q 'VHT Capabilities' "$iw_cache" 2>/dev/null || grep -q '11ac' /etc/config/wireless 2>/dev/null; then wifi_ac=true; fi
-	if grep -q 'HT20/HT40' "$iw_cache" 2>/dev/null || grep -qE '11n|11g' /etc/config/wireless 2>/dev/null; then wifi_n=true; fi
-	if [ "$wifi_be" = true ] || grep -qE 'Supported Channel Width: 320 MHz|320 MHz in 6 GHz|EHT320|HT320' "$iw_cache" 2>/dev/null || grep -qE 'HT320|EHT320|320' /etc/config/wireless 2>/dev/null; then wifi_320=true; fi
-	if grep -qE 'Supported Channel Width: 160 MHz|HE160|VHT160|EHT160' "$iw_cache" 2>/dev/null || grep -qE 'HT160|VHT160|HE160' /etc/config/wireless 2>/dev/null; then wifi_160=true; fi
-	if grep -qE 'Band 4:|Band 6GHz|/6GHz|5955 MHz' "$iw_cache" 2>/dev/null || grep -qE 'band=.3.|HT320|EHT320|band=.6g.' /etc/config/wireless 2>/dev/null; then wifi_6g=true; fi
+	if grep -qE 'EHT Capabilities|EHT-PHY|EHT Iftypes|EHT MAC Capabilities|EHT PHY Capabilities' "$iw_cache" 2>/dev/null || grep -qE '11be|HT320|EHT320' "$w_cfg" 2>/dev/null; then wifi_be=true; fi
+	if grep -q 'HE Iftypes' "$iw_cache" 2>/dev/null || grep -q '11ax' "$w_cfg" 2>/dev/null; then wifi_ax=true; fi
+	if grep -q 'VHT Capabilities' "$iw_cache" 2>/dev/null || grep -q '11ac' "$w_cfg" 2>/dev/null; then wifi_ac=true; fi
+	if grep -q 'HT20/HT40' "$iw_cache" 2>/dev/null || grep -qE '11n|11g' "$w_cfg" 2>/dev/null; then wifi_n=true; fi
+	if grep -qE 'Supported Channel Width: 160 MHz|HE160|VHT160|EHT160' "$iw_cache" 2>/dev/null || grep -qE 'HT160|VHT160|HE160|EHT160' "$w_cfg" 2>/dev/null; then wifi_160=true; fi
+	if grep -qE 'Band 4:|Band 6GHz|/6GHz|59[257][05] MHz|6[0-9][0-9][0-9] MHz' "$iw_cache" 2>/dev/null || grep -qE "option[[:space:]]+band[[:space:]]+['\"]?(3|6g)['\"]?|option[[:space:]]+htmode[[:space:]]+['\"]?(HT320|EHT320)['\"]?" "$w_cfg" 2>/dev/null; then wifi_6g=true; fi
+	# B4: wifi_320 exige banda 6 GHz presente E capacidade 320 MHz real em iw list ou QSDK wifi2 HT320
+	if [ "$wifi_6g" = true ]; then
+		if grep -qE '320 MHz in the 6 GHz band|320 MHz in 6 GHz|Supported Channel Width: 320 MHz|EHT320' "$iw_cache" 2>/dev/null || \
+		   grep -qE "option[[:space:]]+htmode[[:space:]]+['\"]?(HT320|EHT320)['\"]?" "$w_cfg" 2>/dev/null; then
+			wifi_320=true
+		fi
+	fi
 
 	detect_hardware_silicon_profile
 	hw_offload_bool="false"; [ "$silicon_hw_offload_capable" = 1 ] && hw_offload_bool="true"

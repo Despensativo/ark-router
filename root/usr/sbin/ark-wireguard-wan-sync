@@ -50,14 +50,111 @@ for s in $(uci -q show network 2>/dev/null | grep -E '=(wireguard|amneziawg)_[a-
 			target_ip="${target_ip%\]}]"
 			;;
 		*[a-zA-Z]*)
-			resolved="$(nslookup "$ep_host" 2>/dev/null | awk 'NR>2 && /^Address[ 0-9]*:/{print $NF}' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' | head -n1)"
-			if [ -z "$resolved" ]; then
-				resolved="$(nslookup "$ep_host" 1.1.1.1 2>/dev/null | awk 'NR>2 && /^Address[ 0-9]*:/{print $NF}' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' | head -n1)"
+			has_any_v4_route=0
+			has_native_v4_route=0
+			has_v6_route=0
+			if command -v ip >/dev/null 2>&1; then
+				v4_def="$(ip -4 route show default 2>/dev/null | grep -Ev "(^|[[:space:]])dev (${iface}|wg[0-9a-zA-Z_-]*|awg[0-9a-zA-Z_-]*)([[:space:]]|\$)" || true)"
+				printf '%s\n' "$v4_def" | grep -q . && has_any_v4_route=1
+				printf '%s\n' "$v4_def" | grep -Ev '(^|[[:space:]])dev (ds-|map-|464-|clat|ark_clat)' | grep -q . && has_native_v4_route=1
+				ip -6 route show default 2>/dev/null | grep -Ev "(^|[[:space:]])dev (${iface}|wg[0-9a-zA-Z_-]*|awg[0-9a-zA-Z_-]*)([[:space:]]|\$)" | grep -q . && has_v6_route=1
+			else
+				has_any_v4_route=1
+				has_native_v4_route=1
 			fi
-			[ -n "$resolved" ] || continue
-			target_ip="$resolved"
+			ns_out="$(nslookup "$ep_host" 2>/dev/null || true)"
+			resolved_v4="$(printf '%s\n' "$ns_out" | awk 'NR>2 && /^Address[ 0-9]*:/{sub(/^Address[ 0-9]*:[[:space:]]*/, ""); print $1}' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' | head -n1)"
+			if [ -z "$resolved_v4" ] && [ "$has_any_v4_route" -eq 1 ]; then
+				resolved_v4="$(nslookup "$ep_host" 1.1.1.1 2>/dev/null | awk 'NR>2 && /^Address[ 0-9]*:/{sub(/^Address[ 0-9]*:[[:space:]]*/, ""); print $1}' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' | head -n1)"
+			fi
+			# Resolve AAAA (IPv6) quando nao houver IPv4 nativo (DS-Lite/MAP/464XLAT/IPv6-only) ou sem registro A
+			resolved_v6=""
+			if [ -z "$resolved_v4" ] || [ "$has_native_v4_route" -eq 0 ]; then
+				resolved_v6="$(printf '%s\n' "$ns_out" | awk 'NR>2 && /^Address[ 0-9]*:/{sub(/^Address[ 0-9]*:[[:space:]]*/, ""); print $1}' | grep -E '^[0-9a-fA-F:]+$' | grep ':' | grep -Ev '^(::1?|fe80:|ff[0-9a-fA-F]{2}:)' | head -n1)"
+				if [ -z "$resolved_v6" ]; then
+					resolved_v6="$(nslookup -type=AAAA "$ep_host" 2>/dev/null | awk 'NR>2 && /^Address[ 0-9]*:/{sub(/^Address[ 0-9]*:[[:space:]]*/, ""); print $1}' | grep -E '^[0-9a-fA-F:]+$' | grep ':' | grep -Ev '^(::1?|fe80:|ff[0-9a-fA-F]{2}:)' | head -n1)"
+				fi
+				if [ -z "$resolved_v6" ] && [ "$has_v6_route" -eq 1 ]; then
+					resolved_v6="$(nslookup "$ep_host" 2606:4700:4700::1111 2>/dev/null | awk 'NR>2 && /^Address[ 0-9]*:/{sub(/^Address[ 0-9]*:[[:space:]]*/, ""); print $1}' | grep -E '^[0-9a-fA-F:]+$' | grep ':' | grep -Ev '^(::1?|fe80:|ff[0-9a-fA-F]{2}:)' | head -n1)"
+				fi
+			fi
+			if [ "$has_native_v4_route" -eq 1 ] && [ -n "$resolved_v4" ]; then
+				target_ip="$resolved_v4"
+			elif [ "$has_v6_route" -eq 1 ] && [ -n "$resolved_v6" ]; then
+				target_ip="[${resolved_v6}]"
+			elif [ "$has_any_v4_route" -eq 1 ] && [ -n "$resolved_v4" ]; then
+				target_ip="$resolved_v4"
+			elif [ -n "$resolved_v6" ]; then
+				target_ip="[${resolved_v6}]"
+			elif [ -n "$resolved_v4" ]; then
+				target_ip="$resolved_v4"
+			else
+				continue
+			fi
 			;;
 	esac
+
+	# Refresh endpoint host route (/32 or /128) on full-tunnel peers before rebinding endpoint
+	# so DDNS IP changes or WAN failover never loop outer UDP packets back into wgclient (SEC-13).
+	raw_target_ip="${target_ip#\[}"
+	raw_target_ip="${raw_target_ip%\]}"
+	peer_aips="$(uci -q get "network.$s.allowed_ips" 2>/dev/null || true)"
+	peer_route_aips="$(uci -q get "network.$s.route_allowed_ips" 2>/dev/null || echo 1)"
+	old_ep_ip=""
+	if command -v "$wg_cmd" >/dev/null 2>&1; then
+		old_ep_raw="$("$wg_cmd" show "$iface" endpoints 2>/dev/null | awk -v k="$pubkey" '$1==k {print $2; exit}' || true)"
+		case "$old_ep_raw" in
+			\[*\]:*) old_ep_ip="${old_ep_raw#\[}"; old_ep_ip="${old_ep_ip%%\]:*}" ;;
+			*:*) old_ep_ip="${old_ep_raw%:*}" ;;
+		esac
+	fi
+
+	if command -v ip >/dev/null 2>&1 && [ "$peer_route_aips" != "0" ]; then
+		case "$raw_target_ip" in
+			*:*)
+				case " $peer_aips " in
+					*" ::/0 "*)
+						def6_line="$(ip -6 route show default 2>/dev/null | grep -Ev "(^|[[:space:]])dev (${iface}|wg[0-9a-zA-Z_-]*|awg[0-9a-zA-Z_-]*)([[:space:]]|\$)" | head -n1 || true)"
+						wan6_gw="$(printf '%s\n' "$def6_line" | awk '{for(i=1;i<NF;i++) if($i=="via"){print $(i+1); exit}}')"
+						wan6_dev="$(printf '%s\n' "$def6_line" | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')"
+						if [ -n "$wan6_dev" ]; then
+							if [ -n "$wan6_gw" ]; then
+								ip -6 route replace "${raw_target_ip}/128" via "$wan6_gw" dev "$wan6_dev" 2>/dev/null || true
+							else
+								ip -6 route replace "${raw_target_ip}/128" dev "$wan6_dev" 2>/dev/null || true
+							fi
+							if [ -n "$old_ep_ip" ] && [ "$old_ep_ip" != "$raw_target_ip" ]; then
+								case "$old_ep_ip" in
+									*:*) ip -6 route del "${old_ep_ip}/128" 2>/dev/null || true ;;
+								esac
+							fi
+						fi
+						;;
+				esac
+				;;
+			*.*.*.*)
+				case " $peer_aips " in
+					*" 0.0.0.0/0 "*)
+						def4_line="$(ip -4 route show default 2>/dev/null | grep -Ev "(^|[[:space:]])dev (${iface}|wg[0-9a-zA-Z_-]*|awg[0-9a-zA-Z_-]*)([[:space:]]|\$)" | head -n1 || true)"
+						wan4_gw="$(printf '%s\n' "$def4_line" | awk '{for(i=1;i<NF;i++) if($i=="via"){print $(i+1); exit}}')"
+						wan4_dev="$(printf '%s\n' "$def4_line" | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')"
+						if [ -n "$wan4_dev" ]; then
+							if [ -n "$wan4_gw" ]; then
+								ip -4 route replace "${raw_target_ip}/32" via "$wan4_gw" dev "$wan4_dev" 2>/dev/null || true
+							else
+								ip -4 route replace "${raw_target_ip}/32" dev "$wan4_dev" 2>/dev/null || true
+							fi
+							if [ -n "$old_ep_ip" ] && [ "$old_ep_ip" != "$raw_target_ip" ]; then
+								case "$old_ep_ip" in
+									*.*.*.*) ip -4 route del "${old_ep_ip}/32" 2>/dev/null || true ;;
+								esac
+							fi
+						fi
+						;;
+				esac
+				;;
+		esac
+	fi
 
 	# Re-poke the peer endpoint into the kernel WireGuard/AmneziaWG interface.
 	# This forces the kernel socket to rebind and dispatch an immediate handshake initiation via the active default route.

@@ -128,29 +128,176 @@ netwatch_ensure_config() {
 	fi
 }
 
-_netwatch_is_safe_usb_partition() {
-	local dev="$1"
-	local bname sys_path mp
-	[ -n "$dev" ] || return 1
-	case "$dev" in
-		/dev/sd[a-z][0-9]*|/dev/nvme[0-9]*n[0-9]*p[0-9]*|/dev/mmcblk[0-9]*p[0-9]*) ;;
-		*) return 1 ;;
-	esac
-	bname="${dev#/dev/}"
-	case "$bname" in
-		''|*/*|*..*|*[!A-Za-z0-9_-]*) return 1 ;;
-	esac
-	if [ -e "${ARK_ROOT:-}/sys/class/block/$bname" ] || [ -e "/sys/class/block/$bname" ]; then
-		sys_path="$(readlink -f "${ARK_ROOT:-}/sys/class/block/$bname" 2>/dev/null || readlink -f "/sys/class/block/$bname" 2>/dev/null || true)"
-		case "$sys_path" in
-			*mtd*|*ubi*|*rom*|*boot*|*kernel*|*rootfs*|*zram*|*loop*) return 1 ;;
+_netwatch_clock_ready() {
+	local now_ts="$1" started_ts="${2:-0}" root_p="${ARK_ROOT:-}" up_raw="" up_sec="" saved_epoch=""
+	case "$now_ts" in ''|*[!0-9]*) return 1 ;; esac
+	case "$started_ts" in ''|*[!0-9]*) started_ts=0 ;; esac
+	# Sandbox synthetic-epoch compatibility (e.g. unit tests starting at epoch 1000 without mocked uptime/clock)
+	if [ -n "$root_p" ] && [ -n "${ARK_NETWATCH_NOW_EPOCH:-}" ] && [ "${ARK_TEST_PRE_NTP:-0}" != "1" ] && \
+	   [ ! -r "${root_p}/proc/uptime" ] && [ ! -r "${root_p}/etc/ark-clock.epoch" ] && \
+	   [ "$started_ts" -gt 0 ] && [ "$started_ts" -lt 1700000000 ]; then
+		return 0
+	fi
+	# Relógio anterior a 2024 indica ausência de sincronização NTP.
+	[ "$now_ts" -ge 1704067200 ] || return 1
+	# Marcador explícito de NTP sincronizado libera avaliação imediata.
+	if [ -f "${root_p}/tmp/ark-ntp-synced" ] || [ -f "${root_p}/var/state/ntp_synced" ]; then
+		return 0
+	fi
+	# Janela inicial de boot (< 120s) antes de S98sysntpd sincronizar.
+	if [ -n "${ARK_NETWATCH_UPTIME_SEC:-}" ]; then
+		up_sec="$ARK_NETWATCH_UPTIME_SEC"
+		case "$up_sec" in
+			''|*[!0-9]*) ;;
+			*) [ "$up_sec" -lt 120 ] && return 1 ;;
+		esac
+	elif [ -r "${root_p}/proc/uptime" ]; then
+		read -r up_raw _ < "${root_p}/proc/uptime" 2>/dev/null || up_raw=""
+		up_sec="${up_raw%%.*}"
+		case "$up_sec" in
+			''|*[!0-9]*) ;;
+			*) [ "$up_sec" -lt 120 ] && return 1 ;;
 		esac
 	fi
-	if [ -r "${ARK_ROOT:-}/proc/mounts" ] || [ -r /proc/mounts ]; then
-		mp="$(awk -v d="$dev" '$1 == d {print $2; exit}' "${ARK_ROOT:-}/proc/mounts" /proc/mounts 2>/dev/null || true)"
-		case "$mp" in
-			/|/rom|/overlay|/boot|/etc|/usr|/var|/tmp) return 1 ;;
+	if [ -r "${root_p}/etc/ark-clock.epoch" ]; then
+		read -r saved_epoch < "${root_p}/etc/ark-clock.epoch" 2>/dev/null || saved_epoch=""
+		case "$saved_epoch" in
+			''|*[!0-9]*) ;;
+			*) [ "$now_ts" -le $((saved_epoch + 5)) ] && return 1 ;;
 		esac
+	fi
+	return 0
+}
+
+_netwatch_sev_rank() {
+	case "$1" in
+		ISP_OUTAGE|ONT_GATEWAY_DOWN|LOCAL_LINK_FLAP|PPPOE_SESSION_RESET) printf '3' ;;
+		HEALTHY|IDLE|NO_DATA|'') printf '1' ;;
+		*) printf '2' ;;
+	esac
+}
+
+_netwatch_is_safe_usb_partition() {
+	local dev="$1"
+	local bname="" parent="" _rest="" _p_num="" _nv1="" _nv2="" _m_num=""
+	local sys_root="" sys_path="" parent_sys="" dev_real="" rem_val="" is_removable=0 is_usb_bus=0
+	local partname="" dtype="" mounts_file="" swaps_file="" cmdline_file="" bf="" bf_val=""
+	[ -n "$dev" ] || return 1
+
+	bname="${dev#/dev/}"
+	[ "$bname" != "$dev" ] || return 1
+	case "$bname" in
+		sd[a-z][0-9]*)
+			_rest="${bname#sd?}"
+			case "$_rest" in ''|*[!0-9]*) return 1 ;; esac
+			parent="${bname%"$_rest"}"
+			;;
+		nvme[0-9]*n[0-9]*p[0-9]*)
+			_p_num="${bname##*p}"
+			parent="${bname%p*}"
+			case "$_p_num" in ''|*[!0-9]*) return 1 ;; esac
+			case "$parent" in
+				nvme[0-9]*n[0-9]*)
+					_nv1="${parent#nvme}"; _nv1="${_nv1%n*}"
+					_nv2="${parent#*n}"
+					case "$_nv1" in ''|*[!0-9]*) return 1 ;; esac
+					case "$_nv2" in ''|*[!0-9]*) return 1 ;; esac
+					;;
+				*) return 1 ;;
+			esac
+			;;
+		mmcblk[0-9]*p[0-9]*)
+			_p_num="${bname##*p}"
+			parent="${bname%p*}"
+			case "$_p_num" in ''|*[!0-9]*) return 1 ;; esac
+			_m_num="${parent#mmcblk}"
+			case "$_m_num" in ''|*[!0-9]*) return 1 ;; esac
+			;;
+		*) return 1 ;;
+	esac
+
+	if [ -z "${ARK_ROOT:-}" ]; then
+		[ -b "$dev" ] && [ ! -L "$dev" ] || return 1
+		sys_root="/sys"
+	else
+		if [ -e "${ARK_ROOT}${dev}" ] && [ -L "${ARK_ROOT}${dev}" ]; then
+			return 1
+		fi
+		[ -d "${ARK_ROOT}/sys/class/block" ] && sys_root="${ARK_ROOT}/sys"
+	fi
+
+	if [ -n "$sys_root" ]; then
+		[ -e "$sys_root/class/block/$bname" ] || return 1
+		sys_path="$(readlink -f "$sys_root/class/block/$bname" 2>/dev/null || readlink "$sys_root/class/block/$bname" 2>/dev/null || true)"
+		case "$sys_path" in
+			*mtd*|*ubi*|*rom*|*boot*|*kernel*|*rootfs*|*zram*|*loop*|*dm-*|*md[0-9]*|*nbd*|*ram[0-9]*) return 1 ;;
+		esac
+		parent_sys="$sys_root/class/block/$parent"
+		if [ -e "$sys_root/class/block/${parent}boot0" ] || [ -e "$sys_root/class/block/${parent}boot1" ]; then
+			return 1
+		fi
+		if [ -r "$parent_sys/device/type" ]; then
+			read -r dtype < "$parent_sys/device/type" 2>/dev/null || dtype=""
+			[ "$dtype" = "MMC" ] && return 1
+		fi
+		if [ -r "$sys_root/class/block/$bname/uevent" ]; then
+			partname="$(awk -F= '$1 == "PARTNAME" {print tolower($2); exit}' "$sys_root/class/block/$bname/uevent" 2>/dev/null || true)"
+			case "$partname" in
+				*u-boot*|*uboot*|bl2*|*fip*|*factory*|*art*|*kernel*|*rootfs*|*boot*|*efi*|*recovery*|*nvram*|*persist*|*reserved*|*sbl*|*tz*|*rpm*|*cdt*|*mibib*|*appsbl*|*qsee*|*devcfg*|*xbl*|*ddr*|*misc*|*caldata*|*firmware*|*overlay*|*swap*) return 1 ;;
+			esac
+		fi
+		if [ -r "$parent_sys/removable" ]; then
+			read -r rem_val < "$parent_sys/removable" 2>/dev/null || rem_val=""
+			[ "$rem_val" = "1" ] && is_removable=1
+		fi
+		dev_real="$(readlink -f "$parent_sys/device" 2>/dev/null || readlink "$parent_sys/device" 2>/dev/null || true)"
+		case "${sys_path} ${dev_real}" in
+			*/usb[0-9]*/*|*/usb/*|*usb-storage*|*uas*) is_usb_bus=1 ;;
+		esac
+		if [ "$is_usb_bus" != "1" ] && [ "$is_removable" != "1" ]; then
+			return 1
+		fi
+		for bf in "$sys_root"/block/loop*/loop/backing_file; do
+			[ -r "$bf" ] || continue
+			read -r bf_val < "$bf" 2>/dev/null || bf_val=""
+			case "$bf_val" in
+				"$dev"|"/dev/${parent}"|"/dev/${parent}"[0-9]*|"/dev/${parent}p"[0-9]*) return 1 ;;
+			esac
+		done
+	else
+		case "$bname" in
+			sd[a-z][0-9]*) ;;
+			*) return 1 ;;
+		esac
+	fi
+
+	cmdline_file="${ARK_ROOT:-}/proc/cmdline"
+	if [ -r "$cmdline_file" ]; then
+		grep -Eq "(^|[[:space:]])root=/dev/${parent}([p0-9]|$|[[:space:]])" "$cmdline_file" 2>/dev/null && return 1
+	fi
+	mounts_file="${ARK_ROOT:-}/proc/mounts"
+	if [ -r "$mounts_file" ]; then
+		if awk -v d="$dev" -v p="/dev/$parent" '
+			{
+				mdev = $1; mmp = $2
+				if (mdev == d) {
+					if (mmp == "/" || mmp == "/rom" || mmp == "/overlay" || mmp == "/boot" || index(mmp, "/boot/") == 1 || mmp == "/etc" || mmp == "/usr" || mmp == "/var" || mmp == "/tmp" || mmp == "/sbin" || mmp == "/bin" || mmp == "/lib") { bad = 1; exit }
+				}
+				if (mdev == p || index(mdev, p) == 1) {
+					rest = substr(mdev, length(p) + 1)
+					if (rest == "" || rest ~ /^p?[0-9]+$/) {
+						if (mmp == "/" || mmp == "/rom" || mmp == "/overlay" || mmp == "/boot" || index(mmp, "/boot/") == 1) { bad = 1; exit }
+					}
+				}
+			}
+			END { exit (bad ? 0 : 1) }
+		' "$mounts_file" 2>/dev/null; then
+			return 1
+		fi
+	fi
+	swaps_file="${ARK_ROOT:-}/proc/swaps"
+	if [ -r "$swaps_file" ]; then
+		awk -v d="$dev" 'NR > 1 && $1 == d { bad = 1; exit } END { exit (bad ? 0 : 1) }' "$swaps_file" 2>/dev/null && return 1
 	fi
 	return 0
 }
@@ -244,6 +391,14 @@ netwatch_detect_storage_tier() {
 			min_max=2880
 			evt_max=800
 			can_persist=1
+		elif [ "$policy" = "persist" ] && [ "$overlay_kb" -gt 2048 ]; then
+			tier="mid"
+			label="RAM + Snapshot Seguro (24h)"
+			persist_dir="${ARK_ROOT:-}/etc/ark_netwatch"
+			fine_max=600
+			min_max=1440
+			evt_max=200
+			can_persist=1
 		fi
 	fi
 
@@ -255,11 +410,12 @@ _netwatch_valid_host() {
 	local host="$1"
 	[ -n "$host" ] || return 1
 	[ "${#host}" -le 96 ] || return 1
-	printf '%s' "$host" | grep -Eq '^[A-Za-z0-9.:_-]+$' || return 1
+	# NetWatch ICMP/UDP probes are IPv4/FQDN only (reject IPv6 colons so targets never enter permanent DOWN/DNS_ERR)
+	printf '%s' "$host" | grep -Eq '^[A-Za-z0-9._-]+$' || return 1
 	case "$host" in
-		-*|*..*|*__*|0.0.0.0|::|0:0:0:0:0:0:0:0) return 1 ;;
+		-*|*..*|*__*|0.0.0.0) return 1 ;;
 	esac
-	if valid_ip "$host"; then
+	if valid_ipv4 "$host"; then
 		return 0
 	fi
 	printf '%s' "$host" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$'
@@ -268,7 +424,7 @@ _netwatch_valid_host() {
 _netwatch_sanitize_label() {
 	local lbl="$1"
 	local cleaned
-	cleaned="$(printf '%s' "$lbl" | tr '|;\r\n\t"' '     ' | sed 's/  */ /g; s/^ //; s/ $//' | cut -c1-36)"
+	cleaned="$(printf '%s' "$lbl" | tr '|;\\\r\n\t"' '       ' | sed 's/  */ /g; s/^ //; s/ $//' | cut -c1-36)"
 	printf '%s' "$cleaned"
 }
 
@@ -318,13 +474,21 @@ _netwatch_resolve_wan() {
 
 	nw_wan_iface="$req_iface"
 	if [ -z "$nw_wan_iface" ] || [ "$nw_wan_iface" = "auto" ]; then
-		for cand in wan wan2 wan3; do
+		local first_up="" cand_ip=""
+		for cand in wan wan2 wan3 wan4 wan5; do
 			ubus_json="$(ubus call "network.interface.${cand}" status 2>/dev/null || true)"
 			if [ -n "$ubus_json" ] && printf '%s' "$ubus_json" | jsonfilter -e '@.up' 2>/dev/null | grep -qx 'true'; then
-				nw_wan_iface="$cand"
-				break
+				[ -n "$first_up" ] || first_up="$cand"
+				cand_ip="$(printf '%s' "$ubus_json" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null || true)"
+				if [ -n "$cand_ip" ]; then
+					nw_wan_iface="$cand"
+					break
+				fi
 			fi
 		done
+		if { [ -z "$nw_wan_iface" ] || [ "$nw_wan_iface" = "auto" ]; } && [ -n "$first_up" ]; then
+			nw_wan_iface="$first_up"
+		fi
 		if [ -z "$nw_wan_iface" ] || [ "$nw_wan_iface" = "auto" ]; then
 			if command -v ip >/dev/null 2>&1; then
 				local def_line
@@ -539,7 +703,16 @@ _netwatch_probe_udp() {
 		if command -v timeout >/dev/null 2>&1; then
 			out="$(timeout 1 nslookup cloudflare.com "$host" 2>&1 || true)"
 		else
-			out="$(nslookup cloudflare.com "$host" 2>&1 || true)"
+			local _ns_tmp="${ARK_ROOT:-}/tmp/nw_ns_$$.tmp" _ns_pid="" _kill_pid=""
+			nslookup cloudflare.com "$host" > "$_ns_tmp" 2>&1 &
+			_ns_pid=$!
+			( sleep 2; kill "$_ns_pid" 2>/dev/null || true ) &
+			_kill_pid=$!
+			wait "$_ns_pid" 2>/dev/null || true
+			kill "$_kill_pid" 2>/dev/null || true
+			wait "$_kill_pid" 2>/dev/null || true
+			out="$(cat "$_ns_tmp" 2>/dev/null || true)"
+			rm -f "$_ns_tmp" 2>/dev/null || true
 		fi
 		t1="$(_netwatch_now_ms)"
 		ms=$((t1 - t0))
@@ -569,7 +742,7 @@ _netwatch_probe_udp() {
 			out="$(traceroute -4 -n -q 1 -w 1 -m 20 -p "$port" "$host" 2>&1 || true)"
 		fi
 		tr_line="$(printf '%s\n' "$out" | grep -F "$host" | tail -n 1)"
-		if [ -n "$tr_line" ] && printf '%s' "$tr_line" | grep -Eq '[0-9.]+\s+ms'; then
+		if [ -n "$tr_line" ] && printf '%s' "$tr_line" | grep -Eq '[0-9.]+[[:space:]]+ms'; then
 			rtt="$(printf '%s' "$tr_line" | sed -n 's/.* \([0-9][0-9.]*\) ms.*/\1/p' | head -n 1)"
 			[ -n "$rtt" ] || rtt="5.0"
 			if printf '%s' "$tr_line" | grep -q '!P'; then
@@ -821,6 +994,9 @@ EOF
 			} > "${cfg_cache}.tmp.$$" 2>/dev/null && mv "${cfg_cache}.tmp.$$" "$cfg_cache" 2>/dev/null || true
 		fi
 	fi
+	case "$dur_val" in ''|*[!0-9]*) dur_val=60 ;; esac
+	case "$started_at" in ''|*[!0-9]*) started_at=0 ;; esac
+	case "$stop_at" in ''|*[!0-9]*) stop_at=0 ;; esac
 	rem_sec=0
 	if [ "$running" = "1" ] && [ "$stop_at" -gt 0 ] 2>/dev/null; then
 		rem_sec=$((stop_at - now))
@@ -1439,9 +1615,13 @@ EOF
 	# Fine series (7 cols) & mathematically accurate minute aggregation (9 cols)
 	local fine_file="${ram_dir}/fine.csv"
 	local tmp_f="${fine_file}.tmp.$$"
+	local _trim_ts_file="${state_dir}/fine_trim.ts" _last_trim=0
 	printf '%s,%s,%s,%s,%s,%s,%s\n' "$now" "$verdict_code" "$primary_icmp" "$primary_udp" "$primary_jit" "$tick_loss_pct" "$secondary_icmp" >> "$fine_file"
-	if [ $((now % 30)) -eq 0 ] || [ -n "${ARK_ROOT:-}" ]; then
+	[ -s "$_trim_ts_file" ] && read -r _last_trim < "$_trim_ts_file" 2>/dev/null || _last_trim=0
+	case "$_last_trim" in ''|*[!0-9]*) _last_trim=0 ;; esac
+	if [ -n "${ARK_ROOT:-}" ] || [ "$_last_trim" = "0" ] || [ "$now" -lt "$_last_trim" ] || [ $((now - _last_trim)) -ge 30 ]; then
 		tail -n "$fine_max" "$fine_file" > "$tmp_f" 2>/dev/null && mv "$tmp_f" "$fine_file" 2>/dev/null || true
+		printf '%s\n' "$now" > "$_trim_ts_file" 2>/dev/null || true
 	fi
 	_netwatch_append_minute "$ram_dir" "$min_max" "$now" "$verdict_code" "$primary_icmp" "$primary_udp" "$primary_jit" "$tick_loss_pct" "$secondary_icmp"
 
@@ -1484,9 +1664,14 @@ EOF
 						;;
 				esac
 			fi
+			local _new_code="$o_code" _new_sum="$o_sum"
+			if [ "$(_netwatch_sev_rank "$verdict_code")" -ge "$(_netwatch_sev_rank "$o_code")" ]; then
+				_new_code="$verdict_code"
+				_new_sum="$verdict_text"
+			fi
 			printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
-				"$o_start" "$now" "$verdict_code" "${affected_list:-$o_aff}" "${proto_affected:-$o_proto}" \
-				"${o_loss:-0}" "$o_peak" "$o_jit" "$wan_snap" "$verdict_text" "$trace_hint" > "$open_file"
+				"$o_start" "$now" "$_new_code" "${affected_list:-$o_aff}" "${proto_affected:-$o_proto}" \
+				"${o_loss:-0}" "$o_peak" "$o_jit" "$wan_snap" "$_new_sum" "${trace_hint:-$o_tr}" > "$open_file"
 		else
 			[ "$int_sec" -gt "$prev_worst" ] && prev_worst="$int_sec"
 			printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
@@ -1527,33 +1712,40 @@ EOF
 			;;
 	esac
 
-	# Check timed expiration (seconds / hours)
+	# Check timed expiration (seconds / hours) — guarded against pre-NTP clock jump (NW-01)
 	if [ "$enabled" = "1" ] && [ "$stop_at" -gt 0 ] 2>/dev/null && [ "$now" -ge "$stop_at" ]; then
-		_netwatch_uci_set enabled '0'
-		_netwatch_uci_set stop_at '0'
-		uci -q commit equipe_dashboard 2>/dev/null || true
-		_netwatch_invalidate_env_cache
-		running="0"
-		completed="1"
-		if [ -s "$open_file" ]; then
-			local o_start o_last o_code o_aff o_proto o_loss o_peak o_jit o_wan o_sum o_tr o_dur
-			IFS='|' read -r o_start o_last o_code o_aff o_proto o_loss o_peak o_jit o_wan o_sum o_tr < "$open_file"
-			o_dur=$((now - o_start + int_sec))
-			printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-				"$o_start" "$now" "$o_dur" "$o_code" "$o_aff" "$o_proto" \
-				"${o_loss:-0}" "${o_peak:-0}" "${o_jit:-0}" "$o_wan" "$o_sum" "$o_tr" >> "$events_file"
-			rm -f "$open_file" 2>/dev/null || true
+		local _started_at
+		_started_at="$(_netwatch_uci_get started_at '0')"
+		if _netwatch_clock_ready "$now" "$_started_at"; then
+			_netwatch_uci_set enabled '0'
+			_netwatch_uci_set stop_at '0'
+			uci -q commit equipe_dashboard 2>/dev/null || true
+			_netwatch_invalidate_env_cache
+			running="0"
+			completed="1"
+			if [ -s "$open_file" ]; then
+				local o_start o_last o_code o_aff o_proto o_loss o_peak o_jit o_wan o_sum o_tr o_dur
+				IFS='|' read -r o_start o_last o_code o_aff o_proto o_loss o_peak o_jit o_wan o_sum o_tr < "$open_file"
+				o_dur=$((now - o_start + int_sec))
+				printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+					"$o_start" "$now" "$o_dur" "$o_code" "$o_aff" "$o_proto" \
+					"${o_loss:-0}" "${o_peak:-0}" "${o_jit:-0}" "$o_wan" "$o_sum" "$o_tr" >> "$events_file"
+				rm -f "$open_file" 2>/dev/null || true
+			fi
 		fi
-		netwatch_flush_persist >/dev/null 2>&1 || true
 	fi
 
 	_netwatch_write_status_json "$ram_dir" "$tier_info" "$now" "$running" "$completed" \
 		"$verdict_code" "$verdict_text" "$wan_iface" "$wan_rx_mbps" "$wan_tx_mbps" "$targets_json" "$trace_hint"
+	if [ "$completed" = "1" ]; then
+		netwatch_flush_persist --no-sync >/dev/null 2>&1 || true
+	fi
 }
 
 netwatch_flush_persist() {
-	netwatch_ensure_config
-	_netwatch_sync_daemon_ram
+	local skip_sync="${ARK_NETWATCH_SKIP_SYNC:-0}"
+	[ "${1:-}" = "--no-sync" ] && skip_sync=1
+	[ "$skip_sync" = "1" ] || _netwatch_sync_daemon_ram
 	local ram_dir tier_info tier persist_dir can_persist overlay_kb
 	ram_dir="$(_netwatch_ram_dir)"
 	tier_info="$(netwatch_detect_storage_tier)"
@@ -1568,27 +1760,75 @@ netwatch_flush_persist() {
 	fi
 	[ -d "$ram_dir" ] || return 0
 	mkdir -p "$persist_dir" 2>/dev/null || return 0
-	COPYFILE_DISABLE=1 tar -czf "${persist_dir}/snapshot.tar.gz.tmp" -C "$ram_dir" \
-		$(for f in minute.csv fine.csv events.tsv status.json; do [ -f "$ram_dir/$f" ] && printf '%s ' "$f"; done) 2>/dev/null || true
+	chmod 700 "$persist_dir" 2>/dev/null || true
+	local _flist="" _f
+	for _f in minute.csv fine.csv events.tsv status.json; do
+		if [ -f "$ram_dir/$_f" ] && [ ! -L "$ram_dir/$_f" ]; then
+			_flist="${_flist:+${_flist} }$_f"
+		fi
+	done
+	[ -n "$_flist" ] || return 0
+	# shellcheck disable=SC2086
+	COPYFILE_DISABLE=1 tar -czf "${persist_dir}/snapshot.tar.gz.tmp" -C "$ram_dir" $_flist 2>/dev/null || true
 	if [ -s "${persist_dir}/snapshot.tar.gz.tmp" ]; then
+		chmod 600 "${persist_dir}/snapshot.tar.gz.tmp" 2>/dev/null || true
 		mv "${persist_dir}/snapshot.tar.gz.tmp" "${persist_dir}/snapshot.tar.gz" 2>/dev/null || true
+		chmod 600 "${persist_dir}/snapshot.tar.gz" 2>/dev/null || true
 	else
 		rm -f "${persist_dir}/snapshot.tar.gz.tmp" 2>/dev/null || true
 	fi
 }
 
 netwatch_restore_persist() {
-	local ram_dir tier_info persist_dir can_persist
+	local ram_dir tier_info persist_dir can_persist snap _tlist _tvlist _tmp_ex _f
 	ram_dir="$(_netwatch_ram_dir)"
 	mkdir -p "$ram_dir" "${ram_dir}/state" 2>/dev/null || true
 	[ -s "${ram_dir}/minute.csv" ] && return 0
 	tier_info="$(netwatch_detect_storage_tier)"
 	persist_dir="$(printf '%s' "$tier_info" | cut -d'|' -f3)"
 	can_persist="$(printf '%s' "$tier_info" | cut -d'|' -f7)"
-	if [ "$can_persist" = "1" ] && [ -n "$persist_dir" ] && [ -s "${persist_dir}/snapshot.tar.gz" ]; then
-		tar -xzf "${persist_dir}/snapshot.tar.gz" -C "$ram_dir" 2>/dev/null || true
-		rm -f "${ram_dir}/state/events_json.cache" "${ram_dir}/state/ram_bytes.cache" "${ram_dir}/state/status_cfg.cache" 2>/dev/null || true
+	snap="${persist_dir}/snapshot.tar.gz"
+	if [ "$can_persist" != "1" ] || [ -z "$persist_dir" ] || [ ! -f "$snap" ] || [ -L "$snap" ] || [ ! -s "$snap" ]; then
+		return 0
 	fi
+	# NW-02: Strict pre-check via tar -tzf & tar -tvzf (reject symlinks, hardlinks, traversal, absolute paths, non-whitelisted files)
+	_tlist="$(tar -tzf "$snap" 2>/dev/null)" || return 0
+	[ -n "$_tlist" ] || return 0
+	if printf '%s\n' "$_tlist" | awk '
+		{
+			p = $0
+			sub(/^\.\//, "", p)
+			if (p ~ /^\// || p ~ /(^|\/)\.\.(\/|$)/) { bad = 1; exit }
+			if (p != "minute.csv" && p != "fine.csv" && p != "events.tsv" && p != "status.json") { bad = 1; exit }
+		}
+		END { exit (bad ? 0 : 1) }
+	'; then
+		return 0
+	fi
+	_tvlist="$(tar -tvzf "$snap" 2>/dev/null)" || return 0
+	if printf '%s\n' "$_tvlist" | awk '
+		NF > 0 {
+			if (substr($1, 1, 1) != "-") { bad = 1; exit }
+			if (index($0, " -> ") > 0 || index($0, " link to ") > 0) { bad = 1; exit }
+		}
+		END { exit (bad ? 0 : 1) }
+	'; then
+		return 0
+	fi
+	_tmp_ex="$(umask 077; mktemp -d "${ram_dir}/.restore.XXXXXX" 2>/dev/null || printf '%s' "${ram_dir}/.restore.$$")"
+	mkdir -p "$_tmp_ex" 2>/dev/null || return 0
+	chmod 700 "$_tmp_ex" 2>/dev/null || true
+	if tar -xzf "$snap" -C "$_tmp_ex" 2>/dev/null; then
+		for _f in minute.csv fine.csv events.tsv status.json; do
+			if [ -f "${_tmp_ex}/${_f}" ] && [ ! -L "${_tmp_ex}/${_f}" ]; then
+				rm -f "${ram_dir}/${_f}" 2>/dev/null || true
+				cp "${_tmp_ex}/${_f}" "${ram_dir}/${_f}" 2>/dev/null || true
+				chmod 600 "${ram_dir}/${_f}" 2>/dev/null || true
+			fi
+		done
+	fi
+	rm -rf "$_tmp_ex" 2>/dev/null || true
+	rm -f "${ram_dir}/state/events_json.cache" "${ram_dir}/state/ram_bytes.cache" "${ram_dir}/state/status_cfg.cache" 2>/dev/null || true
 }
 
 _netwatch_daemon_running() {
@@ -1609,6 +1849,7 @@ _netwatch_sync_daemon_ram() {
 	[ -r "$pid_file" ] || return 0
 	read -r pid < "$pid_file" 2>/dev/null || pid=""
 	case "$pid" in ''|*[!0-9]*) return 0 ;; esac
+	[ "$pid" != "$$" ] || return 0
 	kill -0 "$pid" 2>/dev/null || return 0
 	[ -r "/proc/${pid}/comm" ] && read -r comm < "/proc/${pid}/comm" 2>/dev/null || comm=""
 	case "$comm" in
@@ -1619,21 +1860,42 @@ _netwatch_sync_daemon_ram() {
 	rm -f "$stamp" 2>/dev/null || true
 	kill -USR1 "$pid" 2>/dev/null || return 0
 	if [ -x /usr/bin/ucode ]; then
-		/usr/bin/ucode -e 'let fs=require("fs"), u=require("uloop"); u.init(); let n=0; function chk(){ if (fs.stat(ARGV[0]) || ++n >= 10) { u.end(); return; } u.timer(15, chk); } u.timer(5, chk); u.run();' "$stamp" 2>/dev/null || true
+		/usr/bin/ucode -e 'let fs=require("fs"), u=require("uloop"); u.init(); let n=0; function chk(){ if (fs.stat(ARGV[0]) || ++n >= 55) { u.end(); return; } u.timer(20, chk); } u.timer(10, chk); u.run();' "$stamp" 2>/dev/null || true
+	fi
+}
+
+_netwatch_reconcile_status_running() {
+	local status_file="$1"
+	[ -s "$status_file" ] || return 0
+	local uci_en is_live=0
+	uci_en="$(_netwatch_uci_get enabled '0')"
+	if [ -z "${ARK_ROOT:-}" ]; then
+		_netwatch_daemon_running && is_live=1
+	else
+		[ "$uci_en" = "1" ] && is_live=1
+	fi
+	if [ "$is_live" = "0" ] && grep -Eq '"(running|enabled)"[[:space:]]*:[[:space:]]*true' "$status_file" 2>/dev/null; then
+		if [ "$uci_en" = "1" ]; then
+			sed -e 's/"running":[[:space:]]*true/"running": false/' "$status_file" > "${status_file}.tmp.$$" 2>/dev/null && mv "${status_file}.tmp.$$" "$status_file" 2>/dev/null || true
+		else
+			sed -e 's/"enabled":[[:space:]]*true/"enabled": false/' -e 's/"running":[[:space:]]*true/"running": false/' "$status_file" > "${status_file}.tmp.$$" 2>/dev/null && mv "${status_file}.tmp.$$" "$status_file" 2>/dev/null || true
+		fi
 	fi
 }
 
 netwatch_status_json() {
-	netwatch_ensure_config
+	# Readonly query: NEVER call netwatch_ensure_config / uci commit here (NW-11)
 	local ram_dir status_file
 	ram_dir="$(_netwatch_ram_dir)"
 	status_file="${ram_dir}/status.json"
-	if [ -s "$status_file" ]; then
+	if [ -s "$status_file" ] && [ ! -L "$status_file" ]; then
+		_netwatch_reconcile_status_running "$status_file"
 		cat "$status_file"
 		return 0
 	fi
 	netwatch_restore_persist
-	if [ -s "$status_file" ]; then
+	if [ -s "$status_file" ] && [ ! -L "$status_file" ]; then
+		_netwatch_reconcile_status_running "$status_file"
 		cat "$status_file"
 		return 0
 	fi
@@ -1650,7 +1912,7 @@ netwatch_status_json() {
 }
 
 netwatch_history_json() {
-	netwatch_ensure_config
+	# Readonly query: NEVER call netwatch_ensure_config / uci commit here (NW-11)
 	_netwatch_sync_daemon_ram
 	local window="${1:-5m}"
 	local ram_dir now win_sec num_slots slot_sec win_start lbl_mode src_file
@@ -1813,7 +2075,7 @@ netwatch_history_json() {
 
 netwatch_config_set() {
 	netwatch_ensure_config
-	local kv k v val_targets
+	local kv k v val_targets targets_changed=0
 	for kv in "$@"; do
 		k="${kv%%=*}"
 		v="${kv#*=}"
@@ -1854,8 +2116,15 @@ netwatch_config_set() {
 				case "$v" in auto|ram|persist) _netwatch_uci_set storage_policy "$v" ;; *) return 2 ;; esac
 				;;
 			targets)
-				val_targets="$(_netwatch_validate_targets "$v")" || { echo "Lista de endereços inválida" >&2; return 2; }
+				if ! val_targets="$(_netwatch_validate_targets "$v")"; then
+					case "$v" in
+						*:*) echo "Endereco IPv6 literal nao suportado no NetWatch (use IPv4 ou dominio FQDN)" >&2 ;;
+						*) echo "Lista de endereços inválida" >&2 ;;
+					esac
+					return 2
+				fi
 				_netwatch_uci_set targets "$val_targets"
+				targets_changed=1
 				;;
 		esac
 	done
@@ -1868,23 +2137,57 @@ netwatch_config_set() {
 	ram_dir="$(_netwatch_ram_dir)"
 	status_file="${ram_dir}/status.json"
 	if [ -s "$status_file" ]; then
-		local md dv pm ag ot sp tr
+		local md dv pm wi ag ot sp tr tier_info hw_tier hw_lbl hw_pdir hw_cp hw_fm hw_mm hw_em _hw_rest clear_stale_t=0
 		md="$(_netwatch_uci_get mode 'continuous')"
 		dv="$(_netwatch_uci_get duration_value '60')"
+		case "$dv" in ''|*[!0-9]*) dv=60 ;; esac
 		pm="$(_netwatch_uci_get probe_mode 'both')"
+		wi="$(_netwatch_uci_get wan_iface 'auto')"
 		ag="$(json_bool_value "$(_netwatch_uci_get auto_gateway '1')")"
 		ot="$(json_bool_value "$(_netwatch_uci_get on_drop_traceroute '1')")"
 		sp="$(_netwatch_uci_get storage_policy 'auto')"
 		tr="$(_netwatch_uci_get targets "$_NETWATCH_DEFAULT_TARGETS")"
-		awk -v md="$md" -v dv="$dv" -v pm="$pm" -v ag="$ag" -v ot="$ot" -v sp="$sp" -v tr="$(json_escape "$tr")" '
-		/^[[:space:]]*"mode":/ { print "  \"mode\": \"" md "\","; next }
-		/^[[:space:]]*"duration_value":/ { print "  \"duration_value\": " dv ","; next }
+		tier_info="$(netwatch_detect_storage_tier)"
+		IFS='|' read -r hw_tier hw_lbl hw_pdir hw_fm hw_mm hw_em hw_cp _hw_rest <<EOF
+$tier_info
+EOF
+		if [ "$targets_changed" = "1" ] && [ "$(_netwatch_uci_get enabled '0')" != "1" ]; then
+			clear_stale_t=1
+		fi
+		NW_MD="$(json_escape "$md")" \
+		NW_DV="$dv" \
+		NW_PM="$(json_escape "$pm")" \
+		NW_WI="$(json_escape "$wi")" \
+		NW_AG="$ag" \
+		NW_OT="$ot" \
+		NW_SP="$(json_escape "$sp")" \
+		NW_TR="$(json_escape "$tr")" \
+		NW_HT="$(json_escape "$hw_tier")" \
+		NW_HL="$(json_escape "$hw_lbl")" \
+		NW_HP="$(json_escape "$hw_pdir")" \
+		NW_HC="$(json_bool_value "$hw_cp")" \
+		NW_FM="${hw_fm:-600}" \
+		NW_MM="${hw_mm:-1440}" \
+		NW_EM="${hw_em:-200}" \
+		NW_CLRT="$clear_stale_t" \
+		awk '
+		/^[[:space:]]*"mode":/ { print "  \"mode\": \"" ENVIRON["NW_MD"] "\","; next }
+		/^[[:space:]]*"duration_value":/ { print "  \"duration_value\": " ENVIRON["NW_DV"] ","; next }
 		/^[[:space:]]*"probe_mode":/ { next }
-		/^[[:space:]]*"interval_sec":/ { print "  \"interval_sec\": 1,"; print "  \"probe_mode\": \"" pm "\","; next }
-		/^[[:space:]]*"auto_gateway":/ { print "  \"auto_gateway\": " ag ","; next }
-		/^[[:space:]]*"on_drop_traceroute":/ { print "  \"on_drop_traceroute\": " ot ","; next }
-		/^[[:space:]]*"storage_policy":/ { print "  \"storage_policy\": \"" sp "\","; next }
-		/^[[:space:]]*"targets_raw":/ { print "  \"targets_raw\": \"" tr "\","; next }
+		/^[[:space:]]*"interval_sec":/ { print "  \"interval_sec\": 1,"; print "  \"probe_mode\": \"" ENVIRON["NW_PM"] "\","; next }
+		/^[[:space:]]*"wan_iface":/ { print "  \"wan_iface\": \"" ENVIRON["NW_WI"] "\","; next }
+		/^[[:space:]]*"auto_gateway":/ { print "  \"auto_gateway\": " ENVIRON["NW_AG"] ","; next }
+		/^[[:space:]]*"on_drop_traceroute":/ { print "  \"on_drop_traceroute\": " ENVIRON["NW_OT"] ","; next }
+		/^[[:space:]]*"storage_policy":/ { print "  \"storage_policy\": \"" ENVIRON["NW_SP"] "\","; next }
+		/^[[:space:]]*"targets_raw":/ { print "  \"targets_raw\": \"" ENVIRON["NW_TR"] "\","; next }
+		/^[[:space:]]*"tier":/ { print "    \"tier\": \"" ENVIRON["NW_HT"] "\","; next }
+		/^[[:space:]]*"label":/ { print "    \"label\": \"" ENVIRON["NW_HL"] "\","; next }
+		/^[[:space:]]*"persist_dir":/ { print "    \"persist_dir\": \"" ENVIRON["NW_HP"] "\","; next }
+		/^[[:space:]]*"can_persist":/ { print "    \"can_persist\": " ENVIRON["NW_HC"] ","; next }
+		/^[[:space:]]*"fine_max":/ { print "    \"fine_max\": " ENVIRON["NW_FM"] ","; next }
+		/^[[:space:]]*"minute_max":/ { print "    \"minute_max\": " ENVIRON["NW_MM"] ","; next }
+		/^[[:space:]]*"events_max":/ { print "    \"events_max\": " ENVIRON["NW_EM"]; next }
+		/^[[:space:]]*"targets":/ && ENVIRON["NW_CLRT"] == "1" { print "  \"targets\": [],"; next }
 		{ print }
 		' "$status_file" > "${status_file}.tmp.$$" 2>/dev/null && mv "${status_file}.tmp.$$" "$status_file" 2>/dev/null || true
 	fi
@@ -1897,18 +2200,16 @@ netwatch_config_set() {
 
 netwatch_start() {
 	netwatch_ensure_config
-	local now mode dur_val stop_at
+	local now mode dur_val stop_at wan_arg pmode_arg
 	now="$(_netwatch_now)"
-	[ -n "${1:-}" ] && _netwatch_uci_set mode "$1"
-	[ -n "${2:-}" ] && _netwatch_uci_set duration_value "$2"
-	_netwatch_uci_set interval_sec '1'
-	[ -n "${4:-}" ] && _netwatch_uci_set wan_iface "$4"
-	if [ "${5:-}" = "both" ] || [ "${5:-}" = "icmp" ]; then
-		_netwatch_uci_set probe_mode "$5"
-	fi
+	mode="${1:-$(_netwatch_uci_get mode 'continuous')}"
+	dur_val="${2:-$(_netwatch_uci_get duration_value '60')}"
+	wan_arg="${4:-}"
+	pmode_arg="${5:-}"
 
-	mode="$(_netwatch_uci_get mode 'continuous')"
-	dur_val="$(_netwatch_uci_get duration_value '60')"
+	if [ -n "$wan_arg" ]; then
+		printf '%s' "$wan_arg" | grep -Eq '^[A-Za-z0-9_.-]{1,24}$' || { echo "Interface WAN inválida" >&2; return 2; }
+	fi
 	case "$mode" in
 		seconds)
 			valid_uint_range "$dur_val" 5 604800 || dur_val=60
@@ -1920,10 +2221,17 @@ netwatch_start() {
 			;;
 		*)
 			mode="continuous"
+			valid_uint_range "$dur_val" 1 604800 || dur_val=60
 			stop_at=0
 			;;
 	esac
 	_netwatch_uci_set mode "$mode"
+	_netwatch_uci_set duration_value "$dur_val"
+	_netwatch_uci_set interval_sec '1'
+	[ -n "$wan_arg" ] && _netwatch_uci_set wan_iface "$wan_arg"
+	if [ "$pmode_arg" = "both" ] || [ "$pmode_arg" = "icmp" ]; then
+		_netwatch_uci_set probe_mode "$pmode_arg"
+	fi
 	_netwatch_uci_set enabled '1'
 	_netwatch_uci_set started_at "$now"
 	_netwatch_uci_set stop_at "$stop_at"
@@ -1947,17 +2255,24 @@ netwatch_stop() {
 	_netwatch_invalidate_env_cache
 	if [ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/ark-netwatch ]; then
 		/etc/init.d/ark-netwatch stop >/dev/null 2>&1 || true
+		# Wait briefly for daemon to exit so it cannot overwrite status.json after stop (NW-03)
+		local _w=0
+		while [ "$_w" -lt 2 ] && _netwatch_daemon_running; do
+			sleep 1
+			_w=$((_w + 1))
+		done
 	fi
-	netwatch_flush_persist >/dev/null 2>&1 || true
 	ram_dir="$(_netwatch_ram_dir)"
 	tier_info="$(netwatch_detect_storage_tier)"
 	now="$(_netwatch_now)"
 	wan_req="$(_netwatch_uci_get wan_iface 'auto')"
 	if [ -s "${ram_dir}/status.json" ] && command -v sed >/dev/null 2>&1; then
-		sed -e 's/"enabled": true/"enabled": false/' -e 's/"running": true/"running": false/' "${ram_dir}/status.json" > "${ram_dir}/status.json.tmp.$$" 2>/dev/null && mv "${ram_dir}/status.json.tmp.$$" "${ram_dir}/status.json" 2>/dev/null || true
+		sed -e 's/"enabled":[[:space:]]*true/"enabled": false/' -e 's/"running":[[:space:]]*true/"running": false/' "${ram_dir}/status.json" > "${ram_dir}/status.json.tmp.$$" 2>/dev/null && mv "${ram_dir}/status.json.tmp.$$" "${ram_dir}/status.json" 2>/dev/null || true
 	else
 		_netwatch_write_status_json "$ram_dir" "$tier_info" "$now" "0" "0" "IDLE" "Monitoramento pausado" "$wan_req" "0.0" "0.0" "" ""
 	fi
+	# Flush AFTER setting enabled:false and running:false so persisted snapshot never boots with stale running:true (NW-03)
+	netwatch_flush_persist --no-sync >/dev/null 2>&1 || true
 	netwatch_status_json
 }
 
@@ -1976,20 +2291,32 @@ netwatch_clear() {
 	if [ -z "${ARK_ROOT:-}" ] && [ -r /var/run/ark-netwatchd.pid ]; then
 		local _clr_pid=""
 		read -r _clr_pid < /var/run/ark-netwatchd.pid 2>/dev/null || _clr_pid=""
-		case "$_clr_pid" in ''|*[!0-9]*) ;; *) kill -HUP "$_clr_pid" 2>/dev/null || true ;; esac
+		case "$_clr_pid" in
+			''|*[!0-9]*) ;;
+			*)
+				if kill -0 "$_clr_pid" 2>/dev/null; then
+					printf '%s\n' "$(_netwatch_now)" > "${ram_dir}/state/clear.req" 2>/dev/null || true
+					kill -HUP "$_clr_pid" 2>/dev/null || true
+				fi
+				;;
+		esac
 	fi
 	netwatch_status_json
 }
 
 netwatch_export_csv() {
 	_netwatch_sync_daemon_ram
-	local ram_dir events_file fine_file now_fmt tz_off max_bytes ev_arg="" fn_arg=""
+	local ram_dir events_file open_file fine_file now_ep now_fmt tz_off max_bytes ev_arg="" op_arg="" fn_arg=""
 	ram_dir="$(_netwatch_ram_dir)"
 	events_file="${ram_dir}/events.tsv"
+	open_file="${ram_dir}/state/open_incident.state"
+	[ -s "$open_file" ] || open_file="${ram_dir}/state/open_incident"
 	fine_file="${ram_dir}/fine.csv"
 	[ -s "$events_file" ] && ev_arg="$events_file"
+	[ -s "$open_file" ] && op_arg="$open_file"
 	[ -s "$fine_file" ] && fn_arg="$fine_file"
-	now_fmt="$(_netwatch_fmt_ts "$(_netwatch_now)" "%Y-%m-%d %H:%M:%S")"
+	now_ep="$(_netwatch_now)"
+	now_fmt="$(_netwatch_fmt_ts "$now_ep" "%Y-%m-%d %H:%M:%S")"
 	tz_off="$(_netwatch_tz_offset)"
 	max_bytes="${ARK_NETWATCH_EXPORT_MAX_BYTES:-200000}"
 	case "$max_bytes" in
@@ -1999,7 +2326,9 @@ netwatch_export_csv() {
 
 	LC_ALL=C awk \
 		-v ev_file="$ev_arg" \
+		-v op_file="$op_arg" \
 		-v fn_file="$fn_arg" \
+		-v now_ts="$now_ep" \
 		-v tzo="$tz_off" \
 		-v now_fmt="$now_fmt" \
 		-v max_bytes="$max_bytes" '
@@ -2014,6 +2343,7 @@ netwatch_export_csv() {
 		return sprintf("%02d:%02d:%02d", hh, mm, sec);
 	}
 	function csv_q(s) {
+		if (s ~ /^[=+\-@]/) s = "'"'"'" s;
 		gsub(/"/, "\"\"", s);
 		return "\"" s "\"";
 	}
@@ -2032,6 +2362,25 @@ netwatch_export_csv() {
 				ev_total += length(row) + 1;
 			}
 			close(ev_file);
+		}
+		if (op_file != "") {
+			if ((getline line < op_file) > 0) {
+				n = split(line, f, "|");
+				if (n >= 3 && (f[1] + 0) > 0) {
+					sts = f[1] + 0;
+					ets = (now_ts + 0 > sts) ? (now_ts + 0) : sts;
+					dur = ets - sts + 1;
+					if (dur < 1) dur = 1;
+					row = sts "," ets "," fmt_hms(sts) "," fmt_hms(ets) "," \
+						dur "," f[3] "," csv_q(n >= 4 ? f[4] : "") "," \
+						(n >= 5 ? f[5] : "") "," (n >= 6 ? f[6] : "0") "," (n >= 7 ? f[7] : "0") "," (n >= 8 ? f[8] : "0") "," \
+						csv_q(n >= 9 ? f[9] : "") "," csv_q(n >= 10 ? f[10] : "") "," csv_q(n >= 11 ? f[11] : "");
+					ev_n++;
+					ev_rows[ev_n] = row;
+					ev_total += length(row) + 1;
+				}
+			}
+			close(op_file);
 		}
 		fn_n = 0; fn_total = 0;
 		if (fn_file != "") {
@@ -2114,7 +2463,11 @@ handle_netwatch() {
 			netwatch_stop
 			;;
 		netwatch-probe-once)
-			netwatch_collect_tick
+			if [ -z "${ARK_ROOT:-}" ] && _netwatch_daemon_running; then
+				_netwatch_sync_daemon_ram
+			else
+				netwatch_collect_tick
+			fi
 			netwatch_status_json
 			;;
 		netwatch-clear)

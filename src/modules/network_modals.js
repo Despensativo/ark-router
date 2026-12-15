@@ -1,11 +1,11 @@
 // ARK Router: Network Modals (WAN Optimizations, LAN, IPv6 & Multi-WAN Rules)
 const networkModalsMethods = {
 	showWanOptimizationsModal: function(iface) {
-		iface = (/^wan([0-9]+)?$/.test(String(iface || '')) && String(iface).toLowerCase() !== 'wan6') ? String(iface) : 'wan';
+		iface = (/^(?:wan|wwan)([0-9]+)?$/.test(String(iface || '')) && String(iface).toLowerCase() !== 'wan6') ? String(iface) : 'wan';
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['wan-optimize-status', 'iface=' + iface]).then(L.bind(function(r) {
 			let opt = {};
 			try { opt = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			if (!opt.iface) throw new Error(r.stderr || _t('A WAN selecionada não foi encontrada'));
+			if (!opt.iface) throw new Error(r.stderr ? _t(r.stderr) : _t('A WAN selecionada não foi encontrada'));
 			let selectedPreset = opt.saved_profile || 'auto';
 			let tcpTurbo = !!opt.tcp_turbo;
 			let flowOffload = !!opt.flow_offloading;
@@ -30,27 +30,29 @@ const networkModalsMethods = {
 			const presets = [
 				{
 					id: 'auto',
-					label: _t('✨ Modo Automático'),
+					label: _t('Modo Automático'),
 					tag: _t('RECOMENDADO (1 CLIQUE)'),
 					desc: _t('O sistema identifica seu tipo de conexão e calibra automaticamente para máxima estabilidade e menor ping sem risco de erro.')
 				},
 				{
 					id: 'dhcp_cable',
-					label: _t('🌐 Modem da Operadora (DHCP)'),
-					tag: _t('CABO / MODEM'),
-					desc: _t('Para quem conecta o cabo de rede direto no roteador da Claro, Vivo, Oi ou provedor local (já configurado).')
+					label: _t('Cabo Coaxial / Modem (DOCSIS / DHCP)'),
+					tag: _t('CABO DOCSIS'),
+					desc: _t('Para Cabo Coaxial DOCSIS (Claro/NET, Xfinity, Vodafone) ou modem da operadora via DHCP (enquadramento 18B / MPU 64).'),
+					ll: 'docsis_18',
+					jumbo: false
 				},
 				{
 					id: 'xpon_bridge',
-					label: _t('⚡ Fibra Ótica Direta (PPPoE)'),
+					label: _t('Fibra Óptica Direta (FTTH PPPoE)'),
 					tag: _t('FIBRA PPPoE'),
-					desc: _t('Para conexões onde o usuário e a senha de fibra são autenticados diretamente neste roteador.'),
+					desc: _t('Para conexões de fibra FTTH/GPON onde o usuário e a senha são autenticados diretamente neste roteador (44B / MPU 84).'),
 					ll: 'vdsl_44',
 					jumbo: false
 				},
 				{
 					id: 'xpon_vlan',
-					label: _t('🏷️ Fibra com VLAN da Operadora'),
+					label: _t('Fibra com VLAN da Operadora'),
 					tag: _t('FIBRA VLAN'),
 					desc: _t('Para planos de fibra ótica onde a operadora exige configuração de ID de VLAN na conexão.'),
 					ll: 'vlan_34',
@@ -58,41 +60,55 @@ const networkModalsMethods = {
 				},
 				{
 					id: 'mobile_starlink',
-					label: _t('📡 Satélite (Starlink) ou 4G/5G'),
+					label: _t('Satélite (Starlink) ou 4G/5G FWA'),
 					tag: _t('SEM FIO / MÓVEL'),
-					desc: _t('Para antenas Starlink, roteadores 4G/5G ou modems celulares com latência dinâmica.')
+					desc: _t('Para antenas Starlink, roteadores 4G/5G FWA ou modems celulares com latência dinâmica (18B / rtt 150ms).'),
+					ll: 'docsis_18',
+					jumbo: false
 				},
 				{
 					id: 'dedicated_static',
-					label: _t('🏢 IP Fixo / Link Corporativo'),
+					label: _t('IP Fixo / Ethernet Direta'),
 					tag: _t('IP ESTÁTICO'),
-					desc: _t('Para conexões com endereço de IP estático fixo fornecido pela operadora.')
+					desc: _t('Para conexões Ethernet dedicadas ou com endereço IP estático fornecido pela operadora (38B / MPU 84).'),
+					ll: 'ftth_38',
+					jumbo: false
 				}
 			];
 			const profileById = function(id) { return presets.find(function(p) { return p.id === id; }) || presets[0]; };
 			const effectiveProfile = function() { return selectedPreset === 'auto' ? profileById(opt.detected_profile) : profileById(selectedPreset); };
 
 			const chips = [
-				{ id: 'none', label: _t('⚪ Padrão / DHCP (0B)') },
-				{ id: 'pppoe_28', label: _t('⚡ Fibra PPPoE (28B)') },
-				{ id: 'vlan_34', label: _t('🏷️ Fibra c/ VLAN (34B)') },
-				{ id: 'vdsl_44', label: _t('⚡ Fibra GPON (44B)') }
+				{ id: 'none', label: _t('Sem overhead (0B)') },
+				{ id: 'docsis_18', label: _t('18B (DOCSIS)') },
+				{ id: 'ptm_30', label: _t('30B (VDSL2 PTM)') },
+				{ id: 'ptm_34', label: _t('34B (VDSL2 PTM + VLAN)') },
+				{ id: 'vlan_34', label: _t('34B (Fibra VLAN)') },
+				{ id: 'ftth_38', label: _t('38B (Fibra FTTH IPoE)') },
+				{ id: 'vdsl_44', label: _t('44B (Fibra FTTH PPPoE)') },
+				{ id: 'ftth_48', label: _t('48B (Fibra PPPoE + VLAN)') },
+				{ id: 'ftth_52', label: _t('52B (Fibra PPPoE + QinQ)') },
+				{ id: 'atm', label: _t('44B (ADSL ATM)') }
 			];
 
 			const presetBtns = [];
 			const chipBtns = [];
 
 			let mtuMode = opt.mtu_mode || (opt.baby_jumbo ? 'auto' : (Number(opt.manual_mtu) > 0 ? 'manual' : 'auto'));
-			let manualMtu = Number(opt.manual_mtu || opt.l3_mtu || (opt.proto === 'pppoe' ? 1492 : 1500));
-			if (manualMtu < 1280 || manualMtu > 2000) manualMtu = (opt.proto === 'pppoe' ? 1492 : 1500);
+			let mtuModeTouched = false;
+			let babyJumboTouched = false;
+			const isFullConeBlocked = (opt.ppe_blocked_reason === 'fullcone_nat');
+			let manualMtu = Number(opt.manual_mtu || opt.l3_mtu || (opt.proto === 'pppoe' ? 1492 : (opt.proto === 'dslite' ? 1460 : 1500)));
+			if (manualMtu < 1280 || manualMtu > 2000) manualMtu = (opt.proto === 'pppoe' ? 1492 : (opt.proto === 'dslite' ? 1460 : 1500));
 
 			const mtuChips = [
-				{ val: 1492, label: _t('⚡ 1492 (Fibra PPPoE)') },
-				{ val: 1500, label: _t('🌐 1500 (Ethernet Padrão)') },
-				{ val: 1460, label: _t('🔌 1460 (Túneis / 6in4)') },
-				{ val: 1420, label: _t('📡 1420 (VPN / 4G / 5G)') },
-				{ val: 1380, label: _t('🛰️ 1380 (Starlink)') },
-				{ val: 2000, label: _t('🚀 2000 (Mini Jumbo)') }
+				{ val: 1500, label: _t('1500 (Ethernet / DOCSIS / Starlink)') },
+				{ val: 1492, label: _t('1492 (PPPoE)') },
+				{ val: 1480, label: _t('1480 (6in4 / MAP-T / 464XLAT)') },
+				{ val: 1460, label: _t('1460 (DS-Lite / MAP-E)') },
+				{ val: 1420, label: _t('1420 (WireGuard)') },
+				{ val: 1380, label: _t('1380 (WireGuard + DS-Lite / 5G)') },
+				{ val: 2000, label: _t('2000 (Mini Jumbo)') }
 			];
 			const mtuChipBtns = [];
 
@@ -100,14 +116,14 @@ const networkModalsMethods = {
 				type: 'button',
 				class: 'btn cbi-button',
 				style: 'font-weight:700;font-size:12px;padding:6px 14px;border-radius:8px;',
-				click: function() { mtuMode = 'auto'; babyJumbo = true; updateUI(); }
+				click: function() { mtuMode = 'auto'; mtuModeTouched = true; babyJumboTouched = false; updateUI(); }
 			}, [_t('✨ Automático Inteligente (Fast PMTUD)')]);
 
 			const mtuModeManualBtn = E('button', {
 				type: 'button',
 				class: 'btn cbi-button',
 				style: 'font-weight:700;font-size:12px;padding:6px 14px;border-radius:8px;',
-				click: function() { mtuMode = 'manual'; updateUI(); }
+				click: function() { mtuMode = 'manual'; mtuModeTouched = true; updateUI(); }
 			}, [_t('✍️ Modo Manual / Personalizado')]);
 
 			const mtuAutoContainer = E('div', { style: 'margin-top:10px;' });
@@ -139,13 +155,14 @@ const networkModalsMethods = {
 			};
 
 			mtuManualInput.addEventListener('input', function() {
-				let val = parseInt(mtuManualInput.value, 10);
-				if (!isNaN(val)) {
-					if (val >= 1280 && val <= 2000) {
-						manualMtu = val;
-						mtuChipBtns.forEach(function(item) { item.btn.classList.toggle('active', item.val === manualMtu); });
-					}
+				const val = parseInt(mtuManualInput.value, 10);
+				if (!isNaN(val) && val >= 1280 && val <= 2000) {
+					manualMtu = val;
+					mtuManualInput.style.borderColor = '';
+					mtuChipBtns.forEach(function(item) { item.btn.classList.toggle('active', item.val === manualMtu); });
 					updateMtuCascadeHint();
+				} else {
+					mtuManualInput.style.borderColor = '#ef4444';
 				}
 			});
 
@@ -199,7 +216,7 @@ const networkModalsMethods = {
 					probeBtn.textContent = _t('🔍 Testar MTU da Rota Agora (PMTUD)');
 					while (probeStatus.firstChild) probeStatus.removeChild(probeStatus.firstChild);
 					probeStatus.appendChild(E('small', { class: 'ex-opt-requirement warning', style: 'display:block;' }, [
-						_t('⚠️ Falha na sondagem: %s').replace('%s', err.message || _t('Sem resposta do alvo'))
+						_t('⚠️ Falha na sondagem: %s').replace('%s', err.message ? _t(err.message) : _t('Sem resposta do alvo'))
 					]));
 				});
 			});
@@ -282,6 +299,7 @@ const networkModalsMethods = {
 				sqmDependency.className = 'ex-opt-sqm-dependency' + (sqmActive ? ' active' : (!sqmInstalled ? ' missing' : ' warning'));
 				while (sqmDependency.firstChild) sqmDependency.removeChild(sqmDependency.firstChild);
 				if (!required) {
+					if (!sqmActive) enableSqmInput.checked = false;
 					if (saveButton) saveButton.textContent = _t('💾 Salvar e Aplicar Otimizações');
 					return;
 				}
@@ -291,11 +309,12 @@ const networkModalsMethods = {
 				} else if (sqmInstalled) {
 					sqmDependency.appendChild(E('div', {}, [E('strong', {}, [_t('💡 Este perfil utiliza SQM / CAKE')]), E('p', {}, [_t('A fila será ativada somente para %s. As outras WANs não serão modificadas.').replace('%s', opt.label)])]));
 					sqmDependency.appendChild(E('label', { class: 'ex-opt-sqm-enable' }, [enableSqmInput, E('span', {}, [_t('Ativar CAKE em %s').replace('%s', opt.label)]) ]));
-					if (saveButton) saveButton.textContent = enableSqmInput.checked ? _t('Ativar CAKE e Salvar') : _t('Salvar Otimizações');
+					if (saveButton) saveButton.textContent = enableSqmInput.checked ? _t('Ativar CAKE e Salvar') : _t('💾 Salvar e Aplicar Otimizações');
 				} else {
-					sqmDependency.appendChild(E('div', {}, [E('strong', {}, [_t('⚠️ SQM / CAKE ainda não está instalado')]), E('p', {}, [_t('Instale o módulo para ativar controle de filas e prioridades de tráfego.')])]));
+					enableSqmInput.checked = false;
+					sqmDependency.appendChild(E('div', {}, [E('strong', {}, [_t('⚠️ SQM / CAKE ainda não está instalado')]), E('p', {}, [_t('Instale o módulo para ativar controle de filas e prioridades de tráfego. Demais otimizações podem ser salvas normalmente.')])]));
 					sqmDependency.appendChild(E('button', { type: 'button', class: 'ex-mini-button', click: function() { self.installFeature('sqm'); } }, [_t('Instalar SQM / CAKE')]));
-					if (saveButton) saveButton.textContent = _t('Instalar SQM para continuar');
+					if (saveButton) saveButton.textContent = _t('💾 Salvar e Aplicar Otimizações');
 				}
 			};
 
@@ -317,7 +336,11 @@ const networkModalsMethods = {
 				updateMtuCascadeHint();
 				irqInput.checked = !isSingleCore && (irqBalance || isNativeHwIrq);
 				irqInput.disabled = isSingleCore || isNativeHwIrq || !opt.irqbalance_installed;
-				flowInput.disabled = false;
+				flowInput.disabled = isFullConeBlocked;
+				if (isFullConeBlocked) {
+					flowOffload = false;
+					flowInput.checked = false;
+				}
 				igmpInput.checked = igmpSnooping;
 				if (igmpSnooping) {
 					igmpNotice.style.display = 'block';
@@ -363,14 +386,24 @@ const networkModalsMethods = {
 					flowOffload = false;
 					flowInput.checked = false;
 				}
-				if (flowOffload) {
+				if (isFullConeBlocked) {
+					flowNotice.style.display = 'block';
+					flowNotice.className = 'ex-opt-requirement warning';
+					flowNotice.textContent = _t('🛡️ Desativado: Full Cone NAT ativo. Flow Offloading permanece bloqueado para evitar conflito com o mapeamento Full Cone.');
+				} else if (flowOffload) {
 					flowNotice.style.display = 'block';
 					flowNotice.className = 'ex-opt-requirement ready';
-					flowNotice.textContent = _t('✓ Pronto e ativo: tráfego acelerado no kernel com menor uso de CPU. SQM/CAKE mantido desligado para evitar conflitos.');
+					flowNotice.textContent = (opt.tunnel_type && opt.tunnel_type !== 'none')
+						? _t('PPE desativado automaticamente para compatibilidade com túnel')
+						: _t('✓ Pronto e ativo: tráfego acelerado no kernel com menor uso de CPU. SQM/CAKE mantido desligado para evitar conflitos.');
 				} else if (isSqmConfigured) {
 					flowNotice.style.display = 'block';
 					flowNotice.className = 'ex-opt-requirement warning';
 					flowNotice.textContent = _t('🛡️ Desativado: SQM / CAKE ativo. Fastpath desabilitado para não desviar pacotes da fila anti-bufferbloat.');
+				} else if (opt.tunnel_type && opt.tunnel_type !== 'none') {
+					flowNotice.style.display = 'block';
+					flowNotice.className = 'ex-opt-requirement warning';
+					flowNotice.textContent = _t('PPE desativado automaticamente para compatibilidade com túnel');
 				} else {
 					flowNotice.style.display = 'none';
 				}
@@ -384,14 +417,12 @@ const networkModalsMethods = {
 				const p = presets.find(function(x) { return x.id === presetId; });
 				const effective = presetId === 'auto' ? profileById(opt.detected_profile) : p;
 				if (effective && presetId !== 'custom') {
-					linklayerProfile = effective.ll || 'none';
-					if (!isInit) {
-						babyJumbo = !!effective.jumbo;
+					if (!(isInit && opt.linklayer_profile && opt.linklayer_profile !== 'none')) {
+						linklayerProfile = sqmInstalled ? (effective.ll || 'docsis_18') : 'none';
 					}
-					if (linklayerProfile !== 'none') {
-						if (!flowOffload && (sqmActive || sqmInstalled)) {
-							enableSqmInput.checked = true;
-						}
+					// WAN-02/WAN-06: preset nunca desliga Baby Jumbo existente nem liga SQM oculto
+					if (linklayerProfile !== 'none' && !flowOffload && sqmActive) {
+						enableSqmInput.checked = true;
 					}
 				}
 				updateUI();
@@ -428,7 +459,9 @@ const networkModalsMethods = {
 						if (c.id !== 'none') {
 							flowOffload = false;
 							flowInput.checked = false;
-							enableSqmInput.checked = true;
+							if (sqmInstalled) enableSqmInput.checked = true;
+						} else {
+							enableSqmInput.checked = false;
 						}
 						updateUI();
 					}
@@ -446,7 +479,7 @@ const networkModalsMethods = {
 				updateSqmDependency();
 				updateUI();
 			});
-			jumboInput.addEventListener('change', function() { babyJumbo = jumboInput.checked; updateUI(); });
+			jumboInput.addEventListener('change', function() { babyJumbo = jumboInput.checked; babyJumboTouched = true; updateUI(); });
 			irqInput.addEventListener('change', function() { irqBalance = irqInput.checked; updateUI(); });
 			enableSqmInput.addEventListener('change', function() {
 				if (enableSqmInput.checked) {
@@ -458,9 +491,11 @@ const networkModalsMethods = {
 			});
 			applyPreset(selectedPreset, true);
 
-			const protoHuman = { dhcp: _t('Modem da Operadora (DHCP)'), pppoe: _t('Fibra Ótica Direta (PPPoE)'), static: _t('IP Fixo Estático') };
+			const protoText = arkWanProtoLabel(opt.proto);
 			const speedText = Number(opt.link_speed_mbps || 0) > 0 ? (Number(opt.link_speed_mbps) + ' Mbps' + (opt.duplex ? ' • ' + opt.duplex : '')) : _t('velocidade física não informada');
 			const detected = profileById(opt.detected_profile);
+			const wanMediaText = (opt.ark_wan_media && opt.ark_wan_media !== 'auto') ? (' • ' + arkWanMediaLabel(opt.ark_wan_media)) : '';
+			const tunnelNoticeText = (opt.tunnel_type && opt.tunnel_type !== 'none') ? (' • ' + _t('Túnel %s (PPE off)').replace('%s', String(opt.tunnel_type).toUpperCase())) : '';
 
 			const content = [
 				E('div', { class: 'alert-message info', style: 'display:block;margin-bottom:14px;font-size:13px;line-height:1.45;' }, [
@@ -476,8 +511,8 @@ const networkModalsMethods = {
 				E('div', { class: 'ex-opt-detected', style: 'display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-radius:12px;margin-bottom:14px;gap:12px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.25);' }, [
 					E('div', {}, [
 						E('span', { class: 'ex-kicker', style: 'display:block;font-size:11px;font-weight:700;color:var(--ex-primary-safe);margin-bottom:2px;' }, [_t('SUA CONEXÃO ATUAL')]),
-						E('strong', { style: 'display:block;font-size:14.5px;margin-bottom:2px;' }, [_t('%s na porta %s').replace('%s', protoHuman[opt.proto] || String(opt.proto || '').toUpperCase()).replace('%s', opt.wan_dev || opt.label)]),
-						E('small', { class: 'ex-muted', style: 'display:block;' }, [_t('Velocidade da porta: %s').replace('%s', speedText) + (opt.starlink ? ' • ' + _t('Link Starlink Detectado') : '') + ' • ' + _t('Status: Conectado e operando')])
+						E('strong', { style: 'display:block;font-size:14.5px;margin-bottom:2px;' }, [_t('%s na porta %s').replace('%s', protoText).replace('%s', opt.shape_dev || opt.wan_dev || opt.label)]),
+						E('small', { class: 'ex-muted', style: 'display:block;' }, [_t('Velocidade da porta: %s').replace('%s', speedText) + wanMediaText + tunnelNoticeText + (opt.starlink ? ' • ' + _t('Link Starlink Detectado') : '') + ' • ' + _t('Status: Conectado e operando')])
 					]),
 					E('span', { class: 'ex-pill online', style: 'font-weight:700;padding:6px 12px;font-size:12px;' }, [_t('✅ Perfil Ideal: %s').replace('%s', detected.label.replace(/^[^A-Za-zÀ-ÿ]+/, '').trim())])
 				]),
@@ -549,14 +584,34 @@ const networkModalsMethods = {
 					(saveButton = E('button', { class: 'btn cbi-button cbi-button-positive', click: L.bind(function(ev) {
 						const btn = ev.currentTarget;
 						const isSatNode = isSatelliteOrAp(this.currentData);
-						const requiresSqm = linklayerProfile !== 'none' && !flowOffload;
-						if (requiresSqm && !sqmInstalled) {
+						const isSqmOn = !isSatNode && !flowOffload && !!(enableSqmInput && enableSqmInput.checked);
+						if (isSqmOn && !sqmInstalled) {
 							this.installFeature('sqm');
 							return;
 						}
-						const isSqmOn = !isSatNode && !flowOffload && (requiresSqm || (sqmActive && enableSqmInput.checked) || enableSqmInput.checked);
-						const activateSqm = !isSatNode && requiresSqm && !sqmActive && enableSqmInput.checked;
-						const effectiveFlowOffload = (!isSqmOn && flowOffload);
+						if (mtuMode === 'manual') {
+							const rawManual = parseInt(mtuManualInput.value, 10);
+							if (isNaN(rawManual) || rawManual < 1280 || rawManual > 2000) {
+								mtuManualInput.style.borderColor = '#ef4444';
+								mtuManualInput.focus();
+								ui.addNotification(null, E('p', {}, [_t('MTU manual inválido. Informe um valor entre 1280 e 2000 bytes.')]), 'warning');
+								return;
+							}
+							manualMtu = rawManual;
+						}
+						const activateSqm = isSqmOn && !sqmActive;
+						const effectiveFlowOffload = (!isSqmOn && !isFullConeBlocked && flowOffload);
+						if (activateSqm) {
+							const netMap = values((this.currentData || {}).networkConfig);
+							const wNetCfg = (netMap && netMap[opt.iface]) || {};
+							const hasRates = Number(opt.sqm_download || 0) > 0 || Number(opt.sqm_upload || 0) > 0 || Number(wNetCfg.ark_plan_dl_kbps || 0) > 0 || Number(wNetCfg.ark_plan_ul_kbps || 0) > 0;
+							if (!hasRates) {
+								ui.addNotification(null, E('p', {}, [_t('Informe primeiro a velocidade do seu plano (Download e Upload) para ativar o SQM com segurança.')]), 'warning');
+								closeModal();
+								this.editSqmLimits(null, null, opt.iface);
+								return;
+							}
+						}
 
 						btn.disabled = true;
 						btn.textContent = activateSqm ? _t('Ativando CAKE e aplicando…') : _t('Aplicando otimizações…');
@@ -566,17 +621,31 @@ const networkModalsMethods = {
 							'preset=' + selectedPreset,
 							'tcp_turbo=' + (tcpTurbo ? '1' : '0'),
 							'flow_offload=' + (effectiveFlowOffload ? '1' : '0'),
-							'linklayer_profile=' + (effectiveFlowOffload ? 'none' : linklayerProfile),
-							'baby_jumbo=' + (babyJumbo ? '1' : '0'),
-							'mtu_mode=' + mtuMode,
-							'manual_mtu=' + manualMtu,
 							'enable_sqm=' + (isSqmOn ? '1' : '0'),
 							'irqbalance=' + (irqBalance ? '1' : '0'),
 							'igmp_snooping=' + (igmpSnooping ? '1' : '0')
 						];
+						// WAN-02: enviar baby_jumbo/mtu_mode apenas quando explicito ou manual (nao mata PMTUD nem Baby Jumbo)
+						if (mtuMode === 'manual') {
+							args.push('mtu_mode=manual', 'manual_mtu=' + manualMtu);
+						} else if (babyJumboTouched) {
+							args.push('mtu_mode=auto', 'baby_jumbo=' + (babyJumbo ? '1' : '0'));
+						} else if (mtuModeTouched) {
+							args.push('mtu_mode=auto', 'baby_jumbo=probe');
+						}
+						if (!effectiveFlowOffload) {
+							if (sqmInstalled && linklayerProfile) {
+								args.push('linklayer_profile=' + linklayerProfile);
+							}
+						}
 						return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(L.bind(function(res) {
-							if (res.code) throw new Error(res.stderr || _t('Falha ao aplicar otimizações'));
-							this.triggerImmediateRefresh(activateSqm ? _t('SQM / CAKE ativado e otimizações aplicadas com sucesso!') : _t('Otimizações de internet aplicadas com sucesso!'), 'info');
+							if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao aplicar otimizações'));
+							const fcWarn = /Full Cone/i.test(res.stderr || '');
+							if (fcWarn) {
+								this.triggerImmediateRefresh(_t('Otimizações salvas, mas Flow Offloading permaneceu desligado por conflito com Full Cone NAT.'), 'warning');
+							} else {
+								this.triggerImmediateRefresh(activateSqm ? _t('SQM / CAKE ativado e otimizações aplicadas com sucesso!') : _t('Otimizações de internet aplicadas com sucesso!'), 'info');
+							}
 						}, this)).catch(function(err) {
 							btn.disabled = false;
 							btn.textContent = _t('Salvar e Aplicar Otimizações');
@@ -588,9 +657,9 @@ const networkModalsMethods = {
 			];
 			updateSqmDependency();
 
-			ui.showModal(_t('Otimização de Conexão — %s (%s)').replace('%s', opt.label).replace('%s', protoHuman[opt.proto] || String(opt.proto || '').toUpperCase()), content);
+			ui.showModal(_t('Otimização de Conexão — %s (%s)').replace('%s', opt.label).replace('%s', protoText), content);
 		}, this)).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [_t('Falha ao carregar estado: %s').replace('%s', e.message)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Falha ao carregar estado: %s').replace('%s', _t(e.message))]), 'danger');
 		});
 	},
 	editLan: function(){
@@ -778,13 +847,13 @@ const networkModalsMethods = {
 				field(_t('DNS enviado 3'),dns3,_t('Opcional. Apague os três para não enviar DNS fixo.'))
 			]),
 			E('p',{class:'ex-muted'},[_t('Exemplo: roteador 192.168.25.1 sugere automaticamente DHCP 192.168.25.10 até 192.168.25.254. Depois você pode ajustar só o final. O DHCP não pode incluir o IP do roteador. DNS preenchido será enviado aos aparelhos via DHCP.')]),
-			E('div',{class:'ex-cleanup-entry',style:'margin-top:14px;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.03);'},[
+			!isApMode ? E('div',{class:'ex-cleanup-entry',style:'margin-top:14px;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.03);'},[
 				E('div',{},[
 					E('strong',{},[_t('🌐 Conectividade IPv6 e Modo Cascata (NDP Relay)')]),
 					E('small',{class:'ex-muted'},[_t('Configure o protocolo IPv6 para esta rede local (Pilha Dupla Global, Seletivo por MAC, Cascata/NDP Relay ou IPv4 Puro).')])
 				]),
 				E('button',{class:'ex-mini-button btn-ipv6',style:'min-height:38px;padding:6px 14px;','click':L.bind(function(){closeModal();this.showIpv6Modal();},this)},[_t('🌐 Ajustes IPv6 / Relay')])
-			]),
+			]) : null,
 			E('div',{class:'right',style:'margin-top:16px;'},[
 				E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',
 				E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
@@ -829,7 +898,7 @@ const networkModalsMethods = {
 								if (btn) { btn.disabled = true; btn.textContent = _t('Aplicando agora…'); }
 								const args=['lan-save','mode='+next.mode,'router_ip='+next.routerIp,'netmask='+next.netmask,'start_ip='+next.startIp,'end_ip='+next.endIp,'dns='+next.dns.join(' '),'dhcp_enabled='+(next.dhcpEnabled?'1':'0'),'igmp_snooping='+(next.igmpSnooping?'1':'0')];
 								return fs.exec('/usr/sbin/equipe-dashboard-control',args).then(function(r){
-									if(r.code)throw new Error(r.stderr||_t('Falha ao salvar LAN'));
+									if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar LAN'));
 									let out={};try{out=JSON.parse(r.stdout||'{}');}catch(e){}
 									ui.hideModal();
 									if((out.new_ip||next.routerIp)!==(out.old_ip||next.oldIp))redirectToRouter(out.new_ip||next.routerIp,_t('LAN salva. Tentando abrir o painel no novo IP %s…').replace('%s', out.new_ip||next.routerIp),1000);
@@ -857,7 +926,7 @@ const networkModalsMethods = {
 				const btn = ev && ev.currentTarget;
 				if (btn) { btn.disabled = true; btn.textContent = _t('Desativando IPv6…'); }
 				return fs.exec('/usr/sbin/equipe-dashboard-control',['ipv6-disable-full']).then(function(r){
-					if(r.code)throw new Error(r.stderr||_t('Falha ao desativar IPv6'));
+					if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao desativar IPv6'));
 					let out={};try{out=JSON.parse(r.stdout||'{}');}catch(e){}
 					ui.hideModal();
 					ui.addNotification(null,E('p',{},[_t('IPv6 desativado. Backup: %s').replace('%s', out.backup||'/tmp/ark-router-before-cleanup-*.tar.gz')]));
@@ -873,6 +942,18 @@ const networkModalsMethods = {
 
 	showIpv6Modal: function() {
 		const self = this;
+		if (isSatelliteOrAp(this.currentData) || (typeof isHubMode === 'function' && isHubMode(this.currentData))) {
+			ui.showModal(_t('Central de Conectividade IPv6'), [
+				E('div', { class: 'alert-message warning' }, [
+					E('p', { style: 'font-weight:600;margin-bottom:6px;' }, [_t('🛡️ Indisponível em Modo Ponto de Acesso / HUB')]),
+					E('p', {}, [_t('O gerenciamento de IPv6, SLAAC/DHCPv6 e NDP Relay é exclusivo do Roteador Principal (Gateway) para evitar conflitos de rede.')])
+				]),
+				E('div', { class: 'right', style: 'margin-top:14px;' }, [
+					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Entendido')])
+				])
+			]);
+			return;
+		}
 		ui.showModal(_t('Central de Conectividade IPv6'), [
 			E('p', { class: 'ex-muted' }, [_t('Consultando status de rede IPv6 do roteador…')])
 		]);
@@ -959,7 +1040,7 @@ const networkModalsMethods = {
 								b.disabled = true;
 								b.textContent = _t('Aplicando…');
 								return fs.exec('/usr/sbin/equipe-dashboard-control', ['ipv6-mode-set', newMode]).then(function(res) {
-									if (res.code) throw new Error(res.stderr || _t('Falha ao aplicar modo IPv6'));
+									if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao aplicar modo IPv6'));
 									ui.hideModal();
 									ui.addNotification(null, E('p', {}, [_t('%s ativado com sucesso.').replace('%s', label)]));
 									window.setTimeout(function(){ window.location.reload(); }, 2200);
@@ -1085,7 +1166,7 @@ const networkModalsMethods = {
 					const desired = el.checked ? '1' : '0';
 					el.disabled = true;
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ipv6-relay-toggle', desired]).then(function(res) {
-						if (res.code) throw new Error(res.stderr || _t('Falha ao alternar NDP Relay'));
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alternar NDP Relay'));
 						ui.addNotification(null, E('p', {}, [desired === '1' ? _t('Modo NDP Relay ativado.') : _t('Modo Servidor odhcpd ativado.')]));
 						self.showIpv6Modal();
 					}).catch(function(e) {
@@ -1151,7 +1232,7 @@ const networkModalsMethods = {
 			]);
 		}).catch(function(e) {
 			ui.showModal(_t('Central de Conectividade IPv6'), [
-				E('p', { class: 'alert-message danger' }, [ _t('Falha ao consultar estado IPv6: %s').replace('%s', e.message) ]),
+				E('p', { class: 'alert-message danger' }, [ _t('Falha ao consultar estado IPv6: %s').replace('%s', _t(e.message)) ]),
 				E('div', { class: 'right' }, [
 					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')])
 				])
@@ -1177,8 +1258,10 @@ const networkModalsMethods = {
 		];
 
 		clients.forEach(function(c) {
-			const label = (c.hostname || c.name || _t('Dispositivo')) + ' (' + (c.ip || c.mac) + ')';
-			clientOptions.push(E('option', { value: c.ip }, [label]));
+			const ipStr = (c && c.ip) ? String(c.ip).trim() : '';
+			if (!/^([0-9]{1,3}\.){3}[0-9]{1,3}$/.test(ipStr)) return;
+			const label = (c.hostname || c.name || _t('Dispositivo')) + ' (' + ipStr + ')';
+			clientOptions.push(E('option', { value: ipStr }, [label]));
 		});
 
 		const deviceSelect = E('select', {
@@ -1229,9 +1312,9 @@ const networkModalsMethods = {
 			class: 'cbi-input-select',
 			style: 'width: 100%;'
 		}, [
-			E('option', { value: 'balanced' }, [_t('⚖️ Balancear pelas 2 Internets (Multi-WAN)')]),
-			E('option', { value: 'wan_only' }, [_t('🔵 Somente WAN1 (Claro)')]),
-			E('option', { value: 'wan2_only' }, [_t('🟣 Somente WAN2 (Link Telecom)')]),
+			E('option', { value: 'balanced' }, [_t('⚖️ Balancear pelas Internets (Multi-WAN)')]),
+			E('option', { value: 'wan_only' }, [_t('🔵 Somente WAN1 (Link Principal)')]),
+			E('option', { value: 'wan2_only' }, [_t('🟣 Somente WAN2 (Link Secundário)')]),
 			E('option', { value: 'wan_then_wan2' }, [_t('🛡️ WAN1 principal (Failover para WAN2)')]),
 			E('option', { value: 'wan2_then_wan' }, [_t('🛡️ WAN2 principal (Failover para WAN1)')])
 		]);
@@ -1326,7 +1409,7 @@ const networkModalsMethods = {
 							'port_end=' + pEnd,
 							'policy=' + policySelect.value
 						]).then(function(res) {
-							if (res.code) throw new Error(res.stderr || _t('Falha ao adicionar regra'));
+							if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao adicionar regra'));
 							ui.hideModal();
 							ui.addNotification(null, E('p', {}, [_t('Regra criada com sucesso!')]), 'info');
 							return self.fetchData().then(L.bind(self.update, self));
@@ -1358,7 +1441,7 @@ const networkModalsMethods = {
 						btn.disabled = true;
 						btn.textContent = _t('Excluindo…');
 						return fs.exec('/usr/sbin/equipe-dashboard-control', ['mwan-rule-delete', ruleId]).then(function(res) {
-							if (res.code) throw new Error(res.stderr || _t('Falha ao excluir regra'));
+							if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao excluir regra'));
 							ui.hideModal();
 							ui.addNotification(null, E('p', {}, [_t('Regra excluída com sucesso!')]), 'info');
 							return self.fetchData().then(L.bind(self.update, self));
@@ -1373,15 +1456,21 @@ const networkModalsMethods = {
 		]);
 	},
 
-	toggleMwanRule: function(ruleId, isChecked) {
+	toggleMwanRule: function(ruleId, isChecked, chkEl) {
 		const self = this;
+		if (chkEl) chkEl.disabled = true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['mwan-rule-toggle', ruleId, isChecked ? '1' : '0']).then(function(res) {
-			if (res.code) throw new Error(res.stderr || _t('Falha ao alternar regra'));
+			if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alternar regra'));
+			if (chkEl) chkEl.disabled = false;
 			ui.addNotification(null, E('p', {}, [isChecked ? _t('Regra ativada com sucesso!') : _t('Regra desativada!')]), 'info');
 			setTimeout(function() {
 				self.fetchData().then(L.bind(self.update, self)).catch(function(){});
 			}, 800);
 		}).catch(function(err) {
+			if (chkEl) {
+				chkEl.disabled = false;
+				chkEl.checked = !isChecked;
+			}
 			if (err && (err.message || '').toLowerCase().indexOf('xhr') >= 0) {
 				setTimeout(function() {
 					self.fetchData().then(L.bind(self.update, self)).catch(function(){});
@@ -1400,7 +1489,7 @@ const networkModalsMethods = {
 		const targetIp = currentIp || '0.0.0.0';
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['mwan-torrent-toggle', isChecked ? '1' : '0', ports, targetIp]).then(function(res) {
 			input.disabled = false;
-			if (res.code) throw new Error(res.stderr || _t('Falha ao alternar aceleração P2P'));
+			if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alternar aceleração P2P'));
 			ui.addNotification(null, E('p', {}, [isChecked ? _t('Aceleração BitTorrent/P2P nas 2 conexões ATIVADA!') : _t('Aceleração BitTorrent/P2P DESATIVADA.')]), 'info');
 			setTimeout(function() {
 				self.fetchData().then(L.bind(self.update, self)).catch(function(){});
@@ -1586,7 +1675,7 @@ const networkModalsMethods = {
 						if (!selectedIp) selectedIp = '0.0.0.0';
 
 						return fs.exec('/usr/sbin/equipe-dashboard-control', ['mwan-torrent-toggle', '1', selectedPorts, selectedIp]).then(function(res) {
-							if (res.code) throw new Error(res.stderr || _t('Falha ao aplicar portas de BitTorrent'));
+							if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao aplicar portas de BitTorrent'));
 							ui.hideModal();
 							ui.addNotification(null, E('p', {}, [_t('Configurações de BitTorrent/P2P atualizadas com sucesso!')]), 'info');
 							setTimeout(function() {

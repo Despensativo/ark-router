@@ -55,7 +55,7 @@ ark_hfsc_detect_wan_net() {
     case "$dev" in
         pppoe-*) printf '%s' "${dev#pppoe-}"; return 0 ;;
     esac
-    for sec in wan wan1 wan2 wan3 wan4; do
+    for sec in wan wan1 wan2 wan3 wan4 wwan wwan0; do
         d="$(uci -q get "network.$sec.device" 2>/dev/null || uci -q get "network.$sec.ifname" 2>/dev/null || true)"
         if [ "$d" = "$dev" ] || [ "$sec" = "$dev" ]; then
             printf '%s' "$sec"
@@ -67,12 +67,23 @@ ark_hfsc_detect_wan_net() {
 
 ark_hfsc_detect_wan_profile() {
     local wan_net="$1"
-    local saved_preset proto wan_dev
+    local saved_media saved_preset proto wan_dev
+    if command -v ark_wan_get_media >/dev/null 2>&1; then
+        saved_media="$(ark_wan_get_media "$wan_net" 2>/dev/null || true)"
+    else
+        saved_media="$(uci -q get "network.$wan_net.ark_wan_media" 2>/dev/null || true)"
+    fi
+    case "$saved_media" in
+        starlink_leo|lte_5g_fwa|docsis|vdsl_ptm|adsl_atm|ftth_pon|wisp_radio|ethernet_direct)
+            printf '%s' "$saved_media"
+            return 0
+            ;;
+    esac
     saved_preset="$(uci -q get "equipe_dashboard.wan_profiles.$wan_net" 2>/dev/null || uci -q get "equipe_dashboard.${wan_net}.preset" 2>/dev/null || true)"
     if [ "$(uci -q get "equipe_dashboard.main.starlink_mode" 2>/dev/null)" = "1" ] || \
        [ "$(uci -q get "equipe_dashboard.settings.starlink_mode" 2>/dev/null)" = "1" ] || \
        [ "$(uci -q get "starlink_telemetry.global.enabled" 2>/dev/null)" = "1" ]; then
-        printf 'mobile_starlink'
+        printf 'starlink_leo'
         return 0
     fi
     if [ -n "$saved_preset" ] && [ "$saved_preset" != "auto" ] && [ "$saved_preset" != "custom" ]; then
@@ -88,20 +99,33 @@ ark_hfsc_detect_wan_profile() {
     esac
 }
 
+# Intentional HFSC wire-equivalent scaling (separate from user margin_mode):
+# Unlike CAKE (which splits GSO/GRO superpackets with split-gso), sch_hfsc dequeues
+# whole 8KB GSO/GRO superpackets (5-6 TCP segments) so tc stab adds L2/PPPoE/VLAN overhead
+# once per superpacket rather than per MSS segment. Scaling by 4.5%-7.5% prevents GSO
+# burst under-accounting from overflowing the ISP/ONT queue and keeps HFSC 1:10 RT non-blocking.
 ark_hfsc_wire_equiv_rate() {
     local raw_rate="${1:-0}"
     local prof="${2:-xpon_bridge}"
     local ll="${LINKLAYER:-ethernet}"
     case "$raw_rate" in ''|*[!0-9]*) printf '0'; return 0 ;; esac
-    # Respect LINKLAYER=none and sub-20Mbps links (where TCP cwnd does not build 8KB GSO trains)
-    if [ "$ll" = "none" ] || [ "$raw_rate" -lt 20000 ]; then
+    # Respect LINKLAYER=none, LINKLAYER=atm (handled by stab cell framing) and sub-20Mbps links
+    if [ "$ll" = "none" ] || [ "$ll" = "atm" ] || [ "$prof" = "adsl_atm" ] || [ "$raw_rate" -lt 20000 ]; then
         printf '%s' "$raw_rate"
         return 0
     fi
     case "$prof:${IFACE:-}" in
-        xpon_bridge:*|xpon_vlan:*|*:pppoe*)
-            # 5-6 seg 8KB GSO/GRO over PPPoE+VLAN+GPON misses 4-5x (L3/L4 + 44B L1/PPPoE/VLAN) = ~6.0%
+        vdsl_ptm:pppoe*)
+            # 5-6 seg 8KB GSO/GRO over PPPoE+VLAN (~6.0%) + VDSL2 PTM 64B/65B tax (~1.54%) = ~7.5%
+            printf '%s' "$((raw_rate * 925 / 1000))"
+            ;;
+        vdsl_ptm:*|xpon_bridge:*|xpon_vlan:*|ftth_pon:pppoe*|auto:pppoe*)
+            # VDSL2 PTM IPoE (~4.5% GSO + 1.54% PTM 64/65) ou GPON+PPPoE+VLAN = ~6.0%
             printf '%s' "$((raw_rate * 940 / 1000))"
+            ;;
+        *:pppoe*)
+            # PPPoE sobre Ethernet/WISP/DOCSIS sem GPON GEM/PTM = ~5.5%
+            printf '%s' "$((raw_rate * 945 / 1000))"
             ;;
         *)
             # 5-6 seg 8KB GSO/GRO over IPoE Ethernet misses 4-5x (L3/L4 + 18-22B L2/VLAN) = ~4.5%
@@ -136,10 +160,10 @@ ark_hfsc_build_tree() {
     # evitando que micro-rajadas da LAN marquem CE e derrubem o upload pela metade.
     ce_thresh=""
 
-    # 2. Calibracao inteligente por Perfil da WAN (Fibra XPON vs Cabo DOCSIS vs Starlink/4G/5G)
+    # 2. Calibracao inteligente por Perfil da WAN (Fibra XPON vs Cabo DOCSIS vs xDSL vs Starlink/4G/5G)
     rt_pct=15
     case "$wan_prof" in
-        mobile_starlink|starlink|lte|5g)
+        starlink_leo|lte_5g_fwa|mobile_starlink|starlink|lte|5g)
             # Starlink LEO (reconfiguracao orbital de 15s) e 4G/5G: janela AQM mais tolerante a jitter de radio/satelite
             rt_d="4ms"
             rt_target="5ms"
@@ -148,7 +172,7 @@ ark_hfsc_build_tree() {
             turbo_interval="150ms"
             rt_pct=25
             ;;
-        dhcp_cable|cable)
+        docsis|dhcp_cable|cable)
             # Cabo DOCSIS / DHCP: protecao extra para links assimetricos (HFC)
             rt_d="2ms"
             rt_target="2.5ms"
@@ -159,8 +183,16 @@ ark_hfsc_build_tree() {
                 rt_pct=30
             fi
             ;;
+        vdsl_ptm|adsl_atm|wisp_radio)
+            rt_d="2ms"
+            rt_target="3.5ms"
+            rt_interval="70ms"
+            turbo_target="5ms"
+            turbo_interval="100ms"
+            rt_pct=20
+            ;;
         *)
-            # Fibra Optica GPON/XPON (xpon_bridge / xpon_vlan) e Link Dedicado: reacao ultra-rapida (< 2.5ms standing queue)
+            # Fibra Optica GPON/XPON (ftth_pon / xpon_bridge / xpon_vlan) e Link Dedicado: reacao ultra-rapida (< 2.5ms standing queue)
             rt_d="1ms"
             rt_target="2.5ms"
             rt_interval="50ms"
@@ -181,32 +213,49 @@ ark_hfsc_build_tree() {
             ;;
     esac
 
-    # No Ingress (Download): Os servidores remotos de CDN/Speedtest operam com RTT de 15ms a 80ms+.
-    # Para fibra de alta velocidade (>= 200M), target 5ms interval 100ms ecn (sem ce_threshold raso)
-    # evita acumular 15-18ms de fila em fluxos sem ECN mantendo a latencia de carga combinada em ~25ms.
+    # No Ingress (Download): Preserva alvos de Starlink/4G/5G (7.5ms/150ms) e DOCSIS (4ms/80ms)
+    # em vez de sobrescrever apenas pela velocidade; ajusta por taxa para fibra/Ethernet/outros.
     if [ "$dir_mode" = "ingress" ]; then
-        if [ "${rate:-0}" -ge 200000 ]; then
-            rt_target="2.5ms"
-            rt_interval="50ms"
-            turbo_target="5ms"
-            turbo_interval="100ms"
-            ce_thresh=""
-            rt_pct=10
-        elif [ "${rate:-0}" -ge 80000 ]; then
-            rt_target="3.5ms"
-            rt_interval="60ms"
-            turbo_target="6ms"
-            turbo_interval="100ms"
-            ce_thresh=""
-            rt_pct=15
-        else
-            rt_target="5ms"
-            rt_interval="100ms"
-            turbo_target="10ms"
-            turbo_interval="120ms"
-            ce_thresh=""
-            rt_pct=15
-        fi
+        case "$wan_prof" in
+            starlink_leo|lte_5g_fwa|mobile_starlink|starlink|lte|5g)
+                rt_target="5ms"
+                rt_interval="100ms"
+                turbo_target="7.5ms"
+                turbo_interval="150ms"
+                ce_thresh=""
+                ;;
+            docsis|dhcp_cable|cable)
+                rt_target="2.5ms"
+                rt_interval="50ms"
+                turbo_target="4ms"
+                turbo_interval="80ms"
+                ce_thresh=""
+                ;;
+            *)
+                if [ "${rate:-0}" -ge 200000 ]; then
+                    rt_target="2.5ms"
+                    rt_interval="50ms"
+                    turbo_target="5ms"
+                    turbo_interval="100ms"
+                    ce_thresh=""
+                    rt_pct=10
+                elif [ "${rate:-0}" -ge 80000 ]; then
+                    rt_target="3.5ms"
+                    rt_interval="60ms"
+                    turbo_target="6ms"
+                    turbo_interval="100ms"
+                    ce_thresh=""
+                    rt_pct=15
+                else
+                    rt_target="5ms"
+                    rt_interval="100ms"
+                    turbo_target="10ms"
+                    turbo_interval="120ms"
+                    ce_thresh=""
+                    rt_pct=15
+                fi
+                ;;
+        esac
     fi
 
     # 3. Calibracao de Quantum e Reserva Real-Time pela Velocidade da WAN ($rate em Kbps)
@@ -256,26 +305,45 @@ ark_hfsc_build_tree() {
         esac
     fi
 
-    local stab_args
+    local stab_args _ptm_ov
     stab_args="$(get_stab_string)"
-    if [ "${LINKLAYER:-none}" != "none" ]; then
+    if [ "${LINKLAYER:-none}" = "atm" ] || [ "$wan_prof" = "adsl_atm" ]; then
+        # Preserva linklayer atm (celula 53B) sem forcar ethernet nem mpu
+        if [ -z "$stab_args" ]; then
+            stab_args="stab mtu 2047 tsize 512 overhead ${OVERHEAD:-44} linklayer atm"
+        fi
+    elif [ "${LINKLAYER:-none}" != "none" ]; then
         case "$wan_prof:$IFACE" in
-            xpon_bridge:*|*:pppoe*)
+            vdsl_ptm:*)
+                if [ -z "$stab_args" ]; then
+                    _ptm_ov="${OVERHEAD:-22}"
+                    case "$IFACE" in pppoe*) _ptm_ov="${OVERHEAD:-30}" ;; esac
+                    stab_args="stab mtu 2047 tsize 512 mpu 64 overhead $_ptm_ov linklayer ethernet"
+                fi
+                ;;
+            ftth_pon:pppoe*|xpon_bridge:*|auto:pppoe*)
                 if [ -z "$stab_args" ]; then
                     stab_args="stab mtu 2047 tsize 512 mpu 84 overhead 44 linklayer ethernet"
                 else
                     case "$stab_args" in
+                        *"linklayer atm"*) ;;
                         *"overhead 34"*|*"mpu 64"*)
                             stab_args="stab mtu 2047 tsize 512 mpu 84 overhead 44 linklayer ethernet"
                             ;;
                     esac
                 fi
                 ;;
+            *:pppoe*)
+                [ -n "$stab_args" ] || stab_args="stab mtu 2047 tsize 512 mpu 64 overhead ${OVERHEAD:-26} linklayer ethernet"
+                ;;
+            ftth_pon:*|ethernet_direct:*)
+                [ -n "$stab_args" ] || stab_args="stab mtu 2047 tsize 512 mpu 84 overhead ${OVERHEAD:-38} linklayer ethernet"
+                ;;
             xpon_vlan:*)
                 [ -n "$stab_args" ] || stab_args="stab mtu 2047 tsize 512 mpu 84 overhead 34 linklayer ethernet"
                 ;;
             *)
-                [ -n "$stab_args" ] || stab_args="stab mtu 2047 tsize 512 mpu 64 overhead 18 linklayer ethernet"
+                [ -n "$stab_args" ] || stab_args="stab mtu 2047 tsize 512 mpu 64 overhead ${OVERHEAD:-18} linklayer ethernet"
                 ;;
         esac
     fi
@@ -339,8 +407,13 @@ sqm_prepare_script() {
 }
 
 sqm_stop() {
-    [ "${DOWNLINK:-0}" -ne 0 ] 2>/dev/null && $TC qdisc del dev "$IFACE" ingress 2>/dev/null || true
+    # WAN-10: sempre limpar ingress e IFB mesmo em Upload-Only (DOWNLINK=0)
+    $TC qdisc del dev "$IFACE" ingress 2>/dev/null || true
     $TC qdisc del dev "$IFACE" root 2>/dev/null || true
+    if [ -n "${DEV:-}" ] && [ -d "/sys/class/net/${DEV}" ]; then
+        $TC qdisc del dev "$DEV" root 2>/dev/null || true
+        $IP link set dev "$DEV" down 2>/dev/null || true
+    fi
     $IP link set dev "$IFACE" txqueuelen 1000 2>/dev/null || true
     sqm_cleanup
     if [ -f /usr/lib/ark/modules/sqm.sh ]; then

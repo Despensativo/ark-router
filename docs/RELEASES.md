@@ -32,6 +32,12 @@ To force Full from the same GitHub Release:
 wget -O- https://raw.githubusercontent.com/Despensativo/ark-router/main/scripts/install.sh | ARK_ROUTER_PROFILE=full sh
 ```
 
+To force the lean AP Satellite profile (16 MB SPI flash Access Points without `mwan3`/`sqm`/`tc-full`/`upnp`/`nlbwmon`/`irqbalance`/`kmod-tun`):
+
+```sh
+wget -O- https://raw.githubusercontent.com/Despensativo/ark-router/main/scripts/install.sh | ARK_ROUTER_PROFILE=ap sh
+```
+
 If a pre-built package asset is not yet attached to the release, use source mode:
 
 ```sh
@@ -46,14 +52,14 @@ wget -O- https://raw.githubusercontent.com/Despensativo/ark-router/main/scripts/
 
 The installer detects the router package manager:
 
-- `apk` based OpenWrt releases download `luci-app-ark-router.apk` for Lite or `luci-app-ark-router-full.apk` for Full.
-- `opkg` based OpenWrt releases download `luci-app-ark-router.ipk` for Lite or `luci-app-ark-router-full.ipk` for Full when those assets are published.
+- `apk` based OpenWrt releases download `luci-app-ark-router.apk` (Lite), `luci-app-ark-router-full.apk` (Full), or `luci-app-ark-router-ap.apk` (AP Satellite).
+- `opkg` based OpenWrt releases download `luci-app-ark-router.ipk` (Lite), `luci-app-ark-router-full.ipk` (Full), or `luci-app-ark-router-ap.ipk` (AP Satellite) when those assets are published.
 
 ## Local Build Note
 
 Release APK/IPK assets are kept under `dist/sdk/` for the tested build, while local intermediate artifacts remain ignored. For local package-based testing, run `scripts/build-apk-wsl.sh` or `scripts/build-ipk-wsl.sh`; they use the matching OpenWrt SDK tools to create a `noarch` LuCI package without compiling a full firmware target.
 
-The pilot router uses OpenWrt with APK v3 packages, so a normal `.tar.gz` archive is not a valid installable package. Release assets must include real APK packages, at minimum `luci-app-ark-router.apk` for Lite and optionally `luci-app-ark-router-full.apk` for Full.
+The pilot router uses OpenWrt with APK v3 packages, so a normal `.tar.gz` archive is not a valid installable package. Release assets must include real APK packages: `luci-app-ark-router.apk` (Lite), `luci-app-ark-router-full.apk` (Full), and `luci-app-ark-router-ap.apk` (AP Satellite).
 
 ## Tested Baseline
 

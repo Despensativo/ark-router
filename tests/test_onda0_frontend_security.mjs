@@ -77,15 +77,15 @@ test('L6B-P0-01 / L5A-P0-06: adblock.js and adblock.sh align positional argument
 	assert.doesNotMatch(adSh, /if \[ "\$chosen_mode" = "local" \] && \[ -n "\$2" \]/, 'adblock_enable must accept unified numeric $2 for cloud mode too');
 });
 
-test('L6B-P0-05 & L6B-P0-201: ui.showModal titles escape untrusted peerName/p.name/ssid', () => {
+test('L6B-P0-05 & L6B-P0-201 & UI-14: ui.showModal titles use i18n textNode without double-escaping arkEscapeHtml', () => {
 	const vpnJs = fs.readFileSync(path.join(REPO, 'src/modules/vpn.js'), 'utf8');
 	const wifiJs = fs.readFileSync(path.join(REPO, 'src/modules/wifi.js'), 'utf8');
-	assert.doesNotMatch(vpnJs, /ui\.showModal\('Conectar Cliente: ' \+ peerName,/);
-	assert.doesNotMatch(vpnJs, /ui\.showModal\('Excluir ' \+ p\.name,/);
-	assert.match(vpnJs, /ui\.showModal\('Conectar Cliente: ' \+ arkEscapeHtml\(peerName\),/);
-	assert.match(vpnJs, /ui\.showModal\('Excluir ' \+ arkEscapeHtml\(p\.name\),/);
-	assert.doesNotMatch(wifiJs, /ui\.showModal\('Alterar senha — '\s*\+\s*ssid,/);
-	assert.match(wifiJs, /ui\.showModal\('Alterar senha — '\s*\+\s*arkEscapeHtml\(ssid\),/);
+	assert.doesNotMatch(vpnJs, /ui\.showModal\('Conectar Cliente: ' \+ arkEscapeHtml\(peerName\),/);
+	assert.doesNotMatch(vpnJs, /ui\.showModal\('Excluir ' \+ arkEscapeHtml\(p\.name\),/);
+	assert.match(vpnJs, /ui\.showModal\(_t\('Conectar Cliente: %s'\)\.replace\('%s',\s*peerName \|\| ''\),/);
+	assert.match(vpnJs, /ui\.showModal\(_t\('Excluir %s'\)\.replace\('%s',\s*p\.name \|\| ''\),/);
+	assert.doesNotMatch(wifiJs, /ui\.showModal\('Alterar senha — '\s*\+\s*arkEscapeHtml\(ssid\),/);
+	assert.match(wifiJs, /ui\.showModal\(_t\('Alterar senha — %s'\)\.replace\('%s',\s*String\(ssid \|\| ''\)\),/);
 });
 
 test('L6B-P0-204: showHardwareModal declares const self = this', () => {

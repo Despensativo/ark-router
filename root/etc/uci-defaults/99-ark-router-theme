@@ -1,68 +1,76 @@
 #!/bin/sh
 
+_t_uci() {
+	if [ -n "${ARK_ROOT:-}" ]; then
+		uci -q -c "${ARK_ROOT}/etc/config" "$@"
+	else
+		uci -q "$@"
+	fi
+}
+
 # Garante que o arquivo e a secao principal equipe_dashboard.main existam antes de gravar
-[ -f /etc/config/equipe_dashboard ] || touch /etc/config/equipe_dashboard
-uci -q get equipe_dashboard.main >/dev/null 2>&1 || uci -q set equipe_dashboard.main=settings
+[ -f "${ARK_ROOT:-}/etc/config/equipe_dashboard" ] || { mkdir -p "${ARK_ROOT:-}/etc/config" 2>/dev/null || true; touch "${ARK_ROOT:-}/etc/config/equipe_dashboard" 2>/dev/null || true; }
+_t_uci get equipe_dashboard.main >/dev/null 2>&1 || _t_uci set equipe_dashboard.main=settings
 
 # Registra tema ARK na lista de temas do LuCI
-uci -q set luci.themes.ARK='/luci-static/ark'
+_t_uci set luci.themes.ARK='/luci-static/ark'
 
 # Verifica se o usuario ja customizou o tema explicitamente
-customized="$(uci -q get equipe_dashboard.main.theme_customized 2>/dev/null || uci -q get luci.main.theme_customized 2>/dev/null || echo 0)"
-user_theme="$(uci -q get equipe_dashboard.main.user_theme 2>/dev/null || uci -q get luci.main.user_theme 2>/dev/null || echo '')"
+customized="$(_t_uci get equipe_dashboard.main.theme_customized 2>/dev/null || _t_uci get luci.main.theme_customized 2>/dev/null || echo 0)"
+user_theme="$(_t_uci get equipe_dashboard.main.user_theme 2>/dev/null || _t_uci get luci.main.user_theme 2>/dev/null || echo '')"
 
 if [ "$customized" = "1" ] && [ -n "$user_theme" ]; then
 	# O usuario personalizou o tema previamente - preservar a escolha dele!
 	case "$user_theme" in
 		ark)
-			[ -d /www/luci-static/ark ] && uci -q set luci.main.mediaurlbase='/luci-static/ark'
+			[ -d "${ARK_ROOT:-}/www/luci-static/ark" ] && _t_uci set luci.main.mediaurlbase='/luci-static/ark'
 			;;
 		bootstrap)
-			[ -d /www/luci-static/bootstrap ] && uci -q set luci.main.mediaurlbase='/luci-static/bootstrap'
+			[ -d "${ARK_ROOT:-}/www/luci-static/bootstrap" ] && _t_uci set luci.main.mediaurlbase='/luci-static/bootstrap'
 			;;
 		*)
-			[ -d "/www/luci-static/$user_theme" ] && uci -q set luci.main.mediaurlbase="/luci-static/$user_theme"
+			[ -d "${ARK_ROOT:-}/www/luci-static/$user_theme" ] && _t_uci set luci.main.mediaurlbase="/luci-static/$user_theme"
 			;;
 	esac
 else
 	# Padrao na instalacao do addon / primeira execucao:
 	# Escolhe o tema ARK como padrao automaticamente!
-	if [ -d /www/luci-static/ark ]; then
-		uci -q set luci.main.mediaurlbase='/luci-static/ark'
-		uci -q set equipe_dashboard.main.theme_customized='0'
-		uci -q set equipe_dashboard.main.user_theme='ark'
-		uci -q set luci.main.theme_customized='0'
-		uci -q set luci.main.user_theme='ark'
+	if [ -d "${ARK_ROOT:-}/www/luci-static/ark" ]; then
+		_t_uci set luci.main.mediaurlbase='/luci-static/ark'
+		_t_uci set equipe_dashboard.main.theme_customized='0'
+		_t_uci set equipe_dashboard.main.user_theme='ark'
+		_t_uci set luci.main.theme_customized='0'
+		_t_uci set luci.main.user_theme='ark'
 	fi
 fi
 
 # Silencia popup do attendedsysupgrade por padrao para proteger instalacao do ARK Router
-if [ -f /etc/config/attendedsysupgrade ]; then
-	cur_asu="$(uci -q get attendedsysupgrade.client.login_check_for_upgrades)"
+if [ -f "${ARK_ROOT:-}/etc/config/attendedsysupgrade" ]; then
+	cur_asu="$(_t_uci get attendedsysupgrade.client.login_check_for_upgrades)"
 	if [ -z "$cur_asu" ]; then
-		uci -q set attendedsysupgrade.client.login_check_for_upgrades='0'
-		uci commit attendedsysupgrade 2>/dev/null || true
+		_t_uci set attendedsysupgrade.client.login_check_for_upgrades='0'
+		_t_uci commit attendedsysupgrade 2>/dev/null || true
 	fi
 fi
 
 # Ativa gancho de encerramento seguro e protecao de armazenamento USB (respeitando escolha do usuario)
-if [ "$(uci -q get equipe_dashboard.safe_shutdown.user_disabled 2>/dev/null || echo 0)" != "1" ] && [ "$(uci -q get equipe_dashboard.safe_shutdown.user_removed 2>/dev/null || echo 0)" != "1" ]; then
+if [ -z "${ARK_ROOT:-}" ] && [ "$(_t_uci get equipe_dashboard.safe_shutdown.user_disabled 2>/dev/null || echo 0)" != "1" ] && [ "$(_t_uci get equipe_dashboard.safe_shutdown.user_removed 2>/dev/null || echo 0)" != "1" ]; then
 	[ -x /etc/init.d/ark-safe-shutdown ] && /etc/init.d/ark-safe-shutdown enable 2>/dev/null || true
 fi
 
-# Dupla Blindagem Automatica: Sanitizacao de WAN6/DHCPv6 e Auto-Ativacao de Wi-Fi virgem
-if [ -f /usr/lib/ark/common.sh ]; then
-	. /usr/lib/ark/common.sh
+# Dupla Blindagem Automatica: Sanitizacao de WAN6/DHCPv6 (somente PPPoE sem tunel) e Auto-Ativacao de Wi-Fi virgem
+if [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh" ]; then
+	. "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh"
 	ark_sanitize_wan6_config 2>/dev/null || true
 	ark_cleanup_dhcpv6_orphans 2>/dev/null || true
 	# Se 99-ark-router-wifi ainda vai executar nesta rodada de uci-defaults, deixa o reload de Wi-Fi para ele
-	if [ ! -f /etc/uci-defaults/99-ark-router-wifi ]; then
+	if [ ! -f "${ARK_ROOT:-}/etc/uci-defaults/99-ark-router-wifi" ]; then
 		ark_auto_enable_factory_wifi 2>/dev/null || true
 	fi
 fi
 
 # Ativa calibracao inteligente de hardware e otimizacao de latencia (respeitando escolha do usuario)
-if [ "$(uci -q get equipe_dashboard.hardware_tune.user_disabled 2>/dev/null || echo 0)" != "1" ] && [ "$(uci -q get equipe_dashboard.hardware_tune.user_removed 2>/dev/null || echo 0)" != "1" ]; then
+if [ -z "${ARK_ROOT:-}" ] && [ "$(_t_uci get equipe_dashboard.hardware_tune.user_disabled 2>/dev/null || echo 0)" != "1" ] && [ "$(_t_uci get equipe_dashboard.hardware_tune.user_removed 2>/dev/null || echo 0)" != "1" ]; then
 	[ -x /etc/init.d/ark-hardware-tune ] && {
 		/etc/init.d/ark-hardware-tune enable 2>/dev/null || true
 		[ ! -f /etc/uci-defaults/99-ark-router-wifi ] && /etc/init.d/ark-hardware-tune start 2>/dev/null || true
@@ -70,40 +78,43 @@ if [ "$(uci -q get equipe_dashboard.hardware_tune.user_disabled 2>/dev/null || e
 fi
 
 # Reaplica politicas persistidas pelo usuario (recursos desativados ou removidos) apos atualizacao
-[ -x /usr/sbin/equipe-dashboard-control ] && /usr/sbin/equipe-dashboard-control feature-enforce-policies >/dev/null 2>&1 || true
+[ -z "${ARK_ROOT:-}" ] && [ -x /usr/sbin/equipe-dashboard-control ] && /usr/sbin/equipe-dashboard-control feature-enforce-policies >/dev/null 2>&1 || true
 
-# Define idioma padrao para PT-BR apenas na primeira instalacao sem idioma explicito,
-# preservando escolhas em luci.main.lang (Sistema -> Idioma) e migrando ez-setup-save legado.
-cur_lang="$(uci -q get equipe_dashboard.main.language 2>/dev/null || true)"
-cur_luci_lang="$(uci -q get luci.main.lang 2>/dev/null || true)"
+# Neutralidade internacional OOTB: mantem luci.main.lang='auto' quando language='auto' ou vazio,
+# preservando escolhas explicitas (en/es/pt-br) e migrando ez-setup-save legado.
+cur_lang="$(_t_uci get equipe_dashboard.main.language 2>/dev/null || true)"
+cur_luci_lang="$(_t_uci get luci.main.lang 2>/dev/null || true)"
 if [ "$cur_luci_lang" = "pt_br" ] && [ "$cur_lang" != "pt-br" ]; then
-	setup_lang="$(uci -q get equipe_dashboard.setup.language 2>/dev/null || true)"
+	setup_lang="$(_t_uci get equipe_dashboard.setup.language 2>/dev/null || true)"
 	if [ "$setup_lang" = "$cur_lang" ] && { [ "$cur_lang" = "en" ] || [ "$cur_lang" = "es" ]; }; then
-		uci -q set "luci.main.lang=$cur_lang"
+		_t_uci set "luci.main.lang=$cur_lang"
 		cur_luci_lang="$cur_lang"
 	fi
 fi
 if [ -z "$cur_luci_lang" ] || [ "$cur_luci_lang" = "auto" ]; then
 	case "$cur_lang" in
-		en) uci -q set luci.main.lang='en' ;;
-		es) uci -q set luci.main.lang='es' ;;
-		*) uci -q set luci.main.lang='pt_br' ;;
+		en) _t_uci set luci.main.lang='en' ;;
+		es) _t_uci set luci.main.lang='es' ;;
+		pt-br|pt_br) _t_uci set luci.main.lang='pt_br' ;;
+		*) _t_uci set luci.main.lang='auto' ;;
 	esac
 else
 	case "$cur_luci_lang" in
 		en*|es*)
 			if [ "$cur_lang" = "pt-br" ] || [ "$cur_lang" = "auto" ]; then
-				uci -q delete equipe_dashboard.main.language 2>/dev/null || true
+				_t_uci delete equipe_dashboard.main.language 2>/dev/null || true
 			fi
 			;;
 	esac
 fi
 if [ "$cur_lang" = "auto" ]; then
-	uci -q delete equipe_dashboard.main.language 2>/dev/null || true
+	_t_uci delete equipe_dashboard.main.language 2>/dev/null || true
 fi
-uci commit equipe_dashboard 2>/dev/null || true
-uci commit luci 2>/dev/null || true
+_t_uci commit equipe_dashboard 2>/dev/null || true
+_t_uci commit luci 2>/dev/null || true
 
-rm -f /tmp/luci-indexcache /tmp/ark-features.cache
-rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
+if [ -z "${ARK_ROOT:-}" ]; then
+	rm -f /tmp/luci-indexcache /tmp/ark-features.cache
+	rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
+fi
 exit 0

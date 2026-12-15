@@ -48,7 +48,7 @@ ark_qos_mq_candidate() {
 }
 
 ark_qos_egress_mq_eligible() {
-    local iface="$1" sec="${2:-}" tx1_dir uev_file drv_link drv_name devtype="" force=""
+    local iface="$1" sec="${2:-}" tx1_dir rx1_dir uev_file drv_link drv_name devtype="" force=""
     case "$iface" in
         ''|lo|ifb*|pppoe*|ppp*|br-*|wg*|tailscale*|zt*|tun*|tap*|veth*|sit*|gre*|gretap*|ip6tnl*|ip6gre*|erspan*|teql*|wlan*|phy*|ath*|ra*|mld*|*.*|*@*|*[!a-zA-Z0-9_.:@-]*)
             return 1 ;;
@@ -78,7 +78,14 @@ ark_qos_egress_mq_eligible() {
         drv_name="$(readlink "$drv_link" 2>/dev/null || true)"
         drv_name="${drv_name##*/}"
         case "$drv_name" in
-            mtk_soc_eth|mt7530*|ess_edma|qca*|ag71xx|ar933x*|*dwmac*|stmmac*|bcm4908*|bcm63xx*|bgmac*|b53*|mvneta|mvpp2|fec|r8152|ax88179*|cdc_*|rndis_*|smsc*)
+            mtk_soc_eth)
+                # [AL-ARK-024] Stock mtk_soc_eth has only rx-0 (1 NAPI RX ring); unlock egress
+                # cake_mq ONLY when true kernel multi-RX RSS queues (rx-1) are present.
+                rx1_dir="${ARK_ROOT:-}/sys/class/net/${iface}/queues/rx-1"
+                [ -n "${ARK_ROOT:-}" ] || [ -d "$rx1_dir" ] || rx1_dir="/sys/class/net/${iface}/queues/rx-1"
+                [ -d "$rx1_dir" ] || return 1
+                ;;
+            mt7530*|ess_edma|qca*|ag71xx|ar933x*|*dwmac*|stmmac*|bcm4908*|bcm63xx*|bgmac*|b53*|mvneta|mvpp2|fec|r8152|ax88179*|cdc_*|rndis_*|smsc*)
                 return 1 ;;
         esac
     fi

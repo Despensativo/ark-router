@@ -442,13 +442,13 @@ class TestOnda1CoreLocksConcurrencyFlash(unittest.TestCase):
         self.assertEqual(r_leg.returncode, 0, r_leg.stderr)
         self.assertEqual(self.sb.uci_get("network.wan6.ifname"), "@wan")
 
-        # Works when ARK_ROOT contains spaces
+        # Works when ARK_ROOT contains spaces (PPPoE migrates to @wan; DHCP preserves physical device per P0-1)
         with tempfile.TemporaryDirectory(prefix="ark space root ") as sp_dir:
             sp_etc = Path(sp_dir) / "etc/config"
             sp_etc.mkdir(parents=True)
             (sp_etc / "network").write_text(
                 "config device\n\toption name 'eth1'\n\n"
-                "config interface 'wan'\n\toption proto 'dhcp'\n\toption device 'eth1'\n\n"
+                "config interface 'wan'\n\toption proto 'pppoe'\n\toption device 'eth1'\n\n"
                 "config interface 'wan6'\n\toption proto 'dhcpv6'\n\toption device 'eth1'\n",
                 encoding="utf-8",
             )
@@ -460,6 +460,21 @@ class TestOnda1CoreLocksConcurrencyFlash(unittest.TestCase):
             )
             self.assertEqual(r_sp.returncode, 0, r_sp.stderr)
             self.assertEqual(r_sp.stdout.strip(), "@wan")
+
+            (sp_etc / "network").write_text(
+                "config device\n\toption name 'eth1'\n\n"
+                "config interface 'wan'\n\toption proto 'dhcp'\n\toption device 'eth1'\n\n"
+                "config interface 'wan6'\n\toption proto 'dhcpv6'\n\toption device 'eth1'\n",
+                encoding="utf-8",
+            )
+            r_sp_dhcp = self.sb.run_sh(
+                f'ARK_ROOT="{sp_dir}"\nexport ARK_ROOT\n'
+                '. "$ARK_LIB_DIR/common.sh"\n'
+                'ark_sanitize_wan6_config\n'
+                'uci -q -c "$ARK_ROOT/etc/config" get network.wan6.device\n'
+            )
+            self.assertEqual(r_sp_dhcp.returncode, 0, r_sp_dhcp.stderr)
+            self.assertEqual(r_sp_dhcp.stdout.strip(), "eth1")
 
     def test_11_detect_dns_blocker_hostapd_wnm_and_adguard_config_path(self):
         """L1-P0-209, L1-P0-210 & Contract #4: detect_dns_blocker, ark_hostapd_has_wnm e ark_adguard_config_path."""

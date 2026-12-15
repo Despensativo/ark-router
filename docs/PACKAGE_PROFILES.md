@@ -1,13 +1,14 @@
 # ARK Router package profiles
 
-ARK Router is published in two package profiles.
+ARK Router is published in three mutually exclusive package profiles: **Lite** (`luci-app-ark-router`), **Full** (`luci-app-ark-router-full`), and **AP Satellite** (`luci-app-ark-router-ap`).
 
 Automatic install/update profile selection:
 
-| Router resources | Selected profile |
+| Router resources / installed package | Selected profile |
 | --- | --- |
-| RAM >= 480000 KB and `/overlay` free >= 35000 KB | Full |
-| Anything below that | Lite |
+| `luci-app-ark-router-ap` already installed (or explicit `ARK_ROUTER_PROFILE=ap`) | AP (`luci-app-ark-router-ap`, preserved on auto-updates) |
+| RAM >= 480000 KB and `/overlay` free >= 35000 KB (AArch64) | Full (`luci-app-ark-router-full`) |
+| Anything below that | Lite (`luci-app-ark-router`) |
 
 ### Storage Guardrails (`install.sh` & package `preinst`)
 
@@ -20,6 +21,11 @@ To eliminate risks of flash exhaustion, filesystem write locks and LuCI corrupti
   - Hard cutoff: requires **>= 3.5 MB free `/overlay`** (`LITE_MIN_OVERLAY_KB=3500`).
   - Warning zone (**3.5 MB to 6.0 MB free**): Designed for **16 MB SPI Flash** devices (e.g., Cudy WR3000 v1, D-Link DGL-5500, TP-Link Archer C6/C7) whose clean factory overlay space is typically ~4.0 MB to 5.2 MB. The installer displays an advisory warning and safely installs the ~1.8 MB package while preserving > 1.5 MB of critical overlay space for UCI configuration persistence.
   - Hard block (**< 3.5 MB free**): Installation is rejected with an error instructing the user to free space before proceeding.
+- **AP Satellite Profile (`luci-app-ark-router-ap`)**:
+  - Hard cutoff: requires **>= 1.5 MB free `/overlay`** (`AP_MIN_OVERLAY_KB=1500`, warning under `2500 KB`).
+  - Purpose-built for Access Points and mesh satellites with constrained 16 MB SPI flash (such as Cudy WR3000 v1 running `wpad-mbedtls` + `usteer` + `bridger`). It omits ~3.3 MB unpacked of edge-router hard dependencies (`mwan3`, `sqm`, `tc-full`, `miniupnpd`, `nlbwmon`, `irqbalance`, `kmod-tun`), raising real JFFS2 free margin on 16 MB APs to ~2.7–3.0 MiB.
+  - Mutual exclusion: `CONFLICTS` / `Replaces` / `!pkg` + `provides:luci-app-ark-router-any=1` across all three flavors (`luci-app-ark-router`, `luci-app-ark-router-full`, `luci-app-ark-router-ap`).
+  - Lean `postinst`: does not enable edge-router daemons (`ark-pppoe-early`, `ark-zerotier-ram`, `ark-firewall-guard`).
 
 ### Module Evolution & Resource Budgeting Rules
 
@@ -28,7 +34,7 @@ When adding, removing, or refactoring ARK Router modules:
 2. **Adding Modules to Full**: Modules must fit comfortably within the 35 MB overlay ceiling.
 3. **Removing Modules**: When removing dependencies from `Makefile` (`DEPENDS`), update package size measurements, remove orphaned conffiles, and adjust thresholds if significant space is reclaimed.
 
-The SSH installer accepts `ARK_ROUTER_PROFILE=auto|lite|full`; `auto` is the default. The dashboard self-updater uses the same check and keeps Full when Full is already installed. Older pre-profile installs can move to Full automatically when the router meets the Full thresholds; otherwise they update to Lite.
+The SSH installer accepts `ARK_ROUTER_PROFILE=auto|lite|full|ap`; `auto` is the default. The dashboard self-updater uses the same check: it preserves **AP** whenever `luci-app-ark-router-ap` is installed (so AP nodes never pull `mwan3`/`sqm` on update) and keeps **Full** when Full is already installed. Older pre-profile installs can move to Full automatically when the router meets the Full thresholds; otherwise they update to Lite.
 
 ## Lite: routers with less than 256 MB RAM
 
@@ -68,7 +74,8 @@ Default dependencies:
 | `kmod-tun` | VPN/tunnel support | 64 KiB |
 | `irqbalance` | distributes interrupts across CPU cores (in Makefile DEPENDS) | 114 KiB |
 | `iwinfo` / `libiwinfo-data` | Wi-Fi analysis/status | 1 B / 17 KiB on tested firmware |
-| `luci-i18n-*-pt-br` supported modules | Portuguese labels for installed LuCI modules | about 30 KiB total |
+| `ca-bundle` | Mozilla root CA bundle for strict HTTPS self-updates & APIs | about 130 KiB |
+| `curl` | HTTPS client for strict TLS downloads & telemetry | about 70 KiB |
 
 Expected extra installed footprint beyond LuCI base: about 2.0 MB, depending on what is already present in the firmware.
 
@@ -82,7 +89,7 @@ Runtime notes:
 - Guest upload limits use `tc police`, which requires `tc-full` and `kmod-sched-act-police`.
 - AdBlock on Lite runs in Cloud Anycast mode: it leverages upstream specialized Anycast DNS providers (Cloudflare Family, Quad9 Security, OpenDNS, CleanBrowsing, Control D, NextDNS) combined with dnsmasq's 10,000-entry memory super-cache (~1.5 MB RAM) and a zero-overhead custom domain blacklist.
 - Per-device bandwidth limits are managed via `nftables` in the `forward` chain, featuring an automated RFC 1918 private subnet bypass so local LAN transfers (NAS, Plex, printers) run unthrottled at full physical wire/Wi-Fi speed.
-- The package manager, OpenWrt update helpers, SQM/CAKE, Multi-WAN, UPnP, uHTTPd management, Wi-Fi info, tunnel support and supported PT-BR translations are included because each item is under 1 MB on the tested firmware.
+- The package manager, OpenWrt update helpers, SQM/CAKE, Multi-WAN, UPnP, uHTTPd management, Wi-Fi info, TLS CA bundle (`ca-bundle`), `curl` and tunnel support are included because each item is under 1 MB on the tested firmware. Optional PT-BR LuCI translation packages (`luci-i18n-*-pt-br`) are installed conditionally by `install.sh` only on Portuguese locales.
 - ZeroTier and speed tests remain installable from the dashboard.
 
 ## Full: routers with 512 MB RAM or more
@@ -111,6 +118,21 @@ Runtime notes:
 - `speedtest-go` is large on flash and should be avoided in Lite.
 - AdGuard Home runs locally entirely in volatile RAM (`/tmp/adguardhome`) on port 3000 with a 64 MB memory cache and >1M rules, eliminating flash write fatigue and providing comprehensive per-device parental and SafeSearch controls.
 - Speedify is not bundled. It is a licensed external runtime and remains managed by ARK Router as an optional RAM/internal/external install.
+
+## AP Satellite: 16 MB Flash Access Points & Mesh Nodes
+
+File aliases:
+
+- `luci-app-ark-router-ap.apk` / `luci-app-ark-router-ap.ipk`
+- `luci-app-ark-router-ap-<version>-r1.apk` / `luci-app-ark-router-ap-<version>-r1.ipk`
+
+Internal package name: `luci-app-ark-router-ap`.
+
+Default dependencies (`Makefile` & APK):
+
+- `luci-base`, `rpcd`, `iwinfo`, `luci-app-package-manager`, `luci-app-attendedsysupgrade`, `attendedsysupgrade-common`, `owut`, `luci-app-uhttpd`, `luci-i18n-uhttpd-pt-br`.
+- Explicitly excludes edge-router/QoS dependencies (`mwan3`, `sqm-scripts`, `luci-app-sqm`, `tc-full`, `kmod-ifb`, `kmod-sched-*`, `miniupnpd-nftables`, `luci-app-upnp`, `nlbwmon`, `luci-app-nlbwmon`, `irqbalance`, `kmod-tun`, `zerotier`, `jool`).
+- Uses the same ARK dashboard payload and Wi-Fi/roaming/LED/cluster helpers, while keeping `preinst` at `>= 1500 KB` free `/overlay` and omitting `ark-pppoe-early`, `ark-zerotier-ram`, and `ark-firewall-guard` enablement in `postinst`. See [`docs/ARK_SMART_RRM_AND_ROAMING_PLAN.md`](ARK_SMART_RRM_AND_ROAMING_PLAN.md) for JFFS2 measurements.
 
 ## Tested addon version baseline
 
@@ -143,18 +165,16 @@ Baseline collected from the active APK-based OpenWrt test router on 2026-08-24. 
 | `irqbalance` | Lite + Full | `1.9.5-r1` | installed |
 | `iwinfo` | Lite + Full | `2026.01.14~f5dd57a8-r1` | available in feed |
 | `libiwinfo-data` | Lite + Full, pulled by Wi-Fi info | `2026.01.14~f5dd57a8-r1` | installed |
-| `luci-i18n-mwan3-pt-br` | Lite + Full | `26.234.21967~42d72f7` | available in feed |
-| `luci-i18n-nlbwmon-pt-br` | Lite + Full | `26.234.21967~42d72f7` | available in feed |
-| `luci-i18n-sqm-pt-br` | Lite + Full | `26.234.21967~42d72f7` | available in feed |
-| `luci-i18n-uhttpd-pt-br` | Lite + Full | `26.234.21967~42d72f7` | available in feed |
-| `luci-i18n-upnp-pt-br` | Lite + Full | `26.234.21967~42d72f7` | available in feed |
+| `ca-bundle` | Lite + Full | feed latest | installed |
+| `curl` | Lite + Full | feed latest | installed |
+| `luci-i18n-uhttpd-pt-br` | AP only | `26.234.21967~42d72f7` | available in feed |
 | `zerotier` | Full only | `1.16.0-r1` | installed |
 | `speedtest-go` | Full only | `1.7.10-r1` | installed |
 
 Refresh command for maintainers:
 
 ```sh
-for p in luci-base rpcd nlbwmon tc-full kmod-sched-act-police libbpf1 libelf1 luci-app-package-manager luci-app-attendedsysupgrade attendedsysupgrade-common owut luci-app-nlbwmon luci-app-sqm sqm-scripts kmod-ifb kmod-sched-cake luci-app-mwan3 mwan3 luci-app-upnp miniupnpd-nftables luci-app-uhttpd kmod-tun irqbalance iwinfo libiwinfo-data luci-i18n-mwan3-pt-br luci-i18n-nlbwmon-pt-br luci-i18n-sqm-pt-br luci-i18n-uhttpd-pt-br luci-i18n-upnp-pt-br zerotier speedtest-go; do
+for p in luci-base rpcd nlbwmon tc-full kmod-sched-act-police libbpf1 libelf1 luci-app-package-manager luci-app-attendedsysupgrade attendedsysupgrade-common owut luci-app-nlbwmon luci-app-sqm sqm-scripts kmod-ifb kmod-sched-cake luci-app-mwan3 mwan3 luci-app-upnp miniupnpd-nftables luci-app-uhttpd kmod-tun irqbalance iwinfo libiwinfo-data ca-bundle curl luci-i18n-uhttpd-pt-br zerotier speedtest-go; do
   line="$(apk list --installed "$p" 2>/dev/null | head -n1)"
   state=installed
   if [ -z "$line" ]; then state=available; line="$(apk list "$p" 2>/dev/null | head -n1)"; fi

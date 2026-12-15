@@ -989,6 +989,13 @@ exit 0
         self.assertNotIn("uci -q revert", dev_src[r_start:r_end], "Spurious uci revert must be removed from restore_sqm")
 
         # Case A: SIGTERM mid-speedtest must write 'error' to $status and restore SQM under lock
+        # Override RouterSandbox's no-op sleep inside this test so mock speedtest-go
+        # (sleep 15) and ark_run_limited (sleep 1) hold the worker open long enough
+        # for Python to observe "Medindo" and deliver SIGTERM reliably.
+        _make_exec(
+            Path(self.sb.bin_dir) / "sleep",
+            '#!/bin/sh\ncase "$1" in 0.*) exec /bin/sleep "$1" ;; 1) exec /bin/sleep 0.15 ;; 15) exec /bin/sleep 4 ;; *) exit 0 ;; esac\n',
+        )
         _make_exec(
             Path(self.sb.bin_dir) / "ubus",
             '#!/bin/sh\nprintf \'{"ipv4-address":[{"address":"203.0.113.10"}],"l3_device":"eth0"}\'\n',

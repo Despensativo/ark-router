@@ -8,15 +8,40 @@ fi
 
 [ -f /etc/config/mwan3 ] || exit 0
 
+_net_mode="$(uci -q get equipe_dashboard.main.network_mode 2>/dev/null || true)"
+_net_role="$(uci -q get equipe_dashboard.general.role 2>/dev/null || true)"
+case "${_net_mode}:${_net_role}" in
+	ap:*|hub:*|*:hub|*:secondary|*:satellite)
+		if [ -x /etc/init.d/mwan3 ]; then
+			/etc/init.d/mwan3 stop >/dev/null 2>&1 || true
+			/etc/init.d/mwan3 disable >/dev/null 2>&1 || true
+		fi
+		exit 0
+		;;
+esac
+
+_wan1_dis="$(uci -q get network.ark_ports.wan1_disabled 2>/dev/null || echo 0)"
 active_wans=0
-for w in $(uci -q show network | grep '=interface' | cut -d. -f2 | cut -d= -f1 | grep -E '^wan([0-9]+)?$'); do
+for w in $(uci -q show network | grep '=interface' | cut -d. -f2 | cut -d= -f1 | grep -E '^(wan|wwan)([0-9]+)?$'); do
+	case "$w" in
+		wan6|*_6|*6|*_modem|*_mgmt) continue ;;
+	esac
+	[ "$w" = "wan" ] && [ "$_wan1_dis" = "1" ] && continue
 	auto="$(uci -q get "network.$w.auto" || printf '1')"
 	[ "$auto" != "0" ] || continue
+	[ "$(uci -q get "network.$w.disabled" 2>/dev/null || printf '0')" != "1" ] || continue
 	p="$(uci -q get "network.$w.proto" || printf 'none')"
 	d="$(uci -q get "network.$w.device" || uci -q get "network.$w.ifname" || printf '')"
-	if [ "$p" != "none" ] && [ "$p" != "dhcpv6" ] && [ "$w" != "wan6" ] && [ -n "$d" ]; then
-		active_wans=$((active_wans + 1))
-	fi
+	tl="$(uci -q get "network.$w.tunlink" 2>/dev/null || printf '')"
+	case "$d" in @*) d="" ;; esac
+	case "$p" in
+		dhcp|pppoe|static|qmi|mbim|ncm|modemmanager|wwan|pppoa)
+			[ -n "$d" ] && active_wans=$((active_wans + 1))
+			;;
+		dslite|map|464xlat|6rd|6in4)
+			{ [ -n "$d" ] || [ -n "$tl" ]; } && active_wans=$((active_wans + 1))
+			;;
+	esac
 done
 
 if [ "$active_wans" -ge 2 ]; then
@@ -24,7 +49,11 @@ if [ "$active_wans" -ge 2 ]; then
 		/usr/sbin/equipe-dashboard-control mwan3-ensure >/dev/null 2>&1 || /usr/sbin/equipe-dashboard-control ensure_mwan3_ark_config >/dev/null 2>&1 || true
 		uci commit mwan3 >/dev/null 2>&1 || true
 	fi
-	[ -x /etc/init.d/mwan3 ] && /etc/init.d/mwan3 enable >/dev/null 2>&1 || true
+	if [ -x /etc/init.d/mwan3 ] && \
+	   [ "$(uci -q get equipe_dashboard.mwan3.user_disabled 2>/dev/null || echo 0)" != "1" ] && \
+	   [ "$(uci -q get equipe_dashboard.speedify.desired_state 2>/dev/null || true)" != "connected" ]; then
+		/etc/init.d/mwan3 enable >/dev/null 2>&1 || true
+	fi
 else
 	# Single-WAN: Desativa mwan3 para garantir roteamento puro pelo kernel
 	if [ -x /etc/init.d/mwan3 ]; then

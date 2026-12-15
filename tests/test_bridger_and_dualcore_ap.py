@@ -286,6 +286,7 @@ class TestBridgerAndDualCoreAp(unittest.TestCase):
                 "  get:network.lan.netmask) echo 255.255.255.0 ;;\n"
                 "  get:wireless.radio0.band) echo 2g ;;\n"
                 "  get:wireless.radio1.band) echo 5g ;;\n"
+                "  get:wireless.radio1.country) [ -n \"${MOCK_CC:-}\" ] && echo \"$MOCK_CC\" || exit 1 ;;\n"
                 "  get:wireless.radio0.channel) echo \"${MOCK_CH2:-1}\" ;;\n"
                 "  get:wireless.radio1.channel) echo \"${MOCK_CH5:-36}\" ;;\n"
                 "  get:wireless.radio1.htmode) echo HE160 ;;\n"
@@ -322,7 +323,8 @@ class TestBridgerAndDualCoreAp(unittest.TestCase):
             self.assertIn("Status: 200 OK", r1.stdout)
             body = json.loads(re.split(r"\r?\n\r?\n", r1.stdout, maxsplit=1)[1])
             self.assertTrue(body["ok"])
-            self.assertEqual(body["suggested_cable_chan_5g"], "149")
+            # B6: fora da UNII-3 (default '00') em HE160/HE80 no canal 36 -> sugere 100 (sem colisao 36/48)
+            self.assertEqual(body["suggested_cable_chan_5g"], "100")
             self.assertEqual(body["suggested_cable_chan_2g"], "11")
             self.assertEqual(body["ieee80211w_2g"], "1")
             self.assertEqual(body["ieee80211w_5g"], "1")
@@ -333,6 +335,13 @@ class TestBridgerAndDualCoreAp(unittest.TestCase):
             names = {item["ssid"] for item in lan_ssids}
             self.assertEqual(names, {"CASA_ARK", "Casa_Ark_6G"})
             self.assertNotIn("Tv_Guest", names)
+
+            # Com country BR (UNII-3 permitido): canal 36 -> sugere 149
+            env_br = env.copy()
+            env_br["MOCK_CC"] = "BR"
+            r_br = subprocess.run(["sh", str(MESH_EXPORT_CGI)], env=env_br, capture_output=True, text=True, timeout=10)
+            body_br = json.loads(re.split(r"\r?\n\r?\n", r_br.stdout, maxsplit=1)[1])
+            self.assertEqual(body_br["suggested_cable_chan_5g"], "149")
 
             # Inverso: Mestre no canal 149 (5G) e 11 (2.4G) -> sugere 36 e 1
             env2 = env.copy()
@@ -439,14 +448,17 @@ class TestBridgerAndDualCoreAp(unittest.TestCase):
         self.assertEqual(self.sb.uci_get("wireless.default_radio0.disabled"), "0")
         self.assertEqual(self.sb.uci_get("wireless.default_radio0.encryption"), "psk2")
         self.assertEqual(self.sb.uci_get("wireless.default_radio0.isolate"), "1")
+        self.assertIsNone(self.sb.uci_get("wireless.default_radio0.ieee80211r"))
         self.assertEqual(self.sb.uci_get("wireless.ark_clone_2g_2.ssid"), "Casa_Ark_6G")
         self.assertEqual(self.sb.uci_get("wireless.ark_clone_2g_2.encryption"), "psk2")
         self.assertEqual(self.sb.uci_get("wireless.ark_clone_2g_2.isolate"), "0")
+        self.assertEqual(self.sb.uci_get("wireless.ark_clone_2g_2.ieee80211r"), "1")
+        self.assertEqual(self.sb.uci_get("wireless.ark_clone_2g_2.reassociation_deadline"), "20000")
+        self.assertEqual(self.sb.uci_get("wireless.ark_clone_2g_2.mobility_domain"), "c0fe")
 
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.ssid"), "CASA_ARK")
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.encryption"), "psk2")
-        self.assertEqual(self.sb.uci_get("wireless.default_radio1.ieee80211r"), "1")
-        self.assertEqual(self.sb.uci_get("wireless.default_radio1.mobility_domain"), "c0fe")
+        self.assertIsNone(self.sb.uci_get("wireless.default_radio1.ieee80211r"), "CASA_ARK (IoT isolate=1 em 2.4G) deve ser simetrico sem 802.11r em 5G!")
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.rrm_beacon_report"), "0")
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.dtim_period"), "1")
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.uapsd"), "0")
@@ -456,17 +468,21 @@ class TestBridgerAndDualCoreAp(unittest.TestCase):
         self.assertEqual(self.sb.uci_get("wireless.ark_clone_5g_2.key"), "SenhaPessoal99")
         self.assertEqual(self.sb.uci_get("wireless.ark_clone_5g_2.encryption"), "psk2")
         self.assertEqual(self.sb.uci_get("wireless.ark_clone_5g_2.ieee80211r"), "1")
+        self.assertEqual(self.sb.uci_get("wireless.ark_clone_5g_2.reassociation_deadline"), "20000")
         self.assertEqual(self.sb.uci_get("wireless.ark_clone_5g_2.mobility_domain"), "c0fe")
         self.assertEqual(self.sb.uci_get("wireless.ark_clone_5g_2.rrm_beacon_report"), "0")
         self.assertEqual(self.sb.uci_get("wireless.extra_gamer_r1.disabled"), "1")
 
-        # Channels, widths, TX power
+        # Channels, widths, unified TX power (17/20 dBm) & AP hygiene
         self.assertEqual(self.sb.uci_get("wireless.radio1.channel"), "149")
         self.assertEqual(self.sb.uci_get("wireless.radio1.htmode"), "HE80")
         self.assertEqual(self.sb.uci_get("wireless.radio0.channel"), "11")
         self.assertEqual(self.sb.uci_get("wireless.radio0.htmode"), "HE20")
         self.assertEqual(self.sb.uci_get("wireless.radio0.txpower"), "17")
-        self.assertEqual(self.sb.uci_get("wireless.radio1.txpower"), "24")
+        self.assertEqual(self.sb.uci_get("wireless.radio1.txpower"), "20")
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.main.wifi_user_disabled"), "0")
+        self.assertEqual(self.sb.uci_get("dhcp.lan.dhcpv4"), "disabled")
+        self.assertEqual(self.sb.uci_get("dhcp.lan.dhcpv6"), "disabled")
 
         # usteer multi-AP local_mode=0 (e Doctor nao reverte para 1!)
         self.assertEqual(self.sb.uci_get("usteer.@usteer[0].local_mode"), "0")

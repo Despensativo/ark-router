@@ -12,9 +12,35 @@ start() {
 }
 
 stop() {
-	pid="$(cat /tmp/ark-speedify.pid 2>/dev/null || true)"
-	if [ -n "$pid" ]; then
-		kill "$pid" >/dev/null 2>&1 || true
+	local pid=""
+	if [ -x /etc/init.d/speedify ]; then
+		/etc/init.d/speedify stop >/dev/null 2>&1 || true
 	fi
-	pkill -f '/speedify -d /etc/ark-router/speedify/runtime' >/dev/null 2>&1 || true
+	if [ -x /etc/init.d/sfy-ws-auth ]; then
+		/etc/init.d/sfy-ws-auth stop >/dev/null 2>&1 || true
+	fi
+	pid="$(cat /tmp/ark-speedify.pid 2>/dev/null || true)"
+	case "$pid" in
+		''|0|*[!0-9]*) pid="" ;;
+		*)
+			if [ -r "/proc/$pid/cmdline" ] && tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qi 'speedify'; then
+				kill "$pid" >/dev/null 2>&1 || true
+			else
+				pid=""
+			fi
+			;;
+	esac
+	pkill -f '/[s]peedify -d /etc/ark-router/speedify/runtime' >/dev/null 2>&1 || true
+	pkill -x speedify >/dev/null 2>&1 || true
+	if { [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] && tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qi 'speedify'; } || \
+	   pgrep -f '/[s]peedify -d /etc/ark-router/speedify/runtime' >/dev/null 2>&1 || \
+	   pgrep -x speedify >/dev/null 2>&1; then
+		sleep 1
+		if [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] && tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qi 'speedify'; then
+			kill -9 "$pid" >/dev/null 2>&1 || true
+		fi
+		pkill -9 -f '/[s]peedify -d /etc/ark-router/speedify/runtime' >/dev/null 2>&1 || true
+		pkill -9 -x speedify >/dev/null 2>&1 || true
+	fi
+	rm -f /tmp/ark-speedify.pid
 }

@@ -8,10 +8,38 @@ set -u
 CONF="starlink_telemetry"
 FLASH_DIR="${ARK_STARLINK_FLASH_DIR:-${ARK_ROOT:-}/etc/starlink_history}"
 RAM_DIR="${ARK_STARLINK_RAM_DIR:-${ARK_ROOT:-}/tmp/starlink_telemetry}"
-TMP_REPORT="${ARK_ROOT:-}/tmp/starlink_report.$$.eml"
-TMP_HTML="${ARK_ROOT:-}/tmp/starlink_report.$$.html"
-TMP_ATTACH="${ARK_ROOT:-}/tmp/starlink_25h_export.$$.csv.gz"
+TMP_REPORT=""
+TMP_HTML=""
+TMP_ATTACH=""
+TMP_MSMTPRC=""
+TMP_CURL_CFG=""
+TMP_RESEND_JSON=""
+TMP_FETCH_ERR=""
+TMP_MSMTP_ERR=""
 LAST_EPOCH_FILE="${FLASH_DIR}/.last_email_epoch"
+
+_sl_mktemp() {
+	local prefix="$1" out=""
+	mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
+	if command -v mktemp >/dev/null 2>&1; then
+		out="$(umask 077; mktemp "${ARK_ROOT:-}/tmp/${prefix}.XXXXXX" 2>/dev/null || true)"
+	fi
+	if [ -z "$out" ]; then
+		out="${ARK_ROOT:-}/tmp/${prefix}.$$.$(date +%s 2>/dev/null || echo 0)"
+		( umask 077; : > "$out" ) 2>/dev/null || true
+	fi
+	chmod 600 "$out" 2>/dev/null || true
+	printf '%s' "$out"
+}
+
+_mailer_cleanup() {
+	rm -f "$TMP_REPORT" "$TMP_HTML" "$TMP_ATTACH" "$TMP_MSMTPRC" "$TMP_CURL_CFG" "$TMP_RESEND_JSON" "$TMP_FETCH_ERR" "$TMP_MSMTP_ERR" 2>/dev/null || true
+}
+trap _mailer_cleanup EXIT INT TERM HUP
+
+html_escape() {
+	printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g; s/'"'"'/\&#39;/g'
+}
 
 log() {
 	logger -t "starlink-mailer" "$1"
@@ -25,7 +53,7 @@ is_email_enabled() {
 }
 
 ensure_msmtprc() {
-	local server port tls user pass from
+	local server port tls user pass from env_from pass_line
 	server="$(uci -q get "${CONF}.email.smtp_server" || printf 'smtp.gmail.com')"
 	port="$(uci -q get "${CONF}.email.smtp_port" || printf '587')"
 	tls="$(uci -q get "${CONF}.email.smtp_tls" || printf '1')"
@@ -41,7 +69,6 @@ ensure_msmtprc() {
 	local tls_trust=""
 	local ca_bundle="${ARK_ROOT:-}/etc/ssl/certs/ca-certificates.crt"
 	local ca_pem="${ARK_ROOT:-}/etc/ssl/cert.pem"
-	local msmtprc_path="${ARK_ROOT:-}/etc/msmtprc"
 	if [ "$tls" = "1" ]; then
 		if [ -s "$ca_bundle" ]; then
 			tls_trust="tls_trust_file $ca_bundle"
@@ -61,11 +88,34 @@ ensure_msmtprc() {
 			;;
 	esac
 
-	mkdir -p "${ARK_ROOT:-}/etc"
-	rm -f "$msmtprc_path" 2>/dev/null || true
+	# Extrai endereco de envelope limpo para msmtprc quando email_from usa formato "Nome <email@dom>"
+	env_from="$(printf '%s' "$from" | sed -n 's/.*<\([^<>[:space:]]*\)>.*/\1/p')"
+	[ -n "$env_from" ] || env_from="$from"
+	case "$server$port$env_from$user" in
+		*[[:space:]]*|*#*)
+			log "Erro de seguranca: caracteres invalidos em parametros SMTP."
+			return 1
+			;;
+	esac
+
+	# Remove eventual /etc/msmtprc legado na Flash (SL-01: credenciais SMTP nunca em Flash)
+	rm -f "${ARK_ROOT:-}/etc/msmtprc" 2>/dev/null || true
+	[ -n "$TMP_MSMTPRC" ] && rm -f "$TMP_MSMTPRC" 2>/dev/null || true
+	TMP_MSMTPRC="$(_sl_mktemp ark_msmtprc)"
+
+	# Cita senha se contiver espacos, '#' ou aspas para nao quebrar o parser do msmtp
+	case "$pass" in
+		*[[:space:]]*|*#*|*\"*)
+			pass_line="\"$(printf '%s' "$pass" | sed 's/\\/\\\\/g; s/"/\\"/g')\""
+			;;
+		*)
+			pass_line="$pass"
+			;;
+	esac
+
 	(
 		umask 077
-		cat > "$msmtprc_path" <<EOF
+		cat > "$TMP_MSMTPRC" <<EOF
 defaults
 auth on
 tls $([ "$tls" = "1" ] && echo "on" || echo "off")
@@ -76,12 +126,12 @@ logfile ${ARK_ROOT:-}/var/log/msmtp.log
 account default
 host $server
 port $port
-from $from
+from $env_from
 user $user
-password $pass
+password $pass_line
 EOF
 	)
-	chmod 600 "$msmtprc_path"
+	chmod 600 "$TMP_MSMTPRC" 2>/dev/null || true
 	return 0
 }
 
@@ -123,7 +173,10 @@ aggregate_stats() {
 			if ($15 == 1) sim_loss++;
 		}
 		END {
-			if (total == 0) total = 1;
+			if (total == 0) {
+				printf "0|0|0.00|0.00|0.00|0.00|0|0.00|0.00|0.00|0.00|0|0|0|0.00\n";
+				exit 0;
+			}
 			w1_avg_lat = (w1_up > 0) ? (w1_lat_sum / w1_up) : 999;
 			w2_avg_lat = (w2_up > 0) ? (w2_lat_sum / w2_up) : 999;
 			w1_avg_loss = w1_loss_sum / total;
@@ -143,7 +196,8 @@ aggregate_stats() {
 
 build_attachment() {
 	mkdir -p "${ARK_ROOT:-}/tmp"
-	rm -f "$TMP_ATTACH"
+	[ -n "$TMP_ATTACH" ] && rm -f "$TMP_ATTACH" 2>/dev/null || true
+	TMP_ATTACH=""
 
 	local gz_files=""
 	for f in "${FLASH_DIR}"/*.csv.gz; do
@@ -153,16 +207,28 @@ build_attachment() {
 	for f in "${RAM_DIR}"/*.csv; do
 		[ -f "$f" ] && ram_files="$ram_files $f"
 	done
+	[ -n "$gz_files" ] || [ -n "$ram_files" ] || return 0
 
-	# Consolida todos os arquivos das últimas 25h em um único .csv.gz preservando apenas o 1o cabeçalho
+	local tmp_csv=""
+	tmp_csv="$(_sl_mktemp starlink_export_csv)"
+	# Consolida todos os arquivos das últimas 25h preservando apenas o 1o cabeçalho
 	(
 		[ -n "$gz_files" ] && zcat $gz_files 2>/dev/null
 		[ -n "$ram_files" ] && cat $ram_files 2>/dev/null
 	) | awk '
 		NR==1 { print; next }
 		$0 ~ /^timestamp(_epoch)?,/ { next }
-		{ print }
-	' | gzip -c > "$TMP_ATTACH"
+		$0 ~ /^[0-9]+,/ { data++; print }
+		END { if (data == 0) exit 42 }
+	' > "$tmp_csv"
+	if [ $? -ne 0 ] || [ ! -s "$tmp_csv" ]; then
+		rm -f "$tmp_csv" 2>/dev/null || true
+		return 0
+	fi
+	TMP_ATTACH="$(_sl_mktemp starlink_25h_export.csv.gz)"
+	( umask 077; gzip -c "$tmp_csv" > "$TMP_ATTACH" )
+	rm -f "$tmp_csv" 2>/dev/null || true
+	chmod 600 "$TMP_ATTACH" 2>/dev/null || true
 }
 
 wrap_lines_76() {
@@ -435,24 +501,40 @@ send_via_resend() {
 	fi
 
 	mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
-	local tmp_json="${ARK_ROOT:-}/tmp/resend_payload_$$.json"
-	local fetch_err="${ARK_ROOT:-}/tmp/resend_err_$$.log"
+	TMP_RESEND_JSON="$(_sl_mktemp resend_payload)"
+	TMP_FETCH_ERR="$(_sl_mktemp resend_err)"
 
-	if ! build_resend_json "$tmp_json" "$from_email" "$to_email" "$subject" "$html_file" "$attach_file" "$attach_name"; then
+	if ! build_resend_json "$TMP_RESEND_JSON" "$from_email" "$to_email" "$subject" "$html_file" "$attach_file" "$attach_name"; then
 		log "Erro ao montar payload JSON do Resend (falha de serialização/base64)."
-		rm -f "$tmp_json" "$fetch_err"
+		rm -f "$TMP_RESEND_JSON" "$TMP_FETCH_ERR" 2>/dev/null || true
 		return 1
 	fi
 
 	log "Enviando e-mail via Resend API (sem senha de e-mail)..."
-	local resp=""
+	local resp="" esc_key=""
 	if command -v curl >/dev/null 2>&1; then
-		resp="$(curl -4 -s -S -m 20 \
+		case "$api_key" in
+			*[[:space:]]*|*"$(printf '\r')"*|*'
+'*)
+				log "Erro de seguranca: resend_api_key contem caracteres invalidos."
+				rm -f "$TMP_RESEND_JSON" "$TMP_FETCH_ERR" 2>/dev/null || true
+				return 1
+				;;
+		esac
+		TMP_CURL_CFG="$(_sl_mktemp resend_curl_cfg)"
+		esc_key="$(printf '%s' "$api_key" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+		(
+			umask 077
+			printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "$esc_key" > "$TMP_CURL_CFG"
+		)
+		chmod 600 "$TMP_CURL_CFG" 2>/dev/null || true
+		resp="$(curl -K "$TMP_CURL_CFG" -s -S -m 20 \
+			--proto =https --proto-redir =https \
 			-A "Mozilla/5.0 (ARK-Router; OpenWrt)" \
-			-H "Authorization: Bearer $api_key" \
-			-H "Content-Type: application/json" \
-			-d @"$tmp_json" \
-			https://api.resend.com/emails 2>"$fetch_err" || true)"
+			-d @"$TMP_RESEND_JSON" \
+			https://api.resend.com/emails 2>"$TMP_FETCH_ERR" || true)"
+		rm -f "$TMP_CURL_CFG" 2>/dev/null || true
+		TMP_CURL_CFG=""
 	else
 		local root_prefix f epoch tls_ready=0
 		root_prefix="${ARK_ROOT:-}"
@@ -472,19 +554,21 @@ send_via_resend() {
 			fi
 		fi
 		if [ "$tls_ready" -eq 1 ]; then
-			resp="$(uclient-fetch -4 -U "Mozilla/5.0 (ARK-Router; OpenWrt)" -T 20 -O - \
+			log "Aviso: curl ausente; usando uclient-fetch como fallback para Resend API."
+			resp="$(uclient-fetch -U "Mozilla/5.0 (ARK-Router; OpenWrt)" -T 20 -O - \
 				--header="Authorization: Bearer $api_key" \
 				--header="Content-Type: application/json" \
-				--post-file="$tmp_json" \
-				https://api.resend.com/emails 2>"$fetch_err" || true)"
+				--post-file="$TMP_RESEND_JSON" \
+				https://api.resend.com/emails 2>"$TMP_FETCH_ERR" || true)"
 		else
 			log "Erro de seguranca TLS: bundle CA ausente ou relogio dessincronizado; envio Resend bloqueado para proteger credenciais."
-			rm -f "$tmp_json" "$fetch_err"
+			rm -f "$TMP_RESEND_JSON" "$TMP_FETCH_ERR" 2>/dev/null || true
 			return 1
 		fi
 	fi
 
-	rm -f "$tmp_json"
+	rm -f "$TMP_RESEND_JSON" 2>/dev/null || true
+	TMP_RESEND_JSON=""
 
 	if printf '%s' "$resp" | grep -q '"id"'; then
 		local mail_id
@@ -492,18 +576,20 @@ send_via_resend() {
 		log "Relatório executivo enviado com sucesso via Resend API! ID: $mail_id"
 		mkdir -p "$FLASH_DIR" 2>/dev/null || true
 		date +%s > "$LAST_EPOCH_FILE"
-		rm -f "$fetch_err"
+		rm -f "$TMP_FETCH_ERR" 2>/dev/null || true
+		TMP_FETCH_ERR=""
 		return 0
 	else
 		local err_detail
-		err_detail="$(cat "$fetch_err" 2>/dev/null || true)"
+		err_detail="$(cat "$TMP_FETCH_ERR" 2>/dev/null || true)"
 		local api_msg
 		api_msg="$(printf '%s' "$resp" | jsonfilter -e '@.message' 2>/dev/null || true)"
 		[ -n "$api_msg" ] || api_msg="$(printf '%s' "$resp" | jsonfilter -e '@.error' 2>/dev/null || true)"
 		local final_err="${api_msg:-${resp:-$err_detail}}"
 		[ -n "$final_err" ] || final_err="Falha na conexão com a API Resend. Verifique se a chave de API (resend_api_key) é válida, se o e-mail de destino está autorizado e se o DNS resolve api.resend.com."
 		log "Erro ao enviar via Resend API: $final_err"
-		rm -f "$fetch_err"
+		rm -f "$TMP_FETCH_ERR" 2>/dev/null || true
+		TMP_FETCH_ERR=""
 		return 1
 	fi
 }
@@ -529,9 +615,11 @@ send_report() {
 		return 1
 	}
 
-	local hostname model
+	local hostname model hostname_html model_html window_summary
 	hostname="$(cat /proc/sys/kernel/hostname 2>/dev/null || printf 'ARK-Router')"
 	model="$(cat /tmp/sysinfo/model 2>/dev/null || printf 'ARK Dual-WAN Gateway')"
+	hostname_html="$(html_escape "$hostname")"
+	model_html="$(html_escape "$model")"
 
 	local now_fmt now_date date_slug
 	now_fmt="$(date '+%d/%m/%Y às %H:%M:%S')"
@@ -563,15 +651,22 @@ send_report() {
 	combined_avail="$(printf '%s' "$stats" | cut -d'|' -f15)"
 
 	local hours_float
-	hours_float="$(awk -v t="$total" 'BEGIN { printf "%.1f", t / 3600 }')"
+	hours_float="$(awk -v t="${total:-0}" 'BEGIN { printf "%.1f", t / 3600 }')"
+	if [ "${total:-0}" = "0" ]; then
+		window_summary="0 amostras (Sem amostras coletadas no período)"
+	else
+		window_summary="$total amostras (~$hours_float horas)"
+	fi
 
 	local subject_prefix=""
 	[ "$is_test" -eq 1 ] && subject_prefix="[TESTE] "
 	local email_subject="${subject_prefix}[ARK Router] Relatório Executivo 25h - Dual Starlink / Multi-WAN ($now_date)"
 
-	# Gera corpo HTML do relatório
-	mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
-	cat > "$TMP_HTML" <<EOF
+	# Gera corpo HTML do relatório em arquivo temporario 0600
+	TMP_HTML="$(_sl_mktemp starlink_report.html)"
+	(
+		umask 077
+		cat > "$TMP_HTML" <<EOF
 <!DOCTYPE html>
 <html>
 <head>
@@ -594,9 +689,9 @@ send_report() {
 <div class="card">
   <h1>📡 ARK Router · Relatório Dual Starlink</h1>
   <div class="meta">
-    <strong>Dispositivo:</strong> $hostname ($model)<br>
+    <strong>Dispositivo:</strong> $hostname_html ($model_html)<br>
     <strong>Emitido em:</strong> $now_fmt<br>
-    <strong>Janela Analisada:</strong> $total amostras (~$hours_float horas)
+    <strong>Janela Analisada:</strong> $window_summary
   </div>
 
   <h3>1. Desempenho dos Enlaces</h3>
@@ -627,13 +722,14 @@ send_report() {
 </body>
 </html>
 EOF
+	)
 
-	# Prepara arquivo de anexo se ativado
+	# Prepara arquivo de anexo se ativado e houver amostras coletadas
 	local attach_path=""
 	local attach_filename="starlink_telemetria_25h_${date_slug}.csv.gz"
 	if [ "$attach_csv" = "1" ]; then
 		build_attachment
-		[ -f "$TMP_ATTACH" ] && [ -s "$TMP_ATTACH" ] && attach_path="$TMP_ATTACH"
+		[ -n "$TMP_ATTACH" ] && [ -f "$TMP_ATTACH" ] && [ -s "$TMP_ATTACH" ] && attach_path="$TMP_ATTACH"
 	fi
 
 	# ================= ROTA RESEND API =================
@@ -642,24 +738,27 @@ EOF
 		resend_key="$(uci -q get "${CONF}.email.resend_api_key" || printf 're_xxxxxxxxx')"
 		send_via_resend "$resend_key" "$email_from" "$email_to" "$email_subject" "$TMP_HTML" "$attach_path" "$attach_filename"
 		local ret=$?
-		rm -f "$TMP_HTML" "$TMP_ATTACH"
+		rm -f "$TMP_HTML" "$TMP_ATTACH" 2>/dev/null || true
 		return "$ret"
 	fi
 
 	# ================= ROTA SMTP (MSMTP) =================
 	if ! command -v msmtp >/dev/null 2>&1; then
 		log "Erro: pacote msmtp não está instalado no sistema. Instale msmtp para utilizar envio via SMTP tradicional."
-		rm -f "$TMP_HTML" "$TMP_ATTACH"
+		rm -f "$TMP_HTML" "$TMP_ATTACH" 2>/dev/null || true
 		return 1
 	fi
 
-	ensure_msmtprc || { rm -f "$TMP_HTML" "$TMP_ATTACH"; return 1; }
+	ensure_msmtprc || { rm -f "$TMP_HTML" "$TMP_ATTACH" 2>/dev/null || true; return 1; }
 
 	local boundary alt_boundary
 	boundary="ARK_BOUNDARY_$(date +%s)_$$"
 	alt_boundary="ARK_ALT_$(date +%s)_$$"
 
-	cat > "$TMP_REPORT" <<EOF
+	TMP_REPORT="$(_sl_mktemp starlink_report.eml)"
+	(
+		umask 077
+		cat > "$TMP_REPORT" <<EOF
 From: $email_from
 To: $email_to
 Subject: $email_subject
@@ -676,7 +775,7 @@ Content-Transfer-Encoding: 8bit
 
 ARK ROUTER - RELATÓRIO EXECUTIVO DUAL STARLINK & MULTI-WAN
 Data de Emissão: $now_fmt
-Amostras: $total (~$hours_float h)
+Amostras: $window_summary
 WAN 1: $w1_avail % disp | $w1_lat ms | $w1_loss % perda
 WAN 2: $w2_avail % disp | $w2_lat ms | $w2_loss % perda
 Disponibilidade Combinada: $combined_avail %
@@ -689,10 +788,11 @@ $(cat "$TMP_HTML")
 
 --$alt_boundary--
 EOF
+	)
 
 	if [ -n "$attach_path" ] && [ -s "$attach_path" ]; then
 		local tmp_b64="${TMP_REPORT}.b64"
-		if b64_encode_file "$attach_path" 76 > "$tmp_b64" && [ -s "$tmp_b64" ]; then
+		if ( umask 077; b64_encode_file "$attach_path" 76 > "$tmp_b64" ) && [ -s "$tmp_b64" ]; then
 			cat >> "$TMP_REPORT" <<EOF
 
 --$boundary
@@ -703,7 +803,7 @@ Content-Disposition: attachment; filename="$attach_filename"
 EOF
 			cat "$tmp_b64" >> "$TMP_REPORT"
 		fi
-		rm -f "$tmp_b64"
+		rm -f "$tmp_b64" 2>/dev/null || true
 	fi
 
 	cat >> "$TMP_REPORT" <<EOF
@@ -712,20 +812,20 @@ EOF
 EOF
 
 	case "$email_to" in -*|*[[:space:]]*|*'
-'*) log "Destino email_to invalido bloqueado."; rm -f "$TMP_REPORT" "$TMP_HTML" "$TMP_ATTACH"; return 1 ;; esac
-	local msmtp_err="${ARK_ROOT:-}/tmp/msmtp_err.$$.log"
+'*) log "Destino email_to invalido bloqueado."; _mailer_cleanup; return 1 ;; esac
+	TMP_MSMTP_ERR="$(_sl_mktemp msmtp_err)"
 	log "Disparando e-mail via SMTP para $email_to..."
-	if msmtp --timeout=20 -a default -- "$email_to" < "$TMP_REPORT" 2>"$msmtp_err"; then
+	if msmtp -C "$TMP_MSMTPRC" --timeout=20 -a default -- "$email_to" < "$TMP_REPORT" 2>"$TMP_MSMTP_ERR"; then
 		log "Relatório executivo enviado com sucesso para $email_to!"
 		mkdir -p "$FLASH_DIR" 2>/dev/null || true
 		date +%s > "$LAST_EPOCH_FILE"
-		rm -f "$TMP_REPORT" "$TMP_HTML" "$TMP_ATTACH" "$msmtp_err"
+		_mailer_cleanup
 		return 0
 	else
 		local err
-		err="$(cat "$msmtp_err" 2>/dev/null || printf 'Erro desconhecido')"
+		err="$(cat "$TMP_MSMTP_ERR" 2>/dev/null || printf 'Erro desconhecido')"
 		log "Falha ao enviar e-mail via SMTP: $err"
-		rm -f "$TMP_REPORT" "$TMP_HTML" "$TMP_ATTACH" "$msmtp_err"
+		_mailer_cleanup
 		return 1
 	fi
 }

@@ -1,11 +1,30 @@
 #!/bin/sh
 set -eu
 
-PKG_NAME="${ARK_ROUTER_PACKAGE:-${ARC_ROUTER_PACKAGE:-luci-app-ark-router}}"
+EXPLICIT_PKG="${ARK_ROUTER_PACKAGE:-${ARC_ROUTER_PACKAGE:-}}"
 PURGE="${PURGE:-0}"
 DRY_RUN="${DRY_RUN:-0}"
 BACKUP_DIR="${BACKUP_DIR:-/tmp}"
 BACKUP_FILE=""
+
+detect_installed_pkg() {
+	if [ -n "$EXPLICIT_PKG" ]; then
+		printf '%s\n' "$EXPLICIT_PKG"
+		return 0
+	fi
+	if command -v apk >/dev/null 2>&1; then
+		for _cand in luci-app-ark-router-ap luci-app-ark-router-full luci-app-ark-router; do
+			apk info -e "$_cand" >/dev/null 2>&1 && { printf '%s\n' "$_cand"; return 0; }
+		done
+	elif command -v opkg >/dev/null 2>&1; then
+		for _cand in luci-app-ark-router-ap luci-app-ark-router-full luci-app-ark-router; do
+			opkg status "$_cand" 2>/dev/null | grep -q '^Status:.* installed' && { printf '%s\n' "$_cand"; return 0; }
+		done
+	fi
+	printf '%s\n' "luci-app-ark-router"
+}
+
+PKG_NAME="$(detect_installed_pkg)"
 
 run() {
 	if [ "$DRY_RUN" = 1 ]; then
@@ -51,7 +70,7 @@ if command -v apk >/dev/null 2>&1; then
 		echo "$PKG_NAME is not registered in apk. Removing ARK Router files directly."
 	fi
 elif command -v opkg >/dev/null 2>&1; then
-	if opkg status "$PKG_NAME" 2>/dev/null | grep -q '^Status:.* installed$'; then
+	if opkg status "$PKG_NAME" 2>/dev/null | grep -q '^Status:.* installed'; then
 		echo "Removing $PKG_NAME with opkg"
 		run opkg remove "$PKG_NAME"
 	else

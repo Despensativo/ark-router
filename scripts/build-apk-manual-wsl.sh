@@ -1,9 +1,9 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/bin/sh
+set -eu
 export COPYFILE_DISABLE=1
 
 SDK_LINK="${SDK_LINK:-$HOME/openwrt-sdk-filogic}"
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
 SRC_DIR="${SRC_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 PKG_BASE_NAME="luci-app-ark-router"
 PKG_RELEASE="${PKG_RELEASE:-r1}"
@@ -17,11 +17,14 @@ if [ ! -f "$SRC_DIR/VERSION" ] || [ ! -d "$SRC_DIR/root" ]; then
 	exit 2
 fi
 
-version="$(tr -d '[:space:]' < "$SRC_DIR/VERSION")"
+version="$(tr -d ' \t\r\n' < "$SRC_DIR/VERSION")"
 pkg_version="${version}-${PKG_RELEASE}"
 work_dir="$(mktemp -d)"
 pkg_root="$work_dir/root"
 post_install="$work_dir/post-install"
+post_install_ap="$work_dir/post-install-ap"
+pre_deinstall="$work_dir/pre-deinstall"
+post_deinstall="$work_dir/post-deinstall"
 sign_key="${ARK_APK_SIGN_KEY:-$SDK_LINK/private-key.pem}"
 out_dir="${ARK_PACKAGE_OUTPUT_DIR:-$SRC_DIR/dist/sdk}"
 
@@ -39,9 +42,10 @@ fi
 printf '%s\n' "$version" > "$pkg_root/usr/share/ark-router/VERSION"
 printf '%s\n' "$version" > "$SRC_DIR/root/usr/share/ark-router/VERSION"
 rm -rf "$pkg_root/etc/etc" "$pkg_root/usr/usr" "$pkg_root/www/www" "$pkg_root/etc/mwan3.user"
-rm -f "$pkg_root/www/luci-static/resources/view/equipe-dashboard/overview_v2.js" \
-      "$pkg_root/www/luci-static/resources/view/equipe-dashboard/overview_v2.css"
-find "$pkg_root" -name "._*" -delete 2>/dev/null || true
+rm -f "$pkg_root/www/luci-static/resources/view/equipe-dashboard/overview_v2."* \
+      "$pkg_root/usr/bin/starlink-dish"
+rmdir "$pkg_root/usr/bin" 2>/dev/null || true
+find "$pkg_root" \( -name "._*" -o -name ".DS_Store" -o -name "*_v2.*" -o -name "*-v2.json" \) -delete 2>/dev/null || true
 
 if [ ! -s "$sign_key" ]; then
 	sign_key="$work_dir/ark-router-apk-private-key.pem"
@@ -54,36 +58,47 @@ fi
 
 find "$pkg_root" -type d -exec chmod 0755 {} +
 find "$pkg_root" -type f -exec chmod 0644 {} +
-chmod 0755 "$pkg_root/usr/sbin/equipe-dashboard-control" 2>/dev/null || true
-chmod 0755 "$pkg_root/usr/sbin/ark-doctor" 2>/dev/null || true
-chmod 0755 "$pkg_root/usr/sbin/equipe-traffic-history" 2>/dev/null || true
-chmod 0755 "$pkg_root/usr/sbin/ark-port-ledd" 2>/dev/null || true
-chmod 0755 "$pkg_root/usr/sbin/ark-rainbowd" 2>/dev/null || true
-chmod 0755 "$pkg_root/usr/lib/ark/"*.sh 2>/dev/null || true
-chmod 0755 "$pkg_root/usr/lib/ark/modules/"*.sh 2>/dev/null || true
-chmod 0755 "$pkg_root/usr/libexec/ark-starlink-telemetry" 2>/dev/null || true
-chmod 0755 "$pkg_root/www/cgi-bin/ark-starlink-telemetry" 2>/dev/null || true
-chmod 0755 "$pkg_root/www/cgi-bin/ark-mesh-export" 2>/dev/null || true
+chmod 0755 "$pkg_root/usr/sbin/"* 2>/dev/null || true
+chmod 0755 "$pkg_root/usr/libexec/"* 2>/dev/null || true
+chmod 0755 "$pkg_root/www/cgi-bin/"* 2>/dev/null || true
 chmod 0755 "$pkg_root/etc/init.d/"* 2>/dev/null || true
 chmod 0755 "$pkg_root/etc/uci-defaults/"* 2>/dev/null || true
-chmod 0755 "$pkg_root/etc/hotplug.d/iface/"* 2>/dev/null || true
+chmod 0755 "$pkg_root/etc/hotplug.d/"*/* 2>/dev/null || true
+chmod 0755 "$pkg_root/etc/ppp/ip-up.d/"* 2>/dev/null || true
+chmod 0755 "$pkg_root/etc/odhcp6c.user.d/"* 2>/dev/null || true
+chmod 0755 "$pkg_root/lib/netifd/proto/"* 2>/dev/null || true
+chmod 0755 "$pkg_root/usr/lib/ark/ark-control" 2>/dev/null || true
+chmod 0755 "$pkg_root/usr/lib/ark/"*.sh 2>/dev/null || true
+chmod 0755 "$pkg_root/usr/lib/ark/"*.uc 2>/dev/null || true
+chmod 0755 "$pkg_root/usr/lib/ark/modules/"*.sh 2>/dev/null || true
+chmod 0755 "$pkg_root/usr/lib/sqm/"*.qos 2>/dev/null || true
+chmod 0644 "$pkg_root/usr/lib/ark/modules/rrm.sh" "$pkg_root/usr/lib/ark/modules/rrm_adv.sh" 2>/dev/null || true
 
 mkdir -p "$pkg_root/lib/apk/packages"
 
 cat > "$post_install" <<'EOF'
 #!/bin/sh
-[ "${IPKG_NO_SCRIPT}" = "1" ] && exit 0
-chmod +x /usr/sbin/equipe-dashboard-control 2>/dev/null || true
-chmod +x /usr/sbin/ark-doctor 2>/dev/null || true
-chmod +x /usr/sbin/equipe-traffic-history 2>/dev/null || true
-chmod +x /usr/sbin/ark-autowan-daemon 2>/dev/null || true
-chmod +x /usr/lib/ark/*.sh 2>/dev/null || true
-chmod +x /usr/lib/ark/modules/*.sh 2>/dev/null || true
-chmod +x /usr/libexec/ark-starlink-telemetry 2>/dev/null || true
-chmod +x /www/cgi-bin/ark-starlink-telemetry 2>/dev/null || true
-chmod +x /www/cgi-bin/ark-mesh-export 2>/dev/null || true
-chmod +x /etc/init.d/* 2>/dev/null || true
-chmod +x /etc/hotplug.d/iface/* 2>/dev/null || true
+[ "${IPKG_NO_SCRIPT:-0}" = "1" ] && exit 0
+for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+	[ -f "/tmp/ark-cfg-preserve/$cfg" ] && cp -af "/tmp/ark-cfg-preserve/$cfg" "/etc/config/$cfg" 2>/dev/null || true
+	rm -f "/etc/config/$cfg.apk-new" 2>/dev/null || true
+done
+rm -rf /tmp/ark-cfg-preserve 2>/dev/null || true
+for apknew in /etc/init.d/ark-*.apk-new /etc/init.d/equipe-*.apk-new /etc/hotplug.d/iface/*ark*.apk-new /etc/hotplug.d/net/*ark*.apk-new /etc/hotplug.d/firewall/*ark*.apk-new /etc/nftables.d/*ark*.apk-new /etc/uci-defaults/*ark*.apk-new; do
+	[ -f "$apknew" ] || continue
+	target="${apknew%.apk-new}"
+	mv -f "$apknew" "$target" 2>/dev/null || true
+done
+chmod 0644 /usr/share/ark-router/VERSION 2>/dev/null || true
+chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-doctor /usr/sbin/equipe-traffic-history /usr/sbin/ark-* /usr/sbin/starlink-* 2>/dev/null || true
+chmod +x /usr/lib/ark/ark-control /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /etc/odhcp6c.user.d/* /lib/netifd/proto/*.sh 2>/dev/null || true
+chmod +x /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro /usr/libexec/ark-theme-led 2>/dev/null || true
+chmod 0600 /etc/config/starlink_telemetry 2>/dev/null || true
+chmod +x /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /www/cgi-bin/ark-cluster-api 2>/dev/null || true
+chmod +x /etc/init.d/ark-* /etc/init.d/equipe-* /etc/init.d/starlink-* 2>/dev/null || true
+chmod +x /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* 2>/dev/null || true
+rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
+[ -x /etc/init.d/ark-clock-preserver ] && /etc/init.d/ark-clock-preserver enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/ark-safe-shutdown ] && /etc/init.d/ark-safe-shutdown enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/ark-zerotier-ram ] && /etc/init.d/ark-zerotier-ram enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/ark-zerotier-ram ] && /etc/init.d/ark-zerotier-ram start >/dev/null 2>&1 || true
@@ -98,35 +113,129 @@ if [ "$(uci -q get network.autowan.enabled || echo 0)" = "1" ]; then
 	[ -x /etc/init.d/ark-autowan ] && /etc/init.d/ark-autowan enable >/dev/null 2>&1 || true
 	[ -x /etc/init.d/ark-autowan ] && /etc/init.d/ark-autowan restart >/dev/null 2>&1 || true
 fi
-[ -f /etc/uci-defaults/99-ark-router-leds ] && /bin/sh /etc/uci-defaults/99-ark-router-leds >/dev/null 2>&1 || true
+for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
+	[ -f "/etc/uci-defaults/$_ucid" ] && /bin/sh "/etc/uci-defaults/$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$_ucid" 2>/dev/null || true
+done
+chown -R root:root /usr/share/luci/ /usr/share/rpcd/ 2>/dev/null || true
+chmod 0644 /usr/share/luci/menu.d/*.json /usr/share/rpcd/acl.d/*.json 2>/dev/null || true
 if [ -f /etc/config/attendedsysupgrade ]; then
 	[ -z "$(uci -q get attendedsysupgrade.client.login_check_for_upgrades)" ] && uci -q set attendedsysupgrade.client.login_check_for_upgrades='0' && uci commit attendedsysupgrade 2>/dev/null || true
 fi
-rm -f /tmp/luci-indexcache 2>/dev/null || true
+rm -f /tmp/luci-indexcache /tmp/ark-*.cache /tmp/ark-*-cache.json /tmp/ark-*-cache.ts 2>/dev/null || true
 rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
 [ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history restart >/dev/null 2>&1 || true
+[ -x /etc/init.d/ark-netwatch ] && /etc/init.d/ark-netwatch enable >/dev/null 2>&1 || true
+chmod 0755 /usr/lib/ark/roaming.sh /usr/lib/ark/ark-roam-rebind.uc /usr/sbin/ark-roam-rebind /etc/init.d/ark-roam-rebind /usr/lib/ark/ark-rrmd.uc /usr/lib/ark/ark-rrmd-11k.uc /etc/init.d/ark-rrmd /www/cgi-bin/ark-cluster-api 2>/dev/null || true
+chmod 0644 /usr/lib/ark/modules/rrm.sh /usr/lib/ark/modules/rrm_adv.sh 2>/dev/null || true
+[ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind enable >/dev/null 2>&1 || true
+[ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind restart >/dev/null 2>&1 || true
+_rrm_rp="${ARK_ROOT:-}"
+if [ -x "${_rrm_rp}/etc/init.d/ark-rrmd" ] && command -v ucode >/dev/null 2>&1; then
+	_rrm_qca=0
+	if [ -f "${_rrm_rp}/usr/lib/ark/common.sh" ] && (. "${_rrm_rp}/usr/lib/ark/common.sh" >/dev/null 2>&1 && ark_has_qca_wifi); then
+		_rrm_qca=1
+	elif [ -d "${_rrm_rp}/sys/module/qca_nss_ecm" ] || [ -d "${_rrm_rp}/sys/kernel/debug/ecm" ] || [ -x "${_rrm_rp}/usr/sbin/cfg80211tool" ] || grep -q "qcawificfg80211" "${_rrm_rp}/etc/config/wireless" 2>/dev/null; then
+		_rrm_qca=1
+	fi
+	_rrm_mem_kb="$(awk '/MemTotal:/ {print $2; exit}' "${_rrm_rp}/proc/meminfo" 2>/dev/null || echo 0)"
+	case "$_rrm_mem_kb" in ''|*[!0-9]*) _rrm_mem_kb=0 ;; esac
+	if [ -n "$_rrm_rp" ]; then
+		_rrm_udis="$(uci -q -c "${_rrm_rp}/etc/config" get equipe_dashboard.rrm.user_disabled 2>/dev/null || echo 0)"
+		_rrm_en="$(uci -q -c "${_rrm_rp}/etc/config" get equipe_dashboard.rrm.enabled 2>/dev/null || echo 1)"
+	else
+		_rrm_udis="$(uci -q get equipe_dashboard.rrm.user_disabled 2>/dev/null || echo 0)"
+		_rrm_en="$(uci -q get equipe_dashboard.rrm.enabled 2>/dev/null || echo 1)"
+	fi
+	if [ "$_rrm_qca" -eq 0 ] && [ "$((_rrm_mem_kb / 1024))" -ge 192 ] && [ "$_rrm_udis" != "1" ] && [ "$_rrm_en" != "0" ]; then
+		"${_rrm_rp}/etc/init.d/ark-rrmd" enable >/dev/null 2>&1 || true
+		"${_rrm_rp}/etc/init.d/ark-rrmd" restart >/dev/null 2>&1 || true
+	fi
+fi
+[ -x /usr/sbin/equipe-dashboard-control ] && /usr/sbin/equipe-dashboard-control netwatch-status >/dev/null 2>&1 || true
+[ -x /usr/sbin/equipe-dashboard-control ] && /usr/sbin/equipe-dashboard-control feature-enforce-policies >/dev/null 2>&1 || true
 [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 exit 0
 EOF
 
+cat > "$pre_deinstall" <<'EOF'
+#!/bin/sh
+for svc in ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch ark-roam-rebind ark-rrmd; do
+	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" stop >/dev/null 2>&1 || true
+	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable >/dev/null 2>&1 || true
+done
+exit 0
+EOF
+
+cat > "$post_deinstall" <<'EOF'
+#!/bin/sh
+rm -f /tmp/luci-indexcache /tmp/ark-*.cache /tmp/ark-*-cache.json /tmp/ark-*-cache.ts 2>/dev/null || true
+rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
+[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
+exit 0
+EOF
+
+grep -Ev '/etc/init\.d/(ark-zerotier-ram|ark-firewall-guard|ark-pppoe-early) ' "$post_install" > "$post_install_ap"
+chmod 0755 "$post_install" "$post_install_ap" "$pre_deinstall" "$post_deinstall"
+
 build_variant() {
 	pkg_name="$1"
 	depends="$2"
-	depends="$(python3 "$SRC_DIR/scripts/qos_package_deps.py" --format apk --base "$depends")"
 	description="$3"
 	out_file="$out_dir/${pkg_name}-${pkg_version}.apk"
-	# The persistent Starlink client is a Full-only payload. Lite keeps the
-	# helper and downloads the ~1.4 MiB client to /tmp on first use.
-	if [ "$pkg_name" = "$PKG_BASE_NAME" ]; then
-		rm -f "$pkg_root/usr/bin/starlink-dish"
-	else
-		if [ -f "$SRC_DIR/root/usr/bin/starlink-dish" ]; then
-			mkdir -p "$pkg_root/usr/bin"
-			cp -f "$SRC_DIR/root/usr/bin/starlink-dish" "$pkg_root/usr/bin/starlink-dish"
-			chmod 0755 "$pkg_root/usr/bin/starlink-dish"
+	variant_post_install="$post_install"
+	variant_fresh_kb=2500
+	case "$pkg_name" in
+		"${PKG_BASE_NAME}-ap")
+			conflict_pkgs="${PKG_BASE_NAME} ${PKG_BASE_NAME}-full"
+			neg_deps="!${PKG_BASE_NAME} !${PKG_BASE_NAME}-full"
+			variant_post_install="$post_install_ap"
+			variant_fresh_kb=1500
+			;;
+		"${PKG_BASE_NAME}-full")
+			depends="$(python3 "$SRC_DIR/scripts/qos_package_deps.py" --format apk --base "$depends")"
+			conflict_pkgs="${PKG_BASE_NAME} ${PKG_BASE_NAME}-ap"
+			neg_deps="!${PKG_BASE_NAME} !${PKG_BASE_NAME}-ap"
+			variant_fresh_kb=35000
+			;;
+		*)
+			depends="$(python3 "$SRC_DIR/scripts/qos_package_deps.py" --format apk --base "$depends")"
+			conflict_pkgs="${PKG_BASE_NAME}-full ${PKG_BASE_NAME}-ap"
+			neg_deps="!${PKG_BASE_NAME}-full !${PKG_BASE_NAME}-ap"
+			variant_fresh_kb=2500
+			;;
+	esac
+	apk_depends="${depends} ${neg_deps}"
+
+	variant_pre_install="$work_dir/pre-install-${pkg_name}"
+	cat > "$variant_pre_install" <<EOF
+#!/bin/sh
+if [ -z "\${IPKG_INSTROOT:-}" ] && [ "\${IPKG_NO_SCRIPT:-0}" != "1" ]; then
+	_ark_rp="\${ARK_ROOT:-}"
+	avail="\$(df -Pk /overlay 2>/dev/null | awk 'NR==2{print \$4; exit}')"
+	if [ -n "\$avail" ] && [ "\$avail" -gt 0 ]; then
+		if [ -f "\${_ark_rp}/usr/share/ark-router/VERSION" ]; then
+			if [ "\$avail" -lt 650 ]; then
+				echo "ARK Router (upgrade): Insufficient /overlay space (\${avail} KB available, >= 650 KB required)." >&2
+				exit 1
+			fi
+		elif [ "\$avail" -lt ${variant_fresh_kb} ]; then
+			echo "ARK Router: Insufficient /overlay space (\${avail} KB available, >= ${variant_fresh_kb} KB required)." >&2
+			exit 1
 		fi
 	fi
+fi
+mkdir -p /tmp/ark-cfg-preserve 2>/dev/null || true
+for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+	[ -f "/etc/config/\$cfg" ] && cp -af "/etc/config/\$cfg" "/tmp/ark-cfg-preserve/\$cfg" 2>/dev/null || true
+done
+exit 0
+EOF
+	chmod 0755 "$variant_pre_install"
+
+	# Keep all arch:noarch packages strictly architecture-independent (never embed aarch64 ELF starlink-dish).
+	rm -f "$pkg_root/usr/bin/starlink-dish"
+	rmdir "$pkg_root/usr/bin" 2>/dev/null || true
 
 	rm -f "$pkg_root/lib/apk/packages"/luci-app-ark-router*.conffiles
 	rm -f "$pkg_root/lib/apk/packages"/luci-app-ark-router*.list
@@ -148,22 +257,29 @@ EOF
 		--info "url:https://github.com/Despensativo/ark-router" \
 		--info "maintainer:ARK Router contributors" \
 		--info "description:${description}" \
-		--info "depends:${depends}" \
-		--info "provides:${PKG_BASE_NAME}-any" \
+		--info "depends:${apk_depends}" \
+		--info "provides:${PKG_BASE_NAME}-any=1" \
+		--info "replaces:${conflict_pkgs}" \
 		--info "tags:openwrt:section=luci" \
-		--script "post-install:${post_install}" \
-		--script "post-upgrade:${post_install}" \
+		--script "pre-install:${variant_pre_install}" \
+		--script "pre-upgrade:${variant_pre_install}" \
+		--script "post-install:${variant_post_install}" \
+		--script "post-upgrade:${variant_post_install}" \
+		--script "pre-deinstall:${pre_deinstall}" \
+		--script "post-deinstall:${post_deinstall}" \
 		--files "$pkg_root" \
 		--sign-key "$sign_key" \
 		--output "$out_file"
 	cp -f "$out_file" "$out_dir/${pkg_name}.apk"
 }
 
-lite_depends="attendedsysupgrade-common irqbalance iwinfo kmod-ifb kmod-sched-act-police kmod-sched-cake kmod-tun luci-app-attendedsysupgrade luci-app-mwan3 luci-app-nlbwmon luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base luci-i18n-mwan3-pt-br luci-i18n-nlbwmon-pt-br luci-i18n-sqm-pt-br luci-i18n-uhttpd-pt-br luci-i18n-upnp-pt-br miniupnpd-nftables nlbwmon owut rpcd tc-full"
-full_depends="attendedsysupgrade-common irqbalance iwinfo jool-tools-netfilter kmod-ifb kmod-jool-netfilter kmod-sched-act-police kmod-sched-cake kmod-tun luci-app-attendedsysupgrade luci-app-mwan3 luci-app-nlbwmon luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base luci-i18n-mwan3-pt-br luci-i18n-nlbwmon-pt-br luci-i18n-sqm-pt-br luci-i18n-uhttpd-pt-br luci-i18n-upnp-pt-br miniupnpd-nftables nlbwmon owut rpcd tc-full zerotier"
+lite_depends="attendedsysupgrade-common ca-bundle curl irqbalance iwinfo kmod-ifb kmod-sched-act-police kmod-sched-cake kmod-tun luci-app-attendedsysupgrade luci-app-mwan3 luci-app-nlbwmon luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base miniupnpd-nftables nlbwmon owut rpcd tc-full"
+full_depends="attendedsysupgrade-common ca-bundle curl irqbalance iwinfo jool-tools-netfilter kmod-ifb kmod-jool-netfilter kmod-sched-act-police kmod-sched-cake kmod-tun luci-app-attendedsysupgrade luci-app-mwan3 luci-app-nlbwmon luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base miniupnpd-nftables nlbwmon owut rpcd tc-full zerotier"
+ap_depends="attendedsysupgrade-common iwinfo luci-app-attendedsysupgrade luci-app-package-manager luci-app-uhttpd luci-base luci-i18n-uhttpd-pt-br owut rpcd"
 
 build_variant "${PKG_BASE_NAME}" "$lite_depends" "ARK Router Lite dashboard for OpenWrt with per-device traffic and complete guest upload/download limiting. Heavy modules remain optional from the panel."
 build_variant "${PKG_BASE_NAME}-full" "$full_depends" "ARK Router Full dashboard for OpenWrt with traffic, guest limiting, SQM/CAKE, Multi-WAN, UPnP, uHTTPd, ZeroTier and VPN tunnel support."
+build_variant "${PKG_BASE_NAME}-ap" "$ap_depends" "ARK Router AP Satellite dashboard for OpenWrt (16 MB Flash, lean L2/Wi-Fi profile without edge-router dependencies)."
 
 cp -f "$out_dir/${PKG_BASE_NAME}-${pkg_version}.apk" "$out_dir/${PKG_BASE_NAME}-lite-${pkg_version}.apk"
 cp -f "$out_dir/${PKG_BASE_NAME}.apk" "$out_dir/${PKG_BASE_NAME}-lite.apk"

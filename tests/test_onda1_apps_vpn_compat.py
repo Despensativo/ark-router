@@ -706,20 +706,20 @@ class TestOnda1AmneziaWGAndVPN(unittest.TestCase):
             "AllowedIPs = 0.0.0.0/0, ::/0\n"
             "PersistentKeepalive = 25\n"
         )
+        # 1. SEC-10: AWG conf WITHOUT /usr/bin/awg MUST fail with exit 2 (no silent downgrade)
         r1 = self.sb.run_control("wireguard-client-import", self._b64(conf_awg_v6))
-        self.assertEqual(r1.returncode, 0, r1.stderr)
-        self.assertEqual(self.sb.uci_get("network.wgclient.proto"), "wireguard")
-        self.assertEqual(self.sb.uci_get("network.wgclient.awg_h1"), "3500000000")
-        self.assertEqual(self.sb.uci_get("network.wgclient.awg_h2"), "1000-2000")
-        self.assertEqual(self.sb.uci_get("network.@wireguard_wgclient[0].endpoint_host"), "2001:db8::1")
-        self.assertEqual(self.sb.uci_get("network.@wireguard_wgclient[0].endpoint_port"), "51820")
+        self.assertEqual(r1.returncode, 2, f"Expected exit 2 without /usr/bin/awg, got {r1.returncode}: {r1.stderr}")
+        self.assertIn(self.sb.uci_get("network.wgclient.proto"), ("", None))
 
         # 2. Same AWG conf WITH executable ${ARK_ROOT}/usr/bin/awg -> proto MUST be 'amneziawg'
         _make_exec(self.root / "usr/bin/awg", "#!/bin/sh\nexit 0\n")
         r2 = self.sb.run_control("wireguard-client-import", self._b64(conf_awg_v6))
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertEqual(self.sb.uci_get("network.wgclient.proto"), "amneziawg")
+        self.assertEqual(self.sb.uci_get("network.wgclient.awg_h1"), "3500000000")
+        self.assertEqual(self.sb.uci_get("network.wgclient.awg_h2"), "1000-2000")
         self.assertEqual(self.sb.uci_get("network.@amneziawg_wgclient[0].endpoint_host"), "2001:db8::1")
+        self.assertEqual(self.sb.uci_get("network.@amneziawg_wgclient[0].endpoint_port"), "51820")
 
         # 3. Invalid inputs (bad Base64 key, glob '*', bad CIDR, bad IPv6 endpoint, bad port) MUST fail
         #    and MUST NOT wipe out existing valid network.wgclient config!

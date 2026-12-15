@@ -2,11 +2,11 @@
 const speedifyMethods = {
 	prepareSpeedifyWans: function(){
 		ui.showModal(_t('Preparar WANs para Speedify'),[
-			E('p',{},[_t('Essa ação cria backup, ajusta métricas de WAN1/WAN2 e garante que as duas interfaces estejam na zona de firewall WAN. Se WAN2 ainda não existir e o roteador tiver portas LAN suficientes, a LAN1 será convertida em WAN2 DHCP automaticamente.')]),
+			E('p',{},[_t('Essa ação cria backup, ajusta métricas das WANs já configuradas (WAN1/WAN2/WAN3/WAN4) e garante que elas estejam na zona de firewall WAN. Interfaces WAN adicionais devem ser configuradas previamente no painel de rede.')]),
 			E('p',{class:'ex-muted'},[_t('Métrica é prioridade de rota: número menor vence. WAN1 fica 10 e WAN2 fica 20, então a WAN1 continua preferida pelo OpenWrt enquanto a WAN2 fica pronta para failover/Speedify.')]),
 			E('p',{class:'alert-message warning'},[_t('A rede pode pausar por alguns segundos. Isso não instala nem conecta o Speedify.')]),
 			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
-				return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-prepare']).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao preparar WANs'));ui.hideModal();reloadSoon(_t('WANs preparadas para Speedify. Recarregando…'),1800,false,true);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]),'danger');});
+				return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-prepare']).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao preparar WANs'));try{sessionStorage.removeItem('ark_caps');}catch(e){}ui.hideModal();reloadSoon(_t('WANs preparadas para Speedify. Recarregando…'),1800,false,true);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});
 			},this)},[_t('Preparar WANs')])])
 		]);
 	},
@@ -21,33 +21,34 @@ const speedifyMethods = {
 			E('p',{},[warnings[mode]||'']),
 			E('p',{class:'alert-message warning'},[_t('O Speedify exige licença Speedify Router. O modo interno usa o instalador oficial; externo/RAM dependem de armazenamento adequado.')]),
 			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
-				return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-install-mode',mode]).then(L.bind(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao iniciar'));ui.hideModal();ui.addNotification(null,E('p',{},[_t('Processo Speedify iniciado.')]));this.pollFeatureInstall('speedify',0);},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]),'danger');});
+				return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-install-mode',mode]).then(L.bind(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao iniciar'));ui.hideModal();ui.addNotification(null,E('p',{},[_t('Processo Speedify iniciado.')]));this.pollFeatureInstall('speedify',0);},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});
 			},this)},[_t('Confirmar')])])
 		]);
 	},
 	saveSpeedifyConfig: function(){
-		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-save-config']).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao salvar configurações'));ui.addNotification(null,E('p',{},[_t('Configurações Speedify salvas quando disponíveis.')]));}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]),'danger');});
+		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-save-config']).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar configurações'));ui.addNotification(null,E('p',{},[_t('Configurações Speedify salvas quando disponíveis.')]));}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});
 	},
 	pairSpeedify: function(){
 		ui.showModal(_t('Parear Speedify Router'),[
 			E('p',{},[_t('Gerando código de ativação no roteador…')])
 		]);
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-pairing']).then(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao gerar pareamento'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao gerar pareamento'));
 			let data={}; try{ data=JSON.parse(r.stdout||'{}'); }catch(e){}
-			const url=data.activationUrl||'', code=data.activationCode||'';
+			const rawUrl=String(data.activationUrl||'').trim(), code=String(data.activationCode||'');
+			const safeUrl=/^https:\/\/[^\s]+$/i.test(rawUrl)?rawUrl:'';
 			ui.showModal(_t('Parear Speedify Router'),[
 				E('p',{},[_t('Abra o link abaixo em qualquer navegador, faça login na sua conta Speedify e conclua a ativação. O token fica salvo localmente no roteador.')]),
 				code?E('div',{class:'ex-row'},[E('span',{},[_t('Código')]),E('strong',{},[code])]):'',
-				E('p',{},[E('a',{class:'ex-text-link',href:url,target:'_blank',rel:'noopener noreferrer'},[url||_t('Link indisponível')])]),
+				E('p',{},[safeUrl?E('a',{class:'ex-text-link',href:safeUrl,target:'_blank',rel:'noopener noreferrer'},[safeUrl]):E('span',{class:'ex-muted'},[_t('Link indisponível')])]),
 				E('p',{class:'alert-message warning'},[_t('Não coloque senha aqui. O login acontece no portal da Speedify; o ARK Router só recebe o resultado do pareamento.')]),
-				E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Fechar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':function(){window.open(url,'_blank','noopener');}},[_t('Abrir link')])])
+				E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Fechar')]),safeUrl?' ':'',safeUrl?E('button',{class:'btn cbi-button cbi-button-positive','click':function(){window.open(safeUrl,'_blank','noopener,noreferrer');}},[_t('Abrir link')]):''])
 			]);
 		}).catch(function(e){ui.showModal(_t('Parear Speedify Router'),[E('p',{class:'alert-message warning'},[e.message]),E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Fechar')])])]);});
 	},
 	checkSpeedifyUser: function(){
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-user']).then(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao verificar login'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao verificar login'));
 			let data={}; try{ data=JSON.parse(r.stdout||'{}'); }catch(e){}
 			ui.showModal(_t('Conta Speedify'),[
 				E('div',{class:'ex-grid ex-grid-2 ex-qos-grid'},[
@@ -65,13 +66,53 @@ const speedifyMethods = {
 		const desired=input.checked?'1':'0';
 		input.disabled=true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-autostart',desired]).then(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao alterar auto recuperação'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao alterar auto recuperação'));
+			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 			ui.addNotification(null,E('p',{},[desired==='1'?_t('Auto recuperação ativada. Se o BONDING REAL estiver ligado, ele voltará após o próximo reboot.'):_t('Auto recuperação desativada; o Speedify não iniciará no próximo reboot.')]));
 			input.disabled=false;
 		}).catch(function(e){
 			input.checked=!input.checked;
 			ui.addNotification(null,E('p',{},[e.message]),'danger');
 		}).finally(function(){input.disabled=false;});
+	},
+	pollSpeedifyPower: function(input, attempt){
+		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-power-status']).then(L.bind(function(r){
+			let st={};
+			try { st=JSON.parse((r&&r.stdout)||'{}'); } catch(e) {}
+			const state=String(st.state||'');
+			if(state==='connected'){
+				try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
+				ui.addNotification(null,E('p',{},[_t('BONDING REAL conectado com sucesso. Recarregando painel…')]));
+				window.setTimeout(function(){ window.location.reload(); }, 1200);
+				return;
+			}
+			if(state==='awaiting_login'){
+				try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
+				ui.addNotification(null,E('p',{},[st.message?_t(st.message):_t('Daemon Speedify iniciado, mas aguardando pareamento/login na conta Speedify.')]),'warning');
+				window.setTimeout(function(){ window.location.reload(); }, 1500);
+				return;
+			}
+			if(state==='error'){
+				try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
+				if(input){ input.checked=false; input.disabled=false; }
+				ui.addNotification(null,E('p',{},[st.message?_t(st.message):_t('Falha ao conectar o Speedify. WAN normal restaurada.')]),'danger');
+				return;
+			}
+			if(attempt>=35){
+				try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
+				if(input){ input.disabled=false; }
+				ui.addNotification(null,E('p',{},[_t('A ativação do Speedify ainda está em andamento. Atualize o painel em instantes para confirmar o estado.')]),'warning');
+				return;
+			}
+			window.setTimeout(L.bind(this.pollSpeedifyPower,this,input,attempt+1),2000);
+		},this)).catch(L.bind(function(e){
+			if(attempt<35){
+				window.setTimeout(L.bind(this.pollSpeedifyPower,this,input,attempt+1),2000);
+				return;
+			}
+			if(input){ input.disabled=false; }
+			ui.addNotification(null,E('p',{},[(e&&e.message)||_t('Não foi possível verificar o estado do Speedify.')]),'warning');
+		},this));
 	},
 	toggleSpeedifyPower: function(input){
 		if (isSatelliteOrAp(this.currentData)) {
@@ -107,10 +148,10 @@ const speedifyMethods = {
 					E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
 						input.disabled=true;
 						return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-prepare']).then(L.bind(function(r){
-							if(r.code)throw new Error(r.stderr||_t('Falha ao preparar WANs'));
+							if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao preparar WANs'));
 							return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-install-mode',rec]);
 						},this)).then(L.bind(function(r){
-							if(r.code)throw new Error(r.stderr||_t('Falha ao iniciar instalação do Speedify'));
+							if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao iniciar instalação do Speedify'));
 							ui.hideModal();
 							ui.addNotification(null,E('p',{},[_t('Instalação do BONDING REAL iniciada. Ao terminar, o painel tentará atualizar o estado.')]));
 							this.pollFeatureInstall('speedify',0);
@@ -124,14 +165,19 @@ const speedifyMethods = {
 			return;
 		}
 		input.disabled=true;
-		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-power',desired]).then(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao alterar Speedify'));
+		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-power',desired]).then(L.bind(function(r){
+			if(r&&r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao alterar Speedify'));
 			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
-			ui.addNotification(null,E('p',{},[desired==='1'?_t('BONDING REAL ativado. Recarregando painel…'):_t('BONDING REAL desligado; rotas restauradas e daemon encerrado. Recarregando painel…')]));
-			window.setTimeout(function(){
-				window.location.reload();
-			}, 1400);
-		}).catch(function(e){
+			if(desired==='1'){
+				ui.addNotification(null,E('p',{},[_t('Iniciando BONDING REAL em segundo plano… Aguardando confirmação do túnel.')]),'info');
+				this.pollSpeedifyPower(input,0);
+			} else {
+				ui.addNotification(null,E('p',{},[_t('BONDING REAL desligado; rotas restauradas e daemon encerrado. Recarregando painel…')]));
+				window.setTimeout(function(){
+					window.location.reload();
+				}, 1400);
+			}
+		},this)).catch(function(e){
 			input.checked=!input.checked;
 			ui.addNotification(null,E('p',{},[e.message]),'danger');
 			input.disabled=false;
@@ -142,7 +188,7 @@ const speedifyMethods = {
 			E('p',{},[label]),
 			E('p',{class:'alert-message warning'},[_t('Essa ação chama o Speedify CLI local. É necessário que o Speedify esteja instalado e ativado/licenciado.')]),
 			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
-				return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify',action]).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha no Speedify'));ui.hideModal();ui.addNotification(null,E('p',{},[_t('Comando enviado ao Speedify.')]));window.setTimeout(function(){window.location.reload();},1400);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]),'danger');});
+				return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify',action]).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha no Speedify'));try{sessionStorage.removeItem('ark_caps');}catch(e){}ui.hideModal();ui.addNotification(null,E('p',{},[_t('Comando enviado ao Speedify.')]));window.setTimeout(function(){window.location.reload();},1400);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});
 			},this)},[_t('Executar')])])
 		]);
 	},
@@ -150,7 +196,8 @@ const speedifyMethods = {
 		const desired=!!input.checked;input.disabled=true;
 		if(row) row.classList.toggle('is-active', desired);
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-bypass-service',title,desired?'on':'off']).then(L.bind(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao alterar o Bypass'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao alterar o Bypass'));
+			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 			return this.fetchCapabilities(true).then(L.bind(function(c){
 				this.capabilities=c;
 				const data=(c.features&&c.features.speedify_bypass)||{}, item=(data.services||[]).find(function(s){return String(s.title||'')===title;}), actual=item?!!item.enabled:desired;
@@ -168,7 +215,8 @@ const speedifyMethods = {
 			stateEl.style.color=desired?'#f59e0b':'';
 		}
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-bypass-master',desired?'on':'off']).then(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao alterar Bypass geral'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao alterar Bypass geral'));
+			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 			ui.addNotification(null,E('p',{},[desired?_t('Bypass geral ligado.'):_t('Bypass geral desligado.')]));
 		}).catch(function(e){
 			input.checked=!desired;
@@ -180,10 +228,10 @@ const speedifyMethods = {
 		}).finally(function(){input.disabled=false;});
 	},
 	saveSpeedifyAdapterPriority: function(id, value){
-		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-adapter-priority',id,value]).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao salvar prioridade'));ui.addNotification(null,E('p',{},[_t('Prioridade de %s salva: %s').replace('%s', id).replace('%s', value)]));}).catch(function(e){ui.addNotification(null,E('p',{},[e.message]),'danger');});
+		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-adapter-priority',id,value]).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar prioridade'));try{sessionStorage.removeItem('ark_caps');}catch(e){}ui.addNotification(null,E('p',{},[_t('Prioridade de %s salva: %s').replace('%s', id).replace('%s', value)]));}).catch(function(e){ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});
 	},
 	saveSpeedifyAdapterRate: function(id, down, up){
-		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-adapter-rate',id,down||'unlimited',up||'unlimited']).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao salvar limites'));ui.addNotification(null,E('p',{},[_t('Limites de %s salvos.').replace('%s', id)]));}).catch(function(e){ui.addNotification(null,E('p',{},[e.message]),'danger');});
+		return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-adapter-rate',id,down||'unlimited',up||'unlimited']).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar limites'));try{sessionStorage.removeItem('ark_caps');}catch(e){}ui.addNotification(null,E('p',{},[_t('Limites de %s salvos.').replace('%s', id)]));}).catch(function(e){ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});
 	},
 	uninstallSpeedify: function(){
 		var remaining = 5;
@@ -198,18 +246,16 @@ const speedifyMethods = {
 					E('div', { class: 'spinning', style: 'margin: 16px auto; text-align: center;' }, [_t('Aguarde…')])
 				]);
 				return fs.exec('/usr/sbin/equipe-dashboard-control', ['speedify-uninstall']).then(function(r){
-					if(r && r.code) throw new Error(r.stderr || _t('Falha ao desinstalar Speedify'));
+					if(r && r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao desinstalar Speedify'));
+					try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 					ui.addNotification(null, E('p', {}, [_t('Speedify desinstalado com sucesso. Memória e espaço em disco liberados. Recarregando painel…')]));
 					window.setTimeout(function(){
 						window.location.reload();
 					}, 1600);
 				}).catch(function(e){
 					var msg = (e && e.message) ? e.message : String(e || '');
-					if (msg.indexOf('XHR') !== -1 || msg.indexOf('NetworkError') !== -1 || msg.indexOf('Failed to fetch') !== -1) {
-						ui.addNotification(null, E('p', {}, [_t('Speedify desinstalado com sucesso. Recarregando painel…')]));
-						window.setTimeout(function(){
-							window.location.reload();
-						}, 1600);
+					try { sessionStorage.removeItem('ark_caps'); } catch(err) {}
+					if (reloadAfterExpectedDisconnect(e, _t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'), 4200)) {
 						return;
 					}
 					ui.hideModal();
@@ -431,7 +477,9 @@ const speedifyMethods = {
 									E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',
 									E('button',{class:'btn cbi-button cbi-button-negative','click':L.bind(function(){
 										ui.hideModal();
-										return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-power','0']).then(L.bind(function(){
+										return fs.exec('/usr/sbin/equipe-dashboard-control',['speedify-power','0']).then(L.bind(function(r){
+											if(r&&r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao encerrar daemon do Speedify'));
+											try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 											ui.addNotification(null,E('p',{},[_t('Processo do Speedify encerrado e memória liberada. Recarregando…')]));
 											window.setTimeout(function(){ window.location.reload(); }, 1200);
 										},this)).catch(function(e){

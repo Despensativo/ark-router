@@ -2,16 +2,46 @@
 var _t = (typeof _t === 'function') ? _t : function(s) { return typeof translateText === 'function' ? translateText(s) : s; };
 const lifecycleMethods = {
 	board: {}, countries: [], capabilities: {features:{}}, previous: {}, trafficPrevious: {}, trafficAt: 0, currentData: null, recommendedChannels: null, speedResults: {}, refreshTimer: null, clockTimer: null, dashboardRoot: null, deviceSortKey: 'total', deviceSortDir: 'desc', starlinkTelemetryTimer: null, starlinkTelemetryStopTimer: null, starlinkTelemetryActive: false, starlinkTelemetryWan: null, starlinkWanOrder: [], starlinkResults: {},
-	_resolveEffectiveLang: function(capLang) {
-		let docLang = '';
-		if (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang) {
-			const rawDoc = String(document.documentElement.lang).trim().toLowerCase().replace(/_/g, '-');
-			if (rawDoc.indexOf('en') === 0) docLang = 'en';
-			else if (rawDoc.indexOf('es') === 0) docLang = 'es';
-			else if (rawDoc.indexOf('pt') === 0) docLang = 'pt-br';
+	_mapLangToken: function(raw) {
+		const token = String(raw || '').trim().toLowerCase().replace(/_/g, '-');
+		if (!token || token === 'auto') return '';
+		if (token.indexOf('en') === 0) return 'en';
+		if (token.indexOf('es') === 0) return 'es';
+		if (token.indexOf('pt') === 0) return 'pt-br';
+		return '';
+	},
+	_resolveBrowserLang: function() {
+		if (typeof navigator === 'undefined') return '';
+		const list = (Array.isArray(navigator.languages) && navigator.languages.length)
+			? navigator.languages
+			: (navigator.language ? [navigator.language] : []);
+		for (let i = 0; i < list.length; i++) {
+			const mapped = this._mapLangToken(list[i]);
+			if (mapped) return mapped;
+			const raw = String(list[i] || '').trim().toLowerCase();
+			if (raw && raw !== 'auto') return 'en';
 		}
-		const baseLang = capLang || 'pt-br';
-		return (docLang && docLang !== baseLang) ? docLang : baseLang;
+		return '';
+	},
+	_resolveEffectiveLang: function(capLang, capObj) {
+		const rawDoc = (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang)
+			? document.documentElement.lang : '';
+		const docLang = this._mapLangToken(rawDoc);
+		let storedLang = '';
+		try {
+			if (typeof localStorage !== 'undefined') storedLang = this._mapLangToken(localStorage.getItem('ark_lang'));
+		} catch (e) {}
+		const mappedCap = this._mapLangToken(capLang);
+		const hasExplicitMeta = !!(capObj && (typeof capObj.language_explicit === 'boolean' || typeof capObj.language_mode === 'string'));
+		const isBackendAuto = hasExplicitMeta
+			? (capObj.language_explicit === false || String(capObj.language_mode || '').toLowerCase() === 'auto')
+			: !mappedCap;
+		if (docLang) return docLang;
+		if (storedLang) return storedLang;
+		if (!isBackendAuto && mappedCap) return mappedCap;
+		const browserLang = this._resolveBrowserLang();
+		if (browserLang) return browserLang;
+		return mappedCap || 'pt-br';
 	},
 	fetchCapabilities: function(forceRefresh){
 		const self = this;
@@ -27,7 +57,10 @@ const lifecycleMethods = {
 		if (typeof window !== 'undefined' && window._arkCapabilities && window._arkCapabilities.features) {
 			const memVer = (window._arkCapabilities.update && window._arkCapabilities.update.current) || '';
 			if (!expectedVer || !memVer || memVer === expectedVer) {
-				const memLang = self._resolveEffectiveLang(window._arkCapabilities.language);
+				const memLang = self._resolveEffectiveLang(window._arkCapabilities.language, window._arkCapabilities);
+				if (typeof document !== 'undefined' && document.documentElement && (!document.documentElement.lang || String(document.documentElement.lang).trim().toLowerCase() === 'auto')) {
+					document.documentElement.lang = memLang;
+				}
 				if (memLang !== window._arkCapabilities.language) window._arkCapabilities.language = memLang;
 				dashboardLanguage = memLang;
 				window.dashboardLanguage = memLang;
@@ -45,7 +78,10 @@ const lifecycleMethods = {
 				if (expectedVer && cachedVer && cachedVer !== expectedVer) {
 					sessionStorage.removeItem('ark_caps');
 				} else if (cached && cached.features && Object.keys(cached.features).length > 0) {
-					const lang = self._resolveEffectiveLang(cached.language);
+					const lang = self._resolveEffectiveLang(cached.language, cached);
+					if (typeof document !== 'undefined' && document.documentElement && (!document.documentElement.lang || String(document.documentElement.lang).trim().toLowerCase() === 'auto')) {
+						document.documentElement.lang = lang;
+					}
 					if (lang !== cached.language) cached.language = lang;
 					if (typeof window !== 'undefined') window._arkCapabilities = cached;
 					dashboardLanguage = lang;
@@ -57,7 +93,10 @@ const lifecycleMethods = {
 							const currentEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
 							if (r && !r.code && c && c.features && Object.keys(c.features).length > 0 && currentEpoch === cacheEpoch && (self._capabilityGeneration || 0) === requestGeneration && !Object.keys(self._featureMutationPending || {}).length) {
 								const prevLang = (typeof dashboardLanguage !== 'undefined' && dashboardLanguage) || lang;
-								const nextLang = c.language || 'pt-br';
+								const nextLang = self._resolveEffectiveLang(c.language, c);
+								if (c.language_mode === 'auto' || c.language_explicit === false) {
+									if (nextLang !== c.language) c.language = nextLang;
+								}
 								sessionStorage.setItem('ark_caps', JSON.stringify(c));
 								if (typeof window !== 'undefined') window._arkCapabilities = c;
 								self.capabilities = c;
@@ -75,6 +114,9 @@ const lifecycleMethods = {
 								if (nextLang !== prevLang) {
 									dashboardLanguage = nextLang;
 									if (typeof window !== 'undefined') window.dashboardLanguage = nextLang;
+									if (typeof document !== 'undefined' && document.documentElement && (!document.documentElement.lang || String(document.documentElement.lang).trim().toLowerCase() === 'auto')) {
+										document.documentElement.lang = nextLang;
+									}
 									if (typeof loadDashboardLanguage === 'function') {
 										loadDashboardLanguage(nextLang).then(applyRefreshed);
 										return;
@@ -91,7 +133,7 @@ const lifecycleMethods = {
 				}
 			} catch(e) {}
 		}
-		return safe(fs.exec('/usr/sbin/equipe-dashboard-control',['features']),null, 15000).then(function(r){
+		return safe(fs.exec('/usr/sbin/equipe-dashboard-control', forceRefresh ? ['features', 'force'] : ['features']), null, 15000).then(function(r){
 			try{
 				if (forceRefresh && (self._capabilityGeneration || 0) !== requestGeneration) throw new Error(_t('Leitura de recursos substituída por uma mais recente'));
 				const c=JSON.parse((r&&!r.code&&r.stdout)||'{}');
@@ -100,7 +142,13 @@ const lifecycleMethods = {
 						window._arkCapabilities=c;
 						try { sessionStorage.setItem('ark_caps', JSON.stringify(c)); } catch(e){}
 					}
-					const lang = c.language || 'pt-br';
+					const lang = self._resolveEffectiveLang(c.language, c);
+					if ((c.language_mode === 'auto' || c.language_explicit === false) && lang !== c.language) {
+						c.language = lang;
+					}
+					if (typeof document !== 'undefined' && document.documentElement && (!document.documentElement.lang || String(document.documentElement.lang).trim().toLowerCase() === 'auto')) {
+						document.documentElement.lang = lang;
+					}
 					dashboardLanguage = lang;
 					if (typeof window !== 'undefined') window.dashboardLanguage = lang;
 					if (typeof loadDashboardLanguage === 'function') {
@@ -109,7 +157,7 @@ const lifecycleMethods = {
 					return c;
 				}
 				if(typeof window!=='undefined' && window._arkCapabilities && window._arkCapabilities.features){
-					const lang = window._arkCapabilities.language || 'pt-br';
+					const lang = self._resolveEffectiveLang(window._arkCapabilities.language, window._arkCapabilities);
 					dashboardLanguage = lang;
 					if (typeof window !== 'undefined') window.dashboardLanguage = lang;
 					if (typeof loadDashboardLanguage === 'function') {
@@ -122,7 +170,7 @@ const lifecycleMethods = {
 			}catch(e){
 				if (forceRefresh) throw e;
 				if(typeof window!=='undefined' && window._arkCapabilities && window._arkCapabilities.features){
-					const fbLang = window._arkCapabilities.language || 'pt-br';
+					const fbLang = self._resolveEffectiveLang(window._arkCapabilities.language, window._arkCapabilities);
 					dashboardLanguage = fbLang;
 					window.dashboardLanguage = fbLang;
 					if (typeof loadDashboardLanguage === 'function') {
@@ -130,7 +178,14 @@ const lifecycleMethods = {
 					}
 					return window._arkCapabilities;
 				}
-				return {language:'pt-br',package_manager:'none',features:{}};
+				const defaultLang = self._resolveEffectiveLang('', null);
+				dashboardLanguage = defaultLang;
+				if (typeof window !== 'undefined') window.dashboardLanguage = defaultLang;
+				const fallbackCaps = {language:defaultLang,package_manager:'none',features:{}};
+				if (typeof loadDashboardLanguage === 'function') {
+					return loadDashboardLanguage(defaultLang).then(function() { return fallbackCaps; });
+				}
+				return fallbackCaps;
 			}
 		});
 	},
@@ -158,7 +213,8 @@ const lifecycleMethods = {
 		document.documentElement.style.setProperty('--ex-primary',primary);
 		document.documentElement.style.setProperty('--ex-secondary',secondary);
 		document.documentElement.setAttribute('data-ex-appearance',mode);
-		document.documentElement.setAttribute('data-ex-profile','standard');
+		const opProfile=(this.capabilities&&this.capabilities.operation_profile)||'standard';
+		document.documentElement.setAttribute('data-ex-profile',/^(standard|gamer)$/.test(opProfile)?opProfile:'standard');
 	},
 	triggerImmediateRefresh: function(message, type, hideModal, silentFailure) {
 		if (hideModal !== false) {
@@ -175,7 +231,7 @@ const lifecycleMethods = {
 			return this.fetchData(false, false).then(function(data) { return { caps: caps, data: data }; });
 		}, this)).then(L.bind(function(res) {
 			const curEpoch = (typeof window !== 'undefined' && window._arkTxState) ? window._arkTxState.epoch : 0;
-			if (curEpoch !== reqEpoch) return true;
+			if (curEpoch !== reqEpoch) return false;
 			const caps = res.caps, data = res.data;
 			this.capabilities = caps;
 			if (typeof window !== 'undefined') window._arkCapabilities = caps;
@@ -211,15 +267,19 @@ const lifecycleMethods = {
 		}
 		modalElements.push(E('div', {class: 'right', style: 'margin-top: 16px;'}, [
 			E('button', {class: 'btn cbi-button cbi-button-neutral', 'click': closeModal}, [_t('Cancelar')]), ' ',
-			E('button', {class: 'btn cbi-button ' + (isGamer ? 'cbi-button-negative' : 'cbi-button-positive'), 'click': L.bind(function(){
+			E('button', {class: 'btn cbi-button ' + (isGamer ? 'cbi-button-negative' : 'cbi-button-positive'), 'click': L.bind(function(ev){
+				const confirmBtn = ev && ev.currentTarget;
+				if (confirmBtn && confirmBtn.disabled) return;
+				const origLabel = confirmBtn ? confirmBtn.textContent : '';
+				if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = _t('Aplicando…'); }
 				const shouldTurnOnSqm = isGamer && !qosActive && autoEnableSqm.checked;
 				return fs.exec('/usr/sbin/equipe-dashboard-control', ['profile', targetMode]).then(L.bind(function(res){
 					res = res || {};
-					if(res.code) throw new Error(_t(res.stderr || 'Falha ao alterar perfil operacional'));
+					if(res.code) throw new Error(res.stderr?_t(res.stderr):_t('Falha ao alterar perfil operacional'));
 					if (!shouldTurnOnSqm) return res;
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['sqm-toggle', '1']).then(function(res2){
 						res2 = res2 || {};
-						if(res2.code) throw new Error(_t(res2.stderr || 'Falha ao ativar SQM / CAKE'));
+						if(res2.code) throw new Error(res2.stderr?_t(res2.stderr):_t('Falha ao ativar SQM / CAKE'));
 						return res2;
 					});
 				}, this)).then(L.bind(function(){
@@ -227,6 +287,7 @@ const lifecycleMethods = {
 					const msg = isGamer ? (shouldTurnOnSqm ? _t('Modo Gamer e SQM / CAKE ativados com sucesso!') : _t('Modo Gamer ativado com sucesso!')) : _t('Modo Padrão restaurado.');
 					this.triggerImmediateRefresh(msg, 'info');
 				}, this)).catch(function(e){
+					if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = origLabel; }
 					ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 				});
 			}, this)}, [isGamer ? _t('Confirmar e Ativar Gamer') : _t('Confirmar')])
@@ -266,6 +327,9 @@ const lifecycleMethods = {
 	_stopLifecycleTimers: function() {
 		if (this.refreshTimer) { window.clearTimeout(this.refreshTimer); this.refreshTimer = null; }
 		if (this.clockTimer) { window.clearInterval(this.clockTimer); this.clockTimer = null; }
+		if (this._netwatchLiveTimer) { window.clearInterval(this._netwatchLiveTimer); this._netwatchLiveTimer = null; }
+		if (this.starlinkTelemetryTimer) { window.clearInterval(this.starlinkTelemetryTimer); this.starlinkTelemetryTimer = null; }
+		if (this.starlinkTelemetryStopTimer) { window.clearTimeout(this.starlinkTelemetryStopTimer); this.starlinkTelemetryStopTimer = null; }
 		if (this._lifecycleAbort) {
 			try { this._lifecycleAbort.abort(); } catch(e) {}
 			this._lifecycleAbort = null;
@@ -283,9 +347,11 @@ const lifecycleMethods = {
 		const needStations = forceFull || devicesOpen || !this._lastStationsSyncAt || ((nowMs - this._lastStationsSyncAt) >= 15000);
 		const needSurvey = !isInitial && !this.isEconomicHardware(this.currentData) && (forceFull || wifiVisible || !this._lastSurveySyncAt || ((nowMs - this._lastSurveySyncAt) >= 30000));
 		const skipIdlePing = !!fastPollOnly && (this._getIdleMs() >= 900000);
+		const curNetVals = values((this.currentData || {}).networkConfig);
 		const isApMode = (this.capabilities && (this.capabilities.network_mode === 'ap' || this.capabilities.network_mode === 'hub')) ||
 			(typeof window !== 'undefined' && window._arkCapabilities && (window._arkCapabilities.network_mode === 'ap' || window._arkCapabilities.network_mode === 'hub')) ||
-			(this.currentData && this.currentData.networkConfig && this.currentData.networkConfig.lan && this.currentData.networkConfig.lan.proto === 'dhcp');
+			isSatelliteOrAp(this.currentData) ||
+			(curNetVals && curNetVals.lan && curNetVals.lan.proto === 'dhcp');
 		const activeWansList = (this.currentData && (this.currentData.activeWans || getActiveWanList(this.currentData))) || null;
 		const activeWansCount = activeWansList ? activeWansList.length : 2;
 		const mwanPromise = (!isApMode && activeWansCount > 1)
@@ -377,10 +443,12 @@ const lifecycleMethods = {
 				wanPromises.push(safe(callDeviceStatus(physicalDev),{}).then(function(s){wanPhysicalDevicesMap[w.iface]=s;}));
 				if(!isInitial && !skipIdlePing && live.up && logicalDev){
 					const pingTarget = resolvePingTarget(pingCfg.target, pingCfg.customIp, live, cfg);
-					const isV6 = pingTarget && pingTarget.indexOf(':') !== -1;
-					const ip = (live['ipv4-address'] && live['ipv4-address'][0] && live['ipv4-address'][0].address) || '';
-					const bindTarget = isV6 ? logicalDev : (ip || logicalDev);
-					wanPromises.push(safe(fs.exec('/bin/ping',['-c','1','-W','2','-I',bindTarget,pingTarget]),{}).then(function(p){wanPingsMap[w.iface]=p;}));
+					if (pingTarget && !/^-/.test(String(pingTarget))) {
+						const isV6 = pingTarget.indexOf(':') !== -1;
+						const ip = (live['ipv4-address'] && live['ipv4-address'][0] && live['ipv4-address'][0].address) || '';
+						const bindTarget = isV6 ? logicalDev : (ip || logicalDev);
+						wanPromises.push(safe(fs.exec('/bin/ping',['-c','1','-W','2','-I',bindTarget,pingTarget]),{}).then(function(p){wanPingsMap[w.iface]=p;}));
+					}
 				} else if (skipIdlePing && self.currentData && self.currentData.wanPingsMap && self.currentData.wanPingsMap[w.iface]) {
 					wanPingsMap[w.iface] = self.currentData.wanPingsMap[w.iface];
 				}
@@ -390,6 +458,9 @@ const lifecycleMethods = {
 			const live2Info = canQueryIwInfo ? resolveBandLiveApIfname('2g', r[6], r[15]) : null;
 			const live5Info = canQueryIwInfo ? resolveBandLiveApIfname('5g', r[6], r[15]) : null;
 			const live6Info = canQueryIwInfo ? resolveBandLiveApIfname('6g', r[6], r[15]) : null;
+			if (!topology.survey6 && live6Info && live6Info.ifname) topology.survey6 = live6Info.ifname;
+			if (!topology.scan6 && topology.survey6) topology.scan6 = topology.survey6;
+			const survey6Dev = topology.survey6 || topology.scan6 || '';
 			return Promise.all([
 				Promise.all(wanPromises),
 				Promise.all(topology.mainIfnames.map(function(n){
@@ -407,7 +478,8 @@ const lifecycleMethods = {
 				Promise.all(lanPorts.map(function(port){ return safe(callDeviceStatus(port), {}); })),
 				(live2Info && live2Info.ifname) ? safe(callIwInfo(live2Info.ifname), {}) : Promise.resolve((!canQueryIwInfo && self.currentData && self.currentData.iwInfo2) || {}),
 				(live5Info && live5Info.ifname) ? safe(callIwInfo(live5Info.ifname), {}) : Promise.resolve((!canQueryIwInfo && self.currentData && self.currentData.iwInfo5) || {}),
-				(live6Info && live6Info.ifname) ? safe(callIwInfo(live6Info.ifname), {}) : Promise.resolve((!canQueryIwInfo && self.currentData && self.currentData.iwInfo6) || {})
+				(live6Info && live6Info.ifname) ? safe(callIwInfo(live6Info.ifname), {}) : Promise.resolve((!canQueryIwInfo && self.currentData && self.currentData.iwInfo6) || {}),
+				(survey6Dev && needSurvey) ? safe(callSurvey(survey6Dev), { results: [] }) : Promise.resolve((survey6Dev && self.currentData && self.currentData.survey6) || { results: [] })
 			]).then(function(x) {
 				const deviceStations = (function(){ try { return JSON.parse((r[24] && r[24].stdout) || '{}'); } catch(e){ return {}; } })();
 				const stationList = deviceStations.stations || [];
@@ -437,7 +509,7 @@ const lifecycleMethods = {
 				wanDevicesMap:wanDevicesMap, wanPhysicalDevicesMap:wanPhysicalDevicesMap, wanPingsMap:wanPingsMap,
 				activeWans: activeWans,
 				mwan:r[2], leases:r[3], mainAssoc:x[1], guestAssoc:x[2],
-				survey2:x[3], survey5:x[4], sqm:r[4], qos:r[5], wireless:r[6], mwanConfig:r[7], names:r[8], networkConfig:r[9], lanStatus:r[10], temperature:r[11], pingWan:wanPingsMap.wan||null, pingWan2:wanPingsMap.wan2||null,
+				survey2:x[3], survey5:x[4], survey6:x[9]||{results:[]}, sqm:r[4], qos:r[5], wireless:r[6], mwanConfig:r[7], names:r[8], networkConfig:r[9], lanStatus:r[10], temperature:r[11], pingWan:wanPingsMap.wan||null, pingWan2:wanPingsMap.wan2||null,
 				perfStatus: (function(){ try { return JSON.parse((r[12] && r[12].stdout) || '{}'); } catch(e){ return {}; } })(),
 				traffic:r[13], history:r[14], wirelessStatus:r[15], wifiTopology:topology, lanPorts:lanPorts, lanDevices:x[5]||[],
 				iwInfo2: x[6] || {}, iwInfo5: x[7] || {}, iwInfo6: x[8] || {},
@@ -445,7 +517,16 @@ const lifecycleMethods = {
 				hostHints: r[19] || {}, arpTable: r[20] || '',
 				hardwareInfo: hardwareInfo,
 				equipeDashboardConfig: equipeDashboardConfig,
-				deviceFingerprints: (function(){ try { return JSON.parse((r[23] && r[23].stdout) || '{}'); } catch(e){ return {}; } })(),
+				deviceFingerprints: (function(){
+					try {
+						const raw = JSON.parse((r[23] && r[23].stdout) || '{}');
+						const out = {};
+						if (raw && typeof raw === 'object') {
+							Object.keys(raw).forEach(function(k) { out[String(k).toUpperCase()] = raw[k]; });
+						}
+						return out;
+					} catch(e){ return {}; }
+				})(),
 				deviceStations: deviceStations,
 				apUplink: apUplink,
 				doctorStatus: (function(){ try { return (r[25] && r[25].trim()) ? JSON.parse(r[25]) : null; } catch(e){ return null; } })(),
@@ -470,13 +551,15 @@ const lifecycleMethods = {
 					const logicalDev=live.l3_device||live.device||cfg.device||w.iface;
 					if(live.up && logicalDev){
 						const pingTarget = resolvePingTarget(pingCfg.target, pingCfg.customIp, live, cfg);
-						const isV6 = pingTarget && pingTarget.indexOf(':') !== -1;
-						const ip = (live['ipv4-address'] && live['ipv4-address'][0] && live['ipv4-address'][0].address) || '';
-						const bindTarget = isV6 ? logicalDev : (ip || logicalDev);
-						bgPingPromises.push(safe(fs.exec('/bin/ping',['-c','1','-W','2','-I',bindTarget,pingTarget]),{}).then(function(p){
-							wanPingsMap[w.iface]=p;
-							if(self.currentData && self.currentData.wanPingsMap) self.currentData.wanPingsMap[w.iface]=p;
-						}));
+						if (pingTarget && !/^-/.test(String(pingTarget))) {
+							const isV6 = pingTarget.indexOf(':') !== -1;
+							const ip = (live['ipv4-address'] && live['ipv4-address'][0] && live['ipv4-address'][0].address) || '';
+							const bindTarget = isV6 ? logicalDev : (ip || logicalDev);
+							bgPingPromises.push(safe(fs.exec('/bin/ping',['-c','1','-W','2','-I',bindTarget,pingTarget]),{}).then(function(p){
+								wanPingsMap[w.iface]=p;
+								if(self.currentData && self.currentData.wanPingsMap) self.currentData.wanPingsMap[w.iface]=p;
+							}));
+						}
 					}
 				});
 				if (bgPingPromises.length > 0) {
@@ -774,7 +857,7 @@ const lifecycleMethods = {
 			const stats = dev.statistics || {};
 			text('ex-ap-uplink-rx-day', formatBytes(Number(stats.rx_bytes) || 0));
 			text('ex-ap-uplink-tx-day', formatBytes(Number(stats.tx_bytes) || 0));
-			const uptimeSec = (data.systemInfo && data.systemInfo.uptime) || 0;
+			const uptimeSec = (data.system && data.system.uptime) || 0;
 			text('ex-ap-uplink-uptime', formatUptime(uptimeSec));
 		}
 		const mwanRunning=Object.keys(mi).some(function(k){return !!mi[k].running;});
@@ -901,23 +984,26 @@ const lifecycleMethods = {
 		const mainWifiCount = (devStats.main_wifi_count != null && devStats.main_wifi_count > Object.keys(main).length) ? devStats.main_wifi_count : Object.keys(main).length;
 		const guestWifiCount = (devStats.guest_wifi_count != null && devStats.guest_wifi_count > Object.keys(guest).length) ? devStats.guest_wifi_count : Object.keys(guest).length;
 		const wiredDevCount = (devStats.total_wired_count != null) ? devStats.total_wired_count : 0;
-		const mainLanLeases = leases.filter(function(l){return lanPrefix&&String(l.ipaddr||'').indexOf(lanPrefix)===0;}).length;
-		const guestLanLeases = leases.filter(function(l){return guestPrefix&&String(l.ipaddr||'').indexOf(guestPrefix)===0;}).length;
+		const wiredList = Array.isArray(devStats.wired) ? devStats.wired : null;
+		const mainWiredOnline = wiredList ? wiredList.filter(function(d){ return d && !d.is_guest; }).length : wiredDevCount;
+		const guestWiredOnline = wiredList ? wiredList.filter(function(d){ return d && !!d.is_guest; }).length : 0;
+		const wiredCount = mainWiredOnline;
+		this._lastWifiClientsCount = mainWifiCount + guestWifiCount;
 
 		const wiredTag = function(n) { return n > 0 ? (' • ' + _t('%s no cabo').replace('%s', String(n))) : ''; };
 		if (isApOrSecondary) {
-			const totalLocal = mainWifiCount + wiredDevCount;
-			text('ex-main-clients', totalLocal > 0 ? totalLocal : mainWifiCount);
-			text('ex-main-wifi', (mainWifiCount === 1 ? _t('%s conectado no Wi-Fi') : _t('%s conectados no Wi-Fi')).replace('%s', String(mainWifiCount)) + wiredTag(wiredDevCount));
-			text('ex-guest-clients', guestWifiCount);
-			text('ex-guest-wifi', (guestWifiCount === 1 ? _t('%s conectado no Wi-Fi') : _t('%s conectados no Wi-Fi')).replace('%s', String(guestWifiCount)));
+			const totalLocal = mainWifiCount + wiredCount;
+			text('ex-main-clients', totalLocal);
+			text('ex-main-wifi', (mainWifiCount === 1 ? _t('%s conectado no Wi-Fi') : _t('%s conectados no Wi-Fi')).replace('%s', String(mainWifiCount)) + wiredTag(wiredCount));
+			text('ex-guest-clients', guestWifiCount + guestWiredOnline);
+			text('ex-guest-wifi', (guestWifiCount === 1 ? _t('%s conectado no Wi-Fi') : _t('%s conectados no Wi-Fi')).replace('%s', String(guestWifiCount)) + wiredTag(guestWiredOnline));
 		} else {
-			const totalMain = Math.max(mainLanLeases, mainWifiCount, mainWifiCount + wiredDevCount);
-			const totalGuest = Math.max(guestLanLeases, guestWifiCount);
+			const totalMain = mainWifiCount + wiredCount;
+			const totalGuest = guestWifiCount + guestWiredOnline;
 			text('ex-main-clients', totalMain);
-			text('ex-main-wifi', _t('%s no Wi-Fi').replace('%s', String(mainWifiCount)) + wiredTag(totalMain - mainWifiCount));
+			text('ex-main-wifi', _t('%s no Wi-Fi').replace('%s', String(mainWifiCount)) + wiredTag(wiredCount));
 			text('ex-guest-clients', totalGuest);
-			text('ex-guest-wifi', _t('%s no Wi-Fi').replace('%s', String(guestWifiCount)));
+			text('ex-guest-wifi', _t('%s no Wi-Fi').replace('%s', String(guestWifiCount)) + wiredTag(guestWiredOnline));
 		}
 		const hwInfo=data.hardwareInfo||{}, cpuInfo=hwInfo.cpu||{}, thermalSensors=hwInfo.thermal_sensors||[], storageInfo=hwInfo.storage||{};
 		const mem=data.system.memory||{}, perf=data.perfStatus||{}, root=(data.system.root&&Number(data.system.root.total)>0)?data.system.root:{total:perf.root_total_kb||0,used:perf.root_used_kb||0,free:perf.root_avail_kb||0}, memFree=mem.available||mem.free||0, memUsed=Math.max(0,(mem.total||0)-memFree), rootTotalBytes=(Number(root.total)||0)*1024, rootUsedBytes=(Number(root.used)||0)*1024, mu=mem.total?100*memUsed/mem.total:0, du=root.total?100*root.used/root.total:0, load=data.system.load&&data.system.load[0]!=null?data.system.load[0]/65535:0;
@@ -926,8 +1012,8 @@ const lifecycleMethods = {
 		const cpuFreqStr=cpuInfo.freq_str||((this.capabilities&&this.capabilities.hardware&&this.capabilities.hardware.cpu_freq_str)||'');
 		const cpuCores=cpuInfo.cores||((this.capabilities&&this.capabilities.hardware&&this.capabilities.hardware.cpu_cores)||1);
 		const cpuUsage=(cpuInfo.usage_pct!=null)?cpuInfo.usage_pct:0;
-		text('ex-cpu',cpuFreqStr?(cpuFreqStr+' ('+cpuCores+'c)'):_t('%s Núcleos').replace('%s',String(cpuCores)));
-		text('ex-cpu-detail',_t('%s% em uso • %s').replace('%s',String(cpuUsage)).replace('%s',cpuInfo.arch_desc||'CPU'));
+		text('ex-cpu',cpuFreqStr?(_t(cpuFreqStr)+' ('+cpuCores+'c)'):_t('%s Núcleos').replace('%s',String(cpuCores)));
+		text('ex-cpu-detail',_t('%s% em uso • %s').replace('%s',String(cpuUsage)).replace('%s',cpuInfo.arch_desc?_t(cpuInfo.arch_desc):'CPU'));
 		const cb=document.getElementById('ex-cpu-bar');if(cb)cb.style.width=Math.min(100,Math.max(2,cpuUsage))+'%';
 		text('ex-uptime',formatUptime(data.system.uptime));
 		const tempCrit = (thermalSensors.length && Number(thermalSensors[0].crit_c)) ? Number(thermalSensors[0].crit_c) : 90;
@@ -957,13 +1043,14 @@ const lifecycleMethods = {
 		const qosWanProfiles=sqmWanProfiles(data), qe=(typeof this.isGamerSqmEnabled==='function')?this.isGamerSqmEnabled(data):qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].enabled==='1');}), qosToggle=document.getElementById('ex-qos-toggle'), qosToggleState=document.getElementById('ex-qos-toggle-state');
 		const wfToggle=document.getElementById('ex-qos-waveform-aplus-toggle'), wfToggleState=document.getElementById('ex-qos-waveform-aplus-state');
 		const isWfAplus=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].waveform_aplus==='0');});
+		const eqVals = values(data.equipeDashboardConfig);
 		const gpToggle=document.getElementById('ex-qos-gaming-ports-toggle'), gpToggleState=document.getElementById('ex-qos-gaming-ports-state');
-		const isGamingPorts=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].gaming_ports==='0');})&&!((data.equipeDashboardConfig&&data.equipeDashboardConfig.settings&&data.equipeDashboardConfig.settings.sqm_gaming_ports==='0'));
+		const isGamingPorts=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].gaming_ports==='0');})&&!((eqVals.settings&&eqVals.settings.sqm_gaming_ports==='0'));
 		const psToggle=document.getElementById('ex-qos-packet-steering-toggle'), psToggleState=document.getElementById('ex-qos-packet-steering-state');
-		const isPacketSteering=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].packet_steering==='0');})&&!((data.equipeDashboardConfig&&data.equipeDashboardConfig.settings&&data.equipeDashboardConfig.settings.sqm_packet_steering==='0'));
+		const isPacketSteering=!qosWanProfiles.some(function(profile){return !!(sqm[profile.section]&&sqm[profile.section].packet_steering==='0');})&&!((eqVals.settings&&eqVals.settings.sqm_packet_steering==='0'));
 		if (typeof this.syncGamerSqmUi === 'function') this.syncGamerSqmUi(data);
 		const clatWarnEl=document.getElementById('ex-qos-clat-warning');
-		const curIpv6Mode=(data.equipeDashboardConfig&&data.equipeDashboardConfig.ipv6&&data.equipeDashboardConfig.ipv6.mode)||'';
+		const curIpv6Mode=(eqVals.ipv6&&eqVals.ipv6.mode)||'';
 		if(clatWarnEl)clatWarnEl.style.display=(!isSatelliteOrAp(data)&&curIpv6Mode==='ipv6_clat')?'flex':'none';
 		const isHfscEngine=qosWanProfiles.some(function(profile){const q=sqm[profile.section];return !!(q&&(q.ark_engine==='hfsc_fq_codel'||q.script==='ark_hfsc_fqcodel.qos'));});
 		const engBtnCake=document.getElementById('ex-qos-engine-btn-cake'), engBtnHfsc=document.getElementById('ex-qos-engine-btn-hfsc'), engPill=document.getElementById('ex-qos-engine-active-pill');
@@ -994,31 +1081,31 @@ const lifecycleMethods = {
 				psToggleState.style.color=isPacketSteering?'#2dd4bf':'#94a3b8';
 			}
 			if(engBtnCake&&engBtnCake.getAttribute('data-busy')!=='1'){
-				engBtnCake.style.background=!isHfscEngine?'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 78, 59, 0.25))':'rgba(15, 23, 42, 0.45)';
-				engBtnCake.style.border=!isHfscEngine?'2px solid #10b981':'1px solid rgba(148, 163, 184, 0.18)';
+				engBtnCake.style.background=!isHfscEngine?'linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(6, 78, 59, 0.12))':'var(--ex-surface, rgba(127, 127, 127, 0.06))';
+				engBtnCake.style.border=!isHfscEngine?'2px solid #10b981':'1px solid rgba(127, 127, 127, 0.24)';
 				engBtnCake.style.boxShadow=!isHfscEngine?'0 0 18px rgba(16, 185, 129, 0.18)':'none';
 			}
 			if(engBtnHfsc&&engBtnHfsc.getAttribute('data-busy')!=='1'){
-				engBtnHfsc.style.background=isHfscEngine?'linear-gradient(135deg, rgba(56, 189, 248, 0.18), rgba(12, 74, 110, 0.28))':'rgba(15, 23, 42, 0.45)';
-				engBtnHfsc.style.border=isHfscEngine?'2px solid #38bdf8':'1px solid rgba(148, 163, 184, 0.18)';
+				engBtnHfsc.style.background=isHfscEngine?'linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(12, 74, 110, 0.14))':'var(--ex-surface, rgba(127, 127, 127, 0.06))';
+				engBtnHfsc.style.border=isHfscEngine?'2px solid #38bdf8':'1px solid rgba(127, 127, 127, 0.24)';
 				engBtnHfsc.style.boxShadow=isHfscEngine?'0 0 18px rgba(56, 189, 248, 0.18)':'none';
 			}
 			const engStateCake=document.getElementById('ex-qos-engine-state-cake'), engStateHfsc=document.getElementById('ex-qos-engine-state-hfsc');
 			if(engStateCake){
 				engStateCake.textContent=!isHfscEngine?_t('● ATIVO AGORA'):_t('○ Ativar');
-				engStateCake.style.background=!isHfscEngine?'#10b981':'rgba(148, 163, 184, 0.14)';
-				engStateCake.style.color=!isHfscEngine?'#052e16':'#94a3b8';
+				engStateCake.style.background=!isHfscEngine?'#10b981':'rgba(127, 127, 127, 0.14)';
+				engStateCake.style.color=!isHfscEngine?'#052e16':'var(--ex-muted, inherit)';
 				engStateCake.style.fontWeight=!isHfscEngine?'800':'600';
 			}
 			if(engStateHfsc){
 				engStateHfsc.textContent=isHfscEngine?_t('● ATIVO AGORA'):_t('○ Ativar');
-				engStateHfsc.style.background=isHfscEngine?'#38bdf8':'rgba(148, 163, 184, 0.14)';
-				engStateHfsc.style.color=isHfscEngine?'#082f49':'#94a3b8';
+				engStateHfsc.style.background=isHfscEngine?'#38bdf8':'rgba(127, 127, 127, 0.14)';
+				engStateHfsc.style.color=isHfscEngine?'#082f49':'var(--ex-muted, inherit)';
 				engStateHfsc.style.fontWeight=isHfscEngine?'800':'600';
 			}
 			if(engPill){
 				engPill.textContent=isHfscEngine?_t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo'):_t('✅ MODELO ATIVO: CAKE (Layer Cake)');
-				engPill.style.color=isHfscEngine?'#38bdf8':'#34d399';
+				engPill.style.color=isHfscEngine?'#0284c7':'#059669';
 				engPill.style.background=isHfscEngine?'rgba(56, 189, 248, 0.18)':'rgba(16, 185, 129, 0.18)';
 				engPill.style.borderColor=isHfscEngine?'rgba(56, 189, 248, 0.45)':'rgba(16, 185, 129, 0.45)';
 			}
@@ -1043,8 +1130,14 @@ const lifecycleMethods = {
 				return slDns||(cgnat&&slGw)||slRouterMode;
 			});
 			const slPub=(this.capabilities.features&&this.capabilities.features.starlink_public)||{};
-			const slAlwaysShow=!!(this.capabilities.features&&this.capabilities.features.starlink_always_show)||(localStorage.getItem('ark_starlink_always_show')==='1');
-			starlinkPanelEl.style.display=(hasStarlink||slPub.enabled||slAlwaysShow)?'':'none';
+			const capSlAlways=(this.capabilities&&this.capabilities.features)?this.capabilities.features.starlink_always_show:undefined;
+			let slAlwaysShow=false;
+			if(typeof capSlAlways==='boolean'){
+				slAlwaysShow=capSlAlways;
+			}else{
+				try{slAlwaysShow=(typeof localStorage!=='undefined'&&localStorage.getItem('ark_starlink_always_show')==='1');}catch(e){}
+			}
+			starlinkPanelEl.style.display=(!isSatelliteOrAp(data)&&(hasStarlink||slPub.enabled||slAlwaysShow))?'':'none';
 		}
 		this.updateDoctorStatus(data.doctorStatus);
 		this.updateWifi(data); this.updateMwanMode(data); this.updateHistory(data.history); this.renderDevices(data,dr);
@@ -1138,6 +1231,39 @@ const lifecycleMethods = {
 				v2DocTitle.textContent = raw.indexOf('Ark Doctor') === 0 ? (raw + ' • ' + _t('Subsistemas Auditados')) : ('Ark Doctor: ' + raw);
 			}
 		}
+		const v2DocSub = document.getElementById('ex-v2-doc-sub');
+		const totalChecks = hasChecks ? doc.checks.length : 0;
+		const navDocBadge = document.getElementById('ex-v2-nav-doctor-badge');
+		if (navDocBadge) {
+			if (hasErrors) {
+				navDocBadge.textContent = derivedErrors + ' ' + (derivedErrors === 1 ? _t('FALHA') : _t('FALHAS'));
+			} else if (hasWarnings) {
+				navDocBadge.textContent = derivedWarnings + ' ' + (derivedWarnings === 1 ? _t('AVISO') : _t('AVISOS'));
+			} else if (totalChecks > 0) {
+				navDocBadge.textContent = totalChecks + ' CHECKS';
+			} else {
+				navDocBadge.textContent = 'OK';
+			}
+		}
+		if (v2DocSub) {
+			const hwDoc = (this.currentData && this.currentData.hardwareInfo) || (this.capabilities && this.capabilities.hardware) || {};
+			const silDoc = hwDoc.silicon || {};
+			const silBadgeDoc = silDoc.hw_offload_capable ? 'PPE Offload' : 'Flowtable';
+			if (hasErrors || hasWarnings) {
+				const nonOk = (doc.checks || []).filter(function(c){ return c && (c.status === 'FAIL' || c.status === 'ERROR' || c.status === 'WARN'); });
+				v2DocSub.textContent = nonOk.length
+					? nonOk.slice(0, 2).map(function(c){ return _t(c.name) + ': ' + _t(c.message); }).join(' • ')
+					: _t('Inconsistências encontradas que exigem atenção.');
+			} else {
+				const parts = ['Kernel', silBadgeDoc];
+				const sqmOn = (typeof this.isGamerSqmEnabled === 'function') ? this.isGamerSqmEnabled(this.currentData) : false;
+				if (sqmOn) parts.push('SQM');
+				const wCfg = this.currentData ? wifiConfig(this.currentData.wireless, this.currentData.equipeDashboardConfig) : null;
+				if (wCfg && wCfg.roamingEnabled) parts.push('Roaming 802.11k/v');
+				parts.push(totalChecks > 0 ? (_t('%s verificações aprovadas').replace('%s', String(totalChecks))) : _t('Subsistemas saudáveis'));
+				v2DocSub.textContent = parts.join(' • ');
+			}
+		}
 
 		// Atualização do Banner Fixo na Home
 		if (banner) {
@@ -1145,7 +1271,8 @@ const lifecycleMethods = {
 				banner.style.display = 'none';
 				banner.replaceChildren();
 			} else {
-				const dismissedTs = localStorage.getItem('ark_doctor_banner_dismissed_ts');
+				let dismissedTs = null;
+				try { dismissedTs = typeof localStorage !== 'undefined' ? localStorage.getItem('ark_doctor_banner_dismissed_ts') : null; } catch(e) {}
 				if (dismissedTs && Number(dismissedTs) >= Number(doc.timestamp || 0)) {
 					banner.style.display = 'none';
 				} else {
@@ -1184,7 +1311,7 @@ const lifecycleMethods = {
 								class: 'cbi-button cbi-button-neutral ex-doctor-banner-btn ex-doctor-banner-close',
 								title: _t('Ocultar aviso até a próxima auditoria'),
 								click: function() {
-									localStorage.setItem('ark_doctor_banner_dismissed_ts', String(doc.timestamp || Date.now()));
+									try { if (typeof localStorage !== 'undefined') localStorage.setItem('ark_doctor_banner_dismissed_ts', String(doc.timestamp || Date.now())); } catch(e) {}
 									banner.style.display = 'none';
 								}
 							}, ['✕ ' + _t('Ocultar')])

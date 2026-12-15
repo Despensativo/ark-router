@@ -15,6 +15,7 @@ ARK_STARLINK_DISH_SHA256="${ARK_STARLINK_DISH_SHA256:-ed87d999f4b76a43bb10205e0d
 QUERY_TIMEOUT=7
 CLIENT_PID=""
 WATCHDOG_PID=""
+SLEEP_PID_FILE=""
 RESULT_FILE=""
 ERROR_FILE=""
 TIMEOUT_FILE=""
@@ -127,13 +128,30 @@ release_lock() {
 	CURRENT_LOCK=""
 }
 
-cleanup_starlink() {
-	if [ -n "$WATCHDOG_PID" ]; then
-		pkill -P "$WATCHDOG_PID" 2>/dev/null || true
-		kill "$WATCHDOG_PID" 2>/dev/null || true
+_sl_stop_watchdog() {
+	local _spid=""
+	if [ -n "$SLEEP_PID_FILE" ] && [ -f "$SLEEP_PID_FILE" ]; then
+		_spid="$(cat "$SLEEP_PID_FILE" 2>/dev/null || true)"
+		case "$_spid" in
+			''|0|*[!0-9]*) ;;
+			*) kill "$_spid" 2>/dev/null || true ;;
+		esac
+		rm -f "$SLEEP_PID_FILE" 2>/dev/null || true
 	fi
+	if [ -n "$WATCHDOG_PID" ]; then
+		kill "$WATCHDOG_PID" 2>/dev/null || true
+		wait "$WATCHDOG_PID" 2>/dev/null || true
+		WATCHDOG_PID=""
+	fi
+	SLEEP_PID_FILE=""
+}
+
+cleanup_starlink() {
+	_sl_stop_watchdog
 	[ -n "$CLIENT_PID" ] && kill "$CLIENT_PID" 2>/dev/null || true
+	CLIENT_PID=""
 	[ -n "$RESULT_FILE" ] && rm -f "$RESULT_FILE" "$ERROR_FILE" "$TIMEOUT_FILE" 2>/dev/null || true
+	RESULT_FILE=""; ERROR_FILE=""; TIMEOUT_FILE=""
 	[ -n "$DL_TMP_FILE" ] && rm -f "$DL_TMP_FILE" 2>/dev/null || true
 	DL_TMP_FILE=""
 	if [ -n "$DL_LOCK_HELD" ]; then
@@ -172,6 +190,23 @@ _ark_tls_verify_ready() {
 	[ "$epoch" -ge 1704067200 ] 2>/dev/null
 }
 
+_sl_download_strict() {
+	local url="$1" dest="$2" timeout="${3:-25}"
+	case "$url" in https://*) ;; *) return 1 ;; esac
+	case "$url" in *[[:space:]]*) return 1 ;; esac
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL --proto =https --proto-redir =https -m "$timeout" -o "$dest" -- "$url" >/dev/null 2>&1
+		return $?
+	elif command -v wget >/dev/null 2>&1; then
+		wget -T "$timeout" -q -O "$dest" -- "$url" >/dev/null 2>&1
+		return $?
+	elif command -v uclient-fetch >/dev/null 2>&1; then
+		uclient-fetch -T "$timeout" -q -O "$dest" -- "$url" >/dev/null 2>&1
+		return $?
+	fi
+	return 1
+}
+
 ensure_client() {
 	local dl_lock="${ARK_ROOT:-}/tmp/ark-starlink-client-dl.lock" dl_tmp="" dl_pid="" free_kb="" got_sha=""
 	case "$(uname -m 2>/dev/null)" in
@@ -180,7 +215,10 @@ ensure_client() {
 	esac
 	[ -x "$CLIENT_RAM" ] && { printf '%s' "$CLIENT_RAM"; return 0; }
 	[ -x "$CLIENT_FLASH" ] && { printf '%s' "$CLIENT_FLASH"; return 0; }
-	command -v wget >/dev/null 2>&1 || { echo 'wget não está disponível para preparar a telemetria.' >&2; return 1; }
+	if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1 && ! command -v uclient-fetch >/dev/null 2>&1; then
+		echo 'Nenhum cliente HTTP (curl/wget/uclient-fetch) disponível para preparar a telemetria.' >&2
+		return 1
+	fi
 	if ! _sl_acquire_dir_lock "$dl_lock" 20; then
 		echo 'Outro download do cliente Starlink está em andamento. Tente novamente.' >&2
 		return 1
@@ -194,8 +232,9 @@ ensure_client() {
 		printf '%s' "$CLIENT_RAM"
 		return 0
 	fi
-	free_kb="$(df -k "${ARK_ROOT:-}/tmp" 2>/dev/null | awk 'NR==2{print $4}')"
-	if [ "${free_kb:-0}" -lt 4096 ] 2>/dev/null; then
+	free_kb="$(df -Pk "${ARK_ROOT:-}/tmp" 2>/dev/null | awk 'NR==2{print $4}')"
+	case "$free_kb" in ''|*[!0-9]*) free_kb=0 ;; esac
+	if [ "$free_kb" -lt 4096 ] 2>/dev/null; then
 		_sl_release_dir_lock "$dl_lock"; DL_LOCK_HELD=""
 		echo 'RAM temporária insuficiente para o cliente Starlink.' >&2
 		return 1
@@ -206,9 +245,9 @@ ensure_client() {
 		return 1
 	fi
 	_sl_self_pid dl_pid
-	dl_tmp="$(mktemp "${CLIENT_RAM}.new.XXXXXX" 2>/dev/null || printf '%s' "${CLIENT_RAM}.new.${dl_pid}")"
+	dl_tmp="$(umask 077; mktemp "${CLIENT_RAM}.new.XXXXXX" 2>/dev/null || printf '%s' "${CLIENT_RAM}.new.${dl_pid}")"
 	DL_TMP_FILE="$dl_tmp"
-	if ! wget -q -O "$dl_tmp" "$CLIENT_URL"; then
+	if ! _sl_download_strict "$CLIENT_URL" "$dl_tmp" 25; then
 		rm -f "$dl_tmp" 2>/dev/null || true; DL_TMP_FILE=""
 		_sl_release_dir_lock "$dl_lock"; DL_LOCK_HELD=""
 		echo 'Não foi possível baixar o cliente Starlink para a RAM.' >&2
@@ -260,20 +299,27 @@ query_wan() {
 	acquire_lock "$logical" || return 1
 
 	port="$(wan_to_port "$logical")"
+	table="$((5100 + port - 9200))"
 
-	# Ensure policy routing rules and nftables table for Starlink ports exist
-	if ! ip rule show 2>/dev/null | grep -q "lookup 510"; then
+	# Ensure policy routing rule and 192.168.100.1/32 route for THIS specific WAN table exist
+	if ! ip rule show 2>/dev/null | grep -Eq "lookup[[:space:]]+${table}([[:space:]]|$)" || \
+	   ! ip -4 route show table "$table" 2>/dev/null | grep -q '192\.168\.100\.1'; then
 		/usr/sbin/equipe-dashboard-control starlink-setup-ports >/dev/null 2>&1 || true
 	fi
 
-	RESULT_FILE="/tmp/ark-starlink-result.$$.$logical"
-	ERROR_FILE="/tmp/ark-starlink-error.$$.$logical"
-	TIMEOUT_FILE="/tmp/ark-starlink-timeout.$$.$logical"
+	mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
+	RESULT_FILE="$(umask 077; mktemp "${ARK_ROOT:-}/tmp/ark-starlink-res.XXXXXX" 2>/dev/null || printf '%s/ark-starlink-result.%s.%s' "${ARK_ROOT:-}/tmp" "$$" "$logical")"
+	ERROR_FILE="$(umask 077; mktemp "${ARK_ROOT:-}/tmp/ark-starlink-err.XXXXXX" 2>/dev/null || printf '%s/ark-starlink-error.%s.%s' "${ARK_ROOT:-}/tmp" "$$" "$logical")"
+	TIMEOUT_FILE="${RESULT_FILE}.timeout"
+	SLEEP_PID_FILE="${RESULT_FILE}.sleeppid"
+	rm -f "$TIMEOUT_FILE" "$SLEEP_PID_FILE" 2>/dev/null || true
 
 	"$client" dish -d "http://127.0.0.1:${port}" >"$RESULT_FILE" 2>"$ERROR_FILE" &
 	CLIENT_PID=$!
 	(
-		sleep "$QUERY_TIMEOUT"
+		sleep "$QUERY_TIMEOUT" &
+		printf '%s\n' "$!" > "$SLEEP_PID_FILE"
+		wait $! 2>/dev/null || exit 0
 		: >"$TIMEOUT_FILE"
 		kill "$CLIENT_PID" 2>/dev/null || true
 	) >/dev/null 2>&1 &
@@ -284,26 +330,24 @@ query_wan() {
 		code=$?
 	fi
 	CLIENT_PID=""
-	if [ -n "$WATCHDOG_PID" ]; then
-		pkill -P "$WATCHDOG_PID" 2>/dev/null || true
-		kill "$WATCHDOG_PID" 2>/dev/null || true
-		wait "$WATCHDOG_PID" 2>/dev/null || true
-	fi
-	WATCHDOG_PID=""
+	_sl_stop_watchdog
 	release_lock
 
 	if [ -e "$TIMEOUT_FILE" ]; then
 		echo "A antena não respondeu pela WAN $logical (porta $port) em ${QUERY_TIMEOUT}s." >&2
 		rm -f "$RESULT_FILE" "$ERROR_FILE" "$TIMEOUT_FILE" 2>/dev/null || true
+		RESULT_FILE=""; ERROR_FILE=""; TIMEOUT_FILE=""
 		return 1
 	fi
 	if [ "$code" -ne 0 ]; then
 		cat "$ERROR_FILE" >&2 2>/dev/null || true
 		rm -f "$RESULT_FILE" "$ERROR_FILE" "$TIMEOUT_FILE" 2>/dev/null || true
+		RESULT_FILE=""; ERROR_FILE=""; TIMEOUT_FILE=""
 		return "$code"
 	fi
 	cat "$RESULT_FILE"
 	rm -f "$RESULT_FILE" "$ERROR_FILE" "$TIMEOUT_FILE" 2>/dev/null || true
+	RESULT_FILE=""; ERROR_FILE=""; TIMEOUT_FILE=""
 }
 
 case "${1:-}" in

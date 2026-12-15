@@ -34,7 +34,9 @@
 
   function arkLang() {
     var l = (document.documentElement && document.documentElement.lang) || '';
-    if (!l || l === 'auto') {
+    var raw = String(l).trim().toLowerCase();
+    if (!raw || raw === 'auto') {
+      l = '';
       try {
         if (window.localStorage) l = localStorage.getItem('ark_lang') || '';
         if (!l && document.cookie) {
@@ -42,8 +44,16 @@
           if (cm) l = decodeURIComponent(cm[1]);
         }
       } catch (e) {}
+      raw = String(l).trim().toLowerCase();
+      if ((!raw || raw === 'auto') && typeof navigator !== 'undefined' && navigator) {
+        var nav = (navigator.languages && navigator.languages.length ? navigator.languages[0] : '') || navigator.language || navigator.userLanguage || '';
+        var nraw = String(nav).trim().toLowerCase();
+        if (nraw && nraw !== 'auto') {
+          l = nraw.indexOf('pt') === 0 ? 'pt' : (nraw.indexOf('es') === 0 ? 'es' : 'en');
+        }
+      }
     }
-    l = String(l || 'pt').toLowerCase();
+    l = String(l || 'pt').trim().toLowerCase();
     return l.indexOf('en') === 0 ? 'en' : (l.indexOf('es') === 0 ? 'es' : 'pt');
   }
 
@@ -256,29 +266,44 @@
           // 1. Close ARK Safety Modal
           var safety = document.getElementById('ark-safety-modal');
           if (safety) {
-            safety.remove();
+            if (typeof safety._arkClose === 'function') safety._arkClose();
+            else safety.remove();
             return;
           }
 
+          // 2. Check if a LuCI modal is actually active before calling hideModal/restoreScroll
+          var overlayEl = document.getElementById('modal_overlay');
+          var overlayVisible = false;
+          if (overlayEl) {
+            try {
+              var ovStyle = window.getComputedStyle ? window.getComputedStyle(overlayEl) : null;
+              overlayVisible = !!(overlayEl.querySelector('.modal, .cbi-modal') && ovStyle && ovStyle.display !== 'none' && ovStyle.visibility !== 'hidden' && ovStyle.opacity !== '0');
+            } catch (err) {}
+          }
+          var hasActiveModal = self.isModalActive || document.body.classList.contains('modal-overlay-active') || overlayVisible;
+          var activeModal = hasActiveModal ? document.querySelector('#modal_overlay .modal, #modal_overlay .cbi-modal, .cbi-modal, .modal') : null;
+
           // Block Escape dismissal while an active apply/install progress modal is running
-          var activeModal = document.querySelector('#modal_overlay .modal, .cbi-modal, .modal');
           if (activeModal && typeof self._isApplyingModal === 'function' && self._isApplyingModal(activeModal)) {
             return;
           }
 
-          // 2. Close native LuCI modal dialogs
-          var luciUi = (window.L && window.L.ui) || window.ui;
-          if (luciUi && typeof luciUi.hideModal === 'function') {
-            try { luciUi.hideModal(); } catch (err) {}
-          } else {
-            var nativeModal = document.querySelector('.modal, .cbi-modal, #modal_overlay');
-            if (nativeModal) {
-              var closeBtn = nativeModal.querySelector('button.cbi-button-neutral, button.btn-neutral, .close');
-              if (closeBtn) closeBtn.click();
+          if (hasActiveModal) {
+            var luciUi = (window.L && window.L.ui) || window.ui;
+            try {
+              if (luciUi && typeof luciUi.hideModal === 'function') {
+                luciUi.hideModal();
+              } else if (activeModal) {
+                var closeBtn = activeModal.querySelector('.ark-modal-close-btn, button.cbi-button-neutral, button.btn-neutral, .close');
+                if (closeBtn) closeBtn.click();
+              }
+            } catch (err) {
+            } finally {
+              document.body.classList.remove('modal-overlay-active');
+              if (typeof ArkTheme.restoreScroll === 'function') ArkTheme.restoreScroll();
             }
+            return;
           }
-          document.body.classList.remove('modal-overlay-active');
-          if (typeof ArkTheme.restoreScroll === 'function') ArkTheme.restoreScroll();
 
           // 3. Close open custom overlays in DOM (never remove #modal_overlay or native modal divs)
           var customOverlays = document.querySelectorAll('.ark-custom-overlay, .ex-modal-overlay');
@@ -288,7 +313,24 @@
             }
           });
 
-          // 4. Close any open details or dropdown menus
+          // 4. Close ARK v2 drawers & mobile sidebars when open
+          var luciDrawer = document.getElementById('ex-v2-luci-drawer');
+          var luciBackdrop = document.getElementById('ex-v2-luci-drawer-backdrop');
+          if (luciDrawer && luciDrawer.classList.contains('is-open')) {
+            luciDrawer.classList.remove('is-open');
+            if (luciBackdrop) luciBackdrop.classList.remove('is-open');
+          }
+          var v2Sidebar = document.getElementById('ex-v2-sidebar');
+          var v2Backdrop = document.getElementById('ex-v2-sidebar-backdrop');
+          if (v2Sidebar && v2Sidebar.classList.contains('is-mobile-open')) {
+            v2Sidebar.classList.remove('is-mobile-open');
+            if (v2Backdrop) v2Backdrop.classList.remove('is-open');
+          }
+          if (document.body.classList.contains('ark-sidebar-open')) {
+            document.body.classList.remove('ark-sidebar-open');
+          }
+
+          // 5. Close any open details or dropdown menus
           var openDropdowns = document.querySelectorAll('.dropdown.open, .open > .dropdown-menu');
           openDropdowns.forEach(function(d) {
             d.classList.remove('open');
@@ -310,31 +352,52 @@
               return;
             }
             var luciUi = (window.L && window.L.ui) || window.ui;
-            if (luciUi && typeof luciUi.hideModal === 'function') {
-              try { luciUi.hideModal(); } catch (e) {}
+            try {
+              if (luciUi && typeof luciUi.hideModal === 'function') {
+                luciUi.hideModal();
+              }
+            } catch (e) {
+            } finally {
+              document.body.classList.remove('modal-overlay-active');
+              if (typeof ArkTheme.restoreScroll === 'function') ArkTheme.restoreScroll();
             }
-            document.body.classList.remove('modal-overlay-active');
-            if (typeof ArkTheme.restoreScroll === 'function') ArkTheme.restoreScroll();
           }
         });
       }
 
-      // Helper: detect if modal is applying changes, restarting, or showing a non-closable progress state
+      // Helper: detect if modal is actively applying changes (blocking progress state only)
       var isApplyingModal = this._isApplyingModal = function(m) {
         if (!m) return false;
-        if (m.querySelector('.spinning, .cbi-progressbar, [data-indicator="apply"], .btn-spinner, .ark-spinner')) return true;
-        var headings = m.querySelectorAll('h3, h4, h5, .modal-title, legend');
-        for (var i = 0; i < headings.length; i++) {
-          var hText = (headings[i].textContent || '').toLowerCase();
-          if (hText.indexOf('apply') !== -1 || hText.indexOf('aplican') !== -1 ||
-              hText.indexOf('reboot') !== -1 || hText.indexOf('reinici') !== -1 ||
-              hText.indexOf('saving') !== -1 || hText.indexOf('salvan') !== -1 ||
-              hText.indexOf('rollback') !== -1 || hText.indexOf('revers') !== -1 ||
-              hText.indexOf('checking') !== -1 || hText.indexOf('verifican') !== -1) {
-            return true;
+        var blocked = false;
+        try {
+          var hasProgress = !!m.querySelector('.spinning, .cbi-progressbar, [data-indicator="apply"], .btn-spinner, .ark-spinner');
+          if (!hasProgress) return false;
+
+          var btns = m.querySelectorAll('button:not(.ark-modal-close-btn), input[type="button"], input[type="submit"], a.cbi-button, a.btn');
+          for (var i = 0; i < btns.length; i++) {
+            var b = btns[i];
+            if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
+            var st = window.getComputedStyle ? window.getComputedStyle(b) : null;
+            if (st && (st.display === 'none' || st.visibility === 'hidden')) continue;
+            var txt = (b.textContent || b.value || '').trim().toLowerCase();
+            if (txt.indexOf('cancel') !== -1 || txt.indexOf('fechar') !== -1 ||
+                txt.indexOf('close') !== -1 || txt.indexOf('cerrar') !== -1 ||
+                txt.indexOf('voltar') !== -1 || txt.indexOf('back') !== -1 ||
+                txt.indexOf('dismiss') !== -1 || txt.indexOf('dispensar') !== -1 ||
+                b.classList.contains('cbi-button-neutral') || b.classList.contains('btn-neutral')) {
+              return false;
+            }
+          }
+          blocked = true;
+          return true;
+        } catch (err) {
+          blocked = false;
+          return false;
+        } finally {
+          if (!blocked && m && m.removeAttribute) {
+            m.removeAttribute('data-ark-applying');
           }
         }
-        return false;
       };
 
       // 2. Add top-right sticky close '×' button to active populated modals (desktop & mobile)
@@ -354,16 +417,20 @@
           closeBtn.className = 'ark-modal-close-btn';
           closeBtn.setAttribute('aria-label', T('Fechar modal', 'Close modal', 'Cerrar modal'));
           closeBtn.title = T('Fechar', 'Close', 'Cerrar');
-          closeBtn.innerHTML = '&times;';
+          closeBtn.textContent = '\u00d7';
           closeBtn.addEventListener('click', function(ev) {
             ev.preventDefault();
             ev.stopPropagation();
             var luciUi = (window.L && window.L.ui) || window.ui;
-            if (luciUi && typeof luciUi.hideModal === 'function') {
-              try { luciUi.hideModal(); } catch (e) {}
+            try {
+              if (luciUi && typeof luciUi.hideModal === 'function') {
+                luciUi.hideModal();
+              }
+            } catch (e) {
+            } finally {
+              document.body.classList.remove('modal-overlay-active');
+              if (typeof ArkTheme.restoreScroll === 'function') ArkTheme.restoreScroll();
             }
-            document.body.classList.remove('modal-overlay-active');
-            if (typeof ArkTheme.restoreScroll === 'function') ArkTheme.restoreScroll();
           });
           m.insertBefore(closeBtn, m.firstChild);
         }
@@ -378,20 +445,27 @@
     recordScroll: function() {
       if (this.isModalActive || document.body.classList.contains('modal-overlay-active')) return;
       var winY = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
-      if (winY > 0) this.savedScrollY = winY;
+      this.savedScrollY = winY;
       var mr = document.querySelector('.main-right');
-      if (mr && mr.scrollTop > 0) this.savedMrScrollY = mr.scrollTop;
+      this.savedMrScrollY = mr ? (mr.scrollTop || 0) : 0;
       var m = document.querySelector('.main');
-      if (m && m.scrollTop > 0) this.savedMainScrollY = m.scrollTop;
+      this.savedMainScrollY = m ? (m.scrollTop || 0) : 0;
     },
 
     restoreScroll: function() {
+      var self = this;
       this.isModalActive = false;
       var targetY = this.savedScrollY;
       var targetMrY = this.savedMrScrollY;
       var targetMainY = this.savedMainScrollY;
+      this.savedScrollY = 0;
+      this.savedMrScrollY = 0;
+      this.savedMainScrollY = 0;
+
+      if (targetY <= 0 && targetMrY <= 0 && targetMainY <= 0) return;
 
       var doRestore = function() {
+        if (self.isModalActive) return;
         if (targetY > 0) {
           window.scrollTo(0, targetY);
           if (document.documentElement) document.documentElement.scrollTop = targetY;
@@ -442,7 +516,13 @@
           luciUi.showModal = function() {
             self.recordScroll();
             self.isModalActive = true;
-            var res = origShow.apply(this, arguments);
+            var res;
+            try {
+              res = origShow.apply(this, arguments);
+            } catch (err) {
+              self.isModalActive = false;
+              throw err;
+            }
             if (window.innerWidth <= 854 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) {
               setTimeout(function() {
                 var act = document.activeElement;
@@ -460,9 +540,11 @@
         var origHide = luciUi.hideModal;
         if (typeof origHide === 'function') {
           luciUi.hideModal = function() {
-            var res = origHide.apply(this, arguments);
-            self.restoreScroll();
-            return res;
+            try {
+              return origHide.apply(this, arguments);
+            } finally {
+              self.restoreScroll();
+            }
           };
         }
       };
@@ -932,7 +1014,7 @@
 
         if (isPrimary && !document.querySelector('.ark-pwd-meter')) {
           firstProcessed = true;
-          var lblRule = T('Mínimo 4 Caracteres', 'Minimum 4 Characters');
+          var lblRule = T('Mínimo 4 Caracteres', 'Minimum 4 Characters', 'Mínimo 4 Caracteres');
           var lblPrompt = T('Força da Senha: Mínimo de 4 caracteres', 'Password Strength: min. 4 characters', 'Fuerza de Contraseña: mín. 4 caracteres');
 
           var meter = document.createElement('div');
@@ -1007,7 +1089,7 @@
         tbl.setAttribute('data-ark-filtered', 'true');
 
         var itemsLbl = T(' itens', ' items', ' elementos');
-        var ofLbl = T(' de ', ' of ');
+        var ofLbl = T(' de ', ' of ', ' de ');
         var filterBar = document.createElement('div');
         filterBar.className = 'ark-table-search-bar';
         filterBar.innerHTML = '<span class="ark-search-icon">🔍</span><input type="text" class="ark-search-input" placeholder="' + T('Filtrar lista...', 'Filter list...', 'Filtrar lista...') + '" /><span class="ark-search-count">' + rows.length + itemsLbl + '</span>';
@@ -1046,10 +1128,10 @@
         if (rawContent && rawContent.length > 200) {
           logEl.setAttribute('data-ark-enhanced', 'true');
 
-          var copyLbl = T('📋 Copiar Log', '📋 Copy Log');
+          var copyLbl = T('📋 Copiar Log', '📋 Copy Log', '📋 Copiar Registro');
           var dlLbl = T('📥 Baixar (.txt)', '📥 Download (.txt)', '📥 Descargar (.txt)');
           var linesLbl = T(' linhas', ' lines', ' líneas');
-          var logOfLbl = T(' de ', ' of ');
+          var logOfLbl = T(' de ', ' of ', ' de ');
           var copyErrLbl = T('❌ Erro ao copiar', '❌ Copy failed', '❌ Error al copiar');
 
           var logActions = document.createElement('div');
@@ -1179,7 +1261,14 @@
 
     enhanceSafetyModals: function() {
       var self = this;
-      
+
+      function mkNode(tag, text, styleText) {
+        var el = document.createElement(tag);
+        if (text != null) el.textContent = String(text);
+        if (styleText) el.style.cssText = styleText;
+        return el;
+      }
+
       // 1. Reboot Page
       if (location.pathname.indexOf('/system/reboot') !== -1) {
         var rebootBtns = document.querySelectorAll('button.cbi-button, input[type="submit"], button[type="submit"]');
@@ -1198,7 +1287,15 @@
               title: T('Confirmar Reinicialização', 'Confirm System Reboot', 'Confirmar Reinicio'),
               icon: '🔄',
               type: 'warning',
-              message: T('Deseja reiniciar o roteador ARK?', 'Reboot the ARK router now?', '¿Desea reiniciar el router ARK?') + '<br><br>• ' + T('Conexões Wi-Fi e cabeadas cairão temporariamente.', 'Wi-Fi and wired connections will drop briefly.', 'Las conexiones Wi-Fi y por cable se interrumpirán brevemente.') + '<br>• ⏱️ <em>' + T('Retorno estimado: 60–75s.', 'Estimated return: 60–75s.', 'Retorno estimado: 60–75s.') + '</em>',
+              message: [
+                T('Deseja reiniciar o roteador ARK?', 'Reboot the ARK router now?', '¿Desea reiniciar el router ARK?'),
+                document.createElement('br'),
+                document.createElement('br'),
+                '• ' + T('Conexões Wi-Fi e cabeadas cairão temporariamente.', 'Wi-Fi and wired connections will drop briefly.', 'Las conexiones Wi-Fi y por cable se interrumpirán brevemente.'),
+                document.createElement('br'),
+                '• ⏱️ ',
+                mkNode('em', T('Retorno estimado: 60–75s.', 'Estimated return: 60–75s.', 'Retorno estimado: 60–75s.'))
+              ],
               confirmText: T('Reiniciar Agora', 'Reboot Now', 'Reiniciar Ahora'),
               onConfirm: function() {
                 btn.setAttribute('data-confirmed', 'true');
@@ -1232,7 +1329,17 @@
               title: T('Restaurar Padrões de Fábrica?', 'Perform Factory Reset?', '¿Restablecer de Fábrica?'),
               icon: '⚠️',
               type: 'danger',
-              message: '<strong style="color:#ef4444;">' + T('AÇÃO IRREVERSÍVEL!', 'IRREVERSIBLE ACTION!', '¡ACCIÓN IRREVERSIBLE!') + '</strong><br><br>' + T('Todas as senhas, redes Wi-Fi e regras serão apagadas.', 'All passwords, Wi-Fi networks, and rules will be erased.', 'Se borrarán todas las contraseñas, redes Wi-Fi y reglas.') + '<br>• ' + T('IP padrão: 192.168.1.1 ou 192.168.12.1.', 'Default IP: 192.168.1.1 or 192.168.12.1.', 'IP predeterminada: 192.168.1.1 o 192.168.12.1.') + '<br>• ⏱️ <em>' + T('Tempo estimado: ~2 min.', 'Estimated time: ~2 min.', 'Tiempo estimado: ~2 min.') + '</em>',
+              message: [
+                mkNode('strong', T('AÇÃO IRREVERSÍVEL!', 'IRREVERSIBLE ACTION!', '¡ACCIÓN IRREVERSIBLE!'), 'color:#ef4444;'),
+                document.createElement('br'),
+                document.createElement('br'),
+                T('Todas as senhas, redes Wi-Fi e regras serão apagadas.', 'All passwords, Wi-Fi networks, and rules will be erased.', 'Se borrarán todas las contraseñas, redes Wi-Fi y reglas.'),
+                document.createElement('br'),
+                '• ' + T('IP padrão: 192.168.1.1 ou 192.168.12.1.', 'Default IP: 192.168.1.1 or 192.168.12.1.', 'IP predeterminada: 192.168.1.1 o 192.168.12.1.'),
+                document.createElement('br'),
+                '• ⏱️ ',
+                mkNode('em', T('Tempo estimado: ~2 min.', 'Estimated time: ~2 min.', 'Tiempo estimado: ~2 min.'))
+              ],
               confirmText: T('Apagar Tudo e Restaurar', 'Erase All & Reset', 'Borrar Todo y Restablecer'),
               onConfirm: function() {
                 btn.setAttribute('data-confirmed', 'true');
@@ -1274,14 +1381,33 @@
           var isUhttpdMain = (btn.name && btn.name.indexOf('uhttpd.main') !== -1) ||
                              (location.pathname.indexOf('uhttpd') !== -1 && (secTitle === 'MAIN' || (btn.name && btn.name.indexOf('main') !== -1)));
 
-          var msg = T('Confirmar remoção?<br><br>Ação: ', 'Confirm deletion?<br><br>Action: ', '¿Confirmar eliminación?<br><br>Acción: ') + '<strong>' + escHtml(actionName) + '</strong>';
+          var msgNodes = [
+            T('Confirmar remoção?', 'Confirm deletion?', '¿Confirmar eliminación?'),
+            document.createElement('br'),
+            document.createElement('br'),
+            T('Ação: ', 'Action: ', 'Acción: '),
+            mkNode('strong', actionName)
+          ];
           if (secTitle) {
-            msg += '<br>' + T('Seção: ', 'Section: ', 'Sección: ') + '<strong>' + escHtml(secTitle) + '</strong>';
+            msgNodes.push(document.createElement('br'));
+            msgNodes.push(T('Seção: ', 'Section: ', 'Sección: '));
+            msgNodes.push(mkNode('strong', secTitle));
           }
           if (isUhttpdMain) {
-            msg += '<br><br><span style="color:#ef4444;font-weight:700;">' + T('⚠️ ALERTA:', '⚠️ CRITICAL:', '⚠️ ALERTA:') + '</span> ' + T('A instância <strong>main</strong> do uHTTPd mantém este painel web. Apagá-la e salvar removerá o acesso web!', 'The <strong>main</strong> uHTTPd instance powers this web UI. Deleting and saving it will lock out web access!', 'La instancia <strong>main</strong> de uHTTPd mantiene este panel web. ¡Eliminarla y guardar bloqueará el acceso web!');
+            msgNodes.push(document.createElement('br'));
+            msgNodes.push(document.createElement('br'));
+            msgNodes.push(mkNode('span', T('⚠️ ALERTA:', '⚠️ CRITICAL:', '⚠️ ALERTA:'), 'color:#ef4444;font-weight:700;'));
+            msgNodes.push(' ' + T('A instância ', 'The ', 'La instancia '));
+            msgNodes.push(mkNode('strong', 'main'));
+            msgNodes.push(T(' do uHTTPd mantém este painel web. Apagá-la e salvar removerá o acesso web!', ' uHTTPd instance powers this web UI. Deleting and saving it will lock out web access!', ' de uHTTPd mantiene este panel web. ¡Eliminarla y guardar bloqueará el acceso web!'));
           }
-          msg += '<br><br><em>' + T('Dica: use <strong>Desfazer Alterações</strong> antes de salvar para reverter.', 'Tip: click <strong>Reset</strong> before saving to undo.', 'Consejo: use <strong>Deshacer Cambios</strong> antes de guardar para revertir.') + '</em>';
+          msgNodes.push(document.createElement('br'));
+          msgNodes.push(document.createElement('br'));
+          var tipEm = document.createElement('em');
+          tipEm.appendChild(document.createTextNode(T('Dica: use ', 'Tip: click ', 'Consejo: use ')));
+          tipEm.appendChild(mkNode('strong', T('Desfazer Alterações', 'Reset', 'Deshacer Cambios')));
+          tipEm.appendChild(document.createTextNode(T(' antes de salvar para reverter.', ' before saving to undo.', ' antes de guardar para revertir.')));
+          msgNodes.push(tipEm);
 
           self.showSafetyDialog({
             title: isUhttpdMain
@@ -1289,7 +1415,7 @@
               : T('Confirmar Exclusão', 'Confirm Deletion', 'Confirmar Eliminación'),
             icon: '🗑️',
             type: 'danger',
-            message: msg,
+            message: msgNodes,
             confirmText: T('Sim, Apagar', 'Yes, Delete', 'Sí, Eliminar'),
             onConfirm: function() {
               btn.setAttribute('data-confirmed', 'true');
@@ -1301,19 +1427,63 @@
     },
 
     showSafetyDialog: function(opts) {
+      opts = opts || {};
       var existing = document.getElementById('ark-safety-modal');
       if (existing) {
         if (typeof existing._arkClose === 'function') existing._arkClose();
         else existing.remove();
       }
 
+      var safeType = /^(danger|warning|info|success)$/.test(String(opts.type || '')) ? String(opts.type) : 'warning';
       var overlay = document.createElement('div');
       overlay.id = 'ark-safety-modal';
       overlay.className = 'ark-modal-backdrop';
-      overlay.innerHTML = '<div class="ark-modal-box ' + escHtml(opts.type || 'warning') + '"><div class="ark-modal-header"><span class="ark-modal-icon">' + escHtml(opts.icon || '⚠️') + '</span><h3>' + escHtml(opts.title) + '</h3></div><div class="ark-modal-body">' +
-            opts.message +
-          '</div><div class="ark-modal-actions"><button type="button" class="cbi-button cbi-button-neutral ark-modal-cancel">' + T('Cancelar', 'Cancel') + '</button><button type="button" class="cbi-button cbi-button-negative ark-modal-confirm">' + escHtml(opts.confirmText || T('Confirmar', 'Confirm')) + '</button></div></div>';
 
+      var box = document.createElement('div');
+      box.className = 'ark-modal-box ' + safeType;
+
+      var header = document.createElement('div');
+      header.className = 'ark-modal-header';
+      var iconSpan = document.createElement('span');
+      iconSpan.className = 'ark-modal-icon';
+      iconSpan.textContent = String(opts.icon || '⚠️');
+      var h3 = document.createElement('h3');
+      h3.textContent = String(opts.title == null ? '' : opts.title);
+      header.appendChild(iconSpan);
+      header.appendChild(h3);
+
+      var body = document.createElement('div');
+      body.className = 'ark-modal-body';
+      if (opts.message instanceof Node) {
+        body.appendChild(opts.message);
+      } else if (Array.isArray(opts.message)) {
+        opts.message.forEach(function(part) {
+          if (part instanceof Node) body.appendChild(part);
+          else if (part != null) body.appendChild(document.createTextNode(String(part)));
+        });
+      } else {
+        body.textContent = String(opts.message == null ? '' : opts.message);
+      }
+
+      var actions = document.createElement('div');
+      actions.className = 'ark-modal-actions';
+
+      var cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'cbi-button cbi-button-neutral ark-modal-cancel';
+      cancelBtn.textContent = T('Cancelar', 'Cancel', 'Cancelar');
+
+      var confirmBtn = document.createElement('button');
+      confirmBtn.type = 'button';
+      confirmBtn.className = 'cbi-button cbi-button-negative ark-modal-confirm';
+      confirmBtn.textContent = String(opts.confirmText || T('Confirmar', 'Confirm', 'Confirmar'));
+
+      actions.appendChild(cancelBtn);
+      actions.appendChild(confirmBtn);
+      box.appendChild(header);
+      box.appendChild(body);
+      box.appendChild(actions);
+      overlay.appendChild(box);
       document.body.appendChild(overlay);
 
       var escHandler = null;
@@ -1323,11 +1493,11 @@
       };
       overlay._arkClose = closeModal;
 
-      overlay.querySelector('.ark-modal-cancel').addEventListener('click', function() {
+      cancelBtn.addEventListener('click', function() {
         closeModal();
       });
 
-      overlay.querySelector('.ark-modal-confirm').addEventListener('click', function() {
+      confirmBtn.addEventListener('click', function() {
         closeModal();
         if (typeof opts.onConfirm === 'function') opts.onConfirm();
       });
@@ -1341,20 +1511,48 @@
     },
 
     showCountdownScreen: function(title, seconds, note) {
+      var totalSec = Math.max(1, parseInt(seconds, 10) || 60);
       var scr = document.createElement('div');
       scr.className = 'ark-fullscreen-overlay';
-      scr.innerHTML = '' + '<div class="ark-countdown-card">' + '<div class="ark-spinner-ring"></div>' + '<h2>' + title + '</h2>' + '<div class="ark-countdown-num" id="ark-timer-val">' + seconds + 's</div>' + '<div class="ark-countdown-progress"><div class="ark-progress-bar" id="ark-timer-bar"></div></div>' + '<p class="ark-countdown-note">' + note + '</p>' + '</div>';
 
+      var card = document.createElement('div');
+      card.className = 'ark-countdown-card';
+
+      var ring = document.createElement('div');
+      ring.className = 'ark-spinner-ring';
+
+      var h2 = document.createElement('h2');
+      h2.textContent = String(title == null ? '' : title);
+
+      var timerVal = document.createElement('div');
+      timerVal.className = 'ark-countdown-num';
+      timerVal.id = 'ark-timer-val';
+      timerVal.textContent = totalSec + 's';
+
+      var progress = document.createElement('div');
+      progress.className = 'ark-countdown-progress';
+      var timerBar = document.createElement('div');
+      timerBar.className = 'ark-progress-bar';
+      timerBar.id = 'ark-timer-bar';
+      progress.appendChild(timerBar);
+
+      var noteEl = document.createElement('p');
+      noteEl.className = 'ark-countdown-note';
+      noteEl.textContent = String(note == null ? '' : note);
+
+      card.appendChild(ring);
+      card.appendChild(h2);
+      card.appendChild(timerVal);
+      card.appendChild(progress);
+      card.appendChild(noteEl);
+      scr.appendChild(card);
       document.body.appendChild(scr);
 
-      var remaining = seconds;
-      var timerVal = document.getElementById('ark-timer-val');
-      var timerBar = document.getElementById('ark-timer-bar');
-
+      var remaining = totalSec;
       var interval = setInterval(function() {
         remaining--;
         if (timerVal) timerVal.textContent = remaining + 's';
-        if (timerBar) timerBar.style.width = ((seconds - remaining) / seconds * 100) + '%';
+        if (timerBar) timerBar.style.width = ((totalSec - remaining) / totalSec * 100) + '%';
 
         if (remaining <= 0) {
           clearInterval(interval);
@@ -1521,17 +1719,17 @@
       view.appendChild(container);
 
       function getChannelMeta(mhz, is24) {
-        var ch = is24 ? ((mhz - 2407) / 5) : ((mhz - 5000) / 5);
+        var ch = mhz === 2484 ? 14 : (mhz === 5935 ? 2 : (mhz >= 5955 ? Math.round((mhz - 5950) / 5) : (mhz >= 5000 ? Math.round((mhz - 5000) / 5) : Math.round((mhz - 2407) / 5))));
         if (mhz === 2412 || mhz === 2437 || mhz === 2462) return { ch: ch, badge: T('Recomendado / Sem sobreposição', 'Recommended / Non-overlapping', 'Recomendado / Sin solapamiento'), type: 'gold' };
         if (mhz >= 2417 && mhz <= 2432) return { ch: ch, badge: T('Sobreposição canais 1 e 6', 'Overlaps ch 1 & 6', 'Solapa canales 1 y 6'), type: 'warn' };
         if (mhz >= 2442 && mhz <= 2457) return { ch: ch, badge: T('Sobreposição canais 6 e 11', 'Overlaps ch 6 & 11', 'Solapa canales 6 y 11'), type: 'warn' };
-        if (mhz === 2467 || mhz === 2472) return { ch: ch, badge: T('Restrito', 'Restricted', 'Restringido'), type: 'info' };
+        if (mhz === 2467 || mhz === 2472 || mhz === 2484) return { ch: ch, badge: T('Restrito', 'Restricted', 'Restringido'), type: 'info' };
         if (mhz === 5180) return { ch: 36, badge: T('Recomendado / Âncora 160 MHz / Sem DFS', 'Recommended / 160 MHz Anchor / Non-DFS', 'Recomendado / Ancla 160 MHz / Sin DFS'), type: 'gold' };
-        if (mhz >= 5200 && mhz <= 5240) return { ch: ch, badge: T('Seguro / 160 MHz', 'Safe / 160 MHz'), type: 'good' };
+        if (mhz >= 5200 && mhz <= 5240) return { ch: ch, badge: T('Seguro / 160 MHz', 'Safe / 160 MHz', 'Seguro / 160 MHz'), type: 'good' };
         if (mhz === 5260) return { ch: 52, badge: T('DFS Bloco 2A / 160 MHz', 'DFS Block 2A / 160 MHz', 'DFS Bloque 2A / 160 MHz'), type: 'dfs' };
         if (mhz >= 5280 && mhz <= 5320) return { ch: ch, badge: T('DFS Bloco 2A', 'DFS Block 2A', 'DFS Bloque 2A'), type: 'dfs' };
         if (mhz >= 5500 && mhz <= 5580) return { ch: ch, badge: T('DFS Limpo', 'DFS Clean', 'DFS Limpio'), type: 'dfs' };
-        if (mhz >= 5600 && mhz <= 5640) return { ch: ch, badge: T('⚠️ Radar TDWR / Espera 10m', '⚠️ TDWR Radar / 10m wait'), type: 'danger' };
+        if (mhz >= 5600 && mhz <= 5640) return { ch: ch, badge: T('⚠️ Radar TDWR / Espera 10m', '⚠️ TDWR Radar / 10m wait', '⚠️ Radar TDWR / Espera 10m'), type: 'danger' };
         if (mhz >= 5660 && mhz <= 5720) return { ch: ch, badge: T('DFS Limpo / Máx 80 MHz', 'DFS Clean / Max 80 MHz', 'DFS Limpio / Máx 80 MHz'), type: 'dfs' };
         if (mhz === 5745) return { ch: 149, badge: T('Recomendado / Alta Potência / Sem DFS', 'Recommended / High Power / Non-DFS', 'Recomendado / Alta Potencia / Sin DFS'), type: 'gold' };
         if (mhz >= 5765 && mhz <= 5805) return { ch: ch, badge: T('Alta Potência / Sem DFS', 'High Power / Non-DFS', 'Alta Potencia / Sin DFS'), type: 'good' };
@@ -1599,13 +1797,13 @@
                   var meta = getChannelMeta(ch.mhz, is24);
 
                   var color = pct < 20 ? '#10b981' : (pct < 60 ? '#f59e0b' : '#ef4444');
-                  var statusLabel = pct < 20 ? T('Excelente', 'Excellent') : (pct < 60 ? T('Moderado', 'Moderate') : T('Congestionado', 'Congested'));
+                  var statusLabel = pct < 20 ? T('Excelente', 'Excellent', 'Excelente') : (pct < 60 ? T('Moderado', 'Moderate', 'Moderado') : T('Congestionado', 'Congested', 'Congestionado'));
                   var bStyle = badgeStyles[meta.type] || badgeStyles.info;
                   
                   out += '<div style="margin-bottom:12px;">';
                   out += '<div style="display:flex; justify-content:space-between; align-items:flex-start; font-size:12px; margin-bottom:4px; gap:8px;">';
                   out += '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; flex:1; min-width:0;">';
-                  out += '<span style="font-weight:700; color:#fff; white-space:nowrap;">' + T('Canal ', 'Channel ') + meta.ch + '</span>';
+                  out += '<span style="font-weight:700; color:#fff; white-space:nowrap;">' + T('Canal ', 'Channel ', 'Canal ') + meta.ch + '</span>';
                   out += '<span style="font-size:11px; color:#94a3b8; white-space:nowrap;">(' + ch.mhz + ' MHz)</span>';
                   out += '<span style="font-size:10px; padding:2px 6px; border-radius:4px; ' + bStyle + '; word-break:break-word;">' + meta.badge + '</span>';
                   out += '</div>';
@@ -1688,7 +1886,7 @@
           badge.title = isKernel
             ? T('Thread do Kernel Linux', 'Linux kernel thread', 'Hilo del Kernel Linux')
             : T('Processo ativo na RAM', 'Active process in RAM', 'Proceso activo en RAM');
-          badge.innerHTML = isKernel ? '⚡ Kernel' : T('🟢 Ativo', '🟢 Active', '🟢 Activo');
+          badge.textContent = isKernel ? '⚡ Kernel' : T('🟢 Ativo', '🟢 Active', '🟢 Activo');
           cmdCell.insertBefore(badge, cmdCell.firstChild);
         }
 
@@ -1700,7 +1898,17 @@
            var rawRam = parseFloat(ramCell.textContent);
            if (!isNaN(rawRam) && rawRam > 99) {
               var vszTip = T('Memória Virtual (VSZ): ', 'Virtual Memory (VSZ): ', 'Memoria Virtual (VSZ): ') + rawRam + '%. ' + T('Pré-alocação virtual; consumo físico (RSS) é menor.', 'Virtual pre-allocation; physical RSS usage is much lower.', 'Preasignación virtual; el consumo físico (RSS) es menor.');
-              ramCell.innerHTML = '<span title="' + vszTip + '" style="color:var(--ark-orange);font-weight:600;">~ ' + Math.min(99, (rawRam/2)).toFixed(1) + '% <small class="ex-muted" style="font-size:0.75rem;">(RSS est.)</small></span>';
+              ramCell.textContent = '';
+              var rssSpan = document.createElement('span');
+              rssSpan.title = vszTip;
+              rssSpan.style.cssText = 'color:var(--ark-orange);font-weight:600;';
+              rssSpan.appendChild(document.createTextNode('~ ' + Math.min(99, (rawRam/2)).toFixed(1) + '% '));
+              var rssSmall = document.createElement('small');
+              rssSmall.className = 'ex-muted';
+              rssSmall.style.fontSize = '0.75rem';
+              rssSmall.textContent = '(RSS est.)';
+              rssSpan.appendChild(rssSmall);
+              ramCell.appendChild(rssSpan);
            }
            ramCell.setAttribute('data-normalized', '1');
         }
@@ -1718,21 +1926,31 @@
           var lower = text.toLowerCase();
           btn.classList.add('ark-proc-btn');
 
+          var setBtnIconText = function(targetBtn, iconChar, labelStr) {
+            if (targetBtn.tagName !== 'BUTTON') return;
+            targetBtn.textContent = '';
+            var iconEl = document.createElement('span');
+            iconEl.className = 'ark-btn-icon';
+            iconEl.textContent = iconChar;
+            targetBtn.appendChild(iconEl);
+            targetBtn.appendChild(document.createTextNode(' ' + labelStr));
+          };
+
           if (lower.indexOf('suspender') !== -1 || lower.indexOf('hangup') !== -1 || lower.indexOf('hup') !== -1 || lower.indexOf('recarregar') !== -1 || lower.indexOf('reload') !== -1 || lower.indexOf('recargar') !== -1) {
             btn.classList.add('ark-btn-hup');
             btn.title = T('Recarregar configuração (SIGHUP)', 'Reload configuration (SIGHUP)', 'Recargar configuración (SIGHUP)');
-            btn.innerHTML = '<span class="ark-btn-icon">🔄</span> ' + T('Recarregar', 'Reload', 'Recargar');
-          } else if (lower.indexOf('terminar') !== -1 || lower.indexOf('term') !== -1) {
+            setBtnIconText(btn, '🔄', T('Recarregar', 'Reload', 'Recargar'));
+          } else if (lower.indexOf('terminar') !== -1 || lower.indexOf('term') !== -1 || lower.indexOf('finalizar') !== -1) {
             btn.classList.add('ark-btn-term');
             btn.title = T('Encerrar com segurança (SIGTERM)', 'Stop gracefully (SIGTERM)', 'Detener con seguridad (SIGTERM)');
             if (!btn.querySelector('.ark-btn-icon')) {
-              btn.innerHTML = '<span class="ark-btn-icon">⚠️</span> ' + text;
+              setBtnIconText(btn, '⚠️', text);
             }
-          } else if (lower.indexOf('matar') !== -1 || lower.indexOf('kill') !== -1) {
+          } else if (lower.indexOf('matar') !== -1 || lower.indexOf('kill') !== -1 || lower.indexOf('forzar') !== -1) {
             btn.classList.add('ark-btn-kill');
             btn.title = T('Forçar encerramento (SIGKILL)', 'Force kill (SIGKILL)', 'Forzar cierre (SIGKILL)');
             if (!btn.querySelector('.ark-btn-icon')) {
-              btn.innerHTML = '<span class="ark-btn-icon">🛑</span> ' + text;
+              setBtnIconText(btn, '🛑', text);
             }
           }
         });
@@ -1797,9 +2015,9 @@
                 var actionsEl = (typeof E === 'function') ? E('div', {}, [
                   E('button', { 'class': 'btn cbi-button-action', 'click': makeSignalHandler(1, proc.PID) }, T('Recarregar', 'Reload', 'Recargar')),
                   ' ',
-                  E('button', { 'class': 'btn cbi-button-negative', 'click': makeSignalHandler(15, proc.PID) }, T('Terminar', 'Terminate')),
+                  E('button', { 'class': 'btn cbi-button-negative', 'click': makeSignalHandler(15, proc.PID) }, T('Terminar', 'Terminate', 'Finalizar')),
                   ' ',
-                  E('button', { 'class': 'btn cbi-button-negative', 'click': makeSignalHandler(9, proc.PID) }, T('Matar', 'Kill'))
+                  E('button', { 'class': 'btn cbi-button-negative', 'click': makeSignalHandler(9, proc.PID) }, T('Matar', 'Kill', 'Forzar cierre'))
                 ]) : '';
 
                 rows.push([
@@ -2096,9 +2314,9 @@
         'INPUT': '📥 <strong>' + T('Entrada do Roteador', 'Router Input', 'Entrada del Router') + '</strong> — ' + T('Acessos locais (LuCI, SSH, DNS). WAN bloqueada.', 'Local service access (LuCI, SSH, DNS). WAN blocked.', 'Accesos locales (LuCI, SSH, DNS). WAN bloqueada.'),
         'FORWARD': '🔀 <strong>' + T('Tráfego de Passagem', 'Forwarded Traffic', 'Tráfico Reenviado') + '</strong> — ' + T('Filtra tráfego entre WAN e LAN (padrão <code>DROP</code>).', 'Filters WAN↔LAN traffic (default <code>DROP</code>).', 'Filtra tráfico entre WAN y LAN (política <code>DROP</code>).'),
         'OUTPUT': '📤 <strong>' + T('Saída do Roteador', 'Router Outbound', 'Salida del Router') + '</strong> — ' + T('Pacotes originados pelo roteador (NTP, DNS, updates).', 'Packets sent by the router (NTP, DNS, updates).', 'Paquetes generados por el router (NTP, DNS, updates).'),
-        'zone_lan_input': '🏠 <strong>' + T('Entrada LAN', 'LAN Input') + '</strong> — ' + T('Conexões da rede local ao roteador.', 'Local network connections to the router.', 'Conexiones de red local al router.'),
-        'zone_wan_input': '⚡ <strong>' + T('Entrada WAN', 'WAN Input') + '</strong> — ' + T('Acessos externos ao roteador (bloqueados).', 'External internet requests to router (blocked).', 'Accesos externos al router (bloqueados).'),
-        'zone_lan_forward': '🏠 ➔ 🌐 <strong>' + T('LAN ➔ Internet', 'LAN ➔ WAN') + '</strong> — ' + T('Tráfego de saída dos clientes locais (permitido).', 'Outbound client internet traffic (allowed).', 'Tráfico saliente de clientes locales (permitido).'),
+        'zone_lan_input': '🏠 <strong>' + T('Entrada LAN', 'LAN Input', 'Entrada LAN') + '</strong> — ' + T('Conexões da rede local ao roteador.', 'Local network connections to the router.', 'Conexiones de red local al router.'),
+        'zone_wan_input': '⚡ <strong>' + T('Entrada WAN', 'WAN Input', 'Entrada WAN') + '</strong> — ' + T('Acessos externos ao roteador (bloqueados).', 'External internet requests to router (blocked).', 'Accesos externos al router (bloqueados).'),
+        'zone_lan_forward': '🏠 ➔ 🌐 <strong>' + T('LAN ➔ Internet', 'LAN ➔ WAN', 'LAN ➔ Internet') + '</strong> — ' + T('Tráfego de saída dos clientes locais (permitido).', 'Outbound client internet traffic (allowed).', 'Tráfico saliente de clientes locales (permitido).'),
         'zone_wan_forward': '🌐 ➔ 🏠 <strong>WAN ➔ LAN</strong> — ' + T('Bloqueado; liberado apenas via Port Forward.', 'Blocked; allowed only via Port Forwarding.', 'Bloqueado; permitido solo con Reenvío de Puertos.'),
         'syn_flood': '🛡️ <strong>' + T('Proteção SYN Flood', 'SYN Flood Protection', 'Protección SYN Flood') + '</strong> — ' + T('Limita rajadas TCP anômalas.', 'Rate-limits abnormal TCP SYN bursts.', 'Limita ráfagas TCP anómalas.'),
         'input_rule': '⚙️ <strong>' + T('Regras de Entrada', 'Custom Input', 'Reglas de Entrada') + '</strong>' + customSuf,
@@ -2110,12 +2328,12 @@
         { title: T('PACOTES', 'PACKETS', 'PAQUETES'), tip: T('Pacotes processados', 'Matched packets', 'Paquetes procesados') },
         { title: T('TRÁFEGO', 'TRAFFIC', 'TRÁFICO'), tip: T('Volume de dados', 'Data volume', 'Volumen de datos') },
         { title: T('AÇÃO', 'TARGET', 'ACCIÓN'), tip: 'ACCEPT / DROP / REJECT' },
-        { title: T('PROTOCOLO', 'PROTOCOL'), tip: 'TCP / UDP / ICMP / ALL' },
-        { title: T('ENTRADA', 'IN'), tip: T('Interface de entrada', 'Ingress interface', 'Interfaz de entrada') },
+        { title: T('PROTOCOLO', 'PROTOCOL', 'PROTOCOLO'), tip: 'TCP / UDP / ICMP / ALL' },
+        { title: T('ENTRADA', 'IN', 'ENTRADA'), tip: T('Interface de entrada', 'Ingress interface', 'Interfaz de entrada') },
         { title: T('SAÍDA', 'OUT', 'SALIDA'), tip: T('Interface de saída', 'Egress interface', 'Interfaz de salida') },
         { title: T('ORIGEM', 'SOURCE', 'ORIGEN'), tip: T('IP de origem', 'Source IP', 'IP de origen') },
-        { title: T('DESTINO', 'DEST'), tip: T('IP de destino', 'Destination IP', 'IP de destino') },
-        { title: T('ESTADO', 'STATE'), tip: 'RELATED,ESTABLISHED' },
+        { title: T('DESTINO', 'DEST', 'DESTINO'), tip: T('IP de destino', 'Destination IP', 'IP de destino') },
+        { title: T('ESTADO', 'STATE', 'ESTADO'), tip: 'RELATED,ESTABLISHED' },
         { title: T('DESCRIÇÃO', 'COMMENT', 'DESCRIPCIÓN'), tip: T('Comentário da regra', 'Rule comment', 'Comentario de regla') }
       ];
 
@@ -2131,9 +2349,9 @@
         // Policy badge formatting
         var hHtml = h.innerHTML;
         if (hHtml.indexOf('ark-chip') === -1) {
-          var polLbl = T('Política: ', 'Policy: ');
-          hHtml = hHtml.replace(/(?:Política|Policy):\s*<em>ACCEPT<\/em>/i, polLbl + '<span class="ark-chip online" style="font-size:10px;padding:2px 8px;">' + T('ACCEPT (Permitir)', 'ACCEPT (Allow)') + '</span>');
-          hHtml = hHtml.replace(/(?:Política|Policy):\s*<em>DROP<\/em>/i, polLbl + '<span class="ark-chip danger" style="font-size:10px;padding:2px 8px;">' + T('DROP (Bloquear)', 'DROP (Block)') + '</span>');
+          var polLbl = T('Política: ', 'Policy: ', 'Política: ');
+          hHtml = hHtml.replace(/(?:Política|Policy):\s*<em>ACCEPT<\/em>/i, polLbl + '<span class="ark-chip online" style="font-size:10px;padding:2px 8px;">' + T('ACCEPT (Permitir)', 'ACCEPT (Allow)', 'ACCEPT (Permitir)') + '</span>');
+          hHtml = hHtml.replace(/(?:Política|Policy):\s*<em>DROP<\/em>/i, polLbl + '<span class="ark-chip danger" style="font-size:10px;padding:2px 8px;">' + T('DROP (Bloquear)', 'DROP (Block)', 'DROP (Bloquear)') + '</span>');
           hHtml = hHtml.replace(/(?:Política|Policy):\s*<em>REJECT<\/em>/i, polLbl + '<span class="ark-chip warning" style="font-size:10px;padding:2px 8px;">' + T('REJECT (Rejeitar)', 'REJECT', 'REJECT (Rechazar)') + '</span>');
           h.innerHTML = hHtml;
         }
@@ -2535,7 +2753,7 @@
 
       var nsCard = document.createElement('div');
       nsCard.className = 'ark-diag-card';
-      nsCard.innerHTML = '<div class="ark-diag-card-title"><span>🔍</span> ' + T('Consulta DNS (Nslookup)', 'DNS Lookup (Nslookup)') + '</div><div class="ark-diag-card-desc">' + T('Resolve domínios em IPs.', 'Resolves domains to IP addresses.', 'Resuelve dominios en IPs.') + '</div><div id="ark-ns-slot" style="margin-top:auto;"></div>';
+      nsCard.innerHTML = '<div class="ark-diag-card-title"><span>🔍</span> ' + T('Consulta DNS (Nslookup)', 'DNS Lookup (Nslookup)', 'Consulta DNS (Nslookup)') + '</div><div class="ark-diag-card-desc">' + T('Resolve domínios em IPs.', 'Resolves domains to IP addresses.', 'Resuelve dominios en IPs.') + '</div><div id="ark-ns-slot" style="margin-top:auto;"></div>';
 
       grid.appendChild(pingCard);
       grid.appendChild(traceCard);
@@ -2616,7 +2834,7 @@
           card = document.createElement('div');
           card.id = cardId;
           card.className = 'ark-radio-card ' + cardClass;
-          card.innerHTML = '<div class="ark-radio-header"><div class="ark-radio-title-wrap"><h3>' + titleText + '</h3><div class="ark-radio-meta" id="ark-r' + rKey + '-meta">' + T('Identificando hardware...', 'Identifying hardware...') + '</div><div class="ark-radio-badges" id="ark-r' + rKey + '-badges"><span class="ark-chip primary" id="ark-r' + rKey + '-chan-chip">' + T('Canal --', 'Channel --') + '</span><span class="ark-chip info" id="ark-r' + rKey + '-bitrate-chip" style="display:none;"></span><span class="ark-chip online" id="ark-r' + rKey + '-status-chip">🟢 ' + T('Rádio Ativo', 'Radio Active', 'Radio Activa') + '</span></div></div><div class="ark-radio-actions" id="ark-r' + rKey + '-actions"></div></div><div style="font-size:12px;font-weight:700;color:#94a3b8;margin-top:8px;">' + T('Redes Wi-Fi Transmitidas:', 'Broadcasted Wi-Fi Networks:') + '</div><div class="ark-ssid-list" id="ark-r' + rKey + '-ssids"></div>';
+          card.innerHTML = '<div class="ark-radio-header"><div class="ark-radio-title-wrap"><h3>' + titleText + '</h3><div class="ark-radio-meta" id="ark-r' + rKey + '-meta">' + T('Identificando hardware...', 'Identifying hardware...', 'Identificando hardware...') + '</div><div class="ark-radio-badges" id="ark-r' + rKey + '-badges"><span class="ark-chip primary" id="ark-r' + rKey + '-chan-chip">' + T('Canal --', 'Channel --', 'Canal --') + '</span><span class="ark-chip info" id="ark-r' + rKey + '-bitrate-chip" style="display:none;"></span><span class="ark-chip online" id="ark-r' + rKey + '-status-chip">🟢 ' + T('Rádio Ativo', 'Radio Active', 'Radio Activa') + '</span></div></div><div class="ark-radio-actions" id="ark-r' + rKey + '-actions"></div></div><div style="font-size:12px;font-weight:700;color:#94a3b8;margin-top:8px;">' + T('Redes Wi-Fi Transmitidas:', 'Broadcasted Wi-Fi Networks:', 'Redes Wi-Fi Transmitidas:') + '</div><div class="ark-ssid-list" id="ark-r' + rKey + '-ssids"></div>';
           grid.appendChild(card);
         }
         return card;
@@ -2712,7 +2930,7 @@
           if (chanBadge && chanMatch) {
             var ch = chanMatch[1];
             var f = chanMatch[2] ? ' (' + chanMatch[2] + ')' : '';
-            chanBadge.textContent = T('Canal ', 'Channel ') + ch + f;
+            chanBadge.textContent = T('Canal ', 'Channel ', 'Canal ') + ch + f;
           }
 
           var bitBadge = document.getElementById('ark-r' + currentRadio + '-bitrate-chip');
@@ -2844,7 +3062,7 @@
 
         var aHeader = document.createElement('div');
         aHeader.className = 'ark-assoclist-header';
-        aHeader.innerHTML = '<div class="ark-assoclist-title-wrap"><h3>📶 ' + titleStr + '</h3><span class="ark-chip primary" id="ark-assoclist-count">' + T('Buscando...', 'Scanning...') + '</span></div><div class="ark-table-swipe-hint">↔ ' + T('Deslize para ver sinal e taxas', 'Swipe table to view signal & rates', 'Deslice para ver señal y tasas') + '</div>';
+        aHeader.innerHTML = '<div class="ark-assoclist-title-wrap"><h3>📶 ' + titleStr + '</h3><span class="ark-chip primary" id="ark-assoclist-count">' + T('Buscando...', 'Scanning...', 'Escaneando...') + '</span></div><div class="ark-table-swipe-hint">↔ ' + T('Deslize para ver sinal e taxas', 'Swipe table to view signal & rates', 'Deslice para ver señal y tasas') + '</div>';
 
         var respWrap = document.createElement('div');
         respWrap.className = 'ark-table-responsive';
@@ -3085,11 +3303,11 @@
       if (!table) return;
 
       var swatches = [
-        ['#00FF00', '#000', T('Verde', 'Green')],
+        ['#00FF00', '#000', T('Verde', 'Green', 'Verde')],
         ['#00E5FF', '#000', T('Ciano', 'Cyan', 'Cian')],
-        ['#3B82F6', '#fff', T('Azul', 'Blue')],
+        ['#3B82F6', '#fff', T('Azul', 'Blue', 'Azul')],
         ['#8B5CF6', '#fff', T('Roxo', 'Purple', 'Morado')],
-        ['#EC4899', '#fff', T('Rosa', 'Pink')],
+        ['#EC4899', '#fff', T('Rosa', 'Pink', 'Rosa')],
         ['#F59E0B', '#000', T('Âmbar', 'Amber', 'Ámbar')],
         ['#EF4444', '#fff', T('Vermelho', 'Red', 'Rojo')],
         ['#FFFFFF', '#000', T('Branco', 'White', 'Blanco')]
@@ -3113,9 +3331,9 @@
         rainbow: T('Arco-Íris', 'Rainbow', 'Arcoíris')
       };
       var spdLabels = {
-        slow: T('Lenta', 'Slow'),
+        slow: T('Lenta', 'Slow', 'Lenta'),
         normal: 'Normal',
-        fast: T('Rápida', 'Fast')
+        fast: T('Rápida', 'Fast', 'Rápida')
       };
       var hexErrShort = T('Cor HEX inválida (use #RRGGBB)', 'Invalid HEX color (use #RRGGBB)', 'Color HEX no válido (use #RRGGBB)');
       var errApplyPrefix = T('⚠️ Erro ao aplicar: ', '⚠️ Failed to apply: ', '⚠️ Error al aplicar: ');
@@ -3238,22 +3456,44 @@
           var chosenSpeed = (speedSelect && speedSelect.value) || 'normal';
           var effectLabel = effLabels[chosenEffect] || chosenEffect;
           var speedLabel = spdLabels[chosenSpeed] || chosenSpeed;
+          function parseLedActionRes(res) {
+            if (!res || res.code !== 0) {
+              var detail = (res && ((res.stderr || '').trim() || (res.stdout || '').trim())) || (T('código ', 'code ', 'código ') + (res ? res.code : T('desconhecido', 'unknown', 'desconocido')));
+              throw new Error(detail);
+            }
+            var rawOut = String(res.stdout || '').trim();
+            if (rawOut) {
+              var lines = rawOut.split(/\r?\n/);
+              for (var li = lines.length - 1; li >= 0; li--) {
+                var ln = lines[li].trim();
+                if (ln.charAt(0) === '{') {
+                  try {
+                    var parsed = JSON.parse(ln);
+                    if (parsed && (parsed.success === false || parsed.ok === false || parsed.error)) {
+                      throw new Error(parsed.error || parsed.message || rawOut);
+                    }
+                    break;
+                  } catch (jsonErr) {
+                    if (jsonErr && jsonErr.name !== 'SyntaxError') throw jsonErr;
+                  }
+                }
+              }
+            }
+          }
+
           if (fb) {
             fb.style.display = 'block';
             fb.style.background = 'rgba(59, 130, 246, 0.15)';
             fb.style.color = '#60a5fa';
-            fb.textContent = T('⏳ Aplicando ', '⏳ Applying ') + (chosenEffect === 'rainbow' ? (effLabels.rainbow + ' (' + speedLabel + ')') : (chosenColor + ' (' + effectLabel + ')')) + '...';
+            fb.textContent = T('⏳ Aplicando ', '⏳ Applying ', '⏳ Aplicando ') + (chosenEffect === 'rainbow' ? (effLabels.rainbow + ' (' + speedLabel + ')') : (chosenColor + ' (' + effectLabel + ')')) + '...';
           }
           if (callExec) {
             callExec('/usr/libexec/ark-theme-led', ['set-led-rgb-color', chosenColor, chosenEffect, chosenSpeed]).then(function(res) {
-              if (!res || res.code !== 0) {
-                var detail = (res && ((res.stderr || '').trim() || (res.stdout || '').trim())) || (T('código ', 'code ') + (res ? res.code : T('desconhecido', 'unknown', 'desconocido')));
-                throw new Error(detail);
-              }
+              parseLedActionRes(res);
               if (fb) {
                 fb.style.background = 'rgba(16, 185, 129, 0.2)';
                 fb.style.color = '#34d399';
-                fb.textContent = '✅ ' + (chosenEffect === 'rainbow' ? effLabels.rainbow : (chosenColor + ' (' + effectLabel + ')')) + T(' aplicado!', ' applied!');
+                fb.textContent = '✅ ' + (chosenEffect === 'rainbow' ? effLabels.rainbow : (chosenColor + ' (' + effectLabel + ')')) + T(' aplicado!', ' applied!', ' aplicado!');
                 setTimeout(function() { fb.style.display = 'none'; }, 4000);
               }
 
@@ -3273,6 +3513,13 @@
                 indEl.style.background = (chosenEffect === 'rainbow') ? '' : chosenColor;
                 indEl.style.boxShadow = (chosenEffect === 'rainbow') ? '' : ('0 0 12px ' + chosenColor);
               });
+              callExec('/usr/libexec/ark-theme-ro', ['get-led-hardware-info']).then(function(infoRes) {
+                if (!infoRes || infoRes.code !== 0) return;
+                try {
+                  var data = JSON.parse(infoRes.stdout || '{}');
+                  if (data && Array.isArray(data.leds)) renderHardwareCards(data);
+                } catch(e){}
+              }).catch(function(){});
             }).catch(function(err) {
               if (fb) {
                 fb.style.display = 'block';
@@ -3309,14 +3556,25 @@
       }
 
       function renderHardwareCards(info) {
+        if (!info || !Array.isArray(info.leds)) return;
         hardwareInfo = info;
         var titleEl = document.getElementById('ark-led-hardware-title');
         if (titleEl && info.model) {
           titleEl.textContent = hwPanelTitle + ' (' + info.model + '):';
         }
 
-        if (info.has_rgb) {
-          var rgbSection = document.getElementById('ark-rgb-picker-section');
+        var leds = info.leds;
+        var hasLeds = leds.length > 0;
+        var rgbSection = document.getElementById('ark-rgb-picker-section');
+
+        container.querySelectorAll('.ark-preset-tile').forEach(function(tile) {
+          tile.disabled = !hasLeds;
+          tile.style.opacity = hasLeds ? '' : '0.45';
+          tile.style.cursor = hasLeds ? '' : 'not-allowed';
+          tile.setAttribute('aria-disabled', hasLeds ? 'false' : 'true');
+        });
+
+        if (info.has_rgb && hasLeds) {
           if (rgbSection) rgbSection.style.display = 'block';
           if (info.current_rgb_hex) {
             syncColor(info.current_rgb_hex, 'init');
@@ -3328,35 +3586,51 @@
             speedSelect.value = info.current_speed;
           }
           updateEffectUI();
+        } else if (!hasLeds && rgbSection) {
+          rgbSection.style.display = 'none';
         }
 
         var grid = document.getElementById('ark-led-tiles');
         if (!grid) return;
-        grid.innerHTML = '';
+        grid.textContent = '';
+
+        if (!hasLeds) {
+          var emptyCard = document.createElement('div');
+          emptyCard.className = 'ark-led-card';
+          emptyCard.style.cssText = 'grid-column:1 / -1;display:flex;align-items:center;gap:10px;padding:16px;color:var(--ark-text-muted);';
+          emptyCard.textContent = T(
+            '⚠️ Nenhum LED físico controlável detectado neste hardware (ex.: x86, VM ou placa sem /sys/class/leds).',
+            '⚠️ No controllable physical LEDs detected on this hardware (e.g., x86, VM, or board without /sys/class/leds).',
+            '⚠️ No se detectaron LEDs físicos controlables en este hardware (ej.: x86, VM o placa sin /sys/class/leds).'
+          );
+          grid.appendChild(emptyCard);
+          return;
+        }
 
         var activeEffect = (info && info.current_effect) || 'breathe';
         var activeSpeed = (info && info.current_speed) || 'normal';
 
-        (info.leds || []).forEach(function(l) {
+        leds.forEach(function(l) {
           var domId = l.sysfs.replace(/[^a-zA-Z0-9_-]/g, '_');
           var card = document.createElement('div');
           card.className = 'ark-led-card';
           card.id = 'tile-' + domId;
 
+          var isRgbLed = (l.type === 'status_rgb' || l.sysfs === 'rgb:status' || l.color === 'rgb' || domId === 'aw21018_front' || domId === 'aw21018_top');
           var indClass = 'ark-led-indicator ' + (l.color || 'green');
           if (l.trigger === 'none' && l.brightness === 0) indClass = 'ark-led-indicator off';
-          if (activeEffect === 'rainbow' && (l.type === 'status_rgb' || l.sysfs === 'rgb:status' || l.color === 'rgb' || domId === 'aw21018_front' || domId === 'aw21018_top')) {
+          if (activeEffect === 'rainbow' && isRgbLed) {
             indClass = 'ark-led-indicator rainbow speed-' + activeSpeed;
           } else if (l.trigger === 'breathing') {
             indClass += ' breathing speed-' + activeSpeed;
           }
 
-          var trigVal = activeEffect === 'rainbow' ? T('arco-íris', 'rainbow', 'arcoíris') : (l.trigger || T('padrão', 'default', 'predeterminado'));
+          var trigVal = (activeEffect === 'rainbow' && isRgbLed) ? T('arco-íris', 'rainbow', 'arcoíris') : (l.trigger || T('padrão', 'default', 'predeterminado'));
           card.innerHTML = '<div class="ark-led-header"><span class="' + escHtml(indClass) + '" id="ind-' + domId + '"></span><div><div class="ark-led-title">' + escHtml(l.name) + '</div><div class="ark-led-sub">' + escHtml(l.sub) + '</div></div></div><div style="font-size:12px;color:var(--ark-text-muted);">' + T('Gatilho ativo: ', 'Active trigger: ', 'Disparador activo: ') + '<code style="color:var(--ark-text);">' + escHtml(trigVal) + '</code></div>';
 
           grid.appendChild(card);
 
-          if ((l.type === 'status_rgb' || l.sysfs === 'rgb:status' || l.color === 'rgb') && l.hex_color) {
+          if (isRgbLed && l.hex_color) {
             var el = card.querySelector('#ind-' + domId);
             if (el && indClass.indexOf('off') === -1) {
               if (activeEffect === 'rainbow') {
@@ -3370,7 +3644,7 @@
           }
         });
 
-        sanitizeTableRows(info.leds);
+        sanitizeTableRows(leds);
       }
 
       function updateIndicators(preset) {
@@ -3400,6 +3674,15 @@
 
       var applyPreset = function(presetName) {
         var fb = document.getElementById('ark-led-feedback');
+        if (hardwareInfo && Array.isArray(hardwareInfo.leds) && hardwareInfo.leds.length === 0) {
+          if (fb) {
+            fb.style.display = 'block';
+            fb.style.background = 'rgba(245, 158, 11, 0.18)';
+            fb.style.color = '#fbbf24';
+            fb.textContent = T('⚠️ Nenhum LED físico controlável disponível neste hardware.', '⚠️ No controllable physical LEDs available on this hardware.', '⚠️ No hay LEDs físicos controlables disponibles en este hardware.');
+          }
+          return;
+        }
         var labels = {
           smart: presetList[0][1],
           night: presetList[1][1],
@@ -3411,14 +3694,32 @@
           fb.style.display = 'block';
           fb.style.background = 'rgba(59, 130, 246, 0.15)';
           fb.style.color = '#60a5fa';
-          fb.textContent = T('⏳ Aplicando ', '⏳ Applying ') + label + '...';
+          fb.textContent = T('⏳ Aplicando ', '⏳ Applying ', '⏳ Aplicando ') + label + '...';
         }
 
         if (callExec) {
           callExec('/usr/libexec/ark-theme-led', ['set-led-preset', presetName]).then(function(res) {
             if (!res || res.code !== 0) {
-              var detail = (res && ((res.stderr || '').trim() || (res.stdout || '').trim())) || (T('código ', 'code ') + (res ? res.code : T('desconhecido', 'unknown', 'desconocido')));
+              var detail = (res && ((res.stderr || '').trim() || (res.stdout || '').trim())) || (T('código ', 'code ', 'código ') + (res ? res.code : T('desconhecido', 'unknown', 'desconocido')));
               throw new Error(detail);
+            }
+            var rawOut = String(res.stdout || '').trim();
+            if (rawOut) {
+              var lines = rawOut.split(/\r?\n/);
+              for (var li = lines.length - 1; li >= 0; li--) {
+                var ln = lines[li].trim();
+                if (ln.charAt(0) === '{') {
+                  try {
+                    var parsed = JSON.parse(ln);
+                    if (parsed && (parsed.success === false || parsed.ok === false || parsed.error)) {
+                      throw new Error(parsed.error || parsed.message || rawOut);
+                    }
+                    break;
+                  } catch (jsonErr) {
+                    if (jsonErr && jsonErr.name !== 'SyntaxError') throw jsonErr;
+                  }
+                }
+              }
             }
             if (fb) {
               fb.style.background = 'rgba(16, 185, 129, 0.2)';
@@ -3438,7 +3739,7 @@
                 if (!infoRes || infoRes.code !== 0) return;
                 try {
                   var data = JSON.parse(infoRes.stdout || '{}');
-                  if (data && data.leds) renderHardwareCards(data);
+                  if (data && Array.isArray(data.leds)) renderHardwareCards(data);
                 } catch(e){}
               }).catch(function(){});
             }
@@ -3455,6 +3756,7 @@
 
       container.querySelectorAll('.ark-preset-tile').forEach(function(tile) {
         tile.addEventListener('click', function() {
+          if (this.disabled) return;
           var p = this.getAttribute('data-led-preset');
           applyPreset(p);
         });
@@ -3463,8 +3765,8 @@
       if (callExec) {
         callExec('/usr/libexec/ark-theme-ro', ['get-led-hardware-info']).then(function(res) {
           try {
-            var data = JSON.parse(res.stdout || '{}');
-            if (data && data.leds) {
+            var data = (res && res.code === 0) ? JSON.parse(res.stdout || '{}') : null;
+            if (data && Array.isArray(data.leds)) {
               renderHardwareCards(data);
             }
           } catch(e) {
@@ -3504,7 +3806,7 @@
       });
 
       // 3. Modernize any raw unstyled submit buttons across any page
-      var rawSubmits = document.querySelectorAll('input[type="submit"]:not(.cbi-button):not(.btn):not(.hidden), input[type="button"]:not(.cbi-button):not(.btn):not(.hidden), button:not(.cbi-button):not(.btn):not(.ark-pwd-toggle):not(.ark-modal-close):not([class*="ex-"])');
+      var rawSubmits = document.querySelectorAll('input[type="submit"]:not(.cbi-button):not(.btn):not(.hidden):not([class*="ark-"]):not([class*="ex-"]), input[type="button"]:not(.cbi-button):not(.btn):not(.hidden):not([class*="ark-"]):not([class*="ex-"]), button:not(.cbi-button):not(.btn):not(.ark-pwd-toggle):not(.ark-modal-close-btn):not([class*="ark-"]):not([class*="ex-"])');
       rawSubmits.forEach(function(b) {
         var val = (b.value || b.textContent || '').trim().toLowerCase();
         if (val.indexOf('salvar') !== -1 || val.indexOf('save') !== -1) {

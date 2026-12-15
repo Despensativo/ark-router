@@ -3,7 +3,7 @@ const renderMethods = {
 	render: function(loaded) {
 		const self = this;
 		if (typeof window !== 'undefined') window._arkViewInstance = this;
-		this.board=loaded[0]||{}; this.countries=(loaded[1]&&loaded[1].results)||[]; this.capabilities=loaded[2]||{features:{}}; dashboardLanguage=this.capabilities.language||'pt-br';if(typeof window!=='undefined'){window.dashboardLanguage=dashboardLanguage;}this.applyAppearance();this.applyBrand(this.capabilities.title);if(typeof loadDashboardLanguage==='function'){loadDashboardLanguage(dashboardLanguage).then(enableTranslation);}else{enableTranslation();} const data=loaded[3]; if(typeof initCardStatesFromUci==='function'&&data&&data.equipeDashboardConfig){initCardStatesFromUci(data.equipeDashboardConfig);} const w=wifiConfig(data.wireless), release=((this.board.release||{}).description||'').split(' ').slice(0,2).join(' '), panelTitle=this.capabilities.title||'ARK Router';
+		this.board=loaded[0]||{}; this.countries=(loaded[1]&&loaded[1].results)||[]; this.capabilities=loaded[2]||{features:{}}; dashboardLanguage=this.capabilities.language||'pt-br';if(typeof window!=='undefined'){window.dashboardLanguage=dashboardLanguage;}this.applyAppearance();this.applyBrand(this.capabilities.title);if(typeof loadDashboardLanguage==='function'){loadDashboardLanguage(dashboardLanguage).then(enableTranslation);}else{enableTranslation();} const data=loaded[3]; if(typeof initCardStatesFromUci==='function'&&data&&data.equipeDashboardConfig){initCardStatesFromUci(data.equipeDashboardConfig);} const w=wifiConfig(data.wireless, data.equipeDashboardConfig), release=((this.board.release||{}).description||'').split(' ').slice(0,2).join(' '), panelTitle=this.capabilities.title||'ARK Router';
 		try {
 			if (typeof window !== 'undefined' && window.history && window.history.replaceState && window.location.search) {
 				var sp = new URLSearchParams(window.location.search);
@@ -345,22 +345,64 @@ const renderMethods = {
 					class: 'ex-mini-button ex-wan-edit-button',
 					click: L.bind(function(ev) {
 						const btn = ev.currentTarget;
-						const doRestoreWan1 = function() {
+						let restoredMac = wan1Cfg.macaddr || '';
+						if (!restoredMac) {
+							Object.keys(netCfgValues || {}).some(function(k) {
+								const sec = netCfgValues[k];
+								if (sec && (sec['.type'] === 'device' || sec.name) && (sec.name === wan1CurDev || sec.name === port) && sec.macaddr) {
+									restoredMac = sec.macaddr;
+									return true;
+								}
+								return false;
+							});
+						}
+						const rawProto = String(wan1Cfg.proto || 'dhcp').toLowerCase();
+						const wanProto = (rawProto && rawProto !== 'none' && typeof ARK_SUPPORTED_WAN_PROTO_RE !== 'undefined' && ARK_SUPPORTED_WAN_PROTO_RE.test(rawProto))
+							? rawProto
+							: ((rawProto === 'pppoe' || rawProto === 'static') ? rawProto : 'dhcp');
+						const doRestoreWan1 = function(confirmEv) {
+							const confirmBtn = confirmEv && confirmEv.currentTarget;
+							if (confirmBtn && confirmBtn.disabled) return;
+							if (btn && !confirmBtn && btn.disabled) return;
 							if (btn) { btn.disabled = true; btn.textContent = _t('Restaurando WAN1…'); }
-							const wanProto = (wan1Cfg.proto === 'pppoe' || wan1Cfg.proto === 'static') ? wan1Cfg.proto : 'dhcp';
+							if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = _t('Restaurando WAN1…'); }
 							const restoreArgs = ['wan-save', 'iface=wan', 'mode=wan', 'device=' + port, 'proto=' + wanProto];
-							if (wanProto === 'pppoe' && wan1Cfg.username) {
-								restoreArgs.push('username=' + wan1Cfg.username);
+							if (wanProto === 'pppoe') {
+								if (wan1Cfg.username) restoreArgs.push('username=' + wan1Cfg.username);
 								if (wan1Cfg.password) restoreArgs.push('password=' + wan1Cfg.password);
+								if (wan1Cfg.host_uniq) restoreArgs.push('host_uniq=' + wan1Cfg.host_uniq);
+								if (wan1Cfg.ac) restoreArgs.push('ac=' + wan1Cfg.ac);
+								if (wan1Cfg.service) restoreArgs.push('service=' + wan1Cfg.service);
 							} else if (wanProto === 'static' && wan1Cfg.ipaddr && wan1Cfg.netmask) {
 								restoreArgs.push('ipaddr=' + wan1Cfg.ipaddr, 'netmask=' + wan1Cfg.netmask);
 								if (wan1Cfg.gateway) restoreArgs.push('gateway=' + wan1Cfg.gateway);
 							}
+							if (restoredMac) restoreArgs.push('macaddr=' + restoredMac);
+							if (wan1Cfg.modem_ip) restoreArgs.push('modem_ip=' + wan1Cfg.modem_ip);
+							const rawDns = Array.isArray(wan1Cfg.dns) ? wan1Cfg.dns.filter(Boolean).join(' ') : String(wan1Cfg.dns || '').trim();
+							if (rawDns) restoreArgs.push('dns=' + rawDns);
+							let wanVlan = String(wan1Cfg.ark_vlan || wan1Cfg.vlan || '').trim();
+							if (!wanVlan) {
+								const vMatch = String(wan1Cfg.device || wan1Cfg.ifname || '').match(/\.([0-9]+)$/);
+								if (vMatch) wanVlan = vMatch[1];
+							}
+							if (wanVlan) restoreArgs.push('vlan=' + wanVlan);
+							if (wan1Cfg.ark_wan_media) restoreArgs.push('ark_wan_media=' + wan1Cfg.ark_wan_media);
+							if (wan1Cfg.peeraddr) restoreArgs.push('peeraddr=' + wan1Cfg.peeraddr);
+							if (wan1Cfg.tunlink) restoreArgs.push('tunlink=' + wan1Cfg.tunlink);
+							if (wan1Cfg.metric) restoreArgs.push('metric=' + wan1Cfg.metric);
+							if (wan1Cfg.ipv6 !== undefined && wan1Cfg.ipv6 !== '') restoreArgs.push('ipv6=' + (String(wan1Cfg.ipv6) === '0' ? '0' : '1'));
+							const wan6Cfg = (netCfgValues && netCfgValues.wan6) || {};
+							const delVal = (wan1Cfg.delegate !== undefined && wan1Cfg.delegate !== '') ? wan1Cfg.delegate : wan6Cfg.delegate;
+							if (delVal !== undefined && delVal !== '') restoreArgs.push('delegate=' + (String(delVal) === '0' ? '0' : '1'));
+							if (wan1Cfg.ark_plan_dl_kbps) restoreArgs.push('plan_dl=' + wan1Cfg.ark_plan_dl_kbps);
+							if (wan1Cfg.ark_plan_ul_kbps) restoreArgs.push('plan_ul=' + wan1Cfg.ark_plan_ul_kbps);
 							fs.exec('/usr/sbin/equipe-dashboard-control', restoreArgs).then(checkControlResult).then(function(r) {
 								ui.hideModal();
 								reloadSoon(_t('Porta WAN física restaurada como WAN1 com todas as configurações mantidas! Recarregando…'), 1500, false, true);
 							}).catch(function(e) {
 								if (btn) { btn.disabled = false; btn.textContent = _t('Restaurar como WAN1'); }
+								if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = _t('Confirmar e Restaurar WAN1'); }
 								if (reloadAfterExpectedDisconnect(e, _t('Restaurando porta WAN1… Recarregando painel…'), 3500)) return;
 								ui.addNotification(null, E('p', {}, [e.message || _t('Erro ao restaurar WAN1')]), 'danger');
 							});
@@ -370,9 +412,11 @@ const renderMethods = {
 							return;
 						}
 						const oldPortLbl = portLabel(wan1CurDev, data);
-						const protoLbl = wan1Cfg.proto === 'pppoe'
+						const protoLbl = wanProto === 'pppoe'
 							? (wan1Cfg.username ? _t('PPPoE (%s)').replace('%s', wan1Cfg.username) : 'PPPoE')
-							: (wan1Cfg.proto === 'static' ? _t('IP Fixo (%s)').replace('%s', wan1Cfg.ipaddr || '') : _t('DHCP Automático'));
+							: (wanProto === 'static'
+								? _t('IP Fixo (%s)').replace('%s', wan1Cfg.ipaddr || '')
+								: (wanProto === 'dhcp' ? _t('DHCP Automático') : (typeof arkWanProtoLabel === 'function' ? arkWanProtoLabel(wanProto) : wanProto.toUpperCase())));
 						ui.showModal(_t('🔄 Restaurar Porta WAN Física como WAN1'), [
 							E('div', { class: 'alert-message notice', style: 'border-left: 4px solid #38bdf8; background: rgba(56, 189, 248, 0.12); padding: 14px 16px; border-radius: 10px; margin-bottom: 14px;' }, [
 								E('strong', { style: 'display:block; margin-bottom:6px; color:#38bdf8; font-size:1rem;' }, [
@@ -386,7 +430,7 @@ const renderMethods = {
 								]),
 								E('ul', { style: 'margin:0; padding-left:18px; line-height:1.5; font-size:0.9rem;' }, [
 									E('li', {}, [_t('Conexão preservada: '), E('strong', {}, [protoLbl])]),
-									wan1Cfg.macaddr ? E('li', {}, [_t('MAC Clonado preservado: '), E('strong', {}, [wan1Cfg.macaddr])]) : null,
+									restoredMac ? E('li', {}, [_t('MAC Clonado preservado: '), E('strong', {}, [restoredMac])]) : null,
 									wan1Cfg.modem_ip ? E('li', {}, [_t('Acesso à ONU preservado: '), E('strong', {}, [wan1Cfg.modem_ip])]) : null,
 									E('li', {}, [_t('Após confirmar, conecte o cabo de internet na '), E('strong', {}, [portLabel(port, data)])])
 								].filter(Boolean))
@@ -563,7 +607,7 @@ const renderMethods = {
 		]);
 
 		const root=E('div',{class:'ex-dashboard'},[
-			E('section',{class:'ex-hero'},[E('div',{},[E('span',{class:'ex-eyebrow'},[heroEyebrow]),E('h2',{},[panelTitle]),E('p',{},[this.board.model||'OpenWrt','  •  ',release,'  •  ARK Router ',arkVersion]),E('div',{style:'display:flex;flex-wrap:wrap;gap:8px;align-items:center;'},[E('div',{id:'ex-gamer-sqm-top',class:'ex-hero-speedify online ex-hero-gamer-chip',style:(!initHeroSat&&initSqmInstalled&&initSqmOn)?'':'display:none'},[E('span',{},[_t('Modo Gamer SQM')]),E('strong',{id:'ex-hero-gamer-top-engine'},[_t('ATIVO')]),E('small',{id:'ex-hero-gamer-top-rates'},['—'])]),E('div',{id:'ex-speedify-top',class:'ex-hero-speedify standby',style:'display:none'},[E('span',{},['Speedify']),E('strong',{},['—']),E('small',{},['—'])])])]),E('div',{class:'ex-hero-status'},[E('span',{id:'ex-global-status',class:'ex-pill standby'},[_t('VERIFICANDO')]),E('div',{id:'ex-clock-wrap',class:'ex-clock-wrap',style:'cursor:pointer;display:flex;flex-direction:column;align-items:inherit;gap:2px;margin:2px 0;',title:_t('Ajustar relógio e fuso horário do roteador'),'click':L.bind(this.showNtpModal,this)},[E('span',{id:'ex-date',style:'font-size:0.78rem;font-weight:600;opacity:0.85;letter-spacing:0.02em;'},['--/--/----']),E('strong',{id:'ex-clock',style:'font-size:1.45rem;font-variant-numeric:tabular-nums;line-height:1.15;'},['--:--:--'])]),E('small',{id:'ex-refresh-summary'},[_t('sessão de 12 horas • atualização a cada 3 segundos')]),E('div',{class:'ex-hero-actions'},[opModeButton,gamerSqmButton,languageButton,E('button',{class:'ex-hero-feature-button ex-hero-setup-button','click':L.bind(this.showEzSetup,this)},['Ark - Setup']),E('button',{class:'ex-hero-feature-button','click':L.bind(this.showFeatureCenter,this)},[_t('Recursos')])])])]),
+			E('section',{class:'ex-hero'},[E('div',{},[E('span',{class:'ex-eyebrow'},[heroEyebrow]),E('h2',{},[panelTitle]),E('p',{},[this.board.model||'OpenWrt','  •  ',release,'  •  ARK Router ',arkVersion]),E('div',{style:'display:flex;flex-wrap:wrap;gap:8px;align-items:center;'},[E('div',{id:'ex-gamer-sqm-top',class:'ex-hero-speedify online ex-hero-gamer-chip',style:(!initHeroSat&&initSqmInstalled&&initSqmOn)?'':'display:none'},[E('span',{},[_t('Modo Gamer SQM')]),E('strong',{id:'ex-hero-gamer-top-engine'},[_t('ATIVO')]),E('small',{id:'ex-hero-gamer-top-rates'},['—'])]),E('div',{id:'ex-speedify-top',class:'ex-hero-speedify standby',style:'display:none'},[E('span',{},['Speedify']),E('strong',{},['—']),E('small',{},['—'])])])]),E('div',{class:'ex-hero-status'},[E('span',{id:'ex-global-status',class:'ex-pill standby'},[_t('VERIFICANDO')]),E('div',{id:'ex-clock-wrap',class:'ex-clock-wrap',style:'cursor:pointer;display:flex;flex-direction:column;align-items:inherit;gap:2px;margin:2px 0;',title:_t('Ajustar relógio e fuso horário do roteador'),'click':L.bind(this.showNtpModal,this)},[E('span',{id:'ex-date',style:'font-size:0.78rem;font-weight:600;opacity:0.85;letter-spacing:0.02em;'},['--/--/----']),E('strong',{id:'ex-clock',style:'font-size:1.45rem;font-variant-numeric:tabular-nums;line-height:1.15;'},['--:--:--'])]),E('small',{id:'ex-refresh-summary'},[_t('sessão de 12 horas • atualização a cada 3 segundos')]),E('div',{class:'ex-hero-actions'},[opModeButton,gamerSqmButton,languageButton,(!initHeroSat?E('button',{class:'ex-hero-feature-button ex-hero-setup-button','click':L.bind(this.showEzSetup,this)},['Ark - Setup']):null),E('button',{class:'ex-hero-feature-button','click':L.bind(this.showFeatureCenter,this)},[_t('Recursos')])].filter(Boolean))])]),
 			E('div',{id:'ex-update-banner-container'}),
 			E('div',{id:'ex-doctor-banner',class:'ex-doctor-banner',style:'display:none;'}),
 			E('section',{class:'ex-card ex-health-strip'},[
@@ -594,7 +638,7 @@ const renderMethods = {
 			E('div',{class:'ex-grid ex-grid-2'},[metricCard('↓',_t('Download agora'),'ex-download','ex-down-total','#3b82f6'),metricCard('↑',_t('Upload agora'),'ex-upload','ex-up-total','#a855f7')]),
 			E('div',{class:'ex-grid ex-grid-2 ex-history-grid'},[historyCard('down',_t('Download ao longo do dia'),'#3b82f6'),historyCard('up',_t('Upload ao longo do dia'),'#a855f7')]),
 			E('p',{id:'ex-history-samples',class:'ex-history-caption'},[_t('A primeira amostra aparecerá em até 1 minuto')]),
-			(function(){
+			isApNode ? '' : (function(){
 				const netCfg = values(data.networkConfig);
 				const isAutoWanActive = !!(netCfg.autowan && String(netCfg.autowan.enabled) === '1');
 				const isWanToLanActive = !!(netCfg.autowan && String(netCfg.autowan.wan_to_lan) === '1');
@@ -614,6 +658,7 @@ const renderMethods = {
 						wanToLanSummaryEl.textContent = _t('Restaurando porta WAN para modo padrão…');
 						fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-wan-to-lan', '0'])
 						.then(function(r) {
+							checkControlResult(r, _t('Falha ao aplicar configuração de Auto-WAN.'));
 							chk.disabled = false;
 							chk.checked = false;
 							wanToLanSummaryEl.textContent = _t('Desativado • A porta WAN física opera exclusivamente como entrada de internet principal.');
@@ -621,6 +666,7 @@ const renderMethods = {
 						}).catch(function(e) {
 							chk.disabled = false;
 							chk.checked = true;
+							wanToLanSummaryEl.textContent = _t('Ativo • A porta WAN física opera como rede local (LAN) com detecção automática de internet.');
 							ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 						});
 						return;
@@ -660,12 +706,16 @@ const renderMethods = {
 								E('button', {
 									class: 'btn cbi-button cbi-button-positive',
 									style: 'font-weight:bold;',
-									'click': function() {
+									'click': function(ev) {
+										const cBtn = ev && ev.currentTarget;
+										if (cBtn && cBtn.disabled) return;
+										if (cBtn) cBtn.disabled = true;
 										ui.hideModal();
 										chk.disabled = true;
 										wanToLanSummaryEl.textContent = _t('Convertendo porta WAN em LAN…');
 										fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-wan-to-lan', '1'])
 										.then(function(r) {
+											checkControlResult(r, _t('Falha ao aplicar configuração de Auto-WAN.'));
 											chk.disabled = false;
 											chk.checked = true;
 											wanToLanSummaryEl.textContent = _t('Ativo • A porta WAN física opera como rede local (LAN) com detecção automática de internet.');
@@ -673,6 +723,7 @@ const renderMethods = {
 										}).catch(function(e) {
 											chk.disabled = false;
 											chk.checked = false;
+											wanToLanSummaryEl.textContent = _t('Desativado • A porta WAN física opera exclusivamente como entrada de internet principal.');
 											ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 										});
 									}
@@ -683,7 +734,7 @@ const renderMethods = {
 						ui.showModal(_t('Converter porta WAN em LAN?'), modalBody);
 					}).catch(function(e) {
 						chk.disabled = false;
-						ui.addNotification(null, E('p', {}, [_t('Falha ao verificar status da porta WAN: %s').replace('%s', e.message)]), 'danger');
+						ui.addNotification(null, E('p', {}, [_t('Falha ao verificar status da porta WAN: %s').replace('%s', _t(e.message))]), 'danger');
 					});
 				};
 
@@ -697,6 +748,7 @@ const renderMethods = {
 						if (summaryEl) summaryEl.textContent = _t('Desativando Auto-WAN…');
 						fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-toggle', '0'])
 						.then(function(r) {
+							checkControlResult(r, _t('Falha ao aplicar configuração de Auto-WAN.'));
 							chk.disabled = false;
 							if (summaryEl) summaryEl.textContent = _t('Desativado • As portas físicas permanecem fixas conforme a topologia padrão.');
 							if (pillEl) { pillEl.className = 'ex-pill standby'; pillEl.textContent = _t('STANDBY'); }
@@ -713,6 +765,7 @@ const renderMethods = {
 						}).catch(function(e) {
 							chk.disabled = false;
 							chk.checked = true;
+							if (summaryEl) summaryEl.textContent = _t('Ativo • Portas vagas monitoradas para detecção inteligente de novas conexões.');
 							ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 						});
 						return;
@@ -739,12 +792,16 @@ const renderMethods = {
 							E('button', {
 								class: 'btn cbi-button cbi-button-positive',
 								style: 'font-weight:bold;',
-								'click': function() {
+								'click': function(ev) {
+									const cBtn = ev && ev.currentTarget;
+									if (cBtn && cBtn.disabled) return;
+									if (cBtn) cBtn.disabled = true;
 									ui.hideModal();
 									chk.disabled = true;
 									if (summaryEl) summaryEl.textContent = _t('Ativando Auto-WAN…');
 									fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-toggle', '1'])
 									.then(function(r) {
+										checkControlResult(r, _t('Falha ao aplicar configuração de Auto-WAN.'));
 										chk.disabled = false;
 										chk.checked = true;
 										if (summaryEl) summaryEl.textContent = _t('Ativo • Portas vagas monitoradas para detecção inteligente de novas conexões.');
@@ -765,6 +822,7 @@ const renderMethods = {
 									}).catch(function(e) {
 										chk.disabled = false;
 										chk.checked = false;
+										if (summaryEl) summaryEl.textContent = _t('Desativado • As portas físicas permanecem fixas conforme a topologia padrão.');
 										ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 									});
 								}
@@ -783,6 +841,7 @@ const renderMethods = {
 					if (btnFail) btnFail.disabled = true;
 					fs.exec('/usr/sbin/equipe-dashboard-control', ['autowan-policy-set', pol])
 					.then(function(r) {
+						checkControlResult(r, _t('Falha ao aplicar configuração de Auto-WAN.'));
 						if (btnBal) {
 							btnBal.disabled = false;
 							btnBal.className = 'btn cbi-button ' + (pol === 'balanced' ? 'cbi-button-positive' : 'cbi-button-neutral');
@@ -1019,20 +1078,21 @@ const renderMethods = {
 					sqmPill
 				]);
 				const sqmTitle = E('div',{class:'ex-card-title'},[
-					E('div',{},[E('span',{class:'ex-kicker'},[_t('CONTROLE DE FILAS & LATÊNCIA')]),E('h3',{id:'ex-qos-card-heading'},[isHfscEngineInit ? _t('SQM / QoS (HFSC + FQ-CoDel Turbo)') : _t('SQM / QoS (CAKE Layer Cake)')])]),
+					E('div',{},[E('span',{class:'ex-kicker'},[_t('CONTROLE DE FILAS & LATÊNCIA')]),E('h3',{id:'ex-qos-card-heading'},[isHfscEngineInit ? _t('SQM / QoS (HFSC + FQ-CoDel Turbo)') : _t('SQM / QoS (CAKE Layer Cake)')]),E('small',{class:'ex-muted',style:'display:block;margin-top:2px;font-size:0.78rem;'},[isSqmActive ? _t('Filas ativas. Ajuste velocidades ou motor de QoS abaixo.') : _t('Defina a velocidade do seu plano de internet para eliminar o bufferbloat.')])]),
 					sqmTitleActions
 				]);
 				const sqmToggleInput = E('input',{id:'ex-qos-toggle',type:'checkbox','change':L.bind(function(ev){self.toggleSqm(ev.currentTarget);},self)});
 				const isWaveformAplusInit = !isSatNode && !qosWanProfiles.some(function(profile){
 					return !!(sqmVals[profile.section] && sqmVals[profile.section].waveform_aplus === '0');
 				});
+				const eqValsInit = values(data.equipeDashboardConfig);
 				const isGamingPortsInit = !isSatNode && !qosWanProfiles.some(function(profile){
 					return !!(sqmVals[profile.section] && sqmVals[profile.section].gaming_ports === '0');
-				}) && !((data.equipeDashboardConfig && data.equipeDashboardConfig.settings && data.equipeDashboardConfig.settings.sqm_gaming_ports === '0'));
+				}) && !((eqValsInit.settings && eqValsInit.settings.sqm_gaming_ports === '0'));
 				const isPacketSteeringInit = !isSatNode && !qosWanProfiles.some(function(profile){
 					return !!(sqmVals[profile.section] && sqmVals[profile.section].packet_steering === '0');
-				}) && !((data.equipeDashboardConfig && data.equipeDashboardConfig.settings && data.equipeDashboardConfig.settings.sqm_packet_steering === '0'));
-				const ipv6ModeInit = (data.equipeDashboardConfig && data.equipeDashboardConfig.ipv6 && data.equipeDashboardConfig.ipv6.mode) || '';
+				}) && !((eqValsInit.settings && eqValsInit.settings.sqm_packet_steering === '0'));
+				const ipv6ModeInit = (eqValsInit.ipv6 && eqValsInit.ipv6.mode) || '';
 				const waveformToggleInput = E('input',{id:'ex-qos-waveform-aplus-toggle',type:'checkbox','change':L.bind(function(ev){self.toggleWaveformAplus(ev.currentTarget);},self)});
 				waveformToggleInput.checked = isWaveformAplusInit;
 				const gamingPortsToggleInput = E('input',{id:'ex-qos-gaming-ports-toggle',type:'checkbox','change':L.bind(function(ev){self.toggleGamingPorts(ev.currentTarget);},self)});
@@ -1058,20 +1118,18 @@ const renderMethods = {
 						]) : '',
 						!isSatNode ? E('div', {
 							id: 'ex-qos-clat-warning',
-							style: 'display: ' + (ipv6ModeInit === 'ipv6_clat' ? 'flex' : 'none') + '; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; padding: 12px 14px; border-radius: 12px; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45); color: #fef3c7; font-size: 12.5px; line-height: 1.45;'
+							style: 'display: ' + (ipv6ModeInit === 'ipv6_clat' ? 'flex' : 'none') + '; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; padding: 12px 14px; border-radius: 12px; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45); color: var(--ex-ink, inherit); font-size: 12.5px; line-height: 1.45;'
 						}, [
 							E('div', { style: 'flex: 1 1 260px;' }, [
-								E('strong', { style: 'display: block; color: #fbbf24; margin-bottom: 2px;' }, [_t('⚠️ Conflito Detectado: Modo 6 IPv6 (Túnel 464XLAT / Cloudflare) Ativo')]),
+								E('strong', { style: 'display: block; color: var(--ex-warn-ink, #d97706); margin-bottom: 2px;' }, [_t('⚠️ Conflito Detectado: Modo 6 IPv6 (Túnel 464XLAT / Cloudflare) Ativo')]),
 								_t('O túnel virtual ark_clat6 encapsula o tráfego IPv4 por fora do Ingress do SQM e adiciona ~25 ms de latência base. Para Nota A+ real (+0 ms Download/Upload), utilize o Modo 2 (Pilha Dupla Global).')
 							]),
 							E('button', {
 								type: 'button',
 								class: 'btn cbi-button cbi-button-action ex-mini-button',
 								style: 'font-weight: 700; white-space: nowrap;',
-								click: L.bind(function() {
-									if (typeof self.applyIpv6Mode === 'function') {
-										self.applyIpv6Mode('dual_stack');
-									}
+								click: L.bind(function(ev) {
+									self.applyIpv6Mode('dual_stack', ev && ev.currentTarget);
 								}, self)
 							}, [_t('⚡ Mudar para Modo 2 (Pilha Dupla)')])
 						]) : '',
@@ -1101,13 +1159,13 @@ const renderMethods = {
 						]),
 						!isSatNode ? E('div', {
 							id: 'ex-qos-engine-selector-box',
-							style: 'margin: 12px 0; padding: 14px 16px; border-radius: 12px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.18);'
+							style: 'margin: 12px 0; padding: 14px 16px; border-radius: 12px; background: var(--ex-surface, rgba(127, 127, 127, 0.08)); border: 1px solid rgba(127, 127, 127, 0.24);'
 						}, [
 							E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;' }, [
-								E('strong', { style: 'font-size: 13.5px; color: #f8fafc;' }, [_t('⚙️ Motor de QoS (Escolha entre as 2 Opções):')]),
+								E('strong', { style: 'font-size: 13.5px; color: var(--ex-ink, inherit);' }, [_t('⚙️ Motor de QoS (Escolha entre as 2 Opções):')]),
 								E('span', {
 									id: 'ex-qos-engine-active-pill',
-									style: 'font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 999px; white-space: nowrap; background: ' + (isHfscEngineInit ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)') + '; color: ' + (isHfscEngineInit ? '#38bdf8' : '#34d399') + '; border: 1px solid ' + (isHfscEngineInit ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)') + ';'
+									style: 'font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 999px; white-space: nowrap; background: ' + (isHfscEngineInit ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)') + '; color: ' + (isHfscEngineInit ? '#0284c7' : '#059669') + '; border: 1px solid ' + (isHfscEngineInit ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)') + ';'
 								}, [isHfscEngineInit ? _t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo') : _t('✅ MODELO ATIVO: CAKE (Layer Cake)')])
 							]),
 							E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px;' }, [
@@ -1115,85 +1173,85 @@ const renderMethods = {
 									role: 'button',
 									tabindex: '0',
 									id: 'ex-qos-engine-btn-cake',
-									style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: #f8fafc; transition: all .18s ease; background: ' + (!isHfscEngineInit ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 78, 59, 0.25))' : 'rgba(15, 23, 42, 0.45)') + '; border: ' + (!isHfscEngineInit ? '2px solid #10b981' : '1px solid rgba(148, 163, 184, 0.18)') + '; box-shadow: ' + (!isHfscEngineInit ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none') + ';',
+									style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: var(--ex-ink, inherit); transition: all .18s ease; background: ' + (!isHfscEngineInit ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(6, 78, 59, 0.12))' : 'var(--ex-surface, rgba(127, 127, 127, 0.06))') + '; border: ' + (!isHfscEngineInit ? '2px solid #10b981' : '1px solid rgba(127, 127, 127, 0.24)') + '; box-shadow: ' + (!isHfscEngineInit ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none') + ';',
 									click: L.bind(function() { self.selectSqmEngine('cake'); }, self)
 								}, [
 									E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap;' }, [
-										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #34d399; white-space: nowrap;' }, [_t('🛡️ Opção 1: CAKE (Layer Cake)')]),
+										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #10b981; white-space: nowrap;' }, [_t('🛡️ Opção 1: CAKE (Layer Cake)')]),
 										E('span', {
 											id: 'ex-qos-engine-state-cake',
 											style: !isHfscEngineInit
 												? 'font-size: 10.5px; font-weight: 800; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: #10b981; color: #052e16;'
-												: 'font-size: 10.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: rgba(148, 163, 184, 0.14); color: #94a3b8;'
+												: 'font-size: 10.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: rgba(127, 127, 127, 0.14); color: var(--ex-muted, inherit);'
 										}, [!isHfscEngineInit ? _t('● ATIVO AGORA') : _t('○ Ativar')])
 									]),
 									E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px;' }, [
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.30);' }, [_t('👥 Isolamento Justo por IP')]),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.22);' }, [_t('📊 4 Filas DiffServ')]),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.22);' }, [_t('👨‍👩‍👧‍👦 Ideal Residências')])
+										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.14); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.30);' }, [_t('👥 Isolamento Justo por IP')]),
+										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.25);' }, [_t('📊 4 Filas DiffServ')]),
+										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.25);' }, [_t('👨‍👩‍👧‍👦 Ideal Residências')])
 									]),
-									E('div', { style: 'font-size: 12px; line-height: 1.45; color: #e2e8f0;' }, [
+									E('div', { style: 'font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit);' }, [
 										_t('Divide a internet cirurgicamente por aparelho da casa (dual-srchost / dual-dsthost), impedindo que um streaming 4K ou download puxe toda a banda. '),
-										E('strong', { style: 'color: #34d399;' }, [_t('Recomendado para casas com muitos usuários e dezenas de aparelhos em conexões de até ~700–800 Mbps.')])
+										E('strong', { style: 'color: #10b981;' }, [_t('Recomendado para casas com muitos usuários e dezenas de aparelhos em conexões de até ~700–800 Mbps.')])
 									])
 								]),
 								E('div', {
 									role: 'button',
 									tabindex: '0',
 									id: 'ex-qos-engine-btn-hfsc',
-									style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: #f8fafc; transition: all .18s ease; background: ' + (isHfscEngineInit ? 'linear-gradient(135deg, rgba(56, 189, 248, 0.18), rgba(12, 74, 110, 0.28))' : 'rgba(15, 23, 42, 0.45)') + '; border: ' + (isHfscEngineInit ? '2px solid #38bdf8' : '1px solid rgba(148, 163, 184, 0.18)') + '; box-shadow: ' + (isHfscEngineInit ? '0 0 18px rgba(56, 189, 248, 0.18)' : 'none') + ';',
+									style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: var(--ex-ink, inherit); transition: all .18s ease; background: ' + (isHfscEngineInit ? 'linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(12, 74, 110, 0.14))' : 'var(--ex-surface, rgba(127, 127, 127, 0.06))') + '; border: ' + (isHfscEngineInit ? '2px solid #38bdf8' : '1px solid rgba(127, 127, 127, 0.24)') + '; box-shadow: ' + (isHfscEngineInit ? '0 0 18px rgba(56, 189, 248, 0.18)' : 'none') + ';',
 									click: L.bind(function() { self.selectSqmEngine('hfsc_fq_codel'); }, self)
 								}, [
 									E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap;' }, [
-										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #38bdf8; white-space: nowrap;' }, [_t('🚀 Opção 2: HFSC + FQ-CoDel Turbo')]),
+										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #0ea5e9; white-space: nowrap;' }, [_t('🚀 Opção 2: HFSC + FQ-CoDel Turbo')]),
 										E('span', {
 											id: 'ex-qos-engine-state-hfsc',
 											style: isHfscEngineInit
 												? 'font-size: 10.5px; font-weight: 800; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: #38bdf8; color: #082f49;'
-												: 'font-size: 10.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: rgba(148, 163, 184, 0.14); color: #94a3b8;'
+												: 'font-size: 10.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: rgba(127, 127, 127, 0.14); color: var(--ex-muted, inherit);'
 										}, [isHfscEngineInit ? _t('● ATIVO AGORA') : _t('○ Ativar')])
 									]),
 									E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px;' }, [
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.32);' }, [_t('🎮 Curva Gamer < 1 ms')]),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.10); color: #bae6fd; border: 1px solid rgba(56, 189, 248, 0.22);' }, ['⚡ -40% CPU']),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(245, 158, 11, 0.20); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.40);' }, [_t('🔥 Essencial ≥ 800M / 1 Gbps')])
+										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.16); color: #0284c7; border: 1px solid rgba(56, 189, 248, 0.32);' }, [_t('🎮 Curva Gamer < 1 ms')]),
+										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.10); color: #0284c7; border: 1px solid rgba(56, 189, 248, 0.25);' }, ['⚡ -40% CPU']),
+										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(245, 158, 11, 0.18); color: #d97706; border: 1px solid rgba(245, 158, 11, 0.40);' }, [_t('🔥 Essencial ≥ 800M / 1 Gbps')])
 									]),
-									E('div', { style: 'font-size: 12px; line-height: 1.45; color: #e2e8f0;' }, [
+									E('div', { style: 'font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit);' }, [
 										_t('Reserva canal em Tempo Real (< 1 ms) para Jogos, VoIP e Ping com zero descarte, e usa FQ-CoDel Turbo (quantum 1514). '),
-										E('strong', { style: 'color: #fbbf24;' }, [_t('Essencial a partir de 800 Mbps, 1 Gbps ou Multi-Gigabit')]),
+										E('strong', { style: 'color: #d97706;' }, [_t('Essencial a partir de 800 Mbps, 1 Gbps ou Multi-Gigabit')]),
 										_t(', onde o CAKE satura a CPU em 100% e causa gargalo de processamento no roteador.')
 									])
 								])
 							]),
 							E('div', {
-								style: 'margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: rgba(0, 0, 0, 0.28); border-left: 3px solid #38bdf8; font-size: 11.5px; line-height: 1.5; color: #cbd5e1;'
+								style: 'margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: var(--ex-surface, rgba(127, 127, 127, 0.08)); border-left: 3px solid #38bdf8; font-size: 11.5px; line-height: 1.5; color: var(--ex-ink, inherit);'
 							}, [
 								E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;' }, [
-									E('strong', { style: 'color: #f8fafc; font-size: 12px;' }, [_t('💡 Guia de Engenharia: Quando escolher cada motor?')]),
-									E('span', { style: 'color: #fbbf24; font-weight: 700; font-size: 11px;' }, [_t('⚡ A partir de 800 Mbps / 1 Gbps: Use HFSC Turbo')])
+									E('strong', { style: 'color: var(--ex-ink, inherit); font-size: 12px;' }, [_t('💡 Guia de Engenharia: Quando escolher cada motor?')]),
+									E('span', { style: 'color: #d97706; font-weight: 700; font-size: 11px;' }, [_t('⚡ A partir de 800 Mbps / 1 Gbps: Use HFSC Turbo')])
 								]),
 								E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px;' }, [
 									E('div', {}, [
-										E('strong', { style: 'color: #34d399;' }, ['🛡️ CAKE (Layer Cake): ']),
+										E('strong', { style: 'color: #10b981;' }, ['🛡️ CAKE (Layer Cake): ']),
 										_t('Melhor para '), E('strong', {}, [_t('casas com muitos usuários')]), _t('. Divide a banda igualmente por aparelho (IP), impedindo que um único download de TV ou celular abafe os demais. Ideal em conexões de até ~700–800 Mbps.')
 									]),
 									E('div', {}, [
-										E('strong', { style: 'color: #38bdf8;' }, ['🚀 HFSC + FQ-CoDel Turbo: ']),
+										E('strong', { style: 'color: #0ea5e9;' }, ['🚀 HFSC + FQ-CoDel Turbo: ']),
 										_t('Melhor para '), E('strong', {}, [_t('Jogos (< 1 ms), chamadas e velocidade pura')]), _t('. Economiza ~40% de CPU. '),
-										E('strong', { style: 'color: #fbbf24;' }, [_t('Essencial a partir de 800 Mbps a 1 Gbps+')]),
+										E('strong', { style: 'color: #d97706;' }, [_t('Essencial a partir de 800 Mbps a 1 Gbps+')]),
 										_t(', onde o cálculo do CAKE satura os núcleos do roteador em 100% e limita a velocidade da sua fibra.')
 									])
 								])
 							]),
 							E('details', {
 								class: 'ex-qos-matrix-details',
-								style: 'margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(148, 163, 184, 0.22); font-size: 12px; line-height: 1.45;'
+								style: 'margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: var(--ex-surface, rgba(127, 127, 127, 0.06)); border: 1px solid rgba(127, 127, 127, 0.22); font-size: 12px; line-height: 1.45;'
 							}, [
 								E('summary', { style: 'cursor: pointer; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; user-select: none;' }, [
 									E('div', { style: 'display: flex; align-items: center; gap: 8px;' }, [
-										E('strong', { style: 'font-size: 13.5px; color: #f8fafc;' }, [_t('📊 Matriz de Classificação por Aplicação (L7 / DSCP)')]),
+										E('strong', { style: 'font-size: 13.5px; color: var(--ex-ink, inherit);' }, [_t('📊 Matriz de Classificação por Aplicação (L7 / DSCP)')]),
 										E('span', {
-											style: 'font-size: 10.5px; font-weight: 700; color: #34d399; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.35);'
+											style: 'font-size: 10.5px; font-weight: 700; color: #10b981; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.35);'
 										}, [_t('4 Filas DiffServ & HFSC RT')])
 									]),
 									E('span', { class: 'ex-pill online', style: 'font-size: 11px;' }, [_t('Ativo em Hardware (fw4 / nftables)')])
@@ -1205,11 +1263,11 @@ const renderMethods = {
 									E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px;' }, [
 										E('div', { style: 'padding: 10px 12px; border-radius: 10px; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25);' }, [
 											E('div', { style: 'display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;' }, [
-												E('strong', { style: 'color: #f87171; font-size: 12.5px;' }, [_t('🔴 Fila 1: Latência Zero / Voice (< 1 ms)')]),
-												E('span', { style: 'font-size: 10px; font-weight: 700; color: #fca5a5; padding: 1px 6px; border-radius: 4px; background: rgba(239, 68, 68, 0.2);' }, ['CS6 / CS5 / CS4 / EF'])
+												E('strong', { style: 'color: #ef4444; font-size: 12.5px;' }, [_t('🔴 Fila 1: Latência Zero / Voice (< 1 ms)')]),
+												E('span', { style: 'font-size: 10px; font-weight: 700; color: #dc2626; padding: 1px 6px; border-radius: 4px; background: rgba(239, 68, 68, 0.16);' }, ['CS6 / CS5 / CS4 / EF'])
 											]),
-											E('div', { style: 'font-size: 11.5px; color: #e2e8f0; line-height: 1.4;' }, [
-												E('strong', { style: 'color: #fca5a5;' }, [_t('Destino: ')]), _t('CAKE Voice Tin • HFSC Classe 1:10 (Real-Time)'), E('br'),
+											E('div', { style: 'font-size: 11.5px; color: var(--ex-ink, inherit); line-height: 1.4;' }, [
+												E('strong', { style: 'color: #ef4444;' }, [_t('Destino: ')]), _t('CAKE Voice Tin • HFSC Classe 1:10 (Real-Time)'), E('br'),
 												E('span', { class: 'ex-muted', style: 'font-size: 11px;' }, [
 													_t('🎮 80+ Jogos (CS2, Valorant, LoL, Dota, CoD, Fortnite), Consoles (PS5/Xbox/Switch), Discord RTC, VoIP (SIP/RTP), ICMP Ping, DNS (53/853), Handshakes TCP e L4S ECT(1).')
 												])
@@ -1217,11 +1275,11 @@ const renderMethods = {
 										]),
 										E('div', { style: 'padding: 10px 12px; border-radius: 10px; background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.25);' }, [
 											E('div', { style: 'display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;' }, [
-												E('strong', { style: 'color: #fbbf24; font-size: 12.5px;' }, [_t('🟡 Fila 2: Interativo / Videoconferência')]),
-												E('span', { style: 'font-size: 10px; font-weight: 700; color: #fde68a; padding: 1px 6px; border-radius: 4px; background: rgba(245, 158, 11, 0.2);' }, ['AF41 / CS5'])
+												E('strong', { style: 'color: #d97706; font-size: 12.5px;' }, [_t('🟡 Fila 2: Interativo / Videoconferência')]),
+												E('span', { style: 'font-size: 10px; font-weight: 700; color: #b45309; padding: 1px 6px; border-radius: 4px; background: rgba(245, 158, 11, 0.18);' }, ['AF41 / CS5'])
 											]),
-											E('div', { style: 'font-size: 11.5px; color: #e2e8f0; line-height: 1.4;' }, [
-												E('strong', { style: 'color: #fde68a;' }, [_t('Destino: ')]), _t('CAKE Video Tin • HFSC Classe 1:20 (Turbo)'), E('br'),
+											E('div', { style: 'font-size: 11.5px; color: var(--ex-ink, inherit); line-height: 1.4;' }, [
+												E('strong', { style: 'color: #d97706;' }, [_t('Destino: ')]), _t('CAKE Video Tin • HFSC Classe 1:20 (Turbo)'), E('br'),
 												E('span', { class: 'ex-muted', style: 'font-size: 11px;' }, [
 													_t('👥 Zoom, Microsoft Teams, Google Meet, Webex, WhatsApp Voz & Vídeo, STUN/TURN e tráfego interativo WebRTC.')
 												])
@@ -1229,11 +1287,11 @@ const renderMethods = {
 										]),
 										E('div', { style: 'padding: 10px 12px; border-radius: 10px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25);' }, [
 											E('div', { style: 'display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;' }, [
-												E('strong', { style: 'color: #34d399; font-size: 12.5px;' }, [_t('🟢 Fila 3: Navegação Geral & Streaming')]),
-												E('span', { style: 'font-size: 10px; font-weight: 700; color: #a7f3d0; padding: 1px 6px; border-radius: 4px; background: rgba(16, 185, 129, 0.2);' }, [_t('CS0 (Padrão)')])
+												E('strong', { style: 'color: #10b981; font-size: 12.5px;' }, [_t('🟢 Fila 3: Navegação Geral & Streaming')]),
+												E('span', { style: 'font-size: 10px; font-weight: 700; color: #059669; padding: 1px 6px; border-radius: 4px; background: rgba(16, 185, 129, 0.16);' }, [_t('CS0 (Padrão)')])
 											]),
-											E('div', { style: 'font-size: 11.5px; color: #e2e8f0; line-height: 1.4;' }, [
-												E('strong', { style: 'color: #a7f3d0;' }, [_t('Destino: ')]), _t('CAKE Best Effort • HFSC Classe 1:20 (Geral)'), E('br'),
+											E('div', { style: 'font-size: 11.5px; color: var(--ex-ink, inherit); line-height: 1.4;' }, [
+												E('strong', { style: 'color: #10b981;' }, [_t('Destino: ')]), _t('CAKE Best Effort • HFSC Classe 1:20 (Geral)'), E('br'),
 												E('span', { class: 'ex-muted', style: 'font-size: 11px;' }, [
 													_t('🌐 Navegação Web (HTTP/HTTPS/QUIC), Redes Sociais (Instagram, TikTok, X), Streaming de Vídeo (YouTube, Netflix, Prime Video, Twitch).')
 												])
@@ -1241,19 +1299,19 @@ const renderMethods = {
 										]),
 										E('div', { style: 'padding: 10px 12px; border-radius: 10px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.25);' }, [
 											E('div', { style: 'display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;' }, [
-												E('strong', { style: 'color: #60a5fa; font-size: 12.5px;' }, [_t('🔵 Fila 4: Fila de Fundo (Bulk / Scavenger)')]),
-												E('span', { style: 'font-size: 10px; font-weight: 700; color: #bfdbfe; padding: 1px 6px; border-radius: 4px; background: rgba(59, 130, 246, 0.2);' }, ['CS1 (Scavenger)'])
+												E('strong', { style: 'color: #3b82f6; font-size: 12.5px;' }, [_t('🔵 Fila 4: Fila de Fundo (Bulk / Scavenger)')]),
+												E('span', { style: 'font-size: 10px; font-weight: 700; color: #2563eb; padding: 1px 6px; border-radius: 4px; background: rgba(59, 130, 246, 0.16);' }, ['CS1 (Scavenger)'])
 											]),
-											E('div', { style: 'font-size: 11.5px; color: #e2e8f0; line-height: 1.4;' }, [
-												E('strong', { style: 'color: #bfdbfe;' }, [_t('Destino: ')]), _t('CAKE Bulk Tin • HFSC Classe 1:30 (Elástico)'), E('br'),
+											E('div', { style: 'font-size: 11.5px; color: var(--ex-ink, inherit); line-height: 1.4;' }, [
+												E('strong', { style: 'color: #3b82f6;' }, [_t('Destino: ')]), _t('CAKE Bulk Tin • HFSC Classe 1:30 (Elástico)'), E('br'),
 												E('span', { class: 'ex-muted', style: 'font-size: 11px;' }, [
 													_t('📥 BitTorrent, qBittorrent, Transmission, downloads pesados em segundo plano. Cede 100% da banda instantaneamente quando qualquer outra fila solicita tráfego.')
 												])
 											])
 										])
 									]),
-									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.25); border-left: 3px solid #38bdf8; font-size: 11.5px; color: #94a3b8;' }, [
-										E('strong', { style: 'color: #38bdf8;' }, [_t('💡 Fast-Path Conntrack: ')]),
+									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: var(--ex-surface, rgba(127, 127, 127, 0.08)); border-left: 3px solid #38bdf8; font-size: 11.5px; color: var(--ex-muted, inherit);' }, [
+										E('strong', { style: 'color: #0ea5e9;' }, [_t('💡 Fast-Path Conntrack: ')]),
 										_t('Uma vez classificado o primeiro pacote da conexão, o kernel memoriza a prioridade no conntrack mark (0x80 | DSCP). Pacotes Gigabit subsequentes fluem direto sem reavaliar as tabelas, mantendo taxa de linha total.')
 									])
 								])
@@ -1289,21 +1347,21 @@ const renderMethods = {
 									E('label', { class: 'ex-switch' }, [waveformToggleInput, E('span', { class: 'ex-switch-slider' })])
 								])
 							]),
-							E('details', { style: 'margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.5;' }, [
-								E('summary', { style: 'cursor: pointer; font-weight: 700; color: #93c5fd; user-select: none;' }, [
+							E('details', { style: 'margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(127,127,127,0.18); font-size: 12px; line-height: 1.5;' }, [
+								E('summary', { style: 'cursor: pointer; font-weight: 700; color: var(--ex-primary-safe, #2563eb); user-select: none;' }, [
 									_t('🔬 Detalhes Técnicos da Engenharia Modo A+ (memlimit progressivo 64M, rtt 50ms, Cobalt AQM & Wi-Fi AQL)')
 								]),
-								E('div', { style: 'margin-top: 8px; display: flex; flex-direction: column; gap: 8px; color: rgba(255,255,255,0.88);' }, [
-									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.22); border-left: 3px solid #f59e0b;' }, [
-										E('strong', { style: 'display: block; color: #fbbf24; margin-bottom: 2px;' }, [_t('1. Por que o memlimit progressivo (64M em 1GB RAM) é a escala ideal?')]),
+								E('div', { style: 'margin-top: 8px; display: flex; flex-direction: column; gap: 8px; color: var(--ex-ink, inherit);' }, [
+									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: var(--ex-surface, rgba(127,127,127,0.08)); border-left: 3px solid #f59e0b;' }, [
+										E('strong', { style: 'display: block; color: #d97706; margin-bottom: 2px;' }, [_t('1. Por que o memlimit progressivo (64M em 1GB RAM) é a escala ideal?')]),
 										_t('No Linux 6.12 com Page Pool e skb->truesize ~4KB, conexões gigabit (>700M) demandam cerca de 30-40 MB de buffer transitório. O memlimit 32M forçava descartes prematuros em rajadas. A calibração progressiva aloca 64M no hardware de 1GB RAM (como o Acer W6x), escalando até 128M/256M em roteadores maiores e 16M-32M em hardwares compactos, garantindo vazão máxima estável e 0ms de fila sem estouro de memória.')
 									]),
-									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.22); border-left: 3px solid #10b981;' }, [
-										E('strong', { style: 'display: block; color: #34d399; margin-bottom: 2px;' }, [_t('2. Ingress rtt 50ms (target 2.5ms):')]),
+									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: var(--ex-surface, rgba(127,127,127,0.08)); border-left: 3px solid #10b981;' }, [
+										E('strong', { style: 'display: block; color: #10b981; margin-bottom: 2px;' }, [_t('2. Ingress rtt 50ms (target 2.5ms):')]),
 										_t('Em conexões de fibra óptica modernas, o perfil rtt 50ms no Ingress calibra o relógio do Cobalt AQM para target 2.5ms e intervalo 50ms (o dobro da velocidade de reação do padrão de 100ms), eliminando o atraso de fila em downloads intensos e garantindo 0ms no cabo e <5ms no Wi-Fi.')
 									]),
-									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.22); border-left: 3px solid #3b82f6;' }, [
-										E('strong', { style: 'display: block; color: #60a5fa; margin-bottom: 2px;' }, [_t('3. Parâmetros que o Modo A+ sobrepõe e crava automaticamente:')]),
+									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: var(--ex-surface, rgba(127,127,127,0.08)); border-left: 3px solid #3b82f6;' }, [
+										E('strong', { style: 'display: block; color: #2563eb; margin-bottom: 2px;' }, [_t('3. Parâmetros que o Modo A+ sobrepõe e crava automaticamente:')]),
 										E('ul', { style: 'margin: 4px 0 0 16px; padding: 0;' }, [
 											E('li', {}, [E('strong', {}, ['Download (iqdisc_opts): ']), _t('adaptativo por CPU — diffserv4 nat dual-dsthost até o corte do hardware e besteffort flows em altas taxas, com memlimit progressivo (64M).')]),
 											E('li', {}, [E('strong', {}, ['Upload (eqdisc_opts): ']), _t('diffserv4 nat dual-srchost no-ack-filter wash memlimit progressivo (64M) + NOECN — 4 prioridades (Voz/Jogos > Vídeo > Normal > Bulk), rtt padrão 100ms para TCP Slow-Start e no-ack-filter para conexões simétricas (evitando ACK compression e stalls).')]),
@@ -1339,17 +1397,17 @@ const renderMethods = {
 									E('label', { class: 'ex-switch' }, [gamingPortsToggleInput, E('span', { class: 'ex-switch-slider' })])
 								])
 							]),
-							E('details', { style: 'margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.5;' }, [
-								E('summary', { style: 'cursor: pointer; font-weight: 700; color: #7dd3fc; user-select: none;' }, [
+							E('details', { style: 'margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(127,127,127,0.18); font-size: 12px; line-height: 1.5;' }, [
+								E('summary', { style: 'cursor: pointer; font-weight: 700; color: var(--ex-primary-safe, #0284c7); user-select: none;' }, [
 									_t('🎯 Ver lista de Jogos, Consoles, Portas e Calibração BQL Físico (eth0/eth1)')
 								]),
-								E('div', { style: 'margin-top: 8px; display: flex; flex-direction: column; gap: 6px; color: rgba(255,255,255,0.88);' }, [
-									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.22); border-left: 3px solid #38bdf8;' }, [
-										E('strong', { style: 'display: block; color: #38bdf8; margin-bottom: 2px;' }, [_t('1. Base BufferSpeed de 80+ Jogos & Consoles (Marcação Bidirecional CS4 + 0xa0):')]),
+								E('div', { style: 'margin-top: 8px; display: flex; flex-direction: column; gap: 6px; color: var(--ex-ink, inherit);' }, [
+									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: var(--ex-surface, rgba(127,127,127,0.08)); border-left: 3px solid #38bdf8;' }, [
+										E('strong', { style: 'display: block; color: #0284c7; margin-bottom: 2px;' }, [_t('1. Base BufferSpeed de 80+ Jogos & Consoles (Marcação Bidirecional CS4 + 0xa0):')]),
 										_t('Identifica automaticamente PS5/PSN (UDP 3478-3480, 3658), Xbox Live (UDP/TCP 3074), Nintendo Switch, Steam/CS2/Dota 2 (UDP 27000-27100), Valorant (UDP 7000-8000), Call of Duty/Warzone (UDP 3074-3076, 30000-45000), Fortnite/Epic, EA FC/FIFA/Apex (UDP 3659), League of Legends (UDP 5000-5500), Overwatch 2, Rainbow Six Siege, Roblox, Minecraft, Discord Voz (UDP 50000-65535) e Cloud Gaming (GeForce NOW, Xbox Cloud, PS Remote Play, Parsec).')
 									]),
-									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.22); border-left: 3px solid #a78bfa;' }, [
-										E('strong', { style: 'display: block; color: #c4b5fd; margin-bottom: 2px;' }, [_t('2. NAT Aberto Assistido, RPS Multi-Core 7/3 & BQL Físico abaixo do PPPoE (512 KB + quantum 1514):')]),
+									E('div', { style: 'padding: 8px 10px; border-radius: 8px; background: var(--ex-surface, rgba(127,127,127,0.08)); border-left: 3px solid #a78bfa;' }, [
+										E('strong', { style: 'display: block; color: #7c3aed; margin-bottom: 2px;' }, [_t('2. NAT Aberto Assistido, RPS Multi-Core 7/3 & BQL Físico abaixo do PPPoE (512 KB + quantum 1514):')]),
 										_t('Acelera o retorno de pacotes UDP de jogos no Firewall (ark_gaming_forward), amplia o timeout de sessões UDP de jogos para 180s (evitando quedas de lobby/party), distribui o tráfego bidirecional entre os núcleos (RPS LAN=7 / WAN=3 + NAPI 256/1200), isola Pause Frames IEEE 802.3x e calibra o Byte Queue Limits (BQL) das portas físicas eth0/eth1 em 512 KB com target 50ms e quantum 1514, zerando descartes secundários e o atraso oculto abaixo do PPPoE.')
 									])
 								])
@@ -1403,16 +1461,17 @@ const renderMethods = {
 							return '';
 						})(),
 						E('div',{class:'ex-grid ex-grid-3 ex-qos-grid'},qosWanRows.concat([infoRow(_t('Rede visitante'),'ex-qos-guest'),infoRow(_t('DNS do roteador'),'ex-dns')])),
-						E('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));margin-top:14px;gap:10px;'},[
-							E('button',{class:'ex-button ex-qos-edit-button',style:'margin-top:0;','click':L.bind(function(){
+						!isSatNode ? E('p',{class:'ex-muted',style:'margin:12px 0 0 0;font-size:0.8rem;'},[_t('Informe Download e Upload contratados para ativar o controle anti-bufferbloat e liberar a vazão máxima.')]) : null,
+						E('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));margin-top:10px;gap:10px;'},[
+							!isSatNode ? E('button',{class:'ex-button cbi-button-action ex-qos-edit-button',style:'margin-top:0;min-height:40px;font-weight:750;','click':L.bind(function(){
 								Promise.resolve().then(L.bind(self.editSqmLimits, self)).catch(function(e){
 									ui.addNotification(null,E('p',{},[e.message||String(e)]),'danger');
 								});
-							},self)},[_t('Editar limites')]),
-							E('button',{class:'ex-button',style:'margin-top:0;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.1);font-weight:650;cursor:pointer;','click':L.bind(self.openFastCom,self)},[_t('🎬 Testar velocidade (Fast.com)')]),
-							E('a',{href:'https://www.waveform.com/tools/bufferbloat',target:'_blank',rel:'noopener noreferrer',class:'ex-button',style:'margin-top:0;display:flex;align-items:center;justify-content:center;text-decoration:none;background:rgba(16,185,129,.15);border:1px solid rgba(16,185,129,.38);color:#34d399;font-weight:700;cursor:pointer;'},[_t('🏆 Testar no Waveform ↗')]),
-							E('a',{href:'https://bufferspeed.com/',target:'_blank',rel:'noopener noreferrer',class:'ex-button',style:'margin-top:0;display:flex;align-items:center;justify-content:center;text-decoration:none;background:rgba(56,189,248,.16);border:1px solid rgba(56,189,248,.42);color:#38bdf8;font-weight:700;cursor:pointer;'},[_t('⚡ Testar no BufferSpeed ↗')])
-						])
+							},self)},[_t('Configurar Velocidade e SQM')]) : null,
+							E('button',{class:'ex-button',style:'margin-top:0;background:var(--ex-surface,rgba(127,127,127,.10));border:1px solid rgba(127,127,127,.24);font-weight:650;cursor:pointer;','click':L.bind(self.openFastCom,self)},[_t('🎬 Testar velocidade (Fast.com)')]),
+							E('a',{href:'https://www.waveform.com/tools/bufferbloat',target:'_blank',rel:'noopener noreferrer',class:'ex-button',style:'margin-top:0;display:flex;align-items:center;justify-content:center;text-decoration:none;background:rgba(16,185,129,.15);border:1px solid rgba(16,185,129,.38);color:#10b981;font-weight:700;cursor:pointer;'},[_t('🏆 Testar no Waveform ↗')]),
+							E('a',{href:'https://bufferspeed.com/',target:'_blank',rel:'noopener noreferrer',class:'ex-button',style:'margin-top:0;display:flex;align-items:center;justify-content:center;text-decoration:none;background:rgba(56,189,248,.16);border:1px solid rgba(56,189,248,.42);color:#0284c7;font-weight:700;cursor:pointer;'},[_t('⚡ Testar no BufferSpeed ↗')])
+						].filter(Boolean))
 					])
 				]);
 				const sqmCard = E('section',{class:'ex-card ex-qos-card', id:'ex-qos-section'},[
@@ -1436,29 +1495,29 @@ const renderMethods = {
 						E('h3',{},['LAN / DHCP'])
 					]),
 					E('div',{style:'display:flex;align-items:center;gap:8px;flex-wrap:wrap;'},[
-						E('button',{
+						!isApNode ? E('button',{
 							class:'ex-mini-button btn-ipv6',
 							title:_t('Alternar modo IPv6 (Pilha Dupla, Seletivo por MAC, Cascata NDP Relay ou IPv4)'),
 							click:L.bind(function(){this.showIpv6Modal();},this)
-						},[_t('🌐 Ajustes IPv6')]),
+						},[_t('🌐 Ajustes IPv6')]) : null,
 						E('button',{class:'ex-mini-button',click:L.bind(function(){this.editLan();},this)},[_t('Editar IP & DHCP')])
-					])
+					].filter(Boolean))
 				]),
 				E('div',{class:'ex-grid ex-grid-3 ex-qos-grid'},[
 					infoRow(_t('IP do roteador'),'ex-lan-ip'),
 					infoRow(_t('Faixa DHCP'),'ex-lan-dhcp'),
 					infoRow(_t('Máscara'),'ex-lan-mask'),
 					infoRow(_t('DNS enviado'),'ex-lan-dns'),
-					E('div', {
+					isApNode ? infoRow(_t('Modo IPv6'), 'ex-lan-ipv6') : E('div', {
 						class: 'ex-row ex-row-clickable',
 						style: 'cursor:pointer;',
 						title: _t('Clique para alternar modos IPv6 (Pilha Dupla, NPTv6, Seletivo por MAC, Cascata ou IPv4 Puro)'),
 						click: L.bind(function(){ this.showIpv6Modal(); }, this)
 					}, [
 						E('span', {}, [_t('Modo IPv6')]),
-						E('strong', { id: 'ex-lan-ipv6', style: 'color:#c084fc;font-weight:700;' }, ['—'])
+						E('strong', { id: 'ex-lan-ipv6', style: 'color:#9333ea;font-weight:700;' }, ['—'])
 					]),
-					E('div', {
+					isApNode ? infoRow(_t('Prefixo IPv6 (PD)'), 'ex-lan-ipv6-prefix') : E('div', {
 						class: 'ex-row ex-row-clickable',
 						style: 'cursor:pointer;',
 						title: _t('Clique para gerenciar o prefixo IPv6 e modos de rede'),
@@ -1494,8 +1553,8 @@ const renderMethods = {
 						])
 					])
 				]),
-				E('div', { style: 'margin-top: 10px; padding: 10px 12px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.2); border-radius: 6px; font-size: 12px; line-height: 1.45; color: rgba(255, 255, 255, 0.85);' }, [
-					E('strong', { style: 'color: #60a5fa;' }, [_t('💡 Por que ativar o IGMP Snooping? ')]),
+				E('div', { style: 'margin-top: 10px; padding: 10px 12px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.24); border-radius: 6px; font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit);' }, [
+					E('strong', { style: 'color: #2563eb;' }, [_t('💡 Por que ativar o IGMP Snooping? ')]),
 					_t('Em redes com TV Box, IPTV ou caixas de som inteligentes, sem o IGMP Snooping a ponte L2 (br-lan) replica todo o fluxo multimídia como broadcast para todas as portas e antenas simultaneamente, causando saturação severa e travamentos no Wi-Fi.')
 				])
 			]),
@@ -1575,7 +1634,7 @@ const renderMethods = {
 										fs.exec('/usr/sbin/equipe-dashboard-control', ['wifi-wed-toggle', enable ? '1' : '0'])
 										.then(L.bind(function(r){
 											chk.disabled = false;
-											if (r.code) throw new Error(r.stderr || _t('Falha ao alterar aceleração WED'));
+											if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar aceleração WED'));
 											const out = String(r.stdout || '').trim();
 											const needsReboot = out.indexOf('reboot_required') !== -1;
 											if (self.capabilities && self.capabilities.hardware) self.capabilities.hardware.wifi_wed_enabled = enable;
@@ -1648,11 +1707,12 @@ const renderMethods = {
 					]);
 				})();
 
+				const isIotInit = String((w.r2g && w.r2g.iot_stability) || '') === '1';
 				const iotControl = w.has2g ? E('div',{class:'ex-channel-mode-control'},[
 					E('div',{},[
 						E('strong',{},[_t('Modo Estabilidade Casa Inteligente / Alexas (2,4 GHz)')]),
 						E('small',{id:'ex-iot-mode-summary',class:'ex-muted'},[
-							(String((w.r2g && w.r2g.iot_stability) || '') === '1' || (String((w.r2g && w.r2g.iot_stability) || '') !== '0' && !((w.r2g && w.r2g.legacy_rates) === '0') && !((w.r2g && w.r2g.basic_rate))))
+							isIotInit
 								? _t('Ativo • Proteção anti-desconexão (disassoc_low_ack=0), DTIM sincronizado e rota estável AWS IoT.')
 								: _t('Desativado • Configuração padrão do OpenWrt.')
 						])
@@ -1661,7 +1721,7 @@ const renderMethods = {
 						E('input',{
 							id:'ex-iot-toggle',
 							type:'checkbox',
-							checked: (String((w.r2g && w.r2g.iot_stability) || '') === '1' || (String((w.r2g && w.r2g.iot_stability) || '') !== '0' && !((w.r2g && w.r2g.legacy_rates) === '0') && !((w.r2g && w.r2g.basic_rate)))) ? '' : null,
+							checked: isIotInit ? '' : null,
 							'aria-label':_t('Modo Estabilidade Casa Inteligente Alexas'),
 							'change': L.bind(function(ev){
 								const chk = ev.currentTarget;
@@ -1873,9 +1933,12 @@ const renderMethods = {
 								E('span', { class: 'ex-switch-slider' })
 							])
 						]),
-						(isWifi7 ? E('div', { class: 'ex-channel-mode-control', style: 'margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.08);' }, [
+						(isWifi7 ? E('div', { class: 'ex-channel-mode-control', style: 'margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(127,127,127,0.18);' }, [
 							E('div', {}, [
-								E('strong', { style: 'color: #22d3ee;' }, ['⚡ Multi-Link Operation (MLO — STR / EMLSR)']),
+								E('div', { style: 'display:flex; align-items:center; gap:8px; flex-wrap:wrap;' }, [
+									E('strong', { style: 'color: #0ea5e9;' }, ['⚡ Multi-Link Operation (MLO — STR / EMLSR)']),
+									E('span', { id: 'ex-wifi-mlo-pill', class: 'ex-pill ' + (w.mloEnabled ? 'online' : 'standby') }, [w.mloEnabled ? _t('MLO ATIVO') : _t('STANDBY')])
+								]),
 								E('small', { id: 'ex-wifi-mlo-summary', class: 'ex-muted' }, [
 									_t('Agregação multi-banda simultânea (5 GHz + 6 GHz) para throughput de pico e comutação instantânea anti-lag.')
 								])
@@ -1884,6 +1947,7 @@ const renderMethods = {
 								E('input', {
 									id: 'ex-wifi-mlo-toggle',
 									type: 'checkbox',
+									checked: w.mloEnabled ? '' : null,
 									'aria-label': _t('Ativar Multi-Link Operation (MLO)'),
 									change: L.bind(function(ev){ self.toggleWifiMlo(ev.currentTarget); }, self)
 								}),
@@ -1891,21 +1955,21 @@ const renderMethods = {
 							])
 						]) : ''),
 						E('div', { class: 'ex-grid ex-grid-2', style: 'margin-top: 14px; gap: 10px;' }, [
-							E('div', { style: 'background: rgba(255,255,255,0.03); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.06);' }, [
+							E('div', { style: 'background: var(--ex-surface, rgba(127,127,127,0.06)); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(127,127,127,0.16);' }, [
 								E('strong', { style: 'font-size: 12.5px; display: block; margin-bottom: 2px;' }, ['🎨 BSS Coloring & Spatial Reuse (OBSS PD)']),
-								E('span', { style: 'font-size: 12px; color: rgba(255,255,255,0.65); line-height: 1.4;' }, [_t('Marca quadros com cor de célula (he_bss_color) e reusa o espectro ignorando redes vizinhas distantes.')])
+								E('span', { class: 'ex-muted', style: 'font-size: 12px; line-height: 1.4;' }, [_t('Marca quadros com cor de célula (he_bss_color) e reusa o espectro ignorando redes vizinhas distantes.')])
 							]),
-							E('div', { style: 'background: rgba(255,255,255,0.03); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.06);' }, [
+							E('div', { style: 'background: var(--ex-surface, rgba(127,127,127,0.06)); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(127,127,127,0.16);' }, [
 								E('strong', { style: 'font-size: 12.5px; display: block; margin-bottom: 2px;' }, [_t('⚖️ Airtime Fairness & Controle AQL')]),
-								E('span', { style: 'font-size: 12px; color: rgba(255,255,255,0.65); line-height: 1.4;' }, [_t('Contabiliza TX/RX no kernel (airtime_flags=3 e AQL) para impedir que clientes 1x1 lentos roubem tempo de ar.')])
+								E('span', { class: 'ex-muted', style: 'font-size: 12px; line-height: 1.4;' }, [_t('Contabiliza TX/RX no kernel (airtime_flags=3 e AQL) para impedir que clientes 1x1 lentos roubem tempo de ar.')])
 							]),
-							E('div', { style: 'background: rgba(255,255,255,0.03); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.06);' }, [
+							E('div', { style: 'background: var(--ex-surface, rgba(127,127,127,0.06)); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(127,127,127,0.16);' }, [
 								E('strong', { style: 'font-size: 12.5px; display: block; margin-bottom: 2px;' }, [_t('📡 SU Beamforming Direcional (iBF / eBF)')]),
-								E('span', { style: 'font-size: 12px; color: rgba(255,255,255,0.65); line-height: 1.4;' }, [_t('Focaliza o feixe de rádio Single-User diretamente no cliente sem perdas de sounding MU-MIMO em 160 MHz.')])
+								E('span', { class: 'ex-muted', style: 'font-size: 12px; line-height: 1.4;' }, [_t('Focaliza o feixe de rádio Single-User diretamente no cliente sem perdas de sounding MU-MIMO em 160 MHz.')])
 							]),
-							E('div', { style: 'background: rgba(255,255,255,0.03); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.06);' }, [
+							E('div', { style: 'background: var(--ex-surface, rgba(127,127,127,0.06)); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(127,127,127,0.16);' }, [
 								E('strong', { style: 'font-size: 12.5px; display: block; margin-bottom: 2px;' }, [_t('🛡️ Proteção PMF (802.11w) & Sono Mobile')]),
-								E('span', { style: 'font-size: 12px; color: rgba(255,255,255,0.65); line-height: 1.4;' }, [_t('Criptografa quadros de gerência e blinda sessões em repouso (TWT desligado e inatividade 24h) para iOS/Android.')])
+								E('span', { class: 'ex-muted', style: 'font-size: 12px; line-height: 1.4;' }, [_t('Criptografa quadros de gerência e blinda sessões em repouso (TWT desligado e inatividade 24h) para iOS/Android.')])
 							])
 						])
 					])
@@ -1925,7 +1989,7 @@ const renderMethods = {
 				return wifi6Card;
 			})() : ''),
 			(w.hasRadios ? (function(){
-				const isMeshActive = !!(w.roamingEnabled || (w.mesh && w.mesh.active));
+				const isMeshActive = !!(w.roamingEnabled || w.meshActive);
 				const meshPill = E('span', { id: 'ex-mesh-roaming-pill', class: 'ex-pill ' + (isMeshActive ? 'online' : 'standby') }, [
 					isMeshActive ? _t('ATIVO') : _t('DESLIGADO')
 				]);
@@ -1948,10 +2012,10 @@ const renderMethods = {
 							class: 'ex-alert-box',
 							style: 'background: rgba(234, 179, 8, 0.09); border-left: 4px solid #eab308; padding: 12px 16px; border-radius: 6px; margin: 4px 0 16px;'
 						}, [
-							E('div', { style: 'font-weight: 700; color: #facc15; font-size: 13px; display: flex; align-items: center; gap: 6px;' }, [
+							E('div', { style: 'font-weight: 700; color: var(--ex-warn-ink, #d97706); font-size: 13px; display: flex; align-items: center; gap: 6px;' }, [
 								_t('⚠️ ATENÇÃO: RECURSOS RECOMENDADOS PARA RESIDÊNCIAS COM 2 OU MAIS ROTEADORES')
 							]),
-							E('p', { style: 'margin: 6px 0 0; font-size: 12.5px; color: rgba(255,255,255,0.85); line-height: 1.45;' }, [
+							E('p', { style: 'margin: 6px 0 0; font-size: 12.5px; color: var(--ex-ink, inherit); line-height: 1.45;' }, [
 								'• ', E('strong', {}, [_t('Usa apenas 1 roteador?')]), _t(' Mantenha a Potência Balanceada e o Mesh '), E('strong', {}, [_t('DESLIGADOS')]), _t(' para ter o alcance máximo das suas antenas.'), E('br', {}),
 								'• ', E('strong', {}, [_t('Passou cabo de rede entre os cômodos?')]), _t(' Excelente! O cabo (Backhaul Ethernet) já entrega velocidade máxima Gigabit com zero perda pelo ar. '),
 								E('strong', { style: 'color: #38bdf8;' }, [_t('Não ative o Mesh sem fio pelo ar')]), _t(' neste caso — basta usar o Roaming Rápido com o mesmo nome de rede e senha em ambos os aparelhos!')
@@ -2151,6 +2215,7 @@ const renderMethods = {
 				meshTitleActions.appendChild(meshAccordion.expandBtn);
 				return meshCard;
 			})() : ''),
+			(w.hasAnyWifi && typeof this.rrmCard === 'function' ? this.rrmCard(data) : ''),
 			(function(){
 				const isDevicesActive = true;
 				const devicePill = E('span',{id:'ex-device-count',class:'ex-pill online'},[_t('0 conectados')]);
@@ -2371,11 +2436,11 @@ const renderMethods = {
 
 				rulesElements.push(E('div', {
 					class: 'ex-channel-mode-control',
-					style: 'margin-top: 8px; padding: 10px 12px; background: rgba(255,255,255,0.025); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;'
+					style: 'margin-top: 8px; padding: 10px 12px; background: var(--ex-surface, rgba(127,127,127,0.06)); border: 1px solid rgba(127,127,127,0.16); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;'
 				}, [
 					E('div', { style: 'flex: 1 1 auto; min-width: 200px;' }, [
 						E('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 3px;' }, [
-							E('strong', { style: 'font-size: 13px; color: #f8fafc;' }, [name]),
+							E('strong', { style: 'font-size: 13px; color: var(--ex-ink, inherit);' }, [name]),
 							E('span', { class: 'ex-pill ' + (r.use_policy === 'balanced' ? 'online' : 'standby'), style: 'font-size: 11px; padding: 2px 8px;' }, [polLabel])
 						]),
 						E('small', { class: 'ex-muted', style: 'display: block; font-size: 12px;' }, [
@@ -2390,7 +2455,7 @@ const renderMethods = {
 								'aria-label': _t('Ativar ou desativar regra %s').replace('%s', function(){ return name; }),
 								change: L.bind(function(ev){
 									if (typeof self.toggleMwanRule === 'function') {
-										self.toggleMwanRule(r._id, ev.currentTarget.checked);
+										self.toggleMwanRule(r._id, ev.currentTarget.checked, ev.currentTarget);
 									}
 								}, self)
 							}),
@@ -2398,7 +2463,7 @@ const renderMethods = {
 						]),
 						E('button', {
 							class: 'ex-mini-button',
-							style: 'padding: 4px 8px; min-height: 28px; background: rgba(239, 68, 68, 0.12); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 6px;',
+							style: 'padding: 8px 12px; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; background: rgba(239, 68, 68, 0.12); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.28); border-radius: 6px;',
 							title: _t('Excluir regra %s').replace('%s', function(){ return name; }),
 							click: L.bind(function(){
 								if (typeof self.deleteMwanRule === 'function') {
@@ -2490,7 +2555,7 @@ const renderMethods = {
 				E('span', { class: 'ex-v2-doctor-icon' }, ['🩺']),
 				E('div', { class: 'ex-v2-doctor-copy' }, [
 					E('strong', { id: 'ex-v2-doc-title' }, [_t('Ark Doctor: Subsistemas Saudáveis')]),
-					E('small', { id: 'ex-v2-doc-sub' }, [_t('Kernel • %s • SQM CAKE • Roaming 802.11k/v • Firewall 100% Blindados').replace('%s', silBadge)])
+					E('small', { id: 'ex-v2-doc-sub' }, [_t('Kernel • %s • Auditoria contínua de subsistemas').replace('%s', silBadge)])
 				])
 			]),
 			E('div', { class: 'ex-v2-doctor-actions' }, [
@@ -2509,6 +2574,7 @@ const renderMethods = {
 	},
 	renderV2QuickStatusStrip: function(data) {
 		const self = this;
+		const isApQuick = isSatelliteOrAp(data);
 		const makePill = function(icon, label, valueId, defaultVal, onClick, featureKey) {
 			const attrs = {
 				type: 'button',
@@ -2527,15 +2593,15 @@ const renderMethods = {
 			class: 'ex-v2-quick-strip',
 			'data-ark-panels': 'always'
 		}, [
-			makePill('🛡️', 'AdBlock', 'ex-v2-pill-adblock', _t('Ativo'), L.bind(function() { self.switchV2Panel('adblock', 'ex-adblock-section'); }, self), 'adblock'),
-			makePill('⚡', 'QoS SQM', 'ex-v2-pill-sqm', _t('Ativo'), L.bind(function() { self.switchV2Panel('sqm_perf', 'ex-qos-section'); }, self), 'sqm'),
+			!isApQuick ? makePill('🛡️', 'AdBlock', 'ex-v2-pill-adblock', _t('Ativo'), L.bind(function() { self.switchV2Panel('adblock', 'ex-adblock-section'); }, self), 'adblock') : null,
+			!isApQuick ? makePill('⚡', 'QoS SQM', 'ex-v2-pill-sqm', _t('Ativo'), L.bind(function() { self.switchV2Panel('sqm_perf', 'ex-qos-section'); }, self), 'sqm') : null,
 			makePill('📡', _t('Estabilidade'), 'ex-v2-pill-netwatch', _t('Pronto'), L.bind(function() { self.switchV2Panel('wan', 'ex-netwatch-section'); }, self), null),
-			makePill('🧠', _t('Cache DNS'), 'ex-v2-pill-dns', 'RAM 0ms', L.bind(function() { self.openDnsTurboModal(); }, self), null),
+			!isApQuick ? makePill('🧠', _t('Cache DNS'), 'ex-v2-pill-dns', 'RAM 0ms', L.bind(function() { self.openDnsTurboModal(); }, self), null) : null,
 			makePill('🔒', 'WireGuard', 'ex-v2-pill-wg', _t('Standby'), L.bind(function() { self.switchV2Panel('wireguard', 'ex-wireguard-section'); }, self), 'wireguard'),
 			makePill('🗄️', 'USB KSMBD', 'ex-v2-pill-ksmbd', _t('Pronto'), L.bind(function() { self.switchV2Panel('ksmbd', 'ex-ksmbd-section'); }, self), 'ksmbd'),
 			makePill('⚡', 'Wake-on-LAN', 'ex-v2-pill-wol', _t('Pronto'), L.bind(function() { self.switchV2Panel('wol', 'ex-wol-section'); }, self), 'wol'),
 			makePill('🚀', _t('Aceleração'), 'ex-v2-pill-accel', 'Flow Offload', L.bind(function() { self.showHardwareModal(); }, self), 'hardware_tune')
-		]);
+		].filter(Boolean));
 	},
 	renderV2SwitchPortsCard: function(data) {
 		const portsGrid = E('div', { id: 'ex-v2-switch-ports-grid', class: 'ex-v2-switch-ports-grid' }, []);
@@ -2697,6 +2763,12 @@ const renderMethods = {
 	},
 	renderV2CockpitStatusOverview: function(data) {
 		const self = this;
+		const isApOverview = isSatelliteOrAp(data);
+		const isHubOverview = isHubMode(data);
+		const dhcpValsOverview = values(data && data.dhcpConfig);
+		const dhcpOffOverview = isApOverview || isHubOverview || !!(dhcpValsOverview && dhcpValsOverview.lan && String(dhcpValsOverview.lan.ignore) === '1');
+		const lanPillInitClass = dhcpOffOverview ? 'standby' : 'online';
+		const lanPillInitText = isHubOverview ? _t('MODO HUB L2') : (isApOverview ? _t('PONTE L2') : (dhcpOffOverview ? _t('DHCP DESATIVADO') : _t('DHCP ATIVO')));
 		const makeRow = function(label, valId, defaultVal) {
 			return E('div', { class: 'ex-v2-stat-row' }, [
 				E('span', { class: 'ex-v2-stat-k' }, [label]),
@@ -2752,18 +2824,40 @@ const renderMethods = {
 						E('span', { class: 'ex-kicker' }, [_t('REDE LOCAL & CLIENTES')]),
 						E('h3', {}, [_t('📱 Dispositivos & LAN')])
 					]),
-					E('span', { id: 'ex-v2-stat-lan-pill', class: 'ex-pill online' }, [_t('DHCP ATIVO')])
+					E('span', { id: 'ex-v2-stat-lan-pill', class: 'ex-pill ' + lanPillInitClass }, [lanPillInitText])
 				]),
 				E('div', { class: 'ex-v2-stat-body' }, [
 					makeRow(_t('Gateway LAN'), 'ex-v2-stat-lan-ip', '192.168.1.1'),
 					makeRow(_t('Dispositivos Ativos'), 'ex-v2-stat-dev-count', _t('0 online')),
-					makeRow(_t('Controle de Filas (SQM)'), 'ex-v2-stat-sqm', _t('CAKE Ativo'))
+					E('button', {
+						type: 'button',
+						id: 'ex-v2-stat-sqm-btn',
+						class: 'ex-v2-stat-row ex-v2-stat-row-link',
+						style: 'width:100%;background:transparent;border:none;padding:6px 0;min-height:40px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;text-align:left;color:inherit;',
+						click: L.bind(function() { self.switchV2Panel('sqm_perf', 'ex-qos-section'); }, self)
+					}, [
+						E('span', { class: 'ex-v2-stat-k' }, [_t('Controle de Filas (SQM)')]),
+						E('span', { style: 'display:inline-flex;align-items:center;gap:6px;' }, [
+							E('strong', { id: 'ex-v2-stat-sqm', class: 'ex-v2-stat-v' }, [_t('CAKE Ativo')]),
+							E('span', { class: 'ex-muted', 'aria-hidden': 'true' }, ['→'])
+						])
+					])
 				]),
-				E('button', {
-					type: 'button',
-					class: 'ex-v2-stat-jump-btn',
-					click: L.bind(function() { self.switchV2Panel('devices'); }, self)
-				}, [_t('⚙️ Gerenciar em Dispositivos →')])
+				E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;' }, [
+					E('button', {
+						type: 'button',
+						id: 'ex-v2-jump-sqm-btn',
+						class: 'ex-v2-stat-jump-btn',
+						style: 'min-height:40px;',
+						click: L.bind(function() { self.switchV2Panel('sqm_perf', 'ex-qos-section'); }, self)
+					}, [_t('⚡ Configurar SQM →')]),
+					E('button', {
+						type: 'button',
+						class: 'ex-v2-stat-jump-btn',
+						style: 'min-height:40px;',
+						click: L.bind(function() { self.switchV2Panel('devices'); }, self)
+					}, [_t('⚙️ Gerenciar em Dispositivos →')])
+				])
 			])
 		]);
 	},
@@ -2842,6 +2936,9 @@ const renderMethods = {
 			} else if (el.classList.contains('ex-mesh-roaming-card')) {
 				panels = 'wifi all';
 				assignId = 'ex-wifi-mesh-section';
+			} else if (el.id === 'ex-wifi-rrm-section' || el.classList.contains('ex-rrm-card')) {
+				panels = 'wifi all';
+				assignId = 'ex-wifi-rrm-section';
 			} else if (el.classList.contains('ex-devices')) {
 				panels = 'devices all';
 				assignId = 'ex-devices-section';
@@ -2957,7 +3054,7 @@ const renderMethods = {
 				(badgeText || featureKey) ? E('span', { id: badgeId || null, class: 'ex-v2-nav-badge' }, [badgeText || '']) : ''
 			]);
 		};
-		const actionNavBtn = function(icon, label, badgeText, onClick) {
+		const actionNavBtn = function(icon, label, badgeText, onClick, badgeId) {
 			return E('button', {
 				type: 'button',
 				class: 'ex-v2-nav-btn ex-v2-nav-action',
@@ -2967,7 +3064,7 @@ const renderMethods = {
 					E('span', { class: 'ex-v2-nav-icon' }, [icon]),
 					E('span', { class: 'ex-v2-nav-label' }, [label])
 				]),
-				badgeText ? E('span', { class: 'ex-v2-nav-badge action' }, [badgeText]) : ''
+				badgeText ? E('span', { id: badgeId || null, class: 'ex-v2-nav-badge action' }, [badgeText]) : ''
 			]);
 		};
 
@@ -3012,13 +3109,13 @@ const renderMethods = {
 					]),
 					E('span', { class: 'ex-v2-nav-badge action' }, ['LIVE ↗'])
 				]),
-				navBtn('wan', '🌐', _t('Internet & Multi-WAN'), 'ex-v2-nav-wan-badge', 'DUAL'),
+				navBtn('wan', '🌐', _t('Internet & Multi-WAN'), 'ex-v2-nav-wan-badge', isSatelliteOrAp(data) ? (isHubMode(data) ? 'HUB' : 'AP') : (getActiveWanList(data).length >= 2 ? 'DUAL' : 'WAN')),
 				navBtn('wifi', '📶', 'Wi-Fi', 'ex-v2-nav-wifi-badge', ''),
 				navBtn('devices', '📱', _t('Dispositivos'), 'ex-v2-nav-devices-badge', '0')
 			]),
 			E('div', { class: 'ex-v2-nav-group' }, [
 				E('div', { class: 'ex-v2-nav-group-title' }, [_t('OTIMIZAÇÃO, REDE & SEGURANÇA')]),
-				navBtn('sqm_perf', '⚡', _t('SQM CAKE & Desempenho'), 'ex-v2-nav-sqm-badge', '0ms LAG'),
+				navBtn('sqm_perf', '⚡', _t('SQM CAKE & Desempenho'), 'ex-v2-nav-sqm-badge', isSatelliteOrAp(data) ? 'L2' : ((typeof this.isGamerSqmEnabled === 'function' && this.isGamerSqmEnabled(data)) ? _t('ATIVO') : 'OFF')),
 				navBtn('adblock', '🛡️', _t('Bloqueador AdBlock'), 'ex-v2-nav-adblock-badge', 'DNS', 'adblock'),
 				navBtn('upnp_dmz', '🎮', _t('UPnP & Portas (DMZ)'), 'ex-v2-nav-upnp-badge', 'NAT', 'upnp'),
 				navBtn('wireguard', '🔒', 'WireGuard VPN', 'ex-v2-nav-wg-badge', 'VPN', 'wireguard'),
@@ -3030,7 +3127,7 @@ const renderMethods = {
 			]),
 			E('div', { class: 'ex-v2-nav-group' }, [
 				E('div', { class: 'ex-v2-nav-group-title' }, [_t('MÓDULOS & SISTEMA')]),
-				actionNavBtn('🩺', _t('Ark Doctor & Autocura'), '28 CHECKS', L.bind(function() { self.showDoctorModal('diagnosis'); }, self)),
+				actionNavBtn('🩺', _t('Ark Doctor & Autocura'), 'CHECKS', L.bind(function() { self.showDoctorModal('diagnosis'); }, self), 'ex-v2-nav-doctor-badge'),
 				actionNavBtn('📦', _t('Central de Plugins'), _t('LOJA'), L.bind(function() { self.showFeatureCenter(); }, self)),
 				actionNavBtn('🔍', _t('Hardware & Silício'), 'SPECS', L.bind(function() { self.showHardwareModal(); }, self))
 			]),
@@ -3078,6 +3175,23 @@ const renderMethods = {
 		this.switchV2Panel(savedPanel);
 		this.updateV2CockpitStatus(data);
 	},
+	_pluginLifecycleSig: function(key, compact) {
+		const f = (this.feature && this.feature(key)) || {};
+		const devMode = (typeof this.isDevMode === 'function') ? this.isDevMode() : false;
+		const langNow = (typeof dashboardLanguage !== 'undefined' && dashboardLanguage) || 'pt-br';
+		return [
+			key,
+			compact ? '1' : '0',
+			f.installed ? '1' : '0',
+			f.active ? '1' : '0',
+			f.user_disabled ? '1' : '0',
+			f.user_removed ? '1' : '0',
+			f.installable === false ? '0' : '1',
+			f.package || '',
+			devMode ? '1' : '0',
+			langNow
+		].join('|');
+	},
 	renderPluginLifecycleBar: function(key, compact) {
 		const self = this;
 		const meta = (typeof FEATURE_META !== 'undefined' && FEATURE_META[key]) || { name: key, canToggle: true, canRemove: true };
@@ -3085,11 +3199,13 @@ const renderMethods = {
 		const installed = !!f.installed;
 		const active = !!f.active;
 		const devMode = (typeof this.isDevMode === 'function') ? this.isDevMode() : false;
+		const sig = this._pluginLifecycleSig(key, compact);
 
 		if (!installed) {
 			return E('div', {
 				class: 'ex-plugin-lifecycle-bar is-uninstalled' + (compact ? ' is-compact' : ''),
-				'data-lifecycle-key': key
+				'data-lifecycle-key': key,
+				'data-ark-lc-sig': sig
 			}, [
 				E('div', { class: 'ex-plc-copy' }, [
 					E('div', { class: 'ex-plc-badges' }, [
@@ -3146,7 +3262,8 @@ const renderMethods = {
 
 		return E('div', {
 			class: 'ex-plugin-lifecycle-bar is-installed' + (compact ? ' is-compact' : ''),
-			'data-lifecycle-key': key
+			'data-lifecycle-key': key,
+			'data-ark-lc-sig': sig
 		}, [
 			E('div', { class: 'ex-plc-copy' }, [
 				E('div', { class: 'ex-plc-badges' }, [
@@ -3212,6 +3329,10 @@ const renderMethods = {
 				if (oldBar && oldBar.parentNode) oldBar.parentNode.removeChild(oldBar);
 				return;
 			}
+			const nextSig = self._pluginLifecycleSig(key, false);
+			if (oldBar && oldBar.getAttribute('data-ark-lc-sig') === nextSig) {
+				return;
+			}
 			const newBar = self.renderPluginLifecycleBar(key, false);
 			if (oldBar && oldBar.parentNode) {
 				oldBar.parentNode.replaceChild(newBar, oldBar);
@@ -3238,14 +3359,17 @@ const renderMethods = {
 		const meshSec = root.querySelector('#ex-wifi-mesh-section');
 		if (meshSec) {
 			const oldUsteerBar = meshSec.querySelector('.ex-plugin-lifecycle-bar[data-lifecycle-key="usteer"]');
-			const newUsteerBar = self.renderPluginLifecycleBar('usteer', true);
-			if (oldUsteerBar && oldUsteerBar.parentNode) {
-				oldUsteerBar.parentNode.replaceChild(newUsteerBar, oldUsteerBar);
-			} else {
-				const usteerCtrl = meshSec.querySelector('#ex-usteer-pill');
-				const usteerRow = usteerCtrl ? usteerCtrl.closest('.ex-channel-mode-control') : null;
-				if (usteerRow && usteerRow.parentNode) {
-					usteerRow.parentNode.insertBefore(newUsteerBar, usteerRow.nextSibling);
+			const nextUsteerSig = self._pluginLifecycleSig('usteer', true);
+			if (!oldUsteerBar || oldUsteerBar.getAttribute('data-ark-lc-sig') !== nextUsteerSig) {
+				const newUsteerBar = self.renderPluginLifecycleBar('usteer', true);
+				if (oldUsteerBar && oldUsteerBar.parentNode) {
+					oldUsteerBar.parentNode.replaceChild(newUsteerBar, oldUsteerBar);
+				} else {
+					const usteerCtrl = meshSec.querySelector('#ex-usteer-pill');
+					const usteerRow = usteerCtrl ? usteerCtrl.closest('.ex-channel-mode-control') : null;
+					if (usteerRow && usteerRow.parentNode) {
+						usteerRow.parentNode.insertBefore(newUsteerBar, usteerRow.nextSibling);
+					}
 				}
 			}
 		}
@@ -3438,12 +3562,31 @@ const renderMethods = {
 		if (typeof this.applyFeatureVisibilityAndLifecycle === 'function') {
 			this.applyFeatureVisibilityAndLifecycle(this.dashboardRoot);
 		}
-		// 1. Update Devices badge in sidebar
+		// 1. Update Devices, WAN and SQM badges in sidebar
 		const devCountEl = document.getElementById('ex-device-count');
 		const navDevBadge = document.getElementById('ex-v2-nav-devices-badge');
 		if (devCountEl && navDevBadge) {
 			const m = String(devCountEl.textContent || '').match(/\d+/);
 			navDevBadge.textContent = m ? m[0] : '0';
+		}
+		const isApCockpit = isSatelliteOrAp(data);
+		const isHubCockpit = isHubMode(data);
+		const navWanBadge = document.getElementById('ex-v2-nav-wan-badge');
+		if (navWanBadge) {
+			if (isHubCockpit) navWanBadge.textContent = 'HUB';
+			else if (isApCockpit) navWanBadge.textContent = 'AP';
+			else {
+				const wCount = getActiveWanList(data).length;
+				navWanBadge.textContent = wCount >= 2 ? (wCount === 2 ? 'DUAL' : (wCount + ' WAN')) : 'SINGLE';
+			}
+		}
+		const navSqmBadge = document.getElementById('ex-v2-nav-sqm-badge');
+		if (navSqmBadge) {
+			if (isApCockpit) navSqmBadge.textContent = 'L2';
+			else {
+				const sqmActiveNav = (typeof this.isGamerSqmEnabled === 'function') ? this.isGamerSqmEnabled(data) : false;
+				navSqmBadge.textContent = sqmActiveNav ? _t('ATIVO') : 'OFF';
+			}
 		}
 
 		// 2. Update Quick Status Strip Pills
@@ -3733,13 +3876,11 @@ const renderMethods = {
 
 		const mainSsidEl = document.getElementById('ex-main-ssid');
 		const guestSsidEl = document.getElementById('ex-guest-ssid');
-		const mainClientsEl = document.getElementById('ex-main-clients');
-		const guestClientsEl = document.getElementById('ex-guest-clients');
 		const wifiCfgVals = values(data && data.wireless);
 		const wifiRadioCount = Object.keys(wifiCfgVals).filter(function(k) {
 			return wifiCfgVals[k] && wifiCfgVals[k]['.type'] === 'wifi-device';
 		}).length;
-		const mainWifiPill = document.getElementById('ex-main-status');
+		const mainWifiPill = document.getElementById('ex-main-wifi-status');
 		const wifiStatPill = document.getElementById('ex-v2-stat-wifi-pill');
 		if (wifiRadioCount === 0 && !mainWifiPill) {
 			if (wifiStatPill) {
@@ -3753,20 +3894,32 @@ const renderMethods = {
 			if (wifiStatPill) {
 				if (mainWifiPill && mainWifiPill.classList.contains('offline')) {
 					wifiStatPill.className = 'ex-pill offline';
-					wifiStatPill.textContent = _t('DESLIGADO');
+					wifiStatPill.textContent = (mainWifiPill.textContent || '').trim() || _t('DESLIGADO');
 				} else if (mainWifiPill && mainWifiPill.classList.contains('standby')) {
 					wifiStatPill.className = 'ex-pill standby';
-					wifiStatPill.textContent = _t('STANDBY');
-				} else {
+					wifiStatPill.textContent = (mainWifiPill.textContent || '').trim() || _t('STANDBY');
+				} else if (mainWifiPill && mainWifiPill.classList.contains('online')) {
 					wifiStatPill.className = 'ex-pill online';
 					wifiStatPill.textContent = _t('ATIVO');
+				} else {
+					wifiStatPill.className = 'ex-pill standby';
+					wifiStatPill.textContent = _t('VERIFICANDO');
 				}
 			}
 			if (mainSsidEl && mainSsidEl.textContent) setTxt('ex-v2-stat-ssid', mainSsidEl.textContent.trim());
 			if (guestSsidEl && guestSsidEl.textContent) setTxt('ex-v2-stat-guest', guestSsidEl.textContent.trim());
-			const mc = parseInt((mainClientsEl && mainClientsEl.textContent) || '0', 10) || 0;
-			const gc = parseInt((guestClientsEl && guestClientsEl.textContent) || '0', 10) || 0;
-			setTxt('ex-v2-stat-wifi-clients', _t('%s clientes sem fio').replace('%s', mc + gc));
+			let wifiClientsCount = 0;
+			if (typeof this._lastWifiClientsCount === 'number') {
+				wifiClientsCount = this._lastWifiClientsCount;
+			} else {
+				const ds = (data && data.deviceStations) || {};
+				const mAssoc = Object.keys(assocMap((data && data.mainAssoc) || [])).length;
+				const gAssoc = Object.keys(assocMap((data && data.guestAssoc) || [])).length;
+				const mWifi = (ds.main_wifi_count != null && ds.main_wifi_count > mAssoc) ? ds.main_wifi_count : mAssoc;
+				const gWifi = (ds.guest_wifi_count != null && ds.guest_wifi_count > gAssoc) ? ds.guest_wifi_count : gAssoc;
+				wifiClientsCount = mWifi + gWifi;
+			}
+			setTxt('ex-v2-stat-wifi-clients', _t('%s clientes sem fio').replace('%s', wifiClientsCount));
 		}
 
 		const lanIpEl = document.getElementById('ex-lan-ip');
@@ -3774,14 +3927,59 @@ const renderMethods = {
 		const lanIp = (lanIpDom && lanIpDom !== '—')
 			? lanIpDom
 			: ((data.networkConfig && data.networkConfig.values && data.networkConfig.values.lan && data.networkConfig.values.lan.ipaddr) || (data.lan && data.lan.ipaddr) || '192.168.1.1');
-		setTxt('ex-v2-stat-lan-ip', _t('%s (DHCP Ativo)').replace('%s', lanIp));
+		const dhcpCfgCockpit = values(data && data.dhcpConfig);
+		let lanStatCockpit = {};
+		try { lanStatCockpit = JSON.parse((data && data.lanStatus && data.lanStatus.stdout) || '{}'); } catch(e) {}
+		const dhcpOffCockpit = isApCockpit || isHubCockpit || !!(dhcpCfgCockpit && dhcpCfgCockpit.lan && String(dhcpCfgCockpit.lan.ignore) === '1') || lanStatCockpit.dhcp_enabled === false || lanStatCockpit.dhcp_disabled === true;
+		const lanStatPill = document.getElementById('ex-v2-stat-lan-pill');
+		if (lanStatPill) {
+			if (isHubCockpit) {
+				lanStatPill.className = 'ex-pill standby';
+				lanStatPill.textContent = _t('MODO HUB L2');
+			} else if (isApCockpit) {
+				lanStatPill.className = 'ex-pill standby';
+				lanStatPill.textContent = _t('PONTE L2');
+			} else if (dhcpOffCockpit) {
+				lanStatPill.className = 'ex-pill standby';
+				lanStatPill.textContent = _t('DHCP DESATIVADO');
+			} else {
+				lanStatPill.className = 'ex-pill online';
+				lanStatPill.textContent = _t('DHCP ATIVO');
+			}
+		}
+		setTxt('ex-v2-stat-lan-ip', (dhcpOffCockpit ? _t('%s (DHCP Desativado)') : _t('%s (DHCP Ativo)')).replace('%s', lanIp));
 		if (devCountEl && devCountEl.textContent) {
 			const dm = String(devCountEl.textContent).match(/\d+/);
 			setTxt('ex-v2-stat-dev-count', _t('%s dispositivos na rede').replace('%s', dm ? dm[0] : '0'));
 		}
-		if (sqmEl && sqmEl.textContent) {
+		if (isApCockpit) {
+			setTxt('ex-v2-stat-sqm', _t('MESTRE GERENCIA'));
+		} else if (sqmEl && sqmEl.textContent) {
 			setTxt('ex-v2-stat-sqm', sqmEl.textContent.trim());
 		}
+	},
+	applyIpv6Mode: function(mode, triggerBtn) {
+		const targetMode = String(mode || 'dual_stack').trim();
+		if (!targetMode) return Promise.resolve();
+		if (triggerBtn && triggerBtn.disabled) return Promise.resolve();
+		const origLabel = triggerBtn ? triggerBtn.textContent : '';
+		if (triggerBtn) {
+			triggerBtn.disabled = true;
+			triggerBtn.textContent = _t('Aplicando…');
+		}
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['ipv6-mode-set', targetMode])
+			.then(function(res) {
+				checkControlResult(res, _t('Falha ao aplicar modo IPv6'));
+				reloadSoon(_t('Modo IPv6 alterado com sucesso.'), 1800, false, true);
+			})
+			.catch(function(e) {
+				if (triggerBtn) {
+					triggerBtn.disabled = false;
+					triggerBtn.textContent = origLabel;
+				}
+				if (reloadAfterExpectedDisconnect(e, _t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'), 4200)) return;
+				ui.addNotification(null, E('p', {}, [(e && e.message) || _t('Falha ao aplicar modo IPv6')]), 'danger');
+			});
 	},
 	handleSaveApply:null, handleSave:null, handleReset:null
 };

@@ -12,6 +12,8 @@ LOCK_DIR="${ARK_ROOT:-}/tmp/ark_starlink_telemetry.lock"
 FLUSH_LOCK_DIR="${ARK_ROOT:-}/tmp/ark_starlink_flush.lock"
 PID_FILE="${ARK_ROOT:-}/var/run/starlink-telemetry.pid"
 LAST_EPOCH_FILE="${FLASH_DIR}/.last_email_epoch"
+LIVE_JSON="${ARK_ROOT:-}/tmp/starlink_telemetry_live.json"
+PURGE_MAIL_LOCK="${ARK_ROOT:-}/tmp/ark_starlink_purge_mail.lock"
 
 log() {
 	logger -t "starlink-telemetry" "$1"
@@ -42,7 +44,7 @@ probe_wan_ping() {
 	[ -z "$dev" ] && { printf 'DOWN|999|100\n'; return 1; }
 
 	out="$(ping -c 1 -W 1 -I "$dev" "$target" 2>/dev/null || true)"
-	if printf '%s' "$out" | grep -q "1 packets received"; then
+	if printf '%s' "$out" | grep -Eq '1 (packets )?received'; then
 		lat="$(printf '%s' "$out" | sed -n 's/.*time=\([0-9.]*\) ms.*/\1/p' | head -n 1)"
 		[ -n "$lat" ] || lat="25.0"
 		loss="0"
@@ -62,9 +64,8 @@ probe_starlink_grpc() {
 	[ -n "$port" ] || port="9201"
 
 	[ -n "$dev" ] || return 1
-	# Teste ultra-rápido (1 pacote, 1s) para saber se a antena responde em 192.168.100.1
-	ping -c 1 -W 1 -I "$dev" 192.168.100.1 >/dev/null 2>&1 || return 1
-
+	# SL-05: Nao usar ping -I "$dev" 192.168.100.1 na tabela main (quebra Dual-Starlink WAN2 cuja rota fica na tabela 5102).
+	# O helper consulta via 127.0.0.1:<port> usando policy routing dedicado por WAN.
 	if [ -x "$helper" ]; then
 		local res
 		res="$("$helper" query "$iface" 2>/dev/null || true)"
@@ -232,16 +233,68 @@ _flush_release_lock() {
 	fi
 }
 
+_prune_ram_cap() {
+	local keep_hour="$1" f_cnt=0 f_rm="" to_drop=0 f_size=0 tmp_trim=""
+	[ -d "$RAM_DIR" ] || return 0
+	f_cnt="$(find "$RAM_DIR" -maxdepth 1 -type f -name 'active_*.csv' 2>/dev/null | wc -l | tr -d ' ')"
+	case "$f_cnt" in ''|*[!0-9]*) f_cnt=0 ;; esac
+	if [ "$f_cnt" -gt 2 ]; then
+		to_drop=$((f_cnt - 2))
+		find "$RAM_DIR" -maxdepth 1 -type f -name 'active_*.csv' 2>/dev/null | sort | head -n "$to_drop" | while read -r f_rm; do
+			[ -n "$keep_hour" ] && [ "$(basename "$f_rm")" = "active_${keep_hour}.csv" ] && continue
+			rm -f "$f_rm" 2>/dev/null || true
+		done
+	fi
+	# Protecao extra contra OOM em 128 MB RAM: limita arquivo ativo em RAM a ~512 KB quando Flash esta cheia
+	for f_rm in "$RAM_DIR"/active_*.csv; do
+		[ -f "$f_rm" ] || continue
+		f_size="$(wc -c < "$f_rm" 2>/dev/null | tr -d ' ' || echo 0)"
+		case "$f_size" in ''|*[!0-9]*) f_size=0 ;; esac
+		if [ "$f_size" -gt 524288 ]; then
+			tmp_trim="${f_rm}.trim.$$"
+			{ head -n 1 "$f_rm" 2>/dev/null; tail -n 1800 "$f_rm" 2>/dev/null | grep -v '^timestamp_epoch,'; } > "$tmp_trim" 2>/dev/null \
+				&& mv -f "$tmp_trim" "$f_rm" 2>/dev/null || rm -f "$tmp_trim" 2>/dev/null || true
+		fi
+	done
+}
+
+_trigger_async_purge_email() {
+	[ -x /usr/sbin/starlink-telemetry-mailer ] || return 1
+	local _own=""
+	if ! mkdir "$PURGE_MAIL_LOCK" 2>/dev/null; then
+		[ -r "$PURGE_MAIL_LOCK/pid" ] && read -r _own < "$PURGE_MAIL_LOCK/pid" 2>/dev/null || true
+		case "$_own" in
+			''|0|*[!0-9]*) ;;
+			*) kill -0 "$_own" 2>/dev/null && return 0 ;;
+		esac
+		rm -f "$PURGE_MAIL_LOCK/pid" 2>/dev/null || true
+		rmdir "$PURGE_MAIL_LOCK" 2>/dev/null || true
+		mkdir "$PURGE_MAIL_LOCK" 2>/dev/null || return 0
+	fi
+	(
+		printf '%s\n' "$$" > "$PURGE_MAIL_LOCK/pid" 2>/dev/null || true
+		trap 'rm -f "$PURGE_MAIL_LOCK/pid" 2>/dev/null || true; rmdir "$PURGE_MAIL_LOCK" 2>/dev/null || true' EXIT INT TERM HUP
+		/usr/sbin/starlink-telemetry-mailer send-daily >/dev/null 2>&1 || true
+	) </dev/null >/dev/null 2>&1 &
+	return 0
+}
+
 flush_ram_to_flash() {
 	local cur_hour="$1"
 	local free_overlay_kb=""
 	if [ -z "${ARK_ROOT:-}" ]; then
-		free_overlay_kb="$(df -k /overlay 2>/dev/null | awk 'NR==2 {print $4}')"
+		if [ -d /overlay ]; then
+			free_overlay_kb="$(df -Pk /overlay 2>/dev/null | awk 'NR==2 {print $4}')"
+		else
+			free_overlay_kb="$(df -Pk / 2>/dev/null | awk 'NR==2 {print $4}')"
+		fi
 	elif [ -d "${ARK_ROOT}/overlay" ]; then
-		free_overlay_kb="$(df -k "${ARK_ROOT}/overlay" 2>/dev/null | awk 'NR==2 {print $4}')"
+		free_overlay_kb="$(df -Pk "${ARK_ROOT}/overlay" 2>/dev/null | awk 'NR==2 {print $4}')"
 	fi
+	case "$free_overlay_kb" in ''|*[!0-9]*) free_overlay_kb="" ;; esac
 	if [ -n "$free_overlay_kb" ] && [ "$free_overlay_kb" -le 1024 ] 2>/dev/null; then
-		log "AVISO: Menos de 1MB livre na flash (/overlay). Gravacao de historico em disco suspensa para evitar esgotamento."
+		log "AVISO: Menos de 1MB livre na flash (/overlay). Gravacao de historico em disco suspensa e buffer RAM limitado para evitar OOM."
+		_prune_ram_cap "$cur_hour"
 		return 0
 	fi
 	_flush_acquire_lock || {
@@ -292,27 +345,44 @@ flush_ram_to_flash() {
 		fi
 	done
 
-	# Manter buffer circular de 25 horas
+	# Manter buffer circular de 25 horas (ordenacao lexicografica imune a saltos NTP)
 	local max_h
 	max_h="$(uci -q get "${CONF}.global.max_history_hours" || printf '25')"
-	[ -n "$max_h" ] || max_h=25
+	case "$max_h" in ''|*[!0-9]*) max_h=25 ;; esac
+	[ "$max_h" -ge 1 ] || max_h=25
 
 	local count
-	count="$(ls -1 "${FLASH_DIR}"/*.csv.gz 2>/dev/null | wc -l)"
+	count="$(find "$FLASH_DIR" -maxdepth 1 -type f -name '*.csv.gz' 2>/dev/null | wc -l | tr -d ' ')"
+	case "$count" in ''|*[!0-9]*) count=0 ;; esac
 	if [ "$count" -gt "$max_h" ]; then
 		local to_remove=$((count - max_h))
-		local purge_boot
+		local hard_cap=$((max_h + 6))
+		local purge_boot email_enabled can_purge=1 last_send=0 now_s=0
 		purge_boot="$(uci -q get "${CONF}.global.purge_boot_email" || printf '1')"
-		# REGRA ESTREITA: Antes de apagar qualquer arquivo excedente, dispara o e-mail com o que tiver!
-		if [ "$purge_boot" = "1" ] && [ -x /usr/sbin/starlink-telemetry-mailer ]; then
-			log "Limite de retenção atingido ($count blocos > $max_h). Disparando e-mail antes do purge..."
-			/usr/sbin/starlink-telemetry-mailer send-daily 2>/dev/null || true
+		email_enabled="$(uci -q get "${CONF}.email.enabled" || printf '0')"
+		# SL-06: Quando purge_boot=1 e email.enabled=1, dispara envio assincrono (sem travar FLUSH_LOCK_DIR)
+		# e so purga apos confirmacao de envio recente, preservando hard-cap de seguranca da Flash.
+		if [ "$purge_boot" = "1" ] && [ "$email_enabled" = "1" ] && [ -x /usr/sbin/starlink-telemetry-mailer ]; then
+			[ -f "$LAST_EPOCH_FILE" ] && last_send="$(cat "$LAST_EPOCH_FILE" 2>/dev/null || printf 0)"
+			case "$last_send" in ''|*[!0-9]*) last_send=0 ;; esac
+			now_s="$(date +%s 2>/dev/null || echo 0)"
+			case "$now_s" in ''|*[!0-9]*) now_s=0 ;; esac
+			if [ "$last_send" -le 0 ] || [ $((now_s - last_send)) -gt 1800 ]; then
+				log "Limite de retencao atingido ($count blocos > $max_h). Disparando envio assincrono de e-mail antes do purge..."
+				_trigger_async_purge_email
+				can_purge=0
+				if [ "$count" -gt "$hard_cap" ] || { [ -n "$free_overlay_kb" ] && [ "$free_overlay_kb" -le 2048 ] 2>/dev/null; }; then
+					log "AVISO: Limite de seguranca da Flash atingido ($count blocos, ${free_overlay_kb:-?} KB livres); executando purge defensivo mesmo sem confirmacao de e-mail."
+					can_purge=1
+				fi
+			fi
 		fi
-		# Remove os arquivos mais antigos após a tentativa de envio
-		ls -1t "${FLASH_DIR}"/*.csv.gz 2>/dev/null | tail -n "$to_remove" | while read -r old_file; do
-			rm -f "$old_file"
-			log "Purge de histórico antigo (>25h preservadas em e-mail): $old_file"
-		done
+		if [ "$can_purge" -eq 1 ]; then
+			find "$FLASH_DIR" -maxdepth 1 -type f -name '*.csv.gz' 2>/dev/null | sort | head -n "$to_remove" | while read -r old_file; do
+				rm -f "$old_file"
+				log "Purge de histórico antigo (> ${max_h}h): $old_file"
+			done
+		fi
 	fi
 	_flush_release_lock
 }
@@ -360,12 +430,16 @@ daemon_run() {
 	local poll_sec flush_min
 	poll_sec="$(uci -q get "${CONF}.global.poll_interval" || printf '1')"
 	flush_min="$(uci -q get "${CONF}.global.flush_interval" || printf '15')"
-	[ -n "$poll_sec" ] || poll_sec=1
-	[ -n "$flush_min" ] || flush_min=15
+	case "$poll_sec" in ''|*[!0-9]*) poll_sec=1 ;; esac
+	[ "$poll_sec" -ge 1 ] || poll_sec=1
+	case "$flush_min" in ''|*[!0-9]*) flush_min=15 ;; esac
+	[ "$flush_min" -ge 1 ] || flush_min=15
 
-	local flush_ticks=$((flush_min * 60 / poll_sec))
-	[ "$flush_ticks" -gt 0 ] || flush_ticks=900
+	local flush_sec=$((flush_min * 60))
+	local last_flush_epoch
+	last_flush_epoch="$(date +%s 2>/dev/null || echo 0)"
 	local tick=0
+	local w1_grpc_retry_after=0 w2_grpc_retry_after=0
 
 	local wan1_name wan2_name
 	wan1_name="$(uci -q get "${CONF}.global.wan1_name" || printf 'wan')"
@@ -433,14 +507,16 @@ daemon_run() {
 			w2_obstr="$(printf '%s' "$sim2" | cut -d'|' -f4)"
 			w2_alerts="$(printf '%s' "$sim2" | cut -d'|' -f5)"
 		else
-			# Sonda WAN 1
-			if res="$(probe_starlink_grpc "9201" "$wan1_dev" "$wan1_name")"; then
+			# Sonda WAN 1 (backoff 45s se gRPC indisponivel para evitar travar loop de 1s em WAN nao-Starlink)
+			if [ "$now_epoch" -ge "$w1_grpc_retry_after" ] && res="$(probe_starlink_grpc "9201" "$wan1_dev" "$wan1_name")"; then
+				w1_grpc_retry_after=0
 				w1_state="$(printf '%s' "$res" | cut -d'|' -f1)"
 				w1_lat="$(printf '%s' "$res" | cut -d'|' -f2)"
 				w1_loss="$(printf '%s' "$res" | cut -d'|' -f3)"
 				w1_obstr="$(printf '%s' "$res" | cut -d'|' -f4)"
 				w1_alerts="$(printf '%s' "$res" | cut -d'|' -f5)"
 			else
+				[ "$now_epoch" -ge "$w1_grpc_retry_after" ] && w1_grpc_retry_after=$((now_epoch + 45))
 				if res="$(probe_wan_ping "$wan1_dev" "1.1.1.1")"; then
 					w1_state="$(printf '%s' "$res" | cut -d'|' -f1)"
 					w1_lat="$(printf '%s' "$res" | cut -d'|' -f2)"
@@ -448,14 +524,16 @@ daemon_run() {
 				fi
 			fi
 
-			# Sonda WAN 2
-			if res="$(probe_starlink_grpc "9202" "$wan2_dev" "$wan2_name")"; then
+			# Sonda WAN 2 (Dual-Starlink via tabela 5102 + backoff 45s se nao-Starlink)
+			if [ "$now_epoch" -ge "$w2_grpc_retry_after" ] && res="$(probe_starlink_grpc "9202" "$wan2_dev" "$wan2_name")"; then
+				w2_grpc_retry_after=0
 				w2_state="$(printf '%s' "$res" | cut -d'|' -f1)"
 				w2_lat="$(printf '%s' "$res" | cut -d'|' -f2)"
 				w2_loss="$(printf '%s' "$res" | cut -d'|' -f3)"
 				w2_obstr="$(printf '%s' "$res" | cut -d'|' -f4)"
 				w2_alerts="$(printf '%s' "$res" | cut -d'|' -f5)"
 			else
+				[ "$now_epoch" -ge "$w2_grpc_retry_after" ] && w2_grpc_retry_after=$((now_epoch + 45))
 				if res="$(probe_wan_ping "$wan2_dev" "1.1.1.1")"; then
 					w2_state="$(printf '%s' "$res" | cut -d'|' -f1)"
 					w2_lat="$(printf '%s' "$res" | cut -d'|' -f2)"
@@ -488,8 +566,10 @@ daemon_run() {
 			"$w2_state" "$w2_lat" "$w2_loss" "$w2_obstr" "$w2_alerts" \
 			"$saved_by_w1" "$saved_by_w2" "$sim_loss" >> "$active_csv"
 
-		# Grava resumo live para a interface LuCI/status instantâneo em /tmp
-		cat > "/tmp/starlink_telemetry_live.json" <<EOF
+		# Grava resumo live atomicamente para a interface LuCI/status instantâneo em /tmp
+		mkdir -p "$(dirname "$LIVE_JSON")" 2>/dev/null || true
+		local tmp_live="${LIVE_JSON}.tmp.$$"
+		cat > "$tmp_live" <<EOF
 {
   "timestamp": $now_epoch,
   "iso_time": "$now_iso",
@@ -499,14 +579,25 @@ daemon_run() {
   "redundancy": { "saved_by_wan1": $saved_by_w1, "saved_by_wan2": $saved_by_w2, "simultaneous_loss": $sim_loss }
 }
 EOF
+		mv -f "$tmp_live" "$LIVE_JSON" 2>/dev/null || rm -f "$tmp_live" 2>/dev/null || true
 
 		tick=$((tick + 1))
-		if [ "$tick" -ge "$flush_ticks" ]; then
-			tick=0
-			flush_ram_to_flash "$now_hour"
+		local loop_end elapsed rem
+		loop_end="$(date +%s 2>/dev/null || printf '%s' "$now_epoch")"
+		# Trata salto NTP regressivo para nao travar janela de flush
+		[ "$loop_end" -lt "$last_flush_epoch" ] && last_flush_epoch="$loop_end"
+		if [ $((loop_end - last_flush_epoch)) -ge "$flush_sec" ]; then
+			last_flush_epoch="$loop_end"
+			# SL-05: Passa "" para mesclar atomicamente inclusive a hora corrente a cada 15 min
+			flush_ram_to_flash ""
 		fi
 
-		sleep "$poll_sec"
+		elapsed=$((loop_end - now_epoch))
+		[ "$elapsed" -ge 0 ] || elapsed=0
+		rem=$((poll_sec - elapsed))
+		if [ "$rem" -gt 0 ]; then
+			sleep "$rem"
+		fi
 	done
 
 	on_exit
@@ -515,8 +606,9 @@ EOF
 daemon_status() {
 	local running=0 pid=0
 	if [ -f "$PID_FILE" ]; then
-		pid="$(cat "$PID_FILE" 2>/dev/null)"
-		if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+		pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+		case "$pid" in ''|*[!0-9]*) pid=0 ;; esac
+		if [ "$pid" -gt 0 ] && kill -0 "$pid" 2>/dev/null; then
 			running=1
 		fi
 	fi
@@ -525,17 +617,32 @@ daemon_status() {
 	if [ -d "$FLASH_DIR" ]; then
 		hours_count="$(find "$FLASH_DIR" -maxdepth 1 -type f -name '*.csv.gz' 2>/dev/null | wc -l | tr -d ' ')"
 		flash_bytes="$(du -sk "$FLASH_DIR" 2>/dev/null | awk '{print ($1 + 0) * 1024}')"
-		[ -n "$flash_bytes" ] || flash_bytes=0
 	fi
+	case "$hours_count" in ''|*[!0-9]*) hours_count=0 ;; esac
+	case "$flash_bytes" in ''|*[!0-9]*) flash_bytes=0 ;; esac
 
 	local ram_bytes=0
 	if [ -d "$RAM_DIR" ]; then
 		ram_bytes="$(du -sk "$RAM_DIR" 2>/dev/null | awk '{print ($1 + 0) * 1024}')"
-		[ -n "$ram_bytes" ] || ram_bytes=0
 	fi
+	case "$ram_bytes" in ''|*[!0-9]*) ram_bytes=0 ;; esac
 
-	local live="{}"
-	[ -f "/tmp/starlink_telemetry_live.json" ] && live="$(cat "/tmp/starlink_telemetry_live.json")"
+	local live="{}" live_raw="" live_one="" live_ts=""
+	if [ -f "$LIVE_JSON" ]; then
+		live_raw="$(cat "$LIVE_JSON" 2>/dev/null || true)"
+		if [ -n "$live_raw" ] && printf '%s' "$live_raw" | jsonfilter -e '@' >/dev/null 2>&1; then
+			live_one="$(printf '%s' "$live_raw" | tr '\r\n' '  ' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+			live_ts="$(printf '%s' "$live_raw" | jsonfilter -e '@.timestamp' 2>/dev/null || true)"
+			case "$live_one" in
+				'{'*'}')
+					case "$live_ts" in
+						''|*[!0-9]*) ;;
+						*) live="$live_raw" ;;
+					esac
+					;;
+			esac
+		fi
+	fi
 
 	cat <<EOF
 {

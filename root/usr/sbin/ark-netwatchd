@@ -25,7 +25,7 @@ PID_FILE="/var/run/ark-netwatchd.pid"
 [ -n "$ARK_ROOT" ] && PID_FILE="${RAM_DIR}/daemon.pid"
 
 _nw_daemon_exit() {
-	netwatch_flush_persist >/dev/null 2>&1 || true
+	netwatch_flush_persist --no-sync >/dev/null 2>&1 || true
 	rm -f "$PID_FILE" 2>/dev/null || true
 	exit 0
 }
@@ -57,11 +57,15 @@ case "${1:-run}" in
 			fi
 		fi
 		printf '%s\n' "$$" > "$PID_FILE"
-		trap '_nw_daemon_exit' INT TERM HUP EXIT
+		trap '_nw_daemon_exit' INT TERM EXIT
+		trap ':' HUP
 		netwatch_restore_persist
 
 		tick=0
 		while true; do
+			if [ -f "${RAM_DIR}/state/clear.req" ]; then
+				rm -f "${RAM_DIR}/state/clear.req" 2>/dev/null || true
+			fi
 			if [ $((tick % 5)) -eq 0 ]; then
 				en="$(_netwatch_uci_get enabled '0')"
 				[ "$en" = "1" ] || break
@@ -70,7 +74,7 @@ case "${1:-run}" in
 			netwatch_collect_tick
 			tick=$((tick + 1))
 			if [ $((tick % 300)) -eq 0 ]; then
-				netwatch_flush_persist >/dev/null 2>&1 || true
+				netwatch_flush_persist --no-sync >/dev/null 2>&1 || true
 			fi
 			t1_ms="$(_netwatch_now_ms)"
 			rem_ms=$((1000 - (t1_ms - t0_ms)))

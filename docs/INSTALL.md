@@ -27,16 +27,18 @@ This installs the automatically selected profile by default. The script defaults
 
 Automatic profile selection:
 
-| Detected router resources | Selected profile | Storage Requirement |
+| Detected router resources / installed flavor | Selected profile | Storage Requirement |
 | --- | --- | --- |
+| `luci-app-ark-router-ap` already installed or `ARK_ROUTER_PROFILE=ap` | AP Satellite | >= 1.5 MB free `/overlay` (`1500 KB`) |
 | AArch64 64-bit, RAM >= 480000 KB and /overlay free >= 35000 KB | Full | >= 35 MB free /overlay |
 | Anything below that (or 32-bit `armv7l` / MIPS such as Acer Predator Connect T7) | Lite | >= 3.5 MB free /overlay (warning under 6 MB) |
 
 The installer and package preinst scripts enforce pre-flight storage safety checks:
 - **Full**: Aborts if /overlay has less than 35 MB free (prevents speedtest-go from exhausting flash).
 - **Lite**: Aborts if /overlay has less than 3.5 MB free. Displays an advisory warning when free space is between 3.5 MB and 6.0 MB (typical for 16 MB SPI flash devices like Cudy WR3000 v1).
+- **AP Satellite**: Aborts if /overlay has less than 1.5 MB (`1500 KB`) free. Omits edge-router hard dependencies (`mwan3`, `sqm`, `tc-full`, `upnp`, `nlbwmon`, `irqbalance`, `kmod-tun`) for 16 MB SPI flash Access Points.
 
-The thresholds can be overridden with ARK_ROUTER_FULL_MIN_RAM_KB, ARK_ROUTER_FULL_MIN_OVERLAY_KB, ARK_ROUTER_LITE_MIN_OVERLAY_KB, and ARK_ROUTER_LITE_WARN_OVERLAY_KB.
+The thresholds can be overridden with `ARK_ROUTER_FULL_MIN_RAM_KB`, `ARK_ROUTER_FULL_MIN_OVERLAY_KB`, `ARK_ROUTER_LITE_MIN_OVERLAY_KB`, `ARK_ROUTER_LITE_WARN_OVERLAY_KB`, `ARK_ROUTER_AP_MIN_OVERLAY_KB`, and `ARK_ROUTER_AP_WARN_OVERLAY_KB`.
 
 To force Lite:
 
@@ -50,12 +52,19 @@ To install the Full profile on a router with enough flash/RAM:
 wget -O- https://raw.githubusercontent.com/Despensativo/ark-router/main/scripts/install.sh | ARK_ROUTER_PROFILE=full sh
 ```
 
+To install the lean AP Satellite profile on a 16 MB flash Access Point / mesh satellite:
+
+```sh
+wget -O- https://raw.githubusercontent.com/Despensativo/ark-router/main/scripts/install.sh | ARK_ROUTER_PROFILE=ap sh
+```
+
 Release assets used by the installer:
 
-| Profile | APK asset | Use case |
+| Profile | APK / IPK asset | Use case |
 | --- | --- | --- |
-| Lite | `luci-app-ark-router.apk` | default install; all sub-1 MB modules included; no ZeroTier/speedtest-go |
-| Full | `luci-app-ark-router-full.apk` | larger routers; Lite plus ZeroTier and speedtest-go |
+| Lite | `luci-app-ark-router.apk` / `.ipk` | default router install; all sub-1 MB modules included; no ZeroTier/speedtest-go |
+| Full | `luci-app-ark-router-full.apk` / `.ipk` | larger routers; Lite plus ZeroTier, Jool and speedtest-go |
+| AP Satellite | `luci-app-ark-router-ap.apk` / `.ipk` | 16 MB SPI flash Access Points / mesh nodes; lean Wi-Fi/roaming deps without `mwan3`/`sqm`/`tc-full`/`upnp`/`nlbwmon`/`irqbalance`/`kmod-tun` |
 
 If the release asset has not been generated yet, install or update from source:
 
@@ -87,7 +96,7 @@ ARK Router is a LuCI/files package, so the local tested path uses the OpenWrt SD
 scripts/build-apk-wsl.sh
 ```
 
-The script creates Lite and Full APK assets in `dist/sdk/`, including `luci-app-ark-router.apk`, `luci-app-ark-router-lite.apk` and `luci-app-ark-router-full.apk`. It uses `scripts/build-apk-manual-wsl.sh` internally and requires the matching OpenWrt SDK only for the `apk` packaging tool/signing key.
+The script creates Lite, Full, and AP Satellite APK assets in `dist/sdk/`, including `luci-app-ark-router.apk`, `luci-app-ark-router-lite.apk`, `luci-app-ark-router-full.apk`, and `luci-app-ark-router-ap.apk`. It uses `scripts/build-apk-manual-wsl.sh` internally and requires the matching OpenWrt SDK only for the `apk` packaging tool/signing key.
 
 For public distribution, build the `.apk` and `.ipk` packages locally and upload the verified artifacts directly to the GitHub Release (see [`PUBLISHING.md`](PUBLISHING.md)). The GitHub Actions workflow is retained only as an optional fallback.
 
@@ -118,9 +127,10 @@ The updater downloads from:
 
 - Lite APK: `https://github.com/Despensativo/ark-router/releases/latest/download/luci-app-ark-router.apk`
 - Full APK: `https://github.com/Despensativo/ark-router/releases/latest/download/luci-app-ark-router-full.apk`
-- OPKG equivalents when published: `luci-app-ark-router.ipk` or `luci-app-ark-router-full.ipk`
+- AP Satellite APK: `https://github.com/Despensativo/ark-router/releases/latest/download/luci-app-ark-router-ap.apk`
+- OPKG equivalents when published: `luci-app-ark-router.ipk`, `luci-app-ark-router-full.ipk`, or `luci-app-ark-router-ap.ipk`
 
-The dashboard updater also checks RAM and free overlay space. If Full is already installed, it keeps Full. Otherwise it chooses the best profile using the same thresholds and downloads the matching asset.
+The dashboard updater also checks RAM, free overlay space, and installed flavor. If **AP** (`luci-app-ark-router-ap`) is already installed, it always preserves AP (never pulling `mwan3`/`sqm` on upgrade). If **Full** is already installed, it keeps Full. Otherwise it chooses the best profile using the same thresholds and downloads the matching asset.
 
 Older ARK Router installs from before the Lite/Full split are handled as automatic-profile installs. If the router meets the Full thresholds, the updater can offer an upgrade to the Full asset; if not, it stays on the Lite asset.
 

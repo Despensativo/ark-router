@@ -115,14 +115,16 @@ zerotier_current_ip() {
 }
 
 zerotier_configure_access() {
-	local sec
+	local sec defer_uhttpd="${1:-0}"
 	configure_uhttpd_listeners
 	for sec in $(uci -q show dropbear 2>/dev/null | grep '=dropbear$' | cut -d. -f2 | cut -d= -f1); do
 		uci -q delete "dropbear.$sec.Interface" 2>/dev/null || true
 	done
 	uci commit dropbear 2>/dev/null || true
 	/etc/init.d/dropbear restart >/dev/null 2>&1 || true
-	/etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+	if [ "$defer_uhttpd" != "1" ]; then
+		/etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+	fi
 }
 
 zerotier_bind_uhttpd() {
@@ -131,12 +133,30 @@ zerotier_bind_uhttpd() {
 
 zerotier_late_bind_uhttpd() {
 	local delay
+	[ -n "${ARK_ROOT:-}" ] && return 0
 	(
 		for delay in 3 8 15; do
 			sleep "$delay"
-			zerotier_firewall_prepare >/dev/null 2>&1 || true
+			_ark_has_mut_lock=0
+			ARK_MUTATION_LOCK_HELD=0
+			ARK_MUTATION_LOCK_PID=""
+			export ARK_MUTATION_LOCK_HELD ARK_MUTATION_LOCK_PID
+			if command -v ark_acquire_mutation_lock >/dev/null 2>&1 && ark_acquire_mutation_lock "zerotier-late-bind" >/dev/null 2>&1; then
+				_ark_has_mut_lock=1
+				ARK_MUTATION_LOCK_HELD=1
+				if command -v ark_current_pid >/dev/null 2>&1; then
+					ARK_MUTATION_LOCK_PID="$(ark_current_pid)"
+				else
+					ARK_MUTATION_LOCK_PID="$$"
+				fi
+				export ARK_MUTATION_LOCK_HELD ARK_MUTATION_LOCK_PID
+				zerotier_firewall_prepare >/dev/null 2>&1 || true
+				ark_release_mutation_lock
+			else
+				zerotier_firewall_prepare >/dev/null 2>&1 || true
+			fi
 		done
-	) >/dev/null 2>&1 &
+	) </dev/null >/dev/null 2>&1 &
 }
 
 zerotier_install() {
@@ -202,7 +222,7 @@ zerotier_enable() {
 }
 
 zerotier_disable() {
-	local sec ztdev root_pfx="${ARK_ROOT:-}"
+	local sec ztdev root_pfx="${ARK_ROOT:-}" fw_sec cur_zt_fw fw_changed=0
 	if [ "$(uci -q get zerotier.global 2>/dev/null || true)" = "zerotier" ]; then
 		sec="global"
 	else
@@ -212,6 +232,11 @@ zerotier_disable() {
 	uci -q set "zerotier.$sec=zerotier"
 	uci -q set "zerotier.$sec.enabled=0"
 	uci commit zerotier
+	uci -q set equipe_dashboard.zerotier=feature
+	uci -q set equipe_dashboard.zerotier.enabled='0'
+	uci -q set equipe_dashboard.zerotier.user_disabled='1'
+	uci commit equipe_dashboard 2>/dev/null || true
+
 	[ -x "${root_pfx}/etc/init.d/zerotier" ] && {
 		"${root_pfx}/etc/init.d/zerotier" stop >/dev/null 2>&1 || true
 		"${root_pfx}/etc/init.d/zerotier" disable >/dev/null 2>&1 || true
@@ -221,13 +246,26 @@ zerotier_disable() {
 	rm -f "${root_pfx}"/etc/rc.d/S*zerotier* "${root_pfx}"/etc/rc.d/K*zerotier* 2>/dev/null || true
 	ztdev="$(zerotier_device_name 2>/dev/null || true)"
 	[ -n "$ztdev" ] && ip link set "$ztdev" down 2>/dev/null || true
+
+	for fw_sec in zt_adguard_dnat zt_adguard zt_ping zt_http zt_ssh zt_to_lan zerotier; do
+		cur_zt_fw="$(uci -q get "firewall.$fw_sec" 2>/dev/null || true)"
+		if [ -n "$cur_zt_fw" ]; then
+			uci -q delete "firewall.$fw_sec" 2>/dev/null || true
+			fw_changed=1
+		fi
+	done
+	if [ "$fw_changed" -eq 1 ]; then
+		uci commit firewall 2>/dev/null || true
+		[ -x "${root_pfx}/etc/init.d/firewall" ] && "${root_pfx}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
+	fi
+	rm -f "${root_pfx}/tmp/ark-features.cache" 2>/dev/null || true
 	echo ok
 }
 
 valid_zerotier_network_id() { printf '%s' "$1" | grep -Eq '^[0-9a-fA-F]{16}$'; }
 
 zerotier_join_network() {
-	local netid sec i out rc
+	local netid sec i out rc root_pfx="${ARK_ROOT:-}"
 	netid="$1"
 	valid_zerotier_network_id "$netid" || { echo 'Network ID ZeroTier invalido. Use 16 caracteres hexadecimais.' >&2; return 2; }
 	zerotier_enable || return $?
@@ -258,32 +296,41 @@ zerotier_join_network() {
 		i=$((i+1))
 	done
 	zerotier_firewall_prepare
-	zerotier_configure_access
+	zerotier_configure_access 1
 	zerotier_late_bind_uhttpd
 	out="$(zerotier-cli listnetworks 2>&1 || true)"
 	rc=0
 	uci -q set equipe_dashboard.zerotier=feature
 	uci -q set "equipe_dashboard.zerotier.network_id=$netid"
 	uci commit equipe_dashboard
+	rm -f "${root_pfx}/tmp/ark-features.cache" 2>/dev/null || true
 	[ "$rc" -eq 0 ] || { printf '%s\n' "$out" >&2; return "$rc"; }
 	printf '{"network_id":"%s","message":"%s"}\n' "$(json_escape "$netid")" "$(json_escape "$out")"
+	if [ -z "$root_pfx" ] && [ -x /etc/init.d/uhttpd ]; then
+		( sleep 1; /etc/init.d/uhttpd restart ) </dev/null >/dev/null 2>&1 &
+	fi
 }
 
 zerotier_leave_network() {
-	local netid sec
+	local netid sec root_pfx="${ARK_ROOT:-}"
 	netid="$1"
 	[ -n "$netid" ] || netid="$(uci -q get equipe_dashboard.zerotier.network_id || true)"
 	valid_zerotier_network_id "$netid" || { echo 'Network ID ZeroTier invalido ou ausente.' >&2; return 2; }
-	sec="$(uci -q show zerotier | grep '=zerotier' | head -n1 | cut -d. -f2 | cut -d= -f1)"
-	[ -n "$sec" ] || sec="sample_config"
-	uci -q del_list "zerotier.$sec.join=$netid" 2>/dev/null || true
-	uci -q delete zerotier.ark
+	for sec in $(uci -q show zerotier 2>/dev/null | grep '=zerotier$' | cut -d. -f2 | cut -d= -f1); do
+		uci -q del_list "zerotier.$sec.join=$netid" 2>/dev/null || true
+	done
+	uci -q delete zerotier.ark 2>/dev/null || true
 	uci commit zerotier
-	command -v zerotier-cli >/dev/null 2>&1 && zerotier-cli leave "$netid" >/dev/null 2>&1 || true
-	rm -f "/var/lib/zerotier-one/networks.d/$netid.conf" 2>/dev/null || true
-	[ -x /etc/init.d/zerotier ] && /etc/init.d/zerotier restart >/dev/null 2>&1 || true
-	uci -q delete equipe_dashboard.zerotier.network_id
+	if pidof zerotier-one >/dev/null 2>&1; then
+		command -v zerotier-cli >/dev/null 2>&1 && zerotier-cli leave "$netid" >/dev/null 2>&1 || true
+	fi
+	rm -f "${root_pfx}/var/lib/zerotier-one/networks.d/$netid.conf" 2>/dev/null || true
+	if pidof zerotier-one >/dev/null 2>&1 && [ -x "${root_pfx}/etc/init.d/zerotier" ]; then
+		"${root_pfx}/etc/init.d/zerotier" restart >/dev/null 2>&1 || true
+	fi
+	uci -q delete equipe_dashboard.zerotier.network_id 2>/dev/null || true
 	uci commit equipe_dashboard
+	rm -f "${root_pfx}/tmp/ark-features.cache" 2>/dev/null || true
 	echo ok
 }
 
@@ -370,17 +417,217 @@ zerotier_autostart_toggle() {
 	esac
 }
 
+_wg_is_cgnat_or_private() {
+	case "${1:-}" in
+		100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[0-1].*)
+			return 0 ;;
+		*)
+			return 1 ;;
+	esac
+}
+
+_wg_reject_ap_or_hub() {
+	if command -v ark_is_satellite_or_ap >/dev/null 2>&1 && ark_is_satellite_or_ap; then
+		echo 'WireGuard indisponivel no modo Ponto de Acesso / Satelite / HUB (exclusivo do Roteador Mestre para evitar perda de acesso de gestao).' >&2
+		return 2
+	fi
+	return 0
+}
+
+_wg_ipv4_in_cidr() {
+	local ip="$1" net_ip="$2" cidr="${3:-24}"
+	awk -v ip="$ip" -v net="$net_ip" -v plen="$cidr" '
+		function ip2int(s,   a) {
+			if (split(s, a, ".") != 4) return -1
+			return (((a[1] * 256) + a[2]) * 256 + a[3]) * 256 + a[4]
+		}
+		BEGIN {
+			p = plen + 0
+			if (p < 8 || p > 30) exit 1
+			v1 = ip2int(ip); v2 = ip2int(net)
+			if (v1 < 0 || v2 < 0) exit 1
+			div = 1
+			for (i = 0; i < (32 - p); i++) div *= 2
+			exit (int(v1 / div) == int(v2 / div)) ? 0 : 1
+		}
+	'
+}
+
+_wg0_next_free_ip() {
+	local wg0_addrs addr wg_v4_ip="10.14.0.1" wg_v4_prefix used_hosts sec aip h next_host
+	wg0_addrs="$(uci -q get network.wg0.addresses 2>/dev/null || uci -q get network.wg0.ipaddr 2>/dev/null || true)"
+	for addr in $wg0_addrs; do
+		case "$addr" in
+			*:*) ;;
+			*.*)
+				if valid_ipv4 "${addr%%/*}"; then
+					wg_v4_ip="${addr%%/*}"
+				fi
+				;;
+		esac
+	done
+	wg_v4_prefix="${wg_v4_ip%.*}"
+	used_hosts=" ${wg_v4_ip##*.} "
+	for sec in $(uci -q show network 2>/dev/null | grep '=wireguard_wg0$' | cut -d. -f2 | cut -d= -f1); do
+		for aip in $(uci -q get "network.$sec.allowed_ips" 2>/dev/null || true); do
+			case "$aip" in
+				"${wg_v4_prefix}".*)
+					h="${aip#"${wg_v4_prefix}".}"
+					h="${h%%/*}"
+					case "$h" in
+						''|*[!0-9]*) ;;
+						*) used_hosts="${used_hosts}${h} " ;;
+					esac
+					;;
+			esac
+		done
+	done
+	next_host=2
+	while [ "$next_host" -le 254 ]; do
+		case "$used_hosts" in
+			*" $next_host "*) ;;
+			*) printf '%s.%d' "$wg_v4_prefix" "$next_host"; return 0 ;;
+		esac
+		next_host=$((next_host + 1))
+	done
+	return 1
+}
+
+_wgclient_has_v4_default() {
+	local s aip
+	for s in $(uci -q show network 2>/dev/null | grep -E '=(wireguard|amneziawg)_wgclient$' | cut -d. -f2 | cut -d= -f1); do
+		for aip in $(uci -q get "network.$s.allowed_ips" 2>/dev/null || true); do
+			[ "$aip" = "0.0.0.0/0" ] && return 0
+		done
+	done
+	return 1
+}
+
+_wgclient_has_v6_default() {
+	local s aip
+	for s in $(uci -q show network 2>/dev/null | grep -E '=(wireguard|amneziawg)_wgclient$' | cut -d. -f2 | cut -d= -f1); do
+		for aip in $(uci -q get "network.$s.allowed_ips" 2>/dev/null || true); do
+			[ "$aip" = "::/0" ] && return 0
+		done
+	done
+	return 1
+}
+
+_wgclient_is_full_tunnel() {
+	_wgclient_has_v4_default || _wgclient_has_v6_default
+}
+
+_wgclient_offload_guard_apply() {
+	local cur_fo cur_fo_hw cfg_dir="${UCI_CONFIG_DIR:-${ARK_ROOT:-}/etc/config}"
+	_wgclient_is_full_tunnel || return 0
+	cur_fo="$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null || echo 0)"
+	cur_fo_hw="$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo 0)"
+	if [ "$cur_fo" = "1" ] || [ "$cur_fo_hw" = "1" ]; then
+		mkdir -p "$cfg_dir" 2>/dev/null || true
+		[ -f "$cfg_dir/equipe_dashboard" ] || touch "$cfg_dir/equipe_dashboard" 2>/dev/null || true
+		uci -q set equipe_dashboard.vpn=vpn
+		if [ -z "$(uci -q get equipe_dashboard.vpn.saved_flow_offloading 2>/dev/null || true)" ]; then
+			uci -q set "equipe_dashboard.vpn.saved_flow_offloading=$cur_fo"
+			uci -q set "equipe_dashboard.vpn.saved_flow_offloading_hw=$cur_fo_hw"
+			uci commit equipe_dashboard 2>/dev/null || true
+		fi
+		uci -q set firewall.@defaults[0].flow_offloading='0'
+		uci -q set firewall.@defaults[0].flow_offloading_hw='0'
+		uci commit firewall 2>/dev/null || true
+		logger -t ark-wireguard "Flow Offloading SW/HW desativado temporariamente por compatibilidade com WireGuard full-tunnel (snapshot salvo)."
+	fi
+}
+
+_wgclient_offload_guard_restore() {
+	local saved_fo saved_fo_hw
+	saved_fo="$(uci -q get equipe_dashboard.vpn.saved_flow_offloading 2>/dev/null || true)"
+	saved_fo_hw="$(uci -q get equipe_dashboard.vpn.saved_flow_offloading_hw 2>/dev/null || true)"
+	[ -n "$saved_fo" ] || [ -n "$saved_fo_hw" ] || return 0
+	if ! uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && \
+	   ! { command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; }; then
+		[ -n "$saved_fo" ] && uci -q set "firewall.@defaults[0].flow_offloading=$saved_fo"
+		[ -n "$saved_fo_hw" ] && uci -q set "firewall.@defaults[0].flow_offloading_hw=$saved_fo_hw"
+		uci commit firewall 2>/dev/null || true
+	fi
+	uci -q delete equipe_dashboard.vpn.saved_flow_offloading 2>/dev/null || true
+	uci -q delete equipe_dashboard.vpn.saved_flow_offloading_hw 2>/dev/null || true
+	uci commit equipe_dashboard 2>/dev/null || true
+}
+
+_wgclient_dns_apply() {
+	local wg_dns ab_en ag_en ab_cl cur_srvs cur_all cur_nores d cfg_dir="${UCI_CONFIG_DIR:-${ARK_ROOT:-}/etc/config}"
+	_wgclient_is_full_tunnel || return 0
+	wg_dns="$(uci -q get network.wgclient.dns 2>/dev/null || true)"
+	[ -n "$wg_dns" ] || return 0
+	ab_en="$(uci -q get equipe_perf.settings.adblock_enabled 2>/dev/null || echo 0)"
+	ag_en="$(uci -q get equipe_perf.settings.adguard_enabled 2>/dev/null || echo 0)"
+	ab_cl="$(uci -q get equipe_perf.settings.adblock_cloud 2>/dev/null || echo 0)"
+	if [ "$ab_en" = "1" ] || [ "$ag_en" = "1" ] || [ "$ab_cl" = "1" ]; then
+		return 0
+	fi
+	mkdir -p "$cfg_dir" 2>/dev/null || true
+	[ -f "$cfg_dir/equipe_dashboard" ] || touch "$cfg_dir/equipe_dashboard" 2>/dev/null || true
+	uci -q set equipe_dashboard.vpn=vpn
+	if [ "$(uci -q get equipe_dashboard.vpn.saved_dns_active 2>/dev/null || echo 0)" != "1" ]; then
+		cur_srvs="$(uci -q get dhcp.@dnsmasq[0].server 2>/dev/null | tr '\n' ' ' | sed 's/  */ /g; s/^ //; s/ $//' || true)"
+		cur_all="$(uci -q get dhcp.@dnsmasq[0].allservers 2>/dev/null || echo 0)"
+		cur_nores="$(uci -q get dhcp.@dnsmasq[0].noresolv 2>/dev/null || echo 0)"
+		uci -q set "equipe_dashboard.vpn.saved_dns_servers=$cur_srvs"
+		uci -q set "equipe_dashboard.vpn.saved_dns_allservers=$cur_all"
+		uci -q set "equipe_dashboard.vpn.saved_dns_noresolv=$cur_nores"
+		uci -q set equipe_dashboard.vpn.saved_dns_active='1'
+		uci commit equipe_dashboard 2>/dev/null || true
+	fi
+	uci -q delete dhcp.@dnsmasq[0].server 2>/dev/null || true
+	for d in $wg_dns; do
+		valid_ip "$d" && uci -q add_list "dhcp.@dnsmasq[0].server=$d"
+	done
+	uci -q set dhcp.@dnsmasq[0].allservers='0'
+	uci -q set dhcp.@dnsmasq[0].noresolv='1'
+	uci commit dhcp 2>/dev/null || true
+	[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+}
+
+_wgclient_dns_restore() {
+	local saved_srvs saved_all saved_nores s
+	[ "$(uci -q get equipe_dashboard.vpn.saved_dns_active 2>/dev/null || echo 0)" = "1" ] || return 0
+	saved_srvs="$(uci -q get equipe_dashboard.vpn.saved_dns_servers 2>/dev/null || true)"
+	saved_all="$(uci -q get equipe_dashboard.vpn.saved_dns_allservers 2>/dev/null || echo 0)"
+	saved_nores="$(uci -q get equipe_dashboard.vpn.saved_dns_noresolv 2>/dev/null || echo 0)"
+	uci -q delete dhcp.@dnsmasq[0].server 2>/dev/null || true
+	for s in $saved_srvs; do
+		[ -n "$s" ] && uci -q add_list "dhcp.@dnsmasq[0].server=$s"
+	done
+	uci -q set "dhcp.@dnsmasq[0].allservers=$saved_all"
+	uci -q set "dhcp.@dnsmasq[0].noresolv=$saved_nores"
+	uci commit dhcp 2>/dev/null || true
+	uci -q delete equipe_dashboard.vpn.saved_dns_servers 2>/dev/null || true
+	uci -q delete equipe_dashboard.vpn.saved_dns_allservers 2>/dev/null || true
+	uci -q delete equipe_dashboard.vpn.saved_dns_noresolv 2>/dev/null || true
+	uci -q delete equipe_dashboard.vpn.saved_dns_active 2>/dev/null || true
+	uci commit equipe_dashboard 2>/dev/null || true
+	[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+}
+
 wireguard_status_json() {
 	local installed_wg autostart_wg configured_wg active_wg listen_port wg_ip pubkey wan_ip wan_ipv6 is_cgnat custom_endpoint endpoint
-	local dump_file peers_count peers_active now first_peer sec pk desc aips hs rx tx
+	local dump_file peers_count peers_active now first_peer sec pk desc aips hs rx tx next_ip
 	local ep line peer_online diff has_cfg
 	installed_wg=false; ([ -x /usr/bin/wg ] || [ -f /lib/netifd/proto/wireguard.sh ]) && installed_wg=true
-	autostart_wg=false; [ "$(uci -q get network.wg0.auto)" != "0" ] && autostart_wg=true
 	configured_wg=false; [ -n "$(uci -q get network.wg0.proto)" ] && configured_wg=true
 	active_wg=false; [ -d /sys/class/net/wg0 ] && active_wg=true
+	autostart_wg=false
+	if [ -n "$(uci -q get network.wg0.proto 2>/dev/null || true)" ] && [ "$(uci -q get network.wg0.auto 2>/dev/null || echo 1)" != "0" ]; then
+		autostart_wg=true
+	elif [ -n "$(uci -q get network.wgclient.proto 2>/dev/null || true)" ] && [ "$(uci -q get network.wgclient.auto 2>/dev/null || echo 1)" != "0" ]; then
+		autostart_wg=true
+	elif [ "$(uci -q get equipe_dashboard.wireguard.autostart 2>/dev/null || true)" = "1" ]; then
+		autostart_wg=true
+	fi
 
 	listen_port="$(uci -q get network.wg0.listen_port || printf '51820')"
 	wg_ip="$(uci -q get network.wg0.addresses 2>/dev/null || uci -q get network.wg0.ipaddr 2>/dev/null || printf '10.14.0.1/24')"
+	next_ip="$(_wg0_next_free_ip 2>/dev/null || printf '10.14.0.2')"
 	pubkey=""
 	if [ -f /etc/wireguard/server_public.key ]; then
 		pubkey="$(cat /etc/wireguard/server_public.key 2>/dev/null || true)"
@@ -397,9 +644,7 @@ wireguard_status_json() {
 	[ -n "$wan_ipv6" ] || wan_ipv6="$(ubus call network.interface.wan6 status 2>/dev/null | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null || true)"
 
 	is_cgnat=false
-	case "$wan_ip" in
-		100.*|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[0-1].*) is_cgnat=true ;;
-	esac
+	_wg_is_cgnat_or_private "$wan_ip" && is_cgnat=true
 
 	custom_endpoint="$(uci -q get equipe_dashboard.wireguard.endpoint 2>/dev/null || true)"
 	if [ -n "$custom_endpoint" ]; then
@@ -422,8 +667,8 @@ wireguard_status_json() {
 	peers_active=0
 	now="$(date +%s)"
 
-	printf '{"installed":%s,"active":%s,"configured":%s,"autostart":%s,"ip":"%s","listen_port":"%s","public_key":"%s","endpoint":"%s","endpoint_ipv4":"%s","endpoint_ipv6":"%s","is_cgnat":%s,"has_qrencode":%s,"peers":[' \
-		"$installed_wg" "$active_wg" "$configured_wg" "$autostart_wg" "$(json_escape "$wg_ip")" "$(json_escape "$listen_port")" "$(json_escape "$pubkey")" "$(json_escape "$endpoint")" "$(json_escape "$wan_ip")" "$(json_escape "$wan_ipv6")" "$is_cgnat" "$([ -x /usr/bin/qrencode ] && printf true || printf false)"
+	printf '{"installed":%s,"active":%s,"configured":%s,"autostart":%s,"ip":"%s","next_ip":"%s","listen_port":"%s","public_key":"%s","endpoint":"%s","endpoint_ipv4":"%s","endpoint_ipv6":"%s","is_cgnat":%s,"has_qrencode":%s,"peers":[' \
+		"$installed_wg" "$active_wg" "$configured_wg" "$autostart_wg" "$(json_escape "$wg_ip")" "$(json_escape "$next_ip")" "$(json_escape "$listen_port")" "$(json_escape "$pubkey")" "$(json_escape "$endpoint")" "$(json_escape "$wan_ip")" "$(json_escape "$wan_ipv6")" "$is_cgnat" "$([ -x /usr/bin/qrencode ] && printf true || printf false)"
 
 	first_peer=1
 	for sec in $(uci -q show network 2>/dev/null | grep '=wireguard_wg0$' | cut -d. -f2 | cut -d= -f1); do
@@ -635,34 +880,41 @@ wireguard_firewall_setup() {
 }
 
 wireguard_client_detect_admin_ports() {
-	local ports="" ssh_p tok p seen=""
+	local ports="" ssh_p tok p seen="" u_http u_https
 	ssh_p="$(uci -q get dropbear.@dropbear[0].Port 2>/dev/null | awk '{print $1}')"
 	case "$ssh_p" in ''|*[!0-9]*) ssh_p="22" ;; esac
 	ports="$ssh_p"
-	for tok in $(uci -q get uhttpd.main.listen_http 2>/dev/null || echo '0.0.0.0:80') $(uci -q get uhttpd.main.listen_https 2>/dev/null || echo '0.0.0.0:443'); do
+	u_http="$(uci -q get uhttpd.main.listen_http 2>/dev/null || true)"
+	[ -n "$u_http" ] || u_http="0.0.0.0:80"
+	u_https="$(uci -q get uhttpd.main.listen_https 2>/dev/null || true)"
+	[ -n "$u_https" ] || u_https="0.0.0.0:443"
+	for tok in $u_http $u_https; do
 		p="${tok##*:}"
 		case "$p" in ''|*[!0-9]*) continue ;; esac
 		ports="$ports $p"
 	done
-	for p in $ports 22 80 443; do
+	for p in $ports; do
 		case "$p" in ''|*[!0-9]*) continue ;; esac
 		case " $seen " in
 			*" $p "*) ;;
 			*) seen="${seen:+$seen }$p" ;;
 		esac
 	done
+	[ -n "$seen" ] || seen="22 80 443"
 	printf '%s' "$seen"
 }
 
 wireguard_client_firewall_setup() {
 	local no_reload="${1:-0}"
-	local mode ranges zc sec f r item idx fam admin_ports want_in want_fwd nets
+	local mode ranges zc sec f r item idx fam admin_ports want_in want_fwd nets killswitch cur_disabled
 	mode="$(uci -q get equipe_dashboard.vpn.wgclient_access_mode 2>/dev/null || printf 'admin')"
 	case "$mode" in
 		isolated|admin|ranges|full_lan) ;;
 		*) mode="admin" ;;
 	esac
 	ranges="$(uci -q get equipe_dashboard.vpn.wgclient_allowed_ranges 2>/dev/null || true)"
+	killswitch="$(uci -q get equipe_dashboard.vpn.wgclient_killswitch 2>/dev/null || printf '0')"
+	cur_disabled="$(uci -q get network.wgclient.disabled 2>/dev/null || printf '0')"
 	admin_ports="$(wireguard_client_detect_admin_ports)"
 
 	# Remove wgclient de zonas alheias (wireguard server / wan)
@@ -681,6 +933,7 @@ wireguard_client_firewall_setup() {
 	uci -q delete firewall.wgclient_fwd_lan 2>/dev/null || true
 	uci -q delete firewall.wgclient_admin_tcp 2>/dev/null || true
 	uci -q delete firewall.wgclient_admin_icmp 2>/dev/null || true
+	uci -q delete firewall.wgclient_killswitch_wan 2>/dev/null || true
 	for r in $(uci -q show firewall 2>/dev/null | grep -E '^firewall\.wgclient_range_[0-9]+=rule$' | cut -d. -f2 | cut -d= -f1); do
 		uci -q delete "firewall.$r" 2>/dev/null || true
 	done
@@ -732,6 +985,18 @@ wireguard_client_firewall_setup() {
 	uci -q set firewall.wgclient_fwd_out=forwarding
 	uci -q set firewall.wgclient_fwd_out.src='lan'
 	uci -q set firewall.wgclient_fwd_out.dest='wgclient_vpn'
+
+	# Kill-Switch opcional: bloqueia vazamento LAN->WAN (IPv4 e IPv6) quando tunel cair/nao cobrir ::/0
+	if [ "$killswitch" = "1" ] && [ "$cur_disabled" != "1" ]; then
+		uci -q set firewall.wgclient_killswitch_wan=rule
+		uci -q set firewall.wgclient_killswitch_wan.name='ARK-WGClient-KillSwitch-WAN'
+		uci -q set firewall.wgclient_killswitch_wan.family='any'
+		uci -q set firewall.wgclient_killswitch_wan.src='lan'
+		uci -q set firewall.wgclient_killswitch_wan.dest='wan'
+		uci -q set firewall.wgclient_killswitch_wan.proto='all'
+		uci -q set firewall.wgclient_killswitch_wan.target='REJECT'
+		uci -q set firewall.wgclient_killswitch_wan.enabled='1'
+	fi
 
 	if [ "$mode" = "full_lan" ]; then
 		uci -q set firewall.wgclient_fwd_lan=forwarding
@@ -829,7 +1094,7 @@ wireguard_firewall_cleanup() {
 	fi
 
 	if [ "$wgclient_enabled" -eq 0 ]; then
-		for sec in wgclient_fwd_out wgclient_fwd_lan wgclient_admin_tcp wgclient_admin_icmp wgclient_zone; do
+		for sec in wgclient_fwd_out wgclient_fwd_lan wgclient_admin_tcp wgclient_admin_icmp wgclient_killswitch_wan wgclient_zone; do
 			if uci -q get "firewall.$sec" >/dev/null 2>&1; then
 				uci -q delete "firewall.$sec" 2>/dev/null || true
 				changed=1
@@ -887,7 +1152,8 @@ wireguard_firewall_cleanup() {
 }
 
 wireguard_server_setup() {
-	local port privkey wg_mtu
+	local port ip privkey wg_mtu cur_wg_proto
+	_wg_reject_ap_or_hub || return 2
 	port="${1:-51820}"
 	ip="${2:-10.14.0.1/24}"
 
@@ -905,6 +1171,7 @@ wireguard_server_setup() {
 	fi
 	privkey="$(cat /etc/wireguard/server_private.key)"
 	wg_mtu="$(ark_optimal_wg_mtu 2>/dev/null || echo 1412)"
+	cur_wg_proto="$(uci -q get network.wg0.proto 2>/dev/null || true)"
 
 	uci -q set network.wg0=interface
 	uci -q set network.wg0.proto='wireguard'
@@ -916,6 +1183,10 @@ wireguard_server_setup() {
 	uci -q set network.wg0.disabled='0'
 	uci commit network
 	ark_clear_feature_user_disabled wireguard || true
+	uci -q set equipe_dashboard.wireguard=feature
+	uci -q set equipe_dashboard.wireguard.server_enabled='1'
+	uci commit equipe_dashboard 2>/dev/null || true
+	rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 
 	wireguard_firewall_setup "$port"
 	ifup wg0 >/dev/null 2>&1 || true
@@ -926,6 +1197,7 @@ wireguard_server_setup() {
 
 wireguard_enable() {
 	local port
+	_wg_reject_ap_or_hub || return 2
 	if [ -z "$(uci -q get network.wg0.proto)" ]; then
 		wireguard_server_setup "51820" "10.14.0.1/24"
 		return 0
@@ -934,6 +1206,10 @@ wireguard_enable() {
 	uci -q set network.wg0.auto='1'
 	uci commit network
 	ark_clear_feature_user_disabled wireguard || true
+	uci -q set equipe_dashboard.wireguard=feature
+	uci -q set equipe_dashboard.wireguard.server_enabled='1'
+	uci commit equipe_dashboard 2>/dev/null || true
+	rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 	port="$(uci -q get network.wg0.listen_port || printf '51820')"
 	wireguard_firewall_setup "$port"
 	ifup wg0 >/dev/null 2>&1 || true
@@ -942,32 +1218,55 @@ wireguard_enable() {
 }
 
 wireguard_disable() {
-	uci -q set network.wg0.auto='0'
-	uci -q set network.wg0.disabled='1'
-	uci commit network
+	local cur_wgc_proto cur_wgc_dis
+	cur_wgc_proto="$(uci -q get network.wgclient.proto 2>/dev/null || true)"
+	cur_wgc_dis="$(uci -q get network.wgclient.disabled 2>/dev/null || echo 0)"
+	if [ -n "$(uci -q get network.wg0.proto 2>/dev/null || true)" ] || uci -q get network.wg0 >/dev/null 2>&1; then
+		uci -q set network.wg0.auto='0'
+		uci -q set network.wg0.disabled='1'
+		uci commit network
+	fi
+	uci -q set equipe_dashboard.wireguard=feature
+	uci -q set equipe_dashboard.wireguard.server_enabled='0'
+	if [ -z "$cur_wgc_proto" ] || [ "$cur_wgc_dis" = "1" ]; then
+		uci -q set equipe_dashboard.wireguard.enabled='0'
+	fi
+	uci commit equipe_dashboard 2>/dev/null || true
 	/sbin/ifdown wg0 >/dev/null 2>&1 || true
 	ip route flush dev wg0 2>/dev/null || true
 	ip link delete dev wg0 2>/dev/null || true
 	wireguard_firewall_cleanup
+	rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 	sleep 1
 	wireguard_status_json
 }
 
 wireguard_autostart_toggle() {
-	local val
+	local val target_val changed=0
 	val="${1:-1}"
 	case "$val" in
 		1|true|on)
-			uci -q set network.wg0.auto='1'
-			uci commit network
-			echo ok
+			target_val='1'
+			ark_clear_feature_user_disabled wireguard || true
 			;;
 		*)
-			uci -q set network.wg0.auto='0'
-			uci commit network
-			echo ok
+			target_val='0'
 			;;
 	esac
+	if [ -n "$(uci -q get network.wg0.proto 2>/dev/null || true)" ] || uci -q get network.wg0 >/dev/null 2>&1; then
+		uci -q set "network.wg0.auto=$target_val"
+		changed=1
+	fi
+	if [ -n "$(uci -q get network.wgclient.proto 2>/dev/null || true)" ] || uci -q get network.wgclient >/dev/null 2>&1; then
+		uci -q set "network.wgclient.auto=$target_val"
+		changed=1
+	fi
+	uci -q set equipe_dashboard.wireguard=feature
+	uci -q set "equipe_dashboard.wireguard.autostart=$target_val"
+	uci commit equipe_dashboard 2>/dev/null || true
+	[ "$changed" -eq 1 ] && uci commit network
+	rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
+	echo ok
 }
 
 _wg_valid_endpoint() {
@@ -1072,7 +1371,26 @@ wireguard_peer_add() {
 	wg_v4_prefix="${wg_v4_ip%.*}"
 
 	client_ip="$req_ip"
-	if [ -z "$client_ip" ]; then
+	if [ -n "$client_ip" ]; then
+		if [ "$client_ip" = "$wg_v4_ip" ]; then
+			echo "IP do cliente conflita com o endereco do servidor WireGuard ($wg_v4_ip)" >&2
+			return 2
+		fi
+		if ! _wg_ipv4_in_cidr "$client_ip" "$wg_v4_ip" "$wg_v4_cidr"; then
+			echo "IP $client_ip esta fora da sub-rede do servidor WireGuard (${wg_v4_ip}/${wg_v4_cidr})" >&2
+			return 2
+		fi
+		for sec in $(uci -q show network 2>/dev/null | grep '=wireguard_wg0$' | cut -d. -f2 | cut -d= -f1); do
+			cur_desc="$(uci -q get "network.$sec.description" 2>/dev/null || printf '%s' "$sec")"
+			[ "$cur_desc" = "$clean_name" ] && continue
+			for aip in $(uci -q get "network.$sec.allowed_ips" 2>/dev/null || true); do
+				if [ "${aip%%/*}" = "$client_ip" ]; then
+					echo "IP $client_ip ja esta em uso pelo dispositivo '$cur_desc'. Escolha outro IP ou deixe vazio para alocacao automatica." >&2
+					return 2
+				fi
+			done
+		done
+	else
 		used_hosts=" ${wg_v4_ip##*.} "
 		for sec in $(uci -q show network 2>/dev/null | grep '=wireguard_wg0$' | cut -d. -f2 | cut -d= -f1); do
 			for aip in $(uci -q get "network.$sec.allowed_ips" 2>/dev/null || true); do
@@ -1140,9 +1458,7 @@ wireguard_peer_add() {
 	[ -n "$wan_ipv6" ] || wan_ipv6="$(ubus call network.interface.wan6 status 2>/dev/null | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null || true)"
 
 	is_cgnat=false
-	case "$wan_ip" in
-		100.*|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[0-1].*) is_cgnat=true ;;
-	esac
+	_wg_is_cgnat_or_private "$wan_ip" && is_cgnat=true
 
 	if [ -z "$custom_endpoint" ]; then
 		custom_endpoint="$(uci -q get equipe_dashboard.wireguard.endpoint 2>/dev/null || true)"
@@ -1343,7 +1659,7 @@ wireguard_peer_qr() {
 
 b64_decode_str() {
 	local raw_input clean_b64
-	raw_input="$1"
+	raw_input="${1:-}"
 	if [ -z "$raw_input" ]; then
 		raw_input="$(cat)"
 	fi
@@ -1358,14 +1674,15 @@ b64_decode_str() {
 
 	clean_b64="$(printf '%s' "$raw_input" | tr -d '\r\n ')"
 
-	if command -v ucode >/dev/null 2>&1 && ucode -e 'print(b64dec(ARGV[0]))' -- "$clean_b64" 2>/dev/null; then
+	# Sempre passa payload via STDIN (nunca via ARGV/sys.argv) para nao expor PrivateKey em ps / /proc/<pid>/cmdline
+	if command -v ucode >/dev/null 2>&1 && printf '%s' "$clean_b64" | ucode -e 'let fs = require("fs"); let s = fs.stdin.read("all"); if (!s) exit(1); let d = b64dec(s); if (d == null) exit(1); printf("%s", d);' 2>/dev/null; then
 		return 0
 	elif command -v lua >/dev/null 2>&1 && printf '%s' "$clean_b64" | lua -e 'local ok,nx=pcall(require,"nixio"); if not (ok and nx and nx.bin and nx.bin.b64decode) then os.exit(1) end; local s=io.read("*all"); io.write(nx.bin.b64decode(s) or "")' 2>/dev/null; then
 		return 0
 	elif command -v python3 >/dev/null 2>&1; then
-		python3 -c "import sys, base64; sys.stdout.write(base64.b64decode(sys.argv[1]).decode('utf-8', errors='replace'))" "$clean_b64"
+		printf '%s' "$clean_b64" | python3 -c "import sys, base64; sys.stdout.write(base64.b64decode(sys.stdin.read()).decode('utf-8', errors='replace'))"
 	elif command -v python >/dev/null 2>&1; then
-		python -c "import sys, base64; sys.stdout.write(base64.b64decode(sys.argv[1]).decode('utf-8', errors='replace'))" "$clean_b64"
+		printf '%s' "$clean_b64" | python -c "import sys, base64; sys.stdout.write(base64.b64decode(sys.stdin.read()).decode('utf-8', errors='replace'))"
 	elif command -v base64 >/dev/null 2>&1; then
 		printf '%s' "$clean_b64" | base64 -d 2>/dev/null || printf '%s' "$clean_b64" | base64 -D 2>/dev/null
 	elif command -v openssl >/dev/null 2>&1; then
@@ -1406,7 +1723,7 @@ wireguard_client_validate_ranges() {
 }
 
 wireguard_client_access_set() {
-	local mode="${1:-admin}" raw_ranges="${2:-}" clean_ranges=""
+	local mode="${1:-admin}" raw_ranges="${2:-}" in_ks="${3:-}" clean_ranges="" ks_val=""
 	case "$mode" in
 		isolated|admin|ranges|full_lan) ;;
 		*) echo "Modo de acesso VPN invalido: $mode" >&2; exit 2 ;;
@@ -1424,13 +1741,33 @@ wireguard_client_access_set() {
 	uci -q set equipe_dashboard.vpn=vpn
 	uci -q set "equipe_dashboard.vpn.wgclient_access_mode=$mode"
 	uci -q set "equipe_dashboard.vpn.wgclient_allowed_ranges=$clean_ranges"
+	if [ -n "$in_ks" ]; then
+		case "$in_ks" in 1|true|on) ks_val="1" ;; *) ks_val="0" ;; esac
+		uci -q set "equipe_dashboard.vpn.wgclient_killswitch=$ks_val"
+	else
+		ks_val="$(uci -q get equipe_dashboard.vpn.wgclient_killswitch 2>/dev/null || echo 0)"
+	fi
 	uci commit equipe_dashboard
 
 	if [ -n "$(uci -q get network.wgclient.proto 2>/dev/null || true)" ]; then
 		wireguard_client_firewall_setup "0"
 	fi
-	printf '{"ok":true,"access_mode":"%s","allowed_ranges":"%s","admin_ports":"%s"}\n' \
-		"$(json_escape "$mode")" "$(json_escape "$clean_ranges")" "$(json_escape "$(wireguard_client_detect_admin_ports)")"
+	printf '{"ok":true,"access_mode":"%s","allowed_ranges":"%s","killswitch":%s,"admin_ports":"%s"}\n' \
+		"$(json_escape "$mode")" "$(json_escape "$clean_ranges")" "$([ "$ks_val" = "1" ] && printf true || printf false)" "$(json_escape "$(wireguard_client_detect_admin_ports)")"
+}
+
+wireguard_client_killswitch_set() {
+	local val="${1:-0}" ks_val="0" cfg_dir="${UCI_CONFIG_DIR:-${ARK_ROOT:-}/etc/config}"
+	case "$val" in 1|true|on) ks_val="1" ;; *) ks_val="0" ;; esac
+	mkdir -p "$cfg_dir" 2>/dev/null || true
+	[ -f "$cfg_dir/equipe_dashboard" ] || touch "$cfg_dir/equipe_dashboard" 2>/dev/null || true
+	uci -q set equipe_dashboard.vpn=vpn
+	uci -q set "equipe_dashboard.vpn.wgclient_killswitch=$ks_val"
+	uci commit equipe_dashboard
+	if [ -n "$(uci -q get network.wgclient.proto 2>/dev/null || true)" ]; then
+		wireguard_client_firewall_setup "0"
+	fi
+	printf '{"ok":true,"killswitch":%s}\n' "$([ "$ks_val" = "1" ] && printf true || printf false)"
 }
 
 _wg_conf_get_val() {
@@ -1549,12 +1886,35 @@ _wg_valid_awg_h() {
 
 _wireguard_client_import_impl() {
 	local b64 tmp_conf tmp_addrs tmp_dns tmp_aips privkey pubkey preshared_key endpoint keepalive mtu opt_mtu ep_host ep_port s a
-	local d sec allowed_count aip in_mode in_ranges clean_ranges
+	local d sec allowed_count aip in_mode in_ranges in_killswitch clean_ranges conf_path
 	local awg_jc awg_jmin awg_jmax awg_s1 awg_s2 awg_h1 awg_h2 awg_h3 awg_h4 is_awg proto_client _awg_v _awg_h
 	local root_pfx="${ARK_ROOT:-}" tmp_base cfg_dir wg_dir
-	b64="$1"
+	_wg_reject_ap_or_hub || return 2
 	in_mode="${2:-}"
 	in_ranges="${3:-}"
+	in_killswitch="${4:-}"
+	b64=""
+	if [ -n "${ARK_WG_CLIENT_CONF_B64:-}" ]; then
+		b64="$ARK_WG_CLIENT_CONF_B64"
+		unset ARK_WG_CLIENT_CONF_B64
+	elif [ "${1:-}" = "-" ]; then
+		b64="$(cat)"
+	elif [ "${1:-}" = "--env" ]; then
+		b64=""
+	else
+		case "${1:-}" in
+			file:*)
+				conf_path="${1#file:}"
+				if [ -f "$conf_path" ] && [ ! -L "$conf_path" ]; then
+					b64="$(cat "$conf_path" 2>/dev/null || true)"
+					case "$conf_path" in /tmp/*) rm -f "$conf_path" 2>/dev/null || true ;; esac
+				fi
+				;;
+			*)
+				b64="${1:-}"
+				;;
+		esac
+	fi
 	[ -n "$b64" ] || b64="$(cat)"
 	[ -n "$b64" ] || { echo 'Conteudo da configuracao vazio' >&2; return 2; }
 
@@ -1690,12 +2050,15 @@ _wireguard_client_import_impl() {
 		is_awg=1
 	fi
 
-	# L5A-P0-10: so selecionar proto=amneziawg se houver params AWG E /usr/bin/awg ou amneziawg-go existir
+	# SEC-10: exige /usr/bin/awg (pacote amneziawg-tools) para configuracoes AmneziaWG — nunca rebaixa silenciosamente!
 	proto_client="wireguard"
 	if [ "$is_awg" -eq 1 ]; then
-		if [ -x "${root_pfx}/usr/bin/awg" ] || [ -x "${root_pfx}/usr/bin/amneziawg-go" ] || [ -x "${root_pfx}/usr/sbin/amneziawg-go" ] || \
-		   { [ -z "$root_pfx" ] && { command -v awg >/dev/null 2>&1 || command -v amneziawg-go >/dev/null 2>&1; }; }; then
+		if [ -x "${root_pfx}/usr/bin/awg" ] || { [ -z "$root_pfx" ] && command -v awg >/dev/null 2>&1; }; then
 			proto_client="amneziawg"
+		else
+			rm -f "$tmp_conf" "$tmp_addrs" "$tmp_dns" "$tmp_aips" 2>/dev/null
+			echo 'Configuracao AmneziaWG detectada, mas o binario /usr/bin/awg (pacote amneziawg-tools) nao esta instalado neste roteador. Instale amneziawg-tools para usar ofuscacao Anti-DPI.' >&2
+			return 2
 		fi
 	fi
 
@@ -1799,7 +2162,14 @@ _wireguard_client_import_impl() {
 	elif [ -z "$(uci -q get equipe_dashboard.vpn.wgclient_access_mode 2>/dev/null || true)" ]; then
 		uci -q set equipe_dashboard.vpn.wgclient_access_mode='admin'
 	fi
+	if [ -n "$in_killswitch" ]; then
+		case "$in_killswitch" in
+			1|true|on) uci -q set equipe_dashboard.vpn.wgclient_killswitch='1' ;;
+			*) uci -q set equipe_dashboard.vpn.wgclient_killswitch='0' ;;
+		esac
+	fi
 	uci commit equipe_dashboard
+	ark_clear_feature_user_disabled wireguard || true
 
 	wireguard_client_firewall_setup "1"
 
@@ -1812,6 +2182,8 @@ _wireguard_client_import_impl() {
 
 	uci commit network
 	uci commit firewall
+	_wgclient_offload_guard_apply
+	_wgclient_dns_apply
 	rm -f "${root_pfx}/tmp/ark-features.cache" 2>/dev/null || true
 
 	echo 'ok'
@@ -1880,16 +2252,23 @@ wireguard_client_conf_get_json() {
 
 wireguard_client_status_json() {
 	local installed_wg configured active autostart client_ip ep_host ep_port pubkey endpoint hs rx tx
-	local live_ep dump online now diff has_conf cur_proto is_awg wg_tool access_mode allowed_ranges admin_ports
+	local live_ep dump online now diff has_conf cur_proto is_awg has_awg wg_tool access_mode allowed_ranges admin_ports
 	local awg_jc awg_jmin awg_jmax awg_s1 awg_s2 awg_h1 awg_h2 awg_h3 awg_h4
+	local killswitch is_full_tunnel ipv6_leak_risk vpn_dns vpn_dns_applied dns_overridden_by_adblock sqm_conflict ap_mode
 	installed_wg=false; ([ -x /usr/bin/wg ] || [ -x /usr/bin/awg ] || [ -f /lib/netifd/proto/wireguard.sh ] || [ -f /lib/netifd/proto/amneziawg.sh ]) && installed_wg=true
 	cur_proto="$(uci -q get network.wgclient.proto 2>/dev/null || true)"
 	configured=false; ([ "$cur_proto" = "wireguard" ] || [ "$cur_proto" = "amneziawg" ]) && configured=true
 	active=false; [ -d /sys/class/net/wgclient ] && active=true
 	autostart=false; [ "$(uci -q get network.wgclient.auto)" != "0" ] && autostart=true
 
+	has_awg=false
+	if [ -x "${ARK_ROOT:-}/usr/bin/awg" ] || { [ -z "${ARK_ROOT:-}" ] && command -v awg >/dev/null 2>&1; }; then
+		has_awg=true
+	fi
 	is_awg=false
-	[ "$cur_proto" = "amneziawg" ] && is_awg=true
+	if [ "$cur_proto" = "amneziawg" ] && [ "$has_awg" = "true" ]; then
+		is_awg=true
+	fi
 	awg_jc="$(uci -q get network.wgclient.awg_jc 2>/dev/null || true)"
 	awg_jmin="$(uci -q get network.wgclient.awg_jmin 2>/dev/null || true)"
 	awg_jmax="$(uci -q get network.wgclient.awg_jmax 2>/dev/null || true)"
@@ -1899,7 +2278,6 @@ wireguard_client_status_json() {
 	awg_h2="$(uci -q get network.wgclient.awg_h2 2>/dev/null || true)"
 	awg_h3="$(uci -q get network.wgclient.awg_h3 2>/dev/null || true)"
 	awg_h4="$(uci -q get network.wgclient.awg_h4 2>/dev/null || true)"
-	[ -n "$awg_jc" ] || [ -n "$awg_h1" ] && is_awg=true
 
 	client_ip="$(uci -q get network.wgclient.addresses 2>/dev/null || true)"
 	ep_host="$(uci -q get network.@wireguard_wgclient[0].endpoint_host 2>/dev/null || uci -q get network.@amneziawg_wgclient[0].endpoint_host 2>/dev/null || true)"
@@ -1910,7 +2288,7 @@ wireguard_client_status_json() {
 
 	hs=0; rx=0; tx=0; live_ep=""
 	wg_tool="wg"
-	[ -x /usr/bin/awg ] && wg_tool="awg"
+	[ "$is_awg" = "true" ] && [ -x /usr/bin/awg ] && wg_tool="awg"
 	if $active && command -v "$wg_tool" >/dev/null 2>&1; then
 		dump="$("$wg_tool" show wgclient dump 2>/dev/null | tail -n +2 | head -n 1 || true)"
 		if [ -n "$dump" ]; then
@@ -1940,62 +2318,170 @@ wireguard_client_status_json() {
 	allowed_ranges="$(uci -q get equipe_dashboard.vpn.wgclient_allowed_ranges 2>/dev/null || true)"
 	admin_ports="$(wireguard_client_detect_admin_ports)"
 
-	printf '{"installed":%s,"configured":%s,"active":%s,"autostart":%s,"online":%s,"endpoint":"%s","public_key":"%s","client_ip":"%s","latest_handshake":%d,"rx_bytes":%s,"tx_bytes":%s,"has_conf":%s,"access_mode":"%s","allowed_ranges":"%s","admin_ports":"%s","proto":"%s","is_amneziawg":%s,"awg_jc":"%s","awg_jmin":"%s","awg_jmax":"%s","awg_s1":"%s","awg_s2":"%s","awg_h1":"%s","awg_h2":"%s","awg_h3":"%s","awg_h4":"%s"}\n' \
+	killswitch=false
+	[ "$(uci -q get equipe_dashboard.vpn.wgclient_killswitch 2>/dev/null || echo 0)" = "1" ] && killswitch=true
+	is_full_tunnel=false
+	_wgclient_is_full_tunnel && is_full_tunnel=true
+	ipv6_leak_risk=false
+	if [ "$is_full_tunnel" = "true" ] && _wgclient_has_v4_default && ! _wgclient_has_v6_default && [ "$killswitch" = "false" ]; then
+		if [ "$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || echo dual_stack)" != "ipv4_only" ]; then
+			ipv6_leak_risk=true
+		fi
+	fi
+	vpn_dns="$(uci -q get network.wgclient.dns 2>/dev/null | tr '\n' ' ' | sed 's/  */ /g; s/^ //; s/ $//' || true)"
+	vpn_dns_applied=false
+	[ "$(uci -q get equipe_dashboard.vpn.saved_dns_active 2>/dev/null || echo 0)" = "1" ] && vpn_dns_applied=true
+	dns_overridden_by_adblock=false
+	if [ -n "$vpn_dns" ] && [ "$vpn_dns_applied" = "false" ]; then
+		if [ "$(uci -q get equipe_perf.settings.adblock_enabled 2>/dev/null || echo 0)" = "1" ] || \
+		   [ "$(uci -q get equipe_perf.settings.adguard_enabled 2>/dev/null || echo 0)" = "1" ] || \
+		   [ "$(uci -q get equipe_perf.settings.adblock_cloud 2>/dev/null || echo 0)" = "1" ]; then
+			dns_overridden_by_adblock=true
+		fi
+	fi
+	sqm_conflict=false
+	if [ "$is_full_tunnel" = "true" ] && uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
+		sqm_conflict=true
+	fi
+	ap_mode=false
+	command -v ark_is_satellite_or_ap >/dev/null 2>&1 && ark_is_satellite_or_ap && ap_mode=true
+
+	printf '{"installed":%s,"configured":%s,"active":%s,"autostart":%s,"online":%s,"endpoint":"%s","public_key":"%s","client_ip":"%s","latest_handshake":%d,"rx_bytes":%s,"tx_bytes":%s,"has_conf":%s,"access_mode":"%s","allowed_ranges":"%s","admin_ports":"%s","killswitch":%s,"is_full_tunnel":%s,"ipv6_leak_risk":%s,"vpn_dns":"%s","vpn_dns_applied":%s,"dns_overridden_by_adblock":%s,"sqm_conflict":%s,"ap_mode":%s,"has_awg":%s,"proto":"%s","is_amneziawg":%s,"awg_jc":"%s","awg_jmin":"%s","awg_jmax":"%s","awg_s1":"%s","awg_s2":"%s","awg_h1":"%s","awg_h2":"%s","awg_h3":"%s","awg_h4":"%s"}\n' \
 		"$installed_wg" "$configured" "$active" "$autostart" "$online" "$(json_escape "$endpoint")" "$(json_escape "$pubkey")" "$(json_escape "$client_ip")" "$hs" "$rx" "$tx" "$has_conf" \
 		"$(json_escape "$access_mode")" "$(json_escape "$allowed_ranges")" "$(json_escape "$admin_ports")" \
+		"$killswitch" "$is_full_tunnel" "$ipv6_leak_risk" "$(json_escape "$vpn_dns")" "$vpn_dns_applied" "$dns_overridden_by_adblock" "$sqm_conflict" "$ap_mode" "$has_awg" \
 		"$cur_proto" "$is_awg" "$(json_escape "$awg_jc")" "$(json_escape "$awg_jmin")" "$(json_escape "$awg_jmax")" "$(json_escape "$awg_s1")" "$(json_escape "$awg_s2")" "$(json_escape "$awg_h1")" "$(json_escape "$awg_h2")" "$(json_escape "$awg_h3")" "$(json_escape "$awg_h4")"
 }
 
 wireguard_client_toggle() {
-	local des
+	local des root_pfx="${ARK_ROOT:-}" cur_wg0_proto cur_wg0_dis
 	des="$1"
-	rm -f /tmp/ark-features.cache 2>/dev/null || true
+	rm -f "${root_pfx}/tmp/ark-features.cache" 2>/dev/null || true
 	if [ "$des" = "1" ] || [ "$des" = "on" ] || [ "$des" = "start" ]; then
+		_wg_reject_ap_or_hub || return 2
 		uci -q set network.wgclient.disabled='0'
 		uci -q set network.wgclient.auto='1'
 		uci commit network
+		ark_clear_feature_user_disabled wireguard || true
 		wireguard_client_firewall_setup "1"
+		_wgclient_offload_guard_apply
+		_wgclient_dns_apply
 		echo 'ok'
-		(
-			/etc/init.d/firewall reload >/dev/null 2>&1 || true
-			/sbin/ifup wgclient >/dev/null 2>&1 || true
-			/usr/sbin/ark-wireguard-wan-sync >/dev/null 2>&1 || true
-		) </dev/null >/dev/null 2>&1 &
+		if [ -z "$root_pfx" ]; then
+			(
+				_ark_has_mut_lock=0
+				ARK_MUTATION_LOCK_HELD=0
+				ARK_MUTATION_LOCK_PID=""
+				export ARK_MUTATION_LOCK_HELD ARK_MUTATION_LOCK_PID
+				if command -v ark_acquire_mutation_lock >/dev/null 2>&1 && ark_acquire_mutation_lock "wireguard-client-toggle-start" >/dev/null 2>&1; then
+					_ark_has_mut_lock=1
+					ARK_MUTATION_LOCK_HELD=1
+					if command -v ark_current_pid >/dev/null 2>&1; then
+						ARK_MUTATION_LOCK_PID="$(ark_current_pid)"
+					else
+						ARK_MUTATION_LOCK_PID="$$"
+					fi
+					export ARK_MUTATION_LOCK_HELD ARK_MUTATION_LOCK_PID
+					trap 'ark_release_mutation_lock' EXIT INT TERM HUP
+				fi
+				/etc/init.d/firewall reload >/dev/null 2>&1 || true
+				/sbin/ifup wgclient >/dev/null 2>&1 || true
+				/usr/sbin/ark-wireguard-wan-sync >/dev/null 2>&1 || true
+			) </dev/null >/dev/null 2>&1 &
+		fi
 	else
+		cur_wg0_proto="$(uci -q get network.wg0.proto 2>/dev/null || true)"
+		cur_wg0_dis="$(uci -q get network.wg0.disabled 2>/dev/null || echo 0)"
 		uci -q set network.wgclient.disabled='1'
 		uci -q set network.wgclient.auto='0'
 		uci commit network
+		if [ -z "$cur_wg0_proto" ] || [ "$cur_wg0_dis" = "1" ]; then
+			uci -q set equipe_dashboard.wireguard=feature
+			uci -q set equipe_dashboard.wireguard.enabled='0'
+			uci commit equipe_dashboard 2>/dev/null || true
+		fi
+		_wgclient_offload_guard_restore
+		_wgclient_dns_restore
 		echo 'ok'
-		(
-			/sbin/ifdown wgclient >/dev/null 2>&1 || true
-			ip route flush dev wgclient 2>/dev/null || true
-			ip link delete dev wgclient 2>/dev/null || true
+		if [ -z "$root_pfx" ]; then
+			(
+				_ark_has_mut_lock=0
+				ARK_MUTATION_LOCK_HELD=0
+				ARK_MUTATION_LOCK_PID=""
+				export ARK_MUTATION_LOCK_HELD ARK_MUTATION_LOCK_PID
+				if command -v ark_acquire_mutation_lock >/dev/null 2>&1 && ark_acquire_mutation_lock "wireguard-client-toggle-stop" >/dev/null 2>&1; then
+					_ark_has_mut_lock=1
+					ARK_MUTATION_LOCK_HELD=1
+					if command -v ark_current_pid >/dev/null 2>&1; then
+						ARK_MUTATION_LOCK_PID="$(ark_current_pid)"
+					else
+						ARK_MUTATION_LOCK_PID="$$"
+					fi
+					export ARK_MUTATION_LOCK_HELD ARK_MUTATION_LOCK_PID
+					trap 'ark_release_mutation_lock' EXIT INT TERM HUP
+				fi
+				/sbin/ifdown wgclient >/dev/null 2>&1 || true
+				ip route flush dev wgclient 2>/dev/null || true
+				ip link delete dev wgclient 2>/dev/null || true
+				wireguard_firewall_cleanup
+			) </dev/null >/dev/null 2>&1 &
+		else
 			wireguard_firewall_cleanup
-		) </dev/null >/dev/null 2>&1 &
+		fi
 	fi
 }
 
 wireguard_client_delete() {
-	local s z
-	rm -f /tmp/ark-features.cache 2>/dev/null || true
+	local s z zname cur_wg0_proto cur_wg0_dis root_pfx="${ARK_ROOT:-}"
+	rm -f "${root_pfx}/tmp/ark-features.cache" 2>/dev/null || true
+	cur_wg0_proto="$(uci -q get network.wg0.proto 2>/dev/null || true)"
+	cur_wg0_dis="$(uci -q get network.wg0.disabled 2>/dev/null || echo 0)"
 	uci -q delete network.wgclient
 	for s in $(uci -q show network | grep -E '=(wireguard|amneziawg)_wgclient$' | cut -d. -f2 | cut -d= -f1); do
 		uci -q delete "network.$s"
 	done
 	for z in $(uci -q show firewall | grep '=zone$' | cut -d. -f2 | cut -d= -f1); do
-		if [ "$(uci -q get "firewall.$z.name")" = "wan" ]; then
+		zname="$(uci -q get "firewall.$z.name" 2>/dev/null || true)"
+		if [ "$zname" = "wan" ] || [ "$zname" = "wireguard" ]; then
 			uci -q del_list "firewall.$z.network=wgclient" 2>/dev/null || true
 		fi
 	done
-	rm -f "${ARK_ROOT:-}/etc/wireguard/wgclient.conf" 2>/dev/null
+	rm -f "${root_pfx}/etc/wireguard/wgclient.conf" 2>/dev/null || true
 	uci commit network
+	uci commit firewall
+	if [ -z "$cur_wg0_proto" ] || [ "$cur_wg0_dis" = "1" ]; then
+		uci -q set equipe_dashboard.wireguard=feature
+		uci -q set equipe_dashboard.wireguard.enabled='0'
+		uci commit equipe_dashboard 2>/dev/null || true
+	fi
+	_wgclient_offload_guard_restore
+	_wgclient_dns_restore
 	echo 'ok'
-	(
-		/sbin/ifdown wgclient >/dev/null 2>&1 || true
-		ip route flush dev wgclient 2>/dev/null || true
-		ip link delete dev wgclient 2>/dev/null || true
+	if [ -z "$root_pfx" ]; then
+		(
+			_ark_has_mut_lock=0
+			ARK_MUTATION_LOCK_HELD=0
+			ARK_MUTATION_LOCK_PID=""
+			export ARK_MUTATION_LOCK_HELD ARK_MUTATION_LOCK_PID
+			if command -v ark_acquire_mutation_lock >/dev/null 2>&1 && ark_acquire_mutation_lock "wireguard-client-delete-apply" >/dev/null 2>&1; then
+				_ark_has_mut_lock=1
+				ARK_MUTATION_LOCK_HELD=1
+				if command -v ark_current_pid >/dev/null 2>&1; then
+					ARK_MUTATION_LOCK_PID="$(ark_current_pid)"
+				else
+					ARK_MUTATION_LOCK_PID="$$"
+				fi
+				export ARK_MUTATION_LOCK_HELD ARK_MUTATION_LOCK_PID
+				trap 'ark_release_mutation_lock' EXIT INT TERM HUP
+			fi
+			/sbin/ifdown wgclient >/dev/null 2>&1 || true
+			ip route flush dev wgclient 2>/dev/null || true
+			ip link delete dev wgclient 2>/dev/null || true
+			wireguard_firewall_cleanup
+		) </dev/null >/dev/null 2>&1 &
+	else
 		wireguard_firewall_cleanup
-	) </dev/null >/dev/null 2>&1 &
+	fi
 }
 
 
@@ -2055,10 +2541,13 @@ handle_vpn() {
 		wireguard_peer_qr "$2"
 		;;
 	wireguard-client-import)
-		wireguard_client_import "$2" "$3" "$4"
+		wireguard_client_import "$2" "$3" "$4" "$5"
 		;;
 	wireguard-client-access-set)
-		wireguard_client_access_set "$2" "$3"
+		wireguard_client_access_set "$2" "$3" "$4"
+		;;
+	wireguard-client-killswitch-set)
+		wireguard_client_killswitch_set "$2"
 		;;
 	wireguard-client-conf-get)
 		wireguard_client_conf_get_json

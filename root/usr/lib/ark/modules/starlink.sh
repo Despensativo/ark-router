@@ -50,12 +50,13 @@ starlink_active_wan_set() {
 	gateway="$(printf '%s' "$status_json" | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -n 1)"
 
 	if [ -n "$device" ]; then
-		if [ -n "$gateway" ]; then
+		if [ -n "$gateway" ] && [ "$gateway" != "0.0.0.0" ]; then
 			ip -4 route replace 192.168.100.1/32 via "$gateway" dev "$device" metric 1 2>/dev/null || true
 		else
 			ip -4 route replace 192.168.100.1/32 dev "$device" metric 1 2>/dev/null || true
 		fi
 	fi
+	rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" /tmp/ark-features.cache 2>/dev/null || true
 	echo ok
 }
 
@@ -128,13 +129,13 @@ starlink_setup_policy_routing() {
 			mark="$(printf '0x0040%04x' "$mark_idx")"
 			rule_prio="$((table - 4200))"
 
-			if [ -n "$gateway" ]; then
+			if [ -n "$gateway" ] && [ "$gateway" != "0.0.0.0" ]; then
 				ip -4 route replace 192.168.100.1/32 via "$gateway" dev "$device" table "$table" 2>/dev/null || true
 			else
 				ip -4 route replace 192.168.100.1/32 dev "$device" table "$table" 2>/dev/null || true
 			fi
 
-			if ! ip rule show 2>/dev/null | grep -q "lookup $table"; then
+			if ! ip rule show 2>/dev/null | grep -Eq "lookup[[:space:]]+${table}([[:space:]]|$)"; then
 				ip rule add fwmark "${mark}/0x00ff00ff" lookup "$table" priority "$rule_prio" 2>/dev/null || true
 			fi
 
@@ -155,7 +156,32 @@ starlink_setup_policy_routing() {
 			mv -f "$tmp_nft" "$nft_file"
 			cat <<'EOF_SL' > "$apply_sh"
 #!/bin/sh
+sysctl -w net.ipv4.conf.all.route_localnet=0 >/dev/null 2>&1 || true
+sysctl -w net.ipv4.conf.default.route_localnet=0 >/dev/null 2>&1 || true
+sysctl -w net.ipv4.conf.lo.route_localnet=1 >/dev/null 2>&1 || true
 [ -f /etc/ark/ark_starlink.nft ] && [ ! -L /etc/ark/ark_starlink.nft ] && command -v nft >/dev/null 2>&1 && nft -f /etc/ark/ark_starlink.nft 2>/dev/null || true
+for _w in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\(wan[0-9]*\)=interface$/\1/p'); do
+	_st="$(ubus call "network.interface.$_w" status 2>/dev/null || true)"
+	[ -n "$_st" ] || continue
+	_dev="$(printf '%s' "$_st" | jsonfilter -e '@.l3_device' 2>/dev/null || true)"
+	[ -n "$_dev" ] || _dev="$(printf '%s' "$_st" | jsonfilter -e '@.device' 2>/dev/null || true)"
+	[ -n "$_dev" ] || _dev="$(uci -q get "network.$_w.device" 2>/dev/null || true)"
+	[ -n "$_dev" ] || continue
+	_gw="$(printf '%s' "$_st" | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -n 1 || true)"
+	case "$_w" in wan|wan1) _idx=1 ;; wan[0-9]*) _idx="${_w#wan}" ;; *) _idx=1 ;; esac
+	[ "$_idx" -ge 1 ] && [ "$_idx" -le 250 ] 2>/dev/null || _idx=1
+	_tbl=$((5100 + _idx))
+	_prio=$((900 + _idx))
+	_mk="$(printf '0x0040%04x' "$_idx")"
+	if [ -n "$_gw" ] && [ "$_gw" != "0.0.0.0" ]; then
+		ip -4 route replace 192.168.100.1/32 via "$_gw" dev "$_dev" table "$_tbl" 2>/dev/null || true
+	else
+		ip -4 route replace 192.168.100.1/32 dev "$_dev" table "$_tbl" 2>/dev/null || true
+	fi
+	if ! ip rule show 2>/dev/null | grep -Eq "lookup[[:space:]]+${_tbl}([[:space:]]|$)"; then
+		ip rule add fwmark "${_mk}/0x00ff00ff" lookup "$_tbl" priority "$_prio" 2>/dev/null || true
+	fi
+done
 EOF_SL
 			chmod 755 "$apply_sh" 2>/dev/null || true
 			uci -q set firewall.ark_starlink=include
@@ -173,6 +199,31 @@ EOF_SL
 #!/bin/sh
 [ -x /sbin/fw4 ] && exit 0
 command -v iptables >/dev/null 2>&1 || exit 0
+sysctl -w net.ipv4.conf.all.route_localnet=0 >/dev/null 2>&1 || true
+sysctl -w net.ipv4.conf.default.route_localnet=0 >/dev/null 2>&1 || true
+sysctl -w net.ipv4.conf.lo.route_localnet=1 >/dev/null 2>&1 || true
+for _w in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\(wan[0-9]*\)=interface$/\1/p'); do
+	_st="$(ubus call "network.interface.$_w" status 2>/dev/null || true)"
+	[ -n "$_st" ] || continue
+	_dev="$(printf '%s' "$_st" | jsonfilter -e '@.l3_device' 2>/dev/null || true)"
+	[ -n "$_dev" ] || _dev="$(printf '%s' "$_st" | jsonfilter -e '@.device' 2>/dev/null || true)"
+	[ -n "$_dev" ] || _dev="$(uci -q get "network.$_w.device" 2>/dev/null || true)"
+	[ -n "$_dev" ] || continue
+	_gw="$(printf '%s' "$_st" | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -n 1 || true)"
+	case "$_w" in wan|wan1) _idx=1 ;; wan[0-9]*) _idx="${_w#wan}" ;; *) _idx=1 ;; esac
+	[ "$_idx" -ge 1 ] && [ "$_idx" -le 250 ] 2>/dev/null || _idx=1
+	_tbl=$((5100 + _idx))
+	_prio=$((900 + _idx))
+	_mk="$(printf '0x0040%04x' "$_idx")"
+	if [ -n "$_gw" ] && [ "$_gw" != "0.0.0.0" ]; then
+		ip -4 route replace 192.168.100.1/32 via "$_gw" dev "$_dev" table "$_tbl" 2>/dev/null || true
+	else
+		ip -4 route replace 192.168.100.1/32 dev "$_dev" table "$_tbl" 2>/dev/null || true
+	fi
+	if ! ip rule show 2>/dev/null | grep -Eq "lookup[[:space:]]+${_tbl}([[:space:]]|$)"; then
+		ip rule add fwmark "${_mk}/0x00ff00ff" lookup "$_tbl" priority "$_prio" 2>/dev/null || true
+	fi
+done
 iptables -t nat -N ARK_STARLINK_PRE 2>/dev/null || iptables -t nat -F ARK_STARLINK_PRE 2>/dev/null || true
 iptables -t nat -C PREROUTING -j ARK_STARLINK_PRE 2>/dev/null || iptables -t nat -I PREROUTING 1 -j ARK_STARLINK_PRE 2>/dev/null || true
 iptables -t nat -N ARK_STARLINK_OUT 2>/dev/null || iptables -t nat -F ARK_STARLINK_OUT 2>/dev/null || true
@@ -198,12 +249,12 @@ EOF_SL3
 			[ "$mark_idx" -ge 1 ] && [ "$mark_idx" -le 250 ] || mark_idx=1
 			mark="$(printf '0x0040%04x' "$mark_idx")"
 			rule_prio="$((table - 4200))"
-			if [ -n "$gateway" ]; then
+			if [ -n "$gateway" ] && [ "$gateway" != "0.0.0.0" ]; then
 				ip -4 route replace 192.168.100.1/32 via "$gateway" dev "$device" table "$table" 2>/dev/null || true
 			else
 				ip -4 route replace 192.168.100.1/32 dev "$device" table "$table" 2>/dev/null || true
 			fi
-			if ! ip rule show 2>/dev/null | grep -q "lookup $table"; then
+			if ! ip rule show 2>/dev/null | grep -Eq "lookup[[:space:]]+${table}([[:space:]]|$)"; then
 				ip rule add fwmark "${mark}/0x00ff00ff" lookup "$table" priority "$rule_prio" 2>/dev/null || true
 			fi
 			for _in_if in lo br-lan wg+ zt+; do
@@ -226,10 +277,8 @@ EOF_SL3
 }
 
 starlink_public_list_json() {
-	local active_wan first network_section status_json up ipaddr gateway dns device port likely cgnat_ip
-	if [ ! -f /etc/ark/ark_starlink.nft ] && [ "$(uci -q get equipe_dashboard.starlink.public_view 2>/dev/null || echo 0)" = "1" ]; then
-		starlink_setup_policy_routing
-	fi
+	local active_wan first network_section status_json up ipaddr gateway dns device port likely cgnat_ip label
+	# SL-02: Endpoint publico GET e estritamente readonly (nunca muta firewall/UCI sem lock)
 	active_wan="$(starlink_active_wan_get)"
 	printf '{"ok":true,"enabled":true,"active_wan":"%s","wans":[' "$(json_escape "$active_wan")"
 	first=1
@@ -284,6 +333,10 @@ handle_starlink() {
 		uci -q set equipe_dashboard.starlink=starlink
 		uci -q set "equipe_dashboard.starlink.public_view=$2"
 		uci commit equipe_dashboard
+		if [ "$2" = "1" ] && [ -z "${ARK_ROOT:-}" ]; then
+			starlink_setup_policy_routing >/dev/null 2>&1 || true
+		fi
+		rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" /tmp/ark-features.cache 2>/dev/null || true
 		echo ok
 		;;
 	starlink-telemetry-status)
@@ -296,20 +349,28 @@ handle_starlink() {
 	starlink-telemetry-toggle)
 		val="${2:-}"
 		case "$val" in 0|1) ;; *) echo 'Estado invalido (0 ou 1)' >&2; exit 2 ;; esac
-		touch /etc/config/starlink_telemetry 2>/dev/null || true
+		( umask 077; touch "${ARK_ROOT:-}/etc/config/starlink_telemetry" 2>/dev/null || true )
 		uci -q set starlink_telemetry.global=starlink_telemetry
 		uci -q set starlink_telemetry.global.enabled="$val"
 		uci commit starlink_telemetry
-		rm -f /tmp/ark-features.cache 2>/dev/null || true
-		if [ "$val" = "1" ]; then
-			/etc/init.d/starlink-telemetry enable 2>/dev/null || true
-			/etc/init.d/starlink-telemetry restart 2>/dev/null || true
-		else
-			/etc/init.d/starlink-telemetry stop 2>/dev/null || true
-			/etc/init.d/starlink-telemetry disable 2>/dev/null || true
-			if [ -f /var/run/starlink-telemetry.pid ]; then
-				pid="$(cat /var/run/starlink-telemetry.pid 2>/dev/null || true)"
-				[ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+		chmod 600 "${ARK_ROOT:-}/etc/config/starlink_telemetry" 2>/dev/null || true
+		rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" /tmp/ark-features.cache 2>/dev/null || true
+		if [ -z "${ARK_ROOT:-}" ]; then
+			if [ "$val" = "1" ]; then
+				/etc/init.d/starlink-telemetry enable 2>/dev/null || true
+				/etc/init.d/starlink-telemetry restart 2>/dev/null || true
+			else
+				/etc/init.d/starlink-telemetry stop 2>/dev/null || true
+				/etc/init.d/starlink-telemetry disable 2>/dev/null || true
+				if [ -f /var/run/starlink-telemetry.pid ]; then
+					pid="$(cat /var/run/starlink-telemetry.pid 2>/dev/null || true)"
+					case "$pid" in ''|0|*[!0-9]*) ;; *)
+						if [ -r "/proc/$pid/cmdline" ] && tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qi 'starlink-telemetry'; then
+							kill "$pid" 2>/dev/null || true
+						fi
+						;;
+					esac
+				fi
 			fi
 		fi
 		echo ok
@@ -317,11 +378,12 @@ handle_starlink() {
 	starlink-always-show-toggle)
 		val="${2:-}"
 		case "$val" in 0|1) ;; *) echo 'Estado invalido (0 ou 1)' >&2; exit 2 ;; esac
-		touch /etc/config/starlink_telemetry 2>/dev/null || true
+		( umask 077; touch "${ARK_ROOT:-}/etc/config/starlink_telemetry" 2>/dev/null || true )
 		uci -q set starlink_telemetry.global=starlink_telemetry
 		uci -q set "starlink_telemetry.global.always_show=$val"
 		uci commit starlink_telemetry
-		rm -f /tmp/ark-features.cache 2>/dev/null || true
+		chmod 600 "${ARK_ROOT:-}/etc/config/starlink_telemetry" 2>/dev/null || true
+		rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" /tmp/ark-features.cache 2>/dev/null || true
 		echo ok
 		;;
 	starlink-telemetry-config-get)
@@ -329,6 +391,7 @@ handle_starlink() {
 		enabled="$(uci -q get starlink_telemetry.global.enabled || printf 0)"
 		sample_mode="$(uci -q get starlink_telemetry.global.sample_mode || printf 'auto')"
 		max_history_hours="$(uci -q get starlink_telemetry.global.max_history_hours || printf 25)"
+		case "$max_history_hours" in ''|*[!0-9]*) max_history_hours=25 ;; esac
 		purge_boot_email="$(uci -q get starlink_telemetry.global.purge_boot_email || printf 1)"
 		email_enabled="$(uci -q get starlink_telemetry.email.enabled || printf 0)"
 		provider="$(uci -q get starlink_telemetry.email.provider || printf 'resend')"
@@ -342,6 +405,7 @@ handle_starlink() {
 		smtp_user="$(uci -q get starlink_telemetry.email.smtp_user || true)"
 		smtp_pass_set=false; [ -n "$(uci -q get starlink_telemetry.email.smtp_pass || true)" ] && smtp_pass_set=true
 		email_interval="$(uci -q get starlink_telemetry.email.email_interval || printf 24)"
+		case "$email_interval" in ''|*[!0-9]*) email_interval=24 ;; esac
 		printf '{"always_show":%s,"enabled":%s,"sample_mode":"%s","max_history_hours":%s,"purge_boot_email":%s,"email_enabled":%s,"provider":"%s","resend_api_key_configured":%s,"email_from":"%s","email_to":"%s","attach_csv":%s,"smtp_server":"%s","smtp_port":"%s","smtp_tls":%s,"smtp_user":"%s","smtp_pass_configured":%s,"email_interval":%s}\n' \
 			"$([ "$always_show" = "1" ] && echo true || echo false)" \
 			"$([ "$enabled" = "1" ] && echo true || echo false)" \
@@ -373,21 +437,23 @@ handle_starlink() {
 			valid_plain "$value" 256 || { echo "Valor invalido (caracteres de controle bloqueados) para $key" >&2; exit 2; }
 			case "$key" in
 				always_show)
-					case "$value" in 0|1) uci -q set "starlink_telemetry.global.always_show=$value" ;; esac ;;
+					case "$value" in 0|1) uci -q set "starlink_telemetry.global.always_show=$value" ;; *) echo "Valor invalido para always_show" >&2; exit 2 ;; esac ;;
 				enabled)
-					case "$value" in 0|1) uci -q set "starlink_telemetry.global.enabled=$value" ;; esac ;;
+					case "$value" in 0|1) uci -q set "starlink_telemetry.global.enabled=$value" ;; *) echo "Valor invalido para enabled" >&2; exit 2 ;; esac ;;
 				sample_mode)
-					printf '%s' "$value" | grep -Eq '^[a-zA-Z0-9_-]{1,24}$' && uci -q set "starlink_telemetry.global.sample_mode=$value" ;;
+					printf '%s' "$value" | grep -Eq '^[a-zA-Z0-9_-]{1,24}$' || { echo "Modo de telemetria invalido" >&2; exit 2; }
+					uci -q set "starlink_telemetry.global.sample_mode=$value" ;;
 				max_history_hours)
-					valid_uint_range "$value" 1 720 && uci -q set "starlink_telemetry.global.max_history_hours=$value" ;;
+					valid_uint_range "$value" 1 720 || { echo "Retencao invalida (1-720 horas)" >&2; exit 2; }
+					uci -q set "starlink_telemetry.global.max_history_hours=$value" ;;
 				purge_boot_email)
-					case "$value" in 0|1) uci -q set "starlink_telemetry.global.purge_boot_email=$value" ;; esac ;;
+					case "$value" in 0|1) uci -q set "starlink_telemetry.global.purge_boot_email=$value" ;; *) echo "Valor invalido para purge_boot_email" >&2; exit 2 ;; esac ;;
 				email_enabled)
-					case "$value" in 0|1) uci -q set "starlink_telemetry.email.enabled=$value" ;; esac ;;
+					case "$value" in 0|1) uci -q set "starlink_telemetry.email.enabled=$value" ;; *) echo "Valor invalido para email_enabled" >&2; exit 2 ;; esac ;;
 				provider)
-					case "$value" in smtp|resend) uci -q set "starlink_telemetry.email.provider=$value" ;; esac ;;
+					case "$value" in smtp|resend) uci -q set "starlink_telemetry.email.provider=$value" ;; *) echo "Provedor de email invalido" >&2; exit 2 ;; esac ;;
 				resend_api_key)
-					case "$value" in *[[:space:]]*) exit 2 ;; esac
+					case "$value" in *[[:space:]]*) echo "resend_api_key invalida" >&2; exit 2 ;; esac
 					if [ "$value" = "__CLEAR__" ]; then
 						uci -q delete starlink_telemetry.email.resend_api_key 2>/dev/null || true
 					elif [ -n "$value" ]; then
@@ -401,11 +467,16 @@ handle_starlink() {
 					uci -q set "starlink_telemetry.email.email_to=$value" ;;
 				email_from)
 					if [ -n "$value" ]; then
-						case "$value" in -*) echo "email_from invalido" >&2; exit 2 ;; esac
+						case "$value" in -*|*,*|*\;*) echo "email_from invalido" >&2; exit 2 ;; esac
+						if ! printf '%s' "$value" | grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$' && \
+						   ! printf '%s' "$value" | grep -Eq '^[A-Za-z0-9 ._()"\\+-]{1,80}[[:space:]]*<[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}>$'; then
+							echo "Formato de email_from invalido" >&2
+							exit 2
+						fi
 					fi
 					uci -q set "starlink_telemetry.email.email_from=$value" ;;
 				attach_csv)
-					case "$value" in 0|1) uci -q set "starlink_telemetry.email.attach_csv=$value" ;; esac ;;
+					case "$value" in 0|1) uci -q set "starlink_telemetry.email.attach_csv=$value" ;; *) echo "Valor invalido para attach_csv" >&2; exit 2 ;; esac ;;
 				smtp_server)
 					if [ -n "$value" ]; then
 						printf '%s' "$value" | grep -Eq '^[A-Za-z0-9.-]{1,253}$' || { echo "Servidor SMTP invalido" >&2; exit 2; }
@@ -417,7 +488,7 @@ handle_starlink() {
 					fi
 					uci -q set "starlink_telemetry.email.smtp_port=$value" ;;
 				smtp_tls)
-					case "$value" in 0|1) uci -q set "starlink_telemetry.email.smtp_tls=$value" ;; esac ;;
+					case "$value" in 0|1) uci -q set "starlink_telemetry.email.smtp_tls=$value" ;; *) echo "Valor invalido para smtp_tls" >&2; exit 2 ;; esac ;;
 				smtp_user)
 					case "$value" in *[[:space:]]*) echo "smtp_user nao pode conter espacos" >&2; exit 2 ;; esac
 					uci -q set "starlink_telemetry.email.smtp_user=$value" ;;
@@ -430,18 +501,29 @@ handle_starlink() {
 				email_interval)
 					valid_uint_range "$value" 0 10080 || { echo "Intervalo de email invalido (0-10080)" >&2; exit 2; }
 					uci -q set "starlink_telemetry.email.email_interval=$value" ;;
+				*)
+					echo "Parametro desconhecido: $key" >&2
+					exit 2 ;;
 			esac
 		done
 		uci commit starlink_telemetry
 		chmod 600 "${ARK_ROOT:-}/etc/config/starlink_telemetry" 2>/dev/null || true
-		# Quando email_interval=0 ("Desativado"), remove eventual agendamento periódico do mailer no cron
-		if [ "$(uci -q get starlink_telemetry.email.email_interval 2>/dev/null || true)" = "0" ]; then
-			_sl_cron="${ARK_ROOT:-}/etc/crontabs/root"
+		# Sincroniza agendamento cron do mailer (remove quando email_interval=0 ou email desativado; garante quando ativo >0)
+		_sl_cur_int="$(uci -q get starlink_telemetry.email.email_interval 2>/dev/null || printf '24')"
+		_sl_cur_em="$(uci -q get starlink_telemetry.email.enabled 2>/dev/null || printf '0')"
+		_sl_cron="${ARK_ROOT:-}/etc/crontabs/root"
+		if [ "$_sl_cur_int" = "0" ] || [ "$_sl_cur_em" != "1" ]; then
 			if [ -f "$_sl_cron" ] && grep -q 'starlink-telemetry-mailer' "$_sl_cron" 2>/dev/null; then
 				_sl_cron_tmp="${ARK_ROOT:-}/etc/crontabs/.root.starlink.$$"
 				grep -v 'starlink-telemetry-mailer' "$_sl_cron" > "$_sl_cron_tmp" 2>/dev/null || true
 				mv -f "$_sl_cron_tmp" "$_sl_cron" 2>/dev/null || rm -f "$_sl_cron_tmp"
 				[ -n "${ARK_ROOT:-}" ] || { [ -x /etc/init.d/cron ] && /etc/init.d/cron reload >/dev/null 2>&1 || true; }
+			fi
+		elif [ "$_sl_cur_int" -gt 0 ] 2>/dev/null && [ -z "${ARK_ROOT:-}" ]; then
+			mkdir -p "${ARK_ROOT:-}/etc/crontabs" 2>/dev/null || true
+			if ! grep -q 'starlink-telemetry-mailer' "$_sl_cron" 2>/dev/null; then
+				printf '0 * * * * /usr/sbin/starlink-telemetry-mailer check-and-send\n' >> "$_sl_cron" 2>/dev/null || true
+				[ -x /etc/init.d/cron ] && /etc/init.d/cron reload >/dev/null 2>&1 || true
 			fi
 		fi
 		rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" /tmp/ark-features.cache 2>/dev/null || true
@@ -458,36 +540,51 @@ handle_starlink() {
 		echo ok
 		;;
 	starlink-telemetry-send-test)
+		_sl_test_status="${ARK_ROOT:-}/tmp/starlink-telemetry-test.status"
+		mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
 		if [ -x /usr/sbin/starlink-telemetry-mailer ]; then
+			_sl_run_id="$(date +%s 2>/dev/null || echo 0)_$$"
 			if [ "${2:-}" = "--sync" ] || [ "${2:-}" = "sync" ]; then
-				out="$(/usr/sbin/starlink-telemetry-mailer send-test 2>&1 || true)"
-				if printf '%s' "$out" | grep -q "sucesso"; then
+				if out="$(/usr/sbin/starlink-telemetry-mailer send-test 2>&1)"; then
 					id="$(printf '%s' "$out" | grep -o 'ID: [^ ]*' | head -n 1 || printf 'ok')"
-					printf '{"success":true,"message":"Relatório executivo enviado com sucesso! %s","output":"%s"}\n' "$id" "$(json_escape "$out")"
+					printf '{"success":true,"run_id":"%s","message":"Relatório executivo enviado com sucesso! %s","output":"%s"}\n' \
+						"$(json_escape "$_sl_run_id")" "$(json_escape "$id")" "$(json_escape "$out")"
 				else
-					printf '{"success":false,"message":"Falha no envio do relatório por e-mail","output":"%s"}\n' "$(json_escape "$out")"
+					printf '{"success":false,"run_id":"%s","message":"Falha no envio do relatório por e-mail","output":"%s"}\n' \
+						"$(json_escape "$_sl_run_id")" "$(json_escape "$out")"
+					exit 1
 				fi
 				return 0
 			fi
 
-			printf '{"status":"running","stage":"iniciando","message":"Disparo de e-mail de teste iniciado..."}\n' > /tmp/starlink-telemetry-test.status
+			_sl_tmp_st="$(umask 077; mktemp "${_sl_test_status}.tmp.XXXXXX" 2>/dev/null || printf '%s.tmp.%s' "$_sl_test_status" "$$")"
+			( umask 077; printf '{"status":"running","run_id":"%s","stage":"iniciando","message":"Disparo de e-mail de teste iniciado..."}\n' "$(json_escape "$_sl_run_id")" > "$_sl_tmp_st" )
+			chmod 600 "$_sl_tmp_st" 2>/dev/null || true
+			mv -f "$_sl_tmp_st" "$_sl_test_status" 2>/dev/null || rm -f "$_sl_tmp_st" 2>/dev/null || true
 			(
-				out="$(/usr/sbin/starlink-telemetry-mailer send-test 2>&1 || true)"
-				if printf '%s' "$out" | grep -q "sucesso"; then
+				_bg_tmp="$(umask 077; mktemp "${_sl_test_status}.tmp.XXXXXX" 2>/dev/null || printf '%s.bg.%s' "$_sl_test_status" "$$")"
+				if out="$(/usr/sbin/starlink-telemetry-mailer send-test 2>&1)"; then
 					id="$(printf '%s' "$out" | grep -o 'ID: [^ ]*' | head -n 1 || printf 'ok')"
-					printf '{"status":"done","success":true,"message":"Relatório executivo enviado com sucesso! %s","output":"%s"}\n' "$id" "$(json_escape "$out")" > /tmp/starlink-telemetry-test.status
+					( umask 077; printf '{"status":"done","run_id":"%s","success":true,"message":"Relatório executivo enviado com sucesso! %s","output":"%s"}\n' \
+						"$(json_escape "$_sl_run_id")" "$(json_escape "$id")" "$(json_escape "$out")" > "$_bg_tmp" )
 				else
-					printf '{"status":"done","success":false,"message":"Falha no envio do relatório por e-mail","output":"%s"}\n' "$(json_escape "$out")" > /tmp/starlink-telemetry-test.status
+					( umask 077; printf '{"status":"done","run_id":"%s","success":false,"message":"Falha no envio do relatório por e-mail","output":"%s"}\n' \
+						"$(json_escape "$_sl_run_id")" "$(json_escape "$out")" > "$_bg_tmp" )
 				fi
+				chmod 600 "$_bg_tmp" 2>/dev/null || true
+				mv -f "$_bg_tmp" "$_sl_test_status" 2>/dev/null || rm -f "$_bg_tmp" 2>/dev/null || true
 			) >/dev/null 2>&1 &
-			printf '{"started":true,"status":"running","message":"Envio de e-mail de teste iniciado em segundo plano"}\n'
+			printf '{"started":true,"status":"running","run_id":"%s","message":"Envio de e-mail de teste iniciado em segundo plano"}\n' "$(json_escape "$_sl_run_id")"
 		else
-			echo '{"success":false,"message":"Mailer nao encontrado"}' >&2; exit 1
+			printf '{"success":false,"message":"Mailer nao encontrado"}\n'
+			echo 'Mailer nao encontrado' >&2
+			exit 1
 		fi
 		;;
 	starlink-telemetry-test-status)
-		if [ -f /tmp/starlink-telemetry-test.status ]; then
-			cat /tmp/starlink-telemetry-test.status
+		_sl_test_status="${ARK_ROOT:-}/tmp/starlink-telemetry-test.status"
+		if [ -f "$_sl_test_status" ]; then
+			cat "$_sl_test_status"
 		else
 			printf '{"status":"idle","message":"Nenhum teste recente"}\n'
 		fi
@@ -499,6 +596,10 @@ handle_starlink() {
 		else
 			echo 'Daemon nao encontrado' >&2; exit 1
 		fi
+		;;
+	*)
+		echo "Acao Starlink desconhecida: ${1:-}" >&2
+		exit 1
 		;;
 	esac
 }

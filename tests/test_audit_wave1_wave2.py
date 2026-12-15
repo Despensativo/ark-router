@@ -155,8 +155,12 @@ class AuditWave1Wave2Tests(unittest.TestCase):
         self.assertIn("Status: 403 Forbidden", out_rebind)
         self.assertNotIn("SuperSecretWifiKey", out_rebind)
 
-        # Leases endpoint remains accessible on LAN without exposing Wi-Fi keys
-        out_leases = self._run_mesh_export("192.168.73.50", "br-lan", with_valid_token=False, query_string="action=leases")
+        # SEC-14: Leases endpoint requires valid pairing token (403 without token, 200 with token, never exposes Wi-Fi keys)
+        out_leases_unauth = self._run_mesh_export("192.168.73.50", "br-lan", with_valid_token=False, query_string="action=leases")
+        self.assertIn("Status: 403 Forbidden", out_leases_unauth)
+        self.assertNotIn("SuperSecretWifiKey", out_leases_unauth)
+
+        out_leases = self._run_mesh_export("192.168.73.50", "br-lan", with_valid_token=True, query_string="action=leases")
         self.assertIn("Status: 200 OK", out_leases)
         self.assertNotIn("SuperSecretWifiKey", out_leases)
 
@@ -177,24 +181,20 @@ class AuditWave1Wave2Tests(unittest.TestCase):
         self.assertIn("Status: 200 OK", out_fallback_lan)
 
     def test_adblock_whitelist_preserves_important_and_is_idempotent(self):
+        # SEC-01: user_rules synchronization now runs in pure POSIX awk (_adblock_yaml_write_user_rules) without python3
         txt = ADBLOCK_SH.read_text(encoding="utf-8")
-        m = re.search(
-            r'# 4\. Sincronizar user_rules no AdGuard Home.*?python3 -c "\n(.*?)\n" "\$py_bl_arg" "\$py_wl_arg" "\$agh_yaml"',
-            txt,
-            re.DOTALL,
-        )
-        self.assertIsNotNone(m, "Bloco python3 de sincronização user_rules não encontrado em adblock.sh")
-        self.assertIn(r"f'@@||{d_lower}^\$important'", txt)
+        self.assertIn("_adblock_yaml_write_user_rules()", txt)
+        self.assertIn(r"@@||", txt)
+        self.assertIn(r"^$important", txt)
 
         with tempfile.TemporaryDirectory(prefix="ark_adblock_wl_") as tmp:
             yaml_path = Path(tmp) / "adguardhome.yaml"
-            yaml_path.write_text("http:\n  address: 0.0.0.0:3000\nuser_rules:\n  - '||ads.example^'\n", encoding="utf-8")
-            snippet = m.group(1)
+            yaml_path.write_text("http:\n  address: 127.0.0.1:3000\nuser_rules:\n  - '||ads.example^'\n", encoding="utf-8")
             sh_script = (
-                'py_bl_arg="__KEEP_EXISTING__"\n'
-                'py_wl_arg="bank.com,gov.br"\n'
-                f'agh_yaml="{yaml_path}"\n'
-                f'python3 -c "\n{snippet}\n" "$py_bl_arg" "$py_wl_arg" "$agh_yaml"\n'
+                f'ARK_ROOT="{tmp}"\n'
+                f'ARK_LIB_DIR="{COMMON_SH.parent}"\n'
+                f'. "{ADBLOCK_SH}"\n'
+                f'_adblock_yaml_write_user_rules "{yaml_path}" "__KEEP_EXISTING__" "bank.com,gov.br"\n'
             )
 
             for _ in range(2):

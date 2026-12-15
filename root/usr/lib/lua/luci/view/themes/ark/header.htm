@@ -13,7 +13,7 @@
 	local boardinfo = util.ubus("system", "board") or {}
 	local node = disp.context.dispatched
 	local is_login = not disp.context.authsession
-	local ark_v = (fs.readfile("/usr/share/ark-router/VERSION") or "2.2.37"):gsub("%s+", "")
+	local ark_v = (fs.readfile("/usr/share/ark-router/VERSION") or "2.2.38"):gsub("%s+", "")
 	local ov_st = fs.stat("/www/luci-static/resources/view/equipe-dashboard/overview.js")
 	local th_st = fs.stat("/www/luci-static/ark/ark-theme.js")
 	local ark_rev = ark_v .. "-" .. tostring(ov_st and ov_st.mtime or 0) .. "-" .. tostring(th_st and th_st.mtime or 0)
@@ -79,12 +79,21 @@
 						localStorage.removeItem('ark_last_update_check_time');
 					}
 				}
+				if (window.history && window.history.replaceState && window.location.search) {
+					var sp = new URLSearchParams(window.location.search);
+					if (sp.has('_v') || sp.has('_ts')) {
+						sp.delete('_v');
+						sp.delete('_ts');
+						var qs = sp.toString();
+						window.history.replaceState(null, document.title, window.location.pathname + (qs ? '?' + qs : '') + window.location.hash);
+					}
+				}
 			} catch(e) {}
 		</script>
 		<script src="<%=media%>/ark-theme.js?v=<%=ark_rev%>"></script>
 	</head>
 
-	<body class="lang_<%=luci.i18n.context.lang%> <% if node then %><%= striptags( node.title ) %><%- end %> <%= is_login and 'ark-login-page' or 'ark-app-page' %> ark-theme" data-page="<%= pcdata(table.concat(disp.context.requestpath, "-")) %>">
+	<body class="lang_<%=pcdata(luci.i18n.context.lang or "")%> <% if node and node.title then %><%= pcdata(striptags(node.title)) %><%- end %> <%= is_login and 'ark-login-page' or 'ark-app-page' %> ark-theme" data-page="<%= pcdata(table.concat((disp and disp.context and disp.context.requestpath) or {}, "-")) %>">
 		<% if not is_login then %>
 		<div class="ark-mobile-bar">
 			<button type="button" class="ark-menu-toggle" id="ark-menu-toggle" aria-label="<%= is_es and 'Menú' or 'Menu' %>">
@@ -121,10 +130,10 @@
 		<div id="maincontent" class="container ark-main-container">
 			<%- if luci.sys.process.info("uid") == 0 and luci.sys.user.getuser("root") and not luci.sys.user.getpasswd("root") then -%>
 				<div class="alert-message warning">
-					<h4><%= is_en and translate("No password set!") or (is_es and "¡No se ha configurado ninguna contraseña!" or "Nenhuma senha definida!") %></h4>
-					<p><%= is_en and translate("There is no password set on this router. Please configure a root password to protect the web interface.") or (is_es and "No hay ninguna contraseña configurada en este router. Configure una contraseña para el usuario root para proteger la interfaz web." or "Não há nenhuma senha configurada neste roteador. Por favor, configure uma senha para o usuário root a fim de proteger o painel.") %></p>
+					<h4><%= is_en and "No password set!" or (is_es and "¡No se ha configurado ninguna contraseña!" or "Nenhuma senha definida!") %></h4>
+					<p><%= is_en and "There is no password set on this router. Please configure a root password to protect the web interface." or (is_es and "No hay ninguna contraseña configurada en este router. Configure una contraseña para el usuario root para proteger la interfaz web." or "Não há nenhuma senha configurada neste roteador. Por favor, configure uma senha para o usuário root a fim de proteger o painel.") %></p>
 					<% if disp.lookup("admin/system/admin") then %>
-					  <div class="right"><a class="btn cbi-button cbi-button-apply" href="<%=url("admin/system/admin")%>"><%= is_en and translate("Go to password configuration...") or (is_es and "Configurar contraseña de acceso…" or "Configurar senha de acesso…") %></a></div>
+					  <div class="right"><a class="btn cbi-button cbi-button-apply" href="<%=url("admin/system/admin")%>"><%= is_en and "Go to password configuration..." or (is_es and "Configurar contraseña de acceso…" or "Configurar senha de acesso…") %></a></div>
 					<% end %>
 				</div>
 			<%- end -%>

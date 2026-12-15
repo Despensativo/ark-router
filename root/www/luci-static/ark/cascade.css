@@ -1038,12 +1038,12 @@ button.ex-mode-button.active::before,
 }
 .ark-modal-close-btn {
 	position: absolute !important;
-	top: 14px !important;
-	right: 14px !important;
-	width: 36px !important;
-	height: 36px !important;
-	min-width: 36px !important;
-	min-height: 36px !important;
+	top: 12px !important;
+	right: 12px !important;
+	width: 44px !important;
+	height: 44px !important;
+	min-width: 44px !important;
+	min-height: 44px !important;
 	display: flex !important;
 	align-items: center !important;
 	justify-content: center !important;
@@ -1458,7 +1458,7 @@ footer.ark-footer, footer {
 	background: rgba(11, 17, 32, 0.85) !important;
 	backdrop-filter: blur(8px) !important;
 	-webkit-backdrop-filter: blur(8px) !important;
-	z-index: 10000 !important;
+	z-index: 10100 !important;
 	overflow-y: auto !important;
 	-webkit-overflow-scrolling: touch !important;
 	transition: opacity .15s ease-in !important;
@@ -1482,7 +1482,7 @@ body.modal-overlay-active:not(.ark-login-page) #modal_overlay {
 	visibility: visible !important;
 	opacity: 1 !important;
 	pointer-events: auto !important;
-	z-index: 10000 !important;
+	z-index: 10100 !important;
 }
 .modal, #modal_overlay > .modal {
 	background: var(--ark-surface-1) !important;
@@ -1720,7 +1720,7 @@ body.modal-overlay-active:not(.ark-login-page) #modal_overlay {
 	background: rgba(11, 17, 32, 0.85);
 	backdrop-filter: blur(10px);
 	-webkit-backdrop-filter: blur(10px);
-	z-index: 10000;
+	z-index: 10110;
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -1925,7 +1925,7 @@ body.modal-overlay-active:not(.ark-login-page) #modal_overlay {
 /* 2. Metrics Grid (CPU, RAM, Flash) */
 .ark-metrics-grid {
 	display: grid !important;
-	grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)) !important;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)) !important;
 	gap: 16px !important;
 	margin-bottom: 22px !important;
 }
@@ -1997,7 +1997,7 @@ body.modal-overlay-active:not(.ark-login-page) #modal_overlay {
 /* 3. Action Cards Grid (Backup, Restore, Flash, Reset) */
 .ark-action-grid {
 	display: grid !important;
-	grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)) !important;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)) !important;
 	gap: 18px !important;
 	margin: 20px 0 !important;
 }
@@ -2103,14 +2103,14 @@ body.modal-overlay-active:not(.ark-login-page) #modal_overlay {
 /* 5. Clean Card Splitting (Form Grid) */
 .ark-grid-2 {
 	display: grid !important;
-	grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)) !important;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)) !important;
 	gap: 16px !important;
 }
 
 /* 6. Wireless Dual-Band Command Center */
 .ark-wireless-grid {
 	display: grid !important;
-	grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)) !important;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)) !important;
 	gap: 20px !important;
 	margin: 20px 0 !important;
 }
@@ -2324,7 +2324,7 @@ body.modal-overlay-active:not(.ark-login-page) #modal_overlay {
 /* 7. Interfaces Command Grid (Space-Efficient & Modernized) */
 .ark-iface-grid {
 	display: grid !important;
-	grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)) !important;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)) !important;
 	gap: 14px !important;
 	margin: 12px 0 16px 0 !important;
 }
@@ -2501,7 +2501,7 @@ body.modal-overlay-active:not(.ark-login-page) #modal_overlay {
 /* 8. Diagnostics 3-Card Grid */
 .ark-diag-grid {
 	display: grid !important;
-	grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)) !important;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)) !important;
 	gap: 18px !important;
 	margin: 20px 0 !important;
 }
@@ -3459,7 +3459,7 @@ path[fill="#00ffff"], polygon[fill="#00ffff"] { fill: #06b6d4 !important; }
 /* 23. ARK LED Control Center */
 .ark-led-grid {
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
 	gap: 16px;
 	margin: 18px 0;
 }

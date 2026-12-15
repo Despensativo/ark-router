@@ -4,7 +4,7 @@
 case "$ACTION" in
 	ifup|ifdown)
 		case "$INTERFACE" in
-			wan*|pppoe-wan*)
+			wan*|pppoe-wan*|wwan*)
 				/usr/sbin/ark-wireguard-wan-sync >/dev/null 2>&1 &
 				;;
 		esac

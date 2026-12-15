@@ -3,6 +3,7 @@
  Licensed under the Apache License 2.0.
 -#}
 
+{% if (!blank_page): %}
    <footer class="ark-footer">
     <div class="ark-footer-wrap">
      <span>ARK Router OS &bull; LuCI {{ version?.distversion ?? '' }}</span>
@@ -10,6 +11,7 @@
     </div>
    </footer>
   </div>
+{% endif %}
   {% if (ctx?.authsession || dispatcher?.context?.authsession): %}
   <script type="text/javascript">
     L.require('menu-bootstrap');

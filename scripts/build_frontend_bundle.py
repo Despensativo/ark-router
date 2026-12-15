@@ -35,6 +35,8 @@ MODULE_FILES = [
     ("network.js", "networkMethods"),
     ("network_modals.js", "networkModalsMethods"),
     ("wifi.js", "wifiMethods"),
+    ("rrm.js", "rrmMethods"),
+    ("rrm_adv.js", "rrmAdvMethods"),
     ("vpn.js", "vpnMethods"),
     ("adblock.js", "adblockMethods"),
     ("speedify.js", "speedifyMethods"),

@@ -55,12 +55,23 @@ PersistentKeepalive = 25
 """
         b64_conf = base64.b64encode(sample_conf.encode('utf-8')).decode('utf-8')
 
-        # Execute wireguard-client-import via equipe-dashboard-control
+        # SEC-10: Without /usr/bin/awg, importing AmneziaWG .conf MUST fail with exit 2 (no silent downgrade)
+        res_no_awg = self.sb.run_control("wireguard-client-import", b64_conf)
+        self.assertEqual(res_no_awg.returncode, 2, f"Expected exit 2 without /usr/bin/awg: {res_no_awg.stderr}")
+
+        # Provide /usr/bin/awg inside sandbox and execute wireguard-client-import
+        awg_bin = os.path.join(self.sb.temp_dir, "usr", "bin", "awg")
+        os.makedirs(os.path.dirname(awg_bin), exist_ok=True)
+        with open(awg_bin, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(awg_bin, 0o755)
+
         res = self.sb.run_control("wireguard-client-import", b64_conf)
         self.assertEqual(res.returncode, 0, f"wireguard-client-import failed: {res.stderr}")
         self.assertIn("ok", res.stdout)
 
         # Verify UCI network.wgclient options
+        self.assertEqual(self.sb.uci_get("network.wgclient.proto"), "amneziawg")
         self.assertEqual(self.sb.uci_get("network.wgclient.private_key"), "aAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
         self.assertEqual(self.sb.uci_get("network.wgclient.awg_jc"), "4")
         self.assertEqual(self.sb.uci_get("network.wgclient.awg_jmin"), "40")

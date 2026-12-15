@@ -3,6 +3,8 @@ const systemMethods = {
 	setDashboardLanguage: function(language){
 		try {
 			if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem('ark_caps');
+			if (typeof localStorage !== 'undefined') localStorage.setItem('ark_lang', language);
+			if (typeof document !== 'undefined' && document.documentElement) document.documentElement.lang = language;
 			if (typeof window !== 'undefined') {
 				delete window._arkCapabilities;
 				window.dashboardLanguage = language;
@@ -11,15 +13,15 @@ const systemMethods = {
 			if (this.capabilities) this.capabilities.language = language;
 		} catch(e) {}
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['language',language]).then(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao salvar o idioma'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar o idioma'));
 			window.location.reload();
 		}).catch(function(e){
 			if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;
-			ui.addNotification(null,E('p',{},[e.message]));
+			ui.addNotification(null,E('p',{},[_t(e.message)]));
 		});
 	},
 	showLanguageModal: function(){
-		const current = this.capabilities.language || dashboardLanguage || 'pt-br';
+		const current = (typeof dashboardLanguage !== 'undefined' && dashboardLanguage) || ((this.capabilities && this.capabilities.language && this.capabilities.language !== 'auto') ? this.capabilities.language : 'pt-br');
 		const languages = [
 			{ code: 'pt-br', flag: '🇧🇷', name: 'Português (Brasil)', desc: _t('Idioma nativo padrão do ARK Router') },
 			{ code: 'en', flag: '🇺🇸', name: 'English', desc: _t('International English with technical networking terms') },
@@ -66,14 +68,14 @@ const systemMethods = {
 		]);
 	},
 	setDashboardTitle: function(title){
-		title=String(title||'').trim();return fs.exec('/usr/sbin/equipe-dashboard-control',['title',title]).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao salvar o nome'));ui.addNotification(null,E('p',{},[_t('Nome salvo. Recarregando o painel…')]));window.setTimeout(function(){window.location.reload();},500);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]));});
+		title=String(title||'').trim();return fs.exec('/usr/sbin/equipe-dashboard-control',['title',title]).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar o nome'));ui.addNotification(null,E('p',{},[_t('Nome salvo. Recarregando o painel…')]));window.setTimeout(function(){window.location.reload();},500);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]));});
 	},
 	setAppearance: function(mode,primary,secondary){
-		return fs.exec('/usr/sbin/equipe-dashboard-control',['appearance',mode,primary,secondary]).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao salvar a aparência'));ui.addNotification(null,E('p',{},[_t('Aparência salva. Recarregando o painel…')]));window.setTimeout(function(){window.location.reload();},500);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]));});
+		return fs.exec('/usr/sbin/equipe-dashboard-control',['appearance',mode,primary,secondary]).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao salvar a aparência'));ui.addNotification(null,E('p',{},[_t('Aparência salva. Recarregando o painel…')]));window.setTimeout(function(){window.location.reload();},500);}).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]));});
 	},
 	changeHttpsRedirect: function(input){
 		const desired=!!input.checked;input.checked=!desired;
-		ui.showModal(desired?_t('Ativar redirecionamento HTTPS'):_t('Desativar redirecionamento HTTPS'),[E('p',{},[desired?_t('Depois de ativar, o navegador abrirá o painel em HTTPS e poderá exibir um aviso sobre o certificado local.'):_t('O HTTP continuará disponível sem redirecionamento. O HTTPS permanecerá funcionando.')]),E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){return fs.exec('/usr/sbin/equipe-dashboard-control',['https-redirect',desired?'1':'0']).then(L.bind(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao alterar o HTTPS'));input.checked=desired;input.setAttribute('aria-checked',desired?'true':'false');this.capabilities.https=this.capabilities.https||{};this.capabilities.https.redirect=desired;const panel=input.closest('.ex-https-panel'),summary=panel&&panel.querySelector('.ex-https-summary'),state=panel&&panel.querySelector('.ex-https-switch-state');if(panel)panel.classList.toggle('is-enabled',desired);if(summary)summary.textContent=desired?_t('Ligado • todo acesso HTTP vai para HTTPS'):_t('Desligado • HTTP e HTTPS disponíveis');if(state){state.textContent=desired?_t('ATIVO'):_t('DESLIGADO');state.className='ex-https-switch-state '+(desired?'online':'standby');}ui.hideModal();ui.addNotification(null,E('p',{},[desired?_t('Redirecionamento HTTPS ativado.'):_t('Redirecionamento HTTPS desativado.')]));if(desired&&window.location.protocol!=='https:')window.setTimeout(function(){window.location.href='https://'+window.location.hostname+window.location.pathname;},1600);},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]));});},this)},[_t('Confirmar alteração')])])]);
+		ui.showModal(desired?_t('Ativar redirecionamento HTTPS'):_t('Desativar redirecionamento HTTPS'),[E('p',{},[desired?_t('Depois de ativar, o navegador abrirá o painel em HTTPS e poderá exibir um aviso sobre o certificado local.'):_t('O HTTP continuará disponível sem redirecionamento. O HTTPS permanecerá funcionando.')]),E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){return fs.exec('/usr/sbin/equipe-dashboard-control',['https-redirect',desired?'1':'0']).then(L.bind(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao alterar o HTTPS'));input.checked=desired;input.setAttribute('aria-checked',desired?'true':'false');this.capabilities.https=this.capabilities.https||{};this.capabilities.https.redirect=desired;const panel=input.closest('.ex-https-panel'),summary=panel&&panel.querySelector('.ex-https-summary'),state=panel&&panel.querySelector('.ex-https-switch-state');if(panel)panel.classList.toggle('is-enabled',desired);if(summary)summary.textContent=desired?_t('Ligado • todo acesso HTTP vai para HTTPS'):_t('Desligado • HTTP e HTTPS disponíveis');if(state){state.textContent=desired?_t('ATIVO'):_t('DESLIGADO');state.className='ex-https-switch-state '+(desired?'online':'standby');}ui.hideModal();ui.addNotification(null,E('p',{},[desired?_t('Redirecionamento HTTPS ativado.'):_t('Redirecionamento HTTPS desativado.')]));if(desired&&window.location.protocol!=='https:')window.setTimeout(function(){window.location.href='https://'+window.location.hostname+window.location.pathname;},1600);},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]));});},this)},[_t('Confirmar alteração')])])]);
 	},
 	showCertificateHelp: function(){
 		const https=this.capabilities.https||{}, fingerprint=String(https.ca_fingerprint||'').replace(/(.{4})/g,'$1 ').trim();
@@ -90,8 +92,8 @@ const systemMethods = {
 		info=info||{};
 		const update=this.capabilities.update||{}, manager=info.manager||update.manager||this.capabilities.package_manager||'opkg';
 		const current=info.current||update.current||'—', latest=info.latest||'—';
-		const profileUpgrade=!!info.available&&info.profile==='full'&&info.actual_profile!=='full'&&current===latest;
-		const state=info.error?_t('Erro: %s').replace('%s', info.error):(info.available?(profileUpgrade?_t('Upgrade para Full disponível'):_t('Atualização disponível')):_t('Sem atualização mais nova'));
+		const profileUpgrade=!!info.available&&info.profile==='full'&&info.actual_profile!=='full'&&info.actual_profile!=='ap'&&current===latest;
+		const state=info.error?_t('Erro: %s').replace('%s', _t(info.error)):(info.available?(profileUpgrade?_t('Upgrade para Full disponível'):_t('Atualização disponível')):_t('Sem atualização mais nova'));
 		const stateClass=info.error?'offline':(info.available?'online':'standby');
 		const actions=[];
 		if(info.available){
@@ -112,9 +114,10 @@ const systemMethods = {
 		];
 
 		if(info.error){
-			const asset = info.asset || ((manager === 'apk') ? 'luci-app-ark-router-full.apk' : 'luci-app-ark-router.ipk');
+			const prof = info.actual_profile || info.profile || this.capabilities.actual_profile || this.capabilities.profile || 'lite';
+			const asset = info.asset || ('luci-app-ark-router' + (prof === 'ap' ? '-ap' : (prof === 'full' ? '-full' : '')) + (manager === 'apk' ? '.apk' : '.ipk'));
 			const repo = info.repo || update.repo || 'Despensativo/ark-router';
-			const dlUrl = info.url || ('https://github.com/' + repo + '/raw/main/dist/sdk/' + asset);
+			const dlUrl = info.url || ('https://github.com/' + repo + '/releases/latest/download/' + asset);
 			const relUrl = 'https://github.com/' + repo + '/releases/latest';
 
 			children.push(E('div',{class:'ex-manual-update-box'},[
@@ -143,7 +146,7 @@ const systemMethods = {
 		const args = ['self-update-check'];
 		if(force !== false) args.push('force');
 		return fs.exec('/usr/sbin/equipe-dashboard-control',args,20000).then(L.bind(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao verificar atualização'));
+			if(r.code)throw new Error((r.stderr&&r.stderr.trim())?_t(r.stderr.trim()):_t('Falha ao verificar atualização'));
 			let info={};
 			try{
 				info=JSON.parse(r.stdout||'{}');
@@ -176,9 +179,17 @@ const systemMethods = {
 			if(info.available){
 				this.showUpdateConfirmModal(info);
 			}
-		},this)).catch(function(e){if(node)node.replaceChildren(E('div',{class:'ex-update-card'},[E('p',{class:'alert-message warning'},[e.message])]));}).finally(function(){if(button){button.disabled=false;button.textContent=_t('Verificar atualização');}});
+		},this)).catch(function(e){if(node)node.replaceChildren(E('div',{class:'ex-update-card'},[E('p',{class:'alert-message warning'},[(e&&e.message)?_t(e.message):_t('Falha ao verificar atualização')])]));}).finally(function(){if(button){button.disabled=false;button.textContent=_t('Verificar atualização');}});
 	},
-	pollSelfUpdate: function(attempt, liveContainer, updateInfo){
+	pollSelfUpdate: function(attempt, liveContainer, updateInfo, errCount){
+		const self = this;
+		const restoreCloseBtn = function() {
+			const modalDialog = document.querySelector('.cbi-modal') || document.querySelector('.modal');
+			if (modalDialog) {
+				const closeBtn = modalDialog.querySelector('.btn-close, .close, [aria-label="Close"], button.close');
+				if (closeBtn) closeBtn.style.display = '';
+			}
+		};
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['self-update-status']).then(L.bind(function(r){
 			let raw = String(r.stdout || '').trim();
 			let data = { state: raw, percent: 30, message: _t('Atualização em andamento…') };
@@ -189,6 +200,7 @@ const systemMethods = {
 			const node = liveContainer || cardNode;
 
 			if (data.state === 'done') {
+				restoreCloseBtn();
 				if (node) {
 					node.replaceChildren(E('div', { class: 'ex-update-live-box', style: 'border-color:rgba(16,185,129,0.4);' }, [
 						E('div', { style: 'font-size:2.2rem;margin-bottom:8px;' }, ['🎉']),
@@ -221,9 +233,10 @@ const systemMethods = {
 				return;
 			}
 			if (data.state === 'error' || attempt > 180) {
+				restoreCloseBtn();
 				return fs.exec('/usr/sbin/equipe-dashboard-control',['self-update-log']).then(L.bind(function(log){
 					const lines = String(log.stdout||'').split(/\r?\n/).map(function(line){return line.trim();}).filter(Boolean);
-					const detail = lines.length ? lines.slice(-5).join(' | ') : _t('A atualização não foi concluída.');
+					const detail = lines.length ? lines.slice(-5).map(function(line){return _t(line);}).join(' | ') : _t('A atualização não foi concluída.');
 					if (node) {
 						node.replaceChildren(E('div', { class: 'ex-update-live-box', style: 'border-color:rgba(239,68,68,0.4);' }, [
 							E('div', { style: 'font-size:2.2rem;margin-bottom:8px;' }, ['⚠️']),
@@ -238,7 +251,9 @@ const systemMethods = {
 						]));
 					}
 					ui.addNotification(null, E('p',{},[detail]), 'danger');
-				}, this));
+				}, this)).catch(function() {
+					ui.addNotification(null, E('p', {}, [_t('A atualização não foi concluída.')]), 'danger');
+				});
 			}
 			if (node) {
 				const pct = data.percent || Math.min(15 + attempt * 2, 90);
@@ -265,8 +280,30 @@ const systemMethods = {
 					])
 				]));
 			}
-			window.setTimeout(L.bind(this.pollSelfUpdate, this, attempt + 1, liveContainer, updateInfo), 1500);
-		}, this));
+			window.setTimeout(L.bind(this.pollSelfUpdate, this, attempt + 1, liveContainer, updateInfo, 0), 1500);
+		}, this)).catch(function(err) {
+			const nextErr = (errCount || 0) + 1;
+			if (nextErr < 8) {
+				window.setTimeout(L.bind(self.pollSelfUpdate, self, attempt + 1, liveContainer, updateInfo, nextErr), 2000);
+				return;
+			}
+			restoreCloseBtn();
+			const cardNode = document.getElementById('ex-self-update-result');
+			const node = liveContainer || cardNode;
+			const msg = (err && err.message) ? _t(err.message) : _t('Conexão perdida durante a atualização. Recarregue a página para verificar a versão instalada.');
+			if (node) {
+				node.replaceChildren(E('div', { class: 'ex-update-live-box', style: 'border-color:rgba(245,158,11,0.45);' }, [
+					E('div', { style: 'font-size:2.2rem;margin-bottom:8px;' }, ['⚠️']),
+					E('strong', { style: 'color:#f59e0b;font-size:1.05rem;display:block;' }, [_t('Conexão interrompida durante o acompanhamento')]),
+					E('p', { style: 'font-size:0.85rem;color:#fde68a;margin:8px 0 16px 0;' }, [msg]),
+					E('div', { style: 'display:flex;justify-content:center;gap:10px;margin-top:14px;' }, [
+						E('button', { class: 'btn cbi-button cbi-button-neutral', click: ui.hideModal }, [_t('Fechar')]),
+						E('button', { class: 'btn cbi-button cbi-button-action', click: function() { window.location.reload(); } }, [_t('Recarregar página')])
+					])
+				]));
+			}
+			ui.addNotification(null, E('p', {}, [msg]), 'warning');
+		});
 	},
 	showUpdateConfirmModal: function(info){
 		info=info||{};
@@ -275,7 +312,8 @@ const systemMethods = {
 		const current=info.current||update.current||'—';
 		const latest=info.latest||'—';
 		const manager=info.manager||update.manager||this.capabilities.package_manager||'apk';
-		const asset=info.asset||('luci-app-ark-router.'+(manager==='apk'?'apk':'ipk'));
+		const prof=info.actual_profile||info.profile||this.capabilities.actual_profile||this.capabilities.profile||'lite';
+		const asset=info.asset||('luci-app-ark-router'+(prof==='ap'?'-ap':(prof==='full'?'-full':''))+'.'+(manager==='apk'?'apk':'ipk'));
 		const isSameVersion = (current && latest && current !== '—' && latest !== '—' && current === latest);
 
 		const overlayFreeKb=Number(info.overlay_free_kb||0);
@@ -350,9 +388,12 @@ const systemMethods = {
 					style: 'padding:6px 14px;font-weight:700;',
 					click: function() {
 						ui.hideModal();
-						fs.exec('/usr/sbin/equipe-dashboard-control', ['system-storage-purge']).then(function() {
+						fs.exec('/usr/sbin/equipe-dashboard-control', ['system-storage-purge']).then(function(r) {
+							if (r && r.code) throw new Error((r.stderr && r.stderr.trim()) ? _t(r.stderr.trim()) : _t('Falha ao otimizar espaço na Flash'));
 							ui.addNotification(null, E('p', {}, [_t('Espaço Flash otimizado! Verificando novamente…')]));
 							self.checkSelfUpdate(null, true);
+						}).catch(function(e) {
+							ui.addNotification(null, E('p', {}, [(e && e.message) ? _t(e.message) : _t('Falha ao otimizar espaço na Flash')]), 'danger');
 						});
 					}
 				}, [_t('🧹 Otimizar Espaço Flash Agora')])
@@ -395,21 +436,23 @@ const systemMethods = {
 					]));
 				}
 
-				const cmdArgs = ['self-update-start', 'force'];
+				const allowForceReinstall = !!(info.force || isSameVersion);
+				const cmdArgs = allowForceReinstall ? ['self-update-start', 'force'] : ['self-update-start'];
 
 				fs.exec('/usr/sbin/equipe-dashboard-control', cmdArgs).then(L.bind(function(r) {
-					if (r.code) throw new Error(r.stderr || _t('Falha ao iniciar atualização'));
+					if (r.code) throw new Error((r.stderr && r.stderr.trim()) ? _t(r.stderr.trim()) : _t('Falha ao iniciar atualização'));
 					this.pollSelfUpdate(0, liveContainer, info);
 				}, this)).catch(L.bind(function(e) {
 					if (reloadAfterExpectedDisconnect(e, _t('Comando enviado. O painel recarregará quando o roteador concluir a atualização.'), 4500)) return;
+					const errText = (e && e.message) ? _t(e.message) : _t('Falha ao iniciar atualização');
 					if (liveContainer) {
 						liveContainer.replaceChildren(E('div', { class: 'ex-update-live-box', style: 'border-color:rgba(239,68,68,0.4);' }, [
 							E('strong', { style: 'color:#ef4444;font-size:1.05rem;display:block;' }, [_t('Erro ao iniciar atualização')]),
-							E('p', { style: 'font-size:0.85rem;color:#fca5a5;margin:8px 0 16px 0;' }, [e.message]),
+							E('p', { style: 'font-size:0.85rem;color:#fca5a5;margin:8px 0 16px 0;' }, [errText]),
 							E('button', { class: 'btn cbi-button cbi-button-neutral', click: ui.hideModal }, [_t('Fechar')])
 						]));
 					} else {
-						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+						ui.addNotification(null, E('p', {}, [errText]), 'danger');
 					}
 				}, this));
 			}, this)
@@ -567,11 +610,10 @@ const systemMethods = {
 		info=info||{};
 		const update=this.capabilities.update||{}, manager=info.manager||update.manager||this.capabilities.package_manager||'opkg';
 		const ext=(manager==='apk')?'.apk':'.ipk';
-		const asset=info.asset || ((manager==='apk')
-			? (this.capabilities.actual_profile==='lite'?'luci-app-ark-router.apk':'luci-app-ark-router-full.apk')
-			: (this.capabilities.actual_profile==='full'?'luci-app-ark-router-full.ipk':'luci-app-ark-router.ipk'));
+		const prof = info.actual_profile || info.profile || this.capabilities.actual_profile || this.capabilities.profile || 'lite';
+		const asset = info.asset || ('luci-app-ark-router' + (prof === 'ap' ? '-ap' : (prof === 'full' ? '-full' : '')) + ext);
 		const repo=info.repo||update.repo||'Despensativo/ark-router';
-		const dlUrl=info.url || ('https://github.com/' + repo + '/raw/main/dist/sdk/' + asset);
+		const dlUrl=info.url || ('https://github.com/' + repo + '/releases/latest/download/' + asset);
 		const relUrl='https://github.com/' + repo + '/releases/latest';
 		const self=this;
 
@@ -612,18 +654,18 @@ const systemMethods = {
 						closeModal();
 						ui.addNotification(null,E('p',{},[_t('Instalação manual iniciada. O painel avisará quando terminar.')]));
 						return fs.exec('/usr/sbin/equipe-dashboard-control',['manual-update-start', targetPath]).then(function(r){
-							if(r.code)throw new Error(r.stderr||_t('Falha ao iniciar instalação manual'));
+							if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao iniciar instalação manual'));
 							self.pollSelfUpdate(0);
 						}).catch(function(e){
 							if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;
-							ui.addNotification(null,E('p',{},[e.message]),'danger');
+							ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');
 						});
 					}},[_t('Confirmar e Instalar')])
 				])
 			]);
 		}).catch(function(err){
 			if(err && err.message && err.message.includes('cancelled')) return;
-			ui.addNotification(null, E('p',{},[_t('Upload cancelado ou falhou: %s').replace('%s', err ? err.message : '')]), 'warning');
+			ui.addNotification(null, E('p',{},[_t('Upload cancelado ou falhou: %s').replace('%s', err && err.message ? _t(err.message) : '')]), 'warning');
 		});
 	},
 	selfUpdatePanel: function(){
@@ -650,7 +692,7 @@ const systemMethods = {
 				asuStatePill.textContent = desired ? _t('LIGADA (AVISOS ATIVOS)') : _t('DESLIGADA (RECOMENDADO)');
 				asuStatePill.className = 'ex-device-switch-state ' + (desired ? 'online' : 'standby');
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['asu-check-toggle', desired ? '1' : '0']).then(L.bind(function(r) {
-					if (r.code) throw new Error(r.stderr || _t('Falha ao alterar preferência'));
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar preferência'));
 					if (this.capabilities && this.capabilities.update) {
 						this.capabilities.update.asu_check = desired;
 					}
@@ -664,7 +706,7 @@ const systemMethods = {
 					input.disabled = false;
 					asuStatePill.textContent = (!desired) ? _t('LIGADA (AVISOS ATIVOS)') : _t('DESLIGADA (RECOMENDADO)');
 					asuStatePill.className = 'ex-device-switch-state ' + ((!desired) ? 'online' : 'standby');
-					ui.addNotification(null, E('p', {}, [err.message]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
 				}, this));
 			}, this)
 		});
@@ -737,7 +779,8 @@ const systemMethods = {
 			asuRow
 		]);
 	},
-	pollFeatureInstall: function(key,attempt){
+	pollFeatureInstall: function(key,attempt,errCount){
+		const self = this;
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['feature-install-status',key]).then(L.bind(function(r){
 			const state=String(r.stdout||'').trim();
 			if(state==='done'){
@@ -749,12 +792,21 @@ const systemMethods = {
 			if(state==='error'||attempt>150){
 				return this.loadFeatureInstallLog(key).then(function(log){
 					const lines=(log||'').split(/\r?\n/).map(function(line){return line.trim();}).filter(Boolean);
-					const detail=lines.length ? lines.slice(-4).join(' | ') : _t('A instalação não foi concluída.');
-					ui.addNotification(null,E('p',{},[detail]));
+					const detail=lines.length ? lines.slice(-4).map(function(line){return _t(line);}).join(' | ') : _t('A instalação não foi concluída.');
+					ui.addNotification(null,E('p',{},[detail]),'danger');
+				}).catch(function(){
+					ui.addNotification(null,E('p',{},[_t('A instalação não foi concluída.')]),'danger');
 				});
 			}
-			window.setTimeout(L.bind(this.pollFeatureInstall,this,key,attempt+1),2000);
-		},this));
+			window.setTimeout(L.bind(this.pollFeatureInstall,this,key,attempt+1,0),2000);
+		},this)).catch(function(err){
+			const nextErr = (errCount || 0) + 1;
+			if (nextErr < 8) {
+				window.setTimeout(L.bind(self.pollFeatureInstall, self, key, attempt + 1, nextErr), 2500);
+				return;
+			}
+			ui.addNotification(null, E('p', {}, [(err && err.message) ? _t(err.message) : _t('Conexão perdida ao acompanhar a instalação. Recarregue a página para verificar o status.')]), 'warning');
+		});
 	},
 	showPackageInstallProgressModal: function(opts){
 		opts = opts || {};
@@ -928,7 +980,7 @@ const systemMethods = {
 				if (btn) { btn.disabled = true; btn.textContent = _t('Iniciando…'); }
 				return fs.exec('/usr/sbin/equipe-dashboard-control',['feature-install-missing']).then(L.bind(function(r){
 					const state=String(r.stdout||'').trim();
-					if(r.code)throw new Error(r.stderr||_t('Falha ao iniciar instalação em lote'));
+					if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao iniciar instalação em lote'));
 					if(state==='installed'){
 						ui.hideModal();
 						ui.addNotification(null,E('p',{},[_t('Todos os recursos leves já estavam instalados.')]));
@@ -945,7 +997,7 @@ const systemMethods = {
 				},this)).catch(function(e){
 					if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = _t('Instalar tudo'); }
 					if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;
-					ui.addNotification(null,E('p',{},[e.message]),'danger');
+					ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');
 				});
 			},this)},[_t('Instalar tudo')])])
 		]);
@@ -953,6 +1005,10 @@ const systemMethods = {
 
 	installFeature: function(key){
 		const meta=FEATURE_META[key], feature=this.feature(key);
+		if(feature && feature.installable === false){
+			ui.addNotification(null, E('p', {}, [feature.reason ? _t(feature.reason) : _t('Este recurso não está disponível para instalação neste roteador.')]), 'warning');
+			return;
+		}
 		if(key==='speedtest' && feature.storage && feature.storage.recommended==='fast_manual'){
 			ui.showModal(_t('Medidor leve / Fast.com'),[
 				E('p',{},[_t('Este roteador tem pouca RAM livre para o medidor automático. Recomendação: usar Fast.com pelo navegador e informar o resultado manualmente no SQM.')]),
@@ -970,7 +1026,7 @@ const systemMethods = {
 				if (btn) { btn.disabled = true; btn.textContent = _t('Iniciando…'); }
 				return fs.exec('/usr/sbin/equipe-dashboard-control',['feature-install',key]).then(L.bind(function(r){
 					const state=String(r.stdout||'').trim();
-					if(r.code)throw new Error(r.stderr||_t('Falha ao iniciar a instalação'));
+					if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao iniciar a instalação'));
 					ui.hideModal();
 					if(state==='installed'){
 						ui.addNotification(null,E('p',{},[key==='speedtest'?_t('Medidor já estava pronto na memória.'):(key==='speedify'?_t('Speedify já estava disponível.'):(key==='usteer'?_t('Assistente usteer ativado com sucesso.'):_t('Esse recurso já estava disponível e foi ativado.')))]));
@@ -987,7 +1043,7 @@ const systemMethods = {
 				},this)).catch(function(e){
 					if (btn) { btn.removeAttribute('disabled'); btn.disabled = false; btn.textContent = _t('Confirmar instalação'); }
 					if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;
-					ui.addNotification(null,E('p',{},[e.message]),'danger');
+					ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');
 				});
 			},this)},[_t('Confirmar instalação')])])
 		]);
@@ -1003,12 +1059,12 @@ const systemMethods = {
 				' ',
 				E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
 					return fs.exec('/usr/sbin/equipe-dashboard-control',['theme',key]).then(function(r){
-						if(r.code)throw new Error(r.stderr||_t('Falha ao selecionar o tema'));
+						if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao selecionar o tema'));
 						ui.hideModal();
 						reloadSoon(_t('Tema %s ativado. Recarregando…').replace('%s', name),400,false,true);
 					}).catch(function(e){
 						if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;
-						ui.addNotification(null,E('p',{},[e.message]),'danger');
+						ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');
 					});
 				},this)},[_t('Usar tema')])
 			])
@@ -1017,13 +1073,13 @@ const systemMethods = {
 
 	requestReboot: function(){
 		ui.showModal(_t('Primeira confirmação'),[E('p',{},[_t('Deseja preparar o reinício do roteador? Nenhuma configuração será apagada.')]),E('p',{class:'alert-message warning'},[_t('A internet e o painel ficarão indisponíveis por alguns minutos.')]),E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Cancelar')]),' ',E('button',{class:'btn cbi-button cbi-button-positive','click':L.bind(function(){
-			return fs.exec('/usr/sbin/equipe-dashboard-control',['reboot-prepare']).then(L.bind(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao preparar o reinício'));const token=String(r.stdout||'').trim();if(!/^[0-9a-f]{8,64}$/.test(token))throw new Error(_t('Confirmação inválida recebida do roteador'));this.showRebootConfirmation(token);},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[e.message]),'danger');});
+			return fs.exec('/usr/sbin/equipe-dashboard-control',['reboot-prepare']).then(L.bind(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao preparar o reinício'));const token=String(r.stdout||'').trim();if(!/^[0-9a-f]{8,64}$/.test(token))throw new Error(_t('Confirmação inválida recebida do roteador'));this.showRebootConfirmation(token);},this)).catch(function(e){if(reloadAfterExpectedDisconnect(e,_t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'),4200))return;ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});
 		},this)},[_t('Continuar')])])]);
 	},
 	showRebootConfirmation: function(token){
 		const finalButton=E('button',{class:'btn cbi-button cbi-button-negative',disabled:true},[_t('Aguarde %s s').replace('%s', 2)]);
 		const started=Date.now(), timer=window.setInterval(function(){const left=Math.ceil((2000-(Date.now()-started))/1000);if(left>0){finalButton.textContent=_t('Aguarde %s s').replace('%s', left);return;}window.clearInterval(timer);finalButton.removeAttribute('disabled');finalButton.disabled=false;finalButton.textContent=_t('Reiniciar agora');},100);
-		finalButton.addEventListener('click',L.bind(function(){finalButton.disabled=true;finalButton.textContent=_t('Salvando dados e reiniciando…');return fs.exec('/usr/sbin/equipe-dashboard-control',['reboot-confirm',token]).then(function(r){if(r.code)throw new Error(r.stderr||_t('Falha ao reiniciar'));ui.hideModal();ui.addNotification(null,E('p',{},[_t('Protegendo unidades externas e reiniciando o roteador. A conexão será interrompida.')]));}).catch(function(e){finalButton.removeAttribute('disabled');finalButton.disabled=false;finalButton.textContent=_t('Reiniciar agora');ui.addNotification(null,E('p',{},[e.message]),'danger');});},this));
+		finalButton.addEventListener('click',L.bind(function(){finalButton.disabled=true;finalButton.textContent=_t('Salvando dados e reiniciando…');return fs.exec('/usr/sbin/equipe-dashboard-control',['reboot-confirm',token]).then(function(r){if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao reiniciar'));ui.hideModal();ui.addNotification(null,E('p',{},[_t('Protegendo unidades externas e reiniciando o roteador. A conexão será interrompida.')]));}).catch(function(e){finalButton.removeAttribute('disabled');finalButton.disabled=false;finalButton.textContent=_t('Reiniciar agora');ui.addNotification(null,E('p',{},[_t(e.message)]),'danger');});},this));
 		ui.showModal(_t('Confirmação final'),[
 			E('p',{class:'alert-message warning'},[_t('O roteador será reiniciado imediatamente. Aguarde a rede voltar antes de abrir o painel novamente.')]),
 			E('p',{class:'alert-message info',style:'margin-top:8px;font-size:0.9rem;'},[_t('Proteção de armazenamento ativa: o roteador pausará serviços em execução (servidores, downloads e compartilhamentos), descarregará dados da memória RAM e protegerá unidades externas contra corrupção antes de reiniciar.')]),
@@ -1204,11 +1260,11 @@ const systemMethods = {
 	setNatFullconeMode: function(modeVal) {
 		const self = this;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['nat-fullcone-set', String(modeVal)]).then(function(r) {
-			if (r.code) throw new Error(r.stderr || _t('Falha ao aplicar modo Full Cone'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao aplicar modo Full Cone'));
 			ui.addNotification(null, E('p', {}, [_t('Modo Full Cone atualizado com sucesso.')]));
 			return self.updateNatStatus();
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		});
 	},
 	runNatStunProbe: function() {
@@ -1223,7 +1279,7 @@ const systemMethods = {
 			if (!out) return;
 			if (!res.ok) {
 				out.style.color = '#fca5a5';
-				out.textContent = res.error || r.stderr || _t('Não foi possível concluir a sondagem STUN.');
+				out.textContent = (res.error || r.stderr) ? _t(res.error || r.stderr) : _t('Não foi possível concluir a sondagem STUN.');
 				return;
 			}
 			const mapDesc = res.mapping_behavior === 'EIM'
@@ -1238,7 +1294,7 @@ const systemMethods = {
 				.replace('%s', res.probe_method || 'stun');
 		}).catch(function(e) {
 			if (btn) { btn.disabled = false; btn.textContent = _t('🔍 Testar NAT ao Vivo (STUN)'); }
-			if (out) { out.style.color = '#fca5a5'; out.textContent = e.message || _t('Erro ao executar teste STUN.'); }
+			if (out) { out.style.color = '#fca5a5'; out.textContent = e.message ? _t(e.message) : _t('Erro ao executar teste STUN.'); }
 		});
 	},
 	upnpCard: function() {
@@ -1317,10 +1373,17 @@ const systemMethods = {
 		ipv6PinholesInput.checked = true;
 
 		[enableInput, secureInput, igdInput, natpmpInput, stunInput, igdv1Input, ipv6PinholesInput].forEach(function(inp) {
+			if (!isInstalled) inp.disabled = true;
 			inp.addEventListener('change', function() {
 				self.saveUpnpSettings(true);
 			});
 		});
+
+		const notInstalledNotice = E('div', {
+			id: 'ex-upnp-not-installed-banner',
+			class: 'alert-message warning',
+			style: 'display:' + (isInstalled ? 'none' : 'block') + '; margin-bottom: 12px; font-size: 12.5px;'
+		}, [_t('O serviço miniupnpd não está instalado neste roteador. Instale UPnP na Central de Recursos para habilitar.')]);
 
 		const cleanIntervalInput = E('input', {
 			id: 'ex-upnp-clean-interval',
@@ -1525,6 +1588,7 @@ const systemMethods = {
 						id: 'ex-upnp-restart-btn',
 						type: 'button',
 						class: 'btn cbi-button cbi-button-neutral',
+						disabled: !isInstalled ? '' : null,
 						style: 'min-height: 40px; font-weight: 700; border-radius: 8px; padding: 6px 14px;',
 						click: function() { self.restartUpnpDaemon(); }
 					}, [_t('🔄 Reiniciar miniupnpd')]),
@@ -1532,12 +1596,17 @@ const systemMethods = {
 						id: 'ex-upnp-save-btn',
 						type: 'button',
 						class: 'btn cbi-button cbi-button-positive',
+						disabled: !isInstalled ? '' : null,
 						style: 'min-height: 40px; font-weight: 700; border-radius: 8px; padding: 6px 16px;',
 						click: function() { self.saveUpnpSettings(false); }
 					}, [_t('💾 Salvar e Aplicar Ajustes UPnP')])
 				])
 			])
 		]);
+
+		[cleanIntervalInput, listenPortInput, stunHostInput, downMbpsInput, upMbpsInput].forEach(function(inp) {
+			if (!isInstalled) inp.disabled = true;
+		});
 
 		const leasesBadge = E('span', {
 			id: 'ex-upnp-leases-badge',
@@ -1591,6 +1660,7 @@ const systemMethods = {
 		const upnpBody = E('div', { class: 'ex-card-collapse-body' }, [
 			E('div', { class: 'ex-card-collapse-inner' }, [
 				summaryTextEl,
+				notInstalledNotice,
 				settingsGrid,
 				leasesSection
 			])
@@ -1619,8 +1689,9 @@ const systemMethods = {
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['upnp-status']).then(function(r) {
 			let st = {};
 			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-			const isEnabled = !!st.enabled;
-			const isRunning = !!st.running;
+			const isInstalled = (st.installed !== undefined) ? !!st.installed : true;
+			const isEnabled = isInstalled && !!st.enabled;
+			const isRunning = isInstalled && !!st.running;
 			const pid = st.pid || '';
 			const leases = Array.isArray(st.leases) ? st.leases : [];
 			const fwEng = st.fw_engine || 'fw4';
@@ -1628,8 +1699,15 @@ const systemMethods = {
 			const upnpFeat = (self.feature && self.feature('upnp')) || null;
 			if (upnpFeat) {
 				upnpFeat.active = isEnabled;
-				if (st.installed !== undefined) upnpFeat.installed = !!st.installed;
+				if (st.installed !== undefined) upnpFeat.installed = isInstalled;
 			}
+
+			const notInstBanner = document.getElementById('ex-upnp-not-installed-banner');
+			if (notInstBanner) notInstBanner.style.display = isInstalled ? 'none' : 'block';
+			['ex-upnp-enable-toggle', 'ex-upnp-secure-toggle', 'ex-upnp-igd-toggle', 'ex-upnp-natpmp-toggle', 'ex-upnp-stun-toggle', 'ex-upnp-igdv1-toggle', 'ex-upnp-ipv6-toggle', 'ex-upnp-clean-interval', 'ex-upnp-listen-port', 'ex-upnp-stun-host', 'ex-upnp-down-mbps', 'ex-upnp-up-mbps', 'ex-upnp-save-btn', 'ex-upnp-restart-btn', 'ex-upnp-clear-btn'].forEach(function(id) {
+				const ctrl = document.getElementById(id);
+				if (ctrl) ctrl.disabled = !isInstalled;
+			});
 
 			if (self._upnpAccordion) {
 				self._upnpAccordion.updateActiveState(isEnabled);
@@ -1638,11 +1716,13 @@ const systemMethods = {
 			const pill = document.getElementById('ex-upnp-pill');
 			if (pill) {
 				pill.className = 'ex-pill ' + (isEnabled ? 'online' : 'standby');
-				pill.textContent = isEnabled
-					? (pid
-						? (leases.length === 1 ? _t('ATIVO (PID %s) • %s PORTA') : _t('ATIVO (PID %s) • %s PORTAS')).replace('%s', pid).replace('%s', leases.length)
-						: (leases.length === 1 ? _t('ATIVO • %s PORTA') : _t('ATIVO • %s PORTAS')).replace('%s', leases.length))
-					: _t('MODO SEGURO (DESATIVADO)');
+				pill.textContent = !isInstalled
+					? _t('NÃO INSTALADO')
+					: (isEnabled
+						? (pid
+							? (leases.length === 1 ? _t('ATIVO (PID %s) • %s PORTA') : _t('ATIVO (PID %s) • %s PORTAS')).replace('%s', pid).replace('%s', leases.length)
+							: (leases.length === 1 ? _t('ATIVO • %s PORTA') : _t('ATIVO • %s PORTAS')).replace('%s', leases.length))
+						: _t('MODO SEGURO (DESATIVADO)'));
 			}
 
 			const navBadge = document.getElementById('ex-v2-nav-upnp-badge');
@@ -1778,6 +1858,11 @@ const systemMethods = {
 	},
 	saveUpnpSettings: function(silentToggle) {
 		const self = this;
+		const upnpFeat = (this.feature && this.feature('upnp')) || null;
+		if (upnpFeat && upnpFeat.installed === false) {
+			ui.addNotification(null, E('p', {}, [_t('O serviço miniupnpd não está instalado neste roteador. Instale UPnP na Central de Recursos para habilitar.')]), 'warning');
+			return Promise.resolve();
+		}
 		const enableToggle = document.getElementById('ex-upnp-enable-toggle');
 		const secureToggle = document.getElementById('ex-upnp-secure-toggle');
 		const igdToggle = document.getElementById('ex-upnp-igd-toggle');
@@ -1829,7 +1914,7 @@ const systemMethods = {
 				saveBtn.disabled = false;
 				saveBtn.textContent = _t('💾 Salvar e Aplicar Ajustes UPnP');
 			}
-			if (r.code) throw new Error(r.stderr || _t('Falha ao salvar ajustes do UPnP'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao salvar ajustes do UPnP'));
 			if (!silentToggle) {
 				ui.addNotification(null, E('p', {}, [_t('Ajustes do UPnP / NAT‑PMP salvos e aplicados com sucesso.')]));
 			}
@@ -1852,11 +1937,11 @@ const systemMethods = {
 	deleteUpnpLease: function(proto, extPort) {
 		const self = this;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['upnp-delete-lease', String(proto), String(extPort)]).then(function(r) {
-			if (r.code) throw new Error(r.stderr || _t('Falha ao revogar porta UPnP'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao revogar porta UPnP'));
 			ui.addNotification(null, E('p', {}, [_t('Porta %s %s revogada do firewall com sucesso.').replace('%s', proto).replace('%s', extPort)]));
 			return self.updateUpnpStatus();
 		}).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		});
 	},
 	clearUpnpLeases: function() {
@@ -1865,12 +1950,12 @@ const systemMethods = {
 		if (btn) btn.disabled = true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['upnp-clear-leases']).then(function(r) {
 			if (btn) btn.disabled = false;
-			if (r.code) throw new Error(r.stderr || _t('Falha ao limpar mapeamentos UPnP'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao limpar mapeamentos UPnP'));
 			ui.addNotification(null, E('p', {}, [_t('Todos os redirecionamentos dinâmicos UPnP foram limpos com sucesso.')]));
 			return self.updateUpnpStatus();
 		}).catch(function(e) {
 			if (btn) btn.disabled = false;
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		});
 	},
 	restartUpnpDaemon: function() {
@@ -1885,7 +1970,7 @@ const systemMethods = {
 				btn.disabled = false;
 				btn.textContent = _t('🔄 Reiniciar miniupnpd');
 			}
-			if (r.code) throw new Error(r.stderr || _t('Falha ao reiniciar miniupnpd'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao reiniciar miniupnpd'));
 			ui.addNotification(null, E('p', {}, [_t('Daemon miniupnpd reiniciado com sucesso.')]));
 			return self.updateUpnpStatus();
 		}).catch(function(e) {
@@ -1893,7 +1978,7 @@ const systemMethods = {
 				btn.disabled = false;
 				btn.textContent = _t('🔄 Reiniciar miniupnpd');
 			}
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		});
 	},
 	dmzCard: function() {
@@ -1918,13 +2003,14 @@ const systemMethods = {
 				chk.disabled = true;
 				fs.exec('/usr/sbin/equipe-dashboard-control', ['dmz-set', '0']).then(function(r) {
 					chk.disabled = false;
-					if (r.code) throw new Error(r.stderr || _t('Falha ao desativar DMZ'));
+					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao desativar DMZ'));
 					ui.addNotification(null, E('p', {}, [_t('DMZ desativada com sucesso.')]));
 					self.updateDmzStatus();
+					if (typeof self.updateNatStatus === 'function') self.updateNatStatus();
 				}).catch(function(e) {
 					chk.disabled = false;
 					chk.checked = true;
-					ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 				});
 			}
 		});
@@ -2041,11 +2127,12 @@ const systemMethods = {
 							title: _t('Desativar DMZ'),
 							click: function() {
 								fs.exec('/usr/sbin/equipe-dashboard-control', ['dmz-set', '0']).then(function(res) {
-									if (res.code) throw new Error(res.stderr || _t('Falha ao desativar DMZ'));
+									if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao desativar DMZ'));
 									ui.addNotification(null, E('p', {}, [_t('DMZ desativada.')]));
 									self.updateDmzStatus();
+									if (typeof self.updateNatStatus === 'function') self.updateNatStatus();
 								}).catch(function(err) {
-									ui.addNotification(null, E('p', {}, [err.message]), 'danger');
+									ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
 								});
 							}
 						}, [ _t('Desativar') ])
@@ -2236,6 +2323,14 @@ const systemMethods = {
 
 			ipInput.addEventListener('input', function() {
 				selectedIp = ipInput.value.trim();
+				const exact = knownDevices.find(function(d){ return d.ip && d.ip === selectedIp; });
+				if (exact) {
+					selectedMac = exact.mac || '';
+					selectedName = exact.name || '';
+				} else {
+					selectedMac = '';
+					selectedName = '';
+				}
 				deviceCardEls.forEach(function(item) {
 					const match = (selectedIp && item.ip && item.ip === selectedIp);
 					item.el.classList.toggle('is-active', !!match);
@@ -2279,14 +2374,15 @@ const systemMethods = {
 					btn.disabled = true;
 					btn.textContent = _t('Desativando…');
 					fs.exec('/usr/sbin/equipe-dashboard-control', ['dmz-set', '0']).then(function(res) {
-						if (res.code) throw new Error(res.stderr || _t('Falha ao desativar DMZ'));
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao desativar DMZ'));
 						closeModal();
 						ui.addNotification(null, E('p', {}, [_t('DMZ desativada com sucesso.')]));
 						self.updateDmzStatus();
+						if (typeof self.updateNatStatus === 'function') self.updateNatStatus();
 					}).catch(function(err) {
 						btn.disabled = false;
 						btn.textContent = _t('Desativar DMZ');
-						ui.addNotification(null, E('p', {}, [err.message]), 'danger');
+						ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
 					});
 				}
 			}, [_t('Desativar DMZ')]) : '';
@@ -2305,18 +2401,19 @@ const systemMethods = {
 					btn.textContent = _t('Aplicando DMZ…');
 
 					const matched = knownDevices.find(function(d){ return d.ip === finalIp; });
-					const finalMac = (matched && matched.mac) ? matched.mac : selectedMac;
-					const finalName = (matched && matched.name) ? matched.name : selectedName;
+					const finalMac = matched ? (matched.mac || '') : ((finalIp && st && finalIp === st.dest_ip) ? selectedMac : '');
+					const finalName = matched ? (matched.name || '') : ((finalIp && st && finalIp === st.dest_ip) ? selectedName : '');
 
 					fs.exec('/usr/sbin/equipe-dashboard-control', ['dmz-set', '1', finalIp, finalMac, finalName]).then(function(res) {
-						if (res.code) throw new Error(res.stderr || _t('Falha ao salvar DMZ'));
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao salvar DMZ'));
 						closeModal();
 						ui.addNotification(null, E('p', {}, [_t('DMZ ativada com sucesso para %s!').replace('%s', finalName || finalIp)]));
 						self.updateDmzStatus();
+						if (typeof self.updateNatStatus === 'function') self.updateNatStatus();
 					}).catch(function(err) {
 						btn.disabled = false;
 						btn.textContent = _t('Salvar e Ativar DMZ');
-						ui.addNotification(null, E('p', {}, [err.message]), 'danger');
+						ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
 					});
 				}
 			}, [_t('Salvar e Ativar DMZ')]);
@@ -2336,7 +2433,7 @@ const systemMethods = {
 			ui.showModal(_t('Zona Desmilitarizada (DMZ) • Host Gamer'), modalBody);
 		}).catch(function(e) {
 			ui.hideModal();
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		});
 	},
 
@@ -2366,7 +2463,7 @@ const systemMethods = {
 				style: 'padding:14px 16px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:10px;display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;'
 			}, [
 				E('div', {}, [
-					E('strong', { style: 'display:block;font-size:0.95rem;color:#fff;' }, [s.name]),
+					E('strong', { style: 'display:block;font-size:0.95rem;color:#fff;' }, [_t(s.name)]),
 					E('small', { style: 'color:var(--ark-text-muted, #94a3b8);' }, [_t('Tipo: %s • %s').replace('%s', s.type || _t('genérico')).replace('%s', statusText) + limitText])
 				]),
 				E('div', { style: 'text-align:right;' }, [
@@ -2459,8 +2556,45 @@ const systemMethods = {
 				])
 			]);
 
-			apIpDhcpRadio.addEventListener('change', function() { staticFieldsBox.style.display = 'none'; });
-			apIpStaticRadio.addEventListener('change', function() { staticFieldsBox.style.display = 'grid'; });
+			const computeSafeRescueIp = function(proto, ipVal, gwVal) {
+				const ipv4Re = /^(\d{1,3}\.){3}\d{1,3}$/;
+				const subOf = function(v) { return (v && ipv4Re.test(v)) ? v.split('.').slice(0, 3).join('.') : ''; };
+				const collides = function(cand) {
+					const cSub = subOf(cand);
+					const ipSub = subOf(ipVal), gwSub = subOf(gwVal), curSub = subOf(diag.current_gw || '');
+					if (ipVal && (cand === ipVal || (ipSub && cSub === ipSub))) return true;
+					if (gwVal && (cand === gwVal || (gwSub && cSub === gwSub))) return true;
+					if (proto === 'dhcp') {
+						if (curSub && cSub === curSub) return true;
+						if (cSub === '192.168.1' || cSub === '192.168.0') return true;
+					}
+					return false;
+				};
+				const initial = diag.rescue_ip || diag.lan_ip || '192.168.12.1';
+				if (!collides(initial)) return { ip: initial, adjusted: false };
+				const fallbacks = ['192.168.12.1', '192.168.13.1', '192.168.254.1', '192.168.254.254'];
+				for (let i = 0; i < fallbacks.length; i++) {
+					if (!collides(fallbacks[i])) return { ip: fallbacks[i], adjusted: true };
+				}
+				return { ip: '192.168.254.254', adjusted: true };
+			};
+
+			const rescueInfoText = E('span', { id: 'ark-rescue-ip-text' }, []);
+			const updateRescuePreview = function() {
+				const proto = apIpStaticRadio.checked ? 'static' : 'dhcp';
+				const ipVal = apIpStaticRadio.checked ? String(staticIpInput.value || '').trim() : '';
+				const gwVal = apIpStaticRadio.checked ? String(staticGwInput.value || '').trim() : '';
+				const res = computeSafeRescueIp(proto, ipVal, gwVal);
+				rescueInfoText.textContent = res.adjusted
+					? _t('Para evitar colisão de IP com a rede do Mestre, o IP de Resgate será ajustado automaticamente para %s no switch. Se desconectar do mestre e plugar o PC direto nele com IP manual nessa faixa, sempre conseguirá abrir este painel!').replace('%s', res.ip)
+					: _t('Mesmo operando na rede do Mestre, o ARK Router manterá o IP de Resgate fixo (%s) ativo no switch. Se você desconectar do mestre e plugar o PC direto nele com IP manual, sempre conseguirá abrir este painel!').replace('%s', res.ip);
+			};
+
+			apIpDhcpRadio.addEventListener('change', function() { staticFieldsBox.style.display = 'none'; updateRescuePreview(); });
+			apIpStaticRadio.addEventListener('change', function() { staticFieldsBox.style.display = 'grid'; updateRescuePreview(); });
+			staticIpInput.addEventListener('input', updateRescuePreview);
+			staticGwInput.addEventListener('input', updateRescuePreview);
+			updateRescuePreview();
 
 			const hubWifiBox = E('div', {
 				id: 'ark-hub-wifi-box',
@@ -2523,7 +2657,7 @@ const systemMethods = {
 				E('div', { class: 'alert-message info', style: 'margin-top: 12px; margin-bottom: 0; font-size: 12px; line-height: 1.5;' }, [
 					E('div', {}, [
 						E('strong', { style: 'display:block; margin-bottom:4px;' }, [_t('🛡️ Salvaguarda Anti-Lockout (IP de Resgate Permanente):')]),
-						_t('Mesmo operando na rede do Mestre, o ARK Router manterá o IP de Resgate fixo (%s) ativo no switch. Se você desconectar do mestre e plugar o PC direto nele com IP manual, sempre conseguirá abrir este painel!').replace('%s', diag.rescue_ip || '192.168.12.1')
+						rescueInfoText
 					])
 				])
 			]);
@@ -2683,6 +2817,7 @@ const systemMethods = {
 							}
 
 							const cmdArgs = ['system-network-mode-set', selectedMode];
+							let effRescueIp = diag.rescue_ip || diag.lan_ip || '192.168.12.1';
 							if (selectedMode === 'ap' || selectedMode === 'hub') {
 								if (apIpStaticRadio.checked) {
 									const ip = String(staticIpInput.value || '').trim();
@@ -2693,8 +2828,14 @@ const systemMethods = {
 										ui.addNotification(null, E('p', {}, [_t('Informe um endereço IP válido para o modo estático.')]), 'danger');
 										return;
 									}
+									if (gw && ip === gw) {
+										ui.addNotification(null, E('p', {}, [_t('O IP deste aparelho não pode ser igual ao Gateway do Roteador Mestre (%s).').replace('%s', gw)]), 'danger');
+										return;
+									}
+									effRescueIp = computeSafeRescueIp('static', ip, gw).ip;
 									cmdArgs.push('static', ip, mask, gw, dns);
 								} else {
+									effRescueIp = computeSafeRescueIp('dhcp', '', '').ip;
 									cmdArgs.push('dhcp');
 								}
 								if (selectedMode === 'hub') {
@@ -2703,12 +2844,12 @@ const systemMethods = {
 							}
 
 							const loadingMsg = selectedMode === 'hub'
-								? _t('Ativando Modo HUB (Switch Gigabit L2 Otimizado). IP de resgate: %s').replace('%s', diag.rescue_ip || diag.lan_ip || '192.168.12.1')
+								? _t('Ativando Modo HUB (Switch Gigabit L2 Otimizado). IP de resgate: %s').replace('%s', effRescueIp)
 								: (selectedMode === 'ap'
-									? _t('Convertendo para Ponto de Acesso e Switch. O roteador reiniciará a rede. IP de resgate: %s').replace('%s', diag.rescue_ip || diag.lan_ip || '192.168.12.1')
+									? _t('Convertendo para Ponto de Acesso e Switch. O roteador reiniciará a rede. IP de resgate: %s').replace('%s', effRescueIp)
 									: _t('Restaurando Modo Roteador Principal. O servidor DHCP e a porta WAN padrão foram reativados…'));
 
-							this.showNetworkModeConfirmation(selectedMode, cmdArgs, diag, loadingMsg);
+							this.showNetworkModeConfirmation(selectedMode, cmdArgs, Object.assign({}, diag, { rescue_ip: effRescueIp }), loadingMsg);
 						}, this)
 					}, [_t('Continuar para Confirmação')])
 				])
@@ -2716,7 +2857,7 @@ const systemMethods = {
 
 			ui.showModal(_t('Modo de Operação de Rede'), modalBody);
 		}, this)).catch(function(e) {
-			ui.addNotification(null, E('p', {}, [_t('Falha ao carregar modos de rede: %s').replace('%s', e.message)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Falha ao carregar modos de rede: %s').replace('%s', _t(e.message))]), 'danger');
 		});
 	},
 	showNetworkModeConfirmation: function(selectedMode, cmdArgs, diag, loadingMsg) {
@@ -2809,10 +2950,13 @@ const systemMethods = {
 			const finalCmdArgs = isBridge ? cmdArgs : ['system-network-mode-set', 'router', dhcpRestoreChoice];
 			fs.exec('/usr/sbin/equipe-dashboard-control', finalCmdArgs)
 			.then(function(r) {
+				if (r && r.code !== 0) {
+					throw new Error((r.stderr && r.stderr.trim()) || (r.stdout && r.stdout.trim()) ? _t((r.stderr && r.stderr.trim()) || (r.stdout && r.stdout.trim())) : _t('Falha ao alterar o modo de operação de rede.'));
+				}
 				reloadSoon(loadingMsg, 1500, false, true);
 			}).catch(function(e) {
 				if (reloadAfterExpectedDisconnect(e, loadingMsg, 4500)) return;
-				ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+				ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 			});
 		}, this), true);
 
@@ -2872,7 +3016,7 @@ const systemMethods = {
 		const fwDesc = (hwInfo.firewall && hwInfo.firewall.desc) ? _t(hwInfo.firewall.desc) : (fwEngine === 'fw4' ? _t('Moderno (nftables puro)') : _t('Legado (iptables)'));
 		const sysRows = [
 			infoItem(_t('Modelo do Equipamento'), hwInfo.model || this.board.model || 'ARK Router'),
-			infoItem(_t('Perfil ARK Router'), profileName === 'FULL' ? _t('FULL (Alto Desempenho)') : _t('LITE (Compacto)'), _t('ATIVO')),
+			infoItem(_t('Perfil ARK Router'), profileName === 'AP' ? _t('Modo Ponto de Acesso (AP)') : (profileName === 'FULL' ? _t('FULL (Alto Desempenho)') : _t('LITE (Compacto)')), _t('ATIVO')),
 			infoItem(_t('Motor de Firewall'), fwDesc, fwEngine.toUpperCase()),
 			infoItem(_t('Placa / Target'), (hwInfo.board || this.board.board_name || '') + ' (' + (hwInfo.target || '') + ')'),
 			infoItem(_t('Sistema Operacional'), hwInfo.release || 'OpenWrt'),
@@ -2881,9 +3025,9 @@ const systemMethods = {
 
 		const cpuRows = [
 			infoItem(_t('Processador'), cpu.model || 'ARM Cortex / MIPS'),
-			infoItem(_t('Frequência de Clock'), cpu.freq_str || _t('Padrão'), (cpu.freq_mhz > 0 && cpu.freq_str !== (cpu.freq_mhz + ' MHz') ? (cpu.freq_mhz + ' MHz') : null)),
+			infoItem(_t('Frequência de Clock'), cpu.freq_str ? _t(cpu.freq_str) : _t('Padrão'), (cpu.freq_mhz > 0 && cpu.freq_str !== (cpu.freq_mhz + ' MHz') ? (cpu.freq_mhz + ' MHz') : null)),
 			infoItem(_t('Núcleos Físicos'), (Number(cpu.cores) === 1 ? _t('%s Núcleo') : _t('%s Núcleos')).replace('%s', cpu.cores || 1)),
-			infoItem(_t('Arquitetura'), cpu.arch_desc || cpu.arch || '64-bit'),
+			infoItem(_t('Arquitetura'), cpu.arch_desc ? _t(cpu.arch_desc) : (cpu.arch || '64-bit')),
 			infoItem(_t('Uso Instantâneo'), (cpu.usage_pct != null ? cpu.usage_pct : 0) + '%'),
 			infoItem(_t('Carga Média (Load)'), (this.currentData && this.currentData.system && this.currentData.system.load && this.currentData.system.load.length >= 3) ? ((this.currentData.system.load[0]/65535).toFixed(2) + ' • ' + (this.currentData.system.load[1]/65535).toFixed(2) + ' • ' + (this.currentData.system.load[2]/65535).toFixed(2)) : '—')
 		];
@@ -2906,7 +3050,7 @@ const systemMethods = {
 			const warn = Number(s.warn_c) || 75;
 			const crit = Number(s.crit_c) || 90;
 			const badge = temp >= crit ? _t('CRÍTICO') : (temp >= warn ? _t('ELEVADO') : _t('NORMAL'));
-			return infoItem(s.name, temp + ' °C', badge);
+			return infoItem(_t(s.name), temp + ' °C', badge);
 		}) : [ infoItem(_t('Sensores Térmicos'), _t('Nenhum sensor físico integrado neste modelo')) ];
 
 		const portNames = Object.keys(ports);
@@ -2982,10 +3126,10 @@ const systemMethods = {
 						ui.hideModal();
 						self.triggerImmediateRefresh(_t('Hardware calibrado com sucesso!'), 'info', false);
 					} else {
-						throw new Error(r.stderr || _t('Falha na calibração de hardware'));
+						throw new Error(r.stderr ? _t(r.stderr) : _t('Falha na calibração de hardware'));
 					}
 				}).catch(function(e) {
-					ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+					ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 				}).finally(function() {
 					btn.disabled = false;
 					btn.textContent = _t('⚡ Otimizar Automaticamente por Hardware');
@@ -3317,7 +3461,7 @@ const systemMethods = {
 			])
 		]);
 
-		const isSat = isSatelliteOrAp(this.currentData || this.capabilities);
+		const isSat = isSatelliteOrAp(this.currentData || this.capabilities) || (typeof isHubMode === 'function' && isHubMode(this.currentData || this.capabilities));
 		const bulkKeys=['sqm','mwan3','nlbwmon','upnp'].filter(L.bind(function(key){const f=this.feature(key)||{};return !f.installed&&f.installable&&!(isSat&&(key==='sqm'||key==='mwan3'||key==='speedify'||key==='upnp'||key==='adblock'||key==='nlbwmon'));},this));
 		const bulkPanel=E('section',{class:'ex-cleanup-entry'},[E('div',{},[E('strong',{},[_t('Instalação rápida')]),E('small',{class:'ex-muted'},[bulkKeys.length?_t('Instala todos os recursos leves faltantes: %s').replace('%s', bulkKeys.map(function(k){return (FEATURE_META[k]&&_t(FEATURE_META[k].name))||k;}).join(', ')):_t('Todos os recursos leves compatíveis já estão instalados ou indisponíveis neste roteador.')])]),E('button',{class:'ex-mini-button','click':L.bind(this.installMissingFeatures,this,bulkKeys),disabled:!bulkKeys.length ? '' : null},[_t('Instalar tudo')])]);
 		const ipv6Panel=E('section',{class:'ex-cleanup-entry'},[
@@ -3400,15 +3544,15 @@ const systemMethods = {
 
 		ui.showModal(_t('RECURSOS E COMPATIBILIDADE'),[
 			devModePanel,
-			wanOptPanel,
+			isSat ? '' : wanOptPanel,
 			doctorPanel,
 			E('div',{class:'ex-brand-row'},[E('label',{},[_t('Nome do painel')]),brandName,E('button',{class:'ex-mini-button','click':L.bind(function(){this.setDashboardTitle(brandName.value);},this)},[_t('Salvar nome')])]),
 			E('div',{class:'ex-language-row'},[E('label',{},[_t('Idioma do painel')]),language,E('button',{class:'ex-mini-button','click':L.bind(function(){this.setDashboardLanguage(language.value);},this)},[_t('Salvar idioma')])]),
 			this.selfUpdatePanel(),
 			bulkPanel,
-			ipv6Panel,
+			isSat ? '' : ipv6Panel,
 			ntpPanel,
-			starlinkModalPanel,
+			isSat ? '' : starlinkModalPanel,
 			E('section', { class: 'ex-appearance-panel' }, [
 				E('div', { class: 'ex-appearance-heading' }, [
 					E('div', {}, [
@@ -3484,7 +3628,7 @@ const systemMethods = {
 		if (inputEl) inputEl.disabled = true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['feature-dev-mode', desired ? '1' : '0']).then(L.bind(function(r) {
 			if (inputEl) inputEl.disabled = false;
-			if (r.code) throw new Error(r.stderr || _t('Falha ao alternar Modo DEV'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alternar Modo DEV'));
 			if (!this.capabilities) this.capabilities = {};
 			this.capabilities.dev_mode = desired;
 			try {
@@ -3512,7 +3656,7 @@ const systemMethods = {
 				inputEl.disabled = false;
 				inputEl.checked = !desired;
 			}
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		});
 	},
 	toggleShowUninstalledMenus: function(inputEl) {
@@ -3520,7 +3664,7 @@ const systemMethods = {
 		if (inputEl) inputEl.disabled = true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['feature-menu-policy', desired ? '1' : '0']).then(L.bind(function(r) {
 			if (inputEl) inputEl.disabled = false;
-			if (r.code) throw new Error(r.stderr || _t('Falha ao salvar política de menus'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao salvar política de menus'));
 			if (!this.capabilities) this.capabilities = {};
 			this.capabilities.show_uninstalled_menus = desired;
 			try {
@@ -3544,7 +3688,7 @@ const systemMethods = {
 				inputEl.disabled = false;
 				inputEl.checked = !desired;
 			}
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		});
 	},
 	confirmFeatureChange: function(key, expected, message, reopenCenter) {
@@ -3592,12 +3736,12 @@ const systemMethods = {
 		if (pending[key]) return Promise.resolve(false);
 		pending[key] = true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(L.bind(function(r) {
-			if (r.code) throw new Error(r.stderr || _t('Falha ao alterar recurso'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar recurso'));
 			if (reopenCenter) ui.hideModal();
 			return this.confirmFeatureChange(key, expected, message, reopenCenter);
 		}, this)).catch(function(e) {
 			if (reloadAfterExpectedDisconnect(e, null, 3500)) return false;
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 			return false;
 		}).then(function(result) {
 			delete pending[key];
@@ -3710,10 +3854,10 @@ const systemMethods = {
 						E('span', { class: 'ex-muted' }, [_t('Fuso do seu Aparelho:') + ' ']),
 						E('strong', { style: 'color: #a78bfa;' }, [ browserTz + ' (' + browserDateStr + ')' ])
 					]),
-					E('div', {}, [
+					((isSatelliteOrAp(self.currentData || self.capabilities) || (typeof isHubMode === 'function' && isHubMode(self.currentData || self.capabilities))) ? '' : E('div', {}, [
 						E('span', { class: 'ex-muted' }, [_t('Interceptação UDP 123:') + ' ']),
 						E('strong', { style: 'color: ' + (st.intercept_active ? '#10b981' : '#f59e0b') }, [ st.intercept_active ? _t('Ativa (1ms de resposta p/ IoT)') : _t('Desativada') ])
-					]),
+					])),
 					E('div', {}, [
 						E('span', { class: 'ex-muted' }, [_t('Fake RTC Clock Preserver:') + ' ']),
 						E('strong', { style: 'color: ' + (st.clock_preserver_active ? '#10b981' : '#94a3b8') }, [ st.clock_preserver_active ? _t('Ativo (timestamp salvo)') : _t('Aguardando primeiro boot') ])
@@ -3729,13 +3873,13 @@ const systemMethods = {
 					const desired = el.checked ? '1' : '0';
 					el.disabled = true;
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-intercept-toggle', desired]).then(function(res) {
-						if (res.code) throw new Error(res.stderr || _t('Falha ao alterar interceptação NTP'));
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alterar interceptação NTP'));
 						ui.addNotification(null, E('p', {}, [desired === '1' ? _t('Interceptação NTP UDP 123 ativada.') : _t('Interceptação NTP desativada.')]));
 						self.showNtpModal();
 					}).catch(function(e) {
 						el.disabled = false;
 						el.checked = (desired !== '1');
-						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+						ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 					});
 				}
 			});
@@ -3784,13 +3928,13 @@ const systemMethods = {
 					b.textContent = _t('Sincronizando…');
 					const nowEpoch = Math.floor(Date.now() / 1000);
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-sync-browser', String(nowEpoch), browserTz, String(browserOffsetMin)]).then(function(res) {
-						if (res.code) throw new Error(res.stderr || _t('Falha ao sincronizar relógio'));
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao sincronizar relógio'));
 						ui.addNotification(null, E('p', {}, [_t('Relógio do roteador e fuso horário (%s) sincronizados com sucesso.').replace('%s', browserTz)]));
 						self.showNtpModal();
 					}).catch(function(err) {
 						b.disabled = false;
 						b.textContent = _t('⏱️ Sincronizar com Navegador Agora');
-						ui.addNotification(null, E('p', {}, [err.message]), 'danger');
+						ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
 					});
 				}
 			}, [_t('⏱️ Sincronizar Fuso & Relógio com este Navegador')]);
@@ -3803,20 +3947,21 @@ const systemMethods = {
 					b.disabled = true;
 					b.textContent = _t('Aplicando…');
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-configure-smart']).then(function(res) {
-						if (res.code) throw new Error(res.stderr || _t('Falha ao reconfigurar pool'));
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao reconfigurar pool'));
 						ui.addNotification(null, E('p', {}, [_t('Pool resiliente (NTP.br + Cloudflare + Google) e Interceptação aplicados.')]));
 						self.showNtpModal();
 					}).catch(function(err) {
 						b.disabled = false;
 						b.textContent = _t('⚡ Aplicar Pool Resiliente Padrão');
-						ui.addNotification(null, E('p', {}, [err.message]), 'danger');
+						ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
 					});
 				}
 			}, [_t('⚡ Aplicar Pool Resiliente Padrão')]);
 
+			const isBridgeNtp = isSatelliteOrAp(self.currentData || self.capabilities) || (typeof isHubMode === 'function' && isHubMode(self.currentData || self.capabilities));
 			ui.showModal(_t('⏰ Sincronização Inteligente de Horário & NTP'), [
 				statusBox,
-				interceptCard,
+				isBridgeNtp ? '' : interceptCard,
 				serversCard,
 				E('div', { class: 'right', style: 'display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap;' }, [
 					resetPoolBtn,
@@ -3826,7 +3971,7 @@ const systemMethods = {
 			]);
 		}).catch(function(e) {
 			ui.showModal(_t('⏰ Sincronização de Horário'), [
-				E('p', { class: 'alert-message warning' }, [ e.message ]),
+				E('p', { class: 'alert-message warning' }, [ _t(e.message) ]),
 				E('div', { class: 'right' }, [ E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')]) ])
 			]);
 		});

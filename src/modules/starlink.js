@@ -23,10 +23,11 @@ const starlinkMethods = {
 					ipParts = address.split('.').map(Number),
 					cgnatIp = ipParts.length === 4 && ipParts[0] === 100 && ipParts[1] >= 64 && ipParts[1] <= 127,
 					starlinkGateway = String(gateway) === '100.64.0.1',
+					starlinkRouterMode = String(gateway) === '192.168.1.1',
 					starlinkDns = Array.isArray(dns) && dns.some(function(server){ return /^198\.54\.100\./.test(String(server)); }),
 					device = String(i.l3_device || i.device || ''),
 					confirmed = starlinkDns || (cgnatIp && starlinkGateway);
-				return { name: name, label: name.toUpperCase(), address: address, gateway: gateway, dns: dns, device: device, likely: confirmed, strong: confirmed };
+				return { name: name, label: name.toUpperCase(), address: address, gateway: gateway, dns: dns, device: device, likely: confirmed || starlinkRouterMode, strong: confirmed };
 			});
 		let starlinkWans = wanCandidates.filter(function(w){
 			if (w.likely) return true;
@@ -61,10 +62,29 @@ const starlinkMethods = {
 					style: 'border-color: rgba(56, 189, 248, 0.45); color: #38bdf8;',
 					click: L.bind(function(){
 						fs.exec('/usr/sbin/equipe-dashboard-control', ['starlink-active-wan-set', w.name]).then(L.bind(function(r){
-							if (r.code) throw new Error(r.stderr || _t('Falha ao ativar rota'));
-							this.triggerImmediateRefresh(_t('Rota 192.168.100.1 e App Starlink apontados para %s!').replace('%s', w.label), 'info');
+							if (r && r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao ativar rota'));
+							try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
+							if (this.capabilities && this.capabilities.features) {
+								this.capabilities.features.starlink_public = Object.assign({}, this.capabilities.features.starlink_public || {}, { active_wan: w.name });
+							}
+							if (typeof window !== 'undefined' && window._arkCapabilities && window._arkCapabilities.features) {
+								window._arkCapabilities.features.starlink_public = Object.assign({}, window._arkCapabilities.features.starlink_public || {}, { active_wan: w.name });
+							}
+							const oldPanel = document.getElementById('ex-starlink-global-panel');
+							if (oldPanel && oldPanel.parentNode) {
+								const wasOpen = !!oldPanel.open;
+								const freshPanel = this.starlinkCard({ features: this.capabilities && this.capabilities.features, detectionData: this.currentData || detectionData });
+								if (freshPanel) {
+									freshPanel.open = wasOpen;
+									oldPanel.parentNode.replaceChild(freshPanel, oldPanel);
+								}
+							}
+							ui.addNotification(null, E('p', {}, [_t('Rota 192.168.100.1 e App Starlink apontados para %s!').replace('%s', w.label)]), 'info');
+							if (typeof this.triggerImmediateRefresh === 'function') {
+								this.triggerImmediateRefresh(null, 'info');
+							}
 						}, this)).catch(function(e){
-							ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+							ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 						});
 					}, this)
 				}, [_t('🎯 Definir como Antena Ativa')]));
@@ -86,7 +106,13 @@ const starlinkMethods = {
 			]);
 			return panel;
 		}, this));
-		const starlinkAlwaysShow = !!(this.capabilities.features && (this.capabilities.features.starlink_always_show === 1 || this.capabilities.features.starlink_always_show === true || this.capabilities.features.starlink_always_show === '1')) || (localStorage.getItem('ark_starlink_always_show') === '1');
+		const uciAlwaysShow = (this.capabilities && this.capabilities.features && this.capabilities.features.starlink_always_show !== undefined)
+			? (this.capabilities.features.starlink_always_show === 1 || this.capabilities.features.starlink_always_show === true || this.capabilities.features.starlink_always_show === '1')
+			: null;
+		const starlinkAlwaysShow = (uciAlwaysShow !== null) ? uciAlwaysShow : (typeof localStorage !== 'undefined' && localStorage.getItem('ark_starlink_always_show') === '1');
+		if (uciAlwaysShow !== null) {
+			try { localStorage.setItem('ark_starlink_always_show', uciAlwaysShow ? '1' : '0'); } catch(e) {}
+		}
 		const showStarlinkPanel = starlinkDetected || starlinkAlwaysShow;
 		const luci = !!(f && f.luci);
 		const starlinkPanel = E('details', { id: 'ex-starlink-global-panel', class: 'ex-starlink-panel ' + (starlinkProblem ? 'problem' : (starlinkDetected ? 'detected' : 'idle')), style: showStarlinkPanel ? '' : 'display:none;' }, [
@@ -124,7 +150,8 @@ const starlinkMethods = {
 	toggleStarlinkPublic: function(input){
 		const desired=!!input.checked;input.disabled=true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control',['starlink-public-toggle',desired?'1':'0']).then(L.bind(function(r){
-			if(r.code)throw new Error(r.stderr||_t('Falha ao alterar o acesso sem login'));
+			if(r.code)throw new Error(r.stderr?_t(r.stderr):_t('Falha ao alterar o acesso sem login'));
+			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 			const feature=(this.capabilities.features&&this.capabilities.features.starlink_public)||{};
 			feature.enabled=desired;
 			if(this.capabilities.features)this.capabilities.features.starlink_public=feature;
@@ -137,8 +164,12 @@ const starlinkMethods = {
 	toggleStarlinkAlwaysShow: function(input){
 		const desired = !!input.checked; input.disabled = true;
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['starlink-always-show-toggle', desired ? '1' : '0']).then(L.bind(function(r){
-			if (r.code) throw new Error(r.stderr || _t('Falha ao alterar visibilidade do painel Starlink'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar visibilidade do painel Starlink'));
+			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 			if (this.capabilities.features) this.capabilities.features.starlink_always_show = desired;
+			if (typeof window !== 'undefined' && window._arkCapabilities && window._arkCapabilities.features) {
+				window._arkCapabilities.features.starlink_always_show = desired;
+			}
 			try { localStorage.setItem('ark_starlink_always_show', desired ? '1' : '0'); } catch(e){}
 			const panel = document.getElementById('ex-starlink-global-panel');
 			if (panel) {
@@ -168,7 +199,7 @@ const starlinkMethods = {
 			ui.addNotification(null, E('p', {}, [desired ? _t('Painel Starlink fixado como visível no Visão Geral.') : _t('Painel Starlink voltará a ser exibido apenas quando uma antena física for detectada.')]), 'info');
 		}, this)).catch(function(e){
 			input.checked = !desired;
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		}).finally(function(){ input.disabled = false; });
 	},
 	saveStarlinkTelemetrySettings: function(params, btn){
@@ -178,12 +209,14 @@ const starlinkMethods = {
 			args.push(k + '=' + params[k]);
 		});
 		return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(L.bind(function(r){
-			if (r.code) throw new Error(r.stderr || _t('Falha ao salvar configurações'));
+			if (r && r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao salvar configurações'));
+			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 			const isTelActive = (params.enabled === '1' || params.enabled === 1 || params.enabled === true);
 			const isEmailActive = (params.email_enabled === '1' || params.email_enabled === 1 || params.email_enabled === true);
 			const isAttachCsv = (params.attach_csv === '1' || params.attach_csv === 1 || params.attach_csv === true);
 			const isPurgeBoot = (params.purge_boot_email === '1' || params.purge_boot_email === 1 || params.purge_boot_email === true);
 			const isAlwaysShow = (params.always_show === '1' || params.always_show === 1 || params.always_show === true);
+			// SL-01: Nunca armazenar segredos (resend_api_key / smtp_pass) em memoria global / window._arkCapabilities
 			const normalized = Object.assign({}, params, {
 				enabled: isTelActive,
 				email_enabled: isEmailActive,
@@ -192,21 +225,35 @@ const starlinkMethods = {
 				always_show: isAlwaysShow,
 				email_interval: (params.email_interval !== undefined && params.email_interval !== null && params.email_interval !== '') ? String(params.email_interval) : '24'
 			});
+			if (params.resend_api_key !== undefined) {
+				normalized.resend_api_key_configured = (params.resend_api_key !== '' && params.resend_api_key !== '__CLEAR__');
+			}
+			if (params.smtp_pass !== undefined) {
+				normalized.smtp_pass_configured = (params.smtp_pass !== '' && params.smtp_pass !== '__CLEAR__');
+			}
+			delete normalized.resend_api_key;
+			delete normalized.smtp_pass;
 
 			if (this.capabilities && this.capabilities.features) {
 				this.capabilities.features.starlink_telemetry = Object.assign(this.capabilities.features.starlink_telemetry || {}, normalized);
+				delete this.capabilities.features.starlink_telemetry.resend_api_key;
+				delete this.capabilities.features.starlink_telemetry.smtp_pass;
 				this.capabilities.features.starlink_always_show = isAlwaysShow;
 			}
 			if (typeof window !== 'undefined' && window._arkCapabilities && window._arkCapabilities.features) {
 				window._arkCapabilities.features.starlink_telemetry = Object.assign(window._arkCapabilities.features.starlink_telemetry || {}, normalized);
+				delete window._arkCapabilities.features.starlink_telemetry.resend_api_key;
+				delete window._arkCapabilities.features.starlink_telemetry.smtp_pass;
 				window._arkCapabilities.features.starlink_always_show = isAlwaysShow;
 			}
 			if (btn) {
 				ui.addNotification(null, E('p', {}, [_t('Configurações de telemetria e e-mail salvas com sucesso!')]), 'info');
 			}
 			this.updateStarlinkTelemetryStatusBadge();
+			return true;
 		}, this)).catch(function(e){
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
+			return false;
 		}).finally(function(){
 			if (btn) { btn.disabled = false; btn.textContent = _t('💾 Salvar Configurações'); }
 		});
@@ -214,26 +261,34 @@ const starlinkMethods = {
 	triggerStarlinkTestEmail: function(btn){
 		if (btn) { btn.disabled = true; btn.textContent = _t('✉️ Disparando e-mail de teste…'); }
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['starlink-telemetry-send-test']).then(L.bind(function(r){
+			if (r && r.code) {
+				let errRes = {};
+				try { errRes = JSON.parse(r.stdout || '{}'); } catch(e){}
+				const rawErr = (errRes.message || r.stderr || r.stdout || '').trim(); throw new Error(rawErr ? _t(rawErr) : _t('Falha ao iniciar envio de e-mail de teste.'));
+			}
 			let res = {};
-			try { res = JSON.parse(r.stdout || '{}'); } catch(e){}
+			try { res = JSON.parse((r && r.stdout) || '{}'); } catch(e){}
 			// Se já respondeu finalizado (modo síncrono/erro imediato)
 			if (res.success !== undefined) {
 				if (res.success) {
-					ui.addNotification(null, E('p', {}, [res.message || _t('Relatório executivo enviado com sucesso por e-mail!')]), 'info');
+					ui.addNotification(null, E('p', {}, [res.message ? _t(res.message) : _t('Relatório executivo enviado com sucesso por e-mail!')]), 'info');
 				} else {
-					ui.addNotification(null, E('p', {}, [res.message || res.output || _t('Falha ao enviar e-mail. Verifique a chave Resend API e conexão.')]), 'danger');
+					ui.addNotification(null, E('p', {}, [res.message ? _t(res.message) : (res.output ? _t(res.output) : _t('Falha ao enviar e-mail. Verifique a chave Resend API e conexão.'))]), 'danger');
 				}
 				if (btn) { btn.disabled = false; btn.textContent = _t('✉️ Disparar E-mail de Teste Agora'); }
 				return;
 			}
-			// Processo disparado em segundo plano: efetua polling reativo
-			this.pollStarlinkTestEmail(btn, 0);
+			if (!res.started) {
+				throw new Error(res.message ? _t(res.message) : _t('Resposta inesperada ao iniciar envio de e-mail de teste.'));
+			}
+			// Processo disparado em segundo plano: efetua polling reativo correlacionado por run_id
+			this.pollStarlinkTestEmail(btn, 0, res.run_id || '');
 		}, this)).catch(L.bind(function(e){
-			ui.addNotification(null, E('p', {}, [_t('Erro ao disparar e-mail: %s').replace('%s', e.message)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Erro ao disparar e-mail: %s').replace('%s', _t(e.message))]), 'danger');
 			if (btn) { btn.disabled = false; btn.textContent = _t('✉️ Disparar E-mail de Teste Agora'); }
 		}, this));
 	},
-	pollStarlinkTestEmail: function(btn, attempt){
+	pollStarlinkTestEmail: function(btn, attempt, runId){
 		if (attempt > 30) { // 30 * 1.5s = 45s máx de espera
 			ui.addNotification(null, E('p', {}, [_t('O envio está demorando mais do que o esperado e continua rodando em segundo plano no roteador. Verifique o log do sistema (logread -t starlink-mailer).')]), 'warning');
 			if (btn) { btn.disabled = false; btn.textContent = _t('✉️ Disparar E-mail de Teste Agora'); }
@@ -246,29 +301,33 @@ const starlinkMethods = {
 		window.setTimeout(L.bind(function(){
 			fs.exec('/usr/sbin/equipe-dashboard-control', ['starlink-telemetry-test-status']).then(L.bind(function(r){
 				let st = {};
-				try { st = JSON.parse(r.stdout || '{}'); } catch(e){}
+				try { st = JSON.parse((r && r.stdout) || '{}'); } catch(e){}
+				if (runId && st.run_id && st.run_id !== runId) {
+					this.pollStarlinkTestEmail(btn, attempt + 1, runId);
+					return;
+				}
 				if (st.status === 'done') {
 					if (st.success) {
-						ui.addNotification(null, E('p', {}, [st.message || _t('Relatório executivo enviado com sucesso por e-mail!')]), 'info');
+						ui.addNotification(null, E('p', {}, [st.message ? _t(st.message) : _t('Relatório executivo enviado com sucesso por e-mail!')]), 'info');
 					} else {
-						ui.addNotification(null, E('p', {}, [(st.message || _t('Falha ao enviar e-mail')) + (st.output ? ': ' + st.output : '')]), 'danger');
+						ui.addNotification(null, E('p', {}, [(st.message ? _t(st.message) : _t('Falha ao enviar e-mail')) + (st.output ? ': ' + _t(st.output) : '')]), 'danger');
 					}
 					if (btn) { btn.disabled = false; btn.textContent = _t('✉️ Disparar E-mail de Teste Agora'); }
 					return;
 				}
-				this.pollStarlinkTestEmail(btn, attempt + 1);
+				this.pollStarlinkTestEmail(btn, attempt + 1, runId);
 			}, this)).catch(L.bind(function(){
-				this.pollStarlinkTestEmail(btn, attempt + 1);
+				this.pollStarlinkTestEmail(btn, attempt + 1, runId);
 			}, this));
 		}, this), 1500);
 	},
 	flushStarlinkTelemetryRam: function(btn){
 		if (btn) { btn.disabled = true; btn.textContent = _t('Compactando…'); }
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['starlink-telemetry-flush']).then(function(r){
-			if (r.code) throw new Error(r.stderr || _t('Falha ao descarregar RAM'));
+			if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao descarregar RAM'));
 			ui.addNotification(null, E('p', {}, [_t('Amostras em RAM sincronizadas e compactadas na Flash com sucesso!')]), 'info');
 		}).catch(function(e){
-			ui.addNotification(null, E('p', {}, [e.message]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
 		}).finally(function(){
 			if (btn) { btn.disabled = false; btn.textContent = _t('⚡ Sincronizar RAM para Flash'); }
 		});
@@ -299,7 +358,10 @@ const starlinkMethods = {
 	},
 	renderStarlinkTelemetrySection: function(){
 		const telData = (this.capabilities.features && this.capabilities.features.starlink_telemetry) || {};
-		const telAlwaysShow = !!(this.capabilities.features && this.capabilities.features.starlink_always_show);
+		const uciTelAlwaysShow = (this.capabilities && this.capabilities.features && this.capabilities.features.starlink_always_show !== undefined)
+			? (this.capabilities.features.starlink_always_show === 1 || this.capabilities.features.starlink_always_show === true || this.capabilities.features.starlink_always_show === '1')
+			: null;
+		const telAlwaysShow = (uciTelAlwaysShow !== null) ? uciTelAlwaysShow : (typeof localStorage !== 'undefined' && localStorage.getItem('ark_starlink_always_show') === '1');
 		const telEnabled = !!telData.enabled;
 		const sampleMode = telData.sample_mode || 'auto';
 		const maxHistoryHours = String(telData.max_history_hours || 25);
@@ -625,13 +687,43 @@ const starlinkMethods = {
 			return params;
 		};
 
+		const clearSecretInputsOnSuccess = function(params) {
+			if (params.resend_api_key) {
+				apiKeyInput.value = '';
+				apiKeyInput.type = 'password';
+				toggleApiKeyBtn.textContent = _t('Ver');
+				apiKeyInput.placeholder = _t('Chave salva (deixe vazio para manter)');
+			}
+			if (params.smtp_pass) {
+				smtpPassInput.value = '';
+				smtpPassInput.type = 'password';
+				toggleSmtpPassBtn.textContent = _t('Ver');
+				smtpPassInput.placeholder = _t('Senha salva (deixe vazio para manter)');
+			}
+		};
+
 		emailEnabledInput.addEventListener('change', L.bind(function() {
 			const isEmailActive = emailEnabledInput.checked;
+			emailEnabledInput.disabled = true;
 			emailFieldsContainer.style.display = isEmailActive ? 'grid' : 'none';
 			emailSwitchState.textContent = isEmailActive ? _t('ATIVO') : _t('DESLIGADO');
 			emailSwitchState.className = 'ex-https-switch-state ' + (isEmailActive ? 'online' : 'standby');
 			emailPanel.classList.toggle('is-enabled', isEmailActive);
-			this.saveStarlinkTelemetrySettings(collectParams());
+			const params = collectParams();
+			this.saveStarlinkTelemetrySettings(params).then(function(ok) {
+				if (ok === true) {
+					clearSecretInputsOnSuccess(params);
+				} else {
+					const prev = !isEmailActive;
+					emailEnabledInput.checked = prev;
+					emailFieldsContainer.style.display = prev ? 'grid' : 'none';
+					emailSwitchState.textContent = prev ? _t('ATIVO') : _t('DESLIGADO');
+					emailSwitchState.className = 'ex-https-switch-state ' + (prev ? 'online' : 'standby');
+					emailPanel.classList.toggle('is-enabled', prev);
+				}
+			}).finally(function() {
+				emailEnabledInput.disabled = false;
+			});
 		}, this));
 
 		providerSelect.addEventListener('change', function() {
@@ -650,7 +742,10 @@ const starlinkMethods = {
 		}, [_t('💾 Salvar Configurações')]);
 
 		saveBtn.addEventListener('click', L.bind(function() {
-			this.saveStarlinkTelemetrySettings(collectParams(), saveBtn);
+			const params = collectParams();
+			this.saveStarlinkTelemetrySettings(params, saveBtn).then(function(ok) {
+				if (ok === true) clearSecretInputsOnSuccess(params);
+			});
 		}, this));
 
 		const saveBtnTop = E('button', {
@@ -660,7 +755,10 @@ const starlinkMethods = {
 		}, [_t('💾 Salvar Configurações')]);
 
 		saveBtnTop.addEventListener('click', L.bind(function() {
-			this.saveStarlinkTelemetrySettings(collectParams(), saveBtnTop);
+			const params = collectParams();
+			this.saveStarlinkTelemetrySettings(params, saveBtnTop).then(function(ok) {
+				if (ok === true) clearSecretInputsOnSuccess(params);
+			});
 		}, this));
 
 		const testEmailBtn = E('button', {
@@ -717,26 +815,45 @@ const starlinkMethods = {
 			])
 		]);
 
-		// Master Toggle behavior: expands/collapses details, and auto-saves enabled state immediately
-		telEnabledInput.addEventListener('change', L.bind(function() {
-			const active = telEnabledInput.checked;
+		// Master Toggle behavior: expands/collapses details, uses dedicated toggle endpoint and rolls back on error
+		const applyMasterUi = function(active, pending) {
 			masterSwitchState.textContent = active ? _t('ATIVO') : _t('DESLIGADO');
 			masterSwitchState.className = 'ex-https-switch-state ' + (active ? 'online' : 'standby');
 			masterToggleCard.classList.toggle('is-enabled', active);
 			const title = masterToggleCard.querySelector('strong');
 			if (title) title.style.color = active ? '#38bdf8' : 'inherit';
-
-			if (active) {
-				detailsContainer.style.display = 'grid';
-				statusBadge.textContent = _t('ATIVANDO…');
+			detailsContainer.style.display = active ? 'grid' : 'none';
+			if (pending) {
+				statusBadge.textContent = active ? _t('ATIVANDO…') : _t('DESATIVANDO…');
 				statusBadge.className = 'ex-pill standby';
 			} else {
-				detailsContainer.style.display = 'none';
-				statusBadge.textContent = _t('DESATIVANDO…');
-				statusBadge.className = 'ex-pill standby';
+				statusBadge.textContent = active ? _t('ATIVO') : _t('DESLIGADO');
+				statusBadge.className = 'ex-pill ' + (active ? 'online' : 'offline');
 			}
-			const params = collectParams();
-			this.saveStarlinkTelemetrySettings(params);
+		};
+
+		telEnabledInput.addEventListener('change', L.bind(function() {
+			const active = telEnabledInput.checked;
+			telEnabledInput.disabled = true;
+			applyMasterUi(active, true);
+			fs.exec('/usr/sbin/equipe-dashboard-control', ['starlink-telemetry-toggle', active ? '1' : '0']).then(L.bind(function(r) {
+				if (r && r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar coleta de telemetria'));
+				try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
+				if (this.capabilities && this.capabilities.features) {
+					this.capabilities.features.starlink_telemetry = Object.assign(this.capabilities.features.starlink_telemetry || {}, { enabled: active });
+				}
+				if (typeof window !== 'undefined' && window._arkCapabilities && window._arkCapabilities.features) {
+					window._arkCapabilities.features.starlink_telemetry = Object.assign(window._arkCapabilities.features.starlink_telemetry || {}, { enabled: active });
+				}
+				this.updateStarlinkTelemetryStatusBadge();
+			}, this)).catch(function(e) {
+				const prev = !active;
+				telEnabledInput.checked = prev;
+				applyMasterUi(prev, false);
+				ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
+			}).finally(function() {
+				telEnabledInput.disabled = false;
+			});
 		}, this));
 
 		window.setTimeout(L.bind(this.updateStarlinkTelemetryStatusBadge, this), 100);
@@ -771,10 +888,14 @@ const starlinkMethods = {
 	readStarlinkTelemetry: function(wanName){
 		wanName=String(wanName||this.starlinkTelemetryWan||'wan');const wanId=portDomId(wanName),box=document.getElementById('ex-starlink-telemetry-'+wanId);
 		if(box && !this.starlinkTelemetryActive)box.textContent=_t('Consultando a antena…');
-		/* cgi-exec avoids the rpcd command timeout on routers where the dish query briefly waits for 192.168.100.1. */
-		return fs.exec_direct('/usr/sbin/equipe-dashboard-control',['starlink-telemetry',wanName],'json',false,true).then(L.bind(function(r){
-			if(r.code)throw new Error(r.stderr||_t('A antena não respondeu'));
-			let d={};try{if(r&&r.stdout)d=JSON.parse(r.stdout);else d=(r&&r.telemetry)||r||{};}catch(e){throw new Error(_t('Resposta de telemetria inválida'));}
+		return fs.exec('/usr/sbin/equipe-dashboard-control',['starlink-telemetry',wanName]).then(L.bind(function(r){
+			if(!r || typeof r !== 'object')throw new Error(_t('A antena não respondeu'));
+			if(r.code)throw new Error((r.stderr||'').trim()?_t((r.stderr||'').trim()):_t('A antena não respondeu'));
+			let d={};try{if(r.stdout)d=JSON.parse(r.stdout);else d=(r.telemetry)||r||{};}catch(e){throw new Error(_t('Resposta de telemetria inválida'));}
+			if(!d || typeof d !== 'object' || (d.state === undefined && d.bore_azimuth_deg === undefined && d.elevation_deg === undefined)){
+				throw new Error(_t('Telemetria Starlink incompleta ou antena inacessível'));
+			}
+			this._starlinkLiveErrors = 0;
 			const azTolerance=10, elTolerance=8, pct=(Number(d.fraction_obstructed||0)*100).toFixed(1), down=(Number(d.downlink_bps||0)/1000000).toFixed(1), up=(Number(d.uplink_bps||0)/1000000).toFixed(1), azValue=Number(d.bore_azimuth_deg||0), azTargetValue=Number(d.desired_azimuth_deg||0), elValue=Number(d.elevation_deg||0), elTargetValue=Number(d.desired_elevation_deg||0), az=(((azValue%360)+360)%360).toFixed(1), azTarget=(((azTargetValue%360)+360)%360).toFixed(1), el=elValue.toFixed(1), elTarget=elTargetValue.toFixed(1), tilt=Number(d.tilt_angle_deg||0).toFixed(1), attitude=String(d.attitude||'—').replace(/_/g,' '), azDiff=Math.abs(((azValue-azTargetValue+540)%360)-180), elDiff=Math.abs(elValue-elTargetValue), alignmentHint=(azDiff<=azTolerance&&elDiff<=elTolerance)?_t('ALINHADA • dentro da margem'):_t('AJUSTE RECOMENDADO');
 			if(box)box.innerHTML=arkEscapeHtml(_t('Obstrução'))+' <strong>'+arkEscapeHtml(pct)+'%</strong>  •  '+arkEscapeHtml(_t('Latência'))+' <strong>'+arkEscapeHtml(Number(d.latency_ms||0).toFixed(0))+' ms</strong>  •  ↓ '+arkEscapeHtml(down)+' Mbps  •  ↑ '+arkEscapeHtml(up)+' Mbps  •  GPS '+arkEscapeHtml(Number(d.gps_sats||0))+' '+arkEscapeHtml(_t('satélites'))+'  •  '+arkEscapeHtml(_t('Atitude'))+' <strong>'+arkEscapeHtml(attitude)+'</strong>  •  <strong>'+arkEscapeHtml(alignmentHint)+'</strong>  •  '+arkEscapeHtml(_t('Azimute'))+' '+arkEscapeHtml(az)+'° ('+arkEscapeHtml(_t('alvo'))+' '+arkEscapeHtml(azTarget)+'°)  •  '+arkEscapeHtml(_t('Elevação'))+' '+arkEscapeHtml(el)+'° ('+arkEscapeHtml(_t('alvo'))+' '+arkEscapeHtml(elTarget)+'°)  •  '+arkEscapeHtml(_t('Inclinação'))+' '+arkEscapeHtml(tilt)+'°  •  Firmware '+arkEscapeHtml(d.software||'—');
 			const orientation=document.getElementById('ex-starlink-orientation-'+wanId);
@@ -783,13 +904,25 @@ const starlinkMethods = {
 				const sector=function(cx,cy,r,centerDeg,spanDeg){const rad=Math.PI/180,start=(centerDeg-spanDeg/2)*rad,end=(centerDeg+spanDeg/2)*rad,x1=cx+r*Math.cos(start),y1=cy+r*Math.sin(start),x2=cx+r*Math.cos(end),y2=cy+r*Math.sin(end);return 'M'+cx+','+cy+' L'+x1.toFixed(2)+','+y1.toFixed(2)+' A'+r+','+r+' 0 '+(spanDeg>180?1:0)+' 1 '+x2.toFixed(2)+','+y2.toFixed(2)+' Z';};
 				let rotationDots='',tiltDots='';for(let i=0;i<72;i++){const pos=i%18;if(pos!==0&&pos!==1&&pos!==17){const a=(i*5-90)*Math.PI/180;rotationDots+='<circle cx="'+(100+78*Math.cos(a)).toFixed(2)+'" cy="'+(100+78*Math.sin(a)).toFixed(2)+'" r="1.4"/>';}}for(let i=0;i<=18;i++){const a=i*5*Math.PI/180;tiltDots+='<circle cx="'+(34+132*Math.cos(a)).toFixed(2)+'" cy="'+(166-132*Math.sin(a)).toFixed(2)+'" r="1.4"/>';}
 				const direction=horizontalOk?_t('Dentro da faixa — não gire'):(turn>0?_t('Gire a base para a DIREITA'):_t('Gire a base para a ESQUERDA')), vertical=verticalOk?_t('Dentro da faixa — não incline'):(elValue>elTargetValue?_t('ABAIXE a borda da frente'):_t('LEVANTE a borda da frente')), finish=allOk?_t('Tudo certo: alinhamento dentro da margem aceita pelo aplicativo'):_t('Ajuste somente o mostrador vermelho e consulte novamente');
-				const azRangeTxt = _t('Atual %s° • faixa aceita %s° a %s°').replace('%s', az).replace('%s', (target-azTolerance).toFixed(0)).replace('%s', (target+azTolerance).toFixed(0));
+				const azRangeTxt = _t('Atual %s° • faixa aceita %s° a %s°').replace('%s', az).replace('%s', norm(target-azTolerance).toFixed(0)).replace('%s', norm(target+azTolerance).toFixed(0));
 				const elRangeTxt = _t('Atual %s° • faixa aceita %s° a %s°').replace('%s', el).replace('%s', Math.max(0,elTargetValue-elTolerance).toFixed(0)).replace('%s', Math.min(90,elTargetValue+elTolerance).toFixed(0));
 				orientation.innerHTML='<div class="ex-alignment-head"><strong>'+arkEscapeHtml(alignmentHint)+'</strong><small>'+arkEscapeHtml(_t('Faixa sombreada = posição aceita • agulha laranja = posição atual'))+'</small></div><div class="ex-alignment-dials"><section class="ex-alignment-dial '+(horizontalOk?'ok':'bad')+'"><div class="ex-dial-head"><b>'+arkEscapeHtml(_t('1. ROTAÇÃO HORIZONTAL'))+'</b><span>'+arkEscapeHtml(horizontalOk?_t('ALINHADA'):_t('AJUSTAR'))+'</span></div><svg viewBox="0 0 200 200" role="img" aria-label="'+arkEscapeHtml(_t('Mostrador de rotação horizontal'))+'">'+rotationDots+'<path class="ex-dial-wedge" d="'+sector(100,100,77,target-90,azTolerance*2)+'"/><text x="100" y="16">N</text><text x="184" y="104">'+arkEscapeHtml(_t('L'))+'</text><text x="100" y="193">S</text><text x="16" y="104">'+arkEscapeHtml(_t('O'))+'</text><g class="ex-dial-pointer" transform="rotate('+current+' 100 100)"><rect x="83" y="77" width="34" height="46" rx="3"/><line x1="100" y1="100" x2="100" y2="24"/></g><circle class="ex-dial-pivot" cx="100" cy="100" r="5"/></svg><em>'+arkEscapeHtml(direction)+(horizontalOk?'':' • ~'+turnDeg+'°')+'</em><small>'+arkEscapeHtml(azRangeTxt)+'</small></section><section class="ex-alignment-dial '+(verticalOk?'ok':'bad')+'"><div class="ex-dial-head"><b>'+arkEscapeHtml(_t('2. INCLINAÇÃO VERTICAL'))+'</b><span>'+arkEscapeHtml(verticalOk?_t('ALINHADA'):_t('AJUSTAR'))+'</span></div><svg viewBox="0 0 200 200" role="img" aria-label="'+arkEscapeHtml(_t('Vista lateral da inclinação da antena'))+'">'+tiltDots+'<path class="ex-dial-wedge" d="'+sector(34,166,130,-elTargetValue,elTolerance*2)+'"/><text x="28" y="190">'+arkEscapeHtml(_t('HORIZONTE 0°'))+'</text><text x="157" y="32">'+arkEscapeHtml(_t('CÉU 90°'))+'</text><line class="ex-dial-ground" x1="8" y1="183" x2="82" y2="183"/><line class="ex-dial-mast" x1="34" y1="183" x2="34" y2="166"/><g class="ex-dial-pointer" transform="rotate('+(-elValue)+' 34 166)"><line x1="34" y1="166" x2="166" y2="166"/></g><g class="ex-dial-dish" transform="rotate('+(90-elValue)+' 34 166)"><rect x="0" y="159" width="68" height="14" rx="4"/></g><circle class="ex-dial-pivot" cx="34" cy="166" r="5"/></svg><em>'+arkEscapeHtml(vertical)+(verticalOk?'':' • ~'+verticalDeg+'°')+'</em><small>'+arkEscapeHtml(_t('A placa branca inclina; a agulha laranja mostra para onde ela aponta'))+'</small><small>'+arkEscapeHtml(elRangeTxt)+'</small></section></div><small class="ex-align-finish">3. '+arkEscapeHtml(finish)+'</small>';
-				const dropRate=Number(d.drop_rate),obstructionNow=String(d.currently_obstructed||'').toLowerCase()==='true',uptime=Number(d.uptime||0),obDur=Number(d.avg_obstruction_dur),snr=String(d.snr_above_noise||'').toLowerCase()==='true',eth=Number(d.eth_speed_mbps),alerts=['al_heating','al_motors','al_psu_throttle','al_throttle','al_slow_eth','al_unexpected_location'].filter(function(k){return String(d[k]||'').toLowerCase()==='true';});
-				if(box){const old=box.querySelector('.ex-starlink-diagnostics');if(old)old.remove();const fmtUp=uptime?Math.floor(uptime/3600)+' h '+Math.floor((uptime%3600)/60)+' min':'—',fmtDur=Number.isFinite(obDur)&&obDur?obDur.toFixed(1)+' s':'—',fmtDrop=Number.isFinite(dropRate)?dropRate.toFixed(2)+'%':'—';box.insertAdjacentHTML('beforeend','<div class="ex-starlink-diagnostics"><strong>'+arkEscapeHtml(_t('Diagnóstico'))+'</strong><span>'+arkEscapeHtml(_t('Perda'))+' <b>'+fmtDrop+'</b></span><span>'+arkEscapeHtml(_t('Obstruída agora'))+' <b>'+arkEscapeHtml(obstructionNow?_t('sim'):_t('não'))+'</b></span><span>'+arkEscapeHtml(_t('Tempo obstrução'))+' <b>'+fmtDur+'</b></span><span>Uptime <b>'+fmtUp+'</b></span><span>SNR <b>'+arkEscapeHtml(snr?_t('normal'):_t('baixo/não informado'))+'</b></span><span>Ethernet <b>'+(eth?eth+' Mbps':'—')+'</b></span><span>'+arkEscapeHtml(_t('Alertas'))+' <b>'+arkEscapeHtml(alerts.length?alerts.join(', '):_t('nenhum'))+'</b></span></div>');}
+				const dropRate=(d.drop_rate!==undefined&&d.drop_rate!==null&&d.drop_rate!=='')?Number(d.drop_rate):NaN,obstructionNow=String(d.currently_obstructed||'').toLowerCase()==='true',uptime=Number(d.uptime||0),obDur=Number(d.avg_obstruction_dur),snr=String(d.snr_above_noise||'').toLowerCase()==='true',eth=Number(d.eth_speed_mbps),alerts=['al_heating','al_motors','al_psu_throttle','al_throttle','al_slow_eth','al_unexpected_location'].filter(function(k){return String(d[k]||'').toLowerCase()==='true';});
+				if(box){const old=box.querySelector('.ex-starlink-diagnostics');if(old)old.remove();const fmtUp=uptime?Math.floor(uptime/3600)+' h '+Math.floor((uptime%3600)/60)+' min':'—',fmtDur=Number.isFinite(obDur)&&obDur?obDur.toFixed(1)+' s':'—',fmtDrop=Number.isFinite(dropRate)?dropRate.toFixed(2)+'%':'—';box.insertAdjacentHTML('beforeend','<div class="ex-starlink-diagnostics"><strong>'+arkEscapeHtml(_t('Diagnóstico'))+'</strong><span>'+arkEscapeHtml(_t('Perda'))+' <b>'+fmtDrop+'</b></span><span>'+arkEscapeHtml(_t('Obstruída agora'))+' <b>'+arkEscapeHtml(obstructionNow?_t('sim'):_t('não'))+'</b></span><span>'+arkEscapeHtml(_t('Tempo obstrução'))+' <b>'+fmtDur+'</b></span><span>Uptime <b>'+fmtUp+'</b></span><span>SNR <b>'+arkEscapeHtml(snr?_t('normal'):_t('baixo/não informado'))+'</b></span><span>Ethernet <b>'+(eth>0?eth+' Mbps':'—')+'</b></span><span>'+arkEscapeHtml(_t('Alertas'))+' <b>'+arkEscapeHtml(alerts.length?alerts.join(', '):_t('nenhum'))+'</b></span></div>');}
 			}
 			this.starlinkResults[wanName]={aligned:azDiff<=azTolerance&&elDiff<=elTolerance,at:Date.now(),obstruction:pct};const statusPill=document.getElementById('ex-starlink-result-'+wanId);if(statusPill){statusPill.className='ex-pill '+(this.starlinkResults[wanName].aligned?'online':'offline');statusPill.textContent=this.starlinkResults[wanName].aligned?_t('ALINHADA'):_t('AJUSTAR');}if(this.starlinkTelemetryActive&&this.starlinkTelemetryWan===wanName)this.starlinkTelemetryTimer=window.setTimeout(L.bind(this.readStarlinkTelemetry,this,wanName),1000);
-		},this)).catch(function(e){if(box)box.textContent=_t('Telemetria indisponível: %s').replace('%s', e.message);ui.addNotification(null,E('p',{},[e.message]),'danger');});
+		},this)).catch(L.bind(function(e){
+			const msg=(e&&e.message)?e.message:String(e||_t('Falha ao consultar antena'));
+			if(box)box.textContent=_t('Telemetria indisponível: %s').replace('%s', msg);
+			if(this.starlinkTelemetryActive&&this.starlinkTelemetryWan===wanName){
+				this._starlinkLiveErrors=(this._starlinkLiveErrors||0)+1;
+				if(this._starlinkLiveErrors<3){
+					this.starlinkTelemetryTimer=window.setTimeout(L.bind(this.readStarlinkTelemetry,this,wanName),2500);
+					return;
+				}
+				this.stopStarlinkAlignment();
+			}
+			ui.addNotification(null,E('p',{},[msg]),'danger');
+		},this));
 	}
 };

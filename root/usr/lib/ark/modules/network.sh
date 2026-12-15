@@ -20,7 +20,7 @@ _ARK_NETWORK_SH_LOADED=1
 _ark_check_lan_lockout() {
 	local iface="$1" old_phys="$2" new_phys="$3" wan1_was_disabled="$4"
 	local wifi_active=0 rem_lan=0 br_ports p v1_sec v1_ports p_num new_p old_p
-	uci -q show wireless 2>/dev/null | grep -q "\.disabled='0'" && wifi_active=1
+	ark_net_has_active_wifi_ssid && wifi_active=1
 	[ "$wifi_active" = "1" ] && return 0
 
 	if is_swconfig; then
@@ -81,13 +81,72 @@ _ark_pppoe_profiles_json() {
 	printf ']}\n'
 }
 
+_ark_sqm_set_ptm_opt() {
+	local sqm_sec="$1" want_ptm="$2" key cur out tok has=0
+	for key in eqdisc_opts iqdisc_opts; do
+		cur="$(uci -q get "sqm.${sqm_sec}.${key}" 2>/dev/null || true)"
+		out=""
+		has=0
+		for tok in $cur; do
+			if [ "$tok" = "ptm" ]; then
+				[ "$want_ptm" = "1" ] && { has=1; out="${out:+$out }ptm"; }
+				continue
+			fi
+			out="${out:+$out }$tok"
+		done
+		if [ "$want_ptm" = "1" ] && [ "$has" = "0" ]; then
+			out="${out:+$out }ptm"
+		fi
+		if [ -n "$out" ]; then
+			uci -q set "sqm.${sqm_sec}.${key}=$out"
+		fi
+	done
+}
+
+_ark_apply_sqm_framing_to_section() {
+	local s="$1" ll="$2" ov="$3" mpu="$4" kw="${5:-none}"
+	case "$ll" in
+		none)
+			uci -q set "sqm.$s.linklayer=none"
+			uci -q delete "sqm.$s.linklayer_advanced"
+			uci -q delete "sqm.$s.overhead"
+			uci -q delete "sqm.$s.tcMPU"
+			uci -q delete "sqm.$s.mpu"
+			_ark_sqm_set_ptm_opt "$s" 0
+			;;
+		atm)
+			uci -q set "sqm.$s.linklayer=atm"
+			uci -q set "sqm.$s.overhead=${ov:-44}"
+			uci -q delete "sqm.$s.tcMPU"
+			uci -q delete "sqm.$s.mpu"
+			_ark_sqm_set_ptm_opt "$s" 0
+			;;
+		*)
+			uci -q set "sqm.$s.linklayer=ethernet"
+			uci -q set "sqm.$s.linklayer_advanced=1"
+			uci -q set "sqm.$s.overhead=${ov:-18}"
+			uci -q set "sqm.$s.tcMTU=2047"
+			uci -q set "sqm.$s.tcTSIZE=512"
+			uci -q set "sqm.$s.tcMPU=${mpu:-64}"
+			uci -q set "sqm.$s.mpu=${mpu:-64}"
+			uci -q set "sqm.$s.linklayer_adaptation_mechanism=default"
+			if [ "$kw" = "ptm" ]; then
+				_ark_sqm_set_ptm_opt "$s" 1
+			else
+				_ark_sqm_set_ptm_opt "$s" 0
+			fi
+			;;
+	esac
+}
+
 apply_wan_proto() {
 	local iface proto username password ipaddr netmask gateway dns macaddr server
-	local host_uniq ac service host_uniq_set ac_set service_set
-	local cur_dev_mtu wan_phys_dev wan_base_phys ipv6_mode_cfg cur_ka cur_pppd_opts clean_pppd_opts opt_tok has_holdoff cur_v6 cur_mtu
+	local host_uniq ac service host_uniq_set ac_set service_set peeraddr tunlink wan_media wan_media_set
+	local cur_dev_mtu wan_phys_dev wan_base_phys ipv6_mode_cfg cur_ka cur_pppd_opts clean_pppd_opts opt_tok has_holdoff cur_v6 cur_mtu norm_media tl_dev
 	iface="$1"; proto="$2"; username="$3"; password="$4"; ipaddr="$5"; netmask="$6"; gateway="$7"; dns="$8"; macaddr="$9"
 	host_uniq="${10:-}"; ac="${11:-}"; service="${12:-}"
 	host_uniq_set="${13:-0}"; ac_set="${14:-0}"; service_set="${15:-0}"
+	peeraddr="${16:-}"; tunlink="${17:-}"; wan_media="${18:-}"; wan_media_set="${19:-0}"
 
 	# Validacao completa de todos os inputs ANTES de qualquer mutacao UCI (L3-P0-201)
 	case "$proto" in
@@ -99,6 +158,15 @@ apply_wan_proto() {
 			valid_ipv4 "$ipaddr" && valid_ipv4 "$netmask" || { echo 'IPv4 estatico invalido' >&2; return 2; }
 			[ -z "$gateway" ] || valid_ipv4 "$gateway" || { echo 'Gateway invalido' >&2; return 2; }
 			;;
+		dslite)
+			if [ -n "$peeraddr" ]; then
+				valid_ipv6 "$peeraddr" || printf '%s' "$peeraddr" | grep -Eq '^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$' || { echo 'Servidor AFTR DS-Lite invalido' >&2; return 2; }
+			fi
+			if [ -n "$tunlink" ]; then
+				printf '%s' "$tunlink" | grep -Eq '^[a-zA-Z0-9_]{1,32}$' || { echo 'Interface IPv6 (tunlink) invalida' >&2; return 2; }
+			fi
+			;;
+		map|464xlat|6rd|6in4|qmi|mbim|ncm|modemmanager|wwan|pppoa) ;;
 		*)
 			echo 'Protocolo WAN invalido' >&2
 			return 2
@@ -115,19 +183,29 @@ apply_wan_proto() {
 
 	uci -q set "network.$iface=interface"
 	uci -q set "network.$iface.proto=$proto"
+	if [ "$wan_media_set" = "1" ]; then
+		norm_media="$(ark_wan_media_normalize "$wan_media")"
+		uci -q set "network.$iface.ark_wan_media=$norm_media"
+	fi
 	uci -q delete "network.$iface.macaddr"
-	uci -q delete "network.$iface.username"
-	uci -q delete "network.$iface.ipaddr"
-	uci -q delete "network.$iface.netmask"
-	uci -q delete "network.$iface.gateway"
+	case "$proto" in
+		dhcp|pppoe|static|dslite)
+			uci -q delete "network.$iface.username"
+			uci -q delete "network.$iface.ipaddr"
+			uci -q delete "network.$iface.netmask"
+			uci -q delete "network.$iface.gateway"
+			;;
+	esac
 	cur_dev_mtu="$(uci -q get "network.$iface.device_mtu")"
-	wan_phys_dev="$(uci -q get "network.$iface.device" || uci -q get "network.$iface.ifname" || echo "$iface")"
+	wan_phys_dev="$(uci -q get "network.$iface.device" || uci -q get "network.$iface.ifname" || uci -q get "network.$iface.ark_phys_port" || echo "$iface")"
 	case "$wan_phys_dev" in
 		@*) wan_phys_dev="$(uci -q get "network.${wan_phys_dev#@}.device" || echo "$wan_phys_dev")" ;;
 	esac
 	wan_base_phys="$(ark_wan_base_phys_dev "$wan_phys_dev")"
 	ipv6_mode_cfg="$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)"
 	if [ "$proto" = pppoe ]; then
+		uci -q delete "network.$iface.peeraddr" 2>/dev/null || true
+		uci -q delete "network.$iface.tunlink" 2>/dev/null || true
 		[ -n "$password" ] || password="$(uci -q get "network.$iface.password" || true)"
 		uci -q set "network.$iface.username=$username"
 		uci -q delete "network.$iface.password"
@@ -214,6 +292,8 @@ apply_wan_proto() {
 			[ -n "$wan_phys_dev" ] && ark_ensure_phys_device_mtu "$wan_phys_dev" 1500 >/dev/null 2>&1 || true
 		fi
 	elif [ "$proto" = static ]; then
+		uci -q delete "network.$iface.peeraddr" 2>/dev/null || true
+		uci -q delete "network.$iface.tunlink" 2>/dev/null || true
 		uci -q delete "network.$iface.password"
 		uci -q delete "network.$iface.keepalive"
 		uci -q delete "network.$iface.keepalive_adaptive"
@@ -233,6 +313,8 @@ apply_wan_proto() {
 			[ -n "$wan_base_phys" ] && [ "$wan_base_phys" != "$wan_phys_dev" ] && sysctl -q -w "net.ipv6.conf.${wan_base_phys}.disable_ipv6=0" 2>/dev/null || true
 		fi
 	elif [ "$proto" = dhcp ]; then
+		uci -q delete "network.$iface.peeraddr" 2>/dev/null || true
+		uci -q delete "network.$iface.tunlink" 2>/dev/null || true
 		uci -q delete "network.$iface.password"
 		uci -q delete "network.$iface.keepalive"
 		uci -q delete "network.$iface.keepalive_adaptive"
@@ -245,6 +327,49 @@ apply_wan_proto() {
 		rm -f "/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
 		[ "$cur_dev_mtu" = "1508" ] && [ -n "$wan_phys_dev" ] && ark_ensure_phys_device_mtu "$wan_phys_dev" 1500
 		if [ -z "${ARK_ROOT:-}" ] && [ "$ipv6_mode_cfg" != "ipv4_only" ]; then
+			[ -n "$wan_phys_dev" ] && sysctl -q -w "net.ipv6.conf.${wan_phys_dev}.disable_ipv6=0" 2>/dev/null || true
+			[ -n "$wan_base_phys" ] && [ "$wan_base_phys" != "$wan_phys_dev" ] && sysctl -q -w "net.ipv6.conf.${wan_base_phys}.disable_ipv6=0" 2>/dev/null || true
+		fi
+	elif [ "$proto" = dslite ]; then
+		uci -q delete "network.$iface.password"
+		uci -q delete "network.$iface.keepalive"
+		uci -q delete "network.$iface.keepalive_adaptive"
+		uci -q delete "network.$iface.pppd_options"
+		uci -q delete "network.$iface.host_uniq"
+		uci -q delete "network.$iface.ac"
+		uci -q delete "network.$iface.service"
+		uci -q delete "network.$iface.device_mtu"
+		uci -q delete "network.$iface.ipv6" 2>/dev/null || true
+		uci -q delete "network.$iface.delegate" 2>/dev/null || true
+		[ -n "$tunlink" ] || { [ "$iface" = "wan" ] && tunlink="wan6" || tunlink="${iface}_6"; }
+		uci -q set "network.$iface.tunlink=$tunlink"
+		if [ -n "$peeraddr" ]; then
+			uci -q set "network.$iface.peeraddr=$peeraddr"
+		else
+			uci -q delete "network.$iface.peeraddr" 2>/dev/null || true
+		fi
+		cur_mtu="$(uci -q get "network.$iface.mtu" 2>/dev/null || true)"
+		if [ -z "$cur_mtu" ] || [ "$cur_mtu" = "1492" ] || [ "$cur_mtu" = "1500" ]; then
+			uci -q set "network.$iface.mtu=1460"
+		fi
+		# Garante que a portadora IPv6 (ex: wan6) use o device fisico (jamais loop circular @wan)
+		tl_dev="$(uci -q get "network.$tunlink.device" 2>/dev/null || uci -q get "network.$tunlink.ifname" 2>/dev/null || true)"
+		if [ -z "$(uci -q get "network.$tunlink" 2>/dev/null || true)" ]; then
+			uci -q set "network.$tunlink=interface"
+			uci -q set "network.$tunlink.proto=dhcpv6"
+			uci -q set "network.$tunlink.reqaddress=try"
+			uci -q set "network.$tunlink.reqprefix=auto"
+			uci -q set "network.$tunlink.norelease=1"
+		fi
+		if [ -n "$wan_phys_dev" ] && { [ -z "$tl_dev" ] || [ "$tl_dev" = "@$iface" ]; }; then
+			if ark_is_legacy_owrt; then
+				uci -q set "network.$tunlink.ifname=$wan_phys_dev"
+			else
+				uci -q set "network.$tunlink.device=$wan_phys_dev"
+				uci -q delete "network.$tunlink.ifname" 2>/dev/null || true
+			fi
+		fi
+		if [ -z "${ARK_ROOT:-}" ]; then
 			[ -n "$wan_phys_dev" ] && sysctl -q -w "net.ipv6.conf.${wan_phys_dev}.disable_ipv6=0" 2>/dev/null || true
 			[ -n "$wan_base_phys" ] && [ "$wan_base_phys" != "$wan_phys_dev" ] && sysctl -q -w "net.ipv6.conf.${wan_base_phys}.disable_ipv6=0" 2>/dev/null || true
 		fi
@@ -281,7 +406,7 @@ apply_wan_modem_access() {
 	local zone lan_ip p1 p2 p3 p4 router_modem_ip cur_mdev cur_v6_mode base_mdev
 	zone="$(firewall_wan_zone_section 2>/dev/null || true)"
 
-	if [ "$proto" = pppoe ] && [ -n "$modem_ip" ]; then
+	if [ "$proto" != "none" ] && [ -n "$modem_ip" ]; then
 		valid_ipv4 "$modem_ip" || { echo "IP da ONU/Modem invalido: $modem_ip" >&2; return 2; }
 		lan_ip="$(uci -q get network.lan.ipaddr || echo 192.168.73.1)"
 		if [ "$(ipv4_prefix24 "$lan_ip")" = "$(ipv4_prefix24 "$modem_ip")" ]; then
@@ -624,13 +749,17 @@ lan_status_fast() {
 
 handle_network() {
 	local iface mode device proto username password ipaddr netmask gateway dns macaddr modem_ip metric ipv6 delegate key value pair
+	local ark_wan_media ark_wan_media_set peeraddr tunlink clean_peer prev_wan_media prev_proto_saved target_sqm_dev
+	local fr_line fr_ll fr_ov fr_mpu fr_kw framing_locked cur_ll _auto_media _tun_tl _is_tun_proto=0 _tun_ppe_off=0
 	case "$1" in
 	mwan-status-fast|mwan-status)
 		mwan_status_fast
 		;;
 	wan-save)
 		iface='' mode='wan' device='' proto='dhcp' username='' password='' ipaddr='' netmask='' gateway='' dns='' macaddr='' modem_ip='' metric='' ipv6='' delegate='' vlan=''
+		dns_set=0 macaddr_set=0 modem_ip_set=0
 		host_uniq='' ac='' service='' host_uniq_set=0 ac_set=0 service_set=0
+		ark_wan_media='' ark_wan_media_set=0 peeraddr='' tunlink=''
 		plan_dl='' plan_ul='' margin_mode='' plan_dl_set=0 plan_ul_set=0 margin_mode_set=0
 		vlan_specified=0
 		ARK_CLEANED_VLAN_DEV=''
@@ -663,35 +792,63 @@ handle_network() {
 						*) echo 'Metrica WAN invalida' >&2; exit 2 ;;
 					esac
 					;;
-				iface) case "$value" in wan|wan[2-9]|wan[1-9][0-9]) iface="$value" ;; *) echo 'WAN invalida' >&2; exit 2 ;; esac ;;
+				iface) case "$value" in wan|wan[2-9]|wan[1-9][0-9]|wwan|wwan[0-9]*) iface="$value" ;; *) echo 'WAN invalida' >&2; exit 2 ;; esac ;;
 				mode) case "$value" in wan|lan|all_lan) mode="$value" ;; *) echo 'Modo da porta invalido' >&2; exit 2 ;; esac ;;
 				device) valid_net_device "$value" || { echo 'Porta fisica invalida' >&2; exit 2; }; device="$value" ;;
-				proto) case "$value" in dhcp|pppoe|static) proto="$value" ;; *) echo 'Protocolo invalido' >&2; exit 2 ;; esac ;;
+				proto) case "$value" in dhcp|pppoe|static|dslite|map|464xlat|6rd|6in4|qmi|mbim|ncm|modemmanager|wwan|pppoa) proto="$value" ;; *) echo 'Protocolo invalido' >&2; exit 2 ;; esac ;;
+				ark_wan_media|wan_media)
+					ark_wan_media="$(ark_wan_media_normalize "$value")"
+					ark_wan_media_set=1
+					;;
+				peeraddr)
+					if [ -n "$value" ]; then
+						clean_peer="$(printf '%s' "$value" | tr -d ' \t\r\n')"
+						valid_ipv6 "$clean_peer" || printf '%s' "$clean_peer" | grep -Eq '^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$' || { echo 'Servidor AFTR DS-Lite invalido' >&2; exit 2; }
+						peeraddr="$clean_peer"
+					else
+						peeraddr=''
+					fi
+					;;
+				tunlink)
+					if [ -n "$value" ]; then
+						printf '%s' "$value" | grep -Eq '^[a-zA-Z0-9_]{1,32}$' || { echo 'Interface IPv6 (tunlink) invalida' >&2; exit 2; }
+						tunlink="$value"
+					else
+						tunlink=''
+					fi
+					;;
 				username) valid_plain "$value" 96 || { echo 'Usuario PPPoE invalido' >&2; exit 2; }; username="$value" ;;
 				password) valid_plain "$value" 128 || { echo 'Senha PPPoE invalida' >&2; exit 2; }; password="$value" ;;
 				ipaddr) [ -z "$value" ] || { clean_ip="$(printf '%s' "$value" | tr -d ' ,;\t\r\n')"; valid_ipv4 "$clean_ip" || { echo 'IP estatico invalido' >&2; exit 2; }; ipaddr="$clean_ip"; } ;;
 				netmask) [ -z "$value" ] || { clean_nm="$(printf '%s' "$value" | tr -d ' ,;\t\r\n')"; valid_ipv4 "$clean_nm" || { echo 'Mascara invalida' >&2; exit 2; }; netmask="$clean_nm"; } ;;
 				gateway) [ -z "$value" ] || { clean_gw="$(printf '%s' "$value" | tr -d ' ,;\t\r\n')"; valid_ipv4 "$clean_gw" || { echo 'Gateway invalido' >&2; exit 2; }; gateway="$clean_gw"; } ;;
 				dns)
+					dns_set=1
 					val="$(printf '%s' "$value" | tr ',;\t' '  ' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//')"
 					valid_plain "$val" 120 || { echo 'DNS invalido' >&2; exit 2; }
 					dns="$val"
-					for server in $dns; do valid_ipv4 "$server" || { echo "DNS WAN invalido: $server" >&2; exit 2; }; done
+					for server in $dns; do valid_ip "$server" || { echo "DNS WAN invalido: $server" >&2; exit 2; }; done
 					;;
 				macaddr)
+					macaddr_set=1
 					if [ -n "$value" ]; then
 						clean_mac="$(printf '%s' "$value" | tr '-' ':' | tr 'a-f' 'A-F' | tr -d ' ')"
 						valid_mac_anycase "$clean_mac" || { echo 'MAC WAN invalido' >&2; exit 2; }
 						macaddr="$clean_mac"
+					else
+						macaddr=''
 					fi
 					;;
 				modem_ip)
+					modem_ip_set=1
 					if [ -n "$value" ]; then
 						clean_mip="$(printf '%s' "$value" | tr -d ' ,;\t\r\n')"
 						valid_ipv4 "$clean_mip" || { echo 'IP da ONU/Modem invalido' >&2; exit 2; }
 						p4="$(printf '%s' "$clean_mip" | cut -d. -f4)"
 						[ "$p4" -ge 1 ] && [ "$p4" -le 254 ] || { echo 'IP da ONU/Modem deve ser um endereco de host valido (1-254)' >&2; exit 2; }
 						modem_ip="$clean_mip"
+					else
+						modem_ip=''
 					fi
 					;;
 				host_uniq)
@@ -967,7 +1124,7 @@ handle_network() {
 				[ -z "$gateway" ] || valid_ipv4 "$gateway" || { echo 'Gateway invalido' >&2; exit 2; }
 				;;
 		esac
-		if [ "$proto" = pppoe ] && [ -n "$modem_ip" ]; then
+		if [ "$proto" != "none" ] && [ -n "$modem_ip" ]; then
 			lan_ip_chk="$(uci -q get network.lan.ipaddr || echo 192.168.73.1)"
 			if [ "$(ipv4_prefix24 "$lan_ip_chk")" = "$(ipv4_prefix24 "$modem_ip")" ]; then
 				echo "O IP da ONU ($modem_ip) nao pode estar na mesma faixa da rede local LAN ($lan_ip_chk)" >&2
@@ -1180,7 +1337,22 @@ handle_network() {
 
 		uci -q set "network.$iface.metric=$metric"
 		uci -q set "network.$iface.ip6metric=$metric"
-		if [ -n "$ipv6" ]; then
+		prev_wan_media="$(ark_wan_get_media "$iface" 2>/dev/null || echo auto)"
+		prev_proto_saved="$(uci -q get "network.$iface.proto" 2>/dev/null || true)"
+		# WAN-03: preservar DNS/MAC/ONU atuais quando parametro nao foi enviado explicitamente
+		if [ "$dns_set" = "0" ]; then
+			dns="$(uci -q get "network.$iface.dns" 2>/dev/null || true)"
+		fi
+		if [ "$macaddr_set" = "0" ]; then
+			macaddr="$(uci -q get "network.$iface.macaddr" 2>/dev/null || true)"
+		fi
+		apply_wan_proto "$iface" "$proto" "$username" "$password" "$ipaddr" "$netmask" "$gateway" "$dns" "$macaddr" "$host_uniq" "$ac" "$service" "$host_uniq_set" "$ac_set" "$service_set" "$peeraddr" "$tunlink" "$ark_wan_media" "$ark_wan_media_set" || exit $?
+		_is_tun_proto=0
+		case "$proto" in dslite|map|464xlat|6rd|6in4) _is_tun_proto=1 ;; esac
+		if [ "$_is_tun_proto" = "1" ]; then
+			uci -q delete "network.$iface.ipv6" 2>/dev/null || true
+			uci -q delete "network.$iface.delegate" 2>/dev/null || true
+		elif [ -n "$ipv6" ]; then
 			uci -q set "network.$iface.ipv6=$ipv6"
 			if [ "$ipv6" = "1" ]; then
 				uci -q delete "network.$iface.accept_ra" 2>/dev/null || true
@@ -1191,26 +1363,29 @@ handle_network() {
 			fi
 		fi
 		if [ -n "$delegate" ]; then
+			_tun_tl="${tunlink:-$(uci -q get "network.$iface.tunlink" 2>/dev/null || true)}"
+			[ -n "$_tun_tl" ] || { [ "$iface" = "wan" ] && _tun_tl="wan6" || _tun_tl="${iface}_6"; }
 			if [ "$delegate" = "1" ]; then
-				uci -q set "network.$iface.delegate=1"
+				[ "$_is_tun_proto" = "0" ] && uci -q set "network.$iface.delegate=1"
+				[ -n "$(uci -q get "network.${_tun_tl}")" ] && uci -q set "network.${_tun_tl}.delegate=1"
 				[ -n "$(uci -q get "network.${iface}6")" ] && uci -q set "network.${iface}6.delegate=1"
 				[ -n "$(uci -q get "network.${iface}_6")" ] && uci -q set "network.${iface}_6.delegate=1"
 				# Exclusividade mutua: apenas uma WAN distribui bloco IPv6 para a LAN por vez
 				for other_w in $(uci -q show network 2>/dev/null | grep -E '^network\.wan[0-9_]*=interface' | cut -d. -f2 | cut -d= -f1); do
 					case "$other_w" in
-						"$iface"|"${iface}6"|"${iface}_6") ;;
+						"$iface"|"$_tun_tl"|"${iface}6"|"${iface}_6") ;;
 						*)
 							uci -q set "network.$other_w.delegate=0"
 							;;
 					esac
 				done
 			else
-				uci -q set "network.$iface.delegate=0"
+				[ "$_is_tun_proto" = "0" ] && uci -q set "network.$iface.delegate=0"
+				[ -n "$(uci -q get "network.${_tun_tl}")" ] && uci -q set "network.${_tun_tl}.delegate=0"
 				[ -n "$(uci -q get "network.${iface}6")" ] && uci -q set "network.${iface}6.delegate=0"
 				[ -n "$(uci -q get "network.${iface}_6")" ] && uci -q set "network.${iface}_6.delegate=0"
 			fi
 		fi
-		apply_wan_proto "$iface" "$proto" "$username" "$password" "$ipaddr" "$netmask" "$gateway" "$dns" "$macaddr" "$host_uniq" "$ac" "$service" "$host_uniq_set" "$ac_set" "$service_set" || exit $?
 		if [ "$plan_dl_set" = "1" ]; then
 			uci -q set "network.$iface.ark_plan_dl_kbps=$plan_dl"
 		fi
@@ -1219,6 +1394,9 @@ handle_network() {
 		fi
 
 		zone="$(firewall_wan_zone_section)"
+		if [ "$modem_ip_set" = "0" ]; then
+			modem_ip="$(uci -q get "network.$iface.modem_ip" 2>/dev/null || true)"
+		fi
 		apply_wan_modem_access "$iface" "$proto" "$modem_ip" "$effective_dev" || exit $?
 
 		# Atualiza SQM apenas apos validacao bem-sucedida de proto e modem_access
@@ -1227,36 +1405,20 @@ handle_network() {
 		if [ -n "$sqm_sec" ] && uci -q get "sqm.$sqm_sec" >/dev/null 2>&1; then
 			_old_sq_dl="$(uci -q get "sqm.$sqm_sec.download" 2>/dev/null || echo 0)"
 			_old_sq_ul="$(uci -q get "sqm.$sqm_sec.upload" 2>/dev/null || echo 0)"
-			if [ "$proto" = pppoe ]; then
-				ensure_sqm_section "$sqm_sec" "pppoe-$iface"
-				cur_ov="$(uci -q get "sqm.$sqm_sec.overhead" || echo 0)"
-				if [ "$cur_ov" = "18" ] || [ "$cur_ov" = "0" ] || [ "$cur_ov" = "28" ] || [ -z "$cur_ov" ]; then
-					uci -q set "sqm.$sqm_sec.linklayer=ethernet"
-					if [ "${_old_sq_dl:-0}" -gt 500000 ] 2>/dev/null; then
-						uci -q set "sqm.$sqm_sec.overhead=34"
-					else
-						uci -q set "sqm.$sqm_sec.overhead=44"
-					fi
-					uci -q set "sqm.$sqm_sec.linklayer_advanced=1"
-					uci -q set "sqm.$sqm_sec.tcMTU=2047"
-					uci -q set "sqm.$sqm_sec.tcTSIZE=512"
-					uci -q set "sqm.$sqm_sec.tcMPU=64"
-					uci -q set "sqm.$sqm_sec.mpu=64"
-					uci -q set "sqm.$sqm_sec.linklayer_adaptation_mechanism=default"
-				fi
-			else
-				ensure_sqm_section "$sqm_sec" "$effective_dev"
-				cur_ov="$(uci -q get "sqm.$sqm_sec.overhead" || echo 0)"
-				if [ "$cur_ov" = "28" ] || [ "$cur_ov" = "44" ] || [ "$cur_ov" = "0" ] || [ -z "$cur_ov" ]; then
-					uci -q set "sqm.$sqm_sec.linklayer=ethernet"
-					uci -q set "sqm.$sqm_sec.overhead=18"
-					uci -q set "sqm.$sqm_sec.linklayer_advanced=1"
-					uci -q set "sqm.$sqm_sec.tcMTU=2047"
-					uci -q set "sqm.$sqm_sec.tcTSIZE=512"
-					uci -q set "sqm.$sqm_sec.tcMPU=64"
-					uci -q set "sqm.$sqm_sec.mpu=64"
-					uci -q set "sqm.$sqm_sec.linklayer_adaptation_mechanism=default"
-				fi
+			target_sqm_dev="$(sqm_device_for_network "$iface" 2>/dev/null || printf '%s' "$effective_dev")"
+			ensure_sqm_section "$sqm_sec" "$target_sqm_dev"
+			cur_ov="$(uci -q get "sqm.$sqm_sec.overhead" || echo '')"
+			cur_ll="$(uci -q get "sqm.$sqm_sec.linklayer" || echo '')"
+			framing_locked="$(uci -q get "sqm.$sqm_sec.ark_framing_locked" 2>/dev/null || echo 0)"
+			if [ "$framing_locked" != "1" ] && { \
+				{ [ "$ark_wan_media_set" = "1" ] && [ "$ark_wan_media" != "$prev_wan_media" ]; } || \
+				[ "$proto" != "$prev_proto_saved" ] || \
+				[ -z "$cur_ov" ] || [ "$cur_ov" = "0" ] || [ "$cur_ll" = "none" ]; }; then
+				fr_line="$(ark_wan_recommended_framing "$iface")"
+				set -- $fr_line
+				fr_ll="${1:-ethernet}"; fr_ov="${2:-18}"; fr_mpu="${3:-64}"; fr_kw="${4:-none}"
+				_ark_apply_sqm_framing_to_section "$sqm_sec" "$fr_ll" "$fr_ov" "$fr_mpu" "$fr_kw"
+				[ "$(uci -q get "sqm.$sqm_sec.enabled" 2>/dev/null || echo 0)" = "1" ] && sqm_plan_rate_changed=1
 			fi
 			uci commit sqm 2>/dev/null || true
 		fi
@@ -1273,6 +1435,11 @@ handle_network() {
 
 		if [ -n "$zone" ]; then
 			firewall_zone_has_network "$zone" "$iface" || uci -q add_list "firewall.$zone.network=$iface"
+			if [ "$proto" = "dslite" ]; then
+				local _ds_tl
+				_ds_tl="$(uci -q get "network.$iface.tunlink" 2>/dev/null || echo wan6)"
+				[ -n "$_ds_tl" ] && { firewall_zone_has_network "$zone" "$_ds_tl" || uci -q add_list "firewall.$zone.network=$_ds_tl"; }
+			fi
 			uci commit firewall
 		fi
 		[ -f /etc/config/mwan3 ] && {
@@ -1283,6 +1450,80 @@ handle_network() {
 			ark_cleanup_wan_vlan_device "$iface" "$old_vlan_dev" "$effective_dev" "$prev_ark_vlan_created" "$prev_ark_vlan" "$prev_phys_raw"
 		fi
 		uci commit network
+		_tun_ppe_off=0
+		if ark_has_tunnel_wan; then
+			cur_fo="$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null || echo 0)"
+			cur_fo_hw="$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo 0)"
+			if [ "$cur_fo" = "1" ] || [ "$cur_fo_hw" = "1" ]; then
+				touch "${ARK_ROOT}/etc/config/equipe_perf" 2>/dev/null || true
+				if [ -z "$(uci -q get equipe_perf.tunnel_offload_snapshot 2>/dev/null || true)" ]; then
+					uci -q set equipe_perf.tunnel_offload_snapshot=state
+					uci -q set "equipe_perf.tunnel_offload_snapshot.saved_flow_offloading=$cur_fo"
+					uci -q set "equipe_perf.tunnel_offload_snapshot.saved_flow_offloading_hw=$cur_fo_hw"
+					uci commit equipe_perf 2>/dev/null || true
+				fi
+				uci -q set firewall.@defaults[0].flow_offloading=0
+				uci -q set firewall.@defaults[0].flow_offloading_hw=0
+				uci commit firewall 2>/dev/null || true
+				_tun_ppe_off=1
+			fi
+		elif [ -n "$(uci -q get equipe_perf.tunnel_offload_snapshot 2>/dev/null || true)" ]; then
+			saved_fo="$(uci -q get equipe_perf.tunnel_offload_snapshot.saved_flow_offloading 2>/dev/null || echo 0)"
+			saved_fo_hw="$(uci -q get equipe_perf.tunnel_offload_snapshot.saved_flow_offloading_hw 2>/dev/null || echo 0)"
+			_tun_restore_ok=1
+			_tun_user_off=0
+			_tun_sqm_on=0
+			[ "$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)" = "1" ] && { _tun_restore_ok=0; _tun_user_off=1; }
+			uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && { _tun_restore_ok=0; _tun_sqm_on=1; }
+			{ command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; } && _tun_restore_ok=0
+			{ command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm; } && _tun_restore_ok=0
+			case "$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" in 1|2) _tun_restore_ok=0 ;; esac
+			[ "$(uci -q get einat.global.enabled 2>/dev/null || echo 0)" = "1" ] && _tun_restore_ok=0
+			[ "$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)" = "ipv6_only" ] && _tun_restore_ok=0
+			{ command -v ark_jool_instance_running >/dev/null 2>&1 && ark_jool_instance_running 2>/dev/null; } && _tun_restore_ok=0
+			{ command -v ark_has_active_device_limits >/dev/null 2>&1 && ark_has_active_device_limits; } && _tun_restore_ok=0
+			if [ "$_tun_restore_ok" = "1" ] && [ -f "${ARK_ROOT}/etc/config/mwan3" ]; then
+				_tun_mw_active=0
+				if [ -n "${ARK_ROOT:-}" ] || { [ -x /etc/init.d/mwan3 ] && /etc/init.d/mwan3 enabled >/dev/null 2>&1; }; then
+					_tun_mw_cnt=0
+					for _tun_mw_s in $(_ark_mwan3_active_wans 2>/dev/null); do
+						_tun_mw_cnt=$((_tun_mw_cnt + 1))
+					done
+					[ "$_tun_mw_cnt" -ge 2 ] && _tun_mw_active=1
+				fi
+				[ "$_tun_mw_active" = "1" ] && _tun_restore_ok=0
+			fi
+			if [ "$_tun_restore_ok" = "1" ]; then
+				if [ "$saved_fo" = "1" ]; then
+					uci -q set firewall.@defaults[0].flow_offloading=1
+					if [ "$saved_fo_hw" = "1" ] && command -v ark_has_ppe_offload >/dev/null 2>&1 && ark_has_ppe_offload; then
+						uci -q set firewall.@defaults[0].flow_offloading_hw=1
+					else
+						uci -q set firewall.@defaults[0].flow_offloading_hw=0
+					fi
+					uci commit firewall 2>/dev/null || true
+					_tun_ppe_off=1
+				fi
+				uci -q delete equipe_perf.tunnel_offload_snapshot 2>/dev/null || true
+				uci commit equipe_perf 2>/dev/null || true
+			elif [ "$_tun_user_off" = "1" ] || [ "$saved_fo" != "1" ]; then
+				uci -q delete equipe_perf.tunnel_offload_snapshot 2>/dev/null || true
+				uci commit equipe_perf 2>/dev/null || true
+			elif [ "$_tun_sqm_on" = "1" ] && [ -z "$(uci -q get sqm.ark_offload_snapshot 2>/dev/null || true)" ]; then
+				# WAN-19: migra snapshot para sqm.ark_offload_snapshot (AL-ARK-017) se SQM bloqueou restauracao imediata
+				uci -q set sqm.ark_offload_snapshot=state
+				uci -q set sqm.ark_offload_snapshot.enabled='0'
+				uci -q set "sqm.ark_offload_snapshot.saved_flow_offloading=$saved_fo"
+				uci -q set "sqm.ark_offload_snapshot.saved_flow_offloading_hw=$saved_fo_hw"
+				uci -q set sqm.ark_offload_snapshot.saved_ecm_ipv4='__unset__'
+				uci -q set sqm.ark_offload_snapshot.saved_ecm_ipv6='__unset__'
+				uci -q set sqm.ark_offload_snapshot.ready='1'
+				uci commit sqm 2>/dev/null || true
+			fi
+		elif [ "$(uci -q get equipe_dashboard.main.ootb_offload_deferred 2>/dev/null || echo 0)" = "1" ]; then
+			[ -f "${ARK_LIB_DIR}/hw-tune.sh" ] && ! command -v ark_hw_maybe_enable_ootb_offload >/dev/null 2>&1 && . "${ARK_LIB_DIR}/hw-tune.sh" 2>/dev/null || true
+			command -v ark_hw_maybe_enable_ootb_offload >/dev/null 2>&1 && ark_hw_maybe_enable_ootb_offload || true
+		fi
 		rm -f "${ARK_ROOT}/tmp/ark-hw-cache.json" "${ARK_ROOT}/tmp/ark-hw-cache.ts" "${ARK_ROOT}/tmp/ark-features.cache" 2>/dev/null || true
 		/etc/init.d/network reload >/dev/null 2>&1 || true
 		if [ -n "$ARK_CLEANED_VLAN_DEV" ] && [ -z "${ARK_ROOT:-}" ] && [ -e "/sys/class/net/$ARK_CLEANED_VLAN_DEV" ]; then
@@ -1296,10 +1537,17 @@ handle_network() {
 			command -v ark_sync_lan_selective_offload >/dev/null 2>&1 && ark_sync_lan_selective_offload || true
 		fi
 		/etc/init.d/firewall reload >/dev/null 2>&1 || true
+		if [ "$_tun_ppe_off" = "1" ] || ark_has_tunnel_wan; then
+			[ -f "${ARK_LIB_DIR}/hw-tune.sh" ] && . "${ARK_LIB_DIR}/hw-tune.sh" 2>/dev/null || true
+			command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+		fi
 		if [ "$sqm_plan_rate_changed" = "1" ]; then
-			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart </dev/null >/dev/null 2>&1 &
 			command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload >/dev/null 2>&1 || true
-			command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq >/dev/null 2>&1 || true
+			if [ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/sqm ]; then
+				( /etc/init.d/sqm restart >/dev/null 2>&1 || true; command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq >/dev/null 2>&1 || true ) </dev/null >/dev/null 2>&1 &
+			else
+				command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq >/dev/null 2>&1 || true
+			fi
 		fi
 		[ -z "${ARK_ROOT:-}" ] && { [ "$old_phys" != "$new_phys" ] || [ "$prev_dev" != "$effective_dev" ] || [ "$wan1_was_disabled" = "1" ]; } && {
 			[ "$sqm_plan_rate_changed" = "0" ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart </dev/null >/dev/null 2>&1 &
@@ -1325,21 +1573,45 @@ handle_network() {
 		esac
 		uci -q set "network.lan.igmp_snooping=$val"
 		uci -q set "network.lan.multicast_querier=$val"
-		dev_name="$(uci -q get network.lan.device || echo "")"
-		if [ -n "$dev_name" ]; then
-			for s in $(uci show network 2>/dev/null | grep "network.@device\[.*\]\.name='$dev_name'" | cut -d. -f2); do
+		dev_name="$(uci -q get network.lan.device || echo 'br-lan')"
+		[ -n "$dev_name" ] || dev_name="br-lan"
+		# WAN-20 / SYS-17: suporta secoes config device nomeadas e anonimas
+		for s in $(uci -q show network 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
+			if [ "$(uci -q get "network.$s.name")" = "$dev_name" ]; then
 				uci -q set "network.$s.igmp_snooping=$val"
-			done
-		fi
+			fi
+		done
 		uci commit network 2>/dev/null || true
 		if [ -f /sys/class/net/br-lan/bridge/multicast_snooping ]; then
 			echo "$val" > /sys/class/net/br-lan/bridge/multicast_snooping 2>/dev/null || true
+			[ -f /sys/class/net/br-lan/bridge/multicast_querier ] && echo "$val" > /sys/class/net/br-lan/bridge/multicast_querier 2>/dev/null || true
 		fi
-		if [ "$val" = "1" ]; then
-			for w_sec in $(uci show wireless 2>/dev/null | grep '=wifi-iface' | cut -d. -f2 | cut -d= -f1); do
-				uci -q set "wireless.$w_sec.multicast_to_unicast=1"
-			done
+		# WAN-20 / SYS-17: multicast_to_unicast=1 apenas em 5G/6G (evita ping-pong com doctor 2.4G) e reverte em val=0
+		_w_igmp_dirty=0
+		for w_sec in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+			if [ "$val" = "1" ]; then
+				_w_dev="$(uci -q get "wireless.$w_sec.device" 2>/dev/null || true)"
+				_w_band="$( [ -n "$_w_dev" ] && uci -q get "wireless.${_w_dev}.band" 2>/dev/null || true )"
+				_w_ch="$( [ -n "$_w_dev" ] && uci -q get "wireless.${_w_dev}.channel" 2>/dev/null || true )"
+				_is_2g=0
+				if [ "$_w_band" = "2g" ]; then
+					_is_2g=1
+				elif [ -z "$_w_band" ] && printf '%s' "$_w_ch" | grep -Eq '^[0-9]+$' && [ "$_w_ch" -le 14 ]; then
+					_is_2g=1
+				fi
+				if [ "$_is_2g" = "1" ]; then
+					uci -q set "wireless.$w_sec.multicast_to_unicast=0"
+				else
+					uci -q set "wireless.$w_sec.multicast_to_unicast=1"
+				fi
+			else
+				uci -q set "wireless.$w_sec.multicast_to_unicast=0"
+			fi
+			_w_igmp_dirty=1
+		done
+		if [ "$_w_igmp_dirty" = "1" ]; then
 			uci commit wireless 2>/dev/null || true
+			[ -z "${ARK_ROOT:-}" ] && (wifi reload >/dev/null 2>&1 || true) </dev/null >/dev/null 2>&1 &
 		fi
 		rm -f "${ARK_ROOT}/tmp/ark-lan-cache"* 2>/dev/null || true
 		printf '{"success":true,"igmp_snooping":%s}\n' "$val"
@@ -1373,7 +1645,17 @@ handle_network() {
 				[ -n "$end_ip" ] || end_ip='10.0.0.254'
 				;;
 		esac
-		valid_lan_dhcp_range "$router_ip" "$netmask" "$start_ip" "$end_ip" || { echo 'Use IPs validos na mesma rede /24. O DHCP deve comecar antes de terminar e nao pode incluir o IP do roteador.' >&2; exit 2; }
+		# WAN-20: quando dhcp_enabled=0 (ex.: AP/HUB), pular validacao de faixa DHCP para nao bloquear troca de IP
+		_lan_dhcp_range_ok=0
+		if [ "$dhcp_enabled" = "0" ]; then
+			valid_ipv4 "$router_ip" && valid_ipv4 "$netmask" || { echo 'Use IP e mascara IPv4 validos para a LAN.' >&2; exit 2; }
+			if [ -n "$start_ip" ] && [ -n "$end_ip" ] && valid_lan_dhcp_range "$router_ip" "$netmask" "$start_ip" "$end_ip" 2>/dev/null; then
+				_lan_dhcp_range_ok=1
+			fi
+		else
+			valid_lan_dhcp_range "$router_ip" "$netmask" "$start_ip" "$end_ip" || { echo 'Use IPs validos na mesma rede /24. O DHCP deve comecar antes de terminar e nao pode incluir o IP do roteador.' >&2; exit 2; }
+			_lan_dhcp_range_ok=1
+		fi
 		validate_dns_list "$dns" || { echo 'DNS DHCP invalido. Use ate 3 enderecos IPv4 validos ou deixe vazio para nao enviar DNS fixo.' >&2; exit 2; }
 		if [ -n "$(uci -q get network.guest.ipaddr)" ] && [ "$(ipv4_prefix24 "$(uci -q get network.guest.ipaddr)")" = "$(ipv4_prefix24 "$router_ip")" ]; then
 			echo 'A LAN principal nao pode usar a mesma rede da visitante.' >&2
@@ -1387,7 +1669,9 @@ handle_network() {
 			fi
 		done
 		ez_backup >/dev/null || { echo 'Falha ao criar backup antes da alteracao da LAN' >&2; exit 3; }
-		start_host="$(ipv4_host "$start_ip")"; end_host="$(ipv4_host "$end_ip")"; limit=$((end_host - start_host + 1))
+		if [ "$_lan_dhcp_range_ok" = "1" ]; then
+			start_host="$(ipv4_host "$start_ip")"; end_host="$(ipv4_host "$end_ip")"; limit=$((end_host - start_host + 1))
+		fi
 		old_ip="$(uci -q get network.lan.ipaddr || true)"
 		if [ -n "$old_ip" ] && [ "$old_ip" != "$router_ip" ]; then
 			new_dns=""
@@ -1418,8 +1702,10 @@ handle_network() {
 		cur_leasetime="$(uci -q get dhcp.lan.leasetime 2>/dev/null || echo 12h)"
 		uci -q set dhcp.lan=dhcp
 		uci -q set dhcp.lan.interface=lan
-		uci -q set dhcp.lan.start="$start_host"
-		uci -q set dhcp.lan.limit="$limit"
+		if [ "$_lan_dhcp_range_ok" = "1" ]; then
+			uci -q set dhcp.lan.start="$start_host"
+			uci -q set dhcp.lan.limit="$limit"
+		fi
 		uci -q set dhcp.lan.leasetime="${DHCP_LEASETIME:-$cur_leasetime}"
 		if [ "$dhcp_enabled" = "0" ]; then
 			uci -q set dhcp.lan.ignore='1'
@@ -1899,7 +2185,7 @@ handle_network() {
 			uci -q set equipe_dashboard.mwan=config
 			uci -q set equipe_dashboard.mwan.mode=failover
 			uci commit equipe_dashboard
-			for r in ssh whatsapp_tcp whatsapp_udp https https_quic http iot_alexa_mqtt default_rule_v4; do
+			for r in dns_udp dns_tcp wireguard_udp ssh whatsapp_tcp whatsapp_udp https https_quic http iot_alexa_mqtt default_rule_v4; do
 				uci -q set "mwan3.$r.use_policy=wan_then_wan2"
 			done
 			for r in $(uci -q show mwan3 2>/dev/null | grep '=rule$' | cut -d. -f2 | cut -d= -f1 | grep -E '^safe_'); do
@@ -1910,7 +2196,8 @@ handle_network() {
 
 			/etc/init.d/network reload >/dev/null 2>&1 || true
 			/etc/init.d/firewall reload >/dev/null 2>&1 || true
-			([ -x /etc/init.d/mwan3 ] && /etc/init.d/mwan3 restart >/dev/null 2>&1 &)
+			# WAN-13: delega lifecycle ao mwan3_sync_lifecycle (respeita Single-WAN, Speedify e user_disabled)
+			mwan3_sync_lifecycle </dev/null >/dev/null 2>&1 &
 
 			echo 'disabled'
 		fi
@@ -1931,13 +2218,8 @@ handle_network() {
 		# Sincroniza com o mwan3 APENAS se Auto-WAN estiver efetivamente ATIVADO
 		if [ "$(uci -q get network.autowan.enabled)" = "1" ]; then
 			active_wans_cnt=0
-			for w in $(uci -q show network | grep '=interface' | cut -d. -f2 | cut -d= -f1 | grep -E '^wan([0-9]+)?$' | grep -v '^wan6$'); do
-				auto="$(uci -q get "network.$w.auto" || printf '1')"
-				[ "$auto" != "0" ] || continue
-				p="$(uci -q get "network.$w.proto" || printf 'none')"
-				[ "$p" != "dhcpv6" ] || continue
-				d="$(uci -q get "network.$w.device" || uci -q get "network.$w.ifname" || printf '')"
-				[ "$p" != "none" ] && [ -n "$d" ] && active_wans_cnt=$((active_wans_cnt + 1))
+			for w in $(_ark_mwan3_active_wans); do
+				active_wans_cnt=$((active_wans_cnt + 1))
 			done
 			if [ "$active_wans_cnt" -ge 2 ]; then
 				/usr/sbin/equipe-dashboard-control mwan "$pol" >/dev/null 2>&1 || true
@@ -2207,7 +2489,7 @@ handle_network() {
 			key="${pair%%=*}"; value="${pair#*=}"
 			[ "$key" = iface ] && iface="$value"
 		done
-		printf '%s' "$iface" | grep -Eq '^wan([0-9]+)?$' || { echo 'Interface WAN invalida' >&2; exit 2; }
+		printf '%s' "$iface" | grep -Eq '^(wan([0-9]+)?|wan[0-9]*_4|wwan([0-9]+)?)$' || { echo 'Interface WAN invalida' >&2; exit 2; }
 		[ "$(uci -q get "network.$iface")" = interface ] || { echo 'Interface WAN nao encontrada' >&2; exit 3; }
 		if [ "$iface" = wan ]; then wan_label='WAN1'; else wan_label="WAN${iface#wan}"; fi
 		proto="$(uci -q get "network.$iface.proto")"
@@ -2228,7 +2510,7 @@ handle_network() {
 			*) detected_profile='custom' ;;
 		esac
 		saved_profile="$(uci -q get "equipe_dashboard.wan_profiles.$iface")"
-		case "$saved_profile" in auto|xpon_bridge|xpon_vlan|dhcp_cable|mobile_starlink|dedicated_static|custom) ;; *) saved_profile='auto' ;; esac
+		case "$saved_profile" in auto|xpon_bridge|xpon_vlan|dhcp_cable|mobile_starlink|dedicated_static|ftth_pon|docsis|vdsl_ptm|adsl_atm|starlink_leo|lte_5g_fwa|wisp_radio|ethernet_direct|custom) ;; *) saved_profile='auto' ;; esac
 		if [ "$proto" != pppoe ] && { [ "$saved_profile" = xpon_bridge ] || [ "$saved_profile" = xpon_vlan ]; }; then
 			saved_profile='auto'
 		elif [ "$proto" = pppoe ] && [ "$saved_profile" = dhcp_cable ]; then
@@ -2250,11 +2532,12 @@ handle_network() {
 		sqm_active=0
 		sqm_any_active=0
 		sqm_wan_count=0
-		sqm_section="$(sqm_section_for_network "$iface")"
+		sqm_section="$(sqm_section_for_network "$iface" 2>/dev/null || printf '%s' "$iface")"
 		if { [ -f "${ARK_ROOT}/etc/config/sqm" ] || [ -f /etc/config/sqm ]; } && { [ -x "${ARK_ROOT}/etc/init.d/sqm" ] || [ -x /etc/init.d/sqm ]; }; then
 			sqm_installed=1
 			for network_section in $(active_wan_networks); do
-				check_section="$(sqm_section_for_network "$network_section")" || continue
+				check_section="$(sqm_section_for_network "$network_section" 2>/dev/null || true)"
+				[ -n "$check_section" ] || continue
 				sqm_wan_count=$((sqm_wan_count + 1))
 				[ "$(uci -q get "sqm.$check_section.enabled")" = 1 ] && sqm_any_active=1
 			done
@@ -2262,18 +2545,73 @@ handle_network() {
 		fi
 		sqm_ll="$(uci -q get "sqm.$sqm_section.linklayer")"
 		sqm_ov="$(uci -q get "sqm.$sqm_section.overhead")"
+		local sqm_eq_opts sqm_iq_opts sqm_has_ptm=0
+		sqm_eq_opts="$(uci -q get "sqm.$sqm_section.eqdisc_opts" 2>/dev/null || true)"
+		sqm_iq_opts="$(uci -q get "sqm.$sqm_section.iqdisc_opts" 2>/dev/null || true)"
+		case " $sqm_eq_opts $sqm_iq_opts " in *" ptm "*) sqm_has_ptm=1 ;; esac
 		case "$sqm_ll" in
 			ethernet)
+				if [ "$sqm_has_ptm" = "1" ]; then
+					case "$sqm_ov" in
+						22) linklayer_profile='ptm_22' ;;
+						30) linklayer_profile='ptm_30' ;;
+						34) linklayer_profile='ptm_34' ;;
+						*) linklayer_profile="ptm_${sqm_ov:-30}" ;;
+					esac
+				else
+					case "$sqm_ov" in
+						18) linklayer_profile='docsis_18' ;;
+						28) linklayer_profile='pppoe_28' ;;
+						34) linklayer_profile='vlan_34' ;;
+						38) linklayer_profile='ftth_38' ;;
+						42) linklayer_profile='ftth_42' ;;
+						44|40) linklayer_profile='vdsl_44' ;;
+						48) linklayer_profile='ftth_48' ;;
+						52) linklayer_profile='ftth_52' ;;
+						*) linklayer_profile="ethernet_${sqm_ov}" ;;
+					esac
+				fi
+				;;
+			atm)
 				case "$sqm_ov" in
-					28) linklayer_profile='pppoe_28' ;;
-					34) linklayer_profile='vlan_34' ;;
-					44|40) linklayer_profile='vdsl_44' ;;
-					*) linklayer_profile="ethernet_${sqm_ov}" ;;
+					10) linklayer_profile='atm_10' ;;
+					14) linklayer_profile='atm_14' ;;
+					32) linklayer_profile='atm_32' ;;
+					*) linklayer_profile='atm' ;;
 				esac
 				;;
-			atm) linklayer_profile='atm' ;;
 			*) linklayer_profile='none' ;;
 		esac
+		local opt_wan_media opt_tunnel opt_vlan_mode opt_rec_line opt_rec_ll opt_rec_ov opt_rec_mpu opt_rec_kw opt_ppe_reason=""
+		opt_wan_media="$(ark_wan_get_media "$iface")"
+		opt_tunnel="$(ark_wan_detect_tunnel "$iface")"
+		opt_vlan_mode="$(ark_wan_has_vlan "$iface")"
+		opt_rec_line="$(ark_wan_recommended_framing "$iface")"
+		set -- $opt_rec_line
+		opt_rec_ll="${1:-ethernet}"; opt_rec_ov="${2:-18}"; opt_rec_mpu="${3:-64}"; opt_rec_kw="${4:-none}"
+		if ark_is_hub_mode 2>/dev/null || ark_is_satellite_or_ap 2>/dev/null; then
+			opt_ppe_reason="ap_mode"
+		elif [ "$sqm_any_active" = "1" ]; then
+			opt_ppe_reason="sqm_active"
+		elif [ "$mwan_active_wans" -ge 2 ]; then
+			opt_ppe_reason="mwan3_active"
+		elif [ "$opt_tunnel" != "none" ]; then
+			opt_ppe_reason="tunnel_${opt_tunnel}"
+		elif ark_has_tunnel_wan; then
+			opt_ppe_reason="tunnel_wan"
+		elif command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; then
+			opt_ppe_reason="qsdk_ecm"
+		elif command -v ark_has_active_device_limits >/dev/null 2>&1 && ark_has_active_device_limits; then
+			opt_ppe_reason="device_limits"
+		elif [ "$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)" = "ipv6_only" ]; then
+			opt_ppe_reason="nat64_jool"
+		elif ark_einat_active 2>/dev/null || [ "$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" = "1" ] || [ "$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" = "2" ]; then
+			opt_ppe_reason="fullcone_nat"
+		elif [ "$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)" = "1" ]; then
+			opt_ppe_reason="user_disabled"
+		elif ! ark_has_ppe_offload; then
+			opt_ppe_reason="no_ppe_hardware"
+		fi
 		sqm_download="$(uci -q get "sqm.$sqm_section.download" 2>/dev/null || echo 0)"
 		sqm_upload="$(uci -q get "sqm.$sqm_section.upload" 2>/dev/null || echo 0)"
 		printf '%s' "$sqm_download" | grep -Eq '^[0-9]+$' || sqm_download=0
@@ -2302,17 +2640,19 @@ handle_network() {
 		[ "$saved_mtu_mode" = "manual" ] || saved_mtu_mode='auto'
 		saved_manual_mtu="$(uci -q get "equipe_dashboard.wan_profiles.${iface}_manual_mtu" 2>/dev/null || uci -q get "network.$iface.mtu" 2>/dev/null || echo 0)"
 		printf '%s' "$saved_manual_mtu" | grep -Eq '^[0-9]+$' || saved_manual_mtu=0
-		printf '{"iface":"%s","label":"%s","proto":"%s","wan_dev":"%s","l3_device":"%s","link_speed_mbps":%s,"duplex":"%s","ip":"%s","gateway":"%s","starlink":%s,"detected_profile":"%s","saved_profile":"%s","tcp_turbo":%s,"flow_offloading":%s,"linklayer_profile":"%s","baby_jumbo":%s,"mtu_mode":"%s","manual_mtu":%s,"current_mtu":%s,"l3_mtu":%s,"probed_mtu":%s,"sqm_section":"%s","sqm_installed":%s,"sqm_active":%s,"sqm_any_active":%s,"sqm_wan_count":%s,"sqm_download":%s,"sqm_upload":%s,"irqbalance_installed":%s,"irqbalance_active":%s,"irqbalance_native":%s,"mwan_active_wans":%s,"igmp_snooping":%s}\n' \
-			"$(json_escape "$iface")" "$(json_escape "$wan_label")" "$(json_escape "$proto")" "$(json_escape "$wan_dev")" "$(json_escape "$wan_l3_dev")" "$cur_speed" "$(json_escape "$cur_duplex")" "$(json_escape "$wan_ip")" "$(json_escape "$wan_gateway")" "$starlink" "$(json_escape "$detected_profile")" "$(json_escape "$saved_profile")" "$tcp_turbo" "$flow_offload" "$linklayer_profile" "$baby_jumbo" "$(json_escape "$saved_mtu_mode")" "$saved_manual_mtu" "$cur_mtu" "$l3_mtu" "$probed_mtu" "$(json_escape "$sqm_section")" "$sqm_installed" "$sqm_active" "$sqm_any_active" "$sqm_wan_count" "$sqm_download" "$sqm_upload" "$irq_installed" "$irq_active" "$irq_native" "$mwan_active_wans" "$igmp_snooping"
+		printf '{"iface":"%s","label":"%s","proto":"%s","wan_dev":"%s","l3_device":"%s","shape_dev":"%s","ark_wan_media":"%s","tunnel_type":"%s","vlan_mode":"%s","recommended_framing":{"linklayer":"%s","overhead":%s,"mpu":%s,"extra_keyword":"%s"},"ppe_blocked_reason":"%s","link_speed_mbps":%s,"duplex":"%s","ip":"%s","gateway":"%s","starlink":%s,"detected_profile":"%s","saved_profile":"%s","tcp_turbo":%s,"flow_offloading":%s,"linklayer_profile":"%s","baby_jumbo":%s,"mtu_mode":"%s","manual_mtu":%s,"current_mtu":%s,"l3_mtu":%s,"probed_mtu":%s,"sqm_section":"%s","sqm_installed":%s,"sqm_active":%s,"sqm_any_active":%s,"sqm_wan_count":%s,"sqm_download":%s,"sqm_upload":%s,"irqbalance_installed":%s,"irqbalance_active":%s,"irqbalance_native":%s,"mwan_active_wans":%s,"igmp_snooping":%s}\n' \
+			"$(json_escape "$iface")" "$(json_escape "$wan_label")" "$(json_escape "$proto")" "$(json_escape "$wan_dev")" "$(json_escape "$wan_l3_dev")" "$(json_escape "$wan_l3_dev")" "$(json_escape "$opt_wan_media")" "$(json_escape "$opt_tunnel")" "$(json_escape "$opt_vlan_mode")" "$(json_escape "$opt_rec_ll")" "$opt_rec_ov" "$opt_rec_mpu" "$(json_escape "$opt_rec_kw")" "$(json_escape "$opt_ppe_reason")" "$cur_speed" "$(json_escape "$cur_duplex")" "$(json_escape "$wan_ip")" "$(json_escape "$wan_gateway")" "$starlink" "$(json_escape "$detected_profile")" "$(json_escape "$saved_profile")" "$tcp_turbo" "$flow_offload" "$(json_escape "$linklayer_profile")" "$baby_jumbo" "$(json_escape "$saved_mtu_mode")" "$saved_manual_mtu" "$cur_mtu" "$l3_mtu" "$probed_mtu" "$(json_escape "$sqm_section")" "$sqm_installed" "$sqm_active" "$sqm_any_active" "$sqm_wan_count" "$sqm_download" "$sqm_upload" "$irq_installed" "$irq_active" "$irq_native" "$mwan_active_wans" "$igmp_snooping"
 		;;
 	wan-optimize-set)
 		shift
 		iface='wan' preset='' tcp_turbo='' flow_offload='' linklayer_profile='' baby_jumbo='' enable_sqm='' irqbalance='' sqm_upload='' sqm_download='' igmp_snooping='' mtu_mode='' manual_mtu=''
+		ark_wan_media='' ark_wan_media_set=0
 		for pair in "$@"; do
 			key="${pair%%=*}"; value="${pair#*=}"
 			case "$key" in
 				iface) iface="$value" ;;
 				preset) preset="$value" ;;
+				ark_wan_media|wan_media) ark_wan_media="$(ark_wan_media_normalize "$value")"; ark_wan_media_set=1 ;;
 				tcp_turbo) tcp_turbo="$value" ;;
 				flow_offload) flow_offload="$value" ;;
 				linklayer_profile) linklayer_profile="$value" ;;
@@ -2326,43 +2666,95 @@ handle_network() {
 				igmp_snooping) igmp_snooping="$value" ;;
 			esac
 		done
-		printf '%s' "$iface" | grep -Eq '^wan([0-9]+)?$' || { echo 'Interface WAN invalida' >&2; exit 2; }
+		printf '%s' "$iface" | grep -Eq '^(wan([0-9]+)?|wan[0-9]*_4|wwan([0-9]+)?)$' || { echo 'Interface WAN invalida' >&2; exit 2; }
 		[ "$(uci -q get "network.$iface")" = interface ] || { echo 'Interface WAN nao encontrada' >&2; exit 3; }
 		case "$enable_sqm" in ''|0|1) ;; *) echo 'Estado SQM invalido' >&2; exit 2 ;; esac
 		case "$irqbalance" in ''|0|1) ;; *) echo 'Estado IRQ Balance invalido' >&2; exit 2 ;; esac
+		if [ "$ark_wan_media_set" = "1" ]; then
+			uci -q set "network.$iface.ark_wan_media=$ark_wan_media"
+			uci commit network 2>/dev/null || true
+		fi
 		if [ -n "$preset" ]; then
 			if [ "$preset" = auto ]; then
-				proto="$(uci -q get "network.$iface.proto")"
-				wan_dev="$(uci -q get "network.$iface.device")"
-				status_json="$(ubus call "network.interface.$iface" status 2>/dev/null || true)"
-				wan_ip="$(printf '%s' "$status_json" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)"
-				wan_gateway="$(printf '%s' "$status_json" | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -n 1)"
-				wan_dns="$(printf '%s' "$status_json" | jsonfilter -e '@["dns-server"][@]' 2>/dev/null | tr '\n' ' ')"
-				starlink=false
-				starlink_cgnat_ipv4 "$wan_ip" && [ "$wan_gateway" = 100.64.0.1 ] && starlink=true
-				printf '%s' "$wan_dns" | grep -Eq '(^|[[:space:]])198\.54\.100\.' && starlink=true
-				case "$proto" in
-					pppoe) case "$wan_dev" in *.*) effective_preset='xpon_vlan' ;; *) effective_preset='xpon_bridge' ;; esac ;;
-					dhcp) [ "$starlink" = true ] && effective_preset='mobile_starlink' || effective_preset='dhcp_cable' ;;
-					static) effective_preset='dedicated_static' ;;
-					*) effective_preset='custom' ;;
-				esac
+				_auto_media="$(ark_wan_get_media "$iface" 2>/dev/null || echo auto)"
+				if [ -n "$_auto_media" ] && [ "$_auto_media" != "auto" ]; then
+					effective_preset="$_auto_media"
+				else
+					proto="$(uci -q get "network.$iface.proto")"
+					wan_dev="$(uci -q get "network.$iface.device")"
+					status_json="$(ubus call "network.interface.$iface" status 2>/dev/null || true)"
+					wan_ip="$(printf '%s' "$status_json" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)"
+					wan_gateway="$(printf '%s' "$status_json" | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -n 1)"
+					wan_dns="$(printf '%s' "$status_json" | jsonfilter -e '@["dns-server"][@]' 2>/dev/null | tr '\n' ' ')"
+					starlink=false
+					starlink_cgnat_ipv4 "$wan_ip" && [ "$wan_gateway" = 100.64.0.1 ] && starlink=true
+					printf '%s' "$wan_dns" | grep -Eq '(^|[[:space:]])198\.54\.100\.' && starlink=true
+					case "$proto" in
+						pppoe) case "$wan_dev" in *.*) effective_preset='xpon_vlan' ;; *) effective_preset='xpon_bridge' ;; esac ;;
+						dhcp) [ "$starlink" = true ] && effective_preset='mobile_starlink' || effective_preset='dhcp_cable' ;;
+						static) effective_preset='dedicated_static' ;;
+						*) effective_preset='custom' ;;
+					esac
+				fi
 			else
 				effective_preset="$preset"
 			fi
+			local _opt_sqm_has=0
+			{ [ -f "${ARK_ROOT}/etc/config/sqm" ] || [ -f /etc/config/sqm ]; } && { [ -x "${ARK_ROOT}/etc/init.d/sqm" ] || [ -x /etc/init.d/sqm ]; } && _opt_sqm_has=1
+			# WAN-02/WAN-06: preset nunca forca baby_jumbo=0 nem trava Lite sem SQM
 			case "$effective_preset" in
-				xpon_bridge) linklayer_profile='vdsl_44'; [ -z "$baby_jumbo" ] && baby_jumbo=0 ;;
-				xpon_vlan) linklayer_profile='vlan_34'; [ -z "$baby_jumbo" ] && baby_jumbo=0 ;;
-				dhcp_cable|mobile_starlink|dedicated_static) linklayer_profile='none'; [ -z "$baby_jumbo" ] && baby_jumbo=0 ;;
+				xpon_bridge) [ "$_opt_sqm_has" = "1" ] && [ -z "$linklayer_profile" ] && linklayer_profile='vdsl_44' ;;
+				xpon_vlan) [ "$_opt_sqm_has" = "1" ] && [ -z "$linklayer_profile" ] && linklayer_profile='vlan_34' ;;
+				dhcp_cable|docsis) [ "$_opt_sqm_has" = "1" ] && [ -z "$linklayer_profile" ] && linklayer_profile='docsis_18' ;;
+				mobile_starlink|starlink_leo|lte_5g_fwa|wisp_radio) [ "$_opt_sqm_has" = "1" ] && [ -z "$linklayer_profile" ] && linklayer_profile='docsis_18' ;;
+				dedicated_static|ethernet_direct) [ "$_opt_sqm_has" = "1" ] && [ -z "$linklayer_profile" ] && linklayer_profile='ftth_38' ;;
+				ftth_pon|vdsl_ptm|adsl_atm)
+					if [ "$_opt_sqm_has" = "1" ] && [ -z "$linklayer_profile" ]; then
+						fr_line="$(ark_wan_recommended_framing "$iface" "$effective_preset")"
+						set -- $fr_line
+						fr_ll="${1:-ethernet}"; fr_ov="${2:-18}"; fr_mpu="${3:-64}"; fr_kw="${4:-none}"
+						if [ "$fr_ll" = "atm" ]; then
+							case "$fr_ov" in 10) linklayer_profile='atm_10' ;; 14) linklayer_profile='atm_14' ;; 32) linklayer_profile='atm_32' ;; *) linklayer_profile='atm' ;; esac
+						elif [ "$fr_kw" = "ptm" ]; then
+							case "$fr_ov" in 22) linklayer_profile='ptm_22' ;; 34) linklayer_profile='ptm_34' ;; *) linklayer_profile='ptm_30' ;; esac
+						else
+							case "$fr_ov" in 38) linklayer_profile='ftth_38' ;; 42) linklayer_profile='ftth_42' ;; 48) linklayer_profile='ftth_48' ;; 52) linklayer_profile='ftth_52' ;; *) linklayer_profile='vdsl_44' ;; esac
+						fi
+					fi
+					;;
 				custom) ;;
 				*) echo 'Preset invalido' >&2; exit 2 ;;
 			esac
+			case "$preset" in
+				xpon_bridge|xpon_vlan|ftth_pon)
+					uci -q set "network.$iface.ark_wan_media=ftth_pon"
+					uci commit network 2>/dev/null || true
+					;;
+				dhcp_cable|docsis)
+					uci -q set "network.$iface.ark_wan_media=docsis"
+					uci commit network 2>/dev/null || true
+					;;
+				mobile_starlink|starlink_leo)
+					uci -q set "network.$iface.ark_wan_media=starlink_leo"
+					uci commit network 2>/dev/null || true
+					;;
+				dedicated_static|ethernet_direct)
+					uci -q set "network.$iface.ark_wan_media=ethernet_direct"
+					uci commit network 2>/dev/null || true
+					;;
+				vdsl_ptm|adsl_atm|lte_5g_fwa|wisp_radio)
+					uci -q set "network.$iface.ark_wan_media=$preset"
+					uci commit network 2>/dev/null || true
+					;;
+			esac
 		fi
-		case "$linklayer_profile" in
-			pppoe_28|vlan_34|vdsl_44|atm)
-				{ [ -f "${ARK_ROOT}/etc/config/sqm" ] || [ -f /etc/config/sqm ]; } && { [ -x "${ARK_ROOT}/etc/init.d/sqm" ] || [ -x /etc/init.d/sqm ]; } || { echo 'SQM / CAKE nao instalado. Instale o recurso antes de aplicar o perfil de overhead.' >&2; exit 3; }
-				;;
-		esac
+		if [ "$flow_offload" != 1 ]; then
+			case "$linklayer_profile" in
+				docsis_18|ptm_22|ptm_30|ptm_34|ftth_38|ftth_42|ftth_48|ftth_52|pppoe_28|vlan_34|vdsl_44|atm|atm_32|atm_10|atm_14)
+					{ [ -f "${ARK_ROOT}/etc/config/sqm" ] || [ -f /etc/config/sqm ]; } && { [ -x "${ARK_ROOT}/etc/init.d/sqm" ] || [ -x /etc/init.d/sqm ]; } || { echo 'SQM / CAKE nao instalado. Instale o recurso antes de aplicar o perfil de overhead.' >&2; exit 3; }
+					;;
+			esac
+		fi
 		if ark_is_satellite_or_ap && [ "$enable_sqm" = 1 ]; then
 			echo 'O controle de Bufferbloat (SQM/CAKE) é exclusivo do Roteador Mestre (Gateway). Desativado em modo Ponto de Acesso (AP).' >&2
 			exit 2
@@ -2475,14 +2867,22 @@ EOF
 				uci -q set firewall.@defaults[0].flow_offloading_hw=0
 				uci commit firewall
 				[ -z "${ARK_ROOT:-}" ] && command -v nft >/dev/null 2>&1 && nft delete flowtable inet fw4 ft 2>/dev/null || true
+				command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
 				/etc/init.d/firewall reload >/dev/null 2>&1 || true
+				echo 'WARN: Flow Offloading bloqueado enquanto Full Cone NAT esta ativo' >&2
 			else
 				# Trava de exclusao mutua: Fastpath/Flow Offloading desvia o trafego do kernel e quebra o SQM/CAKE.
-				# Desativa SQM em todas as filas ativas para garantir estabilidade.
+				# Desativa SQM em todas as filas ativas e sincroniza user_disabled (AL-ARK-021 / WAN-06).
+				local _had_sqm_on=0
 				for s in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.]*\)\.enabled=.1.$/\1/p'); do
 					uci -q set "sqm.$s.enabled=0"
+					_had_sqm_on=1
 				done
 				uci commit sqm 2>/dev/null || true
+				if [ "$_had_sqm_on" = "1" ]; then
+					command -v ark_sqm_sync_feature_state >/dev/null 2>&1 && ark_sqm_sync_feature_state 0 >/dev/null 2>&1 || true
+					command -v ark_sync_gaming_ports_and_bql >/dev/null 2>&1 && ark_sync_gaming_ports_and_bql >/dev/null 2>&1 || true
+				fi
 				/etc/init.d/sqm stop >/dev/null 2>&1 || true
 				enable_sqm=0
 
@@ -2499,8 +2899,9 @@ EOF
 				else
 					uci -q set firewall.@defaults[0].flow_offloading=1
 					# Detecta aceleracao em silicio MediaTek Filogic PPE / WED, MT7621 PPE ou Qualcomm IPQ NSS/PPE
+					# Guard de tuneis: DS-Lite/MAP/464XLAT/WireGuard default-route bloqueiam PPE em hardware
 					has_ppe=0
-					ark_has_ppe_offload && has_ppe=1
+					ark_has_ppe_offload && ! ark_has_tunnel_wan && has_ppe=1
 					if [ "$has_ppe" = 1 ]; then
 						uci -q set firewall.@defaults[0].flow_offloading_hw=1
 					else
@@ -2508,6 +2909,7 @@ EOF
 					fi
 				fi
 				uci commit firewall
+				command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
 				/etc/init.d/firewall reload >/dev/null 2>&1 || true
 			fi
 		elif [ "$flow_offload" = 0 ]; then
@@ -2538,13 +2940,8 @@ EOF
 		wan_device="$(sqm_device_for_network "$iface")"
 		valid_net_device "$wan_device" || { echo "Dispositivo SQM invalido para $iface" >&2; exit 2; }
 		if [ "$enable_sqm" = 1 ]; then
-			# Trava de exclusao mutua: SQM/CAKE ativo desliga Fastpath
-			uci -q set firewall.@defaults[0].flow_offloading=0
-			uci -q set firewall.@defaults[0].flow_offloading_hw=0
-			uci commit firewall
-			[ -z "${ARK_ROOT:-}" ] && command -v nft >/dev/null 2>&1 && nft delete flowtable inet fw4 ft 2>/dev/null || true
-			/etc/init.d/firewall reload >/dev/null 2>&1 || true
-
+			# AL-ARK-021 / WAN-06: gravar user_disabled=0 ANTES de subir daemon e salvar snapshot de offload
+			command -v ark_sqm_sync_feature_state >/dev/null 2>&1 && ark_sqm_sync_feature_state 1 >/dev/null 2>&1 || true
 			ensure_sqm_section "$sqm_section" "$wan_device"
 			uci -q set "sqm.$sqm_section.enabled=1"
 			sqm_changed=1
@@ -2577,56 +2974,29 @@ EOF
 				ark_wan_plan_sync_from_sqm "$sqm_section" "${sqm_download:-0}" "${sqm_upload:-0}" "exact"
 			fi
 		fi
-		if [ -n "$linklayer_profile" ]; then
+		if [ -n "$linklayer_profile" ] && ! { [ "$flow_offload" = 1 ] && [ "$linklayer_profile" = "none" ]; }; then
 			if uci -q get "sqm.$sqm_section" >/dev/null 2>&1; then
 				s="$sqm_section"
 				case "$linklayer_profile" in
-					none)
-						uci -q set "sqm.$s.linklayer=none"
-						uci -q delete "sqm.$s.linklayer_advanced"
-						uci -q delete "sqm.$s.overhead"
-						uci -q delete "sqm.$s.tcMPU"
-						uci -q delete "sqm.$s.mpu"
-						;;
-					pppoe_28)
-						uci -q set "sqm.$s.linklayer=ethernet"
-						uci -q set "sqm.$s.linklayer_advanced=1"
-						uci -q set "sqm.$s.overhead=28"
-						uci -q set "sqm.$s.tcMTU=2047"
-						uci -q set "sqm.$s.tcTSIZE=512"
-						uci -q set "sqm.$s.tcMPU=84"
-						uci -q set "sqm.$s.mpu=84"
-						uci -q set "sqm.$s.linklayer_adaptation_mechanism=default"
-						;;
-					vlan_34)
-						uci -q set "sqm.$s.linklayer=ethernet"
-						uci -q set "sqm.$s.linklayer_advanced=1"
-						uci -q set "sqm.$s.overhead=34"
-						uci -q set "sqm.$s.tcMTU=2047"
-						uci -q set "sqm.$s.tcTSIZE=512"
-						uci -q set "sqm.$s.tcMPU=84"
-						uci -q set "sqm.$s.mpu=84"
-						uci -q set "sqm.$s.linklayer_adaptation_mechanism=default"
-						;;
-					vdsl_44)
-						uci -q set "sqm.$s.linklayer=ethernet"
-						uci -q set "sqm.$s.linklayer_advanced=1"
-						uci -q set "sqm.$s.overhead=44"
-						uci -q set "sqm.$s.tcMTU=2047"
-						uci -q set "sqm.$s.tcTSIZE=512"
-						uci -q set "sqm.$s.tcMPU=84"
-						uci -q set "sqm.$s.mpu=84"
-						uci -q set "sqm.$s.linklayer_adaptation_mechanism=default"
-						;;
-					atm)
-						uci -q set "sqm.$s.linklayer=atm"
-						uci -q set "sqm.$s.overhead=44"
-						uci -q delete "sqm.$s.tcMPU"
-						uci -q delete "sqm.$s.mpu"
-						;;
+					none) _ark_apply_sqm_framing_to_section "$s" none 0 0 none ;;
+					docsis_18) _ark_apply_sqm_framing_to_section "$s" ethernet 18 64 none ;;
+					ptm_22) _ark_apply_sqm_framing_to_section "$s" ethernet 22 64 ptm ;;
+					ptm_30) _ark_apply_sqm_framing_to_section "$s" ethernet 30 64 ptm ;;
+					ptm_34) _ark_apply_sqm_framing_to_section "$s" ethernet 34 64 ptm ;;
+					ftth_38) _ark_apply_sqm_framing_to_section "$s" ethernet 38 84 none ;;
+					ftth_42) _ark_apply_sqm_framing_to_section "$s" ethernet 42 84 none ;;
+					ftth_48) _ark_apply_sqm_framing_to_section "$s" ethernet 48 84 none ;;
+					ftth_52) _ark_apply_sqm_framing_to_section "$s" ethernet 52 84 none ;;
+					pppoe_28) _ark_apply_sqm_framing_to_section "$s" ethernet 28 84 none ;;
+					vlan_34) _ark_apply_sqm_framing_to_section "$s" ethernet 34 84 none ;;
+					vdsl_44) _ark_apply_sqm_framing_to_section "$s" ethernet 44 84 none ;;
+					atm) _ark_apply_sqm_framing_to_section "$s" atm 44 0 none ;;
+					atm_32) _ark_apply_sqm_framing_to_section "$s" atm 32 0 none ;;
+					atm_10) _ark_apply_sqm_framing_to_section "$s" atm 10 0 none ;;
+					atm_14) _ark_apply_sqm_framing_to_section "$s" atm 14 0 none ;;
 				esac
+				sqm_changed=1
 			fi
-			sqm_changed=1
 		fi
 		uci -q get equipe_dashboard.wan_profiles >/dev/null 2>&1 || uci -q set equipe_dashboard.wan_profiles=wan_profiles
 		if [ -n "$preset" ]; then
@@ -2636,8 +3006,23 @@ EOF
 		uci commit equipe_dashboard
 		if [ "$sqm_changed" = 1 ]; then
 			uci commit sqm
-			/etc/init.d/sqm restart >/dev/null 2>&1 || true
-			command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq
+			# WAN-06: checar TODAS as filas SQM antes de chamar sqm stop (nao matar outras WANs em Multi-WAN)
+			local _opt_any_sqm_left=0
+			for s in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
+				[ "$(uci -q get "sqm.$s.enabled" 2>/dev/null || echo 0)" = "1" ] && { _opt_any_sqm_left=1; break; }
+			done
+			if [ "$_opt_any_sqm_left" = "1" ]; then
+				command -v ark_sqm_sync_feature_state >/dev/null 2>&1 && ark_sqm_sync_feature_state 1 >/dev/null 2>&1 || true
+				command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload >/dev/null 2>&1 || true
+				/etc/init.d/sqm restart >/dev/null 2>&1 || true
+				command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq >/dev/null 2>&1 || true
+			else
+				command -v ark_sqm_sync_feature_state >/dev/null 2>&1 && ark_sqm_sync_feature_state 0 >/dev/null 2>&1 || true
+				[ -x /etc/init.d/sqm ] && /etc/init.d/sqm stop >/dev/null 2>&1 || true
+				command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload >/dev/null 2>&1 || true
+			fi
+			command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+			command -v ark_sync_gaming_ports_and_bql >/dev/null 2>&1 && ark_sync_gaming_ports_and_bql >/dev/null 2>&1 || true
 		fi
 		wan_dev="$(uci -q get "network.$iface.device" || uci -q get "network.$iface.ifname")"
 		wan_l3_dev="$(sqm_device_for_network "$iface")"
@@ -2684,33 +3069,42 @@ EOF
 				fi
 			fi
 			uci commit network
-		elif [ "$mtu_mode" = "auto" ] && [ -z "$baby_jumbo" ]; then
+		elif [ "$mtu_mode" = "auto" ] && { [ -z "$baby_jumbo" ] || [ "$baby_jumbo" = "probe" ]; }; then
 			uci -q set "equipe_dashboard.wan_profiles.${iface}_mtu_mode=auto"
 			uci -q delete "equipe_dashboard.wan_profiles.${iface}_manual_mtu"
-			local detected_mtu=""
-			detected_mtu="$(ark_probe_path_mtu "$iface")"
-			case "$detected_mtu" in ''|*[!0-9]*) detected_mtu=1492 ;; esac
-			if [ "$detected_mtu" -eq 1500 ] && [ "$cur_wan_proto" = pppoe ]; then
-				if ark_ensure_phys_device_mtu "$wan_dev" 1508; then
-					uci -q set "network.$iface.mtu=1500"
-					uci -q set "network.$iface.device_mtu=1508"
-				else
-					detected_mtu=1492
-					uci -q set "network.$iface.mtu=1492"
+			case "$cur_wan_proto" in
+				dslite|map|464xlat|6rd|6in4)
+					# WAN-02: preservar MTU de tuneis L3 (ex.: 1460/1480)
 					uci -q delete "network.$iface.device_mtu"
-					ark_ensure_phys_device_mtu "$wan_dev" 1500
-				fi
-			elif [ "$detected_mtu" -lt 1500 ]; then
-				uci -q set "network.$iface.mtu=$detected_mtu"
-				uci -q delete "network.$iface.device_mtu"
-				ark_ensure_phys_device_mtu "$wan_dev" 1500
-			else
-				uci -q delete "network.$iface.device_mtu"
-				ark_ensure_phys_device_mtu "$wan_dev" 1500
-				[ "$cur_wan_proto" != pppoe ] && uci -q delete "network.$iface.mtu"
-			fi
-			printf '%s\n' "$detected_mtu" > "/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
-			[ -n "${ARK_ROOT:-}" ] && printf '%s\n' "$detected_mtu" > "${ARK_ROOT}/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
+					[ -n "$prev_wan_mtu" ] || uci -q set "network.$iface.mtu=1460"
+					;;
+				*)
+					local detected_mtu=""
+					detected_mtu="$(ark_probe_path_mtu "$iface")"
+					case "$detected_mtu" in ''|*[!0-9]*) detected_mtu=1492 ;; esac
+					if [ "$detected_mtu" -eq 1500 ] && [ "$cur_wan_proto" = pppoe ]; then
+						if ark_ensure_phys_device_mtu "$wan_dev" 1508; then
+							uci -q set "network.$iface.mtu=1500"
+							uci -q set "network.$iface.device_mtu=1508"
+						else
+							detected_mtu=1492
+							uci -q set "network.$iface.mtu=1492"
+							uci -q delete "network.$iface.device_mtu"
+							ark_ensure_phys_device_mtu "$wan_dev" 1500
+						fi
+					elif [ "$detected_mtu" -lt 1500 ]; then
+						uci -q set "network.$iface.mtu=$detected_mtu"
+						uci -q delete "network.$iface.device_mtu"
+						ark_ensure_phys_device_mtu "$wan_dev" 1500
+					else
+						uci -q delete "network.$iface.device_mtu"
+						ark_ensure_phys_device_mtu "$wan_dev" 1500
+						[ "$cur_wan_proto" != pppoe ] && uci -q delete "network.$iface.mtu"
+					fi
+					printf '%s\n' "$detected_mtu" > "/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
+					[ -n "${ARK_ROOT:-}" ] && printf '%s\n' "$detected_mtu" > "${ARK_ROOT}/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
+					;;
+			esac
 			uci commit network
 		elif [ "$baby_jumbo" = 1 ]; then
 			if [ "$mtu_mode" = "auto" ]; then
@@ -2742,7 +3136,10 @@ EOF
 			else
 				ark_ensure_phys_device_mtu "$wan_dev" 1500
 				uci -q delete "network.$iface.device_mtu"
-				[ "$(uci -q get "network.$iface.mtu")" = "1492" ] && uci -q delete "network.$iface.mtu"
+				case "$cur_wan_proto" in
+					dslite|map|464xlat|6rd|6in4) ;;
+					*) [ "$(uci -q get "network.$iface.mtu")" = "1492" ] && uci -q delete "network.$iface.mtu" ;;
+				esac
 				rm -f "/tmp/ark-mtu-probed-$iface" 2>/dev/null || true
 				uci commit network
 			fi
@@ -2763,7 +3160,10 @@ EOF
 					printf '1492\n' > "${ARK_ROOT}/sys/class/net/pppoe-$iface/mtu" 2>/dev/null || true
 				fi
 			else
-				uci -q delete "network.$iface.mtu"
+				case "$cur_wan_proto" in
+					dslite|map|464xlat|6rd|6in4) ;;
+					*) uci -q delete "network.$iface.mtu" ;;
+				esac
 			fi
 			uci -q delete "network.$iface.device_mtu"
 			ark_ensure_phys_device_mtu "$wan_dev" 1500
@@ -3042,7 +3442,9 @@ EOF
 		uci -q set equipe_dashboard.main=settings
 		uci -q set equipe_dashboard.main.ping_target="$target"
 		if [ "$target" = "custom" ] && [ -n "$custom_ip" ]; then
-			clean_ip="$(printf '%s' "$custom_ip" | tr -cd 'a-zA-Z0-9.:_-' | cut -c1-64)"
+			# WAN-22: bloqueia '-' inicial (flag injection em /bin/ping e mwan3)
+			printf '%s' "$custom_ip" | grep -Eq '^[a-zA-Z0-9][a-zA-Z0-9.:_-]{0,63}$' || { echo 'Alvo de ping personalizado invalido' >&2; exit 2; }
+			clean_ip="$custom_ip"
 			uci -q set equipe_dashboard.main.ping_custom_ip="$clean_ip"
 		else
 			uci -q delete equipe_dashboard.main.ping_custom_ip 2>/dev/null || true
@@ -3051,13 +3453,19 @@ EOF
 		track_ips="$(get_configured_ping_track_ips)"
 		if [ -f /etc/config/mwan3 ]; then
 			for mw in $(uci -q show mwan3 2>/dev/null | grep '=interface' | cut -d. -f2 | cut -d= -f1); do
+				_mw_fam="$(uci -q get "mwan3.$mw.family" 2>/dev/null || echo 'ipv4')"
+				[ "$_mw_fam" = "ipv6" ] && continue
 				uci -q delete "mwan3.$mw.track_ip" 2>/dev/null || true
 				for tip in $track_ips; do
-					uci -q add_list "mwan3.$mw.track_ip=$tip"
+					valid_ipv4 "$tip" && uci -q add_list "mwan3.$mw.track_ip=$tip"
 				done
 			done
 			uci commit mwan3 2>/dev/null || true
-			if [ -x /usr/sbin/mwan3 ] && [ -x /etc/init.d/mwan3 ] && /etc/init.d/mwan3 enabled 2>/dev/null; then
+			# WAN-13: nunca religar mwan3 se Speedify conectado, user_disabled=1 ou modo AP/HUB
+			if [ -z "${ARK_ROOT:-}" ] && ! ark_is_satellite_or_ap && ! ark_is_hub_mode && \
+			   [ "$(uci -q get equipe_dashboard.mwan3.user_disabled 2>/dev/null || echo 0)" != "1" ] && \
+			   [ "$(uci -q get equipe_dashboard.speedify.desired_state 2>/dev/null || true)" != "connected" ] && \
+			   [ -x /usr/sbin/mwan3 ] && [ -x /etc/init.d/mwan3 ] && /etc/init.d/mwan3 enabled 2>/dev/null; then
 				/usr/sbin/mwan3 restart >/dev/null 2>&1 || true
 			fi
 		fi

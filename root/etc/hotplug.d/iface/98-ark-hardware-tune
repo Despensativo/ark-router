@@ -46,16 +46,28 @@ fi
 [ "$ACTION" = "ifup" ] || exit 0
 
 _ark_ht_pppoe_ifup() {
-	local _lib="$1" _pdev="$2" _idev="$3" _ifc="$4" _rp="$5" _s _sq_if _sq_on=0
+	local _lib="$1" _pdev="$2" _idev="$3" _ifc="$4" _rp="$5" _s _sq_if _sq_on=0 _cores=1 _ht_en _ht_dis
+	[ -f "${_lib}/common.sh" ] && . "${_lib}/common.sh"
 	[ -f "${_lib}/hw-tune.sh" ] && . "${_lib}/hw-tune.sh"
-	if command -v ark_hw_apply_iface_latency >/dev/null 2>&1; then
-		ark_hw_apply_iface_latency "$_pdev"
-		[ -d "${_rp}/sys/class/net/${_idev}" ] && ark_hw_apply_iface_latency "$_idev"
+	_ht_en="$(uci -q ${_rp:+-c "$_rp/etc/config"} get equipe_dashboard.hardware_tune.enabled 2>/dev/null || echo 1)"
+	_ht_dis="$(uci -q ${_rp:+-c "$_rp/etc/config"} get equipe_dashboard.hardware_tune.user_disabled 2>/dev/null || echo 0)"
+	if [ "$_ht_en" = "1" ] && [ "$_ht_dis" != "1" ]; then
+		if [ -r "${_rp}/proc/cpuinfo" ]; then
+			_cores="$(grep -c '^processor' "${_rp}/proc/cpuinfo" 2>/dev/null || echo 1)"
+		fi
+		case "$_cores" in ''|*[!0-9]*) _cores=1 ;; esac
+		if [ "$_cores" -gt 1 ] && command -v ark_hw_tune_irq_affinity >/dev/null 2>&1; then
+			ark_hw_tune_irq_affinity "$_cores"
+		fi
+		if command -v ark_hw_apply_iface_latency >/dev/null 2>&1; then
+			ark_hw_apply_iface_latency "$_pdev"
+			[ -d "${_rp}/sys/class/net/${_idev}" ] && ark_hw_apply_iface_latency "$_idev"
+		fi
+		command -v ark_hw_apply_rps_all >/dev/null 2>&1 && ark_hw_apply_rps_all
 	fi
-	command -v ark_hw_apply_rps_all >/dev/null 2>&1 && ark_hw_apply_rps_all
-	for _s in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
-		[ "$(uci -q get "sqm.${_s}.enabled" 2>/dev/null || echo 0)" = "1" ] || continue
-		_sq_if="$(uci -q get "sqm.${_s}.interface" 2>/dev/null || true)"
+	for _s in $(uci -q ${_rp:+-c "$_rp/etc/config"} show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
+		[ "$(uci -q ${_rp:+-c "$_rp/etc/config"} get "sqm.${_s}.enabled" 2>/dev/null || echo 0)" = "1" ] || continue
+		_sq_if="$(uci -q ${_rp:+-c "$_rp/etc/config"} get "sqm.${_s}.interface" 2>/dev/null || true)"
 		if [ "$_sq_if" = "$_pdev" ] || [ "$_sq_if" = "$_ifc" ]; then
 			_sq_on=1
 			break
@@ -71,39 +83,54 @@ _ark_ht_pppoe_ifup() {
 }
 
 # Ignora loopback, pppoe e interfaces virtuais/tuneis/alias IPv6 (para nao causar recalibracoes redundantes no boot),
-# aplicando sintonia serializada de RPS/GSO/SQM quando pppoe* sobe.
+# aplicando sintonia serializada de RPS/IRQ/GSO/SQM quando pppoe* sobe.
+_is_pppoe_ifup=0
+ppp_dev=""
 case "${INTERFACE}:${DEVICE}" in
 	pppoe*:*|*:pppoe*)
+		_is_pppoe_ifup=1
 		case "$DEVICE" in
 			pppoe-*) ppp_dev="$DEVICE" ;;
 			*) ppp_dev="pppoe-${INTERFACE}" ;;
 		esac
-		ifb_dev="ifb4${ppp_dev}"
-		if [ -f "${lib_dir}/serialized-job.sh" ]; then
-			. "${lib_dir}/serialized-job.sh"
-			mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
-			_iface_safe="$(printf '%s' "${INTERFACE:-wan}" | tr -cd 'A-Za-z0-9_.-')"
-			[ -n "$_iface_safe" ] || _iface_safe="wan"
-			_pppoe_job="${root_prefix}/tmp/ark-hardware-tune-pppoe-${_iface_safe}"
-			if [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
-				ark_serialized_job "$_pppoe_job" _ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 || true
-			else
-				ark_serialized_job "$_pppoe_job" _ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 &
-			fi
-		else
-			if [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
-				_ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 || true
-			else
-				_ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 &
-			fi
-		fi
-		exit 0
 		;;
 	loopback:*|wan6*:*|xlatd*:*|*_4:*|*:464-*|wg*:*|*:wg*|zt*:*|*:zt*|tun*:*|*:tun*|tap*:*|*:tap*|guest*:*|*:br-guest|*:phy*|*:wlan*|*:ath*|*:wifi*|*:mld*|iot*:*|*:br-iot) exit 0 ;;
+	*)
+		if [ "$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get "network.${INTERFACE}.proto" 2>/dev/null || echo '')" = "pppoe" ] && \
+		   [ -d "${root_prefix}/sys/class/net/pppoe-${INTERFACE}" ]; then
+			_is_pppoe_ifup=1
+			ppp_dev="pppoe-${INTERFACE}"
+		fi
+		;;
 esac
 
-# Verifica se a sintonia esta habilitada no sistema
+if [ "$_is_pppoe_ifup" = "1" ]; then
+	ifb_dev="ifb4${ppp_dev}"
+	if [ -f "${lib_dir}/serialized-job.sh" ]; then
+		. "${lib_dir}/serialized-job.sh"
+		mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+		_iface_safe="$(printf '%s' "${INTERFACE:-wan}" | tr -cd 'A-Za-z0-9_.-')"
+		[ -n "$_iface_safe" ] || _iface_safe="wan"
+		_pppoe_job="${root_prefix}/tmp/ark-hardware-tune-pppoe-${_iface_safe}"
+		if [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
+			ark_serialized_job "$_pppoe_job" _ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 || true
+		else
+			ark_serialized_job "$_pppoe_job" _ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 &
+		fi
+	else
+		if [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
+			_ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 || true
+		else
+			_ark_ht_pppoe_ifup "$lib_dir" "$ppp_dev" "$ifb_dev" "$INTERFACE" "$root_prefix" >/dev/null 2>&1 &
+		fi
+	fi
+	exit 0
+fi
+
+# Verifica se a sintonia esta habilitada no sistema (SYS-20: respeitar hardware_tune.user_disabled=1)
 [ -x "${root_prefix}/etc/init.d/ark-hardware-tune" ] || exit 0
+[ "$(uci -q get equipe_dashboard.hardware_tune.user_disabled 2>/dev/null || echo 0)" = "1" ] && exit 0
+[ "$(uci -q get equipe_dashboard.hardware_tune.enabled 2>/dev/null || echo 1)" = "0" ] && exit 0
 
 # Inicia em background silencioso
 "${root_prefix}/etc/init.d/ark-hardware-tune" start >/dev/null 2>&1 &

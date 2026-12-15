@@ -1,0 +1,528 @@
+#!/bin/sh
+# /www/cgi-bin/ark-cluster-api
+# Authenticated LAN/Mesh control-plane endpoint for ARK Smart RRM & Multi-AP Cluster.
+# Strict POSIX BusyBox /bin/ash compliant. Authorization: ARK-HMAC-SHA256 only (uhttpd whitelist).
+
+[ -n "${ARK_ROOT:-}" ] || ARK_ROOT=""
+if [ -z "${ARK_LIB_DIR:-}" ]; then
+	if [ -n "$ARK_ROOT" ] && [ -d "${ARK_ROOT}/usr/lib/ark" ]; then
+		ARK_LIB_DIR="${ARK_ROOT}/usr/lib/ark"
+	elif [ -d "/usr/lib/ark" ]; then
+		ARK_LIB_DIR="/usr/lib/ark"
+	else
+		_self_dir="$(dirname "$0")"
+		if [ -d "${_self_dir}/../../usr/lib/ark" ]; then
+			ARK_LIB_DIR="${_self_dir}/../../usr/lib/ark"
+		else
+			ARK_LIB_DIR="/usr/lib/ark"
+		fi
+		unset _self_dir
+	fi
+fi
+
+_cgi_reply() {
+	local code msg
+	code="$1"
+	msg="$2"
+	[ -n "${body_file:-}" ] && rm -f "$body_file" 2>/dev/null || true
+	printf 'Status: %s\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n\r\n%s\n' "$code" "$msg"
+	exit 0
+}
+
+remote="${REMOTE_ADDR:-}"
+if [ -z "$remote" ]; then
+	_cgi_reply "403 Forbidden" '{"ok":false,"error":"No remote IP"}'
+fi
+
+_uci_api() {
+	if [ -n "$ARK_ROOT" ]; then
+		uci -q -c "${ARK_ROOT}/etc/config" "$@"
+	else
+		uci -q "$@"
+	fi
+}
+
+# Anti-WAN / LAN isolation check (same strict perimeter as ark-mesh-export)
+client_is_lan_subnet() {
+	case "$remote" in
+		*:*) return 1 ;;
+	esac
+	local lan_ip="" lan_mask="" lan_json=""
+	if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+		lan_json="$(ubus call network.interface.lan status 2>/dev/null || true)"
+		lan_ip="$(printf '%s' "$lan_json" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null || true)"
+		lan_mask="$(printf '%s' "$lan_json" | jsonfilter -e '@["ipv4-address"][0].mask' 2>/dev/null || true)"
+	fi
+	[ -n "$lan_ip" ] || lan_ip="$(_uci_api get network.lan.ipaddr 2>/dev/null || true)"
+	[ -n "$lan_mask" ] || lan_mask="$(_uci_api get network.lan.netmask 2>/dev/null || printf '24')"
+	[ -n "$lan_ip" ] && [ -n "$lan_mask" ] || return 1
+	awk -v client="$remote" -v lan="$lan_ip" -v mask="$lan_mask" '
+		function ipnum(ip,   p, i) {
+			if (split(ip, p, ".") != 4) return -1
+			for (i = 1; i <= 4; i++) {
+				if (p[i] !~ /^[0-9]+$/ || p[i] + 0 < 0 || p[i] + 0 > 255) return -1
+			}
+			return (((p[1]*256+p[2])*256+p[3])*256+p[4])
+		}
+		function mask_bits(m,   v, b, i) {
+			if (m ~ /^[0-9]+$/) return int(m)
+			v = ipnum(m)
+			if (v < 0) return -1
+			b = 0
+			for (i = 31; i >= 0; i--) {
+				if (int(v / (2 ^ i)) % 2 == 1) b++
+				else break
+			}
+			return b
+		}
+		BEGIN {
+			c = ipnum(client); l = ipnum(lan); bits = mask_bits(mask)
+			if (c < 0 || l < 0 || bits < 0 || bits > 32) exit 1
+			block = 2 ^ (32 - bits)
+			exit (int(c / block) == int(l / block)) ? 0 : 1
+		}'
+}
+
+is_authorized_peer_net() {
+	[ "$remote" = "127.0.0.1" ] && return 0
+	[ "$remote" = "::1" ] && return 0
+
+	local dev="" wan_devs="" lan_devs="" sec="" d=""
+	case "$remote" in
+		[fF][eE]80:*%*)
+			dev="${remote#*%}"
+			;;
+		[fF][eE]80:*)
+			# Unscoped link-local IPv6 is ambiguous across br-lan/br-guest/wan
+			return 1
+			;;
+		*:*)
+			if command -v ip >/dev/null 2>&1; then
+				dev="$(ip -6 route get "$remote" 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}')"
+			fi
+			;;
+		*)
+			if command -v ip >/dev/null 2>&1; then
+				dev="$(ip -4 route get "$remote" 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}')"
+			fi
+			;;
+	esac
+
+	for sec in $(_uci_api show network 2>/dev/null | grep -E '=interface$' | cut -d. -f2 | cut -d= -f1); do
+		case "$sec" in
+			wan|wan[0-9]*|wwan*)
+				for d in $(_uci_api get "network.${sec}.device" 2>/dev/null || true) $(_uci_api get "network.${sec}.ifname" 2>/dev/null || true); do
+					[ -n "$d" ] && wan_devs="$wan_devs $d"
+				done
+				if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+					for d in $(ubus call "network.interface.${sec}" status 2>/dev/null | jsonfilter -e '@.l3_device' -e '@.device' 2>/dev/null || true); do
+						[ -n "$d" ] && wan_devs="$wan_devs $d"
+					done
+				fi
+				;;
+		esac
+	done
+
+	if [ -n "$dev" ]; then
+		case "$dev" in
+			pppoe-*|wwan*|br-guest*|guest*|wgclient*) return 1 ;;
+		esac
+		for d in $wan_devs; do
+			[ "$dev" = "$d" ] && return 1
+		done
+
+		case "$dev" in
+			br-lan|br-lan.*|lo|wg0|wg[0-9]*|zt*|zerotier*) return 0 ;;
+		esac
+
+		for d in $(_uci_api get network.lan.device 2>/dev/null || true) $(_uci_api get network.lan.ifname 2>/dev/null || true); do
+			[ -n "$d" ] && lan_devs="$lan_devs $d"
+		done
+		if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+			for d in $(ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.l3_device' -e '@.device' 2>/dev/null || true); do
+				[ -n "$d" ] && lan_devs="$lan_devs $d"
+			done
+		fi
+		for d in $lan_devs; do
+			[ "$dev" = "$d" ] && return 0
+		done
+		return 1
+	fi
+
+	client_is_lan_subnet
+}
+
+is_valid_host_header() {
+	local h="${HTTP_HOST:-}"
+	[ -z "$h" ] && return 0
+	case "$h" in
+		\[*\]:*) h="${h#\[}"; h="${h%\]:*}" ;;
+		\[*\])   h="${h#\[}"; h="${h%\]}" ;;
+		*:*)
+			case "$h" in
+				*:*:*) ;;
+				*) h="${h%:*}" ;;
+			esac
+			;;
+	esac
+	case "$h" in
+		127.0.0.1|::1) return 0 ;;
+		*[!0-9a-fA-F:.-]*) return 1 ;;
+	esac
+	printf '%s\n' "$h" | awk -F. 'NF == 4 { for (i=1;i<=4;i++) if ($i !~ /^[0-9]+$/ || $i+0 < 0 || $i+0 > 255) exit 1; exit 0 } { exit 1 }' && return 0
+	printf '%s' "$h" | grep -Eq '^([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}$' && return 0
+	return 1
+}
+
+if ! is_valid_host_header || ! is_authorized_peer_net; then
+	_cgi_reply "403 Forbidden" '{"ok":false,"error":"Access restricted to local LAN/WireGuard/ZeroTier peers"}'
+fi
+
+# Carrega common.sh e modules/rrm.sh para HMAC POSIX, tempo constante, peers e RF
+. "${ARK_LIB_DIR}/common.sh"
+. "${ARK_LIB_DIR}/modules/rrm.sh"
+
+# Extrai parametro op= da QUERY_STRING (set -f evita globbing de caracteres curinga)
+op=""
+_qs="${QUERY_STRING:-}"
+_old_ifs="$IFS"
+set -f
+IFS='&'
+for _kv in $_qs; do
+	case "$_kv" in
+		op=*) op="${_kv#op=}"; break ;;
+	esac
+done
+IFS="$_old_ifs"
+set +f
+unset _qs _old_ifs _kv
+
+case "$op" in
+	nonce|heartbeat|telemetry|plan_apply|plan_stage|plan_ack|ftsae_sync) ;;
+	*) _cgi_reply "400 Bad Request" '{"ok":false,"error":"Invalid or missing op"}' ;;
+esac
+
+method="${REQUEST_METHOD:-GET}"
+now_ts="${ARK_CLUSTER_NOW_EPOCH:-$(date +%s 2>/dev/null || echo 0)}"
+case "$now_ts" in ''|*[!0-9]*) now_ts=0 ;; esac
+
+nonce_dir="${ARK_ROOT}/tmp/ark-cluster-nonces"
+if [ -L "$nonce_dir" ]; then
+	_cgi_reply "500 Internal Server Error" '{"ok":false,"error":"Unsafe nonce directory"}'
+fi
+( umask 077; mkdir -p "$nonce_dir" 2>/dev/null || true )
+
+cleanup_expired_nonces() {
+	local f f_exp cnt=0 excess list="" old_f
+	for f in "${nonce_dir}"/*; do
+		[ -f "$f" ] || continue
+		if [ -L "$f" ]; then
+			rm -f "$f" 2>/dev/null || true
+			continue
+		fi
+		f_exp="$(awk 'NR==1 {print $1}' "$f" 2>/dev/null || echo 0)"
+		case "$f_exp" in ''|*[!0-9]*) f_exp=0 ;; esac
+		if [ "$now_ts" -gt 0 ] && [ "$f_exp" -gt 0 ] && [ "$now_ts" -gt "$f_exp" ]; then
+			rm -f "$f" 2>/dev/null || true
+			continue
+		fi
+		cnt=$((cnt + 1))
+		list="${list}${f_exp} ${f}
+"
+	done
+	if [ "$cnt" -gt 128 ]; then
+		excess=$((cnt - 128))
+		printf '%s' "$list" | sort -n 2>/dev/null | head -n "$excess" | while IFS=' ' read -r _ old_f; do
+			[ -n "$old_f" ] && rm -f "$old_f" 2>/dev/null || true
+		done
+	fi
+}
+
+# ------------------------------------------------------------------------------
+# GET ?op=nonce -> emite nonce 32-hex (TTL 30s, uso unico)
+# ------------------------------------------------------------------------------
+if [ "$op" = "nonce" ]; then
+	[ "$method" = "GET" ] || _cgi_reply "405 Method Not Allowed" '{"ok":false,"error":"GET required for nonce"}'
+	cleanup_expired_nonces
+	new_nonce=""
+	if [ -r /dev/urandom ]; then
+		new_nonce="$(head -c 16 /dev/urandom 2>/dev/null | _ark_cluster_str_to_hex 2>/dev/null || true)"
+	fi
+	new_nonce="$(printf '%s' "$new_nonce" | tr 'A-F' 'a-f' | tr -cd '0-9a-f' | head -c 32)"
+	if [ "${#new_nonce}" -lt 32 ]; then
+		new_nonce="$(printf '%s:%s:%s' "$$" "$now_ts" "$remote" | _ark_cluster_sha256_stdin | head -c 32)"
+	fi
+	exp_ts=$((now_ts + 30))
+	( umask 077; printf '%s %s\n' "$exp_ts" "$remote" > "${nonce_dir}/${new_nonce}" ) || \
+		_cgi_reply "500 Internal Server Error" '{"ok":false,"error":"Unable to store nonce"}'
+	_cgi_reply "200 OK" "$(printf '{"ok":true,"nonce":"%s","ts":%s}' "$new_nonce" "$now_ts")"
+fi
+
+# ------------------------------------------------------------------------------
+# POST autenticado via Authorization: ARK-HMAC-SHA256 node=...,ts=...,nonce=...,sig=...
+# ------------------------------------------------------------------------------
+[ "$method" = "POST" ] || _cgi_reply "405 Method Not Allowed" '{"ok":false,"error":"POST required"}'
+
+content_len="${CONTENT_LENGTH:-0}"
+case "$content_len" in ''|*[!0-9]*) content_len=0 ;; esac
+if [ "$content_len" -gt 65536 ]; then
+	_cgi_reply "413 Payload Too Large" '{"ok":false,"error":"Payload exceeds 64 KiB"}'
+fi
+
+body_file="${ARK_ROOT}/tmp/ark-cluster-body.$$"
+_ark_has_mut_lock=0
+_cgi_cleanup() {
+	rm -f "$body_file" 2>/dev/null || true
+	[ "${_ark_has_mut_lock:-0}" = "1" ] && ark_release_mutation_lock
+}
+_cgi_unlock() {
+	ark_release_mutation_lock
+	_ark_has_mut_lock=0
+	trap '_cgi_cleanup' EXIT
+	trap '_cgi_cleanup; exit 130' INT TERM HUP
+}
+trap '_cgi_cleanup' EXIT
+trap '_cgi_cleanup; exit 130' INT TERM HUP
+
+if [ "$content_len" -gt 0 ]; then
+	( umask 077; head -c "$content_len" > "$body_file" )
+else
+	( umask 077; head -c 65536 > "$body_file" )
+fi
+
+# Exige estritamente header Authorization whitelisted no uhttpd (NUNCA X-ARK-*)
+auth_hdr="${HTTP_AUTHORIZATION:-}"
+case "$auth_hdr" in
+	ARK-HMAC-SHA256\ *)
+		auth_params="${auth_hdr#ARK-HMAC-SHA256 }"
+		;;
+	*)
+		_cgi_reply "403 Forbidden" '{"ok":false,"error":"Missing or invalid Authorization ARK-HMAC-SHA256 header"}'
+		;;
+esac
+
+auth_node=""
+auth_ts=""
+auth_nonce=""
+auth_sig=""
+_old_ifs="$IFS"
+set -f
+IFS=','
+for _p in $auth_params; do
+	_p="$(printf '%s' "$_p" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+	case "$_p" in
+		node=*)  auth_node="${_p#node=}" ;;
+		ts=*)    auth_ts="${_p#ts=}" ;;
+		nonce=*) auth_nonce="${_p#nonce=}" ;;
+		sig=*)   auth_sig="${_p#sig=}" ;;
+	esac
+done
+IFS="$_old_ifs"
+set +f
+unset _old_ifs _p
+
+# Validacao estrita de sintaxe dos campos do header
+case "$auth_node" in
+	''|*[!0-9A-Fa-f:_-]*) _cgi_reply "403 Forbidden" '{"ok":false,"error":"Invalid node parameter"}' ;;
+esac
+case "$auth_ts" in
+	''|*[!0-9]*) _cgi_reply "403 Forbidden" '{"ok":false,"error":"Invalid ts parameter"}' ;;
+esac
+[ "${#auth_ts}" -le 12 ] || _cgi_reply "403 Forbidden" '{"ok":false,"error":"Invalid ts length"}'
+case "$auth_nonce" in
+	''|*[!0-9A-Fa-f]*) _cgi_reply "403 Forbidden" '{"ok":false,"error":"Invalid nonce parameter"}' ;;
+esac
+[ "${#auth_nonce}" -ge 16 ] && [ "${#auth_nonce}" -le 64 ] || \
+	_cgi_reply "403 Forbidden" '{"ok":false,"error":"Invalid nonce length"}'
+auth_sig_lc="$(printf '%s' "$auth_sig" | tr 'A-F' 'a-f')"
+case "$auth_sig_lc" in
+	''|*[!0-9a-f]*) _cgi_reply "403 Forbidden" '{"ok":false,"error":"Invalid signature format"}' ;;
+esac
+[ "${#auth_sig_lc}" -eq 64 ] || _cgi_reply "403 Forbidden" '{"ok":false,"error":"Invalid signature length"}'
+
+cluster_tok="$(_ark_rrm_uci get equipe_dashboard.mesh.cluster_token 2>/dev/null | tr -cd 'A-Za-z0-9_-' || true)"
+if [ "${#cluster_tok}" -lt 12 ]; then
+	_cgi_reply "403 Forbidden" '{"ok":false,"error":"Cluster token not configured"}'
+fi
+
+# Validacao de janela temporal (+-60s se relogio >= 2024; sem NTP exige nonce unico valido)
+if [ "$now_ts" -ge 1704067200 ]; then
+	ts_diff=$((now_ts - auth_ts))
+	[ "$ts_diff" -lt 0 ] && ts_diff=$((-ts_diff))
+	if [ "$ts_diff" -gt 60 ]; then
+		_cgi_reply "403 Forbidden" '{"ok":false,"error":"Timestamp outside +-60s window"}'
+	fi
+fi
+
+nonce_lc="$(printf '%s' "$auth_nonce" | tr 'A-F' 'a-f')"
+nonce_file="${nonce_dir}/${nonce_lc}"
+if [ ! -f "$nonce_file" ] || [ -L "$nonce_file" ]; then
+	_cgi_reply "403 Forbidden" '{"ok":false,"error":"Unknown or already consumed nonce"}'
+fi
+nonce_exp="$(awk 'NR==1 {print $1}' "$nonce_file" 2>/dev/null || echo 0)"
+case "$nonce_exp" in ''|*[!0-9]*) nonce_exp=0 ;; esac
+if [ "$now_ts" -gt 0 ] && [ "$nonce_exp" -gt 0 ] && [ "$now_ts" -gt "$nonce_exp" ]; then
+	rm -f "$nonce_file" 2>/dev/null || true
+	_cgi_reply "403 Forbidden" '{"ok":false,"error":"Expired nonce"}'
+fi
+
+body_sha="$(_ark_cluster_sha256_stdin < "$body_file")"
+canonical="POST|${op}|${auth_node}|${auth_ts}|${auth_nonce}|${body_sha}"
+expected_sig="$(ark_cluster_hmac_sha256 "$cluster_tok" "$canonical")"
+if ! ark_cluster_const_eq "$auth_sig_lc" "$expected_sig"; then
+	_cgi_reply "403 Forbidden" '{"ok":false,"error":"HMAC signature verification failed"}'
+fi
+
+# Consumo atomico de uso unico (anti-replay mesmo sob concorrencia)
+if ! mv "$nonce_file" "${nonce_file}.used.$$" 2>/dev/null; then
+	_cgi_reply "403 Forbidden" '{"ok":false,"error":"Nonce replay detected"}'
+fi
+rm -f "${nonce_file}.used.$$" 2>/dev/null || true
+
+body_json="$(cat "$body_file" 2>/dev/null || true)"
+[ -n "$body_json" ] || body_json="{}"
+
+# ------------------------------------------------------------------------------
+# Dispatch autenticado: heartbeat | telemetry | plan_apply | plan_stage | plan_ack
+# ------------------------------------------------------------------------------
+case "$op" in
+	heartbeat)
+		hb_node="$(_ark_rrm_json_get_str "$body_json" "node_id")"
+		[ -n "$hb_node" ] || hb_node="$auth_node"
+		hb_host="$(_ark_rrm_json_get_str "$body_json" "hostname")"
+		hb_plat="$(_ark_rrm_json_get_str "$body_json" "platform")"
+		[ -n "$hb_plat" ] || hb_plat="mac80211"
+		hb_bh_t="$(_ark_rrm_json_get_str "$body_json" "backhaul_type")"
+		[ -n "$hb_bh_t" ] || hb_bh_t="wired"
+		hb_bh_b="$(_ark_rrm_json_get_str "$body_json" "backhaul_band")"
+		hb_up="$(_ark_rrm_json_get_scalar "$body_json" "uptime")"
+		hb_cb="$(_ark_rrm_json_get_scalar "$body_json" "coldboot_busy")"
+		hb_ep="$(_ark_rrm_json_get_scalar "$body_json" "plan_epoch")"
+		hb_wft="$(_ark_rrm_json_get_scalar "$body_json" "wpad_ft_sae")"
+		hb_wwnm="$(_ark_rrm_json_get_scalar "$body_json" "wpad_wnm")"
+		hb_radios="$(printf '%s' "$body_json" | tr '\n' ' ' | awk '{
+			s = $0
+			if (match(s, /"radios"[[:space:]]*:[[:space:]]*\[/)) {
+				rest = substr(s, RSTART + RLENGTH - 1)
+				depth = 0; out = ""; in_s = 0; esc = 0
+				for (i = 1; i <= length(rest); i++) {
+					c = substr(rest, i, 1)
+					out = out c
+					if (esc) { esc = 0; continue }
+					if (c == "\\" && in_s) { esc = 1; continue }
+					if (c == "\"") { in_s = !in_s; continue }
+					if (in_s) continue
+					if (c == "[") depth++
+					else if (c == "]") { depth--; if (depth == 0) break }
+				}
+				if (depth == 0) print out; exit
+			}
+		}')"
+		[ -n "$hb_radios" ] || hb_radios="[]"
+		ark_cluster_peer_upsert "$hb_node" "$remote" "$hb_host" "$hb_plat" "$hb_bh_t" "$hb_bh_b" \
+			"${hb_up:-0}" "${hb_cb:-false}" "${hb_ep:-0}" "$hb_radios" 0 "${hb_wft:-false}" "${hb_wwnm:-false}" || \
+			_cgi_reply "500 Internal Server Error" '{"ok":false,"error":"Failed to update peer registry"}'
+		_cgi_reply "200 OK" "$(printf '{"ok":true,"op":"heartbeat","node_id":"%s","ip":"%s","ts":%s}' \
+			"$(json_escape "$hb_node")" "$(json_escape "$remote")" "$now_ts")"
+		;;
+
+	telemetry)
+		scan_req="$(_ark_rrm_json_get_str "$body_json" "scan")"
+		case "$scan_req" in passive|active) ;; *) scan_req="none" ;; esac
+		telem_out="$(ark_rrm_collect_local_telemetry "$scan_req")"
+		_cgi_reply "200 OK" "$telem_out"
+		;;
+
+	plan_apply|plan_stage)
+		if command -v ark_qca_coldboot_busy >/dev/null 2>&1 && ark_qca_coldboot_busy; then
+			_cgi_reply "503 Service Unavailable" '{"ok":false,"error":"QSDK coldboot busy","coldboot_busy":true}'
+		fi
+		if ! ark_acquire_mutation_lock "cluster_${op}" >/dev/null 2>&1; then
+			_cgi_reply "409 Conflict" '{"ok":false,"error":"Router mutation lock busy"}'
+		fi
+		_ark_has_mut_lock=1
+
+		plan_epoch="$(_ark_rrm_json_get_scalar "$body_json" "plan_epoch")"
+		case "$plan_epoch" in ''|*[!0-9]*) plan_epoch="$now_ts" ;; esac
+		is_dfs="$(_ark_rrm_json_get_scalar "$body_json" "is_dfs")"
+		case "$is_dfs" in 1|true) is_dfs=1 ;; *) is_dfs=0 ;; esac
+		rb_sec="$(_ark_rrm_json_get_scalar "$body_json" "rollback_sec")"
+		case "$rb_sec" in ''|*[!0-9]*) rb_sec=0 ;; esac
+		apply_in="$(_ark_rrm_json_get_scalar "$body_json" "apply_in_sec")"
+		case "$apply_in" in ''|*[!0-9]*) apply_in=10 ;; esac
+		m_ip="$(_ark_rrm_json_get_str "$body_json" "master_ip")"
+		_ark_cluster_valid_ip "$m_ip" || m_ip="$remote"
+		_ark_cluster_valid_ip "$m_ip" || m_ip=""
+
+		ark_rrm_save_rollback_snapshot "$plan_epoch"
+
+		if [ "$op" = "plan_stage" ]; then
+			min_rb=$((apply_in + 90))
+			if [ "${ARK_RRM_WATCHDOG_ALLOW_SHORT:-0}" != "1" ] && [ "$rb_sec" -lt "$min_rb" ]; then
+				rb_sec="$min_rb"
+			fi
+			[ "$rb_sec" -gt 0 ] || rb_sec="$min_rb"
+			(
+				_ark_rrm_reset_subshell_lock
+				[ "$apply_in" -gt 0 ] && sleep "$apply_in"
+				_ark_rrm_with_mut_lock "cluster_stage_apply" ark_rrm_apply_plan_payload "$body_json" >/dev/null 2>&1 || true
+				if [ -n "$m_ip" ] && _ark_cluster_valid_ip "$m_ip" && command -v ping >/dev/null 2>&1; then
+					sleep 3
+					if ! ping -c 2 -W 2 "$m_ip" >/dev/null 2>&1; then
+						_ark_rrm_with_mut_lock "cluster_stage_rb" ark_rrm_restore_rollback_snapshot >/dev/null 2>&1 || true
+						exit 0
+					fi
+				fi
+				_ark_rrm_rollback_watchdog_loop "$plan_epoch" "$rb_sec" "$is_dfs" require_ack
+			) </dev/null >/dev/null 2>&1 &
+			printf '%s\n' "$!" > "${ARK_ROOT}/tmp/ark-rrm-watchdog.${plan_epoch}.pid" 2>/dev/null || true
+			_cgi_unlock
+			_cgi_reply "200 OK" "$(printf '{"ok":true,"op":"plan_stage","plan_epoch":%s,"apply_in_sec":%s,"rollback_sec":%s,"staged":true}' \
+				"$plan_epoch" "$apply_in" "$rb_sec")"
+		else
+			if [ "$is_dfs" = "1" ]; then
+				[ "${ARK_RRM_WATCHDOG_ALLOW_SHORT:-0}" != "1" ] && [ "$rb_sec" -lt 90 ] && rb_sec=90
+			else
+				[ "$rb_sec" -lt 1 ] && rb_sec=60
+			fi
+			applied_method="$(ark_rrm_apply_plan_payload "$body_json" 2>/dev/null || echo 'reload')"
+			ark_rrm_schedule_rollback "$plan_epoch" "$rb_sec" "$is_dfs"
+			_cgi_unlock
+			_cgi_reply "200 OK" "$(printf '{"ok":true,"op":"plan_apply","plan_epoch":%s,"method":"%s","rollback_sec":%s}' \
+				"$plan_epoch" "$(json_escape "$applied_method")" "$rb_sec")"
+		fi
+		;;
+
+	plan_ack)
+		ack_epoch="$(_ark_rrm_json_get_scalar "$body_json" "plan_epoch")"
+		case "$ack_epoch" in
+			''|*[!0-9]*) _cgi_reply "400 Bad Request" '{"ok":false,"error":"Missing numeric plan_epoch"}' ;;
+		esac
+		ark_rrm_ack_plan "$ack_epoch"
+		_cgi_reply "200 OK" "$(printf '{"ok":true,"op":"plan_ack","plan_epoch":%s,"acked":true}' "$ack_epoch")"
+		;;
+
+	ftsae_sync)
+		if command -v ark_qca_coldboot_busy >/dev/null 2>&1 && ark_qca_coldboot_busy; then
+			_cgi_reply "503 Service Unavailable" '{"ok":false,"error":"QSDK coldboot busy","coldboot_busy":true}'
+		fi
+		if ! ark_acquire_mutation_lock "cluster_ftsae_sync" >/dev/null 2>&1; then
+			_cgi_reply "409 Conflict" '{"ok":false,"error":"Router mutation lock busy"}'
+		fi
+		_ark_has_mut_lock=1
+		if [ ! -f "${ARK_LIB_DIR}/modules/rrm_adv.sh" ]; then
+			_cgi_unlock
+			_cgi_reply "501 Not Implemented" '{"ok":false,"error":"rrm_adv module unavailable"}'
+		fi
+		. "${ARK_LIB_DIR}/modules/rrm_adv.sh"
+		sync_out="$(ark_ftsae_apply_remote_sync "$body_json" 2>/dev/null)" && sync_rc=0 || sync_rc=$?
+		_cgi_unlock
+		if [ "$sync_rc" -eq 0 ]; then
+			[ -n "$sync_out" ] || sync_out='{"ok":true,"op":"ftsae_sync"}'
+			_cgi_reply "200 OK" "$sync_out"
+		else
+			[ -n "$sync_out" ] || sync_out='{"ok":false,"error":"FT-SAE sync rejected"}'
+			_cgi_reply "403 Forbidden" "$sync_out"
+		fi
+		;;
+esac

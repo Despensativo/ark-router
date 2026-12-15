@@ -281,24 +281,35 @@ esac
         os.makedirs(tpl_dir, exist_ok=True)
         with open(os.path.join(tpl_dir, "ruleset.uc"), "w", encoding="utf-8") as f:
             f.write("{% if (fw4.default_option('fullcone')): %}fullcone;{% endif %}\n")
+        self.sb.uci_set("sqm.wan1.enabled=0")
+        self.sb.uci_set("sqm.wan2.enabled=0")
         self.sb.uci_set("firewall.@defaults[0].flow_offloading=1")
 
         res_fw4_on = self.sb.run_control("nat-fullcone-set", "2")
         self.assertEqual(res_fw4_on.returncode, 0, res_fw4_on.stderr)
         self.assertEqual(self.sb.uci_get("equipe_dashboard.nat.saved_fullcone"), "__unset__")
         self.assertEqual(self.sb.uci_get("firewall.@defaults[0].fullcone"), "2")
+        # WAN-15: nat-fullcone-set 2 automatically turns off flow_offloading=0 to prevent offload_conflict
+        self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading"), "0")
 
         st_fw4 = json.loads(self.sb.run_control("nat-status").stdout)
         self.assertTrue(st_fw4["kernel_fullcone_supported"])
         self.assertTrue(st_fw4["kernel_fullcone_active"])
         self.assertEqual(st_fw4["kernel_fullcone_engine"], "nft_fullcone")
         self.assertEqual(st_fw4["effective_nat_grade"], "FULL_CONE_NAT1")
-        self.assertTrue(st_fw4["offload_conflict"])
+        self.assertFalse(st_fw4["offload_conflict"])
+
+        # Manual re-enable of flow_offloading=1 while fullcone=2 is active MUST report offload_conflict=True
+        self.sb.uci_set("firewall.@defaults[0].flow_offloading=1")
+        st_fw4_conflict = json.loads(self.sb.run_control("nat-status").stdout)
+        self.assertTrue(st_fw4_conflict["offload_conflict"])
+        self.sb.uci_set("firewall.@defaults[0].flow_offloading=0")
 
         res_fw4_off = self.sb.run_control("nat-fullcone-set", "0")
         self.assertEqual(res_fw4_off.returncode, 0, res_fw4_off.stderr)
         self.assertEqual(self.sb.uci_get("equipe_dashboard.nat.fullcone_mode"), "0")
         self.assertIn(self.sb.uci_get("firewall.@defaults[0].fullcone"), ("", None))
+        self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading"), "1")
 
         # 3. fw3 legado com xt_FULLCONENAT
         if os.path.exists(self.sb.fw4_wrapper):

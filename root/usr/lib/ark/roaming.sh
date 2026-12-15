@@ -14,11 +14,19 @@ if [ -z "${_ARK_COMMON_SH_LOADED:-}" ]; then
 fi
 
 _ark_roaming_uci() {
+	local rc=0 cfg_d
 	if [ -n "${ARK_ROOT:-}" ]; then
-		uci -q -c "${ARK_ROOT}/etc/config" "$@"
+		uci -q -c "${ARK_ROOT}/etc/config" "$@" || rc=$?
 	else
-		uci -q "$@"
+		uci -q "$@" || rc=$?
 	fi
+	if [ "$rc" -eq 0 ] && [ "${1:-}" = "commit" ] && [ "${2:-}" = "wireless" ]; then
+		cfg_d="${UCI_CONFIG_DIR:-${ARK_ROOT:-}/etc/config}"
+		if [ -f "${cfg_d}/wireless" ] && [ -n "$(_ark_roaming_uci get equipe_dashboard.roaming.ft_sae_key 2>/dev/null || true)" ]; then
+			chmod 600 "${cfg_d}/wireless" 2>/dev/null || true
+		fi
+	fi
+	return "$rc"
 }
 
 _ark_roaming_radio_band() {
@@ -87,7 +95,7 @@ ark_usteer_expected_ssids() {
 	local local_mode all_pairs all_ssids multi_ssids sec dev dev_dis mode dis net ssid
 	local_mode="${1:-$(_ark_roaming_uci get usteer.@usteer[0].local_mode 2>/dev/null || echo '1')}"
 	all_pairs="$(
-		for sec in $(_ark_roaming_uci show wireless 2>/dev/null | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)=wifi-iface$/\1/p'); do
+		for sec in $(_ark_roaming_uci show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
 			mode="$(_ark_roaming_uci get "wireless.$sec.mode" 2>/dev/null || echo 'ap')"
 			[ "$mode" = "ap" ] || continue
 			dis="$(_ark_roaming_uci get "wireless.$sec.disabled" 2>/dev/null || echo '0')"
@@ -120,28 +128,41 @@ ark_usteer_configured_ssids() {
 	_ark_roaming_uci show usteer 2>/dev/null | awk '
 		/^usteer\.[^.]+\.ssid_list=/ {
 			sub(/^[^=]*=/, "")
-			while (length($0) > 0) {
-				sub(/^[ \t]+/, "")
-				if (length($0) == 0) break
-				if (substr($0, 1, 1) == "\047") {
-					rest = substr($0, 2)
-					idx = index(rest, "\047")
-					if (idx > 0) {
-						val = substr(rest, 1, idx - 1)
-						if (val != "") print val
-						$0 = substr(rest, idx + 1)
-					} else {
-						if (rest != "") print rest
-						break
+			s = $0
+			while (length(s) > 0) {
+				sub(/^[ \t]+/, "", s)
+				if (length(s) == 0) break
+				if (substr(s, 1, 1) == "\047") {
+					s = substr(s, 2)
+					val = ""
+					while (length(s) > 0) {
+						idx = index(s, "\047")
+						if (idx == 0) {
+							val = val s
+							s = ""
+							break
+						}
+						val = val substr(s, 1, idx - 1)
+						if (substr(s, idx, 4) == "\047\\\047\047") {
+							val = val "\047"
+							s = substr(s, idx + 4)
+						} else if (idx == length(s) || substr(s, idx + 1, 1) ~ /[ \t]/) {
+							s = substr(s, idx + 1)
+							break
+						} else {
+							val = val "\047"
+							s = substr(s, idx + 1)
+						}
 					}
+					if (val != "") print val
 				} else {
-					n = match($0, /[ \t]/)
+					n = match(s, /[ \t]/)
 					if (n > 0) {
-						val = substr($0, 1, n - 1)
+						val = substr(s, 1, n - 1)
 						if (val != "") print val
-						$0 = substr($0, n + 1)
+						s = substr(s, n + 1)
 					} else {
-						print $0
+						print s
 						break
 					}
 				}
@@ -154,12 +175,12 @@ ark_usteer_configured_ssids() {
 ark_usteer_ssids_dirty() {
 	local exp_ssids cur_ssids
 	exp_ssids="$(ark_usteer_expected_ssids "${1:-}")"
-	[ -n "$exp_ssids" ] || return 1
 	cur_ssids="$(ark_usteer_configured_ssids)"
 	[ "$cur_ssids" != "$exp_ssids" ]
 }
 
 # Sincroniza usteer.@usteer[0].ssid_list com os SSIDs LAN ativos sem duplicar entradas
+# WIF-26 / AL-ARK-004: se exp_ssids for vazio (local_mode=1 sem SSID multi-banda), remove ssid_list obsoleto.
 ark_usteer_sync_ssids() {
 	local force_sync exp_ssids s_item
 	force_sync="${1:-0}"
@@ -168,32 +189,218 @@ ark_usteer_sync_ssids() {
 		[ "$(_ark_roaming_uci get equipe_dashboard.wifi.usteer_enabled 2>/dev/null || echo '1')" != "0" ] || return 0
 	fi
 	exp_ssids="$(ark_usteer_expected_ssids)"
-	[ -n "$exp_ssids" ] || return 0
 	if ark_usteer_ssids_dirty; then
 		_ark_roaming_uci delete usteer.@usteer[0].ssid_list 2>/dev/null || true
-		while IFS= read -r s_item; do
-			[ -n "$s_item" ] && _ark_roaming_uci add_list "usteer.@usteer[0].ssid_list=$s_item"
-		done <<EOF
+		if [ -n "$exp_ssids" ]; then
+			while IFS= read -r s_item; do
+				[ -n "$s_item" ] && _ark_roaming_uci add_list "usteer.@usteer[0].ssid_list=$s_item"
+			done <<EOF
 $exp_ssids
 EOF
+		fi
 		_ark_roaming_uci commit usteer 2>/dev/null || true
 	fi
 	return 0
 }
 
-# Tabela canonica de parametros do usteer: Solo (local_mode=1) vs Multi-AP (local_mode=0)
+# Retorna 0 em ambientes Qualcomm QSDK / Wi-Fi SON (qcawificfg80211)
+_ark_roaming_is_qsdk() {
+	local root_prefix
+	root_prefix="${ARK_ROOT:-}"
+	if { command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; } || \
+	   { command -v ark_has_qualcomm_son >/dev/null 2>&1 && ark_has_qualcomm_son; } || \
+	   grep -q "qcawificfg80211" "${root_prefix}/etc/config/wireless" 2>/dev/null; then
+		return 0
+	fi
+	return 1
+}
+
+# Perfil ativo de roaming (fonte unica): conservative | residential | dense (default: residential)
+ark_roaming_profile() {
+	local prof
+	prof="$(_ark_roaming_uci get equipe_dashboard.roaming.profile 2>/dev/null || echo 'residential')"
+	case "$prof" in
+		conservative|residential|dense) printf '%s\n' "$prof" ;;
+		*) printf 'residential\n' ;;
+	esac
+}
+
+# Valor esperado de rrm_beacon_report: '0' em mac80211 (todos os 3 perfis; evita Table E-1 do usteer), '1' apenas em QSDK
+ark_roaming_expected_beacon_report() {
+	if _ark_roaming_is_qsdk; then
+		printf '1\n'
+	else
+		printf '0\n'
+	fi
+}
+
+# Politica canonica de wpa_group_rekey por interface:
+# '0' em 2.4 GHz com isolate='1' (protege IoTs mfp=False em conservative/residential); '86400' em redes modernas / 5G / 6G / dense (L4-P0-48).
+ark_roaming_target_rekey() {
+	local sec prof dev band iso
+	sec="${1:-}"
+	prof="${2:-$(ark_roaming_profile)}"
+	[ -n "$sec" ] || { printf '86400\n'; return 0; }
+	dev="$(_ark_roaming_uci get "wireless.${sec}.device" 2>/dev/null || echo '')"
+	band="$(_ark_roaming_radio_band "$dev")"
+	iso="$(_ark_roaming_uci get "wireless.${sec}.isolate" 2>/dev/null || echo '0')"
+	if [ "$prof" != "dense" ] && [ "$band" = "2g" ] && [ "$iso" = "1" ]; then
+		printf '0\n'
+	else
+		printf '86400\n'
+	fi
+}
+
+# Determina se a interface AP LAN deve receber 802.11r (FT local):
+# - Preserva T-039 ('0' em sae/sae-mixed/owe/none/QSDK) e '0' em conservative ou isolate='1'
+# - Simetrico por SSID (2.4G + 5G): se qualquer VAP LAN ativo do mesmo SSID tiver isolate='1', retorna '0' para o SSID todo
+ark_roaming_iface_wants_11r() {
+	local sec prof mode net enc iso ssid sib s_mode s_dis s_net s_ssid s_iso
+	sec="${1:-}"
+	prof="${2:-$(ark_roaming_profile)}"
+	[ -n "$sec" ] || { printf '0\n'; return 0; }
+	if _ark_roaming_is_qsdk || [ "$prof" = "conservative" ]; then
+		printf '0\n'
+		return 0
+	fi
+	case "$sec" in *guest*) printf '0\n'; return 0 ;; esac
+	mode="$(_ark_roaming_uci get "wireless.${sec}.mode" 2>/dev/null || echo 'ap')"
+	[ "$mode" = "ap" ] || { printf '0\n'; return 0; }
+	net="$(_ark_roaming_uci get "wireless.${sec}.network" 2>/dev/null || echo 'lan')"
+	[ -z "$net" ] || [ "$net" = "lan" ] || { printf '0\n'; return 0; }
+	enc="$(_ark_roaming_uci get "wireless.${sec}.encryption" 2>/dev/null || echo 'none')"
+	case "$enc" in
+		psk2*) ;;
+		*) printf '0\n'; return 0 ;;
+	esac
+	iso="$(_ark_roaming_uci get "wireless.${sec}.isolate" 2>/dev/null || echo '0')"
+	[ "$iso" = "1" ] && { printf '0\n'; return 0; }
+
+	ssid="$(_ark_roaming_uci get "wireless.${sec}.ssid" 2>/dev/null || echo '')"
+	if [ -n "$ssid" ]; then
+		for sib in $(_ark_roaming_uci show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+			[ "$sib" = "$sec" ] && continue
+			case "$sib" in *guest*) continue ;; esac
+			s_mode="$(_ark_roaming_uci get "wireless.${sib}.mode" 2>/dev/null || echo 'ap')"
+			[ "$s_mode" = "ap" ] || continue
+			s_dis="$(_ark_roaming_uci get "wireless.${sib}.disabled" 2>/dev/null || echo '0')"
+			[ "$s_dis" = "1" ] && continue
+			s_net="$(_ark_roaming_uci get "wireless.${sib}.network" 2>/dev/null || echo 'lan')"
+			[ -z "$s_net" ] || [ "$s_net" = "lan" ] || continue
+			s_ssid="$(_ark_roaming_uci get "wireless.${sib}.ssid" 2>/dev/null || echo '')"
+			[ "$s_ssid" = "$ssid" ] || continue
+			s_iso="$(_ark_roaming_uci get "wireless.${sib}.isolate" 2>/dev/null || echo '0')"
+			if [ "$s_iso" = "1" ]; then
+				printf '0\n'
+				return 0
+			fi
+		done
+	fi
+	printf '1\n'
+}
+
+# Paridade de descoberta 6 GHz em mac80211 (FILS 20ms + Unsolicited Broadcast Probe Response 20ms + RNR)
+ark_roaming_apply_6g_discovery() {
+	local sec dev band mode net chg=0
+	sec="${1:-}"
+	[ -n "$sec" ] || return 1
+	_ark_roaming_is_qsdk && return 1
+	mode="$(_ark_roaming_uci get "wireless.${sec}.mode" 2>/dev/null || echo 'ap')"
+	[ "$mode" = "ap" ] || return 1
+	net="$(_ark_roaming_uci get "wireless.${sec}.network" 2>/dev/null || echo 'lan')"
+	[ -z "$net" ] || [ "$net" = "lan" ] || return 1
+	dev="$(_ark_roaming_uci get "wireless.${sec}.device" 2>/dev/null || echo '')"
+	band="$(_ark_roaming_radio_band "$dev")"
+	[ "$band" = "6g" ] || return 1
+	_ark_roaming_uci_set_if_diff "wireless.${sec}.fils_discovery_max_interval" "20" && chg=1
+	_ark_roaming_uci_set_if_diff "wireless.${sec}.unsol_bcast_probe_resp_interval" "20" && chg=1
+	_ark_roaming_uci_set_if_diff "wireless.${sec}.rnr" "1" && chg=1
+	[ "$chg" = "1" ] && return 0 || return 1
+}
+
+# Aplica ou limpa opcoes 802.11r em uma interface AP LAN conforme ark_roaming_iface_wants_11r (retorna 0 se alterou UCI)
+ark_roaming_apply_11r_iface() {
+	local sec fallback_md prof wants cur_md eff_md chg=0 _rk _enc
+	sec="${1:-}"
+	fallback_md="${2:-}"
+	prof="${3:-$(ark_roaming_profile)}"
+	[ -n "$sec" ] || return 1
+	wants="$(ark_roaming_iface_wants_11r "$sec" "$prof")"
+	if [ "$wants" = "1" ]; then
+		cur_md="$(_ark_roaming_uci get "wireless.${sec}.mobility_domain" 2>/dev/null || echo '')"
+		if printf '%s' "$cur_md" | grep -Eq '^[0-9A-Fa-f]{4}$'; then
+			eff_md="$cur_md"
+		elif printf '%s' "$fallback_md" | grep -Eq '^[0-9A-Fa-f]{4}$'; then
+			eff_md="$fallback_md"
+		else
+			eff_md="$(_ark_roaming_uci get equipe_dashboard.mesh.mobility_domain 2>/dev/null || echo '')"
+			printf '%s' "$eff_md" | grep -Eq '^[0-9A-Fa-f]{4}$' || eff_md="a1b2"
+		fi
+		_ark_roaming_uci_set_if_diff "wireless.${sec}.ieee80211r" "1" && chg=1
+		_ark_roaming_uci_set_if_diff "wireless.${sec}.ft_over_ds" "0" && chg=1
+		_ark_roaming_uci_set_if_diff "wireless.${sec}.ft_psk_generate_local" "1" && chg=1
+		_ark_roaming_uci_set_if_diff "wireless.${sec}.reassociation_deadline" "20000" && chg=1
+		_ark_roaming_uci_set_if_diff "wireless.${sec}.mobility_domain" "$eff_md" && chg=1
+	else
+		# Fase 4 opt-in: preserva FT-SAE centralizado valido (default ft_sae_enabled=0 permanece 100% inalterado)
+		if [ "$(_ark_roaming_uci get equipe_dashboard.roaming.ft_sae_enabled 2>/dev/null || echo '0')" = "1" ] && \
+		   [ "$prof" != "conservative" ] && ! _ark_roaming_is_qsdk; then
+			_enc="$(_ark_roaming_uci get "wireless.${sec}.encryption" 2>/dev/null || echo '')"
+			case "$_enc" in
+				sae|sae-mixed)
+					if [ "$(_ark_roaming_uci get "wireless.${sec}.ieee80211r" 2>/dev/null || echo '0')" = "1" ] && \
+					   [ "$(_ark_roaming_uci get "wireless.${sec}.ft_psk_generate_local" 2>/dev/null || echo '1')" = "0" ] && \
+					   [ -n "$(_ark_roaming_uci get "wireless.${sec}.r0kh" 2>/dev/null || true)" ] && \
+					   [ -n "$(_ark_roaming_uci get "wireless.${sec}.r1kh" 2>/dev/null || true)" ]; then
+						return 1
+					fi
+					;;
+			esac
+		fi
+		for _rk in ieee80211r ft_over_ds ft_psk_generate_local reassociation_deadline mobility_domain r0kh r1kh pmk_r1_push r0_key_lifetime nasid r1_key_holder ft_iface rxkh_file; do
+			_ark_roaming_uci_del_if_set "wireless.${sec}.${_rk}" && chg=1
+		done
+	fi
+	[ "$chg" = "1" ] && return 0 || return 1
+}
+
+# Tabela canonica reconciliada de parametros do usteer (Perfis conservative | residential | dense + guarda !ark_hostapd_has_wnm)
 ark_usteer_expected_param() {
-	local key lm
+	local key lm prof wnm_ok
 	key="${1:-}"
 	lm="${2:-$(ark_usteer_expected_local_mode)}"
+	prof="${3:-$(ark_roaming_profile)}"
+	wnm_ok=1
+	if command -v ark_hostapd_has_wnm >/dev/null 2>&1; then
+		ark_hostapd_has_wnm || wnm_ok=0
+	fi
 	case "$key" in
 		local_mode) printf '%s\n' "$lm" ;;
 		network) printf 'lan\n' ;;
 		ipv6) printf '0\n' ;;
 		syslog) printf '1\n' ;;
 		debug_level) printf '1\n' ;;
-		roam_scan_tries) printf '3\n' ;;
-		roam_scan_timeout) printf '0\n' ;;
+		roam_scan_snr)
+			if [ "$wnm_ok" = "0" ]; then printf '0\n'; else printf '0\n'; fi ;;
+		roam_trigger_snr)
+			if [ "$wnm_ok" = "0" ]; then printf '0\n'; else printf '0\n'; fi ;;
+		signal_diff_threshold)
+			case "$prof" in dense) printf '8\n' ;; *) printf '10\n' ;; esac ;;
+		roam_kick_delay) printf '15000\n' ;;
+		steer_reject_timeout)
+			case "$prof" in dense) printf '90000\n' ;; *) printf '120000\n' ;; esac ;;
+		roam_trigger_interval)
+			case "$prof" in dense) printf '45000\n' ;; *) printf '60000\n' ;; esac ;;
+		roam_scan_interval) printf '10000\n' ;;
+		roam_scan_timeout) printf '60000\n' ;;
+		roam_scan_tries) printf '2\n' ;;
+		band_steering_interval)
+			case "$prof" in
+				conservative) printf '0\n' ;;
+				dense) printf '90000\n' ;;
+				*) printf '120000\n' ;;
+			esac ;;
+		band_steering_min_snr) printf '%s\n' '-65' ;;
 		assoc_steering) printf '0\n' ;;
 		probe_steering) printf '0\n' ;;
 		min_connect_snr) printf '0\n' ;;
@@ -204,35 +411,28 @@ ark_usteer_expected_param() {
 		load_kick_enabled) printf '0\n' ;;
 		link_measurement_interval) printf '0\n' ;;
 		max_neighbor_reports) printf '8\n' ;;
-		roam_scan_snr) [ "$lm" = "0" ] && printf '%s\n' '-68' || printf '%s\n' '-74' ;;
-		roam_trigger_snr) [ "$lm" = "0" ] && printf '%s\n' '-75' || printf '%s\n' '-78' ;;
-		signal_diff_threshold) [ "$lm" = "0" ] && printf '7\n' || printf '8\n' ;;
-		roam_scan_interval) [ "$lm" = "0" ] && printf '3000\n' || printf '10000\n' ;;
-		roam_trigger_interval) [ "$lm" = "0" ] && printf '15000\n' || printf '30000\n' ;;
-		roam_kick_delay) [ "$lm" = "0" ] && printf '10000\n' || printf '15000\n' ;;
-		steer_reject_timeout) [ "$lm" = "0" ] && printf '15000\n' || printf '60000\n' ;;
 		local_sta_timeout) [ "$lm" = "0" ] && printf '60000\n' || printf '120000\n' ;;
 		seen_policy_timeout) [ "$lm" = "0" ] && printf '15000\n' || printf '30000\n' ;;
-		band_steering_interval) [ "$lm" = "0" ] && printf '60000\n' || printf '120000\n' ;;
-		band_steering_min_snr) [ "$lm" = "0" ] && printf '%s\n' '-68' || printf '%s\n' '-70' ;;
 		*) return 1 ;;
 	esac
 }
 
-# Retorna 0 se qualquer parametro calibrado do usteer divergir do perfil Solo/Multi-AP ou houver opcoes legadas
+# Retorna 0 se qualquer parametro calibrado do usteer divergir do perfil ativo ou houver opcoes legadas
 ark_usteer_needs_calibration() {
-	local lm k cur exp
+	local lm prof k cur exp
 	lm="${1:-$(ark_usteer_expected_local_mode)}"
+	prof="${2:-$(ark_roaming_profile)}"
 	[ -n "$(_ark_roaming_uci get usteer.@usteer[0] 2>/dev/null)" ] || return 0
 	for k in local_mode band_steering_min_snr min_snr min_connect_snr \
 	         roam_scan_snr roam_trigger_snr signal_diff_threshold \
-	         roam_scan_interval roam_trigger_interval roam_kick_delay \
+	         roam_scan_interval roam_scan_timeout roam_scan_tries \
+	         roam_trigger_interval roam_kick_delay \
 	         steer_reject_timeout local_sta_timeout seen_policy_timeout \
 	         band_steering_interval load_kick_enabled load_balancing_threshold \
 	         link_measurement_interval max_retry_band assoc_steering \
 	         probe_steering max_neighbor_reports; do
 		cur="$(_ark_roaming_uci get "usteer.@usteer[0].${k}" 2>/dev/null || echo '')"
-		exp="$(ark_usteer_expected_param "$k" "$lm")"
+		exp="$(ark_usteer_expected_param "$k" "$lm" "$prof")"
 		[ "$cur" = "$exp" ] || return 0
 	done
 	[ -n "$(_ark_roaming_uci get usteer.@usteer[0].max_retries 2>/dev/null || echo '')" ] && return 0
@@ -240,12 +440,13 @@ ark_usteer_needs_calibration() {
 	return 1
 }
 
-# Aplica calibracao canonica Solo vs Multi-AP do usteer (OpenWrt 23.05-25.12) e sincroniza ssid_list
+# Aplica calibracao canonica do perfil ativo do usteer (OpenWrt 23.05-25.12) e sincroniza ssid_list
 ark_usteer_apply_defaults() {
-	local root_prefix usteer_cfg exp_lm k val
+	local root_prefix usteer_cfg exp_lm prof k val
 	root_prefix="${ARK_ROOT:-}"
 	usteer_cfg="${root_prefix}/etc/config/usteer"
 	exp_lm="$(ark_usteer_expected_local_mode)"
+	prof="${1:-$(ark_roaming_profile)}"
 	[ -n "$root_prefix" ] || mkdir -p /etc/config 2>/dev/null || true
 	[ -f "$usteer_cfg" ] || touch "$usteer_cfg" 2>/dev/null || true
 	[ -n "$(_ark_roaming_uci get usteer.@usteer[0] 2>/dev/null)" ] || _ark_roaming_uci add usteer usteer >/dev/null 2>&1 || true
@@ -257,7 +458,7 @@ ark_usteer_apply_defaults() {
 	         roam_scan_interval roam_trigger_interval roam_kick_delay \
 	         steer_reject_timeout local_sta_timeout seen_policy_timeout \
 	         band_steering_interval band_steering_min_snr; do
-		val="$(ark_usteer_expected_param "$k" "$exp_lm")"
+		val="$(ark_usteer_expected_param "$k" "$exp_lm" "$prof")"
 		_ark_roaming_uci set "usteer.@usteer[0].${k}=${val}"
 	done
 	_ark_roaming_uci delete usteer.@usteer[0].event_log_types 2>/dev/null || true
@@ -304,34 +505,34 @@ _ark_roaming_uci_del_if_set() {
 	return 1
 }
 
-# Migracao idempotente de upgrade (roam_calib_ver < 2):
+# Migracao idempotente de upgrade (roam_calib_ver < 3):
 # - Sai imediatamente em QSDK (ark_has_qca_wifi / ark_has_qualcomm_son)
 # - Nunca ignora por wifi_user_disabled=1 legado; nunca toca disabled/dtim/channel/txpower/wpa_group_rekey/Guest
 # - Respeita opt-out usteer (user_disabled/user_removed/usteer_enabled=0)
 ark_roaming_upgrade_migrate() {
 	local root_prefix cur_ver exp_lm wifi_changed usteer_changed
-	local sec mode dis dev dev_dis net band target_inact enc cur_11r cur_md mesh_md
+	local sec mode dis dev dev_dis net band target_inact enc mesh_md exp_br prof
 	local u_init u_inst u_en rebind_init
 	root_prefix="${ARK_ROOT:-}"
 
-	if { command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; } || \
-	   { command -v ark_has_qualcomm_son >/dev/null 2>&1 && ark_has_qualcomm_son; } || \
-	   grep -q "qcawificfg80211" "${root_prefix}/etc/config/wireless" 2>/dev/null; then
+	if _ark_roaming_is_qsdk; then
 		return 0
 	fi
 
 	cur_ver="$(_ark_roaming_uci get equipe_dashboard.wifi.roam_calib_ver 2>/dev/null || echo '0')"
 	case "$cur_ver" in ''|*[!0-9]*) cur_ver=0 ;; esac
-	[ "$cur_ver" -ge 2 ] 2>/dev/null && return 0
+	[ "$cur_ver" -ge 3 ] 2>/dev/null && return 0
 
 	exp_lm="$(ark_usteer_expected_local_mode)"
+	exp_br="$(ark_roaming_expected_beacon_report)"
+	prof="$(ark_roaming_profile)"
 	wifi_changed=0
 	usteer_changed=0
 	mesh_md="$(_ark_roaming_uci get equipe_dashboard.mesh.mobility_domain 2>/dev/null || echo '')"
 	printf '%s' "$mesh_md" | grep -Eq '^[0-9A-Fa-f]{4}$' || mesh_md="a1b2"
 
 	if [ -f "${root_prefix}/etc/config/wireless" ]; then
-		for sec in $(_ark_roaming_uci show wireless 2>/dev/null | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)=wifi-iface$/\1/p'); do
+		for sec in $(_ark_roaming_uci show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
 			case "$sec" in *guest*) continue ;; esac
 			mode="$(_ark_roaming_uci get "wireless.$sec.mode" 2>/dev/null || echo 'ap')"
 			[ "$mode" = "ap" ] || continue
@@ -350,7 +551,7 @@ ark_roaming_upgrade_migrate() {
 			enc="$(_ark_roaming_uci get "wireless.$sec.encryption" 2>/dev/null || echo 'none')"
 			[ -n "$enc" ] || enc='none'
 
-			_ark_roaming_uci_set_if_diff "wireless.$sec.rrm_beacon_report" "0" && wifi_changed=1
+			_ark_roaming_uci_set_if_diff "wireless.$sec.rrm_beacon_report" "$exp_br" && wifi_changed=1
 			_ark_roaming_uci_set_if_diff "wireless.$sec.max_inactivity" "$target_inact" && wifi_changed=1
 			_ark_roaming_uci_set_if_diff "wireless.$sec.skip_inactivity_poll" "0" && wifi_changed=1
 			_ark_roaming_uci_set_if_diff "wireless.$sec.disassoc_low_ack" "0" && wifi_changed=1
@@ -370,37 +571,8 @@ ark_roaming_upgrade_migrate() {
 				_ark_roaming_uci_del_if_set "wireless.$sec.bss_transition" && wifi_changed=1
 			fi
 
-			cur_11r="$(_ark_roaming_uci get "wireless.$sec.ieee80211r" 2>/dev/null || echo '0')"
-			case "$enc" in
-				psk*)
-					if [ "$band" = "5g" ] || [ "$band" = "6g" ]; then
-						if [ "$cur_11r" = "1" ] || [ "$exp_lm" = "0" ]; then
-							cur_md="$(_ark_roaming_uci get "wireless.$sec.mobility_domain" 2>/dev/null || echo '')"
-							printf '%s' "$cur_md" | grep -Eq '^[0-9A-Fa-f]{4}$' || cur_md="$mesh_md"
-							_ark_roaming_uci_set_if_diff "wireless.$sec.ieee80211r" "1" && wifi_changed=1
-							_ark_roaming_uci_set_if_diff "wireless.$sec.ft_over_ds" "0" && wifi_changed=1
-							_ark_roaming_uci_set_if_diff "wireless.$sec.ft_psk_generate_local" "1" && wifi_changed=1
-							_ark_roaming_uci_set_if_diff "wireless.$sec.reassociation_deadline" "20000" && wifi_changed=1
-							_ark_roaming_uci_set_if_diff "wireless.$sec.mobility_domain" "$cur_md" && wifi_changed=1
-						fi
-					elif [ "$cur_11r" = "1" ]; then
-						_ark_roaming_uci_del_if_set "wireless.$sec.ieee80211r" && wifi_changed=1
-						_ark_roaming_uci_del_if_set "wireless.$sec.ft_over_ds" && wifi_changed=1
-						_ark_roaming_uci_del_if_set "wireless.$sec.ft_psk_generate_local" && wifi_changed=1
-						_ark_roaming_uci_del_if_set "wireless.$sec.reassociation_deadline" && wifi_changed=1
-						_ark_roaming_uci_del_if_set "wireless.$sec.mobility_domain" && wifi_changed=1
-					fi
-					;;
-				*)
-					if [ "$cur_11r" = "1" ]; then
-						_ark_roaming_uci_del_if_set "wireless.$sec.ieee80211r" && wifi_changed=1
-						_ark_roaming_uci_del_if_set "wireless.$sec.ft_over_ds" && wifi_changed=1
-						_ark_roaming_uci_del_if_set "wireless.$sec.ft_psk_generate_local" && wifi_changed=1
-						_ark_roaming_uci_del_if_set "wireless.$sec.reassociation_deadline" && wifi_changed=1
-						_ark_roaming_uci_del_if_set "wireless.$sec.mobility_domain" && wifi_changed=1
-					fi
-					;;
-			esac
+			ark_roaming_apply_6g_discovery "$sec" && wifi_changed=1
+			ark_roaming_apply_11r_iface "$sec" "$mesh_md" "$prof" && wifi_changed=1
 		done
 		[ "$wifi_changed" = "1" ] && _ark_roaming_uci commit wireless 2>/dev/null || true
 	fi
@@ -429,8 +601,8 @@ ark_roaming_upgrade_migrate() {
 			fi
 		fi
 		if [ "$u_inst" = "1" ] && [ "$u_en" = "1" ]; then
-			if ark_usteer_needs_calibration "$exp_lm" || ark_usteer_ssids_dirty "$exp_lm"; then
-				ark_usteer_apply_defaults
+			if ark_usteer_needs_calibration "$exp_lm" "$prof" || ark_usteer_ssids_dirty "$exp_lm"; then
+				ark_usteer_apply_defaults "$prof"
 				usteer_changed=1
 			fi
 		fi
@@ -439,8 +611,10 @@ ark_roaming_upgrade_migrate() {
 	[ -n "$root_prefix" ] || mkdir -p /etc/config 2>/dev/null || true
 	[ -f "${root_prefix}/etc/config/equipe_dashboard" ] || touch "${root_prefix}/etc/config/equipe_dashboard" 2>/dev/null || true
 	_ark_roaming_uci set equipe_dashboard.wifi=settings 2>/dev/null || true
-	_ark_roaming_uci set equipe_dashboard.wifi.roam_calib_ver='2'
+	_ark_roaming_uci set equipe_dashboard.wifi.roam_calib_ver='3'
 	_ark_roaming_uci commit equipe_dashboard 2>/dev/null || true
+	[ -n "$(_ark_roaming_uci get equipe_dashboard.mesh.cluster_token 2>/dev/null || true)" ] && \
+		chmod 600 "${root_prefix}/etc/config/equipe_dashboard" 2>/dev/null || true
 
 	if [ "$exp_lm" = "0" ] && \
 	   [ "$(_ark_roaming_uci get equipe_dashboard.wifi.iot_rebind_enabled 2>/dev/null || echo '1')" != "0" ] && \

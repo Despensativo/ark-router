@@ -397,20 +397,23 @@ class TestOnda3ContractsAndP1(unittest.TestCase):
             os.unlink(bad_js)
 
     def test_10_f0_p1_05_and_l7_p1_05_makefile_conflicts_and_9_uci_defaults(self):
-        """F0-P1-05 & L7-P1-05: Makefile declares Lite/Full CONFLICTS and runs all 9 uci-defaults alphabetically."""
+        """F0-P1-05 & L7-P1-05: Makefile declares triple Lite/Full/AP CONFLICTS and runs all 9 uci-defaults alphabetically."""
         mk = (REPO / "Makefile").read_text(encoding="utf-8")
-        m_lite = re.search(r"define Package/luci-app-ark-router\n(.*?)endef", mk, re.S)
-        m_full = re.search(r"define Package/luci-app-ark-router-full\n(.*?)endef", mk, re.S)
-        self.assertIsNotNone(m_lite)
-        self.assertIsNotNone(m_full)
-        self.assertIn("CONFLICTS:=luci-app-ark-router-full", m_lite.group(1))
-        self.assertIn("CONFLICTS:=luci-app-ark-router", m_full.group(1))
+        all_pkgs = ("luci-app-ark-router", "luci-app-ark-router-full", "luci-app-ark-router-ap")
+        for pkg in all_pkgs:
+            m_pkg = re.search(rf"define Package/{re.escape(pkg)}\n(.*?)endef", mk, re.S)
+            self.assertIsNotNone(m_pkg, f"Missing Package/{pkg} block in Makefile")
+            m_conf = re.search(r"CONFLICTS:=(.+)", m_pkg.group(1))
+            self.assertIsNotNone(m_conf, f"Missing CONFLICTS in Package/{pkg}")
+            declared = set(m_conf.group(1).split())
+            expected = set(all_pkgs) - {pkg}
+            self.assertEqual(declared, expected, f"Package/{pkg} CONFLICTS mismatch: {declared} != {expected}")
 
         # Check actual root/etc/uci-defaults directory matches EXPECTED_9_UCI_DEFAULTS exactly
         actual_ucid = sorted(p.name for p in (REPO / "root" / "etc" / "uci-defaults").iterdir() if not p.name.startswith("."))
         self.assertEqual(actual_ucid, EXPECTED_9_UCI_DEFAULTS)
 
-        for pkg in ("luci-app-ark-router", "luci-app-ark-router-full"):
+        for pkg in all_pkgs:
             m_post = re.search(rf"define Package/{re.escape(pkg)}/postinst\n(.*?)endef", mk, re.S)
             self.assertIsNotNone(m_post)
             post_body = m_post.group(1)
@@ -420,7 +423,7 @@ class TestOnda3ContractsAndP1(unittest.TestCase):
             self.assertIn("rm -f", post_body, f"{pkg}/postinst must remove executed uci-defaults to avoid duplication")
 
     def test_11_f0_p1_05_and_l7_p1_05_real_ipk_and_apk_conflicts_and_postinst(self):
-        """F0-P1-05 & L7-P1-05: Real IPK and APK builds emit Lite/Full CONFLICTS and 9 alphabetical uci-defaults."""
+        """F0-P1-05 & L7-P1-05: Real IPK and APK builds emit triple Lite/Full/AP CONFLICTS and 9 alphabetical uci-defaults."""
         with tempfile.TemporaryDirectory(prefix="ark_o3_pkg_") as td:
             env = os.environ.copy()
             env["COPYFILE_DISABLE"] = "1"
@@ -437,16 +440,21 @@ class TestOnda3ContractsAndP1(unittest.TestCase):
             )
             self.assertEqual(r_ipk.returncode, 0, f"build-ipk-mac.py failed:\n{r_ipk.stderr}")
 
-            for alias, expected_conflict in (
-                ("luci-app-ark-router.ipk", "Conflicts: luci-app-ark-router-full"),
-                ("luci-app-ark-router-full.ipk", "Conflicts: luci-app-ark-router"),
+            for alias, expected_others in (
+                ("luci-app-ark-router.ipk", ("luci-app-ark-router-full", "luci-app-ark-router-ap")),
+                ("luci-app-ark-router-full.ipk", ("luci-app-ark-router", "luci-app-ark-router-ap")),
+                ("luci-app-ark-router-ap.ipk", ("luci-app-ark-router", "luci-app-ark-router-full")),
             ):
                 with tarfile.open(Path(td) / alias, "r:gz") as outer:
                     ctrl_raw = outer.extractfile("./control.tar.gz").read()
                 with tarfile.open(fileobj=io.BytesIO(ctrl_raw), mode="r:gz") as ctar:
                     ctrl_txt = ctar.extractfile("./control").read().decode("utf-8")
                     postinst_txt = ctar.extractfile("./postinst").read().decode("utf-8")
-                self.assertIn(expected_conflict, ctrl_txt.splitlines(), f"{alias} control missing {expected_conflict}")
+                ctrl_lines = {line.split(":", 1)[0]: line.split(":", 1)[1].strip() for line in ctrl_txt.splitlines() if ":" in line}
+                conflicts_set = {p.strip() for p in ctrl_lines.get("Conflicts", "").split(",") if p.strip()}
+                replaces_set = {p.strip() for p in ctrl_lines.get("Replaces", "").split(",") if p.strip()}
+                self.assertEqual(conflicts_set, set(expected_others), f"{alias} control Conflicts mismatch: {conflicts_set}")
+                self.assertEqual(replaces_set, set(expected_others), f"{alias} control Replaces mismatch: {replaces_set}")
                 positions = [postinst_txt.find(name) for name in EXPECTED_9_UCI_DEFAULTS]
                 self.assertTrue(all(pos >= 0 for pos in positions), f"{alias} postinst missing uci-defaults")
                 self.assertEqual(positions, sorted(positions), f"{alias} postinst uci-defaults out of alphabetical order")
@@ -465,9 +473,10 @@ class TestOnda3ContractsAndP1(unittest.TestCase):
                 )
                 self.assertEqual(r_apk.returncode, 0, f"build-apk-mac.py failed:\n{r_apk.stderr}")
 
-                for alias, other_pkg in (
-                    ("luci-app-ark-router.apk", "luci-app-ark-router-full"),
-                    ("luci-app-ark-router-full.apk", "luci-app-ark-router"),
+                for alias, expected_others in (
+                    ("luci-app-ark-router.apk", ("luci-app-ark-router-full", "luci-app-ark-router-ap")),
+                    ("luci-app-ark-router-full.apk", ("luci-app-ark-router", "luci-app-ark-router-ap")),
+                    ("luci-app-ark-router-ap.apk", ("luci-app-ark-router", "luci-app-ark-router-full")),
                 ):
                     pkg_path = Path(td) / alias
                     ver = subprocess.run(
@@ -484,9 +493,10 @@ class TestOnda3ContractsAndP1(unittest.TestCase):
                         env=env,
                     )
                     self.assertEqual(dump.returncode, 0, dump.stderr)
-                    self.assertIn(f"'!{other_pkg}'", dump.stdout, f"{alias} missing negative dep !{other_pkg}")
+                    for other_pkg in expected_others:
+                        self.assertIn(f"'!{other_pkg}'", dump.stdout, f"{alias} missing negative dep !{other_pkg}")
+                        self.assertIn(f"- {other_pkg}", dump.stdout, f"{alias} missing replaces {other_pkg}")
                     self.assertIn("luci-app-ark-router-any=1", dump.stdout, f"{alias} missing versioned provides=1")
-                    self.assertIn(f"- {other_pkg}", dump.stdout, f"{alias} missing replaces {other_pkg}")
 
                 apk_src = (REPO / "scripts" / "build-apk-mac.py").read_text(encoding="utf-8")
                 positions = [apk_src.find(name) for name in EXPECTED_9_UCI_DEFAULTS]

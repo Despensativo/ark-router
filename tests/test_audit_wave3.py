@@ -149,8 +149,8 @@ class AuditWave3Tests(unittest.TestCase):
         makefile_txt = MAKEFILE.read_text(encoding="utf-8")
         self.assertEqual(
             makefile_txt.count("rm -f $(1)/www/luci-static/resources/view/equipe-dashboard/overview_v2.*"),
-            2,
-            "Both Lite and Full Makefile install recipes must clean overview_v2.*",
+            3,
+            "All three Makefile install recipes (Lite, Full, and AP) must clean overview_v2.*",
         )
 
     def test_aud011_theme_unification_and_budget(self):

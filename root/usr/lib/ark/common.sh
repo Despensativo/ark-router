@@ -5,7 +5,7 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.37"
+ARK_ROUTER_VERSION="2.2.38"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
@@ -92,7 +92,7 @@ ark_current_pid() {
 		_self="${_line%% *}"; _after="${_line##*) }"; _after="${_after#* }"; _ppid="${_after%% *}"
 	else
 		_self="$(exec sh -c 'printf %s "$PPID"' 2>/dev/null || printf '%s' "$$")"
-		[ -z "$_out_var" ] && [ "$_self" != "$$" ] && _ppid="$(ps -o ppid= -p "$_self" 2>/dev/null | tr -d '[:space:]' || true)"
+		[ -z "$_out_var" ] && [ "$_self" != "$$" ] && _ppid="$(ps -o ppid= -p "$_self" 2>/dev/null | tr -d ' \t\r\n' || true)"
 	fi
 	case "$_self" in ''|*[!0-9]*) _self="$$" ;; esac
 	case "$_ppid" in ''|*[!0-9]*) _ppid="" ;; esac
@@ -227,7 +227,6 @@ ark_ensure_working_distfeeds() {
 	distfeeds="${root_p}/etc/opkg/distfeeds.conf"
 	status_file="${root_p}/usr/lib/opkg/status"
 	info_dir="${root_p}/usr/lib/opkg/info"
-
 	if [ -f "$distfeeds" ]; then
 		if grep -q "19.07-SNAPSHOT" "$distfeeds" 2>/dev/null; then
 			case "$(uname -m 2>/dev/null || true)" in
@@ -305,53 +304,37 @@ is_swconfig() {
 
 ark_cpu_cores() {
 	local cores
-	cores="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)"
+	if [ -r "${ARK_ROOT:-}/proc/cpuinfo" ]; then
+		cores="$(grep -c '^processor' "${ARK_ROOT:-}/proc/cpuinfo" 2>/dev/null || echo 1)"
+	else
+		cores="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)"
+	fi
 	[ "$cores" -ge 1 ] 2>/dev/null || cores=1
 	printf '%s' "$cores"
 }
 
 ark_has_native_hw_queues() {
-	local rx_q
-	# 1. Checagem direta de drivers de anel de DMA / PPE / WED no kernel em execução (/proc/interrupts)
-	# Cobre universalmente qualquer versão (estável, snapshot, beta ou OEM fork)
-	if [ -r /proc/interrupts ]; then
-		if grep -Eq 'edma_rxdesc|wlan_grp_dp|qca-nss|mtk_soc_eth|mtk-wed|qdma|mvneta|mvpp2|dpaa|runner' /proc/interrupts 2>/dev/null; then
-			return 0
-		fi
-	fi
-
-	# 2. Device Tree Compatible (SoCs enterprise com aceleração de hardware)
-	if [ -d /proc/device-tree ]; then
-		local dt_comp=''
-		dt_comp="$(cat /proc/device-tree/compatible 2>/dev/null | tr '\0' ' ' || true)"
-		case "$dt_comp" in
-			*qcom,ipq*|*qcom,nss*|*qcom,appe*|*qcom,edma*|*mediatek,mt798*|*mediatek,mt79*|*mediatek,mt7622*|*mediatek,mt7623*|*mediatek,filogic*|*marvell,armada*|*fsl,ls*|*fsl,dpaa*|*brcm,bcm49*|*cavium,octeon*)
-				return 0
-				;;
-		esac
-	fi
-
-	# 3. Target oficial do OpenWrt (/etc/openwrt_release e ubus)
-	local dist_target
-	dist_target="$(grep 'DISTRIB_TARGET' /etc/openwrt_release 2>/dev/null | cut -d"'" -f2 || echo '')"
-	[ -n "$dist_target" ] || dist_target="$(ubus call system board 2>/dev/null | grep -o '"target":"[^"]*"' | cut -d'"' -f4 || echo '')"
-	case "$dist_target" in
-		mediatek/filogic*|mediatek/mt7622*|mediatek/mt7623*|ipq*|qualcommax*|qca*|mvebu*|layerscape*|qoriq*|bcm4908*|octeon*|realtek/rtl93*)
-			return 0
-			;;
-	esac
-
-	# 4. Multi-queue hardware NICs com 2 ou mais filas RX no hardware
-	local q_cnt=0
-	for rx_q in /sys/class/net/*/queues/rx-1; do
-		if [ -d "$rx_q" ]; then
-			q_cnt=$((q_cnt + 1))
-		fi
-	done
-	if [ "$q_cnt" -gt 0 ] && [ "$(ark_cpu_cores)" -gt 1 ]; then
+	local rx_q rp dt_comp dist_target q_cnt
+	rp="${ARK_ROOT:-}"
+	if [ -r "${rp}/proc/interrupts" ] && grep -Eq 'edma_rxdesc|wlan_grp_dp|qca-nss|mtk_soc_eth|mtk-wed|qdma|mvneta|mvpp2|dpaa|runner' "${rp}/proc/interrupts" 2>/dev/null; then
 		return 0
 	fi
-
+	if [ -d "${rp}/proc/device-tree" ]; then
+		dt_comp="$(cat "${rp}/proc/device-tree/compatible" 2>/dev/null | tr '\0' ' ' || true)"
+		case "$dt_comp" in
+			*qcom,ipq*|*qcom,nss*|*qcom,appe*|*qcom,edma*|*mediatek,mt798*|*mediatek,mt79*|*mediatek,mt7622*|*mediatek,mt7623*|*mediatek,filogic*|*marvell,armada*|*fsl,ls*|*fsl,dpaa*|*brcm,bcm49*|*cavium,octeon*) return 0 ;;
+		esac
+	fi
+	dist_target="$(grep 'DISTRIB_TARGET' "${rp}/etc/openwrt_release" 2>/dev/null | cut -d"'" -f2 || true)"
+	[ -n "$dist_target" ] || [ -n "$rp" ] || dist_target="$(ubus call system board 2>/dev/null | grep -o '"target":"[^"]*"' | cut -d'"' -f4 || true)"
+	case "$dist_target" in
+		mediatek/filogic*|mediatek/mt7622*|mediatek/mt7623*|ipq*|qualcommax*|qca*|mvebu*|layerscape*|qoriq*|bcm4908*|octeon*|realtek/rtl93*) return 0 ;;
+	esac
+	q_cnt=0
+	for rx_q in "${rp}"/sys/class/net/*/queues/rx-1; do
+		[ -d "$rx_q" ] && q_cnt=$((q_cnt + 1))
+	done
+	[ "$q_cnt" -gt 0 ] && [ "$(ark_cpu_cores)" -gt 1 ] && return 0
 	return 1
 }
 
@@ -364,27 +347,26 @@ ark_is_hub_mode() {
 }
 
 ark_is_satellite_or_ap() {
-	local role="$(uci -q get equipe_dashboard.general.role || uci -q get equipe_dashboard.mesh.role || true)"
+	local net_mode role dhcp_ignore lan_gw lan_proto
+	net_mode="$(uci -q get equipe_dashboard.main.network_mode || uci -q get equipe_dashboard.general.network_mode || true)"
+	case "$net_mode" in ap|hub|satellite|secondary) return 0 ;; esac
+	role="$(uci -q get equipe_dashboard.general.role || uci -q get equipe_dashboard.mesh.role || true)"
 	case "$role" in
+		secondary|satellite|ap|hub) return 0 ;;
 		master|primary|gateway) return 1 ;;
-		secondary|satellite|hub) return 0 ;;
 	esac
-	local net_mode="$(uci -q get equipe_dashboard.main.network_mode || uci -q get equipe_dashboard.general.network_mode || true)"
-	case "$net_mode" in
-		router) return 1 ;;
-		ap|hub) return 0 ;;
-	esac
-	local dhcp_ignore="$(uci -q get dhcp.lan.ignore || echo 0)"
-	local lan_gw="$(uci -q get network.lan.gateway || true)"
-	local lan_proto="$(uci -q get network.lan.proto || true)"
+	[ "$net_mode" = "router" ] && return 1
+	dhcp_ignore="$(uci -q get dhcp.lan.ignore || echo 0)"
+	lan_gw="$(uci -q get network.lan.gateway || true)"
+	lan_proto="$(uci -q get network.lan.proto || true)"
 	[ "$dhcp_ignore" = "1" ] && { [ -n "$lan_gw" ] || [ "$lan_proto" = "dhcp" ]; } && return 0
 	return 1
 }
 
 ark_ap_uplink_dev() {
-	local cached=''
-	if [ -f /tmp/ark-ap-uplink ]; then
-		cached="$(cat /tmp/ark-ap-uplink 2>/dev/null)"
+	local cached='' cache_f="${ARK_ROOT:-}/tmp/ark-ap-uplink"
+	if [ -f "$cache_f" ]; then
+		cached="$(cat "$cache_f" 2>/dev/null)"
 		[ -n "$cached" ] && [ -d "/sys/class/net/$cached" ] && { printf '%s' "$cached"; return 0; }
 	fi
 	local gw_ip gw_mac uplink=''
@@ -393,51 +375,48 @@ ark_ap_uplink_dev() {
 	if [ -n "$gw_ip" ]; then
 		gw_mac="$(ip neigh show "$gw_ip" 2>/dev/null | awk '{print $5}' | head -n 1)"
 		[ -n "$gw_mac" ] || gw_mac="$(grep "$gw_ip " /proc/net/arp 2>/dev/null | awk '{print $4}' | head -n 1)"
-		if [ -n "$gw_mac" ]; then
-			uplink="$(bridge fdb show 2>/dev/null | grep -i "$gw_mac" | awk '{print $3}' | head -n 1)"
-		fi
+		[ -n "$gw_mac" ] && uplink="$(bridge fdb show 2>/dev/null | grep -i "$gw_mac" | awk '{print $3}' | head -n 1)"
 	fi
 	if [ -z "$uplink" ] || [ ! -d "/sys/class/net/$uplink" ]; then
 		local wan_dev="$(uci -q get network.wan.ark_phys_port || uci -q get network.wan.device || echo eth0)"
-		if [ -n "$wan_dev" ] && [ -d "/sys/class/net/$wan_dev" ]; then
-			uplink="$wan_dev"
-		else
-			uplink='br-lan'
-		fi
+		[ -n "$wan_dev" ] && [ -d "/sys/class/net/$wan_dev" ] && uplink="$wan_dev" || uplink='br-lan'
 	fi
-	[ -n "$uplink" ] && printf '%s' "$uplink" > /tmp/ark-ap-uplink 2>/dev/null
+	[ -n "$uplink" ] && printf '%s' "$uplink" > "$cache_f" 2>/dev/null
 	printf '%s' "$uplink"
 }
 
 ark_language() {
-	local lang luci_lang mapped_luci sys_lang
+	local lang luci_lang mapped_luci sys_lang accept_lang
 	lang="$(uci -q get equipe_dashboard.main.language 2>/dev/null || true)"
 	luci_lang="$(uci -q get luci.main.lang 2>/dev/null || true)"
 	mapped_luci=""
-	case "$luci_lang" in
-		en*) mapped_luci="en" ;;
-		es*) mapped_luci="es" ;;
-		pt*) mapped_luci="pt-br" ;;
-	esac
+	case "$luci_lang" in en*) mapped_luci="en" ;; es*) mapped_luci="es" ;; pt*) mapped_luci="pt-br" ;; esac
 	if [ -n "$mapped_luci" ]; then
-		if [ -z "$lang" ] || [ "$lang" = "auto" ] || [ "$lang" != "$mapped_luci" ]; then
-			lang="$mapped_luci"
-		fi
+		{ [ -z "$lang" ] || [ "$lang" = "auto" ] || [ "$lang" != "$mapped_luci" ]; } && lang="$mapped_luci"
 	elif [ -z "$lang" ] || [ "$lang" = "auto" ]; then
-		sys_lang="${LANG:-${LC_ALL:-}}"
-		case "$sys_lang" in
-			en*) lang="en" ;;
-			es*) lang="es" ;;
-			*) lang="pt-br" ;;
-		esac
+		if [ -n "${HTTP_ACCEPT_LANGUAGE:-}" ]; then
+			accept_lang="$(printf '%s' "$HTTP_ACCEPT_LANGUAGE" | awk -F',' '{
+				bq=-1; bt="";
+				for(i=1;i<=NF;i++){
+					s=$i; gsub(/^[[:space:]]+|[[:space:]]+$/,"",s); if(s=="") continue;
+					q=1.0; if(match(s,/;[[:space:]]*q=[0-9.]+/)){qs=substr(s,RSTART,RLENGTH); sub(/^;[[:space:]]*q=/,"",qs); q=qs+0.0;}
+					sub(/;.*$/,"",s); gsub(/^[[:space:]]+|[[:space:]]+$/,"",s); t=tolower(s);
+					if(t!="" && t!="*" && q>bq){bq=q; bt=t;}
+				} print bt;
+			}' 2>/dev/null || true)"
+			case "$accept_lang" in pt*) lang="pt-br" ;; es*) lang="es" ;; "") lang="" ;; *) lang="en" ;; esac
+		fi
+		if [ -z "$lang" ] || [ "$lang" = "auto" ]; then
+			sys_lang="${LANG:-${LC_ALL:-}}"
+			case "$sys_lang" in en*) lang="en" ;; es*) lang="es" ;; *) lang="pt-br" ;; esac
+		fi
 	fi
-	[ -n "$lang" ] || lang="pt-br"
-	printf '%s' "$lang"
+	printf '%s' "${lang:-pt-br}"
 }
 
 # Package and service status queries
 installed() {
-	local _feat_key=""
+	local _feat_key="" _sp_ext=""
 	case "$1" in
 		luci-app-sqm|sqm-scripts) _feat_key="sqm" ;;
 		luci-app-mwan3|mwan3) _feat_key="mwan3" ;;
@@ -478,7 +457,9 @@ installed() {
 		wireguard|wireguard-tools) ([ -x "${ARK_ROOT}/usr/bin/wg" ] || [ -x /usr/bin/wg ] || [ -f /lib/netifd/proto/wireguard.sh ]) && return 0 ;;
 		irqbalance) ([ -x "${ARK_ROOT}/usr/sbin/irqbalance" ] || [ -f "${ARK_ROOT}/etc/init.d/irqbalance" ] || [ -x /usr/sbin/irqbalance ] || [ -f /etc/init.d/irqbalance ]) && return 0 ;;
 		bridger) ([ -x "${ARK_ROOT}/usr/sbin/bridger" ] || [ -f "${ARK_ROOT}/etc/init.d/bridger" ] || [ -x /usr/sbin/bridger ] || [ -f /etc/init.d/bridger ]) && return 0 ;;
-		speedify) ([ -x "${ARK_ROOT}/usr/share/speedify/speedify" ] || [ -x /usr/share/speedify/speedify ] || [ -x /usr/bin/speedify ] || [ -x /tmp/speedify/speedify ]) && return 0 ;;
+		speedify)
+			_sp_ext="$(uci -q get equipe_dashboard.speedify.external_target 2>/dev/null || true)"
+			([ -x "${ARK_ROOT}/usr/share/speedify/speedify" ] || [ -x /usr/share/speedify/speedify ] || [ -x /usr/bin/speedify ] || [ -x "${ARK_ROOT}/tmp/ark-speedify-root/usr/share/speedify/speedify" ] || [ -x /tmp/ark-speedify-root/usr/share/speedify/speedify ] || { [ -n "$_sp_ext" ] && [ -x "$_sp_ext/ark-router/speedify-root/usr/share/speedify/speedify" ]; }) && return 0 ;;
 		luci-app-speedify) ([ -f /usr/share/luci/menu.d/luci-app-speedify.json ] || [ -f /usr/lib/lua/luci/controller/speedify.lua ]) && return 0 ;;
 		history) ([ -x "${ARK_ROOT}/usr/sbin/equipe-traffic-history" ] || [ -f "${ARK_ROOT}/etc/init.d/equipe-traffic-history" ] || [ -f "${ARK_ROOT}/tmp/equipe-traffic-history.csv" ] || [ -x /usr/sbin/equipe-traffic-history ] || [ -f /etc/init.d/equipe-traffic-history ]) && return 0 ;;
 		custom_qos) (command -v tc >/dev/null 2>&1 || [ -f "${ARK_ROOT}/etc/config/qos_equipe" ] || [ -f /etc/config/qos_equipe ]) && return 0 ;;
@@ -568,7 +549,6 @@ ark_feature_policy_drifted() {
 	if [ "$u_dis" != "1" ] && [ "$u_rem" != "1" ]; then
 		return 1
 	fi
-
 	case "$key" in
 		sqm)
 			if uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
@@ -1074,7 +1054,6 @@ ark_migrate_upnp_variant() {
 	bak_file="${root_prefix}/tmp/upnpd.conf.bak.$$"
 	[ "$(_ark_nat_uci get upnpd.config.enabled 2>/dev/null || echo 0)" = "1" ] && \
 		[ "$(_ark_nat_uci get equipe_dashboard.upnp.user_disabled 2>/dev/null || echo 0)" != "1" ] && was_enabled=1
-
 	if [ "$target_engine" = "fw4" ]; then
 		ark_upnp_is_legacy_iptables || return 0
 		logger -t ark-reconcile "Detectado miniupnpd legado (iptables) em motor fw4. Migrando para miniupnpd-nftables puro..."
@@ -1147,37 +1126,26 @@ ark_sanitize_upnp_config() {
 	local root_prefix="${ARK_ROOT:-}"
 	local cfg="${root_prefix}/etc/config/upnpd"
 	[ -f "$cfg" ] || return 0
-
 	local uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
 	local changed=0
-
-	# Em modo Gateway/Roteador com UPnP ativo, assegurar STUN Anycast Cloudflare para travessia de CGNAT
 	if ! ark_is_satellite_or_ap; then
 		local enabled="$($uci_cmd get upnpd.config.enabled || echo 0)"
 		local wan_proto="$($uci_cmd get network.wan.proto || echo '')"
+		local wan1_dis="$($uci_cmd get network.ark_ports.wan1_disabled || echo 0)"
 		local cur_ext="$($uci_cmd get upnpd.config.external_iface || echo '')"
-		if [ -n "$wan_proto" ] && [ "$wan_proto" != "none" ] && [ "$wan_proto" != "dhcpv6" ]; then
+		if [ "$wan1_dis" != "1" ] && [ -n "$wan_proto" ] && [ "$wan_proto" != "none" ] && [ "$wan_proto" != "dhcpv6" ]; then
 			if [ -z "$cur_ext" ] || [ "$cur_ext" = "ark_clat6" ]; then
-				$uci_cmd set upnpd.config.external_iface='wan'
-				changed=1
+				$uci_cmd set upnpd.config.external_iface='wan'; changed=1
 			fi
 		fi
 		if [ "$enabled" = "1" ]; then
-			if [ "$($uci_cmd get upnpd.config.use_stun || echo 0)" != "1" ]; then
-				$uci_cmd set upnpd.config.use_stun='1'
-				changed=1
-			fi
-			if [ "$($uci_cmd get upnpd.config.stun_host || echo '')" != "stun.cloudflare.com" ]; then
-				$uci_cmd set upnpd.config.stun_host='stun.cloudflare.com'
-				changed=1
-			fi
-			if [ "$($uci_cmd get upnpd.config.stun_port || echo '')" != "3478" ]; then
-				$uci_cmd set upnpd.config.stun_port='3478'
-				changed=1
+			local cur_stun="$($uci_cmd get upnpd.config.use_stun 2>/dev/null || echo '')"
+			if [ "$cur_stun" = "1" ]; then
+				[ -n "$($uci_cmd get upnpd.config.stun_host 2>/dev/null || echo '')" ] || { $uci_cmd set upnpd.config.stun_host='stun.cloudflare.com'; changed=1; }
+				[ -n "$($uci_cmd get upnpd.config.stun_port 2>/dev/null || echo '')" ] || { $uci_cmd set upnpd.config.stun_port='3478'; changed=1; }
 			fi
 		fi
 	fi
-
 	if [ "$changed" = "1" ]; then
 		$uci_cmd commit upnpd
 		if [ "$($uci_cmd get upnpd.config.enabled || echo 0)" = "1" ]; then
@@ -1306,13 +1274,11 @@ ark_nat_detect_capabilities() {
 	local eim_persistent upnp_active igdv1_enabled ipv6_pinholes dmz_active dmz_dest_ip dmz_enabled
 	local dmz_upnp_conflict flow_offload flow_offload_hw offload_conflict
 	local wan_ip wan_scope wan_ipv6 wan_v6_addr local_nat_mode effective_nat_grade wan_zone
-
 	fw_eng="$(ark_firewall_engine)"
 	kernel_fc_engine="none"
 	kernel_fc_supported=0
 	kernel_fc_active=0
 	fw4_fc_mode=0
-
 	if [ "$fw_eng" = "fw4" ]; then
 		fw4_fc_mode="$(_ark_nat_uci get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)"
 		case "$fw4_fc_mode" in 1|2) ;; *) fw4_fc_mode=0 ;; esac
@@ -1341,20 +1307,17 @@ ark_nat_detect_capabilities() {
 			[ "$fw4_fc_mode" = "1" ] && kernel_fc_active=1
 		fi
 	fi
-
 	eim_persistent=0
 	if [ "$fw_eng" = "fw4" ] && [ -f "${root_prefix}/etc/nftables.d/15-ark-dscp-priority.nft" ] && \
 		grep -Eq '^[[:space:]]*[^#].*masquerade persistent' "${root_prefix}/etc/nftables.d/15-ark-dscp-priority.nft" 2>/dev/null; then
 		eim_persistent=1
 	fi
-
 	upnp_active=0
 	[ "$(_ark_nat_uci get upnpd.config.enabled 2>/dev/null || echo 0)" = "1" ] && upnp_active=1
 	igdv1_enabled=0
 	[ "$(_ark_nat_uci get upnpd.config.igdv1 2>/dev/null || echo 0)" = "1" ] && igdv1_enabled=1
 	ipv6_pinholes=1
 	[ "$(_ark_nat_uci get upnpd.config.ipv6_disable 2>/dev/null || echo 0)" = "1" ] && ipv6_pinholes=0
-
 	dmz_active=0
 	dmz_dest_ip="$(_ark_nat_uci get firewall.ark_dmz.dest_ip 2>/dev/null || true)"
 	dmz_enabled="$(_ark_nat_uci get firewall.ark_dmz.enabled 2>/dev/null || echo 1)"
@@ -1363,10 +1326,8 @@ ark_nat_detect_capabilities() {
 	else
 		dmz_dest_ip=""
 	fi
-
 	dmz_upnp_conflict=0
 	[ "$dmz_active" = "1" ] && [ "$upnp_active" = "1" ] && dmz_upnp_conflict=1
-
 	flow_offload=0
 	[ "$(_ark_nat_uci get firewall.@defaults[0].flow_offloading 2>/dev/null || echo 0)" = "1" ] && flow_offload=1
 	flow_offload_hw=0
@@ -1375,7 +1336,6 @@ ark_nat_detect_capabilities() {
 	if [ "$kernel_fc_active" = "1" ] && { [ "$flow_offload" = "1" ] || [ "$flow_offload_hw" = "1" ]; }; then
 		offload_conflict=1
 	fi
-
 	wan_ip="$(ark_wan_ipv4_get)"
 	wan_scope="$(ark_classify_ipv4_scope "$wan_ip")"
 	wan_ipv6=0
@@ -1387,7 +1347,6 @@ ark_nat_detect_capabilities() {
 		wan_v6_addr="$(ip -6 addr show scope global 2>/dev/null | awk '/inet6 [23]/ {print $2; exit}')"
 	fi
 	[ -n "$wan_v6_addr" ] && wan_ipv6=1
-
 	if [ "$kernel_fc_active" = "1" ]; then
 		local_nat_mode="FULL_CONE_KERNEL"
 	elif [ "$upnp_active" = "1" ] || [ "$dmz_active" = "1" ]; then
@@ -1397,7 +1356,6 @@ ark_nat_detect_capabilities() {
 	else
 		local_nat_mode="STANDARD_STRICT"
 	fi
-
 	case "$wan_scope" in
 		cgnat) effective_nat_grade="CGNAT" ;;
 		private) effective_nat_grade="DOUBLE_NAT" ;;
@@ -1411,7 +1369,6 @@ ark_nat_detect_capabilities() {
 			esac
 			;;
 	esac
-
 	printf 'FW_ENGINE=%s\n' "$fw_eng"
 	printf 'KERNEL_FC_ENGINE=%s\n' "$kernel_fc_engine"
 	printf 'KERNEL_FC_SUPPORTED=%s\n' "$kernel_fc_supported"
@@ -1462,9 +1419,7 @@ ark_optimize_nat_endpoint_independent() {
 	local need_fw4_reload=0
 	local rom_tpl="${root_prefix}/rom/usr/share/firewall4/templates/zone-masq.uc"
 	local cur_tpl="${root_prefix}/usr/share/firewall4/templates/zone-masq.uc"
-
 	pref_mode="$(_ark_nat_uci get equipe_dashboard.nat.fullcone_mode 2>/dev/null || true)"
-
 	if is_fw4; then
 		if [ -f "$rom_tpl" ] && [ -f "$cur_tpl" ] && \
 			grep -q 'masquerade persistent comment' "$cur_tpl" 2>/dev/null && \
@@ -1505,11 +1460,9 @@ ark_sync_clat_p2p_routes() {
 	local root_prefix="${ARK_ROOT:-}"
 	[ -z "$root_prefix" ] || return 0
 	command -v ip >/dev/null 2>&1 || return 0
-
 	local uci_cmd="uci -q"
 	local clat_if="$($uci_cmd get network.ark_clat6 || echo '')"
 	local clat_eng="$($uci_cmd get equipe_dashboard.ipv6.clat_engine || echo '')"
-
 	if [ "$clat_if" != "interface" ] || [ "$clat_eng" != "cloudflare_anycast" ]; then
 		while ip -4 rule del priority 895 2>/dev/null; do :; done
 		while ip -4 rule del priority 900 2>/dev/null; do :; done
@@ -1517,7 +1470,6 @@ ark_sync_clat_p2p_routes() {
 		ip -4 route flush table 5200 2>/dev/null || true
 		return 0
 	fi
-
 	local status_json="" wan_dev="" wan_ip="" wan_gw=""
 	if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
 		status_json="$(ubus call network.interface.wan status 2>/dev/null || echo '')"
@@ -1528,7 +1480,6 @@ ark_sync_clat_p2p_routes() {
 			wan_gw="$(printf '%s' "$status_json" | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -n 1)"
 		fi
 	fi
-
 	if [ -n "$wan_dev" ] && [ -n "$wan_ip" ]; then
 		if [ -n "$wan_gw" ] && [ "$wan_gw" != "0.0.0.0" ]; then
 			ip -4 route replace default via "$wan_gw" dev "$wan_dev" table 5200 2>/dev/null || true
@@ -1587,28 +1538,34 @@ ark_safe_storage_reboot() {
 	local root_prefix="${ARK_ROOT:-}"
 	logger -t ark-safe-storage "Iniciando sequencia de encerramento seguro e protecao de armazenamento..."
 	[ -z "$root_prefix" ] && ark_graceful_pppoe_teardown
-
 	# 1. Pausa graciosa e encerramento de downloads (Transmission, Aria2)
 	if pidof transmission-daemon >/dev/null 2>&1; then
 		logger -t ark-safe-storage "Transmission ativo: pausando downloads e salvando metadados..."
 		if command -v transmission-remote >/dev/null 2>&1; then
-			local t_port="$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].rpc_port 2>/dev/null || echo 9091)"
-			local t_auth=""
-			local t_auth_req="$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].rpc_authentication_required 2>/dev/null || echo 0)"
+			local t_port t_auth_req t_user t_pass t_netrc=""
+			t_port="$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].rpc_port 2>/dev/null || echo 9091)"
+			case "$t_port" in ''|*[!0-9]*) t_port=9091 ;; esac
+			t_auth_req="$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].rpc_authentication_required 2>/dev/null || echo 0)"
 			if [ "$t_auth_req" = "1" ] || [ "$t_auth_req" = "true" ]; then
-				local t_user="$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].rpc_username 2>/dev/null || echo '')"
-				local t_pass="$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].rpc_password 2>/dev/null || echo '')"
-				[ -n "$t_user" ] && t_auth="-n ${t_user}:${t_pass}"
+				t_user="$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].rpc_username 2>/dev/null || echo '')"
+				t_pass="$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].rpc_password 2>/dev/null || echo '')"
+				if [ -n "$t_user" ]; then
+					t_netrc="$(umask 077; mktemp "${root_prefix}/tmp/.ark-tr-netrc.XXXXXX" 2>/dev/null || printf '%s' "${root_prefix}/tmp/.ark-tr-netrc.$$")"
+					(umask 077; printf 'default login %s password %s\n' "$t_user" "$t_pass" > "$t_netrc") && chmod 600 "$t_netrc" 2>/dev/null || true
+				fi
 			fi
-			transmission-remote "$t_port" $t_auth -t all --stop >/dev/null 2>&1 || true
+			if [ -n "$t_netrc" ] && [ -f "$t_netrc" ]; then
+				transmission-remote "$t_port" --netrc="$t_netrc" -t all --stop >/dev/null 2>&1 || true
+				rm -f "$t_netrc" 2>/dev/null || true
+			else
+				transmission-remote "$t_port" -t all --stop >/dev/null 2>&1 || true
+			fi
 		fi
-
 		if [ -x "${root_prefix}/etc/init.d/transmission" ]; then
 			"${root_prefix}/etc/init.d/transmission" stop >/dev/null 2>&1 || true
 		else
 			killall -TERM transmission-daemon 2>/dev/null || true
 		fi
-
 		local wait_cnt=0
 		while pidof transmission-daemon >/dev/null 2>&1 && [ "$wait_cnt" -lt 6 ]; do
 			usleep 500000 2>/dev/null || sleep 1
@@ -1618,7 +1575,6 @@ ark_safe_storage_reboot() {
 			killall -9 transmission-daemon 2>/dev/null || true
 		fi
 	fi
-
 	if pidof aria2c >/dev/null 2>&1; then
 		logger -t ark-safe-storage "Aria2 ativo: salvando sessao e encerrando downloads..."
 		if [ -x "${root_prefix}/etc/init.d/aria2" ]; then
@@ -1635,14 +1591,12 @@ ark_safe_storage_reboot() {
 			killall -9 aria2c 2>/dev/null || true
 		fi
 	fi
-
 	# 2. Interromper daemons de servidores web e bancos de dados (fechar conexoes e locks)
 	for srv in nginx lighttpd apache2 mysqld mariadb uwsgi php-fpm; do
 		if [ -x "${root_prefix}/etc/init.d/$srv" ]; then
 			"${root_prefix}/etc/init.d/$srv" stop >/dev/null 2>&1 || true
 		fi
 	done
-
 	# 3. Flush de telemetria Starlink, NetWatch e parada de daemons de rede com escrita em disco (ksmbd, Samba, FTP, DLNA)
 	if [ -z "$root_prefix" ] && [ -x /usr/sbin/starlink-telemetry-daemon ]; then
 		/usr/sbin/starlink-telemetry-daemon flush >/dev/null 2>&1 || true
@@ -1655,25 +1609,24 @@ ark_safe_storage_reboot() {
 			"${root_prefix}/etc/init.d/$srv" stop >/dev/null 2>&1 || true
 		fi
 	done
-
 	# 4. Forcar nlbwmon a gravar estatisticas de trafego acumuladas
 	if pidof nlbwmon >/dev/null 2>&1; then
 		killall -USR1 nlbwmon 2>/dev/null || true
 	fi
-
 	# 5. Sincronizacao de memoria RAM para os discos fisicos (sync multiplo)
 	sync
 	sync
 	sync
-
-	# 6. Remonta unidades USB/armazenamento montadas em /mnt/* como somente-leitura (ro)
+	# 6. Remonta unidades USB/armazenamento como somente-leitura (ro), suportando espacos e caminhos fora de /mnt
 	if [ -z "$root_prefix" ] && [ -r /proc/mounts ]; then
-		local mp
-		for mp in $(awk '$2 ~ /^\/mnt\/[^ ]+/ {print $2}' /proc/mounts 2>/dev/null); do
-			mount -o remount,ro "$mp" >/dev/null 2>&1 || true
-		done
+		local _mdev _mp _mfs _mopts _rest _dec_mp
+		while IFS=' ' read -r _mdev _mp _mfs _mopts _rest; do
+			case "$_mp" in ''|'/'|/rom|/overlay|/boot|/boot/*|/tmp|/tmp/*|/dev|/dev/*|/proc|/proc/*|/sys|/sys/*) continue ;; esac
+			case "$_mdev:$_mp" in /dev/sd*:*|/dev/mmcblk*:*|/dev/nvme*:*|*:/mnt/*) ;; *) continue ;; esac
+			_dec_mp="$(printf '%b' "$_mp")"
+			mount -o remount,ro "$_dec_mp" >/dev/null 2>&1 || true
+		done < /proc/mounts
 	fi
-
 	logger -t ark-safe-storage "Protecao de armazenamento concluida. Buffers descarregados com sucesso."
 	return 0
 }
@@ -1683,54 +1636,44 @@ ark_harden_transmission_config() {
 	local root_prefix="${ARK_ROOT:-}"
 	local cfg="${root_prefix}/etc/config/transmission"
 	[ -f "$cfg" ] || return 0
-
 	local changed=0
 	# 1. UPnP: desativar para evitar chamadas de miniupnpd/iptables no fw4
 	if [ "$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].port_forwarding_enabled)" != "0" ]; then
 		uci -q ${root_prefix:+-c "$root_prefix/etc/config"} set transmission.@transmission[0].port_forwarding_enabled='0'
 		changed=1
 	fi
-
 	# 2. Criptografia: forcar criptografia (1=prefer, 2=require) para eliminar vazamento em texto claro
 	local enc="$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].encryption)"
 	if [ "$enc" = "0" ] || [ -z "$enc" ]; then
 		uci -q ${root_prefix:+-c "$root_prefix/etc/config"} set transmission.@transmission[0].encryption='1'
 		changed=1
 	fi
-
 	# 3. LPD: desativar multicast local na LAN para evitar vazamento de hashes e acordar Wi-Fi
 	if [ "$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].lpd_enabled)" != "0" ]; then
 		uci -q ${root_prefix:+-c "$root_prefix/etc/config"} set transmission.@transmission[0].lpd_enabled='0'
 		changed=1
 	fi
-
 	# 4. Desativar uTP (LEDBAT) para evitar estrangulamento de banda e tempestade UDP em userspace
 	if [ "$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].utp_enabled)" != "false" ]; then
 		uci -q ${root_prefix:+-c "$root_prefix/etc/config"} set transmission.@transmission[0].utp_enabled='false'
 		changed=1
 	fi
-
-	# 5. Otimizacao de limites de peers para conexoes de alta velocidade (evita sobrecarga de CPU single-thread)
 	local p_torrent="$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].peer_limit_per_torrent)"
+	case "$p_torrent" in ''|*[!0-9]*) p_torrent="" ;; esac
 	if [ -z "$p_torrent" ] || [ "$p_torrent" -gt 80 ]; then
-		uci -q ${root_prefix:+-c "$root_prefix/etc/config"} set transmission.@transmission[0].peer_limit_per_torrent='60'
-		changed=1
+		uci -q ${root_prefix:+-c "$root_prefix/etc/config"} set transmission.@transmission[0].peer_limit_per_torrent='60'; changed=1
 	fi
-
 	local p_global="$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].peer_limit_global)"
+	case "$p_global" in ''|*[!0-9]*) p_global="" ;; esac
 	if [ -z "$p_global" ] || [ "$p_global" -gt 250 ]; then
-		uci -q ${root_prefix:+-c "$root_prefix/etc/config"} set transmission.@transmission[0].peer_limit_global='180'
-		changed=1
+		uci -q ${root_prefix:+-c "$root_prefix/etc/config"} set transmission.@transmission[0].peer_limit_global='180'; changed=1
 	fi
-
-	# 6. Prioridade normal no agendador do Kernel (elimina nice 10)
 	if [ "$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].nice)" = "10" ]; then
-		uci -q ${root_prefix:+-c "$root_prefix/etc/config"} set transmission.@transmission[0].nice='0'
-		changed=1
+		uci -q ${root_prefix:+-c "$root_prefix/etc/config"} set transmission.@transmission[0].nice='0'; changed=1
 	fi
-
 	if [ "$changed" -eq 1 ]; then
 		uci ${root_prefix:+-c "$root_prefix/etc/config"} commit transmission 2>/dev/null || true
+		[ -z "$root_prefix" ] && pidof transmission-daemon >/dev/null 2>&1 && [ -x /etc/init.d/transmission ] && /etc/init.d/transmission restart >/dev/null 2>&1 || true
 		logger -t ark-transmission "Configuracoes de seguranca, desempenho Gigabit e blindagem uTP aplicadas no Transmission."
 	fi
 	return 0
@@ -1756,10 +1699,10 @@ ark_cleanup_dhcpv6_orphans() {
 	return 0
 }
 
-# Sanitizacao Canonica de Interfaces WAN6 (prevencao contra device fisico bruto em vez de alias @wan)
+# Sanitizacao Canonica de Interfaces WAN6: so reescreve '@<parent>' quando pai e PPPoE e sem tunlink de tunel L3
 ark_sanitize_wan6_config() {
-	local sec="" claimed_parents="" proto dev parent_wan z canonical_dev cur_dev cur_ifname reqaddr reqpfx norelease
-	local root_prefix="${ARK_ROOT:-}" changed=0 fw_changed=0 is_leg=0
+	local sec="" claimed_parents="" proto parent_wan parent_proto z canonical_dev cur_dev cur_ifname reqaddr reqpfx norelease
+	local root_prefix="${ARK_ROOT:-}" changed=0 fw_changed=0 is_leg=0 has_tunlink=0 tsec tproto parent_phys=""
 	[ -f "${root_prefix}/etc/config/network" ] || return 0
 	ark_is_satellite_or_ap && return 0
 	ark_is_legacy_owrt && is_leg=1
@@ -1767,8 +1710,13 @@ ark_sanitize_wan6_config() {
 		case "$sec" in wan6|wan_6|wan[0-9]*_6|wan[0-9]*6) ;; *) continue ;; esac
 		proto="$(_ark_uci get "network.$sec.proto" || echo '')"
 		[ "$proto" = "dhcpv6" ] || continue
-		dev="$(_ark_uci get "network.$sec.device" || echo '')"
-		[ -n "$dev" ] || dev="$(_ark_uci get "network.$sec.ifname" || echo '')"
+		has_tunlink=0
+		for tsec in $(_ark_uci show network 2>/dev/null | sed -n 's/^network\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
+			tproto="$(_ark_uci get "network.$tsec.proto" || echo '')"
+			case "$tproto" in dslite|map|464xlat|6rd|6in4)
+				[ "$(_ark_uci get "network.$tsec.tunlink" || echo '')" = "$sec" ] && { has_tunlink=1; break; } ;;
+			esac
+		done
 		case "$sec" in
 			wan6|wan_6) parent_wan="wan" ;;
 			wan2*) parent_wan="wan2" ;;
@@ -1777,33 +1725,42 @@ ark_sanitize_wan6_config() {
 			*) parent_wan="${sec%_6}"; parent_wan="${parent_wan%6}"; [ -n "$parent_wan" ] || parent_wan="wan" ;;
 		esac
 		if [ -z "$(_ark_uci get "network.$parent_wan")" ]; then
-			[ "$parent_wan" = "wan" ] && continue
+			[ "$parent_wan" = "wan" ] || [ "$has_tunlink" -eq 1 ] && continue
 			_ark_uci delete "network.$sec"
 			z="$(firewall_wan_zone_section 2>/dev/null || echo '')"
 			[ -n "$z" ] && { _ark_uci del_list "firewall.$z.network=$sec" 2>/dev/null || true; fw_changed=1; }
-			changed=1
-			logger -t ark-network-sanitize "Interface IPv6 orfa $sec removida (WAN pai $parent_wan nao existe no network)."
-			continue
+			changed=1; logger -t ark-network-sanitize "Interface IPv6 orfa $sec removida (WAN pai $parent_wan nao existe no network)."; continue
 		fi
 		case " $claimed_parents " in
 			*" $parent_wan "*)
+				[ "$has_tunlink" -eq 1 ] && continue
 				_ark_uci delete "network.$sec"
 				z="$(firewall_wan_zone_section 2>/dev/null || echo '')"
 				[ -n "$z" ] && { _ark_uci del_list "firewall.$z.network=$sec" 2>/dev/null || true; fw_changed=1; }
-				changed=1
-				logger -t ark-network-sanitize "Interface IPv6 duplicada $sec removida (dispositivo @$parent_wan ja reivindicado)."
-				continue ;;
+				changed=1; logger -t ark-network-sanitize "Interface IPv6 duplicada $sec removida (dispositivo @$parent_wan ja reivindicado)."; continue ;;
 			*) claimed_parents="$claimed_parents $parent_wan" ;;
 		esac
-		canonical_dev="@${parent_wan}"
+		parent_proto="$(_ark_uci get "network.$parent_wan.proto" || echo '')"
 		cur_dev="$(_ark_uci get "network.$sec.device" || echo '')"
 		cur_ifname="$(_ark_uci get "network.$sec.ifname" || echo '')"
-		if [ "$is_leg" = "1" ]; then
-			[ "$cur_ifname" != "$canonical_dev" ] && { _ark_uci set "network.$sec.ifname=$canonical_dev"; changed=1; }
-		elif [ "$cur_dev" != "$canonical_dev" ] || [ -n "$cur_ifname" ]; then
-			_ark_uci set "network.$sec.device=$canonical_dev"
-			_ark_uci delete "network.$sec.ifname" 2>/dev/null || true
-			changed=1
+		if [ "$parent_proto" = "pppoe" ] && [ "$has_tunlink" -eq 0 ]; then
+			canonical_dev="@${parent_wan}"
+			if [ "$is_leg" = "1" ]; then
+				[ "$cur_ifname" != "$canonical_dev" ] && { _ark_uci set "network.$sec.ifname=$canonical_dev"; changed=1; }
+			elif [ "$cur_dev" != "$canonical_dev" ] || [ -n "$cur_ifname" ]; then
+				_ark_uci set "network.$sec.device=$canonical_dev"
+				_ark_uci delete "network.$sec.ifname" 2>/dev/null || true
+				changed=1
+			fi
+		elif [ "$has_tunlink" -eq 1 ] || [ "$parent_proto" = "dslite" ] || [ "$parent_proto" = "map" ] || [ "$parent_proto" = "464xlat" ]; then
+			if [ "$cur_dev" = "@${parent_wan}" ] || [ "$cur_ifname" = "@${parent_wan}" ]; then
+				parent_phys="$(_ark_uci get "network.$parent_wan.ark_phys_port" || _ark_uci get "network.$parent_wan.device" || echo '')"
+				case "$parent_phys" in ''|@*) [ -e "${root_prefix}/sys/class/net/wan" ] && parent_phys="wan" || { [ -e "${root_prefix}/sys/class/net/eth1" ] && parent_phys="eth1" || parent_phys=""; } ;; esac
+				if [ -n "$parent_phys" ]; then
+					[ "$is_leg" = "1" ] && _ark_uci set "network.$sec.ifname=$parent_phys" || { _ark_uci set "network.$sec.device=$parent_phys"; _ark_uci delete "network.$sec.ifname" 2>/dev/null || true; }
+					changed=1
+				fi
+			fi
 		fi
 		reqaddr="$(_ark_uci get "network.$sec.reqaddress" || echo '')"
 		[ -z "$reqaddr" ] && { _ark_uci set "network.$sec.reqaddress=try"; changed=1; }
@@ -1847,11 +1804,9 @@ ark_sanitize_lan_ipv6() {
 	local net_cfg="${root_prefix}/etc/config/network"
 	[ -f "$dhcp_cfg" ] || return 0
 	ark_is_satellite_or_ap && return 0
-
 	local uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
 	local changed_dhcp=0
 	local changed_net=0
-
 	# 1. Blindagem Apple iOS / SLAAC: apenas atua se o modo IPv6 estiver ativo como servidor de RA
 	local cur_ra="$($uci_cmd get dhcp.lan.ra || echo 'disabled')"
 	local ipv6_mode="$($uci_cmd get equipe_dashboard.ipv6.mode || echo '')"
@@ -1884,7 +1839,6 @@ ark_sanitize_lan_ipv6() {
 			changed_dhcp=1
 		fi
 	fi
-
 	# 2. Expurga prefixos estaticos de WAN PPPoE indevidamente atribuidos a bridge LAN
 	if [ -f "$net_cfg" ]; then
 		local lan_ip6_entries="$($uci_cmd get network.lan.ip6addr || true)"
@@ -1901,7 +1855,6 @@ ark_sanitize_lan_ipv6() {
 			esac
 		done
 	fi
-
 	if [ "$changed_dhcp" -eq 1 ]; then
 		uci ${root_prefix:+-c "$root_prefix/etc/config"} commit dhcp 2>/dev/null || true
 		[ -x /etc/init.d/odhcpd ] && /etc/init.d/odhcpd reload >/dev/null 2>&1 || true
@@ -1967,7 +1920,6 @@ ark_ipv6_prefix_hygiene() {
 	local root_prefix="${ARK_ROOT:-}"
 	[ -z "$root_prefix" ] || [ "${ARK_IPV6_HYGIENE_TEST:-0}" = "1" ] || return 0
 	ark_is_satellite_or_ap && return 0
-
 	local ts_file="${root_prefix}/tmp/ark-ipv6-hygiene-core.ts" now_s prev_s
 	local force_run=0
 	[ "${ARK_IPV6_HYGIENE_FORCE:-0}" = "1" ] && force_run=1
@@ -1980,17 +1932,14 @@ ark_ipv6_prefix_hygiene() {
 		return 0
 	fi
 	printf '%s\n' "$now_s" > "$ts_file" 2>/dev/null || true
-
 	local purged=0
 	local b_dev ppp_path ppp_dev gw StaticHasRoutes
-
 	# 1. Blinda bridges LAN/Guest contra Router Advertisements externos (ex: Smart TV / Thread Border Router)
 	for b_dev in br-lan br-guest; do
 		if [ -f "${root_prefix}/proc/sys/net/ipv6/conf/$b_dev/accept_ra" ]; then
 			echo 0 > "${root_prefix}/proc/sys/net/ipv6/conf/$b_dev/accept_ra" 2>/dev/null || true
 		fi
 	done
-
 	# 2. Blinda interfaces PPPoE contra rota default 'proto ra' sem filtro de origem na tabela main
 	for ppp_path in "${root_prefix}/sys/class/net"/pppoe-*; do
 		[ -e "$ppp_path" ] || continue
@@ -2014,7 +1963,6 @@ ark_ipv6_prefix_hygiene() {
 			fi
 		fi
 	done
-
 	# 3. Coleta os prefixos GUA /64 legitimamente ativos na interface lan (via netifd ubus)
 	local active_gua_pfxs=""
 	if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
@@ -2022,7 +1970,6 @@ ark_ipv6_prefix_hygiene() {
 			| jsonfilter -e '@["ipv6-prefix-assignment"][*].address' -e '@["ipv6-address"][*].address' 2>/dev/null \
 			| ark_ipv6_expand_prefix64 | sort -u | tr '\n' ' ' | sed 's/ $//')"
 	fi
-
 	# 4. Remove imediatamente qualquer endereco IPv6 GUA 'deprecated' na br-lan
 	local dep_ip
 	for dep_ip in $(ip -6 -o addr show dev br-lan scope global deprecated 2>/dev/null | awk '{print $4}'); do
@@ -2030,7 +1977,6 @@ ark_ipv6_prefix_hygiene() {
 		ip -6 addr del "$dep_ip" dev br-lan 2>/dev/null || true
 		purged=1
 	done
-
 	# 5. Se ha prefixo GUA ativo na LAN, expurga enderecos, rotas e vizinhos (neigh) de sessoes PPPoE antigas
 	if [ -n "$active_gua_pfxs" ]; then
 		local addr_cidr addr_p4 pfx_ok a_p4 rt_pfx n_ip
@@ -2046,7 +1992,6 @@ ark_ipv6_prefix_hygiene() {
 				purged=1
 			fi
 		done
-
 		for rt_pfx in $(ip -6 route show dev br-lan 2>/dev/null | awk '/^[23][0-9a-fA-F]*:/ {print $1}'); do
 			addr_p4="$(printf '%s\n' "$rt_pfx" | ark_ipv6_expand_prefix64)"
 			[ -n "$addr_p4" ] || continue
@@ -2059,7 +2004,6 @@ ark_ipv6_prefix_hygiene() {
 				purged=1
 			fi
 		done
-
 		for n_ip in $(ip -6 neigh show dev br-lan 2>/dev/null | awk '/^[23][0-9a-fA-F]*:/ {print $1}'); do
 			addr_p4="$(printf '%s\n' "$n_ip" | ark_ipv6_expand_prefix64)"
 			[ -n "$addr_p4" ] || continue
@@ -2072,38 +2016,50 @@ ark_ipv6_prefix_hygiene() {
 				purged=1
 			fi
 		done
-
-		# 5b. RFC 9096 §3.5: NUNCA apagar /tmp/odhcpd-piodir/*; recarregar odhcpd preserva os PIOs
-		# obsoletos para que ele anuncie RAs com Preferred/Valid Lifetime=0 aos clientes.
+		# 5b. RFC 9096 §3.5: NUNCA apagar /tmp/odhcpd-piodir/*; ignorar PIOs expirados (time <= now)
+		# e deduplicar recargas pela assinatura deterministica de PIOs obsoletos ativos.
 		local pio_dir="${root_prefix}/tmp/odhcpd-piodir"
+		local stale_sig_file="${root_prefix}/tmp/ark-ipv6-stale-pios.sig"
 		if [ -d "$pio_dir" ]; then
-			local pio_file stale_pio=0 pio_pfx
+			local pio_file pio_pfx stale_list="" stale_sig="" prev_stale_sig=""
 			for pio_file in "$pio_dir"/*; do
 				[ -f "$pio_file" ] || continue
-				for pio_pfx in $(grep -oE '"prefix":"[^"]+"' "$pio_file" 2>/dev/null | cut -d'"' -f4 | ark_ipv6_expand_prefix64); do
+				for pio_pfx in $(awk -v now="$now_s" 'BEGIN{RS="}"}
+					match($0, /"prefix"[ \t\r\n]*:[ \t\r\n]*"[^"]+"/) {
+						s = substr($0, RSTART, RLENGTH)
+						sub(/^"prefix"[ \t\r\n]*:[ \t\r\n]*"/, "", s); sub(/"$/, "", s)
+						t = -1
+						if (match($0, /(^|[^a-zA-Z0-9_])"?time"?[ \t\r\n]*[:=][ \t\r\n]*"?[0-9]+"?/)) {
+							ts = substr($0, RSTART, RLENGTH)
+							sub(/^.*[:=][ \t\r\n]*"?/, "", ts); sub(/"$/, "", ts)
+							t = ts + 0
+						}
+						if (t < 0 || now <= 0 || t > now) print s
+					}' "$pio_file" 2>/dev/null | ark_ipv6_expand_prefix64); do
 					local pio_match=0
 					for a_p4 in $active_gua_pfxs; do
 						[ "$pio_pfx" = "$a_p4" ] && { pio_match=1; break; }
 					done
-					if [ "$pio_match" -eq 0 ]; then
-						stale_pio=1
-						break
-					fi
+					[ "$pio_match" -eq 0 ] && stale_list="${stale_list}${stale_list:+ }${pio_pfx}"
 				done
-				[ "$stale_pio" -eq 1 ] && break
 			done
-			if [ "$stale_pio" -eq 1 ]; then
-				purged=1
+			stale_sig="$(printf '%s\n' "$stale_list" | tr ' ' '\n' | grep ':' | sort -u | tr '\n' ' ' | sed 's/ $//')"
+			prev_stale_sig="$(cat "$stale_sig_file" 2>/dev/null || true)"
+			if [ -n "$stale_sig" ]; then
+				if [ "$stale_sig" != "$prev_stale_sig" ] || [ "$force_run" = "1" ]; then
+					printf '%s\n' "$stale_sig" > "$stale_sig_file" 2>/dev/null || true
+					purged=1
+				fi
+			elif [ -f "$stale_sig_file" ]; then
+				rm -f "$stale_sig_file" 2>/dev/null || true
 			fi
 		fi
 	fi
-
 	local prev_pfxs="$(cat "${root_prefix}/tmp/ark-active-lan-v6pfx" 2>/dev/null || true)"
 	if [ -n "$active_gua_pfxs" ] && [ "$active_gua_pfxs" != "$prev_pfxs" ]; then
 		printf '%s\n' "$active_gua_pfxs" > "${root_prefix}/tmp/ark-active-lan-v6pfx" 2>/dev/null || true
 		purged=1
 	fi
-
 	if [ "$purged" -eq 1 ]; then
 		if [ -x "${root_prefix}/etc/init.d/odhcpd" ]; then
 			"${root_prefix}/etc/init.d/odhcpd" reload >/dev/null 2>&1 || true
@@ -2121,24 +2077,19 @@ ark_auto_enable_factory_wifi() {
 	local r
 	local root_prefix="${ARK_ROOT:-}"
 	local uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
-
 	local user_disabled="$($uci_cmd get equipe_dashboard.main.wifi_user_disabled 2>/dev/null || echo 0)"
 	if [ "$user_disabled" = "1" ]; then
 		return 0
 	fi
-
 	local w_cfg="${root_prefix}/etc/config/wireless"
 	[ -f "$w_cfg" ] || return 0
-
 	local total_radios=0
 	local disabled_radios=0
-
 	for r in $($uci_cmd show wireless 2>/dev/null | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)=wifi-device$/\1/p'); do
 		total_radios=$((total_radios + 1))
 		local dis="$($uci_cmd get "wireless.$r.disabled" || echo 0)"
 		[ "$dis" = "1" ] && disabled_radios=$((disabled_radios + 1))
 	done
-
 	if [ "$total_radios" -gt 0 ] && [ "$total_radios" -eq "$disabled_radios" ]; then
 		for r in $($uci_cmd show wireless 2>/dev/null | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)=wifi-device$/\1/p'); do
 			$uci_cmd set "wireless.$r.disabled=0"
@@ -2194,14 +2145,11 @@ _ark_set_single_device_mtu() {
 	local dev_name="$1"
 	local target_mtu="${2:-1508}"
 	[ -n "$dev_name" ] || return 1
-
 	local root_prefix="${ARK_ROOT:-}"
 	local uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
-
 	local matched_sections=""
 	local mac_to_keep=""
 	local primary_sec=""
-
 	for s in $($uci_cmd show network 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
 		if [ "$($uci_cmd get "network.$s.name")" = "$dev_name" ]; then
 			matched_sections="$matched_sections $s"
@@ -2209,7 +2157,6 @@ _ark_set_single_device_mtu() {
 			[ -n "$m" ] && [ -z "$mac_to_keep" ] && mac_to_keep="$m"
 		fi
 	done
-
 	# Em OpenWrt legado swconfig (ex: 19.07 ag71xx), secoes config device com type=8021q para eth0/eth0.X
 	# conflitam com a VLAN implicita do switch0 no netifd e impedem o pppd de subir.
 	if [ -z "$root_prefix" ] && is_swconfig; then
@@ -2226,7 +2173,6 @@ _ark_set_single_device_mtu() {
 				;;
 		esac
 	fi
-
 	if [ -n "$matched_sections" ]; then
 		local is_first=1
 		for s in $matched_sections; do
@@ -2242,7 +2188,6 @@ _ark_set_single_device_mtu() {
 		primary_sec="@device[-1]"
 		$uci_cmd set "network.$primary_sec.name=$dev_name"
 	fi
-
 	$uci_cmd set "network.$primary_sec.name=$dev_name"
 	$uci_cmd set "network.$primary_sec.mtu=$target_mtu"
 	case "$dev_name" in
@@ -2261,7 +2206,6 @@ _ark_set_single_device_mtu() {
 	esac
 	[ -n "$mac_to_keep" ] && $uci_cmd set "network.$primary_sec.macaddr=$mac_to_keep"
 	uci ${root_prefix:+-c "$root_prefix/etc/config"} commit network 2>/dev/null || true
-
 	if [ -n "$root_prefix" ] && [ -f "$root_prefix/sys/class/net/$dev_name/mtu" ]; then
 		printf '%s\n' "$target_mtu" > "$root_prefix/sys/class/net/$dev_name/mtu" 2>/dev/null || true
 	elif [ -z "$root_prefix" ] && [ "$(cat "/sys/class/net/$dev_name/mtu" 2>/dev/null)" != "$target_mtu" ]; then
@@ -2274,10 +2218,8 @@ ark_ensure_phys_device_mtu() {
 	local phys_dev="$1"
 	local target_mtu="${2:-1508}"
 	[ -n "$phys_dev" ] || return 1
-
 	local root_prefix="${ARK_ROOT:-}"
 	local uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
-
 	# Se phys_dev for uma VLAN 802.1Q (ex: eth1.10 ou device com option ifname), aplica na porta fisica pai primeiro e depois na VLAN (manual netifd OpenWrt)
 	local parent_dev=""
 	case "$phys_dev" in
@@ -2291,13 +2233,11 @@ ark_ensure_phys_device_mtu() {
 			done
 			;;
 	esac
-
 	if [ "$target_mtu" -gt 1500 ] 2>/dev/null && ! ark_dev_supports_mtu "${parent_dev:-$phys_dev}" "$target_mtu"; then
 		[ -n "$parent_dev" ] && [ "$parent_dev" != "$phys_dev" ] && _ark_set_single_device_mtu "$parent_dev" 1500
 		_ark_set_single_device_mtu "$phys_dev" 1500
 		return 1
 	fi
-
 	if [ -n "$parent_dev" ] && [ "$parent_dev" != "$phys_dev" ]; then
 		_ark_set_single_device_mtu "$parent_dev" "$target_mtu"
 	fi
@@ -2334,23 +2274,28 @@ ark_probe_path_mtu() {
 	local dev="" proto if_mtu target h has_ping_df=0 has_tr=0 cand out extracted best_mtu="" test_candidates cache_f
 	case "$iface" in ''|*[!A-Za-z0-9_.-]*|..*|*-*) [ "${iface#-}" = "$iface" ] || return 1; case "$iface" in ''|*[!A-Za-z0-9_.-]*|*..*) return 1 ;; esac ;; esac
 	proto="$(_ark_nat_uci get "network.$iface.proto" 2>/dev/null || true)"
+	local def_mtu=1500
+	case "$proto" in pppoe|pppoa) def_mtu=1492 ;; dslite|map) def_mtu=1460 ;; 464xlat|6rd|6in4) def_mtu=1480 ;; esac
 	if [ -n "$root_prefix" ] && [ "${ARK_MTU_PROBE_TEST:-0}" != "1" ] && [ ! -d "/sys/class/net" ]; then
 		local cached_mtu
 		cached_mtu="$(cat "${root_prefix}/tmp/ark-mtu-probed-$iface" 2>/dev/null || echo '')"
 		[ -n "$cached_mtu" ] && { printf '%s' "$cached_mtu"; return 0; }
-		[ "$proto" = "pppoe" ] && printf '1492' || printf '1500'
+		printf '%s' "$def_mtu"
 		return 0
 	fi
 	case "$proto" in
 		pppoe) dev="pppoe-$iface" ;;
+		dslite) dev="ds-$iface" ;;
+		map) dev="map-$iface" ;;
+		464xlat) dev="464-$iface" ;;
+		6rd) dev="6rd-$iface" ;;
+		6in4) dev="6in4-$iface" ;;
 		*) dev="$(_ark_nat_uci get "network.$iface.device" 2>/dev/null || _ark_nat_uci get "network.$iface.ifname" 2>/dev/null || true)" ;;
 	esac
 	[ -n "$dev" ] || dev="$iface"
-	if_mtu="$(cat "${root_prefix}/sys/class/net/$dev/mtu" 2>/dev/null || cat "/sys/class/net/$dev/mtu" 2>/dev/null || echo 1500)"
-	case "$if_mtu" in ''|*[!0-9]*) if_mtu=1500 ;; esac
-	if command -v ping >/dev/null 2>&1 && ping -4 -M do -c 1 -W 1 127.0.0.1 >/dev/null 2>&1; then
-		has_ping_df=1
-	fi
+	if_mtu="$(cat "${root_prefix}/sys/class/net/$dev/mtu" 2>/dev/null || cat "/sys/class/net/$dev/mtu" 2>/dev/null || echo "$def_mtu")"
+	case "$if_mtu" in ''|*[!0-9]*) if_mtu="$def_mtu" ;; esac
+	if command -v ping >/dev/null 2>&1 && ping -4 -M do -c 1 -W 1 127.0.0.1 >/dev/null 2>&1; then has_ping_df=1; fi
 	command -v traceroute >/dev/null 2>&1 && has_tr=1
 	target="$custom_target"
 	if [ -z "$target" ]; then
@@ -2359,16 +2304,14 @@ ark_probe_path_mtu() {
 				ping -4 -M do -I "$dev" -c 1 -W 1 "$h" >/dev/null 2>&1 && { target="$h"; break; }
 			elif [ "$has_tr" = "1" ]; then
 				out="$(traceroute -4 -i "$dev" -n -q 1 -w 1 -m 2 "$h" 64 2>&1)"
-				if printf '%s\n' "$out" | grep -E '^[[:space:]]*[12][[:space:]]+' | grep -Eq '[0-9]+(\.[0-9]+)?[[:space:]]*ms'; then
-					target="$h"; break
-				fi
+				if printf '%s\n' "$out" | grep -E '^[[:space:]]*[12][[:space:]]+' | grep -Eq '[0-9]+(\.[0-9]+)?[[:space:]]*ms'; then target="$h"; break; fi
 			fi
 		done
 	fi
 	cache_f="${root_prefix}/tmp/ark-mtu-probed-$iface"
 	mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
 	if [ -z "$target" ] || { [ "$has_ping_df" = "0" ] && [ "$has_tr" = "0" ]; }; then
-		[ "$proto" = "pppoe" ] && best_mtu=1492 || best_mtu=1500
+		best_mtu="$def_mtu"
 		printf '%s\n' "$best_mtu" > "${cache_f}.$$.tmp" 2>/dev/null && mv -f "${cache_f}.$$.tmp" "$cache_f" 2>/dev/null || true
 		printf '%s' "$best_mtu"
 		return 0
@@ -2378,152 +2321,109 @@ ark_probe_path_mtu() {
 	for cand in $test_candidates; do
 		[ "$cand" -le "$if_mtu" ] 2>/dev/null || continue
 		if [ "$has_ping_df" = "1" ]; then
-			if ping -4 -M do -I "$dev" -s "$((cand - 28))" -c 1 -W 1 "$target" >/dev/null 2>&1; then
-				best_mtu="$cand"; break
-			fi
+			if ping -4 -M do -I "$dev" -s "$((cand - 28))" -c 1 -W 1 "$target" >/dev/null 2>&1; then best_mtu="$cand"; break; fi
 			continue
 		fi
 		out="$(traceroute -4 -i "$dev" -F -n -q 1 -w 1 -m 2 "$target" "$cand" 2>&1)"
 		extracted="$(printf '%s\n' "$out" | sed -n 's/.*!F-\([0-9][0-9]*\).*/\1/p' | head -n 1)"
-		if [ -n "$extracted" ] && [ "$extracted" -ge 1280 ] && [ "$extracted" -le "$if_mtu" ] 2>/dev/null; then
-			best_mtu="$extracted"; break
-		fi
+		if [ -n "$extracted" ] && [ "$extracted" -ge 1280 ] && [ "$extracted" -le "$if_mtu" ] 2>/dev/null; then best_mtu="$extracted"; break; fi
 		printf '%s\n' "$out" | grep -q '!F' && continue
-		if printf '%s\n' "$out" | grep -E '^[[:space:]]*[12][[:space:]]+' | grep -v '!F' | grep -Eq '[0-9]+(\.[0-9]+)?[[:space:]]*ms'; then
-			best_mtu="$cand"; break
-		fi
+		if printf '%s\n' "$out" | grep -E '^[[:space:]]*[12][[:space:]]+' | grep -v '!F' | grep -Eq '[0-9]+(\.[0-9]+)?[[:space:]]*ms'; then best_mtu="$cand"; break; fi
 	done
-	if [ -z "$best_mtu" ]; then
-		[ "$proto" = "pppoe" ] && best_mtu=1492 || best_mtu=1500
-	fi
+	[ -n "$best_mtu" ] || best_mtu="$def_mtu"
 	printf '%s\n' "$best_mtu" > "${cache_f}.$$.tmp" 2>/dev/null && mv -f "${cache_f}.$$.tmp" "$cache_f" 2>/dev/null || true
 	printf '%s' "$best_mtu"
 	return 0
 }
-
-# Calcula o menor MTU real de Camada 3 entre as WANs ativas (PPPoE, DHCP, Static, 4G/5G QMI/MBIM/NCM, Starlink, Manual 1280-2000)
 ark_get_min_wan_mtu() {
-	local root_prefix="${ARK_ROOT:-}"
-	local uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
-	local min_wan_mtu=""
-	local w proto w_mtu u_mtu man_mtu w_dev k_mtu p_mtu
-	for w in $($uci_cmd show network 2>/dev/null | sed -n 's/^network\.\(wan[0-9]*\)=interface$/\1/p'); do
-		proto="$($uci_cmd get "network.$w.proto")"
+	local mode="${1:-all}" root_prefix="${ARK_ROOT:-}" min_wan_mtu="" w proto w_mtu u_mtu man_mtu w_dev k_mtu p_mtu map_type
+	for w in $(_ark_uci show network 2>/dev/null | sed -n 's/^network\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
+		case "$w" in *_modem|*_mgmt|loopback|lan|guest) continue ;; esac
+		proto="$(_ark_uci get "network.$w.proto" 2>/dev/null || true)"
+		case "$w" in
+			wan6|wan_6|wan[0-9]*6|wan[0-9]*_6) [ "$mode" = "ipv6_ra" ] || continue ;;
+			wan|wan[0-9]*|wan_4|wan[0-9]*_4|wwan|wwan[0-9]*|ark_clat*) ;;
+			*) case "$proto" in dslite|map|464xlat|6rd|6in4) ;; *) continue ;; esac ;;
+		esac
+		[ "$(_ark_uci get "network.$w.auto" 2>/dev/null || echo 1)" = "0" ] && continue
+		[ "$(_ark_uci get "network.$w.disabled" 2>/dev/null || echo 0)" = "1" ] && continue
+		if [ "$mode" = "ipv6_ra" ]; then
+			case "$proto" in dslite|map|464xlat) continue ;; esac
+		fi
 		w_mtu=""
-		u_mtu="$($uci_cmd get "network.$w.mtu")"
-		man_mtu="$($uci_cmd get "equipe_dashboard.wan_profiles.${w}_manual_mtu" 2>/dev/null || true)"
+		u_mtu="$(_ark_uci get "network.$w.mtu" 2>/dev/null || true)"
+		man_mtu="$(_ark_uci get "equipe_dashboard.wan_profiles.${w}_manual_mtu" 2>/dev/null || true)"
 		[ -n "$man_mtu" ] && u_mtu="$man_mtu"
-
 		case "$proto" in
-			pppoe)
-				if [ -n "$root_prefix" ] && [ -f "$root_prefix/sys/class/net/pppoe-$w/mtu" ]; then
-					w_mtu="$(cat "$root_prefix/sys/class/net/pppoe-$w/mtu" 2>/dev/null)"
-				elif [ -z "$root_prefix" ] && [ -f "/sys/class/net/pppoe-$w/mtu" ]; then
-					w_mtu="$(cat "/sys/class/net/pppoe-$w/mtu" 2>/dev/null)"
-				elif [ -f "${root_prefix}/tmp/ark-mtu-probed-$w" ]; then
-					w_mtu="$(cat "${root_prefix}/tmp/ark-mtu-probed-$w" 2>/dev/null)"
-				fi
-				case "$u_mtu" in
-					''|*[!0-9]*) ;;
-					*)
-						case "$w_mtu" in
-							''|*[!0-9]*) w_mtu="$u_mtu" ;;
-							*) [ "$u_mtu" -lt "$w_mtu" ] && w_mtu="$u_mtu" ;;
-						esac
-						;;
-				esac
-				[ -n "$w_mtu" ] || w_mtu=1492
-				;;
-			dhcp|static|qmi|mbim|ncm|wwan|3g|modemmanager)
+			pppoe|pppoa)
+				[ -f "${root_prefix}/sys/class/net/${proto}-$w/mtu" ] && w_mtu="$(cat "${root_prefix}/sys/class/net/${proto}-$w/mtu" 2>/dev/null)" || { [ -f "${root_prefix}/tmp/ark-mtu-probed-$w" ] && w_mtu="$(cat "${root_prefix}/tmp/ark-mtu-probed-$w" 2>/dev/null)"; }
+				case "$u_mtu" in ''|*[!0-9]*) ;; *) case "$w_mtu" in ''|*[!0-9]*) w_mtu="$u_mtu" ;; *) [ "$u_mtu" -lt "$w_mtu" ] && w_mtu="$u_mtu" ;; esac ;; esac
+				[ -n "$w_mtu" ] || w_mtu=1492 ;;
+			dslite)
+				case "$u_mtu" in ''|*[!0-9]*) ;; *) [ "$u_mtu" -lt 1500 ] && w_mtu="$u_mtu" ;; esac
+				[ -n "$w_mtu" ] || [ ! -f "${root_prefix}/sys/class/net/ds-$w/mtu" ] || w_mtu="$(cat "${root_prefix}/sys/class/net/ds-$w/mtu" 2>/dev/null)"
+				[ -n "$w_mtu" ] || w_mtu=1460 ;;
+			map)
+				case "$u_mtu" in ''|*[!0-9]*) ;; *) [ "$u_mtu" -lt 1500 ] && w_mtu="$u_mtu" ;; esac
+				if [ -z "$w_mtu" ]; then
+					map_type="$(_ark_uci get "network.$w.type" 2>/dev/null | tr 'A-Z' 'a-z')"
+					case "$map_type" in map-t|mapt) w_mtu=1480 ;; *) w_mtu=1460 ;; esac
+				fi ;;
+			464xlat|6rd|6in4)
+				case "$u_mtu" in ''|*[!0-9]*) ;; *) [ "$u_mtu" -lt 1500 ] && w_mtu="$u_mtu" ;; esac
+				[ -n "$w_mtu" ] || w_mtu=1480 ;;
+			dhcp|dhcpv6|static|qmi|mbim|ncm|wwan|3g|modemmanager)
 				w_mtu="$u_mtu"
+				[ -z "$w_mtu" ] && [ -f "${root_prefix}/tmp/ark-mtu-probed-$w" ] && { p_mtu="$(cat "${root_prefix}/tmp/ark-mtu-probed-$w" 2>/dev/null)"; [ -n "$p_mtu" ] && [ "$p_mtu" -ge 1280 ] 2>/dev/null && w_mtu="$p_mtu"; }
 				if [ -z "$w_mtu" ]; then
-					if [ -f "${root_prefix}/tmp/ark-mtu-probed-$w" ]; then
-						p_mtu="$(cat "${root_prefix}/tmp/ark-mtu-probed-$w" 2>/dev/null)"
-						[ -n "$p_mtu" ] && [ "$p_mtu" -ge 1280 ] 2>/dev/null && w_mtu="$p_mtu"
-					fi
+					w_dev="$(_ark_uci get "network.$w.device" || _ark_uci get "network.$w.ifname")"
+					case "$w_dev" in @*) w_dev="$(_ark_uci get "network.${w_dev#@}.device" || _ark_uci get "network.${w_dev#@}.ifname" || true)" ;; esac
+					[ -n "$w_dev" ] && [ -f "${root_prefix}/sys/class/net/$w_dev/mtu" ] && { k_mtu="$(cat "${root_prefix}/sys/class/net/$w_dev/mtu" 2>/dev/null)"; case "$k_mtu" in ''|*[!0-9]*) ;; *) [ "$k_mtu" -ge 1280 ] && [ "$k_mtu" -lt 1500 ] && w_mtu="$k_mtu" ;; esac; }
 				fi
-				if [ -z "$w_mtu" ]; then
-					w_dev="$($uci_cmd get "network.$w.device" || $uci_cmd get "network.$w.ifname")"
-					if [ -n "$w_dev" ] && [ -f "${root_prefix}/sys/class/net/$w_dev/mtu" ]; then
-						k_mtu="$(cat "${root_prefix}/sys/class/net/$w_dev/mtu" 2>/dev/null)"
-						case "$k_mtu" in
-							''|*[!0-9]*) ;;
-							*)
-								# Respeita MTU reduzido por modem 4G/5G (ex: 1428/1400) ou DHCP Option 26 (< 1500),
-								# ignorando 1504/1508 de switch DSA/Baby Jumbo
-								[ "$k_mtu" -ge 1280 ] && [ "$k_mtu" -lt 1500 ] && w_mtu="$k_mtu"
-								;;
-						esac
-					fi
-				fi
-				[ -n "$w_mtu" ] || w_mtu=1500
-				;;
+				[ -n "$w_mtu" ] || w_mtu=1500 ;;
 			*) continue ;;
 		esac
-		case "$w_mtu" in
-			''|*[!0-9]*) w_mtu=1500 ;;
-		esac
-		if [ "$w_mtu" -ge 1280 ] 2>/dev/null; then
-			if [ -z "$min_wan_mtu" ] || [ "$w_mtu" -lt "$min_wan_mtu" ]; then
-				min_wan_mtu="$w_mtu"
-			fi
-		fi
+		case "$w_mtu" in ''|*[!0-9]*) w_mtu=1500 ;; esac
+		[ "$w_mtu" -ge 1280 ] 2>/dev/null && { [ -z "$min_wan_mtu" ] || [ "$w_mtu" -lt "$min_wan_mtu" ]; } && min_wan_mtu="$w_mtu"
 	done
-	[ -n "$min_wan_mtu" ] || min_wan_mtu=1500
-	printf '%s' "$min_wan_mtu"
+	printf '%s' "${min_wan_mtu:-1500}"
 }
-
-# Calcula o MTU otimo para tuneis WireGuard (wg0 / wgclient) de acordo com o Perfil da WAN e o MTU real da rota:
-# - Em Starlink / 4G / 5G (mobile_starlink ou WAN MTU <= 1460): 1380B (margem segura contra GTP-U/IPsec e handovers)
-# - Em PPPoE 1492B (xpon_bridge / xpon_vlan sem Baby Jumbo): 1492 - 80 (IPv6+UDP+WG) = 1412B
-# - Em IPoE / DHCP / Dedicado 1500B ou PPPoE Baby Jumbo 1500B: 1500 - 80 = 1420B
 ark_optimal_wg_mtu() {
-	local root_prefix="${ARK_ROOT:-}"
-	local uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
-	local min_wan_mtu w prof opt_mtu
+	local min_wan_mtu w prof media opt_mtu
 	min_wan_mtu="$(ark_get_min_wan_mtu)"
-	for w in wan wan1 wan2; do
-		prof="$($uci_cmd get "equipe_dashboard.wan_profiles.$w" 2>/dev/null || true)"
-		case "$prof" in
-			mobile_starlink|starlink|lte|5g)
-				printf '1380'
-				return 0
-				;;
-		esac
+	for w in wan wan1 wan2 wwan; do
+		prof="$(_ark_uci get "equipe_dashboard.wan_profiles.$w" 2>/dev/null || true)"
+		media="$(ark_wan_get_media "$w" 2>/dev/null || echo auto)"
+		case "$prof" in mobile_starlink|starlink|lte|5g) printf '1380'; return 0 ;; esac
+		case "$media" in starlink_leo|lte_5g_fwa) printf '1380'; return 0 ;; esac
 	done
-	if [ "$($uci_cmd get equipe_dashboard.main.starlink_mode 2>/dev/null)" = "1" ] || \
-	   [ "$($uci_cmd get starlink_telemetry.global.enabled 2>/dev/null)" = "1" ] || \
-	   [ "$min_wan_mtu" -le 1460 ] 2>/dev/null; then
-		printf '1380'
-		return 0
-	fi
+	if [ "$(_ark_uci get equipe_dashboard.main.starlink_mode 2>/dev/null)" = "1" ] || \
+	   [ "$(_ark_uci get starlink_telemetry.global.enabled 2>/dev/null)" = "1" ] || \
+	   [ "$min_wan_mtu" -le 1460 ] 2>/dev/null; then printf '1380'; return 0; fi
 	opt_mtu=$((min_wan_mtu - 80))
 	[ "$opt_mtu" -gt 1420 ] && opt_mtu=1420
 	[ "$opt_mtu" -lt 1280 ] && opt_mtu=1280
 	printf '%s' "$opt_mtu"
 }
-
-# Sincroniza o ra_mtu do IPv6 Router Advertisement (odhcpd) na LAN/Wi-Fi e o MTU dos tuneis WireGuard (wg0/wgclient)
-# de acordo com o menor MTU real e Perfil das WANs ativas.
 ark_sync_lan_ipv6_ra_mtu() {
 	local root_prefix="${ARK_ROOT:-}"
 	local uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
 	[ -f "${root_prefix}/etc/config/dhcp" ] || [ -f /etc/config/dhcp ] || return 0
-
-	local min_wan_mtu opt_wg_mtu cur_ra_mtu wg_if cur_wg_mtu net_changed=0
-	min_wan_mtu="$(ark_get_min_wan_mtu)"
-
-	# Clampa ra_mtu no maximo em 1500 para clientes da LAN nao quebrarem comunicacao local L2
+	ark_is_satellite_or_ap && return 0
+	local min_wan_mtu opt_wg_mtu cur_ra_mtu wg_if cur_wg_mtu net_changed=0 lan_ra lan_ign
+	min_wan_mtu="$(ark_get_min_wan_mtu ipv6_ra)"
 	local ra_target="$min_wan_mtu"
 	[ "$ra_target" -gt 1500 ] 2>/dev/null && ra_target=1500
-
-	cur_ra_mtu="$($uci_cmd get dhcp.lan.ra_mtu 2>/dev/null)"
-	if [ "$cur_ra_mtu" != "$ra_target" ]; then
-		$uci_cmd set "dhcp.lan.ra_mtu=$ra_target"
-		uci ${root_prefix:+-c "$root_prefix/etc/config"} commit dhcp 2>/dev/null || true
-		[ -z "$root_prefix" ] && [ -x /etc/init.d/odhcpd ] && /etc/init.d/odhcpd reload >/dev/null 2>&1 || true
+	lan_ra="$($uci_cmd get dhcp.lan.ra 2>/dev/null || echo server)"
+	lan_ign="$($uci_cmd get dhcp.lan.ignore 2>/dev/null || echo 0)"
+	if [ "$lan_ra" != "disabled" ] && [ "$lan_ign" != "1" ]; then
+		cur_ra_mtu="$($uci_cmd get dhcp.lan.ra_mtu 2>/dev/null)"
+		if [ "$cur_ra_mtu" != "$ra_target" ]; then
+			$uci_cmd set "dhcp.lan.ra_mtu=$ra_target"
+			uci ${root_prefix:+-c "$root_prefix/etc/config"} commit dhcp 2>/dev/null || true
+			[ -z "$root_prefix" ] && [ -x /etc/init.d/odhcpd ] && /etc/init.d/odhcpd reload >/dev/null 2>&1 || true
+		fi
 	fi
-
 	opt_wg_mtu="$(ark_optimal_wg_mtu)"
 	for wg_if in wg0 wgclient; do
 		if [ "$($uci_cmd get "network.$wg_if" 2>/dev/null)" = "interface" ]; then
@@ -2552,19 +2452,15 @@ ark_ensure_phys_device_mac() {
 	local phys_dev="$1"
 	local target_mac="$2"
 	[ -n "$phys_dev" ] || return 1
-
 	local root_prefix="${ARK_ROOT:-}"
 	local uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
-
 	local matched_sections=""
 	local primary_sec=""
-
 	for s in $($uci_cmd show network 2>/dev/null | grep '=device$' | cut -d. -f2 | cut -d= -f1); do
 		if [ "$($uci_cmd get "network.$s.name")" = "$phys_dev" ]; then
 			matched_sections="$matched_sections $s"
 		fi
 	done
-
 	# Em OpenWrt legado swconfig (ex: 19.07), network.<wan>.macaddr ja aplica o MAC na VLAN eth0.X nativamente;
 	# criar config device para eth0.X conflita com a VLAN implicita do switch0 no netifd.
 	if [ -z "$root_prefix" ] && is_swconfig; then
@@ -2582,7 +2478,6 @@ ark_ensure_phys_device_mac() {
 				;;
 		esac
 	fi
-
 	if [ -n "$matched_sections" ]; then
 		local is_first=1
 		for s in $matched_sections; do
@@ -2594,7 +2489,6 @@ ark_ensure_phys_device_mac() {
 			fi
 		done
 	fi
-
 	if [ -n "$target_mac" ]; then
 		# Normaliza para letras maiusculas
 		target_mac="$(printf '%s' "$target_mac" | tr 'a-f' 'A-F')"
@@ -2605,7 +2499,6 @@ ark_ensure_phys_device_mac() {
 		$uci_cmd set "network.$primary_sec.name=$phys_dev"
 		$uci_cmd set "network.$primary_sec.macaddr=$target_mac"
 		uci ${root_prefix:+-c "$root_prefix/etc/config"} commit network 2>/dev/null || true
-
 		if [ -z "$root_prefix" ]; then
 			ip link set dev "$phys_dev" address "$target_mac" 2>/dev/null || true
 		fi
@@ -2623,7 +2516,6 @@ ark_ensure_phys_device_mac() {
 			fi
 		fi
 		uci ${root_prefix:+-c "$root_prefix/etc/config"} commit network 2>/dev/null || true
-
 		if [ -z "$root_prefix" ]; then
 			local perm_mac="" b_wan_dev=""
 			command -v ethtool >/dev/null 2>&1 && perm_mac="$(ethtool -P "$phys_dev" 2>/dev/null | awk '{print $NF}')"
@@ -2715,11 +2607,23 @@ guest_l3_device() {
 }
 
 active_wan_networks() {
-	local network_section proto
-	uci -q show network 2>/dev/null | sed -n 's/^network\.\(wan[0-9]*\)=interface$/\1/p' | while IFS= read -r network_section; do
-		proto="$(uci -q get "network.$network_section.proto")"
-		case "$proto" in dhcp|pppoe|static) printf '%s\n' "$network_section" ;; esac
+	local network_section proto found=0
+	for network_section in $(_ark_uci show network 2>/dev/null | sed -n 's/^network\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
+		case "$network_section" in
+			wan6|wan_6|wan[0-9]*6|wan[0-9]*_6|*_modem|*_mgmt) continue ;;
+			wan|wan[0-9]*|wan_4|wan[0-9]*_4|wwan|wwan[0-9]*) ;;
+			*) continue ;;
+		esac
+		proto="$(_ark_uci get "network.$network_section.proto" 2>/dev/null || true)"
+		case "$proto" in
+			dhcp|pppoe|static|dslite|map|464xlat|6rd|6in4|qmi|mbim|ncm|modemmanager|wwan|pppoa)
+				printf '%s\n' "$network_section"; found=1 ;;
+		esac
 	done
+	if [ "$found" -eq 0 ]; then
+		case "$(_ark_uci get network.wan6.proto 2>/dev/null || true)" in dhcpv6|static|pppoe) printf 'wan6\n' ;; esac
+	fi
+	return 0
 }
 
 # Resolve a porta fisica base subjacente a uma interface ou subinterface VLAN 802.1Q
@@ -2768,19 +2672,46 @@ ark_has_ppe_offload() {
 }
 
 sqm_device_for_network() {
-	local network_section="$1" proto device
-	proto="$(uci -q get "network.$network_section.proto")"
-	if [ "$proto" = pppoe ]; then
-		printf 'pppoe-%s' "$network_section"
-		return 0
-	fi
-	device="$(ubus call "network.interface.$network_section" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)"
-	case "$device" in
-		pppoe-*) [ "$proto" = pppoe ] || device="" ;;
+	local network_section="$1" proto device tunlink tl_proto tl_dev
+	proto="$(_ark_uci get "network.$network_section.proto" 2>/dev/null || true)"
+	case "$proto" in
+		pppoe) printf 'pppoe-%s' "$network_section"; return 0 ;;
+		pppoa)
+			device="$(ubus call "network.interface.$network_section" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null || true)"
+			printf '%s' "${device:-pppoa-$network_section}"; return 0 ;;
+		dslite|map|464xlat|6rd|6in4)
+			tunlink="$(_ark_uci get "network.$network_section.tunlink" 2>/dev/null || echo wan6)"
+			tl_proto="$(_ark_uci get "network.$tunlink.proto" 2>/dev/null || true)"
+			tl_dev="$(_ark_uci get "network.$tunlink.device" 2>/dev/null || _ark_uci get "network.$tunlink.ifname" 2>/dev/null || true)"
+			case "$tl_dev" in @*)
+				tunlink="${tl_dev#@}"
+				tl_proto="$(_ark_uci get "network.$tunlink.proto" 2>/dev/null || true)"
+				tl_dev="$(_ark_uci get "network.$tunlink.device" 2>/dev/null || _ark_uci get "network.$tunlink.ifname" 2>/dev/null || true)" ;;
+			esac
+			[ "$tl_proto" = "pppoe" ] && { printf 'pppoe-%s' "$tunlink"; return 0; }
+			device="$(ubus call "network.interface.$tunlink" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null || true)"
+			case "$device" in ds-*|map-*|464-*|6rd-*|6in4-*) device="" ;; esac
+			[ -n "$device" ] || device="$(ubus call "network.interface.$tunlink" status 2>/dev/null | jsonfilter -e '@.device' 2>/dev/null || true)"
+			[ -n "$device" ] || device="$tl_dev"
+			[ -n "$device" ] || device="$(_ark_uci get "network.$network_section.device" 2>/dev/null || _ark_uci get "network.$network_section.ifname" 2>/dev/null || true)"
+			case "$device" in @*) device="${device#@}" ;; esac
+			printf '%s' "${device:-$network_section}"; return 0 ;;
+		qmi|mbim|ncm|modemmanager|wwan|3g)
+			device="$(ubus call "network.interface.$network_section" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null || true)"
+			[ -n "$device" ] || device="$(ubus call "network.interface.$network_section" status 2>/dev/null | jsonfilter -e '@.device' 2>/dev/null || true)"
+			[ -n "$device" ] || device="$(_ark_uci get "network.$network_section.device" 2>/dev/null || _ark_uci get "network.$network_section.ifname" 2>/dev/null || true)"
+			case "$device" in /dev/*) [ -d "${ARK_ROOT:-}/sys/class/net/usb0" ] && [ ! -d "${ARK_ROOT:-}/sys/class/net/wwan0" ] && device="usb0" || device="wwan0" ;; esac
+			printf '%s' "${device:-$network_section}"; return 0 ;;
 	esac
-	[ -n "$device" ] || device="$(uci -q get "network.$network_section.device")"
-	[ -n "$device" ] || device="$network_section"
-	printf '%s' "$device"
+	device="$(ubus call "network.interface.$network_section" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null || true)"
+	case "$device" in pppoe-*) [ "$proto" = pppoe ] || device="" ;; esac
+	[ -n "$device" ] || device="$(_ark_uci get "network.$network_section.device" 2>/dev/null || _ark_uci get "network.$network_section.ifname" 2>/dev/null || true)"
+	case "$device" in @*)
+		tunlink="${device#@}"
+		if [ "$(_ark_uci get "network.$tunlink.proto" 2>/dev/null || true)" = "pppoe" ]; then device="pppoe-$tunlink"
+		else device="$(_ark_uci get "network.$tunlink.device" 2>/dev/null || _ark_uci get "network.$tunlink.ifname" 2>/dev/null || printf '%s' "$tunlink")"; fi ;;
+	esac
+	printf '%s' "${device:-$network_section}"
 }
 
 find_dhcp_host() {
@@ -2854,52 +2785,47 @@ same_managed_subnet() {
 }
 
 sync_adguard_ipv6() {
-	local enable_ipv6="${1:-}" cur_mode yaml="${ARK_ROOT:-}/etc/adguardhome/adguardhome.yaml" tmp_yaml
+	local enable_ipv6="${1:-}" cur_mode yaml tmp_yaml has_aaaa=0 has_bs=0 has_fb=0
+	yaml="$(ark_adguard_config_path 2>/dev/null || printf '%s' "${ARK_ROOT:-}/etc/adguardhome/adguardhome.yaml")"
 	if [ -z "$enable_ipv6" ]; then
 		cur_mode="$(uci -q get equipe_dashboard.ipv6.mode || echo dual_stack)"
 		[ "$cur_mode" != "ipv4_only" ] && enable_ipv6=1 || enable_ipv6=0
 	fi
 	[ -f "$yaml" ] || return 0
+	grep -q '^[[:space:]]*aaaa_disabled:' "$yaml" 2>/dev/null && has_aaaa=1
 	( umask 077; cp -f "$yaml" "${yaml}.bak_ipv6" 2>/dev/null ) || true
 	chmod 600 "${yaml}.bak_ipv6" 2>/dev/null || true
 	tmp_yaml="$(umask 077; mktemp "${yaml}.tmp.XXXXXX" 2>/dev/null || printf '%s' "${yaml}.tmp.$$")"
 	if [ "$enable_ipv6" = "1" ] || [ "$enable_ipv6" = "true" ]; then
-		local has_bs=0 has_fb=0
 		sed -n '/^[[:space:]]*bootstrap_dns:/,/^[[:space:]]*[a-z_]*:/p' "$yaml" | grep -q "2606:4700:4700::1111" && has_bs=1
 		sed -n '/^[[:space:]]*fallback_dns:/,/^[[:space:]]*[a-z_]*:/p' "$yaml" | grep -q "2606:4700:4700::1111" && has_fb=1
-		( umask 077; awk -v has_bs="$has_bs" -v has_fb="$has_fb" '
+		( umask 077; awk -v has_bs="$has_bs" -v has_fb="$has_fb" -v has_aaaa="$has_aaaa" '
+			/^dns:[[:space:]]*$/ && !has_aaaa { print; print "  aaaa_disabled: false"; has_aaaa=1; next }
 			/^[[:space:]]*aaaa_disabled:/ { print "  aaaa_disabled: false"; next }
-			/^[[:space:]]*bootstrap_dns:/ && !has_bs {
-				print
-				print "    - 2606:4700:4700::1111"
-				print "    - 2001:4860:4860::8888"
-				next
-			}
-			/^[[:space:]]*fallback_dns:/ && !has_fb {
-				print
-				print "    - 2606:4700:4700::1111"
-				print "    - 2001:4860:4860::8888"
-				next
-			}
+			/^[[:space:]]*bootstrap_dns:/ && !has_bs { print; print "    - 2606:4700:4700::1111"; print "    - 2001:4860:4860::8888"; next }
+			/^[[:space:]]*fallback_dns:/ && !has_fb { print; print "    - 2606:4700:4700::1111"; print "    - 2001:4860:4860::8888"; next }
 			{ print }
 		' "$yaml" > "$tmp_yaml" ) && mv -f "$tmp_yaml" "$yaml" || rm -f "$tmp_yaml"
 	else
-		( umask 077; awk '
+		( umask 077; awk -v has_aaaa="$has_aaaa" '
+			/^dns:[[:space:]]*$/ && !has_aaaa { print; print "  aaaa_disabled: true"; has_aaaa=1; next }
 			/^[[:space:]]*aaaa_disabled:/ { print "  aaaa_disabled: true"; next }
 			/2606:4700:4700::1111/ || /2001:4860:4860::8888/ { next }
 			{ print }
 		' "$yaml" > "$tmp_yaml" ) && mv -f "$tmp_yaml" "$yaml" || rm -f "$tmp_yaml"
 	fi
-	[ -z "${ARK_ROOT:-}" ] && chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
+	[ -z "${ARK_ROOT:-}" ] && { chown adguardhome:adguardhome "$yaml" 2>/dev/null || true; chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true; }
 	chmod 600 "$yaml" 2>/dev/null || true
 	if [ -z "${ARK_ROOT:-}" ] && [ -x /usr/bin/AdGuardHome ] && pgrep -f 'AdGuardHome' >/dev/null 2>&1 && [ "$(uci -q get equipe_perf.settings.adblock_enabled || echo 0)" = "1" ] && [ "$(uci -q get equipe_perf.settings.adguard_enabled || echo 0)" = "1" ]; then
 		if /usr/bin/AdGuardHome --config "$yaml" --check-config >/dev/null 2>&1; then
+			chown adguardhome:adguardhome "$yaml" 2>/dev/null || true
 			chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
 			chmod 600 "$yaml" 2>/dev/null || true
 			/etc/init.d/adguardhome reload >/dev/null 2>&1 || /etc/init.d/adguardhome restart >/dev/null 2>&1 || true
 		else
 			logger -t ark-adguard "Configuracao YAML do AdGuard corrompida ao sincronizar IPv6. Revertendo."
 			mv -f "${yaml}.bak_ipv6" "$yaml" 2>/dev/null || true
+			chown adguardhome:adguardhome "$yaml" 2>/dev/null || true
 			chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
 			chmod 600 "$yaml" 2>/dev/null || true
 		fi
@@ -3311,7 +3237,6 @@ ark_sync_doh_proxy() {
 	local root_prefix="${ARK_ROOT:-}" uci_cmd cfg_file s b1 b2 u1 u2 nd_path ip1 ip2
 	uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
 	cfg_file="${root_prefix}/etc/config/https-dns-proxy"
-
 	if [ "$mode" = "disable" ] || ! ark_has_doh_proxy; then
 		if [ -f "$cfg_file" ]; then
 			while $uci_cmd delete "https-dns-proxy.@https-dns-proxy[0]" 2>/dev/null; do :; done
@@ -3338,15 +3263,12 @@ ark_sync_doh_proxy() {
 		fi
 		return 1
 	fi
-
 	mkdir -p "${root_prefix}/etc/config" 2>/dev/null || true
 	[ -f "$cfg_file" ] || touch "$cfg_file"
-
 	while $uci_cmd delete "https-dns-proxy.@https-dns-proxy[0]" 2>/dev/null; do :; done
 	for s in $($uci_cmd show https-dns-proxy 2>/dev/null | sed -n 's/^https-dns-proxy\.\([^.=@]*\)=https-dns-proxy$/\1/p'); do
 		$uci_cmd delete "https-dns-proxy.$s" 2>/dev/null || true
 	done
-
 	$uci_cmd set https-dns-proxy.config=main
 	$uci_cmd set https-dns-proxy.config.dnsmasq_config_update='-'
 	$uci_cmd set https-dns-proxy.config.update_dnsmasq_config='-'
@@ -3356,12 +3278,10 @@ ark_sync_doh_proxy() {
 	$uci_cmd delete dhcp.@dnsmasq[0].doh_backup_noresolv 2>/dev/null || true
 	$uci_cmd delete dhcp.@dnsmasq[0].doh_server 2>/dev/null || true
 	uci ${root_prefix:+-c "$root_prefix/etc/config"} commit dhcp 2>/dev/null || true
-
 	b1="1.1.1.1,1.0.0.1"
 	u1="https://cloudflare-dns.com/dns-query"
 	b2="8.8.8.8,8.8.4.4"
 	u2="https://dns.google/dns-query"
-
 	if [ "$mode" = "turbo" ]; then
 		ip1="$(printf '%s' "$arg1" | awk '{print $1}')"
 		ip2="$(printf '%s' "$arg1" | awk '{print $2}')"
@@ -3423,7 +3343,6 @@ ark_sync_doh_proxy() {
 				;;
 		esac
 	fi
-
 	$uci_cmd set https-dns-proxy.ark_doh1=https-dns-proxy
 	$uci_cmd set "https-dns-proxy.ark_doh1.bootstrap_dns=$b1"
 	$uci_cmd set "https-dns-proxy.ark_doh1.resolver_url=$u1"
@@ -3431,7 +3350,6 @@ ark_sync_doh_proxy() {
 	$uci_cmd set https-dns-proxy.ark_doh1.listen_port='5053'
 	$uci_cmd set https-dns-proxy.ark_doh1.user='nobody'
 	$uci_cmd set https-dns-proxy.ark_doh1.group='nogroup'
-
 	$uci_cmd set https-dns-proxy.ark_doh2=https-dns-proxy
 	$uci_cmd set "https-dns-proxy.ark_doh2.bootstrap_dns=$b2"
 	$uci_cmd set "https-dns-proxy.ark_doh2.resolver_url=$u2"
@@ -3439,14 +3357,26 @@ ark_sync_doh_proxy() {
 	$uci_cmd set https-dns-proxy.ark_doh2.listen_port='5054'
 	$uci_cmd set https-dns-proxy.ark_doh2.user='nobody'
 	$uci_cmd set https-dns-proxy.ark_doh2.group='nogroup'
-
 	uci ${root_prefix:+-c "$root_prefix/etc/config"} commit https-dns-proxy 2>/dev/null || true
-
-	if [ -z "$root_prefix" ] && [ -x /etc/init.d/https-dns-proxy ]; then
+	if [ -z "$root_prefix" ]; then
+		[ -x /etc/init.d/https-dns-proxy ] || return 1
 		/etc/init.d/https-dns-proxy enable >/dev/null 2>&1 || true
 		/etc/init.d/https-dns-proxy restart >/dev/null 2>&1 || true
+		local _doh_try=0 _doh_ok=0
+		while [ "$_doh_try" -lt 6 ]; do
+			if pgrep -f 'https-dns-proxy' >/dev/null 2>&1 && {
+				awk 'NR>1 {split($2,a,":"); if (toupper(a[2])=="13BD" || toupper(a[2])=="13BE") ok=1} END {exit !ok}' /proc/net/udp 2>/dev/null || \
+				netstat -uln 2>/dev/null | grep -Eq ':505[34]([[:space:]]|$)'
+			}; then _doh_ok=1; break; fi
+			usleep 350000 2>/dev/null || sleep 1
+			_doh_try=$((_doh_try + 1))
+		done
+		if [ "$_doh_ok" -ne 1 ]; then
+			logger -t ark-doh "Circuit Breaker: https-dns-proxy nao respondeu em 5053/5054; mantendo DNS sem redirecionamento DoH."
+			/etc/init.d/https-dns-proxy stop >/dev/null 2>&1 || true
+			return 1
+		fi
 	fi
-
 	$uci_cmd delete dhcp.@dnsmasq[0].doh_backup_server 2>/dev/null || true
 	$uci_cmd delete dhcp.@dnsmasq[0].doh_backup_noresolv 2>/dev/null || true
 	$uci_cmd delete dhcp.@dnsmasq[0].doh_server 2>/dev/null || true
@@ -3486,12 +3416,12 @@ ark_is_readonly_action() {
 		doctor-run|doctor-status|doctor-log|update-wan-led|update-led-alert|led-detect-topology|led-calibrate-curves)
 			return 0
 			;;
-		sqm-resource-plan|pppoe-xray|dns-turbo-benchmark|wireguard-client-conf-get|netwatch-history|netwatch-export|netwatch-probe-once|nat-stun-probe|*-stage|*-status|*-status-*|*-get|*-list|*-check|*-audit|*-info|*-discover|*-fingerprints|*-stations|*-processes|*-logs|*-log|*-telemetry|*-qr|features|fast-targets|speedtest-result|autowan-can-convert|autowan-can-convert-wan|speedify-user)
+		rrm-simulate|cluster-peers|sqm-resource-plan|pppoe-xray|dns-turbo-benchmark|wireguard-client-conf-get|netwatch-history|netwatch-export|netwatch-probe-once|nat-stun-probe|rpc-disconnect-test|*-stage|*-status|*-status-*|*-get|*-list|*-check|*-audit|*-info|*-discover|*-fingerprints|*-stations|*-processes|*-logs|*-log|*-telemetry|*-qr|features|fast-targets|speedtest-result|autowan-can-convert|autowan-can-convert-wan|speedify-user)
 			return 0
 			;;
 		ksmbd-disk-action)
 			case "$sub" in
-				format-prepare|status|get|list|check|scan|discover|audit|info)
+				format-prepare|benchmark|status|get|list|check|scan|discover|audit|info)
 					return 0
 					;;
 			esac
@@ -3578,9 +3508,7 @@ ark_acquire_mutation_lock() {
 	local cmd_name="${1:-unknown}"
 	local lock_dir="${ARK_ROOT}/tmp/ark_mutation.lock"
 	local wait_ticks=0 max_wait_ticks=12 _my_pid=""
-
 	mkdir -p "${ARK_ROOT}/tmp" 2>/dev/null || true
-
 	while ! ark_try_lock_dir "$lock_dir"; do
 		wait_ticks=$((wait_ticks + 1))
 		if [ "$wait_ticks" -ge "$max_wait_ticks" ]; then
@@ -3589,7 +3517,6 @@ ark_acquire_mutation_lock() {
 		fi
 		sleep 1
 	done
-
 	ark_current_pid _my_pid
 	printf '%s\n' "$_my_pid" > "$lock_dir/pid" 2>/dev/null || true
 	date +%s > "$lock_dir/ts" 2>/dev/null || true
@@ -3626,7 +3553,7 @@ ark_invalidate_caches() {
 		"${pfx}/tmp/ark-mwan-cache.ts" "${pfx}/tmp/ark-mwan-cache.json" \
 		"${pfx}/tmp/ark-lan-cache.ts" "${pfx}/tmp/ark-lan-cache.json" \
 		"${pfx}/tmp/ark-features.cache" "${pfx}/tmp/ark-router-features.json" \
-		"${pfx}/tmp/ark_dashboard_cache.json" \
+		"${pfx}/tmp/ark_dashboard_cache.json" "${pfx}/tmp/ark-ap-uplink" \
 		2>/dev/null || true
 }
 
@@ -3646,180 +3573,404 @@ elif [ -f "/usr/lib/ark/roaming.sh" ]; then
 	. "/usr/lib/ark/roaming.sh"
 fi
 
-# Verifica se ha bundle de CAs TLS disponivel (suporta ARK_ROOT/ARK_TLS_CA_FILE em testes)
+# Verifica bundle de CAs TLS (suporta ARK_ROOT/ARK_TLS_CA_FILE em testes)
 ark_tls_ca_available() {
 	local root_prefix f
 	root_prefix="${ARK_ROOT:-}"
-	if [ -n "${ARK_TLS_CA_FILE:-}" ]; then
-		[ -s "$ARK_TLS_CA_FILE" ] && return 0
-		return 1
-	fi
-	if [ -s "${root_prefix}/etc/ssl/certs/ca-certificates.crt" ] || [ -s "${root_prefix}/etc/ssl/cert.pem" ]; then
-		return 0
-	fi
+	[ -n "${ARK_TLS_CA_FILE:-}" ] && { [ -s "$ARK_TLS_CA_FILE" ]; return $?; }
+	[ -s "${root_prefix}/etc/ssl/certs/ca-certificates.crt" ] || [ -s "${root_prefix}/etc/ssl/cert.pem" ] && return 0
 	for f in "${root_prefix}/etc/ssl/certs/"*.crt "${root_prefix}/etc/ssl/certs/"*.pem; do
 		[ -s "$f" ] && return 0
 	done
 	return 1
 }
-
 # Retorna 0 quando validacao TLS estrita pode ser exigida (CA presente + relogio >= 2024-01-01)
 ark_tls_verify_ready() {
 	local epoch
 	[ "${ARK_TLS_STRICT:-0}" = "1" ] && return 0
 	ark_tls_ca_available || return 1
 	epoch="${ARK_TLS_CLOCK_EPOCH:-$(date +%s 2>/dev/null || echo 0)}"
-	case "$epoch" in
-		''|*[!0-9]*) epoch=0 ;;
-	esac
+	case "$epoch" in ''|*[!0-9]*) epoch=0 ;; esac
 	[ "$epoch" -ge 1704067200 ] 2>/dev/null
 }
-
-# Wrappers HTTP/HTTPS que exigem validacao TLS por padrao e recuam somente sem CA/relogio
-ark_wget_tls() {
-	if ark_tls_verify_ready; then
-		wget "$@"
-	else
-		wget --no-check-certificate "$@"
-	fi
-}
-
-ark_curl_tls() {
-	if ark_tls_verify_ready; then
-		curl "$@"
-	else
-		curl -k "$@"
-	fi
-}
-
-ark_uclient_tls() {
-	if ark_tls_verify_ready; then
-		uclient-fetch "$@"
-	else
-		uclient-fetch --no-check-certificate "$@"
-	fi
-}
-
+ark_wget_tls() { if ark_tls_verify_ready; then wget "$@"; else wget --no-check-certificate "$@"; fi; }
+ark_curl_tls() { if ark_tls_verify_ready; then curl "$@"; else curl -k "$@"; fi; }
+ark_uclient_tls() { if ark_tls_verify_ready; then uclient-fetch "$@"; else uclient-fetch --no-check-certificate "$@"; fi; }
 # Diretorio runtime privado (0700) para artefatos executaveis de firewall (evita /tmp 1777 em producao)
 ark_fw_runtime_dir() {
 	local d
-	if [ -n "${ARK_ROOT:-}" ]; then
-		d="${ARK_ROOT}/tmp"
-	else
-		d="/var/run/ark-fw"
-	fi
-	if [ ! -d "$d" ]; then
-		(umask 077; mkdir -p "$d" 2>/dev/null || true)
-	fi
+	if [ -n "${ARK_ROOT:-}" ]; then d="${ARK_ROOT}/tmp"; else d="/var/run/ark-fw"; fi
+	[ -d "$d" ] || (umask 077; mkdir -p "$d" 2>/dev/null || true)
 	[ -z "${ARK_ROOT:-}" ] && chmod 0700 "$d" 2>/dev/null || true
 	printf '%s' "$d"
 }
-
-# Download HTTPS estrito para pacotes/binarios executaveis (proibe http://, redirect downgrade, --no-check-certificate / -k)
-ark_http_download_strict() {
-	local url dest timeout extra_header ua_hdr dest_dir tmp_dest rc
-	url="$1"
-	dest="$2"
-	timeout="${3:-35}"
-	extra_header="${4:-}"
-	case "$url" in
-		https://*) ;;
-		*)
-			echo "Erro de seguranca TLS: apenas URLs https:// sao permitidas." >&2
-			return 1
-			;;
-	esac
-	case "$url" in
-		*[[:space:]]*)
-			echo "Erro de seguranca TLS: URL invalida." >&2
-			return 1
-			;;
-	esac
-	if [ -n "$extra_header" ] && [ "$(printf '%s' "$extra_header" | tr -d '\r\n')" != "$extra_header" ]; then
-		echo "Erro de seguranca TLS: cabecalho HTTP invalido." >&2
+_ark_http_emit_err() {
+	local token="$1" detail="${2:-}" msg
+	detail="$(printf '%s' "$detail" | tr '\r\n\t' '   ' | tr -cd '\040-\176' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | cut -c1-180)"
+	[ -n "$detail" ] && msg="${token}: ${detail}" || msg="$token"
+	printf '%s\n' "$msg" >&2
+	[ -n "${ARK_HTTP_ERR_FILE:-}" ] && printf '%s\n' "$msg" > "$ARK_HTTP_ERR_FILE" 2>/dev/null || true
+}
+_ark_http_check_ready() {
+	local epoch
+	[ "${ARK_TLS_STRICT:-0}" = "1" ] && return 0
+	if ! ark_tls_ca_available; then
+		_ark_http_emit_err "TLS_NO_CA" "CA certificate bundle missing (/etc/ssl/certs/ca-certificates.crt). Install ca-bundle."
 		return 1
 	fi
-	rm -f "$dest" 2>/dev/null || true
-	if ! ark_tls_verify_ready; then
-		echo "Erro de seguranca TLS: certificado CA ausente ou relogio dessincronizado (sincronize NTP antes de baixar pacotes)." >&2
+	epoch="${ARK_TLS_CLOCK_EPOCH:-$(date +%s 2>/dev/null || echo 0)}"
+	case "$epoch" in ''|*[!0-9]*) epoch=0 ;; esac
+	if [ "$epoch" -lt 1704067200 ] 2>/dev/null; then
+		_ark_http_emit_err "TLS_CLOCK" "System clock unsynchronized (epoch=$epoch). Synchronize NTP before downloading."
 		return 1
 	fi
-	ua_hdr=""
-	case "$url" in
-		https://api.github.com/*) ua_hdr="User-Agent: ARK-Router" ;;
-	esac
-	dest_dir="$(dirname "$dest")"
-	mkdir -p "$dest_dir" 2>/dev/null || true
-	tmp_dest="$(umask 077; mktemp "${dest_dir}/.ark-dl.XXXXXX" 2>/dev/null || printf '%s/.ark-dl.%s' "$dest_dir" "$$")"
-	rc=1
+	return 0
+}
+_ark_http_classify_failure() {
+	local url="$1" client="$2" rc="$3" raw_err="$4" epoch is_uclient=0
+	[ "$client" = "uclient-fetch" ] && is_uclient=1
+	if [ "$client" = "wget" ]; then
+		case "$(readlink -f "$(command -v wget 2>/dev/null)" 2>/dev/null || true)" in *uclient-fetch*) is_uclient=1 ;; esac
+		[ "$is_uclient" -eq 0 ] && wget --help 2>&1 | grep -qi "uclient" && is_uclient=1
+	fi
+	epoch="${ARK_TLS_CLOCK_EPOCH:-$(date +%s 2>/dev/null || echo 0)}"
+	case "$epoch" in ''|*[!0-9]*) epoch=0 ;; esac
+	printf '%s' "$raw_err" | grep -qiE 'not yet valid|not valid yet|ASN_BEFORE_DATE|ASN_AFTER_DATE|BADCERT_FUTURE|BADCERT_EXPIRED|certificate has expired' && { _ark_http_emit_err "TLS_CLOCK" "$raw_err"; return 0; }
+	if printf '%s' "$raw_err" | grep -qiE 'ca-certificates|CAfile|CApath|local issuer|unknown issuer|certificate verify failed|SSL certificate problem|no CA|self[- ]signed'; then
+		if [ "$epoch" -lt 1797206400 ] 2>/dev/null && [ -z "${ARK_TLS_CLOCK_EPOCH:-}" ]; then
+			_ark_http_emit_err "TLS_CLOCK" "TLS verification failed with clock behind build baseline (epoch=$epoch): $raw_err"
+		else
+			_ark_http_emit_err "TLS_NO_CA" "$raw_err"
+		fi
+		return 0
+	fi
+	printf '%s' "$raw_err" | grep -qiE 'error: 404|HTTP[^0-9]*404|404 Not Found' && { _ark_http_emit_err "HTTP_404" "$raw_err"; return 0; }
+	printf '%s' "$raw_err" | grep -qiE 'error: 403|HTTP[^0-9]*403|403 Forbidden|rate limit|error: 429|HTTP[^0-9]*429' && { _ark_http_emit_err "HTTP_403_RATELIMIT" "$raw_err"; return 0; }
+	if [ "$is_uclient" -eq 1 ]; then
+		case "$url" in https://github.com/*)
+			if [ -z "$raw_err" ] || printf '%s' "$raw_err" | grep -qiE 'timed out|timeout|4096|header|Download failed|Connection|HTTP error|Failed'; then
+				_ark_http_emit_err "UCLIENT_CSP_TIMEOUT" "${raw_err:-uclient-fetch failed/timed out on github.com >4KB CSP header}"; return 0
+			fi ;;
+		esac
+	fi
+	{ [ "$rc" -eq 28 ] || printf '%s' "$raw_err" | grep -qiE 'timed out|timeout'; } && { _ark_http_emit_err "NET_TIMEOUT" "${raw_err:-Request timed out (exit $rc)}"; return 0; }
+	_ark_http_emit_err "NET_ERROR" "${raw_err:-Download failed (client=$client exit=$rc)}"
+}
+_ark_http_should_retry_v4() {
+	local rc="$1" raw_err="$2"
+	printf '%s' "$raw_err" | grep -qiE 'error: 404|HTTP[^0-9]*404|404 Not Found|error: 403|HTTP[^0-9]*403|403 Forbidden|rate limit|not yet valid|expired|local issuer|CAfile|CApath|certificate verify failed' && return 1
+	case "$rc" in 6|7|28|52|56) return 0 ;; esac
+	[ -z "$raw_err" ] || printf '%s' "$raw_err" | grep -qiE 'timed out|timeout|Could not resolve|Failed to connect|Network is unreachable|Connection refused|Connection reset|Failed to establish|Download failed'
+}
+_ark_http_run_wget_like() {
+	local client="$1" timeout="$2" ua_hdr="$3" extra_header="$4" tmp_dest="$5" url="$6" err_file="$7"
+	local rc=0 raw_err="" retry_rc=0 retry_err _uchlp
+	set -- -T "$timeout" -q
+	[ -n "$ua_hdr" ] && set -- "$@" --header="$ua_hdr"
+	[ -n "$extra_header" ] && set -- "$@" --header="$extra_header"
+	"$client" "$@" -O "$tmp_dest" -- "$url" 2>"$err_file" || rc=$?
+	[ "$rc" -eq 0 ] && return 0
+	raw_err="$(cat "$err_file" 2>/dev/null || true)"
+	if [ "$client" = "uclient-fetch" ] && { [ -n "$ua_hdr" ] || [ -n "$extra_header" ]; }; then
+		_uchlp="$(uclient-fetch --help 2>&1 || true)"
+		if [ -n "$_uchlp" ] && ! printf '%s' "$_uchlp" | grep -q -- '--header'; then
+			[ -n "$extra_header" ] && return 125
+			rc=0; uclient-fetch -T "$timeout" -q -O "$tmp_dest" -- "$url" 2>"$err_file" || rc=$?
+			[ "$rc" -eq 0 ] && return 0
+			raw_err="$(cat "$err_file" 2>/dev/null || true)"
+		fi
+	fi
+	if _ark_http_should_retry_v4 "$rc" "$raw_err"; then
+		"$client" -4 "$@" -O "$tmp_dest" -- "$url" 2>"$err_file" || retry_rc=$?
+		[ "$retry_rc" -eq 0 ] && return 0
+		retry_err="$(cat "$err_file" 2>/dev/null || true)"
+		if printf '%s' "$retry_err" | grep -qiE 'unrecognized option|invalid option|unknown option'; then
+			printf '%s' "$raw_err" > "$err_file" 2>/dev/null || true
+		else
+			rc="$retry_rc"
+		fi
+	fi
+	return "$rc"
+}
+_ark_http_exec_strict() {
+	local url="$1" tmp_dest="$2" timeout="${3:-35}" extra_header="${4:-}" max_bytes="${5:-}"
+	local ua_hdr="" dest_dir err_file rc=1 client="none" raw_err="" retry_err
+	case "$url" in https://*) ;; *) _ark_http_emit_err "TLS_POLICY" "Only https:// URLs are permitted."; return 1 ;; esac
+	case "$url" in *[[:space:]]*) _ark_http_emit_err "TLS_POLICY" "Invalid URL containing whitespace."; return 1 ;; esac
+	[ -n "$extra_header" ] && [ "$(printf '%s' "$extra_header" | tr -d '\r\n')" != "$extra_header" ] && { _ark_http_emit_err "TLS_POLICY" "Invalid HTTP header."; return 1; }
+	_ark_http_check_ready || return 1
+	case "$url" in https://api.github.com/*) case "$extra_header" in User-Agent:*|user-agent:*) ;; *) ua_hdr="User-Agent: ARK-Router" ;; esac ;; esac
+	dest_dir="$(dirname "$tmp_dest")"; mkdir -p "$dest_dir" 2>/dev/null || true
+	err_file="$(umask 077; mktemp "${dest_dir}/.ark-err.XXXXXX" 2>/dev/null || printf '%s/.ark-err.%s' "$dest_dir" "$$")"
 	if command -v curl >/dev/null 2>&1; then
+		client="curl"; rc=0
 		set -- -fsSL --proto =https --proto-redir =https -m "$timeout"
+		[ -n "$max_bytes" ] && set -- "$@" --max-filesize "$max_bytes"
 		[ -n "$ua_hdr" ] && set -- "$@" -H "$ua_hdr"
 		[ -n "$extra_header" ] && set -- "$@" -H "$extra_header"
-		curl "$@" -o "$tmp_dest" -- "$url" 2>/dev/null && rc=0
+		curl "$@" -o "$tmp_dest" -- "$url" 2>"$err_file" || rc=$?
+		if [ "$rc" -ne 0 ]; then
+			raw_err="$(cat "$err_file" 2>/dev/null || true)"
+			if _ark_http_should_retry_v4 "$rc" "$raw_err"; then
+				rc=0; curl -4 "$@" -o "$tmp_dest" -- "$url" 2>"$err_file" || rc=$?
+				[ "$rc" -ne 0 ] && { retry_err="$(cat "$err_file" 2>/dev/null || true)"; [ -n "$retry_err" ] && raw_err="$retry_err"; }
+			fi
+		fi
 	elif command -v wget >/dev/null 2>&1; then
-		set -- -T "$timeout" -q
-		[ -n "$ua_hdr" ] && set -- "$@" --header="$ua_hdr"
-		[ -n "$extra_header" ] && set -- "$@" --header="$extra_header"
-		wget "$@" -O "$tmp_dest" -- "$url" 2>/dev/null && rc=0
+		client="wget"; rc=0
+		_ark_http_run_wget_like wget "$timeout" "$ua_hdr" "$extra_header" "$tmp_dest" "$url" "$err_file" || rc=$?
+		[ "$rc" -ne 0 ] && raw_err="$(cat "$err_file" 2>/dev/null || true)"
 	elif command -v uclient-fetch >/dev/null 2>&1; then
-		set -- -T "$timeout" -q
-		[ -n "$ua_hdr" ] && set -- "$@" --header="$ua_hdr"
-		[ -n "$extra_header" ] && set -- "$@" --header="$extra_header"
-		uclient-fetch "$@" -O "$tmp_dest" -- "$url" 2>/dev/null && rc=0
+		client="uclient-fetch"; rc=0
+		_ark_http_run_wget_like uclient-fetch "$timeout" "$ua_hdr" "$extra_header" "$tmp_dest" "$url" "$err_file" || rc=$?
+		if [ "$rc" -eq 125 ]; then
+			rm -f "$err_file" 2>/dev/null || true
+			_ark_http_emit_err "HTTP_CLIENT_UNSUPPORTED" "Legacy uclient-fetch lacks --header support; install curl or wget-ssl."; return 1
+		fi
+		[ "$rc" -ne 0 ] && raw_err="$(cat "$err_file" 2>/dev/null || true)"
+	else
+		rm -f "$err_file" 2>/dev/null || true
+		_ark_http_emit_err "HTTP_CLIENT_MISSING" "No HTTPS download client (curl, wget, uclient-fetch) available."; return 1
 	fi
-	if [ "$rc" -eq 0 ] && [ -s "$tmp_dest" ] && [ ! -L "$tmp_dest" ]; then
+	rm -f "$err_file" 2>/dev/null || true
+	[ "$rc" -eq 0 ] && { [ -n "${ARK_HTTP_ERR_FILE:-}" ] && rm -f "$ARK_HTTP_ERR_FILE" 2>/dev/null || true; return 0; }
+	_ark_http_classify_failure "$url" "$client" "$rc" "$raw_err"; return 1
+}
+# Download HTTPS estrito para pacotes/binarios executaveis (proibe http://, redirect downgrade, --no-check-certificate / -k)
+ark_http_download_strict() {
+	local url="$1" dest="$2" timeout="${3:-35}" extra_header="${4:-}" dest_dir tmp_dest
+	rm -f "$dest" 2>/dev/null || true
+	dest_dir="$(dirname "$dest")"; mkdir -p "$dest_dir" 2>/dev/null || true
+	tmp_dest="$(umask 077; mktemp "${dest_dir}/.ark-dl.XXXXXX" 2>/dev/null || printf '%s/.ark-dl.%s' "$dest_dir" "$$")"
+	if _ark_http_exec_strict "$url" "$tmp_dest" "$timeout" "$extra_header" "" && [ -s "$tmp_dest" ] && [ ! -L "$tmp_dest" ]; then
 		mv -f "$tmp_dest" "$dest" 2>/dev/null && return 0
 	fi
 	rm -f "$tmp_dest" "$dest" 2>/dev/null || true
 	return 1
 }
-
-# GET HTTPS estrito com limite de tamanho (proibe http://, downgrade TLS e OOM)
 ark_http_get_strict() {
-	local url header max_bytes
-	url="$1"
-	header="${2:-}"
-	max_bytes="${3:-524288}"
-	case "$url" in
-		https://*) ;;
-		*) return 1 ;;
-	esac
-	case "$url" in
-		*[[:space:]]*) return 1 ;;
-	esac
-	ark_tls_verify_ready || return 1
-	if command -v curl >/dev/null 2>&1; then
-		if [ -n "$header" ]; then
-			curl -fsSL --proto =https --proto-redir =https --max-filesize "$max_bytes" -m 10 -H "$header" -- "$url" 2>/dev/null | head -c "$max_bytes"
-		else
-			curl -fsSL --proto =https --proto-redir =https --max-filesize "$max_bytes" -m 10 -- "$url" 2>/dev/null | head -c "$max_bytes"
-		fi
-		return $?
-	elif command -v wget >/dev/null 2>&1; then
-		if [ -n "$header" ]; then
-			wget -T 10 -qO- --header="$header" -- "$url" 2>/dev/null | head -c "$max_bytes"
-		else
-			wget -T 10 -qO- -- "$url" 2>/dev/null | head -c "$max_bytes"
-		fi
-		return $?
-	elif command -v uclient-fetch >/dev/null 2>&1; then
-		if [ -n "$header" ] && uclient-fetch --help 2>&1 | grep -q -- '--header'; then
-			uclient-fetch -T 10 -qO- --header="$header" -- "$url" 2>/dev/null | head -c "$max_bytes"
-		else
-			uclient-fetch -T 10 -qO- -- "$url" 2>/dev/null | head -c "$max_bytes"
-		fi
-		return $?
+	local url="$1" header="${2:-}" max_bytes="${3:-524288}" tmp_get rc=1
+	tmp_get="$(umask 077; mktemp "${ARK_ROOT:-}/tmp/.ark-get.XXXXXX" 2>/dev/null || printf '%s' "${ARK_ROOT:-}/tmp/.ark-get.$$")"
+	if _ark_http_exec_strict "$url" "$tmp_get" 10 "$header" "$max_bytes" && [ -f "$tmp_get" ] && [ ! -L "$tmp_get" ]; then
+		head -c "$max_bytes" "$tmp_get"; rc=0
 	fi
-	return 1
+	rm -f "$tmp_get" 2>/dev/null || true
+	return "$rc"
 }
-
 # Verifica se instancia Jool NAT64 esta realmente ativa (jool status retorna 0 mesmo quando imprime "Dead")
 ark_jool_instance_running() {
-	local inst
-	inst="${1:-ark_nat64}"
+	local inst="${1:-ark_nat64}"
 	command -v jool >/dev/null 2>&1 || return 1
 	jool -i "$inst" instance status 2>/dev/null | grep -Eq '^[[:space:]]*Running[[:space:]]*$'
 }
 
+# --- Camada 1 (Midia WAN) & Camada 2 (Topologia/Tunel/VLAN/Framing) ---
+ark_wan_media_normalize() {
+	local v
+	v="$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z' | tr -d ' \t\r\n')"
+	case "$v" in
+		ftth_pon|xpon_bridge|xpon_vlan|ftth|fiber|gpon|xgs_pon|xgspon|epon|pon) printf 'ftth_pon\n' ;;
+		docsis|dhcp_cable|cable|hfc|coax|coaxial) printf 'docsis\n' ;;
+		vdsl_ptm|vdsl|vdsl2|gfast|g_fast|ptm) printf 'vdsl_ptm\n' ;;
+		adsl_atm|adsl|adsl2|adsl2+|atm) printf 'adsl_atm\n' ;;
+		starlink_leo|mobile_starlink|starlink|leo) printf 'starlink_leo\n' ;;
+		lte_5g_fwa|lte|5g|4g|4g_5g|cellular|fwa|mobile|wwan) printf 'lte_5g_fwa\n' ;;
+		wisp_radio|wisp|radio|ptmp) printf 'wisp_radio\n' ;;
+		ethernet_direct|ethernet|direct|dedicated_static|dedicated) printf 'ethernet_direct\n' ;;
+		*) printf 'auto\n' ;;
+	esac
+}
+
+ark_wan_get_media() {
+	local iface="${1:-wan}" raw wp proto sl_wan
+	raw="$(_ark_uci get "network.${iface}.ark_wan_media" 2>/dev/null || true)"
+	[ -n "$raw" ] && { ark_wan_media_normalize "$raw"; return 0; }
+	if [ "$iface" = "wan" ] && [ "$(_ark_uci get equipe_dashboard.main.starlink_mode 2>/dev/null || true)" = "1" ]; then
+		sl_wan="$(_ark_uci get equipe_dashboard.starlink.active_wan 2>/dev/null || echo wan)"
+		[ -z "$sl_wan" ] || [ "$sl_wan" = "wan" ] && { printf 'starlink_leo\n'; return 0; }
+	fi
+	wp="$(_ark_uci get "equipe_dashboard.wan_profiles.${iface}" 2>/dev/null || true)"
+	[ -n "$wp" ] && { ark_wan_media_normalize "$wp"; return 0; }
+	if [ "$iface" = "wan" ]; then
+		wp="$(_ark_uci get equipe_dashboard.main.wan_profile 2>/dev/null || true)"
+		[ -n "$wp" ] && { ark_wan_media_normalize "$wp"; return 0; }
+	fi
+	if [ "$(_ark_uci get starlink_telemetry.global.enabled 2>/dev/null || true)" = "1" ]; then
+		sl_wan="$(_ark_uci get equipe_dashboard.starlink.active_wan 2>/dev/null || echo wan)"
+		[ "$sl_wan" = "$iface" ] && { printf 'starlink_leo\n'; return 0; }
+	fi
+	proto="$(_ark_uci get "network.${iface}.proto" 2>/dev/null || true)"
+	case "$proto" in qmi|mbim|ncm|modemmanager|wwan|3g) printf 'lte_5g_fwa\n' ;; pppoa) printf 'adsl_atm\n' ;; *) printf 'auto\n' ;; esac
+}
+
+_ark_wg_iface_is_default_wan() {
+	local wgif="$1" psec raips aips defr
+	defr="$(_ark_uci get "network.${wgif}.defaultroute" 2>/dev/null || echo 0)"
+	for psec in $(_ark_uci show network 2>/dev/null | sed -nE "s/^network\.([^.=]*)=(wireguard|amneziawg)_${wgif}$/\1/p"); do
+		raips="$(_ark_uci get "network.${psec}.route_allowed_ips" 2>/dev/null || echo 0)"
+		aips="$(_ark_uci get "network.${psec}.allowed_ips" 2>/dev/null || true)"
+		if [ "$raips" = "1" ] || [ "$defr" = "1" ]; then
+			case " $aips " in *"0.0.0.0/0"*|*"::/0"*) return 0 ;; esac
+		fi
+	done
+	return 1
+}
+
+ark_wan_detect_tunnel() {
+	local iface="${1:-wan}" proto s sp tl mtype has_wg=0
+	proto="$(_ark_uci get "network.${iface}.proto" 2>/dev/null || true)"
+	case "$proto" in
+		dslite|464xlat|6rd|6in4) printf '%s\n' "$proto"; return 0 ;;
+		map) mtype="$(_ark_uci get "network.${iface}.type" 2>/dev/null | tr 'A-Z' 'a-z')"; case "$mtype" in map-t|mapt) printf 'mapt\n' ;; *) printf 'mape\n' ;; esac; return 0 ;;
+		wireguard|amneziawg) printf 'wireguard_wan\n'; return 0 ;;
+	esac
+	for s in $(_ark_uci show network 2>/dev/null | sed -n 's/^network\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
+		[ "$(_ark_uci get "network.${s}.auto" 2>/dev/null || echo 1)" = "0" ] && continue
+		[ "$(_ark_uci get "network.${s}.disabled" 2>/dev/null || echo 0)" = "1" ] && continue
+		sp="$(_ark_uci get "network.${s}.proto" 2>/dev/null || true)"
+		case "$sp" in
+			dslite|map|464xlat|6rd|6in4)
+				tl="$(_ark_uci get "network.${s}.tunlink" 2>/dev/null || true)"
+				if [ "$tl" = "$iface" ] || [ "$tl" = "${iface}6" ] || [ "$tl" = "${iface}_6" ] || \
+				   { [ "$iface" = "wan" ] && { [ "$tl" = "wan6" ] || [ "$tl" = "wan_6" ]; }; } || \
+				   { [ -z "$tl" ] && { [ "$iface" = "wan" ] || [ "$iface" = "wan6" ]; } && { [ "$s" = "ark_clat6" ] || [ "$s" = "${iface}_4" ]; }; }; then
+					if [ "$sp" = "map" ]; then
+						mtype="$(_ark_uci get "network.${s}.type" 2>/dev/null | tr 'A-Z' 'a-z')"
+						case "$mtype" in map-t|mapt) printf 'mapt\n' ;; *) printf 'mape\n' ;; esac
+					else
+						printf '%s\n' "$sp"
+					fi
+					return 0
+				fi ;;
+			wireguard|amneziawg) _ark_wg_iface_is_default_wan "$s" && has_wg=1 ;;
+		esac
+	done
+	[ "$has_wg" -eq 1 ] && printf 'wireguard_wan\n' || printf 'none\n'
+}
+
+ark_has_tunnel_wan() {
+	local s sp wan1_dis
+	wan1_dis="$(_ark_uci get network.ark_ports.wan1_disabled 2>/dev/null || echo 0)"
+	for s in $(_ark_uci show network 2>/dev/null | sed -n 's/^network\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
+		[ "$s" = "wan" ] && [ "$wan1_dis" = "1" ] && continue
+		[ "$(_ark_uci get "network.${s}.auto" 2>/dev/null || echo 1)" = "0" ] && continue
+		[ "$(_ark_uci get "network.${s}.disabled" 2>/dev/null || echo 0)" = "1" ] && continue
+		sp="$(_ark_uci get "network.${s}.proto" 2>/dev/null || true)"
+		case "$sp" in
+			dslite|map|464xlat|6rd|6in4) return 0 ;;
+			wireguard|amneziawg) _ark_wg_iface_is_default_wan "$s" && return 0 ;;
+		esac
+	done
+	return 1
+}
+
+ark_wan_has_vlan() {
+	local iface="${1:-wan}" proto tl dev ds d_type d_ifn ark_v
+	proto="$(_ark_uci get "network.${iface}.proto" 2>/dev/null || true)"
+	case "$proto" in
+		dslite|map|464xlat|6rd|6in4) tl="$(_ark_uci get "network.${iface}.tunlink" 2>/dev/null || echo wan6)"; dev="$(_ark_uci get "network.${tl}.device" 2>/dev/null || _ark_uci get "network.${tl}.ifname" 2>/dev/null || true)" ;;
+		*) dev="$(_ark_uci get "network.${iface}.device" 2>/dev/null || _ark_uci get "network.${iface}.ifname" 2>/dev/null || true)" ;;
+	esac
+	case "$dev" in @*) dev="$(_ark_uci get "network.${dev#@}.device" 2>/dev/null || _ark_uci get "network.${dev#@}.ifname" 2>/dev/null || true)" ;; esac
+	ark_v="$(_ark_uci get "network.${iface}.ark_vlan" 2>/dev/null || true)"
+	if [ -n "$dev" ]; then
+		for ds in $(_ark_uci show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
+			[ "$(_ark_uci get "network.${ds}.name" 2>/dev/null || true)" = "$dev" ] || continue
+			d_type="$(_ark_uci get "network.${ds}.type" 2>/dev/null || true)"
+			case "$d_type" in
+				8021ad) printf 'qinq\n'; return 0 ;;
+				8021q) d_ifn="$(_ark_uci get "network.${ds}.ifname" 2>/dev/null || true)"; case "$d_ifn" in *.[0-9]*) printf 'qinq\n'; return 0 ;; esac; printf 'vlan\n'; return 0 ;;
+			esac
+		done
+		if ! is_swconfig || [ -n "$ark_v" ]; then
+			case "$dev" in *.*.*) printf 'qinq\n'; return 0 ;; *.[0-9]*) printf 'vlan\n'; return 0 ;; esac
+		fi
+	fi
+	[ -n "$ark_v" ] && [ "$ark_v" != "0" ] && { printf 'vlan\n'; return 0; }
+	printf 'none\n'
+}
+
+ark_wan_recommended_framing() {
+	local iface="${1:-wan}" media_ov="${2:-}" media proto tl tl_dev encaps vadd=0 ll="ethernet" ov=18 mpu=64 kw="none"
+	[ -n "$media_ov" ] && media="$(ark_wan_media_normalize "$media_ov")" || media="$(ark_wan_get_media "$iface")"
+	proto="$(_ark_uci get "network.${iface}.proto" 2>/dev/null || true)"
+	case "$proto" in
+		dslite|map|464xlat|6rd|6in4)
+			tl="$(_ark_uci get "network.${iface}.tunlink" 2>/dev/null || echo wan6)"
+			proto="$(_ark_uci get "network.${tl}.proto" 2>/dev/null || true)"
+			tl_dev="$(_ark_uci get "network.${tl}.device" 2>/dev/null || _ark_uci get "network.${tl}.ifname" 2>/dev/null || true)"
+			case "$tl_dev" in @*) proto="$(_ark_uci get "network.${tl_dev#@}.proto" 2>/dev/null || echo "$proto")" ;; esac ;;
+	esac
+	case "$(ark_wan_has_vlan "$iface")" in vlan) vadd=4 ;; qinq) vadd=8 ;; esac
+	case "$media" in
+		docsis|starlink_leo|lte_5g_fwa|wisp_radio) ov=18; [ "$proto" = "pppoe" ] && ov=26; ov=$((ov + vadd)) ;;
+		ftth_pon) mpu=84; [ "$proto" = "pppoe" ] && ov=44 || ov=38; ov=$((ov + vadd)) ;;
+		vdsl_ptm) kw="ptm"; [ "$proto" = "pppoe" ] && ov=30 || ov=22; ov=$((ov + vadd)) ;;
+		adsl_atm) ll="atm"; mpu=0
+			if [ "$proto" = "pppoa" ]; then encaps="$(_ark_uci get "network.${iface}.encaps" 2>/dev/null | tr 'A-Z' 'a-z')"; [ "$encaps" = "llc" ] && ov=14 || ov=10
+			elif [ "$proto" = "pppoe" ]; then ov=44; else ov=32; fi ;;
+		ethernet_direct) mpu=84; [ "$proto" = "pppoe" ] && ov=46 || ov=38; ov=$((ov + vadd)) ;;
+		*) if [ "$proto" = "pppoe" ]; then ov=44; mpu=84; else ov=18; mpu=64; fi; ov=$((ov + vadd)) ;;
+	esac
+	printf '%s %s %s %s\n' "$ll" "$ov" "$mpu" "$kw"
+}
+ark_wifi_acs5_channels_for_country() {
+	case "$(printf '%s' "${1:-00}" | tr 'a-z' 'A-Z')" in
+		BR|US|CA|AU|MX|AR|CL|CO|PE|NZ|TW|IN|SG|PA) printf '36 40 44 48 149 153 157 161' ;;
+		*) printf '36 40 44 48' ;;
+	esac
+}
+ark_wifi_sync_5g_channels_for_country() {
+	local radio="$1" cc="${2:-00}" band hwmode cur_ch cur_ht cur_acs cur_list allowed _ch
+	[ -n "$radio" ] || return 0
+	band="$(_ark_uci get "wireless.$radio.band" 2>/dev/null || true)"
+	hwmode="$(_ark_uci get "wireless.$radio.hwmode" 2>/dev/null || true)"
+	[ "$band" = "5g" ] || { [ -z "$band" ] && [ "$hwmode" = "11a" ]; } || return 0
+	cur_ch="$(_ark_uci get "wireless.$radio.channel" 2>/dev/null || true)"
+	cur_ht="$(_ark_uci get "wireless.$radio.htmode" 2>/dev/null || true)"
+	cur_acs="$(_ark_uci get "wireless.$radio.acs_exclude_dfs" 2>/dev/null || echo 0)"
+	cur_list="$(_ark_uci get "wireless.$radio.channels" 2>/dev/null | tr '\n' ' ' | awk '{$1=$1;print}')"
+	allowed="$(ark_wifi_acs5_channels_for_country "$cc")"
+	case "$cur_ht" in
+		*160)
+			if [ "$allowed" = "36 40 44 48" ] && [ -n "$cur_ch" ] && [ "$cur_ch" != "auto" ] && [ "$cur_ch" -ge 149 ] 2>/dev/null; then
+				_ark_uci set "wireless.$radio.channel=36"; _ark_uci set "wireless.$radio.ieee80211h=1"; _ark_uci set "wireless.$radio.doth=1"; _ark_uci set "wireless.$radio.acs_exclude_dfs=0"
+			fi
+			return 0 ;;
+	esac
+	if [ "$allowed" = "36 40 44 48" ] && [ -n "$cur_ch" ] && [ "$cur_ch" != "auto" ] && [ "$cur_ch" -ge 149 ] 2>/dev/null; then
+		_ark_uci set "wireless.$radio.channel=auto"; _ark_uci set "wireless.$radio.acs_exclude_dfs=1"; cur_ch="auto"; cur_acs="1"
+	fi
+	if { [ -z "$cur_ch" ] || [ "$cur_ch" = "auto" ]; } && { [ "$cur_acs" = "1" ] || [ "$cur_list" = "36 40 44 48" ] || [ "$cur_list" = "36 40 44 48 149 153 157 161" ]; }; then
+		_ark_uci delete "wireless.$radio.channels" 2>/dev/null || true
+		for _ch in $allowed; do _ark_uci add_list "wireless.$radio.channels=$_ch"; done
+	fi
+}
+ark_set_igmp_snooping() {
+	local val="${1:-0}" br_dev sec dname wsec wdev wband wmode target_m2u wchg=0
+	[ "$val" = "1" ] && val="1" || val="0"
+	br_dev="$(_ark_uci get network.lan.device 2>/dev/null || echo br-lan)"
+	[ -n "$br_dev" ] || br_dev="br-lan"
+	_ark_uci set "network.lan.igmp_snooping=$val"
+	for sec in $(_ark_uci show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
+		dname="$(_ark_uci get "network.${sec}.name" 2>/dev/null || true)"
+		if [ "$dname" = "$br_dev" ] || [ "$dname" = "br-lan" ]; then _ark_uci set "network.${sec}.igmp_snooping=$val"; fi
+	done
+	_ark_uci commit network 2>/dev/null || true
+	[ -z "${ARK_ROOT:-}" ] && [ -w "/sys/class/net/${br_dev}/bridge/multicast_snooping" ] && printf '%s' "$val" > "/sys/class/net/${br_dev}/bridge/multicast_snooping" 2>/dev/null || true
+	if [ -f "${ARK_ROOT:-}/etc/config/wireless" ]; then
+		for wsec in $(_ark_uci show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+			wmode="$(_ark_uci get "wireless.${wsec}.mode" 2>/dev/null || echo ap)"
+			[ "$wmode" = "ap" ] || continue
+			wdev="$(_ark_uci get "wireless.${wsec}.device" 2>/dev/null || true)"
+			wband="$(_ark_uci get "wireless.${wdev}.band" 2>/dev/null || true)"
+			[ -z "$wband" ] && case "$(_ark_uci get "wireless.${wdev}.hwmode" 2>/dev/null || true)" in 11a) wband="5g" ;; *) wband="2g" ;; esac
+			if [ "$val" = "1" ] && { [ "$wband" = "5g" ] || [ "$wband" = "6g" ]; }; then target_m2u="1"; else target_m2u="0"; fi
+			if [ "$(_ark_uci get "wireless.${wsec}.multicast_to_unicast" 2>/dev/null || echo '')" != "$target_m2u" ]; then
+				_ark_uci set "wireless.${wsec}.multicast_to_unicast=$target_m2u"; wchg=1
+			fi
+		done
+		[ "$wchg" -eq 1 ] && _ark_uci commit wireless 2>/dev/null || true
+	fi
+}
 

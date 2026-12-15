@@ -389,15 +389,10 @@ ark_feature_toggle_internal() {
 			;;
 		wireguard)
 			if [ "$desired" = "1" ]; then
-				uci -q set network.wg0.disabled=0
-				uci commit network 2>/dev/null || true
-				ifup wg0 >/dev/null 2>&1 || true
+				handle_vpn wireguard-enable >/dev/null 2>&1 || true
 			else
-				ifdown wg0 >/dev/null 2>&1 || true
-				ifdown wgclient >/dev/null 2>&1 || true
-				uci -q set network.wg0.disabled=1
-				uci -q set network.wgclient.disabled=1
-				uci commit network 2>/dev/null || true
+				handle_vpn wireguard-disable >/dev/null 2>&1 || true
+				handle_vpn wireguard-client-toggle 0 >/dev/null 2>&1 || true
 			fi
 			;;
 		zerotier)
@@ -408,11 +403,10 @@ ark_feature_toggle_internal() {
 			fi
 			;;
 		speedify)
-			if [ "$desired" = "1" ]; then
-				handle_speedify speedify-connect >/dev/null 2>&1 || true
+			if command -v speedify_power_set >/dev/null 2>&1; then
+				speedify_power_set "$desired" >/dev/null 2>&1 || true
 			else
-				handle_speedify speedify-disconnect >/dev/null 2>&1 || true
-				[ -x "${ARK_ROOT}/etc/init.d/ark-speedify" ] && { "${ARK_ROOT}/etc/init.d/ark-speedify" stop >/dev/null 2>&1 || true; "${ARK_ROOT}/etc/init.d/ark-speedify" disable >/dev/null 2>&1 || true; }
+				handle_speedify speedify-power "$desired" >/dev/null 2>&1 || true
 			fi
 			;;
 		usteer)
@@ -458,7 +452,7 @@ ark_feature_remove_internal() {
 		mwan3) pkgs="luci-app-mwan3 mwan3" ;;
 		nlbwmon) pkgs="luci-app-nlbwmon nlbwmon" ;;
 		upnp) pkgs="luci-app-upnp miniupnpd-nftables miniupnpd-iptables miniupnpd" ;;
-		adblock) pkgs="luci-app-adblock adblock" ;;
+		adblock) pkgs="luci-app-adblock adblock adguardhome" ;;
 		wireguard) pkgs="luci-proto-wireguard wireguard-tools" ;;
 		zerotier) pkgs="zerotier" ;;
 		speedify) pkgs="luci-app-speedify speedify" ;;
@@ -473,7 +467,30 @@ ark_feature_remove_internal() {
 	esac
 
 	# 1. Desativacao cautelosa e limpeza completa de rotas, filas e regras antes de desinstalar (ja grava user_disabled=1)
+	if [ "$key" = "speedify" ]; then
+		if command -v speedify_uninstall >/dev/null 2>&1; then
+			speedify_uninstall >/dev/null 2>&1 || true
+		else
+			handle_speedify speedify-uninstall >/dev/null 2>&1 || true
+		fi
+	fi
 	ark_feature_toggle_internal "$key" 0 || return $?
+	if [ "$key" = "ksmbd" ]; then
+		uci -q delete firewall.ark_ksmbd_wan 2>/dev/null || true
+		uci -q delete firewall.ark_ksmbd_guest 2>/dev/null || true
+		uci -q delete firewall.ark_ksmbd_iot 2>/dev/null || true
+		uci commit firewall 2>/dev/null || true
+		[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+	elif [ "$key" = "adblock" ]; then
+		if [ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/adguardhome ]; then
+			/etc/init.d/adguardhome stop >/dev/null 2>&1 || true
+			/etc/init.d/adguardhome disable >/dev/null 2>&1 || true
+		fi
+		uci -q set equipe_perf.settings.adblock_enabled='0' 2>/dev/null || true
+		uci -q set equipe_perf.settings.adguard_enabled='0' 2>/dev/null || true
+		uci -q set equipe_perf.settings.adblock_cloud='0' 2>/dev/null || true
+		uci commit equipe_perf 2>/dev/null || true
+	fi
 
 	# 2. Remocao segura dos pacotes folha com verificacao pos-remocao contra dependencia reversa (DEPENDS)
 	if [ -z "${ARK_ROOT}" ]; then
@@ -600,8 +617,10 @@ ark_best_profile() {
 }
 
 ark_actual_profile() {
+	if command -v apk >/dev/null 2>&1 && apk info -e luci-app-ark-router-ap >/dev/null 2>&1; then printf ap; return 0; fi
 	if command -v apk >/dev/null 2>&1 && apk info -e luci-app-ark-router-full >/dev/null 2>&1; then printf full; return 0; fi
 	if command -v apk >/dev/null 2>&1 && apk info -e luci-app-ark-router >/dev/null 2>&1; then printf lite; return 0; fi
+	if command -v opkg >/dev/null 2>&1 && opkg status luci-app-ark-router-ap 2>/dev/null | grep -q '^Status:.* installed'; then printf ap; return 0; fi
 	if command -v opkg >/dev/null 2>&1 && opkg status luci-app-ark-router-full 2>/dev/null | grep -q '^Status:.* installed'; then printf full; return 0; fi
 	if command -v opkg >/dev/null 2>&1 && opkg status luci-app-ark-router 2>/dev/null | grep -q '^Status:.* installed'; then printf lite; return 0; fi
 	printf source
@@ -610,6 +629,10 @@ ark_actual_profile() {
 ark_installed_profile() {
 	local actual
 	actual="$(ark_actual_profile)"
+	if [ "$actual" = ap ]; then
+		printf ap
+		return 0
+	fi
 	if [ "$actual" = full ] && ark_can_run_aarch64; then
 		printf full
 		return 0
@@ -621,45 +644,85 @@ ark_update_asset_name() {
 	local profile
 	profile="$(ark_installed_profile)"
 	case "$(ark_package_manager):$profile" in
+		apk:ap) printf luci-app-ark-router-ap.apk ;;
 		apk:full) printf luci-app-ark-router-full.apk ;;
 		apk:*) printf luci-app-ark-router.apk ;;
+		opkg:ap) printf luci-app-ark-router-ap.ipk ;;
 		opkg:full) printf luci-app-ark-router-full.ipk ;;
 		opkg:*) printf luci-app-ark-router.ipk ;;
 		*) return 1 ;;
 	esac
 }
 
+_ark_pkg_detect_name() {
+	local pkg="$1" pm="$2" det="" td=""
+	[ -f "$pkg" ] || return 1
+	if [ "$pm" = "apk" ]; then
+		det="$(tar -xOzf "$pkg" .PKGINFO 2>/dev/null | sed -n 's/^pkgname[[:space:]]*=[[:space:]]*//p' | head -n 1 || true)"
+		[ -n "$det" ] || det="$(tar -xOf "$pkg" .PKGINFO 2>/dev/null | sed -n 's/^pkgname[[:space:]]*=[[:space:]]*//p' | head -n 1 || true)"
+	else
+		td="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/ark-pkg-id.XXXXXX" 2>/dev/null || true)"
+		if [ -n "$td" ] && [ -d "$td" ]; then
+			if tar -xzf "$pkg" -C "$td" ./control.tar.gz control.tar.gz 2>/dev/null || tar -xf "$pkg" -C "$td" ./control.tar.gz control.tar.gz 2>/dev/null; then
+				:
+			elif command -v ar >/dev/null 2>&1; then
+				(cd "$td" && ar x "$pkg" control.tar.gz 2>/dev/null) || true
+			fi
+			if [ -f "$td/control.tar.gz" ]; then
+				det="$(tar -xOzf "$td/control.tar.gz" ./control 2>/dev/null | sed -n 's/^Package:[[:space:]]*//p' | head -n 1 || true)"
+				[ -n "$det" ] || det="$(tar -xOzf "$td/control.tar.gz" control 2>/dev/null | sed -n 's/^Package:[[:space:]]*//p' | head -n 1 || true)"
+			fi
+			rm -rf "$td" 2>/dev/null || true
+		fi
+	fi
+	[ -n "$det" ] && printf '%s' "$det"
+}
+
 ark_remove_opposite_profile() {
-	local asset manager backup_dir cfg old_pkg root_p
+	local asset manager backup_dir cfg old_pkg old_pkgs root_p opkg_st opkg_tmp
 	asset="$1"
 	manager="$2"
 	root_p="${ARK_ROOT:-}"
 	case "$asset" in
-		*luci-app-ark-router-full*) old_pkg="luci-app-ark-router" ;;
-		*luci-app-ark-router.apk|*luci-app-ark-router.ipk) old_pkg="luci-app-ark-router-full" ;;
+		*luci-app-ark-router-full*) old_pkgs="luci-app-ark-router luci-app-ark-router-ap" ;;
+		*luci-app-ark-router-ap*) old_pkgs="luci-app-ark-router luci-app-ark-router-full" ;;
+		*luci-app-ark-router*.apk|*luci-app-ark-router*.ipk|luci-app-ark-router) old_pkgs="luci-app-ark-router-full luci-app-ark-router-ap" ;;
 		*) return 0 ;;
 	esac
-	case "$manager" in
-		apk) apk info -e "$old_pkg" >/dev/null 2>&1 || return 0 ;;
-		opkg) opkg status "$old_pkg" 2>/dev/null | grep -q '^Status:.* installed' || return 0 ;;
-		*) return 0 ;;
-	esac
-	echo "Switching ARK Router profile: removing old package $old_pkg before installing $asset"
-	backup_dir="${root_p}/tmp/ark-router-profile-switch-backup"
-	rm -rf "$backup_dir"
-	mkdir -p "$backup_dir/etc/config"
-	for cfg in equipe_dashboard equipe_devices qos_equipe; do
-		[ -f "${root_p}/etc/config/$cfg" ] && cp "${root_p}/etc/config/$cfg" "$backup_dir/etc/config/$cfg" || true
+	for old_pkg in $old_pkgs; do
+		case "$manager" in
+			apk) apk info -e "$old_pkg" >/dev/null 2>&1 || continue ;;
+			opkg)
+				{ opkg status "$old_pkg" 2>/dev/null | grep -q '^Status:.* installed'; } || \
+				{ [ -f "${root_p}/usr/lib/opkg/status" ] && awk -v pkg="$old_pkg" 'BEGIN{RS=""} $0 ~ ("^Package:[[:space:]]*" pkg "([[:space:]]|$)") && $0 ~ /Status:.*installed/ {found=1} END{exit !found}' "${root_p}/usr/lib/opkg/status"; } || \
+				[ -f "${root_p}/usr/lib/opkg/info/${old_pkg}.list" ] || continue ;;
+			*) return 0 ;;
+		esac
+		echo "Switching ARK Router profile: cleaning old package $old_pkg for $asset"
+		backup_dir="${root_p}/tmp/ark-router-profile-switch-backup"
+		rm -rf "$backup_dir"
+		mkdir -p "$backup_dir/etc/config"
+		for cfg in equipe_dashboard equipe_devices qos_equipe; do
+			[ -f "${root_p}/etc/config/$cfg" ] && cp "${root_p}/etc/config/$cfg" "$backup_dir/etc/config/$cfg" || true
+		done
+		case "$manager" in
+			apk) apk del "$old_pkg" ;;
+			opkg)
+				# SYS-03: Nunca rodar 'opkg remove' apos --force-overwrite (ele apaga arquivos compartilhados recem-instalados!).
+				rm -f "${root_p}/usr/lib/opkg/info/${old_pkg}."* 2>/dev/null || true
+				opkg_st="${root_p}/usr/lib/opkg/status"
+				if [ -f "$opkg_st" ]; then
+					opkg_tmp="${opkg_st}.tmp.$$"
+					awk -v pkg="$old_pkg" 'BEGIN{RS=""; ORS="\n\n"} {if ($0 !~ ("^Package:[[:space:]]*" pkg "([[:space:]]|$)")) print}' "$opkg_st" > "$opkg_tmp" 2>/dev/null && mv -f "$opkg_tmp" "$opkg_st" || rm -f "$opkg_tmp"
+				fi
+				;;
+		esac
+		mkdir -p "${root_p}/etc/config" 2>/dev/null || true
+		for cfg in equipe_dashboard equipe_devices qos_equipe; do
+			[ -f "$backup_dir/etc/config/$cfg" ] && cp "$backup_dir/etc/config/$cfg" "${root_p}/etc/config/$cfg" || true
+		done
+		rm -rf "$backup_dir"
 	done
-	case "$manager" in
-		apk) apk del "$old_pkg" ;;
-		opkg) opkg remove "$old_pkg" ;;
-	esac
-	mkdir -p "${root_p}/etc/config" 2>/dev/null || true
-	for cfg in equipe_dashboard equipe_devices qos_equipe; do
-		[ -f "$backup_dir/etc/config/$cfg" ] && cp "$backup_dir/etc/config/$cfg" "${root_p}/etc/config/$cfg" || true
-	done
-	rm -rf "$backup_dir"
 }
 
 ark_tar_archive_is_safe() {
@@ -691,13 +754,24 @@ _ark_jffs2_headroom_restore() {
 }
 
 ark_install_package_file() {
-	local pkg pm asset_name install_ok stage_base wrap_dir unpack_dir ctrl_dir cfg abs_pkg unpacked_outer data_file cand ctrl root_p p www_dir jffs2_bak ov_avail_kb tmp_avail_kb jf staged_any
+	local pkg pm asset_name det_pkg install_ok stage_base wrap_dir unpack_dir ctrl_dir cfg abs_pkg unpacked_outer data_file cand ctrl root_p p www_dir jffs2_bak ov_avail_kb tmp_avail_kb jf staged_any
 	pkg="$1"
 	pm="$2"
 	asset_name="${3:-$(basename "$pkg")}"
 	root_p="${ARK_ROOT:-}"
 
 	[ -f "$pkg" ] && [ -s "$pkg" ] || { echo "Erro: arquivo de pacote ausente ou vazio." >&2; return 1; }
+	case "$asset_name" in
+		luci-app-ark-router*) ;;
+		*)
+			det_pkg="$(_ark_pkg_detect_name "$pkg" "$pm" || true)"
+			case "$det_pkg" in
+				luci-app-ark-router-ap|luci-app-ark-router-full|luci-app-ark-router)
+					[ "$pm" = "apk" ] && asset_name="${det_pkg}.apk" || asset_name="${det_pkg}.ipk"
+					;;
+			esac
+			;;
+	esac
 
 	if [ -f "$root_p/debian-binary" ] && [ -f "$root_p/data.tar.gz" ] && [ -f "$root_p/control.tar.gz" ]; then
 		rm -f "$root_p/debian-binary" "$root_p/data.tar.gz" "$root_p/control.tar.gz" 2>/dev/null || true
@@ -811,12 +885,14 @@ ark_install_package_file() {
 					*.gz)
 						if ! ark_tar_archive_is_safe "$data_file" gz || ! tar -xzf "$data_file" -C "$unpack_dir" 2>/dev/null; then
 							rm -rf "$stage_base"
+							_ark_jffs2_headroom_restore "$jffs2_bak" "$www_dir"
 							return 1
 						fi
 						;;
 					*)
 						if ! ark_tar_archive_is_safe "$data_file" raw || ! tar -xf "$data_file" -C "$unpack_dir" 2>/dev/null; then
 							rm -rf "$stage_base"
+							_ark_jffs2_headroom_restore "$jffs2_bak" "$www_dir"
 							return 1
 						fi
 						;;
@@ -921,6 +997,19 @@ ark_install_package_file() {
 	return 0
 }
 
+_ark_json_extract_tag() {
+	local body="$1" t=""
+	if command -v jsonfilter >/dev/null 2>&1; then
+		t="$(printf '%s' "$body" | jsonfilter -e '@.tag_name' 2>/dev/null | head -n 1 | tr -d '\r\n v')"
+	fi
+	if [ -z "$t" ]; then
+		t="$(printf '%s' "$body" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 | tr -d '\r\n v')"
+	fi
+	case "$t" in
+		[0-9]*.*) printf '%s' "$t" ;;
+	esac
+}
+
 ark_http_get() {
 	local url header
 	url="$1"
@@ -937,20 +1026,34 @@ ark_http_download() {
 }
 
 ark_latest_release() {
-	local repo tag ts
+	local meta_dest repo tag ts latest_json raw_tag rel_json rel_tag
+	meta_dest="${1:-}"
 	repo="$(ark_update_repo)"
 	ts="$(date +%s 2>/dev/null || echo 0)"
 	tag=""
-	# 1. Tentativa primária ultra-rápida via raw.githubusercontent.com com cache-buster
-	tag="$(ark_http_get "https://raw.githubusercontent.com/$repo/main/VERSION?t=$ts" | tr -d '\r\n v')"
-	# 2. Fallback via releases/latest da API do GitHub
-	if [ -z "$tag" ]; then
-		tag="$(ark_http_get "https://api.github.com/repos/$repo/releases/latest" "User-Agent: ARK-Router" | jsonfilter -e '@.tag_name' 2>/dev/null | head -n 1 | tr -d '\r\n v')"
+	# 1. Authoritative GitHub Releases latest endpoint (never advertise unpublished tags)
+	latest_json="$(ark_http_get "https://api.github.com/repos/$repo/releases/latest" "User-Agent: ARK-Router" || true)"
+	if [ -n "$latest_json" ]; then
+		tag="$(_ark_json_extract_tag "$latest_json")"
+		if [ -n "$tag" ]; then
+			[ -n "$meta_dest" ] && printf '%s' "$latest_json" > "$meta_dest" 2>/dev/null || true
+			printf '%s' "$tag"
+			return 0
+		fi
 	fi
-	# 3. Fallback via tags da API do GitHub
-	if [ -z "$tag" ]; then
-		tag="$(ark_http_get "https://api.github.com/repos/$repo/tags" "User-Agent: ARK-Router" | jsonfilter -e '@[0].name' 2>/dev/null | head -n 1 | tr -d '\r\n v')"
-	fi
+	# 2. Fallback via raw.githubusercontent.com VERSION?t= ONLY if verified against published releases/tags/v$tag
+	raw_tag="$(ark_http_get "https://raw.githubusercontent.com/$repo/main/VERSION?t=$ts" | tr -d '\r\n v' || true)"
+	case "$raw_tag" in
+		[0-9]*.*)
+			rel_json="$(ark_http_get "https://api.github.com/repos/$repo/releases/tags/v$raw_tag" "User-Agent: ARK-Router" || true)"
+			rel_tag="$(_ark_json_extract_tag "$rel_json")"
+			if [ -n "$rel_tag" ] && [ "$(normalize_version "$rel_tag")" = "$(normalize_version "$raw_tag")" ]; then
+				tag="$rel_tag"
+				[ -n "$meta_dest" ] && printf '%s' "$rel_json" > "$meta_dest" 2>/dev/null || true
+			fi
+			;;
+	esac
+	[ -n "$tag" ] || return 1
 	printf '%s' "$tag"
 }
 
@@ -1045,7 +1148,7 @@ ark_github_download_release_asset() {
 
 	if [ -n "$meta_file" ]; then
 		if [ ! -s "$meta_file" ]; then
-			ark_github_fetch_release_meta "$repo" "$ver" "$meta_file" 2>/dev/null || true
+			ark_github_fetch_release_meta "$repo" "$ver" "$meta_file" || true
 		fi
 		api_asset_url="$(ark_github_release_asset_api_url "$meta_file" "$asset_name" 2>/dev/null || true)"
 		if [ -n "$api_asset_url" ]; then
@@ -1066,7 +1169,7 @@ ark_github_download_release_asset() {
 
 ark_update_json() {
 	local current repo manager actual_profile profile best_profile ram_kb overlay_kb tmp_kb asset latest available
-	local error need_overlay_kb need_tmp_kb space_ok space_warning changelog
+	local error need_overlay_kb need_tmp_kb space_ok space_warning changelog meta_cache err_cache err_detail clean_latest url
 	current="$(ark_current_version)"
 	repo="$(ark_update_repo)"
 	manager="$(ark_package_manager)"
@@ -1077,11 +1180,15 @@ ark_update_json() {
 	overlay_kb="$(ark_overlay_avail_kb)"; [ -n "$overlay_kb" ] || overlay_kb=0
 	tmp_kb="$(ark_tmp_avail_kb)"; [ -n "$tmp_kb" ] || tmp_kb=0
 	asset="$(ark_update_asset_name 2>/dev/null || true)"
-	latest="$(ark_latest_release)"
+	meta_cache="$(umask 077; mktemp "${ARK_ROOT:-}/tmp/.ark-rel-meta.XXXXXX" 2>/dev/null || printf '%s' "${ARK_ROOT:-}/tmp/.ark-rel-meta.$$")"
+	err_cache="$(umask 077; mktemp "${ARK_ROOT:-}/tmp/.ark-rel-err.XXXXXX" 2>/dev/null || printf '%s' "${ARK_ROOT:-}/tmp/.ark-rel-err.$$")"
+	latest="$(ARK_HTTP_ERR_FILE="$err_cache" ark_latest_release "$meta_cache")"
+	err_detail="$(cat "$err_cache" 2>/dev/null | head -n 1 || true)"
+	rm -f "$err_cache" 2>/dev/null || true
 	available=false; error=""
-	if [ "$manager" = none ]; then error="Gerenciador de pacotes indisponivel"
-	elif [ -z "$asset" ]; then error="Tipo de pacote indisponivel"
-	elif [ -z "$latest" ]; then error="Nao foi possivel consultar o GitHub Releases"
+	if [ "$manager" = none ]; then error="Package manager unavailable"
+	elif [ -z "$asset" ]; then error="Package asset unavailable"
+	elif [ -z "$latest" ]; then error="${err_detail:-GitHub Releases unreachable}"
 	elif version_gt "$latest" "$current"; then available=true
 	elif [ "$profile" = full ] && [ "$actual_profile" != full ]; then available=true
 	fi
@@ -1108,7 +1215,14 @@ ark_update_json() {
 		space_ok=false
 	fi
 
-	changelog="$(ark_latest_changelog)"
+	changelog=""
+	if [ -s "$meta_cache" ] && command -v jsonfilter >/dev/null 2>&1; then
+		changelog="$(jsonfilter -i "$meta_cache" -e '@.body' 2>/dev/null || true)"
+	fi
+	rm -f "$meta_cache" 2>/dev/null || true
+	if [ -z "$changelog" ] && [ -n "$latest" ]; then
+		changelog="$(ark_latest_changelog)"
+	fi
 
 	printf '{"current":"%s","repo":"%s","manager":"%s","profile":"%s","actual_profile":"%s","best_profile":"%s","ram_kb":%s,"overlay_free_kb":%s,"tmp_free_kb":%s,"need_overlay_kb":%s,"need_tmp_kb":%s,"space_ok":%s,"space_warning":%s,"latest":"%s","asset":"%s","url":"%s","available":%s,"error":"%s","changelog":"%s"}\n' \
 		"$(json_escape "$current")" "$(json_escape "$repo")" "$(json_escape "$manager")" "$(json_escape "$profile")" "$(json_escape "$actual_profile")" "$(json_escape "$best_profile")" "$ram_kb" "$overlay_kb" "$tmp_kb" "$need_overlay_kb" "$need_tmp_kb" "$space_ok" "$space_warning" "$(json_escape "$latest")" "$(json_escape "$asset")" "$(json_escape "$url")" "$available" "$(json_escape "$error")" "$(json_escape "$changelog")"
@@ -1117,19 +1231,22 @@ ark_update_json() {
 ark_operation_profile() { uci -q get equipe_dashboard.main.operation_profile 2>/dev/null || printf 'standard'; }
 
 apply_operation_profile() {
-	local mode stage cfg stamp mem_total_kb cake_opts sec sqm_queues sec_dl sec_rtt sec_iq_opts
+	local mode stage cfg stamp mem_total_kb sec sqm_queues sec_dl sec_ul sec_net sec_ack sec_rtt sec_imode sec_egso sec_igso sec_ewash sec_eq_opts sec_iq_opts cur_eng cur_script cur_eq cur_iq sec_ptm sec_media wf_aplus custom_rtt
 	mode="$1"
 	case "$mode" in
 		standard|gamer) ;;
 		*) echo 'Perfil operacional invalido' >&2; return 2 ;;
 	esac
+	if ! command -v ark_sqm_ack_filter_opt >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/modules/sqm.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/modules/sqm.sh"
+	fi
 	# 1. Cria backup automatico de seguranca antes de qualquer alteracao (permissoes 0600)
 	(
 		umask 077
 		stage="$(mktemp -d "${ARK_ROOT:-}/tmp/ark-profile-backup.XXXXXX" 2>/dev/null)" || exit 0
 		trap 'rm -rf "$stage"' EXIT INT TERM
 		mkdir -p "$stage/etc/config"
-		for cfg in sqm firewall equipe_dashboard equipe_devices network wireless; do
+		for cfg in sqm firewall equipe_dashboard; do
 			[ -f "${ARK_ROOT:-}/etc/config/$cfg" ] && cp "${ARK_ROOT:-}/etc/config/$cfg" "$stage/etc/config/$cfg"
 		done
 		tar -czf "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" -C "$stage" . 2>/dev/null || true
@@ -1141,7 +1258,6 @@ apply_operation_profile() {
 
 	local mlim="64M"
 	command -v ark_cake_memlimit >/dev/null 2>&1 && mlim="$(ark_cake_memlimit)"
-	cake_opts="diffserv4 nat dual-srchost wash no-ack-filter memlimit $mlim"
 
 	uci -q set equipe_dashboard.main=settings
 	uci -q set "equipe_dashboard.main.operation_profile=$mode"
@@ -1150,59 +1266,84 @@ apply_operation_profile() {
 			sec="$(printf '%s' "$line" | awk -F. '{print $2}')"
 			uci -q set "firewall.$sec.set_dscp=EF"
 		done
-		if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
-			sqm_queues="$(uci -q show sqm | grep '=queue' | cut -d. -f2 | cut -d= -f1)"
-			[ -n "$sqm_queues" ] || sqm_queues="wan1 wan2"
-			for sec in $sqm_queues; do
-				if [ -n "$(uci -q get "sqm.$sec" 2>/dev/null)" ]; then
-					sec_dl="$(uci -q get "sqm.$sec.download" 2>/dev/null || echo 0)"
-					sec_rtt="$(ark_sqm_ingress_rtt_opt "$sec" 2>/dev/null || echo 'rtt 100ms')"
-					[ -n "$sec_rtt" ] || sec_rtt="rtt 100ms"
-					if command -v ark_cake_use_besteffort_ingress >/dev/null 2>&1 && ark_cake_use_besteffort_ingress "$sec" "$sec_dl"; then
-						sec_iq_opts="besteffort flows wash split-gso $sec_rtt memlimit $mlim"
-					else
-						sec_iq_opts="diffserv4 nat dual-dsthost wash split-gso $sec_rtt memlimit $mlim"
-					fi
-					uci -q set "sqm.$sec.qdisc=cake"
-					uci -q set "sqm.$sec.script=layer_cake.qos"
-					uci -q set "sqm.$sec.squash_dscp=1"
-					uci -q set "sqm.$sec.squash_ingress=1"
-					uci -q set "sqm.$sec.ingress_ecn=ECN"
-					uci -q set "sqm.$sec.egress_ecn=NOECN"
-					uci -q set "sqm.$sec.eqdisc_opts=$cake_opts"
-					uci -q set "sqm.$sec.iqdisc_opts=$sec_iq_opts"
-				fi
-			done
-		fi
 	else
 		uci -q show firewall 2>/dev/null | grep -E '^firewall\.ark_priority_.*\.set_dscp=' | while read -r line; do
 			sec="$(printf '%s' "$line" | awk -F. '{print $2}')"
 			uci -q set "firewall.$sec.set_dscp=AF41"
 		done
-		if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
-			sqm_queues="$(uci -q show sqm | grep '=queue' | cut -d. -f2 | cut -d= -f1)"
-			[ -n "$sqm_queues" ] || sqm_queues="wan1 wan2"
-			for sec in $sqm_queues; do
-				if [ -n "$(uci -q get "sqm.$sec" 2>/dev/null)" ]; then
-					sec_dl="$(uci -q get "sqm.$sec.download" 2>/dev/null || echo 0)"
-					sec_rtt="$(ark_sqm_ingress_rtt_opt "$sec" 2>/dev/null || echo 'rtt 100ms')"
-					[ -n "$sec_rtt" ] || sec_rtt="rtt 100ms"
-					if command -v ark_cake_use_besteffort_ingress >/dev/null 2>&1 && ark_cake_use_besteffort_ingress "$sec" "$sec_dl"; then
-						sec_iq_opts="besteffort flows wash split-gso $sec_rtt memlimit $mlim"
-					else
-						sec_iq_opts="diffserv4 nat dual-dsthost wash split-gso $sec_rtt memlimit $mlim"
-					fi
-					uci -q delete "sqm.$sec.opts" 2>/dev/null || true
-					uci -q set "sqm.$sec.script=layer_cake.qos"
-					uci -q set "sqm.$sec.squash_dscp=1"
-					uci -q set "sqm.$sec.squash_ingress=1"
-					uci -q set "sqm.$sec.ingress_ecn=ECN"
-					uci -q set "sqm.$sec.egress_ecn=NOECN"
-					uci -q set "sqm.$sec.eqdisc_opts=$cake_opts"
-					uci -q set "sqm.$sec.iqdisc_opts=$sec_iq_opts"
+	fi
+	if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
+		sqm_queues="$(uci -q show sqm | grep '=queue' | cut -d. -f2 | cut -d= -f1)"
+		[ -n "$sqm_queues" ] || sqm_queues="wan1 wan2"
+		for sec in $sqm_queues; do
+			if [ -n "$(uci -q get "sqm.$sec" 2>/dev/null)" ]; then
+				cur_eng="$(uci -q get "sqm.$sec.ark_engine" 2>/dev/null || echo '')"
+				cur_script="$(uci -q get "sqm.$sec.script" 2>/dev/null || echo '')"
+				# Nunca sobrescrever o motor HFSC + FQ-CoDel Turbo
+				if [ "$cur_eng" = "hfsc_fq_codel" ] || [ "$cur_script" = "ark_hfsc_fqcodel.qos" ]; then
+					continue
 				fi
-			done
-		fi
+				sec_net="$sec"
+				[ "$sec_net" = "wan1" ] && sec_net="wan"
+				sec_dl="$(uci -q get "sqm.$sec.download" 2>/dev/null || echo 0)"
+				sec_ul="$(uci -q get "sqm.$sec.upload" 2>/dev/null || echo 0)"
+				case "$sec_dl" in ''|*[!0-9]*) sec_dl=0 ;; esac
+				case "$sec_ul" in ''|*[!0-9]*) sec_ul=0 ;; esac
+				cur_eq="$(uci -q get "sqm.$sec.eqdisc_opts" 2>/dev/null || echo '')"
+				cur_iq="$(uci -q get "sqm.$sec.iqdisc_opts" 2>/dev/null || echo '')"
+				sec_media="auto"
+				if command -v ark_wan_get_media >/dev/null 2>&1; then
+					sec_media="$(ark_wan_get_media "$sec_net" 2>/dev/null || echo auto)"
+				elif command -v _ark_sqm_wan_media >/dev/null 2>&1; then
+					sec_media="$(_ark_sqm_wan_media "$sec_net" 2>/dev/null || echo auto)"
+				fi
+				sec_ptm=""
+				if [ "$sec_media" = "vdsl_ptm" ]; then
+					sec_ptm="ptm"
+				elif [ "$sec_media" = "auto" ] && printf '%s %s' "$cur_eq" "$cur_iq" | grep -qw 'ptm'; then
+					sec_ptm="ptm"
+				fi
+				sec_ack="$(ark_sqm_ack_filter_opt "$sec_dl" "$sec_ul" "$sec_net" 2>/dev/null || echo 'no-ack-filter')"
+				sec_rtt="$(ark_sqm_ingress_rtt_opt "$sec_dl" "$sec_net" 2>/dev/null || echo 'rtt 100ms')"
+				[ -n "$sec_rtt" ] || sec_rtt="rtt 100ms"
+				wf_aplus="$(uci -q get "sqm.$sec.waveform_aplus" 2>/dev/null || uci -q get equipe_dashboard.settings.waveform_aplus_mode 2>/dev/null || echo 1)"
+				if [ "$wf_aplus" = "0" ]; then
+					custom_rtt="$(printf '%s' "$cur_iq" | grep -oE 'rtt [0-9]+ms' | head -n 1 || true)"
+					[ -n "$custom_rtt" ] && sec_rtt="$custom_rtt"
+				fi
+				sec_imode="$(ark_sqm_ingress_mode_opt "$sec_dl" "$sec_net" 2>/dev/null || echo 'ingress')"
+				if command -v ark_sqm_gso_opt >/dev/null 2>&1; then
+					sec_egso="$(ark_sqm_gso_opt "$sec_ul")"
+					sec_igso="$(ark_sqm_gso_opt "$sec_dl")"
+				elif command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm; then
+					sec_egso="no-split-gso"
+					sec_igso="no-split-gso"
+				else
+					sec_egso="split-gso"
+					sec_igso="split-gso"
+				fi
+				if command -v ark_sqm_egress_wash_opt >/dev/null 2>&1; then
+					sec_ewash="$(ark_sqm_egress_wash_opt "$sec_net")"
+				else
+					sec_ewash="wash"
+				fi
+				sec_eq_opts="$(printf 'diffserv4 nat dual-srchost %s %s %s %s memlimit %s' "$sec_ewash" "$sec_ack" "$sec_egso" "$sec_ptm" "$mlim" | tr -s ' ' | sed 's/^ //; s/ $//')"
+				if command -v ark_cake_use_besteffort_ingress >/dev/null 2>&1 && ark_cake_use_besteffort_ingress "$sec" "$sec_dl"; then
+					sec_iq_opts="$(printf 'besteffort flows nonat wash %s %s %s %s memlimit %s' "$sec_igso" "$sec_imode" "$sec_rtt" "$sec_ptm" "$mlim" | tr -s ' ' | sed 's/^ //; s/ $//')"
+				else
+					sec_iq_opts="$(printf 'diffserv4 nat dual-dsthost wash %s %s %s %s memlimit %s' "$sec_igso" "$sec_imode" "$sec_rtt" "$sec_ptm" "$mlim" | tr -s ' ' | sed 's/^ //; s/ $//')"
+				fi
+				[ "$mode" = standard ] && uci -q delete "sqm.$sec.opts" 2>/dev/null || true
+				uci -q set "sqm.$sec.qdisc=cake"
+				uci -q set "sqm.$sec.script=layer_cake.qos"
+				uci -q set "sqm.$sec.squash_dscp=1"
+				uci -q set "sqm.$sec.squash_ingress=1"
+				uci -q set "sqm.$sec.ingress_ecn=ECN"
+				uci -q set "sqm.$sec.egress_ecn=NOECN"
+				uci -q set "sqm.$sec.eqdisc_opts=$sec_eq_opts"
+				uci -q set "sqm.$sec.iqdisc_opts=$sec_iq_opts"
+			fi
+		done
 	fi
 	uci commit equipe_dashboard
 	uci commit firewall 2>/dev/null || true
@@ -1216,10 +1357,46 @@ apply_operation_profile() {
 
 ez_progress() { ez_set applied_step "$1"; ez_set last_step "$2"; uci commit equipe_dashboard; }
 
+ez_default_country() {
+	local c="" tz="" lang=""
+	c="$(uci -q get wireless.radio0.country 2>/dev/null || uci -q get wireless.radio1.country 2>/dev/null || true)"
+	if [ -n "$c" ] && [ "$c" != "00" ]; then
+		printf '%s' "$c"
+		return 0
+	fi
+	tz="$(uci -q get system.@system[0].zonename 2>/dev/null || true)"
+	lang="$(uci -q get luci.main.lang 2>/dev/null || true)"
+	if [ "$tz" = "America/Sao_Paulo" ] || [ "$lang" = "pt_br" ]; then
+		printf 'BR'
+	else
+		printf '%s' "${c:-00}"
+	fi
+}
+
+ez_normalize_media() {
+	if command -v ark_wan_media_normalize >/dev/null 2>&1; then
+		ark_wan_media_normalize "$1"
+		return 0
+	fi
+	case "$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')" in
+		ftth_pon|xpon_bridge|xpon_vlan|ftth|fiber) printf 'ftth_pon' ;;
+		docsis|dhcp_cable|cable|hfc) printf 'docsis' ;;
+		vdsl_ptm|vdsl|vdsl2|gfast|ptm) printf 'vdsl_ptm' ;;
+		adsl_atm|adsl|adsl2|atm) printf 'adsl_atm' ;;
+		starlink_leo|mobile_starlink|starlink) printf 'starlink_leo' ;;
+		lte_5g_fwa|lte|5g|4g|cellular|fwa|mobile) printf 'lte_5g_fwa' ;;
+		wisp_radio|wisp|radio) printf 'wisp_radio' ;;
+		ethernet_direct|ethernet|direct) printf 'ethernet_direct' ;;
+		*) printf 'auto' ;;
+	esac
+}
+
 ez_json() {
-	local cur_wan_proto cur_wan_user cur_wan_pass cur_wan_ip cur_wan_mask cur_wan_gw cur_wan_dns cur_wan_mac cur_wan_modem cur_wan2_proto cur_wan2_user cur_wan2_pass
-	local cur_wan2_ip cur_wan2_mask cur_wan2_gw cur_wan2_dns cur_wan2_mac cur_wan2_modem cur_main_ssid cur_main_key cur_main_ssid_5g cur_main_key_5g detected_wifi_mode cur_wifi_mode
-	local cur_guest_ssid cur_guest_key cur_wan_online
+	local cur_wan_proto cur_wan_user cur_wan_pass cur_wan_ip cur_wan_mask cur_wan_gw cur_wan_dns cur_wan_mac cur_wan_modem cur_wan_media cur_wan_peeraddr cur_wan_tunlink
+	local cur_wan2_proto cur_wan2_user cur_wan2_pass cur_wan2_ip cur_wan2_mask cur_wan2_gw cur_wan2_dns cur_wan2_mac cur_wan2_modem cur_wan2_media cur_wan2_peeraddr cur_wan2_tunlink
+	local cur_main_ssid cur_main_key cur_main_ssid_5g cur_main_key_5g detected_wifi_mode cur_wifi_mode
+	local cur_guest_ssid cur_guest_key cur_wan_online cur_country
+	local cur_wan2_en=0 cur_wan2_port cur_guest_en=0 cur_sqm_en=0 cur_sqm_w1_ul cur_sqm_w1_dl cur_sqm_w2_ul cur_sqm_w2_dl cur_disable_v6=0
 	# Ler dados atuais do roteador caso ainda nao existam no setup
 	cur_wan_proto="$(uci -q get network.wan.proto || printf 'dhcp')"
 	cur_wan_user="$(uci -q get network.wan.username || true)"
@@ -1230,6 +1407,15 @@ ez_json() {
 	cur_wan_dns="$(uci -q get network.wan.dns || true)"
 	cur_wan_mac="$(uci -q get network.wan.macaddr || true)"
 	cur_wan_modem="$(uci -q get network.wan.modem_ip || true)"
+	if command -v ark_wan_get_media >/dev/null 2>&1; then
+		cur_wan_media="$(ark_wan_get_media wan 2>/dev/null || printf 'auto')"
+		cur_wan2_media="$(ark_wan_get_media wan2 2>/dev/null || printf 'auto')"
+	else
+		cur_wan_media="$(ez_normalize_media "$(uci -q get network.wan.ark_wan_media 2>/dev/null || true)")"
+		cur_wan2_media="$(ez_normalize_media "$(uci -q get network.wan2.ark_wan_media 2>/dev/null || true)")"
+	fi
+	cur_wan_peeraddr="$(uci -q get network.wan.peeraddr || true)"
+	cur_wan_tunlink="$(uci -q get network.wan.tunlink || true)"
 
 	cur_wan2_proto="$(uci -q get network.wan2.proto || printf 'dhcp')"
 	cur_wan2_user="$(uci -q get network.wan2.username || true)"
@@ -1240,6 +1426,8 @@ ez_json() {
 	cur_wan2_dns="$(uci -q get network.wan2.dns || true)"
 	cur_wan2_mac="$(uci -q get network.wan2.macaddr || true)"
 	cur_wan2_modem="$(uci -q get network.wan2.modem_ip || true)"
+	cur_wan2_peeraddr="$(uci -q get network.wan2.peeraddr || true)"
+	cur_wan2_tunlink="$(uci -q get network.wan2.tunlink || true)"
 
 	cur_main_ssid="$(uci -q get wireless.default_radio0.ssid || uci -q get wireless.@wifi-iface[0].ssid || printf 'ARK Router')"
 	cur_main_key="$(uci -q get wireless.default_radio0.key || uci -q get wireless.@wifi-iface[0].key || true)"
@@ -1255,26 +1443,48 @@ ez_json() {
 
 	cur_guest_ssid="$(uci -q get wireless.guest_radio0.ssid || printf 'ARK Router Visitantes')"
 	cur_guest_key="$(uci -q get wireless.guest_radio0.key || true)"
+	cur_country="$(ez_default_country)"
+
+	# SYS-10: Hidratar defaults a partir do UCI vivo para evitar destruir Dual-WAN/Guest/SQM/IPv6 ao reaplicar
+	cur_wan2_port="$(uci -q get network.wan2.device || uci -q get network.wan2.ifname || printf 'lan1')"
+	cur_wan2_port="${cur_wan2_port%%.*}"
+	[ -n "$cur_wan2_port" ] || cur_wan2_port="lan1"
+	if [ -n "$(uci -q get network.wan2 2>/dev/null)" ] && [ "$(uci -q get network.wan2.proto 2>/dev/null || echo none)" != "none" ] && [ "$(uci -q get network.wan2.auto 2>/dev/null || echo 1)" != "0" ] && [ "$(uci -q get network.wan2.disabled 2>/dev/null || echo 0)" != "1" ]; then
+		cur_wan2_en=1
+	fi
+	if [ -n "$(uci -q get network.guest 2>/dev/null)" ] && { [ "$(uci -q get wireless.guest_radio0.disabled 2>/dev/null || echo 1)" = "0" ] || [ "$(uci -q get wireless.guest_radio1.disabled 2>/dev/null || echo 1)" = "0" ]; }; then
+		cur_guest_en=1
+	fi
+	if [ "$(uci -q get sqm.wan1.enabled 2>/dev/null || echo 0)" = "1" ] || [ "$(uci -q get sqm.wan2.enabled 2>/dev/null || echo 0)" = "1" ]; then
+		cur_sqm_en=1
+	fi
+	cur_sqm_w1_ul="$(uci -q get sqm.wan1.upload 2>/dev/null || true)"
+	cur_sqm_w1_dl="$(uci -q get sqm.wan1.download 2>/dev/null || true)"
+	cur_sqm_w2_ul="$(uci -q get sqm.wan2.upload 2>/dev/null || true)"
+	cur_sqm_w2_dl="$(uci -q get sqm.wan2.download 2>/dev/null || true)"
+	[ "$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || echo dual_stack)" = "ipv4_only" ] && cur_disable_v6=1
 
 	cur_wan_online=false
-	if [ -n "$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)" ] || [ -d /sys/class/net/pppoe-wan ]; then
+	if [ -n "$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)" ] || \
+	   [ -n "$(ubus call network.interface.wan6 status 2>/dev/null | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null)" ] || \
+	   [ -d /sys/class/net/pppoe-wan ]; then
 		cur_wan_online=true
 	fi
 
-	printf '{"state":"%s","applied_step":%s,"last_step":"%s","backup":"%s","profile":"%s","router_name":"%s","country":"%s","wifi_mode":"%s","main_ssid":"%s","main_key":"%s","main_ssid_5g":"%s","main_key_5g":"%s","guest_enabled":%s,"guest_ssid":"%s","guest_key":"%s","guest_limit_enabled":%s,"guest_download_kbps":"%s","guest_upload_kbps":"%s","wan1_online":%s,"wan1_proto":"%s","wan1_username":"%s","wan1_password":"%s","wan1_ipaddr":"%s","wan1_netmask":"%s","wan1_gateway":"%s","wan1_dns":"%s","wan1_macaddr":"%s","wan1_modem_ip":"%s","wan_mode":"%s","wan2_enabled":%s,"wan2_port":"%s","wan2_proto":"%s","wan2_username":"%s","wan2_password":"%s","wan2_ipaddr":"%s","wan2_netmask":"%s","wan2_gateway":"%s","wan2_dns":"%s","wan2_macaddr":"%s","wan2_modem_ip":"%s","sqm_enabled":%s,"sqm_strategy":"%s","sqm_wan_upload":"%s","sqm_wan_download":"%s","sqm_wan2_upload":"%s","sqm_wan2_download":"%s","dns_mode":"%s","dns_servers":"%s","disable_ipv6":%s,"disable_wps":%s,"install_modules":"%s"}\n' \
+	printf '{"state":"%s","applied_step":%s,"last_step":"%s","backup":"%s","profile":"%s","router_name":"%s","country":"%s","wifi_mode":"%s","main_ssid":"%s","main_key":"%s","main_ssid_5g":"%s","main_key_5g":"%s","guest_enabled":%s,"guest_ssid":"%s","guest_key":"%s","guest_limit_enabled":%s,"guest_download_kbps":"%s","guest_upload_kbps":"%s","wan1_online":%s,"wan1_proto":"%s","wan1_media":"%s","wan1_peeraddr":"%s","wan1_tunlink":"%s","wan1_username":"%s","wan1_password":"%s","wan1_ipaddr":"%s","wan1_netmask":"%s","wan1_gateway":"%s","wan1_dns":"%s","wan1_macaddr":"%s","wan1_modem_ip":"%s","wan_mode":"%s","wan2_enabled":%s,"wan2_port":"%s","wan2_proto":"%s","wan2_media":"%s","wan2_peeraddr":"%s","wan2_tunlink":"%s","wan2_username":"%s","wan2_password":"%s","wan2_ipaddr":"%s","wan2_netmask":"%s","wan2_gateway":"%s","wan2_dns":"%s","wan2_macaddr":"%s","wan2_modem_ip":"%s","sqm_enabled":%s,"sqm_strategy":"%s","sqm_wan_upload":"%s","sqm_wan_download":"%s","sqm_wan2_upload":"%s","sqm_wan2_download":"%s","dns_mode":"%s","dns_servers":"%s","disable_ipv6":%s,"disable_wps":%s,"install_modules":"%s"}\n' \
 		"$(json_escape "$(ez_get state draft)")" \
 		"$(ez_get applied_step 0)" \
 		"$(json_escape "$(ez_get last_step '')")" \
 		"$(json_escape "$(ez_get backup '')")" \
 		"$(json_escape "$(ez_get profile event)")" \
 		"$(json_escape "$(ez_get router_name 'ARK Router')")" \
-		"$(json_escape "$(ez_get country BR)")" \
+		"$(json_escape "$(ez_get country "$cur_country")")" \
 		"$(json_escape "$cur_wifi_mode")" \
 		"$(json_escape "$(ez_get main_ssid "$cur_main_ssid")")" \
 		"$(json_escape "$(ez_get main_key "$cur_main_key")")" \
 		"$(json_escape "$(ez_get main_ssid_5g "$cur_main_ssid_5g")")" \
 		"$(json_escape "$(ez_get main_key_5g "$cur_main_key_5g")")" \
-		"$(json_bool_value "$(ez_get guest_enabled 0)")" \
+		"$(json_bool_value "$(ez_get guest_enabled "$cur_guest_en")")" \
 		"$(json_escape "$(ez_get guest_ssid "$cur_guest_ssid")")" \
 		"$(json_escape "$(ez_get guest_key "$cur_guest_key")")" \
 		"$(json_bool_value "$(ez_get guest_limit_enabled 1)")" \
@@ -1282,6 +1492,9 @@ ez_json() {
 		"$(json_escape "$(ez_get guest_upload_kbps 1500)")" \
 		"$cur_wan_online" \
 		"$(json_escape "$(ez_get wan1_proto "$cur_wan_proto")")" \
+		"$(json_escape "$(ez_get wan1_media "$cur_wan_media")")" \
+		"$(json_escape "$(ez_get wan1_peeraddr "$cur_wan_peeraddr")")" \
+		"$(json_escape "$(ez_get wan1_tunlink "$cur_wan_tunlink")")" \
 		"$(json_escape "$(ez_get wan1_username "$cur_wan_user")")" \
 		"$(json_escape "$(ez_get wan1_password "$cur_wan_pass")")" \
 		"$(json_escape "$(ez_get wan1_ipaddr "$cur_wan_ip")")" \
@@ -1291,9 +1504,12 @@ ez_json() {
 		"$(json_escape "$(ez_get wan1_macaddr "$cur_wan_mac")")" \
 		"$(json_escape "$(ez_get wan1_modem_ip "$cur_wan_modem")")" \
 		"$(json_escape "$(ez_get wan_mode failover)")" \
-		"$(json_bool_value "$(ez_get wan2_enabled 0)")" \
-		"$(json_escape "$(ez_get wan2_port 'lan1')")" \
+		"$(json_bool_value "$(ez_get wan2_enabled "$cur_wan2_en")")" \
+		"$(json_escape "$(ez_get wan2_port "$cur_wan2_port")")" \
 		"$(json_escape "$(ez_get wan2_proto "$cur_wan2_proto")")" \
+		"$(json_escape "$(ez_get wan2_media "$cur_wan2_media")")" \
+		"$(json_escape "$(ez_get wan2_peeraddr "$cur_wan2_peeraddr")")" \
+		"$(json_escape "$(ez_get wan2_tunlink "$cur_wan2_tunlink")")" \
 		"$(json_escape "$(ez_get wan2_username "$cur_wan2_user")")" \
 		"$(json_escape "$(ez_get wan2_password "$cur_wan2_pass")")" \
 		"$(json_escape "$(ez_get wan2_ipaddr "$cur_wan2_ip")")" \
@@ -1302,15 +1518,15 @@ ez_json() {
 		"$(json_escape "$(ez_get wan2_dns "$cur_wan2_dns")")" \
 		"$(json_escape "$(ez_get wan2_macaddr "$cur_wan2_mac")")" \
 		"$(json_escape "$(ez_get wan2_modem_ip "$cur_wan2_modem")")" \
-		"$(json_bool_value "$(ez_get sqm_enabled 0)")" \
+		"$(json_bool_value "$(ez_get sqm_enabled "$cur_sqm_en")")" \
 		"$(json_escape "$(ez_get sqm_strategy manual)")" \
-		"$(json_escape "$(ez_get sqm_wan_upload '')")" \
-		"$(json_escape "$(ez_get sqm_wan_download '')")" \
-		"$(json_escape "$(ez_get sqm_wan2_upload '')")" \
-		"$(json_escape "$(ez_get sqm_wan2_download '')")" \
+		"$(json_escape "$(ez_get sqm_wan_upload "$cur_sqm_w1_ul")")" \
+		"$(json_escape "$(ez_get sqm_wan_download "$cur_sqm_w1_dl")")" \
+		"$(json_escape "$(ez_get sqm_wan2_upload "$cur_sqm_w2_ul")")" \
+		"$(json_escape "$(ez_get sqm_wan2_download "$cur_sqm_w2_dl")")" \
 		"$(json_escape "$(ez_get dns_mode recommended)")" \
 		"$(json_escape "$(ez_get dns_servers '1.1.1.1 1.0.0.1 8.8.8.8')")" \
-		"$(json_bool_value "$(ez_get disable_ipv6 0)")" \
+		"$(json_bool_value "$(ez_get disable_ipv6 "$cur_disable_v6")")" \
 		"$(json_bool_value "$(ez_get disable_wps 1)")" \
 		"$(json_escape "$(ez_get install_modules 'sqm mwan3 nlbwmon')")"
 }
@@ -1639,6 +1855,12 @@ feature_json() {
 		adapters_json='[]'; settings_json='{}'
 		$runtime && [ -n "$cli" ] && adapters_json="$("$cli" -s show adapters 2>/dev/null || printf '[]')"
 		[ -n "$settings_out" ] && settings_json="$settings_out"
+		if command -v speedify_sanitize_json_array >/dev/null 2>&1; then
+			adapters_json="$(speedify_sanitize_json_array "$adapters_json")"
+		fi
+		if command -v speedify_sanitize_json_object >/dev/null 2>&1; then
+			settings_json="$(speedify_sanitize_json_object "$settings_json")"
+		fi
 		last_autostart="$(cat "${ARK_ROOT:-}/tmp/ark-speedify-autostart.status" 2>/dev/null || true)"
 		account_logged=false; account_licensed=false; account_masked=''
 		if $runtime && [ -n "$cli" ]; then
@@ -1650,7 +1872,10 @@ feature_json() {
 		fi
 		hidden "$key"; concealed=$?
 		reason=''
-		if ! $supported; then
+		if ark_is_satellite_or_ap || ark_is_hub_mode; then
+			supported=false
+			reason="${4:-Exclusivo do Roteador Mestre. O agrupamento de links de operadora deve ser executado no Gateway.}"
+		elif ! $supported; then
 			case "$(uname -m 2>/dev/null)" in
 				aarch64|x86_64)
 					reason='Memoria RAM insuficiente. Requer no minimo 160 MB de RAM para carregar em memoria.'
@@ -1676,7 +1901,12 @@ feature_json() {
 	if [ "$key" = zerotier ]; then
 		hidden "$key"; concealed=$?
 		installed_zt=false; ([ -x /usr/sbin/zerotier-one ] || command -v zerotier-cli >/dev/null 2>&1 || installed zerotier) && installed_zt=true
-		active_zt=false; (pidof zerotier-one >/dev/null 2>&1 || [ "$(uci -q get zerotier.global.enabled 2>/dev/null)" = "1" ] || [ "$(uci -q get equipe_dashboard.zerotier.enabled 2>/dev/null)" = "1" ]) && active_zt=true
+		active_zt=false
+		if [ -z "${ARK_ROOT:-}" ]; then
+			pidof zerotier-one >/dev/null 2>&1 && active_zt=true
+		else
+			(pidof zerotier-one >/dev/null 2>&1 || [ "$(uci -q get zerotier.global.enabled 2>/dev/null)" = "1" ]) && active_zt=true
+		fi
 		local zt_dis=0 zt_rem=0
 		[ "$(uci -q get equipe_dashboard.zerotier.user_removed 2>/dev/null)" = "1" ] && { zt_rem=1; installed_zt=false; active_zt=false; }
 		[ "$(uci -q get equipe_dashboard.zerotier.user_disabled 2>/dev/null)" = "1" ] && { zt_dis=1; active_zt=false; }
@@ -1705,10 +1935,15 @@ feature_json() {
 	if [ "$key" = wireguard ]; then
 		hidden "$key"; concealed=$?
 		installed_wg=false; ([ -x /usr/bin/wg ] || [ -f /lib/netifd/proto/wireguard.sh ] || installed wireguard) && installed_wg=true
-		active_wg=false; ([ -d /sys/class/net/wg0 ] || [ -d /sys/class/net/wgclient ] || [ -d "${ARK_ROOT}/sys/class/net/wg0" ] || [ "$(uci -q get equipe_dashboard.wireguard.enabled 2>/dev/null)" = "1" ]) && active_wg=true
+		local server_active_wg=false
+		([ -d /sys/class/net/wg0 ] || [ -d "${ARK_ROOT}/sys/class/net/wg0" ]) && server_active_wg=true
+		client_active=false
+		([ -d /sys/class/net/wgclient ] || [ -d "${ARK_ROOT}/sys/class/net/wgclient" ]) && client_active=true
+		active_wg=false
+		if [ "$server_active_wg" = true ] || [ "$client_active" = true ]; then active_wg=true; fi
 		local wg_dis=0 wg_rem=0
-		[ "$(uci -q get equipe_dashboard.wireguard.user_removed 2>/dev/null)" = "1" ] && { wg_rem=1; installed_wg=false; active_wg=false; }
-		[ "$(uci -q get equipe_dashboard.wireguard.user_disabled 2>/dev/null)" = "1" ] && { wg_dis=1; active_wg=false; }
+		[ "$(uci -q get equipe_dashboard.wireguard.user_removed 2>/dev/null)" = "1" ] && { wg_rem=1; installed_wg=false; active_wg=false; server_active_wg=false; client_active=false; }
+		[ "$(uci -q get equipe_dashboard.wireguard.user_disabled 2>/dev/null)" = "1" ] && { wg_dis=1; active_wg=false; server_active_wg=false; client_active=false; }
 		autostart_wg=false; ([ "$(uci -q get network.wg0.auto)" != "0" ] || [ "$(uci -q get network.wgclient.auto)" != "0" ]) && autostart_wg=true
 		listen_port="$(uci -q get network.wg0.listen_port || printf '51820')"
 		wg_ip="$(uci -q get network.wg0.addresses 2>/dev/null || uci -q get network.wg0.ipaddr 2>/dev/null || printf '10.14.0.1/24')"
@@ -1737,7 +1972,6 @@ feature_json() {
 		endpoint="${custom_endpoint:-$wan_ip}"
 
 		client_configured=false; ([ "$(uci -q get network.wgclient.proto)" = "wireguard" ] || [ "$(uci -q get network.wgclient.proto)" = "amneziawg" ]) && client_configured=true
-		client_active=false; [ -d /sys/class/net/wgclient ] && client_active=true
 		client_endpoint="$(uci -q get network.@wireguard_wgclient[0].endpoint_host 2>/dev/null || uci -q get network.@amneziawg_wgclient[0].endpoint_host 2>/dev/null || true)"
 		client_online=false
 		if [ "$client_active" = true ]; then
@@ -1752,8 +1986,8 @@ feature_json() {
 			fi
 		fi
 
-		printf '"wireguard":{"installed":%s,"active":%s,"autostart":%s,"hidden":%s,"user_disabled":%s,"user_removed":%s,"installable":%s,"reason":"%s","package":"wireguard-tools","ip":"%s","listen_port":"%s","public_key":"%s","endpoint":"%s","peers_count":%d,"peers_active":%d,"client_configured":%s,"client_active":%s,"client_online":%s,"client_endpoint":"%s"}' \
-			"$installed_wg" "$active_wg" "$autostart_wg" "$(bool $((concealed == 0)))" "$(bool $((wg_dis == 1)))" "$(bool $((wg_rem == 1)))" "$installable" "$(json_escape "$reason")" "$(json_escape "$wg_ip")" "$(json_escape "$listen_port")" "$(json_escape "$pubkey")" "$(json_escape "$endpoint")" "$peers_count" "$peers_active" \
+		printf '"wireguard":{"installed":%s,"active":%s,"server_active":%s,"autostart":%s,"hidden":%s,"user_disabled":%s,"user_removed":%s,"installable":%s,"reason":"%s","package":"wireguard-tools","ip":"%s","listen_port":"%s","public_key":"%s","endpoint":"%s","peers_count":%d,"peers_active":%d,"client_configured":%s,"client_active":%s,"client_online":%s,"client_endpoint":"%s"}' \
+			"$installed_wg" "$active_wg" "$server_active_wg" "$autostart_wg" "$(bool $((concealed == 0)))" "$(bool $((wg_dis == 1)))" "$(bool $((wg_rem == 1)))" "$installable" "$(json_escape "$reason")" "$(json_escape "$wg_ip")" "$(json_escape "$listen_port")" "$(json_escape "$pubkey")" "$(json_escape "$endpoint")" "$peers_count" "$peers_active" \
 			"$client_configured" "$client_active" "$client_online" "$(json_escape "$client_endpoint")"
 		return 0
 	fi
@@ -1821,7 +2055,15 @@ handle_ezsetup() {
 				guest_download_kbps|guest_upload_kbps)
 					valid_sqm_rate "$value" || { echo 'Limite visitante invalido' >&2; exit 2; } ;;
 				wan1_proto)
-					case "$value" in dhcp|pppoe|static) ;; *) echo 'Protocolo WAN1 invalido' >&2; exit 2 ;; esac ;;
+					case "$value" in dhcp|pppoe|static|dslite|map|464xlat|6rd|6in4|qmi|mbim|ncm|modemmanager|wwan|pppoa) ;; *) echo 'Protocolo WAN1 invalido' >&2; exit 2 ;; esac ;;
+				wan1_media|wan2_media)
+					value="$(ez_normalize_media "$value")" ;;
+				wan1_peeraddr|wan2_peeraddr)
+					if [ -n "$value" ]; then
+						valid_ipv6 "$value" || printf '%s' "$value" | grep -Eq '^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$' || { echo "Servidor AFTR de $key invalido" >&2; exit 2; }
+					fi ;;
+				wan1_tunlink|wan2_tunlink)
+					[ -z "$value" ] || printf '%s' "$value" | grep -Eq '^[a-zA-Z0-9_]{1,24}$' || { echo "Interface tunlink de $key invalida" >&2; exit 2; } ;;
 				wan1_username)
 					valid_plain "$value" 96 || { echo 'Usuario PPPoE invalido' >&2; exit 2; } ;;
 				wan1_password)
@@ -1843,7 +2085,7 @@ handle_ezsetup() {
 				wan1_modem_ip|wan2_modem_ip)
 					[ -z "$value" ] || valid_ipv4 "$value" || { echo "IP do modem de $key invalido" >&2; exit 2; } ;;
 				wan2_proto)
-					case "$value" in dhcp|pppoe|static) ;; *) echo 'Protocolo WAN2 invalido' >&2; exit 2 ;; esac ;;
+					case "$value" in dhcp|pppoe|static|dslite|map|464xlat|6rd|6in4|qmi|mbim|ncm|modemmanager|wwan|pppoa) ;; *) echo 'Protocolo WAN2 invalido' >&2; exit 2 ;; esac ;;
 				wan2_username)
 					valid_plain "$value" 96 || { echo 'Usuario PPPoE WAN2 invalido' >&2; exit 2; } ;;
 				wan2_password)
@@ -1863,7 +2105,7 @@ handle_ezsetup() {
 				sqm_strategy)
 					case "$value" in off|manual|calibrate_later) ;; *) echo 'Estrategia SQM invalida' >&2; exit 2 ;; esac ;;
 				sqm_wan_upload|sqm_wan_download|sqm_wan2_upload|sqm_wan2_download)
-					[ -z "$value" ] || valid_uint_range "$value" 100 100000000 || { echo 'Velocidade SQM invalida' >&2; exit 2; } ;;
+					[ -z "$value" ] || [ "$value" = "0" ] || valid_uint_range "$value" 100 100000000 || { echo 'Velocidade SQM invalida' >&2; exit 2; } ;;
 				dns_mode)
 					case "$value" in operator|recommended|custom) ;; *) echo 'Modo DNS invalido' >&2; exit 2 ;; esac ;;
 				dns_servers)
@@ -1879,6 +2121,15 @@ handle_ezsetup() {
 			esac
 			ez_set "$key" "$value"
 		done
+		if [ "$(ez_get guest_enabled 0)" = "1" ]; then
+			_ez_gk_chk="$(ez_get guest_key '')"
+			[ -n "$_ez_gk_chk" ] || _ez_gk_chk="$(uci -q get wireless.guest_radio0.key 2>/dev/null || true)"
+			if [ -z "$_ez_gk_chk" ] || ! valid_wifi_password "$_ez_gk_chk"; then
+				uci revert equipe_dashboard 2>/dev/null || true
+				echo 'Senha da rede visitante obrigatoria (minimo 8 caracteres)' >&2
+				exit 2
+			fi
+		fi
 		uci commit equipe_dashboard
 		if [ -n "$ez_luci_lang" ]; then
 			uci -q set "luci.main.lang=$ez_luci_lang"
@@ -1891,6 +2142,10 @@ handle_ezsetup() {
 		ez_json
 		;;
 	ez-setup-apply)
+		if ark_is_satellite_or_ap || ark_is_hub_mode; then
+			echo 'Ark - Setup de roteador indisponivel em Modo AP/HUB/Satelite.' >&2
+			exit 3
+		fi
 		state="$(ez_get state draft)"
 		[ "$state" != applied ] || { ez_json; exit 0; }
 		start="$(ez_get applied_step 0)"
@@ -1902,7 +2157,10 @@ handle_ezsetup() {
 			if [ "$(ez_get change_admin_password 0)" = 1 ]; then
 				adm_pass="$(ez_get admin_password '')"
 				if [ -n "$adm_pass" ]; then
-					printf '%s\n%s\n' "$adm_pass" "$adm_pass" | passwd root >/dev/null 2>&1 || true
+					if ! printf '%s\n%s\n' "$adm_pass" "$adm_pass" | passwd root >/dev/null 2>&1; then
+						echo 'Falha ao alterar senha de administrador (root)' >&2
+						exit 3
+					fi
 					# Acer Predator Connect T7 OEM usa usuario UID 0 'Admin' no /etc/passwd: manter sincronizado
 					if grep -q '^Admin:' "${ARK_ROOT:-}/etc/passwd" 2>/dev/null; then
 						printf '%s\n%s\n' "$adm_pass" "$adm_pass" | passwd Admin >/dev/null 2>&1 || true
@@ -1917,17 +2175,18 @@ handle_ezsetup() {
 				uci -q show wireless 2>/dev/null | sed -n "s/^\(wireless\.[^.]*\)\.wps_pushbutton=.*/\1/p" | while read -r section; do uci -q set "$section.wps_pushbutton=0"; done
 				uci -q show wireless 2>/dev/null | sed -n "s/^\(wireless\.[^.]*\)\.wps_label=.*/\1/p" | while read -r section; do uci -q set "$section.wps_label=0"; done
 			fi
+			fallback_country="$(ez_default_country)"
 			for radio in $(wifi_known_radios); do
-				if command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; then
-					# Em QSDK, so altera country se explicitamente escolhido pelo usuario ou se vazio (evita setCountryID desnecessario)
-					if [ -n "$country" ]; then
-						uci -q set "wireless.$radio.country=$country"
-					elif [ -z "$(uci -q get "wireless.$radio.country" 2>/dev/null || true)" ]; then
-						uci -q set "wireless.$radio.country=BR"
-					fi
-				else
-					uci -q set "wireless.$radio.country=${country:-BR}"
+				cur_rc="$(uci -q get "wireless.$radio.country" 2>/dev/null || true)"
+				target_rc="$cur_rc"
+				if [ -n "$country" ]; then
+					uci -q set "wireless.$radio.country=$country"
+					target_rc="$country"
+				elif [ -z "$cur_rc" ]; then
+					uci -q set "wireless.$radio.country=$fallback_country"
+					target_rc="$fallback_country"
 				fi
+				[ -n "$target_rc" ] && command -v ark_wifi_sync_5g_channels_for_country >/dev/null 2>&1 && ark_wifi_sync_5g_channels_for_country "$radio" "$target_rc" || true
 			done
 			uci commit equipe_dashboard
 			uci commit wireless
@@ -1940,7 +2199,24 @@ handle_ezsetup() {
 				enable_ipv6_dual_stack
 			fi
 			dns_mode="$(ez_get dns_mode recommended)"
-			if [ "$dns_mode" != operator ]; then
+			_ez_cur_srv="$(uci -q get dhcp.@dnsmasq[0].server 2>/dev/null || true)"
+			_ez_dns_shield=0
+			case "$_ez_cur_srv" in
+				*127.0.0.1#5335*|*127.0.0.1#5053*|*127.0.0.1#5054*) _ez_dns_shield=1 ;;
+			esac
+			if [ "$_ez_dns_shield" -eq 1 ]; then
+				# Preserva AdGuard Home (#5335) / Dual-DoH (#5053/#5054) ativos no dnsmasq (SYS-10)
+				if [ "$dns_mode" = custom ]; then
+					servers="$(ez_get dns_servers '1.1.1.1 1.0.0.1 8.8.8.8')"
+					uci -q set equipe_perf.settings=performance 2>/dev/null || true
+					uci -q set "equipe_perf.settings.dns_servers=$servers" 2>/dev/null || true
+					uci commit equipe_perf 2>/dev/null || true
+				fi
+			elif [ "$dns_mode" = recommended ]; then
+				uci -q set dhcp.@dnsmasq[0].noresolv=1
+				uci -q delete dhcp.@dnsmasq[0].server
+				for server in 1.1.1.1 1.0.0.1 8.8.8.8; do uci -q add_list "dhcp.@dnsmasq[0].server=$server"; done
+			elif [ "$dns_mode" != operator ]; then
 				servers="$(ez_get dns_servers '1.1.1.1 1.0.0.1 8.8.8.8')"
 				uci -q set dhcp.@dnsmasq[0].noresolv=1
 				uci -q delete dhcp.@dnsmasq[0].server
@@ -1954,6 +2230,11 @@ handle_ezsetup() {
 			ez_progress 3 network_basics
 		fi
 		if [ "$(ez_get applied_step 0)" -lt 4 ]; then
+			radio2="$(wifi_radio_2g)"; radio5="$(wifi_radio_5g)"; radio6="$(wifi_radio_6g)"
+			if [ -z "$radio2" ] && [ -z "$radio5" ] && [ -z "$radio6" ]; then
+				# SYS-09: Hardware cabeado (x86/NanoPi/VM sem radios Wi-Fi): pula Etapa 4 sem abortar WAN/SQM/reloads
+				ez_progress 4 wifi_skipped
+			else
 			main_ssid="$(ez_get main_ssid '')"
 			[ -n "$main_ssid" ] || main_ssid="$(uci -q get wireless.default_radio0.ssid || uci -q get wireless.@wifi-iface[0].ssid || printf 'ARK Router')"
 			main_key="$(ez_get main_key '')"
@@ -1982,8 +2263,6 @@ handle_ezsetup() {
 				main2="$main_ssid"; main5="$main_ssid"; key2="$main_key"; key5="$main_key"
 				guest2="$guest_ssid"; guest5="$guest_ssid"
 			fi
-			radio2="$(wifi_radio_2g)"; radio5="$(wifi_radio_5g)"; radio6="$(wifi_radio_6g)"
-			[ -n "$radio2" ] || [ -n "$radio5" ] || [ -n "$radio6" ] || { echo 'Nenhum radio Wi-Fi encontrado' >&2; exit 3; }
 			[ "$radio5" != "$radio2" ] || radio5=''
 			[ "$radio6" != "$radio2" ] && [ "$radio6" != "$radio5" ] || radio6=''
 			if command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; then
@@ -2034,10 +2313,16 @@ handle_ezsetup() {
 			uci commit dhcp
 			uci commit firewall
 			ez_progress 4 wifi
+			fi
 		fi
 		if [ "$(ez_get applied_step 0)" -lt 5 ]; then
 			# WAN 1 Configuration
 			wan1_proto="$(ez_get wan1_proto '')"
+			wan1_media="$(ez_get wan1_media '')"
+			if [ -n "$wan1_media" ]; then
+				wan1_media="$(ez_normalize_media "$wan1_media")"
+				uci -q set "network.wan.ark_wan_media=$wan1_media"
+			fi
 			if [ -n "$wan1_proto" ]; then
 				wan1_user="$(ez_get wan1_username '')"
 				wan1_pass="$(ez_get wan1_password '')"
@@ -2047,8 +2332,22 @@ handle_ezsetup() {
 				wan1_dns="$(ez_get wan1_dns '')"
 				wan1_mac="$(ez_get wan1_macaddr '')"
 				wan1_modem="$(ez_get wan1_modem_ip '')"
-				apply_wan_proto wan "$wan1_proto" "$wan1_user" "$wan1_pass" "$wan1_ip" "$wan1_mask" "$wan1_gw" "$wan1_dns" "$wan1_mac"
-				effective_dev1="$(uci -q get network.wan.device || uci -q get network.wan.ifname || echo wan)"
+				wan1_peeraddr="$(ez_get wan1_peeraddr '')"
+				wan1_tunlink="$(ez_get wan1_tunlink '')"
+				case "$wan1_proto" in
+					dhcp|pppoe|static)
+						apply_wan_proto wan "$wan1_proto" "$wan1_user" "$wan1_pass" "$wan1_ip" "$wan1_mask" "$wan1_gw" "$wan1_dns" "$wan1_mac"
+						;;
+					dslite)
+						apply_wan_proto wan "$wan1_proto" "$wan1_user" "$wan1_pass" "$wan1_ip" "$wan1_mask" "$wan1_gw" "$wan1_dns" "$wan1_mac" "" "" "" 0 0 0 "$wan1_peeraddr" "${wan1_tunlink:-wan6}" || exit $?
+						;;
+					map|464xlat|6rd|6in4|qmi|mbim|ncm|modemmanager|wwan|pppoa)
+						# Preserva protocolo avancado existente sem sobrescrever para dhcp
+						[ -n "$wan1_mac" ] && uci -q set "network.wan.macaddr=$wan1_mac"
+						;;
+				esac
+				effective_dev1="$(sqm_device_for_network wan 2>/dev/null || uci -q get network.wan.device || uci -q get network.wan.ifname || echo wan)"
+				case "$effective_dev1" in pppoe-*) effective_dev1="$(uci -q get network.wan.device || uci -q get network.wan.ifname || echo wan)" ;; esac
 				apply_wan_modem_access wan "$wan1_proto" "$wan1_modem" "$effective_dev1"
 				uci -q set network.wan.metric=10
 				if [ "$(uci -q get network.wan.device_mtu)" = "1508" ] || [ "$(uci -q get network.wan.mtu)" = "1500" -a "$wan1_proto" = "pppoe" ]; then
@@ -2068,6 +2367,7 @@ handle_ezsetup() {
 			if [ "$(ez_get wan2_enabled 0)" = 1 ]; then
 				remove_lan_port "$wan2_port"
 				wan2_proto="$(ez_get wan2_proto dhcp)"
+				wan2_media="$(ez_get wan2_media '')"
 				wan2_user="$(ez_get wan2_username '')"
 				wan2_pass="$(ez_get wan2_password '')"
 				wan2_ip="$(ez_get wan2_ipaddr '')"
@@ -2076,16 +2376,37 @@ handle_ezsetup() {
 				wan2_dns="$(ez_get wan2_dns '')"
 				wan2_mac="$(ez_get wan2_macaddr '')"
 				wan2_modem="$(ez_get wan2_modem_ip '')"
+				wan2_peeraddr="$(ez_get wan2_peeraddr '')"
+				wan2_tunlink="$(ez_get wan2_tunlink '')"
 				uci -q set network.wan2=interface
+				_ez_cur_w2dev="$(uci -q get network.wan2.device 2>/dev/null || uci -q get network.wan2.ifname 2>/dev/null || true)"
+				_ez_w2_eff_dev="$wan2_port"
+				case "$_ez_cur_w2dev" in
+					"${wan2_port}".[0-9]*) _ez_w2_eff_dev="$_ez_cur_w2dev" ;;
+				esac
 				if ez_is_legacy_network_schema; then
-					uci -q set "network.wan2.ifname=$wan2_port"
+					uci -q set "network.wan2.ifname=$_ez_w2_eff_dev"
 					uci -q delete network.wan2.device 2>/dev/null || true
 				else
-					uci -q set "network.wan2.device=$wan2_port"
+					uci -q set "network.wan2.device=$_ez_w2_eff_dev"
 					uci -q delete network.wan2.ifname 2>/dev/null || true
 				fi
-				apply_wan_proto wan2 "$wan2_proto" "$wan2_user" "$wan2_pass" "$wan2_ip" "$wan2_mask" "$wan2_gw" "$wan2_dns" "$wan2_mac"
-				apply_wan_modem_access wan2 "$wan2_proto" "$wan2_modem" "$wan2_port"
+				if [ -n "$wan2_media" ]; then
+					wan2_media="$(ez_normalize_media "$wan2_media")"
+					uci -q set "network.wan2.ark_wan_media=$wan2_media"
+				fi
+				case "$wan2_proto" in
+					dhcp|pppoe|static)
+						apply_wan_proto wan2 "$wan2_proto" "$wan2_user" "$wan2_pass" "$wan2_ip" "$wan2_mask" "$wan2_gw" "$wan2_dns" "$wan2_mac"
+						;;
+					dslite)
+						apply_wan_proto wan2 "$wan2_proto" "$wan2_user" "$wan2_pass" "$wan2_ip" "$wan2_mask" "$wan2_gw" "$wan2_dns" "$wan2_mac" "" "" "" 0 0 0 "$wan2_peeraddr" "${wan2_tunlink:-wan2_6}" || exit $?
+						;;
+					map|464xlat|6rd|6in4|qmi|mbim|ncm|modemmanager|wwan|pppoa)
+						[ -n "$wan2_mac" ] && uci -q set "network.wan2.macaddr=$wan2_mac"
+						;;
+				esac
+				apply_wan_modem_access wan2 "$wan2_proto" "$wan2_modem" "$_ez_w2_eff_dev"
 				uci -q set network.wan2.metric=20
 				if [ "$(uci -q get network.wan2.device_mtu)" = "1508" ] || [ "$(uci -q get network.wan2.mtu)" = "1500" -a "$wan2_proto" = "pppoe" ]; then
 					if ! ark_ensure_phys_device_mtu "$wan2_port" 1508; then
@@ -2102,14 +2423,15 @@ handle_ezsetup() {
 					firewall_zone_has_network "$zone" wan2 || uci -q add_list "firewall.$zone.network=wan2"
 				fi
 			else
-				# Evita injetar porta fantasma 'lan1' em roteadores QSDK sem netdev lan1 (ex: T7 usa eth1.1/eth1.2)
-				if [ -d "${ARK_ROOT:-}/sys/class/net/${wan2_port}" ] || ! { command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm; }; then
-					add_lan_port "$wan2_port"
+				if [ -n "$(uci -q get network.wan2 2>/dev/null)" ]; then
+					if [ -d "${ARK_ROOT:-}/sys/class/net/${wan2_port}" ] || ! { command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm; }; then
+						add_lan_port "$wan2_port"
+					fi
+					apply_wan_modem_access wan2 dhcp "" ""
+					uci -q delete network.wan2
+					zone="$(firewall_wan_zone_section)"
+					[ -n "$zone" ] && uci -q del_list "firewall.$zone.network=wan2" 2>/dev/null || true
 				fi
-				apply_wan_modem_access wan2 dhcp "" ""
-				uci -q delete network.wan2
-				zone="$(firewall_wan_zone_section)"
-				[ -n "$zone" ] && uci -q del_list "firewall.$zone.network=wan2" 2>/dev/null || true
 			fi
 
 			if installed luci-app-mwan3 || [ -f "${ARK_ROOT:-}/etc/config/mwan3" ]; then
@@ -2144,10 +2466,11 @@ handle_ezsetup() {
 						upload="$(ez_get "sqm_${iface}_upload" '')"; download="$(ez_get "sqm_${iface}_download" '')"
 						if [ -n "$upload" ] || [ -n "$download" ]; then
 							sqm_netdev="$(ez_resolve_wan_netdev "$iface")"
-							ensure_sqm_section "$section" "$sqm_netdev"
-							uci -q set "sqm.$section.enabled=1"
+							uci -q get "sqm.$section" >/dev/null 2>&1 || uci -q set "sqm.$section=queue"
 							[ -n "$upload" ] && uci -q set "sqm.$section.upload=$upload"
 							[ -n "$download" ] && uci -q set "sqm.$section.download=$download"
+							ensure_sqm_section "$section" "$sqm_netdev"
+							uci -q set "sqm.$section.enabled=1"
 							ark_wan_plan_sync_from_sqm "$section" "${download:-0}" "${upload:-0}" "exact"
 						fi
 					done
@@ -2194,6 +2517,10 @@ handle_ezsetup() {
 		ez_set state applied
 		uci -q delete equipe_dashboard.setup.wan1_password 2>/dev/null || true
 		uci -q delete equipe_dashboard.setup.wan2_password 2>/dev/null || true
+		uci -q delete equipe_dashboard.setup.main_key 2>/dev/null || true
+		uci -q delete equipe_dashboard.setup.main_key_2g 2>/dev/null || true
+		uci -q delete equipe_dashboard.setup.main_key_5g 2>/dev/null || true
+		uci -q delete equipe_dashboard.setup.guest_key 2>/dev/null || true
 		uci commit equipe_dashboard
 		chmod 600 "${ARK_ROOT:-}/etc/config/network" "${ARK_ROOT:-}/etc/config/equipe_dashboard" 2>/dev/null || true
 		ez_json
@@ -2202,7 +2529,13 @@ handle_ezsetup() {
 		mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
 		status="${ARK_ROOT:-}/tmp/ark-ezsetup-modules.status"; log="${ARK_ROOT:-}/tmp/ark-ezsetup-modules.log"
 		stage_file="${ARK_ROOT:-}/tmp/ark-ezsetup-modules.stage"
-		[ "$(cat "$status" 2>/dev/null)" != running ] || { echo running; exit 0; }
+		ez_pid_file="${ARK_ROOT:-}/tmp/ark-ezsetup-modules.pid"
+		if [ "$(cat "$status" 2>/dev/null)" = running ] && [ -f "$ez_pid_file" ]; then
+			_ez_bg_pid="$(cat "$ez_pid_file" 2>/dev/null || true)"
+			if [ -n "$_ez_bg_pid" ] && kill -0 "$_ez_bg_pid" 2>/dev/null; then
+				echo running; exit 0
+			fi
+		fi
 		modules="$(ez_get install_modules '')"
 		if [ -z "$modules" ]; then
 			echo done >"$status"
@@ -2230,6 +2563,10 @@ handle_ezsetup() {
 					feature_active speedtest || prepare_speedtest || ok=0
 					continue
 				fi
+				if [ "$key" = irqbalance ] && ark_has_native_hw_queues; then
+					echo "Skipping irqbalance: hardware handles queues natively in silicon."
+					continue
+				fi
 				installed "$package" && continue
 				if command -v apk >/dev/null 2>&1; then apk add "$package" || ok=0
 				else opkg install "$package" || ok=0
@@ -2239,6 +2576,7 @@ handle_ezsetup() {
 					/etc/init.d/mwan3 disable >/dev/null 2>&1 || true
 				fi
 			done
+			rm -f "$ez_pid_file" 2>/dev/null || true
 			if [ "$ok" = 1 ]; then
 				echo done >"$status"
 				printf '{"stage":"done","step":%d,"total":%d,"percent":100,"message":"Módulos do Ark - Setup instalados com sucesso!","package":""}\n' "$total_steps" "$total_steps" > "$stage_file"
@@ -2247,6 +2585,7 @@ handle_ezsetup() {
 				printf '{"stage":"error","step":%d,"total":%d,"percent":%d,"message":"Ocorreu uma falha ao instalar módulos. Verifique o log.","package":""}\n' "$curr_step" "$total_steps" "$pct" > "$stage_file"
 			fi
 		) >"$log" 2>&1 &
+		echo $! > "$ez_pid_file"
 		echo started
 		;;
 	ez-setup-install-status)
@@ -2260,7 +2599,7 @@ handle_ezsetup() {
 		;;
 	features)
 		cache="${ARK_ROOT}/tmp/ark-features.cache"
-		if [ -s "$cache" ] && [ "$2" != "force" ] && [ -z "${ARK_MUTATION_LOCK_HELD:-}" ]; then
+		if [ -s "$cache" ] && [ "$2" != "force" ] && [ -z "${ARK_MUTATION_LOCK_HELD:-}" ] && [ -z "${HTTP_ACCEPT_LANGUAGE:-}" ]; then
 			now="$(date +%s)"
 			mtime="$(date -r "$cache" +%s 2>/dev/null || echo 0)"
 			if [ $((now - mtime)) -lt 20 ] 2>/dev/null; then
@@ -2415,7 +2754,8 @@ handle_ezsetup() {
 		upnp_installable=true; upnp_reason=""
 		adblock_installable=true; adblock_reason=""
 		nlbwmon_installable=true; nlbwmon_reason=""
-		if ark_is_satellite_or_ap; then
+		wireguard_installable=true; wireguard_reason=""
+		if ark_is_satellite_or_ap || ark_is_hub_mode; then
 			sqm_installable=false
 			sqm_reason="Exclusivo do Roteador Mestre. O enfileiramento CAKE deve rodar onde a internet entra fisicamente."
 			mwan3_installable=false
@@ -2428,18 +2768,19 @@ handle_ezsetup() {
 			adblock_reason="Exclusivo do Roteador Mestre (onde roda o servidor DNS local). No modo Ponto de Acesso, os clientes consultam diretamente o DNS do Mestre."
 			nlbwmon_installable=false
 			nlbwmon_reason="Desnecessário em modo Ponto de Acesso: o ARK Router já mede o tráfego individual de cada cliente Wi-Fi diretamente pelo chip de rádio."
+			wireguard_installable=false
+			wireguard_reason="Exclusivo do Roteador Mestre (Gateway). Túneis VPN WireGuard exigem roteamento L3/NAT."
 		fi
 
-		root_avail_kb="$(df -k /overlay 2>/dev/null | awk 'NR==2 {print $4}')"
-		[ -n "$root_avail_kb" ] || root_avail_kb="$(df -k / 2>/dev/null | awk 'NR==2 {print $4}')"
+		root_avail_kb="$(df -Pk /overlay 2>/dev/null | awk 'NR==2 {print $4}')"
+		[ -n "$root_avail_kb" ] || root_avail_kb="$(df -Pk / 2>/dev/null | awk 'NR==2 {print $4}')"
 		[ -n "$root_avail_kb" ] || root_avail_kb=0
 		zerotier_installable=true; zerotier_reason=""
-		wireguard_installable=true; wireguard_reason=""
 		if [ "$root_avail_kb" -lt 6000 ] 2>/dev/null; then
 			zerotier_installable=false
 			zerotier_reason="Espaço insuficiente na Flash: ZeroTier exige ~8 MB livres (disponível: $((root_avail_kb / 1024)) MB). Recomendado utilizar WireGuard nativo do kernel."
 		fi
-		if [ "$root_avail_kb" -lt 800 ] 2>/dev/null; then
+		if [ "$wireguard_installable" = "true" ] && [ "$root_avail_kb" -lt 800 ] 2>/dev/null; then
 			wireguard_installable=false
 			wireguard_reason="Espaço insuficiente na Flash para pacotes VPN (disponível: $((root_avail_kb / 1024)) MB)."
 		fi
@@ -2475,7 +2816,7 @@ handle_ezsetup() {
 			23.*|24.*|25.*|26.*|27.*|28.*|29.*|3[0-9].*|SNAPSHOT*|snapshot*) bridger_owrt_ok=1 ;;
 		esac
 		bridger_wed_hw=0
-		for _bmod in mt7915e mt7996e mt7921e; do
+		for _bmod in mt7915e mt7996e; do
 			[ -e "${ARK_ROOT:-}/sys/module/${_bmod}/parameters/wed_enable" ] && bridger_wed_hw=1
 		done
 		detect_hardware_silicon_profile
@@ -2494,7 +2835,21 @@ handle_ezsetup() {
 
 		dev_mode_bool=false; [ "$(uci -q get equipe_dashboard.main.dev_mode 2>/dev/null || printf 0)" = 1 ] && dev_mode_bool=true
 		show_uninst_bool=false; [ "$(uci -q get equipe_dashboard.main.show_uninstalled_menus 2>/dev/null || printf 0)" = 1 ] && show_uninst_bool=true
-		printf '{"language":"%s","title":"%s","operation_profile":"%s","network_mode":"%s","package_manager":"%s","current_theme":"%s","available_themes":[%s],"theme_customized":%s,"user_theme":"%s","ping_target":"%s","ping_custom_ip":"%s","dev_mode":%s,"show_uninstalled_menus":%s,"appearance":{"mode":"%s","primary":"%s","secondary":"%s"},"features":{' "$(ark_language)" "$(json_escape "$title")" "$(json_escape "$operation_profile")" "$network_mode" "$manager" "$(json_escape "$current_theme")" "$avail_themes" "$(bool $((theme_customized == 1)))" "$(json_escape "$user_theme")" "$(json_escape "$ping_target")" "$(json_escape "$ping_custom_ip")" "$dev_mode_bool" "$show_uninst_bool" "$appearance" "$primary" "$secondary"
+		_feat_actual_prof="$(ark_actual_profile)"
+		_feat_rec_prof="$(ark_installed_profile)"
+		_feat_raw_lang="$(uci -q get equipe_dashboard.main.language 2>/dev/null || true)"
+		_feat_raw_luci="$(uci -q get luci.main.lang 2>/dev/null || true)"
+		_feat_lang_mode="auto"
+		_feat_lang_explicit=false
+		case "$_feat_raw_luci" in
+			en*|es*|pt*) _feat_lang_mode="explicit"; _feat_lang_explicit=true ;;
+			*)
+				case "$_feat_raw_lang" in
+					en|es|pt-br|pt_br|pt*) _feat_lang_mode="explicit"; _feat_lang_explicit=true ;;
+				esac
+				;;
+		esac
+		printf '{"language":"%s","language_mode":"%s","language_explicit":%s,"title":"%s","operation_profile":"%s","actual_profile":"%s","profile":"%s","network_mode":"%s","package_manager":"%s","current_theme":"%s","available_themes":[%s],"theme_customized":%s,"user_theme":"%s","ping_target":"%s","ping_custom_ip":"%s","dev_mode":%s,"show_uninstalled_menus":%s,"appearance":{"mode":"%s","primary":"%s","secondary":"%s"},"features":{' "$(ark_language)" "$_feat_lang_mode" "$_feat_lang_explicit" "$(json_escape "$title")" "$(json_escape "$operation_profile")" "$(json_escape "$_feat_actual_prof")" "$(json_escape "$_feat_rec_prof")" "$network_mode" "$manager" "$(json_escape "$current_theme")" "$avail_themes" "$(bool $((theme_customized == 1)))" "$(json_escape "$user_theme")" "$(json_escape "$ping_target")" "$(json_escape "$ping_custom_ip")" "$dev_mode_bool" "$show_uninst_bool" "$appearance" "$primary" "$secondary"
 		feature_json sqm luci-app-sqm "$sqm_installable" "$sqm_reason"; printf ','
 		feature_json mwan3 luci-app-mwan3 "$mwan3_installable" "$mwan3_reason"; printf ','
 		feature_json nlbwmon luci-app-nlbwmon "$nlbwmon_installable" "$nlbwmon_reason"; printf ','
@@ -2521,12 +2876,14 @@ handle_ezsetup() {
 		printf ','; feature_json wol etherwake "$wol_installable" "$wol_reason"
 		cli="$(speedify_cli_path)"
 		bypass='{}'; speedify_runtime_running && [ -n "$cli" ] && bypass="$("$cli" -s show streamingbypass 2>/dev/null || printf '{}')"
+		command -v speedify_sanitize_json_object >/dev/null 2>&1 && bypass="$(speedify_sanitize_json_object "$bypass")"
 		printf ',"speedify_bypass":%s' "$bypass"
 		starlink_public=false; [ "$(uci -q get equipe_dashboard.starlink.public_view || printf 0)" = 1 ] && starlink_public=true
 		starlink_always_show=false; [ "$(uci -q get starlink_telemetry.global.always_show || printf 0)" = 1 ] && starlink_always_show=true
 		sl_tel_enabled=false; [ "$(uci -q get starlink_telemetry.global.enabled || printf 0)" = 1 ] && sl_tel_enabled=true
 		sl_sample_mode="$(uci -q get starlink_telemetry.global.sample_mode || printf 'auto')"
 		sl_max_h="$(uci -q get starlink_telemetry.global.max_history_hours || printf 25)"
+		case "$sl_max_h" in ''|*[!0-9]*) sl_max_h=25 ;; esac
 		sl_purge_boot=true; [ "$(uci -q get starlink_telemetry.global.purge_boot_email || printf 1)" = 0 ] && sl_purge_boot=false
 		sl_mail_enabled=false; [ "$(uci -q get starlink_telemetry.email.enabled || printf 0)" = 1 ] && sl_mail_enabled=true
 		sl_provider="$(uci -q get starlink_telemetry.email.provider || printf 'resend')"
@@ -2540,6 +2897,7 @@ handle_ezsetup() {
 		sl_smtp_user="$(uci -q get starlink_telemetry.email.smtp_user || true)"
 		sl_smtp_pass_set=false; [ -n "$(uci -q get starlink_telemetry.email.smtp_pass || true)" ] && sl_smtp_pass_set=true
 		sl_interval="$(uci -q get starlink_telemetry.email.email_interval || printf 24)"
+		case "$sl_interval" in ''|*[!0-9]*) sl_interval=24 ;; esac
 		printf ',"starlink_public":{"enabled":%s,"url":"/starlink/","read_only":true,"active_wan":"%s"}' "$starlink_public" "$(starlink_active_wan_get)"
 		printf ',"starlink_always_show":%s,"starlink_telemetry":{"enabled":%s,"sample_mode":"%s","max_history_hours":%s,"purge_boot_email":%s,"email_enabled":%s,"provider":"%s","resend_api_key_configured":%s,"email_to":"%s","email_from":"%s","attach_csv":%s,"smtp_server":"%s","smtp_port":"%s","smtp_tls":%s,"smtp_user":"%s","smtp_pass_configured":%s,"email_interval":%s}' \
 			"$starlink_always_show" "$sl_tel_enabled" "$(json_escape "$sl_sample_mode")" "$sl_max_h" "$sl_purge_boot" "$sl_mail_enabled" "$(json_escape "$sl_provider")" "$sl_key_set" "$(json_escape "$sl_to")" "$(json_escape "$sl_from")" "$sl_attach" \
@@ -2548,15 +2906,20 @@ handle_ezsetup() {
 		update_repo="$(ark_update_repo)"
 		wifi_wed_supported=false
 		wifi_wed_enabled=false
-		for mod in mt7915e mt7996e mt7921e; do
+		for mod in mt7915e mt7996e; do
 			if [ -e "/sys/module/$mod/parameters/wed_enable" ]; then
 				wifi_wed_supported=true
 				[ "$(cat "/sys/module/$mod/parameters/wed_enable" 2>/dev/null)" = "Y" ] && wifi_wed_enabled=true
 			fi
 		done
 		wifi_maxpower_enabled=false
-		cur_country="$(uci -q get wireless.radio0.country || uci -q get wireless.radio1.country || echo 'BR')"
-		[ "$cur_country" = "PA" ] && wifi_maxpower_enabled=true
+		_mp_uci="$(uci -q get equipe_dashboard.wifi.maxpower_enabled 2>/dev/null || true)"
+		if [ "$_mp_uci" = "1" ]; then
+			wifi_maxpower_enabled=true
+		elif [ -z "$_mp_uci" ]; then
+			cur_country="$(uci -q get wireless.radio0.country 2>/dev/null || uci -q get wireless.radio1.country 2>/dev/null || echo '00')"
+			[ "$cur_country" = "PA" ] && wifi_maxpower_enabled=true
+		fi
 		asu_check=false
 		[ "$(uci -q get attendedsysupgrade.client.login_check_for_upgrades || echo 0)" = "1" ] && asu_check=true
 		detect_hardware_silicon_profile
@@ -2569,7 +2932,9 @@ handle_ezsetup() {
 			"$https_available" "$(bool "$https_redirect")" "$ca_available" "$ca_fingerprint" "$(json_escape "$current_version")" "$(json_escape "$update_repo")" "$(json_escape "$manager")" "$asu_check"
 		}
 		features_out="$(features_payload)"
-		( umask 077; _fc_tmp="$(mktemp "${cache}.XXXXXX" 2>/dev/null || printf '%s' "${cache}.$$.tmp")"; printf '%s\n' "$features_out" > "$_fc_tmp" 2>/dev/null && chmod 600 "$_fc_tmp" 2>/dev/null && mv -f "$_fc_tmp" "$cache" 2>/dev/null || rm -f "$_fc_tmp" 2>/dev/null ) || true
+		if [ -z "${HTTP_ACCEPT_LANGUAGE:-}" ]; then
+			( umask 077; _fc_tmp="$(mktemp "${cache}.XXXXXX" 2>/dev/null || printf '%s' "${cache}.$$.tmp")"; printf '%s\n' "$features_out" > "$_fc_tmp" 2>/dev/null && chmod 600 "$_fc_tmp" 2>/dev/null && mv -f "$_fc_tmp" "$cache" 2>/dev/null || rm -f "$_fc_tmp" 2>/dev/null ) || true
+		fi
 		printf '%s\n' "$features_out"
 		;;
 	self-update-check)
@@ -2608,36 +2973,65 @@ handle_ezsetup() {
 		mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
 		status="${ARK_ROOT:-}/tmp/ark-router-self-update.status"
 		log="${ARK_ROOT:-}/tmp/ark-router-self-update.log"
-		grep -qE '("state":"running"|^running)' "$status" 2>/dev/null && { echo running; exit 0; }
+		upd_pid_file="${ARK_ROOT:-}/tmp/ark-router-self-update.pid"
+		if grep -qE '("state":"running"|^running)' "$status" 2>/dev/null; then
+			_upd_pid="$(cat "$upd_pid_file" 2>/dev/null || true)"
+			if [ -n "$_upd_pid" ] && kill -0 "$_upd_pid" 2>/dev/null; then
+				echo running; exit 0
+			fi
+			rm -f "$upd_pid_file" 2>/dev/null || true
+		fi
 		force=0
-		case "$2" in --force|force|1) force=1 ;; esac
+		allow_downgrade=0
+		case "$2" in
+			--force-downgrade|force-downgrade) force=1; allow_downgrade=1 ;;
+			--force|force|1) force=1 ;;
+		esac
+		[ "${ARK_ALLOW_DOWNGRADE:-0}" = "1" ] && allow_downgrade=1
 		rm -f "${ARK_ROOT:-}/tmp/ark-router-update-check.json"
 		info="$(ark_update_json)"
+		current="$(printf '%s' "$info" | jsonfilter -e '@.current' 2>/dev/null || true)"
+		[ -n "$current" ] || current="$(ark_current_version)"
 		available="$(printf '%s' "$info" | jsonfilter -e '@.available' 2>/dev/null)"
 		url="$(printf '%s' "$info" | jsonfilter -e '@.url' 2>/dev/null)"
 		asset="$(printf '%s' "$info" | jsonfilter -e '@.asset' 2>/dev/null)"
 		manager="$(printf '%s' "$info" | jsonfilter -e '@.manager' 2>/dev/null)"
 		latest="$(printf '%s' "$info" | jsonfilter -e '@.latest' 2>/dev/null)"
 		repo="$(printf '%s' "$info" | jsonfilter -e '@.repo' 2>/dev/null)"
+		info_error="$(printf '%s' "$info" | jsonfilter -e '@.error' 2>/dev/null || true)"
 		space_ok="$(printf '%s' "$info" | jsonfilter -e '@.space_ok' 2>/dev/null)"
 		overlay_kb="$(printf '%s' "$info" | jsonfilter -e '@.overlay_free_kb' 2>/dev/null)"
 		need_overlay_kb="$(printf '%s' "$info" | jsonfilter -e '@.need_overlay_kb' 2>/dev/null)"
 		[ -n "$repo" ] || repo="$(ark_update_repo)"
-		if [ "$force" = 0 ] && [ "$available" != true ]; then
-			echo 'Nenhuma atualizacao mais nova disponivel' >&2
+		clean_cur="$(normalize_version "$current")"
+		clean_latest_pre="$(normalize_version "$latest")"
+		if [ "$allow_downgrade" -ne 1 ] && [ -n "$clean_cur" ] && [ -n "$clean_latest_pre" ] && version_gt "$clean_cur" "$clean_latest_pre"; then
+			echo "Downgrade blocked: installed version ($current) is newer than release ($latest)." >&2
+			exit 4
+		fi
+		avail_ok=0
+		case "$available" in
+			true|True|1) avail_ok=1 ;;
+		esac
+		if [ "$force" = 0 ] && [ "$avail_ok" -ne 1 ]; then
+			echo "${info_error:-No newer update available}" >&2
 			exit 3
 		fi
-		if [ "$space_ok" = false ]; then
-			echo "Espaco insuficiente na Flash (/overlay): apenas ${overlay_kb} KB livres. O ponto de corte minimo e de ${need_overlay_kb} KB para garantir a integridade do sistema." >&2
-			exit 5
-		fi
-		[ -n "$url" ] && [ -n "$asset" ] || { echo 'Arquivo de atualizacao indisponivel' >&2; exit 3; }
+		case "$space_ok" in
+			false|False|0)
+				echo "Insufficient /overlay flash space: only ${overlay_kb} KB free (minimum ${need_overlay_kb} KB required)." >&2
+				exit 5
+				;;
+		esac
+		[ -n "$url" ] && [ -n "$asset" ] || { echo 'Update package asset unavailable' >&2; exit 3; }
 		echo '{"state":"running","percent":10,"message":"Iniciando processo de atualização..."}' >"$status"
 		(
-			trap '[ $? -ne 0 ] && echo "{\"state\":\"error\",\"percent\":0,\"message\":\"Falha na atualização.\"}" >"$status"' EXIT
+			trap 'rc=$?; rm -f "$upd_pid_file" 2>/dev/null || true; [ $rc -ne 0 ] && echo "{\"state\":\"error\",\"percent\":0,\"message\":\"Update failed.\"}" >"$status"' EXIT
 			set -e
 			tmp="${ARK_ROOT:-}/tmp/ark-router-self-update"
 			rm -rf "$tmp"; mkdir -p "$tmp"
+			ARK_HTTP_ERR_FILE="$tmp/http-last-err.txt"
+			export ARK_HTTP_ERR_FILE
 			echo '{"state":"running","percent":20,"message":"1/4 Criando backup de segurança do sistema..."}' >"$status"
 			backup="${ARK_ROOT:-}/tmp/ark-router-before-self-update-$(date +%Y%m%d-%H%M%S).tar.gz"
 			if command -v sysupgrade >/dev/null 2>&1; then ( umask 077 && sysupgrade -b "$backup" 2>/dev/null || true ); chmod 600 "$backup" 2>/dev/null || true; fi
@@ -2648,13 +3042,14 @@ handle_ezsetup() {
 			clean_latest="$(normalize_version "$latest")"
 			release_meta="$tmp/release.json"
 			download_ok=0
+			used_latest_fallback=0
 			if [ -n "$clean_latest" ]; then
 				echo "Downloading from GitHub Release v$clean_latest..."
 				if ark_github_download_release_asset "$repo" "$clean_latest" "$asset" "$tmp/$asset" 35 "$release_meta"; then
 					download_ok=1
 				fi
 			fi
-			if [ "$download_ok" -eq 0 ] && [ -n "$url" ] && [ "$url" != "https://github.com/$repo/releases/download/v$clean_latest/$asset" ]; then
+			if [ "$download_ok" -eq 0 ] && [ -n "$url" ] && [ "$url" != "https://github.com/$repo/releases/download/v$clean_latest/$asset" ] && [ "$url" != "https://github.com/$repo/releases/latest/download/$asset" ]; then
 				echo "Downloading primary URL: $url"
 				if ark_http_download_strict "$url" "$tmp/$asset" 35; then
 					download_ok=1
@@ -2662,47 +3057,71 @@ handle_ezsetup() {
 			fi
 			if [ "$download_ok" -eq 0 ]; then
 				echo "Fallback downloading from releases/latest..."
-				if ark_github_download_release_asset "$repo" "" "$asset" "$tmp/$asset" 35 "$tmp/release-latest.json"; then
+				release_latest_meta="$tmp/release-latest.json"
+				if ark_github_download_release_asset "$repo" "" "$asset" "$tmp/$asset" 35 "$release_latest_meta"; then
 					download_ok=1
+					used_latest_fallback=1
+					if [ ! -s "$release_latest_meta" ]; then
+						ark_github_fetch_release_meta "$repo" "" "$release_latest_meta" || true
+					fi
+					actual_tag=""
+					if [ -s "$release_latest_meta" ]; then
+						actual_tag="$(_ark_json_extract_tag "$(cat "$release_latest_meta" 2>/dev/null || true)")"
+						actual_tag="$(normalize_version "$actual_tag")"
+					fi
+					if [ -n "$actual_tag" ]; then
+						echo "Resolved releases/latest tag: v$actual_tag"
+						clean_latest="$actual_tag"
+						latest="$actual_tag"
+						safe_latest_json="$(json_escape "$actual_tag")"
+						release_meta="$release_latest_meta"
+					else
+						clean_latest=""
+					fi
 				fi
 			fi
 			if [ "$download_ok" -eq 0 ] || [ ! -s "$tmp/$asset" ]; then
-				echo "Erro fatal: Nao foi possivel baixar o arquivo $asset com verificacao TLS valida." >&2
+				dl_err="$(cat "$ARK_HTTP_ERR_FILE" 2>/dev/null | head -n 1 || true)"
+				echo "Fatal error: Failed to download $asset with valid TLS verification (${dl_err:-network/TLS error})." >&2
 				exit 3
+			fi
+			if [ "$allow_downgrade" -ne 1 ] && [ -n "$clean_cur" ] && [ -n "$clean_latest" ] && version_gt "$clean_cur" "$clean_latest"; then
+				echo "BLOQUEIO DE SEGURANCA: downgrade blocked (installed=$current downloaded=v$clean_latest)." >&2
+				rm -f "$tmp/$asset"
+				exit 4
 			fi
 			if [ "${ARK_ALLOW_UNVERIFIED_SHA256:-0}" != "1" ]; then
 				if [ -z "$clean_latest" ] || ! command -v sha256sum >/dev/null 2>&1; then
-					echo "BLOQUEIO DE SEGURANCA: versao alvo indefinida ou sha256sum ausente para validar $asset." >&2
+					echo "BLOQUEIO DE SEGURANCA: missing resolved release tag or sha256sum for $asset (used_latest_fallback=$used_latest_fallback)." >&2
 					rm -f "$tmp/$asset"
 					exit 6
 				fi
 				if ! ark_github_download_release_asset "$repo" "$clean_latest" "sha256sums-v$clean_latest.txt" "$tmp/sha256sums.txt" 15 "$release_meta"; then
-					echo "BLOQUEIO DE SEGURANCA: falha ao baixar sha256sums-v$clean_latest.txt com TLS valido." >&2
+					echo "BLOQUEIO DE SEGURANCA: failed to download sha256sums-v$clean_latest.txt with strict TLS." >&2
 					rm -f "$tmp/$asset"
 					exit 6
 				fi
 				exp_sha="$(awk -v f="$asset" '$2 == f || $2 == ("*" f) {print $1; exit}' "$tmp/sha256sums.txt" 2>/dev/null || true)"
 				if [ -z "$exp_sha" ]; then
-					echo "BLOQUEIO DE SEGURANCA: asset $asset ausente em sha256sums-v$clean_latest.txt." >&2
+					echo "BLOQUEIO DE SEGURANCA: asset $asset missing in sha256sums-v$clean_latest.txt." >&2
 					rm -f "$tmp/$asset"
 					exit 6
 				fi
 				got_sha="$(sha256sum "$tmp/$asset" 2>/dev/null | awk '{print $1}')"
 				if [ "$got_sha" != "$exp_sha" ]; then
-					echo "BLOQUEIO DE SEGURANCA: SHA-256 divergente para $asset (esperado=$exp_sha obtido=$got_sha)." >&2
+					echo "BLOQUEIO DE SEGURANCA: SHA-256 mismatch for $asset (expected=$exp_sha got=$got_sha)." >&2
 					rm -f "$tmp/$asset"
 					exit 6
 				fi
-				echo "SHA-256 verificado com sucesso: $got_sha"
+				echo "SHA-256 verified successfully: $got_sha"
 			fi
 			echo '{"state":"running","percent":75,"message":"3/4 Instalando nova versão '"$safe_latest_json"'..."}' >"$status"
 			ark_install_package_file "$tmp/$asset" "$manager" "$asset"
 			installed_after="$(ark_current_version)"
 			echo "Installed version after update: $installed_after"
 			clean_installed="$(normalize_version "$installed_after")"
-			if [ "$force" = 0 ] && [ -n "$clean_latest" ] && version_gt "$clean_latest" "$clean_installed"; then
-				echo "Atualizacao baixada, mas a versao instalada continua antiga ($installed_after < $latest)." >&2
-				echo "Isso normalmente indica asset de release antigo/incompleto ou pacote rejeitado pelo gerenciador." >&2
+			if [ "$allow_downgrade" -ne 1 ] && [ -n "$clean_latest" ] && version_gt "$clean_latest" "$clean_installed"; then
+				echo "Update downloaded, but installed version remains older ($installed_after < $latest). Release asset may be outdated or rejected by package manager." >&2
 				exit 4
 			fi
 			echo '{"state":"running","percent":90,"message":"4/4 Limpando caches e recarregando serviços web..."}' >"$status"
@@ -2716,16 +3135,25 @@ handle_ezsetup() {
 			rm -f "${ARK_ROOT:-}/tmp/luci-indexcache" "${ARK_ROOT:-}/tmp"/ark-*.cache "${ARK_ROOT:-}/tmp"/ark-*-cache.json "${ARK_ROOT:-}/tmp"/ark-*-cache.ts 2>/dev/null || true
 			rm -rf "${ARK_ROOT:-}/tmp/luci-modulecache/"* 2>/dev/null || true
 			[ -z "${ARK_ROOT:-}" ] && [ -x /usr/sbin/ark-doctor ] && (/usr/sbin/ark-doctor --auto >/dev/null 2>&1 &) || true
-			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 			echo '{"state":"done","percent":100,"message":"Atualização concluída com sucesso! Versão '"$safe_latest_json"' ativa."}' >"$status"
+			rm -f "$upd_pid_file" 2>/dev/null || true
+			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/rpcd ] && (sleep 1; /etc/init.d/rpcd reload >/dev/null 2>&1 || true) </dev/null >/dev/null 2>&1 &
 		) >"$log" 2>&1 &
+		echo $! > "$upd_pid_file"
 		echo started
 		;;
 	manual-update-start)
 		mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
 		status="${ARK_ROOT:-}/tmp/ark-router-self-update.status"
 		log="${ARK_ROOT:-}/tmp/ark-router-self-update.log"
-		grep -qE '("state":"running"|^running)' "$status" 2>/dev/null && { echo running; exit 0; }
+		upd_pid_file="${ARK_ROOT:-}/tmp/ark-router-self-update.pid"
+		if grep -qE '("state":"running"|^running)' "$status" 2>/dev/null; then
+			_upd_pid="$(cat "$upd_pid_file" 2>/dev/null || true)"
+			if [ -n "$_upd_pid" ] && kill -0 "$_upd_pid" 2>/dev/null; then
+				echo running; exit 0
+			fi
+			rm -f "$upd_pid_file" 2>/dev/null || true
+		fi
 		manager="$(ark_package_manager)"
 		pkg_file="${2:-}"
 		if [ -z "$pkg_file" ]; then
@@ -2741,7 +3169,7 @@ handle_ezsetup() {
 		[ -f "$pkg_file" ] && [ ! -L "$pkg_file" ] && [ -s "$pkg_file" ] || { echo "Arquivo de pacote invalido, symlink ou nao encontrado" >&2; exit 3; }
 		echo '{"state":"running","percent":10,"message":"Iniciando instalação manual offline..."}' >"$status"
 		(
-			trap '[ $? -ne 0 ] && echo "{\"state\":\"error\",\"percent\":0,\"message\":\"Falha na instalação manual do pacote.\"}" >"$status"' EXIT
+			trap 'rc=$?; rm -f "$upd_pid_file" 2>/dev/null || true; [ $rc -ne 0 ] && echo "{\"state\":\"error\",\"percent\":0,\"message\":\"Falha na instalação manual do pacote.\"}" >"$status"' EXIT
 			set -e
 			echo '{"state":"running","percent":25,"message":"1/4 Criando backup de segurança do sistema..."}' >"$status"
 			backup="${ARK_ROOT:-}/tmp/ark-router-before-self-update-$(date +%Y%m%d-%H%M%S).tar.gz"
@@ -2764,9 +3192,11 @@ handle_ezsetup() {
 			rm -f "${ARK_ROOT:-}/tmp/luci-indexcache" "${ARK_ROOT:-}/tmp"/ark-*.cache "${ARK_ROOT:-}/tmp"/ark-*-cache.json "${ARK_ROOT:-}/tmp"/ark-*-cache.ts 2>/dev/null || true
 			rm -rf "${ARK_ROOT:-}/tmp/luci-modulecache/"* 2>/dev/null || true
 			[ -z "${ARK_ROOT:-}" ] && [ -x /usr/sbin/ark-doctor ] && (/usr/sbin/ark-doctor --auto >/dev/null 2>&1 &) || true
-			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 			echo '{"state":"done","percent":100,"message":"Instalação concluída com sucesso! Versão '"$installed_after"' ativa."}' >"$status"
+			rm -f "$upd_pid_file" 2>/dev/null || true
+			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/rpcd ] && (sleep 1; /etc/init.d/rpcd reload >/dev/null 2>&1 || true) </dev/null >/dev/null 2>&1 &
 		) >"$log" 2>&1 &
+		echo $! > "$upd_pid_file"
 		echo started
 		;;
 	language)
@@ -2804,14 +3234,19 @@ handle_ezsetup() {
 			printf '{"operation_profile":"%s","has_backup":%s}\n' "$(ark_operation_profile)" "$(bool "$has_bk")"
 		elif [ "$target_mode" = restore ]; then
 			if [ -f "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" ]; then
+				_pr_has_net=0; _pr_has_wifi=0
+				tar -tzf "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" 2>/dev/null | grep -q 'etc/config/network' && _pr_has_net=1
+				tar -tzf "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" 2>/dev/null | grep -q 'etc/config/wireless' && _pr_has_wifi=1
 				tar -xzf "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" -C "${ARK_ROOT:-/}"
+				[ -z "${ARK_ROOT:-}" ] && [ "$_pr_has_net" = "1" ] && /etc/init.d/network reload >/dev/null 2>&1 || true
+				[ -z "${ARK_ROOT:-}" ] && [ "$_pr_has_wifi" = "1" ] && (sleep 2; wifi reload) </dev/null >/dev/null 2>&1 &
 				[ -z "${ARK_ROOT:-}" ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
 				[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart >/dev/null 2>&1 || true
 				command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload
 				command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq
-				[ -z "${ARK_ROOT:-}" ] && /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 				rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
 				printf '{"status":"restored","operation_profile":"%s"}\n' "$(ark_operation_profile)"
+				[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/rpcd ] && (sleep 1; /etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true) </dev/null >/dev/null 2>&1 &
 			else
 				echo 'Nenhum backup anterior encontrado' >&2; exit 3
 			fi
@@ -2888,6 +3323,23 @@ handle_ezsetup() {
 		;;
 	feature-install)
 		key="$2"; package="$(feature_package "$key")" || { echo 'Recurso invalido' >&2; exit 2; }
+		if [ "$key" = "irqbalance" ] && ark_has_native_hw_queues; then
+			echo 'IRQ Balance is unnecessary and contraindicated on this hardware: interrupts and DMA rings are distributed natively in silicon.' >&2
+			exit 4
+		fi
+		# STG-03: validar espaco Flash real antes de iniciar instalacao de ksmbd/wol
+		if [ -z "${ARK_ROOT:-}" ] && { [ "$key" = "ksmbd" ] || [ "$key" = "wol" ]; }; then
+			_fi_avail="$(df -Pk /overlay 2>/dev/null | awk 'NR==2 {print $4}')"
+			[ -n "$_fi_avail" ] || _fi_avail="$(df -Pk / 2>/dev/null | awk 'NR==2 {print $4}')"
+			case "$_fi_avail" in ''|*[!0-9]*) _fi_avail=0 ;; esac
+			if [ "$key" = "ksmbd" ] && [ "$_fi_avail" -lt 1200 ] 2>/dev/null; then
+				echo "Espaco insuficiente na Flash para ksmbd (disponivel: $_fi_avail KB, minimo: 1200 KB)" >&2
+				exit 3
+			elif [ "$key" = "wol" ] && [ "$_fi_avail" -lt 200 ] 2>/dev/null; then
+				echo "Espaco insuficiente na Flash para Wake-on-LAN (disponivel: $_fi_avail KB, minimo: 200 KB)" >&2
+				exit 3
+			fi
+		fi
 		uci -q set "equipe_dashboard.$key=feature" 2>/dev/null || true
 		uci -q set "equipe_dashboard.$key.user_removed=0" 2>/dev/null || true
 		uci -q set "equipe_dashboard.$key.user_disabled=0" 2>/dev/null || true
@@ -2925,6 +3377,11 @@ handle_ezsetup() {
 				echo done >"$status"; echo installed; exit 0
 			fi
 		elif [ "$key" = irqbalance ]; then
+			if ark_has_native_hw_queues; then
+				echo "Blocked: hardware distributes interrupts natively in silicon." >"$status"
+				echo "Blocked: hardware distributes interrupts natively in silicon." >&2
+				exit 4
+			fi
 			if installed "$package"; then
 				[ -x /etc/init.d/irqbalance ] && { /etc/init.d/irqbalance enable >/dev/null 2>&1 || true; /etc/init.d/irqbalance restart >/dev/null 2>&1 || true; }
 				echo done >"$status"; echo installed; exit 0
@@ -3002,10 +3459,12 @@ handle_ezsetup() {
 					ark_ensure_working_distfeeds 2>/dev/null || true
 					opkg update && (opkg install ksmbd-server ksmbd-utils block-mount kmod-fs-ksmbd kmod-usb-storage kmod-usb-storage-uas kmod-fs-ext4 kmod-fs-exfat kmod-fs-vfat e2fsprogs || opkg install ksmbd-server ksmbd-utils kmod-fs-ksmbd) || ok=0
 				fi
-				ksmbd_sync_shares 2>/dev/null || true
-				if [ -x /etc/init.d/ksmbd ]; then
-					/etc/init.d/ksmbd enable >/dev/null 2>&1 || true
-					/etc/init.d/ksmbd restart >/dev/null 2>&1 || true
+				if [ "$ok" = "1" ]; then
+					ksmbd_sync_shares 2>/dev/null || true
+					if [ -x /etc/init.d/ksmbd ]; then
+						/etc/init.d/ksmbd enable >/dev/null 2>&1 || true
+						/etc/init.d/ksmbd restart >/dev/null 2>&1 || true
+					fi
 				fi
 			elif [ "$key" = wol ]; then
 				if command -v apk >/dev/null 2>&1; then
@@ -3035,8 +3494,14 @@ handle_ezsetup() {
 				/etc/init.d/adblock enable >/dev/null 2>&1 || true
 				/etc/init.d/adblock restart >/dev/null 2>&1 || true
 			elif [ "$key" = irqbalance ] && [ -x /etc/init.d/irqbalance ]; then
-				/etc/init.d/irqbalance enable >/dev/null 2>&1 || true
-				/etc/init.d/irqbalance restart >/dev/null 2>&1 || true
+				if ark_has_native_hw_queues; then
+					/etc/init.d/irqbalance stop >/dev/null 2>&1 || true
+					/etc/init.d/irqbalance disable >/dev/null 2>&1 || true
+					ok=0
+				else
+					/etc/init.d/irqbalance enable >/dev/null 2>&1 || true
+					/etc/init.d/irqbalance restart >/dev/null 2>&1 || true
+				fi
 			elif [ "$key" = bridger ] && [ -x /etc/init.d/bridger ]; then
 				[ -f "${ARK_LIB_DIR}/hw-tune.sh" ] && . "${ARK_LIB_DIR}/hw-tune.sh" 2>/dev/null || true
 				command -v ark_hw_bridger_ensure_uplink >/dev/null 2>&1 && ark_hw_bridger_ensure_uplink 2>/dev/null || true
@@ -3062,7 +3527,7 @@ handle_ezsetup() {
 					rm -f "$pid_file"
 				fi
 			else
-				ps w 2>/dev/null | grep -E "apk|opkg|wget" | grep -vq grep || echo error >"$status"
+				ps w 2>/dev/null | grep -E "apk|opkg|wget|curl|uclient-fetch|tar" | grep -vq grep || echo error >"$status"
 			fi
 		fi
 		cat "$status" 2>/dev/null || echo idle
@@ -3164,7 +3629,7 @@ handle_ezsetup() {
 					rm -f "$pid_file"
 				fi
 			else
-				ps w 2>/dev/null | grep -E "apk|opkg|wget" | grep -vq grep || echo error >"$status"
+				ps w 2>/dev/null | grep -E "apk|opkg|wget|curl|uclient-fetch|tar" | grep -vq grep || echo error >"$status"
 			fi
 		fi
 		cat "$status" 2>/dev/null || echo idle

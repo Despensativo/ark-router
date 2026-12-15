@@ -73,6 +73,36 @@ class PackageQosDependencies(unittest.TestCase):
                                 'ARK_QOS_WITH_CTINFO=invalid'], capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0)
 
+    def test_makefile_ap_flavor_omits_qos_and_edge_router_deps(self):
+        repo = Path(__file__).resolve().parent.parent
+        expected_ap_deps = {
+            'luci-base', 'rpcd', 'iwinfo', 'luci-app-package-manager',
+            'luci-app-attendedsysupgrade', 'attendedsysupgrade-common',
+            'owut', 'luci-app-uhttpd', 'luci-i18n-uhttpd-pt-br',
+        }
+        forbidden_edge_deps = set(qos_dependencies('1')) | {
+            'mwan3', 'luci-app-mwan3', 'luci-app-sqm', 'miniupnpd-nftables',
+            'luci-app-upnp', 'nlbwmon', 'luci-app-nlbwmon', 'irqbalance',
+            'kmod-tun', 'kmod-sched-act-police', 'zerotier',
+            'kmod-jool-netfilter', 'jool-tools-netfilter',
+        }
+        with tempfile.TemporaryDirectory(prefix='ark_package_make_ap_') as directory:
+            root = Path(directory)
+            (root / 'rules.mk').touch()
+            (root / 'package.mk').touch()
+            probe = root / 'probe.mk'
+            probe.write_text('include ' + str(repo / 'Makefile').replace(' ', '\\ ') + '\n'
+                             '$(eval $(Package/luci-app-ark-router-ap))\n'
+                             'probe:\n\t@echo "$(DEPENDS)"\n')
+            for flag in ['0', '1']:
+                r = subprocess.run(['make', '-s', '-f', str(probe), 'probe',
+                                    'TOPDIR=' + directory, 'INCLUDE_DIR=' + directory,
+                                    'ARK_QOS_WITH_CTINFO=' + flag], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                deps = {x.lstrip('+') for x in r.stdout.strip().split()}
+                self.assertEqual(deps, expected_ap_deps)
+                self.assertFalse(deps & forbidden_edge_deps, f"AP flavor pulled edge-router deps: {deps & forbidden_edge_deps}")
+
 
 if __name__ == '__main__':
     unittest.main()

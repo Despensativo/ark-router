@@ -20,7 +20,7 @@ const doctorPerfMethods = {
 			finalButton.disabled = true;
 			finalButton.textContent = _t('Ativando ZRAM…');
 			return fs.exec('/usr/sbin/equipe-dashboard-control', ['zram-toggle', '1']).then(function(r) {
-				if (r.code) throw new Error(r.stderr || _t('Falha ao ativar ZRAM'));
+				if (!r || r.code !== 0) throw new Error((r && r.stderr && r.stderr.trim()) ? _t(r.stderr.trim()) : _t('Falha ao ativar ZRAM'));
 				ui.hideModal();
 				ui.addNotification(null, E('p', {}, [_t('Compressão de memória (ZRAM) ativada em modo forçado pelo usuário.')]));
 				window.setTimeout(function() { window.location.reload(); }, 900);
@@ -58,7 +58,7 @@ const doctorPerfMethods = {
 			confirmBtn.disabled = true;
 			confirmBtn.textContent = _t('Ativando ZRAM protegido…');
 			return fs.exec('/usr/sbin/equipe-dashboard-control', ['zram-toggle', '1']).then(function(r) {
-				if (r.code) throw new Error(r.stderr || _t('Falha ao ativar ZRAM'));
+				if (!r || r.code !== 0) throw new Error((r && r.stderr && r.stderr.trim()) ? _t(r.stderr.trim()) : _t('Falha ao ativar ZRAM'));
 				ui.hideModal();
 				ui.addNotification(null, E('p', {}, [_t('Compressão ZRAM ativada em modo protegido (swappiness=15, máx 32 MB).')]));
 				window.setTimeout(function() { window.location.reload(); }, 900);
@@ -276,7 +276,7 @@ const doctorPerfMethods = {
 					benchmarkResultsBox.style.display = 'block';
 					benchmarkResultsBox.textContent = _t('Medindo tempo real de resolução DNS (Cloudflare, Google, Quad9, ControlD, AdGuard e ISP)…');
 					return fs.exec('/usr/sbin/equipe-dashboard-control', ['dns-turbo-benchmark']).then(function(res) {
-						if (res.code) throw new Error(res.stderr || _t('Falha ao executar benchmark DNS'));
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao executar benchmark DNS'));
 						let data = {};
 						try { data = JSON.parse(res.stdout || '{}'); } catch(e) { data = {}; }
 						const list = Array.isArray(data.results) ? data.results : [];
@@ -300,7 +300,7 @@ const doctorPerfMethods = {
 							? _t('🏆 Top 2 aplicados (%s) — %s').replace('%s', rec.join(' + ')).replace('%s', summary)
 							: _t('Nenhum servidor respondeu ao teste DNS. %s').replace('%s', summary);
 					}).catch(function(e) {
-						benchmarkResultsBox.textContent = _t('Erro no benchmark DNS: %s').replace('%s', e.message);
+						benchmarkResultsBox.textContent = _t('Erro no benchmark DNS: %s').replace('%s', _t(e.message));
 					}).finally(function() {
 						btn.disabled = false;
 						btn.textContent = _t('🚀 Auto-Escolher Melhor DNS');
@@ -389,7 +389,12 @@ const doctorPerfMethods = {
 					? (status.doh_installed ? _t('Ativando Dual-DoH…') : _t('Instalando e ativando Dual-DoH…'))
 					: _t('Desativando Dual-DoH…');
 				return fs.exec('/usr/sbin/equipe-dashboard-control', ['dns-turbo-doh', enableVal]).then(function(r) {
-					if (r.code) throw new Error(r.stderr || _t('Falha ao alternar Dual-DoH'));
+					if (!r || r.code !== 0) throw new Error((r && r.stderr && r.stderr.trim()) ? _t(r.stderr.trim()) : _t('Falha ao alternar Dual-DoH'));
+					let resData = null;
+					try { resData = JSON.parse(r.stdout || '{}'); } catch(e) {}
+					if (enableVal === '1' && resData && resData.doh_active === false) {
+						throw new Error(_t('O serviço https-dns-proxy não ficou ativo nas portas 5053/5054. DoH mantido desativado para proteger a navegação.'));
+					}
 					ui.addNotification(null, E('p', {}, [
 						enableVal === '1'
 							? _t('🔒 Transporte Criptografado Dual-DoH (127.0.0.1:5053 & :5054) instalado e ativado com sucesso!')
@@ -398,11 +403,12 @@ const doctorPerfMethods = {
 					return self.openDnsTurboModal();
 				}).catch(function(e) {
 					btn.disabled = false;
-					btn.textContent = enableVal === '1' ? _t('🔒 Instalar e Ativar Dual-DoH') : _t('Desativar DoH');
+					btn.textContent = enableVal === '1' ? (status.doh_installed ? _t('🔒 Ativar Dual-DoH Agora') : _t('🔒 Instalar e Ativar Dual-DoH')) : _t('Desativar DoH');
 					ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 				});
 			};
 
+			const canToggleDoh = !hasDnsBlocker || /cloud/i.test(blockerName);
 			const dohBanner = status.doh_active ? E('div', {
 				class: 'alert-message success',
 				style: 'margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border-radius: 8px; line-height: 1.45;'
@@ -419,7 +425,7 @@ const doctorPerfMethods = {
 					style: 'flex: 0 0 auto; white-space: nowrap;',
 					click: function(ev) { return toggleDohAction('0', ev); }
 				}, [_t('Desativar DoH')])
-			]) : (!hasDnsBlocker ? E('div', {
+			]) : (canToggleDoh ? E('div', {
 				class: 'alert-message info',
 				style: 'margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 8px; line-height: 1.45;'
 			}, [
@@ -508,7 +514,7 @@ const doctorPerfMethods = {
 							const selectedCache = cacheSelect.value === 'custom' ? (parseInt(customCacheInput.value, 10) || 150) : (parseInt(cacheSelect.value, 10) || 10000);
 							const args = ['dns-turbo-save', alls, s1, s2, '', '', '0', String(selectedCache)];
 							return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
-								if (r.code) throw new Error(r.stderr || _t('Falha ao salvar DNS'));
+								if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao salvar DNS'));
 								ui.hideModal();
 								ui.addNotification(null, E('p', {}, [_t('Configurações de DNS Turbo salvas e aplicadas com sucesso!')]));
 								return self.fetchData().then(L.bind(self.update, self));
@@ -535,31 +541,39 @@ const doctorPerfMethods = {
 			let status = { conntrack_max: 131072, conntrack_count: 0, dns_forward_max: 2000, cachesize: 10000, dhcp_leasetime: '2h', mem_total_mb: 1024 };
 			try { status = JSON.parse(r.stdout || '{}'); } catch(e){}
 
-			const ctInput = E('input', { class: 'cbi-input-text', type: 'number', value: status.conntrack_max || 131072, min: 16384, max: 524288, step: 4096, style: 'width: 100%; box-sizing: border-box;' });
-			const fwdInput = E('input', { class: 'cbi-input-text', type: 'number', value: status.dns_forward_max || 2000, min: 150, max: 10000, step: 100, style: 'width: 100%; box-sizing: border-box;' });
-
 			const capMemMb = Number(status.mem_total_mb || 0);
+			const isLow128 = capMemMb > 0 && capMemMb <= 192;
+			const isMid256 = capMemMb > 192 && capMemMb <= 384;
+			const maxCtCap = isLow128 ? 32768 : (isMid256 ? 65536 : 262144);
+			const maxCacheCap = isLow128 ? 1500 : (isMid256 ? 5000 : 20000);
+			const defaultCt = isLow128 ? 16384 : (isMid256 ? 32768 : 131072);
+			const ramClassLabel = capMemMb >= 700 ? _t('CLASSE 1 GB') : (capMemMb >= 380 ? _t('CLASSE 512 MB') : (capMemMb > 192 ? _t('CLASSE 256 MB') : _t('CLASSE 128 MB')));
+
+			const ctInput = E('input', { class: 'cbi-input-text', type: 'number', value: Math.min(Number(status.conntrack_max || defaultCt), maxCtCap), min: 4096, max: maxCtCap, step: 4096, style: 'width: 100%; box-sizing: border-box;' });
+			const fwdInput = E('input', { class: 'cbi-input-text', type: 'number', value: status.dns_forward_max || (isLow128 ? 500 : 2000), min: 150, max: 10000, step: 100, style: 'width: 100%; box-sizing: border-box;' });
+
 			let capRecCache = 10000;
-			if (capMemMb > 0 && capMemMb < 200) capRecCache = 1000;
-			else if (capMemMb >= 200 && capMemMb < 400) capRecCache = 2500;
-			else if (capMemMb >= 400 && capMemMb < 700) capRecCache = 5000;
+			if (isLow128) capRecCache = 1000;
+			else if (isMid256) capRecCache = 2500;
+			else if (capMemMb >= 385 && capMemMb < 700) capRecCache = 5000;
 			else capRecCache = 10000;
 
-			const capCurCache = Number(status.cachesize || 10000);
-			const capPresets = [10000, 5000, 2500, 1000, 150];
+			const capCurCache = Math.min(Number(status.cachesize || capRecCache), maxCacheCap);
+			const capPresets = [10000, 5000, 2500, 1000, 150].filter(function(v) { return v <= maxCacheCap; });
 			const capIsKnown = capPresets.indexOf(capCurCache) !== -1;
+
+			const capCacheOptions = [];
+			if (maxCacheCap >= 10000) capCacheOptions.push(E('option', { value: '10000' }, [_t('🚀 10.000 domínios (~1,5 MB RAM)') + (capRecCache === 10000 ? ' ' + _t('⭐ (Recomendado)') : '')]));
+			if (maxCacheCap >= 5000) capCacheOptions.push(E('option', { value: '5000' }, [_t('⚡ 5.000 domínios (~800 KB RAM)') + (capRecCache === 5000 ? ' ' + _t('⭐ (Recomendado)') : '')]));
+			if (maxCacheCap >= 2500) capCacheOptions.push(E('option', { value: '2500' }, [_t('🔹 2.500 domínios (~400 KB RAM)') + (capRecCache === 2500 ? ' ' + _t('⭐ (Recomendado)') : '')]));
+			if (maxCacheCap >= 1000) capCacheOptions.push(E('option', { value: '1000' }, [_t('🔸 1.000 domínios (~160 KB RAM)') + (capRecCache === 1000 ? ' ' + _t('⭐ (Recomendado)') : '')]));
+			capCacheOptions.push(E('option', { value: '150' }, [_t('🐢 150 domínios (Padrão OpenWrt)') + (capRecCache === 150 ? ' ' + _t('⭐ (Recomendado)') : '')]));
+			capCacheOptions.push(E('option', { value: 'custom' }, [_t('✏️ Personalizado (Digitar valor)')]));
 
 			const capCacheSelect = E('select', {
 				class: 'cbi-input-select',
 				style: 'width: 100%; box-sizing: border-box; font-size: 0.88rem; padding: 6px 10px; font-weight: 550;'
-			}, [
-				E('option', { value: '10000' }, [_t('🚀 10.000 domínios (~1,5 MB RAM)') + (capRecCache === 10000 ? ' ' + _t('⭐ (Recomendado)') : '')]),
-				E('option', { value: '5000' }, [_t('⚡ 5.000 domínios (~800 KB RAM)') + (capRecCache === 5000 ? ' ' + _t('⭐ (Recomendado)') : '')]),
-				E('option', { value: '2500' }, [_t('🔹 2.500 domínios (~400 KB RAM)') + (capRecCache === 2500 ? ' ' + _t('⭐ (Recomendado)') : '')]),
-				E('option', { value: '1000' }, [_t('🔸 1.000 domínios (~160 KB RAM)') + (capRecCache === 1000 ? ' ' + _t('⭐ (Recomendado)') : '')]),
-				E('option', { value: '150' }, [_t('🐢 150 domínios (Padrão OpenWrt)') + (capRecCache === 150 ? ' ' + _t('⭐ (Recomendado)') : '')]),
-				E('option', { value: 'custom' }, [_t('✏️ Personalizado (Digitar valor)')])
-			]);
+			}, capCacheOptions);
 
 			if (capIsKnown) {
 				capCacheSelect.value = String(capCurCache);
@@ -572,8 +586,8 @@ const doctorPerfMethods = {
 				type: 'number',
 				value: capCurCache,
 				min: 150,
-				max: 50000,
-				step: 500,
+				max: maxCacheCap,
+				step: 100,
 				style: 'width: 100%; box-sizing: border-box;' + (capIsKnown ? ' display: none;' : ' margin-top: 6px;')
 			});
 
@@ -616,26 +630,44 @@ const doctorPerfMethods = {
 				if (timeout) timeoutSelect.value = timeout;
 			};
 
-			const presetBtns = [
-				E('button', {
+			const presetBtns = [];
+			if (isLow128) {
+				presetBtns.push(E('button', {
 					type: 'button',
 					class: 'ex-priority-option-btn',
 					style: 'padding: 9px 10px; font-size: 0.82rem; font-weight: 600; text-align: center; white-space: normal; height: auto; min-height: 42px; display: flex; align-items: center; justify-content: center;',
-					click: function(){ applyPreset(131072, 2000, 10000, '2h', '3600'); }
-				}, [_t('🏢 Alta Densidade (250+ disp / 512MB-1GB)')]),
-				E('button', {
+					click: function(){ applyPreset(16384, 500, 1000, '12h', '432000'); }
+				}, [_t('🏠 Compacto Seguro (128 MB RAM)')]));
+				presetBtns.push(E('button', {
 					type: 'button',
 					class: 'ex-priority-option-btn',
 					style: 'padding: 9px 10px; font-size: 0.82rem; font-weight: 600; text-align: center; white-space: normal; height: auto; min-height: 42px; display: flex; align-items: center; justify-content: center;',
-					click: function(){ applyPreset(262144, 3000, 20000, '1h', '1800'); }
-				}, [_t('🚀 Extremo / Eventos (500+ disp / 1GB RAM)')]),
-				E('button', {
+					click: function(){ applyPreset(32768, 800, 1500, '2h', '3600'); }
+				}, [_t('⚡ Teto Seguro 128 MB (32.768 conexões)')]));
+			} else {
+				if (maxCtCap >= 131072) {
+					presetBtns.push(E('button', {
+						type: 'button',
+						class: 'ex-priority-option-btn',
+						style: 'padding: 9px 10px; font-size: 0.82rem; font-weight: 600; text-align: center; white-space: normal; height: auto; min-height: 42px; display: flex; align-items: center; justify-content: center;',
+						click: function(){ applyPreset(131072, 2000, 10000, '2h', '3600'); }
+					}, [_t('🏢 Alta Densidade (250+ disp / 512MB-1GB)')]));
+				}
+				if (maxCtCap >= 262144) {
+					presetBtns.push(E('button', {
+						type: 'button',
+						class: 'ex-priority-option-btn',
+						style: 'padding: 9px 10px; font-size: 0.82rem; font-weight: 600; text-align: center; white-space: normal; height: auto; min-height: 42px; display: flex; align-items: center; justify-content: center;',
+						click: function(){ applyPreset(262144, 3000, 20000, '1h', '1800'); }
+					}, [_t('🚀 Extremo / Eventos (500+ disp / 1GB RAM)')]));
+				}
+				presetBtns.push(E('button', {
 					type: 'button',
 					class: 'ex-priority-option-btn',
 					style: 'padding: 9px 10px; font-size: 0.82rem; font-weight: 600; text-align: center; white-space: normal; height: auto; min-height: 42px; display: flex; align-items: center; justify-content: center;',
-					click: function(){ applyPreset(65536, 1000, 5000, '12h', '432000'); }
-				}, [_t('🏠 Residencial (até 50 disp / 256MB-512MB)')])
-			];
+					click: function(){ applyPreset(Math.min(65536, maxCtCap), 1000, Math.min(5000, maxCacheCap), '12h', '432000'); }
+				}, [_t('🏠 Residencial (até 50 disp / 256MB-512MB)')]));
+			}
 
 			const content = [
 				E('div', { class: 'ex-device-config-block', style: 'background: rgba(59,130,246,0.06); border: 1px solid rgba(59,130,246,0.25); border-radius: 8px; padding: 12px; margin-bottom: 12px;' }, [
@@ -648,7 +680,7 @@ const doctorPerfMethods = {
 								' / ' + (status.conntrack_max || 131072)
 							])
 						]),
-						E('span', { class: 'ex-perf-badge badge-green' }, [(status.mem_total_mb >= 700 ? _t('CLASSE 1 GB') : (status.mem_total_mb >= 380 ? _t('CLASSE 512 MB') : _t('CLASSE 256 MB')))])
+						E('span', { class: 'ex-perf-badge badge-green' }, [ramClassLabel])
 					])
 				]),
 
@@ -710,22 +742,35 @@ const doctorPerfMethods = {
 						class: 'btn cbi-button cbi-button-positive',
 						click: function(ev) {
 							const btn = ev.currentTarget;
+							const ctNum = parseInt(ctInput.value.trim(), 10) || defaultCt;
+							const fwdNum = parseInt(fwdInput.value.trim(), 10) || 2000;
+							const rawCache = capCacheSelect.value === 'custom' ? (parseInt(cacheInput.value.trim(), 10) || 150) : parseInt(capCacheSelect.value, 10);
+							const leaseVal = (leaseSelect.value || '2h').trim();
+							if (!/^([1-9][0-9]*[mhd]|infinite)$/.test(leaseVal)) {
+								ui.addNotification(null, E('p', {}, [_t('Tempo de concessão DHCP inválido.')]), 'danger');
+								return;
+							}
+							if (ctNum > maxCtCap || rawCache > maxCacheCap) {
+								ui.addNotification(null, E('p', {}, [_t('Os valores excedem o teto seguro de RAM para este hardware (máx. Conntrack: %s, máx. Cache DNS: %s).').replace('%s', maxCtCap).replace('%s', maxCacheCap)]), 'warning');
+								ctInput.value = String(Math.min(ctNum, maxCtCap));
+								cacheInput.value = String(Math.min(rawCache, maxCacheCap));
+								return;
+							}
 							btn.disabled = true;
 							btn.textContent = _t('Aplicando…');
-							const ctVal = ctInput.value.trim() || '131072';
-							const fwdVal = fwdInput.value.trim() || '2000';
-							const cacheVal = capCacheSelect.value === 'custom' ? (cacheInput.value.trim() || '150') : capCacheSelect.value;
-							const leaseVal = leaseSelect.value || '2h';
+							const ctVal = String(Math.max(4096, Math.min(ctNum, maxCtCap)));
+							const fwdVal = String(Math.max(150, Math.min(fwdNum, 10000)));
+							const cacheVal = String(Math.max(150, Math.min(rawCache, maxCacheCap)));
 							const timeoutVal = timeoutSelect.value || '432000';
 							const args = ['network-capacity-save', ctVal, fwdVal, cacheVal, leaseVal, timeoutVal];
 							return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
-								if (r.code) throw new Error(r.stderr || _t('Falha ao salvar limites'));
+								if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao salvar limites'));
 								ui.hideModal();
 								ui.addNotification(null, E('p', {}, [_t('Limites de capacidade aplicados e persistidos com sucesso!')]));
 								return self.fetchData().then(L.bind(self.update, self));
 							}).catch(function(e) {
 								btn.disabled = false;
-								btn.textContent = _t('Salvar configurações');
+								btn.textContent = _t('Salvar Limites');
 								ui.addNotification(null, E('p', {}, [e.message]), 'danger');
 							});
 						}
@@ -733,7 +778,7 @@ const doctorPerfMethods = {
 				])
 			];
 
-			ui.showModal(_t('🌐 Dimensionamento de Rede & Conexões (512MB / 1GB)'), content);
+			ui.showModal(_t('🌐 Dimensionamento de Rede & Conexões (%s)').replace('%s', ramClassLabel), content);
 		}).catch(function(e) {
 			ui.showModal(_t('Dimensionamento de Rede'), [ E('p', { class: 'alert-message warning' }, [ e.message ]), E('div', { class: 'right' }, [ E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')]) ]) ]);
 		});
@@ -766,20 +811,21 @@ const doctorPerfMethods = {
 		const conntrackMax = this.perfState.conntrack_max || 16384;
 		const conntrackPercent = conntrackMax > 0 ? Math.min(100, Math.round((conntrackCount / conntrackMax) * 100)) : 0;
 
+		const isBridgeAp = isSatelliteOrAp(data || this.currentData || this.capabilities) || (typeof isHubMode === 'function' && isHubMode(data || this.currentData || this.capabilities));
+
 		const countActive = function() {
 			let c = 0;
-			if (self.perfState.conntrack_recycle) c++;
+			if (!isBridgeAp && self.perfState.conntrack_recycle) c++;
 			if (self.perfState.ram_autopurge) c++;
-			if (self.perfState.ram_trim_interval && self.perfState.ram_trim_interval !== '0') c++;
-			if (hasSpeedify && !self.perfState.speedify_encryption) c++;
-			if (hasSpeedify && self.perfState.speedify_log_cap) c++;
-			if (self.perfState.nlbwmon_lite) c++;
+			if (!isBridgeAp && hasSpeedify && !self.perfState.speedify_encryption) c++;
+			if (!isBridgeAp && hasSpeedify && self.perfState.speedify_log_cap) c++;
+			if (!isBridgeAp && self.perfState.nlbwmon_lite) c++;
 			const isNativeIrq = !!irqbalance.native_hw || (!irqbalance.installable && irqbalance.reason && /nativamente|desnecess[aá]rio|natively|unnecessary|innecesario/i.test(irqbalance.reason));
 			if ((cpuCores > 1 && irqbalance.installed && irqbalance.active) || isNativeIrq) c++;
-			if (self.perfState.dns_allservers) c++;
+			if (!isBridgeAp && self.perfState.dns_allservers) c++;
 			if (self.perfState.igmp_snooping) c++;
 			if (zramFeat.installed && zramFeat.active) c++;
-			if (upnpFeat.installed && upnpFeat.active) c++;
+			if (!isBridgeAp && upnpFeat.installed && upnpFeat.active) c++;
 			return c;
 		};
 
@@ -890,13 +936,13 @@ const doctorPerfMethods = {
 				self.perfState.nlbwmon_lite ? '1' : '0',
 				self.perfState.dns_allservers ? '1' : '0',
 				'0',
-				self.perfState.ram_trim_interval || '0',
+				'0',
 				self.perfState.igmp_snooping ? '1' : '0'
 			];
 			console.log('[PERF_SAVE] Iniciando:', key, '=', val, 'args:', args);
 			return fs.exec('/usr/sbin/equipe-dashboard-control', args).then(function(r) {
 				console.log('[PERF_SAVE] Resposta r:', r);
-				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao salvar ajustes de desempenho'));
+				if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao salvar ajustes de desempenho'));
 				ui.addNotification(null, E('p', {}, [_t('Ajuste de desempenho aplicado!')]));
 			}).catch(function(e) {
 				console.error('[PERF_SAVE] Erro no salvamento:', e);
@@ -997,7 +1043,7 @@ const doctorPerfMethods = {
 					style: 'padding: 6px 12px; font-weight: 700;',
 					click: function() {
 						fs.exec('/usr/sbin/equipe-dashboard-control', ['irqbalance-toggle', '0']).then(function(r) {
-							if (r.code) throw new Error(r.stderr || _t('Falha ao desativar IRQ Balance'));
+							if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao desativar IRQ Balance'));
 							self.triggerImmediateRefresh(_t('IRQ Balance desativado. Modo nativo por hardware restaurado!'), 'info', false);
 						}).catch(function(e) {
 							ui.addNotification(null, E('p', {}, [e.message]), 'danger');
@@ -1024,7 +1070,7 @@ const doctorPerfMethods = {
 					const desired = !!input.checked;
 					irqStatePill.textContent = desired ? _t('LIGADA') : _t('DESLIGADA');
 					fs.exec('/usr/sbin/equipe-dashboard-control', ['irqbalance-toggle', desired ? '1' : '0']).then(function(r) {
-						if (r.code) throw new Error(r.stderr || _t('Falha ao alterar IRQ Balance'));
+						if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar IRQ Balance'));
 						self.triggerImmediateRefresh(desired ? _t('IRQ Balance ativado com sucesso!') : _t('IRQ Balance desativado com sucesso!'), 'info', false);
 					}).catch(function(e) {
 						input.checked = !desired;
@@ -1147,13 +1193,16 @@ const doctorPerfMethods = {
 						input.checked = false;
 						return self.showLowEndMipsZramConfirmModal(zramFeat);
 					}
+					input.disabled = true;
 					zramStatePill.textContent = desired ? (zramFeat.zram_size_mb ? (zramFeat.zram_size_mb + ' MB') : _t('LIGADA')) : _t('DESLIGADA');
 					fs.exec('/usr/sbin/equipe-dashboard-control', ['zram-toggle', desired ? '1' : '0']).then(function(r) {
-						if (r.code) throw new Error(r.stderr || _t('Falha ao alterar ZRAM'));
+						input.disabled = false;
+						if (!r || r.code !== 0) throw new Error((r && r.stderr && r.stderr.trim()) ? _t(r.stderr.trim()) : _t('Falha ao alterar ZRAM'));
 						zramFeat.active = desired;
 						updateBadges();
 						self.triggerImmediateRefresh(desired ? _t('Compressão de memória (ZRAM) ativada com sucesso!') : _t('Compressão de memória (ZRAM) desativada com sucesso.'), 'info', false);
 					}).catch(function(e) {
+						input.disabled = false;
 						input.checked = !desired;
 						zramStatePill.textContent = !desired ? (zramFeat.zram_size_mb ? (zramFeat.zram_size_mb + ' MB') : _t('LIGADA')) : _t('DESLIGADA');
 						ui.addNotification(null, E('p', {}, [e.message]), 'danger');
@@ -1198,7 +1247,7 @@ const doctorPerfMethods = {
 		}
 
 		let upnpRow = null;
-		if (upnpFeat.installed || upnpFeat.installable) {
+		if (!isBridgeAp && (upnpFeat.installed || upnpFeat.installable)) {
 			const upnpStatePill = E('strong', {
 				class: 'ex-device-switch-state',
 				style: 'margin-right: 12px;'
@@ -1212,7 +1261,7 @@ const doctorPerfMethods = {
 					const desired = !!input.checked;
 					upnpStatePill.textContent = desired ? _t('LIGADA') : _t('DESLIGADA');
 					fs.exec('/usr/sbin/equipe-dashboard-control', ['upnp-toggle', desired ? '1' : '0']).then(function(r) {
-						if (r.code) throw new Error(r.stderr || _t('Falha ao alterar UPnP'));
+						if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar UPnP'));
 						upnpFeat.active = desired;
 						updateBadges();
 						self.triggerImmediateRefresh(desired ? _t('UPnP ativado. Atenção: portas podem ser abertas na WAN sem autenticação.') : _t('UPnP desativado com sucesso (modo seguro).'), 'info', false);
@@ -1267,7 +1316,7 @@ const doctorPerfMethods = {
 		}
 
 		const rows = [
-			makePerfRow(
+			isBridgeAp ? null : makePerfRow(
 				'⚡',
 				hasDnsBlocker ? _t('DNS Protegido por Bloqueador') : _t('DNS Turbo Paralelo (All-Servers)'),
 				hasDnsBlocker ? _t('BLOQUEADOR ATIVO') : _t('RESPOSTA EM 0ms'),
@@ -1317,7 +1366,7 @@ const doctorPerfMethods = {
 				]),
 				autoTunePerfBtn
 			]),
-			makePerfRow(
+			isBridgeAp ? null : makePerfRow(
 				'🛡️',
 				_t('Capacidade & Conexões NAT (Conntrack)'),
 				conntrackBadge,
@@ -1347,44 +1396,9 @@ const doctorPerfMethods = {
 			)
 		];
 
-		const trimSelect = E('select', {
-			class: 'cbi-input-select',
-			style: 'min-width: 140px; padding: 6px 10px; border-radius: 8px; font-weight: 600; cursor: pointer;',
-			change: function(ev) {
-				const sel = ev.currentTarget;
-				const prevVal = self.perfState.ram_trim_interval || '0';
-				const val = sel.value;
-				savePerf('ram_trim_interval', val, sel, null, { prevVal: prevVal });
-			}
-		}, [
-			E('option', { value: '0' }, [_t('Desativado')]),
-			E('option', { value: '1h' }, [_t('A cada 1 hora')]),
-			E('option', { value: '2h' }, [_t('A cada 2 horas')]),
-			E('option', { value: '6h' }, [_t('A cada 6 horas')]),
-			E('option', { value: '12h' }, [_t('A cada 12 horas')]),
-			E('option', { value: '24h' }, [_t('Diário (04:30 - Recomendado)')])
-		]);
-		trimSelect.value = this.perfState.ram_trim_interval || '0';
-
-		const trimRow = E('div', { class: 'ex-perf-item' }, [
-			E('div', { class: 'ex-perf-item-content' }, [
-				E('div', { class: 'ex-perf-item-head' }, [
-					E('span', { class: 'ex-perf-icon' }, ['🌙']),
-					E('strong', {}, [_t('Auto-Trim Periódico de Cache de RAM')]),
-					E('span', { class: 'ex-perf-badge badge-blue' }, [_t('LIMPEZA PROGRAMADA')])
-				]),
-				E('p', { class: 'ex-perf-desc' }, [_t('Recicla periodicamente caches de arquivos lidos da flash retidos na memória pelo kernel (drop_caches). Seguro e transparente: zero impacto em conexões ativas, downloads e jogos.')]),
-				E('small', { class: 'ex-perf-hw-advice' }, [_t('💡 Escolha a frequência de reciclagem desejada para manter a memória RAM sempre livre.')])
-			]),
-			E('div', { class: 'ex-perf-item-actions', style: 'display: flex; align-items: center; gap: 10px;' }, [
-				trimSelect
-			])
-		]);
-
-		rows.push(trimRow);
 		if (zramRow) rows.push(zramRow);
 
-		if (hasSpeedify) {
+		if (!isBridgeAp && hasSpeedify) {
 			rows.push(makePerfRow(
 				'🚀',
 				_t('Modo Turbo Speedify (Desligar Criptografia Interna)'),
@@ -1411,18 +1425,20 @@ const doctorPerfMethods = {
 			));
 		}
 
-		rows.push(makePerfRow(
-			'📊',
-			_t('Modo Leve do Monitor de Tráfego (nlbwmon Lite)'),
-			_t('ECONOMIA EM EVENTOS'),
-			'badge-blue',
-			_t('Agrupa métricas apenas por dispositivo (MAC/IP local), sem salvar o histórico detalhado de cada IP externo remoto da internet na memória.'),
-			_t('Recomendado em eventos e redes públicas para evitar crescimento do banco de dados na RAM.'),
-			!!this.perfState.nlbwmon_lite,
-			true,
-			'nlbwmon_lite',
-			false
-		));
+		if (!isBridgeAp) {
+			rows.push(makePerfRow(
+				'📊',
+				_t('Modo Leve do Monitor de Tráfego (nlbwmon Lite)'),
+				_t('ECONOMIA EM EVENTOS'),
+				'badge-blue',
+				_t('Agrupa métricas apenas por dispositivo (MAC/IP local), sem salvar o histórico detalhado de cada IP externo remoto da internet na memória.'),
+				_t('Recomendado em eventos e redes públicas para evitar crescimento do banco de dados na RAM.'),
+				!!this.perfState.nlbwmon_lite,
+				true,
+				'nlbwmon_lite',
+				false
+			));
+		}
 
 		rows.push(irqRow);
 
@@ -1686,7 +1702,7 @@ const doctorPerfMethods = {
 		}
 		ui.addNotification(null, E('p', {}, [_t('Executando auditoria completa com Ark Doctor…')]), 'info');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['doctor-run']).then(function(r) {
-			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao executar auditoria do Ark Doctor'));
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao executar auditoria do Ark Doctor'));
 			const rawOut = String(r.stdout || '').trim();
 			if (!rawOut) throw new Error(_t('Resposta vazia do Ark Doctor'));
 			let doc = null;
@@ -1699,7 +1715,7 @@ const doctorPerfMethods = {
 			ui.addNotification(null, E('p', {}, [_t('Auditoria do Ark Doctor concluída!')]), 'info');
 			self.showDoctorModal('diagnosis');
 		}).catch(function(err) {
-			ui.addNotification(null, E('p', {}, [_t('Falha ao executar auditoria: %s').replace('%s', err.message || err)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Falha ao executar auditoria: %s').replace('%s', _t(err.message || err))]), 'danger');
 			if (btn) {
 				btn.disabled = false;
 				btn.textContent = '🔍 ' + _t('Executar Diagnóstico');
@@ -1717,7 +1733,7 @@ const doctorPerfMethods = {
 		ui.addNotification(null, E('p', {}, [_t('Executando autocura com Ark Doctor (--fix)…')]), 'info');
 		localStorage.removeItem('ark_doctor_banner_dismissed_ts');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['doctor-fix']).then(function(r) {
-			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) || _t('Falha ao aplicar autocura do Ark Doctor'));
+			if (!r || r.code) throw new Error((r && ((r.stderr || '').trim() || (r.stdout || '').trim())) ? _t((r.stderr || '').trim() || (r.stdout || '').trim()) : _t('Falha ao aplicar autocura do Ark Doctor'));
 			const rawOut = String(r.stdout || '').trim();
 			if (!rawOut) throw new Error(_t('Resposta vazia do Ark Doctor'));
 			let doc = null;
@@ -1731,7 +1747,7 @@ const doctorPerfMethods = {
 			ui.addNotification(null, E('p', {}, [_t('Ark Doctor aplicou %s reparos com sucesso!').replace('%s', fixes)]), 'info');
 			self.showDoctorModal('diagnosis');
 		}).catch(function(err) {
-			ui.addNotification(null, E('p', {}, [_t('Falha ao aplicar autocura: %s').replace('%s', err.message || err)]), 'danger');
+			ui.addNotification(null, E('p', {}, [_t('Falha ao aplicar autocura: %s').replace('%s', _t(err.message || err))]), 'danger');
 			if (btn) {
 				btn.disabled = false;
 				btn.textContent = '🔧 ' + _t('Reparar Tudo (--fix)');

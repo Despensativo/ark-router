@@ -384,7 +384,7 @@ svg .dots{fill:#475569}
       <div id="dishes-container" class="dishes-grid dual"></div>
 
       <div class="port-direct-links">
-        <span id="direct-links-lbl">🔗 Direct local access:</span>
+        <span id="direct-links-lbl">🔗 Local gRPC telemetry ports (read-only):</span>
         <span id="direct-links-list">Loading ports…</span>
       </div>
 
@@ -421,7 +421,7 @@ svg .dots{fill:#475569}
       btnRefresh: '🔄 Query Now',
       btnLive: '⚡ Live Alignment (1 s)',
       btnStop: '⏹️ Stop Live',
-      directLbl: '🔗 Direct local access:',
+      directLbl: '🔗 Local gRPC telemetry ports (read-only):',
       loadingPorts: 'Loading ports…',
       invalidResp: 'Invalid response',
       port: 'Port',
@@ -429,7 +429,8 @@ svg .dots{fill:#475569}
       primaryBadge: '🎯 PRIMARY ROUTE',
       noIp: 'No IP',
       appActive: '✓ Official App Active',
-      appUse: '🎯 Use in Official App (9200)',
+      readOnlyRouteBadge: '🔒 Secondary (Read-only)',
+      readOnlyRouteHint: 'Read-only portal: change the active Starlink route authenticated in the ARK Router panel.',
       waiting: 'WAITING',
       obs: 'Obstruction',
       lat: 'Latency',
@@ -466,7 +467,7 @@ svg .dots{fill:#475569}
       btnRefresh: '🔄 Consultar Ahora',
       btnLive: '⚡ Ajuste en Vivo (1 s)',
       btnStop: '⏹️ Detener Ajuste',
-      directLbl: '🔗 Acceso directo local:',
+      directLbl: '🔗 Puertos locales gRPC de telemetría (solo lectura):',
       loadingPorts: 'Cargando puertos…',
       invalidResp: 'Respuesta no válida',
       port: 'Puerto',
@@ -474,7 +475,8 @@ svg .dots{fill:#475569}
       primaryBadge: '🎯 RUTA PRINCIPAL',
       noIp: 'Sin IP',
       appActive: '✓ App Oficial Activa',
-      appUse: '🎯 Usar en App Oficial (9200)',
+      readOnlyRouteBadge: '🔒 Secundaria (Solo lectura)',
+      readOnlyRouteHint: 'Portal de solo lectura: cambie la ruta activa de Starlink autenticado en el panel ARK Router.',
       waiting: 'ESPERANDO',
       obs: 'Obstrucción',
       lat: 'Latencia',
@@ -511,7 +513,7 @@ svg .dots{fill:#475569}
       btnRefresh: '🔄 Consultar Agora',
       btnLive: '⚡ Ajuste ao Vivo (1 s)',
       btnStop: '⏹️ Parar Ajuste',
-      directLbl: '🔗 Acesso direto local:',
+      directLbl: '🔗 Portas locais gRPC de telemetria (somente leitura):',
       loadingPorts: 'Carregando portas…',
       invalidResp: 'Resposta inválida',
       port: 'Porta',
@@ -519,7 +521,8 @@ svg .dots{fill:#475569}
       primaryBadge: '🎯 ROTA PRINCIPAL',
       noIp: 'Sem IP',
       appActive: '✓ App Oficial Ativo',
-      appUse: '🎯 Usar no App Oficial (9200)',
+      readOnlyRouteBadge: '🔒 Secundária (Somente leitura)',
+      readOnlyRouteHint: 'Portal somente leitura: altere a rota ativa da Starlink autenticado no painel ARK Router.',
       waiting: 'AGUARDANDO',
       obs: 'Obstrução',
       lat: 'Latência',
@@ -622,9 +625,9 @@ svg .dots{fill:#475569}
             <span class="dish-sub">${esc(w.ip || S.noIp)} · ${esc(w.device || '—')}</span>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
-            <button class="app-route-btn ${isAct ? 'active' : ''}" onclick="window.setActiveRoute('${esc(w.name)}')">
-              ${esc(isAct ? S.appActive : S.appUse)}
-            </button>
+            <span class="app-route-btn ${isAct ? 'active' : ''}" style="cursor:default;${isAct ? '' : 'opacity:.78;'}" title="${esc(isAct ? S.primaryTitle : S.readOnlyRouteHint)}">
+              ${esc(isAct ? S.appActive : S.readOnlyRouteBadge)}
+            </span>
             <span class="pill wait" id="pill-${esc(w.name)}">${esc(S.waiting)}</span>
           </div>
         </div>
@@ -659,12 +662,13 @@ svg .dots{fill:#475569}
   function renderLayout() {
     const grid = q('#dishes-container');
     const tabs = q('#single-wan-tabs');
-    const host = window.location.hostname || '192.168.73.1';
+    const rawHost = window.location.hostname || '192.168.73.1';
+    const fmtHost = (rawHost.indexOf(':') >= 0 && !rawHost.startsWith('[')) ? `[${rawHost}]` : rawHost;
 
-    // Direct links footer
+    // Informative gRPC endpoints (ports 9201/9202 DNAT to 192.168.100.1:9200 gRPC-Web API, not HTTP web UI)
     q('#direct-links-list').innerHTML = wans.map(w => {
       const p = w.port || 9201;
-      return `<a href="http://${host}:${p}" target="_blank" rel="noopener">${esc(w.label)}: :${p}</a>`;
+      return `<span>${esc(w.label)}: <code>${esc(fmtHost)}:${esc(p)}</code> (gRPC)</span>`;
     }).join(' &nbsp;•&nbsp; ');
 
     if (viewMode === 'dual' && wans.length >= 2) {
@@ -759,22 +763,37 @@ svg .dots{fill:#475569}
       }
     }
 
-    // Metrics
+    // Metrics (never fabricate fake defaults like 1000 Mbps or 0.00% when data is absent)
     const obsEl = q(`#obs-${wanName}`);
-    if (obsEl) obsEl.textContent = `${(Number(d.fraction_obstructed || 0) * 100).toFixed(1)}%`;
+    if (obsEl) {
+      const obsVal = (d.fraction_obstructed !== undefined && d.fraction_obstructed !== null && d.fraction_obstructed !== '') ? Number(d.fraction_obstructed) : NaN;
+      obsEl.textContent = Number.isFinite(obsVal) ? `${(obsVal * 100).toFixed(1)}%` : '—';
+    }
     const latEl = q(`#lat-${wanName}`);
-    if (latEl) latEl.textContent = `${Number(d.latency_ms || 0).toFixed(0)} ms`;
+    if (latEl) {
+      const latVal = (d.latency_ms !== undefined && d.latency_ms !== null && d.latency_ms !== '') ? Number(d.latency_ms) : NaN;
+      latEl.textContent = Number.isFinite(latVal) ? `${latVal.toFixed(0)} ms` : '—';
+    }
     const gpsEl = q(`#gps-${wanName}`);
-    if (gpsEl) gpsEl.textContent = `${d.gps_sats || 0} ${S.sats}`;
+    if (gpsEl) {
+      const gpsVal = (d.gps_sats !== undefined && d.gps_sats !== null && d.gps_sats !== '') ? Number(d.gps_sats) : NaN;
+      gpsEl.textContent = Number.isFinite(gpsVal) ? `${gpsVal} ${S.sats}` : '—';
+    }
     const uptEl = q(`#upt-${wanName}`);
     if (uptEl) {
       const up = Number(d.uptime || 0);
-      uptEl.textContent = up ? (Math.floor(up / 3600) + 'h ' + Math.floor((up % 3600) / 60) + 'm') : '—';
+      uptEl.textContent = up > 0 ? (Math.floor(up / 3600) + 'h ' + Math.floor((up % 3600) / 60) + 'm') : '—';
     }
     const lossEl = q(`#loss-${wanName}`);
-    if (lossEl) lossEl.textContent = Number.isFinite(Number(d.drop_rate)) ? `${Number(d.drop_rate).toFixed(2)}%` : '0.00%';
+    if (lossEl) {
+      const dropVal = (d.drop_rate !== undefined && d.drop_rate !== null && d.drop_rate !== '') ? Number(d.drop_rate) : NaN;
+      lossEl.textContent = Number.isFinite(dropVal) ? `${dropVal.toFixed(2)}%` : '—';
+    }
     const ethEl = q(`#eth-${wanName}`);
-    if (ethEl) ethEl.textContent = d.eth_speed_mbps ? `${d.eth_speed_mbps} Mbps` : '1000 Mbps';
+    if (ethEl) {
+      const ethVal = Number(d.eth_speed_mbps);
+      ethEl.textContent = (Number.isFinite(ethVal) && ethVal > 0) ? `${ethVal} Mbps` : '—';
+    }
   }
 
   async function querySingle(wanName) {
@@ -803,22 +822,6 @@ svg .dots{fill:#475569}
       liveTimer = setTimeout(() => queryAll(true), 1000);
     }
   }
-
-  window.setActiveRoute = async function(wanName) {
-    try {
-      const res = await fetchJson(`${api}?action=set_active&wan=${encodeURIComponent(wanName)}`);
-      activeRouteWan = res.active_wan || wanName;
-      renderLayout();
-      queryAll(false);
-    } catch (e) {
-      const errBanner = q('#global-error') || document.createElement('div');
-      errBanner.id = 'global-error';
-      errBanner.style.cssText = 'margin:10px 0;padding:10px 14px;border-radius:8px;background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.4);color:#fca5a5;font-size:13px;';
-      errBanner.textContent = S.errRoute + e.message;
-      const host = q('.container') || document.body;
-      if (!errBanner.parentNode) host.insertBefore(errBanner, host.firstChild);
-    }
-  };
 
   window.selectSingleWan = function(wanName) {
     singleSelectedWan = wanName;

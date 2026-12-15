@@ -72,7 +72,8 @@ sync_adguard_ipv6 1
         common_txt = (REPO / "root/usr/lib/ark/common.sh").read_text(encoding="utf-8")
         m_sync = common_txt.find("sync_adguard_ipv6()")
         self.assertGreater(m_sync, 0)
-        sync_blk = common_txt[m_sync:m_sync + 2600]
+        m_sync_end = common_txt.find("\n}\n", m_sync)
+        sync_blk = common_txt[m_sync:m_sync_end]
         chk_pos = sync_blk.find('--check-config')
         reload_pos = sync_blk.find('/etc/init.d/adguardhome reload')
         self.assertGreater(chk_pos, 0)
@@ -84,7 +85,8 @@ sync_adguard_ipv6 1
         ad_txt = (REPO / "root/usr/lib/ark/modules/adblock.sh").read_text(encoding="utf-8")
         m_cfg = ad_txt.find("adblock_configure()")
         self.assertGreater(m_cfg, 0)
-        cfg_blk = ad_txt[m_cfg:m_cfg + 9000]
+        m_cfg_end = ad_txt.find("\n}\n", m_cfg)
+        cfg_blk = ad_txt[m_cfg:m_cfg_end]
         chk_pos2 = cfg_blk.find('--check-config')
         sync_call_pos = cfg_blk.find('sync_adguard_ipv6', chk_pos2)
         self.assertGreater(chk_pos2, 0)

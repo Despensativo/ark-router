@@ -289,7 +289,9 @@ get_device_fingerprints_raw
         self.assertEqual(r_fp.returncode, 0, r_fp.stderr)
         self.assertFalse((self.root / "pwned").exists(), "path traversal em get_device_fingerprints_raw!")
         fp_data = json.loads(r_fp.stdout)
-        self.assertIn("aa:bb:cc:dd:ee:02", fp_data)
+        # WIF-09: device-fingerprints normalizes MAC keys to UPPERCASE
+        self.assertIn("AA:BB:CC:DD:EE:02", fp_data)
+        self.assertNotIn("aa:bb:cc:dd:ee:02", fp_data)
 
         # 4. device-reserve-quick JSON escaping for quotes in name
         lan_ip = self.sb.uci_get("network.lan.ipaddr") or "192.168.1.1"

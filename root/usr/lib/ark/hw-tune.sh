@@ -102,21 +102,51 @@ ark_hw_resolve_phys_dev() {
 }
 
 # Return space-separated deduplicated list of WAN devices (both VLAN and physical parent)
+# Supports IPv4 WANs, tunnels (dslite/map/464xlat/6rd/6in4 via tunlink), cellular (wwan*) and IPv6-only wan6.
 ark_hw_list_wan_phys_devs() {
-	local sec dev phys out="" item found sec_proto sec_auto wan1_dis
+	local sec dev phys out="" item found sec_proto sec_auto sec_dis wan1_dis tl has_v4_wan=0
 	wan1_dis="$(_ark_hw_uci get network.ark_ports.wan1_disabled || echo 0)"
 	for sec in $(_ark_hw_uci show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=interface$/\1/p'); do
 		case "$sec" in
-			wan|wan[0-9]*|wwan*)
-				case "$sec" in wan6|*_6|*6) [ "$sec" = "wan" ] || continue ;; esac
+			*_modem|*_mgmt|wan6|wan_6|wan[0-9]*6|wan[0-9]*_6) continue ;;
+			wan|wan[0-9]*|wan_4|wan[0-9]*_4|wwan|wwan[0-9]*)
 				sec_proto="$(_ark_hw_uci get "network.$sec.proto" || echo '')"
 				[ -n "$sec_proto" ] && [ "$sec_proto" != "none" ] || continue
 				sec_auto="$(_ark_hw_uci get "network.$sec.auto" || echo 1)"
 				[ "$sec_auto" = "0" ] && continue
+				sec_dis="$(_ark_hw_uci get "network.$sec.disabled" || echo 0)"
+				[ "$sec_dis" = "1" ] && continue
 				[ "$sec" = "wan" ] && [ "$wan1_dis" = "1" ] && continue
-				dev="$(_ark_hw_uci get "network.$sec.device" || _ark_hw_uci get "network.$sec.ifname" || echo '')"
+				has_v4_wan=1
+				case "$sec_proto" in
+					dslite|map|464xlat|6rd|6in4)
+						tl="$(_ark_hw_uci get "network.$sec.tunlink" || echo wan6)"
+						dev="$(_ark_hw_uci get "network.$tl.device" || _ark_hw_uci get "network.$tl.ifname" || echo '')"
+						case "$dev" in
+							@*) dev="$(_ark_hw_uci get "network.${dev#@}.device" || _ark_hw_uci get "network.${dev#@}.ifname" || echo '')" ;;
+						esac
+						[ -n "$dev" ] || dev="$(_ark_hw_uci get "network.$sec.ark_phys_port" || _ark_hw_uci get "network.$sec.device" || echo '')"
+						;;
+					qmi|mbim|ncm|modemmanager|wwan|3g)
+						dev="$(ubus call "network.interface.$sec" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null || true)"
+						[ -n "$dev" ] || dev="$(_ark_hw_uci get "network.$sec.device" || _ark_hw_uci get "network.$sec.ifname" || echo '')"
+						case "$dev" in
+							/dev/*)
+								if [ -d "${ARK_ROOT:-}/sys/class/net/wwan0" ]; then dev="wwan0"
+								elif [ -d "${ARK_ROOT:-}/sys/class/net/usb0" ]; then dev="usb0"
+								else dev=""; fi
+								;;
+						esac
+						;;
+					*)
+						dev="$(_ark_hw_uci get "network.$sec.device" || _ark_hw_uci get "network.$sec.ifname" || echo '')"
+						case "$dev" in
+							@*) dev="$(_ark_hw_uci get "network.${dev#@}.device" || _ark_hw_uci get "network.${dev#@}.ifname" || echo '')" ;;
+						esac
+						;;
+				esac
 				[ -n "$dev" ] || continue
-				case "$dev" in @*|lo|br-*|pppoe-*|wg*|tun*|tap*) continue ;; esac
+				case "$dev" in @*|/dev/*|lo|br-*|pppoe-*|wg*|tun*|tap*|ds-*|map-*|464-*|6rd-*|6in4-*) continue ;; esac
 				phys="$(ark_hw_resolve_phys_dev "$dev")"
 				for item in "$dev" "$phys"; do
 					[ -n "$item" ] || continue
@@ -127,6 +157,30 @@ ark_hw_list_wan_phys_devs() {
 				;;
 		esac
 	done
+	# IPv6-only fallback (ex: wan6 direto em eth1 sem WAN IPv4)
+	if [ "$has_v4_wan" -eq 0 ] || [ -z "$out" ]; then
+		sec_proto="$(_ark_hw_uci get network.wan6.proto || echo '')"
+		sec_auto="$(_ark_hw_uci get network.wan6.auto || echo 1)"
+		sec_dis="$(_ark_hw_uci get network.wan6.disabled || echo 0)"
+		if [ -n "$sec_proto" ] && [ "$sec_proto" != "none" ] && [ "$sec_auto" != "0" ] && [ "$sec_dis" != "1" ]; then
+			dev="$(_ark_hw_uci get network.wan6.device || _ark_hw_uci get network.wan6.ifname || echo '')"
+			case "$dev" in
+				@*) dev="$(_ark_hw_uci get "network.${dev#@}.device" || _ark_hw_uci get "network.${dev#@}.ifname" || echo '')" ;;
+			esac
+			case "$dev" in
+				''|@*|/dev/*|lo|br-*|pppoe-*|wg*|tun*|tap*) ;;
+				*)
+					phys="$(ark_hw_resolve_phys_dev "$dev")"
+					for item in "$dev" "$phys"; do
+						[ -n "$item" ] || continue
+						found=0
+						case " $out " in *" $item "*) found=1 ;; esac
+						[ "$found" -eq 0 ] && out="${out:+$out }$item"
+					done
+					;;
+			esac
+		fi
+	fi
 	printf '%s\n' "$out"
 }
 
@@ -290,12 +344,75 @@ ark_hw_has_ingress_sqm() {
 	return 1
 }
 
+# Prints 1-based slot and returns 0 when target_iface runs single-queue ingress SQM (ifb4* single TX queue)
+_ark_hw_singleq_ingress_slot() {
+	local target_iface="$1"
+	local root_prefix="${ARK_ROOT:-}"
+	local sec en dl sq_if net_dev slot=0 matched=0
+	for sec in $(_ark_hw_uci show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
+		en="$(_ark_hw_uci get "sqm.${sec}.enabled" || echo '0')"
+		[ "$en" = "1" ] || continue
+		dl="$(_ark_hw_uci get "sqm.${sec}.download" || echo '0')"
+		case "$dl" in ''|*[!0-9]*) dl=0 ;; esac
+		[ "$dl" -gt 0 ] 2>/dev/null || continue
+		slot=$((slot + 1))
+		sq_if="$(_ark_hw_uci get "sqm.${sec}.interface" || true)"
+		if [ "$sq_if" = "$target_iface" ] || [ "pppoe-${sq_if}" = "$target_iface" ]; then
+			matched=1
+		elif [ -z "$sq_if" ] && { [ "$sec" = "$target_iface" ] || [ "pppoe-$sec" = "$target_iface" ] || { [ "$sec" = "wan1" ] && [ "$target_iface" = "pppoe-wan" ]; }; }; then
+			matched=1
+		elif [ -n "$sq_if" ]; then
+			net_dev="$(_ark_hw_uci get "network.${sq_if}.device" 2>/dev/null || _ark_hw_uci get "network.${sq_if}.ifname" 2>/dev/null || true)"
+			[ "$net_dev" = "$target_iface" ] && matched=1
+		fi
+		if [ "$matched" -eq 1 ]; then
+			if [ -d "${root_prefix}/sys/class/net/ifb4${target_iface}/queues/tx-1" ] || \
+			   grep -Fqx "ifb4${target_iface}" "${root_prefix}/tmp/ark_sqm_cake_mq.state" 2>/dev/null; then
+				return 1
+			fi
+			printf '%s\n' "$slot"
+			return 0
+		fi
+	done
+	return 1
+}
+
+# Returns 0 when any enabled SQM queue shapes egress (upload > 0) through a single-queue root qdisc
+_ark_hw_has_singleq_egress_sqm() {
+	local root_prefix="${ARK_ROOT:-}"
+	local sec en ul sq_if qd
+	for sec in $(_ark_hw_uci show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
+		en="$(_ark_hw_uci get "sqm.${sec}.enabled" || echo '0')"
+		[ "$en" = "1" ] || continue
+		ul="$(_ark_hw_uci get "sqm.${sec}.upload" || echo '0')"
+		case "$ul" in ''|*[!0-9]*) ul=0 ;; esac
+		[ "$ul" -gt 0 ] 2>/dev/null || continue
+		sq_if="$(_ark_hw_uci get "sqm.${sec}.interface" || true)"
+		case "$sq_if" in
+			''|pppoe*|ppp*|*.*) return 0 ;;
+		esac
+		[ -d "${root_prefix}/sys/class/net/${sq_if}/queues/tx-1" ] || return 0
+		grep -Fqx "$sq_if" "${root_prefix}/tmp/ark_sqm_cake_mq.state" 2>/dev/null && continue
+		qd="$(_ark_hw_uci get "sqm.${sec}.qdisc" || echo cake)"
+		[ "$qd" = "cake_mq" ] && continue
+		return 0
+	done
+	return 1
+}
+
 # Computes ARK_LAT_MODE, ARK_GRO_CAP, ARK_GRO_TO, ARK_NAPI_DEF, ARK_BUDGET_USECS
 ark_hw_latency_profile() {
-	local sqm_on=0 hw_offload_on=0
+	local sqm_on=0 hw_offload_on=0 max_dl=0 s_sec s_en s_dl
 
 	if _ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
 		sqm_on=1
+		for s_sec in $(_ark_hw_uci show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
+			s_en="$(_ark_hw_uci get "sqm.${s_sec}.enabled" || echo '0')"
+			[ "$s_en" = "1" ] || continue
+			s_dl="$(_ark_hw_uci get "sqm.${s_sec}.download" || echo '0')"
+			case "$s_dl" in ''|*[!0-9]*) s_dl=0 ;; esac
+			[ "$s_dl" -gt "$max_dl" ] 2>/dev/null && max_dl="$s_dl"
+		done
 	fi
 	if [ "$(_ark_hw_uci get firewall.@defaults[0].flow_offloading_hw || echo '0')" = "1" ]; then
 		hw_offload_on=1
@@ -303,7 +420,13 @@ ark_hw_latency_profile() {
 
 	if [ "$sqm_on" -eq 1 ]; then
 		ARK_LAT_MODE="sqm"
-		ARK_GRO_CAP=8192
+		if [ "$max_dl" -ge 700000 ] 2>/dev/null; then
+			ARK_GRO_CAP=32768
+		elif [ "$max_dl" -ge 300000 ] 2>/dev/null; then
+			ARK_GRO_CAP=16384
+		else
+			ARK_GRO_CAP=8192
+		fi
 		ARK_GRO_TO=20000
 		ARK_NAPI_DEF=2
 		ARK_BUDGET_USECS=4000
@@ -463,7 +586,7 @@ ark_hw_compute_rps_target() {
 	local wifi_active="$3"
 	local wan_phys_list="${4:-}"
 	local root_prefix="${ARK_ROOT:-}"
-	local rx_q cpu_list c is_ipoe_wan=0 ccd_cpus
+	local rx_q cpu_list c is_ipoe_wan=0 ccd_cpus ipoe_sw_boost=0 orig_iface="$iface" _ing_slot=""
 
 	case "$cpu_cores" in ''|*[!0-9]*) cpu_cores=1 ;; esac
 	if [ "$cpu_cores" -le 1 ]; then
@@ -504,6 +627,11 @@ ark_hw_compute_rps_target() {
 	esac
 
 	if [ "$is_ipoe_wan" -eq 1 ]; then
+		if [ "$cpu_cores" -ge 4 ] && \
+		   ! _ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'" && \
+		   [ "$(_ark_hw_uci get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo 0)" != "1" ]; then
+			ipoe_sw_boost=1
+		fi
 		iface="pppoe-ipoe"
 	fi
 
@@ -515,8 +643,22 @@ ark_hw_compute_rps_target() {
 			elif [ "$cpu_cores" -eq 3 ]; then
 				printf '3\n'
 			elif [ "$cpu_cores" -eq 4 ]; then
-				if [ "$wifi_active" -eq 1 ]; then
-					# CPU0..1 (0x3): isolates CPU2 (Wi-Fi) and CPU3 (Eth DMA RX)
+				if [ "$ipoe_sw_boost" -eq 1 ]; then
+					# 4-core IPoE sem SQM e sem PPE HW: expande para CPU0..2 (0x7) evitando gargalo em 2 nucleos
+					printf '7\n'
+				elif _ing_slot="$(_ark_hw_singleq_ingress_slot "$orig_iface")"; then
+					# Single-queue ifb4* (CAKE/HFSC) serializes on 1 root_lock + 1 ri_tasklet:
+					# pin WAN RPS to 1 dedicated worker core (CPU1 with Wi-Fi, CPU2 when wired-only;
+					# secondary Multi-WAN -> CPU0) to eliminate root_lock bouncing and CPU0 mt76-tx RT contention.
+					if [ "$_ing_slot" -ge 2 ] 2>/dev/null; then
+						printf '1\n'
+					elif [ "$wifi_active" -eq 1 ]; then
+						printf '2\n'
+					else
+						printf '4\n'
+					fi
+				elif [ "$wifi_active" -eq 1 ]; then
+					# Non-SQM (or upload-only / multi-queue IFB): CPU0..1 (0x3) isolates CPU2 (Wi-Fi) and CPU3 (Eth DMA RX)
 					printf '3\n'
 				else
 					# Wired-only 4-core (or Wi-Fi disabled): unlock CPU2 -> CPU0..2 (0x7)
@@ -538,9 +680,11 @@ ark_hw_compute_rps_target() {
 					ark_hw_cpus_to_bitmask "$cpu_list"
 				fi
 			else
-				# 5..7 cores: CPU0,1 + CPU4..N-1 (plus CPU2 if no Wi-Fi; skips CPU3 Eth RX)
+				# 5..7 cores: CPU0,1 + CPU4..N-1 (plus CPU2 if no Wi-Fi or IPoE SW boost; skips CPU3 Eth RX)
 				cpu_list="0 1"
-				[ "$wifi_active" -eq 0 ] && cpu_list="$cpu_list 2"
+				if [ "$wifi_active" -eq 0 ] || [ "$ipoe_sw_boost" -eq 1 ]; then
+					cpu_list="$cpu_list 2"
+				fi
 				c=4
 				while [ "$c" -lt "$cpu_cores" ]; do
 					cpu_list="$cpu_list $c"
@@ -555,8 +699,11 @@ ark_hw_compute_rps_target() {
 			elif [ "$cpu_cores" -eq 3 ]; then
 				printf '3\n'
 			elif [ "$cpu_cores" -eq 4 ]; then
-				# 4-Core: isolate CPU2 (Wi-Fi IRQ + napi/phy*) when Wi-Fi is active; unlock CPU0..2 (0x7) when wired-only
-				if [ "$wifi_active" -eq 1 ]; then
+				if _ark_hw_has_singleq_egress_sqm; then
+					# Pin LAN upload RPS onto CPU0 (0x1) to avoid egress CAKE root_lock bouncing and decouple from CPU1/CPU2 ingress SQM
+					printf '1\n'
+				elif [ "$wifi_active" -eq 1 ]; then
+					# 4-Core: isolate CPU2 (Wi-Fi IRQ + napi/phy*) when Wi-Fi is active; unlock CPU0..2 (0x7) when wired-only
 					printf '3\n'
 				else
 					printf '7\n'
@@ -591,8 +738,13 @@ ark_hw_compute_rps_target() {
 			elif [ "$cpu_cores" -eq 3 ]; then
 				printf '1\n'
 			elif [ "$cpu_cores" -eq 4 ]; then
-				# CPU0..1 (0x3): offloads Wi-Fi RX away from CPU2 (Wi-Fi IRQ/tasklet) and CPU3 (Eth RX)
-				printf '3\n'
+				if _ark_hw_has_singleq_egress_sqm; then
+					# Pin Wi-Fi upload RPS onto CPU0 (0x1) to avoid egress CAKE root_lock bouncing and keep CPU1 free for ingress SQM
+					printf '1\n'
+				else
+					# CPU0..1 (0x3): offloads Wi-Fi RX away from CPU2 (Wi-Fi IRQ/tasklet) and CPU3 (Eth RX)
+					printf '3\n'
+				fi
 			elif [ "$cpu_cores" -ge 8 ]; then
 				ccd_cpus="$(ark_hw_ccd0_worker_cpus "$cpu_cores" "$wifi_active")"
 				if [ -n "$ccd_cpus" ]; then
@@ -624,7 +776,9 @@ ark_hw_compute_rps_target() {
 				elif [ "$cpu_cores" -eq 3 ]; then
 					printf '3\n'
 				elif [ "$cpu_cores" -eq 4 ]; then
-					if [ "$wifi_active" -eq 1 ]; then
+					if _ark_hw_has_singleq_egress_sqm; then
+						printf '1\n'
+					elif [ "$wifi_active" -eq 1 ]; then
 						printf '3\n'
 					else
 						printf '7\n'
@@ -684,22 +838,86 @@ _ark_hw_has_pppoe_or_sqm() {
 	return 1
 }
 
-# Detects whether this node operates as an L2 Access Point / Satellite (no local NAT gateway)
+# Detects whether this node operates as an L2 Access Point / HUB / Satellite (no local NAT gateway)
 _ark_hw_is_ap_mode() {
-	local nm role dhcp_ig lan_gw
-	nm="$(_ark_hw_uci get equipe_dashboard.main.network_mode 2>/dev/null || true)"
+	local nm role dhcp_ig lan_gw lan_proto
+	nm="$(_ark_hw_uci get equipe_dashboard.main.network_mode 2>/dev/null || _ark_hw_uci get equipe_dashboard.general.network_mode 2>/dev/null || true)"
 	case "$nm" in
-		ap|satellite|secondary) return 0 ;;
-		router|master) return 1 ;;
+		ap|hub|satellite|secondary) return 0 ;;
 	esac
-	role="$(_ark_hw_uci get equipe_dashboard.general.role 2>/dev/null || true)"
+	role="$(_ark_hw_uci get equipe_dashboard.general.role 2>/dev/null || _ark_hw_uci get equipe_dashboard.mesh.role 2>/dev/null || true)"
 	case "$role" in
-		ap|satellite|secondary) return 0 ;;
+		ap|hub|satellite|secondary) return 0 ;;
+		master|primary|gateway) return 1 ;;
 	esac
+	[ "$nm" = "router" ] && return 1
 	dhcp_ig="$(_ark_hw_uci get dhcp.lan.ignore 2>/dev/null || echo '0')"
 	lan_gw="$(_ark_hw_uci get network.lan.gateway 2>/dev/null || true)"
-	[ "$dhcp_ig" = "1" ] && [ -n "$lan_gw" ] && return 0
+	lan_proto="$(_ark_hw_uci get network.lan.proto 2>/dev/null || true)"
+	[ "$dhcp_ig" = "1" ] && { [ -n "$lan_gw" ] || [ "$lan_proto" = "dhcp" ]; } && return 0
 	return 1
+}
+
+# Canonical RAM-tier sysctl parameters shared by ark-hardware-tune and system_hardware_auto_tune (SYS-20)
+ark_hw_compute_ram_tier_params() {
+	local mem_kb="${1:-262144}" cores="${2:-1}" tier_ov="${3:-}" tier=""
+	case "$mem_kb" in ''|*[!0-9]*) mem_kb=262144 ;; esac
+	case "$cores" in ''|*[!0-9]*) cores=1 ;; esac
+	if [ -n "$tier_ov" ]; then
+		tier="$tier_ov"
+	elif [ "$mem_kb" -lt 114688 ]; then
+		tier="ultra_low"
+	elif [ "$mem_kb" -le 196608 ] || [ "$cores" -le 1 ]; then
+		tier="low"
+	elif [ "$mem_kb" -le 393216 ]; then
+		tier="standard"
+	elif [ "$mem_kb" -le 1572864 ]; then
+		tier="high"
+	else
+		tier="extreme"
+	fi
+	ARK_RAM_TIER="$tier"
+	ARK_RPS_ENTRIES=0
+	case "$tier" in
+		ultra_low)
+			ARK_CT_MAX=16384; ARK_TCP_BUF=524288; ARK_BACKLOG=1000; ARK_MIN_FREE=4096
+			ARK_BUDGET=300; ARK_DEV_WEIGHT=64; ARK_UHTTPD_CONNS=30
+			ARK_QDISC_MEM="2Mb"; ARK_QDISC_LIMIT=1024; ARK_QDISC_ECN="noecn"
+			ARK_VFS_CACHE=150; ARK_DIRTY=10; ARK_DIRTY_BG=5; ARK_DNS_CACHE=150
+			;;
+		low)
+			ARK_CT_MAX=32768; ARK_TCP_BUF=1048576; ARK_BACKLOG=2000; ARK_MIN_FREE=4096
+			ARK_BUDGET=300; ARK_DEV_WEIGHT=64; ARK_UHTTPD_CONNS=30
+			ARK_QDISC_MEM="2Mb"; ARK_QDISC_LIMIT=1024; ARK_QDISC_ECN="noecn"
+			ARK_VFS_CACHE=120; ARK_DIRTY=15; ARK_DIRTY_BG=7; ARK_DNS_CACHE=500
+			;;
+		standard|mid)
+			ARK_RAM_TIER="standard"
+			ARK_CT_MAX=65536; ARK_TCP_BUF=4194304; ARK_BACKLOG=5000; ARK_MIN_FREE=16384
+			ARK_BUDGET=300; ARK_DEV_WEIGHT=64; ARK_UHTTPD_CONNS=80
+			ARK_QDISC_MEM="16Mb"; ARK_QDISC_LIMIT=10240; ARK_QDISC_ECN="ecn"
+			ARK_VFS_CACHE=100; ARK_DIRTY=20; ARK_DIRTY_BG=10; ARK_DNS_CACHE=1000
+			;;
+		high)
+			ARK_CT_MAX=131072; ARK_TCP_BUF=16777216; ARK_BACKLOG=10000; ARK_MIN_FREE=65536
+			if [ "$mem_kb" -le 550000 ] || { command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm; }; then
+				ARK_MIN_FREE=16384
+			fi
+			ARK_BUDGET=1200; ARK_DEV_WEIGHT=256; ARK_UHTTPD_CONNS=150
+			ARK_QDISC_MEM="64Mb"; ARK_QDISC_LIMIT=10240; ARK_QDISC_ECN="ecn"
+			ARK_VFS_CACHE=100; ARK_DIRTY=20; ARK_DIRTY_BG=10; ARK_DNS_CACHE=2500
+			;;
+		extreme|ultra|*)
+			ARK_RAM_TIER="extreme"
+			ARK_CT_MAX=262144; ARK_TCP_BUF=16777216; ARK_BACKLOG=25000; ARK_MIN_FREE=131072
+			ARK_BUDGET=1200; ARK_DEV_WEIGHT=256; ARK_UHTTPD_CONNS=150
+			ARK_QDISC_MEM="64Mb"; ARK_QDISC_LIMIT=10240; ARK_QDISC_ECN="ecn"
+			ARK_VFS_CACHE=100; ARK_DIRTY=20; ARK_DIRTY_BG=10; ARK_DNS_CACHE=5000
+			if [ "$mem_kb" -ge 3670016 ]; then
+				ARK_TCP_BUF=33554432; ARK_QDISC_LIMIT=20480; ARK_BACKLOG=50000
+			fi
+			;;
+	esac
 }
 
 # Ensures bridger never blacklists a bridged uplink port (e.g. "wan" inside br-lan on Dumb APs)
@@ -725,16 +943,16 @@ ark_hw_bridger_ensure_uplink() {
 # Distribute hardware IRQs (and NAPI kthreads on live systems) respecting multi-queue RSS NICs
 ark_hw_tune_irq_affinity() {
 	local cores="$1"
+	local scope="${2:-all}"
 	local root_prefix="${ARK_ROOT:-}"
 	local proc_int="${root_prefix}/proc/interrupts"
 	local proc_irq="${root_prefix}/proc/irq"
 	local wifi_active=0 eth_mask=2 eth_alt_mask=2 wifi_mask=2 wifi_cpu=-1
 	local eth_irq_count=0 eth_idx=0 irq name target_mask
-	local rss_cpus="" rss_count=0 c slot chosen_cpu
+	local rss_cpus="" rss_count=0 c slot chosen_cpu has_rx_rss=0 _qrx
 
 	case "$cores" in ''|*[!0-9]*) cores=1 ;; esac
 	[ "$cores" -ge 2 ] || return 0
-	[ -f "$proc_int" ] && [ -d "$proc_irq" ] || return 0
 
 	ark_hw_detect_wifi_active && wifi_active=1
 
@@ -778,26 +996,28 @@ ark_hw_tune_irq_affinity() {
 
 	# Detect PCI BDFs of active USB Ethernet NICs (e.g. USB 2.5GbE r8152/ax88179 behind xhci_hcd)
 	local usb_nic_bdfs="" _ndev _ndev_link _bdf
-	for _ndev in "${root_prefix}/sys/class/net"/*; do
-		[ -e "$_ndev/device" ] || [ -L "$_ndev/device" ] || continue
-		[ -d "$_ndev/wireless" ] || [ -d "$_ndev/phy80211" ] && continue
-		_ndev_link="$(readlink -f "$_ndev/device" 2>/dev/null || true)"
-		case "$_ndev_link" in
-			*usb*) ;;
-			*) _ndev_link="$(readlink "$_ndev/device" 2>/dev/null || true)" ;;
-		esac
-		case "$_ndev_link" in
-			*usb*)
-				_bdf="$(printf '%s\n' "$_ndev_link" | sed -n 's|.*/\([0-9a-fA-F]\{4\}:[0-9a-fA-F]\{2\}:[0-9a-fA-F]\{2\}\.[0-9]\)/usb.*|\1|p')"
-				if [ -n "$_bdf" ]; then
-					case "|${usb_nic_bdfs}|" in
-						*"|${_bdf}|"*) ;;
-						*) usb_nic_bdfs="${usb_nic_bdfs:+${usb_nic_bdfs}|}${_bdf}" ;;
-					esac
-				fi
-				;;
-		esac
-	done
+	if [ "$scope" != "wifi" ]; then
+		for _ndev in "${root_prefix}/sys/class/net"/*; do
+			[ -e "$_ndev/device" ] || [ -L "$_ndev/device" ] || continue
+			[ -d "$_ndev/wireless" ] || [ -d "$_ndev/phy80211" ] && continue
+			_ndev_link="$(readlink -f "$_ndev/device" 2>/dev/null || true)"
+			case "$_ndev_link" in
+				*usb*) ;;
+				*) _ndev_link="$(readlink "$_ndev/device" 2>/dev/null || true)" ;;
+			esac
+			case "$_ndev_link" in
+				*usb*)
+					_bdf="$(printf '%s\n' "$_ndev_link" | sed -n 's|.*/\([0-9a-fA-F]\{4\}:[0-9a-fA-F]\{2\}:[0-9a-fA-F]\{2\}\.[0-9]\)/usb.*|\1|p')"
+					if [ -n "$_bdf" ]; then
+						case "|${usb_nic_bdfs}|" in
+							*"|${_bdf}|"*) ;;
+							*) usb_nic_bdfs="${usb_nic_bdfs:+${usb_nic_bdfs}|}${_bdf}" ;;
+						esac
+					fi
+					;;
+			esac
+		done
+	fi
 
 	# Blindagem Qualcomm QSDK / NSS / ECM (IPQ5332 / Acer Predator T7):
 	# Preserva a afinidade nativa EDMA/NSS/PPE-DS/QCN9224 do kernel QSDK; concentrar todas as IRQs
@@ -809,66 +1029,84 @@ ark_hw_tune_irq_affinity() {
 		return 0
 	fi
 
-	# Count Ethernet IRQs to detect true Multi-Queue RSS NICs (> 2 Ethernet queues)
-	eth_irq_count="$(awk -v ubdf="$usb_nic_bdfs" '
-		/ethernet|mtk_eth|edma|nss|igb|igc|i225|ixgbe|i40e|e1000|r8169|r8125|r8126|virtio|mlx|bnxt|sfc/ || $NF ~ /^(eth|enp|eno|ens)[0-9]/ { c++; next }
-		ubdf != "" && /xhci_hcd/ && $0 ~ ubdf { c++ }
-		END { print c+0 }
-	' "$proc_int" 2>/dev/null || echo 0)"
+	if [ -f "$proc_int" ] && [ -d "$proc_irq" ]; then
+		if [ "$scope" != "wifi" ]; then
+			# Count Ethernet IRQs to detect true Multi-Queue RSS NICs (>=4 queues or >2 with sysfs rx-1)
+			eth_irq_count="$(awk -v ubdf="$usb_nic_bdfs" '
+				/ethernet|mtk_eth|edma|nss|igb|igc|i225|ixgbe|i40e|e1000|r8169|r8125|r8126|virtio|mlx|bnxt|sfc/ || $NF ~ /^(eth|enp|eno|ens)[0-9]/ { c++; next }
+				ubdf != "" && /xhci_hcd/ && $0 ~ ubdf { c++ }
+				END { print c+0 }
+			' "$proc_int" 2>/dev/null || echo 0)"
 
-	# Build round-robin CPU list for multi-queue RSS NICs (> 2 Ethernet IRQs on 4+ cores)
-	if [ "$eth_irq_count" -gt 2 ] && [ "$cores" -ge 4 ]; then
-		c=1
-		while [ "$c" -lt "$cores" ]; do
-			if [ "$wifi_active" -eq 1 ] && [ "$c" -eq "$wifi_cpu" ]; then
-				c=$((c + 1))
-				continue
+			for _qrx in "${root_prefix}/sys/class/net"/*/queues/rx-1; do
+				[ -d "$_qrx" ] && { has_rx_rss=1; break; }
+			done
+
+			# Build round-robin CPU list ONLY for true Multi-Queue RSS NICs (avoids colliding 3-IRQ single-RX mtk_eth onto CPU2)
+			if [ "$cores" -ge 4 ] && { [ "$eth_irq_count" -ge 4 ] || { [ "$eth_irq_count" -gt 2 ] && [ "$has_rx_rss" -eq 1 ]; }; }; then
+				c=1
+				while [ "$c" -lt "$cores" ]; do
+					if [ "$wifi_active" -eq 1 ] && [ "$c" -eq "$wifi_cpu" ]; then
+						c=$((c + 1))
+						continue
+					fi
+					rss_cpus="${rss_cpus:+$rss_cpus }$c"
+					rss_count=$((rss_count + 1))
+					c=$((c + 1))
+				done
+				# If wired-only and queue count >= cores, append CPU0 as final slot for 1:1 RSS mapping
+				if [ "$wifi_active" -eq 0 ] && [ "$eth_irq_count" -ge "$cores" ]; then
+					rss_cpus="${rss_cpus:+$rss_cpus }0"
+					rss_count=$((rss_count + 1))
+				fi
 			fi
-			rss_cpus="${rss_cpus:+$rss_cpus }$c"
-			rss_count=$((rss_count + 1))
-			c=$((c + 1))
-		done
-		# If wired-only and queue count >= cores, append CPU0 as final slot for 1:1 RSS mapping
-		if [ "$wifi_active" -eq 0 ] && [ "$eth_irq_count" -ge "$cores" ]; then
-			rss_cpus="${rss_cpus:+$rss_cpus }0"
-			rss_count=$((rss_count + 1))
 		fi
+
+		awk -v ubdf="$usb_nic_bdfs" '
+			/ethernet|mtk_eth|edma|nss|igb|igc|i225|ixgbe|i40e|e1000|r8169|r8125|r8126|virtio|mlx|bnxt|sfc|mt76|mt79|ath|qca|rtw|rtl|brcm|wifi|wlan/ || $NF ~ /^(eth|enp|eno|ens)[0-9]/ { sub(/:/, "", $1); print $1, $NF; next }
+			ubdf != "" && /xhci_hcd/ && $0 ~ ubdf { sub(/:/, "", $1); print $1, "usb_eth_xhci" }
+		' "$proc_int" 2>/dev/null | while read -r irq name; do
+			[ -n "$irq" ] && [ -f "${proc_irq}/${irq}/smp_affinity" ] || continue
+			case "$name" in
+				usb_eth_xhci|*ethernet*|mtk_eth|*eth*|enp*|eno*|ens*|*edma*|*nss*|*igb*|*igc*|*i225*|*ixgbe*|*i40e*|*e1000*|*r8169*|*r8125*|*r8126*|*virtio*|*mlx*|*bnxt*|*sfc*)
+					[ "$scope" = "wifi" ] && continue
+					if [ "$rss_count" -gt 0 ]; then
+						slot=$(( (eth_idx % rss_count) + 1 ))
+						chosen_cpu="$(printf '%s\n' "$rss_cpus" | awk -v s="$slot" '{print $s}')"
+						target_mask="$(ark_hw_cpu_bitmask "$chosen_cpu")"
+						echo "$target_mask" > "${proc_irq}/${irq}/smp_affinity" 2>/dev/null || true
+					elif [ "$((eth_idx % 2))" -eq 0 ]; then
+						echo "$eth_mask" > "${proc_irq}/${irq}/smp_affinity" 2>/dev/null || true
+					else
+						echo "$eth_alt_mask" > "${proc_irq}/${irq}/smp_affinity" 2>/dev/null || true
+					fi
+					eth_idx=$((eth_idx + 1))
+					;;
+				mt76*|mt79*|ath*|qca*|rtw*|rtl*|brcm*|*wifi*|*wlan*)
+					echo "$wifi_mask" > "${proc_irq}/${irq}/smp_affinity" 2>/dev/null || true
+					;;
+			esac
+		done
 	fi
 
-	awk -v ubdf="$usb_nic_bdfs" '
-		/ethernet|mtk_eth|edma|nss|igb|igc|i225|ixgbe|i40e|e1000|r8169|r8125|r8126|virtio|mlx|bnxt|sfc|mt76|mt79|ath|qca|rtw|rtl|brcm|wifi|wlan/ || $NF ~ /^(eth|enp|eno|ens)[0-9]/ { sub(/:/, "", $1); print $1, $NF; next }
-		ubdf != "" && /xhci_hcd/ && $0 ~ ubdf { sub(/:/, "", $1); print $1, "usb_eth_xhci" }
-	' "$proc_int" 2>/dev/null | while read -r irq name; do
-		[ -n "$irq" ] && [ -f "${proc_irq}/${irq}/smp_affinity" ] || continue
-		case "$name" in
-			usb_eth_xhci|*ethernet*|mtk_eth|*eth*|enp*|eno*|ens*|*edma*|*nss*|*igb*|*igc*|*i225*|*ixgbe*|*i40e*|*e1000*|*r8169*|*r8125*|*r8126*|*virtio*|*mlx*|*bnxt*|*sfc*)
-				if [ "$rss_count" -gt 0 ]; then
-					slot=$(( (eth_idx % rss_count) + 1 ))
-					chosen_cpu="$(printf '%s\n' "$rss_cpus" | awk -v s="$slot" '{print $s}')"
-					target_mask="$(ark_hw_cpu_bitmask "$chosen_cpu")"
-					echo "$target_mask" > "${proc_irq}/${irq}/smp_affinity" 2>/dev/null || true
-				elif [ "$((eth_idx % 2))" -eq 0 ]; then
-					echo "$eth_mask" > "${proc_irq}/${irq}/smp_affinity" 2>/dev/null || true
-				else
-					echo "$eth_alt_mask" > "${proc_irq}/${irq}/smp_affinity" 2>/dev/null || true
-				fi
-				eth_idx=$((eth_idx + 1))
-				;;
-			mt76*|mt79*|ath*|qca*|rtw*|rtl*|brcm*|*wifi*|*wlan*)
-				echo "$wifi_mask" > "${proc_irq}/${irq}/smp_affinity" 2>/dev/null || true
-				;;
-		esac
-	done
-
-	# Pin threaded NAPI kthreads on live systems (skip under ARK_ROOT unit tests)
-	if [ -z "$root_prefix" ]; then
-		[ -w /sys/module/mtk_eth/parameters/rx_dim_max_us ] && echo 40 > /sys/module/mtk_eth/parameters/rx_dim_max_us 2>/dev/null || true
+	# Pin threaded NAPI & mt76-tx kthreads on live systems (or when ARK_HW_TEST_TASKSET=1)
+	if [ -z "$root_prefix" ] || [ "${ARK_HW_TEST_TASKSET:-0}" = "1" ]; then
+		if [ -z "$root_prefix" ] && [ "$scope" != "wifi" ]; then
+			[ -w /sys/module/mtk_eth/parameters/rx_dim_max_us ] && echo 40 > /sys/module/mtk_eth/parameters/rx_dim_max_us 2>/dev/null || true
+		fi
 		if command -v taskset >/dev/null 2>&1; then
 			local napi_eth_idx=0 npid nname
-			ps -w 2>/dev/null | awk '/\[napi\/|\[mt76-tx/ {pid=$1; sub(/^[^[]*\[/, "["); print pid, $0}' | while read -r npid nname; do
+			# Sort deterministically by NAPI ID suffix (e.g. napi/mtk_eth-5 TX before -6 RX), falling back to PID
+			ps -w 2>/dev/null | awk '/\[napi\/|\[mt76-tx/ {
+				pid=$1; sub(/^[^[]*\[/, "[");
+				key=pid;
+				if (match($0, /-[0-9]+\]$/)) key=substr($0, RSTART + 1, RLENGTH - 2) + 0;
+				printf "%010d %s %s\n", key, pid, $0
+			}' | sort -n | cut -d' ' -f2- | while read -r npid nname; do
 				[ -n "$npid" ] || continue
 				case "$nname" in
 					*mtk_eth*|*eth*|*edma*|*nss*|*igb*|*igc*|*ixgbe*)
+						[ "$scope" = "wifi" ] && continue
 						if [ "$rss_count" -gt 0 ]; then
 							slot=$(( (napi_eth_idx % rss_count) + 1 ))
 							chosen_cpu="$(printf '%s\n' "$rss_cpus" | awk -v s="$slot" '{print $s}')"
@@ -895,8 +1133,9 @@ ark_hw_tune_irq_affinity() {
 				esac
 			done
 		fi
-		logger -t ark-hardware-tune "Afinidade de IRQ/NAPI (${cores} cores, eth_irqs=${eth_irq_count}, wifi=${wifi_active}): Eth(0x${eth_mask}/0x${eth_alt_mask}, rss=${rss_count}), Wi-Fi(0x${wifi_mask})."
+		[ -z "$root_prefix" ] && logger -t ark-hardware-tune "Afinidade de IRQ/NAPI (${cores} cores, scope=${scope}, eth_irqs=${eth_irq_count}, wifi=${wifi_active}): Eth(0x${eth_mask}/0x${eth_alt_mask}, rss=${rss_count}), Wi-Fi(0x${wifi_mask})."
 	fi
+	return 0
 }
 
 # -----------------------------------------------------------------------------
@@ -964,7 +1203,7 @@ ark_hw_tune_usb_nic() {
 ark_hw_disable_power_saving() {
 	local root_prefix="${ARK_ROOT:-}"
 	local ps_cfg pci_d pci_cls pci_ven ndev ifn udev bclass sub is_mass is_usb_net mod_file
-	local _is_qsdk_ecm=0 _is_qca_wifi=0 _is_t7=0
+	local _is_qsdk_ecm=0 _is_qca_wifi=0 _is_t7=0 _is_w6x=0
 
 	ps_cfg="$(_ark_hw_uci get equipe_dashboard.tuning.power_save || echo '0')"
 	[ "$ps_cfg" = "1" ] && return 0
@@ -985,6 +1224,9 @@ ark_hw_disable_power_saving() {
 	elif grep -qiE 'predator[- ]connect[- ]t7|predator.*t7' "${root_prefix}/tmp/sysinfo/model" "${root_prefix}/tmp/sysinfo/board_name" "${root_prefix}/tmp/model" 2>/dev/null || \
 	     grep -q '^T7_' "${root_prefix}/etc/version" 2>/dev/null; then
 		_is_t7=1
+	fi
+	if grep -qiE 'acer,predator-w6x|predator[- ]connect[- ]w6x|predator.*w6x' "${root_prefix}/tmp/sysinfo/board_name" "${root_prefix}/tmp/sysinfo/model" "${root_prefix}/tmp/model" 2>/dev/null; then
+		_is_w6x=1
 	fi
 
 	# 1. PCIe ASPM policy & runtime PM for Network/Wireless PCI functions (0x02*)
@@ -1080,11 +1322,13 @@ ark_hw_disable_power_saving() {
 
 	# 5. Disable IEEE 802.3az Energy Efficient Ethernet (EEE) only when currently enabled
 	# Blindagem Acer Predator Connect T7 (DNR-08): a PHY 2.5G dedicada da WAN (eth0) nao suporta toggle EEE via ethtool.
+	# Blindagem Acer Predator Connect W6x: a PHY 2.5G Maxlinear GPY211C da WAN (eth1) gera kern.warn em ethtool ioctl sem netlink.
 	if command -v ethtool >/dev/null 2>&1; then
 		for ndev in "${root_prefix}/sys/class/net"/*; do
 			[ -d "$ndev" ] || continue
 			ifn="${ndev##*/}"
 			[ "$_is_t7" = "1" ] && [ "$ifn" = "eth0" ] && continue
+			[ "$_is_w6x" = "1" ] && [ "$ifn" = "eth1" ] && continue
 			case "$ifn" in
 				eth*|lan*|en*|igb*|igc*|ixgbe*)
 					if ethtool --show-eee "$ifn" 2>/dev/null | grep -q "EEE status: enabled"; then
@@ -1675,12 +1919,14 @@ _ark_ensure_fw3_resync_include() {
 # Strictly skips Qualcomm QSDK ECM targets so it never collides with qca-nss-ecm datapaths.
 _ark_sync_hybrid_flow_offload_fw3() {
 	local hybrid_allow="${1:-0}"
+	local hybrid_dl="${2:-1}"
+	local hybrid_ul="${3:-1}"
 	local root_prefix="${ARK_ROOT:-}"
 	local fw_dir
 	fw_dir="$(ark_fw_runtime_dir)"
 	local fw3_sh="${fw_dir}/ark-hybrid-offload-fw3.sh"
 	local fw3_new="${fw3_sh}.new"
-	local mwan_cnt=0 msec fullcone_on=0 fc_mode dev_limits=0 qsdk_ecm=0 offload_ok=0 _t
+	local mwan_cnt=0 msec fullcone_on=0 fc_mode fz dev_limits=0 qsdk_ecm=0 offload_ok=0 _t
 
 	if command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm; then
 		qsdk_ecm=1
@@ -1690,7 +1936,8 @@ _ark_sync_hybrid_flow_offload_fw3() {
 		qsdk_ecm=1
 	fi
 
-	if [ "$qsdk_ecm" -eq 0 ] && [ "$hybrid_allow" -eq 1 ] && \
+	# xt_FLOWOFFLOAD e bidirecional (--connbytes-dir both): incompativel com Upload-Only (dl=1, ul=0)
+	if [ "$qsdk_ecm" -eq 0 ] && [ "$hybrid_allow" -eq 1 ] && [ "$hybrid_ul" -eq 1 ] && \
 	   _ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
 		if [ -f "${root_prefix}/etc/config/mwan3" ] || { [ -z "$root_prefix" ] && [ -f /etc/config/mwan3 ]; }; then
 			for msec in $(_ark_hw_uci show mwan3 2>/dev/null | sed -n 's/^mwan3\.\([^.=]*\)=interface$/\1/p'); do
@@ -1699,6 +1946,11 @@ _ark_sync_hybrid_flow_offload_fw3() {
 		fi
 		fc_mode="$(_ark_hw_uci get firewall.@defaults[0].fullcone || echo 0)"
 		case "$fc_mode" in 1|2) fullcone_on=1 ;; esac
+		if [ "$fullcone_on" -eq 0 ]; then
+			for fz in $(_ark_hw_uci show firewall 2>/dev/null | sed -n 's/^firewall\.\([^.=]*\)=zone$/\1/p'); do
+				case "$(_ark_hw_uci get "firewall.${fz}.fullcone" 2>/dev/null || echo 0)" in 1|2) fullcone_on=1; break ;; esac
+			done
+		fi
 		if command -v ark_has_active_device_limits >/dev/null 2>&1; then
 			ark_has_active_device_limits && dev_limits=1
 		else
@@ -1715,6 +1967,13 @@ _ark_sync_hybrid_flow_offload_fw3() {
 					break
 				fi
 			done
+		fi
+		if [ "$(_ark_hw_uci get firewall.@defaults[0].flow_offloading || echo 0)" = "1" ] || \
+		   [ "$(_ark_hw_uci get firewall.@defaults[0].flow_offloading_hw || echo 0)" = "1" ]; then
+			dev_limits=1
+		fi
+		if command -v ark_has_tunnel_wan >/dev/null 2>&1 && ark_has_tunnel_wan; then
+			dev_limits=1
 		fi
 
 		if [ "$mwan_cnt" -lt 2 ] && [ "$fullcone_on" -eq 0 ] && [ "$dev_limits" -eq 0 ]; then
@@ -1840,12 +2099,140 @@ EOF
 	return 0
 }
 
+_ark_hw_mark_ootb_done() {
+	local root_prefix="${ARK_ROOT:-}"
+	[ -f "${root_prefix}/etc/config/equipe_dashboard" ] || touch "${root_prefix}/etc/config/equipe_dashboard" 2>/dev/null || true
+	_ark_hw_uci set equipe_dashboard.main=settings 2>/dev/null || true
+	_ark_hw_uci set equipe_dashboard.main.ootb_offload_applied='1'
+	_ark_hw_uci delete equipe_dashboard.main.ootb_offload_deferred 2>/dev/null || true
+	_ark_hw_uci commit equipe_dashboard 2>/dev/null || true
+}
+
+_ark_hw_mark_ootb_deferred() {
+	local root_prefix="${ARK_ROOT:-}"
+	[ -f "${root_prefix}/etc/config/equipe_dashboard" ] || touch "${root_prefix}/etc/config/equipe_dashboard" 2>/dev/null || true
+	_ark_hw_uci set equipe_dashboard.main=settings 2>/dev/null || true
+	_ark_hw_uci set equipe_dashboard.main.ootb_offload_deferred='1'
+	_ark_hw_uci commit equipe_dashboard 2>/dev/null || true
+}
+
+# One-shot safe OOTB Flow Offloading / Hardware PPE auto-enable (first boot only).
+# Respects every safety guard (SQM, mwan3, device limits, Full Cone, NAT64, QSDK ECM, AP/HUB, WAN tunnels, manual toggle).
+ark_hw_maybe_enable_ootb_offload() {
+	local root_prefix="${ARK_ROOT:-}"
+	local lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
+	local mwan_cnt=0 msec fc_mode cur_fo cur_fo_hw dsec den ddl dul
+	[ -f "${root_prefix}/etc/config/firewall" ] || return 0
+
+	if [ -f "${lib_dir}/common.sh" ] && { ! command -v ark_has_tunnel_wan >/dev/null 2>&1 || ! command -v ark_has_ppe_offload >/dev/null 2>&1; }; then
+		. "${lib_dir}/common.sh" 2>/dev/null || true
+	fi
+
+	# Executa apenas 1 vez por instalacao; jamais sobrescreve toggle manual posterior
+	if [ "$(_ark_hw_uci get equipe_dashboard.main.ootb_offload_applied 2>/dev/null || echo 0)" = "1" ]; then
+		return 0
+	fi
+
+	# Guard 1: toggle manual explicito do usuario (decisao permanente)
+	if [ "$(_ark_hw_uci get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)" = "1" ]; then
+		_ark_hw_mark_ootb_done
+		return 0
+	fi
+	# Guard 2: modo AP / HUB / Satelite (guarda transitorio)
+	if _ark_hw_is_ap_mode || \
+	   { command -v ark_is_hub_mode >/dev/null 2>&1 && ark_is_hub_mode; } || \
+	   { command -v ark_is_satellite_or_ap >/dev/null 2>&1 && ark_is_satellite_or_ap; }; then
+		_ark_hw_mark_ootb_deferred
+		return 0
+	fi
+	# Guard 3: SQM ativo (inclusive Upload-Only — PPE e bidirecional e anula CAKE!)
+	if _ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
+		_ark_hw_mark_ootb_deferred
+		return 0
+	fi
+	# Guard 4: Multi-WAN (mwan3 >= 2 WANs)
+	if [ -f "${root_prefix}/etc/config/mwan3" ]; then
+		for msec in $(_ark_hw_uci show mwan3 2>/dev/null | sed -n 's/^mwan3\.\([^.=]*\)=interface$/\1/p'); do
+			[ "$(_ark_hw_uci get "mwan3.${msec}.enabled" || echo 0)" = "1" ] && mwan_cnt=$((mwan_cnt + 1))
+		done
+		if [ "$mwan_cnt" -ge 2 ]; then
+			_ark_hw_mark_ootb_deferred
+			return 0
+		fi
+	fi
+	# Guard 5: Limites de banda por dispositivo
+	if command -v ark_has_active_device_limits >/dev/null 2>&1 && ark_has_active_device_limits; then
+		_ark_hw_mark_ootb_deferred
+		return 0
+	fi
+	for dsec in $(_ark_hw_uci show equipe_devices 2>/dev/null | sed -n 's/^equipe_devices\.\([^.=]*\)=device$/\1/p'); do
+		den="$(_ark_hw_uci get "equipe_devices.${dsec}.limit_enabled" || echo 0)"
+		[ "$den" = "1" ] || continue
+		ddl="$(_ark_hw_uci get "equipe_devices.${dsec}.limit_down" || echo 0)"
+		dul="$(_ark_hw_uci get "equipe_devices.${dsec}.limit_up" || echo 0)"
+		case "$ddl" in ''|*[!0-9]*) ddl=0 ;; esac
+		case "$dul" in ''|*[!0-9]*) dul=0 ;; esac
+		if [ "$ddl" -gt 0 ] || [ "$dul" -gt 0 ]; then
+			_ark_hw_mark_ootb_deferred
+			return 0
+		fi
+	done
+	# Guard 6: Full Cone NAT (einat / nft_fullcone)
+	fc_mode="$(_ark_hw_uci get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)"
+	case "$fc_mode" in
+		1|2) _ark_hw_mark_ootb_deferred; return 0 ;;
+	esac
+	if { command -v ark_einat_active >/dev/null 2>&1 && ark_einat_active; } || \
+	   [ "$(_ark_hw_uci get einat.global.enabled 2>/dev/null || echo 0)" = "1" ]; then
+		_ark_hw_mark_ootb_deferred
+		return 0
+	fi
+	# Guard 7: NAT64 Jool / IPv6-only
+	if [ "$(_ark_hw_uci get equipe_dashboard.ipv6.mode 2>/dev/null || true)" = "ipv6_only" ] || \
+	   { command -v ark_jool_instance_running >/dev/null 2>&1 && ark_jool_instance_running 2>/dev/null; }; then
+		_ark_hw_mark_ootb_deferred
+		return 0
+	fi
+	# Guard 8: Qualcomm QSDK ECM nativo (decisao permanente — ECM gerencia o offload)
+	if { command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; } || \
+	   { command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm; }; then
+		_ark_hw_mark_ootb_done
+		return 0
+	fi
+	# Guard 9: Tuneis WAN incompativeis com PPE (DS-Lite, MAP-E/T, 464XLAT, 6rd, 6in4, WireGuard default-route)
+	if command -v ark_has_tunnel_wan >/dev/null 2>&1 && ark_has_tunnel_wan; then
+		_ark_hw_mark_ootb_deferred
+		return 0
+	fi
+
+	# Todos os guards passaram: salva snapshot previo e ativa flow_offloading (+ _hw se silicio PPE)
+	cur_fo="$(_ark_hw_uci get firewall.@defaults[0].flow_offloading 2>/dev/null || echo 0)"
+	cur_fo_hw="$(_ark_hw_uci get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo 0)"
+	[ -f "${root_prefix}/etc/config/equipe_perf" ] || touch "${root_prefix}/etc/config/equipe_perf" 2>/dev/null || true
+	if [ -z "$(_ark_hw_uci get equipe_perf.ootb_offload_snapshot.saved_flow_offloading 2>/dev/null || true)" ]; then
+		_ark_hw_uci set equipe_perf.ootb_offload_snapshot=snapshot 2>/dev/null || true
+		_ark_hw_uci set "equipe_perf.ootb_offload_snapshot.saved_flow_offloading=$cur_fo"
+		_ark_hw_uci set "equipe_perf.ootb_offload_snapshot.saved_flow_offloading_hw=$cur_fo_hw"
+		_ark_hw_uci commit equipe_perf 2>/dev/null || true
+	fi
+	_ark_hw_uci set firewall.@defaults[0].flow_offloading='1'
+	if command -v ark_has_ppe_offload >/dev/null 2>&1 && ark_has_ppe_offload; then
+		_ark_hw_uci set firewall.@defaults[0].flow_offloading_hw='1'
+	else
+		_ark_hw_uci set firewall.@defaults[0].flow_offloading_hw='0'
+	fi
+	_ark_hw_uci commit firewall 2>/dev/null || true
+	_ark_hw_mark_ootb_done
+	[ -z "$root_prefix" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+	return 0
+}
+
 # Sync selective hybrid software flowtable for bulk elephant flows alongside SQM/CAKE.
 ark_sync_hybrid_flow_offload() {
 	local root_prefix="${ARK_ROOT:-}"
 	local nft_file="${root_prefix}/tmp/ark-hybrid-offload.nft"
 	local lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
-	local fw4_ok=1 hybrid_en hybrid_allow=0 hybrid_dl=0 hybrid_ul=0 max_sqm_dl=0 max_sqm_ul=0 sqm_sec sqm_en sqm_dl sqm_ul cutoff_kbps mwan_cnt=0 msec fullcone_on=0 fc_mode dev_limits=0
+	local fw4_ok=1 hybrid_en hybrid_allow=0 hybrid_dl=0 hybrid_ul=0 max_sqm_dl=0 max_sqm_ul=0 sqm_sec sqm_en sqm_dl sqm_ul has_en_sqm=0 cutoff_kbps mwan_cnt=0 msec fullcone_on=0 fc_mode dev_limits=0
 	local wan_devs d dev_list="" base_dev_list="" ifd br_d br_name brif_p br_parent="" extra_br="" wifi_direct=0 allow_nft=0 nft_new=""
 
 	if [ -f "${lib_dir}/common.sh" ] && { ! command -v is_fw4 >/dev/null 2>&1 || ! command -v ark_has_active_device_limits >/dev/null 2>&1; }; then
@@ -1869,6 +2256,7 @@ ark_sync_hybrid_flow_offload() {
 			for sqm_sec in $(_ark_hw_uci show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
 				sqm_en="$(_ark_hw_uci get "sqm.${sqm_sec}.enabled" || echo 0)"
 				[ "$sqm_en" = "1" ] || continue
+				has_en_sqm=1
 				sqm_dl="$(_ark_hw_uci get "sqm.${sqm_sec}.download" || echo 0)"
 				sqm_ul="$(_ark_hw_uci get "sqm.${sqm_sec}.upload" || echo 0)"
 				case "$sqm_dl" in ''|*[!0-9]*) sqm_dl=0 ;; esac
@@ -1876,21 +2264,25 @@ ark_sync_hybrid_flow_offload() {
 				[ "$sqm_dl" -gt "$max_sqm_dl" ] 2>/dev/null && max_sqm_dl="$sqm_dl"
 				[ "$sqm_ul" -gt "$max_sqm_ul" ] 2>/dev/null && max_sqm_ul="$sqm_ul"
 			done
-			if [ "$max_sqm_dl" -eq 0 ] || [ "$max_sqm_dl" -gt "$cutoff_kbps" ] 2>/dev/null; then
-				hybrid_dl=1
-			fi
-			if [ "$max_sqm_ul" -gt "$cutoff_kbps" ] 2>/dev/null || { [ "$max_sqm_dl" -eq 0 ] && [ "$max_sqm_ul" -eq 0 ]; }; then
-				hybrid_ul=1
-			fi
-			if [ "$hybrid_dl" -eq 1 ] || [ "$hybrid_ul" -eq 1 ]; then
-				hybrid_allow=1
+			if [ "$has_en_sqm" -eq 1 ]; then
+				# Upload-Only (max_sqm_dl=0, max_sqm_ul>0) ou DOCSIS assimetrico (DL > cutoff, UL <= cutoff):
+				# acelera apenas download em flowtable SW (dl=1, ul=0) sem flags offload, preservando CAKE no upload!
+				if [ "$max_sqm_dl" -eq 0 ] || [ "$max_sqm_dl" -gt "$cutoff_kbps" ] 2>/dev/null; then
+					hybrid_dl=1
+				fi
+				if [ "$max_sqm_ul" -gt "$cutoff_kbps" ] 2>/dev/null; then
+					hybrid_ul=1
+				fi
+				if [ "$hybrid_dl" -eq 1 ] || [ "$hybrid_ul" -eq 1 ]; then
+					hybrid_allow=1
+				fi
 			fi
 			;;
 	esac
 	if [ "$fw4_ok" -eq 0 ]; then
 		rm -f "$nft_file" "${nft_file}.new" 2>/dev/null || true
 		if command -v is_fw3 >/dev/null 2>&1 && is_fw3; then
-			_ark_sync_hybrid_flow_offload_fw3 "$hybrid_allow"
+			_ark_sync_hybrid_flow_offload_fw3 "$hybrid_allow" "$hybrid_dl" "$hybrid_ul"
 			return $?
 		fi
 		return 0
@@ -1932,8 +2324,13 @@ ark_sync_hybrid_flow_offload() {
 				fi
 			done
 		fi
-		# Se fw4 flow_offloading=1 estiver ativo fora do fluxo do SQM, nao criar segundo flowtable concorrente (L2-P0-305)
-		if [ "$(_ark_hw_uci get firewall.@defaults[0].flow_offloading || echo 0)" = "1" ]; then
+		# Se fw4 flow_offloading=1 ou flow_offloading_hw=1 estiver ativo fora do fluxo do SQM, nao criar segundo flowtable concorrente (L2-P0-305)
+		if [ "$(_ark_hw_uci get firewall.@defaults[0].flow_offloading || echo 0)" = "1" ] || \
+		   [ "$(_ark_hw_uci get firewall.@defaults[0].flow_offloading_hw || echo 0)" = "1" ]; then
+			dev_limits=1
+		fi
+		# Bloqueia hybrid flowtable em tuneis L3 (DS-Lite/MAP/464XLAT/WireGuard default-route)
+		if command -v ark_has_tunnel_wan >/dev/null 2>&1 && ark_has_tunnel_wan; then
 			dev_limits=1
 		fi
 

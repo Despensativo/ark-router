@@ -298,6 +298,7 @@ fi
 
 case "$action" in
 	audit-system|ark-doctor|doctor-*)
+		[ -f "${ARK_LIB_DIR}/modules/rrm.sh" ] && . "${ARK_LIB_DIR}/modules/rrm.sh"
 		. "${ARK_LIB_DIR}/modules/doctor.sh"
 		if [ "$action" = "audit-system" ] || [ "$action" = "ark-doctor" ]; then
 			shift
@@ -319,6 +320,7 @@ case "$action" in
 		handle_devices "$@"
 		;;
 	wifi*|channels|country)
+		[ -f "${ARK_LIB_DIR}/modules/rrm.sh" ] && . "${ARK_LIB_DIR}/modules/rrm.sh"
 		. "${ARK_LIB_DIR}/modules/wifi.sh"
 		handle_wifi "$@"
 		;;
@@ -353,6 +355,10 @@ case "$action" in
 	netwatch-*)
 		. "${ARK_LIB_DIR}/modules/netwatch.sh"
 		handle_netwatch "$@"
+		;;
+	rrm-*|cluster-*)
+		. "${ARK_LIB_DIR}/modules/rrm.sh"
+		handle_rrm "$@"
 		;;
 	*)
 		[ "$_ark_has_mut_lock" = "1" ] && ark_release_mutation_lock

@@ -201,6 +201,7 @@ class TestHardwareTune(unittest.TestCase):
         os.makedirs(eth1_tx1, exist_ok=True)
         self.sb.uci_set("network.wan.proto=dhcp")
         self.sb.uci_set("network.wan.device=eth1")
+        self.sb.uci_set("network.wan.ark_wan_media=docsis")
 
         res_save = self.sb.run_control("sqm-save-v2", "wan=wan1|wan|eth1|1|500000|250000|ethernet|18")
         self.assertEqual(res_save.returncode, 0, f"Falha em sqm-save-v2: {res_save.stderr}")
@@ -218,6 +219,7 @@ class TestHardwareTune(unittest.TestCase):
         self.assertTrue(audit_mq.get("cake_mq_active"), "cake_mq_active deveria ser True em interface com tx-1!")
 
         # 3. Valida link assimetrico (>= 5:1, ex: 500M/50M) + modo Starlink (rtt 150ms + ingress + ack-filter)
+        self.sb.run_sh("uci -q delete network.wan.ark_wan_media; uci commit network")
         self.sb.uci_set("equipe_dashboard.main=settings")
         self.sb.uci_set("equipe_dashboard.main.starlink_mode=1")
         self.sb.run_sh("uci -q delete sqm.wan1.iqdisc_opts; uci commit sqm")
@@ -398,23 +400,22 @@ class TestHardwareTune(unittest.TestCase):
         iq_gigabit = self.sb.uci_get("sqm.wan1.iqdisc_opts") or ""
         eq_gigabit = self.sb.uci_get("sqm.wan1.eqdisc_opts") or ""
 
-        # Ingress Gigabit: besteffort + flows + rtt 20ms + split-gso + sem ingress/nat (elimina gargalo mono-core e RTO)
+        # Ingress Gigabit: besteffort + flows + rtt 100ms (padrao seguro) + no-split-gso (>=150M) + ingress + nonat
         self.assertIn("besteffort", iq_gigabit, "Gigabit ingress deve usar besteffort para evitar loop multi-tin no softirq")
         self.assertIn("flows", iq_gigabit, "Gigabit ingress deve usar flows em vez de dual-dsthost")
-        self.assertIn("split-gso", iq_gigabit, "Gigabit ingress deve usar split-gso para evitar drops atomicos de 64KB")
-        self.assertNotIn("no-split-gso", iq_gigabit)
-        self.assertIn("rtt 20ms", iq_gigabit, "Gigabit FTTH deve usar rtt 20ms calibrado para latencia ultra-baixa de fibra")
-        self.assertNotIn("ingress", iq_gigabit, "Gigabit ingress nao deve ter flag ingress para nao sobre-estimar virtual-time")
+        self.assertIn("no-split-gso", iq_gigabit, "Gigabit ingress (>=150M) deve usar no-split-gso para escalar throughput")
+        self.assertIn("rtt 100ms", iq_gigabit, "Gigabit FTTH padrao seguro deve usar rtt 100ms (rtt 30ms apenas opt-in)")
+        self.assertIn("ingress", iq_gigabit, "Gigabit ingress padrao seguro deve manter flag ingress")
         self.assertNotIn("nat", iq_gigabit.split(), "Gigabit ingress nao deve manter token nat no IFB")
         self.assertIn("nonat", iq_gigabit.split(), "Gigabit ingress Turbo deve emitir nonat explicito para anular INGRESS_CAKE_OPTS nat")
 
-        # Egress Gigabit: diffserv4 + dual-srchost + split-gso
+        # Egress Gigabit: diffserv4 + dual-srchost + no-split-gso (>=150M)
         self.assertIn("diffserv4", eq_gigabit)
         self.assertIn("dual-srchost", eq_gigabit)
-        self.assertNotIn("no-split-gso", eq_gigabit)
+        self.assertIn("no-split-gso", eq_gigabit)
 
-        # Overhead Gigabit PPPoE calibrado para 34 (cobertura L1/L2 FTTH precisa sem penalizar pacotes pequenos)
-        self.assertEqual(self.sb.uci_get("sqm.wan1.overhead"), "34")
+        # Overhead Gigabit FTTH PPPoE unificado em 44 bytes (MPU 84)
+        self.assertEqual(self.sb.uci_get("sqm.wan1.overhead"), "44")
 
         # 2. Perfil Banda Larga Convencional (300 Mbps download / 150 Mbps upload) em modo auto (<= 330M -> diffserv4)
         res_broadband = self.sb.run_control(
@@ -433,8 +434,7 @@ class TestHardwareTune(unittest.TestCase):
         self.assertIn("nat", iq_broadband)
         self.assertIn("ingress", iq_broadband)
         self.assertIn("rtt 100ms", iq_broadband)
-        self.assertIn("split-gso", iq_broadband)
-        self.assertNotIn("no-split-gso", iq_broadband)
+        self.assertIn("no-split-gso", iq_broadband)
         self.assertEqual(self.sb.uci_get("sqm.wan1.overhead"), "44")
 
         # 3. 400M em auto (Cortex-A53 quad-core corte=330M) aciona besteffort flows automaticamente
@@ -1166,11 +1166,11 @@ esac
         with open(ip_log, encoding="utf-8") as f:
             ip_lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
         self.assertIn("link set dev pppoe-wan txqueuelen 128", ip_lines)
-        self.assertIn("link set dev pppoe-wan gso_max_size 8192", ip_lines)
+        self.assertIn("link set dev pppoe-wan gso_max_size 16384", ip_lines)
         self.assertFalse(any("pppoe-wan gro_max_size" in ln for ln in ip_lines))
         self.assertFalse(any("pppoe-wan gro_ipv4_max_size" in ln for ln in ip_lines))
         self.assertIn("link set dev eth1 txqueuelen 1000", ip_lines)
-        self.assertIn("link set dev eth1 gso_max_size 8192", ip_lines)
+        self.assertIn("link set dev eth1 gso_max_size 16384", ip_lines)
         self.assertFalse(os.path.exists(eth_log), "ethtool nao deve ser chamado sob ARK_ROOT em apply_iface_latency nem em pppoe*")
 
         # sfp* multi-fila deve receber 1:1 XPS em ark_hw_apply_xps_all
@@ -1305,12 +1305,23 @@ esac
         self.assertEqual(res_up.returncode, 0, res_up.stderr)
         with open(os.path.join(ppp_dir, "gro_flush_timeout")) as f:
             self.assertEqual(f.read().strip(), "0")
+        # 4-core wired-only + single-queue ingress SQM (ifb4pppoe-wan): isola pppoe-wan na CPU2 (mask 4)
+        # evitando CPU0, CPU1 (Eth TX NAPI/IRQ 122) e CPU3 (Eth RX NAPI/IRQ 123) sem root_lock bouncing.
         with open(os.path.join(ppp_dir, "queues", "rx-0", "rps_cpus")) as f:
-            self.assertEqual(f.read().strip(), "7")
+            self.assertEqual(f.read().strip(), "4")
         with open(ip_log) as f:
             ip_up = f.read()
-        self.assertIn("link set dev pppoe-wan gso_max_size 8192", ip_up)
+        self.assertIn("link set dev pppoe-wan gso_max_size 16384", ip_up)
         self.assertIn("link set dev ifb4pppoe-wan txqueuelen 1000", ip_up)
+
+        # Com SQM desativado no ifup, pppoe-wan retorna para RPS multi-fluxo (CPU0+CPU1+CPU2 = 7)
+        self.sb.uci_set("sqm.wan1.enabled=0")
+        res_up_nosqm = self.sb.run_sh(
+            f'ARK_HOTPLUG_SYNC=1 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "{hotplug_98}"'
+        )
+        self.assertEqual(res_up_nosqm.returncode, 0, res_up_nosqm.stderr)
+        with open(os.path.join(ppp_dir, "queues", "rx-0", "rps_cpus")) as f:
+            self.assertEqual(f.read().strip(), "7")
 
     def test_27_ipq_real_ppe_evidence_mtk_ppe_and_fullcone_guard(self):
         """Valida exigencia de evidencia real de PPE em IPQ, debugfs mtk_ppe e bloqueio de flow_offloading sob Full Cone."""
@@ -1743,6 +1754,176 @@ esac
         self.assertEqual(res_prof.returncode, 0, res_prof.stderr)
         iq_after = self.sb.uci_get("sqm.wan1.iqdisc_opts") or ""
         self.assertIn("besteffort flows", iq_after)
+
+    def test_35_quadcore_sqm_rps_isolation_napi_pairing_and_late_hotplug(self):
+        """Valida isolamento RPS 4-core sob CAKE fila unica, pareamento IRQ/NAPI mtk_eth e hotplug tardio."""
+        import shutil
+
+        base = self.sb.temp_dir
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        hotplug_90 = os.path.join(repo_root, "root", "etc", "hotplug.d", "net", "90-ark-rps-tune")
+        hotplug_98 = os.path.join(repo_root, "root", "etc", "hotplug.d", "iface", "98-ark-hardware-tune")
+
+        proc_dir = os.path.join(base, "proc")
+        irq_dir = os.path.join(proc_dir, "irq")
+        os.makedirs(irq_dir, exist_ok=True)
+        with open(os.path.join(proc_dir, "cpuinfo"), "w", encoding="utf-8") as f:
+            f.write("".join(f"processor\t: {i}\n" for i in range(4)))
+
+        # Layout real MT7986A: 3 IRQs mtk_eth (TX=122, RX=123, mac=130) + 1 Wi-Fi mt7915e (119), sem RSS (apenas rx-0)
+        with open(os.path.join(proc_dir, "interrupts"), "w", encoding="utf-8") as f:
+            f.write(
+                "119:   1000   2000   3000   4000  GICv3 245 Level     mt7915e\n"
+                "122:  50000      0      0      0  GICv3 229 Level     15100000.ethernet\n"
+                "123:      0  60000      0      0  GICv3 230 Level     15100000.ethernet\n"
+                "130:    900      0      0      0  GICv3 243 Level     mtk_eth\n"
+            )
+        for irq_n in ("119", "122", "123", "130"):
+            d = os.path.join(irq_dir, irq_n)
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "smp_affinity"), "w", encoding="utf-8") as f:
+                f.write("f\n")
+
+        for dev in ("eth0", "eth1", "lan1", "pppoe-wan", "ifb4pppoe-wan"):
+            os.makedirs(os.path.join(self.sb.sys_net, dev, "queues", "rx-0"), exist_ok=True)
+            os.makedirs(os.path.join(self.sb.sys_net, dev, "queues", "tx-0"), exist_ok=True)
+        phy0_dir = os.path.join(self.sb.sys_net, "phy0-ap0")
+        os.makedirs(os.path.join(phy0_dir, "queues", "rx-0"), exist_ok=True)
+        os.makedirs(os.path.join(phy0_dir, "wireless"), exist_ok=True)
+        with open(os.path.join(phy0_dir, "operstate"), "w", encoding="utf-8") as f:
+            f.write("up\n")
+
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1")
+        self.sb.uci_set("network.globals.packet_steering=1")
+
+        # --- Parte A: RPS 4-core com wifi_active=1 ---
+        # A1: SQM bidirecional fila unica (download>0, upload>0): pppoe-wan->2 (CPU1), lan1/phy0-ap0->1 (CPU0)
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.interface=pppoe-wan")
+        self.sb.uci_set("sqm.wan1.download=500000")
+        self.sb.uci_set("sqm.wan1.upload=250000")
+        r_a1 = self.sb.run_sh(
+            '. "$ARK_LIB_DIR/common.sh"; . "$ARK_LIB_DIR/hw-tune.sh"; '
+            'printf "%s %s %s\\n" '
+            '"$(ark_hw_compute_rps_target pppoe-wan 4 1 eth1)" '
+            '"$(ark_hw_compute_rps_target lan1 4 1 eth1)" '
+            '"$(ark_hw_compute_rps_target phy0-ap0 4 1 eth1)"'
+        )
+        self.assertEqual(r_a1.stdout.strip(), "2 1 1")
+
+        # A2: Apenas Upload SQM (download=0, upload=250000): pppoe-wan preserva 3, lan1 isola em 1
+        self.sb.uci_set("sqm.wan1.download=0")
+        r_a2 = self.sb.run_sh(
+            '. "$ARK_LIB_DIR/common.sh"; . "$ARK_LIB_DIR/hw-tune.sh"; '
+            'printf "%s %s\\n" '
+            '"$(ark_hw_compute_rps_target pppoe-wan 4 1 eth1)" '
+            '"$(ark_hw_compute_rps_target lan1 4 1 eth1)"'
+        )
+        self.assertEqual(r_a2.stdout.strip(), "3 1")
+
+        # A3: SQM desligado: tudo retorna para RPS multi-fluxo 3 (CPU0+CPU1)
+        self.sb.uci_set("sqm.wan1.enabled=0")
+        r_a3 = self.sb.run_sh(
+            '. "$ARK_LIB_DIR/common.sh"; . "$ARK_LIB_DIR/hw-tune.sh"; '
+            'printf "%s %s %s\\n" '
+            '"$(ark_hw_compute_rps_target pppoe-wan 4 1 eth1)" '
+            '"$(ark_hw_compute_rps_target lan1 4 1 eth1)" '
+            '"$(ark_hw_compute_rps_target phy0-ap0 4 1 eth1)"'
+        )
+        self.assertEqual(r_a3.stdout.strip(), "3 3 3")
+
+        # --- Parte B: Pareamento deterministico NAPI + bloqueio de falso RSS em 3 IRQs mtk_eth (wired-only) ---
+        shutil.rmtree(phy0_dir, ignore_errors=True)
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.download=500000")
+        r_wired = self.sb.run_sh(
+            '. "$ARK_LIB_DIR/common.sh"; . "$ARK_LIB_DIR/hw-tune.sh"; '
+            'printf "%s %s\\n" '
+            '"$(ark_hw_compute_rps_target pppoe-wan 4 0 eth1)" '
+            '"$(ark_hw_compute_rps_target lan1 4 0 eth1)"'
+        )
+        self.assertEqual(r_wired.stdout.strip(), "4 1")
+
+        taskset_log = os.path.join(base, "taskset.log")
+        ps_bin = os.path.join(self.sb.bin_dir, "ps")
+        ts_bin = os.path.join(self.sb.bin_dir, "taskset")
+        with open(ps_bin, "w", encoding="utf-8") as f:
+            f.write(
+                "#!/bin/sh\n"
+                "cat <<'EOF'\n"
+                "  PID USER       VSZ STAT COMMAND\n"
+                "  440 root         0 SW   [napi/mtk_eth-6]\n"
+                "  439 root         0 SW   [napi/mtk_eth-5]\n"
+                "  501 root         0 SW   [napi/phy0-7]\n"
+                "  502 root         0 SW<  [mt76-tx phy0]\n"
+                "EOF\n"
+            )
+        os.chmod(ps_bin, 0o755)
+        with open(ts_bin, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\necho "$*" >> "{taskset_log}"\nexit 0\n')
+        os.chmod(ts_bin, 0o755)
+
+        r_irq = self.sb.run_sh(
+            'ARK_HW_TEST_TASKSET=1; export ARK_HW_TEST_TASKSET; '
+            '. "$ARK_LIB_DIR/common.sh"; . "$ARK_LIB_DIR/hw-tune.sh"; '
+            'ark_hw_tune_irq_affinity 4'
+        )
+        self.assertEqual(r_irq.returncode, 0, r_irq.stderr)
+        aff = {}
+        for irq_n in ("119", "122", "123", "130"):
+            with open(os.path.join(irq_dir, irq_n, "smp_affinity"), encoding="utf-8") as f:
+                aff[irq_n] = f.read().strip()
+        # Mesmo com wifi_active=0 (wired-only), 3 IRQs single-RX mtk_eth nao espalha IRQ 123 em CPU2 (mask 4)!
+        self.assertEqual(aff["122"], "2")
+        self.assertEqual(aff["123"], "8")
+        self.assertEqual(aff["130"], "2")
+        self.assertEqual(aff["119"], "4")
+        with open(taskset_log, encoding="utf-8") as f:
+            ts_lines = f.read().splitlines()
+        # Mesmo com [napi/mtk_eth-6] antes no ps, ordenacao por sufixo garante -5->mask 2 e -6->mask 8
+        self.assertIn("-p 2 439", ts_lines)
+        self.assertIn("-p 8 440", ts_lines)
+        self.assertIn("-p 4 501", ts_lines)
+        self.assertIn("-p 1 502", ts_lines)
+
+        # --- Parte C: Hotplug tardio Wi-Fi (90-ark-rps-tune) e PPPoE proto fallback (98-ark-hardware-tune) ---
+        os.makedirs(os.path.join(phy0_dir, "queues", "rx-0"), exist_ok=True)
+        os.makedirs(os.path.join(phy0_dir, "wireless"), exist_ok=True)
+        with open(os.path.join(phy0_dir, "operstate"), "w", encoding="utf-8") as f:
+            f.write("up\n")
+        for irq_n, val in (("119", "f\n"), ("122", "9\n")):
+            with open(os.path.join(irq_dir, irq_n, "smp_affinity"), "w", encoding="utf-8") as f:
+                f.write(val)
+        open(taskset_log, "w", encoding="utf-8").close()
+
+        r_hp90 = self.sb.run_sh(
+            f'ARK_HOTPLUG_SYNC=1 ARK_HW_TEST_TASKSET=1 ACTION=add INTERFACE=phy0-ap0 sh "{hotplug_90}"'
+        )
+        self.assertEqual(r_hp90.returncode, 0, r_hp90.stderr)
+        with open(os.path.join(irq_dir, "119", "smp_affinity"), encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "4")
+        with open(os.path.join(irq_dir, "122", "smp_affinity"), encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "9")  # scope=wifi nao toca IRQ Ethernet
+        with open(taskset_log, encoding="utf-8") as f:
+            ts_hp90 = f.read().splitlines()
+        self.assertIn("-p 4 501", ts_hp90)
+        self.assertIn("-p 1 502", ts_hp90)
+        self.assertFalse(any("439" in ln or "440" in ln for ln in ts_hp90))
+
+        # 98-ark-hardware-tune ifup com DEVICE=eth1 mas network.wan.proto=pppoe + sysfs pppoe-wan deve repinar NAPI eth
+        open(taskset_log, "w", encoding="utf-8").close()
+        r_hp98 = self.sb.run_sh(
+            f'ARK_HOTPLUG_SYNC=1 ARK_HW_TEST_TASKSET=1 ACTION=ifup INTERFACE=wan DEVICE=eth1 sh "{hotplug_98}"'
+        )
+        self.assertEqual(r_hp98.returncode, 0, r_hp98.stderr)
+        with open(os.path.join(irq_dir, "122", "smp_affinity"), encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "2")
+        with open(taskset_log, encoding="utf-8") as f:
+            ts_hp98 = f.read().splitlines()
+        self.assertIn("-p 2 439", ts_hp98)
+        self.assertIn("-p 8 440", ts_hp98)
 
 
 if __name__ == "__main__":

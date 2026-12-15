@@ -15,7 +15,7 @@ function _arkDictLookup(dict, key) {
 }
 function translateText(value){
 	let s=String(value==null?'':value);
-	if (typeof dashboardLanguage === 'undefined' || dashboardLanguage === 'pt-br' || !s) return s;
+	if (!s) return s;
 
 	const leadMatch = s.match(/^\s*/);
 	const trailMatch = s.match(/\s*$/);
@@ -30,6 +30,71 @@ function translateText(value){
 	const normCore = coreText.replace(/\u2011/g, '-');
 	const normTrimmed = trimmed.replace(/\u2011/g, '-');
 
+	const ptCore = coreText
+		.replace(/^TLS_NO_CA(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Certificados CA do sistema ausentes (instale ca-bundle para verificar HTTPS com segurança).' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^TLS_CLOCK(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Relógio do roteador dessincronizado (sincronize o NTP para validar o certificado TLS).' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^TLS_POLICY(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Bloqueio de política TLS (somente URLs HTTPS válidas sem espaços ou cabeçalhos inválidos).' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^HTTP_404(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Pacote ou release não encontrado no GitHub (HTTP 404).' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^HTTP_403_RATELIMIT(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Limite de requisições da API do GitHub atingido (HTTP 403). Tente novamente em alguns minutos ou use instalação manual.' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^UCLIENT_CSP_TIMEOUT(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Falha no uclient-fetch com resposta HTTPS do GitHub; tente novamente ou use instalação manual.' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^NET_TIMEOUT(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Tempo limite de conexão esgotado ao baixar do GitHub.' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^NET_ERROR(?:\s*[:\-]\s*(.*))?$/i, function(_, d){ return 'Falha de rede ao conectar ao GitHub.' + (d ? ' (' + d.trim() + ')' : ''); })
+		.replace(/^Fatal error: Failed to download (.+?) with valid TLS verification \((.+)\)\.$/, 'Erro fatal: Falha ao baixar $1 com verificação TLS válida ($2).')
+		.replace(/\(TLS_NO_CA(?:\s*[:\-]\s*[^)]*)?\)/gi, '(Certificados CA do sistema ausentes)')
+		.replace(/\(TLS_CLOCK(?:\s*[:\-]\s*[^)]*)?\)/gi, '(Relógio do roteador dessincronizado)')
+		.replace(/\(TLS_POLICY(?:\s*[:\-]\s*[^)]*)?\)/gi, '(Bloqueio de política TLS)')
+		.replace(/\(HTTP_404(?:\s*[:\-]\s*[^)]*)?\)/gi, '(HTTP 404 não encontrado)')
+		.replace(/\(HTTP_403_RATELIMIT(?:\s*[:\-]\s*[^)]*)?\)/gi, '(Limite da API do GitHub HTTP 403)')
+		.replace(/\(UCLIENT_CSP_TIMEOUT(?:\s*[:\-]\s*[^)]*)?\)/gi, '(Falha uclient-fetch CSP HTTPS)')
+		.replace(/\(NET_TIMEOUT(?:\s*[:\-]\s*[^)]*)?\)/gi, '(Tempo limite de conexão esgotado)')
+		.replace(/\(NET_ERROR(?:\s*[:\-]\s*[^)]*)?\)/gi, '(Falha de rede ao conectar)')
+		.replace(/^Package manager unavailable$/, 'Gerenciador de pacotes indisponível')
+		.replace(/^Package asset unavailable$/, 'Arquivo de pacote indisponível')
+		.replace(/^GitHub Releases unreachable$/, 'Não foi possível consultar o GitHub Releases')
+		.replace(/^Update package asset unavailable$/, 'Pacote de atualização indisponível')
+		.replace(/^Update failed\.$/, 'Falha na atualização.')
+		.replace(/^Downgrade blocked: installed version \((.+)\) is newer than release \((.+)\)\.$/, 'Downgrade bloqueado: a versão instalada ($1) é mais recente que o release ($2).')
+		.replace(/^Insufficient \/overlay flash space: only (\d+) KB free \(minimum (\d+) KB required\)\.$/, 'Espaço insuficiente na Flash (/overlay): apenas $1 KB livres (mínimo necessário: $2 KB).')
+		.replace(/^Update downloaded, but installed version remains older \((.+) < (.+)\)\. Release asset may be outdated or rejected by package manager\.$/, 'Atualização baixada, mas a versão instalada continua antiga ($1 < $2). O arquivo do release pode estar desatualizado ou rejeitado pelo gerenciador.')
+		.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: downgrade blocked \(installed=(.+) downloaded=(.+)\)\.$/, 'BLOQUEIO DE SEGURANÇA: downgrade bloqueado (instalada=$1 baixada=$2).')
+		.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: missing resolved release tag or sha256sum for (.+) \(used_latest_fallback=(.+)\)\.$/, 'BLOQUEIO DE SEGURANÇA: tag do release ou sha256sum ausente para $1 (used_latest_fallback=$2).')
+		.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: failed to download (.+) with strict TLS\.$/, 'BLOQUEIO DE SEGURANÇA: falha ao baixar $1 com TLS estrito.')
+		.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: asset (.+) missing in (.+)\.$/, 'BLOQUEIO DE SEGURANÇA: asset $1 ausente em $2.')
+		.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: SHA-256 mismatch for (.+) \(expected=(.+) got=(.+)\)\.$/, 'BLOQUEIO DE SEGURANÇA: SHA-256 divergente para $1 (esperado=$2 obtido=$3).')
+		.replace(/^IRQ Balance is unnecessary and contraindicated on this hardware: interrupts and DMA rings are distributed natively in silicon\.$/, 'O IRQ Balance é desnecessário e contraindicado neste hardware: interrupções e anéis de DMA são distribuídos nativamente em silício.')
+		.replace(/^irqbalance cannot be enabled on routers with native hardware Ethernet\/PPE queues\.$/, 'O irqbalance não pode ser ativado em roteadores com filas Ethernet/PPE nativas em hardware.')
+		.replace(/^Skipping irqbalance: hardware handles queues natively in silicon\.$/, 'Ignorando irqbalance: o hardware gerencia as filas nativamente em silício.')
+		.replace(/^Downloading from GitHub Release v(.+)\.\.\.$/, 'Baixando do GitHub Release v$1...')
+		.replace(/^Downloading primary URL: (.+)$/, 'Baixando URL principal: $1')
+		.replace(/^Fallback downloading from releases\/latest\.\.\.$/, 'Baixando fallback de releases/latest...')
+		.replace(/^Downloading (.+) via GitHub Release Asset API\.\.\.$/, 'Baixando $1 via API de Assets do GitHub Release...')
+		.replace(/^Installed version after update: (.+)$/, 'Versão instalada após a atualização: $1')
+		.replace(/^Blocked: hardware distributes interrupts natively in silicon\.$/, 'Bloqueado: o hardware distribui interrupções nativamente em silício.')
+		.replace(/^Hardware tuning applied$/, 'Calibração de hardware aplicada')
+		.replace(/^QSDK coldboot busy$/, 'Rádio Qualcomm QSDK ainda inicializando (coldboot); aguarde alguns segundos')
+		.replace(/^No remote IP$/, 'IP remoto não identificado')
+		.replace(/^Access restricted to local LAN\/Mesh peers$/, 'Acesso restrito a dispositivos locais da rede LAN/Mesh')
+		.replace(/^Cluster bearer token restricted to leases sync; open 180s pairing window on Master to export Wi-Fi\/Mesh credentials\.$/, 'Token do cluster restrito à sincronização de leases; abra a janela de pareamento de 180s no Mestre para exportar credenciais Wi-Fi/Mesh.')
+		.replace(/^mesh_80211s_floor_-65dbm$/, 'Piso do backhaul Mesh 802.11s (-65 dBm)')
+		.replace(/^chd_floor_locked:(.+?)dBm$/, 'Piso de potência TX travado: $1 dBm')
+		.replace(/^auto_revert:\+2dB\((.+)\)$/, 'Reversão automática (+2 dB) por cliente fraco: $1')
+		.replace(/^chd_boost:\+3dB\((.+)\)$/, 'Reforço emergencial (+3 dB) por cliente fraco: $1')
+		.replace(/^chd_veto:(.+?)\((.+)\)$/, 'Proteção CHD ($1): $2')
+		.replace(/^STA (.+?) tx_failed (.+)$/, 'STA $1 falha TX $2')
+		.replace(/^STA (.+?) retries (.+)$/, 'STA $1 retentativas $2')
+		.replace(/^STARTING$/, 'Iniciando')
+		.replace(/^PREFLIGHT$/, 'Pré-verificação')
+		.replace(/^CONNECTIVITY$/, 'Conectividade')
+		.replace(/^PREPARING$/, 'Preparando')
+		.replace(/^INSTALLING$/, 'Instalando')
+		.replace(/^VERIFYING$/, 'Verificando')
+		.replace(/^CONFIGURING$/, 'Configurando')
+		.replace(/^COMPLETED$/, 'Concluído');
+
+	if (typeof dashboardLanguage === 'undefined' || dashboardLanguage === 'pt-br') {
+		return ptCore !== coreText ? (lead + iconPrefix + ptCore + trail) : s;
+	}
+
 	if (dashboardLanguage === 'en') {
 		const dict = (typeof EN !== 'undefined' && EN) ? EN : null;
 		if (dict) {
@@ -39,8 +104,9 @@ function translateText(value){
 			if ((hit = _arkDictLookup(dict, normTrimmed))) return lead + hit + trail;
 			if (iconPrefix && (hit = _arkDictLookup(dict, coreText))) return lead + iconPrefix + hit + trail;
 			if (iconPrefix && (hit = _arkDictLookup(dict, normCore))) return lead + iconPrefix + hit + trail;
+			if (ptCore !== coreText && (hit = _arkDictLookup(dict, ptCore))) return lead + iconPrefix + hit + trail;
 		}
-		let t = coreText;
+		let t = ptCore;
 		t = t
 			.replace(/^Total recebido: /, 'Total received: ')
 			.replace(/^Total enviado: /, 'Total sent: ')
@@ -70,8 +136,8 @@ function translateText(value){
 			.replace(/ o roteador escolhe os canais/, ' the router selects channels')
 			.replace(/^LIGADA$/, 'ON')
 			.replace(/^DESLIGADA$/, 'OFF')
-			.replace(/Recolher\s*[▴▲^]?/g, 'Collapse ▴')
-			.replace(/Expandir\s*[▾▼v]?/g, 'Expand ▾')
+			.replace(/^\s*Recolher\s*[▴▲^]?\s*$/, 'Collapse ▴')
+			.replace(/^\s*Expandir\s*[▾▼v]?\s*$/, 'Expand ▾')
 			.replace(/^PADRÃO$/, 'DEFAULT')
 			.replace(/^Ativo • /, 'Active • ')
 			.replace(/^Desativado • /, 'Disabled • ')
@@ -149,6 +215,13 @@ function translateText(value){
 			.replace(/^Sua Internet está OK • Perda isolada apenas no servidor \((.+)\)$/, 'Your Internet is OK • Isolated packet loss on server only ($1)')
 			.replace(/^Oscilação ou perda parcial detectada \(latência elevada\)$/, 'Instability or partial packet loss detected (high latency)')
 			.replace(/^Oscilação ou perda parcial detectada \((.+)\)$/, 'Instability or partial packet loss detected ($1)')
+			.replace(/^RAM \+ Flash Compactada \(7 dias\)$/, 'RAM + Compressed Flash (7 days)')
+			.replace(/^RAM \+ USB Externo \(30 dias\)$/, 'RAM + External USB (30 days)')
+			.replace(/^RAM \+ Snapshot Seguro \(48h\)$/, 'RAM + Safe Snapshot (48h)')
+			.replace(/^RAM \+ Snapshot Seguro \(24h\)$/, 'RAM + Safe Snapshot (24h)')
+			.replace(/^RAM Circular \(Compacto\)$/, 'Circular RAM (Compact)')
+			.replace(/^RAM Circular$/, 'Circular RAM')
+			.replace(/^Último salto responsivo até (.+): salto (\d+) \((.+)\)$/, 'Last responsive hop to $1: hop $2 ($3)')
 			.replace(/^Arquitetura Universal Multicore \((.+)\)$/, 'Universal Multicore Architecture ($1)')
 			.replace(/^Arquitetura Universal Embarcada \((.+)\)$/, 'Universal Embedded Architecture ($1)')
 			.replace(/^Ultra-Leve \(< 128 MB\)$/, 'Ultra-Light (< 128 MB)')
@@ -222,7 +295,23 @@ function translateText(value){
 			.replace(/^802\.11r \(FT-SAE\) ativo em rede WPA3 \((.+) interface\(s\)\)\. Causa rejeição de autenticação em clientes Wi-Fi 6\/6E\/7\.$/, '802.11r (FT-SAE) enabled on WPA3 network ($1 interface(s)). Causes authentication rejections on Wi-Fi 6/6E/7 clients.')
 			.replace(/^Rede Wi-Fi unificada \((.+)\) com Band Steering \(usteer\) inativo\. Aparelhos tendem a ficar presos no 2\.4GHz mais lento\.$/, 'Unified Wi-Fi network ($1) has Band Steering (usteer) inactive. Devices tend to stay stuck on slower 2.4 GHz.')
 			.replace(/^Rede Wi-Fi unificada \((.+)\) sem módulo de Band Steering \(usteer\)\. Hardware suporta instalação \(~73 KB com > 1\.2MB livres em \/overlay\)\.$/, 'Unified Wi-Fi network ($1) without Band Steering module (usteer). Hardware supports installation (~73 KB with >1.2 MB free in /overlay).')
+			.replace(/^Estabilidade Wi-Fi Mobile & IoT$/, 'Mobile & IoT Wi-Fi Stability')
 			.replace(/^Configuração vulnerável a quedas no Galaxy S24 e IoT em repouso:(.+)\.$/, 'Configuration prone to disconnects on Galaxy S24 and sleeping IoT devices:$1.')
+			.replace(/ • Rotação periódica de chave GTK ativa \((\d+) interface\(s\)\)/g, ' • Periodic GTK key rotation active ($1 interface(s))')
+			.replace(/ • Proteção disassoc_low_ack ausente \((\d+) interface\(s\)\)/g, ' • Missing disassoc_low_ack protection ($1 interface(s))')
+			.replace(/ • Sondagem hostapd desligada causando expulsão prematura \((\d+) interface\(s\)\)/g, ' • hostapd inactivity polling disabled causing premature disconnects ($1 interface(s))')
+			.replace(/ • Inatividade Multi-AP fora do alvo 60s\/120s \((\d+) interface\(s\)\)/g, ' • Multi-AP inactivity timeout outside 60s/120s target ($1 interface(s))')
+			.replace(/ • Tolerância de inatividade abaixo de 300s \((\d+) interface\(s\)\)/g, ' • Inactivity timeout below 300s ($1 interface(s))')
+			.replace(/ • Otimização Multicast-to-Unicast descalibrada \((\d+) interface\(s\)\)/g, ' • Multicast-to-Unicast optimization uncalibrated ($1 interface(s))')
+			.replace(/ • Sincronismo DTIM descalibrado em 2\.4G \((\d+) interface\(s\)\)/g, ' • Uncalibrated 2.4G DTIM period ($1 interface(s))')
+			.replace(/ • Taxas legadas 802\.11b ativas \((\d+) rádio\(s\) 2\.4G\)/g, ' • Legacy 802.11b rates active ($1 2.4G radio(s))')
+			.replace(/ • TWT Required ativo \((\d+) rádio\(s\)\)/g, ' • TWT Required active ($1 radio(s))')
+			.replace(/^Imune a quedas em repouso \((.+), sono blindado 24h, skip_inactivity_poll=0, disassoc_low_ack=0, multicast_to_unicast calibrado, dtim_period=1 em 2\.4G, legacy_rates=0 e he_twt_required=0 seguro\)\.$/, 'Immune to sleep disconnects ($1, 24h sleep shield, skip_inactivity_poll=0, disassoc_low_ack=0, calibrated multicast_to_unicast, 2.4G dtim_period=1, legacy_rates=0, and safe he_twt_required=0).')
+			.replace(/^Parâmetros blindados: (.+) \(fim das quedas cíclicas\), sono blindado por hardware \(skip_inactivity_poll=0, max_inactivity=(.+)\), disassoc_low_ack=0, multicast_to_unicast calibrado \(0 em 2\.4G \/ 1 em 5G\), dtim_period=1 em 2\.4G, legacy_rates=0 e he_twt_required=0 seguro\.$/, 'Hardened parameters: $1 (no cyclic drops), hardware sleep shield (skip_inactivity_poll=0, max_inactivity=$2), disassoc_low_ack=0, calibrated multicast_to_unicast (0 on 2.4G / 1 on 5G), 2.4G dtim_period=1, legacy_rates=0, and safe he_twt_required=0.')
+			.replace(/\(0 em IoT 2\.4G isolado\)/g, '(0 on isolated 2.4G IoT)')
+			.replace(/\(IoT 2\.4G isolado\)/g, '(isolated 2.4G IoT)')
+			.replace(/\(rotação GTK desligada\/24h\)/g, '(GTK rotation disabled/24h)')
+			.replace(/\(rotação GTK desligada\)/g, '(GTK rotation disabled)')
 			.replace(/^Purga de nó\(s\) zumbi\(s\) concluída \((\d+) nó\(s\):(.*)\)\. Ar 2\.4 GHz liberado para câmeras e dispositivos ativos\.$/, 'Zombie node purge completed ($1 node(s):$2). 2.4 GHz airtime freed for active cameras and devices.')
 			.replace(/^Nó\(s\) zumbi\(s\) IoT detectado\(s\) em 2\.4 GHz \((\d+) nó\(s\):(.*)\) inativo\(s\) há >10 min acumulando falhas contínuas de transmissão\.$/, 'IoT zombie node(s) detected on 2.4 GHz ($1 node(s):$2) idle for >10 min with continuous TX failures.')
 			.replace(/^Relogio desatualizado \((.+)\)\. Isso pode invalidar certificados TLS e o LuCI\.$/, 'System clock out of sync ($1). This can invalidate TLS certificates and LuCI.')
@@ -255,7 +344,316 @@ function translateText(value){
 			.replace(/^All-Servers ativo com (\d+) servidores \(ou provedor duplicado\): gera rajadas redundantes por consulta\. Recomendado 2 provedores distintos\.$/, 'All-Servers active with $1 servers (or duplicate provider): generates redundant query bursts. 2 distinct providers recommended.')
 			.replace(/^All-Servers otimizado com (\d+) provedor\(es\) distinto\(s\) sem rajada duplicada\.$/, 'All-Servers optimized with $1 distinct provider(s) and no duplicate bursts.')
 			.replace(/^Transporte TCP otimizado \(Algoritmo: (.+), Low-Bufferbloat: (.+) B, TFO: (.+)\)\.$/, 'TCP transport optimized (Algorithm: $1, Low-Bufferbloat: $2 B, TFO: $3).')
-			.replace(/^Transporte TCP padrao do sistema operacional \(Algoritmo: (.+)\)\.$/, 'Default OS TCP transport (Algorithm: $1).');
+			.replace(/^Transporte TCP padrao do sistema operacional \(Algoritmo: (.+)\)\.$/, 'Default OS TCP transport (Algorithm: $1).')
+			.replace(/^Certificados CA do sistema ausentes \(instale ca-bundle para verificar HTTPS com segurança\)\.(.*)$/, 'System CA certificates missing (install ca-bundle to verify HTTPS securely).$1')
+			.replace(/^Relógio do roteador dessincronizado \(sincronize o NTP para validar o certificado TLS\)\.(.*)$/, 'Router clock out of sync (sync NTP to validate the TLS certificate).$1')
+			.replace(/^Pacote ou release não encontrado no GitHub \(HTTP 404\)\.(.*)$/, 'Package or release not found on GitHub (HTTP 404).$1')
+			.replace(/^Limite de requisições da API do GitHub atingido \(HTTP 403\)\. Tente novamente em alguns minutos ou use instalação manual\.(.*)$/, 'GitHub API rate limit reached (HTTP 403). Try again in a few minutes or use manual installation.$1')
+			.replace(/^Falha no uclient-fetch com resposta HTTPS do GitHub; tente novamente ou use instalação manual\.(.*)$/, 'uclient-fetch failed on GitHub HTTPS response; retry or use manual installation.$1')
+			.replace(/^Vers[aã]o instalada: (.+)$/, 'Installed version: $1')
+			.replace(/^Arquivo: (.+)$/, 'File: $1')
+			.replace(/^Erro fatal: N[aã]o foi poss[ií]vel baixar o arquivo (.+) com verifica[cç][aã]o TLS v[aá]lida\.$/, 'Fatal error: Could not download file $1 with valid TLS verification.')
+			.replace(/^Erro de seguran[cç]a TLS: apenas URLs https:\/\/ s[aã]o permitidas\.$/, 'TLS security error: only https:// URLs are allowed.')
+			.replace(/^Erro de seguran[cç]a TLS: URL inv[aá]lida\.$/, 'TLS security error: invalid URL.')
+			.replace(/^Erro de seguran[cç]a TLS: cabe[cç]alho HTTP inv[aá]lido\.$/, 'TLS security error: invalid HTTP header.')
+			.replace(/^Erro de seguran[cç]a TLS: certificado CA ausente ou rel[oó]gio dessincronizado(.*)$/, 'TLS security error: missing CA certificate or clock out of sync$1')
+			.replace(/^uclient-fetch legado sem suporte a --header; instale curl ou wget-ssl\.$/, 'Legacy uclient-fetch lacks --header support; install curl or wget-ssl.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: vers[aã]o alvo indefinida ou sha256sum ausente para validar (.+)\.$/, 'SECURITY BLOCK: target version undefined or sha256sum missing to validate $1.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: falha ao baixar (.+) com TLS v[aá]lido\.$/, 'SECURITY BLOCK: failed to download $1 with valid TLS.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: asset (.+) ausente em (.+)\.$/, 'SECURITY BLOCK: asset $1 missing in $2.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: SHA-256 divergente para (.+) \(esperado=(.+) obtido=(.+)\)\.$/, 'SECURITY BLOCK: SHA-256 mismatch for $1 (expected=$2 actual=$3).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: downgrade blocked \(installed=(.+) downloaded=(.+)\)\.$/, 'SECURITY BLOCK: downgrade blocked (installed=$1 downloaded=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: missing resolved release tag or sha256sum for (.+) \(used_latest_fallback=(.+)\)\.$/, 'SECURITY BLOCK: missing resolved release tag or sha256sum for $1 (used_latest_fallback=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: failed to download (.+) with strict TLS\.$/, 'SECURITY BLOCK: failed to download $1 with strict TLS.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: asset (.+) missing in (.+)\.$/, 'SECURITY BLOCK: asset $1 missing in $2.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: SHA-256 mismatch for (.+) \(expected=(.+) got=(.+)\)\.$/, 'SECURITY BLOCK: SHA-256 mismatch for $1 (expected=$2 got=$3).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: pacote contem entrada insegura(.*)$/, 'SECURITY BLOCK: package contains unsafe entry$1')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: symlink detectado no payload extraido\.$/, 'SECURITY BLOCK: symlink detected in extracted payload.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: downgrade bloqueado \(instalada=(.+) baixada=(.+)\)\.$/, 'SECURITY BLOCK: downgrade blocked (installed=$1 downloaded=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: tag do release ou sha256sum ausente para (.+) \(used_latest_fallback=(.+)\)\.$/, 'SECURITY BLOCK: missing resolved release tag or sha256sum for $1 (used_latest_fallback=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: falha ao baixar (.+) com TLS estrito\.$/, 'SECURITY BLOCK: failed to download $1 with strict TLS.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: asset (.+) ausente em (.+)\.$/, 'SECURITY BLOCK: asset $1 missing in $2.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: SHA-256 divergente para (.+) \(esperado=(.+) obtido=(.+)\)\.$/, 'SECURITY BLOCK: SHA-256 mismatch for $1 (expected=$2 got=$3).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: Dispositivo '(.+?)' rejeitado \(apenas particoes USB removiveis externas sao permitidas; flash interna MTD\/UBI\/eMMC\/NVMe\/Rootfs protegida\)\.$/, "SECURITY BLOCK: Device '$1' rejected (only external removable USB partitions are allowed; internal MTD/UBI/eMMC/NVMe/Rootfs flash protected).")
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: (.+)$/, 'SECURITY BLOCK: $1')
+			.replace(/^SHA-256 verificado com sucesso: (.+)$/, 'SHA-256 verified successfully: $1')
+			.replace(/^Atualiza[cç][aã]o baixada, mas a vers[aã]o instalada continua antiga \((.+) < (.+)\)\.$/, 'Update downloaded, but installed version remained older ($1 < $2).')
+			.replace(/^Isso normalmente indica asset de release antigo\/incompleto ou pacote rejeitado pelo gerenciador\.$/, 'This usually indicates an old/incomplete release asset or a package rejected by the package manager.')
+			.replace(/^Gerenciador de pacotes indispon[ií]vel para remocao$/, 'Package manager unavailable for removal')
+			.replace(/^Gerenciador de pacotes indispon[ií]vel(.*)$/, 'Package manager unavailable$1')
+			.replace(/^Tipo de pacote indispon[ií]vel$/, 'Package type unavailable')
+			.replace(/^N[aã]o foi poss[ií]vel consultar o GitHub Releases$/, 'Could not query GitHub Releases')
+			.replace(/^Nenhuma atualiza[cç][aã]o mais nova dispon[ií]vel$/, 'No newer update available')
+			.replace(/^Arquivo de atualiza[cç][aã]o indispon[ií]vel$/, 'Update file unavailable')
+			.replace(/^Iniciando processo de atualiza[cç][aã]o\.\.\.$/, 'Starting update process...')
+			.replace(/^Falha na atualiza[cç][aã]o\.$/, 'Update failed.')
+			.replace(/^Iniciando instala[cç][aã]o manual offline\.\.\.$/, 'Starting manual offline installation...')
+			.replace(/^Falha na instala[cç][aã]o manual do pacote\.$/, 'Manual package installation failed.')
+			.replace(/^Atualizando [ií]ndice de pacotes\.\.\.$/, 'Updating package index...')
+			.replace(/^Todos os recursos leves j[aá] estavam instalados\.$/, 'All lightweight features were already installed.')
+			.replace(/^Todos os recursos foram instalados com sucesso!$/, 'All features installed successfully!')
+			.replace(/^Ocorreu uma falha durante a instala[cç][aã]o\. Verifique o log\.$/, 'An error occurred during installation. Check the log.')
+			.replace(/^Nenhum m[oó]dulo pendente para instalar\.$/, 'No pending modules to install.')
+			.replace(/^M[oó]dulos do Ark - Setup instalados com sucesso!$/, 'Ark Setup modules installed successfully!')
+			.replace(/^Ocorreu uma falha ao instalar m[oó]dulos\. Verifique o log\.$/, 'An error occurred installing modules. Check the log.')
+			.replace(/^Espa[cç]o insuficiente na Flash \(\/overlay\): apenas (\d+) KB livres\. O ponto de corte m[ií]nimo [eé] de (\d+) KB para garantir a integridade do sistema\.$/, 'Insufficient Flash space (/overlay): only $1 KB free. Minimum threshold is $2 KB to ensure system integrity.')
+			.replace(/^Espa[cç]o insuficiente na Flash: ZeroTier exige ~8 MB livres \(dispon[ií]vel: (\d+) MB\)\. Recomendado utilizar WireGuard nativo do kernel\.$/, 'Insufficient Flash space: ZeroTier requires ~8 MB free (available: $1 MB). Kernel-native WireGuard is recommended.')
+			.replace(/^Espa[cç]o insuficiente na Flash para pacotes VPN \(dispon[ií]vel: (\d+) MB\)\.$/, 'Insufficient Flash space for VPN packages (available: $1 MB).')
+			.replace(/^Exclusivo para roteadores de alto desempenho \(requer no m[ií]nimo (\d+) MB de RAM total; atual: (\d+) MB\)\.$/, 'Exclusive to high-performance routers (requires at least $1 MB total RAM; current: $2 MB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para utilit[aá]rio de terminal \(requer ~1\.5 MB livres; dispon[ií]vel: (\d+) MB\)\.$/, 'Insufficient Flash space for terminal utility (requires ~1.5 MB free; available: $1 MB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para o servidor SMB e drivers de sistema de arquivos USB \(requer ~1\.2 MB livres; dispon[ií]vel: (\d+) MB\)\.$/, 'Insufficient Flash space for SMB server and USB filesystem drivers (requires ~1.2 MB free; available: $1 MB).')
+			.replace(/^Espa[cç]o insuficiente na Flash: bridger e m[oó]dulos eBPF exigem ~400 KB livres \(dispon[ií]vel: (\d+) KB\)\.$/, 'Insufficient Flash space: bridger and eBPF modules require ~400 KB free (available: $1 KB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para instalar https-dns-proxy \(dispon[ií]vel: (\d+) KB, m[ií]nimo: (\d+) KB\)\.$/, 'Insufficient Flash space to install https-dns-proxy (available: $1 KB, minimum: $2 KB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para ksmbd \(dispon[ií]vel: (\d+) KB, m[ií]nimo: (\d+) KB\)$/, 'Insufficient Flash space for ksmbd (available: $1 KB, minimum: $2 KB)')
+			.replace(/^Espa[cç]o insuficiente na Flash para Wake-on-LAN \(dispon[ií]vel: (\d+) KB, m[ií]nimo: (\d+) KB\)$/, 'Insufficient Flash space for Wake-on-LAN (available: $1 KB, minimum: $2 KB)')
+			.replace(/^Espa[cç]o Flash em overlay insuficiente \(< 1200KB\) para instalar o usteer sem comprometer atualiza[cç][oõ]es do Ark Panel\.$/, 'Insufficient /overlay Flash space (< 1200 KB) to install usteer without risking Ark Panel updates.')
+			.replace(/^Fastpath desativado \(Full Cone NAT ativo exige travessia completa de hooks NAT\)$/, 'Fastpath disabled (active Full Cone NAT requires full NAT hook traversal)')
+			.replace(/^Qualcomm NSS\/ECM nativo em sil[ií]cio \(flow_offloading mantido em 0 para evitar conflito com qca-nss-ecm\)$/, 'Native Qualcomm NSS/ECM in silicon (flow_offloading kept at 0 to avoid qca-nss-ecm conflict)')
+			.replace(/^Hardware PPE desativado \(T[uú]nel WAN DS-Lite\/MAP\/464XLAT ou VPN de rota padr[aã]o incompat[ií]vel com PPE\)$/, 'Hardware PPE disabled (DS-Lite/MAP/464XLAT WAN tunnel or default-route VPN incompatible with PPE)')
+			.replace(/^Hardware PPE em Sil[ií]cio \(Vaz[aã]o m[aá]xima com CPU livre\)$/, 'Hardware PPE in Silicon (Maximum throughput with zero CPU load)')
+			.replace(/^Software Flowtable \(Est[aá]vel e otimizado para a arquitetura\)$/, 'Software Flowtable (Stable and tuned for this architecture)')
+			.replace(/^Nativo por hardware \(an[eé]is de DMA dedicados, irqbalance dispensado\)$/, 'Native hardware DMA rings (irqbalance not needed)')
+			.replace(/^Desativado manualmente pelo usu[aá]rio \(irqbalance preservado\)$/, 'Manually disabled by user (irqbalance preserved)')
+			.replace(/^Ativado \(distribui tarefas entre os (\d+) n[uú]cleos\)$/, 'Enabled (distributes tasks across $1 cores)')
+			.replace(/^Multicore detectado \((\d+) n[uú]cleos\)$/, 'Multicore detected ($1 cores)')
+			.replace(/^Desativado \(CPU de 1 n[uú]cleo dispensa troca de contexto\)$/, 'Disabled (single-core CPU avoids context switching)')
+			.replace(/^Overhead corrigido para (.+?) \(linklayer=atm\) para (.+)\.$/, 'Overhead fixed to $1 (linklayer=atm) for $2.')
+			.replace(/^Desalinhado: configurado '(.+?)' \((.+?)\), esperado (.+?) \(linklayer=atm\) para (.+)\.$/, "Mismatched: configured '$1' ($2), expected $3 (linklayer=atm) for $4.")
+			.replace(/^Overhead corrigido de '(.+?)' para (.+?) \((.+?), mpu (\d+)\) para (.+)\.$/, "Overhead fixed from '$1' to $2 ($3, mpu $4) for $5.")
+			.replace(/^Desalinhado: configurado '(.+?)' \((.+?), mpu=(.+?)\), esperado (.+?) \((.+?), mpu (\d+)\) para (.+)\.$/, "Mismatched: configured '$1' ($2, mpu=$3), expected $4 ($5, mpu $6) for $7.")
+			.replace(/^Desalinhado: configurado '(.+?)', esperado '(.+?)'\.$/, "Mismatched: configured '$1', expected '$2'.")
+			.replace(/Cabo DOCSIS \(enquadramento L2 18B\/mpu 64\)/g, 'DOCSIS Cable (18B L2 framing / mpu 64)')
+			.replace(/Fibra FTTH\/PPPoE \(cobertura L1\/L2 anti-bufferbloat\)/g, 'FTTH Fiber/PPPoE (L1/L2 anti-bufferbloat overhead)')
+			.replace(/Fibra FTTH\/IPoE \(enquadramento L1\/L2 Ethernet\)/g, 'FTTH Fiber/IPoE (Ethernet L1/L2 framing)')
+			.replace(/VDSL2 PTM \(enquadramento 64\/65B \+ keyword ptm\)/g, 'VDSL2 PTM (64/65B framing + ptm keyword)')
+			.replace(/ADSL ATM \(celulas 53B, linklayer=atm\)/g, 'ADSL ATM (53-byte cells, linklayer=atm)')
+			.replace(/Starlink LEO \(enquadramento Ethernet L2\)/g, 'Starlink LEO (Ethernet L2 framing)')
+			.replace(/4G\/5G FWA \(enquadramento portadora celular\)/g, '4G/5G FWA (cellular carrier framing)')
+			.replace(/Radio Fixo \/ WISP \(enquadramento Ethernet L2\)/g, 'Fixed Wireless / WISP (Ethernet L2 framing)')
+			.replace(/Ethernet Direta \/ Link Dedicado/g, 'Direct Ethernet / Dedicated Fiber')
+			.replace(/Fibra GPON\/PPPoE \(cobertura total L1\/L2 anti-bufferbloat\)/g, 'GPON Fiber/PPPoE (full L1/L2 anti-bufferbloat overhead)')
+			.replace(/Ethernet \/ Cabo DOCSIS \(enquadramento L2 padrao\)/g, 'Ethernet / DOCSIS Cable (standard L2 framing)')
+			.replace(/^Modo Manual ativo \((.+?), linklayer=(.+?)\); preferencia do usuario preservada\.$/, 'Manual mode active ($1, linklayer=$2); user preference preserved.')
+			.replace(/^Sem overhead \(0B, linklayer=none\) configurado explicitamente e preservado\.$/, 'Zero overhead (0B, linklayer=none) explicitly configured and preserved.')
+			.replace(/^Enquadramento ADSL\/ATM preservado \((.+?), linklayer=atm\)\.$/, 'ADSL/ATM framing preserved ($1, linklayer=atm).')
+			.replace(/^Conflito detectado\. Fastpath desativado com snapshot salvo para preservar mapeamento Full Cone NAT\.$/, 'Conflict detected. Fastpath disabled with saved snapshot to preserve Full Cone NAT mapping.')
+			.replace(/^Fastpath ativo junto com Full Cone NAT: o fast-path pode contornar o mapeamento fullcone\.$/, 'Fastpath active alongside Full Cone NAT: fast-path may bypass full-cone mapping.')
+			.replace(/^Conflito detectado\. Fastpath desativado com snapshot salvo para evitar quebra na traducao NAT64\.$/, 'Conflict detected. Fastpath disabled with saved snapshot to prevent breaking NAT64 translation.')
+			.replace(/^Fastpath ativo junto com NAT64 \(Jool IPv6-Only\): fast-path pode quebrar traducao IPv6\/IPv4\.$/, 'Fastpath active alongside NAT64 (Jool IPv6-Only): fast-path may break IPv6/IPv4 translation.')
+			.replace(/^Conflito Qualcomm QSDK detectado: flow_offloading\/xt_FLOWOFFLOAD desativado porque qca-nss-ecm\/PPE ja acelera em silicio\.$/, 'Qualcomm QSDK conflict detected: flow_offloading/xt_FLOWOFFLOAD disabled because qca-nss-ecm/PPE already accelerates in silicon.')
+			.replace(/^flow_offloading ativo junto com Qualcomm qca-nss-ecm\/PPE pode causar conflito de conntrack ou instabilidade no kernel QSDK\.$/, 'flow_offloading active alongside Qualcomm qca-nss-ecm/PPE may cause conntrack conflicts or QSDK kernel instability.')
+			.replace(/^Aceleracao Qualcomm NSS\/ECM nativa ativa \(flow_offloading mantido desligado para evitar conflito com qca-nss-ecm\)\.$/, 'Native Qualcomm NSS/ECM acceleration active (flow_offloading kept off to avoid qca-nss-ecm conflict).')
+			.replace(/^Fastpath\/PPE mantido desativado para compatibilidade com tunel WAN \(DS-Lite\/MAP\/464XLAT\)\.$/, 'Fastpath/PPE kept disabled for WAN tunnel compatibility (DS-Lite/MAP/464XLAT).')
+			.replace(/^Sem SQM, Multi-WAN ou tunel incompat[ií]vel detectado\. Fastpath e Hardware Offload religados para maxima vazao\.$/, 'No SQM, Multi-WAN, or incompatible tunnel detected. Fastpath and Hardware Offload re-enabled for maximum throughput.')
+			.replace(/^Fastpath desativado, mas nao ha SQM, Multi-WAN nem tunel para justifica-lo\. Habilite-o para ganhar maxima vazao\.$/, 'Fastpath disabled, with no SQM, Multi-WAN, or tunnel requiring it. Enable it for maximum throughput.')
+			.replace(/^Sem conflitos entre Fastpath, SQM, Multi-WAN, tuneis WAN, Full Cone NAT, NAT64 e Limites por Dispositivo\.$/, 'No conflicts between Fastpath, SQM, Multi-WAN, WAN tunnels, Full Cone NAT, NAT64, and Per-Device Limits.')
+			.replace(/^Qualcomm qca-nss-ecm gerencia o offload nativo\. flow_offloading_hw corrigido para 0 para evitar conflito com xt_FLOWOFFLOAD\.$/, 'Qualcomm qca-nss-ecm manages native offload. flow_offloading_hw set to 0 to avoid xt_FLOWOFFLOAD conflict.')
+			.replace(/^flow_offloading_hw ativado em firmware Qualcomm QSDK com qca-nss-ecm \(conflito potencial com offload nativo ECM\/PPE\)\.$/, 'flow_offloading_hw enabled on Qualcomm QSDK firmware with qca-nss-ecm (potential conflict with native ECM/PPE offload).')
+			.replace(/^Tunel WAN \(DS-Lite\/MAP\/464XLAT\/WireGuard\) incompativel com Flow Offloading SW\/HW\. flow_offloading e flow_offloading_hw corrigidos para 0\.$/, 'WAN tunnel (DS-Lite/MAP/464XLAT/WireGuard) incompatible with SW/HW Flow Offloading. flow_offloading and flow_offloading_hw set to 0.')
+			.replace(/^Flow Offloading SW\/HW ativo com tunel WAN \(DS-Lite\/MAP\/464XLAT\/WireGuard\) pode corromper pacotes ou quebrar NAT46\/MTU\.$/, 'SW/HW Flow Offloading active with WAN tunnel (DS-Lite/MAP/464XLAT/WireGuard) may corrupt packets or break NAT46/MTU.')
+			.replace(/^Modo AP\/Ponte: residuos legados em dhcp\.lan \((.+)\) e \/tmp\/dhcp\.leases limpos \(DHCP gerenciado pelo Roteador Mestre\)\.$/, 'AP/Bridge mode: legacy entries in dhcp.lan ($1) and /tmp/dhcp.leases cleared (DHCP managed by Master Router).')
+			.replace(/^Modo AP\/Ponte com opcoes DHCP legadas em dhcp\.lan \((.+)\) — dnsmasq local desligado; remova residuos para evitar conflito com o Mestre\.$/, 'AP/Bridge mode with legacy DHCP options in dhcp.lan ($1) — local dnsmasq off; remove leftovers to avoid conflicts with Master.')
+			.replace(/^Modo AP\/Ponte ativo: servidor DHCP local \(dnsmasq\) desativado intencionalmente \(concessoes gerenciadas pelo Roteador Mestre\)\.$/, 'AP/Bridge mode active: local DHCP server (dnsmasq) intentionally disabled (leases managed by Master Router).')
+			.replace(/^Servidor DHCP\/RA e opcoes legadas desativados no Ponto de Acesso \(AP\/HUB\) para evitar Rogue DHCP\/RA e Duplo NAT\.$/, 'DHCP/RA server and legacy options disabled on Access Point (AP/HUB) to prevent Rogue DHCP/RA and Double NAT.')
+			.replace(/^Servidor DHCP\/RA ou opcoes legadas ativos em Ponto de Acesso \(AP\/HUB\) \(Risco de Rogue DHCP e Duplo NAT\)\.$/, 'DHCP/RA server or legacy options active on Access Point (AP/HUB) (Risk of Rogue DHCP and Double NAT).')
+			.replace(/^Servidor DHCP local devidamente desativado \(Mestre distribui IPs\)\.$/, 'Local DHCP server properly disabled (Master assigns IPs).')
+			.replace(/^Assistente usteer ativado \(perfil (.+?)\) com (.+?), band_steering=(.+?) dBm e RNR configurados\.$/, 'usteer assistant enabled ($1 profile) with $2, band_steering=$3 dBm, and RNR configured.')
+			.replace(/^M[oó]dulo usteer instalado e ativado \(perfil (.+?)\) com (.+?), band_steering=(.+?) dBm e RNR configurados\.$/, 'usteer module installed and enabled ($1 profile) with $2, band_steering=$3 dBm, and RNR configured.')
+			.replace(/^Rede Wi-Fi unificada sem usteer\. Falha ao baixar o pacote dos reposit[oó]rios OpenWrt\.$/, 'Unified Wi-Fi network without usteer. Failed to download package from OpenWrt repositories.')
+			.replace(/^Rede Wi-Fi unificada sem usteer\. Download adiado por falta de conex[aã]o [àa] internet\.$/, 'Unified Wi-Fi network without usteer. Download deferred due to no internet connection.')
+			.replace(/^WAN (.+) n[aã]o configurada$/, 'WAN $1 not configured')
+			.replace(/^WAN (.+) inativa$/, 'WAN $1 inactive')
+			.replace(/^Dispositivo SQM inv[aá]lido para (.+)$/, 'Invalid SQM device for $1')
+			.replace(/^Dispositivo SQM n[aã]o corresponde a (.+)$/, 'SQM device does not match $1')
+			.replace(/^Falha ao restaurar SQM; snapshot preservado em (.+)$/, 'Failed to restore SQM; snapshot preserved at $1')
+			.replace(/^Campo (SQM|Wi-Fi|WAN|LAN) inv[aá]lido: (.+)$/, 'Invalid $1 field: $2')
+			.replace(/^Campo inv[aá]lido: (.+)$/, 'Invalid field: $1')
+			.replace(/^MLO bloqueado em Qualcomm QSDK \(mlo_mbssid=0\): radio (.+) possui (\d+) VAPs ativos; desative VAPs secundarios antes de habilitar MLO\.$/, 'MLO blocked on Qualcomm QSDK (mlo_mbssid=0): radio $1 has $2 active VAPs; disable secondary VAPs before enabling MLO.')
+			.replace(/^802\.11h e obrigatorio no canal DFS (\d+); altere para um canal nao-DFS antes de desativar\.$/, '802.11h is required on DFS channel $1; switch to a non-DFS channel before disabling.')
+			.replace(/^Endere[cç]o IPv4 do Roteador Mestre inv[aá]lido: (.+)$/, 'Invalid Master Router IPv4 address: $1')
+			.replace(/^Roteador Mestre em (.+) n[aã]o respondeu ou recusou o c[oó]digo de pareamento$/, 'Master Router at $1 did not respond or rejected the pairing code')
+			.replace(/^IP da ONU\/Modem inv[aá]lido: (.+)$/, 'Invalid ONT/Modem IP: $1')
+			.replace(/^O IP da ONU \((.+)\) n[aã]o pode estar na mesma faixa da rede local LAN \((.+)\)$/, 'ONT IP ($1) cannot be in the same subnet as local LAN ($2)')
+			.replace(/^A porta (.+) j[aá] est[aá] em uso pela interface (.+)\. Libere-a primeiro\.$/, 'Port $1 is already in use by interface $2. Release it first.')
+			.replace(/^Conflito de prioridade: A interface (.+) j[aá] utiliza a m[eé]trica (.+)\. Cada WAN deve ter um peso exclusivo para evitar instabilidade de rotas\.$/, 'Priority conflict: Interface $1 already uses metric $2. Each WAN must have a unique metric to avoid routing instability.')
+			.replace(/^A rede LAN \((.+)\) n[aã]o pode usar a mesma faixa da interface (.+) \((.+)\)\.$/, 'LAN subnet ($1) cannot overlap with interface $2 ($3).')
+			.replace(/^Driver ou hardware n[aã]o suporta MTU (\d+) na porta (.+)$/, 'Driver or hardware does not support MTU $1 on port $2')
+			.replace(/^IP (.+) j[aá] est[aá] em uso pelo dispositivo '(.+)'\. Escolha outro IP ou deixe vazio para alocacao automatica\.$/, "IP $1 is already in use by device '$2'. Choose another IP or leave empty for automatic allocation.")
+			.replace(/^Atualizador de firmware via LuCI$/, 'LuCI firmware updater')
+			.replace(/^Gerenciador LuCI de pacotes$/, 'LuCI package manager')
+			.replace(/^IPv6 cliente\/servidor$/, 'IPv6 client/server')
+			.replace(/^Tradu[cç][oõ]es dos apps LuCI extras$/, 'Extra LuCI app translations')
+			.replace(/^Res[ií]duos de instala[cç][oõ]es incompletas$/, 'Leftovers from incomplete installations')
+			.replace(/^Dispens[aá]vel quando o ARK Router controla atualiza[cç][aã]o\/backup\.$/, 'Optional when ARK Router manages updates and backups.')
+			.replace(/^Neste firmware fica preso [àa] cole[cç][aã]o LuCI; n[aã]o [eé] seguro remover sem remover o LuCI base\.$/, 'Bundled with LuCI metapackage on this firmware; unsafe to remove without removing core LuCI.')
+			.replace(/^Remove cliente\/servidor IPv6 quando presentes\. O protocolo LuCI pode ficar protegido pela cole[cç][aã]o LuCI base\.$/, 'Removes IPv6 client/server when present. LuCI protocol package may remain protected by base LuCI.')
+			.replace(/^Opcional\. O ARK Router mant[eé]m ingl[eê]s fixo como fallback e usa seu pr[oó]prio idioma selecionado\.$/, 'Optional. ARK Router keeps English fallback and uses its own selected language.')
+			.replace(/^Opcional\. Remova somente se n[aã]o precisa abrir portas automaticamente para consoles\/apps\.$/, 'Optional. Remove only if consoles/apps do not need automatic port forwarding.')
+			.replace(/^Remove arquivos tempor[aá]rios e res[ií]duos pr[oó]prios do Speedify quando n[aã]o estiver instalado\.$/, 'Removes temporary files and Speedify leftovers when Speedify is not installed.')
+			.replace(/^Bloqueio de política TLS \(somente URLs HTTPS válidas sem espaços ou cabeçalhos inválidos\)\.(.*)$/, 'TLS policy violation (only valid HTTPS URLs without spaces or invalid headers).$1')
+			.replace(/^Tempo limite de conexão esgotado ao baixar do GitHub\.(.*)$/, 'Connection timed out while downloading from GitHub.$1')
+			.replace(/^Falha de rede ao conectar ao GitHub\.(.*)$/, 'Network error while connecting to GitHub.$1')
+			.replace(/^Erro fatal: Falha ao baixar (.+?) com verificação TLS válida \((.+)\)\.$/, 'Fatal error: Failed to download $1 with valid TLS verification ($2).')
+			.replace(/\(Certificados CA do sistema ausentes\)/g, '(System CA certificates missing)')
+			.replace(/\(Relógio do roteador dessincronizado\)/g, '(Router clock out of sync)')
+			.replace(/\(Bloqueio de política TLS\)/g, '(TLS policy violation)')
+			.replace(/\(HTTP 404 não encontrado\)/g, '(HTTP 404 not found)')
+			.replace(/\(Limite da API do GitHub HTTP 403\)/g, '(GitHub API HTTP 403 rate limit)')
+			.replace(/\(Falha uclient-fetch CSP HTTPS\)/g, '(uclient-fetch HTTPS CSP failure)')
+			.replace(/\(Tempo limite de conexão esgotado\)/g, '(Connection timed out)')
+			.replace(/\(Falha de rede ao conectar\)/g, '(Network connection failure)')
+			.replace(/^Arquivo de pacote indispon[ií]vel$/, 'Package asset unavailable')
+			.replace(/^Pacote de atualiza[cç][aã]o indispon[ií]vel$/, 'Update package asset unavailable')
+			.replace(/^Downgrade bloqueado: a vers[aã]o instalada \((.+)\) [eé] mais recente que o release \((.+)\)\.$/, 'Downgrade blocked: installed version ($1) is newer than release ($2).')
+			.replace(/^Espa[cç]o insuficiente na Flash \(\/overlay\): apenas (\d+) KB livres \(m[ií]nimo necess[aá]rio: (\d+) KB\)\.$/, 'Insufficient /overlay flash space: only $1 KB free (minimum $2 KB required).')
+			.replace(/^Atualiza[cç][aã]o baixada, mas a vers[aã]o instalada continua antiga \((.+) < (.+)\)\. O arquivo do release pode estar desatualizado ou rejeitado pelo gerenciador\.$/, 'Update downloaded, but installed version remains older ($1 < $2). Release asset may be outdated or rejected by package manager.')
+			.replace(/^O IRQ Balance [eé] desnecess[aá]rio e contraindicado neste hardware: interrup[cç][oõ]es e an[eé]is de DMA s[aã]o distribu[ií]dos nativamente em sil[ií]cio\.$/, 'IRQ Balance is unnecessary and contraindicated on this hardware: interrupts and DMA rings are distributed natively in silicon.')
+			.replace(/^O irqbalance n[aã]o pode ser ativado em roteadores com filas Ethernet\/PPE nativas em hardware\.$/, 'irqbalance cannot be enabled on routers with native hardware Ethernet/PPE queues.')
+			.replace(/^Ignorando irqbalance: o hardware gerencia as filas nativamente em sil[ií]cio\.$/, 'Skipping irqbalance: hardware handles queues natively in silicon.')
+			.replace(/^Baixando do GitHub Release v(.+)\.\.\.$/, 'Downloading from GitHub Release v$1...')
+			.replace(/^Baixando URL principal: (.+)$/, 'Downloading primary URL: $1')
+			.replace(/^Baixando fallback de releases\/latest\.\.\.$/, 'Fallback downloading from releases/latest...')
+			.replace(/^Baixando (.+) via API de Assets do GitHub Release\.\.\.$/, 'Downloading $1 via GitHub Release Asset API...')
+			.replace(/^Vers[aã]o instalada ap[oó]s a atualiza[cç][aã]o: (.+)$/, 'Installed version after update: $1')
+			.replace(/^Bloqueado: o hardware distribui interrup[cç][oõ]es nativamente em sil[ií]cio\.$/, 'Blocked: hardware distributes interrupts natively in silicon.')
+			.replace(/^Calibra[cç][aã]o de hardware aplicada$/, 'Hardware tuning applied')
+			.replace(/^R[aá]dio Qualcomm QSDK ainda inicializando \(coldboot\); aguarde alguns segundos$/, 'Qualcomm QSDK radio still initializing (coldboot); wait a few seconds')
+			.replace(/^IP remoto n[aã]o identificado$/, 'No remote IP')
+			.replace(/^Acesso restrito a dispositivos locais da rede LAN\/Mesh$/, 'Access restricted to local LAN/Mesh peers')
+			.replace(/^Token do cluster restrito [àa] sincroniza[cç][aã]o de leases; abra a janela de pareamento de 180s no Mestre para exportar credenciais Wi-Fi\/Mesh\.$/, 'Cluster bearer token restricted to leases sync; open 180s pairing window on Master to export Wi-Fi/Mesh credentials.')
+			.replace(/^Piso do backhaul Mesh 802\.11s \(-65 dBm\)$/, 'Mesh 802.11s backhaul floor (-65 dBm)')
+			.replace(/^Piso de pot[eê]ncia TX travado: (.+?) dBm$/, 'TX power floor locked: $1 dBm')
+			.replace(/^Revers[aã]o autom[aá]tica \(\+2 dB\) por cliente fraco: (.+)$/, 'Auto-revert (+2 dB) for weak client: $1')
+			.replace(/^Refor[cç]o emergencial \(\+3 dB\) por cliente fraco: (.+)$/, 'Emergency boost (+3 dB) for weak client: $1')
+			.replace(/^Prote[cç][aã]o CHD \((.+?)\): (.+)$/, 'CHD protection ($1): $2')
+			.replace(/^STA (.+?) falha TX (.+)$/, 'STA $1 TX failure $2')
+			.replace(/^STA (.+?) retentativas (.+)$/, 'STA $1 retries $2')
+			.replace(/^STA (.+?) RSSI (.+) dBm$/, 'STA $1 signal $2 dBm')
+			.replace(/^STA (.+?) MCS (.+)$/, 'STA $1 rate MCS $2')
+			.replace(/^Item inv[aá]lido: (.+)$/, 'Invalid item: $1')
+			.replace(/^Item protegido ou vinculado a depend[eê]ncia base: (.+)$/, 'Protected item or linked to base dependency: $1')
+			.replace(/^Servidor AFTR de (.+) inv[aá]lido$/, 'Invalid AFTR server for $1')
+			.replace(/^Interface tunlink de (.+) inv[aá]lida$/, 'Invalid tunlink interface for $1')
+			.replace(/^Par[aâ]metro (.+?) inv[aá]lido$/, 'Invalid parameter $1')
+			.replace(/^DNS WAN1 inv[aá]lido: (.+)$/, 'Invalid WAN1 DNS: $1')
+			.replace(/^DNS WAN2 inv[aá]lido: (.+)$/, 'Invalid WAN2 DNS: $1')
+			.replace(/^DNS WAN inv[aá]lido: (.+)$/, 'Invalid WAN DNS: $1')
+			.replace(/^DNS inv[aá]lido para modo AP\/HUB: (.+)$/, 'Invalid DNS for AP/HUB mode: $1')
+			.replace(/^DNS do sat[eé]lite inv[aá]lido: (.+)$/, 'Invalid satellite DNS: $1')
+			.replace(/^DNS inv[aá]lido: (.+)$/, 'Invalid DNS: $1')
+			.replace(/^MAC WAN inv[aá]lido: (.+)$/, 'Invalid WAN MAC: $1')
+			.replace(/^MAC de (.+) inv[aá]lido$/, 'Invalid MAC for $1')
+			.replace(/^IP do modem de (.+) inv[aá]lido$/, 'Invalid modem IP for $1')
+			.replace(/^M[oó]dulo inv[aá]lido: (.+)$/, 'Invalid module: $1')
+			.replace(/^SQM Overhead (.+)$/, 'SQM Overhead ($1)')
+			.replace(/^SQM CAKE (.+)$/, 'SQM CAKE ($1)')
+			.replace(/^SQM (.+)$/, 'SQM ($1)')
+			.replace(/^MTU Baby Jumbo \((.+)\)$/, 'Baby Jumbo MTU ($1)')
+			.replace(/^Interface wan6 ausente em modo (.+?)\. Criada e vinculada a (.+?) com DHCPv6 client ativo \(modo (.+?) preservado\)\.$/, 'Interface wan6 missing in $1 mode. Created and bound to $2 with active DHCPv6 client ($3 mode preserved).')
+			.replace(/^OK \(FT-SAE centralizado\): (\d+) interface\(s\) WPA3 com r0kh\/r1kh sincronizados e port[oõ]es validados\.$/, 'OK (centralized FT-SAE): $1 WPA3 interface(s) with synced r0kh/r1kh and validated gates.')
+			.replace(/^Daemon usteer calibrado em modo (Multi-AP|Solo) \(perfil (.+?)\) com (.+?), ssid_list sincronizado, histerese \((.+?) dB\), roam_scan\/trigger=0\/0, band_steering=(.+?)ms\/(.+?) dBm, max_retry_band=5 e zero chutes for[cç]ados\.$/, 'usteer daemon calibrated in $1 mode ($2 profile) with $3, synced ssid_list, hysteresis ($4 dB), roam_scan/trigger=0/0, band_steering=$5ms/$6 dBm, max_retry_band=5, and zero forced kicks.')
+			.replace(/^usteer ativo, mas lista ssid_list desatualizada em rela[cç][aã]o aos SSIDs LAN ativos \(impede (.+?) e band steering\)\.$/, 'usteer active, but ssid_list is out of sync with active LAN SSIDs (blocks $1 and band steering).')
+			.replace(/^usteer ativo, mas par[aâ]metros de roaming \((.+?), RNR, rrm_beacon_report, auth_cache, perfil (.+?) ou anti-chute\) descalibrados\.$/, 'usteer active, but roaming parameters ($1, RNR, rrm_beacon_report, auth_cache, $2 profile, or anti-kick) are miscalibrated.')
+			.replace(/^Assistente de Band Steering \(usteer\) ativo em modo (Multi-AP|Solo) \(perfil (.+?)\) com (.+?), histerese \((.+?) dB\), roam_scan\/trigger=0\/0, max_retry_band=5 e zero chutes for[cç]ados\.$/, 'Band Steering assistant (usteer) active in $1 mode ($2 profile) with $3, hysteresis ($4 dB), roam_scan/trigger=0/0, max_retry_band=5, and zero forced kicks.')
+			.replace(/^Servidor NTP local\/preserva[cç][aã]o de rel[oó]gio habilitado \((.+?)\) • Intercept UDP 123 ativo\.$/, 'Local NTP server / clock preservation enabled ($1) • UDP 123 intercept active.')
+			.replace(/^Servidor NTP local\/preserva[cç][aã]o de rel[oó]gio habilitado \((.+?)\)\.$/, 'Local NTP server / clock preservation enabled ($1).')
+			.replace(/^Estado de packet_steering sincronizado com ark-hardware-tune \(packet_steering=(.+)\)\.$/, 'packet_steering state synchronized with ark-hardware-tune (packet_steering=$1).')
+			.replace(/^NAT Aberto ativo via (.+)\.$/, 'Open NAT active via $1.')
+			.replace(/^Raiz SQM ausente ou inesperada em (.+)$/, 'Missing or unexpected SQM root qdisc on $1')
+			.replace(/^Folha FQ-CoDel ausente na classe 1:(.+?) de (.+)$/, 'Missing FQ-CoDel leaf in class 1:$1 on $2')
+			.replace(/^Classe HFSC 1:(.+?) ausente em (.+)$/, 'Missing HFSC class 1:$1 on $2')
+			.replace(/^Redirecionamento IFB ausente em (.+)$/, 'Missing IFB redirect on $1')
+			.replace(/^Dispositivo f[ií]sico inv[aá]lido para (.+)$/, 'Invalid physical device for $1')
+			.replace(/^Modo inv[aá]lido: (.+?) \(use: (.+)\)$/, 'Invalid mode: $1 (use: $2)')
+			.replace(/^(?:Canal|Channel) 2,4 GHz inv[aá]lido \((.+)\)$/, 'Invalid 2.4 GHz channel ($1)')
+			.replace(/^(?:Canal|Channel) 5 GHz inv[aá]lido$/, 'Invalid 5 GHz channel')
+			.replace(/^(?:Canal|Channel) 5 GHz (.+?) \(UNII-3\) n[aã]o autorizado para o pa[ií]s (.+)$/, '5 GHz channel $1 (UNII-3) not authorized for country $2')
+			.replace(/^(?:Canal|Channel) 6 GHz inv[aá]lido \((.+)\)$/, 'Invalid 6 GHz channel ($1)')
+			.replace(/^(?:Canal|Channel) 5G inv[aá]lido$/, 'Invalid 5G channel')
+			.replace(/^(?:Canal|Channel) 2\.4G inv[aá]lido$/, 'Invalid 2.4G channel')
+			.replace(/^Modo de canais RRM inv[aá]lido: (.+)$/, 'Invalid RRM channel mode: $1')
+			.replace(/^Modo de potencia TX inv[aá]lido: (.+)$/, 'Invalid TX power mode: $1')
+			.replace(/^Perfil de roaming inv[aá]lido: (.+)$/, 'Invalid roaming profile: $1')
+			.replace(/^Janela silenciosa inv[aá]lida: (.+)$/, 'Invalid quiet window: $1')
+			.replace(/^Par[aâ]metro allow_dfs_160 inv[aá]lido: (.+)$/, 'Invalid allow_dfs_160 parameter: $1')
+			.replace(/^Pol[ií]tica 6 GHz 2-AP inv[aá]lida: (.+)$/, 'Invalid 6 GHz 2-AP policy: $1')
+			.replace(/^Modo rrm-apply inv[aá]lido: (.+?) \(use now ou schedule\)$/, 'Invalid rrm-apply mode: $1 (use now or schedule)')
+			.replace(/^Falha ao sincronizar cluster_token do Mestre \((.+?)\): abra a janela de 180s no Mestre e informe o c[oó]digo\.$/, 'Failed to sync cluster_token from Master ($1): open the 180s pairing window on Master and enter the code.')
+			.replace(/^Comando RRM\/Cluster desconhecido: (.+)$/, 'Unknown RRM/Cluster command: $1')
+			.replace(/^FT-SAE bloqueado pelo port[aã]o: (.+)$/, 'FT-SAE blocked by gate: $1')
+			.replace(/^Limiar punct_acs_threshold inv[aá]lido: (.+?) \(use 0 ou 50\.\.90; padrao 75\)$/, 'Invalid punct_acs_threshold: $1 (use 0 or 50..90; default 75)')
+			.replace(/^Limiar punct_acs_threshold fora da faixa segura \(50\.\.90; recomendado 75, nunca 20\): (.+)$/, 'punct_acs_threshold out of safe range (50..90; recommended 75, never 20): $1')
+			.replace(/^Preamble Puncturing bloqueado: (.+)$/, 'Preamble Puncturing blocked: $1')
+			.replace(/^AFC Standard Power bloqueado: (.+?) \((.+)\)$/, 'AFC Standard Power blocked: $1 ($2)')
+			.replace(/^Coleta 802\.11k E-4 bloqueada: (.+)$/, '802.11k E-4 collection blocked: $1')
+			.replace(/^FT-SAE ativo com port[aã]o violado \((.+)\)\.$/, 'FT-SAE active with violated gate ($1).')
+			.replace(/^Puncturing removido por incompatibilidade atual \((.+)\)\.$/, 'Puncturing removed due to current incompatibility ($1).')
+			.replace(/^Puncturing ativo fora das precondi[cç][oõ]es \((.+)\)\.$/, 'Puncturing active outside preconditions ($1).')
+			.replace(/^AFC n[aã]o ativo em SP \(estado: (.+?)\)\. R[aá]dio protegido em LPI\.$/, 'AFC not active in SP (state: $1). Radio protected in LPI.')
+			.replace(/^Comando RRM Fase 4 desconhecido: (.+)$/, 'Unknown RRM Phase 4 command: $1')
+			.replace(/^Formato de pacote Speedify n[aã]o reconhecido para extra[cç][aã]o: (.+)$/, 'Unrecognized Speedify package format for extraction: $1')
+			.replace(/^Espa[cç]o interno insuficiente para Speedify\. Livre: (\d+) KB; recomendado: (\d+) KB\. Use armazenamento externo\/extroot ou modo RAM experimental\.$/, 'Insufficient internal space for Speedify. Free: $1 KB; recommended: $2 KB. Use external storage/extroot or experimental RAM mode.')
+			.replace(/^Usando pacote Speedify em cache: (.+)$/, 'Using cached Speedify package: $1')
+			.replace(/^Runtime Speedify inv[aá]lido em (.+)\.$/, 'Invalid Speedify runtime in $1.')
+			.replace(/^Destino externo inv[aá]lido: (.+)$/, 'Invalid external destination: $1')
+			.replace(/^Armazenamento externo n[aã]o encontrado em (.+)\.$/, 'External storage not found at $1.')
+			.replace(/^Espa[cç]o externo insuficiente em (.+)\.$/, 'Insufficient external storage space at $1.')
+			.replace(/^Sem espa[cç]o suficiente para Speedify\. Interno livre: (\d+) KB, precisa (\d+) KB\. \/tmp livre: (\d+) KB, precisa (\d+) KB\. Use armazenamento externo\/extroot ou libere espa[cç]o\.$/, 'Insufficient space for Speedify. Internal free: $1 KB, needs $2 KB. /tmp free: $3 KB, needs $4 KB. Use external storage/extroot or free up space.')
+			.replace(/^A[cç][aã]o Speedify desconhecida: (.+)$/, 'Unknown Speedify action: $1')
+			.replace(/^IP do cliente conflita com o endere[cç]o do servidor WireGuard \((.+)\)$/, 'Client IP conflicts with WireGuard server address ($1)')
+			.replace(/^IP (.+?) est[aá] fora da sub-rede do servidor WireGuard \((.+)\)$/, 'IP $1 is outside the WireGuard server subnet ($2)')
+			.replace(/^IP ou faixa CIDR inv[aá]lida: (.+)$/, 'Invalid IP or CIDR range: $1')
+			.replace(/^Modo de acesso VPN inv[aá]lido: (.+)$/, 'Invalid VPN access mode: $1')
+			.replace(/^Endere[cç]o \(Address\) inv[aá]lido no \.conf: (.+)$/, 'Invalid Address in .conf: $1')
+			.replace(/^Servidor DNS inv[aá]lido no \.conf: (.+)$/, 'Invalid DNS server in .conf: $1')
+			.replace(/^Faixa AllowedIPs inv[aá]lida no \.conf: (.+)$/, 'Invalid AllowedIPs range in .conf: $1')
+			.replace(/^A[cç][aã]o VPN desconhecida: (.+)$/, 'Unknown VPN action: $1')
+			.replace(/^A[cç][aã]o Adblock desconhecida: (.+)$/, 'Unknown Adblock action: $1')
+			.replace(/^Conectividade WAN \((.+?)\) — Online$/, 'WAN Connectivity ($1) — Online')
+			.replace(/^Conectividade WAN \((.+?)\) — Sem Conex[aã]o \/ Alerta$/, 'WAN Connectivity ($1) — Offline / Alert')
+			.replace(/^Conectividade WAN \((.+?)\)$/, 'WAN Connectivity ($1)')
+			.replace(/^Link Ativo \((.+?)\)$/, 'Active Link ($1)')
+			.replace(/^Porta LAN (\d+)$/, 'LAN Port $1')
+			.replace(/^Atividade da porta local (\d+)$/, 'Local port $1 activity')
+			.replace(/^Sensor de Sil[ií]cio \((.+)\)$/, 'Silicon Sensor ($1)')
+			.replace(/^Modo Full Cone inv[aá]lido: (.+?) \(use 0, 1 ou 2\)$/, 'Invalid Full Cone mode: $1 (use 0, 1, or 2)')
+			.replace(/^Tempo de lease DHCP inv[aá]lido: (.+?) \(use ex\.: (.+)\)$/, 'Invalid DHCP lease time: $1 (e.g.: $2)')
+			.replace(/^A[cç][aã]o Sistema desconhecida: (.+)$/, 'Unknown System action: $1')
+			.replace(/^Subcomando KSMBD inv[aá]lido: (.+)$/, 'Invalid KSMBD subcommand: $1')
+			.replace(/^Zona de rede inv[aá]lida: (.+)$/, 'Invalid network zone: $1')
+			.replace(/^A[cç][aã]o de usu[aá]rio SMB inv[aá]lida: (.+)$/, 'Invalid SMB user action: $1')
+			.replace(/^Falha ao montar (.+?) em (.+)$/, 'Failed to mount $1 on $2')
+			.replace(/^Sistema de arquivos inv[aá]lido: (.+)$/, 'Invalid filesystem: $1')
+			.replace(/^Utilit[aá]rio (.+?) n[aã]o instalado\. Instale e2fsprogs\/exfat-mkfs\/dosfstools\.$/, 'Utility $1 not installed. Install e2fsprogs/exfat-mkfs/dosfstools.')
+			.replace(/^Falha ao formatar em (.+)$/, 'Failed to format as $1')
+			.replace(/^A[cç][aã]o de disco inv[aá]lida: (.+)$/, 'Invalid disk action: $1')
+			.replace(/^Endere[cç]o MAC inv[aá]lido: (.+)$/, 'Invalid MAC address: $1')
+			.replace(/^Interface de rede inv[aá]lida: (.+)$/, 'Invalid network interface: $1')
+			.replace(/^Interface de rede n[aã]o encontrada: (.+)$/, 'Network interface not found: $1')
+			.replace(/^Falha ao enviar Magic Packet via (.+?) na interface (.+)\.$/, 'Failed to send Magic Packet via $1 on interface $2.')
+			.replace(/^Comando storage\/wol desconhecido: (.+)$/, 'Unknown storage/wol command: $1')
+			.replace(/^Valor inv[aá]lido \(caracteres de controle bloqueados\) para (.+)$/, 'Invalid value (control characters blocked) for $1')
+			.replace(/^Par[aâ]metro desconhecido: (.+)$/, 'Unknown parameter: $1')
+			.replace(/^Relat[oó]rio executivo enviado com sucesso!(.*)$/, 'Executive report sent successfully!$1')
+			.replace(/^A[cç][aã]o Starlink desconhecida: (.*)$/, 'Unknown Starlink action: $1')
+			.replace(/^Sem resposta nos saltos iniciais at[eé] (.+)$/, 'No response on initial hops to $1')
+			.replace(/^Modo inv[aá]lido: (.+)$/, 'Invalid mode: $1')
+			.replace(/^Dura[cç][aã]o inv[aá]lida: (.+)$/, 'Invalid duration: $1')
+			.replace(/^Intervalo inv[aá]lido \(cad[eê]ncia fixa de 1s\): (.+)$/, 'Invalid interval (fixed 1s cadence): $1')
+			.replace(/^Modo de sonda inv[aá]lido \(use both ou icmp\): (.+)$/, 'Invalid probe mode (use both or icmp): $1')
+			.replace(/^Comando netwatch desconhecido: (.+)$/, 'Unknown netwatch command: $1')
+			.replace(/^A antena (.+?) est[aá] sendo consultada\. Tente novamente\.$/, 'Dish $1 is currently being queried. Try again.')
+			.replace(/^Interface (.+?) n[aã]o encontrada\.$/, 'Interface $1 not found.')
+			.replace(/^Interface (.+?) est[aá] offline\.$/, 'Interface $1 is offline.')
+			.replace(/^Dispositivo f[ií]sico de (.+?) n[aã]o identificado\.$/, 'Physical device for $1 not identified.')
+			.replace(/^A antena n[aã]o respondeu pela WAN (.+?) \(porta (.+?)\) em (\d+)s\.$/, 'Dish did not respond via WAN $1 (port $2) within $3s.')
+			.replace(/^Uso: (.+?) <comando> \[args\.\.\.\]$/, 'Usage: $1 <command> [args...]')
+			.replace(/^Uso: (.+?) <comando> \[argumentos\.\.\.\]$/, 'Usage: $1 <command> [arguments...]')
+			.replace(/^Comando desconhecido: (.+)$/, 'Unknown command: $1')
+			.replace(/^Falha ao iniciar o runtime do Speedify \((.+)\)\.$/, 'Failed to start Speedify runtime ($1).')
+			.replace(/^Aviso: pacotes permaneceram na Flash \(protegidos por depend[eê]ncia reversa de DEPENDS\): (.+)$/, 'Warning: packages remained in Flash (protected by reverse DEPENDS): $1')
+			.replace(/^M[oó]dulo (.+?) desativado \(user_disabled=1\), mas os pacotes permaneceram na Flash \(protegidos por depend[eê]ncia reversa de DEPENDS\): (.+)$/, 'Module $1 disabled (user_disabled=1), but packages remained in Flash (protected by reverse DEPENDS): $2')
+			.replace(/^M[oó]dulo (.+?) desativado \(user_disabled=1\), mas houve falha ao remover pacotes da Flash\.$/, 'Module $1 disabled (user_disabled=1), but failed to remove packages from Flash.');
 		return t !== coreText ? (lead + iconPrefix + t + trail) : s;
 	}
 	if (dashboardLanguage === 'es') {
@@ -267,8 +665,9 @@ function translateText(value){
 			if ((hit = _arkDictLookup(dict, normTrimmed))) return lead + hit + trail;
 			if (iconPrefix && (hit = _arkDictLookup(dict, coreText))) return lead + iconPrefix + hit + trail;
 			if (iconPrefix && (hit = _arkDictLookup(dict, normCore))) return lead + iconPrefix + hit + trail;
+			if (ptCore !== coreText && (hit = _arkDictLookup(dict, ptCore))) return lead + iconPrefix + hit + trail;
 		}
-		let t = coreText;
+		let t = ptCore;
 		t = t
 			.replace(/^Total recebido: /, 'Total recibido: ')
 			.replace(/^Total enviado: /, 'Total enviado: ')
@@ -299,8 +698,8 @@ function translateText(value){
 			.replace(/ o roteador escolhe os canais/, ' el router elige los canales')
 			.replace(/^LIGADA$/, 'ACTIVADA')
 			.replace(/^DESLIGADA$/, 'DESACTIVADA')
-			.replace(/Recolher\s*[▴▲^]?/g, 'Colapsar ▴')
-			.replace(/Expandir\s*[▾▼v]?/g, 'Expandir ▾')
+			.replace(/^\s*Recolher\s*[▴▲^]?\s*$/, 'Colapsar ▴')
+			.replace(/^\s*Expandir\s*[▾▼v]?\s*$/, 'Expandir ▾')
 			.replace(/^PADRÃO$/, 'POR DEFECTO')
 			.replace(/^Ativo • /, 'Activo • ')
 			.replace(/^Desativado • /, 'Desactivado • ')
@@ -377,6 +776,13 @@ function translateText(value){
 			.replace(/^Sua Internet está OK • Perda isolada apenas no servidor \((.+)\)$/, 'Tu Internet está OK • Pérdida aislada solo en el servidor ($1)')
 			.replace(/^Oscilação ou perda parcial detectada \(latência elevada\)$/, 'Oscilación o pérdida parcial detectada (latencia elevada)')
 			.replace(/^Oscilação ou perda parcial detectada \((.+)\)$/, 'Oscilación o pérdida parcial detectada ($1)')
+			.replace(/^RAM \+ Flash Compactada \(7 dias\)$/, 'RAM + Flash Comprimida (7 días)')
+			.replace(/^RAM \+ USB Externo \(30 dias\)$/, 'RAM + USB Externo (30 días)')
+			.replace(/^RAM \+ Snapshot Seguro \(48h\)$/, 'RAM + Snapshot Seguro (48h)')
+			.replace(/^RAM \+ Snapshot Seguro \(24h\)$/, 'RAM + Snapshot Seguro (24h)')
+			.replace(/^RAM Circular \(Compacto\)$/, 'RAM Circular (Compacto)')
+			.replace(/^RAM Circular$/, 'RAM Circular')
+			.replace(/^Último salto responsivo até (.+): salto (\d+) \((.+)\)$/, 'Último salto responsivo hasta $1: salto $2 ($3)')
 			.replace(/^Arquitetura Universal Multicore \((.+)\)$/, 'Arquitectura Universal Multicore ($1)')
 			.replace(/^Arquitetura Universal Embarcada \((.+)\)$/, 'Arquitectura Universal Embebida ($1)')
 			.replace(/^Ultra-Leve \(< 128 MB\)$/, 'Ultraligera (< 128 MB)')
@@ -450,7 +856,23 @@ function translateText(value){
 			.replace(/^802\.11r \(FT-SAE\) ativo em rede WPA3 \((.+) interface\(s\)\)\. Causa rejeição de autenticação em clientes Wi-Fi 6\/6E\/7\.$/, '802.11r (FT-SAE) activo en red WPA3 ($1 interfaz(ces)). Causa rechazo de autenticación en clientes Wi-Fi 6/6E/7.')
 			.replace(/^Rede Wi-Fi unificada \((.+)\) com Band Steering \(usteer\) inativo\. Aparelhos tendem a ficar presos no 2\.4GHz mais lento\.$/, 'Red Wi-Fi unificada ($1) con Band Steering (usteer) inactivo. Los dispositivos tienden a quedarse en 2.4 GHz.')
 			.replace(/^Rede Wi-Fi unificada \((.+)\) sem módulo de Band Steering \(usteer\)\. Hardware suporta instalação \(~73 KB com > 1\.2MB livres em \/overlay\)\.$/, 'Red Wi-Fi unificada ($1) sin módulo Band Steering (usteer). El hardware admite instalación (~73 KB con >1.2 MB libres en /overlay).')
+			.replace(/^Estabilidade Wi-Fi Mobile & IoT$/, 'Estabilidad Wi-Fi Móvil e IoT')
 			.replace(/^Configuração vulnerável a quedas no Galaxy S24 e IoT em repouso:(.+)\.$/, 'Configuración vulnerable a desconexiones en Galaxy S24 e IoT en reposo:$1.')
+			.replace(/ • Rotação periódica de chave GTK ativa \((\d+) interface\(s\)\)/g, ' • Rotación periódica de clave GTK activa ($1 interfaz(ces))')
+			.replace(/ • Proteção disassoc_low_ack ausente \((\d+) interface\(s\)\)/g, ' • Protección disassoc_low_ack ausente ($1 interfaz(ces))')
+			.replace(/ • Sondagem hostapd desligada causando expulsão prematura \((\d+) interface\(s\)\)/g, ' • Sondeo hostapd desactivado causando expulsión prematura ($1 interfaz(ces))')
+			.replace(/ • Inatividade Multi-AP fora do alvo 60s\/120s \((\d+) interface\(s\)\)/g, ' • Inactividad Multi-AP fuera del objetivo 60s/120s ($1 interfaz(ces))')
+			.replace(/ • Tolerância de inatividade abaixo de 300s \((\d+) interface\(s\)\)/g, ' • Tolerancia de inactividad inferior a 300s ($1 interfaz(ces))')
+			.replace(/ • Otimização Multicast-to-Unicast descalibrada \((\d+) interface\(s\)\)/g, ' • Optimización Multicast-to-Unicast descalibrada ($1 interfaz(ces))')
+			.replace(/ • Sincronismo DTIM descalibrado em 2\.4G \((\d+) interface\(s\)\)/g, ' • Sincronismo DTIM descalibrado en 2.4G ($1 interfaz(ces))')
+			.replace(/ • Taxas legadas 802\.11b ativas \((\d+) rádio\(s\) 2\.4G\)/g, ' • Tasas heredadas 802.11b activas ($1 radio(s) 2.4G)')
+			.replace(/ • TWT Required ativo \((\d+) rádio\(s\)\)/g, ' • TWT Required activo ($1 radio(s))')
+			.replace(/^Imune a quedas em repouso \((.+), sono blindado 24h, skip_inactivity_poll=0, disassoc_low_ack=0, multicast_to_unicast calibrado, dtim_period=1 em 2\.4G, legacy_rates=0 e he_twt_required=0 seguro\)\.$/, 'Inmune a desconexiones en reposo ($1, reposo blindado 24h, skip_inactivity_poll=0, disassoc_low_ack=0, multicast_to_unicast calibrado, dtim_period=1 en 2.4G, legacy_rates=0 y he_twt_required=0 seguro).')
+			.replace(/^Parâmetros blindados: (.+) \(fim das quedas cíclicas\), sono blindado por hardware \(skip_inactivity_poll=0, max_inactivity=(.+)\), disassoc_low_ack=0, multicast_to_unicast calibrado \(0 em 2\.4G \/ 1 em 5G\), dtim_period=1 em 2\.4G, legacy_rates=0 e he_twt_required=0 seguro\.$/, 'Parámetros blindados: $1 (fin de caídas cíclicas), reposo blindado por hardware (skip_inactivity_poll=0, max_inactivity=$2), disassoc_low_ack=0, multicast_to_unicast calibrado (0 en 2.4G / 1 en 5G), dtim_period=1 en 2.4G, legacy_rates=0 y he_twt_required=0 seguro.')
+			.replace(/\(0 em IoT 2\.4G isolado\)/g, '(0 en IoT 2.4G aislado)')
+			.replace(/\(IoT 2\.4G isolado\)/g, '(IoT 2.4G aislado)')
+			.replace(/\(rotação GTK desligada\/24h\)/g, '(rotación GTK desactivada/24h)')
+			.replace(/\(rotação GTK desligada\)/g, '(rotación GTK desactivada)')
 			.replace(/^Purga de nó\(s\) zumbi\(s\) concluída \((\d+) nó\(s\):(.*)\)\. Ar 2\.4 GHz liberado para câmeras e dispositivos ativos\.$/, 'Purga de nodo(s) zombi completada ($1 nodo(s):$2). Aire 2.4 GHz liberado para cámaras y dispositivos activos.')
 			.replace(/^Nó\(s\) zumbi\(s\) IoT detectado\(s\) em 2\.4 GHz \((\d+) nó\(s\):(.*)\) inativo\(s\) há >10 min acumulando falhas contínuas de transmissão\.$/, 'Nodo(s) zombi IoT detectado(s) en 2.4 GHz ($1 nodo(s):$2) inactivo(s) >10 min acumulando fallos continuos de transmisión.')
 			.replace(/^Relogio desatualizado \((.+)\)\. Isso pode invalidar certificados TLS e o LuCI\.$/, 'Reloj desactualizado ($1). Esto puede invalidar certificados TLS y LuCI.')
@@ -483,10 +905,328 @@ function translateText(value){
 			.replace(/^All-Servers ativo com (\d+) servidores \(ou provedor duplicado\): gera rajadas redundantes por consulta\. Recomendado 2 provedores distintos\.$/, 'All-Servers activo con $1 servidores (o proveedor duplicado): genera ráfagas redundantes por consulta. Se recomiendan 2 proveedores distintos.')
 			.replace(/^All-Servers otimizado com (\d+) provedor\(es\) distinto\(s\) sem rajada duplicada\.$/, 'All-Servers optimizado con $1 proveedor(es) distinto(s) sin ráfagas duplicadas.')
 			.replace(/^Transporte TCP otimizado \(Algoritmo: (.+), Low-Bufferbloat: (.+) B, TFO: (.+)\)\.$/, 'Transporte TCP optimizado (Algoritmo: $1, Low-Bufferbloat: $2 B, TFO: $3).')
-			.replace(/^Transporte TCP padrao do sistema operacional \(Algoritmo: (.+)\)\.$/, 'Transporte TCP estándar del sistema operativo (Algoritmo: $1).');
+			.replace(/^Transporte TCP padrao do sistema operacional \(Algoritmo: (.+)\)\.$/, 'Transporte TCP estándar del sistema operativo (Algoritmo: $1).')
+			.replace(/^Certificados CA do sistema ausentes \(instale ca-bundle para verificar HTTPS com segurança\)\.(.*)$/, 'Faltan certificados CA del sistema (instale ca-bundle para verificar HTTPS de forma segura).$1')
+			.replace(/^Relógio do roteador dessincronizado \(sincronize o NTP para validar o certificado TLS\)\.(.*)$/, 'Reloj del router desincronizado (sincronice NTP para validar el certificado TLS).$1')
+			.replace(/^Pacote ou release não encontrado no GitHub \(HTTP 404\)\.(.*)$/, 'Paquete o versión no encontrada en GitHub (HTTP 404).$1')
+			.replace(/^Limite de requisições da API do GitHub atingido \(HTTP 403\)\. Tente novamente em alguns minutos ou use instalação manual\.(.*)$/, 'Límite de solicitudes de la API de GitHub alcanzado (HTTP 403). Intente de nuevo en unos minutos o use la instalación manual.$1')
+			.replace(/^Falha no uclient-fetch com resposta HTTPS do GitHub; tente novamente ou use instalação manual\.(.*)$/, 'Error de uclient-fetch con la respuesta HTTPS de GitHub; reintente o use instalación manual.$1')
+			.replace(/^Backup: (.+)$/, 'Respaldo: $1')
+			.replace(/^Downloading from GitHub Release v(.+)\.\.\.$/, 'Descargando desde GitHub Release v$1...')
+			.replace(/^Downloading primary URL: (.+)$/, 'Descargando URL principal: $1')
+			.replace(/^Fallback downloading from releases\/latest\.\.\.$/, 'Descargando respaldo desde releases/latest...')
+			.replace(/^Downloading (.+) via GitHub Release Asset API\.\.\.$/, 'Descargando $1 mediante API de Release Assets de GitHub...')
+			.replace(/^Installed version after update: (.+)$/, 'Versión instalada tras actualizar: $1')
+			.replace(/^Vers[aã]o instalada: (.+)$/, 'Versión instalada: $1')
+			.replace(/^Arquivo: (.+)$/, 'Archivo: $1')
+			.replace(/^Erro fatal: N[aã]o foi poss[ií]vel baixar o arquivo (.+) com verifica[cç][aã]o TLS v[aá]lida\.$/, 'Error fatal: No se pudo descargar el archivo $1 con verificación TLS válida.')
+			.replace(/^Erro de seguran[cç]a TLS: apenas URLs https:\/\/ s[aã]o permitidas\.$/, 'Error de seguridad TLS: solo se permiten URLs https://.')
+			.replace(/^Erro de seguran[cç]a TLS: URL inv[aá]lida\.$/, 'Error de seguridad TLS: URL no válida.')
+			.replace(/^Erro de seguran[cç]a TLS: cabe[cç]alho HTTP inv[aá]lido\.$/, 'Error de seguridad TLS: encabezado HTTP no válido.')
+			.replace(/^Erro de seguran[cç]a TLS: certificado CA ausente ou rel[oó]gio dessincronizado(.*)$/, 'Error de seguridad TLS: falta certificado CA o reloj desincronizado$1')
+			.replace(/^uclient-fetch legado sem suporte a --header; instale curl ou wget-ssl\.$/, 'uclient-fetch heredado sin soporte para --header; instale curl o wget-ssl.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: vers[aã]o alvo indefinida ou sha256sum ausente para validar (.+)\.$/, 'BLOQUEO DE SEGURIDAD: versión objetivo indefinida o falta sha256sum para validar $1.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: falha ao baixar (.+) com TLS v[aá]lido\.$/, 'BLOQUEO DE SEGURIDAD: error al descargar $1 con TLS válido.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: asset (.+) ausente em (.+)\.$/, 'BLOQUEO DE SEGURIDAD: recurso $1 ausente en $2.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: SHA-256 divergente para (.+) \(esperado=(.+) obtido=(.+)\)\.$/, 'BLOQUEO DE SEGURIDAD: SHA-256 no coincide para $1 (esperado=$2 obtenido=$3).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: downgrade blocked \(installed=(.+) downloaded=(.+)\)\.$/, 'BLOQUEO DE SEGURIDAD: downgrade bloqueado (instalado=$1 descargado=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: missing resolved release tag or sha256sum for (.+) \(used_latest_fallback=(.+)\)\.$/, 'BLOQUEO DE SEGURIDAD: falta etiqueta resuelta o sha256sum para $1 (used_latest_fallback=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: failed to download (.+) with strict TLS\.$/, 'BLOQUEO DE SEGURIDAD: error al descargar $1 con TLS estricto.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: asset (.+) missing in (.+)\.$/, 'BLOQUEO DE SEGURIDAD: recurso $1 ausente en $2.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: SHA-256 mismatch for (.+) \(expected=(.+) got=(.+)\)\.$/, 'BLOQUEO DE SEGURIDAD: SHA-256 no coincide para $1 (esperado=$2 obtenido=$3).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: pacote contem entrada insegura(.*)$/, 'BLOQUEO DE SEGURIDAD: el paquete contiene una entrada insegura$1')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: symlink detectado no payload extraido\.$/, 'BLOQUEO DE SEGURIDAD: enlace simbólico detectado en el paquete extraído.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: downgrade bloqueado \(instalada=(.+) baixada=(.+)\)\.$/, 'BLOQUEO DE SEGURIDAD: downgrade bloqueado (instalado=$1 descargado=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: tag do release ou sha256sum ausente para (.+) \(used_latest_fallback=(.+)\)\.$/, 'BLOQUEO DE SEGURIDAD: falta etiqueta resuelta o sha256sum para $1 (used_latest_fallback=$2).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: falha ao baixar (.+) com TLS estrito\.$/, 'BLOQUEO DE SEGURIDAD: error al descargar $1 con TLS estricto.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: asset (.+) ausente em (.+)\.$/, 'BLOQUEO DE SEGURIDAD: recurso $1 ausente en $2.')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: SHA-256 divergente para (.+) \(esperado=(.+) obtido=(.+)\)\.$/, 'BLOQUEO DE SEGURIDAD: SHA-256 no coincide para $1 (esperado=$2 obtenido=$3).')
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: Dispositivo '(.+?)' rejeitado \(apenas particoes USB removiveis externas sao permitidas; flash interna MTD\/UBI\/eMMC\/NVMe\/Rootfs protegida\)\.$/, "BLOQUEO DE SEGURIDAD: Dispositivo '$1' rechazado (solo se permiten particiones USB extraíbles externas; flash interna MTD/UBI/eMMC/NVMe/Rootfs protegida).")
+			.replace(/^BLOQUEIO DE SEGURAN[CÇ]A: (.+)$/, 'BLOQUEO DE SEGURIDAD: $1')
+			.replace(/^SHA-256 verificado com sucesso: (.+)$/, 'SHA-256 verificado correctamente: $1')
+			.replace(/^Atualiza[cç][aã]o baixada, mas a vers[aã]o instalada continua antiga \((.+) < (.+)\)\.$/, 'Actualización descargada, pero la versión instalada sigue siendo anterior ($1 < $2).')
+			.replace(/^Isso normalmente indica asset de release antigo\/incompleto ou pacote rejeitado pelo gerenciador\.$/, 'Esto suele indicar un archivo de release antiguo/incompleto o un paquete rechazado por el gestor.')
+			.replace(/^Gerenciador de pacotes indispon[ií]vel para remocao$/, 'Gestor de paquetes no disponible para eliminación')
+			.replace(/^Gerenciador de pacotes indispon[ií]vel(.*)$/, 'Gestor de paquetes no disponible$1')
+			.replace(/^Tipo de pacote indispon[ií]vel$/, 'Tipo de paquete no disponible')
+			.replace(/^N[aã]o foi poss[ií]vel consultar o GitHub Releases$/, 'No se pudo consultar GitHub Releases')
+			.replace(/^Nenhuma atualiza[cç][aã]o mais nova dispon[ií]vel$/, 'No hay ninguna actualización más nueva disponible')
+			.replace(/^Arquivo de atualiza[cç][aã]o indispon[ií]vel$/, 'Archivo de actualización no disponible')
+			.replace(/^Iniciando processo de atualiza[cç][aã]o\.\.\.$/, 'Iniciando proceso de actualización...')
+			.replace(/^Falha na atualiza[cç][aã]o\.$/, 'Error en la actualización.')
+			.replace(/^Iniciando instala[cç][aã]o manual offline\.\.\.$/, 'Iniciando instalación manual sin conexión...')
+			.replace(/^Falha na instala[cç][aã]o manual do pacote\.$/, 'Error en la instalación manual del paquete.')
+			.replace(/^Atualizando [ií]ndice de pacotes\.\.\.$/, 'Actualizando índice de paquetes...')
+			.replace(/^Todos os recursos leves j[aá] estavam instalados\.$/, 'Todas las funciones ligeras ya estaban instaladas.')
+			.replace(/^Todos os recursos foram instalados com sucesso!$/, '¡Todas las funciones se instalaron correctamente!')
+			.replace(/^Ocorreu uma falha durante a instala[cç][aã]o\. Verifique o log\.$/, 'Ocurrió un error durante la instalación. Revise el registro.')
+			.replace(/^Nenhum m[oó]dulo pendente para instalar\.$/, 'No hay módulos pendientes por instalar.')
+			.replace(/^M[oó]dulos do Ark - Setup instalados com sucesso!$/, '¡Módulos de Ark Setup instalados correctamente!')
+			.replace(/^Ocorreu uma falha ao instalar m[oó]dulos\. Verifique o log\.$/, 'Ocurrió un error al instalar los módulos. Revise el registro.')
+			.replace(/^Espa[cç]o insuficiente na Flash \(\/overlay\): apenas (\d+) KB livres\. O ponto de corte m[ií]nimo [eé] de (\d+) KB para garantir a integridade do sistema\.$/, 'Espacio insuficiente en Flash (/overlay): solo $1 KB libres. El umbral mínimo es de $2 KB para garantizar la integridad del sistema.')
+			.replace(/^Espa[cç]o insuficiente na Flash: ZeroTier exige ~8 MB livres \(dispon[ií]vel: (\d+) MB\)\. Recomendado utilizar WireGuard nativo do kernel\.$/, 'Espacio insuficiente en Flash: ZeroTier requiere ~8 MB libres (disponible: $1 MB). Se recomienda usar WireGuard nativo del kernel.')
+			.replace(/^Espa[cç]o insuficiente na Flash para pacotes VPN \(dispon[ií]vel: (\d+) MB\)\.$/, 'Espacio insuficiente en Flash para paquetes VPN (disponible: $1 MB).')
+			.replace(/^Exclusivo para roteadores de alto desempenho \(requer no m[ií]nimo (\d+) MB de RAM total; atual: (\d+) MB\)\.$/, 'Exclusivo para routers de alto rendimiento (requiere al menos $1 MB de RAM total; actual: $2 MB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para utilit[aá]rio de terminal \(requer ~1\.5 MB livres; dispon[ií]vel: (\d+) MB\)\.$/, 'Espacio insuficiente en Flash para la utilidad de terminal (requiere ~1.5 MB libres; disponible: $1 MB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para o servidor SMB e drivers de sistema de arquivos USB \(requer ~1\.2 MB livres; dispon[ií]vel: (\d+) MB\)\.$/, 'Espacio insuficiente en Flash para el servidor SMB y controladores USB (requiere ~1.2 MB libres; disponible: $1 MB).')
+			.replace(/^Espa[cç]o insuficiente na Flash: bridger e m[oó]dulos eBPF exigem ~400 KB livres \(dispon[ií]vel: (\d+) KB\)\.$/, 'Espacio insuficiente en Flash: bridger y módulos eBPF requieren ~400 KB libres (disponible: $1 KB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para instalar https-dns-proxy \(dispon[ií]vel: (\d+) KB, m[ií]nimo: (\d+) KB\)\.$/, 'Espacio insuficiente en Flash para instalar https-dns-proxy (disponible: $1 KB, mínimo: $2 KB).')
+			.replace(/^Espa[cç]o insuficiente na Flash para ksmbd \(dispon[ií]vel: (\d+) KB, m[ií]nimo: (\d+) KB\)$/, 'Espacio insuficiente en Flash para ksmbd (disponible: $1 KB, mínimo: $2 KB)')
+			.replace(/^Espa[cç]o insuficiente na Flash para Wake-on-LAN \(dispon[ií]vel: (\d+) KB, m[ií]nimo: (\d+) KB\)$/, 'Espacio insuficiente en Flash para Wake-on-LAN (disponible: $1 KB, mínimo: $2 KB)')
+			.replace(/^Espa[cç]o Flash em overlay insuficiente \(< 1200KB\) para instalar o usteer sem comprometer atualiza[cç][oõ]es do Ark Panel\.$/, 'Espacio Flash insuficiente en /overlay (< 1200 KB) para instalar usteer sin comprometer actualizaciones de Ark Panel.')
+			.replace(/^Fastpath desativado \(Full Cone NAT ativo exige travessia completa de hooks NAT\)$/, 'Fastpath desactivado (Full Cone NAT activo exige recorrido completo de hooks NAT)')
+			.replace(/^Qualcomm NSS\/ECM nativo em sil[ií]cio \(flow_offloading mantido em 0 para evitar conflito com qca-nss-ecm\)$/, 'Qualcomm NSS/ECM nativo en silicio (flow_offloading mantenido en 0 para evitar conflicto con qca-nss-ecm)')
+			.replace(/^Hardware PPE desativado \(T[uú]nel WAN DS-Lite\/MAP\/464XLAT ou VPN de rota padr[aã]o incompat[ií]vel com PPE\)$/, 'PPE por hardware desactivado (Túnel WAN DS-Lite/MAP/464XLAT o VPN de ruta predeterminada incompatible con PPE)')
+			.replace(/^Hardware PPE em Sil[ií]cio \(Vaz[aã]o m[aá]xima com CPU livre\)$/, 'PPE por hardware en silicio (Máximo rendimiento sin carga de CPU)')
+			.replace(/^Software Flowtable \(Est[aá]vel e otimizado para a arquitetura\)$/, 'Flowtable por software (Estable y optimizado para esta arquitectura)')
+			.replace(/^Nativo por hardware \(an[eé]is de DMA dedicados, irqbalance dispensado\)$/, 'Anillos DMA nativos por hardware (no requiere irqbalance)')
+			.replace(/^Desativado manualmente pelo usu[aá]rio \(irqbalance preservado\)$/, 'Desactivado manualmente por el usuario (irqbalance conservado)')
+			.replace(/^Ativado \(distribui tarefas entre os (\d+) n[uú]cleos\)$/, 'Activado (distribuye tareas entre los $1 núcleos)')
+			.replace(/^Multicore detectado \((\d+) n[uú]cleos\)$/, 'Multinúcleo detectado ($1 núcleos)')
+			.replace(/^Desativado \(CPU de 1 n[uú]cleo dispensa troca de contexto\)$/, 'Desactivado (CPU de 1 núcleo evita cambios de contexto)')
+			.replace(/^Overhead corrigido para (.+?) \(linklayer=atm\) para (.+)\.$/, 'Overhead corregido a $1 (linklayer=atm) para $2.')
+			.replace(/^Desalinhado: configurado '(.+?)' \((.+?)\), esperado (.+?) \(linklayer=atm\) para (.+)\.$/, "Desalineado: configurado '$1' ($2), esperado $3 (linklayer=atm) para $4.")
+			.replace(/^Overhead corrigido de '(.+?)' para (.+?) \((.+?), mpu (\d+)\) para (.+)\.$/, "Overhead corregido de '$1' a $2 ($3, mpu $4) para $5.")
+			.replace(/^Desalinhado: configurado '(.+?)' \((.+?), mpu=(.+?)\), esperado (.+?) \((.+?), mpu (\d+)\) para (.+)\.$/, "Desalineado: configurado '$1' ($2, mpu=$3), esperado $4 ($5, mpu $6) para $7.")
+			.replace(/^Desalinhado: configurado '(.+?)', esperado '(.+?)'\.$/, "Desalineado: configurado '$1', esperado '$2'.")
+			.replace(/Cabo DOCSIS \(enquadramento L2 18B\/mpu 64\)/g, 'Cable DOCSIS (encuadre L2 18B / mpu 64)')
+			.replace(/Fibra FTTH\/PPPoE \(cobertura L1\/L2 anti-bufferbloat\)/g, 'Fibra FTTH/PPPoE (encuadre L1/L2 anti-bufferbloat)')
+			.replace(/Fibra FTTH\/IPoE \(enquadramento L1\/L2 Ethernet\)/g, 'Fibra FTTH/IPoE (encuadre Ethernet L1/L2)')
+			.replace(/VDSL2 PTM \(enquadramento 64\/65B \+ keyword ptm\)/g, 'VDSL2 PTM (encuadre 64/65B + palabra clave ptm)')
+			.replace(/ADSL ATM \(celulas 53B, linklayer=atm\)/g, 'ADSL ATM (celdas 53B, linklayer=atm)')
+			.replace(/Starlink LEO \(enquadramento Ethernet L2\)/g, 'Starlink LEO (encuadre Ethernet L2)')
+			.replace(/4G\/5G FWA \(enquadramento portadora celular\)/g, '4G/5G FWA (encuadre de operador celular)')
+			.replace(/Radio Fixo \/ WISP \(enquadramento Ethernet L2\)/g, 'Radio fijo / WISP (encuadre Ethernet L2)')
+			.replace(/Ethernet Direta \/ Link Dedicado/g, 'Ethernet directo / Enlace dedicado')
+			.replace(/Fibra GPON\/PPPoE \(cobertura total L1\/L2 anti-bufferbloat\)/g, 'Fibra GPON/PPPoE (encuadre total L1/L2 anti-bufferbloat)')
+			.replace(/Ethernet \/ Cabo DOCSIS \(enquadramento L2 padrao\)/g, 'Ethernet / Cable DOCSIS (encuadre L2 estándar)')
+			.replace(/^Modo Manual ativo \((.+?), linklayer=(.+?)\); preferencia do usuario preservada\.$/, 'Modo manual activo ($1, linklayer=$2); preferencia del usuario conservada.')
+			.replace(/^Sem overhead \(0B, linklayer=none\) configurado explicitamente e preservado\.$/, 'Sin overhead (0B, linklayer=none) configurado explícitamente y conservado.')
+			.replace(/^Enquadramento ADSL\/ATM preservado \((.+?), linklayer=atm\)\.$/, 'Encuadre ADSL/ATM conservado ($1, linklayer=atm).')
+			.replace(/^Conflito detectado\. Fastpath desativado com snapshot salvo para preservar mapeamento Full Cone NAT\.$/, 'Conflicto detectado. Fastpath desactivado con respaldo guardado para preservar el mapeo Full Cone NAT.')
+			.replace(/^Fastpath ativo junto com Full Cone NAT: o fast-path pode contornar o mapeamento fullcone\.$/, 'Fastpath activo junto con Full Cone NAT: fast-path puede omitir el mapeo full-cone.')
+			.replace(/^Conflito detectado\. Fastpath desativado com snapshot salvo para evitar quebra na traducao NAT64\.$/, 'Conflicto detectado. Fastpath desactivado con respaldo guardado para evitar fallos en la traducción NAT64.')
+			.replace(/^Fastpath ativo junto com NAT64 \(Jool IPv6-Only\): fast-path pode quebrar traducao IPv6\/IPv4\.$/, 'Fastpath activo junto con NAT64 (Jool solo IPv6): fast-path puede romper la traducción IPv6/IPv4.')
+			.replace(/^Conflito Qualcomm QSDK detectado: flow_offloading\/xt_FLOWOFFLOAD desativado porque qca-nss-ecm\/PPE ja acelera em silicio\.$/, 'Conflicto Qualcomm QSDK detectado: flow_offloading/xt_FLOWOFFLOAD desactivado porque qca-nss-ecm/PPE ya acelera en silicio.')
+			.replace(/^flow_offloading ativo junto com Qualcomm qca-nss-ecm\/PPE pode causar conflito de conntrack ou instabilidade no kernel QSDK\.$/, 'flow_offloading activo junto con Qualcomm qca-nss-ecm/PPE puede causar conflicto de conntrack o inestabilidad en el kernel QSDK.')
+			.replace(/^Aceleracao Qualcomm NSS\/ECM nativa ativa \(flow_offloading mantido desligado para evitar conflito com qca-nss-ecm\)\.$/, 'Aceleración Qualcomm NSS/ECM nativa activa (flow_offloading mantenido apagado para evitar conflicto con qca-nss-ecm).')
+			.replace(/^Fastpath\/PPE mantido desativado para compatibilidade com tunel WAN \(DS-Lite\/MAP\/464XLAT\)\.$/, 'Fastpath/PPE mantenido desactivado por compatibilidad con túnel WAN (DS-Lite/MAP/464XLAT).')
+			.replace(/^Sem SQM, Multi-WAN ou tunel incompat[ií]vel detectado\. Fastpath e Hardware Offload religados para maxima vazao\.$/, 'No se detectó SQM, Multi-WAN ni túnel incompatible. Fastpath y descarga por hardware reactivados para máximo rendimiento.')
+			.replace(/^Fastpath desativado, mas nao ha SQM, Multi-WAN nem tunel para justifica-lo\. Habilite-o para ganhar maxima vazao\.$/, 'Fastpath desactivado, sin SQM, Multi-WAN ni túnel que lo justifique. Actívelo para obtener máximo rendimiento.')
+			.replace(/^Sem conflitos entre Fastpath, SQM, Multi-WAN, tuneis WAN, Full Cone NAT, NAT64 e Limites por Dispositivo\.$/, 'Sin conflictos entre Fastpath, SQM, Multi-WAN, túneles WAN, Full Cone NAT, NAT64 y límites por dispositivo.')
+			.replace(/^Qualcomm qca-nss-ecm gerencia o offload nativo\. flow_offloading_hw corrigido para 0 para evitar conflito com xt_FLOWOFFLOAD\.$/, 'Qualcomm qca-nss-ecm gestiona la descarga nativa. flow_offloading_hw ajustado a 0 para evitar conflicto con xt_FLOWOFFLOAD.')
+			.replace(/^flow_offloading_hw ativado em firmware Qualcomm QSDK com qca-nss-ecm \(conflito potencial com offload nativo ECM\/PPE\)\.$/, 'flow_offloading_hw activado en firmware Qualcomm QSDK con qca-nss-ecm (posible conflicto con descarga nativa ECM/PPE).')
+			.replace(/^Tunel WAN \(DS-Lite\/MAP\/464XLAT\/WireGuard\) incompativel com Flow Offloading SW\/HW\. flow_offloading e flow_offloading_hw corrigidos para 0\.$/, 'Túnel WAN (DS-Lite/MAP/464XLAT/WireGuard) incompatible con Flow Offloading SW/HW. flow_offloading y flow_offloading_hw ajustados a 0.')
+			.replace(/^Flow Offloading SW\/HW ativo com tunel WAN \(DS-Lite\/MAP\/464XLAT\/WireGuard\) pode corromper pacotes ou quebrar NAT46\/MTU\.$/, 'Flow Offloading SW/HW activo con túnel WAN (DS-Lite/MAP/464XLAT/WireGuard) puede corromper paquetes o romper NAT46/MTU.')
+			.replace(/^Modo AP\/Ponte: residuos legados em dhcp\.lan \((.+)\) e \/tmp\/dhcp\.leases limpos \(DHCP gerenciado pelo Roteador Mestre\)\.$/, 'Modo AP/Puente: residuos heredados en dhcp.lan ($1) y /tmp/dhcp.leases limpiados (DHCP gestionado por el Router Maestro).')
+			.replace(/^Modo AP\/Ponte com opcoes DHCP legadas em dhcp\.lan \((.+)\) — dnsmasq local desligado; remova residuos para evitar conflito com o Mestre\.$/, 'Modo AP/Puente con opciones DHCP heredadas en dhcp.lan ($1) — dnsmasq local apagado; elimine residuos para evitar conflictos con el Maestro.')
+			.replace(/^Modo AP\/Ponte ativo: servidor DHCP local \(dnsmasq\) desativado intencionalmente \(concessoes gerenciadas pelo Roteador Mestre\)\.$/, 'Modo AP/Puente activo: servidor DHCP local (dnsmasq) desactivado intencionalmente (concesiones gestionadas por el Router Maestro).')
+			.replace(/^Servidor DHCP\/RA e opcoes legadas desativados no Ponto de Acesso \(AP\/HUB\) para evitar Rogue DHCP\/RA e Duplo NAT\.$/, 'Servidor DHCP/RA y opciones heredadas desactivados en el Punto de Acceso (AP/HUB) para evitar DHCP/RA no autorizado y Doble NAT.')
+			.replace(/^Servidor DHCP\/RA ou opcoes legadas ativos em Ponto de Acesso \(AP\/HUB\) \(Risco de Rogue DHCP e Duplo NAT\)\.$/, 'Servidor DHCP/RA u opciones heredadas activos en Punto de Acceso (AP/HUB) (Riesgo de DHCP no autorizado y Doble NAT).')
+			.replace(/^Servidor DHCP local devidamente desativado \(Mestre distribui IPs\)\.$/, 'Servidor DHCP local debidamente desactivado (el Maestro asigna IPs).')
+			.replace(/^Assistente usteer ativado \(perfil (.+?)\) com (.+?), band_steering=(.+?) dBm e RNR configurados\.$/, 'Asistente usteer activado (perfil $1) con $2, band_steering=$3 dBm y RNR configurados.')
+			.replace(/^M[oó]dulo usteer instalado e ativado \(perfil (.+?)\) com (.+?), band_steering=(.+?) dBm e RNR configurados\.$/, 'Módulo usteer instalado y activado (perfil $1) con $2, band_steering=$3 dBm y RNR configurados.')
+			.replace(/^Rede Wi-Fi unificada sem usteer\. Falha ao baixar o pacote dos reposit[oó]rios OpenWrt\.$/, 'Red Wi-Fi unificada sin usteer. Error al descargar el paquete desde los repositorios OpenWrt.')
+			.replace(/^Rede Wi-Fi unificada sem usteer\. Download adiado por falta de conex[aã]o [àa] internet\.$/, 'Red Wi-Fi unificada sin usteer. Descarga aplazada por falta de conexión a internet.')
+			.replace(/^WAN (.+) n[aã]o configurada$/, 'WAN $1 no configurada')
+			.replace(/^WAN (.+) inativa$/, 'WAN $1 inactiva')
+			.replace(/^Dispositivo SQM inv[aá]lido para (.+)$/, 'Dispositivo SQM no válido para $1')
+			.replace(/^Dispositivo SQM n[aã]o corresponde a (.+)$/, 'El dispositivo SQM no coincide con $1')
+			.replace(/^Falha ao restaurar SQM; snapshot preservado em (.+)$/, 'Error al restaurar SQM; respaldo conservado en $1')
+			.replace(/^Campo (SQM|Wi-Fi|WAN|LAN) inv[aá]lido: (.+)$/, 'Campo $1 no válido: $2')
+			.replace(/^Campo inv[aá]lido: (.+)$/, 'Campo no válido: $1')
+			.replace(/^MLO bloqueado em Qualcomm QSDK \(mlo_mbssid=0\): radio (.+) possui (\d+) VAPs ativos; desative VAPs secundarios antes de habilitar MLO\.$/, 'MLO bloqueado en Qualcomm QSDK (mlo_mbssid=0): radio $1 tiene $2 VAPs activos; desactive VAPs secundarios antes de activar MLO.')
+			.replace(/^802\.11h e obrigatorio no canal DFS (\d+); altere para um canal nao-DFS antes de desativar\.$/, '802.11h es obligatorio en el canal DFS $1; cambie a un canal no-DFS antes de desactivar.')
+			.replace(/^Endere[cç]o IPv4 do Roteador Mestre inv[aá]lido: (.+)$/, 'Dirección IPv4 del Router Maestro no válida: $1')
+			.replace(/^Roteador Mestre em (.+) n[aã]o respondeu ou recusou o c[oó]digo de pareamento$/, 'El Router Maestro en $1 no respondió o rechazó el código de emparejamiento')
+			.replace(/^IP da ONU\/Modem inv[aá]lido: (.+)$/, 'IP de la ONT/Módem no válida: $1')
+			.replace(/^O IP da ONU \((.+)\) n[aã]o pode estar na mesma faixa da rede local LAN \((.+)\)$/, 'La IP de la ONT ($1) no puede estar en la misma subred que la LAN local ($2)')
+			.replace(/^A porta (.+) j[aá] est[aá] em uso pela interface (.+)\. Libere-a primeiro\.$/, 'El puerto $1 ya está en uso por la interfaz $2. Libérelo primero.')
+			.replace(/^Conflito de prioridade: A interface (.+) j[aá] utiliza a m[eé]trica (.+)\. Cada WAN deve ter um peso exclusivo para evitar instabilidade de rotas\.$/, 'Conflicto de prioridad: La interfaz $1 ya usa la métrica $2. Cada WAN debe tener una métrica exclusiva para evitar inestabilidad de rutas.')
+			.replace(/^A rede LAN \((.+)\) n[aã]o pode usar a mesma faixa da interface (.+) \((.+)\)\.$/, 'La subred LAN ($1) no puede solaparse con la interfaz $2 ($3).')
+			.replace(/^Driver ou hardware n[aã]o suporta MTU (\d+) na porta (.+)$/, 'El controlador o hardware no admite MTU $1 en el puerto $2')
+			.replace(/^IP (.+) j[aá] est[aá] em uso pelo dispositivo '(.+)'\. Escolha outro IP ou deixe vazio para alocacao automatica\.$/, "La IP $1 ya está en uso por el dispositivo '$2'. Elija otra IP o déjela vacía para asignación automática.")
+			.replace(/^Atualizador de firmware via LuCI$/, 'Actualizador de firmware vía LuCI')
+			.replace(/^Gerenciador LuCI de pacotes$/, 'Gestor de paquetes LuCI')
+			.replace(/^IPv6 cliente\/servidor$/, 'Cliente/servidor IPv6')
+			.replace(/^Tradu[cç][oõ]es dos apps LuCI extras$/, 'Traducciones de apps LuCI adicionales')
+			.replace(/^Res[ií]duos de instala[cç][oõ]es incompletas$/, 'Residuos de instalaciones incompletas')
+			.replace(/^Dispens[aá]vel quando o ARK Router controla atualiza[cç][aã]o\/backup\.$/, 'Opcional cuando ARK Router gestiona actualizaciones y respaldos.')
+			.replace(/^Neste firmware fica preso [àa] cole[cç][aã]o LuCI; n[aã]o [eé] seguro remover sem remover o LuCI base\.$/, 'En este firmware está vinculado al metapaquete LuCI; no es seguro eliminarlo sin eliminar LuCI base.')
+			.replace(/^Remove cliente\/servidor IPv6 quando presentes\. O protocolo LuCI pode ficar protegido pela cole[cç][aã]o LuCI base\.$/, 'Elimina cliente/servidor IPv6 si están presentes. El paquete de protocolo LuCI puede permanecer protegido por LuCI base.')
+			.replace(/^Opcional\. O ARK Router mant[eé]m ingl[eê]s fixo como fallback e usa seu pr[oó]prio idioma selecionado\.$/, 'Opcional. ARK Router mantiene inglés de respaldo y usa su propio idioma seleccionado.')
+			.replace(/^Opcional\. Remova somente se n[aã]o precisa abrir portas automaticamente para consoles\/apps\.$/, 'Opcional. Elimínelo solo si no necesita abrir puertos automáticamente para consolas/apps.')
+			.replace(/^Remove arquivos tempor[aá]rios e res[ií]duos pr[oó]prios do Speedify quando n[aã]o estiver instalado\.$/, 'Elimina archivos temporales y residuos propios de Speedify cuando no está instalado.')
+			.replace(/^Bloqueio de política TLS \(somente URLs HTTPS válidas sem espaços ou cabeçalhos inválidos\)\.(.*)$/, 'Violación de política TLS (solo se permiten URLs HTTPS válidas sin espacios ni encabezados inválidos).$1')
+			.replace(/^Tempo limite de conexão esgotado ao baixar do GitHub\.(.*)$/, 'Tiempo de espera agotado al descargar desde GitHub.$1')
+			.replace(/^Falha de rede ao conectar ao GitHub\.(.*)$/, 'Error de red al conectar con GitHub.$1')
+			.replace(/^Erro fatal: Falha ao baixar (.+?) com verificação TLS válida \((.+)\)\.$/, 'Error fatal: Error al descargar $1 con verificación TLS válida ($2).')
+			.replace(/\(Certificados CA do sistema ausentes\)/g, '(Faltan certificados CA del sistema)')
+			.replace(/\(Relógio do roteador dessincronizado\)/g, '(Reloj del router desincronizado)')
+			.replace(/\(Bloqueio de política TLS\)/g, '(Violación de política TLS)')
+			.replace(/\(HTTP 404 não encontrado\)/g, '(HTTP 404 no encontrado)')
+			.replace(/\(Limite da API do GitHub HTTP 403\)/g, '(Límite de API de GitHub HTTP 403)')
+			.replace(/\(Falha uclient-fetch CSP HTTPS\)/g, '(Error uclient-fetch CSP HTTPS)')
+			.replace(/\(Tempo limite de conexão esgotado\)/g, '(Tiempo de espera agotado)')
+			.replace(/\(Falha de rede ao conectar\)/g, '(Error de red al conectar)')
+			.replace(/^Arquivo de pacote indispon[ií]vel$/, 'Archivo de paquete no disponible')
+			.replace(/^Pacote de atualiza[cç][aã]o indispon[ií]vel$/, 'Paquete de actualización no disponible')
+			.replace(/^Downgrade bloqueado: a vers[aã]o instalada \((.+)\) [eé] mais recente que o release \((.+)\)\.$/, 'Downgrade bloqueado: la versión instalada ($1) es más reciente que el release ($2).')
+			.replace(/^Espa[cç]o insuficiente na Flash \(\/overlay\): apenas (\d+) KB livres \(m[ií]nimo necess[aá]rio: (\d+) KB\)\.$/, 'Espacio insuficiente en Flash (/overlay): solo $1 KB libres (mínimo requerido: $2 KB).')
+			.replace(/^Atualiza[cç][aã]o baixada, mas a vers[aã]o instalada continua antiga \((.+) < (.+)\)\. O arquivo do release pode estar desatualizado ou rejeitado pelo gerenciador\.$/, 'Actualización descargada, pero la versión instalada sigue siendo anterior ($1 < $2). El paquete del release puede estar desactualizado o rechazado por el gestor.')
+			.replace(/^O IRQ Balance [eé] desnecess[aá]rio e contraindicado neste hardware: interrup[cç][oõ]es e an[eé]is de DMA s[aã]o distribu[ií]dos nativamente em sil[ií]cio\.$/, 'IRQ Balance es innecesario y contraindicado en este hardware: las interrupciones y anillos DMA se distribuyen de forma nativa en silicio.')
+			.replace(/^O irqbalance n[aã]o pode ser ativado em roteadores com filas Ethernet\/PPE nativas em hardware\.$/, 'irqbalance no puede activarse en routers con colas Ethernet/PPE nativas por hardware.')
+			.replace(/^Ignorando irqbalance: o hardware gerencia as filas nativamente em sil[ií]cio\.$/, 'Omitiendo irqbalance: el hardware gestiona las colas de forma nativa en silicio.')
+			.replace(/^Baixando do GitHub Release v(.+)\.\.\.$/, 'Descargando desde GitHub Release v$1...')
+			.replace(/^Baixando URL principal: (.+)$/, 'Descargando URL principal: $1')
+			.replace(/^Baixando fallback de releases\/latest\.\.\.$/, 'Descargando respaldo desde releases/latest...')
+			.replace(/^Baixando (.+) via API de Assets do GitHub Release\.\.\.$/, 'Descargando $1 mediante API de Release Assets de GitHub...')
+			.replace(/^Vers[aã]o instalada ap[oó]s a atualiza[cç][aã]o: (.+)$/, 'Versión instalada tras actualizar: $1')
+			.replace(/^Bloqueado: o hardware distribui interrup[cç][oõ]es nativamente em sil[ií]cio\.$/, 'Bloqueado: el hardware distribuye interrupciones de forma nativa en silicio.')
+			.replace(/^Calibra[cç][aã]o de hardware aplicada$/, 'Calibración de hardware aplicada')
+			.replace(/^R[aá]dio Qualcomm QSDK ainda inicializando \(coldboot\); aguarde alguns segundos$/, 'Radio Qualcomm QSDK aún inicializándose (coldboot); espere unos segundos')
+			.replace(/^IP remoto n[aã]o identificado$/, 'IP remota no identificada')
+			.replace(/^Acesso restrito a dispositivos locais da rede LAN\/Mesh$/, 'Acceso restringido a dispositivos locales de la red LAN/Mesh')
+			.replace(/^Token do cluster restrito [àa] sincroniza[cç][aã]o de leases; abra a janela de pareamento de 180s no Mestre para exportar credenciais Wi-Fi\/Mesh\.$/, 'Token del clúster restringido a la sincronización de concesiones; abra la ventana de emparejamiento de 180s en el Maestro para exportar credenciales Wi-Fi/Mesh.')
+			.replace(/^Piso do backhaul Mesh 802\.11s \(-65 dBm\)$/, 'Piso del backhaul Mesh 802.11s (-65 dBm)')
+			.replace(/^Piso de pot[eê]ncia TX travado: (.+?) dBm$/, 'Piso de potencia TX bloqueado: $1 dBm')
+			.replace(/^Revers[aã]o autom[aá]tica \(\+2 dB\) por cliente fraco: (.+)$/, 'Reversión automática (+2 dB) por cliente débil: $1')
+			.replace(/^Refor[cç]o emergencial \(\+3 dB\) por cliente fraco: (.+)$/, 'Refuerzo de emergencia (+3 dB) por cliente débil: $1')
+			.replace(/^Prote[cç][aã]o CHD \((.+?)\): (.+)$/, 'Protección CHD ($1): $2')
+			.replace(/^STA (.+?) falha TX (.+)$/, 'STA $1 fallo TX $2')
+			.replace(/^STA (.+?) retentativas (.+)$/, 'STA $1 reintentos $2')
+			.replace(/^STA (.+?) RSSI (.+) dBm$/, 'STA $1 señal $2 dBm')
+			.replace(/^STA (.+?) MCS (.+)$/, 'STA $1 tasa MCS $2')
+			.replace(/^Item inv[aá]lido: (.+)$/, 'Elemento no válido: $1')
+			.replace(/^Item protegido ou vinculado a depend[eê]ncia base: (.+)$/, 'Elemento protegido o vinculado a dependencia base: $1')
+			.replace(/^Servidor AFTR de (.+) inv[aá]lido$/, 'Servidor AFTR de $1 no válido')
+			.replace(/^Interface tunlink de (.+) inv[aá]lida$/, 'Interfaz tunlink de $1 no válida')
+			.replace(/^Par[aâ]metro (.+?) inv[aá]lido$/, 'Parámetro $1 no válido')
+			.replace(/^DNS WAN1 inv[aá]lido: (.+)$/, 'DNS WAN1 no válido: $1')
+			.replace(/^DNS WAN2 inv[aá]lido: (.+)$/, 'DNS WAN2 no válido: $1')
+			.replace(/^DNS WAN inv[aá]lido: (.+)$/, 'DNS WAN no válido: $1')
+			.replace(/^DNS inv[aá]lido para modo AP\/HUB: (.+)$/, 'DNS no válido para modo AP/HUB: $1')
+			.replace(/^DNS do sat[eé]lite inv[aá]lido: (.+)$/, 'DNS del satélite no válido: $1')
+			.replace(/^DNS inv[aá]lido: (.+)$/, 'DNS no válido: $1')
+			.replace(/^MAC WAN inv[aá]lido: (.+)$/, 'MAC WAN no válida: $1')
+			.replace(/^MAC de (.+) inv[aá]lido$/, 'MAC de $1 no válida')
+			.replace(/^IP do modem de (.+) inv[aá]lido$/, 'IP del módem de $1 no válida')
+			.replace(/^M[oó]dulo inv[aá]lido: (.+)$/, 'Módulo no válido: $1')
+			.replace(/^SQM Overhead (.+)$/, 'Overhead SQM ($1)')
+			.replace(/^SQM CAKE (.+)$/, 'SQM CAKE ($1)')
+			.replace(/^SQM (.+)$/, 'SQM ($1)')
+			.replace(/^MTU Baby Jumbo \((.+)\)$/, 'MTU Baby Jumbo ($1)')
+			.replace(/^Interface wan6 ausente em modo (.+?)\. Criada e vinculada a (.+?) com DHCPv6 client ativo \(modo (.+?) preservado\)\.$/, 'Interfaz wan6 ausente en modo $1. Creada y vinculada a $2 con cliente DHCPv6 activo (modo $3 conservado).')
+			.replace(/^OK \(FT-SAE centralizado\): (\d+) interface\(s\) WPA3 com r0kh\/r1kh sincronizados e port[oõ]es validados\.$/, 'OK (FT-SAE centralizado): $1 interfaz(ces) WPA3 con r0kh/r1kh sincronizadas y puertas validadas.')
+			.replace(/^Daemon usteer calibrado em modo (Multi-AP|Solo) \(perfil (.+?)\) com (.+?), ssid_list sincronizado, histerese \((.+?) dB\), roam_scan\/trigger=0\/0, band_steering=(.+?)ms\/(.+?) dBm, max_retry_band=5 e zero chutes for[cç]ados\.$/, 'Demonio usteer calibrado en modo $1 (perfil $2) con $3, ssid_list sincronizada, histéresis ($4 dB), roam_scan/trigger=0/0, band_steering=$5ms/$6 dBm, max_retry_band=5 y cero expulsiones forzadas.')
+			.replace(/^usteer ativo, mas lista ssid_list desatualizada em rela[cç][aã]o aos SSIDs LAN ativos \(impede (.+?) e band steering\)\.$/, 'usteer activo, pero la lista ssid_list está desactualizada respecto a los SSID LAN activos (impide $1 y band steering).')
+			.replace(/^usteer ativo, mas par[aâ]metros de roaming \((.+?), RNR, rrm_beacon_report, auth_cache, perfil (.+?) ou anti-chute\) descalibrados\.$/, 'usteer activo, pero los parámetros de roaming ($1, RNR, rrm_beacon_report, auth_cache, perfil $2 o anti-expulsión) están descalibrados.')
+			.replace(/^Assistente de Band Steering \(usteer\) ativo em modo (Multi-AP|Solo) \(perfil (.+?)\) com (.+?), histerese \((.+?) dB\), roam_scan\/trigger=0\/0, max_retry_band=5 e zero chutes for[cç]ados\.$/, 'Asistente de Band Steering (usteer) activo en modo $1 (perfil $2) con $3, histéresis ($4 dB), roam_scan/trigger=0/0, max_retry_band=5 y cero expulsiones forzadas.')
+			.replace(/^Servidor NTP local\/preserva[cç][aã]o de rel[oó]gio habilitado \((.+?)\) • Intercept UDP 123 ativo\.$/, 'Servidor NTP local / preservación de reloj habilitado ($1) • Intercepción UDP 123 activa.')
+			.replace(/^Servidor NTP local\/preserva[cç][aã]o de rel[oó]gio habilitado \((.+?)\)\.$/, 'Servidor NTP local / preservación de reloj habilitado ($1).')
+			.replace(/^Estado de packet_steering sincronizado com ark-hardware-tune \(packet_steering=(.+)\)\.$/, 'Estado de packet_steering sincronizado con ark-hardware-tune (packet_steering=$1).')
+			.replace(/^NAT Aberto ativo via (.+)\.$/, 'NAT abierto activo mediante $1.')
+			.replace(/^Raiz SQM ausente ou inesperada em (.+)$/, 'Raíz SQM ausente o inesperada en $1')
+			.replace(/^Folha FQ-CoDel ausente na classe 1:(.+?) de (.+)$/, 'Hoja FQ-CoDel ausente en clase 1:$1 de $2')
+			.replace(/^Classe HFSC 1:(.+?) ausente em (.+)$/, 'Clase HFSC 1:$1 ausente en $2')
+			.replace(/^Redirecionamento IFB ausente em (.+)$/, 'Redirección IFB ausente en $1')
+			.replace(/^Dispositivo f[ií]sico inv[aá]lido para (.+)$/, 'Dispositivo físico no válido para $1')
+			.replace(/^Modo inv[aá]lido: (.+?) \(use: (.+)\)$/, 'Modo no válido: $1 (use: $2)')
+			.replace(/^Canal 2,4 GHz inv[aá]lido \((.+)\)$/, 'Canal de 2,4 GHz no válido ($1)')
+			.replace(/^Canal 5 GHz inv[aá]lido$/, 'Canal de 5 GHz no válido')
+			.replace(/^Canal 5 GHz (.+?) \(UNII-3\) n[aã]o autorizado para o pa[ií]s (.+)$/, 'Canal 5 GHz $1 (UNII-3) no autorizado para el país $2')
+			.replace(/^Canal 6 GHz inv[aá]lido \((.+)\)$/, 'Canal de 6 GHz no válido ($1)')
+			.replace(/^Canal 5G inv[aá]lido$/, 'Canal 5G no válido')
+			.replace(/^Canal 2\.4G inv[aá]lido$/, 'Canal 2.4G no válido')
+			.replace(/^Modo de canais RRM inv[aá]lido: (.+)$/, 'Modo de canales RRM no válido: $1')
+			.replace(/^Modo de potencia TX inv[aá]lido: (.+)$/, 'Modo de potencia TX no válido: $1')
+			.replace(/^Perfil de roaming inv[aá]lido: (.+)$/, 'Perfil de roaming no válido: $1')
+			.replace(/^Janela silenciosa inv[aá]lida: (.+)$/, 'Ventana silenciosa no válida: $1')
+			.replace(/^Par[aâ]metro allow_dfs_160 inv[aá]lido: (.+)$/, 'Parámetro allow_dfs_160 no válido: $1')
+			.replace(/^Pol[ií]tica 6 GHz 2-AP inv[aá]lida: (.+)$/, 'Política 6 GHz 2-AP no válida: $1')
+			.replace(/^Modo rrm-apply inv[aá]lido: (.+?) \(use now ou schedule\)$/, 'Modo rrm-apply no válido: $1 (use now o schedule)')
+			.replace(/^Falha ao sincronizar cluster_token do Mestre \((.+?)\): abra a janela de 180s no Mestre e informe o c[oó]digo\.$/, 'Error al sincronizar cluster_token del Maestro ($1): abra la ventana de 180s en el Maestro e ingrese el código.')
+			.replace(/^Comando RRM\/Cluster desconhecido: (.+)$/, 'Comando RRM/Cluster desconocido: $1')
+			.replace(/^FT-SAE bloqueado pelo port[aã]o: (.+)$/, 'FT-SAE bloqueado por puerta: $1')
+			.replace(/^Limiar punct_acs_threshold inv[aá]lido: (.+?) \(use 0 ou 50\.\.90; padrao 75\)$/, 'Umbral punct_acs_threshold no válido: $1 (use 0 o 50..90; predeterminado 75)')
+			.replace(/^Limiar punct_acs_threshold fora da faixa segura \(50\.\.90; recomendado 75, nunca 20\): (.+)$/, 'Umbral punct_acs_threshold fuera del rango seguro (50..90; recomendado 75, nunca 20): $1')
+			.replace(/^Preamble Puncturing bloqueado: (.+)$/, 'Preamble Puncturing bloqueado: $1')
+			.replace(/^AFC Standard Power bloqueado: (.+?) \((.+)\)$/, 'AFC Standard Power bloqueado: $1 ($2)')
+			.replace(/^Coleta 802\.11k E-4 bloqueada: (.+)$/, 'Recopilación 802.11k E-4 bloqueada: $1')
+			.replace(/^FT-SAE ativo com port[aã]o violado \((.+)\)\.$/, 'FT-SAE activo con puerta violada ($1).')
+			.replace(/^Puncturing removido por incompatibilidade atual \((.+)\)\.$/, 'Puncturing eliminado por incompatibilidad actual ($1).')
+			.replace(/^Puncturing ativo fora das precondi[cç][oõ]es \((.+)\)\.$/, 'Puncturing activo fuera de las precondiciones ($1).')
+			.replace(/^AFC n[aã]o ativo em SP \(estado: (.+?)\)\. R[aá]dio protegido em LPI\.$/, 'AFC no activo en SP (estado: $1). Radio protegido en LPI.')
+			.replace(/^Comando RRM Fase 4 desconhecido: (.+)$/, 'Comando RRM Fase 4 desconocido: $1')
+			.replace(/^Formato de pacote Speedify n[aã]o reconhecido para extra[cç][aã]o: (.+)$/, 'Formato de paquete Speedify no reconocido para extracción: $1')
+			.replace(/^Espa[cç]o interno insuficiente para Speedify\. Livre: (\d+) KB; recomendado: (\d+) KB\. Use armazenamento externo\/extroot ou modo RAM experimental\.$/, 'Espacio interno insuficiente para Speedify. Libre: $1 KB; recomendado: $2 KB. Use almacenamiento externo/extroot o modo RAM experimental.')
+			.replace(/^Usando pacote Speedify em cache: (.+)$/, 'Usando paquete Speedify en caché: $1')
+			.replace(/^Runtime Speedify inv[aá]lido em (.+)\.$/, 'Runtime Speedify no válido en $1.')
+			.replace(/^Destino externo inv[aá]lido: (.+)$/, 'Destino externo no válido: $1')
+			.replace(/^Armazenamento externo n[aã]o encontrado em (.+)\.$/, 'Almacenamiento externo no encontrado en $1.')
+			.replace(/^Espa[cç]o externo insuficiente em (.+)\.$/, 'Espacio externo insuficiente en $1.')
+			.replace(/^Sem espa[cç]o suficiente para Speedify\. Interno livre: (\d+) KB, precisa (\d+) KB\. \/tmp livre: (\d+) KB, precisa (\d+) KB\. Use armazenamento externo\/extroot ou libere espa[cç]o\.$/, 'Sin espacio suficiente para Speedify. Interno libre: $1 KB, requiere $2 KB. /tmp libre: $3 KB, requiere $4 KB. Use almacenamiento externo/extroot o libere espacio.')
+			.replace(/^A[cç][aã]o Speedify desconhecida: (.+)$/, 'Acción Speedify desconocida: $1')
+			.replace(/^IP do cliente conflita com o endere[cç]o do servidor WireGuard \((.+)\)$/, 'La IP del cliente entra en conflicto con la dirección del servidor WireGuard ($1)')
+			.replace(/^IP (.+?) est[aá] fora da sub-rede do servidor WireGuard \((.+)\)$/, 'La IP $1 está fuera de la subred del servidor WireGuard ($2)')
+			.replace(/^IP ou faixa CIDR inv[aá]lida: (.+)$/, 'IP o rango CIDR no válido: $1')
+			.replace(/^Modo de acesso VPN inv[aá]lido: (.+)$/, 'Modo de acceso VPN no válido: $1')
+			.replace(/^Endere[cç]o \(Address\) inv[aá]lido no \.conf: (.+)$/, 'Dirección (Address) no válida en .conf: $1')
+			.replace(/^Servidor DNS inv[aá]lido no \.conf: (.+)$/, 'Servidor DNS no válido en .conf: $1')
+			.replace(/^Faixa AllowedIPs inv[aá]lida no \.conf: (.+)$/, 'Rango AllowedIPs no válido en .conf: $1')
+			.replace(/^A[cç][aã]o VPN desconhecida: (.+)$/, 'Acción VPN desconocida: $1')
+			.replace(/^A[cç][aã]o Adblock desconhecida: (.+)$/, 'Acción Adblock desconocida: $1')
+			.replace(/^Conectividade WAN \((.+?)\) — Online$/, 'Conectividad WAN ($1) — En línea')
+			.replace(/^Conectividade WAN \((.+?)\) — Sem Conex[aã]o \/ Alerta$/, 'Conectividad WAN ($1) — Sin conexión / Alerta')
+			.replace(/^Conectividade WAN \((.+?)\)$/, 'Conectividad WAN ($1)')
+			.replace(/^Link Ativo \((.+?)\)$/, 'Enlace activo ($1)')
+			.replace(/^Porta LAN (\d+)$/, 'Puerto LAN $1')
+			.replace(/^Atividade da porta local (\d+)$/, 'Actividad del puerto local $1')
+			.replace(/^Sensor de Sil[ií]cio \((.+)\)$/, 'Sensor de silicio ($1)')
+			.replace(/^Modo Full Cone inv[aá]lido: (.+?) \(use 0, 1 ou 2\)$/, 'Modo Full Cone no válido: $1 (use 0, 1 o 2)')
+			.replace(/^Tempo de lease DHCP inv[aá]lido: (.+?) \(use ex\.: (.+)\)$/, 'Tiempo de concesión DHCP no válido: $1 (ej.: $2)')
+			.replace(/^A[cç][aã]o Sistema desconhecida: (.+)$/, 'Acción de Sistema desconocida: $1')
+			.replace(/^Subcomando KSMBD inv[aá]lido: (.+)$/, 'Subcomando KSMBD no válido: $1')
+			.replace(/^Zona de rede inv[aá]lida: (.+)$/, 'Zona de red no válida: $1')
+			.replace(/^A[cç][aã]o de usu[aá]rio SMB inv[aá]lida: (.+)$/, 'Acción de usuario SMB no válida: $1')
+			.replace(/^Falha ao montar (.+?) em (.+)$/, 'Error al montar $1 en $2')
+			.replace(/^Sistema de arquivos inv[aá]lido: (.+)$/, 'Sistema de archivos no válido: $1')
+			.replace(/^Utilit[aá]rio (.+?) n[aã]o instalado\. Instale e2fsprogs\/exfat-mkfs\/dosfstools\.$/, 'Utilidad $1 no instalada. Instale e2fsprogs/exfat-mkfs/dosfstools.')
+			.replace(/^Falha ao formatar em (.+)$/, 'Error al formatear en $1')
+			.replace(/^A[cç][aã]o de disco inv[aá]lida: (.+)$/, 'Acción de disco no válida: $1')
+			.replace(/^Endere[cç]o MAC inv[aá]lido: (.+)$/, 'Dirección MAC no válida: $1')
+			.replace(/^Interface de rede inv[aá]lida: (.+)$/, 'Interfaz de red no válida: $1')
+			.replace(/^Interface de rede n[aã]o encontrada: (.+)$/, 'Interfaz de red no encontrada: $1')
+			.replace(/^Falha ao enviar Magic Packet via (.+?) na interface (.+)\.$/, 'Error al enviar Magic Packet mediante $1 en la interfaz $2.')
+			.replace(/^Comando storage\/wol desconhecido: (.+)$/, 'Comando storage/wol desconocido: $1')
+			.replace(/^Valor inv[aá]lido \(caracteres de controle bloqueados\) para (.+)$/, 'Valor no válido (caracteres de control bloqueados) para $1')
+			.replace(/^Par[aâ]metro desconhecido: (.+)$/, 'Parámetro desconocido: $1')
+			.replace(/^Relat[oó]rio executivo enviado com sucesso!(.*)$/, '¡Informe ejecutivo enviado con éxito!$1')
+			.replace(/^A[cç][aã]o Starlink desconhecida: (.*)$/, 'Acción Starlink desconocida: $1')
+			.replace(/^Sem resposta nos saltos iniciais at[eé] (.+)$/, 'Sin respuesta en los saltos iniciales hasta $1')
+			.replace(/^Modo inv[aá]lido: (.+)$/, 'Modo no válido: $1')
+			.replace(/^Dura[cç][aã]o inv[aá]lida: (.+)$/, 'Duración no válida: $1')
+			.replace(/^Intervalo inv[aá]lido \(cad[eê]ncia fixa de 1s\): (.+)$/, 'Intervalo no válido (cadencia fija de 1s): $1')
+			.replace(/^Modo de sonda inv[aá]lido \(use both ou icmp\): (.+)$/, 'Modo de sondeo no válido (use both o icmp): $1')
+			.replace(/^Comando netwatch desconhecido: (.+)$/, 'Comando netwatch desconocido: $1')
+			.replace(/^A antena (.+?) est[aá] sendo consultada\. Tente novamente\.$/, 'La antena $1 está siendo consultada. Inténtelo de nuevo.')
+			.replace(/^Interface (.+?) n[aã]o encontrada\.$/, 'Interfaz $1 no encontrada.')
+			.replace(/^Interface (.+?) est[aá] offline\.$/, 'Interfaz $1 está sin conexión.')
+			.replace(/^Dispositivo f[ií]sico de (.+?) n[aã]o identificado\.$/, 'Dispositivo físico de $1 no identificado.')
+			.replace(/^A antena n[aã]o respondeu pela WAN (.+?) \(porta (.+?)\) em (\d+)s\.$/, 'La antena no respondió por WAN $1 (puerto $2) en $3s.')
+			.replace(/^Uso: (.+?) <comando> \[args\.\.\.\]$/, 'Uso: $1 <comando> [args...]')
+			.replace(/^Uso: (.+?) <comando> \[argumentos\.\.\.\]$/, 'Uso: $1 <comando> [argumentos...]')
+			.replace(/^Comando desconhecido: (.+)$/, 'Comando desconocido: $1')
+			.replace(/^Falha ao iniciar o runtime do Speedify \((.+)\)\.$/, 'Error al iniciar el runtime de Speedify ($1).')
+			.replace(/^Aviso: pacotes permaneceram na Flash \(protegidos por depend[eê]ncia reversa de DEPENDS\): (.+)$/, 'Aviso: permanecieron paquetes en Flash (protegidos por dependencia inversa DEPENDS): $1')
+			.replace(/^M[oó]dulo (.+?) desativado \(user_disabled=1\), mas os pacotes permaneceram na Flash \(protegidos por depend[eê]ncia reversa de DEPENDS\): (.+)$/, 'Módulo $1 desactivado (user_disabled=1), pero permanecieron paquetes en Flash (protegidos por dependencia inversa DEPENDS): $2')
+			.replace(/^M[oó]dulo (.+?) desativado \(user_disabled=1\), mas houve falha ao remover pacotes da Flash\.$/, 'Módulo $1 desactivado (user_disabled=1), pero falló la eliminación de paquetes en Flash.');
 		return t !== coreText ? (lead + iconPrefix + t + trail) : s;
 	}
 	return s;
+}
+function arkTranslateBackendText(text){
+	return translateText(text);
 }
 
 const ARK_TRANSLATE_ATTRS = ['title', 'placeholder', 'aria-label', 'label'];
@@ -501,25 +1241,73 @@ let _arkTranslatingDom = false;
 
 function translateAttributes(el){
 	if(!el||el.nodeType!==Node.ELEMENT_NODE)return;
+	const origMap = el._arkOrigAttrs || (el._arkOrigAttrs = {});
 	if(el.hasAttribute('title')){
-		const orig=el.getAttribute('title'), t=translateText(orig);
-		if(t!==orig)el.setAttribute('title',t);
+		const cur=el.getAttribute('title'), src=(origMap.title!==undefined)?origMap.title:cur, t=translateText(src);
+		if(t!==cur){if(origMap.title===undefined)origMap.title=cur;el.setAttribute('title',t);}
 	}
 	if(el.hasAttribute('placeholder')){
-		const orig=el.getAttribute('placeholder'), p=translateText(orig);
-		if(p!==orig)el.setAttribute('placeholder',p);
+		const cur=el.getAttribute('placeholder'), src=(origMap.placeholder!==undefined)?origMap.placeholder:cur, p=translateText(src);
+		if(p!==cur){if(origMap.placeholder===undefined)origMap.placeholder=cur;el.setAttribute('placeholder',p);}
 	}
 	if(el.hasAttribute('aria-label')){
-		const orig=el.getAttribute('aria-label'), a=translateText(orig);
-		if(a!==orig)el.setAttribute('aria-label',a);
+		const cur=el.getAttribute('aria-label'), src=(origMap['aria-label']!==undefined)?origMap['aria-label']:cur, a=translateText(src);
+		if(a!==cur){if(origMap['aria-label']===undefined)origMap['aria-label']=cur;el.setAttribute('aria-label',a);}
 	}
 	if(/^OPTGROUP$/i.test(el.tagName||'')&&el.hasAttribute('label')){
-		const orig=el.getAttribute('label'), lbl=translateText(orig);
-		if(lbl!==orig)el.setAttribute('label',lbl);
+		const cur=el.getAttribute('label'), src=(origMap.label!==undefined)?origMap.label:cur, lbl=translateText(src);
+		if(lbl!==cur){if(origMap.label===undefined)origMap.label=cur;el.setAttribute('label',lbl);}
 	}
 	if(el.tagName === 'INPUT' && /^(button|submit|reset)$/i.test(el.type) && el.value){
-		const v=translateText(el.value);
-		if(v!==el.value)el.value=v;
+		const cur=el.value, src=(origMap.value!==undefined)?origMap.value:cur, v=translateText(src);
+		if(v!==cur){if(origMap.value===undefined)origMap.value=cur;el.value=v;}
+	}
+}
+function restoreOriginalAttributes(el){
+	if(!el||el.nodeType!==Node.ELEMENT_NODE||!el._arkOrigAttrs)return;
+	const origMap=el._arkOrigAttrs;
+	if(origMap.title!==undefined&&el.hasAttribute&&el.hasAttribute('title'))el.setAttribute('title',origMap.title);
+	if(origMap.placeholder!==undefined&&el.hasAttribute&&el.hasAttribute('placeholder'))el.setAttribute('placeholder',origMap.placeholder);
+	if(origMap['aria-label']!==undefined&&el.hasAttribute&&el.hasAttribute('aria-label'))el.setAttribute('aria-label',origMap['aria-label']);
+	if(origMap.label!==undefined&&/^OPTGROUP$/i.test(el.tagName||'')&&el.hasAttribute&&el.hasAttribute('label'))el.setAttribute('label',origMap.label);
+	if(origMap.value!==undefined&&el.tagName==='INPUT'&&/^(button|submit|reset)$/i.test(el.type))el.value=origMap.value;
+	delete el._arkOrigAttrs;
+}
+function restoreOriginalTree(root){
+	if(!root)return;
+	const ownGuard=!_arkTranslatingDom;
+	if(ownGuard)_arkTranslatingDom=true;
+	try{
+		if(root.nodeType===Node.TEXT_NODE){
+			if(root._arkOrigText!==undefined){
+				root.nodeValue=root._arkOrigText;
+				delete root._arkOrigText;
+			}
+			return;
+		}
+		if(root.nodeType===Node.ELEMENT_NODE){
+			restoreOriginalAttributes(root);
+			if(typeof root.querySelectorAll==='function'){
+				const tagged=root.querySelectorAll('[title],[placeholder],[aria-label],optgroup[label],input[type="button"],input[type="submit"],input[type="reset"]');
+				for(let i=0;i<tagged.length;i++)restoreOriginalAttributes(tagged[i]);
+			}
+		}
+		if(typeof document==='undefined'||typeof document.createTreeWalker!=='function')return;
+		const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+		let n;
+		while((n=walker.nextNode())){
+			if(n._arkOrigText!==undefined){
+				n.nodeValue=n._arkOrigText;
+				delete n._arkOrigText;
+			}
+		}
+	}finally{
+		if(ownGuard){
+			if(typeof translationObserver!=='undefined'&&translationObserver&&typeof translationObserver.takeRecords==='function'){
+				translationObserver.takeRecords();
+			}
+			_arkTranslatingDom=false;
+		}
 	}
 }
 function translateTree(root){
@@ -529,8 +1317,12 @@ function translateTree(root){
 	try{
 		if(root.nodeType===Node.TEXT_NODE){
 			if(!root.parentNode||!/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(root.parentNode.nodeName)){
-				const v=translateText(root.nodeValue);
-				if(v!==root.nodeValue)root.nodeValue=v;
+				const src=(root._arkOrigText!==undefined)?root._arkOrigText:root.nodeValue;
+				const v=translateText(src);
+				if(v!==root.nodeValue){
+					if(root._arkOrigText===undefined)root._arkOrigText=root.nodeValue;
+					root.nodeValue=v;
+				}
 			}
 			return;
 		}
@@ -546,8 +1338,12 @@ function translateTree(root){
 		let n;
 		while((n=walker.nextNode())){
 			if(n.parentNode&&/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(n.parentNode.nodeName))continue;
-			const v=translateText(n.nodeValue);
-			if(v!==n.nodeValue)n.nodeValue=v;
+			const src=(n._arkOrigText!==undefined)?n._arkOrigText:n.nodeValue;
+			const v=translateText(src);
+			if(v!==n.nodeValue){
+				if(n._arkOrigText===undefined)n._arkOrigText=n.nodeValue;
+				n.nodeValue=v;
+			}
 		}
 	}finally{
 		if(ownGuard){
@@ -573,10 +1369,12 @@ function enableTranslation(){
 					r.addedNodes.forEach(function(n){translateTree(n);});
 				}else if(r.type==='characterData'&&r.target){
 					if(r.target.parentNode&&/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(r.target.parentNode.nodeName))return;
+					r.target._arkOrigText=r.target.nodeValue;
 					const v=translateText(r.target.nodeValue);
 					if(v!==r.target.nodeValue)r.target.nodeValue=v;
 				}else if(r.type==='attributes'&&r.target&&r.target.nodeType===Node.ELEMENT_NODE){
 					if(/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(r.target.nodeName))return;
+					if(r.target._arkOrigAttrs&&r.attributeName)delete r.target._arkOrigAttrs[r.attributeName];
 					translateAttributes(r.target);
 				}
 			});
@@ -728,10 +1526,10 @@ function classifyArkMutation(cmd, args) {
 	if (
 		!act ||
 		/(-status|-status-.*|-get|-list|-check|-audit|-info|-discover|-fingerprints|-stations|-processes|-logs|-log|-telemetry|-qr|-stage)$/.test(act) ||
-		/^(features|fast-targets|doctor-run|card-state-save|starlink-telemetry|autowan-can-convert|autowan-can-convert-wan|speedify-user|led-detect-topology|led-calibrate-curves|update-wan-led|update-led-alert|nat-stun-probe)$/.test(act) ||
-		/^netwatch-(status|history|export|probe-once|start|stop|clear|config-set|flush)$/.test(act) ||
+		/^(features|fast-targets|doctor-run|card-state-save|starlink-telemetry|autowan-can-convert|autowan-can-convert-wan|speedify-user|led-detect-topology|led-calibrate-curves|update-wan-led|update-led-alert|nat-stun-probe|rpc-disconnect-test)$/.test(act) ||
+		/^netwatch-(status|history|export|probe-once)$/.test(act) ||
 		/^speedtest-(status|result|start|stop)$/.test(act) ||
-		(act === 'ksmbd-disk-action' && sub === 'format-prepare') ||
+		(act === 'ksmbd-disk-action' && (sub === 'format-prepare' || sub === 'benchmark')) ||
 		/^(status|get|list|check|scan|discover|audit|info)$/.test(sub)
 	) {
 		return { readOnly: true };
@@ -866,39 +1664,29 @@ function installArkTransactionCoordinator() {
 			const profile = classifyArkMutation(cmd, args);
 			const st = window._arkTxState;
 			if (profile.readOnly) {
-				const hasContains = typeof document !== 'undefined' && document.body && document.body.classList && typeof document.body.classList.contains === 'function';
-				const bodyHasModal = hasContains && document.body.classList.contains('modal-overlay-active');
-				const startModalOpen = !!((st && st.modalOpen) || bodyHasModal);
-				const startModalSeq = (st && st.modalSeq) || 0;
-				return origExec.apply(this, arguments).then(function(res) {
-					const nowBodyModal = hasContains ? document.body.classList.contains('modal-overlay-active') : !!(st && st.modalOpen);
-					if (startModalOpen && st && (!nowBodyModal || !st.modalOpen || st.modalSeq !== startModalSeq)) {
-						st.staleModalCallbackDepth = (st.staleModalCallbackDepth || 0) + 1;
-						if (typeof window !== 'undefined' && window.setTimeout) {
-							window.setTimeout(function() {
-								st.staleModalCallbackDepth = Math.max(0, (st.staleModalCallbackDepth || 1) - 1);
-							}, 0);
-						}
-					}
-					return res;
-				});
+				return origExec.apply(this, arguments);
 			}
 			const now = Date.now();
-			if (isMutationLocked() && (now - st.startedAt > 120)) {
+			const actName = String((args && args[0]) || 'config');
+			if (isMutationLocked() && ((now - st.startedAt > 120) || (st.currentCmd && st.currentCmd === actName))) {
 				if (now - (st.lastBusyToastAt || 0) > 1500 && typeof ui !== 'undefined' && ui.addNotification) {
 					st.lastBusyToastAt = now;
 					ui.addNotification(null, E('p', {}, [_t('⏳ Aguarde a operação atual concluir antes de enviar outra alteração.')]), 'warning');
 				}
 				return Promise.reject(new Error(_t('Operação em andamento. Aguarde concluir.')));
 			}
+			const hasContains = typeof document !== 'undefined' && document.body && document.body.classList && typeof document.body.classList.contains === 'function';
+			const bodyHasModal = hasContains && document.body.classList.contains('modal-overlay-active');
+			const startModalOpen = !!((st && st.modalOpen) || bodyHasModal);
+			const startModalSeq = (st && st.modalSeq) || 0;
 			if (st.activeCount === 0) {
 				st.startedAt = now;
-				st.currentCmd = String((args && args[0]) || 'config');
+				st.currentCmd = actName;
 				ensureArkTxBanner(profile);
 				if (st.escapeTimer) window.clearTimeout(st.escapeTimer);
 				st.escapeTimer = window.setTimeout(function() {
 					const unlockBtn = typeof document !== 'undefined' && document.getElementById('ark-tx-unlock-btn');
-					if (unlockBtn && isMutationLocked()) unlockBtn.style.display = 'inline-block';
+					if (unlockBtn && (isMutationLocked() || st.reloadPending)) unlockBtn.style.display = 'inline-block';
 				}, Math.max(6000, profile.estSec * 1500));
 			}
 			st.activeCount++;
@@ -927,10 +1715,21 @@ function installArkTransactionCoordinator() {
 					}, 220);
 				}
 			};
+			const markIfModalStale = function() {
+				const nowBodyModal = hasContains ? document.body.classList.contains('modal-overlay-active') : !!(st && st.modalOpen);
+				if (startModalOpen && st && (!nowBodyModal || !st.modalOpen || st.modalSeq !== startModalSeq)) {
+					st.staleModalCallbackDepth = (st.staleModalCallbackDepth || 0) + 1;
+					if (typeof window !== 'undefined' && window.setTimeout) {
+						window.setTimeout(function() {
+							st.staleModalCallbackDepth = Math.max(0, (st.staleModalCallbackDepth || 1) - 1);
+						}, 0);
+					}
+				}
+			};
 
 			return origExec.apply(this, arguments).then(
-				function(res) { finalize(); return res; },
-				function(err) { finalize(); throw err; }
+				function(res) { finalize(); markIfModalStale(); return res; },
+				function(err) { finalize(); markIfModalStale(); throw err; }
 			);
 		};
 	}
@@ -938,13 +1737,19 @@ function installArkTransactionCoordinator() {
 	if (typeof document !== 'undefined' && typeof document.addEventListener === 'function' && !window._arkDomGuardInstalled) {
 		window._arkDomGuardInstalled = true;
 		const guardHandler = function(ev) {
-			if (!isMutationLocked()) return;
 			const st = window._arkTxState;
-			if (!st || (Date.now() - st.startedAt <= 120)) return;
 			const t = ev && ev.target;
 			if (!t || typeof t.closest !== 'function') return;
-			if (t.closest('#ark-tx-banner, .ex-toast-close, .ex-accordion-toggle-btn, .cbi-button-neutral, .ex-doctor-tab-btn, #ark-emulator-bar, .ex-v2-sidebar, .ex-v2-nav-btn, .ex-v2-quick-pill, .ex-v2-modules-wrap, .modal, #modal_overlay, [role="dialog"], .cbi-modal, .ark-modal-backdrop')) return;
 			const interactive = t.closest('button, input[type="checkbox"], input[type="radio"], .cbi-button, .ex-mini-button, .ex-switch');
+			if (!isMutationLocked()) {
+				if (st && ev.type === 'click' && interactive) {
+					st.lastGuardEl = interactive;
+				}
+				return;
+			}
+			const isSameBtnRepeat = !!(interactive && ev.type === 'click' && st && st.lastGuardEl === interactive && t.type !== 'checkbox' && t.type !== 'radio');
+			if (!st || (!isSameBtnRepeat && (Date.now() - st.startedAt <= 120))) return;
+			if (t.closest('#ark-tx-banner, .ex-toast-close, .ex-accordion-toggle-btn, .cbi-button-neutral, .ex-doctor-tab-btn, #ark-emulator-bar, .ex-v2-sidebar, .ex-v2-nav-btn, .ex-v2-quick-pill, .ex-v2-modules-wrap, .modal, #modal_overlay, [role="dialog"], .cbi-modal, .ark-modal-backdrop')) return;
 			if (interactive) {
 				if (ev.type === 'change' && (t.type === 'checkbox' || t.type === 'radio')) {
 					t.checked = !t.checked;
@@ -967,12 +1772,26 @@ function reloadSoon(message, delay, uncertain, structural) {
 	ui.addNotification(null, E('p', {}, [ _t('Sincronizando o painel com o roteador…') ]), 'info');
 	const st = (typeof window !== 'undefined' && window._arkTxState) || null;
 	const waitMs = delay || 800;
+	const syncDeadline = Date.now() + Math.max(25000, waitMs + 22000);
 	if (st) {
 		st.reloadPending = true;
 		st.cooldownUntil = Date.now() + waitMs + 5000;
 		ensureArkTxBanner({ estSec: Math.max(2, Math.ceil(waitMs / 1000) + 1), label: _t('Sincronizando painel com o roteador…') });
+		if (st.escapeTimer) window.clearTimeout(st.escapeTimer);
+		st.escapeTimer = window.setTimeout(function() {
+			const unlockBtn = typeof document !== 'undefined' && document.getElementById('ark-tx-unlock-btn');
+			if (unlockBtn && (st.reloadPending || isMutationLocked())) unlockBtn.style.display = 'inline-block';
+		}, Math.min(15000, Math.max(6000, waitMs + 5000)));
+		if (st.watchdogTimer) window.clearTimeout(st.watchdogTimer);
+		st.watchdogTimer = window.setTimeout(function() {
+			if (st.reloadPending) {
+				forceReleaseMutationLock('hot_sync_timeout');
+				ui.addNotification(null, E('p', {}, [_t('Não foi possível confirmar o estado no roteador. Verifique a conexão antes de repetir a ação.')]), 'warning');
+			}
+		}, Math.max(26000, waitMs + 23000));
 	}
 	window.setTimeout(function() {
+		if (st && !st.reloadPending) return;
 		if (structural) {
 			try { sessionStorage.removeItem('ark_caps'); } catch(e) {}
 			forceReleaseMutationLock('structural_reload');
@@ -983,15 +1802,18 @@ function reloadSoon(message, delay, uncertain, structural) {
 		if (typeof window !== 'undefined' && window._arkViewInstance && typeof window._arkViewInstance.triggerImmediateRefresh === 'function') {
 			let attempts = 0;
 			const tryHotSync = function() {
+				if (st && !st.reloadPending) return;
 				attempts++;
 				Promise.resolve(window._arkViewInstance.triggerImmediateRefresh(null, 'info', true, true))
 					.then(function(synced) {
+						if (st && !st.reloadPending) return;
 						if (synced !== true) throw new Error(_t('Estado ainda não confirmado'));
 						forceReleaseMutationLock('hot_sync_ok');
 						ui.addNotification(null, E('p', {}, [uncertain ? _t('Painel sincronizado. Confira o estado antes de repetir a ação.') : (message ? _t(message) : _t('Painel atualizado com sucesso.'))]), 'info');
 					})
 					.catch(function() {
-						if (attempts < 5) {
+						if (st && !st.reloadPending) return;
+						if (attempts < 5 && Date.now() < syncDeadline) {
 							window.setTimeout(tryHotSync, 800);
 						} else {
 							forceReleaseMutationLock('hot_sync_fallback');
@@ -1043,15 +1865,36 @@ function checkControlResult(res, fallbackErrorMsg) {
 		const detail = (res.stderr && res.stderr.trim()) || (res.stdout && res.stdout.trim()) || _t('Código de saída %s').replace('%s', String(res.code));
 		throw new Error((fallbackErrorMsg ? _t(fallbackErrorMsg) + ': ' : '') + _t(detail));
 	}
-	if (typeof res.stdout === 'string' && res.stdout.trim().charAt(0) === '{') {
-		let parsed = null;
-		try {
-			parsed = JSON.parse(res.stdout.trim());
-		} catch (e) {
-			parsed = null;
-		}
-		if (parsed && (parsed.ok === false || parsed.status === 'error' || parsed.error)) {
-			throw new Error(_t(parsed.error || parsed.message || fallbackErrorMsg || 'Erro retornado pelo roteador.'));
+	if (typeof res.stdout === 'string') {
+		const trimmed = res.stdout.trim();
+		if (trimmed) {
+			let jsonCandidate = null;
+			if (trimmed.charAt(0) === '{') {
+				jsonCandidate = trimmed;
+			} else {
+				const lines = trimmed.split(/\r?\n/);
+				for (let i = lines.length - 1; i >= 0; i--) {
+					if (lines[i].trim().charAt(0) === '{') {
+						jsonCandidate = lines.slice(i).join('\n').trim();
+						break;
+					}
+				}
+				if (jsonCandidate === null) {
+					const objIdx = trimmed.lastIndexOf('{"');
+					if (objIdx >= 0) jsonCandidate = trimmed.slice(objIdx);
+				}
+			}
+			if (jsonCandidate !== null) {
+				let parsed = null;
+				try {
+					parsed = JSON.parse(jsonCandidate);
+				} catch (e) {
+					throw new Error((fallbackErrorMsg ? _t(fallbackErrorMsg) + ': ' : '') + _t('Resposta JSON inválida do roteador.'));
+				}
+				if (parsed && (parsed.ok === false || parsed.status === 'error' || parsed.error)) {
+					throw new Error(_t(parsed.error || parsed.message || fallbackErrorMsg || 'Erro retornado pelo roteador.'));
+				}
+			}
 		}
 	}
 	return res;
@@ -1061,7 +1904,9 @@ installArkTransactionCoordinator();
 
 if (typeof window !== 'undefined') {
 	window.translateText = translateText;
+	window.arkTranslateBackendText = arkTranslateBackendText;
 	window.translateTree = translateTree;
+	window.restoreOriginalTree = restoreOriginalTree;
 	window.enableTranslation = enableTranslation;
 	window.isMutationLocked = isMutationLocked;
 	window.isPollingSuppressed = isPollingSuppressed;

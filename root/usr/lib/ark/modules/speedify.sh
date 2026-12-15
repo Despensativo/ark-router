@@ -10,11 +10,172 @@ _ARK_SPEEDIFY_SH_LOADED=1
 . "${ARK_LIB_DIR}/logging.sh"
 . "${ARK_LIB_DIR}/validation.sh"
 
+speedify_invalidate_cache() {
+	rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
+}
+
+speedify_has_http_client() {
+	command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || command -v uclient-fetch >/dev/null 2>&1
+}
+
+speedify_sanitize_uint() {
+	local val="$1" fallback="${2:-0}"
+	case "$val" in
+		''|*[!0-9]*) printf '%s' "$fallback" ;;
+		*) printf '%s' "$val" ;;
+	esac
+}
+
+speedify_df_col() {
+	local path="$1" col="${2:-4}" val=""
+	if [ "$path" = "/overlay" ] && [ ! -d "/overlay" ]; then
+		path="/"
+	fi
+	val="$(df -Pk "$path" 2>/dev/null | awk -v c="$col" 'NR==2{print $c}')"
+	if [ -z "$val" ] && [ "$path" = "/overlay" ]; then
+		val="$(df -Pk / 2>/dev/null | awk -v c="$col" 'NR==2{print $c}')"
+	fi
+	speedify_sanitize_uint "$val" 0
+}
+
+speedify_sanitize_json_array() {
+	local raw="$1" one_line
+	[ -n "$raw" ] || { printf '[]'; return 0; }
+	printf '%s' "$raw" | jsonfilter -e '@' >/dev/null 2>&1 || { printf '[]'; return 0; }
+	one_line="$(printf '%s' "$raw" | tr '\r\n' '  ' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+	case "$one_line" in
+		'['*']') printf '%s' "$one_line" ;;
+		*) printf '[]' ;;
+	esac
+}
+
+speedify_sanitize_json_object() {
+	local raw="$1" one_line
+	[ -n "$raw" ] || { printf '{}'; return 0; }
+	printf '%s' "$raw" | jsonfilter -e '@' >/dev/null 2>&1 || { printf '{}'; return 0; }
+	one_line="$(printf '%s' "$raw" | tr '\r\n' '  ' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+	case "$one_line" in
+		'{'*'}') printf '%s' "$one_line" ;;
+		*) printf '{}' ;;
+	esac
+}
+
+speedify_is_real_external_mount() {
+	local mp="$1" root_dev overlay_dev mp_line mp_dev mp_fstype mp_opts
+	[ -n "$mp" ] && [ -d "$mp" ] || return 1
+	case "$mp" in
+		/|/overlay|/opt|/tmp|/rom|/proc|/sys|/dev|*/..*|../*) return 1 ;;
+	esac
+	[ -r /proc/mounts ] || return 1
+	mp_line="$(awk -v target="$mp" '$2 == target { line = $0 } END { if (line != "") print line }' /proc/mounts 2>/dev/null)"
+	[ -n "$mp_line" ] || return 1
+	mp_dev="$(printf '%s' "$mp_line" | awk '{print $1}')"
+	mp_fstype="$(printf '%s' "$mp_line" | awk '{print $3}')"
+	mp_opts="$(printf '%s' "$mp_line" | awk '{print $4}')"
+	case "$mp_fstype" in
+		tmpfs|overlay|squashfs|jffs2|ubifs|ramfs|proc|sysfs|devtmpfs|cgroup*|debugfs|tracefs|romfs) return 1 ;;
+	esac
+	case ",$mp_opts," in
+		*,ro,*) return 1 ;;
+	esac
+	root_dev="$(awk '$2 == "/" { dev = $1 } END { print dev }' /proc/mounts 2>/dev/null)"
+	overlay_dev="$(awk '$2 == "/overlay" { dev = $1 } END { print dev }' /proc/mounts 2>/dev/null)"
+	[ -n "$mp_dev" ] || return 1
+	[ "$mp_dev" != "$root_dev" ] || return 1
+	[ -z "$overlay_dev" ] || [ "$mp_dev" != "$overlay_dev" ] || return 1
+	return 0
+}
+
+speedify_external_runtime_exists() {
+	local ext_target
+	ext_target="$(uci -q get equipe_dashboard.speedify.external_target 2>/dev/null || true)"
+	case "$ext_target" in
+		''|/|/etc|/usr|/lib|/lib64|/var|/tmp|/overlay|/rom|/opt|*/..*|../*) return 1 ;;
+		/*) ;;
+		*) return 1 ;;
+	esac
+	[ -x "$ext_target/ark-router/speedify-root/usr/share/speedify/speedify_cli" ] && \
+		[ -x "$ext_target/ark-router/speedify-root/usr/share/speedify/speedify" ]
+}
+
+speedify_pid_is_speedify() {
+	local pid="$1"
+	case "$pid" in ''|0|*[!0-9]*) return 1 ;; esac
+	[ "$pid" != "$$" ] || return 1
+	[ -r "/proc/$pid/cmdline" ] || return 1
+	tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qi 'speedify'
+}
+
+speedify_power_status_write() {
+	local st="$1" msg="${2:-}" ts tmp_st dest
+	dest="${ARK_ROOT:-}/tmp/ark-speedify-power.status"
+	mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
+	ts="$(date +%s 2>/dev/null || echo 0)"
+	case "$ts" in ''|*[!0-9]*) ts=0 ;; esac
+	tmp_st="$(umask 077; mktemp "${dest}.tmp.XXXXXX" 2>/dev/null || printf '%s.tmp.%s' "$dest" "$$")"
+	printf '{"state":"%s","message":"%s","ts":%s}\n' "$(json_escape "$st")" "$(json_escape "$msg")" "$ts" >"$tmp_st" 2>/dev/null || { rm -f "$tmp_st" 2>/dev/null || true; return 1; }
+	mv -f "$tmp_st" "$dest" 2>/dev/null || { rm -f "$tmp_st" 2>/dev/null || true; return 1; }
+}
+
+speedify_power_status_json() {
+	local dest pid_file raw st bg_pid
+	dest="${ARK_ROOT:-}/tmp/ark-speedify-power.status"
+	pid_file="${ARK_ROOT:-}/tmp/ark-speedify-power.pid"
+	if [ ! -f "$dest" ]; then
+		printf '{"state":"idle","message":"","ts":0}\n'
+		return 0
+	fi
+	raw="$(cat "$dest" 2>/dev/null || true)"
+	raw="$(speedify_sanitize_json_object "$raw")"
+	st="$(printf '%s' "$raw" | jsonfilter -e '@.state' 2>/dev/null || true)"
+	if [ "$st" = "starting" ]; then
+		bg_pid="$(cat "$pid_file" 2>/dev/null || true)"
+		case "$bg_pid" in
+			''|0|*[!0-9]*)
+				speedify_power_status_write "error" "Processo de ativacao do Speedify encerrou inesperadamente."
+				raw="$(cat "$dest" 2>/dev/null || printf '{"state":"error","message":"Processo encerrado","ts":0}')"
+				;;
+			*)
+				if ! kill -0 "$bg_pid" 2>/dev/null; then
+					rm -f "$pid_file" 2>/dev/null || true
+					# Re-read status in case worker finished just before check
+					raw="$(speedify_sanitize_json_object "$(cat "$dest" 2>/dev/null || true)")"
+					st="$(printf '%s' "$raw" | jsonfilter -e '@.state' 2>/dev/null || true)"
+					if [ "$st" = "starting" ]; then
+						speedify_power_status_write "error" "Processo de ativacao do Speedify encerrou sem concluir."
+						raw="$(cat "$dest" 2>/dev/null || printf '{"state":"error","message":"Processo encerrado","ts":0}')"
+					fi
+				fi
+				;;
+		esac
+	fi
+	printf '%s\n' "$(speedify_sanitize_json_object "$raw")"
+}
+
+speedify_restore_saved_config() {
+	local f
+	[ -d /etc/ark-router/speedify ] || return 0
+	if [ -f /etc/ark-router/speedify/speedify.tar.gz ] && [ ! -d /etc/speedify ]; then
+		mkdir -p /etc 2>/dev/null || true
+		tar -xzf /etc/ark-router/speedify/speedify.tar.gz -C /etc 2>/dev/null || true
+	fi
+	if [ -f /etc/ark-router/speedify/settings.tar.gz ] && [ -d /usr/share/speedify ] && [ ! -d /usr/share/speedify/settings ]; then
+		tar -xzf /etc/ark-router/speedify/settings.tar.gz -C /usr/share/speedify 2>/dev/null || true
+	fi
+	if [ -d /usr/share/speedify ]; then
+		for f in /etc/ark-router/speedify/*.conf; do
+			[ -f "$f" ] || continue
+			[ -e "/usr/share/speedify/$(basename "$f")" ] || cp "$f" "/usr/share/speedify/$(basename "$f")" 2>/dev/null || true
+		done
+	fi
+	return 0
+}
+
 speedify_detected_install_mode() {
 	local saved_m
 	if [ -x /tmp/ark-speedify-root/usr/share/speedify/speedify ]; then
 		printf 'ram'
-	elif [ -n "$(uci -q get equipe_dashboard.speedify.external_target)" ] && [ -x "$(uci -q get equipe_dashboard.speedify.external_target)/ark-router/speedify-root/usr/share/speedify/speedify" ]; then
+	elif speedify_external_runtime_exists; then
 		printf 'external'
 	elif [ -x /usr/share/speedify/speedify ] || [ -x /usr/bin/speedify ] || installed speedify; then
 		printf 'internal'
@@ -70,35 +231,53 @@ speedify_extract_package() {
 }
 
 install_speedify_official() {
-	local overlay_avail need_internal tmp inst_ok ipk_file ipk_tmp
+	local overlay_avail need_internal tmp inst_ok ipk_file ipk_tmp pkg_url pkg_tmp
 	speedify_supported || { echo 'Arquitetura nao suportada pelo Speedify. Requer aarch64 ou x86_64.' >&2; return 3; }
-	command -v wget >/dev/null 2>&1 || { echo 'wget nao encontrado' >&2; return 3; }
-	overlay_avail="$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4}')"; [ -n "$overlay_avail" ] || overlay_avail=0
-	need_internal="$(uci -q get equipe_dashboard.speedify.min_internal_kb || printf '%s' "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")"
+	speedify_has_http_client || { echo 'Nenhum cliente HTTP (curl/wget/uclient-fetch) encontrado' >&2; return 3; }
+	overlay_avail="$(speedify_df_col /overlay 4)"
+	need_internal="$(speedify_sanitize_uint "$(uci -q get equipe_dashboard.speedify.min_internal_kb 2>/dev/null || printf '%s' "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")" "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")"
 	[ "$overlay_avail" -ge "$need_internal" ] || { echo "Espaco interno insuficiente para Speedify. Livre: ${overlay_avail} KB; recomendado: ${need_internal} KB. Use armazenamento externo/extroot ou modo RAM experimental." >&2; return 3; }
-	tmp="${TMPDIR:-/tmp}/ark-router-speedify-install.sh"
+	tmp="$(umask 077; mktemp "${TMPDIR:-/tmp}/ark-router-speedify-install.XXXXXX" 2>/dev/null || printf '%s/ark-router-speedify-install.%s.sh' "${TMPDIR:-/tmp}" "$$")"
 	rm -f "$tmp"
 	inst_ok=0
 	if ark_http_download_strict "https://get.speedify.com" "$tmp" 35 && [ -s "$tmp" ]; then
-		sh "$tmp" --no-ui && inst_ok=1
+		if ! head -n 1 "$tmp" 2>/dev/null | grep -Eqi '<!doctype|<html'; then
+			sh "$tmp" --no-ui && inst_ok=1
+		fi
 	fi
+	rm -f "$tmp" 2>/dev/null || true
 	if [ "$inst_ok" -ne 1 ]; then
 		echo 'Instalador get.speedify.com falhou. Tentando pacote oficial direto...' >&2
-		ipk_file="$(speedify_ipk_name 2>/dev/null || true)"
-		if [ -n "$ipk_file" ] && command -v opkg >/dev/null 2>&1; then
-			ipk_tmp="/tmp/$ipk_file"
-			rm -f "$ipk_tmp"
-			if ark_http_download_strict "https://downloads.speedify.com/$ipk_file" "$ipk_tmp" 45 && [ -s "$ipk_tmp" ]; then
-				opkg install "$ipk_tmp" && inst_ok=1
+		if command -v apk >/dev/null 2>&1; then
+			pkg_url="$(speedify_package_url 2>/dev/null || true)"
+			if [ -n "$pkg_url" ]; then
+				pkg_tmp="$(umask 077; mktemp "${TMPDIR:-/tmp}/ark-speedify-direct.XXXXXX" 2>/dev/null || printf '%s/ark-speedify-direct.%s.apk' "${TMPDIR:-/tmp}" "$$")"
+				rm -f "$pkg_tmp"
+				if ark_http_download_strict "$pkg_url" "$pkg_tmp" 45 && [ -s "$pkg_tmp" ]; then
+					apk add --allow-untrusted "$pkg_tmp" && inst_ok=1
+				fi
+				rm -f "$pkg_tmp" 2>/dev/null || true
+			fi
+		elif command -v opkg >/dev/null 2>&1; then
+			ipk_file="$(speedify_ipk_name 2>/dev/null || true)"
+			if [ -n "$ipk_file" ]; then
+				ipk_tmp="/tmp/$ipk_file"
 				rm -f "$ipk_tmp"
+				if ark_http_download_strict "https://downloads.speedify.com/$ipk_file" "$ipk_tmp" 45 && [ -s "$ipk_tmp" ]; then
+					opkg install "$ipk_tmp" && inst_ok=1
+				fi
+				rm -f "$ipk_tmp" 2>/dev/null || true
 			fi
 		fi
 	fi
 	[ "$inst_ok" -eq 1 ] || { echo 'Falha ao instalar Speedify oficial.' >&2; return 1; }
+	speedify_restore_saved_config || true
+	ark_clear_feature_user_disabled speedify || true
 	uci -q set equipe_dashboard.speedify=feature
 	uci -q set equipe_dashboard.speedify.install_mode='internal'
 	uci -q set equipe_dashboard.speedify.prepared='1'
 	uci commit equipe_dashboard
+	speedify_invalidate_cache
 	rm -f /tmp/luci-indexcache
 	rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
 	(
@@ -110,22 +289,37 @@ install_speedify_official() {
 }
 
 speedify_save_config() {
-	local src name
+	local src name saved_any=0
 	( umask 077; mkdir -p /etc/ark-router/speedify; chmod 700 /etc/ark-router/speedify 2>/dev/null || true )
 	for src in /etc/speedify /usr/share/speedify/settings /usr/share/speedify/*.conf; do
 		[ -e "$src" ] || continue
 		name="$(basename "$src")"
 		if [ -d "$src" ]; then
-			( umask 077; tar -czf "/etc/ark-router/speedify/$name.tar.gz" -C "$(dirname "$src")" "$name" 2>/dev/null || true )
-			chmod 600 "/etc/ark-router/speedify/$name.tar.gz" 2>/dev/null || true
+			if ( umask 077; tar -czf "/etc/ark-router/speedify/$name.tar.gz" -C "$(dirname "$src")" "$name" 2>/dev/null ); then
+				chmod 600 "/etc/ark-router/speedify/$name.tar.gz" 2>/dev/null || true
+				saved_any=1
+			fi
 		else
-			( umask 077; cp "$src" "/etc/ark-router/speedify/$name" 2>/dev/null || true )
-			chmod 600 "/etc/ark-router/speedify/$name" 2>/dev/null || true
+			if ( umask 077; cp "$src" "/etc/ark-router/speedify/$name" 2>/dev/null ); then
+				chmod 600 "/etc/ark-router/speedify/$name" 2>/dev/null || true
+				saved_any=1
+			fi
 		fi
 	done
+	# Modos RAM e Externo ja gravam runtime/chaves diretamente em /etc/ark-router/speedify/{runtime,keys}
+	if [ -d /etc/ark-router/speedify/runtime ] && [ -n "$(find /etc/ark-router/speedify/runtime -maxdepth 2 -type f 2>/dev/null | head -n 1)" ]; then
+		saved_any=1
+	elif [ -d /etc/ark-router/speedify/keys ] && [ -n "$(find /etc/ark-router/speedify/keys -maxdepth 2 -type f 2>/dev/null | head -n 1)" ]; then
+		saved_any=1
+	fi
+	if [ "$saved_any" -ne 1 ]; then
+		echo 'Nenhuma configuracao local do Speedify encontrada para salvar.' >&2
+		return 3
+	fi
 	uci -q set equipe_dashboard.speedify=feature
 	uci -q set equipe_dashboard.speedify.saved_config=1
 	uci commit equipe_dashboard
+	speedify_invalidate_cache
 	echo saved
 }
 
@@ -203,7 +397,7 @@ speedify_fetch_package() {
 		echo "Usando pacote Speedify em cache: $pkg" >&2
 		return 0
 	fi
-	command -v wget >/dev/null 2>&1 || { echo 'wget nao encontrado' >&2; return 3; }
+	speedify_has_http_client || { echo 'Nenhum cliente HTTP (curl/wget/uclient-fetch) encontrado' >&2; return 3; }
 	tmp="$pkg.download.$$"
 	rm -f "$tmp"
 	ark_http_download_strict "$url" "$tmp" 60 || { rm -f "$tmp"; echo 'Falha ao baixar pacote Speedify com TLS valido. Se o roteador estiver sem Internet ou CA, envie o pacote para /tmp/ark-speedify-cache/speedify.apk e tente novamente.' >&2; return 1; }
@@ -290,7 +484,7 @@ speedify_start_extracted() {
 	esac
 	speedify_write_cli_wrapper "$wrapper" "$r"
 	speedify_prepare_runtime_network || return 1
-	pkill -f '/speedify -d /etc/ark-router/speedify/runtime' 2>/dev/null || true
+	pkill -f '/[s]peedify -d /etc/ark-router/speedify/runtime' 2>/dev/null || true
 	pkill -f "$r/speedify" 2>/dev/null || true
 	"$ld" --library-path "$lib_path" "$r/speedify" -d /etc/ark-router/speedify/runtime -r "$r" -g /tmp/speedify-logs -k /etc/ark-router/speedify/keys >/tmp/ark-speedify-daemon.log 2>&1 &
 	echo $! >/tmp/ark-speedify.pid
@@ -308,11 +502,22 @@ speedify_start_extracted() {
 speedify_install_external() {
 	local target avail need_internal root pkg
 	speedify_supported || { echo 'Arquitetura nao suportada pelo Speedify.' >&2; return 3; }
-	command -v wget >/dev/null 2>&1 || { echo 'wget nao encontrado' >&2; return 3; }
-	target="${ARK_SPEEDIFY_EXTERNAL_TARGET:-$(speedify_external_target)}"
-	[ -n "$target" ] && [ -d "$target" ] || { echo "Armazenamento externo nao encontrado. Monte um pendrive em /mnt/sda1, /mnt/usb ou configure ARK_SPEEDIFY_EXTERNAL_TARGET." >&2; return 3; }
-	avail="$(df -k "$target" 2>/dev/null | awk 'NR==2{print $4}')"; [ -n "$avail" ] || avail=0
-	need_internal="$(uci -q get equipe_dashboard.speedify.min_internal_kb || printf '%s' "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")"
+	speedify_has_http_client || { echo 'Nenhum cliente HTTP (curl/wget/uclient-fetch) encontrado' >&2; return 3; }
+	if [ -n "${ARK_SPEEDIFY_EXTERNAL_TARGET:-}" ]; then
+		target="$ARK_SPEEDIFY_EXTERNAL_TARGET"
+		case "$target" in
+			/|/overlay|/opt|/tmp|/rom|/proc|/sys|/dev|*/..*|../*)
+				echo "Destino externo invalido: $target" >&2
+				return 3
+				;;
+		esac
+		[ -d "$target" ] || { echo "Armazenamento externo nao encontrado em $target." >&2; return 3; }
+	else
+		target="$(speedify_external_target || true)"
+		[ -n "$target" ] && [ -d "$target" ] || { echo "Armazenamento externo nao encontrado. Monte um pendrive USB real em /mnt/sda1, /mnt/usb ou configure ARK_SPEEDIFY_EXTERNAL_TARGET." >&2; return 3; }
+	fi
+	avail="$(speedify_df_col "$target" 4)"
+	need_internal="$(speedify_sanitize_uint "$(uci -q get equipe_dashboard.speedify.min_internal_kb 2>/dev/null || printf '%s' "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")" "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")"
 	[ "$avail" -ge "$need_internal" ] || { echo "Espaco externo insuficiente em $target." >&2; return 3; }
 	root="$target/ark-router/speedify-root"
 	if command -v apk >/dev/null 2>&1; then
@@ -324,11 +529,17 @@ speedify_install_external() {
 	speedify_fetch_package "$pkg" || return $?
 	rm -rf "$root"
 	mkdir -p "$root"
-	speedify_extract_package "$pkg" "$root" || return 1
+	if ! speedify_extract_package "$pkg" "$root"; then
+		rm -rf "$pkg" /tmp/ark-speedify-extract.log "$root" 2>/dev/null || true
+		return 1
+	fi
+	rm -rf /tmp/ark-speedify-cache "$pkg" /tmp/ark-speedify-extract.log 2>/dev/null || true
 	speedify_start_extracted "$root" /etc/ark-router/speedify-cli || return 1
+	ark_clear_feature_user_disabled speedify || true
 	uci -q set equipe_dashboard.speedify.install_mode='external'
 	uci -q set equipe_dashboard.speedify.external_target="$target"
 	uci commit equipe_dashboard
+	speedify_invalidate_cache
 	echo "Speedify instalado no armazenamento externo em $root."
 	return 0
 }
@@ -345,9 +556,9 @@ speedify_start_external_saved() {
 speedify_install_ram() {
 	local tmp_avail need_ram pkg root
 	speedify_supported || { echo 'Arquitetura nao suportada pelo Speedify.' >&2; return 3; }
-	command -v wget >/dev/null 2>&1 || { echo 'wget nao encontrado' >&2; return 3; }
-	tmp_avail="$(df -k /tmp 2>/dev/null | awk 'NR==2{print $4}')"; [ -n "$tmp_avail" ] || tmp_avail=0
-	need_ram="${ARK_SPEEDIFY_RAM_MIN_KB:-80000}"
+	speedify_has_http_client || { echo 'Nenhum cliente HTTP (curl/wget/uclient-fetch) encontrado' >&2; return 3; }
+	tmp_avail="$(speedify_df_col /tmp 4)"
+	need_ram="$(speedify_sanitize_uint "${ARK_SPEEDIFY_RAM_MIN_KB:-80000}" 80000)"
 	[ "$tmp_avail" -ge "$need_ram" ] || { echo "RAM /tmp insuficiente para Speedify temporario." >&2; return 3; }
 	if command -v apk >/dev/null 2>&1; then
 		pkg="/tmp/ark-speedify-cache/speedify.apk"
@@ -359,12 +570,17 @@ speedify_install_ram() {
 	speedify_fetch_package "$pkg" || return $?
 	rm -rf "$root"
 	mkdir -p "$root"
-	speedify_extract_package "$pkg" "$root" || return 1
+	if ! speedify_extract_package "$pkg" "$root"; then
+		rm -rf "$pkg" /tmp/ark-speedify-extract.log "$root" 2>/dev/null || true
+		return 1
+	fi
 	rm -rf /tmp/ark-speedify-cache "$pkg" /tmp/ark-speedify-extract.log 2>/dev/null || true
 	rm -rf "$root/usr/share/doc" "$root/usr/share/man" "$root/usr/share/locale" 2>/dev/null || true
 	speedify_start_extracted "$root" /tmp/ark-speedify-cli || return 1
+	ark_clear_feature_user_disabled speedify || true
 	uci -q set equipe_dashboard.speedify.install_mode='ram'
 	uci commit equipe_dashboard
+	speedify_invalidate_cache
 	echo 'Speedify iniciado em RAM. A config fica salva; com auto recuperacao ligada ele sera recarregado apos reiniciar se houver internet e RAM suficiente.'
 	return 0
 }
@@ -372,10 +588,10 @@ speedify_install_ram() {
 speedify_install_auto_safe() {
 	local overlay_avail tmp_avail need_internal need_ram external_path
 	speedify_supported || { echo 'Arquitetura nao suportada pelo Speedify. Requer aarch64 ou x86_64.' >&2; return 3; }
-	overlay_avail="$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4}')"; [ -n "$overlay_avail" ] || overlay_avail=0
-	tmp_avail="$(df -k /tmp 2>/dev/null | awk 'NR==2{print $4}')"; [ -n "$tmp_avail" ] || tmp_avail=0
-	need_internal="$(uci -q get equipe_dashboard.speedify.min_internal_kb || printf '%s' "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")"
-	need_ram="${ARK_SPEEDIFY_RAM_MIN_KB:-80000}"
+	overlay_avail="$(speedify_df_col /overlay 4)"
+	tmp_avail="$(speedify_df_col /tmp 4)"
+	need_internal="$(speedify_sanitize_uint "$(uci -q get equipe_dashboard.speedify.min_internal_kb 2>/dev/null || printf '%s' "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")" "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")"
+	need_ram="$(speedify_sanitize_uint "${ARK_SPEEDIFY_RAM_MIN_KB:-80000}" 80000)"
 	external_path="$(speedify_external_target || true)"
 	if [ "$overlay_avail" -ge "$need_internal" ]; then
 		echo "Modo automatico Speedify: usando instalacao interna; livre ${overlay_avail} KB."
@@ -657,15 +873,25 @@ speedify_status_json() {
 }
 
 speedify_cli_action() {
-	local cli rc
-	cli="$(speedify_cli_path)"
-	[ -n "$cli" ] || { echo 'Speedify CLI nao encontrado. Instale e faca login no Speedify primeiro.' >&2; return 3; }
+	local cli target_mode
+	cli="$(speedify_cli_path 2>/dev/null || true)"
+	case "$1" in
+		mode-speed|mode-streaming|mode-redundant)
+			target_mode="${1#mode-}"
+			uci -q set equipe_dashboard.speedify=feature
+			uci -q set "equipe_dashboard.speedify.bonding_mode=$target_mode"
+			uci commit equipe_dashboard
+			speedify_invalidate_cache
+			if speedify_runtime_running && [ -n "$cli" ] && [ -x "$cli" ]; then
+				"$cli" mode "$target_mode" || return $?
+			fi
+			return 0
+			;;
+	esac
+	[ -n "$cli" ] && [ -x "$cli" ] || { echo 'Speedify CLI nao encontrado. Instale e faca login no Speedify primeiro.' >&2; return 3; }
 	case "$1" in
 		connect) speedify_safe_connect "$cli" ;;
 		disconnect) speedify_safe_disconnect "$cli" ;;
-		mode-speed) "$cli" mode speed; rc=$?; [ "$rc" -eq 0 ] && { uci -q set equipe_dashboard.speedify=feature; uci -q set equipe_dashboard.speedify.bonding_mode='speed'; uci commit equipe_dashboard; }; return "$rc" ;;
-		mode-streaming) "$cli" mode streaming; rc=$?; [ "$rc" -eq 0 ] && { uci -q set equipe_dashboard.speedify=feature; uci -q set equipe_dashboard.speedify.bonding_mode='streaming'; uci commit equipe_dashboard; }; return "$rc" ;;
-		mode-redundant) "$cli" mode redundant; rc=$?; [ "$rc" -eq 0 ] && { uci -q set equipe_dashboard.speedify=feature; uci -q set equipe_dashboard.speedify.bonding_mode='redundant'; uci commit equipe_dashboard; }; return "$rc" ;;
 		router-role) "$cli" devicerole router ;;
 		*) echo 'Acao Speedify invalida' >&2; return 2 ;;
 	esac
@@ -754,7 +980,15 @@ speedify_safe_connect() {
 	speedify_configure_downstream_subnets "$cli"
 	"$cli" route default on >/dev/null 2>&1 || true
 	"$cli" mode "$(uci -q get equipe_dashboard.speedify.bonding_mode || printf speed)" >/dev/null 2>&1 || true
-	"$cli" connect >/tmp/ark-speedify-connect.log 2>&1 || { rc=$?; speedify_restore_mwan3; return "$rc"; }
+	"$cli" connect >/tmp/ark-speedify-connect.log 2>&1 || {
+		rc=$?
+		speedify_restore_mwan3
+		uci -q set equipe_dashboard.speedify=feature
+		uci -q set equipe_dashboard.speedify.desired_state='disconnected'
+		uci -q commit equipe_dashboard
+		speedify_invalidate_cache
+		return "$rc"
+	}
 	if ! speedify_wait_tunnel || ! speedify_wait_route; then
 		echo 'Speedify conectado sem rota de Internet verificavel; revertendo para WAN normal.' >&2
 		speedify_safe_disconnect "$cli"
@@ -763,6 +997,7 @@ speedify_safe_connect() {
 	uci -q set equipe_dashboard.speedify=feature
 	uci -q set equipe_dashboard.speedify.desired_state='connected'
 	uci -q commit equipe_dashboard
+	speedify_invalidate_cache
 	speedify_watchdog >/tmp/ark-speedify-watchdog.log 2>&1 &
 	return 0
 }
@@ -805,6 +1040,7 @@ speedify_safe_disconnect() {
 	uci -q set equipe_dashboard.speedify=feature
 	uci -q set equipe_dashboard.speedify.desired_state='disconnected'
 	uci -q commit equipe_dashboard
+	speedify_invalidate_cache
 	return 0
 }
 
@@ -833,12 +1069,26 @@ speedify_stop_runtime() {
 		fi
 		rm -f /etc/rc.d/S*speedify /etc/rc.d/K*speedify /etc/rc.d/S*sfy-ws-auth /etc/rc.d/K*sfy-ws-auth 2>/dev/null || true
 		pid="$(cat /tmp/ark-speedify.pid 2>/dev/null || true)"
-		[ -n "$pid" ] && [ "$pid" != "$$" ] && kill -9 "$pid" >/dev/null 2>&1 || true
-		pkill -9 -x speedify >/dev/null 2>&1 || true
-		pkill -9 -x sfy-ws-auth >/dev/null 2>&1 || true
-		killall -9 speedify sfy-ws-auth >/dev/null 2>&1 || true
+		if speedify_pid_is_speedify "$pid"; then
+			kill "$pid" >/dev/null 2>&1 || true
+		fi
+		# Encerra tambem daemon iniciado via loader glibc (comm=ld-linux-*) em modos RAM/Externo
+		pkill -f '/[s]peedify -d /etc/ark-router/speedify/runtime' >/dev/null 2>&1 || true
+		pkill -x speedify >/dev/null 2>&1 || true
+		pkill -x sfy-ws-auth >/dev/null 2>&1 || true
+		if speedify_pid_is_speedify "$pid" || speedify_runtime_running; then
+			sleep 1
+			if speedify_pid_is_speedify "$pid"; then
+				kill -9 "$pid" >/dev/null 2>&1 || true
+			fi
+			pkill -9 -f '/[s]peedify -d /etc/ark-router/speedify/runtime' >/dev/null 2>&1 || true
+			pkill -9 -x speedify >/dev/null 2>&1 || true
+			pkill -9 -x sfy-ws-auth >/dev/null 2>&1 || true
+			killall -9 speedify sfy-ws-auth >/dev/null 2>&1 || true
+		fi
 		rm -f /tmp/ark-speedify.pid
 	fi
+	speedify_invalidate_cache
 	return 0
 }
 
@@ -864,13 +1114,26 @@ speedify_mask_email() {
 }
 
 speedify_pairing_json() {
-	local cli out code url
+	local cli out code url err_log
 	cli="$(speedify_cli_path)"
 	[ -n "$cli" ] || { echo 'Speedify CLI nao encontrado. Inicie o Speedify primeiro.' >&2; return 3; }
-	out="$("$cli" activationcode 2>/tmp/ark-speedify-activation.log)" || { cat /tmp/ark-speedify-activation.log >&2; return 1; }
+	err_log="$(umask 077; mktemp "${ARK_ROOT:-}/tmp/ark-speedify-activation.XXXXXX" 2>/dev/null || printf '%s' "${ARK_ROOT:-}/tmp/ark-speedify-activation.$$")"
+	if ! out="$("$cli" activationcode 2>"$err_log")"; then
+		cat "$err_log" >&2
+		rm -f "$err_log" 2>/dev/null || true
+		return 1
+	fi
+	rm -f "$err_log" 2>/dev/null || true
 	code="$(printf '%s' "$out" | jsonfilter -e '@.activationCode' 2>/dev/null || true)"
 	url="$(printf '%s' "$out" | jsonfilter -e '@.activationUrl' 2>/dev/null || true)"
 	[ -n "$url" ] || { echo 'Speedify nao retornou URL de ativacao.' >&2; return 1; }
+	case "$url" in
+		https://*) ;;
+		*) echo 'Speedify retornou URL de ativacao invalida (esperado https://).' >&2; return 1 ;;
+	esac
+	case "$url" in
+		*[[:space:]]*|*[[:cntrl:]]*) echo 'Speedify retornou URL de ativacao malformada.' >&2; return 1 ;;
+	esac
 	printf '{"activationCode":"%s","activationUrl":"%s"}\n' "$(json_escape "$code")" "$(json_escape "$url")"
 }
 
@@ -941,70 +1204,144 @@ speedify_recover_runtime() {
 }
 
 speedify_power_set() {
-	local cli user_out bytes_avail user_email
+	local cli user_out bytes_avail user_email value power_pid_file err_detail
 	if ark_is_satellite_or_ap; then
 		echo "O Speedify atua no agrupamento de links de operadora e deve ser executado exclusivamente no Roteador Mestre." >&2
 		return 2
 	fi
 	case "$1" in 1|on|true|enabled) value=1 ;; 0|off|false|disabled) value=0 ;; *) echo 'Valor invalido para Speedify' >&2; return 2 ;; esac
+	power_pid_file="${ARK_ROOT:-}/tmp/ark-speedify-power.pid"
 	if [ "$value" = 1 ]; then
 		ark_clear_feature_user_disabled speedify || true
 		uci -q set equipe_dashboard.speedify=feature
-		uci -q set equipe_dashboard.speedify.desired_state='connected'
+		uci -q set equipe_dashboard.speedify.desired_state='connecting'
 		uci commit equipe_dashboard
+		speedify_invalidate_cache
+		speedify_power_status_write "starting" "Iniciando runtime e validando tunel Speedify..."
 		(
+			_ark_has_mut_lock=0
+			export ARK_MUTATION_LOCK_HELD=0
+			export ARK_MUTATION_LOCK_PID=""
+			if ! ark_acquire_mutation_lock "speedify-power-on"; then
+				uci -q set equipe_dashboard.speedify=feature
+				uci -q set equipe_dashboard.speedify.desired_state='disconnected'
+				uci commit equipe_dashboard
+				speedify_power_status_write "error" "Outra alteracao ainda esta sendo aplicada no roteador. Tente novamente."
+				rm -f "$power_pid_file" 2>/dev/null || true
+				speedify_invalidate_cache
+				exit 1
+			fi
+			_ark_has_mut_lock=1
+			trap 'ark_release_mutation_lock; rm -f "$power_pid_file" 2>/dev/null || true' EXIT
+			trap 'ark_release_mutation_lock; rm -f "$power_pid_file" 2>/dev/null || true; exit 130' INT TERM HUP
 			if speedify_recover_runtime; then
-				cli="$(speedify_cli_path)"
-				user_out="$("$cli" show user 2>/dev/null || true)"
+				cli="$(speedify_cli_path 2>/dev/null || true)"
+				user_out=""
+				[ -n "$cli" ] && [ -x "$cli" ] && user_out="$("$cli" show user 2>/dev/null || true)"
 				bytes_avail="$(printf '%s' "$user_out" | jsonfilter -e '@.bytesAvailable' 2>/dev/null || true)"
 				user_email="$(printf '%s' "$user_out" | jsonfilter -e '@.email' 2>/dev/null || true)"
 				if [ -n "$user_email" ] || [ "$bytes_avail" = "-1" ]; then
 					if speedify_cli_action connect; then
+						speedify_power_status_write "connected" "Tunel Speedify conectado e validado."
 						echo connected
 					else
-						echo 'speedify-connect-pending' >&2
+						uci -q set equipe_dashboard.speedify=feature
+						uci -q set equipe_dashboard.speedify.desired_state='disconnected'
+						uci commit equipe_dashboard
+						err_detail="$(tail -n 3 /tmp/ark-speedify-connect.log 2>/dev/null | tr '\r\n' ' ' | sed 's/[[:space:]]\+/ /g; s/^ //; s/ $//' || true)"
+						[ -n "$err_detail" ] || err_detail="Falha ao conectar o tunel Speedify; WAN normal restaurada."
+						speedify_power_status_write "error" "$err_detail"
+						echo 'speedify-connect-failed' >&2
 					fi
 				else
+					uci -q set equipe_dashboard.speedify=feature
+					uci -q set equipe_dashboard.speedify.desired_state='disconnected'
+					uci commit equipe_dashboard
+					speedify_power_status_write "awaiting_login" "Daemon Speedify iniciado, mas aguardando pareamento/login na conta Speedify."
 					echo 'speedify-standby-awaiting-login' >&2
 				fi
 			else
+				uci -q set equipe_dashboard.speedify=feature
 				uci -q set equipe_dashboard.speedify.desired_state='disconnected'
 				uci commit equipe_dashboard
+				err_detail="$(cat "${ARK_ROOT:-}/tmp/ark-speedify-autostart.status" 2>/dev/null || true)"
+				speedify_power_status_write "error" "Falha ao iniciar o runtime do Speedify (${err_detail:-erro})."
 				echo 'speedify-runtime-failed' >&2
 			fi
-		) >/tmp/ark-speedify-power-on.log 2>&1 &
+			speedify_invalidate_cache
+		) >"${ARK_ROOT:-}/tmp/ark-speedify-power-on.log" 2>&1 &
+		echo $! > "$power_pid_file"
 		echo starting
 		return 0
 	else
 		uci -q set equipe_dashboard.speedify=feature
 		uci -q set equipe_dashboard.speedify.desired_state='disconnected'
 		uci commit equipe_dashboard
-		speedify_stop_runtime "$(speedify_cli_path)"
+		speedify_stop_runtime "$(speedify_cli_path 2>/dev/null || true)"
+		rm -f "$power_pid_file" 2>/dev/null || true
+		speedify_power_status_write "stopped" "Speedify desligado e rotas restauradas."
+		speedify_invalidate_cache
 		echo stopped
 		return 0
 	fi
 }
 
 speedify_autostart_run() {
+	local cli user_out bytes_avail user_email
 	[ "$(uci -q get equipe_dashboard.speedify.autostart || printf 0)" = 1 ] || { echo disabled >/tmp/ark-speedify-autostart.status; return 0; }
 	[ "$(uci -q get equipe_dashboard.speedify.desired_state || true)" = connected ] || { echo inactive >/tmp/ark-speedify-autostart.status; return 0; }
 	speedify_recover_runtime || return $?
-	speedify_cli_action connect >/tmp/ark-speedify-autoconnect.log 2>&1 || true
+	cli="$(speedify_cli_path 2>/dev/null || true)"
+	user_out=""
+	[ -n "$cli" ] && [ -x "$cli" ] && user_out="$("$cli" show user 2>/dev/null || true)"
+	bytes_avail="$(printf '%s' "$user_out" | jsonfilter -e '@.bytesAvailable' 2>/dev/null || true)"
+	user_email="$(printf '%s' "$user_out" | jsonfilter -e '@.email' 2>/dev/null || true)"
+	if [ -z "$user_email" ] && [ "$bytes_avail" != "-1" ]; then
+		uci -q set equipe_dashboard.speedify=feature
+		uci -q set equipe_dashboard.speedify.desired_state='disconnected'
+		uci commit equipe_dashboard
+		echo awaiting-login >/tmp/ark-speedify-autostart.status
+		speedify_invalidate_cache
+		return 0
+	fi
+	if speedify_cli_action connect >/tmp/ark-speedify-autoconnect.log 2>&1; then
+		echo connected >/tmp/ark-speedify-autostart.status
+	else
+		uci -q set equipe_dashboard.speedify=feature
+		uci -q set equipe_dashboard.speedify.desired_state='disconnected'
+		uci commit equipe_dashboard
+		echo connect-failed >/tmp/ark-speedify-autostart.status
+	fi
+	speedify_invalidate_cache
 	return 0
 }
 
 speedify_cli_path() {
 	local p
-	if [ -x /usr/share/speedify/speedify_cli ]; then printf /usr/share/speedify/speedify_cli; return 0; fi
-	if [ -x /etc/ark-router/speedify-cli ]; then printf /etc/ark-router/speedify-cli; return 0; fi
-	if [ -x /tmp/ark-speedify-cli ]; then printf /tmp/ark-speedify-cli; return 0; fi
-	p="$(which speedify_cli 2>/dev/null || which speedify 2>/dev/null || true)"
-	if [ -n "$p" ] && [ -x "$p" ]; then printf '%s' "$p"; return 0; fi
+	if [ -x /usr/share/speedify/speedify_cli ]; then
+		printf /usr/share/speedify/speedify_cli
+		return 0
+	fi
+	if [ -x /etc/ark-router/speedify-cli ] && speedify_external_runtime_exists; then
+		printf /etc/ark-router/speedify-cli
+		return 0
+	fi
+	if [ -x /tmp/ark-speedify-cli ] && [ -x /tmp/ark-speedify-root/usr/share/speedify/speedify_cli ]; then
+		printf /tmp/ark-speedify-cli
+		return 0
+	fi
+	p="$(command -v speedify_cli 2>/dev/null || true)"
+	if [ -n "$p" ] && [ -x "$p" ]; then
+		printf '%s' "$p"
+		return 0
+	fi
+	return 0
 }
 
-speedify_runtime_running() { pgrep -f '/speedify -d' >/dev/null 2>&1 || pgrep -x 'speedify' >/dev/null 2>&1; }
+speedify_runtime_running() { pgrep -f '/[s]peedify -d' >/dev/null 2>&1 || pgrep -x 'speedify' >/dev/null 2>&1; }
 
 speedify_supported() {
+	local mem_kb
 	if ark_is_satellite_or_ap; then
 		return 1
 	fi
@@ -1012,33 +1349,31 @@ speedify_supported() {
 		aarch64|x86_64) ;;
 		*) return 1 ;;
 	esac
-	local mem_kb="$(awk '/MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
-	[ "$mem_kb" -ge 160000 ] || return 1
+	mem_kb="$(awk '/MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+	mem_kb="$(speedify_sanitize_uint "$mem_kb" 0)"
+	[ "$mem_kb" -ge 163840 ] || return 1
 	return 0
 }
 
 speedify_external_target() {
 	local need mp avail
-	need="$(uci -q get equipe_dashboard.speedify.min_internal_kb || printf '%s' "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")"
-	for mp in /opt /mnt/sda1 /mnt/usb /mnt/sdb1 /mnt/mmcblk0p1; do
-		[ -d "$mp" ] || continue
-		[ "$mp" = /overlay ] && continue
-		avail="$(df -k "$mp" 2>/dev/null | awk 'NR==2{print $4}')"
-		[ -n "$avail" ] && [ "$avail" -ge "$need" ] && { printf '%s' "$mp"; return 0; }
+	need="$(speedify_sanitize_uint "$(uci -q get equipe_dashboard.speedify.min_internal_kb 2>/dev/null || printf '%s' "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")" "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")"
+	for mp in /mnt/sda1 /mnt/usb /mnt/sdb1 /mnt/mmcblk0p1; do
+		speedify_is_real_external_mount "$mp" || continue
+		avail="$(speedify_df_col "$mp" 4)"
+		[ "$avail" -ge "$need" ] && { printf '%s' "$mp"; return 0; }
 	done
 	return 1
 }
 
 speedify_storage_json() {
 	local overlay_avail overlay_total tmp_avail tmp_total need_internal need_ram internal ram external external_path recommend
-	overlay_avail="$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4}')"
-	overlay_total="$(df -k /overlay 2>/dev/null | awk 'NR==2{print $2}')"
-	tmp_avail="$(df -k /tmp 2>/dev/null | awk 'NR==2{print $4}')"
-	tmp_total="$(df -k /tmp 2>/dev/null | awk 'NR==2{print $2}')"
-	[ -n "$overlay_avail" ] || overlay_avail=0; [ -n "$overlay_total" ] || overlay_total=0
-	[ -n "$tmp_avail" ] || tmp_avail=0; [ -n "$tmp_total" ] || tmp_total=0
-	need_internal="$(uci -q get equipe_dashboard.speedify.min_internal_kb || printf '%s' "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")"
-	need_ram="${ARK_SPEEDIFY_RAM_MIN_KB:-80000}"
+	overlay_avail="$(speedify_df_col /overlay 4)"
+	overlay_total="$(speedify_df_col /overlay 2)"
+	tmp_avail="$(speedify_df_col /tmp 4)"
+	tmp_total="$(speedify_df_col /tmp 2)"
+	need_internal="$(speedify_sanitize_uint "$(uci -q get equipe_dashboard.speedify.min_internal_kb 2>/dev/null || printf '%s' "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")" "${ARK_SPEEDIFY_INTERNAL_MIN_KB:-22000}")"
+	need_ram="$(speedify_sanitize_uint "${ARK_SPEEDIFY_RAM_MIN_KB:-80000}" 80000)"
 	internal=false; [ "$overlay_avail" -ge "$need_internal" ] && internal=true
 	ram=false; [ "$tmp_avail" -ge "$need_ram" ] && ram=true
 	external=false
@@ -1063,9 +1398,9 @@ speedify_state_value() {
 }
 
 speedify_uninstall() {
-	local cli ext_target
+	local cli ext_target sym
 	# 1. Parar daemons, watchdog e conexoes
-	cli="$(speedify_cli_path)"
+	cli="$(speedify_cli_path 2>/dev/null || true)"
 	speedify_stop_runtime "$cli"
 	if [ -z "${ARK_ROOT:-}" ]; then
 		if [ -x /etc/init.d/ark-speedify ]; then
@@ -1082,9 +1417,12 @@ speedify_uninstall() {
 			apk del luci-app-speedify speedify >/dev/null 2>&1 || true
 		fi
 
-		# 3. Remover runtime externo se configurado
+		# 3. Remover runtime externo se configurado (com validacao contra caminhos invalidos)
 		ext_target="$(uci -q get equipe_dashboard.speedify.external_target || true)"
-		[ -n "$ext_target" ] && rm -rf "$ext_target/ark-router/speedify-root" 2>/dev/null || true
+		case "$ext_target" in
+			''|/|/etc|/usr|/lib|/lib64|/var|/tmp|/overlay|/rom|/opt|*/..*|../*) ;;
+			/*) [ -d "$ext_target/ark-router/speedify-root" ] && rm -rf "$ext_target/ark-router/speedify-root" 2>/dev/null || true ;;
+		esac
 
 		# 4. Remover diretorios, binarios e arquivos de configuracao
 		rm -rf /usr/share/speedify
@@ -1095,10 +1433,13 @@ speedify_uninstall() {
 		rm -f /usr/bin/speedify /usr/bin/speedify_cli
 		rm -f /etc/init.d/speedify /etc/init.d/sfy-ws-auth
 		rm -f /etc/rc.d/*speedify* /etc/rc.d/*sfy-ws-auth*
-		[ -L /lib/aarch64-linux-gnu ] && rm -f /lib/aarch64-linux-gnu
-		[ -L /lib/ld-linux-aarch64.so.1 ] && rm -f /lib/ld-linux-aarch64.so.1
-		[ -L /lib/x86_64-linux-gnu ] && rm -f /lib/x86_64-linux-gnu
-		[ -L /lib64/ld-linux-x86-64.so.2 ] && rm -f /lib64/ld-linux-x86-64.so.2
+		for sym in /lib/aarch64-linux-gnu /lib/ld-linux-aarch64.so.1 /lib/x86_64-linux-gnu /lib64/ld-linux-x86-64.so.2; do
+			if [ -L "$sym" ]; then
+				case "$(readlink "$sym" 2>/dev/null || true)" in
+					*speedify*) rm -f "$sym" 2>/dev/null || true ;;
+				esac
+			fi
+		done
 	fi
 
 	# 5. Restaurar rede, IPv6/delegate das WANs (snapshot saved_*) e firewall para WAN normal
@@ -1109,6 +1450,8 @@ speedify_uninstall() {
 	# 6. Limpar secao UCI do Speedify (somente apos restaurar saved_*)
 	uci -q delete equipe_dashboard.speedify
 	uci commit equipe_dashboard
+	rm -f "${ARK_ROOT:-}/tmp/ark-speedify-power.status" "${ARK_ROOT:-}/tmp/ark-speedify-power.pid" 2>/dev/null || true
+	speedify_invalidate_cache
 
 	# 7. Limpar caches do LuCI e reiniciar daemons web em segundo plano para nao derrubar a resposta RPC
 	if [ -z "${ARK_ROOT:-}" ]; then
@@ -1138,20 +1481,28 @@ handle_speedify() {
 		cli="$(speedify_cli_path)"
 		[ -n "$cli" ] && [ -x "$cli" ] || { echo 'Speedify indisponivel' >&2; exit 3; }
 		"$cli" streamingbypass service "$2" "$3" >/dev/null 2>&1 || { echo 'Falha ao alterar Bypass' >&2; exit 3; }
+		speedify_invalidate_cache
 		echo ok
 		;;
 	speedify-bypass-master)
 		case "$2" in on|off) ;; *) echo 'Estado mestre Bypass invalido' >&2; exit 2 ;; esac
 		cli="$(speedify_cli_path)"
 		[ -n "$cli" ] && [ -x "$cli" ] || { echo 'Speedify indisponivel' >&2; exit 3; }
-		if [ "$2" = on ]; then action=enable; else action=disable; fi
-		"$cli" streamingbypass service "$action" >/dev/null 2>&1 || "$cli" streamingbypass "$2" >/dev/null 2>&1 || true
+		if [ "$2" = on ]; then bypass_act=enable; else bypass_act=disable; fi
+		if ! "$cli" streamingbypass service "$bypass_act" >/dev/null 2>&1 && ! "$cli" streamingbypass "$2" >/dev/null 2>&1; then
+			echo 'Falha ao alterar Bypass geral' >&2
+			exit 3
+		fi
+		speedify_invalidate_cache
 		echo ok
 		;;
 	speedify-adapter-priority)
 		speedify_adapter_valid "$2" || { echo 'Adaptador invalido' >&2; exit 2; }
 		case "$3" in automatic|always|secondary|backup|never) ;; *) echo 'Prioridade invalida' >&2; exit 2 ;; esac
-		"$(speedify_cli_path)" adapter priority "$2" "$3" >/dev/null 2>&1 || { echo 'Falha ao salvar prioridade' >&2; exit 3; }
+		cli="$(speedify_cli_path)"
+		[ -n "$cli" ] && [ -x "$cli" ] || { echo 'Speedify indisponivel' >&2; exit 3; }
+		"$cli" adapter priority "$2" "$3" >/dev/null 2>&1 || { echo 'Falha ao salvar prioridade' >&2; exit 3; }
+		speedify_invalidate_cache
 		echo ok
 		;;
 	speedify-adapter-rate)
@@ -1161,11 +1512,17 @@ handle_speedify() {
 				echo 'Limite invalido' >&2; exit 2
 			fi
 		done
-		"$(speedify_cli_path)" adapter ratelimit "$2" "$3" "$4" >/dev/null 2>&1 || { echo 'Falha ao salvar limite' >&2; exit 3; }
+		cli="$(speedify_cli_path)"
+		[ -n "$cli" ] && [ -x "$cli" ] || { echo 'Speedify indisponivel' >&2; exit 3; }
+		"$cli" adapter ratelimit "$2" "$3" "$4" >/dev/null 2>&1 || { echo 'Falha ao salvar limite' >&2; exit 3; }
+		speedify_invalidate_cache
 		echo ok
 		;;
 	speedify-status)
 		speedify_status_json
+		;;
+	speedify-power-status)
+		speedify_power_status_json
 		;;
 	rpc-disconnect-test)
 		if [ "$(uci -q get equipe_dashboard.main.dev_mode 2>/dev/null || echo 0)" != "1" ]; then
@@ -1173,35 +1530,81 @@ handle_speedify() {
 			exit 2
 		fi
 		if [ -x /usr/sbin/ark-probe-disconnect ]; then
+			_probe_rc=0
+			_wd_sleep_file="$(umask 077; mktemp "${ARK_ROOT:-}/tmp/ark-probe-wd.XXXXXX" 2>/dev/null || printf '%s/ark-probe-wd.%s' "${ARK_ROOT:-}/tmp" "$$")"
 			/usr/sbin/ark-probe-disconnect client "${2:-}" "${3:-9999}" "${4:-10}" &
 			_probe_pid=$!
-			( sleep 15; kill "$_probe_pid" 2>/dev/null || true ) >/dev/null 2>&1 &
-			wait "$_probe_pid" 2>/dev/null || true
+			(
+				sleep 15 &
+				echo $! > "$_wd_sleep_file"
+				wait $! 2>/dev/null || exit 0
+				kill "$_probe_pid" 2>/dev/null || true
+			) >/dev/null 2>&1 &
+			_wd_pid=$!
+			wait "$_probe_pid"
+			_probe_rc=$?
+			_sleep_pid="$(cat "$_wd_sleep_file" 2>/dev/null || true)"
+			kill "$_wd_pid" 2>/dev/null || true
+			[ -n "$_sleep_pid" ] && kill "$_sleep_pid" 2>/dev/null || true
+			wait "$_wd_pid" 2>/dev/null || true
+			rm -f "$_wd_sleep_file" 2>/dev/null || true
+			[ "$_probe_rc" -eq 0 ] || exit "$_probe_rc"
 		else
 			echo 'Testador ark-probe-disconnect nao encontrado' >&2; exit 1
 		fi
 		;;
 	speedify-install)
-		status="/tmp/equipe-dashboard-install-speedify.status"; log="/tmp/equipe-dashboard-install-speedify.log"
-		[ "$(cat "$status" 2>/dev/null)" != running ] || { echo running; exit 0; }
+		mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
+		status="${ARK_ROOT:-}/tmp/equipe-dashboard-install-speedify.status"
+		log="${ARK_ROOT:-}/tmp/equipe-dashboard-install-speedify.log"
+		pid_file="${ARK_ROOT:-}/tmp/equipe-dashboard-install-speedify.pid"
+		if [ "$(cat "$status" 2>/dev/null)" = running ]; then
+			bg_pid="$(cat "$pid_file" 2>/dev/null || true)"
+			if [ -n "$bg_pid" ] && kill -0 "$bg_pid" 2>/dev/null; then
+				echo running
+				exit 0
+			fi
+		fi
+		ark_clear_feature_user_disabled speedify || true
+		speedify_invalidate_cache
 		echo running >"$status"
-		( speedify_install_auto_safe; if [ $? -eq 0 ]; then echo done >"$status"; else echo error >"$status"; fi ) >"$log" 2>&1 &
+		(
+			ok=0
+			if speedify_install_auto_safe; then ok=1; fi
+			rm -f "$pid_file" "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
+			[ "$ok" = 1 ] && echo 'done' >"$status" || echo 'error' >"$status"
+		) >"$log" 2>&1 &
+		echo $! > "$pid_file"
 		echo started
 		;;
 	speedify-install-mode)
 		mode="$2"
 		case "$mode" in internal|external|ram) ;; *) echo 'Modo Speedify invalido' >&2; exit 2 ;; esac
-		status="/tmp/equipe-dashboard-install-speedify.status"; log="/tmp/equipe-dashboard-install-speedify.log"
-		[ "$(cat "$status" 2>/dev/null)" != running ] || { echo running; exit 0; }
+		mkdir -p "${ARK_ROOT:-}/tmp" 2>/dev/null || true
+		status="${ARK_ROOT:-}/tmp/equipe-dashboard-install-speedify.status"
+		log="${ARK_ROOT:-}/tmp/equipe-dashboard-install-speedify.log"
+		pid_file="${ARK_ROOT:-}/tmp/equipe-dashboard-install-speedify.pid"
+		if [ "$(cat "$status" 2>/dev/null)" = running ]; then
+			bg_pid="$(cat "$pid_file" 2>/dev/null || true)"
+			if [ -n "$bg_pid" ] && kill -0 "$bg_pid" 2>/dev/null; then
+				echo running
+				exit 0
+			fi
+		fi
+		ark_clear_feature_user_disabled speedify || true
+		speedify_invalidate_cache
 		echo running >"$status"
 		(
+			ok=0
 			case "$mode" in
-				internal) install_speedify_official ;;
-				external) speedify_install_external ;;
-				ram) speedify_install_ram ;;
+				internal) install_speedify_official && ok=1 ;;
+				external) speedify_install_external && ok=1 ;;
+				ram) speedify_install_ram && ok=1 ;;
 			esac
-			if [ $? -eq 0 ]; then echo done >"$status"; else echo error >"$status"; fi
+			rm -f "$pid_file" "${ARK_ROOT:-}/tmp/ark-features.cache" 2>/dev/null || true
+			[ "$ok" = 1 ] && echo 'done' >"$status" || echo 'error' >"$status"
 		) >"$log" 2>&1 &
+		echo $! > "$pid_file"
 		echo started
 		;;
 	speedify-save-config)
@@ -1209,9 +1612,11 @@ handle_speedify() {
 		;;
 	speedify-prepare)
 		speedify_prepare_wans
+		speedify_invalidate_cache
 		;;
 	speedify-autostart)
 		speedify_autostart_set "$2"
+		speedify_invalidate_cache
 		;;
 	speedify-power)
 		speedify_power_set "$2"
@@ -1230,9 +1635,15 @@ handle_speedify() {
 		;;
 	speedify)
 		speedify_cli_action "$2"
+		_sp_rc=$?
+		speedify_invalidate_cache
+		exit "$_sp_rc"
 		;;
 	speedify-connect|speedify-disconnect)
 		speedify_cli_action "${action#speedify-}"
+		_sp_rc=$?
+		speedify_invalidate_cache
+		exit "$_sp_rc"
 		;;
 
 	*)

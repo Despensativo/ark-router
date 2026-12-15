@@ -707,10 +707,10 @@ config device 'wan_eth1'
         ov_fixed = [c for c in report_fix.get("checks", []) if "SQM Overhead wan" in c.get("name", "")]
         self.assertEqual(ov_fixed[0].get("status"), "FIXED")
 
-        # Valida que as chaves UCI foram persistidas com o padrao canonico GPON
+        # Valida que as chaves UCI foram persistidas com o padrao canonico GPON (44B / MPU 84)
         self.assertEqual(self.sb.uci_get("sqm.wan1.overhead"), "44")
         self.assertEqual(self.sb.uci_get("sqm.wan1.linklayer"), "ethernet")
-        self.assertEqual(self.sb.uci_get("sqm.wan1.mpu"), "64")
+        self.assertEqual(self.sb.uci_get("sqm.wan1.mpu"), "84")
 
         # Nova auditoria -> DEVE estar OK
         res_ok = self.sb.run_control("ark-doctor", "--json")
@@ -718,8 +718,9 @@ config device 'wan_eth1'
         ov_ok = [c for c in report_ok.get("checks", []) if "SQM Overhead wan" in c.get("name", "")]
         self.assertEqual(ov_ok[0].get("status"), "OK")
 
-        # 2. Testa mudanca para DHCP com overhead desalinhado de PPPoE (44B)
+        # 2. Testa mudanca para DHCP (DOCSIS/Cabo) com overhead desalinhado de PPPoE (44B)
         self.sb.uci_set("network.wan.proto=dhcp")
+        self.sb.uci_set("network.wan.ark_wan_media=docsis")
         res_dhcp_fail = self.sb.run_control("ark-doctor", "--json")
         rep_dhcp_fail = json.loads(res_dhcp_fail.stdout)
         ov_dhcp_fail = [c for c in rep_dhcp_fail.get("checks", []) if "SQM Overhead wan" in c.get("name", "")]
@@ -849,8 +850,8 @@ config device 'wan_eth1'
         self.assertEqual(stun_check_ok.get("status"), "OK")
 
     def test_25_wifi_mobile_stability_rekey_and_twt_audit_and_autofix(self):
-        """Valida que o Ark Doctor audita e corrige parâmetros de estabilidade Wi-Fi Mobile & IoT (wpa_group_rekey=0, disassoc_low_ack=0, twt_responder=0)."""
-        # 1. Configura interface wireless com vulnerabilidades conhecidas (sem rekey, sem lowack, com twt_responder=1)
+        """Valida que o Ark Doctor audita e corrige parâmetros de estabilidade Wi-Fi Mobile & IoT (wpa_group_rekey=86400 em não-isoladas / 0 em 2.4G isolada, disassoc_low_ack=0, twt_responder=0)."""
+        # 1. Configura interface wireless com vulnerabilidades conhecidas (sem rekey calibrado, sem lowack, com twt_responder=1)
         wifi_cfg = os.path.join(self.sb.etc_config, "wireless")
         with open(wifi_cfg, "w") as f:
             f.write("""
@@ -870,6 +871,16 @@ config wifi-iface 'default_radio0'
 \toption ssid 'Ark-2.4G'
 \toption encryption 'psk2'
 \toption key 'admin0100'
+\toption wpa_group_rekey '300'
+\toption disassoc_low_ack '1'
+
+config wifi-iface 'iot_radio0'
+\toption device 'radio0'
+\toption mode 'ap'
+\toption ssid 'Ark-IoT'
+\toption encryption 'psk2'
+\toption key 'admin0100'
+\toption isolate '1'
 \toption wpa_group_rekey '300'
 \toption disassoc_low_ack '1'
 
@@ -899,14 +910,16 @@ config wifi-iface 'default_radio1'
         self.assertIsNotNone(wifi_check_fix)
         self.assertEqual(wifi_check_fix.get("status"), "FIXED")
 
-        # 4. Verifica persistencia no UCI
-        self.assertEqual(self.sb.uci_get("wireless.default_radio0.wpa_group_rekey"), "0")
+        # 4. Verifica persistencia no UCI (86400 em nao-isoladas; 0 em 2.4G isolada conforme ark_roaming_target_rekey)
+        self.assertEqual(self.sb.uci_get("wireless.default_radio0.wpa_group_rekey"), "86400")
         self.assertEqual(self.sb.uci_get("wireless.default_radio0.disassoc_low_ack"), "0")
         self.assertEqual(self.sb.uci_get("wireless.default_radio0.skip_inactivity_poll"), "0")
         self.assertEqual(self.sb.uci_get("wireless.default_radio0.max_inactivity"), "600")
         self.assertEqual(self.sb.uci_get("wireless.default_radio0.multicast_to_unicast"), "0")
         self.assertEqual(self.sb.uci_get("wireless.default_radio0.dtim_period"), "1")
-        self.assertEqual(self.sb.uci_get("wireless.default_radio1.wpa_group_rekey"), "0")
+        self.assertEqual(self.sb.uci_get("wireless.iot_radio0.wpa_group_rekey"), "0")
+        self.assertEqual(self.sb.uci_get("wireless.iot_radio0.disassoc_low_ack"), "0")
+        self.assertEqual(self.sb.uci_get("wireless.default_radio1.wpa_group_rekey"), "86400")
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.disassoc_low_ack"), "0")
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.skip_inactivity_poll"), "0")
         self.assertEqual(self.sb.uci_get("wireless.default_radio1.max_inactivity"), "600")
@@ -1069,12 +1082,12 @@ exit 0
         # Restauração de ECM exige cenário sem Multi-WAN ativo; a restrição
         # de duas WANs é coberta separadamente em test_sqm_reliability.py.
         self.sb.uci_set("mwan3.wan2.enabled=0")
-        # 1. Em OpenWrt padrao (sem QSDK ECM), no-split-gso NAO deve ser adicionado
+        # 1. Em OpenWrt padrao (sem QSDK ECM) com upload < 150M, no-split-gso NAO deve ser adicionado (usa split-gso)
         self.sb.run_sh("uci -q delete sqm.wan1.eqdisc_opts && uci commit sqm")
-        res_std = self.sb.run_control("sqm-save-v2", "wan=wan1|wan|pppoe-wan|1|300000|150000|ethernet|44")
+        res_std = self.sb.run_control("sqm-save-v2", "wan=wan1|wan|pppoe-wan|1|100000|50000|ethernet|44")
         self.assertEqual(res_std.returncode, 0, f"Falha em sqm-save-v2 padrao: {res_std.stderr}")
         eq_std = self.sb.uci_get("sqm.wan1.eqdisc_opts") or ""
-        self.assertNotIn("no-split-gso", eq_std, "no-split-gso nao deve ser injetado em kernel OpenWrt padrao (mac80211/mt76)!")
+        self.assertNotIn("no-split-gso", eq_std, "no-split-gso nao deve ser injetado em kernel OpenWrt padrao (<150M)!")
 
         # 2. Simula ambiente Qualcomm QSDK Kernel 5.4 + qca-nss-ecm (/sys/kernel/debug/ecm)
         ecm_dir = os.path.join(self.sb.temp_dir, "sys", "kernel", "debug", "ecm")
@@ -1086,7 +1099,7 @@ exit 0
         with open(os.path.join(ecm_db_dir, "defunct_all"), "w") as f:
             f.write("0\n")
 
-        res_qsdk = self.sb.run_control("sqm-save-v2", "wan=wan1|wan|pppoe-wan|1|300000|150000|ethernet|44")
+        res_qsdk = self.sb.run_control("sqm-save-v2", "wan=wan1|wan|pppoe-wan|1|100000|50000|ethernet|44")
         self.assertEqual(res_qsdk.returncode, 0, f"Falha em sqm-save-v2 QSDK: {res_qsdk.stderr}")
         eq_qsdk = self.sb.uci_get("sqm.wan1.eqdisc_opts") or ""
         self.assertIn("no-split-gso", eq_qsdk, "no-split-gso obrigatorio no QSDK para evitar drop -EPROTONOSUPPORT em 0x8864!")
@@ -1143,7 +1156,7 @@ exit 0
         self.assertEqual(res_cloud.returncode, 0, f"Falha em adblock-configure cloud DoH: {res_cloud.stderr}")
         self.assertEqual(self.sb.uci_get("https-dns-proxy.ark_doh1.resolver_url"), "https://dns.nextdns.io/abc123xyz")
 
-        # 3. Testa Wi-Fi 6 GHz PSC 37 em channels auto e noscan/ht_coex em wifi-width 40 MHz
+        # 3. Testa Wi-Fi 6 GHz pool dinamico PSC (B1) em channels auto e noscan/ht_coex em wifi-width 40 MHz
         self.sb.uci_set("wireless.radio0=wifi-device")
         self.sb.uci_set("wireless.radio0.band=2g")
         self.sb.uci_set("wireless.radio0.htmode=HE20")
@@ -1157,7 +1170,9 @@ exit 0
 
         res_ch = self.sb.run_control("channels", "auto")
         self.assertEqual(res_ch.returncode, 0, f"Falha em channels auto: {res_ch.stderr}")
-        self.assertEqual(self.sb.uci_get("wireless.radio2.channel"), "37", "Radio 6 GHz em mac80211/mt76 deve fixar no canal PSC 37!")
+        self.assertEqual(self.sb.uci_get("wireless.radio2.channel"), "auto", "Radio 6 GHz em mac80211/mt76 deve manter channel=auto com pool PSC dinamico (B1)!")
+        self.assertEqual(self.sb.uci_get("wireless.radio2.channels"), "5 21 37 53", "Radio 6 GHz EHT320 em Lower 6 GHz deve restringir pool PSC ao bloco 320-1!")
+        self.assertIn("acs_exclude_6ghz_non_psc=1", self.sb.uci_get("wireless.radio2.hostapd_options") or "")
 
         res_w40 = self.sb.run_control("wifi-width", "40", "80")
         self.assertEqual(res_w40.returncode, 0, f"Falha em wifi-width 40 80: {res_w40.stderr}")

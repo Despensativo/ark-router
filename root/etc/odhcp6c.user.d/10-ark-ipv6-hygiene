@@ -3,14 +3,58 @@
 # ARK Router — Gatilho direto do odhcp6c para autolimpeza de prefixos IPv6 antigos após renovação/rediscagem
 
 lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
+root_prefix="${ARK_ROOT:-}"
 case "$2" in
 	bound|updated|rebound|ra-updated|informed)
 		if [ -f "${lib_dir}/common.sh" ]; then
 			(
 				. "${lib_dir}/common.sh"
+				last_pfx_file="${root_prefix}/tmp/ark-ipv6-last-prefix"
+				cur_pfx=""
+				if [ -n "${PREFIXES:-}" ]; then
+					cur_pfx="$(printf '%s\n' "$PREFIXES" | tr ' ' '\n' | cut -d',' -f1 | cut -d'/' -f1 | grep ':' || true)"
+				elif command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+					for _iface in "${INTERFACE:-}" "$1" wan6 wan_6 wan lan; do
+						[ -n "$_iface" ] || continue
+						cur_pfx="$(ubus call "network.interface.${_iface}" status 2>/dev/null \
+							| jsonfilter -e '@["ipv6-prefix"][*].address' -e '@["ipv6-prefix-assignment"][*].address' 2>/dev/null \
+							| cut -d'/' -f1 | grep ':' || true)"
+						[ -n "$cur_pfx" ] && break
+					done
+				fi
+				if [ -n "$cur_pfx" ]; then
+					if command -v ark_ipv6_expand_prefix64 >/dev/null 2>&1; then
+						cur_pfx="$(printf '%s\n' "$cur_pfx" | ark_ipv6_expand_prefix64 | sort -u | tr '\n' ' ' | sed 's/ $//')"
+					else
+						cur_pfx="$(printf '%s\n' "$cur_pfx" | sort -u | tr '\n' ' ' | sed 's/ $//')"
+					fi
+				fi
+				last_pfx="$(cat "$last_pfx_file" 2>/dev/null || true)"
+				need_force=0
+				case "$2" in
+					bound|rebound) need_force=1 ;;
+					ra-updated)
+						if [ ! -f "$last_pfx_file" ] && [ -n "$cur_pfx" ]; then
+							need_force=1
+						elif [ "$cur_pfx" != "$last_pfx" ]; then
+							need_force=1
+						fi
+						;;
+					*)
+						if [ ! -f "$last_pfx_file" ] || [ -z "$cur_pfx" ] || [ "$cur_pfx" != "$last_pfx" ]; then
+							need_force=1
+						fi
+						;;
+				esac
+				if [ ! -f "$last_pfx_file" ] || [ "$cur_pfx" != "$last_pfx" ]; then
+					mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+					printf '%s\n' "$cur_pfx" > "$last_pfx_file" 2>/dev/null || true
+				fi
 				ark_ipv6_prefix_hygiene
-				sleep 3
-				ARK_IPV6_HYGIENE_FORCE=1 ark_ipv6_prefix_hygiene
+				if [ "$need_force" -eq 1 ]; then
+					sleep 3
+					ARK_IPV6_HYGIENE_FORCE=1 ark_ipv6_prefix_hygiene
+				fi
 			) </dev/null >/dev/null 2>&1 &
 		fi
 		;;

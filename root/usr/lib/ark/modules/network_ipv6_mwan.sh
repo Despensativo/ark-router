@@ -12,6 +12,24 @@ _ARK_NETWORK_IPV6_MWAN_SH_LOADED=1
 [ -f "${ARK_LIB_DIR}/modules/sqm.sh" ] && . "${ARK_LIB_DIR}/modules/sqm.sh"
 [ -f "${ARK_LIB_DIR}/modules/starlink.sh" ] && . "${ARK_LIB_DIR}/modules/starlink.sh"
 [ -f "${ARK_LIB_DIR}/modules/port_topology.sh" ] && . "${ARK_LIB_DIR}/modules/port_topology.sh"
+[ -f "${ARK_LIB_DIR}/modules/rrm.sh" ] && . "${ARK_LIB_DIR}/modules/rrm.sh"
+
+ark_net_has_active_wifi_ssid() {
+	local w_sec w_mode w_dis r_dev r_dis
+	for w_sec in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+		w_mode="$(uci -q get "wireless.$w_sec.mode" 2>/dev/null || echo 'ap')"
+		[ -z "$w_mode" ] || [ "$w_mode" = "ap" ] || continue
+		w_dis="$(uci -q get "wireless.$w_sec.disabled" 2>/dev/null || echo '0')"
+		[ "$w_dis" != "1" ] || continue
+		r_dev="$(uci -q get "wireless.$w_sec.device" 2>/dev/null || true)"
+		if [ -n "$r_dev" ]; then
+			r_dis="$(uci -q get "wireless.$r_dev.disabled" 2>/dev/null || echo '0')"
+			[ "$r_dis" != "1" ] || continue
+		fi
+		return 0
+	done
+	return 1
+}
 
 autowan_can_convert() {
 	local p iface
@@ -19,8 +37,8 @@ autowan_can_convert() {
 	# Porta 1 / lan1 eh sagrada como porta mestre de resgate/administracao local
 	[ "$port" != "1" ] && [ "$port" != "lan1" ] && [ "$port" != "port1" ] || return 1
 
-	# 1. Se ha Wi-Fi ativo (disabled=0), e 100% seguro converter qualquer porta física secundária
-	if uci -q show wireless | grep -q "\.disabled='0'"; then
+	# 1. Se ha Wi-Fi ativo (radio + wifi-iface AP habilitados), e 100% seguro converter porta secundaria (WAN-05)
+	if ark_net_has_active_wifi_ssid; then
 		return 0
 	fi
 
@@ -128,8 +146,8 @@ autowan_can_convert_wan_json() {
 		fi
 	done
 
-	# Checa se ha acesso LAN garantido (Wi-Fi ativo ou outra LAN cabeada conectada)
-	if uci -q show wireless | grep -q "\.disabled='0'"; then
+	# Checa se ha acesso LAN garantido (Wi-Fi AP ativo ou outra LAN cabeada conectada - WAN-05)
+	if ark_net_has_active_wifi_ssid; then
 		has_lan_access="true"
 	else
 		if is_swconfig; then
@@ -215,8 +233,43 @@ system_network_mode_get() {
 		"$mode" "$role" "$backhaul" "$cur_mesh_id" "$master_ip" "$lan_proto" "$lan_ip" "$current_ip" "$lan_mask" "$lan_gw" "$current_gw" "$lan_dns" "$rescue_ip" "$([ "$dhcp_disabled" = "1" ] && echo true || echo false)" "$([ "$dhcp_disabled" = "1" ] && echo false || echo true)" "$([ "$wifi_enabled" = "1" ] && echo true || echo false)"
 }
 
+_ark_rescue_ip_collides() {
+	local cand="$1" ap_ip="$2" ap_gw="$3" ap_proto="$4" cur_gw="$5"
+	local c_sub="${cand%.*}" ip_sub="" gw_sub="" cur_sub=""
+	[ -n "$ap_ip" ] && valid_ipv4 "$ap_ip" && ip_sub="${ap_ip%.*}"
+	[ -n "$ap_gw" ] && valid_ipv4 "$ap_gw" && gw_sub="${ap_gw%.*}"
+	[ -n "$cur_gw" ] && valid_ipv4 "$cur_gw" && cur_sub="${cur_gw%.*}"
+	[ -n "$ap_ip" ] && { [ "$cand" = "$ap_ip" ] || [ "$c_sub" = "$ip_sub" ]; } && return 0
+	[ -n "$ap_gw" ] && { [ "$cand" = "$ap_gw" ] || [ "$c_sub" = "$gw_sub" ]; } && return 0
+	[ -n "$cur_sub" ] && [ "$c_sub" = "$cur_sub" ] && return 0
+	if [ "$ap_proto" = "dhcp" ]; then
+		case "$c_sub" in
+			192.168.1|192.168.0) return 0 ;;
+		esac
+	fi
+	return 1
+}
+
+_ark_pick_safe_rescue_ip() {
+	local cand="$1" ap_ip="$2" ap_gw="$3" ap_proto="$4" cur_gw="" c
+	if [ "$ap_proto" = "dhcp" ] && [ -z "${ARK_ROOT:-}" ]; then
+		cur_gw="$(ip route show default 2>/dev/null | awk '{print $3; exit}')"
+	fi
+	if ! _ark_rescue_ip_collides "$cand" "$ap_ip" "$ap_gw" "$ap_proto" "$cur_gw"; then
+		printf '%s' "$cand"
+		return 0
+	fi
+	for c in 192.168.12.1 192.168.13.1 192.168.254.1; do
+		if ! _ark_rescue_ip_collides "$c" "$ap_ip" "$ap_gw" "$ap_proto" "$cur_gw"; then
+			printf '%s' "$c"
+			return 0
+		fi
+	done
+	printf '192.168.254.254'
+}
+
 system_network_mode_set() {
-	local z v1_ports has_5 item new_v1 hub_wifi_policy w_sec br_sec
+	local z v1_ports has_5 item new_v1 hub_wifi_policy w_sec br_sec v1_sec w_extra svc
 	local target_mode="$1"
 	local ap_ip_proto="${2:-dhcp}"
 	local ap_ip="${3:-}"
@@ -252,14 +305,41 @@ system_network_mode_set() {
 			fi
 		fi
 
-		# Evita colisao caso o IP estatico do AP/HUB seja igual ao IP de resgate na mesma bridge
-		if [ "$ap_ip_proto" = "static" ] && [ -n "$ap_ip" ] && [ "$ap_ip" = "$default_rescue_ip" ]; then
-			if [ "$default_rescue_ip" != "192.168.12.1" ]; then
-				default_rescue_ip="192.168.12.1"
-			else
-				default_rescue_ip="192.168.13.1"
+		# SYS-05: salvar snapshot pre-bridge (apenas na primeira transicao a partir de router)
+		local cur_net_mode
+		cur_net_mode="$(uci -q get equipe_dashboard.main.network_mode 2>/dev/null || echo 'router')"
+		if [ "$cur_net_mode" != "ap" ] && [ "$cur_net_mode" != "hub" ]; then
+			local _pre_lan_ip _pre_lan_mask _pre_val
+			uci -q set equipe_dashboard.pre_bridge=pre_bridge
+			_pre_lan_ip="$(uci -q get network.lan.ipaddr 2>/dev/null || true)"
+			_pre_lan_mask="$(uci -q get network.lan.netmask 2>/dev/null || true)"
+			[ -n "$_pre_lan_ip" ] && uci -q set "equipe_dashboard.pre_bridge.saved_lan_ip=$_pre_lan_ip"
+			[ -n "$_pre_lan_mask" ] && uci -q set "equipe_dashboard.pre_bridge.saved_lan_mask=$_pre_lan_mask"
+			for item in ra dhcpv6 ndp dhcpv4; do
+				_pre_val="$(uci -q get "dhcp.lan.$item" 2>/dev/null || true)"
+				uci -q set "equipe_dashboard.pre_bridge.saved_dhcp_${item}=${_pre_val:-__unset__}"
+			done
+			if uci -q get network.wan6 >/dev/null 2>&1; then
+				_pre_val="$(uci -q get network.wan6.auto 2>/dev/null || true)"
+				uci -q set "equipe_dashboard.pre_bridge.saved_wan6_auto=${_pre_val:-__unset__}"
+			fi
+			for w_extra in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\(wan[2-9][0-9]*\)=interface$/\1/p'); do
+				_pre_val="$(uci -q get "network.${w_extra}.auto" 2>/dev/null || true)"
+				uci -q set "equipe_dashboard.pre_bridge.saved_${w_extra}_auto=${_pre_val:-__unset__}"
+			done
+			if [ -z "${ARK_ROOT:-}" ]; then
+				for svc in sqm miniupnpd nlbwmon mwan3 odhcpd; do
+					if [ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" enabled >/dev/null 2>&1; then
+						uci -q set "equipe_dashboard.pre_bridge.saved_svc_${svc}=1"
+					else
+						uci -q set "equipe_dashboard.pre_bridge.saved_svc_${svc}=0"
+					fi
+				done
 			fi
 		fi
+
+		# SYS-01: Evita colisao do IP de resgate com ap_ip, ap_gw e sub-rede /24 do gateway
+		default_rescue_ip="$(_ark_pick_safe_rescue_ip "$default_rescue_ip" "$ap_ip" "$ap_gw" "$ap_ip_proto")"
 
 		# 1. Configura interface de Resgate na bridge br-lan (nunca sobre porta escrava eth0.1 - L3-P0-210)
 		local rescue_br
@@ -288,13 +368,21 @@ system_network_mode_set() {
 			fi
 		done
 
-		# 2. Configura a interface LAN principal
+		# 2. Configura a interface LAN principal (SYS-05: limpa gateway/dns se vazios em static)
 		if [ "$ap_ip_proto" = "static" ] && [ -n "$ap_ip" ]; then
 			uci -q set network.lan.proto='static'
 			uci -q set network.lan.ipaddr="$ap_ip"
 			uci -q set network.lan.netmask="$ap_mask"
-			[ -z "$ap_gw" ] || uci -q set network.lan.gateway="$ap_gw"
-			[ -z "$ap_dns" ] || uci -q set network.lan.dns="$ap_dns"
+			if [ -n "$ap_gw" ]; then
+				uci -q set network.lan.gateway="$ap_gw"
+			else
+				uci -q delete network.lan.gateway
+			fi
+			if [ -n "$ap_dns" ]; then
+				uci -q set network.lan.dns="$ap_dns"
+			else
+				uci -q delete network.lan.dns
+			fi
 		else
 			uci -q set network.lan.proto='dhcp'
 			uci -q delete network.lan.ipaddr
@@ -303,12 +391,8 @@ system_network_mode_set() {
 			uci -q delete network.lan.dns
 		fi
 
-		# 3. Desativa servidor DHCP local
-		uci -q set dhcp.lan.ignore='1'
-		uci -q delete dhcp.lan.dhcpv4
-		uci -q delete dhcp.lan.dhcpv6
-		uci -q delete dhcp.lan.ra
-		uci -q delete dhcp.lan.ndp
+		# 3. Sanitizacao completa do servidor DHCP local (paridade AP: dhcpv4/dhcpv6/ra/ndp=disabled, limpa dhcp_option/dns com snapshot e remove /tmp/dhcp.leases)
+		ark_ap_sanitize_dhcp_lan pre_bridge
 
 		# 4. Agrega porta WAN fisica (e eventual WAN1 remapeada) no switch local (LAN / br-lan)
 		command -v ark_port_capture_baseline >/dev/null 2>&1 && ark_port_capture_baseline
@@ -335,8 +419,11 @@ system_network_mode_set() {
 			fi
 			if [ -z "${ARK_ROOT:-}" ]; then
 				swconfig dev switch0 port "$sw_act" set pvid 1 >/dev/null 2>&1 || true
-				v1_ports="$(uci -q get network.@switch_vlan[0].ports || swconfig dev switch0 vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
-				swconfig dev switch0 vlan 1 set ports "$v1_ports" >/dev/null 2>&1 || true
+				v1_sec="$(find_switch_vlan 1 2>/dev/null || true)"
+				v1_ports=""
+				[ -n "$v1_sec" ] && v1_ports="$(uci -q get "network.$v1_sec.ports" 2>/dev/null || true)"
+				[ -n "$v1_ports" ] || v1_ports="$(swconfig dev switch0 vlan 1 get ports 2>/dev/null | sed 's/VLAN 1: //')"
+				[ -n "$v1_ports" ] && swconfig dev switch0 vlan 1 set ports "$v1_ports" >/dev/null 2>&1 || true
 				swconfig dev switch0 vlan 2 set ports "$(ark_board_switch_cpu_tag)" >/dev/null 2>&1 || true
 				swconfig dev switch0 set apply >/dev/null 2>&1 || true
 			fi
@@ -351,16 +438,27 @@ system_network_mode_set() {
 			fi
 		fi
 
-		# 5. Desativa a WAN padrao no netifd
+		# 5. Desativa a WAN padrao, wan6 e WANs extras no netifd (SYS-05)
 		uci -q set network.wan.auto='0'
+		[ -z "$(uci -q get network.wan6 2>/dev/null || true)" ] || uci -q set network.wan6.auto='0'
+		for w_extra in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\(wan[2-9][0-9]*\)=interface$/\1/p'); do
+			uci -q set "network.${w_extra}.auto=0"
+		done
 		[ -z "$(uci -q get network.wan_modem)" ] || uci -q set network.wan_modem.auto='0'
 		[ -z "$(uci -q get network.wan_mgmt)" ] || uci -q set network.wan_mgmt.auto='0'
 
-		# 6. Desativa servicos irrelevantes em modo AP/HUB (Multi-WAN, Auto-WAN)
+		# 6. Desativa servicos L3 irrelevantes em modo AP e HUB (SYS-05)
 		/etc/init.d/mwan3 stop >/dev/null 2>&1 || true
 		/etc/init.d/mwan3 disable >/dev/null 2>&1 || true
 		pkill -f ark-autowan-daemon 2>/dev/null || true
 		uci -q set network.autowan.enabled='0'
+		if [ -z "${ARK_ROOT:-}" ]; then
+			for svc in sqm miniupnpd nlbwmon odhcpd; do
+				[ -x "/etc/init.d/$svc" ] && { "/etc/init.d/$svc" stop >/dev/null 2>&1 || true; "/etc/init.d/$svc" disable >/dev/null 2>&1 || true; }
+			done
+			/etc/init.d/equipe-traffic-history stop >/dev/null 2>&1 || true
+			pkill -f "/usr/sbin/equipe-traffic-history" 2>/dev/null || true
+		fi
 
 		# 6.1 Otimizacoes exclusivas do Modo HUB (Switch Gigabit L2 Puro & Wi-Fi sob demanda)
 		if [ "$target_mode" = "hub" ]; then
@@ -375,16 +473,6 @@ system_network_mode_set() {
 				fi
 			done
 			if [ -z "${ARK_ROOT:-}" ]; then
-				/etc/init.d/sqm stop >/dev/null 2>&1 || true
-				/etc/init.d/sqm disable >/dev/null 2>&1 || true
-				/etc/init.d/miniupnpd stop >/dev/null 2>&1 || true
-				/etc/init.d/miniupnpd disable >/dev/null 2>&1 || true
-				/etc/init.d/nlbwmon stop >/dev/null 2>&1 || true
-				/etc/init.d/nlbwmon disable >/dev/null 2>&1 || true
-				/etc/init.d/odhcpd stop >/dev/null 2>&1 || true
-				/etc/init.d/odhcpd disable >/dev/null 2>&1 || true
-				/etc/init.d/equipe-traffic-history stop >/dev/null 2>&1 || true
-				pkill -f "/usr/sbin/equipe-traffic-history" 2>/dev/null || true
 				sysctl -w net.bridge.bridge-nf-call-iptables=0 >/dev/null 2>&1 || true
 				sysctl -w net.bridge.bridge-nf-call-ip6tables=0 >/dev/null 2>&1 || true
 				sysctl -w net.bridge.bridge-nf-call-arptables=0 >/dev/null 2>&1 || true
@@ -410,10 +498,11 @@ system_network_mode_set() {
 			uci -q set equipe_dashboard.general.role='hub'
 			[ -n "$ap_gw" ] && uci -q set equipe_dashboard.general.master_ip="$ap_gw"
 		else
+			# SYS-02: nunca manter role='master' ao entrar em modo AP
 			uci -q set equipe_dashboard.main.network_mode='ap'
-			if [ "$(uci -q get equipe_dashboard.general.role)" = "hub" ]; then
-				uci -q set equipe_dashboard.general.role='secondary'
-			fi
+			uci -q set equipe_dashboard.general=general
+			uci -q set equipe_dashboard.general.role='secondary'
+			[ -n "$ap_gw" ] && uci -q set equipe_dashboard.general.master_ip="$ap_gw"
 		fi
 
 		# 7. Salva modo
@@ -421,7 +510,7 @@ system_network_mode_set() {
 		uci commit dhcp
 		uci commit firewall
 		uci commit equipe_dashboard
-		rm -f "${ARK_ROOT}/tmp/ark-hw-cache.json" "${ARK_ROOT}/tmp/ark-hw-cache.ts" "${ARK_ROOT}/tmp/ark-features.cache" 2>/dev/null || true
+		rm -f "${ARK_ROOT:-}/tmp/ark-hw-cache.json" "${ARK_ROOT:-}/tmp/ark-hw-cache.ts" "${ARK_ROOT:-}/tmp/ark-features.cache" "${ARK_ROOT:-}/tmp/ark-ap-uplink" 2>/dev/null || true
 
 		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 		/etc/init.d/network reload >/dev/null 2>&1 || true
@@ -434,8 +523,8 @@ system_network_mode_set() {
 			echo "ap_enabled"
 		fi
 	else
-		# Volta para Modo Roteador / Gateway Principal
-		# 1. Restaura porta WAN física (ou a porta remapeada antes do AP/HUB)
+		# Volta para Modo Roteador / Gateway Principal (SYS-04 & SYS-05)
+		# 1. Restaura porta WAN fisica (ou a porta remapeada antes do AP/HUB)
 		local wan_dev="$(get_physical_wan_dev)"
 		local pre_ap_dev="$(uci -q get network.ark_ports.saved_pre_ap_wan_dev || true)"
 		local wan1_dis="$(uci -q get network.ark_ports.wan1_disabled || echo 0)"
@@ -450,7 +539,6 @@ system_network_mode_set() {
 				swconfig_add_port_to_vlan "$sw_p" 2
 				if [ -z "${ARK_ROOT:-}" ]; then
 					swconfig dev switch0 port "$sw_p" set pvid 2 >/dev/null 2>&1 || true
-					local v1_sec
 					v1_sec="$(find_switch_vlan 1 2>/dev/null || true)"
 					[ -n "$v1_sec" ] && swconfig dev switch0 vlan 1 set ports "$(uci -q get "network.$v1_sec.ports")" >/dev/null 2>&1 || true
 					swconfig dev switch0 vlan 2 set ports "$sw_p $sw_cpu" >/dev/null 2>&1 || true
@@ -464,10 +552,16 @@ system_network_mode_set() {
 			fi
 		fi
 
-		# 2. Restaura interface LAN estática com IP padrão
+		# 2. Restaura interface LAN estatica preservando IP/mascara pre-bridge quando disponivel
+		local restore_lan_ip restore_lan_mask
+		restore_lan_ip="$(uci -q get equipe_dashboard.pre_bridge.saved_lan_ip 2>/dev/null || true)"
+		valid_ipv4 "$restore_lan_ip" || restore_lan_ip="$(uci -q get equipe_dashboard.general.default_lan_ip 2>/dev/null || true)"
+		valid_ipv4 "$restore_lan_ip" || restore_lan_ip="$default_rescue_ip"
+		restore_lan_mask="$(uci -q get equipe_dashboard.pre_bridge.saved_lan_mask 2>/dev/null || true)"
+		valid_ipv4 "$restore_lan_mask" || restore_lan_mask='255.255.255.0'
 		uci -q set network.lan.proto='static'
-		uci -q set network.lan.ipaddr="$default_rescue_ip"
-		uci -q set network.lan.netmask='255.255.255.0'
+		uci -q set "network.lan.ipaddr=$restore_lan_ip"
+		uci -q set "network.lan.netmask=$restore_lan_mask"
 		uci -q delete network.lan.gateway
 		uci -q delete network.lan.dns
 
@@ -480,20 +574,65 @@ system_network_mode_set() {
 			fi
 		done
 
-		# 4. Restaura WAN padrão (ou mantém desativada se o usuário optou por tudo LAN em modo Roteador)
+		# 4. Restaura WAN padrao, limpa wan.disabled (SYS-04) e restaura wan6/wan2 (SYS-05)
+		local _sv_auto _v6_mode
+		_v6_mode="$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || echo 'dual_stack')"
+		uci -q delete network.wan.disabled 2>/dev/null || true
+		uci -q delete network.wan6.disabled 2>/dev/null || true
 		if [ "$wan1_dis" = "1" ]; then
 			uci -q set network.wan.auto='0'
 			[ -z "$(uci -q get network.wan_modem)" ] || uci -q set network.wan_modem.auto='0'
 			[ -z "$(uci -q get network.wan_mgmt)" ] || uci -q set network.wan_mgmt.auto='0'
 		else
 			uci -q set "network.wan.auto=$(uci -q get network.ark_ports.saved_wan_auto || echo 1)"
+			if uci -q get network.wan6 >/dev/null 2>&1; then
+				_sv_auto="$(uci -q get equipe_dashboard.pre_bridge.saved_wan6_auto 2>/dev/null || true)"
+				if [ "$_sv_auto" = "__unset__" ]; then
+					uci -q delete network.wan6.auto 2>/dev/null || true
+				elif [ -n "$_sv_auto" ]; then
+					uci -q set "network.wan6.auto=$_sv_auto"
+				elif [ "$_v6_mode" != "ipv4_only" ]; then
+					uci -q delete network.wan6.auto 2>/dev/null || true
+				fi
+			fi
 			[ -z "$(uci -q get network.wan_modem)" ] || uci -q set network.wan_modem.auto='1'
 			[ -z "$(uci -q get network.wan_mgmt)" ] || uci -q set network.wan_mgmt.auto='1'
 		fi
+		for w_extra in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\(wan[2-9][0-9]*\)=interface$/\1/p'); do
+			local _wx_dev _wx_base
+			uci -q delete "network.${w_extra}.disabled" 2>/dev/null || true
+			_sv_auto="$(uci -q get "equipe_dashboard.pre_bridge.saved_${w_extra}_auto" 2>/dev/null || true)"
+			if [ "$_sv_auto" = "__unset__" ]; then
+				uci -q delete "network.${w_extra}.auto" 2>/dev/null || true
+			elif [ -n "$_sv_auto" ]; then
+				uci -q set "network.${w_extra}.auto=$_sv_auto"
+			else
+				uci -q delete "network.${w_extra}.auto" 2>/dev/null || true
+			fi
+			_wx_dev="$(uci -q get "network.${w_extra}.device" 2>/dev/null || uci -q get "network.${w_extra}.ifname" 2>/dev/null || true)"
+			if [ -n "$_wx_dev" ] && ! is_swconfig; then
+				_wx_base="$(ark_wan_base_phys_dev "$_wx_dev" 2>/dev/null || printf '%s' "$_wx_dev")"
+				case "$_wx_base" in
+					''|br-*|@*) ;;
+					*) remove_lan_port "$_wx_base" 2>/dev/null || true ;;
+				esac
+			fi
+		done
 		uci -q delete network.ark_ports.saved_pre_ap_wan_dev 2>/dev/null || true
-		rm -f "${ARK_ROOT}/tmp/ark-hw-cache.json" "${ARK_ROOT}/tmp/ark-hw-cache.ts" "${ARK_ROOT}/tmp/ark-features.cache" 2>/dev/null || true
 
-		# 5. Configura DHCP local na LAN conforme escolha do usuario
+		# 4.1 Limpa resquicios de Satelite Mesh em transicoes cruzadas (SYS-04)
+		local _mesh_dirty=0
+		if [ -n "$(uci -q get wireless.extra_mesh_r1 2>/dev/null || true)" ]; then
+			uci -q delete wireless.extra_mesh_r1 2>/dev/null || true
+			_mesh_dirty=1
+		fi
+		for w_sec in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\(ark_clone_[^.=]*\)=wifi-iface$/\1/p'); do
+			uci -q delete "wireless.$w_sec" 2>/dev/null || true
+			_mesh_dirty=1
+		done
+		[ "$_mesh_dirty" = "1" ] && uci commit wireless 2>/dev/null || true
+
+		# 5. Configura DHCP local e restaura IPv6 LAN (SYS-05)
 		if [ "$router_dhcp_enabled" = "0" ] || [ "$router_dhcp_enabled" = "false" ]; then
 			uci -q set dhcp.lan.ignore='1'
 			uci -q delete dhcp.lan.force
@@ -501,25 +640,88 @@ system_network_mode_set() {
 			uci -q delete dhcp.lan.ignore
 			uci -q set dhcp.lan.force='1'
 		fi
-
-		# 6. Salva modo
-		uci -q set equipe_dashboard.main.network_mode='router'
-		if [ "$(uci -q get equipe_dashboard.general.role)" = "hub" ] || [ "$(uci -q get equipe_dashboard.general.role)" = "secondary" ] || [ "$(uci -q get equipe_dashboard.general.role)" = "satellite" ]; then
-			uci -q set equipe_dashboard.general.role='master'
+		if uci -q get equipe_dashboard.pre_bridge >/dev/null 2>&1; then
+			for item in ra dhcpv6 ndp dhcpv4; do
+				_sv_auto="$(uci -q get "equipe_dashboard.pre_bridge.saved_dhcp_${item}" 2>/dev/null || true)"
+				if [ "$_sv_auto" = "__unset__" ]; then
+					uci -q delete "dhcp.lan.$item" 2>/dev/null || true
+				elif [ -n "$_sv_auto" ]; then
+					uci -q set "dhcp.lan.$item=$_sv_auto"
+				fi
+			done
+			local _sv_opt _sv_dns _tok
+			_sv_opt="$(uci -q get equipe_dashboard.pre_bridge.saved_dhcp_option 2>/dev/null || true)"
+			uci -q delete dhcp.lan.dhcp_option 2>/dev/null || true
+			if [ -n "$_sv_opt" ] && [ "$_sv_opt" != "__unset__" ]; then
+				set -f
+				for _tok in $_sv_opt; do
+					[ -n "$_tok" ] && uci -q add_list "dhcp.lan.dhcp_option=$_tok"
+				done
+				set +f
+			fi
+			_sv_dns="$(uci -q get equipe_dashboard.pre_bridge.saved_dhcp_dns 2>/dev/null || true)"
+			uci -q delete dhcp.lan.dns 2>/dev/null || true
+			if [ -n "$_sv_dns" ] && [ "$_sv_dns" != "__unset__" ]; then
+				set -f
+				for _tok in $_sv_dns; do
+					[ -n "$_tok" ] && uci -q add_list "dhcp.lan.dns=$_tok"
+				done
+				set +f
+			fi
+		elif [ "$_v6_mode" != "ipv4_only" ]; then
+			[ -n "$(uci -q get dhcp.lan.ra 2>/dev/null || true)" ] || uci -q set dhcp.lan.ra='server'
+			[ -n "$(uci -q get dhcp.lan.dhcpv6 2>/dev/null || true)" ] || uci -q set dhcp.lan.dhcpv6='server'
+			[ -n "$(uci -q get dhcp.lan.ndp 2>/dev/null || true)" ] || uci -q set dhcp.lan.ndp='disabled'
 		fi
+
+		# Captura servicos salvos antes de deletar snapshot pre_bridge
+		local _sv_sqm _sv_upnp _sv_nlbw _sv_mwan
+		_sv_sqm="$(uci -q get equipe_dashboard.pre_bridge.saved_svc_sqm 2>/dev/null || echo '')"
+		_sv_upnp="$(uci -q get equipe_dashboard.pre_bridge.saved_svc_miniupnpd 2>/dev/null || echo '')"
+		_sv_nlbw="$(uci -q get equipe_dashboard.pre_bridge.saved_svc_nlbwmon 2>/dev/null || echo '')"
+		_sv_mwan="$(uci -q get equipe_dashboard.pre_bridge.saved_svc_mwan3 2>/dev/null || echo '')"
+
+		# 6. Salva modo (SYS-02 & SYS-04)
+		uci -q set equipe_dashboard.main.network_mode='router'
+		uci -q set equipe_dashboard.general=general
+		uci -q set equipe_dashboard.general.role='master'
+		uci -q delete equipe_dashboard.general.master_ip 2>/dev/null || true
+		uci -q delete equipe_dashboard.mesh 2>/dev/null || true
+		uci -q delete equipe_dashboard.pre_bridge 2>/dev/null || true
 		uci commit network
 		uci commit dhcp
 		uci commit firewall
 		uci commit equipe_dashboard
-		rm -f "${ARK_ROOT}/tmp/ark-hw-cache.json" "${ARK_ROOT}/tmp/ark-hw-cache.ts" "${ARK_ROOT}/tmp/ark-features.cache" 2>/dev/null || true
+		rm -f "${ARK_ROOT:-}/tmp/ark-hw-cache.json" "${ARK_ROOT:-}/tmp/ark-hw-cache.ts" "${ARK_ROOT:-}/tmp/ark-features.cache" "${ARK_ROOT:-}/tmp/ark-ap-uplink" 2>/dev/null || true
 
-		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
-		/etc/init.d/odhcpd enable >/dev/null 2>&1 || true
-		/etc/init.d/odhcpd start >/dev/null 2>&1 || true
-		/etc/init.d/equipe-traffic-history start >/dev/null 2>&1 || true
-		/etc/init.d/network reload >/dev/null 2>&1 || true
-		/etc/init.d/firewall reload >/dev/null 2>&1 || true
-		(sleep 1; ifup wan >/dev/null 2>&1; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+		if [ -z "${ARK_ROOT:-}" ]; then
+			/etc/init.d/dnsmasq enable >/dev/null 2>&1 || true
+			/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+			/etc/init.d/odhcpd enable >/dev/null 2>&1 || true
+			/etc/init.d/odhcpd restart >/dev/null 2>&1 || true
+			/etc/init.d/equipe-traffic-history start >/dev/null 2>&1 || true
+			[ -x /etc/init.d/ark-roam-rebind ] && { /etc/init.d/ark-roam-rebind stop >/dev/null 2>&1 || true; /etc/init.d/ark-roam-rebind disable >/dev/null 2>&1 || true; }
+			if [ "$_sv_sqm" = "1" ] && [ -x /etc/init.d/sqm ] && [ "$(uci -q get equipe_dashboard.sqm.user_disabled 2>/dev/null || echo 0)" != "1" ]; then
+				/etc/init.d/sqm enable >/dev/null 2>&1 || true
+				/etc/init.d/sqm restart >/dev/null 2>&1 || true
+			fi
+			if [ "$_sv_upnp" = "1" ] && [ -x /etc/init.d/miniupnpd ] && [ "$(uci -q get equipe_dashboard.upnp.user_disabled 2>/dev/null || echo 0)" != "1" ]; then
+				/etc/init.d/miniupnpd enable >/dev/null 2>&1 || true
+				/etc/init.d/miniupnpd restart >/dev/null 2>&1 || true
+			fi
+			if [ "$_sv_nlbw" = "1" ] && [ -x /etc/init.d/nlbwmon ] && [ "$(uci -q get equipe_dashboard.nlbwmon.user_disabled 2>/dev/null || echo 0)" != "1" ]; then
+				/etc/init.d/nlbwmon enable >/dev/null 2>&1 || true
+				/etc/init.d/nlbwmon restart >/dev/null 2>&1 || true
+			fi
+			if [ "$_sv_mwan" = "1" ] && [ -x /etc/init.d/mwan3 ] && \
+			   [ "$(uci -q get equipe_dashboard.mwan3.user_disabled 2>/dev/null || echo 0)" != "1" ] && \
+			   [ "$(uci -q get equipe_dashboard.speedify.desired_state 2>/dev/null || true)" != "connected" ]; then
+				mwan3_sync_lifecycle >/dev/null 2>&1 || true
+			fi
+			/etc/init.d/network reload >/dev/null 2>&1 || true
+			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+			(sleep 1; ifup wan >/dev/null 2>&1; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+		fi
 
 		echo "router_enabled"
 	fi
@@ -669,7 +871,7 @@ ark_ensure_ipv6_dhcpv6_client() {
 }
 
 enable_ipv6_dual_stack() {
-	local sysctl_ipv6_conf iface cur_v6 ula saved_ula relay pfx
+	local sysctl_ipv6_conf iface cur_v6 ula saved_ula relay pfx wan_proto prev_wan6_dev wan6_dev has_tunlink=0 tsec tproto
 	ark_ensure_ipv6_dhcpv6_client
 	sysctl_ipv6_conf="/etc/sysctl.d/99-ark-router-disable-ipv6.conf"
 	[ -n "${ARK_ROOT}" ] && sysctl_ipv6_conf="${ARK_ROOT}/etc/sysctl.d/99-ark-router-disable-ipv6.conf"
@@ -678,9 +880,15 @@ enable_ipv6_dual_stack() {
 	sysctl -w net.ipv6.conf.default.disable_ipv6=0 >/dev/null 2>&1 || true
 	sysctl -w net.ipv6.conf.lo.disable_ipv6=0 >/dev/null 2>&1 || true
 
-	if [ -n "$(uci -q get network.wan.proto)" ]; then
-		uci -q set network.wan.ipv6=1
-		uci -q set network.wan.delegate=1
+	wan_proto="$(uci -q get network.wan.proto 2>/dev/null || true)"
+	if [ -n "$wan_proto" ]; then
+		case "$wan_proto" in
+			dslite|map|464xlat|6rd|6in4) ;;
+			*)
+				uci -q set network.wan.ipv6=1
+				uci -q set network.wan.delegate=1
+				;;
+		esac
 	fi
 	for iface in wan2 wan3 wan4; do
 		if [ -n "$(uci -q get "network.$iface.proto")" ]; then
@@ -689,11 +897,31 @@ enable_ipv6_dual_stack() {
 		fi
 	done
 
+	for tsec in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
+		tproto="$(uci -q get "network.$tsec.proto" 2>/dev/null || true)"
+		case "$tproto" in
+			dslite|map|464xlat|6rd|6in4)
+				[ "$(uci -q get "network.$tsec.tunlink" 2>/dev/null || true)" = "wan6" ] && { has_tunlink=1; break; }
+				;;
+		esac
+	done
+	prev_wan6_dev="$(uci -q get network.wan6.device 2>/dev/null || uci -q get network.wan6.ifname 2>/dev/null || true)"
+	if [ "$wan_proto" = "pppoe" ] && [ "$has_tunlink" -eq 0 ]; then
+		wan6_dev='@wan'
+	else
+		wan6_dev="$prev_wan6_dev"
+		case "$wan6_dev" in ''|@*) wan6_dev="$(uci -q get network.wan.device 2>/dev/null || uci -q get network.wan.ifname 2>/dev/null || true)" ;; esac
+		case "$wan6_dev" in ''|@*) wan6_dev="$(uci -q get network.wan.ark_phys_port 2>/dev/null || get_physical_wan_dev 2>/dev/null || printf 'eth1')" ;; esac
+	fi
+
 	uci -q delete network.wan6
 	uci -q set network.wan6=interface
 	uci -q set network.wan6.proto='dhcpv6'
-	uci -q set network.wan6.device='@wan'
-	uci -q set network.wan6.ifname='@wan'
+	if ark_is_legacy_owrt; then
+		uci -q set "network.wan6.ifname=$wan6_dev"
+	else
+		uci -q set "network.wan6.device=$wan6_dev"
+	fi
 	uci -q set network.wan6.reqprefix='auto'
 	uci -q set network.wan6.reqaddress='try'
 	uci -q set network.wan6.norelease='1'
@@ -721,6 +949,14 @@ enable_ipv6_dual_stack() {
 		uci -q set dhcp.wan.ra='relay'
 		uci -q set dhcp.wan.ndp='relay'
 		uci -q set dhcp.wan.master='1'
+		if uci -q get network.wan6 >/dev/null 2>&1; then
+			uci -q set dhcp.wan6=dhcp
+			uci -q set dhcp.wan6.interface='wan6'
+			uci -q delete dhcp.wan6.dhcpv6 2>/dev/null || true
+			uci -q set dhcp.wan6.ra='relay'
+			uci -q set dhcp.wan6.ndp='relay'
+			uci -q set dhcp.wan6.master='1'
+		fi
 	else
 		uci -q set dhcp.lan.dhcpv6='server'
 		uci -q set dhcp.lan.ra='server'
@@ -748,6 +984,10 @@ enable_ipv6_dual_stack() {
 		uci -q delete dhcp.wan.ra
 		uci -q delete dhcp.wan.ndp
 		uci -q delete dhcp.wan.master
+		uci -q delete dhcp.wan6.dhcpv6 2>/dev/null || true
+		uci -q delete dhcp.wan6.ra 2>/dev/null || true
+		uci -q delete dhcp.wan6.ndp 2>/dev/null || true
+		uci -q delete dhcp.wan6.master 2>/dev/null || true
 	fi
 
 	restore_ipv6_firewall_rules
@@ -819,10 +1059,10 @@ ark_has_per_device_ipv6_only() {
 }
 
 ark_sync_ipv6_doh_fastfail() {
-	local cur_mode doh_pref
+	local req_state="${1:-}" cur_mode doh_pref
 	cur_mode="$(uci -q get equipe_dashboard.ipv6.mode || echo dual_stack)"
 	doh_pref="$(uci -q get equipe_perf.settings.dns_doh_enabled || echo 0)"
-	if [ "$cur_mode" != "ipv4_only" ] && [ "$doh_pref" != "1" ]; then
+	if [ "$req_state" != "0" ] && [ "$cur_mode" != "ipv4_only" ] && [ "$doh_pref" != "1" ]; then
 		uci -q set firewall.ark_doh_v6_fix=rule
 		uci -q set firewall.ark_doh_v6_fix.name='ARK-FastFail-LAN-DoH-Relay-v6'
 		uci -q set firewall.ark_doh_v6_fix.src='lan'
@@ -845,6 +1085,50 @@ ark_sync_ipv6_doh_fastfail() {
 	fi
 }
 
+_ark_nat64_sync_offload() {
+	local enable_nat64="$1" cur_fo cur_hw sv_fo sv_hw can_restore=1
+	if [ "$enable_nat64" = "1" ]; then
+		cur_fo="$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null || echo 0)"
+		cur_hw="$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo 0)"
+		if [ "$cur_fo" = "1" ] || [ "$cur_hw" = "1" ]; then
+			uci -q set equipe_dashboard.ipv6=ipv6
+			if [ -z "$(uci -q get equipe_dashboard.ipv6.saved_nat64_offload 2>/dev/null || true)" ]; then
+				uci -q set "equipe_dashboard.ipv6.saved_nat64_offload=$cur_fo"
+				uci -q set "equipe_dashboard.ipv6.saved_nat64_offload_hw=$cur_hw"
+				uci commit equipe_dashboard 2>/dev/null || true
+			fi
+			uci -q set firewall.@defaults[0].flow_offloading='0'
+			uci -q set firewall.@defaults[0].flow_offloading_hw='0'
+			uci commit firewall 2>/dev/null || true
+			if ! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+				. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+			fi
+			command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+		fi
+	else
+		sv_fo="$(uci -q get equipe_dashboard.ipv6.saved_nat64_offload 2>/dev/null || true)"
+		sv_hw="$(uci -q get equipe_dashboard.ipv6.saved_nat64_offload_hw 2>/dev/null || true)"
+		if [ -n "$sv_fo" ]; then
+			uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && can_restore=0
+			command -v ark_has_active_device_limits >/dev/null 2>&1 && ark_has_active_device_limits && can_restore=0
+			command -v ark_has_tunnel_wan >/dev/null 2>&1 && ark_has_tunnel_wan && can_restore=0
+			[ "$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" = "1" ] && can_restore=0
+			if [ "$can_restore" = "1" ]; then
+				uci -q set "firewall.@defaults[0].flow_offloading=$sv_fo"
+				uci -q set "firewall.@defaults[0].flow_offloading_hw=${sv_hw:-0}"
+				uci commit firewall 2>/dev/null || true
+				uci -q delete equipe_dashboard.ipv6.saved_nat64_offload 2>/dev/null || true
+				uci -q delete equipe_dashboard.ipv6.saved_nat64_offload_hw 2>/dev/null || true
+				uci commit equipe_dashboard 2>/dev/null || true
+				if ! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+					. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+				fi
+				command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+			fi
+		fi
+	fi
+}
+
 ark_sync_nat64_jool() {
 	local cur_mode need_nat64 ark_etc_dir nat64_sh
 	cur_mode="$(uci -q get equipe_dashboard.ipv6.mode || echo dual_stack)"
@@ -859,7 +1143,8 @@ ark_sync_nat64_jool() {
 	nat64_sh="${ark_etc_dir}/ark_nat64.sh"
 
 	if [ "$need_nat64" = "1" ]; then
-		ark_sync_ipv6_doh_fastfail
+		ark_sync_ipv6_doh_fastfail 1
+		_ark_nat64_sync_offload 1
 		if [ -z "${ARK_ROOT:-}" ] && ! command -v jool >/dev/null 2>&1; then
 			if command -v apk >/dev/null 2>&1; then
 				apk add kmod-jool-netfilter jool-tools-netfilter >/dev/null 2>&1 || true
@@ -887,6 +1172,8 @@ EOF
 			uci commit firewall 2>/dev/null || true
 		fi
 	else
+		ark_sync_ipv6_doh_fastfail 0
+		_ark_nat64_sync_offload 0
 		if [ -z "${ARK_ROOT:-}" ] && command -v jool >/dev/null 2>&1; then
 			jool instance remove "ark_nat64" >/dev/null 2>&1 || true
 		fi
@@ -901,6 +1188,10 @@ EOF
 ark_sync_lan_ipv6_dns() {
 	local no_restart cur_mode lan_dev isp_v6_list isp_raw tok ula_ip6 ula_pfx added_isp=0
 	local resolv_file desired_dns desired_pref64 cur_dns cur_pref64 cur_dhcpv6 cur_dns_svc cur_wan_v6
+	# SYS-02 / WAN-01 / WIF-01: em modo AP/Satelite/HUB nunca reativar dhcpv6='server' nem reiniciar odhcpd
+	if { command -v ark_is_satellite_or_ap >/dev/null 2>&1 && ark_is_satellite_or_ap; } || { command -v ark_is_hub_mode >/dev/null 2>&1 && ark_is_hub_mode; }; then
+		return 0
+	fi
 	no_restart="${1:-}"
 	cur_mode="$(uci -q get equipe_dashboard.ipv6.mode || echo dual_stack)"
 	[ "$cur_mode" != "ipv4_only" ] || return 0
@@ -1668,8 +1959,12 @@ clean_ipv6_clat_tunnel() {
 }
 
 set_ipv6_mode() {
-	local mode prev_v6
+	local mode prev_v6 clat_prev_mode
 	mode="$1"
+	if ark_is_satellite_or_ap || ark_is_hub_mode; then
+		echo "Ajustes IPv6 indisponiveis em Modo AP/HUB/Satelite" >&2
+		exit 2
+	fi
 	prev_v6="$(uci -q get equipe_dashboard.ipv6.mode || true)"
 	case "$mode" in
 		ipv4_only)
@@ -1694,13 +1989,13 @@ set_ipv6_mode() {
 			clean_ipv6_clat_tunnel
 			enable_ipv6_dual_stack
 			clean_nptv6_firewall
-			uci -q delete dhcp.lan.ignore
-			uci commit dhcp
+			[ "$prev_v6" = "ipv6_only" ] && uci -q delete dhcp.lan.ignore && uci commit dhcp
 			uci -q set equipe_dashboard.ipv6=ipv6
 			uci -q set equipe_dashboard.ipv6.mode='dual_stack'
 			uci commit equipe_dashboard
 			ark_sync_lan_ipv6_dns
 			sync_ipv6_selective_firewall
+			ark_sync_nat64_jool
 			[ -z "${ARK_ROOT:-}" ] && (sleep 1; /etc/init.d/network reload >/dev/null 2>&1 || true; /etc/init.d/firewall reload >/dev/null 2>&1 || true; /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true; /etc/init.d/rpcd reload >/dev/null 2>&1 || true; ark_invalidate_caches) >/dev/null 2>&1 </dev/null &
 			echo ok
 			;;
@@ -1708,13 +2003,13 @@ set_ipv6_mode() {
 			clean_ipv6_clat_tunnel
 			enable_ipv6_dual_stack
 			clean_nptv6_firewall
-			uci -q delete dhcp.lan.ignore
-			uci commit dhcp
+			[ "$prev_v6" = "ipv6_only" ] && uci -q delete dhcp.lan.ignore && uci commit dhcp
 			uci -q set equipe_dashboard.ipv6=ipv6
 			uci -q set equipe_dashboard.ipv6.mode='selective'
 			uci commit equipe_dashboard
 			ark_sync_lan_ipv6_dns
 			sync_ipv6_selective_firewall
+			ark_sync_nat64_jool
 			[ -z "${ARK_ROOT:-}" ] && (sleep 1; /etc/init.d/network reload >/dev/null 2>&1 || true; /etc/init.d/firewall reload >/dev/null 2>&1 || true; /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true; /etc/init.d/rpcd reload >/dev/null 2>&1 || true; ark_invalidate_caches) >/dev/null 2>&1 </dev/null &
 			echo ok
 			;;
@@ -1731,13 +2026,18 @@ set_ipv6_mode() {
 			uci -q delete dhcp.wan.ra
 			uci -q delete dhcp.wan.ndp
 			uci -q delete dhcp.wan.master
-			uci -q delete dhcp.lan.ignore
+			uci -q delete dhcp.wan6.dhcpv6 2>/dev/null || true
+			uci -q delete dhcp.wan6.ra 2>/dev/null || true
+			uci -q delete dhcp.wan6.ndp 2>/dev/null || true
+			uci -q delete dhcp.wan6.master 2>/dev/null || true
+			[ "$prev_v6" = "ipv6_only" ] && uci -q delete dhcp.lan.ignore
 			uci commit dhcp
 			uci -q set equipe_dashboard.ipv6=ipv6
 			uci -q set equipe_dashboard.ipv6.mode='nptv6'
 			uci commit equipe_dashboard
 			ark_sync_lan_ipv6_dns no_restart
 			sync_ipv6_selective_firewall
+			ark_sync_nat64_jool
 			[ -z "${ARK_ROOT:-}" ] && (sleep 1; /etc/init.d/network reload >/dev/null 2>&1 || true; /etc/init.d/firewall reload >/dev/null 2>&1 || true; /etc/init.d/odhcpd restart >/dev/null 2>&1 || true; /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true; /etc/init.d/rpcd reload >/dev/null 2>&1 || true; ark_invalidate_caches) >/dev/null 2>&1 </dev/null &
 			echo ok
 			;;
@@ -1766,6 +2066,10 @@ set_ipv6_mode() {
 			uci -q delete dhcp.wan.ra
 			uci -q delete dhcp.wan.ndp
 			uci -q delete dhcp.wan.master
+			uci -q delete dhcp.wan6.dhcpv6 2>/dev/null || true
+			uci -q delete dhcp.wan6.ra 2>/dev/null || true
+			uci -q delete dhcp.wan6.ndp 2>/dev/null || true
+			uci -q delete dhcp.wan6.master 2>/dev/null || true
 			uci -q set dhcp.lan.ignore='1'
 			uci commit dhcp
 			uci -q set equipe_dashboard.ipv6.mode='ipv6_only'
@@ -1776,15 +2080,21 @@ set_ipv6_mode() {
 			echo ok
 			;;
 		ipv6_clat)
+			clat_prev_mode="${prev_v6:-dual_stack}"
 			save_pre_clat_state
 			enable_ipv6_dual_stack
 			clean_nptv6_firewall
 			clean_ipv6_selective_firewall
-			uci -q delete dhcp.lan.ignore
+			[ "$prev_v6" = "ipv6_only" ] && uci -q delete dhcp.lan.ignore
 			uci -q delete dhcp.lan.ra_pref64 2>/dev/null || true
 			uci commit dhcp
 			if ! sync_ipv6_clat_tunnel; then
 				clean_ipv6_clat_tunnel
+				case "$clat_prev_mode" in
+					ipv4_only|dual_stack|selective|nptv6|ipv6_only)
+						set_ipv6_mode "$clat_prev_mode" >/dev/null 2>&1 || true
+						;;
+				esac
 				return 3
 			fi
 			uci -q set equipe_dashboard.ipv6=ipv6
@@ -1812,6 +2122,10 @@ set_ipv6_mode() {
 
 set_ipv6_relay() {
 	local state mode
+	if ark_is_satellite_or_ap || ark_is_hub_mode; then
+		echo "NDP Relay indisponivel em Modo AP/HUB/Satelite" >&2
+		exit 2
+	fi
 	state="$1"
 	case "$state" in 1|true) state=1 ;; *) state=0 ;; esac
 	mode="$(uci -q get equipe_dashboard.ipv6.mode || echo dual_stack)"
@@ -1836,6 +2150,14 @@ set_ipv6_relay() {
 			uci -q set dhcp.wan.ra='relay'
 			uci -q set dhcp.wan.ndp='relay'
 			uci -q set dhcp.wan.master='1'
+			if uci -q get network.wan6 >/dev/null 2>&1; then
+				uci -q set dhcp.wan6=dhcp
+				uci -q set dhcp.wan6.interface='wan6'
+				uci -q delete dhcp.wan6.dhcpv6 2>/dev/null || true
+				uci -q set dhcp.wan6.ra='relay'
+				uci -q set dhcp.wan6.ndp='relay'
+				uci -q set dhcp.wan6.master='1'
+			fi
 		else
 			uci -q set dhcp.lan.dhcpv6='server'
 			uci -q set dhcp.lan.ra='server'
@@ -1845,6 +2167,10 @@ set_ipv6_relay() {
 			uci -q delete dhcp.wan.ra
 			uci -q delete dhcp.wan.ndp
 			uci -q delete dhcp.wan.master
+			uci -q delete dhcp.wan6.dhcpv6 2>/dev/null || true
+			uci -q delete dhcp.wan6.ra 2>/dev/null || true
+			uci -q delete dhcp.wan6.ndp 2>/dev/null || true
+			uci -q delete dhcp.wan6.master 2>/dev/null || true
 		fi
 		uci commit dhcp
 		ark_sync_lan_ipv6_dns no_restart
@@ -1903,7 +2229,7 @@ get_ipv6_status() {
 			lan_dev="$(uci -q get network.lan.ifname || echo br-lan)"
 		fi
 	fi
-	prefix_delegated="$(ip -6 route show 2>/dev/null | grep -E 'proto (kernel|ra|static)' | grep -v 'fe80::' | grep -vE '^fd[0-9a-fA-F]{2}:' | head -n 1 | awk '{print $1}')"
+	prefix_delegated="$(ip -6 route show 2>/dev/null | grep -E 'proto (kernel|ra|static)' | awk '/^[23][0-9a-fA-F]*:.*\/[0-9]+/ {print $1; exit}')"
 	lan_ip6="$(ip -6 addr show dev "$lan_dev" scope global 2>/dev/null | grep -vE 'fd[0-9a-fA-F]{2}:' | grep 'inet6' | head -n 1 | awk '{print $2}')"
 	ula_ip6="$(ip -6 addr show dev "$lan_dev" scope global 2>/dev/null | grep -E 'fd[0-9a-fA-F]{2}:' | grep 'inet6' | head -n 1 | awk '{print $2}')"
 	ula_prefix="$(uci -q get network.globals.ula_prefix || echo '')"
@@ -2143,9 +2469,36 @@ get_configured_ping_track_ips() {
 	printf '%s\n' "$ips"
 }
 
+_ark_mwan3_active_wans() {
+	local w auto dis_f p d tl wan1_dis
+	wan1_dis="$(uci -q get network.ark_ports.wan1_disabled 2>/dev/null || echo 0)"
+	for w in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=interface$/\1/p' | grep -E '^(wan|wwan)([0-9]+)?$'); do
+		case "$w" in
+			wan6|*_6|*6|*_modem|*_mgmt) continue ;;
+		esac
+		[ "$w" = "wan" ] && [ "$wan1_dis" = "1" ] && continue
+		auto="$(uci -q get "network.$w.auto" 2>/dev/null || printf '1')"
+		[ "$auto" != "0" ] || continue
+		dis_f="$(uci -q get "network.$w.disabled" 2>/dev/null || printf '0')"
+		[ "$dis_f" != "1" ] || continue
+		p="$(uci -q get "network.$w.proto" 2>/dev/null || printf 'none')"
+		d="$(uci -q get "network.$w.device" 2>/dev/null || uci -q get "network.$w.ifname" 2>/dev/null || printf '')"
+		tl="$(uci -q get "network.$w.tunlink" 2>/dev/null || printf '')"
+		case "$d" in @*) d="" ;; esac
+		case "$p" in
+			dhcp|pppoe|static|qmi|mbim|ncm|modemmanager|wwan|pppoa)
+				[ -n "$d" ] && printf '%s\n' "$w"
+				;;
+			dslite|map|464xlat|6rd|6in4)
+				{ [ -n "$d" ] || [ -n "$tl" ]; } && printf '%s\n' "$w"
+				;;
+		esac
+	done
+}
+
 ensure_mwan3_ark_config() {
-	local sec active_wans active_wan_count w auto dis_f p d m_sec is_active act m_mem m_target
-	local wan_idx track_ips has_wan2 current_mwan_mode lan_net lan_prefix primary_policy r_sec r_pol mwan3_init
+	local sec active_wans active_wan_count w p m_sec is_active act m_mem m_target
+	local wan_idx track_ips has_wan has_wan2 first_wan second_wan current_mwan_mode lan_net lan_prefix primary_policy r_sec r_pol mwan3_init
 	{ [ -f "${ARK_ROOT:-}/etc/config/mwan3" ] || [ -f /etc/config/mwan3 ]; } || return 0
 	mwan3_init=""
 	if [ -n "${ARK_ROOT:-}" ]; then
@@ -2153,36 +2506,40 @@ ensure_mwan3_ark_config() {
 	elif [ -x /etc/init.d/mwan3 ]; then
 		mwan3_init="/etc/init.d/mwan3"
 	fi
+	if ark_is_satellite_or_ap || ark_is_hub_mode; then
+		if [ -n "$mwan3_init" ]; then
+			"$mwan3_init" stop >/dev/null 2>&1 || true
+			"$mwan3_init" disable >/dev/null 2>&1 || true
+		fi
+		return 0
+	fi
 	for sec in wan6 wanb wanb6 wanb_m1_w2 wanb_m1_w3 wanb_m2_w2 wan6_m1_w3 wan6_m2_w3 wanb6_m1_w2 wanb6_m1_w3 wanb6_m2_w2 wanb_only wan_wanb wanb_wan default_rule_v6 device_wan1_pref device_wan2_pref bypass_private; do
 		uci -q delete "mwan3.$sec" 2>/dev/null || true
 	done
 	active_wans=""
 	active_wan_count=0
-	for w in $(uci -q show network | grep '=interface' | cut -d. -f2 | cut -d= -f1 | grep -E '^wan([0-9]+)?$'); do
-		auto="$(uci -q get "network.$w.auto" || printf '1')"
-		[ "$auto" != "0" ] || continue
-		dis_f="$(uci -q get "network.$w.disabled" 2>/dev/null || printf '0')"
-		[ "$dis_f" != "1" ] || continue
-		p="$(uci -q get "network.$w.proto" || printf 'none')"
-		d="$(uci -q get "network.$w.device" || uci -q get "network.$w.ifname" || printf '')"
-		if [ "$p" != "none" ] && [ "$p" != "dhcpv6" ] && [ "$w" != "wan6" ] && [ -n "$d" ]; then
-			active_wans="$active_wans $w"
-			active_wan_count=$((active_wan_count + 1))
+	has_wan=0
+	has_wan2=0
+	first_wan=""
+	second_wan=""
+	for w in $(_ark_mwan3_active_wans); do
+		active_wans="${active_wans:+$active_wans }$w"
+		active_wan_count=$((active_wan_count + 1))
+		[ "$w" = "wan" ] && has_wan=1
+		[ "$w" = "wan2" ] && has_wan2=1
+		if [ -z "$first_wan" ]; then
+			first_wan="$w"
+		elif [ -z "$second_wan" ]; then
+			second_wan="$w"
 		fi
 	done
-	[ -n "$active_wans" ] || active_wans="wan"
+	[ -n "$active_wans" ] || { active_wans="wan"; first_wan="wan"; has_wan=1; }
 
 	if [ "$active_wan_count" -lt 2 ]; then
 		# Roteador com apenas 1 WAN: desativa servico mwan3 para garantir rotas puras do kernel e zero falsos positivos
 		if [ -n "$mwan3_init" ]; then
 			"$mwan3_init" stop >/dev/null 2>&1 || true
 			"$mwan3_init" disable >/dev/null 2>&1 || true
-		fi
-		if [ "$(uci -q get equipe_dashboard.ipv6.mode)" = "nptv6" ]; then
-			clean_nptv6_firewall
-			uci -q set equipe_dashboard.ipv6=ipv6
-			uci -q set equipe_dashboard.ipv6.mode='dual_stack'
-			uci commit equipe_dashboard 2>/dev/null || true
 		fi
 	else
 		# Respeitar user_disabled=1 (AL-ARK-021) e speedify.desired_state=connected (L3-P0-216)
@@ -2228,7 +2585,7 @@ ensure_mwan3_ark_config() {
 		fi
 	done
 
-	for p in wan_only wan2_only wan3_only wan4_only balanced wan_then_wan2 wan2_then_wan wan1_pref wan2_pref; do
+	for p in wan_only wan2_only wan3_only wan4_only wwan_only wwan0_only balanced wan_then_wan2 wan2_then_wan wan1_pref wan2_pref; do
 		uci -q delete "mwan3.$p.use_member" 2>/dev/null || true
 	done
 	wan_idx=1
@@ -2272,33 +2629,30 @@ ensure_mwan3_ark_config() {
 		wan_idx=$((wan_idx + 1))
 	done
 
-	has_wan2=0
-	for act in $active_wans; do
-		[ "$act" = "wan2" ] && has_wan2=1
-	done
+	# WAN-13: politicas dinamicas sem refs orfas a 'wan' em all_lan (ex.: wan2+wan3) ou wan+wan3/wwan
+	if [ "$active_wan_count" -ge 2 ] && [ -n "$first_wan" ] && [ -n "$second_wan" ]; then
+		uci -q set "mwan3.${second_wan}_m1_w3=member"
+		uci -q set "mwan3.${second_wan}_m1_w3.interface=$second_wan"
+		uci -q set "mwan3.${second_wan}_m1_w3.metric=1"
+		uci -q set "mwan3.${second_wan}_m1_w3.weight=3"
 
-	if [ "$has_wan2" = "1" ]; then
-		# Politica especifica de Failover com WAN2 como principal e WAN1 como reserva
-		uci -q set "mwan3.wan2_m1_w3=member"
-		uci -q set "mwan3.wan2_m1_w3.interface=wan2"
-		uci -q set "mwan3.wan2_m1_w3.metric=1"
-		uci -q set "mwan3.wan2_m1_w3.weight=3"
-		uci -q set "mwan3.wan_m2_w3=member"
-		uci -q set "mwan3.wan_m2_w3.interface=wan"
-		uci -q set "mwan3.wan_m2_w3.metric=2"
-		uci -q set "mwan3.wan_m2_w3.weight=3"
+		uci -q set "mwan3.${first_wan}_m2_w3=member"
+		uci -q set "mwan3.${first_wan}_m2_w3.interface=$first_wan"
+		uci -q set "mwan3.${first_wan}_m2_w3.metric=2"
+		uci -q set "mwan3.${first_wan}_m2_w3.weight=3"
+
 		uci -q set mwan3.wan2_then_wan=policy
-		uci -q add_list "mwan3.wan2_then_wan.use_member=wan2_m1_w3"
-		uci -q add_list "mwan3.wan2_then_wan.use_member=wan_m2_w3"
+		uci -q add_list "mwan3.wan2_then_wan.use_member=${second_wan}_m1_w3"
+		uci -q add_list "mwan3.wan2_then_wan.use_member=${first_wan}_m2_w3"
 
 		# Politicas estaveis por dispositivo (Device Pinning com failover seletivo) - max 15 chars
 		uci -q set mwan3.wan1_pref=policy
-		uci -q add_list "mwan3.wan1_pref.use_member=wan_m1_w3"
-		uci -q add_list "mwan3.wan1_pref.use_member=wan2_m2_w3"
+		uci -q add_list "mwan3.wan1_pref.use_member=${first_wan}_m1_w3"
+		uci -q add_list "mwan3.wan1_pref.use_member=${second_wan}_m2_w3"
 
 		uci -q set mwan3.wan2_pref=policy
-		uci -q add_list "mwan3.wan2_pref.use_member=wan2_m1_w3"
-		uci -q add_list "mwan3.wan2_pref.use_member=wan_m2_w3"
+		uci -q add_list "mwan3.wan2_pref.use_member=${second_wan}_m1_w3"
+		uci -q add_list "mwan3.wan2_pref.use_member=${first_wan}_m2_w3"
 	else
 		uci -q delete mwan3.wan2_then_wan 2>/dev/null || true
 		uci -q delete mwan3.wan2_pref 2>/dev/null || true
@@ -2307,6 +2661,11 @@ ensure_mwan3_ark_config() {
 		uci -q delete mwan3.wan2_m2_w3 2>/dev/null || true
 		uci -q delete mwan3.dev_pool1 2>/dev/null || true
 		uci -q delete mwan3.dev_pool2 2>/dev/null || true
+	fi
+	if [ "$has_wan" = "0" ]; then
+		uci -q delete mwan3.wan_m1_w3 2>/dev/null || true
+		uci -q delete mwan3.wan_m2_w3 2>/dev/null || true
+		uci -q delete mwan3.wan_only 2>/dev/null || true
 	fi
 
 	# 1. Regras 0-2: Bypass estrito de redes privadas RFC1918 (LAN, ONUs, Starlink, ZeroTier)
@@ -2325,9 +2684,9 @@ ensure_mwan3_ark_config() {
 	uci -q set mwan3.bypass_pvt172.dest_ip='172.16.0.0/12'
 	uci -q set mwan3.bypass_pvt172.use_policy=default
 
-	# 2. Regras de Pools por Dispositivo (apenas se modo balanced_devices estiver explicitamente selecionado e Auto-WAN nao estiver desativado)
+	# 2. Regras de Pools por Dispositivo (apenas se modo balanced_devices estiver explicitamente selecionado e >=2 WANs)
 	current_mwan_mode="$(uci -q get equipe_dashboard.mwan.mode || printf 'failover')"
-	if [ "$current_mwan_mode" = "balanced_devices" ]; then
+	if [ "$current_mwan_mode" = "balanced_devices" ] && [ "$active_wan_count" -ge 2 ]; then
 		lan_net="$(uci -q get "network.lan.ipaddr" || printf '192.168.73.1')"
 		lan_prefix="$(printf '%s' "$lan_net" | cut -d. -f1-3)"
 		[ -n "$lan_prefix" ] || lan_prefix="192.168.73"
@@ -2349,16 +2708,16 @@ ensure_mwan3_ark_config() {
 		uci -q delete mwan3.dev_pool2
 	fi
 
-	# Politica primaria dinamica (identifica automaticamente se a WAN 1 ou WAN 2 e a principal)
+	# Politica primaria dinamica (suporta wan+wan2, wan+wan3, wan2+wan3, wwan*, tuneis - WAN-13)
 	primary_policy="wan_then_wan2"
 	case "$current_mwan_mode" in
 		failover_wan2|wan2_then_wan) primary_policy="wan2_then_wan" ;;
-		wan2|wan2_only) primary_policy="wan2_only" ;;
-		wan1|wan|wan_only) primary_policy="wan_only" ;;
+		wan2|wan2_only) [ "$has_wan2" = "1" ] && primary_policy="wan2_only" || primary_policy="${second_wan:-$first_wan}_only" ;;
+		wan1|wan|wan_only) primary_policy="${first_wan}_only" ;;
 		*) primary_policy="wan_then_wan2" ;;
 	esac
-	if [ "$has_wan2" = "0" ]; then
-		primary_policy="wan_only"
+	if [ "$active_wan_count" -lt 2 ]; then
+		primary_policy="${first_wan}_only"
 	fi
 
 	# Regras de DNS de Ultra-Baixa Latencia (Sem Sticky / Failover Instantaneo)
@@ -2526,7 +2885,7 @@ ensure_mwan3_ark_config() {
 }
 
 mwan3_sync_lifecycle() {
-	local w mwan3_init mwan3_cfg active_cnt=0 auto dis_f p d
+	local w mwan3_init mwan3_cfg active_cnt=0
 	if [ -n "${ARK_ROOT:-}" ]; then
 		mwan3_init="${ARK_ROOT}/etc/init.d/mwan3"
 		mwan3_cfg="${ARK_ROOT}/etc/config/mwan3"
@@ -2536,18 +2895,13 @@ mwan3_sync_lifecycle() {
 	fi
 	[ -x "$mwan3_init" ] || return 0
 	[ -f "$mwan3_cfg" ] || return 0
-	for w in $(uci -q show network | grep '=interface' | cut -d. -f2 | cut -d= -f1 | grep -E '^wan([0-9]+)?$'); do
-		case "$w" in
-			wan6|*_6|*6) continue ;;
-		esac
-		auto="$(uci -q get "network.$w.auto" || echo '1')"
-		[ "$auto" != "0" ] || continue
-		dis_f="$(uci -q get "network.$w.disabled" 2>/dev/null || echo '0')"
-		[ "$dis_f" != "1" ] || continue
-		p="$(uci -q get "network.$w.proto" || echo 'none')"
-		d="$(uci -q get "network.$w.device" || uci -q get "network.$w.ifname" || echo '')"
-		case "$d" in @*) continue ;; esac
-		[ "$p" != "none" ] && [ "$p" != "dhcpv6" ] && [ -n "$d" ] && active_cnt=$((active_cnt + 1))
+	if ark_is_satellite_or_ap || ark_is_hub_mode; then
+		"$mwan3_init" stop >/dev/null 2>&1 || true
+		"$mwan3_init" disable >/dev/null 2>&1 || true
+		return 0
+	fi
+	for w in $(_ark_mwan3_active_wans); do
+		active_cnt=$((active_cnt + 1))
 	done
 	if [ "$active_cnt" -lt 2 ]; then
 		logger -t equipe-mwan "Single-WAN detectado ($active_cnt interface WAN ativa). MWAN3 pausado em standby para economizar CPU/RAM."

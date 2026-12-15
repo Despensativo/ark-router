@@ -4,6 +4,7 @@ ARK Router Automated Test Suite - NetWatch (ICMP/UDP Stability, Jitter & Outage 
 """
 import json
 import os
+import re
 import subprocess
 import time
 import unittest
@@ -283,9 +284,7 @@ class TestNetwatch(unittest.TestCase):
             src = f.read()
         script = src + """
 const roActs = [
-  'netwatch-status', 'netwatch-history', 'netwatch-export',
-  'netwatch-probe-once', 'netwatch-start', 'netwatch-stop',
-  'netwatch-clear', 'netwatch-config-set', 'netwatch-flush'
+  'netwatch-status', 'netwatch-history', 'netwatch-export', 'netwatch-probe-once'
 ];
 for (const a of roActs) {
   const res = classifyArkMutation('/usr/sbin/equipe-dashboard-control', [a]);
@@ -293,9 +292,16 @@ for (const a of roActs) {
     throw new Error('Expected readOnly=true for ' + a + ', got ' + JSON.stringify(res));
   }
 }
-const mutRes = classifyArkMutation('/usr/sbin/equipe-dashboard-control', ['sqm-enable']);
-if (!mutRes || mutRes.readOnly !== false) {
-  throw new Error('Expected readOnly=false for sqm-enable');
+// NW-06: mutating netwatch actions must NOT be classified as readOnly
+const mutActs = [
+  'netwatch-start', 'netwatch-stop', 'netwatch-clear',
+  'netwatch-config-set', 'netwatch-flush', 'sqm-enable'
+];
+for (const a of mutActs) {
+  const mutRes = classifyArkMutation('/usr/sbin/equipe-dashboard-control', [a]);
+  if (!mutRes || mutRes.readOnly !== false) {
+    throw new Error('Expected readOnly=false for ' + a + ', got ' + JSON.stringify(mutRes));
+  }
 }
 console.log('NETWATCH_RO_OK');
 """
@@ -1149,6 +1155,52 @@ console.log('ROLLING_PROFILES_OK');
         self.assertEqual(r_once.returncode, 0, r_once.stderr)
         st = json.loads(self._run_nw("netwatch-status").stdout)
         self.assertEqual(st["verdict"]["code"], "HEALTHY")
+
+    def test_20_dynamic_icmp_payload_prevents_periodic_checksum_pothole(self):
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        uc_path = os.path.join(repo_root, "root", "usr", "lib", "ark", "ark-netwatchd.uc")
+        with open(uc_path, "r", encoding="utf-8") as f:
+            uc_src = f.read()
+
+        self.assertNotIn('"ARKNW001"', uc_src)
+        self.assertNotIn("(tick_count & 0x07ff) << 5", uc_src)
+        self.assertIn("function build_icmp_payload(t0, tick, idx)", uc_src)
+        self.assertIn("build_icmp_payload(t_icmp_sent, tick_count, i)", uc_src)
+
+        m_ck = re.search(r"function icmp_checksum\(pkt\)\s*\{.*?\n\}", uc_src, re.S)
+        m_pl = re.search(r"function build_icmp_payload\(t0, tick, idx\)\s*\{.*?\n\}", uc_src, re.S)
+        self.assertIsNotNone(m_ck)
+        self.assertIsNotNone(m_pl)
+
+        js_body = m_ck.group(0) + "\n" + m_pl.group(0)
+        js_body = js_body.replace("let length =", "let _len =").replace("length(pkt)", "pkt.length").replace("length(t0)", "t0.length")
+        js_body = js_body.replace("let len = pkt.length;", "let ln = pkt.length;").replace("len & 1", "ln & 1").replace("len - 1", "ln - 1").replace("i + 1 < len", "i + 1 < ln")
+        js_code = (
+            "function ord(s, i) { return s.charCodeAt(i) & 0xff; }\n"
+            "function chr(n) { return String.fromCharCode(n & 0xff); }\n"
+            "function sprintf(_fmt, sc, ns, tk, ix) {\n"
+            "  const hex = (v, w) => (v >>> 0).toString(16).padStart(w, '0').slice(-w);\n"
+            "  return 'ARKNW' + hex(sc, 4) + hex(ns, 8) + hex(tk, 2) + hex(ix, 1);\n"
+            "}\n"
+            + js_body +
+            "\nconst icmpId = 0x4af5;\n"
+            "const ticks = [[1356, [100, 111111111]], [3404, [2148, 222222222]], [1521, [265, 333333333]], [3569, [2313, 444444444]]];\n"
+            "const out = ticks.map(([tk, t0]) => {\n"
+            "  const seq = (tk * 16) & 0xffff;\n"
+            "  const pay = build_icmp_payload(t0, tk, 0);\n"
+            "  const h0 = chr(8) + chr(0) + chr(0) + chr(0) + chr((icmpId >> 8) & 255) + chr(icmpId & 255) + chr((seq >> 8) & 255) + chr(seq & 255) + pay;\n"
+            "  return { tk, seq, payLen: pay.length, ck: icmp_checksum(h0) };\n"
+            "});\n"
+            "console.log(JSON.stringify(out));\n"
+        )
+        res = subprocess.run(["node", "-e", js_code], capture_output=True, text=True, check=True)
+        rows = json.loads(res.stdout)
+        self.assertEqual(len(rows), 4)
+        for row in rows:
+            self.assertEqual(row["payLen"], 20)
+        # Ticks separated by 2048 must neither reuse seq nor collide on static ICMP checksum
+        self.assertNotEqual(rows[0]["seq"], rows[1]["seq"])
+        self.assertEqual(len({r["ck"] for r in rows}), 4)
 
 
 if __name__ == "__main__":

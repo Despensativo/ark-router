@@ -103,10 +103,11 @@ class TestLoopPreventionGuardrails(unittest.TestCase):
         with open(mwan_v6, "r", encoding="utf-8") as f:
             v6_content = f.read()
 
-        self.assertIn('grep -E \'^wan([0-9]+)?$\'', v6_content, "Filtro de WANs deve usar regex específico para interfaces WAN físicas")
-        self.assertIn('[ "$p" != "dhcpv6" ]', v6_content, "Filtro de WANs deve ignorar proto dhcpv6")
-        self.assertIn('[ "$w" != "wan6" ]', v6_content, "Filtro de WANs deve ignorar interface wan6")
-        self.assertIn('/etc/init.d/mwan3 stop', v6_content, "Quando active_wan_count < 2, mwan3 deve ser parado para Single-WAN pura")
+        self.assertIn("_ark_mwan3_active_wans()", v6_content, "Helper _ark_mwan3_active_wans() deve centralizar contagem de WANs ativas")
+        self.assertIn("grep -E '^(wan|wwan)([0-9]+)?$'", v6_content, "Filtro de WANs deve usar regex específico para interfaces WAN/WWAN")
+        self.assertIn("wan6|*_6|*6", v6_content, "Filtro de WANs deve ignorar interface wan6 e sufixos IPv6")
+        self.assertNotIn("dhcpv6|", v6_content[v6_content.find("_ark_mwan3_active_wans()"):v6_content.find("ensure_mwan3_ark_config()")], "Filtro de WANs deve ignorar proto dhcpv6")
+        self.assertIn('"$mwan3_init" stop', v6_content, "Quando active_wan_count < 2, mwan3 deve ser parado para Single-WAN pura")
 
     def test_06_mobile_css_and_modal_state_machine(self):
         """Loop 6: Garante contenção de CSS mobile e máquina de estados anti-reabertura de modais."""

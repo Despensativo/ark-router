@@ -1,5 +1,5 @@
 metadata:
-  version: 2.2.37
+  version: 2.2.38
   schema_version: '1.0'
   total_features: 76
   canonical_repo: GitHub/luci-app-ark-router
@@ -245,6 +245,7 @@ features:
   version: 2.2.24
   tests:
   - tests/test_wan_matrix.py
+  - tests/test_wan_media_topology.py
   - tests/test_port_topology_remap.py
   real_hw_required: false
 - id: ARK-WAN-002
@@ -1388,6 +1389,7 @@ features:
   version: 1.5.2
   tests:
   - tests/test_wan_matrix.py
+  - tests/test_wan_media_topology.py
   - tests/test_doctor_safety.py
   real_hw_required: false
 - id: ARK-SQM-001
@@ -1478,6 +1480,7 @@ features:
   version: 1.5.2
   tests:
   - tests/test_wan_matrix.py
+  - tests/test_wan_media_topology.py
   - tests/test_doctor_safety.py
   - tests/test_sqm_reliability.py
   - tests/test_qos_resources.py
@@ -2960,6 +2963,7 @@ features:
   version: 1.5.2
   tests:
   - tests/test_wan_matrix.py
+  - tests/test_wan_media_topology.py
   - tests/test_doctor_safety.py
   - tests/test_firewall_engine.py
   - tests/test_post_upgrade_safeguards.py
@@ -3500,6 +3504,7 @@ features:
   version: 1.5.2
   tests:
   - tests/test_wan_matrix.py
+  - tests/test_wan_media_topology.py
   - tests/test_doctor_safety.py
   real_hw_required: false
 - id: ARK-SYS-008

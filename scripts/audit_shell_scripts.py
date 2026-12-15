@@ -6,6 +6,7 @@ Scans all shell scripts in root/usr/lib/ark/ and root/ to verify:
 2. POSIX /bin/sh syntax integrity (via sh -n).
 3. Firewall rule isolation (Rule 11: fw4 vs fw3).
 4. MTU Baby Jumbo device consolidation (Rule 10: ark_ensure_phys_device_mtu).
+5. BusyBox tr compatibility (forbids POSIX [:class:] in tr calls across root/ and runtime installers).
 """
 
 import os
@@ -49,6 +50,23 @@ def audit_duplicate_functions():
                             defined_funcs[fn] = (rel_path, line_no)
     return errors
 
+_SKIP_SHELL_EXTS = (".js", ".mjs", ".cjs", ".css", ".html", ".htm", ".json", ".md", ".locations", ".conf", ".yaml", ".yml", ".po", ".ut", ".uc", ".lua", ".py", ".nft", ".png", ".svg", ".ico", ".help", ".txt")
+
+
+def _is_shell_script_file(path, filename):
+    """Returns True if filename is .sh or starts with a POSIX/ash/bash shebang."""
+    if filename.startswith("._") or filename.endswith(_SKIP_SHELL_EXTS):
+        return False
+    if filename.endswith(".sh"):
+        return True
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+            first_line = fh.readline()
+            return first_line.startswith("#!/") and any(k in first_line for k in ("sh", "ash", "bash"))
+    except Exception:
+        return False
+
+
 def audit_shell_syntax():
     """Runs 'sh -n' on all shell scripts in root/, scripts/, and tests/."""
     errors = []
@@ -63,17 +81,7 @@ def audit_shell_syntax():
                 path = os.path.join(root, f)
                 rel_path = os.path.relpath(path, REPO_ROOT)
 
-                is_sh = f.endswith(".sh")
-                if not is_sh:
-                    try:
-                        with open(path, "r", encoding="utf-8", errors="ignore") as fh:
-                            first_line = fh.readline()
-                            if first_line.startswith("#!/") and ("sh" in first_line or "ash" in first_line or "bash" in first_line):
-                                is_sh = True
-                    except Exception:
-                        pass
-
-                if is_sh:
+                if _is_shell_script_file(path, f):
                     sh_bin = shutil.which("sh")
                     if not sh_bin:
                         for cand in [r"C:\Program Files\Git\bin\sh.exe", r"C:\Program Files\Git\usr\bin\sh.exe", r"C:\Program Files (x86)\Git\bin\sh.exe"]:
@@ -568,6 +576,281 @@ def audit_openwrt_manual_compliance():
     return errors
 
 
+def _find_tr_posix_class_hits(text):
+    """Finds `tr` invocations passing POSIX [:class:] arguments inside shell source."""
+    # Strip embedded python/ucode heredoc bodies while preserving line numbers,
+    # and record closing lines of other heredocs so unbalanced text quotes cannot leak.
+    lines = text.splitlines(keepends=True)
+    cleaned = []
+    hd_end = None
+    hd_skip = False
+    hd_close_lines = set()
+    py_hd_re = re.compile(r"^\s*(?:exec\s+)?(?:python3?|ucode)\b.*<<-?\s*['\"]?([A-Za-z0-9_]+)['\"]?")
+    any_hd_re = re.compile(r"<<-?\s*['\"]?([A-Za-z0-9_]+)['\"]?")
+    for idx, ln in enumerate(lines, 1):
+        if hd_end is not None:
+            if ln.strip() == hd_end:
+                if not hd_skip:
+                    hd_close_lines.add(idx)
+                hd_end = None
+                hd_skip = False
+                cleaned.append(ln)
+                continue
+            cleaned.append(("\n" if ln.endswith("\n") else "") if hd_skip else ln)
+            continue
+        if not ln.lstrip().startswith("#"):
+            pm = py_hd_re.search(ln)
+            if pm:
+                hd_end = pm.group(1)
+                hd_skip = True
+            else:
+                am = any_hd_re.search(ln)
+                if am and "<<" in ln and "<<<" not in ln:
+                    hd_end = am.group(1)
+                    hd_skip = False
+        cleaned.append(ln)
+    src = "".join(cleaned)
+
+    cmds = []
+    stack = []
+    cmd_tokens = []
+    cur_tok = []
+    cur_line = None
+    quote = None
+    param_depth = 0
+    case_depth = 0
+    in_comment = False
+    line_no = 1
+    i = 0
+    n = len(src)
+
+    def flush_tok():
+        nonlocal cur_tok, cur_line, case_depth
+        if cur_tok:
+            tok = "".join(cur_tok)
+            cmd_tokens.append((tok, cur_line))
+            if len(cmd_tokens) == 1:
+                if tok == "case":
+                    case_depth += 1
+                elif tok == "esac" and case_depth > 0:
+                    case_depth -= 1
+            cur_tok = []
+            cur_line = None
+
+    def flush_cmd():
+        nonlocal cmd_tokens
+        flush_tok()
+        if cmd_tokens:
+            cmds.append(cmd_tokens)
+            cmd_tokens = []
+
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+
+        if ch == "\n" and line_no in hd_close_lines:
+            quote = None
+
+        if in_comment:
+            if ch == "\n":
+                in_comment = False
+                line_no += 1
+            i += 1
+            continue
+
+        if quote == "'":
+            if ch == "'":
+                quote = None
+            else:
+                if cur_line is None:
+                    cur_line = line_no
+                cur_tok.append(ch)
+            if ch == "\n":
+                line_no += 1
+            i += 1
+            continue
+
+        if ch == "\\":
+            if nxt == "\n":
+                line_no += 1
+                i += 2
+                continue
+            if nxt:
+                if cur_line is None:
+                    cur_line = line_no
+                cur_tok.append(ch + nxt)
+                i += 2
+                continue
+
+        if quote == '"':
+            if ch == '"':
+                quote = None
+                i += 1
+                continue
+            if ch == "$" and nxt == "(":
+                stack.append(("$(", cmd_tokens, cur_tok, cur_line, quote, param_depth, case_depth))
+                cmd_tokens, cur_tok, cur_line, quote, param_depth, case_depth = [], [], None, None, 0, 0
+                i += 2
+                continue
+            if ch == "`":
+                stack.append(("`", cmd_tokens, cur_tok, cur_line, quote, param_depth, case_depth))
+                cmd_tokens, cur_tok, cur_line, quote, param_depth, case_depth = [], [], None, None, 0, 0
+                i += 1
+                continue
+            if cur_line is None:
+                cur_line = line_no
+            cur_tok.append(ch)
+            if ch == "\n":
+                line_no += 1
+            i += 1
+            continue
+
+        if ch == "#" and not cur_tok:
+            in_comment = True
+            i += 1
+            continue
+        if ch == "'":
+            if cur_line is None:
+                cur_line = line_no
+            quote = "'"
+            i += 1
+            continue
+        if ch == '"':
+            if cur_line is None:
+                cur_line = line_no
+            quote = '"'
+            i += 1
+            continue
+        if ch == "$" and nxt == "(":
+            if cur_line is None:
+                cur_line = line_no
+            stack.append(("$(", cmd_tokens, cur_tok, cur_line, quote, param_depth, case_depth))
+            cmd_tokens, cur_tok, cur_line, quote, param_depth, case_depth = [], [], None, None, 0, 0
+            i += 2
+            continue
+        if ch == "$" and nxt == "{":
+            if cur_line is None:
+                cur_line = line_no
+            cur_tok.append("${")
+            param_depth += 1
+            i += 2
+            continue
+        if param_depth > 0:
+            if ch == "{":
+                param_depth += 1
+            elif ch == "}":
+                param_depth -= 1
+            if cur_line is None:
+                cur_line = line_no
+            cur_tok.append(ch)
+            if ch == "\n":
+                line_no += 1
+            i += 1
+            continue
+        if ch == "`":
+            if stack and stack[-1][0] == "`":
+                flush_cmd()
+                _, cmd_tokens, cur_tok, cur_line, quote, param_depth, case_depth = stack.pop()
+                if cur_line is None:
+                    cur_line = line_no
+                cur_tok.append("`...`")
+            else:
+                stack.append(("`", cmd_tokens, cur_tok, cur_line, quote, param_depth, case_depth))
+                cmd_tokens, cur_tok, cur_line, quote, param_depth, case_depth = [], [], None, None, 0, 0
+            i += 1
+            continue
+        if ch == "(" and not cur_tok:
+            stack.append(("(", cmd_tokens, cur_tok, cur_line, quote, param_depth, case_depth))
+            cmd_tokens, cur_tok, cur_line, quote, param_depth, case_depth = [], [], None, None, 0, 0
+            i += 1
+            continue
+        if ch == ")" and stack and stack[-1][0] in ("$(", "(") and case_depth == 0:
+            flush_cmd()
+            kind, cmd_tokens, cur_tok, cur_line, quote, param_depth, case_depth = stack.pop()
+            if kind == "$(":
+                if cur_line is None:
+                    cur_line = line_no
+                cur_tok.append("$(...)")
+            i += 1
+            continue
+        if ch in ("|", ";", "&", "\n", "(", ")", "{", "}"):
+            flush_cmd()
+            if ch == "\n":
+                line_no += 1
+            i += 1
+            continue
+        if ch in (" ", "\t", "\r"):
+            flush_tok()
+            i += 1
+            continue
+        if cur_line is None:
+            cur_line = line_no
+        cur_tok.append(ch)
+        i += 1
+
+    flush_cmd()
+    while stack:
+        flush_cmd()
+        _, cmd_tokens, cur_tok, cur_line, quote, param_depth, case_depth = stack.pop()
+        flush_cmd()
+
+    hits = []
+    assign_re = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+    cls_re = re.compile(r"\[:[a-zA-Z]+:\]")
+    for tok_list in cmds:
+        idx = 0
+        while idx < len(tok_list) and (assign_re.match(tok_list[idx][0]) or tok_list[idx][0] in ("command", "exec", "builtin", "nohup", "env")):
+            idx += 1
+        if idx >= len(tok_list):
+            continue
+        cmd = os.path.basename(tok_list[idx][0])
+        args = tok_list[idx + 1:]
+        if cmd == "busybox" and args:
+            cmd = os.path.basename(args[0][0])
+            args = args[1:]
+        if cmd == "tr":
+            for arg, ln in args:
+                if cls_re.search(arg):
+                    hits.append((ln, arg))
+    return hits
+
+
+def audit_busybox_tr_classes(repo_root=REPO_ROOT):
+    """
+    10. Forbids POSIX character classes ([:space:], [:print:], [:lower:], [:upper:], etc.)
+        in `tr` invocations across root/ shell scripts and scripts/ runtime installers.
+        OpenWrt BusyBox builds `tr` without CONFIG_FEATURE_TR_CLASSES.
+    """
+    errors = []
+    targets = []
+    root_dir = os.path.join(repo_root, "root")
+    if os.path.isdir(root_dir):
+        for r, _, files in os.walk(root_dir):
+            for f in sorted(files):
+                p = os.path.join(r, f)
+                if _is_shell_script_file(p, f):
+                    targets.append(p)
+
+    scripts_dir = os.path.join(repo_root, "scripts")
+    if os.path.isdir(scripts_dir):
+        for f in sorted(os.listdir(scripts_dir)):
+            if f in ("install.sh", "uninstall.sh") or (f.startswith(("install", "uninstall")) and f.endswith(".sh")):
+                p = os.path.join(scripts_dir, f)
+                if os.path.isfile(p):
+                    targets.append(p)
+
+    for path in sorted(targets):
+        rel = os.path.relpath(path, repo_root).replace("\\", "/")
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            txt = fh.read()
+        for ln, arg in _find_tr_posix_class_hits(txt):
+            errors.append(
+                f"BUSYBOX TR CLASS: {rel}:{ln} usa classe POSIX em 'tr' ({arg}) — "
+                f"BusyBox OpenWrt não compila CONFIG_FEATURE_TR_CLASSES!"
+            )
+    return errors
+
+
 def main():
     print("=" * 70)
     print("ARK Router — Auditoria Preventiva de Shell, JS, RPC, CSS & Release")
@@ -575,7 +858,7 @@ def main():
 
     total_errors = []
 
-    print("[1/9] Checando colisões e funções duplicadas entre módulos...")
+    print("[1/10] Checando colisões e funções duplicadas entre módulos...")
     func_errors = audit_duplicate_functions()
     if func_errors:
         print(f"  ❌ Encontradas {len(func_errors)} colisões de funções:")
@@ -585,7 +868,7 @@ def main():
     else:
         print("  ✅ Zero colisões de função encontradas nos módulos ARK.")
 
-    print("[2/9] Checando sintaxe POSIX sh -n de todos os scripts...")
+    print("[2/10] Checando sintaxe POSIX sh -n de todos os scripts...")
     syntax_errors = audit_shell_syntax()
     if syntax_errors:
         print(f"  ❌ Encontrados {len(syntax_errors)} erros de sintaxe:")
@@ -595,7 +878,7 @@ def main():
     else:
         print("  ✅ Todos os scripts shell possuem sintaxe 100% válida.")
 
-    print("[3/9] Checando proteção e isolamento de firewall (Regra 11)...")
+    print("[3/10] Checando proteção e isolamento de firewall (Regra 11)...")
     fw_errors = audit_firewall_guards()
     if fw_errors:
         print(f"  ⚠️  Encontrados {len(fw_errors)} avisos de firewall:")
@@ -605,7 +888,7 @@ def main():
     else:
         print("  ✅ Comandos de firewall devidamente isolados por arquitetura.")
 
-    print("[4/9] Checando coerência estrita de versão em todo o ecossistema...")
+    print("[4/10] Checando coerência estrita de versão em todo o ecossistema...")
     ver_errors = audit_version_coherence()
     if ver_errors:
         print(f"  ❌ Encontrados {len(ver_errors)} erros de versão:")
@@ -615,7 +898,7 @@ def main():
     else:
         print("  ✅ Versões em VERSION, root VERSION, Makefile e common.sh 100% idênticas.")
 
-    print("[5/9] Checando chamadas entre módulos sem source (Cross-Module Call Graph)...")
+    print("[5/10] Checando chamadas entre módulos sem source (Cross-Module Call Graph)...")
     xref_errors = audit_cross_module_calls()
     if xref_errors:
         print(f"  ❌ Encontradas {len(xref_errors)} chamadas sem source:")
@@ -625,7 +908,7 @@ def main():
     else:
         print("  ✅ 100% das chamadas entre módulos possuem dependências carregadas.")
 
-    print("[6/9] Checando colisão de variáveis de loop sem 'local' (POSIX ash)...")
+    print("[6/10] Checando colisão de variáveis de loop sem 'local' (POSIX ash)...")
     loop_errors = audit_loop_variable_clobbers()
     if loop_errors:
         print(f"  ❌ Encontradas {len(loop_errors)} colisões de variável de loop:")
@@ -635,7 +918,7 @@ def main():
     else:
         print("  ✅ Zero colisões de variável de loop detectadas.")
 
-    print("[7/9] Checando contratos JS <-> Shell RPC e integridade de métodos JS...")
+    print("[7/10] Checando contratos JS <-> Shell RPC e integridade de métodos JS...")
     js_errors = audit_js_rpc_and_methods()
     if js_errors:
         print(f"  ❌ Encontrados {len(js_errors)} erros de contrato JS/RPC:")
@@ -645,7 +928,7 @@ def main():
     else:
         print("  ✅ 100% dos métodos JS e contratos RPC JS <-> Shell íntegros.")
 
-    print("[8/9] Checando paridade e integridade sintática CSS...")
+    print("[8/10] Checando paridade e integridade sintática CSS...")
     css_errors = audit_css_integrity()
     if css_errors:
         print(f"  ❌ Encontrados {len(css_errors)} erros de CSS:")
@@ -655,7 +938,7 @@ def main():
     else:
         print("  ✅ Arquivos CSS sincronizados e com chaves 100% balanceadas.")
 
-    print("[9/9] Checando conformidade com o Manual OpenWrt (swconfig / DSA / netifd / max_mtu)...")
+    print("[9/10] Checando conformidade com o Manual OpenWrt (swconfig / DSA / netifd / max_mtu)...")
     owrt_errors = audit_openwrt_manual_compliance()
     if owrt_errors:
         print(f"  ❌ Encontrados {len(owrt_errors)} erros de conformidade OpenWrt:")
@@ -664,6 +947,16 @@ def main():
         total_errors.extend(owrt_errors)
     else:
         print("  ✅ Conformidade 100% validada (/etc/board.json, swconfig vs DSA, netifd e max_mtu).")
+
+    print("[10/10] Checando ausência de classes POSIX [:...:] em chamadas 'tr' (BusyBox)...")
+    tr_errors = audit_busybox_tr_classes()
+    if tr_errors:
+        print(f"  ❌ Encontradas {len(tr_errors)} chamadas incompatíveis com BusyBox 'tr':")
+        for err in tr_errors:
+            print(f"     - {err}")
+        total_errors.extend(tr_errors)
+    else:
+        print("  ✅ Zero classes POSIX [:...:] em chamadas 'tr' (root/ e instaladores).")
 
     print("=" * 70)
     if total_errors:

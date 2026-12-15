@@ -94,7 +94,7 @@ def update_version_in_all_files(new_version: str, old_version: str, changelog_no
         if os.path.exists(i18n_bundle):
             with open(i18n_bundle, "r", encoding="utf-8") as f:
                 content = f.read()
-            content = re.sub(r"const ARK_I18N_VERSION = '[^']+';", f"const ARK_I18N_VERSION = '{new_version}';", content)
+            content = re.sub(r'const ARK_I18N_VERSION = ["\'][^"\']+["\'];', f'const ARK_I18N_VERSION = "{new_version}";', content)
             with open(i18n_bundle, "w", encoding="utf-8") as f:
                 f.write(content)
             updated_files.append(f"root/www/luci-static/resources/view/equipe-dashboard/i18n.{i18n_lang}.js")

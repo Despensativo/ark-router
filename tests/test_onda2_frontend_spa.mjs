@@ -286,9 +286,21 @@ function makeModuleSandbox(files, extra = {}) {
 		checkControlResult: (r, fallback) => {
 			if (!r || r.code) throw new Error((r && (r.stderr || r.stdout)) || fallback || 'erro');
 			return r;
-		},
-		...extra
+		}
 	});
+
+	// Expose real WAN media/framing helpers from src/core/helpers.js when not loaded explicitly
+	if (!files.includes('src/core/helpers.js')) {
+		const helpersCode = fs.readFileSync(path.join(REPO, 'src/core/helpers.js'), 'utf8');
+		const helperCtx = vm.createContext({ _t: s => s, values: cfg => (cfg && cfg.values) || {}, Object, Array, String, Number, Boolean, Math, RegExp, JSON });
+		vm.runInContext(
+			helpersCode + '\nthis._exports = { ARK_SUPPORTED_WAN_PROTO_RE, ARK_TUNNEL_WAN_PROTO_RE, ARK_WAN_MEDIA_OPTIONS, arkNormalizeWanMedia, arkWanMediaLabel, arkWanMediaSelectItems, arkWanProtoLabel, arkDetectWanTunnel, arkResolveWanShapeDev, arkWanRecommendedFraming, arkWanAutoSummaryText };',
+			helperCtx,
+			{ filename: 'src/core/helpers.js' }
+		);
+		Object.assign(ctx, helperCtx._exports);
+	}
+	Object.assign(ctx, extra);
 
 	for (const rel of files) {
 		const code = fs.readFileSync(path.join(REPO, rel), 'utf8');
@@ -309,6 +321,10 @@ function clickEl(el) {
 
 function changeEl(el) {
 	return el.dispatchEvent({ type: 'change', preventDefault() {}, stopPropagation() {} });
+}
+
+function inputEl(el) {
+	return el.dispatchEvent({ type: 'input', preventDefault() {}, stopPropagation() {} });
 }
 
 async function flushMicrotasks(n = 8) {
@@ -841,13 +857,23 @@ await test('L6B-P0-302: isGamerSqmEnabled reads values(equipeDashboardConfig).sq
 await test('L6B-P0-303: editSqmLimits does not falsely check ack-filter when UCI has no-ack-filter', () => {
 	const netSrc = fs.readFileSync(path.join(REPO, 'src/modules/network.js'), 'utf8');
 	assert.doesNotMatch(netSrc, /curEqdisc\.indexOf\(['"]ack-filter['"]\)/, 'must not use substring indexOf("ack-filter")');
-	const m = netSrc.match(/const chkAck = E\('input', \{ type: 'checkbox', checked: (\/[^/]+\/)\.test\(curEqdisc\)/);
+	const m = netSrc.match(/const chkAck = E\('input', \{ type: 'checkbox', checked: \(?(\/[^/]+\/)\.test\(curEqdisc\)/);
 	assert.ok(m, 'chkAck must use regex token test on curEqdisc');
 	const re = vm.runInNewContext(m[1]);
 	assert.equal(re.test('diffserv4 nat dual-srchost no-ack-filter wash'), false, 'no-ack-filter must NOT match');
 	assert.equal(re.test('diffserv4 nat dual-srchost ack-filter wash'), true, 'ack-filter token must match');
 	assert.equal(re.test('ack-filter'), true, 'standalone ack-filter must match');
 	assert.equal(re.test('diffserv4 ack-filter'), true, 'trailing ack-filter must match');
+
+	// Also verify chkWash uses exact token regex (never matches 'nowash') and iqOpts always keeps 'wash'
+	assert.doesNotMatch(netSrc, /curEqdisc\.indexOf\(['"]wash['"]\)/, 'chkWash must not use substring indexOf("wash")');
+	const mw = netSrc.match(/const chkWash = E\('input', \{ type: 'checkbox', checked: (\/[^/]+\/)\.test\(curEqdisc\)/);
+	assert.ok(mw, 'chkWash must use regex token test on curEqdisc');
+	const rew = vm.runInNewContext(mw[1]);
+	assert.equal(rew.test('diffserv4 nat dual-srchost nowash memlimit 4M'), false, 'nowash must NOT match wash');
+	assert.equal(rew.test('diffserv4 nat dual-srchost wash memlimit 4M'), true, 'wash token must match');
+	assert.match(netSrc, /eqOpts\.push\(editor\.chkWash\.checked \? 'wash' : 'nowash'\);/, 'eqOpts must emit wash/nowash from chkWash');
+	assert.match(netSrc, /iqOpts\.push\('wash'\);/, 'iqOpts must always retain wash on ingress');
 });
 
 /* =====================================================================
@@ -1013,16 +1039,9 @@ await test('L6B-P0-305: savePerf rolls back isNegated speedify_encryption and st
 	assert.equal(view.perfState.speedify_encryption, true, 'speedify_encryption state must roll back to true');
 	assert.equal(speedifyChk.checked, false, 'negated checkbox must roll back to unchecked (false)');
 
-	// B. ram_trim_interval string: starts '6h' -> change to '24h' -> fails -> must restore '6h', NEVER boolean false
+	// B. SYS-16: placebo ram_trim_interval <select> must be removed from systemPerfCard
 	const trimSel = card.findOne(el => el.tagName === 'SELECT' && el.findOne(o => o.value === '24h'));
-	assert.ok(trimSel, 'ram_trim_interval select must exist');
-	assert.equal(trimSel.value, '6h');
-
-	trimSel.value = '24h';
-	changeEl(trimSel);
-	await flushMicrotasks();
-	assert.strictEqual(view.perfState.ram_trim_interval, '6h', 'ram_trim_interval must roll back to string "6h", never false');
-	assert.strictEqual(trimSel.value, '6h', 'trimSelect.value must roll back to "6h"');
+	assert.equal(trimSel, null, 'placebo ram_trim_interval select must not be rendered (SYS-16)');
 });
 
 /* =====================================================================
@@ -1478,6 +1497,295 @@ await test('SQM asymmetric margin helpers & _buildMarginControlBar split/unify w
 	assert.equal(splitCtrl.isManual(), true);
 	assert.equal(splitCtrl.getMode(), 'custom');
 	assert.equal(splitCtrl.el.findOne(el => el.classList.contains('ark-margin-split-toggle')).style.display, 'none');
+});
+
+/* =====================================================================
+ * 23. Wave 1: OOTB Browser Language Detection & EZ Setup Language/SQM UX
+ * ===================================================================== */
+await test('Wave 1: ark-theme arkLang resolves browser navigator when auto and ezsetup draft switches lang cleanly', async () => {
+	const themeCode = fs.readFileSync(path.join(REPO, 'root/www/luci-static/ark/ark-theme.js'), 'utf8')
+		.replace(/\}\)\(\);\s*$/, '\nwindow.__arkLang = arkLang; window.__arkT = T;\n})();');
+
+	const runTheme = (htmlLang, navLangs, navLang, stored) => {
+		const win = {
+			location: { pathname: '/cgi-bin/luci/', search: '', href: '' },
+			localStorage: { getItem: k => (k === 'ark_lang' ? stored : null) },
+			addEventListener() {},
+			setTimeout: () => 1,
+			setInterval: () => 1,
+			clearTimeout() {},
+			clearInterval() {},
+			L: null
+		};
+		const doc = {
+			readyState: 'loading',
+			cookie: '',
+			documentElement: Object.assign(new MockEl('html'), { lang: htmlLang }),
+			head: new MockEl('head'),
+			body: new MockEl('body'),
+			addEventListener() {},
+			querySelector: () => null,
+			querySelectorAll: () => [],
+			getElementById: () => null
+		};
+		const ctx = vm.createContext({
+			window: win, document: doc, location: win.location, localStorage: win.localStorage,
+			navigator: { languages: navLangs, language: navLang },
+			console: { log() {}, warn() {}, error() {} },
+			Promise, Date, Array, Object, String, Number, RegExp, JSON, Error, URLSearchParams,
+			setTimeout: win.setTimeout, clearTimeout: win.clearTimeout,
+			setInterval: win.setInterval, clearInterval: win.clearInterval,
+			MutationObserver: class { observe() {} disconnect() {} }
+		});
+		vm.runInContext(themeCode, ctx, { filename: 'ark-theme.js' });
+		return win.__arkLang();
+	};
+
+	assert.equal(runTheme('auto', ['en-US', 'en'], 'en-US', ''), 'en');
+	assert.equal(runTheme('', ['es-419'], 'es-419', null), 'es');
+	assert.equal(runTheme('auto', ['pt-BR'], 'pt-BR', ''), 'pt');
+	assert.equal(runTheme('', [], '', ''), 'pt');
+
+	// ezsetup draft save syncs <html lang>, localStorage.ark_lang, and translates cleanly + SQM strategy clarity
+	const loadedLangs = [];
+	let translateCalls = 0;
+	let updateCalls = 0;
+	const docHtml = { lang: 'pt-br' };
+	const sb = makeModuleSandbox(['src/modules/ezsetup.js'], {
+		dashboardLanguage: 'pt-br',
+		safe: (p, fb) => Promise.resolve(p).catch(() => fb),
+		netList: () => [],
+		isDualBand: () => false,
+		values: cfg => (cfg && cfg.values) || {},
+		net: () => ({}),
+		iface: () => ({}),
+		wifiConfig: () => ({ main: { ssid: 'ARKNet', key: '12345678' }, guest: {} }),
+		lanBase: () => '192.168.1.',
+		formatIp: () => '192.168.1.1',
+		wanGateway: () => '',
+		portLabel: p => p,
+		kbpsToMbpsInput: v => String(Math.round(Number(v || 0) / 1000)),
+		mbpsToKbps: v => String(Math.round(Number(v || 0) * 1000)),
+		getActiveWanList: () => [{ iface: 'wan', label: 'WAN', domId: 'wan' }],
+		isSatelliteOrAp: () => false,
+		loadDashboardLanguage: async lang => { loadedLangs.push(lang); sb.ctx.dashboardLanguage = lang; },
+		translateTree: () => { translateCalls++; }
+	});
+	sb.ctx.document.documentElement = docHtml;
+	sb.fsApi.exec = async (_bin, args) => {
+		if (args[0] === 'ez-setup-status') {
+			return { code: 0, stdout: JSON.stringify({ configured: false, saved: { language: 'pt-br', wan_proto: 'dhcp', main_ssid: 'ARKNet', main_key: '12345678', lan_ip: '192.168.1.1', sqm_strategy: 'calibrate_later', sqm_enabled: false }, modules: [] }) };
+		}
+		return { code: 0, stdout: '{}' };
+	};
+	const ezView = Object.assign(Object.create(sb.ctx.ezsetupMethods), {
+		currentData: { interfaces: { interface: [] }, network: { values: { lan: { ipaddr: '192.168.1.1' }, wan: { proto: 'dhcp' } } }, wireless: { values: {} }, sqm: { values: {} }, equipeDashboardConfig: { values: {} } },
+		capabilities: { features: {} },
+		feature: () => ({}),
+		showPackageInstallProgressModal() {},
+		update() { updateCalls++; }
+	});
+	await ezView.showEzSetup();
+	const setupModal = sb.modals.at(-1).root;
+	const langSel = setupModal.findOne(el => el.tagName === 'SELECT' && el.children.some(opt => opt && opt.value === 'en'));
+	assert.ok(langSel, 'language selector must exist in ezsetup');
+	langSel.value = 'en';
+	const saveDraftBtn = setupModal.findOne(el => el.tagName === 'BUTTON' && el.textContent.includes('Salvar rascunho'));
+	assert.ok(saveDraftBtn);
+	await clickEl(saveDraftBtn);
+	await flushMicrotasks();
+	assert.equal(docHtml.lang, 'en');
+	assert.equal(sb.localStorage.getItem('ark_lang'), 'en');
+	assert.deepEqual(loadedLangs, ['en']);
+	assert.ok(translateCalls >= 1 && updateCalls >= 1);
+
+	const strategySel = setupModal.findOne(el => el.tagName === 'SELECT' && el.children.some(opt => opt && opt.value === 'calibrate_later'));
+	const sqmCheck = setupModal.findOne(el => el.tagName === 'INPUT' && el.type === 'checkbox' && el.parentNode && el.parentNode.textContent.includes('7. Anti-Lag'));
+	assert.ok(strategySel && sqmCheck, 'SQM strategy selector and checkbox must exist');
+	strategySel.value = 'off';
+	await changeEl(strategySel);
+	assert.equal(sqmCheck.checked, false, 'selecting off strategy must uncheck SQM');
+	sqmCheck.checked = true;
+	await changeEl(sqmCheck);
+	assert.equal(strategySel.value, 'manual', 're-checking SQM from off switches to manual speed entry');
+});
+
+/* =====================================================================
+ * 24. Wave 1: system.js Self-Update URL, No Blind Force, & Translation
+ * ===================================================================== */
+await test('Wave 1: system.js fixes fallback URL, skips force on normal update, and translates errors/logs', async () => {
+	const sb = makeModuleSandbox(['src/core/formatters.js', 'src/core/i18n/loader.js', 'src/modules/system.js']);
+	sb.ctx.window.ARK_I18N_EN = {
+		'Erro: %s': 'Error: %s',
+		'Falha ao iniciar atualização': 'Failed to start update',
+		'A atualização não foi concluída.': 'Update failed.'
+	};
+	await sb.ctx.loadDashboardLanguage('en');
+
+	const execCalls = [];
+	sb.fsApi.exec = async (_bin, args) => {
+		execCalls.push(args);
+		if (args[0] === 'self-update-log') {
+			return { code: 0, stdout: 'TLS_CLOCK\nErro fatal: Não foi possível baixar o arquivo pkg.apk com verificação TLS válida.' };
+		}
+		return { code: 0, stdout: JSON.stringify({ state: 'error' }) };
+	};
+	const resultHost = sb.E('div', { id: 'ex-self-update-result' });
+	sb.elementsById.set('ex-self-update-result', resultHost);
+	const sysView = Object.assign(Object.create(sb.ctx.systemMethods), {
+		capabilities: { package_manager: 'apk', profile: 'lite', actual_profile: 'lite', update: { repo: 'Despensativo/ark-router', current: '2.2.37' } }
+	});
+
+	sysView.renderSelfUpdateResult({ error: 'TLS_NO_CA', repo: 'Despensativo/ark-router', manager: 'apk', profile: 'lite' });
+	assert.match(resultHost.textContent, /System CA certificates missing/, 'inline error must translate TLS_NO_CA to English');
+	const dlAnchor = resultHost.findOne(el => el.tagName === 'A' && el.getAttribute('href') && el.getAttribute('href').includes('.apk'));
+	assert.ok(dlAnchor, 'manual download link must render on error');
+	assert.ok(dlAnchor.getAttribute('href').includes('/releases/latest/download/'), 'fallback URL must use releases/latest/download');
+	assert.ok(!dlAnchor.getAttribute('href').includes('/raw/main/dist/sdk/'), 'must never point to raw/main/dist/sdk');
+
+	sysView.openManualUpdateModal({ repo: 'Despensativo/ark-router', manager: 'apk', profile: 'lite' });
+	const manualHref = sb.modals.at(-1).root.findOne(el => el.tagName === 'A' && el.getAttribute('href') && el.getAttribute('href').includes('.apk')).getAttribute('href');
+	assert.ok(manualHref.includes('/releases/latest/download/'));
+	assert.ok(!manualHref.includes('/raw/main/dist/sdk/'));
+
+	// Normal version upgrade 2.2.37 -> 2.2.38 must NOT pass force
+	execCalls.length = 0;
+	sysView.showUpdateConfirmModal({ current: '2.2.37', latest: '2.2.38', space_ok: true, overlay_free_kb: 2048, available: true, manager: 'apk', profile: 'lite', actual_profile: 'lite' });
+	const confirmUpgradeBtn = sb.modals.at(-1).root.findOne(el => el.tagName === 'BUTTON' && el.textContent.includes('Confirmar e Atualizar'));
+	assert.ok(confirmUpgradeBtn);
+	await clickEl(confirmUpgradeBtn);
+	await flushMicrotasks();
+	assert.deepEqual([...execCalls[0]], ['self-update-start'], 'normal upgrade must NOT pass blind force');
+
+	// Same version repair 2.2.38 -> 2.2.38 passes force
+	execCalls.length = 0;
+	sysView.showUpdateConfirmModal({ current: '2.2.38', latest: '2.2.38', space_ok: true, overlay_free_kb: 2048, available: false, manager: 'apk', profile: 'lite', actual_profile: 'lite' });
+	const repairBtn = sb.modals.at(-1).root.findOne(el => el.tagName === 'BUTTON' && el.textContent.includes('Reinstalar / Reparar'));
+	assert.ok(repairBtn);
+	await clickEl(repairBtn);
+	await flushMicrotasks();
+	assert.deepEqual([...execCalls[0]], ['self-update-start', 'force'], 'same-version repair passes force');
+
+	// pollSelfUpdate translates self-update-log lines
+	const liveNode = sb.E('div');
+	await sysView.pollSelfUpdate(0, liveNode, null, 0);
+	assert.match(liveNode.textContent, /Router clock out of sync/);
+	assert.match(liveNode.textContent, /Fatal error: Could not download file pkg\.apk/);
+});
+
+/* =====================================================================
+ * 25. Wave 1: render.js Cockpit SQM shortcut + SQM card CTA affordance
+ * ===================================================================== */
+await test('Wave 1: render.js Cockpit SQM shortcut jumps to sqm_perf/#ex-qos-section and SQM CTA is clear', async () => {
+	const sb = makeModuleSandbox(['src/modules/render.js'], {
+		isHubMode: () => false,
+		isSatelliteOrAp: () => false
+	});
+	const switchCalls = [];
+	const rView = Object.assign(Object.create(sb.ctx.renderMethods), {
+		switchV2Panel: (panel, targetId) => switchCalls.push({ panel, targetId })
+	});
+	const cockpitEl = rView.renderV2CockpitStatusOverview({ dhcpConfig: { values: { lan: { ignore: '0' } } } });
+	const statSqmBtn = cockpitEl.findOne(el => el.id === 'ex-v2-stat-sqm-btn');
+	const jumpSqmBtn = cockpitEl.findOne(el => el.id === 'ex-v2-jump-sqm-btn');
+	assert.ok(statSqmBtn && jumpSqmBtn, 'Cockpit SQM jump buttons must exist');
+	assert.ok(cockpitEl.findOne(el => el.id === 'ex-v2-stat-sqm'), 'ex-v2-stat-sqm value span must remain present');
+	await clickEl(statSqmBtn);
+	await clickEl(jumpSqmBtn);
+	assert.deepEqual(switchCalls, [
+		{ panel: 'sqm_perf', targetId: 'ex-qos-section' },
+		{ panel: 'sqm_perf', targetId: 'ex-qos-section' }
+	]);
+	const renderSrc = fs.readFileSync(path.join(REPO, 'src/modules/render.js'), 'utf8');
+	assert.match(renderSrc, /_t\('Configurar Velocidade e SQM'\)/);
+});
+
+/* =====================================================================
+ * 26. Wave 1: network.js editSqmLimits order, auto-arm queue, & ARM64 Hybrid Offload
+ * ===================================================================== */
+await test('Wave 1: network.js editSqmLimits puts WAN list first, auto-arms queue safely, and shows ARM64 hybrid toggle', async () => {
+	const sb = makeModuleSandbox(['src/core/formatters.js', 'src/core/helpers.js', 'src/modules/network.js'], {
+		isSatelliteOrAp: () => false,
+		netList: () => [],
+		iface: () => ({}),
+		net: () => ({})
+	});
+	const savedCmds = [];
+	sb.fsApi.exec = async (_bin, args) => {
+		savedCmds.push(args);
+		if (args[0] === 'system-hardware-sqm-audit') {
+			return {
+				code: 0,
+				stdout: JSON.stringify({
+					cpu_arch: 'aarch64',
+					cpu_cores: 4,
+					cpu_model: 'MediaTek Filogic 820',
+					cake_mq_capable: false,
+					cake_mq_active: false,
+					cpu_cake_ceiling_kbps: 550000,
+					hybrid_flow_offload: '0',
+					upload_only_recommended: true,
+					waveform_aplus_mode: true
+				})
+			};
+		}
+		return { code: 0, stdout: '{}' };
+	};
+	const nView = Object.assign(Object.create(sb.ctx.networkMethods), {
+		currentData: {
+			networkConfig: { values: { wan: { '.type': 'interface', proto: 'dhcp', device: 'eth1', ark_plan_dl_kbps: '0', ark_plan_ul_kbps: '0' } } },
+			interfaces: { interface: [{ interface: 'wan', up: true, l3_device: 'eth1', device: 'eth1' }] },
+			sqm: { values: { wan: { '.type': 'queue', enabled: '0', interface: 'eth1', download: '0', upload: '0' } } },
+			qos: { values: {} },
+			firewallConfig: { values: { cfg01: { '.type': 'defaults', flow_offloading: '0' } } }
+		},
+		triggerImmediateRefresh() {}
+	});
+
+	await nView.editSqmLimits();
+	const modal = sb.modals.at(-1).root;
+
+	// Verify ex-qos-wan-list comes BEFORE secondary engine/upload-only notices
+	const wanList = modal.findOne(el => el.classList.contains('ex-qos-wan-list'));
+	assert.ok(wanList, 'ex-qos-wan-list must exist');
+	const wanListIdx = modal.children.indexOf(wanList);
+	const engineIdx = modal.children.findIndex(el => el && typeof el.textContent === 'string' && el.textContent.includes('Escolha o Motor de QoS'));
+	assert.ok(wanListIdx >= 0 && engineIdx > wanListIdx, 'ex-qos-wan-list must render before secondary engine banners');
+
+	const toggleLbl = modal.findOne(el => el.classList.contains('ex-qos-edit-toggle'));
+	const queueChk = toggleLbl.findOne(el => el.tagName === 'INPUT' && el.type === 'checkbox');
+	const planDlInput = modal.findOne(el => el.tagName === 'INPUT' && el.type === 'number' && el.parentNode && el.parentNode.textContent.includes('Plano Download'));
+	const planUlInput = modal.findOne(el => el.tagName === 'INPUT' && el.type === 'number' && el.parentNode && el.parentNode.textContent.includes('Plano Upload'));
+	const hybridCallout = modal.findOne(el => el.classList.contains('ex-qos-hybrid-inline-callout'));
+	const hybridChk = hybridCallout.findOne(el => el.tagName === 'INPUT' && el.type === 'checkbox');
+
+	assert.equal(queueChk.checked, false, 'queue starts unchecked when enabled=0');
+	assert.equal(hybridCallout.style.display, 'none', 'hybrid callout hidden when plan_dl < 550');
+
+	// Typing 600 Mbps Download auto-arms queue toggle and reveals ARM64 Hybrid Flow Offload callout
+	planDlInput.value = '600';
+	await inputEl(planDlInput);
+	assert.equal(queueChk.checked, true, 'entering positive speed must auto-arm unchecked WAN queue');
+	assert.equal(hybridCallout.style.display, 'flex', 'ARM64 >=550 Mbps without cake_mq RSS shows hybrid callout');
+
+	// User can still intentionally uncheck queue to disable; further speed edits must respect intentional uncheck
+	queueChk.checked = false;
+	await changeEl(queueChk);
+	planUlInput.value = '300';
+	await inputEl(planUlInput);
+	assert.equal(queueChk.checked, false, 'manual uncheck must not be overridden on subsequent upload edit');
+
+	// Re-arm, enable inline Hybrid Flow Offload switch, and save -> sends hybrid_flow_offload=auto
+	queueChk.checked = true;
+	await changeEl(queueChk);
+	hybridChk.checked = true;
+	await changeEl(hybridChk);
+	const saveBtn = modal.findOne(el => el.tagName === 'BUTTON' && el.textContent.includes('Salvar e reiniciar SQM'));
+	await clickEl(saveBtn);
+	await flushMicrotasks();
+	const saveCall = savedCmds.find(a => a[0] === 'sqm-save-v2');
+	assert.ok(saveCall, 'sqm-save-v2 must be invoked');
+	assert.ok(saveCall.includes('hybrid_flow_offload=auto'), 'sqm-save-v2 must send hybrid_flow_offload=auto when toggled inline');
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);

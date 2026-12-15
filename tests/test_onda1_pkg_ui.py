@@ -224,7 +224,7 @@ class TestOnda1PkgUi(unittest.TestCase):
         self.assertIsNotNone(m_perms)
         self.assertIn("$(1)/lib/netifd/proto/*.sh", m_perms.group(1), "ArkEnsureExecPerms missing lib/netifd/proto/*.sh")
 
-        for pkg in ("luci-app-ark-router", "luci-app-ark-router-full"):
+        for pkg in ("luci-app-ark-router", "luci-app-ark-router-full", "luci-app-ark-router-ap"):
             m_pkg = re.search(rf"define Package/{re.escape(pkg)}\n(.*?)endef", mk, re.S)
             self.assertIsNotNone(m_pkg)
             self.assertIn("PKGARCH:=all", m_pkg.group(1), f"{pkg} must keep PKGARCH:=all")
@@ -237,10 +237,17 @@ class TestOnda1PkgUi(unittest.TestCase):
             m_post = re.search(rf"define Package/{re.escape(pkg)}/postinst\n(.*?)endef", mk, re.S)
             self.assertIsNotNone(m_post)
             self.assertIn("/lib/netifd/proto/*.sh", m_post.group(1), f"{pkg}/postinst missing /lib/netifd/proto/*.sh")
+            if pkg == "luci-app-ark-router-ap":
+                for skipped in ("ark-pppoe-early", "ark-zerotier-ram", "ark-firewall-guard"):
+                    self.assertNotIn(f"/etc/init.d/{skipped} enable", m_post.group(1), f"{pkg}/postinst must not enable {skipped}")
 
         m_full_pre = re.search(r"define Package/luci-app-ark-router-full/preinst\n(.*?)endef", mk, re.S)
         self.assertIsNotNone(m_full_pre)
         self.assertNotIn("starlink-dish", m_full_pre.group(1), "Full preinst message must not claim starlink-dish is embedded")
+
+        m_ap_pre = re.search(r"define Package/luci-app-ark-router-ap/preinst\n(.*?)endef", mk, re.S)
+        self.assertIsNotNone(m_ap_pre)
+        self.assertIn("-lt 1500", m_ap_pre.group(1), "AP preinst must enforce >= 1500 KB free /overlay")
 
     def test_04_build_ipk_mac_real_packages_hardened(self):
         """Real .ipk build (Lite & Full): 0 collisions, 0 starlink-dish ELF, amneziawg.sh 0755, uid=0/gid=0, 0 ._*, hardened postinst."""
@@ -258,7 +265,7 @@ class TestOnda1PkgUi(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, f"build-ipk-mac.py failed:\n{res.stdout}\n{res.stderr}")
 
-            for alias in ("luci-app-ark-router.ipk", "luci-app-ark-router-full.ipk"):
+            for alias in ("luci-app-ark-router.ipk", "luci-app-ark-router-full.ipk", "luci-app-ark-router-ap.ipk"):
                 pkg_path = Path(td) / alias
                 self.assertTrue(pkg_path.is_file(), f"Missing generated IPK {alias}")
 
@@ -322,13 +329,14 @@ class TestOnda1PkgUi(unittest.TestCase):
 
             # Validate post-install script embedded in build-apk-mac.py
             apk_src = (REPO / "scripts" / "build-apk-mac.py").read_text(encoding="utf-8")
-            m_post = re.search(r'with open\(post_install, "w", encoding="utf-8"\) as f:\s*f\.write\("""(.*?)"""\)', apk_src, re.S)
+            m_post = re.search(r'post_install_body\s*=\s*"""(.*?)"""', apk_src, re.S)
+            if not m_post:
+                m_post = re.search(r'with open\(post_install, "w", encoding="utf-8"\) as f:\s*f\.write\("""(.*?)"""\)', apk_src, re.S)
             self.assertIsNotNone(m_post, "post_install template not found in build-apk-mac.py")
             _assert_postinst_l7_p0_06_hardened(self, m_post.group(1), "build-apk-mac.py:post-install")
 
-            lite_installed_size = None
-            full_installed_size = None
-            for alias in ("luci-app-ark-router.apk", "luci-app-ark-router-full.apk"):
+            installed_sizes = {}
+            for alias in ("luci-app-ark-router.apk", "luci-app-ark-router-full.apk", "luci-app-ark-router-ap.apk"):
                 pkg_path = Path(td) / alias
                 self.assertTrue(pkg_path.is_file(), f"Missing generated APK {alias}")
 
@@ -362,16 +370,18 @@ class TestOnda1PkgUi(unittest.TestCase):
                 self.assertTrue(owners, f"No ACL owners parsed from adbdump for {alias}")
                 bad_owners = [o for o in owners if o[2] != "root"]
                 self.assertEqual(bad_owners, [], f"Non-root ACL owner(s) in {alias}: {bad_owners[:5]}")
-                if alias == "luci-app-ark-router.apk":
-                    lite_installed_size = int(info.get("installed-size", "0"))
-                else:
-                    full_installed_size = int(info.get("installed-size", "0"))
+                installed_sizes[alias] = int(info.get("installed-size", "0"))
 
-            self.assertGreater(lite_installed_size, 0)
+            self.assertGreater(installed_sizes["luci-app-ark-router.apk"], 0)
             self.assertEqual(
-                lite_installed_size,
-                full_installed_size,
-                f"Full APK installed-size ({full_installed_size}) must match Lite ({lite_installed_size}) without embedded ELF",
+                installed_sizes["luci-app-ark-router.apk"],
+                installed_sizes["luci-app-ark-router-full.apk"],
+                f"Full APK installed-size must match Lite without embedded ELF: {installed_sizes}",
+            )
+            self.assertEqual(
+                installed_sizes["luci-app-ark-router.apk"],
+                installed_sizes["luci-app-ark-router-ap.apk"],
+                f"AP APK installed-size must match Lite without embedded ELF: {installed_sizes}",
             )
 
     def test_06_spa_classify_ark_mutation_stage_and_format_prepare(self):

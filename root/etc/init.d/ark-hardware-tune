@@ -99,7 +99,8 @@ ark_tune_tcp_stack() {
 
 ark_hardware_tune_apply() {
 	local _enabled="$(uci -q get equipe_dashboard.hardware_tune.enabled || echo 1)"
-	[ "$_enabled" = "1" ] || return 0
+	local _user_dis="$(uci -q get equipe_dashboard.hardware_tune.user_disabled || echo 0)"
+	[ "$_enabled" = "1" ] && [ "$_user_dis" != "1" ] || return 0
 
 
 	if [ "$(uci -q get system.@system[0].cronloglevel || echo 5)" != "9" ]; then
@@ -118,6 +119,16 @@ ark_hardware_tune_apply() {
 		esac
 		_w_proto="$(uci -q get "network.${_w_ifc}.proto" 2>/dev/null || echo '')"
 		_w_dev="$(uci -q get "network.${_w_ifc}.device" || uci -q get "network.${_w_ifc}.ifname" || echo '')"
+		if [ -z "$_w_dev" ]; then
+			case "$_w_proto" in
+				dslite|map|464xlat)
+					_w_tl="$(uci -q get "network.${_w_ifc}.tunlink" 2>/dev/null || true)"
+					[ -n "$_w_tl" ] || { [ "$_w_ifc" = "wan" ] && _w_tl="wan6" || _w_tl="${_w_ifc}_6"; }
+					_w_dev="$(uci -q get "network.${_w_tl}.device" || uci -q get "network.${_w_tl}.ifname" || echo '')"
+					case "$_w_dev" in @*) _w_dev="$(uci -q get "network.${_w_dev#@}.device" || uci -q get "network.${_w_dev#@}.ifname" || echo '')" ;; esac
+					;;
+			esac
+		fi
 		if [ -n "$(uci -q get "network.${_w_ifc}_modem" 2>/dev/null)" ]; then
 			if [ "$(uci -q get "network.${_w_ifc}_modem.ipv6" 2>/dev/null)" != "0" ]; then
 				uci -q set "network.${_w_ifc}_modem.ipv6=0"
@@ -132,8 +143,13 @@ ark_hardware_tune_apply() {
 		if [ "$_w_proto" = "pppoe" ]; then
 			[ -w "/proc/sys/net/ipv6/conf/${_w_dev}/disable_ipv6" ] && echo 1 > "/proc/sys/net/ipv6/conf/${_w_dev}/disable_ipv6" 2>/dev/null || true
 			[ "$_w_parent" != "$_w_dev" ] && [ -w "/proc/sys/net/ipv6/conf/${_w_parent}/disable_ipv6" ] && echo 1 > "/proc/sys/net/ipv6/conf/${_w_parent}/disable_ipv6" 2>/dev/null || true
-		elif [ "$_w_proto" = "dhcp" ] || [ "$_w_proto" = "static" ]; then
-			[ -w "/proc/sys/net/ipv6/conf/${_w_dev}/disable_ipv6" ] && echo 0 > "/proc/sys/net/ipv6/conf/${_w_dev}/disable_ipv6" 2>/dev/null || true
+		else
+			case "$_w_proto" in
+				dhcp|static|dhcpv6|dslite|map|464xlat|qmi|mbim|ncm|modemmanager|wwan)
+					[ -w "/proc/sys/net/ipv6/conf/${_w_dev}/disable_ipv6" ] && echo 0 > "/proc/sys/net/ipv6/conf/${_w_dev}/disable_ipv6" 2>/dev/null || true
+					[ "$_w_parent" != "$_w_dev" ] && [ -w "/proc/sys/net/ipv6/conf/${_w_parent}/disable_ipv6" ] && echo 0 > "/proc/sys/net/ipv6/conf/${_w_parent}/disable_ipv6" 2>/dev/null || true
+					;;
+			esac
 		fi
 	done
 	[ "$_net_dirty" = "1" ] && uci commit network 2>/dev/null || true
@@ -141,6 +157,9 @@ ark_hardware_tune_apply() {
 	# Source common runtime and shared hardware-tuning helper
 	[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh"
 	[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
+
+	# P1-1: Ativacao segura 1x de Flow Offloading / Hardware PPE OOTB (quando SQM=0 e todos os guards passarem)
+	command -v ark_hw_maybe_enable_ootb_offload >/dev/null 2>&1 && ark_hw_maybe_enable_ootb_offload 2>/dev/null || true
 
 	# Normalização defensiva de modelo OEM em RAM (/tmpfs)
 	local cur_model="$(cat /tmp/sysinfo/model 2>/dev/null || echo '')"
@@ -214,8 +233,11 @@ ark_hardware_tune_apply() {
 				logger -t ark-hardware-tune "ZRAM Swap ativado de $((zram_size / 1048576)) MB."
 			fi
 		fi
+		local _ram_ap="$(uci -q get equipe_perf.settings.ram_autopurge 2>/dev/null || echo 0)"
 		if [ "$is_mips_weak" -eq 1 ]; then
 			sysctl -q -w vm.swappiness=15 2>/dev/null || true
+		elif [ "$_ram_ap" = "1" ]; then
+			sysctl -q -w vm.swappiness=30 2>/dev/null || true
 		fi
 	else
 		if grep -q zram /proc/swaps 2>/dev/null; then
@@ -225,83 +247,33 @@ ark_hardware_tune_apply() {
 		fi
 	fi
 
-	# -------------------------------------------------------------------------
-	# EIXO 1: BUFFERS, MEMÓRIA, CONEXÕES E QDISC BASE (DIRIGIDO POR RAM)
-	# Desacoplado da topologia de CPU/IRQ/RPS (BPi-R4 4GB 4-core mantém pipeline 4-core).
-	# -------------------------------------------------------------------------
-	local ram_tier="high"
-	local tcp_buf=16777216
-	local qdisc_mem="64Mb"
-	local qdisc_limit=10240
-	local qdisc_ecn="ecn"
-	local backlog=10000
-	local budget=1200
-	local uhttpd_conns=150
-	local min_free=65536
-	local dev_weight=256
-
-	if [ "$mem_total_kb" -le 196608 ] || [ "$cpu_cores" -le 1 ]; then
-		ram_tier="low"
-		uhttpd_conns=30
-		backlog=1000
-		min_free=4096
-		budget=300
-		dev_weight=64
-		tcp_buf=1048576
-		qdisc_mem="2Mb"
-		qdisc_limit=1024
-		qdisc_ecn="noecn"
-		logger -t ark-hardware-tune "Aplicando Eixo RAM Low-Spec (Economia de RAM & CPU mono-core, Latency: ${ARK_LAT_MODE})."
-	elif [ "$mem_total_kb" -le 524288 ]; then
-		ram_tier="mid"
-		uhttpd_conns=80
-		backlog=5000
-		min_free=16384
-		budget=300
-		dev_weight=64
-		tcp_buf=4194304
-		qdisc_mem="16Mb"
-		qdisc_limit=10240
-		logger -t ark-hardware-tune "Aplicando Eixo RAM Mid-Spec ($((mem_total_kb / 1024)) MB RAM, ${cpu_cores} Cores, Latency: ${ARK_LAT_MODE})."
-	elif [ "$mem_total_kb" -le 1572864 ]; then
-		ram_tier="high"
-		uhttpd_conns=150
-		backlog=10000
-		min_free=65536
-		if command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm; then
-			# Preserva memoria contigua para alocacoes DMA do firmware Wi-Fi 7 (QCN9224 + skb_recycler) no boot
-			min_free=16384
-		fi
-		budget=1200
-		dev_weight=256
-		tcp_buf=16777216
-		qdisc_mem="64Mb"
-		qdisc_limit=10240
-		logger -t ark-hardware-tune "Aplicando Eixo RAM High-Spec ($((mem_total_kb / 1024)) MB RAM, ${cpu_cores} Cores, Latency: ${ARK_LAT_MODE})."
+	# EIXO 1: BUFFERS, MEMÓRIA, CONEXÕES E QDISC BASE (tabela unificada em hw-tune.sh — SYS-20)
+	local ram_tier tcp_buf qdisc_mem qdisc_limit qdisc_ecn backlog budget uhttpd_conns min_free dev_weight
+	local saved_tier="$(uci -q get equipe_perf.settings.ram_tier 2>/dev/null || true)"
+	if command -v ark_hw_compute_ram_tier_params >/dev/null 2>&1; then
+		ark_hw_compute_ram_tier_params "$mem_total_kb" "$cpu_cores" "$saved_tier"
+		ram_tier="$ARK_RAM_TIER"
+		tcp_buf="$ARK_TCP_BUF"
+		qdisc_mem="$ARK_QDISC_MEM"
+		qdisc_limit="$ARK_QDISC_LIMIT"
+		qdisc_ecn="$ARK_QDISC_ECN"
+		backlog="$ARK_BACKLOG"
+		budget="$ARK_BUDGET"
+		uhttpd_conns="$ARK_UHTTPD_CONNS"
+		min_free="$ARK_MIN_FREE"
+		dev_weight="$ARK_DEV_WEIGHT"
 	else
-		ram_tier="ultra"
-		uhttpd_conns=150
-		backlog=25000
-		min_free=131072
-		budget=1000
-		dev_weight=256
-		tcp_buf=16777216
-		qdisc_mem="64Mb"
-		qdisc_limit=10240
-		if [ "$mem_total_kb" -ge 3670016 ]; then
-			tcp_buf=33554432
-			qdisc_limit=20480
-			backlog=50000
-		fi
-		logger -t ark-hardware-tune "Aplicando Eixo RAM Ultra-Spec ($((mem_total_kb / 1024)) MB RAM, ${cpu_cores} Cores, Latency: ${ARK_LAT_MODE})."
+		ram_tier="high"; tcp_buf=16777216; qdisc_mem="64Mb"; qdisc_limit=10240; qdisc_ecn="ecn"
+		backlog=10000; budget=1200; uhttpd_conns=150; min_free=65536; dev_weight=256
 	fi
+	logger -t ark-hardware-tune "Aplicando Eixo RAM ${ram_tier} ($((mem_total_kb / 1024)) MB RAM, ${cpu_cores} Cores, Latency: ${ARK_LAT_MODE})."
 
-	# uhttpd dinamico
+	# uhttpd dinamico (restart assincrono desacoplado para nao derrubar RPC HTTP em curso — SYS-17)
 	[ "$(uci -q get uhttpd.main.max_connections)" != "$uhttpd_conns" ] && {
 		uci -q set "uhttpd.main.max_connections=$uhttpd_conns"
 		uci -q set uhttpd.main.tcp_keepalive='1'
 		uci commit uhttpd
-		/etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+		(sleep 1; /etc/init.d/uhttpd restart) </dev/null >/dev/null 2>&1 &
 	}
 
 	sysctl -q -w "net.core.netdev_max_backlog=$backlog" 2>/dev/null || true

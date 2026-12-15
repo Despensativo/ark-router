@@ -52,14 +52,333 @@ EOF_CRED
 	fi
 }
 
+_adblock_fix_yaml_perms() {
+	local y="$1" ydir
+	[ -n "$y" ] && [ -f "$y" ] || return 0
+	if [ -z "${ARK_ROOT:-}" ]; then
+		ydir="$(dirname "$y")"
+		chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
+		chown adguardhome:adguardhome "$y" 2>/dev/null || true
+		if [ "$ydir" != "/etc" ] && [ "$ydir" != "/" ]; then
+			chown adguardhome:adguardhome "$ydir" 2>/dev/null || true
+		fi
+	fi
+	chmod 600 "$y" 2>/dev/null || true
+}
+
+_adblock_gen_random_pass() {
+	local pw=""
+	if [ -r /dev/urandom ]; then
+		pw="$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom 2>/dev/null | head -c 20 || true)"
+	fi
+	if [ "${#pw}" -lt 12 ] && command -v openssl >/dev/null 2>&1; then
+		pw="$(openssl rand -base64 24 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c 20 || true)"
+	fi
+	if [ "${#pw}" -lt 12 ] && [ -r /proc/sys/kernel/random/uuid ]; then
+		pw="$(cat /proc/sys/kernel/random/uuid /proc/sys/kernel/random/uuid 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c 20 || true)"
+	fi
+	printf '%s' "$pw"
+}
+
+_adblock_gen_bcrypt_hash() {
+	# Reads plaintext password from stdin (never argv) and prints a valid $2a$/$2b$/$2y$ bcrypt hash.
+	local pw="" h="" tmp_dir="" agh_bin="" agh_pid="" esc_pw="" body="" i=""
+	IFS= read -r pw || true
+	[ -n "$pw" ] || return 1
+
+	if command -v htpasswd >/dev/null 2>&1; then
+		h="$(printf '%s\n' "$pw" | htpasswd -niB -C 10 admin 2>/dev/null | awk -F: 'NR==1{print $2; exit}' || true)"
+	fi
+
+	if [ -z "$h" ] && command -v python3 >/dev/null 2>&1; then
+		h="$(printf '%s' "$pw" | python3 -c '
+import sys
+pw = sys.stdin.read().encode("utf-8")
+try:
+    import bcrypt
+    print(bcrypt.hashpw(pw, bcrypt.gensalt(rounds=10)).decode("ascii"))
+except Exception:
+    sys.exit(1)
+' 2>/dev/null || true)"
+	fi
+
+	if [ -z "$h" ] && [ -z "${ARK_ROOT:-}" ]; then
+		[ -x /usr/bin/AdGuardHome ] && agh_bin="/usr/bin/AdGuardHome"
+		[ -z "$agh_bin" ] && [ -x /usr/bin/adguardhome ] && agh_bin="/usr/bin/adguardhome"
+		if [ -n "$agh_bin" ] && { command -v curl >/dev/null 2>&1 || command -v nc >/dev/null 2>&1; }; then
+			tmp_dir="$(umask 077; mktemp -d /tmp/ark-agh-init.XXXXXX 2>/dev/null || true)"
+			if [ -n "$tmp_dir" ] && [ -d "$tmp_dir" ]; then
+				"$agh_bin" --no-check-update -c "${tmp_dir}/init.yaml" -w "$tmp_dir" --web-addr "127.0.0.1:39471" >/dev/null 2>&1 &
+				agh_pid=$!
+				esc_pw="$(printf '%s' "$pw" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+				body="{\"web\":{\"ip\":\"127.0.0.1\",\"port\":39471,\"status\":\"\"},\"dns\":{\"ip\":\"127.0.0.1\",\"port\":53971,\"status\":\"\"},\"username\":\"admin\",\"password\":\"${esc_pw}\"}"
+				i=0
+				while [ "$i" -lt 6 ]; do
+					if command -v curl >/dev/null 2>&1; then
+						if printf '%s' "$body" | curl -sS --max-time 2 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:39471/control/install/configure' >/dev/null 2>&1; then
+							[ -s "${tmp_dir}/init.yaml" ] && break
+						fi
+					elif command -v nc >/dev/null 2>&1; then
+						printf 'POST /control/install/configure HTTP/1.1\r\nHost: 127.0.0.1:39471\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' "${#body}" "$body" | nc -w 2 127.0.0.1 39471 >/dev/null 2>&1 || true
+						[ -s "${tmp_dir}/init.yaml" ] && break
+					fi
+					sleep 1
+					i=$((i + 1))
+				done
+				[ -n "$agh_pid" ] && kill "$agh_pid" >/dev/null 2>&1 || true
+				wait "$agh_pid" 2>/dev/null || true
+				if [ -s "${tmp_dir}/init.yaml" ]; then
+					h="$(awk '
+						/^users:/ { in_u=1; next }
+						in_u && /^[^[:space:]#]/ { in_u=0 }
+						in_u && /^[[:space:]]*password:[[:space:]]*/ {
+							v = $0
+							sub(/^[[:space:]]*password:[[:space:]]*/, "", v)
+							gsub(/^[\x27"]|[\x27"][[:space:]]*$/, "", v)
+							print v
+							exit
+						}
+					' "${tmp_dir}/init.yaml" 2>/dev/null || true)"
+				fi
+				rm -rf "$tmp_dir" 2>/dev/null || true
+			fi
+		fi
+	fi
+
+	if printf '%s\n' "$h" | grep -Eq '^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$'; then
+		printf '%s' "$h"
+		return 0
+	fi
+	return 1
+}
+
+_adblock_yaml_read_user_rules() {
+	local y="$1"
+	[ -n "$y" ] && [ -f "$y" ] || { printf '|'; return 0; }
+	LC_ALL=C awk '
+	BEGIN { in_ur = 0; bl = ""; wl = "" }
+	/^user_rules:/ {
+		in_ur = 1
+		next
+	}
+	in_ur && /^[A-Za-z0-9_-]+:/ {
+		in_ur = 0
+	}
+	in_ur {
+		s = $0
+		sub(/\r$/, "", s)
+		sub(/^[[:space:]]+/, "", s)
+		sub(/[[:space:]]+$/, "", s)
+		if (s == "" || substr(s, 1, 1) == "#") next
+		if (substr(s, 1, 1) == "-") {
+			sub(/^-[[:space:]]*/, "", s)
+		}
+		if ((substr(s, 1, 1) == "\047" && substr(s, length(s), 1) == "\047") || (substr(s, 1, 1) == "\"" && substr(s, length(s), 1) == "\"")) {
+			s = substr(s, 2, length(s) - 2)
+		}
+		low = tolower(s)
+		if (low ~ /^@@\|\|[a-z0-9.-]+\^?(\$important)?$/) {
+			d = low
+			sub(/^@@\|\|/, "", d)
+			sub(/\^?(\$important)?$/, "", d)
+			if (d != "" && !(d in seen_wl)) {
+				seen_wl[d] = 1
+				wl = (wl == "" ? d : wl "," d)
+			}
+		} else if (low ~ /^\|\|[a-z0-9.-]+\^?$/) {
+			d = low
+			sub(/^\|\|/, "", d)
+			sub(/\^$/, "", d)
+			if (d != "" && !(d in seen_bl)) {
+				seen_bl[d] = 1
+				bl = (bl == "" ? d : bl "," d)
+			}
+		}
+	}
+	END { printf "%s|%s", bl, wl }
+	' "$y" 2>/dev/null || printf '|'
+}
+
+_adblock_yaml_write_user_rules() {
+	local y="$1" bl_arg="$2" wl_arg="$3"
+	[ -n "$y" ] && [ -f "$y" ] || return 1
+	(
+		umask 077
+		LC_ALL=C awk -v raw_bl="$bl_arg" -v raw_wl="$wl_arg" '
+		function valid_dom(d) {
+			return (d ~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$/)
+		}
+		BEGIN {
+			has_bl = (raw_bl != "__KEEP_EXISTING__")
+			has_wl = (raw_wl != "__KEEP_EXISTING__")
+			n_nbl = 0; n_nwl = 0
+			if (has_bl && raw_bl != "") {
+				c = split(raw_bl, arr, ",")
+				for (i = 1; i <= c; i++) {
+					d = tolower(arr[i])
+					gsub(/^[[:space:]]+|[[:space:]]+$/, "", d)
+					if (valid_dom(d) && !(d in seen_nbl)) {
+						seen_nbl[d] = 1
+						nbl[++n_nbl] = d
+					}
+				}
+			}
+			if (has_wl && raw_wl != "") {
+				c = split(raw_wl, arr, ",")
+				for (i = 1; i <= c; i++) {
+					d = tolower(arr[i])
+					gsub(/^[[:space:]]+|[[:space:]]+$/, "", d)
+					if (valid_dom(d) && !(d in seen_nwl)) {
+						seen_nwl[d] = 1
+						nwl[++n_nwl] = d
+					}
+				}
+			}
+			idx_ur = 0; end_ur = 0; in_ur = 0; nr = 0
+			n_ebl = 0; n_ewl = 0; n_eoth = 0
+		}
+		{
+			sub(/\r$/, "")
+			lines[++nr] = $0
+			if (idx_ur == 0 && /^user_rules:/) {
+				idx_ur = nr
+				in_ur = 1
+				next
+			}
+			if (in_ur && /^[A-Za-z0-9_-]+:/) {
+				end_ur = nr
+				in_ur = 0
+			}
+			if (in_ur) {
+				s = $0
+				sub(/^[[:space:]]+/, "", s)
+				sub(/[[:space:]]+$/, "", s)
+				if (s == "") next
+				if (substr(s, 1, 1) == "-") {
+					sub(/^-[[:space:]]*/, "", s)
+				}
+				if ((substr(s, 1, 1) == "\047" && substr(s, length(s), 1) == "\047") || (substr(s, 1, 1) == "\"" && substr(s, length(s), 1) == "\"")) {
+					s = substr(s, 2, length(s) - 2)
+				}
+				low = tolower(s)
+				if (low ~ /^@@\|\|[a-z0-9.-]+\^?(\$important)?$/) {
+					d = low
+					sub(/^@@\|\|/, "", d)
+					sub(/\^?(\$important)?$/, "", d)
+					if (valid_dom(d) && !(d in seen_ewl)) {
+						seen_ewl[d] = 1
+						ewl[++n_ewl] = d
+					}
+				} else if (low ~ /^\|\|[a-z0-9.-]+\^?$/) {
+					d = low
+					sub(/^\|\|/, "", d)
+					sub(/\^$/, "", d)
+					if (valid_dom(d) && !(d in seen_ebl)) {
+						seen_ebl[d] = 1
+						ebl[++n_ebl] = d
+					}
+				} else if (s != "" && !(s in seen_eoth)) {
+					seen_eoth[s] = 1
+					eoth[++n_eoth] = s
+				}
+			}
+		}
+		function print_ur(   i, cnt, r) {
+			cnt = 0
+			if (has_wl) {
+				for (i = 1; i <= n_nwl; i++) out[++cnt] = "  - \047@@||" nwl[i] "^$important\047"
+			} else {
+				for (i = 1; i <= n_ewl; i++) out[++cnt] = "  - \047@@||" ewl[i] "^$important\047"
+			}
+			if (has_bl) {
+				for (i = 1; i <= n_nbl; i++) out[++cnt] = "  - \047||" nbl[i] "^\047"
+			} else {
+				for (i = 1; i <= n_ebl; i++) out[++cnt] = "  - \047||" ebl[i] "^\047"
+			}
+			for (i = 1; i <= n_eoth; i++) {
+				r = eoth[i]
+				gsub(/\047/, "\047\047", r)
+				out[++cnt] = "  - \047" r "\047"
+			}
+			if (cnt == 0) {
+				print "user_rules: []"
+			} else {
+				print "user_rules:"
+				for (i = 1; i <= cnt; i++) print out[i]
+			}
+		}
+		END {
+			if (idx_ur > 0) {
+				if (end_ur == 0) end_ur = nr + 1
+				for (i = 1; i < idx_ur; i++) print lines[i]
+				print_ur()
+				for (i = end_ur; i <= nr; i++) print lines[i]
+			} else {
+				for (i = 1; i <= nr; i++) print lines[i]
+				print_ur()
+			}
+		}
+		' "$y" > "${y}.tmp" && mv -f "${y}.tmp" "$y"
+	)
+}
+
+_adblock_sync_cloud_wl_doh() {
+	local want="${1:-0}" root_p="${ARK_ROOT:-}" cfg_f
+	cfg_f="${UCI_CONFIG_DIR:-${root_p}/etc/config}/https-dns-proxy"
+	if [ "$want" != "1" ]; then
+		if [ -f "$cfg_f" ] && uci -q get https-dns-proxy.ark_doh_wl >/dev/null 2>&1; then
+			uci -q delete https-dns-proxy.ark_doh_wl 2>/dev/null || true
+			uci commit https-dns-proxy 2>/dev/null || true
+			[ -z "$root_p" ] && [ -x /etc/init.d/https-dns-proxy ] && /etc/init.d/https-dns-proxy restart >/dev/null 2>&1 || true
+		fi
+		return 0
+	fi
+	if ! command -v ark_has_doh_proxy >/dev/null 2>&1 || ! ark_has_doh_proxy; then
+		return 1
+	fi
+	mkdir -p "$(dirname "$cfg_f")" 2>/dev/null || true
+	[ -f "$cfg_f" ] || touch "$cfg_f" 2>/dev/null || true
+	uci -q set https-dns-proxy.ark_doh_wl=https-dns-proxy
+	uci -q set https-dns-proxy.ark_doh_wl.bootstrap_dns='1.1.1.1,1.0.0.1'
+	uci -q set https-dns-proxy.ark_doh_wl.resolver_url='https://cloudflare-dns.com/dns-query'
+	uci -q set https-dns-proxy.ark_doh_wl.listen_addr='127.0.0.1'
+	uci -q set https-dns-proxy.ark_doh_wl.listen_port='5055'
+	uci -q set https-dns-proxy.ark_doh_wl.user='nobody'
+	uci -q set https-dns-proxy.ark_doh_wl.group='nogroup'
+	uci commit https-dns-proxy 2>/dev/null || true
+	if [ -z "$root_p" ]; then
+		if [ -x /etc/init.d/https-dns-proxy ]; then
+			/etc/init.d/https-dns-proxy restart >/dev/null 2>&1 || true
+		fi
+		local _wi=0 _ok5055=0
+		while [ "$_wi" -lt 3 ]; do
+			if grep -qi ':13BF ' /proc/net/udp /proc/net/tcp 2>/dev/null || \
+			   ss -lnu 2>/dev/null | grep -Eq ':5055([[:space:]]|$)' || \
+			   netstat -lnu 2>/dev/null | grep -Eq ':5055([[:space:]]|$)'; then
+				_ok5055=1
+				break
+			fi
+			sleep 1
+			_wi=$((_wi + 1))
+		done
+		if [ "$_ok5055" != "1" ]; then
+			uci -q delete https-dns-proxy.ark_doh_wl 2>/dev/null || true
+			uci commit https-dns-proxy 2>/dev/null || true
+			return 1
+		fi
+	fi
+	return 0
+}
+
 adblock_status_json() {
-	local mem_total_kb overlay_free_kb mem_total_mb recommended_cache_mb local_installed local_active overlay_free_mb supported_profile cloud_active active mode rules_count
+	local mem_total_kb overlay_free_kb mem_total_mb recommended_cache_mb local_installed adguard_installed local_active adguard_running overlay_free_mb supported_profile cloud_active active mode rules_count
 	local cache_size_mb parental_enabled protection_enabled safesearch_enabled cloud_cache web_port raw_bytes raw_port lan_ip web_url stat_queries stat_blocked
-	local stat_blocked_pct stat_avg_ms stat_running stats_raw agh_auth_arg stored_pass stat_time zt_access zt_web_url zt_dev zt_ip cloud_provider
+	local stat_blocked_pct stat_avg_ms stat_running stats_raw stored_pass stat_time zt_access zt_web_url zt_dev zt_ip cloud_provider
 	local custom_blacklist custom_whitelist nextdns_id doh_installed doh_active user_disabled user_removed feature_hidden agh_yaml agh_api_host raw_addr
+	local auth_configured dns_intercept dns_intercept_pref agh_rules agh_bl agh_wl adblock_installable adblock_reason
 	mem_total_kb="$(awk '/MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
-	overlay_free_kb="$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4}')"
-	[ -n "$overlay_free_kb" ] || overlay_free_kb="$(df -k / 2>/dev/null | awk 'NR==2{print $4}')"
+	overlay_free_kb="$(df -Pk /overlay 2>/dev/null | awk 'NR==2{print $4}')"
+	[ -n "$overlay_free_kb" ] || overlay_free_kb="$(df -Pk / 2>/dev/null | awk 'NR==2{print $4}')"
 	[ -n "$overlay_free_kb" ] || overlay_free_kb=0
 
 	mem_total_mb=$((mem_total_kb / 1024))
@@ -70,15 +389,28 @@ adblock_status_json() {
 		recommended_cache_mb=32
 	fi
 
-	local_installed=false
-	if [ -x /usr/bin/AdGuardHome ] || [ -x /usr/bin/adguardhome ] || [ -x /etc/init.d/adguardhome ] || [ -f /etc/adguardhome/adguardhome.yaml ] || [ -d /tmp/adguardhome ] || installed adguardhome || installed adblock; then
+	agh_yaml="$(_adblock_yaml_path)"
+	adguard_installed=false
+	if [ -x "${ARK_ROOT:-}/usr/bin/AdGuardHome" ] || [ -x "${ARK_ROOT:-}/usr/bin/adguardhome" ] || [ -x "${ARK_ROOT:-}/etc/init.d/adguardhome" ] || [ -f "$agh_yaml" ] || [ -d "${ARK_ROOT:-}/tmp/adguardhome" ] || installed adguardhome; then
+		adguard_installed=true
+	fi
+	local_installed="$adguard_installed"
+	if [ "$local_installed" = "false" ] && installed adblock; then
 		local_installed=true
 	fi
 	if [ "$(uci -q get equipe_dashboard.adblock.user_removed 2>/dev/null)" = "1" ]; then
 		local_installed=false
+		adguard_installed=false
+	fi
+
+	adguard_running=false
+	if { pgrep -f 'AdGuardHome' >/dev/null 2>&1 || pgrep -f 'adguardhome' >/dev/null 2>&1; } && _ark_local_port_5335_listening; then
+		adguard_running=true
 	fi
 	local_active=false
-	([ "$(uci -q get adblock.global.adb_enabled 2>/dev/null)" = "1" ] || pgrep -f 'AdGuardHome' >/dev/null 2>&1 || pgrep -f 'adguardhome' >/dev/null 2>&1) && local_active=true
+	if [ "$adguard_running" = "true" ] || [ "$(uci -q get adblock.global.adb_enabled 2>/dev/null)" = "1" ]; then
+		local_active=true
+	fi
 
 	overlay_free_mb=$((overlay_free_kb / 1024))
 	supported_profile="full"
@@ -98,7 +430,7 @@ adblock_status_json() {
 		active=true
 		mode="cloud"
 	fi
-	if [ "$(uci -q get equipe_dashboard.adblock.user_disabled 2>/dev/null)" = "1" ] || [ "$local_installed" = "false" ] && [ "$cloud_active" = "false" ]; then
+	if [ "$(uci -q get equipe_dashboard.adblock.user_disabled 2>/dev/null)" = "1" ] || { [ "$local_installed" = "false" ] && [ "$cloud_active" = "false" ]; }; then
 		[ "$(uci -q get equipe_dashboard.adblock.user_disabled 2>/dev/null)" = "1" ] && active=false
 	fi
 
@@ -110,13 +442,13 @@ adblock_status_json() {
 	cloud_cache="$(uci -q get dhcp.@dnsmasq[0].cachesize || printf 25000)"
 	[ "$cloud_cache" -gt 0 ] 2>/dev/null || cloud_cache=25000
 	web_port=3000
+	auth_configured=false
 
-	agh_yaml="$(_adblock_yaml_path)"
 	agh_api_host="127.0.0.1"
 	if [ -f "$agh_yaml" ]; then
-		if [ "$mode" = "local" ]; then
-			rules_count="$(find "${ARK_ROOT:-}/tmp/lib/adguardhome" "${ARK_ROOT:-}/var/lib/adguardhome" -name "*.txt" 2>/dev/null | xargs wc -l 2>/dev/null | awk '/total$/ {print $1}')"
-			[ -n "$rules_count" ] && [ "$rules_count" -gt 0 ] 2>/dev/null || rules_count=107575
+		if [ "$mode" = "local" ] && [ "$adguard_running" = "true" ]; then
+			rules_count="$(find "${ARK_ROOT:-}/tmp/lib/adguardhome" "${ARK_ROOT:-}/var/lib/adguardhome" -type f -name '*.txt' -exec cat {} + 2>/dev/null | wc -l | tr -d ' ')"
+			case "$rules_count" in ''|*[!0-9]*) rules_count=0 ;; esac
 		fi
 
 		raw_bytes="$(awk '/^  cache_size:/ {print $2; exit}' "$agh_yaml" 2>/dev/null)"
@@ -137,9 +469,20 @@ adblock_status_json() {
 
 		[ "$(awk '/^  parental_enabled:/ {print $2; exit}' "$agh_yaml" 2>/dev/null)" = "true" ] && parental_enabled=true
 		[ "$(awk '/^  safebrowsing_enabled:/ {print $2; exit}' "$agh_yaml" 2>/dev/null)" = "false" ] && protection_enabled=false
-		[ "$(awk '/^  safe_search:/ {getline; if ($1=="enabled:" && $2=="true") print "true"}' "$agh_yaml" 2>/dev/null)" = "true" ] && safesearch_enabled=true
-	elif [ "$mode" = "cloud" ]; then
+		[ "$(awk '/^  safe_search:/ {in_ss=1; next} in_ss && /^  [^[:space:]]/ {in_ss=0} in_ss && /^    enabled:/ {print $2; exit}' "$agh_yaml" 2>/dev/null)" = "true" ] && safesearch_enabled=true
+		if awk '
+			/^users:/ { in_u = 1; next }
+			in_u && /^[^[:space:]#]/ { in_u = 0 }
+			in_u && /^[[:space:]]*-[[:space:]]*name:/ { found = 1; exit }
+			END { exit !found }
+		' "$agh_yaml" 2>/dev/null; then
+			auth_configured=true
+		fi
+	fi
+	if [ "$mode" = "cloud" ]; then
 		rules_count=450000
+		parental_enabled=false
+		[ "$(uci -q get equipe_perf.settings.adblock_parental 2>/dev/null || echo 0)" = "1" ] && parental_enabled=true
 	fi
 
 	lan_ip="$(uci -q get network.lan.ipaddr || echo 192.168.73.1)"
@@ -151,7 +494,7 @@ adblock_status_json() {
 	stat_blocked_pct=0
 	stat_avg_ms="0.0"
 	stat_running=false
-	if $local_active; then
+	if [ "$adguard_running" = "true" ]; then
 		stat_running=true
 		stats_raw=""
 		stored_pass="$(_adblock_read_pass)"
@@ -164,7 +507,7 @@ adblock_status_json() {
 				local _b64
 				_b64="$(_adblock_basic_auth_b64 "$stored_pass")"
 				if [ -n "$_b64" ]; then
-					stats_raw="$(printf 'GET /control/stats HTTP/1.1\r\nHost: %s:%s\r\nAuthorization: Basic %s\r\nConnection: close\r\n\r\n' "$agh_api_host" "$web_port" "$_b64" | nc "$agh_api_host" "$web_port" 2>/dev/null | awk 'body{print} /^\r?$/{body=1}' || true)"
+					stats_raw="$(printf 'GET /control/stats HTTP/1.1\r\nHost: %s:%s\r\nAuthorization: Basic %s\r\nConnection: close\r\n\r\n' "$agh_api_host" "$web_port" "$_b64" | nc -w 3 "$agh_api_host" "$web_port" 2>/dev/null | awk 'body{print} /^\r?$/{body=1}' || true)"
 				fi
 			fi
 		elif command -v uclient-fetch >/dev/null 2>&1; then
@@ -187,9 +530,9 @@ adblock_status_json() {
 		fi
 	fi
 
-	zt_access=true
-	if [ "$(uci -q get equipe_perf.settings.adblock_zerotier_access)" = "0" ]; then
-		zt_access=false
+	zt_access=false
+	if [ "$(uci -q get equipe_perf.settings.adblock_zerotier_access 2>/dev/null || echo 0)" = "1" ]; then
+		zt_access=true
 	fi
 
 	zt_web_url=""
@@ -206,45 +549,18 @@ adblock_status_json() {
 	custom_whitelist="$(uci -q get equipe_perf.settings.custom_whitelist || true)"
 	nextdns_id="$(uci -q get equipe_perf.settings.nextdns_id || true)"
 
-	local agh_yaml="${ARK_ROOT:-}/etc/adguardhome/adguardhome.yaml"
-	if [ -f "$agh_yaml" ] && command -v python3 >/dev/null 2>&1; then
-		agh_rules="$(python3 -c "
-import re, sys
-try:
-    with open(sys.argv[1], 'r', encoding='utf-8') as f:
-        content = f.read()
-    lines = content.splitlines()
-    idx_ur = -1
-    for i, l in enumerate(lines):
-        if re.match(r'^user_rules:', l):
-            idx_ur = i; break
-    bl, wl = [], []
-    if idx_ur != -1:
-        for l in lines[idx_ur + 1:]:
-            if re.match(r'^[a-z0-9_-]+:', l): break
-            s = l.strip()
-            m = re.search(r'''^-\s*['\"]?(.*?)['\"]?\s*$''', s)
-            r = m.group(1) if m else s
-            wm = re.search(r'''^@@\|\|([a-z0-9.-]+)\^?(?:[$]important)?$''', r.lower())
-            if wm:
-                d = wm.group(1)
-                if d not in wl: wl.append(d)
-                continue
-            bm = re.search(r'''^\|\|([a-z0-9.-]+)\^?$''', r.lower())
-            if bm:
-                d = bm.group(1)
-                if d not in bl: bl.append(d)
-    print(','.join(bl) + '|' + ','.join(wl))
-except Exception:
-    print('|')
-" "$agh_yaml")"
+	if [ -f "$agh_yaml" ]; then
+		agh_rules="$(_adblock_yaml_read_user_rules "$agh_yaml")"
 		agh_bl="${agh_rules%|*}"
 		agh_wl="${agh_rules#*|}"
 		[ -n "$agh_bl" ] && custom_blacklist="$agh_bl"
 		[ -n "$agh_wl" ] && custom_whitelist="$agh_wl"
 	fi
+
+	dns_intercept_pref=true
+	[ "$(uci -q get equipe_perf.settings.dns_intercept || printf 1)" = "0" ] && dns_intercept_pref=false
 	dns_intercept=false
-	if [ "$(uci -q get equipe_perf.settings.dns_intercept || printf 1)" = "1" ] && [ "$(uci -q get firewall.dns_intercept_udp.enabled || printf 0)" = "1" ]; then
+	if [ "$dns_intercept_pref" = "true" ] && [ "$(uci -q get firewall.dns_intercept_udp.enabled || printf 0)" = "1" ]; then
 		dns_intercept=true
 	fi
 
@@ -263,7 +579,9 @@ except Exception:
 	if command -v ark_has_doh_proxy >/dev/null 2>&1 && ark_has_doh_proxy; then
 		doh_installed=true
 		if uci -q get dhcp.@dnsmasq[0].server 2>/dev/null | grep -q '127\.0\.0\.1#5053'; then
-			doh_active=true
+			if [ -n "${ARK_ROOT:-}" ] || pgrep -x https-dns-proxy >/dev/null 2>&1 || pgrep -f 'https-dns-proxy' >/dev/null 2>&1; then
+				doh_active=true
+			fi
 		fi
 	fi
 
@@ -271,8 +589,8 @@ except Exception:
 	[ "$(uci -q get equipe_dashboard.adblock.user_disabled 2>/dev/null)" = 1 ] && user_disabled=true
 	[ "$(uci -q get equipe_dashboard.adblock.user_removed 2>/dev/null)" = 1 ] && user_removed=true
 	[ "$(uci -q get equipe_dashboard.adblock.hidden 2>/dev/null)" = 1 ] && feature_hidden=true
-	printf '{"installed":%s,"active":%s,"hidden":%s,"user_disabled":%s,"user_removed":%s,"installable":%s,"reason":"%s","mode":"%s","supported_profile":"%s","local_installed":%s,"local_active":%s,"cloud_active":%s,"cloud_provider":"%s","rules_count":%s,"web_url":"%s","mem_total_mb":%d,"overlay_free_mb":%d,"overlay_free_kb":%d,"cache_size_mb":%d,"recommended_cache_mb":%d,"parental_enabled":%s,"protection_enabled":%s,"safesearch_enabled":%s,"cloud_cache":%s,"web_port":%d,"zerotier_access":%s,"zt_web_url":"%s","custom_blacklist":"%s","custom_whitelist":"%s","nextdns_id":"%s","dns_intercept":%s,"doh_installed":%s,"doh_active":%s,"stat_queries":%d,"stat_blocked":%d,"stat_blocked_pct":%d,"stat_avg_ms":"%s","stat_running":%s}\n' \
-		"$local_installed" "$active" "$feature_hidden" "$user_disabled" "$user_removed" "$adblock_installable" "$(json_escape "$adblock_reason")" "$mode" "$supported_profile" "$local_installed" "$local_active" "$cloud_active" "$cloud_provider" "$rules_count" "$web_url" "$mem_total_mb" "$overlay_free_mb" "$overlay_free_kb" "$cache_size_mb" "$recommended_cache_mb" "$parental_enabled" "$protection_enabled" "$safesearch_enabled" "$cloud_cache" "$web_port" "$zt_access" "$zt_web_url" "$(json_escape "$custom_blacklist")" "$(json_escape "$custom_whitelist")" "$(json_escape "$nextdns_id")" "$dns_intercept" "$doh_installed" "$doh_active" "$stat_queries" "$stat_blocked" "$stat_blocked_pct" "$stat_avg_ms" "$stat_running"
+	printf '{"installed":%s,"active":%s,"hidden":%s,"user_disabled":%s,"user_removed":%s,"installable":%s,"reason":"%s","mode":"%s","supported_profile":"%s","local_installed":%s,"adguard_installed":%s,"auth_configured":%s,"local_active":%s,"cloud_active":%s,"cloud_provider":"%s","rules_count":%s,"web_url":"%s","mem_total_mb":%d,"overlay_free_mb":%d,"overlay_free_kb":%d,"cache_size_mb":%d,"recommended_cache_mb":%d,"parental_enabled":%s,"protection_enabled":%s,"safesearch_enabled":%s,"cloud_cache":%s,"web_port":%d,"zerotier_access":%s,"zt_web_url":"%s","custom_blacklist":"%s","custom_whitelist":"%s","nextdns_id":"%s","dns_intercept":%s,"dns_intercept_pref":%s,"doh_installed":%s,"doh_active":%s,"stat_queries":%d,"stat_blocked":%d,"stat_blocked_pct":%d,"stat_avg_ms":"%s","stat_running":%s}\n' \
+		"$local_installed" "$active" "$feature_hidden" "$user_disabled" "$user_removed" "$adblock_installable" "$(json_escape "$adblock_reason")" "$mode" "$supported_profile" "$local_installed" "$adguard_installed" "$auth_configured" "$local_active" "$cloud_active" "$cloud_provider" "$rules_count" "$web_url" "$mem_total_mb" "$overlay_free_mb" "$overlay_free_kb" "$cache_size_mb" "$recommended_cache_mb" "$parental_enabled" "$protection_enabled" "$safesearch_enabled" "$cloud_cache" "$web_port" "$zt_access" "$zt_web_url" "$(json_escape "$custom_blacklist")" "$(json_escape "$custom_whitelist")" "$(json_escape "$nextdns_id")" "$dns_intercept" "$dns_intercept_pref" "$doh_installed" "$doh_active" "$stat_queries" "$stat_blocked" "$stat_blocked_pct" "$stat_avg_ms" "$stat_running"
 }
 
 _adblock_dnsmasq_supports_null_hash() {
@@ -363,9 +681,23 @@ adblock_apply_rules() {
 		_is_local_agh=1
 	fi
 
-	local _skip_plain_wl=0
-	if [ "$_is_local_agh" = "1" ] || \
-	   [ "$(uci -q get equipe_perf.settings.dns_doh_enabled || echo 0)" = "1" ] || \
+	local _skip_plain_wl=0 _is_cloud_ab=0 _wl_upstream="1.1.1.1"
+	[ "$(uci -q get equipe_perf.settings.adblock_cloud || echo 0)" = "1" ] && _is_cloud_ab=1
+	if [ "$_is_local_agh" = "1" ]; then
+		_skip_plain_wl=1
+	elif [ "$_is_cloud_ab" = "1" ] && printf '%s' "$old_servers" | grep -qE '127\.0\.0\.1#(5053|5054)'; then
+		if [ -n "$clean_wl" ]; then
+			if _adblock_sync_cloud_wl_doh 1; then
+				_wl_upstream="127.0.0.1#5055"
+			else
+				_wl_upstream="1.1.1.1"
+			fi
+			_skip_plain_wl=0
+		else
+			_adblock_sync_cloud_wl_doh 0
+			_skip_plain_wl=1
+		fi
+	elif [ "$(uci -q get equipe_perf.settings.dns_doh_enabled || echo 0)" = "1" ] || \
 	   printf '%s' "$old_servers" | grep -qE '127\.0\.0\.1#(5335|5053|5054)'; then
 		_skip_plain_wl=1
 	fi
@@ -417,97 +749,29 @@ adblock_apply_rules() {
 	fi
 	for s in $old_servers; do
 		case "$s" in
-			/*/1.1.1.1) uci -q del_list "dhcp.@dnsmasq[0].server=$s" 2>/dev/null || true ;;
+			/*/1.1.1.1|/*/127.0.0.1#5055) uci -q del_list "dhcp.@dnsmasq[0].server=$s" 2>/dev/null || true ;;
 		esac
 	done
 	if [ "$_skip_plain_wl" = "0" ]; then
 		for d in $(printf '%s' "$clean_wl" | tr ',' ' '); do
-			uci -q add_list "dhcp.@dnsmasq[0].server=/$d/1.1.1.1"
+			uci -q add_list "dhcp.@dnsmasq[0].server=/$d/$_wl_upstream"
 		done
 	fi
 	uci commit dhcp >/dev/null 2>&1 || true
 	uci commit equipe_perf >/dev/null 2>&1 || true
 	set +f
 
-	# 4. Sincronizar user_rules no AdGuard Home (somente dominios sanitizados + validacao --check-config com rollback)
+	# 4. Sincronizar user_rules no AdGuard Home em POSIX awk (sem depender de python3; validacao --check-config com rollback)
 	local py_bl_arg="$clean_bl" py_wl_arg="$clean_wl"
 	[ "$raw_blacklist" = "__KEEP_EXISTING__" ] && py_bl_arg="__KEEP_EXISTING__"
 	[ "$raw_whitelist" = "__KEEP_EXISTING__" ] && py_wl_arg="__KEEP_EXISTING__"
-	if [ -f "$agh_yaml" ] && command -v python3 >/dev/null 2>&1; then
+	if [ -f "$agh_yaml" ]; then
 		cp -f "$agh_yaml" "${agh_yaml}.ark.bak" 2>/dev/null || true
-		python3 -c "
-import sys, re
-
-yaml_path = sys.argv[3] if len(sys.argv) > 3 else '/etc/adguardhome/adguardhome.yaml'
-raw_bl = sys.argv[1] if len(sys.argv) > 1 else ''
-raw_wl = sys.argv[2] if len(sys.argv) > 2 else ''
-has_bl_arg = len(sys.argv) > 1 and sys.argv[1] != '__KEEP_EXISTING__'
-has_wl_arg = len(sys.argv) > 2 and sys.argv[2] != '__KEEP_EXISTING__'
-
-dom_re = re.compile(r'^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$')
-new_bl_domains = [d.strip().lower() for d in raw_bl.split(',') if dom_re.match(d.strip().lower())]
-new_wl_domains = [d.strip().lower() for d in raw_wl.split(',') if dom_re.match(d.strip().lower())]
-
-try:
-    with open(yaml_path, 'r', encoding='utf-8') as f:
-        content = f.read()
-
-    lines = content.splitlines()
-    idx_ur = -1
-    for i, l in enumerate(lines):
-        if re.match(r'^user_rules:', l):
-            idx_ur = i
-            break
-
-    if idx_ur != -1:
-        end_idx = len(lines)
-        for j in range(idx_ur + 1, len(lines)):
-            if re.match(r'^[a-z0-9_-]+:', lines[j]):
-                end_idx = j
-                break
-
-        existing_other = []
-        existing_wl = []
-        existing_bl = []
-        for l in lines[idx_ur + 1:end_idx]:
-            s = l.strip()
-            if not s:
-                continue
-            m = re.search(r'''^-\s*['\"]?(.*?)['\"]?\s*$''', s)
-            r = m.group(1) if m else s
-            wm = re.search(r'''^@@\|\|([a-z0-9.-]+)\^?(?:[$]important)?$''', r.lower())
-            if wm:
-                d = wm.group(1)
-                if d not in existing_wl: existing_wl.append(d)
-                continue
-            bm = re.search(r'''^\|\|([a-z0-9.-]+)\^?$''', r.lower())
-            if bm:
-                d = bm.group(1)
-                if d not in existing_bl: existing_bl.append(d)
-                continue
-            existing_other.append(r)
-
-        target_wl = new_wl_domains if has_wl_arg else existing_wl
-        target_bl = new_bl_domains if has_bl_arg else existing_bl
-
-        final_rules = []
-        for d in target_wl:
-            final_rules.append(f\"  - '@@||{d}^\$important'\")
-        for d in target_bl:
-            final_rules.append(f\"  - '||{d}^'\")
-        for r in existing_other:
-            final_rules.append(f\"  - '{r}'\")
-
-        new_block = ['user_rules:'] + final_rules if final_rules else ['user_rules: []']
-        new_content = '\\n'.join(lines[:idx_ur] + new_block + lines[end_idx:]) + '\\n'
-
-        with open(yaml_path, 'w', encoding='utf-8') as f:
-            f.write(new_content)
-except Exception:
-    pass
-" "$py_bl_arg" "$py_wl_arg" "$agh_yaml"
-		if command -v AdGuardHome >/dev/null 2>&1; then
-			if ! AdGuardHome --check-config -c "$agh_yaml" >/dev/null 2>&1; then
+		if ! _adblock_yaml_write_user_rules "$agh_yaml" "$py_bl_arg" "$py_wl_arg"; then
+			[ -f "${agh_yaml}.ark.bak" ] && mv -f "${agh_yaml}.ark.bak" "$agh_yaml" 2>/dev/null || true
+			logger -t ark-adblock "Falha ao atualizar user_rules no YAML; backup restaurado."
+		elif command -v AdGuardHome >/dev/null 2>&1; then
+			if ! (AdGuardHome --config "$agh_yaml" --check-config >/dev/null 2>&1 || AdGuardHome --check-config -c "$agh_yaml" >/dev/null 2>&1); then
 				[ -f "${agh_yaml}.ark.bak" ] && mv -f "${agh_yaml}.ark.bak" "$agh_yaml" 2>/dev/null || true
 				logger -t ark-adblock "AdGuardHome --check-config falhou apos escrita de user_rules; backup restaurado."
 			else
@@ -516,8 +780,7 @@ except Exception:
 		else
 			rm -f "${agh_yaml}.ark.bak" 2>/dev/null || true
 		fi
-		[ -z "${ARK_ROOT:-}" ] && chown -R adguardhome:adguardhome /etc/adguardhome 2>/dev/null || true
-		chmod 600 "$agh_yaml" 2>/dev/null || true
+		_adblock_fix_yaml_perms "$agh_yaml"
 		if [ -z "${ARK_ROOT:-}" ] && pgrep -f 'AdGuardHome' >/dev/null 2>&1 && [ "$(uci -q get equipe_perf.settings.adblock_enabled || echo 0)" = "1" ] && [ "$(uci -q get equipe_perf.settings.adguard_enabled || echo 0)" = "1" ]; then
 			/etc/init.d/adguardhome restart >/dev/null 2>&1 || true
 		fi
@@ -531,137 +794,17 @@ adblock_apply_blacklist() {
 }
 
 adblock_sync_blacklist() {
-	if [ -f /etc/adguardhome/adguardhome.yaml ] && command -v python3 >/dev/null 2>&1; then
-		python3 -c "
-import re, json, sys
-
-yaml_path = '/etc/adguardhome/adguardhome.yaml'
-
-OFFICIAL_BLACKLIST = [
-    # Bets & Cassinos BR
-    'bet365.com', 'blaze.com', 'blaze-1.com', '1xbet.com', '1x-bet.com', 'betano.com',
-    'betano.bet.br', 'sportingbet.com', 'sportingbet.com.br', 'betfair.com', 'pixbet.com',
-    'pixbet.org.br', 'estrelabet.com', 'kto.com', 'f12.bet', 'novibet.com',
-    'parimatch.com', 'betsson.com', 'apostaganha.bet', 'superbet.com', 'rivalo.com',
-    'galera.bet', 'vaidebet.com', 'betnacional.com', 'pagbet.com', 'mrjack.bet',
-    'esportesdasorte.com', 'casaapostas.com', 'stake.com', 'bc.game', 'betmotion.com',
-    'playpix.com', 'cassino.com', 'betbry.com', 'tigrinho.vip', 'fortune-tiger.com', 'fortuneox.com',
-    # Bets & Cassinos Internacionais
-    'kubet.ac', 'fabet.com', 'dafabet.com', 'bet88.com', '777pub.com', 'betway.com',
-    'bodog.com', 'williamhill.com', 'bwin.com', 'melbet.com',
-    # Phishing & Golpes BR
-    'rastrearpedido.com', 'rastreamentocorreios.info', 'correios-taxa.com',
-    'consulta-cpf-regularize.com', 'regularizacao-cpf.org', 'resgate-valores.com',
-    # Cryptojacking & In-Browser Miners
-    'coinhive.com', 'coin-hive.com', 'cryptoloot.pro', 'crypto-loot.com', 'minr.pw', 'webminepool.com',
-    # Malware & Infostealers C2
-    'advertipros.com', 'topendpower.top', 'anondns.net'
-]
-
-try:
-    with open(yaml_path, 'r', encoding='utf-8') as f:
-        content = f.read()
-
-    lines = content.splitlines()
-    idx_ur = -1
-    for i, l in enumerate(lines):
-        if re.match(r'^user_rules:', l):
-            idx_ur = i
-            break
-
-    if idx_ur == -1:
-        print(json.dumps({'status': 'error', 'message': 'user_rules nao encontrado no yaml', 'added': 0, 'total': 0}))
-        sys.exit(0)
-
-    end_idx = len(lines)
-    for j in range(idx_ur + 1, len(lines)):
-        if re.match(r'^[a-z0-9_-]+:', lines[j]):
-            end_idx = j
-            break
-
-    existing_lines = lines[idx_ur + 1:end_idx]
-    existing_rules_cleaned = []
-    seen = set()
-    existing_bl_domains = set()
-    all_bl_list = []
-
-    for l in existing_lines:
-        s = l.strip()
-        if not s:
-            continue
-        m = re.search(r'''^-\s*['\"]?(.*?)['\"]?\s*$''', s)
-        rule_val = m.group(1) if m else s
-        if rule_val in seen:
-            continue
-        seen.add(rule_val)
-        existing_rules_cleaned.append(f\"  - '{rule_val}'\")
-        bm = re.search(r'''^\|\|([a-z0-9.-]+)\^?$''', rule_val.lower())
-        if bm:
-            d = bm.group(1)
-            existing_bl_domains.add(d)
-            if d not in all_bl_list:
-                all_bl_list.append(d)
-
-    new_rules = []
-    added_count = 0
-    for d in OFFICIAL_BLACKLIST:
-        d_lower = d.lower().strip()
-        if d_lower not in existing_bl_domains:
-            new_rules.append(f\"  - '||{d_lower}^'\")
-            existing_bl_domains.add(d_lower)
-            all_bl_list.append(d_lower)
-            added_count += 1
-
-    final_rules = existing_rules_cleaned + new_rules
-    new_block = ['user_rules:'] + final_rules if final_rules else ['user_rules: []']
-    new_content = '\\n'.join(lines[:idx_ur] + new_block + lines[end_idx:]) + '\\n'
-
-    if new_rules or len(existing_rules_cleaned) != len(existing_lines):
-        with open(yaml_path, 'w', encoding='utf-8') as f:
-            f.write(new_content)
-
-    print(json.dumps({
-        'status': 'ok',
-        'added': added_count,
-        'total': len(existing_bl_domains),
-        'preserved': len(existing_rules_cleaned),
-        'source': 'ARK Curated Bets, Cassinos & Phishing BR',
-        'blacklist': ','.join(all_bl_list)
-    }))
-except Exception as e:
-    print(json.dumps({'status': 'error', 'message': str(e), 'added': 0, 'total': 0}))
-"
-		# Sincronizar domínios bloqueados com Dnsmasq e UCI
-		bl_list="$(python3 -c "
-import re
-try:
-    with open('/etc/adguardhome/adguardhome.yaml', 'r', encoding='utf-8') as f:
-        c = f.read()
-    bl = []
-    for l in c.splitlines():
-        bm = re.search(r'''^-\s*['\"]?\|\|([a-z0-9.-]+)\^?['\"]?\s*$''', l.strip())
-        if bm and bm.group(1) not in bl:
-            bl.append(bm.group(1))
-    print(','.join(bl))
-except Exception:
-    pass
-")"
-		if [ -n "$bl_list" ]; then
-			adblock_apply_rules "$bl_list" "__KEEP_EXISTING__"
-		fi
-
-		chown -R adguardhome:adguardhome /etc/adguardhome 2>/dev/null || true
-		if pgrep -f 'AdGuardHome' >/dev/null 2>&1 && [ "$(uci -q get equipe_perf.settings.adblock_enabled || echo 0)" = "1" ] && [ "$(uci -q get equipe_perf.settings.adguard_enabled || echo 0)" = "1" ]; then
-			/etc/init.d/adguardhome reload >/dev/null 2>&1 || /etc/init.d/adguardhome restart >/dev/null 2>&1 || true
-		fi
-		/etc/init.d/dnsmasq reload >/dev/null 2>&1 || /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
-		return 0
-	fi
-
-	# Fallback nativo POSIX ash (Modo Nuvem / dnsmasq / Roteadores 16MB)
+	local agh_yaml agh_rules agh_bl cur_bl all_bl added_count total_count d OFFICIAL_BLACKLIST
 	OFFICIAL_BLACKLIST="bet365.com blaze.com blaze-1.com 1xbet.com 1x-bet.com betano.com betano.bet.br sportingbet.com sportingbet.com.br betfair.com pixbet.com pixbet.org.br estrelabet.com kto.com f12.bet novibet.com parimatch.com betsson.com apostaganha.bet superbet.com rivalo.com galera.bet vaidebet.com betnacional.com pagbet.com mrjack.bet esportesdasorte.com casaapostas.com stake.com bc.game betmotion.com playpix.com cassino.com betbry.com tigrinho.vip fortune-tiger.com fortuneox.com kubet.ac fabet.com dafabet.com bet88.com 777pub.com betway.com bodog.com williamhill.com bwin.com melbet.com rastrearpedido.com rastreamentocorreios.info correios-taxa.com consulta-cpf-regularize.com regularizacao-cpf.org resgate-valores.com coinhive.com coin-hive.com cryptoloot.pro crypto-loot.com minr.pw webminepool.com advertipros.com topendpower.top anondns.net"
 
+	agh_yaml="$(_adblock_yaml_path)"
 	cur_bl="$(uci -q get equipe_perf.settings.custom_blacklist || true)"
+	if [ -f "$agh_yaml" ]; then
+		agh_rules="$(_adblock_yaml_read_user_rules "$agh_yaml")"
+		agh_bl="${agh_rules%|*}"
+		[ -n "$agh_bl" ] && cur_bl="${cur_bl:+$cur_bl,}$agh_bl"
+	fi
+
 	all_bl=""
 	added_count=0
 	total_count=0
@@ -699,161 +842,17 @@ except Exception:
 }
 
 adblock_sync_whitelist() {
-	if [ -f /etc/adguardhome/adguardhome.yaml ] && command -v python3 >/dev/null 2>&1; then
-		python3 -c "
-import re, json, sys
-
-yaml_path = '/etc/adguardhome/adguardhome.yaml'
-
-OFFICIAL_WHITELIST = [
-    # Apple Ecosystem, Store, CDN & Time
-    'apple.com', 'itunes.com', 'itunes-apple.com', 'mzstatic.com', 'aaplimg.com',
-    'icloud.com', 'apple-dns.net', 'cdn-apple.com', 'swcdn.apple.com', 'updates.cdn-apple.com',
-    'time-ios.apple.com', 'time.apple.com',
-    # Google, Android, Play Integrity & Firebase
-    'play.google.com', 'android.clients.google.com', 'gvt1.com', 'gstatic.com', 'googleapis.com',
-    'deviceintegritytokens.googleapis.com', 'fcm.googleapis.com',
-    # Development, Git & Repos
-    'github.com', 'githubassets.com', 'githubusercontent.com', 'github.io', 'githubstatus.com',
-    # Global CDNs
-    'edgekey.net', 'akamaiedge.net', 'fastly.net', 'jsdelivr.net',
-    # Messaging & Social
-    'whatsapp.com', 'whatsapp.net', 'cdn.whatsapp.net', 'fbcdn.net',
-    # Governo & Serviços Públicos
-    'gov.br', 'acesso.gov.br', 'serpro.gov.br', 'dataprev.gov.br',
-    'receita.fazenda.gov.br', 'fazenda.gov.br', 'conectividade.caixa.gov.br', 'caixa.gov.br',
-    # Bancos & Finanças BR
-    'bb.com.br', 'itau.com.br', 'bradesco.com.br', 'santander.com.br',
-    'nubank.com.br', 'inter.co', 'bancointer.com.br', 'c6bank.com.br',
-    'mercadopago.com.br', 'pagseguro.uol.com.br', 'picpay.com',
-    # Mídia, Streaming & Entregas
-    'globo.com', 'globoplay.com.br', 'mercadolivre.com.br', 'ifood.com.br', 'clarotvmais.com.br',
-    'steamcommunity.com', 'steampowered.com', 'epicgames.com', 'netflix.com', 'nflxvideo.net',
-    # Telecomunicações & Operadoras BR (Minha Claro, Meu Vivo, TIM)
-    'claro.com.br', 'clarobrasil.mobi', 'clarotvmais.com.br',
-    'clarosa.us-5.evergage.com', 'cdn.evergage.com',
-    'vivo.com.br', 'meuvivo.com.br', 'tim.com.br', 'meutim.com.br',
-    # Gaming & Smart Home
-    'accounts.nintendo.com', 'plex.tv', 'roborock.com',
-    # Amazon & Alexa Ecosystem (AVS, Echo Voice, Audio Streaming, Device Cloud)
-    'amazon.com', 'amazonalexa.com', 'alexa.amazon.com', 'a2z.com', 'devices.a2z.com',
-    'amazon.dev', 'aws.dev', 'apl-alexa.com',
-    'd3p8zr0ffa9t17.cloudfront.net',
-    'amazonaws.com', 's3.amazonaws.com', 'media-amazon.com', 'm.media-amazon.com',
-    'avs-alexa-na.amazon.com', 'avs-alexa-eu.amazon.com', 'avs-alexa-fe.amazon.com',
-    'ntp-g7g.amazon.com',
-    'alexa-hybrid-interaction-log-config-prod-na.s3.amazonaws.com',
-    'device-metrics-us.amazon.com', 'device-metrics-us-2.amazon.com',
-    # Smart TVs & Dongles (Samsung, LG, Roku)
-    'samsungcloudsolution.com', 'samsungcloudsolution.net', 'samsungqbe.com',
-    'lgtvcommon.com', 'lgtvsdp.com', 'lgappstv.com',
-    'roku.com'
-]
-
-try:
-    with open(yaml_path, 'r', encoding='utf-8') as f:
-        content = f.read()
-
-    lines = content.splitlines()
-    idx_ur = -1
-    for i, l in enumerate(lines):
-        if re.match(r'^user_rules:', l):
-            idx_ur = i
-            break
-
-    if idx_ur == -1:
-        print(json.dumps({'status': 'error', 'message': 'user_rules nao encontrado no yaml', 'added': 0, 'total': 0}))
-        sys.exit(0)
-
-    end_idx = len(lines)
-    for j in range(idx_ur + 1, len(lines)):
-        if re.match(r'^[a-z0-9_-]+:', lines[j]):
-            end_idx = j
-            break
-
-    existing_lines = lines[idx_ur + 1:end_idx]
-    existing_rules_cleaned = []
-    seen = set()
-    existing_whitelist_domains = set()
-    all_wl_list = []
-
-    for l in existing_lines:
-        s = l.strip()
-        if not s:
-            continue
-        m = re.search(r'''^-\s*['\"]?(.*?)['\"]?\s*$''', s)
-        rule_val = m.group(1) if m else s
-        if rule_val in seen:
-            continue
-        seen.add(rule_val)
-        existing_rules_cleaned.append(f\"  - '{rule_val}'\")
-        wm = re.search(r'''@@\|\|([a-z0-9.-]+)\^?''', rule_val.lower())
-        if wm:
-            d = wm.group(1)
-            existing_whitelist_domains.add(d)
-            if d not in all_wl_list:
-                all_wl_list.append(d)
-
-    new_rules = []
-    added_count = 0
-    for d in OFFICIAL_WHITELIST:
-        d_lower = d.lower().strip()
-        if d_lower not in existing_whitelist_domains:
-            new_rules.append(f'@@||{d_lower}^\$important')
-            existing_whitelist_domains.add(d_lower)
-            all_wl_list.append(d_lower)
-            added_count += 1
-
-    final_rules = existing_rules_cleaned + [f\"  - '{r}'\" for r in new_rules]
-    new_block = ['user_rules:'] + final_rules if final_rules else ['user_rules: []']
-    new_content = '\\n'.join(lines[:idx_ur] + new_block + lines[end_idx:]) + '\\n'
-
-    if new_rules or len(existing_rules_cleaned) != len(existing_lines):
-        with open(yaml_path, 'w', encoding='utf-8') as f:
-            f.write(new_content)
-
-    print(json.dumps({
-        'status': 'ok',
-        'added': added_count,
-        'total': len(existing_whitelist_domains),
-        'preserved': len(existing_rules_cleaned),
-        'source': 'Anudeep Global + Brasil Oficial',
-        'whitelist': ','.join(all_wl_list)
-    }))
-except Exception as e:
-    print(json.dumps({'status': 'error', 'message': str(e), 'added': 0, 'total': 0}))
-"
-		# Sincronizar domínios com UCI e dnsmasq
-		wl_list="$(python3 -c "
-import re
-try:
-    with open('/etc/adguardhome/adguardhome.yaml', 'r', encoding='utf-8') as f:
-        c = f.read()
-    wl = []
-    for l in c.splitlines():
-        wm = re.search(r'''^-\s*['\"]?@@\|\|([a-z0-9.-]+)\^?(?:[$]important)?['\"]?\s*$''', l.strip(), re.I)
-        if wm and wm.group(1).lower() not in wl:
-            wl.append(wm.group(1).lower())
-    print(','.join(wl))
-except Exception:
-    pass
-")"
-		if [ -n "$wl_list" ]; then
-			adblock_apply_rules "__KEEP_EXISTING__" "$wl_list"
-		fi
-
-		chown -R adguardhome:adguardhome /etc/adguardhome 2>/dev/null || true
-		if pgrep -f 'AdGuardHome' >/dev/null 2>&1 && [ "$(uci -q get equipe_perf.settings.adblock_enabled || echo 0)" = "1" ] && [ "$(uci -q get equipe_perf.settings.adguard_enabled || echo 0)" = "1" ]; then
-			/etc/init.d/adguardhome reload >/dev/null 2>&1 || /etc/init.d/adguardhome restart >/dev/null 2>&1 || true
-		fi
-		/etc/init.d/dnsmasq reload >/dev/null 2>&1 || /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
-		return 0
-	fi
-
-	# Fallback nativo POSIX ash para modo Cloud DNS ou roteadores sem Python/AdGuard (16MB Flash)
+	local agh_yaml agh_rules agh_wl cur_wl all_wl added_count total_count d OFFICIAL_WHITELIST
 	OFFICIAL_WHITELIST="apple.com itunes.com itunes-apple.com mzstatic.com aaplimg.com icloud.com apple-dns.net cdn-apple.com swcdn.apple.com updates.cdn-apple.com time-ios.apple.com time.apple.com play.google.com android.clients.google.com gvt1.com gstatic.com googleapis.com deviceintegritytokens.googleapis.com fcm.googleapis.com github.com githubassets.com githubusercontent.com github.io githubstatus.com edgekey.net akamaiedge.net fastly.net jsdelivr.net whatsapp.com whatsapp.net cdn.whatsapp.net fbcdn.net gov.br acesso.gov.br serpro.gov.br dataprev.gov.br receita.fazenda.gov.br fazenda.gov.br conectividade.caixa.gov.br caixa.gov.br bb.com.br itau.com.br bradesco.com.br santander.com.br nubank.com.br inter.co bancointer.com.br c6bank.com.br mercadopago.com.br pagseguro.uol.com.br picpay.com globo.com globoplay.com.br mercadolivre.com.br ifood.com.br clarotvmais.com.br claro.com.br clarobrasil.mobi clarosa.us-5.evergage.com cdn.evergage.com vivo.com.br meuvivo.com.br tim.com.br meutim.com.br steamcommunity.com steampowered.com epicgames.com netflix.com nflxvideo.net accounts.nintendo.com plex.tv roborock.com amazon.com amazonalexa.com alexa.amazon.com a2z.com devices.a2z.com amazon.dev aws.dev apl-alexa.com d3p8zr0ffa9t17.cloudfront.net amazonaws.com s3.amazonaws.com media-amazon.com m.media-amazon.com avs-alexa-na.amazon.com avs-alexa-eu.amazon.com avs-alexa-fe.amazon.com ntp-g7g.amazon.com alexa-hybrid-interaction-log-config-prod-na.s3.amazonaws.com device-metrics-us.amazon.com device-metrics-us-2.amazon.com samsungcloudsolution.com samsungcloudsolution.net samsungqbe.com lgtvcommon.com lgtvsdp.com lgappstv.com roku.com"
 
+	agh_yaml="$(_adblock_yaml_path)"
 	cur_wl="$(uci -q get equipe_perf.settings.custom_whitelist || true)"
+	if [ -f "$agh_yaml" ]; then
+		agh_rules="$(_adblock_yaml_read_user_rules "$agh_yaml")"
+		agh_wl="${agh_rules#*|}"
+		[ -n "$agh_wl" ] && cur_wl="${cur_wl:+$cur_wl,}$agh_wl"
+	fi
+
 	all_wl=""
 	added_count=0
 	total_count=0
@@ -890,8 +889,136 @@ except Exception:
 		"$added_count" "$total_count" "$all_wl"
 }
 
+_adblock_fw3_clean_bypass_chains() {
+	is_fw4 && return 0
+	[ -z "${ARK_ROOT:-}" ] || return 0
+	# fw3: limpa cadeias iptables/ip6tables de bypass DNS-Intercept/DoT
+	if command -v iptables >/dev/null 2>&1; then
+		while iptables -t nat -D zone_lan_prerouting -j ARK_DNS_BYPASS 2>/dev/null; do :; done
+		iptables -t nat -F ARK_DNS_BYPASS 2>/dev/null || true
+		iptables -t nat -X ARK_DNS_BYPASS 2>/dev/null || true
+		while iptables -D zone_lan_forward -j ARK_DOT_BYPASS 2>/dev/null; do :; done
+		iptables -F ARK_DOT_BYPASS 2>/dev/null || true
+		iptables -X ARK_DOT_BYPASS 2>/dev/null || true
+	fi
+	if command -v ip6tables >/dev/null 2>&1; then
+		while ip6tables -D zone_lan_forward -j ARK_DNS_BYPASS6 2>/dev/null; do :; done
+		ip6tables -F ARK_DNS_BYPASS6 2>/dev/null || true
+		ip6tables -X ARK_DNS_BYPASS6 2>/dev/null || true
+	fi
+}
+
+# WIF-13: Coordena bypass do DNS-Intercept/DoT global (fw4 drop-in + fw3 include)
+# para dispositivos com custom_dns ou parental_mode=bypass (quando sem AdGuard local).
+_adblock_sync_dns_bypass() {
+	local enabled="${1:-1}"
+	local mode_hint="${2:-}"
+	local root_p="${ARK_ROOT:-}" dst_dir fwd_dir dst_f fwd_f fw3_dir fw3_sh
+	local macs="" mac_list="" seen_macs="" sec dmac cdns pmode agh_local=0 agh_y m
+
+	dst_dir="${root_p}/usr/share/nftables.d/chain-pre/dstnat_lan"
+	fwd_dir="${root_p}/usr/share/nftables.d/chain-pre/forward_lan"
+	dst_f="${dst_dir}/10-ark-dns-bypass.nft"
+	fwd_f="${fwd_dir}/10-ark-dns-bypass.nft"
+	fw3_dir="${root_p}/etc/ark"
+	fw3_sh="${fw3_dir}/ark_dns_bypass_fw3.sh"
+
+	if [ "$enabled" != "1" ]; then
+		rm -f "$dst_f" "$fwd_f" "$fw3_sh" 2>/dev/null || true
+		uci -q delete firewall.ark_dns_bypass_fw3 2>/dev/null || true
+		_adblock_fw3_clean_bypass_chains
+		return 0
+	fi
+
+	agh_y="$(_adblock_yaml_path 2>/dev/null || true)"
+	if [ "$mode_hint" = "cloud" ]; then
+		agh_local=0
+	elif [ "$mode_hint" = "local" ]; then
+		[ -n "$agh_y" ] && [ -f "$agh_y" ] && agh_local=1
+	elif [ -n "$agh_y" ] && [ -f "$agh_y" ] && \
+	     [ "$(uci -q get equipe_perf.settings.adblock_cloud 2>/dev/null || printf '0')" != "1" ] && \
+	     [ "$(uci -q get equipe_perf.settings.adguard_enabled 2>/dev/null || printf '0')" = "1" ]; then
+		agh_local=1
+	fi
+
+	for sec in $(uci -q show equipe_devices 2>/dev/null | sed -n 's/^equipe_devices\.\([^.=]*\)=device$/\1/p'); do
+		dmac="$(uci -q get "equipe_devices.$sec.mac" 2>/dev/null | tr 'A-F' 'a-f' | tr -d ' \t\r\n')"
+		printf '%s\n' "$dmac" | grep -Eq '^([0-9a-f]{2}:){5}[0-9a-f]{2}$' || continue
+		cdns="$(uci -q get "equipe_devices.$sec.custom_dns" 2>/dev/null | tr -d ' \t\r\n' || true)"
+		pmode="$(uci -q get "equipe_devices.$sec.parental_mode" 2>/dev/null | tr -d ' \t\r\n' || true)"
+		if [ -n "$cdns" ] || { [ "$pmode" = "bypass" ] && [ "$agh_local" = "0" ]; }; then
+			case " $seen_macs " in
+				*" $dmac "*) continue ;;
+			esac
+			seen_macs="${seen_macs:+${seen_macs} }${dmac}"
+			macs="${macs:+${macs}, }${dmac}"
+			mac_list="${mac_list:+${mac_list} }${dmac}"
+		fi
+	done
+
+	if is_fw4; then
+		rm -f "$fw3_sh" 2>/dev/null || true
+		uci -q delete firewall.ark_dns_bypass_fw3 2>/dev/null || true
+		if [ -n "$macs" ]; then
+			mkdir -p "$dst_dir" "$fwd_dir" 2>/dev/null || true
+			printf 'ether saddr { %s } meta l4proto { tcp, udp } th dport 53 return comment "ARK: DNS-Intercept bypass (custom_dns/parental_bypass)"\n' "$macs" > "$dst_f" 2>/dev/null || true
+			printf 'ether saddr { %s } meta l4proto { tcp, udp } th dport 853 accept comment "ARK: DoT bypass (custom_dns/parental_bypass)"\n' "$macs" > "$fwd_f" 2>/dev/null || true
+		else
+			rm -f "$dst_f" "$fwd_f" 2>/dev/null || true
+		fi
+	else
+		rm -f "$dst_f" "$fwd_f" 2>/dev/null || true
+		if [ -n "$mac_list" ]; then
+			mkdir -p "$fw3_dir" 2>/dev/null || true
+			{
+				printf '#!/bin/sh\n'
+				printf '# ARK Router fw3 DNS-Intercept & DoT bypass (custom_dns / parental_mode=bypass)\n'
+				printf 'if command -v iptables >/dev/null 2>&1; then\n'
+				printf '\tiptables -t nat -N ARK_DNS_BYPASS 2>/dev/null || true\n'
+				printf '\tiptables -t nat -F ARK_DNS_BYPASS 2>/dev/null || true\n'
+				printf '\twhile iptables -t nat -D zone_lan_prerouting -j ARK_DNS_BYPASS 2>/dev/null; do :; done\n'
+				printf '\tiptables -t nat -n -L zone_lan_prerouting >/dev/null 2>&1 && iptables -t nat -I zone_lan_prerouting 1 -j ARK_DNS_BYPASS 2>/dev/null || true\n'
+				printf '\tiptables -N ARK_DOT_BYPASS 2>/dev/null || true\n'
+				printf '\tiptables -F ARK_DOT_BYPASS 2>/dev/null || true\n'
+				printf '\twhile iptables -D zone_lan_forward -j ARK_DOT_BYPASS 2>/dev/null; do :; done\n'
+				printf '\tiptables -n -L zone_lan_forward >/dev/null 2>&1 && iptables -I zone_lan_forward 1 -j ARK_DOT_BYPASS 2>/dev/null || true\n'
+				for m in $mac_list; do
+					printf '\tiptables -t nat -A ARK_DNS_BYPASS -m mac --mac-source %s -p udp --dport 53 -j ACCEPT\n' "$m"
+					printf '\tiptables -t nat -A ARK_DNS_BYPASS -m mac --mac-source %s -p tcp --dport 53 -j ACCEPT\n' "$m"
+					printf '\tiptables -A ARK_DOT_BYPASS -m mac --mac-source %s -p tcp --dport 853 -j ACCEPT\n' "$m"
+					printf '\tiptables -A ARK_DOT_BYPASS -m mac --mac-source %s -p udp --dport 853 -j ACCEPT\n' "$m"
+				done
+				printf 'fi\n'
+				printf 'if command -v ip6tables >/dev/null 2>&1; then\n'
+				printf '\tip6tables -N ARK_DNS_BYPASS6 2>/dev/null || true\n'
+				printf '\tip6tables -F ARK_DNS_BYPASS6 2>/dev/null || true\n'
+				printf '\twhile ip6tables -D zone_lan_forward -j ARK_DNS_BYPASS6 2>/dev/null; do :; done\n'
+				printf '\tip6tables -n -L zone_lan_forward >/dev/null 2>&1 && ip6tables -I zone_lan_forward 1 -j ARK_DNS_BYPASS6 2>/dev/null || true\n'
+				for m in $mac_list; do
+					printf '\tip6tables -A ARK_DNS_BYPASS6 -m mac --mac-source %s -p udp --dport 53 -j ACCEPT\n' "$m"
+					printf '\tip6tables -A ARK_DNS_BYPASS6 -m mac --mac-source %s -p tcp --dport 53 -j ACCEPT\n' "$m"
+					printf '\tip6tables -A ARK_DNS_BYPASS6 -m mac --mac-source %s -p tcp --dport 853 -j ACCEPT\n' "$m"
+					printf '\tip6tables -A ARK_DNS_BYPASS6 -m mac --mac-source %s -p udp --dport 853 -j ACCEPT\n' "$m"
+				done
+				printf 'fi\n'
+			} > "$fw3_sh" 2>/dev/null || true
+			chmod 755 "$fw3_sh" 2>/dev/null || true
+			uci -q set firewall.ark_dns_bypass_fw3=include
+			uci -q set firewall.ark_dns_bypass_fw3.type='script'
+			uci -q set firewall.ark_dns_bypass_fw3.path='/etc/ark/ark_dns_bypass_fw3.sh'
+			uci -q set firewall.ark_dns_bypass_fw3.reload='1'
+			uci -q set firewall.ark_dns_bypass_fw3.fw4_compatible='0'
+		else
+			rm -f "$fw3_sh" 2>/dev/null || true
+			uci -q delete firewall.ark_dns_bypass_fw3 2>/dev/null || true
+			_adblock_fw3_clean_bypass_chains
+		fi
+	fi
+}
+
 sync_dns_intercept() {
 	local enabled="${1:-1}"
+	local mode_hint="${2:-}"
 	local redir_family="ipv4"
 	case "$enabled" in 1|true) enabled=1 ;; *) enabled=0 ;; esac
 
@@ -951,13 +1078,14 @@ sync_dns_intercept() {
 		uci -q set firewall.ark_dot_reject.target='REJECT'
 		uci -q set firewall.ark_dot_reject.enabled='1'
 	else
-		uci -q delete firewall.dns_intercept_udp
-		uci -q delete firewall.dns_intercept_tcp
-		uci -q delete firewall.dns_intercept_v6_reject
-		uci -q delete firewall.ark_dot_reject
+		uci -q delete firewall.dns_intercept_udp 2>/dev/null || true
+		uci -q delete firewall.dns_intercept_tcp 2>/dev/null || true
+		uci -q delete firewall.dns_intercept_v6_reject 2>/dev/null || true
+		uci -q delete firewall.ark_dot_reject 2>/dev/null || true
 	fi
+	_adblock_sync_dns_bypass "$enabled" "$mode_hint"
 	uci commit firewall
-	/etc/init.d/firewall reload >/dev/null 2>&1 || true
+	[ -x "${ARK_ROOT:-}/etc/init.d/firewall" ] && "${ARK_ROOT:-}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
 }
 
 _adblock_http_bind_ip() {
@@ -992,7 +1120,7 @@ _adblock_yaml_path() {
 adblock_configure() {
 	local mode cache_mb protection parental safesearch provider cloud_cache web_port zt_access custom_blacklist nextdns_id custom_whitelist
 	local dns_intercept cache_bytes yaml cur_zt_http new_zt_http cfg_dir http_bind_ip root_pfx
-	local protection_bool parental_bool safesearch_bool zt_access_val dns_intercept_val agh_init
+	local protection_bool parental_bool safesearch_bool zt_access_val dns_intercept_val agh_init prev_web_port _zp parental_num
 	root_pfx="${ARK_ROOT:-}"
 	cfg_dir="${UCI_CONFIG_DIR:-${root_pfx}/etc/config}"
 	mode="${1:-local}"
@@ -1026,7 +1154,7 @@ adblock_configure() {
 	[ "$web_port" -gt 65535 ] && web_port=3000
 
 	case "$protection" in 1|true) protection_bool="true" ;; *) protection_bool="false" ;; esac
-	case "$parental" in 1|true) parental_bool="true" ;; *) parental_bool="false" ;; esac
+	case "$parental" in 1|true) parental_bool="true"; parental_num="1" ;; *) parental_bool="false"; parental_num="0" ;; esac
 	case "$safesearch" in 1|true) safesearch_bool="true" ;; *) safesearch_bool="false" ;; esac
 	case "$zt_access" in 0|false) zt_access_val="0" ;; *) zt_access_val="1" ;; esac
 	case "$dns_intercept" in 0|false) dns_intercept_val="0" ;; *) dns_intercept_val="1" ;; esac
@@ -1035,8 +1163,9 @@ adblock_configure() {
 	[ -f "$cfg_dir/equipe_perf" ] || touch "$cfg_dir/equipe_perf"
 	uci -q set equipe_perf.settings=performance
 	uci -q set "equipe_perf.settings.dns_intercept=$dns_intercept_val"
+	uci -q set "equipe_perf.settings.adblock_parental=$parental_num"
 	uci commit equipe_perf
-	sync_dns_intercept "$dns_intercept_val"
+	sync_dns_intercept "$dns_intercept_val" "$mode"
 
 	if [ "$mode" = "local" ]; then
 		yaml="$(_adblock_yaml_path)"
@@ -1050,6 +1179,12 @@ adblock_configure() {
 				return $?
 			fi
 		fi
+		prev_web_port="$(uci -q get firewall.zt_adguard.dest_port 2>/dev/null || true)"
+		if [ -z "$prev_web_port" ] && [ -f "$yaml" ]; then
+			prev_web_port="$(awk '/^[[:space:]]*address:[[:space:]]*[0-9.]+:[0-9]+/ {split($2,a,":"); print a[2]; exit}' "$yaml" 2>/dev/null | tr -d ' ')"
+		fi
+		case "$prev_web_port" in ''|*[!0-9]*) prev_web_port="3000" ;; esac
+
 		cache_bytes=$((cache_mb * 1048576))
 		http_bind_ip="$(_adblock_http_bind_ip)"
 		if [ -f "$yaml" ]; then
@@ -1066,10 +1201,34 @@ adblock_configure() {
 					sec = $1
 					sub(/:.*/, "", sec)
 					in_ss = 0
+					in_bh = 0
+					if (sec == "dns") dns_line = nr + 1
 					if (sec == "filtering") flt_line = nr + 1
+					if (sec == "user_rules") has_ur = 1
+				}
+				in_bh {
+					if (/^    -[[:space:]]*/ || /^[[:space:]]*$/) next
+					in_bh = 0
 				}
 				sec == "http" && /^  address:[[:space:]]*/ {
 					lines[++nr] = "  address: " bind_addr
+					next
+				}
+				sec == "dns" && /^  port:[[:space:]]*/ {
+					has_dns_port = 1
+					lines[++nr] = "  port: 5335"
+					next
+				}
+				sec == "dns" && /^  bind_hosts:/ {
+					has_bh = 1
+					in_bh = 1
+					lines[++nr] = "  bind_hosts:"
+					lines[++nr] = "    - 127.0.0.1"
+					next
+				}
+				sec == "dns" && /^  aaaa_disabled:[[:space:]]*/ {
+					has_aaaa = 1
+					lines[++nr] = $0
 					next
 				}
 				sec == "dns" && /^  filtering_enabled:[[:space:]]*/ {
@@ -1082,11 +1241,11 @@ adblock_configure() {
 					next
 				}
 				/^  cache_size:[[:space:]]*/ { lines[++nr] = "  cache_size: " cbytes; next }
-				/^  safebrowsing_cache_size:[[:space:]]*/ { lines[++nr] = "  safebrowsing_cache_size: " cbytes; next }
-				/^  safesearch_cache_size:[[:space:]]*/ { lines[++nr] = "  safesearch_cache_size: " cbytes; next }
-				/^  parental_cache_size:[[:space:]]*/ { lines[++nr] = "  parental_cache_size: " cbytes; next }
-				/^  safebrowsing_enabled:[[:space:]]*/ { lines[++nr] = "  safebrowsing_enabled: " prot; next }
-				/^  parental_enabled:[[:space:]]*/ { lines[++nr] = "  parental_enabled: " par; next }
+				/^  safebrowsing_cache_size:[[:space:]]*/ { has_sb_c = 1; lines[++nr] = "  safebrowsing_cache_size: " cbytes; next }
+				/^  safesearch_cache_size:[[:space:]]*/ { has_ss_c = 1; lines[++nr] = "  safesearch_cache_size: " cbytes; next }
+				/^  parental_cache_size:[[:space:]]*/ { has_par_c = 1; lines[++nr] = "  parental_cache_size: " cbytes; next }
+				/^  safebrowsing_enabled:[[:space:]]*/ { has_sb = 1; lines[++nr] = "  safebrowsing_enabled: " prot; next }
+				/^  parental_enabled:[[:space:]]*/ { has_par = 1; lines[++nr] = "  parental_enabled: " par; next }
 				/^[[:space:]]*(upstream_dns_file|ipset_file|dnscrypt_config_file):/ {
 					lines[++nr] = "  " $1 " \"\""
 					next
@@ -1098,25 +1257,44 @@ adblock_configure() {
 				}
 				/^[[:space:]]*max_size: 100$/ { lines[++nr] = "  max_size: 1"; next }
 				/^[[:space:]]*max_backups: 0$/ { lines[++nr] = "  max_backups: 1"; next }
-				/^  safe_search:/ { in_ss = 1; lines[++nr] = $0; next }
+				/^  safe_search:/ { has_ss = 1; in_ss = 1; lines[++nr] = $0; next }
 				in_ss && /^    enabled:/ { lines[++nr] = "    enabled: " ss; in_ss = 0; next }
 				{ lines[++nr] = $0 }
 				END {
 					for (i = 1; i <= nr; i++) {
 						print lines[i]
-						if (saw_dns_fe && !has_flt_fe && i == flt_line) {
-							print "  filtering_enabled: true"
+						if (dns_line > 0 && i == dns_line) {
+							if (!has_dns_port) print "  port: 5335"
+							if (!has_bh) { print "  bind_hosts:"; print "    - 127.0.0.1" }
+							if (!has_aaaa) print "  aaaa_disabled: false"
+						}
+						if (flt_line > 0 && i == flt_line) {
+							if (saw_dns_fe && !has_flt_fe) print "  filtering_enabled: true"
+							if (!has_sb) print "  safebrowsing_enabled: " prot
+							if (!has_sb_c) print "  safebrowsing_cache_size: " cbytes
+							if (!has_par) print "  parental_enabled: " par
+							if (!has_par_c) print "  parental_cache_size: " cbytes
+							if (!has_ss) { print "  safe_search:"; print "    enabled: " ss }
+							if (!has_ss_c) print "  safesearch_cache_size: " cbytes
 						}
 					}
-					if (saw_dns_fe && !has_flt_fe && flt_line == 0) {
+					if (flt_line == 0 && (saw_dns_fe || !has_sb || !has_par || !has_ss)) {
 						print "filtering:"
 						print "  filtering_enabled: true"
+						print "  protection_enabled: true"
+						print "  safebrowsing_enabled: " prot
+						print "  safebrowsing_cache_size: " cbytes
+						print "  parental_enabled: " par
+						print "  parental_cache_size: " cbytes
+						print "  safe_search:"
+						print "    enabled: " ss
+						print "  safesearch_cache_size: " cbytes
 					}
+					if (!has_ur) print "user_rules: []"
 				}
 				' "$yaml" > "${yaml}.tmp" && mv -f "${yaml}.tmp" "$yaml"
 			)
-			[ -z "$root_pfx" ] && chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
-			chmod 600 "$yaml" 2>/dev/null || true
+			_adblock_fix_yaml_perms "$yaml"
 
 			if [ -z "$root_pfx" ] && [ -x /usr/bin/AdGuardHome ]; then
 				if ! (/usr/bin/AdGuardHome --config "$yaml" --check-config >/dev/null 2>&1 || /usr/bin/AdGuardHome --check-config -c "$yaml" >/dev/null 2>&1); then
@@ -1125,14 +1303,20 @@ adblock_configure() {
 				fi
 			fi
 			[ -z "$root_pfx" ] && chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
-			chmod 600 "$yaml" 2>/dev/null || true
+			_adblock_fix_yaml_perms "$yaml"
 			rm -f "${yaml}.bak" 2>/dev/null || true
 			sync_adguard_ipv6
-			chmod 600 "$yaml" 2>/dev/null || true
+			_adblock_fix_yaml_perms "$yaml"
 
-			# Gerenciamento de Firewall ZeroTier para porta do AdGuard
+			# Gerenciamento de Firewall ZeroTier para porta do AdGuard (POSIX puro, preserva portas customizadas)
 			cur_zt_http="$(uci -q get firewall.zt_http.dest_port || echo '80 443')"
-			new_zt_http="$(printf '%s' "$cur_zt_http" | sed -E 's/\b(3000|[0-9]{4,5})\b//g' | tr -s ' ' | sed 's/^ //;s/ $//')"
+			new_zt_http=""
+			for _zp in $cur_zt_http; do
+				case "$_zp" in
+					3000|"$web_port"|"$prev_web_port") continue ;;
+				esac
+				new_zt_http="${new_zt_http:+$new_zt_http }$_zp"
+			done
 			[ -n "$new_zt_http" ] || new_zt_http="80 443"
 			uci -q set "firewall.zt_http.dest_port=$new_zt_http"
 
@@ -1156,16 +1340,39 @@ adblock_configure() {
 				uci -q set "firewall.zt_adguard.dest_port=$web_port"
 				uci -q set firewall.zt_adguard.target='ACCEPT'
 				uci -q set firewall.zt_adguard.enabled='1'
+				case "$http_bind_ip" in
+					''|127.*)
+						uci -q delete firewall.zt_adguard_dnat 2>/dev/null || true
+						;;
+					*)
+						if valid_ipv4 "$http_bind_ip"; then
+							uci -q set firewall.zt_adguard_dnat=redirect
+							uci -q set firewall.zt_adguard_dnat.name='DNAT-ZeroTier-AdGuard'
+							uci -q set firewall.zt_adguard_dnat.family='ipv4'
+							uci -q set firewall.zt_adguard_dnat.src='zerotier'
+							uci -q set firewall.zt_adguard_dnat.dest='lan'
+							uci -q set firewall.zt_adguard_dnat.proto='tcp'
+							uci -q set "firewall.zt_adguard_dnat.src_dport=$web_port"
+							uci -q set "firewall.zt_adguard_dnat.dest_ip=$http_bind_ip"
+							uci -q set "firewall.zt_adguard_dnat.dest_port=$web_port"
+							uci -q set firewall.zt_adguard_dnat.target='DNAT'
+							uci -q set firewall.zt_adguard_dnat.reflection='0'
+							uci -q set firewall.zt_adguard_dnat.enabled='1'
+						fi
+						;;
+				esac
 			else
 				uci -q set firewall.zt_adguard=rule
 				uci -q set firewall.zt_adguard.name='Allow-ZeroTier-AdGuard'
 				uci -q set firewall.zt_adguard.enabled='0'
+				uci -q delete firewall.zt_adguard_dnat 2>/dev/null || true
 			fi
 			uci commit firewall
 			[ -x "${root_pfx}/etc/init.d/firewall" ] && "${root_pfx}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
 
 			if pgrep -f 'AdGuardHome' >/dev/null 2>&1 || pgrep -f 'adguardhome' >/dev/null 2>&1 || grep -qi ':14D7 ' "${root_pfx}/proc/net/tcp" "${root_pfx}/proc/net/udp" 2>/dev/null; then
 				command -v ark_sync_doh_proxy >/dev/null 2>&1 && ark_sync_doh_proxy "disable" || true
+				_adblock_sync_cloud_wl_doh 0
 				uci -q delete dhcp.@dnsmasq[0].server
 				uci -q add_list dhcp.@dnsmasq[0].server='127.0.0.1#5335'
 				uci -q set dhcp.@dnsmasq[0].noresolv='1'
@@ -1182,14 +1389,28 @@ adblock_configure() {
 		[ "$cloud_cache" -lt 1000 ] && cloud_cache=1000
 		[ "$cloud_cache" -gt 100000 ] && cloud_cache=100000
 
-		# Troca Local -> Cloud: para/desabilita AdGuard Home e alterna flags de estado antes de atualizar dnsmasq
+		# Troca Local -> Cloud: para/desabilita AdGuard Home, adblock OpenWrt e regras ZeroTier AdGuard
 		agh_init="${root_pfx}/etc/init.d/adguardhome"
 		if [ -x "$agh_init" ]; then
 			"$agh_init" stop >/dev/null 2>&1 || true
 			"$agh_init" disable >/dev/null 2>&1 || true
 		fi
+		if [ -x "${root_pfx}/etc/init.d/adblock" ]; then
+			"${root_pfx}/etc/init.d/adblock" stop >/dev/null 2>&1 || true
+			"${root_pfx}/etc/init.d/adblock" disable >/dev/null 2>&1 || true
+		fi
+		if uci -q get adblock.global >/dev/null 2>&1; then
+			uci -q set adblock.global.adb_enabled='0'
+			uci commit adblock 2>/dev/null || true
+		fi
 		if [ -z "$root_pfx" ]; then
 			ubus call service delete '{"name":"adguardhome"}' >/dev/null 2>&1 || true
+		fi
+		if uci -q get firewall.zt_adguard >/dev/null 2>&1 || uci -q get firewall.zt_adguard_dnat >/dev/null 2>&1; then
+			uci -q set firewall.zt_adguard.enabled='0' 2>/dev/null || true
+			uci -q delete firewall.zt_adguard_dnat 2>/dev/null || true
+			uci commit firewall 2>/dev/null || true
+			[ -x "${root_pfx}/etc/init.d/firewall" ] && "${root_pfx}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
 		fi
 
 		uci -q set equipe_perf.settings=performance
@@ -1279,6 +1500,7 @@ adblock_enable() {
 	local chosen_mode provider cache_mb protection parental safesearch cloud_cache web_port zt_access custom_blacklist nextdns_id custom_whitelist
 	local dns_intercept mem_total_kb overlay_free_kb cur_servers clean_cur s clean_s cur_allservers cur_noresolv cur_cachesize cur_dhcp_fallback agh_ready _i
 	local cur_ipv6 root_pfx cfg_dir agh_dir agh_var_dir agh_yaml agh_init http_bind_ip
+	local was_adblock_enabled was_adblock_cloud was_adguard_enabled prev_cloud_provider init_pw init_hash users_yaml_block
 	root_pfx="${ARK_ROOT:-}"
 	cfg_dir="${UCI_CONFIG_DIR:-${root_pfx}/etc/config}"
 	chosen_mode="${1:-auto}"
@@ -1330,8 +1552,8 @@ adblock_enable() {
 	[ "$web_port" -gt 65535 ] && web_port=3000
 
 	mem_total_kb="$(awk '/MemTotal:/ {print $2; exit}' "${root_pfx}/proc/meminfo" 2>/dev/null || awk '/MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
-	overlay_free_kb="$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4}')"
-	[ -n "$overlay_free_kb" ] || overlay_free_kb="$(df -k / 2>/dev/null | awk 'NR==2{print $4}')"
+	overlay_free_kb="$(df -Pk /overlay 2>/dev/null | awk 'NR==2{print $4}')"
+	[ -n "$overlay_free_kb" ] || overlay_free_kb="$(df -Pk / 2>/dev/null | awk 'NR==2{print $4}')"
 	[ -n "$overlay_free_kb" ] || overlay_free_kb=0
 
 	if [ "$chosen_mode" = "auto" ]; then
@@ -1342,56 +1564,65 @@ adblock_enable() {
 		fi
 	fi
 
-	# Salva configuracao previa de DNS e All-Servers se ainda nao salva
-	cur_servers="$(uci -q get dhcp.@dnsmasq[0].server 2>/dev/null | tr '\n' ' ' | sed 's/  */ /g; s/ $//' || true)"
-	clean_cur=""
-	for s in $cur_servers; do
-		case "$s" in
-			/*|*/*|127.*|0.0.0.0*|::1*|localhost*) continue ;;
-		esac
-		clean_s="$(printf '%s' "$s" | sed -E 's/#[0-9]+$//')"
-		valid_ip "$clean_s" || continue
-		clean_cur="${clean_cur:+$clean_cur }$s"
-	done
+	# Snapshot do estado anterior ANTES de qualquer alteracao (nunca sobrescreve backup se AdBlock ja estava ativo!)
+	was_adblock_enabled="$(uci -q get equipe_perf.settings.adblock_enabled 2>/dev/null || echo 0)"
+	was_adblock_cloud="$(uci -q get equipe_perf.settings.adblock_cloud 2>/dev/null || echo 0)"
+	was_adguard_enabled="$(uci -q get equipe_perf.settings.adguard_enabled 2>/dev/null || echo 0)"
+	prev_cloud_provider="$(uci -q get equipe_perf.settings.adblock_cloud_provider 2>/dev/null || printf 'adguard_dns')"
+
 	mkdir -p "$cfg_dir"
 	[ -f "$cfg_dir/equipe_perf" ] || touch "$cfg_dir/equipe_perf"
 	uci -q set equipe_perf.settings=performance
-	if [ -n "$clean_cur" ]; then
-		if [ -z "$(uci -q get equipe_perf.settings.dns_servers)" ]; then
-			uci -q set "equipe_perf.settings.dns_servers=$clean_cur"
-		fi
-		uci -q set "equipe_perf.settings.saved_dns_servers=$clean_cur"
-	fi
-	cur_allservers="$(uci -q get dhcp.@dnsmasq[0].allservers || echo 1)"
-	if [ -z "$(uci -q get equipe_perf.settings.dns_allservers)" ]; then
-		uci -q set "equipe_perf.settings.dns_allservers=$cur_allservers"
-	fi
-	uci -q set "equipe_perf.settings.saved_dns_allservers=$cur_allservers"
-	cur_noresolv="$(uci -q get dhcp.@dnsmasq[0].noresolv || echo 0)"
-	uci -q set "equipe_perf.settings.saved_noresolv=$cur_noresolv"
-	cur_cachesize="$(uci -q get dhcp.@dnsmasq[0].cachesize || true)"
-	case "$cur_cachesize" in
-		''|0|*[!0-9]*) ;;
-		*)
-			if [ -z "$(uci -q get equipe_perf.settings.saved_dns_cachesize || true)" ]; then
-				uci -q set "equipe_perf.settings.saved_dns_cachesize=$cur_cachesize"
+
+	if [ "$was_adblock_enabled" != "1" ] && [ "$was_adblock_cloud" != "1" ] && [ "$was_adguard_enabled" != "1" ]; then
+		cur_servers="$(uci -q get dhcp.@dnsmasq[0].server 2>/dev/null | tr '\n' ' ' | sed 's/  */ /g; s/ $//' || true)"
+		clean_cur=""
+		for s in $cur_servers; do
+			case "$s" in
+				/*|*/*|127.*|0.0.0.0*|::1*|localhost*) continue ;;
+			esac
+			clean_s="$(printf '%s' "$s" | sed -E 's/#[0-9]+$//')"
+			valid_ip "$clean_s" || continue
+			clean_cur="${clean_cur:+$clean_cur }$s"
+		done
+		if [ -n "$clean_cur" ]; then
+			if [ -z "$(uci -q get equipe_perf.settings.dns_servers)" ]; then
+				uci -q set "equipe_perf.settings.dns_servers=$clean_cur"
 			fi
-			;;
-	esac
-	cur_dhcp_fallback=0
-	case "$(uci -q get dhcp.lan.dhcp_option || true)" in
-		*1.1.1.1*) cur_dhcp_fallback=1 ;;
-	esac
-	if [ -z "$(uci -q get equipe_perf.settings.dns_dhcp_fallback)" ]; then
-		uci -q set "equipe_perf.settings.dns_dhcp_fallback=$cur_dhcp_fallback"
+			uci -q set "equipe_perf.settings.saved_dns_servers=$clean_cur"
+		fi
+		cur_allservers="$(uci -q get dhcp.@dnsmasq[0].allservers || echo 1)"
+		if [ -z "$(uci -q get equipe_perf.settings.dns_allservers)" ]; then
+			uci -q set "equipe_perf.settings.dns_allservers=$cur_allservers"
+		fi
+		uci -q set "equipe_perf.settings.saved_dns_allservers=$cur_allservers"
+		cur_noresolv="$(uci -q get dhcp.@dnsmasq[0].noresolv || echo 0)"
+		uci -q set "equipe_perf.settings.saved_noresolv=$cur_noresolv"
+		cur_cachesize="$(uci -q get dhcp.@dnsmasq[0].cachesize || true)"
+		case "$cur_cachesize" in
+			''|0|*[!0-9]*) ;;
+			*)
+				if [ -z "$(uci -q get equipe_perf.settings.saved_dns_cachesize || true)" ]; then
+					uci -q set "equipe_perf.settings.saved_dns_cachesize=$cur_cachesize"
+				fi
+				;;
+		esac
+		cur_dhcp_fallback=0
+		case "$(uci -q get dhcp.lan.dhcp_option || true)" in
+			*1.1.1.1*) cur_dhcp_fallback=1 ;;
+		esac
+		if [ -z "$(uci -q get equipe_perf.settings.dns_dhcp_fallback)" ]; then
+			uci -q set "equipe_perf.settings.dns_dhcp_fallback=$cur_dhcp_fallback"
+		fi
+		uci -q set "equipe_perf.settings.saved_dhcp_fallback=$cur_dhcp_fallback"
+		uci commit equipe_perf
 	fi
-	uci -q set "equipe_perf.settings.saved_dhcp_fallback=$cur_dhcp_fallback"
-	uci commit equipe_perf
 
 	if [ "$chosen_mode" = "local" ]; then
 		if [ ! -x "${root_pfx}/usr/bin/AdGuardHome" ] && [ ! -x "${root_pfx}/usr/bin/adguardhome" ]; then
 			if [ -z "$root_pfx" ]; then
 				if command -v apk >/dev/null 2>&1; then
+					apk update >/dev/null 2>&1 || true
 					apk add adguardhome >/dev/null 2>&1 || true
 				elif command -v opkg >/dev/null 2>&1; then
 					opkg update >/dev/null 2>&1 || true
@@ -1400,11 +1631,16 @@ adblock_enable() {
 			fi
 		fi
 
-		# Circuito de proteção: se o binário não existe, aborta sem quebrar DNS
+		# Circuito de proteção: se o binário não existe, aborta sem quebrar DNS (e preserva Cloud se já estava ativo)
 		if [ ! -x "${root_pfx}/usr/bin/AdGuardHome" ] && [ ! -x "${root_pfx}/usr/bin/adguardhome" ]; then
 			logger -t ark-adguard "Circuit Breaker: Binario do AdGuard Home nao encontrado. Abortando ativacao para evitar queda de DNS."
-			adblock_disable >/dev/null 2>&1 || true
-			echo 'Erro: AdGuard Home nao pode ser instalado. O pacote nao esta disponivel nos repositorios. O DNS padrao foi mantido.' >&2
+			if [ "$was_adblock_cloud" = "1" ]; then
+				_ADBLOCK_FROM_ENABLE=1 adblock_configure cloud "$cache_mb" "$protection" "$parental" "$safesearch" "$prev_cloud_provider" "$cloud_cache" "$web_port" "$zt_access" "__KEEP_EXISTING__" "$nextdns_id" "__KEEP_EXISTING__" "$dns_intercept" >/dev/null 2>&1 || true
+				echo 'Erro: AdGuard Home nao pode ser instalado nos repositorios. O modo Nuvem anterior foi preservado.' >&2
+			else
+				adblock_disable >/dev/null 2>&1 || true
+				echo 'Erro: AdGuard Home nao pode ser instalado. O pacote nao esta disponivel nos repositorios. O DNS padrao foi mantido.' >&2
+			fi
 			return 1
 		fi
 
@@ -1415,7 +1651,7 @@ adblock_enable() {
 		uci -q set adguardhome.config.config='/etc/adguardhome/adguardhome.yaml'
 		uci commit adguardhome 2>/dev/null || true
 
-		# Garante arquivo de configuracao inicial com porta 5335 e painel restrito a LAN/loopback (nunca 0.0.0.0 aberto na WAN)
+		# Garante arquivo de configuracao inicial completo com porta 5335, listas, user_rules, protecoes e auth admin
 		agh_dir="${root_pfx}/etc/adguardhome"
 		agh_var_dir="${root_pfx}/var/lib/adguardhome"
 		agh_yaml="${agh_dir}/adguardhome.yaml"
@@ -1424,17 +1660,30 @@ adblock_enable() {
 
 		mkdir -p "$agh_dir" "$agh_var_dir"
 		if [ ! -f "$agh_yaml" ]; then
+			init_pw="$(_adblock_read_pass)"
+			[ -n "$init_pw" ] || init_pw="$(_adblock_gen_random_pass)"
+			init_hash=""
+			if [ -n "$init_pw" ]; then
+				init_hash="$(printf '%s\n' "$init_pw" | _adblock_gen_bcrypt_hash 2>/dev/null || true)"
+			fi
+			if [ -n "$init_hash" ]; then
+				_adblock_write_pass "$init_pw"
+				users_yaml_block="$(printf 'users:\n  - name: admin\n    password: "%s"' "$init_hash")"
+			else
+				users_yaml_block="users: []"
+			fi
 			(
 				umask 077
 				cat <<EOF > "$agh_yaml"
 schema_version: 29
 http:
   address: ${http_bind_ip}:${web_port}
-users: []
+${users_yaml_block}
 dns:
   bind_hosts:
     - 127.0.0.1
   port: 5335
+  aaaa_disabled: false
   upstream_dns:
     - h3://dns.cloudflare.com/dns-query
     - h3://dns.google/dns-query
@@ -1456,10 +1705,45 @@ dns:
 filtering:
   filtering_enabled: true
   protection_enabled: true
+  safebrowsing_enabled: true
+  safebrowsing_cache_size: 67108864
+  parental_enabled: false
+  parental_cache_size: 67108864
+  safe_search:
+    enabled: false
+    bing: true
+    duckduckgo: true
+    ecosia: true
+    google: true
+    pixabay: true
+    yandex: true
+    youtube: true
+  safesearch_cache_size: 67108864
+filters:
+  - enabled: true
+    id: 1
+    name: AdGuard DNS filter
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt
+  - enabled: true
+    id: 2
+    name: OISD Blocklist Big (Anti-Adblock Safe)
+    url: https://big.oisd.nl
+  - enabled: true
+    id: 3
+    name: AdGuard Tracking Protection
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_2.txt
+  - enabled: true
+    id: 4
+    name: AdGuard Filtro Portugues (Sites e Portais BR)
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_8.txt
+  - enabled: true
+    id: 5
+    name: Smart TV & Game Console Adblock
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_41.txt
+user_rules: []
 EOF
 			)
-			[ -z "$root_pfx" ] && chown -R adguardhome:adguardhome "$agh_dir" "$agh_var_dir" 2>/dev/null || true
-			chmod 600 "$agh_yaml" 2>/dev/null || true
+			_adblock_fix_yaml_perms "$agh_yaml"
 		else
 			if ! grep -q '^users:' "$agh_yaml" 2>/dev/null; then
 				( umask 077 && printf '\nusers: []\n' >> "$agh_yaml" )
@@ -1470,13 +1754,38 @@ EOF
 				/^[^[:space:]#][^:]*:/ {
 					sec = $1
 					sub(/:.*/, "", sec)
+					in_bh = 0
+					if (sec == "dns") dns_line = nr + 1
 					if (sec == "filtering") flt_line = nr + 1
+					if (sec == "user_rules") has_ur = 1
+					if (sec == "filters") has_flts = 1
+				}
+				in_bh {
+					if (/^    -[[:space:]]*/ || /^[[:space:]]*$/) next
+					in_bh = 0
 				}
 				sec == "http" && /^  address:[[:space:]]*0\.0\.0\.0:[0-9]+/ {
 					p = $2
 					sub(/^0\.0\.0\.0:/, "", p)
 					if (p == "") p = wport
 					lines[++nr] = "  address: " bind_ip ":" p
+					next
+				}
+				sec == "dns" && /^  port:[[:space:]]*/ {
+					has_dns_port = 1
+					lines[++nr] = "  port: 5335"
+					next
+				}
+				sec == "dns" && /^  bind_hosts:/ {
+					has_bh = 1
+					in_bh = 1
+					lines[++nr] = "  bind_hosts:"
+					lines[++nr] = "    - 127.0.0.1"
+					next
+				}
+				sec == "dns" && /^  aaaa_disabled:[[:space:]]*/ {
+					has_aaaa = 1
+					lines[++nr] = $0
 					next
 				}
 				sec == "dns" && /^  filtering_enabled:[[:space:]]*/ {
@@ -1496,6 +1805,11 @@ EOF
 				END {
 					for (i = 1; i <= nr; i++) {
 						print lines[i]
+						if (dns_line > 0 && i == dns_line) {
+							if (!has_dns_port) print "  port: 5335"
+							if (!has_bh) { print "  bind_hosts:"; print "    - 127.0.0.1" }
+							if (!has_aaaa) print "  aaaa_disabled: false"
+						}
 						if (saw_dns_fe && !has_flt_fe && i == flt_line) {
 							print "  filtering_enabled: true"
 						}
@@ -1504,11 +1818,11 @@ EOF
 						print "filtering:"
 						print "  filtering_enabled: true"
 					}
+					if (!has_ur) print "user_rules: []"
 				}
 				' "$agh_yaml" > "${agh_yaml}.tmp" && mv -f "${agh_yaml}.tmp" "$agh_yaml"
 			)
-			[ -z "$root_pfx" ] && chown -R adguardhome:adguardhome "$agh_dir" "$agh_var_dir" 2>/dev/null || true
-			chmod 600 "$agh_yaml" 2>/dev/null || true
+			_adblock_fix_yaml_perms "$agh_yaml"
 		fi
 
 		if [ -z "$root_pfx" ] && [ -f "$agh_init" ] && ! grep -qE -- '(--logfile|[[:space:]]-l[[:space:]])' "$agh_init" && grep -q -- 'procd_append_param command --config' "$agh_init"; then
@@ -1533,7 +1847,7 @@ EOF
 			if (pgrep -f 'AdGuardHome' >/dev/null 2>&1 || pgrep -f 'adguardhome' >/dev/null 2>&1); then
 				if grep -qi ':14D7 ' "${root_pfx}/proc/net/tcp" "${root_pfx}/proc/net/udp" 2>/dev/null || \
 				   netstat -ln 2>/dev/null | grep -q ':5335 ' || \
-				   nc -z 127.0.0.1 5335 >/dev/null 2>&1; then
+				   nc -w 2 -z 127.0.0.1 5335 >/dev/null 2>&1; then
 					agh_ready=1
 					break
 				fi
@@ -1543,8 +1857,13 @@ EOF
 
 		if [ "$agh_ready" = "0" ]; then
 			logger -t ark-adguard "Circuit Breaker: AdGuard Home nao respondeu na porta 5335. Cancelando redirecionamento de DNS."
-			adblock_disable >/dev/null 2>&1 || true
-			echo 'Erro: AdGuard Home falhou ao iniciar na porta 5335. O DNS padrao foi mantido para evitar queda de conexao.' >&2
+			if [ "$was_adblock_cloud" = "1" ]; then
+				_ADBLOCK_FROM_ENABLE=1 adblock_configure cloud "$cache_mb" "$protection" "$parental" "$safesearch" "$prev_cloud_provider" "$cloud_cache" "$web_port" "$zt_access" "__KEEP_EXISTING__" "$nextdns_id" "__KEEP_EXISTING__" "$dns_intercept" >/dev/null 2>&1 || true
+				echo 'Erro: AdGuard Home falhou ao iniciar na porta 5335. O modo Nuvem anterior foi preservado.' >&2
+			else
+				adblock_disable >/dev/null 2>&1 || true
+				echo 'Erro: AdGuard Home falhou ao iniciar na porta 5335. O DNS padrao foi mantido para evitar queda de conexao.' >&2
+			fi
 			return 1
 		fi
 
@@ -1688,6 +2007,7 @@ adblock_restore_dns() {
 	if uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
 		_restore_sqm=1
 	fi
+	_adblock_sync_cloud_wl_doh 0
 	uci -q delete dhcp.@dnsmasq[0].server
 	if [ "$_restore_doh" = "1" ] && [ "$_restore_sqm" = "0" ] && command -v ark_sync_doh_proxy >/dev/null 2>&1 && ark_sync_doh_proxy "turbo" "$clean_restore_servers"; then
 		uci -q set dhcp.@dnsmasq[0].allservers='1'
@@ -1728,13 +2048,18 @@ adblock_restore_dns() {
 }
 
 adblock_disable() {
-	local root_pfx="${ARK_ROOT:-}" cfg_dir="${UCI_CONFIG_DIR:-${ARK_ROOT:-}/etc/config}"
+	local root_pfx="${ARK_ROOT:-}" cfg_dir="${UCI_CONFIG_DIR:-${ARK_ROOT:-}/etc/config}" cur_zt_ag cur_zt_dnat
 	mkdir -p "$cfg_dir"
 	[ -f "$cfg_dir/equipe_perf" ] || touch "$cfg_dir/equipe_perf"
 	uci -q set equipe_perf.settings=performance
 	uci -q set equipe_perf.settings.adblock_enabled='0'
 	uci -q set equipe_perf.settings.adguard_enabled='0'
+	uci -q set equipe_perf.settings.adblock_cloud='0'
 	uci commit equipe_perf
+	[ -f "$cfg_dir/equipe_dashboard" ] || touch "$cfg_dir/equipe_dashboard"
+	uci -q set equipe_dashboard.adblock=feature
+	uci -q set equipe_dashboard.adblock.enabled='0'
+	uci commit equipe_dashboard 2>/dev/null || true
 
 	if [ -z "$root_pfx" ]; then
 		killall -9 AdGuardHome 2>/dev/null || true
@@ -1748,7 +2073,23 @@ adblock_disable() {
 		"${root_pfx}/etc/init.d/adguardhome" stop >/dev/null 2>&1 || true
 		"${root_pfx}/etc/init.d/adguardhome" disable >/dev/null 2>&1 || true
 	fi
+	if [ -x "${root_pfx}/etc/init.d/adblock" ]; then
+		"${root_pfx}/etc/init.d/adblock" stop >/dev/null 2>&1 || true
+		"${root_pfx}/etc/init.d/adblock" disable >/dev/null 2>&1 || true
+	fi
+	if uci -q get adblock.global >/dev/null 2>&1; then
+		uci -q set adblock.global.adb_enabled='0'
+		uci commit adblock 2>/dev/null || true
+	fi
 	rm -f "${root_pfx}"/etc/rc.d/*adguardhome* 2>/dev/null || true
+
+	cur_zt_ag="$(uci -q get firewall.zt_adguard 2>/dev/null || true)"
+	cur_zt_dnat="$(uci -q get firewall.zt_adguard_dnat 2>/dev/null || true)"
+	if [ -n "$cur_zt_ag" ] || [ -n "$cur_zt_dnat" ]; then
+		[ -n "$cur_zt_ag" ] && uci -q set firewall.zt_adguard.enabled='0' 2>/dev/null || true
+		[ -n "$cur_zt_dnat" ] && uci -q delete firewall.zt_adguard_dnat 2>/dev/null || true
+		uci commit firewall 2>/dev/null || true
+	fi
 
 	# Aplicar trava de seguranca absoluta (Circuit Breaker) no /etc/init.d/adguardhome
 	if [ -f "${root_pfx}/etc/init.d/adguardhome" ] && ! grep -q 'ARK Router Circuit Breaker' "${root_pfx}/etc/init.d/adguardhome"; then
@@ -1794,61 +2135,95 @@ adblock_disable() {
 
 	adblock_restore_dns
 	[ -x "${root_pfx}/etc/init.d/firewall" ] && "${root_pfx}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
+	rm -f "${root_pfx}/tmp/ark-features.cache" 2>/dev/null || true
 	echo ok
 }
 
 adblock_uninstall() {
+	local root_pfx="${ARK_ROOT:-}" cfg_dir="${UCI_CONFIG_DIR:-${ARK_ROOT:-}/etc/config}" cur_zt_ag cur_zt_dnat
 	# 1. Encerrar processos, desabilitar servico e remover do procd
-	killall -9 AdGuardHome 2>/dev/null || true
-	killall -9 adguardhome 2>/dev/null || true
-	pkill -9 -f 'AdGuardHome' 2>/dev/null || true
-	pkill -9 -f 'adguardhome' 2>/dev/null || true
-	ubus call service delete '{"name":"adguardhome"}' >/dev/null 2>&1 || true
-
-	if [ -x /etc/init.d/adguardhome ]; then
-		/etc/init.d/adguardhome stop >/dev/null 2>&1 || true
-		/etc/init.d/adguardhome disable >/dev/null 2>&1 || true
+	if [ -z "$root_pfx" ]; then
+		killall -9 AdGuardHome 2>/dev/null || true
+		killall -9 adguardhome 2>/dev/null || true
+		pkill -9 -f 'AdGuardHome' 2>/dev/null || true
+		pkill -9 -f 'adguardhome' 2>/dev/null || true
+		ubus call service delete '{"name":"adguardhome"}' >/dev/null 2>&1 || true
 	fi
-	rm -f /etc/rc.d/*adguardhome* 2>/dev/null || true
+
+	if [ -x "${root_pfx}/etc/init.d/adguardhome" ]; then
+		"${root_pfx}/etc/init.d/adguardhome" stop >/dev/null 2>&1 || true
+		"${root_pfx}/etc/init.d/adguardhome" disable >/dev/null 2>&1 || true
+	fi
+	if [ -x "${root_pfx}/etc/init.d/adblock" ]; then
+		"${root_pfx}/etc/init.d/adblock" stop >/dev/null 2>&1 || true
+		"${root_pfx}/etc/init.d/adblock" disable >/dev/null 2>&1 || true
+	fi
+	if uci -q get adblock.global >/dev/null 2>&1; then
+		uci -q set adblock.global.adb_enabled='0'
+		uci commit adblock 2>/dev/null || true
+	fi
+	rm -f "${root_pfx}"/etc/rc.d/*adguardhome* 2>/dev/null || true
 
 	# 2. Desinstalar pacote se instalado via gerenciador (apk/opkg)
-	if command -v apk >/dev/null 2>&1; then
-		apk del adguardhome >/dev/null 2>&1 || true
-	elif command -v opkg >/dev/null 2>&1; then
-		opkg remove adguardhome --force-removal-of-dependent-packages >/dev/null 2>&1 || true
+	if [ -z "$root_pfx" ]; then
+		if command -v apk >/dev/null 2>&1; then
+			apk del adguardhome >/dev/null 2>&1 || true
+		elif command -v opkg >/dev/null 2>&1; then
+			opkg remove adguardhome --force-removal-of-dependent-packages >/dev/null 2>&1 || true
+		fi
 	fi
 
 	# 3. Remover binarios e estruturas de dados residuais em Flash e RAM
-	rm -f /usr/bin/AdGuardHome /usr/bin/adguardhome
-	rm -f /etc/init.d/adguardhome
-	rm -f /etc/config/adguardhome
-	rm -rf /etc/adguardhome /var/lib/adguardhome /tmp/adguardhome /tmp/lib/adguardhome /var/run/adguardhome* /etc/adguardhome.yaml*
+	rm -f "${root_pfx}/usr/bin/AdGuardHome" "${root_pfx}/usr/bin/adguardhome"
+	rm -f "${root_pfx}/etc/init.d/adguardhome"
+	rm -f "${root_pfx}/etc/config/adguardhome"
+	rm -rf "${root_pfx}/etc/adguardhome" "${root_pfx}/var/lib/adguardhome" "${root_pfx}/tmp/adguardhome" "${root_pfx}/tmp/lib/adguardhome" "${root_pfx}"/var/run/adguardhome* "${root_pfx}"/etc/adguardhome.yaml*
 
-	# 4. Restaurar DNS consultando a configuracao salva do usuario
+	# 4. Zerar flags de estado e limpar chaves residuais em equipe_perf e equipe_dashboard
+	rm -f "$(_adblock_pass_file)" 2>/dev/null || true
+	mkdir -p "$cfg_dir" 2>/dev/null || true
+	[ -f "$cfg_dir/equipe_perf" ] || touch "$cfg_dir/equipe_perf" 2>/dev/null || true
+	uci -q set equipe_perf.settings=performance
+	uci -q set equipe_perf.settings.adblock_enabled='0'
+	uci -q set equipe_perf.settings.adguard_enabled='0'
+	uci -q set equipe_perf.settings.adblock_cloud='0'
+	uci -q set equipe_perf.settings.adblock_parental='0'
+	uci -q delete equipe_perf.settings.adguard_pass 2>/dev/null || true
+	uci -q delete equipe_perf.settings.custom_blacklist 2>/dev/null || true
+	uci -q delete equipe_perf.settings.custom_whitelist 2>/dev/null || true
+	uci commit equipe_perf 2>/dev/null || true
+
+	[ -f "$cfg_dir/equipe_dashboard" ] || touch "$cfg_dir/equipe_dashboard" 2>/dev/null || true
+	uci -q set equipe_dashboard.adblock=feature
+	uci -q set equipe_dashboard.adblock.enabled='0'
+	uci -q set equipe_dashboard.adblock.user_disabled='1'
+	uci -q set equipe_dashboard.adblock.user_removed='1'
+	uci commit equipe_dashboard 2>/dev/null || true
+
+	# 5. Restaurar DNS consultando a configuracao salva do usuario
 	adblock_restore_dns
 
-	# 5. Limpar chaves residuais do AdGuard em equipe_perf e arquivo 0600
-	rm -f "$(_adblock_pass_file)" 2>/dev/null || true
-	if [ -f /etc/config/equipe_perf ]; then
-		uci -q delete equipe_perf.settings.adguard_pass
-		uci -q delete equipe_perf.settings.custom_blacklist
-		uci -q delete equipe_perf.settings.custom_whitelist
-		uci commit equipe_perf
+	# 6. Limpar regras de firewall ZeroTier para AdGuard
+	cur_zt_ag="$(uci -q get firewall.zt_adguard 2>/dev/null || true)"
+	cur_zt_dnat="$(uci -q get firewall.zt_adguard_dnat 2>/dev/null || true)"
+	if [ -n "$cur_zt_ag" ] || [ -n "$cur_zt_dnat" ]; then
+		[ -n "$cur_zt_ag" ] && uci -q delete firewall.zt_adguard 2>/dev/null || true
+		[ -n "$cur_zt_dnat" ] && uci -q delete firewall.zt_adguard_dnat 2>/dev/null || true
+		uci commit firewall 2>/dev/null || true
 	fi
-
-	# 6. Limpar regra de firewall ZeroTier para AdGuard
-	uci -q delete firewall.zt_adguard
-	uci commit firewall
+	rm -f "${root_pfx}/tmp/ark-features.cache" 2>/dev/null || true
 
 	# 7. Reiniciar servicos de rede e limpar caches do LuCI em segundo plano
-	/etc/init.d/firewall reload >/dev/null 2>&1 || true
-	(
-		sleep 2
-		rm -f /tmp/luci-indexcache
-		rm -rf /tmp/luci-modulecache/*
-		[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd restart
-		[ -x /etc/init.d/uhttpd ] && /etc/init.d/uhttpd restart
-	) >/dev/null 2>&1 &
+	[ -x "${root_pfx}/etc/init.d/firewall" ] && "${root_pfx}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
+	if [ -z "$root_pfx" ]; then
+		(
+			sleep 2
+			rm -f /tmp/luci-indexcache
+			rm -rf /tmp/luci-modulecache/*
+			[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd restart
+			[ -x /etc/init.d/uhttpd ] && /etc/init.d/uhttpd restart
+		) </dev/null >/dev/null 2>&1 &
+	fi
 
 	echo uninstalled
 	return 0
@@ -1868,8 +2243,28 @@ adblock_toggle() {
 }
 
 adblock_sso_login() {
-	local user_pass stored_pass pass web_port raw_port raw_addr agh_api_host agh_yaml has_users esc_pass json_body body_len resp token
-	user_pass="$1"
+	local user_pass="" stored_pass pass web_port raw_port raw_addr agh_api_host agh_yaml has_users esc_pass json_body body_len resp token pass_path
+	if [ -n "${ARK_ADGUARD_SSO_PASS:-}" ]; then
+		user_pass="$ARK_ADGUARD_SSO_PASS"
+		unset ARK_ADGUARD_SSO_PASS
+	elif [ "${1:-}" = "-" ]; then
+		IFS= read -r user_pass || true
+	elif [ "${1:-}" = "--env" ]; then
+		user_pass=""
+	else
+		case "${1:-}" in
+			file:*)
+				pass_path="${1#file:}"
+				if [ -f "$pass_path" ] && [ ! -L "$pass_path" ]; then
+					IFS= read -r user_pass < "$pass_path" 2>/dev/null || true
+					case "$pass_path" in /tmp/*) rm -f "$pass_path" 2>/dev/null || true ;; esac
+				fi
+				;;
+			*)
+				user_pass="${1:-}"
+				;;
+		esac
+	fi
 	stored_pass="$(_adblock_read_pass)"
 	pass="${user_pass:-$stored_pass}"
 
@@ -1894,10 +2289,15 @@ adblock_sso_login() {
 		esac
 	fi
 
-	has_users=1
+	has_users=0
 	if [ -f "$agh_yaml" ]; then
-		if grep -q '^users:[[:space:]]*\[\]' "$agh_yaml" 2>/dev/null; then
-			has_users=0
+		if awk '
+			/^users:/ { in_u = 1; next }
+			in_u && /^[^[:space:]#]/ { in_u = 0 }
+			in_u && /^[[:space:]]*-[[:space:]]*name:/ { found = 1; exit }
+			END { exit !found }
+		' "$agh_yaml" 2>/dev/null; then
+			has_users=1
 		fi
 	fi
 	if [ "$has_users" -eq 0 ]; then
@@ -1914,8 +2314,13 @@ adblock_sso_login() {
 	json_body="{\"name\":\"admin\",\"password\":\"$esc_pass\"}"
 	body_len=${#json_body}
 
-	resp="$(printf "POST /control/login HTTP/1.1\r\nHost: %s:%s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" \
-		"$agh_api_host" "$web_port" "$body_len" "$json_body" | nc "$agh_api_host" "$web_port" 2>/dev/null)"
+	resp=""
+	if command -v curl >/dev/null 2>&1; then
+		resp="$(printf '%s' "$json_body" | curl -sS --max-time 3 -i -X POST -H 'Content-Type: application/json' --data-binary @- "http://${agh_api_host}:${web_port}/control/login" 2>/dev/null || true)"
+	elif command -v nc >/dev/null 2>&1; then
+		resp="$(printf "POST /control/login HTTP/1.1\r\nHost: %s:%s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" \
+			"$agh_api_host" "$web_port" "$body_len" "$json_body" | nc -w 3 "$agh_api_host" "$web_port" 2>/dev/null || true)"
+	fi
 
 	token="$(printf '%s' "$resp" | awk -F"agh_session=" '/agh_session=/ {split($2, a, ";"); print a[1]; exit}' | tr -d '\r\n ')"
 
@@ -1927,7 +2332,7 @@ adblock_sso_login() {
 		return 0
 	fi
 
-	if printf '%s' "$resp" | grep -Eq 'HTTP/1\.[01] 403'; then
+	if printf '%s' "$resp" | grep -Eq 'HTTP/[0-9.]+ 403'; then
 		printf '{"status":"invalid_password","message":"Senha incorreta do AdGuard Home."}\n'
 		return 1
 	fi

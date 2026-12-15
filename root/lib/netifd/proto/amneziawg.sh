@@ -124,6 +124,105 @@ ensure_key_is_generated() {
 	fi
 }
 
+_proto_amneziawg_kill_userspace() {
+	local config="$1"
+	local impl="${WG_QUICK_USERSPACE_IMPLEMENTATION:-amneziawg-go}"
+	local impl_base="${impl##*/}"
+	local pids="" p pid comm idx is_sh has_impl has_cfg tok cmd_bin alive _i
+
+	[ -n "$config" ] || return 0
+
+	if [ -d /proc ]; then
+		for p in /proc/[0-9]*/cmdline; do
+			[ -r "$p" ] || continue
+			pid="${p#/proc/}"
+			pid="${pid%/cmdline}"
+			[ "$pid" = "$$" ] && continue
+			comm=""
+			[ -r "/proc/${pid}/comm" ] && IFS= read -r comm < "/proc/${pid}/comm" 2>/dev/null || true
+			case "$comm" in
+				amneziawg-go|wireguard-go|sh|ash|dash|bash) ;;
+				*)
+					case "$impl_base" in
+						"${comm}"*) [ -n "$comm" ] || continue ;;
+						*) continue ;;
+					esac
+					;;
+			esac
+			idx=0
+			is_sh=0
+			has_impl=0
+			has_cfg=0
+			while IFS= read -r tok; do
+				[ -n "$tok" ] || continue
+				idx=$((idx + 1))
+				cmd_bin="${tok##*/}"
+				if [ "$idx" -eq 1 ]; then
+					case "$cmd_bin" in
+						amneziawg-go|wireguard-go|"$impl_base") has_impl=1 ;;
+						sh|ash|dash|bash) is_sh=1 ;;
+						*) break ;;
+					esac
+				elif [ "$idx" -eq 2 ] && [ "$is_sh" -eq 1 ] && [ "$has_impl" -eq 0 ]; then
+					case "$cmd_bin" in
+						amneziawg-go|wireguard-go|"$impl_base") has_impl=1 ;;
+						*) break ;;
+					esac
+				elif [ "$has_impl" -eq 1 ] && [ "$tok" = "$config" ]; then
+					has_cfg=1
+				fi
+			done <<EOF
+$(tr '\0' '\n' < "$p" 2>/dev/null)
+EOF
+			if [ "$has_impl" -eq 1 ] && [ "$has_cfg" -eq 1 ]; then
+				pids="${pids:+${pids} }${pid}"
+			fi
+		done
+	else
+		pids="$(ps -eo pid=,args= 2>/dev/null | awk -v cfg="$config" -v ib="$impl_base" -v self="$$" '
+			$1 == self { next }
+			{
+				b1 = $2; sub(/^.*\//, "", b1)
+				has_impl = 0; arg_start = 3
+				if (b1 == "amneziawg-go" || b1 == "wireguard-go" || b1 == ib) {
+					has_impl = 1
+				} else if ((b1 == "sh" || b1 == "ash" || b1 == "dash" || b1 == "bash") && NF >= 3) {
+					b2 = $3; sub(/^.*\//, "", b2)
+					if (b2 == "amneziawg-go" || b2 == "wireguard-go" || b2 == ib) {
+						has_impl = 1
+						arg_start = 4
+					}
+				}
+				if (!has_impl) next
+				for (i = arg_start; i <= NF; i++) {
+					if ($i == cfg) { print $1; break }
+				}
+			}
+		' | tr '\n' ' ')"
+	fi
+
+	[ -n "$pids" ] || return 0
+	for pid in $pids; do
+		kill -TERM "$pid" 2>/dev/null || true
+	done
+	_i=0
+	while [ "$_i" -lt 3 ]; do
+		alive=0
+		for pid in $pids; do
+			if kill -0 "$pid" 2>/dev/null; then
+				alive=1
+				break
+			fi
+		done
+		[ "$alive" -eq 0 ] && break
+		sleep 1
+		_i=$((_i + 1))
+	done
+	for pid in $pids; do
+		kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
+	done
+}
+
 proto_amneziawg_setup() {
 	local config="$1"
 	local wg_dir="${ARK_ROOT:-}/tmp/wireguard"
@@ -183,6 +282,7 @@ proto_amneziawg_setup() {
 		ip link add dev "${config}" type "$dev_type" 2>/dev/null || ip link add dev "${config}" type wireguard 2>/dev/null || true
 	else
 		logger -t "amneziawg" "info: using user-space implementation for ${WG}"
+		_proto_amneziawg_kill_userspace "${config}"
 		rm -f "${ARK_ROOT:-}/var/run/amneziawg/${config}.sock" "${ARK_ROOT:-}/var/run/wireguard/${config}.sock"
 		if command -v "${WG_QUICK_USERSPACE_IMPLEMENTATION:-amneziawg-go}" >/dev/null 2>&1; then
 			"${WG_QUICK_USERSPACE_IMPLEMENTATION:-amneziawg-go}" "${config}"
@@ -222,6 +322,7 @@ proto_amneziawg_setup() {
 	rm -f "${wg_cfg}"
 
 	if [ "${WG_RETURN}" -ne 0 ]; then
+		_proto_amneziawg_kill_userspace "${config}"
 		ip link del dev "${config}" >/dev/null 2>&1 || true
 		rm -f "${ARK_ROOT:-}/var/run/amneziawg/${config}.sock" "${ARK_ROOT:-}/var/run/wireguard/${config}.sock" 2>/dev/null || true
 		[ -z "${ARK_ROOT:-}" ] && sleep 2
@@ -256,11 +357,9 @@ proto_amneziawg_setup() {
 
 proto_amneziawg_teardown() {
 	local config="$1"
-	if proto_amneziawg_is_kernel_mode; then
-		ip link del dev "${config}" >/dev/null 2>&1 || true
-	else
-		rm -f "/var/run/amneziawg/${config}.sock" "/var/run/wireguard/${config}.sock" 2>/dev/null || true
-	fi
+	_proto_amneziawg_kill_userspace "${config}"
+	rm -f "${ARK_ROOT:-}/var/run/amneziawg/${config}.sock" "${ARK_ROOT:-}/var/run/wireguard/${config}.sock" 2>/dev/null || true
+	ip link del dev "${config}" >/dev/null 2>&1 || true
 }
 
 [ -n "$INCLUDE_ONLY" ] || {

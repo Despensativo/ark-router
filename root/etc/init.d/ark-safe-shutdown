@@ -14,6 +14,10 @@ start() {
 		ark_cleanup_dhcpv6_orphans 2>/dev/null || true
 		ark_sanitize_wan6_config 2>/dev/null || true
 		ark_sanitize_lan_ipv6 2>/dev/null || true
+		if [ -f /etc/ksmbd/ksmbd.conf ] && [ -f /usr/lib/ark/modules/storage_wol.sh ]; then
+			. /usr/lib/ark/modules/storage_wol.sh
+			ksmbd_apply_conf_acls 2>/dev/null || true
+		fi
 	fi
 	return 0
 }

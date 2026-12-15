@@ -67,7 +67,7 @@ _ark_pppoe_sid_to_hex() {
 			if command -v hexdump >/dev/null 2>&1; then
 				elf_hdr="$(dd if="$elf_bin" bs=1 count=6 2>/dev/null | hexdump -ve '1/1 "%02x"' 2>/dev/null || true)"
 			elif command -v od >/dev/null 2>&1; then
-				elf_hdr="$(dd if="$elf_bin" bs=1 count=6 2>/dev/null | od -An -tx1 2>/dev/null | tr -d '[:space:]' || true)"
+				elf_hdr="$(dd if="$elf_bin" bs=1 count=6 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \t\r\n' || true)"
 			fi
 		fi
 		case "$elf_hdr" in
