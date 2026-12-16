@@ -3361,6 +3361,11 @@ handle_sqm() {
 			[ -n "$hybrid_wifi_dl_kbps_override" ] && uci -q set "equipe_perf.settings.hybrid_wifi_dl_kbps=$hybrid_wifi_dl_kbps_override"
 			[ -n "$ark_kernel_accel_override" ] && uci -q set "equipe_perf.settings.ark_kernel_accel=$ark_kernel_accel_override"
 			uci commit equipe_perf 2>/dev/null || return 1
+			if [ -n "$ark_kernel_accel_override" ]; then
+				[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/qos-resources.sh" ] && ! command -v ark_kernel_mtk_sysfs_sync >/dev/null 2>&1 && . "${ARK_LIB_DIR:-/usr/lib/ark}/qos-resources.sh" 2>/dev/null || true
+				command -v ark_kernel_mtk_sysfs_sync >/dev/null 2>&1 && ark_kernel_mtk_sysfs_sync
+				rm -f "${ARK_ROOT:-}/tmp/ark-hw-cache.json" "${ARK_ROOT:-}/tmp/ark-hw-cache.ts" 2>/dev/null || true
+			fi
 		fi
 		if [ "$wan_count" -eq 0 ]; then
 			if [ -n "$upload_only_override" ]; then

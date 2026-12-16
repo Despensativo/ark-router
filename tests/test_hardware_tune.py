@@ -2221,6 +2221,9 @@ echo "spread0=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
         sfo_mk = os.path.join(base, "tmp", "ark-hybrid-sfo-post-ifb.active")
         sqm_compat = os.path.join(base, "sys", "module", "nf_flow_table", "parameters", "sqm_compat")
         nf_ingress = os.path.join(base, "sys", "module", "ifb", "parameters", "nf_ingress")
+        direct_xmit = os.path.join(base, "sys", "module", "ifb", "parameters", "direct_xmit")
+        dsa_gro = os.path.join(base, "sys", "module", "mtk_eth", "parameters", "dsa_gro")
+        rx_dim = os.path.join(base, "sys", "module", "mtk_eth", "parameters", "rx_dim_max_us")
         ark_caps = os.path.join(base, "sys", "kernel", "ark_caps")
 
         for d in (
@@ -2233,6 +2236,7 @@ echo "spread0=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
             os.path.join(self.sb.sys_net, "phy1-ap0", "phy80211"),
             os.path.dirname(sqm_compat),
             os.path.dirname(nf_ingress),
+            os.path.dirname(dsa_gro),
             os.path.dirname(ark_caps),
             os.path.join(base, "sys", "module", "sch_cake_mq"),
             os.path.join(base, "proc", "sys", "kernel"),
@@ -2249,8 +2253,16 @@ echo "spread0=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
             f.write("0\n")
         with open(nf_ingress, "w", encoding="utf-8") as f:
             f.write("0\n")
+        with open(direct_xmit, "w", encoding="utf-8") as f:
+            f.write("0\n")
+        with open(dsa_gro, "w", encoding="utf-8") as f:
+            f.write("0\n")
+        with open(rx_dim, "w", encoding="utf-8") as f:
+            f.write("40\n")
         with open(ark_caps, "w", encoding="utf-8") as f:
-            f.write("cake_mq_701_03=1\nsfo_post_ifb=1\nsfo_bridger_999_714=1\nprofile=ark-25.12\n")
+            f.write("ark_rev=2\ncake_mq_701_03=1\nsfo_post_ifb=1\nsfo_bridger_999_714=1\npppoe_rcu=1\nmtk_wan_tx_mq=1\nmtk_wan_tx_queues=4\nmtk_dsa_gro=1\nprofile=ark-25.12\n")
+        with open(os.path.join(base, "proc", "stat"), "w", encoding="utf-8") as f:
+            f.write("cpu  100 0 100 800 0 0 0 0\ncpu0 30 0 10 160 0 0 0 0\ncpu1 20 0 10 170 0 0 0 0\ncpu2 10 0 0 190 0 0 0 0\ncpu3 40 0 80 80 0 0 0 0\n")
 
         self.sb.uci_set("network.wan=interface")
         self.sb.uci_set("network.wan.proto=pppoe")
@@ -2282,6 +2294,32 @@ echo "spread0=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
             self.assertEqual(f.read().strip(), "1")
         with open(nf_ingress, encoding="utf-8") as f:
             self.assertEqual(f.read().strip(), "1")
+        with open(direct_xmit, encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "1")
+
+        # 1a. ark_kernel_mtk_sysfs_sync + system-hardware-info (cold + 30s fast-path) exports ark_kernel + per_core CPU telemetry
+        r_mtk = self.sb.run_sh('. "$ARK_LIB_DIR/qos-resources.sh"; ark_kernel_mtk_sysfs_sync')
+        self.assertEqual(r_mtk.returncode, 0, r_mtk.stderr)
+        with open(dsa_gro, encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "1")
+        with open(rx_dim, encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "0")
+        r_hw1 = self.sb.run_control("system-hardware-info")
+        self.assertEqual(r_hw1.returncode, 0, r_hw1.stderr)
+        with open(os.path.join(base, "proc", "stat"), "w", encoding="utf-8") as f:
+            f.write("cpu  150 0 150 1100 0 0 0 0\ncpu0 50 0 20 190 0 0 0 0\ncpu1 30 0 20 220 0 0 0 0\ncpu2 15 0 5 280 0 0 0 0\ncpu3 55 0 105 110 0 0 0 0\n")
+        r_hw2 = self.sb.run_control("system-hardware-info")
+        self.assertEqual(r_hw2.returncode, 0, r_hw2.stderr)
+        hw_info = json.loads(r_hw2.stdout)
+        self.assertTrue(hw_info["ark_kernel"]["custom"])
+        self.assertEqual(hw_info["ark_kernel"]["rev"], "2")
+        self.assertEqual(hw_info["ark_kernel"]["accel"], "auto")
+        self.assertTrue(hw_info["ark_kernel"]["cake_mq_safe"])
+        self.assertTrue(hw_info["ark_kernel"]["sfo_post_ifb"])
+        self.assertTrue(hw_info["ark_kernel"]["direct_xmit"])
+        self.assertTrue(hw_info["ark_kernel"]["dsa_gro"])
+        self.assertEqual(hw_info["ark_kernel"]["mtk_wan_tx_queues"], 4)
+        self.assertEqual(hw_info["cpu"]["per_core"], [50, 28, 10, 57])
 
         # 1b. 4-core + Wi-Fi + multi-queue ifb4pppoe-wan -> RPS mask 0xb (CPU0,1,3 isolating CPU2 for mt7915e)
         r_rps = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_compute_rps_target pppoe-wan 4 1')
@@ -2310,6 +2348,10 @@ echo "spread0=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
             self.assertEqual(f.read().strip(), "0")
         with open(nf_ingress, encoding="utf-8") as f:
             self.assertEqual(f.read().strip(), "0")
+        with open(direct_xmit, encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "0")
+        with open(dsa_gro, encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "0")
         with open(hyb_nft, encoding="utf-8") as f:
             stxt = f.read()
         self.assertIn('"eth1"', stxt)
@@ -2335,6 +2377,10 @@ echo "spread0=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
         with open(sqm_compat, encoding="utf-8") as f:
             self.assertEqual(f.read().strip(), "0")
         with open(nf_ingress, encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "0")
+        with open(direct_xmit, encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "0")
+        with open(dsa_gro, encoding="utf-8") as f:
             self.assertEqual(f.read().strip(), "0")
 
         # 4. Doctor check: SW flow_offloading=1 OK on SFO post-IFB; HW flow_offloading_hw=1 MUST ALWAYS FAIL; kmod feed WARN -> OK

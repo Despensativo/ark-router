@@ -68,6 +68,8 @@ ark_kernel_caps_load() {
     ARK_KCAP_RAW_MTK_WAN_TX_QUEUES=0
     ARK_KCAP_RAW_PPPOE_RCU=0
     ARK_KCAP_RAW_PPPOE_GRO_GSO=0
+    ARK_KCAP_RAW_MTK_DSA_GRO=0
+    ARK_KCAP_REV=""
     ARK_KCAP_PROFILE="stock"
 
     ARK_KCAP_CAKE_MQ_SAFE=0
@@ -77,6 +79,7 @@ ark_kernel_caps_load() {
     ARK_KCAP_MTK_WAN_TX_QUEUES=0
     ARK_KCAP_PPPOE_RCU=0
     ARK_KCAP_PPPOE_GRO_GSO=0
+    ARK_KCAP_MTK_DSA_GRO=0
     ARK_KCAP_ACCEL_MODE="$(ark_kernel_accel_mode)"
 
     krel="${ARK_TEST_KVER:-}"
@@ -132,6 +135,13 @@ ark_kernel_caps_load() {
             mtk_wan_tx_mq:1)       ARK_KCAP_RAW_MTK_WAN_TX_MQ=1 ;;
             pppoe_rcu:1)           ARK_KCAP_RAW_PPPOE_RCU=1 ;;
             pppoe_gro_gso:1)       ARK_KCAP_RAW_PPPOE_GRO_GSO=1 ;;
+            mtk_dsa_gro:1)         ARK_KCAP_RAW_MTK_DSA_GRO=1 ;;
+            ark_rev:*)
+                case "$v" in
+                    ''|*[!a-zA-Z0-9._-]*) ;;
+                    *) ARK_KCAP_REV="$v" ;;
+                esac
+                ;;
             mtk_wan_tx_queues:*)
                 case "$v" in
                     ''|*[!0-9]*) ;;
@@ -174,14 +184,15 @@ ark_kernel_caps_load() {
         ARK_KCAP_MTK_WAN_TX_QUEUES="$ARK_KCAP_RAW_MTK_WAN_TX_QUEUES"
         ARK_KCAP_PPPOE_RCU="$ARK_KCAP_RAW_PPPOE_RCU"
         ARK_KCAP_PPPOE_GRO_GSO="$ARK_KCAP_RAW_PPPOE_GRO_GSO"
+        ARK_KCAP_MTK_DSA_GRO="$ARK_KCAP_RAW_MTK_DSA_GRO"
     fi
     return 0
 }
 
 ark_kernel_sfo_sysfs_set() {
-    local want="${1:-0}" rp="${ARK_ROOT:-}" p f cur norm
+    local want="${1:-0}" rp="${ARK_ROOT:-}" p f cur norm changed=0
     case "$want" in 0|1) ;; *) return 1 ;; esac
-    for p in nf_flow_table/parameters/sqm_compat ifb/parameters/nf_ingress; do
+    for p in nf_flow_table/parameters/sqm_compat ifb/parameters/nf_ingress ifb/parameters/direct_xmit; do
         f="${rp}/sys/module/${p}"
         [ -w "$f" ] || continue
         cur="$(cat "$f" 2>/dev/null | tr -d ' \t\r\n' || true)"
@@ -189,8 +200,39 @@ ark_kernel_sfo_sysfs_set() {
             1|Y|y) norm=1 ;;
             *) norm=0 ;;
         esac
-        [ "$norm" = "$want" ] || printf '%s\n' "$want" > "$f" 2>/dev/null || true
+        if [ "$norm" != "$want" ]; then
+            printf '%s\n' "$want" > "$f" 2>/dev/null && changed=1 || true
+        fi
     done
+    [ "$changed" -eq 1 ] && rm -f "${rp}/tmp/ark-hw-cache.json" "${rp}/tmp/ark-hw-cache.ts" 2>/dev/null || true
+    return 0
+}
+
+ark_kernel_mtk_sysfs_sync() {
+    local rp="${ARK_ROOT:-}" mode _rx_dim=0 _dsa_want=1 f cur norm changed=0
+    mode="$(ark_kernel_accel_mode)"
+    if [ "$mode" = "off" ]; then
+        _dsa_want=0
+        _rx_dim=0
+    else
+        _rx_dim="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_perf.hardware.ark_rx_dim_max_us 2>/dev/null || echo 0)"
+        case "$_rx_dim" in ''|*[!0-9]*) _rx_dim=0 ;; esac
+        [ "$_rx_dim" -gt 250 ] 2>/dev/null && _rx_dim=250
+    fi
+    f="${rp}/sys/module/mtk_eth/parameters/rx_dim_max_us"
+    if [ -w "$f" ]; then
+        cur="$(cat "$f" 2>/dev/null | tr -d ' \t\r\n' || true)"
+        [ "$cur" != "$_rx_dim" ] && printf '%s\n' "$_rx_dim" > "$f" 2>/dev/null || true
+    fi
+    f="${rp}/sys/module/mtk_eth/parameters/dsa_gro"
+    if [ -w "$f" ]; then
+        cur="$(cat "$f" 2>/dev/null | tr -d ' \t\r\n' || true)"
+        case "$cur" in 1|Y|y) norm=1 ;; *) norm=0 ;; esac
+        if [ "$norm" != "$_dsa_want" ]; then
+            printf '%s\n' "$_dsa_want" > "$f" 2>/dev/null && changed=1 || true
+        fi
+    fi
+    [ "$changed" -eq 1 ] && rm -f "${rp}/tmp/ark-hw-cache.json" "${rp}/tmp/ark-hw-cache.ts" 2>/dev/null || true
     return 0
 }
 

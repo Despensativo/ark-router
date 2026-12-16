@@ -35,6 +35,12 @@
 .ex-hero-speedify small { opacity: .82; }
 .ex-hero-speedify.online { border-color: rgba(34,197,94,.5); background: rgba(22,163,74,.22); }
 .ex-hero-speedify.standby { border-color: rgba(245,158,11,.4); background: rgba(245,158,11,.14); }
+.ex-hero-kernel-chip { cursor: pointer; min-height: 40px; font: inherit; text-align: left; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; transition: background .15s ease, border-color .15s ease, transform .15s ease; }
+.ex-hero-kernel-chip.online { border-color: rgba(56,189,248,.58); background: rgba(14,165,233,.22); }
+.ex-hero-kernel-chip:hover { transform: translateY(-1px); }
+.ex-cpu-cores { display: flex; flex-wrap: wrap; gap: 4px 5px; margin-top: 5px; min-width: 0; }
+.ex-cpu-core-chip { display: inline-flex; align-items: center; gap: 4px; font-size: .64rem; font-weight: 700; font-variant-numeric: tabular-nums; padding: 2px 5px; border-radius: 5px; background: rgba(127,127,127,.14); color: inherit; line-height: 1.1; }
+.ex-cpu-core-chip i { display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: var(--core-color, #10b981); }
 .ex-grid { display: grid; gap: 16px; margin-bottom: 16px; }
 .ex-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ex-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }

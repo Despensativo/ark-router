@@ -5149,6 +5149,44 @@ const lifecycleMethods = {
 		text('ex-cpu',cpuFreqStr?(_t(cpuFreqStr)+' ('+cpuCores+'c)'):_t('%s Núcleos').replace('%s',String(cpuCores)));
 		text('ex-cpu-detail',_t('%s% em uso • %s').replace('%s',String(cpuUsage)).replace('%s',cpuInfo.arch_desc?_t(cpuInfo.arch_desc):'CPU'));
 		const cb=document.getElementById('ex-cpu-bar');if(cb)cb.style.width=Math.min(100,Math.max(2,cpuUsage))+'%';
+		const coresWrap=document.getElementById('ex-cpu-cores');
+		if(coresWrap){
+			const perCore=Array.isArray(cpuInfo.per_core)?cpuInfo.per_core:[];
+			if(perCore.length>1){
+				coresWrap.style.display='flex';
+				coresWrap.replaceChildren.apply(coresWrap,perCore.map(function(val,idx){
+					const n=Math.max(0,Math.min(100,Number(val)||0));
+					const clr=n>=85?'#ef4444':(n>=65?'#f59e0b':'#10b981');
+					return E('span',{class:'ex-cpu-core-chip',style:'--core-color:'+clr+';'},[E('i',{}),'C'+idx+' '+n+'%']);
+				}));
+			}else{
+				coresWrap.style.display='none';
+			}
+		}
+		const akTop=document.getElementById('ex-ark-kernel-top');
+		if(akTop){
+			const ak=hwInfo.ark_kernel||{};
+			if(ak.custom){
+				const isPaused=String(ak.accel||'')==='off';
+				akTop.style.display='inline-flex';
+				akTop.className='ex-hero-speedify '+(isPaused?'standby':'online')+' ex-hero-kernel-chip';
+				const kVerRaw=String(hwInfo.kernel||(this.board&&this.board.kernel)||'').split('-')[0].trim();
+				text('ex-ark-kernel-top-state',isPaused?_t('STOCK A/B'):(kVerRaw?('CUSTOM '+kVerRaw):'CUSTOM'));
+				if(isPaused){
+					text('ex-ark-kernel-top-caps',_t('Acelerações pausadas'));
+				}else{
+					const caps=[];
+					if(ak.cake_mq_safe)caps.push('cake_mq');
+					if(ak.sfo_post_ifb)caps.push(_t('SFO pós-IFB'));
+					if(ak.direct_xmit)caps.push('Direct-Xmit');
+					if(ak.mtk_wan_tx_mq)caps.push((Number(ak.mtk_wan_tx_queues)>0?String(ak.mtk_wan_tx_queues)+'× ':'')+'WAN TX');
+					if(ak.pppoe_rcu&&caps.length<3)caps.push('PPPoE RCU');
+					text('ex-ark-kernel-top-caps',caps.length?caps.join(' • '):_t('Kernel otimizado'));
+				}
+			}else{
+				akTop.style.display='none';
+			}
+		}
 		text('ex-uptime',formatUptime(data.system.uptime));
 		const tempCrit = (thermalSensors.length && Number(thermalSensors[0].crit_c)) ? Number(thermalSensors[0].crit_c) : 90;
 		const tempWarn = (thermalSensors.length && Number(thermalSensors[0].warn_c)) ? Number(thermalSensors[0].warn_c) : 75;
@@ -24607,12 +24645,13 @@ const systemMethods = {
 			]);
 		};
 
-		const infoItem = function(label, value, badge) {
-			return E('div', { style: 'background:rgba(127,127,127,0.06);padding:8px 12px;border-radius:6px;' }, [
+		const infoItem = function(label, value, badge, badgeTone, wide) {
+			const bStyle = badgeTone === 'green' ? 'background:rgba(16,185,129,0.20);color:#34d399;' : (badgeTone === 'amber' ? 'background:rgba(245,158,11,0.20);color:#fbbf24;' : 'background:rgba(59,130,246,0.18);color:#60a5fa;');
+			return E('div', { style: 'background:rgba(127,127,127,0.06);padding:8px 12px;border-radius:6px;min-width:0;' + (wide ? 'grid-column:1/-1;' : '') }, [
 				E('span', { class: 'ex-label', style: 'display:block;margin-bottom:2px;' }, [label]),
-				E('div', { style: 'display:flex;align-items:center;gap:6px;' }, [
-					E('strong', { style: 'font-size:0.95rem;color:#fff;' }, [value || '—']),
-					badge ? E('span', { style: 'font-size:0.68rem;padding:2px 6px;border-radius:4px;font-weight:700;background:rgba(59,130,246,0.18);color:#60a5fa;' }, [badge]) : ''
+				E('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;gap:6px;' }, [
+					E('strong', { style: 'font-size:0.95rem;color:#fff;word-break:break-word;' }, [value || '—']),
+					badge ? E('span', { style: 'font-size:0.68rem;padding:2px 6px;border-radius:4px;font-weight:700;' + bStyle }, [badge]) : ''
 				])
 			]);
 		};
@@ -24620,15 +24659,22 @@ const systemMethods = {
 		const profileName = (this.capabilities.actual_profile || this.capabilities.profile || 'full').toUpperCase();
 		const fwEngine = (hwInfo.firewall && hwInfo.firewall.engine) || 'fw4';
 		const fwDesc = (hwInfo.firewall && hwInfo.firewall.desc) ? _t(hwInfo.firewall.desc) : (fwEngine === 'fw4' ? _t('Moderno (nftables puro)') : _t('Legado (iptables)'));
+		const akInfo = hwInfo.ark_kernel || {}, isAkCustom = !!akInfo.custom, isAkPaused = isAkCustom && String(akInfo.accel || '') === 'off';
+		const akFeatureList = [
+			akInfo.cake_mq_safe ? 'cake_mq (701-03)' : '', akInfo.sfo_post_ifb ? _t('SFO pós-IFB') : '', akInfo.direct_xmit ? 'IFB Direct-Xmit' : '',
+			akInfo.dsa_gro ? 'DSA GRO' : '', akInfo.pppoe_rcu ? 'PPPoE RCU' : '', akInfo.mtk_wan_tx_mq ? ((Number(akInfo.mtk_wan_tx_queues) > 0 ? (akInfo.mtk_wan_tx_queues + '× ') : '') + 'WAN TX MQ') : ''
+		].filter(Boolean);
 		const sysRows = [
 			infoItem(_t('Modelo do Equipamento'), hwInfo.model || this.board.model || 'ARK Router'),
 			infoItem(_t('Perfil ARK Router'), profileName === 'AP' ? _t('Modo Ponto de Acesso (AP)') : (profileName === 'FULL' ? _t('FULL (Alto Desempenho)') : _t('LITE (Compacto)')), _t('ATIVO')),
 			infoItem(_t('Motor de Firewall'), fwDesc, fwEngine.toUpperCase()),
 			infoItem(_t('Placa / Target'), (hwInfo.board || this.board.board_name || '') + ' (' + (hwInfo.target || '') + ')'),
 			infoItem(_t('Sistema Operacional'), hwInfo.release || 'OpenWrt'),
-			infoItem(_t('Versão do Kernel'), hwInfo.kernel || this.board.kernel || 'Linux')
+			infoItem(_t('Versão do Kernel'), hwInfo.kernel || this.board.kernel || 'Linux', isAkCustom ? (isAkPaused ? _t('STOCK A/B') : 'ARK KERNEL') : null, isAkCustom ? (isAkPaused ? 'amber' : 'green') : null)
 		];
+		if (isAkCustom) sysRows.push(infoItem(_t('Acelerações do Kernel ARK'), isAkPaused ? _t('Pausadas (Modo Compatibilidade Stock A/B)') : (akFeatureList.length ? akFeatureList.join(' • ') : _t('Kernel customizado ARK ativo')), isAkPaused ? _t('PAUSADO') : _t('ATIVO'), isAkPaused ? 'amber' : 'green', true));
 
+		const perCoreArr = Array.isArray(cpu.per_core) ? cpu.per_core : [];
 		const cpuRows = [
 			infoItem(_t('Processador'), cpu.model || 'ARM Cortex / MIPS'),
 			infoItem(_t('Frequência de Clock'), cpu.freq_str ? _t(cpu.freq_str) : _t('Padrão'), (cpu.freq_mhz > 0 && cpu.freq_str !== (cpu.freq_mhz + ' MHz') ? (cpu.freq_mhz + ' MHz') : null)),
@@ -24637,6 +24683,7 @@ const systemMethods = {
 			infoItem(_t('Uso Instantâneo'), (cpu.usage_pct != null ? cpu.usage_pct : 0) + '%'),
 			infoItem(_t('Carga Média (Load)'), (this.currentData && this.currentData.system && this.currentData.system.load && this.currentData.system.load.length >= 3) ? ((this.currentData.system.load[0]/65535).toFixed(2) + ' • ' + (this.currentData.system.load[1]/65535).toFixed(2) + ' • ' + (this.currentData.system.load[2]/65535).toFixed(2)) : '—')
 		];
+		if (perCoreArr.length > 1) cpuRows.push(infoItem(_t('Uso por Núcleo'), perCoreArr.map(function(v, idx) { return 'CPU' + idx + ': ' + (Number(v) || 0) + '%'; }).join(' • '), null, null, true));
 
 		const memRows = [
 			infoItem(_t('RAM Total'), (mem.total_mb || 0) + ' MB (' + formatBytes((mem.total_kb || 0) * 1024) + ')'),
@@ -32848,7 +32895,8 @@ const renderMethods = {
 					E('span',{class:'ex-label'},[label]),
 					E('strong',{id:valueId},['—']),
 					barId?E('div',{class:'ex-health-bar'},[E('i',{id:barId})]):E('small',{class:'ex-health-steady'},[_t('atividade do sistema')]),
-					detailId?E('small',{id:detailId,class:'ex-health-detail'},['—']):''
+					detailId?E('small',{id:detailId,class:'ex-health-detail'},['—']):'',
+					valueId==='ex-cpu'?E('div',{id:'ex-cpu-cores',class:'ex-cpu-cores',style:'display:none;'},[]):''
 				])
 			]);
 		};
@@ -33216,7 +33264,7 @@ const renderMethods = {
 		]);
 
 		const root=E('div',{class:'ex-dashboard'},[
-			E('section',{class:'ex-hero'},[E('div',{},[E('span',{class:'ex-eyebrow'},[heroEyebrow]),E('h2',{},[panelTitle]),E('p',{},[this.board.model||'OpenWrt','  •  ',release,'  •  ARK Router ',arkVersion]),E('div',{style:'display:flex;flex-wrap:wrap;gap:8px;align-items:center;'},[E('div',{id:'ex-gamer-sqm-top',class:'ex-hero-speedify online ex-hero-gamer-chip',style:(!initHeroSat&&initSqmInstalled&&initSqmOn)?'':'display:none'},[E('span',{},[_t('Modo Gamer SQM')]),E('strong',{id:'ex-hero-gamer-top-engine'},[_t('ATIVO')]),E('small',{id:'ex-hero-gamer-top-rates'},['—'])]),E('div',{id:'ex-speedify-top',class:'ex-hero-speedify standby',style:'display:none'},[E('span',{},['Speedify']),E('strong',{},['—']),E('small',{},['—'])])])]),E('div',{class:'ex-hero-status'},[E('span',{id:'ex-global-status',class:'ex-pill standby'},[_t('VERIFICANDO')]),E('div',{id:'ex-clock-wrap',class:'ex-clock-wrap',style:'cursor:pointer;display:flex;flex-direction:column;align-items:inherit;gap:2px;margin:2px 0;',title:_t('Ajustar relógio e fuso horário do roteador'),'click':L.bind(this.showNtpModal,this)},[E('span',{id:'ex-date',style:'font-size:0.78rem;font-weight:600;opacity:0.85;letter-spacing:0.02em;'},['--/--/----']),E('strong',{id:'ex-clock',style:'font-size:1.45rem;font-variant-numeric:tabular-nums;line-height:1.15;'},['--:--:--'])]),E('small',{id:'ex-refresh-summary'},[_t('sessão de 12 horas • atualização a cada 3 segundos')]),E('div',{class:'ex-hero-actions'},[opModeButton,gamerSqmButton,languageButton,(!initHeroSat?E('button',{class:'ex-hero-feature-button ex-hero-setup-button','click':L.bind(this.showEzSetup,this)},['Ark - Setup']):null),E('button',{class:'ex-hero-feature-button','click':L.bind(this.showFeatureCenter,this)},[_t('Recursos')])].filter(Boolean))])]),
+			E('section',{class:'ex-hero'},[E('div',{},[E('span',{class:'ex-eyebrow'},[heroEyebrow]),E('h2',{},[panelTitle]),E('p',{},[this.board.model||'OpenWrt','  •  ',release,'  •  ARK Router ',arkVersion]),E('div',{style:'display:flex;flex-wrap:wrap;gap:8px;align-items:center;'},[E('div',{id:'ex-gamer-sqm-top',class:'ex-hero-speedify online ex-hero-gamer-chip',style:(!initHeroSat&&initSqmInstalled&&initSqmOn)?'':'display:none'},[E('span',{},[_t('Modo Gamer SQM')]),E('strong',{id:'ex-hero-gamer-top-engine'},[_t('ATIVO')]),E('small',{id:'ex-hero-gamer-top-rates'},['—'])]),E('button',{type:'button',id:'ex-ark-kernel-top',class:'ex-hero-speedify '+(hw.ark_kernel&&hw.ark_kernel.accel==='off'?'standby':'online')+' ex-hero-kernel-chip',style:(hw.ark_kernel&&hw.ark_kernel.custom)?'':'display:none',title:_t('Ver detalhes e acelerações ativas do Kernel customizado ARK'),'click':L.bind(this.showHardwareModal,this)},[E('span',{},['ARK Kernel']),E('strong',{id:'ex-ark-kernel-top-state'},[hw.ark_kernel&&hw.ark_kernel.accel==='off'?_t('STOCK A/B'):('CUSTOM'+(hw.kernel||this.board.kernel?(' '+String(hw.kernel||this.board.kernel).split('-')[0]):''))]),E('small',{id:'ex-ark-kernel-top-caps'},['—'])]),E('div',{id:'ex-speedify-top',class:'ex-hero-speedify standby',style:'display:none'},[E('span',{},['Speedify']),E('strong',{},['—']),E('small',{},['—'])])])]),E('div',{class:'ex-hero-status'},[E('span',{id:'ex-global-status',class:'ex-pill standby'},[_t('VERIFICANDO')]),E('div',{id:'ex-clock-wrap',class:'ex-clock-wrap',style:'cursor:pointer;display:flex;flex-direction:column;align-items:inherit;gap:2px;margin:2px 0;',title:_t('Ajustar relógio e fuso horário do roteador'),'click':L.bind(this.showNtpModal,this)},[E('span',{id:'ex-date',style:'font-size:0.78rem;font-weight:600;opacity:0.85;letter-spacing:0.02em;'},['--/--/----']),E('strong',{id:'ex-clock',style:'font-size:1.45rem;font-variant-numeric:tabular-nums;line-height:1.15;'},['--:--:--'])]),E('small',{id:'ex-refresh-summary'},[_t('sessão de 12 horas • atualização a cada 3 segundos')]),E('div',{class:'ex-hero-actions'},[opModeButton,gamerSqmButton,languageButton,(!initHeroSat?E('button',{class:'ex-hero-feature-button ex-hero-setup-button','click':L.bind(this.showEzSetup,this)},['Ark - Setup']):null),E('button',{class:'ex-hero-feature-button','click':L.bind(this.showFeatureCenter,this)},[_t('Recursos')])].filter(Boolean))])]),
 			E('div',{id:'ex-update-banner-container'}),
 			E('div',{id:'ex-doctor-banner',class:'ex-doctor-banner',style:'display:none;'}),
 			E('section',{class:'ex-card ex-health-strip'},[

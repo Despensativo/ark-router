@@ -21855,3 +21855,24 @@ msgstr "Compatible apk kmod repository configured for the custom kernel."
 
 msgid "Nenhum feed apk de kmods correspondente ao kernel customizado encontrado em /etc/apk/repositories.d; instalacoes de kmod-* podem falhar por vermagic."
 msgstr "No matching custom-kernel kmod apk feed found in /etc/apk/repositories.d; kmod-* installs may fail due to vermagic mismatch."
+
+msgid "Acelerações do Kernel ARK"
+msgstr "ARK Kernel Accelerations"
+
+msgid "Acelerações pausadas"
+msgstr "Accelerations paused"
+
+msgid "Kernel customizado ARK ativo"
+msgstr "ARK custom kernel active"
+
+msgid "Pausadas (Modo Compatibilidade Stock A/B)"
+msgstr "Paused (Stock Compatibility Mode A/B)"
+
+msgid "SFO pós-IFB"
+msgstr "Post-IFB SFO"
+
+msgid "Uso por Núcleo"
+msgstr "Per-Core Usage"
+
+msgid "Ver detalhes e acelerações ativas do Kernel customizado ARK"
+msgstr "View details and active accelerations of the ARK custom kernel"

@@ -252,20 +252,38 @@ if [ -n "$_ark_cache_name" ] && { [ -z "${ARK_ROOT:-}" ] || [ ! -f "${ARK_ROOT}/
 					;;
 				system-hardware-info)
 					_ark_stat_f="${ARK_ROOT}/tmp/ark-cpu-usage.prev"
-					_ark_cstat="$(awk '/^cpu / {print $2+$3+$4+$5+$6+$7+$8, $5}' /proc/stat 2>/dev/null || echo '0 0')"
-					_ark_ctot="${_ark_cstat%% *}"; _ark_cidle="${_ark_cstat#* }"; _ark_cpct=0
-					if [ -f "$_ark_stat_f" ]; then
-						read -r _ark_pstat < "$_ark_stat_f" 2>/dev/null || _ark_pstat='0 0'
-						_ark_ptot="${_ark_pstat%% *}"; _ark_pidle="${_ark_pstat#* }"
-						_ark_dtot=$((_ark_ctot - _ark_ptot)); _ark_didle=$((_ark_cidle - _ark_pidle))
-						if [ "$_ark_dtot" -gt 0 ]; then
-							_ark_dused=$((_ark_dtot - _ark_didle))
-							[ "$_ark_dused" -lt 0 ] && _ark_dused=0
-							_ark_cpct=$(( (_ark_dused * 100) / _ark_dtot ))
+					_ark_pstat_src="/proc/stat"
+					[ -n "${ARK_ROOT:-}" ] && [ -r "${ARK_ROOT}/proc/stat" ] && _ark_pstat_src="${ARK_ROOT}/proc/stat"
+					_ark_clines="$(awk '/^cpu[0-9]*[[:space:]]/ {print $1, $2+$3+$4+$5+$6+$7+$8, $5}' "$_ark_pstat_src" 2>/dev/null || true)"
+					_ark_cpct=0; _ark_cper="[]"
+					if [ -n "$_ark_clines" ]; then
+						if [ -f "$_ark_stat_f" ]; then
+							_ark_cout="$(printf '%s\n' "$_ark_clines" | awk '
+								NR==FNR {
+									if (NF == 2 && $1 ~ /^[0-9]+$/) { pt["cpu"]=$1; pi["cpu"]=$2 }
+									else if (NF >= 3) { pt[$1]=$2; pi[$1]=$3 }
+									next
+								}
+								{
+									k=$1; ct=$2+0; ci=$3+0; pct=0
+									if (k in pt) {
+										dt=ct-pt[k]; di=ci-pi[k]
+										if (dt > 0) { du=dt-di; if (du < 0) du=0; pct=int((du * 100) / dt); if (pct > 100) pct=100 }
+									}
+									if (k == "cpu") tot=pct
+									else cores=(cores == "" ? pct : cores "," pct)
+								}
+								END { printf "%d [%s]\n", tot+0, cores }
+							' "$_ark_stat_f" - 2>/dev/null || echo '0 []')"
+							_ark_cpct="${_ark_cout%% *}"; _ark_cper="${_ark_cout#* }"
+							case "$_ark_cpct" in ''|*[!0-9]*) _ark_cpct=0 ;; esac
+							case "$_ark_cper" in \[*\]) ;; *) _ark_cper="[]" ;; esac
+						else
+							_ark_cper="$(printf '%s\n' "$_ark_clines" | awk '$1 ~ /^cpu[0-9]+$/ {c=(c=="" ? "0" : c ",0")} END {printf "[%s]\n", c}')"
 						fi
+						printf '%s\n' "$_ark_clines" > "$_ark_stat_f" 2>/dev/null || true
 					fi
-					printf '%s\n' "$_ark_cstat" > "$_ark_stat_f" 2>/dev/null || true
-					sed -e "s/\"usage_pct\":[0-9]*/\"usage_pct\":$_ark_cpct/" "$_ark_cache.json" && exit 0
+					sed -e "s/\"usage_pct\":[0-9]*/\"usage_pct\":$_ark_cpct/" -e "s/\"per_core\":\[[^]]*\]/\"per_core\":$_ark_cper/" "$_ark_cache.json" && exit 0
 					;;
 				*)
 					cat "$_ark_cache.json" && exit 0

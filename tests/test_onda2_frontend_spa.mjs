@@ -1881,5 +1881,53 @@ await test('Etapa 1: network.js separates ARK Custom Kernel UI (badge, native SF
 	assert.ok(saveCall && saveCall.includes('ark_kernel_accel=off'), 'sqm-save-v2 must send ark_kernel_accel=off');
 });
 
+await test('ARK Kernel hero chip, per-core CPU tiles and System Info modal render custom kernel badge', async () => {
+	const sb = makeModuleSandbox(['src/core/formatters.js', 'src/core/helpers.js', 'src/modules/system.js'], {
+		isSatelliteOrAp: () => false
+	});
+	const makeView = (hwInfo) => Object.assign(
+		Object.create(sb.ctx.systemMethods),
+		{
+			board: { model: 'Acer Predator W6x', kernel: '6.12.112', release: { description: 'OpenWrt 25.12.6' } },
+			capabilities: { profile: 'full', actual_profile: 'full', features: {}, update: { current: '2.2.41' }, hardware: {} },
+			feature: () => ({}),
+			currentData: {
+				hardwareInfo: hwInfo,
+				system: { uptime: 3600, load: [16384, 16384, 16384], memory: { total: 1024 * 1024 * 1024, free: 512 * 1024 * 1024 } },
+				perfStatus: {}
+			}
+		}
+	);
+	const customHw = {
+		model: 'Acer Predator W6x', board: 'acer,predator-w6x-stock', target: 'mediatek/filogic',
+		release: 'OpenWrt 25.12.6', kernel: '6.12.112',
+		cpu: { cores: 4, arch: 'aarch64', arch_desc: 'ARM64', model: 'MT7986AV', freq_mhz: 2000, freq_str: '2.0 GHz', usage_pct: 28, per_core: [31, 22, 6, 44] },
+		memory: { total_kb: 1048576, free_kb: 524288, avail_kb: 786432, cached_kb: 131072, buffers_kb: 32768, total_mb: 1024, avail_mb: 768 },
+		storage: { flash_type: 'NAND Flash (UBI)', overlay_total_kb: 55000, overlay_avail_kb: 52000, overlay_avail_mb: 51, tmp_total_kb: 512000, tmp_avail_kb: 500000, tmp_avail_mb: 488 },
+		thermal_sensors: [],
+		firewall: { engine: 'fw4', desc: 'Moderno (nftables puro)' },
+		ark_kernel: { custom: true, accel: 'auto', profile: 'ark-25.12', cake_mq_safe: true, sfo_post_ifb: true, pppoe_rcu: true, mtk_wan_tx_mq: true, mtk_wan_tx_queues: 4, direct_xmit: true }
+	};
+	const view = makeView(customHw);
+	view.showHardwareModal();
+	const hwModal = sb.modals.at(-1).root;
+	assert.ok(hwModal.textContent.includes('ARK KERNEL'), 'System modal displays ARK KERNEL badge');
+	assert.ok(hwModal.textContent.includes('Acelerações do Kernel ARK'), 'System modal displays ARK Kernel Accelerations row');
+	assert.ok(hwModal.textContent.includes('cake_mq (701-03)') && hwModal.textContent.includes('IFB Direct-Xmit') && hwModal.textContent.includes('4× WAN TX MQ'), 'System modal lists active kernel modules');
+	assert.ok(hwModal.textContent.includes('CPU0: 31%') && hwModal.textContent.includes('CPU3: 44%'), 'System modal lists per-core CPU percentages');
+
+	// Verify paused Stock A/B state renders STOCK A/B badge
+	const pausedView = makeView(Object.assign({}, customHw, { ark_kernel: Object.assign({}, customHw.ark_kernel, { accel: 'off' }) }));
+	pausedView.showHardwareModal();
+	const pausedModal = sb.modals.at(-1).root;
+	assert.ok(pausedModal.textContent.includes('STOCK A/B') && pausedModal.textContent.includes('Modo Compatibilidade Stock A/B'), 'Paused ARK kernel shows STOCK A/B badge in System modal');
+
+	// Verify Stock OpenWrt hides ARK Kernel rows
+	const stockView = makeView(Object.assign({}, customHw, { ark_kernel: { custom: false, accel: 'auto' } }));
+	stockView.showHardwareModal();
+	const stockModal = sb.modals.at(-1).root;
+	assert.ok(!stockModal.textContent.includes('ARK KERNEL') && !stockModal.textContent.includes('Acelerações do Kernel ARK'), 'Stock OpenWrt hides ARK kernel badge and row');
+});
+
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

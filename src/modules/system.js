@@ -3001,12 +3001,13 @@ const systemMethods = {
 			]);
 		};
 
-		const infoItem = function(label, value, badge) {
-			return E('div', { style: 'background:rgba(127,127,127,0.06);padding:8px 12px;border-radius:6px;' }, [
+		const infoItem = function(label, value, badge, badgeTone, wide) {
+			const bStyle = badgeTone === 'green' ? 'background:rgba(16,185,129,0.20);color:#34d399;' : (badgeTone === 'amber' ? 'background:rgba(245,158,11,0.20);color:#fbbf24;' : 'background:rgba(59,130,246,0.18);color:#60a5fa;');
+			return E('div', { style: 'background:rgba(127,127,127,0.06);padding:8px 12px;border-radius:6px;min-width:0;' + (wide ? 'grid-column:1/-1;' : '') }, [
 				E('span', { class: 'ex-label', style: 'display:block;margin-bottom:2px;' }, [label]),
-				E('div', { style: 'display:flex;align-items:center;gap:6px;' }, [
-					E('strong', { style: 'font-size:0.95rem;color:#fff;' }, [value || '—']),
-					badge ? E('span', { style: 'font-size:0.68rem;padding:2px 6px;border-radius:4px;font-weight:700;background:rgba(59,130,246,0.18);color:#60a5fa;' }, [badge]) : ''
+				E('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;gap:6px;' }, [
+					E('strong', { style: 'font-size:0.95rem;color:#fff;word-break:break-word;' }, [value || '—']),
+					badge ? E('span', { style: 'font-size:0.68rem;padding:2px 6px;border-radius:4px;font-weight:700;' + bStyle }, [badge]) : ''
 				])
 			]);
 		};
@@ -3014,15 +3015,22 @@ const systemMethods = {
 		const profileName = (this.capabilities.actual_profile || this.capabilities.profile || 'full').toUpperCase();
 		const fwEngine = (hwInfo.firewall && hwInfo.firewall.engine) || 'fw4';
 		const fwDesc = (hwInfo.firewall && hwInfo.firewall.desc) ? _t(hwInfo.firewall.desc) : (fwEngine === 'fw4' ? _t('Moderno (nftables puro)') : _t('Legado (iptables)'));
+		const akInfo = hwInfo.ark_kernel || {}, isAkCustom = !!akInfo.custom, isAkPaused = isAkCustom && String(akInfo.accel || '') === 'off';
+		const akFeatureList = [
+			akInfo.cake_mq_safe ? 'cake_mq (701-03)' : '', akInfo.sfo_post_ifb ? _t('SFO pós-IFB') : '', akInfo.direct_xmit ? 'IFB Direct-Xmit' : '',
+			akInfo.dsa_gro ? 'DSA GRO' : '', akInfo.pppoe_rcu ? 'PPPoE RCU' : '', akInfo.mtk_wan_tx_mq ? ((Number(akInfo.mtk_wan_tx_queues) > 0 ? (akInfo.mtk_wan_tx_queues + '× ') : '') + 'WAN TX MQ') : ''
+		].filter(Boolean);
 		const sysRows = [
 			infoItem(_t('Modelo do Equipamento'), hwInfo.model || this.board.model || 'ARK Router'),
 			infoItem(_t('Perfil ARK Router'), profileName === 'AP' ? _t('Modo Ponto de Acesso (AP)') : (profileName === 'FULL' ? _t('FULL (Alto Desempenho)') : _t('LITE (Compacto)')), _t('ATIVO')),
 			infoItem(_t('Motor de Firewall'), fwDesc, fwEngine.toUpperCase()),
 			infoItem(_t('Placa / Target'), (hwInfo.board || this.board.board_name || '') + ' (' + (hwInfo.target || '') + ')'),
 			infoItem(_t('Sistema Operacional'), hwInfo.release || 'OpenWrt'),
-			infoItem(_t('Versão do Kernel'), hwInfo.kernel || this.board.kernel || 'Linux')
+			infoItem(_t('Versão do Kernel'), hwInfo.kernel || this.board.kernel || 'Linux', isAkCustom ? (isAkPaused ? _t('STOCK A/B') : 'ARK KERNEL') : null, isAkCustom ? (isAkPaused ? 'amber' : 'green') : null)
 		];
+		if (isAkCustom) sysRows.push(infoItem(_t('Acelerações do Kernel ARK'), isAkPaused ? _t('Pausadas (Modo Compatibilidade Stock A/B)') : (akFeatureList.length ? akFeatureList.join(' • ') : _t('Kernel customizado ARK ativo')), isAkPaused ? _t('PAUSADO') : _t('ATIVO'), isAkPaused ? 'amber' : 'green', true));
 
+		const perCoreArr = Array.isArray(cpu.per_core) ? cpu.per_core : [];
 		const cpuRows = [
 			infoItem(_t('Processador'), cpu.model || 'ARM Cortex / MIPS'),
 			infoItem(_t('Frequência de Clock'), cpu.freq_str ? _t(cpu.freq_str) : _t('Padrão'), (cpu.freq_mhz > 0 && cpu.freq_str !== (cpu.freq_mhz + ' MHz') ? (cpu.freq_mhz + ' MHz') : null)),
@@ -3031,6 +3039,7 @@ const systemMethods = {
 			infoItem(_t('Uso Instantâneo'), (cpu.usage_pct != null ? cpu.usage_pct : 0) + '%'),
 			infoItem(_t('Carga Média (Load)'), (this.currentData && this.currentData.system && this.currentData.system.load && this.currentData.system.load.length >= 3) ? ((this.currentData.system.load[0]/65535).toFixed(2) + ' • ' + (this.currentData.system.load[1]/65535).toFixed(2) + ' • ' + (this.currentData.system.load[2]/65535).toFixed(2)) : '—')
 		];
+		if (perCoreArr.length > 1) cpuRows.push(infoItem(_t('Uso por Núcleo'), perCoreArr.map(function(v, idx) { return 'CPU' + idx + ': ' + (Number(v) || 0) + '%'; }).join(' • '), null, null, true));
 
 		const memRows = [
 			infoItem(_t('RAM Total'), (mem.total_mb || 0) + ' MB (' + formatBytes((mem.total_kb || 0) * 1024) + ')'),

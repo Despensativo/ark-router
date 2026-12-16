@@ -1015,6 +1015,44 @@ const lifecycleMethods = {
 		text('ex-cpu',cpuFreqStr?(_t(cpuFreqStr)+' ('+cpuCores+'c)'):_t('%s Núcleos').replace('%s',String(cpuCores)));
 		text('ex-cpu-detail',_t('%s% em uso • %s').replace('%s',String(cpuUsage)).replace('%s',cpuInfo.arch_desc?_t(cpuInfo.arch_desc):'CPU'));
 		const cb=document.getElementById('ex-cpu-bar');if(cb)cb.style.width=Math.min(100,Math.max(2,cpuUsage))+'%';
+		const coresWrap=document.getElementById('ex-cpu-cores');
+		if(coresWrap){
+			const perCore=Array.isArray(cpuInfo.per_core)?cpuInfo.per_core:[];
+			if(perCore.length>1){
+				coresWrap.style.display='flex';
+				coresWrap.replaceChildren.apply(coresWrap,perCore.map(function(val,idx){
+					const n=Math.max(0,Math.min(100,Number(val)||0));
+					const clr=n>=85?'#ef4444':(n>=65?'#f59e0b':'#10b981');
+					return E('span',{class:'ex-cpu-core-chip',style:'--core-color:'+clr+';'},[E('i',{}),'C'+idx+' '+n+'%']);
+				}));
+			}else{
+				coresWrap.style.display='none';
+			}
+		}
+		const akTop=document.getElementById('ex-ark-kernel-top');
+		if(akTop){
+			const ak=hwInfo.ark_kernel||{};
+			if(ak.custom){
+				const isPaused=String(ak.accel||'')==='off';
+				akTop.style.display='inline-flex';
+				akTop.className='ex-hero-speedify '+(isPaused?'standby':'online')+' ex-hero-kernel-chip';
+				const kVerRaw=String(hwInfo.kernel||(this.board&&this.board.kernel)||'').split('-')[0].trim();
+				text('ex-ark-kernel-top-state',isPaused?_t('STOCK A/B'):(kVerRaw?('CUSTOM '+kVerRaw):'CUSTOM'));
+				if(isPaused){
+					text('ex-ark-kernel-top-caps',_t('Acelerações pausadas'));
+				}else{
+					const caps=[];
+					if(ak.cake_mq_safe)caps.push('cake_mq');
+					if(ak.sfo_post_ifb)caps.push(_t('SFO pós-IFB'));
+					if(ak.direct_xmit)caps.push('Direct-Xmit');
+					if(ak.mtk_wan_tx_mq)caps.push((Number(ak.mtk_wan_tx_queues)>0?String(ak.mtk_wan_tx_queues)+'× ':'')+'WAN TX');
+					if(ak.pppoe_rcu&&caps.length<3)caps.push('PPPoE RCU');
+					text('ex-ark-kernel-top-caps',caps.length?caps.join(' • '):_t('Kernel otimizado'));
+				}
+			}else{
+				akTop.style.display='none';
+			}
+		}
 		text('ex-uptime',formatUptime(data.system.uptime));
 		const tempCrit = (thermalSensors.length && Number(thermalSensors[0].crit_c)) ? Number(thermalSensors[0].crit_c) : 90;
 		const tempWarn = (thermalSensors.length && Number(thermalSensors[0].warn_c)) ? Number(thermalSensors[0].warn_c) : 75;

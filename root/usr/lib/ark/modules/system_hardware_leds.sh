@@ -1565,9 +1565,53 @@ EOF
 		"$(json_escape "$irq_action")" "$ct_max" "$rmem" "$dns_cache" "$services_json"
 }
 
+ark_hw_sample_cpu_stats() {
+	local rp="${ARK_ROOT:-}" proc_stat="/proc/stat" stat_file curr_lines out_line
+	[ -n "$rp" ] && [ -r "${rp}/proc/stat" ] && proc_stat="${rp}/proc/stat"
+	stat_file="${rp}/tmp/ark-cpu-usage.prev"
+	ARK_CPU_USAGE_PCT=0
+	ARK_CPU_PER_CORE_JSON="[]"
+	[ -r "$proc_stat" ] || return 0
+
+	curr_lines="$(awk '/^cpu[0-9]*[[:space:]]/ {print $1, $2+$3+$4+$5+$6+$7+$8, $5}' "$proc_stat" 2>/dev/null || true)"
+	[ -n "$curr_lines" ] || return 0
+
+	if [ -f "$stat_file" ]; then
+		out_line="$(printf '%s\n' "$curr_lines" | awk '
+			NR==FNR {
+				if (NF == 2 && $1 ~ /^[0-9]+$/) { pt["cpu"]=$1; pi["cpu"]=$2 }
+				else if (NF >= 3) { pt[$1]=$2; pi[$1]=$3 }
+				next
+			}
+			{
+				k=$1; ct=$2+0; ci=$3+0; pct=0
+				if (k in pt) {
+					dt=ct-pt[k]; di=ci-pi[k]
+					if (dt > 0) {
+						du=dt-di; if (du < 0) du=0
+						pct=int((du * 100) / dt)
+						if (pct > 100) pct=100
+					}
+				}
+				if (k == "cpu") { tot=pct }
+				else { cores=(cores == "" ? pct : cores "," pct) }
+			}
+			END { printf "%d [%s]\n", tot+0, cores }
+		' "$stat_file" - 2>/dev/null || echo '0 []')"
+		ARK_CPU_USAGE_PCT="${out_line%% *}"
+		ARK_CPU_PER_CORE_JSON="${out_line#* }"
+		case "$ARK_CPU_USAGE_PCT" in ''|*[!0-9]*) ARK_CPU_USAGE_PCT=0 ;; esac
+		case "$ARK_CPU_PER_CORE_JSON" in \[*\]) ;; *) ARK_CPU_PER_CORE_JSON="[]" ;; esac
+	else
+		ARK_CPU_PER_CORE_JSON="$(printf '%s\n' "$curr_lines" | awk '$1 ~ /^cpu[0-9]+$/ {c=(c=="" ? "0" : c ",0")} END {printf "[%s]\n", c}')"
+	fi
+	printf '%s\n' "$curr_lines" > "$stat_file" 2>/dev/null || true
+}
+
 get_system_hardware_info_raw() {
 	local model board target release kernel cpu_cores cpu_model cpu_arch cpu_freq_mhz f_khz armpll_hz proc_mhz
-	local compat cpu_freq_str cpu_usage_pct stat_file curr_stat curr_total curr_idle prev_stat prev_total prev_idle diff_total diff_idle
+	local compat cpu_freq_str cpu_usage_pct cpu_per_core_json
+	local ak_custom ak_accel ak_profile ak_cake_mq ak_sfo_ifb ak_pppoe_rcu ak_wan_tx_mq ak_wan_tx_q ak_dxmit ak_dx_val rp_k
 	local diff_used mem_total_kb mem_free_kb mem_avail_kb mem_cached_kb mem_buffers_kb flash_type root_dev overlay_total_kb overlay_avail_kb tmp_total_kb tmp_avail_kb
 	local wifi_be wifi_ax wifi_ac wifi_n wifi_320 wifi_160 wifi_6g iw_cache hw_offload_bool wed_bool multicore_bool default_warn_c
 	local default_crit_c default_max_c first_t has_cpu_thermal z ztype ztemp label zwarn_c zcrit_c zmax_c ttype_file
@@ -1653,23 +1697,10 @@ get_system_hardware_info_raw() {
 		cpu_freq_str="Padrão"
 	fi
 
-	# Real-time CPU Usage % via /proc/stat
-	cpu_usage_pct=0
-	stat_file="/tmp/ark-cpu-usage.prev"
-	curr_stat="$(awk '/^cpu / {print $2+$3+$4+$5+$6+$7+$8, $5}' /proc/stat 2>/dev/null || echo '0 0')"
-	curr_total="${curr_stat%% *}"; curr_idle="${curr_stat#* }"
-	if [ -f "$stat_file" ]; then
-		prev_stat="$(cat "$stat_file" 2>/dev/null || echo '0 0')"
-		prev_total="${prev_stat%% *}"; prev_idle="${prev_stat#* }"
-		diff_total=$((curr_total - prev_total))
-		diff_idle=$((curr_idle - prev_idle))
-		if [ "$diff_total" -gt 0 ]; then
-			diff_used=$((diff_total - diff_idle))
-			[ "$diff_used" -lt 0 ] && diff_used=0
-			cpu_usage_pct=$(( (diff_used * 100) / diff_total ))
-		fi
-	fi
-	echo "$curr_stat" > "$stat_file"
+	# Real-time CPU Usage % (aggregate + per-core) via single /proc/stat pass
+	ark_hw_sample_cpu_stats
+	cpu_usage_pct="${ARK_CPU_USAGE_PCT:-0}"
+	cpu_per_core_json="${ARK_CPU_PER_CORE_JSON:-[]}"
 
 	# RAM
 	mem_total_kb="$(awk '/MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
@@ -1783,9 +1814,42 @@ get_system_hardware_info_raw() {
 		"$(json_escape "$silicon_ram_tier")" "$(json_escape "$silicon_ram_tier_desc")" \
 		"$(json_escape "$silicon_tuning_profile")"
 
-	printf '"cpu":{"cores":%s,"arch":"%s","arch_desc":"%s","model":"%s","freq_mhz":%s,"freq_str":"%s","usage_pct":%s},' \
+	# ARK Custom Kernel live capability detection (reuses qos-resources.sh, fail-closed)
+	ak_custom=false; ak_accel="auto"; ak_profile="stock"; ak_rev=""
+	ak_cake_mq=false; ak_sfo_ifb=false; ak_pppoe_rcu=false; ak_wan_tx_mq=false; ak_wan_tx_q=0; ak_dxmit=false; ak_dsa_gro=false
+	rp_k="${ARK_ROOT:-}"
+	if [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/qos-resources.sh" ] && ! command -v ark_kernel_caps_load >/dev/null 2>&1; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/qos-resources.sh" 2>/dev/null || true
+	fi
+	if command -v ark_kernel_caps_load >/dev/null 2>&1; then
+		ark_kernel_caps_load
+		[ "${ARK_KCAP_RAW_CUSTOM:-0}" = "1" ] && ak_custom=true
+		ak_accel="${ARK_KCAP_ACCEL_MODE:-auto}"
+		ak_profile="${ARK_KCAP_PROFILE:-stock}"
+		ak_rev="${ARK_KCAP_REV:-}"
+		[ "${ARK_KCAP_CAKE_MQ_SAFE:-0}" = "1" ] && ak_cake_mq=true
+		[ "${ARK_KCAP_SFO_POST_IFB:-0}" = "1" ] && ak_sfo_ifb=true
+		[ "${ARK_KCAP_PPPOE_RCU:-0}" = "1" ] && ak_pppoe_rcu=true
+		[ "${ARK_KCAP_MTK_WAN_TX_MQ:-0}" = "1" ] && ak_wan_tx_mq=true
+		ak_wan_tx_q="${ARK_KCAP_MTK_WAN_TX_QUEUES:-0}"
+		case "$ak_wan_tx_q" in ''|*[!0-9]*) ak_wan_tx_q=0 ;; esac
+	fi
+	if [ -r "${rp_k}/sys/module/ifb/parameters/direct_xmit" ]; then
+		ak_dx_val="$(cat "${rp_k}/sys/module/ifb/parameters/direct_xmit" 2>/dev/null | tr -d ' \t\r\n' || true)"
+		case "$ak_dx_val" in 1|Y|y) ak_dxmit=true ;; esac
+	fi
+	if [ -r "${rp_k}/sys/module/mtk_eth/parameters/dsa_gro" ]; then
+		ak_dg_val="$(cat "${rp_k}/sys/module/mtk_eth/parameters/dsa_gro" 2>/dev/null | tr -d ' \t\r\n' || true)"
+		case "$ak_dg_val" in 1|Y|y) ak_dsa_gro=true ;; esac
+	fi
+
+	printf '"cpu":{"cores":%s,"arch":"%s","arch_desc":"%s","model":"%s","freq_mhz":%s,"freq_str":"%s","usage_pct":%s,"per_core":%s},' \
 		"$cpu_cores" "$(json_escape "$cpu_arch")" "$(json_escape "$cpu_arch_desc")" \
-		"$(json_escape "$cpu_model")" "$cpu_freq_mhz" "$(json_escape "$cpu_freq_str")" "$cpu_usage_pct"
+		"$(json_escape "$cpu_model")" "$cpu_freq_mhz" "$(json_escape "$cpu_freq_str")" "$cpu_usage_pct" "$cpu_per_core_json"
+
+	printf '"ark_kernel":{"custom":%s,"rev":"%s","accel":"%s","profile":"%s","cake_mq_safe":%s,"sfo_post_ifb":%s,"pppoe_rcu":%s,"mtk_wan_tx_mq":%s,"mtk_wan_tx_queues":%s,"direct_xmit":%s,"dsa_gro":%s},' \
+		"$ak_custom" "$(json_escape "$ak_rev")" "$(json_escape "$ak_accel")" "$(json_escape "$ak_profile")" \
+		"$ak_cake_mq" "$ak_sfo_ifb" "$ak_pppoe_rcu" "$ak_wan_tx_mq" "$ak_wan_tx_q" "$ak_dxmit" "$ak_dsa_gro"
 
 	printf '"memory":{"total_kb":%s,"free_kb":%s,"avail_kb":%s,"cached_kb":%s,"buffers_kb":%s,"total_mb":%s,"avail_mb":%s},' \
 		"$mem_total_kb" "$mem_free_kb" "$mem_avail_kb" "$mem_cached_kb" "$mem_buffers_kb" \
@@ -2002,23 +2066,9 @@ get_system_hardware_info() {
 		cache_time="$(head -n 1 "$hw_ts" 2>/dev/null || echo 0)"
 		case "$cache_time" in ''|*[!0-9]*) cache_time=0 ;; esac
 		if [ "$now" -gt 0 ] && [ "$cache_time" -gt 0 ] && [ "$now" -ge "$cache_time" ] && [ $((now - cache_time)) -lt 30 ]; then
-			local stat_file="${ARK_ROOT}/tmp/ark-cpu-usage.prev"
-			local curr_stat curr_total curr_idle prev_stat prev_total prev_idle diff_total diff_idle diff_used cpu_pct=0
-			curr_stat="$(awk '/^cpu / {print $2+$3+$4+$5+$6+$7+$8, $5}' /proc/stat 2>/dev/null || echo '0 0')"
-			curr_total="${curr_stat%% *}"; curr_idle="${curr_stat#* }"
-			if [ -f "$stat_file" ]; then
-				prev_stat="$(cat "$stat_file" 2>/dev/null || echo '0 0')"
-				prev_total="${prev_stat%% *}"; prev_idle="${prev_stat#* }"
-				diff_total=$((curr_total - prev_total))
-				diff_idle=$((curr_idle - prev_idle))
-				if [ "$diff_total" -gt 0 ]; then
-					diff_used=$((diff_total - diff_idle))
-					[ "$diff_used" -lt 0 ] && diff_used=0
-					cpu_pct=$(( (diff_used * 100) / diff_total ))
-				fi
-			fi
-			echo "$curr_stat" > "$stat_file"
-			sed -e "s/\"usage_pct\":[0-9]*/\"usage_pct\":$cpu_pct/" "$hw_cache"
+			ark_hw_sample_cpu_stats
+			sed -e "s/\"usage_pct\":[0-9]*/\"usage_pct\":${ARK_CPU_USAGE_PCT:-0}/" \
+				-e "s/\"per_core\":\[[^]]*\]/\"per_core\":${ARK_CPU_PER_CORE_JSON:-[]}/" "$hw_cache"
 			return 0
 		fi
 	fi

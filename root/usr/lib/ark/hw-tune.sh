@@ -1108,7 +1108,8 @@ ark_hw_tune_irq_affinity() {
 	# Pin threaded NAPI & mt76-tx kthreads on live systems (or when ARK_HW_TEST_TASKSET=1)
 	if [ -z "$root_prefix" ] || [ "${ARK_HW_TEST_TASKSET:-0}" = "1" ]; then
 		if [ -z "$root_prefix" ] && [ "$scope" != "wifi" ]; then
-			[ -w /sys/module/mtk_eth/parameters/rx_dim_max_us ] && echo 40 > /sys/module/mtk_eth/parameters/rx_dim_max_us 2>/dev/null || true
+			[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/qos-resources.sh" ] && ! command -v ark_kernel_mtk_sysfs_sync >/dev/null 2>&1 && . "${ARK_LIB_DIR:-/usr/lib/ark}/qos-resources.sh" 2>/dev/null || true
+			command -v ark_kernel_mtk_sysfs_sync >/dev/null 2>&1 && ark_kernel_mtk_sysfs_sync
 		fi
 		if command -v taskset >/dev/null 2>&1; then
 			local napi_eth_idx=0 npid nname
