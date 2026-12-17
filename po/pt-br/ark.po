@@ -22083,3 +22083,15 @@ msgstr "Iniciando download seguro e validação anti-brick…"
 
 msgid "Progresso da Operação de Kernel"
 msgstr "Progresso da Operação de Kernel"
+
+msgid "SQM ativo (0 fluxos PPE BND): MediaTek WED não acelera pacotes e força bate-volta WO RRO no upload Wi-Fi — recomenda-se desativar."
+msgstr "SQM ativo (0 fluxos PPE BND): MediaTek WED não acelera pacotes e força bate-volta WO RRO no upload Wi-Fi — recomenda-se desativar."
+
+msgid "Risco WED WO RRO sem PPE BND (ex.: MT7981 em modo AP): pode limitar o upload Wi-Fi e gerar picos — recomenda-se desativar o WED e manter apenas o bridger."
+msgstr "Risco WED WO RRO sem PPE BND (ex.: MT7981 em modo AP): pode limitar o upload Wi-Fi e gerar picos — recomenda-se desativar o WED e manter apenas o bridger."
+
+msgid "Sobreposição 5 GHz"
+msgstr "Sobreposição 5 GHz"
+
+msgid "AP vizinho ouvido acima de -62 dBm: considere reduzir a potência TX 5 GHz do nó mais forte para melhorar o roaming Apple/Android."
+msgstr "AP vizinho ouvido acima de -62 dBm: considere reduzir a potência TX 5 GHz do nó mais forte para melhorar o roaming Apple/Android."

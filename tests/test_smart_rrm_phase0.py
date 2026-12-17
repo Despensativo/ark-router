@@ -608,9 +608,9 @@ class TestSmartRrmPhase0(unittest.TestCase):
             '"$(ark_roaming_expected_beacon_report)"\n'
         )
         self.assertEqual(r_prof.returncode, 0, r_prof.stderr)
-        self.assertIn("conservative:0:0:10:120000:60000:0:0", r_prof.stdout)
-        self.assertIn("residential:0:0:10:120000:60000:120000:1", r_prof.stdout)
-        self.assertIn("dense:0:0:8:90000:45000:90000:1", r_prof.stdout)
+        self.assertIn("conservative:0:0:10:300000:60000:0:0", r_prof.stdout)
+        self.assertIn("residential:0:0:10:300000:60000:120000:1", r_prof.stdout)
+        self.assertIn("dense:0:0:8:180000:45000:90000:1", r_prof.stdout)
         self.assertIn("11r=0|0|1|1|0|rekey=0|86400|86400|br=0", r_prof.stdout)
 
         # !ark_hostapd_has_wnm (wpad-basic-mbedtls) omits bss_transition and keeps roam_scan/trigger=0/0

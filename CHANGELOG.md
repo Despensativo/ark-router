@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.2.46
+
+- **Atualização Incremental v2.2.46 (17/12/2026)**:
+  - **Roaming Wi-Fi Inteligente Multi-AP (`ark-rrmd-11k.uc`, `ark-rrmd-btm.uc`, `ark-rrmd.uc`, `ark-roam-rebind.uc`, `roaming.sh`, `rrm.sh`, `rrm.js`)**:
+    - **Fix P0 Apple RCPI 802.11k (`ark-rrmd-11k.uc`)**: decodifica corretamente relatórios 802.11k de clientes iOS/macOS com `rsni == 0` (RSSI assinado 8-bit em `rcpi` 128..254) sem interferir em iOS padrão IEEE (`rsni == 255`), e ativa automaticamente coleta passiva `mode=2` (Beacon Table) em redes Multi-AP (`mx(len(ps), len(keys(ri)))` — cobrindo Master e APs satélites, mantendo `0 B` RAM quando explicitamente `beacon_11k_enabled='0'` ou roteador solo).
+    - **Sticky Soft BTM *Flow/VoIP-Aware* (`ark-rrmd-btm.uc`, lazy-loaded `0755`)**: motor Soft BTM extraído para módulo lazy-loaded (`0 B` RAM em roteador solo ou perfil conservador, mantendo `ark-rrmd.uc` em `28,1 KB < 29,5 KB`), fundindo cache 802.11k (`<= 120s`), veto automático em fluxos ativos/VoIP/jogos, `disassociation_imminent=false` (zero kick) e backoff exponencial (`120s → 300s → 900s → 1800s → 3600s`).
+    - **Ordem léxica `ucode` (`[AL-ARK-041]`)**: corrigido forward-reference em `let` encadeado de `ark-rrmd.uc` (`bof`/`ub`/`ubc`/`ubc_`/`abtm`/`bnr` declarados antes de `btx`/`r11k`), blindado por teste de regressão em `test_ark_rrmd_solver_and_tpc.py`.
+    - **Alinhamento `ark-roam-rebind.uc`, `roaming.sh`, `rrm.sh` e UI RRM**: espera do BTM firme alinhada ao timer 802.11v (`10s` / stale `24s`) com fusão 802.11k; `usteer` calibrado para `band_steering_min_snr=-58` e `steer_reject_timeout=300000` (`180000` denso); `ark-rrmd` permanece ativo em `channel_mode=manual` quando o perfil de roaming não é conservador; novo Advisor visual **`Sobreposição 5 GHz`** (`rrm.js`) quando RSSI inter-AP excede `-62 dBm`.
+  - **Proteção Unificada MediaTek `WED v2 WO RRO` (`hw-tune.sh`, `doctor.sh`, `wifi.sh`, `system_hardware_leds.sh`, `render.js`)**:
+    - Detecção unificada de bounce `WED WO RRO` (`R2Q > 0 && Q2B == 0 && PPE BND == 0`) e risco em APs `MT7981B` (`ark_hw_is_mt7981_soc()`, `ark_hw_wed_set_disabled()`, `ark_hw_doctor_audit_wed()`), deduplicação limpa de `wed_enable` em `/etc/modules.conf`, exposição JSON (`wed_wo_rro_bounce`, `wed_wo_rro_risk`), alerta visual no dashboard e tradução completa PT-BR/EN/ES (`7.356` chaves PO).
+    - Validado ao vivo em hardware real: `Acer Predator Connect W6x` (`701,9 / 656,3 Mbps` cabo e `698,8 / 647,4 Mbps` Wi-Fi, **`A+ +0/+0 ms`**) e `Cudy WR3000 v1` AP (`669,0 / 597,5 Mbps` `HE160` ch 104, **`A+ +0/+0 ms`**, **49×** sobre `12,1 Mbps` com `wed_enable=Y`) com roaming ida e volta `802.11r` (`auth_alg=ft`) e `24/24` dispositivos online.
+
 ## 2.2.45
 
 - **Atualização Incremental v2.2.45 (17/12/2026)**:

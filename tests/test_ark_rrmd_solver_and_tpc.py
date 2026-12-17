@@ -258,6 +258,12 @@ const ctx = {
     if (name === "fs") return fsMod;
     return null;
   },
+  loadfile(p, lopts) {
+    const resolved = fs.existsSync(p) ? p : path.join(path.dirname(scriptPath), path.basename(p));
+    const raw = fs.readFileSync(resolved, "utf8");
+    const compiled = `(function(){\n${transpileUcode(raw)}\n})`;
+    return vm.runInContext(compiled, vmCtx, { filename: resolved });
+  },
   getenv(k) { return Object.prototype.hasOwnProperty.call(process.env, k) ? process.env[k] : null; },
   int(x) {
     if (typeof x === "boolean") return x ? 1 : 0;
@@ -316,9 +322,10 @@ const ctx = {
   exit(code) { throw { __uc_exit: code ?? 0 }; }
 };
 
+const vmCtx = vm.createContext(ctx);
 let exitCode = 0;
 try {
-  vm.runInNewContext(jsSrc, ctx, { filename: scriptPath });
+  vm.runInContext(jsSrc, vmCtx, { filename: scriptPath });
 } catch (err) {
   if (err && Object.prototype.hasOwnProperty.call(err, "__uc_exit")) {
     exitCode = err.__uc_exit;
@@ -452,6 +459,11 @@ def test_artifact_size_perms_shellcheck_and_ucode_guardrails() -> None:
         assert bad_div not in src, f"Potential ucode int/int truncation found: {bad_div}"
     for js_only in (".push(", ".trim(", ".length", "Object.keys(", "JSON.parse(", "Math.log10("):
         assert js_only not in src, f"Forbidden JS-only idiom found in ucode script: {js_only}"
+    # Guard [AL-ARK-041]: ucode resolves top-level `let` chain sequentially (no forward hoisting into earlier closures)
+    for fn_name, dep_name in (("btx=", "ubc_="), ("btx=", "abtm="), ("btx=", "bnr="), ("btx=", "bof="), ("r11k=", "ubc=")):
+        assert src.index(dep_name) < src.index(fn_name), (
+            f"ucode lexical forward-ref bug: {fn_name} declared before {dep_name} in ark-rrmd.uc"
+        )
 
     # Verify init.d headers & shellcheck -s sh -S error
     init_src = INITD_PATH.read_text(encoding="utf-8")
@@ -1753,7 +1765,7 @@ def test_al_ark_032_musl_posix_ere_regex_audit_and_mbp_proc_net_dev() -> None:
 
     uc_dir = REPO_ROOT / "root" / "usr" / "lib" / "ark"
     uc_files = sorted(uc_dir.glob("*.uc"))
-    required_names = {"ark-rrmd.uc", "ark-rrmd-11k.uc", "ark-roam-rebind.uc"}
+    required_names = {"ark-rrmd.uc", "ark-rrmd-11k.uc", "ark-rrmd-btm.uc", "ark-roam-rebind.uc"}
     assert required_names.issubset({p.name for p in uc_files})
 
     scanned_count = 0

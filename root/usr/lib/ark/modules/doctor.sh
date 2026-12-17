@@ -1154,33 +1154,20 @@ ark_doctor_audit() {
 			add_check "Blindagem AP: Multi-WAN" "OK" "Multi-WAN inativo no Ponto de Acesso (AP) (ponte L2 direta)."
 		fi
 
-		# 8c2. Aceleração MediaTek WED em Modo AP exige bridger (OpenWrt 23.05+)
+		# 8c2. Aceleração MediaTek WED em Modo AP (proteção WO RRO + bridger)
 		[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
-		if command -v ark_hw_collect_offload_telemetry >/dev/null 2>&1; then
-			ark_hw_collect_offload_telemetry
-			if [ "${ARK_WED_SUPPORTED:-false}" = "true" ] && { [ "${ARK_WED_RUNTIME_ENABLED:-false}" = "true" ] || [ "${ARK_WED_CONFIGURED_ENABLED:-false}" = "true" ]; }; then
-				if [ "${ARK_BRIDGER_ACTIVE:-false}" = "true" ]; then
-					add_check "Blindagem AP: WED + Bridger" "OK" "MediaTek WED ativo com acelerador bridger operacional na bridge L2 (PPE + WED acelerando Wi-Fi sem sobrecarregar a CPU)."
-				elif [ "${ARK_BRIDGER_INSTALLED:-false}" = "true" ]; then
-					local _br_udis="$($uci_cmd get equipe_dashboard.bridger.user_disabled 2>/dev/null || echo 0)"
-					if [ "$_br_udis" = "1" ]; then
-						add_check "Blindagem AP: WED + Bridger" "WARN" "MediaTek WED ativo em modo AP, mas bridger foi desativado manualmente pelo usuario (preservado)."
-					elif [ "$auto_fix" = 1 ]; then
-						command -v ark_hw_bridger_ensure_uplink >/dev/null 2>&1 && ark_hw_bridger_ensure_uplink 2>/dev/null || true
-						command -v ark_clear_feature_user_disabled >/dev/null 2>&1 && ark_clear_feature_user_disabled bridger 2>/dev/null || true
-						if [ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/bridger ]; then
-							/etc/init.d/bridger enable >/dev/null 2>&1 || true
-							/etc/init.d/bridger restart >/dev/null 2>&1 || true
-						fi
-						fixes_applied=$((fixes_applied + 1))
-						add_check "Blindagem AP: WED + Bridger" "FIXED" "Servico bridger reativado no Ponto de Acesso para acompanhar o MediaTek WED na bridge L2."
-					else
-						add_check "Blindagem AP: WED + Bridger" "WARN" "MediaTek WED ativo em modo AP, mas o servico bridger esta parado. Ative o bridger na Central de Recursos para evitar queda ou travamento de upload."
-					fi
-				else
-					add_check "Blindagem AP: WED + Bridger" "WARN" "MediaTek WED ativo em modo AP sem o pacote bridger (~200 KB). Sem bridger, a bridge L2 nao descarrega para o PPE e pode engasgar o upload — instale bridger na Central de Recursos (OpenWrt 23.05+) ou desative o WED."
-				fi
-			fi
+		if command -v ark_hw_doctor_audit_wed >/dev/null 2>&1; then
+			ark_hw_doctor_audit_wed 1 "$auto_fix"
+			[ "${ARK_WED_DOCTOR_FIXED:-0}" = "1" ] && fixes_applied=$((fixes_applied + 1))
+			[ -n "${ARK_WED_DOCTOR_NAME:-}" ] && add_check "$ARK_WED_DOCTOR_NAME" "$ARK_WED_DOCTOR_STATUS" "$ARK_WED_DOCTOR_MSG"
+		fi
+	else
+		# 8c3. MediaTek WED em Roteador Principal (conflito SQM / bate-volta WO RRO sem PPE BND)
+		[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+		if command -v ark_hw_doctor_audit_wed >/dev/null 2>&1; then
+			ark_hw_doctor_audit_wed 0 "$auto_fix"
+			[ "${ARK_WED_DOCTOR_FIXED:-0}" = "1" ] && fixes_applied=$((fixes_applied + 1))
+			[ -n "${ARK_WED_DOCTOR_NAME:-}" ] && add_check "$ARK_WED_DOCTOR_NAME" "$ARK_WED_DOCTOR_STATUS" "$ARK_WED_DOCTOR_MSG"
 		fi
 	fi
 

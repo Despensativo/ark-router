@@ -388,7 +388,7 @@ ark_usteer_expected_param() {
 			case "$prof" in dense) printf '8\n' ;; *) printf '10\n' ;; esac ;;
 		roam_kick_delay) printf '15000\n' ;;
 		steer_reject_timeout)
-			case "$prof" in dense) printf '90000\n' ;; *) printf '120000\n' ;; esac ;;
+			case "$prof" in dense) printf '180000\n' ;; *) printf '300000\n' ;; esac ;;
 		roam_trigger_interval)
 			case "$prof" in dense) printf '45000\n' ;; *) printf '60000\n' ;; esac ;;
 		roam_scan_interval) printf '10000\n' ;;
@@ -400,7 +400,7 @@ ark_usteer_expected_param() {
 				dense) printf '90000\n' ;;
 				*) printf '120000\n' ;;
 			esac ;;
-		band_steering_min_snr) printf '%s\n' '-65' ;;
+		band_steering_min_snr) printf '%s\n' '-58' ;;
 		assoc_steering) printf '0\n' ;;
 		probe_steering) printf '0\n' ;;
 		min_connect_snr) printf '0\n' ;;

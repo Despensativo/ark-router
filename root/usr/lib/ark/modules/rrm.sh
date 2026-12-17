@@ -2501,7 +2501,7 @@ ark_rrm_rpc_config_set() {
 	[ -f "${root_p}/etc/config/equipe_dashboard" ] || touch "${root_p}/etc/config/equipe_dashboard" 2>/dev/null || true
 
 	_ark_rrm_uci set equipe_dashboard.rrm=rrm
-	if [ "$ch_mode" = "manual" ] && [ "$tpc_mode" != "auto_tpc" ]; then
+	if [ "$ch_mode" = "manual" ] && [ "$tpc_mode" = "manual" ] && [ "$roam_prof" = "conservative" ]; then
 		_ark_rrm_uci set equipe_dashboard.rrm.enabled='0'
 	else
 		_ark_rrm_uci set equipe_dashboard.rrm.enabled='1'

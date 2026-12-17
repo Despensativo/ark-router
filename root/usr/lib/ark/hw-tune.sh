@@ -1435,13 +1435,49 @@ ark_hw_tune_cpufreq() {
 # Real Kernel Offload Telemetry (PPE + WED runtime vs configured + conflicts)
 # -----------------------------------------------------------------------------
 
+# Returns 0 on MediaTek Filogic 820 (MT7981*) SoCs where WED v2.1 WO RRO in AP/0-BND
+# mode stalls Wi-Fi RX (upload) and should default to wed_enable=N + bridger eBPF JIT.
+ark_hw_is_mt7981_soc() {
+	local root_prefix="${ARK_ROOT:-}"
+	grep -qiE 'mt7981|filogic-820|wr3000' \
+		"${root_prefix}/tmp/sysinfo/board_name" \
+		"${root_prefix}/tmp/sysinfo/model" \
+		"${root_prefix}/proc/device-tree/compatible" 2>/dev/null
+}
+
+# Cleanly disables MediaTek WED (wed_enable=N) across /etc/modules.conf and /etc/modules.d/*
+# without touching bridger or other user configs, and invalidates hardware/feature caches.
+ark_hw_wed_set_disabled() {
+	local root_p="${ARK_ROOT:-}"
+	local mod_d="${root_p}/etc/modules.d"
+	local mod_conf="${root_p}/etc/modules.conf"
+	local mod
+	mkdir -p "$mod_d"
+	touch "$mod_conf"
+	for mod in mt7915e mt7996e mt7921e; do
+		if grep -qE "options[[:space:]]+${mod}[[:space:]].*wed_enable" "$mod_conf" 2>/dev/null; then
+			grep -vE "options[[:space:]]+${mod}[[:space:]].*wed_enable" "$mod_conf" > "${mod_conf}.tmp" 2>/dev/null || : > "${mod_conf}.tmp"
+			mv -f "${mod_conf}.tmp" "$mod_conf"
+		fi
+		if [ "$mod" = "mt7921e" ]; then
+			if [ -f "${mod_d}/$mod" ] && grep -q 'wed_enable=' "${mod_d}/$mod" 2>/dev/null; then
+				sed 's/ wed_enable=[YN01]//g' "${mod_d}/$mod" > "${mod_d}/${mod}.tmp" 2>/dev/null && mv -f "${mod_d}/${mod}.tmp" "${mod_d}/$mod" || true
+			fi
+		elif [ -e "${root_p}/sys/module/${mod}/parameters/wed_enable" ] || [ -f "${mod_d}/$mod" ]; then
+			echo "$mod wed_enable=N" > "${mod_d}/$mod"
+		fi
+	done
+	rm -f "${root_p}/tmp/ark-features.cache" "${root_p}/tmp/ark-router-features.json" "${root_p}/tmp/ark-hw-cache.json" "${root_p}/tmp/ark-hw-cache.ts"
+}
+
 # Sets:
 #   ARK_WED_SUPPORTED, ARK_WED_RUNTIME_ENABLED, ARK_WED_CONFIGURED_ENABLED,
 #   ARK_WED_REBOOT_REQUIRED, ARK_WED_DEBUG_PRESENT,
 #   ARK_PPE_PRESENT, ARK_PPE_BOUND_FLOWS, ARK_PPE_UNBOUND_FLOWS,
 #   ARK_HW_OFFLOAD_ENABLED, ARK_SW_OFFLOAD_ENABLED, ARK_SQM_ACTIVE,
 #   ARK_WED_CONFLICT_SQM, ARK_WED_MISSING_HW_OFFLOAD,
-#   ARK_BRIDGER_INSTALLED, ARK_BRIDGER_ACTIVE, ARK_WED_MISSING_BRIDGER
+#   ARK_BRIDGER_INSTALLED, ARK_BRIDGER_ACTIVE, ARK_WED_MISSING_BRIDGER,
+#   ARK_WED_WO_RRO_BOUNCE, ARK_WED_WO_RRO_RISK
 ark_hw_collect_offload_telemetry() {
 	local root_prefix="${ARK_ROOT:-}"
 	local mod ppe_dir bnd unb val cfg_hit=0 is_ap=0
@@ -1462,6 +1498,8 @@ ark_hw_collect_offload_telemetry() {
 	ARK_BRIDGER_INSTALLED=false
 	ARK_BRIDGER_ACTIVE=false
 	ARK_WED_MISSING_BRIDGER=false
+	ARK_WED_WO_RRO_BOUNCE=false
+	ARK_WED_WO_RRO_RISK=false
 
 	for mod in mt7915e mt7996e mt7921e; do
 		if [ -e "${root_prefix}/sys/module/${mod}/parameters/wed_enable" ]; then
@@ -1498,6 +1536,15 @@ ark_hw_collect_offload_telemetry() {
 
 	for ppe_dir in "${root_prefix}/sys/kernel/debug"/wed*; do
 		[ -r "$ppe_dir/txinfo" ] && ARK_WED_DEBUG_PRESENT=true
+		if [ -r "$ppe_dir/rxinfo" ]; then
+			if awk '
+				/^WED_RTQM_R2Q_MIB/ { if ($2 ~ /[1-9a-fA-F]/) r2q=1 }
+				/^WED_RTQM_Q2B_MIB/ { if ($2 ~ /[1-9a-fA-F]/) q2b=1 }
+				END { if (r2q && !q2b) exit 0; exit 1 }
+			' "$ppe_dir/rxinfo" 2>/dev/null; then
+				ARK_WED_WO_RRO_BOUNCE=true
+			fi
+		fi
 	done
 
 	for ppe_dir in "${root_prefix}/sys/kernel/debug"/ppe* "${root_prefix}/sys/kernel/debug/mtk_ppe"; do
@@ -1534,11 +1581,85 @@ ark_hw_collect_offload_telemetry() {
 
 	if [ "$ARK_WED_RUNTIME_ENABLED" = "true" ] || [ "$ARK_WED_CONFIGURED_ENABLED" = "true" ]; then
 		[ "$ARK_SQM_ACTIVE" = "true" ] && ARK_WED_CONFLICT_SQM=true
+		if [ "$ARK_PPE_BOUND_FLOWS" -gt 0 ] 2>/dev/null; then
+			ARK_WED_WO_RRO_BOUNCE=false
+		fi
+		if [ "$ARK_WED_WO_RRO_BOUNCE" = "true" ] || [ "$ARK_WED_CONFLICT_SQM" = "true" ]; then
+			ARK_WED_WO_RRO_RISK=true
+		fi
 		if [ "$is_ap" -eq 1 ]; then
 			# In L2 Bridge/AP mode, bridger (not fw4 L3 flow_offloading_hw) drives PPE+WED
 			[ "$ARK_BRIDGER_ACTIVE" != "true" ] && ARK_WED_MISSING_BRIDGER=true
+			# MT7981B (Filogic 820) AP with WED=Y triggers WO RRO RX stall (~12 Mbps upload)
+			ark_hw_is_mt7981_soc && ARK_WED_WO_RRO_RISK=true
 		else
 			[ "$ARK_HW_OFFLOAD_ENABLED" != "true" ] && ARK_WED_MISSING_HW_OFFLOAD=true
+		fi
+	else
+		ARK_WED_WO_RRO_BOUNCE=false
+	fi
+}
+
+# Evaluates MediaTek WED safety for Doctor (both AP L2 and Main Router modes).
+# Sets ARK_WED_DOCTOR_NAME, ARK_WED_DOCTOR_STATUS, ARK_WED_DOCTOR_MSG, ARK_WED_DOCTOR_FIXED.
+ark_hw_doctor_audit_wed() {
+	local is_ap="${1:-0}" auto_fix="${2:-0}" br_udis
+	ARK_WED_DOCTOR_NAME=""; ARK_WED_DOCTOR_STATUS=""; ARK_WED_DOCTOR_MSG=""; ARK_WED_DOCTOR_FIXED=0
+	ark_hw_collect_offload_telemetry
+	if [ "${ARK_WED_SUPPORTED:-false}" != "true" ]; then
+		return 0
+	fi
+	if [ "${ARK_WED_RUNTIME_ENABLED:-false}" != "true" ] && [ "${ARK_WED_CONFIGURED_ENABLED:-false}" != "true" ]; then
+		return 0
+	fi
+	if [ "$is_ap" = "1" ]; then
+		ARK_WED_DOCTOR_NAME="Blindagem AP: WED + Bridger"
+		if [ "${ARK_WED_WO_RRO_RISK:-false}" = "true" ]; then
+			if [ "$auto_fix" = "1" ]; then
+				ark_hw_wed_set_disabled
+				ARK_WED_DOCTOR_FIXED=1
+				ARK_WED_DOCTOR_STATUS="FIXED"
+				ARK_WED_DOCTOR_MSG="MediaTek WED desativado (wed_enable=N) para eliminar o gargalo WED WO RRO no upload Wi-Fi (bridger eBPF JIT mantido ativo). Reinicie para aplicar no driver."
+			else
+				ARK_WED_DOCTOR_STATUS="WARN"
+				ARK_WED_DOCTOR_MSG="MediaTek WED ativo com risco WED WO RRO em modo AP (sem PPE BND). Em Filogic 820 (MT7981) limita upload Wi-Fi (~12 Mbps) e gera picos — desative o WED (wed_enable=N) mantendo apenas bridger."
+			fi
+		elif [ "${ARK_BRIDGER_ACTIVE:-false}" = "true" ]; then
+			ARK_WED_DOCTOR_STATUS="OK"
+			ARK_WED_DOCTOR_MSG="MediaTek WED ativo com acelerador bridger operacional na bridge L2 (PPE + WED acelerando Wi-Fi sem sobrecarregar a CPU)."
+		elif [ "${ARK_BRIDGER_INSTALLED:-false}" = "true" ]; then
+			br_udis="$(_ark_hw_uci get equipe_dashboard.bridger.user_disabled || echo 0)"
+			if [ "$br_udis" = "1" ]; then
+				ARK_WED_DOCTOR_STATUS="WARN"
+				ARK_WED_DOCTOR_MSG="MediaTek WED ativo em modo AP, mas bridger foi desativado manualmente pelo usuario (preservado)."
+			elif [ "$auto_fix" = "1" ]; then
+				ark_hw_bridger_ensure_uplink 2>/dev/null || true
+				command -v ark_clear_feature_user_disabled >/dev/null 2>&1 && ark_clear_feature_user_disabled bridger 2>/dev/null || true
+				if [ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/bridger ]; then
+					/etc/init.d/bridger enable >/dev/null 2>&1 || true
+					/etc/init.d/bridger restart >/dev/null 2>&1 || true
+				fi
+				ARK_WED_DOCTOR_FIXED=1
+				ARK_WED_DOCTOR_STATUS="FIXED"
+				ARK_WED_DOCTOR_MSG="Servico bridger reativado no Ponto de Acesso para acompanhar o MediaTek WED na bridge L2."
+			else
+				ARK_WED_DOCTOR_STATUS="WARN"
+				ARK_WED_DOCTOR_MSG="MediaTek WED ativo em modo AP, mas o servico bridger esta parado. Ative o bridger na Central de Recursos para evitar queda ou travamento de upload."
+			fi
+		else
+			ARK_WED_DOCTOR_STATUS="WARN"
+			ARK_WED_DOCTOR_MSG="MediaTek WED ativo em modo AP sem o pacote bridger (~200 KB). Sem bridger, a bridge L2 nao descarrega para o PPE e pode engasgar o upload — instale bridger na Central de Recursos (OpenWrt 23.05+) ou desative o WED."
+		fi
+	elif [ "${ARK_WED_CONFLICT_SQM:-false}" = "true" ] || [ "${ARK_WED_WO_RRO_BOUNCE:-false}" = "true" ]; then
+		ARK_WED_DOCTOR_NAME="Aceleracao MediaTek WED + SQM"
+		if [ "$auto_fix" = "1" ]; then
+			ark_hw_wed_set_disabled
+			ARK_WED_DOCTOR_FIXED=1
+			ARK_WED_DOCTOR_STATUS="FIXED"
+			ARK_WED_DOCTOR_MSG="MediaTek WED desativado (wed_enable=N): com SQM ativo (0 fluxos PPE BND), o WED nao acelera trafego e gera bate-volta WO RRO no RX Wi-Fi. Reinicie para aplicar no driver."
+		else
+			ARK_WED_DOCTOR_STATUS="WARN"
+			ARK_WED_DOCTOR_MSG="MediaTek WED ativo junto com SQM ou bate-volta WO RRO (0 fluxos PPE BND): 0% de aceleracao real e risco de picos no upload Wi-Fi. Recomenda-se desativar o WED (wed_enable=N)."
 		fi
 	fi
 }

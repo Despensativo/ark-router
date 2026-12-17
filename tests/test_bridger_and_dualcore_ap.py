@@ -528,6 +528,70 @@ class TestBridgerAndDualCoreAp(unittest.TestCase):
         self.assertIsNone(self.sb.uci_get("wireless.wpa3_radio1.ieee80211r"), "NUNCA ativar 802.11r local em sae-mixed!")
         self.assertEqual(self.sb.uci_get("usteer.@usteer[0].local_mode"), "0")
 
+    def test_12_mt7981_ap_wed_wo_rro_risk_and_doctor_autofix(self):
+        """Valida protecao MT7981B AP (WED WO RRO): WARN no doctor-run e FIXED (wed_enable=N) no doctor-fix preservando bridger"""
+        self._set_ap_mode()
+        self._set_wed_runtime("Y")
+        self._install_mock_bridger(running=True)
+        sysinfo_dir = os.path.join(self.sb.temp_dir, "tmp", "sysinfo")
+        os.makedirs(sysinfo_dir, exist_ok=True)
+        with open(os.path.join(sysinfo_dir, "board_name"), "w", encoding="utf-8") as f:
+            f.write("cudy,wr3000-v1\n")
+        wed_dbg = os.path.join(self.sb.temp_dir, "sys", "kernel", "debug", "wed0")
+        os.makedirs(wed_dbg, exist_ok=True)
+        with open(os.path.join(wed_dbg, "rxinfo"), "w", encoding="utf-8") as f:
+            f.write("WED_RTQM_R2Q_MIB(1) 00071fa6\nWED_RTQM_Q2B_MIB 00000000\n")
+
+        res = self.sb.run_sh(
+            '. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_collect_offload_telemetry; '
+            'printf "%s|%s\n" "$ARK_WED_WO_RRO_BOUNCE" "$ARK_WED_WO_RRO_RISK"'
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), "true|true")
+
+        doc = json.loads(self.sb.run_control("doctor-run").stdout)
+        chk = [c for c in doc.get("checks", []) if c.get("name") == "Blindagem AP: WED + Bridger"]
+        self.assertEqual(len(chk), 1)
+        self.assertEqual(chk[0]["status"], "WARN", f"MT7981B AP WED=Y nunca deve dar OK: {chk}")
+
+        doc_fix = json.loads(self.sb.run_control("doctor-fix").stdout)
+        chk_fix = [c for c in doc_fix.get("checks", []) if c.get("name") == "Blindagem AP: WED + Bridger"]
+        self.assertEqual(chk_fix[0]["status"], "FIXED")
+        with open(os.path.join(self.sb.temp_dir, "etc", "modules.d", "mt7915e"), "r", encoding="utf-8") as f:
+            self.assertIn("wed_enable=N", f.read())
+
+    def test_13_main_router_sqm_wed_wo_rro_conflict_and_dedup(self):
+        """Valida conflito WED+SQM em Roteador Principal (WARN/FIXED) e deduplicacao de /etc/modules.conf no wifi-wed-toggle"""
+        self._set_wed_runtime("Y")
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("firewall.@defaults[0].flow_offloading_hw=0")
+        mod_conf = os.path.join(self.sb.temp_dir, "etc", "modules.conf")
+        os.makedirs(os.path.dirname(mod_conf), exist_ok=True)
+        with open(mod_conf, "w", encoding="utf-8") as f:
+            f.write("options mt7915e wed_enable=N\noptions mt7915e wed_enable=Y\n")
+
+        # wifi-wed-toggle 1 deve deduplicar /etc/modules.conf (nunca manter N + Y juntos)
+        r_on = self.sb.run_control("wifi-wed-toggle", "1")
+        self.assertEqual(r_on.returncode, 0, r_on.stderr)
+        with open(mod_conf, "r", encoding="utf-8") as f:
+            lines = [ln.strip() for ln in f if "wed_enable" in ln]
+        self.assertEqual(lines, ["options mt7915e wed_enable=Y"])
+
+        # Doctor em Roteador Principal com SQM ativo + WED=Y -> WARN e FIXED
+        doc = json.loads(self.sb.run_control("doctor-run").stdout)
+        chk = [c for c in doc.get("checks", []) if c.get("name") == "Aceleracao MediaTek WED + SQM"]
+        self.assertEqual(len(chk), 1, f"Check WED+SQM ausente: {doc.get('checks')}")
+        self.assertEqual(chk[0]["status"], "WARN")
+
+        doc_fix = json.loads(self.sb.run_control("doctor-fix").stdout)
+        chk_fix = [c for c in doc_fix.get("checks", []) if c.get("name") == "Aceleracao MediaTek WED + SQM"]
+        self.assertEqual(chk_fix[0]["status"], "FIXED")
+        with open(mod_conf, "r", encoding="utf-8") as f:
+            self.assertNotIn("wed_enable=Y", f.read())
+        with open(os.path.join(self.sb.temp_dir, "etc", "modules.d", "mt7915e"), "r", encoding="utf-8") as f:
+            self.assertIn("wed_enable=N", f.read())
+
 
 if __name__ == "__main__":
     unittest.main()

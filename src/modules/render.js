@@ -1612,12 +1612,20 @@ const renderMethods = {
 								}, [bridgerInstalled ? _t('Ativar bridger') : _t('Instalar bridger')])
 							])
 							: '';
+						const wedRiskHint = (isWedEnabled && (offloadInfo.wed_conflict_sqm || offloadInfo.wed_wo_rro_risk))
+							? E('div', { style: 'margin-top:6px;' }, [E('small', { style: 'color:#f59e0b;font-weight:600;' }, [
+								offloadInfo.wed_conflict_sqm
+									? _t('SQM ativo (0 fluxos PPE BND): MediaTek WED não acelera pacotes e força bate-volta WO RRO no upload Wi-Fi — recomenda-se desativar.')
+									: _t('Risco WED WO RRO sem PPE BND (ex.: MT7981 em modo AP): pode limitar o upload Wi-Fi e gerar picos — recomenda-se desativar o WED e manter apenas o bridger.')
+							])])
+							: '';
 						return E('div',{class:'ex-channel-mode-control'},[
 							E('div',{},[
 								E('strong',{},[_t('Aceleração de Hardware Wi-Fi (MediaTek WED)')]),
 								E('small',{id:'ex-wed-mode-summary',class:'ex-muted'},[
 									isWedEnabled ? wedActiveText : wedOffText
 								]),
+								wedRiskHint,
 								apBridgerHint
 							]),
 							E('label',{class:'ex-switch'},[

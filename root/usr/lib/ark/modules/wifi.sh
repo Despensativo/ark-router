@@ -2376,12 +2376,14 @@ EOF
 					runtime_val="$(cat "${root_p}/sys/module/$mod/parameters/wed_enable" 2>/dev/null || echo 'N')"
 				fi
 				if [ "$target_val" = "Y" ]; then
-					grep -q "options $mod wed_enable=Y" "$mod_conf" 2>/dev/null || echo "options $mod wed_enable=Y" >> "$mod_conf"
+					if grep -qE "options[[:space:]]+${mod}[[:space:]].*wed_enable" "$mod_conf" 2>/dev/null; then
+						grep -vE "options[[:space:]]+${mod}[[:space:]].*wed_enable" "$mod_conf" > "${mod_conf}.tmp" 2>/dev/null || : > "${mod_conf}.tmp"
+						mv -f "${mod_conf}.tmp" "$mod_conf"
+					fi
+					echo "options $mod wed_enable=Y" >> "$mod_conf"
 					echo "$mod wed_enable=Y" > "${mod_d}/$mod"
 					[ "$runtime_val" != "Y" ] && [ "$runtime_val" != "1" ] && reboot_needed=1
 				else
-					sed -i "/options $mod wed_enable/d" "$mod_conf" 2>/dev/null || true
-					echo "$mod wed_enable=N" > "${mod_d}/$mod"
 					if [ "$runtime_val" = "Y" ] || [ "$runtime_val" = "1" ]; then
 						reboot_needed=1
 					fi
@@ -2393,15 +2395,16 @@ EOF
 			exit 3
 		fi
 		if [ "$target_val" = "N" ]; then
-			# Limpa tambem eventual entrada legada mt7921e
-			for mod in mt7915e mt7996e mt7921e; do
-				sed -i "/options $mod wed_enable/d" "$mod_conf" 2>/dev/null || true
-				if [ "$mod" = "mt7921e" ]; then
-					[ -f "${mod_d}/$mod" ] && sed -i 's/ wed_enable=[YN]//g' "${mod_d}/$mod" 2>/dev/null || true
-				elif [ "$found_mod" -eq 0 ] && [ -f "${mod_d}/$mod" ]; then
-					echo "$mod wed_enable=N" > "${mod_d}/$mod"
-				fi
-			done
+			[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+			if command -v ark_hw_wed_set_disabled >/dev/null 2>&1; then
+				ark_hw_wed_set_disabled
+			else
+				for mod in mt7915e mt7996e mt7921e; do
+					grep -vE "options[[:space:]]+${mod}[[:space:]].*wed_enable" "$mod_conf" > "${mod_conf}.tmp" 2>/dev/null || : > "${mod_conf}.tmp"
+					mv -f "${mod_conf}.tmp" "$mod_conf"
+					[ "$mod" != "mt7921e" ] && [ -f "${mod_d}/$mod" ] && echo "$mod wed_enable=N" > "${mod_d}/$mod"
+				done
+			fi
 		fi
 		local bridger_missing=0
 		if [ "$target_val" = "Y" ]; then
@@ -2429,9 +2432,12 @@ EOF
 			else
 				echo "enabled"
 			fi
-			[ "$sqm_conflict" -eq 1 ] && logger -t ark-wifi "WED habilitado no boot, porem SQM esta ativo (PPE/WED contornam SQM)." || true
+			[ "$sqm_conflict" -eq 1 ] && logger -t ark-wifi "WED habilitado no boot, porem SQM esta ativo (0 fluxos PPE BND; risco de bate-volta WO RRO no upload Wi-Fi)." || true
 			[ "$hw_offload_missing" -eq 1 ] && logger -t ark-wifi "WED habilitado no boot, porem flow_offloading_hw=0 (WED exige Hardware Flow Offloading)." || true
 			[ "$bridger_missing" -eq 1 ] && logger -t ark-wifi "WED habilitado em modo AP sem o pacote bridger instalado (~200 KB); instale bridger para acelerar a bridge L2." || true
+			if command -v ark_is_satellite_or_ap >/dev/null 2>&1 && ark_is_satellite_or_ap && command -v ark_hw_is_mt7981_soc >/dev/null 2>&1 && ark_hw_is_mt7981_soc; then
+				logger -t ark-wifi "Aviso MT7981B em modo AP: WED WO RRO sem PPE BND pode limitar upload Wi-Fi (~12 Mbps); recomenda-se wed_enable=N + bridger eBPF JIT." || true
+			fi
 		else
 			if [ "$reboot_needed" -eq 1 ]; then
 				echo "disabled_reboot_required"

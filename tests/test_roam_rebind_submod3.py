@@ -682,17 +682,19 @@ class TestRoamRebindSubmod3(unittest.TestCase):
         self.assertIn("sticky56_btm", ev_kinds)
         self.assertIn("sticky56_btm_ok", ev_kinds)
 
-        # Path B: Client ignores Firm BTM -> fallback del_client(reason=5, deauth=True, ban_time=5000)
+        # Path B: Client ignores Firm BTM -> NO premature kick at +3s/+6s -> fallback at +10s (s56_btm_wait=10)
         #         -> client returns to same AP after >=8s -> 24h quarantine blocks any further kicks!
         ticks_fb = [
             self._base_tick(6100, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),
             self._base_tick(6103, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),
-            self._base_tick(6106, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),  # Firm BTM
-            self._base_tick(6109, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),  # Ignored -> del_client(5000)
-            self._base_tick(6118, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),  # Returned (+9s >= 8s) -> 24h quarantine
-            self._base_tick(6121, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),
-            self._base_tick(6124, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),
-            self._base_tick(6127, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),
+            self._base_tick(6106, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),  # Firm BTM (timer=100 ~10.2s)
+            self._base_tick(6109, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),  # +3s: still waiting (NO premature kick!)
+            self._base_tick(6112, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),  # +6s: still waiting
+            self._base_tick(6116, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),  # +10s: Ignored -> del_client(5000)
+            self._base_tick(6125, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),  # Returned (+9s >= 8s) -> 24h quarantine
+            self._base_tick(6128, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),
+            self._base_tick(6131, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),
+            self._base_tick(6134, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),
         ]
         out_fb, st_fb, state_fb, _ = self._run_ticks("btm_fallback_quar", ticks_fb)
         self.assertEqual(len(out_fb["actions"]), 2, f"Expected exactly 1 Firm BTM + 1 fallback del_client: {out_fb['actions']}")
@@ -705,7 +707,7 @@ class TestRoamRebindSubmod3(unittest.TestCase):
         self.assertEqual(state_fb["sticky56_btm_sent"], 1)
         self.assertEqual(state_fb["sticky56_rebinds"], 1)
         self.assertEqual(st_fb["quarantined_count"], 1)
-        self.assertEqual(state_fb["quarantine"][f"{mac}@phy1-ap0"], 6118 + 86400)
+        self.assertEqual(state_fb["quarantine"][f"{mac}@phy1-ap0"], 6125 + 86400)
         fb_kinds = [e["kind"] for e in st_fb["recent_events"]]
         self.assertIn("sticky56_btm", fb_kinds)
         self.assertIn("sticky56_rebind", fb_kinds)
@@ -716,13 +718,13 @@ class TestRoamRebindSubmod3(unittest.TestCase):
             self._base_tick(6200, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),
             self._base_tick(6203, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),
             self._base_tick(6206, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),  # Firm BTM
-            self._base_tick(6209, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),  # del_client(5000)
-            self._base_tick(6218, usteer={"get_clients": gc_moved}, hostapd=h_empty),  # On peer -> 15m cooldown
+            self._base_tick(6216, usteer={"get_clients": gc_stuck}, hostapd=h_stuck),  # +10s -> del_client(5000)
+            self._base_tick(6225, usteer={"get_clients": gc_moved}, hostapd=h_empty),  # On peer -> 15m cooldown
         ]
         _, st_cd, state_cd, _ = self._run_ticks("btm_fallback_cooldown", ticks_cd)
         self.assertEqual(st_cd["quarantined_count"], 0)
         self.assertEqual(st_cd["cooldown_count"], 1)
-        self.assertEqual(state_cd["cooldown"][f"{mac}@phy1-ap0"], 6218 + 900)
+        self.assertEqual(state_cd["cooldown"][f"{mac}@phy1-ap0"], 6225 + 900)
 
     # ------------------------------------------------------------------
     # 7. wpad-basic (!ap_has_btm) & non-BTM client NEVER call bss_transition_request

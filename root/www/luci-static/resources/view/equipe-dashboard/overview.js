@@ -27,7 +27,7 @@ if (typeof dom !== 'undefined' && dom) {
 	}
 }
 
-const ARK_BUILD_VERSION = '2.2.45';
+const ARK_BUILD_VERSION = '2.2.46';
 if (typeof window !== 'undefined') {
 	window.ARK_BUILD_VERSION = ARK_BUILD_VERSION;
 	window.ARK_VERSION = ARK_BUILD_VERSION;
@@ -165,7 +165,7 @@ function loadDashboardLanguage(lang) {
 		}
 		const s = document.createElement('script');
 		s.type = 'text/javascript';
-		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' ? (window.ARK_BUILD_VERSION || '2.2.45') : '2.2.31'));
+		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' ? (window.ARK_BUILD_VERSION || '2.2.46') : '2.2.31'));
 		s.src = L.resource('view/equipe-dashboard/i18n.' + targetLang + '.js') + '?v=' + ver;
 		s.onload = function() {
 			delete _arkI18nInflight[targetLang];
@@ -17000,6 +17000,7 @@ const _rrm = {
 		if (!host) return;
 		host.textContent = '';
 		const close = R.arr(peers).some(p => p && (p.proximity_warn || (p.rssi_dbm != null && +p.rssi_dbm > -48) || (p.pathloss_db != null && +p.pathloss_db > 0 && +p.pathloss_db < 48)));
+		const overlap5 = !close && R.arr(peers).some(p => p && p.rssi_dbm != null && +p.rssi_dbm > -62);
 		if (!list.length) return host.appendChild(R.pill('standby', _t('Aguardando telemetria dos rádios')));
 		list.forEach(r => {
 			if (!r) return;
@@ -17007,6 +17008,7 @@ const _rrm = {
 			const chip = R.div(c.x + c.r + 'display:inline-flex;padding:6px 10px;font-size:12px;', [E('strong', {}, [R.band(r.band)]), E('span', { style: c.n }, [tx + eirp + (r.channel ? ' • ch ' + r.channel : '')])]);
 			if (R.bool(r.chd_veto)) chip.appendChild(R.pill('standby', _t('Proteção CHD'), r.chd_reason ? _t(String(r.chd_reason)) : _t('Cliente isolado protegido')));
 			if (R.bool(r.proximity_warn) || close) chip.appendChild(R.pill('standby', _t('Proximidade alta'), _t('Roteadores próximos detectados')));
+			else if (overlap5 && /^5/.test(r.band || '')) chip.appendChild(R.pill('standby', _t('Sobreposição 5 GHz'), _t('AP vizinho ouvido acima de -62 dBm: considere reduzir a potência TX 5 GHz do nó mais forte para melhorar o roaming Apple/Android.')));
 			host.appendChild(chip);
 		});
 	}
@@ -34685,12 +34687,20 @@ const renderMethods = {
 								}, [bridgerInstalled ? _t('Ativar bridger') : _t('Instalar bridger')])
 							])
 							: '';
+						const wedRiskHint = (isWedEnabled && (offloadInfo.wed_conflict_sqm || offloadInfo.wed_wo_rro_risk))
+							? E('div', { style: 'margin-top:6px;' }, [E('small', { style: 'color:#f59e0b;font-weight:600;' }, [
+								offloadInfo.wed_conflict_sqm
+									? _t('SQM ativo (0 fluxos PPE BND): MediaTek WED não acelera pacotes e força bate-volta WO RRO no upload Wi-Fi — recomenda-se desativar.')
+									: _t('Risco WED WO RRO sem PPE BND (ex.: MT7981 em modo AP): pode limitar o upload Wi-Fi e gerar picos — recomenda-se desativar o WED e manter apenas o bridger.')
+							])])
+							: '';
 						return E('div',{class:'ex-channel-mode-control'},[
 							E('div',{},[
 								E('strong',{},[_t('Aceleração de Hardware Wi-Fi (MediaTek WED)')]),
 								E('small',{id:'ex-wed-mode-summary',class:'ex-muted'},[
 									isWedEnabled ? wedActiveText : wedOffText
 								]),
+								wedRiskHint,
 								apBridgerHint
 							]),
 							E('label',{class:'ex-switch'},[

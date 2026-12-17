@@ -10,7 +10,7 @@ const C = {
 	tick_ms: 3000, settle: 25, peer_cd: 600, sweep_cap: 20, quar_ttl: 86400, cd_ttl: 900,
 	ver_min: 8, ver_abs: 45, ver_max: 180, bps: 25600, pps: 30, awake_ms: 15000,
 	z_inact: 3000, z_conn: 5, cold_up: 360,
-	s56_hits: 3, s56_btm_wait: 3, s56_btm_stale: 18, s56_ban_time: 5000, s56_btm_timer: 100,
+	s56_hits: 3, s56_btm_wait: 10, s56_btm_stale: 24, s56_ban_time: 5000, s56_btm_timer: 100,
 	voip_pps: 30, voip_const_pps: 15, voip_max_pkt: 350, voip_inact_ms: 500
 };
 const S56_PROF = {
@@ -385,18 +385,50 @@ function peer_connected(gc, mac) {
 	return false;
 }
 
-function best_sticky56_peer(mac, ssid, lrssi, thr, gc, ri) {
-	let best56 = null, mnodes = gc[mac] || {};
+function load_11k_cache(now, m) {
+	let out = {}, raw = null;
+	if (m && m.beacon_11k) raw = m.beacon_11k;
+	else {
+		let s = fs.readfile(rpath("/tmp/ark-rrm-state.json"));
+		if (s) try { let j = json(s); raw = j && j.beacon_11k; } catch (e) {}
+	}
+	if (raw && type(raw.entries) == "array") {
+		for (let e in raw.entries) {
+			if (!e || !valid_mac(e.sta) || !valid_mac(e.bssid) || e.rssi_dbm == null) continue;
+			if ((now - to_i(e.ts, 0)) > 120) continue;
+			out[lc(e.sta) + "|" + lc(e.bssid)] = to_i(e.rssi_dbm, -999);
+		}
+	}
+	return out;
+}
+
+function best_sticky56_peer(mac, ssid, lrssi, thr, gc, ri, k11) {
+	let best56 = null, mnodes = gc[mac] || {}, seen_rk = {};
 	for (let rk, rv in mnodes) {
 		if (substr(rk, 0, 8) == "hostapd." || !rv || rv.signal == null) continue;
+		seen_rk[rk] = true;
 		let rm = ri[rk], pip = split(rk, "#")[0];
 		if (!rm || rm.ssid != ssid || to_i(rm.freq, 0) < 5000) continue;
 		if (to_i(rm.max_assoc, 0) > 0 && to_i(rm.n_assoc, 0) >= to_i(rm.max_assoc, 0)) continue;
 		if (!state.peers[pip] || state.peers[pip].state == "ABSENT" || state.peers[pip].state == "SETTLING") continue;
 		let rs = to_i(rv.signal, -999);
+		let kb = (k11 && rm.bssid) ? k11[lc(mac) + "|" + lc(rm.bssid)] : null;
+		if (kb != null && kb > rs) rs = kb;
 		if (rs < thr.peer_min || (rs - lrssi) < thr.min_delta) continue;
 		let cand = { rk: rk, rm: rm, rs: rs, ip: pip };
 		if (!best56 || rs > best56.rs) best56 = cand;
+	}
+	if (k11) {
+		for (let rk, rm in ri) {
+			if (seen_rk[rk] || !rm || rm.ssid != ssid || to_i(rm.freq, 0) < 5000 || !rm.bssid) continue;
+			let pip = split(rk, "#")[0];
+			if (to_i(rm.max_assoc, 0) > 0 && to_i(rm.n_assoc, 0) >= to_i(rm.max_assoc, 0)) continue;
+			if (!state.peers[pip] || state.peers[pip].state == "ABSENT" || state.peers[pip].state == "SETTLING") continue;
+			let kb = k11[lc(mac) + "|" + lc(rm.bssid)];
+			if (kb == null || kb < thr.peer_min || (kb - lrssi) < thr.min_delta) continue;
+			let cand = { rk: rk, rm: rm, rs: kb, ip: pip };
+			if (!best56 || kb > best56.rs) best56 = cand;
+		}
 	}
 	return best56;
 }
@@ -742,7 +774,7 @@ function run_tick(now, m) {
 				}
 				let voip = is_voip_burst(tr, inact);
 				let lrssi = (hcs.signal != null) ? to_i(hcs.signal, 0) : ((nl && nl.signal != null) ? to_i(nl.signal, 0) : ((gc[mac] && gc[mac][lk] && gc[mac][lk].signal != null) ? to_i(gc[mac][lk].signal, 0) : 0));
-				let chosen = (lrssi < 0 && lrssi < s56_thr.local_max) ? best_sticky56_peer(mac, ssid, lrssi, s56_thr, gc, remote_info) : null;
+				let chosen = (lrssi < 0 && lrssi < s56_thr.local_max) ? best_sticky56_peer(mac, ssid, lrssi, s56_thr, gc, remote_info, load_11k_cache(now, m)) : null;
 
 				let pend = state.sticky56_pending[ckey];
 				if (pend) {
@@ -919,7 +951,9 @@ function cmd_selftest() {
 	for (let t in [1040, 1043, 1046]) run_tick(t, mk56(t, st5, sth, { "phy1-ap0": true }, "residential"));
 	let btm_ok = (length(mock_actions) == 1 && mock_actions[0].method == "bss_transition_request" && mock_actions[0].disassociation_imminent === true && mock_actions[0].disassociation_timer == 100 && length(mock_actions[0].neighbors) == 1);
 	run_tick(1049, mk56(1049, st5, sth, { "phy1-ap0": true }, "residential"));
-	let fb_ok = (length(mock_actions) == 2 && mock_actions[1].reason == 5 && mock_actions[1].ban_time == 5000);
+	let wait_ok = (length(mock_actions) == 1);
+	run_tick(1056, mk56(1056, st5, sth, { "phy1-ap0": true }, "residential"));
+	let fb_ok = (wait_ok && length(mock_actions) == 2 && mock_actions[1].reason == 5 && mock_actions[1].ban_time == 5000);
 	push(checks, { name: "sticky56_btm_then_fallback", ok: btm_ok && fb_ok });
 	let prune_ok = (traffic_prev["de:ad:be:ef:00:01@phy1-ap0"] == null && traffic_prev["aa:bb:cc:11:22:33@phy0-ap0"] == null && length(keys(scen_a_hits)) == 0);
 	let ri_5only = { "192.168.73.1#hostapd.phy1-ap0": ri["192.168.73.1#hostapd.phy1-ap0"] };

@@ -1067,3 +1067,71 @@ def test_rev101_roam_rebind_heap_pruning_and_56only_peer() -> None:
         assert len(res["sim"]["actions"]) == 1
         assert res["sim"]["actions"][0]["method"] == "bss_transition_request"
 
+
+
+def test_layer_b_apple_rcpi_quirk_and_sticky_soft_btm_flow_aware() -> None:
+    """Layer B TDD: Apple RCPI quirk (rsni==0), Sticky Soft BTM flow-aware veto, 11k cache fusion, and exponential backoff."""
+    btm_path = REPO_ROOT / "root" / "usr" / "lib" / "ark" / "ark-rrmd-btm.uc"
+    assert btm_path.is_file(), "ark-rrmd-btm.uc must exist"
+    assert stat.S_IMODE(btm_path.stat().st_mode) == 0o755, "ark-rrmd-btm.uc must be chmod 0755"
+    assert btm_path.stat().st_size < 6_000, f"ark-rrmd-btm.uc too large: {btm_path.stat().st_size} B"
+    bssid_peer = "80:af:ca:7f:55:b1"
+    sta_mac = "aa:bb:cc:4f:b1:2b"
+    base_payload = {
+        "now": 5000,
+        "config": {"channel_mode": "manual", "tpc_mode": "manual", "roaming_profile": "residential", "beacon_11k_enabled": "1"},
+        "nodes": [],
+        "hostapd_btm": {"phy1-ap1": True},
+        "beacon_11k": {
+            "reports": [
+                {"address": sta_mac, "bssid": bssid_peer, "op-class": 124, "channel": 149, "rep-mode": 0, "rcpi": 198, "rsni": 0},  # Apple -58 dBm!
+                {"address": sta_mac, "bssid": "11:22:33:44:55:66", "op-class": 124, "channel": 149, "rep-mode": 0, "rcpi": 221, "rsni": 0},  # Apple -35 dBm!
+            ]
+        },
+        "btm": {
+            "local_bss": [{
+                "ifname": "phy1-ap1",
+                "ssid": "Casa_Ark_6G",
+                "band": "5g",
+                "u_busy_pct": 2.0,  # Low utilization (2%!) — old Airtime BTM (>65%) NEVER fired!
+                "clients": [{
+                    "mac": sta_mac,
+                    "signal": -74,
+                    "btm": True,
+                    "active_flow": True,  # Active gaming/VoIP burst -> MUST veto!
+                    "sticky_sec": 35,
+                    "peers": [{"bssid": bssid_peer, "ssid": "Casa_Ark_6G", "band": "5g", "channel": 149, "rssi_dbm": None, "u_busy_pct": 3.0}],
+                }],
+            }],
+            "beacon_11k": {"entries": [{"sta": sta_mac, "bssid": bssid_peer, "rssi_dbm": -58.0, "ts": 4990}]},
+        },
+    }
+    rc_v, res_veto, err_v, _ = _run_rrmd_cli(["simulate"], base_payload)
+    assert rc_v == 0 and res_veto["ok"] is True, err_v
+    # 1. Verify Apple RCPI quirk decoded 198 -> -58.0 dBm and 221 -> -35.0 dBm with snr_db=None
+    entries = {e["bssid"]: e for e in res_veto["beacon_11k"]["entries"]}
+    assert entries[bssid_peer]["rssi_dbm"] == -58.0 and entries[bssid_peer]["snr_db"] is None
+    assert entries["11:22:33:44:55:66"]["rssi_dbm"] == -35.0 and entries["11:22:33:44:55:66"]["snr_db"] is None
+    # 2. Active flow/VoIP veto blocks Soft BTM completely
+    assert res_veto["btm_actions"] == [], f"active_flow=True must veto Soft BTM: {res_veto['btm_actions']}"
+
+    # 3. Once idle (active_flow=False), Sticky Soft BTM fires via 11k cache with zero kick + 120s backoff
+    base_payload["btm"]["local_bss"][0]["clients"][0]["active_flow"] = False
+    rc_f, res_fire, err_f, _ = _run_rrmd_cli(["simulate"], base_payload)
+    assert rc_f == 0, err_f
+    assert len(res_fire["btm_actions"]) == 1, f"Expected 1 sticky Soft BTM: {res_fire['btm_actions']}"
+    act = res_fire["btm_actions"][0]
+    assert act["reason"] == "sticky_soft_btm"
+    assert act["disassociation_imminent"] is False and act["kick"] is False
+    assert act["backoff_sec"] == 120
+    assert act["target_bssid"] == bssid_peer
+    assert len(act["neighbors"][0]) == 26
+
+    # 4. Repeating after cooldown (5000 + 130) escalates exponential backoff 120 -> 300s
+    base_payload["now"] = 5130
+    base_payload["btm"]["beacon_11k"]["entries"][0]["ts"] = 5120
+    base_payload["state"] = {"bsnt": {f"{sta_mac}@phy1-ap1": 5000}, "bbf": {f"{sta_mac}@phy1-ap1": 0}, "bcd": {sta_mac: 5120}}
+    rc_b, res_bo, err_b, _ = _run_rrmd_cli(["simulate"], base_payload)
+    assert rc_b == 0, err_b
+    assert len(res_bo["btm_actions"]) == 1
+    assert res_bo["btm_actions"][0]["backoff_sec"] == 300
