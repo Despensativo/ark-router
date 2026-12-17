@@ -520,6 +520,14 @@ if ark_feature_toggle_internal sqm 0; then exit 1; fi
         for ac in ('be', 'bk', 'vi', 'vo'):
             self.assertEqual(self.sb.uci_get(f'wireless.radio0.he_mu_edca_ac_{ac}_timer'), '1')
 
+        # Real OpenWrt BusyBox v1.37 regression: argv[0]="/sbin/usteerd" makes `pgrep -x usteerd` exit 1 while `pidof usteerd` succeeds
+        self.spy('pidof', 'case "$1" in usteerd) echo 5612; exit 0 ;; *) exit 1 ;; esac')
+        self.spy('pgrep', 'exit 1')
+        r_post = self.sb.run_control('doctor-run')
+        self.assertEqual(r_post.returncode, 0, r_post.stderr)
+        chks_post = {c['name']: c for c in json.loads(r_post.stdout)['checks']}
+        self.assertEqual(chks_post['Band Steering (usteer)']['status'], 'OK')
+
     def test_ezsetup_profile_preserves_manual_sqm_and_stores_validated_backup_outside_etc_config(self):
         # 1) Manual SQM (waveform_aplus=0) must NOT have script / eqdisc_opts / iqdisc_opts overwritten
         self.sb.run_sh(

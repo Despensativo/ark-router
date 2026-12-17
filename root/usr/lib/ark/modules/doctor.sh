@@ -2341,12 +2341,12 @@ ark_doctor_audit() {
 
 		local usteer_active=0
 		if [ -n "$root_prefix" ]; then
-			if [ -x "${root_prefix}/bin/pgrep" ] || [ "${ARK_DOCTOR_CHECK_USTEERD_PID:-0}" = "1" ]; then
-				pgrep -x usteerd >/dev/null 2>&1 && usteer_active=1
+			if [ -x "${root_prefix}/bin/pgrep" ] || [ -x "${root_prefix}/bin/pidof" ] || [ "${ARK_DOCTOR_CHECK_USTEERD_PID:-0}" = "1" ]; then
+				{ { [ -x "${root_prefix}/bin/pidof" ] && pidof usteerd >/dev/null 2>&1; } || pgrep -x usteerd >/dev/null 2>&1; } && usteer_active=1
 			elif [ -x "$u_init_script" ] && "$u_init_script" enabled >/dev/null 2>&1; then
 				usteer_active=1
 			fi
-		elif pgrep -x usteerd >/dev/null 2>&1; then
+		elif pidof usteerd >/dev/null 2>&1 || pgrep -x usteerd >/dev/null 2>&1; then
 			usteer_active=1
 		fi
 

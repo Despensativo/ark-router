@@ -595,7 +595,7 @@ ark_roaming_upgrade_migrate() {
 		else
 			if [ -x /sbin/usteerd ] || [ -x /usr/sbin/usteerd ] || [ -x /etc/init.d/usteer ]; then
 				u_inst=1
-				if pgrep -x usteerd >/dev/null 2>&1 || { [ -x /etc/init.d/usteer ] && /etc/init.d/usteer enabled >/dev/null 2>&1; }; then
+				if pidof usteerd >/dev/null 2>&1 || pgrep -x usteerd >/dev/null 2>&1 || { [ -x /etc/init.d/usteer ] && /etc/init.d/usteer enabled >/dev/null 2>&1; }; then
 					u_en=1
 				fi
 			fi
