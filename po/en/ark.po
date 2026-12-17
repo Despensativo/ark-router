@@ -21885,3 +21885,174 @@ msgstr "querylog.file_enabled set to false (keeps query logs in RAM to avoid fla
 
 msgid "AdGuard Home esta gravando querylog em disco (file_enabled: true); ative modo somente RAM para proteger a flash."
 msgstr "AdGuard Home is writing query logs to disk (file_enabled: true); enable RAM-only mode to protect flash storage."
+
+msgid "%s kmod(s) instalados ausentes neste feed: %s"
+msgstr "%s installed kmod(s) missing from this feed: %s"
+
+msgid "%s pacote(s) extra(s) fora da ROM (reinstale via apk add após o reboot se precisar): %s"
+msgstr "%s extra package(s) outside ROM (reinstall via apk add after reboot if needed): %s"
+
+msgid "/tmp livre: %s MB"
+msgstr "/tmp free: %s MB"
+
+msgid "100% compatíveis (%s instalados verificados contra %s no feed assinado)"
+msgstr "100% compatible (%s installed verified against %s in signed feed)"
+
+msgid "ARK KERNEL ATIVO"
+msgstr "ARK KERNEL ACTIVE"
+
+msgid "ARK Kernel Atualizado"
+msgstr "ARK Kernel Up to Date"
+
+msgid "ARK Kernel Validado Disponível"
+msgstr "Validated ARK Kernel Available"
+
+msgid "Aguarde ~90–150 segundos e a página recarregará automaticamente."
+msgstr "Wait ~90–150 seconds and the page will reload automatically."
+
+msgid "Atualizar para ARK Kernel"
+msgstr "Upgrade to ARK Kernel"
+
+msgid "Auditoria de kmods:"
+msgstr "kmods audit:"
+
+msgid "Aviso de kmods ausentes no feed"
+msgstr "Warning: kmods missing from feed"
+
+msgid "Baixando e validando firmware (SHA-256 + sysupgrade -T)…"
+msgstr "Downloading and verifying firmware (SHA-256 + sysupgrade -T)…"
+
+msgid "Bloqueio Anti-Brick Ativado"
+msgstr "Anti-Brick Lock Triggered"
+
+msgid "Catálogo do Kernel ARK inacessível"
+msgstr "ARK Kernel catalog unreachable"
+
+msgid "Central do Kernel ARK & OpenWrt Stock"
+msgstr "ARK Kernel & OpenWrt Stock Center"
+
+msgid "Clique em \"Verificar Kernel e Pacotes\" para consultar o catálogo oficial, auditar seus kmods e liberar as opções seguras de atualização ou restauração."
+msgstr "Click \"Check Kernel & Packages\" to query the official catalog, audit your kmods, and unlock safe upgrade or stock restore options."
+
+msgid "Confirmar Instalação / Atualização do ARK Kernel"
+msgstr "Confirm ARK Kernel Install / Upgrade"
+
+msgid "Confirmar Restauração para OpenWrt Stock Oficial"
+msgstr "Confirm Restore to Official OpenWrt Stock"
+
+msgid "Confirmar e Instalar Kernel ARK"
+msgstr "Confirm and Install ARK Kernel"
+
+msgid "Confirmar e Restaurar Stock"
+msgstr "Confirm and Restore Stock"
+
+msgid "Consultando catálogo HTTPS do ARK Kernel e auditando kmods e pacotes instalados…"
+msgstr "Querying ARK Kernel HTTPS catalog and auditing installed kmods and packages…"
+
+msgid "Espaço insuficiente em /tmp (%s MB livres; mínimo recomendado: %s MB)."
+msgstr "Insufficient free space in /tmp (%s MB free; recommended minimum: %s MB)."
+
+msgid "Este roteador pertence à família mediatek/filogic e pode ser compilado com os 26 patches via ImageBuilder."
+msgstr "This router belongs to the mediatek/filogic family and can be built with all 26 patches via ImageBuilder."
+
+msgid "Este target suporta os 16 patches universais (generic-only) via recompilação offline (veja docs/08-portar-outros-dispositivos.md)."
+msgstr "This target supports the 16 universal patches (generic-only) via offline rebuild (see docs/08-portar-outros-dispositivos.md)."
+
+msgid "Estou ciente de que esses kmods não constam neste feed e desejo continuar."
+msgstr "I understand these kmods are missing from this feed and wish to proceed."
+
+msgid "Falha ao iniciar atualização do kernel."
+msgstr "Failed to start kernel update."
+
+msgid "Falha na verificação do Kernel ARK"
+msgstr "ARK Kernel check failed"
+
+msgid "Feed legado pkgs.ark-router.org detectado em distfeeds.list. Execute o ARK Doctor (--fix) para migrar para o feed nativo GitHub Pages."
+msgstr "Legacy pkgs.ark-router.org feed detected in distfeeds.list. Run ARK Doctor (--fix) to migrate to the native GitHub Pages feed."
+
+msgid "Gravando firmware na Flash e reiniciando o roteador (aguarde 90–150 s sem desligar a energia)…"
+msgstr "Writing firmware to Flash and rebooting the router (wait 90–150 s — do not power off)…"
+
+msgid "Gravação segura iniciada. O painel reconectará após o reboot."
+msgstr "Safe flash started. The dashboard will reconnect after reboot."
+
+msgid "Instalar ARK Kernel"
+msgstr "Install ARK Kernel"
+
+msgid "Instale ou atualize o Kernel ARK validado, audite kmods e pacotes antes do flash, ou restaure o OpenWrt Stock oficial com SHA-256 e sysupgrade -T."
+msgstr "Install or upgrade a validated ARK Kernel, audit kmods and packages before flashing, or restore official OpenWrt Stock with SHA-256 and sysupgrade -T."
+
+msgid "Layout de partição incompatível (-stock vs -ubootmod). Flash bloqueado por segurança."
+msgstr "Incompatible partition layout (-stock vs -ubootmod). Flash blocked for safety."
+
+msgid "Nenhum binário pré-compilado validado para esta placa"
+msgstr "No prebuilt hardware-validated binary for this board"
+
+msgid "Nova Versão do ARK Kernel Disponível"
+msgstr "New ARK Kernel Version Available"
+
+msgid "Não foi possível iniciar a operação de firmware."
+msgstr "Could not start firmware operation."
+
+msgid "O roteador baixará a imagem oficial do OpenWrt Stock em downloads.openwrt.org, validará o SHA-256 oficial e executará sysupgrade -T antes de gravar."
+msgstr "The router will download the official OpenWrt Stock image from downloads.openwrt.org, verify the official SHA-256 checksum, and run sysupgrade -T before flashing."
+
+msgid "O roteador baixará a imagem validada do ARK Kernel, conferirá o SHA-256 oficial do catálogo e executará sysupgrade -T antes de gravar."
+msgstr "The router will download the validated ARK Kernel image, verify its official catalog SHA-256 checksum, and run sysupgrade -T before flashing."
+
+msgid "OPENWRT STOCK"
+msgstr "OPENWRT STOCK"
+
+msgid "Operação de Kernel abortada com segurança. Nenhuma alteração foi gravada na Flash."
+msgstr "Kernel operation safely aborted. Nothing was written to Flash."
+
+msgid "Operação de Kernel interrompida com segurança"
+msgstr "Kernel operation safely stopped"
+
+msgid "Pacotes da imagem:"
+msgstr "Image packages:"
+
+msgid "Placa detectada: %s (%s)."
+msgstr "Detected board: %s (%s)."
+
+msgid "Placa:"
+msgstr "Board:"
+
+msgid "Preservação de configurações: Keep Settings ativo (backup automático em /tmp e sysupgrade -v sem -F)."
+msgstr "Settings preservation: Keep Settings enabled (automatic backup in /tmp and sysupgrade -v without -F)."
+
+msgid "Reinstalar ARK Kernel"
+msgstr "Reinstall ARK Kernel"
+
+msgid "Resposta inválida ao consultar o catálogo do Kernel ARK."
+msgstr "Invalid response while querying the ARK Kernel catalog."
+
+msgid "Restaurar OpenWrt Stock"
+msgstr "Restore OpenWrt Stock"
+
+msgid "Roteador reiniciando após sysupgrade seguro…"
+msgstr "Router rebooting after safe sysupgrade…"
+
+msgid "Todos os seus pacotes principais já estão embutidos na ROM (%s pacotes)."
+msgstr "All your main packages are already bundled in ROM (%s packages)."
+
+msgid "Verificar Kernel e Pacotes"
+msgstr "Check Kernel & Packages"
+
+msgid "Verifique a conectividade HTTPS e o relógio NTP do roteador."
+msgstr "Check router HTTPS connectivity and NTP clock."
+
+msgid "Verifique internet, NTP e ca-bundle."
+msgstr "Check internet connectivity, NTP, and ca-bundle."
+
+msgid "URL legada pkgs.ark-router.org migrada para o feed nativo GitHub Pages (despensativo.github.io/ark-router-kernel)."
+msgstr "Legacy URL pkgs.ark-router.org migrated to the native GitHub Pages feed (despensativo.github.io/ark-router-kernel)."
+
+msgid "Feed apk aponta para URL legada pkgs.ark-router.org (offline). Execute --fix para migrar para despensativo.github.io/ark-router-kernel."
+msgstr "APK feed points to legacy URL pkgs.ark-router.org (offline). Run --fix to migrate to despensativo.github.io/ark-router-kernel."
+
+msgid "Protecao Kernel ARK (Attended Sysupgrade)"
+msgstr "ARK Kernel Protection (Attended Sysupgrade)"
+
+msgid "Attended Sysupgrade (OpenWrt Stock) esta ativo; atualizar por ele reverte para o kernel Stock. Use a Central do Kernel ARK para atualizar ou restaurar com seguranca."
+msgstr "Attended Sysupgrade (OpenWrt Stock) is enabled; upgrading through it reverts to the Stock kernel. Use the ARK Kernel Center to upgrade or restore safely."

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.43
+
+- **Atualização Incremental v2.2.43 (16/12/2026)**:
+  - 2.2.43 Central Inteligente do Kernel ARK & OpenWrt Stock (Dual-Track OTA com auditoria prévia de kmods e pacotes, trava anti-brick -stock/-ubootmod, SHA-256 + sysupgrade -T, restauração Stock 1-clique e auto-migração de feed legado no ARK Doctor)
+
 ## 2.2.42
 
 - **Atualização Incremental v2.2.42 (16/12/2026)**:

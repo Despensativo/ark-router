@@ -366,6 +366,10 @@ case "$action" in
 		. "${ARK_LIB_DIR}/modules/ezsetup.sh"
 		handle_ezsetup "$@"
 		;;
+	kernel-ota-*)
+		. "${ARK_LIB_DIR}/modules/kernel_ota.sh"
+		handle_kernel_ota "$@"
+		;;
 	ksmbd-*|wol-*)
 		. "${ARK_LIB_DIR}/modules/storage_wol.sh"
 		handle_storage_wol "$@"

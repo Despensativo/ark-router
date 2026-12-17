@@ -43,6 +43,7 @@ MODULE_FILES = [
     ("starlink.js", "starlinkMethods"),
     ("speedtest.js", "speedtestMethods"),
     ("system.js", "systemMethods"),
+    ("kernel_ota.js", "kernelOtaMethods"),
     ("ezsetup.js", "ezsetupMethods"),
     ("doctor_perf.js", "doctorPerfMethods"),
     ("storage_wol.js", "storageWolMethods"),

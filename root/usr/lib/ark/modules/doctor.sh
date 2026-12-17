@@ -997,20 +997,36 @@ ark_doctor_audit() {
 			fi
 		fi
 		if [ -d "${ARK_ROOT:-}/etc/apk/repositories.d" ]; then
-			local _krel_doc _has_kmod_feed=0 _rf
+			local _krel_doc _has_kmod_feed=0 _has_legacy_feed=0 _rf
 			_krel_doc="${ARK_TEST_KVER:-$(cat "${ARK_ROOT:-}/proc/sys/kernel/osrelease" 2>/dev/null || uname -r 2>/dev/null || true)}"
 			for _rf in "${ARK_ROOT:-}/etc/apk/repositories.d"/*.list; do
 				[ -r "$_rf" ] || continue
+				if grep -q 'pkgs\.ark-router\.org' "$_rf" 2>/dev/null; then
+					_has_legacy_feed=1
+				fi
 				if grep -Eq "kmods/${_krel_doc}|pkgs\.ark-router|ark-kernel" "$_rf" 2>/dev/null; then
 					_has_kmod_feed=1
-					break
 				fi
 			done
-			if [ "$_has_kmod_feed" = "1" ]; then
+			if [ "$_has_legacy_feed" = "1" ]; then
+				if [ "$auto_fix" = 1 ]; then
+					for _rf in "${ARK_ROOT:-}/etc/apk/repositories.d"/*.list; do
+						[ -w "$_rf" ] && grep -q 'pkgs\.ark-router\.org' "$_rf" 2>/dev/null && \
+							awk '{gsub(/https:\/\/pkgs\.ark-router\.org/, "https://despensativo.github.io/ark-router-kernel"); print}' "$_rf" > "${_rf}.tmp" && mv -f "${_rf}.tmp" "$_rf" 2>/dev/null || true
+					done
+					fixes_applied=$((fixes_applied + 1))
+					add_check "Feed kmod (Kernel Customizado)" "FIXED" "URL legada pkgs.ark-router.org migrada para o feed nativo GitHub Pages (despensativo.github.io/ark-router-kernel)."
+				else
+					add_check "Feed kmod (Kernel Customizado)" "WARN" "Feed apk aponta para URL legada pkgs.ark-router.org (offline). Execute --fix para migrar para despensativo.github.io/ark-router-kernel."
+				fi
+			elif [ "$_has_kmod_feed" = "1" ]; then
 				add_check "Feed kmod (Kernel Customizado)" "OK" "Repositorio apk de modulos kmod compativel com o kernel customizado configurado."
 			else
 				add_check "Feed kmod (Kernel Customizado)" "WARN" "Nenhum feed apk de kmods correspondente ao kernel customizado encontrado em /etc/apk/repositories.d; instalacoes de kmod-* podem falhar por vermagic."
 			fi
+		fi
+		if [ "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get attendedsysupgrade.client.login_check_for_upgrades || echo 0)" = "1" ]; then
+			add_check "Protecao Kernel ARK (Attended Sysupgrade)" "WARN" "Attended Sysupgrade (OpenWrt Stock) esta ativo; atualizar por ele reverte para o kernel Stock. Use a Central do Kernel ARK para atualizar ou restaurar com seguranca."
 		fi
 	fi
 

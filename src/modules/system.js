@@ -776,6 +776,7 @@ const systemMethods = {
 					])
 				])
 			]),
+			this.kernelOtaPanel(),
 			asuRow
 		]);
 	},
