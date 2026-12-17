@@ -1371,11 +1371,12 @@ dns_turbo_save() {
 		if [ "$agh_local_active" = "1" ]; then
 			uci -q set "equipe_perf.settings.saved_dns_cachesize=$cache_sz"
 			uci commit equipe_perf
+			[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/modules/system_hardware_leds.sh" ] && ! command -v ark_dnsmasq_sync_stale_cache >/dev/null 2>&1 && . "${ARK_LIB_DIR:-/usr/lib/ark}/modules/system_hardware_leds.sh" 2>/dev/null || true
+			command -v ark_dnsmasq_sync_stale_cache >/dev/null 2>&1 && ark_dnsmasq_sync_stale_cache 0 || true
 		else
 			uci -q set "dhcp.@dnsmasq[0].cachesize=$cache_sz"
-			if [ -z "${ARK_ROOT:-}" ] && dnsmasq --help 2>&1 | grep -q 'use-stale-cache'; then
-				uci -q set "dhcp.@dnsmasq[0].extraconftext=use-stale-cache=3600"
-			fi
+			[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/modules/system_hardware_leds.sh" ] && ! command -v ark_dnsmasq_sync_stale_cache >/dev/null 2>&1 && . "${ARK_LIB_DIR:-/usr/lib/ark}/modules/system_hardware_leds.sh" 2>/dev/null || true
+			command -v ark_dnsmasq_sync_stale_cache >/dev/null 2>&1 && ark_dnsmasq_sync_stale_cache "$cache_sz" || true
 		fi
 	fi
 	# Remove chave legada duplicada mantendo apenas dnsforwardmax (oficial OpenWrt)

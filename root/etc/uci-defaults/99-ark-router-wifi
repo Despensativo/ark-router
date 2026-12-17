@@ -213,6 +213,16 @@ fi
 # 6. Otimizações de Aceleração Wi-Fi 6 Out-of-the-Box e Blindagem de Sono Mobile/IoT
 for dev in $(_w_uci show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut -d= -f1); do
 	cur_ht="$(_w_uci get "wireless.$dev.htmode" || true)"
+	cur_band="$(_w_uci get "wireless.$dev.band" || true)"
+	case "$cur_band" in
+		5g|6g|5G|6G)
+			# Anti-bufferbloat universal em 5/6 GHz: remove burst TXOP de 2ms e da vez mais rapida aos ACKs/pings dos clientes
+			_w_uci set "wireless.$dev.tx_burst=0"
+			_w_uci del_list "wireless.$dev.hostapd_options=tx_queue_data2_cwmin=31" 2>/dev/null || true
+			_w_uci add_list "wireless.$dev.hostapd_options=tx_queue_data2_cwmin=31"
+			changed=1
+			;;
+	esac
 	case "$cur_ht" in
 		HE*|EHT*)
 			_w_uci delete "wireless.$dev.bss_color" 2>/dev/null || true
@@ -233,6 +243,10 @@ for dev in $(_w_uci show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut 
 			_w_uci set "wireless.$dev.he_su_beamformee=1"
 			_w_uci set "wireless.$dev.he_mu_beamformer=0"
 			_w_uci set "wireless.$dev.mu_beamformer=0"
+			# MU-EDCA timer minimo (1 = 8ms vs 255 = 2.04s padrao): elimina travamentos de uplink/ACK em clientes Wi-Fi 6
+			for _ac in be bk vi vo; do
+				_w_uci set "wireless.$dev.he_mu_edca_ac_${_ac}_timer=1"
+			done
 			_w_uci set equipe_dashboard.wifi=settings 2>/dev/null || true
 			_w_uci set equipe_dashboard.wifi.wifi6_accel=1
 			changed=1

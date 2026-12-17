@@ -1674,7 +1674,7 @@ esac
         r = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_apply_wifi_aql sqm')
         self.assertEqual(r.returncode, 0, r.stderr)
 
-        expected_thr = ["14000", "13000", "10000", "12000", "16000"]
+        expected_thr = ["6000", "3600", "3000", "3000", "4200"]
         expected_q = ["fq_quantum 300", "fq_quantum 300", "fq_quantum 300", "fq_quantum 1200", "fq_quantum 1200"]
         for idx, (exp_t, exp_q) in enumerate(zip(expected_thr, expected_q)):
             pdir = os.path.join(dbg, f"phy{idx}")
@@ -2406,6 +2406,135 @@ echo "spread0=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
         self.assertEqual(fo2["status"], "FAIL", f"HW offload + SQM MUST FAIL even on ARK Custom Kernel: {fo2}")
         km2 = [c for c in doc2 if c["name"] == "Feed kmod (Kernel Customizado)"][0]
         self.assertEqual(km2["status"], "OK", f"Configured ARK kmod feed should be OK: {km2}")
+
+    def test_40_v2242_universal_wifi_gro_dns_adguard_offline_cleanup(self):
+        """Valida melhorias universais v2.2.42: GRO 16KB ate 1.2G, Wi-Fi tx_burst/cwmin/MU-EDCA+restore, Guest nonat, stale-cache, canary DoH/iCloud, AdGuard flash guard e limpeza MAC offline."""
+        base = self.sb.temp_dir
+        # 1. GRO cap = 16384 at 800 Mbps SQM, 32768 at 1500 Mbps SQM
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.download=800000")
+        r_gro1 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_latency_profile; echo "$ARK_GRO_CAP"')
+        self.assertEqual(r_gro1.stdout.strip(), "16384")
+        self.sb.uci_set("sqm.wan1.download=1500000")
+        r_gro2 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_latency_profile; echo "$ARK_GRO_CAP"')
+        self.assertEqual(r_gro2.stdout.strip(), "32768")
+
+        # 2. Wi-Fi 5 GHz tx_burst=0 + cwmin=31 + HE MU-EDCA timer=1 + clean state restoration on wifi6-toggle 0
+        self.sb.uci_set("wireless.radio0=wifi-device")
+        self.sb.uci_set("wireless.radio0.band=2g")
+        self.sb.uci_set("wireless.radio0.htmode=HE40")
+        self.sb.uci_set("wireless.radio1=wifi-device")
+        self.sb.uci_set("wireless.radio1.band=5g")
+        self.sb.uci_set("wireless.radio1.htmode=HE160")
+        self.sb.uci_set("wireless.radio1.tx_burst=2.0")
+        os.makedirs(os.path.join(base, "tmp"), exist_ok=True)
+        with open(os.path.join(base, "tmp", "ark-iw-info.cache"), "w", encoding="utf-8") as f:
+            f.write("HE Iftypes:\n\t\t * AP\n")
+        r_w1 = self.sb.run_control("wifi-wifi6-toggle", "1")
+        self.assertEqual(r_w1.returncode, 0, r_w1.stderr)
+        self.assertEqual(self.sb.uci_get("wireless.radio1.tx_burst"), "0")
+        self.assertIn("tx_queue_data2_cwmin=31", self.sb.uci_get("wireless.radio1.hostapd_options"))
+        self.assertEqual(self.sb.uci_get("wireless.radio1.he_mu_edca_ac_be_timer"), "1")
+        self.assertEqual(self.sb.uci_get("wireless.radio0.he_mu_edca_ac_be_timer"), "1")
+        self.assertFalse(self.sb.uci_get("wireless.radio0.tx_burst"))
+        r_w0 = self.sb.run_control("wifi-wifi6-toggle", "0")
+        self.assertEqual(r_w0.returncode, 0, r_w0.stderr)
+        self.assertEqual(self.sb.uci_get("wireless.radio1.tx_burst"), "2.0")
+        self.assertNotIn("tx_queue_data2_cwmin=31", self.sb.uci_get("wireless.radio1.hostapd_options") or "")
+        self.assertFalse(self.sb.uci_get("wireless.radio1.he_mu_edca_ac_be_timer"))
+
+        # 3. Guest SQM CAKE uses explicit nonat
+        tc_log = os.path.join(base, "tc_guest.log")
+        tc_bin = os.path.join(self.sb.bin_dir, "tc")
+        with open(tc_bin, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\necho "$*" >> "{tc_log}"\nexit 0\n')
+        os.chmod(tc_bin, 0o755)
+        self.sb.uci_set("network.guest=interface")
+        self.sb.uci_set("network.guest.device=br-guest")
+        self.sb.uci_set("qos_equipe.guest=guest_limit")
+        self.sb.uci_set("qos_equipe.guest.enabled=1")
+        self.sb.uci_set("qos_equipe.guest.download_kbps=50000")
+        self.sb.uci_set("qos_equipe.guest.upload_kbps=0")
+        r_gst = self.sb.run_sh('ARK_SQM_TEST_TC=1 . "$ARK_LIB_DIR/common.sh"; . "$ARK_LIB_DIR/modules/sqm.sh"; guest_l3_device() { echo br-guest; }; apply_guest_tc_limit')
+        self.assertEqual(r_gst.returncode, 0, r_gst.stderr)
+        with open(tc_log, encoding="utf-8") as f:
+            self.assertIn("cake bandwidth 50000kbit besteffort dual-dsthost nonat", f.read())
+
+        # 4. dnsmasq use-stale-cache=3600 non-destructive add & remove
+        self.sb.uci_set("dhcp.@dnsmasq[0].extraconftext=min-cache-ttl=60")
+        r_st1 = self.sb.run_sh('ARK_TEST_DNSMASQ_STALE=1 . "$ARK_LIB_DIR/modules/system_hardware_leds.sh"; ark_dnsmasq_sync_stale_cache 10000; uci commit dhcp')
+        self.assertEqual(r_st1.returncode, 0, r_st1.stderr)
+        ext1 = self.sb.uci_get("dhcp.@dnsmasq[0].extraconftext")
+        self.assertIn("min-cache-ttl=60", ext1)
+        self.assertIn("use-stale-cache=3600", ext1)
+        r_st0 = self.sb.run_sh('ARK_TEST_DNSMASQ_STALE=1 . "$ARK_LIB_DIR/modules/system_hardware_leds.sh"; ark_dnsmasq_sync_stale_cache 0; uci commit dhcp')
+        self.assertEqual(r_st0.returncode, 0, r_st0.stderr)
+        ext0 = self.sb.uci_get("dhcp.@dnsmasq[0].extraconftext")
+        self.assertIn("min-cache-ttl=60", ext0)
+        self.assertNotIn("use-stale-cache", ext0)
+
+        # 5. sync_dns_intercept toggles Firefox DoH & iCloud Private Relay canary domains cleanly
+        r_ci1 = self.sb.run_sh('. "$ARK_LIB_DIR/common.sh"; . "$ARK_LIB_DIR/modules/adblock.sh"; sync_dns_intercept 1')
+        self.assertEqual(r_ci1.returncode, 0, r_ci1.stderr)
+        addrs1 = self.sb.uci_get("dhcp.@dnsmasq[0].address")
+        for dom in ("/use-application-dns.net/", "/mask.icloud.com/", "/mask-h2.icloud.com/"):
+            self.assertIn(dom, addrs1)
+        r_ci0 = self.sb.run_sh('. "$ARK_LIB_DIR/common.sh"; . "$ARK_LIB_DIR/modules/adblock.sh"; sync_dns_intercept 0')
+        self.assertEqual(r_ci0.returncode, 0, r_ci0.stderr)
+        addrs0 = self.sb.uci_get("dhcp.@dnsmasq[0].address") or ""
+        for dom in ("/use-application-dns.net/", "/mask.icloud.com/", "/mask-h2.icloud.com/"):
+            self.assertNotIn(dom, addrs0)
+
+        # 6. flush_stale_leases purges offline unconfigured equipe_devices while preserving configured & static-lease devices
+        lease_file = os.path.join(base, "tmp", "dhcp.leases")
+        with open(lease_file, "w", encoding="utf-8") as f:
+            f.write("1700000000 aa:bb:cc:dd:ee:01 192.168.73.50 online-dev *\n")
+        os.makedirs(os.path.join(base, "proc", "net"), exist_ok=True)
+        with open(os.path.join(base, "proc", "net", "arp"), "w", encoding="utf-8") as f:
+            f.write("IP address HW type Flags HW address Mask Device\n192.168.73.50 0x1 0x2 aa:bb:cc:dd:ee:01 * br-lan\n")
+        self.sb.uci_set("dhcp.@dnsmasq[0].leasefile=/tmp/dhcp.leases")
+        self.sb.uci_set("dhcp.hstatic=host")
+        self.sb.uci_set("dhcp.hstatic.mac=aa:bb:cc:dd:ee:03")
+        self.sb.uci_set("equipe_devices.dev_online=device")
+        self.sb.uci_set("equipe_devices.dev_online.mac=aa:bb:cc:dd:ee:01")
+        self.sb.uci_set("equipe_devices.dev_named=device")
+        self.sb.uci_set("equipe_devices.dev_named.mac=aa:bb:cc:dd:ee:02")
+        self.sb.uci_set("equipe_devices.dev_named.name=TV-Sala")
+        self.sb.uci_set("equipe_devices.dev_static=device")
+        self.sb.uci_set("equipe_devices.dev_static.mac=aa:bb:cc:dd:ee:03")
+        self.sb.uci_set("equipe_devices.dev_orphan=device")
+        self.sb.uci_set("equipe_devices.dev_orphan.mac=aa:bb:cc:dd:ee:04")
+        r_fl = self.sb.run_control("flush-stale-leases")
+        self.assertEqual(r_fl.returncode, 0, r_fl.stderr)
+        fl_res = json.loads(r_fl.stdout)
+        self.assertEqual(fl_res["purged_devices"], 1)
+        self.assertFalse(self.sb.uci_get("equipe_devices.dev_orphan"))
+        self.assertEqual(self.sb.uci_get("equipe_devices.dev_online"), "device")
+        self.assertEqual(self.sb.uci_get("equipe_devices.dev_named"), "device")
+        self.assertEqual(self.sb.uci_get("equipe_devices.dev_static"), "device")
+
+        # 7. Doctor detects AdGuard querylog file_enabled: true (WARN) and auto-fixes to false (FIXED)
+        agh_dir = os.path.join(base, "etc", "adguardhome")
+        os.makedirs(agh_dir, exist_ok=True)
+        agh_yaml = os.path.join(agh_dir, "adguardhome.yaml")
+        with open(agh_yaml, "w", encoding="utf-8") as f:
+            f.write("dns:\n  port: 5335\nquerylog:\n  enabled: true\n  file_enabled: true\n  size_memory: 5000\n")
+        os.chmod(agh_yaml, 0o600)
+        self.sb.uci_set("equipe_perf.settings.adblock_enabled=1")
+        self.sb.uci_set("equipe_perf.settings.adguard_enabled=1")
+        self.sb.uci_set("dhcp.@dnsmasq[0].server=127.0.0.1#5335")
+        self.sb.uci_set("dhcp.@dnsmasq[0].cachesize=0")
+        r_docw = self.sb.run_control("doctor-run")
+        self.assertEqual(r_docw.returncode, 0, r_docw.stderr)
+        qchk1 = [c for c in json.loads(r_docw.stdout)["checks"] if c["name"] == "Protecao Flash QueryLog AdGuard"]
+        self.assertTrue(qchk1 and qchk1[0]["status"] == "WARN", f"Expected WARN for querylog file_enabled:true, got {qchk1}")
+        r_docf = self.sb.run_control("doctor-fix")
+        self.assertEqual(r_docf.returncode, 0, r_docf.stderr)
+        qchk2 = [c for c in json.loads(r_docf.stdout)["checks"] if c["name"] == "Protecao Flash QueryLog AdGuard"]
+        self.assertTrue(qchk2 and qchk2[0]["status"] == "FIXED", f"Expected FIXED for querylog file_enabled, got {qchk2}")
+        with open(agh_yaml, encoding="utf-8") as f:
+            self.assertIn("file_enabled: false", f.read())
 
 
 if __name__ == "__main__":

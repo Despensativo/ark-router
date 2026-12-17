@@ -21876,3 +21876,12 @@ msgstr "Per-Core Usage"
 
 msgid "Ver detalhes e acelerações ativas do Kernel customizado ARK"
 msgstr "View details and active accelerations of the ARK custom kernel"
+
+msgid "Protecao Flash QueryLog AdGuard"
+msgstr "AdGuard QueryLog Flash Protection"
+
+msgid "querylog.file_enabled ajustado para false (mantem logs em RAM sem desgaste de flash)."
+msgstr "querylog.file_enabled set to false (keeps query logs in RAM to avoid flash wear)."
+
+msgid "AdGuard Home esta gravando querylog em disco (file_enabled: true); ative modo somente RAM para proteger a flash."
+msgstr "AdGuard Home is writing query logs to disk (file_enabled: true); enable RAM-only mode to protect flash storage."

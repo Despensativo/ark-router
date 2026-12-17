@@ -915,9 +915,9 @@ ethtool() { return 0; }
 ark_sync_gaming_ports_and_bql
 ''')
         self.assertEqual(r1.returncode, 0, r1.stderr)
-        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '14000')
+        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '6000')
         self.assertEqual((dbg / 'phy0' / 'aql_txq_limit').read_text().strip(), '3 1500 3000')
-        self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '10000')
+        self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '3000')
         self.assertEqual((dbg / 'phy1' / 'aql_txq_limit').read_text().strip(), '3 1000 2000')
 
         self.sb.uci_set('sqm.wan1.enabled=0')
@@ -929,8 +929,8 @@ ethtool() { return 0; }
 ark_sync_gaming_ports_and_bql
 ''')
         self.assertEqual(r2.returncode, 0, r2.stderr)
-        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '16000')
-        self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '10000')
+        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '7200')
+        self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '3000')
 
     def test_qdisc_opt_swap_deduplicates_simple_flags_preserving_kv_pairs(self):
         res = self.sb.run_sh('''
@@ -1198,8 +1198,8 @@ ark_sync_gaming_ports_and_bql
         et_log = (Path(self.sb.temp_dir) / 'ethtool_dec.log').read_text()
         self.assertIn('-A eth0 autoneg off rx off tx off', et_log)
         self.assertIn('-A eth1 autoneg off rx off tx off', et_log)
-        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '14000')
-        self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '10000')
+        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '6000')
+        self.assertEqual((dbg / 'phy1' / 'aql_threshold').read_text().strip(), '3000')
 
         # Desligando SQM restaura eth0 limit_max para 1879048192 e AQL para padrao
         self.sb.uci_set('sqm.wan1.enabled=0')
@@ -1212,7 +1212,7 @@ ark_sync_gaming_ports_and_bql
 ''')
         self.assertEqual(r_off.returncode, 0, r_off.stderr)
         self.assertEqual((eth0_bql / 'limit_max').read_text().strip(), '1879048192')
-        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '16000')
+        self.assertEqual((dbg / 'phy0' / 'aql_threshold').read_text().strip(), '7200')
 
         # 2. Gate de kernel Linux >= 7.2 para auto-unlock de cake_mq em ifb4* (AL-ARK-035)
         (Path(self.sb.temp_dir) / 'sys' / 'module' / 'sch_cake_mq').mkdir(parents=True, exist_ok=True)

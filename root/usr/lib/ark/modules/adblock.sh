@@ -1084,6 +1084,37 @@ sync_dns_intercept() {
 		uci -q delete firewall.ark_dot_reject 2>/dev/null || true
 	fi
 	_adblock_sync_dns_bypass "$enabled" "$mode_hint"
+	# Canary DoH/iCloud Private Relay (RFC/Apple/Mozilla): garante que Firefox e iOS/Safari respeitem
+	# o bloqueio/controle parental local quando a interceptacao DNS estiver ativa (opt-out: dns_canary_block=0).
+	local _canary_en=0 _canary_dom _canary_dirty=0 _cur_addrs
+	if [ "$enabled" = "1" ] && [ "$(uci -q get equipe_perf.settings.dns_canary_block 2>/dev/null || printf '1')" != "0" ]; then
+		_canary_en=1
+	fi
+	if [ -f "${ARK_ROOT:-}/etc/config/dhcp" ] || [ -n "${UCI_CONFIG_DIR:-}" -a -f "${UCI_CONFIG_DIR}/dhcp" ]; then
+		_cur_addrs="$(uci -q get dhcp.@dnsmasq[0].address 2>/dev/null || true)"
+		for _canary_dom in '/use-application-dns.net/' '/mask.icloud.com/' '/mask-h2.icloud.com/'; do
+			if [ "$_canary_en" = "1" ]; then
+				case " $_cur_addrs " in
+					*" $_canary_dom "*) ;;
+					*)
+						uci -q add_list "dhcp.@dnsmasq[0].address=$_canary_dom" 2>/dev/null || true
+						_canary_dirty=1
+						;;
+				esac
+			else
+				case " $_cur_addrs " in
+					*" $_canary_dom "*)
+						uci -q del_list "dhcp.@dnsmasq[0].address=$_canary_dom" 2>/dev/null || true
+						_canary_dirty=1
+						;;
+				esac
+			fi
+		done
+		if [ "$_canary_dirty" = "1" ]; then
+			uci commit dhcp 2>/dev/null || true
+			[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
+		fi
+	fi
 	uci commit firewall
 	[ -x "${ARK_ROOT:-}/etc/init.d/firewall" ] && "${ARK_ROOT:-}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
 }
@@ -1672,6 +1703,20 @@ adblock_enable() {
 			else
 				users_yaml_block="users: []"
 			fi
+			local _agh_mem_kb _agh_mem_mb _agh_c_mb _agh_sub_mb _agh_c_bytes _agh_sub_bytes _agh_qlog_mem
+			_agh_mem_kb="$(awk '/MemTotal:/ {print $2; exit}' "${root_pfx}/proc/meminfo" 2>/dev/null || echo 524288)"
+			case "$_agh_mem_kb" in ''|*[!0-9]*) _agh_mem_kb=524288 ;; esac
+			_agh_mem_mb=$((_agh_mem_kb / 1024))
+			_agh_c_mb=16; _agh_qlog_mem=1000
+			if [ "$_agh_mem_mb" -ge 700 ]; then
+				_agh_c_mb=64; _agh_qlog_mem=5000
+			elif [ "$_agh_mem_mb" -ge 380 ]; then
+				_agh_c_mb=32; _agh_qlog_mem=2000
+			fi
+			_agh_sub_mb="$_agh_c_mb"
+			[ "$_agh_sub_mb" -gt 16 ] && _agh_sub_mb=16
+			_agh_c_bytes=$((_agh_c_mb * 1048576))
+			_agh_sub_bytes=$((_agh_sub_mb * 1048576))
 			(
 				umask 077
 				cat <<EOF > "$agh_yaml"
@@ -1698,7 +1743,7 @@ dns:
     - 9.9.9.9
   upstream_mode: parallel
   fastest_addr: false
-  cache_size: 67108864
+  cache_size: ${_agh_c_bytes}
   cache_ttl_min: 0
   cache_ttl_max: 0
   cache_optimistic: true
@@ -1706,9 +1751,9 @@ filtering:
   filtering_enabled: true
   protection_enabled: true
   safebrowsing_enabled: true
-  safebrowsing_cache_size: 67108864
+  safebrowsing_cache_size: ${_agh_sub_bytes}
   parental_enabled: false
-  parental_cache_size: 67108864
+  parental_cache_size: ${_agh_sub_bytes}
   safe_search:
     enabled: false
     bing: true
@@ -1718,7 +1763,13 @@ filtering:
     pixabay: true
     yandex: true
     youtube: true
-  safesearch_cache_size: 67108864
+  safesearch_cache_size: ${_agh_sub_bytes}
+querylog:
+  enabled: true
+  file_enabled: false
+  interval: 24h
+  size_memory: ${_agh_qlog_mem}
+  ignored: []
 filters:
   - enabled: true
     id: 1

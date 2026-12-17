@@ -420,7 +420,7 @@ ark_hw_latency_profile() {
 
 	if [ "$sqm_on" -eq 1 ]; then
 		ARK_LAT_MODE="sqm"
-		if [ "$max_dl" -ge 700000 ] 2>/dev/null; then
+		if [ "$max_dl" -ge 1200000 ] 2>/dev/null; then
 			ARK_GRO_CAP=32768
 		elif [ "$max_dl" -ge 300000 ] 2>/dev/null; then
 			ARK_GRO_CAP=16384
@@ -3057,7 +3057,7 @@ ark_hw_apply_wifi_aql() {
 
 		case "$max_width" in
 			320)
-				thr=16000
+				thr=4200
 				vo_lim="1000 2000"
 				vi_lim="1500 3000"
 				be_lim="2000 3500"
@@ -3066,7 +3066,7 @@ ark_hw_apply_wifi_aql() {
 				[ "$low_ram" -eq 1 ] && { fql=4096; fqm=16777216; }
 				;;
 			160)
-				thr=12000
+				thr=3000
 				vo_lim="1000 2000"
 				vi_lim="1500 2500"
 				be_lim="1500 2500"
@@ -3075,7 +3075,7 @@ ark_hw_apply_wifi_aql() {
 				[ "$low_ram" -eq 1 ] && { fql=4096; fqm=16777216; }
 				;;
 			80)
-				thr=10000
+				thr=3000
 				vo_lim="1000 2000"
 				vi_lim="1500 2500"
 				be_lim="1500 2500"
@@ -3084,8 +3084,8 @@ ark_hw_apply_wifi_aql() {
 				[ "$low_ram" -eq 1 ] && { fql=2048; fqm=8388608; }
 				;;
 			40)
-				thr=13000
-				[ "$mode" = "restore" ] && thr=15000
+				thr=3600
+				[ "$mode" = "restore" ] && thr=4500
 				vo_lim="1000 2000"
 				vi_lim="1500 2500"
 				be_lim="1500 3000"
@@ -3094,8 +3094,8 @@ ark_hw_apply_wifi_aql() {
 				[ "$low_ram" -eq 1 ] && { fql=2048; fqm=8388608; }
 				;;
 			*)
-				thr=14000
-				[ "$mode" = "restore" ] && thr=16000
+				thr=6000
+				[ "$mode" = "restore" ] && thr=7200
 				vo_lim="1500 3000"
 				vi_lim="2000 3500"
 				be_lim="2500 5000"

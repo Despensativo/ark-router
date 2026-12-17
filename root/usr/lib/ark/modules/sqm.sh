@@ -2118,7 +2118,7 @@ apply_guest_tc_limit() {
 		command -v ethtool >/dev/null 2>&1 && ethtool -K "$dev" gro off 2>/dev/null || true
 	fi
 	if [ "$download" -gt 0 ]; then
-		if ! tc_err="$(tc qdisc replace dev "$dev" root cake bandwidth "${download}kbit" besteffort dual-dsthost 2>&1)"; then
+		if ! tc_err="$(tc qdisc replace dev "$dev" root cake bandwidth "${download}kbit" besteffort dual-dsthost nonat 2>&1)"; then
 			tc_err="$(tc qdisc replace dev "$dev" root tbf rate "${download}kbit" burst 64kb latency 50ms 2>&1)" || {
 				printf '%s\n' "$tc_err" >&2
 				return 1

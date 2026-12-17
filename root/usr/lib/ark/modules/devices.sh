@@ -168,8 +168,42 @@ EOF_LEASE
 		fi
 		rm -f "${root_pfx}/tmp/ark-stations-cache.json" "${root_pfx}/tmp/ark-stations-cache.ts" "${root_pfx}/tmp/ark-fp-cache.json" "${root_pfx}/tmp/ark-fp-cache.ts" 2>/dev/null || true
 	fi
+	local purged_devices=0 static_macs=" " live_lease_macs=" " dev_sec d_mac d_umac d_has_cfg dev_dirty=0 _d_k _d_v
+	if [ -f "${root_pfx}/etc/config/equipe_devices" ] || [ -n "${UCI_CONFIG_DIR:-}" -a -f "${UCI_CONFIG_DIR}/equipe_devices" ]; then
+		for _d_k in $(uci -q show dhcp 2>/dev/null | sed -n "s/^dhcp\.\([^.=]*\)\.mac='*\([^']*\)'*$/\2/p"); do
+			static_macs="$static_macs$(printf '%s' "$_d_k" | tr 'a-f' 'A-F') "
+		done
+		if [ -f "$lease_file" ]; then
+			for _d_k in $(awk 'NF>=2{print $2}' "$lease_file" 2>/dev/null); do
+				live_lease_macs="$live_lease_macs$(printf '%s' "$_d_k" | tr 'a-f' 'A-F') "
+			done
+		fi
+		for dev_sec in $(uci -q show equipe_devices 2>/dev/null | sed -n 's/^equipe_devices\.\([^.=]*\)=device$/\1/p'); do
+			d_mac="$(uci -q get "equipe_devices.$dev_sec.mac" 2>/dev/null | tr -d ' \t\r\n' || true)"
+			[ -n "$d_mac" ] || continue
+			d_umac="$(printf '%s' "$d_mac" | tr 'a-f' 'A-F')"
+			case " $wifi_macs $active_arp $live_lease_macs $static_macs " in
+				*" $d_umac "*) continue ;;
+			esac
+			d_has_cfg=0
+			for _d_k in name custom_name blocked blocked_services custom_dns limit_enabled limit_down limit_up parental_block parental_mode role safesearch wan_route pinned static_ip ip_protocol; do
+				_d_v="$(uci -q get "equipe_devices.$dev_sec.$_d_k" 2>/dev/null | tr -d ' \t\r\n' || true)"
+				case "$_d_k:$_d_v" in
+					*:|*:0|*:none|*:default|*:dual|*:auto) ;;
+					*) d_has_cfg=1; break ;;
+				esac
+			done
+			if [ "$d_has_cfg" = "0" ]; then
+				uci -q delete "equipe_devices.$dev_sec" 2>/dev/null && {
+					purged_devices=$((purged_devices + 1))
+					dev_dirty=1
+				}
+			fi
+		done
+		[ "$dev_dirty" = "1" ] && uci commit equipe_devices 2>/dev/null || true
+	fi
 	rm -f "$tmp_leases" 2>/dev/null || true
-	printf '{"ok":true,"purged":%d}\n' "$purged_count"
+	printf '{"ok":true,"purged":%d,"purged_leases":%d,"purged_devices":%d}\n' "$((purged_count + purged_devices))" "$purged_count" "$purged_devices"
 }
 
 device_get_stations() {

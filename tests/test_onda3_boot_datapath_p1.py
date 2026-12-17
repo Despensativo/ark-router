@@ -255,13 +255,13 @@ exit 0
 """,
         )
 
-        # F0-P1-04: HE160 -> 12000 (not 14000), EHT320 -> 16000 (not 14000), HE40+iw80 -> 10000
+        # F0-P1-04: HE160 -> 3000 (1.2x high), EHT320 -> 4200, HE40+iw80 -> 3000
         r = self.sb.run_sh('ARK_HW_TEST_IW=1; export ARK_HW_TEST_IW; . "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_apply_wifi_aql sqm')
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual((dbg / "phy0/aql_threshold").read_text(encoding="utf-8").strip(), "12000")
+        self.assertEqual((dbg / "phy0/aql_threshold").read_text(encoding="utf-8").strip(), "3000")
         self.assertEqual((dbg / "phy0/aqm").read_text(encoding="utf-8").strip(), "fq_quantum 1200")
-        self.assertEqual((dbg / "phy1/aql_threshold").read_text(encoding="utf-8").strip(), "16000")
-        self.assertEqual((dbg / "phy2/aql_threshold").read_text(encoding="utf-8").strip(), "10000")
+        self.assertEqual((dbg / "phy1/aql_threshold").read_text(encoding="utf-8").strip(), "4200")
+        self.assertEqual((dbg / "phy2/aql_threshold").read_text(encoding="utf-8").strip(), "3000")
 
         # F0-P1-15: wifi6_accel=0 MUST be respected in "restore" mode too!
         self.sb.uci_set("equipe_dashboard.wifi=settings")

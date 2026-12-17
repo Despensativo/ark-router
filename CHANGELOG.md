@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.42
+
+- **Atualização Incremental v2.2.42 (16/12/2026)**:
+  - Otimizações universais Wi-Fi 5/6 GHz (tx_burst=0, cwmin=31, MU-EDCA 8ms, AQL proporcional 1.2x), GRO 16KB até 1.2G, Guest SQM nonat, dnsmasq use-stale-cache não-destrutivo, bloqueio canary DoH/iCloud Private Relay, proteção flash QueryLog AdGuard Home e limpeza 1-clique de MACs offline
+
 ## 2.2.41
 
 - **Atualização Incremental v2.2.41 (15/12/2026)**:

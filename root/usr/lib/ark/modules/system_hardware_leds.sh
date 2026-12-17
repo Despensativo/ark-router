@@ -1165,6 +1165,31 @@ detect_hardware_silicon_profile() {
 	fi
 }
 
+# Sincroniza use-stale-cache=3600 no dnsmasq de forma nao-destrutiva (preserva demais diretivas em extraconftext)
+ark_dnsmasq_sync_stale_cache() {
+	local want_cache="${1:-0}" cur_extra cleaned new_extra supports=0
+	case "$want_cache" in ''|*[!0-9]*) want_cache=0 ;; esac
+	if [ "${ARK_TEST_DNSMASQ_STALE:-0}" = "1" ]; then
+		supports=1
+	elif [ -z "${ARK_ROOT:-}" ] && command -v dnsmasq >/dev/null 2>&1 && dnsmasq --help 2>&1 | grep -q 'use-stale-cache'; then
+		supports=1
+	fi
+	cur_extra="$(uci -q get dhcp.@dnsmasq[0].extraconftext 2>/dev/null || true)"
+	cleaned="$(printf '%b\n' "$cur_extra" | awk '!/^[[:space:]]*use-stale-cache([[:space:]]*=|[[:space:]]|$)/ && NF > 0 { out = (out ? out "\\n" : "") $0 } END { printf "%s", out }')"
+	if [ "$want_cache" -gt 0 ] 2>/dev/null && [ "$supports" = "1" ]; then
+		new_extra="${cleaned:+${cleaned}\\n}use-stale-cache=3600"
+	else
+		new_extra="$cleaned"
+	fi
+	[ "$cur_extra" = "$new_extra" ] && return 1
+	if [ -n "$new_extra" ]; then
+		uci -q set "dhcp.@dnsmasq[0].extraconftext=$new_extra"
+	else
+		uci -q delete dhcp.@dnsmasq[0].extraconftext 2>/dev/null || true
+	fi
+	return 0
+}
+
 system_hardware_auto_tune() {
 	local sqm_active mwan3_active vpn_active nlbwmon_active storage_active heavy_daemon_active s mwan_enabled_count iface sys_net_dir vpn_dev services_detected
 	local effective_ram_tier mem_avail_kb mem_avail_mb offload_reason irq_action rps_mask rps_f sysctl_dir ct_max rmem wmem backlog
@@ -1513,6 +1538,7 @@ EOF
 
 	# --- 6. Dimensionamento de Cache do DNSmasq (preserva cachesize superior em sistemas >= 256MB RAM) ---
 	if [ -f /etc/config/dhcp ] || [ -n "${ARK_ROOT}" -a -f "${ARK_ROOT}/etc/config/dhcp" ] || [ -n "${UCI_CONFIG_DIR}" -a -f "${UCI_CONFIG_DIR}/dhcp" ]; then
+		local _dm_changed=0
 		cur_dns_cache="$(uci -q get dhcp.@dnsmasq[0].cachesize || true)"
 		if ark_is_satellite_or_ap; then
 			dns_cache=150
@@ -1525,6 +1551,12 @@ EOF
 		fi
 		if [ "$cur_dns_cache" != "$dns_cache" ]; then
 			uci -q set "dhcp.@dnsmasq[0].cachesize=$dns_cache"
+			_dm_changed=1
+		fi
+		if ! ark_is_satellite_or_ap && ark_dnsmasq_sync_stale_cache "$dns_cache"; then
+			_dm_changed=1
+		fi
+		if [ "$_dm_changed" = "1" ]; then
 			uci commit dhcp
 			/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
 		fi

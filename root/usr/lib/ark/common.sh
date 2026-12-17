@@ -5,7 +5,7 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.41"
+ARK_ROUTER_VERSION="2.2.42"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
@@ -114,7 +114,7 @@ ark_doctor_lock_dir() {
 
 ark_adguard_config_path() {
 	local root_prefix="${ARK_ROOT:-}" cfg=""
-	cfg="$(_ark_uci get adguardhome.config.config 2>/dev/null || true)"
+	cfg="$(_ark_uci get adguardhome.config.config 2>/dev/null || _ark_uci get adguardhome.config.config_file 2>/dev/null || true)"
 	if [ -n "$cfg" ]; then
 		if [ -n "$root_prefix" ]; then
 			case "$cfg" in

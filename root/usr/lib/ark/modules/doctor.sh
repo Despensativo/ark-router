@@ -3480,6 +3480,21 @@ EOF
 					add_check "Deduplicacao de Cache DNS" "WARN" "dnsmasq esta com cachesize=$_agh_dm_cache na frente do AdGuard Home (reduz eficacia do cache otimista)."
 				fi
 			fi
+			local _agh_y _agh_u _agh_g
+			_agh_y="$(ark_adguard_config_path 2>/dev/null || printf '%s' "${ARK_ROOT:-}/etc/adguardhome/adguardhome.yaml")"
+			if [ -f "$_agh_y" ] && awk '/^querylog:/{in_q=1;next} /^[^[:space:]]/{in_q=0} in_q && /^[[:space:]]*file_enabled:[[:space:]]*true/{found=1} END{exit !found}' "$_agh_y" 2>/dev/null; then
+				if [ "$auto_fix" = 1 ]; then
+					_agh_u="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get adguardhome.config.user || echo 'adguardhome')"
+					_agh_g="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get adguardhome.config.group || echo 'adguardhome')"
+					( umask 077; awk '/^querylog:/{in_q=1} /^[^[:space:]]/ && !/^querylog:/{in_q=0} in_q && /^[[:space:]]*file_enabled:[[:space:]]*true/{sub(/true/, "false")} {print}' "$_agh_y" > "${_agh_y}.tmp" && mv -f "${_agh_y}.tmp" "$_agh_y" && chmod 600 "$_agh_y" ) 2>/dev/null || true
+					[ -z "${ARK_ROOT}" ] && chown "${_agh_u}:${_agh_g}" "$_agh_y" 2>/dev/null || true
+					[ -z "${ARK_ROOT}" ] && [ -x /etc/init.d/adguardhome ] && /etc/init.d/adguardhome restart >/dev/null 2>&1 || true
+					fixes_applied=$((fixes_applied + 1))
+					add_check "Protecao Flash QueryLog AdGuard" "FIXED" "querylog.file_enabled ajustado para false (mantem logs em RAM sem desgaste de flash)."
+				else
+					add_check "Protecao Flash QueryLog AdGuard" "WARN" "AdGuard Home esta gravando querylog em disco (file_enabled: true); ative modo somente RAM para proteger a flash."
+				fi
+			fi
 		fi
 	fi
 
