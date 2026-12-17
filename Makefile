@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-ark-router
-PKG_VERSION:=2.2.46
+PKG_VERSION:=2.2.47
 PKG_RELEASE:=1
 PKG_MAINTAINER:=ARK Router contributors
 PKG_LICENSE:=MIT
@@ -518,7 +518,7 @@ define ArkCommonPrerm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
 case "$${1:-}:$${2:-}" in *upgrade*) exit 0 ;; esac
-for svc in ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch ark-roam-rebind ark-rrmd; do
+for svc in ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-einat ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch ark-roam-rebind ark-rrmd; do
 	[ -x "/etc/init.d/$$svc" ] && "/etc/init.d/$$svc" stop >/dev/null 2>&1 || true
 	[ -x "/etc/init.d/$$svc" ] && "/etc/init.d/$$svc" disable >/dev/null 2>&1 || true
 done
@@ -538,7 +538,7 @@ uci -q delete firewall.ark_ksmbd_guest 2>/dev/null || true
 uci -q delete firewall.ark_ksmbd_iot 2>/dev/null || true
 uci -q delete firewall.ark_starlink 2>/dev/null || true
 uci -q commit firewall 2>/dev/null || true
-rm -f /etc/ark/apply_starlink.sh /etc/ark/ark_starlink.nft /etc/msmtprc 2>/dev/null || true
+rm -f /etc/ark/apply_starlink.sh /etc/ark/ark_starlink.nft /etc/msmtprc /tmp/ark-einat.toml /usr/share/nftables.d/chain-pre/*/10-ark-einat.nft 2>/dev/null || true
 [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
 exit 0
 endef

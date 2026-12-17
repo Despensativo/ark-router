@@ -22095,3 +22095,75 @@ msgstr "Sobreposição 5 GHz"
 
 msgid "AP vizinho ouvido acima de -62 dBm: considere reduzir a potência TX 5 GHz do nó mais forte para melhorar o roaming Apple/Android."
 msgstr "AP vizinho ouvido acima de -62 dBm: considere reduzir a potência TX 5 GHz do nó mais forte para melhorar o roaming Apple/Android."
+
+msgid "Full Cone eBPF (TCP + UDP)"
+msgstr "Full Cone eBPF (TCP + UDP)"
+
+msgid "Full Cone eBPF (Híbrido UDP)"
+msgstr "Full Cone eBPF (Híbrido UDP)"
+
+msgid "SFO + SQM/CAKE preservados"
+msgstr "SFO + SQM/CAKE preservados"
+
+msgid "Ative Full Cone eBPF, UPnP/IGDv1 ou DMZ para abrir portas automaticamente"
+msgstr "Ative Full Cone eBPF, UPnP/IGDv1 ou DMZ para abrir portas automaticamente"
+
+msgid "Modo Full Cone no Kernel (%s)"
+msgstr "Modo Full Cone no Kernel (%s)"
+
+msgid "Full Cone NAT via eBPF (einat TCX)"
+msgstr "Full Cone NAT via eBPF (einat TCX)"
+
+msgid "Híbrido UDP (Recomendado)"
+msgstr "Híbrido UDP (Recomendado)"
+
+msgid "Total (TCP + UDP)"
+msgstr "Total (TCP + UDP)"
+
+msgid "Híbrido UDP (Recomendado): aplica Full Cone NAT1 real (RFC 4787) em todo o UDP de jogos, consoles, STUN e VoIP mantendo TCP no SFO + SQM/CAKE sem perda de upload. Total (TCP + UDP): estende Full Cone também para TCP (ex.: Natter/natmap) com leve uso adicional de CPU. Portas abaixo de 10000 permanecem reservadas para serviços locais e redirecionamentos."
+msgstr "Híbrido UDP (Recomendado): aplica Full Cone NAT1 real (RFC 4787) em todo o UDP de jogos, consoles, STUN e VoIP mantendo TCP no SFO + SQM/CAKE sem perda de upload. Total (TCP + UDP): estende Full Cone também para TCP (ex.: Natter/natmap) com leve uso adicional de CPU. Portas abaixo de 10000 permanecem reservadas para serviços locais e redirecionamentos."
+
+msgid "SFO + SQM ATIVOS"
+msgstr "SFO + SQM ATIVOS"
+
+msgid "Full Cone NAT1 via eBPF requer kernel com suporte BTF (/sys/kernel/btf/vmlinux — disponível no ARK Kernel ark3+ para roteadores com >= 32 MB de flash) e binário einat. No kernel atual, o ARK mantém Cone EIM + UPnP IGDv1/PCP + DMZ."
+msgstr "Full Cone NAT1 via eBPF requer kernel com suporte BTF (/sys/kernel/btf/vmlinux — disponível no ARK Kernel ark3+ para roteadores com >= 32 MB de flash) e binário einat. No kernel atual, o ARK mantém Cone EIM + UPnP IGDv1/PCP + DMZ."
+
+msgid "Este kernel já possui suporte BTF (/sys/kernel/btf/vmlinux), mas o binário /usr/bin/einat não está instalado. Instale o einat-ebpf ou use uma imagem ARK Kernel ark3+ completa para ativar o Full Cone NAT1 com SFO + SQM."
+msgstr "Este kernel já possui suporte BTF (/sys/kernel/btf/vmlinux), mas o binário /usr/bin/einat não está instalado. Instale o einat-ebpf ou use uma imagem ARK Kernel ark3+ completa para ativar o Full Cone NAT1 com SFO + SQM."
+
+msgid "einat-ebpf legado suporta apenas ativar (1) ou desativar (0)."
+msgstr "einat-ebpf legado suporta apenas ativar (1) ou desativar (0)."
+
+msgid "Firmware OpenWrt oficial sem kmod-nft-fullcone nem einat-ebpf com BTF no kernel. Use o Kernel ARK (ark3+ com BTF) ou mantenha Cone EIM + UPnP/DMZ."
+msgstr "Firmware OpenWrt oficial sem kmod-nft-fullcone nem einat-ebpf com BTF no kernel. Use o Kernel ARK (ark3+ com BTF) ou mantenha Cone EIM + UPnP/DMZ."
+
+msgid "einat-ebpf indisponível: requer binário /usr/bin/einat e kernel com BTF (/sys/kernel/btf/vmlinux)."
+msgstr "einat-ebpf indisponível: requer binário /usr/bin/einat e kernel com BTF (/sys/kernel/btf/vmlinux)."
+
+msgid "Falha ao gerar configuração do einat-ebpf."
+msgstr "Falha ao gerar configuração do einat-ebpf."
+
+msgid "Falha ao gravar regras fw4 do einat-ebpf."
+msgstr "Falha ao gravar regras fw4 do einat-ebpf."
+
+msgid "Validação fw4 falhou para as regras do einat-ebpf; alteração revertida com segurança."
+msgstr "Validação fw4 falhou para as regras do einat-ebpf; alteração revertida com segurança."
+
+msgid "einat-ebpf não permaneceu ativo (verifique /sys/kernel/btf/vmlinux e logread); NAT padrão restaurado."
+msgstr "einat-ebpf não permaneceu ativo (verifique /sys/kernel/btf/vmlinux e logread); NAT padrão restaurado."
+
+msgid "NAT / Full Cone"
+msgstr "NAT / Full Cone"
+
+msgid "Clique para configurar o motor NAT e ativar ou desativar o Full Cone NAT"
+msgstr "Clique para configurar o motor NAT e ativar ou desativar o Full Cone NAT"
+
+msgid "🎮 NAT, Full Cone & Portas"
+msgstr "🎮 NAT, Full Cone & Portas"
+
+msgid "NAT, Full Cone & Portas"
+msgstr "NAT, Full Cone & Portas"
+
+msgid "Carregando controles de Full Cone NAT…"
+msgstr "Carregando controles de Full Cone NAT…"

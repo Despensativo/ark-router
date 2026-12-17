@@ -1950,8 +1950,9 @@ ark_sync_packet_steering() {
 }
 
 _ark_write_hybrid_ft_nft() {
-	local nft_file="$1" devs_str="$2" allow_dl="${3:-1}" allow_ul="${4:-0}" wifi_sqm="${5:-0}" ct_bytes_thr="${6:-262144}" nft_devs="" d rules_str="" wifi_ct_chain="" wifi_skip_rule=""
+	local nft_file="$1" devs_str="$2" allow_dl="${3:-1}" allow_ul="${4:-0}" wifi_sqm="${5:-0}" ct_bytes_thr="${6:-262144}" ft_proto="${7:-both}" nft_devs="" d rules_str="" wifi_ct_chain="" wifi_skip_rule="" proto_expr="{ tcp, udp }"
 	case "$ct_bytes_thr" in ''|*[!0-9]*) ct_bytes_thr=262144 ;; esac
+	[ "$ft_proto" = "tcp" ] && proto_expr="tcp"
 	for d in $devs_str; do
 		nft_devs="${nft_devs:+${nft_devs}, }\"${d}\""
 	done
@@ -1966,11 +1967,11 @@ _ark_write_hybrid_ft_nft() {
 "
 	fi
 	if [ "$allow_dl" -eq 1 ]; then
-		rules_str="		meta l4proto { tcp, udp } ct reply bytes > ${ct_bytes_thr} ct reply avgpkt > 700 counter flow add @ark_ft"
+		rules_str="		meta l4proto ${proto_expr} ct reply bytes > ${ct_bytes_thr} ct reply avgpkt > 700 counter flow add @ark_ft"
 	fi
 	if [ "$allow_ul" -eq 1 ]; then
 		rules_str="${rules_str:+${rules_str}
-}		meta l4proto { tcp, udp } ct original bytes > ${ct_bytes_thr} ct original avgpkt > 700 counter flow add @ark_ft"
+}		meta l4proto ${proto_expr} ct original bytes > ${ct_bytes_thr} ct original avgpkt > 700 counter flow add @ark_ft"
 	fi
 	cat > "$nft_file" <<EOF
 table inet ark_hybrid_ft
@@ -2739,13 +2740,22 @@ ark_sync_hybrid_flow_offload() {
 			done
 		fi
 
+		local ft_proto="both"
 		fc_mode="$(_ark_hw_uci get firewall.@defaults[0].fullcone || echo 0)"
 		case "$fc_mode" in
 			1|2) fullcone_on=1 ;;
 		esac
 		if [ "$fullcone_on" -eq 0 ]; then
 			if command -v ark_einat_active >/dev/null 2>&1 && ark_einat_active; then
-				fullcone_on=1
+				# ARK-managed einat-ebpf (TCX) coexists with SFO post-IFB (999-714..717):
+				# Bulk TCP & UDP (>65 KB, avgpkt >700 B — including HTTP/3 QUIC UDP:443 in IPv4/IPv6)
+				# enter @ark_ft while 999-714 routes through pppoe-wan TCX + CAKE, and small gaming/STUN
+				# UDP packets (<700 B) stay cleanly in einat Full Cone.
+				if [ "$sfo_post_ifb" -eq 1 ] && command -v ark_einat_sfo_compatible >/dev/null 2>&1 && ark_einat_sfo_compatible; then
+					fullcone_on=0
+				else
+					fullcone_on=1
+				fi
 			elif [ "$(_ark_hw_uci get einat.global.enabled || echo 0)" = "1" ]; then
 				fullcone_on=1
 			fi
@@ -2921,11 +2931,11 @@ ark_sync_hybrid_flow_offload() {
 					rm -f "$sfo_marker" 2>/dev/null || true
 					command -v ark_kernel_sfo_sysfs_set >/dev/null 2>&1 && ark_kernel_sfo_sysfs_set 0
 				fi
-				_ark_write_hybrid_ft_nft "$nft_new" "$dev_list" "$hybrid_dl" "$hybrid_ul" "$wifi_sqm" "$ct_bytes_thr"
+				_ark_write_hybrid_ft_nft "$nft_new" "$dev_list" "$hybrid_dl" "$hybrid_ul" "$wifi_sqm" "$ct_bytes_thr" "$ft_proto"
 				if [ "$allow_nft" -eq 1 ]; then
 					if ! nft -c -f "$nft_new" >/dev/null 2>&1; then
 						if [ -n "$base_dev_list" ] && [ "$base_dev_list" != "$dev_list" ]; then
-							_ark_write_hybrid_ft_nft "$nft_new" "$base_dev_list" "$hybrid_dl" "$hybrid_ul" "$wifi_sqm" "$ct_bytes_thr"
+							_ark_write_hybrid_ft_nft "$nft_new" "$base_dev_list" "$hybrid_dl" "$hybrid_ul" "$wifi_sqm" "$ct_bytes_thr" "$ft_proto"
 						fi
 					fi
 					if [ -f "$nft_file" ] && cmp -s "$nft_new" "$nft_file" 2>/dev/null && nft list table inet ark_hybrid_ft >/dev/null 2>&1; then

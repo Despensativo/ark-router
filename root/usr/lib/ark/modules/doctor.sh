@@ -3332,7 +3332,11 @@ EOF
 		elif [ "$_nat_dmz_upnp" = "1" ]; then
 			add_check "Topologia NAT & Full Cone" "WARN" "DMZ e UPnP ativos simultaneamente: multiplos consoles podem disputar portas (ex.: UDP 3074). Prefira UPnP + IGDv1 sem DMZ."
 		elif [ "$_nat_fc_act" = "1" ]; then
-			add_check "Topologia NAT & Full Cone" "OK" "Full Cone NAT1 ativo no kernel via $_nat_fc_eng."
+			if [ "$_nat_fc_eng" = "einat_ebpf" ] && command -v ark_einat_sfo_compatible >/dev/null 2>&1 && ark_einat_sfo_compatible; then
+				add_check "Topologia NAT & Full Cone" "OK" "Full Cone NAT1 ativo via einat-ebpf ($(ark_einat_mode 2>/dev/null || echo hybrid)) coexistindo com SFO pos-IFB e SQM/CAKE."
+			else
+				add_check "Topologia NAT & Full Cone" "OK" "Full Cone NAT1 ativo no kernel via $_nat_fc_eng."
+			fi
 		elif [ "$_nat_upnp" = "1" ] || [ "$_nat_dmz" = "1" ]; then
 			add_check "Topologia NAT & Full Cone" "OK" "NAT Aberto ativo via $([ "$_nat_dmz" = "1" ] && printf 'DMZ' || printf 'UPnP/PCP')$([ "$_nat_eim" = "1" ] && printf ' + Cone EIM (masquerade persistent)')."
 		elif [ "$_nat_eim" = "1" ]; then

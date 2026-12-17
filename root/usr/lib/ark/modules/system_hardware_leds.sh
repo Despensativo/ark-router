@@ -1851,7 +1851,7 @@ get_system_hardware_info_raw() {
 
 	# ARK Custom Kernel live capability detection (reuses qos-resources.sh, fail-closed)
 	ak_custom=false; ak_accel="auto"; ak_profile="stock"; ak_rev=""
-	ak_cake_mq=false; ak_sfo_ifb=false; ak_pppoe_rcu=false; ak_wan_tx_mq=false; ak_wan_tx_q=0; ak_dxmit=false; ak_dsa_gro=false
+	ak_cake_mq=false; ak_sfo_ifb=false; ak_pppoe_rcu=false; ak_wan_tx_mq=false; ak_wan_tx_q=0; ak_dxmit=false; ak_dsa_gro=false; ak_btf=false
 	rp_k="${ARK_ROOT:-}"
 	if [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/qos-resources.sh" ] && ! command -v ark_kernel_caps_load >/dev/null 2>&1; then
 		. "${ARK_LIB_DIR:-/usr/lib/ark}/qos-resources.sh" 2>/dev/null || true
@@ -1866,6 +1866,7 @@ get_system_hardware_info_raw() {
 		[ "${ARK_KCAP_SFO_POST_IFB:-0}" = "1" ] && ak_sfo_ifb=true
 		[ "${ARK_KCAP_PPPOE_RCU:-0}" = "1" ] && ak_pppoe_rcu=true
 		[ "${ARK_KCAP_MTK_WAN_TX_MQ:-0}" = "1" ] && ak_wan_tx_mq=true
+		[ "${ARK_KCAP_BTF:-0}" = "1" ] && ak_btf=true
 		ak_wan_tx_q="${ARK_KCAP_MTK_WAN_TX_QUEUES:-0}"
 		case "$ak_wan_tx_q" in ''|*[!0-9]*) ak_wan_tx_q=0 ;; esac
 	fi
@@ -1882,9 +1883,9 @@ get_system_hardware_info_raw() {
 		"$cpu_cores" "$(json_escape "$cpu_arch")" "$(json_escape "$cpu_arch_desc")" \
 		"$(json_escape "$cpu_model")" "$cpu_freq_mhz" "$(json_escape "$cpu_freq_str")" "$cpu_usage_pct" "$cpu_per_core_json"
 
-	printf '"ark_kernel":{"custom":%s,"rev":"%s","accel":"%s","profile":"%s","cake_mq_safe":%s,"sfo_post_ifb":%s,"pppoe_rcu":%s,"mtk_wan_tx_mq":%s,"mtk_wan_tx_queues":%s,"direct_xmit":%s,"dsa_gro":%s},' \
+	printf '"ark_kernel":{"custom":%s,"rev":"%s","accel":"%s","profile":"%s","cake_mq_safe":%s,"sfo_post_ifb":%s,"pppoe_rcu":%s,"mtk_wan_tx_mq":%s,"mtk_wan_tx_queues":%s,"direct_xmit":%s,"dsa_gro":%s,"btf":%s},' \
 		"$ak_custom" "$(json_escape "$ak_rev")" "$(json_escape "$ak_accel")" "$(json_escape "$ak_profile")" \
-		"$ak_cake_mq" "$ak_sfo_ifb" "$ak_pppoe_rcu" "$ak_wan_tx_mq" "$ak_wan_tx_q" "$ak_dxmit" "$ak_dsa_gro"
+		"$ak_cake_mq" "$ak_sfo_ifb" "$ak_pppoe_rcu" "$ak_wan_tx_mq" "$ak_wan_tx_q" "$ak_dxmit" "$ak_dsa_gro" "$ak_btf"
 
 	printf '"memory":{"total_kb":%s,"free_kb":%s,"avail_kb":%s,"cached_kb":%s,"buffers_kb":%s,"total_mb":%s,"avail_mb":%s},' \
 		"$mem_total_kb" "$mem_free_kb" "$mem_avail_kb" "$mem_cached_kb" "$mem_buffers_kb" \

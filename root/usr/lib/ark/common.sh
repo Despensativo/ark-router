@@ -5,7 +5,7 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.46"
+ARK_ROUTER_VERSION="2.2.47"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
@@ -1131,21 +1131,43 @@ ark_classify_ipv4_scope() {
 	fi
 }
 
+ark_has_kernel_btf() {
+	local rp="${ARK_ROOT:-}"
+	[ -r "${rp}/sys/kernel/btf/vmlinux" ] || { [ -r "${rp}/sys/kernel/ark_caps" ] && grep -qx 'btf=1' "${rp}/sys/kernel/ark_caps" 2>/dev/null; }
+}
+
 ark_has_einat_ebpf() {
-	local root_prefix="${ARK_ROOT:-}"
-	if [ -n "$root_prefix" ]; then
-		[ -x "${root_prefix}/usr/bin/einat" ] || [ -x "${root_prefix}/etc/init.d/einat" ]
-	else
-		command -v einat >/dev/null 2>&1 || [ -x /usr/bin/einat ] || [ -x /etc/init.d/einat ]
+	local rp="${ARK_ROOT:-}"
+	if [ -n "$rp" ]; then
+		[ -x "${rp}/etc/init.d/einat" ] && [ ! -x "${rp}/usr/bin/einat" ] && return 0
+		[ -x "${rp}/usr/bin/einat" ] && ark_has_kernel_btf
+		return $?
 	fi
+	{ command -v einat >/dev/null 2>&1 || [ -x /usr/bin/einat ] || [ -x /etc/init.d/einat ]; } && ark_has_kernel_btf
 }
 
 ark_einat_active() {
-	local root_prefix="${ARK_ROOT:-}"
-	if [ -z "$root_prefix" ] && pidof einat >/dev/null 2>&1; then
+	local rp="${ARK_ROOT:-}"
+	[ -z "$rp" ] && pidof einat >/dev/null 2>&1 && return 0
+	[ "$(_ark_nat_uci get equipe_dashboard.nat.einat_enabled 2>/dev/null || echo 0)" = "1" ] && return 0
+	[ "$(_ark_nat_uci get einat.global.enabled 2>/dev/null || echo 0)" = "1" ]
+}
+
+ark_einat_mode() {
+	local _m
+	if [ "$(_ark_nat_uci get equipe_dashboard.nat.einat_enabled 2>/dev/null || echo 0)" = "1" ]; then
+		_m="$(_ark_nat_uci get equipe_dashboard.nat.einat_mode 2>/dev/null || _ark_nat_uci get equipe_dashboard.nat.fullcone_mode 2>/dev/null || echo hybrid)"
+		case "$_m" in 2|full) printf 'full\n' ;; *) printf 'hybrid\n' ;; esac
 		return 0
 	fi
-	[ "$(_ark_nat_uci get einat.global.enabled 2>/dev/null || echo 0)" = "1" ]
+	ark_einat_active && printf 'external\n' || printf 'off\n'
+}
+
+ark_einat_sfo_compatible() {
+	local rp="${ARK_ROOT:-}"
+	[ "$(_ark_nat_uci get equipe_dashboard.nat.einat_enabled 2>/dev/null || echo 0)" = "1" ] || return 1
+	{ [ -r "${rp}/sys/module/nf_flow_table/parameters/sqm_compat" ] && [ -r "${rp}/sys/module/ifb/parameters/nf_ingress" ]; } && return 0
+	[ -r "${rp}/sys/kernel/ark_caps" ] && grep -qx 'sfo_post_ifb=1' "${rp}/sys/kernel/ark_caps" 2>/dev/null
 }
 
 ark_has_fw4_fullcone_support() {
@@ -1195,6 +1217,14 @@ ark_nat_detect_capabilities() {
 	local eim_persistent upnp_active igdv1_enabled ipv6_pinholes dmz_active dmz_dest_ip dmz_enabled
 	local dmz_upnp_conflict flow_offload flow_offload_hw offload_conflict
 	local wan_ip wan_scope wan_ipv6 wan_v6_addr local_nat_mode effective_nat_grade wan_zone
+	local einat_mode="off" kernel_btf=0 einat_bin=0 einat_sfo_coexist=0
+	ark_has_kernel_btf && kernel_btf=1
+	if [ -n "$root_prefix" ]; then
+		[ -x "${root_prefix}/usr/bin/einat" ] && einat_bin=1
+	else
+		{ command -v einat >/dev/null 2>&1 || [ -x /usr/bin/einat ]; } && einat_bin=1
+	fi
+	einat_mode="$(ark_einat_mode)"
 	fw_eng="$(ark_firewall_engine)"
 	kernel_fc_engine="none"
 	kernel_fc_supported=0
@@ -1207,6 +1237,15 @@ ark_nat_detect_capabilities() {
 			kernel_fc_engine="einat_ebpf"
 			kernel_fc_supported=1
 			kernel_fc_active=1
+			case "$einat_mode" in
+				full) fw4_fc_mode=2 ;;
+				*) fw4_fc_mode=1 ;;
+			esac
+			if ark_einat_sfo_compatible; then
+				if [ -f "${root_prefix}/tmp/ark-hybrid-offload.nft" ] || { [ -z "$root_prefix" ] && command -v nft >/dev/null 2>&1 && nft list table inet ark_hybrid_ft >/dev/null 2>&1; }; then
+					einat_sfo_coexist=1
+				fi
+			fi
 		elif ark_has_fw4_fullcone_support; then
 			kernel_fc_engine="nft_fullcone"
 			kernel_fc_supported=1
@@ -1310,6 +1349,10 @@ ark_nat_detect_capabilities() {
 	printf 'WAN_IPV6=%s\n' "$wan_ipv6"
 	printf 'LOCAL_NAT_MODE=%s\n' "$local_nat_mode"
 	printf 'EFFECTIVE_NAT_GRADE=%s\n' "$effective_nat_grade"
+	printf 'EINAT_MODE=%s\n' "$einat_mode"
+	printf 'KERNEL_BTF=%s\n' "$kernel_btf"
+	printf 'EINAT_BIN=%s\n' "$einat_bin"
+	printf 'EINAT_SFO_COEXIST=%s\n' "$einat_sfo_coexist"
 }
 
 # Recarrega fw4 preservando mapeamentos dinâmicos do miniupnpd (fw4 reload zera upnp_prerouting/upnp_forward).

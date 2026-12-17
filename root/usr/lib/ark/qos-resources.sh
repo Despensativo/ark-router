@@ -69,6 +69,7 @@ ark_kernel_caps_load() {
     ARK_KCAP_RAW_PPPOE_RCU=0
     ARK_KCAP_RAW_PPPOE_GRO_GSO=0
     ARK_KCAP_RAW_MTK_DSA_GRO=0
+    ARK_KCAP_RAW_BTF=0
     ARK_KCAP_REV=""
     ARK_KCAP_PROFILE="stock"
 
@@ -80,6 +81,7 @@ ark_kernel_caps_load() {
     ARK_KCAP_PPPOE_RCU=0
     ARK_KCAP_PPPOE_GRO_GSO=0
     ARK_KCAP_MTK_DSA_GRO=0
+    ARK_KCAP_BTF=0
     ARK_KCAP_ACCEL_MODE="$(ark_kernel_accel_mode)"
 
     krel="${ARK_TEST_KVER:-}"
@@ -136,6 +138,7 @@ ark_kernel_caps_load() {
             pppoe_rcu:1)           ARK_KCAP_RAW_PPPOE_RCU=1 ;;
             pppoe_gro_gso:1)       ARK_KCAP_RAW_PPPOE_GRO_GSO=1 ;;
             mtk_dsa_gro:1)         ARK_KCAP_RAW_MTK_DSA_GRO=1 ;;
+            btf:1)                 ARK_KCAP_RAW_BTF=1 ;;
             ark_rev:*)
                 case "$v" in
                     ''|*[!a-zA-Z0-9._-]*) ;;
@@ -174,6 +177,11 @@ ark_kernel_caps_load() {
             ARK_KCAP_RAW_SFO_POST_IFB=0
         fi
     fi
+
+    if [ -r "${rp}/sys/kernel/btf/vmlinux" ]; then
+        ARK_KCAP_RAW_BTF=1
+    fi
+    ARK_KCAP_BTF="$ARK_KCAP_RAW_BTF"
 
     # Layer 6 (explicit separation gate: ark_kernel_accel=off forces pure stock behavior for A/B testing)
     if [ "$ARK_KCAP_ACCEL_MODE" = "auto" ]; then

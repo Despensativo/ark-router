@@ -1,5 +1,5 @@
 metadata:
-  version: 2.2.46
+  version: 2.2.47
   schema_version: '1.0'
   total_features: 76
   canonical_repo: GitHub/luci-app-ark-router
@@ -1109,7 +1109,10 @@ features:
   - root/usr/lib/ark/modules/network.sh
   - root/usr/lib/ark/modules/system.sh
   - root/usr/lib/ark/common.sh
+  - root/usr/lib/ark/einat.sh
   - root/etc/init.d/ark-firewall-guard
+  - root/etc/init.d/ark-einat
+  - root/etc/hotplug.d/iface/96-ark-einat
   - root/etc/nftables.d/15-ark-dscp-priority.nft
   - src/modules/system.js
   actions:

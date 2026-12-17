@@ -444,6 +444,219 @@ esac
             log_txt = f.read()
         self.assertIn(f"-f {nft_file}", log_txt, f"fw4-upnp-resync.sh deveria reaplicar {nft_file}: {log_txt}")
 
+    def test_15_einat_ebpf_hybrid_and_full_with_sfo_post_ifb(self):
+        """Valida einat-ebpf gerenciado (Modo 1 Hibrido UDP + SFO TCP, Modo 2 Full + SFO ALL, rollback BTF)."""
+        self.sb.uci_set("firewall.@defaults[0]=defaults")
+        self.sb.uci_set("firewall.@zone[0]=zone")
+        self.sb.uci_set("firewall.@zone[0].name=wan")
+        self.sb.uci_set("firewall.@zone[0].masq=1")
+        self.sb.uci_set("network.wan=interface")
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.lan=interface")
+        self.sb.uci_set("network.lan.ipaddr=192.168.73.1")
+        self.sb.uci_set("network.lan.netmask=255.255.255.0")
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.interface=pppoe-wan")
+        self.sb.uci_set("sqm.wan1.download=800000")
+        self.sb.uci_set("sqm.wan1.upload=690000")
+        self.sb.uci_set("sqm.wan2.enabled=0")
+        self.sb.uci_set("mwan3.wan2.enabled=0")
+
+        # 1. Fail-closed: /usr/bin/einat present WITHOUT /sys/kernel/btf/vmlinux -> MUST reject!
+        bin_einat = os.path.join(self.sb.temp_dir, "usr", "bin", "einat")
+        os.makedirs(os.path.dirname(bin_einat), exist_ok=True)
+        with open(bin_einat, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(bin_einat, 0o755)
+        st_nobtf = json.loads(self.sb.run_control("nat-status").stdout)
+        self.assertFalse(st_nobtf["kernel_btf"])
+        self.assertTrue(st_nobtf["einat_bin"])
+        self.assertFalse(st_nobtf["kernel_fullcone_supported"])
+        res_nobtf = self.sb.run_control("nat-fullcone-set", "1")
+        self.assertNotEqual(res_nobtf.returncode, 0)
+
+        # 2. Enable kernel BTF + SFO post-IFB (ark3 kernel capabilities) + sysfs netdevs
+        btf_dir = os.path.join(self.sb.temp_dir, "sys", "kernel", "btf")
+        os.makedirs(btf_dir, exist_ok=True)
+        with open(os.path.join(btf_dir, "vmlinux"), "wb") as f:
+            f.write(b"BTF")
+        for p in (
+            ("sys", "module", "nf_flow_table", "parameters", "sqm_compat"),
+            ("sys", "module", "ifb", "parameters", "nf_ingress"),
+            ("sys", "module", "ifb", "parameters", "direct_xmit"),
+        ):
+            fp = os.path.join(self.sb.temp_dir, *p)
+            os.makedirs(os.path.dirname(fp), exist_ok=True)
+            with open(fp, "w", encoding="utf-8") as f:
+                f.write("1\n")
+        for dev in ("pppoe-wan", "br-lan"):
+            os.makedirs(os.path.join(self.sb.temp_dir, "sys", "class", "net", dev), exist_ok=True)
+
+        # 3. Mode 1 (Hybrid UDP-Only + SFO TCP+UDP bulk for HTTP/3 QUIC): must generate tcp_ranges=[] + UDP-only fw4 drop-in + TCP+UDP bulk ark_hybrid_ft!
+        res_m1 = self.sb.run_control("nat-fullcone-set", "1")
+        self.assertEqual(res_m1.returncode, 0, res_m1.stderr)
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.nat.einat_enabled"), "1")
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.nat.einat_mode"), "hybrid")
+
+        toml_p = os.path.join(self.sb.temp_dir, "tmp", "ark-einat.toml")
+        srcnat_p = os.path.join(self.sb.temp_dir, "usr", "share", "nftables.d", "chain-pre", "srcnat_wan", "10-ark-einat.nft")
+        fwd_p = os.path.join(self.sb.temp_dir, "usr", "share", "nftables.d", "chain-pre", "forward_wan", "10-ark-einat.nft")
+        ft_p = os.path.join(self.sb.temp_dir, "tmp", "ark-hybrid-offload.nft")
+        for p in (toml_p, srcnat_p, fwd_p, ft_p):
+            self.assertTrue(os.path.isfile(p), f"Arquivo esperado ausente: {p}")
+
+        with open(toml_p, encoding="utf-8") as f:
+            toml_m1 = f.read()
+        self.assertIn("tcp_ranges = []", toml_m1)
+        self.assertIn('udp_ranges = ["10000-65535"]', toml_m1)
+        self.assertIn('if_name = "pppoe-wan"', toml_m1)
+
+        with open(srcnat_p, encoding="utf-8") as f:
+            src_m1 = f.read()
+        self.assertIn("meta l4proto udp accept", src_m1)
+        with open(fwd_p, encoding="utf-8") as f:
+            fwd_m1 = f.read()
+        self.assertIn("192.168.73.0/24", fwd_m1)
+        self.assertIn("meta l4proto udp", fwd_m1)
+
+        with open(ft_p, encoding="utf-8") as f:
+            ft_m1 = f.read()
+        self.assertIn("meta l4proto { tcp, udp } ct reply bytes", ft_m1)
+        self.assertIn("ct original avgpkt > 700", ft_m1)
+
+        st_m1 = json.loads(self.sb.run_control("nat-status").stdout)
+        self.assertTrue(st_m1["kernel_fullcone_supported"])
+        self.assertTrue(st_m1["kernel_fullcone_active"])
+        self.assertEqual(st_m1["kernel_fullcone_engine"], "einat_ebpf")
+        self.assertEqual(st_m1["einat_mode"], "hybrid")
+        self.assertEqual(st_m1["fw4_fullcone_mode"], 1)
+        self.assertTrue(st_m1["einat_sfo_coexist"])
+        self.assertFalse(st_m1["offload_conflict"])
+
+        # 4. Mode 2 (Full TCP+UDP + SFO ALL)
+        res_m2 = self.sb.run_control("nat-fullcone-set", "2")
+        self.assertEqual(res_m2.returncode, 0, res_m2.stderr)
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.nat.einat_mode"), "full")
+        with open(toml_p, encoding="utf-8") as f:
+            toml_m2 = f.read()
+        self.assertIn('tcp_ranges = ["10000-65535"]', toml_m2)
+        with open(srcnat_p, encoding="utf-8") as f:
+            self.assertIn("{ tcp, udp, icmp }", f.read())
+        with open(ft_p, encoding="utf-8") as f:
+            self.assertIn("meta l4proto { tcp, udp }", f.read())
+
+        st_m2 = json.loads(self.sb.run_control("nat-status").stdout)
+        self.assertEqual(st_m2["einat_mode"], "full")
+        self.assertEqual(st_m2["fw4_fullcone_mode"], 2)
+
+        # 5. Mode 0 (Disable): clean removal of drop-ins and TOML, restore full ark_hybrid_ft
+        res_m0 = self.sb.run_control("nat-fullcone-set", "0")
+        self.assertEqual(res_m0.returncode, 0, res_m0.stderr)
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.nat.einat_enabled"), "0")
+        self.assertFalse(os.path.exists(srcnat_p))
+        self.assertFalse(os.path.exists(fwd_p))
+        self.assertFalse(os.path.exists(toml_p))
+        with open(ft_p, encoding="utf-8") as f:
+            self.assertIn("meta l4proto { tcp, udp }", f.read())
+
+    def test_16_einat_port_carving_dnat_and_max_4_ranges(self):
+        """Valida recorte automatico de portas WAN (DNAT/WireGuard), DMZ intacto, srcnat preserve e teto MAX_PORT_RANGES=4."""
+        einat_bin = os.path.join(self.sb.temp_dir, "usr", "bin", "einat")
+        os.makedirs(os.path.dirname(einat_bin), exist_ok=True)
+        with open(einat_bin, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(einat_bin, 0o755)
+        btf_path = os.path.join(self.sb.temp_dir, "sys", "kernel", "btf", "vmlinux")
+        os.makedirs(os.path.dirname(btf_path), exist_ok=True)
+        with open(btf_path, "w", encoding="utf-8") as f:
+            f.write("BTF")
+        for dev in ("pppoe-wan", "br-lan"):
+            os.makedirs(os.path.join(self.sb.temp_dir, "sys", "class", "net", dev), exist_ok=True)
+
+        # Case A: Real router setup (qBittorrent DNAT 51413 tcp+udp + WireGuard WAN rule 51820 udp + DMZ without src_dport)
+        self.sb.uci_set("firewall.qbittorrent=redirect")
+        self.sb.uci_set("firewall.qbittorrent.src=wan")
+        self.sb.uci_set("firewall.qbittorrent.dest=lan")
+        self.sb.uci_set("firewall.qbittorrent.proto=tcp udp")
+        self.sb.uci_set("firewall.qbittorrent.src_dport=51413")
+        self.sb.uci_set("firewall.qbittorrent.dest_ip=192.168.73.90")
+        self.sb.uci_set("firewall.qbittorrent.dest_port=51413")
+        self.sb.uci_set("firewall.qbittorrent.target=DNAT")
+
+        self.sb.uci_set("firewall.wg_in=rule")
+        self.sb.uci_set("firewall.wg_in.src=wan")
+        self.sb.uci_set("firewall.wg_in.proto=udp")
+        self.sb.uci_set("firewall.wg_in.dest_port=51820")
+        self.sb.uci_set("firewall.wg_in.target=ACCEPT")
+
+        self.sb.uci_set("firewall.ark_dmz=redirect")
+        self.sb.uci_set("firewall.ark_dmz.src=wan")
+        self.sb.uci_set("firewall.ark_dmz.dest=lan")
+        self.sb.uci_set("firewall.ark_dmz.proto=all")
+        self.sb.uci_set("firewall.ark_dmz.dest_ip=192.168.73.99")
+        self.sb.uci_set("firewall.ark_dmz.target=DNAT")
+
+        res_a = self.sb.run_control("nat-fullcone-set", "1")
+        self.assertEqual(res_a.returncode, 0, res_a.stderr)
+
+        toml_p = os.path.join(self.sb.temp_dir, "tmp", "ark-einat.toml")
+        srcnat_p = os.path.join(self.sb.temp_dir, "usr", "share", "nftables.d", "chain-pre", "srcnat_wan", "10-ark-einat.nft")
+        with open(toml_p, encoding="utf-8") as f:
+            toml_a = f.read()
+        self.assertIn('udp_ranges = ["10000-51412", "51414-51819", "51821-65535"]', toml_a)
+        self.assertIn("tcp_ranges = []", toml_a)
+
+        with open(srcnat_p, encoding="utf-8") as f:
+            src_a = f.read()
+        self.assertIn("ip saddr 192.168.73.90 udp sport 51413 masquerade", src_a)
+        self.assertLess(
+            src_a.index("ip saddr 192.168.73.90 udp sport 51413 masquerade"),
+            src_a.index("meta l4proto udp accept"),
+        )
+
+        # Case B: 6 high UDP port forwards -> MUST stay <= 4 ranges (einat.h MAX_PORT_RANGES=4) and exclude ALL 6 ports!
+        extra_ports = [12000, 15000, 20000, 30000, 40000, 50000]
+        for idx, pt in enumerate(extra_ports):
+            sec = f"firewall.pf_extra_{idx}"
+            self.sb.uci_set(f"{sec}=redirect")
+            self.sb.uci_set(f"{sec}.src=wan")
+            self.sb.uci_set(f"{sec}.dest=lan")
+            self.sb.uci_set(f"{sec}.proto=udp")
+            self.sb.uci_set(f"{sec}.src_dport={pt}")
+            self.sb.uci_set(f"{sec}.dest_ip=192.168.73.{100 + idx}")
+            self.sb.uci_set(f"{sec}.dest_port={pt}")
+            self.sb.uci_set(f"{sec}.target=DNAT")
+
+        res_b = self.sb.run_control("nat-fullcone-set", "1")
+        self.assertEqual(res_b.returncode, 0, res_b.stderr)
+        with open(toml_p, encoding="utf-8") as f:
+            toml_b = f.read()
+        import re
+        m = re.search(r"udp_ranges = \[(.*?)\]", toml_b)
+        self.assertIsNotNone(m, toml_b)
+        ranges = [r.strip().strip('"') for r in m.group(1).split(",") if r.strip()]
+        self.assertGreaterEqual(len(ranges), 1)
+        self.assertLessEqual(len(ranges), 4, f"Excedeu MAX_PORT_RANGES=4: {ranges}")
+        parsed = []
+        for rng in ranges:
+            a, b = [int(x) for x in rng.split("-")]
+            self.assertLessEqual(a, b)
+            parsed.append((a, b))
+        for reserved in extra_ports + [51413, 51820]:
+            for a, b in parsed:
+                self.assertFalse(a <= reserved <= b, f"Porta reservada {reserved} vazou no range {a}-{b}")
+
+        # Case C: Mode 2 (Full TCP+UDP) carves TCP 51413 from tcp_ranges too!
+        res_c = self.sb.run_control("nat-fullcone-set", "2")
+        self.assertEqual(res_c.returncode, 0, res_c.stderr)
+        with open(toml_p, encoding="utf-8") as f:
+            toml_c = f.read()
+        self.assertIn('tcp_ranges = ["10000-51412", "51414-65535"]', toml_c)
+        with open(srcnat_p, encoding="utf-8") as f:
+            src_c = f.read()
+        self.assertIn("ip saddr 192.168.73.90 tcp sport 51413 masquerade", src_c)
+
 if __name__ == "__main__":
     unittest.main()
 

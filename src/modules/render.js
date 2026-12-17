@@ -295,22 +295,14 @@ const renderMethods = {
 				infoRow(_t('DNS recebidos'),id+'-dns'),
 				infoRow(_t('Link físico'),id+'-link'),
 				infoRow(_t('Plano contratado'),id+'-plan'),
-				E('div', {
-					class: 'ex-row ex-row-clickable',
-					style: 'cursor:pointer; min-height:40px; user-select:none; -webkit-tap-highlight-color:transparent;',
-					title: _t('Clique para escolher o servidor de teste de latência (Cloudflare, Google, Quad9, etc.)'),
-					click: L.bind(function(){ this.showLatencyTargetModal(); }, this)
-				}, [
-					E('span', { style: 'display:inline-flex; align-items:center; gap:6px; min-width:0;' }, [
-						_t('Latência'),
-						E('span', {
-							id: id+'-latency-target',
-							class: 'ex-latency-badge',
-							title: _t('Servidor de teste de latência ativo')
-						}, [ getPingTargetShortLabel(getPingTargetInfo(data).target, getPingTargetInfo(data).customIp) ])
-					]),
+				E('div', { class: 'ex-row ex-row-clickable', style: 'cursor:pointer; min-height:40px; user-select:none; -webkit-tap-highlight-color:transparent;', title: _t('Clique para escolher o servidor de teste de latência (Cloudflare, Google, Quad9, etc.)'), click: L.bind(function(){ this.showLatencyTargetModal(); }, this) }, [
+					E('span', { style: 'display:inline-flex; align-items:center; gap:6px; min-width:0;' }, [_t('Latência'), E('span', { id: id+'-latency-target', class: 'ex-latency-badge', title: _t('Servidor de teste de latência ativo') }, [ getPingTargetShortLabel(getPingTargetInfo(data).target, getPingTargetInfo(data).customIp) ])]),
 					E('strong', { id: id+'-latency' }, [ '—' ])
 				]),
+				(w.isPrimary && !w.disabledAllLan) ? E('div', { class: 'ex-row ex-row-clickable', style: 'cursor:pointer; min-height:40px; user-select:none; -webkit-tap-highlight-color:transparent;', title: _t('Clique para configurar o motor NAT e ativar ou desativar o Full Cone NAT'), click: L.bind(function(){ this.switchV2Panel('wan', 'ex-nat-section'); }, this) }, [
+					E('span', {}, [_t('NAT / Full Cone')]),
+					E('strong', { id: 'ex-wan-nat-summary', style: 'font-weight:700;' }, ['—'])
+				]) : null,
 				infoRow(_t('Recebido hoje'),id+'-rx-day'),
 				infoRow(_t('Enviado hoje'),id+'-tx-day'),
 				infoRow(_t('Sessão atual'),id+'-session'),
@@ -328,7 +320,7 @@ const renderMethods = {
 						click: L.bind(function(){ this.showPppoeLogsModal(w.iface, w.label); }, this)
 					}, [_t('📜 Logs PPPoE')]) : null
 				].filter(Boolean))
-			]);
+			].filter(Boolean));
 		},this));
 		const isApNode = isSatelliteOrAp(data);
 		const lanStatusObj = (function(){ try { return JSON.parse((data.lanStatus && data.lanStatus.stdout) || '{}'); } catch(e) { return {}; } })();
@@ -959,6 +951,7 @@ const renderMethods = {
 				])
 			]) : '',
 			isApNode ? E('div', { class: 'ex-grid ex-grid-2' }, [apUplinkCard]) : E('div', { class: 'ex-grid ex-grid-2' }, wanCards),
+			isApNode ? '' : this.natCard(),
 			(function(){
 				const connectedWansInitial = activeWans.filter(function(w){
 					const live = iface(data.interfaces, w.iface);
@@ -1559,7 +1552,6 @@ const renderMethods = {
 					_t('Em redes com TV Box, IPTV ou caixas de som inteligentes, sem o IGMP Snooping a ponte L2 (br-lan) replica todo o fluxo multimídia como broadcast para todas as portas e antenas simultaneamente, causando saturação severa e travamentos no Wi-Fi.')
 				])
 			]),
-			isApNode ? '' : this.natCard(),
 			isApNode ? '' : this.upnpCard(),
 			isApNode ? '' : this.dmzCard(),
 			E('div',{class:'ex-lan-block'},[E('div',{class:'ex-lan-title'},[E('div',{},[E('span',{class:'ex-kicker'},[_t('PORTAS CABEADAS')]),E('h3',{},[_t('LAN disponíveis')])]),E('small',{class:'ex-muted'},[isApNode ? _t('Portas locais em modo switch transparente conectadas aos seus aparelhos.') : _t('Portas em modo LAN aparecem aqui; ao converter uma porta em %s, ela sai desta lista e vira uma nova conexão de internet.').replace('%s', nextWan.label)])]),E('div',{class:'ex-grid ex-grid-2'},lanCards.length?lanCards:[E('section',{class:'ex-card ex-lan-card ex-center-card'},[E('strong',{},[_t('Nenhuma porta LAN disponível')]),E('small',{class:'ex-muted'},[_t('Todas as portas cabeadas livres estão em uso como WAN ou não foram detectadas.')])])])]),
@@ -2692,7 +2684,7 @@ const renderMethods = {
 			'devices': _t('📱 Dispositivos'),
 			'sqm_perf': _t('⚡ SQM CAKE & Desempenho'),
 			'adblock': _t('🛡️ Bloqueador AdBlock'),
-			'upnp_dmz': _t('🎮 UPnP & Portas (DMZ)'),
+			'upnp_dmz': _t('🎮 NAT, Full Cone & Portas'),
 			'wireguard': '🔒 WireGuard VPN',
 			'zerotier': '🌐 ZeroTier SD-WAN',
 			'speedify': '🚀 Speedify Bonding',
@@ -2747,6 +2739,7 @@ const renderMethods = {
 				el.classList.add('ark-v2-panel-hidden');
 			}
 		});
+		if ((targetPanel === 'wan' || targetPanel === 'upnp_dmz' || targetPanel === 'all') && typeof this.updateNatStatus === 'function') this.updateNatStatus();
 
 		if (scrollTargetId) {
 			window.setTimeout(function() {
@@ -3126,7 +3119,7 @@ const renderMethods = {
 				E('div', { class: 'ex-v2-nav-group-title' }, [_t('OTIMIZAÇÃO, REDE & SEGURANÇA')]),
 				navBtn('sqm_perf', '⚡', _t('SQM CAKE & Desempenho'), 'ex-v2-nav-sqm-badge', isSatelliteOrAp(data) ? 'L2' : ((typeof this.isGamerSqmEnabled === 'function' && this.isGamerSqmEnabled(data)) ? _t('ATIVO') : 'OFF')),
 				navBtn('adblock', '🛡️', _t('Bloqueador AdBlock'), 'ex-v2-nav-adblock-badge', 'DNS', 'adblock'),
-				navBtn('upnp_dmz', '🎮', _t('UPnP & Portas (DMZ)'), 'ex-v2-nav-upnp-badge', 'NAT', 'upnp'),
+				navBtn('upnp_dmz', '🎮', _t('NAT, Full Cone & Portas'), 'ex-v2-nav-upnp-badge', 'NAT', 'upnp'),
 				navBtn('wireguard', '🔒', 'WireGuard VPN', 'ex-v2-nav-wg-badge', 'VPN', 'wireguard'),
 				navBtn('zerotier', '🌐', 'ZeroTier SD-WAN', 'ex-v2-nav-zt-badge', 'MESH', 'zerotier'),
 				navBtn('speedify', '🚀', 'Speedify Bonding', 'ex-v2-nav-sp-badge', 'BOND', 'speedify'),

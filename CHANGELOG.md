@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.47
+
+- **Atualização Incremental v2.2.47 (17/12/2026)**:
+  - **Full Cone NAT (NAT 1 / RFC 4787) via eBPF TCX (`einat.sh`, `ark-einat`, `96-ark-einat`, `hw-tune.sh`, `common.sh`, `system.js`, `render.js`, `doctor.sh`)**:
+    - **Coexistência nativa com SFO pós-IFB + SQM `cake`/`cake_mq` (`ARK Kernel ark3` com `BTF=y`)**: executa `einat-ebpf` na WAN em 3 modos (`0` Desativado / Cone EIM, `1` Híbrido UDP recomendado, `2` Total TCP + UDP), mantendo `meta l4proto { tcp, udp }` para fluxos bulk (`> 65 KB`, `avgpkt > 700 B`, incluindo HTTP/3 QUIC `UDP 443`) no `ark_hybrid_ft` sem perda de banda nem sobrecarga de CPU.
+    - **Proteção automática de Port Forwarding, WireGuard e DMZ (`einat.sh`, `ark-einat`)**: escaneia redirecionamentos `firewall.@redirect[*]`, regras de entrada `firewall.@rule[*]` e `network.*.listen_port` (WireGuard), recorta automaticamente `udp_ranges`/`tcp_ranges` respeitando o teto `MAX_PORT_RANGES = 4` do `einat`, injeta preservação de porta de origem em `srcnat_wan` para hosts DNAT e recarrega o serviço de forma idempotente via trigger `procd` no `firewall`.
+    - **UX direta na WAN & Diagnóstico**: card `Motor NAT & Full Cone (NAT Aberto)` promovido logo abaixo da placa `WAN 1` em `Internet & Multi-WAN`, linha clicável `NAT / Full Cone` diretamente dentro do cartão `WAN 1`, atalho lateral renomeado para `NAT, Full Cone & Portas`, limpeza segura em `pre-deinstall` (APK/IPK/Makefile) e auditoria no `Ark Doctor`.
+    - **Validado em hardware real (`Acer Predator Connect W6x` com `v25.12.6-ark3-w6x-complete`)**: `5/5` STUN RFC 5780 `Full Cone (NAT 1 / Open)`, `704,0 / 631,8 Mbps` Wi-Fi 5 GHz (`A+`, `+1/+1 ms`, canal 44 `HE160` alinhado ao Apple AWDL), `682,3 / 621,4 Mbps` cabo (`networkQuality High 31 ms`), `ark-doctor` `42/42 [OK]` e `Cudy WR3000 v1` (16 MB SPI-NOR, `BTF=n`) intacto.
+
 ## 2.2.46
 
 - **Atualização Incremental v2.2.46 (17/12/2026)**:

@@ -133,10 +133,11 @@ PRERM_SCRIPT = """#!/bin/sh
 [ -n "${IPKG_INSTROOT}" ] && exit 0
 [ "${IPKG_NO_SCRIPT}" = "1" ] && exit 0
 case "${1:-}:${2:-}" in *upgrade*) exit 0 ;; esac
-for svc in ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch ark-roam-rebind ark-rrmd; do
+for svc in ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch ark-roam-rebind ark-rrmd ark-einat; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" stop >/dev/null 2>&1 || true
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable >/dev/null 2>&1 || true
 done
+rm -f /usr/share/nftables.d/chain-pre/*/10-ark-einat.nft /tmp/ark-einat.toml /tmp/ark-einat.status 2>/dev/null || true
 if [ "$(uci -q get luci.main.mediaurlbase 2>/dev/null)" = "/luci-static/ark" ]; then
 	if [ -d /www/luci-static/bootstrap ]; then
 		uci -q set luci.main.mediaurlbase='/luci-static/bootstrap'

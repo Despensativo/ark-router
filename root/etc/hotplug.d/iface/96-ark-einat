@@ -1,0 +1,33 @@
+#!/bin/sh
+# ARK Router — Sync einat-ebpf WAN interface list when WAN L3 device changes (e.g. IPoE <-> PPPoE)
+[ "$ACTION" = "ifup" ] || exit 0
+case "$INTERFACE" in
+	wan|wan2|wan3|wan4) ;;
+	*) exit 0 ;;
+esac
+
+[ "$(uci -q get equipe_dashboard.nat.einat_enabled 2>/dev/null || echo 0)" = "1" ] || exit 0
+[ -x /usr/bin/einat ] && [ -r /sys/kernel/btf/vmlinux ] || exit 0
+[ -f /usr/lib/ark/common.sh ] && . /usr/lib/ark/common.sh
+[ -f /usr/lib/ark/einat.sh ] && . /usr/lib/ark/einat.sh
+
+if ark_is_satellite_or_ap || ark_is_hub_mode; then
+	exit 0
+fi
+
+_mode="$(uci -q get equipe_dashboard.nat.einat_mode 2>/dev/null || echo hybrid)"
+case "$_mode" in
+	full|2) _mode="2" ;;
+	*) _mode="1" ;;
+esac
+
+_new_toml="/tmp/ark-einat.toml.new"
+ark_einat_write_toml "$_mode" "$_new_toml" || exit 0
+if [ ! -f /tmp/ark-einat.toml ] || ! cmp -s "$_new_toml" /tmp/ark-einat.toml 2>/dev/null || ! pidof einat >/dev/null 2>&1; then
+	mv -f "$_new_toml" /tmp/ark-einat.toml 2>/dev/null || true
+	ark_einat_write_fw4_dropins "$_mode" >/dev/null 2>&1 || true
+	[ -x /etc/init.d/ark-einat ] && /etc/init.d/ark-einat restart >/dev/null 2>&1 || true
+else
+	rm -f "$_new_toml" 2>/dev/null || true
+fi
+exit 0

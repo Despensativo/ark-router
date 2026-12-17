@@ -1046,6 +1046,7 @@ const lifecycleMethods = {
 					if(ak.sfo_post_ifb)caps.push(_t('SFO pós-IFB'));
 					if(ak.direct_xmit)caps.push('Direct-Xmit');
 					if(ak.mtk_wan_tx_mq)caps.push((Number(ak.mtk_wan_tx_queues)>0?String(ak.mtk_wan_tx_queues)+'× ':'')+'WAN TX');
+					if(ak.btf)caps.push('BTF/eBPF');
 					if(ak.pppoe_rcu&&caps.length<3)caps.push('PPPoE RCU');
 					text('ex-ark-kernel-top-caps',caps.length?caps.join(' • '):_t('Kernel otimizado'));
 				}

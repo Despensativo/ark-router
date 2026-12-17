@@ -652,6 +652,7 @@ nat_status_json() {
 	local eim_persistent=0 upnp_active=0 igdv1_enabled=0 ipv6_pinholes=1 dmz_active=0 dmz_dest_ip=""
 	local dmz_upnp_conflict=0 flow_offload=0 flow_offload_hw=0 offload_conflict=0
 	local wan_ip="" wan_scope="none" wan_ipv6=0 local_nat_mode="STANDARD_STRICT" effective_nat_grade="NO_WAN"
+	local einat_mode="off" kernel_btf=0 einat_bin=0 einat_sfo_coexist=0
 	local warnings_json first_w
 
 	caps="$(ark_nat_detect_capabilities)"
@@ -677,6 +678,10 @@ nat_status_json() {
 			WAN_IPV6) wan_ipv6="$_v" ;;
 			LOCAL_NAT_MODE) local_nat_mode="$_v" ;;
 			EFFECTIVE_NAT_GRADE) effective_nat_grade="$_v" ;;
+			EINAT_MODE) einat_mode="$_v" ;;
+			KERNEL_BTF) kernel_btf="$_v" ;;
+			EINAT_BIN) einat_bin="$_v" ;;
+			EINAT_SFO_COEXIST) einat_sfo_coexist="$_v" ;;
 		esac
 	done <<EOF
 $caps
@@ -697,7 +702,7 @@ EOF
 	done
 	warnings_json="${warnings_json}]"
 
-	printf '{"fw_engine":"%s","kernel_fullcone_engine":"%s","kernel_fullcone_supported":%s,"kernel_fullcone_active":%s,"fw4_fullcone_mode":%s,"eim_persistent_active":%s,"upnp_active":%s,"igdv1_enabled":%s,"ipv6_pinholes":%s,"dmz_active":%s,"dmz_dest_ip":"%s","dmz_upnp_conflict":%s,"flow_offloading":%s,"flow_offloading_hw":%s,"offload_conflict":%s,"wan_ip":"%s","wan_scope":"%s","wan_ipv6":%s,"local_nat_mode":"%s","effective_nat_grade":"%s","warnings":%s}\n' \
+	printf '{"fw_engine":"%s","kernel_fullcone_engine":"%s","kernel_fullcone_supported":%s,"kernel_fullcone_active":%s,"fw4_fullcone_mode":%s,"eim_persistent_active":%s,"upnp_active":%s,"igdv1_enabled":%s,"ipv6_pinholes":%s,"dmz_active":%s,"dmz_dest_ip":"%s","dmz_upnp_conflict":%s,"flow_offloading":%s,"flow_offloading_hw":%s,"offload_conflict":%s,"wan_ip":"%s","wan_scope":"%s","wan_ipv6":%s,"local_nat_mode":"%s","effective_nat_grade":"%s","einat_mode":"%s","kernel_btf":%s,"einat_bin":%s,"einat_sfo_coexist":%s,"warnings":%s}\n' \
 		"$(json_escape "$fw_eng")" \
 		"$(json_escape "$kernel_fc_engine")" \
 		"$([ "$kernel_fc_supported" = 1 ] && printf true || printf false)" \
@@ -718,6 +723,10 @@ EOF
 		"$([ "$wan_ipv6" = 1 ] && printf true || printf false)" \
 		"$(json_escape "$local_nat_mode")" \
 		"$(json_escape "$effective_nat_grade")" \
+		"$(json_escape "$einat_mode")" \
+		"$([ "$kernel_btf" = 1 ] && printf true || printf false)" \
+		"$([ "$einat_bin" = 1 ] && printf true || printf false)" \
+		"$([ "$einat_sfo_coexist" = 1 ] && printf true || printf false)" \
 		"$warnings_json"
 }
 
@@ -807,43 +816,60 @@ nat_fullcone_set() {
 			ark_fw4_reload_preserving_upnp
 			echo ok
 		elif ark_has_einat_ebpf; then
-			if [ "$mode" = "2" ]; then
-				echo "einat-ebpf suporta apenas ativar (1) ou desativar (0)." >&2
-				exit 2
+			if ! command -v ark_einat_apply >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/einat.sh" ]; then
+				. "${ARK_LIB_DIR:-/usr/lib/ark}/einat.sh"
 			fi
-			if [ -f "${ARK_ROOT}/etc/config/einat" ] || [ -f /etc/config/einat ]; then
-				saved_fc="$(uci -q get equipe_dashboard.nat.saved_einat_enabled 2>/dev/null || true)"
-				if [ -z "$saved_fc" ]; then
-					cur_fc="$(uci -q get einat.global.enabled 2>/dev/null || true)"
-					saved_fc="${cur_fc:-__unset__}"
-					uci -q set "equipe_dashboard.nat.saved_einat_enabled=$saved_fc"
+			if command -v ark_einat_apply >/dev/null 2>&1 && { [ -x "${ARK_ROOT:-}/usr/bin/einat" ] || { [ -z "${ARK_ROOT:-}" ] && { command -v einat >/dev/null 2>&1 || [ -x /usr/bin/einat ]; }; }; }; then
+				# ARK-managed einat-ebpf (TCX): Mode 1 = Hybrid UDP-Only + SFO TCP; Mode 2 = Full TCP+UDP + SFO
+				ark_einat_apply "$mode" || exit $?
+				_ark_nat_fullcone_sync_offload "$mode"
+				echo ok
+			else
+				# Fallback for external /etc/init.d/einat package
+				if [ "$mode" = "2" ]; then
+					echo "einat-ebpf legado suporta apenas ativar (1) ou desativar (0)." >&2
+					exit 2
 				fi
-				uci -q set einat.global=einat
-				uci -q set "einat.global.enabled=$mode"
-				uci commit einat 2>/dev/null || true
-			fi
-			uci -q set "equipe_dashboard.nat.fullcone_mode=$mode"
-			uci commit equipe_dashboard 2>/dev/null || true
-			_ark_nat_fullcone_sync_offload "$mode"
-			init_einat="/etc/init.d/einat"
-			[ -n "${ARK_ROOT:-}" ] && [ -x "${ARK_ROOT}/etc/init.d/einat" ] && init_einat="${ARK_ROOT}/etc/init.d/einat"
-			if [ -x "$init_einat" ]; then
-				if [ "$mode" = "1" ]; then
-					"$init_einat" enable >/dev/null 2>&1 || true
-					"$init_einat" restart >/dev/null 2>&1 || true
-				else
-					"$init_einat" stop >/dev/null 2>&1 || true
-					"$init_einat" disable >/dev/null 2>&1 || true
+				if [ -f "${ARK_ROOT}/etc/config/einat" ] || [ -f /etc/config/einat ]; then
+					saved_fc="$(uci -q get equipe_dashboard.nat.saved_einat_enabled 2>/dev/null || true)"
+					if [ -z "$saved_fc" ]; then
+						cur_fc="$(uci -q get einat.global.enabled 2>/dev/null || true)"
+						saved_fc="${cur_fc:-__unset__}"
+						uci -q set "equipe_dashboard.nat.saved_einat_enabled=$saved_fc"
+					fi
+					uci -q set einat.global=einat
+					uci -q set "einat.global.enabled=$mode"
+					uci commit einat 2>/dev/null || true
 				fi
+				uci -q set "equipe_dashboard.nat.fullcone_mode=$mode"
+				uci commit equipe_dashboard 2>/dev/null || true
+				_ark_nat_fullcone_sync_offload "$mode"
+				init_einat="/etc/init.d/einat"
+				[ -n "${ARK_ROOT:-}" ] && [ -x "${ARK_ROOT}/etc/init.d/einat" ] && init_einat="${ARK_ROOT}/etc/init.d/einat"
+				if [ -x "$init_einat" ]; then
+					if [ "$mode" = "1" ]; then
+						"$init_einat" enable >/dev/null 2>&1 || true
+						"$init_einat" restart >/dev/null 2>&1 || true
+					else
+						"$init_einat" stop >/dev/null 2>&1 || true
+						"$init_einat" disable >/dev/null 2>&1 || true
+					fi
+				fi
+				echo ok
 			fi
-			echo ok
 		else
 			if [ "$mode" = "0" ]; then
+				if ! command -v ark_einat_clean_fw4_dropins >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/einat.sh" ]; then
+					. "${ARK_LIB_DIR:-/usr/lib/ark}/einat.sh"
+				fi
+				command -v ark_einat_clean_fw4_dropins >/dev/null 2>&1 && ark_einat_clean_fw4_dropins
+				uci -q set equipe_dashboard.nat.einat_enabled='0'
+				uci -q set equipe_dashboard.nat.einat_mode='off'
 				uci -q set equipe_dashboard.nat.fullcone_mode='0'
 				uci commit equipe_dashboard 2>/dev/null || true
 				echo ok
 			else
-				echo "Firmware OpenWrt oficial sem kmod-nft-fullcone nem einat-ebpf no kernel. O ARK mantém Cone EIM (masquerade persistent) e UPnP/DMZ." >&2
+				echo "Firmware OpenWrt oficial sem kmod-nft-fullcone nem einat-ebpf com BTF no kernel. Use o Kernel ARK (ark3+ com BTF) ou mantenha Cone EIM + UPnP/DMZ." >&2
 				exit 2
 			fi
 		fi
