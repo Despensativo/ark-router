@@ -893,6 +893,48 @@ _wifi_restore_rekey() {
 	uci -q delete "equipe_dashboard.wifi.saved_wpa_group_rekey_${iface}" 2>/dev/null || true
 }
 
+_wifi_key_sfx() {
+	printf '%s' "$1" | sed 's/[^A-Za-z0-9_]/_/g'
+}
+
+_wifi_snap_save() {
+	local key="$1" target="$2" cur
+	[ -z "$(uci -q get "equipe_dashboard.wifi.$key" 2>/dev/null || true)" ] || return 0
+	cur="$(uci -q get "$target" 2>/dev/null || true)"
+	uci -q set equipe_dashboard.wifi=settings 2>/dev/null || true
+	uci -q set "equipe_dashboard.wifi.$key=${cur:-__unset__}"
+}
+
+_wifi_snap_restore() {
+	local key="$1" target="$2" fallback="${3:-keep}" sv
+	sv="$(uci -q get "equipe_dashboard.wifi.$key" 2>/dev/null || true)"
+	if [ -n "$sv" ]; then
+		[ "$sv" = "__unset__" ] && uci -q delete "$target" 2>/dev/null || uci -q set "$target=$sv"
+		uci -q delete "equipe_dashboard.wifi.$key" 2>/dev/null || true
+	elif [ "$fallback" = "__unset__" ]; then
+		uci -q delete "$target" 2>/dev/null || true
+	elif [ "$fallback" != "keep" ]; then
+		uci -q set "$target=$fallback"
+	fi
+}
+
+_wifi_sync_he_mu_edca_timers() {
+	local _ed_r _ed_rs _ed_ht _ed_ac
+	[ "$(uci -q get equipe_dashboard.wifi.wifi6_accel 2>/dev/null || echo 1)" != "0" ] || return 0
+	for _ed_r in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'); do
+		_ed_ht="$(uci -q get "wireless.${_ed_r}.htmode" 2>/dev/null || true)"
+		case "$_ed_ht" in
+			HE*|EHT*)
+				_ed_rs="$(_wifi_key_sfx "$_ed_r")"
+				for _ed_ac in be bk vi vo; do
+					_wifi_snap_save "saved_he_mu_edca_ac_${_ed_ac}_timer_${_ed_rs}" "wireless.${_ed_r}.he_mu_edca_ac_${_ed_ac}_timer"
+					uci -q set "wireless.${_ed_r}.he_mu_edca_ac_${_ed_ac}_timer=1"
+				done
+				;;
+		esac
+	done
+}
+
 _wifi_htmode_for_width() {
 	ark_rrm_normalize_htmode_stepdown "$1" "$2"
 }
@@ -1302,7 +1344,7 @@ handle_wifi() {
 		(sleep 1; wifi reload >/dev/null 2>&1 || true) </dev/null >/dev/null 2>&1 &
 		echo "ok"
 		;;
-	wifi-settings)
+	wifi-settings|wifi-save)
 		wifi_kind="$2"
 		radio2="$(wifi_radio_2g)"; radio5="$(wifi_radio_5g)"; radio6="$(wifi_radio_6g)"
 		[ -n "$radio2" ] || [ -n "$radio5" ] || [ -n "$radio6" ] || radio2='radio0'
@@ -1546,8 +1588,9 @@ handle_wifi() {
 				uci -q delete "wireless.$section.hidden"
 			fi
 		done
+		_wifi_sync_he_mu_edca_timers
 		uci commit wireless
-		[ "$wifi_kind" = main ] && uci commit equipe_dashboard 2>/dev/null || true
+		uci commit equipe_dashboard 2>/dev/null || true
 		ark_usteer_sync_ssids 0
 		uci commit network 2>/dev/null || true
 		uci commit dhcp 2>/dev/null || true
@@ -1814,7 +1857,9 @@ handle_wifi() {
 				;;
 			*) echo 'Modo de canal invalido' >&2; exit 2 ;;
 		esac
+		_wifi_sync_he_mu_edca_timers
 		uci commit wireless
+		uci commit equipe_dashboard 2>/dev/null || true
 		(
 			sleep 2
 			wifi reload >/dev/null 2>&1 || true
@@ -1959,7 +2004,9 @@ handle_wifi() {
 				changed6=1
 			fi
 		fi
+		_wifi_sync_he_mu_edca_timers
 		uci commit wireless
+		uci commit equipe_dashboard 2>/dev/null || true
 		(
 			sleep 1
 			if [ "$changed2" = 0 ] && [ "$changed5" = 0 ] && [ "$changed6" = 0 ]; then
@@ -2515,6 +2562,7 @@ EOF
 		mob_dom="$(uci -q get equipe_dashboard.mesh.mobility_domain 2>/dev/null || true)"
 		printf '%s' "$mob_dom" | grep -Eq '^[0-9A-Fa-f]{4}$' || mob_dom="a1b2"
 		if [ "$state" = "1" ] || [ "$state" = "on" ] || [ "$state" = "enable" ]; then
+			local _rm_ifs
 			exp_br="$(ark_roaming_expected_beacon_report)"
 			for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
 				case "$iface" in *guest*) continue ;; esac
@@ -2522,7 +2570,12 @@ EOF
 				[ "$mode" = "ap" ] || continue
 				net="$(uci -q get "wireless.$iface.network" || echo lan)"
 				[ -z "$net" ] || [ "$net" = "lan" ] || continue
+				_rm_ifs="$(_wifi_key_sfx "$iface")"
 				dev="$(uci -q get "wireless.$iface.device" || echo '')"
+				_wifi_snap_save "saved_roam_disassoc_low_ack_${_rm_ifs}" "wireless.$iface.disassoc_low_ack"
+				_wifi_snap_save "saved_roam_skip_inactivity_poll_${_rm_ifs}" "wireless.$iface.skip_inactivity_poll"
+				_wifi_snap_save "saved_roam_max_inactivity_${_rm_ifs}" "wireless.$iface.max_inactivity"
+				_wifi_snap_save "saved_roam_wnm_sleep_mode_${_rm_ifs}" "wireless.$iface.wnm_sleep_mode"
 				uci -q set "wireless.$iface.rrm=1"
 				uci -q set "wireless.$iface.ieee80211k=1"
 				uci -q set "wireless.$iface.rrm_neighbor_report=1"
@@ -2553,11 +2606,22 @@ EOF
 			(sleep 1; wifi reload; ark_wifi_publish_usteer_epoch; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 			echo 'enabled'
 		else
+			local _rm_ifs
 			for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+				case "$iface" in *guest*) continue ;; esac
+				mode="$(uci -q get "wireless.$iface.mode" || echo ap)"
+				[ "$mode" = "ap" ] || continue
+				net="$(uci -q get "wireless.$iface.network" || echo lan)"
+				[ -z "$net" ] || [ "$net" = "lan" ] || continue
+				_rm_ifs="$(_wifi_key_sfx "$iface")"
 				_wifi_clear_11r_opts "$iface"
-				for _rk in rrm auth_cache ieee80211k rrm_neighbor_report rrm_beacon_report bss_transition wnm_sleep_mode rnr ieee80211v; do
+				for _rk in rrm auth_cache ieee80211k rrm_neighbor_report rrm_beacon_report bss_transition rnr ieee80211v; do
 					uci -q delete "wireless.$iface.$_rk" 2>/dev/null || true
 				done
+				_wifi_snap_restore "saved_roam_disassoc_low_ack_${_rm_ifs}" "wireless.$iface.disassoc_low_ack"
+				_wifi_snap_restore "saved_roam_skip_inactivity_poll_${_rm_ifs}" "wireless.$iface.skip_inactivity_poll"
+				_wifi_snap_restore "saved_roam_max_inactivity_${_rm_ifs}" "wireless.$iface.max_inactivity"
+				_wifi_snap_restore "saved_roam_wnm_sleep_mode_${_rm_ifs}" "wireless.$iface.wnm_sleep_mode" "__unset__"
 				_wifi_restore_rekey "$iface"
 			done
 			uci commit equipe_dashboard 2>/dev/null || true
@@ -3573,10 +3637,15 @@ EOF
 					uci -q set "wireless.$radio2.txpower=$(ark_rrm_clamp_txpower "$radio2" 2g 17)"
 				fi
 			fi
+			local _w6_rs _w6_ifs
 			for r in $(uci -q show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut -d= -f1); do
+				_w6_rs="$(_wifi_key_sfx "$r")"
 				for _dk in bss_color he_spatial_reuse twt_responder he_ul_mumimo he_ul_ofdma he_puncturing eht_puncturing airtime_mode airtime_fairness; do
 					uci -q delete "wireless.$r.$_dk" 2>/dev/null || true
 				done
+				_wifi_snap_save "saved_he_bss_color_enabled_${_w6_rs}" "wireless.$r.he_bss_color_enabled"
+				_wifi_snap_save "saved_he_su_beamformer_${_w6_rs}" "wireless.$r.he_su_beamformer"
+				_wifi_snap_save "saved_he_su_beamformee_${_w6_rs}" "wireless.$r.he_su_beamformee"
 				uci -q set "wireless.$r.he_bss_color_enabled=1"
 				uci -q set "wireless.$r.he_bss_color=128"
 				uci -q set "wireless.$r.he_spr_sr_control=3"
@@ -3590,21 +3659,15 @@ EOF
 				_r_ht="$(uci -q get "wireless.$r.htmode" 2>/dev/null || true)"
 				_r_band="$(_wifi_radio_band_safe "$r")"
 				if [ "$_r_band" != "2g" ]; then
-					if [ -z "$(uci -q get "equipe_dashboard.wifi.saved_w6_txb_$r" 2>/dev/null || true)" ]; then
-						_cur_txb="$(uci -q get "wireless.$r.tx_burst" 2>/dev/null || true)"
-						uci -q set "equipe_dashboard.wifi.saved_w6_txb_$r=${_cur_txb:-__unset__}"
-					fi
+					_wifi_snap_save "saved_tx_burst_${_w6_rs}" "wireless.$r.tx_burst"
 					uci -q set "wireless.$r.tx_burst=0"
 					uci -q del_list "wireless.$r.hostapd_options=tx_queue_data2_cwmin=31" 2>/dev/null || true
 					uci -q add_list "wireless.$r.hostapd_options=tx_queue_data2_cwmin=31"
 				fi
 				case "$_r_ht" in
 					HE*|EHT*)
-						if [ -z "$(uci -q get "equipe_dashboard.wifi.saved_w6_edca_$r" 2>/dev/null || true)" ]; then
-							_cur_edca="$(uci -q get "wireless.$r.he_mu_edca_ac_be_timer" 2>/dev/null || true)"
-							uci -q set "equipe_dashboard.wifi.saved_w6_edca_$r=${_cur_edca:-__unset__}"
-						fi
 						for _ac in be bk vi vo; do
+							_wifi_snap_save "saved_he_mu_edca_ac_${_ac}_timer_${_w6_rs}" "wireless.$r.he_mu_edca_ac_${_ac}_timer"
 							uci -q set "wireless.$r.he_mu_edca_ac_${_ac}_timer=1"
 						done
 						;;
@@ -3615,17 +3678,15 @@ EOF
 			done
 			for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
 				[ "$(uci -q get "wireless.$iface.mode" || echo ap)" = "ap" ] || continue
+				_w6_ifs="$(_wifi_key_sfx "$iface")"
 				enc="$(uci -q get "wireless.$iface.encryption" || echo '')"
 				_if_dev="$(uci -q get "wireless.$iface.device" || echo '')"
 				_if_band="$(_wifi_radio_band_safe "$_if_dev")"
-				if [ -z "$(uci -q get "equipe_dashboard.wifi.saved_w6_11w_$iface" 2>/dev/null || true)" ]; then
-					cur_11w="$(uci -q get "wireless.$iface.ieee80211w" 2>/dev/null || true)"
-					uci -q set "equipe_dashboard.wifi.saved_w6_11w_$iface=${cur_11w:-__unset__}"
-				fi
-				if [ -z "$(uci -q get "equipe_dashboard.wifi.saved_w6_inact_$iface" 2>/dev/null || true)" ]; then
-					cur_in="$(uci -q get "wireless.$iface.max_inactivity" 2>/dev/null || true)"
-					uci -q set "equipe_dashboard.wifi.saved_w6_inact_$iface=${cur_in:-__unset__}"
-				fi
+				_wifi_snap_save "saved_w6_11w_${_w6_ifs}" "wireless.$iface.ieee80211w"
+				_wifi_snap_save "saved_w6_inact_${_w6_ifs}" "wireless.$iface.max_inactivity"
+				_wifi_snap_save "saved_w6_dlack_${_w6_ifs}" "wireless.$iface.disassoc_low_ack"
+				_wifi_snap_save "saved_w6_skip_${_w6_ifs}" "wireless.$iface.skip_inactivity_poll"
+				_wifi_snap_save "saved_w6_acache_${_w6_ifs}" "wireless.$iface.auth_cache"
 				case "$enc" in
 					none|'') ;;
 					sae|owe) uci -q set "wireless.$iface.ieee80211w=2" ;;
@@ -3641,47 +3702,50 @@ EOF
 			uci -q set equipe_dashboard.wifi.wifi6_accel=1
 			uci commit equipe_dashboard 2>/dev/null || true
 			uci commit wireless
-			for phy in /sys/kernel/debug/ieee80211/phy*; do
+			for phy in "${ARK_ROOT:-}/sys/kernel/debug/ieee80211"/phy*; do
 				[ -w "$phy/aql_enable" ] && echo 1 > "$phy/aql_enable" 2>/dev/null || true
 				[ -w "$phy/airtime_flags" ] && echo 3 > "$phy/airtime_flags" 2>/dev/null || true
 			done
 			(sleep 1; wifi reload; sleep 3; /etc/init.d/ark-hardware-tune reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 			echo 'enabled'
 		else
+			local _w6_rs _w6_ifs
 			for r in $(uci -q show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut -d= -f1); do
+				_w6_rs="$(_wifi_key_sfx "$r")"
 				for _dk in bss_color he_bss_color he_spr_sr_control he_spr_psr_enabled he_spatial_reuse twt_responder he_twt_required he_twt_responder he_mu_beamformer mu_beamformer airtime_mode airtime_fairness he_ul_mumimo he_ul_ofdma he_puncturing eht_puncturing; do
 					uci -q delete "wireless.$r.$_dk" 2>/dev/null || true
 				done
-				uci -q set "wireless.$r.he_bss_color_enabled=0"
-				uci -q set "wireless.$r.he_su_beamformer=0"
-				uci -q set "wireless.$r.he_su_beamformee=0"
-				sv_vv="$(uci -q get "equipe_dashboard.wifi.saved_w6_vvht_$r" 2>/dev/null || true)"
-				if [ -n "$sv_vv" ]; then
-					[ "$sv_vv" = "__unset__" ] && uci -q delete "wireless.$r.vendor_vht" || uci -q set "wireless.$r.vendor_vht=$sv_vv"
-					uci -q delete "equipe_dashboard.wifi.saved_w6_vvht_$r" 2>/dev/null || true
-				fi
-				sv_tx="$(uci -q get "equipe_dashboard.wifi.saved_w6_tx_$r" 2>/dev/null || true)"
-				if [ -n "$sv_tx" ]; then
-					[ "$sv_tx" = "__unset__" ] && uci -q delete "wireless.$r.txpower" || uci -q set "wireless.$r.txpower=$sv_tx"
-					uci -q delete "equipe_dashboard.wifi.saved_w6_tx_$r" 2>/dev/null || true
-				fi
-				sv_txb="$(uci -q get "equipe_dashboard.wifi.saved_w6_txb_$r" 2>/dev/null || true)"
+				_wifi_snap_restore "saved_he_bss_color_enabled_${_w6_rs}" "wireless.$r.he_bss_color_enabled" "__unset__"
+				_wifi_snap_restore "saved_he_su_beamformer_${_w6_rs}" "wireless.$r.he_su_beamformer" "__unset__"
+				_wifi_snap_restore "saved_he_su_beamformee_${_w6_rs}" "wireless.$r.he_su_beamformee" "__unset__"
+				_wifi_snap_restore "saved_w6_vvht_$r" "wireless.$r.vendor_vht"
+				_wifi_snap_restore "saved_w6_tx_$r" "wireless.$r.txpower"
+				sv_txb="$(uci -q get "equipe_dashboard.wifi.saved_tx_burst_${_w6_rs}" 2>/dev/null || uci -q get "equipe_dashboard.wifi.saved_w6_txb_$r" 2>/dev/null || true)"
 				if [ -n "$sv_txb" ]; then
-					[ "$sv_txb" = "__unset__" ] && uci -q delete "wireless.$r.tx_burst" || uci -q set "wireless.$r.tx_burst=$sv_txb"
+					[ "$sv_txb" = "__unset__" ] && uci -q delete "wireless.$r.tx_burst" 2>/dev/null || uci -q set "wireless.$r.tx_burst=$sv_txb"
+					uci -q delete "equipe_dashboard.wifi.saved_tx_burst_${_w6_rs}" 2>/dev/null || true
 					uci -q delete "equipe_dashboard.wifi.saved_w6_txb_$r" 2>/dev/null || true
+				elif [ "$(uci -q get "wireless.$r.tx_burst" 2>/dev/null || true)" = "0" ]; then
+					uci -q delete "wireless.$r.tx_burst" 2>/dev/null || true
 				fi
 				uci -q del_list "wireless.$r.hostapd_options=tx_queue_data2_cwmin=31" 2>/dev/null || true
 				sv_edca="$(uci -q get "equipe_dashboard.wifi.saved_w6_edca_$r" 2>/dev/null || true)"
-				if [ -n "$sv_edca" ]; then
-					for _ac in be bk vi vo; do
-						[ "$sv_edca" = "__unset__" ] && uci -q delete "wireless.$r.he_mu_edca_ac_${_ac}_timer" || uci -q set "wireless.$r.he_mu_edca_ac_${_ac}_timer=$sv_edca"
-					done
-					uci -q delete "equipe_dashboard.wifi.saved_w6_edca_$r" 2>/dev/null || true
-				fi
+				for _ac in be bk vi vo; do
+					_cur_edca="$(uci -q get "equipe_dashboard.wifi.saved_he_mu_edca_ac_${_ac}_timer_${_w6_rs}" 2>/dev/null || printf '%s' "$sv_edca")"
+					if [ -n "$_cur_edca" ] && [ "$_cur_edca" != "__unset__" ]; then
+						uci -q set "wireless.$r.he_mu_edca_ac_${_ac}_timer=$_cur_edca"
+					else
+						uci -q delete "wireless.$r.he_mu_edca_ac_${_ac}_timer" 2>/dev/null || true
+					fi
+					uci -q delete "equipe_dashboard.wifi.saved_he_mu_edca_ac_${_ac}_timer_${_w6_rs}" 2>/dev/null || true
+				done
+				uci -q delete "equipe_dashboard.wifi.saved_w6_edca_$r" 2>/dev/null || true
 			done
 			for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+				[ "$(uci -q get "wireless.$iface.mode" || echo ap)" = "ap" ] || continue
+				_w6_ifs="$(_wifi_key_sfx "$iface")"
 				enc="$(uci -q get "wireless.$iface.encryption" || echo '')"
-				sv_11w="$(uci -q get "equipe_dashboard.wifi.saved_w6_11w_$iface" 2>/dev/null || true)"
+				sv_11w="$(uci -q get "equipe_dashboard.wifi.saved_w6_11w_${_w6_ifs}" 2>/dev/null || uci -q get "equipe_dashboard.wifi.saved_w6_11w_$iface" 2>/dev/null || true)"
 				case "$enc" in
 					sae|sae-mixed|owe) ;;
 					*)
@@ -3692,18 +3756,23 @@ EOF
 						fi
 						;;
 				esac
+				uci -q delete "equipe_dashboard.wifi.saved_w6_11w_${_w6_ifs}" 2>/dev/null || true
 				uci -q delete "equipe_dashboard.wifi.saved_w6_11w_$iface" 2>/dev/null || true
-				sv_in="$(uci -q get "equipe_dashboard.wifi.saved_w6_inact_$iface" 2>/dev/null || true)"
-				if [ -n "$sv_in" ]; then
-					[ "$sv_in" = "__unset__" ] && uci -q delete "wireless.$iface.max_inactivity" || uci -q set "wireless.$iface.max_inactivity=$sv_in"
-					uci -q delete "equipe_dashboard.wifi.saved_w6_inact_$iface" 2>/dev/null || true
-				fi
+				_wifi_snap_restore "saved_w6_inact_${_w6_ifs}" "wireless.$iface.max_inactivity"
+				_wifi_snap_restore "saved_w6_inact_$iface" "wireless.$iface.max_inactivity"
+				_wifi_snap_restore "saved_w6_dlack_${_w6_ifs}" "wireless.$iface.disassoc_low_ack"
+				_wifi_snap_restore "saved_w6_skip_${_w6_ifs}" "wireless.$iface.skip_inactivity_poll"
+				_wifi_snap_restore "saved_w6_acache_${_w6_ifs}" "wireless.$iface.auth_cache"
 				uci -q delete "wireless.$iface.iw_qos_map_set" 2>/dev/null || true
 				_wifi_restore_rekey "$iface"
 			done
 			uci -q set equipe_dashboard.wifi.wifi6_accel=0
 			uci commit equipe_dashboard 2>/dev/null || true
 			uci commit wireless
+			if ! command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+				. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+			fi
+			command -v ark_hw_apply_wifi_aql >/dev/null 2>&1 && ark_hw_apply_wifi_aql off >/dev/null 2>&1 || true
 			(sleep 1; wifi reload; sleep 3; /etc/init.d/ark-hardware-tune reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 			echo 'disabled'
 		fi

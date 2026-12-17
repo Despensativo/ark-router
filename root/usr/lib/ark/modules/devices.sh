@@ -16,9 +16,10 @@ _ARK_DEVICES_SH_LOADED=1
 [ -f "${ARK_LIB_DIR}/modules/system.sh" ] && . "${ARK_LIB_DIR}/modules/system.sh"
 
 flush_stale_leases() {
-	local wif a_mac wlist wifi_macs active_arp dead_arp tmp_leases purged_count
+	local wif a_ip a_hw a_flags a_mac a_mask a_dev wlist wifi_macs reachable_arp tmp_leases purged_count
 	local raw_line ts mac ip name clid umac is_dead root_pfx lease_file arp_file dnsmasq_init
-	local dm_was_running=0 probe_dir probe_cnt=0 p_idx=0 p_ip p_mac p_line
+	local dm_was_running=0 probe_dir probe_cnt=0 v6_macs=""
+	local purged_devices=0 static_macs=" " live_lease_macs=" " dmz_mac="" dev_sec d_mac d_umac d_has_cfg dev_dirty=0 _d_k _d_v
 	root_pfx="${ARK_ROOT:-}"
 	# WIF-01: NUNCA iniciar/tocar dnsmasq em modos L2 (AP/Satelite/HUB) — evita criar servidor DHCP Rogue na LAN
 	if { command -v ark_is_satellite_or_ap >/dev/null 2>&1 && ark_is_satellite_or_ap; } || \
@@ -27,10 +28,14 @@ flush_stale_leases() {
 		printf '{"ok":true,"purged":0,"skipped":"l2_mode"}\n'
 		return 0
 	fi
-	lease_file="$(uci -q get dhcp.@dnsmasq[0].leasefile 2>/dev/null || true)"
+	lease_file="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get dhcp.@dnsmasq[0].leasefile 2>/dev/null || true)"
 	[ -n "$lease_file" ] || lease_file="/tmp/dhcp.leases"
 	lease_file="${root_pfx}${lease_file}"
 	[ -f "$lease_file" ] || { printf '{"ok":true,"purged":0}\n'; return 0; }
+
+	for _d_k in $(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} show dhcp 2>/dev/null | grep -E '^dhcp\.[^.=]+\.mac=' | grep -oE '([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}' | tr 'a-f' 'A-F'); do
+		static_macs="${static_macs}${_d_k} "
+	done
 
 	wifi_macs=""
 	if command -v iwinfo >/dev/null 2>&1; then
@@ -45,10 +50,18 @@ flush_stale_leases() {
 			[ -n "$wlist" ] && wifi_macs="$wifi_macs $wlist"
 		done
 	fi
+	if command -v ubus >/dev/null 2>&1; then
+		wlist="$(ubus call usteer remote_hosts 2>/dev/null | grep -oE '([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}' | tr 'a-f' 'A-F' | tr '\n' ' ')"
+		[ -n "$wlist" ] && wifi_macs="$wifi_macs $wlist"
+		wlist="$(ubus call usteer get_clients 2>/dev/null | tr '{},' '\n\n\n' | awk '
+			match($0, /([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}/) { cur = toupper(substr($0, RSTART, RLENGTH)) }
+			/"connected"[[:space:]]*:[[:space:]]*true/ && cur != "" { print cur; cur = "" }
+		' | tr '\n' ' ')"
+		[ -n "$wlist" ] && wifi_macs="$wifi_macs $wlist"
+	fi
 	wifi_macs="$(printf '%s' "$wifi_macs" | tr '\r\n\t' '   ')"
 
-	active_arp=""
-	dead_arp=""
+	reachable_arp=""
 	arp_file="${root_pfx}/proc/net/arp"
 	[ -f "$arp_file" ] || [ -n "$root_pfx" ] || arp_file="/proc/net/arp"
 	if [ -f "$arp_file" ]; then
@@ -56,15 +69,14 @@ flush_stale_leases() {
 			[ "$a_ip" = "IP" ] && continue
 			a_mac="$(printf '%s' "$a_mac" | tr 'a-f' 'A-F')"
 			[ "$a_mac" = "00:00:00:00:00:00" ] && continue
-			if [ "$a_flags" = "0x2" ]; then
-				active_arp="$active_arp $a_mac"
-			elif [ "$a_flags" = "0x0" ]; then
-				dead_arp="$dead_arp $a_mac"
-			fi
+			case "$a_flags" in
+				0x2|0x6) reachable_arp="$reachable_arp $a_mac" ;;
+			esac
 		done < "$arp_file"
 	fi
 
-	# Sondagem paralela em lotes (<= 8 concorrentes) para nunca estourar TTL de 30s do ark_mutation.lock
+	# Sondagem paralela em lotes (<= 8 concorrentes) para nunca estourar TTL de 30s do ark_mutation.lock.
+	# Nao pula ARP 0x0 (INCOMPLETE/expirado): acorda celulares em Doze e provoca resposta ARP L2 em PCs com firewall ICMP.
 	probe_dir="${root_pfx}/tmp/ark-flush-probe.$$"
 	mkdir -p "$probe_dir" 2>/dev/null || true
 	while IFS= read -r raw_line; do
@@ -76,9 +88,7 @@ EOF_PROBE
 		[ -n "$mac" ] && [ -n "$ip" ] || continue
 		umac="$(printf '%s' "$mac" | tr 'a-f' 'A-F')"
 		case " $wifi_macs " in *" $umac "*) continue ;; esac
-		case " $active_arp " in *" $umac "*) continue ;; esac
-		case " $dead_arp " in *" $umac "*) continue ;; esac
-		p_idx=$((p_idx + 1))
+		case " $reachable_arp " in *" $umac "*) continue ;; esac
 		( ping -c 1 -W 1 "$ip" >/dev/null 2>&1 && printf 'alive\n' > "${probe_dir}/${umac}" || printf 'dead\n' > "${probe_dir}/${umac}" ) &
 		probe_cnt=$((probe_cnt + 1))
 		if [ "$probe_cnt" -ge 8 ]; then
@@ -89,6 +99,35 @@ EOF_PROBE
 	done < "$lease_file"
 	[ "$probe_cnt" -gt 0 ] && wait
 	[ -d "${root_pfx}/tmp/ark_mutation.lock" ] && date +%s > "${root_pfx}/tmp/ark_mutation.lock/ts" 2>/dev/null || true
+
+	# Releitura pos-ping de /proc/net/arp (0x2/0x6) + ip -6 neigh (REACHABLE/STALE/DELAY)
+	if [ -f "$arp_file" ]; then
+		while read -r a_ip a_hw a_flags a_mac a_mask a_dev; do
+			[ "$a_ip" = "IP" ] && continue
+			a_mac="$(printf '%s' "$a_mac" | tr 'a-f' 'A-F')"
+			[ "$a_mac" = "00:00:00:00:00:00" ] && continue
+			case "$a_flags" in
+				0x2|0x6)
+					case " $reachable_arp " in
+						*" $a_mac "*) ;;
+						*) reachable_arp="$reachable_arp $a_mac" ;;
+					esac
+					;;
+			esac
+		done < "$arp_file"
+	fi
+	if command -v ip >/dev/null 2>&1; then
+		v6_macs="$(ip -6 neigh show 2>/dev/null | awk '
+			/(^|[[:space:]])(REACHABLE|STALE|DELAY)([[:space:]]|$)/ {
+				for (i = 1; i < NF; i++) {
+					if ($i == "lladdr" && $(i + 1) ~ /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/) {
+						print toupper($(i + 1))
+					}
+				}
+			}
+		' | tr '\n' ' ')"
+		[ -n "$v6_macs" ] && reachable_arp="$reachable_arp $v6_macs"
+	fi
 
 	tmp_leases="${root_pfx}/tmp/dhcp.leases.tmp.$$"
 	purged_count=0
@@ -108,22 +147,12 @@ EOF_LEASE
 		umac="$(printf '%s' "$mac" | tr 'a-f' 'A-F')"
 		is_dead=0
 
-		case " $wifi_macs " in
+		case " $wifi_macs $reachable_arp $static_macs " in
 			*" $umac "*) ;;
 			*)
-				case " $active_arp " in
-					*" $umac "*) ;;
-					*)
-						case " $dead_arp " in
-							*" $umac "*) is_dead=1 ;;
-							*)
-								if [ "$(cat "${probe_dir}/${umac}" 2>/dev/null || echo dead)" != "alive" ]; then
-									is_dead=1
-								fi
-								;;
-						esac
-						;;
-				esac
+				if [ "$(cat "${probe_dir}/${umac}" 2>/dev/null || echo dead)" != "alive" ]; then
+					is_dead=1
+				fi
 				;;
 		esac
 
@@ -142,7 +171,7 @@ EOF_LEASE
 				dm_was_running=1
 			fi
 		else
-			if [ -x "$dnsmasq_init" ] && [ "$(uci -q get dhcp.lan.ignore 2>/dev/null || echo 0)" != "1" ] && "$dnsmasq_init" enabled >/dev/null 2>&1; then
+			if [ -x "$dnsmasq_init" ] && [ "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get dhcp.lan.ignore 2>/dev/null || echo 0)" != "1" ] && "$dnsmasq_init" enabled >/dev/null 2>&1; then
 				dm_was_running=1
 			fi
 		fi
@@ -168,39 +197,37 @@ EOF_LEASE
 		fi
 		rm -f "${root_pfx}/tmp/ark-stations-cache.json" "${root_pfx}/tmp/ark-stations-cache.ts" "${root_pfx}/tmp/ark-fp-cache.json" "${root_pfx}/tmp/ark-fp-cache.ts" 2>/dev/null || true
 	fi
-	local purged_devices=0 static_macs=" " live_lease_macs=" " dev_sec d_mac d_umac d_has_cfg dev_dirty=0 _d_k _d_v
-	if [ -f "${root_pfx}/etc/config/equipe_devices" ] || [ -n "${UCI_CONFIG_DIR:-}" -a -f "${UCI_CONFIG_DIR}/equipe_devices" ]; then
-		for _d_k in $(uci -q show dhcp 2>/dev/null | sed -n "s/^dhcp\.\([^.=]*\)\.mac='*\([^']*\)'*$/\2/p"); do
-			static_macs="$static_macs$(printf '%s' "$_d_k" | tr 'a-f' 'A-F') "
-		done
+	if [ -f "${root_pfx}/etc/config/equipe_devices" ] || { [ -n "${UCI_CONFIG_DIR:-}" ] && [ -f "${UCI_CONFIG_DIR}/equipe_devices" ]; }; then
+		dmz_mac="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_dashboard.dmz.mac 2>/dev/null | tr 'a-f' 'A-F' | tr -d ' \t\r\n' || true)"
 		if [ -f "$lease_file" ]; then
-			for _d_k in $(awk 'NF>=2{print $2}' "$lease_file" 2>/dev/null); do
+			for _d_k in $(awk 'NF>=2 && $1!="duid"{print $2}' "$lease_file" 2>/dev/null); do
 				live_lease_macs="$live_lease_macs$(printf '%s' "$_d_k" | tr 'a-f' 'A-F') "
 			done
 		fi
-		for dev_sec in $(uci -q show equipe_devices 2>/dev/null | sed -n 's/^equipe_devices\.\([^.=]*\)=device$/\1/p'); do
-			d_mac="$(uci -q get "equipe_devices.$dev_sec.mac" 2>/dev/null | tr -d ' \t\r\n' || true)"
+		for dev_sec in $(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} show equipe_devices 2>/dev/null | sed -n 's/^equipe_devices\.\([^.=]*\)=device$/\1/p'); do
+			d_mac="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "equipe_devices.$dev_sec.mac" 2>/dev/null | tr -d ' \t\r\n' || true)"
 			[ -n "$d_mac" ] || continue
 			d_umac="$(printf '%s' "$d_mac" | tr 'a-f' 'A-F')"
-			case " $wifi_macs $active_arp $live_lease_macs $static_macs " in
+			case " $wifi_macs $reachable_arp $live_lease_macs $static_macs $dmz_mac " in
 				*" $d_umac "*) continue ;;
 			esac
 			d_has_cfg=0
-			for _d_k in name custom_name blocked blocked_services custom_dns limit_enabled limit_down limit_up parental_block parental_mode role safesearch wan_route pinned static_ip ip_protocol; do
-				_d_v="$(uci -q get "equipe_devices.$dev_sec.$_d_k" 2>/dev/null | tr -d ' \t\r\n' || true)"
+			for _d_k in name custom_name blocked blocked_services custom_dns limit_enabled limit_down limit_up parental_block parental_mode role safesearch wan_route pinned static_ip ip_protocol ipv6_allowed saved_v4_ip saved_ip_protocol; do
+				_d_v="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "equipe_devices.$dev_sec.$_d_k" 2>/dev/null | tr -d ' \t\r\n' || true)"
 				case "$_d_k:$_d_v" in
-					*:|*:0|*:none|*:default|*:dual|*:auto) ;;
+					ipv6_allowed:?*|saved_v4_ip:?*|saved_ip_protocol:?*) d_has_cfg=1; break ;;
+					*:|*:0|*:none|*:default|*:dual|*:dual_stack|*:auto) ;;
 					*) d_has_cfg=1; break ;;
 				esac
 			done
 			if [ "$d_has_cfg" = "0" ]; then
-				uci -q delete "equipe_devices.$dev_sec" 2>/dev/null && {
+				uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} delete "equipe_devices.$dev_sec" 2>/dev/null && {
 					purged_devices=$((purged_devices + 1))
 					dev_dirty=1
 				}
 			fi
 		done
-		[ "$dev_dirty" = "1" ] && uci commit equipe_devices 2>/dev/null || true
+		[ "$dev_dirty" = "1" ] && uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} commit equipe_devices 2>/dev/null || true
 	fi
 	rm -f "$tmp_leases" 2>/dev/null || true
 	printf '{"ok":true,"purged":%d,"purged_leases":%d,"purged_devices":%d}\n' "$((purged_count + purged_devices))" "$purged_count" "$purged_devices"
@@ -1999,38 +2026,25 @@ except Exception:
 	fi
 }
 
-# WIF-13: Isenta dispositivos com custom_dns ou parental_mode=bypass (sem AdGuard local) do DNS-Intercept/DoT global no fw4
+# WIF-13 / P1-8c: Delega sincronia de bypass DNS-Intercept/DoT ao helper unificado (fw4 + fw3) em adblock.sh
 _ark_sync_dns_intercept_bypass() {
-	local root_p="${ARK_ROOT:-}" dst_dir fwd_dir dst_f fwd_f macs="" sec dmac cdns pmode agh_local=0 agh_y
-	dst_dir="${root_p}/usr/share/nftables.d/chain-pre/dstnat_lan"
-	fwd_dir="${root_p}/usr/share/nftables.d/chain-pre/forward_lan"
-	dst_f="${dst_dir}/10-ark-dns-bypass.nft"
-	fwd_f="${fwd_dir}/10-ark-dns-bypass.nft"
-	if ! is_fw4; then
-		rm -f "$dst_f" "$fwd_f" 2>/dev/null || true
-		return 0
+	local _di_en="0" _di_pref _ab_en _fw_di
+	if ! command -v _adblock_sync_dns_bypass >/dev/null 2>&1; then
+		[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/modules/adblock.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/modules/adblock.sh"
 	fi
-	agh_y="$(ark_adguard_config_path 2>/dev/null || true)"
-	if [ -f "$agh_y" ] && [ "$(uci -q get equipe_perf.settings.adblock_cloud 2>/dev/null || echo 0)" != "1" ] && \
-	   [ "$(uci -q get equipe_perf.settings.adguard_enabled 2>/dev/null || echo 0)" = "1" ]; then
-		agh_local=1
-	fi
-	for sec in $(uci -q show equipe_devices 2>/dev/null | sed -n 's/^equipe_devices\.\([^.=]*\)=device$/\1/p'); do
-		dmac="$(uci -q get "equipe_devices.$sec.mac" 2>/dev/null | tr 'A-F' 'a-f')"
-		valid_mac_anycase "$dmac" || continue
-		cdns="$(uci -q get "equipe_devices.$sec.custom_dns" 2>/dev/null || true)"
-		pmode="$(uci -q get "equipe_devices.$sec.parental_mode" 2>/dev/null || true)"
-		if [ -n "$cdns" ] || { [ "$pmode" = "bypass" ] && [ "$agh_local" = "0" ]; }; then
-			macs="${macs:+${macs}, }${dmac}"
-		fi
-	done
-	if [ -n "$macs" ]; then
-		mkdir -p "$dst_dir" "$fwd_dir" 2>/dev/null || true
-		printf 'ether saddr { %s } meta l4proto { tcp, udp } th dport 53 return comment "ARK: DNS-Intercept bypass (custom_dns/parental_bypass)"\n' "$macs" > "$dst_f" 2>/dev/null || true
-		printf 'ether saddr { %s } meta l4proto { tcp, udp } th dport 853 accept comment "ARK: DoT bypass (custom_dns/parental_bypass)"\n' "$macs" > "$fwd_f" 2>/dev/null || true
-	else
-		rm -f "$dst_f" "$fwd_f" 2>/dev/null || true
-	fi
+	command -v _adblock_sync_dns_bypass >/dev/null 2>&1 || return 0
+	_di_pref="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_perf.settings.dns_intercept 2>/dev/null || true)"
+	_ab_en="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_perf.settings.adblock_enabled 2>/dev/null || true)"
+	_fw_di="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get firewall.dns_intercept_udp.enabled 2>/dev/null || true)"
+	case "$_di_pref" in
+		0|false) _di_en="0" ;;
+		*)
+			if [ "$_fw_di" = "1" ] || { [ "$_di_pref" = "1" ] && [ "$_ab_en" != "0" ]; }; then
+				_di_en="1"
+			fi
+			;;
+	esac
+	_adblock_sync_dns_bypass "$_di_en"
 }
 
 can_install_speedtest_flash() {

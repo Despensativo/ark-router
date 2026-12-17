@@ -35,13 +35,21 @@ _kota_fetch_file() {
 }
 
 _kota_json_str() {
-	local key="$1" file="$2"
+	local key="$1" file="$2" expr="${3:-@.$1}" out=""
+	[ -r "$file" ] || return 0
+	if command -v jsonfilter >/dev/null 2>&1; then
+		out="$(jsonfilter -i "$file" -e "$expr" 2>/dev/null | head -n 1 | tr -d '\r\n')"
+		if [ -n "$out" ]; then
+			printf '%s\n' "$out"
+			return 0
+		fi
+	fi
 	awk -v k="\"${key}\"" '
-		index($0, k) {
-			line = $0
-			sub("^.*" k "[ \t]*:[ \t]*\"", "", line)
-			sub("\".*$", "", line)
-			print line
+		match($0, k "[ \t]*:[ \t]*\"[^\"]*\"") {
+			val = substr($0, RSTART, RLENGTH)
+			sub("^" k "[ \t]*:[ \t]*\"", "", val)
+			sub("\"$", "", val)
+			print val
 			exit
 		}
 	' "$file" 2>/dev/null
@@ -81,8 +89,8 @@ _kota_detect_board() {
 	if [ -s "$tmp_j" ]; then
 		KOTA_BOARD="$(_kota_json_str board_name "$tmp_j")"
 		KOTA_MODEL="$(_kota_json_str model "$tmp_j")"
-		KOTA_TARGET="$(_kota_json_str target "$tmp_j")"
-		KOTA_OWRT_VER="$(_kota_json_str version "$tmp_j")"
+		KOTA_TARGET="$(_kota_json_str target "$tmp_j" '@.release.target')"
+		KOTA_OWRT_VER="$(_kota_json_str version "$tmp_j" '@.release.version')"
 		KOTA_KVER="$(_kota_json_str kernel "$tmp_j")"
 	fi
 	rm -f "$tmp_j" 2>/dev/null || true
@@ -132,7 +140,7 @@ _kota_detect_local_kernel_meta() {
 			if [ -z "$KOTA_CUR_REL_TAG" ]; then
 				line="$(grep -E '(despensativo\.github\.io/ark-router-kernel|pkgs\.ark-router\.org)/[^/]+/targets/' "$rf" 2>/dev/null | head -n 1 || true)"
 				if [ -n "$line" ]; then
-					KOTA_CUR_REL_TAG="$(printf '%s' "$line" | sed -n 's|.*\(ark-router-kernel\|pkgs\.ark-router\.org\)/\([^/]*\)/targets/.*|\2|p')"
+					KOTA_CUR_REL_TAG="$(printf '%s' "$line" | sed -En 's#.*(ark-router-kernel|pkgs\.ark-router\.org)/([^/]+)/targets/.*#\2#p')"
 				fi
 			fi
 			if [ -z "$KOTA_CUR_VERMAGIC" ]; then
@@ -157,7 +165,7 @@ _kota_list_installed_kmods() {
 		return 0
 	fi
 	if [ "$KOTA_PKG_MGR" = "apk" ] && command -v apk >/dev/null 2>&1; then
-		apk list -I 'kmod-*' 2>/dev/null | awk '{print $1}' | sed -E 's/-[0-9].*$//' | LC_ALL=C sort -u > "$out_f" || true
+		apk list -I 'kmod-*' 2>/dev/null | awk '{print $1}' | sed -E 's/-[0-9]+\.[0-9]+.*$//' | LC_ALL=C sort -u > "$out_f" || true
 	elif [ "$KOTA_PKG_MGR" = "opkg" ] && command -v opkg >/dev/null 2>&1; then
 		opkg list-installed 2>/dev/null | awk '$1 ~ /^kmod-/ {print $1}' | LC_ALL=C sort -u > "$out_f" || true
 	fi
@@ -253,7 +261,7 @@ ark_kernel_ota_check_json() {
 	local kmods_audit_ok="false" cat_branch="" local_branch=""
 	local need_tmp_mb=45 space_ok="false" can_ark="false" can_stock="false" is_16mb="false"
 	local kmods_miss_json="[]" extra_pkgs_json="[]"
-	local kmods_f inst_km_f miss_km_f man_f world_f extra_f pkg km
+	local kmods_f inst_km_f miss_km_f man_f world_f extra_f pkg km board_slug
 
 	feed_base="$(_kota_feed_base)"
 	_kota_detect_board
@@ -335,9 +343,12 @@ ark_kernel_ota_check_json() {
 			else
 				if [ "$KOTA_IS_ARK" != "1" ]; then
 					state="ark_available"
-				elif [ -n "$KOTA_CUR_VERMAGIC" ] && [ "$KOTA_CUR_VERMAGIC" = "$cat_vermagic" ]; then
-					state="up_to_date"
-				elif [ -n "$KOTA_CUR_REL_TAG" ] && [ "$KOTA_CUR_REL_TAG" = "$rel_tag" ]; then
+				elif [ "$KOTA_LEGACY_FEED" = "1" ]; then
+					state="update_available"
+				elif [ -n "$KOTA_CUR_REL_TAG" ] && [ "$KOTA_CUR_REL_TAG" != "$rel_tag" ]; then
+					state="update_available"
+				elif { [ -n "$KOTA_CUR_VERMAGIC" ] && [ "$KOTA_CUR_VERMAGIC" = "$cat_vermagic" ]; } || \
+				     { [ -n "$KOTA_CUR_REL_TAG" ] && [ "$KOTA_CUR_REL_TAG" = "$rel_tag" ]; }; then
 					state="up_to_date"
 				else
 					state="update_available"
@@ -357,9 +368,11 @@ ark_kernel_ota_check_json() {
 					fi
 				fi
 
-				# Audit user world packages against published manifest.txt
+				# Audit user world packages against published manifest-${board_slug}.txt (fallback manifest.txt)
 				_kota_list_world_pkgs "$world_f"
-				if _kota_fetch_file "${feed_base}/${rel_tag}/manifest.txt" "$man_f" 15; then
+				board_slug="$(printf '%s' "$KOTA_BOARD" | sed -E 's/[^A-Za-z0-9._-]/_/g')"
+				if { [ -n "$board_slug" ] && _kota_fetch_file "${feed_base}/${rel_tag}/manifest-${board_slug}.txt" "$man_f" 15; } || \
+				   _kota_fetch_file "${feed_base}/${rel_tag}/manifest.txt" "$man_f" 15; then
 					manifest_cnt="$(wc -l < "$man_f" | tr -d ' ')"
 					while IFS= read -r pkg; do
 						[ -n "$pkg" ] || continue
@@ -421,12 +434,7 @@ _kota_download_github_bin() {
 	fi
 	# [AL-ARK-028] Fallback via GitHub Release Asset API to avoid uclient-fetch >4096B CSP header issue
 	if ark_http_download_strict "https://api.github.com/repos/${ARK_KERNEL_REPO_DEFAULT}/releases/tags/v${rel_tag}" "$meta_f" 25 "Accept: application/vnd.github+json"; then
-		api_url="$(awk -v target="$bin_name" '
-			index($0, "\"name\"") && index($0, "\"" target "\"") { hit=1 }
-			hit && index($0, "\"url\"") && index($0, "/releases/assets/") {
-				line=$0; sub(/^.*"url"[ \t]*:[ \t]*"/, "", line); sub(/".*$/, "", line); print line; exit
-			}
-		' "$meta_f" 2>/dev/null || true)"
+		api_url="$(ark_github_release_asset_api_url "$meta_f" "$bin_name" 2>/dev/null || true)"
 		rm -f "$meta_f" 2>/dev/null || true
 		if [ -n "$api_url" ]; then
 			if ark_http_download_strict "$api_url" "$dest" 180 "Accept: application/octet-stream"; then
@@ -568,7 +576,7 @@ handle_kernel_ota() {
 			case "${2:-}" in --force|force|1) force=1 ;; esac
 			if [ "$force" = "0" ] && [ -s "$cache_f" ]; then
 				now="$(date +%s 2>/dev/null || echo 0)"
-				mtime="$(date -r "$cache_f" +%s 2>/dev/null || echo 0)"
+				mtime="$(_ark_file_mtime "$cache_f" 2>/dev/null || echo 0)"
 				age=$((now - mtime))
 				if [ "$age" -ge 0 ] && [ "$age" -lt 600 ] && ! grep -q '"state":"offline"' "$cache_f" 2>/dev/null; then
 					cat "$cache_f"
@@ -610,10 +618,10 @@ handle_kernel_ota() {
 			kmods_audit_ok="$(grep -o '"kmods_audit_ok":true' "$chk_f" >/dev/null 2>&1 && echo 1 || echo 0)"
 			miss_cnt="$(sed -n 's/.*"kmods_missing_count":\([0-9]*\).*/\1/p' "$chk_f" | head -n 1)"
 			case "$miss_cnt" in ''|*[!0-9]*) miss_cnt=0 ;; esac
-			rel_tag="$(_kota_json_str rel_tag "$chk_f")"
-			bin_name="$(_kota_json_str bin_name "$chk_f")"
-			bin_sha="$(_kota_json_str bin_sha256 "$chk_f")"
-			stock_url="$(_kota_json_str stock_url "$chk_f")"
+			rel_tag="$(_kota_json_str rel_tag "$chk_f" '@.catalog.rel_tag')"
+			bin_name="$(_kota_json_str bin_name "$chk_f" '@.catalog.bin_name')"
+			bin_sha="$(_kota_json_str bin_sha256 "$chk_f" '@.catalog.bin_sha256')"
+			stock_url="$(_kota_json_str stock_url "$chk_f" '@.catalog.stock_url')"
 			rm -f "$chk_f" 2>/dev/null || true
 
 			if [ "$anti_brick" = "1" ] || [ "$state" = "layout_mismatch" ] || [ "$state" = "version_mismatch" ] || [ "$state" = "unvalidated_build" ] || [ "$state" = "unsupported_firmware" ] || [ "$state" = "invalid_catalog" ]; then

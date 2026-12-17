@@ -21,18 +21,36 @@ _adblock_write_pass() {
 	( umask 077; mkdir -p "$pdir" 2>/dev/null && chmod 700 "$pdir" 2>/dev/null || true )
 	tmp="$(umask 077; mktemp "${pfile}.XXXXXX" 2>/dev/null || printf '%s' "${pfile}.tmp.$$")"
 	( umask 077; printf '%s\n' "$pw" > "$tmp" ) && chmod 600 "$tmp" 2>/dev/null && mv -f "$tmp" "$pfile" || rm -f "$tmp"
-	uci -q delete equipe_perf.settings.adguard_pass 2>/dev/null || true
-	uci commit equipe_perf 2>/dev/null || true
+	uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} delete equipe_perf.settings.adguard_pass 2>/dev/null || true
+	uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} commit equipe_perf 2>/dev/null || true
+}
+
+_adblock_scrub_legacy_pass() {
+	local mode="${1:-}" pfile legacy has_hash
+	legacy="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_perf.settings.adguard_pass 2>/dev/null || true)"
+	[ -n "$legacy" ] || return 0
+	pfile="$(_adblock_pass_file)"
+	has_hash="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_perf.settings.adguard_pass_hash 2>/dev/null || true)"
+	if [ "$mode" = "force" ] || [ -n "$has_hash" ] || { [ -f "$pfile" ] && [ ! -L "$pfile" ]; }; then
+		uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} delete equipe_perf.settings.adguard_pass 2>/dev/null || true
+		uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} commit equipe_perf 2>/dev/null || true
+	fi
 }
 
 _adblock_read_pass() {
-	local pfile legacy
+	local pfile legacy has_hash
 	pfile="$(_adblock_pass_file)"
 	if [ -f "$pfile" ] && [ ! -L "$pfile" ]; then
+		_adblock_scrub_legacy_pass force
 		head -n 1 "$pfile" 2>/dev/null || true
 		return 0
 	fi
-	legacy="$(uci -q get equipe_perf.settings.adguard_pass 2>/dev/null || true)"
+	has_hash="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_perf.settings.adguard_pass_hash 2>/dev/null || true)"
+	legacy="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_perf.settings.adguard_pass 2>/dev/null || true)"
+	if [ -n "$has_hash" ] && [ -n "$legacy" ]; then
+		_adblock_scrub_legacy_pass force
+		return 0
+	fi
 	if [ -n "$legacy" ]; then
 		_adblock_write_pass "$legacy"
 		printf '%s' "$legacy"
@@ -601,7 +619,7 @@ _adblock_dnsmasq_supports_null_hash() {
 			major="${ver%%.*}"
 			minor="${ver#*.}"; minor="${minor%%[!0-9]*}"
 			case "$major:$minor" in
-				''|*[!0-9:]*) ;;
+				:|:*|*:|*[!0-9:]*) ;;
 				*)
 					[ "$major" -gt 2 ] && return 0
 					[ "$major" -eq 2 ] && [ "${minor:-0}" -ge 86 ] && return 0
@@ -925,7 +943,7 @@ _adblock_sync_dns_bypass() {
 
 	if [ "$enabled" != "1" ]; then
 		rm -f "$dst_f" "$fwd_f" "$fw3_sh" 2>/dev/null || true
-		uci -q delete firewall.ark_dns_bypass_fw3 2>/dev/null || true
+		uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} delete firewall.ark_dns_bypass_fw3 2>/dev/null || true
 		_adblock_fw3_clean_bypass_chains
 		return 0
 	fi
@@ -936,16 +954,16 @@ _adblock_sync_dns_bypass() {
 	elif [ "$mode_hint" = "local" ]; then
 		[ -n "$agh_y" ] && [ -f "$agh_y" ] && agh_local=1
 	elif [ -n "$agh_y" ] && [ -f "$agh_y" ] && \
-	     [ "$(uci -q get equipe_perf.settings.adblock_cloud 2>/dev/null || printf '0')" != "1" ] && \
-	     [ "$(uci -q get equipe_perf.settings.adguard_enabled 2>/dev/null || printf '0')" = "1" ]; then
+	     [ "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_perf.settings.adblock_cloud 2>/dev/null || printf '0')" != "1" ] && \
+	     [ "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_perf.settings.adguard_enabled 2>/dev/null || printf '0')" = "1" ]; then
 		agh_local=1
 	fi
 
-	for sec in $(uci -q show equipe_devices 2>/dev/null | sed -n 's/^equipe_devices\.\([^.=]*\)=device$/\1/p'); do
-		dmac="$(uci -q get "equipe_devices.$sec.mac" 2>/dev/null | tr 'A-F' 'a-f' | tr -d ' \t\r\n')"
+	for sec in $(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} show equipe_devices 2>/dev/null | sed -n 's/^equipe_devices\.\([^.=]*\)=device$/\1/p'); do
+		dmac="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "equipe_devices.$sec.mac" 2>/dev/null | tr 'A-F' 'a-f' | tr -d ' \t\r\n')"
 		printf '%s\n' "$dmac" | grep -Eq '^([0-9a-f]{2}:){5}[0-9a-f]{2}$' || continue
-		cdns="$(uci -q get "equipe_devices.$sec.custom_dns" 2>/dev/null | tr -d ' \t\r\n' || true)"
-		pmode="$(uci -q get "equipe_devices.$sec.parental_mode" 2>/dev/null | tr -d ' \t\r\n' || true)"
+		cdns="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "equipe_devices.$sec.custom_dns" 2>/dev/null | tr -d ' \t\r\n' || true)"
+		pmode="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "equipe_devices.$sec.parental_mode" 2>/dev/null | tr -d ' \t\r\n' || true)"
 		if [ -n "$cdns" ] || { [ "$pmode" = "bypass" ] && [ "$agh_local" = "0" ]; }; then
 			case " $seen_macs " in
 				*" $dmac "*) continue ;;
@@ -958,7 +976,7 @@ _adblock_sync_dns_bypass() {
 
 	if is_fw4; then
 		rm -f "$fw3_sh" 2>/dev/null || true
-		uci -q delete firewall.ark_dns_bypass_fw3 2>/dev/null || true
+		uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} delete firewall.ark_dns_bypass_fw3 2>/dev/null || true
 		if [ -n "$macs" ]; then
 			mkdir -p "$dst_dir" "$fwd_dir" 2>/dev/null || true
 			printf 'ether saddr { %s } meta l4proto { tcp, udp } th dport 53 return comment "ARK: DNS-Intercept bypass (custom_dns/parental_bypass)"\n' "$macs" > "$dst_f" 2>/dev/null || true
@@ -1003,14 +1021,14 @@ _adblock_sync_dns_bypass() {
 				printf 'fi\n'
 			} > "$fw3_sh" 2>/dev/null || true
 			chmod 755 "$fw3_sh" 2>/dev/null || true
-			uci -q set firewall.ark_dns_bypass_fw3=include
-			uci -q set firewall.ark_dns_bypass_fw3.type='script'
-			uci -q set firewall.ark_dns_bypass_fw3.path='/etc/ark/ark_dns_bypass_fw3.sh'
-			uci -q set firewall.ark_dns_bypass_fw3.reload='1'
-			uci -q set firewall.ark_dns_bypass_fw3.fw4_compatible='0'
+			uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set firewall.ark_dns_bypass_fw3=include
+			uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set firewall.ark_dns_bypass_fw3.type='script'
+			uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set firewall.ark_dns_bypass_fw3.path='/etc/ark/ark_dns_bypass_fw3.sh'
+			uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set firewall.ark_dns_bypass_fw3.reload='1'
+			uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set firewall.ark_dns_bypass_fw3.fw4_compatible='0'
 		else
 			rm -f "$fw3_sh" 2>/dev/null || true
-			uci -q delete firewall.ark_dns_bypass_fw3 2>/dev/null || true
+			uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} delete firewall.ark_dns_bypass_fw3 2>/dev/null || true
 			_adblock_fw3_clean_bypass_chains
 		fi
 	fi
@@ -1150,7 +1168,7 @@ _adblock_yaml_path() {
 
 adblock_configure() {
 	local mode cache_mb protection parental safesearch provider cloud_cache web_port zt_access custom_blacklist nextdns_id custom_whitelist
-	local dns_intercept cache_bytes yaml cur_zt_http new_zt_http cfg_dir http_bind_ip root_pfx
+	local dns_intercept cache_bytes sub_cache_bytes yaml cur_zt_http new_zt_http cfg_dir http_bind_ip root_pfx
 	local protection_bool parental_bool safesearch_bool zt_access_val dns_intercept_val agh_init prev_web_port _zp parental_num
 	root_pfx="${ARK_ROOT:-}"
 	cfg_dir="${UCI_CONFIG_DIR:-${root_pfx}/etc/config}"
@@ -1196,6 +1214,7 @@ adblock_configure() {
 	uci -q set "equipe_perf.settings.dns_intercept=$dns_intercept_val"
 	uci -q set "equipe_perf.settings.adblock_parental=$parental_num"
 	uci commit equipe_perf
+	_adblock_scrub_legacy_pass
 	sync_dns_intercept "$dns_intercept_val" "$mode"
 
 	if [ "$mode" = "local" ]; then
@@ -1217,6 +1236,8 @@ adblock_configure() {
 		case "$prev_web_port" in ''|*[!0-9]*) prev_web_port="3000" ;; esac
 
 		cache_bytes=$((cache_mb * 1048576))
+		sub_cache_bytes="$cache_bytes"
+		[ "$sub_cache_bytes" -gt 16777216 ] && sub_cache_bytes=16777216
 		http_bind_ip="$(_adblock_http_bind_ip)"
 		if [ -f "$yaml" ]; then
 			(
@@ -1224,6 +1245,7 @@ adblock_configure() {
 				cp -f "$yaml" "${yaml}.bak" 2>/dev/null || true
 				awk \
 					-v cbytes="$cache_bytes" \
+					-v sub_cbytes="$sub_cache_bytes" \
 					-v prot="$protection_bool" \
 					-v par="$parental_bool" \
 					-v ss="$safesearch_bool" \
@@ -1235,6 +1257,13 @@ adblock_configure() {
 					in_bh = 0
 					if (sec == "dns") dns_line = nr + 1
 					if (sec == "filtering") flt_line = nr + 1
+					if (sec == "querylog") {
+						qlog_line = nr + 1
+						if (/^querylog:[[:space:]]*\{\}[[:space:]]*$/) {
+							lines[++nr] = "querylog:"
+							next
+						}
+					}
 					if (sec == "user_rules") has_ur = 1
 				}
 				in_bh {
@@ -1271,10 +1300,15 @@ adblock_configure() {
 					lines[++nr] = $0
 					next
 				}
+				sec == "querylog" && /^  file_enabled:[[:space:]]*/ {
+					has_ql_fe = 1
+					lines[++nr] = "  file_enabled: false"
+					next
+				}
 				/^  cache_size:[[:space:]]*/ { lines[++nr] = "  cache_size: " cbytes; next }
-				/^  safebrowsing_cache_size:[[:space:]]*/ { has_sb_c = 1; lines[++nr] = "  safebrowsing_cache_size: " cbytes; next }
-				/^  safesearch_cache_size:[[:space:]]*/ { has_ss_c = 1; lines[++nr] = "  safesearch_cache_size: " cbytes; next }
-				/^  parental_cache_size:[[:space:]]*/ { has_par_c = 1; lines[++nr] = "  parental_cache_size: " cbytes; next }
+				/^  safebrowsing_cache_size:[[:space:]]*/ { has_sb_c = 1; lines[++nr] = "  safebrowsing_cache_size: " sub_cbytes; next }
+				/^  safesearch_cache_size:[[:space:]]*/ { has_ss_c = 1; lines[++nr] = "  safesearch_cache_size: " sub_cbytes; next }
+				/^  parental_cache_size:[[:space:]]*/ { has_par_c = 1; lines[++nr] = "  parental_cache_size: " sub_cbytes; next }
 				/^  safebrowsing_enabled:[[:space:]]*/ { has_sb = 1; lines[++nr] = "  safebrowsing_enabled: " prot; next }
 				/^  parental_enabled:[[:space:]]*/ { has_par = 1; lines[++nr] = "  parental_enabled: " par; next }
 				/^[[:space:]]*(upstream_dns_file|ipset_file|dnscrypt_config_file):/ {
@@ -1302,11 +1336,14 @@ adblock_configure() {
 						if (flt_line > 0 && i == flt_line) {
 							if (saw_dns_fe && !has_flt_fe) print "  filtering_enabled: true"
 							if (!has_sb) print "  safebrowsing_enabled: " prot
-							if (!has_sb_c) print "  safebrowsing_cache_size: " cbytes
+							if (!has_sb_c) print "  safebrowsing_cache_size: " sub_cbytes
 							if (!has_par) print "  parental_enabled: " par
-							if (!has_par_c) print "  parental_cache_size: " cbytes
+							if (!has_par_c) print "  parental_cache_size: " sub_cbytes
 							if (!has_ss) { print "  safe_search:"; print "    enabled: " ss }
-							if (!has_ss_c) print "  safesearch_cache_size: " cbytes
+							if (!has_ss_c) print "  safesearch_cache_size: " sub_cbytes
+						}
+						if (qlog_line > 0 && i == qlog_line && !has_ql_fe) {
+							print "  file_enabled: false"
 						}
 					}
 					if (flt_line == 0 && (saw_dns_fe || !has_sb || !has_par || !has_ss)) {
@@ -1314,12 +1351,17 @@ adblock_configure() {
 						print "  filtering_enabled: true"
 						print "  protection_enabled: true"
 						print "  safebrowsing_enabled: " prot
-						print "  safebrowsing_cache_size: " cbytes
+						print "  safebrowsing_cache_size: " sub_cbytes
 						print "  parental_enabled: " par
-						print "  parental_cache_size: " cbytes
+						print "  parental_cache_size: " sub_cbytes
 						print "  safe_search:"
 						print "    enabled: " ss
-						print "  safesearch_cache_size: " cbytes
+						print "  safesearch_cache_size: " sub_cbytes
+					}
+					if (qlog_line == 0) {
+						print "querylog:"
+						print "  enabled: true"
+						print "  file_enabled: false"
 					}
 					if (!has_ur) print "user_rules: []"
 				}
@@ -1448,6 +1490,7 @@ adblock_configure() {
 		uci -q set equipe_perf.settings.adblock_cloud='1'
 		uci -q set equipe_perf.settings.adblock_enabled='1'
 		uci -q set equipe_perf.settings.adguard_enabled='0'
+		uci -q delete equipe_perf.settings.adguard_pass 2>/dev/null || true
 		uci -q set "equipe_perf.settings.adblock_cloud_provider=$provider"
 		if [ "$provider" = "nextdns" ] && [ -n "$nextdns_id" ]; then
 			uci -q set "equipe_perf.settings.nextdns_id=$nextdns_id"
@@ -1532,6 +1575,7 @@ adblock_enable() {
 	local dns_intercept mem_total_kb overlay_free_kb cur_servers clean_cur s clean_s cur_allservers cur_noresolv cur_cachesize cur_dhcp_fallback agh_ready _i
 	local cur_ipv6 root_pfx cfg_dir agh_dir agh_var_dir agh_yaml agh_init http_bind_ip
 	local was_adblock_enabled was_adblock_cloud was_adguard_enabled prev_cloud_provider init_pw init_hash users_yaml_block
+	local _agh_mem_kb _agh_mem_mb _agh_c_mb _agh_sub_mb _agh_c_bytes _agh_sub_bytes _agh_qlog_mem _explicit_cache_mb=0
 	root_pfx="${ARK_ROOT:-}"
 	cfg_dir="${UCI_CONFIG_DIR:-${root_pfx}/etc/config}"
 	chosen_mode="${1:-auto}"
@@ -1551,6 +1595,7 @@ adblock_enable() {
 	# Suporta chamada unificada do frontend com cache_mb numerico na segunda posicao (modos local e cloud)
 	if [ -n "$2" ] && printf '%s' "$2" | grep -Eq '^[0-9]+$'; then
 		cache_mb="$2"
+		_explicit_cache_mb=1
 		protection="${3:-1}"
 		parental="${4:-0}"
 		safesearch="${5:-0}"
@@ -1572,7 +1617,12 @@ adblock_enable() {
 				safesearch="${5:-0}"
 				provider="${6:-$2}"
 				;;
+			*)
+				printf '%s' "$3" | grep -Eq '^[0-9]+$' && _explicit_cache_mb=1
+				;;
 		esac
+	elif [ -n "${3:-}" ] && printf '%s' "$3" | grep -Eq '^[0-9]+$'; then
+		_explicit_cache_mb=1
 	fi
 	[ "$custom_blacklist" = "__CLEAR__" ] && custom_blacklist=""
 	[ "$custom_whitelist" = "__CLEAR__" ] && custom_whitelist=""
@@ -1690,6 +1740,28 @@ adblock_enable() {
 		http_bind_ip="$(_adblock_http_bind_ip)"
 
 		mkdir -p "$agh_dir" "$agh_var_dir"
+		_adblock_scrub_legacy_pass
+		_agh_mem_kb="$(awk '/MemTotal:/ {print $2; exit}' "${root_pfx}/proc/meminfo" 2>/dev/null || echo 524288)"
+		case "$_agh_mem_kb" in ''|*[!0-9]*) _agh_mem_kb=524288 ;; esac
+		_agh_mem_mb=$((_agh_mem_kb / 1024))
+		_agh_c_mb=16; _agh_qlog_mem=1000
+		if [ "$_agh_mem_mb" -ge 700 ]; then
+			_agh_c_mb=64; _agh_qlog_mem=5000
+		elif [ "$_agh_mem_mb" -ge 380 ]; then
+			_agh_c_mb=32; _agh_qlog_mem=2000
+		fi
+		if [ "$_explicit_cache_mb" = "1" ]; then
+			case "$cache_mb" in ''|*[!0-9]*) ;; *)
+				if [ "$cache_mb" -ge 4 ] && [ "$cache_mb" -lt "$_agh_c_mb" ]; then
+					_agh_c_mb="$cache_mb"
+				fi
+				;;
+			esac
+		fi
+		_agh_sub_mb="$_agh_c_mb"
+		[ "$_agh_sub_mb" -gt 16 ] && _agh_sub_mb=16
+		_agh_c_bytes=$((_agh_c_mb * 1048576))
+		_agh_sub_bytes=$((_agh_sub_mb * 1048576))
 		if [ ! -f "$agh_yaml" ]; then
 			init_pw="$(_adblock_read_pass)"
 			[ -n "$init_pw" ] || init_pw="$(_adblock_gen_random_pass)"
@@ -1703,20 +1775,6 @@ adblock_enable() {
 			else
 				users_yaml_block="users: []"
 			fi
-			local _agh_mem_kb _agh_mem_mb _agh_c_mb _agh_sub_mb _agh_c_bytes _agh_sub_bytes _agh_qlog_mem
-			_agh_mem_kb="$(awk '/MemTotal:/ {print $2; exit}' "${root_pfx}/proc/meminfo" 2>/dev/null || echo 524288)"
-			case "$_agh_mem_kb" in ''|*[!0-9]*) _agh_mem_kb=524288 ;; esac
-			_agh_mem_mb=$((_agh_mem_kb / 1024))
-			_agh_c_mb=16; _agh_qlog_mem=1000
-			if [ "$_agh_mem_mb" -ge 700 ]; then
-				_agh_c_mb=64; _agh_qlog_mem=5000
-			elif [ "$_agh_mem_mb" -ge 380 ]; then
-				_agh_c_mb=32; _agh_qlog_mem=2000
-			fi
-			_agh_sub_mb="$_agh_c_mb"
-			[ "$_agh_sub_mb" -gt 16 ] && _agh_sub_mb=16
-			_agh_c_bytes=$((_agh_c_mb * 1048576))
-			_agh_sub_bytes=$((_agh_sub_mb * 1048576))
 			(
 				umask 077
 				cat <<EOF > "$agh_yaml"
@@ -1808,6 +1866,13 @@ EOF
 					in_bh = 0
 					if (sec == "dns") dns_line = nr + 1
 					if (sec == "filtering") flt_line = nr + 1
+					if (sec == "querylog") {
+						qlog_line = nr + 1
+						if (/^querylog:[[:space:]]*\{\}[[:space:]]*$/) {
+							lines[++nr] = "querylog:"
+							next
+						}
+					}
 					if (sec == "user_rules") has_ur = 1
 					if (sec == "filters") has_flts = 1
 				}
@@ -1848,6 +1913,11 @@ EOF
 					lines[++nr] = $0
 					next
 				}
+				sec == "querylog" && /^  file_enabled:[[:space:]]*/ {
+					has_ql_fe = 1
+					lines[++nr] = "  file_enabled: false"
+					next
+				}
 				/^[[:space:]]*(upstream_dns_file|ipset_file|dnscrypt_config_file):/ {
 					lines[++nr] = "  " $1 " \"\""
 					next
@@ -1864,10 +1934,18 @@ EOF
 						if (saw_dns_fe && !has_flt_fe && i == flt_line) {
 							print "  filtering_enabled: true"
 						}
+						if (qlog_line > 0 && i == qlog_line && !has_ql_fe) {
+							print "  file_enabled: false"
+						}
 					}
 					if (saw_dns_fe && !has_flt_fe && flt_line == 0) {
 						print "filtering:"
 						print "  filtering_enabled: true"
+					}
+					if (qlog_line == 0) {
+						print "querylog:"
+						print "  enabled: true"
+						print "  file_enabled: false"
 					}
 					if (!has_ur) print "user_rules: []"
 				}
@@ -1942,7 +2020,7 @@ EOF
 		uci -q set equipe_perf.settings.adblock_cloud='0'
 		uci commit equipe_perf
 
-		_ADBLOCK_FROM_ENABLE=1 adblock_configure local "$cache_mb" "$protection" "$parental" "$safesearch" "$provider" "$cloud_cache" "$web_port" "$zt_access" "$custom_blacklist" "$nextdns_id" "$custom_whitelist" "$dns_intercept" >/dev/null 2>&1 || true
+		_ADBLOCK_FROM_ENABLE=1 adblock_configure local "$_agh_c_mb" "$protection" "$parental" "$safesearch" "$provider" "$cloud_cache" "$web_port" "$zt_access" "$custom_blacklist" "$nextdns_id" "$custom_whitelist" "$dns_intercept" >/dev/null 2>&1 || true
 
 		[ -x "${root_pfx}/etc/init.d/dnsmasq" ] && "${root_pfx}/etc/init.d/dnsmasq" restart >/dev/null 2>&1 || true
 		adblock_mark_enabled || return 1
@@ -1962,6 +2040,7 @@ EOF
 	uci -q set equipe_perf.settings.adblock_cloud='1'
 	uci -q set equipe_perf.settings.adblock_enabled='1'
 	uci -q set equipe_perf.settings.adguard_enabled='0'
+	uci -q delete equipe_perf.settings.adguard_pass 2>/dev/null || true
 	uci -q set "equipe_perf.settings.adblock_cloud_provider=$provider"
 	uci commit equipe_perf
 
@@ -1980,8 +2059,58 @@ EOF
 	return 0
 }
 
+_adblock_proc_ipv6_has_default() {
+	local rt_file="$1"
+	[ -r "$rt_file" ] || return 1
+	awk '
+	function hex2int(h,   i, n, c, v) {
+		n = 0; h = tolower(h)
+		for (i = 1; i <= length(h); i++) {
+			c = substr(h, i, 1)
+			v = index("0123456789abcdef", c) - 1
+			if (v < 0) break
+			n = n * 16 + v
+		}
+		return n
+	}
+	$1 == "00000000000000000000000000000000" && $2 == "00" && $10 != "" && $10 != "lo" {
+		fl = hex2int($9)
+		if ((fl % 2) == 1 && (int(fl / 512) % 2) == 0) { found = 1; exit }
+	}
+	END { exit !found }
+	' "$rt_file" 2>/dev/null
+}
+
+_adblock_has_global_ipv6_default_route() {
+	local v6_mode ip_out
+	v6_mode="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_dashboard.ipv6.mode 2>/dev/null || echo dual_stack)"
+	[ "$v6_mode" = "ipv4_only" ] && return 1
+	[ "${ARK_IPV6_DEFAULT_ROUTE:-}" = "0" ] && return 1
+	[ "${ARK_IPV6_DEFAULT_ROUTE:-}" = "1" ] && return 0
+	if [ -n "${ARK_ROOT:-}" ]; then
+		if [ -f "${ARK_ROOT}/proc/net/ipv6_route" ]; then
+			_adblock_proc_ipv6_has_default "${ARK_ROOT}/proc/net/ipv6_route"
+			return $?
+		fi
+		if command -v ip >/dev/null 2>&1; then
+			ip_out="$(ip -6 route show default 2>/dev/null || true)"
+			if [ -n "$ip_out" ]; then
+				printf '%s\n' "$ip_out" | grep -Ev '^[[:space:]]*(unreachable|prohibit|blackhole|throw)([[:space:]]|$)|(^|[[:space:]])dev lo([[:space:]]|$)' | grep -q 'default'
+				return $?
+			fi
+		fi
+		return 0
+	fi
+	if command -v ip >/dev/null 2>&1; then
+		if ip -6 route show default 2>/dev/null | grep -Ev '^[[:space:]]*(unreachable|prohibit|blackhole|throw)([[:space:]]|$)|(^|[[:space:]])dev lo([[:space:]]|$)' | grep -q 'default'; then
+			return 0
+		fi
+	fi
+	_adblock_proc_ipv6_has_default /proc/net/ipv6_route
+}
+
 adblock_restore_dns() {
-	local target_servers clean_restore_servers s clean_s target_allservers target_dhcp_fallback lan_ip old_addrs a target_noresolv
+	local target_servers clean_restore_servers effective_servers v4_subs v4_sub v4_cnt s clean_s target_allservers target_dhcp_fallback lan_ip old_addrs a target_noresolv
 	# 1. Consulta os servidores DNS configurados ou previamente salvos no equipe_perf
 	target_servers="$(uci -q get equipe_perf.settings.dns_servers || true)"
 	if [ -z "$target_servers" ]; then
@@ -2064,7 +2193,43 @@ adblock_restore_dns() {
 		uci -q set dhcp.@dnsmasq[0].allservers='1'
 	else
 		command -v ark_sync_doh_proxy >/dev/null 2>&1 && ark_sync_doh_proxy "disable" >/dev/null 2>&1 || true
-		for s in $clean_restore_servers; do
+		effective_servers="$clean_restore_servers"
+		if [ "$target_allservers" = "1" ] && ! _adblock_has_global_ipv6_default_route; then
+			effective_servers=""
+			v4_subs=""
+			v4_cnt=0
+			for s in $clean_restore_servers; do
+				clean_s="$(printf '%s' "$s" | sed -E 's/#[0-9]+$//')"
+				case "$clean_s" in
+					*:*)
+						case "$clean_s" in
+							2001:4860:*) v4_sub="8.8.8.8" ;;
+							2620:fe:*|2620:0:fe:*) v4_sub="9.9.9.9" ;;
+							2a10:50c0:*) v4_sub="94.140.14.14" ;;
+							*) v4_sub="1.1.1.1" ;;
+						esac
+						case " $v4_subs " in *" $v4_sub "*) ;; *) v4_subs="${v4_subs:+$v4_subs }$v4_sub" ;; esac
+						;;
+					*)
+						effective_servers="${effective_servers:+$effective_servers }$s"
+						v4_cnt=$((v4_cnt + 1))
+						;;
+				esac
+			done
+			if [ "$v4_cnt" -lt 2 ]; then
+				for v4_sub in $v4_subs 1.1.1.1 8.8.8.8; do
+					[ "$v4_cnt" -ge 2 ] && break
+					case " $effective_servers " in
+						*" $v4_sub "*) ;;
+						*)
+							effective_servers="${effective_servers:+$effective_servers }$v4_sub"
+							v4_cnt=$((v4_cnt + 1))
+							;;
+					esac
+				done
+			fi
+		fi
+		for s in $effective_servers; do
 			uci -q add_list "dhcp.@dnsmasq[0].server=$s"
 		done
 		uci -q set "dhcp.@dnsmasq[0].allservers=$target_allservers"
@@ -2106,6 +2271,7 @@ adblock_disable() {
 	uci -q set equipe_perf.settings.adblock_enabled='0'
 	uci -q set equipe_perf.settings.adguard_enabled='0'
 	uci -q set equipe_perf.settings.adblock_cloud='0'
+	uci -q delete equipe_perf.settings.adguard_pass 2>/dev/null || true
 	uci commit equipe_perf
 	[ -f "$cfg_dir/equipe_dashboard" ] || touch "$cfg_dir/equipe_dashboard"
 	uci -q set equipe_dashboard.adblock=feature

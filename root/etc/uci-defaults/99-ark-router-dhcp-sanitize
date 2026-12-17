@@ -12,33 +12,40 @@ _s_uci() {
 
 # Sanitiza todos os nomes de host no dhcp para evitar crashes do dnsmasq (RFC 1123)
 changed=0
-for h in $(uci -q show dhcp 2>/dev/null | grep -E '\.name=' | cut -d. -f2 | cut -d= -f1 | sort -u); do
-	cur_name="$(uci -q get "dhcp.$h.name" || true)"
+for h in $(_s_uci show dhcp 2>/dev/null | grep -E '\.name=' | cut -d. -f2 | cut -d= -f1 | sort -u); do
+	cur_name="$(_s_uci get "dhcp.$h.name" || true)"
 	[ -n "$cur_name" ] || continue
 	clean_name="$(printf '%s' "$cur_name" | sed 's/[^a-zA-Z0-9_-]/-/g; s/-\{2,\}/-/g; s/^-//; s/-$//')"
 	[ -n "$clean_name" ] || clean_name="ark-$h"
 	if [ "$cur_name" != "$clean_name" ]; then
-		uci -q set "dhcp.$h.name=$clean_name"
+		_s_uci set "dhcp.$h.name=$clean_name"
 		changed=1
 	fi
 done
 
 # WAN-07: detectar modo AP/HUB/Satelite para nao clobberar DHCP/RA/offload em bridge L2
 _san_is_ap_or_hub=0
-if command -v ark_is_satellite_or_ap >/dev/null 2>&1 && { ark_is_satellite_or_ap || ark_is_hub_mode; }; then
+if [ -z "${ARK_ROOT:-}" ] && command -v ark_is_satellite_or_ap >/dev/null 2>&1 && { ark_is_satellite_or_ap || ark_is_hub_mode; }; then
 	_san_is_ap_or_hub=1
 else
-	_san_nm="$(_s_uci get equipe_dashboard.main.network_mode 2>/dev/null || true)"
-	_san_rl="$(_s_uci get equipe_dashboard.general.role 2>/dev/null || true)"
+	_san_nm="$(_s_uci get equipe_dashboard.main.network_mode 2>/dev/null || _s_uci get equipe_dashboard.general.network_mode 2>/dev/null || true)"
+	_san_rl="$(_s_uci get equipe_dashboard.general.role 2>/dev/null || _s_uci get equipe_dashboard.mesh.role 2>/dev/null || true)"
 	case "${_san_nm}:${_san_rl}" in
-		ap:*|hub:*|*:hub|*:secondary|*:satellite) _san_is_ap_or_hub=1 ;;
+		ap:*|hub:*|satellite:*|secondary:*|*:ap|*:hub|*:secondary|*:satellite) _san_is_ap_or_hub=1 ;;
+		router:*|*:master|*:primary|*:gateway) _san_is_ap_or_hub=0 ;;
+		*)
+			_san_ign="$(_s_uci get dhcp.lan.ignore 2>/dev/null || echo 0)"
+			_san_gw="$(_s_uci get network.lan.gateway 2>/dev/null || true)"
+			_san_lp="$(_s_uci get network.lan.proto 2>/dev/null || true)"
+			[ "$_san_ign" = "1" ] && { [ -n "$_san_gw" ] || [ "$_san_lp" = "dhcp" ]; } && _san_is_ap_or_hub=1
+			;;
 	esac
 fi
 
 # Forca o dnsmasq a sempre fornecer DHCP na LAN apenas em Gateway com DHCP ativo (WAN-07)
 if [ "$_san_is_ap_or_hub" = "0" ] && [ "$(_s_uci get dhcp.lan.ignore 2>/dev/null || echo 0)" != "1" ]; then
-	if [ "$(uci -q get dhcp.lan.force)" != "1" ]; then
-		uci -q set dhcp.lan.force='1'
+	if [ "$(_s_uci get dhcp.lan.force)" != "1" ]; then
+		_s_uci set dhcp.lan.force='1'
 		changed=1
 	fi
 fi
@@ -86,48 +93,51 @@ if [ "$_san_is_ap_or_hub" = "0" ] && [ "$_san_lan_ra" = "server" ] && [ "$(_s_uc
 	# 1. Elimina 'managed-config' (M-bit), que quebra o SLAAC em dispositivos Apple.
 	# 2. Garante 'other-config' (O-bit) para entrega stateless de DNS/RDNSS.
 	# 3. Garante intervalos frequentes de RA (min=20, max=60) para rapida recuperacao de clientes moveis e satelites.
-	for flag in $(uci -q get dhcp.lan.ra_flags); do
+	for flag in $(_s_uci get dhcp.lan.ra_flags); do
 		if [ "$flag" = "managed-config" ]; then
-			uci -q del_list dhcp.lan.ra_flags='managed-config'
+			_s_uci del_list dhcp.lan.ra_flags='managed-config'
 			changed=1
 		fi
 	done
-	if ! uci -q get dhcp.lan.ra_flags | grep -q 'other-config'; then
-		uci -q add_list dhcp.lan.ra_flags='other-config'
+	if ! _s_uci get dhcp.lan.ra_flags | grep -q 'other-config'; then
+		_s_uci add_list dhcp.lan.ra_flags='other-config'
 		changed=1
 	fi
-	if [ "$(uci -q get dhcp.lan.ra_slaac)" != "1" ]; then
-		uci -q set dhcp.lan.ra_slaac='1'
+	if [ "$(_s_uci get dhcp.lan.ra_slaac)" != "1" ]; then
+		_s_uci set dhcp.lan.ra_slaac='1'
 		changed=1
 	fi
 	# Modo 1 (ra_default=1): anuncia como gateway padrao apenas se houver rota IPv6 default ativa na WAN
-	if [ "$(uci -q get dhcp.lan.ra_default)" != "1" ]; then
-		uci -q set dhcp.lan.ra_default='1'
+	if [ "$(_s_uci get dhcp.lan.ra_default)" != "1" ]; then
+		_s_uci set dhcp.lan.ra_default='1'
 		changed=1
 	fi
-	if [ "$(uci -q get dhcp.lan.ra_mininterval)" != "20" ] || [ "$(uci -q get dhcp.lan.ra_maxinterval)" != "60" ]; then
-		uci -q set dhcp.lan.ra_mininterval='20'
-		uci -q set dhcp.lan.ra_maxinterval='60'
+	if [ "$(_s_uci get dhcp.lan.ra_mininterval)" != "20" ] || [ "$(_s_uci get dhcp.lan.ra_maxinterval)" != "60" ]; then
+		_s_uci set dhcp.lan.ra_mininterval='20'
+		_s_uci set dhcp.lan.ra_maxinterval='60'
 		changed=1
 	fi
 fi
 
 # Sanitizacao defensiva contra sub-redes WAN injetadas indevidamente na bridge LAN
-lan_ip6_entries="$(uci -q get network.lan.ip6addr || true)"
+lan_ip6_entries="$(_s_uci get network.lan.ip6addr || true)"
 for pfx in $lan_ip6_entries; do
 	case "$pfx" in
 		*feca:e2a2*|*FECA:E2A2*)
-			uci -q del_list network.lan.ip6addr="$pfx" 2>/dev/null || true
-			if [ "$(uci -q get network.lan.ip6addr)" = "$pfx" ]; then
-				uci -q delete network.lan.ip6addr 2>/dev/null || true
+			_s_uci del_list network.lan.ip6addr="$pfx" 2>/dev/null || true
+			if [ "$(_s_uci get network.lan.ip6addr)" = "$pfx" ]; then
+				_s_uci delete network.lan.ip6addr 2>/dev/null || true
 			fi
-			uci commit network || true
+			_s_uci commit network || true
 			;;
 	esac
 done
 
 # Otimizacao inteligente do cachesize e dnsforwardmax do dnsmasq conforme a RAM do hardware
-mem_kb="$(awk '/MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 131072)"
+_san_meminfo="${ARK_ROOT:-}/proc/meminfo"
+[ -r "$_san_meminfo" ] || _san_meminfo="/proc/meminfo"
+mem_kb="$(awk '/MemTotal:/ {print $2; exit}' "$_san_meminfo" 2>/dev/null || echo 131072)"
+case "$mem_kb" in ''|*[!0-9]*) mem_kb=131072 ;; esac
 if [ "$mem_kb" -le 135000 ]; then
 	target_cache=5000
 	target_fwd=500
@@ -135,35 +145,67 @@ else
 	target_cache=10000
 	target_fwd=2000
 fi
-cur_cache="$(uci -q get dhcp.@dnsmasq[0].cachesize || true)"
-if [ -z "$cur_cache" ] || [ "$cur_cache" -gt 10000 ] || [ "$cur_cache" -lt 1000 ]; then
-	uci -q set "dhcp.@dnsmasq[0].cachesize=$target_cache"
+cur_cache="$(_s_uci get dhcp.@dnsmasq[0].cachesize || true)"
+_need_cache_fix=0
+case "$cur_cache" in
+	''|*[!0-9]*)
+		_need_cache_fix=1
+		;;
+	0)
+		# P0-2b: respeitar cachesize=0 (AdGuard Home)
+		_need_cache_fix=0
+		;;
+	*)
+		# Respeitar opcoes validas da UI ARK (1000..50000); corrigir apenas legado 1..999 ou > 50000
+		if [ "$cur_cache" -lt 1000 ] || [ "$cur_cache" -gt 50000 ]; then
+			_need_cache_fix=1
+		fi
+		;;
+esac
+if [ "$_need_cache_fix" = "1" ]; then
+	_s_uci set "dhcp.@dnsmasq[0].cachesize=$target_cache"
+	cur_cache="$target_cache"
 	changed=1
 fi
-cur_fwd="$(uci -q get dhcp.@dnsmasq[0].dnsforwardmax || true)"
-legacy_fwd="$(uci -q get dhcp.@dnsmasq[0].dns_forward_max || true)"
-[ -n "$legacy_fwd" ] && [ "$legacy_fwd" -gt "$target_fwd" ] 2>/dev/null && target_fwd="$legacy_fwd"
+cur_fwd="$(_s_uci get dhcp.@dnsmasq[0].dnsforwardmax || true)"
+legacy_fwd="$(_s_uci get dhcp.@dnsmasq[0].dns_forward_max || true)"
+if [ -n "$legacy_fwd" ]; then
+	[ "$legacy_fwd" -gt "$target_fwd" ] 2>/dev/null && target_fwd="$legacy_fwd"
+	_s_uci delete dhcp.@dnsmasq[0].dns_forward_max 2>/dev/null || true
+	changed=1
+fi
 if [ -z "$cur_fwd" ] || [ "$cur_fwd" -lt 500 ] 2>/dev/null; then
-	uci -q set "dhcp.@dnsmasq[0].dnsforwardmax=$target_fwd"
-	uci -q set "dhcp.@dnsmasq[0].dns_forward_max=$target_fwd"
+	_s_uci set "dhcp.@dnsmasq[0].dnsforwardmax=$target_fwd"
 	changed=1
 fi
 
 # DNS Stale Cache (RFC 8767) - Resiliência e latência 0ms em consultas de cache expirado
-# Suportado nativamente no dnsmasq 2.89+ (OpenWrt moderno 23.05+). Em legado (19.07/21.02), ignora silenciosamente.
-if dnsmasq --help 2>&1 | grep -q "use-stale-cache"; then
-	cur_extraconf="$(uci -q get dhcp.@dnsmasq[0].extraconftext || true)"
-	if ! printf '%s' "$cur_extraconf" | grep -q "use-stale-cache"; then
-		if [ -n "$cur_extraconf" ]; then
-			uci -q set "dhcp.@dnsmasq[0].extraconftext=${cur_extraconf}
-use-stale-cache=3600"
+# P0-2b: remover use-stale-cache quando cachesize=0; injetar apenas quando cachesize > 0 e fora de modo AP/HUB
+cur_extraconf="$(_s_uci get dhcp.@dnsmasq[0].extraconftext || true)"
+if [ "$cur_cache" = "0" ]; then
+	if printf '%s' "$cur_extraconf" | grep -q "use-stale-cache"; then
+		clean_extraconf="$(printf '%b\n' "$cur_extraconf" | awk '!/^[[:space:]]*use-stale-cache([[:space:]]*=|[[:space:]]|$)/ && NF > 0 { out = (out ? out "\\n" : "") $0 } END { printf "%s", out }')"
+		if [ -n "$clean_extraconf" ]; then
+			_s_uci set "dhcp.@dnsmasq[0].extraconftext=$clean_extraconf"
 		else
-			uci -q set dhcp.@dnsmasq[0].extraconftext="use-stale-cache=3600"
+			_s_uci delete dhcp.@dnsmasq[0].extraconftext 2>/dev/null || true
 		fi
 		changed=1
 	fi
+elif [ "$_san_is_ap_or_hub" = "0" ] && [ "$cur_cache" -gt 0 ] 2>/dev/null; then
+	if [ "${ARK_TEST_DNSMASQ_STALE:-0}" = "1" ] || { command -v dnsmasq >/dev/null 2>&1 && dnsmasq --help 2>&1 | grep -q "use-stale-cache"; }; then
+		if ! printf '%s' "$cur_extraconf" | grep -q "use-stale-cache"; then
+			clean_extraconf="$(printf '%b\n' "$cur_extraconf" | awk 'NF > 0 { out = (out ? out "\\n" : "") $0 } END { printf "%s", out }')"
+			if [ -n "$clean_extraconf" ]; then
+				_s_uci set "dhcp.@dnsmasq[0].extraconftext=${clean_extraconf}\nuse-stale-cache=3600"
+			else
+				_s_uci set dhcp.@dnsmasq[0].extraconftext="use-stale-cache=3600"
+			fi
+			changed=1
+		fi
+	fi
 fi
-[ "$changed" = 1 ] && uci commit dhcp || true
+[ "$changed" = 1 ] && _s_uci commit dhcp || true
 
 # Otimizacao de leitura de trafego no nlbwmon (padrao de 30s para evitar sobrecarga de CPU em alto conntrack)
 if [ -f "${ARK_ROOT:-}/etc/config/nlbwmon" ]; then
@@ -230,7 +272,8 @@ if [ -z "${ARK_ROOT:-}" ] && { [ "$(_s_uci get equipe_perf.settings.adblock_enab
 	rm -f /etc/rc.d/*adguardhome* 2>/dev/null || true
 fi
 
-# F0-P0-02 / L5B-P0-104: respeitar adguardhome.config.config (24.10/25.12), usar /var/lib/adguardhome (RAM + RW no ujail 25.12) e chmod 0600
+# F0-P0-02 / L5B-P0-104 / P0-2b: respeitar adguardhome.config.config (24.10/25.12), usar /var/lib/adguardhome (RAM + RW no ujail 25.12),
+# preservar upstream_dns_file/ipset_file/dnscrypt_config_file existentes e file_path externo (/mnt/*, /tmp/*, /var/*), e chmod 0600
 adg_cfg=""
 if command -v ark_adguard_config_path >/dev/null 2>&1; then
 	adg_cfg="$(ark_adguard_config_path)"
@@ -256,11 +299,50 @@ if [ -n "$adg_cfg" ] && [ -f "$adg_cfg" ]; then
 	umask_old="$(umask 2>/dev/null || echo 022)"
 	umask 077
 	adg_tmp="${adg_cfg}.arktmp.$$"
-	if awk '
+	if awk -v ark_root="${ARK_ROOT:-}" -v sq="'" '
+		function extract_val(raw,    pos, v, fc, lc) {
+			pos = index(raw, ":")
+			if (pos <= 0) return ""
+			v = substr(raw, pos + 1)
+			sub(/^[[:space:]]+/, "", v)
+			sub(/[[:space:]]+$/, "", v)
+			fc = substr(v, 1, 1)
+			lc = substr(v, length(v), 1)
+			if (length(v) >= 2 && ((fc == "\"" && lc == "\"") || (fc == sq && lc == sq))) {
+				v = substr(v, 2, length(v) - 2)
+			} else {
+				sub(/[[:space:]]+#.*$/, "", v)
+			}
+			return v
+		}
+		function should_redirect_flash_path(p) {
+			if (p ~ /^\/(etc|usr|root)(\/|$)/) return 1
+			if (p ~ /^\/tmp\/adguardhome\/(querylog\.json|stats\.db)$/) return 1
+			return 0
+		}
 		/^[[:space:]]*(upstream_dns_file|ipset_file|dnscrypt_config_file):/ {
-			match($0, /(upstream_dns_file|ipset_file|dnscrypt_config_file):/)
-			key = substr($0, RSTART, RLENGTH - 1)
-			print "  " key ": \"\""
+			line = $0
+			match(line, /^[[:space:]]*/)
+			indent = substr(line, 1, RLENGTH)
+			rest = substr(line, RLENGTH + 1)
+			colon = index(rest, ":")
+			key = substr(rest, 1, colon - 1)
+			val = extract_val(rest)
+			if (val == "") {
+				print line
+				next
+			}
+			chk = val
+			if (ark_root != "" && chk ~ /^\// && index(chk, ark_root "/") != 1) {
+				chk = ark_root chk
+			}
+			rc = (getline _chk_line < chk)
+			if (rc >= 0) {
+				close(chk)
+				print line
+			} else {
+				print indent key ": \"\""
+			}
 			next
 		}
 		/^log:/ { in_log=1; in_q=0; in_s=0; print; next }
@@ -277,10 +359,16 @@ if [ -n "$adg_cfg" ] && [ -f "$adg_cfg" ]; then
 			sub(/max_backups:[[:space:]]*0/, "max_backups: 1")
 		}
 		in_q && /^[[:space:]]*file_path:/ {
-			sub(/file_path:.*/, "file_path: \"/var/lib/adguardhome/querylog.json\"")
+			fp_q = extract_val($0)
+			if (should_redirect_flash_path(fp_q)) {
+				sub(/file_path:.*/, "file_path: \"/var/lib/adguardhome/querylog.json\"")
+			}
 		}
 		in_s && /^[[:space:]]*file_path:/ {
-			sub(/file_path:.*/, "file_path: \"/var/lib/adguardhome/stats.db\"")
+			fp_s = extract_val($0)
+			if (should_redirect_flash_path(fp_s)) {
+				sub(/file_path:.*/, "file_path: \"/var/lib/adguardhome/stats.db\"")
+			}
 		}
 		{ print }
 	' "$adg_cfg" > "$adg_tmp" 2>/dev/null && [ -s "$adg_tmp" ]; then
@@ -300,18 +388,18 @@ if [ -n "$adg_cfg" ] && [ -f "$adg_cfg" ]; then
 fi
 
 # Higienizacao pos-update: limpa flag residual adblock_cloud=1 quando os servidores atuais do dnsmasq nao sao de bloqueio em nuvem
-if [ "$(uci -q get equipe_perf.settings.adblock_cloud || printf 0)" = "1" ]; then
-	cur_dns_srv="$(uci -q get dhcp.@dnsmasq[0].server 2>/dev/null || true)"
+if [ "$(_s_uci get equipe_perf.settings.adblock_cloud || printf 0)" = "1" ]; then
+	cur_dns_srv="$(_s_uci get dhcp.@dnsmasq[0].server 2>/dev/null || true)"
 	case " $cur_dns_srv " in
 		*" 1.1.1.2 "*|*" 1.0.0.2 "*|*" 1.1.1.3 "*|*" 1.0.0.3 "*|*" 94.140.14."* |*" 94.140.15."* |*" 208.67.222.123 "*|*" 208.67.220.123 "*|*" 185.228.168."* ) ;;
 		*)
 			if [ -n "$cur_dns_srv" ]; then
-				uci -q set equipe_perf.settings.adblock_cloud='0'
-				uci -q delete equipe_perf.settings.adblock_profile 2>/dev/null || true
-				uci commit equipe_perf 2>/dev/null || true
-				if [ "$(uci -q get equipe_perf.settings.dns_allservers || printf 1)" = "1" ]; then
-					uci -q set dhcp.@dnsmasq[0].allservers='1'
-					uci commit dhcp 2>/dev/null || true
+				_s_uci set equipe_perf.settings.adblock_cloud='0'
+				_s_uci delete equipe_perf.settings.adblock_profile 2>/dev/null || true
+				_s_uci commit equipe_perf 2>/dev/null || true
+				if [ "$(_s_uci get equipe_perf.settings.dns_allservers || printf 1)" = "1" ]; then
+					_s_uci set dhcp.@dnsmasq[0].allservers='1'
+					_s_uci commit dhcp 2>/dev/null || true
 				fi
 			fi
 			;;
@@ -337,12 +425,12 @@ if [ "$_ark_skip_legacy_sw0" != "1" ] && command -v swconfig >/dev/null 2>&1 && 
 	net_fixed=0
 	board_wan_ports="$(command -v ark_board_switch_role_ports >/dev/null 2>&1 && ark_board_switch_role_ports wan || echo '5 0t')"
 	board_wan_p="$(command -v ark_board_switch_wan_port >/dev/null 2>&1 && ark_board_switch_wan_port || echo '5')"
-	for vsec in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=switch_vlan$/\1/p'); do
-		if [ "$(uci -q get "network.$vsec.vlan")" = "2" ] && [ "$(uci -q get network.autowan.wan_to_lan)" != "1" ] && [ "$(uci -q get network.ark_ports.wan1_remapped)" != "1" ] && [ "$(uci -q get network.ark_ports.wan1_disabled)" != "1" ]; then
-			vports="$(uci -q get "network.$vsec.ports" || true)"
+	for vsec in $(_s_uci show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=switch_vlan$/\1/p'); do
+		if [ "$(_s_uci get "network.$vsec.vlan")" = "2" ] && [ "$(_s_uci get network.autowan.wan_to_lan)" != "1" ] && [ "$(_s_uci get network.ark_ports.wan1_remapped)" != "1" ] && [ "$(_s_uci get network.ark_ports.wan1_disabled)" != "1" ]; then
+			vports="$(_s_uci get "network.$vsec.ports" || true)"
 			case "$vports" in
 				02\ *|*02\ *)
-					uci -q set "network.$vsec.ports=$board_wan_ports"
+					_s_uci set "network.$vsec.ports=$board_wan_ports"
 					swconfig dev switch0 vlan 2 set ports "$board_wan_ports" >/dev/null 2>&1 || true
 					swconfig dev switch0 port "$board_wan_p" set pvid 2 >/dev/null 2>&1 || true
 					swconfig dev switch0 set apply >/dev/null 2>&1 || true
@@ -351,62 +439,62 @@ if [ "$_ark_skip_legacy_sw0" != "1" ] && command -v swconfig >/dev/null 2>&1 && 
 			esac
 		fi
 	done
-	for dsec in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
-		dname="$(uci -q get "network.$dsec.name" || true)"
+	for dsec in $(_s_uci show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
+		dname="$(_s_uci get "network.$dsec.name" || true)"
 		case "$dname" in
 			eth0|eth0.*)
-				uci -q delete "network.$dsec"
+				_s_uci delete "network.$dsec"
 				net_fixed=1
 				;;
 		esac
 	done
-	if [ -n "$(uci -q get network.wan.device)" ] && [ -n "$(uci -q get network.wan.ifname)" ]; then
-		uci -q delete network.wan.device
+	if [ -n "$(_s_uci get network.wan.device)" ] && [ -n "$(_s_uci get network.wan.ifname)" ]; then
+		_s_uci delete network.wan.device
 		net_fixed=1
 	fi
-	if [ -d /sys/class/net/eth0 ] && command -v ark_dev_supports_mtu >/dev/null 2>&1; then
+	if [ -d "${ARK_ROOT:-}/sys/class/net/eth0" ] && command -v ark_dev_supports_mtu >/dev/null 2>&1; then
 		if ! ark_dev_supports_mtu eth0 1508; then
-			for w in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\(wan[0-9]*\)=interface$/\1/p'); do
-				if [ "$(uci -q get "network.$w.device_mtu")" = "1508" ]; then
-					uci -q delete "network.$w.device_mtu"
+			for w in $(_s_uci show network 2>/dev/null | sed -n 's/^network\.\(wan[0-9]*\)=interface$/\1/p'); do
+				if [ "$(_s_uci get "network.$w.device_mtu")" = "1508" ]; then
+					_s_uci delete "network.$w.device_mtu"
 					net_fixed=1
 				fi
-				if [ "$(uci -q get "network.$w.proto")" = "pppoe" ] && [ "$(uci -q get "network.$w.mtu")" = "1492" ]; then
-					uci -q delete "network.$w.mtu"
+				if [ "$(_s_uci get "network.$w.proto")" = "pppoe" ] && [ "$(_s_uci get "network.$w.mtu")" = "1492" ]; then
+					_s_uci delete "network.$w.mtu"
 					net_fixed=1
 				fi
-				w_if="$(uci -q get "network.$w.ifname")"
-				if [ -n "$w_if" ] && [ -f "/sys/class/net/$w_if/mtu" ]; then
+				w_if="$(_s_uci get "network.$w.ifname")"
+				if [ -z "${ARK_ROOT:-}" ] && [ -n "$w_if" ] && [ -f "/sys/class/net/$w_if/mtu" ]; then
 					[ "$(cat "/sys/class/net/$w_if/mtu" 2>/dev/null)" = "1500" ] || ip link set "$w_if" mtu 1500 2>/dev/null || true
 				fi
-				if [ -f "/sys/class/net/pppoe-$w/mtu" ]; then
-					cat "/sys/class/net/pppoe-$w/mtu" > "/tmp/ark-mtu-probed-$w" 2>/dev/null || true
+				if [ -f "${ARK_ROOT:-}/sys/class/net/pppoe-$w/mtu" ]; then
+					cat "${ARK_ROOT:-}/sys/class/net/pppoe-$w/mtu" > "${ARK_ROOT:-}/tmp/ark-mtu-probed-$w" 2>/dev/null || true
 				fi
 			done
 		fi
 	fi
 	if [ "$net_fixed" = 1 ]; then
-		uci commit network 2>/dev/null || true
+		_s_uci commit network 2>/dev/null || true
 	fi
 fi
 
 # Auto-reparo de SSIDs invertidos em roteadores dual-band onde radio0 eh 5 GHz (11a) e radio1 eh 2,4 GHz (11g)
-r0_hw="$(uci -q get wireless.radio0.hwmode || uci -q get wireless.radio0.band || true)"
-r1_hw="$(uci -q get wireless.radio1.hwmode || uci -q get wireless.radio1.band || true)"
+r0_hw="$(_s_uci get wireless.radio0.hwmode || _s_uci get wireless.radio0.band || true)"
+r1_hw="$(_s_uci get wireless.radio1.hwmode || _s_uci get wireless.radio1.band || true)"
 case "${r0_hw}:${r1_hw}" in
 	11a:11g|11a:11b|5g:2g)
-		if [ "$(uci -q get wireless.default_radio0.device)" = "radio0" ] && [ "$(uci -q get wireless.default_radio1.device)" = "radio1" ]; then
-			s0="$(uci -q get wireless.default_radio0.ssid || true)"
-			s1="$(uci -q get wireless.default_radio1.ssid || true)"
+		if [ "$(_s_uci get wireless.default_radio0.device)" = "radio0" ] && [ "$(_s_uci get wireless.default_radio1.device)" = "radio1" ]; then
+			s0="$(_s_uci get wireless.default_radio0.ssid || true)"
+			s1="$(_s_uci get wireless.default_radio1.ssid || true)"
 			case "$s1" in
 				*5G*|*5g*)
 					case "$s0" in
 						*5G*|*5g*) ;;
 						*)
 							if [ -n "$s0" ] && [ -n "$s1" ]; then
-								uci -q set "wireless.default_radio0.ssid=$s1"
-								uci -q set "wireless.default_radio1.ssid=$s0"
-								uci commit wireless 2>/dev/null || true
+								_s_uci set "wireless.default_radio0.ssid=$s1"
+								_s_uci set "wireless.default_radio1.ssid=$s0"
+								_s_uci commit wireless 2>/dev/null || true
 							fi
 							;;
 					esac
@@ -421,47 +509,47 @@ rm -f "${ARK_ROOT:-}/etc/nftables.d/20-mss-clamping.nft" "${ARK_ROOT:-}/etc/nfta
 
 # Garante que regras de prioridade por dispositivo (ark_priority_*) cubram IPv4 + IPv6 (family=any) e remove duplicatas guest_forwarding
 fw_sanitized=0
-for p_sec in $(uci -q show firewall 2>/dev/null | sed -n 's/^firewall\.\(ark_priority_[^.=]*\)=rule$/\1/p'); do
-	if [ "$(uci -q get "firewall.$p_sec.family")" = "ipv4" ]; then
-		uci -q set "firewall.$p_sec.family=any"
+for p_sec in $(_s_uci show firewall 2>/dev/null | sed -n 's/^firewall\.\(ark_priority_[^.=]*\)=rule$/\1/p'); do
+	if [ "$(_s_uci get "firewall.$p_sec.family")" = "ipv4" ]; then
+		_s_uci set "firewall.$p_sec.family=any"
 		fw_sanitized=1
 	fi
 done
-if [ -n "$(uci -q get firewall.guest_wan)" ] && [ -n "$(uci -q get firewall.guest_forwarding)" ]; then
-	uci -q delete firewall.guest_forwarding
+if [ -n "$(_s_uci get firewall.guest_wan)" ] && [ -n "$(_s_uci get firewall.guest_forwarding)" ]; then
+	_s_uci delete firewall.guest_forwarding
 	fw_sanitized=1
 fi
-[ "$fw_sanitized" = 1 ] && uci commit firewall 2>/dev/null || true
+[ "$fw_sanitized" = 1 ] && _s_uci commit firewall 2>/dev/null || true
 
 # Desativa debug verboso desnecessario do pppd nas WANs
 _dbg_dirty=0
 for w in wan wan2 wan3 wan4; do
-	if [ "$(uci -q get "network.$w.debug")" = "1" ]; then
-		uci -q delete "network.$w.debug"
+	if [ "$(_s_uci get "network.$w.debug")" = "1" ]; then
+		_s_uci delete "network.$w.debug"
 		_dbg_dirty=1
 	fi
 done
-[ "$_dbg_dirty" = "1" ] && uci commit network 2>/dev/null || true
+[ "$_dbg_dirty" = "1" ] && _s_uci commit network 2>/dev/null || true
 
 # Em Single-WAN, evita que NPTv6 (masq6=1) fique preso quebrando P2P WebRTC (WhatsApp) e PPE Offload
 active_wans_cnt=0
 for w in wan wan2 wan3 wan4; do
-	w_auto="$(uci -q get "network.$w.auto" || echo '1')"
-	w_dis="$(uci -q get "network.$w.disabled" || echo '0')"
-	w_proto="$(uci -q get "network.$w.proto" || echo 'none')"
-	w_dev="$(uci -q get "network.$w.device" || uci -q get "network.$w.ifname" || echo '')"
+	w_auto="$(_s_uci get "network.$w.auto" || echo '1')"
+	w_dis="$(_s_uci get "network.$w.disabled" || echo '0')"
+	w_proto="$(_s_uci get "network.$w.proto" || echo 'none')"
+	w_dev="$(_s_uci get "network.$w.device" || _s_uci get "network.$w.ifname" || echo '')"
 	if [ "$w_auto" != "0" ] && [ "$w_dis" != "1" ] && [ "$w_proto" != "none" ] && [ "$w_proto" != "dhcpv6" ] && [ -n "$w_dev" ]; then
 		active_wans_cnt=$((active_wans_cnt + 1))
 	fi
 done
-if [ "$active_wans_cnt" -lt 2 ] && [ "$(uci -q get equipe_dashboard.ipv6.mode)" = "nptv6" ]; then
-	uci -q set equipe_dashboard.ipv6=ipv6
-	uci -q set equipe_dashboard.ipv6.mode='dual_stack'
-	uci commit equipe_dashboard 2>/dev/null || true
-	for z in $(uci -q show firewall 2>/dev/null | sed -n 's/^firewall\.\([^.=]*\)=zone$/\1/p'); do
-		if [ "$(uci -q get "firewall.$z.name")" = "wan" ] && [ "$(uci -q get "firewall.$z.masq6")" = "1" ]; then
-			uci -q delete "firewall.$z.masq6"
-			uci commit firewall 2>/dev/null || true
+if [ "$active_wans_cnt" -lt 2 ] && [ "$(_s_uci get equipe_dashboard.ipv6.mode)" = "nptv6" ]; then
+	_s_uci set equipe_dashboard.ipv6=ipv6
+	_s_uci set equipe_dashboard.ipv6.mode='dual_stack'
+	_s_uci commit equipe_dashboard 2>/dev/null || true
+	for z in $(_s_uci show firewall 2>/dev/null | sed -n 's/^firewall\.\([^.=]*\)=zone$/\1/p'); do
+		if [ "$(_s_uci get "firewall.$z.name")" = "wan" ] && [ "$(_s_uci get "firewall.$z.masq6")" = "1" ]; then
+			_s_uci delete "firewall.$z.masq6"
+			_s_uci commit firewall 2>/dev/null || true
 		fi
 	done
 fi
@@ -479,7 +567,7 @@ if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
 	if command -v ark_cake_memlimit >/dev/null 2>&1; then
 		_mlim="$(ark_cake_memlimit)"
 	else
-		_mem_kb="$(awk '/MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 262144)"
+		_mem_kb="$(awk '/MemTotal:/ {print $2; exit}' "$_san_meminfo" 2>/dev/null || echo 262144)"
 		if [ "$_mem_kb" -gt 3500000 ] 2>/dev/null; then
 			_mlim="256M"
 		elif [ "$_mem_kb" -gt 1800000 ] 2>/dev/null; then
@@ -495,10 +583,10 @@ if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
 		fi
 	fi
 	_is_starlink=0
-	[ "$(uci -q get equipe_dashboard.main.starlink_mode 2>/dev/null || echo 0)" = "1" ] && _is_starlink=1
-	[ "$(uci -q get starlink_telemetry.global.enabled 2>/dev/null || echo 0)" = "1" ] && _is_starlink=1
-	_local_low_rtt="$(uci -q get equipe_dashboard.main.sqm_local_low_rtt 2>/dev/null || uci -q get equipe_dashboard.settings.sqm_local_low_rtt 2>/dev/null || echo 0)"
-	_lld_compat="$(uci -q get equipe_dashboard.main.docsis_lld_compat 2>/dev/null || uci -q get equipe_dashboard.settings.docsis_lld_compat 2>/dev/null || echo 0)"
+	[ "$(_s_uci get equipe_dashboard.main.starlink_mode 2>/dev/null || echo 0)" = "1" ] && _is_starlink=1
+	[ "$(_s_uci get starlink_telemetry.global.enabled 2>/dev/null || echo 0)" = "1" ] && _is_starlink=1
+	_local_low_rtt="$(_s_uci get equipe_dashboard.main.sqm_local_low_rtt 2>/dev/null || _s_uci get equipe_dashboard.settings.sqm_local_low_rtt 2>/dev/null || echo 0)"
+	_lld_compat="$(_s_uci get equipe_dashboard.main.docsis_lld_compat 2>/dev/null || _s_uci get equipe_dashboard.settings.docsis_lld_compat 2>/dev/null || echo 0)"
 	_san_has_tok() {
 		case " $1 " in
 			*" $2 "*) return 0 ;;
@@ -519,11 +607,11 @@ if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
 			print out
 		}'
 	}
-	for sq in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
-		[ "$(uci -q get "sqm.$sq.enabled")" = "1" ] && sqm_is_on=1
-		_sq_down="$(uci -q get "sqm.$sq.download" 2>/dev/null || echo 0)"
+	for sq in $(_s_uci show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
+		[ "$(_s_uci get "sqm.$sq.enabled")" = "1" ] && sqm_is_on=1
+		_sq_down="$(_s_uci get "sqm.$sq.download" 2>/dev/null || echo 0)"
 		case "$_sq_down" in ''|*[!0-9]*) _sq_down=0 ;; esac
-		_sq_up="$(uci -q get "sqm.$sq.upload" 2>/dev/null || echo 0)"
+		_sq_up="$(_s_uci get "sqm.$sq.upload" 2>/dev/null || echo 0)"
 		case "$_sq_up" in ''|*[!0-9]*) _sq_up=0 ;; esac
 		_sq_net="$sq"
 		[ "$_sq_net" = "wan1" ] && _sq_net="wan"
@@ -554,7 +642,7 @@ if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
 				_want_ingress=1
 				;;
 		esac
-		_sq_wf_aplus="$(uci -q get "sqm.$sq.waveform_aplus" 2>/dev/null || uci -q get equipe_dashboard.settings.waveform_aplus_mode 2>/dev/null || echo 1)"
+		_sq_wf_aplus="$(_s_uci get "sqm.$sq.waveform_aplus" 2>/dev/null || _s_uci get equipe_dashboard.settings.waveform_aplus_mode 2>/dev/null || echo 1)"
 		# WAN-07: respeitar modo Manual (waveform_aplus=0) sem sobrescrever opcoes CAKE do usuario
 		[ "$_sq_wf_aplus" = "0" ] && continue
 		_sq_use_be=0
@@ -573,7 +661,7 @@ if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
 		if [ "$_sq_qsdk_ecm" = "1" ] || [ "$_sq_up" -ge 150000 ] 2>/dev/null; then
 			_exp_egso="no-split-gso"
 		fi
-		cur_iq="$(uci -q get "sqm.$sq.iqdisc_opts")"
+		cur_iq="$(_s_uci get "sqm.$sq.iqdisc_opts")"
 		if [ -n "$cur_iq" ]; then
 			_need_iq_fix=0
 			if [ "$_sq_use_be" = "0" ] && printf '%s' "$cur_iq" | grep -qw 'besteffort'; then _need_iq_fix=1; fi
@@ -615,11 +703,11 @@ if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
 					cur_iq="$cur_iq memlimit $_mlim"
 				fi
 				cur_iq="$(printf '%s' "$cur_iq" | tr -s ' ' | sed 's/^ //; s/ $//')"
-				uci -q set "sqm.$sq.iqdisc_opts=$cur_iq"
+				_s_uci set "sqm.$sq.iqdisc_opts=$cur_iq"
 				sqm_mod=1
 			fi
 		fi
-		cur_eq="$(uci -q get "sqm.$sq.eqdisc_opts")"
+		cur_eq="$(_s_uci get "sqm.$sq.eqdisc_opts")"
 		if [ -n "$cur_eq" ]; then
 			_eq_want_wash="wash"
 			[ "$_sq_media" = "docsis" ] && [ "$_lld_compat" = "1" ] && _eq_want_wash="nowash"
@@ -651,37 +739,37 @@ if [ -f "${ARK_ROOT:-}/etc/config/sqm" ]; then
 					cur_eq="$cur_eq memlimit $_mlim"
 				fi
 				cur_eq="$(printf '%s' "$cur_eq" | tr -s ' ' | sed 's/^ //; s/ $//')"
-				uci -q set "sqm.$sq.eqdisc_opts=$cur_eq"
+				_s_uci set "sqm.$sq.eqdisc_opts=$cur_eq"
 				sqm_mod=1
 			fi
 		fi
 	done
 	if [ "$sqm_mod" = "1" ]; then
-		uci commit sqm 2>/dev/null || true
+		_s_uci commit sqm 2>/dev/null || true
 		# F0-P1-06: Nao chamar /etc/init.d/sqm restart durante S10boot (antes de S11sysctl e S20network);
 		# o boot normal (S50sqm) aplica as filas SQM apos netifd subir as interfaces WAN.
 	fi
 	if [ "$_san_is_ap_or_hub" = "0" ] && [ "$sqm_is_on" = "1" ]; then
-		if [ "$(uci -q get firewall.@defaults[0].flow_offloading || echo 0)" = "1" ] || \
-		   [ "$(uci -q get firewall.@defaults[0].flow_offloading_hw || echo 0)" = "1" ]; then
+		if [ "$(_s_uci get firewall.@defaults[0].flow_offloading || echo 0)" = "1" ] || \
+		   [ "$(_s_uci get firewall.@defaults[0].flow_offloading_hw || echo 0)" = "1" ]; then
 			# WAN-07: salvar snapshot de offload (AL-ARK-017) antes de zerar flow_offloading
 			if command -v ark_sqm_save_offload_state >/dev/null 2>&1; then
 				ark_sqm_save_offload_state >/dev/null 2>&1 || true
-			elif [ "$(uci -q get sqm.ark_offload_snapshot 2>/dev/null || true)" != "state" ]; then
-				uci -q set sqm.ark_offload_snapshot=state
-				uci -q set sqm.ark_offload_snapshot.enabled='0'
-				uci -q set "sqm.ark_offload_snapshot.saved_flow_offloading=$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null || echo __unset__)"
-				uci -q set "sqm.ark_offload_snapshot.saved_flow_offloading_hw=$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo __unset__)"
-				uci -q set sqm.ark_offload_snapshot.saved_ecm_ipv4='__unset__'
-				uci -q set sqm.ark_offload_snapshot.saved_ecm_ipv6='__unset__'
-				uci -q set sqm.ark_offload_snapshot.ready='1'
-				uci commit sqm 2>/dev/null || true
+			elif [ "$(_s_uci get sqm.ark_offload_snapshot 2>/dev/null || true)" != "state" ]; then
+				_s_uci set sqm.ark_offload_snapshot=state
+				_s_uci set sqm.ark_offload_snapshot.enabled='0'
+				_s_uci set "sqm.ark_offload_snapshot.saved_flow_offloading=$(_s_uci get firewall.@defaults[0].flow_offloading 2>/dev/null || echo __unset__)"
+				_s_uci set "sqm.ark_offload_snapshot.saved_flow_offloading_hw=$(_s_uci get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo __unset__)"
+				_s_uci set sqm.ark_offload_snapshot.saved_ecm_ipv4='__unset__'
+				_s_uci set sqm.ark_offload_snapshot.saved_ecm_ipv6='__unset__'
+				_s_uci set sqm.ark_offload_snapshot.ready='1'
+				_s_uci commit sqm 2>/dev/null || true
 			fi
-			uci -q set firewall.@defaults[0].flow_offloading='0'
-			uci -q set firewall.@defaults[0].flow_offloading_hw='0'
-			uci commit firewall 2>/dev/null || true
+			_s_uci set firewall.@defaults[0].flow_offloading='0'
+			_s_uci set firewall.@defaults[0].flow_offloading_hw='0'
+			_s_uci commit firewall 2>/dev/null || true
 		fi
-		command -v nft >/dev/null 2>&1 && nft delete flowtable inet fw4 ft 2>/dev/null || true
+		[ -z "${ARK_ROOT:-}" ] && command -v nft >/dev/null 2>&1 && nft delete flowtable inet fw4 ft 2>/dev/null || true
 	fi
 fi
 

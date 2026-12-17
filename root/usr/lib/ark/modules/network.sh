@@ -460,7 +460,9 @@ apply_wan_modem_access() {
 	local modem_ip="$3"
 	local effective_dev="$4"
 	local zone lan_ip p1 p2 p3 p4 router_modem_ip cur_mdev cur_v6_mode base_mdev
+	local _old_mip _rsec _rname _rdest _rdip _match_modem _fw_dirty=0
 	zone="$(firewall_wan_zone_section 2>/dev/null || true)"
+	_old_mip="$(uci -q get "network.$iface.modem_ip" 2>/dev/null || true)"
 
 	if [ "$proto" != "none" ] && [ -n "$modem_ip" ]; then
 		valid_ipv4 "$modem_ip" || { echo "IP da ONU/Modem invalido: $modem_ip" >&2; return 2; }
@@ -496,8 +498,36 @@ apply_wan_modem_access() {
 		# Nao aplicar sysctl disable_ipv6=1 no netdev fisico/VLAN compartilhado da WAN (L3-P0-202):
 		# option ipv6 '0' + delegate '0' na interface _modem ja impedem IPv6 nesta interface sem quebrar a WAN/VLAN pai.
 		if [ -n "$zone" ]; then
-			firewall_zone_has_network "$zone" "${iface}_modem" || uci -q add_list "firewall.$zone.network=${iface}_modem"
+			firewall_zone_has_network "$zone" "${iface}_modem" || { uci -q add_list "firewall.$zone.network=${iface}_modem"; _fw_dirty=1; }
 		fi
+		for _rsec in $(uci -q show firewall 2>/dev/null | sed -n 's/^firewall\.\([^.=]*\)=redirect$/\1/p'); do
+			_rname="$(uci -q get "firewall.$_rsec.name" 2>/dev/null || true)"
+			_rdest="$(uci -q get "firewall.$_rsec.dest" 2>/dev/null || true)"
+			_rdip="$(uci -q get "firewall.$_rsec.dest_ip" 2>/dev/null || true)"
+			_match_modem=0
+			if [ "$iface" = "wan" ]; then
+				case "$_rsec" in modem_gui|modem_telnet|wan_modem_gui|wan_modem_telnet) _match_modem=1 ;; esac
+				case "$_rname" in modem_gui|modem_telnet|wan_modem_gui|wan_modem_telnet) _match_modem=1 ;; esac
+				case "$_rdest" in wan2*|wan[3-9]*) _match_modem=0 ;; esac
+			else
+				case "$_rsec" in "${iface}_modem_gui"|"${iface}_modem_telnet") _match_modem=1 ;; esac
+				case "$_rname" in "${iface}_modem_gui"|"${iface}_modem_telnet") _match_modem=1 ;; esac
+				if [ "$_match_modem" = "0" ]; then
+					case "$_rsec:$_rname" in
+						modem_gui:*|modem_telnet:*|*:modem_gui|*:modem_telnet)
+							if [ "$_rdest" = "$iface" ] || [ "$_rdest" = "${iface}_modem" ] || { [ -n "$_old_mip" ] && [ "$_rdip" = "$_old_mip" ]; }; then
+								_match_modem=1
+							fi
+							;;
+					esac
+				fi
+			fi
+			if [ "$_match_modem" = "1" ] && [ "$_rdip" != "$modem_ip" ]; then
+				uci -q set "firewall.$_rsec.dest_ip=$modem_ip"
+				_fw_dirty=1
+			fi
+		done
+		[ "$_fw_dirty" = "1" ] && uci commit firewall 2>/dev/null || true
 	else
 		cur_mdev="$effective_dev"
 		[ -n "$cur_mdev" ] || cur_mdev="$(uci -q get "network.${iface}_modem.device" 2>/dev/null || uci -q get "network.${iface}_modem.ifname" 2>/dev/null || true)"
@@ -994,6 +1024,7 @@ handle_network() {
 			uci -q set "network.ark_ports.saved_wan_auto=$cur_wan_auto"
 			[ -n "$(uci -q get network.wan6)" ] && uci -q set "network.ark_ports.saved_wan6_auto=$(uci -q get network.wan6.auto || echo 1)"
 			[ -n "$(uci -q get network.wan_modem)" ] && uci -q set "network.ark_ports.saved_wan_modem_auto=$(uci -q get network.wan_modem.auto || echo 1)"
+			[ -n "$(uci -q get network.wan_mgmt)" ] && uci -q set "network.ark_ports.saved_wan_mgmt_auto=$(uci -q get network.wan_mgmt.auto || echo 1)"
 
 			if [ -n "$old_phys" ]; then
 				if is_swconfig; then
@@ -1363,10 +1394,14 @@ handle_network() {
 				if [ -n "$(uci -q get network.wan_modem)" ] && [ -n "$(uci -q get network.ark_ports.saved_wan_modem_auto)" ]; then
 					uci -q set "network.wan_modem.auto=$(uci -q get network.ark_ports.saved_wan_modem_auto)"
 				fi
-				[ -z "$(uci -q get network.wan_mgmt)" ] || uci -q set network.wan_mgmt.auto='1'
+				if [ -n "$(uci -q get network.wan_mgmt)" ]; then
+					uci -q set "network.wan_mgmt.auto=$(uci -q get network.ark_ports.saved_wan_mgmt_auto || echo 1)"
+				fi
 				uci -q delete network.ark_ports.wan1_disabled 2>/dev/null || true
+				uci -q delete network.ark_ports.saved_wan_auto 2>/dev/null || true
 				uci -q delete network.ark_ports.saved_wan6_auto 2>/dev/null || true
 				uci -q delete network.ark_ports.saved_wan_modem_auto 2>/dev/null || true
+				uci -q delete network.ark_ports.saved_wan_mgmt_auto 2>/dev/null || true
 				saved_sqm_en="$(uci -q get network.ark_ports.saved_wan1_sqm_enabled || true)"
 				if [ -n "$saved_sqm_en" ]; then
 					sqm_rec_sec="$(sqm_section_for_network wan 2>/dev/null || printf wan1)"
@@ -1651,10 +1686,22 @@ handle_network() {
 			echo "$val" > /sys/class/net/br-lan/bridge/multicast_snooping 2>/dev/null || true
 			[ -f /sys/class/net/br-lan/bridge/multicast_querier ] && echo "$val" > /sys/class/net/br-lan/bridge/multicast_querier 2>/dev/null || true
 		fi
-		# WAN-20 / SYS-17: multicast_to_unicast=1 apenas em 5G/6G (evita ping-pong com doctor 2.4G) e reverte em val=0
-		_w_igmp_dirty=0
+		# WAN-20 / SYS-17: multicast_to_unicast=1 apenas em VAPs mode='ap' da rede lan em 5G/6G, com snapshot saved_multicast_to_unicast_*
+		local _w_igmp_dirty=0 _eq_igmp_dirty=0 _w_mode _w_net _w_sk _cur_m2u _sv_m2u w_sec _w_dev _w_band _w_ch _is_2g
 		for w_sec in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+			case "$w_sec" in *guest*) continue ;; esac
+			_w_mode="$(uci -q get "wireless.$w_sec.mode" 2>/dev/null || echo ap)"
+			[ "$_w_mode" = "ap" ] || continue
+			_w_net="$(uci -q get "wireless.$w_sec.network" 2>/dev/null || echo lan)"
+			[ -z "$_w_net" ] || [ "$_w_net" = "lan" ] || continue
+			_w_sk="$(printf '%s' "$w_sec" | sed 's/[^A-Za-z0-9_]/_/g')"
 			if [ "$val" = "1" ]; then
+				if [ -z "$(uci -q get "equipe_dashboard.wifi.saved_multicast_to_unicast_${_w_sk}" 2>/dev/null || true)" ]; then
+					_cur_m2u="$(uci -q get "wireless.$w_sec.multicast_to_unicast" 2>/dev/null || true)"
+					uci -q set equipe_dashboard.wifi=settings 2>/dev/null || true
+					uci -q set "equipe_dashboard.wifi.saved_multicast_to_unicast_${_w_sk}=${_cur_m2u:-__unset__}"
+					_eq_igmp_dirty=1
+				fi
 				_w_dev="$(uci -q get "wireless.$w_sec.device" 2>/dev/null || true)"
 				_w_band="$( [ -n "$_w_dev" ] && uci -q get "wireless.${_w_dev}.band" 2>/dev/null || true )"
 				_w_ch="$( [ -n "$_w_dev" ] && uci -q get "wireless.${_w_dev}.channel" 2>/dev/null || true )"
@@ -1670,10 +1717,22 @@ handle_network() {
 					uci -q set "wireless.$w_sec.multicast_to_unicast=1"
 				fi
 			else
-				uci -q set "wireless.$w_sec.multicast_to_unicast=0"
+				_sv_m2u="$(uci -q get "equipe_dashboard.wifi.saved_multicast_to_unicast_${_w_sk}" 2>/dev/null || true)"
+				if [ -n "$_sv_m2u" ]; then
+					if [ "$_sv_m2u" = "__unset__" ]; then
+						uci -q delete "wireless.$w_sec.multicast_to_unicast" 2>/dev/null || true
+					else
+						uci -q set "wireless.$w_sec.multicast_to_unicast=$_sv_m2u"
+					fi
+					uci -q delete "equipe_dashboard.wifi.saved_multicast_to_unicast_${_w_sk}" 2>/dev/null || true
+					_eq_igmp_dirty=1
+				else
+					uci -q delete "wireless.$w_sec.multicast_to_unicast" 2>/dev/null || true
+				fi
 			fi
 			_w_igmp_dirty=1
 		done
+		[ "$_eq_igmp_dirty" = "1" ] && uci commit equipe_dashboard 2>/dev/null || true
 		if [ "$_w_igmp_dirty" = "1" ]; then
 			uci commit wireless 2>/dev/null || true
 			[ -z "${ARK_ROOT:-}" ] && (wifi reload >/dev/null 2>&1 || true) </dev/null >/dev/null 2>&1 &
@@ -2132,8 +2191,26 @@ handle_network() {
 				fi
 			fi
 			cur_policy="$(uci -q get network.autowan.policy || true)"
-			[ -n "$cur_policy" ] && [ -z "$(uci -q get network.autowan.saved_policy)" ] && uci -q set "network.autowan.saved_policy=$cur_policy"
 			uci -q set network.autowan=config
+			[ -n "$cur_policy" ] && [ -z "$(uci -q get network.autowan.saved_policy)" ] && uci -q set "network.autowan.saved_policy=$cur_policy"
+			if [ -z "$(uci -q get network.autowan.saved_mwan_mode 2>/dev/null || true)" ]; then
+				local _cur_mm
+				_cur_mm="$(uci -q get equipe_dashboard.mwan.mode 2>/dev/null || true)"
+				uci -q set "network.autowan.saved_mwan_mode=${_cur_mm:-__unset__}"
+			fi
+			if [ -z "$(uci -q get network.autowan.saved_mwan_use_policy 2>/dev/null || true)" ]; then
+				local _cur_mp _r_it _r_pol _rmap=""
+				_cur_mp="$(uci -q get mwan3.default_rule_v4.use_policy 2>/dev/null || true)"
+				for _r_it in dns_udp dns_tcp wireguard_udp ssh whatsapp_tcp whatsapp_udp https https_quic http iot_alexa_mqtt default_rule_v4 \
+					$(uci -q show mwan3 2>/dev/null | grep '=rule$' | cut -d. -f2 | cut -d= -f1 | grep -E '^safe_'); do
+					uci -q get "mwan3.$_r_it" >/dev/null 2>&1 || continue
+					_r_pol="$(uci -q get "mwan3.$_r_it.use_policy" 2>/dev/null || true)"
+					[ -n "$_cur_mp" ] || _cur_mp="$_r_pol"
+					_rmap="${_rmap:+$_rmap }${_r_it}:${_r_pol:-__unset__}"
+				done
+				uci -q set "network.autowan.saved_mwan_use_policy=${_cur_mp:-__unset__}"
+				[ -n "$_rmap" ] && uci -q set "network.autowan.saved_mwan_rule_policies=$_rmap"
+			fi
 			uci -q set network.autowan.enabled='1'
 			[ -n "$(uci -q get network.autowan.policy)" ] || uci -q set network.autowan.policy='balanced'
 			uci commit network
@@ -2236,28 +2313,57 @@ handle_network() {
 
 			rm -f /etc/ark-router/autowan-baseline.uci 2>/dev/null || true
 
+			local _sv_mm _sv_mp _sv_rmap _rp_tok _rp_k _rp_v _rest_pol
 			saved_policy="$(uci -q get network.autowan.saved_policy || echo 'failover')"
+			_sv_mm="$(uci -q get network.autowan.saved_mwan_mode 2>/dev/null || true)"
+			_sv_mp="$(uci -q get network.autowan.saved_mwan_use_policy 2>/dev/null || true)"
+			_sv_rmap="$(uci -q get network.autowan.saved_mwan_rule_policies 2>/dev/null || true)"
 			uci -q set network.autowan=config
 			uci -q set network.autowan.enabled='0'
 			uci -q set "network.autowan.policy=$saved_policy"
 			uci -q delete network.autowan.saved_v1_ports
 			uci -q delete network.autowan.saved_policy
+			uci -q delete network.autowan.saved_mwan_mode 2>/dev/null || true
+			uci -q delete network.autowan.saved_mwan_use_policy 2>/dev/null || true
+			uci -q delete network.autowan.saved_mwan_rule_policies 2>/dev/null || true
 			uci commit network
 
-			# GARANTIA ABSOLUTA: Elimina pools de dispositivo e restaura failover puro wan_then_wan2
-			uci -q delete mwan3.dev_pool1
-			uci -q delete mwan3.dev_pool2
-			uci -q set equipe_dashboard.mwan=config
-			uci -q set equipe_dashboard.mwan.mode=failover
-			uci commit equipe_dashboard
-			for r in dns_udp dns_tcp wireguard_udp ssh whatsapp_tcp whatsapp_udp https https_quic http iot_alexa_mqtt default_rule_v4; do
-				uci -q set "mwan3.$r.use_policy=wan_then_wan2"
-			done
-			for r in $(uci -q show mwan3 2>/dev/null | grep '=rule$' | cut -d. -f2 | cut -d= -f1 | grep -E '^safe_'); do
-				uci -q set "mwan3.$r.use_policy=wan_then_wan2"
-			done
+			if [ "$_sv_mm" != "balanced_devices" ]; then
+				uci -q delete mwan3.dev_pool1 2>/dev/null || true
+				uci -q delete mwan3.dev_pool2 2>/dev/null || true
+			fi
+			if [ "$_sv_mm" = "__unset__" ]; then
+				uci -q delete equipe_dashboard.mwan.mode 2>/dev/null || true
+			elif [ -n "$_sv_mm" ]; then
+				uci -q set equipe_dashboard.mwan=config
+				uci -q set "equipe_dashboard.mwan.mode=$_sv_mm"
+			elif [ -z "$(uci -q get equipe_dashboard.mwan.mode 2>/dev/null || true)" ]; then
+				uci -q set equipe_dashboard.mwan=config
+				uci -q set equipe_dashboard.mwan.mode=failover
+			fi
+			uci commit equipe_dashboard 2>/dev/null || true
+			if [ -n "$_sv_rmap" ]; then
+				for _rp_tok in $_sv_rmap; do
+					_rp_k="${_rp_tok%%:*}"
+					_rp_v="${_rp_tok#*:}"
+					[ -n "$_rp_k" ] && uci -q get "mwan3.$_rp_k" >/dev/null 2>&1 || continue
+					if [ "$_rp_v" = "__unset__" ]; then
+						uci -q delete "mwan3.$_rp_k.use_policy" 2>/dev/null || true
+					else
+						uci -q set "mwan3.$_rp_k.use_policy=$_rp_v"
+					fi
+				done
+			else
+				_rest_pol="${_sv_mp:-wan_then_wan2}"
+				if [ "$_rest_pol" != "__unset__" ]; then
+					for r in dns_udp dns_tcp wireguard_udp ssh whatsapp_tcp whatsapp_udp https https_quic http iot_alexa_mqtt default_rule_v4 \
+						$(uci -q show mwan3 2>/dev/null | grep '=rule$' | cut -d. -f2 | cut -d= -f1 | grep -E '^safe_'); do
+						uci -q get "mwan3.$r" >/dev/null 2>&1 && uci -q set "mwan3.$r.use_policy=$_rest_pol"
+					done
+				fi
+			fi
 			mwan3_reorder_rules
-			uci commit mwan3
+			uci commit mwan3 2>/dev/null || true
 
 			/etc/init.d/network reload >/dev/null 2>&1 || true
 			/etc/init.d/firewall reload >/dev/null 2>&1 || true
@@ -2370,9 +2476,13 @@ handle_network() {
 					fi
 				fi
 				[ -z "${ARK_ROOT:-}" ] && { ifdown wan >/dev/null 2>&1 || true; }
-				saved_wan_auto="$(uci -q get network.autowan.saved_wan_auto || echo 0)"
-				uci -q set "network.wan.auto=$saved_wan_auto"
-				uci -q delete network.autowan.saved_wan_auto
+				if [ "$(uci -q get network.autowan.wan_to_lan 2>/dev/null || echo 0)" = "1" ]; then
+					uci -q set network.wan.auto='0'
+				else
+					saved_wan_auto="$(uci -q get network.autowan.saved_wan_auto || echo 0)"
+					uci -q set "network.wan.auto=$saved_wan_auto"
+					uci -q delete network.autowan.saved_wan_auto
+				fi
 				uci -q delete network.autowan.wan_promoted
 				uci commit network
 				echo 'reverted'
@@ -3374,6 +3484,36 @@ EOF
 		uci -q delete "equipe_dashboard.$sec_id"
 		uci commit equipe_dashboard
 		_ark_pppoe_profiles_json
+		;;
+	pppoe-profile-apply)
+		local _pa_id="" _pa_if="wan" _pa_pair _pa_k _pa_v _pa_u _pa_p _pa_mac _pa_mip _pa_vl _pa_vm _pa_dl _pa_ul _pa_dev
+		shift
+		for _pa_pair in "$@"; do
+			case "$_pa_pair" in
+				id=*) _pa_id="${_pa_pair#*=}" ;;
+				iface=*) _pa_if="${_pa_pair#*=}" ;;
+				*=*) ;;
+				*) [ -z "$_pa_id" ] && _pa_id="$_pa_pair" || _pa_if="$_pa_pair" ;;
+			esac
+		done
+		[ -n "$_pa_id" ] || { echo 'ID do perfil obrigatorio' >&2; exit 2; }
+		[ "$(uci -q get "equipe_dashboard.$_pa_id")" = "pppoe_profile" ] || { echo 'Perfil invalido' >&2; exit 3; }
+		_pa_u="$(uci -q get "equipe_dashboard.$_pa_id.username" 2>/dev/null || true)"
+		_pa_p="$(uci -q get "equipe_dashboard.$_pa_id.password" 2>/dev/null || true)"
+		_pa_mac="$(uci -q get "equipe_dashboard.$_pa_id.macaddr" 2>/dev/null || true)"
+		_pa_mip="$(uci -q get "equipe_dashboard.$_pa_id.modem_ip" 2>/dev/null || true)"
+		_pa_vl="$(uci -q get "equipe_dashboard.$_pa_id.vlan" 2>/dev/null || true)"
+		_pa_vm="$(uci -q get "equipe_dashboard.$_pa_id.vlan_mode" 2>/dev/null || true)"
+		_pa_dl="$(uci -q get "equipe_dashboard.$_pa_id.plan_dl" 2>/dev/null || true)"
+		_pa_ul="$(uci -q get "equipe_dashboard.$_pa_id.plan_ul" 2>/dev/null || true)"
+		_pa_dev="$(uci -q get "network.$_pa_if.ark_phys_port" || uci -q get "network.$_pa_if.device" || echo eth1)"
+		set -- wan-save "iface=$_pa_if" mode=wan "device=$_pa_dev" proto=pppoe "username=$_pa_u" "password=$_pa_p" "macaddr=$_pa_mac" "modem_ip=$_pa_mip"
+		if [ -n "$_pa_vl" ] || [ "$_pa_vm" = "none" ]; then
+			set -- "$@" "vlan=$_pa_vl"
+		fi
+		[ -n "$_pa_dl" ] && set -- "$@" "plan_dl=$_pa_dl"
+		[ -n "$_pa_ul" ] && set -- "$@" "plan_ul=$_pa_ul"
+		handle_network "$@"
 		;;
 	pppoe-xray)
 		shift

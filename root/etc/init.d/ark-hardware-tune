@@ -98,15 +98,16 @@ ark_tune_tcp_stack() {
 }
 
 ark_hardware_tune_apply() {
-	local _enabled="$(uci -q get equipe_dashboard.hardware_tune.enabled || echo 1)"
-	local _user_dis="$(uci -q get equipe_dashboard.hardware_tune.user_disabled || echo 0)"
+	local _enabled="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_dashboard.hardware_tune.enabled || echo 1)"
+	local _user_dis="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_dashboard.hardware_tune.user_disabled || echo 0)"
 	[ "$_enabled" = "1" ] && [ "$_user_dis" != "1" ] || return 0
 
-
-	if [ "$(uci -q get system.@system[0].cronloglevel || echo 5)" != "9" ]; then
-		uci -q set system.@system[0].cronloglevel='9'
-		uci commit system 2>/dev/null || true
-		[ -x /etc/init.d/cron ] && /etc/init.d/cron reload >/dev/null 2>&1 || true
+	local _cur_cronlog
+	_cur_cronlog="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get system.@system[0].cronloglevel 2>/dev/null || true)"
+	if [ -z "$_cur_cronlog" ] || [ "$_cur_cronlog" = "5" ]; then
+		uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set system.@system[0].cronloglevel='9'
+		uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} commit system 2>/dev/null || true
+		[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/cron ] && /etc/init.d/cron reload >/dev/null 2>&1 || true
 	fi
 
 	# Suppress stray Link-Local IPv6 (fe80::) on raw physical/VLAN PPPoE ports (e.g. eth1 / eth1.10 / wan_modem)
@@ -269,12 +270,15 @@ ark_hardware_tune_apply() {
 	logger -t ark-hardware-tune "Aplicando Eixo RAM ${ram_tier} ($((mem_total_kb / 1024)) MB RAM, ${cpu_cores} Cores, Latency: ${ARK_LAT_MODE})."
 
 	# uhttpd dinamico (restart assincrono desacoplado para nao derrubar RPC HTTP em curso — SYS-17)
-	[ "$(uci -q get uhttpd.main.max_connections)" != "$uhttpd_conns" ] && {
-		uci -q set "uhttpd.main.max_connections=$uhttpd_conns"
-		uci -q set uhttpd.main.tcp_keepalive='1'
-		uci commit uhttpd
-		(sleep 1; /etc/init.d/uhttpd restart) </dev/null >/dev/null 2>&1 &
-	}
+	# P2-2b: aplica apenas quando vazio ou no default stock (20), preservando ajuste manual do usuario
+	local _cur_uhttpd_max
+	_cur_uhttpd_max="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get uhttpd.main.max_connections 2>/dev/null || true)"
+	if { [ -z "$_cur_uhttpd_max" ] || [ "$_cur_uhttpd_max" = "20" ]; } && [ "$_cur_uhttpd_max" != "$uhttpd_conns" ]; then
+		uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set "uhttpd.main.max_connections=$uhttpd_conns"
+		uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} set uhttpd.main.tcp_keepalive='1'
+		uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} commit uhttpd 2>/dev/null || true
+		[ -z "${ARK_ROOT:-}" ] && { (sleep 1; /etc/init.d/uhttpd restart) </dev/null >/dev/null 2>&1 & }
+	fi
 
 	sysctl -q -w "net.core.netdev_max_backlog=$backlog" 2>/dev/null || true
 	sysctl -q -w "vm.min_free_kbytes=$min_free" 2>/dev/null || true

@@ -222,7 +222,9 @@ ark_kernel_mtk_sysfs_sync() {
     f="${rp}/sys/module/mtk_eth/parameters/rx_dim_max_us"
     if [ -w "$f" ]; then
         cur="$(cat "$f" 2>/dev/null | tr -d ' \t\r\n' || true)"
-        [ "$cur" != "$_rx_dim" ] && printf '%s\n' "$_rx_dim" > "$f" 2>/dev/null || true
+        if [ "$cur" != "$_rx_dim" ]; then
+            printf '%s\n' "$_rx_dim" > "$f" 2>/dev/null && changed=1 || true
+        fi
     fi
     f="${rp}/sys/module/mtk_eth/parameters/dsa_gro"
     if [ -w "$f" ]; then
@@ -293,7 +295,7 @@ ark_qos_shaper_units() {
         cores="$(grep -c '^processor' "${ARK_ROOT:-}/proc/cpuinfo" 2>/dev/null || echo 0)"
         case "$cores" in ''|*[!0-9]*) cores=0 ;; esac
     fi
-    uci -q show sqm 2>/dev/null | awk -F= '
+    uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} show sqm 2>/dev/null | awk -F= '
         { split($1, p, "."); sec=p[2]; key=p[3]; val=$2;
           gsub(/\047/, "", val);
           if (key == "") type[sec]=val;
@@ -311,7 +313,8 @@ ark_qos_shaper_units() {
             if [ "$dl" = 1 ]; then
                 dl_children=1
                 if [ -d "${ARK_ROOT:-}/sys/class/net/ifb4$iface/queues/tx-1" ] && {
-                    [ "$mq" = 1 ] || { [ "$mq" = 2 ] && [ "$mq_candidate" = 1 ]; } ||
+                    [ "$mq" = 1 ] ||
+                    { [ "$mq" = 2 ] && [ "$mq_candidate" = 1 ] && [ "$tun_wan" = "0" ] && { [ "${ARK_KCAP_CAKE_MQ_SAFE:-0}" = "1" ] || { [ "${ARK_KCAP_ACCEL_MODE:-auto}" != "off" ] && [ -z "${ARK_TEST_KVER:-}" ] && [ ! -r "${ARK_ROOT:-}/proc/sys/kernel/osrelease" ]; }; }; } ||
                     grep -Fqx "ifb4$iface" "${ARK_ROOT:-}/tmp/ark_sqm_cake_mq.state" 2>/dev/null
                 }; then
                     dl_children=0

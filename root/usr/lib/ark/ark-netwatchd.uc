@@ -533,7 +533,8 @@ function refresh_wan_and_sqm() {
 	}
 
 	let l3 = "", phys = "", wip = "", wup = 0, gw = "";
-	if (st && st.up === true) {
+	let st_up = !!(st && st.up === true);
+	if (st_up) {
 		l3 = "" + (st.l3_device || st.device || "");
 		if (type(st["ipv4-address"]) == "array" && length(st["ipv4-address"]) > 0)
 			wip = "" + (st["ipv4-address"][0].address || "");
@@ -554,22 +555,51 @@ function refresh_wan_and_sqm() {
 	let net_cfg = cur ? (cur.get_all("network", chosen) || {}) : {};
 	let proto = "" + (net_cfg.proto || "unknown");
 	let cfg_dev = "" + (net_cfg.device || net_cfg.ifname || "");
-	if (!l3)
-		l3 = cfg_dev;
-	phys = cfg_dev || l3;
+	if (st_up) {
+		if (!l3)
+			l3 = cfg_dev;
+		phys = cfg_dev || l3;
+		if (!gw) {
+			let pr = (l3 ? default_route_from_proc(l3) : null) || default_route_from_proc(null);
+			if (pr) {
+				if (!l3) l3 = pr.dev;
+				if (!phys) phys = pr.dev;
+				gw = pr.gw;
+			}
+		}
+	} else {
+		let pr = default_route_from_proc(null);
+		if (pr && pr.dev) {
+			l3 = pr.dev;
+			gw = pr.gw;
+			let ap_up = trim(fs.readfile("/tmp/ark-ap-uplink") || "");
+			if (ap_up != "" && fs.stat("/sys/class/net/" + ap_up) && read_sys_int("/sys/class/net/" + ap_up + "/carrier", 1) == 1)
+				phys = ap_up;
+			else
+				phys = pr.dev;
+			if (l3 == "br-lan") {
+				chosen = "lan";
+				cfg_dev = l3;
+				let lan_cfg = cur ? (cur.get_all("network", "lan") || {}) : {};
+				proto = "" + (lan_cfg.proto || proto);
+				let lan_st = ubus_call_safe("network.interface.lan", "status", null);
+				if (lan_st && lan_st.up === true) {
+					if (type(lan_st["ipv4-address"]) == "array" && length(lan_st["ipv4-address"]) > 0)
+						wip = "" + (lan_st["ipv4-address"][0].address || "");
+					wup = to_int(lan_st.uptime, 0);
+				}
+				if (!gw && lan_cfg.gateway)
+					gw = "" + lan_cfg.gateway;
+			}
+		} else {
+			phys = cfg_dev;
+		}
+	}
 	let dot_i = index(phys, ".");
 	if (dot_i > 0) {
 		let base = substr(phys, 0, dot_i);
 		if (fs.stat("/sys/class/net/" + base))
 			phys = base;
-	}
-	if (!gw) {
-		let pr = (l3 ? default_route_from_proc(l3) : null) || default_route_from_proc(null);
-		if (pr) {
-			if (!l3) l3 = pr.dev;
-			if (!phys) phys = pr.dev;
-			gw = pr.gw;
-		}
 	}
 	if (gw == "0.0.0.0" || gw == "::" || gw == "0:0:0:0:0:0:0:0")
 		gw = "";
@@ -1868,8 +1898,11 @@ collect_tick = function() {
 
 	if (dirty_ram && ((open_inc && (tick_count % 5) == 0) || (tick_count % 30) == 0))
 		flush_ram_to_tmpfs(false);
-	if ((tick_count % 300) == 0)
-		spawn_persist_flush_async();
+	if (tier.can_persist == 1) {
+		let persist_iv = (tier.tier == "usb") ? 300 : 21600;
+		if ((tick_count % persist_iv) == 0)
+			spawn_persist_flush_async();
+	}
 
 	schedule_next_tick(t_start);
 };

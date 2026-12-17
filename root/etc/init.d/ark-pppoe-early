@@ -2,7 +2,7 @@
 # /etc/init.d/ark-pppoe-early - Early pre-PADI PPPoE PADT stale-session flush right after S20network
 
 START=21
-USE_PROCD=0
+# Legacy rc.common init script: nunca definir USE_PROCD=0 pois /etc/rc.common testa [ -n "$USE_PROCD" ]
 
 boot() {
 	[ -z "${ARK_ROOT:-}" ] && [ -x /usr/sbin/ark-pppoe-padt ] && \

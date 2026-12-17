@@ -1085,43 +1085,6 @@ ark_github_fetch_release_meta() {
 	ark_http_download_strict "$api_url" "$dest" 15
 }
 
-ark_github_release_asset_api_url() {
-	local release_json asset_name api_url
-	release_json="$1"
-	asset_name="$2"
-	[ -s "$release_json" ] && [ -n "$asset_name" ] || return 1
-	case "$asset_name" in
-		*[!A-Za-z0-9._-]*) return 1 ;;
-	esac
-	api_url=""
-	if command -v jsonfilter >/dev/null 2>&1; then
-		api_url="$(jsonfilter -i "$release_json" -e "@.assets[@.name=\"$asset_name\"].url" 2>/dev/null | head -n 1 | tr -d '\r\n')"
-	fi
-	if [ -z "$api_url" ]; then
-		api_url="$(awk -v target="$asset_name" '
-			BEGIN { RS="{" }
-			index($0, "/releases/assets/") {
-				if (match($0, /"name"[[:space:]]*:[[:space:]]*"[^"]+"/)) {
-					nm = substr($0, RSTART, RLENGTH)
-					sub(/^"name"[[:space:]]*:[[:space:]]*"/, "", nm)
-					sub(/"$/, "", nm)
-					if (nm == target && match($0, /https:\/\/api\.github\.com\/repos\/[^"]+\/releases\/assets\/[0-9]+/)) {
-						print substr($0, RSTART, RLENGTH)
-						exit
-					}
-				}
-			}
-		' "$release_json" 2>/dev/null | head -n 1 | tr -d '\r\n')"
-	fi
-	case "$api_url" in
-		https://api.github.com/repos/*/releases/assets/[0-9]*)
-			printf '%s' "$api_url"
-			return 0
-			;;
-	esac
-	return 1
-}
-
 # Baixa asset de GitHub Release evitando deadlock de 4096B do uclient-fetch no header CSP (>4KB) de github.com.
 # Sem curl (uclient-fetch padrao do OpenWrt), prioriza GitHub Releases Asset API (CSP=44B -> 302 release-assets).
 ark_github_download_release_asset() {
@@ -1245,12 +1208,13 @@ apply_operation_profile() {
 		umask 077
 		stage="$(mktemp -d "${ARK_ROOT:-}/tmp/ark-profile-backup.XXXXXX" 2>/dev/null)" || exit 0
 		trap 'rm -rf "$stage"' EXIT INT TERM
-		mkdir -p "$stage/etc/config"
+		mkdir -p "$stage/etc/config" "${ARK_ROOT:-}/etc/ark-router"
 		for cfg in sqm firewall equipe_dashboard; do
 			[ -f "${ARK_ROOT:-}/etc/config/$cfg" ] && cp "${ARK_ROOT:-}/etc/config/$cfg" "$stage/etc/config/$cfg"
 		done
-		tar -czf "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" -C "$stage" . 2>/dev/null || true
-		chmod 600 "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" 2>/dev/null || true
+		tar -czf "${ARK_ROOT:-}/etc/ark-router/ark_last_profile_backup.tar.gz" -C "$stage" . 2>/dev/null || true
+		chmod 600 "${ARK_ROOT:-}/etc/ark-router/ark_last_profile_backup.tar.gz" 2>/dev/null || true
+		rm -f "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" 2>/dev/null || true
 		stamp="$(date +%Y%m%d-%H%M%S 2>/dev/null || echo unknown)"
 		tar -czf "${ARK_ROOT:-}/tmp/ark-profile-backup-$stamp.tar.gz" -C "$stage" . 2>/dev/null || true
 		chmod 600 "${ARK_ROOT:-}/tmp/ark-profile-backup-$stamp.tar.gz" 2>/dev/null || true
@@ -1334,14 +1298,16 @@ apply_operation_profile() {
 					sec_iq_opts="$(printf 'diffserv4 nat dual-dsthost wash %s %s %s %s memlimit %s' "$sec_igso" "$sec_imode" "$sec_rtt" "$sec_ptm" "$mlim" | tr -s ' ' | sed 's/^ //; s/ $//')"
 				fi
 				[ "$mode" = standard ] && uci -q delete "sqm.$sec.opts" 2>/dev/null || true
-				uci -q set "sqm.$sec.qdisc=cake"
-				uci -q set "sqm.$sec.script=layer_cake.qos"
-				uci -q set "sqm.$sec.squash_dscp=1"
-				uci -q set "sqm.$sec.squash_ingress=1"
-				uci -q set "sqm.$sec.ingress_ecn=ECN"
-				uci -q set "sqm.$sec.egress_ecn=NOECN"
-				uci -q set "sqm.$sec.eqdisc_opts=$sec_eq_opts"
-				uci -q set "sqm.$sec.iqdisc_opts=$sec_iq_opts"
+				if [ "$wf_aplus" != "0" ]; then
+					uci -q set "sqm.$sec.qdisc=cake"
+					uci -q set "sqm.$sec.script=layer_cake.qos"
+					uci -q set "sqm.$sec.squash_dscp=1"
+					uci -q set "sqm.$sec.squash_ingress=1"
+					uci -q set "sqm.$sec.ingress_ecn=ECN"
+					uci -q set "sqm.$sec.egress_ecn=NOECN"
+					uci -q set "sqm.$sec.eqdisc_opts=$sec_eq_opts"
+					uci -q set "sqm.$sec.iqdisc_opts=$sec_iq_opts"
+				fi
 			fi
 		done
 	fi
@@ -3230,14 +3196,26 @@ handle_ezsetup() {
 		target_mode="$2"
 		[ -n "$target_mode" ] || target_mode="status"
 		if [ "$target_mode" = status ]; then
-			has_bk=0; [ -f "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" ] && has_bk=1
+			has_bk=0
+			{ [ -f "${ARK_ROOT:-}/etc/ark-router/ark_last_profile_backup.tar.gz" ] || [ -f "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" ]; } && has_bk=1
 			printf '{"operation_profile":"%s","has_backup":%s}\n' "$(ark_operation_profile)" "$(bool "$has_bk")"
 		elif [ "$target_mode" = restore ]; then
-			if [ -f "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" ]; then
+			_pr_bk="${ARK_ROOT:-}/etc/ark-router/ark_last_profile_backup.tar.gz"
+			[ -f "$_pr_bk" ] || _pr_bk="${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz"
+			if [ -f "$_pr_bk" ]; then
+				ark_tar_archive_is_safe "$_pr_bk" gz || exit 1
+				if [ "$_pr_bk" = "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" ]; then
+					mkdir -p "${ARK_ROOT:-}/etc/ark-router" 2>/dev/null || true
+					if mv -f "$_pr_bk" "${ARK_ROOT:-}/etc/ark-router/ark_last_profile_backup.tar.gz" 2>/dev/null; then
+						_pr_bk="${ARK_ROOT:-}/etc/ark-router/ark_last_profile_backup.tar.gz"
+						chmod 600 "$_pr_bk" 2>/dev/null || true
+					fi
+				fi
 				_pr_has_net=0; _pr_has_wifi=0
-				tar -tzf "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" 2>/dev/null | grep -q 'etc/config/network' && _pr_has_net=1
-				tar -tzf "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" 2>/dev/null | grep -q 'etc/config/wireless' && _pr_has_wifi=1
-				tar -xzf "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" -C "${ARK_ROOT:-/}"
+				tar -tzf "$_pr_bk" 2>/dev/null | grep -q 'etc/config/network' && _pr_has_net=1
+				tar -tzf "$_pr_bk" 2>/dev/null | grep -q 'etc/config/wireless' && _pr_has_wifi=1
+				tar -xzf "$_pr_bk" -C "${ARK_ROOT:-/}"
+				rm -f "${ARK_ROOT:-}/etc/config/ark_last_profile_backup.tar.gz" 2>/dev/null || true
 				[ -z "${ARK_ROOT:-}" ] && [ "$_pr_has_net" = "1" ] && /etc/init.d/network reload >/dev/null 2>&1 || true
 				[ -z "${ARK_ROOT:-}" ] && [ "$_pr_has_wifi" = "1" ] && (sleep 2; wifi reload) </dev/null >/dev/null 2>&1 &
 				[ -z "${ARK_ROOT:-}" ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true

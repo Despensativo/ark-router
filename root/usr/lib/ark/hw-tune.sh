@@ -1915,7 +1915,7 @@ _ark_sync_egress_wash() {
 	local wash_file="${root_prefix}/tmp/ark-egress-wash.nft"
 	local wash_new="${wash_file}.new"
 	local tc_state="${root_prefix}/tmp/ark-egress-wash-tc.devs"
-	local lan_devs="" d
+	local lan_devs="" d _wash_wan_excl
 
 	if [ "$mode" != "enable" ]; then
 		rm -f "$wash_file" "$wash_new" 2>/dev/null || true
@@ -1926,8 +1926,9 @@ _ark_sync_egress_wash() {
 		return 0
 	fi
 
+	_wash_wan_excl="$wan_devs $(ark_hw_list_wan_phys_devs)"
 	for d in $dev_list; do
-		case " $wan_devs " in
+		case " $_wash_wan_excl " in
 			*" $d "*) continue ;;
 		esac
 		case " $lan_devs " in
@@ -2691,6 +2692,8 @@ ark_sync_hybrid_flow_offload() {
 				dev_list="${dev_list:+$dev_list }br-lan"
 			fi
 			base_dev_list="$dev_list"
+			local _wan_phys_excl
+			_wan_phys_excl="$(ark_hw_list_wan_phys_devs)"
 			extra_br="$(_ark_hw_uci get equipe_perf.settings.hybrid_ft_bridges || echo '')"
 			wifi_direct="$(_ark_hw_uci get equipe_perf.settings.hybrid_ft_wifi_direct || echo 0)"
 			for br_d in "${root_prefix}/sys/class/net"/br-*; do
@@ -2711,6 +2714,9 @@ ark_sync_hybrid_flow_offload() {
 					[ -d "${root_prefix}/sys/class/net/${d}" ] || continue
 					case "$d" in
 						lo|veth*|teql*|ifb*|wg*|tun*|tap*) continue ;;
+					esac
+					case " $_wan_phys_excl " in
+						*" $d "*) continue ;;
 					esac
 					is_wifi_port=0
 					if [ -d "${root_prefix}/sys/class/net/${d}/phy80211" ] || [ -d "${root_prefix}/sys/class/net/${d}/wireless" ]; then
@@ -2735,7 +2741,7 @@ ark_sync_hybrid_flow_offload() {
 						*.*)
 							br_parent="${d%%.*}"
 							if [ -n "$br_parent" ] && [ -d "${root_prefix}/sys/class/net/${br_parent}" ]; then
-								case " $dev_list " in
+								case " $_wan_phys_excl $dev_list " in
 									*" $br_parent "*) ;;
 									*) dev_list="${dev_list:+$dev_list }$br_parent" ;;
 								esac
@@ -2757,8 +2763,13 @@ ark_sync_hybrid_flow_offload() {
 							esac
 							;;
 					esac
+				else
+					continue
 				fi
 				d="${ifd##*/}"
+				case " $_wan_phys_excl " in
+					*" $d "*) continue ;;
+				esac
 				case " $dev_list " in
 					*" $d "*) ;;
 					*) dev_list="${dev_list:+$dev_list }$d" ;;
@@ -2944,6 +2955,29 @@ _ark_hw_htmode_to_width() {
 	esac
 }
 
+ark_hw_reset_wifi_aql_defaults() {
+	local force="${1:-0}" root_prefix="${ARK_ROOT:-}" phy_d cur_thr ac_i
+	if [ -z "$root_prefix" ] && [ ! -d /sys/kernel/debug/ieee80211 ]; then
+		mount -t debugfs none /sys/kernel/debug 2>/dev/null || true
+	fi
+	for phy_d in "${root_prefix}/sys/kernel/debug/ieee80211"/phy*; do
+		[ -d "$phy_d" ] || continue
+		if [ "$force" != "1" ] && [ -r "$phy_d/aql_threshold" ]; then
+			cur_thr="$(tr -d ' \t\r\n' < "$phy_d/aql_threshold" 2>/dev/null || true)"
+			case "$cur_thr" in
+				''|3000|3600|4200|4500|6000|7200) ;;
+				*) continue ;;
+			esac
+		fi
+		[ -w "$phy_d/aql_threshold" ] && echo 24000 > "$phy_d/aql_threshold" 2>/dev/null || true
+		if [ -w "$phy_d/aql_txq_limit" ]; then
+			for ac_i in 0 1 2 3; do
+				echo "$ac_i 5000 12000" > "$phy_d/aql_txq_limit" 2>/dev/null || true
+			done
+		fi
+	done
+}
+
 ark_hw_apply_wifi_aql() {
 	local mode="${1:-sqm}"
 	local root_prefix="${ARK_ROOT:-}"
@@ -2951,8 +2985,14 @@ ark_hw_apply_wifi_aql() {
 	local r_sec r_path r_dis r_band r_ht r_w matched_radios="" has_high_band=0 max_width=0 iw_w
 	local aql_supported thr vo_lim vi_lim be_lim bk_lim fql fqm fqq cur_rts
 
-	# F0-P1-15: Respeitar escolha explicita wifi6_accel=0 em ambos os modos ("sqm" e "restore")
+	if [ "$mode" = "off" ] || [ "$mode" = "reset" ]; then
+		ark_hw_reset_wifi_aql_defaults 1
+		return 0
+	fi
+
+	# F0-P1-15 + P1-7: Respeitar wifi6_accel=0 restaurando AQL default do kernel (24000 / 5000 12000) quando havia clamp ARK
 	accel_en="$(_ark_hw_uci get equipe_dashboard.wifi.wifi6_accel || echo '1')"
+	[ "$accel_en" = "0" ] && ark_hw_reset_wifi_aql_defaults 0
 	[ "$accel_en" = "0" ] && return 0
 
 	if [ -z "$root_prefix" ] && [ ! -d /sys/kernel/debug/ieee80211 ]; then

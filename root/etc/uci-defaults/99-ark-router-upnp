@@ -1,44 +1,75 @@
 #!/bin/sh
 # Configuração global de compatibilidade UPnP / CGNAT para ARK Router
 
+_upnp_uci() {
+	if [ -n "${ARK_ROOT:-}" ]; then
+		uci -q -c "${ARK_ROOT}/etc/config" "$@"
+	else
+		uci -q "$@"
+	fi
+}
+
+_upnp_cfg=""
 if [ -f "${ARK_ROOT:-}/etc/config/upnpd" ]; then
+	_upnp_cfg="upnpd"
+elif [ -f "${ARK_ROOT:-}/etc/config/miniupnpd" ]; then
+	_upnp_cfg="miniupnpd"
+fi
+
+if [ -n "$_upnp_cfg" ]; then
 	changed=0
-	# Ativa STUN nativo Anycast (Cloudflare) para atravessamento seguro de CGNAT e prevencao de log spam
-	[ "$(uci -q get upnpd.config.use_stun)" = "1" ] || { uci -q set upnpd.config.use_stun='1'; changed=1; }
-	[ "$(uci -q get upnpd.config.stun_host)" = "stun.cloudflare.com" ] || { uci -q set upnpd.config.stun_host='stun.cloudflare.com'; changed=1; }
-	[ "$(uci -q get upnpd.config.stun_port)" = "3478" ] || { uci -q set upnpd.config.stun_port='3478'; changed=1; }
-	wan_p="$(uci -q get network.wan.proto || true)"
+	# Ativa STUN nativo Anycast (Cloudflare) apenas se use_stun estiver vazio (nunca sobrescreve use_stun='0' nem host customizado)
+	_cur_stun="$(_upnp_uci get "${_upnp_cfg}.config.use_stun" 2>/dev/null || _upnp_uci get miniupnpd.config.use_stun 2>/dev/null || true)"
+	_stun_udis="$(_upnp_uci get equipe_dashboard.upnp.stun_user_disabled 2>/dev/null || echo 0)"
+	if [ -z "$_cur_stun" ] && [ "$_stun_udis" != "1" ]; then
+		_upnp_uci set "${_upnp_cfg}.config.use_stun=1"
+		changed=1
+		_cur_stun="1"
+	fi
+	if [ "$_cur_stun" = "1" ]; then
+		if [ -z "$(_upnp_uci get "${_upnp_cfg}.config.stun_host" 2>/dev/null || true)" ]; then
+			_upnp_uci set "${_upnp_cfg}.config.stun_host=stun.cloudflare.com"
+			changed=1
+		fi
+		if [ -z "$(_upnp_uci get "${_upnp_cfg}.config.stun_port" 2>/dev/null || true)" ]; then
+			_upnp_uci set "${_upnp_cfg}.config.stun_port=3478"
+			changed=1
+		fi
+	fi
+	wan_p="$(_upnp_uci get network.wan.proto || true)"
 	if [ -n "$wan_p" ] && [ "$wan_p" != "none" ] && [ "$wan_p" != "dhcpv6" ]; then
-		cur_ext="$(uci -q get upnpd.config.external_iface || true)"
+		cur_ext="$(_upnp_uci get "${_upnp_cfg}.config.external_iface" || true)"
 		if [ -z "$cur_ext" ] || [ "$cur_ext" = "ark_clat6" ]; then
-			uci -q set upnpd.config.external_iface='wan'
+			_upnp_uci set "${_upnp_cfg}.config.external_iface=wan"
 			changed=1
 		fi
 	fi
 	# Substitui padrao legado ADSL do OpenWrt (1024/512 KB/s = 8/4 Mbps) por 1000 Mbps (128000 KB/s)
-	cur_dl="$(uci -q get upnpd.config.download || true)"
+	cur_dl="$(_upnp_uci get "${_upnp_cfg}.config.download" || true)"
 	if [ -z "$cur_dl" ] || [ "$cur_dl" = "1024" ]; then
-		uci -q set upnpd.config.download='128000'
+		_upnp_uci set "${_upnp_cfg}.config.download=128000"
 		changed=1
 	fi
-	cur_ul="$(uci -q get upnpd.config.upload || true)"
+	cur_ul="$(_upnp_uci get "${_upnp_cfg}.config.upload" || true)"
 	if [ -z "$cur_ul" ] || [ "$cur_ul" = "512" ]; then
-		uci -q set upnpd.config.upload='128000'
+		_upnp_uci set "${_upnp_cfg}.config.upload=128000"
 		changed=1
 	fi
 	# Preserva a escolha do usuario: so define padrao desativado (modo seguro) se nunca configurado
-	if [ -z "$(uci -q get upnpd.config.enabled)" ]; then
-		uci -q set upnpd.config.enabled='0'
-		uci -q set upnpd.config.enable_upnp='0'
-		uci -q set upnpd.config.enable_natpmp='0'
+	if [ -z "$(_upnp_uci get "${_upnp_cfg}.config.enabled")" ]; then
+		_upnp_uci set "${_upnp_cfg}.config.enabled=0"
+		_upnp_uci set "${_upnp_cfg}.config.enable_upnp=0"
+		_upnp_uci set "${_upnp_cfg}.config.enable_natpmp=0"
 		changed=1
 	fi
 	if [ "$changed" = "1" ]; then
-		uci commit upnpd
-		if [ "$(uci -q get upnpd.config.enabled || echo 0)" = "1" ]; then
-			[ -x /etc/init.d/miniupnpd ] && /etc/init.d/miniupnpd restart >/dev/null 2>&1 || true
-		else
-			[ -x /etc/init.d/miniupnpd ] && /etc/init.d/miniupnpd stop >/dev/null 2>&1 || true
+		_upnp_uci commit "$_upnp_cfg"
+		if [ -z "${ARK_ROOT:-}" ]; then
+			if [ "$(_upnp_uci get "${_upnp_cfg}.config.enabled" || echo 0)" = "1" ]; then
+				[ -x /etc/init.d/miniupnpd ] && /etc/init.d/miniupnpd restart >/dev/null 2>&1 || true
+			else
+				[ -x /etc/init.d/miniupnpd ] && /etc/init.d/miniupnpd stop >/dev/null 2>&1 || true
+			fi
 		fi
 	fi
 fi
@@ -47,15 +78,15 @@ fi
 # F0-P1-01: Sob fw4, NAO gravar option reload '1' (marcada UNSUPPORTED em fw4.uc:L3214)
 if [ -f "${ARK_ROOT:-}/etc/config/firewall" ] && command -v fw4 >/dev/null 2>&1; then
 	_fw_changed=0
-	[ "$(uci -q get firewall.ark_upnp_resync || true)" = "include" ] || { uci -q set firewall.ark_upnp_resync='include'; _fw_changed=1; }
-	[ "$(uci -q get firewall.ark_upnp_resync.type || true)" = "script" ] || { uci -q set firewall.ark_upnp_resync.type='script'; _fw_changed=1; }
-	[ "$(uci -q get firewall.ark_upnp_resync.path || true)" = "/usr/lib/ark/fw4-upnp-resync.sh" ] || { uci -q set firewall.ark_upnp_resync.path='/usr/lib/ark/fw4-upnp-resync.sh'; _fw_changed=1; }
-	[ "$(uci -q get firewall.ark_upnp_resync.fw4_compatible || true)" = "1" ] || { uci -q set firewall.ark_upnp_resync.fw4_compatible='1'; _fw_changed=1; }
-	if [ -n "$(uci -q get firewall.ark_upnp_resync.reload || true)" ]; then
-		uci -q delete firewall.ark_upnp_resync.reload
+	[ "$(_upnp_uci get firewall.ark_upnp_resync || true)" = "include" ] || { _upnp_uci set firewall.ark_upnp_resync='include'; _fw_changed=1; }
+	[ "$(_upnp_uci get firewall.ark_upnp_resync.type || true)" = "script" ] || { _upnp_uci set firewall.ark_upnp_resync.type='script'; _fw_changed=1; }
+	[ "$(_upnp_uci get firewall.ark_upnp_resync.path || true)" = "/usr/lib/ark/fw4-upnp-resync.sh" ] || { _upnp_uci set firewall.ark_upnp_resync.path='/usr/lib/ark/fw4-upnp-resync.sh'; _fw_changed=1; }
+	[ "$(_upnp_uci get firewall.ark_upnp_resync.fw4_compatible || true)" = "1" ] || { _upnp_uci set firewall.ark_upnp_resync.fw4_compatible='1'; _fw_changed=1; }
+	if [ -n "$(_upnp_uci get firewall.ark_upnp_resync.reload || true)" ]; then
+		_upnp_uci delete firewall.ark_upnp_resync.reload
 		_fw_changed=1
 	fi
-	[ "$_fw_changed" = "1" ] && uci -q commit firewall 2>/dev/null || true
+	[ "$_fw_changed" = "1" ] && _upnp_uci commit firewall 2>/dev/null || true
 	if [ -z "${ARK_ROOT:-}" ] && pidof miniupnpd >/dev/null 2>&1 && [ -r /usr/lib/ark/fw4-upnp-resync.sh ]; then
 		. /usr/lib/ark/fw4-upnp-resync.sh >/dev/null 2>&1 || true
 	fi

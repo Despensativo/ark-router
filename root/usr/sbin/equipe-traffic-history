@@ -1,11 +1,45 @@
 #!/bin/sh
 
-history='/tmp/equipe-traffic-history.csv'
-persist='/etc/equipe-traffic-history.csv'
-state='/tmp/equipe-traffic-history.state'
-wan_daily='/tmp/equipe-wan-daily.csv'
-wan_daily_persist='/etc/equipe-wan-daily.csv'
-[ -f /usr/lib/ark/common.sh ] && . /usr/lib/ark/common.sh 2>/dev/null || true
+history="${ARK_ROOT:-}/tmp/equipe-traffic-history.csv"
+persist="${ARK_ROOT:-}/etc/equipe-traffic-history.csv"
+state="${ARK_ROOT:-}/tmp/equipe-traffic-history.state"
+wan_daily="${ARK_ROOT:-}/tmp/equipe-wan-daily.csv"
+wan_daily_persist="${ARK_ROOT:-}/etc/equipe-wan-daily.csv"
+[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh" 2>/dev/null || true
+
+_th_uci() {
+	if [ -n "${ARK_ROOT:-}" ]; then
+		uci -q -c "${ARK_ROOT}/etc/config" "$@"
+	else
+		uci -q "$@"
+	fi
+}
+
+_th_netdev_exists() {
+	[ -n "$1" ] || return 1
+	[ -d "/sys/class/net/$1" ] && return 0
+	[ -n "${ARK_ROOT:-}" ] && [ -d "${ARK_ROOT}/sys/class/net/$1" ] && return 0
+	return 1
+}
+
+_th_is_ap_or_hub() {
+	local _nm _rl _ign _gw _lp
+	if [ -z "${ARK_ROOT:-}" ] && command -v ark_is_satellite_or_ap >/dev/null 2>&1; then
+		ark_is_satellite_or_ap && return 0
+		command -v ark_is_hub_mode >/dev/null 2>&1 && ark_is_hub_mode && return 0
+	fi
+	_nm="$(_th_uci get equipe_dashboard.main.network_mode 2>/dev/null || _th_uci get equipe_dashboard.general.network_mode 2>/dev/null || true)"
+	_rl="$(_th_uci get equipe_dashboard.general.role 2>/dev/null || _th_uci get equipe_dashboard.mesh.role 2>/dev/null || true)"
+	case "${_nm}:${_rl}" in
+		ap:*|hub:*|satellite:*|secondary:*|*:ap|*:hub|*:satellite|*:secondary) return 0 ;;
+		router:*|*:master|*:primary|*:gateway) return 1 ;;
+	esac
+	_ign="$(_th_uci get dhcp.lan.ignore 2>/dev/null || echo 0)"
+	_gw="$(_th_uci get network.lan.gateway 2>/dev/null || true)"
+	_lp="$(_th_uci get network.lan.proto 2>/dev/null || true)"
+	[ "$_ign" = "1" ] && { [ -n "$_gw" ] || [ "$_lp" = "dhcp" ]; } && return 0
+	return 1
+}
 
 read_counter() {
 	local device="$1" direction="$2" value=""
@@ -15,16 +49,25 @@ read_counter() {
 }
 
 _wan_interfaces_raw() {
-	local w proto status dev found=0
-	for w in $(uci -q show network | grep '=interface' | cut -d. -f2 | cut -d= -f1 | grep -E '^wan([0-9]+)?$'); do
+	local w proto dis auto_flag status dev found=0
+	if _th_is_ap_or_hub; then
+		dev="$(command -v ark_ap_uplink_dev >/dev/null 2>&1 && ark_ap_uplink_dev 2>/dev/null || true)"
+		_th_netdev_exists "$dev" || dev='br-lan'
+		_th_netdev_exists "$dev" && printf 'lan,%s\n' "$dev"
+		return 0
+	fi
+	for w in $(_th_uci show network 2>/dev/null | grep '=interface' | cut -d. -f2 | cut -d= -f1 | grep -E '^wan([0-9]+)?$'); do
 		case "$w" in wan6|*_6) continue ;; esac
-		proto="$(uci -q get "network.$w.proto")"
+		dis="$(_th_uci get "network.$w.disabled" 2>/dev/null || echo 0)"
+		auto_flag="$(_th_uci get "network.$w.auto" 2>/dev/null || echo 1)"
+		[ "$dis" != "1" ] && [ "$auto_flag" != "0" ] || continue
+		proto="$(_th_uci get "network.$w.proto" 2>/dev/null || true)"
 		[ -n "$proto" ] && [ "$proto" != "none" ] && [ "$proto" != "dhcpv6" ] || continue
-		status="$(ifstatus "$w" 2>/dev/null)"
-		dev="$(printf '%s\n' "$status" | jsonfilter -e '@.l3_device' 2>/dev/null)"
-		[ -n "$dev" ] && [ -d "/sys/class/net/$dev" ] || dev="$(printf '%s\n' "$status" | jsonfilter -e '@.device' 2>/dev/null)"
-		[ -n "$dev" ] && [ -d "/sys/class/net/$dev" ] || dev="$(uci -q get "network.$w.device")"
-		if [ -n "$dev" ] && [ -d "/sys/class/net/$dev" ]; then
+		status="$(ifstatus "$w" 2>/dev/null || true)"
+		dev="$(printf '%s\n' "$status" | jsonfilter -e '@.l3_device' 2>/dev/null || true)"
+		_th_netdev_exists "$dev" || dev="$(printf '%s\n' "$status" | jsonfilter -e '@.device' 2>/dev/null || true)"
+		_th_netdev_exists "$dev" || dev="$(_th_uci get "network.$w.device" 2>/dev/null || _th_uci get "network.$w.ifname" 2>/dev/null || true)"
+		if _th_netdev_exists "$dev"; then
 			printf '%s,%s\n' "$w" "$dev"
 			found=1
 		fi
@@ -32,9 +75,9 @@ _wan_interfaces_raw() {
 	if [ "$found" -eq 0 ]; then
 		# Modo Satélite / Ponto de Acesso (sem interface WAN dedicada):
 		# Mede o tráfego da porta de uplink conectada ao Gateway mestre
-		dev="$(ark_ap_uplink_dev 2>/dev/null)"
-		[ -n "$dev" ] && [ -d "/sys/class/net/$dev" ] || dev='br-lan'
-		[ -d "/sys/class/net/$dev" ] && printf 'lan,%s\n' "$dev"
+		dev="$(command -v ark_ap_uplink_dev >/dev/null 2>&1 && ark_ap_uplink_dev 2>/dev/null || true)"
+		_th_netdev_exists "$dev" || dev='br-lan'
+		_th_netdev_exists "$dev" && printf 'lan,%s\n' "$dev"
 	fi
 }
 
@@ -68,11 +111,20 @@ wan_interfaces() {
 }
 
 flush_to_persist() {
-	local free_overlay_kb
-	free_overlay_kb="$(df -k /overlay 2>/dev/null | awk 'NR==2 {print $4}')"
-	if [ -n "$free_overlay_kb" ] && [ "$free_overlay_kb" -le 2048 ] 2>/dev/null; then
-		return 0
-	fi
+	local _ov_df overlay_total_kb free_overlay_kb
+	_th_is_ap_or_hub && return 0
+	_ov_df="$(df -Pk /overlay 2>/dev/null || df -k /overlay 2>/dev/null || true)"
+	overlay_total_kb="$(printf '%s\n' "$_ov_df" | awk 'NR==2 {print $2; exit}')"
+	free_overlay_kb="$(printf '%s\n' "$_ov_df" | awk 'NR==2 {print $4; exit}')"
+	case "$overlay_total_kb" in
+		''|*[!0-9]*) ;;
+		*) [ "$overlay_total_kb" -gt 0 ] && [ "$overlay_total_kb" -le 4096 ] && return 0 ;;
+	esac
+	case "$free_overlay_kb" in
+		''|*[!0-9]*) ;;
+		*) [ "$free_overlay_kb" -le 2048 ] && return 0 ;;
+	esac
+	mkdir -p "$(dirname "$persist")" 2>/dev/null || true
 	[ -s "$history" ] && cp "$history" "$persist" 2>/dev/null || true
 	[ -s "$wan_daily" ] && cp "$wan_daily" "$wan_daily_persist" 2>/dev/null || true
 }

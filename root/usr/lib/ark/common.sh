@@ -5,43 +5,25 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.44"
+ARK_ROUTER_VERSION="2.2.45"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
 # Resolução de caminho de bibliotecas:
 # Permite rodar nativamente em /usr/lib/ark ou em sandboxes/testes locais
 if [ -z "${ARK_LIB_DIR:-}" ]; then
-	if [ -n "$ARK_ROOT" ] && [ -d "${ARK_ROOT}/usr/lib/ark" ]; then
-		ARK_LIB_DIR="${ARK_ROOT}/usr/lib/ark"
-	elif [ -d "/usr/lib/ark" ]; then
-		ARK_LIB_DIR="/usr/lib/ark"
+	if [ -n "$ARK_ROOT" ] && [ -d "${ARK_ROOT}/usr/lib/ark" ]; then ARK_LIB_DIR="${ARK_ROOT}/usr/lib/ark"
+	elif [ -d "/usr/lib/ark" ]; then ARK_LIB_DIR="/usr/lib/ark"
 	else
-		# Fallback relativo para testes no repositório git
 		_script_dir="$(dirname "$0")"
-		if [ -d "${_script_dir}/../lib/ark" ]; then
-			ARK_LIB_DIR="${_script_dir}/../lib/ark"
-		else
-			ARK_LIB_DIR="/usr/lib/ark"
-		fi
+		[ -d "${_script_dir}/../lib/ark" ] && ARK_LIB_DIR="${_script_dir}/../lib/ark" || ARK_LIB_DIR="/usr/lib/ark"
 		unset _script_dir
 	fi
 fi
 
 # Boolean formatting helpers
-bool() {
-	case "${1:-}" in
-		1|true|yes|on) printf true ;;
-		*) printf false ;;
-	esac
-}
-
-ez_bool() {
-	case "$1" in
-		1|true|yes|on|enabled) echo 1 ;;
-		*) echo 0 ;;
-	esac
-}
+bool() { case "${1:-}" in 1|true|yes|on) printf true ;; *) printf false ;; esac; }
+ez_bool() { case "$1" in 1|true|yes|on|enabled) echo 1 ;; *) echo 0 ;; esac; }
 
 _ARK_JSON_CR=$(printf '\r')
 _ARK_JSON_LF='
@@ -525,129 +507,44 @@ ark_is_init_enabled() {
 ark_clear_feature_user_disabled() {
 	local key="$1"
 	[ -n "$key" ] || return 0
-	if [ -n "${ARK_ROOT:-}" ]; then
-		uci -q -c "${ARK_ROOT}/etc/config" set "equipe_dashboard.${key}=feature" || return 1
-		uci -q -c "${ARK_ROOT}/etc/config" set "equipe_dashboard.${key}.user_disabled=0" || return 1
-		uci -q -c "${ARK_ROOT}/etc/config" set "equipe_dashboard.${key}.enabled=1" || return 1
-		uci -q -c "${ARK_ROOT}/etc/config" delete "equipe_dashboard.${key}.user_removed" 2>/dev/null || true
-		uci -q -c "${ARK_ROOT}/etc/config" commit equipe_dashboard || return 1
-	else
-		uci -q set "equipe_dashboard.${key}=feature" || return 1
-		uci -q set "equipe_dashboard.${key}.user_disabled=0" || return 1
-		uci -q set "equipe_dashboard.${key}.enabled=1" || return 1
-		uci -q delete "equipe_dashboard.${key}.user_removed" 2>/dev/null || true
-		uci -q commit equipe_dashboard || return 1
-	fi
+	_ark_uci set "equipe_dashboard.${key}=feature" || return 1
+	_ark_uci set "equipe_dashboard.${key}.user_disabled=0" || return 1
+	_ark_uci set "equipe_dashboard.${key}.enabled=1" || return 1
+	_ark_uci delete "equipe_dashboard.${key}.user_removed" 2>/dev/null || true
+	_ark_uci commit equipe_dashboard || return 1
 	return 0
 }
 
 ark_feature_policy_drifted() {
-	local key="$1"
-	local u_dis u_rem
-	u_dis="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "equipe_dashboard.${key}.user_disabled" 2>/dev/null || echo 0)"
-	u_rem="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "equipe_dashboard.${key}.user_removed" 2>/dev/null || echo 0)"
-	if [ "$u_dis" != "1" ] && [ "$u_rem" != "1" ]; then
-		return 1
-	fi
+	local key="$1" u_dis u_rem
+	u_dis="$(_ark_uci get "equipe_dashboard.${key}.user_disabled" 2>/dev/null || echo 0)"
+	u_rem="$(_ark_uci get "equipe_dashboard.${key}.user_removed" 2>/dev/null || echo 0)"
+	[ "$u_dis" != "1" ] && [ "$u_rem" != "1" ] && return 1
 	case "$key" in
-		sqm)
-			if uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
-				return 0
-			fi
-			ark_is_init_enabled sqm && return 0
-			;;
-		mwan3)
-			if running mwan3 || [ -f "${ARK_ROOT}/state/mwan3_running" ]; then
-				return 0
-			fi
-			ark_is_init_enabled mwan3 && return 0
-			;;
-		nlbwmon)
-			running nlbwmon && return 0
-			ark_is_init_enabled nlbwmon && return 0
-			;;
-		upnp)
-			if [ "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get upnpd.config.enabled 2>/dev/null || echo 0)" = "1" ]; then
-				return 0
-			fi
-			running upnp && return 0
-			ark_is_init_enabled miniupnpd && return 0
-			;;
+		sqm) _ark_uci show sqm 2>/dev/null | grep -q "\.enabled='1'" && return 0; ark_is_init_enabled sqm && return 0 ;;
+		mwan3) { running mwan3 || [ -f "${ARK_ROOT}/state/mwan3_running" ] || ark_is_init_enabled mwan3; } && return 0 ;;
+		nlbwmon) { running nlbwmon || ark_is_init_enabled nlbwmon; } && return 0 ;;
+		upnp) { [ "$(_ark_uci get upnpd.config.enabled 2>/dev/null || echo 0)" = "1" ] || running upnp || ark_is_init_enabled miniupnpd; } && return 0 ;;
 		adblock)
-			if pgrep -f 'AdGuardHome' >/dev/null 2>&1 || pgrep -x 'adguardhome' >/dev/null 2>&1; then
-				return 0
-			fi
-			if [ "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_perf.settings.adblock_enabled 2>/dev/null || echo 0)" = "1" ] || \
-			   [ "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_perf.settings.adguard_enabled 2>/dev/null || echo 0)" = "1" ]; then
-				return 0
-			fi
-			ark_is_init_enabled adguardhome && return 0
-			ark_is_init_enabled adblock && return 0
-			;;
+			{ pgrep -f 'AdGuardHome' >/dev/null 2>&1 || pgrep -x 'adguardhome' >/dev/null 2>&1; } && return 0
+			{ [ "$(_ark_uci get equipe_perf.settings.adblock_enabled 2>/dev/null || echo 0)" = "1" ] || [ "$(_ark_uci get equipe_perf.settings.adguard_enabled 2>/dev/null || echo 0)" = "1" ]; } && return 0
+			{ ark_is_init_enabled adguardhome || ark_is_init_enabled adblock; } && return 0 ;;
 		wireguard)
-			if [ -d "${ARK_ROOT}/sys/class/net/wg0" ] || [ -d /sys/class/net/wg0 ]; then
-				return 0
-			fi
-			if [ "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get network.wg0.disabled 2>/dev/null || echo 0)" = "0" ] && \
-			   uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get network.wg0 >/dev/null 2>&1; then
-				return 0
-			fi
-			;;
-		zerotier)
-			running zerotier && return 0
-			if uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} show zerotier 2>/dev/null | grep -q "\.enabled='1'"; then
-				return 0
-			fi
-			ark_is_init_enabled zerotier && return 0
-			;;
-		speedify)
-			running speedify && return 0
-			ark_is_init_enabled ark-speedify && return 0
-			;;
-		usteer)
-			running usteer && return 0
-			if [ "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get equipe_dashboard.wifi.usteer_enabled 2>/dev/null || echo 0)" = "1" ]; then
-				return 0
-			fi
-			ark_is_init_enabled usteer && return 0
-			;;
-		irqbalance)
-			running irqbalance && return 0
-			ark_is_init_enabled irqbalance && return 0
-			;;
-		bridger)
-			running bridger && return 0
-			ark_is_init_enabled bridger && return 0
-			;;
-		zram)
-			if grep -q zram /proc/swaps 2>/dev/null || grep -q zram "${ARK_ROOT}/proc/swaps" 2>/dev/null; then
-				return 0
-			fi
-			ark_is_init_enabled zram && return 0
-			;;
-		ksmbd)
-			running ksmbd && return 0
-			ark_is_init_enabled ksmbd && return 0
-			;;
-		hardware_tune)
-			ark_is_init_enabled ark-hardware-tune && return 0
-			;;
-		firewall_guard)
-			ark_is_init_enabled ark-firewall-guard && return 0
-			;;
-		history)
-			running history && return 0
-			ark_is_init_enabled equipe-traffic-history && return 0
-			;;
-		autowan)
-			ark_is_init_enabled ark-autowan && return 0
-			;;
-		clock_preserver)
-			ark_is_init_enabled ark-clock-preserver && return 0
-			;;
-		safe_shutdown)
-			ark_is_init_enabled ark-safe-shutdown && return 0
-			;;
+			{ [ -d "${ARK_ROOT}/sys/class/net/wg0" ] || [ -d /sys/class/net/wg0 ]; } && return 0
+			[ "$(_ark_uci get network.wg0.disabled 2>/dev/null || echo 0)" = "0" ] && _ark_uci get network.wg0 >/dev/null 2>&1 && return 0 ;;
+		zerotier) { running zerotier || _ark_uci show zerotier 2>/dev/null | grep -q "\.enabled='1'" || ark_is_init_enabled zerotier; } && return 0 ;;
+		speedify) { running speedify || ark_is_init_enabled ark-speedify; } && return 0 ;;
+		usteer) { running usteer || [ "$(_ark_uci get equipe_dashboard.wifi.usteer_enabled 2>/dev/null || echo 0)" = "1" ] || ark_is_init_enabled usteer; } && return 0 ;;
+		irqbalance) { running irqbalance || ark_is_init_enabled irqbalance; } && return 0 ;;
+		bridger) { running bridger || ark_is_init_enabled bridger; } && return 0 ;;
+		zram) { grep -q zram /proc/swaps 2>/dev/null || grep -q zram "${ARK_ROOT}/proc/swaps" 2>/dev/null || ark_is_init_enabled zram; } && return 0 ;;
+		ksmbd) { running ksmbd || ark_is_init_enabled ksmbd; } && return 0 ;;
+		hardware_tune) ark_is_init_enabled ark-hardware-tune && return 0 ;;
+		firewall_guard) ark_is_init_enabled ark-firewall-guard && return 0 ;;
+		history) { running history || ark_is_init_enabled equipe-traffic-history; } && return 0 ;;
+		autowan) ark_is_init_enabled ark-autowan && return 0 ;;
+		clock_preserver) ark_is_init_enabled ark-clock-preserver && return 0 ;;
+		safe_shutdown) ark_is_init_enabled ark-safe-shutdown && return 0 ;;
 	esac
 	return 1
 }
@@ -655,13 +552,7 @@ ark_feature_policy_drifted() {
 ark_get_drifted_features() {
 	local key drifted=""
 	for key in hardware_tune firewall_guard history autowan clock_preserver safe_shutdown sqm mwan3 nlbwmon upnp adblock wireguard zerotier speedify usteer irqbalance bridger zram ksmbd wol htop; do
-		if ark_feature_policy_drifted "$key"; then
-			if [ -z "$drifted" ]; then
-				drifted="$key"
-			else
-				drifted="${drifted}, $key"
-			fi
-		fi
+		ark_feature_policy_drifted "$key" && drifted="${drifted:+$drifted, }$key"
 	done
 	printf '%s' "$drifted"
 }
@@ -731,7 +622,16 @@ ark_check_post_upgrade_drift() {
 	for rf in "${ARK_ROOT}/etc/config/luci.apk-new" "${ARK_ROOT}/etc/config/luci-opkg" \
 	          "${ARK_ROOT}/etc/config/uhttpd.apk-new" "${ARK_ROOT}/etc/config/uhttpd-opkg" \
 	          "${ARK_ROOT}/etc/config/dhcp.apk-new" "${ARK_ROOT}/etc/config/dhcp-opkg" \
-	          "${ARK_ROOT}/etc/init.d/adguardhome.apk-new" "${ARK_ROOT}/etc/init.d/adguardhome-opkg"; do
+	          "${ARK_ROOT}/etc/config"/equipe_*.apk-new "${ARK_ROOT}/etc/config"/equipe_*-opkg \
+	          "${ARK_ROOT}/etc/config/qos_equipe.apk-new" "${ARK_ROOT}/etc/config/qos_equipe-opkg" \
+	          "${ARK_ROOT}/etc/config/starlink_telemetry.apk-new" "${ARK_ROOT}/etc/config/starlink_telemetry-opkg" \
+	          "${ARK_ROOT}/etc/init.d/adguardhome.apk-new" "${ARK_ROOT}/etc/init.d/adguardhome-opkg" \
+	          "${ARK_ROOT}/etc/hotplug.d"/*/*-ark-*.apk-new "${ARK_ROOT}/etc/hotplug.d"/*/30-wireguard-wan.apk-new \
+	          "${ARK_ROOT}/etc/init.d"/ark-*.apk-new "${ARK_ROOT}/etc/init.d"/equipe-*.apk-new "${ARK_ROOT}/etc/init.d"/starlink-*.apk-new \
+	          "${ARK_ROOT}/etc/ppp/ip-up.d"/*-ark-*.apk-new "${ARK_ROOT}/etc/odhcp6c.user.d"/*-ark-*.apk-new \
+	          "${ARK_ROOT}/etc/sysctl.d"/99-ark-*.apk-new \
+	          "${ARK_ROOT}/etc/config"/*.tar.gz "${ARK_ROOT}/etc/config"/*.bak* "${ARK_ROOT}/etc/config"/*.before_* \
+	          "${ARK_ROOT}/root"/luci-app-ark-router*.apk "${ARK_ROOT}/root"/luci-app-ark-router*.ipk; do
 		[ -f "$rf" ] && res_files="${res_files} $(basename "$rf")"
 	done
 	[ -n "$res_files" ] && _drift="${_drift:+${_drift}; }resíduo de pacotes:${res_files}"
@@ -740,7 +640,7 @@ ark_check_post_upgrade_drift() {
 }
 
 ark_post_upgrade_hygiene() {
-	local mode="${1:-fix}" _d_feat _svc has_lua=0 mwan3_lua adb_en agh_en cur_th rf _saved_ct_max=""
+	local mode="${1:-fix}" _d_feat _svc has_lua=0 mwan3_lua adb_en agh_en cur_th rf _base _saved_ct_max=""
 	if [ "$mode" = "check" ]; then
 		local dummy=""; ark_check_post_upgrade_drift dummy; return $?
 	fi
@@ -783,21 +683,42 @@ ark_post_upgrade_hygiene() {
 			_ark_uci commit luci 2>/dev/null || true
 		fi
 	fi
-	for rf in "${ARK_ROOT}/etc/config/luci.apk-new" "${ARK_ROOT}/etc/config/luci-opkg"; do
-		[ -f "$rf" ] && [ -f "${ARK_ROOT}/etc/config/luci" ] && rm -f "$rf" 2>/dev/null || true
-	done
-	for rf in "${ARK_ROOT}/etc/config/uhttpd.apk-new" "${ARK_ROOT}/etc/config/uhttpd-opkg"; do
-		[ -f "$rf" ] && [ -f "${ARK_ROOT}/etc/config/uhttpd" ] && rm -f "$rf" 2>/dev/null || true
-	done
-	for rf in "${ARK_ROOT}/etc/config/dhcp.apk-new" "${ARK_ROOT}/etc/config/dhcp-opkg"; do
-		[ -f "$rf" ] && [ -f "${ARK_ROOT}/etc/config/dhcp" ] && rm -f "$rf" 2>/dev/null || true
+	for rf in "${ARK_ROOT}/etc/config/luci.apk-new" "${ARK_ROOT}/etc/config/luci-opkg" \
+	          "${ARK_ROOT}/etc/config/uhttpd.apk-new" "${ARK_ROOT}/etc/config/uhttpd-opkg" \
+	          "${ARK_ROOT}/etc/config/dhcp.apk-new" "${ARK_ROOT}/etc/config/dhcp-opkg" \
+	          "${ARK_ROOT}/etc/config"/equipe_*.apk-new "${ARK_ROOT}/etc/config"/equipe_*-opkg \
+	          "${ARK_ROOT}/etc/config/qos_equipe.apk-new" "${ARK_ROOT}/etc/config/qos_equipe-opkg" \
+	          "${ARK_ROOT}/etc/config/starlink_telemetry.apk-new" "${ARK_ROOT}/etc/config/starlink_telemetry-opkg"; do
+		[ -f "$rf" ] || continue
+		_base="${rf%.apk-new}"; _base="${_base%-opkg}"
+		if [ -f "$_base" ]; then rm -f "$rf" 2>/dev/null || true; else mv -f "$rf" "$_base" 2>/dev/null || true; fi
 	done
 	for rf in "${ARK_ROOT}/etc/init.d/adguardhome.apk-new" "${ARK_ROOT}/etc/init.d/adguardhome-opkg"; do
 		[ -f "$rf" ] && [ -f "${ARK_ROOT}/etc/init.d/adguardhome" ] && grep -q 'ARK Router Circuit Breaker' "${ARK_ROOT}/etc/init.d/adguardhome" 2>/dev/null && rm -f "$rf" 2>/dev/null || true
 	done
+	for rf in "${ARK_ROOT}/etc/hotplug.d"/*/*-ark-*.apk-new "${ARK_ROOT}/etc/hotplug.d"/*/30-wireguard-wan.apk-new \
+	          "${ARK_ROOT}/etc/init.d"/ark-*.apk-new "${ARK_ROOT}/etc/init.d"/equipe-*.apk-new "${ARK_ROOT}/etc/init.d"/starlink-*.apk-new \
+	          "${ARK_ROOT}/etc/ppp/ip-up.d"/*-ark-*.apk-new "${ARK_ROOT}/etc/odhcp6c.user.d"/*-ark-*.apk-new; do
+		[ -f "$rf" ] || continue
+		_base="${rf%.apk-new}"; mv -f "$rf" "$_base" 2>/dev/null && chmod 0755 "$_base" 2>/dev/null || true
+	done
+	for rf in "${ARK_ROOT}/etc/sysctl.d"/99-ark-*.apk-new; do
+		[ -f "$rf" ] || continue
+		_base="${rf%.apk-new}"; mv -f "$rf" "$_base" 2>/dev/null && chmod 0644 "$_base" 2>/dev/null || true
+	done
 	_saved_ct_max="$(_ark_uci get equipe_perf.settings.conntrack_max 2>/dev/null || true)"
 	[ -z "$_saved_ct_max" ] && rm -f "${ARK_ROOT}/etc/sysctl.d/99-ark-conntrack-max.conf" 2>/dev/null || true
-	for rf in "${ARK_ROOT}/etc/sysctl.d"/99-ark-*.apk-new; do
+	if [ -f "${ARK_ROOT}/etc/config/ark_last_profile_backup.tar.gz" ]; then
+		mkdir -p "${ARK_ROOT}/etc/ark-router" 2>/dev/null || true
+		if [ ! -f "${ARK_ROOT}/etc/ark-router/ark_last_profile_backup.tar.gz" ]; then
+			mv -f "${ARK_ROOT}/etc/config/ark_last_profile_backup.tar.gz" "${ARK_ROOT}/etc/ark-router/ark_last_profile_backup.tar.gz" 2>/dev/null && \
+				chmod 600 "${ARK_ROOT}/etc/ark-router/ark_last_profile_backup.tar.gz" 2>/dev/null || true
+		else
+			rm -f "${ARK_ROOT}/etc/config/ark_last_profile_backup.tar.gz" 2>/dev/null || true
+		fi
+	fi
+	for rf in "${ARK_ROOT}/etc/config"/*.tar.gz "${ARK_ROOT}/etc/config"/*.bak* "${ARK_ROOT}/etc/config"/*.before_* \
+	          "${ARK_ROOT}/root"/luci-app-ark-router*.apk "${ARK_ROOT}/root"/luci-app-ark-router*.ipk; do
 		[ -f "$rf" ] && rm -f "$rf" 2>/dev/null || true
 	done
 	return 0
@@ -2785,10 +2706,10 @@ same_managed_subnet() {
 }
 
 sync_adguard_ipv6() {
-	local enable_ipv6="${1:-}" cur_mode yaml tmp_yaml has_aaaa=0 has_bs=0 has_fb=0
+	local enable_ipv6="${1:-}" cur_mode yaml tmp_yaml has_aaaa=0 has_bs=0 has_fb=0 agh_bin
 	yaml="$(ark_adguard_config_path 2>/dev/null || printf '%s' "${ARK_ROOT:-}/etc/adguardhome/adguardhome.yaml")"
 	if [ -z "$enable_ipv6" ]; then
-		cur_mode="$(uci -q get equipe_dashboard.ipv6.mode || echo dual_stack)"
+		cur_mode="$(_ark_uci get equipe_dashboard.ipv6.mode || echo dual_stack)"
 		[ "$cur_mode" != "ipv4_only" ] && enable_ipv6=1 || enable_ipv6=0
 	fi
 	[ -f "$yaml" ] || return 0
@@ -2802,8 +2723,19 @@ sync_adguard_ipv6() {
 		( umask 077; awk -v has_bs="$has_bs" -v has_fb="$has_fb" -v has_aaaa="$has_aaaa" '
 			/^dns:[[:space:]]*$/ && !has_aaaa { print; print "  aaaa_disabled: false"; has_aaaa=1; next }
 			/^[[:space:]]*aaaa_disabled:/ { print "  aaaa_disabled: false"; next }
-			/^[[:space:]]*bootstrap_dns:/ && !has_bs { print; print "    - 2606:4700:4700::1111"; print "    - 2001:4860:4860::8888"; next }
-			/^[[:space:]]*fallback_dns:/ && !has_fb { print; print "    - 2606:4700:4700::1111"; print "    - 2001:4860:4860::8888"; next }
+			/^[ \t]*bootstrap_dns:[ \t]*\[[ \t]*\][ \t]*$/ && !has_bs {
+				ind = $0; sub(/bootstrap_dns:.*$/, "", ind)
+				print ind "bootstrap_dns:"; print ind "  - 2606:4700:4700::1111"; print ind "  - 2001:4860:4860::8888"; next
+			}
+			/^[ \t]*bootstrap_dns:[ \t]*$/ && !has_bs {
+				ind = $0; sub(/bootstrap_dns:.*$/, "", ind)
+				print; print ind "  - 2606:4700:4700::1111"; print ind "  - 2001:4860:4860::8888"; next
+			}
+			/^[ \t]*fallback_dns:[ \t]*\[[ \t]*\][ \t]*$/ { print; next }
+			/^[ \t]*fallback_dns:[ \t]*$/ && !has_fb {
+				ind = $0; sub(/fallback_dns:.*$/, "", ind)
+				print; print ind "  - 2606:4700:4700::1111"; print ind "  - 2001:4860:4860::8888"; next
+			}
 			{ print }
 		' "$yaml" > "$tmp_yaml" ) && mv -f "$tmp_yaml" "$yaml" || rm -f "$tmp_yaml"
 	else
@@ -2816,17 +2748,21 @@ sync_adguard_ipv6() {
 	fi
 	[ -z "${ARK_ROOT:-}" ] && { chown adguardhome:adguardhome "$yaml" 2>/dev/null || true; chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true; }
 	chmod 600 "$yaml" 2>/dev/null || true
-	if [ -z "${ARK_ROOT:-}" ] && [ -x /usr/bin/AdGuardHome ] && pgrep -f 'AdGuardHome' >/dev/null 2>&1 && [ "$(uci -q get equipe_perf.settings.adblock_enabled || echo 0)" = "1" ] && [ "$(uci -q get equipe_perf.settings.adguard_enabled || echo 0)" = "1" ]; then
-		if /usr/bin/AdGuardHome --config "$yaml" --check-config >/dev/null 2>&1; then
-			chown adguardhome:adguardhome "$yaml" 2>/dev/null || true
-			chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
-			chmod 600 "$yaml" 2>/dev/null || true
-			/etc/init.d/adguardhome reload >/dev/null 2>&1 || /etc/init.d/adguardhome restart >/dev/null 2>&1 || true
+	agh_bin="${ARK_ROOT:-}/usr/bin/AdGuardHome"
+	if [ -x "$agh_bin" ]; then
+		if "$agh_bin" --config "$yaml" --check-config >/dev/null 2>&1; then
+			if [ -z "${ARK_ROOT:-}" ]; then
+				chown adguardhome:adguardhome "$yaml" 2>/dev/null || true
+				chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
+				chmod 600 "$yaml" 2>/dev/null || true
+				if pgrep -f 'AdGuardHome' >/dev/null 2>&1 && [ "$(_ark_uci get equipe_perf.settings.adblock_enabled || echo 0)" = "1" ] && [ "$(_ark_uci get equipe_perf.settings.adguard_enabled || echo 0)" = "1" ]; then
+					/etc/init.d/adguardhome reload >/dev/null 2>&1 || /etc/init.d/adguardhome restart >/dev/null 2>&1 || true
+				fi
+			fi
 		else
-			logger -t ark-adguard "Configuracao YAML do AdGuard corrompida ao sincronizar IPv6. Revertendo."
+			logger -t ark-adguard "Configuracao YAML do AdGuard corrompida ao sincronizar IPv6. Revertendo." 2>/dev/null || true
 			mv -f "${yaml}.bak_ipv6" "$yaml" 2>/dev/null || true
-			chown adguardhome:adguardhome "$yaml" 2>/dev/null || true
-			chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
+			[ -z "${ARK_ROOT:-}" ] && { chown adguardhome:adguardhome "$yaml" 2>/dev/null || true; chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true; }
 			chmod 600 "$yaml" 2>/dev/null || true
 		fi
 	fi
@@ -3756,6 +3692,25 @@ ark_http_get_strict() {
 	fi
 	rm -f "$tmp_get" 2>/dev/null || true
 	return "$rc"
+}
+ark_github_release_asset_api_url() {
+	local release_json="$1" asset_name="$2" api_url=""
+	[ -s "$release_json" ] && [ -n "$asset_name" ] || return 1
+	case "$asset_name" in *[!A-Za-z0-9._-]*) return 1 ;; esac
+	command -v jsonfilter >/dev/null 2>&1 && api_url="$(jsonfilter -i "$release_json" -e "@.assets[@.name=\"$asset_name\"].url" 2>/dev/null | head -n 1 | tr -d '\r\n')"
+	if [ -z "$api_url" ]; then
+		api_url="$(awk -v target="$asset_name" '
+			BEGIN { RS="{" }
+			index($0, "/releases/assets/") {
+				if (match($0, /"name"[ \t\r\n]*:[ \t\r\n]*"[^"]+"/)) {
+					nm = substr($0, RSTART, RLENGTH); sub(/^"name"[ \t\r\n]*:[ \t\r\n]*"/, "", nm); sub(/"$/, "", nm)
+					if (nm == target && match($0, /https:\/\/api\.github\.com\/repos\/[^"]+\/releases\/assets\/[0-9]+/)) { print substr($0, RSTART, RLENGTH); exit }
+				}
+			}
+		' "$release_json" 2>/dev/null | head -n 1 | tr -d '\r\n')"
+	fi
+	case "$api_url" in https://api.github.com/repos/*/releases/assets/[0-9]*) printf '%s' "$api_url"; return 0 ;; esac
+	return 1
 }
 # Verifica se instancia Jool NAT64 esta realmente ativa (jool status retorna 0 mesmo quando imprime "Dead")
 ark_jool_instance_running() {

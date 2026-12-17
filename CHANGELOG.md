@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.2.45
+
+- **Atualização Incremental v2.2.45 (17/12/2026)**:
+  - **Auditoria Forense Integral & Blindagem de Estado, Flash 16 MB SPI-NOR, Datapath e Pacotes (`P0-1..P0-5`, `P1-1..P1-10`, `P2-1..P2-5`)**:
+    - **P0 — Preservação de Estado, `uci-defaults` e Proteção JFFS2 16 MB (`P0-1..P0-5`)**:
+      - `devices.sh` (`P0-1`): `flush_stale_leases()` 100% isolado em `ARK_ROOT`, proteção integral de `dhcp.host` multi-MAC (`list mac`), inclusão de clientes Multi-AP (`usteer remote_hosts` + `get_clients`), sondagem ICMP prévia de entradas ARP `0x0` + vizinhos IPv6 (`REACHABLE|STALE|DELAY`) e preservação de políticas `ipv6_allowed`, `saved_v4_ip`, `saved_ip_protocol` e `dmz.mac`.
+      - `uci-defaults` idempotentes (`P0-2`): `99-ark-router-leds` sem heredocs e sem sobrescrever preset existente; `99-ark-router-dhcp-sanitize` preserva `cachesize=0` e `1000..50000`, sincroniza `use-stale-cache=3600` apenas fora de AP/HUB com `cachesize > 0` e preserva `file_path` externos do AdGuard Home; `99-ark-router-ntp-clock` preserva NTP customizado e desativa `ark_ntp_intercept` em AP/HUB; `99-ark-router-upnp` preserva `use_stun='0'` e `stun_host` customizado.
+      - YAML/Doctor/SQM (`P0-3`): `sync_adguard_ipv6()` preserva `fallback_dns: []`, gera bloco válido para `bootstrap_dns` e valida `AdGuardHome --check-config` com rollback automático; `doctor.sh --fix` preserva `#porta`, loopback e domínios `/.../` sob `allservers=1` e usa snapshot reversível ao desativar offload sob túnel WAN; `ezsetup.sh` preserva `script`/`*qdisc_opts` quando `waveform_aplus='0'`.
+      - Auto-WAN & Multi-WAN (`P0-4`): `autowan-wan-to-lan revert` respeita `wan_to_lan='1'` / `saved_wan_auto`, e `autowan-toggle` salva e restaura `saved_mwan_mode`, `saved_mwan_use_policy` e `saved_mwan_rule_policies`.
+      - Proteção SPI-NOR 16 MB & Modo AP/HUB (`P0-5`): `equipe-traffic-history` e `ark-clock-preserver` suprimem gravações em `/etc` quando `overlay_total_kb <= 4096` ou em AP/HUB, e os `post-install` (`Makefile`, APK e IPK) param e desabilitam serviços L3 redundantes em AP/HUB.
+    - **P1 — Datapath, Kernel OTA, Wi-Fi 6/7, Doctor, AdGuard e Empacotamento (`P1-1..P1-10`)**:
+      - Baby Jumbo PPPoE (`P1-1`): `05-ark-pppoe-babyjumbo` ignora interfaces auxiliares (`*_modem`, `*_mgmt`, `wan6`, `*_6`) e bloqueia redução de MTU `< 1500` em NICs físicas portadoras de PPPoE ativo.
+      - Kernel OTA & Catálogo Multi-Board (`P1-2`): fallback GitHub Asset API (`ark_github_release_asset_api_url` em `common.sh`), normalização POSIX de sufixos de versão de `kmod-*`, detecção de atualização `ark1 -> ark2` sob mesmo `vermagic` / feed legado e publicação de `manifest-<board_slug>.txt` por modelo.
+      - ARK Doctor (`P1-3`): leitura POSIX `df -Pk` com limiar `<= 512 KB` em overlays de 16 MB, checagem real `pgrep -x usteerd`, auditoria e correção de `he_mu_edca_ac_{be,bk,vi,vo}_timer='1'` em rádios `HE*/EHT*`, reparo de `attendedsysupgrade` em `--fix` e sincronia `ark_dnsmasq_sync_stale_cache`.
+      - `procd`, Flowtable, SQM e Wi-Fi (`P1-4..P1-7`): remoção de `USE_PROCD=0` inválido (`ark-pppoe-early`, `ark-zerotier-ram`); filtro estrito de portas `master` da bridge LAN e exclusão de NICs WAN no flowtable e `ark_egress_wash`; promoção `cake_mq` antes do cálculo de `memlimit`, validação `ARK_KCAP_CAKE_MQ_SAFE=1`, fallback `hybrid_flow_offload="auto"` no `ark2` e restauração de GRO em `br-guest` quando Guest QoS `0/0`; reversão completa de snapshots/AQL em `wifi-wifi6-toggle 0`, sync `he_mu_edca_ac_*_timer='1'` em `HE20` 2.4 GHz, escopo estrito LAN AP em `wifi-roaming-toggle` e guardas FullCone/EINAT/mwan3 em `_ark_nat64_sync_offload`.
+      - AdGuard, NetWatch e Conffiles (`P1-8..P1-10`): teto de `16 MB` nos sub-caches e migração `querylog.file_enabled: false` no AdGuard Home; `ark-netwatchd.uc` valida `st.up === true` antes de fixar `cfg_dev` (com fallback limpo em AP/`all_lan`); unificação de `99-ark-led-wan`, alinhamento de `conffiles`/`.apk-new` nos 3 builders e supressão de upstreams IPv6 diretos sem rota default IPv6 sob `allservers=1`.
+    - **P2 — Higiene `/etc/config`, Telemetria Flash, Parsers e Segurança (`P2-1..P2-5`)**:
+      - Migração do backup de perfil para `/etc/ark-router/ark_last_profile_backup.tar.gz` com validação anti-traversal `ark_tar_archive_is_safe` e limpeza automática de `.bak*`/`.apk` órfãos no Doctor (`P2-1`); cadência de snapshot `ark-netwatchd` de `6h` na Flash interna vs `5m` em USB e guardas de sysctl stock (`P2-2`); parsers `jsonfilter` + `awk` não-guloso (`P2-3`); preservação `saved_wan_mgmt_auto`, `lan-igmp-toggle` e `saved_nptv6_masq6` (`P2-4`); sincronização automática do `dest_ip` de `modem_gui`/`modem_telnet` com `network.wan.modem_ip` e remoção segura de `adguard_pass` legado em texto claro (`P2-5`).
+
 ## 2.2.44
 
 - **Atualização Incremental v2.2.44 (16/12/2026)**:

@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-ark-router
-PKG_VERSION:=2.2.44
+PKG_VERSION:=2.2.45
 PKG_RELEASE:=1
 PKG_MAINTAINER:=ARK Router contributors
 PKG_LICENSE:=MIT
@@ -78,7 +78,6 @@ define Package/luci-app-ark-router/conffiles
 /etc/config/equipe_dashboard
 /etc/config/equipe_devices
 /etc/config/qos_equipe
-/etc/config/equipe_perf
 /etc/config/starlink_telemetry
 endef
 
@@ -86,7 +85,6 @@ define Package/luci-app-ark-router-full/conffiles
 /etc/config/equipe_dashboard
 /etc/config/equipe_devices
 /etc/config/qos_equipe
-/etc/config/equipe_perf
 /etc/config/starlink_telemetry
 endef
 
@@ -94,7 +92,6 @@ define Package/luci-app-ark-router-ap/conffiles
 /etc/config/equipe_dashboard
 /etc/config/equipe_devices
 /etc/config/qos_equipe
-/etc/config/equipe_perf
 /etc/config/starlink_telemetry
 endef
 
@@ -159,6 +156,10 @@ if [ -n "$$avail" ] && [ "$$avail" -gt 0 ]; then
 		exit 1
 	fi
 fi
+mkdir -p "$${_ark_rp}/tmp/ark-cfg-preserve" 2>/dev/null || true
+for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+	[ -f "$${_ark_rp}/etc/config/$$cfg" ] && cp -af "$${_ark_rp}/etc/config/$$cfg" "$${_ark_rp}/tmp/ark-cfg-preserve/$$cfg" 2>/dev/null || true
+done
 exit 0
 endef
 
@@ -181,6 +182,10 @@ if [ -n "$$avail" ] && [ "$$avail" -gt 0 ]; then
 		exit 1
 	fi
 fi
+mkdir -p "$${_ark_rp}/tmp/ark-cfg-preserve" 2>/dev/null || true
+for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+	[ -f "$${_ark_rp}/etc/config/$$cfg" ] && cp -af "$${_ark_rp}/etc/config/$$cfg" "$${_ark_rp}/tmp/ark-cfg-preserve/$$cfg" 2>/dev/null || true
+done
 exit 0
 endef
 
@@ -202,12 +207,40 @@ if [ -n "$$avail" ] && [ "$$avail" -gt 0 ]; then
 		exit 1
 	fi
 fi
+mkdir -p "$${_ark_rp}/tmp/ark-cfg-preserve" 2>/dev/null || true
+for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+	[ -f "$${_ark_rp}/etc/config/$$cfg" ] && cp -af "$${_ark_rp}/etc/config/$$cfg" "$${_ark_rp}/tmp/ark-cfg-preserve/$$cfg" 2>/dev/null || true
+done
 exit 0
 endef
 
 define Package/luci-app-ark-router/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
+	_ark_pi_rp="$${ARK_ROOT:-}"
+	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+		[ -f "$${_ark_pi_rp}/tmp/ark-cfg-preserve/$$cfg" ] && cp -af "$${_ark_pi_rp}/tmp/ark-cfg-preserve/$$cfg" "$${_ark_pi_rp}/etc/config/$$cfg" 2>/dev/null || true
+		rm -f "$${_ark_pi_rp}/etc/config/$$cfg.apk-new" "$${_ark_pi_rp}/etc/config/$$cfg-opkg" 2>/dev/null || true
+	done
+	rm -rf "$${_ark_pi_rp}/tmp/ark-cfg-preserve" 2>/dev/null || true
+	for apknew in \
+		"$${_ark_pi_rp}/etc/init.d/"ark-*.apk-new \
+		"$${_ark_pi_rp}/etc/init.d/"equipe-*.apk-new \
+		"$${_ark_pi_rp}/etc/init.d/"starlink-*.apk-new \
+		"$${_ark_pi_rp}/etc/hotplug.d/iface/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/hotplug.d/iface/30-wireguard-wan.apk-new" \
+		"$${_ark_pi_rp}/etc/hotplug.d/net/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/hotplug.d/firewall/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/nftables.d/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/uci-defaults/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/ppp/ip-up.d/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/odhcp6c.user.d/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/sysctl.d/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/nginx/conf.d/"*ark*.apk-new; do
+		[ -f "$$apknew" ] || continue
+		target="$${apknew%.apk-new}"
+		mv -f "$$apknew" "$$target" 2>/dev/null || true
+	done
 	chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-doctor /usr/sbin/equipe-traffic-history /usr/sbin/ark-* /usr/sbin/starlink-* /usr/lib/ark/ark-control /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /etc/odhcp6c.user.d/* /lib/netifd/proto/*.sh /etc/init.d/equipe-traffic-history /etc/init.d/ark-* /etc/init.d/starlink-* /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro /usr/libexec/ark-theme-led /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 	chmod 0600 /etc/config/starlink_telemetry 2>/dev/null || true
 	rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
@@ -218,12 +251,37 @@ define Package/luci-app-ark-router/postinst
 	[ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-pppoe-early ] && /etc/init.d/ark-pppoe-early enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-port-ledd ] && /etc/init.d/ark-port-ledd enable 2>/dev/null || true
-	[ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-netwatch ] && /etc/init.d/ark-netwatch enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind enable 2>/dev/null || true
 	for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
 		[ -f "/etc/uci-defaults/$$_ucid" ] && /bin/sh "/etc/uci-defaults/$$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$$_ucid" 2>/dev/null || true
 	done
+	_ark_pi_ap=0
+	if [ -z "$$_ark_pi_rp" ] && [ -f /usr/lib/ark/common.sh ] && (. /usr/lib/ark/common.sh >/dev/null 2>&1 && { ark_is_satellite_or_ap || ark_is_hub_mode; }); then
+		_ark_pi_ap=1
+	else
+		_pi_nm="$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get equipe_dashboard.main.network_mode 2>/dev/null || uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get equipe_dashboard.general.network_mode 2>/dev/null || true)"
+		_pi_rl="$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get equipe_dashboard.general.role 2>/dev/null || uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get equipe_dashboard.mesh.role 2>/dev/null || true)"
+		case "$${_pi_nm}:$${_pi_rl}" in
+			ap:*|hub:*|satellite:*|secondary:*|*:ap|*:hub|*:satellite|*:secondary) _ark_pi_ap=1 ;;
+			router:*|*:master|*:primary|*:gateway) _ark_pi_ap=0 ;;
+			*)
+				_pi_ign="$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get dhcp.lan.ignore 2>/dev/null || echo 0)"
+				_pi_gw="$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get network.lan.gateway 2>/dev/null || true)"
+				_pi_lp="$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get network.lan.proto 2>/dev/null || true)"
+				[ "$$_pi_ign" = "1" ] && { [ -n "$$_pi_gw" ] || [ "$$_pi_lp" = "dhcp" ]; } && _ark_pi_ap=1
+				;;
+		esac
+	fi
+	if [ -x "$${_ark_pi_rp}/etc/init.d/equipe-traffic-history" ]; then
+		if [ "$$_ark_pi_ap" = "1" ]; then
+			"$${_ark_pi_rp}/etc/init.d/equipe-traffic-history" stop >/dev/null 2>&1 || true
+			"$${_ark_pi_rp}/etc/init.d/equipe-traffic-history" disable >/dev/null 2>&1 || true
+		else
+			"$${_ark_pi_rp}/etc/init.d/equipe-traffic-history" enable >/dev/null 2>&1 || true
+			"$${_ark_pi_rp}/etc/init.d/equipe-traffic-history" restart >/dev/null 2>&1 || true
+		fi
+	fi
 	chmod 0755 /usr/lib/ark/roaming.sh /usr/lib/ark/ark-roam-rebind.uc /usr/sbin/ark-roam-rebind /etc/init.d/ark-roam-rebind /usr/lib/ark/ark-rrmd.uc /usr/lib/ark/ark-rrmd-11k.uc /etc/init.d/ark-rrmd /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 	chmod 0644 /usr/lib/ark/modules/rrm.sh /usr/lib/ark/modules/rrm_adv.sh 2>/dev/null || true
 	[ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind restart >/dev/null 2>&1 || true
@@ -260,6 +318,30 @@ endef
 define Package/luci-app-ark-router-full/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
+	_ark_pi_rp="$${ARK_ROOT:-}"
+	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+		[ -f "$${_ark_pi_rp}/tmp/ark-cfg-preserve/$$cfg" ] && cp -af "$${_ark_pi_rp}/tmp/ark-cfg-preserve/$$cfg" "$${_ark_pi_rp}/etc/config/$$cfg" 2>/dev/null || true
+		rm -f "$${_ark_pi_rp}/etc/config/$$cfg.apk-new" "$${_ark_pi_rp}/etc/config/$$cfg-opkg" 2>/dev/null || true
+	done
+	rm -rf "$${_ark_pi_rp}/tmp/ark-cfg-preserve" 2>/dev/null || true
+	for apknew in \
+		"$${_ark_pi_rp}/etc/init.d/"ark-*.apk-new \
+		"$${_ark_pi_rp}/etc/init.d/"equipe-*.apk-new \
+		"$${_ark_pi_rp}/etc/init.d/"starlink-*.apk-new \
+		"$${_ark_pi_rp}/etc/hotplug.d/iface/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/hotplug.d/iface/30-wireguard-wan.apk-new" \
+		"$${_ark_pi_rp}/etc/hotplug.d/net/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/hotplug.d/firewall/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/nftables.d/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/uci-defaults/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/ppp/ip-up.d/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/odhcp6c.user.d/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/sysctl.d/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/nginx/conf.d/"*ark*.apk-new; do
+		[ -f "$$apknew" ] || continue
+		target="$${apknew%.apk-new}"
+		mv -f "$$apknew" "$$target" 2>/dev/null || true
+	done
 	chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-doctor /usr/sbin/equipe-traffic-history /usr/sbin/ark-* /usr/sbin/starlink-* /usr/lib/ark/ark-control /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /etc/odhcp6c.user.d/* /lib/netifd/proto/*.sh /etc/init.d/equipe-traffic-history /etc/init.d/ark-* /etc/init.d/starlink-* /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro /usr/libexec/ark-theme-led /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 	chmod 0600 /etc/config/starlink_telemetry 2>/dev/null || true
 	rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
@@ -270,12 +352,37 @@ define Package/luci-app-ark-router-full/postinst
 	[ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-pppoe-early ] && /etc/init.d/ark-pppoe-early enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-port-ledd ] && /etc/init.d/ark-port-ledd enable 2>/dev/null || true
-	[ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-netwatch ] && /etc/init.d/ark-netwatch enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind enable 2>/dev/null || true
 	for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
 		[ -f "/etc/uci-defaults/$$_ucid" ] && /bin/sh "/etc/uci-defaults/$$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$$_ucid" 2>/dev/null || true
 	done
+	_ark_pi_ap=0
+	if [ -z "$$_ark_pi_rp" ] && [ -f /usr/lib/ark/common.sh ] && (. /usr/lib/ark/common.sh >/dev/null 2>&1 && { ark_is_satellite_or_ap || ark_is_hub_mode; }); then
+		_ark_pi_ap=1
+	else
+		_pi_nm="$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get equipe_dashboard.main.network_mode 2>/dev/null || uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get equipe_dashboard.general.network_mode 2>/dev/null || true)"
+		_pi_rl="$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get equipe_dashboard.general.role 2>/dev/null || uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get equipe_dashboard.mesh.role 2>/dev/null || true)"
+		case "$${_pi_nm}:$${_pi_rl}" in
+			ap:*|hub:*|satellite:*|secondary:*|*:ap|*:hub|*:satellite|*:secondary) _ark_pi_ap=1 ;;
+			router:*|*:master|*:primary|*:gateway) _ark_pi_ap=0 ;;
+			*)
+				_pi_ign="$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get dhcp.lan.ignore 2>/dev/null || echo 0)"
+				_pi_gw="$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get network.lan.gateway 2>/dev/null || true)"
+				_pi_lp="$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get network.lan.proto 2>/dev/null || true)"
+				[ "$$_pi_ign" = "1" ] && { [ -n "$$_pi_gw" ] || [ "$$_pi_lp" = "dhcp" ]; } && _ark_pi_ap=1
+				;;
+		esac
+	fi
+	if [ -x "$${_ark_pi_rp}/etc/init.d/equipe-traffic-history" ]; then
+		if [ "$$_ark_pi_ap" = "1" ]; then
+			"$${_ark_pi_rp}/etc/init.d/equipe-traffic-history" stop >/dev/null 2>&1 || true
+			"$${_ark_pi_rp}/etc/init.d/equipe-traffic-history" disable >/dev/null 2>&1 || true
+		else
+			"$${_ark_pi_rp}/etc/init.d/equipe-traffic-history" enable >/dev/null 2>&1 || true
+			"$${_ark_pi_rp}/etc/init.d/equipe-traffic-history" restart >/dev/null 2>&1 || true
+		fi
+	fi
 	chmod 0755 /usr/lib/ark/roaming.sh /usr/lib/ark/ark-roam-rebind.uc /usr/sbin/ark-roam-rebind /etc/init.d/ark-roam-rebind /usr/lib/ark/ark-rrmd.uc /usr/lib/ark/ark-rrmd-11k.uc /etc/init.d/ark-rrmd /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 	chmod 0644 /usr/lib/ark/modules/rrm.sh /usr/lib/ark/modules/rrm_adv.sh 2>/dev/null || true
 	[ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind restart >/dev/null 2>&1 || true
@@ -312,6 +419,30 @@ endef
 define Package/luci-app-ark-router-ap/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
+	_ark_pi_rp="$${ARK_ROOT:-}"
+	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+		[ -f "$${_ark_pi_rp}/tmp/ark-cfg-preserve/$$cfg" ] && cp -af "$${_ark_pi_rp}/tmp/ark-cfg-preserve/$$cfg" "$${_ark_pi_rp}/etc/config/$$cfg" 2>/dev/null || true
+		rm -f "$${_ark_pi_rp}/etc/config/$$cfg.apk-new" "$${_ark_pi_rp}/etc/config/$$cfg-opkg" 2>/dev/null || true
+	done
+	rm -rf "$${_ark_pi_rp}/tmp/ark-cfg-preserve" 2>/dev/null || true
+	for apknew in \
+		"$${_ark_pi_rp}/etc/init.d/"ark-*.apk-new \
+		"$${_ark_pi_rp}/etc/init.d/"equipe-*.apk-new \
+		"$${_ark_pi_rp}/etc/init.d/"starlink-*.apk-new \
+		"$${_ark_pi_rp}/etc/hotplug.d/iface/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/hotplug.d/iface/30-wireguard-wan.apk-new" \
+		"$${_ark_pi_rp}/etc/hotplug.d/net/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/hotplug.d/firewall/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/nftables.d/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/uci-defaults/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/ppp/ip-up.d/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/odhcp6c.user.d/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/sysctl.d/"*ark*.apk-new \
+		"$${_ark_pi_rp}/etc/nginx/conf.d/"*ark*.apk-new; do
+		[ -f "$$apknew" ] || continue
+		target="$${apknew%.apk-new}"
+		mv -f "$$apknew" "$$target" 2>/dev/null || true
+	done
 	chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-doctor /usr/sbin/equipe-traffic-history /usr/sbin/ark-* /usr/sbin/starlink-* /usr/lib/ark/ark-control /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /etc/odhcp6c.user.d/* /lib/netifd/proto/*.sh /etc/init.d/equipe-traffic-history /etc/init.d/ark-* /etc/init.d/starlink-* /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro /usr/libexec/ark-theme-led /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 	chmod 0600 /etc/config/starlink_telemetry 2>/dev/null || true
 	rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
@@ -319,12 +450,37 @@ define Package/luci-app-ark-router-ap/postinst
 	[ -x /etc/init.d/ark-safe-shutdown ] && /etc/init.d/ark-safe-shutdown enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-port-ledd ] && /etc/init.d/ark-port-ledd enable 2>/dev/null || true
-	[ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-netwatch ] && /etc/init.d/ark-netwatch enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind enable 2>/dev/null || true
 	for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
 		[ -f "/etc/uci-defaults/$$_ucid" ] && /bin/sh "/etc/uci-defaults/$$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$$_ucid" 2>/dev/null || true
 	done
+	_ark_pi_ap=0
+	if [ -z "$$_ark_pi_rp" ] && [ -f /usr/lib/ark/common.sh ] && (. /usr/lib/ark/common.sh >/dev/null 2>&1 && { ark_is_satellite_or_ap || ark_is_hub_mode; }); then
+		_ark_pi_ap=1
+	else
+		_pi_nm="$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get equipe_dashboard.main.network_mode 2>/dev/null || uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get equipe_dashboard.general.network_mode 2>/dev/null || true)"
+		_pi_rl="$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get equipe_dashboard.general.role 2>/dev/null || uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get equipe_dashboard.mesh.role 2>/dev/null || true)"
+		case "$${_pi_nm}:$${_pi_rl}" in
+			ap:*|hub:*|satellite:*|secondary:*|*:ap|*:hub|*:satellite|*:secondary) _ark_pi_ap=1 ;;
+			router:*|*:master|*:primary|*:gateway) _ark_pi_ap=0 ;;
+			*)
+				_pi_ign="$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get dhcp.lan.ignore 2>/dev/null || echo 0)"
+				_pi_gw="$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get network.lan.gateway 2>/dev/null || true)"
+				_pi_lp="$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get network.lan.proto 2>/dev/null || true)"
+				[ "$$_pi_ign" = "1" ] && { [ -n "$$_pi_gw" ] || [ "$$_pi_lp" = "dhcp" ]; } && _ark_pi_ap=1
+				;;
+		esac
+	fi
+	if [ -x "$${_ark_pi_rp}/etc/init.d/equipe-traffic-history" ]; then
+		if [ "$$_ark_pi_ap" = "1" ]; then
+			"$${_ark_pi_rp}/etc/init.d/equipe-traffic-history" stop >/dev/null 2>&1 || true
+			"$${_ark_pi_rp}/etc/init.d/equipe-traffic-history" disable >/dev/null 2>&1 || true
+		else
+			"$${_ark_pi_rp}/etc/init.d/equipe-traffic-history" enable >/dev/null 2>&1 || true
+			"$${_ark_pi_rp}/etc/init.d/equipe-traffic-history" restart >/dev/null 2>&1 || true
+		fi
+	fi
 	chmod 0755 /usr/lib/ark/roaming.sh /usr/lib/ark/ark-roam-rebind.uc /usr/sbin/ark-roam-rebind /etc/init.d/ark-roam-rebind /usr/lib/ark/ark-rrmd.uc /usr/lib/ark/ark-rrmd-11k.uc /etc/init.d/ark-rrmd /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 	chmod 0644 /usr/lib/ark/modules/rrm.sh /usr/lib/ark/modules/rrm_adv.sh 2>/dev/null || true
 	[ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind restart >/dev/null 2>&1 || true

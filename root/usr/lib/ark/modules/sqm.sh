@@ -1096,7 +1096,11 @@ get_system_hardware_sqm_audit() {
 	shape_dev="$(sqm_device_for_network "$primary_wan" 2>/dev/null || uci -q get "network.${primary_wan}.device" 2>/dev/null || printf '%s' "$primary_wan")"
 	cpu_cake_ceiling_kbps="$(ark_sqm_cpu_cake_ceiling_kbps)"
 	case "$cpu_cake_ceiling_kbps" in ''|*[!0-9]*) cpu_cake_ceiling_kbps=550000 ;; esac
-	hybrid_raw="$(uci -q get equipe_perf.settings.hybrid_flow_offload 2>/dev/null || echo 0)"
+	hybrid_raw="$(uci -q get equipe_perf.settings.hybrid_flow_offload 2>/dev/null || true)"
+	if [ -z "$hybrid_raw" ]; then
+		ark_kernel_caps_load 2>/dev/null || true
+		[ "${ARK_KCAP_SFO_POST_IFB:-0}" = "1" ] && hybrid_raw="auto" || hybrid_raw="0"
+	fi
 	case "$hybrid_raw" in
 		1|auto) hybrid_flow_offload="auto" ;;
 		2|force) hybrid_flow_offload="force" ;;
@@ -2101,6 +2105,19 @@ ark_wan_plan_sync_from_sqm() {
 	fi
 }
 
+_ark_sync_guest_qos_enabled() {
+	local g_dl g_ul
+	g_dl="$(uci -q get qos_equipe.guest.download_kbps 2>/dev/null || echo 0)"
+	g_ul="$(uci -q get qos_equipe.guest.upload_kbps 2>/dev/null || echo 0)"
+	case "$g_dl" in ''|*[!0-9]*) g_dl=0 ;; esac
+	case "$g_ul" in ''|*[!0-9]*) g_ul=0 ;; esac
+	if [ "$g_dl" -gt 0 ] || [ "$g_ul" -gt 0 ]; then
+		uci -q set qos_equipe.guest.enabled='1'
+	else
+		uci -q set qos_equipe.guest.enabled='0'
+	fi
+}
+
 apply_guest_tc_limit() {
 	[ -z "${ARK_ROOT:-}" ] || [ "${ARK_SQM_TEST_TC:-0}" = "1" ] || return 0
 	local dev upload download tc_err
@@ -2108,14 +2125,20 @@ apply_guest_tc_limit() {
 	[ -n "$dev" ] || { echo 'Interface da rede visitante nao encontrada para aplicar limite.' >&2; return 1; }
 	tc qdisc del dev "$dev" root 2>/dev/null || true
 	tc qdisc del dev "$dev" ingress 2>/dev/null || true
-	[ "$(_ark_sqm_uci get qos_equipe.guest.enabled || printf 0)" = 1 ] || return 0
+	if [ "$(_ark_sqm_uci get qos_equipe.guest.enabled || printf 0)" != 1 ]; then
+		command -v ethtool >/dev/null 2>&1 && ethtool -K "$dev" gro on 2>/dev/null || true
+		return 0
+	fi
 	upload="$(_ark_sqm_uci get qos_equipe.guest.upload_kbps || printf 0)"
 	download="$(_ark_sqm_uci get qos_equipe.guest.download_kbps || printf 0)"
 	valid_sqm_rate "$upload" || upload=0
 	valid_sqm_rate "$download" || download=0
-	# L2-P0-202: Desativa GRO na bridge visitante quando limite ativo e usa burst >= 128kb (> 64 KiB) evitando drop de SKBs GRO
+	# L2-P0-202 + P1-6: Desativa GRO na bridge visitante apenas quando limite > 0; restaura gro on em 0/0
 	if [ "$upload" -gt 0 ] || [ "$download" -gt 0 ]; then
 		command -v ethtool >/dev/null 2>&1 && ethtool -K "$dev" gro off 2>/dev/null || true
+	else
+		command -v ethtool >/dev/null 2>&1 && ethtool -K "$dev" gro on 2>/dev/null || true
+		return 0
 	fi
 	if [ "$download" -gt 0 ]; then
 		if ! tc_err="$(tc qdisc replace dev "$dev" root cake bandwidth "${download}kbit" besteffort dual-dsthost nonat 2>&1)"; then
@@ -2314,9 +2337,17 @@ ark_sqm_purge_dev_runtime() {
 }
 
 ark_sync_lan_selective_offload() {
-	local br_dev br_name seen=" " sys_net="${ARK_ROOT:-}/sys/class/net" guest_en=0 guest_dev="br-guest"
+	local br_dev br_name seen=" " sys_net="${ARK_ROOT:-}/sys/class/net" guest_en=0 guest_dev="br-guest" _g_dl _g_ul
 	[ -z "${ARK_ROOT:-}" ] || [ "${ARK_SQM_TEST_TC:-0}" = "1" ] || return 0
-	[ "$(_ark_sqm_uci get qos_equipe.guest.enabled 2>/dev/null || echo 0)" = "1" ] && guest_en=1
+	if [ "$(_ark_sqm_uci get qos_equipe.guest.enabled 2>/dev/null || echo 0)" = "1" ]; then
+		_g_dl="$(_ark_sqm_uci get qos_equipe.guest.download_kbps 2>/dev/null || echo 0)"
+		_g_ul="$(_ark_sqm_uci get qos_equipe.guest.upload_kbps 2>/dev/null || echo 0)"
+		case "$_g_dl" in ''|*[!0-9]*) _g_dl=0 ;; esac
+		case "$_g_ul" in ''|*[!0-9]*) _g_ul=0 ;; esac
+		if [ "$_g_dl" -gt 0 ] || [ "$_g_ul" -gt 0 ]; then
+			guest_en=1
+		fi
+	fi
 	if [ "$guest_en" = "1" ] && command -v guest_l3_device >/dev/null 2>&1; then
 		guest_dev="$(guest_l3_device 2>/dev/null || echo br-guest)"
 		[ -n "$guest_dev" ] || guest_dev="br-guest"
@@ -2750,6 +2781,17 @@ ark_sqm_sync_memory_limits() {
 	done
 	[ "$changed" = 0 ] || uci commit sqm || return 1
 	return 0
+}
+
+_ark_sqm_sync_memlimit_after_promote() {
+	local _ml_prev _ml_next
+	_ml_prev="$(uci -q show sqm 2>/dev/null | grep -E '\.(e|i)qdisc_opts=' || true)"
+	ark_sqm_sync_memory_limits >/dev/null 2>&1 || true
+	_ml_next="$(uci -q show sqm 2>/dev/null | grep -E '\.(e|i)qdisc_opts=' || true)"
+	if [ "$_ml_prev" != "$_ml_next" ] && uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
+		"${ARK_ROOT:-}/etc/init.d/sqm" restart >/dev/null 2>&1 || true
+		ark_promote_cake_mq
+	fi
 }
 
 get_sqm_resource_plan() {
@@ -3386,14 +3428,15 @@ handle_sqm() {
 				if uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
 					ark_sqm_restart_checked >/dev/null 2>&1 || true
 				fi
-			elif [ -n "$ark_kernel_accel_override" ]; then
-				ark_sqm_sync_memory_limits >/dev/null 2>&1 || true
 			fi
 			if ! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
 				. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
 			fi
 			command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
 			ark_promote_cake_mq
+			if [ -n "$ark_kernel_accel_override" ] || [ -n "$upload_only_override" ]; then
+				_ark_sqm_sync_memlimit_after_promote
+			fi
 			echo ok
 			return 0
 		fi
@@ -3684,10 +3727,10 @@ handle_sqm() {
 					fi
 					;;
 				guest_upload)
-					ensure_qos_equipe; uci -q set qos_equipe.guest=guest_limit; uci -q set qos_equipe.guest.enabled=1; [ -n "$value" ] || value=0; uci -q set "qos_equipe.guest.upload_kbps=$value"
+					ensure_qos_equipe; uci -q set qos_equipe.guest=guest_limit; [ -n "$value" ] || value=0; uci -q set "qos_equipe.guest.upload_kbps=$value"; _ark_sync_guest_qos_enabled
 					;;
 				guest_download)
-					ensure_qos_equipe; uci -q set qos_equipe.guest=guest_limit; uci -q set qos_equipe.guest.enabled=1; [ -n "$value" ] || value=0; uci -q set "qos_equipe.guest.download_kbps=$value"
+					ensure_qos_equipe; uci -q set qos_equipe.guest=guest_limit; [ -n "$value" ] || value=0; uci -q set "qos_equipe.guest.download_kbps=$value"; _ark_sync_guest_qos_enabled
 					;;
 			esac
 		done
@@ -3767,6 +3810,7 @@ handle_sqm() {
 			command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
 		fi
 		ark_promote_cake_mq
+		_ark_sqm_sync_memlimit_after_promote
 		apply_guest_tc_limit >/dev/null 2>&1 || true
 		echo ok
 		;;
@@ -3810,14 +3854,14 @@ handle_sqm() {
 				guest_upload)
 					ensure_qos_equipe
 					uci -q set qos_equipe.guest=guest_limit
-					uci -q set qos_equipe.guest.enabled=1
 					uci -q set "qos_equipe.guest.upload_kbps=$value"
+					_ark_sync_guest_qos_enabled
 					;;
 				guest_download)
 					ensure_qos_equipe
 					uci -q set qos_equipe.guest=guest_limit
-					uci -q set qos_equipe.guest.enabled=1
 					uci -q set "qos_equipe.guest.download_kbps=$value"
+					_ark_sync_guest_qos_enabled
 					;;
 			esac
 		done
@@ -3849,6 +3893,7 @@ handle_sqm() {
 		ark_sqm_restart_checked || return 1
 		sync_sqm_flow_offload || return 1
 		ark_promote_cake_mq
+		_ark_sqm_sync_memlimit_after_promote
 		apply_guest_tc_limit >/dev/null 2>&1 || true
 		echo ok
 		;;

@@ -8,9 +8,20 @@ START=01
 STOP=02
 # Legacy rc.common init script: nunca definir USE_PROCD=0 pois /etc/rc.common testa [ -n "$USE_PROCD" ]
 
-EPOCH_FILE="/etc/ark-clock.epoch"
+EPOCH_FILE="${ARK_ROOT:-}/etc/ark-clock.epoch"
 
 save_clock() {
+	local _ov_df overlay_total_kb
+	_ov_df="$(df -Pk /overlay 2>/dev/null || df -k /overlay 2>/dev/null || true)"
+	overlay_total_kb="$(printf '%s\n' "$_ov_df" | awk 'NR==2 {print $2; exit}')"
+	case "$overlay_total_kb" in
+		''|*[!0-9]*) ;;
+		*)
+			if [ "$overlay_total_kb" -gt 0 ] && [ "$overlay_total_kb" -le 4096 ]; then
+				return 0
+			fi
+			;;
+	esac
 	cur_epoch="$(date +%s 2>/dev/null || echo 0)"
 	cur_year="$(date +%Y 2>/dev/null || echo 0)"
 	case "$cur_epoch" in ''|*[!0-9]*) cur_epoch=0 ;; esac

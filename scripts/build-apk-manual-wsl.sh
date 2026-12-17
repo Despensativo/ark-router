@@ -79,12 +79,26 @@ mkdir -p "$pkg_root/lib/apk/packages"
 cat > "$post_install" <<'EOF'
 #!/bin/sh
 [ "${IPKG_NO_SCRIPT:-0}" = "1" ] && exit 0
+_ark_pi_rp="${ARK_ROOT:-}"
 for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
-	[ -f "/tmp/ark-cfg-preserve/$cfg" ] && cp -af "/tmp/ark-cfg-preserve/$cfg" "/etc/config/$cfg" 2>/dev/null || true
-	rm -f "/etc/config/$cfg.apk-new" 2>/dev/null || true
+	[ -f "${_ark_pi_rp}/tmp/ark-cfg-preserve/$cfg" ] && cp -af "${_ark_pi_rp}/tmp/ark-cfg-preserve/$cfg" "${_ark_pi_rp}/etc/config/$cfg" 2>/dev/null || true
+	rm -f "${_ark_pi_rp}/etc/config/$cfg.apk-new" "${_ark_pi_rp}/etc/config/$cfg-opkg" 2>/dev/null || true
 done
-rm -rf /tmp/ark-cfg-preserve 2>/dev/null || true
-for apknew in /etc/init.d/ark-*.apk-new /etc/init.d/equipe-*.apk-new /etc/hotplug.d/iface/*ark*.apk-new /etc/hotplug.d/net/*ark*.apk-new /etc/hotplug.d/firewall/*ark*.apk-new /etc/nftables.d/*ark*.apk-new /etc/uci-defaults/*ark*.apk-new; do
+rm -rf "${_ark_pi_rp}/tmp/ark-cfg-preserve" 2>/dev/null || true
+for apknew in \
+	"${_ark_pi_rp}/etc/init.d/"ark-*.apk-new \
+	"${_ark_pi_rp}/etc/init.d/"equipe-*.apk-new \
+	"${_ark_pi_rp}/etc/init.d/"starlink-*.apk-new \
+	"${_ark_pi_rp}/etc/hotplug.d/iface/"*ark*.apk-new \
+	"${_ark_pi_rp}/etc/hotplug.d/iface/30-wireguard-wan.apk-new" \
+	"${_ark_pi_rp}/etc/hotplug.d/net/"*ark*.apk-new \
+	"${_ark_pi_rp}/etc/hotplug.d/firewall/"*ark*.apk-new \
+	"${_ark_pi_rp}/etc/nftables.d/"*ark*.apk-new \
+	"${_ark_pi_rp}/etc/uci-defaults/"*ark*.apk-new \
+	"${_ark_pi_rp}/etc/ppp/ip-up.d/"*ark*.apk-new \
+	"${_ark_pi_rp}/etc/odhcp6c.user.d/"*ark*.apk-new \
+	"${_ark_pi_rp}/etc/sysctl.d/"*ark*.apk-new \
+	"${_ark_pi_rp}/etc/nginx/conf.d/"*ark*.apk-new; do
 	[ -f "$apknew" ] || continue
 	target="${apknew%.apk-new}"
 	mv -f "$apknew" "$target" 2>/dev/null || true
@@ -123,8 +137,32 @@ if [ -f /etc/config/attendedsysupgrade ]; then
 fi
 rm -f /tmp/luci-indexcache /tmp/ark-*.cache /tmp/ark-*-cache.json /tmp/ark-*-cache.ts 2>/dev/null || true
 rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
-[ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history enable >/dev/null 2>&1 || true
-[ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history restart >/dev/null 2>&1 || true
+_ark_pi_ap=0
+if [ -z "$_ark_pi_rp" ] && [ -f /usr/lib/ark/common.sh ] && (. /usr/lib/ark/common.sh >/dev/null 2>&1 && { ark_is_satellite_or_ap || ark_is_hub_mode; }); then
+	_ark_pi_ap=1
+else
+	_pi_nm="$(uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get equipe_dashboard.main.network_mode 2>/dev/null || uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get equipe_dashboard.general.network_mode 2>/dev/null || true)"
+	_pi_rl="$(uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get equipe_dashboard.general.role 2>/dev/null || uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get equipe_dashboard.mesh.role 2>/dev/null || true)"
+	case "${_pi_nm}:${_pi_rl}" in
+		ap:*|hub:*|satellite:*|secondary:*|*:ap|*:hub|*:satellite|*:secondary) _ark_pi_ap=1 ;;
+		router:*|*:master|*:primary|*:gateway) _ark_pi_ap=0 ;;
+		*)
+			_pi_ign="$(uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get dhcp.lan.ignore 2>/dev/null || echo 0)"
+			_pi_gw="$(uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get network.lan.gateway 2>/dev/null || true)"
+			_pi_lp="$(uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get network.lan.proto 2>/dev/null || true)"
+			[ "$_pi_ign" = "1" ] && { [ -n "$_pi_gw" ] || [ "$_pi_lp" = "dhcp" ]; } && _ark_pi_ap=1
+			;;
+	esac
+fi
+if [ -x "${_ark_pi_rp}/etc/init.d/equipe-traffic-history" ]; then
+	if [ "$_ark_pi_ap" = "1" ]; then
+		"${_ark_pi_rp}/etc/init.d/equipe-traffic-history" stop >/dev/null 2>&1 || true
+		"${_ark_pi_rp}/etc/init.d/equipe-traffic-history" disable >/dev/null 2>&1 || true
+	else
+		"${_ark_pi_rp}/etc/init.d/equipe-traffic-history" enable >/dev/null 2>&1 || true
+		"${_ark_pi_rp}/etc/init.d/equipe-traffic-history" restart >/dev/null 2>&1 || true
+	fi
+fi
 [ -x /etc/init.d/ark-netwatch ] && /etc/init.d/ark-netwatch enable >/dev/null 2>&1 || true
 chmod 0755 /usr/lib/ark/roaming.sh /usr/lib/ark/ark-roam-rebind.uc /usr/sbin/ark-roam-rebind /etc/init.d/ark-roam-rebind /usr/lib/ark/ark-rrmd.uc /usr/lib/ark/ark-rrmd-11k.uc /etc/init.d/ark-rrmd /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 chmod 0644 /usr/lib/ark/modules/rrm.sh /usr/lib/ark/modules/rrm_adv.sh 2>/dev/null || true
@@ -243,7 +281,6 @@ EOF
 /etc/config/equipe_dashboard
 /etc/config/equipe_devices
 /etc/config/qos_equipe
-/etc/config/equipe_perf
 /etc/config/starlink_telemetry
 EOF
 	( cd "$pkg_root" && find . -type f,l -printf "/%P\n" | sort ) > "$pkg_root/lib/apk/packages/${pkg_name}.list"

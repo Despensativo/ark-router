@@ -306,15 +306,23 @@ system_network_mode_set() {
 		fi
 
 		# SYS-05: salvar snapshot pre-bridge (apenas na primeira transicao a partir de router)
-		local cur_net_mode
+		local cur_net_mode _init_root="${ARK_ROOT:-}"
 		cur_net_mode="$(uci -q get equipe_dashboard.main.network_mode 2>/dev/null || echo 'router')"
 		if [ "$cur_net_mode" != "ap" ] && [ "$cur_net_mode" != "hub" ]; then
-			local _pre_lan_ip _pre_lan_mask _pre_val
+			local _pre_lan_ip _pre_lan_mask _pre_val _pre_ip6a _pre_ntp
 			uci -q set equipe_dashboard.pre_bridge=pre_bridge
 			_pre_lan_ip="$(uci -q get network.lan.ipaddr 2>/dev/null || true)"
 			_pre_lan_mask="$(uci -q get network.lan.netmask 2>/dev/null || true)"
 			[ -n "$_pre_lan_ip" ] && uci -q set "equipe_dashboard.pre_bridge.saved_lan_ip=$_pre_lan_ip"
 			[ -n "$_pre_lan_mask" ] && uci -q set "equipe_dashboard.pre_bridge.saved_lan_mask=$_pre_lan_mask"
+			_pre_ip6a="$(uci -q get network.lan.ip6assign 2>/dev/null || true)"
+			uci -q set "equipe_dashboard.pre_bridge.saved_lan_ip6assign=${_pre_ip6a:-__unset__}"
+			if uci -q get firewall.ark_ntp_intercept >/dev/null 2>&1; then
+				_pre_ntp="$(uci -q get firewall.ark_ntp_intercept.enabled 2>/dev/null || true)"
+				uci -q set "equipe_dashboard.pre_bridge.saved_ap_ntp_intercept=${_pre_ntp:-__unset__}"
+			else
+				uci -q set "equipe_dashboard.pre_bridge.saved_ap_ntp_intercept=__absent__"
+			fi
 			for item in ra dhcpv6 ndp dhcpv4; do
 				_pre_val="$(uci -q get "dhcp.lan.$item" 2>/dev/null || true)"
 				uci -q set "equipe_dashboard.pre_bridge.saved_dhcp_${item}=${_pre_val:-__unset__}"
@@ -327,14 +335,22 @@ system_network_mode_set() {
 				_pre_val="$(uci -q get "network.${w_extra}.auto" 2>/dev/null || true)"
 				uci -q set "equipe_dashboard.pre_bridge.saved_${w_extra}_auto=${_pre_val:-__unset__}"
 			done
-			if [ -z "${ARK_ROOT:-}" ]; then
-				for svc in sqm miniupnpd nlbwmon mwan3 odhcpd; do
-					if [ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" enabled >/dev/null 2>&1; then
-						uci -q set "equipe_dashboard.pre_bridge.saved_svc_${svc}=1"
-					else
-						uci -q set "equipe_dashboard.pre_bridge.saved_svc_${svc}=0"
-					fi
-				done
+			for svc in sqm miniupnpd nlbwmon mwan3 odhcpd; do
+				if [ -x "${_init_root}/etc/init.d/$svc" ] && "${_init_root}/etc/init.d/$svc" enabled >/dev/null 2>&1; then
+					uci -q set "equipe_dashboard.pre_bridge.saved_svc_${svc}=1"
+				else
+					uci -q set "equipe_dashboard.pre_bridge.saved_svc_${svc}=0"
+				fi
+			done
+			if [ -x "${_init_root}/etc/init.d/https-dns-proxy" ] && "${_init_root}/etc/init.d/https-dns-proxy" enabled >/dev/null 2>&1; then
+				uci -q set equipe_dashboard.pre_bridge.saved_svc_https_dns_proxy='1'
+			else
+				uci -q set equipe_dashboard.pre_bridge.saved_svc_https_dns_proxy='0'
+			fi
+			if [ -x "${_init_root}/etc/init.d/equipe-traffic-history" ] && "${_init_root}/etc/init.d/equipe-traffic-history" enabled >/dev/null 2>&1; then
+				uci -q set equipe_dashboard.pre_bridge.saved_svc_equipe_traffic_history='1'
+			elif [ -z "${ARK_ROOT:-}" ]; then
+				uci -q set equipe_dashboard.pre_bridge.saved_svc_equipe_traffic_history='0'
 			fi
 		fi
 
@@ -438,7 +454,9 @@ system_network_mode_set() {
 			fi
 		fi
 
-		# 5. Desativa a WAN padrao, wan6 e WANs extras no netifd (SYS-05)
+		# 5. Desativa a WAN padrao, wan6, ip6assign ULA local, ark_ntp_intercept e WANs extras no netifd (SYS-05)
+		uci -q delete network.lan.ip6assign 2>/dev/null || true
+		[ -z "$(uci -q get firewall.ark_ntp_intercept 2>/dev/null || true)" ] || uci -q set firewall.ark_ntp_intercept.enabled='0'
 		uci -q set network.wan.auto='0'
 		[ -z "$(uci -q get network.wan6 2>/dev/null || true)" ] || uci -q set network.wan6.auto='0'
 		for w_extra in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\(wan[2-9][0-9]*\)=interface$/\1/p'); do
@@ -448,17 +466,17 @@ system_network_mode_set() {
 		[ -z "$(uci -q get network.wan_mgmt)" ] || uci -q set network.wan_mgmt.auto='0'
 
 		# 6. Desativa servicos L3 irrelevantes em modo AP e HUB (SYS-05)
-		/etc/init.d/mwan3 stop >/dev/null 2>&1 || true
-		/etc/init.d/mwan3 disable >/dev/null 2>&1 || true
-		pkill -f ark-autowan-daemon 2>/dev/null || true
+		[ -x "${_init_root}/etc/init.d/mwan3" ] && { "${_init_root}/etc/init.d/mwan3" stop >/dev/null 2>&1 || true; "${_init_root}/etc/init.d/mwan3" disable >/dev/null 2>&1 || true; }
+		[ -z "${ARK_ROOT:-}" ] && pkill -f ark-autowan-daemon 2>/dev/null || true
 		uci -q set network.autowan.enabled='0'
-		if [ -z "${ARK_ROOT:-}" ]; then
-			for svc in sqm miniupnpd nlbwmon odhcpd; do
-				[ -x "/etc/init.d/$svc" ] && { "/etc/init.d/$svc" stop >/dev/null 2>&1 || true; "/etc/init.d/$svc" disable >/dev/null 2>&1 || true; }
-			done
-			/etc/init.d/equipe-traffic-history stop >/dev/null 2>&1 || true
-			pkill -f "/usr/sbin/equipe-traffic-history" 2>/dev/null || true
+		for svc in sqm miniupnpd nlbwmon odhcpd; do
+			[ -x "${_init_root}/etc/init.d/$svc" ] && { "${_init_root}/etc/init.d/$svc" stop >/dev/null 2>&1 || true; "${_init_root}/etc/init.d/$svc" disable >/dev/null 2>&1 || true; }
+		done
+		if [ -x "${_init_root}/etc/init.d/equipe-traffic-history" ]; then
+			"${_init_root}/etc/init.d/equipe-traffic-history" stop >/dev/null 2>&1 || true
+			"${_init_root}/etc/init.d/equipe-traffic-history" disable >/dev/null 2>&1 || true
 		fi
+		[ -z "${ARK_ROOT:-}" ] && pkill -f "/usr/sbin/equipe-traffic-history" 2>/dev/null || true
 
 		# 6.1 Otimizacoes exclusivas do Modo HUB (Switch Gigabit L2 Puro & Wi-Fi sob demanda)
 		if [ "$target_mode" = "hub" ]; then
@@ -512,9 +530,18 @@ system_network_mode_set() {
 		uci commit equipe_dashboard
 		rm -f "${ARK_ROOT:-}/tmp/ark-hw-cache.json" "${ARK_ROOT:-}/tmp/ark-hw-cache.ts" "${ARK_ROOT:-}/tmp/ark-features.cache" "${ARK_ROOT:-}/tmp/ark-ap-uplink" 2>/dev/null || true
 
-		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
-		/etc/init.d/network reload >/dev/null 2>&1 || true
-		/etc/init.d/firewall reload >/dev/null 2>&1 || true
+		# P1-3a: parar/desabilitar https-dns-proxy ANTES do dnsmasq (evita on_stop ressuscitar dnsmasq em :53) e NUNCA reiniciar dnsmasq em AP/HUB
+		if [ -x "${_init_root}/etc/init.d/https-dns-proxy" ]; then
+			"${_init_root}/etc/init.d/https-dns-proxy" stop >/dev/null 2>&1 || true
+			"${_init_root}/etc/init.d/https-dns-proxy" disable >/dev/null 2>&1 || true
+		fi
+		[ -z "${ARK_ROOT:-}" ] && killall -9 https-dns-proxy >/dev/null 2>&1 || true
+		if [ -x "${_init_root}/etc/init.d/dnsmasq" ]; then
+			"${_init_root}/etc/init.d/dnsmasq" stop >/dev/null 2>&1 || true
+			"${_init_root}/etc/init.d/dnsmasq" disable >/dev/null 2>&1 || true
+		fi
+		[ -x "${_init_root}/etc/init.d/network" ] && "${_init_root}/etc/init.d/network" reload >/dev/null 2>&1 || true
+		[ -x "${_init_root}/etc/init.d/firewall" ] && "${_init_root}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
 		[ -z "${ARK_ROOT:-}" ] && (sleep 1; /usr/sbin/equipe-dashboard-control system-hardware-auto-tune >/dev/null 2>&1; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
 
 		if [ "$target_mode" = "hub" ]; then
@@ -674,12 +701,29 @@ system_network_mode_set() {
 			[ -n "$(uci -q get dhcp.lan.ndp 2>/dev/null || true)" ] || uci -q set dhcp.lan.ndp='disabled'
 		fi
 
-		# Captura servicos salvos antes de deletar snapshot pre_bridge
-		local _sv_sqm _sv_upnp _sv_nlbw _sv_mwan
+		# Captura servicos e estado LAN/NTP salvos antes de deletar snapshot pre_bridge
+		local _sv_sqm _sv_upnp _sv_nlbw _sv_mwan _sv_ip6a _sv_ntp _sv_doh _sv_hist _sv_odhcpd _init_r="${ARK_ROOT:-}"
 		_sv_sqm="$(uci -q get equipe_dashboard.pre_bridge.saved_svc_sqm 2>/dev/null || echo '')"
 		_sv_upnp="$(uci -q get equipe_dashboard.pre_bridge.saved_svc_miniupnpd 2>/dev/null || echo '')"
 		_sv_nlbw="$(uci -q get equipe_dashboard.pre_bridge.saved_svc_nlbwmon 2>/dev/null || echo '')"
 		_sv_mwan="$(uci -q get equipe_dashboard.pre_bridge.saved_svc_mwan3 2>/dev/null || echo '')"
+		_sv_odhcpd="$(uci -q get equipe_dashboard.pre_bridge.saved_svc_odhcpd 2>/dev/null || echo '')"
+		_sv_doh="$(uci -q get equipe_dashboard.pre_bridge.saved_svc_https_dns_proxy 2>/dev/null || echo '')"
+		_sv_hist="$(uci -q get equipe_dashboard.pre_bridge.saved_svc_equipe_traffic_history 2>/dev/null || echo '')"
+		_sv_ip6a="$(uci -q get equipe_dashboard.pre_bridge.saved_lan_ip6assign 2>/dev/null || true)"
+		if [ "$_sv_ip6a" = "__unset__" ]; then
+			uci -q delete network.lan.ip6assign 2>/dev/null || true
+		elif [ -n "$_sv_ip6a" ]; then
+			uci -q set "network.lan.ip6assign=$_sv_ip6a"
+		fi
+		_sv_ntp="$(uci -q get equipe_dashboard.pre_bridge.saved_ap_ntp_intercept 2>/dev/null || true)"
+		if [ "$_sv_ntp" = "__absent__" ]; then
+			uci -q delete firewall.ark_ntp_intercept 2>/dev/null || true
+		elif [ "$_sv_ntp" = "__unset__" ]; then
+			[ -z "$(uci -q get firewall.ark_ntp_intercept 2>/dev/null || true)" ] || uci -q delete firewall.ark_ntp_intercept.enabled 2>/dev/null || true
+		elif [ -n "$_sv_ntp" ]; then
+			[ -z "$(uci -q get firewall.ark_ntp_intercept 2>/dev/null || true)" ] || uci -q set "firewall.ark_ntp_intercept.enabled=$_sv_ntp"
+		fi
 
 		# 6. Salva modo (SYS-02 & SYS-04)
 		uci -q set equipe_dashboard.main.network_mode='router'
@@ -694,12 +738,24 @@ system_network_mode_set() {
 		uci commit equipe_dashboard
 		rm -f "${ARK_ROOT:-}/tmp/ark-hw-cache.json" "${ARK_ROOT:-}/tmp/ark-hw-cache.ts" "${ARK_ROOT:-}/tmp/ark-features.cache" "${ARK_ROOT:-}/tmp/ark-ap-uplink" 2>/dev/null || true
 
+		if [ -x "${_init_r}/etc/init.d/dnsmasq" ]; then
+			"${_init_r}/etc/init.d/dnsmasq" enable >/dev/null 2>&1 || true
+			"${_init_r}/etc/init.d/dnsmasq" restart >/dev/null 2>&1 || true
+		fi
+		if [ "$_sv_doh" = "1" ] && [ -x "${_init_r}/etc/init.d/https-dns-proxy" ]; then
+			"${_init_r}/etc/init.d/https-dns-proxy" enable >/dev/null 2>&1 || true
+			"${_init_r}/etc/init.d/https-dns-proxy" restart >/dev/null 2>&1 || true
+		fi
+		if [ "$_sv_hist" != "0" ] && [ -x "${_init_r}/etc/init.d/equipe-traffic-history" ] && \
+		   [ "$(uci -q get equipe_dashboard.history.user_disabled 2>/dev/null || echo 0)" != "1" ]; then
+			"${_init_r}/etc/init.d/equipe-traffic-history" enable >/dev/null 2>&1 || true
+			"${_init_r}/etc/init.d/equipe-traffic-history" start >/dev/null 2>&1 || true
+		fi
 		if [ -z "${ARK_ROOT:-}" ]; then
-			/etc/init.d/dnsmasq enable >/dev/null 2>&1 || true
-			/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
-			/etc/init.d/odhcpd enable >/dev/null 2>&1 || true
-			/etc/init.d/odhcpd restart >/dev/null 2>&1 || true
-			/etc/init.d/equipe-traffic-history start >/dev/null 2>&1 || true
+			if [ "$_sv_odhcpd" != "0" ] && [ -x /etc/init.d/odhcpd ]; then
+				/etc/init.d/odhcpd enable >/dev/null 2>&1 || true
+				/etc/init.d/odhcpd restart >/dev/null 2>&1 || true
+			fi
 			[ -x /etc/init.d/ark-roam-rebind ] && { /etc/init.d/ark-roam-rebind stop >/dev/null 2>&1 || true; /etc/init.d/ark-roam-rebind disable >/dev/null 2>&1 || true; }
 			if [ "$_sv_sqm" = "1" ] && [ -x /etc/init.d/sqm ] && [ "$(uci -q get equipe_dashboard.sqm.user_disabled 2>/dev/null || echo 0)" != "1" ]; then
 				/etc/init.d/sqm enable >/dev/null 2>&1 || true
@@ -1109,10 +1165,22 @@ _ark_nat64_sync_offload() {
 		sv_fo="$(uci -q get equipe_dashboard.ipv6.saved_nat64_offload 2>/dev/null || true)"
 		sv_hw="$(uci -q get equipe_dashboard.ipv6.saved_nat64_offload_hw 2>/dev/null || true)"
 		if [ -n "$sv_fo" ]; then
+			local _n64_mw_init="${ARK_ROOT:-}/etc/init.d/mwan3" _n64_mw_cnt=0 _n64_w
 			uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && can_restore=0
 			command -v ark_has_active_device_limits >/dev/null 2>&1 && ark_has_active_device_limits && can_restore=0
 			command -v ark_has_tunnel_wan >/dev/null 2>&1 && ark_has_tunnel_wan && can_restore=0
-			[ "$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" = "1" ] && can_restore=0
+			case "$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" in 1|2) can_restore=0 ;; esac
+			[ "$(uci -q get einat.global.enabled 2>/dev/null || echo 0)" = "1" ] && can_restore=0
+			command -v ark_einat_active >/dev/null 2>&1 && ark_einat_active && can_restore=0
+			[ "$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)" = "1" ] && can_restore=0
+			if [ "$can_restore" = "1" ] && [ -f "${ARK_ROOT:-}/etc/config/mwan3" ] && \
+			   [ "$(uci -q get equipe_dashboard.mwan3.user_disabled 2>/dev/null || echo 0)" != "1" ] && \
+			   { [ -n "${ARK_ROOT:-}" ] || { [ -x "$_n64_mw_init" ] && "$_n64_mw_init" enabled >/dev/null 2>&1; }; }; then
+				for _n64_w in $(_ark_mwan3_active_wans 2>/dev/null); do
+					[ "$(uci -q get "mwan3.$_n64_w.enabled" 2>/dev/null || echo 0)" = "1" ] && _n64_mw_cnt=$((_n64_mw_cnt + 1))
+				done
+				[ "$_n64_mw_cnt" -ge 2 ] && can_restore=0
+			fi
 			if [ "$can_restore" = "1" ]; then
 				uci -q set "firewall.@defaults[0].flow_offloading=$sv_fo"
 				uci -q set "firewall.@defaults[0].flow_offloading_hw=${sv_hw:-0}"
@@ -1645,8 +1713,15 @@ ark_has_multi_wan() {
 }
 
 sync_nptv6_firewall() {
-	local zone="$(firewall_wan_zone_section)"
+	local zone cur_masq6
+	zone="$(firewall_wan_zone_section)"
 	if [ -n "$zone" ]; then
+		if [ -z "$(uci -q get equipe_dashboard.ipv6.saved_nptv6_masq6 2>/dev/null || true)" ]; then
+			cur_masq6="$(uci -q get "firewall.$zone.masq6" 2>/dev/null || true)"
+			uci -q set equipe_dashboard.ipv6=ipv6
+			uci -q set "equipe_dashboard.ipv6.saved_nptv6_masq6=${cur_masq6:-__unset__}"
+			uci commit equipe_dashboard 2>/dev/null || true
+		fi
 		if ark_has_multi_wan; then
 			uci -q set "firewall.$zone.masq6=1"
 		else
@@ -1657,10 +1732,26 @@ sync_nptv6_firewall() {
 }
 
 clean_nptv6_firewall() {
-	local zone="$(firewall_wan_zone_section)"
+	local zone saved_masq6 cur_mode
+	zone="$(firewall_wan_zone_section)"
 	if [ -n "$zone" ]; then
-		uci -q delete "firewall.$zone.masq6"
-		uci commit firewall
+		saved_masq6="$(uci -q get equipe_dashboard.ipv6.saved_nptv6_masq6 2>/dev/null || true)"
+		if [ -n "$saved_masq6" ]; then
+			if [ "$saved_masq6" = "__unset__" ]; then
+				uci -q delete "firewall.$zone.masq6" 2>/dev/null || true
+			else
+				uci -q set "firewall.$zone.masq6=$saved_masq6"
+			fi
+			uci commit firewall
+			uci -q delete equipe_dashboard.ipv6.saved_nptv6_masq6 2>/dev/null || true
+			uci commit equipe_dashboard 2>/dev/null || true
+		else
+			cur_mode="$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)"
+			if [ "$cur_mode" = "nptv6" ]; then
+				uci -q delete "firewall.$zone.masq6" 2>/dev/null || true
+				uci commit firewall
+			fi
+		fi
 	fi
 }
 
