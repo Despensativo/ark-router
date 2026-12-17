@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.44
+
+- **Atualização Incremental v2.2.44 (16/12/2026)**:
+  - **Blindagem Anti-Brick & Dupla Confirmação 3s na Central do Kernel ARK (`kernel_ota.sh`, `kernel_ota.js`, `system.js`)**:
+    - Travas fail-closed extras: bloqueio de salto de versão major (`23.05`/`24.10 opkg` → `25.12 apk`), rejeição explícita de firmware OEM/QSDK, exigência de selo `VALIDATED_HW` e nome `*sysupgrade*` (bloqueia `factory`/`initramfs`/`uboot`/`bl2`/`fip`), falha fechada se `kmods-list.txt` não carregar, checagem de tamanho real da imagem vs. partição MTD `firmware` e ocultação inteligente do botão *Restaurar OpenWrt Stock* quando o roteador já roda Stock.
+    - UI: correção do selo inicial (`hardwareInfo` + sincronização dinâmica via `ex-kernel-ota-top-pill`), dupla confirmação obrigatória (checkbox + trava de contagem regressiva de `3s`) tanto para atualizar/instalar ARK Kernel quanto para restaurar Stock, modal dedicado de progresso ao vivo (SHA-256 + `sysupgrade -T`) e atalho 1-clique **`Gerenciar / Atualizar Kernel`** no modal `Hardware & Silício`.
+
 ## 2.2.43
 
 - **Atualização Incremental v2.2.43 (16/12/2026)**:

@@ -175,6 +175,53 @@ _kota_list_world_pkgs() {
 	fi
 }
 
+_kota_valid_sysupgrade_name() {
+	local name="$1"
+	[ -n "$name" ] || return 1
+	case "$name" in
+		*..*|*/*|*" "*|*"	"*) return 1 ;;
+	esac
+	case "$name" in
+		*factory*|*initramfs*|*preloader*|*bl2*|*fip*|*uboot*|*u-boot*|*gpt*) return 1 ;;
+	esac
+	case "$name" in
+		*sysupgrade*.bin|*sysupgrade*.img|*sysupgrade*.img.gz|*sysupgrade*.tar|*sysupgrade*.itb) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+_kota_detect_qsdk_or_oem() {
+	local root_p="${ARK_ROOT:-}"
+	if [ -e "${root_p}/sbin/qcawificfg80211" ] || [ -e "${root_p}/usr/sbin/qca-hostapd" ]; then
+		return 0
+	fi
+	if [ -r "${root_p}/etc/openwrt_release" ] && grep -qi 'qsdk' "${root_p}/etc/openwrt_release" 2>/dev/null; then
+		return 0
+	fi
+	return 1
+}
+
+_kota_mtd_firmware_bytes() {
+	local mtd_f="${ARK_TEST_PROC_MTD:-${ARK_ROOT:-}/proc/mtd}" hex_sz
+	[ -r "$mtd_f" ] || { printf '0'; return 0; }
+	hex_sz="$(awk '
+		$0 ~ /"firmware"[ \t]*$/ {
+			gsub(/^0x/, "", $2)
+			print $2
+			exit
+		}
+	' "$mtd_f" 2>/dev/null || true)"
+	case "$hex_sz" in
+		''|*[!0-9a-fA-F]*) printf '0' ;;
+		*) printf '%d' "0x${hex_sz}" 2>/dev/null || printf '0' ;;
+	esac
+}
+
+_kota_branch_prefix() {
+	# Extracts major.minor OpenWrt branch (e.g. 25.12.6-ark2 -> 25.12)
+	printf '%s' "$1" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\)\..*/\1/p' | head -n 1
+}
+
 _kota_storage_mb() {
 	local root_p="${ARK_ROOT:-}"
 	if [ -n "${ARK_TEST_TMP_AVAIL_MB:-}" ]; then
@@ -203,6 +250,7 @@ ark_kernel_ota_check_json() {
 	local rel_tag="" cat_target="" cat_kver="" cat_vermagic="" cat_status=""
 	local bin_name="" bin_sha="" stock_url="" rel_url="" kmods_url="" kmod_feed_cnt=0
 	local kmods_inst_cnt=0 kmods_miss_cnt=0 manifest_cnt=0 extra_cnt=0
+	local kmods_audit_ok="false" cat_branch="" local_branch=""
 	local need_tmp_mb=45 space_ok="false" can_ark="false" can_stock="false" is_16mb="false"
 	local kmods_miss_json="[]" extra_pkgs_json="[]"
 	local kmods_f inst_km_f miss_km_f man_f world_f extra_f pkg km
@@ -229,7 +277,11 @@ ark_kernel_ota_check_json() {
 	fi
 	[ "$KOTA_TMP_MB" -ge "$need_tmp_mb" ] && space_ok="true"
 
-	if ! _kota_fetch_file "${feed_base}/catalog.txt" "$cat_f" 15; then
+	if _kota_detect_qsdk_or_oem; then
+		state="unsupported_firmware"
+		anti_brick="true"
+		error_msg="BLOQUEIO ANTI-BRICK: firmware OEM/QSDK detectado. Flash via Kernel OTA e permitido apenas em OpenWrt oficial compativel."
+	elif ! _kota_fetch_file "${feed_base}/catalog.txt" "$cat_f" 15; then
 		state="offline"
 		error_msg="Nao foi possivel consultar o catalogo HTTPS do ARK Kernel (${feed_base}/catalog.txt). Verifique internet, NTP e ca-bundle."
 	else
@@ -261,11 +313,25 @@ ark_kernel_ota_check_json() {
 			kmods_url="$(printf '%s' "$match_line" | awk -F'|' '{print $12}')"
 			kmod_feed_cnt="$(printf '%s' "$match_line" | awk -F'|' '{print $13}')"
 			case "$kmod_feed_cnt" in ''|*[!0-9]*) kmod_feed_cnt=0 ;; esac
+			cat_branch="$(_kota_branch_prefix "$rel_tag")"
+			local_branch="$(_kota_branch_prefix "$KOTA_OWRT_VER")"
 
 			if [ -n "$KOTA_TARGET" ] && [ "$KOTA_TARGET" != "$cat_target" ]; then
 				state="layout_mismatch"
 				anti_brick="true"
 				error_msg="BLOQUEIO ANTI-BRICK: target local '${KOTA_TARGET}' diverge do catalogo '${cat_target}'."
+			elif [ "$cat_status" != "VALIDATED_HW" ]; then
+				state="unvalidated_build"
+				anti_brick="true"
+				error_msg="BLOQUEIO ANTI-BRICK: imagem do catalogo ainda nao possui selo VALIDATED_HW (status='${cat_status}')."
+			elif ! _kota_valid_sysupgrade_name "$bin_name"; then
+				state="invalid_catalog"
+				anti_brick="true"
+				error_msg="BLOQUEIO ANTI-BRICK: nome do binario '${bin_name}' nao e uma imagem sysupgrade segura."
+			elif [ -n "$cat_branch" ] && { [ -z "$local_branch" ] || [ "$local_branch" != "$cat_branch" ] || [ "$KOTA_PKG_MGR" != "apk" ]; }; then
+				state="version_mismatch"
+				anti_brick="true"
+				error_msg="BLOQUEIO ANTI-BRICK: roteador em OpenWrt '${KOTA_OWRT_VER:-desconhecido}' (${KOTA_PKG_MGR}). Atualize primeiro para OpenWrt ${cat_branch}.x Stock (apk) antes de instalar o ARK Kernel ${cat_branch}.x."
 			else
 				if [ "$KOTA_IS_ARK" != "1" ]; then
 					state="ark_available"
@@ -277,10 +343,11 @@ ark_kernel_ota_check_json() {
 					state="update_available"
 				fi
 
-				# Audit installed kmods against published kmods-list.txt
+				# Audit installed kmods against published kmods-list.txt (fail-closed)
 				_kota_list_installed_kmods "$inst_km_f"
 				kmods_inst_cnt="$(wc -l < "$inst_km_f" | tr -d ' ')"
-				if [ -n "$kmods_url" ] && _kota_fetch_file "$kmods_url" "$kmods_f" 15; then
+				if [ -n "$kmods_url" ] && _kota_fetch_file "$kmods_url" "$kmods_f" 15 && [ -s "$kmods_f" ]; then
+					kmods_audit_ok="true"
 					if [ "$kmods_inst_cnt" -gt 0 ]; then
 						while IFS= read -r km; do
 							[ -n "$km" ] || continue
@@ -304,8 +371,14 @@ ark_kernel_ota_check_json() {
 					extra_cnt="$(wc -l < "$extra_f" | tr -d ' ')"
 				fi
 
-				[ "$space_ok" = "true" ] && [ "$anti_brick" = "false" ] && can_ark="true"
-				[ "$space_ok" = "true" ] && [ -n "$stock_url" ] && can_stock="true"
+				[ "$space_ok" = "true" ] && [ "$anti_brick" = "false" ] && [ "$kmods_audit_ok" = "true" ] && can_ark="true"
+				if [ "$KOTA_IS_ARK" = "1" ] && [ "$space_ok" = "true" ] && [ "$anti_brick" = "false" ] && [ -n "$stock_url" ]; then
+					case "$stock_url" in
+						https://downloads.openwrt.org/*)
+							_kota_valid_sysupgrade_name "${stock_url##*/}" && can_stock="true"
+							;;
+					esac
+				fi
 			fi
 		fi
 	fi
@@ -314,7 +387,7 @@ ark_kernel_ota_check_json() {
 	extra_pkgs_json="$(_kota_json_array_from_file "$extra_f" 25)"
 	rm -rf "$work_d" 2>/dev/null || true
 
-	printf '{"ok":%s,"state":"%s","matched":%s,"anti_brick_blocked":%s,"error":"%s","board":"%s","model":"%s","target":"%s","openwrt_version":"%s","kernel":"%s","pkg_mgr":"%s","is_ark_kernel":%s,"ark_rev":"%s","current_rel_tag":"%s","current_vermagic":"%s","legacy_feed_detected":%s,"is_16mb_flash":%s,"tmp_avail_mb":%s,"need_tmp_mb":%s,"overlay_avail_mb":%s,"overlay_total_mb":%s,"space_ok":%s,"can_install_ark":%s,"can_restore_stock":%s,"catalog":{"rel_tag":"%s","target":"%s","kver":"%s","vermagic":"%s","status":"%s","bin_name":"%s","bin_sha256":"%s","stock_url":"%s","release_url":"%s","kmods_url":"%s","kmod_feed_count":%s,"manifest_pkg_count":%s},"audit":{"kmods_installed":%s,"kmods_missing_count":%s,"kmods_missing":%s,"extra_pkgs_count":%s,"extra_pkgs":%s},"feed_base":"%s"}\n' \
+	printf '{"ok":%s,"state":"%s","matched":%s,"anti_brick_blocked":%s,"error":"%s","board":"%s","model":"%s","target":"%s","openwrt_version":"%s","kernel":"%s","pkg_mgr":"%s","is_ark_kernel":%s,"ark_rev":"%s","current_rel_tag":"%s","current_vermagic":"%s","legacy_feed_detected":%s,"is_16mb_flash":%s,"tmp_avail_mb":%s,"need_tmp_mb":%s,"overlay_avail_mb":%s,"overlay_total_mb":%s,"space_ok":%s,"can_install_ark":%s,"can_restore_stock":%s,"catalog":{"rel_tag":"%s","target":"%s","kver":"%s","vermagic":"%s","status":"%s","bin_name":"%s","bin_sha256":"%s","stock_url":"%s","release_url":"%s","kmods_url":"%s","kmod_feed_count":%s,"manifest_pkg_count":%s},"audit":{"kmods_audit_ok":%s,"kmods_installed":%s,"kmods_missing_count":%s,"kmods_missing":%s,"extra_pkgs_count":%s,"extra_pkgs":%s},"feed_base":"%s"}\n' \
 		"$([ -z "$error_msg" ] || [ "$anti_brick" = "true" ] && printf 'true' || printf 'false')" \
 		"$(json_escape "$state")" "$matched" "$anti_brick" "$(json_escape "$error_msg")" \
 		"$(json_escape "$KOTA_BOARD")" "$(json_escape "$KOTA_MODEL")" "$(json_escape "$KOTA_TARGET")" \
@@ -328,7 +401,7 @@ ark_kernel_ota_check_json() {
 		"$(json_escape "$cat_vermagic")" "$(json_escape "$cat_status")" "$(json_escape "$bin_name")" \
 		"$(json_escape "$bin_sha")" "$(json_escape "$stock_url")" "$(json_escape "$rel_url")" \
 		"$(json_escape "$kmods_url")" "$kmod_feed_cnt" "$manifest_cnt" \
-		"$kmods_inst_cnt" "$kmods_miss_cnt" "$kmods_miss_json" "$extra_cnt" "$extra_pkgs_json" \
+		"$kmods_audit_ok" "$kmods_inst_cnt" "$kmods_miss_cnt" "$kmods_miss_json" "$extra_cnt" "$extra_pkgs_json" \
 		"$(json_escape "$feed_base")"
 }
 
@@ -389,12 +462,19 @@ _kota_worker_run() {
 	}
 
 	_kota_log "Iniciando operacao Kernel OTA (canal=${track}, release=v${rel_tag})..."
+	rm -f "$img_f" "$sums_f" 2>/dev/null || true
+	_kota_storage_mb
+	local min_tmp_now=45
+	[ "$KOTA_OVL_TOTAL_MB" -gt 0 ] && [ "$KOTA_OVL_TOTAL_MB" -lt 12 ] && min_tmp_now=25
+	[ "$KOTA_TMP_MB" -ge "$min_tmp_now" ] || _kota_fail "Espaco insuficiente em /tmp (${KOTA_TMP_MB} MB livres; minimo ${min_tmp_now} MB)."
+
 	if command -v sysupgrade >/dev/null 2>&1 && [ "${ARK_KERNEL_OTA_DRY_FLASH:-0}" != "1" ]; then
 		_kota_log "Gerando backup de seguranca em ${bak_f}..."
 		sysupgrade -b "$bak_f" >> "$log_f" 2>&1 || _kota_log "Aviso: backup auxiliar em /tmp falhou; sysupgrade preservara configuracoes."
 	fi
 
 	if [ "$track" = "ark" ]; then
+		_kota_valid_sysupgrade_name "$bin_name" || _kota_fail "Anti-brick: nome de binario '${bin_name}' rejeitado (exige imagem sysupgrade)."
 		case "$bin_sha" in
 			[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]*)
 				[ "${#bin_sha}" -eq 64 ] || _kota_fail "Hash SHA-256 invalido no catalogo oficial."
@@ -412,6 +492,7 @@ _kota_worker_run() {
 		esac
 		stock_dir="${stock_url%/*}"
 		stock_bn="${stock_url##*/}"
+		_kota_valid_sysupgrade_name "$stock_bn" || _kota_fail "Anti-brick: imagem Stock '${stock_bn}' rejeitada (exige sysupgrade)."
 		_kota_log "Baixando sha256sums oficial de ${stock_dir}/sha256sums..."
 		_kota_fetch_file "${stock_dir}/sha256sums" "$sums_f" 25 || _kota_fail "Falha ao baixar sha256sums oficial do OpenWrt."
 		exp_sha="$(awk -v f="$stock_bn" '$2 == f || $2 == ("*" f) {print $1; exit}' "$sums_f" 2>/dev/null | tr 'A-F' 'a-f' || true)"
@@ -424,7 +505,17 @@ _kota_worker_run() {
 	fi
 
 	printf 'verifying\n' > "$status_f"
-	_kota_log "Verificando integridade SHA-256 da imagem baixada..."
+	local img_bytes=0 mtd_fw_bytes=0 min_img_bytes="${ARK_KERNEL_OTA_MIN_BYTES:-4194304}" max_img_bytes="${ARK_KERNEL_OTA_MAX_BYTES:-67108864}"
+	img_bytes="$(wc -c < "$img_f" 2>/dev/null | tr -d ' ' || echo 0)"
+	case "$img_bytes" in ''|*[!0-9]*) img_bytes=0 ;; esac
+	if [ "$img_bytes" -lt "$min_img_bytes" ] || [ "$img_bytes" -gt "$max_img_bytes" ]; then
+		_kota_fail "Anti-brick: tamanho de imagem anomalo (${img_bytes} bytes; esperado ${min_img_bytes}..${max_img_bytes})."
+	fi
+	mtd_fw_bytes="$(_kota_mtd_firmware_bytes)"
+	if [ "$mtd_fw_bytes" -gt 0 ] && [ "$img_bytes" -gt "$mtd_fw_bytes" ]; then
+		_kota_fail "Anti-brick: imagem (${img_bytes} B) excede a particao firmware MTD (${mtd_fw_bytes} B). Flash abortado."
+	fi
+	_kota_log "Tamanho validado (${img_bytes} bytes). Verificando integridade SHA-256 da imagem baixada..."
 	if command -v sha256sum >/dev/null 2>&1; then
 		local_sha="$(sha256sum "$img_f" 2>/dev/null | awk '{print $1}' | tr 'A-F' 'a-f')"
 	elif command -v shasum >/dev/null 2>&1; then
@@ -496,7 +587,7 @@ handle_kernel_ota() {
 			;;
 		kernel-ota-start)
 			local track="${2:-}" confirm="${3:-}" old_pid chk_f
-			local state anti_brick space_ok can_ark can_stock miss_cnt rel_tag bin_name bin_sha stock_url
+			local state anti_brick space_ok can_ark can_stock kmods_audit_ok miss_cnt rel_tag bin_name bin_sha stock_url
 			case "$track" in
 				ark|stock) ;;
 				*) echo "Canal invalido. Use: ark ou stock." >&2; return 1 ;;
@@ -516,6 +607,7 @@ handle_kernel_ota() {
 			space_ok="$(grep -o '"space_ok":true' "$chk_f" >/dev/null 2>&1 && echo 1 || echo 0)"
 			can_ark="$(grep -o '"can_install_ark":true' "$chk_f" >/dev/null 2>&1 && echo 1 || echo 0)"
 			can_stock="$(grep -o '"can_restore_stock":true' "$chk_f" >/dev/null 2>&1 && echo 1 || echo 0)"
+			kmods_audit_ok="$(grep -o '"kmods_audit_ok":true' "$chk_f" >/dev/null 2>&1 && echo 1 || echo 0)"
 			miss_cnt="$(sed -n 's/.*"kmods_missing_count":\([0-9]*\).*/\1/p' "$chk_f" | head -n 1)"
 			case "$miss_cnt" in ''|*[!0-9]*) miss_cnt=0 ;; esac
 			rel_tag="$(_kota_json_str rel_tag "$chk_f")"
@@ -524,8 +616,8 @@ handle_kernel_ota() {
 			stock_url="$(_kota_json_str stock_url "$chk_f")"
 			rm -f "$chk_f" 2>/dev/null || true
 
-			if [ "$anti_brick" = "1" ] || [ "$state" = "layout_mismatch" ]; then
-				echo "Bloqueio anti-brick ativo: hardware ou layout de particao incompativel." >&2
+			if [ "$anti_brick" = "1" ] || [ "$state" = "layout_mismatch" ] || [ "$state" = "version_mismatch" ] || [ "$state" = "unvalidated_build" ] || [ "$state" = "unsupported_firmware" ] || [ "$state" = "invalid_catalog" ]; then
+				echo "Bloqueio anti-brick ativo: hardware, versao OpenWrt ou layout de particao incompativel." >&2
 				return 1
 			fi
 			if [ "$space_ok" != "1" ]; then
@@ -533,6 +625,10 @@ handle_kernel_ota() {
 				return 1
 			fi
 			if [ "$track" = "ark" ]; then
+				if [ "$kmods_audit_ok" != "1" ]; then
+					echo "Auditoria de kmods incompleta (kmods-list.txt inacessivel). Flash bloqueado por seguranca." >&2
+					return 1
+				fi
 				if [ "$can_ark" != "1" ] || [ -z "$rel_tag" ] || [ -z "$bin_name" ] || [ -z "$bin_sha" ]; then
 					echo "Nenhuma imagem ARK Kernel validada disponivel para este modelo." >&2
 					return 1
@@ -543,7 +639,7 @@ handle_kernel_ota() {
 				fi
 			else
 				if [ "$can_stock" != "1" ] || [ -z "$stock_url" ]; then
-					echo "URL oficial de restauracao OpenWrt Stock indisponivel para este modelo." >&2
+					echo "Restauracao OpenWrt Stock indisponivel (o roteador ja esta em Stock ou sem imagem validada)." >&2
 					return 1
 				fi
 			fi

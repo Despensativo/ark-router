@@ -27,7 +27,7 @@ if (typeof dom !== 'undefined' && dom) {
 	}
 }
 
-const ARK_BUILD_VERSION = '2.2.43';
+const ARK_BUILD_VERSION = '2.2.44';
 if (typeof window !== 'undefined') {
 	window.ARK_BUILD_VERSION = ARK_BUILD_VERSION;
 	window.ARK_VERSION = ARK_BUILD_VERSION;
@@ -165,7 +165,7 @@ function loadDashboardLanguage(lang) {
 		}
 		const s = document.createElement('script');
 		s.type = 'text/javascript';
-		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' ? (window.ARK_BUILD_VERSION || '2.2.43') : '2.2.31'));
+		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' ? (window.ARK_BUILD_VERSION || '2.2.44') : '2.2.31'));
 		s.src = L.resource('view/equipe-dashboard/i18n.' + targetLang + '.js') + '?v=' + ver;
 		s.onload = function() {
 			delete _arkI18nInflight[targetLang];
@@ -24835,9 +24835,17 @@ const systemMethods = {
 				sectionBlock(_t('Portas Físicas Ethernet'), '🌐', portRows),
 				sectionBlock(_t('Recursos de Rede Sem Fio (Wi-Fi)'), '📶', wifiRows)
 			]),
-			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-top:14px;' }, [
-				autoTuneModalBtn,
-				E('button', { class: 'btn cbi-button cbi-button-neutral', 'click': ui.hideModal }, [_t('Fechar')])
+			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:14px;' }, [
+				E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;' }, [
+					autoTuneModalBtn,
+					E('button', {
+						type: 'button',
+						class: 'btn cbi-button cbi-button-apply',
+						style: 'display:inline-flex;align-items:center;gap:6px;font-weight:750;min-height:40px;',
+						click: L.bind(function() { this.openKernelOtaModal(); }, this)
+					}, [_t('Gerenciar / Atualizar Kernel')])
+				]),
+				E('button', { class: 'btn cbi-button cbi-button-neutral', style: 'min-height:40px;', 'click': ui.hideModal }, [_t('Fechar')])
 			])
 		]);
 	},
@@ -25634,7 +25642,7 @@ const systemMethods = {
 
 const kernelOtaMethods = {
 	kernelOtaPanel: function() {
-		const hw = (this.currentData && this.currentData.hardware) || {};
+		const hw = (this.currentData && this.currentData.hardwareInfo) || (this.capabilities && this.capabilities.hardware) || {};
 		const ak = hw.ark_kernel || {};
 		const isCustom = !!ak.custom;
 		return E('div', {
@@ -25645,7 +25653,7 @@ const kernelOtaMethods = {
 				E('div', { style: 'flex: 1; min-width: 220px;' }, [
 					E('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap;' }, [
 						E('strong', {}, [_t('Central do Kernel ARK & OpenWrt Stock')]),
-						E('span', { class: 'ex-pill ' + (isCustom ? 'online' : 'standby'), style: 'font-size: 0.7rem;' }, [
+						E('span', { id: 'ex-kernel-ota-top-pill', class: 'ex-pill ' + (isCustom ? 'online' : 'standby'), style: 'font-size: 0.7rem;' }, [
 							isCustom ? _t('ARK KERNEL ATIVO') : _t('OPENWRT STOCK')
 						])
 					]),
@@ -25655,6 +25663,7 @@ const kernelOtaMethods = {
 				]),
 				E('button', {
 					type: 'button',
+					id: 'ex-kernel-ota-check-btn',
 					class: 'ex-mini-button',
 					style: 'min-height: 40px; padding: 8px 14px;',
 					click: L.bind(function(ev) { this.checkKernelOta(ev.currentTarget, true); }, this)
@@ -25666,6 +25675,18 @@ const kernelOtaMethods = {
 				])
 			])
 		]);
+	},
+
+	openKernelOtaModal: function() {
+		const panel = this.kernelOtaPanel();
+		ui.showModal(_t('Central do Kernel ARK & OpenWrt Stock'), [
+			panel,
+			E('div', { style: 'display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px;' }, [
+				E('button', { type: 'button', class: 'btn cbi-button cbi-button-neutral', style: 'min-height: 40px;', click: ui.hideModal }, [_t('Fechar')])
+			])
+		]);
+		const btn = document.getElementById('ex-kernel-ota-check-btn');
+		this.checkKernelOta(btn, true);
 	},
 
 	checkKernelOta: function(btn, force) {
@@ -25698,14 +25719,19 @@ const kernelOtaMethods = {
 	renderKernelOtaResult: function(data) {
 		const resNode = document.getElementById('ex-kernel-ota-result');
 		if (!resNode) return;
+		const topPill = document.getElementById('ex-kernel-ota-top-pill');
+		if (topPill && typeof data.is_ark_kernel === 'boolean') {
+			topPill.className = 'ex-pill ' + (data.is_ark_kernel ? 'online' : 'standby');
+			topPill.textContent = data.is_ark_kernel ? _t('ARK KERNEL ATIVO') : _t('OPENWRT STOCK');
+		}
 		const state = String(data.state || 'unsupported');
 		const cat = data.catalog || {};
 		const audit = data.audit || {};
 
-		if (data.anti_brick_blocked || state === 'layout_mismatch') {
+		if (data.anti_brick_blocked || state === 'layout_mismatch' || state === 'version_mismatch' || state === 'unvalidated_build' || state === 'unsupported_firmware' || state === 'invalid_catalog') {
 			resNode.replaceChildren(E('div', { style: 'padding: 12px; border-radius: 8px; border: 1px solid rgba(239,68,68,0.55); background: rgba(239,68,68,0.1);' }, [
 				E('strong', { style: 'display: block; color: #f87171;' }, [_t('Bloqueio Anti-Brick Ativado')]),
-				E('small', { style: 'display: block; margin-top: 4px;' }, [data.error || _t('Layout de partição incompatível (-stock vs -ubootmod). Flash bloqueado por segurança.')])
+				E('small', { style: 'display: block; margin-top: 4px;' }, [data.error || _t('Hardware, versão OpenWrt ou layout de partição incompatível. Flash bloqueado por segurança.')])
 			]));
 			return;
 		}
@@ -25744,15 +25770,18 @@ const kernelOtaMethods = {
 
 		const missKmods = Array.isArray(audit.kmods_missing) ? audit.kmods_missing : [];
 		const extraPkgs = Array.isArray(audit.extra_pkgs) ? audit.extra_pkgs : [];
-		const kmodsOk = Number(audit.kmods_missing_count || 0) === 0;
+		const kmodsAuditOk = (audit.kmods_audit_ok !== false);
+		const kmodsOk = kmodsAuditOk && Number(audit.kmods_missing_count || 0) === 0;
 
 		const auditItems = [
 			E('div', { style: 'margin-top: 6px; font-size: 0.82rem;' }, [
 				E('strong', {}, [_t('Auditoria de kmods:') + ' ']),
-				E('span', { style: 'color: ' + (kmodsOk ? '#34d399' : '#fbbf24') + ';' }, [
-					kmodsOk
-						? _t('100% compatíveis (%s instalados verificados contra %s no feed assinado)').replace('%s', String(audit.kmods_installed || 0)).replace('%s', String(cat.kmod_feed_count || 0))
-						: _t('%s kmod(s) instalados ausentes neste feed: %s').replace('%s', String(audit.kmods_missing_count || 0)).replace('%s', missKmods.join(', '))
+				E('span', { style: 'color: ' + (kmodsOk ? '#34d399' : (kmodsAuditOk ? '#fbbf24' : '#f87171')) + ';' }, [
+					!kmodsAuditOk
+						? _t('Auditoria incompleta (não foi possível baixar kmods-list.txt). Instalação bloqueada por segurança.')
+						: (kmodsOk
+							? _t('100% compatíveis (%s instalados verificados contra %s no feed assinado)').replace('%s', String(audit.kmods_installed || 0)).replace('%s', String(cat.kmod_feed_count || 0))
+							: _t('%s kmod(s) instalados ausentes neste feed: %s').replace('%s', String(audit.kmods_missing_count || 0)).replace('%s', missKmods.join(', ')))
 				])
 			])
 		];
@@ -25825,30 +25854,69 @@ const kernelOtaMethods = {
 		const isStock = (track === 'stock');
 		const missCnt = Number(audit.kmods_missing_count || 0);
 		const needAck = (!isStock && missCnt > 0);
+		let safetyChecked = false;
 		let ackChecked = false;
+		let remainingSec = 3;
+		let countdownTimer = null;
+
+		const clearCountdown = function() {
+			if (countdownTimer) {
+				window.clearInterval(countdownTimer);
+				countdownTimer = null;
+			}
+		};
 
 		const title = isStock
 			? _t('Confirmar Restauração para OpenWrt Stock Oficial')
 			: _t('Confirmar Instalação / Atualização do ARK Kernel');
+		const baseBtnLabel = isStock ? _t('Confirmar e Restaurar Stock') : _t('Confirmar e Instalar Kernel ARK');
 
 		const confirmBtn = E('button', {
 			type: 'button',
 			class: 'ex-mini-button',
-			style: 'min-height: 40px; padding: 8px 16px;',
-			disabled: needAck ? '' : null,
+			style: 'min-height: 40px; padding: 8px 16px; opacity: 0.48; cursor: not-allowed;',
+			disabled: '',
 			click: function() {
+				if (remainingSec > 0 || !safetyChecked || (needAck && !ackChecked)) return;
+				clearCountdown();
 				confirmBtn.disabled = true;
 				const cmdArgs = needAck ? ['kernel-ota-start', 'ark', 'force_missing_kmods'] : ['kernel-ota-start', track];
 				fs.exec('/usr/sbin/equipe-dashboard-control', cmdArgs).then(function(r) {
 					if (r.code) throw new Error(r.stderr ? String(r.stderr).trim() : _t('Não foi possível iniciar a operação de firmware.'));
-					ui.hideModal();
+					ui.showModal(_t('Progresso da Operação de Kernel'), [
+						E('div', { id: 'ex-kernel-ota-progress' }, [
+							E('small', { class: 'ex-muted' }, [_t('Iniciando download seguro e validação anti-brick…')])
+						]),
+						E('div', { id: 'ex-kernel-ota-progress-actions', style: 'display: none; justify-content: flex-end; margin-top: 14px;' }, [
+							E('button', { type: 'button', class: 'btn cbi-button cbi-button-neutral', style: 'min-height: 40px;', click: ui.hideModal }, [_t('Fechar')])
+						])
+					]);
 					self.pollKernelOta(0, track);
 				}).catch(function(err) {
 					confirmBtn.disabled = false;
 					ui.addNotification(null, E('p', {}, [err && err.message ? _t(err.message) : _t('Falha ao iniciar atualização do kernel.')]), 'danger');
 				});
 			}
-		}, [isStock ? _t('Confirmar e Restaurar Stock') : _t('Confirmar e Instalar Kernel ARK')]);
+		}, [baseBtnLabel + ' (' + remainingSec + 's)']);
+
+		const syncConfirmBtn = function() {
+			const unlocked = (remainingSec <= 0) && safetyChecked && (!needAck || ackChecked);
+			confirmBtn.disabled = !unlocked;
+			confirmBtn.style.opacity = unlocked ? '1' : '0.48';
+			confirmBtn.style.cursor = unlocked ? 'pointer' : 'not-allowed';
+			confirmBtn.textContent = remainingSec > 0
+				? (baseBtnLabel + ' (' + remainingSec + 's)')
+				: baseBtnLabel;
+		};
+
+		const safetyInput = E('input', {
+			type: 'checkbox',
+			style: 'flex-shrink: 0; width: 20px; height: 20px; min-width: 20px; min-height: 20px; margin-top: 2px;',
+			change: function(ev) {
+				safetyChecked = !!ev.currentTarget.checked;
+				syncConfirmBtn();
+			}
+		});
 
 		const body = [
 			E('p', { style: 'margin: 0 0 10px;' }, [
@@ -25856,20 +25924,39 @@ const kernelOtaMethods = {
 					? _t('O roteador baixará a imagem oficial do OpenWrt Stock em downloads.openwrt.org, validará o SHA-256 oficial e executará sysupgrade -T antes de gravar.')
 					: _t('O roteador baixará a imagem validada do ARK Kernel, conferirá o SHA-256 oficial do catálogo e executará sysupgrade -T antes de gravar.')
 			]),
-			E('div', { style: 'padding: 10px 12px; border-radius: 8px; background: rgba(127,127,127,0.08); font-size: 0.84rem;' }, [
+			E('div', { style: 'padding: 10px 12px; border-radius: 8px; background: rgba(127,127,127,0.08); font-size: 0.84rem; overflow-wrap: anywhere; word-break: break-word;' }, [
 				E('div', {}, [E('strong', {}, [_t('Placa:') + ' ']), data.board || '—']),
-				E('div', {}, [E('strong', {}, [_t('Destino:') + ' ']), isStock ? (cat.stock_url || 'downloads.openwrt.org') : ('v' + (cat.rel_tag || '') + ' (' + (cat.bin_name || '') + ')')]),
+				E('div', { style: 'overflow-wrap: anywhere; word-break: break-word;' }, [E('strong', {}, [_t('Destino:') + ' ']), isStock ? (cat.stock_url || 'downloads.openwrt.org') : ('v' + (cat.rel_tag || '') + ' (' + (cat.bin_name || '') + ')')]),
 				!isStock ? E('div', { style: 'word-break: break-all;' }, [E('strong', {}, ['SHA-256: ']), cat.bin_sha256 || '—']) : null,
 				E('div', { style: 'margin-top: 4px;' }, [_t('Preservação de configurações: Keep Settings ativo (backup automático em /tmp e sysupgrade -v sem -F).')])
 			].filter(Boolean))
 		];
 
+		if (isStock) {
+			body.push(E('div', { style: 'margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(245,158,11,0.4); background: rgba(245,158,11,0.08); font-size: 0.83rem;' }, [
+				_t('Atenção: restaurar o OpenWrt Stock oficial mantém suas configurações (/etc/config/*), mas a interface volta ao LuCI padrão até você reinstalar o pacote luci-app-ark-router.')
+			]));
+		}
+
+		body.push(E('div', { style: 'margin-top: 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(59,130,246,0.38); background: rgba(59,130,246,0.08);' }, [
+			E('strong', { style: 'display: block; margin-bottom: 6px; font-size: 0.85rem;' }, [_t('Dupla confirmação anti-brick obrigatória (espera de segurança de 3s)')]),
+			E('label', { style: 'display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-size: 0.84rem; min-height: 36px;' }, [
+				safetyInput,
+				E('span', {}, [
+					isStock
+						? _t('Confirmo a placa acima, não desligarei a energia durante a gravação e desejo restaurar o OpenWrt Stock oficial.')
+						: _t('Confirmo a placa acima, não desligarei a energia durante a gravação e desejo instalar ou atualizar o ARK Kernel.')
+				])
+			])
+		]));
+
 		if (needAck) {
 			const ackInput = E('input', {
 				type: 'checkbox',
+				style: 'flex-shrink: 0; width: 20px; height: 20px; min-width: 20px; min-height: 20px; margin-top: 2px;',
 				change: function(ev) {
 					ackChecked = !!ev.currentTarget.checked;
-					confirmBtn.disabled = !ackChecked;
+					syncConfirmBtn();
 				}
 			});
 			body.push(E('div', { style: 'margin-top: 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(245,158,11,0.45); background: rgba(245,158,11,0.08);' }, [
@@ -25877,31 +25964,52 @@ const kernelOtaMethods = {
 				E('small', { style: 'display: block; margin: 4px 0 8px;' }, [
 					(audit.kmods_missing || []).join(', ')
 				]),
-				E('label', { style: 'display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 0.84rem;' }, [
+				E('label', { style: 'display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-size: 0.84rem; min-height: 36px;' }, [
 					ackInput,
 					E('span', {}, [_t('Estou ciente de que esses kmods não constam neste feed e desejo continuar.')])
 				])
 			]));
 		}
 
-		body.push(E('div', { style: 'display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px;' }, [
-			E('button', { type: 'button', class: 'ex-mini-button', style: 'min-height: 40px; background: rgba(127,127,127,0.16);', click: ui.hideModal }, [_t('Cancelar')]),
+		body.push(E('div', { style: 'display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap;' }, [
+			E('button', {
+				type: 'button',
+				class: 'ex-mini-button',
+				style: 'min-height: 40px; background: rgba(127,127,127,0.16);',
+				click: function() {
+					clearCountdown();
+					ui.hideModal();
+				}
+			}, [_t('Cancelar')]),
 			confirmBtn
 		]));
 
 		ui.showModal(title, body);
+		countdownTimer = window.setInterval(function() {
+			if (!document.body || !document.body.contains(confirmBtn)) {
+				clearCountdown();
+				return;
+			}
+			remainingSec -= 1;
+			if (remainingSec <= 0) {
+				remainingSec = 0;
+				clearCountdown();
+			}
+			syncConfirmBtn();
+		}, 1000);
 	},
 
 	pollKernelOta: function(attempt, track) {
 		const self = this;
-		const resNode = document.getElementById('ex-kernel-ota-result');
+		const resNode = document.getElementById('ex-kernel-ota-progress') || document.getElementById('ex-kernel-ota-result');
+		const actionsNode = document.getElementById('ex-kernel-ota-progress-actions');
 		return Promise.all([
 			fs.exec('/usr/sbin/equipe-dashboard-control', ['kernel-ota-status']),
 			fs.exec('/usr/sbin/equipe-dashboard-control', ['kernel-ota-log'])
 		]).then(function(arr) {
 			const st = String((arr[0] && arr[0].stdout) || '').trim();
 			const logTxt = String((arr[1] && arr[1].stdout) || '').trim();
-			const lines = logTxt ? logTxt.split(/\r?\n/).slice(-6) : [];
+			const lines = logTxt ? logTxt.split(/\r?\n/).slice(-8) : [];
 			if (resNode) {
 				resNode.replaceChildren(E('div', { style: 'padding: 12px; border-radius: 8px; border: 1px solid rgba(59,130,246,0.38); background: rgba(59,130,246,0.08);' }, [
 					E('strong', { style: 'display: block;' }, [
@@ -25913,10 +26021,12 @@ const kernelOtaMethods = {
 				].filter(Boolean)));
 			}
 			if (st === 'error') {
+				if (actionsNode) actionsNode.style.display = 'flex';
 				ui.addNotification(null, E('p', {}, [_t('Operação de Kernel abortada com segurança. Nenhuma alteração foi gravada na Flash.')]), 'danger');
 				return;
 			}
 			if (st === 'flashing' || st === 'done_dry') {
+				if (st === 'done_dry' && actionsNode) actionsNode.style.display = 'flex';
 				if (st === 'flashing') {
 					ui.addNotification(null, E('p', {}, [_t('Gravação segura iniciada. O painel reconectará após o reboot.')]));
 					window.setTimeout(function() { window.location.reload(); }, 95000);

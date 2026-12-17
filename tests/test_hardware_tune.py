@@ -2395,9 +2395,9 @@ echo "spread0=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
         km1 = [c for c in doc1 if c["name"] == "Feed kmod (Kernel Customizado)"][0]
         self.assertEqual(km1["status"], "WARN", f"Missing custom kmod feed should WARN: {km1}")
 
-        # Add signed ARK kmod feed & enable flow_offloading_hw=1 -> HW offload MUST FAIL, kmod feed becomes OK
+        # Add signed ARK kmod feed (native GitHub Pages) & enable flow_offloading_hw=1 -> HW offload MUST FAIL, kmod feed becomes OK
         with open(os.path.join(base, "etc", "apk", "repositories.d", "distfeeds.list"), "w", encoding="utf-8") as f:
-            f.write("https://pkgs.ark-router.org/25.12.6/targets/mediatek/filogic/kmods/6.12.112-1-abc/packages.adb\n")
+            f.write("https://despensativo.github.io/ark-router-kernel/25.12.6/targets/mediatek/filogic/kmods/6.12.112-1-abc/packages.adb\n")
         self.sb.uci_set("firewall.@defaults[0].flow_offloading_hw=1")
         r_doc2 = self.sb.run_control("doctor-run")
         self.assertEqual(r_doc2.returncode, 0, r_doc2.stderr)

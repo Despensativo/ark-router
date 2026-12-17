@@ -22056,3 +22056,30 @@ msgstr "Protecao Kernel ARK (Attended Sysupgrade)"
 
 msgid "Attended Sysupgrade (OpenWrt Stock) esta ativo; atualizar por ele reverte para o kernel Stock. Use a Central do Kernel ARK para atualizar ou restaurar com seguranca."
 msgstr "Attended Sysupgrade (OpenWrt Stock) esta ativo; atualizar por ele reverte para o kernel Stock. Use a Central do Kernel ARK para atualizar ou restaurar com seguranca."
+
+msgid "Atenção: restaurar o OpenWrt Stock oficial mantém suas configurações (/etc/config/*), mas a interface volta ao LuCI padrão até você reinstalar o pacote luci-app-ark-router."
+msgstr "Atenção: restaurar o OpenWrt Stock oficial mantém suas configurações (/etc/config/*), mas a interface volta ao LuCI padrão até você reinstalar o pacote luci-app-ark-router."
+
+msgid "Auditoria incompleta (não foi possível baixar kmods-list.txt). Instalação bloqueada por segurança."
+msgstr "Auditoria incompleta (não foi possível baixar kmods-list.txt). Instalação bloqueada por segurança."
+
+msgid "Confirmo a placa acima, não desligarei a energia durante a gravação e desejo instalar ou atualizar o ARK Kernel."
+msgstr "Confirmo a placa acima, não desligarei a energia durante a gravação e desejo instalar ou atualizar o ARK Kernel."
+
+msgid "Confirmo a placa acima, não desligarei a energia durante a gravação e desejo restaurar o OpenWrt Stock oficial."
+msgstr "Confirmo a placa acima, não desligarei a energia durante a gravação e desejo restaurar o OpenWrt Stock oficial."
+
+msgid "Dupla confirmação anti-brick obrigatória (espera de segurança de 3s)"
+msgstr "Dupla confirmação anti-brick obrigatória (espera de segurança de 3s)"
+
+msgid "Gerenciar / Atualizar Kernel"
+msgstr "Gerenciar / Atualizar Kernel"
+
+msgid "Hardware, versão OpenWrt ou layout de partição incompatível. Flash bloqueado por segurança."
+msgstr "Hardware, versão OpenWrt ou layout de partição incompatível. Flash bloqueado por segurança."
+
+msgid "Iniciando download seguro e validação anti-brick…"
+msgstr "Iniciando download seguro e validação anti-brick…"
+
+msgid "Progresso da Operação de Kernel"
+msgstr "Progresso da Operação de Kernel"

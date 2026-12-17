@@ -3191,9 +3191,17 @@ const systemMethods = {
 				sectionBlock(_t('Portas Físicas Ethernet'), '🌐', portRows),
 				sectionBlock(_t('Recursos de Rede Sem Fio (Wi-Fi)'), '📶', wifiRows)
 			]),
-			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-top:14px;' }, [
-				autoTuneModalBtn,
-				E('button', { class: 'btn cbi-button cbi-button-neutral', 'click': ui.hideModal }, [_t('Fechar')])
+			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:14px;' }, [
+				E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;' }, [
+					autoTuneModalBtn,
+					E('button', {
+						type: 'button',
+						class: 'btn cbi-button cbi-button-apply',
+						style: 'display:inline-flex;align-items:center;gap:6px;font-weight:750;min-height:40px;',
+						click: L.bind(function() { this.openKernelOtaModal(); }, this)
+					}, [_t('Gerenciar / Atualizar Kernel')])
+				]),
+				E('button', { class: 'btn cbi-button cbi-button-neutral', style: 'min-height:40px;', 'click': ui.hideModal }, [_t('Fechar')])
 			])
 		]);
 	},

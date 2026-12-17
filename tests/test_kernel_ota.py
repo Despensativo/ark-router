@@ -13,6 +13,8 @@ from pathlib import Path
 REPO_DIR = Path(__file__).resolve().parent.parent
 CONTROL = REPO_DIR / "root" / "usr" / "sbin" / "equipe-dashboard-control"
 ARK_LIB_DIR = REPO_DIR / "root" / "usr" / "lib" / "ark"
+KERNEL_OTA_JS = REPO_DIR / "src" / "modules" / "kernel_ota.js"
+SYSTEM_JS = REPO_DIR / "src" / "modules" / "system.js"
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -28,6 +30,7 @@ class TestKernelOtaDualTrack(unittest.TestCase):
         (self.root / "etc" / "config").mkdir(parents=True)
         (self.root / "etc" / "apk" / "repositories.d").mkdir(parents=True)
         (self.root / "sys" / "kernel").mkdir(parents=True)
+        (self.root / "proc").mkdir(parents=True)
         (self.mock / "pages" / "25.12.6-ark2-w6x-complete").mkdir(parents=True)
         (self.mock / "github").mkdir(parents=True)
         (self.mock / "stock" / "releases" / "25.12.6" / "targets" / "mediatek" / "filogic").mkdir(parents=True)
@@ -90,6 +93,7 @@ class TestKernelOtaDualTrack(unittest.TestCase):
             "ARK_TEST_OVL_TOTAL_MB": "56",
             "ARK_TEST_OVL_AVAIL_MB": "48",
             "ARK_TEST_KVER": "6.12.112",
+            "ARK_KERNEL_OTA_MIN_BYTES": "64",
         })
         if extra_env:
             env.update(extra_env)
@@ -101,7 +105,7 @@ class TestKernelOtaDualTrack(unittest.TestCase):
             timeout=20,
         )
 
-    def test_01_stock_w6x_detects_ark_available_and_audits_kmods_and_extra_pkgs(self):
+    def test_01_stock_w6x_detects_ark_available_hides_stock_restore_and_audits(self):
         bf = self._write_board("acer,predator-w6x-stock")
         (self.root / "tmp" / "mock-installed-kmods.txt").write_text("kmod-sched-cake\nkmod-ifb\n", encoding="utf-8")
         (self.root / "etc" / "apk" / "world").write_text("luci\ncurl\ntailscale\n", encoding="utf-8")
@@ -112,7 +116,9 @@ class TestKernelOtaDualTrack(unittest.TestCase):
         self.assertEqual(data["state"], "ark_available")
         self.assertFalse(data["is_ark_kernel"])
         self.assertTrue(data["can_install_ark"])
-        self.assertTrue(data["can_restore_stock"])
+        # Already on Stock -> no pointless Restore Stock button!
+        self.assertFalse(data["can_restore_stock"])
+        self.assertTrue(data["audit"]["kmods_audit_ok"])
         self.assertEqual(data["audit"]["kmods_missing_count"], 0)
         self.assertEqual(data["audit"]["extra_pkgs"], ["tailscale"])
 
@@ -128,6 +134,7 @@ class TestKernelOtaDualTrack(unittest.TestCase):
         data = json.loads(r.stdout)
         self.assertEqual(data["state"], "up_to_date")
         self.assertTrue(data["is_ark_kernel"])
+        # On ARK Kernel -> Restore Stock MUST be available!
         self.assertTrue(data["can_restore_stock"])
         self.assertFalse(data["legacy_feed_detected"])
 
@@ -156,8 +163,9 @@ class TestKernelOtaDualTrack(unittest.TestCase):
         self.assertNotEqual(r_start.returncode, 0)
         self.assertIn("anti-brick", r_start.stderr.lower())
 
-    def test_04_missing_kmods_blocks_unless_explicitly_confirmed_and_dry_flash_both_tracks(self):
+    def test_04_missing_kmods_blocks_unless_confirmed_and_dry_flash_both_tracks(self):
         bf = self._write_board("acer,predator-w6x-stock")
+        (self.root / "sys" / "kernel" / "ark_caps").write_text("ark_rev=2\ncake_mq_701_03=1\n", encoding="utf-8")
         (self.root / "tmp" / "mock-installed-kmods.txt").write_text("kmod-sched-cake\nkmod-usb-net-qmi-wwan\n", encoding="utf-8")
 
         # Without force_missing_kmods -> blocked!
@@ -182,7 +190,7 @@ class TestKernelOtaDualTrack(unittest.TestCase):
         self.assertEqual((self.root / "tmp" / "ark-kernel-ota.status").read_text().strip(), "done_dry")
         self.assertIn(self.ark_sha, (self.root / "tmp" / "ark-kernel-ota.log").read_text())
 
-        # Dual-Track Stock Restore: validates official downloads.openwrt.org sha256sums + sysupgrade -T!
+        # Dual-Track Stock Restore from ARK Kernel: validates official downloads.openwrt.org sha256sums + sysupgrade -T!
         r_stk = self._run(
             ["kernel-ota-start", "stock"],
             {
@@ -199,7 +207,7 @@ class TestKernelOtaDualTrack(unittest.TestCase):
     def test_05_corrupted_sha256_or_failed_sysupgrade_t_aborts_safely(self):
         bf = self._write_board("acer,predator-w6x-stock")
         # Corrupt downloaded binary -> MUST abort with status=error and delete image
-        (self.mock / "github" / "openwrt-mediatek-filogic-acer_predator-w6x-stock-squashfs-sysupgrade.bin").write_bytes(b"TAMPERED")
+        (self.mock / "github" / "openwrt-mediatek-filogic-acer_predator-w6x-stock-squashfs-sysupgrade.bin").write_bytes(b"TAMPERED-PAYLOAD" * 16)
         r_bad = self._run(
             ["kernel-ota-start", "ark"],
             {
@@ -230,6 +238,106 @@ class TestKernelOtaDualTrack(unittest.TestCase):
         self.assertNotEqual(r_sys.returncode, 0)
         self.assertEqual((self.root / "tmp" / "ark-kernel-ota.status").read_text().strip(), "error")
         self.assertIn("sysupgrade -T", (self.root / "tmp" / "ark-kernel-ota.log").read_text())
+
+    def test_06_anti_brick_blocks_major_version_jump_and_qsdk(self):
+        # OpenWrt 24.10.2 (opkg) trying to jump to 25.12.6 (apk) -> MUST hard-block!
+        bf_old = self._write_board("acer,predator-w6x-stock", version="24.10.2")
+        r = self._run(["kernel-ota-check", "--force"], {"ARK_TEST_BOARD_JSON": str(bf_old), "ARK_TEST_PKG_MGR": "opkg"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        self.assertEqual(data["state"], "version_mismatch")
+        self.assertTrue(data["anti_brick_blocked"])
+        self.assertFalse(data["can_install_ark"])
+        r_start = self._run(["kernel-ota-start", "ark"], {"ARK_TEST_BOARD_JSON": str(bf_old), "ARK_TEST_PKG_MGR": "opkg"})
+        self.assertNotEqual(r_start.returncode, 0)
+
+        # QSDK OEM firmware marker -> MUST hard-block!
+        bf_ok = self._write_board("acer,predator-w6x-stock")
+        (self.root / "sbin").mkdir(parents=True, exist_ok=True)
+        qca = self.root / "sbin" / "qcawificfg80211"
+        qca.write_text("#!/bin/sh\n", encoding="utf-8")
+        r_qsdk = self._run(["kernel-ota-check", "--force"], {"ARK_TEST_BOARD_JSON": str(bf_ok)})
+        self.assertEqual(r_qsdk.returncode, 0, r_qsdk.stderr)
+        dq = json.loads(r_qsdk.stdout)
+        self.assertEqual(dq["state"], "unsupported_firmware")
+        self.assertTrue(dq["anti_brick_blocked"])
+        self.assertFalse(dq["can_install_ark"])
+        qca.unlink()
+
+    def test_07_anti_brick_blocks_unvalidated_status_non_sysupgrade_and_missing_kmod_list(self):
+        bf = self._write_board("acer,predator-w6x-stock")
+
+        # 1) Non-VALIDATED_HW catalog status -> hard-block!
+        (self.mock / "pages" / "catalog.txt").write_text(
+            self.catalog_line.replace("|VALIDATED_HW|", "|EXPERIMENTAL|"), encoding="utf-8"
+        )
+        r_exp = self._run(["kernel-ota-check", "--force"], {"ARK_TEST_BOARD_JSON": str(bf)})
+        d_exp = json.loads(r_exp.stdout)
+        self.assertEqual(d_exp["state"], "unvalidated_build")
+        self.assertTrue(d_exp["anti_brick_blocked"])
+        self.assertFalse(d_exp["can_install_ark"])
+
+        # 2) Factory / bootloader filename in catalog -> hard-block!
+        (self.mock / "pages" / "catalog.txt").write_text(
+            self.catalog_line.replace("squashfs-sysupgrade.bin", "factory-uboot.bin"), encoding="utf-8"
+        )
+        r_fac = self._run(["kernel-ota-check", "--force"], {"ARK_TEST_BOARD_JSON": str(bf)})
+        d_fac = json.loads(r_fac.stdout)
+        self.assertEqual(d_fac["state"], "invalid_catalog")
+        self.assertTrue(d_fac["anti_brick_blocked"])
+        self.assertFalse(d_fac["can_install_ark"])
+
+        # 3) Restore valid catalog, remove kmods-list.txt -> audit fails closed (can_install_ark=False)!
+        (self.mock / "pages" / "catalog.txt").write_text("# header\n" + self.catalog_line, encoding="utf-8")
+        (self.mock / "pages" / "25.12.6-ark2-w6x-complete" / "kmods-list.txt").unlink()
+        r_km = self._run(["kernel-ota-check", "--force"], {"ARK_TEST_BOARD_JSON": str(bf)})
+        d_km = json.loads(r_km.stdout)
+        self.assertFalse(d_km["audit"]["kmods_audit_ok"])
+        self.assertFalse(d_km["can_install_ark"])
+        r_km_start = self._run(["kernel-ota-start", "ark"], {"ARK_TEST_BOARD_JSON": str(bf)})
+        self.assertNotEqual(r_km_start.returncode, 0)
+        self.assertIn("kmods", r_km_start.stderr.lower())
+
+    def test_08_anti_brick_blocks_image_exceeding_mtd_firmware_partition(self):
+        bf = self._write_board("acer,predator-w6x-stock")
+        # Mock tiny MTD firmware partition (0x00000200 = 512 bytes < self.ark_bin 2112 bytes)
+        mtd_f = self.root / "proc" / "mtd"
+        mtd_f.write_text(
+            'dev:    size   erasesize  name\n'
+            'mtd0: 00030000 00010000 "u-boot"\n'
+            'mtd4: 00000200 00010000 "firmware"\n',
+            encoding="utf-8",
+        )
+        r_mtd = self._run(
+            ["kernel-ota-start", "ark"],
+            {
+                "ARK_TEST_BOARD_JSON": str(bf),
+                "ARK_KERNEL_OTA_SYNC_RUN": "1",
+                "ARK_KERNEL_OTA_DRY_FLASH": "1",
+                "ARK_TEST_PROC_MTD": str(mtd_f),
+            },
+        )
+        self.assertNotEqual(r_mtd.returncode, 0)
+        self.assertEqual((self.root / "tmp" / "ark-kernel-ota.status").read_text().strip(), "error")
+        self.assertIn("particao firmware MTD", (self.root / "tmp" / "ark-kernel-ota.log").read_text())
+
+    def test_09_frontend_ui_contracts_badge_double_confirm_3s_and_shortcut(self):
+        js = KERNEL_OTA_JS.read_text(encoding="utf-8")
+        sys_js = SYSTEM_JS.read_text(encoding="utf-8")
+        # Top badge MUST read hardwareInfo (not non-existent currentData.hardware)
+        self.assertIn("this.currentData.hardwareInfo", js)
+        self.assertNotIn("this.currentData.hardware)", js)
+        # Top pill dynamically synced in renderKernelOtaResult
+        self.assertIn("ex-kernel-ota-top-pill", js)
+        # Double confirmation + 3-second cooldown lock for BOTH ARK and Stock
+        self.assertIn("let remainingSec = 3;", js)
+        self.assertIn("safetyChecked", js)
+        self.assertIn("Dupla confirmação anti-brick obrigatória (espera de segurança de 3s)", js)
+        # Dedicated progress modal so download/SHA-256/sysupgrade -T log stays visible
+        self.assertIn("ex-kernel-ota-progress", js)
+        # 1-click shortcut from Hardware & Silício modal
+        self.assertIn("openKernelOtaModal", js)
+        self.assertIn("this.openKernelOtaModal()", sys_js)
 
 
 if __name__ == "__main__":

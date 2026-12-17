@@ -22056,3 +22056,30 @@ msgstr "ARK Kernel Protection (Attended Sysupgrade)"
 
 msgid "Attended Sysupgrade (OpenWrt Stock) esta ativo; atualizar por ele reverte para o kernel Stock. Use a Central do Kernel ARK para atualizar ou restaurar com seguranca."
 msgstr "Attended Sysupgrade (OpenWrt Stock) is enabled; upgrading through it reverts to the Stock kernel. Use the ARK Kernel Center to upgrade or restore safely."
+
+msgid "Atenção: restaurar o OpenWrt Stock oficial mantém suas configurações (/etc/config/*), mas a interface volta ao LuCI padrão até você reinstalar o pacote luci-app-ark-router."
+msgstr "Warning: restoring official OpenWrt Stock keeps your settings (/etc/config/*), but the web UI returns to standard LuCI until you reinstall the luci-app-ark-router package."
+
+msgid "Auditoria incompleta (não foi possível baixar kmods-list.txt). Instalação bloqueada por segurança."
+msgstr "Incomplete audit (could not download kmods-list.txt). Installation blocked for safety."
+
+msgid "Confirmo a placa acima, não desligarei a energia durante a gravação e desejo instalar ou atualizar o ARK Kernel."
+msgstr "I confirm the board above, will not disconnect power during flashing, and want to install or upgrade the ARK Kernel."
+
+msgid "Confirmo a placa acima, não desligarei a energia durante a gravação e desejo restaurar o OpenWrt Stock oficial."
+msgstr "I confirm the board above, will not disconnect power during flashing, and want to restore official OpenWrt Stock."
+
+msgid "Dupla confirmação anti-brick obrigatória (espera de segurança de 3s)"
+msgstr "Mandatory anti-brick double confirmation (3s safety cooldown)"
+
+msgid "Gerenciar / Atualizar Kernel"
+msgstr "Manage / Upgrade Kernel"
+
+msgid "Hardware, versão OpenWrt ou layout de partição incompatível. Flash bloqueado por segurança."
+msgstr "Incompatible hardware, OpenWrt version, or partition layout. Flashing blocked for safety."
+
+msgid "Iniciando download seguro e validação anti-brick…"
+msgstr "Starting secure download and anti-brick validation…"
+
+msgid "Progresso da Operação de Kernel"
+msgstr "Kernel Operation Progress"
