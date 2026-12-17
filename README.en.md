@@ -26,6 +26,8 @@
 Engineered to eliminate queue latency under concurrent link load and turn consumer hardware into low-jitter, high-stability equipment for competitive gaming, low-ping voice communications, and remote work, ARK operates as an official LuCI application (`luci-app-ark-router`). It does not replace your OpenWrt kernel: it layers high-frequency telemetry, low-level Linux kernel networking tuning, in-RAM ad blocking, and a mobile-first responsive web interface for smartphones, tablets, and desktop computers.
 
 > **Active Official Version**: **`v2.2.4`** (see [`VERSION`](VERSION) and [Releases](https://github.com/Despensativo/ark-router/releases)).
+>
+> **New — ARK Router Kernel (Optional for 500 Mbps – 2 Gbps+ Fiber / PPPoE + SQM):** want multi-core `cake_mq` on `ifb*` + Post-`ifb` Software Flow Offloading + `dsa_gro` without forking LuCI/fw4? Check out the companion repository **[`Despensativo/ark-router-kernel`](https://github.com/Despensativo/ark-router-kernel)** (OpenWrt `25.12.6` / Linux `6.12`, with read-only anti-brick preflight check and live `auto` ↔ `off` toggle in the ARK UI).
 
 ---
 

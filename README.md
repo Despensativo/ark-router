@@ -26,6 +26,8 @@ O **ARK Router** é uma suíte de otimização de rede, mitigação de bufferblo
 Projetado para eliminar atrasos de fila sob tráfego concorrente e transformar roteadores domésticos em equipamentos de alta estabilidade para jogos competitivos, streaming e trabalho remoto, o ARK opera como um aplicativo LuCI oficial (`luci-app-ark-router`). Ele não substitui o kernel do OpenWrt: adiciona telemetria em tempo real, calibrações de rede em baixo nível, bloqueio de anúncios em memória RAM e uma interface 100% responsiva para smartphones e computadores.
 
 > **Versão Oficial Ativa**: **`v2.2.4`** (consulte [`VERSION`](VERSION) e [Releases](https://github.com/Despensativo/ark-router/releases)).
+>
+> **Novo — ARK Router Kernel (Opcional para Fibra 500M–2 Gbps+ / PPPoE + SQM):** quer destravar `cake_mq` multi-núcleo em `ifb*` + Software Flow Offloading pós-`ifb` + `dsa_gro` sem forkar LuCI/fw4? Conheça o repositório complementar **[`Despensativo/ark-router-kernel`](https://github.com/Despensativo/ark-router-kernel)** (OpenWrt `25.12.6` / Linux `6.12`, com pré-check anti-brick e integração *fail-closed* `auto` ↔ `off` no painel ARK).
 
 ---
 
