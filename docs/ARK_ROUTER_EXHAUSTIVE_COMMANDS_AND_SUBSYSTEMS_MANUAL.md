@@ -480,7 +480,7 @@ Managed in `/usr/lib/ark/led.sh`, `/root/usr/lib/ark/ark-rainbowd.uc`, and `/usr
 
 ### 10.1 Multi-Topology Hardware LED Detection
 ARK Router dynamically probes `/sys/class/leds` to detect three LED architectures:
-1. `TOPOLOGY_I2C_MATRIX`: I2C LED matrix controllers, specifically the **AW21018** (18-channel constant current LED driver used on the Acer Predator Connect T7).
+1. `TOPOLOGY_I2C_MATRIX`: I2C LED matrix controllers, specifically the **AW21018** (18-channel constant current LED driver).
 2. `TOPOLOGY_DIRECT_PHY`: Ethernet port LEDs tied directly to PHY transceivers or MDIO switch registers.
 3. `TOPOLOGY_GPIO`: Standard Linux GPIO-driven LEDs controlled via standard sysfs triggers.
 
@@ -682,8 +682,8 @@ ARK Router coordinates, manages, and installs 25+ specific system packages acros
 +----------------------------------------------------------------------------------------------------+
 ```
 
-### 14.4 The Acer T7 Kernel Module Stub Hack
-On specific carrier or OEM hardware (such as the Acer Predator Connect T7 running Qualcomm IPQ5332 with kernel 5.4), `sch_cake.ko` is pre-compiled directly into the vendor rootfs, but is absent from the `opkg` database.
+### 14.4 Built-in Kernel Module Stub Handling (Custom Kernels)
+On specific carrier or OEM hardware with custom vendor kernels, `sch_cake.ko` may be pre-compiled directly into the vendor rootfs while absent from the `opkg` database.
 - When a user attempts to install `luci-app-sqm`, `opkg` aborts with an unmet dependency error (`unknown package kmod-sched-cake`).
 - **ARK Router Solution (`ark_ensure_working_distfeeds`)**:
   Detects `/lib/modules/$(uname -r)/sch_cake.ko`. If present, synthesizes an official package status entry directly into `/usr/lib/opkg/status`:

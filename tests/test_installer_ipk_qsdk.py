@@ -401,29 +401,11 @@ exit 0
         finally:
             sb.cleanup()
 
-    def test_06_t7_documentation_accuracy_in_readmes_and_compatibility_matrix(self):
-        for fname in ("README.md", "README.en.md", "README.es.md"):
-            lines = (REPO / fname).read_text(encoding="utf-8").splitlines()
-            t7_rows = [l for l in lines if "Acer Predator Connect T7" in l and l.lstrip().startswith("|")]
-            self.assertEqual(len(t7_rows), 1, f"Expected 1 T7 matrix row in {fname}")
-            row = t7_rows[0]
-            self.assertIn("IPQ5332", row, fname)
-            self.assertIn("19.07", row, fname)
-            self.assertIn("QSDK", row, fname)
-            self.assertIn("Kernel 5.4", row, fname)
-            self.assertIn("opkg", row, fname)
-            self.assertIn("Lite", row, fname)
-            self.assertNotIn("Filogic", row, fname)
-            self.assertNotIn("24.10 / 25.x", row, fname)
-
-        compat = (REPO / "docs" / "COMPATIBILITY_MATRIX.md").read_text(encoding="utf-8")
-        t7_compat = [l for l in compat.splitlines() if "Acer Predator Connect T7" in l and l.lstrip().startswith("|")]
-        self.assertEqual(len(t7_compat), 1)
-        self.assertIn("IPQ5332", t7_compat[0])
-        self.assertIn("19.07", t7_compat[0])
-        self.assertIn("Kernel 5.4", t7_compat[0])
-        self.assertIn("armv7l", t7_compat[0])
-        self.assertNotIn("(ARM64)", t7_compat[0])
+    def test_06_t7_removed_from_public_support_docs(self):
+        for fname in ("README.md", "README.en.md", "README.es.md", "docs/COMPATIBILITY_MATRIX.md", "docs/INSTALL.md"):
+            content = (REPO / fname).read_text(encoding="utf-8")
+            self.assertNotIn("Acer Predator Connect T7", content, fname)
+            self.assertNotIn("Acer Predator T7", content, fname)
 
 
 if __name__ == "__main__":

@@ -65,5 +65,5 @@
 - [ ] **C2. Cudy WR3000 v1 (`192.168.21.1`) — Starlink Mini em DHCP (IPoE Bypass) + Filogic 820 PPE**:
   - Confirmar que em modo DHCP (Starlink) a WAN opera limpa em `MTU 1500` sem interferência do hotplug PPPoE.
   - Confirmar que com `flow_offloading_hw=1` (MediaTek PPE ativo), as filas `fq_codel` permanecem ativas nas interfaces `eth*`/`lan*` com `txqueuelen 1000` para proteger handshakes TCP e DNS.
-- [ ] **C3. Acer Predator Connect T7 (`192.168.76.1`) — OpenWrt 19.07 (`fw3`) + QSDK Wi-Fi 7**:
+- [ ] **C3. Dispositivo OpenWrt 19.07 (`fw3`)**:
   - Validar compatibilidade da regra `ark_dot_reject` e `mtu_fix=1` no motor `fw3` (`iptables`).

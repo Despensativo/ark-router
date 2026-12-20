@@ -3,7 +3,7 @@
 **Versão Base Auditada**: ARK Router `v2.2.37` ([VERSION](../VERSION))  
 **Documentos Unificados**: `PROPOSTA_ARK_SMART_RRM.md` (Arquitetura RRM em 4 camadas) + `estudo_roaming_wifi_73_1_73_10.md` (Auditoria empírica em `192.168.73.1` Acer W6x e `192.168.73.10` Cudy WR3000 v1 + código C do `usteer@1d6524c6` e `hostapd`/`wpad`)  
 **Status**: Documento Canônico de Arquitetura & Execução (catalogado em [`docs/README.md`](README.md) — Camada 2; Etapa 0 ativa em produção + Fases 0–4 implementadas e validadas em VM — Marco M1 pendente de aprovação)  
-**Público-Alvo**: OpenWrt `mac80211` (21.02 / 24.10 / 25.12+), APs 16 MB SPI NOR (`cudy,wr3000-v1`), Wi-Fi 7 (`EHT320` / 6 GHz), Ultra-Lite (128 MB) e Qualcomm QSDK (`qcawificfg80211` / Acer Predator Connect T7)
+**Público-Alvo**: OpenWrt `mac80211` (21.02 / 24.10 / 25.12+), APs 16 MB SPI NOR (`cudy,wr3000-v1`), Wi-Fi 7 (`EHT320` / 6 GHz) e Ultra-Lite (128 MB)
 
 > [!IMPORTANT]
 > **Fonte Canônica do Repositório**: Este documento reside em `docs/ARK_SMART_RRM_AND_ROAMING_PLAN.md` e está catalogado em [`docs/README.md`](README.md) (Camada 2), atendendo à auditoria estrita de [`scripts/audit_docs.py`](../scripts/audit_docs.py).
@@ -41,7 +41,7 @@ Não existe pacote comunitário leve para coordenação Multi-AP de canais + Aut
 1. **`usteer` (`mac80211`) — escopo enxuto e livre de bugs**: sincronização UDP Multi-AP, 802.11k Neighbor Reports (`rrm_nr_set`), `BSS-TM-Query` e band-steering suave `2.4G → 5/6G` sem kick.
 2. **`ark-rrmd.uc` (`ucode`, `~24–28 KB` flash, `< 2,5 MB` RAM, estado 100% em `/tmp/`)**: Controlador RRM Mestre + Agente Satélite (grafo Multi-AP, DSATUR+2-opt, CSA sem queda, Auto-TPC com CHD universal e Airtime-Weighted Soft BTM).
 3. **`ark-roam-rebind.uc` (estendido com Sub-módulo 3)**: purga de zumbis `< 6s` (Sub-mód 1), rebind IoT 2.4 GHz (Sub-mód 2) e rede de segurança 5/6 GHz peer-verificada com checagem de `ap_has_btm` + `si->btm` + VoIP gate (Sub-mód 3).
-4. **Fallback POSIX `/bin/sh` (`rrm.sh` + `crond` + `ark-cluster-api`)**: cobertura nativa para **Ultra-Lite (128 MB / OpenWrt 19.07–21.02)** e **Qualcomm QSDK (Acer T7)** mantendo `PKGARCH:=all`.
+4. **Fallback POSIX `/bin/sh` (`rrm.sh` + `crond` + `ark-cluster-api`)**: cobertura nativa para **Ultra-Lite (128 MB / OpenWrt 19.07–21.02)** mantendo `PKGARCH:=all`.
 
 ---
 
@@ -267,14 +267,13 @@ flowchart TD
 | **`ark-roam-rebind.uc` Sub-mód 3** *(sticky 5/6G)* | Desligado *(Sub-mód 1+2)* | **Ativo**: `< -82 dBm` (9s), peer `>= -72 dBm` ($\Delta \ge 10\text{ dB}$), VoIP gate, Firm BTM → `del_client` + quarentena 24h | **Ativo**: `< -78 dBm` (9s), peer `>= -70 dBm` ($\Delta \ge 8\text{ dB}$), VoIP gate, Firm BTM → `del_client` + quarentena 24h | Peer-verificado; zero queda em borda isolada |
 | **`ark-rrmd.uc` Airtime Soft BTM** | Desligado | **Ativo (`U_busy > 65%`, `>= 30s`, `>= 3 STAs`, `ap_has_btm && si->btm`, `disassociation_imminent=0`)** | **Ativo (`U_busy > 55%`, `>= 20s`, `>= 3 STAs`, `ap_has_btm && si->btm`, `disassociation_imminent=0`)** | Balanceamento real sem quebrar 802.11r nem IoT |
 
-### 7.3 Matriz de Compatibilidade: QSDK (Acer T7), Ultra-Lite (128 MB) & APs 16 MB
+### 7.3 Matriz de Compatibilidade: Ultra-Lite (128 MB) & APs 16 MB
 
 | Perfil de Hardware | Exemplos / SO | Motor RRM | Roaming & Balanceamento | CSA | Auto-TPC | 6 GHz / 320 MHz |
 |---|---|---|---|---|---|---|
 | **Ultra-Lite** *(128 MB / 16 MB, sem `ucode`)* | DGL-5500, Archer C7 *(19.07–21.02, `fw3`, `wpad-basic`)* | POSIX `rrm.sh` + `crond` + CGI *(0 MB residente)* | 802.11k básico; sem 11v (`wpad-basic`) | Fallback `wifi reload` | `iw set txpower` + UCI | N/A |
 | **AP 16 MB Balanced** *(256 MB / 16 MB)* | **Cudy WR3000 v1** *(25.12.6, `fw4`, `ucode`, **`-ap`** + `wpad-mbedtls` em `/rom`)* | **`ark-rrmd.uc`** (`< 2,5 MB` RAM) | `usteer` (0/0) + `ark-roam-rebind.uc` (3 sub-mód) + Airtime BTM | Sim (`switch_chan` não-DFS) | Sim (live `iw` mBm + CHD) | 5 GHz até 160 MHz |
 | **High-Perf / Wi-Fi 7** *(512 MB+)* | **Acer W6x**, BPI-R4, x86_64 *(25.12.6, `-full`)* | **`ark-rrmd.uc`** completo | Completo + FILS/RNR 6 GHz | Sim (guardado em MLO) | Sim (+ PSD LPI 6 GHz) | `EHT320` `320-1`/`320-2` + Anatel/ETSI/FCC |
-| **Qualcomm QSDK** *(Vendor BSP)* | **Acer Predator T7** *(IPQ5332+QCN9224, 19.07 QSDK)* | POSIX `rrm.sh` + `crond` *(guarda 95s `ark_qca_coldboot_busy`)* | Nativo `qca-hostapd-11be` (`rrm_beacon_report=1`, `bss_transition=1`, FILS/RNR; **zero** `usteer`/`wpad-mbedtls`/`11r`) | `hostapd_cli` / `wifi reload` | `iwconfig`/`cfg80211tool` + UCI | `HT320` + PSC + **DNR-05** (`<= 1` VAP/rádio MLO) |
 
 ---
 
@@ -386,7 +385,6 @@ Todos os 4 recursos da Fase 4 nascem **100% opt-in (`'0'` por padrão)**, isolad
 | **`21.02` / `22.03` / `23.05`** | Sim *(só `wpad` completo + Multi-AP)* | Bloqueado *(`23.05` sem `HOSTAPD_IEEE80211BE`)* | Sim *(`23.05+` com `ucode`)* | `unavailable` |
 | **`24.10` / `25.12`** | Sim *(`wpad-{mbedtls,openssl,wolfssl}` + `rxkh_file`)* | Só com **`[ PUNCT ]`** (`ath12k` SIM; `mt7996e` NÃO em stock) | Sim *(`wpad-basic` e `wpad` completo; `reporting_detail` em `25.12.6+`)* | `unavailable` *(stock `CONFIG_AFC` OFF)* |
 | **`main` (pós-25.12)** | Sim | Sim em `ath12k` e `mt7996e` *(pós-`ab907b18dd`)* | Sim | `ready_pending` *(só builds custom `CONFIG_AFC=y` + `afcd`)* |
-| **Qualcomm QSDK** *(Acer T7)* | **PROIBIDO** | **PROIBIDO** | **PROIBIDO** *(sem `ubus hostapd.*`)* | `qsdk_vendor_managed` *(somente leitura)* |
 
 - **Chipsets FT-SAE / Puncturing**: `mt76` (`mt7915`/`mt7981`/`mt7986`/`mt7996`) = FT-SAE GO (WED/`bridger` seguro para `0x890d`), Puncturing só `mt7996e` pós-`ab907b18dd`; `ath12k` = FT-SAE GO + Puncturing SIM; `ath11k` = FT-SAE GO (23.05+); `ath10k-ct` e `brcmfmac` = FT-SAE bloqueado; `mlo='1'` = FT-SAE bloqueado.
 - **Empacotamento modular (`lite`, `full`, `ap`)**: `usr/lib/ark/modules/rrm_adv.sh` (**`0644`**), `usr/lib/ark/ark-rrmd-11k.uc` (**`0755`**, regra `[AL-ARK-025]`), `src/modules/rrm_adv.js` empacotado no bundle `overview.js`; **zero** novas dependências em `DEPENDS` (`afcd`/`libcurl` proibidos) e todos os módulos mantidos abaixo do teto de `4.000` linhas (`audit_docs.py --strict`).

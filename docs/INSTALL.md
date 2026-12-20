@@ -31,7 +31,7 @@ Automatic profile selection:
 | --- | --- | --- |
 | `luci-app-ark-router-ap` already installed or `ARK_ROUTER_PROFILE=ap` | AP Satellite | >= 1.5 MB free `/overlay` (`1500 KB`) |
 | AArch64 64-bit, RAM >= 480000 KB and /overlay free >= 35000 KB | Full | >= 35 MB free /overlay |
-| Anything below that (or 32-bit `armv7l` / MIPS such as Acer Predator Connect T7) | Lite | >= 3.5 MB free /overlay (warning under 6 MB) |
+| Anything below that (or 32-bit `armv7l` / MIPS) | Lite | >= 3.5 MB free /overlay (warning under 6 MB) |
 
 The installer and package preinst scripts enforce pre-flight storage safety checks:
 - **Full**: Aborts if /overlay has less than 35 MB free (prevents speedtest-go from exhausting flash).
@@ -116,7 +116,7 @@ opkg install ./luci-app-ark-router_*.ipk
 /etc/init.d/rpcd restart
 ```
 
-On OpenWrt **19.07 / QSDK** builds with vendor kernels (e.g., **Acer Predator Connect T7**, Kernel 5.4 `armv7l`), prefer `scripts/install.sh` (which heals `19.07-SNAPSHOT` feeds, registers built-in `sch_cake.ko` stubs, and handles `--force-depends` automatically) or run `opkg install --force-depends ./luci-app-ark-router.ipk`.
+On OpenWrt **19.07** builds, prefer `scripts/install.sh` (which handles legacy feeds and optional dependencies automatically) or run `opkg install --force-depends ./luci-app-ark-router.ipk` if a kernel module is built in.
 
 ## Update From The Dashboard
 

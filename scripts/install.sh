@@ -248,7 +248,7 @@ prepare_opkg_environment() {
 	status_file="$ARK_ROOT/usr/lib/opkg/status"
 	info_dir="$ARK_ROOT/usr/lib/opkg/info"
 
-	# Heal broken 19.07-SNAPSHOT feeds on ARMv7 Qualcomm QSDK routers (e.g. Acer Predator Connect T7)
+	# Heal broken 19.07-SNAPSHOT feeds on ARMv7 Qualcomm QSDK routers
 	# QSDK ABI protection: keep openwrt_base (Linux 4.14) commented out to prevent overwriting vendor core libs/daemons (libubox/libuci/wpad/uhttpd/procd).
 	if [ -f "$distfeeds" ] && grep -q "19.07-SNAPSHOT" "$distfeeds" 2>/dev/null; then
 		is_qsdk_armv7=0
@@ -275,7 +275,7 @@ EOF
 		sed 's|downloads\.openwrt\.org/releases/19\.07\.|archive.openwrt.org/releases/19.07.|g' "$distfeeds" > "${distfeeds}.tmp" 2>/dev/null && mv -f "${distfeeds}.tmp" "$distfeeds" 2>/dev/null || rm -f "${distfeeds}.tmp" 2>/dev/null || true
 	fi
 
-	# Compatibility stub when sch_cake.ko is prebuilt in vendor kernel rootfs (e.g. Acer T7 QSDK Kernel 5.4)
+	# Compatibility stub when sch_cake.ko is prebuilt in vendor kernel rootfs (e.g. custom Kernel 5.4)
 	krel="$(uname -r 2>/dev/null || true)"
 	if [ -n "$krel" ] && [ -f "$ARK_ROOT/lib/modules/$krel/sch_cake.ko" ] && [ -f "$status_file" ]; then
 		if ! grep -q "^Package: kmod-sched-cake$" "$status_file" 2>/dev/null; then
@@ -881,7 +881,7 @@ install_release() {
 					if $install_cmd "$pkg_file" && verify_ark_installed; then
 						install_ok=1
 					else
-						echo "Notice: Optional QoS/kernel dependencies could not be satisfied by opkg feeds (common on OpenWrt 19.07 / QSDK custom kernels such as Acer Predator Connect T7). Retrying with --force-depends..."
+						echo "Notice: Optional QoS/kernel dependencies could not be satisfied by opkg feeds (common on OpenWrt 19.07 custom kernels). Retrying with --force-depends..."
 						if opkg install --force-depends --force-reinstall --force-overwrite "$pkg_file" && verify_ark_installed; then
 							echo "[OK] ARK Router installed via opkg (--force-depends)."
 							install_ok=1
