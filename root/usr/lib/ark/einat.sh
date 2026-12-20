@@ -87,11 +87,34 @@ _ark_einat_ipv4_mask_to_cidr() {
 	}'
 }
 
+_ark_einat_ipv4_cidr_normalize() {
+	local cidr="$1"
+	awk -v cidr="$cidr" 'BEGIN{
+		s=index(cidr,"/"); if(s<=1) exit 1;
+		ip=substr(cidr,1,s-1); p=substr(cidr,s+1)+0;
+		if(p<0||p>32) exit 1;
+		if(split(ip,a,".")!=4) exit 1;
+		rem=p;
+		for(i=1;i<=4;i++){
+			b=(rem>=8)?8:(rem>0?rem:0); rem-=b;
+			m=(b==8)?255:(b==0?0:256-(2^(8-b)));
+			ai=a[i]+0; mi=m; o[i]=0; bit=128;
+			for(k=0;k<8;k++){
+				ab=(ai>=bit)?1:0; if(ab) ai-=bit;
+				mb=(mi>=bit)?1:0; if(mb) mi-=bit;
+				if(ab && mb) o[i]+=bit;
+				bit=int(bit/2);
+			}
+		}
+		printf "%d.%d.%d.%d/%d\n", o[1], o[2], o[3], o[4], p;
+	}'
+}
+
 ark_einat_list_lan_cidrs() {
 	local root_prefix="${ARK_ROOT:-}"
-	local cidrs="" c net ipaddr netmask
+	local cidrs="" c net ipaddr netmask _wg_a _wg_c
 	if [ -z "$root_prefix" ] && command -v ip >/dev/null 2>&1; then
-		for c in $(ip -4 route show proto kernel scope link 2>/dev/null | awk '$2=="dev" && $3 ~ /^br-/ && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\/[0-9]+$/ {print $1}'); do
+		for c in $(ip -4 route show proto kernel scope link 2>/dev/null | awk '$2=="dev" && ($3 ~ /^br-/ || $3 == "wg0") && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\/[0-9]+$/ {print $1}'); do
 			case " $cidrs " in
 				*" $c "*) ;;
 				*) cidrs="${cidrs:+$cidrs }$c" ;;
@@ -107,7 +130,7 @@ ark_einat_list_lan_cidrs() {
 			netmask="$(_ark_einat_uci get "network.${net}.netmask" 2>/dev/null || true)"
 			case "$ipaddr" in
 				*/*)
-					c="$ipaddr"
+					c="$(_ark_einat_ipv4_cidr_normalize "$ipaddr" 2>/dev/null || printf '%s' "$ipaddr")"
 					;;
 				*.*.*.*)
 					[ -n "$netmask" ] || netmask="255.255.255.0"
@@ -121,6 +144,22 @@ ark_einat_list_lan_cidrs() {
 			case " $cidrs " in
 				*" $c "*) ;;
 				*) cidrs="${cidrs:+$cidrs }$c" ;;
+			esac
+		done
+	fi
+	# Include wg0 WireGuard server LAN subnet when wg0 is configured and active
+	if [ -n "$(_ark_einat_uci get network.wg0.proto 2>/dev/null || true)" ] && \
+	   [ "$(_ark_einat_uci get network.wg0.disabled 2>/dev/null || echo 0)" != "1" ] && \
+	   [ "$(_ark_einat_uci get network.wg0.auto 2>/dev/null || echo 1)" != "0" ]; then
+		for _wg_a in $(_ark_einat_uci get network.wg0.addresses 2>/dev/null || _ark_einat_uci get network.wg0.ipaddr 2>/dev/null || true); do
+			case "$_wg_a" in
+				*.*.*.*/*) _wg_c="$(_ark_einat_ipv4_cidr_normalize "$_wg_a" 2>/dev/null || true)" ;;
+				*) _wg_c="" ;;
+			esac
+			[ -n "$_wg_c" ] || continue
+			case " $cidrs " in
+				*" $_wg_c "*) ;;
+				*) cidrs="${cidrs:+$cidrs }$_wg_c" ;;
 			esac
 		done
 	fi
@@ -221,10 +260,27 @@ ark_einat_collect_reserved_ports() {
 		}
 		END {
 			for (sec in n_port) {
-				if (n_proto[sec] == "wireguard" && n_dis[sec] != "1" && n_port[sec] ~ /^[0-9]+$/)
+				if ((n_proto[sec] == "wireguard" || n_proto[sec] == "amneziawg") && n_dis[sec] != "1" && n_port[sec] ~ /^[0-9]+$/)
 					print n_port[sec]
 			}
 		}'
+	fi
+
+	# Carve active UPnP / NAT-PMP / PCP leases to prevent collisions with einat port pool
+	local lease_f
+	lease_f="$(_ark_einat_uci get upnpd.config.upnp_lease_file 2>/dev/null || echo /var/run/miniupnpd.leases)"
+	if [ -n "${ARK_ROOT:-}" ]; then
+		case "$lease_f" in
+			"${ARK_ROOT}"/*) ;;
+			/*) lease_f="${ARK_ROOT}${lease_f}" ;;
+		esac
+	fi
+	if [ -r "$lease_f" ]; then
+		awk -F: -v proto="$target_proto" '
+		tolower($1) == proto && $2 ~ /^[0-9]+$/ {
+			p = $2 + 0
+			if (p >= 1 && p <= 65535) print p
+		}' "$lease_f" 2>/dev/null
 	fi
 }
 
@@ -303,8 +359,7 @@ ark_einat_compute_port_ranges() {
 		total_free = 0
 		for (i = 1; i <= fn; i++) total_free += (fe[i] - fs[i] + 1)
 		if (fn == 0 || total_free < MIN_F) {
-			printf "[\"%d-%d\"]\n", LO, HI
-			exit 0
+			exit 1
 		}
 		printf "["
 		for (i = 1; i <= fn; i++) {
@@ -405,14 +460,29 @@ ark_einat_emit_dnat_srcnat_rules() {
 
 ark_einat_write_toml() {
 	local mode="${1:-1}" toml_file="${2:-${ARK_ROOT:-}${ARK_EINAT_TOML_REL}}"
-	local devs="" d udp_ranges_toml tcp_ranges_toml
+	local devs="" d udp_ranges_toml tcp_ranges_toml hairpin_en hairpin_line="" h_ifs="" h_d h_name
 	devs="$(ark_einat_list_wan_l3_devs)"
-	udp_ranges_toml="$(ark_einat_compute_port_ranges udp)"
-	[ -n "$udp_ranges_toml" ] || udp_ranges_toml="[\"${ARK_EINAT_PORT_RANGE}\"]"
+	if ! udp_ranges_toml="$(ark_einat_compute_port_ranges udp)" || [ -z "$udp_ranges_toml" ]; then
+		echo "einat-ebpf bloqueado: menos de 1024 portas UDP livres apos reservar DNAT/UPnP/WireGuard." >&2
+		return 1
+	fi
+	hairpin_en="$(_ark_einat_uci get equipe_dashboard.nat.einat_hairpin 2>/dev/null || echo 0)"
+	if [ "$hairpin_en" = "1" ]; then
+		for h_d in "${ARK_ROOT:-}/sys/class/net"/br-*; do
+			[ -d "$h_d" ] || continue
+			h_name="${h_d##*/}"
+			case "$h_name" in ''|*[!a-zA-Z0-9._:-]*) continue ;; esac
+			h_ifs="${h_ifs:+${h_ifs}, }\"${h_name}\""
+		done
+		[ -n "$h_ifs" ] || h_ifs='"br-lan"'
+		hairpin_line="hairpin_if = [${h_ifs}]"
+	fi
 	mkdir -p "$(dirname "$toml_file")" 2>/dev/null || true
 	if [ "$mode" = "2" ] || [ "$mode" = "full" ]; then
-		tcp_ranges_toml="$(ark_einat_compute_port_ranges tcp)"
-		[ -n "$tcp_ranges_toml" ] || tcp_ranges_toml="[\"${ARK_EINAT_PORT_RANGE}\"]"
+		if ! tcp_ranges_toml="$(ark_einat_compute_port_ranges tcp)" || [ -z "$tcp_ranges_toml" ]; then
+			echo "einat-ebpf bloqueado: menos de 1024 portas TCP livres apos reservar DNAT/UPnP." >&2
+			return 1
+		fi
 		cat > "$toml_file" <<EOF
 # Managed by ARK Router (Full Cone NAT eBPF — Mode 2: Full TCP+UDP+ICMP)
 [defaults]
@@ -443,7 +513,11 @@ nat44 = true
 prefer_tcx = true
 bpf_loader = "aya"
 EOF
+		if [ -n "$hairpin_line" ]; then
+			printf '%s\n' "$hairpin_line" >> "$toml_file"
+		fi
 	done
+	return 0
 }
 
 ark_einat_clean_fw4_dropins() {
@@ -456,7 +530,7 @@ ark_einat_clean_fw4_dropins() {
 ark_einat_write_fw4_dropins() {
 	local mode="${1:-0}"
 	local root_prefix="${ARK_ROOT:-}"
-	local wan_z cidrs cidr_csv="" c srcnat_dir fwd_dir dnat_udp dnat_tcp
+	local wan_z cidrs cidr_csv="" c devs dev_csv="" d srcnat_dir fwd_dir dnat_udp dnat_tcp
 
 	ark_einat_clean_fw4_dropins
 	if [ "$mode" = "0" ] || [ "$mode" = "off" ]; then
@@ -464,6 +538,13 @@ ark_einat_write_fw4_dropins() {
 	fi
 
 	wan_z="$(ark_einat_wan_zone_name)"
+	devs="$(ark_einat_list_wan_l3_devs)"
+	for d in $devs; do
+		case "$d" in ''|*[!a-zA-Z0-9._:-]*) continue ;; esac
+		dev_csv="${dev_csv:+${dev_csv}, }\"${d}\""
+	done
+	[ -n "$dev_csv" ] || return 1
+
 	cidrs="$(ark_einat_list_lan_cidrs)"
 	for c in $cidrs; do
 		cidr_csv="${cidr_csv:+${cidr_csv}, }${c}"
@@ -480,20 +561,55 @@ ark_einat_write_fw4_dropins() {
 		{
 			[ -n "$dnat_tcp" ] && printf '%s\n' "$dnat_tcp"
 			[ -n "$dnat_udp" ] && printf '%s\n' "$dnat_udp"
-			printf '%s\n' 'meta nfproto ipv4 meta l4proto { tcp, udp, icmp } accept comment "!ark: delegate IPv4 NAT to einat-ebpf Full Cone (full)"'
+			printf 'meta nfproto ipv4 oifname { %s } meta l4proto { tcp, udp, icmp } accept comment "!ark: delegate IPv4 NAT to einat-ebpf Full Cone (full)"\n' "$dev_csv"
 		} > "${srcnat_dir}/${ARK_EINAT_DROPIN_NAME}"
 		cat > "${fwd_dir}/${ARK_EINAT_DROPIN_NAME}" <<EOF
-meta nfproto ipv4 meta l4proto { tcp, udp, icmp } ip daddr { ${cidr_csv} } accept comment "!ark: allow einat-ebpf Full Cone inbound (full)"
+meta nfproto ipv4 iifname { ${dev_csv} } meta l4proto { tcp, udp, icmp } ip daddr { ${cidr_csv} } accept comment "!ark: allow einat-ebpf Full Cone inbound (full)"
 EOF
 	else
 		{
 			[ -n "$dnat_udp" ] && printf '%s\n' "$dnat_udp"
-			printf '%s\n' 'meta nfproto ipv4 meta l4proto udp accept comment "!ark: delegate IPv4 UDP NAT to einat-ebpf Full Cone (hybrid)"'
+			printf 'meta nfproto ipv4 oifname { %s } meta l4proto udp accept comment "!ark: delegate IPv4 UDP NAT to einat-ebpf Full Cone (hybrid)"\n' "$dev_csv"
 		} > "${srcnat_dir}/${ARK_EINAT_DROPIN_NAME}"
 		cat > "${fwd_dir}/${ARK_EINAT_DROPIN_NAME}" <<EOF
-meta nfproto ipv4 meta l4proto udp ip daddr { ${cidr_csv} } accept comment "!ark: allow einat-ebpf Full Cone inbound UDP (hybrid)"
+meta nfproto ipv4 iifname { ${dev_csv} } meta l4proto udp ip daddr { ${cidr_csv} } accept comment "!ark: allow einat-ebpf Full Cone inbound UDP (hybrid)"
 EOF
 	fi
+}
+
+# Atomically sync srcnat + forward fw4 drop-ins with fw4 check and dual-file rollback.
+# Returns: 0 = changed and valid (caller should reload fw4), 2 = unchanged, 1 = error (rolled back).
+ark_einat_sync_fw4_dropins_checked() {
+	local mode="${1:-1}" root_prefix="${ARK_ROOT:-}"
+	local wan_z src_f fwd_f old_src old_fwd changed=0
+	wan_z="$(ark_einat_wan_zone_name)"
+	src_f="${root_prefix}/usr/share/nftables.d/chain-pre/srcnat_${wan_z}/${ARK_EINAT_DROPIN_NAME}"
+	fwd_f="${root_prefix}/usr/share/nftables.d/chain-pre/forward_${wan_z}/${ARK_EINAT_DROPIN_NAME}"
+	old_src="${root_prefix}/tmp/ark-einat-srcnat.$$.prev"
+	old_fwd="${root_prefix}/tmp/ark-einat-fwd.$$.prev"
+	mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+	[ -f "$src_f" ] && cp -f "$src_f" "$old_src" 2>/dev/null || rm -f "$old_src" 2>/dev/null || true
+	[ -f "$fwd_f" ] && cp -f "$fwd_f" "$old_fwd" 2>/dev/null || rm -f "$old_fwd" 2>/dev/null || true
+	if ! ark_einat_write_fw4_dropins "$mode" >/dev/null 2>&1; then
+		[ -f "$old_src" ] && { mkdir -p "$(dirname "$src_f")" 2>/dev/null || true; mv -f "$old_src" "$src_f" 2>/dev/null || true; } || rm -f "$src_f" 2>/dev/null || true
+		[ -f "$old_fwd" ] && { mkdir -p "$(dirname "$fwd_f")" 2>/dev/null || true; mv -f "$old_fwd" "$fwd_f" 2>/dev/null || true; } || rm -f "$fwd_f" 2>/dev/null || true
+		rm -f "$old_src" "$old_fwd" 2>/dev/null || true
+		return 1
+	fi
+	if [ ! -f "$old_src" ] || ! cmp -s "$old_src" "$src_f" 2>/dev/null || \
+	   [ ! -f "$old_fwd" ] || ! cmp -s "$old_fwd" "$fwd_f" 2>/dev/null; then
+		changed=1
+	fi
+	if [ "$changed" = "1" ] && [ -z "$root_prefix" ] && command -v fw4 >/dev/null 2>&1; then
+		if ! fw4 check >/dev/null 2>&1; then
+			[ -f "$old_src" ] && mv -f "$old_src" "$src_f" 2>/dev/null || rm -f "$src_f" 2>/dev/null || true
+			[ -f "$old_fwd" ] && mv -f "$old_fwd" "$fwd_f" 2>/dev/null || rm -f "$fwd_f" 2>/dev/null || true
+			rm -f "$old_src" "$old_fwd" 2>/dev/null || true
+			return 1
+		fi
+	fi
+	rm -f "$old_src" "$old_fwd" 2>/dev/null || true
+	[ "$changed" = "1" ] && return 0 || return 2
 }
 
 ark_einat_apply() {
@@ -531,6 +647,18 @@ ark_einat_apply() {
 	if ! ark_has_einat_ebpf; then
 		echo "einat-ebpf indisponível: requer binário /usr/bin/einat e kernel com BTF (/sys/kernel/btf/vmlinux)." >&2
 		return 2
+	fi
+
+	# V-P0-4: Block einat activation under Double NAT (private RFC1918 WAN) unless explicitly allowed,
+	# preventing upstream L2 peers from bypassing einat and reaching LAN hosts via forward_wan.
+	if [ "${ARK_EINAT_ALLOW_DOUBLE_NAT:-0}" != "1" ] && command -v ark_wan_ipv4_get >/dev/null 2>&1 && command -v ark_classify_ipv4_scope >/dev/null 2>&1; then
+		local _w_ip _w_sc
+		_w_ip="$(ark_wan_ipv4_get 2>/dev/null || true)"
+		_w_sc="$(ark_classify_ipv4_scope "$_w_ip" 2>/dev/null || echo none)"
+		if [ "$_w_sc" = "private" ]; then
+			echo "Full Cone NAT (einat-ebpf) bloqueado em Double NAT (WAN privada ${_w_ip}): exporia a LAN a hosts da rede upstream. Coloque a ONT/modem em modo Bridge ou defina ARK_EINAT_ALLOW_DOUBLE_NAT=1." >&2
+			return 2
+		fi
 	fi
 
 	ark_einat_write_toml "$mode" "${root_prefix}${ARK_EINAT_TOML_REL}" || {

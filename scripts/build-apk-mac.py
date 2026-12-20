@@ -86,19 +86,18 @@ def build_apk_variant(pkg_name, pkg_version, depends, description, is_full=False
         pre_install = os.path.join(temp_dir, "pre-install")
         with open(pre_install, "w", encoding="utf-8") as f:
             f.write(f"""#!/bin/sh
-if [ -z "${{IPKG_INSTROOT:-}}" ] && [ "${{IPKG_NO_SCRIPT:-0}}" != "1" ]; then
-	_ark_rp="${{ARK_ROOT:-}}"
-	avail="$(df -Pk /overlay 2>/dev/null | awk 'NR==2{{print $4; exit}}')"
-	if [ -n "$avail" ] && [ "$avail" -gt 0 ]; then
-		if [ -f "${{_ark_rp}}/usr/share/ark-router/VERSION" ]; then
-			if [ "$avail" -lt 650 ]; then
-				echo "ARK Router (upgrade): Insufficient /overlay space (${{avail}} KB available, >= 650 KB required)." >&2
-				exit 1
-			fi
-		elif [ "$avail" -lt {fresh_min_kb} ]; then
-			echo "ARK Router: Insufficient /overlay space (${{avail}} KB available, >= {fresh_min_kb} KB required)." >&2
+[ -n "${{IPKG_INSTROOT:-}}" ] || [ "${{IPKG_NO_SCRIPT:-0}}" = "1" ] && exit 0
+_ark_rp="${{ARK_ROOT:-}}"
+avail="$(df -Pk /overlay 2>/dev/null | awk 'NR==2{{print $4; exit}}')"
+if [ -n "$avail" ] && [ "$avail" -gt 0 ]; then
+	if [ -f "${{_ark_rp}}/usr/share/ark-router/VERSION" ]; then
+		if [ "$avail" -lt 650 ]; then
+			echo "ARK Router (upgrade): Insufficient /overlay space (${{avail}} KB available, >= 650 KB required)." >&2
 			exit 1
 		fi
+	elif [ "$avail" -lt {fresh_min_kb} ]; then
+		echo "ARK Router: Insufficient /overlay space (${{avail}} KB available, >= {fresh_min_kb} KB required)." >&2
+		exit 1
 	fi
 fi
 mkdir -p /tmp/ark-cfg-preserve 2>/dev/null || true
@@ -112,6 +111,7 @@ exit 0
 
         post_install = os.path.join(temp_dir, "post-install")
         post_install_body = """#!/bin/sh
+[ -n "${IPKG_INSTROOT:-}" ] || [ "${IPKG_NO_SCRIPT:-0}" = "1" ] && exit 0
 _ark_pi_rp="${ARK_ROOT:-}"
 for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
 	[ -f "${_ark_pi_rp}/tmp/ark-cfg-preserve/$cfg" ] && cp -af "${_ark_pi_rp}/tmp/ark-cfg-preserve/$cfg" "${_ark_pi_rp}/etc/config/$cfg" 2>/dev/null || true
@@ -134,6 +134,9 @@ chmod +x /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* 2
 chown -R root:root /www/luci-static/ark /www/luci-static/resources/view/equipe-dashboard /usr/lib/ark /usr/sbin/equipe-dashboard-control 2>/dev/null || true
 chmod -R a+rX /www/luci-static/ark /www/luci-static/resources/view/equipe-dashboard /usr/share/luci/menu.d /usr/share/rpcd/acl.d 2>/dev/null || true
 rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
+for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
+	[ -f "/etc/uci-defaults/$_ucid" ] && /bin/sh "/etc/uci-defaults/$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$_ucid" 2>/dev/null || true
+done
 [ -x /etc/init.d/ark-clock-preserver ] && /etc/init.d/ark-clock-preserver enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/ark-safe-shutdown ] && /etc/init.d/ark-safe-shutdown enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/ark-zerotier-ram ] && /etc/init.d/ark-zerotier-ram enable >/dev/null 2>&1 || true
@@ -149,9 +152,10 @@ if [ "$(uci -q get network.autowan.enabled || echo 0)" = "1" ]; then
 	[ -x /etc/init.d/ark-autowan ] && /etc/init.d/ark-autowan enable >/dev/null 2>&1 || true
 	[ -x /etc/init.d/ark-autowan ] && /etc/init.d/ark-autowan restart >/dev/null 2>&1 || true
 fi
-for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
-	[ -f "/etc/uci-defaults/$_ucid" ] && /bin/sh "/etc/uci-defaults/$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$_ucid" 2>/dev/null || true
-done
+if [ "$(uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get equipe_dashboard.nat.einat_enabled 2>/dev/null || echo 0)" = "1" ]; then
+	[ -x "${_ark_pi_rp}/etc/init.d/ark-einat" ] && "${_ark_pi_rp}/etc/init.d/ark-einat" enable >/dev/null 2>&1 || true
+	[ -x "${_ark_pi_rp}/etc/init.d/ark-einat" ] && "${_ark_pi_rp}/etc/init.d/ark-einat" restart >/dev/null 2>&1 || true
+fi
 chown -R root:root /usr/share/luci/ /usr/share/rpcd/ 2>/dev/null || true
 chmod 0644 /usr/share/luci/menu.d/*.json /usr/share/rpcd/acl.d/*.json 2>/dev/null || true
 if [ -f /etc/config/attendedsysupgrade ]; then
@@ -264,11 +268,12 @@ exit 0
         pre_deinstall = os.path.join(temp_dir, "pre-deinstall")
         with open(pre_deinstall, "w", encoding="utf-8") as f:
             f.write("""#!/bin/sh
+[ -n "${IPKG_INSTROOT:-}" ] || [ "${IPKG_NO_SCRIPT:-0}" = "1" ] && exit 0
 for svc in ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch ark-roam-rebind ark-rrmd ark-einat; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" stop >/dev/null 2>&1 || true
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable >/dev/null 2>&1 || true
 done
-rm -f /usr/share/nftables.d/chain-pre/*/10-ark-einat.nft /tmp/ark-einat.toml /tmp/ark-einat.status 2>/dev/null || true
+rm -f /etc/ark/apply_starlink.sh /etc/ark/ark_starlink.nft /etc/msmtprc /usr/share/nftables.d/chain-pre/*/10-ark-einat.nft /usr/share/nftables.d/chain-pre/*/10-ark-dns-bypass.nft /tmp/ark-einat.toml /tmp/ark-einat.status 2>/dev/null || true
 if [ "$(uci -q get luci.main.mediaurlbase 2>/dev/null)" = "/luci-static/ark" ]; then
 	if [ -d /www/luci-static/bootstrap ]; then
 		uci -q set luci.main.mediaurlbase='/luci-static/bootstrap'
@@ -280,6 +285,10 @@ uci -q delete luci.themes.ARK 2>/dev/null || true
 uci -q commit luci 2>/dev/null || true
 uci -q delete firewall.ark_upnp_resync 2>/dev/null || true
 uci -q delete firewall.ark_fw3_resync 2>/dev/null || true
+uci -q delete firewall.ark_ksmbd_wan 2>/dev/null || true
+uci -q delete firewall.ark_ksmbd_guest 2>/dev/null || true
+uci -q delete firewall.ark_ksmbd_iot 2>/dev/null || true
+uci -q delete firewall.ark_starlink 2>/dev/null || true
 uci -q commit firewall 2>/dev/null || true
 [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
 exit 0
@@ -289,6 +298,7 @@ exit 0
         post_deinstall = os.path.join(temp_dir, "post-deinstall")
         with open(post_deinstall, "w", encoding="utf-8") as f:
             f.write("""#!/bin/sh
+[ -n "${IPKG_INSTROOT:-}" ] || [ "${IPKG_NO_SCRIPT:-0}" = "1" ] && exit 0
 rm -f /tmp/luci-indexcache /tmp/ark-*.cache /tmp/ark-*-cache.json /tmp/ark-*-cache.ts 2>/dev/null || true
 rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
 [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
@@ -326,6 +336,32 @@ exit 0
                     )
                 )
                 os.chmod(file_path, 0o755 if is_exec else 0o644)
+
+        # 6b. Emit OpenWrt /lib/apk/packages/<pkg>.{conffiles,list} metadata (sysupgrade -c/-o/-u parity)
+        pkg_files = []
+        for dirpath, _, filenames in os.walk(payload_dir):
+            for fname in filenames:
+                fpath = os.path.join(dirpath, fname)
+                rel = os.path.relpath(fpath, payload_dir).replace(os.sep, "/")
+                pkg_files.append(f"/{rel}")
+        apk_pkg_meta_dir = os.path.join(payload_dir, "lib", "apk", "packages")
+        os.makedirs(apk_pkg_meta_dir, exist_ok=True)
+        for pdir in (os.path.join(payload_dir, "lib"), os.path.join(payload_dir, "lib", "apk"), apk_pkg_meta_dir):
+            os.chmod(pdir, 0o755)
+        conffiles_path = os.path.join(apk_pkg_meta_dir, f"{pkg_name}.conffiles")
+        with open(conffiles_path, "w", encoding="utf-8") as cf:
+            cf.write(
+                "/etc/config/equipe_dashboard\n"
+                "/etc/config/equipe_devices\n"
+                "/etc/config/qos_equipe\n"
+                "/etc/config/equipe_perf\n"
+                "/etc/config/starlink_telemetry\n"
+            )
+        os.chmod(conffiles_path, 0o644)
+        list_path = os.path.join(apk_pkg_meta_dir, f"{pkg_name}.list")
+        with open(list_path, "w", encoding="utf-8") as lf:
+            lf.write("\n".join(sorted(set(pkg_files))) + "\n")
+        os.chmod(list_path, 0o644)
 
         # 7. Executar apk mkpkg nativo gerando pacote oficial ADB (sem xattrs do macOS)
         import grp

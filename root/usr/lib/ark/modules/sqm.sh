@@ -346,6 +346,8 @@ ark_promote_cake_mq() {
 	ark_sync_sqm_gaming_dns
 
 	local sec enabled qdisc iface upload download linklayer overhead mpu eq_opts iq_opts promoted=0 cores ifb_queues mlim_mq ecm_ifb_qt _ifb_mq_min
+	local _prev_in_promote="${ARK_IN_SQM_PROMOTE:-0}"
+	ARK_IN_SQM_PROMOTE=1
 	for sec in $(uci -q show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
 		enabled="$(uci -q get "sqm.$sec.enabled" || echo 0)"
 		[ "$enabled" = "1" ] || continue
@@ -357,7 +359,7 @@ ark_promote_cake_mq() {
 			_sqm_ul_val="$(uci -q get "sqm.$sec.upload" || echo 0)"
 			case "$_sqm_dl_val" in ''|*[!0-9]*) _sqm_dl_val=0 ;; esac
 			case "$_sqm_ul_val" in ''|*[!0-9]*) _sqm_ul_val=0 ;; esac
-			if [ "$_sqm_dl_val" -ge 700000 ] 2>/dev/null; then
+			if [ "$_sqm_dl_val" -ge 1200000 ] 2>/dev/null; then
 				_rx_gro_sz=32768
 			elif [ "$_sqm_dl_val" -ge 300000 ] 2>/dev/null; then
 				_rx_gro_sz=16384
@@ -366,7 +368,7 @@ ark_promote_cake_mq() {
 			else
 				_rx_gro_sz=65536
 			fi
-			if [ "$_sqm_ul_val" -ge 700000 ] 2>/dev/null; then
+			if [ "$_sqm_ul_val" -ge 1200000 ] 2>/dev/null; then
 				_tx_gso_sz=32768
 			elif [ "$_sqm_ul_val" -ge 300000 ] 2>/dev/null; then
 				_tx_gso_sz=16384
@@ -393,7 +395,7 @@ ark_promote_cake_mq() {
 			tc qdisc change dev "$iface" root cake no-split-gso 2>/dev/null || true
 			tc qdisc change dev "ifb4${iface}" root "$ecm_ifb_qt" no-split-gso 2>/dev/null || true
 		fi
-		ark_apply_ingress_voice_tin_filters "$iface" || return 1
+		ark_apply_ingress_voice_tin_filters "$iface" || { ARK_IN_SQM_PROMOTE="$_prev_in_promote"; return 1; }
 		ark_has_cake_mq || continue
 
 		upload="$(uci -q get "sqm.$sec.upload" || echo 0)"
@@ -432,7 +434,7 @@ ark_promote_cake_mq() {
 			# Autocura Egress: rebaixa cake_mq residual em interfaces virtuais/DSA/SoCs bloqueados
 			# shellcheck disable=SC2086
 			tc qdisc replace dev "$iface" root cake bandwidth "${upload}kbit" $lla_opts $eq_opts 2>/dev/null || \
-				/etc/init.d/sqm restart >/dev/null 2>&1 || true
+				ark_sqm_restart_with_accel >/dev/null 2>&1 || true
 		fi
 
 		# Bloco 2 (Ingress ifb4$iface): desativado por padrao (0) em todas as arquiteturas para evitar lock contention e
@@ -497,10 +499,10 @@ ark_promote_cake_mq() {
 						printf 'ifb4%s\n' "$iface" >> "$state_file"
 						promoted=$((promoted + 1))
 					else
-						/etc/init.d/sqm restart >/dev/null 2>&1 || true
+						ark_sqm_restart_with_accel >/dev/null 2>&1 || true
 					fi
 				else
-					/etc/init.d/sqm restart >/dev/null 2>&1 || true
+					ark_sqm_restart_with_accel >/dev/null 2>&1 || true
 				fi
 			fi
 		elif [ "$download" -gt 0 ] && [ -z "${ARK_ROOT:-}" ] && \
@@ -510,10 +512,10 @@ ark_promote_cake_mq() {
 			tc filter del dev "$iface" parent ffff: pref 10 2>/dev/null || true
 			ip link set dev "ifb4${iface}" down 2>/dev/null || true
 			ip link del dev "ifb4${iface}" 2>/dev/null || true
-			/etc/init.d/sqm restart >/dev/null 2>&1 || true
-			ark_apply_ingress_voice_tin_filters "$iface" || true
+			ark_sqm_restart_with_accel >/dev/null 2>&1 || true
 		fi
 	done
+	ARK_IN_SQM_PROMOTE="$_prev_in_promote"
 	ark_sync_gaming_ports_and_bql
 	command -v ark_sync_hybrid_wifi_cake_rate >/dev/null 2>&1 && ark_sync_hybrid_wifi_cake_rate
 	return 0
@@ -675,8 +677,23 @@ ark_sync_gaming_ports_and_bql() {
 							[ -w "$bql_f" ] && echo 0 > "$bql_f" 2>/dev/null || true
 						done
 						if [ -z "${ARK_ROOT:-}" ] && tc qdisc show dev eth0 2>/dev/null | grep -q "qdisc mq"; then
+							local _e0_mkb _e0_c _e0_st _e0_qm="16Mb" _e0_ql="10240" _e0_qe="ecn" _e0_txq=1 _e0_mb _e0_pq
+							_e0_mkb="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 524288)"
+							_e0_c="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 2)"
+							_e0_st="$(_ark_sqm_uci get equipe_perf.settings.ram_tier 2>/dev/null || true)"
+							if command -v ark_hw_compute_ram_tier_params >/dev/null 2>&1; then
+								ark_hw_compute_ram_tier_params "$_e0_mkb" "$_e0_c" "$_e0_st"
+								_e0_qm="${ARK_QDISC_MEM:-16Mb}"; _e0_ql="${ARK_QDISC_LIMIT:-10240}"; _e0_qe="${ARK_QDISC_ECN:-ecn}"
+							fi
+							[ "$_e0_qe" = "ecn" ] || _e0_qe="noecn"
+							command -v ark_hw_netdev_tx_queues >/dev/null 2>&1 && _e0_txq="$(ark_hw_netdev_tx_queues eth0)"
+							case "$_e0_txq" in ''|0|*[!0-9]*) _e0_txq=1 ;; esac
+							_e0_mb="${_e0_qm%%[!0-9]*}"
+							case "$_e0_mb" in ''|*[!0-9]*) _e0_mb=16 ;; esac
+							_e0_pq=$((_e0_mb / _e0_txq))
+							[ "$_e0_pq" -lt 4 ] && _e0_pq=4
 							for fq_parent in $(tc qdisc show dev eth0 2>/dev/null | awk '/qdisc fq_codel/ {for(i=1;i<=NF;i++) if($i=="parent") print $(i+1)}'); do
-								tc qdisc replace dev eth0 parent "$fq_parent" fq_codel limit 10240 quantum 1514 target 5ms interval 100ms ecn 2>/dev/null || true
+								tc qdisc replace dev eth0 parent "$fq_parent" fq_codel memory_limit "${_e0_pq}Mb" limit "$_e0_ql" quantum 1514 target 5ms interval 100ms "$_e0_qe" 2>/dev/null || true
 							done
 						fi
 					fi
@@ -2214,7 +2231,7 @@ ark_sqm_save_offload_state() {
 }
 
 sync_sqm_flow_offload() {
-	local w opt current target saved=0 changed=0 sqm_active=0 user_disabled=0 mwan_count=0 dev_limits=0 tunnel_wan=0 need_offload_off=0
+	local w opt current target saved=0 changed=0 sqm_active=0 user_disabled=0 mwan_count=0 dev_limits=0 tunnel_wan=0 need_offload_off=0 fw4_restore_blocked=0
 	local ecm_dir="${ARK_ROOT:-}/sys/kernel/debug/ecm" stop_file
 	local firewall_init="${ARK_ROOT:-}/etc/init.d/firewall"
 	local mwan_init="${ARK_ROOT:-}/etc/init.d/mwan3"
@@ -2235,9 +2252,28 @@ sync_sqm_flow_offload() {
 		ark_sqm_save_offload_state || return 1
 		saved=1
 	elif [ "$user_disabled" != "1" ]; then
+		# V-P0-3: Verify centralized fw4 offload restore guard (einat, fullcone, Jool, Speedify, mwan3, tunnels, dev_limits, ECM)
+		if command -v ark_can_restore_fw4_offload >/dev/null 2>&1; then
+			ark_can_restore_fw4_offload || fw4_restore_blocked=1
+		else
+			if [ "$(uci -q get equipe_dashboard.nat.einat_enabled 2>/dev/null || echo 0)" = "1" ] || \
+			   [ "$(uci -q get einat.global.enabled 2>/dev/null || echo 0)" = "1" ] || \
+			   [ "$(uci -q get speedify.config.enabled 2>/dev/null || echo 0)" = "1" ] || \
+			   [ -d "${ARK_ROOT:-}/sys/class/net/connectify0" ] || \
+			   [ "$(uci -q get jool.general.enabled 2>/dev/null || echo 0)" = "1" ] || \
+			   [ "$(uci -q get network.wan.ark_wan_mode 2>/dev/null || echo '')" = "ipv6_only" ] || \
+			   [ "$(uci -q get equipe_dashboard.wan_profiles.wan_mode 2>/dev/null || echo '')" = "ipv6_only" ] || \
+			   { command -v ark_jool_instance_running >/dev/null 2>&1 && ark_jool_instance_running; }; then
+				fw4_restore_blocked=1
+			else
+				case "$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0):$(uci -q get equipe_dashboard.nat.fullcone_mode 2>/dev/null || echo 0)" in
+					1:*|2:*|*:1|*:2) fw4_restore_blocked=1 ;;
+				esac
+			fi
+		fi
 		# Sem histórico não inventa que o usuário desejava aceleração ligada, salvo OOTB adiado no boot.
 		if [ "$saved" != "1" ]; then
-			if [ "$(uci -q get equipe_dashboard.main.ootb_offload_deferred 2>/dev/null || echo 0)" = "1" ]; then
+			if [ "$fw4_restore_blocked" = "0" ] && [ "$(uci -q get equipe_dashboard.main.ootb_offload_deferred 2>/dev/null || echo 0)" = "1" ]; then
 				if ! command -v ark_hw_maybe_enable_ootb_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
 					. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
 				fi
@@ -2259,7 +2295,7 @@ sync_sqm_flow_offload() {
 		target=0
 		if [ "$need_offload_off" = "0" ] && [ "$user_disabled" = "0" ]; then
 			target="$(uci -q get "sqm.ark_offload_snapshot.saved_$opt")"
-			if [ "$tunnel_wan" = "1" ] && [ "$target" = "1" ]; then
+			if { [ "$tunnel_wan" = "1" ] || [ "$fw4_restore_blocked" = "1" ]; } && [ "$target" = "1" ]; then
 				target=0
 			fi
 		fi
@@ -2305,7 +2341,7 @@ sync_sqm_flow_offload() {
 			printf '1\n' > "$ecm_dir/ecm_db/defunct_all" || return 1
 		fi
 		[ "$sqm_active" = "1" ] && ark_sync_lan_selective_offload
-	elif [ "$saved" = "1" ] && { [ "$user_disabled" = "1" ] || [ "$tunnel_wan" = "0" ]; }; then
+	elif [ "$saved" = "1" ] && { [ "$user_disabled" = "1" ] || { [ "$tunnel_wan" = "0" ] && [ "$fw4_restore_blocked" = "0" ]; }; }; then
 		uci -q delete sqm.ark_offload_snapshot || return 1
 		uci commit sqm || return 1
 	fi
@@ -2338,7 +2374,25 @@ ark_sqm_purge_dev_runtime() {
 
 ark_sync_lan_selective_offload() {
 	local br_dev br_name seen=" " sys_net="${ARK_ROOT:-}/sys/class/net" guest_en=0 guest_dev="br-guest" _g_dl _g_ul
+	local _lan_mkb=524288 _lan_c=2 _lan_st _lan_tier="high" _lan_qm="64Mb" _lan_ql="10240" _lan_qe="ecn" _lan_mb _lan_txq _lan_pq _lan_cmem
 	[ -z "${ARK_ROOT:-}" ] || [ "${ARK_SQM_TEST_TC:-0}" = "1" ] || return 0
+	if ! command -v ark_hw_compute_ram_tier_params >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+	fi
+	if [ -r "${ARK_ROOT:-}/proc/meminfo" ]; then
+		_lan_mkb="$(awk '/^MemTotal:/ {print $2; exit}' "${ARK_ROOT:-}/proc/meminfo" 2>/dev/null || echo 524288)"
+	fi
+	if [ -r "${ARK_ROOT:-}/proc/cpuinfo" ]; then
+		_lan_c="$(grep -c '^processor' "${ARK_ROOT:-}/proc/cpuinfo" 2>/dev/null || echo 2)"
+	fi
+	_lan_st="$(_ark_sqm_uci get equipe_perf.settings.ram_tier 2>/dev/null || true)"
+	if command -v ark_hw_compute_ram_tier_params >/dev/null 2>&1; then
+		ark_hw_compute_ram_tier_params "$_lan_mkb" "$_lan_c" "$_lan_st"
+		_lan_tier="${ARK_RAM_TIER:-high}"; _lan_qm="${ARK_QDISC_MEM:-64Mb}"; _lan_ql="${ARK_QDISC_LIMIT:-10240}"; _lan_qe="${ARK_QDISC_ECN:-ecn}"
+	fi
+	[ "$_lan_qe" = "ecn" ] || _lan_qe="noecn"
+	_lan_mb="${_lan_qm%%[!0-9]*}"
+	case "$_lan_mb" in ''|*[!0-9]*) _lan_mb=16 ;; esac
 	if [ "$(_ark_sqm_uci get qos_equipe.guest.enabled 2>/dev/null || echo 0)" = "1" ]; then
 		_g_dl="$(_ark_sqm_uci get qos_equipe.guest.download_kbps 2>/dev/null || echo 0)"
 		_g_ul="$(_ark_sqm_uci get qos_equipe.guest.upload_kbps 2>/dev/null || echo 0)"
@@ -2384,9 +2438,17 @@ ark_sync_lan_selective_offload() {
 				command -v ethtool >/dev/null 2>&1 && ethtool -K "$br_name" gro on gso on tso on 2>/dev/null || true
 				ark_sqm_apply_link_caps "$br_name" 65536 65536 1000
 				command -v ethtool >/dev/null 2>&1 && ethtool -A "$br_name" autoneg off rx off tx off 2>/dev/null || true
-				# L2-P0-204: Preserva root mq em NICs LAN multi-fila (substitui apenas folhas fq_codel)
-				if [ -d "$br_dev/queues/tx-1" ]; then
+				# L2-P0-204 / V-P1-7: Preserva root mq em NICs LAN multi-fila (pula mq em low/ultra_low) e preserva memory_limit/limit/ecn do tier RAM
+				if [ "$_lan_tier" != "low" ] && [ "$_lan_tier" != "ultra_low" ] && [ -d "$br_dev/queues/tx-1" ]; then
 					local _mq_root _txq_dir _txq_idx _txq_hex _mq_done=0
+					_lan_txq=0
+					for _txq_dir in "$br_dev"/queues/tx-*; do
+						[ -d "$_txq_dir" ] && _lan_txq=$((_lan_txq + 1))
+					done
+					[ "$_lan_txq" -gt 0 ] || _lan_txq=1
+					_lan_pq=$((_lan_mb / _lan_txq))
+					[ "$_lan_pq" -lt 4 ] && _lan_pq=4
+					_lan_cmem="${_lan_pq}Mb"
 					_mq_root="$(tc qdisc show dev "$br_name" 2>/dev/null | awk '/^qdisc mq / {print $3; exit}')"
 					if [ -z "$_mq_root" ] && tc qdisc replace dev "$br_name" root handle 1: mq 2>/dev/null; then
 						_mq_root="1:"
@@ -2397,15 +2459,15 @@ ark_sync_lan_selective_offload() {
 							_txq_idx="${_txq_dir##*/tx-}"
 							case "$_txq_idx" in ''|*[!0-9]*) continue ;; esac
 							_txq_hex="$(printf '%x' "$((_txq_idx + 1))")"
-							tc qdisc replace dev "$br_name" parent "${_mq_root}${_txq_hex}" fq_codel limit 10240 quantum 1514 target 10ms interval 100ms ecn 2>/dev/null || true
+							tc qdisc replace dev "$br_name" parent "${_mq_root}${_txq_hex}" fq_codel memory_limit "$_lan_cmem" limit "$_lan_ql" quantum 1514 target 5ms interval 100ms "$_lan_qe" 2>/dev/null || true
 							_mq_done=1
 						done
-						[ "$_mq_done" = "1" ] || tc qdisc replace dev "$br_name" parent "${_mq_root}1" fq_codel limit 10240 quantum 1514 target 10ms interval 100ms ecn 2>/dev/null || true
+						[ "$_mq_done" = "1" ] || tc qdisc replace dev "$br_name" parent "${_mq_root}1" fq_codel memory_limit "$_lan_cmem" limit "$_lan_ql" quantum 1514 target 5ms interval 100ms "$_lan_qe" 2>/dev/null || true
 					else
-						tc qdisc replace dev "$br_name" root fq_codel limit 10240 quantum 1514 target 10ms interval 100ms ecn 2>/dev/null || true
+						tc qdisc replace dev "$br_name" root fq_codel memory_limit "$_lan_qm" limit "$_lan_ql" quantum 1514 target 5ms interval 100ms "$_lan_qe" 2>/dev/null || true
 					fi
 				else
-					tc qdisc replace dev "$br_name" root fq_codel limit 10240 quantum 1514 target 10ms interval 100ms ecn 2>/dev/null || true
+					tc qdisc replace dev "$br_name" root fq_codel memory_limit "$_lan_qm" limit "$_lan_ql" quantum 1514 target 5ms interval 100ms "$_lan_qe" 2>/dev/null || true
 				fi
 				;;
 		esac
@@ -2854,7 +2916,12 @@ ark_sqm_select_engine() {
 			uci -q set "equipe_dashboard.settings.sqm_engine=$old_engine" || return 1
 		fi
 		uci commit equipe_dashboard || return 1
-		ark_sqm_restart_checked >/dev/null 2>&1 || echo 'Falha tambem ao reconstruir o motor SQM anterior' >&2
+		if ark_sqm_restart_checked >/dev/null 2>&1; then
+			ark_promote_cake_mq >/dev/null 2>&1 || true
+			! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true; command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+		else
+			echo 'Falha tambem ao reconstruir o motor SQM anterior' >&2
+		fi
 		rm -f "$stage/sqm"; rmdir "$stage" 2>/dev/null || true
 		echo 'Falha ao aplicar motor SQM; configuracao anterior restaurada' >&2
 		return 1
@@ -2903,7 +2970,12 @@ ark_sqm_set_cake_ingress_mode() {
 			uci -q set "equipe_dashboard.settings.cake_ingress_mode=$old_mode" || return 1
 		fi
 		uci commit equipe_dashboard || return 1
-		ark_sqm_restart_checked >/dev/null 2>&1 || echo 'Falha tambem ao reconstruir modo Ingress anterior' >&2
+		if ark_sqm_restart_checked >/dev/null 2>&1; then
+			ark_promote_cake_mq >/dev/null 2>&1 || true
+			! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true; command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+		else
+			echo 'Falha tambem ao reconstruir modo Ingress anterior' >&2
+		fi
 		rm -f "$stage/sqm"; rmdir "$stage" 2>/dev/null || true
 		echo 'Falha ao aplicar modo de Download CAKE; configuracao anterior restaurada' >&2
 		return 1
@@ -3791,8 +3863,8 @@ handle_sqm() {
 				[ "$prev_feat_udis" = "__unset__" ] && uci -q delete equipe_dashboard.sqm.user_disabled || uci -q set "equipe_dashboard.sqm.user_disabled=$prev_feat_udis"
 				uci -q commit equipe_dashboard 2>/dev/null || true
 				rm -f "${ARK_ROOT:-}/tmp/ark-features.cache" /tmp/ark-features.cache 2>/dev/null || true
-				# WAN-09: restaurar qdiscs em runtime apos rollback
-				[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart >/dev/null 2>&1 || true
+				# WAN-09 / V-P1-13: restaurar qdiscs + cake_mq + ark_hybrid_ft em runtime apos rollback
+				[ -z "${ARK_ROOT:-}" ] && ark_sqm_restart_with_accel >/dev/null 2>&1 || true
 				return 1
 			fi
 		else

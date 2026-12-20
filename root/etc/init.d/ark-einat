@@ -36,12 +36,23 @@ start_service() {
 	ark_einat_write_toml "$_mode" "$EINAT_TOML" || return 1
 	[ -s "$EINAT_TOML" ] || return 1
 
+	# Post-sysupgrade safety: ensure 10-ark-einat.nft drop-ins exist and validate via fw4 check.
+	local _drop_rc=0
+	ark_einat_sync_fw4_dropins_checked "$_mode" || _drop_rc=$?
+	if [ "$_drop_rc" -eq 1 ]; then
+		return 1
+	fi
+
 	procd_open_instance "ark-einat"
 	procd_set_param command "$EINAT_BIN" -c "$EINAT_TOML"
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_close_instance
+
+	if [ "$_drop_rc" -eq 0 ] && command -v ark_fw4_reload_preserving_upnp >/dev/null 2>&1; then
+		ark_fw4_reload_preserving_upnp
+	fi
 }
 
 service_triggers() {
@@ -65,7 +76,7 @@ reload_service() {
 		stop
 		return 0
 	fi
-	local _mode _wan_z _srcnat_f _old_srcnat _new_toml _need_restart=0 _need_fw=0
+	local _mode _new_toml _need_restart=0 _need_fw=0 _drop_rc=0
 	_mode="$(uci -q get equipe_dashboard.nat.einat_mode 2>/dev/null || echo hybrid)"
 	case "$_mode" in
 		full|2) _mode="2" ;;
@@ -78,19 +89,8 @@ reload_service() {
 	fi
 	rm -f "$_new_toml" 2>/dev/null || true
 
-	_wan_z="$(ark_einat_wan_zone_name)"
-	_srcnat_f="/usr/share/nftables.d/chain-pre/srcnat_${_wan_z}/${ARK_EINAT_DROPIN_NAME}"
-	_old_srcnat="/tmp/ark-einat-srcnat.prev"
-	[ -f "$_srcnat_f" ] && cp -f "$_srcnat_f" "$_old_srcnat" 2>/dev/null || rm -f "$_old_srcnat" 2>/dev/null || true
-	ark_einat_write_fw4_dropins "$_mode" >/dev/null 2>&1 || true
-	if [ ! -f "$_old_srcnat" ] || ! cmp -s "$_old_srcnat" "$_srcnat_f" 2>/dev/null; then
-		if command -v fw4 >/dev/null 2>&1 && ! fw4 check >/dev/null 2>&1; then
-			[ -f "$_old_srcnat" ] && mv -f "$_old_srcnat" "$_srcnat_f" 2>/dev/null || ark_einat_clean_fw4_dropins
-		else
-			_need_fw=1
-		fi
-	fi
-	rm -f "$_old_srcnat" 2>/dev/null || true
+	ark_einat_sync_fw4_dropins_checked "$_mode" || _drop_rc=$?
+	[ "$_drop_rc" -eq 0 ] && _need_fw=1
 
 	if [ "$_need_restart" = "1" ]; then
 		stop

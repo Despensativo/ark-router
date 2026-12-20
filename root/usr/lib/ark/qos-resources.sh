@@ -262,6 +262,13 @@ ark_qos_egress_mq_eligible() {
             1) return 0 ;;
         esac
     fi
+    # V-P0-6: Require 701-03 (ARK_KCAP_CAKE_MQ_SAFE=1) and honor ark_kernel_accel=off on real/kernel-declared systems.
+    ark_kernel_caps_load
+    if [ "${ARK_KCAP_CAKE_MQ_SAFE:-0}" != "1" ]; then
+        if [ -z "${ARK_ROOT:-}" ] || [ "${ARK_KCAP_ACCEL_MODE:-auto}" = "off" ] || [ -n "${ARK_TEST_KVER:-}" ] || [ -r "${ARK_ROOT}/proc/sys/kernel/osrelease" ]; then
+            return 1
+        fi
+    fi
     uev_file="${ARK_ROOT:-}/sys/class/net/${iface}/uevent"
     [ -n "${ARK_ROOT:-}" ] || [ -f "$uev_file" ] || uev_file="/sys/class/net/${iface}/uevent"
     if [ -f "$uev_file" ]; then
@@ -280,10 +287,9 @@ ark_qos_egress_mq_eligible() {
             mtk_soc_eth)
                 # [AL-ARK-024][AL-ARK-035] Stock mtk_soc_eth hardcodes queue=mac->id ignoring xps_cpus;
                 # unlock automatically ONLY when ARK Custom Kernel advertises 999-9915 (mtk_wan_tx_mq=1).
-                ark_kernel_caps_load
                 [ "${ARK_KCAP_MTK_WAN_TX_MQ:-0}" = "1" ] && return 0
                 return 1 ;;
-            mt7530*|ess_edma|qca*|ag71xx|ar933x*|*dwmac*|stmmac*|bcm4908*|bcm63xx*|bgmac*|b53*|mvneta|mvpp2|fec|r8152|ax88179*|cdc_*|rndis_*|smsc*)
+            mt7530*|ess_edma|qca*|ag71xx|ar933x*|*dwmac*|stmmac*|bcm4908*|bcm63xx*|bcmgenet*|bgmac*|b53*|mvneta|mvpp2|fec|r8152|ax88179*|cdc_*|rndis_*|smsc*)
                 return 1 ;;
         esac
     fi
@@ -432,6 +438,37 @@ ark_qos_install_ctinfo() {
         "$tc_cmd" filter del dev "$dev" parent ffff: pref "$ip6_pref" 2>/dev/null || true
         ark_qos_ctinfo_fallback
         return 1
+    fi
+    return 0
+}
+
+# V-P1-13: Serialized SQM restart that restores cake_mq, voice-tin filters, gaming ports/BQL, and ark_hybrid_ft.
+ark_sqm_restart_with_accel() {
+    local _sqm_init="${ARK_ROOT:-}/etc/init.d/sqm"
+    local _lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
+    local _rc=0 _s _if
+    [ -x "$_sqm_init" ] || return 0
+    "$_sqm_init" restart >/dev/null 2>&1 || _rc=$?
+    [ "$_rc" -eq 0 ] || return "$_rc"
+    if [ "${ARK_IN_SQM_RESTART_ACCEL:-0}" != "1" ]; then
+        ARK_IN_SQM_RESTART_ACCEL=1
+        if ! command -v ark_promote_cake_mq >/dev/null 2>&1 && [ -f "${_lib_dir}/modules/sqm.sh" ]; then
+            . "${_lib_dir}/modules/sqm.sh" 2>/dev/null || true
+        fi
+        if [ "${ARK_IN_SQM_PROMOTE:-0}" != "1" ]; then
+            command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq >/dev/null 2>&1 || true
+        elif command -v ark_apply_ingress_voice_tin_filters >/dev/null 2>&1; then
+            for _s in $(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} show sqm 2>/dev/null | sed -n 's/^sqm\.\([^.=]*\)=queue$/\1/p'); do
+                [ "$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "sqm.${_s}.enabled" 2>/dev/null || echo 0)" = "1" ] || continue
+                _if="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get "sqm.${_s}.interface" 2>/dev/null || true)"
+                [ -n "$_if" ] && ark_apply_ingress_voice_tin_filters "$_if" >/dev/null 2>&1 || true
+            done
+        fi
+        if ! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${_lib_dir}/hw-tune.sh" ]; then
+            . "${_lib_dir}/hw-tune.sh" 2>/dev/null || true
+        fi
+        command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+        ARK_IN_SQM_RESTART_ACCEL=0
     fi
     return 0
 }

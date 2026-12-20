@@ -139,8 +139,12 @@ starlink_setup_policy_routing() {
 				ip rule add fwmark "${mark}/0x00ff00ff" lookup "$table" priority "$rule_prio" 2>/dev/null || true
 			fi
 
-			prerouting_rules="${prerouting_rules}\t\tiifname { \"lo\", \"br-lan\", \"wg*\", \"zt*\" } fib daddr type local tcp dport $port counter dnat ip to 192.168.100.1:9200\n"
-			mangle_pre_rules="${mangle_pre_rules}\t\tiifname { \"lo\", \"br-lan\", \"wg*\", \"zt*\" } fib daddr type local tcp dport $port counter meta mark set meta mark & 0xff00ff00 | $mark\n"
+			prerouting_rules="${prerouting_rules}\t\tiifname { \"lo\", \"br-lan\" } fib daddr type local tcp dport $port counter dnat ip to 192.168.100.1:9200\n"
+			prerouting_rules="${prerouting_rules}\t\tiifname \"wg*\" fib daddr type local tcp dport $port counter dnat ip to 192.168.100.1:9200\n"
+			prerouting_rules="${prerouting_rules}\t\tiifname \"zt*\" fib daddr type local tcp dport $port counter dnat ip to 192.168.100.1:9200\n"
+			mangle_pre_rules="${mangle_pre_rules}\t\tiifname { \"lo\", \"br-lan\" } fib daddr type local tcp dport $port counter meta mark set meta mark & 0xff00ff00 | $mark\n"
+			mangle_pre_rules="${mangle_pre_rules}\t\tiifname \"wg*\" fib daddr type local tcp dport $port counter meta mark set meta mark & 0xff00ff00 | $mark\n"
+			mangle_pre_rules="${mangle_pre_rules}\t\tiifname \"zt*\" fib daddr type local tcp dport $port counter meta mark set meta mark & 0xff00ff00 | $mark\n"
 			output_nat_rules="${output_nat_rules}\t\tip daddr 127.0.0.1 tcp dport $port counter dnat ip to 192.168.100.1:9200\n"
 			mangle_out_rules="${mangle_out_rules}\t\tip daddr 127.0.0.1 tcp dport $port counter meta mark set meta mark & 0xff00ff00 | $mark\n"
 		done

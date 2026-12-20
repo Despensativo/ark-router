@@ -5,7 +5,7 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.47"
+ARK_ROUTER_VERSION="2.2.48"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
@@ -1146,12 +1146,17 @@ ark_has_einat_ebpf() {
 	{ command -v einat >/dev/null 2>&1 || [ -x /usr/bin/einat ] || [ -x /etc/init.d/einat ]; } && ark_has_kernel_btf
 }
 
-ark_einat_active() {
-	local rp="${ARK_ROOT:-}"
-	[ -z "$rp" ] && pidof einat >/dev/null 2>&1 && return 0
-	[ "$(_ark_nat_uci get equipe_dashboard.nat.einat_enabled 2>/dev/null || echo 0)" = "1" ] && return 0
-	[ "$(_ark_nat_uci get einat.global.enabled 2>/dev/null || echo 0)" = "1" ]
+ark_einat_configured() {
+	[ "$(_ark_nat_uci get equipe_dashboard.nat.einat_enabled 2>/dev/null || echo 0)" = "1" ] || [ "$(_ark_nat_uci get einat.global.enabled 2>/dev/null || echo 0)" = "1" ]
 }
+ark_einat_running() {
+	local rp="${ARK_ROOT:-}"
+	[ -z "$rp" ] && { pidof einat >/dev/null 2>&1; return $?; }
+	[ -f "${rp}/tmp/ark-einat.dead" ] && return 1
+	[ -f "${rp}/tmp/ark-einat.pid" ] && return 0
+	ark_einat_configured
+}
+ark_einat_active() { ark_einat_running; }
 
 ark_einat_mode() {
 	local _m
@@ -1160,7 +1165,7 @@ ark_einat_mode() {
 		case "$_m" in 2|full) printf 'full\n' ;; *) printf 'hybrid\n' ;; esac
 		return 0
 	fi
-	ark_einat_active && printf 'external\n' || printf 'off\n'
+	ark_einat_running && printf 'external\n' || printf 'off\n'
 }
 
 ark_einat_sfo_compatible() {
@@ -1273,7 +1278,9 @@ ark_nat_detect_capabilities() {
 		eim_persistent=1
 	fi
 	upnp_active=0
-	[ "$(_ark_nat_uci get upnpd.config.enabled 2>/dev/null || echo 0)" = "1" ] && upnp_active=1
+	if ! ark_is_satellite_or_ap && ! ark_is_hub_mode && [ "$(_ark_nat_uci get upnpd.config.enabled 2>/dev/null || echo 0)" = "1" ]; then
+		if [ -z "$root_prefix" ]; then pidof miniupnpd >/dev/null 2>&1 && upnp_active=1; elif [ ! -f "${root_prefix}/tmp/ark-miniupnpd.dead" ]; then upnp_active=1; fi
+	fi
 	igdv1_enabled=0
 	[ "$(_ark_nat_uci get upnpd.config.igdv1 2>/dev/null || echo 0)" = "1" ] && igdv1_enabled=1
 	ipv6_pinholes=1
@@ -1391,7 +1398,7 @@ ark_optimize_nat_endpoint_independent() {
 			cp -f "$rom_tpl" "$cur_tpl" 2>/dev/null || true
 			need_fw4_reload=1
 		fi
-		if { [ "$pref_mode" = "1" ] || [ "$pref_mode" = "2" ]; } && ark_has_fw4_fullcone_support; then
+		if { [ "$pref_mode" = "1" ] || [ "$pref_mode" = "2" ]; } && ark_has_fw4_fullcone_support && ! ark_einat_configured; then
 			if [ "$(_ark_nat_uci get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" != "$pref_mode" ]; then
 				_ark_nat_uci set "firewall.@defaults[0].fullcone=$pref_mode"
 				_ark_nat_uci commit firewall 2>/dev/null || true
@@ -1417,7 +1424,7 @@ ark_optimize_nat_endpoint_independent() {
 	return 0
 }
 
-# Smart Split-CLAT: Sincroniza a tabela de roteamento 5200 (fwmark 0x1450)
+# Smart Split-CLAT: Sincroniza a tabela de roteamento 5200 (fwmark 0x4000/0x4000)
 # para que pacotes UDP de STUN/WebRTC/Jogos e sondagens locais saiam pela WAN nativa
 # (Cone NAT / IP fixo) enquanto TCP e QUIC 443 permanecem no Cloudflare Anycast (ark_clat6).
 ark_sync_clat_p2p_routes() {
@@ -1453,9 +1460,9 @@ ark_sync_clat_p2p_routes() {
 		while ip -4 rule del priority 895 2>/dev/null; do :; done
 		while ip -4 rule del priority 900 2>/dev/null; do :; done
 		while ip -4 rule del priority 902 2>/dev/null; do :; done
-		ip -4 rule add fwmark 0x1450 lookup main suppress_prefixlength 0 priority 895 2>/dev/null || true
+		ip -4 rule add fwmark 0x4000/0x4000 lookup main suppress_prefixlength 0 priority 895 2>/dev/null || true
 		ip -4 rule add from "$wan_ip" lookup 5200 priority 900 2>/dev/null || true
-		ip -4 rule add fwmark 0x1450 lookup 5200 priority 902 2>/dev/null || true
+		ip -4 rule add fwmark 0x4000/0x4000 lookup 5200 priority 902 2>/dev/null || true
 	else
 		while ip -4 rule del priority 900 2>/dev/null; do :; done
 		ip -4 route flush table 5200 2>/dev/null || true
@@ -3848,6 +3855,7 @@ ark_wan_detect_tunnel() {
 
 ark_has_tunnel_wan() {
 	local s sp wan1_dis
+	{ [ "$(_ark_uci get equipe_dashboard.speedify.desired_state 2>/dev/null || true)" = "connected" ] || [ -d "${ARK_ROOT:-}/sys/class/net/connectify0" ]; } && return 0
 	wan1_dis="$(_ark_uci get network.ark_ports.wan1_disabled 2>/dev/null || echo 0)"
 	for s in $(_ark_uci show network 2>/dev/null | sed -n 's/^network\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
 		[ "$s" = "wan" ] && [ "$wan1_dis" = "1" ] && continue
@@ -3860,6 +3868,21 @@ ark_has_tunnel_wan() {
 		esac
 	done
 	return 1
+}
+
+ark_can_restore_fw4_offload() {
+	local _fc _z _mw=0 _s _mi="${ARK_ROOT:-}/etc/init.d/mwan3"
+	{ ark_is_satellite_or_ap || ark_is_hub_mode || ark_has_active_device_limits || ark_has_tunnel_wan || ark_einat_configured || ark_qsdk_ecm_owns_offload; } && return 1
+	[ "$(_ark_uci get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)" = "1" ] && return 1
+	_ark_uci show sqm 2>/dev/null | grep -q "\.enabled='1'" && return 1
+	_fc="$(_ark_uci get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)"; case "$_fc" in 1|2) return 1 ;; esac
+	is_fw3 && { _z="$(firewall_wan_zone_section 2>/dev/null || true)"; [ -n "$_z" ] && [ "$(_ark_uci get "firewall.${_z}.fullcone" 2>/dev/null || echo 0)" = "1" ] && return 1; }
+	case "$(_ark_uci get equipe_dashboard.ipv6.mode 2>/dev/null || true)" in ipv6_only|ipv6_clat) return 1 ;; esac
+	ark_jool_instance_running 2>/dev/null && return 1
+	if [ -f "${ARK_ROOT:-}/etc/config/mwan3" ] && [ "$(_ark_uci get equipe_dashboard.mwan3.user_disabled 2>/dev/null || echo 0)" != "1" ] && { [ -n "${ARK_ROOT:-}" ] || { [ -x "$_mi" ] && "$_mi" enabled >/dev/null 2>&1; }; }; then
+		for _s in $(_ark_uci show mwan3 2>/dev/null | sed -n 's/^mwan3\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do [ "$(_ark_uci get "mwan3.${_s}.enabled" 2>/dev/null || echo 0)" = "1" ] && _mw=$((_mw + 1)); done; [ "$_mw" -ge 2 ] && return 1
+	fi
+	return 0
 }
 
 ark_wan_has_vlan() {

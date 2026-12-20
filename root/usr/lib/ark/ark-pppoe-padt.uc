@@ -344,7 +344,8 @@ function cmd_flush(target_iface) {
 	let dry_run = (getenv("ARK_PPPOE_PADT_DRY_RUN") == "1") || ((getenv("ARK_ROOT") || "") != "");
 	let force = (getenv("ARK_PPPOE_PADT_FORCE") == "1");
 	let test_guard = (getenv("ARK_PPPOE_PADT_TEST_GUARD") == "1");
-	let active_sessions = parse_proc_net_pppoe(fs.readfile(root_path("/proc/net/pppoe")) || "", detect_byteorder());
+	let byteorder = detect_byteorder();
+	let active_sessions = parse_proc_net_pppoe(fs.readfile(root_path("/proc/net/pppoe")) || "", byteorder);
 	let out_path = getenv("ARK_PPPOE_PADT_OUT") || "";
 	let sent_list = [];
 	let skipped_active = [];
@@ -367,7 +368,18 @@ function cmd_flush(target_iface) {
 		if (!frame)
 			continue;
 
-		let carrier_ok = wait_for_carrier(tx_dev, dry_run ? 1 : 100);
+		let carrier_ok = wait_for_carrier(tx_dev, dry_run ? 1 : 20);
+		if ((!dry_run || test_guard) && !force) {
+			active_sessions = parse_proc_net_pppoe(fs.readfile(root_path("/proc/net/pppoe")) || "", byteorder);
+			if (is_session_active(ifname, entry, active_sessions)) {
+				push(skipped_active, {
+					iface: ifname,
+					session_id_hex: entry.session_id_hex,
+					reason: "session_active_post_wait"
+				});
+				continue;
+			}
+		}
 		let pulses = 0;
 		if (dry_run || carrier_ok) {
 			for (let i = 0; i < 2; i++) {

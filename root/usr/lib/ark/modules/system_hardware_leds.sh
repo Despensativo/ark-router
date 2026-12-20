@@ -1878,6 +1878,26 @@ get_system_hardware_info_raw() {
 		ak_dg_val="$(cat "${rp_k}/sys/module/mtk_eth/parameters/dsa_gro" 2>/dev/null | tr -d ' \t\r\n' || true)"
 		case "$ak_dg_val" in 1|Y|y) ak_dsa_gro=true ;; esac
 	fi
+	ark_hybrid_ft_active=false; sfo_post_ifb_active=false
+	if [ -z "$rp_k" ]; then
+		if command -v nft >/dev/null 2>&1 && nft list table inet ark_hybrid_ft >/dev/null 2>&1; then
+			ark_hybrid_ft_active=true
+		fi
+	elif [ -s "${rp_k}/tmp/ark-hybrid-offload.nft" ]; then
+		ark_hybrid_ft_active=true
+	fi
+	if [ "$ark_hybrid_ft_active" = "true" ]; then
+		_sfo_sc=""; _sfo_ni=""
+		if [ -r "${rp_k}/sys/module/nf_flow_table/parameters/sqm_compat" ] && [ -r "${rp_k}/sys/module/ifb/parameters/nf_ingress" ]; then
+			_sfo_sc="$(cat "${rp_k}/sys/module/nf_flow_table/parameters/sqm_compat" 2>/dev/null | tr -d ' \t\r\n' || true)"
+			_sfo_ni="$(cat "${rp_k}/sys/module/ifb/parameters/nf_ingress" 2>/dev/null | tr -d ' \t\r\n' || true)"
+			case "${_sfo_sc}:${_sfo_ni}" in
+				1:1|1:Y|1:y|Y:1|Y:Y|Y:y|y:1|y:Y|y:y) sfo_post_ifb_active=true ;;
+			esac
+		elif [ -n "$rp_k" ] && [ "$ak_sfo_ifb" = "true" ] && [ -f "${rp_k}/tmp/ark-sfo-post-ifb.active" ]; then
+			sfo_post_ifb_active=true
+		fi
+	fi
 
 	printf '"cpu":{"cores":%s,"arch":"%s","arch_desc":"%s","model":"%s","freq_mhz":%s,"freq_str":"%s","usage_pct":%s,"per_core":%s},' \
 		"$cpu_cores" "$(json_escape "$cpu_arch")" "$(json_escape "$cpu_arch_desc")" \
@@ -1898,8 +1918,8 @@ get_system_hardware_info_raw() {
 	printf '"wifi":{"wifi_be":%s,"wifi_ax":%s,"wifi_ac":%s,"wifi_n":%s,"wifi_320":%s,"wifi_160":%s,"wifi_6g":%s,"wifi_wed_supported":%s,"wifi_wed_enabled":%s,"wifi_wed_configured":%s,"wifi_wed_reboot_required":%s},' \
 		"$wifi_be" "$wifi_ax" "$wifi_ac" "$wifi_n" "$wifi_320" "$wifi_160" "$wifi_6g" "$wifi_wed_supported" "$wifi_wed_enabled" "$wifi_wed_configured" "$wifi_wed_reboot_required"
 
-	printf '"offload":{"ppe_present":%s,"ppe_bound_flows":%s,"ppe_unbound_flows":%s,"wed_supported":%s,"wed_runtime_enabled":%s,"wed_configured_enabled":%s,"wed_reboot_required":%s,"wed_debug_present":%s,"wed_conflict_sqm":%s,"wed_missing_hw_offload":%s,"bridger_installed":%s,"bridger_active":%s,"wed_missing_bridger":%s,"wed_wo_rro_bounce":%s,"wed_wo_rro_risk":%s},' \
-		"$ppe_present" "$ppe_bound_flows" "$ppe_unbound_flows" "$wifi_wed_supported" "$wifi_wed_enabled" "$wifi_wed_configured" "$wifi_wed_reboot_required" "$wed_debug_present" "$wed_conflict_sqm" "$wed_missing_hw_offload" "$bridger_installed" "$bridger_active" "$wed_missing_bridger" "$wed_wo_rro_bounce" "$wed_wo_rro_risk"
+	printf '"offload":{"ppe_present":%s,"ppe_bound_flows":%s,"ppe_unbound_flows":%s,"wed_supported":%s,"wed_runtime_enabled":%s,"wed_configured_enabled":%s,"wed_reboot_required":%s,"wed_debug_present":%s,"wed_conflict_sqm":%s,"wed_missing_hw_offload":%s,"bridger_installed":%s,"bridger_active":%s,"wed_missing_bridger":%s,"wed_wo_rro_bounce":%s,"wed_wo_rro_risk":%s,"sfo_post_ifb_active":%s,"ark_hybrid_ft_active":%s},' \
+		"$ppe_present" "$ppe_bound_flows" "$ppe_unbound_flows" "$wifi_wed_supported" "$wifi_wed_enabled" "$wifi_wed_configured" "$wifi_wed_reboot_required" "$wed_debug_present" "$wed_conflict_sqm" "$wed_missing_hw_offload" "$bridger_installed" "$bridger_active" "$wed_missing_bridger" "$wed_wo_rro_bounce" "$wed_wo_rro_risk" "$sfo_post_ifb_active" "$ark_hybrid_ft_active"
 
 	# Thermal Profile & Dynamic Sensor Trip Points
 	default_warn_c=75

@@ -75,8 +75,30 @@ _ark_roaming_radio_band() {
 	esac
 }
 
-# Determina local_mode esperado do usteer: 0 (Multi-AP em rede) em satelite/AP ou mestre pareado; 1 (Solo) em roteador isolado
+# Retorna 0 quando todos os radios Wi-Fi estao desativados (ou wifi_user_disabled=1 sem radios ativos)
+_ark_roaming_all_radios_disabled() {
+	local total=0 dis=0 dev
+	if [ "$(_ark_roaming_uci get equipe_dashboard.main.wifi_user_disabled 2>/dev/null || echo '0')" = "1" ]; then
+		for dev in $(_ark_roaming_uci show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'); do
+			total=$((total + 1))
+			[ "$(_ark_roaming_uci get "wireless.$dev.disabled" 2>/dev/null || echo '0')" = "1" ] && dis=$((dis + 1))
+		done
+		[ "$total" -eq 0 ] || [ "$total" -eq "$dis" ] && return 0
+		return 1
+	fi
+	for dev in $(_ark_roaming_uci show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'); do
+		total=$((total + 1))
+		[ "$(_ark_roaming_uci get "wireless.$dev.disabled" 2>/dev/null || echo '0')" = "1" ] && dis=$((dis + 1))
+	done
+	[ "$total" -gt 0 ] && [ "$total" -eq "$dis" ]
+}
+
+# Determina local_mode esperado do usteer: 0 (Multi-AP em rede) em satelite/AP ou mestre pareado; 1 (Solo) em roteador isolado ou HUB com Wi-Fi desligado
 ark_usteer_expected_local_mode() {
+	if command -v ark_is_hub_mode >/dev/null 2>&1 && ark_is_hub_mode 2>/dev/null && _ark_roaming_all_radios_disabled; then
+		printf '1\n'
+		return 0
+	fi
 	if command -v ark_is_satellite_or_ap >/dev/null 2>&1 && ark_is_satellite_or_ap 2>/dev/null; then
 		printf '0\n'
 		return 0
@@ -89,13 +111,17 @@ ark_usteer_expected_local_mode() {
 	printf '1\n'
 }
 
+# Sentinela nao-correspondente usada quando exp_ssids e vazio (impede wildcard NULL do usteer sobre IoT/Guest)
+_ARK_USTEER_NO_SSID='__ark_usteer_none__'
+
 # Lista SSIDs de interfaces AP LAN ativas elegiveis para o usteer (1 por linha, ordenado).
-# Em local_mode=1 (Solo), inclui apenas SSIDs multi-banda (>= 2 radios locais ativos) para preservar rrm_nr_set estatico (AL-ARK-004).
+# Exclui Guest sempre; em local_mode=1 (Solo), exclui tambem isolate=1 e inclui apenas SSIDs multi-banda (>= 2 radios locais ativos, AL-ARK-004).
 ark_usteer_expected_ssids() {
-	local local_mode all_pairs all_ssids multi_ssids sec dev dev_dis mode dis net ssid
+	local local_mode all_pairs all_ssids multi_ssids sec dev dev_dis mode dis net iso ssid
 	local_mode="${1:-$(_ark_roaming_uci get usteer.@usteer[0].local_mode 2>/dev/null || echo '1')}"
 	all_pairs="$(
 		for sec in $(_ark_roaming_uci show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+			[ "${sec#*guest}" != "$sec" ] && continue
 			mode="$(_ark_roaming_uci get "wireless.$sec.mode" 2>/dev/null || echo 'ap')"
 			[ "$mode" = "ap" ] || continue
 			dis="$(_ark_roaming_uci get "wireless.$sec.disabled" 2>/dev/null || echo '0')"
@@ -108,6 +134,10 @@ ark_usteer_expected_ssids() {
 			net="$(_ark_roaming_uci get "wireless.$sec.network" 2>/dev/null || echo 'lan')"
 			[ -n "$net" ] || net='lan'
 			[ "$net" = "lan" ] || continue
+			if [ "$local_mode" != "0" ]; then
+				iso="$(_ark_roaming_uci get "wireless.$sec.isolate" 2>/dev/null || echo '0')"
+				[ "$iso" = "1" ] && continue
+			fi
 			ssid="$(_ark_roaming_uci get "wireless.$sec.ssid" 2>/dev/null || echo '')"
 			[ -n "$ssid" ] && printf '%s|%s\n' "${dev:-unknown}" "$ssid"
 		done
@@ -173,14 +203,16 @@ ark_usteer_configured_ssids() {
 
 # Retorna 0 quando usteer.ssid_list diverge dos SSIDs LAN ativos (desincronizado)
 ark_usteer_ssids_dirty() {
-	local exp_ssids cur_ssids
+	local exp_ssids target_ssids cur_ssids
 	exp_ssids="$(ark_usteer_expected_ssids "${1:-}")"
+	target_ssids="${exp_ssids:-$_ARK_USTEER_NO_SSID}"
 	cur_ssids="$(ark_usteer_configured_ssids)"
-	[ "$cur_ssids" != "$exp_ssids" ]
+	[ "$cur_ssids" != "$target_ssids" ]
 }
 
 # Sincroniza usteer.@usteer[0].ssid_list com os SSIDs LAN ativos sem duplicar entradas
-# WIF-26 / AL-ARK-004: se exp_ssids for vazio (local_mode=1 sem SSID multi-banda), remove ssid_list obsoleto.
+# V-P0-9 / AL-ARK-004: se exp_ssids for vazio (local_mode=1 sem SSID multi-banda), grava sentinela nao-correspondente
+# em vez de apagar ssid_list (lista vazia faz usteer assumir wildcard sobre TODOS os SSIDs, incl. IoT/Guest).
 ark_usteer_sync_ssids() {
 	local force_sync exp_ssids s_item
 	force_sync="${1:-0}"
@@ -197,6 +229,8 @@ ark_usteer_sync_ssids() {
 			done <<EOF
 $exp_ssids
 EOF
+		else
+			_ark_roaming_uci add_list "usteer.@usteer[0].ssid_list=${_ARK_USTEER_NO_SSID}"
 		fi
 		_ark_roaming_uci commit usteer 2>/dev/null || true
 	fi
@@ -533,7 +567,7 @@ ark_roaming_upgrade_migrate() {
 
 	if [ -f "${root_prefix}/etc/config/wireless" ]; then
 		for sec in $(_ark_roaming_uci show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
-			case "$sec" in *guest*) continue ;; esac
+			[ "${sec#*guest}" != "$sec" ] && continue
 			mode="$(_ark_roaming_uci get "wireless.$sec.mode" 2>/dev/null || echo 'ap')"
 			[ "$mode" = "ap" ] || continue
 			dis="$(_ark_roaming_uci get "wireless.$sec.disabled" 2>/dev/null || echo '0')"
@@ -577,7 +611,8 @@ ark_roaming_upgrade_migrate() {
 		[ "$wifi_changed" = "1" ] && _ark_roaming_uci commit wireless 2>/dev/null || true
 	fi
 
-	if [ "$(_ark_roaming_uci get equipe_dashboard.usteer.user_disabled 2>/dev/null || echo '0')" != "1" ] && \
+	if ! { command -v ark_is_hub_mode >/dev/null 2>&1 && ark_is_hub_mode 2>/dev/null && _ark_roaming_all_radios_disabled; } && \
+	   [ "$(_ark_roaming_uci get equipe_dashboard.usteer.user_disabled 2>/dev/null || echo '0')" != "1" ] && \
 	   [ "$(_ark_roaming_uci get equipe_dashboard.usteer.user_removed 2>/dev/null || echo '0')" != "1" ] && \
 	   [ "$(_ark_roaming_uci get equipe_dashboard.wifi.usteer_enabled 2>/dev/null || echo '1')" != "0" ]; then
 		u_init="${root_prefix}/etc/init.d/usteer"
@@ -617,6 +652,7 @@ ark_roaming_upgrade_migrate() {
 		chmod 600 "${root_prefix}/etc/config/equipe_dashboard" 2>/dev/null || true
 
 	if [ "$exp_lm" = "0" ] && \
+	   ! { command -v ark_is_hub_mode >/dev/null 2>&1 && ark_is_hub_mode 2>/dev/null && _ark_roaming_all_radios_disabled; } && \
 	   [ "$(_ark_roaming_uci get equipe_dashboard.wifi.iot_rebind_enabled 2>/dev/null || echo '1')" != "0" ] && \
 	   [ "$(_ark_roaming_uci get equipe_dashboard.roam_rebind.user_disabled 2>/dev/null || echo '0')" != "1" ]; then
 		rebind_init="${root_prefix}/etc/init.d/ark-roam-rebind"

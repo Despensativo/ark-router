@@ -499,6 +499,8 @@ system_network_mode_set() {
 			if [ "$hub_wifi_policy" = "off" ] || [ "$hub_wifi_policy" = "on" ]; then
 				local target_dis="0"
 				[ "$hub_wifi_policy" = "off" ] && target_dis="1"
+				uci -q get equipe_dashboard.main >/dev/null 2>&1 || uci -q set equipe_dashboard.main=main
+				uci -q set "equipe_dashboard.main.wifi_user_disabled=$target_dis"
 				# Inclui secoes nomeadas E anonimas (@wifi-device[N] / @wifi-iface[N]) - L3-P0-210
 				for w_sec in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'); do
 					uci -q set "wireless.$w_sec.disabled=$target_dis"
@@ -759,7 +761,12 @@ system_network_mode_set() {
 			[ -x /etc/init.d/ark-roam-rebind ] && { /etc/init.d/ark-roam-rebind stop >/dev/null 2>&1 || true; /etc/init.d/ark-roam-rebind disable >/dev/null 2>&1 || true; }
 			if [ "$_sv_sqm" = "1" ] && [ -x /etc/init.d/sqm ] && [ "$(uci -q get equipe_dashboard.sqm.user_disabled 2>/dev/null || echo 0)" != "1" ]; then
 				/etc/init.d/sqm enable >/dev/null 2>&1 || true
-				/etc/init.d/sqm restart >/dev/null 2>&1 || true
+				command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload >/dev/null 2>&1 || true
+				if command -v ark_sqm_restart_with_accel >/dev/null 2>&1; then
+					ark_sqm_restart_with_accel >/dev/null 2>&1 || true
+				else
+					/etc/init.d/sqm restart >/dev/null 2>&1 || true
+				fi
 			fi
 			if [ "$_sv_upnp" = "1" ] && [ -x /etc/init.d/miniupnpd ] && [ "$(uci -q get equipe_dashboard.upnp.user_disabled 2>/dev/null || echo 0)" != "1" ]; then
 				/etc/init.d/miniupnpd enable >/dev/null 2>&1 || true
@@ -1165,21 +1172,25 @@ _ark_nat64_sync_offload() {
 		sv_fo="$(uci -q get equipe_dashboard.ipv6.saved_nat64_offload 2>/dev/null || true)"
 		sv_hw="$(uci -q get equipe_dashboard.ipv6.saved_nat64_offload_hw 2>/dev/null || true)"
 		if [ -n "$sv_fo" ]; then
-			local _n64_mw_init="${ARK_ROOT:-}/etc/init.d/mwan3" _n64_mw_cnt=0 _n64_w
-			uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && can_restore=0
-			command -v ark_has_active_device_limits >/dev/null 2>&1 && ark_has_active_device_limits && can_restore=0
-			command -v ark_has_tunnel_wan >/dev/null 2>&1 && ark_has_tunnel_wan && can_restore=0
-			case "$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" in 1|2) can_restore=0 ;; esac
-			[ "$(uci -q get einat.global.enabled 2>/dev/null || echo 0)" = "1" ] && can_restore=0
-			command -v ark_einat_active >/dev/null 2>&1 && ark_einat_active && can_restore=0
-			[ "$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)" = "1" ] && can_restore=0
-			if [ "$can_restore" = "1" ] && [ -f "${ARK_ROOT:-}/etc/config/mwan3" ] && \
-			   [ "$(uci -q get equipe_dashboard.mwan3.user_disabled 2>/dev/null || echo 0)" != "1" ] && \
-			   { [ -n "${ARK_ROOT:-}" ] || { [ -x "$_n64_mw_init" ] && "$_n64_mw_init" enabled >/dev/null 2>&1; }; }; then
-				for _n64_w in $(_ark_mwan3_active_wans 2>/dev/null); do
-					[ "$(uci -q get "mwan3.$_n64_w.enabled" 2>/dev/null || echo 0)" = "1" ] && _n64_mw_cnt=$((_n64_mw_cnt + 1))
-				done
-				[ "$_n64_mw_cnt" -ge 2 ] && can_restore=0
+			if command -v ark_can_restore_fw4_offload >/dev/null 2>&1; then
+				ark_can_restore_fw4_offload || can_restore=0
+			else
+				local _n64_mw_init="${ARK_ROOT:-}/etc/init.d/mwan3" _n64_mw_cnt=0 _n64_w
+				uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && can_restore=0
+				command -v ark_has_active_device_limits >/dev/null 2>&1 && ark_has_active_device_limits && can_restore=0
+				command -v ark_has_tunnel_wan >/dev/null 2>&1 && ark_has_tunnel_wan && can_restore=0
+				case "$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" in 1|2) can_restore=0 ;; esac
+				[ "$(uci -q get einat.global.enabled 2>/dev/null || echo 0)" = "1" ] && can_restore=0
+				command -v ark_einat_configured >/dev/null 2>&1 && ark_einat_configured && can_restore=0
+				[ "$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)" = "1" ] && can_restore=0
+				if [ "$can_restore" = "1" ] && [ -f "${ARK_ROOT:-}/etc/config/mwan3" ] && \
+				   [ "$(uci -q get equipe_dashboard.mwan3.user_disabled 2>/dev/null || echo 0)" != "1" ] && \
+				   { [ -n "${ARK_ROOT:-}" ] || { [ -x "$_n64_mw_init" ] && "$_n64_mw_init" enabled >/dev/null 2>&1; }; }; then
+					for _n64_w in $(_ark_mwan3_active_wans 2>/dev/null); do
+						[ "$(uci -q get "mwan3.$_n64_w.enabled" 2>/dev/null || echo 0)" = "1" ] && _n64_mw_cnt=$((_n64_mw_cnt + 1))
+					done
+					[ "$_n64_mw_cnt" -ge 2 ] && can_restore=0
+				fi
 			fi
 			if [ "$can_restore" = "1" ]; then
 				uci -q set "firewall.@defaults[0].flow_offloading=$sv_fo"
@@ -1241,7 +1252,11 @@ EOF
 		fi
 	else
 		ark_sync_ipv6_doh_fastfail 0
-		_ark_nat64_sync_offload 0
+		if [ "$cur_mode" = "ipv6_clat" ]; then
+			_ark_nat64_sync_offload 1
+		else
+			_ark_nat64_sync_offload 0
+		fi
 		if [ -z "${ARK_ROOT:-}" ] && command -v jool >/dev/null 2>&1; then
 			jool instance remove "ark_nat64" >/dev/null 2>&1 || true
 		fi
@@ -1906,13 +1921,13 @@ sync_ipv6_clat_tunnel() {
 			uci -q set "network.wan.metric=$fallback_metric"
 			if [ "$wan_proto" != "none" ] && [ "$wan_proto" != "dhcpv6" ]; then
 				uci -q set network.ark_clat_local=rule
-				uci -q set network.ark_clat_local.mark='0x1450'
+				uci -q set network.ark_clat_local.mark='0x4000/0x4000'
 				uci -q set network.ark_clat_local.lookup='main'
 				uci -q set network.ark_clat_local.suppress_prefixlength='0'
 				uci -q set network.ark_clat_local.priority='895'
 
 				uci -q set network.ark_clat_p2p=rule
-				uci -q set network.ark_clat_p2p.mark='0x1450'
+				uci -q set network.ark_clat_p2p.mark='0x4000/0x4000'
 				uci -q set network.ark_clat_p2p.lookup='5200'
 				uci -q set network.ark_clat_p2p.priority='902'
 
@@ -1923,7 +1938,7 @@ sync_ipv6_clat_tunnel() {
 				uci -q set firewall.ark_clat_p2p_udp.family='ipv4'
 				uci -q set firewall.ark_clat_p2p_udp.proto='udp'
 				uci -q set firewall.ark_clat_p2p_udp.dest_port='1024-65535'
-				uci -q set firewall.ark_clat_p2p_udp.set_mark='0x1450'
+				uci -q set firewall.ark_clat_p2p_udp.set_mark='0x4000/0x4000'
 				uci -q set firewall.ark_clat_p2p_udp.target='MARK'
 
 				uci -q set firewall.ark_clat_p2p_low=rule
@@ -1933,7 +1948,7 @@ sync_ipv6_clat_tunnel() {
 				uci -q set firewall.ark_clat_p2p_low.family='ipv4'
 				uci -q set firewall.ark_clat_p2p_low.proto='udp'
 				uci -q set firewall.ark_clat_p2p_low.dest_port='88 500'
-				uci -q set firewall.ark_clat_p2p_low.set_mark='0x1450'
+				uci -q set firewall.ark_clat_p2p_low.set_mark='0x4000/0x4000'
 				uci -q set firewall.ark_clat_p2p_low.target='MARK'
 
 				uci -q set firewall.ark_clat_p2p_out=rule
@@ -1942,7 +1957,7 @@ sync_ipv6_clat_tunnel() {
 				uci -q set firewall.ark_clat_p2p_out.family='ipv4'
 				uci -q set firewall.ark_clat_p2p_out.proto='udp'
 				uci -q set firewall.ark_clat_p2p_out.dest_port='3478 3479 5349 19302'
-				uci -q set firewall.ark_clat_p2p_out.set_mark='0x1450'
+				uci -q set firewall.ark_clat_p2p_out.set_mark='0x4000/0x4000'
 				uci -q set firewall.ark_clat_p2p_out.target='MARK'
 
 				if [ -f "${ARK_ROOT:-}/etc/config/upnpd" ] || [ -f /etc/config/upnpd ]; then

@@ -283,6 +283,7 @@ esac
             f.write("{% if (fw4.default_option('fullcone')): %}fullcone;{% endif %}\n")
         self.sb.uci_set("sqm.wan1.enabled=0")
         self.sb.uci_set("sqm.wan2.enabled=0")
+        self.sb.uci_set("mwan3.wan2.enabled=0")
         self.sb.uci_set("firewall.@defaults[0].flow_offloading=1")
 
         res_fw4_on = self.sb.run_control("nat-fullcone-set", "2")

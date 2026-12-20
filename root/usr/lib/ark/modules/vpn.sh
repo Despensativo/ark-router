@@ -539,12 +539,17 @@ _wgclient_offload_guard_apply() {
 }
 
 _wgclient_offload_guard_restore() {
-	local saved_fo saved_fo_hw
+	local saved_fo saved_fo_hw _can_res=0
 	saved_fo="$(uci -q get equipe_dashboard.vpn.saved_flow_offloading 2>/dev/null || true)"
 	saved_fo_hw="$(uci -q get equipe_dashboard.vpn.saved_flow_offloading_hw 2>/dev/null || true)"
 	[ -n "$saved_fo" ] || [ -n "$saved_fo_hw" ] || return 0
-	if ! uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && \
-	   ! { command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; }; then
+	if command -v ark_can_restore_fw4_offload >/dev/null 2>&1; then
+		ark_can_restore_fw4_offload && _can_res=1
+	elif ! uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && \
+	     ! { command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; }; then
+		_can_res=1
+	fi
+	if [ "$_can_res" = "1" ]; then
 		[ -n "$saved_fo" ] && uci -q set "firewall.@defaults[0].flow_offloading=$saved_fo"
 		[ -n "$saved_fo_hw" ] && uci -q set "firewall.@defaults[0].flow_offloading_hw=$saved_fo_hw"
 		uci commit firewall 2>/dev/null || true
@@ -552,6 +557,10 @@ _wgclient_offload_guard_restore() {
 	uci -q delete equipe_dashboard.vpn.saved_flow_offloading 2>/dev/null || true
 	uci -q delete equipe_dashboard.vpn.saved_flow_offloading_hw 2>/dev/null || true
 	uci commit equipe_dashboard 2>/dev/null || true
+	if ! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+	fi
+	command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
 }
 
 _wgclient_dns_apply() {

@@ -27,6 +27,10 @@ chmod +x /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /www/c
 chmod +x /etc/init.d/ark-* /etc/init.d/equipe-* /etc/init.d/starlink-* 2>/dev/null || true
 chmod +x /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* 2>/dev/null || true
 rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
+_ark_pi_rp="${ARK_ROOT:-}"
+for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
+	[ -f "/etc/uci-defaults/$_ucid" ] && /bin/sh "/etc/uci-defaults/$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$_ucid" 2>/dev/null || true
+done
 [ -x /etc/init.d/ark-clock-preserver ] && /etc/init.d/ark-clock-preserver enable >/dev/null 2>&1 || true
 [ -x /etc/init.d/ark-safe-shutdown ] && /etc/init.d/ark-safe-shutdown enable >/dev/null 2>&1 || true
 chmod +x /etc/init.d/equipe-traffic-history 2>/dev/null || true
@@ -47,15 +51,40 @@ if [ "$(uci -q get network.autowan.enabled || echo 0)" = "1" ]; then
 	[ -x /etc/init.d/ark-autowan ] && /etc/init.d/ark-autowan enable >/dev/null 2>&1 || true
 	[ -x /etc/init.d/ark-autowan ] && /etc/init.d/ark-autowan restart >/dev/null 2>&1 || true
 fi
-for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
-	[ -f "/etc/uci-defaults/$_ucid" ] && /bin/sh "/etc/uci-defaults/$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$_ucid" 2>/dev/null || true
-done
+if [ "$(uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get equipe_dashboard.nat.einat_enabled 2>/dev/null || echo 0)" = "1" ]; then
+	[ -x "${_ark_pi_rp}/etc/init.d/ark-einat" ] && "${_ark_pi_rp}/etc/init.d/ark-einat" enable >/dev/null 2>&1 || true
+	[ -x "${_ark_pi_rp}/etc/init.d/ark-einat" ] && "${_ark_pi_rp}/etc/init.d/ark-einat" restart >/dev/null 2>&1 || true
+fi
 chown -R root:root /usr/share/luci/ /usr/share/rpcd/ 2>/dev/null || true
 chmod 0644 /usr/share/luci/menu.d/*.json /usr/share/rpcd/acl.d/*.json 2>/dev/null || true
 rm -f /tmp/luci-indexcache /tmp/ark-*.cache /tmp/ark-*-cache.json /tmp/ark-*-cache.ts 2>/dev/null || true
 rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
-[ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history enable >/dev/null 2>&1 || true
-[ -x /etc/init.d/equipe-traffic-history ] && /etc/init.d/equipe-traffic-history restart >/dev/null 2>&1 || true
+_ark_pi_ap=0
+if [ -z "$_ark_pi_rp" ] && [ -f /usr/lib/ark/common.sh ] && (. /usr/lib/ark/common.sh >/dev/null 2>&1 && { ark_is_satellite_or_ap || ark_is_hub_mode; }); then
+	_ark_pi_ap=1
+else
+	_pi_nm="$(uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get equipe_dashboard.main.network_mode 2>/dev/null || uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get equipe_dashboard.general.network_mode 2>/dev/null || true)"
+	_pi_rl="$(uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get equipe_dashboard.general.role 2>/dev/null || uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get equipe_dashboard.mesh.role 2>/dev/null || true)"
+	case "${_pi_nm}:${_pi_rl}" in
+		ap:*|hub:*|satellite:*|secondary:*|*:ap|*:hub|*:satellite|*:secondary) _ark_pi_ap=1 ;;
+		router:*|*:master|*:primary|*:gateway) _ark_pi_ap=0 ;;
+		*)
+			_pi_ign="$(uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get dhcp.lan.ignore 2>/dev/null || echo 0)"
+			_pi_gw="$(uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get network.lan.gateway 2>/dev/null || true)"
+			_pi_lp="$(uci -q ${_ark_pi_rp:+-c "${_ark_pi_rp}/etc/config"} get network.lan.proto 2>/dev/null || true)"
+			[ "$_pi_ign" = "1" ] && { [ -n "$_pi_gw" ] || [ "$_pi_lp" = "dhcp" ]; } && _ark_pi_ap=1
+			;;
+	esac
+fi
+if [ -x "${_ark_pi_rp}/etc/init.d/equipe-traffic-history" ]; then
+	if [ "$_ark_pi_ap" = "1" ]; then
+		"${_ark_pi_rp}/etc/init.d/equipe-traffic-history" stop >/dev/null 2>&1 || true
+		"${_ark_pi_rp}/etc/init.d/equipe-traffic-history" disable >/dev/null 2>&1 || true
+	else
+		"${_ark_pi_rp}/etc/init.d/equipe-traffic-history" enable >/dev/null 2>&1 || true
+		"${_ark_pi_rp}/etc/init.d/equipe-traffic-history" restart >/dev/null 2>&1 || true
+	fi
+fi
 [ -x /etc/init.d/ark-netwatch ] && /etc/init.d/ark-netwatch enable >/dev/null 2>&1 || true
 chmod 0755 /usr/lib/ark/roaming.sh /usr/lib/ark/ark-roam-rebind.uc /usr/sbin/ark-roam-rebind /etc/init.d/ark-roam-rebind /usr/lib/ark/ark-rrmd.uc /usr/lib/ark/ark-rrmd-11k.uc /usr/lib/ark/ark-rrmd-btm.uc /etc/init.d/ark-rrmd /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 chmod 0644 /usr/lib/ark/modules/rrm.sh /usr/lib/ark/modules/rrm_adv.sh 2>/dev/null || true
@@ -137,7 +166,7 @@ for svc in ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" stop >/dev/null 2>&1 || true
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable >/dev/null 2>&1 || true
 done
-rm -f /usr/share/nftables.d/chain-pre/*/10-ark-einat.nft /tmp/ark-einat.toml /tmp/ark-einat.status 2>/dev/null || true
+rm -f /usr/share/nftables.d/chain-pre/*/10-ark-einat.nft /usr/share/nftables.d/chain-pre/*/10-ark-dns-bypass.nft /tmp/ark-einat.toml /tmp/ark-einat.status 2>/dev/null || true
 if [ "$(uci -q get luci.main.mediaurlbase 2>/dev/null)" = "/luci-static/ark" ]; then
 	if [ -d /www/luci-static/bootstrap ]; then
 		uci -q set luci.main.mediaurlbase='/luci-static/bootstrap'

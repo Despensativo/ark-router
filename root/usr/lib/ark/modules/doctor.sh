@@ -249,7 +249,7 @@ ark_doctor_audit() {
 	[ "$_df_ovl" = "$overlay_total_kb" ] && overlay_free_kb=""
 	case "$overlay_total_kb" in ''|*[!0-9]*) overlay_total_kb='' ;; esac
 	case "$overlay_free_kb" in ''|*[!0-9]*) overlay_free_kb='' ;; esac
-	[ -n "$overlay_total_kb" ] && [ "$overlay_total_kb" -gt 0 ] && [ "$overlay_total_kb" -le 4096 ] && overlay_warn_kb=512
+	[ -n "$overlay_total_kb" ] && [ "$overlay_total_kb" -gt 0 ] && [ "$overlay_total_kb" -le 8192 ] && overlay_warn_kb=512
 	if [ -z "$overlay_free_kb" ]; then
 		add_check "Espaco Flash (/overlay)" "WARN" "Espaco livre desconhecido: verifique o mount gravavel antes de instalar pacotes."
 	elif [ "$overlay_free_kb" -le "$overlay_warn_kb" ]; then
@@ -842,7 +842,10 @@ ark_doctor_audit() {
 			add_check "Flow Offload vs SQM" "FAIL" "Fastpath em hardware (PPE/ECM) ativo junto com SQM/CAKE. O silicio ignora o enfileiramento CAKE."
 		fi
 	elif [ "$sqm_has_active" = "1" ] && [ "$flow_offload" = "1" ]; then
-		if [ "${ARK_KCAP_SFO_POST_IFB:-0}" = "1" ] && [ "$mwan_active_count" -lt 2 ] && [ "$has_dev_limits" = "0" ] && [ "$has_fullcone" = "0" ] && [ "$has_nat64_v6only" = "0" ] && [ "$_doc_tun_for_sfo" = "0" ]; then
+		local _sfo_sc _sfo_ni _sfo_live=0
+		_sfo_sc="$(cat "${ARK_ROOT:-}/sys/module/nf_flow_table/parameters/sqm_compat" 2>/dev/null | tr -d ' \t\r\n' || true)"; _sfo_ni="$(cat "${ARK_ROOT:-}/sys/module/ifb/parameters/nf_ingress" 2>/dev/null | tr -d ' \t\r\n' || true)"
+		case "$_sfo_sc:$_sfo_ni" in Y:Y|Y:1|1:Y|1:1) _sfo_live=1 ;; esac
+		if [ "${ARK_KCAP_SFO_POST_IFB:-0}" = "1" ] && [ "$_sfo_live" = "1" ] && [ "$mwan_active_count" -lt 2 ] && [ "$has_dev_limits" = "0" ] && [ "$has_fullcone" = "0" ] && [ "$has_nat64_v6only" = "0" ] && [ "$_doc_tun_for_sfo" = "0" ]; then
 			add_check "Flow Offload vs SQM" "OK" "SFO pos-IFB (SW) compativel com SQM/cake_mq ativo no kernel ARK (hardware offload mantido desligado)."
 		elif [ "$auto_fix" = 1 ]; then
 			_doc_disable_offload_with_snapshot
@@ -2057,9 +2060,12 @@ ark_doctor_audit() {
 		[ "$($uci_cmd get "wireless.$r.disabled" 2>/dev/null || echo 0)" = "1" ] && disabled_radios=$((disabled_radios + 1))
 	done
 
+	local _hub_wifi_off=0 _is_hub_doc=0
+	command -v ark_is_hub_mode >/dev/null 2>&1 && ark_is_hub_mode && _is_hub_doc=1
 	if [ "$total_radios" -gt 0 ] && [ "$total_radios" -eq "$disabled_radios" ]; then
-		if [ "$user_wifi_disabled" = "1" ]; then
-			add_check "Blindagem de Radios Wi-Fi" "OK" "Radios Wi-Fi desativados voluntariamente pelo usuario (preservado)."
+		if [ "$user_wifi_disabled" = "1" ] || [ "$_is_hub_doc" = "1" ]; then
+			_hub_wifi_off=1
+			add_check "Blindagem de Radios Wi-Fi" "OK" "Radios Wi-Fi desativados voluntariamente (usuario/modo HUB preservado)."
 		elif [ "$auto_fix" = 1 ]; then
 			ark_auto_enable_factory_wifi >/dev/null 2>&1 || true
 			fixes_applied=$((fixes_applied + 1))
@@ -2156,7 +2162,7 @@ ark_doctor_audit() {
 				first_enc="$s_enc_norm"
 				first_key="$s_key"
 			else
-				if [ "$split_enc" != "1" ] && [ "$s_enc_norm" != "$first_enc" ] && ! { [ "$s_enc_norm" = "sae" ] && [ "$first_enc" = "sae-mixed" ]; }; then
+				if [ "$split_enc" != "1" ] && [ "$s_enc_norm" != "$first_enc" ] && ! { [ "$s_enc_norm" = "sae" ] && [ "$first_enc" = "sae-mixed" ]; } && ! { [ "$s_enc_norm" = "sae-mixed" ] && [ "$first_enc" = "sae" ]; }; then
 					enc_mismatch=1
 				fi
 				if [ "$s_key" != "$first_key" ]; then
@@ -2222,7 +2228,7 @@ ark_doctor_audit() {
 			. "${ARK_LIB_DIR:-/usr/lib/ark}/modules/rrm_adv.sh"
 		fi
 	fi
-	for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
+	for iface in $($uci_cmd show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
 		local chk_wsm="$($uci_cmd get "wireless.$iface.wnm_sleep_mode" || echo '0')"
 		if [ "$chk_wsm" = "1" ] && [ "$auto_fix" = 1 ]; then
 			$uci_cmd delete "wireless.$iface.wnm_sleep_mode" 2>/dev/null || true
@@ -2308,6 +2314,9 @@ ark_doctor_audit() {
 		else
 			add_check "Band Steering & Roaming (Qualcomm QSDK)" "OK" "Gerenciado nativamente em silício pelo Qualcomm QSDK (qca-hostapd-11be com 802.11k/v, RNR Co-located 1 7 e FILS 20 ms). usteer e wpad-mbedtls bloqueados."
 		fi
+	elif [ "$_hub_wifi_off" = "1" ]; then
+		[ "$auto_fix" = 1 ] && [ -x "${root_prefix}/etc/init.d/usteer" ] && { "${root_prefix}/etc/init.d/usteer" stop >/dev/null 2>&1 || true; "${root_prefix}/etc/init.d/usteer" disable >/dev/null 2>&1 || true; }
+		add_check "Band Steering (usteer)" "OK" "Radios Wi-Fi desativados (modo HUB/usuario): Band Steering (usteer) dispensado."
 	elif [ "$has_unified_wifi" = 0 ] && [ "$exp_usteer_lm" != "0" ]; then
 		add_check "Band Steering (usteer)" "OK" "Redes Wi-Fi segregadas ou rádio único. Band Steering (usteer) não aplicável."
 	elif [ "$($uci_cmd get equipe_dashboard.wifi.usteer_enabled 2>/dev/null || echo '')" = "0" ] || \
@@ -2598,7 +2607,9 @@ ark_doctor_audit() {
 		fi
 	fi
 
-	if [ "$has_qca_son" = 0 ] && [ "$exp_usteer_lm" = "0" ] && [ -x "${root_prefix}/etc/init.d/ark-roam-rebind" ]; then
+	if [ "$_hub_wifi_off" = "1" ] && [ "$auto_fix" = 1 ]; then
+		for _hd in ark-roam-rebind ark-rrmd; do [ -x "${root_prefix}/etc/init.d/${_hd}" ] && { "${root_prefix}/etc/init.d/${_hd}" stop >/dev/null 2>&1 || true; "${root_prefix}/etc/init.d/${_hd}" disable >/dev/null 2>&1 || true; }; done
+	elif [ "$has_qca_son" = 0 ] && [ "$_hub_wifi_off" = "0" ] && [ "$exp_usteer_lm" = "0" ] && [ -x "${root_prefix}/etc/init.d/ark-roam-rebind" ]; then
 		local _rb_init="${root_prefix}/etc/init.d/ark-roam-rebind"
 		local _rb_optout=0
 		if [ "$($uci_cmd get equipe_dashboard.wifi.iot_rebind_enabled 2>/dev/null || echo '1')" = "0" ] || \
@@ -2646,9 +2657,8 @@ ark_doctor_audit() {
 	done
 
 	if [ -n "$all_ap_secs" ]; then
-		local rekey_mismatch=0 rekey_zero_drift_secs="" lowack_missing=0 skip_poll_forced=0
-		local inactivity_short=0 mcast2ucast_missing=0 dtim_missing=0
-		local rekey_has_zero=0 rekey_has_off_zero=0 rekey_has_86400=0
+		local rekey_mismatch=0 rekey_zero_drift_secs="" lowack_missing=0 skip_poll_forced=0 inactivity_short=0 mcast2ucast_missing=0 dtim_missing=0 rekey_has_zero=0 rekey_has_off_zero=0 rekey_has_86400=0
+		local _igmp_raw="$($uci_cmd get network.lan.igmp_snooping 2>/dev/null || echo '')" _leg_iot="$($uci_cmd get equipe_dashboard.wifi.legacy_iot 2>/dev/null || echo 0)"
 		for chk_iface in $all_ap_secs; do
 			local cur_net="$($uci_cmd get "wireless.$chk_iface.network" 2>/dev/null || echo 'lan')"
 			local is_guest_iface=0
@@ -2738,56 +2748,41 @@ ark_doctor_audit() {
 			fi
 
 			local target_mcast="1"
-			[ "$is_if_2g" = "1" ] && target_mcast="0"
+			if [ "$is_if_2g" = "1" ] || [ "$_igmp_raw" = "0" ]; then target_mcast="0"; fi
 			local cur_mcast2ucast="$($uci_cmd get "wireless.$chk_iface.multicast_to_unicast" 2>/dev/null || echo '')"
 			if [ "$cur_mcast2ucast" != "$target_mcast" ]; then
 				mcast2ucast_missing=$((mcast2ucast_missing + 1))
-				if [ "$auto_fix" = 1 ]; then
-					$uci_cmd set "wireless.$chk_iface.multicast_to_unicast=$target_mcast"
-					wifi_needs_reload=1
-				fi
+				[ "$auto_fix" = 1 ] && { $uci_cmd set "wireless.$chk_iface.multicast_to_unicast=$target_mcast"; wifi_needs_reload=1; }
 			fi
-
-			if [ "$is_if_2g" = "1" ]; then
+			if [ "$is_if_2g" = "1" ] && [ "$_leg_iot" != "1" ]; then
 				local cur_dtim="$($uci_cmd get "wireless.$chk_iface.dtim_period" 2>/dev/null || echo '')"
 				if [ "$cur_dtim" != "1" ]; then
 					dtim_missing=$((dtim_missing + 1))
-					if [ "$auto_fix" = 1 ]; then
-						$uci_cmd set "wireless.$chk_iface.dtim_period=1"
-						wifi_needs_reload=1
-					fi
+					[ "$auto_fix" = 1 ] && { $uci_cmd set "wireless.$chk_iface.dtim_period=1"; wifi_needs_reload=1; }
 				fi
 			fi
 		done
 
-		local twt_mismatch=0 legacy_mismatch=0 muedca_mismatch=0 _w6_acc _r_htm _r_bad_edca _ac _ed_v
+		local twt_mismatch=0 legacy_mismatch=0 muedca_mismatch=0 _w6_acc _r_htm _r_bad_edca _ac _ed_v _doc_muedca=0 _doc_rel=""
 		_w6_acc="$($uci_cmd get equipe_dashboard.wifi.wifi6_accel 2>/dev/null || echo '1')"
+		if [ -f "${root_prefix}/usr/share/hostap/hostapd.uc" ]; then _doc_muedca=1
+		elif [ -r "${root_prefix}/etc/openwrt_release" ]; then _doc_rel="$(sed -n "s/^DISTRIB_RELEASE=['\"]\([^'\"]*\)['\"].*/\1/p" "${root_prefix}/etc/openwrt_release" 2>/dev/null | head -n 1)"; case "$_doc_rel" in 2[5-9].*|3[0-9].*|SNAPSHOT*) _doc_muedca=1 ;; esac
+		elif [ -f "${root_prefix}/lib/netifd/wireless/mac80211.sh" ]; then grep -q 'he_mu_edca_ac_be_timer' "${root_prefix}/lib/netifd/wireless/mac80211.sh" 2>/dev/null && _doc_muedca=1
+		elif [ -n "$root_prefix" ]; then _doc_muedca=1; fi
 		for r in $($uci_cmd show wireless 2>/dev/null | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)=wifi-device$/\1/p'); do
-			local cur_twt="$($uci_cmd get "wireless.$r.he_twt_required" 2>/dev/null || $uci_cmd get "wireless.$r.he_twt_responder" 2>/dev/null || $uci_cmd get "wireless.$r.twt_responder" 2>/dev/null || echo '0')"
-			if [ "$cur_twt" = "1" ]; then
+			if [ "$($uci_cmd get "wireless.$r.he_twt_required" 2>/dev/null || echo 0)" = "1" ] || [ "$($uci_cmd get "wireless.$r.he_twt_responder" 2>/dev/null || echo 0)" = "1" ] || [ "$($uci_cmd get "wireless.$r.twt_responder" 2>/dev/null || echo 0)" = "1" ]; then
 				twt_mismatch=$((twt_mismatch + 1))
-				if [ "$auto_fix" = 1 ]; then
-					$uci_cmd set "wireless.$r.he_twt_required=0"
-					$uci_cmd set "wireless.$r.he_twt_responder=0"
-					$uci_cmd delete "wireless.$r.twt_responder" 2>/dev/null || true
-					wifi_needs_reload=1
-				fi
+				[ "$auto_fix" = 1 ] && { $uci_cmd set "wireless.$r.he_twt_required=0"; $uci_cmd set "wireless.$r.he_twt_responder=0"; $uci_cmd delete "wireless.$r.twt_responder" 2>/dev/null || true; wifi_needs_reload=1; }
 			fi
-
-			local cur_band="$($uci_cmd get "wireless.$r.band" 2>/dev/null || echo '')"
-			if [ "$cur_band" = "2g" ]; then
-				local cur_leg="$($uci_cmd get "wireless.$r.legacy_rates" 2>/dev/null || echo '')"
-				if [ "$cur_leg" != "0" ]; then
+			local cur_band=""
+			command -v _ark_roaming_radio_band >/dev/null 2>&1 && cur_band="$(_ark_roaming_radio_band "$r")" || cur_band="$($uci_cmd get "wireless.$r.band" 2>/dev/null || echo '')"
+			if [ "$_leg_iot" != "1" ] && [ "$cur_band" = "2g" ]; then
+				if [ "$($uci_cmd get "wireless.$r.legacy_rates" 2>/dev/null || echo '')" != "0" ]; then
 					legacy_mismatch=$((legacy_mismatch + 1))
-					if [ "$auto_fix" = 1 ]; then
-						$uci_cmd set "wireless.$r.legacy_rates=0"
-						$uci_cmd delete "wireless.$r.beacon_rate" 2>/dev/null || true
-						wifi_needs_reload=1
-					fi
+					[ "$auto_fix" = 1 ] && { $uci_cmd set "wireless.$r.legacy_rates=0"; $uci_cmd delete "wireless.$r.beacon_rate" 2>/dev/null || true; wifi_needs_reload=1; }
 				fi
 			fi
-
-			if [ "$_w6_acc" != "0" ] && [ "$($uci_cmd get "wireless.$r.disabled" 2>/dev/null || echo '0')" != "1" ]; then
+			if [ "$_doc_muedca" = "1" ] && [ "$_w6_acc" != "0" ] && [ "$($uci_cmd get "wireless.$r.disabled" 2>/dev/null || echo '0')" != "1" ]; then
 				_r_htm="$($uci_cmd get "wireless.$r.htmode" 2>/dev/null || echo '')"
 				case "$_r_htm" in
 					HE*|EHT*)
@@ -3323,7 +3318,28 @@ EOF
 		done <<EOF
 $_nat_caps
 EOF
-		if [ "$_nat_wan_scope" = "cgnat" ]; then
+		local _einat_cfg=0 _einat_run=0
+		if command -v ark_einat_configured >/dev/null 2>&1; then ark_einat_configured && _einat_cfg=1
+		elif [ "$($uci_cmd get equipe_dashboard.nat.einat_enabled 2>/dev/null || echo 0)" = "1" ]; then _einat_cfg=1; fi
+		if [ "$_einat_cfg" = "1" ]; then
+			if command -v ark_einat_running >/dev/null 2>&1; then ark_einat_running && _einat_run=1
+			elif [ -z "$root_prefix" ]; then pidof einat >/dev/null 2>&1 && _einat_run=1
+			elif [ ! -x "${root_prefix}/bin/pidof" ] || pidof einat >/dev/null 2>&1; then _einat_run=1; fi
+		fi
+		if [ "$_einat_cfg" = "1" ] && [ "$_einat_run" = "0" ]; then
+			if [ "$auto_fix" = 1 ]; then
+				[ -x "${root_prefix}/etc/init.d/ark-einat" ] && "${root_prefix}/etc/init.d/ark-einat" restart >/dev/null 2>&1 || true
+				if { command -v ark_einat_running >/dev/null 2>&1 && ark_einat_running; } || { [ -z "$root_prefix" ] && pidof einat >/dev/null 2>&1; }; then
+					fixes_applied=$((fixes_applied + 1)); add_check "Topologia NAT & Full Cone" "FIXED" "Daemon einat-ebpf estava parado e foi reiniciado com sucesso."
+				else
+					rm -f "${root_prefix}/usr/share/nftables.d/chain-pre"/srcnat_*/10-ark-einat.nft "${root_prefix}/usr/share/nftables.d/chain-pre"/forward_*/10-ark-einat.nft 2>/dev/null || true
+					[ -z "$root_prefix" ] && { ark_fw4_reload_preserving_upnp >/dev/null 2>&1 || /etc/init.d/firewall reload >/dev/null 2>&1 || true; }
+					fixes_applied=$((fixes_applied + 1)); add_check "Topologia NAT & Full Cone" "FAIL" "Daemon einat-ebpf falhou ao reiniciar; drop-ins NFT removidos para restaurar masquerade IPv4."
+				fi
+			else
+				add_check "Topologia NAT & Full Cone" "FAIL" "Full Cone einat-ebpf configurado (einat_enabled=1), mas daemon einat esta parado (risco de blackhole IPv4)."
+			fi
+		elif [ "$_nat_wan_scope" = "cgnat" ]; then
 			add_check "Topologia NAT & Full Cone" "WARN" "WAN sob CGNAT ($_nat_wan_ip em 100.64.0.0/10): operadora impede NAT Aberto / Full Cone de entrada; solicite IPv4 publico ou priorize IPv6."
 		elif [ "$_nat_wan_scope" = "private" ]; then
 			add_check "Topologia NAT & Full Cone" "WARN" "Double NAT detectado (WAN privada $_nat_wan_ip): coloque a ONT/modem em modo Bridge ou configure DMZ na ONT."
@@ -3397,7 +3413,8 @@ EOF
 					add_check "Latência DNS Gaming" "OK" "Anycast UDP 53 direto ativo (< 5 ms) em harmonia com motor QoS."
 				fi
 			fi
-		elif [ "$_doh_pref" = "1" ] && [ "$_agh_active" = "0" ]; then
+		fi
+		if { [ "$_doh_pref" = "1" ] || { [ "$_cloud_active" = "1" ] && uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get dhcp.@dnsmasq[0].server 2>/dev/null | grep -q '127\.0\.0\.1#5053'; }; } && [ "$_agh_active" = "0" ]; then
 			local _cur_dnsmasq_srv="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get dhcp.@dnsmasq[0].server 2>/dev/null || echo '')"
 			if ! printf '%s' "$_cur_dnsmasq_srv" | grep -q '127\.0\.0\.1#5053'; then
 				if [ "$auto_fix" = 1 ]; then

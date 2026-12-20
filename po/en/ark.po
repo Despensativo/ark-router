@@ -22167,3 +22167,114 @@ msgstr "NAT, Full Cone & Ports"
 
 msgid "Carregando controles de Full Cone NAT…"
 msgstr "Loading Full Cone NAT controls…"
+
+msgid "Híbrido UDP (Recomendado): aplica Full Cone NAT1 real (RFC 4787) em todo o UDP de jogos, consoles, STUN e VoIP mantendo TCP no SFO + SQM/CAKE. Total (TCP + UDP): estende Full Cone também para TCP (ex.: Natter/natmap). No tráfego tratado pelo einat, a justiça por host no upload (dual-srchost) é delegada ao eBPF enquanto o shaping CAKE e a justiça de download (dual-dsthost) permanecem ativos; portas abaixo de 10000, redirecionamentos, WireGuard e UPnP são preservados automaticamente."
+msgstr "Hybrid UDP (Recommended): applies real Full Cone NAT1 (RFC 4787) to all gaming, console, STUN, and VoIP UDP while keeping TCP on SFO + SQM/CAKE. Full (TCP + UDP): extends Full Cone to TCP as well (e.g. Natter/natmap). On traffic handled by einat, upload per-host fairness (dual-srchost) is delegated to eBPF while CAKE shaping and download fairness (dual-dsthost) remain active; ports below 10000, port forwards, WireGuard, and UPnP ports are automatically carved out."
+
+msgid "IP Externo STUN: %s • WAN pública direta (sem CGNAT/NAT da operadora). Como o STUN roda no próprio roteador, para confirmar Full Cone NAT1 da LAN execute um teste STUN a partir de um cliente/console na LAN (%s)."
+msgstr "External STUN IP: %s • Direct public WAN (no ISP CGNAT/NAT). Because STUN runs on the router itself, run a STUN check from a LAN client/console to confirm LAN Full Cone NAT1 (%s)."
+
+msgid "ARK SFO pós-IFB (ark_hybrid_ft)"
+msgstr "ARK post-IFB SFO (ark_hybrid_ft)"
+
+msgid "Bridger L2 Ativo (Modo AP)"
+msgstr "Bridger L2 Active (AP Mode)"
+
+msgid "Flowtable Software Ativo"
+msgstr "Software Flowtable Active"
+
+msgid "Suportada (PPE em espera)"
+msgstr "Supported (PPE on standby)"
+
+msgid "PPE ATIVO"
+msgstr "PPE ACTIVE"
+
+msgid "SFO PÓS-IFB"
+msgstr "POST-IFB SFO"
+
+msgid "SFO pós-IFB Ativo"
+msgstr "Post-IFB SFO Active"
+
+msgid "Bridger L2 Ativo"
+msgstr "Bridger L2 Active"
+
+msgid "ARK SFO pós-IFB (ark_hybrid_ft) ativo em conjunto com SQM/CAKE."
+msgstr "ARK post-IFB SFO (ark_hybrid_ft) active alongside SQM/CAKE."
+
+msgid "Bridger L2 ativo acelerando a bridge Ethernet/Wi-Fi no modo Ponto de Acesso."
+msgstr "Bridger L2 active accelerating the Ethernet/Wi-Fi bridge in Access Point mode."
+
+msgid "Desativado (WED off) • Bridger L2 ativo acelerando a bridge Ethernet/Wi-Fi sem risco WO RRO."
+msgstr "Disabled (WED off) • Bridger L2 active accelerating the Ethernet/Wi-Fi bridge without WO RRO risk."
+
+msgid "Desativado (WED off) • ARK SFO pós-IFB (ark_hybrid_ft) ativo em conjunto com SQM/CAKE."
+msgstr "Disabled (WED off) • ARK post-IFB SFO (ark_hybrid_ft) active alongside SQM/CAKE."
+
+msgid "✓ ARK SFO pós-IFB (ark_hybrid_ft) ativo em conjunto com SQM/CAKE e Full Cone eBPF. O Fastpath global do fw4 permanece desligado para preservar o mapeamento Full Cone e o controle de fila."
+msgstr "✓ ARK post-IFB SFO (ark_hybrid_ft) active alongside SQM/CAKE and Full Cone eBPF. Global fw4 Fastpath remains off to preserve Full Cone mapping and queue discipline."
+
+msgid "✓ ARK SFO pós-IFB (ark_hybrid_ft) ativo em conjunto com SQM/CAKE (e Full Cone eBPF, se habilitado). O Fastpath global do fw4 fica desligado para manter o tráfego protegido na fila anti-bufferbloat."
+msgstr "✓ ARK post-IFB SFO (ark_hybrid_ft) active alongside SQM/CAKE (and Full Cone eBPF if enabled). Global fw4 Fastpath stays off to keep traffic protected in the anti-bufferbloat queue."
+
+msgid "✓ ARK SFO pós-IFB (ark_hybrid_ft) ativo em conjunto com SQM/CAKE (e Full Cone eBPF, se habilitado)."
+msgstr "✓ ARK post-IFB SFO (ark_hybrid_ft) active alongside SQM/CAKE (and Full Cone eBPF if enabled)."
+
+msgid "Ativo • BSS Coloring, Spatial Reuse (OBSS PD), SU Beamforming, Airtime Fairness (AQL) e PMF ativos (TWT desligado para estabilidade iOS/Android; Preamble Puncturing gerenciado via Wi-Fi 7/RRM)."
+msgstr "Active • BSS Coloring, Spatial Reuse (OBSS PD), SU Beamforming, Airtime Fairness (AQL), and PMF active (TWT disabled for iOS/Android stability; Preamble Puncturing managed via Wi-Fi 7/RRM)."
+
+msgid "✅ Faixa UNII-1 (Canal 44): 100% livre de DFS/radar (CAC = 0s), canal social Apple AWDL (awdl0) na Europa/ETSI (e alternativa limpa em FCC/BR) e compatível com 80/160 MHz."
+msgstr "✅ UNII-1 band (Channel 44): 100% non-DFS/radar-free (CAC = 0s), Apple AWDL (awdl0) social channel in Europe/ETSI (and clean option in FCC/BR), compatible with 80/160 MHz."
+
+msgid "✅ Faixa UNII-1 (Canal 44): 100% livre de DFS/radar (CAC = 0s), canal social Apple AWDL (awdl0) na Europa/ETSI (e alternativa limpa em FCC/BR) com estabilidade máxima em 80 MHz."
+msgstr "✅ UNII-1 band (Channel 44): 100% non-DFS/radar-free (CAC = 0s), Apple AWDL (awdl0) social channel in Europe/ETSI (and clean option in FCC/BR) with maximum stability at 80 MHz."
+
+msgid "✅ Faixa UNII-3: 100% livre de DFS, permite potências de transmissão maiores (até 1W / 30 dBm) e opera na faixa nativa do protocolo awdl0 da Apple em regiões FCC/BR (Canal 149; em países ETSI/Europa, prefira o Canal 44), reduzindo saltos de canal no MacBook. Opera em até 80 MHz."
+msgstr "✅ UNII-3 band: 100% non-DFS, allows higher TX power (up to 1 W / 30 dBm), and matches Apple's native awdl0 channel in FCC/BR regions (Channel 149; in ETSI/Europe, prefer Channel 44), reducing MacBook channel switches. Supports up to 80 MHz."
+
+msgid "🍎 Linha Apple MacBook (M1/M2/M3/M4/M5) — Canais 44 / 149 vs 160 MHz (awdl0):"
+msgstr "🍎 Apple MacBook Lineup (M1/M2/M3/M4/M5) — Channels 44 / 149 vs 160 MHz (awdl0):"
+
+msgid "sincroniza no"
+msgstr "syncs on"
+
+msgid "Canal 44 (países ETSI/Europa) ou Canal 44 / 149 (FCC/BR)"
+msgstr "Channel 44 (ETSI/Europe) or Channel 44 / 149 (FCC/BR)"
+
+msgid "(mesmo desligando o AirDrop no Finder). Fora do canal social da região, o MacBook salta periodicamente para o canal do awdl0 (~60 ms a cada 0,5s), podendo limitar o Download em ~350–400 Mbps."
+msgstr "(even with AirDrop turned off in Finder). Off the regional social channel, the MacBook switches periodically to the awdl0 channel (~60 ms every 0.5s), which can cap downloads around ~350–400 Mbps."
+
+msgid "Canal 44 ou 149 (80 MHz — FCC/BR):"
+msgstr "Channel 44 or 149 (80 MHz — FCC/BR):"
+
+msgid "Canal 44 (80 MHz — ETSI/Europa):"
+msgstr "Channel 44 (80 MHz — ETSI/Europe):"
+
+msgid "Alinha com o"
+msgstr "Aligns with"
+
+msgid "Para atingir ~840+ Mbps no MacBook em 160 MHz, prefira o Canal 44 (dentro da faixa UNII-1) ou execute"
+msgstr "To reach ~840+ Mbps on MacBook at 160 MHz, prefer Channel 44 (within the UNII-1 band) or run"
+
+msgid "no Canal 44 (ETSI/Europa) ou Canal 149 (FCC/BR), podendo limitar o Download em ~350–400 Mbps. Para máxima estabilidade sem mexer no Mac, use"
+msgstr "on Channel 44 (ETSI/Europe) or Channel 149 (FCC/BR), which can cap downloads around ~350–400 Mbps. For maximum stability without changing Mac settings, use"
+
+msgid "80 MHz no Canal 44 (ETSI) ou Canal 44 / 149 (FCC/BR)"
+msgstr "80 MHz on Channel 44 (ETSI) or Channel 44 / 149 (FCC/BR)"
+
+msgid "no MacBook, use o Canal 44 ou desligue o"
+msgstr "on MacBook, use Channel 44 or disable"
+
+msgid "Radios Wi-Fi desativados voluntariamente (usuario/modo HUB preservado)."
+msgstr "Wi-Fi radios voluntarily disabled (user/HUB mode preserved)."
+
+msgid "Radios Wi-Fi desativados (modo HUB/usuario): Band Steering (usteer) dispensado."
+msgstr "Wi-Fi radios disabled (HUB/user mode): Band Steering (usteer) not required."
+
+msgid "Daemon einat-ebpf estava parado e foi reiniciado com sucesso."
+msgstr "The einat-ebpf daemon was stopped and has been restarted successfully."
+
+msgid "Daemon einat-ebpf falhou ao reiniciar; drop-ins NFT removidos para restaurar masquerade IPv4."
+msgstr "The einat-ebpf daemon failed to restart; NFT drop-ins were removed to restore IPv4 masquerading."
+
+msgid "Full Cone einat-ebpf configurado (einat_enabled=1), mas daemon einat esta parado (risco de blackhole IPv4)."
+msgstr "Full Cone einat-ebpf is configured (einat_enabled=1), but the einat daemon is stopped (IPv4 blackhole risk)."

@@ -662,6 +662,7 @@ config device 'wan_eth1'
 
     def test_20_sqm_flow_offload_mutual_exclusion(self):
         """Verifica a trava de exclusao mutua estrita entre Fastpath (Flow Offload) e SQM/CAKE"""
+        self.sb.uci_set("mwan3.wan2.enabled=0")
         # 1. Ativa SQM na WAN
         res_sqm = self.sb.run_control("wan-optimize-set", "iface=wan", "linklayer_profile=pppoe_28", "enable_sqm=1")
         self.assertEqual(res_sqm.returncode, 0)
@@ -1301,14 +1302,14 @@ exit 0
         self.assertEqual(self.sb.uci_get("network.ark_clat6.metric"), "5")
         self.assertEqual(self.sb.uci_get("network.wan.metric"), "20")
 
-        # Verifica regras declarativas de Smart Split-CLAT
-        self.assertEqual(self.sb.uci_get("network.ark_clat_local.mark"), "0x1450")
+        # Verifica regras declarativas de Smart Split-CLAT (V-P1-9: mark 0x4000/0x4000)
+        self.assertEqual(self.sb.uci_get("network.ark_clat_local.mark"), "0x4000/0x4000")
         self.assertEqual(self.sb.uci_get("network.ark_clat_local.suppress_prefixlength"), "0")
-        self.assertEqual(self.sb.uci_get("network.ark_clat_p2p.mark"), "0x1450")
+        self.assertEqual(self.sb.uci_get("network.ark_clat_p2p.mark"), "0x4000/0x4000")
         self.assertEqual(self.sb.uci_get("network.ark_clat_p2p.lookup"), "5200")
         self.assertEqual(self.sb.uci_get("firewall.ark_clat_p2p_udp.proto"), "udp")
         self.assertEqual(self.sb.uci_get("firewall.ark_clat_p2p_udp.dest_port"), "1024-65535")
-        self.assertEqual(self.sb.uci_get("firewall.ark_clat_p2p_udp.set_mark"), "0x1450")
+        self.assertEqual(self.sb.uci_get("firewall.ark_clat_p2p_udp.set_mark"), "0x4000/0x4000")
         self.assertEqual(self.sb.uci_get("firewall.ark_clat_p2p_udp.target"), "MARK")
         self.assertEqual(self.sb.uci_get("firewall.ark_clat_p2p_low.dest_port"), "88 500")
         self.assertEqual(self.sb.uci_get("firewall.ark_clat_p2p_out.dest_port"), "3478 3479 5349 19302")

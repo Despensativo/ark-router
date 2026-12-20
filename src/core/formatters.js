@@ -89,7 +89,8 @@ function translateText(value){
 		.replace(/^INSTALLING$/, 'Instalando')
 		.replace(/^VERIFYING$/, 'Verificando')
 		.replace(/^CONFIGURING$/, 'Configurando')
-		.replace(/^COMPLETED$/, 'Concluído');
+		.replace(/^COMPLETED$/, 'Concluído')
+		.replace(/^ARK_KERNEL_NO_BTF$/, 'Kernel ARK sem suporte BTF (/sys/kernel/btf/vmlinux): Full Cone eBPF indisponível neste build (comum em roteadores 16 MB); mantendo Cone EIM + UPnP/DMZ.');
 
 	if (typeof dashboardLanguage === 'undefined' || dashboardLanguage === 'pt-br') {
 		return ptCore !== coreText ? (lead + iconPrefix + ptCore + trail) : s;
@@ -329,7 +330,13 @@ function translateText(value){
 			.replace(/^WAN sob CGNAT \((.+) em 100\.64\.0\.0\/10\): operadora impede NAT Aberto \/ Full Cone de entrada; solicite IPv4 publico ou priorize IPv6\.$/, 'WAN behind CGNAT ($1 in 100.64.0.0/10): ISP blocks inbound Open NAT / Full Cone; request a public IPv4 or prioritize IPv6.')
 			.replace(/^Double NAT detectado \(WAN privada (.+)\): coloque a ONT\/modem em modo Bridge ou configure DMZ na ONT\.$/, 'Double NAT detected (private WAN $1): put the ONT/modem in Bridge mode or configure DMZ on the ONT.')
 			.replace(/^Full Cone ativo \((.+)\) com Flow Offloading habilitado: fast-path pode contornar o mapeamento fullcone\.$/, 'Full Cone active ($1) with Flow Offloading enabled: fast-path may bypass full-cone mapping.')
+			.replace(/^WARN: Flow Offloading bloqueado enquanto (.+?) est[aá] ativo$/, 'WARN: Flow Offloading blocked while $1 is active')
 			.replace(/^Full Cone NAT1 ativo via einat-ebpf \((.+)\) coexistindo com SFO pos-IFB e SQM\/CAKE\.$/, 'Full Cone NAT1 active via einat-ebpf ($1) coexisting with post-IFB SFO and SQM/CAKE.')
+			.replace(/^Full Cone NAT \(einat-ebpf\) bloqueado em Double NAT \(WAN privada (.+?)\): exporia a LAN a hosts da rede upstream\. Coloque a ONT\/modem em modo Bridge ou defina ARK_EINAT_ALLOW_DOUBLE_NAT=1\.$/, 'Full Cone NAT (einat-ebpf) blocked under Double NAT (private WAN $1): would expose the LAN to upstream network hosts. Put the ONT/modem in Bridge mode or set ARK_EINAT_ALLOW_DOUBLE_NAT=1.')
+			.replace(/^einat-ebpf bloqueado: menos de 1024 portas UDP livres apos reservar DNAT\/UPnP\/WireGuard\.$/, 'einat-ebpf blocked: fewer than 1024 free UDP ports remaining after carving DNAT/UPnP/WireGuard.')
+			.replace(/^einat-ebpf bloqueado: menos de 1024 portas TCP livres apos reservar DNAT\/UPnP\.$/, 'einat-ebpf blocked: fewer than 1024 free TCP ports remaining after carving DNAT/UPnP.')
+			.replace(/^Kernel ARK sem suporte BTF \(\/sys\/kernel\/btf\/vmlinux\): Full Cone eBPF indispon[ií]vel neste build \(comum em roteadores 16 MB\); mantendo Cone EIM \+ UPnP\/DMZ\.$/, 'ARK Kernel without BTF support (/sys/kernel/btf/vmlinux): Full Cone eBPF unavailable on this build (typical on 16 MB routers); keeping Cone EIM + UPnP/DMZ.')
+			.replace(/^ARK_KERNEL_NO_BTF$/, 'ARK Kernel without BTF support (/sys/kernel/btf/vmlinux): Full Cone eBPF unavailable on this build (typical on 16 MB routers); keeping Cone EIM + UPnP/DMZ.')
 			.replace(/^Full Cone NAT1 ativo no kernel via (.+)\.$/, 'Full Cone NAT1 active in kernel via $1.')
 			.replace(/^NAT Aberto ativo via (.+)\.$/, 'Open NAT active via $1.')
 			.replace(/^Divergência pós-upgrade detectada \((.+)\)\. Execute com --fix ou reinicie o roteador para auto-reparo\.$/, 'Post-upgrade drift detected ($1). Run with --fix or reboot the router to auto-repair.')
@@ -891,7 +898,13 @@ function translateText(value){
 			.replace(/^WAN sob CGNAT \((.+) em 100\.64\.0\.0\/10\): operadora impede NAT Aberto \/ Full Cone de entrada; solicite IPv4 publico ou priorize IPv6\.$/, 'WAN bajo CGNAT ($1 en 100.64.0.0/10): el operador impide NAT Abierto / Full Cone entrante; solicite IPv4 pública o priorice IPv6.')
 			.replace(/^Double NAT detectado \(WAN privada (.+)\): coloque a ONT\/modem em modo Bridge ou configure DMZ na ONT\.$/, 'Double NAT detectado (WAN privada $1): ponga la ONT/módem en modo Puente o configure DMZ en la ONT.')
 			.replace(/^Full Cone ativo \((.+)\) com Flow Offloading habilitado: fast-path pode contornar o mapeamento fullcone\.$/, 'Full Cone activo ($1) con Flow Offloading habilitado: fast-path puede omitir el mapeo fullcone.')
+			.replace(/^WARN: Flow Offloading bloqueado enquanto (.+?) est[aá] ativo$/, 'WARN: Flow Offloading bloqueado mientras $1 está activo')
 			.replace(/^Full Cone NAT1 ativo via einat-ebpf \((.+)\) coexistindo com SFO pos-IFB e SQM\/CAKE\.$/, 'Full Cone NAT1 activo vía einat-ebpf ($1) coexistiendo con SFO post-IFB y SQM/CAKE.')
+			.replace(/^Full Cone NAT \(einat-ebpf\) bloqueado em Double NAT \(WAN privada (.+?)\): exporia a LAN a hosts da rede upstream\. Coloque a ONT\/modem em modo Bridge ou defina ARK_EINAT_ALLOW_DOUBLE_NAT=1\.$/, 'Full Cone NAT (einat-ebpf) bloqueado en Double NAT (WAN privada $1): expondría la LAN a equipos de la red upstream. Ponga la ONT/módem en modo Puente o defina ARK_EINAT_ALLOW_DOUBLE_NAT=1.')
+			.replace(/^einat-ebpf bloqueado: menos de 1024 portas UDP livres apos reservar DNAT\/UPnP\/WireGuard\.$/, 'einat-ebpf bloqueado: menos de 1024 puertos UDP libres tras reservar DNAT/UPnP/WireGuard.')
+			.replace(/^einat-ebpf bloqueado: menos de 1024 portas TCP livres apos reservar DNAT\/UPnP\.$/, 'einat-ebpf bloqueado: menos de 1024 puertos TCP libres tras reservar DNAT/UPnP.')
+			.replace(/^Kernel ARK sem suporte BTF \(\/sys\/kernel\/btf\/vmlinux\): Full Cone eBPF indispon[ií]vel neste build \(comum em roteadores 16 MB\); mantendo Cone EIM \+ UPnP\/DMZ\.$/, 'Kernel ARK sin soporte BTF (/sys/kernel/btf/vmlinux): Full Cone eBPF no disponible en esta compilación (habitual en routers de 16 MB); se mantiene Cone EIM + UPnP/DMZ.')
+			.replace(/^ARK_KERNEL_NO_BTF$/, 'Kernel ARK sin soporte BTF (/sys/kernel/btf/vmlinux): Full Cone eBPF no disponible en esta compilación (habitual en routers de 16 MB); se mantiene Cone EIM + UPnP/DMZ.')
 			.replace(/^Full Cone NAT1 ativo no kernel via (.+)\.$/, 'Full Cone NAT1 activo en kernel vía $1.')
 			.replace(/^NAT Aberto ativo via (.+)\.$/, 'NAT Abierto activo vía $1.')
 			.replace(/^Divergência pós-upgrade detectada \((.+)\)\. Execute com --fix ou reinicie o roteador para auto-reparo\.$/, 'Divergencia post-actualización detectada ($1). Ejecute con --fix o reinicie el router para autorreparar.')

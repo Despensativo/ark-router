@@ -31,6 +31,7 @@ if [ "$ACTION" = "ifdown" ]; then
 			;;
 	esac
 	if [ -n "$ppp_dev" ]; then
+		rm -f "${root_prefix}/tmp/ark-hybrid-offload.nft" 2>/dev/null || true
 		ifb_dev="ifb4${ppp_dev}"
 		if [ ! -d "${root_prefix}/sys/class/net/${ppp_dev}" ] && [ -d "${root_prefix}/sys/class/net/${ifb_dev}" ]; then
 			if _ark_ht_can_run_ip; then
@@ -39,6 +40,10 @@ if [ "$ACTION" = "ifdown" ]; then
 				ip link del dev "$ifb_dev" 2>/dev/null || true
 			fi
 		fi
+	else
+		case "$INTERFACE" in
+			wan*|wwan*) rm -f "${root_prefix}/tmp/ark-hybrid-offload.nft" 2>/dev/null || true ;;
+		esac
 	fi
 	exit 0
 fi
@@ -79,6 +84,7 @@ _ark_ht_pppoe_ifup() {
 		command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq 2>/dev/null || true
 		command -v ark_sync_gaming_ports_and_bql >/dev/null 2>&1 && ark_sync_gaming_ports_and_bql 2>/dev/null || true
 	fi
+	command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload 2>/dev/null || true
 	return 0
 }
 

@@ -373,13 +373,15 @@ ark_kernel_ota_check_json() {
 				board_slug="$(printf '%s' "$KOTA_BOARD" | sed -E 's/[^A-Za-z0-9._-]/_/g')"
 				if { [ -n "$board_slug" ] && _kota_fetch_file "${feed_base}/${rel_tag}/manifest-${board_slug}.txt" "$man_f" 15; } || \
 				   _kota_fetch_file "${feed_base}/${rel_tag}/manifest.txt" "$man_f" 15; then
-					manifest_cnt="$(wc -l < "$man_f" | tr -d ' ')"
+					local man_norm_f="${work_d}/manifest.norm"
+					awk 'NF > 0 {print $1}' "$man_f" | tr -d '\r' > "$man_norm_f" 2>/dev/null || : > "$man_norm_f"
+					manifest_cnt="$(wc -l < "$man_norm_f" | tr -d ' ')"
 					while IFS= read -r pkg; do
 						[ -n "$pkg" ] || continue
 						case "$pkg" in
 							kernel|libc|libgcc*|base-files|kmod-*|luci-app-ark-router*|nftables|wpad-basic-*) continue ;;
 						esac
-						grep -Fxq "$pkg" "$man_f" 2>/dev/null || printf '%s\n' "$pkg" >> "$extra_f"
+						grep -Fxq "$pkg" "$man_norm_f" 2>/dev/null || printf '%s\n' "$pkg" >> "$extra_f"
 					done < "$world_f"
 					extra_cnt="$(wc -l < "$extra_f" | tr -d ' ')"
 				fi
@@ -522,6 +524,12 @@ _kota_worker_run() {
 	mtd_fw_bytes="$(_kota_mtd_firmware_bytes)"
 	if [ "$mtd_fw_bytes" -gt 0 ] && [ "$img_bytes" -gt "$mtd_fw_bytes" ]; then
 		_kota_fail "Anti-brick: imagem (${img_bytes} B) excede a particao firmware MTD (${mtd_fw_bytes} B). Flash abortado."
+	fi
+	if [ "$mtd_fw_bytes" -gt 0 ] && [ "$mtd_fw_bytes" -le 16777216 ]; then
+		local _ovl_headroom=$((mtd_fw_bytes - img_bytes))
+		if [ "$_ovl_headroom" -lt 1572864 ]; then
+			_kota_fail "Anti-brick (16MB SPI-NOR): imagem (${img_bytes} B) deixa apenas ${_ovl_headroom} B de headroom na particao firmware (${mtd_fw_bytes} B; minimo 1572864 B para /overlay JFFS2). Flash abortado."
+		fi
 	fi
 	_kota_log "Tamanho validado (${img_bytes} bytes). Verificando integridade SHA-256 da imagem baixada..."
 	if command -v sha256sum >/dev/null 2>&1; then

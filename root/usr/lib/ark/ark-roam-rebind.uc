@@ -131,7 +131,7 @@ function ap_has_btm(L_if, m) {
 }
 
 function load_cfg(m) {
-	let cfg = { enabled: "1", ban_time: 6000, exclude: {}, uci_lm: null, roaming_profile: "residential" };
+	let cfg = { enabled: "1", ban_time: 6000, exclude: {}, uci_lm: null, roaming_profile: "residential", hub_wifi_off: false };
 	let src = (m && m.config) ? m.config : null;
 	let rsrc = (m && m.roaming) ? m.roaming : null;
 	if (!src && uci) {
@@ -141,6 +141,13 @@ function load_cfg(m) {
 				src = cur.get_all("equipe_dashboard", "wifi") || {};
 				if (!rsrc) rsrc = cur.get_all("equipe_dashboard", "roaming") || {};
 				cur.foreach("usteer", "usteer", (s) => { if (cfg.uci_lm == null && s.local_mode != null) cfg.uci_lm = "" + s.local_mode; });
+				let mn = cur.get_all("equipe_dashboard", "main") || {}, gn = cur.get_all("equipe_dashboard", "general") || {}, ms = cur.get_all("equipe_dashboard", "mesh") || {};
+				let is_hub = (lc(trim("" + (mn.network_mode ?? gn.network_mode ?? ""))) == "hub" || lc(trim("" + (gn.role ?? ms.role ?? ""))) == "hub");
+				if (is_hub) {
+					let nr = 0, nd = 0;
+					cur.foreach("wireless", "wifi-device", (s) => { nr++; if ("" + s.disabled == "1") nd++; });
+					if ("" + mn.wifi_user_disabled == "1" || (nr > 0 && nd == nr)) cfg.hub_wifi_off = true;
+				}
 			}
 		} catch (e) {}
 	}
@@ -149,6 +156,7 @@ function load_cfg(m) {
 		if (src.iot_rebind_ban_time != null) cfg.ban_time = to_i(src.iot_rebind_ban_time, 6000);
 		if (src.local_mode != null) cfg.uci_lm = "" + src.local_mode;
 		if (src.roaming_profile != null) cfg.roaming_profile = "" + src.roaming_profile;
+		if (src.hub_wifi_off === true || "" + src.hub_wifi_off == "1") cfg.hub_wifi_off = true;
 		let ex = (type(src.iot_rebind_exclude) == "string") ? split(src.iot_rebind_exclude, /[[:space:],]+/) : (src.iot_rebind_exclude || []);
 		for (let mac in ex) if (valid_mac(mac)) cfg.exclude[lc(mac)] = true;
 	}
@@ -353,21 +361,23 @@ function client_has_btm(hcs, conn_if, mac) {
 }
 
 function sample_traffic(ckey, now, hcs, nl) {
-	let cb = (hcs && hcs.bytes && (hcs.bytes.rx != null || hcs.bytes.tx != null))
-		? (to_i(hcs.bytes.rx, 0) + to_i(hcs.bytes.tx, 0))
-		: ((nl && (nl.rx_bytes != null || nl.tx_bytes != null)) ? (to_i(nl.rx_bytes, 0) + to_i(nl.tx_bytes, 0)) : 0);
+	let rb = (hcs && hcs.bytes && hcs.bytes.rx != null) ? to_i(hcs.bytes.rx, 0) : ((nl && nl.rx_bytes != null) ? to_i(nl.rx_bytes, 0) : 0);
+	let tb = (hcs && hcs.bytes && hcs.bytes.tx != null) ? to_i(hcs.bytes.tx, 0) : ((nl && nl.tx_bytes != null) ? to_i(nl.tx_bytes, 0) : 0);
+	let cb = rb + tb;
 	let cp = (hcs && hcs.packets && (hcs.packets.rx != null || hcs.packets.tx != null))
 		? (to_i(hcs.packets.rx, 0) + to_i(hcs.packets.tx, 0))
 		: ((nl && (nl.rx_packets != null || nl.tx_packets != null)) ? (to_i(nl.rx_packets, 0) + to_i(nl.tx_packets, 0)) : 0);
-	let db = 0, dp = 0, bps = 0, pps = 0, avg_pkt = 0, tp = traffic_prev[ckey];
+	let db = 0, dp = 0, bps = 0, rx_bps = 0, tx_bps = 0, pps = 0, avg_pkt = 0, tp = traffic_prev[ckey];
 	if (tp && now > tp.ts && cb >= tp.b && cp >= tp.p) {
 		let dt = now - tp.ts;
 		db = cb - tp.b; dp = cp - tp.p;
 		bps = db / dt; pps = dp / dt;
+		if (tp.rb != null && rb >= tp.rb) rx_bps = (rb - tp.rb) / dt;
+		if (tp.tb != null && tb >= tp.tb) tx_bps = (tb - tp.tb) / dt;
 		if (dp > 0) avg_pkt = db / dp;
 	}
-	traffic_prev[ckey] = { ts: now, b: cb, p: cp };
-	return { bps: bps, pps: pps, avg_pkt: avg_pkt, db: db, dp: dp };
+	traffic_prev[ckey] = { ts: now, b: cb, rb: rb, tb: tb, p: cp };
+	return { bps: bps, rx_bps: rx_bps, tx_bps: tx_bps, pps: pps, avg_pkt: avg_pkt, db: db, dp: dp };
 }
 
 function is_voip_burst(tr, inact) {
@@ -396,7 +406,9 @@ function load_11k_cache(now, m) {
 		for (let e in raw.entries) {
 			if (!e || !valid_mac(e.sta) || !valid_mac(e.bssid) || e.rssi_dbm == null) continue;
 			if ((now - to_i(e.ts, 0)) > 120) continue;
-			out[lc(e.sta) + "|" + lc(e.bssid)] = to_i(e.rssi_dbm, -999);
+			let rdbm = to_i(e.rssi_dbm, -999);
+			if (rdbm > -15 || rdbm < -105) continue;
+			out[lc(e.sta) + "|" + lc(e.bssid)] = rdbm;
 		}
 	}
 	return out;
@@ -413,7 +425,7 @@ function best_sticky56_peer(mac, ssid, lrssi, thr, gc, ri, k11) {
 		if (!state.peers[pip] || state.peers[pip].state == "ABSENT" || state.peers[pip].state == "SETTLING") continue;
 		let rs = to_i(rv.signal, -999);
 		let kb = (k11 && rm.bssid) ? k11[lc(mac) + "|" + lc(rm.bssid)] : null;
-		if (kb != null && kb > rs) rs = kb;
+		if (kb != null && kb <= -15 && kb >= -105 && kb > rs && (rs < -105 || (kb - rs) < 30)) rs = kb;
 		if (rs < thr.peer_min || (rs - lrssi) < thr.min_delta) continue;
 		let cand = { rk: rk, rm: rm, rs: rs, ip: pip };
 		if (!best56 || rs > best56.rs) best56 = cand;
@@ -425,7 +437,7 @@ function best_sticky56_peer(mac, ssid, lrssi, thr, gc, ri, k11) {
 			if (to_i(rm.max_assoc, 0) > 0 && to_i(rm.n_assoc, 0) >= to_i(rm.max_assoc, 0)) continue;
 			if (!state.peers[pip] || state.peers[pip].state == "ABSENT" || state.peers[pip].state == "SETTLING") continue;
 			let kb = k11[lc(mac) + "|" + lc(rm.bssid)];
-			if (kb == null || kb < thr.peer_min || (kb - lrssi) < thr.min_delta) continue;
+			if (kb == null || kb > -15 || kb < -105 || kb < thr.peer_min || (kb - lrssi) < thr.min_delta) continue;
 			let cand = { rk: rk, rm: rm, rs: kb, ip: pip };
 			if (!best56 || kb > best56.rs) best56 = cand;
 		}
@@ -495,6 +507,7 @@ function run_tick(now, m) {
 	}
 	usteer_miss = 0;
 
+	if (cfg.hub_wifi_off) { write_status(now, true, false, 1, "disabled", "hub_wifi_off"); return "ok"; }
 	let is_solo = (u_cfg && u_cfg.local_mode != null) ? !!u_cfg.local_mode : (cfg.uci_lm != null && cfg.uci_lm != "0");
 	if (is_solo) { write_status(now, true, cfg.enabled != "0", 1, "solo_idle", "local_mode_1"); return "ok"; }
 	if (cfg.enabled == "0") { write_status(now, true, false, 0, "disabled", "iot_rebind_disabled"); return "ok"; }
@@ -749,7 +762,7 @@ function run_tick(now, m) {
 			}
 		}
 
-		let seen_s56 = {};
+		let seen_s56 = {}, k11_cache = load_11k_cache(now, m);
 		for (let lk, lv in local_info) {
 			if (substr(lk, 0, 8) != "hostapd." || !lv || to_i(lv.freq, 0) < 5000) continue;
 			let L_if = substr(lk, 8), ssid = lv.ssid || "";
@@ -772,13 +785,14 @@ function run_tick(now, m) {
 					let iw_st = lazy_iw(L_if, mac, m);
 					if (iw_st && iw_st.inactive_time != null) inact = to_i(iw_st.inactive_time, -1);
 				}
-				let voip = is_voip_burst(tr, inact);
+				let voip = is_voip_burst(tr, inact) || (tr.bps >= C.bps && tr.rx_bps >= 8192 && tr.tx_bps >= 8192);
+				let high_bps = (tr.bps >= C.bps);
 				let lrssi = (hcs.signal != null) ? to_i(hcs.signal, 0) : ((nl && nl.signal != null) ? to_i(nl.signal, 0) : ((gc[mac] && gc[mac][lk] && gc[mac][lk].signal != null) ? to_i(gc[mac][lk].signal, 0) : 0));
-				let chosen = (lrssi < 0 && lrssi < s56_thr.local_max) ? best_sticky56_peer(mac, ssid, lrssi, s56_thr, gc, remote_info, load_11k_cache(now, m)) : null;
+				let chosen = (lrssi < 0 && lrssi < s56_thr.local_max) ? best_sticky56_peer(mac, ssid, lrssi, s56_thr, gc, remote_info, k11_cache) : null;
 
 				let pend = state.sticky56_pending[ckey];
 				if (pend) {
-					if (voip) {
+					if (voip || high_bps) {
 						delete state.sticky56_pending[ckey]; sticky56_hits[ckey] = 0; state_dirty = true;
 						continue;
 					}
@@ -812,12 +826,14 @@ function run_tick(now, m) {
 					state.sticky56_btm_sent = (state.sticky56_btm_sent || 0) + 1;
 					sticky56_hits[ckey] = 0;
 					log_ev(now, "sticky56_btm", mac + "@" + L_if + " rssi=" + lrssi + " peer=" + chosen.rs);
-				} else {
+				} else if (!high_bps) {
 					ub_call("hostapd." + L_if, "del_client", { addr: mac, reason: 5, deauth: true, ban_time: C.s56_ban_time }, m);
 					state.verifying[ckey] = { mac: mac, iface: L_if, kicked_at: now, mode: "Sticky56", local_rssi: lrssi };
 					state.sticky56_rebinds = (state.sticky56_rebinds || 0) + 1;
 					sticky56_hits[ckey] = 0;
 					log_ev(now, "sticky56_rebind", mac + "@" + L_if + " rssi=" + lrssi + " peer=" + chosen.rs + " via=direct");
+				} else {
+					sticky56_hits[ckey] = 0;
 				}
 			}
 		}

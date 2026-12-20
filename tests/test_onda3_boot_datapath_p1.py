@@ -79,14 +79,20 @@ class TestOnda3BootDatapathP1(unittest.TestCase):
         )
 
     # ------------------------------------------------------------------
-    # F0-P1-03: ark-hardware-tune boot() runs ark-pppoe-padt flush async
+    # F0-P1-03 + V-P1-12: S21ark-pppoe-early owns async PADT flush in boot();
+    # ark-hardware-tune must NOT duplicate ark-pppoe-padt flush
     # ------------------------------------------------------------------
     def test_02_f0_p1_03_hardware_tune_boot_padt_flush_background(self):
         ht_txt = INIT_HW_TUNE.read_text(encoding="utf-8")
         boot_block = ht_txt.split("boot() {", 1)[1].split("\n}", 1)[0]
         start_block = ht_txt.split("\nstart() {", 1)[1].split("\n}", 1)[0]
-        self.assertIn("ark-pppoe-padt flush </dev/null >/dev/null 2>&1 &", boot_block)
+        self.assertNotIn("ark-pppoe-padt flush", boot_block)
         self.assertNotIn("ark-pppoe-padt flush", start_block)
+        early_txt = (REPO / "root/etc/init.d/ark-pppoe-early").read_text(encoding="utf-8")
+        early_boot = early_txt.split("boot() {", 1)[1].split("\n}", 1)[0]
+        early_start = early_txt.split("\nstart() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("ark-pppoe-padt flush </dev/null >/dev/null 2>&1 &", early_boot)
+        self.assertNotIn("ark-pppoe-padt flush", early_start)
 
     # ------------------------------------------------------------------
     # L2-P1-106: tcp_limit_output_bytes preserves >= 1048576 on mid/high
@@ -206,8 +212,8 @@ class TestOnda3BootDatapathP1(unittest.TestCase):
         self.assertEqual(r_high.returncode, 0, r_high.stderr)
         tc_high = tc_log.read_text(encoding="utf-8")
         self.assertIn("replace dev eth0 root handle 1: mq", tc_high)
-        self.assertIn("replace dev eth0 parent 1:1 fq_codel memory_limit 64Mb limit 10240 target 5ms quantum 1514 ecn", tc_high)
-        self.assertIn("replace dev eth0 parent 1:4 fq_codel memory_limit 64Mb limit 10240 target 5ms quantum 1514 ecn", tc_high)
+        self.assertIn("replace dev eth0 parent 1:1 fq_codel memory_limit 16Mb limit 10240 target 5ms quantum 1514 ecn", tc_high)
+        self.assertIn("replace dev eth0 parent 1:4 fq_codel memory_limit 16Mb limit 10240 target 5ms quantum 1514 ecn", tc_high)
         self.assertNotIn("replace dev eth0 parent 1:5", tc_high, "Must not waste tc forks beyond tx_q=4")
         self.assertNotIn("replace dev lan1 root handle 1: mq", tc_high, "Single-queue lan1 must skip mq")
         self.assertIn("replace dev lan1 root fq_codel memory_limit 64Mb limit 10240 target 5ms quantum 1514 ecn", tc_high)
@@ -323,7 +329,7 @@ exit 0
             'network_capacity_save 32768 1000 5000 12h 7440\n'
         )
         self.assertEqual(r_cap.returncode, 0, r_cap.stderr)
-        ct_body = (self.root / "etc/sysctl.d/99-ark-conntrack.conf").read_text(encoding="utf-8")
+        ct_body = (self.root / "etc/sysctl.d/99-z-ark-conntrack.conf").read_text(encoding="utf-8")
         self.assertIn("net.netfilter.nf_conntrack_acct=1", ct_body)
         self.assertIn("net.netfilter.nf_conntrack_udp_timeout=60", ct_body)
         self.assertIn("net.netfilter.nf_conntrack_udp_timeout_stream=240", ct_body)
@@ -333,7 +339,7 @@ exit 0
             'system_perf_save 1 0 1 0 0 0 0 0\n'
         )
         self.assertEqual(r_perf.returncode, 0, r_perf.stderr)
-        ct_body2 = (self.root / "etc/sysctl.d/99-ark-conntrack.conf").read_text(encoding="utf-8")
+        ct_body2 = (self.root / "etc/sysctl.d/99-z-ark-conntrack.conf").read_text(encoding="utf-8")
         self.assertIn("net.netfilter.nf_conntrack_acct=1", ct_body2)
         self.assertIn("net.netfilter.nf_conntrack_udp_timeout=60", ct_body2)
         self.assertIn("net.netfilter.nf_conntrack_udp_timeout_stream=240", ct_body2)

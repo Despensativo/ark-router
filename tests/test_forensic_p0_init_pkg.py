@@ -605,18 +605,23 @@ class TestForensicP0InitPkg(unittest.TestCase):
             for p in (REPO / "root/etc/config").iterdir()
             if p.is_file() and not p.name.startswith(".")
         }
+        # V-P1-5: /etc/config/equipe_perf is dynamically created at runtime and explicitly preserved across sysupgrade
+        expected_cfgs = existing_cfgs | {"/etc/config/equipe_perf"}
 
-        # 1. conffiles in Makefile & build-apk-manual-wsl.sh must ONLY list files present in root/etc/config/
+        # 1. conffiles across Makefile, build-apk-manual-wsl.sh, build-apk-mac.py & build-ipk-mac.py must match expected_cfgs
         for pkg in ("luci-app-ark-router", "luci-app-ark-router-full", "luci-app-ark-router-ap"):
             m_cf = re.search(rf"define Package/{re.escape(pkg)}/conffiles\n(.*?)endef", mk_txt, re.S)
             self.assertIsNotNone(m_cf, f"Missing conffiles for {pkg}")
             declared = {ln.strip() for ln in m_cf.group(1).splitlines() if ln.strip()}
-            self.assertEqual(declared, existing_cfgs, f"{pkg}/conffiles mismatch vs root/etc/config/")
+            self.assertEqual(declared, expected_cfgs, f"{pkg}/conffiles mismatch vs expected_cfgs")
 
         m_wsl_cf = re.search(r'\.conffiles"\s*<<\'EOF\'\n(.*?)\nEOF', wsl_sh, re.S)
         self.assertIsNotNone(m_wsl_cf)
         wsl_declared = {ln.strip() for ln in m_wsl_cf.group(1).splitlines() if ln.strip()}
-        self.assertEqual(wsl_declared, existing_cfgs, "build-apk-manual-wsl.sh conffiles mismatch vs root/etc/config/")
+        self.assertEqual(wsl_declared, expected_cfgs, "build-apk-manual-wsl.sh conffiles mismatch vs expected_cfgs")
+
+        for cfg_path in expected_cfgs:
+            self.assertIn(cfg_path, mac_py, f"build-apk-mac.py missing {cfg_path} in conffiles")
 
         # 2. Extract post-install scripts from all 3 builders
         m_mk_post = re.search(r"define Package/luci-app-ark-router/postinst\n(.*?)endef", mk_txt, re.S)

@@ -589,6 +589,7 @@ wifi_qca_apply_roaming_tuning() {
 	local iface vap6
 	for iface in $(uci -q show wireless | grep -E "=wifi-iface$" | cut -d. -f2 | cut -d= -f1); do
 		[ "$(uci -q get "wireless.$iface.mode" || echo ap)" = "ap" ] || continue
+		case "$iface:$(uci -q get "wireless.$iface.network" 2>/dev/null || echo lan)" in *guest*) continue ;; esac
 		uci -q set "wireless.$iface.rrm=1"
 		uci -q set "wireless.$iface.ieee80211k=1"
 		uci -q set "wireless.$iface.rrm_neighbor_report=1"
@@ -918,8 +919,29 @@ _wifi_snap_restore() {
 	fi
 }
 
+_wifi_supports_mu_edca_uci() {
+	local rp="${ARK_ROOT:-}" rel=""
+	[ -f "${rp}/usr/share/hostap/hostapd.uc" ] && return 0
+	if [ -r "${rp}/etc/openwrt_release" ]; then
+		rel="$(sed -n "s/^DISTRIB_RELEASE=['\"]\([^'\"]*\)['\"].*/\1/p" "${rp}/etc/openwrt_release" 2>/dev/null | head -n 1)"
+		case "$rel" in 2[5-9].*|3[0-9].*|SNAPSHOT*) return 0 ;; [0-9]*) return 1 ;; esac
+	fi
+	[ -f "${rp}/lib/netifd/wireless/mac80211.sh" ] && { grep -q 'he_mu_edca_ac_be_timer' "${rp}/lib/netifd/wireless/mac80211.sh" 2>/dev/null; return $?; }
+	[ -n "$rp" ]
+}
+_wifi_mod_set_wed() {
+	local mf="$1" mod="$2" val="$3" mode="${4:-d}" tmp="${1}.tmp.$$" pfx=""
+	[ "$mode" = "c" ] && pfx="options "
+	if [ -f "$mf" ]; then
+		awk -v m="$mod" -v v="$val" -v k="$mode" 'BEGIN{d=0}(k=="d"&&$1==m)||(k=="c"&&$1=="options"&&$2==m){s=(k=="c"?3:2);o=(k=="c"?"options "m:m);n=0;for(i=s;i<=NF;i++)if($i!~/^wed_enable=/){o=o" "$i;n++};if(v!=""&&!d){print o" wed_enable="v;d=1}else if((k=="d"&&!d)||n>0){print o;d=1};next}{print}END{if(v!=""&&!d)print(k=="c"?"options ":"")m" wed_enable="v}' "$mf" > "$tmp" 2>/dev/null && mv -f "$tmp" "$mf" || { rm -f "$tmp"; [ -n "$val" ] && printf '%s%s wed_enable=%s\n' "$pfx" "$mod" "$val" > "$mf"; }
+	elif [ -n "$val" ]; then
+		printf '%s%s wed_enable=%s\n' "$pfx" "$mod" "$val" > "$mf"
+	fi
+}
+
 _wifi_sync_he_mu_edca_timers() {
 	local _ed_r _ed_rs _ed_ht _ed_ac
+	_wifi_supports_mu_edca_uci || return 0
 	[ "$(uci -q get equipe_dashboard.wifi.wifi6_accel 2>/dev/null || echo 1)" != "0" ] || return 0
 	for _ed_r in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'); do
 		_ed_ht="$(uci -q get "wireless.${_ed_r}.htmode" 2>/dev/null || true)"
@@ -1760,6 +1782,7 @@ handle_wifi() {
 				if [ -n "$radio6" ] && [ -n "$channel6" ] && [ "$channel6" != auto ]; then
 					valid_uint_range "$channel6" 1 233 || { echo 'Canal 6 GHz invalido (1-233)' >&2; exit 2; }
 				fi
+				_manual_ch_pin=0
 				if [ -n "$radio2" ] && [ "$channel2" = auto ]; then
 					uci -q set "wireless.$radio2.channel=auto"
 					uci -q delete "wireless.$radio2.channels"
@@ -1769,6 +1792,7 @@ handle_wifi() {
 				elif [ -n "$radio2" ] && [ -n "$channel2" ]; then
 					uci -q set "wireless.$radio2.channel=$channel2"
 					uci -q delete "wireless.$radio2.channels"
+					_manual_ch_pin=1
 				fi
 				if [ -n "$radio5" ] && [ "$channel5" = auto ]; then
 					cur_ht5="$(uci -q get "wireless.$radio5.htmode" || echo VHT80)"
@@ -1795,6 +1819,7 @@ handle_wifi() {
 					uci -q set "wireless.$radio5.channel=$channel5"
 					uci -q delete "wireless.$radio5.channels"
 					uci -q delete "wireless.$radio5.acs_exclude_dfs"
+					_manual_ch_pin=1
 					# Validacao de compatibilidade: canais >= 132 (UNII-3: 149-165) nao comportam 160 MHz
 					# devido a restricao do kernel/regulamentacao. Se htmode for 160 MHz, hostapd trava em AP-DISABLED.
 					# Ajusta automaticamente para 80 MHz para garantir que o radio suba estavel.
@@ -1817,8 +1842,10 @@ handle_wifi() {
 					else
 						uci -q set "wireless.$radio6.channel=$channel6"
 						uci -q delete "wireless.$radio6.channels"
+						_manual_ch_pin=1
 					fi
 				fi
+				[ "$_manual_ch_pin" = "1" ] && { uci -q set equipe_dashboard.rrm=rrm 2>/dev/null || true; uci -q set equipe_dashboard.rrm.channel_mode='manual'; }
 				;;
 			auto)
 				# 2.4 GHz: Auto Inteligente limitado estritamente a 1, 6 e 11 (sem sobreposicao espectral)
@@ -2004,6 +2031,9 @@ handle_wifi() {
 				changed6=1
 			fi
 		fi
+		if [ "$changed2" = 1 ] || [ "$changed5" = 1 ] || [ "$changed6" = 1 ] || [ -n "$width2" ] || [ -n "$width5" ] || [ -n "$width6" ]; then
+			uci -q set equipe_dashboard.rrm=rrm 2>/dev/null || true; uci -q set equipe_dashboard.rrm.channel_mode='manual'
+		fi
 		_wifi_sync_he_mu_edca_timers
 		uci commit wireless
 		uci commit equipe_dashboard 2>/dev/null || true
@@ -2132,6 +2162,9 @@ handle_wifi() {
 			uci -q set equipe_dashboard.wifi.txpower_balanced=1
 		else
 			uci -q set equipe_dashboard.wifi.txpower_balanced=0
+			if [ "$changed2" = 1 ] || [ "$changed5" = 1 ] || [ "$changed6" = 1 ]; then
+				uci -q set equipe_dashboard.rrm=rrm 2>/dev/null || true; uci -q set equipe_dashboard.rrm.tpc_mode='manual'
+			fi
 		fi
 		uci commit equipe_dashboard 2>/dev/null || true
 		uci commit wireless
@@ -2188,6 +2221,7 @@ handle_wifi() {
 			uci -q delete "wireless.$radio2.basic_rate"
 			# Aplica protecao anti-desconexao disassoc_low_ack=0, dtim_period=1, multicast_to_unicast=0 e sono blindado em todas as interfaces AP 2.4G
 			for iface in $_iot_ifaces; do
+				case "$iface:$(uci -q get "wireless.$iface.network" 2>/dev/null || echo lan)" in *guest*) continue ;; esac
 				mode="$(uci -q get "wireless.$iface.mode" || echo ap)"
 				if [ "$mode" = "ap" ]; then
 					_ark_wifi_iot_save_opt "saved_iot_if_${iface}_disassoc_low_ack" "wireless.${iface}.disassoc_low_ack"
@@ -2236,6 +2270,7 @@ EOF
 			_ark_wifi_iot_restore_opt "saved_iot_r_beacon_rate" "wireless.${radio2}.beacon_rate" || true
 			_ark_wifi_iot_restore_opt "saved_iot_r_basic_rate" "wireless.${radio2}.basic_rate" || true
 			for iface in $_iot_ifaces; do
+				case "$iface:$(uci -q get "wireless.$iface.network" 2>/dev/null || echo lan)" in *guest*) continue ;; esac
 				_iot_saved_dl="$(uci -q get "equipe_dashboard.wifi.saved_iot_if_${iface}_disassoc_low_ack" 2>/dev/null || true)"
 				if [ -n "$_iot_saved_dl" ]; then
 					if [ "$_iot_saved_dl" = "__unset__" ]; then
@@ -2376,17 +2411,11 @@ EOF
 					runtime_val="$(cat "${root_p}/sys/module/$mod/parameters/wed_enable" 2>/dev/null || echo 'N')"
 				fi
 				if [ "$target_val" = "Y" ]; then
-					if grep -qE "options[[:space:]]+${mod}[[:space:]].*wed_enable" "$mod_conf" 2>/dev/null; then
-						grep -vE "options[[:space:]]+${mod}[[:space:]].*wed_enable" "$mod_conf" > "${mod_conf}.tmp" 2>/dev/null || : > "${mod_conf}.tmp"
-						mv -f "${mod_conf}.tmp" "$mod_conf"
-					fi
-					echo "options $mod wed_enable=Y" >> "$mod_conf"
-					echo "$mod wed_enable=Y" > "${mod_d}/$mod"
+					_wifi_mod_set_wed "$mod_conf" "$mod" "Y" c
+					_wifi_mod_set_wed "${mod_d}/$mod" "$mod" "Y" d
 					[ "$runtime_val" != "Y" ] && [ "$runtime_val" != "1" ] && reboot_needed=1
 				else
-					if [ "$runtime_val" = "Y" ] || [ "$runtime_val" = "1" ]; then
-						reboot_needed=1
-					fi
+					[ "$runtime_val" = "Y" ] || [ "$runtime_val" = "1" ] && reboot_needed=1
 				fi
 			fi
 		done
@@ -2395,16 +2424,14 @@ EOF
 			exit 3
 		fi
 		if [ "$target_val" = "N" ]; then
-			[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
-			if command -v ark_hw_wed_set_disabled >/dev/null 2>&1; then
-				ark_hw_wed_set_disabled
-			else
-				for mod in mt7915e mt7996e mt7921e; do
-					grep -vE "options[[:space:]]+${mod}[[:space:]].*wed_enable" "$mod_conf" > "${mod_conf}.tmp" 2>/dev/null || : > "${mod_conf}.tmp"
-					mv -f "${mod_conf}.tmp" "$mod_conf"
-					[ "$mod" != "mt7921e" ] && [ -f "${mod_d}/$mod" ] && echo "$mod wed_enable=N" > "${mod_d}/$mod"
-				done
-			fi
+			for mod in mt7915e mt7996e mt7921e; do
+				_wifi_mod_set_wed "$mod_conf" "$mod" "" c
+				if [ "$mod" = "mt7921e" ]; then
+					[ -f "${mod_d}/$mod" ] && grep -q 'wed_enable=' "${mod_d}/$mod" 2>/dev/null && _wifi_mod_set_wed "${mod_d}/$mod" "$mod" "" d
+				elif [ -e "${root_p}/sys/module/${mod}/parameters/wed_enable" ] || [ -f "${mod_d}/$mod" ]; then
+					_wifi_mod_set_wed "${mod_d}/$mod" "$mod" "N" d
+				fi
+			done
 		fi
 		local bridger_missing=0
 		if [ "$target_val" = "Y" ]; then
@@ -2730,6 +2757,8 @@ EOF
 				"$ust_init" stop >/dev/null 2>&1 || true
 				"$ust_init" disable >/dev/null 2>&1 || true
 			}
+			_rb_init="${ARK_ROOT:-}/etc/init.d/ark-roam-rebind"
+			[ -x "$_rb_init" ] && "$_rb_init" stop >/dev/null 2>&1 || true
 			# L4-P0-46 + AL-ARK-021: registrar user_disabled=1 no disable para que Doctor/hygiene respeite a decisao
 			uci -q set equipe_dashboard.usteer=feature 2>/dev/null || true
 			uci -q set equipe_dashboard.usteer.user_disabled='1'
@@ -2742,7 +2771,12 @@ EOF
 			done
 			uci commit wireless 2>/dev/null || true
 			uci commit equipe_dashboard 2>/dev/null || true
-			ark_invalidate_caches >/dev/null 2>&1 || true
+			if [ -n "${ARK_ROOT:-}" ]; then
+				wifi reload >/dev/null 2>&1 || true
+				ark_invalidate_caches >/dev/null 2>&1 || true
+			else
+				(sleep 1; wifi reload; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+			fi
 			echo 'disabled'
 		fi
 		;;
@@ -3666,18 +3700,13 @@ EOF
 				_r_band="$(_wifi_radio_band_safe "$r")"
 				if [ "$_r_band" != "2g" ]; then
 					_wifi_snap_save "saved_tx_burst_${_w6_rs}" "wireless.$r.tx_burst"
-					uci -q set "wireless.$r.tx_burst=0"
+					uci -q set "wireless.$r.tx_burst=0.0"
 					uci -q del_list "wireless.$r.hostapd_options=tx_queue_data2_cwmin=31" 2>/dev/null || true
 					uci -q add_list "wireless.$r.hostapd_options=tx_queue_data2_cwmin=31"
 				fi
-				case "$_r_ht" in
-					HE*|EHT*)
-						for _ac in be bk vi vo; do
-							_wifi_snap_save "saved_he_mu_edca_ac_${_ac}_timer_${_w6_rs}" "wireless.$r.he_mu_edca_ac_${_ac}_timer"
-							uci -q set "wireless.$r.he_mu_edca_ac_${_ac}_timer=1"
-						done
-						;;
-				esac
+				if _wifi_supports_mu_edca_uci; then
+					case "$_r_ht" in HE*|EHT*) for _ac in be bk vi vo; do _wifi_snap_save "saved_he_mu_edca_ac_${_ac}_timer_${_w6_rs}" "wireless.$r.he_mu_edca_ac_${_ac}_timer"; uci -q set "wireless.$r.he_mu_edca_ac_${_ac}_timer=1"; done ;; esac
+				fi
 				if [ "$sup_be" = 1 ] && [ "$_r_band" != "2g" ] && case "$_r_ht" in EHT*) true;; *) false;; esac; then
 					uci -q set "wireless.$r.eht_puncturing=1"
 				fi
@@ -3731,8 +3760,9 @@ EOF
 					[ "$sv_txb" = "__unset__" ] && uci -q delete "wireless.$r.tx_burst" 2>/dev/null || uci -q set "wireless.$r.tx_burst=$sv_txb"
 					uci -q delete "equipe_dashboard.wifi.saved_tx_burst_${_w6_rs}" 2>/dev/null || true
 					uci -q delete "equipe_dashboard.wifi.saved_w6_txb_$r" 2>/dev/null || true
-				elif [ "$(uci -q get "wireless.$r.tx_burst" 2>/dev/null || true)" = "0" ]; then
-					uci -q delete "wireless.$r.tx_burst" 2>/dev/null || true
+				else
+					_cur_txb="$(uci -q get "wireless.$r.tx_burst" 2>/dev/null || true)"
+					[ "$_cur_txb" = "0" ] || [ "$_cur_txb" = "0.0" ] && uci -q delete "wireless.$r.tx_burst" 2>/dev/null || true
 				fi
 				uci -q del_list "wireless.$r.hostapd_options=tx_queue_data2_cwmin=31" 2>/dev/null || true
 				sv_edca="$(uci -q get "equipe_dashboard.wifi.saved_w6_edca_$r" 2>/dev/null || true)"
@@ -3804,27 +3834,31 @@ EOF
 					fi
 					;;
 				5g)
+					_u3_cc=0; case "$country" in BR|US|CA|AU|MX|AR|CL|CO|PE|NZ|TW|IN|SG|PA) _u3_cc=1 ;; esac
 					case "$r_ht" in
 						*160)
-							# WIF-05: 160 MHz requer canal base nao-DFS (36) + 802.11h; nunca channel=auto + acs_exclude_dfs=1
-							uci set "wireless.$radio.channel=36"
-							uci set "wireless.$radio.ieee80211h=1"
-							uci set "wireless.$radio.doth=1"
-							uci -q delete "wireless.$radio.acs_exclude_dfs" 2>/dev/null || true
-							uci -q delete "wireless.$radio.channels" 2>/dev/null || true
+							# WIF-05 / V-P0-8: preserva canal manual 160 MHz valido (36-64 universal, 100-128 fora ETSI); senao fallback 36
+							case "$r_ch:$_u3_cc" in 36:*|40:*|44:*|48:*|52:*|56:*|60:*|64:*|100:1|104:1|108:1|112:1|116:1|120:1|124:1|128:1) ;; *) uci set "wireless.$radio.channel=36" ;; esac
+							uci set "wireless.$radio.ieee80211h=1"; uci set "wireless.$radio.doth=1"
+							uci -q delete "wireless.$radio.acs_exclude_dfs" 2>/dev/null || true; uci -q delete "wireless.$radio.channels" 2>/dev/null || true
 							;;
 						*)
-							uci set "wireless.$radio.channel=auto"
-							uci set "wireless.$radio.acs_exclude_dfs=1"
-							uci set "wireless.$radio.ieee80211h=1"
-							command -v ark_wifi_sync_5g_channels_for_country >/dev/null 2>&1 && ark_wifi_sync_5g_channels_for_country "$radio" "$country" || true
+							case "$r_ch:$_u3_cc" in
+								36:*|40:*|44:*|48:*|52:*|56:*|60:*|64:*|100:*|104:*|108:*|112:*|116:*|120:*|124:*|128:*|132:*|136:*|140:*|144:*|149:1|153:1|157:1|161:1|165:1)
+									[ "$r_ch" -ge 52 ] 2>/dev/null && [ "$r_ch" -le 144 ] 2>/dev/null && uci set "wireless.$radio.ieee80211h=1" ;;
+								*)
+									uci set "wireless.$radio.channel=auto"; uci set "wireless.$radio.acs_exclude_dfs=1"; uci set "wireless.$radio.ieee80211h=1"
+									command -v ark_wifi_sync_5g_channels_for_country >/dev/null 2>&1 && ark_wifi_sync_5g_channels_for_country "$radio" "$country" || true ;;
+							esac
 							;;
 					esac
 					;;
 				*)
-					uci set "wireless.$radio.channel=auto"
-					uci -q delete "wireless.$radio.channels" 2>/dev/null || true
-					for _c2 in 1 6 11; do uci -q add_list "wireless.$radio.channels=$_c2"; done
+					_c2_max=13; case "$country" in US|CA|MX|TW) _c2_max=11 ;; JP) _c2_max=14 ;; esac
+					if [ -z "$r_ch" ] || [ "$r_ch" = "auto" ] || ! valid_uint_range "$r_ch" 1 "$_c2_max" 2>/dev/null; then
+						uci set "wireless.$radio.channel=auto"; uci -q delete "wireless.$radio.channels" 2>/dev/null || true
+						for _c2 in 1 6 11; do uci -q add_list "wireless.$radio.channels=$_c2"; done
+					fi
 					;;
 			esac
 		done

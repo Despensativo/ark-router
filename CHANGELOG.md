@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.2.48
+
+- **Atualização Incremental v2.2.48 (17/12/2026) — Remediação Universal em 3 Ondas (10 P0 + 23 P1)**:
+  - **Onda 1 — Datapath Universal, Full Cone NAT, Stock 6.12 & Proteção Wi-Fi/HUB (`V-P0-1..10`)**:
+    - `einat` com filtro `oifname`/`iifname` em `srcnat_wan`/`forward_wan` (fim do blackhole IPv4 em `wwan*`, `ark_clat6`, `wan_modem`, `wan5+` e `wan2` tardia), `fw4 reload` garantido no `nat_fullcone_set`, trava anti-exposição em Double NAT (`wan_scope=private`) e helper centralizado `ark_can_restore_fw4_offload()` impedindo religar PPE/SFO sobre `einat`, `fullcone`, Jool NAT64, `mwan3`, Speedify ou limites de dispositivos.
+    - Reconexão PPPoE: verificação ao vivo de dispositivos em `nft list flowtable inet ark_hybrid_ft ark_ft` + recarga no `98-ark-hardware-tune` `_ark_ht_pppoe_ifup` (elimina perda silenciosa do offload de download pós-reconexão).
+    - OpenWrt 25.12 Stock: `ark_qos_egress_mq_eligible()` exige `ARK_KCAP_CAKE_MQ_SAFE=1` e adiciona `bcmgenet*` à denylist (evita o bug de ~470 ms em Qualcomm `nss-dp`, `x86_64` e RPi 4 sem `701-03`).
+    - Wi-Fi & Roaming: `wifi.sh`/`ark-rrmd.uc`/`rrm.sh` preservam canais manuais (como canal 44 Apple AWDL) e `HE160` Multi-AP; sentinela `__ark_usteer_none__` elimina wildcard do `usteer` em roteadores Solo com SSIDs separados; Modo HUB (`hub_wifi_policy=off`) grava `wifi_user_disabled=1` e estaciona daemons de roaming.
+  - **Onda 2 — Preservação `sysupgrade`, 2-Core Filogic, Ordem de Boot/Pacotes & Roaming (`V-P1-1..19`)**:
+    - Novo `/lib/upgrade/keep.d/luci-app-ark-router` preservando `/etc/modules.d/mt7915e` (`wed_enable=N`), `mt7996e`, `99-ark-*.conf`, `99-z-ark-*.conf`, `ark-clock.epoch` e `ark-pppoe-ledger.json` em `sysupgrade`; `ark_einat_configured()` vs `ark_einat_running()` com detecção `FAIL`/auto-rollback no Doctor; carving UPnP + AmneziaWG + fail-closed `<1024` portas + `hairpin_if` opt-in no `einat`; `starlink.sh` sem wildcards em sets `nft`; Speedify/Auto-WAN `wwan*` + marca `ipv6_clat` `0x4000/0x4000`.
+    - `hw-tune.sh`/`sqm.sh`/`qos-resources.sh`: RPS `3` (CPU0+1) em roteadores 2-core MT7981B com `ifb4* cake_mq`, divisão de `memory_limit` por fila + `low_ram < 300000 KB`, helper unificado `ark_sqm_restart_with_accel()`, GRO/GSO assimétricos preservados, `ark-pppoe-padt.uc` com re-check pós-2s, `99-z-ark-*.conf` para overrides do usuário, `uci-defaults` antes dos daemons nos 4 empacotadores e folga `>= 1,5 MiB` JFFS2 no `kernel_ota.sh` (16 MB SPI-NOR).
+    - Roaming & Drivers: parser 802.11k RCPI com bounds de sanidade (Apple `rsni=0`/`255` e IEEE), `tx_burst='0.0'` (OpenWrt `23.05`/`24.10`/`25.12`), `he_mu_edca_ac_*_timer` restrito a `>= 25.12`, proteção de videochamadas no `airtime_soft_btm` e `Sticky56`, `beacon_11k` estritamente opt-in, `peers[].rssi_dbm` real no `rrm-status` e exclusão de redes `*guest*` no QSDK/IoT.
+  - **Onda 3 — Eliminação de Falsos Positivos Doctor, Kernel OTA & UI (`V-P1-20..23`)**:
+    - Teto de overlay compacto elevado de `4096` para `8192 KB` (elimina falso `WARN` em 16 MB SPI-NOR `4,2 MiB`), normalização `awk '{print $1}'` no manifest do `kernel_ota.sh`, Doctor exigindo `sqm_compat=Y`/`nf_ingress=Y` ao vivo e auditando Dual-DoH fora do `elif` de SQM, checkbox Hybrid Flow Offload corrigido no Kernel ARK, 4 selos/modais de Hardware/Offload unificados (`SFO pós-IFB` / `Bridger L2` / `BTF/eBPF`), `upnp_active` via `pidof miniupnpd`, rótulo STUN `LOCAL_OUTPUT_NOT_LAN_NAT`, recomendação AWDL canal 44 ETSI e `7.417` chaves i18n sincronizadas (PT-BR/EN/ES).
+  - **Validação**: `bash tests/run_local_tests.sh` (`820` casos Python incluindo `12/12` novas regressões em `test_v2248_audit_p0_p1_regressions.py` + `7` suites JS + `76/76` contratos), `audit_i18n/docs/shell/state_preservation --strict`, `offline-review` (`FAIL=0`) e captura visual `14/14` Desktop/Mobile (`0px` overflow, `0` erros JS).
+
 ## 2.2.47
 
 - **Atualização Incremental v2.2.47 (17/12/2026)**:

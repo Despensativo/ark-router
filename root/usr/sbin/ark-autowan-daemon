@@ -128,7 +128,7 @@ _autowan_sw_find_free_vlan() {
 
 sync_autowan_mwan() {
 	local pol="$1" active_cnt=0 w auto p d
-	for w in $(uci -q show network | grep '=interface' | cut -d. -f2 | cut -d= -f1 | grep -E '^wan([0-9]+)?$' | grep -v '^wan6$'); do
+	for w in $(uci -q show network | grep '=interface' | cut -d. -f2 | cut -d= -f1 | grep -E '^(wan|wwan)([0-9]+)?$' | grep -Ev '^(wan|wwan)6$'); do
 		auto="$(uci -q get "network.$w.auto" || echo '1')"
 		[ "$auto" != "0" ] || continue
 		p="$(uci -q get "network.$w.proto" || echo 'none')"
@@ -176,7 +176,7 @@ find_next_free_wan() {
 
 is_dev_already_wan() {
 	local dev="$1" w auto p d
-	for w in $(uci -q show network | grep '=interface' | cut -d. -f2 | cut -d= -f1 | grep -E '^wan([0-9]+)?$' | grep -v '^wan6$'); do
+	for w in $(uci -q show network | grep '=interface' | cut -d. -f2 | cut -d= -f1 | grep -E '^(wan|wwan)([0-9]+)?$' | grep -Ev '^(wan|wwan)6$'); do
 		auto="$(uci -q get "network.$w.auto" || echo '1')"
 		[ "$auto" != "0" ] || continue
 		p="$(uci -q get "network.$w.proto" || echo 'none')"

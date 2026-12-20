@@ -21,6 +21,23 @@ _w_uci() {
 	fi
 }
 
+_w_has_mu_edca() {
+	local rp="${ARK_ROOT:-}" rel=""
+	[ -f "${rp}/usr/share/hostap/hostapd.uc" ] && return 0
+	if [ -r "${rp}/etc/openwrt_release" ]; then
+		rel="$(sed -n "s/^DISTRIB_RELEASE=['\"]\([^'\"]*\)['\"].*/\1/p" "${rp}/etc/openwrt_release" 2>/dev/null | head -n 1)"
+		case "$rel" in
+			2[5-9].*|3[0-9].*|SNAPSHOT*) return 0 ;;
+			[0-9]*) return 1 ;;
+		esac
+	fi
+	if [ -f "${rp}/lib/netifd/wireless/mac80211.sh" ]; then
+		grep -q 'he_mu_edca_ac_be_timer' "${rp}/lib/netifd/wireless/mac80211.sh" 2>/dev/null && return 0 || return 1
+	fi
+	[ -n "$rp" ] && return 0
+	return 1
+}
+
 # Migracao idempotente de calibracao de roaming/usteer em upgrades (roam_calib_ver < 3):
 # Executa antes do early-exit de defaults_applied=1 (apos blindagem QSDK), preservando L4-P0-08.
 if command -v ark_roaming_upgrade_migrate >/dev/null 2>&1; then
@@ -216,8 +233,8 @@ for dev in $(_w_uci show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut 
 	cur_band="$(_w_uci get "wireless.$dev.band" || true)"
 	case "$cur_band" in
 		5g|6g|5G|6G)
-			# Anti-bufferbloat universal em 5/6 GHz: remove burst TXOP de 2ms e da vez mais rapida aos ACKs/pings dos clientes
-			_w_uci set "wireless.$dev.tx_burst=0"
+			# Anti-bufferbloat universal em 5/6 GHz: 0.0 evita reversao para 2.0 no mac80211.sh (23.05/24.10) e funciona em 25.12
+			_w_uci set "wireless.$dev.tx_burst=0.0"
 			_w_uci del_list "wireless.$dev.hostapd_options=tx_queue_data2_cwmin=31" 2>/dev/null || true
 			_w_uci add_list "wireless.$dev.hostapd_options=tx_queue_data2_cwmin=31"
 			changed=1
@@ -243,10 +260,12 @@ for dev in $(_w_uci show wireless | grep -E "=wifi-device$" | cut -d. -f2 | cut 
 			_w_uci set "wireless.$dev.he_su_beamformee=1"
 			_w_uci set "wireless.$dev.he_mu_beamformer=0"
 			_w_uci set "wireless.$dev.mu_beamformer=0"
-			# MU-EDCA timer minimo (1 = 8ms vs 255 = 2.04s padrao): elimina travamentos de uplink/ACK em clientes Wi-Fi 6
-			for _ac in be bk vi vo; do
-				_w_uci set "wireless.$dev.he_mu_edca_ac_${_ac}_timer=1"
-			done
+			# MU-EDCA timer minimo (1 = 8ms vs 255 = 2.04s padrao): suportado via UCI no OpenWrt >= 25.12 (hostapd.uc)
+			if _w_has_mu_edca; then
+				for _ac in be bk vi vo; do
+					_w_uci set "wireless.$dev.he_mu_edca_ac_${_ac}_timer=1"
+				done
+			fi
 			_w_uci set equipe_dashboard.wifi=settings 2>/dev/null || true
 			_w_uci set equipe_dashboard.wifi.wifi6_accel=1
 			changed=1

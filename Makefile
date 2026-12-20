@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-ark-router
-PKG_VERSION:=2.2.47
+PKG_VERSION:=2.2.48
 PKG_RELEASE:=1
 PKG_MAINTAINER:=ARK Router contributors
 PKG_LICENSE:=MIT
@@ -78,6 +78,7 @@ define Package/luci-app-ark-router/conffiles
 /etc/config/equipe_dashboard
 /etc/config/equipe_devices
 /etc/config/qos_equipe
+/etc/config/equipe_perf
 /etc/config/starlink_telemetry
 endef
 
@@ -85,6 +86,7 @@ define Package/luci-app-ark-router-full/conffiles
 /etc/config/equipe_dashboard
 /etc/config/equipe_devices
 /etc/config/qos_equipe
+/etc/config/equipe_perf
 /etc/config/starlink_telemetry
 endef
 
@@ -92,6 +94,7 @@ define Package/luci-app-ark-router-ap/conffiles
 /etc/config/equipe_dashboard
 /etc/config/equipe_devices
 /etc/config/qos_equipe
+/etc/config/equipe_perf
 /etc/config/starlink_telemetry
 endef
 
@@ -102,7 +105,7 @@ define ArkEnsureExecPerms
 	chmod 0755 $(1)/usr/sbin/* $(1)/usr/libexec/* $(1)/www/cgi-bin/* $(1)/etc/init.d/* $(1)/etc/uci-defaults/* $(1)/etc/ppp/ip-up.d/* $(1)/etc/odhcp6c.user.d/* $(1)/lib/netifd/proto/*.sh $(1)/usr/lib/ark/ark-control $(1)/usr/lib/ark/*.sh $(1)/usr/lib/ark/*.uc $(1)/usr/lib/ark/modules/*.sh $(1)/usr/lib/sqm/*.qos 2>/dev/null || true
 	chmod 0755 $(1)/etc/hotplug.d/iface/* $(1)/etc/hotplug.d/net/* $(1)/etc/hotplug.d/firewall/* 2>/dev/null || true
 	chmod 0755 $(1)/usr/lib/ark/ark-rrmd.uc $(1)/usr/lib/ark/ark-rrmd-11k.uc $(1)/usr/lib/ark/ark-rrmd-btm.uc $(1)/etc/init.d/ark-rrmd $(1)/www/cgi-bin/ark-cluster-api 2>/dev/null || true
-	chmod 0644 $(1)/usr/lib/ark/modules/rrm.sh $(1)/usr/lib/ark/modules/rrm_adv.sh 2>/dev/null || true
+	chmod 0644 $(1)/usr/lib/ark/modules/rrm.sh $(1)/usr/lib/ark/modules/rrm_adv.sh $(1)/lib/upgrade/keep.d/luci-app-ark-router 2>/dev/null || true
 endef
 
 define Package/luci-app-ark-router/install
@@ -244,6 +247,9 @@ define Package/luci-app-ark-router/postinst
 	chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-doctor /usr/sbin/equipe-traffic-history /usr/sbin/ark-* /usr/sbin/starlink-* /usr/lib/ark/ark-control /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /etc/odhcp6c.user.d/* /lib/netifd/proto/*.sh /etc/init.d/equipe-traffic-history /etc/init.d/ark-* /etc/init.d/starlink-* /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro /usr/libexec/ark-theme-led /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 	chmod 0600 /etc/config/starlink_telemetry 2>/dev/null || true
 	rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
+	for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
+		[ -f "/etc/uci-defaults/$$_ucid" ] && /bin/sh "/etc/uci-defaults/$$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$$_ucid" 2>/dev/null || true
+	done
 	[ -x /etc/init.d/ark-clock-preserver ] && /etc/init.d/ark-clock-preserver enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-safe-shutdown ] && /etc/init.d/ark-safe-shutdown enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-zerotier-ram ] && /etc/init.d/ark-zerotier-ram enable 2>/dev/null || true
@@ -253,9 +259,10 @@ define Package/luci-app-ark-router/postinst
 	[ -x /etc/init.d/ark-port-ledd ] && /etc/init.d/ark-port-ledd enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-netwatch ] && /etc/init.d/ark-netwatch enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind enable 2>/dev/null || true
-	for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
-		[ -f "/etc/uci-defaults/$$_ucid" ] && /bin/sh "/etc/uci-defaults/$$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$$_ucid" 2>/dev/null || true
-	done
+	if [ "$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get equipe_dashboard.nat.einat_enabled 2>/dev/null || echo 0)" = "1" ]; then
+		[ -x "$${_ark_pi_rp}/etc/init.d/ark-einat" ] && "$${_ark_pi_rp}/etc/init.d/ark-einat" enable >/dev/null 2>&1 || true
+		[ -x "$${_ark_pi_rp}/etc/init.d/ark-einat" ] && "$${_ark_pi_rp}/etc/init.d/ark-einat" restart >/dev/null 2>&1 || true
+	fi
 	_ark_pi_ap=0
 	if [ -z "$$_ark_pi_rp" ] && [ -f /usr/lib/ark/common.sh ] && (. /usr/lib/ark/common.sh >/dev/null 2>&1 && { ark_is_satellite_or_ap || ark_is_hub_mode; }); then
 		_ark_pi_ap=1
@@ -345,6 +352,9 @@ define Package/luci-app-ark-router-full/postinst
 	chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-doctor /usr/sbin/equipe-traffic-history /usr/sbin/ark-* /usr/sbin/starlink-* /usr/lib/ark/ark-control /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /etc/odhcp6c.user.d/* /lib/netifd/proto/*.sh /etc/init.d/equipe-traffic-history /etc/init.d/ark-* /etc/init.d/starlink-* /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro /usr/libexec/ark-theme-led /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 	chmod 0600 /etc/config/starlink_telemetry 2>/dev/null || true
 	rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
+	for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
+		[ -f "/etc/uci-defaults/$$_ucid" ] && /bin/sh "/etc/uci-defaults/$$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$$_ucid" 2>/dev/null || true
+	done
 	[ -x /etc/init.d/ark-clock-preserver ] && /etc/init.d/ark-clock-preserver enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-safe-shutdown ] && /etc/init.d/ark-safe-shutdown enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-zerotier-ram ] && /etc/init.d/ark-zerotier-ram enable 2>/dev/null || true
@@ -354,9 +364,10 @@ define Package/luci-app-ark-router-full/postinst
 	[ -x /etc/init.d/ark-port-ledd ] && /etc/init.d/ark-port-ledd enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-netwatch ] && /etc/init.d/ark-netwatch enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind enable 2>/dev/null || true
-	for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
-		[ -f "/etc/uci-defaults/$$_ucid" ] && /bin/sh "/etc/uci-defaults/$$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$$_ucid" 2>/dev/null || true
-	done
+	if [ "$$(uci -q $${_ark_pi_rp:+-c "$${_ark_pi_rp}/etc/config"} get equipe_dashboard.nat.einat_enabled 2>/dev/null || echo 0)" = "1" ]; then
+		[ -x "$${_ark_pi_rp}/etc/init.d/ark-einat" ] && "$${_ark_pi_rp}/etc/init.d/ark-einat" enable >/dev/null 2>&1 || true
+		[ -x "$${_ark_pi_rp}/etc/init.d/ark-einat" ] && "$${_ark_pi_rp}/etc/init.d/ark-einat" restart >/dev/null 2>&1 || true
+	fi
 	_ark_pi_ap=0
 	if [ -z "$$_ark_pi_rp" ] && [ -f /usr/lib/ark/common.sh ] && (. /usr/lib/ark/common.sh >/dev/null 2>&1 && { ark_is_satellite_or_ap || ark_is_hub_mode; }); then
 		_ark_pi_ap=1
@@ -446,15 +457,15 @@ define Package/luci-app-ark-router-ap/postinst
 	chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-doctor /usr/sbin/equipe-traffic-history /usr/sbin/ark-* /usr/sbin/starlink-* /usr/lib/ark/ark-control /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /etc/odhcp6c.user.d/* /lib/netifd/proto/*.sh /etc/init.d/equipe-traffic-history /etc/init.d/ark-* /etc/init.d/starlink-* /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro /usr/libexec/ark-theme-led /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 	chmod 0600 /etc/config/starlink_telemetry 2>/dev/null || true
 	rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
+	for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
+		[ -f "/etc/uci-defaults/$$_ucid" ] && /bin/sh "/etc/uci-defaults/$$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$$_ucid" 2>/dev/null || true
+	done
 	[ -x /etc/init.d/ark-clock-preserver ] && /etc/init.d/ark-clock-preserver enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-safe-shutdown ] && /etc/init.d/ark-safe-shutdown enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-port-ledd ] && /etc/init.d/ark-port-ledd enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-netwatch ] && /etc/init.d/ark-netwatch enable 2>/dev/null || true
 	[ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind enable 2>/dev/null || true
-	for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
-		[ -f "/etc/uci-defaults/$$_ucid" ] && /bin/sh "/etc/uci-defaults/$$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$$_ucid" 2>/dev/null || true
-	done
 	_ark_pi_ap=0
 	if [ -z "$$_ark_pi_rp" ] && [ -f /usr/lib/ark/common.sh ] && (. /usr/lib/ark/common.sh >/dev/null 2>&1 && { ark_is_satellite_or_ap || ark_is_hub_mode; }); then
 		_ark_pi_ap=1
@@ -538,7 +549,7 @@ uci -q delete firewall.ark_ksmbd_guest 2>/dev/null || true
 uci -q delete firewall.ark_ksmbd_iot 2>/dev/null || true
 uci -q delete firewall.ark_starlink 2>/dev/null || true
 uci -q commit firewall 2>/dev/null || true
-rm -f /etc/ark/apply_starlink.sh /etc/ark/ark_starlink.nft /etc/msmtprc /tmp/ark-einat.toml /usr/share/nftables.d/chain-pre/*/10-ark-einat.nft 2>/dev/null || true
+rm -f /etc/ark/apply_starlink.sh /etc/ark/ark_starlink.nft /etc/msmtprc /tmp/ark-einat.toml /tmp/ark-einat.status /usr/share/nftables.d/chain-pre/*/10-ark-einat.nft /usr/share/nftables.d/chain-pre/*/10-ark-dns-bypass.nft 2>/dev/null || true
 [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
 exit 0
 endef

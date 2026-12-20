@@ -1,8 +1,11 @@
 #!/bin/sh
 # ARK Router — Sync einat-ebpf WAN interface list when WAN L3 device changes (e.g. IPoE <-> PPPoE)
-[ "$ACTION" = "ifup" ] || exit 0
+case "$ACTION" in
+	ifup|ifupdate) ;;
+	*) exit 0 ;;
+esac
 case "$INTERFACE" in
-	wan|wan2|wan3|wan4) ;;
+	wan|wan1|wan2|wan3|wan4) ;;
 	*) exit 0 ;;
 esac
 
@@ -22,12 +25,25 @@ case "$_mode" in
 esac
 
 _new_toml="/tmp/ark-einat.toml.new"
-ark_einat_write_toml "$_mode" "$_new_toml" || exit 0
+_need_restart=0
+_need_fw=0
+_drop_rc=0
+
+ark_einat_write_toml "$_mode" "$_new_toml" || { rm -f "$_new_toml" 2>/dev/null || true; exit 0; }
 if [ ! -f /tmp/ark-einat.toml ] || ! cmp -s "$_new_toml" /tmp/ark-einat.toml 2>/dev/null || ! pidof einat >/dev/null 2>&1; then
 	mv -f "$_new_toml" /tmp/ark-einat.toml 2>/dev/null || true
-	ark_einat_write_fw4_dropins "$_mode" >/dev/null 2>&1 || true
-	[ -x /etc/init.d/ark-einat ] && /etc/init.d/ark-einat restart >/dev/null 2>&1 || true
+	_need_restart=1
 else
 	rm -f "$_new_toml" 2>/dev/null || true
+fi
+
+ark_einat_sync_fw4_dropins_checked "$_mode" || _drop_rc=$?
+[ "$_drop_rc" -eq 0 ] && _need_fw=1
+
+if [ "$_need_restart" = "1" ] && [ -x /etc/init.d/ark-einat ]; then
+	/etc/init.d/ark-einat restart >/dev/null 2>&1 || true
+fi
+if [ "$_need_fw" = "1" ] && command -v ark_fw4_reload_preserving_upnp >/dev/null 2>&1; then
+	ark_fw4_reload_preserving_upnp
 fi
 exit 0

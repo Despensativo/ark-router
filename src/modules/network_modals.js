@@ -98,6 +98,7 @@ const networkModalsMethods = {
 			let mtuModeTouched = false;
 			let babyJumboTouched = false;
 			const isFullConeBlocked = (opt.ppe_blocked_reason === 'fullcone_nat');
+			const isSfoPostIfbActive = !!(opt.sfo_post_ifb_active || opt.ark_hybrid_ft_active || (hw && hw.offload && (hw.offload.sfo_post_ifb_active || hw.offload.ark_hybrid_ft_active)));
 			let manualMtu = Number(opt.manual_mtu || opt.l3_mtu || (opt.proto === 'pppoe' ? 1492 : (opt.proto === 'dslite' ? 1460 : 1500)));
 			if (manualMtu < 1280 || manualMtu > 2000) manualMtu = (opt.proto === 'pppoe' ? 1492 : (opt.proto === 'dslite' ? 1460 : 1500));
 
@@ -388,18 +389,28 @@ const networkModalsMethods = {
 				}
 				if (isFullConeBlocked) {
 					flowNotice.style.display = 'block';
-					flowNotice.className = 'ex-opt-requirement warning';
-					flowNotice.textContent = _t('🛡️ Desativado: Full Cone NAT ativo. Flow Offloading permanece bloqueado para evitar conflito com o mapeamento Full Cone.');
+					flowNotice.className = isSfoPostIfbActive ? 'ex-opt-requirement ready' : 'ex-opt-requirement warning';
+					flowNotice.textContent = isSfoPostIfbActive
+						? _t('✓ ARK SFO pós-IFB (ark_hybrid_ft) ativo em conjunto com SQM/CAKE e Full Cone eBPF. O Fastpath global do fw4 permanece desligado para preservar o mapeamento Full Cone e o controle de fila.')
+						: _t('🛡️ Desativado: Full Cone NAT ativo. Flow Offloading permanece bloqueado para evitar conflito com o mapeamento Full Cone.');
 				} else if (flowOffload) {
 					flowNotice.style.display = 'block';
 					flowNotice.className = 'ex-opt-requirement ready';
 					flowNotice.textContent = (opt.tunnel_type && opt.tunnel_type !== 'none')
 						? _t('PPE desativado automaticamente para compatibilidade com túnel')
 						: _t('✓ Pronto e ativo: tráfego acelerado no kernel com menor uso de CPU. SQM/CAKE mantido desligado para evitar conflitos.');
+				} else if (isSqmConfigured && isSfoPostIfbActive) {
+					flowNotice.style.display = 'block';
+					flowNotice.className = 'ex-opt-requirement ready';
+					flowNotice.textContent = _t('✓ ARK SFO pós-IFB (ark_hybrid_ft) ativo em conjunto com SQM/CAKE (e Full Cone eBPF, se habilitado). O Fastpath global do fw4 fica desligado para manter o tráfego protegido na fila anti-bufferbloat.');
 				} else if (isSqmConfigured) {
 					flowNotice.style.display = 'block';
 					flowNotice.className = 'ex-opt-requirement warning';
 					flowNotice.textContent = _t('🛡️ Desativado: SQM / CAKE ativo. Fastpath desabilitado para não desviar pacotes da fila anti-bufferbloat.');
+				} else if (isSfoPostIfbActive) {
+					flowNotice.style.display = 'block';
+					flowNotice.className = 'ex-opt-requirement ready';
+					flowNotice.textContent = _t('✓ ARK SFO pós-IFB (ark_hybrid_ft) ativo em conjunto com SQM/CAKE (e Full Cone eBPF, se habilitado).');
 				} else if (opt.tunnel_type && opt.tunnel_type !== 'none') {
 					flowNotice.style.display = 'block';
 					flowNotice.className = 'ex-opt-requirement warning';

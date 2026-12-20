@@ -457,13 +457,18 @@ class TestSuperManualP0Fixes(unittest.TestCase):
         shutil.rmtree(ppp_active_dir, ignore_errors=True)
         (proc_dir / "pppoe").write_text("Id Address Device\n", encoding="utf-8")
 
-        # Garante que ark-hardware-tune chama ark-pppoe-padt flush apenas no boot() e nao no start()/reload()
+        # V-P1-12: S21ark-pppoe-early e o unico dono de ark-pppoe-padt flush no boot(); ark-hardware-tune nao duplica
         ht_init = (REPO / "root/etc/init.d/ark-hardware-tune").read_text(encoding="utf-8")
         self.assertIn("boot() {", ht_init)
         boot_block = ht_init.split("boot() {", 1)[1].split("\n}", 1)[0]
         start_block = ht_init.split("\nstart() {", 1)[1].split("\n}", 1)[0]
-        self.assertIn("ark-pppoe-padt flush", boot_block)
+        self.assertNotIn("ark-pppoe-padt flush", boot_block)
         self.assertNotIn("ark-pppoe-padt flush", start_block)
+        early_init = (REPO / "root/etc/init.d/ark-pppoe-early").read_text(encoding="utf-8")
+        early_boot = early_init.split("boot() {", 1)[1].split("\n}", 1)[0]
+        early_start = early_init.split("\nstart() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("ark-pppoe-padt flush", early_boot)
+        self.assertNotIn("ark-pppoe-padt flush", early_start)
 
         # Remove eth1.10 simulando boot antes do netifd criar VLAN -> flush injeta tag 802.1Q em eth1
         (vlan_dir / "address").unlink()

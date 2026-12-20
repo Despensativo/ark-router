@@ -118,7 +118,7 @@ flush_to_persist() {
 	free_overlay_kb="$(printf '%s\n' "$_ov_df" | awk 'NR==2 {print $4; exit}')"
 	case "$overlay_total_kb" in
 		''|*[!0-9]*) ;;
-		*) [ "$overlay_total_kb" -gt 0 ] && [ "$overlay_total_kb" -le 4096 ] && return 0 ;;
+		*) [ "$overlay_total_kb" -gt 0 ] && [ "$overlay_total_kb" -le 8192 ] && return 0 ;;
 	esac
 	case "$free_overlay_kb" in
 		''|*[!0-9]*) ;;

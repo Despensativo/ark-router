@@ -208,7 +208,7 @@ class TestSuperManualP1Fixes(unittest.TestCase):
         self.assertEqual(self.sb.uci_get("dhcp.@dnsmasq[0].cachesize"), "0")
         self.assertEqual(self.sb.uci_get("equipe_perf.settings.saved_dns_cachesize"), "5000")
         self.assertIsNone(self.sb.uci_get("dhcp.@dnsmasq[0].dns_forward_max"))
-        ct_file = self.root / "etc/sysctl.d/99-ark-conntrack.conf"
+        ct_file = self.root / "etc/sysctl.d/99-z-ark-conntrack.conf"
         self.assertTrue(ct_file.is_file())
         ct_body = ct_file.read_text(encoding="utf-8")
         self.assertIn("nf_conntrack_udp_timeout=30", ct_body)

@@ -659,9 +659,15 @@ speedify_clean_runtime_network() {
 	fi
 }
 
+_speedify_wan_ifaces() {
+	local out
+	out="$(uci -q show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=interface$/\1/p' | grep -E '^(wan|wwan)([0-9]+)?$' | grep -Ev '^(wan|wwan)6$')"
+	[ -n "$out" ] && printf '%s\n' "$out" || printf 'wan\nwan2\nwan3\nwan4\n'
+}
+
 speedify_restore_wans_state() {
 	local iface saved_delegate saved_ipv6 net_changed=0 dash_changed=0
-	for iface in wan wan2 wan3 wan4; do
+	for iface in $(_speedify_wan_ifaces); do
 		saved_delegate="$(uci -q get "equipe_dashboard.speedify.saved_${iface}_delegate" 2>/dev/null || true)"
 		if [ -n "$saved_delegate" ]; then
 			if uci -q get "network.$iface" >/dev/null 2>&1; then
@@ -787,10 +793,10 @@ speedify_prepare_wans() {
 	# O ARK apenas detecta as interfaces existentes (WAN1..WAN4) e as prepara.
 	wan_count=0
 	wan_index=0
-	for iface in wan wan2 wan3 wan4; do
+	for iface in $(_speedify_wan_ifaces); do
 		proto="$(uci -q get "network.$iface.proto" || true)"
 		case "$proto" in
-			dhcp|pppoe|static|qmi|qmi-sh|dhcpv6|wwan)
+			dhcp|pppoe|static|qmi|qmi-sh|mbim|ncm|modemmanager|dhcpv6|wwan)
 				wan_index=$((wan_index + 1))
 				cur_m="$(uci -q get "network.$iface.metric" || true)"
 				if [ -n "$cur_m" ] && [ "$cur_m" -ge 1 ] 2>/dev/null; then
@@ -819,10 +825,10 @@ speedify_prepare_wans() {
 	[ "$wan_count" -ge 1 ] || { echo 'Nenhuma WAN valida encontrada.' >&2; return 3; }
 	zone="$(firewall_wan_zone_section)"
 	if [ -n "$zone" ]; then
-		for iface in wan wan2 wan3 wan4; do
+		for iface in $(_speedify_wan_ifaces); do
 			proto="$(uci -q get "network.$iface.proto" || true)"
 			case "$proto" in
-				dhcp|pppoe|static|qmi|qmi-sh|dhcpv6|wwan) firewall_zone_has_network "$zone" "$iface" || uci -q add_list "firewall.$zone.network=$iface" ;;
+				dhcp|pppoe|static|qmi|qmi-sh|mbim|ncm|modemmanager|dhcpv6|wwan) firewall_zone_has_network "$zone" "$iface" || uci -q add_list "firewall.$zone.network=$iface" ;;
 			esac
 		done
 		uci commit firewall
@@ -969,23 +975,72 @@ speedify_configure_downstream_subnets() {
 	[ -n "$args" ] && "$cli" subnets $args >/dev/null 2>&1 || true
 }
 
+speedify_pause_offload() {
+	local cur_fo cur_fo_hw
+	cur_fo="$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null || echo 0)"
+	cur_fo_hw="$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo 0)"
+	if [ "$cur_fo" = "1" ] || [ "$cur_fo_hw" = "1" ]; then
+		uci -q set equipe_dashboard.speedify=feature
+		if [ -z "$(uci -q get equipe_dashboard.speedify.saved_flow_offloading 2>/dev/null || true)" ]; then
+			uci -q set "equipe_dashboard.speedify.saved_flow_offloading=$cur_fo"
+			uci -q set "equipe_dashboard.speedify.saved_flow_offloading_hw=$cur_fo_hw"
+			uci -q commit equipe_dashboard 2>/dev/null || true
+		fi
+		uci -q set firewall.@defaults[0].flow_offloading='0'
+		uci -q set firewall.@defaults[0].flow_offloading_hw='0'
+		uci -q commit firewall 2>/dev/null || true
+		[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+	fi
+	if ! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+	fi
+	command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+}
+
+speedify_restore_offload() {
+	local saved_fo saved_fo_hw _sp_can_res=0
+	saved_fo="$(uci -q get equipe_dashboard.speedify.saved_flow_offloading 2>/dev/null || true)"
+	saved_fo_hw="$(uci -q get equipe_dashboard.speedify.saved_flow_offloading_hw 2>/dev/null || true)"
+	[ -n "$saved_fo" ] || [ -n "$saved_fo_hw" ] || return 0
+	if command -v ark_can_restore_fw4_offload >/dev/null 2>&1; then
+		ark_can_restore_fw4_offload && _sp_can_res=1
+	else
+		_sp_can_res=1
+	fi
+	if [ "$_sp_can_res" = "1" ]; then
+		[ -n "$saved_fo" ] && uci -q set "firewall.@defaults[0].flow_offloading=$saved_fo"
+		[ -n "$saved_fo_hw" ] && uci -q set "firewall.@defaults[0].flow_offloading_hw=$saved_fo_hw"
+		uci -q commit firewall 2>/dev/null || true
+		[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+	fi
+	uci -q delete equipe_dashboard.speedify.saved_flow_offloading 2>/dev/null || true
+	uci -q delete equipe_dashboard.speedify.saved_flow_offloading_hw 2>/dev/null || true
+	uci -q commit equipe_dashboard 2>/dev/null || true
+	if ! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+	fi
+	command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+}
+
 speedify_safe_connect() {
 	local cli
 	cli="$1"
 	[ -n "$cli" ] || return 3
 	speedify_pause_mwan3
+	speedify_pause_offload
 	# Reaplica a rede virtual e as permissões antes de cada ativação.
-	speedify_prepare_runtime_network || { rc=$?; speedify_restore_mwan3; return "$rc"; }
+	speedify_prepare_runtime_network || { rc=$?; speedify_restore_mwan3; speedify_restore_offload; return "$rc"; }
 	"$cli" devicerole router >/dev/null 2>&1 || true
 	speedify_configure_downstream_subnets "$cli"
 	"$cli" route default on >/dev/null 2>&1 || true
 	"$cli" mode "$(uci -q get equipe_dashboard.speedify.bonding_mode || printf speed)" >/dev/null 2>&1 || true
 	"$cli" connect >/tmp/ark-speedify-connect.log 2>&1 || {
 		rc=$?
-		speedify_restore_mwan3
 		uci -q set equipe_dashboard.speedify=feature
 		uci -q set equipe_dashboard.speedify.desired_state='disconnected'
 		uci -q commit equipe_dashboard
+		speedify_restore_mwan3
+		speedify_restore_offload
 		speedify_invalidate_cache
 		return "$rc"
 	}
@@ -1030,16 +1085,17 @@ speedify_safe_disconnect() {
 	fi
 	speedify_clean_runtime_network
 	# Reativa somente as WANs que o usuario ja configurou; nenhuma LAN e convertida.
-	for iface in wan wan2 wan3 wan4; do
+	for iface in $(_speedify_wan_ifaces); do
 		proto="$(uci -q get "network.$iface.proto" || true)"
 		case "$proto" in
-			dhcp|pppoe|static|qmi|qmi-sh|dhcpv6|wwan) ifup "$iface" >/dev/null 2>&1 || true ;;
+			dhcp|pppoe|static|qmi|qmi-sh|mbim|ncm|modemmanager|dhcpv6|wwan) ifup "$iface" >/dev/null 2>&1 || true ;;
 		esac
 	done
-	speedify_restore_mwan3
 	uci -q set equipe_dashboard.speedify=feature
 	uci -q set equipe_dashboard.speedify.desired_state='disconnected'
 	uci -q commit equipe_dashboard
+	speedify_restore_mwan3
+	speedify_restore_offload
 	speedify_invalidate_cache
 	return 0
 }
@@ -1051,7 +1107,11 @@ speedify_stop_runtime() {
 		speedify_safe_disconnect "$cli"
 	else
 		speedify_clean_runtime_network
+		uci -q set equipe_dashboard.speedify=feature
+		uci -q set equipe_dashboard.speedify.desired_state='disconnected'
+		uci -q commit equipe_dashboard
 		speedify_restore_mwan3
+		speedify_restore_offload
 	fi
 	speedify_restore_wans_state
 	if [ -z "${ARK_ROOT:-}" ]; then

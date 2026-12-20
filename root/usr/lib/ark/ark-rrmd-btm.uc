@@ -11,7 +11,7 @@ function run(nw,cf,bi,st,m,cx){
  let d_=pf=="dense",ut=d_?55:65,dr=d_?20:30,lb=(bi&&bi.local_bss)||[],sf=(r,u)=>r-0.25*mx(0,u-40),
      hl=st.hls=st.hls||{},cd=st.bcd=st.bcd||{},sh_=st.shs=st.shs||{},bf=st.bbf=st.bbf||{},sn_=st.bsnt=st.bsnt||{},
      b11={},k11=(bi&&bi.beacon_11k)||(st&&st.beacon_11k),seen={};
- for(let e in (k11&&ta(k11.entries)?k11.entries:[]))if(e&&vmac(e.sta)&&vmac(e.bssid)&&e.rssi_dbm!=N&&(nw-ti(e.ts))<=120)b11[lc(e.sta)+"|"+lc(e.bssid)]=tf(e.rssi_dbm,-99);
+ for(let e in (k11&&ta(k11.entries)?k11.entries:[]))if(e&&vmac(e.sta)&&vmac(e.bssid)&&e.rssi_dbm!=N&&(nw-ti(e.ts))<=120){let rv=tf(e.rssi_dbm,-99);if(rv<=-15&&rv>=-105)b11[lc(e.sta)+"|"+lc(e.bssid)]=rv;}
  for(let k,t in cd)if(t<=nw)delete cd[k];
  for(let bs in lb){
   let fn=bs&&bs.ifname;if(!vif(fn))continue;
@@ -30,12 +30,12 @@ function run(nw,cf,bi,st,m,cx){
    let prs=[];
    for(let pr in c.peers||[]){
     if(!pr||(pr.ssid&&bs.ssid&&pr.ssid!=bs.ssid)||(bs.band!=G2&&pr.band==G2))continue;
-    let pb=vmac(pr.bssid)?lc(pr.bssid):"",kr=pb?b11[mc+"|"+pb]:N,pg=pr.rssi_dbm!=N?tf(pr.rssi_dbm,-99):(kr!=N?kr:-99);
-    if(kr!=N&&kr>pg)pg=kr;
+    let pb=vmac(pr.bssid)?lc(pr.bssid):"",kr=pb?b11[mc+"|"+pb]:N,ug=pr.rssi_dbm!=N?tf(pr.rssi_dbm,-99):N,pg=ug!=N?ug:(kr!=N?kr:-99);
+    if(kr!=N&&kr<=-15&&kr>=-105&&kr>pg&&(ug==N||(kr-ug)<30))pg=kr;
     pu(prs,{p:pr,r:pg});
    }
    let bp=N,bc=0,sl=sf(lr,ub_),rsn="";
-   if(hi&&lr<=-65&&lr>=-76){
+   if(hi&&!c.active_flow&&lr<=-65&&lr>=-76){
     bc=sl+3;
     for(let q in prs){if(q.r<-75)continue;let sc=sf(q.r,tf(q.p.u_busy_pct));if(sc>=bc){bc=sc;bp=q.p;rsn="airtime_soft_btm";}}
    }else if(sk&&!c.active_flow&&lr<=smax&&lr>=smin){

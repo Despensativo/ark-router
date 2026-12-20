@@ -98,7 +98,7 @@ const wifiMethods = {
 			const wifi6Summary = document.getElementById('ex-wifi6-summary');
 			if(wifi6Summary){
 				wifi6Summary.textContent = isWifi6Active
-					? _t('Ativo • BSS Coloring, Spatial Reuse (OBSS PD), SU Beamforming, Airtime Fairness (AQL) e proteção PMF operando nos rádios.')
+					? _t('Ativo • BSS Coloring, Spatial Reuse (OBSS PD), SU Beamforming, Airtime Fairness (AQL) e PMF ativos (TWT desligado para estabilidade iOS/Android; Preamble Puncturing gerenciado via Wi-Fi 7/RRM).')
 					: _t('Desativado • Recursos avançados de agregação, reúso espacial e justiça de tempo de ar em espera.');
 			}
 		}
@@ -1267,13 +1267,17 @@ const wifiMethods = {
 				ch5Note.style.display = 'block';
 			} else if ([36, 40, 44, 48].indexOf(num) >= 0) {
 				ch5Note.className = 'alert-message success';
-				ch5Note.textContent = has160Support
-					? _t('✅ Faixa UNII-1: 100% livre de DFS/radar (CAC = 0s, inicialização instantânea). Recomendado como âncora para 160 MHz.')
-					: _t('✅ Faixa UNII-1: 100% livre de DFS/radar (CAC = 0s, inicialização instantânea). Recomendado para máxima estabilidade em 80 MHz.');
+				ch5Note.textContent = (num === 44)
+					? (has160Support
+						? _t('✅ Faixa UNII-1 (Canal 44): 100% livre de DFS/radar (CAC = 0s), canal social Apple AWDL (awdl0) na Europa/ETSI (e alternativa limpa em FCC/BR) e compatível com 80/160 MHz.')
+						: _t('✅ Faixa UNII-1 (Canal 44): 100% livre de DFS/radar (CAC = 0s), canal social Apple AWDL (awdl0) na Europa/ETSI (e alternativa limpa em FCC/BR) com estabilidade máxima em 80 MHz.'))
+					: (has160Support
+						? _t('✅ Faixa UNII-1: 100% livre de DFS/radar (CAC = 0s, inicialização instantânea). Recomendado como âncora para 160 MHz.')
+						: _t('✅ Faixa UNII-1: 100% livre de DFS/radar (CAC = 0s, inicialização instantânea). Recomendado para máxima estabilidade em 80 MHz.'));
 				ch5Note.style.display = 'block';
 			} else if ([149, 153, 157, 161, 165].indexOf(num) >= 0) {
 				ch5Note.className = 'alert-message success';
-				ch5Note.textContent = _t('✅ Faixa UNII-3: 100% livre de DFS, permite potências de transmissão maiores (até 1W / 30 dBm) e opera na mesma faixa nativa do protocolo awdl0 da Apple (Canal 149), eliminando saltos de canal a cada 500 ms na linha MacBook. Opera em até 80 MHz.');
+				ch5Note.textContent = _t('✅ Faixa UNII-3: 100% livre de DFS, permite potências de transmissão maiores (até 1W / 30 dBm) e opera na faixa nativa do protocolo awdl0 da Apple em regiões FCC/BR (Canal 149; em países ETSI/Europa, prefira o Canal 44), reduzindo saltos de canal no MacBook. Opera em até 80 MHz.');
 				ch5Note.style.display = 'block';
 			} else {
 				ch5Note.style.display = 'none';
@@ -1288,22 +1292,22 @@ const wifiMethods = {
 
 		const macbookAwdlTip = E('div', { class: 'alert-message info', style: 'margin-top: 8px; font-size: 11.5px; line-height: 1.45; display: none;' }, [
 			E('div', { style: 'width: 100%;' }, [
-				E('strong', {}, [_t('🍎 Linha Apple MacBook (M1/M2/M3/M4/M5) — Canal 149 vs 160 MHz (awdl0): ')]),
+				E('strong', {}, [_t('🍎 Linha Apple MacBook (M1/M2/M3/M4/M5) — Canais 44 / 149 vs 160 MHz (awdl0): ')]),
 				_t('No macOS, a interface oculta '),
 				E('code', {}, ['awdl0']),
-				_t(' opera fixa no '),
-				E('strong', {}, [_t('Canal 149 (5745 MHz)')]),
-				_t(' (mesmo desligando o AirDrop no Finder). Fora do Canal 149, o MacBook salta para o Canal 149 por ~60 ms a cada 0,5s, limitando o Download em ~350–400 Mbps. '),
+				_t(' sincroniza no '),
+				E('strong', {}, [_t('Canal 44 (países ETSI/Europa) ou Canal 44 / 149 (FCC/BR)')]),
+				_t(' (mesmo desligando o AirDrop no Finder). Fora do canal social da região, o MacBook salta periodicamente para o canal do awdl0 (~60 ms a cada 0,5s), podendo limitar o Download em ~350–400 Mbps. '),
 				E('br'),
 				'• ',
-				E('strong', {}, [_t('Canal 149 (80 MHz):')]),
-				_t(' Sincroniza com o '),
+				E('strong', {}, [allowUnii3 ? _t('Canal 44 ou 149 (80 MHz — FCC/BR):') : _t('Canal 44 (80 MHz — ETSI/Europa):')]),
+				_t(' Alinha com o '),
 				E('code', {}, ['awdl0']),
 				_t(', zera os saltos de 500 ms (ping ~2.6 ms) e entrega ~660–740 Mbps mantendo AirDrop/Handoff ativos. '),
 				E('br'),
 				'• ',
 				E('strong', {}, [_t('Canais 36–64 / 100–128 (160 MHz):')]),
-				_t(' Para atingir ~840+ Mbps no MacBook em 160 MHz, execute '),
+				_t(' Para atingir ~840+ Mbps no MacBook em 160 MHz, prefira o Canal 44 (dentro da faixa UNII-1) ou execute '),
 				E('code', {}, ['sudo ifconfig awdl0 down']),
 				_t(' no Terminal do Mac. Desligar o '),
 				E('code', {}, ['awdl0']),
@@ -1729,11 +1733,11 @@ const wifiMethods = {
 				E('strong', {}, [_t('🍎 Recomendação Geral para Linha Apple MacBook (M1/M2/M3/M4/M5): ')]),
 				_t('Em 160 MHz (Canais 36–64 / 100–128), o macOS interrompe o canal por ~60 ms a cada 0,5s para sintonizar a interface '),
 				E('code', {}, ['awdl0']),
-				_t(' no Canal 149 (limitando o Download em ~350–400 Mbps). Para máxima estabilidade sem mexer no Mac, use '),
-				E('strong', {}, [_t('80 MHz no Canal 149')]),
+				_t(' no Canal 44 (ETSI/Europa) ou Canal 149 (FCC/BR), podendo limitar o Download em ~350–400 Mbps. Para máxima estabilidade sem mexer no Mac, use '),
+				E('strong', {}, [_t('80 MHz no Canal 44 (ETSI) ou Canal 44 / 149 (FCC/BR)')]),
 				_t(' (~660–740 Mbps, ping ~2.6 ms, AirDrop ativo). Para atingir '),
 				E('strong', {}, [_t('~840+ Mbps em 160 MHz')]),
-				_t(' no MacBook, desligue o '),
+				_t(' no MacBook, use o Canal 44 ou desligue o '),
 				E('code', {}, ['awdl0']),
 				_t(' no Terminal ('),
 				E('code', {}, ['sudo ifconfig awdl0 down']),
@@ -2494,8 +2498,8 @@ const wifiMethods = {
 			setPill('ex-wifi6-pill', desired ? 'online' : 'standby', desired ? _t('ACELERAÇÃO ATIVA') : _t('STANDBY'));
 			if (summary) {
 				summary.textContent = desired
-					? _t('Ativo • BSS Coloring, TWT, OFDMA, Beamforming e Puncturing operando nos rádios.')
-					: _t('Desativado • Recursos avançados de agregação e economia de bateria em espera.');
+					? _t('Ativo • BSS Coloring, Spatial Reuse (OBSS PD), SU Beamforming, Airtime Fairness (AQL) e PMF ativos (TWT desligado para estabilidade iOS/Android; Preamble Puncturing gerenciado via Wi-Fi 7/RRM).')
+					: _t('Desativado • Recursos avançados de agregação, reúso espacial e justiça de tempo de ar em espera.');
 			}
 			ui.addNotification(null, E('p', {}, [desired ? _t('Aceleração Wi-Fi 6/7 ativada com sucesso! Rádios reiniciando…') : _t('Aceleração Wi-Fi 6/7 desativada.')]), 'info');
 		}, this))

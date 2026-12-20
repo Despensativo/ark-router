@@ -324,7 +324,28 @@ EOF
 		fi
 		printf '%s\n' "$probed" > "${root_prefix}/tmp/ark-pmtud-healed-${iface}" 2>/dev/null || true
 		printf '%s\n' "$probed" > "${root_prefix}/tmp/ark-mtu-probed-${iface}" 2>/dev/null || true
-		command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 || true
+		if command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1; then
+			if command -v ark_mutation_lock_is_held >/dev/null 2>&1 && ark_mutation_lock_is_held 2>/dev/null; then
+				ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 || true
+			elif command -v ark_try_lock_dir >/dev/null 2>&1 && ark_try_lock_dir "${root_prefix}/tmp/ark_mutation.lock"; then
+				local _pt_pid=""
+				_ark_has_mut_lock=1
+				if command -v ark_current_pid >/dev/null 2>&1; then
+					ark_current_pid _pt_pid
+				else
+					_pt_pid="$$"
+				fi
+				export ARK_MUTATION_LOCK_HELD=1
+				export ARK_MUTATION_LOCK_PID="$_pt_pid"
+				printf '%s\n' "$_pt_pid" > "${root_prefix}/tmp/ark_mutation.lock/pid" 2>/dev/null || true
+				date +%s > "${root_prefix}/tmp/ark_mutation.lock/ts" 2>/dev/null || true
+				echo "pppoe_turbo_pmtud" > "${root_prefix}/tmp/ark_mutation.lock/cmd" 2>/dev/null || true
+				ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 || true
+				command -v ark_release_mutation_lock >/dev/null 2>&1 && ark_release_mutation_lock
+			elif ! command -v ark_try_lock_dir >/dev/null 2>&1; then
+				ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 || true
+			fi
+		fi
 		logger -t ark-pppoe-turbo "Auto-cura passiva PMTUD em ${ppp_dev}: MTU ajustado de ${cur_mtu} para ${probed} sem derrubar sessao."
 	fi
 	return 0

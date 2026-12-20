@@ -1287,14 +1287,24 @@ const lifecycleMethods = {
 		if (v2DocSub) {
 			const hwDoc = (this.currentData && this.currentData.hardwareInfo) || (this.capabilities && this.capabilities.hardware) || {};
 			const silDoc = hwDoc.silicon || {};
-			const silBadgeDoc = silDoc.hw_offload_capable ? 'PPE Offload' : 'Flowtable';
+			const offDoc = hwDoc.offload || {};
+			const akDoc = hwDoc.ark_kernel || {};
+			const fwDoc = Object.values((typeof values === 'function' ? values(this.currentData && this.currentData.firewallConfig) : {}) || {}).find(function(s) { return s && s['.type'] === 'defaults'; }) || {};
+			const isSwDoc = String(fwDoc.flow_offloading || '') === '1';
+			const isHwDoc = isSwDoc && String(fwDoc.flow_offloading_hw || '') === '1';
+			const isPpeDoc = !!(offDoc.ppe_bound_flows > 0 || (offDoc.ppe_present && isHwDoc) || (isHwDoc && silDoc.hw_offload_capable));
+			const isSfoPostDoc = !!(offDoc.sfo_post_ifb_active || offDoc.ark_hybrid_ft_active);
+			const isBridgerDoc = !!(typeof isSatelliteOrAp === 'function' && isSatelliteOrAp(this.currentData) && (offDoc.bridger_active || ((this.feature && this.feature('bridger')) || {}).active));
+			const silBadgeDoc = isPpeDoc ? 'PPE Offload' : (isSfoPostDoc ? _t('SFO pós-IFB') : (isBridgerDoc ? 'Bridger L2' : (isSwDoc ? 'Flowtable' : null)));
 			if (hasErrors || hasWarnings) {
 				const nonOk = (doc.checks || []).filter(function(c){ return c && (c.status === 'FAIL' || c.status === 'ERROR' || c.status === 'WARN'); });
 				v2DocSub.textContent = nonOk.length
 					? nonOk.slice(0, 2).map(function(c){ return _t(c.name) + ': ' + _t(c.message); }).join(' • ')
 					: _t('Inconsistências encontradas que exigem atenção.');
 			} else {
-				const parts = ['Kernel', silBadgeDoc];
+				const parts = [akDoc.custom ? 'ARK Kernel' : 'Kernel'];
+				if (akDoc.btf) parts.push('BTF/eBPF');
+				if (silBadgeDoc) parts.push(silBadgeDoc);
 				const sqmOn = (typeof this.isGamerSqmEnabled === 'function') ? this.isGamerSqmEnabled(this.currentData) : false;
 				if (sqmOn) parts.push('SQM');
 				const wCfg = this.currentData ? wifiConfig(this.currentData.wireless, this.currentData.equipeDashboardConfig) : null;

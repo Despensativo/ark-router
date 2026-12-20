@@ -271,6 +271,7 @@ class TestQsdkT7BootloopGuards(unittest.TestCase):
             (sysinfo / "model").write_text("Cudy WR3000 (MT7981)\n", encoding="utf-8")
             sb_mtk.uci_set("sqm.wan1.enabled=0")
             sb_mtk.uci_set("sqm.wan2.enabled=0")
+            sb_mtk.uci_set("mwan3.wan2.enabled=0")
             r_mtk = sb_mtk.run_control("wan-optimize-set", "iface=wan", "flow_offload=1")
             self.assertEqual(r_mtk.returncode, 0, r_mtk.stderr)
             self.assertEqual(sb_mtk.uci_get("firewall.@defaults[0].flow_offloading"), "1")

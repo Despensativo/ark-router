@@ -1230,7 +1230,7 @@ const systemMethods = {
 					if (fcEng === 'einat_ebpf') {
 						fcTitle = _t('Full Cone NAT via eBPF (einat TCX)');
 						btns.push(mkBtn(1, _t('Híbrido UDP (Recomendado)')), mkBtn(2, _t('Total (TCP + UDP)')));
-						fcDesc = _t('Híbrido UDP (Recomendado): aplica Full Cone NAT1 real (RFC 4787) em todo o UDP de jogos, consoles, STUN e VoIP mantendo TCP no SFO + SQM/CAKE sem perda de upload. Total (TCP + UDP): estende Full Cone também para TCP (ex.: Natter/natmap) com leve uso adicional de CPU. Portas abaixo de 10000 permanecem reservadas para serviços locais e redirecionamentos.');
+						fcDesc = _t('Híbrido UDP (Recomendado): aplica Full Cone NAT1 real (RFC 4787) em todo o UDP de jogos, consoles, STUN e VoIP mantendo TCP no SFO + SQM/CAKE. Total (TCP + UDP): estende Full Cone também para TCP (ex.: Natter/natmap). No tráfego tratado pelo einat, a justiça por host no upload (dual-srchost) é delegada ao eBPF enquanto o shaping CAKE e a justiça de download (dual-dsthost) permanecem ativos; portas abaixo de 10000, redirecionamentos, WireGuard e UPnP são preservados automaticamente.');
 					} else if (st.fw_engine === 'fw4' && fcEng === 'nft_fullcone') btns.push(mkBtn(2, _t('Full Cone Seguro (Modo 2)')), mkBtn(1, _t('Full Cone Global (Modo 1)')));
 					else btns.push(mkBtn(1, _t('Ativar Full Cone')));
 					const fcHead = [E('strong', { style: 'font-size: 13px; color: #e2e8f0;' }, [fcTitle])];
@@ -1272,11 +1272,15 @@ const systemMethods = {
 				out.textContent = (res.error || r.stderr) ? _t(res.error || r.stderr) : _t('Não foi possível concluir a sondagem STUN.');
 				return;
 			}
+			const extEndpoint = (res.external_ip || '—') + (res.external_port ? (':' + res.external_port) : '');
+			out.style.color = res.behind_upstream_nat ? '#fde68a' : '#86efac';
+			if (res.mapping_behavior === 'LOCAL_OUTPUT_NOT_LAN_NAT') {
+				out.textContent = _t('IP Externo STUN: %s • WAN pública direta (sem CGNAT/NAT da operadora). Como o STUN roda no próprio roteador, para confirmar Full Cone NAT1 da LAN execute um teste STUN a partir de um cliente/console na LAN (%s).').replace('%s', extEndpoint).replace('%s', res.probe_method || 'stun');
+				return;
+			}
 			const mapDesc = res.mapping_behavior === 'EIM'
 				? _t('Cone EIM (porta externa preservada entre destinos)')
 				: (res.mapping_behavior === 'EDM_SYMMETRIC' ? _t('Simétrico (porta externa muda por destino)') : (res.mapping_behavior || _t('Parcial')));
-			const extEndpoint = (res.external_ip || '—') + (res.external_port ? (':' + res.external_port) : '');
-			out.style.color = res.behind_upstream_nat ? '#fde68a' : '#86efac';
 			out.textContent = _t('IP Externo STUN: %s • Mapeamento: %s • Upstream: %s (%s)')
 				.replace('%s', extEndpoint)
 				.replace('%s', mapDesc)
@@ -3008,7 +3012,7 @@ const systemMethods = {
 		const akInfo = hwInfo.ark_kernel || {}, isAkCustom = !!akInfo.custom, isAkPaused = isAkCustom && String(akInfo.accel || '') === 'off';
 		const akFeatureList = [
 			akInfo.cake_mq_safe ? 'cake_mq (701-03)' : '', akInfo.sfo_post_ifb ? _t('SFO pós-IFB') : '', akInfo.direct_xmit ? 'IFB Direct-Xmit' : '',
-			akInfo.dsa_gro ? 'DSA GRO' : '', akInfo.pppoe_rcu ? 'PPPoE RCU' : '', akInfo.mtk_wan_tx_mq ? ((Number(akInfo.mtk_wan_tx_queues) > 0 ? (akInfo.mtk_wan_tx_queues + '× ') : '') + 'WAN TX MQ') : ''
+			akInfo.dsa_gro ? 'DSA GRO' : '', akInfo.pppoe_rcu ? 'PPPoE RCU' : '', akInfo.btf ? 'BTF/eBPF' : '', akInfo.mtk_wan_tx_mq ? ((Number(akInfo.mtk_wan_tx_queues) > 0 ? (akInfo.mtk_wan_tx_queues + '× ') : '') + 'WAN TX MQ') : ''
 		].filter(Boolean);
 		const sysRows = [
 			infoItem(_t('Modelo do Equipamento'), hwInfo.model || this.board.model || 'ARK Router'),
@@ -3093,9 +3097,14 @@ const systemMethods = {
 		const wedBadge = silicon.wed_capable
 			? 'WED'
 			: (silicon.class === 'qualcomm_ipq' ? 'PPE' : null);
+		const off = hwInfo.offload || {}, fwD = Object.values((typeof values === 'function' ? values(this.currentData && this.currentData.firewallConfig) : {}) || {}).find(function(s) { return s && s['.type'] === 'defaults'; }) || {};
+		const swOn = String(fwD.flow_offloading || '') === '1', hwOn = swOn && String(fwD.flow_offloading_hw || '') === '1', ppeOn = !!(off.ppe_bound_flows > 0 || (off.ppe_present && hwOn) || (hwOn && silicon.hw_offload_capable));
+		const sfoPostOn = !!(off.sfo_post_ifb_active || off.ark_hybrid_ft_active), bridgerOn = !!(typeof isSatelliteOrAp === 'function' && isSatelliteOrAp(this.currentData) && (off.bridger_active || ((this.feature && this.feature('bridger')) || {}).active));
+		const offVal = ppeOn ? _t('PPE Hardware Ativo') : (sfoPostOn ? _t('ARK SFO pós-IFB (ark_hybrid_ft)') : (bridgerOn ? _t('Bridger L2 Ativo (Modo AP)') : (swOn ? _t('Flowtable Software Ativo') : (silicon.hw_offload_capable ? _t('Suportada (PPE em espera)') : (silicon.class === 'x86_pc' ? _t('Processamento Multicore Nativo') : _t('Não aplicável (Software Flowtable)'))))));
+		const offBadge = ppeOn ? _t('PPE ATIVO') : (sfoPostOn ? _t('SFO PÓS-IFB') : (bridgerOn ? 'BRIDGER L2' : (swOn ? 'FLOWTABLE' : (silicon.hw_offload_capable ? _t('STANDBY') : null))));
 		const siliconRows = [
 			infoItem(_t('Família de Silício'), silicon.name ? _t(silicon.name) : _t('Arquitetura Universal'), _t('DETECTADO')),
-			infoItem(_t('Aceleração em Silício (PPE)'), silicon.hw_offload_capable ? _t('Suportada (PPE Hardware)') : (silicon.class === 'x86_pc' ? _t('Processamento Multicore Nativo') : _t('Não aplicável (Software Flowtable)')), silicon.hw_offload_capable ? _t('ATIVO') : null),
+			infoItem(_t('Aceleração em Silício (PPE)'), offVal, offBadge, (ppeOn || sfoPostOn || bridgerOn || swOn) ? 'green' : (silicon.hw_offload_capable ? 'amber' : null)),
 			infoItem(_t('Despacho Wi-Fi Direto (WED)'), wedDesc, wedBadge),
 			infoItem(_t('Faixa de Memória (Tier)'), silicon.ram_tier_desc ? _t(silicon.ram_tier_desc) : _t('Padrão'), (silicon.ram_tier || 'standard').toUpperCase()),
 			infoItem(_t('Perfil de Ajuste Recomendado'), silicon.tuning_profile ? _t(silicon.tuning_profile) : _t('Universal Multicore'))

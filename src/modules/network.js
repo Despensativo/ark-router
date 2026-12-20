@@ -1309,15 +1309,16 @@ const networkMethods = {
 					const effDl = Math.max(parseFloat(planDlInput.value || 0) || 0, parseFloat(download.node.value || 0) || 0);
 					const on = selectedHybridOffload !== '0';
 					const nativePostIfb = isEffectiveSfoPostIfb();
-					hybridInlineCallout.style.display = ((isArm64NoCakeMqRss && effDl >= 550) || on || nativePostIfb) ? 'flex' : 'none';
-					hybridInlineInput.checked = on || nativePostIfb;
-					hybridInlineState.textContent = (on || nativePostIfb) ? _t('Ativo') : _t('Desativado');
-					hybridInlineState.style.color = (on || nativePostIfb) ? '#34d399' : '#94a3b8';
-					hybridArkKernelNote.style.display = nativePostIfb ? 'block' : 'none';
-					hybridWifiBox.style.display = (on && !nativePostIfb) ? 'grid' : 'none';
+					const effectiveOn = hybridOffloadTouched ? on : (on || (nativePostIfb && (audit.hybrid_flow_offload == null || kernelAccelTouched)));
+					hybridInlineCallout.style.display = ((isArm64NoCakeMqRss && effDl >= 550) || effectiveOn || nativePostIfb || hybridOffloadTouched) ? 'flex' : 'none';
+					hybridInlineInput.checked = effectiveOn;
+					hybridInlineState.textContent = effectiveOn ? _t('Ativo') : _t('Desativado');
+					hybridInlineState.style.color = effectiveOn ? '#34d399' : '#94a3b8';
+					hybridArkKernelNote.style.display = (nativePostIfb && effectiveOn) ? 'block' : 'none';
+					hybridWifiBox.style.display = (effectiveOn && !nativePostIfb) ? 'grid' : 'none';
 					if (hybridWifiModeSelect.value !== selectedHybridWifiMode) hybridWifiModeSelect.value = selectedHybridWifiMode;
 					if (document.activeElement !== hybridWifiDlInput && hybridWifiDlInput.value !== selectedHybridWifiDlMbps) hybridWifiDlInput.value = selectedHybridWifiDlMbps;
-					hybridWifiDlWrap.style.display = (on && !nativePostIfb && selectedHybridWifiMode === 'sqm') ? 'flex' : 'none';
+					hybridWifiDlWrap.style.display = (effectiveOn && !nativePostIfb && selectedHybridWifiMode === 'sqm') ? 'flex' : 'none';
 				};
 				hybridSyncCbs.push(syncHybridInline);
 

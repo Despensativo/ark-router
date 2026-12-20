@@ -1583,10 +1583,11 @@ const renderMethods = {
 						const bridgerFeat = (self.feature && self.feature('bridger')) || {};
 						const bridgerInstalled = !!(offloadInfo.bridger_installed || bridgerFeat.installed);
 						const bridgerActive = !!(offloadInfo.bridger_active || bridgerFeat.active);
+						const sfoPostActive = !!(offloadInfo.sfo_post_ifb_active || offloadInfo.ark_hybrid_ft_active);
 						const wedActiveText = (isApNode && bridgerActive)
 							? _t('Ativo (+ bridger na bridge L2) • Despacho direto PPE + WED no silício MediaTek Filogic, liberando os núcleos de CPU.')
 							: _t('Ativo • Despacho direto de pacotes Wi-Fi via DMA/PPE no hardware MediaTek Filogic, liberando os núcleos de CPU.');
-						const wedOffText = _t('Desativado • Pacotes Wi-Fi processados pelas filas de software da CPU.');
+						const wedOffText = (isApNode && bridgerActive) ? _t('Desativado (WED off) • Bridger L2 ativo acelerando a bridge Ethernet/Wi-Fi sem risco WO RRO.') : (sfoPostActive ? _t('Desativado (WED off) • ARK SFO pós-IFB (ark_hybrid_ft) ativo em conjunto com SQM/CAKE.') : _t('Desativado • Pacotes Wi-Fi processados pelas filas de software da CPU.'));
 						const apBridgerHint = (isApNode && isWedEnabled && !bridgerActive && (bridgerInstalled || bridgerFeat.installable))
 							? E('div', { style: 'margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
 								E('small', { style: 'color:#f59e0b;font-weight:600;' }, [
@@ -1695,16 +1696,15 @@ const renderMethods = {
 							E('span', { class: 'ex-pill standby' }, ['FASTPATH SOFTWARE'])
 						]);
 					}
+					const off = (hw && hw.offload) || {}, fwD = Object.values((typeof values === 'function' ? values(data && data.firewallConfig) : {}) || {}).find(function(s) { return s && s['.type'] === 'defaults'; }) || {};
+					const swOn = String(fwD.flow_offloading || '') === '1', hwOn = swOn && String(fwD.flow_offloading_hw || '') === '1', ppeOn = !!(off.ppe_bound_flows > 0 || (off.ppe_present && hwOn) || (hwOn && silicon.hw_offload_capable));
+					const sfoPostOn = !!(off.sfo_post_ifb_active || off.ark_hybrid_ft_active), bridgerOn = !!(isApNode && (off.bridger_active || ((self.feature && self.feature('bridger')) || {}).active));
+					const pillCls = (ppeOn || sfoPostOn || bridgerOn || swOn) ? 'online' : 'standby';
+					const pillLbl = ppeOn ? _t('PPE Hardware Ativo') : (sfoPostOn ? _t('SFO pós-IFB Ativo') : (bridgerOn ? _t('Bridger L2 Ativo') : (swOn ? _t('Flowtable Ativo') : (silicon.hw_offload_capable ? _t('STANDBY') : 'FLOWTABLE'))));
+					const offDesc = sfoPostOn ? _t('ARK SFO pós-IFB (ark_hybrid_ft) ativo em conjunto com SQM/CAKE.') : (bridgerOn ? _t('Bridger L2 ativo acelerando a bridge Ethernet/Wi-Fi no modo Ponto de Acesso.') : (silicon.hw_offload_capable ? _t('Aceleração de pacotes em silício suportada e gerenciada pelo kernel.') : _t('Processamento de rede multithread com aceleração Software Flowtable.')));
 					return E('div', { class: 'ex-channel-mode-control' }, [
-						E('div', {}, [
-							E('strong', {}, [_t('Aceleração de Rede (%s)').replace('%s', silicon.name ? _t(silicon.name) : _t('Arquitetura Universal'))]),
-							E('small', { class: 'ex-muted' }, [
-								silicon.hw_offload_capable
-									? _t('Aceleração de pacotes em silício suportada e gerenciada pelo kernel.')
-									: _t('Processamento de rede multithread com aceleração Software Flowtable.')
-							])
-						]),
-						E('span', { class: 'ex-pill ' + (silicon.hw_offload_capable ? 'online' : 'standby') }, [silicon.hw_offload_capable ? _t('ATIVO') : 'FLOWTABLE'])
+						E('div', {}, [E('strong', {}, [_t('Aceleração de Rede (%s)').replace('%s', silicon.name ? _t(silicon.name) : _t('Arquitetura Universal'))]), E('small', { class: 'ex-muted' }, [offDesc])]),
+						E('span', { class: 'ex-pill ' + pillCls }, [pillLbl])
 					]);
 				})();
 
@@ -3640,23 +3640,17 @@ const renderMethods = {
 		const fwDefs = Object.values(values(data && data.firewallConfig)).find(function(s) { return s && s['.type'] === 'defaults'; }) || {};
 		const isSwOffloadOn = String(fwDefs.flow_offloading || '') === '1';
 		const isHwOffloadOn = isSwOffloadOn && String(fwDefs.flow_offloading_hw || '') === '1';
-		const isPpeBound = !!(hw.offload && (hw.offload.ppe_bound_flows > 0 || (hw.offload.ppe_present && isHwOffloadOn)));
+		const off = hw.offload || {}, isPpeBound = !!(off.ppe_bound_flows > 0 || (off.ppe_present && isHwOffloadOn));
+		const isSfoPostActive = !!(off.sfo_post_ifb_active || off.ark_hybrid_ft_active), isBridgerActive = !!(isSatelliteOrAp(data) && (off.bridger_active || ((this.feature && this.feature('bridger')) || {}).active));
 		const isSqmActiveNow = !!(sqmFeat.installed && ((qosPill && qosPill.classList.contains('online')) || sqmFeat.active));
 		const accelEl = document.getElementById('ex-v2-pill-accel');
 		if (accelEl) {
-			if (isPpeBound || (isHwOffloadOn && sil.hw_offload_capable)) {
-				accelEl.textContent = _t('PPE Hardware Ativo');
-				accelEl.className = 'ex-v2-qp-val is-online';
-			} else if (isSwOffloadOn) {
-				accelEl.textContent = _t('Flowtable Ativo');
-				accelEl.className = 'ex-v2-qp-val is-online';
-			} else if (isSqmActiveNow) {
-				accelEl.textContent = _t('Pausado (SQM)');
-				accelEl.className = 'ex-v2-qp-val';
-			} else {
-				accelEl.textContent = _t('Desativado');
-				accelEl.className = 'ex-v2-qp-val';
-			}
+			if (isPpeBound || (isHwOffloadOn && sil.hw_offload_capable)) { accelEl.textContent = _t('PPE Hardware Ativo'); accelEl.className = 'ex-v2-qp-val is-online'; }
+			else if (isSfoPostActive) { accelEl.textContent = _t('SFO pós-IFB Ativo'); accelEl.className = 'ex-v2-qp-val is-online'; }
+			else if (isBridgerActive) { accelEl.textContent = _t('Bridger L2 Ativo'); accelEl.className = 'ex-v2-qp-val is-online'; }
+			else if (isSwOffloadOn) { accelEl.textContent = _t('Flowtable Ativo'); accelEl.className = 'ex-v2-qp-val is-online'; }
+			else if (isSqmActiveNow) { accelEl.textContent = _t('Pausado (SQM)'); accelEl.className = 'ex-v2-qp-val'; }
+			else { accelEl.textContent = _t('Desativado'); accelEl.className = 'ex-v2-qp-val'; }
 		}
 
 		// 3. Update Ark Doctor Banner in Cockpit

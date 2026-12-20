@@ -156,6 +156,7 @@ printf "${YELLOW}[3/5] Executando matriz de testes de WAN, SQM, MTU, ARK Doctor 
 "$PYTHON_CMD" "$SCRIPT_DIR/test_forensic_p0_init_pkg.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_forensic_p0_devices_adblock.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_forensic_p0_datapath_net.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_v2248_audit_p0_p1_regressions.py"
 printf "${GREEN}✓ Todos os testes unitários e de cenários passaram com sucesso!${NC}\n\n"
 
 # 4. Auditoria de Contratos Funcionais, Preservação de Estado, Documentação e i18n

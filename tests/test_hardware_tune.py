@@ -2383,15 +2383,28 @@ echo "spread0=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
         with open(dsa_gro, encoding="utf-8") as f:
             self.assertEqual(f.read().strip(), "0")
 
-        # 4. Doctor check: SW flow_offloading=1 OK on SFO post-IFB; HW flow_offloading_hw=1 MUST ALWAYS FAIL; kmod feed WARN -> OK
+        # 4. Doctor check: V-P1-22 requires live sysfs sqm_compat=1 & nf_ingress=1 before SW flow_offloading=1 is OK;
+        #    HW flow_offloading_hw=1 MUST ALWAYS FAIL; kmod feed WARN -> OK
         self.sb.uci_set("equipe_dashboard.ipv6.mode=dual")
         self.sb.uci_set("firewall.@defaults[0].flow_offloading=1")
         self.sb.uci_set("firewall.@defaults[0].flow_offloading_hw=0")
+        # Step 3 above left sqm_compat=0 & nf_ingress=0 -> Doctor MUST report FAIL until SFO post-IFB is re-synced
+        r_doc0 = self.sb.run_control("doctor-run")
+        self.assertEqual(r_doc0.returncode, 0, r_doc0.stderr)
+        doc0 = json.loads(r_doc0.stdout)["checks"]
+        fo0 = [c for c in doc0 if c["name"] == "Flow Offload vs SQM"][0]
+        self.assertEqual(fo0["status"], "FAIL", f"V-P1-22: SW flow_offloading=1 with sqm_compat=0/nf_ingress=0 MUST FAIL: {fo0}")
+        # Re-sync SFO post-IFB (while flow_offloading=0 so ark_sync_hybrid_flow_offload writes live sqm_compat=1 & nf_ingress=1),
+        # then verify Doctor reports OK when live sysfs sqm_compat=1 & nf_ingress=1 with SW flow_offloading=1
+        self.sb.uci_set("firewall.@defaults[0].flow_offloading=0")
+        r_resync = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_sync_hybrid_flow_offload')
+        self.assertEqual(r_resync.returncode, 0, r_resync.stderr)
+        self.sb.uci_set("firewall.@defaults[0].flow_offloading=1")
         r_doc1 = self.sb.run_control("doctor-run")
         self.assertEqual(r_doc1.returncode, 0, r_doc1.stderr)
         doc1 = json.loads(r_doc1.stdout)["checks"]
         fo1 = [c for c in doc1 if c["name"] == "Flow Offload vs SQM"][0]
-        self.assertEqual(fo1["status"], "OK", f"SW SFO post-IFB should be OK in doctor: {fo1}")
+        self.assertEqual(fo1["status"], "OK", f"SW SFO post-IFB with live sqm_compat=1 & nf_ingress=1 should be OK in doctor: {fo1}")
         km1 = [c for c in doc1 if c["name"] == "Feed kmod (Kernel Customizado)"][0]
         self.assertEqual(km1["status"], "WARN", f"Missing custom kmod feed should WARN: {km1}")
 
@@ -2433,7 +2446,7 @@ echo "spread0=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
             f.write("HE Iftypes:\n\t\t * AP\n")
         r_w1 = self.sb.run_control("wifi-wifi6-toggle", "1")
         self.assertEqual(r_w1.returncode, 0, r_w1.stderr)
-        self.assertEqual(self.sb.uci_get("wireless.radio1.tx_burst"), "0")
+        self.assertEqual(self.sb.uci_get("wireless.radio1.tx_burst"), "0.0")
         self.assertIn("tx_queue_data2_cwmin=31", self.sb.uci_get("wireless.radio1.hostapd_options"))
         self.assertEqual(self.sb.uci_get("wireless.radio1.he_mu_edca_ac_be_timer"), "1")
         self.assertEqual(self.sb.uci_get("wireless.radio0.he_mu_edca_ac_be_timer"), "1")

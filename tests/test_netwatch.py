@@ -1040,6 +1040,7 @@ console.log('ROLLING_PROFILES_OK');
         with open(os.path.join(sysinfo_dir, "model"), "w", encoding="utf-8") as f:
             f.write("Acer Predator Connect T7\n")
 
+        self.sb.uci_set("mwan3.wan2.enabled=0")
         res_ipq = self.sb.run_control("wan-optimize-set", "iface=wan", "flow_offload=1")
         self.assertEqual(res_ipq.returncode, 0, res_ipq.stderr)
         self.assertEqual(self.sb.uci_get("firewall.@defaults[0].flow_offloading"), "1")

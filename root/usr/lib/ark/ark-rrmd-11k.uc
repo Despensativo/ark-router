@@ -31,11 +31,16 @@ function parse_report(d,now){
  if(ty(d)!=OB||(d["rep-mode"]!=N&&ti(d["rep-mode"],0)!=0))return N;
  let sta=vmac(d.address)?lc(d.address):N,bssid=vmac(d.bssid)?lc(d.bssid):N;
  if(!sta||!bssid||bssid==ZM||d.rcpi==N)return N;
- let rc=ti(d.rcpi,-1),rs=d.rsni==N?N:ti(d.rsni,255);
- // Apple iOS/macOS quirk: sends raw signed 8-bit RSSI in rcpi with rsni==0 (e.g. 191 -> -65 dBm)
- if(rs===0&&rc>=128&&rc<=254)return{sta:sta,bssid:bssid,op_class:ti(d["op-class"],0),channel:ti(d.channel,0),rssi_dbm:r1(rc-256.0),snr_db:N,ts:ti(now,time())};
- if(rc<=0||rc==255||rc>220)return N;
- return{sta:sta,bssid:bssid,op_class:ti(d["op-class"],0),channel:ti(d.channel,0),rssi_dbm:r1((rc/2.0)-110.0),snr_db:rs==N||rs==255?N:r1((rs/2.0)-10.0),ts:ti(now,time())};
+ let rc=ti(d.rcpi,-1),rs=d.rsni==N?N:ti(d.rsni,255),dbm=N,snr=N;
+ // Apple iOS/macOS quirk: raw signed 8-bit RSSI (-90..-15 dBm => 166..241) with rsni==0
+ if(rs===0&&rc>=166&&rc<=241)dbm=r1(rc-256.0);
+ else{
+  if(rc<=0||rc==255||rc>220)return N;
+  dbm=r1((rc/2.0)-110.0);
+  if(dbm>-15.0||dbm<-105.0)return N;
+  snr=rs==N||rs==255||rs==0?N:r1((rs/2.0)-10.0);
+ }
+ return{sta:sta,bssid:bssid,op_class:ti(d["op-class"],0),channel:ti(d.channel,0),rssi_dbm:dbm,snr_db:snr,ts:ti(now,time())};
 }
 
 let bub=N,sub=N,subs={},caps={},bme={},cache={},scd={},rr_i=0,nref=time;
@@ -151,9 +156,10 @@ function selftest(){
      p2=p({address:a,bssid:b,"op-class":115,channel:36,rcpi:101,rsni:255}),
      p3=p({address:a,bssid:b,"op-class":124,channel:149,"rep-mode":0,rcpi:191,rsni:0}),
      p4=p({address:a,bssid:b,"op-class":124,channel:149,"rep-mode":0,rcpi:221,rsni:0}),
+     p5=p({address:a,bssid:b,"op-class":115,channel:36,"rep-mode":0,rcpi:140,rsni:0}),
      pr=p1&&p1.rssi_dbm==-62.5&&p1.snr_db==28.0&&p2&&p2.rssi_dbm==-59.5&&p2.snr_db==N&&
-        p3&&p3.rssi_dbm==-65.0&&p3.snr_db==N&&p4&&p4.rssi_dbm==-35.0&&p4.snr_db==N&&
-        !p({address:a,bssid:ZM,rcpi:100})&&!p({address:a,bssid:b,rcpi:255})&&!p({address:a,bssid:b,rcpi:221})&&!p({address:a,bssid:b,"rep-mode":2,rcpi:100}),
+        p3&&p3.rssi_dbm==-65.0&&p3.snr_db==N&&p4&&p4.rssi_dbm==-35.0&&p4.snr_db==N&&p5&&p5.rssi_dbm==-40.0&&
+        !p({address:a,bssid:b,rcpi:191,rsni:255})&&!p({address:a,bssid:ZM,rcpi:100})&&!p({address:a,bssid:b,rcpi:255})&&!p({address:a,bssid:b,rcpi:221})&&!p({address:a,bssid:b,"rep-mode":2,rcpi:100}),
      ck=[{name:"table_e4",ok:!!e4},{name:"rrm_gate",ok:!!gt},{name:"rcpi_parse",ok:!!pr}],pa=0;
  for(let c in ck)if(c.ok)pa++;
  return{ok:pa==len(ck),passed:pa,total:len(ck),checks:ck};

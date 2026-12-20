@@ -1284,20 +1284,35 @@ _ark_device_limits_sync_offload() {
 			if [ "$(uci -q get sqm.ark_offload_snapshot 2>/dev/null || true)" = "state" ] && command -v sync_sqm_flow_offload >/dev/null 2>&1; then
 				sync_sqm_flow_offload >/dev/null 2>&1 || true
 			elif [ -n "$saved_fo" ]; then
-				fo_user_dis="$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)"
-				mwan_cnt=0
-				for mif in $(uci -q show mwan3 2>/dev/null | sed -n 's/^mwan3\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
-					[ "$(uci -q get "mwan3.$mif.enabled" 2>/dev/null)" = "1" ] && mwan_cnt=$((mwan_cnt + 1))
-				done
-				if [ "$fo_user_dis" != "1" ] && [ "$mwan_cnt" -lt 2 ] && { ! command -v ark_has_tunnel_wan >/dev/null 2>&1 || ! ark_has_tunnel_wan; }; then
+				local _dev_can_res=0
+				if command -v ark_can_restore_fw4_offload >/dev/null 2>&1; then
+					ark_can_restore_fw4_offload && _dev_can_res=1
+				else
+					fo_user_dis="$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)"
+					mwan_cnt=0
+					for mif in $(uci -q show mwan3 2>/dev/null | sed -n 's/^mwan3\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
+						[ "$(uci -q get "mwan3.$mif.enabled" 2>/dev/null)" = "1" ] && mwan_cnt=$((mwan_cnt + 1))
+					done
+					if [ "$fo_user_dis" != "1" ] && [ "$mwan_cnt" -lt 2 ] && { ! command -v ark_has_tunnel_wan >/dev/null 2>&1 || ! ark_has_tunnel_wan; }; then
+						_dev_can_res=1
+					fi
+				fi
+				if [ "$_dev_can_res" = "1" ]; then
 					uci -q set "firewall.@defaults[0].flow_offloading=$saved_fo"
 					[ -n "$saved_fo_hw" ] && uci -q set "firewall.@defaults[0].flow_offloading_hw=$saved_fo_hw"
 					uci commit firewall
 				fi
-				for opt in ipv4 ipv6; do
-					stop_f="$ecm_dir/front_end_${opt}_stop"
-					[ -f "$stop_f" ] && printf '0\n' > "$stop_f" 2>/dev/null || true
-				done
+				if [ -d "$ecm_dir" ] && \
+				   [ "$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)" != "1" ] && \
+				   { ! command -v ark_has_tunnel_wan >/dev/null 2>&1 || ! ark_has_tunnel_wan; } && \
+				   { ! command -v ark_einat_configured >/dev/null 2>&1 || ! ark_einat_configured; } && \
+				   [ "$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)" != "ipv6_only" ] && \
+				   [ "$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)" != "ipv6_clat" ]; then
+					for opt in ipv4 ipv6; do
+						stop_f="$ecm_dir/front_end_${opt}_stop"
+						[ -f "$stop_f" ] && printf '0\n' > "$stop_f" 2>/dev/null || true
+					done
+				fi
 			fi
 		fi
 		[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true

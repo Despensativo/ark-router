@@ -13,10 +13,7 @@ ark_tune_preserve_root() {
 }
 
 boot() {
-	# F0-P1-03: Executar PADT flush em background para nao bloquear rcS por 10s * N com cabo WAN desconectado
-	if [ -z "${ARK_ROOT:-}" ] && [ -x /usr/sbin/ark-pppoe-padt ]; then
-		/usr/sbin/ark-pppoe-padt flush </dev/null >/dev/null 2>&1 &
-	fi
+	# V-P1-12: PADT flush already runs once in S21ark-pppoe-early; avoid duplicate race at S98
 	start
 }
 
@@ -89,11 +86,22 @@ ark_tune_tcp_stack() {
 	sysctl -q -w net.netfilter.nf_flowtable_udp_timeout=60 2>/dev/null || true
 	sysctl -q -w net.netfilter.nf_flowtable_tcp_timeout=300 2>/dev/null || true
 
-	# 6. Ativacao Segura do BBR: Somente se o modulo kmod-tcp-bbr estiver instalado e suportado
-	# Se nao estiver presente ou falhar no carregamento, mantem o padrao do kernel (ex: cubic) com zero erros
-	modprobe tcp_bbr >/dev/null 2>&1 || true
-	if grep -q "\bbbr\b" /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
-		sysctl -q -w net.ipv4.tcp_congestion_control=bbr 2>/dev/null || true
+	# 6. Ativacao Segura do BBR: respeita override explicito do usuario (99-z-ark-performance.conf / 99-ark-performance.conf)
+	# e so aplica BBR por padrao se kmod-tcp-bbr estiver instalado e suportado
+	local _usr_cc="" _sc_f
+	for _sc_f in "${ARK_ROOT:-}/etc/sysctl.d/99-z-ark-performance.conf" "${ARK_ROOT:-}/etc/sysctl.d/99-ark-performance.conf"; do
+		[ -r "$_sc_f" ] || continue
+		_usr_cc="$(sed -n 's/^[[:space:]]*net\.ipv4\.tcp_congestion_control[[:space:]]*=[[:space:]]*\([a-z0-9_]*\).*/\1/p' "$_sc_f" 2>/dev/null | tail -n 1)"
+		[ -n "$_usr_cc" ] && break
+	done
+	if [ -n "$_usr_cc" ]; then
+		[ "$_usr_cc" = "bbr" ] && modprobe tcp_bbr >/dev/null 2>&1 || true
+		sysctl -q -w "net.ipv4.tcp_congestion_control=$_usr_cc" 2>/dev/null || true
+	else
+		modprobe tcp_bbr >/dev/null 2>&1 || true
+		if grep -q "\bbbr\b" /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
+			sysctl -q -w net.ipv4.tcp_congestion_control=bbr 2>/dev/null || true
+		fi
 	fi
 }
 
@@ -280,6 +288,19 @@ ark_hardware_tune_apply() {
 		[ -z "${ARK_ROOT:-}" ] && { (sleep 1; /etc/init.d/uhttpd restart) </dev/null >/dev/null 2>&1 & }
 	fi
 
+	local _tt_rmem="$tcp_buf" _tt_wmem="$tcp_buf" _pv _pf
+	for _pf in "${ARK_ROOT:-}/etc/sysctl.d/99-z-ark-performance.conf" "${ARK_ROOT:-}/etc/sysctl.d/99-ark-performance.conf"; do
+		[ -r "$_pf" ] || continue
+		_pv="$(sed -n 's/^[[:space:]]*net\.core\.rmem_max[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p' "$_pf" 2>/dev/null | tail -n 1)"
+		case "$_pv" in ''|*[!0-9]*) ;; *) [ "$_pv" -gt "$_tt_rmem" ] && _tt_rmem="$_pv" ;; esac
+		_pv="$(sed -n 's/^[[:space:]]*net\.core\.wmem_max[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p' "$_pf" 2>/dev/null | tail -n 1)"
+		case "$_pv" in ''|*[!0-9]*) ;; *) [ "$_pv" -gt "$_tt_wmem" ] && _tt_wmem="$_pv" ;; esac
+		_pv="$(sed -n 's/^[[:space:]]*net\.core\.netdev_max_backlog[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p' "$_pf" 2>/dev/null | tail -n 1)"
+		case "$_pv" in ''|*[!0-9]*) ;; *) [ "$_pv" -gt "$backlog" ] && backlog="$_pv" ;; esac
+		break
+	done
+	[ "$_tt_rmem" -gt "$tcp_buf" ] && tcp_buf="$_tt_rmem"
+	[ "$_tt_wmem" -gt "$tcp_buf" ] && tcp_buf="$_tt_wmem"
 	sysctl -q -w "net.core.netdev_max_backlog=$backlog" 2>/dev/null || true
 	sysctl -q -w "vm.min_free_kbytes=$min_free" 2>/dev/null || true
 	sysctl -q -w "net.core.dev_weight=$dev_weight" 2>/dev/null || true
@@ -414,11 +435,17 @@ EOF
 					tx_q="$(ark_hw_netdev_tx_queues "$iface")"
 				fi
 				case "$tx_q" in ''|*[!0-9]*) tx_q=0 ;; esac
-				if [ "$ram_tier" != "low" ] && [ "$tx_q" -gt 1 ] 2>/dev/null && tc qdisc replace dev "$iface" root handle 1: mq 2>/dev/null; then
+				if [ "$ram_tier" != "low" ] && [ "$ram_tier" != "ultra_low" ] && [ "$tx_q" -gt 1 ] 2>/dev/null && tc qdisc replace dev "$iface" root handle 1: mq 2>/dev/null; then
+					local _qm_mb _per_q_mb _child_mem
+					_qm_mb="${qdisc_mem%%[!0-9]*}"
+					case "$_qm_mb" in ''|*[!0-9]*) _qm_mb=16 ;; esac
+					_per_q_mb=$((_qm_mb / tx_q))
+					[ "$_per_q_mb" -lt 4 ] && _per_q_mb=4
+					_child_mem="${_per_q_mb}Mb"
 					q_i=1
 					while [ "$q_i" -le "$tx_q" ]; do
 						q_hex="$(printf '%x' "$q_i")"
-						tc qdisc replace dev "$iface" parent "1:${q_hex}" fq_codel memory_limit "$qdisc_mem" limit "$qdisc_limit" target 5ms quantum 1514 "$ecn_arg" 2>/dev/null || true
+						tc qdisc replace dev "$iface" parent "1:${q_hex}" fq_codel memory_limit "$_child_mem" limit "$qdisc_limit" target 5ms quantum 1514 "$ecn_arg" 2>/dev/null || true
 						q_i=$((q_i + 1))
 					done
 				else

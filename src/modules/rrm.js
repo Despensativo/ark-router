@@ -52,15 +52,17 @@ const _rrm = {
 		const R = _rrm, c = R.css, host = box || R.el('ex-rrm-band-pills'), list = R.arr(radios);
 		if (!host) return;
 		host.textContent = '';
-		const close = R.arr(peers).some(p => p && (p.proximity_warn || (p.rssi_dbm != null && +p.rssi_dbm > -48) || (p.pathloss_db != null && +p.pathloss_db > 0 && +p.pathloss_db < 48)));
-		const overlap5 = !close && R.arr(peers).some(p => p && p.rssi_dbm != null && +p.rssi_dbm > -62);
+		const closeAny = R.arr(peers).some(p => p && p.online !== false && (p.proximity_warn || (typeof p.pathloss_db === 'number' && p.pathloss_db > 0 && p.pathloss_db < 48)));
+		const p5 = R.arr(peers).filter(p => p && p.online !== false && (!p.band || p.band === '5g') && typeof p.rssi_dbm === 'number');
+		const close5 = p5.some(p => p.rssi_dbm > -48);
+		const overlap5 = !closeAny && !close5 && p5.some(p => p.rssi_dbm > -62);
 		if (!list.length) return host.appendChild(R.pill('standby', _t('Aguardando telemetria dos rádios')));
 		list.forEach(r => {
 			if (!r) return;
 			const tx = R.ok(r.txpower) ? r.txpower + ' dBm' : _t('Auto'), eirp = R.ok(r.eirp) ? ' / ' + r.eirp + ' dBm EIRP' : '';
 			const chip = R.div(c.x + c.r + 'display:inline-flex;padding:6px 10px;font-size:12px;', [E('strong', {}, [R.band(r.band)]), E('span', { style: c.n }, [tx + eirp + (r.channel ? ' • ch ' + r.channel : '')])]);
 			if (R.bool(r.chd_veto)) chip.appendChild(R.pill('standby', _t('Proteção CHD'), r.chd_reason ? _t(String(r.chd_reason)) : _t('Cliente isolado protegido')));
-			if (R.bool(r.proximity_warn) || close) chip.appendChild(R.pill('standby', _t('Proximidade alta'), _t('Roteadores próximos detectados')));
+			if (R.bool(r.proximity_warn) || closeAny || (close5 && /^5/.test(r.band || ''))) chip.appendChild(R.pill('standby', _t('Proximidade alta'), _t('Roteadores próximos detectados')));
 			else if (overlap5 && /^5/.test(r.band || '')) chip.appendChild(R.pill('standby', _t('Sobreposição 5 GHz'), _t('AP vizinho ouvido acima de -62 dBm: considere reduzir a potência TX 5 GHz do nó mais forte para melhorar o roaming Apple/Android.')));
 			host.appendChild(chip);
 		});

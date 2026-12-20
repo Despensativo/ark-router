@@ -27,7 +27,7 @@ if (typeof dom !== 'undefined' && dom) {
 	}
 }
 
-const ARK_BUILD_VERSION = '2.2.47';
+const ARK_BUILD_VERSION = '2.2.48';
 if (typeof window !== 'undefined') {
 	window.ARK_BUILD_VERSION = ARK_BUILD_VERSION;
 	window.ARK_VERSION = ARK_BUILD_VERSION;
@@ -165,7 +165,7 @@ function loadDashboardLanguage(lang) {
 		}
 		const s = document.createElement('script');
 		s.type = 'text/javascript';
-		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' ? (window.ARK_BUILD_VERSION || '2.2.47') : '2.2.31'));
+		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' ? (window.ARK_BUILD_VERSION || '2.2.48') : '2.2.31'));
 		s.src = L.resource('view/equipe-dashboard/i18n.' + targetLang + '.js') + '?v=' + ver;
 		s.onload = function() {
 			delete _arkI18nInflight[targetLang];
@@ -344,7 +344,8 @@ function translateText(value){
 		.replace(/^INSTALLING$/, 'Instalando')
 		.replace(/^VERIFYING$/, 'Verificando')
 		.replace(/^CONFIGURING$/, 'Configurando')
-		.replace(/^COMPLETED$/, 'Concluído');
+		.replace(/^COMPLETED$/, 'Concluído')
+		.replace(/^ARK_KERNEL_NO_BTF$/, 'Kernel ARK sem suporte BTF (/sys/kernel/btf/vmlinux): Full Cone eBPF indisponível neste build (comum em roteadores 16 MB); mantendo Cone EIM + UPnP/DMZ.');
 
 	if (typeof dashboardLanguage === 'undefined' || dashboardLanguage === 'pt-br') {
 		return ptCore !== coreText ? (lead + iconPrefix + ptCore + trail) : s;
@@ -584,7 +585,13 @@ function translateText(value){
 			.replace(/^WAN sob CGNAT \((.+) em 100\.64\.0\.0\/10\): operadora impede NAT Aberto \/ Full Cone de entrada; solicite IPv4 publico ou priorize IPv6\.$/, 'WAN behind CGNAT ($1 in 100.64.0.0/10): ISP blocks inbound Open NAT / Full Cone; request a public IPv4 or prioritize IPv6.')
 			.replace(/^Double NAT detectado \(WAN privada (.+)\): coloque a ONT\/modem em modo Bridge ou configure DMZ na ONT\.$/, 'Double NAT detected (private WAN $1): put the ONT/modem in Bridge mode or configure DMZ on the ONT.')
 			.replace(/^Full Cone ativo \((.+)\) com Flow Offloading habilitado: fast-path pode contornar o mapeamento fullcone\.$/, 'Full Cone active ($1) with Flow Offloading enabled: fast-path may bypass full-cone mapping.')
+			.replace(/^WARN: Flow Offloading bloqueado enquanto (.+?) est[aá] ativo$/, 'WARN: Flow Offloading blocked while $1 is active')
 			.replace(/^Full Cone NAT1 ativo via einat-ebpf \((.+)\) coexistindo com SFO pos-IFB e SQM\/CAKE\.$/, 'Full Cone NAT1 active via einat-ebpf ($1) coexisting with post-IFB SFO and SQM/CAKE.')
+			.replace(/^Full Cone NAT \(einat-ebpf\) bloqueado em Double NAT \(WAN privada (.+?)\): exporia a LAN a hosts da rede upstream\. Coloque a ONT\/modem em modo Bridge ou defina ARK_EINAT_ALLOW_DOUBLE_NAT=1\.$/, 'Full Cone NAT (einat-ebpf) blocked under Double NAT (private WAN $1): would expose the LAN to upstream network hosts. Put the ONT/modem in Bridge mode or set ARK_EINAT_ALLOW_DOUBLE_NAT=1.')
+			.replace(/^einat-ebpf bloqueado: menos de 1024 portas UDP livres apos reservar DNAT\/UPnP\/WireGuard\.$/, 'einat-ebpf blocked: fewer than 1024 free UDP ports remaining after carving DNAT/UPnP/WireGuard.')
+			.replace(/^einat-ebpf bloqueado: menos de 1024 portas TCP livres apos reservar DNAT\/UPnP\.$/, 'einat-ebpf blocked: fewer than 1024 free TCP ports remaining after carving DNAT/UPnP.')
+			.replace(/^Kernel ARK sem suporte BTF \(\/sys\/kernel\/btf\/vmlinux\): Full Cone eBPF indispon[ií]vel neste build \(comum em roteadores 16 MB\); mantendo Cone EIM \+ UPnP\/DMZ\.$/, 'ARK Kernel without BTF support (/sys/kernel/btf/vmlinux): Full Cone eBPF unavailable on this build (typical on 16 MB routers); keeping Cone EIM + UPnP/DMZ.')
+			.replace(/^ARK_KERNEL_NO_BTF$/, 'ARK Kernel without BTF support (/sys/kernel/btf/vmlinux): Full Cone eBPF unavailable on this build (typical on 16 MB routers); keeping Cone EIM + UPnP/DMZ.')
 			.replace(/^Full Cone NAT1 ativo no kernel via (.+)\.$/, 'Full Cone NAT1 active in kernel via $1.')
 			.replace(/^NAT Aberto ativo via (.+)\.$/, 'Open NAT active via $1.')
 			.replace(/^Divergência pós-upgrade detectada \((.+)\)\. Execute com --fix ou reinicie o roteador para auto-reparo\.$/, 'Post-upgrade drift detected ($1). Run with --fix or reboot the router to auto-repair.')
@@ -1146,7 +1153,13 @@ function translateText(value){
 			.replace(/^WAN sob CGNAT \((.+) em 100\.64\.0\.0\/10\): operadora impede NAT Aberto \/ Full Cone de entrada; solicite IPv4 publico ou priorize IPv6\.$/, 'WAN bajo CGNAT ($1 en 100.64.0.0/10): el operador impide NAT Abierto / Full Cone entrante; solicite IPv4 pública o priorice IPv6.')
 			.replace(/^Double NAT detectado \(WAN privada (.+)\): coloque a ONT\/modem em modo Bridge ou configure DMZ na ONT\.$/, 'Double NAT detectado (WAN privada $1): ponga la ONT/módem en modo Puente o configure DMZ en la ONT.')
 			.replace(/^Full Cone ativo \((.+)\) com Flow Offloading habilitado: fast-path pode contornar o mapeamento fullcone\.$/, 'Full Cone activo ($1) con Flow Offloading habilitado: fast-path puede omitir el mapeo fullcone.')
+			.replace(/^WARN: Flow Offloading bloqueado enquanto (.+?) est[aá] ativo$/, 'WARN: Flow Offloading bloqueado mientras $1 está activo')
 			.replace(/^Full Cone NAT1 ativo via einat-ebpf \((.+)\) coexistindo com SFO pos-IFB e SQM\/CAKE\.$/, 'Full Cone NAT1 activo vía einat-ebpf ($1) coexistiendo con SFO post-IFB y SQM/CAKE.')
+			.replace(/^Full Cone NAT \(einat-ebpf\) bloqueado em Double NAT \(WAN privada (.+?)\): exporia a LAN a hosts da rede upstream\. Coloque a ONT\/modem em modo Bridge ou defina ARK_EINAT_ALLOW_DOUBLE_NAT=1\.$/, 'Full Cone NAT (einat-ebpf) bloqueado en Double NAT (WAN privada $1): expondría la LAN a equipos de la red upstream. Ponga la ONT/módem en modo Puente o defina ARK_EINAT_ALLOW_DOUBLE_NAT=1.')
+			.replace(/^einat-ebpf bloqueado: menos de 1024 portas UDP livres apos reservar DNAT\/UPnP\/WireGuard\.$/, 'einat-ebpf bloqueado: menos de 1024 puertos UDP libres tras reservar DNAT/UPnP/WireGuard.')
+			.replace(/^einat-ebpf bloqueado: menos de 1024 portas TCP livres apos reservar DNAT\/UPnP\.$/, 'einat-ebpf bloqueado: menos de 1024 puertos TCP libres tras reservar DNAT/UPnP.')
+			.replace(/^Kernel ARK sem suporte BTF \(\/sys\/kernel\/btf\/vmlinux\): Full Cone eBPF indispon[ií]vel neste build \(comum em roteadores 16 MB\); mantendo Cone EIM \+ UPnP\/DMZ\.$/, 'Kernel ARK sin soporte BTF (/sys/kernel/btf/vmlinux): Full Cone eBPF no disponible en esta compilación (habitual en routers de 16 MB); se mantiene Cone EIM + UPnP/DMZ.')
+			.replace(/^ARK_KERNEL_NO_BTF$/, 'Kernel ARK sin soporte BTF (/sys/kernel/btf/vmlinux): Full Cone eBPF no disponible en esta compilación (habitual en routers de 16 MB); se mantiene Cone EIM + UPnP/DMZ.')
 			.replace(/^Full Cone NAT1 ativo no kernel via (.+)\.$/, 'Full Cone NAT1 activo en kernel vía $1.')
 			.replace(/^NAT Aberto ativo via (.+)\.$/, 'NAT Abierto activo vía $1.')
 			.replace(/^Divergência pós-upgrade detectada \((.+)\)\. Execute com --fix ou reinicie o roteador para auto-reparo\.$/, 'Divergencia post-actualización detectada ($1). Ejecute con --fix o reinicie el router para autorreparar.')
@@ -5423,14 +5436,24 @@ const lifecycleMethods = {
 		if (v2DocSub) {
 			const hwDoc = (this.currentData && this.currentData.hardwareInfo) || (this.capabilities && this.capabilities.hardware) || {};
 			const silDoc = hwDoc.silicon || {};
-			const silBadgeDoc = silDoc.hw_offload_capable ? 'PPE Offload' : 'Flowtable';
+			const offDoc = hwDoc.offload || {};
+			const akDoc = hwDoc.ark_kernel || {};
+			const fwDoc = Object.values((typeof values === 'function' ? values(this.currentData && this.currentData.firewallConfig) : {}) || {}).find(function(s) { return s && s['.type'] === 'defaults'; }) || {};
+			const isSwDoc = String(fwDoc.flow_offloading || '') === '1';
+			const isHwDoc = isSwDoc && String(fwDoc.flow_offloading_hw || '') === '1';
+			const isPpeDoc = !!(offDoc.ppe_bound_flows > 0 || (offDoc.ppe_present && isHwDoc) || (isHwDoc && silDoc.hw_offload_capable));
+			const isSfoPostDoc = !!(offDoc.sfo_post_ifb_active || offDoc.ark_hybrid_ft_active);
+			const isBridgerDoc = !!(typeof isSatelliteOrAp === 'function' && isSatelliteOrAp(this.currentData) && (offDoc.bridger_active || ((this.feature && this.feature('bridger')) || {}).active));
+			const silBadgeDoc = isPpeDoc ? 'PPE Offload' : (isSfoPostDoc ? _t('SFO pós-IFB') : (isBridgerDoc ? 'Bridger L2' : (isSwDoc ? 'Flowtable' : null)));
 			if (hasErrors || hasWarnings) {
 				const nonOk = (doc.checks || []).filter(function(c){ return c && (c.status === 'FAIL' || c.status === 'ERROR' || c.status === 'WARN'); });
 				v2DocSub.textContent = nonOk.length
 					? nonOk.slice(0, 2).map(function(c){ return _t(c.name) + ': ' + _t(c.message); }).join(' • ')
 					: _t('Inconsistências encontradas que exigem atenção.');
 			} else {
-				const parts = ['Kernel', silBadgeDoc];
+				const parts = [akDoc.custom ? 'ARK Kernel' : 'Kernel'];
+				if (akDoc.btf) parts.push('BTF/eBPF');
+				if (silBadgeDoc) parts.push(silBadgeDoc);
 				const sqmOn = (typeof this.isGamerSqmEnabled === 'function') ? this.isGamerSqmEnabled(this.currentData) : false;
 				if (sqmOn) parts.push('SQM');
 				const wCfg = this.currentData ? wifiConfig(this.currentData.wireless, this.currentData.equipeDashboardConfig) : null;
@@ -8903,15 +8926,16 @@ const networkMethods = {
 					const effDl = Math.max(parseFloat(planDlInput.value || 0) || 0, parseFloat(download.node.value || 0) || 0);
 					const on = selectedHybridOffload !== '0';
 					const nativePostIfb = isEffectiveSfoPostIfb();
-					hybridInlineCallout.style.display = ((isArm64NoCakeMqRss && effDl >= 550) || on || nativePostIfb) ? 'flex' : 'none';
-					hybridInlineInput.checked = on || nativePostIfb;
-					hybridInlineState.textContent = (on || nativePostIfb) ? _t('Ativo') : _t('Desativado');
-					hybridInlineState.style.color = (on || nativePostIfb) ? '#34d399' : '#94a3b8';
-					hybridArkKernelNote.style.display = nativePostIfb ? 'block' : 'none';
-					hybridWifiBox.style.display = (on && !nativePostIfb) ? 'grid' : 'none';
+					const effectiveOn = hybridOffloadTouched ? on : (on || (nativePostIfb && (audit.hybrid_flow_offload == null || kernelAccelTouched)));
+					hybridInlineCallout.style.display = ((isArm64NoCakeMqRss && effDl >= 550) || effectiveOn || nativePostIfb || hybridOffloadTouched) ? 'flex' : 'none';
+					hybridInlineInput.checked = effectiveOn;
+					hybridInlineState.textContent = effectiveOn ? _t('Ativo') : _t('Desativado');
+					hybridInlineState.style.color = effectiveOn ? '#34d399' : '#94a3b8';
+					hybridArkKernelNote.style.display = (nativePostIfb && effectiveOn) ? 'block' : 'none';
+					hybridWifiBox.style.display = (effectiveOn && !nativePostIfb) ? 'grid' : 'none';
 					if (hybridWifiModeSelect.value !== selectedHybridWifiMode) hybridWifiModeSelect.value = selectedHybridWifiMode;
 					if (document.activeElement !== hybridWifiDlInput && hybridWifiDlInput.value !== selectedHybridWifiDlMbps) hybridWifiDlInput.value = selectedHybridWifiDlMbps;
-					hybridWifiDlWrap.style.display = (on && !nativePostIfb && selectedHybridWifiMode === 'sqm') ? 'flex' : 'none';
+					hybridWifiDlWrap.style.display = (effectiveOn && !nativePostIfb && selectedHybridWifiMode === 'sqm') ? 'flex' : 'none';
 				};
 				hybridSyncCbs.push(syncHybridInline);
 
@@ -11393,6 +11417,7 @@ const networkModalsMethods = {
 			let mtuModeTouched = false;
 			let babyJumboTouched = false;
 			const isFullConeBlocked = (opt.ppe_blocked_reason === 'fullcone_nat');
+			const isSfoPostIfbActive = !!(opt.sfo_post_ifb_active || opt.ark_hybrid_ft_active || (hw && hw.offload && (hw.offload.sfo_post_ifb_active || hw.offload.ark_hybrid_ft_active)));
 			let manualMtu = Number(opt.manual_mtu || opt.l3_mtu || (opt.proto === 'pppoe' ? 1492 : (opt.proto === 'dslite' ? 1460 : 1500)));
 			if (manualMtu < 1280 || manualMtu > 2000) manualMtu = (opt.proto === 'pppoe' ? 1492 : (opt.proto === 'dslite' ? 1460 : 1500));
 
@@ -11683,18 +11708,28 @@ const networkModalsMethods = {
 				}
 				if (isFullConeBlocked) {
 					flowNotice.style.display = 'block';
-					flowNotice.className = 'ex-opt-requirement warning';
-					flowNotice.textContent = _t('🛡️ Desativado: Full Cone NAT ativo. Flow Offloading permanece bloqueado para evitar conflito com o mapeamento Full Cone.');
+					flowNotice.className = isSfoPostIfbActive ? 'ex-opt-requirement ready' : 'ex-opt-requirement warning';
+					flowNotice.textContent = isSfoPostIfbActive
+						? _t('✓ ARK SFO pós-IFB (ark_hybrid_ft) ativo em conjunto com SQM/CAKE e Full Cone eBPF. O Fastpath global do fw4 permanece desligado para preservar o mapeamento Full Cone e o controle de fila.')
+						: _t('🛡️ Desativado: Full Cone NAT ativo. Flow Offloading permanece bloqueado para evitar conflito com o mapeamento Full Cone.');
 				} else if (flowOffload) {
 					flowNotice.style.display = 'block';
 					flowNotice.className = 'ex-opt-requirement ready';
 					flowNotice.textContent = (opt.tunnel_type && opt.tunnel_type !== 'none')
 						? _t('PPE desativado automaticamente para compatibilidade com túnel')
 						: _t('✓ Pronto e ativo: tráfego acelerado no kernel com menor uso de CPU. SQM/CAKE mantido desligado para evitar conflitos.');
+				} else if (isSqmConfigured && isSfoPostIfbActive) {
+					flowNotice.style.display = 'block';
+					flowNotice.className = 'ex-opt-requirement ready';
+					flowNotice.textContent = _t('✓ ARK SFO pós-IFB (ark_hybrid_ft) ativo em conjunto com SQM/CAKE (e Full Cone eBPF, se habilitado). O Fastpath global do fw4 fica desligado para manter o tráfego protegido na fila anti-bufferbloat.');
 				} else if (isSqmConfigured) {
 					flowNotice.style.display = 'block';
 					flowNotice.className = 'ex-opt-requirement warning';
 					flowNotice.textContent = _t('🛡️ Desativado: SQM / CAKE ativo. Fastpath desabilitado para não desviar pacotes da fila anti-bufferbloat.');
+				} else if (isSfoPostIfbActive) {
+					flowNotice.style.display = 'block';
+					flowNotice.className = 'ex-opt-requirement ready';
+					flowNotice.textContent = _t('✓ ARK SFO pós-IFB (ark_hybrid_ft) ativo em conjunto com SQM/CAKE (e Full Cone eBPF, se habilitado).');
 				} else if (opt.tunnel_type && opt.tunnel_type !== 'none') {
 					flowNotice.style.display = 'block';
 					flowNotice.className = 'ex-opt-requirement warning';
@@ -13098,7 +13133,7 @@ const wifiMethods = {
 			const wifi6Summary = document.getElementById('ex-wifi6-summary');
 			if(wifi6Summary){
 				wifi6Summary.textContent = isWifi6Active
-					? _t('Ativo • BSS Coloring, Spatial Reuse (OBSS PD), SU Beamforming, Airtime Fairness (AQL) e proteção PMF operando nos rádios.')
+					? _t('Ativo • BSS Coloring, Spatial Reuse (OBSS PD), SU Beamforming, Airtime Fairness (AQL) e PMF ativos (TWT desligado para estabilidade iOS/Android; Preamble Puncturing gerenciado via Wi-Fi 7/RRM).')
 					: _t('Desativado • Recursos avançados de agregação, reúso espacial e justiça de tempo de ar em espera.');
 			}
 		}
@@ -14267,13 +14302,17 @@ const wifiMethods = {
 				ch5Note.style.display = 'block';
 			} else if ([36, 40, 44, 48].indexOf(num) >= 0) {
 				ch5Note.className = 'alert-message success';
-				ch5Note.textContent = has160Support
-					? _t('✅ Faixa UNII-1: 100% livre de DFS/radar (CAC = 0s, inicialização instantânea). Recomendado como âncora para 160 MHz.')
-					: _t('✅ Faixa UNII-1: 100% livre de DFS/radar (CAC = 0s, inicialização instantânea). Recomendado para máxima estabilidade em 80 MHz.');
+				ch5Note.textContent = (num === 44)
+					? (has160Support
+						? _t('✅ Faixa UNII-1 (Canal 44): 100% livre de DFS/radar (CAC = 0s), canal social Apple AWDL (awdl0) na Europa/ETSI (e alternativa limpa em FCC/BR) e compatível com 80/160 MHz.')
+						: _t('✅ Faixa UNII-1 (Canal 44): 100% livre de DFS/radar (CAC = 0s), canal social Apple AWDL (awdl0) na Europa/ETSI (e alternativa limpa em FCC/BR) com estabilidade máxima em 80 MHz.'))
+					: (has160Support
+						? _t('✅ Faixa UNII-1: 100% livre de DFS/radar (CAC = 0s, inicialização instantânea). Recomendado como âncora para 160 MHz.')
+						: _t('✅ Faixa UNII-1: 100% livre de DFS/radar (CAC = 0s, inicialização instantânea). Recomendado para máxima estabilidade em 80 MHz.'));
 				ch5Note.style.display = 'block';
 			} else if ([149, 153, 157, 161, 165].indexOf(num) >= 0) {
 				ch5Note.className = 'alert-message success';
-				ch5Note.textContent = _t('✅ Faixa UNII-3: 100% livre de DFS, permite potências de transmissão maiores (até 1W / 30 dBm) e opera na mesma faixa nativa do protocolo awdl0 da Apple (Canal 149), eliminando saltos de canal a cada 500 ms na linha MacBook. Opera em até 80 MHz.');
+				ch5Note.textContent = _t('✅ Faixa UNII-3: 100% livre de DFS, permite potências de transmissão maiores (até 1W / 30 dBm) e opera na faixa nativa do protocolo awdl0 da Apple em regiões FCC/BR (Canal 149; em países ETSI/Europa, prefira o Canal 44), reduzindo saltos de canal no MacBook. Opera em até 80 MHz.');
 				ch5Note.style.display = 'block';
 			} else {
 				ch5Note.style.display = 'none';
@@ -14288,22 +14327,22 @@ const wifiMethods = {
 
 		const macbookAwdlTip = E('div', { class: 'alert-message info', style: 'margin-top: 8px; font-size: 11.5px; line-height: 1.45; display: none;' }, [
 			E('div', { style: 'width: 100%;' }, [
-				E('strong', {}, [_t('🍎 Linha Apple MacBook (M1/M2/M3/M4/M5) — Canal 149 vs 160 MHz (awdl0): ')]),
+				E('strong', {}, [_t('🍎 Linha Apple MacBook (M1/M2/M3/M4/M5) — Canais 44 / 149 vs 160 MHz (awdl0): ')]),
 				_t('No macOS, a interface oculta '),
 				E('code', {}, ['awdl0']),
-				_t(' opera fixa no '),
-				E('strong', {}, [_t('Canal 149 (5745 MHz)')]),
-				_t(' (mesmo desligando o AirDrop no Finder). Fora do Canal 149, o MacBook salta para o Canal 149 por ~60 ms a cada 0,5s, limitando o Download em ~350–400 Mbps. '),
+				_t(' sincroniza no '),
+				E('strong', {}, [_t('Canal 44 (países ETSI/Europa) ou Canal 44 / 149 (FCC/BR)')]),
+				_t(' (mesmo desligando o AirDrop no Finder). Fora do canal social da região, o MacBook salta periodicamente para o canal do awdl0 (~60 ms a cada 0,5s), podendo limitar o Download em ~350–400 Mbps. '),
 				E('br'),
 				'• ',
-				E('strong', {}, [_t('Canal 149 (80 MHz):')]),
-				_t(' Sincroniza com o '),
+				E('strong', {}, [allowUnii3 ? _t('Canal 44 ou 149 (80 MHz — FCC/BR):') : _t('Canal 44 (80 MHz — ETSI/Europa):')]),
+				_t(' Alinha com o '),
 				E('code', {}, ['awdl0']),
 				_t(', zera os saltos de 500 ms (ping ~2.6 ms) e entrega ~660–740 Mbps mantendo AirDrop/Handoff ativos. '),
 				E('br'),
 				'• ',
 				E('strong', {}, [_t('Canais 36–64 / 100–128 (160 MHz):')]),
-				_t(' Para atingir ~840+ Mbps no MacBook em 160 MHz, execute '),
+				_t(' Para atingir ~840+ Mbps no MacBook em 160 MHz, prefira o Canal 44 (dentro da faixa UNII-1) ou execute '),
 				E('code', {}, ['sudo ifconfig awdl0 down']),
 				_t(' no Terminal do Mac. Desligar o '),
 				E('code', {}, ['awdl0']),
@@ -14729,11 +14768,11 @@ const wifiMethods = {
 				E('strong', {}, [_t('🍎 Recomendação Geral para Linha Apple MacBook (M1/M2/M3/M4/M5): ')]),
 				_t('Em 160 MHz (Canais 36–64 / 100–128), o macOS interrompe o canal por ~60 ms a cada 0,5s para sintonizar a interface '),
 				E('code', {}, ['awdl0']),
-				_t(' no Canal 149 (limitando o Download em ~350–400 Mbps). Para máxima estabilidade sem mexer no Mac, use '),
-				E('strong', {}, [_t('80 MHz no Canal 149')]),
+				_t(' no Canal 44 (ETSI/Europa) ou Canal 149 (FCC/BR), podendo limitar o Download em ~350–400 Mbps. Para máxima estabilidade sem mexer no Mac, use '),
+				E('strong', {}, [_t('80 MHz no Canal 44 (ETSI) ou Canal 44 / 149 (FCC/BR)')]),
 				_t(' (~660–740 Mbps, ping ~2.6 ms, AirDrop ativo). Para atingir '),
 				E('strong', {}, [_t('~840+ Mbps em 160 MHz')]),
-				_t(' no MacBook, desligue o '),
+				_t(' no MacBook, use o Canal 44 ou desligue o '),
 				E('code', {}, ['awdl0']),
 				_t(' no Terminal ('),
 				E('code', {}, ['sudo ifconfig awdl0 down']),
@@ -15494,8 +15533,8 @@ const wifiMethods = {
 			setPill('ex-wifi6-pill', desired ? 'online' : 'standby', desired ? _t('ACELERAÇÃO ATIVA') : _t('STANDBY'));
 			if (summary) {
 				summary.textContent = desired
-					? _t('Ativo • BSS Coloring, TWT, OFDMA, Beamforming e Puncturing operando nos rádios.')
-					: _t('Desativado • Recursos avançados de agregação e economia de bateria em espera.');
+					? _t('Ativo • BSS Coloring, Spatial Reuse (OBSS PD), SU Beamforming, Airtime Fairness (AQL) e PMF ativos (TWT desligado para estabilidade iOS/Android; Preamble Puncturing gerenciado via Wi-Fi 7/RRM).')
+					: _t('Desativado • Recursos avançados de agregação, reúso espacial e justiça de tempo de ar em espera.');
 			}
 			ui.addNotification(null, E('p', {}, [desired ? _t('Aceleração Wi-Fi 6/7 ativada com sucesso! Rádios reiniciando…') : _t('Aceleração Wi-Fi 6/7 desativada.')]), 'info');
 		}, this))
@@ -17002,15 +17041,17 @@ const _rrm = {
 		const R = _rrm, c = R.css, host = box || R.el('ex-rrm-band-pills'), list = R.arr(radios);
 		if (!host) return;
 		host.textContent = '';
-		const close = R.arr(peers).some(p => p && (p.proximity_warn || (p.rssi_dbm != null && +p.rssi_dbm > -48) || (p.pathloss_db != null && +p.pathloss_db > 0 && +p.pathloss_db < 48)));
-		const overlap5 = !close && R.arr(peers).some(p => p && p.rssi_dbm != null && +p.rssi_dbm > -62);
+		const closeAny = R.arr(peers).some(p => p && p.online !== false && (p.proximity_warn || (typeof p.pathloss_db === 'number' && p.pathloss_db > 0 && p.pathloss_db < 48)));
+		const p5 = R.arr(peers).filter(p => p && p.online !== false && (!p.band || p.band === '5g') && typeof p.rssi_dbm === 'number');
+		const close5 = p5.some(p => p.rssi_dbm > -48);
+		const overlap5 = !closeAny && !close5 && p5.some(p => p.rssi_dbm > -62);
 		if (!list.length) return host.appendChild(R.pill('standby', _t('Aguardando telemetria dos rádios')));
 		list.forEach(r => {
 			if (!r) return;
 			const tx = R.ok(r.txpower) ? r.txpower + ' dBm' : _t('Auto'), eirp = R.ok(r.eirp) ? ' / ' + r.eirp + ' dBm EIRP' : '';
 			const chip = R.div(c.x + c.r + 'display:inline-flex;padding:6px 10px;font-size:12px;', [E('strong', {}, [R.band(r.band)]), E('span', { style: c.n }, [tx + eirp + (r.channel ? ' • ch ' + r.channel : '')])]);
 			if (R.bool(r.chd_veto)) chip.appendChild(R.pill('standby', _t('Proteção CHD'), r.chd_reason ? _t(String(r.chd_reason)) : _t('Cliente isolado protegido')));
-			if (R.bool(r.proximity_warn) || close) chip.appendChild(R.pill('standby', _t('Proximidade alta'), _t('Roteadores próximos detectados')));
+			if (R.bool(r.proximity_warn) || closeAny || (close5 && /^5/.test(r.band || ''))) chip.appendChild(R.pill('standby', _t('Proximidade alta'), _t('Roteadores próximos detectados')));
 			else if (overlap5 && /^5/.test(r.band || '')) chip.appendChild(R.pill('standby', _t('Sobreposição 5 GHz'), _t('AP vizinho ouvido acima de -62 dBm: considere reduzir a potência TX 5 GHz do nó mais forte para melhorar o roaming Apple/Android.')));
 			host.appendChild(chip);
 		});
@@ -22879,7 +22920,7 @@ const systemMethods = {
 					if (fcEng === 'einat_ebpf') {
 						fcTitle = _t('Full Cone NAT via eBPF (einat TCX)');
 						btns.push(mkBtn(1, _t('Híbrido UDP (Recomendado)')), mkBtn(2, _t('Total (TCP + UDP)')));
-						fcDesc = _t('Híbrido UDP (Recomendado): aplica Full Cone NAT1 real (RFC 4787) em todo o UDP de jogos, consoles, STUN e VoIP mantendo TCP no SFO + SQM/CAKE sem perda de upload. Total (TCP + UDP): estende Full Cone também para TCP (ex.: Natter/natmap) com leve uso adicional de CPU. Portas abaixo de 10000 permanecem reservadas para serviços locais e redirecionamentos.');
+						fcDesc = _t('Híbrido UDP (Recomendado): aplica Full Cone NAT1 real (RFC 4787) em todo o UDP de jogos, consoles, STUN e VoIP mantendo TCP no SFO + SQM/CAKE. Total (TCP + UDP): estende Full Cone também para TCP (ex.: Natter/natmap). No tráfego tratado pelo einat, a justiça por host no upload (dual-srchost) é delegada ao eBPF enquanto o shaping CAKE e a justiça de download (dual-dsthost) permanecem ativos; portas abaixo de 10000, redirecionamentos, WireGuard e UPnP são preservados automaticamente.');
 					} else if (st.fw_engine === 'fw4' && fcEng === 'nft_fullcone') btns.push(mkBtn(2, _t('Full Cone Seguro (Modo 2)')), mkBtn(1, _t('Full Cone Global (Modo 1)')));
 					else btns.push(mkBtn(1, _t('Ativar Full Cone')));
 					const fcHead = [E('strong', { style: 'font-size: 13px; color: #e2e8f0;' }, [fcTitle])];
@@ -22921,11 +22962,15 @@ const systemMethods = {
 				out.textContent = (res.error || r.stderr) ? _t(res.error || r.stderr) : _t('Não foi possível concluir a sondagem STUN.');
 				return;
 			}
+			const extEndpoint = (res.external_ip || '—') + (res.external_port ? (':' + res.external_port) : '');
+			out.style.color = res.behind_upstream_nat ? '#fde68a' : '#86efac';
+			if (res.mapping_behavior === 'LOCAL_OUTPUT_NOT_LAN_NAT') {
+				out.textContent = _t('IP Externo STUN: %s • WAN pública direta (sem CGNAT/NAT da operadora). Como o STUN roda no próprio roteador, para confirmar Full Cone NAT1 da LAN execute um teste STUN a partir de um cliente/console na LAN (%s).').replace('%s', extEndpoint).replace('%s', res.probe_method || 'stun');
+				return;
+			}
 			const mapDesc = res.mapping_behavior === 'EIM'
 				? _t('Cone EIM (porta externa preservada entre destinos)')
 				: (res.mapping_behavior === 'EDM_SYMMETRIC' ? _t('Simétrico (porta externa muda por destino)') : (res.mapping_behavior || _t('Parcial')));
-			const extEndpoint = (res.external_ip || '—') + (res.external_port ? (':' + res.external_port) : '');
-			out.style.color = res.behind_upstream_nat ? '#fde68a' : '#86efac';
 			out.textContent = _t('IP Externo STUN: %s • Mapeamento: %s • Upstream: %s (%s)')
 				.replace('%s', extEndpoint)
 				.replace('%s', mapDesc)
@@ -24657,7 +24702,7 @@ const systemMethods = {
 		const akInfo = hwInfo.ark_kernel || {}, isAkCustom = !!akInfo.custom, isAkPaused = isAkCustom && String(akInfo.accel || '') === 'off';
 		const akFeatureList = [
 			akInfo.cake_mq_safe ? 'cake_mq (701-03)' : '', akInfo.sfo_post_ifb ? _t('SFO pós-IFB') : '', akInfo.direct_xmit ? 'IFB Direct-Xmit' : '',
-			akInfo.dsa_gro ? 'DSA GRO' : '', akInfo.pppoe_rcu ? 'PPPoE RCU' : '', akInfo.mtk_wan_tx_mq ? ((Number(akInfo.mtk_wan_tx_queues) > 0 ? (akInfo.mtk_wan_tx_queues + '× ') : '') + 'WAN TX MQ') : ''
+			akInfo.dsa_gro ? 'DSA GRO' : '', akInfo.pppoe_rcu ? 'PPPoE RCU' : '', akInfo.btf ? 'BTF/eBPF' : '', akInfo.mtk_wan_tx_mq ? ((Number(akInfo.mtk_wan_tx_queues) > 0 ? (akInfo.mtk_wan_tx_queues + '× ') : '') + 'WAN TX MQ') : ''
 		].filter(Boolean);
 		const sysRows = [
 			infoItem(_t('Modelo do Equipamento'), hwInfo.model || this.board.model || 'ARK Router'),
@@ -24742,9 +24787,14 @@ const systemMethods = {
 		const wedBadge = silicon.wed_capable
 			? 'WED'
 			: (silicon.class === 'qualcomm_ipq' ? 'PPE' : null);
+		const off = hwInfo.offload || {}, fwD = Object.values((typeof values === 'function' ? values(this.currentData && this.currentData.firewallConfig) : {}) || {}).find(function(s) { return s && s['.type'] === 'defaults'; }) || {};
+		const swOn = String(fwD.flow_offloading || '') === '1', hwOn = swOn && String(fwD.flow_offloading_hw || '') === '1', ppeOn = !!(off.ppe_bound_flows > 0 || (off.ppe_present && hwOn) || (hwOn && silicon.hw_offload_capable));
+		const sfoPostOn = !!(off.sfo_post_ifb_active || off.ark_hybrid_ft_active), bridgerOn = !!(typeof isSatelliteOrAp === 'function' && isSatelliteOrAp(this.currentData) && (off.bridger_active || ((this.feature && this.feature('bridger')) || {}).active));
+		const offVal = ppeOn ? _t('PPE Hardware Ativo') : (sfoPostOn ? _t('ARK SFO pós-IFB (ark_hybrid_ft)') : (bridgerOn ? _t('Bridger L2 Ativo (Modo AP)') : (swOn ? _t('Flowtable Software Ativo') : (silicon.hw_offload_capable ? _t('Suportada (PPE em espera)') : (silicon.class === 'x86_pc' ? _t('Processamento Multicore Nativo') : _t('Não aplicável (Software Flowtable)'))))));
+		const offBadge = ppeOn ? _t('PPE ATIVO') : (sfoPostOn ? _t('SFO PÓS-IFB') : (bridgerOn ? 'BRIDGER L2' : (swOn ? 'FLOWTABLE' : (silicon.hw_offload_capable ? _t('STANDBY') : null))));
 		const siliconRows = [
 			infoItem(_t('Família de Silício'), silicon.name ? _t(silicon.name) : _t('Arquitetura Universal'), _t('DETECTADO')),
-			infoItem(_t('Aceleração em Silício (PPE)'), silicon.hw_offload_capable ? _t('Suportada (PPE Hardware)') : (silicon.class === 'x86_pc' ? _t('Processamento Multicore Nativo') : _t('Não aplicável (Software Flowtable)')), silicon.hw_offload_capable ? _t('ATIVO') : null),
+			infoItem(_t('Aceleração em Silício (PPE)'), offVal, offBadge, (ppeOn || sfoPostOn || bridgerOn || swOn) ? 'green' : (silicon.hw_offload_capable ? 'amber' : null)),
 			infoItem(_t('Despacho Wi-Fi Direto (WED)'), wedDesc, wedBadge),
 			infoItem(_t('Faixa de Memória (Tier)'), silicon.ram_tier_desc ? _t(silicon.ram_tier_desc) : _t('Padrão'), (silicon.ram_tier || 'standard').toUpperCase()),
 			infoItem(_t('Perfil de Ajuste Recomendado'), silicon.tuning_profile ? _t(silicon.tuning_profile) : _t('Universal Multicore'))
@@ -34650,10 +34700,11 @@ const renderMethods = {
 						const bridgerFeat = (self.feature && self.feature('bridger')) || {};
 						const bridgerInstalled = !!(offloadInfo.bridger_installed || bridgerFeat.installed);
 						const bridgerActive = !!(offloadInfo.bridger_active || bridgerFeat.active);
+						const sfoPostActive = !!(offloadInfo.sfo_post_ifb_active || offloadInfo.ark_hybrid_ft_active);
 						const wedActiveText = (isApNode && bridgerActive)
 							? _t('Ativo (+ bridger na bridge L2) • Despacho direto PPE + WED no silício MediaTek Filogic, liberando os núcleos de CPU.')
 							: _t('Ativo • Despacho direto de pacotes Wi-Fi via DMA/PPE no hardware MediaTek Filogic, liberando os núcleos de CPU.');
-						const wedOffText = _t('Desativado • Pacotes Wi-Fi processados pelas filas de software da CPU.');
+						const wedOffText = (isApNode && bridgerActive) ? _t('Desativado (WED off) • Bridger L2 ativo acelerando a bridge Ethernet/Wi-Fi sem risco WO RRO.') : (sfoPostActive ? _t('Desativado (WED off) • ARK SFO pós-IFB (ark_hybrid_ft) ativo em conjunto com SQM/CAKE.') : _t('Desativado • Pacotes Wi-Fi processados pelas filas de software da CPU.'));
 						const apBridgerHint = (isApNode && isWedEnabled && !bridgerActive && (bridgerInstalled || bridgerFeat.installable))
 							? E('div', { style: 'margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
 								E('small', { style: 'color:#f59e0b;font-weight:600;' }, [
@@ -34762,16 +34813,15 @@ const renderMethods = {
 							E('span', { class: 'ex-pill standby' }, ['FASTPATH SOFTWARE'])
 						]);
 					}
+					const off = (hw && hw.offload) || {}, fwD = Object.values((typeof values === 'function' ? values(data && data.firewallConfig) : {}) || {}).find(function(s) { return s && s['.type'] === 'defaults'; }) || {};
+					const swOn = String(fwD.flow_offloading || '') === '1', hwOn = swOn && String(fwD.flow_offloading_hw || '') === '1', ppeOn = !!(off.ppe_bound_flows > 0 || (off.ppe_present && hwOn) || (hwOn && silicon.hw_offload_capable));
+					const sfoPostOn = !!(off.sfo_post_ifb_active || off.ark_hybrid_ft_active), bridgerOn = !!(isApNode && (off.bridger_active || ((self.feature && self.feature('bridger')) || {}).active));
+					const pillCls = (ppeOn || sfoPostOn || bridgerOn || swOn) ? 'online' : 'standby';
+					const pillLbl = ppeOn ? _t('PPE Hardware Ativo') : (sfoPostOn ? _t('SFO pós-IFB Ativo') : (bridgerOn ? _t('Bridger L2 Ativo') : (swOn ? _t('Flowtable Ativo') : (silicon.hw_offload_capable ? _t('STANDBY') : 'FLOWTABLE'))));
+					const offDesc = sfoPostOn ? _t('ARK SFO pós-IFB (ark_hybrid_ft) ativo em conjunto com SQM/CAKE.') : (bridgerOn ? _t('Bridger L2 ativo acelerando a bridge Ethernet/Wi-Fi no modo Ponto de Acesso.') : (silicon.hw_offload_capable ? _t('Aceleração de pacotes em silício suportada e gerenciada pelo kernel.') : _t('Processamento de rede multithread com aceleração Software Flowtable.')));
 					return E('div', { class: 'ex-channel-mode-control' }, [
-						E('div', {}, [
-							E('strong', {}, [_t('Aceleração de Rede (%s)').replace('%s', silicon.name ? _t(silicon.name) : _t('Arquitetura Universal'))]),
-							E('small', { class: 'ex-muted' }, [
-								silicon.hw_offload_capable
-									? _t('Aceleração de pacotes em silício suportada e gerenciada pelo kernel.')
-									: _t('Processamento de rede multithread com aceleração Software Flowtable.')
-							])
-						]),
-						E('span', { class: 'ex-pill ' + (silicon.hw_offload_capable ? 'online' : 'standby') }, [silicon.hw_offload_capable ? _t('ATIVO') : 'FLOWTABLE'])
+						E('div', {}, [E('strong', {}, [_t('Aceleração de Rede (%s)').replace('%s', silicon.name ? _t(silicon.name) : _t('Arquitetura Universal'))]), E('small', { class: 'ex-muted' }, [offDesc])]),
+						E('span', { class: 'ex-pill ' + pillCls }, [pillLbl])
 					]);
 				})();
 
@@ -36707,23 +36757,17 @@ const renderMethods = {
 		const fwDefs = Object.values(values(data && data.firewallConfig)).find(function(s) { return s && s['.type'] === 'defaults'; }) || {};
 		const isSwOffloadOn = String(fwDefs.flow_offloading || '') === '1';
 		const isHwOffloadOn = isSwOffloadOn && String(fwDefs.flow_offloading_hw || '') === '1';
-		const isPpeBound = !!(hw.offload && (hw.offload.ppe_bound_flows > 0 || (hw.offload.ppe_present && isHwOffloadOn)));
+		const off = hw.offload || {}, isPpeBound = !!(off.ppe_bound_flows > 0 || (off.ppe_present && isHwOffloadOn));
+		const isSfoPostActive = !!(off.sfo_post_ifb_active || off.ark_hybrid_ft_active), isBridgerActive = !!(isSatelliteOrAp(data) && (off.bridger_active || ((this.feature && this.feature('bridger')) || {}).active));
 		const isSqmActiveNow = !!(sqmFeat.installed && ((qosPill && qosPill.classList.contains('online')) || sqmFeat.active));
 		const accelEl = document.getElementById('ex-v2-pill-accel');
 		if (accelEl) {
-			if (isPpeBound || (isHwOffloadOn && sil.hw_offload_capable)) {
-				accelEl.textContent = _t('PPE Hardware Ativo');
-				accelEl.className = 'ex-v2-qp-val is-online';
-			} else if (isSwOffloadOn) {
-				accelEl.textContent = _t('Flowtable Ativo');
-				accelEl.className = 'ex-v2-qp-val is-online';
-			} else if (isSqmActiveNow) {
-				accelEl.textContent = _t('Pausado (SQM)');
-				accelEl.className = 'ex-v2-qp-val';
-			} else {
-				accelEl.textContent = _t('Desativado');
-				accelEl.className = 'ex-v2-qp-val';
-			}
+			if (isPpeBound || (isHwOffloadOn && sil.hw_offload_capable)) { accelEl.textContent = _t('PPE Hardware Ativo'); accelEl.className = 'ex-v2-qp-val is-online'; }
+			else if (isSfoPostActive) { accelEl.textContent = _t('SFO pós-IFB Ativo'); accelEl.className = 'ex-v2-qp-val is-online'; }
+			else if (isBridgerActive) { accelEl.textContent = _t('Bridger L2 Ativo'); accelEl.className = 'ex-v2-qp-val is-online'; }
+			else if (isSwOffloadOn) { accelEl.textContent = _t('Flowtable Ativo'); accelEl.className = 'ex-v2-qp-val is-online'; }
+			else if (isSqmActiveNow) { accelEl.textContent = _t('Pausado (SQM)'); accelEl.className = 'ex-v2-qp-val'; }
+			else { accelEl.textContent = _t('Desativado'); accelEl.className = 'ex-v2-qp-val'; }
 		}
 
 		// 3. Update Ark Doctor Banner in Cockpit

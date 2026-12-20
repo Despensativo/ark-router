@@ -2206,9 +2206,16 @@ ark_rrm_posix_fallback_simulate() {
 		if [ "$ch_mode" != "manual" ]; then
 			case "$band" in
 				2g)
-					new_w=20; new_ch=""
-					for c in 1 6 11; do case " ${peer_used_2g} " in *" ${c} "*) ;; *) new_ch="$c"; break ;; esac; done
-					[ -n "$new_ch" ] || new_ch=1
+					new_w=20
+					case "$cur_ch" in
+						1|6|11)
+							case " ${peer_used_2g} " in *" ${cur_ch} "*) new_ch="" ;; *) new_ch="$cur_ch" ;; esac ;;
+						*) new_ch="" ;;
+					esac
+					if [ -z "$new_ch" ]; then
+						for c in 1 6 11; do case " ${peer_used_2g} " in *" ${c} "*) ;; *) new_ch="$c"; break ;; esac; done
+						[ -n "$new_ch" ] || new_ch=1
+					fi
 					;;
 				5g)
 					if [ "$allow_dfs" = "1" ]; then
@@ -2216,21 +2223,44 @@ ark_rrm_posix_fallback_simulate() {
 					elif [ "$cur_w" = "160" ]; then
 						new_w=160; new_ch="$cur_ch"
 					else
-						new_w=80
-						case "$cc" in
-							BR|US|CA|AU|MX|AR|CL|CO|PE) case " ${peer_used_5g} " in *" 36 "*) new_ch=149 ;; *) new_ch=36 ;; esac ;;
-							*) case " ${peer_used_5g} " in *" 36 "*) new_ch=100 ;; *) new_ch=36 ;; esac ;;
+						[ "$cur_w" -gt 0 ] 2>/dev/null && new_w="$cur_w" || new_w=80
+						_c5_valid=0; _c5_coll=0; _c5_u3=0
+						case "$cc" in BR|US|CA|AU|MX|AR|CL|CO|PE|NZ|TW|IN|SG|PA) _c5_u3=1 ;; esac
+						case "$cur_ch:$_c5_u3" in
+							36:*|40:*|44:*|48:*|52:*|56:*|60:*|64:*|100:*|104:*|108:*|112:*|116:*|120:*|124:*|128:*|132:*|136:*|140:*|144:*|149:1|153:1|157:1|161:1|165:1) _c5_valid=1 ;;
 						esac
+						if [ "$_c5_valid" = "1" ]; then
+							if [ "$cur_ch" -le 144 ]; then _c5_blk=$(( (cur_ch - 36) / 16 )); else _c5_blk=9; fi
+							for _pc5 in $peer_used_5g; do
+								case "$_pc5" in ''|*[!0-9]*) continue ;; esac
+								if [ "$_pc5" -le 144 ]; then _p5_blk=$(( (_pc5 - 36) / 16 )); else _p5_blk=9; fi
+								if [ "$_pc5" = "$cur_ch" ] || [ "$_p5_blk" = "$_c5_blk" ]; then _c5_coll=1; break; fi
+							done
+						fi
+						if [ "$_c5_valid" = "1" ] && [ "$_c5_coll" = "0" ]; then
+							new_ch="$cur_ch"
+						else
+							new_w=80
+							case "$cc" in
+								BR|US|CA|AU|MX|AR|CL|CO|PE) case " ${peer_used_5g} " in *" 36 "*) new_ch=149 ;; *) new_ch=36 ;; esac ;;
+								*) case " ${peer_used_5g} " in *" 36 "*) new_ch=100 ;; *) new_ch=36 ;; esac ;;
+							esac
+						fi
 					fi
 					;;
 				6g)
 					pool_6g="$(ark_rrm_6g_psc_pool "$dev" "$cc")"
 					[ "$pol_6g" = "symmetric" ] && new_w=160 || new_w="$cur_w"
 					new_ch=""
-					for c in 37 69 5 21 53 85 $pool_6g; do
-						case " ${pool_6g} " in *" ${c} "*) case " ${peer_used_6g} " in *" ${c} "*) ;; *) new_ch="$c"; break ;; esac ;; esac
-					done
-					[ -n "$new_ch" ] || new_ch=37
+					case " ${pool_6g} " in
+						*" ${cur_ch} "*) case " ${peer_used_6g} " in *" ${cur_ch} "*) ;; *) new_ch="$cur_ch" ;; esac ;;
+					esac
+					if [ -z "$new_ch" ]; then
+						for c in 37 69 5 21 53 85 $pool_6g; do
+							case " ${pool_6g} " in *" ${c} "*) case " ${peer_used_6g} " in *" ${c} "*) ;; *) new_ch="$c"; break ;; esac ;; esac
+						done
+						[ -n "$new_ch" ] || new_ch=37
+					fi
 					;;
 			esac
 		fi
@@ -2411,6 +2441,124 @@ _ark_rrm_detect_role() {
 	printf 'master\n'
 }
 
+# V-P1-18: Enriquece peers online no rrm-status com rssi_dbm/band (preferindo 5g) via state.links ou cache passivo iw scan dump
+_ark_rrm_enrich_peers_rssi() {
+	local peers_arr="$1" state_json="$2" coldboot="$3" scan_map="" dev band ifn enriched=""
+	[ "$peers_arr" = "[]" ] && { printf '%s' "$peers_arr"; return 0; }
+	if [ "$coldboot" != "true" ] && command -v iw >/dev/null 2>&1 && ! { command -v ark_has_qca_wifi >/dev/null 2>&1 && ark_has_qca_wifi; }; then
+		for dev in $(_ark_rrm_uci show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'); do
+			[ "$(_ark_rrm_uci get "wireless.${dev}.disabled" 2>/dev/null || echo '0')" = "1" ] && continue
+			band="$(_ark_roaming_radio_band "$dev" 2>/dev/null || echo '2g')"
+			ifn="$(_ark_rrm_radio_ifname "$dev" 2>/dev/null || echo "$dev")"
+			scan_map="${scan_map}$(iw dev "$ifn" scan dump 2>/dev/null | awk -v bnd="$band" '
+				function emit(){ if (mac != "" && sig > -120) printf "%s|%s|%d\n", mac, bnd, sig }
+				/^BSS /{ emit(); mac=tolower($2); sub(/\(.*/, "", mac); sig=-999; next }
+				/^[[:space:]]*signal:/{ sig=int($2+0) }
+				END{ emit() }
+			')
+"
+		done
+	fi
+	enriched="$(awk -v st="$state_json" -v sm="$scan_map" '
+		function add_link(id, bnd, rssi, pl,   k) {
+			if (id == "" || rssi == "") return
+			id = tolower(id)
+			if (bnd == "") bnd = "5g"
+			k = id "|" bnd
+			if (!(k in lr) || (rssi + 0) > (lr[k] + 0)) {
+				lr[k] = rssi + 0
+				if (pl != "") lp[k] = pl + 0
+			}
+		}
+		BEGIN {
+			n = split(sm, sl, "\n")
+			for (i = 1; i <= n; i++) {
+				if (split(sl[i], p, "|") == 3) {
+					bm = tolower(p[1]); bb = p[2]; bs = p[3] + 0
+					if (!(bm in bsig) || bs > bsig[bm]) { bsig[bm] = bs; bband[bm] = bb }
+				}
+			}
+			s = st
+			if (match(s, /"links"[[:space:]]*:[[:space:]]*\[/)) {
+				s = substr(s, RSTART + RLENGTH)
+				while (match(s, /\{[^{}]*\}/)) {
+					o = substr(s, RSTART, RLENGTH)
+					s = substr(s, RSTART + RLENGTH)
+					fr = ""; to = ""; bn = ""; rs = ""; pl = ""
+					if (match(o, /"from"[[:space:]]*:[[:space:]]*"[^"]*"/)) { fr = substr(o, RSTART, RLENGTH); sub(/^.*"from"[[:space:]]*:[[:space:]]*"/, "", fr); sub(/"$/, "", fr) }
+					if (match(o, /"to"[[:space:]]*:[[:space:]]*"[^"]*"/)) { to = substr(o, RSTART, RLENGTH); sub(/^.*"to"[[:space:]]*:[[:space:]]*"/, "", to); sub(/"$/, "", to) }
+					if (match(o, /"band"[[:space:]]*:[[:space:]]*"[^"]*"/)) { bn = substr(o, RSTART, RLENGTH); sub(/^.*"band"[[:space:]]*:[[:space:]]*"/, "", bn); sub(/"$/, "", bn) }
+					if (match(o, /"rssi_dbm"[[:space:]]*:[[:space:]]*-?[0-9]+(\.[0-9]+)?/)) { rs = substr(o, RSTART, RLENGTH); sub(/^.*:[[:space:]]*/, "", rs) }
+					if (match(o, /"pathloss_db"[[:space:]]*:[[:space:]]*[0-9]+(\.[0-9]+)?/)) { pl = substr(o, RSTART, RLENGTH); sub(/^.*:[[:space:]]*/, "", pl) }
+					if (rs != "") { add_link(fr, bn, rs, pl); add_link(to, bn, rs, pl) }
+				}
+			}
+		}
+		{ raw = raw $0 }
+		END {
+			len = length(raw); out = "["; first = 1
+			in_str = 0; esc = 0; depth = 0; obj_start = 0
+			for (i = 1; i <= len; i++) {
+				ch = substr(raw, i, 1)
+				if (in_str) {
+					if (esc) { esc = 0 }
+					else if (ch == "\\") { esc = 1 }
+					else if (ch == "\"") { in_str = 0 }
+					continue
+				}
+				if (ch == "\"") { in_str = 1; continue }
+				if (ch == "{") {
+					if (depth == 0) obj_start = i
+					depth++
+				} else if (ch == "}") {
+					depth--
+					if (depth == 0 && obj_start > 0) {
+						obj = substr(raw, obj_start, i - obj_start + 1)
+						obj_start = 0
+						if (obj ~ /"online"[[:space:]]*:[[:space:]]*true/ && obj !~ /"rssi_dbm"[[:space:]]*:/) {
+							nid = ""; pip = ""
+							if (match(obj, /"node_id"[[:space:]]*:[[:space:]]*"[^"]*"/)) { nid = tolower(substr(obj, RSTART, RLENGTH)); sub(/^.*"node_id"[[:space:]]*:[[:space:]]*"/, "", nid); sub(/"$/, "", nid) }
+							if (match(obj, /"ip"[[:space:]]*:[[:space:]]*"[^"]*"/)) { pip = tolower(substr(obj, RSTART, RLENGTH)); sub(/^.*"ip"[[:space:]]*:[[:space:]]*"/, "", pip); sub(/"$/, "", pip) }
+							found = 0; f_rs = -999; f_bn = ""; f_pl = ""
+							for (bi = 1; bi <= 3 && !found; bi++) {
+								tb = (bi == 1 ? "5g" : (bi == 2 ? "6g" : "2g"))
+								if ((nid "|" tb) in lr) { found = 1; f_rs = lr[nid "|" tb]; f_bn = tb; if ((nid "|" tb) in lp) f_pl = lp[nid "|" tb] }
+								else if (pip != "" && (pip "|" tb) in lr) { found = 1; f_rs = lr[pip "|" tb]; f_bn = tb; if ((pip "|" tb) in lp) f_pl = lp[pip "|" tb] }
+							}
+							if (!found) {
+								tmp = obj
+								while (match(tmp, /"bssid"[[:space:]]*:[[:space:]]*"[0-9A-Fa-f:]+"/)) {
+									mb = tolower(substr(tmp, RSTART, RLENGTH))
+									tmp = substr(tmp, RSTART + RLENGTH)
+									sub(/^.*"bssid"[[:space:]]*:[[:space:]]*"/, "", mb); sub(/"$/, "", mb)
+									if (mb in bsig) {
+										if (!found || (bband[mb] == "5g" && f_bn != "5g") || (bband[mb] == f_bn && bsig[mb] > f_rs)) {
+											found = 1; f_rs = bsig[mb]; f_bn = bband[mb]
+										}
+									}
+								}
+							}
+							if (found) {
+								ins = ",\"rssi_dbm\":" f_rs ",\"band\":\"" f_bn "\""
+								if (f_pl != "" && obj !~ /"pathloss_db"[[:space:]]*:/) ins = ins ",\"pathloss_db\":" f_pl
+								obj = substr(obj, 1, length(obj) - 1) ins "}"
+							}
+						}
+						if (!first) out = out ","
+						first = 0
+						out = out obj
+					}
+				}
+			}
+			print out "]"
+		}
+	' <<EOF
+$peers_arr
+EOF
+	)"
+	case "$enriched" in \[*\]) printf '%s' "$enriched" ;; *) printf '%s' "$peers_arr" ;; esac
+}
+
 # RPC: rrm-status
 ark_rrm_rpc_status() {
 	local root_p ch_mode tpc_mode roam_prof q_hr allow_dfs pol_6g role tok has_tok
@@ -2453,6 +2601,7 @@ ark_rrm_rpc_status() {
 		state_json="$(cat "$state_file" 2>/dev/null || echo '{}')"
 		case "$state_json" in \{*\}) ;; *) state_json="{}" ;; esac
 	fi
+	peers_arr="$(_ark_rrm_enrich_peers_rssi "$peers_arr" "$state_json" "$coldboot")"
 	radios_json="$(_ark_rrm_local_radios_compact_json "$coldboot")"
 
 	printf '{"ok":true,"channel_mode":"%s","tpc_mode":"%s","roaming_profile":"%s","quiet_hour":"%s","allow_dfs_160":%s,"policy_6g_2ap":"%s","role":"%s","has_cluster_token":%s,"has_ucode":%s,"platform":"%s","coldboot_busy":%s,"peers":%s,"local_radios":%s,"state":%s}\n' \
@@ -2517,11 +2666,13 @@ ark_rrm_rpc_config_set() {
 	_ark_rrm_protect_dashboard_cfg
 
 	# Aplica preset estatico se tpc_mode=balanced
+	wifi_dirty=0
 	if [ "$tpc_mode" = "balanced" ]; then
 		r2="$(_ark_rrm_radio_by_band 2g 2>/dev/null || true)"
 		r5="$(_ark_rrm_radio_by_band 5g 2>/dev/null || true)"
 		r6="$(_ark_rrm_radio_by_band 6g 2>/dev/null || true)"
 		ark_wifi_txpower_profile balanced "$r2" "$r5" "$r6"
+		wifi_dirty=1
 	fi
 
 	# Aplica calibracao de roaming (usteer + 802.11r simetrico por SSID)
@@ -2529,7 +2680,6 @@ ark_rrm_rpc_config_set() {
 		if [ -f "${root_p}/etc/config/usteer" ] || [ -x "${root_p}/etc/init.d/usteer" ]; then
 			ark_usteer_apply_defaults "$roam_prof" 2>/dev/null || true
 		fi
-		wifi_dirty=0
 		for sec in $(_ark_rrm_uci show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
 			ark_roaming_apply_11r_iface "$sec" "" "$roam_prof" && wifi_dirty=1
 		done
@@ -2539,9 +2689,21 @@ ark_rrm_rpc_config_set() {
 	_ark_rrm_sync_quiet_cron "$ch_mode" "$tpc_mode" "$q_hr"
 
 	if [ -z "$root_p" ]; then
-		[ -x /etc/init.d/ark-rrmd ] && /etc/init.d/ark-rrmd reload >/dev/null 2>&1 || true
-		[ -x /etc/init.d/usteer ] && /etc/init.d/usteer reload >/dev/null 2>&1 || true
-		[ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind reload >/dev/null 2>&1 || true
+		if [ "$wifi_dirty" = "1" ]; then
+			(
+				trap '' HUP
+				sleep 1
+				wifi reload >/dev/null 2>&1 || true
+				sleep 4
+				[ -x /etc/init.d/ark-rrmd ] && /etc/init.d/ark-rrmd reload >/dev/null 2>&1 || true
+				[ -x /etc/init.d/usteer ] && /etc/init.d/usteer reload >/dev/null 2>&1 || true
+				[ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind reload >/dev/null 2>&1 || true
+			) </dev/null >/dev/null 2>&1 &
+		else
+			[ -x /etc/init.d/ark-rrmd ] && /etc/init.d/ark-rrmd reload >/dev/null 2>&1 || true
+			[ -x /etc/init.d/usteer ] && /etc/init.d/usteer reload >/dev/null 2>&1 || true
+			[ -x /etc/init.d/ark-roam-rebind ] && /etc/init.d/ark-roam-rebind reload >/dev/null 2>&1 || true
+		fi
 	fi
 
 	printf '{"ok":true,"channel_mode":"%s","tpc_mode":"%s","roaming_profile":"%s","quiet_hour":"%s","allow_dfs_160":%s,"policy_6g_2ap":"%s"}\n' \

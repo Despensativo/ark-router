@@ -694,7 +694,7 @@ EOF
 		"$([ "$wan_scope" = "private" ] && printf 'DOUBLE_NAT_ONT')" \
 		"$([ "$dmz_upnp_conflict" = "1" ] && printf 'DMZ_UPNP_CONFLICT')" \
 		"$([ "$offload_conflict" = "1" ] && printf 'OFFLOAD_FULLCONE_CONFLICT')" \
-		"$([ "$kernel_fc_supported" = "0" ] && printf 'STOCK_KERNEL_NO_FULLCONE')"; do
+		"$([ "$kernel_fc_supported" = "0" ] && { [ -r "${ARK_ROOT:-}/sys/kernel/ark_caps" ] && printf 'ARK_KERNEL_NO_BTF' || printf 'STOCK_KERNEL_NO_FULLCONE'; })"; do
 		[ -n "$_k" ] || continue
 		[ "$first_w" = "1" ] || warnings_json="${warnings_json},"
 		first_w=0
@@ -746,7 +746,9 @@ _ark_nat_fullcone_sync_offload() {
 		saved_fo="$(uci -q get equipe_dashboard.nat.saved_flow_offloading 2>/dev/null || true)"
 		saved_fo_hw="$(uci -q get equipe_dashboard.nat.saved_flow_offloading_hw 2>/dev/null || true)"
 		if [ -n "$saved_fo" ]; then
-			if uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" || \
+			if command -v ark_can_restore_fw4_offload >/dev/null 2>&1; then
+				ark_can_restore_fw4_offload || can_restore=0
+			elif uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" || \
 			   [ "$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || echo '')" = "ipv6_only" ] || \
 			   (command -v ark_has_tunnel_wan >/dev/null 2>&1 && ark_has_tunnel_wan); then
 				can_restore=0
@@ -821,8 +823,38 @@ nat_fullcone_set() {
 			fi
 			if command -v ark_einat_apply >/dev/null 2>&1 && { [ -x "${ARK_ROOT:-}/usr/bin/einat" ] || { [ -z "${ARK_ROOT:-}" ] && { command -v einat >/dev/null 2>&1 || [ -x /usr/bin/einat ]; }; }; }; then
 				# ARK-managed einat-ebpf (TCX): Mode 1 = Hybrid UDP-Only + SFO TCP; Mode 2 = Full TCP+UDP + SFO
-				ark_einat_apply "$mode" || exit $?
-				_ark_nat_fullcone_sync_offload "$mode"
+				if [ "$mode" != "0" ]; then
+					# V-P0-4: Block einat on private WAN (Double NAT) before mutating offload state
+					if [ "${ARK_EINAT_ALLOW_DOUBLE_NAT:-0}" != "1" ] && command -v ark_wan_ipv4_get >/dev/null 2>&1 && command -v ark_classify_ipv4_scope >/dev/null 2>&1; then
+						local _fc_wip _fc_wsc
+						_fc_wip="$(ark_wan_ipv4_get 2>/dev/null || true)"
+						_fc_wsc="$(ark_classify_ipv4_scope "$_fc_wip" 2>/dev/null || echo none)"
+						if [ "$_fc_wsc" = "private" ]; then
+							echo "Full Cone NAT (einat-ebpf) bloqueado em Double NAT (WAN privada ${_fc_wip}): exporia a LAN a hosts da rede upstream. Coloque a ONT/modem em modo Bridge ou defina ARK_EINAT_ALLOW_DOUBLE_NAT=1." >&2
+							exit 2
+						fi
+					fi
+					# V-P0-2: Sync offload OFF before einat applies + reload fw4 so inet fw4 ft is removed cleanly
+					_ark_nat_fullcone_sync_offload "$mode"
+					local _einat_rc=0
+					ark_einat_apply "$mode" || _einat_rc=$?
+					if [ "$_einat_rc" -ne 0 ]; then
+						_ark_nat_fullcone_sync_offload 0
+						ark_fw4_reload_preserving_upnp
+						exit "$_einat_rc"
+					fi
+					ark_fw4_reload_preserving_upnp
+					if ! command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ]; then
+						. "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh"
+					fi
+					command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
+				else
+					# V-P0-2 (disable): Clear einat_enabled=0 first so ark_can_restore_fw4_offload sees einat OFF,
+					# then restore offload if safe and reload fw4 to apply restored flowtable.
+					ark_einat_apply 0 || exit $?
+					_ark_nat_fullcone_sync_offload 0
+					ark_fw4_reload_preserving_upnp
+				fi
 				echo ok
 			else
 				# Fallback for external /etc/init.d/einat package
@@ -844,6 +876,7 @@ nat_fullcone_set() {
 				uci -q set "equipe_dashboard.nat.fullcone_mode=$mode"
 				uci commit equipe_dashboard 2>/dev/null || true
 				_ark_nat_fullcone_sync_offload "$mode"
+				ark_fw4_reload_preserving_upnp
 				init_einat="/etc/init.d/einat"
 				[ -n "${ARK_ROOT:-}" ] && [ -x "${ARK_ROOT}/etc/init.d/einat" ] && init_einat="${ARK_ROOT}/etc/init.d/einat"
 				if [ -x "$init_einat" ]; then
@@ -990,9 +1023,16 @@ function probe_one(s, h, p, seed) {
 	let tid = rand_tid(seed);
 	let req = pack_be16(0x0001) + pack_be16(0) + pack_be32(0x2112a442) + tid;
 	if (s.send(req, 0, addrs[0].addr) == null) return null;
-	let msg = s.recv(1024);
-	if (!msg || length(msg) < 20) return null;
-	if (u16(msg, 0) != 0x0101 || substr(msg, 8, 12) != tid) return null;
+	let msg = null;
+	for (let tries = 0; tries < 3; tries++) {
+		let m = s.recv(1024);
+		if (!m) return null;
+		if (length(m) >= 20 && u16(m, 0) == 0x0101 && substr(m, 8, 12) == tid) {
+			msg = m;
+			break;
+		}
+	}
+	if (!msg) return null;
 	let mlen = u16(msg, 2);
 	let pos = 20, end = min(length(msg), 20 + mlen);
 	let magic = [0x21, 0x12, 0xa4, 0x42];
@@ -1035,7 +1075,7 @@ if (!r1 && !r2) {
 	});
 } else {
 	let pri = r1 || r2;
-	let mapping = (r1 && r2) ? ((r1.port == r2.port) ? "EIM" : "EDM_SYMMETRIC") : "SINGLE_SERVER";
+	let mapping = (wan_scope == "public") ? "LOCAL_OUTPUT_NOT_LAN_NAT" : ((r1 && r2) ? ((r1.port == r2.port) ? "EIM" : "EDM_SYMMETRIC") : "SINGLE_SERVER");
 	let behind = (wan_ip != "" && pri.ip != "" && pri.ip != wan_ip) ? true : false;
 	printf("%.J\n", {
 		ok: true,
@@ -1107,8 +1147,12 @@ def probe_one(sock, target_host, target_port):
     tid = os.urandom(12)
     req = struct.pack("!HHI12s", 0x0001, 0, MAGIC, tid)
     sock.sendto(req, dest)
-    data, _ = sock.recvfrom(1024)
-    return parse_stun(data, tid)
+    for _ in range(3):
+        data, _ = sock.recvfrom(1024)
+        parsed = parse_stun(data, tid)
+        if parsed is not None:
+            return parsed
+    return None
 
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 sock.settimeout(2.0)
@@ -1137,7 +1181,9 @@ try:
         primary = res1 if res1 is not None else res2
         ext_ip, ext_port = primary
         sec_port_val = res2[1] if res2 is not None else 0
-        if res1 is not None and res2 is not None:
+        if wan_scope == "public":
+            mapping = "LOCAL_OUTPUT_NOT_LAN_NAT"
+        elif res1 is not None and res2 is not None:
             mapping = "EIM" if res1[1] == res2[1] else "EDM_SYMMETRIC"
         else:
             mapping = "SINGLE_SERVER"
@@ -1726,19 +1772,30 @@ network_capacity_save() {
 	mkdir -p "$sysctl_dir"
 	sysctl -w "net.netfilter.nf_conntrack_max=$ct_max" 2>/dev/null || true
 	sysctl -w "net.netfilter.nf_conntrack_tcp_timeout_established=$tcp_timeout" 2>/dev/null || true
-	if [ -n "$tcp_cc" ]; then
-		case "$tcp_cc" in
-			bbr|cubic|reno)
-				sysctl -w "net.ipv4.tcp_congestion_control=$tcp_cc" 2>/dev/null || true
-				;;
-		esac
-	fi
-	printf 'net.netfilter.nf_conntrack_max=%s\n' "$ct_max" > "${sysctl_dir}/99-ark-conntrack-max.conf"
-
 	mkdir -p "${ARK_ROOT:-}/etc/config" 2>/dev/null || true
 	[ -f "${ARK_ROOT:-}/etc/config/equipe_perf" ] || touch "${ARK_ROOT:-}/etc/config/equipe_perf"
 	uci -q set equipe_perf.settings=performance
 	uci -q set "equipe_perf.settings.conntrack_max=$ct_max"
+
+	if [ -n "$tcp_cc" ]; then
+		case "$tcp_cc" in
+			bbr|cubic|reno)
+				sysctl -w "net.ipv4.tcp_congestion_control=$tcp_cc" 2>/dev/null || true
+				uci -q set "equipe_perf.settings.tcp_congestion_control=$tcp_cc"
+				local _zperf="${sysctl_dir}/99-z-ark-performance.conf"
+				if [ -f "$_zperf" ]; then
+					grep -v '^net\.ipv4\.tcp_congestion_control=' "$_zperf" > "${_zperf}.tmp" 2>/dev/null || true
+					printf 'net.ipv4.tcp_congestion_control=%s\n' "$tcp_cc" >> "${_zperf}.tmp"
+					mv -f "${_zperf}.tmp" "$_zperf"
+				else
+					printf 'net.ipv4.tcp_congestion_control=%s\n' "$tcp_cc" > "$_zperf"
+				fi
+				;;
+		esac
+	fi
+	# V-P1-14: Persist user conntrack overrides in 99-z-ark-conntrack.conf (sorts after 99-ark-hardware-tune.conf at S11sysctl)
+	# and clean legacy duplicate 99-ark-conntrack-max.conf without deleting packaged 99-ark-conntrack.conf.
+	rm -f "${sysctl_dir}/99-ark-conntrack-max.conf" 2>/dev/null || true
 	if [ "$tcp_timeout" -le 7440 ]; then
 		local _ct_udp_t=30 _ct_udp_s=120
 		if uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && \
@@ -1750,10 +1807,10 @@ network_capacity_save() {
 		sysctl -w net.netfilter.nf_conntrack_tcp_timeout_close_wait=30 2>/dev/null || true
 		sysctl -w net.netfilter.nf_conntrack_tcp_timeout_fin_wait=30 2>/dev/null || true
 		sysctl -w net.netfilter.nf_conntrack_tcp_timeout_time_wait=30 2>/dev/null || true
-		printf 'net.netfilter.nf_conntrack_acct=1\nnet.netfilter.nf_conntrack_tcp_timeout_established=%s\nnet.netfilter.nf_conntrack_tcp_timeout_close_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_fin_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_time_wait=30\nnet.netfilter.nf_conntrack_udp_timeout=%s\nnet.netfilter.nf_conntrack_udp_timeout_stream=%s\n' "$tcp_timeout" "$_ct_udp_t" "$_ct_udp_s" > "${sysctl_dir}/99-ark-conntrack.conf"
+		printf 'net.netfilter.nf_conntrack_max=%s\nnet.netfilter.nf_conntrack_acct=1\nnet.netfilter.nf_conntrack_tcp_timeout_established=%s\nnet.netfilter.nf_conntrack_tcp_timeout_close_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_fin_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_time_wait=30\nnet.netfilter.nf_conntrack_udp_timeout=%s\nnet.netfilter.nf_conntrack_udp_timeout_stream=%s\nnet.netfilter.nf_flowtable_udp_timeout=60\nnet.netfilter.nf_flowtable_tcp_timeout=300\n' "$ct_max" "$tcp_timeout" "$_ct_udp_t" "$_ct_udp_s" > "${sysctl_dir}/99-z-ark-conntrack.conf"
 		uci -q set equipe_perf.settings.conntrack_recycle='1'
 	else
-		rm -f "${sysctl_dir}/99-ark-conntrack.conf" 2>/dev/null || true
+		printf 'net.netfilter.nf_conntrack_max=%s\nnet.netfilter.nf_conntrack_tcp_timeout_established=%s\n' "$ct_max" "$tcp_timeout" > "${sysctl_dir}/99-z-ark-conntrack.conf"
 		uci -q set equipe_perf.settings.conntrack_recycle='0'
 	fi
 
@@ -1863,6 +1920,10 @@ system_perf_save() {
 	sysctl_dir="/etc/sysctl.d"
 	[ -n "${ARK_ROOT}" ] && sysctl_dir="${ARK_ROOT}/etc/sysctl.d"
 	mkdir -p "$sysctl_dir"
+	local _sv_ct_max="" _ct_max_line=""
+	_sv_ct_max="$(uci -q get equipe_perf.settings.conntrack_max 2>/dev/null || true)"
+	case "$_sv_ct_max" in ''|*[!0-9]*) _sv_ct_max="" ;; *) _ct_max_line="net.netfilter.nf_conntrack_max=${_sv_ct_max}" ;; esac
+	rm -f "${sysctl_dir}/99-ark-conntrack-max.conf" 2>/dev/null || true
 	if [ "$conntrack_recycle" = 1 ]; then
 		# RFC 5382 REQ-5 & OpenWrt 10-default.conf: 7440s (2h04m) reduz o padrao de 5 dias (432000s) em 98.2%
 		# mantendo janela superior ao keepalive de 2h (7200s) do iOS/Android Push (APNs/FCM) e SSH.
@@ -1877,13 +1938,19 @@ system_perf_save() {
 		sysctl -w net.netfilter.nf_conntrack_tcp_timeout_close_wait=30 2>/dev/null || true
 		sysctl -w net.netfilter.nf_conntrack_tcp_timeout_fin_wait=30 2>/dev/null || true
 		sysctl -w net.netfilter.nf_conntrack_tcp_timeout_time_wait=30 2>/dev/null || true
-		printf 'net.netfilter.nf_conntrack_acct=1\nnet.netfilter.nf_conntrack_tcp_timeout_established=7440\nnet.netfilter.nf_conntrack_tcp_timeout_close_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_fin_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_time_wait=30\nnet.netfilter.nf_conntrack_udp_timeout=%s\nnet.netfilter.nf_conntrack_udp_timeout_stream=%s\n' "$_ct_udp_t" "$_ct_udp_s" > "${sysctl_dir}/99-ark-conntrack.conf"
+		{
+			[ -n "$_ct_max_line" ] && printf '%s\n' "$_ct_max_line"
+			printf 'net.netfilter.nf_conntrack_acct=1\nnet.netfilter.nf_conntrack_tcp_timeout_established=7440\nnet.netfilter.nf_conntrack_tcp_timeout_close_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_fin_wait=30\nnet.netfilter.nf_conntrack_tcp_timeout_time_wait=30\nnet.netfilter.nf_conntrack_udp_timeout=%s\nnet.netfilter.nf_conntrack_udp_timeout_stream=%s\nnet.netfilter.nf_flowtable_udp_timeout=60\nnet.netfilter.nf_flowtable_tcp_timeout=300\n' "$_ct_udp_t" "$_ct_udp_s"
+		} > "${sysctl_dir}/99-z-ark-conntrack.conf"
 		if [ -f "${sysctl_dir}/99-ark-hardware-tune.conf" ]; then
 			sed 's/^net\.netfilter\.nf_conntrack_tcp_timeout_established=.*/net.netfilter.nf_conntrack_tcp_timeout_established=7440/' "${sysctl_dir}/99-ark-hardware-tune.conf" > "${sysctl_dir}/99-ark-hardware-tune.conf.tmp" 2>/dev/null && mv -f "${sysctl_dir}/99-ark-hardware-tune.conf.tmp" "${sysctl_dir}/99-ark-hardware-tune.conf"
 		fi
 	else
 		sysctl -w net.netfilter.nf_conntrack_tcp_timeout_established=432000 2>/dev/null || true
-		rm -f "${sysctl_dir}/99-ark-conntrack.conf" 2>/dev/null || true
+		{
+			[ -n "$_ct_max_line" ] && printf '%s\n' "$_ct_max_line"
+			printf 'net.netfilter.nf_conntrack_tcp_timeout_established=432000\n'
+		} > "${sysctl_dir}/99-z-ark-conntrack.conf"
 		if [ -f "${sysctl_dir}/99-ark-hardware-tune.conf" ]; then
 			sed 's/^net\.netfilter\.nf_conntrack_tcp_timeout_established=.*/net.netfilter.nf_conntrack_tcp_timeout_established=432000/' "${sysctl_dir}/99-ark-hardware-tune.conf" > "${sysctl_dir}/99-ark-hardware-tune.conf.tmp" 2>/dev/null && mv -f "${sysctl_dir}/99-ark-hardware-tune.conf.tmp" "${sysctl_dir}/99-ark-hardware-tune.conf"
 		fi
@@ -1909,7 +1976,7 @@ system_perf_save() {
 		EOF
 		if [ -f "${sysctl_dir}/99-ark-hardware-tune.conf" ]; then
 			sed 's/^vm\.vfs_cache_pressure=.*/vm.vfs_cache_pressure=150/; s/^vm\.dirty_ratio=.*/vm.dirty_ratio=10/; s/^vm\.dirty_background_ratio=.*/vm.dirty_background_ratio=5/' "${sysctl_dir}/99-ark-hardware-tune.conf" > "${sysctl_dir}/99-ark-hardware-tune.conf.tmp" 2>/dev/null && mv -f "${sysctl_dir}/99-ark-hardware-tune.conf.tmp" "${sysctl_dir}/99-ark-hardware-tune.conf"
-		elif [ ! -f "${sysctl_dir}/99-ark-performance.conf" ]; then
+		elif [ ! -f "${sysctl_dir}/99-ark-performance.conf" ] && [ ! -f "${sysctl_dir}/99-z-ark-performance.conf" ]; then
 			echo "net.core.rmem_max=$target_rmem" >> "${sysctl_dir}/99-ark-memory.conf"
 		fi
 	else

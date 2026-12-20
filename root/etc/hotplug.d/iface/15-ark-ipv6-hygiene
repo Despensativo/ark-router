@@ -88,7 +88,41 @@ if command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1; then
 			if [ -f "${lib_dir}/validation.sh" ] && [ -f "${lib_dir}/modules/network_ipv6_mwan.sh" ]; then
 				. "${lib_dir}/validation.sh"
 				. "${lib_dir}/modules/network_ipv6_mwan.sh"
-				command -v ark_sync_lan_ipv6_dns >/dev/null 2>&1 && ark_sync_lan_ipv6_dns
+				if command -v ark_sync_lan_ipv6_dns >/dev/null 2>&1; then
+					if command -v ark_mutation_lock_is_held >/dev/null 2>&1 && ark_mutation_lock_is_held 2>/dev/null; then
+						ark_sync_lan_ipv6_dns
+					elif command -v ark_try_lock_dir >/dev/null 2>&1; then
+						_h_ld="${root_prefix}/tmp/ark_mutation.lock"
+						_h_try=0
+						_h_got=0
+						while [ "$_h_try" -lt 3 ]; do
+							if ark_try_lock_dir "$_h_ld"; then
+								_h_got=1
+								break
+							fi
+							_h_try=$((_h_try + 1))
+							sleep 1
+						done
+						if [ "$_h_got" = "1" ]; then
+							_h_pid=""
+							_ark_has_mut_lock=1
+							if command -v ark_current_pid >/dev/null 2>&1; then
+								ark_current_pid _h_pid
+							else
+								_h_pid="$$"
+							fi
+							export ARK_MUTATION_LOCK_HELD=1
+							export ARK_MUTATION_LOCK_PID="$_h_pid"
+							printf '%s\n' "$_h_pid" > "$_h_ld/pid" 2>/dev/null || true
+							date +%s > "$_h_ld/ts" 2>/dev/null || true
+							echo "hotplug_ipv6_dns" > "$_h_ld/cmd" 2>/dev/null || true
+							ark_sync_lan_ipv6_dns || true
+							command -v ark_release_mutation_lock >/dev/null 2>&1 && ark_release_mutation_lock
+						fi
+					else
+						ark_sync_lan_ipv6_dns
+					fi
+				fi
 			fi
 		) </dev/null >/dev/null 2>&1 &
 	fi

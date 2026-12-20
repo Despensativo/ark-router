@@ -45,7 +45,42 @@ _ark_dev_used_by_enabled_pppoe() {
 
 [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/common.sh"
 
-command -v ark_ensure_wan_mtu_fix >/dev/null 2>&1 && ark_ensure_wan_mtu_fix
+_bj_with_mut_lock() {
+	local _tag="$1"; shift
+	local _rp="${ARK_ROOT:-}"
+	local _ld="${_rp}/tmp/ark_mutation.lock"
+	if command -v ark_mutation_lock_is_held >/dev/null 2>&1 && ark_mutation_lock_is_held 2>/dev/null; then
+		"$@"
+		return $?
+	fi
+	if command -v ark_try_lock_dir >/dev/null 2>&1; then
+		mkdir -p "${_rp}/tmp" 2>/dev/null || true
+		local _tries=0
+		while ! ark_try_lock_dir "$_ld"; do
+			_tries=$((_tries + 1))
+			[ "$_tries" -ge 3 ] && return 0
+			sleep 1
+		done
+		local _rc=0 _my_pid=""
+		_ark_has_mut_lock=1
+		if command -v ark_current_pid >/dev/null 2>&1; then
+			ark_current_pid _my_pid
+		else
+			_my_pid="$$"
+		fi
+		export ARK_MUTATION_LOCK_HELD=1
+		export ARK_MUTATION_LOCK_PID="$_my_pid"
+		printf '%s\n' "$_my_pid" > "$_ld/pid" 2>/dev/null || true
+		date +%s > "$_ld/ts" 2>/dev/null || true
+		printf '%s\n' "$_tag" > "$_ld/cmd" 2>/dev/null || true
+		"$@" || _rc=$?
+		command -v ark_release_mutation_lock >/dev/null 2>&1 && ark_release_mutation_lock
+		return "$_rc"
+	fi
+	"$@"
+}
+
+command -v ark_ensure_wan_mtu_fix >/dev/null 2>&1 && _bj_with_mut_lock "hotplug_mtu_fix" ark_ensure_wan_mtu_fix
 
 wan_dev="$(_bj_uci get "network.$INTERFACE.device" || _bj_uci get "network.$INTERFACE.ifname")"
 man_mtu="$(_bj_uci get "equipe_dashboard.wan_profiles.${INTERFACE}_manual_mtu" 2>/dev/null || _bj_uci get "network.$INTERFACE.mtu" 2>/dev/null || true)"
@@ -60,7 +95,8 @@ _ark_pppoe_ensure_parent_floor() {
 	[ "$need_phys" -lt 1500 ] && need_phys=1500
 	[ -n "$wan_dev" ] || return 0
 	if command -v ark_ensure_phys_device_mtu >/dev/null 2>&1; then
-		ark_ensure_phys_device_mtu "$wan_dev" "$need_phys" >/dev/null 2>&1 || ark_ensure_phys_device_mtu "$wan_dev" 1500 >/dev/null 2>&1 || true
+		_bj_with_mut_lock "hotplug_phys_mtu" ark_ensure_phys_device_mtu "$wan_dev" "$need_phys" >/dev/null 2>&1 || \
+			_bj_with_mut_lock "hotplug_phys_mtu" ark_ensure_phys_device_mtu "$wan_dev" 1500 >/dev/null 2>&1 || true
 	fi
 }
 
@@ -83,7 +119,7 @@ if [ "$mtu_mode" = "manual" ] && [ -n "$man_mtu" ] && [ "$man_mtu" -ge 1280 ] 2>
 		fi
 	fi
 	printf '%s\n' "$man_mtu" > "${ARK_ROOT:-}/tmp/ark-mtu-probed-$INTERFACE" 2>/dev/null || true
-	command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
+	command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && _bj_with_mut_lock "hotplug_ra_mtu" ark_sync_lan_ipv6_ra_mtu
 	if [ -z "${ARK_ROOT:-}" ]; then
 		command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ( sleep 2; ark_ipv6_prefix_hygiene ) >/dev/null 2>&1 &
 	fi
@@ -113,7 +149,7 @@ case "$DEVICE" in
 	ds-*|map-*|464-*|6rd-*|6in4-*)
 		# Tuneis L3 ja possuem MTU encapsulado calculado pelo netifd/kernel;
 		# nao sobrescrever /tmp/ark-mtu-probed-$INTERFACE com sonda Ethernet 1500.
-		command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
+		command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && _bj_with_mut_lock "hotplug_ra_mtu" ark_sync_lan_ipv6_ra_mtu
 		command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ark_ipv6_prefix_hygiene
 		exit 0
 		;;
@@ -136,7 +172,7 @@ case "$DEVICE" in
 						fi
 					fi
 				fi
-				command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
+				command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && _bj_with_mut_lock "hotplug_ra_mtu" ark_sync_lan_ipv6_ra_mtu
 				command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ark_ipv6_prefix_hygiene
 			}
 			if [ "${ARK_PPPOE_PROBE_SYNC:-0}" = "1" ]; then
@@ -170,7 +206,7 @@ if [ -n "$req_mtu" ] && [ "$req_mtu" -lt 1500 ] 2>/dev/null; then
 		fi
 	fi
 	printf '%s\n' "$req_mtu" > "${root_prefix}/tmp/ark-mtu-probed-$INTERFACE" 2>/dev/null || true
-	command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
+	command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && _bj_with_mut_lock "hotplug_ra_mtu" ark_sync_lan_ipv6_ra_mtu
 	if [ -z "$root_prefix" ]; then
 		command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ( sleep 2; ark_ipv6_prefix_hygiene ) >/dev/null 2>&1 &
 	fi
@@ -180,7 +216,7 @@ fi
 if [ "$req_mtu" != "1500" ]; then
 	cur_ppp_mtu="$(cat "${root_prefix}/sys/class/net/$DEVICE/mtu" 2>/dev/null || echo 1492)"
 	printf '%s\n' "$cur_ppp_mtu" > "${root_prefix}/tmp/ark-mtu-probed-$INTERFACE" 2>/dev/null || true
-	command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
+	command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && _bj_with_mut_lock "hotplug_ra_mtu" ark_sync_lan_ipv6_ra_mtu
 	if [ -z "$root_prefix" ]; then
 		command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ( sleep 2; ark_ipv6_prefix_hygiene ) >/dev/null 2>&1 &
 	fi
@@ -189,7 +225,7 @@ fi
 
 # Garante que a porta fisica pai e a sub-interface VLAN 802.1Q estejam em 1508 para RFC 4638
 if [ -n "$wan_dev" ] && command -v ark_ensure_phys_device_mtu >/dev/null 2>&1; then
-	if ! ark_ensure_phys_device_mtu "$wan_dev" 1508; then
+	if ! _bj_with_mut_lock "hotplug_babyjumbo_mtu" ark_ensure_phys_device_mtu "$wan_dev" 1508; then
 		_bj_acquired_lock=0
 		if ! ark_mutation_lock_is_held 2>/dev/null && command -v ark_acquire_mutation_lock >/dev/null 2>&1; then
 			ark_acquire_mutation_lock "hotplug_babyjumbo" || exit 1
@@ -208,7 +244,7 @@ if [ -n "$wan_dev" ] && command -v ark_ensure_phys_device_mtu >/dev/null 2>&1; t
 			ip link set "$DEVICE" mtu 1492 2>/dev/null || true
 		fi
 		printf '1492\n' > "${root_prefix}/tmp/ark-mtu-probed-$INTERFACE" 2>/dev/null || true
-		command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
+		command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && _bj_with_mut_lock "hotplug_ra_mtu" ark_sync_lan_ipv6_ra_mtu
 		if [ -z "$root_prefix" ]; then
 			command -v ark_ipv6_prefix_hygiene >/dev/null 2>&1 && ( sleep 2; ark_ipv6_prefix_hygiene ) >/dev/null 2>&1 &
 		fi
@@ -358,10 +394,16 @@ _ark_pppoe_probe_worker() {
 			[ "$best_mtu" -lt 1500 ] 2>/dev/null && _ark_pppoe_clear_babyjumbo_uci
 			uci ${root_prefix:+-c "$root_prefix/etc/config"} commit network 2>/dev/null || true
 		elif command -v ark_try_lock_dir >/dev/null 2>&1 && ark_try_lock_dir "${root_prefix}/tmp/ark_mutation.lock"; then
+			local _pmtud_pid=""
 			_ark_has_mut_lock=1
+			if command -v ark_current_pid >/dev/null 2>&1; then
+				ark_current_pid _pmtud_pid
+			else
+				_pmtud_pid="$$"
+			fi
 			export ARK_MUTATION_LOCK_HELD=1
-			export ARK_MUTATION_LOCK_PID="$$"
-			echo "$$" > "${root_prefix}/tmp/ark_mutation.lock/pid" 2>/dev/null || true
+			export ARK_MUTATION_LOCK_PID="$_pmtud_pid"
+			printf '%s\n' "$_pmtud_pid" > "${root_prefix}/tmp/ark_mutation.lock/pid" 2>/dev/null || true
 			date +%s > "${root_prefix}/tmp/ark_mutation.lock/ts" 2>/dev/null || true
 			echo "hotplug_pmtud" > "${root_prefix}/tmp/ark_mutation.lock/cmd" 2>/dev/null || true
 			$uci_cmd set "network.$INTERFACE.mtu=$best_mtu"
@@ -377,7 +419,7 @@ _ark_pppoe_probe_worker() {
 		logger -t ark-babyjumbo "Auto-MTU ($INTERFACE): Operadora limitou sessao PPPoE em ${best_mtu}B (LCP=${lcp_mtu}B). MTU e TCP MSS ajustados para ${best_mtu}B sem buraco negro."
 	fi
 
-	command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
+	command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && _bj_with_mut_lock "hotplug_ra_mtu" ark_sync_lan_ipv6_ra_mtu
 
 	# Autolimpeza completa de prefixos IPv6 /64 antigos presos na br-lan, vizinhos e rotas
 	if [ -z "$root_prefix" ]; then

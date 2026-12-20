@@ -258,7 +258,8 @@ class TestOnda1CoreLocksConcurrencyFlash(unittest.TestCase):
         self.assertFalse((rc_dir / "S90adblock").exists(), "S90adblock deveria ter sido removido")
         self.assertTrue((rc_dir / "S90adblock-fast").exists(), "S90adblock-fast NÃO pode ser apagado pelo glob de adblock!")
 
-        # 2. F0-P0-06: network_capacity_save persists conntrack_max in UCI so hygiene preserves 99-ark-conntrack-max.conf
+        # 2. F0-P0-06 + V-P1-14: network_capacity_save persists conntrack_max in UCI + 99-z-ark-conntrack.conf;
+        #    hygiene preserves both 99-z-ark-conntrack.conf and any legacy 99-ark-conntrack-max.conf while conntrack_max is set
         r_save = self.sb.run_sh(
             '. "$ARK_LIB_DIR/common.sh"\n'
             '. "$ARK_LIB_DIR/modules/system.sh"\n'
@@ -266,14 +267,18 @@ class TestOnda1CoreLocksConcurrencyFlash(unittest.TestCase):
         )
         self.assertEqual(r_save.returncode, 0, r_save.stderr)
         self.assertEqual(self.sb.uci_get("equipe_perf.settings.conntrack_max"), "262144")
+        ct_z_file = self.root / "etc/sysctl.d/99-z-ark-conntrack.conf"
+        self.assertTrue(ct_z_file.is_file())
+        self.assertIn("net.netfilter.nf_conntrack_max=262144", ct_z_file.read_text(encoding="utf-8"))
         ct_max_file = self.root / "etc/sysctl.d/99-ark-conntrack-max.conf"
-        self.assertTrue(ct_max_file.is_file())
+        ct_max_file.write_text("net.netfilter.nf_conntrack_max=262144\n", encoding="utf-8")
 
         r_hyg2 = self.sb.run_sh('. "$ARK_LIB_DIR/common.sh"\nark_post_upgrade_hygiene fix\n')
         self.assertEqual(r_hyg2.returncode, 0, r_hyg2.stderr)
+        self.assertTrue(ct_z_file.is_file(), "V-P1-14: 99-z-ark-conntrack.conf deve ser preservado")
         self.assertTrue(ct_max_file.is_file(), "F0-P0-06: 99-ark-conntrack-max.conf foi apagado mesmo com conntrack_max salvo em UCI!")
 
-        # 3. Without conntrack_max UCI key (orphan file), hygiene still cleans it up
+        # 3. Without conntrack_max UCI key (orphan legacy file), hygiene still cleans it up
         self.sb.run_sh('uci -q delete equipe_perf.settings.conntrack_max && uci commit equipe_perf')
         r_hyg3 = self.sb.run_sh('. "$ARK_LIB_DIR/common.sh"\nark_post_upgrade_hygiene fix\n')
         self.assertEqual(r_hyg3.returncode, 0, r_hyg3.stderr)

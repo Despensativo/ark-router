@@ -400,9 +400,9 @@ _ark_hw_has_singleq_egress_sqm() {
 	return 1
 }
 
-# Computes ARK_LAT_MODE, ARK_GRO_CAP, ARK_GRO_TO, ARK_NAPI_DEF, ARK_BUDGET_USECS
+# Computes ARK_LAT_MODE, ARK_GRO_CAP, ARK_GSO_CAP, ARK_GRO_TO, ARK_NAPI_DEF, ARK_BUDGET_USECS
 ark_hw_latency_profile() {
-	local sqm_on=0 hw_offload_on=0 max_dl=0 s_sec s_en s_dl
+	local sqm_on=0 hw_offload_on=0 max_dl=0 max_ul=0 s_sec s_en s_dl s_ul
 
 	if _ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
 		sqm_on=1
@@ -412,6 +412,9 @@ ark_hw_latency_profile() {
 			s_dl="$(_ark_hw_uci get "sqm.${s_sec}.download" || echo '0')"
 			case "$s_dl" in ''|*[!0-9]*) s_dl=0 ;; esac
 			[ "$s_dl" -gt "$max_dl" ] 2>/dev/null && max_dl="$s_dl"
+			s_ul="$(_ark_hw_uci get "sqm.${s_sec}.upload" || echo '0')"
+			case "$s_ul" in ''|*[!0-9]*) s_ul=0 ;; esac
+			[ "$s_ul" -gt "$max_ul" ] 2>/dev/null && max_ul="$s_ul"
 		done
 	fi
 	if [ "$(_ark_hw_uci get firewall.@defaults[0].flow_offloading_hw || echo '0')" = "1" ]; then
@@ -427,18 +430,31 @@ ark_hw_latency_profile() {
 		else
 			ARK_GRO_CAP=8192
 		fi
+		if [ "$max_ul" -gt 0 ] 2>/dev/null; then
+			if [ "$max_ul" -ge 1200000 ] 2>/dev/null; then
+				ARK_GSO_CAP=32768
+			elif [ "$max_ul" -ge 300000 ] 2>/dev/null; then
+				ARK_GSO_CAP=16384
+			else
+				ARK_GSO_CAP=8192
+			fi
+		else
+			ARK_GSO_CAP="$ARK_GRO_CAP"
+		fi
 		ARK_GRO_TO=20000
 		ARK_NAPI_DEF=2
 		ARK_BUDGET_USECS=4000
 	elif [ "$hw_offload_on" -eq 1 ]; then
 		ARK_LAT_MODE="hw_offload"
 		ARK_GRO_CAP=65536
+		ARK_GSO_CAP=65536
 		ARK_GRO_TO=20000
 		ARK_NAPI_DEF=2
 		ARK_BUDGET_USECS=8000
 	else
 		ARK_LAT_MODE="cpu_only"
 		ARK_GRO_CAP=65536
+		ARK_GSO_CAP=65536
 		ARK_GRO_TO=50000
 		ARK_NAPI_DEF=4
 		ARK_BUDGET_USECS=8000
@@ -538,9 +554,9 @@ ark_hw_apply_iface_latency() {
 	[ -n "${ARK_GRO_CAP:-}" ] || ark_hw_latency_profile
 
 	eff_gro="$ARK_GRO_CAP"
-	eff_gso="$ARK_GRO_CAP"
+	eff_gso="${ARK_GSO_CAP:-$ARK_GRO_CAP}"
 	if [ "${ARK_LAT_MODE:-}" = "sqm" ] && ! ark_hw_has_ingress_sqm; then
-		# Keep TX GSO capped at 8KB for smooth egress shaping, while allowing 64KB RX GRO when ingress SQM is off
+		# Keep TX GSO capped by upload profile for smooth egress shaping, while allowing 64KB RX GRO when ingress SQM is off
 		eff_gro=65536
 	fi
 
@@ -638,8 +654,13 @@ ark_hw_compute_rps_target() {
 	case "$iface" in
 		pppoe*)
 			if [ "$cpu_cores" -eq 2 ]; then
-				# Offload PPPoE/IPoE L3/SQM to CPU0 while Eth+Wi-Fi IRQs stay on CPU1
-				printf '1\n'
+				if [ -d "${root_prefix}/sys/class/net/ifb4${orig_iface}/queues/tx-1" ]; then
+					# V-P1-6: Multi-queue IFB (cake_mq) on 2-core: spread across CPU0+CPU1 (0x3) so XPS tx-1 is not starved
+					printf '3\n'
+				else
+					# Offload PPPoE/IPoE L3/SQM to CPU0 while Eth+Wi-Fi IRQs stay on CPU1
+					printf '1\n'
+				fi
 			elif [ "$cpu_cores" -eq 3 ]; then
 				printf '3\n'
 			elif [ "$cpu_cores" -eq 4 ]; then
@@ -1464,7 +1485,19 @@ ark_hw_wed_set_disabled() {
 				sed 's/ wed_enable=[YN01]//g' "${mod_d}/$mod" > "${mod_d}/${mod}.tmp" 2>/dev/null && mv -f "${mod_d}/${mod}.tmp" "${mod_d}/$mod" || true
 			fi
 		elif [ -e "${root_p}/sys/module/${mod}/parameters/wed_enable" ] || [ -f "${mod_d}/$mod" ]; then
-			echo "$mod wed_enable=N" > "${mod_d}/$mod"
+			if [ -s "${mod_d}/$mod" ]; then
+				awk -v m="$mod" '
+					$1 == m {
+						out = m " wed_enable=N"
+						for (i = 2; i <= NF; i++) if ($i !~ /^wed_enable=/) out = out " " $i
+						print out; done = 1; next
+					}
+					{ print }
+					END { if (!done) print m " wed_enable=N" }
+				' "${mod_d}/$mod" > "${mod_d}/${mod}.tmp" 2>/dev/null && mv -f "${mod_d}/${mod}.tmp" "${mod_d}/$mod" || echo "$mod wed_enable=N" > "${mod_d}/$mod"
+			else
+				echo "$mod wed_enable=N" > "${mod_d}/$mod"
+			fi
 		fi
 	done
 	rm -f "${root_p}/tmp/ark-features.cache" "${root_p}/tmp/ark-router-features.json" "${root_p}/tmp/ark-hw-cache.json" "${root_p}/tmp/ark-hw-cache.ts"
@@ -2037,7 +2070,7 @@ _ark_sync_egress_wash() {
 	local wash_file="${root_prefix}/tmp/ark-egress-wash.nft"
 	local wash_new="${wash_file}.new"
 	local tc_state="${root_prefix}/tmp/ark-egress-wash-tc.devs"
-	local lan_devs="" d _wash_wan_excl
+	local lan_devs="" d _wash_wan_excl _live_wash="" _wash_all=1
 
 	if [ "$mode" != "enable" ]; then
 		rm -f "$wash_file" "$wash_new" 2>/dev/null || true
@@ -2066,9 +2099,21 @@ _ark_sync_egress_wash() {
 	mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
 	_ark_write_egress_wash_nft "$wash_new" "$lan_devs" || return 0
 	if [ "$allow_nft" -eq 1 ]; then
-		if [ -f "$wash_file" ] && cmp -s "$wash_new" "$wash_file" 2>/dev/null && nft list table netdev ark_egress_wash >/dev/null 2>&1; then
-			rm -f "$wash_new" 2>/dev/null || true
-			return 0
+		if [ -f "$wash_file" ] && cmp -s "$wash_new" "$wash_file" 2>/dev/null; then
+			_live_wash="$(nft list table netdev ark_egress_wash 2>/dev/null || true)"
+			if [ -n "$_live_wash" ]; then
+				_wash_all=1
+				for d in $lan_devs; do
+					case "$_live_wash" in
+						*"\"$d\""*|*" $d "*|*" $d,"*|*" $d;"*|*" $d}"*|*"{$d "*|*"{$d,"*|*"{$d}"*) ;;
+						*) _wash_all=0; break ;;
+					esac
+				done
+				if [ "$_wash_all" -eq 1 ]; then
+					rm -f "$wash_new" 2>/dev/null || true
+					return 0
+				fi
+			fi
 		fi
 		if nft -c -f "$wash_new" >/dev/null 2>&1; then
 			_ark_clear_egress_wash_tc
@@ -2666,7 +2711,7 @@ ark_sync_hybrid_flow_offload() {
 	local nft_file="${root_prefix}/tmp/ark-hybrid-offload.nft"
 	local lib_dir="${ARK_LIB_DIR:-/usr/lib/ark}"
 	local fw4_ok=1 hybrid_en hybrid_allow=0 hybrid_dl=0 hybrid_ul=0 max_sqm_dl=0 max_sqm_ul=0 sqm_sec sqm_en sqm_dl sqm_ul has_en_sqm=0 cutoff_kbps mwan_cnt=0 msec fullcone_on=0 fc_mode dev_limits=0
-	local wan_devs d dev_list="" base_dev_list="" ifd br_d br_name brif_p br_parent="" extra_br="" wifi_direct=0 wifi_br_devs="" wifi_mode="" wifi_sqm=0 is_wifi_port=0 allow_nft=0 nft_new=""
+	local wan_devs d dev_list="" base_dev_list="" ft_dev_list="" ifd br_d br_name brif_p br_parent="" extra_br="" wifi_direct=0 wifi_br_devs="" wifi_mode="" wifi_sqm=0 is_wifi_port=0 allow_nft=0 nft_new="" _live_ft="" _ft_all=1
 
 	if [ -f "${lib_dir}/common.sh" ] && { ! command -v is_fw4 >/dev/null 2>&1 || ! command -v ark_has_active_device_limits >/dev/null 2>&1; }; then
 		. "${lib_dir}/common.sh" 2>/dev/null || true
@@ -2931,19 +2976,33 @@ ark_sync_hybrid_flow_offload() {
 					rm -f "$sfo_marker" 2>/dev/null || true
 					command -v ark_kernel_sfo_sysfs_set >/dev/null 2>&1 && ark_kernel_sfo_sysfs_set 0
 				fi
-				_ark_write_hybrid_ft_nft "$nft_new" "$dev_list" "$hybrid_dl" "$hybrid_ul" "$wifi_sqm" "$ct_bytes_thr" "$ft_proto"
+				ft_dev_list="$dev_list"
+				_ark_write_hybrid_ft_nft "$nft_new" "$ft_dev_list" "$hybrid_dl" "$hybrid_ul" "$wifi_sqm" "$ct_bytes_thr" "$ft_proto"
 				if [ "$allow_nft" -eq 1 ]; then
 					if ! nft -c -f "$nft_new" >/dev/null 2>&1; then
-						if [ -n "$base_dev_list" ] && [ "$base_dev_list" != "$dev_list" ]; then
-							_ark_write_hybrid_ft_nft "$nft_new" "$base_dev_list" "$hybrid_dl" "$hybrid_ul" "$wifi_sqm" "$ct_bytes_thr" "$ft_proto"
+						if [ -n "$base_dev_list" ] && [ "$base_dev_list" != "$ft_dev_list" ]; then
+							ft_dev_list="$base_dev_list"
+							_ark_write_hybrid_ft_nft "$nft_new" "$ft_dev_list" "$hybrid_dl" "$hybrid_ul" "$wifi_sqm" "$ct_bytes_thr" "$ft_proto"
 						fi
 					fi
-					if [ -f "$nft_file" ] && cmp -s "$nft_new" "$nft_file" 2>/dev/null && nft list table inet ark_hybrid_ft >/dev/null 2>&1; then
-						rm -f "$nft_new" 2>/dev/null || true
-						[ "$sfo_post_ifb" -eq 1 ] && printf '1\n' > "$sfo_marker" 2>/dev/null || rm -f "$sfo_marker" 2>/dev/null || true
-						_ark_sync_egress_wash enable "$dev_list" "$wan_devs" "$allow_nft"
-						ark_sync_hybrid_wifi_cake_rate
-						return 0
+					if [ -f "$nft_file" ] && cmp -s "$nft_new" "$nft_file" 2>/dev/null; then
+						_live_ft="$(nft list flowtable inet ark_hybrid_ft ark_ft 2>/dev/null || true)"
+						if [ -n "$_live_ft" ]; then
+							_ft_all=1
+							for d in $ft_dev_list; do
+								case "$_live_ft" in
+									*"\"$d\""*|*" $d "*|*" $d,"*|*" $d;"*|*" $d}"*|*"{$d "*|*"{$d,"*|*"{$d}"*) ;;
+									*) _ft_all=0; break ;;
+								esac
+							done
+							if [ "$_ft_all" -eq 1 ]; then
+								rm -f "$nft_new" 2>/dev/null || true
+								[ "$sfo_post_ifb" -eq 1 ] && printf '1\n' > "$sfo_marker" 2>/dev/null || rm -f "$sfo_marker" 2>/dev/null || true
+								_ark_sync_egress_wash enable "$dev_list" "$wan_devs" "$allow_nft"
+								ark_sync_hybrid_wifi_cake_rate
+								return 0
+							fi
+						fi
 					fi
 					if nft -c -f "$nft_new" >/dev/null 2>&1; then
 						mv -f "$nft_new" "$nft_file" 2>/dev/null || true
@@ -3132,7 +3191,7 @@ ark_hw_apply_wifi_aql() {
 
 	mem_kb="$(awk '/^MemTotal:/ {print $2; exit}' "${root_prefix}/proc/meminfo" 2>/dev/null || true)"
 	case "$mem_kb" in ''|*[!0-9]*) mem_kb=524288 ;; esac
-	[ "$mem_kb" -gt 0 ] && [ "$mem_kb" -lt 200000 ] && low_ram=1
+	[ "$mem_kb" -gt 0 ] && [ "$mem_kb" -lt 300000 ] && low_ram=1
 
 	for phy_d in "${root_prefix}/sys/kernel/debug/ieee80211"/phy*; do
 		[ -d "$phy_d" ] || continue

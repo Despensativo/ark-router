@@ -1081,13 +1081,19 @@ handle_network() {
 			/etc/init.d/firewall reload >/dev/null 2>&1 || true
 			if [ -z "${ARK_ROOT:-}" ]; then
 				command -v ark_sync_lan_selective_offload >/dev/null 2>&1 && ark_sync_lan_selective_offload || true
-				if uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
-					[ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart </dev/null >/dev/null 2>&1 &
-				else
-					[ -x /etc/init.d/sqm ] && /etc/init.d/sqm stop >/dev/null 2>&1 || true
-					ark_sqm_purge_dev_runtime "$old_phys"
-				fi
-				/usr/sbin/equipe-dashboard-control system-hardware-auto-tune </dev/null >/dev/null 2>&1 &
+				(
+					if uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'"; then
+						if command -v ark_sqm_restart_with_accel >/dev/null 2>&1; then
+							ark_sqm_restart_with_accel >/dev/null 2>&1 || true
+						elif [ -x /etc/init.d/sqm ]; then
+							/etc/init.d/sqm restart >/dev/null 2>&1 || true
+						fi
+					else
+						[ -x /etc/init.d/sqm ] && /etc/init.d/sqm stop >/dev/null 2>&1 || true
+						ark_sqm_purge_dev_runtime "$old_phys"
+					fi
+					/usr/sbin/equipe-dashboard-control system-hardware-auto-tune >/dev/null 2>&1 || true
+				) </dev/null >/dev/null 2>&1 &
 			fi
 			echo ok
 			exit 0
@@ -1157,7 +1163,15 @@ handle_network() {
 				command -v ark_sync_lan_selective_offload >/dev/null 2>&1 && ark_sync_lan_selective_offload || true
 			fi
 			/etc/init.d/firewall reload >/dev/null 2>&1 || true
-			[ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart </dev/null >/dev/null 2>&1 &
+			if [ -z "${ARK_ROOT:-}" ]; then
+				(
+					if command -v ark_sqm_restart_with_accel >/dev/null 2>&1; then
+						ark_sqm_restart_with_accel >/dev/null 2>&1 || true
+					elif [ -x /etc/init.d/sqm ]; then
+						/etc/init.d/sqm restart >/dev/null 2>&1 || true
+					fi
+				) </dev/null >/dev/null 2>&1 &
+			fi
 			mwan3_sync_lifecycle </dev/null >/dev/null 2>&1 &
 			starlink_setup_policy_routing >/dev/null 2>&1 || true
 			echo ok
@@ -1570,28 +1584,23 @@ handle_network() {
 		elif [ -n "$(uci -q get equipe_perf.tunnel_offload_snapshot 2>/dev/null || true)" ]; then
 			saved_fo="$(uci -q get equipe_perf.tunnel_offload_snapshot.saved_flow_offloading 2>/dev/null || echo 0)"
 			saved_fo_hw="$(uci -q get equipe_perf.tunnel_offload_snapshot.saved_flow_offloading_hw 2>/dev/null || echo 0)"
-			_tun_restore_ok=1
+			_tun_restore_ok=0
 			_tun_user_off=0
 			_tun_sqm_on=0
-			[ "$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)" = "1" ] && { _tun_restore_ok=0; _tun_user_off=1; }
-			uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && { _tun_restore_ok=0; _tun_sqm_on=1; }
-			{ command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; } && _tun_restore_ok=0
-			{ command -v ark_has_qsdk_ecm >/dev/null 2>&1 && ark_has_qsdk_ecm; } && _tun_restore_ok=0
-			case "$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" in 1|2) _tun_restore_ok=0 ;; esac
-			[ "$(uci -q get einat.global.enabled 2>/dev/null || echo 0)" = "1" ] && _tun_restore_ok=0
-			[ "$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)" = "ipv6_only" ] && _tun_restore_ok=0
-			{ command -v ark_jool_instance_running >/dev/null 2>&1 && ark_jool_instance_running 2>/dev/null; } && _tun_restore_ok=0
-			{ command -v ark_has_active_device_limits >/dev/null 2>&1 && ark_has_active_device_limits; } && _tun_restore_ok=0
-			if [ "$_tun_restore_ok" = "1" ] && [ -f "${ARK_ROOT}/etc/config/mwan3" ]; then
-				_tun_mw_active=0
-				if [ -n "${ARK_ROOT:-}" ] || { [ -x /etc/init.d/mwan3 ] && /etc/init.d/mwan3 enabled >/dev/null 2>&1; }; then
-					_tun_mw_cnt=0
-					for _tun_mw_s in $(_ark_mwan3_active_wans 2>/dev/null); do
-						_tun_mw_cnt=$((_tun_mw_cnt + 1))
-					done
-					[ "$_tun_mw_cnt" -ge 2 ] && _tun_mw_active=1
-				fi
-				[ "$_tun_mw_active" = "1" ] && _tun_restore_ok=0
+			[ "$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)" = "1" ] && _tun_user_off=1
+			uci -q show sqm 2>/dev/null | grep -q "\.enabled='1'" && _tun_sqm_on=1
+			if command -v ark_can_restore_fw4_offload >/dev/null 2>&1; then
+				ark_can_restore_fw4_offload && _tun_restore_ok=1
+			else
+				_tun_restore_ok=1
+				[ "$_tun_user_off" = "1" ] && _tun_restore_ok=0
+				[ "$_tun_sqm_on" = "1" ] && _tun_restore_ok=0
+				{ command -v ark_qsdk_ecm_owns_offload >/dev/null 2>&1 && ark_qsdk_ecm_owns_offload; } && _tun_restore_ok=0
+				case "$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" in 1|2) _tun_restore_ok=0 ;; esac
+				{ command -v ark_einat_configured >/dev/null 2>&1 && ark_einat_configured; } && _tun_restore_ok=0
+				case "$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)" in ipv6_only|ipv6_clat) _tun_restore_ok=0 ;; esac
+				{ command -v ark_jool_instance_running >/dev/null 2>&1 && ark_jool_instance_running 2>/dev/null; } && _tun_restore_ok=0
+				{ command -v ark_has_active_device_limits >/dev/null 2>&1 && ark_has_active_device_limits; } && _tun_restore_ok=0
 			fi
 			if [ "$_tun_restore_ok" = "1" ]; then
 				if [ "$saved_fo" = "1" ]; then
@@ -1643,16 +1652,32 @@ handle_network() {
 		fi
 		if [ "$sqm_plan_rate_changed" = "1" ]; then
 			command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload >/dev/null 2>&1 || true
-			if [ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/sqm ]; then
-				( /etc/init.d/sqm restart >/dev/null 2>&1 || true; command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq >/dev/null 2>&1 || true ) </dev/null >/dev/null 2>&1 &
-			else
-				command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq >/dev/null 2>&1 || true
-			fi
 		fi
-		[ -z "${ARK_ROOT:-}" ] && { [ "$old_phys" != "$new_phys" ] || [ "$prev_dev" != "$effective_dev" ] || [ "$wan1_was_disabled" = "1" ]; } && {
-			[ "$sqm_plan_rate_changed" = "0" ] && [ -x /etc/init.d/sqm ] && /etc/init.d/sqm restart </dev/null >/dev/null 2>&1 &
-			/usr/sbin/equipe-dashboard-control system-hardware-auto-tune </dev/null >/dev/null 2>&1 &
-		}
+		if [ -z "${ARK_ROOT:-}" ]; then
+			local _need_hw_tune=0 _need_sqm_rst=0
+			[ "$sqm_plan_rate_changed" = "1" ] && _need_sqm_rst=1
+			if [ "$old_phys" != "$new_phys" ] || [ "$prev_dev" != "$effective_dev" ] || [ "$wan1_was_disabled" = "1" ]; then
+				_need_hw_tune=1
+				_need_sqm_rst=1
+			fi
+			if [ "$_need_sqm_rst" = "1" ] || [ "$_need_hw_tune" = "1" ]; then
+				(
+					if [ "$_need_sqm_rst" = "1" ]; then
+						if command -v ark_sqm_restart_with_accel >/dev/null 2>&1; then
+							ark_sqm_restart_with_accel >/dev/null 2>&1 || true
+						elif [ -x /etc/init.d/sqm ]; then
+							/etc/init.d/sqm restart >/dev/null 2>&1 || true
+							command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq >/dev/null 2>&1 || true
+						fi
+					fi
+					if [ "$_need_hw_tune" = "1" ]; then
+						/usr/sbin/equipe-dashboard-control system-hardware-auto-tune >/dev/null 2>&1 || true
+					fi
+				) </dev/null >/dev/null 2>&1 &
+			fi
+		elif [ "$sqm_plan_rate_changed" = "1" ]; then
+			command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq >/dev/null 2>&1 || true
+		fi
 		mwan3_sync_lifecycle </dev/null >/dev/null 2>&1 &
 		starlink_setup_policy_routing >/dev/null 2>&1 || true
 		echo ok
@@ -2778,15 +2803,32 @@ handle_network() {
 			opt_ppe_reason="qsdk_ecm"
 		elif command -v ark_has_active_device_limits >/dev/null 2>&1 && ark_has_active_device_limits; then
 			opt_ppe_reason="device_limits"
-		elif [ "$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)" = "ipv6_only" ]; then
+		elif [ "$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)" = "ipv6_only" ] || [ "$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)" = "ipv6_clat" ] || { command -v ark_jool_instance_running >/dev/null 2>&1 && ark_jool_instance_running 2>/dev/null; }; then
 			opt_ppe_reason="nat64_jool"
-		elif ark_einat_active 2>/dev/null || [ "$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" = "1" ] || [ "$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" = "2" ]; then
+		elif ark_einat_configured 2>/dev/null || [ "$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" = "1" ] || [ "$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)" = "2" ]; then
 			opt_ppe_reason="fullcone_nat"
 		elif [ "$(uci -q get equipe_perf.settings.flow_offload_user_disabled 2>/dev/null || echo 0)" = "1" ]; then
 			opt_ppe_reason="user_disabled"
 		elif ! ark_has_ppe_offload; then
 			opt_ppe_reason="no_ppe_hardware"
 		fi
+		local opt_sfo_post_ifb=0 opt_hybrid_ft=0 _sf_sqm="" _sf_ifb=""
+		if [ -z "${ARK_ROOT:-}" ]; then
+			if command -v nft >/dev/null 2>&1 && nft list table inet ark_hybrid_ft >/dev/null 2>&1; then
+				opt_hybrid_ft=1
+			fi
+		else
+			[ -f "${ARK_ROOT}/tmp/ark-hybrid-offload.nft" ] && opt_hybrid_ft=1
+		fi
+		_sf_sqm="$(cat "${ARK_ROOT:-}/sys/module/nf_flow_table/parameters/sqm_compat" 2>/dev/null || true)"
+		_sf_ifb="$(cat "${ARK_ROOT:-}/sys/module/ifb/parameters/nf_ingress" 2>/dev/null || true)"
+		case "$_sf_sqm" in
+			1|Y|y)
+				case "$_sf_ifb" in
+					1|Y|y) [ "$opt_hybrid_ft" = "1" ] && opt_sfo_post_ifb=1 ;;
+				esac
+				;;
+		esac
 		sqm_download="$(uci -q get "sqm.$sqm_section.download" 2>/dev/null || echo 0)"
 		sqm_upload="$(uci -q get "sqm.$sqm_section.upload" 2>/dev/null || echo 0)"
 		printf '%s' "$sqm_download" | grep -Eq '^[0-9]+$' || sqm_download=0
@@ -2815,8 +2857,8 @@ handle_network() {
 		[ "$saved_mtu_mode" = "manual" ] || saved_mtu_mode='auto'
 		saved_manual_mtu="$(uci -q get "equipe_dashboard.wan_profiles.${iface}_manual_mtu" 2>/dev/null || uci -q get "network.$iface.mtu" 2>/dev/null || echo 0)"
 		printf '%s' "$saved_manual_mtu" | grep -Eq '^[0-9]+$' || saved_manual_mtu=0
-		printf '{"iface":"%s","label":"%s","proto":"%s","wan_dev":"%s","l3_device":"%s","shape_dev":"%s","ark_wan_media":"%s","tunnel_type":"%s","vlan_mode":"%s","recommended_framing":{"linklayer":"%s","overhead":%s,"mpu":%s,"extra_keyword":"%s"},"ppe_blocked_reason":"%s","link_speed_mbps":%s,"duplex":"%s","ip":"%s","gateway":"%s","starlink":%s,"detected_profile":"%s","saved_profile":"%s","tcp_turbo":%s,"flow_offloading":%s,"linklayer_profile":"%s","baby_jumbo":%s,"mtu_mode":"%s","manual_mtu":%s,"current_mtu":%s,"l3_mtu":%s,"probed_mtu":%s,"sqm_section":"%s","sqm_installed":%s,"sqm_active":%s,"sqm_any_active":%s,"sqm_wan_count":%s,"sqm_download":%s,"sqm_upload":%s,"irqbalance_installed":%s,"irqbalance_active":%s,"irqbalance_native":%s,"mwan_active_wans":%s,"igmp_snooping":%s}\n' \
-			"$(json_escape "$iface")" "$(json_escape "$wan_label")" "$(json_escape "$proto")" "$(json_escape "$wan_dev")" "$(json_escape "$wan_l3_dev")" "$(json_escape "$wan_l3_dev")" "$(json_escape "$opt_wan_media")" "$(json_escape "$opt_tunnel")" "$(json_escape "$opt_vlan_mode")" "$(json_escape "$opt_rec_ll")" "$opt_rec_ov" "$opt_rec_mpu" "$(json_escape "$opt_rec_kw")" "$(json_escape "$opt_ppe_reason")" "$cur_speed" "$(json_escape "$cur_duplex")" "$(json_escape "$wan_ip")" "$(json_escape "$wan_gateway")" "$starlink" "$(json_escape "$detected_profile")" "$(json_escape "$saved_profile")" "$tcp_turbo" "$flow_offload" "$(json_escape "$linklayer_profile")" "$baby_jumbo" "$(json_escape "$saved_mtu_mode")" "$saved_manual_mtu" "$cur_mtu" "$l3_mtu" "$probed_mtu" "$(json_escape "$sqm_section")" "$sqm_installed" "$sqm_active" "$sqm_any_active" "$sqm_wan_count" "$sqm_download" "$sqm_upload" "$irq_installed" "$irq_active" "$irq_native" "$mwan_active_wans" "$igmp_snooping"
+		printf '{"iface":"%s","label":"%s","proto":"%s","wan_dev":"%s","l3_device":"%s","shape_dev":"%s","ark_wan_media":"%s","tunnel_type":"%s","vlan_mode":"%s","recommended_framing":{"linklayer":"%s","overhead":%s,"mpu":%s,"extra_keyword":"%s"},"ppe_blocked_reason":"%s","sfo_post_ifb_active":%s,"ark_hybrid_ft_active":%s,"link_speed_mbps":%s,"duplex":"%s","ip":"%s","gateway":"%s","starlink":%s,"detected_profile":"%s","saved_profile":"%s","tcp_turbo":%s,"flow_offloading":%s,"linklayer_profile":"%s","baby_jumbo":%s,"mtu_mode":"%s","manual_mtu":%s,"current_mtu":%s,"l3_mtu":%s,"probed_mtu":%s,"sqm_section":"%s","sqm_installed":%s,"sqm_active":%s,"sqm_any_active":%s,"sqm_wan_count":%s,"sqm_download":%s,"sqm_upload":%s,"irqbalance_installed":%s,"irqbalance_active":%s,"irqbalance_native":%s,"mwan_active_wans":%s,"igmp_snooping":%s}\n' \
+			"$(json_escape "$iface")" "$(json_escape "$wan_label")" "$(json_escape "$proto")" "$(json_escape "$wan_dev")" "$(json_escape "$wan_l3_dev")" "$(json_escape "$wan_l3_dev")" "$(json_escape "$opt_wan_media")" "$(json_escape "$opt_tunnel")" "$(json_escape "$opt_vlan_mode")" "$(json_escape "$opt_rec_ll")" "$opt_rec_ov" "$opt_rec_mpu" "$(json_escape "$opt_rec_kw")" "$(json_escape "$opt_ppe_reason")" "$([ "$opt_sfo_post_ifb" = "1" ] && printf true || printf false)" "$([ "$opt_hybrid_ft" = "1" ] && printf true || printf false)" "$cur_speed" "$(json_escape "$cur_duplex")" "$(json_escape "$wan_ip")" "$(json_escape "$wan_gateway")" "$starlink" "$(json_escape "$detected_profile")" "$(json_escape "$saved_profile")" "$tcp_turbo" "$flow_offload" "$(json_escape "$linklayer_profile")" "$baby_jumbo" "$(json_escape "$saved_mtu_mode")" "$saved_manual_mtu" "$cur_mtu" "$l3_mtu" "$probed_mtu" "$(json_escape "$sqm_section")" "$sqm_installed" "$sqm_active" "$sqm_any_active" "$sqm_wan_count" "$sqm_download" "$sqm_upload" "$irq_installed" "$irq_active" "$irq_native" "$mwan_active_wans" "$igmp_snooping"
 		;;
 	wan-optimize-set)
 		shift
@@ -3019,32 +3061,55 @@ EOF
 			sysctl -w "net.ipv4.tcp_fastopen=$_sv_tfo" >/dev/null 2>&1 || true
 			uci -q delete equipe_perf.tcp_turbo_snapshot 2>/dev/null || true
 			uci commit equipe_perf 2>/dev/null || true
-			if [ "$(uci -q get nlbwmon.@nlbwmon[0].netlink_buffer_size 2>/dev/null || echo 0)" -ge 524288 ] 2>/dev/null; then
+			if [ "$(uci -q get nlbwmon.@nlbwmon[0].netlink_buffer_size 2>/dev/null || echo 0)" -ge 524288 ] 2>/dev/null && [ "${_sv_rmem:-0}" -lt 1048576 ] 2>/dev/null; then
 				sysctl -w net.core.rmem_max=1048576 >/dev/null 2>&1 || true
 			fi
 		fi
 		if [ "$flow_offload" = 1 ]; then
-			local _fc_active=0 _fw_z _fw_fc
-			if ark_einat_active; then
-				_fc_active=1
+			local _fo_block="" _fw_z _fw_fc _fo_mw=0 _fo_ms _fo_mi="${ARK_ROOT:-}/etc/init.d/mwan3"
+			if ark_einat_configured 2>/dev/null; then
+				_fo_block="Full Cone NAT (einat-ebpf)"
 			else
 				_fw_fc="$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)"
 				if [ "$_fw_fc" = "1" ] || [ "$_fw_fc" = "2" ]; then
-					_fc_active=1
+					_fo_block="Full Cone NAT"
 				elif is_fw3; then
 					_fw_z="$(firewall_wan_zone_section 2>/dev/null || true)"
-					[ -n "$_fw_z" ] && [ "$(uci -q get "firewall.${_fw_z}.fullcone" 2>/dev/null || echo 0)" = "1" ] && _fc_active=1
+					[ -n "$_fw_z" ] && [ "$(uci -q get "firewall.${_fw_z}.fullcone" 2>/dev/null || echo 0)" = "1" ] && _fo_block="Full Cone NAT"
 				fi
 			fi
+			if [ -z "$_fo_block" ]; then
+				case "$(uci -q get equipe_dashboard.ipv6.mode 2>/dev/null || true)" in
+					ipv6_only) _fo_block="NAT64 Jool (IPv6-Only)" ;;
+					ipv6_clat) _fo_block="IPv6 CLAT (464XLAT/WARP)" ;;
+				esac
+			fi
+			if [ -z "$_fo_block" ] && command -v ark_jool_instance_running >/dev/null 2>&1 && ark_jool_instance_running 2>/dev/null; then
+				_fo_block="NAT64 Jool"
+			fi
+			if [ -z "$_fo_block" ] && command -v ark_has_tunnel_wan >/dev/null 2>&1 && ark_has_tunnel_wan; then
+				_fo_block="Tunel WAN / Speedify / VPN"
+			fi
+			if [ -z "$_fo_block" ] && command -v ark_has_active_device_limits >/dev/null 2>&1 && ark_has_active_device_limits; then
+				_fo_block="Limites de banda por dispositivo"
+			fi
+			if [ -z "$_fo_block" ] && [ -f "${ARK_ROOT:-}/etc/config/mwan3" ] && \
+			   [ "$(uci -q get equipe_dashboard.mwan3.user_disabled 2>/dev/null || echo 0)" != "1" ] && \
+			   { [ -n "${ARK_ROOT:-}" ] || { [ -x "$_fo_mi" ] && "$_fo_mi" enabled >/dev/null 2>&1; }; }; then
+				for _fo_ms in $(uci -q show mwan3 2>/dev/null | sed -n 's/^mwan3\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
+					[ "$(uci -q get "mwan3.${_fo_ms}.enabled" 2>/dev/null || echo 0)" = "1" ] && _fo_mw=$((_fo_mw + 1))
+				done
+				[ "$_fo_mw" -ge 2 ] && _fo_block="Multi-WAN (mwan3)"
+			fi
 
-			if [ "$_fc_active" = "1" ]; then
+			if [ -n "$_fo_block" ]; then
 				uci -q set firewall.@defaults[0].flow_offloading=0
 				uci -q set firewall.@defaults[0].flow_offloading_hw=0
 				uci commit firewall
+				/etc/init.d/firewall reload >/dev/null 2>&1 || true
 				[ -z "${ARK_ROOT:-}" ] && command -v nft >/dev/null 2>&1 && nft delete flowtable inet fw4 ft 2>/dev/null || true
 				command -v ark_sync_hybrid_flow_offload >/dev/null 2>&1 && ark_sync_hybrid_flow_offload >/dev/null 2>&1 || true
-				/etc/init.d/firewall reload >/dev/null 2>&1 || true
-				echo 'WARN: Flow Offloading bloqueado enquanto Full Cone NAT esta ativo' >&2
+				echo "WARN: Flow Offloading bloqueado enquanto ${_fo_block} esta ativo" >&2
 			else
 				# Trava de exclusao mutua: Fastpath/Flow Offloading desvia o trafego do kernel e quebra o SQM/CAKE.
 				# Desativa SQM em todas as filas ativas e sincroniza user_disabled (AL-ARK-021 / WAN-06).
@@ -3081,6 +3146,11 @@ EOF
 						uci -q set firewall.@defaults[0].flow_offloading_hw=1
 					else
 						uci -q set firewall.@defaults[0].flow_offloading_hw=0
+					fi
+					if [ "$(uci -q get sqm.ark_offload_snapshot 2>/dev/null || true)" = "state" ]; then
+						uci -q set sqm.ark_offload_snapshot.saved_flow_offloading=1
+						uci -q set "sqm.ark_offload_snapshot.saved_flow_offloading_hw=$has_ppe"
+						uci commit sqm 2>/dev/null || true
 					fi
 				fi
 				uci commit firewall
@@ -3189,8 +3259,12 @@ EOF
 			if [ "$_opt_any_sqm_left" = "1" ]; then
 				command -v ark_sqm_sync_feature_state >/dev/null 2>&1 && ark_sqm_sync_feature_state 1 >/dev/null 2>&1 || true
 				command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload >/dev/null 2>&1 || true
-				/etc/init.d/sqm restart >/dev/null 2>&1 || true
-				command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq >/dev/null 2>&1 || true
+				if command -v ark_sqm_restart_with_accel >/dev/null 2>&1; then
+					ark_sqm_restart_with_accel >/dev/null 2>&1 || true
+				else
+					/etc/init.d/sqm restart >/dev/null 2>&1 || true
+					command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq >/dev/null 2>&1 || true
+				fi
 			else
 				command -v ark_sqm_sync_feature_state >/dev/null 2>&1 && ark_sqm_sync_feature_state 0 >/dev/null 2>&1 || true
 				[ -x /etc/init.d/sqm ] && /etc/init.d/sqm stop >/dev/null 2>&1 || true

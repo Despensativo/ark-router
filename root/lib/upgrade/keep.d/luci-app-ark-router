@@ -1,0 +1,12 @@
+/etc/modules.d/mt7915e
+/etc/modules.d/mt7996e
+/etc/sysctl.d/99-ark-conntrack.conf
+/etc/sysctl.d/99-ark-conntrack-max.conf
+/etc/sysctl.d/99-ark-hardware-tune.conf
+/etc/sysctl.d/99-ark-memory.conf
+/etc/sysctl.d/99-ark-performance.conf
+/etc/sysctl.d/99-z-ark-performance.conf
+/etc/sysctl.d/99-z-ark-conntrack.conf
+/etc/ark-clock.epoch
+/etc/ark-pppoe-ledger.json
+/etc/ark-router/
