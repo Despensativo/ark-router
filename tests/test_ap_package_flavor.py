@@ -39,14 +39,14 @@ EXPECTED_AP_DEPENDS = {
     "rpcd",
     "iwinfo",
     "luci-app-package-manager",
-    "luci-app-attendedsysupgrade",
-    "attendedsysupgrade-common",
-    "owut",
     "luci-app-uhttpd",
     "luci-i18n-uhttpd-pt-br",
 }
 
 FORBIDDEN_AP_DEPENDS = {
+    "luci-app-attendedsysupgrade",
+    "attendedsysupgrade-common",
+    "owut",
     "mwan3",
     "luci-app-mwan3",
     "sqm-scripts",
@@ -73,7 +73,7 @@ FORBIDDEN_AP_DEPENDS = {
 
 FORBIDDEN_PHASE4_ALL_FLAVORS = ("afcd", "libcurl")
 
-AP_SKIPPED_INIT_SERVICES = ("ark-pppoe-early", "ark-zerotier-ram", "ark-firewall-guard")
+AP_SKIPPED_INIT_SERVICES = ("ark-pppoe-early", "ark-zerotier-ram", "ark-firewall-guard", "ark-cone", "ark-shaper")
 
 
 def _find_apk_bin():

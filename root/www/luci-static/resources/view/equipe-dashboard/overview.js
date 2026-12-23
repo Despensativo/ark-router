@@ -27,7 +27,7 @@ if (typeof dom !== 'undefined' && dom) {
 	}
 }
 
-const ARK_BUILD_VERSION = '2.2.48';
+const ARK_BUILD_VERSION = '3.0.0';
 if (typeof window !== 'undefined') {
 	window.ARK_BUILD_VERSION = ARK_BUILD_VERSION;
 	window.ARK_VERSION = ARK_BUILD_VERSION;
@@ -165,7 +165,7 @@ function loadDashboardLanguage(lang) {
 		}
 		const s = document.createElement('script');
 		s.type = 'text/javascript';
-		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' ? (window.ARK_BUILD_VERSION || '2.2.48') : '2.2.31'));
+		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' ? (window.ARK_BUILD_VERSION || '3.0.0') : '2.2.31'));
 		s.src = L.resource('view/equipe-dashboard/i18n.' + targetLang + '.js') + '?v=' + ver;
 		s.onload = function() {
 			delete _arkI18nInflight[targetLang];
@@ -808,9 +808,9 @@ function translateText(value){
 			.replace(/^MAC de (.+) inv[aá]lido$/, 'Invalid MAC for $1')
 			.replace(/^IP do modem de (.+) inv[aá]lido$/, 'Invalid modem IP for $1')
 			.replace(/^M[oó]dulo inv[aá]lido: (.+)$/, 'Invalid module: $1')
-			.replace(/^SQM Overhead (.+)$/, 'SQM Overhead ($1)')
-			.replace(/^SQM CAKE (.+)$/, 'SQM CAKE ($1)')
-			.replace(/^SQM (.+)$/, 'SQM ($1)')
+			.replace(/^SQM Overhead ([^()]+)$/, 'SQM Overhead ($1)')
+			.replace(/^SQM CAKE ([^()]+)$/, 'SQM CAKE ($1)')
+			.replace(/^SQM (?!Overhead\b|CAKE\b|\()([^()]+)$/, 'SQM ($1)')
 			.replace(/^MTU Baby Jumbo \((.+)\)$/, 'Baby Jumbo MTU ($1)')
 			.replace(/^Interface wan6 ausente em modo (.+?)\. Criada e vinculada a (.+?) com DHCPv6 client ativo \(modo (.+?) preservado\)\.$/, 'Interface wan6 missing in $1 mode. Created and bound to $2 with active DHCPv6 client ($3 mode preserved).')
 			.replace(/^OK \(FT-SAE centralizado\): (\d+) interface\(s\) WPA3 com r0kh\/r1kh sincronizados e port[oõ]es validados\.$/, 'OK (centralized FT-SAE): $1 WPA3 interface(s) with synced r0kh/r1kh and validated gates.')
@@ -821,6 +821,9 @@ function translateText(value){
 			.replace(/^Servidor NTP local\/preserva[cç][aã]o de rel[oó]gio habilitado \((.+?)\) • Intercept UDP 123 ativo\.$/, 'Local NTP server / clock preservation enabled ($1) • UDP 123 intercept active.')
 			.replace(/^Servidor NTP local\/preserva[cç][aã]o de rel[oó]gio habilitado \((.+?)\)\.$/, 'Local NTP server / clock preservation enabled ($1).')
 			.replace(/^Estado de packet_steering sincronizado com ark-hardware-tune \(packet_steering=(.+)\)\.$/, 'packet_steering state synchronized with ark-hardware-tune (packet_steering=$1).')
+			.replace(/^packet_steering=(.+?) divergente do esperado \((.+?)\) ou servico S25packet_steering em conflito com ark-hardware-tune\.$/, 'packet_steering=$1 differs from expected ($2) or S25packet_steering service conflicts with ark-hardware-tune.')
+			.replace(/^Packet Steering ainda ativo \(packet_steering=(.+?)\) apesar da preferencia do usuario por desativado\.$/, 'Packet Steering still active (packet_steering=$1) despite user preference to keep it disabled.')
+			.replace(/^miniupnpd reportou NAT restritivo\/simetrico via STUN \((.+?)\) e pausou o encaminhamento de portas\. Verifique DMZ\/Bridge na ONT upstream\.$/, 'miniupnpd reported restrictive/symmetric NAT via STUN ($1) and paused port forwarding. Check DMZ/Bridge mode on the upstream ONT.')
 			.replace(/^NAT Aberto ativo via (.+)\.$/, 'Open NAT active via $1.')
 			.replace(/^Raiz SQM ausente ou inesperada em (.+)$/, 'Missing or unexpected SQM root qdisc on $1')
 			.replace(/^Folha FQ-CoDel ausente na classe 1:(.+?) de (.+)$/, 'Missing FQ-CoDel leaf in class 1:$1 on $2')
@@ -916,7 +919,25 @@ function translateText(value){
 			.replace(/^Falha ao iniciar o runtime do Speedify \((.+)\)\.$/, 'Failed to start Speedify runtime ($1).')
 			.replace(/^Aviso: pacotes permaneceram na Flash \(protegidos por depend[eê]ncia reversa de DEPENDS\): (.+)$/, 'Warning: packages remained in Flash (protected by reverse DEPENDS): $1')
 			.replace(/^M[oó]dulo (.+?) desativado \(user_disabled=1\), mas os pacotes permaneceram na Flash \(protegidos por depend[eê]ncia reversa de DEPENDS\): (.+)$/, 'Module $1 disabled (user_disabled=1), but packages remained in Flash (protected by reverse DEPENDS): $2')
-			.replace(/^M[oó]dulo (.+?) desativado \(user_disabled=1\), mas houve falha ao remover pacotes da Flash\.$/, 'Module $1 disabled (user_disabled=1), but failed to remove packages from Flash.');
+			.replace(/^M[oó]dulo (.+?) desativado \(user_disabled=1\), mas houve falha ao remover pacotes da Flash\.$/, 'Module $1 disabled (user_disabled=1), but failed to remove packages from Flash.')
+			.replace(/^ARK Shaper v2 bloqueado [—-] depend[eê]ncias ausentes: (.+)$/, 'ARK Shaper v2 blocked — missing dependencies: $1')
+			.replace(/^ARK Cone bloqueado [—-] depend[eê]ncias ausentes: (.+)$/, 'ARK Cone blocked — missing dependencies: $1')
+			.replace(/^Zona WAN exposta \((.+?)\): a internet\/rede upstream alcan[cç]a o roteador \(LuCI\/SSH\/DNS\) e a LAN\. Corrija com: (.+?) \(input nunca [eé] alterado automaticamente: anti-lockout\)\.(.*)$/, 'Exposed WAN zone ($1): internet/upstream network can reach the router (LuCI/SSH/DNS) and LAN. Fix with: $2 (input is never auto-changed: anti-lockout).$3')
+			.replace(/^Pol[ií]tica permissiva \((.+?)\): convidados alcan[cç]am o roteador\/LAN ou interfaces sem zona s[aã]o encaminhadas livremente\. Recomendado input\/forward='REJECT' \(mantendo regras DHCP\/DNS da rede de convidados\)\.$/, 'Permissive policy ($1): guests can reach the router/LAN or zoneless interfaces forward freely. Recommended input/forward=\'REJECT\' (keeping guest DHCP/DNS rules).')
+			.replace(/^SSID '(.+?)' duplicado no mesmo r[aá]dio (.+?) \((.+?)\): VAPs (.+?) com senhas diferentes(.*?)\. Clientes alternam entre BSSIDs e falham na autentica[cç][aã]o \(AP-STA-POSSIBLE-PSK-MISMATCH\): desative ou renomeie a VAP extra\.$/, 'Duplicate SSID \'$1\' on radio $2 ($3): VAPs $4 have different passwords$5. Clients roam across BSSIDs and fail auth (AP-STA-POSSIBLE-PSK-MISMATCH): disable or rename the extra VAP.')
+			.replace(/^SSID '(.+?)' anunciado 2x no mesmo r[aá]dio (.+?) \((.+?)\) pelas VAPs (.+?): beacons duplicados desperdi[cç]am airtime e confundem o roaming; mantenha uma VAP por SSID em cada r[aá]dio\.$/, 'SSID \'$1\' advertised twice on radio $2 ($3) by VAPs $4: duplicate beacons waste airtime and confuse roaming; keep one VAP per SSID per radio.')
+			.replace(/^SSID '(.+?)' com PMF\/802\.11w ou wpa_key_mgmt divergente \(ieee80211w:(.+?)\): clientes alternam entre WPA-PSK e WPA-PSK-SHA256 e falham no roaming\. Alinhe ieee80211w manualmente \(PMF nunca [eé] alterado automaticamente\)\.$/, 'SSID \'$1\' has mismatched PMF/802.11w or wpa_key_mgmt (ieee80211w:$2): clients bounce between WPA-PSK and WPA-PSK-SHA256 and fail roaming. Align ieee80211w manually (PMF is never auto-changed).')
+			.replace(/^beacon_rate convertido de kbps para unidades de 100 kbps \((.+?)\); o hostapd abortava o r[aá]dio com 'invalid legacy beacon_rate'\.$/, 'beacon_rate converted from kbps to 100 kbps units ($1); hostapd aborted the radio with \'invalid legacy beacon_rate\'.')
+			.replace(/^beacon_rate em unidade errada \((.+?)\): a UCI usa 100 kbps \(120 = 12 Mbps\), n[aã]o kbps como basic_rate \(12000\)\. O hostapd aborta o r[aá]dio com 'invalid legacy beacon_rate'\.$/, 'beacon_rate uses wrong unit ($1): UCI expects 100 kbps (120 = 12 Mbps), not kbps like basic_rate (12000). hostapd aborts the radio with \'invalid legacy beacon_rate\'.')
+			.replace(/^QoS Ingress \((.+?)\)$/, 'QoS Ingress ($1)')
+			.replace(/^Download operando com seguran[cç]a em Best Effort \(guard pref 1 skbedit\): kmod-sched-act-pedit\/act-csum ausentes, limpeza DSCP da WAN desativada\. N[AÃ]O instale esses kmods nesta flash SPI-NOR de 16 MB \((.+?) KB livres em \/overlay\): risco de ENOSPC e zero ganho de velocidade ou bufferbloat \(o CAKE continua controlando a fila\)\.$/, 'Download running safely in Best Effort (guard pref 1 skbedit): kmod-sched-act-pedit/act-csum absent, WAN DSCP wash disabled. Do NOT install these kmods on this 16 MB SPI-NOR flash ($1 KB free on /overlay): ENOSPC risk and zero speed/bufferbloat gain (CAKE still shapes the queue).')
+			.replace(/^Coer[eê]ncia MTU WAN\/RA \((.+?)\)$/, 'WAN/RA MTU Coherence ($1)')
+			.replace(/^dhcp\.lan\.ra_mtu alinhado a (.+?) \(MTU real da WAN (.+?)\); porta Ethernet WAN preservada sem alterar MTU [aà]s cegas\.(.*)$/, 'dhcp.lan.ra_mtu aligned to $1 (real WAN MTU on $2); WAN Ethernet port left untouched without blind MTU changes.$3')
+			.replace(/^WAN (.+?) em MTU (.+?) \(sonda=(.+?), UCI device=(.+?)\) com ra_mtu=(.+?) coerente; MSS clamping cobre o TCP\.(.*)$/, 'WAN $1 at MTU $2 (probe=$3, UCI device=$4) with matching ra_mtu=$5; MSS clamping covers TCP.$6')
+			.replace(/^WAN (.+?) \((.+?)\) e ra_mtu \((.+?)\) alinhados\.$/, 'WAN $1 ($2) and ra_mtu ($3) are aligned.')
+			.replace(/^netdev_budget_usecs=(.+?) abaixo do piso de 2 jiffies \((.+?) us com CONFIG_HZ=(.+?)\): o softirq de rede encerra antes da hora e derruba vaz[aã]o\. Reaplique o Ajuste de Hardware \(ark-hardware-tune\)\.$/, 'netdev_budget_usecs=$1 is below the 2-jiffy floor ($2 us at CONFIG_HZ=$3): network softirq yields too early and hurts throughput. Reapply Hardware Tune (ark-hardware-tune).')
+			.replace(/^Todas as IRQs Ethernet \((.+?)\) na mesma CPU \(m[aá]scara (.+?)\) e RPS desligado em todas as filas, com SQM de (.+?) Mbps em (.+?) n[uú]cleos: CAKE e softirq disputam um [uú]nico n[uú]cleo\. Ative o Ajuste de Hardware \(ark-hardware-tune\)\.$/, 'All Ethernet IRQs ($1) pinned to the same CPU (mask $2) and RPS disabled on all queues with $3 Mbps SQM across $4 cores: CAKE and softirq contend on one core. Enable Hardware Tune (ark-hardware-tune).')
+			.replace(/^IRQs Ethernet \((.+?)\) e RPS em (.+?) fila\(s\) coerentes com (.+?) n[uú]cleos \(pinagem manual preservada\)\.$/, 'Ethernet IRQs ($1) and RPS on $2 queue(s) aligned with $3 cores (manual pinning preserved).');
 		return t !== coreText ? (lead + iconPrefix + t + trail) : s;
 	}
 	if (dashboardLanguage === 'es') {
@@ -1382,9 +1403,9 @@ function translateText(value){
 			.replace(/^MAC de (.+) inv[aá]lido$/, 'MAC de $1 no válida')
 			.replace(/^IP do modem de (.+) inv[aá]lido$/, 'IP del módem de $1 no válida')
 			.replace(/^M[oó]dulo inv[aá]lido: (.+)$/, 'Módulo no válido: $1')
-			.replace(/^SQM Overhead (.+)$/, 'Overhead SQM ($1)')
-			.replace(/^SQM CAKE (.+)$/, 'SQM CAKE ($1)')
-			.replace(/^SQM (.+)$/, 'SQM ($1)')
+			.replace(/^SQM Overhead ([^()]+)$/, 'Overhead SQM ($1)')
+			.replace(/^SQM CAKE ([^()]+)$/, 'SQM CAKE ($1)')
+			.replace(/^SQM (?!Overhead\b|CAKE\b|\()([^()]+)$/, 'SQM ($1)')
 			.replace(/^MTU Baby Jumbo \((.+)\)$/, 'MTU Baby Jumbo ($1)')
 			.replace(/^Interface wan6 ausente em modo (.+?)\. Criada e vinculada a (.+?) com DHCPv6 client ativo \(modo (.+?) preservado\)\.$/, 'Interfaz wan6 ausente en modo $1. Creada y vinculada a $2 con cliente DHCPv6 activo (modo $3 conservado).')
 			.replace(/^OK \(FT-SAE centralizado\): (\d+) interface\(s\) WPA3 com r0kh\/r1kh sincronizados e port[oõ]es validados\.$/, 'OK (FT-SAE centralizado): $1 interfaz(ces) WPA3 con r0kh/r1kh sincronizadas y puertas validadas.')
@@ -1395,6 +1416,9 @@ function translateText(value){
 			.replace(/^Servidor NTP local\/preserva[cç][aã]o de rel[oó]gio habilitado \((.+?)\) • Intercept UDP 123 ativo\.$/, 'Servidor NTP local / preservación de reloj habilitado ($1) • Intercepción UDP 123 activa.')
 			.replace(/^Servidor NTP local\/preserva[cç][aã]o de rel[oó]gio habilitado \((.+?)\)\.$/, 'Servidor NTP local / preservación de reloj habilitado ($1).')
 			.replace(/^Estado de packet_steering sincronizado com ark-hardware-tune \(packet_steering=(.+)\)\.$/, 'Estado de packet_steering sincronizado con ark-hardware-tune (packet_steering=$1).')
+			.replace(/^packet_steering=(.+?) divergente do esperado \((.+?)\) ou servico S25packet_steering em conflito com ark-hardware-tune\.$/, 'packet_steering=$1 difiere de lo esperado ($2) o el servicio S25packet_steering entra en conflicto con ark-hardware-tune.')
+			.replace(/^Packet Steering ainda ativo \(packet_steering=(.+?)\) apesar da preferencia do usuario por desativado\.$/, 'Packet Steering sigue activo (packet_steering=$1) a pesar de la preferencia del usuario de mantenerlo desactivado.')
+			.replace(/^miniupnpd reportou NAT restritivo\/simetrico via STUN \((.+?)\) e pausou o encaminhamento de portas\. Verifique DMZ\/Bridge na ONT upstream\.$/, 'miniupnpd informó NAT restrictivo/simétrico vía STUN ($1) y pausó el reenvío de puertos. Verifique el modo DMZ/Bridge en la ONT upstream.')
 			.replace(/^NAT Aberto ativo via (.+)\.$/, 'NAT abierto activo mediante $1.')
 			.replace(/^Raiz SQM ausente ou inesperada em (.+)$/, 'Raíz SQM ausente o inesperada en $1')
 			.replace(/^Folha FQ-CoDel ausente na classe 1:(.+?) de (.+)$/, 'Hoja FQ-CoDel ausente en clase 1:$1 de $2')
@@ -1490,7 +1514,25 @@ function translateText(value){
 			.replace(/^Falha ao iniciar o runtime do Speedify \((.+)\)\.$/, 'Error al iniciar el runtime de Speedify ($1).')
 			.replace(/^Aviso: pacotes permaneceram na Flash \(protegidos por depend[eê]ncia reversa de DEPENDS\): (.+)$/, 'Aviso: permanecieron paquetes en Flash (protegidos por dependencia inversa DEPENDS): $1')
 			.replace(/^M[oó]dulo (.+?) desativado \(user_disabled=1\), mas os pacotes permaneceram na Flash \(protegidos por depend[eê]ncia reversa de DEPENDS\): (.+)$/, 'Módulo $1 desactivado (user_disabled=1), pero permanecieron paquetes en Flash (protegidos por dependencia inversa DEPENDS): $2')
-			.replace(/^M[oó]dulo (.+?) desativado \(user_disabled=1\), mas houve falha ao remover pacotes da Flash\.$/, 'Módulo $1 desactivado (user_disabled=1), pero falló la eliminación de paquetes en Flash.');
+			.replace(/^M[oó]dulo (.+?) desativado \(user_disabled=1\), mas houve falha ao remover pacotes da Flash\.$/, 'Módulo $1 desactivado (user_disabled=1), pero falló la eliminación de paquetes en Flash.')
+			.replace(/^ARK Shaper v2 bloqueado [—-] depend[eê]ncias ausentes: (.+)$/, 'ARK Shaper v2 bloqueado — dependencias ausentes: $1')
+			.replace(/^ARK Cone bloqueado [—-] depend[eê]ncias ausentes: (.+)$/, 'ARK Cone bloqueado — dependencias ausentes: $1')
+			.replace(/^Zona WAN exposta \((.+?)\): a internet\/rede upstream alcan[cç]a o roteador \(LuCI\/SSH\/DNS\) e a LAN\. Corrija com: (.+?) \(input nunca [eé] alterado automaticamente: anti-lockout\)\.(.*)$/, 'Zona WAN expuesta ($1): internet/red upstream alcanza el router (LuCI/SSH/DNS) y la LAN. Corrija con: $2 (input nunca se cambia automáticamente: anti-lockout).$3')
+			.replace(/^Pol[ií]tica permissiva \((.+?)\): convidados alcan[cç]am o roteador\/LAN ou interfaces sem zona s[aã]o encaminhadas livremente\. Recomendado input\/forward='REJECT' \(mantendo regras DHCP\/DNS da rede de convidados\)\.$/, 'Política permisiva ($1): invitados alcanzan el router/LAN o interfaces sin zona se reenvían libremente. Recomendado input/forward=\'REJECT\' (manteniendo reglas DHCP/DNS de invitados).')
+			.replace(/^SSID '(.+?)' duplicado no mesmo r[aá]dio (.+?) \((.+?)\): VAPs (.+?) com senhas diferentes(.*?)\. Clientes alternam entre BSSIDs e falham na autentica[cç][aã]o \(AP-STA-POSSIBLE-PSK-MISMATCH\): desative ou renomeie a VAP extra\.$/, 'SSID \'$1\' duplicado en la radio $2 ($3): VAPs $4 con contraseñas diferentes$5. Los clientes alternan entre BSSIDs y fallan al autenticar (AP-STA-POSSIBLE-PSK-MISMATCH): desactive o renombre la VAP extra.')
+			.replace(/^SSID '(.+?)' anunciado 2x no mesmo r[aá]dio (.+?) \((.+?)\) pelas VAPs (.+?): beacons duplicados desperdi[cç]am airtime e confundem o roaming; mantenha uma VAP por SSID em cada r[aá]dio\.$/, 'SSID \'$1\' anunciado 2x en la radio $2 ($3) por VAPs $4: beacons duplicados desperdician airtime y confunden el roaming; mantenga una VAP por SSID en cada radio.')
+			.replace(/^SSID '(.+?)' com PMF\/802\.11w ou wpa_key_mgmt divergente \(ieee80211w:(.+?)\): clientes alternam entre WPA-PSK e WPA-PSK-SHA256 e falham no roaming\. Alinhe ieee80211w manualmente \(PMF nunca [eé] alterado automaticamente\)\.$/, 'SSID \'$1\' con PMF/802.11w o wpa_key_mgmt divergente (ieee80211w:$2): los clientes alternan entre WPA-PSK y WPA-PSK-SHA256 y fallan el roaming. Alinee ieee80211w manualmente (PMF nunca se altera automáticamente).')
+			.replace(/^beacon_rate convertido de kbps para unidades de 100 kbps \((.+?)\); o hostapd abortava o r[aá]dio com 'invalid legacy beacon_rate'\.$/, 'beacon_rate convertido de kbps a unidades de 100 kbps ($1); hostapd abortaba la radio con \'invalid legacy beacon_rate\'.')
+			.replace(/^beacon_rate em unidade errada \((.+?)\): a UCI usa 100 kbps \(120 = 12 Mbps\), n[aã]o kbps como basic_rate \(12000\)\. O hostapd aborta o r[aá]dio com 'invalid legacy beacon_rate'\.$/, 'beacon_rate en unidad errónea ($1): UCI usa 100 kbps (120 = 12 Mbps), no kbps como basic_rate (12000). hostapd aborta la radio con \'invalid legacy beacon_rate\'.')
+			.replace(/^QoS Ingress \((.+?)\)$/, 'QoS Ingress ($1)')
+			.replace(/^Download operando com seguran[cç]a em Best Effort \(guard pref 1 skbedit\): kmod-sched-act-pedit\/act-csum ausentes, limpeza DSCP da WAN desativada\. N[AÃ]O instale esses kmods nesta flash SPI-NOR de 16 MB \((.+?) KB livres em \/overlay\): risco de ENOSPC e zero ganho de velocidade ou bufferbloat \(o CAKE continua controlando a fila\)\.$/, 'Descarga operando de forma segura en Best Effort (guard pref 1 skbedit): faltan kmod-sched-act-pedit/act-csum, limpieza DSCP de WAN desactivada. NO instale estos kmods en esta flash SPI-NOR de 16 MB ($1 KB libres en /overlay): riesgo de ENOSPC y cero ganancia de velocidad o bufferbloat (CAKE sigue controlando la cola).')
+			.replace(/^Coer[eê]ncia MTU WAN\/RA \((.+?)\)$/, 'Coherencia MTU WAN/RA ($1)')
+			.replace(/^dhcp\.lan\.ra_mtu alinhado a (.+?) \(MTU real da WAN (.+?)\); porta Ethernet WAN preservada sem alterar MTU [aà]s cegas\.(.*)$/, 'dhcp.lan.ra_mtu alineado a $1 (MTU real de WAN $2); puerto Ethernet WAN preservado sin cambiar MTU a ciegas.$3')
+			.replace(/^WAN (.+?) em MTU (.+?) \(sonda=(.+?), UCI device=(.+?)\) com ra_mtu=(.+?) coerente; MSS clamping cobre o TCP\.(.*)$/, 'WAN $1 en MTU $2 (sonda=$3, UCI device=$4) con ra_mtu=$5 coherente; MSS clamping cubre TCP.$6')
+			.replace(/^WAN (.+?) \((.+?)\) e ra_mtu \((.+?)\) alinhados\.$/, 'WAN $1 ($2) y ra_mtu ($3) alineados.')
+			.replace(/^netdev_budget_usecs=(.+?) abaixo do piso de 2 jiffies \((.+?) us com CONFIG_HZ=(.+?)\): o softirq de rede encerra antes da hora e derruba vaz[aã]o\. Reaplique o Ajuste de Hardware \(ark-hardware-tune\)\.$/, 'netdev_budget_usecs=$1 por debajo del piso de 2 jiffies ($2 us con CONFIG_HZ=$3): softirq de red termina antes de tiempo y reduce el rendimiento. Reaplique Ajuste de Hardware (ark-hardware-tune).')
+			.replace(/^Todas as IRQs Ethernet \((.+?)\) na mesma CPU \(m[aá]scara (.+?)\) e RPS desligado em todas as filas, com SQM de (.+?) Mbps em (.+?) n[uú]cleos: CAKE e softirq disputam um [uú]nico n[uú]cleo\. Ative o Ajuste de Hardware \(ark-hardware-tune\)\.$/, 'Todas las IRQs Ethernet ($1) en la misma CPU (máscara $2) y RPS desactivado en todas las colas con SQM de $3 Mbps en $4 núcleos: CAKE y softirq compiten por un único núcleo. Active Ajuste de Hardware (ark-hardware-tune).')
+			.replace(/^IRQs Ethernet \((.+?)\) e RPS em (.+?) fila\(s\) coerentes com (.+?) n[uú]cleos \(pinagem manual preservada\)\.$/, 'IRQs Ethernet ($1) y RPS en $2 cola(s) coherentes con $3 núcleos (asignación manual preservada).');
 		return t !== coreText ? (lead + iconPrefix + t + trail) : s;
 	}
 	return s;
@@ -4147,10 +4189,672 @@ function withButtonFeedback(button, actionFn, options) {
 		});
 }
 
+function arkCreateMeshPairButton(fsRef, uiRef, checkFn, tFn, isCompact) {
+	let activeToken = null;
+	let clearTimer = null;
+	const defaultLabel = tFn(isCompact ? '🔑 Parear Ponto (3 min)' : '🔑 Gerar Código (3 min)');
+	const attrs = {
+		class: isCompact ? 'ex-mini-button' : 'btn cbi-button cbi-button-action',
+		type: 'button',
+		style: isCompact ? 'font-size: 11.5px; font-weight: 700; white-space: nowrap;' : 'font-size: 12px; font-weight: 700;',
+		title: isCompact ? tFn('Gerar código temporário (3 min) para um Ponto de Acesso / Satélite importar o Wi-Fi deste Mestre') : null,
+		click: function(ev) {
+			if (isCompact && ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+			const btn = ev.currentTarget;
+			if (activeToken) {
+				if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+					navigator.clipboard.writeText(activeToken).catch(function() {});
+				}
+				uiRef.addNotification(null, E('p', {}, [tFn('Código de pareamento copiado: %s').replace('%s', activeToken)]), 'info');
+				return;
+			}
+			btn.disabled = true;
+			btn.textContent = tFn('Gerando código…');
+			fsRef.exec('/usr/sbin/equipe-dashboard-control', ['wifi-mesh-pair-open']).then(checkFn).then(function(res) {
+				btn.disabled = false;
+				const data = JSON.parse((res && res.stdout) || '{}');
+				if (!data.ok || !data.token) throw new Error(tFn('Falha ao gerar código de pareamento'));
+				activeToken = data.token;
+				if (clearTimer) window.clearTimeout(clearTimer);
+				clearTimer = window.setTimeout(function() {
+					activeToken = null;
+					btn.textContent = defaultLabel;
+				}, (data.expires_in || 180) * 1000);
+				btn.textContent = tFn('🔑 Código ativo: %s (copiar)').replace('%s', data.token);
+				if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+					navigator.clipboard.writeText(data.token).catch(function() {});
+				}
+				uiRef.addNotification(null, E('p', {}, [tFn('Janela de pareamento aberta por 3 minutos! Código: %s').replace('%s', data.token)]), 'info');
+			}).catch(function(err) {
+				btn.disabled = false;
+				btn.textContent = defaultLabel;
+				uiRef.addNotification(null, E('p', {}, [String((err && err.message) || err)]), 'danger');
+			});
+		}
+	};
+	if (!attrs.title) delete attrs.title;
+	return E('button', attrs, [defaultLabel]);
+}
+
+// /src/core/lazy_loader.js - ARK UI v3 Turbo On-Demand Chunk Loader & Card Hydrator
+(function() {
+	'use strict';
+
+	const ARK_CHUNK_MANIFEST = /*__ARK_CHUNK_MANIFEST__*/{};
+	const ARK_CHUNK_BASE_VER = /*__ARK_CHUNK_VER__*/(typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : (typeof window !== 'undefined' && window.ARK_BUILD_VERSION ? window.ARK_BUILD_VERSION : '3.0.0'));
+
+	const _methodToChunk = Object.create(null);
+	Object.keys(ARK_CHUNK_MANIFEST).forEach(function(chunkName) {
+		const list = ARK_CHUNK_MANIFEST[chunkName];
+		if (Array.isArray(list)) {
+			list.forEach(function(m) {
+				_methodToChunk[m] = chunkName;
+			});
+		}
+	});
+
+	const _loadedChunks = Object.create(null);
+	const _chunkPromises = Object.create(null);
+	const _chunkResolvers = Object.create(null);
+	const _chunkMethodsCache = Object.create(null);
+
+	const ARK_LAZY_CARD_SPECS = {
+		natCard: {
+			id: 'ex-nat-section',
+			cls: 'ex-card ex-nat-card',
+			panels: 'upnp_dmz wan security_usb all',
+			feature: '',
+			title: 'NAT & Full Cone',
+			style: 'margin-bottom: 20px;',
+			updater: function(inst) { if (typeof inst.updateNatStatus === 'function') inst.updateNatStatus(); }
+		},
+		upnpCard: {
+			id: 'ex-upnp-section',
+			cls: 'ex-card ex-upnp-card',
+			panels: 'upnp_dmz wan security_usb all',
+			feature: 'upnp',
+			title: 'UPnP / IGD',
+			style: 'margin-bottom: 20px;',
+			updater: function(inst) { if (typeof inst.updateUpnpStatus === 'function') inst.updateUpnpStatus(); }
+		},
+		dmzCard: {
+			id: 'ex-dmz-section',
+			cls: 'ex-card ex-dmz-card',
+			panels: 'upnp_dmz wan security_usb all',
+			feature: '',
+			title: 'DMZ',
+			style: 'margin-bottom: 20px;',
+			updater: function(inst) { if (typeof inst.updateDmzStatus === 'function') inst.updateDmzStatus(); }
+		},
+		systemPerfCard: {
+			id: 'ex-perf-section',
+			cls: 'ex-card ex-perf-opt-card',
+			panels: 'sqm_perf all',
+			feature: '',
+			title: 'Desempenho & Blindagem de Memória',
+			style: 'margin: 16px 0;',
+			passData: true
+		},
+		netwatchCard: {
+			id: 'ex-netwatch-section',
+			cls: 'ex-card ex-netwatch-card',
+			panels: 'wan all',
+			feature: '',
+			title: 'Estabilidade & Ping',
+			passData: true,
+			updater: function(inst) { if (typeof inst.refreshNetwatchSummary === 'function') inst.refreshNetwatchSummary(inst.currentData); }
+		},
+		starlinkCard: {
+			id: 'ex-starlink-global-panel',
+			cls: 'ex-starlink-panel idle',
+			panels: 'wan all',
+			feature: '',
+			title: 'Starlink',
+			style: 'display:none;',
+			buildArg: function(inst, fallbackArg) {
+				if (inst && (inst.capabilities || inst.currentData)) {
+					return { features: (inst.capabilities && inst.capabilities.features) || {}, detectionData: inst.currentData };
+				}
+				return fallbackArg || { features: {}, detectionData: {} };
+			},
+			updater: function(inst) { if (typeof inst.updateStarlinkTelemetryStatusBadge === 'function') inst.updateStarlinkTelemetryStatusBadge(); }
+		},
+		rrmCard: {
+			id: 'ex-wifi-rrm-section',
+			cls: 'ex-card ex-rrm-card',
+			panels: 'wifi all',
+			feature: '',
+			title: 'Smart RRM & Auto-TPC',
+			style: 'margin:0 0 20px',
+			passData: true,
+			updater: function(inst) { if (typeof inst.updateRrmUI === 'function') inst.updateRrmUI(inst.currentData); }
+		},
+		adblockCard: {
+			id: 'ex-adblock-section',
+			cls: 'ex-card ex-adblock-card',
+			panels: 'adblock security_usb all',
+			feature: 'adblock',
+			title: 'Bloqueador de Anúncios',
+			updater: function(inst) { if (typeof inst.updateAdblockUI === 'function') inst.updateAdblockUI(inst.currentData); }
+		},
+		ksmbdCard: {
+			id: 'ex-ksmbd-section',
+			cls: 'ex-card ex-ksmbd-card',
+			panels: 'ksmbd security_usb all',
+			feature: 'ksmbd',
+			title: 'USB KSMBD (NAS)',
+			updater: function(inst) { if (typeof inst.refreshKsmbdCardSummary === 'function') inst.refreshKsmbdCardSummary(); }
+		},
+		wolCard: {
+			id: 'ex-wol-section',
+			cls: 'ex-card ex-wol-card',
+			panels: 'wol devices security_usb all',
+			feature: 'wol',
+			title: 'Wake-on-LAN (WoL)',
+			updater: function(inst) { if (typeof inst.refreshWolCardSummary === 'function') inst.refreshWolCardSummary(); }
+		},
+		wireguardCard: {
+			id: 'ex-wireguard-section',
+			cls: 'ex-card ex-remote-card',
+			panels: 'wireguard security_usb all',
+			feature: 'wireguard',
+			title: 'WireGuard VPN'
+		},
+		zerotierCard: {
+			id: 'ex-zerotier-section',
+			cls: 'ex-card ex-remote-card',
+			panels: 'zerotier security_usb all',
+			feature: 'zerotier',
+			title: 'ZeroTier'
+		},
+		speedifyCard: {
+			id: 'ex-speedify-section',
+			cls: 'ex-card ex-speedify-card',
+			panels: 'speedify wan security_usb all',
+			feature: 'speedify',
+			title: 'Speedify Bonding',
+			passData: true
+		}
+	};
+
+	const ARK_LAZY_NOOP_HOOKS = {
+		updateNatStatus: true,
+		updateUpnpStatus: true,
+		updateDmzStatus: true,
+		updateAdblockUI: true,
+		updateRrmUI: true,
+		updateRrmAdvUI: true,
+		updateNetwatchUI: true,
+		refreshNetwatchSummary: true,
+		updateStarlinkTelemetryStatusBadge: true,
+		refreshFeatureCenterRows: true,
+		refreshKsmbdCardSummary: true,
+		refreshWolCardSummary: true,
+		_applyKsmbdCardSummary: true,
+		_applyWolCardSummary: true,
+		_netwatchSyncLiveTimer: true,
+		_netwatchRenderDashboardState: true
+	};
+
+	const ARK_LAZY_SYNC_GETTERS = {
+		isDevMode: function() {
+			if (this && this.capabilities && (this.capabilities.dev_mode === true || this.capabilities.dev_mode === 1 || this.capabilities.dev_mode === '1')) return true;
+			try { return typeof localStorage !== 'undefined' && localStorage.getItem('ark_dev_mode') === '1'; } catch (e) { return false; }
+		},
+		isShowUninstalledMenus: function() {
+			if (this && this.capabilities && (this.capabilities.show_uninstalled_menus === true || this.capabilities.show_uninstalled_menus === 1 || this.capabilities.show_uninstalled_menus === '1')) return true;
+			try { return typeof localStorage !== 'undefined' && localStorage.getItem('ark_show_uninstalled_menus') === '1'; } catch (e) { return false; }
+		}
+	};
+
+	function _getActiveViewInstance() {
+		if (typeof window === 'undefined') return null;
+		return window._arkViewInstance || window._arkActiveDashboard || window.arkDashboard || null;
+	}
+
+	function _chunkScriptUrl(chunkName) {
+		const ver = (typeof window !== 'undefined' && window.ARK_ASSET_REV) ? window.ARK_ASSET_REV : ARK_CHUNK_BASE_VER;
+		const base = (typeof L !== 'undefined' && L && typeof L.resource === 'function')
+			? L.resource('view/equipe-dashboard/chunks/' + chunkName + '.js')
+			: '/luci-static/resources/view/equipe-dashboard/chunks/' + chunkName + '.js';
+		return base + '?v=' + encodeURIComponent(String(ver));
+	}
+
+	function _mergeMethodsIntoTarget(target, methods, forceOverwrite) {
+		if (!target || !methods) return;
+		Object.keys(methods).forEach(function(k) {
+			if (forceOverwrite || !target[k] || target[k]._arkIsLazyStub) {
+				if (Object.prototype.hasOwnProperty.call(target, k) && target[k] && target[k]._arkIsLazyStub) {
+					try { delete target[k]; } catch (e) {}
+				}
+				target[k] = methods[k];
+			}
+		});
+	}
+
+	function registerArkChunk(chunkName, methods) {
+		if (!chunkName || !methods || typeof methods !== 'object') return;
+		_loadedChunks[chunkName] = true;
+		_chunkMethodsCache[chunkName] = methods;
+
+		if (typeof window !== 'undefined') {
+			if (window.__ARK_VIEW_PROTO__) {
+				_mergeMethodsIntoTarget(window.__ARK_VIEW_PROTO__, methods, true);
+			}
+			const seen = [];
+			[window._arkViewInstance, window._arkActiveDashboard, window.arkDashboard].forEach(function(inst) {
+				if (inst && seen.indexOf(inst) === -1) {
+					seen.push(inst);
+					_mergeMethodsIntoTarget(inst, methods, true);
+				}
+			});
+		}
+		if (typeof view !== 'undefined' && view && view.prototype) {
+			if (typeof window === 'undefined' || view.prototype !== window.__ARK_VIEW_PROTO__) {
+				_mergeMethodsIntoTarget(view.prototype, methods, true);
+			}
+		}
+
+		const resolver = _chunkResolvers[chunkName];
+		if (resolver) {
+			delete _chunkResolvers[chunkName];
+			resolver.resolve(methods);
+		}
+
+		if (typeof document !== 'undefined') {
+			const inst = _getActiveViewInstance();
+			const root = (inst && inst.dashboardRoot) || (document.querySelector && document.querySelector('.ex-dashboard')) || document.body;
+			if (root) {
+				Promise.resolve().then(function() {
+					hydrateLazyCardsIn(root, inst, chunkName);
+				});
+			}
+		}
+	}
+
+	function ensureArkChunk(chunkName) {
+		if (!chunkName) return Promise.reject(new Error('Missing chunk name'));
+		if (_loadedChunks[chunkName]) {
+			return Promise.resolve(_chunkMethodsCache[chunkName] || true);
+		}
+		if (_chunkPromises[chunkName]) {
+			return _chunkPromises[chunkName];
+		}
+
+		const promise = new Promise(function(resolve, reject) {
+			if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+				delete _chunkPromises[chunkName];
+				delete _chunkResolvers[chunkName];
+				return reject(new Error('DOM unavailable to load chunk: ' + chunkName));
+			}
+
+			_chunkResolvers[chunkName] = { resolve: resolve, reject: reject };
+
+			const script = document.createElement('script');
+			script.type = 'text/javascript';
+			script.async = true;
+			script.setAttribute('data-ark-chunk', chunkName);
+			script.src = _chunkScriptUrl(chunkName);
+
+			script.onload = function() {
+				if (_loadedChunks[chunkName]) {
+					if (_chunkResolvers[chunkName]) {
+						const r = _chunkResolvers[chunkName];
+						delete _chunkResolvers[chunkName];
+						r.resolve(_chunkMethodsCache[chunkName] || true);
+					}
+					return;
+				}
+				if (script.parentNode) script.parentNode.removeChild(script);
+				delete _chunkPromises[chunkName];
+				delete _chunkResolvers[chunkName];
+				reject(new Error('[ARK UI] Chunk loaded without registering: ' + chunkName));
+			};
+
+			script.onerror = function() {
+				if (script.parentNode) script.parentNode.removeChild(script);
+				delete _chunkPromises[chunkName];
+				delete _chunkResolvers[chunkName];
+				reject(new Error('[ARK UI] Failed to load chunk: ' + chunkName));
+			};
+
+			const head = (document.querySelector && document.querySelector('head')) || document.head || document.documentElement;
+			head.appendChild(script);
+		});
+
+		_chunkPromises[chunkName] = promise;
+		return promise;
+	}
+
+	function _buildCardPlaceholder(methodName, chunkName) {
+		const spec = ARK_LAZY_CARD_SPECS[methodName];
+		const attrs = {
+			'class': (spec ? spec.cls : 'ex-card') + ' ex-ark-lazy-placeholder',
+			'id': spec && spec.id ? spec.id : '',
+			'data-ark-lazy-chunk': chunkName,
+			'data-ark-lazy-method': methodName
+		};
+		if (!attrs.id) delete attrs.id;
+		if (spec && spec.panels) attrs['data-ark-panels'] = spec.panels;
+		if (spec && spec.feature) attrs['data-ark-feature'] = spec.feature;
+		if (spec && spec.style) attrs.style = spec.style;
+		const titleText = spec && spec.title ? spec.title : methodName;
+		const loadingLabel = (typeof _t === 'function') ? _t('Carregando…') : 'Carregando…';
+		if (typeof E === 'function') {
+			return E('section', attrs, [
+				E('div', { 'class': 'ex-card-title' }, [
+					E('div', {}, [
+						E('h3', {}, [titleText]),
+						E('small', { 'class': 'ex-muted' }, [loadingLabel])
+					])
+				])
+			]);
+		}
+		if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+			const el = document.createElement('section');
+			Object.keys(attrs).forEach(function(k) { el.setAttribute(k, attrs[k]); });
+			return el;
+		}
+		return null;
+	}
+
+	function _isElementVisibleInPanel(el) {
+		if (!el || !el.classList) return false;
+		if (el.classList.contains('ark-v2-panel-hidden')) return false;
+		if (el.classList.contains('ark-feature-uninstalled-hidden')) return false;
+		if (el.style && el.style.display === 'none') return false;
+		return true;
+	}
+
+	function _replaceSingleLazyPlaceholder(placeholder, inst) {
+		if (!placeholder || !placeholder.parentNode) return false;
+		const methodName = placeholder.getAttribute('data-ark-lazy-method');
+		const chunkName = placeholder.getAttribute('data-ark-lazy-chunk');
+		if (!methodName || !chunkName || !_loadedChunks[chunkName]) return false;
+		const realFn = inst && inst[methodName];
+		if (typeof realFn !== 'function' || realFn._arkIsLazyStub) return false;
+
+		const spec = ARK_LAZY_CARD_SPECS[methodName] || {};
+		let arg;
+		if (typeof spec.buildArg === 'function') {
+			arg = spec.buildArg(inst);
+		} else if (spec.passData) {
+			arg = inst.currentData || {};
+		}
+
+		let realNode = null;
+		try {
+			realNode = (arg !== undefined) ? realFn.call(inst, arg) : realFn.call(inst);
+		} catch (e) {
+			console.warn('[ARK UI] Failed to hydrate lazy card ' + methodName + ':', e);
+			placeholder.removeAttribute('data-ark-lazy-hydrating');
+			return false;
+		}
+
+		if (!realNode || typeof realNode === 'string') {
+			placeholder.parentNode.removeChild(placeholder);
+			return true;
+		}
+
+		const preserveAttrs = ['data-ark-panels', 'data-ark-feature', 'id'];
+		preserveAttrs.forEach(function(attr) {
+			const val = placeholder.getAttribute(attr);
+			if (val && realNode.setAttribute && (!realNode.getAttribute || !realNode.getAttribute(attr))) {
+				realNode.setAttribute(attr, val);
+			}
+		});
+		if (realNode.classList && placeholder.classList) {
+			['ark-v2-panel-hidden', 'ark-feature-uninstalled-hidden', 'is-dev-uninstalled'].forEach(function(cls) {
+				if (placeholder.classList.contains(cls)) realNode.classList.add(cls);
+			});
+		}
+
+		placeholder.parentNode.replaceChild(realNode, placeholder);
+
+		if (typeof translateTree === 'function' && typeof dashboardLanguage !== 'undefined' && dashboardLanguage !== 'pt-br') {
+			try { translateTree(realNode); } catch (e) {}
+		}
+		if (typeof spec.updater === 'function') {
+			try { spec.updater(inst); } catch (e) {}
+		}
+		return true;
+	}
+
+	function hydrateLazyCardsIn(container, viewInst, onlyChunk, onlyVisible) {
+		const inst = viewInst || _getActiveViewInstance();
+		const root = container || (inst && inst.dashboardRoot) || (typeof document !== 'undefined' && document.querySelector && document.querySelector('.ex-dashboard'));
+		if (!root || !root.querySelectorAll || !inst) return Promise.resolve(0);
+
+		const chunkFilter = (typeof onlyChunk === 'string' && onlyChunk) ? onlyChunk : null;
+		const selector = chunkFilter
+			? '[data-ark-lazy-chunk="' + chunkFilter + '"][data-ark-lazy-method]'
+			: '[data-ark-lazy-chunk][data-ark-lazy-method]';
+		const rawNodes = Array.prototype.slice.call(root.querySelectorAll(selector));
+		const targets = rawNodes.filter(function(el) {
+			if (!el || !el.parentNode) return false;
+			if (el.getAttribute('data-ark-lazy-hydrating') === '1') return false;
+			if (onlyVisible && !_isElementVisibleInPanel(el)) return false;
+			if (chunkFilter && !_loadedChunks[chunkFilter]) return false;
+			return true;
+		});
+		if (!targets.length) return Promise.resolve(0);
+
+		const neededChunks = Object.create(null);
+		targets.forEach(function(el) {
+			const cn = el.getAttribute('data-ark-lazy-chunk');
+			if (cn) neededChunks[cn] = true;
+			el.setAttribute('data-ark-lazy-hydrating', '1');
+		});
+
+		const chunkNames = Object.keys(neededChunks);
+		return Promise.all(chunkNames.map(function(cn) {
+			return ensureArkChunk(cn).catch(function(err) {
+				console.warn(err && err.message ? err.message : err);
+				return null;
+			});
+		})).then(function() {
+			let count = 0;
+			targets.forEach(function(el) {
+				if (!el.parentNode) return;
+				const cn = el.getAttribute('data-ark-lazy-chunk');
+				if (!_loadedChunks[cn]) {
+					el.removeAttribute('data-ark-lazy-hydrating');
+					return;
+				}
+				if (_replaceSingleLazyPlaceholder(el, inst)) count++;
+			});
+			if (count > 0 && typeof inst.applyFeatureVisibilityAndLifecycle === 'function') {
+				try { inst.applyFeatureVisibilityAndLifecycle(inst.dashboardRoot || root); } catch (e) {}
+			}
+			return count;
+		});
+	}
+
+	function scheduleIdleLazyHydration(root, viewInst) {
+		if (typeof window === 'undefined') return;
+		const run = function() {
+			const inst = viewInst || _getActiveViewInstance();
+			const targetRoot = root || (inst && inst.dashboardRoot) || (typeof document !== 'undefined' && document.querySelector && document.querySelector('.ex-dashboard'));
+			if (targetRoot && inst) {
+				hydrateLazyCardsIn(targetRoot, inst, null, true);
+			}
+		};
+		if (typeof window.requestIdleCallback === 'function') {
+			window.requestIdleCallback(run, { timeout: 2000 });
+		} else if (typeof window.setTimeout === 'function') {
+			window.setTimeout(run, 1200);
+		}
+	}
+
+	function _makeLazyStub(methodName, chunkName) {
+		if (Object.prototype.hasOwnProperty.call(ARK_LAZY_SYNC_GETTERS, methodName)) {
+			const getter = function() {
+				return ARK_LAZY_SYNC_GETTERS[methodName].call(this);
+			};
+			getter._arkIsLazyStub = true;
+			getter._arkLazyChunk = chunkName;
+			return getter;
+		}
+		if (Object.prototype.hasOwnProperty.call(ARK_LAZY_CARD_SPECS, methodName)) {
+			const cardStub = function() {
+				if (_loadedChunks[chunkName] && _chunkMethodsCache[chunkName] && typeof _chunkMethodsCache[chunkName][methodName] === 'function') {
+					return _chunkMethodsCache[chunkName][methodName].apply(this, arguments);
+				}
+				return _buildCardPlaceholder(methodName, chunkName);
+			};
+			cardStub._arkIsLazyStub = true;
+			cardStub._arkLazyChunk = chunkName;
+			return cardStub;
+		}
+		if (ARK_LAZY_NOOP_HOOKS[methodName]) {
+			const noopStub = function() {
+				if (_loadedChunks[chunkName] && _chunkMethodsCache[chunkName] && typeof _chunkMethodsCache[chunkName][methodName] === 'function') {
+					return _chunkMethodsCache[chunkName][methodName].apply(this, arguments);
+				}
+				return Promise.resolve();
+			};
+			noopStub._arkIsLazyStub = true;
+			noopStub._arkLazyChunk = chunkName;
+			return noopStub;
+		}
+		const actionStub = function() {
+			const self = this;
+			const args = Array.prototype.slice.call(arguments);
+			return ensureArkChunk(chunkName).then(function() {
+				const realFn = (self && self[methodName]) || (_chunkMethodsCache[chunkName] && _chunkMethodsCache[chunkName][methodName]);
+				if (typeof realFn === 'function' && !realFn._arkIsLazyStub) {
+					return realFn.apply(self, args);
+				}
+				return undefined;
+			});
+		};
+		actionStub._arkIsLazyStub = true;
+		actionStub._arkLazyChunk = chunkName;
+		return actionStub;
+	}
+
+	function createArkLazyStubMethods() {
+		const stubs = {};
+		Object.keys(_methodToChunk).forEach(function(methodName) {
+			stubs[methodName] = _makeLazyStub(methodName, _methodToChunk[methodName]);
+		});
+		stubs.hydrateLazyCardsIn = function(container, arg2, arg3, arg4) {
+			let inst = this;
+			let onlyChunk = null;
+			let onlyVisible = false;
+			if (arg2 && typeof arg2 === 'object') {
+				inst = arg2;
+				onlyChunk = (typeof arg3 === 'string' && arg3) ? arg3 : null;
+				onlyVisible = !!arg4;
+			} else if (typeof arg2 === 'string' && arg2) {
+				onlyChunk = arg2;
+				onlyVisible = !!arg3;
+			} else {
+				onlyVisible = !!arg3;
+			}
+			return hydrateLazyCardsIn(container || (inst && inst.dashboardRoot), inst, onlyChunk, onlyVisible);
+		};
+		stubs.ensureArkChunk = ensureArkChunk;
+		return stubs;
+	}
+
+	function installArkLazyViewHooks(viewClass) {
+		if (!viewClass || !viewClass.prototype) return;
+		const proto = viewClass.prototype;
+		if (typeof window !== 'undefined') {
+			window.__ARK_VIEW_PROTO__ = proto;
+		}
+		if (typeof proto.switchV2Panel === 'function' && !proto.switchV2Panel._arkLazyWrapped) {
+			const origSwitch = proto.switchV2Panel;
+			const wrappedSwitch = function(panelId, scrollTargetId) {
+				const res = origSwitch.apply(this, arguments);
+				const inst = this;
+				if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+					window.setTimeout(function() {
+						const root = inst.dashboardRoot || (typeof document !== 'undefined' && document.querySelector && document.querySelector('.ex-dashboard'));
+						if (root) {
+							hydrateLazyCardsIn(root, inst, null, true);
+						}
+					}, 0);
+				}
+				return res;
+			};
+			wrappedSwitch._arkLazyWrapped = true;
+			proto.switchV2Panel = wrappedSwitch;
+		}
+		if (typeof proto.render === 'function' && !proto.render._arkLazyWrapped) {
+			const origRender = proto.render;
+			const wrappedRender = function() {
+				const inst = this;
+				if (typeof window !== 'undefined') {
+					window._arkViewInstance = inst;
+				}
+				const out = origRender.apply(this, arguments);
+				Promise.resolve(out).then(function(root) {
+					scheduleIdleLazyHydration(root, inst);
+				}).catch(function() {});
+				return out;
+			};
+			wrappedRender._arkLazyWrapped = true;
+			proto.render = wrappedRender;
+		}
+	}
+
+	if (typeof window !== 'undefined') {
+		window.__ARK_CHUNK_MANIFEST__ = ARK_CHUNK_MANIFEST;
+		window.__ARK_LAZY_CHUNKS__ = _loadedChunks;
+		window.__ARK_REGISTER_CHUNK__ = registerArkChunk;
+		window.ensureArkChunk = ensureArkChunk;
+		window.hydrateLazyCardsIn = hydrateLazyCardsIn;
+		window.createArkLazyStubMethods = createArkLazyStubMethods;
+		window.installArkLazyViewHooks = installArkLazyViewHooks;
+		window.scheduleIdleLazyHydration = scheduleIdleLazyHydration;
+	}
+})();
+
 // /src/modules/lifecycle.js - ARK Router LuCI View Module
 var _t = (typeof _t === 'function') ? _t : function(s) { return typeof translateText === 'function' ? translateText(s) : s; };
+const callArkTurboHwInfo = (typeof rpc !== 'undefined' && typeof rpc.declare === 'function')
+	? rpc.declare({ object: 'ark.turbo', method: 'hw_info', expect: {} })
+	: null;
 const lifecycleMethods = {
 	board: {}, countries: [], capabilities: {features:{}}, previous: {}, trafficPrevious: {}, trafficAt: 0, currentData: null, recommendedChannels: null, speedResults: {}, refreshTimer: null, clockTimer: null, dashboardRoot: null, deviceSortKey: 'total', deviceSortDir: 'desc', starlinkTelemetryTimer: null, starlinkTelemetryStopTimer: null, starlinkTelemetryActive: false, starlinkTelemetryWan: null, starlinkWanOrder: [], starlinkResults: {},
+	isArkShaperCapable: function(data, audit) {
+		const aud = audit || this.arkSqmAuditCache || {};
+		if (aud.ark_shaper_capable === true) return true;
+		if (aud.ark_shaper_capable === false) return false;
+		const d = data || this.currentData || {};
+		const eqVals = values(d.equipeDashboardConfig);
+		if (eqVals && eqVals.settings && eqVals.settings.sqm_engine === 'ark_shaper') return true;
+		const sqmVals = values(d.sqm);
+		return Object.keys(sqmVals).some(function(k) {
+			return !!(sqmVals[k] && sqmVals[k].ark_engine === 'ark_shaper');
+		});
+	},
+	resolveSqmEngine: function(data, audit) {
+		const d = data || this.currentData || {};
+		const aud = audit || this.arkSqmAuditCache || {};
+		const capable = this.isArkShaperCapable(d, aud);
+		const asVals = values(d.arkShaperConfig);
+		const asMain = (asVals && asVals.main) || {};
+		const eqVals = values(d.equipeDashboardConfig);
+		const eqEng = (eqVals && eqVals.settings && eqVals.settings.sqm_engine) || '';
+		const sqmVals = values(d.sqm);
+		const profiles = sqmWanProfiles(d);
+		if (capable) {
+			if (asMain.enabled === '1' && (!asMain.engine || asMain.engine === 'ark_shaper')) return 'ark_shaper';
+			if (aud.sqm_engine === 'ark_shaper' && asMain.enabled !== '0') return 'ark_shaper';
+			if (eqEng === 'ark_shaper' && (asMain.enabled === '1' || asMain.saved_enabled === '1' || asMain.enabled == null)) return 'ark_shaper';
+			if (profiles.some(function(p) { return !!(sqmVals[p.section] && sqmVals[p.section].ark_engine === 'ark_shaper'); }) && asMain.enabled !== '0') return 'ark_shaper';
+		}
+		if (aud.sqm_engine === 'hfsc_fq_codel' || eqEng === 'hfsc_fq_codel' || profiles.some(function(p) {
+			const q = sqmVals[p.section];
+			return !!(q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
+		})) {
+			return 'hfsc_fq_codel';
+		}
+		return 'cake';
+	},
 	_mapLangToken: function(raw) {
 		const token = String(raw || '').trim().toLowerCase().replace(/_/g, '-');
 		if (!token || token === 'auto') return '';
@@ -4523,6 +5227,22 @@ const lifecycleMethods = {
 			: (needSlow ? safe(callUciGet('mwan3'), { values: {} }) : Promise.resolve((this.currentData && this.currentData.mwanConfig) || { values: {} }));
 		const slowRaw = this._cachedSlowRaw || {};
 		const cur = this.currentData || {};
+		const hwInfoPromise = (function() {
+			const fallbackHw = function() {
+				return safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-hardware-info' ]), {});
+			};
+			if (callArkTurboHwInfo) {
+				return Promise.resolve().then(function() {
+					return callArkTurboHwInfo();
+				}).then(function(res) {
+					if (res && typeof res === 'object' && Object.keys(res).length > 0 && (res.cpu || res.model || res.ports || res.memory)) {
+						return res;
+					}
+					return fallbackHw();
+				}).catch(fallbackHw);
+			}
+			return fallbackHw();
+		})();
 		return Promise.all([
 			safe(callSystemInfo(), {}), safe(callInterfaceDump(), { interface: [] }),
 			mwanPromise, safe(callDHCPLeases(), { dhcp_leases: [] }),
@@ -4543,11 +5263,12 @@ const lifecycleMethods = {
 			needSlow ? safe(fs.read('/tmp/equipe-wan-daily.csv'), '') : Promise.resolve(cur.wanDaily || ''),
 			needSlow ? safe(callHostHints(), {}) : Promise.resolve(cur.hostHints || {}),
 			needSlow ? safe(fs.read('/proc/net/arp'), '') : Promise.resolve(cur.arpTable || ''),
-			safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-hardware-info' ]), {}),
+			hwInfoPromise,
 			needSlow ? safe(callUciGet('equipe_dashboard'), { values: {} }) : Promise.resolve(cur.equipeDashboardConfig || { values: {} }),
 			needFp ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-fingerprints' ]), {}) : Promise.resolve(slowRaw.fingerprints || {}),
 			needStations ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-stations' ]), {}) : Promise.resolve(slowRaw.deviceStations || {}),
-			needSlow ? safe(fs.read('/tmp/ark-doctor-last.json'), '') : Promise.resolve(slowRaw.doctorLast || '')
+			needSlow ? safe(fs.read('/tmp/ark-doctor-last.json'), '') : Promise.resolve(slowRaw.doctorLast || ''),
+			needSlow ? safe(callUciGet('ark_shaper'), { values: {} }) : Promise.resolve(cur.arkShaperConfig || { values: {} })
 		]).then(function(r) {
 			if (needSlow) {
 				self._lastSlowSyncAt = Date.now();
@@ -4565,7 +5286,13 @@ const lifecycleMethods = {
 				deviceStations: r[24],
 				doctorLast: r[25]
 			};
-			const hardwareInfo = (function(){ try { return JSON.parse((r[21] && r[21].stdout) || '{}'); } catch(e){ return {}; } })();
+			const hardwareInfo = (function(){
+				const rawHw = r[21];
+				if (rawHw && typeof rawHw === 'object' && typeof rawHw.stdout === 'undefined' && (rawHw.cpu || rawHw.model || rawHw.ports || rawHw.memory)) {
+					return rawHw;
+				}
+				try { return JSON.parse((rawHw && rawHw.stdout) || '{}'); } catch(e){ return {}; }
+			})();
 			const interfaces=r[1], networkConfig=r[9], networkValues=values(networkConfig), topology=wifiTopology(r[15], r[6]), lanPorts=lanPortsFromNetwork(networkConfig, hardwareInfo);
 			const equipeDashboardConfig=r[22] || { values: {} };
 			const pingCfg = getPingTargetInfo({ equipeDashboardConfig: equipeDashboardConfig });
@@ -4666,6 +5393,7 @@ const lifecycleMethods = {
 				hostHints: r[19] || {}, arpTable: r[20] || '',
 				hardwareInfo: hardwareInfo,
 				equipeDashboardConfig: equipeDashboardConfig,
+				arkShaperConfig: r[26] || { values: {} },
 				deviceFingerprints: (function(){
 					try {
 						const raw = JSON.parse((r[23] && r[23].stdout) || '{}');
@@ -4919,7 +5647,9 @@ const lifecycleMethods = {
 			this._stopLifecycleTimers();
 			return;
 		}
-		const wait=delay!=null?delay:(this.currentData?this.adaptiveRefreshSeconds(this.currentData)*1000:3000);
+		const isHiddenInit = (typeof document !== 'undefined' && document.hidden);
+		let wait = delay != null ? delay : (this.currentData ? this.adaptiveRefreshSeconds(this.currentData) * 1000 : 3000);
+		if (isHiddenInit && wait < 25000) wait = 25000;
 		this.refreshTimer=window.setTimeout(L.bind(function(){
 			if (this.dashboardRoot && typeof document !== 'undefined' && document.body && !document.body.contains(this.dashboardRoot)) {
 				this._stopLifecycleTimers();
@@ -4928,15 +5658,22 @@ const lifecycleMethods = {
 			if (typeof location !== 'undefined' && location.pathname.indexOf('/equipe-dashboard') === -1 && location.pathname.indexOf('/admin/status/overview') === -1) {
 				return;
 			}
-			if(typeof document !== 'undefined' && document.hidden){
+			if (typeof document !== 'undefined' && document.hidden) {
 				this.refreshPaused = true;
-				return;
+				const hiddenNow = Date.now();
+				if (this._lastHiddenPollAt && (hiddenNow - this._lastHiddenPollAt) < 25000) {
+					this.scheduleAdaptiveRefresh(Math.max(25000 - (hiddenNow - this._lastHiddenPollAt), 25000));
+					return;
+				}
+				this._lastHiddenPollAt = hiddenNow;
+			} else {
+				this.refreshPaused = false;
+				this._lastHiddenPollAt = 0;
 			}
 			if (typeof isPollingSuppressed === 'function' && isPollingSuppressed()) {
 				this.scheduleAdaptiveRefresh(1200);
 				return;
 			}
-			this.refreshPaused = false;
 			const pollEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
 			this.fetchDataTimed(9000, true).then(L.bind(function(data){
 				const curEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
@@ -4945,8 +5682,10 @@ const lifecycleMethods = {
 					return;
 				}
 				this.update(data);
-				this.scheduleAdaptiveRefresh();
-			},this)).catch(L.bind(function(){this.scheduleAdaptiveRefresh(3000);},this));
+				this.scheduleAdaptiveRefresh(typeof document !== 'undefined' && document.hidden ? 25000 : undefined);
+			},this)).catch(L.bind(function(){
+				this.scheduleAdaptiveRefresh(typeof document !== 'undefined' && document.hidden ? 25000 : 3000);
+			},this));
 		},this),Math.max(250,wait));
 	},
 
@@ -5240,8 +5979,12 @@ const lifecycleMethods = {
 		const clatWarnEl=document.getElementById('ex-qos-clat-warning');
 		const curIpv6Mode=(eqVals.ipv6&&eqVals.ipv6.mode)||'';
 		if(clatWarnEl)clatWarnEl.style.display=(!isSatelliteOrAp(data)&&curIpv6Mode==='ipv6_clat')?'flex':'none';
-		const isHfscEngine=qosWanProfiles.some(function(profile){const q=sqm[profile.section];return !!(q&&(q.ark_engine==='hfsc_fq_codel'||q.script==='ark_hfsc_fqcodel.qos'));});
-		const engBtnCake=document.getElementById('ex-qos-engine-btn-cake'), engBtnHfsc=document.getElementById('ex-qos-engine-btn-hfsc'), engPill=document.getElementById('ex-qos-engine-active-pill');
+		const activeSqmEng=(typeof this.resolveSqmEngine==='function')?this.resolveSqmEngine(data):(qosWanProfiles.some(function(profile){const q=sqm[profile.section];return !!(q&&(q.ark_engine==='hfsc_fq_codel'||q.script==='ark_hfsc_fqcodel.qos'));})?'hfsc_fq_codel':'cake');
+		const isArkShaperEngine=(activeSqmEng==='ark_shaper');
+		const isHfscEngine=(activeSqmEng==='hfsc_fq_codel');
+		const isCakeEngine=(activeSqmEng==='cake');
+		const arkShaperCapable=(typeof this.isArkShaperCapable==='function')?this.isArkShaperCapable(data):false;
+		const engBtnCake=document.getElementById('ex-qos-engine-btn-cake'), engBtnHfsc=document.getElementById('ex-qos-engine-btn-hfsc'), engBtnArk=document.getElementById('ex-qos-engine-btn-arkshaper'), engPill=document.getElementById('ex-qos-engine-active-pill'), engSelTitle=document.getElementById('ex-qos-engine-selector-title');
 		const isSat = isSatelliteOrAp(data);
 		if (isSat) {
 			setPill('ex-qos-status', 'standby', _t('MESTRE GERENCIA'));
@@ -5251,9 +5994,10 @@ const lifecycleMethods = {
 			if (gpToggle) { gpToggle.checked = false; gpToggle.disabled = true; }
 			if (psToggle) { psToggle.checked = false; psToggle.disabled = true; }
 		} else {
-			setPill('ex-qos-status',qe?'online':'standby',qe?(isHfscEngine?_t('ATIVO • HFSC + FQ-CoDel'):_t('ATIVO • CAKE')):_t('DESLIGADO'));
+			setPill('ex-qos-status',qe?'online':'standby',qe?(isArkShaperEngine?_t('ATIVO • ARK Shaper v2'):(isHfscEngine?_t('ATIVO • HFSC + FQ-CoDel'):_t('ATIVO • CAKE'))):_t('DESLIGADO'));
 			const qosCardHeading=document.getElementById('ex-qos-card-heading');
-			if(qosCardHeading)qosCardHeading.textContent=isHfscEngine?'SQM / QoS (HFSC + FQ-CoDel Turbo)':'SQM / QoS (CAKE Layer Cake)';
+			if(qosCardHeading)qosCardHeading.textContent=isArkShaperEngine?_t('SQM / QoS (ARK Shaper v2 eBPF)'):(isHfscEngine?_t('SQM / QoS (HFSC + FQ-CoDel Turbo)'):_t('SQM / QoS (CAKE Layer Cake)'));
+			if(engSelTitle)engSelTitle.textContent=arkShaperCapable?_t('⚙️ Motor de QoS (Escolha entre as 3 Opções):'):_t('⚙️ Motor de QoS (Escolha entre as 2 Opções):');
 			if(qosToggle&&!this._sqmToggleBusy){qosToggle.checked=qe;qosToggle.disabled=false;}
 			if(qosToggleState&&!this._sqmToggleBusy)qosToggleState.textContent=qe?_t('Ligado'):_t('Desativado');
 			if(wfToggle&&!wfToggle.disabled){wfToggle.checked=isWfAplus;}
@@ -5269,21 +6013,29 @@ const lifecycleMethods = {
 				psToggleState.style.color=isPacketSteering?'#2dd4bf':'#94a3b8';
 			}
 			if(engBtnCake&&engBtnCake.getAttribute('data-busy')!=='1'){
-				engBtnCake.style.background=!isHfscEngine?'linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(6, 78, 59, 0.12))':'var(--ex-surface, rgba(127, 127, 127, 0.06))';
-				engBtnCake.style.border=!isHfscEngine?'2px solid #10b981':'1px solid rgba(127, 127, 127, 0.24)';
-				engBtnCake.style.boxShadow=!isHfscEngine?'0 0 18px rgba(16, 185, 129, 0.18)':'none';
+				engBtnCake.style.background=isCakeEngine?'linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(6, 78, 59, 0.12))':'var(--ex-surface, rgba(127, 127, 127, 0.06))';
+				engBtnCake.style.border=isCakeEngine?'2px solid #10b981':'1px solid rgba(127, 127, 127, 0.24)';
+				engBtnCake.style.boxShadow=isCakeEngine?'0 0 18px rgba(16, 185, 129, 0.18)':'none';
 			}
 			if(engBtnHfsc&&engBtnHfsc.getAttribute('data-busy')!=='1'){
 				engBtnHfsc.style.background=isHfscEngine?'linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(12, 74, 110, 0.14))':'var(--ex-surface, rgba(127, 127, 127, 0.06))';
 				engBtnHfsc.style.border=isHfscEngine?'2px solid #38bdf8':'1px solid rgba(127, 127, 127, 0.24)';
 				engBtnHfsc.style.boxShadow=isHfscEngine?'0 0 18px rgba(56, 189, 248, 0.18)':'none';
 			}
-			const engStateCake=document.getElementById('ex-qos-engine-state-cake'), engStateHfsc=document.getElementById('ex-qos-engine-state-hfsc');
+			if(engBtnArk){
+				engBtnArk.style.display=arkShaperCapable?'flex':'none';
+				if(engBtnArk.getAttribute('data-busy')!=='1'){
+					engBtnArk.style.background=isArkShaperEngine?'linear-gradient(135deg, rgba(139, 92, 246, 0.20), rgba(49, 46, 129, 0.22))':'var(--ex-surface, rgba(127, 127, 127, 0.06))';
+					engBtnArk.style.border=isArkShaperEngine?'2px solid #8b5cf6':'1px solid rgba(127, 127, 127, 0.24)';
+					engBtnArk.style.boxShadow=isArkShaperEngine?'0 0 18px rgba(139, 92, 246, 0.22)':'none';
+				}
+			}
+			const engStateCake=document.getElementById('ex-qos-engine-state-cake'), engStateHfsc=document.getElementById('ex-qos-engine-state-hfsc'), engStateArk=document.getElementById('ex-qos-engine-state-arkshaper');
 			if(engStateCake){
-				engStateCake.textContent=!isHfscEngine?_t('● ATIVO AGORA'):_t('○ Ativar');
-				engStateCake.style.background=!isHfscEngine?'#10b981':'rgba(127, 127, 127, 0.14)';
-				engStateCake.style.color=!isHfscEngine?'#052e16':'var(--ex-muted, inherit)';
-				engStateCake.style.fontWeight=!isHfscEngine?'800':'600';
+				engStateCake.textContent=isCakeEngine?_t('● ATIVO AGORA'):_t('○ Ativar');
+				engStateCake.style.background=isCakeEngine?'#10b981':'rgba(127, 127, 127, 0.14)';
+				engStateCake.style.color=isCakeEngine?'#052e16':'var(--ex-muted, inherit)';
+				engStateCake.style.fontWeight=isCakeEngine?'800':'600';
 			}
 			if(engStateHfsc){
 				engStateHfsc.textContent=isHfscEngine?_t('● ATIVO AGORA'):_t('○ Ativar');
@@ -5291,11 +6043,17 @@ const lifecycleMethods = {
 				engStateHfsc.style.color=isHfscEngine?'#082f49':'var(--ex-muted, inherit)';
 				engStateHfsc.style.fontWeight=isHfscEngine?'800':'600';
 			}
+			if(engStateArk){
+				engStateArk.textContent=isArkShaperEngine?_t('● ATIVO AGORA'):_t('○ Ativar');
+				engStateArk.style.background=isArkShaperEngine?'#a78bfa':'rgba(127, 127, 127, 0.14)';
+				engStateArk.style.color=isArkShaperEngine?'#1e1b4b':'var(--ex-muted, inherit)';
+				engStateArk.style.fontWeight=isArkShaperEngine?'800':'600';
+			}
 			if(engPill){
-				engPill.textContent=isHfscEngine?_t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo'):_t('✅ MODELO ATIVO: CAKE (Layer Cake)');
-				engPill.style.color=isHfscEngine?'#0284c7':'#059669';
-				engPill.style.background=isHfscEngine?'rgba(56, 189, 248, 0.18)':'rgba(16, 185, 129, 0.18)';
-				engPill.style.borderColor=isHfscEngine?'rgba(56, 189, 248, 0.45)':'rgba(16, 185, 129, 0.45)';
+				engPill.textContent=isArkShaperEngine?_t('✅ MODELO ATIVO: ARK Shaper v2 (eBPF + Multi-Core)'):(isHfscEngine?_t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo'):_t('✅ MODELO ATIVO: CAKE (Layer Cake)'));
+				engPill.style.color=isArkShaperEngine?'#a78bfa':(isHfscEngine?'#0284c7':'#059669');
+				engPill.style.background=isArkShaperEngine?'rgba(139, 92, 246, 0.18)':(isHfscEngine?'rgba(56, 189, 248, 0.18)':'rgba(16, 185, 129, 0.18)');
+				engPill.style.borderColor=isArkShaperEngine?'rgba(167, 139, 250, 0.48)':(isHfscEngine?'rgba(56, 189, 248, 0.45)':'rgba(16, 185, 129, 0.45)');
 			}
 		}
 		const fmtLimit=function(v){v=Number(v)||0;return v>0?(v/1000).toFixed(1)+' Mbps':_t('Ilimitado');};
@@ -8024,6 +8782,8 @@ const networkMethods = {
 	isGamerSqmEnabled: function(data) {
 		const d = data || this.currentData || {};
 		if (isSatelliteOrAp(d)) return false;
+		const asVals = values(d.arkShaperConfig);
+		if (asVals && asVals.main && asVals.main.enabled === '1') return true;
 		const ed = values(d.equipeDashboardConfig);
 		const edSqm = ed.sqm || (d.equipeDashboardConfig && d.equipeDashboardConfig.sqm) || {};
 		if (edSqm.user_disabled === '1' || edSqm.user_removed === '1') return false;
@@ -8048,14 +8808,21 @@ const networkMethods = {
 		}
 		const sqm = values(d.sqm);
 		const profiles = sqmWanProfiles(d);
-		const isHfsc = profiles.some(function(p) {
-			const q = sqm[p.section];
-			return !!(q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
-		});
+		const activeEng = (typeof this.resolveSqmEngine === 'function')
+			? this.resolveSqmEngine(d)
+			: (profiles.some(function(p) {
+				const q = sqm[p.section];
+				return !!(q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
+			}) ? 'hfsc_fq_codel' : 'cake');
+		const isArkShaper = activeEng === 'ark_shaper';
+		const isHfsc = activeEng === 'hfsc_fq_codel';
 		const activeProfile = profiles.find(function(p) { return sqm[p.section] && sqm[p.section].enabled === '1'; }) || profiles[0];
 		const activeQueue = (activeProfile && sqm[activeProfile.section]) || {};
 		const activeNetSec = (activeProfile && values(d.networkConfig)[activeProfile.network]) || {};
-		const rateSummary = arkFormatSqmPlanDisplay(activeNetSec, activeQueue, true);
+		const asMain = (values(d.arkShaperConfig) && values(d.arkShaperConfig).main) || {};
+		const rateSummary = (isArkShaper && asMain.download_mbps && asMain.upload_mbps)
+			? ('↓ ' + asMain.download_mbps + ' / ↑ ' + asMain.upload_mbps + ' Mbps')
+			: arkFormatSqmPlanDisplay(activeNetSec, activeQueue, true);
 
 		const heroBtn = document.getElementById('ex-hero-gamer-sqm-btn');
 		if (heroBtn) {
@@ -8083,7 +8850,7 @@ const networkMethods = {
 		if (heroChip) {
 			heroChip.style.display = (!isSat && sqmInstalled && qe) ? 'inline-flex' : 'none';
 			const engEl = document.getElementById('ex-hero-gamer-top-engine');
-			if (engEl) engEl.textContent = isHfsc ? 'HFSC + FQ-CoDel Turbo' : 'CAKE Layer Cake';
+			if (engEl) engEl.textContent = isArkShaper ? _t('ARK Shaper v2') : (isHfsc ? 'HFSC + FQ-CoDel Turbo' : 'CAKE Layer Cake');
 			const rateEl = document.getElementById('ex-hero-gamer-top-rates');
 			if (rateEl) rateEl.textContent = rateSummary;
 		}
@@ -8256,27 +9023,36 @@ const networkMethods = {
 	},
 	selectSqmEngine: function(engine) {
 		if (isSatelliteOrAp(this.currentData)) return Promise.resolve();
-		const targetEngine = (engine === 'hfsc_fq_codel') ? 'hfsc_fq_codel' : 'cake';
+		const targetEngine = (engine === 'ark_shaper') ? 'ark_shaper' : ((engine === 'hfsc_fq_codel') ? 'hfsc_fq_codel' : 'cake');
+		if (targetEngine === 'ark_shaper' && this.arkSqmAuditCache && this.arkSqmAuditCache.ark_shaper_capable === false) {
+			const miss = this.arkSqmAuditCache.ark_shaper_missing || '';
+			ui.addNotification(null, E('p', {}, [miss ? (_t('ARK Shaper v2 bloqueado — dependências ausentes:') + ' ' + miss) : _t('ARK Shaper v2 nao instalado neste roteador')]), 'danger');
+			return Promise.resolve();
+		}
 		const btnCake = document.getElementById('ex-qos-engine-btn-cake');
 		const btnHfsc = document.getElementById('ex-qos-engine-btn-hfsc');
+		const btnArk = document.getElementById('ex-qos-engine-btn-arkshaper');
 		const pillEl = document.getElementById('ex-qos-engine-active-pill');
-		if ((btnCake && btnCake.getAttribute('data-busy') === '1') || (btnHfsc && btnHfsc.getAttribute('data-busy') === '1')) {
+		if ((btnCake && btnCake.getAttribute('data-busy') === '1') || (btnHfsc && btnHfsc.getAttribute('data-busy') === '1') || (btnArk && btnArk.getAttribute('data-busy') === '1')) {
 			return Promise.resolve();
 		}
 		if (btnCake) { btnCake.setAttribute('data-busy', '1'); btnCake.style.opacity = '0.65'; }
 		if (btnHfsc) { btnHfsc.setAttribute('data-busy', '1'); btnHfsc.style.opacity = '0.65'; }
+		if (btnArk) { btnArk.setAttribute('data-busy', '1'); btnArk.style.opacity = '0.65'; }
 		if (pillEl) pillEl.textContent = _t('⏳ Aplicando motor de QoS…');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['sqm-engine-select', targetEngine])
 			.then(L.bind(function(res) {
 				if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alternar motor de QoS'));
+				const isArk = targetEngine === 'ark_shaper';
 				const isHfsc = targetEngine === 'hfsc_fq_codel';
+				const isCake = targetEngine === 'cake';
 				if (this.arkSqmAuditCache) this.arkSqmAuditCache.sqm_engine = targetEngine;
 				if (btnCake) {
 					btnCake.removeAttribute('data-busy');
 					btnCake.style.opacity = '1';
-					btnCake.style.background = !isHfsc ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 78, 59, 0.25))' : 'rgba(15, 23, 42, 0.45)';
-					btnCake.style.border = !isHfsc ? '2px solid #10b981' : '1px solid rgba(148, 163, 184, 0.18)';
-					btnCake.style.boxShadow = !isHfsc ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none';
+					btnCake.style.background = isCake ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 78, 59, 0.25))' : 'rgba(15, 23, 42, 0.45)';
+					btnCake.style.border = isCake ? '2px solid #10b981' : '1px solid rgba(148, 163, 184, 0.18)';
+					btnCake.style.boxShadow = isCake ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none';
 				}
 				if (btnHfsc) {
 					btnHfsc.removeAttribute('data-busy');
@@ -8285,40 +9061,57 @@ const networkMethods = {
 					btnHfsc.style.border = isHfsc ? '2px solid #38bdf8' : '1px solid rgba(148, 163, 184, 0.18)';
 					btnHfsc.style.boxShadow = isHfsc ? '0 0 18px rgba(56, 189, 248, 0.18)' : 'none';
 				}
+				if (btnArk) {
+					btnArk.removeAttribute('data-busy');
+					btnArk.style.opacity = '1';
+					btnArk.style.background = isArk ? 'linear-gradient(135deg, rgba(139, 92, 246, 0.22), rgba(49, 46, 129, 0.30))' : 'rgba(15, 23, 42, 0.45)';
+					btnArk.style.border = isArk ? '2px solid #8b5cf6' : '1px solid rgba(148, 163, 184, 0.18)';
+					btnArk.style.boxShadow = isArk ? '0 0 18px rgba(139, 92, 246, 0.22)' : 'none';
+				}
 				const stCake = document.getElementById('ex-qos-engine-state-cake');
 				const stHfsc = document.getElementById('ex-qos-engine-state-hfsc');
+				const stArk = document.getElementById('ex-qos-engine-state-arkshaper');
 				if (stCake) {
-					stCake.textContent = !isHfsc ? _t('● ATIVO AGORA') : _t('○ Clique para ativar');
-					stCake.style.background = !isHfsc ? '#10b981' : 'rgba(148, 163, 184, 0.14)';
-					stCake.style.color = !isHfsc ? '#052e16' : '#94a3b8';
-					stCake.style.fontWeight = !isHfsc ? '800' : '600';
+					stCake.textContent = isCake ? _t('● ATIVO AGORA') : _t('○ Ativar');
+					stCake.style.background = isCake ? '#10b981' : 'rgba(148, 163, 184, 0.14)';
+					stCake.style.color = isCake ? '#052e16' : '#94a3b8';
+					stCake.style.fontWeight = isCake ? '800' : '600';
 				}
 				if (stHfsc) {
-					stHfsc.textContent = isHfsc ? _t('● ATIVO AGORA') : _t('○ Clique para ativar');
+					stHfsc.textContent = isHfsc ? _t('● ATIVO AGORA') : _t('○ Ativar');
 					stHfsc.style.background = isHfsc ? '#38bdf8' : 'rgba(148, 163, 184, 0.14)';
 					stHfsc.style.color = isHfsc ? '#082f49' : '#94a3b8';
 					stHfsc.style.fontWeight = isHfsc ? '800' : '600';
 				}
+				if (stArk) {
+					stArk.textContent = isArk ? _t('● ATIVO AGORA') : _t('○ Ativar');
+					stArk.style.background = isArk ? '#a78bfa' : 'rgba(148, 163, 184, 0.14)';
+					stArk.style.color = isArk ? '#1e1b4b' : '#94a3b8';
+					stArk.style.fontWeight = isArk ? '800' : '600';
+				}
 				if (pillEl) {
-					pillEl.textContent = isHfsc ? _t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo') : _t('✅ MODELO ATIVO: CAKE (Layer Cake)');
-					pillEl.style.color = isHfsc ? '#38bdf8' : '#34d399';
-					pillEl.style.background = isHfsc ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)';
-					pillEl.style.borderColor = isHfsc ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)';
+					pillEl.textContent = isArk ? _t('✅ MODELO ATIVO: ARK Shaper v2 (eBPF + Multi-Core)') : (isHfsc ? _t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo') : _t('✅ MODELO ATIVO: CAKE (Layer Cake)'));
+					pillEl.style.color = isArk ? '#a78bfa' : (isHfsc ? '#38bdf8' : '#34d399');
+					pillEl.style.background = isArk ? 'rgba(139, 92, 246, 0.18)' : (isHfsc ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)');
+					pillEl.style.borderColor = isArk ? 'rgba(167, 139, 250, 0.48)' : (isHfsc ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)');
 				}
 				const qosCardHeading = document.getElementById('ex-qos-card-heading');
-				if (qosCardHeading) qosCardHeading.textContent = isHfsc ? 'SQM / QoS (HFSC + FQ-CoDel Turbo)' : 'SQM / QoS (CAKE Layer Cake)';
+				if (qosCardHeading) qosCardHeading.textContent = isArk ? _t('SQM / QoS (ARK Shaper v2 eBPF)') : (isHfsc ? _t('SQM / QoS (HFSC + FQ-CoDel Turbo)') : _t('SQM / QoS (CAKE Layer Cake)'));
 				const v2SqmPill = document.getElementById('ex-v2-pill-sqm');
 				if (v2SqmPill && v2SqmPill.classList.contains('is-online')) {
-					v2SqmPill.textContent = isHfsc ? _t('HFSC + FQ-CoDel (Ativo)') : _t('CAKE Layer Cake (Ativo)');
+					v2SqmPill.textContent = isArk ? _t('ARK Shaper v2 (Ativo)') : (isHfsc ? _t('HFSC + FQ-CoDel (Ativo)') : _t('CAKE Layer Cake (Ativo)'));
 				}
-				const msg = isHfsc
-					? _t('🚀 Motor HFSC + FQ-CoDel Turbo ativado! Curva Real-Time Gamer (< 1 ms) + FQ-CoDel Gigabit (quantum 1514, menor uso de CPU) + Bulk elástico em operação.')
-					: _t('🛡️ Motor CAKE (Layer Cake) ativado! Isolamento justo por dispositivo (dual-srchost/dsthost) e 4 prioridades DiffServ em operação.');
-				this.triggerImmediateRefresh(msg, 'info');
+				const msg = isArk
+					? _t('⚡ Motor ARK Shaper v2 (eBPF + Multi-Core) ativado! Pacing EDT em microssegundos, VIP Full-MTU, Escudo Anti-Torrent e cake_mq 4 filas em operação.')
+					: (isHfsc
+						? _t('🚀 Motor HFSC + FQ-CoDel Turbo ativado! Curva Real-Time Gamer (< 1 ms) + FQ-CoDel Gigabit (quantum 1514, menor uso de CPU) + Bulk elástico em operação.')
+						: _t('🛡️ Motor CAKE (Layer Cake) ativado! Isolamento justo por dispositivo (dual-srchost/dsthost) e 4 prioridades DiffServ em operação.'));
+				this.triggerImmediateRefresh(msg, 'info', true, true);
 			}, this))
 			.catch(function(e) {
 				if (btnCake) { btnCake.removeAttribute('data-busy'); btnCake.style.opacity = '1'; }
 				if (btnHfsc) { btnHfsc.removeAttribute('data-busy'); btnHfsc.style.opacity = '1'; }
+				if (btnArk) { btnArk.removeAttribute('data-busy'); btnArk.style.opacity = '1'; }
 				ui.addNotification(null, E('p', {}, [e.message || String(e)]), 'danger');
 			});
 	},
@@ -8763,10 +9556,15 @@ const networkMethods = {
 			const initialPacketSteering = (audit.packet_steering_enabled !== false) && !profiles.some(function(p) {
 				return sqm[p.section] && sqm[p.section].packet_steering === '0';
 			});
-			let selectedModalEngine = (audit.sqm_engine === 'hfsc_fq_codel' || profiles.some(function(p) {
-				const q = sqm[p.section];
-				return q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos');
-			})) ? 'hfsc_fq_codel' : 'cake';
+			const modalArkShaperCapable = (typeof this.isArkShaperCapable === 'function')
+				? this.isArkShaperCapable(data, audit)
+				: !!audit.ark_shaper_capable;
+			let selectedModalEngine = (typeof this.resolveSqmEngine === 'function')
+				? this.resolveSqmEngine(data, audit)
+				: ((audit.sqm_engine === 'hfsc_fq_codel' || profiles.some(function(p) {
+					const q = sqm[p.section];
+					return q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos');
+				})) ? 'hfsc_fq_codel' : 'cake');
 			const cakeCutoffMbps = parseInt(audit.cake_ingress_cutoff_mbps, 10) || 330;
 			const firstQueueMode = (profiles[0] && sqm[profiles[0].section] && sqm[profiles[0].section].cake_ingress_mode) || '';
 			const initialCakeIngressMode = (audit.cake_ingress_mode === 'turbo' || audit.cake_ingress_mode === 'full' || audit.cake_ingress_mode === 'auto')
@@ -9298,27 +10096,28 @@ const networkMethods = {
 
 			const modalStateCake = E('span', { style: 'font-size: 10.5px; padding: 3px 9px; border-radius: 999px; white-space: nowrap;' }, []);
 			const modalStateHfsc = E('span', { style: 'font-size: 10.5px; padding: 3px 9px; border-radius: 999px; white-space: nowrap;' }, []);
-			const modalEngineActiveBadge = E('span', { style: 'font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 999px; white-space: nowrap;' }, []);
+			const modalStateArkShaper = E('span', { style: 'font-size: 10.5px; padding: 3px 9px; border-radius: 999px; white-space: nowrap;' }, []);
+			const modalEngineActiveBadge = E('span', { style: 'font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 999px; max-width: 100%; overflow-wrap: break-word;' }, []);
 
 			const modalBtnCake = E('div', {
 				role: 'button',
 				tabindex: '0',
-				style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: #f8fafc; transition: all .18s ease;',
+				style: 'min-width: 0; min-height: 40px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: #f8fafc; transition: all .18s ease;',
 				click: function() {
 					selectedModalEngine = 'cake';
 					updateModalEngineButtons();
 				}
 			}, [
-				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap;' }, [
-					E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #34d399; white-space: nowrap;' }, [_t('🛡️ Opção 1: CAKE (Layer Cake)')]),
+				E('div', { style: 'display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0;' }, [
+					E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #34d399; min-width: 0; overflow-wrap: break-word;' }, [_t('🛡️ Opção 1: CAKE (Layer Cake)')]),
 					modalStateCake
 				]),
-				E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px;' }, [
-					E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.30);' }, [_t('👥 Isolamento Justo por IP')]),
-					E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.22);' }, [_t('📊 4 Filas DiffServ')]),
-					E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.22);' }, [_t('👨‍👩‍👧‍👦 Ideal Residências')])
+				E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;' }, [
+					E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.30);' }, [_t('👥 Isolamento Justo por IP')]),
+					E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.22);' }, [_t('📊 4 Filas DiffServ')]),
+					E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.22);' }, [_t('👨‍👩‍👧‍👦 Ideal Residências')])
 				]),
-				E('div', { style: 'font-size: 12px; line-height: 1.45; color: #e2e8f0;' }, [
+				E('div', { style: 'font-size: 12px; line-height: 1.45; color: #e2e8f0; min-width: 0;' }, [
 					_t('Divide a internet cirurgicamente por aparelho da casa (dual-srchost / dual-dsthost), impedindo que um streaming 4K ou download puxe toda a banda. '),
 					E('strong', { style: 'color: #34d399;' }, [_t('Recomendado para casas com muitos usuários e dezenas de aparelhos em conexões de até ~700–800 Mbps.')])
 				])
@@ -9326,74 +10125,121 @@ const networkMethods = {
 			const modalBtnHfsc = E('div', {
 				role: 'button',
 				tabindex: '0',
-				style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: #f8fafc; transition: all .18s ease;',
+				style: 'min-width: 0; min-height: 40px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: #f8fafc; transition: all .18s ease;',
 				click: function() {
 					selectedModalEngine = 'hfsc_fq_codel';
 					updateModalEngineButtons();
 				}
 			}, [
-				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap;' }, [
-					E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #38bdf8; white-space: nowrap;' }, [_t('🚀 Opção 2: HFSC + FQ-CoDel Turbo')]),
+				E('div', { style: 'display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0;' }, [
+					E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #38bdf8; min-width: 0; overflow-wrap: break-word;' }, [_t('🚀 Opção 2: HFSC + FQ-CoDel Turbo')]),
 					modalStateHfsc
 				]),
-				E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px;' }, [
-					E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.32);' }, [_t('🎮 Curva Gamer < 1 ms')]),
-					E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.10); color: #bae6fd; border: 1px solid rgba(56, 189, 248, 0.22);' }, ['⚡ -40% CPU']),
-					E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(245, 158, 11, 0.20); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.40);' }, [_t('🔥 Essencial ≥ 800M / 1 Gbps')])
+				E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;' }, [
+					E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.32);' }, [_t('🎮 Curva Gamer < 1 ms')]),
+					E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.10); color: #bae6fd; border: 1px solid rgba(56, 189, 248, 0.22);' }, ['⚡ -40% CPU']),
+					E('span', { style: 'font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(245, 158, 11, 0.20); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.40);' }, [_t('🔥 Essencial ≥ 800M / 1 Gbps')])
 				]),
-				E('div', { style: 'font-size: 12px; line-height: 1.45; color: #e2e8f0;' }, [
+				E('div', { style: 'font-size: 12px; line-height: 1.45; color: #e2e8f0; min-width: 0;' }, [
 					_t('Reserva canal em Tempo Real (< 1 ms) para Jogos, VoIP e Ping com zero descarte, e usa FQ-CoDel Turbo (quantum 1514). '),
 					E('strong', { style: 'color: #fbbf24;' }, [_t('Essencial a partir de 800 Mbps, 1 Gbps ou Multi-Gigabit')]),
 					_t(', onde o CAKE satura a CPU em 100% e causa gargalo de processamento no roteador.')
 				])
 			]);
+			const modalBtnArkShaper = E('div', {
+				role: 'button',
+				tabindex: '0',
+				style: 'min-width: 0; min-height: 40px; box-sizing: border-box; display: ' + (modalArkShaperCapable ? 'flex' : 'none') + '; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: #f8fafc; transition: all .18s ease;',
+				click: function() {
+					selectedModalEngine = 'ark_shaper';
+					updateModalEngineButtons();
+				}
+			}, [
+				E('div', { style: 'display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0;' }, [
+					E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #c4b5fd; line-height: 1.3; min-width: 0; overflow-wrap: break-word;' }, [_t('⚡ Opção 3: ARK Shaper v2 (eBPF + Multi-Core)')]),
+					modalStateArkShaper
+				]),
+				E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;' }, [
+					E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(139, 92, 246, 0.20); color: #ddd6fe; border: 1px solid rgba(167, 139, 250, 0.36);' }, [_t('🧠 EDT + VIP Full-MTU')]),
+					E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(139, 92, 246, 0.14); color: #ddd6fe; border: 1px solid rgba(167, 139, 250, 0.28);' }, [_t('🛡️ Anti-Torrent Swarm')]),
+					E('span', { style: 'font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(167, 139, 250, 0.22); color: #ede9fe; border: 1px solid rgba(167, 139, 250, 0.44);' }, [_t('🚀 1G–10G (~35% CPU0)')])
+				]),
+				E('div', { style: 'font-size: 12px; line-height: 1.45; color: #e2e8f0; min-width: 0;' }, [
+					_t('Motor híbrido em eBPF TCX + 4 filas PPPoE sem trava (lockless), com proteção VIP para jogos/chamadas até 1600 B e escudo automático contra enxames BitTorrent. '),
+					E('strong', { style: 'color: #c4b5fd;' }, [_t('Nota A+ (+0.0 ms) de 100 Mbps a 10 Gbps com NAT acelerado (EINAT) ativo.')])
+				]),
+				E('button', {
+					type: 'button',
+					class: 'btn cbi-button',
+					style: 'min-height: 40px; width: 100%; box-sizing: border-box; margin-top: 2px; padding: 8px 12px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; font-weight: 700; background: rgba(139, 92, 246, 0.24); color: #ede9fe; border: 1px solid rgba(167, 139, 250, 0.50); cursor: pointer;',
+					click: function(ev) {
+						ev.stopPropagation();
+						ev.preventDefault();
+						window.location.href = '/cgi-bin/luci/admin/ark-shaper';
+					}
+				}, [_t('🎛️ Painel Avançado ARK Shaper (ms & Autorate)')])
+			]);
 			const updateModalEngineButtons = function() {
+				const isArk = selectedModalEngine === 'ark_shaper';
 				const isHfsc = selectedModalEngine === 'hfsc_fq_codel';
-				modalBtnCake.style.background = !isHfsc ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 78, 59, 0.25))' : 'rgba(15, 23, 42, 0.45)';
-				modalBtnCake.style.border = !isHfsc ? '2px solid #10b981' : '1px solid rgba(148, 163, 184, 0.18)';
-				modalBtnCake.style.boxShadow = !isHfsc ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none';
+				const isCake = selectedModalEngine === 'cake';
+				modalBtnCake.style.background = isCake ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 78, 59, 0.25))' : 'rgba(15, 23, 42, 0.45)';
+				modalBtnCake.style.border = isCake ? '2px solid #10b981' : '1px solid rgba(148, 163, 184, 0.18)';
+				modalBtnCake.style.boxShadow = isCake ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none';
 				modalBtnHfsc.style.background = isHfsc ? 'linear-gradient(135deg, rgba(56, 189, 248, 0.18), rgba(12, 74, 110, 0.28))' : 'rgba(15, 23, 42, 0.45)';
 				modalBtnHfsc.style.border = isHfsc ? '2px solid #38bdf8' : '1px solid rgba(148, 163, 184, 0.18)';
 				modalBtnHfsc.style.boxShadow = isHfsc ? '0 0 18px rgba(56, 189, 248, 0.18)' : 'none';
+				modalBtnArkShaper.style.background = isArk ? 'linear-gradient(135deg, rgba(139, 92, 246, 0.22), rgba(49, 46, 129, 0.32))' : 'rgba(15, 23, 42, 0.45)';
+				modalBtnArkShaper.style.border = isArk ? '2px solid #8b5cf6' : '1px solid rgba(148, 163, 184, 0.18)';
+				modalBtnArkShaper.style.boxShadow = isArk ? '0 0 18px rgba(139, 92, 246, 0.22)' : 'none';
 
-				modalStateCake.textContent = !isHfsc ? _t('● SELECIONADO') : _t('○ Escolher');
-				modalStateCake.style.background = !isHfsc ? '#10b981' : 'rgba(148, 163, 184, 0.14)';
-				modalStateCake.style.color = !isHfsc ? '#052e16' : '#94a3b8';
-				modalStateCake.style.fontWeight = !isHfsc ? '800' : '600';
+				modalStateCake.textContent = isCake ? _t('● SELECIONADO') : _t('○ Escolher');
+				modalStateCake.style.background = isCake ? '#10b981' : 'rgba(148, 163, 184, 0.14)';
+				modalStateCake.style.color = isCake ? '#052e16' : '#94a3b8';
+				modalStateCake.style.fontWeight = isCake ? '800' : '600';
 
 				modalStateHfsc.textContent = isHfsc ? _t('● SELECIONADO') : _t('○ Escolher');
 				modalStateHfsc.style.background = isHfsc ? '#38bdf8' : 'rgba(148, 163, 184, 0.14)';
 				modalStateHfsc.style.color = isHfsc ? '#082f49' : '#94a3b8';
 				modalStateHfsc.style.fontWeight = isHfsc ? '800' : '600';
 
-				modalEngineActiveBadge.textContent = isHfsc ? _t('✅ SELECIONADO: HFSC + FQ-CoDel Turbo') : _t('✅ SELECIONADO: CAKE (Layer Cake)');
-				modalEngineActiveBadge.style.background = isHfsc ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)';
-				modalEngineActiveBadge.style.color = isHfsc ? '#38bdf8' : '#34d399';
-				modalEngineActiveBadge.style.border = '1px solid ' + (isHfsc ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)');
+				modalStateArkShaper.textContent = isArk ? _t('● SELECIONADO') : _t('○ Escolher');
+				modalStateArkShaper.style.background = isArk ? '#a78bfa' : 'rgba(148, 163, 184, 0.14)';
+				modalStateArkShaper.style.color = isArk ? '#1e1b4b' : '#94a3b8';
+				modalStateArkShaper.style.fontWeight = isArk ? '800' : '600';
+
+				modalEngineActiveBadge.textContent = isArk ? _t('✅ SELECIONADO: ARK Shaper v2 (eBPF + Multi-Core)') : (isHfsc ? _t('✅ SELECIONADO: HFSC + FQ-CoDel Turbo') : _t('✅ SELECIONADO: CAKE (Layer Cake)'));
+				modalEngineActiveBadge.style.background = isArk ? 'rgba(139, 92, 246, 0.20)' : (isHfsc ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)');
+				modalEngineActiveBadge.style.color = isArk ? '#c4b5fd' : (isHfsc ? '#38bdf8' : '#34d399');
+				modalEngineActiveBadge.style.border = '1px solid ' + (isArk ? 'rgba(167, 139, 250, 0.48)' : (isHfsc ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)'));
 				if (cakeIngressModeBanner) {
-					cakeIngressModeBanner.style.display = isHfsc ? 'none' : 'block';
+					cakeIngressModeBanner.style.display = isCake ? 'block' : 'none';
 				}
 			};
 			updateModalEngineButtons();
 
 			const engineComparisonGuide = E('div', {
-				style: 'margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: rgba(0, 0, 0, 0.28); border-left: 3px solid #38bdf8; font-size: 11.5px; line-height: 1.5; color: #cbd5e1;'
+				style: 'margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: rgba(0, 0, 0, 0.28); border-left: 3px solid #8b5cf6; font-size: 11.5px; line-height: 1.5; color: #cbd5e1; min-width: 0;'
 			}, [
-				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;' }, [
+				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; min-width: 0;' }, [
 					E('strong', { style: 'color: #f8fafc; font-size: 12px;' }, [_t('💡 Guia de Engenharia: Quando escolher cada motor?')]),
-					E('span', { style: 'color: #fbbf24; font-weight: 700; font-size: 11px;' }, [_t('⚡ A partir de 800 Mbps / 1 Gbps: Use HFSC Turbo')])
+					E('span', { style: 'color: #c4b5fd; font-weight: 700; font-size: 11px;' }, [modalArkShaperCapable ? _t('⚡ Fibra Gigabit+ / PPPoE Multi-Core: Use ARK Shaper v2') : _t('⚡ A partir de 800 Mbps / 1 Gbps: Use HFSC Turbo')])
 				]),
-				E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px;' }, [
-					E('div', {}, [
+				E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; min-width: 0;' }, [
+					E('div', { style: 'min-width: 0;' }, [
 						E('strong', { style: 'color: #34d399;' }, ['🛡️ CAKE (Layer Cake): ']),
 						_t('Melhor para '), E('strong', {}, [_t('casas com muitos usuários')]), _t('. Divide a banda igualmente por aparelho (IP), impedindo que um único download de TV ou celular abafe os demais. Ideal em conexões de até ~700–800 Mbps.')
 					]),
-					E('div', {}, [
+					E('div', { style: 'min-width: 0;' }, [
 						E('strong', { style: 'color: #38bdf8;' }, ['🚀 HFSC + FQ-CoDel Turbo: ']),
 						_t('Melhor para '), E('strong', {}, [_t('Jogos (< 1 ms), chamadas e velocidade pura')]), _t('. Economiza ~40% de CPU. '),
 						E('strong', { style: 'color: #fbbf24;' }, [_t('Essencial a partir de 800 Mbps a 1 Gbps+')]),
 						_t(', onde o cálculo do CAKE satura os núcleos do roteador em 100% e limita a velocidade da sua fibra.')
-					])
+					]),
+					modalArkShaperCapable ? E('div', { style: 'min-width: 0;' }, [
+						E('strong', { style: 'color: #c4b5fd;' }, ['⚡ ARK Shaper v2 (eBPF): ']),
+						_t('Melhor para '), E('strong', {}, [_t('fibra Gigabit / Multi-Gigabit, jogos competitivos e torrents intensos')]), _t('. Combina eBPF EDT no Upload + cake_mq 4 filas no Download com ~35% de CPU0, zero perda sob enxames P2P e Autorate híbrido.')
+					]) : ''
 				])
 			]);
 
@@ -9452,15 +10298,16 @@ const networkMethods = {
 			syncKernelProfileBanner();
 
 			const modalEngineBanner = E('div', {
-				style: 'margin-bottom: 14px; padding: 14px 16px; border-radius: 12px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.18);'
+				style: 'margin-bottom: 14px; padding: 14px 16px; border-radius: 12px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.18); min-width: 0; box-sizing: border-box;'
 			}, [
-				E('div', { style: 'margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;' }, [
-					E('strong', { style: 'font-size: 13.5px; color: #f8fafc;' }, [_t('⚙️ Escolha o Motor de QoS (2 Opções Inteligentes):')]),
+				E('div', { style: 'margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; min-width: 0;' }, [
+					E('strong', { style: 'font-size: 13.5px; color: #f8fafc; min-width: 0;' }, [modalArkShaperCapable ? _t('⚙️ Escolha o Motor de QoS (3 Opções Inteligentes):') : _t('⚙️ Escolha o Motor de QoS (2 Opções Inteligentes):')]),
 					modalEngineActiveBadge
 				]),
-				E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px;' }, [
+				E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; min-width: 0;' }, [
 					modalBtnCake,
-					modalBtnHfsc
+					modalBtnHfsc,
+					modalBtnArkShaper
 				]),
 				engineComparisonGuide
 			]);
@@ -9517,7 +10364,7 @@ const networkMethods = {
 			updateCakeIngressHint();
 
 			cakeIngressModeBanner = E('div', {
-				style: 'display: ' + (selectedModalEngine === 'hfsc_fq_codel' ? 'none' : 'block') + '; margin-bottom: 14px; padding: 12px 14px; border-radius: 12px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(52, 211, 153, 0.30);'
+				style: 'display: ' + (selectedModalEngine === 'cake' ? 'block' : 'none') + '; margin-bottom: 14px; padding: 12px 14px; border-radius: 12px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(52, 211, 153, 0.30);'
 			}, [
 				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;' }, [
 					E('strong', { style: 'color: #34d399; font-size: 13.5px;' }, ['⚡ ' + _t('Modo de Download do CAKE (Ingress Inteligente)')]),
@@ -22360,74 +23207,17 @@ const systemMethods = {
 	},
 	selfUpdatePanel: function(){
 		const update=this.capabilities.update||{}, manager=update.manager||this.capabilities.package_manager||'—';
-		const asuEnabled = !!(update.asu_check);
 
-		const asuStatePill = E('strong', { class: 'ex-device-switch-state ' + (asuEnabled ? 'online' : 'standby') }, [
-			asuEnabled ? _t('LIGADA (AVISOS ATIVOS)') : _t('DESLIGADA (RECOMENDADO)')
-		]);
-
-		const asuDesc = E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, [
-			asuEnabled 
-				? _t('⚠️ O painel buscará atualizações do OpenWrt genérico a cada login. Atenção: atualizar por lá remove o ARK Router.')
-				: _t('✅ Pop-ups do OpenWrt genérico bloqueados para evitar que o ARK Router seja sobrescrito por engano.')
-		]);
-
-		const asuToggleInput = E('input', {
-			type: 'checkbox',
-			checked: asuEnabled ? '' : null,
-			change: L.bind(function(ev) {
-				const input = ev.currentTarget;
-				const desired = !!input.checked;
-				input.disabled = true;
-				asuStatePill.textContent = desired ? _t('LIGADA (AVISOS ATIVOS)') : _t('DESLIGADA (RECOMENDADO)');
-				asuStatePill.className = 'ex-device-switch-state ' + (desired ? 'online' : 'standby');
-				fs.exec('/usr/sbin/equipe-dashboard-control', ['asu-check-toggle', desired ? '1' : '0']).then(L.bind(function(r) {
-					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar preferência'));
-					if (this.capabilities && this.capabilities.update) {
-						this.capabilities.update.asu_check = desired;
-					}
-					input.disabled = false;
-					asuDesc.textContent = desired 
-						? _t('⚠️ O painel buscará atualizações do OpenWrt genérico a cada login. Atenção: atualizar por lá remove o ARK Router.')
-						: _t('✅ Pop-ups do OpenWrt genérico bloqueados para evitar que o ARK Router seja sobrescrito por engano.');
-					ui.addNotification(null, E('p', {}, [desired ? _t('Verificação do OpenWrt ativada. Pop-ups do OpenWrt genérico serão exibidos no login.') : _t('Verificação do OpenWrt desativada. O ARK Router está protegido contra sobrescrita.')]));
-				}, this)).catch(L.bind(function(err) {
-					input.checked = !desired;
-					input.disabled = false;
-					asuStatePill.textContent = (!desired) ? _t('LIGADA (AVISOS ATIVOS)') : _t('DESLIGADA (RECOMENDADO)');
-					asuStatePill.className = 'ex-device-switch-state ' + ((!desired) ? 'online' : 'standby');
-					ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
-				}, this));
-			}, this)
-		});
-
-		const asuSwitchControl = E('div', {
-			class: 'ex-device-switch-control',
-			style: 'cursor: pointer; user-select: none;',
-			click: function(ev) {
-				ev.preventDefault();
-				ev.stopPropagation();
-				if (asuToggleInput.disabled) return;
-				asuToggleInput.checked = !asuToggleInput.checked;
-				asuToggleInput.dispatchEvent(new Event('change', { bubbles: true }));
-			}
-		}, [
-			asuStatePill,
-			E('label', { class: 'ex-switch', style: 'pointer-events: none;' }, [
-				asuToggleInput,
-				E('span', { class: 'ex-switch-slider' })
-			])
-		]);
-
-		const asuRow = E('div', { class: 'ex-asu-toggle-row', style: 'margin-top: 14px; padding: 12px 14px; background: rgba(127,127,127,0.06); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px;' }, [
-			E('div', { style: 'flex: 1;' }, [
-				E('div', { style: 'display: flex; align-items: center; gap: 8px;' }, [
-					E('strong', {}, [_t('Verificação do OpenWrt Base')]),
-					E('span', { class: 'ex-pill standby', style: 'font-size: 0.7rem;' }, ['Attended Sysupgrade'])
+		const asuRow = E('div', { class: 'ex-asu-toggle-row', style: 'margin-top: 14px; padding: 12px 14px; background: rgba(16,185,129,0.07); border: 1px solid rgba(16,185,129,0.28); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;' }, [
+			E('div', { style: 'flex: 1; min-width: 220px;' }, [
+				E('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap;' }, [
+					E('strong', {}, [_t('Proteção Anti-Sobrescrita (OpenWrt Genérico)')]),
+					E('span', { class: 'ex-pill online', style: 'font-size: 0.7rem;' }, [_t('BLINDADO')])
 				]),
-				asuDesc
-			]),
-			asuSwitchControl
+				E('small', { class: 'ex-muted', style: 'display: block; margin-top: 3px;' }, [
+					_t('✅ Attended Sysupgrade / owut removidos. Atualizações usam exclusivamente o servidor oficial ARK Kernel & GitHub Releases.')
+				])
+			])
 		]);
 
 		return E('section',{class:'ex-update-panel'},[
@@ -22883,7 +23673,7 @@ const systemMethods = {
 			if (wanSub) wanSub.textContent = st.wan_ipv6 ? _t('IPv6 global ativo na WAN (ajuda jogos/P2P com pilha dupla)') : _t('Sem endereço IPv6 global ativo na WAN');
 
 			const engVal = document.getElementById('ex-nat-engine-val'), engSub = document.getElementById('ex-nat-engine-sub'), wanNatEl = document.getElementById('ex-wan-nat-summary'), fcEng = st.kernel_fullcone_engine || 'none', einatMode = st.einat_mode || 'off';
-			const engLabel = st.kernel_fullcone_active ? ((fcEng === 'einat_ebpf') ? ((einatMode === 'full') ? _t('Full Cone eBPF (TCP + UDP)') : _t('Full Cone eBPF (Híbrido UDP)')) : _t('Full Cone Kernel (%s)').replace('%s', fcEng)) : (st.eim_persistent_active ? _t('OpenWrt Oficial • Cone EIM (persistent)') : _t('%s • NAT Padrão').replace('%s', (st.fw_engine || 'fw4').toUpperCase()));
+			const engLabel = st.kernel_fullcone_active ? ((fcEng === 'ark_cone_ebpf') ? _t('ARK Cone v1 eBPF (NAT1 Blindado)') : (fcEng === 'einat_ebpf') ? ((einatMode === 'full') ? _t('Full Cone eBPF (TCP + UDP)') : _t('Full Cone eBPF (Híbrido UDP)')) : _t('Full Cone Kernel (%s)').replace('%s', fcEng)) : (st.eim_persistent_active ? _t('OpenWrt Oficial • Cone EIM (persistent)') : _t('%s • NAT Padrão').replace('%s', (st.fw_engine || 'fw4').toUpperCase()));
 			if (engVal) engVal.textContent = engLabel;
 			if (wanNatEl) {
 				wanNatEl.textContent = st.kernel_fullcone_active ? engLabel : (g.label + ' ↗');
@@ -22891,6 +23681,7 @@ const systemMethods = {
 			}
 			if (engSub) {
 				const parts = [];
+				if (st.kernel_fullcone_active && fcEng === 'ark_cone_ebpf') parts.push(_t('1:1 jogos/Discord + Escudo Anti-Scan + BTF=n'));
 				if (st.kernel_fullcone_active && fcEng === 'einat_ebpf' && st.einat_sfo_coexist) parts.push(_t('SFO + SQM/CAKE preservados'));
 				if (st.eim_persistent_active && !(st.kernel_fullcone_active && fcEng === 'einat_ebpf')) parts.push(_t('UDP EIM ativo'));
 				if (st.upnp_active) parts.push(st.igdv1_enabled ? _t('UPnP + IGDv1') : _t('UPnP ativo'));
@@ -22917,7 +23708,11 @@ const systemMethods = {
 					const mkBtn = function(modeVal, label) { return E('button', { type: 'button', class: 'btn cbi-button ' + (curMode === modeVal ? 'cbi-button-positive' : 'cbi-button-neutral'), style: 'min-height: 40px; font-weight: 700; border-radius: 8px; padding: 8px 14px; touch-action: manipulation; user-select: none;', click: function() { self.setNatFullconeMode(modeVal); } }, [label]); };
 					const btns = [mkBtn(0, _t('Desativado (Cone EIM)'))];
 					let fcTitle = _t('Modo Full Cone no Kernel (%s)').replace('%s', fcEng), fcDesc = '';
-					if (fcEng === 'einat_ebpf') {
+					if (fcEng === 'ark_cone_ebpf') {
+						fcTitle = _t('ARK Cone v1.0 eBPF (NAT1 + Escudo Anti-Scan)');
+						btns.push(mkBtn(1, _t('ARK Cone UDP Blindado (Recomendado)')));
+						fcDesc = _t('Motor próprio ultra-leve em Rust + eBPF (BTF=n, compatível até com roteadores 16 MB). Preserva portas 1:1 para consoles, WhatsApp e Discord (1024–65535), sincroniza UPnP/NAT-PMP em tempo real, protege câmeras/portas sensíveis e bloqueia varredura reversa (Anti-Port-Sweep).');
+					} else if (fcEng === 'einat_ebpf') {
 						fcTitle = _t('Full Cone NAT via eBPF (einat TCX)');
 						btns.push(mkBtn(1, _t('Híbrido UDP (Recomendado)')), mkBtn(2, _t('Total (TCP + UDP)')));
 						fcDesc = _t('Híbrido UDP (Recomendado): aplica Full Cone NAT1 real (RFC 4787) em todo o UDP de jogos, consoles, STUN e VoIP mantendo TCP no SFO + SQM/CAKE. Total (TCP + UDP): estende Full Cone também para TCP (ex.: Natter/natmap). No tráfego tratado pelo einat, a justiça por host no upload (dual-srchost) é delegada ao eBPF enquanto o shaping CAKE e a justiça de download (dual-dsthost) permanecem ativos; portas abaixo de 10000, redirecionamentos, WireGuard e UPnP são preservados automaticamente.');
@@ -22929,9 +23724,11 @@ const systemMethods = {
 					if (fcDesc) fcBody.push(E('p', { class: 'ex-muted', style: 'margin: 10px 0 0; font-size: 12px; line-height: 1.45;' }, [fcDesc]));
 					fcWrap.appendChild(E('div', { style: 'background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px; min-width: 0;' }, fcBody));
 				} else {
-					const missingHint = (!st.kernel_btf)
-						? _t('Full Cone NAT1 via eBPF requer kernel com suporte BTF (/sys/kernel/btf/vmlinux — disponível no ARK Kernel ark3+ para roteadores com >= 32 MB de flash) e binário einat. No kernel atual, o ARK mantém Cone EIM + UPnP IGDv1/PCP + DMZ.')
-						: _t('Este kernel já possui suporte BTF (/sys/kernel/btf/vmlinux), mas o binário /usr/bin/einat não está instalado. Instale o einat-ebpf ou use uma imagem ARK Kernel ark3+ completa para ativar o Full Cone NAT1 com SFO + SQM.');
+					const missingHint = st.ark_cone_missing
+						? (_t('ARK Cone v1.0 bloqueado — dependências ausentes:') + ' ' + st.ark_cone_missing)
+						: ((!st.kernel_btf)
+							? _t('Full Cone NAT1 via eBPF requer kernel com suporte BTF (/sys/kernel/btf/vmlinux — disponível no ARK Kernel ark3+ para roteadores com >= 32 MB de flash) e binário einat. No kernel atual, o ARK mantém Cone EIM + UPnP IGDv1/PCP + DMZ.')
+							: _t('Este kernel já possui suporte BTF (/sys/kernel/btf/vmlinux), mas o binário /usr/bin/einat não está instalado. Instale o einat-ebpf ou use uma imagem ARK Kernel ark3+ completa para ativar o Full Cone NAT1 com SFO + SQM.'));
 					fcWrap.appendChild(E('div', { style: 'padding: 10px 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.45; background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); color: #cbd5e1;' }, [missingHint]));
 				}
 			}
@@ -25248,17 +26045,41 @@ const systemMethods = {
 			])
 		]);
 
-		ui.showModal(_t('RECURSOS E COMPATIBILIDADE'),[
-			devModePanel,
-			isSat ? '' : wanOptPanel,
-			doctorPanel,
-			E('div',{class:'ex-brand-row'},[E('label',{},[_t('Nome do painel')]),brandName,E('button',{class:'ex-mini-button','click':L.bind(function(){this.setDashboardTitle(brandName.value);},this)},[_t('Salvar nome')])]),
-			E('div',{class:'ex-language-row'},[E('label',{},[_t('Idioma do painel')]),language,E('button',{class:'ex-mini-button','click':L.bind(function(){this.setDashboardLanguage(language.value);},this)},[_t('Salvar idioma')])]),
+		const fcUpdatesPane = E('div', { class: 'ex-fc-pane', 'data-fc-pane': 'updates' }, [
 			this.selfUpdatePanel(),
-			bulkPanel,
+			devModePanel
+		]);
+
+		const fcNetworkPane = E('div', { class: 'ex-fc-pane', 'data-fc-pane': 'network', style: 'display:none;' }, [
+			isSat ? '' : wanOptPanel,
 			isSat ? '' : ipv6Panel,
+			bulkPanel,
 			ntpPanel,
 			isSat ? '' : starlinkModalPanel,
+			E('details', { class: 'ex-fc-plugins-details', style: 'margin-top:12px;' }, [
+				E('summary', { style: 'cursor:pointer;font-weight:700;min-height:40px;display:flex;align-items:center;padding:8px 10px;border-radius:10px;background:var(--ex-surface,rgba(127,127,127,0.08));' }, [
+					_t('📦 Serviços Nativos & Plugins Opcionais')
+				]),
+				E('div', { class: 'ex-feature-group-head', style: 'margin:12px 0 8px;padding:8px 12px;border-radius:8px;background:rgba(59,130,246,0.1);border-left:4px solid #3b82f6;' }, [
+					E('strong', { style: 'display:block;font-size:13.5px;' }, [_t('⚙️ Serviços Nativos do ARK Router (Memória Persistente Pós-Atualização)')]),
+					E('small', { class: 'ex-muted' }, [_t('Você pode desativar qualquer serviço nativo abaixo. O ARK Router reverte os ajustes automaticamente e lembra sua escolha quando atualizado.')])
+				]),
+				E('div', { class: 'ex-feature-list' }, nativeRows),
+				E('div', { class: 'ex-feature-group-head', style: 'margin:18px 0 8px;padding:8px 12px;border-radius:8px;background:rgba(16,185,129,0.1);border-left:4px solid #10b981;' }, [
+					E('strong', { style: 'display:block;font-size:13.5px;' }, [_t('📦 Plugins, Módulos e Pacotes Opcionais (Ativar, Desativar ou Remover)')]),
+					E('small', { class: 'ex-muted' }, [_t('Ao desativar ou remover um plugin, o ARK Router limpa filas, rotas e regras dependentes para que nada fique órfão ou quebrado.')])
+				]),
+				E('div', { class: 'ex-feature-list' }, pluginRows)
+			])
+		]);
+
+		const fcDoctorPane = E('div', { class: 'ex-fc-pane', 'data-fc-pane': 'doctor', style: 'display:none;' }, [
+			doctorPanel
+		]);
+
+		const fcAppearancePane = E('div', { class: 'ex-fc-pane', 'data-fc-pane': 'appearance', style: 'display:none;' }, [
+			E('div', { class: 'ex-brand-row' }, [E('label', {}, [_t('Nome do painel')]), brandName, E('button', { class: 'ex-mini-button', 'click': L.bind(function(){ this.setDashboardTitle(brandName.value); }, this) }, [_t('Salvar nome')])]),
+			E('div', { class: 'ex-language-row' }, [E('label', {}, [_t('Idioma do painel')]), language, E('button', { class: 'ex-mini-button', 'click': L.bind(function(){ this.setDashboardLanguage(language.value); }, this) }, [_t('Salvar idioma')])]),
 			E('section', { class: 'ex-appearance-panel' }, [
 				E('div', { class: 'ex-appearance-heading' }, [
 					E('div', {}, [
@@ -25278,18 +26099,57 @@ const systemMethods = {
 				]),
 				E('div', { class: 'ex-appearance-divider' }),
 				themeRow
-			]),
-			E('div', { class: 'ex-feature-group-head', style: 'margin:16px 0 8px;padding:8px 12px;border-radius:8px;background:rgba(59,130,246,0.1);border-left:4px solid #3b82f6;' }, [
-				E('strong', { style: 'display:block;font-size:13.5px;color:#f8fafc;' }, [_t('⚙️ Serviços Nativos do ARK Router (Memória Persistente Pós-Atualização)')]),
-				E('small', { class: 'ex-muted' }, [_t('Você pode desativar qualquer serviço nativo abaixo. O ARK Router reverte os ajustes automaticamente e lembra sua escolha quando atualizado.')])
-			]),
-			E('div', { class: 'ex-feature-list' }, nativeRows),
-			E('div', { class: 'ex-feature-group-head', style: 'margin:18px 0 8px;padding:8px 12px;border-radius:8px;background:rgba(16,185,129,0.1);border-left:4px solid #10b981;' }, [
-				E('strong', { style: 'display:block;font-size:13.5px;color:#f8fafc;' }, [_t('📦 Plugins, Módulos e Pacotes Opcionais (Ativar, Desativar ou Remover)')]),
-				E('small', { class: 'ex-muted' }, [_t('Ao desativar ou remover um plugin, o ARK Router limpa filas, rotas e regras dependentes para que nada fique órfão ou quebrado.')])
-			]),
-			E('div', { class: 'ex-feature-list' }, pluginRows),
-			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Fechar')])])
+			])
+		]);
+
+		const fcPanes = {
+			updates: fcUpdatesPane,
+			network: fcNetworkPane,
+			doctor: fcDoctorPane,
+			appearance: fcAppearancePane
+		};
+		const fcTabDefs = [
+			{ id: 'updates', label: _t('🔄 Atualizações & Kernel') },
+			{ id: 'network', label: _t('🌐 Rede, IPv6 & Portas') },
+			{ id: 'doctor', label: _t('🩺 Ark Doctor') },
+			{ id: 'appearance', label: _t('🎨 Painel & Idioma') }
+		];
+		const fcTabBtns = {};
+		const switchFcTab = function(tabId) {
+			Object.keys(fcPanes).forEach(function(k) {
+				const isAct = (k === tabId);
+				fcPanes[k].style.display = isAct ? '' : 'none';
+				if (fcTabBtns[k]) {
+					fcTabBtns[k].classList.toggle('is-active', isAct);
+					fcTabBtns[k].setAttribute('aria-selected', isAct ? 'true' : 'false');
+				}
+			});
+		};
+		const fcTabsBar = E('div', { id: 'ex-fc-tabs', class: 'ex-fc-tabs', role: 'tablist', 'aria-label': _t('Categorias de recursos') },
+			fcTabDefs.map(function(td) {
+				const isAct = td.id === 'updates';
+				const btn = E('button', {
+					type: 'button',
+					role: 'tab',
+					class: 'ex-fc-tab' + (isAct ? ' is-active' : ''),
+					'data-fc-tab': td.id,
+					'aria-selected': isAct ? 'true' : 'false',
+					click: function() { switchFcTab(td.id); }
+				}, [td.label]);
+				fcTabBtns[td.id] = btn;
+				return btn;
+			})
+		);
+
+		ui.showModal(_t('RECURSOS E COMPATIBILIDADE'), [
+			fcTabsBar,
+			fcUpdatesPane,
+			fcNetworkPane,
+			fcDoctorPane,
+			fcAppearancePane,
+			E('div', { class: 'right', style: 'margin-top:14px;' }, [
+				E('button', { class: 'btn cbi-button cbi-button-neutral', style: 'min-height:40px;', 'click': closeModal }, [_t('Fechar')])
+			])
 		]);
 	},
 	refreshFeatureCenterRows: function() {
@@ -25518,169 +26378,6 @@ const systemMethods = {
 				}, [_t('Confirmar Remoção Completa')])
 			])
 		]);
-	},
-	showNtpModal: function() {
-		const self = this;
-		ui.showModal(_t('⏰ Sincronização Inteligente de Horário & NTP'), [
-			E('p', { class: 'ex-muted' }, [_t('Consultando status de relógio e servidores NTP do roteador…')])
-		]);
-
-		return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-status']).then(function(r) {
-			let st = {};
-			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-
-			const browserTz = (Intl && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'America/Sao_Paulo';
-			const browserOffsetMin = new Date().getTimezoneOffset();
-			const curLang = (typeof dashboardLanguage !== 'undefined' && dashboardLanguage) || (self.capabilities && self.capabilities.language) || 'pt-br';
-			const browserDateStr = new Date().toLocaleString(curLang === 'en' ? 'en-US' : (curLang === 'es' ? 'es-ES' : 'pt-BR'));
-
-			const statusBox = E('div', {
-				class: 'ex-priority-desc-box',
-				style: 'margin-bottom: 16px; border: 1px solid rgba(255,255,255,.1); padding: 14px; border-radius: 10px; background: rgba(15,23,42,.6);'
-			}, [
-				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;' }, [
-					E('div', { style: 'display: flex; align-items: center; gap: 8px;' }, [
-						E('strong', { style: 'font-size: 0.95rem; color: #f8fafc;' }, [_t('Relógio do Roteador:')]),
-						E('span', {
-							class: 'ex-device-badge',
-							style: 'font-weight: 700; font-size: 0.85rem; padding: 3px 10px; border-radius: 8px; color: #10b981; background: rgba(16,185,129,.15); border: 1px solid rgba(16,185,129,.35);'
-						}, [ st.date_formatted || _t('Desconhecido') ])
-					]),
-					E('span', {
-						class: 'ex-pill ' + (st.server_active ? 'online' : 'standby'),
-						style: 'font-size: 0.75rem;'
-					}, [ st.server_active ? _t('Servidor NTP Local Ativo (Porta 123)') : _t('Modo Cliente Apenas') ])
-				]),
-				E('div', { class: 'ex-grid ex-grid-2', style: 'gap: 8px; font-size: 0.8rem;' }, [
-					E('div', {}, [
-						E('span', { class: 'ex-muted' }, [_t('Fuso Configurado:') + ' ']),
-						E('strong', { style: 'color: #38bdf8;' }, [ (st.zonename || 'America/Sao_Paulo') + ' (' + (st.timezone || '<-03>3') + ')' ])
-					]),
-					E('div', {}, [
-						E('span', { class: 'ex-muted' }, [_t('Fuso do seu Aparelho:') + ' ']),
-						E('strong', { style: 'color: #a78bfa;' }, [ browserTz + ' (' + browserDateStr + ')' ])
-					]),
-					((isSatelliteOrAp(self.currentData || self.capabilities) || (typeof isHubMode === 'function' && isHubMode(self.currentData || self.capabilities))) ? '' : E('div', {}, [
-						E('span', { class: 'ex-muted' }, [_t('Interceptação UDP 123:') + ' ']),
-						E('strong', { style: 'color: ' + (st.intercept_active ? '#10b981' : '#f59e0b') }, [ st.intercept_active ? _t('Ativa (1ms de resposta p/ IoT)') : _t('Desativada') ])
-					])),
-					E('div', {}, [
-						E('span', { class: 'ex-muted' }, [_t('Fake RTC Clock Preserver:') + ' ']),
-						E('strong', { style: 'color: ' + (st.clock_preserver_active ? '#10b981' : '#94a3b8') }, [ st.clock_preserver_active ? _t('Ativo (timestamp salvo)') : _t('Aguardando primeiro boot') ])
-					])
-				])
-			]);
-
-			const interceptCheckbox = E('input', {
-				type: 'checkbox',
-				checked: st.intercept_active ? '' : null,
-				change: function(ev) {
-					const el = ev.currentTarget;
-					const desired = el.checked ? '1' : '0';
-					el.disabled = true;
-					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-intercept-toggle', desired]).then(function(res) {
-						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alterar interceptação NTP'));
-						ui.addNotification(null, E('p', {}, [desired === '1' ? _t('Interceptação NTP UDP 123 ativada.') : _t('Interceptação NTP desativada.')]));
-						self.showNtpModal();
-					}).catch(function(e) {
-						el.disabled = false;
-						el.checked = (desired !== '1');
-						ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
-					});
-				}
-			});
-			interceptCheckbox.checked = !!st.intercept_active;
-
-			const interceptCard = E('section', {
-				class: 'ex-cleanup-entry',
-				style: 'margin-bottom: 12px; padding: 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.02); align-items: center;'
-			}, [
-				E('div', { style: 'flex: 1 1 auto; min-width: 0;' }, [
-					E('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;' }, [
-						E('strong', { style: 'font-size: 0.92rem; color: #f8fafc;' }, [_t('🛡️ Interceptação Anycast LAN (UDP 123)')]),
-						E('span', { class: 'ex-pill ' + (st.intercept_active ? 'online' : 'standby'), style: 'font-size: 0.7rem;' }, [ st.intercept_active ? _t('REDIRECIONAMENTO ATIVO') : _t('DESLIGADO') ])
-					]),
-					E('p', { class: 'ex-muted', style: 'font-size: 0.8rem; line-height: 1.4; margin: 4px 0 0;' }, [
-						_t('Intercepta silenciosamente qualquer consulta NTP de câmeras IP, TVs e tomadas IoT na rede local e responde em menos de 1ms pelo próprio roteador. Aparelhos nunca mais perdem a hora mesmo com servidores externos bloqueados.')
-					])
-				]),
-				E('div', { style: 'flex: 0 0 auto; margin-left: 14px;' }, [
-					E('label', { class: 'ex-switch' }, [
-						interceptCheckbox,
-						E('span', { class: 'ex-switch-slider' })
-					])
-				])
-			]);
-
-			const serversList = (st.servers && st.servers.length) ? st.servers : ['a.st1.ntp.br', 'b.st1.ntp.br', 'time.cloudflare.com', 'time.google.com'];
-			const serversCard = E('div', {
-				class: 'ex-cleanup-entry',
-				style: 'margin-bottom: 16px; padding: 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.02);'
-			}, [
-				E('div', { style: 'flex: 1 1 auto;' }, [
-					E('strong', { style: 'font-size: 0.92rem; color: #f8fafc; display: block; margin-bottom: 4px;' }, [_t('🌐 Servidores Upstream em Uso (Pool Resiliente)')]),
-					E('div', { style: 'display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px;' }, serversList.map(function(srv) {
-						return E('code', { style: 'font-size: 0.78rem; padding: 3px 8px; border-radius: 6px; background: rgba(255,255,255,.06); color: #38bdf8;' }, [ srv ]);
-					}))
-				])
-			]);
-
-			const syncBrowserBtn = E('button', {
-				class: 'btn cbi-button cbi-button-positive',
-				style: 'min-height: 40px; font-weight: 700;',
-				click: function(ev) {
-					const b = ev.currentTarget;
-					b.disabled = true;
-					b.textContent = _t('Sincronizando…');
-					const nowEpoch = Math.floor(Date.now() / 1000);
-					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-sync-browser', String(nowEpoch), browserTz, String(browserOffsetMin)]).then(function(res) {
-						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao sincronizar relógio'));
-						ui.addNotification(null, E('p', {}, [_t('Relógio do roteador e fuso horário (%s) sincronizados com sucesso.').replace('%s', browserTz)]));
-						self.showNtpModal();
-					}).catch(function(err) {
-						b.disabled = false;
-						b.textContent = _t('⏱️ Sincronizar com Navegador Agora');
-						ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
-					});
-				}
-			}, [_t('⏱️ Sincronizar Fuso & Relógio com este Navegador')]);
-
-			const resetPoolBtn = E('button', {
-				class: 'btn cbi-button cbi-button-neutral',
-				style: 'min-height: 40px;',
-				click: function(ev) {
-					const b = ev.currentTarget;
-					b.disabled = true;
-					b.textContent = _t('Aplicando…');
-					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-configure-smart']).then(function(res) {
-						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao reconfigurar pool'));
-						ui.addNotification(null, E('p', {}, [_t('Pool resiliente (NTP.br + Cloudflare + Google) e Interceptação aplicados.')]));
-						self.showNtpModal();
-					}).catch(function(err) {
-						b.disabled = false;
-						b.textContent = _t('⚡ Aplicar Pool Resiliente Padrão');
-						ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
-					});
-				}
-			}, [_t('⚡ Aplicar Pool Resiliente Padrão')]);
-
-			const isBridgeNtp = isSatelliteOrAp(self.currentData || self.capabilities) || (typeof isHubMode === 'function' && isHubMode(self.currentData || self.capabilities));
-			ui.showModal(_t('⏰ Sincronização Inteligente de Horário & NTP'), [
-				statusBox,
-				isBridgeNtp ? '' : interceptCard,
-				serversCard,
-				E('div', { class: 'right', style: 'display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap;' }, [
-					resetPoolBtn,
-					syncBrowserBtn,
-					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')])
-				])
-			]);
-		}).catch(function(e) {
-			ui.showModal(_t('⏰ Sincronização de Horário'), [
-				E('p', { class: 'alert-message warning' }, [ _t(e.message) ]),
-				E('div', { class: 'right' }, [ E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')]) ])
-			]);
-		});
 	}
 };
 
@@ -25807,6 +26504,9 @@ const kernelOtaMethods = {
 		if (state === 'up_to_date') {
 			statusLabel = _t('ARK Kernel Atualizado');
 			statusCls = 'online';
+		} else if (state === 'ahead_of_catalog') {
+			statusLabel = _t('Kernel Local Mais Recente (Protegido)');
+			statusCls = 'online';
 		} else if (state === 'update_available') {
 			statusLabel = _t('Nova Versão do ARK Kernel Disponível');
 			statusCls = 'standby';
@@ -25829,6 +26529,13 @@ const kernelOtaMethods = {
 				])
 			])
 		];
+
+		if (state === 'ahead_of_catalog') {
+			const localLabel = data.current_rel_tag ? ('v' + data.current_rel_tag) : ('ARK rev ' + (data.ark_rev || '?'));
+			auditItems.unshift(E('div', { style: 'margin-top: 6px; padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(16,185,129,0.35); background: rgba(16,185,129,0.08); font-size: 0.82rem;' }, [
+				_t('Este roteador já executa uma compilação mais recente (%s) que o catálogo público atual (v%s). O downgrade automático foi bloqueado para preservar suas otimizações.').replace('%s', localLabel).replace('%s', String(cat.rel_tag || '—'))
+			]));
+		}
 
 		if (Number(cat.manifest_pkg_count || 0) > 0) {
 			auditItems.push(E('div', { style: 'margin-top: 4px; font-size: 0.82rem;' }, [
@@ -33121,12 +33828,17 @@ const renderMethods = {
 		const self = this;
 		if (typeof window !== 'undefined') window._arkViewInstance = this;
 		this.board=loaded[0]||{}; this.countries=(loaded[1]&&loaded[1].results)||[]; this.capabilities=loaded[2]||{features:{}}; dashboardLanguage=this.capabilities.language||'pt-br';if(typeof window!=='undefined'){window.dashboardLanguage=dashboardLanguage;}this.applyAppearance();this.applyBrand(this.capabilities.title);if(typeof loadDashboardLanguage==='function'){loadDashboardLanguage(dashboardLanguage).then(enableTranslation);}else{enableTranslation();} const data=loaded[3]; if(typeof initCardStatesFromUci==='function'&&data&&data.equipeDashboardConfig){initCardStatesFromUci(data.equipeDashboardConfig);} const w=wifiConfig(data.wireless, data.equipeDashboardConfig), release=((this.board.release||{}).description||'').split(' ').slice(0,2).join(' '), panelTitle=this.capabilities.title||'ARK Router';
+		var openModalParam = '';
 		try {
 			if (typeof window !== 'undefined' && window.history && window.history.replaceState && window.location.search) {
 				var sp = new URLSearchParams(window.location.search);
-				if (sp.has('_v') || sp.has('_ts')) {
+				if (sp.get('modal') === 'kernel-ota') {
+					openModalParam = 'kernel-ota';
+				}
+				if (sp.has('_v') || sp.has('_ts') || sp.has('modal')) {
 					sp.delete('_v');
 					sp.delete('_ts');
+					sp.delete('modal');
 					var qs = sp.toString();
 					window.history.replaceState(null, document.title, window.location.pathname + (qs ? '?' + qs : '') + window.location.hash);
 				}
@@ -33319,31 +34031,48 @@ const renderMethods = {
 				E('span',{},[_t('Limite de velocidade')]),
 				E('strong',{id:'ex-wifi-guest-limit-val'},['—'])
 			]) : '';
-			return E('section',{class:'ex-card ex-wifi-card'},[
-				E('div',{class:'ex-card-title'},[
-					E('div',{},titleElements),
-					E('div',{style:'display:flex;align-items:center;gap:10px;'},[
-						E('span',{id:'ex-'+kind+'-wifi-status',class:'ex-pill '+runtime.pillClass},[runtime.label]),
-						E('label',{class:'ex-switch',title:_t('Ligar ou desligar Wi‑Fi %s').replace('%s', function(){ return ssid; })},[
-							E('input',{
-								id:'ex-'+kind+'-wifi-toggle',
-								type:'checkbox',
-								checked: runtime.checked ? '' : null,
-								'aria-label':_t('Ligar ou desligar Wi‑Fi %s').replace('%s', function(){ return ssid; }),
-								'change':L.bind(function(ev){ this.toggleWifiNetwork(ev.currentTarget, kind, cfg); }, this)
-							}),
-							E('span',{class:'ex-switch-slider'})
-						])
-					])
-				]),
-				E('div',{class:'ex-secret'},[
-					E('code',{id:keyId,'data-hidden':'1',style:'filter:blur(5px)'},[key||_t('sem senha')]),
-					E('button',{class:'ex-mini-button','click':function(ev){this.togglePassword(keyId,ev.currentTarget);}.bind(this)},[_t('Ver senha')])
-				]),
-				bandContent,
-				extraGuestRow,
-				E('button',{class:'ex-mini-button ex-wifi-config-button',style:'margin-top:12px;width:100%;justify-content:center;font-weight:750;padding:8px 12px;display:flex;align-items:center;gap:6px;font-size:13px;','click':L.bind(function(){this.editWifiNetwork(kind,cfg);},this)},[_t('⚙ Configurar Wi‑Fi (Nome, Senha e Status)')])
+			const isMobileDefault = (typeof window !== 'undefined' && window.innerWidth <= 854);
+			const wifiCardTitleActions = E('div',{class:'ex-card-title-actions',style:'display:flex;align-items:center;gap:8px;flex-wrap:wrap;'},[
+				E('span',{id:'ex-'+kind+'-wifi-status',class:'ex-pill '+runtime.pillClass},[runtime.label]),
+				E('label',{class:'ex-switch',title:_t('Ligar ou desligar Wi‑Fi %s').replace('%s', function(){ return ssid; })},[
+					E('input',{
+						id:'ex-'+kind+'-wifi-toggle',
+						type:'checkbox',
+						checked: runtime.checked ? '' : null,
+						'aria-label':_t('Ligar ou desligar Wi‑Fi %s').replace('%s', function(){ return ssid; }),
+						'change':L.bind(function(ev){ this.toggleWifiNetwork(ev.currentTarget, kind, cfg); }, this)
+					}),
+					E('span',{class:'ex-switch-slider'})
+				])
 			]);
+			const wifiCardTitle = E('div',{class:'ex-card-title'},[
+				E('div',{style:'min-width:0;'},titleElements),
+				wifiCardTitleActions
+			]);
+			const wifiCardBody = E('div',{class:'ex-card-collapse-body'},[
+				E('div',{class:'ex-card-collapse-inner'},[
+					E('div',{class:'ex-secret'},[
+						E('code',{id:keyId,'data-hidden':'1',style:'filter:blur(5px)'},[key||_t('sem senha')]),
+						E('button',{class:'ex-mini-button','click':function(ev){this.togglePassword(keyId,ev.currentTarget);}.bind(this)},[_t('Ver senha')])
+					]),
+					bandContent,
+					extraGuestRow,
+					E('button',{class:'ex-mini-button ex-wifi-config-button',style:'margin-top:12px;width:100%;min-height:40px;justify-content:center;font-weight:750;padding:8px 12px;display:flex;align-items:center;gap:6px;font-size:13px;','click':L.bind(function(){this.editWifiNetwork(kind,cfg);},this)},[_t('⚙ Configurar Wi‑Fi (Nome, Senha e Status)')])
+				])
+			]);
+			const wifiCardEl = E('section',{class:'ex-card ex-wifi-card'},[
+				wifiCardTitle,
+				wifiCardBody
+			]);
+			const wifiCardAccordion = setupCardAccordion({
+				id: 'wifi-' + kind,
+				cardEl: wifiCardEl,
+				titleEl: wifiCardTitle,
+				bodyEl: wifiCardBody,
+				isActive: !isMobileDefault
+			});
+			wifiCardTitleActions.appendChild(wifiCardAccordion.expandBtn);
+			return wifiCardEl;
 		},this);
 		const modeButton=L.bind(function(mode,label){return E('button',{id:'ex-mode-'+mode,class:'ex-mode-button','click':L.bind(this.setMwanMode,this,mode,label)},[label]);},this);
 		const historyCard=function(kind,title,color){return E('section',{class:'ex-card ex-history-card','style':'--history-color:'+color},[E('div',{class:'ex-card-title'},[E('div',{},[E('span',{class:'ex-kicker'},[_t('HISTÓRICO 24 HORAS')]),E('h3',{},[title])]),E('strong',{id:'ex-history-'+kind+'-peak',class:'ex-history-peak'},[_t('Coletando…')])]),E('canvas',{id:'ex-history-'+kind,class:'ex-history-chart',width:600,height:126})]);};
@@ -33696,7 +34425,7 @@ const renderMethods = {
 			cardEl: wpsCard,
 			titleEl: wpsTitle,
 			bodyEl: wpsBody,
-			isActive: !!w.wpsEnabled
+			isActive: (typeof window !== 'undefined' && window.innerWidth <= 854) ? false : !!w.wpsEnabled
 		});
 		wpsTitleActions.appendChild(wpsAccordion.expandBtn);
 
@@ -34177,19 +34906,27 @@ const renderMethods = {
 			(function(){
 				const isSatNode = isSatelliteOrAp(data);
 				const sqmVals = values(data.sqm);
-				const isSqmActive = !isSatNode && qosWanProfiles.some(function(profile){
-					return !!(sqmVals[profile.section] && sqmVals[profile.section].enabled === '1');
-				});
-				const isHfscEngineInit = !isSatNode && (qosWanProfiles.some(function(profile){
-					const q = sqmVals[profile.section];
-					return !!(q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
-				}) || !!(self.arkSqmAuditCache && self.arkSqmAuditCache.sqm_engine === 'hfsc_fq_codel'));
-				const sqmPill = E('span',{id:'ex-qos-status',class:'ex-pill ' + (isSatNode ? 'standby' : (isSqmActive ? 'online' : 'standby'))},[isSatNode ? _t('MESTRE GERENCIA') : (isSqmActive ? (isHfscEngineInit ? _t('ATIVO • HFSC + FQ-CoDel') : _t('ATIVO • CAKE')) : _t('DESLIGADO'))]);
+				const isSqmActive = !isSatNode && ((typeof self.isGamerSqmEnabled === 'function')
+					? self.isGamerSqmEnabled(data)
+					: qosWanProfiles.some(function(profile){
+						return !!(sqmVals[profile.section] && sqmVals[profile.section].enabled === '1');
+					}));
+				const arkShaperCapInit = !isSatNode && ((typeof self.isArkShaperCapable === 'function') ? self.isArkShaperCapable(data) : false);
+				const initSqmEngine = !isSatNode && ((typeof self.resolveSqmEngine === 'function')
+					? self.resolveSqmEngine(data)
+					: ((qosWanProfiles.some(function(profile){
+						const q = sqmVals[profile.section];
+						return !!(q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
+					}) || !!(self.arkSqmAuditCache && self.arkSqmAuditCache.sqm_engine === 'hfsc_fq_codel')) ? 'hfsc_fq_codel' : 'cake'));
+				const isArkShaperInit = initSqmEngine === 'ark_shaper';
+				const isHfscEngineInit = initSqmEngine === 'hfsc_fq_codel';
+				const isCakeEngineInit = initSqmEngine === 'cake';
+				const sqmPill = E('span',{id:'ex-qos-status',class:'ex-pill ' + (isSatNode ? 'standby' : (isSqmActive ? 'online' : 'standby'))},[isSatNode ? _t('MESTRE GERENCIA') : (isSqmActive ? (isArkShaperInit ? _t('ATIVO • ARK Shaper v2') : (isHfscEngineInit ? _t('ATIVO • HFSC + FQ-CoDel') : _t('ATIVO • CAKE'))) : _t('DESLIGADO'))]);
 				const sqmTitleActions = E('div', { class: 'ex-card-title-actions' }, [
 					sqmPill
 				]);
 				const sqmTitle = E('div',{class:'ex-card-title'},[
-					E('div',{},[E('span',{class:'ex-kicker'},[_t('CONTROLE DE FILAS & LATÊNCIA')]),E('h3',{id:'ex-qos-card-heading'},[isHfscEngineInit ? _t('SQM / QoS (HFSC + FQ-CoDel Turbo)') : _t('SQM / QoS (CAKE Layer Cake)')]),E('small',{class:'ex-muted',style:'display:block;margin-top:2px;font-size:0.78rem;'},[isSqmActive ? _t('Filas ativas. Ajuste velocidades ou motor de QoS abaixo.') : _t('Defina a velocidade do seu plano de internet para eliminar o bufferbloat.')])]),
+					E('div',{},[E('span',{class:'ex-kicker'},[_t('CONTROLE DE FILAS & LATÊNCIA')]),E('h3',{id:'ex-qos-card-heading'},[isArkShaperInit ? _t('SQM / QoS (ARK Shaper v2 eBPF)') : (isHfscEngineInit ? _t('SQM / QoS (HFSC + FQ-CoDel Turbo)') : _t('SQM / QoS (CAKE Layer Cake)'))]),E('small',{class:'ex-muted',style:'display:block;margin-top:2px;font-size:0.78rem;'},[isSqmActive ? _t('Filas ativas. Ajuste velocidades ou motor de QoS abaixo.') : _t('Defina a velocidade do seu plano de internet para eliminar o bufferbloat.')])]),
 					sqmTitleActions
 				]);
 				const sqmToggleInput = E('input',{id:'ex-qos-toggle',type:'checkbox','change':L.bind(function(ev){self.toggleSqm(ev.currentTarget);},self)});
@@ -34270,38 +35007,38 @@ const renderMethods = {
 						]),
 						!isSatNode ? E('div', {
 							id: 'ex-qos-engine-selector-box',
-							style: 'margin: 12px 0; padding: 14px 16px; border-radius: 12px; background: var(--ex-surface, rgba(127, 127, 127, 0.08)); border: 1px solid rgba(127, 127, 127, 0.24);'
+							style: 'margin: 12px 0; padding: 14px 16px; border-radius: 12px; background: var(--ex-surface, rgba(127, 127, 127, 0.08)); border: 1px solid rgba(127, 127, 127, 0.24); min-width: 0; max-width: 100%; box-sizing: border-box;'
 						}, [
-							E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;' }, [
-								E('strong', { style: 'font-size: 13.5px; color: var(--ex-ink, inherit);' }, [_t('⚙️ Motor de QoS (Escolha entre as 2 Opções):')]),
+							E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; min-width: 0;' }, [
+								E('strong', { id: 'ex-qos-engine-selector-title', style: 'font-size: 13.5px; color: var(--ex-ink, inherit); min-width: 0;' }, [arkShaperCapInit ? _t('⚙️ Motor de QoS (Escolha entre as 3 Opções):') : _t('⚙️ Motor de QoS (Escolha entre as 2 Opções):')]),
 								E('span', {
 									id: 'ex-qos-engine-active-pill',
-									style: 'font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 999px; white-space: nowrap; background: ' + (isHfscEngineInit ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)') + '; color: ' + (isHfscEngineInit ? '#0284c7' : '#059669') + '; border: 1px solid ' + (isHfscEngineInit ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)') + ';'
-								}, [isHfscEngineInit ? _t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo') : _t('✅ MODELO ATIVO: CAKE (Layer Cake)')])
+									style: 'font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 999px; max-width: 100%; overflow-wrap: break-word; background: ' + (isArkShaperInit ? 'rgba(139, 92, 246, 0.18)' : (isHfscEngineInit ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)')) + '; color: ' + (isArkShaperInit ? '#a78bfa' : (isHfscEngineInit ? '#0284c7' : '#059669')) + '; border: 1px solid ' + (isArkShaperInit ? 'rgba(167, 139, 250, 0.48)' : (isHfscEngineInit ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)')) + ';'
+								}, [isArkShaperInit ? _t('✅ MODELO ATIVO: ARK Shaper v2 (eBPF + Multi-Core)') : (isHfscEngineInit ? _t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo') : _t('✅ MODELO ATIVO: CAKE (Layer Cake)'))])
 							]),
-							E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px;' }, [
+							E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; min-width: 0;' }, [
 								E('div', {
 									role: 'button',
 									tabindex: '0',
 									id: 'ex-qos-engine-btn-cake',
-									style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: var(--ex-ink, inherit); transition: all .18s ease; background: ' + (!isHfscEngineInit ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(6, 78, 59, 0.12))' : 'var(--ex-surface, rgba(127, 127, 127, 0.06))') + '; border: ' + (!isHfscEngineInit ? '2px solid #10b981' : '1px solid rgba(127, 127, 127, 0.24)') + '; box-shadow: ' + (!isHfscEngineInit ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none') + ';',
+									style: 'min-width: 0; min-height: 40px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: var(--ex-ink, inherit); transition: all .18s ease; background: ' + (isCakeEngineInit ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(6, 78, 59, 0.12))' : 'var(--ex-surface, rgba(127, 127, 127, 0.06))') + '; border: ' + (isCakeEngineInit ? '2px solid #10b981' : '1px solid rgba(127, 127, 127, 0.24)') + '; box-shadow: ' + (isCakeEngineInit ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none') + ';',
 									click: L.bind(function() { self.selectSqmEngine('cake'); }, self)
 								}, [
-									E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap;' }, [
-										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #10b981; white-space: nowrap;' }, [_t('🛡️ Opção 1: CAKE (Layer Cake)')]),
+									E('div', { style: 'display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0;' }, [
+										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #10b981; min-width: 0; overflow-wrap: break-word;' }, [_t('🛡️ Opção 1: CAKE (Layer Cake)')]),
 										E('span', {
 											id: 'ex-qos-engine-state-cake',
-											style: !isHfscEngineInit
+											style: isCakeEngineInit
 												? 'font-size: 10.5px; font-weight: 800; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: #10b981; color: #052e16;'
 												: 'font-size: 10.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: rgba(127, 127, 127, 0.14); color: var(--ex-muted, inherit);'
-										}, [!isHfscEngineInit ? _t('● ATIVO AGORA') : _t('○ Ativar')])
+										}, [isCakeEngineInit ? _t('● ATIVO AGORA') : _t('○ Ativar')])
 									]),
-									E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px;' }, [
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.14); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.30);' }, [_t('👥 Isolamento Justo por IP')]),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.25);' }, [_t('📊 4 Filas DiffServ')]),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.25);' }, [_t('👨‍👩‍👧‍👦 Ideal Residências')])
+									E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;' }, [
+										E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.14); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.30);' }, [_t('👥 Isolamento Justo por IP')]),
+										E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.25);' }, [_t('📊 4 Filas DiffServ')]),
+										E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.25);' }, [_t('👨‍👩‍👧‍👦 Ideal Residências')])
 									]),
-									E('div', { style: 'font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit);' }, [
+									E('div', { style: 'font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit); min-width: 0;' }, [
 										_t('Divide a internet cirurgicamente por aparelho da casa (dual-srchost / dual-dsthost), impedindo que um streaming 4K ou download puxe toda a banda. '),
 										E('strong', { style: 'color: #10b981;' }, [_t('Recomendado para casas com muitos usuários e dezenas de aparelhos em conexões de até ~700–800 Mbps.')])
 									])
@@ -34310,11 +35047,11 @@ const renderMethods = {
 									role: 'button',
 									tabindex: '0',
 									id: 'ex-qos-engine-btn-hfsc',
-									style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: var(--ex-ink, inherit); transition: all .18s ease; background: ' + (isHfscEngineInit ? 'linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(12, 74, 110, 0.14))' : 'var(--ex-surface, rgba(127, 127, 127, 0.06))') + '; border: ' + (isHfscEngineInit ? '2px solid #38bdf8' : '1px solid rgba(127, 127, 127, 0.24)') + '; box-shadow: ' + (isHfscEngineInit ? '0 0 18px rgba(56, 189, 248, 0.18)' : 'none') + ';',
+									style: 'min-width: 0; min-height: 40px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: var(--ex-ink, inherit); transition: all .18s ease; background: ' + (isHfscEngineInit ? 'linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(12, 74, 110, 0.14))' : 'var(--ex-surface, rgba(127, 127, 127, 0.06))') + '; border: ' + (isHfscEngineInit ? '2px solid #38bdf8' : '1px solid rgba(127, 127, 127, 0.24)') + '; box-shadow: ' + (isHfscEngineInit ? '0 0 18px rgba(56, 189, 248, 0.18)' : 'none') + ';',
 									click: L.bind(function() { self.selectSqmEngine('hfsc_fq_codel'); }, self)
 								}, [
-									E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap;' }, [
-										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #0ea5e9; white-space: nowrap;' }, [_t('🚀 Opção 2: HFSC + FQ-CoDel Turbo')]),
+									E('div', { style: 'display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0;' }, [
+										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #0ea5e9; min-width: 0; overflow-wrap: break-word;' }, [_t('🚀 Opção 2: HFSC + FQ-CoDel Turbo')]),
 										E('span', {
 											id: 'ex-qos-engine-state-hfsc',
 											style: isHfscEngineInit
@@ -34322,36 +35059,76 @@ const renderMethods = {
 												: 'font-size: 10.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: rgba(127, 127, 127, 0.14); color: var(--ex-muted, inherit);'
 										}, [isHfscEngineInit ? _t('● ATIVO AGORA') : _t('○ Ativar')])
 									]),
-									E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px;' }, [
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.16); color: #0284c7; border: 1px solid rgba(56, 189, 248, 0.32);' }, [_t('🎮 Curva Gamer < 1 ms')]),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.10); color: #0284c7; border: 1px solid rgba(56, 189, 248, 0.25);' }, ['⚡ -40% CPU']),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(245, 158, 11, 0.18); color: #d97706; border: 1px solid rgba(245, 158, 11, 0.40);' }, [_t('🔥 Essencial ≥ 800M / 1 Gbps')])
+									E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;' }, [
+										E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.16); color: #0284c7; border: 1px solid rgba(56, 189, 248, 0.32);' }, [_t('🎮 Curva Gamer < 1 ms')]),
+										E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.10); color: #0284c7; border: 1px solid rgba(56, 189, 248, 0.25);' }, ['⚡ -40% CPU']),
+										E('span', { style: 'font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(245, 158, 11, 0.18); color: #d97706; border: 1px solid rgba(245, 158, 11, 0.40);' }, [_t('🔥 Essencial ≥ 800M / 1 Gbps')])
 									]),
-									E('div', { style: 'font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit);' }, [
+									E('div', { style: 'font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit); min-width: 0;' }, [
 										_t('Reserva canal em Tempo Real (< 1 ms) para Jogos, VoIP e Ping com zero descarte, e usa FQ-CoDel Turbo (quantum 1514). '),
 										E('strong', { style: 'color: #d97706;' }, [_t('Essencial a partir de 800 Mbps, 1 Gbps ou Multi-Gigabit')]),
 										_t(', onde o CAKE satura a CPU em 100% e causa gargalo de processamento no roteador.')
 									])
+								]),
+								E('div', {
+									role: 'button',
+									tabindex: '0',
+									id: 'ex-qos-engine-btn-arkshaper',
+									style: 'min-width: 0; min-height: 40px; box-sizing: border-box; display: ' + (arkShaperCapInit ? 'flex' : 'none') + '; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: var(--ex-ink, inherit); transition: all .18s ease; background: ' + (isArkShaperInit ? 'linear-gradient(135deg, rgba(139, 92, 246, 0.20), rgba(49, 46, 129, 0.22))' : 'var(--ex-surface, rgba(127, 127, 127, 0.06))') + '; border: ' + (isArkShaperInit ? '2px solid #8b5cf6' : '1px solid rgba(127, 127, 127, 0.24)') + '; box-shadow: ' + (isArkShaperInit ? '0 0 18px rgba(139, 92, 246, 0.22)' : 'none') + ';',
+									click: L.bind(function() { self.selectSqmEngine('ark_shaper'); }, self)
+								}, [
+									E('div', { style: 'display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0;' }, [
+										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #a78bfa; line-height: 1.3; min-width: 0; overflow-wrap: break-word;' }, [_t('⚡ Opção 3: ARK Shaper v2 (eBPF + Multi-Core)')]),
+										E('span', {
+											id: 'ex-qos-engine-state-arkshaper',
+											style: isArkShaperInit
+												? 'font-size: 10.5px; font-weight: 800; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: #a78bfa; color: #1e1b4b;'
+												: 'font-size: 10.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: rgba(127, 127, 127, 0.14); color: var(--ex-muted, inherit);'
+										}, [isArkShaperInit ? _t('● ATIVO AGORA') : _t('○ Ativar')])
+									]),
+									E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;' }, [
+										E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(139, 92, 246, 0.18); color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.36);' }, [_t('🧠 EDT + VIP Full-MTU')]),
+										E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(139, 92, 246, 0.12); color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.28);' }, [_t('🛡️ Anti-Torrent Swarm')]),
+										E('span', { style: 'font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(167, 139, 250, 0.18); color: #ddd6fe; border: 1px solid rgba(167, 139, 250, 0.42);' }, [_t('🚀 1G–10G (~35% CPU0)')])
+									]),
+									E('div', { style: 'font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit); min-width: 0;' }, [
+										_t('Motor híbrido em eBPF TCX + 4 filas PPPoE sem trava (lockless), com proteção VIP para jogos/chamadas até 1600 B e escudo automático contra enxames BitTorrent. '),
+										E('strong', { style: 'color: #c4b5fd;' }, [_t('Nota A+ (+0.0 ms) de 100 Mbps a 10 Gbps com NAT acelerado (EINAT) ativo.')])
+									]),
+									E('button', {
+										type: 'button',
+										class: 'btn cbi-button',
+										style: 'min-height: 40px; width: 100%; box-sizing: border-box; margin-top: 2px; padding: 8px 12px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; font-weight: 700; background: rgba(139, 92, 246, 0.22); color: #ddd6fe; border: 1px solid rgba(167, 139, 250, 0.50); cursor: pointer;',
+										click: function(ev) {
+											ev.stopPropagation();
+											ev.preventDefault();
+											window.location.href = '/cgi-bin/luci/admin/ark-shaper';
+										}
+									}, [_t('🎛️ Painel Avançado ARK Shaper (ms & Autorate)')])
 								])
 							]),
 							E('div', {
-								style: 'margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: var(--ex-surface, rgba(127, 127, 127, 0.08)); border-left: 3px solid #38bdf8; font-size: 11.5px; line-height: 1.5; color: var(--ex-ink, inherit);'
+								style: 'margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: var(--ex-surface, rgba(127, 127, 127, 0.08)); border-left: 3px solid #8b5cf6; font-size: 11.5px; line-height: 1.5; color: var(--ex-ink, inherit); min-width: 0;'
 							}, [
-								E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;' }, [
+								E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; min-width: 0;' }, [
 									E('strong', { style: 'color: var(--ex-ink, inherit); font-size: 12px;' }, [_t('💡 Guia de Engenharia: Quando escolher cada motor?')]),
-									E('span', { style: 'color: #d97706; font-weight: 700; font-size: 11px;' }, [_t('⚡ A partir de 800 Mbps / 1 Gbps: Use HFSC Turbo')])
+									E('span', { style: 'color: #c4b5fd; font-weight: 700; font-size: 11px;' }, [arkShaperCapInit ? _t('⚡ Fibra Gigabit+ / PPPoE Multi-Core: Use ARK Shaper v2') : _t('⚡ A partir de 800 Mbps / 1 Gbps: Use HFSC Turbo')])
 								]),
-								E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px;' }, [
-									E('div', {}, [
+								E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; min-width: 0;' }, [
+									E('div', { style: 'min-width: 0;' }, [
 										E('strong', { style: 'color: #10b981;' }, ['🛡️ CAKE (Layer Cake): ']),
 										_t('Melhor para '), E('strong', {}, [_t('casas com muitos usuários')]), _t('. Divide a banda igualmente por aparelho (IP), impedindo que um único download de TV ou celular abafe os demais. Ideal em conexões de até ~700–800 Mbps.')
 									]),
-									E('div', {}, [
+									E('div', { style: 'min-width: 0;' }, [
 										E('strong', { style: 'color: #0ea5e9;' }, ['🚀 HFSC + FQ-CoDel Turbo: ']),
 										_t('Melhor para '), E('strong', {}, [_t('Jogos (< 1 ms), chamadas e velocidade pura')]), _t('. Economiza ~40% de CPU. '),
 										E('strong', { style: 'color: #d97706;' }, [_t('Essencial a partir de 800 Mbps a 1 Gbps+')]),
 										_t(', onde o cálculo do CAKE satura os núcleos do roteador em 100% e limita a velocidade da sua fibra.')
-									])
+									]),
+									arkShaperCapInit ? E('div', { style: 'min-width: 0;' }, [
+										E('strong', { style: 'color: #a78bfa;' }, ['⚡ ARK Shaper v2 (eBPF): ']),
+										_t('Melhor para '), E('strong', {}, [_t('fibra Gigabit / Multi-Gigabit, jogos competitivos e torrents intensos')]), _t('. Combina eBPF EDT no Upload + cake_mq 4 filas no Download com ~35% de CPU0, zero perda sob enxames P2P e Autorate híbrido.')
+									]) : ''
 								])
 							]),
 							E('details', {
@@ -34573,7 +35350,8 @@ const renderMethods = {
 						})(),
 						E('div',{class:'ex-grid ex-grid-3 ex-qos-grid'},qosWanRows.concat([infoRow(_t('Rede visitante'),'ex-qos-guest'),infoRow(_t('DNS do roteador'),'ex-dns')])),
 						!isSatNode ? E('p',{class:'ex-muted',style:'margin:12px 0 0 0;font-size:0.8rem;'},[_t('Informe Download e Upload contratados para ativar o controle anti-bufferbloat e liberar a vazão máxima.')]) : null,
-						E('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));margin-top:10px;gap:10px;'},[
+						E('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));margin-top:10px;gap:10px;min-width:0;'},[
+							!isSatNode ? E('a',{id:'ex-qos-open-ark-shaper-btn',href:'/cgi-bin/luci/admin/ark-shaper',class:'ex-button ex-qos-ark-shaper-cta',style:'margin-top:0;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;font-weight:750;cursor:pointer;text-align:center;'},[_t('⚡ Abrir Painel Avançado ARK Shaper QoS')]) : null,
 							!isSatNode ? E('button',{class:'ex-button cbi-button-action ex-qos-edit-button',style:'margin-top:0;min-height:40px;font-weight:750;','click':L.bind(function(){
 								Promise.resolve().then(L.bind(self.editSqmLimits, self)).catch(function(e){
 									ui.addNotification(null,E('p',{},[e.message||String(e)]),'danger');
@@ -35452,11 +36230,10 @@ const renderMethods = {
 				if (!inst) return;
 				if(!document.hidden){
 					inst._lastUserActivityAt = Date.now();
+					inst._lastHiddenPollAt = 0;
 					if (typeof inst.updateClockAndDate === 'function') inst.updateClockAndDate();
-					if(inst.refreshPaused){
-						inst.refreshPaused = false;
-						inst.scheduleAdaptiveRefresh(0);
-					}
+					inst.refreshPaused = false;
+					inst.scheduleAdaptiveRefresh(0);
 				}
 				if (!document.hidden && !Object.keys(inst._featureMutationPending || {}).length) {
 					const now = Date.now();
@@ -35488,6 +36265,11 @@ const renderMethods = {
 			window.setTimeout(L.bind(function() {
 				this.checkBackgroundUpdate();
 			}, this), 1000);
+		}
+		if (openModalParam === 'kernel-ota' && typeof this.openKernelOtaModal === 'function') {
+			window.setTimeout(L.bind(function() {
+				this.openKernelOtaModal();
+			}, this), 180);
 		}
 		return root;
 	},
@@ -35712,7 +36494,7 @@ const renderMethods = {
 			'data-ark-panels': 'always'
 		}, [
 			!isApQuick ? makePill('🛡️', 'AdBlock', 'ex-v2-pill-adblock', _t('Ativo'), L.bind(function() { self.switchV2Panel('adblock', 'ex-adblock-section'); }, self), 'adblock') : null,
-			!isApQuick ? makePill('⚡', 'QoS SQM', 'ex-v2-pill-sqm', _t('Ativo'), L.bind(function() { self.switchV2Panel('sqm_perf', 'ex-qos-section'); }, self), 'sqm') : null,
+			!isApQuick ? makePill('⚡', 'QoS SQM', 'ex-v2-pill-sqm', _t('Ativo'), L.bind(function() { self.switchV2Panel('wan', 'ex-qos-section'); }, self), 'sqm') : null,
 			makePill('📡', _t('Estabilidade'), 'ex-v2-pill-netwatch', _t('Pronto'), L.bind(function() { self.switchV2Panel('wan', 'ex-netwatch-section'); }, self), null),
 			!isApQuick ? makePill('🧠', _t('Cache DNS'), 'ex-v2-pill-dns', 'RAM 0ms', L.bind(function() { self.openDnsTurboModal(); }, self), null) : null,
 			makePill('🔒', 'WireGuard', 'ex-v2-pill-wg', _t('Standby'), L.bind(function() { self.switchV2Panel('wireguard', 'ex-wireguard-section'); }, self), 'wireguard'),
@@ -35726,7 +36508,7 @@ const renderMethods = {
 		const card = E('section', {
 			id: 'ex-v2-switch-ports-card',
 			class: 'ex-card ex-v2-switch-ports-card',
-			'data-ark-panels': 'cockpit wan all'
+			'data-ark-panels': 'cockpit all'
 		}, [
 			E('div', { class: 'ex-card-title' }, [
 				E('div', {}, [
@@ -35740,32 +36522,114 @@ const renderMethods = {
 		]);
 		return card;
 	},
-	renderV2CategoryTabs: function() {
+	renderV3SystemHubCard: function() {
 		const self = this;
-		const tabs = [
-			{ id: 'all', icon: '🌟', label: _t('Todos') },
-			{ id: 'wan', icon: '🌐', label: _t('Internet & WAN') },
-			{ id: 'wifi', icon: '📶', label: _t('Wi-Fi & Redes') },
-			{ id: 'devices', icon: '📱', label: _t('Dispositivos') },
-			{ id: 'sqm_perf', icon: '⚡', label: _t('SQM & Desempenho') },
-			{ id: 'security_usb', icon: '🛡️', label: _t('Segurança & USB') }
+		const makeTile = function(icon, title, subtitle, onClick, id) {
+			return E('button', {
+				type: 'button',
+				id: id || null,
+				class: 'ex-v3-hub-tile',
+				click: onClick
+			}, [
+				E('span', { class: 'ex-v3-hub-icon', 'aria-hidden': 'true' }, [icon]),
+				E('span', { class: 'ex-v3-hub-copy' }, [
+					E('strong', {}, [title]),
+					E('small', { class: 'ex-muted' }, [subtitle])
+				]),
+				E('span', { class: 'ex-v3-hub-arrow', 'aria-hidden': 'true' }, ['→'])
+			]);
+		};
+		return E('section', {
+			id: 'ex-v3-system-hub-card',
+			class: 'ex-card ex-v3-system-hub-card',
+			'data-ark-panels': 'security_usb all'
+		}, [
+			E('div', { class: 'ex-card-title' }, [
+				E('div', { style: 'min-width:0;' }, [
+					E('span', { class: 'ex-kicker' }, [_t('ACESSO RÁPIDO')]),
+					E('h3', {}, [_t('Central Rápida do Sistema')]),
+					E('small', { class: 'ex-muted' }, [_t('Atualizações blindadas, diagnóstico, recursos, hardware e interface nativa OpenWrt.')])
+				])
+			]),
+			E('div', { class: 'ex-v3-hub-grid' }, [
+				makeTile('🔄', _t('Atualizações & Kernel ARK'), _t('OTA blindado & OpenWrt Stock'), L.bind(function() { self.openKernelOtaModal(); }, self), 'ex-v3-hub-kernel-ota'),
+				makeTile('🩺', _t('Diagnóstico Ark Doctor'), _t('Auditoria contínua & autocura'), L.bind(function() { self.showDoctorModal('diagnosis'); }, self), 'ex-v3-hub-doctor'),
+				makeTile('⚙️', _t('Recursos & Ajustes Gerais'), _t('Tema, idioma, IPv6 & DEV Mode'), L.bind(function() { self.showFeatureCenter(); }, self), 'ex-v3-hub-features'),
+				makeTile('🔍', _t('Hardware & Silício'), _t('CPU, RAM, portas & temperaturas'), L.bind(function() { self.showHardwareModal(); }, self), 'ex-v3-hub-hardware'),
+				makeTile('🧭', _t('Interface OpenWrt Nativa'), _t('Gaveta rápida do LuCI'), L.bind(function() { self.toggleV2LuciDrawer(true); }, self), 'ex-v3-hub-luci')
+			])
+		]);
+	},
+	_resolveV3PrimaryTab: function(panelId) {
+		if (panelId === 'sqm_perf' || panelId === 'upnp_dmz') return 'wan';
+		if (panelId === 'adblock' || panelId === 'wireguard' || panelId === 'zerotier' || panelId === 'speedify' || panelId === 'ksmbd' || panelId === 'wol') return 'security_usb';
+		if (panelId === 'cockpit' || panelId === 'wan' || panelId === 'wifi' || panelId === 'devices' || panelId === 'security_usb') return panelId;
+		return panelId === 'all' ? 'all' : 'cockpit';
+	},
+	renderV3BottomNav: function() {
+		const self = this;
+		const items = [
+			{ id: 'cockpit', icon: '🏠', label: _t('Visão Geral') },
+			{ id: 'wan', icon: '🌐', label: _t('Internet') },
+			{ id: 'wifi', icon: '📶', label: _t('Wi-Fi') },
+			{ id: 'devices', icon: '📱', label: _t('Aparelhos') },
+			{ id: 'security_usb', icon: '⚙️', label: _t('Sistema') }
 		];
 		let currentActive = 'cockpit';
 		try {
 			currentActive = sessionStorage.getItem('ark_v2_active_panel') || 'cockpit';
 		} catch(e) {}
-
-		const tabButtons = tabs.map(function(t) {
-			const isAct = (t.id === currentActive) || (t.id === 'all' && currentActive === 'cockpit');
+		const activeTab = this._resolveV3PrimaryTab(currentActive);
+		return E('nav', {
+			id: 'ex-v3-bottom-nav',
+			class: 'ex-v3-bottom-nav',
+			role: 'tablist',
+			'aria-label': _t('Navegação rápida mobile')
+		}, items.map(function(it) {
+			const isAct = (it.id === activeTab);
 			return E('button', {
 				type: 'button',
-				class: 'ex-cat-tab' + (isAct ? ' is-active' : ''),
-				'data-cat': t.id,
+				role: 'tab',
+				class: 'ex-v3-bnav-btn' + (isAct ? ' is-active' : ''),
+				'data-bottom-panel': it.id,
+				'aria-selected': isAct ? 'true' : 'false',
 				click: function() {
-					self.switchV2Panel(t.id === 'all' ? 'all' : t.id);
+					self.switchV2Panel(it.id, null, true);
 				}
 			}, [
-				E('span', { class: 'ex-cat-tab-icon' }, [t.icon]),
+				E('span', { class: 'ex-v3-bnav-icon', 'aria-hidden': 'true' }, [it.icon]),
+				E('span', { class: 'ex-v3-bnav-label' }, [it.label])
+			]);
+		}));
+	},
+	renderV2CategoryTabs: function() {
+		const self = this;
+		const tabs = [
+			{ id: 'cockpit', icon: '🏠', label: _t('Visão Geral') },
+			{ id: 'wan', icon: '🌐', label: _t('Internet & Jogos') },
+			{ id: 'wifi', icon: '📶', label: _t('Wi-Fi & Mesh') },
+			{ id: 'devices', icon: '📱', label: _t('Aparelhos & LAN') },
+			{ id: 'security_usb', icon: '⚙️', label: _t('Sistema & Extras') }
+		];
+		let currentActive = 'cockpit';
+		try {
+			currentActive = sessionStorage.getItem('ark_v2_active_panel') || 'cockpit';
+		} catch(e) {}
+		const activeTab = this._resolveV3PrimaryTab(currentActive);
+
+		const tabButtons = tabs.map(function(t) {
+			const isAct = (t.id === activeTab);
+			return E('button', {
+				type: 'button',
+				role: 'tab',
+				class: 'ex-cat-tab' + (isAct ? ' is-active' : ''),
+				'data-cat': t.id,
+				'aria-selected': isAct ? 'true' : 'false',
+				click: function() {
+					self.switchV2Panel(t.id, null, true);
+				}
+			}, [
+				E('span', { class: 'ex-cat-tab-icon', 'aria-hidden': 'true' }, [t.icon]),
 				E('span', { class: 'ex-cat-tab-label' }, [t.label])
 			]);
 		});
@@ -35773,6 +36637,7 @@ const renderMethods = {
 		return E('nav', {
 			id: 'ex-v2-category-tabs',
 			class: 'ex-category-tabs',
+			role: 'tablist',
 			'data-ark-panels': 'always',
 			'aria-label': _t('Filtro de seções do painel')
 		}, tabButtons);
@@ -35786,7 +36651,7 @@ const renderMethods = {
 		sb.classList.toggle('is-mobile-open', next);
 		bd.classList.toggle('is-open', next);
 	},
-	switchV2Panel: function(panelId, scrollTargetId) {
+	switchV2Panel: function(panelId, scrollTargetId, fromUserNav) {
 		const root = this.dashboardRoot || document.querySelector('.ex-dashboard');
 		if (!root) return;
 		const targetPanel = panelId || 'cockpit';
@@ -35795,10 +36660,10 @@ const renderMethods = {
 		this.toggleV2MobileSidebar(false);
 
 		const panelLabels = {
-			'cockpit': _t('📊 Cockpit Geral'),
-			'wan': _t('🌐 Internet & Multi-WAN'),
-			'wifi': '📶 Wi-Fi',
-			'devices': _t('📱 Dispositivos'),
+			'cockpit': _t('🏠 Visão Geral'),
+			'wan': _t('🌐 Internet & Jogos'),
+			'wifi': _t('📶 Wi-Fi & Mesh'),
+			'devices': _t('📱 Aparelhos & LAN'),
 			'sqm_perf': _t('⚡ SQM CAKE & Desempenho'),
 			'adblock': _t('🛡️ Bloqueador AdBlock'),
 			'upnp_dmz': _t('🎮 NAT, Full Cone & Portas'),
@@ -35807,13 +36672,17 @@ const renderMethods = {
 			'speedify': '🚀 Speedify Bonding',
 			'ksmbd': _t('🗄️ Servidor USB (NAS)'),
 			'wol': '⚡ Wake-on-LAN (WoL)',
-			'security_usb': _t('🛡️ Segurança, VPN & USB'),
+			'security_usb': _t('⚙️ Sistema & Extras'),
 			'all': _t('📋 Todos os Painéis')
 		};
 		const mobCurEl = document.getElementById('ex-v2-mobile-active-panel');
 		if (mobCurEl && panelLabels[targetPanel]) {
 			mobCurEl.textContent = panelLabels[targetPanel];
 		}
+
+		const activePrimaryTab = (typeof this._resolveV3PrimaryTab === 'function')
+			? this._resolveV3PrimaryTab(targetPanel)
+			: targetPanel;
 
 		const navBtns = root.querySelectorAll('.ex-v2-nav-btn[data-panel]');
 		Array.prototype.forEach.call(navBtns, function(btn) {
@@ -35827,8 +36696,17 @@ const renderMethods = {
 		const catTabs = root.querySelectorAll('.ex-cat-tab[data-cat]');
 		Array.prototype.forEach.call(catTabs, function(tab) {
 			const cat = tab.getAttribute('data-cat');
-			const match = (cat === targetPanel) || (cat === 'all' && (targetPanel === 'all' || targetPanel === 'cockpit'));
+			const match = (cat === activePrimaryTab);
 			tab.classList.toggle('is-active', match);
+			tab.setAttribute('aria-selected', match ? 'true' : 'false');
+		});
+
+		const bottomTabs = root.querySelectorAll('#ex-v3-bottom-nav .ex-v3-bnav-btn[data-bottom-panel]');
+		Array.prototype.forEach.call(bottomTabs, function(tab) {
+			const bp = tab.getAttribute('data-bottom-panel');
+			const match = (bp === activePrimaryTab);
+			tab.classList.toggle('is-active', match);
+			tab.setAttribute('aria-selected', match ? 'true' : 'false');
 		});
 
 		const singleModulePanels = {
@@ -35856,6 +36734,18 @@ const renderMethods = {
 				el.classList.add('ark-v2-panel-hidden');
 			}
 		});
+		if (targetPanel === 'devices') {
+			const devSec = document.getElementById('ex-devices-section');
+			if (devSec && devSec.classList.contains('is-collapsed')) {
+				const devToggle = devSec.querySelector('.ex-accordion-toggle-btn');
+				if (devToggle) devToggle.click();
+			}
+			const devDetails = document.getElementById('ex-device-details');
+			if (devDetails && !devDetails.open) devDetails.open = true;
+		}
+		if (typeof this.hydrateLazyCardsIn === 'function') {
+			this.hydrateLazyCardsIn(mainEl, this);
+		}
 		if ((targetPanel === 'wan' || targetPanel === 'upnp_dmz' || targetPanel === 'all') && typeof this.updateNatStatus === 'function') this.updateNatStatus();
 
 		if (scrollTargetId) {
@@ -35876,6 +36766,23 @@ const renderMethods = {
 					window.setTimeout(function() {
 						targetEl.classList.remove('ex-card-target-flash');
 					}, 2400);
+				}
+			}, 40);
+		} else if (fromUserNav && typeof window !== 'undefined' && window.innerWidth <= 854) {
+			window.setTimeout(function() {
+				if (activePrimaryTab === 'cockpit') {
+					const heroEl = root.querySelector('.ex-hero');
+					if (heroEl && typeof heroEl.scrollIntoView === 'function') {
+						heroEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+					}
+					if (typeof window.scrollTo === 'function') {
+						window.scrollTo({ top: 0, behavior: 'smooth' });
+					}
+				} else {
+					const catBarEl = document.getElementById('ex-v2-category-tabs') || mainEl;
+					if (catBarEl && typeof catBarEl.scrollIntoView === 'function') {
+						catBarEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+					}
 				}
 			}, 40);
 		}
@@ -35953,7 +36860,7 @@ const renderMethods = {
 						id: 'ex-v2-stat-sqm-btn',
 						class: 'ex-v2-stat-row ex-v2-stat-row-link',
 						style: 'width:100%;background:transparent;border:none;padding:6px 0;min-height:40px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;text-align:left;color:inherit;',
-						click: L.bind(function() { self.switchV2Panel('sqm_perf', 'ex-qos-section'); }, self)
+						click: L.bind(function() { self.switchV2Panel('wan', 'ex-qos-section'); }, self)
 					}, [
 						E('span', { class: 'ex-v2-stat-k' }, [_t('Controle de Filas (SQM)')]),
 						E('span', { style: 'display:inline-flex;align-items:center;gap:6px;' }, [
@@ -35968,7 +36875,7 @@ const renderMethods = {
 						id: 'ex-v2-jump-sqm-btn',
 						class: 'ex-v2-stat-jump-btn',
 						style: 'min-height:40px;',
-						click: L.bind(function() { self.switchV2Panel('sqm_perf', 'ex-qos-section'); }, self)
+						click: L.bind(function() { self.switchV2Panel('wan', 'ex-qos-section'); }, self)
 					}, [_t('⚡ Configurar SQM →')]),
 					E('button', {
 						type: 'button',
@@ -35996,7 +36903,7 @@ const renderMethods = {
 			if (el.classList.contains('ex-hero') || el.id === 'ex-update-banner-container' || el.id === 'ex-doctor-banner' || el.classList.contains('ex-health-strip')) {
 				panels = 'always';
 			} else if (el.querySelector && (el.querySelector('#ex-perf-active-badge') || el.querySelector('#ex-dns-turbo-toggle'))) {
-				panels = 'sqm_perf all';
+				panels = 'wan sqm_perf all';
 				assignId = 'ex-perf-section';
 			} else if (el.querySelector && el.querySelector('#ex-download')) {
 				panels = 'cockpit all';
@@ -36021,24 +36928,24 @@ const renderMethods = {
 				panels = 'wan all';
 				assignId = 'ex-netwatch-section';
 			} else if (el.id === 'ex-qos-section' || el.classList.contains('ex-qos-card')) {
-				panels = 'sqm_perf all';
+				panels = 'wan sqm_perf all';
 				assignId = 'ex-qos-section';
 				featureKey = 'sqm';
 			} else if (el.classList.contains('ex-lan-config-card')) {
-				panels = 'wan all';
+				panels = 'devices all';
 				assignId = 'ex-lan-config-section';
 			} else if (el.classList.contains('ex-nat-card')) {
-				panels = 'upnp_dmz wan security_usb all';
+				panels = 'wan upnp_dmz all';
 				assignId = 'ex-nat-section';
 			} else if (el.classList.contains('ex-upnp-card')) {
-				panels = 'upnp_dmz wan security_usb all';
+				panels = 'wan upnp_dmz all';
 				assignId = 'ex-upnp-section';
 				featureKey = 'upnp';
 			} else if (el.classList.contains('ex-dmz-card')) {
-				panels = 'upnp_dmz wan security_usb all';
+				panels = 'wan upnp_dmz all';
 				assignId = 'ex-dmz-section';
 			} else if (el.classList.contains('ex-lan-block')) {
-				panels = 'wan all';
+				panels = 'devices all';
 				assignId = 'ex-lan-ports-section';
 			} else if (el.classList.contains('ex-wifi-block') || el.classList.contains('ex-wifi-card')) {
 				panels = 'wifi all';
@@ -36082,7 +36989,7 @@ const renderMethods = {
 				assignId = 'ex-speedify-section';
 				featureKey = 'speedify';
 			} else if (el.classList.contains('ex-reboot-card')) {
-				panels = 'sqm_perf security_usb all';
+				panels = 'security_usb all';
 				assignId = 'ex-reboot-section';
 			} else if (el.classList.contains('ex-adblock-card') || txt.indexOf('Bloqueador de Anúncios') !== -1 || txt.indexOf('Ad Blocker') !== -1 || txt.indexOf('Bloqueador de Anuncios') !== -1) {
 				panels = 'adblock security_usb all';
@@ -36107,7 +37014,7 @@ const renderMethods = {
 				class: 'ex-v2-mobile-menu-btn',
 				click: function() { self.toggleV2MobileSidebar(); }
 			}, [_t('☰ Menu')]),
-			E('span', { id: 'ex-v2-mobile-active-panel', class: 'ex-v2-mobile-active-panel' }, [_t('📊 Cockpit Geral')]),
+			E('span', { id: 'ex-v2-mobile-active-panel', class: 'ex-v2-mobile-active-panel' }, [_t('🏠 Visão Geral')]),
 			E('a', {
 				class: 'ex-v2-mobile-luci-btn',
 				href: luciOverviewHref,
@@ -36120,6 +37027,8 @@ const renderMethods = {
 		const categoryTabsEl = this.renderV2CategoryTabs();
 		const statusOverviewEl = this.renderV2CockpitStatusOverview(data);
 		const switchPortsCardEl = this.renderV2SwitchPortsCard(data);
+		const systemHubCardEl = this.renderV3SystemHubCard();
+		const bottomNavEl = this.renderV3BottomNav();
 
 		children.forEach(function(el) {
 			mainEl.appendChild(el);
@@ -36141,6 +37050,43 @@ const renderMethods = {
 			}
 		}
 
+		// Reorder sections inside mainEl into clean top-to-bottom logical flows per tab
+		const insertAfterNode = function(node, refNode) {
+			if (!node || !refNode || !refNode.parentNode || node === refNode) return;
+			refNode.parentNode.insertBefore(node, refNode.nextSibling);
+		};
+		const wanAnchor = mainEl.querySelector('#ex-netwatch-section') || mainEl.querySelector('#ex-mwan-section') || mainEl.querySelector('#ex-wans-grid-section') || mainEl.querySelector('#ex-autowan-section');
+		const qosNode = mainEl.querySelector('#ex-qos-section');
+		const perfNode = mainEl.querySelector('#ex-perf-section');
+		const natNode = mainEl.querySelector('#ex-nat-section');
+		const upnpNode = mainEl.querySelector('#ex-upnp-section');
+		const dmzNode = mainEl.querySelector('#ex-dmz-section');
+		let wanCursor = wanAnchor;
+		[qosNode, perfNode, natNode, upnpNode, dmzNode].forEach(function(n) {
+			if (n && wanCursor) {
+				insertAfterNode(n, wanCursor);
+				wanCursor = n;
+			}
+		});
+
+		const devNode = mainEl.querySelector('#ex-devices-section');
+		const lanPortsNode = mainEl.querySelector('#ex-lan-ports-section');
+		const lanCfgNode = mainEl.querySelector('#ex-lan-config-section');
+		let devCursor = devNode;
+		[lanPortsNode, lanCfgNode].forEach(function(n) {
+			if (n && devCursor) {
+				insertAfterNode(n, devCursor);
+				devCursor = n;
+			}
+		});
+
+		const firstExtraNode = mainEl.querySelector('#ex-adblock-section') || mainEl.querySelector('#ex-wireguard-section') || mainEl.querySelector('#ex-zerotier-section') || mainEl.querySelector('#ex-ksmbd-section') || mainEl.querySelector('#ex-speedify-section') || mainEl.querySelector('#ex-wol-section') || mainEl.querySelector('#ex-reboot-section');
+		if (firstExtraNode && firstExtraNode.parentNode) {
+			firstExtraNode.parentNode.insertBefore(systemHubCardEl, firstExtraNode);
+		} else {
+			mainEl.appendChild(systemHubCardEl);
+		}
+
 		const heroActions = mainEl.querySelector('.ex-hero-actions');
 		if (heroActions) {
 			heroActions.appendChild(E('button', {
@@ -36159,7 +37105,7 @@ const renderMethods = {
 				id: 'ex-v2-nav-' + panelId,
 				class: 'ex-v2-nav-btn' + (panelId === 'cockpit' ? ' is-active' : ''),
 				'data-panel': panelId,
-				click: L.bind(function() { self.switchV2Panel(panelId); }, self)
+				click: L.bind(function() { self.switchV2Panel(panelId, null, true); }, self)
 			};
 			if (featureKey) {
 				attrs['data-ark-menu-feature'] = featureKey;
@@ -36279,6 +37225,7 @@ const renderMethods = {
 		root.appendChild(sidebarBackdropEl);
 		root.appendChild(sidebarEl);
 		root.appendChild(mainEl);
+		root.appendChild(bottomNavEl);
 		root.appendChild(luciDrawerNodes.backdrop);
 		root.appendChild(luciDrawerNodes.drawer);
 
@@ -36527,6 +37474,45 @@ const renderMethods = {
 			}
 		});
 	},
+	applyIpv6Mode: function(mode, triggerBtn) {
+		const targetMode = String(mode || 'dual_stack').trim();
+		if (!targetMode) return Promise.resolve();
+		if (triggerBtn && triggerBtn.disabled) return Promise.resolve();
+		const origLabel = triggerBtn ? triggerBtn.textContent : '';
+		if (triggerBtn) {
+			triggerBtn.disabled = true;
+			triggerBtn.textContent = _t('Aplicando…');
+		}
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['ipv6-mode-set', targetMode])
+			.then(function(res) {
+				checkControlResult(res, _t('Falha ao aplicar modo IPv6'));
+				reloadSoon(_t('Modo IPv6 alterado com sucesso.'), 1800, false, true);
+			})
+			.catch(function(e) {
+				if (triggerBtn) {
+					triggerBtn.disabled = false;
+					triggerBtn.textContent = origLabel;
+				}
+				if (reloadAfterExpectedDisconnect(e, _t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'), 4200)) return;
+				ui.addNotification(null, E('p', {}, [(e && e.message) || _t('Falha ao aplicar modo IPv6')]), 'danger');
+			});
+	},
+	handleSaveApply:null, handleSave:null, handleReset:null
+};
+
+'use strict';
+
+// ARK Router — Cockpit V2 Drawer, Status Updater & NTP Modal helpers
+const renderTabsMethods = {
+	hydrateLazyCardsIn: function(container, arg2, arg3, arg4) {
+		if (typeof window !== 'undefined' && typeof window.hydrateLazyCardsIn === 'function') {
+			const inst = (arg2 && typeof arg2 === 'object') ? arg2 : this;
+			const onlyChunk = (arg2 && typeof arg2 === 'object') ? (typeof arg3 === 'string' && arg3 ? arg3 : null) : (typeof arg2 === 'string' && arg2 ? arg2 : null);
+			const onlyVisible = (arg2 && typeof arg2 === 'object') ? !!arg4 : (typeof arg2 === 'string' ? !!arg3 : !!arg3);
+			return window.hydrateLazyCardsIn(container || this.dashboardRoot, inst, onlyChunk, onlyVisible);
+		}
+		return Promise.resolve(0);
+	},
 	renderV2LuciDrawer: function() {
 		const self = this;
 		const buildUrl = function(route) {
@@ -36596,7 +37582,7 @@ const renderMethods = {
 				const linkAttrs = {
 					class: 'ex-v2-drawer-link',
 					href: buildUrl(item.route),
-					'data-search': (item.label + ' ' + item.meta + ' ' + cat.title).toLowerCase()
+					'data-search': (item.label + ' ' + item.meta + ' ' + item.route).toLowerCase()
 				};
 				if (item.feature) linkAttrs['data-ark-menu-feature'] = item.feature;
 				listChildren.push(E('a', linkAttrs, [
@@ -36720,13 +37706,16 @@ const renderMethods = {
 		const qosPill = document.getElementById('ex-qos-status');
 		const sqmEl = document.getElementById('ex-v2-pill-sqm');
 		if (sqmEl) {
-			const isSqmOn = sqmFeat.installed && ((qosPill && qosPill.classList.contains('online')) || sqmFeat.active);
-			const sqmCfg = values((data && data.sqm) || {});
-			const isHfscOn = Object.keys(sqmCfg).some(function(k) {
-				const q = sqmCfg[k];
-				return !!(q && typeof q === 'object' && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
-			}) || !!(this.arkSqmAuditCache && this.arkSqmAuditCache.sqm_engine === 'hfsc_fq_codel');
-			const activeModelLabel = isHfscOn ? _t('HFSC + FQ-CoDel (Ativo)') : _t('CAKE Layer Cake (Ativo)');
+			const isSqmOn = sqmFeat.installed && ((typeof this.isGamerSqmEnabled === 'function' && this.isGamerSqmEnabled(data)) || (qosPill && qosPill.classList.contains('online')) || sqmFeat.active);
+			const activeEng = (typeof this.resolveSqmEngine === 'function')
+				? this.resolveSqmEngine(data)
+				: ((Object.keys(values((data && data.sqm) || {})).some(function(k) {
+					const q = values((data && data.sqm) || {})[k];
+					return !!(q && typeof q === 'object' && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
+				}) || !!(this.arkSqmAuditCache && this.arkSqmAuditCache.sqm_engine === 'hfsc_fq_codel')) ? 'hfsc_fq_codel' : 'cake');
+			const activeModelLabel = activeEng === 'ark_shaper'
+				? _t('ARK Shaper v2 (Ativo)')
+				: (activeEng === 'hfsc_fq_codel' ? _t('HFSC + FQ-CoDel (Ativo)') : _t('CAKE Layer Cake (Ativo)'));
 			sqmEl.textContent = !sqmFeat.installed ? _t('🛠️ Instalar') : (isSqmOn ? activeModelLabel : _t('Standby'));
 			sqmEl.className = 'ex-v2-qp-val ' + (isSqmOn ? 'is-online' : '');
 		}
@@ -37071,30 +38060,169 @@ const renderMethods = {
 			setTxt('ex-v2-stat-sqm', sqmEl.textContent.trim());
 		}
 	},
-	applyIpv6Mode: function(mode, triggerBtn) {
-		const targetMode = String(mode || 'dual_stack').trim();
-		if (!targetMode) return Promise.resolve();
-		if (triggerBtn && triggerBtn.disabled) return Promise.resolve();
-		const origLabel = triggerBtn ? triggerBtn.textContent : '';
-		if (triggerBtn) {
-			triggerBtn.disabled = true;
-			triggerBtn.textContent = _t('Aplicando…');
-		}
-		return fs.exec('/usr/sbin/equipe-dashboard-control', ['ipv6-mode-set', targetMode])
-			.then(function(res) {
-				checkControlResult(res, _t('Falha ao aplicar modo IPv6'));
-				reloadSoon(_t('Modo IPv6 alterado com sucesso.'), 1800, false, true);
-			})
-			.catch(function(e) {
-				if (triggerBtn) {
-					triggerBtn.disabled = false;
-					triggerBtn.textContent = origLabel;
+	showNtpModal: function() {
+		const self = this;
+		ui.showModal(_t('⏰ Sincronização Inteligente de Horário & NTP'), [
+			E('p', { class: 'ex-muted' }, [_t('Consultando status de relógio e servidores NTP do roteador…')])
+		]);
+
+		return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-status']).then(function(r) {
+			let st = {};
+			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
+
+			const browserTz = (Intl && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'America/Sao_Paulo';
+			const browserOffsetMin = new Date().getTimezoneOffset();
+			const curLang = (typeof dashboardLanguage !== 'undefined' && dashboardLanguage) || (self.capabilities && self.capabilities.language) || 'pt-br';
+			const browserDateStr = new Date().toLocaleString(curLang === 'en' ? 'en-US' : (curLang === 'es' ? 'es-ES' : 'pt-BR'));
+
+			const statusBox = E('div', {
+				class: 'ex-priority-desc-box',
+				style: 'margin-bottom: 16px; border: 1px solid rgba(255,255,255,.1); padding: 14px; border-radius: 10px; background: rgba(15,23,42,.6);'
+			}, [
+				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;' }, [
+					E('div', { style: 'display: flex; align-items: center; gap: 8px;' }, [
+						E('strong', { style: 'font-size: 0.95rem; color: #f8fafc;' }, [_t('Relógio do Roteador:')]),
+						E('span', {
+							class: 'ex-device-badge',
+							style: 'font-weight: 700; font-size: 0.85rem; padding: 3px 10px; border-radius: 8px; color: #10b981; background: rgba(16,185,129,.15); border: 1px solid rgba(16,185,129,.35);'
+						}, [ st.date_formatted || _t('Desconhecido') ])
+					]),
+					E('span', {
+						class: 'ex-pill ' + (st.server_active ? 'online' : 'standby'),
+						style: 'font-size: 0.75rem;'
+					}, [ st.server_active ? _t('Servidor NTP Local Ativo (Porta 123)') : _t('Modo Cliente Apenas') ])
+				]),
+				E('div', { class: 'ex-grid ex-grid-2', style: 'gap: 8px; font-size: 0.8rem;' }, [
+					E('div', {}, [
+						E('span', { class: 'ex-muted' }, [_t('Fuso Configurado:') + ' ']),
+						E('strong', { style: 'color: #38bdf8;' }, [ (st.zonename || 'America/Sao_Paulo') + ' (' + (st.timezone || '<-03>3') + ')' ])
+					]),
+					E('div', {}, [
+						E('span', { class: 'ex-muted' }, [_t('Fuso do seu Aparelho:') + ' ']),
+						E('strong', { style: 'color: #a78bfa;' }, [ browserTz + ' (' + browserDateStr + ')' ])
+					]),
+					((isSatelliteOrAp(self.currentData || self.capabilities) || (typeof isHubMode === 'function' && isHubMode(self.currentData || self.capabilities))) ? '' : E('div', {}, [
+						E('span', { class: 'ex-muted' }, [_t('Interceptação UDP 123:') + ' ']),
+						E('strong', { style: 'color: ' + (st.intercept_active ? '#10b981' : '#f59e0b') }, [ st.intercept_active ? _t('Ativa (1ms de resposta p/ IoT)') : _t('Desativada') ])
+					])),
+					E('div', {}, [
+						E('span', { class: 'ex-muted' }, [_t('Fake RTC Clock Preserver:') + ' ']),
+						E('strong', { style: 'color: ' + (st.clock_preserver_active ? '#10b981' : '#94a3b8') }, [ st.clock_preserver_active ? _t('Ativo (timestamp salvo)') : _t('Aguardando primeiro boot') ])
+					])
+				])
+			]);
+
+			const interceptCheckbox = E('input', {
+				type: 'checkbox',
+				checked: st.intercept_active ? '' : null,
+				change: function(ev) {
+					const el = ev.currentTarget;
+					const desired = el.checked ? '1' : '0';
+					el.disabled = true;
+					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-intercept-toggle', desired]).then(function(res) {
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alterar interceptação NTP'));
+						ui.addNotification(null, E('p', {}, [desired === '1' ? _t('Interceptação NTP UDP 123 ativada.') : _t('Interceptação NTP desativada.')]));
+						self.showNtpModal();
+					}).catch(function(e) {
+						el.disabled = false;
+						el.checked = (desired !== '1');
+						ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
+					});
 				}
-				if (reloadAfterExpectedDisconnect(e, _t('Comando enviado. O painel perdeu a resposta enquanto o roteador reinicia serviços. Recarregando…'), 4200)) return;
-				ui.addNotification(null, E('p', {}, [(e && e.message) || _t('Falha ao aplicar modo IPv6')]), 'danger');
 			});
-	},
-	handleSaveApply:null, handleSave:null, handleReset:null
+			interceptCheckbox.checked = !!st.intercept_active;
+
+			const interceptCard = E('section', {
+				class: 'ex-cleanup-entry',
+				style: 'margin-bottom: 12px; padding: 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.02); align-items: center;'
+			}, [
+				E('div', { style: 'flex: 1 1 auto; min-width: 0;' }, [
+					E('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;' }, [
+						E('strong', { style: 'font-size: 0.92rem; color: #f8fafc;' }, [_t('🛡️ Interceptação Anycast LAN (UDP 123)')]),
+						E('span', { class: 'ex-pill ' + (st.intercept_active ? 'online' : 'standby'), style: 'font-size: 0.7rem;' }, [ st.intercept_active ? _t('REDIRECIONAMENTO ATIVO') : _t('DESLIGADO') ])
+					]),
+					E('p', { class: 'ex-muted', style: 'font-size: 0.8rem; line-height: 1.4; margin: 4px 0 0;' }, [
+						_t('Intercepta silenciosamente qualquer consulta NTP de câmeras IP, TVs e tomadas IoT na rede local e responde em menos de 1ms pelo próprio roteador. Aparelhos nunca mais perdem a hora mesmo com servidores externos bloqueados.')
+					])
+				]),
+				E('div', { style: 'flex: 0 0 auto; margin-left: 14px;' }, [
+					E('label', { class: 'ex-switch' }, [
+						interceptCheckbox,
+						E('span', { class: 'ex-switch-slider' })
+					])
+				])
+			]);
+
+			const serversList = (st.servers && st.servers.length) ? st.servers : ['a.st1.ntp.br', 'b.st1.ntp.br', 'time.cloudflare.com', 'time.google.com'];
+			const serversCard = E('div', {
+				class: 'ex-cleanup-entry',
+				style: 'margin-bottom: 16px; padding: 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.02);'
+			}, [
+				E('div', { style: 'flex: 1 1 auto;' }, [
+					E('strong', { style: 'font-size: 0.92rem; color: #f8fafc; display: block; margin-bottom: 4px;' }, [_t('🌐 Servidores Upstream em Uso (Pool Resiliente)')]),
+					E('div', { style: 'display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px;' }, serversList.map(function(srv) {
+						return E('code', { style: 'font-size: 0.78rem; padding: 3px 8px; border-radius: 6px; background: rgba(255,255,255,.06); color: #38bdf8;' }, [ srv ]);
+					}))
+				])
+			]);
+
+			const syncBrowserBtn = E('button', {
+				class: 'btn cbi-button cbi-button-positive',
+				style: 'min-height: 40px; font-weight: 700;',
+				click: function(ev) {
+					const b = ev.currentTarget;
+					b.disabled = true;
+					b.textContent = _t('Sincronizando…');
+					const nowEpoch = Math.floor(Date.now() / 1000);
+					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-sync-browser', String(nowEpoch), browserTz, String(browserOffsetMin)]).then(function(res) {
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao sincronizar relógio'));
+						ui.addNotification(null, E('p', {}, [_t('Relógio do roteador e fuso horário (%s) sincronizados com sucesso.').replace('%s', browserTz)]));
+						self.showNtpModal();
+					}).catch(function(err) {
+						b.disabled = false;
+						b.textContent = _t('⏱️ Sincronizar com Navegador Agora');
+						ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
+					});
+				}
+			}, [_t('⏱️ Sincronizar Fuso & Relógio com este Navegador')]);
+
+			const resetPoolBtn = E('button', {
+				class: 'btn cbi-button cbi-button-neutral',
+				style: 'min-height: 40px;',
+				click: function(ev) {
+					const b = ev.currentTarget;
+					b.disabled = true;
+					b.textContent = _t('Aplicando…');
+					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-configure-smart']).then(function(res) {
+						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao reconfigurar pool'));
+						ui.addNotification(null, E('p', {}, [_t('Pool resiliente (NTP.br + Cloudflare + Google) e Interceptação aplicados.')]));
+						self.showNtpModal();
+					}).catch(function(err) {
+						b.disabled = false;
+						b.textContent = _t('⚡ Aplicar Pool Resiliente Padrão');
+						ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
+					});
+				}
+			}, [_t('⚡ Aplicar Pool Resiliente Padrão')]);
+
+			const isBridgeNtp = isSatelliteOrAp(self.currentData || self.capabilities) || (typeof isHubMode === 'function' && isHubMode(self.currentData || self.capabilities));
+			ui.showModal(_t('⏰ Sincronização Inteligente de Horário & NTP'), [
+				statusBox,
+				isBridgeNtp ? '' : interceptCard,
+				serversCard,
+				E('div', { class: 'right', style: 'display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap;' }, [
+					resetPoolBtn,
+					syncBrowserBtn,
+					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')])
+				])
+			]);
+		}).catch(function(e) {
+			ui.showModal(_t('⏰ Sincronização de Horário'), [
+				E('p', { class: 'alert-message warning' }, [ _t(e.message) ]),
+				E('div', { class: 'right' }, [ E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')]) ])
+			]);
+		});
+	}
 };
 
 
@@ -37118,6 +38246,7 @@ return view.extend(Object.assign(
 	doctorPerfMethods,
 	storageWolMethods,
 	netwatchMethods,
-	renderMethods
+	renderMethods,
+	renderTabsMethods
 ));
 

@@ -407,6 +407,8 @@ const networkMethods = {
 	isGamerSqmEnabled: function(data) {
 		const d = data || this.currentData || {};
 		if (isSatelliteOrAp(d)) return false;
+		const asVals = values(d.arkShaperConfig);
+		if (asVals && asVals.main && asVals.main.enabled === '1') return true;
 		const ed = values(d.equipeDashboardConfig);
 		const edSqm = ed.sqm || (d.equipeDashboardConfig && d.equipeDashboardConfig.sqm) || {};
 		if (edSqm.user_disabled === '1' || edSqm.user_removed === '1') return false;
@@ -431,14 +433,21 @@ const networkMethods = {
 		}
 		const sqm = values(d.sqm);
 		const profiles = sqmWanProfiles(d);
-		const isHfsc = profiles.some(function(p) {
-			const q = sqm[p.section];
-			return !!(q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
-		});
+		const activeEng = (typeof this.resolveSqmEngine === 'function')
+			? this.resolveSqmEngine(d)
+			: (profiles.some(function(p) {
+				const q = sqm[p.section];
+				return !!(q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
+			}) ? 'hfsc_fq_codel' : 'cake');
+		const isArkShaper = activeEng === 'ark_shaper';
+		const isHfsc = activeEng === 'hfsc_fq_codel';
 		const activeProfile = profiles.find(function(p) { return sqm[p.section] && sqm[p.section].enabled === '1'; }) || profiles[0];
 		const activeQueue = (activeProfile && sqm[activeProfile.section]) || {};
 		const activeNetSec = (activeProfile && values(d.networkConfig)[activeProfile.network]) || {};
-		const rateSummary = arkFormatSqmPlanDisplay(activeNetSec, activeQueue, true);
+		const asMain = (values(d.arkShaperConfig) && values(d.arkShaperConfig).main) || {};
+		const rateSummary = (isArkShaper && asMain.download_mbps && asMain.upload_mbps)
+			? ('↓ ' + asMain.download_mbps + ' / ↑ ' + asMain.upload_mbps + ' Mbps')
+			: arkFormatSqmPlanDisplay(activeNetSec, activeQueue, true);
 
 		const heroBtn = document.getElementById('ex-hero-gamer-sqm-btn');
 		if (heroBtn) {
@@ -466,7 +475,7 @@ const networkMethods = {
 		if (heroChip) {
 			heroChip.style.display = (!isSat && sqmInstalled && qe) ? 'inline-flex' : 'none';
 			const engEl = document.getElementById('ex-hero-gamer-top-engine');
-			if (engEl) engEl.textContent = isHfsc ? 'HFSC + FQ-CoDel Turbo' : 'CAKE Layer Cake';
+			if (engEl) engEl.textContent = isArkShaper ? _t('ARK Shaper v2') : (isHfsc ? 'HFSC + FQ-CoDel Turbo' : 'CAKE Layer Cake');
 			const rateEl = document.getElementById('ex-hero-gamer-top-rates');
 			if (rateEl) rateEl.textContent = rateSummary;
 		}
@@ -639,27 +648,36 @@ const networkMethods = {
 	},
 	selectSqmEngine: function(engine) {
 		if (isSatelliteOrAp(this.currentData)) return Promise.resolve();
-		const targetEngine = (engine === 'hfsc_fq_codel') ? 'hfsc_fq_codel' : 'cake';
+		const targetEngine = (engine === 'ark_shaper') ? 'ark_shaper' : ((engine === 'hfsc_fq_codel') ? 'hfsc_fq_codel' : 'cake');
+		if (targetEngine === 'ark_shaper' && this.arkSqmAuditCache && this.arkSqmAuditCache.ark_shaper_capable === false) {
+			const miss = this.arkSqmAuditCache.ark_shaper_missing || '';
+			ui.addNotification(null, E('p', {}, [miss ? (_t('ARK Shaper v2 bloqueado — dependências ausentes:') + ' ' + miss) : _t('ARK Shaper v2 nao instalado neste roteador')]), 'danger');
+			return Promise.resolve();
+		}
 		const btnCake = document.getElementById('ex-qos-engine-btn-cake');
 		const btnHfsc = document.getElementById('ex-qos-engine-btn-hfsc');
+		const btnArk = document.getElementById('ex-qos-engine-btn-arkshaper');
 		const pillEl = document.getElementById('ex-qos-engine-active-pill');
-		if ((btnCake && btnCake.getAttribute('data-busy') === '1') || (btnHfsc && btnHfsc.getAttribute('data-busy') === '1')) {
+		if ((btnCake && btnCake.getAttribute('data-busy') === '1') || (btnHfsc && btnHfsc.getAttribute('data-busy') === '1') || (btnArk && btnArk.getAttribute('data-busy') === '1')) {
 			return Promise.resolve();
 		}
 		if (btnCake) { btnCake.setAttribute('data-busy', '1'); btnCake.style.opacity = '0.65'; }
 		if (btnHfsc) { btnHfsc.setAttribute('data-busy', '1'); btnHfsc.style.opacity = '0.65'; }
+		if (btnArk) { btnArk.setAttribute('data-busy', '1'); btnArk.style.opacity = '0.65'; }
 		if (pillEl) pillEl.textContent = _t('⏳ Aplicando motor de QoS…');
 		return fs.exec('/usr/sbin/equipe-dashboard-control', ['sqm-engine-select', targetEngine])
 			.then(L.bind(function(res) {
 				if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alternar motor de QoS'));
+				const isArk = targetEngine === 'ark_shaper';
 				const isHfsc = targetEngine === 'hfsc_fq_codel';
+				const isCake = targetEngine === 'cake';
 				if (this.arkSqmAuditCache) this.arkSqmAuditCache.sqm_engine = targetEngine;
 				if (btnCake) {
 					btnCake.removeAttribute('data-busy');
 					btnCake.style.opacity = '1';
-					btnCake.style.background = !isHfsc ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 78, 59, 0.25))' : 'rgba(15, 23, 42, 0.45)';
-					btnCake.style.border = !isHfsc ? '2px solid #10b981' : '1px solid rgba(148, 163, 184, 0.18)';
-					btnCake.style.boxShadow = !isHfsc ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none';
+					btnCake.style.background = isCake ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 78, 59, 0.25))' : 'rgba(15, 23, 42, 0.45)';
+					btnCake.style.border = isCake ? '2px solid #10b981' : '1px solid rgba(148, 163, 184, 0.18)';
+					btnCake.style.boxShadow = isCake ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none';
 				}
 				if (btnHfsc) {
 					btnHfsc.removeAttribute('data-busy');
@@ -668,40 +686,57 @@ const networkMethods = {
 					btnHfsc.style.border = isHfsc ? '2px solid #38bdf8' : '1px solid rgba(148, 163, 184, 0.18)';
 					btnHfsc.style.boxShadow = isHfsc ? '0 0 18px rgba(56, 189, 248, 0.18)' : 'none';
 				}
+				if (btnArk) {
+					btnArk.removeAttribute('data-busy');
+					btnArk.style.opacity = '1';
+					btnArk.style.background = isArk ? 'linear-gradient(135deg, rgba(139, 92, 246, 0.22), rgba(49, 46, 129, 0.30))' : 'rgba(15, 23, 42, 0.45)';
+					btnArk.style.border = isArk ? '2px solid #8b5cf6' : '1px solid rgba(148, 163, 184, 0.18)';
+					btnArk.style.boxShadow = isArk ? '0 0 18px rgba(139, 92, 246, 0.22)' : 'none';
+				}
 				const stCake = document.getElementById('ex-qos-engine-state-cake');
 				const stHfsc = document.getElementById('ex-qos-engine-state-hfsc');
+				const stArk = document.getElementById('ex-qos-engine-state-arkshaper');
 				if (stCake) {
-					stCake.textContent = !isHfsc ? _t('● ATIVO AGORA') : _t('○ Clique para ativar');
-					stCake.style.background = !isHfsc ? '#10b981' : 'rgba(148, 163, 184, 0.14)';
-					stCake.style.color = !isHfsc ? '#052e16' : '#94a3b8';
-					stCake.style.fontWeight = !isHfsc ? '800' : '600';
+					stCake.textContent = isCake ? _t('● ATIVO AGORA') : _t('○ Ativar');
+					stCake.style.background = isCake ? '#10b981' : 'rgba(148, 163, 184, 0.14)';
+					stCake.style.color = isCake ? '#052e16' : '#94a3b8';
+					stCake.style.fontWeight = isCake ? '800' : '600';
 				}
 				if (stHfsc) {
-					stHfsc.textContent = isHfsc ? _t('● ATIVO AGORA') : _t('○ Clique para ativar');
+					stHfsc.textContent = isHfsc ? _t('● ATIVO AGORA') : _t('○ Ativar');
 					stHfsc.style.background = isHfsc ? '#38bdf8' : 'rgba(148, 163, 184, 0.14)';
 					stHfsc.style.color = isHfsc ? '#082f49' : '#94a3b8';
 					stHfsc.style.fontWeight = isHfsc ? '800' : '600';
 				}
+				if (stArk) {
+					stArk.textContent = isArk ? _t('● ATIVO AGORA') : _t('○ Ativar');
+					stArk.style.background = isArk ? '#a78bfa' : 'rgba(148, 163, 184, 0.14)';
+					stArk.style.color = isArk ? '#1e1b4b' : '#94a3b8';
+					stArk.style.fontWeight = isArk ? '800' : '600';
+				}
 				if (pillEl) {
-					pillEl.textContent = isHfsc ? _t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo') : _t('✅ MODELO ATIVO: CAKE (Layer Cake)');
-					pillEl.style.color = isHfsc ? '#38bdf8' : '#34d399';
-					pillEl.style.background = isHfsc ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)';
-					pillEl.style.borderColor = isHfsc ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)';
+					pillEl.textContent = isArk ? _t('✅ MODELO ATIVO: ARK Shaper v2 (eBPF + Multi-Core)') : (isHfsc ? _t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo') : _t('✅ MODELO ATIVO: CAKE (Layer Cake)'));
+					pillEl.style.color = isArk ? '#a78bfa' : (isHfsc ? '#38bdf8' : '#34d399');
+					pillEl.style.background = isArk ? 'rgba(139, 92, 246, 0.18)' : (isHfsc ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)');
+					pillEl.style.borderColor = isArk ? 'rgba(167, 139, 250, 0.48)' : (isHfsc ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)');
 				}
 				const qosCardHeading = document.getElementById('ex-qos-card-heading');
-				if (qosCardHeading) qosCardHeading.textContent = isHfsc ? 'SQM / QoS (HFSC + FQ-CoDel Turbo)' : 'SQM / QoS (CAKE Layer Cake)';
+				if (qosCardHeading) qosCardHeading.textContent = isArk ? _t('SQM / QoS (ARK Shaper v2 eBPF)') : (isHfsc ? _t('SQM / QoS (HFSC + FQ-CoDel Turbo)') : _t('SQM / QoS (CAKE Layer Cake)'));
 				const v2SqmPill = document.getElementById('ex-v2-pill-sqm');
 				if (v2SqmPill && v2SqmPill.classList.contains('is-online')) {
-					v2SqmPill.textContent = isHfsc ? _t('HFSC + FQ-CoDel (Ativo)') : _t('CAKE Layer Cake (Ativo)');
+					v2SqmPill.textContent = isArk ? _t('ARK Shaper v2 (Ativo)') : (isHfsc ? _t('HFSC + FQ-CoDel (Ativo)') : _t('CAKE Layer Cake (Ativo)'));
 				}
-				const msg = isHfsc
-					? _t('🚀 Motor HFSC + FQ-CoDel Turbo ativado! Curva Real-Time Gamer (< 1 ms) + FQ-CoDel Gigabit (quantum 1514, menor uso de CPU) + Bulk elástico em operação.')
-					: _t('🛡️ Motor CAKE (Layer Cake) ativado! Isolamento justo por dispositivo (dual-srchost/dsthost) e 4 prioridades DiffServ em operação.');
-				this.triggerImmediateRefresh(msg, 'info');
+				const msg = isArk
+					? _t('⚡ Motor ARK Shaper v2 (eBPF + Multi-Core) ativado! Pacing EDT em microssegundos, VIP Full-MTU, Escudo Anti-Torrent e cake_mq 4 filas em operação.')
+					: (isHfsc
+						? _t('🚀 Motor HFSC + FQ-CoDel Turbo ativado! Curva Real-Time Gamer (< 1 ms) + FQ-CoDel Gigabit (quantum 1514, menor uso de CPU) + Bulk elástico em operação.')
+						: _t('🛡️ Motor CAKE (Layer Cake) ativado! Isolamento justo por dispositivo (dual-srchost/dsthost) e 4 prioridades DiffServ em operação.'));
+				this.triggerImmediateRefresh(msg, 'info', true, true);
 			}, this))
 			.catch(function(e) {
 				if (btnCake) { btnCake.removeAttribute('data-busy'); btnCake.style.opacity = '1'; }
 				if (btnHfsc) { btnHfsc.removeAttribute('data-busy'); btnHfsc.style.opacity = '1'; }
+				if (btnArk) { btnArk.removeAttribute('data-busy'); btnArk.style.opacity = '1'; }
 				ui.addNotification(null, E('p', {}, [e.message || String(e)]), 'danger');
 			});
 	},
@@ -1146,10 +1181,15 @@ const networkMethods = {
 			const initialPacketSteering = (audit.packet_steering_enabled !== false) && !profiles.some(function(p) {
 				return sqm[p.section] && sqm[p.section].packet_steering === '0';
 			});
-			let selectedModalEngine = (audit.sqm_engine === 'hfsc_fq_codel' || profiles.some(function(p) {
-				const q = sqm[p.section];
-				return q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos');
-			})) ? 'hfsc_fq_codel' : 'cake';
+			const modalArkShaperCapable = (typeof this.isArkShaperCapable === 'function')
+				? this.isArkShaperCapable(data, audit)
+				: !!audit.ark_shaper_capable;
+			let selectedModalEngine = (typeof this.resolveSqmEngine === 'function')
+				? this.resolveSqmEngine(data, audit)
+				: ((audit.sqm_engine === 'hfsc_fq_codel' || profiles.some(function(p) {
+					const q = sqm[p.section];
+					return q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos');
+				})) ? 'hfsc_fq_codel' : 'cake');
 			const cakeCutoffMbps = parseInt(audit.cake_ingress_cutoff_mbps, 10) || 330;
 			const firstQueueMode = (profiles[0] && sqm[profiles[0].section] && sqm[profiles[0].section].cake_ingress_mode) || '';
 			const initialCakeIngressMode = (audit.cake_ingress_mode === 'turbo' || audit.cake_ingress_mode === 'full' || audit.cake_ingress_mode === 'auto')
@@ -1681,27 +1721,28 @@ const networkMethods = {
 
 			const modalStateCake = E('span', { style: 'font-size: 10.5px; padding: 3px 9px; border-radius: 999px; white-space: nowrap;' }, []);
 			const modalStateHfsc = E('span', { style: 'font-size: 10.5px; padding: 3px 9px; border-radius: 999px; white-space: nowrap;' }, []);
-			const modalEngineActiveBadge = E('span', { style: 'font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 999px; white-space: nowrap;' }, []);
+			const modalStateArkShaper = E('span', { style: 'font-size: 10.5px; padding: 3px 9px; border-radius: 999px; white-space: nowrap;' }, []);
+			const modalEngineActiveBadge = E('span', { style: 'font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 999px; max-width: 100%; overflow-wrap: break-word;' }, []);
 
 			const modalBtnCake = E('div', {
 				role: 'button',
 				tabindex: '0',
-				style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: #f8fafc; transition: all .18s ease;',
+				style: 'min-width: 0; min-height: 40px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: #f8fafc; transition: all .18s ease;',
 				click: function() {
 					selectedModalEngine = 'cake';
 					updateModalEngineButtons();
 				}
 			}, [
-				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap;' }, [
-					E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #34d399; white-space: nowrap;' }, [_t('🛡️ Opção 1: CAKE (Layer Cake)')]),
+				E('div', { style: 'display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0;' }, [
+					E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #34d399; min-width: 0; overflow-wrap: break-word;' }, [_t('🛡️ Opção 1: CAKE (Layer Cake)')]),
 					modalStateCake
 				]),
-				E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px;' }, [
-					E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.30);' }, [_t('👥 Isolamento Justo por IP')]),
-					E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.22);' }, [_t('📊 4 Filas DiffServ')]),
-					E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.22);' }, [_t('👨‍👩‍👧‍👦 Ideal Residências')])
+				E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;' }, [
+					E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.30);' }, [_t('👥 Isolamento Justo por IP')]),
+					E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.22);' }, [_t('📊 4 Filas DiffServ')]),
+					E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.22);' }, [_t('👨‍👩‍👧‍👦 Ideal Residências')])
 				]),
-				E('div', { style: 'font-size: 12px; line-height: 1.45; color: #e2e8f0;' }, [
+				E('div', { style: 'font-size: 12px; line-height: 1.45; color: #e2e8f0; min-width: 0;' }, [
 					_t('Divide a internet cirurgicamente por aparelho da casa (dual-srchost / dual-dsthost), impedindo que um streaming 4K ou download puxe toda a banda. '),
 					E('strong', { style: 'color: #34d399;' }, [_t('Recomendado para casas com muitos usuários e dezenas de aparelhos em conexões de até ~700–800 Mbps.')])
 				])
@@ -1709,74 +1750,121 @@ const networkMethods = {
 			const modalBtnHfsc = E('div', {
 				role: 'button',
 				tabindex: '0',
-				style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: #f8fafc; transition: all .18s ease;',
+				style: 'min-width: 0; min-height: 40px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: #f8fafc; transition: all .18s ease;',
 				click: function() {
 					selectedModalEngine = 'hfsc_fq_codel';
 					updateModalEngineButtons();
 				}
 			}, [
-				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap;' }, [
-					E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #38bdf8; white-space: nowrap;' }, [_t('🚀 Opção 2: HFSC + FQ-CoDel Turbo')]),
+				E('div', { style: 'display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0;' }, [
+					E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #38bdf8; min-width: 0; overflow-wrap: break-word;' }, [_t('🚀 Opção 2: HFSC + FQ-CoDel Turbo')]),
 					modalStateHfsc
 				]),
-				E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px;' }, [
-					E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.32);' }, [_t('🎮 Curva Gamer < 1 ms')]),
-					E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.10); color: #bae6fd; border: 1px solid rgba(56, 189, 248, 0.22);' }, ['⚡ -40% CPU']),
-					E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(245, 158, 11, 0.20); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.40);' }, [_t('🔥 Essencial ≥ 800M / 1 Gbps')])
+				E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;' }, [
+					E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.32);' }, [_t('🎮 Curva Gamer < 1 ms')]),
+					E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.10); color: #bae6fd; border: 1px solid rgba(56, 189, 248, 0.22);' }, ['⚡ -40% CPU']),
+					E('span', { style: 'font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(245, 158, 11, 0.20); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.40);' }, [_t('🔥 Essencial ≥ 800M / 1 Gbps')])
 				]),
-				E('div', { style: 'font-size: 12px; line-height: 1.45; color: #e2e8f0;' }, [
+				E('div', { style: 'font-size: 12px; line-height: 1.45; color: #e2e8f0; min-width: 0;' }, [
 					_t('Reserva canal em Tempo Real (< 1 ms) para Jogos, VoIP e Ping com zero descarte, e usa FQ-CoDel Turbo (quantum 1514). '),
 					E('strong', { style: 'color: #fbbf24;' }, [_t('Essencial a partir de 800 Mbps, 1 Gbps ou Multi-Gigabit')]),
 					_t(', onde o CAKE satura a CPU em 100% e causa gargalo de processamento no roteador.')
 				])
 			]);
+			const modalBtnArkShaper = E('div', {
+				role: 'button',
+				tabindex: '0',
+				style: 'min-width: 0; min-height: 40px; box-sizing: border-box; display: ' + (modalArkShaperCapable ? 'flex' : 'none') + '; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: #f8fafc; transition: all .18s ease;',
+				click: function() {
+					selectedModalEngine = 'ark_shaper';
+					updateModalEngineButtons();
+				}
+			}, [
+				E('div', { style: 'display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0;' }, [
+					E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #c4b5fd; line-height: 1.3; min-width: 0; overflow-wrap: break-word;' }, [_t('⚡ Opção 3: ARK Shaper v2 (eBPF + Multi-Core)')]),
+					modalStateArkShaper
+				]),
+				E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;' }, [
+					E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(139, 92, 246, 0.20); color: #ddd6fe; border: 1px solid rgba(167, 139, 250, 0.36);' }, [_t('🧠 EDT + VIP Full-MTU')]),
+					E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(139, 92, 246, 0.14); color: #ddd6fe; border: 1px solid rgba(167, 139, 250, 0.28);' }, [_t('🛡️ Anti-Torrent Swarm')]),
+					E('span', { style: 'font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(167, 139, 250, 0.22); color: #ede9fe; border: 1px solid rgba(167, 139, 250, 0.44);' }, [_t('🚀 1G–10G (~35% CPU0)')])
+				]),
+				E('div', { style: 'font-size: 12px; line-height: 1.45; color: #e2e8f0; min-width: 0;' }, [
+					_t('Motor híbrido em eBPF TCX + 4 filas PPPoE sem trava (lockless), com proteção VIP para jogos/chamadas até 1600 B e escudo automático contra enxames BitTorrent. '),
+					E('strong', { style: 'color: #c4b5fd;' }, [_t('Nota A+ (+0.0 ms) de 100 Mbps a 10 Gbps com NAT acelerado (EINAT) ativo.')])
+				]),
+				E('button', {
+					type: 'button',
+					class: 'btn cbi-button',
+					style: 'min-height: 40px; width: 100%; box-sizing: border-box; margin-top: 2px; padding: 8px 12px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; font-weight: 700; background: rgba(139, 92, 246, 0.24); color: #ede9fe; border: 1px solid rgba(167, 139, 250, 0.50); cursor: pointer;',
+					click: function(ev) {
+						ev.stopPropagation();
+						ev.preventDefault();
+						window.location.href = '/cgi-bin/luci/admin/ark-shaper';
+					}
+				}, [_t('🎛️ Painel Avançado ARK Shaper (ms & Autorate)')])
+			]);
 			const updateModalEngineButtons = function() {
+				const isArk = selectedModalEngine === 'ark_shaper';
 				const isHfsc = selectedModalEngine === 'hfsc_fq_codel';
-				modalBtnCake.style.background = !isHfsc ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 78, 59, 0.25))' : 'rgba(15, 23, 42, 0.45)';
-				modalBtnCake.style.border = !isHfsc ? '2px solid #10b981' : '1px solid rgba(148, 163, 184, 0.18)';
-				modalBtnCake.style.boxShadow = !isHfsc ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none';
+				const isCake = selectedModalEngine === 'cake';
+				modalBtnCake.style.background = isCake ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 78, 59, 0.25))' : 'rgba(15, 23, 42, 0.45)';
+				modalBtnCake.style.border = isCake ? '2px solid #10b981' : '1px solid rgba(148, 163, 184, 0.18)';
+				modalBtnCake.style.boxShadow = isCake ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none';
 				modalBtnHfsc.style.background = isHfsc ? 'linear-gradient(135deg, rgba(56, 189, 248, 0.18), rgba(12, 74, 110, 0.28))' : 'rgba(15, 23, 42, 0.45)';
 				modalBtnHfsc.style.border = isHfsc ? '2px solid #38bdf8' : '1px solid rgba(148, 163, 184, 0.18)';
 				modalBtnHfsc.style.boxShadow = isHfsc ? '0 0 18px rgba(56, 189, 248, 0.18)' : 'none';
+				modalBtnArkShaper.style.background = isArk ? 'linear-gradient(135deg, rgba(139, 92, 246, 0.22), rgba(49, 46, 129, 0.32))' : 'rgba(15, 23, 42, 0.45)';
+				modalBtnArkShaper.style.border = isArk ? '2px solid #8b5cf6' : '1px solid rgba(148, 163, 184, 0.18)';
+				modalBtnArkShaper.style.boxShadow = isArk ? '0 0 18px rgba(139, 92, 246, 0.22)' : 'none';
 
-				modalStateCake.textContent = !isHfsc ? _t('● SELECIONADO') : _t('○ Escolher');
-				modalStateCake.style.background = !isHfsc ? '#10b981' : 'rgba(148, 163, 184, 0.14)';
-				modalStateCake.style.color = !isHfsc ? '#052e16' : '#94a3b8';
-				modalStateCake.style.fontWeight = !isHfsc ? '800' : '600';
+				modalStateCake.textContent = isCake ? _t('● SELECIONADO') : _t('○ Escolher');
+				modalStateCake.style.background = isCake ? '#10b981' : 'rgba(148, 163, 184, 0.14)';
+				modalStateCake.style.color = isCake ? '#052e16' : '#94a3b8';
+				modalStateCake.style.fontWeight = isCake ? '800' : '600';
 
 				modalStateHfsc.textContent = isHfsc ? _t('● SELECIONADO') : _t('○ Escolher');
 				modalStateHfsc.style.background = isHfsc ? '#38bdf8' : 'rgba(148, 163, 184, 0.14)';
 				modalStateHfsc.style.color = isHfsc ? '#082f49' : '#94a3b8';
 				modalStateHfsc.style.fontWeight = isHfsc ? '800' : '600';
 
-				modalEngineActiveBadge.textContent = isHfsc ? _t('✅ SELECIONADO: HFSC + FQ-CoDel Turbo') : _t('✅ SELECIONADO: CAKE (Layer Cake)');
-				modalEngineActiveBadge.style.background = isHfsc ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)';
-				modalEngineActiveBadge.style.color = isHfsc ? '#38bdf8' : '#34d399';
-				modalEngineActiveBadge.style.border = '1px solid ' + (isHfsc ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)');
+				modalStateArkShaper.textContent = isArk ? _t('● SELECIONADO') : _t('○ Escolher');
+				modalStateArkShaper.style.background = isArk ? '#a78bfa' : 'rgba(148, 163, 184, 0.14)';
+				modalStateArkShaper.style.color = isArk ? '#1e1b4b' : '#94a3b8';
+				modalStateArkShaper.style.fontWeight = isArk ? '800' : '600';
+
+				modalEngineActiveBadge.textContent = isArk ? _t('✅ SELECIONADO: ARK Shaper v2 (eBPF + Multi-Core)') : (isHfsc ? _t('✅ SELECIONADO: HFSC + FQ-CoDel Turbo') : _t('✅ SELECIONADO: CAKE (Layer Cake)'));
+				modalEngineActiveBadge.style.background = isArk ? 'rgba(139, 92, 246, 0.20)' : (isHfsc ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)');
+				modalEngineActiveBadge.style.color = isArk ? '#c4b5fd' : (isHfsc ? '#38bdf8' : '#34d399');
+				modalEngineActiveBadge.style.border = '1px solid ' + (isArk ? 'rgba(167, 139, 250, 0.48)' : (isHfsc ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)'));
 				if (cakeIngressModeBanner) {
-					cakeIngressModeBanner.style.display = isHfsc ? 'none' : 'block';
+					cakeIngressModeBanner.style.display = isCake ? 'block' : 'none';
 				}
 			};
 			updateModalEngineButtons();
 
 			const engineComparisonGuide = E('div', {
-				style: 'margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: rgba(0, 0, 0, 0.28); border-left: 3px solid #38bdf8; font-size: 11.5px; line-height: 1.5; color: #cbd5e1;'
+				style: 'margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: rgba(0, 0, 0, 0.28); border-left: 3px solid #8b5cf6; font-size: 11.5px; line-height: 1.5; color: #cbd5e1; min-width: 0;'
 			}, [
-				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;' }, [
+				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; min-width: 0;' }, [
 					E('strong', { style: 'color: #f8fafc; font-size: 12px;' }, [_t('💡 Guia de Engenharia: Quando escolher cada motor?')]),
-					E('span', { style: 'color: #fbbf24; font-weight: 700; font-size: 11px;' }, [_t('⚡ A partir de 800 Mbps / 1 Gbps: Use HFSC Turbo')])
+					E('span', { style: 'color: #c4b5fd; font-weight: 700; font-size: 11px;' }, [modalArkShaperCapable ? _t('⚡ Fibra Gigabit+ / PPPoE Multi-Core: Use ARK Shaper v2') : _t('⚡ A partir de 800 Mbps / 1 Gbps: Use HFSC Turbo')])
 				]),
-				E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px;' }, [
-					E('div', {}, [
+				E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; min-width: 0;' }, [
+					E('div', { style: 'min-width: 0;' }, [
 						E('strong', { style: 'color: #34d399;' }, ['🛡️ CAKE (Layer Cake): ']),
 						_t('Melhor para '), E('strong', {}, [_t('casas com muitos usuários')]), _t('. Divide a banda igualmente por aparelho (IP), impedindo que um único download de TV ou celular abafe os demais. Ideal em conexões de até ~700–800 Mbps.')
 					]),
-					E('div', {}, [
+					E('div', { style: 'min-width: 0;' }, [
 						E('strong', { style: 'color: #38bdf8;' }, ['🚀 HFSC + FQ-CoDel Turbo: ']),
 						_t('Melhor para '), E('strong', {}, [_t('Jogos (< 1 ms), chamadas e velocidade pura')]), _t('. Economiza ~40% de CPU. '),
 						E('strong', { style: 'color: #fbbf24;' }, [_t('Essencial a partir de 800 Mbps a 1 Gbps+')]),
 						_t(', onde o cálculo do CAKE satura os núcleos do roteador em 100% e limita a velocidade da sua fibra.')
-					])
+					]),
+					modalArkShaperCapable ? E('div', { style: 'min-width: 0;' }, [
+						E('strong', { style: 'color: #c4b5fd;' }, ['⚡ ARK Shaper v2 (eBPF): ']),
+						_t('Melhor para '), E('strong', {}, [_t('fibra Gigabit / Multi-Gigabit, jogos competitivos e torrents intensos')]), _t('. Combina eBPF EDT no Upload + cake_mq 4 filas no Download com ~35% de CPU0, zero perda sob enxames P2P e Autorate híbrido.')
+					]) : ''
 				])
 			]);
 
@@ -1835,15 +1923,16 @@ const networkMethods = {
 			syncKernelProfileBanner();
 
 			const modalEngineBanner = E('div', {
-				style: 'margin-bottom: 14px; padding: 14px 16px; border-radius: 12px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.18);'
+				style: 'margin-bottom: 14px; padding: 14px 16px; border-radius: 12px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.18); min-width: 0; box-sizing: border-box;'
 			}, [
-				E('div', { style: 'margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;' }, [
-					E('strong', { style: 'font-size: 13.5px; color: #f8fafc;' }, [_t('⚙️ Escolha o Motor de QoS (2 Opções Inteligentes):')]),
+				E('div', { style: 'margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; min-width: 0;' }, [
+					E('strong', { style: 'font-size: 13.5px; color: #f8fafc; min-width: 0;' }, [modalArkShaperCapable ? _t('⚙️ Escolha o Motor de QoS (3 Opções Inteligentes):') : _t('⚙️ Escolha o Motor de QoS (2 Opções Inteligentes):')]),
 					modalEngineActiveBadge
 				]),
-				E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px;' }, [
+				E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; min-width: 0;' }, [
 					modalBtnCake,
-					modalBtnHfsc
+					modalBtnHfsc,
+					modalBtnArkShaper
 				]),
 				engineComparisonGuide
 			]);
@@ -1900,7 +1989,7 @@ const networkMethods = {
 			updateCakeIngressHint();
 
 			cakeIngressModeBanner = E('div', {
-				style: 'display: ' + (selectedModalEngine === 'hfsc_fq_codel' ? 'none' : 'block') + '; margin-bottom: 14px; padding: 12px 14px; border-radius: 12px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(52, 211, 153, 0.30);'
+				style: 'display: ' + (selectedModalEngine === 'cake' ? 'block' : 'none') + '; margin-bottom: 14px; padding: 12px 14px; border-radius: 12px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(52, 211, 153, 0.30);'
 			}, [
 				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;' }, [
 					E('strong', { style: 'color: #34d399; font-size: 13.5px;' }, ['⚡ ' + _t('Modo de Download do CAKE (Ingress Inteligente)')]),

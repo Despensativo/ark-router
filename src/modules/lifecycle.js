@@ -1,7 +1,46 @@
 // /src/modules/lifecycle.js - ARK Router LuCI View Module
 var _t = (typeof _t === 'function') ? _t : function(s) { return typeof translateText === 'function' ? translateText(s) : s; };
+const callArkTurboHwInfo = (typeof rpc !== 'undefined' && typeof rpc.declare === 'function')
+	? rpc.declare({ object: 'ark.turbo', method: 'hw_info', expect: {} })
+	: null;
 const lifecycleMethods = {
 	board: {}, countries: [], capabilities: {features:{}}, previous: {}, trafficPrevious: {}, trafficAt: 0, currentData: null, recommendedChannels: null, speedResults: {}, refreshTimer: null, clockTimer: null, dashboardRoot: null, deviceSortKey: 'total', deviceSortDir: 'desc', starlinkTelemetryTimer: null, starlinkTelemetryStopTimer: null, starlinkTelemetryActive: false, starlinkTelemetryWan: null, starlinkWanOrder: [], starlinkResults: {},
+	isArkShaperCapable: function(data, audit) {
+		const aud = audit || this.arkSqmAuditCache || {};
+		if (aud.ark_shaper_capable === true) return true;
+		if (aud.ark_shaper_capable === false) return false;
+		const d = data || this.currentData || {};
+		const eqVals = values(d.equipeDashboardConfig);
+		if (eqVals && eqVals.settings && eqVals.settings.sqm_engine === 'ark_shaper') return true;
+		const sqmVals = values(d.sqm);
+		return Object.keys(sqmVals).some(function(k) {
+			return !!(sqmVals[k] && sqmVals[k].ark_engine === 'ark_shaper');
+		});
+	},
+	resolveSqmEngine: function(data, audit) {
+		const d = data || this.currentData || {};
+		const aud = audit || this.arkSqmAuditCache || {};
+		const capable = this.isArkShaperCapable(d, aud);
+		const asVals = values(d.arkShaperConfig);
+		const asMain = (asVals && asVals.main) || {};
+		const eqVals = values(d.equipeDashboardConfig);
+		const eqEng = (eqVals && eqVals.settings && eqVals.settings.sqm_engine) || '';
+		const sqmVals = values(d.sqm);
+		const profiles = sqmWanProfiles(d);
+		if (capable) {
+			if (asMain.enabled === '1' && (!asMain.engine || asMain.engine === 'ark_shaper')) return 'ark_shaper';
+			if (aud.sqm_engine === 'ark_shaper' && asMain.enabled !== '0') return 'ark_shaper';
+			if (eqEng === 'ark_shaper' && (asMain.enabled === '1' || asMain.saved_enabled === '1' || asMain.enabled == null)) return 'ark_shaper';
+			if (profiles.some(function(p) { return !!(sqmVals[p.section] && sqmVals[p.section].ark_engine === 'ark_shaper'); }) && asMain.enabled !== '0') return 'ark_shaper';
+		}
+		if (aud.sqm_engine === 'hfsc_fq_codel' || eqEng === 'hfsc_fq_codel' || profiles.some(function(p) {
+			const q = sqmVals[p.section];
+			return !!(q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
+		})) {
+			return 'hfsc_fq_codel';
+		}
+		return 'cake';
+	},
 	_mapLangToken: function(raw) {
 		const token = String(raw || '').trim().toLowerCase().replace(/_/g, '-');
 		if (!token || token === 'auto') return '';
@@ -374,6 +413,22 @@ const lifecycleMethods = {
 			: (needSlow ? safe(callUciGet('mwan3'), { values: {} }) : Promise.resolve((this.currentData && this.currentData.mwanConfig) || { values: {} }));
 		const slowRaw = this._cachedSlowRaw || {};
 		const cur = this.currentData || {};
+		const hwInfoPromise = (function() {
+			const fallbackHw = function() {
+				return safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-hardware-info' ]), {});
+			};
+			if (callArkTurboHwInfo) {
+				return Promise.resolve().then(function() {
+					return callArkTurboHwInfo();
+				}).then(function(res) {
+					if (res && typeof res === 'object' && Object.keys(res).length > 0 && (res.cpu || res.model || res.ports || res.memory)) {
+						return res;
+					}
+					return fallbackHw();
+				}).catch(fallbackHw);
+			}
+			return fallbackHw();
+		})();
 		return Promise.all([
 			safe(callSystemInfo(), {}), safe(callInterfaceDump(), { interface: [] }),
 			mwanPromise, safe(callDHCPLeases(), { dhcp_leases: [] }),
@@ -394,11 +449,12 @@ const lifecycleMethods = {
 			needSlow ? safe(fs.read('/tmp/equipe-wan-daily.csv'), '') : Promise.resolve(cur.wanDaily || ''),
 			needSlow ? safe(callHostHints(), {}) : Promise.resolve(cur.hostHints || {}),
 			needSlow ? safe(fs.read('/proc/net/arp'), '') : Promise.resolve(cur.arpTable || ''),
-			safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-hardware-info' ]), {}),
+			hwInfoPromise,
 			needSlow ? safe(callUciGet('equipe_dashboard'), { values: {} }) : Promise.resolve(cur.equipeDashboardConfig || { values: {} }),
 			needFp ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-fingerprints' ]), {}) : Promise.resolve(slowRaw.fingerprints || {}),
 			needStations ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-stations' ]), {}) : Promise.resolve(slowRaw.deviceStations || {}),
-			needSlow ? safe(fs.read('/tmp/ark-doctor-last.json'), '') : Promise.resolve(slowRaw.doctorLast || '')
+			needSlow ? safe(fs.read('/tmp/ark-doctor-last.json'), '') : Promise.resolve(slowRaw.doctorLast || ''),
+			needSlow ? safe(callUciGet('ark_shaper'), { values: {} }) : Promise.resolve(cur.arkShaperConfig || { values: {} })
 		]).then(function(r) {
 			if (needSlow) {
 				self._lastSlowSyncAt = Date.now();
@@ -416,7 +472,13 @@ const lifecycleMethods = {
 				deviceStations: r[24],
 				doctorLast: r[25]
 			};
-			const hardwareInfo = (function(){ try { return JSON.parse((r[21] && r[21].stdout) || '{}'); } catch(e){ return {}; } })();
+			const hardwareInfo = (function(){
+				const rawHw = r[21];
+				if (rawHw && typeof rawHw === 'object' && typeof rawHw.stdout === 'undefined' && (rawHw.cpu || rawHw.model || rawHw.ports || rawHw.memory)) {
+					return rawHw;
+				}
+				try { return JSON.parse((rawHw && rawHw.stdout) || '{}'); } catch(e){ return {}; }
+			})();
 			const interfaces=r[1], networkConfig=r[9], networkValues=values(networkConfig), topology=wifiTopology(r[15], r[6]), lanPorts=lanPortsFromNetwork(networkConfig, hardwareInfo);
 			const equipeDashboardConfig=r[22] || { values: {} };
 			const pingCfg = getPingTargetInfo({ equipeDashboardConfig: equipeDashboardConfig });
@@ -517,6 +579,7 @@ const lifecycleMethods = {
 				hostHints: r[19] || {}, arpTable: r[20] || '',
 				hardwareInfo: hardwareInfo,
 				equipeDashboardConfig: equipeDashboardConfig,
+				arkShaperConfig: r[26] || { values: {} },
 				deviceFingerprints: (function(){
 					try {
 						const raw = JSON.parse((r[23] && r[23].stdout) || '{}');
@@ -770,7 +833,9 @@ const lifecycleMethods = {
 			this._stopLifecycleTimers();
 			return;
 		}
-		const wait=delay!=null?delay:(this.currentData?this.adaptiveRefreshSeconds(this.currentData)*1000:3000);
+		const isHiddenInit = (typeof document !== 'undefined' && document.hidden);
+		let wait = delay != null ? delay : (this.currentData ? this.adaptiveRefreshSeconds(this.currentData) * 1000 : 3000);
+		if (isHiddenInit && wait < 25000) wait = 25000;
 		this.refreshTimer=window.setTimeout(L.bind(function(){
 			if (this.dashboardRoot && typeof document !== 'undefined' && document.body && !document.body.contains(this.dashboardRoot)) {
 				this._stopLifecycleTimers();
@@ -779,15 +844,22 @@ const lifecycleMethods = {
 			if (typeof location !== 'undefined' && location.pathname.indexOf('/equipe-dashboard') === -1 && location.pathname.indexOf('/admin/status/overview') === -1) {
 				return;
 			}
-			if(typeof document !== 'undefined' && document.hidden){
+			if (typeof document !== 'undefined' && document.hidden) {
 				this.refreshPaused = true;
-				return;
+				const hiddenNow = Date.now();
+				if (this._lastHiddenPollAt && (hiddenNow - this._lastHiddenPollAt) < 25000) {
+					this.scheduleAdaptiveRefresh(Math.max(25000 - (hiddenNow - this._lastHiddenPollAt), 25000));
+					return;
+				}
+				this._lastHiddenPollAt = hiddenNow;
+			} else {
+				this.refreshPaused = false;
+				this._lastHiddenPollAt = 0;
 			}
 			if (typeof isPollingSuppressed === 'function' && isPollingSuppressed()) {
 				this.scheduleAdaptiveRefresh(1200);
 				return;
 			}
-			this.refreshPaused = false;
 			const pollEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
 			this.fetchDataTimed(9000, true).then(L.bind(function(data){
 				const curEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
@@ -796,8 +868,10 @@ const lifecycleMethods = {
 					return;
 				}
 				this.update(data);
-				this.scheduleAdaptiveRefresh();
-			},this)).catch(L.bind(function(){this.scheduleAdaptiveRefresh(3000);},this));
+				this.scheduleAdaptiveRefresh(typeof document !== 'undefined' && document.hidden ? 25000 : undefined);
+			},this)).catch(L.bind(function(){
+				this.scheduleAdaptiveRefresh(typeof document !== 'undefined' && document.hidden ? 25000 : 3000);
+			},this));
 		},this),Math.max(250,wait));
 	},
 
@@ -1091,8 +1165,12 @@ const lifecycleMethods = {
 		const clatWarnEl=document.getElementById('ex-qos-clat-warning');
 		const curIpv6Mode=(eqVals.ipv6&&eqVals.ipv6.mode)||'';
 		if(clatWarnEl)clatWarnEl.style.display=(!isSatelliteOrAp(data)&&curIpv6Mode==='ipv6_clat')?'flex':'none';
-		const isHfscEngine=qosWanProfiles.some(function(profile){const q=sqm[profile.section];return !!(q&&(q.ark_engine==='hfsc_fq_codel'||q.script==='ark_hfsc_fqcodel.qos'));});
-		const engBtnCake=document.getElementById('ex-qos-engine-btn-cake'), engBtnHfsc=document.getElementById('ex-qos-engine-btn-hfsc'), engPill=document.getElementById('ex-qos-engine-active-pill');
+		const activeSqmEng=(typeof this.resolveSqmEngine==='function')?this.resolveSqmEngine(data):(qosWanProfiles.some(function(profile){const q=sqm[profile.section];return !!(q&&(q.ark_engine==='hfsc_fq_codel'||q.script==='ark_hfsc_fqcodel.qos'));})?'hfsc_fq_codel':'cake');
+		const isArkShaperEngine=(activeSqmEng==='ark_shaper');
+		const isHfscEngine=(activeSqmEng==='hfsc_fq_codel');
+		const isCakeEngine=(activeSqmEng==='cake');
+		const arkShaperCapable=(typeof this.isArkShaperCapable==='function')?this.isArkShaperCapable(data):false;
+		const engBtnCake=document.getElementById('ex-qos-engine-btn-cake'), engBtnHfsc=document.getElementById('ex-qos-engine-btn-hfsc'), engBtnArk=document.getElementById('ex-qos-engine-btn-arkshaper'), engPill=document.getElementById('ex-qos-engine-active-pill'), engSelTitle=document.getElementById('ex-qos-engine-selector-title');
 		const isSat = isSatelliteOrAp(data);
 		if (isSat) {
 			setPill('ex-qos-status', 'standby', _t('MESTRE GERENCIA'));
@@ -1102,9 +1180,10 @@ const lifecycleMethods = {
 			if (gpToggle) { gpToggle.checked = false; gpToggle.disabled = true; }
 			if (psToggle) { psToggle.checked = false; psToggle.disabled = true; }
 		} else {
-			setPill('ex-qos-status',qe?'online':'standby',qe?(isHfscEngine?_t('ATIVO • HFSC + FQ-CoDel'):_t('ATIVO • CAKE')):_t('DESLIGADO'));
+			setPill('ex-qos-status',qe?'online':'standby',qe?(isArkShaperEngine?_t('ATIVO • ARK Shaper v2'):(isHfscEngine?_t('ATIVO • HFSC + FQ-CoDel'):_t('ATIVO • CAKE'))):_t('DESLIGADO'));
 			const qosCardHeading=document.getElementById('ex-qos-card-heading');
-			if(qosCardHeading)qosCardHeading.textContent=isHfscEngine?'SQM / QoS (HFSC + FQ-CoDel Turbo)':'SQM / QoS (CAKE Layer Cake)';
+			if(qosCardHeading)qosCardHeading.textContent=isArkShaperEngine?_t('SQM / QoS (ARK Shaper v2 eBPF)'):(isHfscEngine?_t('SQM / QoS (HFSC + FQ-CoDel Turbo)'):_t('SQM / QoS (CAKE Layer Cake)'));
+			if(engSelTitle)engSelTitle.textContent=arkShaperCapable?_t('⚙️ Motor de QoS (Escolha entre as 3 Opções):'):_t('⚙️ Motor de QoS (Escolha entre as 2 Opções):');
 			if(qosToggle&&!this._sqmToggleBusy){qosToggle.checked=qe;qosToggle.disabled=false;}
 			if(qosToggleState&&!this._sqmToggleBusy)qosToggleState.textContent=qe?_t('Ligado'):_t('Desativado');
 			if(wfToggle&&!wfToggle.disabled){wfToggle.checked=isWfAplus;}
@@ -1120,21 +1199,29 @@ const lifecycleMethods = {
 				psToggleState.style.color=isPacketSteering?'#2dd4bf':'#94a3b8';
 			}
 			if(engBtnCake&&engBtnCake.getAttribute('data-busy')!=='1'){
-				engBtnCake.style.background=!isHfscEngine?'linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(6, 78, 59, 0.12))':'var(--ex-surface, rgba(127, 127, 127, 0.06))';
-				engBtnCake.style.border=!isHfscEngine?'2px solid #10b981':'1px solid rgba(127, 127, 127, 0.24)';
-				engBtnCake.style.boxShadow=!isHfscEngine?'0 0 18px rgba(16, 185, 129, 0.18)':'none';
+				engBtnCake.style.background=isCakeEngine?'linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(6, 78, 59, 0.12))':'var(--ex-surface, rgba(127, 127, 127, 0.06))';
+				engBtnCake.style.border=isCakeEngine?'2px solid #10b981':'1px solid rgba(127, 127, 127, 0.24)';
+				engBtnCake.style.boxShadow=isCakeEngine?'0 0 18px rgba(16, 185, 129, 0.18)':'none';
 			}
 			if(engBtnHfsc&&engBtnHfsc.getAttribute('data-busy')!=='1'){
 				engBtnHfsc.style.background=isHfscEngine?'linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(12, 74, 110, 0.14))':'var(--ex-surface, rgba(127, 127, 127, 0.06))';
 				engBtnHfsc.style.border=isHfscEngine?'2px solid #38bdf8':'1px solid rgba(127, 127, 127, 0.24)';
 				engBtnHfsc.style.boxShadow=isHfscEngine?'0 0 18px rgba(56, 189, 248, 0.18)':'none';
 			}
-			const engStateCake=document.getElementById('ex-qos-engine-state-cake'), engStateHfsc=document.getElementById('ex-qos-engine-state-hfsc');
+			if(engBtnArk){
+				engBtnArk.style.display=arkShaperCapable?'flex':'none';
+				if(engBtnArk.getAttribute('data-busy')!=='1'){
+					engBtnArk.style.background=isArkShaperEngine?'linear-gradient(135deg, rgba(139, 92, 246, 0.20), rgba(49, 46, 129, 0.22))':'var(--ex-surface, rgba(127, 127, 127, 0.06))';
+					engBtnArk.style.border=isArkShaperEngine?'2px solid #8b5cf6':'1px solid rgba(127, 127, 127, 0.24)';
+					engBtnArk.style.boxShadow=isArkShaperEngine?'0 0 18px rgba(139, 92, 246, 0.22)':'none';
+				}
+			}
+			const engStateCake=document.getElementById('ex-qos-engine-state-cake'), engStateHfsc=document.getElementById('ex-qos-engine-state-hfsc'), engStateArk=document.getElementById('ex-qos-engine-state-arkshaper');
 			if(engStateCake){
-				engStateCake.textContent=!isHfscEngine?_t('● ATIVO AGORA'):_t('○ Ativar');
-				engStateCake.style.background=!isHfscEngine?'#10b981':'rgba(127, 127, 127, 0.14)';
-				engStateCake.style.color=!isHfscEngine?'#052e16':'var(--ex-muted, inherit)';
-				engStateCake.style.fontWeight=!isHfscEngine?'800':'600';
+				engStateCake.textContent=isCakeEngine?_t('● ATIVO AGORA'):_t('○ Ativar');
+				engStateCake.style.background=isCakeEngine?'#10b981':'rgba(127, 127, 127, 0.14)';
+				engStateCake.style.color=isCakeEngine?'#052e16':'var(--ex-muted, inherit)';
+				engStateCake.style.fontWeight=isCakeEngine?'800':'600';
 			}
 			if(engStateHfsc){
 				engStateHfsc.textContent=isHfscEngine?_t('● ATIVO AGORA'):_t('○ Ativar');
@@ -1142,11 +1229,17 @@ const lifecycleMethods = {
 				engStateHfsc.style.color=isHfscEngine?'#082f49':'var(--ex-muted, inherit)';
 				engStateHfsc.style.fontWeight=isHfscEngine?'800':'600';
 			}
+			if(engStateArk){
+				engStateArk.textContent=isArkShaperEngine?_t('● ATIVO AGORA'):_t('○ Ativar');
+				engStateArk.style.background=isArkShaperEngine?'#a78bfa':'rgba(127, 127, 127, 0.14)';
+				engStateArk.style.color=isArkShaperEngine?'#1e1b4b':'var(--ex-muted, inherit)';
+				engStateArk.style.fontWeight=isArkShaperEngine?'800':'600';
+			}
 			if(engPill){
-				engPill.textContent=isHfscEngine?_t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo'):_t('✅ MODELO ATIVO: CAKE (Layer Cake)');
-				engPill.style.color=isHfscEngine?'#0284c7':'#059669';
-				engPill.style.background=isHfscEngine?'rgba(56, 189, 248, 0.18)':'rgba(16, 185, 129, 0.18)';
-				engPill.style.borderColor=isHfscEngine?'rgba(56, 189, 248, 0.45)':'rgba(16, 185, 129, 0.45)';
+				engPill.textContent=isArkShaperEngine?_t('✅ MODELO ATIVO: ARK Shaper v2 (eBPF + Multi-Core)'):(isHfscEngine?_t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo'):_t('✅ MODELO ATIVO: CAKE (Layer Cake)'));
+				engPill.style.color=isArkShaperEngine?'#a78bfa':(isHfscEngine?'#0284c7':'#059669');
+				engPill.style.background=isArkShaperEngine?'rgba(139, 92, 246, 0.18)':(isHfscEngine?'rgba(56, 189, 248, 0.18)':'rgba(16, 185, 129, 0.18)');
+				engPill.style.borderColor=isArkShaperEngine?'rgba(167, 139, 250, 0.48)':(isHfscEngine?'rgba(56, 189, 248, 0.45)':'rgba(16, 185, 129, 0.45)');
 			}
 		}
 		const fmtLimit=function(v){v=Number(v)||0;return v>0?(v/1000).toFixed(1)+' Mbps':_t('Ilimitado');};

@@ -1,0 +1,1547 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# ark-shaper-ui-ctl — Strict POSIX RPC controller for ARK Shaper v2 LuCI UI.
+# Zero bashisms, zero eval, zero command injection, BusyBox ash compatible.
+
+set -u
+
+LOCK_DIR="/tmp/ark_shaper_ui.lock"
+LOCK_HELD=0
+AUTORATE_PID_FILE="/tmp/ark-shaper-autorate.pid"
+MTK_ETH_PARAMS="/sys/module/mtk_eth/parameters"
+PPP_PARAMS="/sys/module/ppp_generic/parameters"
+ARK_BPF_ROOT="${ARK_BPF_ROOT:-/sys/fs/bpf/ark_shaper}"
+ARK_SYS_NET="${ARK_SYS_NET:-/sys/class/net}"
+
+cleanup_lock() {
+	if [ "$LOCK_HELD" = "1" ]; then
+		rm -f "$LOCK_DIR/pid" 2>/dev/null || true
+		rmdir "$LOCK_DIR" 2>/dev/null || true
+		LOCK_HELD=0
+	fi
+}
+
+json_err() {
+	cleanup_lock
+	_msg="$(printf '%s' "$1" | tr '\r\n\t' '   ' | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	printf '{"ok":false,"error":"%s"}\n' "$_msg"
+	exit 1
+}
+
+acquire_lock() {
+	_tries=0
+	while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+		if [ -r "$LOCK_DIR/pid" ]; then
+			_opid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+			case "$_opid" in
+				''|*[!0-9]*)
+					rm -f "$LOCK_DIR/pid" 2>/dev/null || true
+					rmdir "$LOCK_DIR" 2>/dev/null || true
+					continue
+					;;
+			esac
+			if ! kill -0 "$_opid" 2>/dev/null; then
+				rm -f "$LOCK_DIR/pid" 2>/dev/null || true
+				rmdir "$LOCK_DIR" 2>/dev/null || true
+				continue
+			fi
+		fi
+		_tries=$((_tries + 1))
+		if [ "$_tries" -ge 35 ]; then
+			json_err "Outra operacao do ARK Shaper ja esta em andamento."
+		fi
+		sleep 1
+	done
+	LOCK_HELD=1
+	printf '%s\n' "$$" > "$LOCK_DIR/pid" 2>/dev/null || true
+	trap 'cleanup_lock' EXIT INT TERM HUP
+}
+
+resolve_shaper_bin() {
+	if [ -x /usr/sbin/ark-shaperd ]; then
+		printf '%s\n' "/usr/sbin/ark-shaperd"
+		return 0
+	fi
+	if [ -x /tmp/ark-lab/ark-shaperd ]; then
+		printf '%s\n' "/tmp/ark-lab/ark-shaperd"
+		return 0
+	fi
+	return 1
+}
+
+missing_shaper_deps() {
+	_m=""
+	_kr="$(uname -r 2>/dev/null || echo 0.0)"
+	resolve_shaper_bin >/dev/null 2>&1 || _m="${_m:+$_m, }ark-shaperd"
+	command -v tc >/dev/null 2>&1 || _m="${_m:+$_m, }tc-full"
+	[ -d /sys/fs/bpf ] || _m="${_m:+$_m, }kernel-ebpf"
+	if [ ! -d /sys/module/sch_fq ] && ! grep -qw '^sch_fq' /proc/modules 2>/dev/null && \
+	   ! ls "/lib/modules/${_kr}/sch_fq.ko"* "/lib/modules/${_kr}/kernel/net/sched/sch_fq.ko"* >/dev/null 2>&1 && \
+	   ! modprobe sch_fq >/dev/null 2>&1; then
+		_m="${_m:+$_m, }kmod-sched"
+	fi
+	_kmaj="$(printf '%s' "$_kr" | awk -F'[.-]' '{print $1+0}')"
+	_kmin="$(printf '%s' "$_kr" | awk -F'[.-]' '{print $2+0}')"
+	if [ "$_kmaj" -lt 6 ] || { [ "$_kmaj" -eq 6 ] && [ "$_kmin" -lt 6 ]; }; then
+		if [ ! -d /sys/module/cls_bpf ] && ! grep -qw '^cls_bpf' /proc/modules 2>/dev/null && \
+		   ! ls "/lib/modules/${_kr}/cls_bpf.ko"* "/lib/modules/${_kr}/kernel/net/sched/cls_bpf.ko"* >/dev/null 2>&1 && \
+		   ! modprobe cls_bpf >/dev/null 2>&1; then
+			_m="${_m:+$_m, }kmod-sched-bpf"
+		fi
+	fi
+	if [ ! -d /sys/module/ifb ] && ! grep -qw '^ifb' /proc/modules 2>/dev/null && \
+	   ! ls "/lib/modules/${_kr}/ifb.ko"* "/lib/modules/${_kr}/kernel/drivers/net/ifb.ko"* >/dev/null 2>&1 && \
+	   ! modprobe ifb >/dev/null 2>&1; then
+		_m="${_m:+$_m, }kmod-ifb"
+	fi
+	if [ ! -d /sys/module/sch_cake ] && ! grep -qw '^sch_cake' /proc/modules 2>/dev/null && \
+	   ! ls "/lib/modules/${_kr}/sch_cake.ko"* "/lib/modules/${_kr}/kernel/net/sched/sch_cake.ko"* >/dev/null 2>&1 && \
+	   ! modprobe sch_cake >/dev/null 2>&1; then
+		_m="${_m:+$_m, }kmod-sched-cake"
+	fi
+	printf '%s' "$_m"
+}
+
+missing_cake_deps() {
+	_m=""
+	_kr="$(uname -r 2>/dev/null || echo 0.0)"
+	command -v tc >/dev/null 2>&1 || _m="${_m:+$_m, }tc-full"
+	if [ ! -d /sys/module/ifb ] && ! grep -qw '^ifb' /proc/modules 2>/dev/null && \
+	   ! ls "/lib/modules/${_kr}/ifb.ko"* "/lib/modules/${_kr}/kernel/drivers/net/ifb.ko"* >/dev/null 2>&1 && \
+	   ! modprobe ifb >/dev/null 2>&1; then
+		_m="${_m:+$_m, }kmod-ifb"
+	fi
+	if [ ! -d /sys/module/sch_cake ] && ! grep -qw '^sch_cake' /proc/modules 2>/dev/null && \
+	   ! ls "/lib/modules/${_kr}/sch_cake.ko"* "/lib/modules/${_kr}/kernel/net/sched/sch_cake.ko"* >/dev/null 2>&1 && \
+	   ! modprobe sch_cake >/dev/null 2>&1; then
+		_m="${_m:+$_m, }kmod-sched-cake"
+	fi
+	printf '%s' "$_m"
+}
+
+is_uint() {
+	case "${1:-}" in
+		''|*[!0-9]*) return 1 ;;
+		*) return 0 ;;
+	esac
+}
+
+is_uint_range() {
+	is_uint "${1:-}" || return 1
+	awk -v v="$1" -v lo="$2" -v hi="$3" 'BEGIN { exit !(v + 0 >= lo + 0 && v + 0 <= hi + 0) }'
+}
+
+is_sint_range() {
+	_sv="${1:-}"
+	case "$_sv" in
+		-*) _rest="${_sv#-}" ;;
+		*) _rest="$_sv" ;;
+	esac
+	is_uint "$_rest" || return 1
+	awk -v v="$_sv" -v lo="$2" -v hi="$3" 'BEGIN { exit !(v + 0 >= lo + 0 && v + 0 <= hi + 0) }'
+}
+
+is_dec_range() {
+	_dv="${1:-}"
+	case "$_dv" in
+		''|.*|*.|*.*.*|*[!0-9.]*) return 1 ;;
+	esac
+	awk -v v="$_dv" -v lo="$2" -v hi="$3" 'BEGIN { exit !(v + 0 >= lo + 0 && v + 0 <= hi + 0) }'
+}
+
+norm_bool() {
+	case "${1:-}" in
+		1|true|yes|on|Y) printf '1\n'; return 0 ;;
+		0|false|no|off|N) printf '0\n'; return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+bool_json() {
+	if [ "${1:-0}" = "1" ] || [ "${1:-}" = "true" ]; then
+		printf 'true'
+	else
+		printf 'false'
+	fi
+}
+
+ifb_name_for_dev() {
+	printf 'ifb4%s' "$1" | cut -c1-15
+}
+
+detect_ifaces() {
+	WAN_IF=""
+	WAN_PROTO=""
+	_wan_ubus=""
+	if command -v uci >/dev/null 2>&1; then
+		WAN_PROTO="$(uci -q get network.wan.proto 2>/dev/null || true)"
+	fi
+	if command -v ubus >/dev/null 2>&1; then
+		_wan_ubus="$(ubus call network.interface.wan status 2>/dev/null || true)"
+		if [ -n "$_wan_ubus" ]; then
+			if [ -z "$WAN_PROTO" ]; then
+				WAN_PROTO="$(printf '%s\n' "$_wan_ubus" | sed -n 's/.*"proto"[ 	]*:[ 	]*"\([A-Za-z0-9._-]*\)".*/\1/p' | head -n 1)"
+			fi
+			WAN_IF="$(printf '%s\n' "$_wan_ubus" | sed -n 's/.*"l3_device"[ 	]*:[ 	]*"\([A-Za-z0-9._-]*\)".*/\1/p' | head -n 1)"
+		fi
+	fi
+	if [ -z "$WAN_IF" ]; then
+		if [ "$WAN_PROTO" = "pppoe" ] || { [ -z "$WAN_PROTO" ] && [ -d "$ARK_SYS_NET/pppoe-wan" ]; }; then
+			WAN_IF="pppoe-wan"
+		else
+			if [ -n "$_wan_ubus" ]; then
+				WAN_IF="$(printf '%s\n' "$_wan_ubus" | sed -n 's/.*"device"[ 	]*:[ 	]*"\([A-Za-z0-9._-]*\)".*/\1/p' | head -n 1)"
+			fi
+			if [ -z "$WAN_IF" ] && command -v uci >/dev/null 2>&1; then
+				WAN_IF="$(uci -q get sqm.wan1.interface 2>/dev/null || true)"
+			fi
+			if [ -z "$WAN_IF" ] && command -v uci >/dev/null 2>&1; then
+				WAN_IF="$(uci -q get network.wan.device 2>/dev/null || true)"
+			fi
+		fi
+	fi
+	case "$WAN_IF" in
+		''|*[!A-Za-z0-9._-]*) WAN_IF="pppoe-wan" ;;
+	esac
+
+	_ifb_cand="$(ifb_name_for_dev "$WAN_IF")"
+	if [ -d "$ARK_SYS_NET/$_ifb_cand" ]; then
+		IFB_IF="$_ifb_cand"
+	elif [ "$WAN_IF" = "pppoe-wan" ] && [ -d "$ARK_SYS_NET/ifb4pppoe-wan" ]; then
+		IFB_IF="ifb4pppoe-wan"
+	else
+		IFB_IF="$_ifb_cand"
+	fi
+}
+
+count_online_cpus() {
+	_cn=0
+	for _cd in /sys/devices/system/cpu/cpu[0-9]*; do
+		if [ -d "$_cd" ]; then
+			if [ -r "$_cd/online" ]; then
+				[ "$(cat "$_cd/online" 2>/dev/null || echo 1)" = "1" ] && _cn=$((_cn + 1))
+			else
+				_cn=$((_cn + 1))
+			fi
+		fi
+	done
+	[ "$_cn" -lt 1 ] && _cn=1
+	[ "$_cn" -gt 4 ] && _cn=4
+	printf '%d\n' "$_cn"
+}
+
+is_ppp_iface() {
+	case "${1:-}" in
+		ppp*) return 0 ;;
+	esac
+	if [ -r "/sys/class/net/${1:-}/type" ]; then
+		[ "$(cat "/sys/class/net/${1:-}/type" 2>/dev/null || echo 0)" = "512" ] && return 0
+	fi
+	return 1
+}
+
+count_txq() {
+	_dev="$1"
+	_n=0
+	if [ -d "/sys/class/net/$_dev/queues" ]; then
+		for _q in "/sys/class/net/$_dev/queues"/tx-*; do
+			[ -d "$_q" ] && _n=$((_n + 1))
+		done
+	fi
+	printf '%d\n' "$_n"
+}
+
+read_uint_file() {
+	if [ -r "$1" ]; then
+		_val="$(cat "$1" 2>/dev/null || true)"
+		if is_uint "$_val"; then
+			printf '%s\n' "$_val"
+			return 0
+		fi
+	fi
+	printf '%s\n' "${2:-0}"
+}
+
+set_cfg_var() {
+	_k="$1"
+	_v="$2"
+	case "$_k" in
+		enabled)
+			if _b="$(norm_bool "$_v")"; then CFG_enabled="$_b"; else return 1; fi ;;
+		engine)
+			case "$_v" in ark_shaper|cake_mq) CFG_engine="$_v" ;; *) return 1 ;; esac ;;
+		preset)
+			case "$_v" in gamer|balanced|maxspeed|custom) CFG_preset="$_v" ;; *) return 1 ;; esac ;;
+		download_mbps)
+			is_dec_range "$_v" 0 100000 || return 1
+			CFG_download_mbps="$_v" ;;
+		upload_mbps)
+			is_dec_range "$_v" 0 100000 || return 1
+			CFG_upload_mbps="$_v" ;;
+		overhead_mode)
+			case "$_v" in auto|manual) CFG_overhead_mode="$_v" ;; *) return 1 ;; esac ;;
+		overhead_bytes)
+			if [ "$_v" = "auto" ]; then
+				CFG_overhead_mode="auto"
+			else
+				is_sint_range "$_v" -64 256 || return 1
+				CFG_overhead_bytes="$_v"
+				if [ "${_OV_EXPLICIT_AUTO:-0}" != "1" ]; then
+					CFG_overhead_mode="manual"
+				fi
+			fi ;;
+		target_ms)
+			is_dec_range "$_v" 0.2 200 || return 1
+			CFG_target_ms="$_v" ;;
+		max_ms)
+			is_dec_range "$_v" 1 500 || return 1
+			CFG_max_ms="$_v" ;;
+		gso_max_bytes)
+			if [ "$_v" = "0" ] || [ "$_v" = "auto" ]; then
+				CFG_gso_max_bytes="0"
+			elif is_uint_range "$_v" 1000 65536; then
+				CFG_gso_max_bytes="$_v"
+			else
+				return 1
+			fi ;;
+		sparse_boost)
+			if _b="$(norm_bool "$_v")"; then CFG_sparse_boost="$_b"; else return 1; fi ;;
+		sparse_max_pkt)
+			is_uint_range "$_v" 128 1800 || return 1
+			CFG_sparse_max_pkt="$_v" ;;
+		swarm_shield)
+			if _b="$(norm_bool "$_v")"; then CFG_swarm_shield="$_b"; else return 1; fi ;;
+		ecn)
+			if _b="$(norm_bool "$_v")"; then CFG_ecn="$_b"; else return 1; fi ;;
+		autorate_enabled)
+			if _b="$(norm_bool "$_v")"; then CFG_autorate_enabled="$_b"; else return 1; fi ;;
+		autorate_min_mbps)
+			is_dec_range "$_v" 1 100000 || return 1
+			CFG_autorate_min_mbps="$_v" ;;
+		autorate_base_mbps)
+			is_dec_range "$_v" 1 100000 || return 1
+			CFG_autorate_base_mbps="$_v" ;;
+		autorate_max_mbps)
+			is_dec_range "$_v" 1 100000 || return 1
+			CFG_autorate_max_mbps="$_v" ;;
+		autorate_interval_ms)
+			is_uint_range "$_v" 50 5000 || return 1
+			CFG_autorate_interval_ms="$_v" ;;
+		autorate_delta_ms)
+			is_dec_range "$_v" 1 200 || return 1
+			CFG_autorate_delta_ms="$_v" ;;
+		saved_enabled)
+			return 0 ;;
+		ppp_tx_queues)
+			if [ "$_v" = "0" ] || [ "$_v" = "auto" ]; then
+				CFG_ppp_tx_queues="0"
+			elif is_uint_range "$_v" 1 16; then
+				CFG_ppp_tx_queues="$_v"
+			else
+				return 1
+			fi ;;
+		ppp_fast_xmit)
+			if _b="$(norm_bool "$_v")"; then CFG_ppp_fast_xmit="$_b"; else return 1; fi ;;
+		dsa_qtx_margin_pct)
+			if [ "$_v" = "0" ] || is_uint_range "$_v" 50 100; then
+				CFG_dsa_qtx_margin_pct="$_v"
+			else
+				return 1
+			fi ;;
+		dsa_bql_mode)
+			case "$_v" in auto|manual|off) CFG_dsa_bql_mode="$_v" ;; *) return 1 ;; esac ;;
+		dsa_bql_max_bytes)
+			is_uint_range "$_v" 0 1048576 || return 1
+			CFG_dsa_bql_max_bytes="$_v" ;;
+		tx_dim_max_us)
+			is_uint_range "$_v" 0 250 || return 1
+			CFG_tx_dim_max_us="$_v" ;;
+		*)
+			return 1 ;;
+	esac
+	return 0
+}
+
+load_uci_config() {
+	CFG_enabled="0"
+	CFG_engine="ark_shaper"
+	CFG_preset="balanced"
+	CFG_download_mbps="0"
+	CFG_upload_mbps="0"
+	CFG_overhead_mode="auto"
+	CFG_overhead_bytes="44"
+	CFG_target_ms="5.0"
+	CFG_max_ms="25.0"
+	CFG_gso_max_bytes="0"
+	CFG_sparse_boost="1"
+	CFG_sparse_max_pkt="1600"
+	CFG_swarm_shield="1"
+	CFG_ecn="1"
+	CFG_autorate_enabled="0"
+	CFG_autorate_min_mbps="400"
+	CFG_autorate_base_mbps="500"
+	CFG_autorate_max_mbps="820"
+	CFG_autorate_interval_ms="200"
+	CFG_autorate_delta_ms="15.0"
+	CFG_ppp_tx_queues="0"
+	CFG_ppp_fast_xmit="1"
+	CFG_dsa_qtx_margin_pct="96"
+	CFG_dsa_bql_mode="auto"
+	CFG_dsa_bql_max_bytes="65536"
+	CFG_tx_dim_max_us="25"
+
+	if ! command -v uci >/dev/null 2>&1; then
+		return 0
+	fi
+
+	_uci_out="$(uci -q show ark_shaper.main 2>/dev/null || true)"
+	if [ -z "$_uci_out" ]; then
+		_sqm_dl="$(uci -q get sqm.wan1.download 2>/dev/null || true)"
+		_sqm_ul="$(uci -q get sqm.wan1.upload 2>/dev/null || true)"
+		_sqm_ov="$(uci -q get sqm.wan1.overhead 2>/dev/null || true)"
+		if is_uint "$_sqm_dl" && [ "$_sqm_dl" -ge 1000 ]; then
+			CFG_download_mbps="$(awk -v k="$_sqm_dl" 'BEGIN { if (k % 1000 == 0) printf "%d", k / 1000; else printf "%.3f", k / 1000 }')"
+		fi
+		if is_uint "$_sqm_ul" && [ "$_sqm_ul" -ge 1000 ]; then
+			CFG_upload_mbps="$(awk -v k="$_sqm_ul" 'BEGIN { if (k % 1000 == 0) printf "%d", k / 1000; else printf "%.3f", k / 1000 }')"
+			CFG_autorate_base_mbps="$CFG_upload_mbps"
+		fi
+		if is_sint_range "$_sqm_ov" -64 256; then
+			CFG_overhead_bytes="$_sqm_ov"
+		fi
+		detect_wan_overhead
+		if [ "$CFG_overhead_mode" = "auto" ]; then
+			CFG_overhead_bytes="$DET_OVERHEAD"
+		fi
+		return 0
+	fi
+
+	_uci_ov_mode=""
+	while IFS= read -r _line; do
+		case "$_line" in
+			ark_shaper.main.overhead_mode=*)
+				_uv="${_line#ark_shaper.main.overhead_mode=}"
+				_uv="${_uv#\'}"
+				_uv="${_uv%\'}"
+				_uci_ov_mode="$_uv"
+				;;
+		esac
+	done <<EOF
+$_uci_out
+EOF
+	[ "$_uci_ov_mode" = "auto" ] && _OV_EXPLICIT_AUTO="1" || _OV_EXPLICIT_AUTO="0"
+
+	while IFS= read -r _line; do
+		case "$_line" in
+			ark_shaper.main.*=*)
+				_rem="${_line#ark_shaper.main.}"
+				_uk="${_rem%%=*}"
+				_uv="${_rem#*=}"
+				case "$_uv" in
+					\'*\')
+						_uv="${_uv#\'}"
+						_uv="${_uv%\'}"
+						;;
+				esac
+				set_cfg_var "$_uk" "$_uv" || true
+				;;
+		esac
+	done <<EOF
+$_uci_out
+EOF
+	_OV_EXPLICIT_AUTO="0"
+	[ -n "$_uci_ov_mode" ] && CFG_overhead_mode="$_uci_ov_mode"
+	detect_wan_overhead
+	if [ "$CFG_overhead_mode" = "auto" ]; then
+		CFG_overhead_bytes="$DET_OVERHEAD"
+	fi
+}
+
+detect_wan_overhead() {
+	_dw_proto=""
+	_dw_dev=""
+	_dw_media=""
+	if command -v uci >/dev/null 2>&1; then
+		_dw_proto="$(uci -q get network.wan.proto 2>/dev/null || true)"
+		_dw_dev="$(uci -q get network.wan.device 2>/dev/null || uci -q get network.wan.ifname 2>/dev/null || true)"
+		_dw_media="$(uci -q get network.wan.ark_wan_media 2>/dev/null || true)"
+	fi
+	if [ "$_dw_proto" = "pppoe" ] || case "$WAN_IF" in pppoe-*) true ;; *) false ;; esac; then
+		DET_PROTO="pppoe"
+		case "$_dw_dev" in
+			*.*) DET_OVERHEAD="48" ;;
+			*)
+				if [ "$_dw_media" = "ethernet_direct" ] || [ "$_dw_media" = "wisp_radio" ]; then
+					DET_OVERHEAD="26"
+				else
+					DET_OVERHEAD="44"
+				fi
+				;;
+		esac
+	else
+		DET_PROTO="${_dw_proto:-dhcp}"
+		if [ "$_dw_media" = "ftth_pon" ]; then
+			case "$_dw_dev" in
+				*.*) DET_OVERHEAD="38" ;;
+				*) DET_OVERHEAD="36" ;;
+			esac
+		else
+			case "$_dw_dev" in
+				*.*) DET_OVERHEAD="22" ;;
+				*) DET_OVERHEAD="18" ;;
+			esac
+		fi
+	fi
+}
+
+save_uci_config() {
+	command -v uci >/dev/null 2>&1 || return 0
+	if [ ! -f /etc/config/ark_shaper ]; then
+		: > /etc/config/ark_shaper
+	fi
+	uci -q set ark_shaper.main="shaper"
+	uci -q set ark_shaper.main.enabled="$CFG_enabled"
+	uci -q set ark_shaper.main.engine="$CFG_engine"
+	uci -q set ark_shaper.main.preset="$CFG_preset"
+	uci -q set ark_shaper.main.download_mbps="$CFG_download_mbps"
+	uci -q set ark_shaper.main.upload_mbps="$CFG_upload_mbps"
+	uci -q set ark_shaper.main.overhead_mode="$CFG_overhead_mode"
+	uci -q set ark_shaper.main.overhead_bytes="$CFG_overhead_bytes"
+	uci -q set ark_shaper.main.target_ms="$CFG_target_ms"
+	uci -q set ark_shaper.main.max_ms="$CFG_max_ms"
+	uci -q set ark_shaper.main.gso_max_bytes="$CFG_gso_max_bytes"
+	uci -q set ark_shaper.main.sparse_boost="$CFG_sparse_boost"
+	uci -q set ark_shaper.main.sparse_max_pkt="$CFG_sparse_max_pkt"
+	uci -q set ark_shaper.main.swarm_shield="$CFG_swarm_shield"
+	uci -q set ark_shaper.main.ecn="$CFG_ecn"
+	uci -q set ark_shaper.main.autorate_enabled="$CFG_autorate_enabled"
+	uci -q set ark_shaper.main.autorate_min_mbps="$CFG_autorate_min_mbps"
+	uci -q set ark_shaper.main.autorate_base_mbps="$CFG_autorate_base_mbps"
+	uci -q set ark_shaper.main.autorate_max_mbps="$CFG_autorate_max_mbps"
+	uci -q set ark_shaper.main.autorate_interval_ms="$CFG_autorate_interval_ms"
+	uci -q set ark_shaper.main.autorate_delta_ms="$CFG_autorate_delta_ms"
+	uci -q set ark_shaper.main.ppp_tx_queues="$CFG_ppp_tx_queues"
+	uci -q set ark_shaper.main.ppp_fast_xmit="$CFG_ppp_fast_xmit"
+	uci -q set ark_shaper.main.dsa_qtx_margin_pct="$CFG_dsa_qtx_margin_pct"
+	uci -q set ark_shaper.main.dsa_bql_mode="$CFG_dsa_bql_mode"
+	uci -q set ark_shaper.main.dsa_bql_max_bytes="$CFG_dsa_bql_max_bytes"
+	uci -q set ark_shaper.main.tx_dim_max_us="$CFG_tx_dim_max_us"
+	if [ "$CFG_enabled" = "1" ]; then
+		uci -q delete ark_shaper.main.saved_enabled 2>/dev/null || true
+	fi
+	uci -q commit ark_shaper
+
+	if [ "${ARK_FROM_SQM_SELECT:-0}" != "1" ]; then
+		if [ "$CFG_enabled" = "1" ] && [ "$CFG_engine" = "ark_shaper" ]; then
+			if [ -f /etc/config/equipe_dashboard ] || uci -q get equipe_dashboard.settings >/dev/null 2>&1; then
+				uci -q set equipe_dashboard.settings="dashboard"
+				uci -q set equipe_dashboard.settings.sqm_engine="ark_shaper"
+				uci -q set equipe_dashboard.sqm="feature"
+				uci -q set equipe_dashboard.sqm.enabled="1"
+				uci -q set equipe_dashboard.sqm.user_disabled="0"
+				uci -q commit equipe_dashboard 2>/dev/null || true
+				rm -f /tmp/ark-features.cache 2>/dev/null || true
+			fi
+			if uci -q get sqm.wan1 >/dev/null 2>&1; then
+				uci -q set sqm.wan1.ark_engine="ark_shaper"
+				uci -q set sqm.wan1.enabled="1"
+			fi
+		elif [ "$CFG_enabled" = "1" ] && [ "$CFG_engine" = "cake_mq" ]; then
+			if [ -f /etc/config/equipe_dashboard ] || uci -q get equipe_dashboard.settings >/dev/null 2>&1; then
+				uci -q set equipe_dashboard.settings="dashboard"
+				uci -q set equipe_dashboard.settings.sqm_engine="cake"
+				uci -q commit equipe_dashboard 2>/dev/null || true
+			fi
+			if uci -q get sqm.wan1 >/dev/null 2>&1; then
+				uci -q set sqm.wan1.ark_engine="cake"
+			fi
+		fi
+	fi
+
+	if uci -q get sqm.wan1 >/dev/null 2>&1; then
+		uci -q set sqm.wan1.download="$DL_KBIT"
+		uci -q set sqm.wan1.upload="$UL_KBIT"
+		uci -q set sqm.wan1.overhead="$CFG_overhead_bytes"
+		uci -q commit sqm
+	fi
+}
+
+is_autorate_running() {
+	AUTORATE_PID=""
+	if [ -r "$AUTORATE_PID_FILE" ]; then
+		_pid="$(cat "$AUTORATE_PID_FILE" 2>/dev/null || true)"
+		if is_uint "$_pid" && kill -0 "$_pid" 2>/dev/null; then
+			if [ -r "/proc/$_pid/cmdline" ]; then
+				_cmd="$(tr '\000' ' ' < "/proc/$_pid/cmdline" 2>/dev/null || true)"
+				case "$_cmd" in
+					*ark-shaperd*autorate*)
+						AUTORATE_PID="$_pid"
+						return 0
+						;;
+				esac
+			else
+				AUTORATE_PID="$_pid"
+				return 0
+			fi
+		fi
+		rm -f "$AUTORATE_PID_FILE" 2>/dev/null || true
+	fi
+	return 1
+}
+
+stop_autorate() {
+	if is_autorate_running && [ -n "$AUTORATE_PID" ]; then
+		kill "$AUTORATE_PID" 2>/dev/null || true
+		_w=0
+		while [ "$_w" -lt 3 ] && kill -0 "$AUTORATE_PID" 2>/dev/null; do
+			sleep 1
+			_w=$((_w + 1))
+		done
+		kill -9 "$AUTORATE_PID" 2>/dev/null || true
+	fi
+	rm -f "$AUTORATE_PID_FILE" 2>/dev/null || true
+}
+
+start_autorate() {
+	_bin="$1"
+	stop_autorate
+	if grep -Fq -- '--delta-thr-ms' "$_bin" 2>/dev/null; then
+		"$_bin" autorate \
+			--iface "$WAN_IF" \
+			--min-mbps "$CFG_autorate_min_mbps" \
+			--base-mbps "$CFG_autorate_base_mbps" \
+			--max-mbps "$CFG_autorate_max_mbps" \
+			--ticks 0 \
+			--interval-ms "$CFG_autorate_interval_ms" \
+			--delta-thr-ms "$CFG_autorate_delta_ms" \
+			</dev/null >/dev/null 2>&1 &
+	else
+		"$_bin" autorate \
+			--iface "$WAN_IF" \
+			--min-mbps "$CFG_autorate_min_mbps" \
+			--base-mbps "$CFG_autorate_base_mbps" \
+			--max-mbps "$CFG_autorate_max_mbps" \
+			--ticks 0 \
+			--interval-ms "$CFG_autorate_interval_ms" \
+			</dev/null >/dev/null 2>&1 &
+	fi
+	_npid="$!"
+	if is_uint "$_npid"; then
+		printf '%s\n' "$_npid" > "$AUTORATE_PID_FILE" 2>/dev/null || true
+	fi
+}
+
+parse_tc_rate_mbps() {
+	_dev="$1"
+	_fallback="$2"
+	if [ ! -d "/sys/class/net/$_dev" ]; then
+		printf '%s\n' "$_fallback"
+		return 0
+	fi
+	_m="$(tc qdisc show dev "$_dev" 2>/dev/null | awk '
+		{
+			for (i = 1; i <= NF; i++) {
+				if ($i == "bandwidth" && (i + 1) <= NF) {
+					s = $(i + 1);
+					if (s ~ /Gbit$/) { sub(/Gbit$/, "", s); printf "%.3f", (s + 0) * 1000.0; exit; }
+					if (s ~ /Mbit$/) { sub(/Mbit$/, "", s); printf "%.3f", (s + 0); exit; }
+					if (s ~ /Kbit$/) { sub(/Kbit$/, "", s); printf "%.3f", (s + 0) / 1000.0; exit; }
+					if (s ~ /bit$/)  { sub(/bit$/, "", s);  printf "%.3f", (s + 0) / 1000000.0; exit; }
+				}
+			}
+		}
+	')"
+	if [ -n "$_m" ]; then
+		printf '%s\n' "$_m"
+	else
+		printf '%s\n' "$_fallback"
+	fi
+}
+
+parse_tc_overhead() {
+	_dev="$1"
+	_fallback="$2"
+	if [ ! -d "/sys/class/net/$_dev" ]; then
+		printf '%s\n' "$_fallback"
+		return 0
+	fi
+	_ov="$(tc qdisc show dev "$_dev" 2>/dev/null | awk '
+		{
+			for (i = 1; i <= NF; i++) {
+				if ($i == "overhead" && (i + 1) <= NF) {
+					print $(i + 1);
+					exit;
+				}
+			}
+		}
+	')"
+	if is_sint_range "${_ov:-}" -64 256; then
+		printf '%s\n' "$_ov"
+	else
+		printf '%s\n' "$_fallback"
+	fi
+}
+
+read_iface_gso() {
+	_dev="$1"
+	if [ ! -d "/sys/class/net/$_dev" ]; then
+		printf '0\n'
+		return 0
+	fi
+	_gso="$(ip -d link show dev "$_dev" 2>/dev/null | awk '
+		{
+			for (i = 1; i <= NF; i++) {
+				if ($i == "gso_max_size" && (i + 1) <= NF) {
+					print $(i + 1);
+					exit;
+				}
+			}
+		}
+	')"
+	if is_uint "${_gso:-}"; then
+		printf '%s\n' "$_gso"
+	else
+		printf '0\n'
+	fi
+}
+
+compute_auto_bql_for_port() {
+	_pidx="$1"
+	_pname="lan$((_pidx + 1))"
+	_spd=1000
+	if [ -r "/sys/class/net/$_pname/speed" ]; then
+		_s="$(cat "/sys/class/net/$_pname/speed" 2>/dev/null || true)"
+		if is_uint "$_s" && [ "$_s" -gt 0 ]; then
+			_spd="$_s"
+		fi
+	fi
+	if [ "$_spd" -le 10 ]; then
+		printf '16384\n'
+	elif [ "$_spd" -le 100 ]; then
+		printf '32768\n'
+	elif [ "$_spd" -le 1000 ]; then
+		printf '65536\n'
+	elif [ "$_spd" -le 2500 ]; then
+		printf '163840\n'
+	elif [ "$_spd" -le 5000 ]; then
+		printf '327680\n'
+	else
+		printf '655360\n'
+	fi
+}
+
+apply_sysfs_tuning() {
+	if [ ! -d "$PPP_PARAMS" ] && command -v modprobe >/dev/null 2>&1; then
+		modprobe ppp_generic 2>/dev/null || modprobe pppoe 2>/dev/null || true
+	fi
+	if [ -w "$PPP_PARAMS/tx_queues" ]; then
+		printf '%s\n' "$CFG_ppp_tx_queues" > "$PPP_PARAMS/tx_queues" 2>/dev/null || true
+	fi
+	if [ -w "$PPP_PARAMS/fast_xmit" ]; then
+		if [ "$CFG_ppp_fast_xmit" = "1" ]; then
+			printf 'Y\n' > "$PPP_PARAMS/fast_xmit" 2>/dev/null || true
+		else
+			printf 'N\n' > "$PPP_PARAMS/fast_xmit" 2>/dev/null || true
+		fi
+	fi
+
+	if [ -d "$MTK_ETH_PARAMS" ]; then
+		if [ -w "$MTK_ETH_PARAMS/tx_dim_max_us" ]; then
+			printf '%s\n' "$CFG_tx_dim_max_us" > "$MTK_ETH_PARAMS/tx_dim_max_us" 2>/dev/null || true
+		fi
+		if [ -w "$MTK_ETH_PARAMS/dsa_1g_max_mbps" ]; then
+			printf '0\n' > "$MTK_ETH_PARAMS/dsa_1g_max_mbps" 2>/dev/null || true
+		fi
+		if [ -w "$MTK_ETH_PARAMS/dsa_qtx_margin_pct" ]; then
+			printf '%s\n' "$CFG_dsa_qtx_margin_pct" > "$MTK_ETH_PARAMS/dsa_qtx_margin_pct" 2>/dev/null || true
+		fi
+
+		case "$CFG_dsa_bql_mode" in
+			auto)
+				[ -w "$MTK_ETH_PARAMS/dsa_bql_max_bytes" ] && printf '0\n' > "$MTK_ETH_PARAMS/dsa_bql_max_bytes" 2>/dev/null || true
+				[ -w "$MTK_ETH_PARAMS/dsa_bql_auto" ] && printf 'Y\n' > "$MTK_ETH_PARAMS/dsa_bql_auto" 2>/dev/null || true
+				;;
+			manual)
+				_man="$CFG_dsa_bql_max_bytes"
+				[ "$_man" -lt 16384 ] && _man=16384
+				[ -w "$MTK_ETH_PARAMS/dsa_bql_auto" ] && printf 'N\n' > "$MTK_ETH_PARAMS/dsa_bql_auto" 2>/dev/null || true
+				[ -w "$MTK_ETH_PARAMS/dsa_bql_max_bytes" ] && printf '%s\n' "$_man" > "$MTK_ETH_PARAMS/dsa_bql_max_bytes" 2>/dev/null || true
+				;;
+			off)
+				[ -w "$MTK_ETH_PARAMS/dsa_bql_auto" ] && printf 'N\n' > "$MTK_ETH_PARAMS/dsa_bql_auto" 2>/dev/null || true
+				[ -w "$MTK_ETH_PARAMS/dsa_bql_max_bytes" ] && printf '0\n' > "$MTK_ETH_PARAMS/dsa_bql_max_bytes" 2>/dev/null || true
+				;;
+		esac
+	fi
+
+	# Sync eth0 DSA TX queues 3..9 immediately so idle link telemetry reflects BQL cap at once
+	if [ -d /sys/class/net/eth0/queues ]; then
+		for _qi in 3 4 5 6 7 8 9; do
+			_bf="/sys/class/net/eth0/queues/tx-${_qi}/byte_queue_limits/limit_max"
+			[ -w "$_bf" ] || continue
+			case "$CFG_dsa_bql_mode" in
+				auto)
+					_tgt="$(compute_auto_bql_for_port $((_qi - 3)))"
+					printf '%s\n' "$_tgt" > "$_bf" 2>/dev/null || true
+					;;
+				manual)
+					_man="$CFG_dsa_bql_max_bytes"
+					[ "$_man" -lt 16384 ] && _man=16384
+					printf '%s\n' "$_man" > "$_bf" 2>/dev/null || true
+					;;
+				off)
+					printf 'max\n' > "$_bf" 2>/dev/null || printf '1879048192\n' > "$_bf" 2>/dev/null || true
+					;;
+			esac
+		done
+	fi
+}
+
+detach_shaper_clean() {
+	_dev="$1"
+	_sbin="$(resolve_shaper_bin 2>/dev/null || true)"
+	if [ -n "$_sbin" ] && [ -d "$ARK_BPF_ROOT/$_dev" ]; then
+		"$_sbin" detach --iface "$_dev" >/dev/null 2>&1 || true
+	fi
+	if [ -d "$ARK_BPF_ROOT/$_dev" ]; then
+		for _pf in egress_link prog cfg state flows swarms stats; do
+			rm -f "$ARK_BPF_ROOT/$_dev/$_pf" 2>/dev/null || true
+		done
+		rmdir "$ARK_BPF_ROOT/$_dev" 2>/dev/null || true
+	fi
+	rm -f "/tmp/ark-shaper-v21.$_dev" "/tmp/ark-shaper-v221.$_dev" 2>/dev/null || true
+}
+
+cleanup_orphan_shapers() {
+	_keep_dev="${1:-}"
+	_sweep_ifb="${2:-0}"
+	_keep_ifb=""
+	[ -n "$_keep_dev" ] && _keep_ifb="$(ifb_name_for_dev "$_keep_dev")"
+
+	if [ -d "$ARK_BPF_ROOT" ]; then
+		for _odir in "$ARK_BPF_ROOT"/*; do
+			[ -d "$_odir" ] || continue
+			_old_if="${_odir##*/}"
+			case "$_old_if" in
+				''|*[!A-Za-z0-9._-]*) continue ;;
+			esac
+			[ "$_old_if" = "$_keep_dev" ] && continue
+
+			detach_shaper_clean "$_old_if"
+			if [ -d "$ARK_SYS_NET/$_old_if" ] && command -v tc >/dev/null 2>&1; then
+				_oq="$(tc qdisc show dev "$_old_if" 2>/dev/null || true)"
+				case "$_oq" in
+					*"qdisc cake_mq "*|*"qdisc cake "*|*"qdisc mq "*|*"qdisc fq "*)
+						tc qdisc del dev "$_old_if" root 2>/dev/null || true
+						;;
+				esac
+				if tc filter show dev "$_old_if" parent ffff: 2>/dev/null | grep -q 'ifb4'; then
+					tc filter del dev "$_old_if" parent ffff: pref 10 2>/dev/null || \
+						tc filter del dev "$_old_if" parent ffff: 2>/dev/null || true
+				fi
+			fi
+
+			_old_ifb="$(ifb_name_for_dev "$_old_if")"
+			if [ -n "$_old_ifb" ] && [ "$_old_ifb" != "$_keep_ifb" ] && [ -d "$ARK_SYS_NET/$_old_ifb" ] && command -v ip >/dev/null 2>&1; then
+				ip link set dev "$_old_ifb" down 2>/dev/null || true
+				ip link del dev "$_old_ifb" 2>/dev/null || true
+			fi
+		done
+	fi
+
+	if [ "$_sweep_ifb" = "1" ] && [ -d "$ARK_SYS_NET" ]; then
+		for _ifbd in "$ARK_SYS_NET"/ifb4*; do
+			[ -d "$_ifbd" ] || continue
+			_oifb="${_ifbd##*/}"
+			case "$_oifb" in
+				''|*[!A-Za-z0-9._-]*) continue ;;
+			esac
+			[ "$_oifb" = "$_keep_ifb" ] && continue
+			_src_if="${_oifb#ifb4}"
+			if [ -n "$_src_if" ] && [ "$_src_if" != "$_keep_dev" ] && [ -d "$ARK_SYS_NET/$_src_if" ] && command -v tc >/dev/null 2>&1; then
+				if tc filter show dev "$_src_if" parent ffff: 2>/dev/null | grep -q "$_oifb"; then
+					tc filter del dev "$_src_if" parent ffff: pref 10 2>/dev/null || \
+						tc filter del dev "$_src_if" parent ffff: 2>/dev/null || true
+				fi
+			fi
+			if command -v ip >/dev/null 2>&1; then
+				ip link set dev "$_oifb" down 2>/dev/null || true
+				ip link del dev "$_oifb" 2>/dev/null || true
+			fi
+		done
+	fi
+}
+
+bounce_wan_if_allowed() {
+	command -v ifdown >/dev/null 2>&1 || return 0
+	command -v ifup >/dev/null 2>&1 || return 0
+	if command -v uci >/dev/null 2>&1 && ! uci -q get network.wan >/dev/null 2>&1; then
+		return 0
+	fi
+
+	stop_autorate
+	detach_shaper_clean "$WAN_IF"
+
+	ifdown wan </dev/null >/dev/null 2>&1 || true
+	_w=0
+	while [ "$_w" -lt 10 ]; do
+		if ! pidof pppd >/dev/null 2>&1 && [ ! -d "/sys/class/net/$WAN_IF" ]; then
+			break
+		fi
+		sleep 1
+		_w=$((_w + 1))
+	done
+
+	ifup wan </dev/null >/dev/null 2>&1 || true
+	_sec=0
+	while [ "$_sec" -lt 25 ]; do
+		detect_ifaces
+		if [ -d "/sys/class/net/$WAN_IF" ] && ip -4 addr show dev "$WAN_IF" 2>/dev/null | grep -q 'inet '; then
+			break
+		fi
+		sleep 1
+		_sec=$((_sec + 1))
+	done
+
+	_hq=0
+	while [ "$_hq" -lt 12 ]; do
+		if ! pgrep -f 'ark-hardware-tune|layer_cake|piece_of_cake|/usr/lib/sqm' >/dev/null 2>&1; then
+			break
+		fi
+		sleep 1
+		_hq=$((_hq + 1))
+	done
+}
+
+apply_lan_and_wan_rps() {
+	_active_txq="$(count_txq "$WAN_IF")"
+	_wan_mask=""
+	_lmask=""
+	if [ -d /sys/devices/system/cpu/cpu3 ]; then
+		_wan_mask="a"
+		if [ "$CFG_enabled" = "1" ] && { [ "$_active_txq" -gt 1 ] || [ "$CFG_engine" = "ark_shaper" ]; }; then
+			_lmask="5"
+		else
+			_lmask="1"
+		fi
+	elif [ -d /sys/devices/system/cpu/cpu1 ]; then
+		_wan_mask="2"
+		if [ "$CFG_enabled" = "1" ]; then
+			_lmask="1"
+		else
+			_lmask="0"
+		fi
+	fi
+
+	if [ -n "$_wan_mask" ]; then
+		if [ -w "/sys/class/net/$WAN_IF/queues/rx-0/rps_cpus" ]; then
+			printf '%s\n' "$_wan_mask" > "/sys/class/net/$WAN_IF/queues/rx-0/rps_cpus" 2>/dev/null || true
+		fi
+		case "$WAN_IF" in
+			*.*)
+				_wan_phys="${WAN_IF%%.*}"
+				if [ -n "$_wan_phys" ] && [ ! -d "/sys/class/net/$_wan_phys/queues/rx-1" ] && \
+				   [ -w "/sys/class/net/$_wan_phys/queues/rx-0/rps_cpus" ]; then
+					printf '%s\n' "$_wan_mask" > "/sys/class/net/$_wan_phys/queues/rx-0/rps_cpus" 2>/dev/null || true
+				fi
+				;;
+		esac
+		for _rf in /sys/class/net/lan*/queues/rx-0/rps_cpus; do
+			[ -w "$_rf" ] && printf '%s\n' "$_lmask" > "$_rf" 2>/dev/null || true
+		done
+	fi
+
+	if [ -d "/sys/class/net/$WAN_IF" ]; then
+		if is_ppp_iface "$WAN_IF"; then
+			ip link set dev "$WAN_IF" txqueuelen 128 2>/dev/null || true
+		fi
+		if [ "$_active_txq" -gt 1 ]; then
+			for _xf in "/sys/class/net/$WAN_IF/queues"/tx-*/xps_cpus; do
+				[ -w "$_xf" ] && printf '0\n' > "$_xf" 2>/dev/null || true
+			done
+		fi
+	fi
+}
+
+apply_dl_ifb_qdisc() {
+	[ -d "/sys/class/net/$WAN_IF" ] || return 0
+	if [ "${DL_KBIT:-0}" -le 0 ]; then
+		return 0
+	fi
+
+	if [ ! -d /sys/module/ifb ] && command -v modprobe >/dev/null 2>&1; then
+		modprobe ifb 2>/dev/null || true
+	fi
+
+	_ifb_q=1
+	if [ -d /sys/devices/system/cpu/cpu3 ]; then
+		_ifb_q=4
+	elif [ -d /sys/devices/system/cpu/cpu1 ]; then
+		_ifb_q=2
+	fi
+
+	if [ "$_ifb_q" -gt 1 ]; then
+		if [ ! -d "/sys/class/net/$IFB_IF" ] || [ ! -d "/sys/class/net/$IFB_IF/queues/tx-1" ]; then
+			tc filter del dev "$WAN_IF" parent ffff: pref 10 2>/dev/null || true
+			ip link set dev "$IFB_IF" down 2>/dev/null || true
+			ip link del dev "$IFB_IF" 2>/dev/null || true
+			ip link add name "$IFB_IF" numtxqueues "$_ifb_q" numrxqueues "$_ifb_q" type ifb 2>/dev/null || \
+				ip link add name "$IFB_IF" type ifb 2>/dev/null || true
+		fi
+		ip link set dev "$IFB_IF" txqueuelen 1000 2>/dev/null || true
+		if command -v ethtool >/dev/null 2>&1; then
+			ethtool -K "$IFB_IF" rx-gro-list off 2>/dev/null || true
+		fi
+		ip link set dev "$IFB_IF" up 2>/dev/null || true
+	elif [ ! -d "/sys/class/net/$IFB_IF" ]; then
+		ip link add name "$IFB_IF" type ifb 2>/dev/null || true
+		ip link set dev "$IFB_IF" txqueuelen 1000 2>/dev/null || true
+		if command -v ethtool >/dev/null 2>&1; then
+			ethtool -K "$IFB_IF" rx-gro-list off 2>/dev/null || true
+		fi
+		ip link set dev "$IFB_IF" up 2>/dev/null || true
+	fi
+
+	[ -d "/sys/class/net/$IFB_IF" ] || return 0
+
+	if ! tc qdisc show dev "$WAN_IF" 2>/dev/null | grep -q 'qdisc ingress '; then
+		tc qdisc add dev "$WAN_IF" handle ffff: ingress 2>/dev/null || true
+	fi
+	if ! tc filter show dev "$WAN_IF" parent ffff: 2>/dev/null | grep -q "$IFB_IF"; then
+		tc filter add dev "$WAN_IF" parent ffff: protocol all prio 10 u32 \
+			match u32 0 0 flowid 1:1 action mirred egress redirect dev "$IFB_IF" 2>/dev/null || true
+	fi
+
+	if tc qdisc show dev "$IFB_IF" 2>/dev/null | grep -q '^qdisc cake_mq '; then
+		tc qdisc change dev "$IFB_IF" root cake_mq bandwidth "${DL_KBIT}Kbit" \
+			besteffort flows nonat wash ingress no-ack-filter no-split-gso rtt 100ms noatm overhead "$CFG_overhead_bytes" mpu 84 memlimit 26214Kb 2>/dev/null || \
+			tc qdisc replace dev "$IFB_IF" root handle 8031: cake_mq bandwidth "${DL_KBIT}Kbit" \
+			besteffort flows nonat wash ingress no-ack-filter no-split-gso rtt 100ms noatm overhead "$CFG_overhead_bytes" mpu 84 memlimit 26214Kb 2>/dev/null || true
+	else
+		tc qdisc replace dev "$IFB_IF" root handle 8031: cake_mq bandwidth "${DL_KBIT}Kbit" \
+			besteffort flows nonat wash ingress no-ack-filter no-split-gso rtt 100ms noatm overhead "$CFG_overhead_bytes" mpu 84 memlimit 26214Kb 2>/dev/null || \
+			tc qdisc replace dev "$IFB_IF" root handle 8031: cake bandwidth "${DL_KBIT}Kbit" \
+			besteffort flows nonat wash ingress no-ack-filter no-split-gso rtt 100ms noatm overhead "$CFG_overhead_bytes" mpu 84 memlimit 26214Kb 2>/dev/null || true
+	fi
+}
+
+cmd_status() {
+	detect_ifaces
+	load_uci_config
+
+	# Kernel capabilities
+	K_REL="$(uname -r 2>/dev/null || echo unknown)"
+	K_REL="$(printf '%s' "$K_REL" | tr '\r\n\t' '   ' | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	K_TAINTED="$(read_uint_file /proc/sys/kernel/tainted 0)"
+	K_ARK_REV=0
+	K_PPP_MQ="false"
+	K_MTK_DSA="false"
+
+	if [ -r /sys/kernel/ark_caps ]; then
+		while IFS='=' read -r _ck _cv; do
+			case "$_ck" in
+				ark_rev) is_uint "$_cv" && K_ARK_REV="$_cv" ;;
+				pppoe_mq_lockless) [ "$_cv" = "1" ] && K_PPP_MQ="true" ;;
+				mtk_dsa_multigig_guard) [ "$_cv" = "1" ] && K_MTK_DSA="true" ;;
+			esac
+		done < /sys/kernel/ark_caps
+	fi
+	[ -r "$PPP_PARAMS/tx_queues" ] && K_PPP_MQ="true"
+	[ -r "$MTK_ETH_PARAMS/dsa_qtx_margin_pct" ] && K_MTK_DSA="true"
+
+	# Live metrics defaults
+	L_ENGINE="none"
+	L_RATE_MBPS="0"
+	L_DL_MBPS="$(parse_tc_rate_mbps "$IFB_IF" "$CFG_download_mbps")"
+	L_OVERHEAD="$CFG_overhead_bytes"
+	L_TARGET_MS="$CFG_target_ms"
+	L_MAX_MS="$CFG_max_ms"
+	L_GSO_MAX="$(read_iface_gso "$WAN_IF")"
+	L_SPARSE_MAX="$CFG_sparse_max_pkt"
+	L_F_ECN="$(bool_json "$CFG_ecn")"
+	L_F_SPARSE="$(bool_json "$CFG_sparse_boost")"
+	L_F_SWARM="$(bool_json "$CFG_swarm_shield")"
+	L_BACKLOG_MS="0.000"
+	L_AVG_SOJ_MS="0.000"
+	L_MAX_SOJ_MS="0.000"
+	L_PKTS=0
+	L_TX_PKTS=0
+	L_WIRE_BYTES=0
+	L_SPARSE_BOOSTED=0
+	L_SWARM_DEMOTED=0
+	L_ECN_MARKS=0
+	L_AQM_DROPS=0
+	L_HORIZON_DROPS=0
+	L_H_LT1=0
+	L_H_1_5=0
+	L_H_5_15=0
+	L_H_GT15=0
+
+	if [ -d "/sys/class/net/$WAN_IF" ]; then
+		_pdir="/sys/fs/bpf/ark_shaper/$WAN_IF"
+		_sbin="$(resolve_shaper_bin 2>/dev/null || true)"
+		if [ -n "$_sbin" ] && [ -e "$_pdir/cfg" ] && { [ -e "$_pdir/egress_link" ] || [ -e "$_pdir/prog" ]; }; then
+			_sjson="$("$_sbin" status --iface "$WAN_IF" --json 2>/dev/null || true)"
+			if [ -n "$_sjson" ]; then
+				L_ENGINE="ark_shaper"
+				_kv_out="$(printf '%s\n' "$_sjson" | awk '
+					{
+						n = split($0, tok, /[{},]/);
+						for (i = 1; i <= n; i++) {
+							t = tok[i];
+							if (match(t, /"[A-Za-z0-9_]*"[ 	]*:[ 	]*[-0-9.a-z]+$/)) {
+								s = substr(t, RSTART, RLENGTH);
+								sub(/^"/, "", s);
+								sub(/"[ 	]*:[ 	]*/, "=", s);
+								print s;
+							}
+						}
+					}
+				')"
+				while IFS='=' read -r _sk _sv; do
+					case "$_sk" in
+						rate_mbps) L_RATE_MBPS="$_sv" ;;
+						overhead_bytes) L_OVERHEAD="$_sv" ;;
+						target_ms) L_TARGET_MS="$_sv" ;;
+						max_ms) L_MAX_MS="$_sv" ;;
+						sparse_max_pkt) L_SPARSE_MAX="$_sv" ;;
+						gso_max_size) [ "$_sv" != "0" ] && L_GSO_MAX="$_sv" ;;
+						ecn) L_F_ECN="$_sv" ;;
+						sparse_boost) L_F_SPARSE="$_sv" ;;
+						swarm_shield) L_F_SWARM="$_sv" ;;
+						edt_backlog_ms) L_BACKLOG_MS="$_sv" ;;
+						avg_sojourn_ms) L_AVG_SOJ_MS="$_sv" ;;
+						max_sojourn_ms) L_MAX_SOJ_MS="$_sv" ;;
+						pkts) L_PKTS="$_sv" ;;
+						tx_pkts) L_TX_PKTS="$_sv" ;;
+						wire_bytes) L_WIRE_BYTES="$_sv" ;;
+						sparse_boosted) L_SPARSE_BOOSTED="$_sv" ;;
+						swarm_demoted) L_SWARM_DEMOTED="$_sv" ;;
+						ecn_marks) L_ECN_MARKS="$_sv" ;;
+						aqm_drops) L_AQM_DROPS="$_sv" ;;
+						horizon_drops) L_HORIZON_DROPS="$_sv" ;;
+						lt_1ms) L_H_LT1="$_sv" ;;
+						ms_1_5) L_H_1_5="$_sv" ;;
+						ms_5_15) L_H_5_15="$_sv" ;;
+						gt_15ms) L_H_GT15="$_sv" ;;
+					esac
+				done <<EOF
+$_kv_out
+EOF
+			fi
+		fi
+
+		if [ "$L_ENGINE" = "none" ]; then
+			_qshow="$(tc qdisc show dev "$WAN_IF" 2>/dev/null || true)"
+			case "$_qshow" in
+				*"qdisc cake_mq "*|*"qdisc cake "*)
+					L_ENGINE="cake_mq"
+					L_RATE_MBPS="$(parse_tc_rate_mbps "$WAN_IF" "$CFG_upload_mbps")"
+					L_OVERHEAD="$(parse_tc_overhead "$WAN_IF" "$CFG_overhead_bytes")"
+					;;
+			esac
+		fi
+	fi
+
+	L_PPP_TXQ="$(count_txq "$WAN_IF")"
+	L_PPP_FAST=""
+	L_PPP_SLOW=""
+	if [ -d "/sys/class/net/$WAN_IF" ] && command -v ethtool >/dev/null 2>&1; then
+		_eth_ppp="$(ethtool -S "$WAN_IF" 2>/dev/null | awk -F: '
+			/^[ 	]*tx_fast_xmit_packets[ 	]*:/ {
+				v = $2; gsub(/[^0-9]/, "", v); fast = v;
+			}
+			/^[ 	]*tx_slow_xmit_packets[ 	]*:/ {
+				v = $2; gsub(/[^0-9]/, "", v); slow = v;
+			}
+			END {
+				if (fast != "" && slow != "")
+					printf "%s %s\n", fast, slow;
+			}
+		' || true)"
+		if [ -n "$_eth_ppp" ]; then
+			_ef="${_eth_ppp%% *}"
+			_es="${_eth_ppp#* }"
+			if is_uint "$_ef" && is_uint "$_es"; then
+				L_PPP_FAST="$_ef"
+				L_PPP_SLOW="$_es"
+			fi
+		fi
+	fi
+	[ -n "$L_PPP_FAST" ] || L_PPP_FAST="$(read_uint_file "$PPP_PARAMS/fast_xmit_packets" 0)"
+	[ -n "$L_PPP_SLOW" ] || L_PPP_SLOW="$(read_uint_file "$PPP_PARAMS/slow_xmit_packets" 0)"
+
+	L_RX_PAUSE=0
+	L_TX_PAUSE=0
+	if [ -d /sys/class/net/eth0 ] && command -v ethtool >/dev/null 2>&1; then
+		_pauses="$(ethtool -S eth0 2>/dev/null | awk '
+			BEGIN { p6rx = -1; p6tx = -1; grx = 0; gtx = 0; }
+			/p06_RxPause:/ { p6rx = $2 + 0; }
+			/p06_TxPause:/ { p6tx = $2 + 0; }
+			/(^|[ 	])(rx_pause|RxPauseFrames):/ { grx = $2 + 0; }
+			/(^|[ 	])(tx_pause|TxPauseFrames):/ { gtx = $2 + 0; }
+			END {
+				rx = (p6rx >= 0) ? p6rx : grx;
+				tx = (p6tx >= 0) ? p6tx : gtx;
+				printf "%d %d\n", rx, tx;
+			}
+		' || printf '0 0\n')"
+		L_RX_PAUSE="${_pauses%% *}"
+		L_TX_PAUSE="${_pauses#* }"
+		is_uint "$L_RX_PAUSE" || L_RX_PAUSE=0
+		is_uint "$L_TX_PAUSE" || L_TX_PAUSE=0
+	fi
+
+	if [ -r /sys/class/net/eth0/queues/tx-6/byte_queue_limits/limit_max ]; then
+		L_BQL_LIM="$(read_uint_file /sys/class/net/eth0/queues/tx-6/byte_queue_limits/limit_max 0)"
+	elif [ -r /sys/class/net/eth0/queues/tx-3/byte_queue_limits/limit_max ]; then
+		L_BQL_LIM="$(read_uint_file /sys/class/net/eth0/queues/tx-3/byte_queue_limits/limit_max 0)"
+	else
+		L_BQL_LIM=0
+	fi
+
+	if is_autorate_running; then
+		L_AUTORATE="true"
+	else
+		L_AUTORATE="false"
+	fi
+
+	RECONNECT_NEEDED="false"
+	if [ "$L_PPP_TXQ" -gt 0 ] && [ -r "$PPP_PARAMS/tx_queues" ] && is_ppp_iface "$WAN_IF"; then
+		_exp_txq="$CFG_ppp_tx_queues"
+		[ "$_exp_txq" = "0" ] && _exp_txq="$(count_online_cpus)"
+		if [ "$L_PPP_TXQ" -ne "$_exp_txq" ]; then
+			RECONNECT_NEEDED="true"
+		fi
+	fi
+
+	printf '{"ok":true,"wan_iface":"%s","ifb_iface":"%s","reconnect_needed":%s,' \
+		"$WAN_IF" "$IFB_IF" "$RECONNECT_NEEDED"
+	printf '"config":{"enabled":%s,"engine":"%s","preset":"%s","download_mbps":%s,"upload_mbps":%s,"overhead_mode":"%s","overhead_bytes":%s,"detected_wan_proto":"%s","detected_overhead_bytes":%s,"target_ms":%s,"max_ms":%s,"gso_max_bytes":%s,"sparse_boost":%s,"sparse_max_pkt":%s,"swarm_shield":%s,"ecn":%s,"autorate_enabled":%s,"autorate_min_mbps":%s,"autorate_base_mbps":%s,"autorate_max_mbps":%s,"autorate_interval_ms":%s,"autorate_delta_ms":%s,"ppp_tx_queues":%s,"ppp_fast_xmit":%s,"dsa_qtx_margin_pct":%s,"dsa_bql_mode":"%s","dsa_bql_max_bytes":%s,"tx_dim_max_us":%s},' \
+		"$(bool_json "$CFG_enabled")" \
+		"$CFG_engine" \
+		"$CFG_preset" \
+		"$CFG_download_mbps" \
+		"$CFG_upload_mbps" \
+		"$CFG_overhead_mode" \
+		"$CFG_overhead_bytes" \
+		"$DET_PROTO" \
+		"$DET_OVERHEAD" \
+		"$CFG_target_ms" \
+		"$CFG_max_ms" \
+		"$CFG_gso_max_bytes" \
+		"$(bool_json "$CFG_sparse_boost")" \
+		"$CFG_sparse_max_pkt" \
+		"$(bool_json "$CFG_swarm_shield")" \
+		"$(bool_json "$CFG_ecn")" \
+		"$(bool_json "$CFG_autorate_enabled")" \
+		"$CFG_autorate_min_mbps" \
+		"$CFG_autorate_base_mbps" \
+		"$CFG_autorate_max_mbps" \
+		"$CFG_autorate_interval_ms" \
+		"$CFG_autorate_delta_ms" \
+		"$CFG_ppp_tx_queues" \
+		"$(bool_json "$CFG_ppp_fast_xmit")" \
+		"$CFG_dsa_qtx_margin_pct" \
+		"$CFG_dsa_bql_mode" \
+		"$CFG_dsa_bql_max_bytes" \
+		"$CFG_tx_dim_max_us"
+	printf '"live":{"engine_active":"%s","rate_mbps":%s,"dl_rate_mbps":%s,"overhead_bytes":%s,"target_ms":%s,"max_ms":%s,"gso_max_size":%s,"sparse_max_pkt":%s,"flags":{"ecn":%s,"sparse_boost":%s,"swarm_shield":%s},"edt_backlog_ms":%s,"avg_sojourn_ms":%s,"max_sojourn_ms":%s,"pkts":%s,"tx_pkts":%s,"wire_bytes":%s,"sparse_boosted":%s,"swarm_demoted":%s,"ecn_marks":%s,"aqm_drops":%s,"horizon_drops":%s,"histogram":{"lt_1ms":%s,"ms_1_5":%s,"ms_5_15":%s,"gt_15ms":%s},"ppp_active_txq":%s,"ppp_fast_pkts":%s,"ppp_slow_pkts":%s,"switch_rx_pause":%s,"switch_tx_pause":%s,"eth0_tx6_bql_limit":%s,"autorate_running":%s},' \
+		"$L_ENGINE" \
+		"$L_RATE_MBPS" \
+		"$L_DL_MBPS" \
+		"$L_OVERHEAD" \
+		"$L_TARGET_MS" \
+		"$L_MAX_MS" \
+		"$L_GSO_MAX" \
+		"$L_SPARSE_MAX" \
+		"$L_F_ECN" \
+		"$L_F_SPARSE" \
+		"$L_F_SWARM" \
+		"$L_BACKLOG_MS" \
+		"$L_AVG_SOJ_MS" \
+		"$L_MAX_SOJ_MS" \
+		"$L_PKTS" \
+		"$L_TX_PKTS" \
+		"$L_WIRE_BYTES" \
+		"$L_SPARSE_BOOSTED" \
+		"$L_SWARM_DEMOTED" \
+		"$L_ECN_MARKS" \
+		"$L_AQM_DROPS" \
+		"$L_HORIZON_DROPS" \
+		"$L_H_LT1" \
+		"$L_H_1_5" \
+		"$L_H_5_15" \
+		"$L_H_GT15" \
+		"$L_PPP_TXQ" \
+		"$L_PPP_FAST" \
+		"$L_PPP_SLOW" \
+		"$L_RX_PAUSE" \
+		"$L_TX_PAUSE" \
+		"$L_BQL_LIM" \
+		"$L_AUTORATE"
+	_DEPS_MISS="$(missing_shaper_deps)"
+	_DEPS_OK="true"
+	[ -n "$_DEPS_MISS" ] && _DEPS_OK="false"
+	_DEPS_MISS_ESC="$(printf '%s' "$_DEPS_MISS" | tr '\r\n\t' '   ' | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	printf '"kernel":{"release":"%s","tainted":%s,"ark_rev":%s,"pppoe_mq_lockless":%s,"mtk_dsa_multigig_guard":%s,"dependencies_ok":%s,"missing_dependencies":"%s"}}\n' \
+		"$K_REL" \
+		"$K_TAINTED" \
+		"$K_ARK_REV" \
+		"$K_PPP_MQ" \
+		"$K_MTK_DSA" \
+		"$_DEPS_OK" \
+		"$_DEPS_MISS_ESC"
+}
+
+cmd_apply() {
+	acquire_lock
+	detect_ifaces
+	load_uci_config
+
+	ALLOW_RECONNECT="0"
+	FORCE_AP="0"
+	_OV_EXPLICIT_AUTO="0"
+	for _arg in "$@"; do
+		case "$_arg" in
+			overhead_mode=auto) _OV_EXPLICIT_AUTO="1" ;;
+		esac
+	done
+	for _arg in "$@"; do
+		case "$_arg" in
+			*=*)
+				_ak="${_arg%%=*}"
+				_av="${_arg#*=}"
+				;;
+			*)
+				json_err "Formato invalido (esperado chave=valor): $_arg"
+				;;
+		esac
+		if [ "$_ak" = "allow_reconnect" ]; then
+			if _ab="$(norm_bool "$_av")"; then
+				ALLOW_RECONNECT="$_ab"
+			else
+				json_err "Valor invalido para allow_reconnect: $_av"
+			fi
+		elif [ "$_ak" = "force_ap" ]; then
+			if _af="$(norm_bool "$_av")"; then
+				FORCE_AP="$_af"
+			else
+				json_err "Valor invalido para force_ap: $_av"
+			fi
+		else
+			if ! set_cfg_var "$_ak" "$_av"; then
+				json_err "Parametro ou valor invalido: $_ak=$_av"
+			fi
+		fi
+	done
+	_OV_EXPLICIT_AUTO="0"
+	detect_wan_overhead
+	if [ "$CFG_overhead_mode" = "auto" ]; then
+		CFG_overhead_bytes="$DET_OVERHEAD"
+	fi
+
+	if [ "$FORCE_AP" != "1" ] && command -v uci >/dev/null 2>&1; then
+		_sh_m="$(uci -q get equipe_dashboard.main.network_mode 2>/dev/null || true)"
+		_sh_r="$(uci -q get equipe_dashboard.general.role 2>/dev/null || true)"
+		case "$_sh_m:$_sh_r" in
+			ap:*|hub:*|*:secondary|*:hub)
+				cleanup_orphan_shapers "" 2>/dev/null || true
+				cleanup_lock
+				printf '{"ok":true,"dormant_ap_mode":true}\n'
+				return 0
+				;;
+		esac
+	fi
+
+	if ! awk -v t="$CFG_target_ms" -v m="$CFG_max_ms" 'BEGIN { exit !(m + 0 >= t + 0) }'; then
+		json_err "O teto maximo de fila (max_ms) deve ser maior ou igual ao alvo (target_ms)."
+	fi
+
+	if [ "$CFG_autorate_enabled" = "1" ]; then
+		if ! awk -v lo="$CFG_autorate_min_mbps" -v b="$CFG_autorate_base_mbps" -v hi="$CFG_autorate_max_mbps" \
+			'BEGIN { exit !(lo + 0 <= b + 0 && b + 0 <= hi + 0) }'; then
+			json_err "No Autorate, respeite a ordem: piso <= base <= teto."
+		fi
+	fi
+
+	DL_KBIT="$(awk -v m="$CFG_download_mbps" 'BEGIN { printf "%d", int((m + 0) * 1000.0 + 0.5) }')"
+	UL_KBIT="$(awk -v m="$CFG_upload_mbps" 'BEGIN { printf "%d", int((m + 0) * 1000.0 + 0.5) }')"
+
+	if [ "$CFG_enabled" = "1" ]; then
+		if [ "$CFG_engine" = "ark_shaper" ]; then
+			_miss="$(missing_shaper_deps)"
+			if [ -n "$_miss" ]; then
+				json_err "ARK Shaper v2 bloqueado — dependencias ausentes: $_miss"
+			fi
+			if [ "$UL_KBIT" -le 0 ]; then
+				json_err "Defina a velocidade do seu plano (Mbps > 0) antes de ativar o ARK Shaper."
+			fi
+		else
+			_miss="$(missing_cake_deps)"
+			if [ -n "$_miss" ]; then
+				json_err "CAKE SQM bloqueado — dependencias ausentes: $_miss"
+			fi
+			if [ "$DL_KBIT" -le 0 ] && [ "$UL_KBIT" -le 0 ]; then
+				json_err "Defina a velocidade do seu plano (Mbps > 0) antes de ativar o ARK Shaper."
+			fi
+		fi
+	fi
+
+	save_uci_config
+	apply_sysfs_tuning
+
+	_cur_txq="$(count_txq "$WAN_IF")"
+	if [ "$ALLOW_RECONNECT" = "1" ] && [ "$_cur_txq" -gt 0 ] && [ -r "$PPP_PARAMS/tx_queues" ] && is_ppp_iface "$WAN_IF"; then
+		_want_txq="$CFG_ppp_tx_queues"
+		[ "$_want_txq" = "0" ] && _want_txq="$(count_online_cpus)"
+		if [ "$_cur_txq" -ne "$_want_txq" ]; then
+			bounce_wan_if_allowed
+		fi
+	fi
+
+	cleanup_orphan_shapers "$WAN_IF" 0
+
+	if [ -d "$ARK_SYS_NET/$WAN_IF" ]; then
+		if [ "$CFG_enabled" = "0" ]; then
+			stop_autorate
+			detach_shaper_clean "$WAN_IF"
+			_qcur="$(tc qdisc show dev "$WAN_IF" 2>/dev/null || true)"
+			case "$_qcur" in
+				*"qdisc cake_mq "*|*"qdisc cake "*)
+					tc qdisc del dev "$WAN_IF" root 2>/dev/null || true
+					;;
+			esac
+			apply_lan_and_wan_rps
+		else
+			cleanup_orphan_shapers "$WAN_IF" 1
+			apply_dl_ifb_qdisc
+			apply_lan_and_wan_rps
+
+			if [ "$CFG_gso_max_bytes" = "0" ]; then
+				GSO_ARG="auto"
+			else
+				GSO_ARG="$CFG_gso_max_bytes"
+			fi
+
+			if [ "$CFG_engine" = "ark_shaper" ]; then
+				SHAPER_BIN="$(resolve_shaper_bin 2>/dev/null || true)"
+				if [ -z "$SHAPER_BIN" ]; then
+					json_err "Binario ark-shaperd nao encontrado em /usr/sbin/ark-shaperd."
+				fi
+				if ! grep -qw '^sch_fq' /proc/modules 2>/dev/null; then
+					modprobe sch_fq 2>/dev/null || true
+				fi
+
+				_pdir="$ARK_BPF_ROOT/$WAN_IF"
+				_qroot="$(tc qdisc show dev "$WAN_IF" 2>/dev/null | head -n 1)"
+				case "$_qroot" in
+					*"qdisc cake"*) _need_attach=1 ;;
+					*) _need_attach=0 ;;
+				esac
+
+				if [ "$_need_attach" = "0" ] && [ -e "$_pdir/cfg" ] && { [ -e "$_pdir/egress_link" ] || [ -e "$_pdir/prog" ]; }; then
+					if [ ! -f "/tmp/ark-shaper-v221.$WAN_IF" ]; then
+						if "$SHAPER_BIN" reload-prog --iface "$WAN_IF" --json >/dev/null 2>&1; then
+							: > "/tmp/ark-shaper-v221.$WAN_IF"
+						fi
+					fi
+					if ! _err="$("$SHAPER_BIN" set-config \
+						--iface "$WAN_IF" \
+						--rate-mbps "$CFG_upload_mbps" \
+						--overhead "$CFG_overhead_bytes" \
+						--target-ms "$CFG_target_ms" \
+						--max-ms "$CFG_max_ms" \
+						--sparse-max-pkt "$CFG_sparse_max_pkt" \
+						--gso-max "$GSO_ARG" \
+						--ecn "$CFG_ecn" \
+						--sparse-boost "$CFG_sparse_boost" \
+						--swarm-shield "$CFG_swarm_shield" \
+						--json 2>&1 >/dev/null)"; then
+						json_err "Falha ao atualizar ark-shaperd: $_err"
+					fi
+				else
+					if ! _err="$("$SHAPER_BIN" attach \
+						--iface "$WAN_IF" \
+						--rate-mbps "$CFG_upload_mbps" \
+						--overhead "$CFG_overhead_bytes" \
+						--target-ms "$CFG_target_ms" \
+						--max-ms "$CFG_max_ms" \
+						--sparse-max-pkt "$CFG_sparse_max_pkt" \
+						--gso-max "$GSO_ARG" \
+						--ecn "$CFG_ecn" \
+						--sparse-boost "$CFG_sparse_boost" \
+						--swarm-shield "$CFG_swarm_shield" \
+						--json 2>&1 >/dev/null)"; then
+						json_err "Falha ao anexar ark-shaperd: $_err"
+					fi
+					: > "/tmp/ark-shaper-v221.$WAN_IF"
+				fi
+
+				if [ "$CFG_autorate_enabled" = "1" ]; then
+					start_autorate "$SHAPER_BIN"
+				else
+					stop_autorate
+				fi
+			else
+				# cake_mq engine
+				stop_autorate
+				detach_shaper_clean "$WAN_IF"
+
+				if [ "$CFG_gso_max_bytes" -gt 0 ]; then
+					_gso_sz="$CFG_gso_max_bytes"
+				elif [ "$UL_KBIT" -le 1200000 ]; then
+					_gso_sz=16384
+				elif [ "$UL_KBIT" -le 3000000 ]; then
+					_gso_sz=32768
+				else
+					_gso_sz=65536
+				fi
+				ip link set dev "$WAN_IF" gso_max_size "$_gso_sz" gso_ipv4_max_size "$_gso_sz" 2>/dev/null || \
+					ip link set dev "$WAN_IF" gso_max_size "$_gso_sz" 2>/dev/null || true
+
+				if ! tc qdisc replace dev "$WAN_IF" root handle 802f: cake_mq bandwidth "${UL_KBIT}Kbit" \
+					diffserv4 dual-srchost nat wash no-ack-filter no-split-gso rtt 100ms noatm overhead "$CFG_overhead_bytes" mpu 84 memlimit 26214Kb 2>/dev/null; then
+					if ! _err="$(tc qdisc replace dev "$WAN_IF" root handle 802f: cake bandwidth "${UL_KBIT}Kbit" \
+						diffserv4 dual-srchost nat wash no-ack-filter no-split-gso rtt 100ms noatm overhead "$CFG_overhead_bytes" mpu 84 memlimit 26214Kb 2>&1)"; then
+						json_err "Falha ao ativar CAKE no upload: $_err"
+					fi
+				fi
+			fi
+		fi
+	else
+		stop_autorate
+	fi
+
+	cleanup_lock
+	cmd_status
+}
+
+cmd_stop() {
+	acquire_lock
+	detect_ifaces
+	stop_autorate
+	detach_shaper_clean "$WAN_IF"
+	cleanup_lock
+	printf '{"ok":true,"stopped":true}\n'
+}
+
+ACTION="${1:-status}"
+if [ "$#" -gt 0 ]; then
+	shift
+fi
+
+case "$ACTION" in
+	status)
+		cmd_status
+		;;
+	apply)
+		cmd_apply "$@"
+		;;
+	stop)
+		cmd_stop
+		;;
+	*)
+		json_err "Comando desconhecido: $ACTION (use status, apply ou stop)"
+		;;
+esac

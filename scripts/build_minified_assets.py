@@ -161,6 +161,16 @@ def build_minified():
         print(f"[OK] {os.path.basename(src):<22} | Original: {orig_size/1024:>6.1f} KB -> Minificado: {mini_size/1024:>6.1f} KB (-{pct:.1f}%)")
         results[src] = out_path
 
+    split_script = os.path.join(SCRIPT_DIR, "build_split_production.py")
+    if os.path.isfile(split_script):
+        print("-" * 60)
+        print("ARK ROUTER: GERANDO BUNDLE CODE-SPLIT UI v3 + CHUNKS + i18n TREE-SHAKEN")
+        res_split = subprocess.run([sys.executable, split_script], capture_output=True, text=True, errors="replace")
+        if res_split.returncode != 0:
+            print(f"ERRO ao gerar bundle split UI v3:\n{res_split.stderr}\n{res_split.stdout}", file=sys.stderr)
+            sys.exit(res_split.returncode)
+        print(res_split.stdout.strip())
+
     print("=" * 60)
     print(f"Minificação concluída com sucesso em: {BUILD_DIR}")
     print("=" * 60)

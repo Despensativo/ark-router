@@ -5,12 +5,10 @@
 [ -z "${_ARK_COMMON_SH_LOADED:-}" ] || return 0
 _ARK_COMMON_SH_LOADED=1
 
-ARK_ROUTER_VERSION="2.2.48"
+ARK_ROUTER_VERSION="3.0.0"
 ARK_UPDATE_REPO_DEFAULT="Despensativo/ark-router"
 ARK_ROOT="${ARK_ROOT:-}"
 
-# Resolução de caminho de bibliotecas:
-# Permite rodar nativamente em /usr/lib/ark ou em sandboxes/testes locais
 if [ -z "${ARK_LIB_DIR:-}" ]; then
 	if [ -n "$ARK_ROOT" ] && [ -d "${ARK_ROOT}/usr/lib/ark" ]; then ARK_LIB_DIR="${ARK_ROOT}/usr/lib/ark"
 	elif [ -d "/usr/lib/ark" ]; then ARK_LIB_DIR="/usr/lib/ark"
@@ -21,7 +19,6 @@ if [ -z "${ARK_LIB_DIR:-}" ]; then
 	fi
 fi
 
-# Boolean formatting helpers
 bool() { case "${1:-}" in 1|true|yes|on) printf true ;; *) printf false ;; esac; }
 ez_bool() { case "$1" in 1|true|yes|on|enabled) echo 1 ;; *) echo 0 ;; esac; }
 
@@ -45,7 +42,6 @@ json_bool_value() {
 	[ "$1" = 1 ] || [ "$1" = true ] || [ "$1" = yes ] || [ "$1" = on ] && printf true || printf false
 }
 
-# Platform and OS Detection
 ark_has_apk() {
 	command -v apk >/dev/null 2>&1
 }
@@ -123,7 +119,6 @@ ark_is_legacy_owrt() {
 	return 1
 }
 
-# Detecta se o roteador utiliza o driver proprietário Qualcomm QSDK (qcawificfg80211 / qca-hostapd-11be, ex: Acer Predator Connect T7)
 ark_has_qca_wifi() {
 	local root_p="${ARK_ROOT:-}"
 	grep -q "qcawificfg80211" "${root_p}/etc/config/wireless" 2>/dev/null || \
@@ -132,7 +127,6 @@ ark_has_qca_wifi() {
 	{ [ -z "$root_p" ] && command -v cfg80211tool >/dev/null 2>&1; }
 }
 
-# Detecta especificamente o Acer Predator Connect T7 (IPQ5332 + QCN9224, QSDK SPF-12.2)
 ark_is_predator_t7() {
 	local root_p="${ARK_ROOT:-}"
 	if grep -qiE 'predator[- ]connect[- ]t7|predator.*t7' \
@@ -145,8 +139,6 @@ ark_is_predator_t7() {
 	return 1
 }
 
-# Detecta se o driver Qualcomm QCA ainda está na janela crítica de coldboot (insmod wifi_3_0 / probe lock, DNR-03).
-# Evita chamadas iw/iwinfo/cfg80211tool/wifi reload que causam deadlock State D + watchdog reset de 30s no IPQ5332.
 ark_qca_coldboot_busy() {
 	local root_p="${ARK_ROOT:-}" up_sec=""
 	ark_has_qca_wifi || return 1
@@ -171,9 +163,6 @@ ark_qca_coldboot_busy() {
 	return 1
 }
 
-# Detecta se o binário hostapd/wpad em execução suporta 802.11v WNM (bss_transition)
-# No OpenWrt, imagens geradas com wpad-basic / hostapd-basic não compilam CONFIG_WNM e quebram se bss_transition for configurado.
-# No Qualcomm QSDK (qcawificfg80211), o qca-hostapd-11be já vem compilado nativamente com OpenSSL e 802.11k/v/RNR/FILS completos.
 ark_hostapd_has_wnm() {
 	local root_p="${ARK_ROOT:-}"
 	ark_has_qca_wifi && return 0
@@ -194,8 +183,6 @@ ark_hostapd_has_wnm() {
 	return 0
 }
 
-# Detecta se o roteador roda drivers e daemons proprietários Qualcomm QSDK / Wi-Fi SON (qcawificfg80211 / IPQ5332 / Predator T7)
-# Nesses ambientes, o qca-hostapd não expõe objetos no ubus (usa /var/run/hostapd-wifiX + cfg80211tool) e o steering ocorre em silício (RNR Co-located + FILS + 802.11k/v ou hyd/PPE); usteer deve ser estritamente bloqueado
 ark_has_qualcomm_son() {
 	ark_has_qca_wifi || \
 	lsmod 2>/dev/null | grep -qE 'hyfi_bridging|qca_mcs|qca_ssdk' || \
@@ -217,11 +204,7 @@ ark_ensure_working_distfeeds() {
 			esac
 			if [ "$is_qsdk_armv7" = "1" ]; then
 				[ -f "${distfeeds}.orig" ] || cp "$distfeeds" "${distfeeds}.orig" 2>/dev/null || true
-				# Protecao ABI QSDK: mantem openwrt_base (Linux 4.14) desativado para impedir que opkg
-				# sobrescreva bibliotecas/daemons patchados pela Qualcomm (libubox, libuci, wpad, uhttpd, procd).
 				cat << 'EOF' > "$distfeeds"
-# QSDK ABI protection: openwrt_base (19.07.10 / Linux 4.14) disabled to protect vendor core libs/daemons
-# src/gz openwrt_base http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/base
 src/gz openwrt_packages http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/packages
 src/gz openwrt_luci http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/luci
 src/gz openwrt_routing http://archive.openwrt.org/releases/19.07.10/packages/arm_cortex-a7_neon-vfpv4/routing
@@ -229,13 +212,11 @@ src/gz openwrt_telephony http://archive.openwrt.org/releases/19.07.10/packages/a
 EOF
 			fi
 		fi
-		# OpenWrt EOL 19.07.x moved from downloads.openwrt.org (HTTP 503) to archive.openwrt.org (HTTP 200)
 		if grep -q "downloads\.openwrt\.org/releases/19\.07\." "$distfeeds" 2>/dev/null; then
 			[ -f "${distfeeds}.orig" ] || cp "$distfeeds" "${distfeeds}.orig" 2>/dev/null || true
 			sed 's|downloads\.openwrt\.org/releases/19\.07\.|archive.openwrt.org/releases/19.07.|g' "$distfeeds" > "${distfeeds}.tmp" 2>/dev/null && mv -f "${distfeeds}.tmp" "$distfeeds" 2>/dev/null || rm -f "${distfeeds}.tmp" 2>/dev/null || true
 		fi
 	fi
-	# Compatibility stub: when kernel has built-in or pre-installed sch_cake.ko (e.g. Acer T7 with kernel 5.4 on 19.07 base)
 	krel="$(uname -r 2>/dev/null || true)"
 	if [ -n "$krel" ] && [ -f "${root_p}/lib/modules/${krel}/sch_cake.ko" ] && [ -f "$status_file" ]; then
 		if ! grep -q "^Package: kmod-sched-cake$" "$status_file" 2>/dev/null; then
@@ -396,7 +377,6 @@ ark_language() {
 	printf '%s' "${lang:-pt-br}"
 }
 
-# Package and service status queries
 installed() {
 	local _feat_key="" _sp_ext=""
 	case "$1" in
@@ -502,8 +482,6 @@ ark_is_init_enabled() {
 	return 1
 }
 
-# Limpa atomicamente user_disabled/user_removed ANTES de iniciar serviços pelos cards dedicados,
-# impedindo que ark_post_upgrade_hygiene desligue o recurso em CPUs multi-core ou no cron do ark-doctor.
 ark_clear_feature_user_disabled() {
 	local key="$1"
 	[ -n "$key" ] || return 0
@@ -724,7 +702,6 @@ ark_post_upgrade_hygiene() {
 	return 0
 }
 
-# Version and identity helpers
 ark_current_version() {
 	if [ -f "${ARK_ROOT}/usr/share/ark-router/VERSION" ]; then
 		cat "${ARK_ROOT}/usr/share/ark-router/VERSION" 2>/dev/null
@@ -743,7 +720,6 @@ normalize_version() {
 	printf '%s' "$1" | sed 's/^v//; s/[^0-9.].*$//'
 }
 
-# Safe concurrency locking for BusyBox ash
 ark_acquire_lock() {
 	local _lockname="${1:-ark_operation}" _lockbase _lockdir _tries=0
 	case "$_lockname" in
@@ -911,8 +887,6 @@ ark_cake_memlimit() {
 	ark_qos_cake_memlimit
 }
 
-
-# Firewall-aware Addon Reconcilers and Variant Migration (fw4 vs fw3)
 ark_upnp_is_legacy_iptables() {
 	local opkg_info="/usr/lib/opkg/info"
 	local upnp_bin="/usr/sbin/miniupnpd"
@@ -978,7 +952,6 @@ ark_migrate_upnp_variant() {
 	if [ "$target_engine" = "fw4" ]; then
 		ark_upnp_is_legacy_iptables || return 0
 		logger -t ark-reconcile "Detectado miniupnpd legado (iptables) em motor fw4. Migrando para miniupnpd-nftables puro..."
-		# 1. Validar conectividade/feed ANTES de remover o pacote existente
 		if ark_has_apk; then
 			apk update >/dev/null 2>&1 || return 1
 		else
@@ -1078,7 +1051,6 @@ ark_sanitize_upnp_config() {
 	return 0
 }
 
-# Helper interno seguro para chamadas UCI respeitando ARK_ROOT mesmo com espaços no caminho.
 _ark_nat_uci() {
 	if [ -n "${ARK_ROOT:-}" ]; then
 		uci -q -c "${ARK_ROOT}/etc/config" "$@"
@@ -1087,7 +1059,6 @@ _ark_nat_uci() {
 	fi
 }
 
-# Obtém o IPv4 atual da WAN primária (ubus wan -> wan1 -> uci fallback).
 ark_wan_ipv4_get() {
 	local ip=""
 	if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
@@ -1099,7 +1070,6 @@ ark_wan_ipv4_get() {
 	printf '%s' "$ip"
 }
 
-# Classifica o escopo de um endereço IPv4 WAN em: public | cgnat | private | none.
 ark_classify_ipv4_scope() {
 	local ip="${1:-}"
 	local old_ifs o1 o2 o3 o4 _oct
@@ -1134,6 +1104,46 @@ ark_classify_ipv4_scope() {
 ark_has_kernel_btf() {
 	local rp="${ARK_ROOT:-}"
 	[ -r "${rp}/sys/kernel/btf/vmlinux" ] || { [ -r "${rp}/sys/kernel/ark_caps" ] && grep -qx 'btf=1' "${rp}/sys/kernel/ark_caps" 2>/dev/null; }
+}
+
+ark_cone_missing_deps() {
+	local rp="${ARK_ROOT:-}" miss="" krel="" kmaj=0 kmin=0
+	if [ ! -x "${rp}/usr/sbin/ark-coned" ]; then
+		miss="${miss:+$miss, }ark-coned"
+	fi
+	if [ -n "$rp" ]; then
+		printf '%s' "$miss"
+		return 0
+	fi
+	if [ ! -f /usr/lib/ark/ark-cone.sh ] || [ ! -x /etc/init.d/ark-cone ]; then
+		miss="${miss:+$miss, }ark-cone-init"
+	fi
+	if ! command -v fw4 >/dev/null 2>&1 || ! command -v nft >/dev/null 2>&1; then
+		miss="${miss:+$miss, }firewall4/nftables"
+	fi
+	[ -d /sys/fs/bpf ] || miss="${miss:+$miss, }kernel-ebpf"
+	krel="$(uname -r 2>/dev/null || echo 0.0)"
+	kmaj="$(printf '%s' "$krel" | awk -F'[.-]' '{print $1+0}')"
+	kmin="$(printf '%s' "$krel" | awk -F'[.-]' '{print $2+0}')"
+	if [ "$kmaj" -lt 6 ] || { [ "$kmaj" -eq 6 ] && [ "$kmin" -lt 6 ]; }; then
+		miss="${miss:+$miss, }kernel>=6.6-tcx"
+	fi
+	printf '%s' "$miss"
+}
+
+ark_has_ark_cone() {
+	[ -z "$(ark_cone_missing_deps)" ]
+}
+
+ark_ark_cone_configured() {
+	[ "$(_ark_nat_uci get ark_cone.main.enabled 2>/dev/null || echo 0)" = "1" ]
+}
+
+ark_ark_cone_running() {
+	local rp="${ARK_ROOT:-}"
+	[ -z "$rp" ] && { pidof ark-coned >/dev/null 2>&1 && [ -e /sys/fs/bpf/ark_cone ]; return $?; }
+	[ -f "${rp}/tmp/ark-cone.pid" ] && return 0
+	return 1
 }
 
 ark_has_einat_ebpf() {
@@ -1215,7 +1225,6 @@ ark_has_fw3_fullcone_support() {
 	return 1
 }
 
-# Coleta capacidades e topologia reais de NAT (read-only) em formato KEY=VALUE.
 ark_nat_detect_capabilities() {
 	local root_prefix="${ARK_ROOT:-}"
 	local fw_eng kernel_fc_engine kernel_fc_supported kernel_fc_active fw4_fc_mode
@@ -1238,7 +1247,20 @@ ark_nat_detect_capabilities() {
 	if [ "$fw_eng" = "fw4" ]; then
 		fw4_fc_mode="$(_ark_nat_uci get firewall.@defaults[0].fullcone 2>/dev/null || echo 0)"
 		case "$fw4_fc_mode" in 1|2) ;; *) fw4_fc_mode=0 ;; esac
-		if ark_has_einat_ebpf && ark_einat_active; then
+		if ark_has_ark_cone; then
+			kernel_fc_engine="ark_cone_ebpf"
+			kernel_fc_supported=1
+			if ark_ark_cone_running; then
+				kernel_fc_active=1
+				fw4_fc_mode=1
+				einat_mode="ark_cone"
+				einat_sfo_coexist=1
+			else
+				kernel_fc_active=0
+				fw4_fc_mode=0
+				einat_mode="off"
+			fi
+		elif ark_has_einat_ebpf && ark_einat_active; then
 			kernel_fc_engine="einat_ebpf"
 			kernel_fc_supported=1
 			kernel_fc_active=1
@@ -1360,9 +1382,9 @@ ark_nat_detect_capabilities() {
 	printf 'KERNEL_BTF=%s\n' "$kernel_btf"
 	printf 'EINAT_BIN=%s\n' "$einat_bin"
 	printf 'EINAT_SFO_COEXIST=%s\n' "$einat_sfo_coexist"
+	printf 'ARK_CONE_MISSING=%s\n' "$(ark_cone_missing_deps)"
 }
 
-# Recarrega fw4 preservando mapeamentos dinâmicos do miniupnpd (fw4 reload zera upnp_prerouting/upnp_forward).
 ark_fw4_reload_preserving_upnp() {
 	local root_prefix="${ARK_ROOT:-}"
 	if [ -x "${root_prefix}/sbin/fw4" ]; then
@@ -1380,10 +1402,6 @@ ark_fw4_reload_preserving_upnp() {
 	fi
 }
 
-# Reconciliação segura de NAT Endpoint-Independent / Full-Cone:
-# - fw4: EIM declarativo via /etc/nftables.d/15-ark-dscp-priority.nft (restaura zone-masq.uc de /rom caso haja drift legado);
-#   aplica firewall.@defaults[0].fullcone somente quando configurado e kmod-nft-fullcone estiver disponível.
-# - fw3: aplica option fullcone 1 na zona WAN somente se xt_FULLCONENAT estiver disponível.
 ark_optimize_nat_endpoint_independent() {
 	local root_prefix="${ARK_ROOT:-}"
 	local pref_mode=""
@@ -1424,9 +1442,6 @@ ark_optimize_nat_endpoint_independent() {
 	return 0
 }
 
-# Smart Split-CLAT: Sincroniza a tabela de roteamento 5200 (fwmark 0x4000/0x4000)
-# para que pacotes UDP de STUN/WebRTC/Jogos e sondagens locais saiam pela WAN nativa
-# (Cone NAT / IP fixo) enquanto TCP e QUIC 443 permanecem no Cloudflare Anycast (ark_clat6).
 ark_sync_clat_p2p_routes() {
 	local root_prefix="${ARK_ROOT:-}"
 	[ -z "$root_prefix" ] || return 0
@@ -1470,8 +1485,6 @@ ark_sync_clat_p2p_routes() {
 	return 0
 }
 
-
-# Encerramento gracioso de sessoes PPPoE antes de reboot/shutdown para garantir envio de PADT ao BRAS
 ark_graceful_pppoe_teardown() {
 	local root_prefix="${ARK_ROOT:-}"
 	[ -z "$root_prefix" ] || return 0
@@ -1500,16 +1513,11 @@ ark_graceful_pppoe_teardown() {
 	return 0
 }
 
-# Safe Storage & Service Shutdown before Reboot
-# Interrompe graciosamente servicos que gravam em midias externas (servidores web,
-# bancos de dados, downloads, compartilhamentos de arquivos e midia),
-# e descarrega todos os buffers de RAM do kernel de forma segura antes do reinicio.
 ark_safe_storage_reboot() {
 	local srv
 	local root_prefix="${ARK_ROOT:-}"
 	logger -t ark-safe-storage "Iniciando sequencia de encerramento seguro e protecao de armazenamento..."
 	[ -z "$root_prefix" ] && ark_graceful_pppoe_teardown
-	# 1. Pausa graciosa e encerramento de downloads (Transmission, Aria2)
 	if pidof transmission-daemon >/dev/null 2>&1; then
 		logger -t ark-safe-storage "Transmission ativo: pausando downloads e salvando metadados..."
 		if command -v transmission-remote >/dev/null 2>&1; then
@@ -1562,13 +1570,11 @@ ark_safe_storage_reboot() {
 			killall -9 aria2c 2>/dev/null || true
 		fi
 	fi
-	# 2. Interromper daemons de servidores web e bancos de dados (fechar conexoes e locks)
 	for srv in nginx lighttpd apache2 mysqld mariadb uwsgi php-fpm; do
 		if [ -x "${root_prefix}/etc/init.d/$srv" ]; then
 			"${root_prefix}/etc/init.d/$srv" stop >/dev/null 2>&1 || true
 		fi
 	done
-	# 3. Flush de telemetria Starlink, NetWatch e parada de daemons de rede com escrita em disco (ksmbd, Samba, FTP, DLNA)
 	if [ -z "$root_prefix" ] && [ -x /usr/sbin/starlink-telemetry-daemon ]; then
 		/usr/sbin/starlink-telemetry-daemon flush >/dev/null 2>&1 || true
 	fi
@@ -1580,15 +1586,12 @@ ark_safe_storage_reboot() {
 			"${root_prefix}/etc/init.d/$srv" stop >/dev/null 2>&1 || true
 		fi
 	done
-	# 4. Forcar nlbwmon a gravar estatisticas de trafego acumuladas
 	if pidof nlbwmon >/dev/null 2>&1; then
 		killall -USR1 nlbwmon 2>/dev/null || true
 	fi
-	# 5. Sincronizacao de memoria RAM para os discos fisicos (sync multiplo)
 	sync
 	sync
 	sync
-	# 6. Remonta unidades USB/armazenamento como somente-leitura (ro), suportando espacos e caminhos fora de /mnt
 	if [ -z "$root_prefix" ] && [ -r /proc/mounts ]; then
 		local _mdev _mp _mfs _mopts _rest _dec_mp
 		while IFS=' ' read -r _mdev _mp _mfs _mopts _rest; do
@@ -1602,29 +1605,24 @@ ark_safe_storage_reboot() {
 	return 0
 }
 
-# Auditoria e endurecimento do Transmission contra vazamentos de protocolo
 ark_harden_transmission_config() {
 	local root_prefix="${ARK_ROOT:-}"
 	local cfg="${root_prefix}/etc/config/transmission"
 	[ -f "$cfg" ] || return 0
 	local changed=0
-	# 1. UPnP: desativar para evitar chamadas de miniupnpd/iptables no fw4
 	if [ "$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].port_forwarding_enabled)" != "0" ]; then
 		uci -q ${root_prefix:+-c "$root_prefix/etc/config"} set transmission.@transmission[0].port_forwarding_enabled='0'
 		changed=1
 	fi
-	# 2. Criptografia: forcar criptografia (1=prefer, 2=require) para eliminar vazamento em texto claro
 	local enc="$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].encryption)"
 	if [ "$enc" = "0" ] || [ -z "$enc" ]; then
 		uci -q ${root_prefix:+-c "$root_prefix/etc/config"} set transmission.@transmission[0].encryption='1'
 		changed=1
 	fi
-	# 3. LPD: desativar multicast local na LAN para evitar vazamento de hashes e acordar Wi-Fi
 	if [ "$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].lpd_enabled)" != "0" ]; then
 		uci -q ${root_prefix:+-c "$root_prefix/etc/config"} set transmission.@transmission[0].lpd_enabled='0'
 		changed=1
 	fi
-	# 4. Desativar uTP (LEDBAT) para evitar estrangulamento de banda e tempestade UDP em userspace
 	if [ "$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get transmission.@transmission[0].utp_enabled)" != "false" ]; then
 		uci -q ${root_prefix:+-c "$root_prefix/etc/config"} set transmission.@transmission[0].utp_enabled='false'
 		changed=1
@@ -1650,7 +1648,6 @@ ark_harden_transmission_config() {
 	return 0
 }
 
-# Limpeza de processos odhcp6c órfãos (PPID 1) para prevenir avalanches de recargas no netifd
 ark_cleanup_dhcpv6_orphans() {
 	[ -z "${ARK_ROOT:-}" ] || return 0
 	local pid ppid="" cleaned=0
@@ -1670,7 +1667,6 @@ ark_cleanup_dhcpv6_orphans() {
 	return 0
 }
 
-# Sanitizacao Canonica de Interfaces WAN6: so reescreve '@<parent>' quando pai e PPPoE e sem tunlink de tunel L3
 ark_sanitize_wan6_config() {
 	local sec="" claimed_parents="" proto parent_wan parent_proto z canonical_dev cur_dev cur_ifname reqaddr reqpfx norelease
 	local root_prefix="${ARK_ROOT:-}" changed=0 fw_changed=0 is_leg=0 has_tunlink=0 tsec tproto parent_phys=""
@@ -1767,7 +1763,6 @@ ark_sync_rfc9096_odhcpd() {
 	return 0
 }
 
-# Sanitizacao Canonica de IPv6 da LAN (compatibilidade Apple SLAAC e blindagem anti-colisao WAN)
 ark_sanitize_lan_ipv6() {
 	local flag pfx
 	local root_prefix="${ARK_ROOT:-}"
@@ -1778,7 +1773,6 @@ ark_sanitize_lan_ipv6() {
 	local uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
 	local changed_dhcp=0
 	local changed_net=0
-	# 1. Blindagem Apple iOS / SLAAC: apenas atua se o modo IPv6 estiver ativo como servidor de RA
 	local cur_ra="$($uci_cmd get dhcp.lan.ra || echo 'disabled')"
 	local ipv6_mode="$($uci_cmd get equipe_dashboard.ipv6.mode || echo '')"
 	if [ "$cur_ra" = "server" ] && [ "$ipv6_mode" != "ipv4_only" ]; then
@@ -1810,7 +1804,6 @@ ark_sanitize_lan_ipv6() {
 			changed_dhcp=1
 		fi
 	fi
-	# 2. Expurga prefixos estaticos de WAN PPPoE indevidamente atribuidos a bridge LAN
 	if [ -f "$net_cfg" ]; then
 		local lan_ip6_entries="$($uci_cmd get network.lan.ip6addr || true)"
 		for pfx in $lan_ip6_entries; do
@@ -1837,7 +1830,6 @@ ark_sanitize_lan_ipv6() {
 	return 0
 }
 
-# Normaliza enderecos/prefixos IPv6 GUA (inclusive comprimidos com '::', ex: 2001:db8::1) para os 4 primeiros hextetos canonicos (xxxx:xxxx:xxxx:xxxx)
 ark_ipv6_expand_prefix64() {
 	awk '
 	{
@@ -1886,7 +1878,6 @@ ark_has_active_device_limits() {
 	return 1
 }
 
-# Autolimpeza inteligente e blindagem contra prefixos IPv6 antigos presos na br-lan a cada rediscagem PPPoE
 ark_ipv6_prefix_hygiene() {
 	local root_prefix="${ARK_ROOT:-}"
 	[ -z "$root_prefix" ] || [ "${ARK_IPV6_HYGIENE_TEST:-0}" = "1" ] || return 0
@@ -1905,13 +1896,11 @@ ark_ipv6_prefix_hygiene() {
 	printf '%s\n' "$now_s" > "$ts_file" 2>/dev/null || true
 	local purged=0
 	local b_dev ppp_path ppp_dev gw StaticHasRoutes
-	# 1. Blinda bridges LAN/Guest contra Router Advertisements externos (ex: Smart TV / Thread Border Router)
 	for b_dev in br-lan br-guest; do
 		if [ -f "${root_prefix}/proc/sys/net/ipv6/conf/$b_dev/accept_ra" ]; then
 			echo 0 > "${root_prefix}/proc/sys/net/ipv6/conf/$b_dev/accept_ra" 2>/dev/null || true
 		fi
 	done
-	# 2. Blinda interfaces PPPoE contra rota default 'proto ra' sem filtro de origem na tabela main
 	for ppp_path in "${root_prefix}/sys/class/net"/pppoe-*; do
 		[ -e "$ppp_path" ] || continue
 		ppp_dev="${ppp_path##*/}"
@@ -1934,21 +1923,18 @@ ark_ipv6_prefix_hygiene() {
 			fi
 		fi
 	done
-	# 3. Coleta os prefixos GUA /64 legitimamente ativos na interface lan (via netifd ubus)
 	local active_gua_pfxs=""
 	if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
 		active_gua_pfxs="$(ubus call network.interface.lan status 2>/dev/null \
 			| jsonfilter -e '@["ipv6-prefix-assignment"][*].address' -e '@["ipv6-address"][*].address' 2>/dev/null \
 			| ark_ipv6_expand_prefix64 | sort -u | tr '\n' ' ' | sed 's/ $//')"
 	fi
-	# 4. Remove imediatamente qualquer endereco IPv6 GUA 'deprecated' na br-lan
 	local dep_ip
 	for dep_ip in $(ip -6 -o addr show dev br-lan scope global deprecated 2>/dev/null | awk '{print $4}'); do
 		[ -n "$dep_ip" ] || continue
 		ip -6 addr del "$dep_ip" dev br-lan 2>/dev/null || true
 		purged=1
 	done
-	# 5. Se ha prefixo GUA ativo na LAN, expurga enderecos, rotas e vizinhos (neigh) de sessoes PPPoE antigas
 	if [ -n "$active_gua_pfxs" ]; then
 		local addr_cidr addr_p4 pfx_ok a_p4 rt_pfx n_ip
 		for addr_cidr in $(ip -6 -o addr show dev br-lan scope global 2>/dev/null | awk '{print $4}' | grep -iE '^[23][0-9a-f]*:'); do
@@ -1987,8 +1973,6 @@ ark_ipv6_prefix_hygiene() {
 				purged=1
 			fi
 		done
-		# 5b. RFC 9096 §3.5: NUNCA apagar /tmp/odhcpd-piodir/*; ignorar PIOs expirados (time <= now)
-		# e deduplicar recargas pela assinatura deterministica de PIOs obsoletos ativos.
 		local pio_dir="${root_prefix}/tmp/odhcpd-piodir"
 		local stale_sig_file="${root_prefix}/tmp/ark-ipv6-stale-pios.sig"
 		if [ -d "$pio_dir" ]; then
@@ -2042,8 +2026,6 @@ ark_ipv6_prefix_hygiene() {
 	return 0
 }
 
-
-# Auto-ativacao inteligente de radios Wi-Fi de fabrica com preservacao estrita de escolha do usuario
 ark_auto_enable_factory_wifi() {
 	local r
 	local root_prefix="${ARK_ROOT:-}"
@@ -2075,7 +2057,6 @@ ark_auto_enable_factory_wifi() {
 	return 1
 }
 
-# Verifica se o driver Ethernet do kernel suporta o MTU solicitado (ex: Baby Jumbo 1508 vs ag71xx hw max 1500)
 ark_dev_supports_mtu() {
 	local dev_name="$1"
 	local req_mtu="${2:-1508}"
@@ -2109,8 +2090,6 @@ ark_dev_supports_mtu() {
 	return 1
 }
 
-# Consolidacao e Blindagem de MTU em secoes config device (Baby Jumbo 1508 / Padrao 1500)
-# Elimina secoes duplicadas para a mesma porta fisica (e sub-interface VLAN 802.1Q se houver) e garante aplicacao no kernel e UCI.
 _ark_set_single_device_mtu() {
 	local s
 	local dev_name="$1"
@@ -2128,8 +2107,6 @@ _ark_set_single_device_mtu() {
 			[ -n "$m" ] && [ -z "$mac_to_keep" ] && mac_to_keep="$m"
 		fi
 	done
-	# Em OpenWrt legado swconfig (ex: 19.07 ag71xx), secoes config device com type=8021q para eth0/eth0.X
-	# conflitam com a VLAN implicita do switch0 no netifd e impedem o pppd de subir.
 	if [ -z "$root_prefix" ] && is_swconfig; then
 		case "$dev_name" in
 			eth0|eth0.*)
@@ -2191,7 +2168,6 @@ ark_ensure_phys_device_mtu() {
 	[ -n "$phys_dev" ] || return 1
 	local root_prefix="${ARK_ROOT:-}"
 	local uci_cmd="uci -q ${root_prefix:+-c "$root_prefix/etc/config"}"
-	# Se phys_dev for uma VLAN 802.1Q (ex: eth1.10 ou device com option ifname), aplica na porta fisica pai primeiro e depois na VLAN (manual netifd OpenWrt)
 	local parent_dev=""
 	case "$phys_dev" in
 		*.*) parent_dev="${phys_dev%%.*}" ;;
@@ -2215,7 +2191,6 @@ ark_ensure_phys_device_mtu() {
 	_ark_set_single_device_mtu "$phys_dev" "$target_mtu"
 }
 
-# Garante TCP MSS Clamping dinamico por rota (mtu_fix=1) nas zonas WAN e VPN (wireguard, zerotier, tailscale)
 ark_ensure_wan_mtu_fix() {
 	local z z_name
 	local root_prefix="${ARK_ROOT:-}"
@@ -2238,8 +2213,6 @@ ark_ensure_wan_mtu_fix() {
 	fi
 }
 
-# Sondagem ativa de Path MTU (PMTUD) com pacote Don't Fragment (DF) em IPv4 e IPv6
-# Descobre o teto exato da conexao (1500, 1492, 1480, 1460, 1428, 1420, 1380, 1280 ou ate 2000)
 ark_probe_path_mtu() {
 	local iface="${1:-wan}" custom_target="${2:-}" root_prefix="${ARK_ROOT:-}"
 	local dev="" proto if_mtu target h has_ping_df=0 has_tr=0 cand out extracted best_mtu="" test_candidates cache_f
@@ -2247,7 +2220,7 @@ ark_probe_path_mtu() {
 	proto="$(_ark_nat_uci get "network.$iface.proto" 2>/dev/null || true)"
 	local def_mtu=1500
 	case "$proto" in pppoe|pppoa) def_mtu=1492 ;; dslite|map) def_mtu=1460 ;; 464xlat|6rd|6in4) def_mtu=1480 ;; esac
-	if [ -n "$root_prefix" ] && [ "${ARK_MTU_PROBE_TEST:-0}" != "1" ] && [ ! -d "/sys/class/net" ]; then
+	if [ -n "$root_prefix" ] && [ "${ARK_MTU_PROBE_TEST:-0}" != "1" ] && { [ -s "${root_prefix}/tmp/ark-mtu-probed-$iface" ] || [ ! -d "/sys/class/net" ]; }; then
 		local cached_mtu
 		cached_mtu="$(cat "${root_prefix}/tmp/ark-mtu-probed-$iface" 2>/dev/null || echo '')"
 		[ -n "$cached_mtu" ] && { printf '%s' "$cached_mtu"; return 0; }
@@ -2264,7 +2237,11 @@ ark_probe_path_mtu() {
 		*) dev="$(_ark_nat_uci get "network.$iface.device" 2>/dev/null || _ark_nat_uci get "network.$iface.ifname" 2>/dev/null || true)" ;;
 	esac
 	[ -n "$dev" ] || dev="$iface"
-	if_mtu="$(cat "${root_prefix}/sys/class/net/$dev/mtu" 2>/dev/null || cat "/sys/class/net/$dev/mtu" 2>/dev/null || echo "$def_mtu")"
+	if [ -n "$root_prefix" ]; then
+		if_mtu="$(cat "${root_prefix}/sys/class/net/$dev/mtu" 2>/dev/null || echo "$def_mtu")"
+	else
+		if_mtu="$(cat "/sys/class/net/$dev/mtu" 2>/dev/null || echo "$def_mtu")"
+	fi
 	case "$if_mtu" in ''|*[!0-9]*) if_mtu="$def_mtu" ;; esac
 	if command -v ping >/dev/null 2>&1 && ping -4 -M do -c 1 -W 1 127.0.0.1 >/dev/null 2>&1; then has_ping_df=1; fi
 	command -v traceroute >/dev/null 2>&1 && has_tr=1
@@ -2281,11 +2258,12 @@ ark_probe_path_mtu() {
 	fi
 	cache_f="${root_prefix}/tmp/ark-mtu-probed-$iface"
 	mkdir -p "${root_prefix}/tmp" 2>/dev/null || true
+	if [ "$has_ping_df" = "0" ] && [ "$has_tr" = "1" ] && [ -n "$target" ] && { [ -z "$root_prefix" ] || [ "${ARK_MTU_TR_SELFTEST:-0}" = "1" ]; }; then
+		out="$(traceroute -4 -i "$dev" -F -n -q 1 -w 1 -m 1 "$target" "$((if_mtu + 100))" 2>&1)"; printf '%s\n' "$out" | grep -Eq '![FHNSAC]|frag needed|message too long' || { printf '%s\n' "$out" | grep -Eq '[0-9]+(\.[0-9]+)?[[:space:]]*ms' && has_tr=0; }
+	fi
 	if [ -z "$target" ] || { [ "$has_ping_df" = "0" ] && [ "$has_tr" = "0" ]; }; then
-		best_mtu="$def_mtu"
-		printf '%s\n' "$best_mtu" > "${cache_f}.$$.tmp" 2>/dev/null && mv -f "${cache_f}.$$.tmp" "$cache_f" 2>/dev/null || true
-		printf '%s' "$best_mtu"
-		return 0
+		best_mtu="$def_mtu"; [ "$if_mtu" -lt "$best_mtu" ] 2>/dev/null && best_mtu="$if_mtu"
+		printf '%s\n' "$best_mtu" > "${cache_f}.$$.tmp" 2>/dev/null && mv -f "${cache_f}.$$.tmp" "$cache_f" 2>/dev/null || true; printf '%s' "$best_mtu"; return 0
 	fi
 	test_candidates="1500 1492 1480 1460 1428 1420 1380 1280"
 	[ "$if_mtu" -ge 2000 ] 2>/dev/null && test_candidates="2000 $test_candidates"
@@ -2415,9 +2393,6 @@ ark_sync_lan_ipv6_ra_mtu() {
 	fi
 }
 
-# Consolidacao e Blindagem de MAC Clonado em secoes config device e porta fisica
-# Garante aplicacao 100% confiavel em PPPoE, DHCP, DSA switch e camada 2.
-# Quando target_mac estiver vazio, remove clonagem e restaura MAC nativo de fabrica.
 ark_ensure_phys_device_mac() {
 	local s
 	local phys_dev="$1"
@@ -2432,8 +2407,6 @@ ark_ensure_phys_device_mac() {
 			matched_sections="$matched_sections $s"
 		fi
 	done
-	# Em OpenWrt legado swconfig (ex: 19.07), network.<wan>.macaddr ja aplica o MAC na VLAN eth0.X nativamente;
-	# criar config device para eth0.X conflita com a VLAN implicita do switch0 no netifd.
 	if [ -z "$root_prefix" ] && is_swconfig; then
 		case "$phys_dev" in
 			eth0|eth0.*)
@@ -2461,7 +2434,6 @@ ark_ensure_phys_device_mac() {
 		done
 	fi
 	if [ -n "$target_mac" ]; then
-		# Normaliza para letras maiusculas
 		target_mac="$(printf '%s' "$target_mac" | tr 'a-f' 'A-F')"
 		if [ -z "$primary_sec" ]; then
 			$uci_cmd add network device >/dev/null 2>&1
@@ -2474,10 +2446,8 @@ ark_ensure_phys_device_mac() {
 			ip link set dev "$phys_dev" address "$target_mac" 2>/dev/null || true
 		fi
 	else
-		# Clonagem DESATIVADA / VAZIA: restaura MAC nativo de fabrica
 		if [ -n "$primary_sec" ]; then
 			$uci_cmd delete "network.$primary_sec.macaddr"
-			# Se a secao device nao tiver outras configuracoes alem de name, limpa secao orfa
 			local dev_mtu="$($uci_cmd get "network.$primary_sec.mtu")"
 			local dev_ports="$($uci_cmd get "network.$primary_sec.ports")"
 			local dev_type="$($uci_cmd get "network.$primary_sec.type")"
@@ -2517,9 +2487,6 @@ ark_ensure_phys_device_mac() {
 	fi
 }
 
-# ============================================================================
-# PRIMITIVAS COMPARTILHADAS ENTRE MODULOS (ISOLAMENTO DE ESCOPO 'local')
-# Centralizadas em common.sh para evitar cross-sourcing circular de modulos
 # inteiros e falhas de 'command not found' entre dominios.
 # ============================================================================
 

@@ -62,6 +62,19 @@ can_run_aarch64() {
 	esac
 }
 
+kernel_ge_6_6() {
+	_krel="$(uname -r 2>/dev/null || true)"
+	[ -n "$_krel" ] || return 1
+	printf '%s\n' "$_krel" | awk -F'[.-]' '
+		{
+			maj = $1 + 0
+			min = $2 + 0
+			if (maj > 6 || (maj == 6 && min >= 6)) exit 0
+			exit 1
+		}
+	'
+}
+
 mem_total_kb() {
 	v="$(awk '/^MemTotal:/ {print $2; exit}' "$ARK_ROOT/proc/meminfo" 2>/dev/null || true)"
 	[ -n "$v" ] && echo "$v" || echo 0
@@ -319,7 +332,7 @@ ensure_ark_exec_perms() {
 		"$ARK_ROOT/etc/hotplug.d/iface/"* \
 		"$ARK_ROOT/etc/hotplug.d/net/"* \
 		"$ARK_ROOT/etc/hotplug.d/firewall/"* \
-		"$ARK_ROOT/etc/uci-defaults/99-ark-router-"* \
+		"$ARK_ROOT/etc/uci-defaults/99-ark-"* \
 		"$ARK_ROOT/lib/netifd/proto/"*.sh; do
 		[ -f "$p" ] && chmod 0755 "$p" 2>/dev/null || true
 	done
@@ -346,9 +359,14 @@ apply_ark_postinstall_setup() {
 		[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" start >/dev/null 2>&1 || true
 	done
 	[ -x /etc/init.d/ark-port-ledd ] && /etc/init.d/ark-port-ledd restart >/dev/null 2>&1 || true
-	for uci_def in 99-ark-router-theme 99-ark-router-upnp 99-ark-router-leds 99-ark-router-uhttpd 99-ark-router-dhcp-sanitize; do
+	for uci_def in 99-ark-router-theme 99-ark-router-upnp 99-ark-router-leds 99-ark-router-uhttpd 99-ark-router-dhcp-sanitize 99-ark-uhttpd-turbo; do
 		[ -f "/etc/uci-defaults/$uci_def" ] && /bin/sh "/etc/uci-defaults/$uci_def" >/dev/null 2>&1 || true
 	done
+	if [ "$PROFILE" != "ap" ]; then
+		for uci_def in 99-ark-shaper-rom 99-ark-cone-rom; do
+			[ -f "/etc/uci-defaults/$uci_def" ] && /bin/sh "/etc/uci-defaults/$uci_def" >/dev/null 2>&1 || true
+		done
+	fi
 }
 
 extract_and_install_package() {
@@ -623,6 +641,17 @@ preflight_check_and_fix() {
 	fi
 }
 
+is_local_test_mirror_url() {
+	case "${ARK_ROUTER_BASE_URL:-}" in
+		http://127.0.0.1:*|http://10.0.2.2:*) ;;
+		*) return 1 ;;
+	esac
+	case "$1" in
+		http://127.0.0.1:*|http://10.0.2.2:*) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
 _strict_dl_attempt() {
 	url="$1"
 	dest="$2"
@@ -631,16 +660,32 @@ _strict_dl_attempt() {
 	visible="${5:-0}"
 	rm -f "$dest"
 
-	if [ -z "$ARK_ROOT" ] || [ "${ARK_TLS_STRICT:-0}" = "1" ]; then
-		if ! has_ca_bundle; then
-			echo "Error: TLS CA bundle missing (/etc/ssl/certs/ca-certificates.crt). Install ca-bundle and verify system clock." >&2
-			return 1
+	local_mirror=0
+	if is_local_test_mirror_url "$url"; then
+		local_mirror=1
+	else
+		case "$url" in
+			https://*) ;;
+			*)
+				echo "Error: Refusing non-HTTPS download URL ($url)." >&2
+				return 1
+				;;
+		esac
+		if [ -z "$ARK_ROOT" ] || [ "${ARK_TLS_STRICT:-0}" = "1" ]; then
+			if ! has_ca_bundle; then
+				echo "Error: TLS CA bundle missing (/etc/ssl/certs/ca-certificates.crt). Install ca-bundle and verify system clock." >&2
+				return 1
+			fi
 		fi
 	fi
 
 	# 1. Prefer curl when available (handles >4KB GitHub CSP headers cleanly)
 	if command -v curl >/dev/null 2>&1; then
-		set -- -fsSL --proto =https --proto-redir =https -m 35
+		if [ "$local_mirror" -eq 1 ]; then
+			set -- -fsSL -m 35
+		else
+			set -- -fsSL --proto =https --proto-redir =https -m 35
+		fi
 		[ -n "$ua_hdr" ] && set -- "$@" -H "$ua_hdr"
 		[ -n "$extra_header" ] && set -- "$@" -H "$extra_header"
 		if [ "$visible" = "1" ]; then
@@ -699,13 +744,17 @@ download_file() {
 	fi
 
 	# If strict TLS prerequisites were missing, try auto-healing them before visible retry
-	if ! can_download_https; then
+	if ! is_local_test_mirror_url "$url" && ! can_download_https; then
 		echo "[Download] Strict HTTPS prerequisites missing. Attempting to install TLS prerequisites..." >&2
 		ensure_https_prerequisites
 	fi
 
 	# Retry with visible output for full debugging
-	echo "Retrying download with strict TLS and visible output..." >&2
+	if is_local_test_mirror_url "$url"; then
+		echo "Retrying local test mirror download with visible output..." >&2
+	else
+		echo "Retrying download with strict TLS and visible output..." >&2
+	fi
 	if _strict_dl_attempt "$url" "$dest" "$ua_hdr" "$extra_header" 1; then
 		return 0
 	fi
@@ -774,18 +823,84 @@ remove_opposite_profile() {
 		backup_dir="$TMP_DIR/ark-router-profile-switch-backup"
 		rm -rf "$backup_dir"
 		mkdir -p "$backup_dir/etc/config"
-		for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+		for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry ark_shaper ark_cone; do
 			[ -f "$ARK_ROOT/etc/config/$cfg" ] && cp "$ARK_ROOT/etc/config/$cfg" "$backup_dir/etc/config/$cfg" || true
 		done
 		case "$pm" in
 			apk) apk del "$old_pkg" || return 1 ;;
 			opkg) opkg remove "$old_pkg" || return 1 ;;
 		esac
-		for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+		for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry ark_shaper ark_cone; do
 			[ -f "$backup_dir/etc/config/$cfg" ] && cp "$backup_dir/etc/config/$cfg" "$ARK_ROOT/etc/config/$cfg" || true
 		done
 		rm -rf "$backup_dir"
 	done
+}
+
+download_release_asset() {
+	_asset_name="$1"
+	_asset_dest="$2"
+	_asset_url="$BASE_URL/$_asset_name"
+	_dl_ok=0
+	if [ "$DRY_RUN" != 1 ] && [ -z "${ARK_ROUTER_BASE_URL:-}" ] && ! command -v curl >/dev/null 2>&1; then
+		_api_asset_url="$(resolve_github_release_asset_api_url "$_asset_name" 2>/dev/null || true)"
+		if [ -n "$_api_asset_url" ]; then
+			echo "Using GitHub Release Asset API (uclient-fetch safe): $_api_asset_url"
+			download_file "$_api_asset_url" "$_asset_dest" "Accept: application/octet-stream" && _dl_ok=1 || _dl_ok=0
+		fi
+	fi
+	if [ "$_dl_ok" -ne 1 ]; then
+		if download_file "$_asset_url" "$_asset_dest"; then
+			_dl_ok=1
+		elif [ "$DRY_RUN" != 1 ] && [ -z "${ARK_ROUTER_BASE_URL:-}" ]; then
+			_api_asset_url="$(resolve_github_release_asset_api_url "$_asset_name" 2>/dev/null || true)"
+			if [ -n "$_api_asset_url" ]; then
+				echo "Retrying via GitHub Release Asset API: $_api_asset_url"
+				download_file "$_api_asset_url" "$_asset_dest" "Accept: application/octet-stream" && _dl_ok=1 || _dl_ok=0
+			fi
+		fi
+	fi
+	[ "$_dl_ok" -eq 1 ]
+}
+
+install_ebpf_engines_companion() {
+	_pm="$1"
+	_inst_cmd="$2"
+	[ "$DRY_RUN" != 1 ] || return 0
+	[ "$PROFILE" != "ap" ] || return 0
+	[ "$_pm" = "apk" ] || return 0
+	[ "${ARK_SKIP_EBPF_ENGINES:-0}" != "1" ] || return 0
+	case "$pkg_base" in
+		luci-app-ark-router|luci-app-ark-router-full) ;;
+		*) return 0 ;;
+	esac
+	can_run_aarch64 || return 0
+	kernel_ge_6_6 || return 0
+	if [ -x "$ARK_ROOT/usr/sbin/ark-shaperd" ] && [ -x "$ARK_ROOT/usr/sbin/ark-coned" ]; then
+		return 0
+	fi
+
+	_ebpf_asset="ark-ebpf-engines-aarch64.apk"
+	_ebpf_file="$TMP_DIR/$_ebpf_asset"
+	echo "Downloading ARK eBPF engines companion package from $BASE_URL/$_ebpf_asset"
+	if download_release_asset "$_ebpf_asset" "$_ebpf_file"; then
+		# shellcheck disable=SC2086
+		if $_inst_cmd "$_ebpf_file" && [ -x "$ARK_ROOT/usr/sbin/ark-shaperd" ] && [ -x "$ARK_ROOT/usr/sbin/ark-coned" ]; then
+			if [ -z "$ARK_ROOT" ]; then
+				for _ud in /etc/uci-defaults/99-ark-shaper-rom /etc/uci-defaults/99-ark-cone-rom; do
+					[ -x "$_ud" ] && sh "$_ud" >/dev/null 2>&1 || true
+				done
+			fi
+			echo "[OK] ARK eBPF engines (ARK Shaper v2 + ARK Cone v1.0) installed."
+			rm -f "$_ebpf_file" 2>/dev/null || true
+			return 0
+		fi
+		echo "Warning: Failed to install $_ebpf_asset via apk. ARK Router remains functional using CAKE / HFSC SQM." >&2
+		rm -f "$_ebpf_file" 2>/dev/null || true
+	else
+		echo "Warning: $_ebpf_asset unavailable from $BASE_URL. Skipping optional eBPF engines (CAKE / HFSC SQM remain active)." >&2
+	fi
+	return 0
 }
 
 install_release() {
@@ -818,7 +933,7 @@ install_release() {
 			pkg_asset="$pkg_base.apk"
 			pkg_url="$BASE_URL/$pkg_asset"
 			pkg_file="$TMP_DIR/$pkg_asset"
-			install_cmd="apk add --allow-untrusted --force-overwrite"
+			install_cmd="apk add --allow-untrusted --force-non-repository --force-overwrite"
 			;;
 		opkg)
 			pkg_asset="$pkg_base.ipk"
@@ -833,26 +948,7 @@ install_release() {
 	esac
 
 	echo "Downloading ARK Router $PROFILE package from $pkg_url"
-	dl_ok=0
-	if [ "$DRY_RUN" != 1 ] && [ -z "${ARK_ROUTER_BASE_URL:-}" ] && ! command -v curl >/dev/null 2>&1; then
-		api_asset_url="$(resolve_github_release_asset_api_url "$pkg_asset" 2>/dev/null || true)"
-		if [ -n "$api_asset_url" ]; then
-			echo "Using GitHub Release Asset API (uclient-fetch safe): $api_asset_url"
-			download_file "$api_asset_url" "$pkg_file" "Accept: application/octet-stream" && dl_ok=1 || dl_ok=0
-		fi
-	fi
-	if [ "$dl_ok" -ne 1 ]; then
-		if download_file "$pkg_url" "$pkg_file"; then
-			dl_ok=1
-		elif [ "$DRY_RUN" != 1 ] && [ -z "${ARK_ROUTER_BASE_URL:-}" ]; then
-			api_asset_url="$(resolve_github_release_asset_api_url "$pkg_asset" 2>/dev/null || true)"
-			if [ -n "$api_asset_url" ]; then
-				echo "Retrying via GitHub Release Asset API: $api_asset_url"
-				download_file "$api_asset_url" "$pkg_file" "Accept: application/octet-stream" && dl_ok=1 || dl_ok=0
-			fi
-		fi
-	fi
-	[ "$dl_ok" -eq 1 ] || return 1
+	download_release_asset "$pkg_asset" "$pkg_file" || return 1
 
 	backup_ark_configs
 
@@ -890,6 +986,18 @@ install_release() {
 				fi
 				;;
 			apk)
+				# Refresh RAM apk indexes up front on fresh OpenWrt 25.12.7 boots
+				apk update >/dev/null 2>&1 || true
+				# Pre-install and stop/disable mwan3 before luci-app-ark-router-full so
+				# apk 3.0.5 mid-transaction mwan3.post-install never hijacks routing on non-wan uplinks
+				if [ "$pkg_base" = "luci-app-ark-router-full" ] && ! apk info -e mwan3 >/dev/null 2>&1; then
+					if apk add mwan3 >/dev/null 2>&1; then
+						if [ -x /etc/init.d/mwan3 ]; then
+							/etc/init.d/mwan3 stop >/dev/null 2>&1 || true
+							/etc/init.d/mwan3 disable >/dev/null 2>&1 || true
+						fi
+					fi
+				fi
 				# shellcheck disable=SC2086
 				if $install_cmd "$pkg_file" && verify_ark_installed; then
 					install_ok=1
@@ -908,6 +1016,7 @@ install_release() {
 			extract_and_install_package "$pkg_file" || return 1
 			echo "[OK] ARK Router payload extracted and verified."
 		fi
+		install_ebpf_engines_companion "$pm" "$install_cmd"
 	fi
 	restart_luci
 }
@@ -922,7 +1031,7 @@ backup_ark_configs() {
 	fi
 	mkdir -p "$work/etc/config"
 	copied=0
-	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry ark_shaper ark_cone; do
 		if [ -f "$ARK_ROOT/etc/config/$cfg" ]; then
 			cp "$ARK_ROOT/etc/config/$cfg" "$work/etc/config/$cfg"
 			copied=1
@@ -937,7 +1046,7 @@ backup_ark_configs() {
 preserve_existing_configs() {
 	source_root="$1"
 	[ -d "$source_root/etc/config" ] || return 0
-	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry ark_shaper ark_cone; do
 		if [ -f "$ARK_ROOT/etc/config/$cfg" ] && [ -f "$source_root/etc/config/$cfg" ]; then
 			echo "Preserving existing /etc/config/$cfg"
 			rm -f "$source_root/etc/config/$cfg"

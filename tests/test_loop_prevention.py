@@ -32,6 +32,14 @@ class TestLoopPreventionGuardrails(unittest.TestCase):
         # Preference 10 (mirred) protected: loop de limpeza apenas de 1 a 9
         self.assertIn("for pref in 1 2 3 4 5 6 7 8 9; do", content, "Filtro de Ingress deve limpar apenas prefs 1..9, preservando pref 10 mirred")
 
+        # Fallback tc egress wash em hw-tune.sh deve usar retain 0xfc (zera DSCP, preserva ECN), nunca retain 0x3
+        hw_tune_sh = os.path.join(REPO_DIR, "root", "usr", "lib", "ark", "hw-tune.sh")
+        with open(hw_tune_sh, "r", encoding="utf-8") as f:
+            hw_content = f.read()
+        self.assertNotIn("retain 0x3", hw_content, "hw-tune.sh nunca deve usar retain 0x3 (apagaria ECN e manteria DSCP)")
+        self.assertIn("ip dsfield set 0x0 retain 0xfc", hw_content, "hw-tune.sh IPv4 egress wash deve usar retain 0xfc")
+        self.assertIn("ip6 traffic_class set 0x0 retain 0xfc", hw_content, "hw-tune.sh IPv6 egress wash deve usar retain 0xfc")
+
     def test_02_browser_cache_and_version_synchronization(self):
         """Loop 2: Garante que ark_rev é calculado por mtime e que fallbacks de versão estão sincronizados."""
         ver_file = os.path.join(REPO_DIR, "VERSION")

@@ -522,7 +522,8 @@ EOF
 
 ark_einat_clean_fw4_dropins() {
 	local root_prefix="${ARK_ROOT:-}" f
-	for f in "${root_prefix}/usr/share/nftables.d/chain-pre"/*/"${ARK_EINAT_DROPIN_NAME}"; do
+	for f in "${root_prefix}/usr/share/nftables.d/chain-pre"/*/"${ARK_EINAT_DROPIN_NAME}" \
+	         "${root_prefix}/usr/share/nftables.d/chain-pre"/*/10-ark-cone.nft; do
 		[ -f "$f" ] && rm -f "$f" 2>/dev/null || true
 	done
 }
@@ -614,6 +615,12 @@ ark_einat_sync_fw4_dropins_checked() {
 
 ark_einat_apply() {
 	local mode="${1:-0}"
+	if [ -x "${ARK_ROOT:-}/usr/sbin/ark-coned" ] && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/ark-cone.sh" ]; then
+		. "${ARK_LIB_DIR:-/usr/lib/ark}/ark-cone.sh"
+		[ "$mode" = "2" ] && mode="1"
+		ark_cone_apply "$mode"
+		return $?
+	fi
 	local root_prefix="${ARK_ROOT:-}"
 	local init_ark="${root_prefix}/etc/init.d/ark-einat"
 	local mode_name="off"

@@ -11,12 +11,12 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
 VERSION_FILE = os.path.join(REPO_DIR, "VERSION")
 
-LITE_DEPENDS = "attendedsysupgrade-common ca-bundle curl irqbalance iwinfo kmod-ifb kmod-sched-act-police kmod-sched-cake kmod-tun luci-app-attendedsysupgrade luci-app-mwan3 luci-app-nlbwmon luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base miniupnpd-nftables nlbwmon owut rpcd tc-full"
-FULL_DEPENDS = "attendedsysupgrade-common ca-bundle curl irqbalance iwinfo jool-tools-netfilter kmod-ifb kmod-jool-netfilter kmod-sched-act-police kmod-sched-cake kmod-tun luci-app-attendedsysupgrade luci-app-mwan3 luci-app-nlbwmon luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base miniupnpd-nftables nlbwmon owut rpcd tc-full zerotier"
-AP_DEPENDS = "attendedsysupgrade-common iwinfo luci-app-attendedsysupgrade luci-app-package-manager luci-app-uhttpd luci-base luci-i18n-uhttpd-pt-br owut rpcd"
+LITE_DEPENDS = "ca-bundle curl iwinfo kmod-ifb kmod-sched kmod-sched-act-police kmod-sched-bpf kmod-sched-cake kmod-tun luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base miniupnpd-nftables rpcd tc-full"
+FULL_DEPENDS = "ca-bundle curl irqbalance iwinfo jool-tools-netfilter kmod-ifb kmod-jool-netfilter kmod-sched-act-police kmod-sched-bpf kmod-sched-cake kmod-tun luci-app-mwan3 luci-app-nlbwmon luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base miniupnpd-nftables nlbwmon rpcd tc-full zerotier"
+AP_DEPENDS = "iwinfo luci-app-package-manager luci-app-uhttpd luci-base luci-i18n-uhttpd-pt-br rpcd"
 ALL_VARIANTS = ("luci-app-ark-router", "luci-app-ark-router-full", "luci-app-ark-router-ap")
 
-AP_SKIP_INIT_SERVICES = ("ark-zerotier-ram", "ark-firewall-guard", "ark-pppoe-early")
+AP_SKIP_INIT_SERVICES = ("ark-zerotier-ram", "ark-firewall-guard", "ark-pppoe-early", "ark-cone", "ark-shaper")
 
 
 def _filter_ap_postinst(script_text):
@@ -76,7 +76,7 @@ def build_apk_variant(pkg_name, pkg_version, depends, description, is_full=False
             import subprocess as _sp
             _sp.run(["xattr", "-cr", payload_dir], check=False, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
 
-        apk_bin = shutil.which("apk") or "/Users/user/.antigravity-tools-env/bin/apk"
+        apk_bin = shutil.which("apk") or "/Users/user/.antigravity-tools-env/bin/apk" if os.path.isfile("/Users/user/.antigravity-tools-env/bin/apk") else (shutil.which("apk") or "/home/user/.local/bin/apk")
         if not os.path.isfile(apk_bin):
             print(f"ERRO: Binário apk não encontrado em {apk_bin}", file=sys.stderr)
             sys.exit(2)
@@ -101,10 +101,10 @@ if [ -n "$avail" ] && [ "$avail" -gt 0 ]; then
 	fi
 fi
 mkdir -p /tmp/ark-cfg-preserve 2>/dev/null || true
-for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry ark_shaper ark_cone; do
 	[ -f "/etc/config/$cfg" ] && cp -af "/etc/config/$cfg" "/tmp/ark-cfg-preserve/$cfg" 2>/dev/null || true
 done
-rm -f /etc/init.d/ark-*.apk-new /etc/init.d/equipe-*.apk-new /etc/init.d/starlink-*.apk-new /etc/hotplug.d/iface/*ark*.apk-new /etc/hotplug.d/iface/30-wireguard-wan.apk-new /etc/hotplug.d/net/*ark*.apk-new /etc/hotplug.d/firewall/*ark*.apk-new /etc/nftables.d/*ark*.apk-new /etc/uci-defaults/*ark*.apk-new /etc/ppp/ip-up.d/*ark*.apk-new /etc/odhcp6c.user.d/*ark*.apk-new /etc/sysctl.d/*ark*.apk-new /etc/nginx/conf.d/*ark*.apk-new /etc/config/equipe_*.apk-new /etc/config/qos_equipe.apk-new /etc/config/starlink_telemetry.apk-new 2>/dev/null || true
+rm -f /etc/init.d/ark-*.apk-new /etc/init.d/equipe-*.apk-new /etc/init.d/starlink-*.apk-new /etc/hotplug.d/iface/*ark*.apk-new /etc/hotplug.d/iface/30-wireguard-wan.apk-new /etc/hotplug.d/net/*ark*.apk-new /etc/hotplug.d/firewall/*ark*.apk-new /etc/nftables.d/*ark*.apk-new /etc/uci-defaults/*ark*.apk-new /etc/ppp/ip-up.d/*ark*.apk-new /etc/odhcp6c.user.d/*ark*.apk-new /etc/sysctl.d/*ark*.apk-new /etc/nginx/conf.d/*ark*.apk-new /etc/config/equipe_*.apk-new /etc/config/qos_equipe.apk-new /etc/config/starlink_telemetry.apk-new /etc/config/ark_shaper.apk-new /etc/config/ark_cone.apk-new 2>/dev/null || true
 exit 0
 """)
         os.chmod(pre_install, 0o755)
@@ -113,7 +113,7 @@ exit 0
         post_install_body = """#!/bin/sh
 [ -n "${IPKG_INSTROOT:-}" ] || [ "${IPKG_NO_SCRIPT:-0}" = "1" ] && exit 0
 _ark_pi_rp="${ARK_ROOT:-}"
-for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry ark_shaper ark_cone; do
 	[ -f "${_ark_pi_rp}/tmp/ark-cfg-preserve/$cfg" ] && cp -af "${_ark_pi_rp}/tmp/ark-cfg-preserve/$cfg" "${_ark_pi_rp}/etc/config/$cfg" 2>/dev/null || true
 	rm -f "${_ark_pi_rp}/etc/config/$cfg.apk-new" "${_ark_pi_rp}/etc/config/$cfg-opkg" 2>/dev/null || true
 done
@@ -134,7 +134,7 @@ chmod +x /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* 2
 chown -R root:root /www/luci-static/ark /www/luci-static/resources/view/equipe-dashboard /usr/lib/ark /usr/sbin/equipe-dashboard-control 2>/dev/null || true
 chmod -R a+rX /www/luci-static/ark /www/luci-static/resources/view/equipe-dashboard /usr/share/luci/menu.d /usr/share/rpcd/acl.d 2>/dev/null || true
 rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
-for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
+for _ucid in 99-ark-cone-rom 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi 99-ark-shaper-rom 99-ark-uhttpd-turbo; do
 	[ -f "/etc/uci-defaults/$_ucid" ] && /bin/sh "/etc/uci-defaults/$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$_ucid" 2>/dev/null || true
 done
 [ -x /etc/init.d/ark-clock-preserver ] && /etc/init.d/ark-clock-preserver enable >/dev/null 2>&1 || true
@@ -269,7 +269,7 @@ exit 0
         with open(pre_deinstall, "w", encoding="utf-8") as f:
             f.write("""#!/bin/sh
 [ -n "${IPKG_INSTROOT:-}" ] || [ "${IPKG_NO_SCRIPT:-0}" = "1" ] && exit 0
-for svc in ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch ark-roam-rebind ark-rrmd ark-einat; do
+for svc in ark-cone ark-shaper ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch ark-roam-rebind ark-rrmd ark-einat; do
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" stop >/dev/null 2>&1 || true
 	[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable >/dev/null 2>&1 || true
 done
@@ -356,6 +356,8 @@ exit 0
                 "/etc/config/qos_equipe\n"
                 "/etc/config/equipe_perf\n"
                 "/etc/config/starlink_telemetry\n"
+                "/etc/config/ark_shaper\n"
+                "/etc/config/ark_cone\n"
             )
         os.chmod(conffiles_path, 0o644)
         list_path = os.path.join(apk_pkg_meta_dir, f"{pkg_name}.list")
@@ -377,7 +379,11 @@ exit 0
         neg_deps = " ".join(f"!{p}" for p in conflict_pkgs)
         replaces_val = " ".join(conflict_pkgs)
         apk_depends = f"{depends} {neg_deps}".strip()
-        cmd = [
+        mkpkg_prefix = []
+        if sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() != 0 and shutil.which("unshare"):
+            if subprocess.run(["unshare", "-r", "true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+                mkpkg_prefix = ["unshare", "-r"]
+        cmd = mkpkg_prefix + [
             apk_bin, "mkpkg", "--xattrs=no",
             "-I", f"name:{pkg_name}",
             "-I", f"version:{pkg_version}",
@@ -431,6 +437,69 @@ exit 0
             subprocess.run([apk_bin, "verify", "--allow-untrusted", out_file], check=True, capture_output=True, env=env)
 
     print(f"  [OK] Criado pacote oficial nativo (ADB): {out_file}")
+    return out_file
+
+
+def build_ebpf_engines_apk(pkg_version, out_dir):
+    import subprocess
+    bin_dir_env = os.environ.get("ARK_EBPF_BIN_DIR", "")
+    shaper_candidates = [
+        os.path.join(bin_dir_env, "ark-shaperd") if bin_dir_env else "",
+        os.path.join(REPO_DIR, "..", "..", "ARK-Lab", "02-ark-shaper-ebpf-rust", "build", "ark-shaperd"),
+    ]
+    cone_candidates = [
+        os.path.join(bin_dir_env, "ark-coned") if bin_dir_env else "",
+        os.path.join(REPO_DIR, "..", "..", "ARK-Lab", "07-ark-cone-ebpf-rust", "build", "ark-coned"),
+    ]
+    shaper_bin = next((p for p in shaper_candidates if p and os.path.isfile(p)), "")
+    cone_bin = next((p for p in cone_candidates if p and os.path.isfile(p)), "")
+    if not shaper_bin or not cone_bin:
+        print("  [SKIP] ark-ebpf-engines-aarch64: prebuilt binaries not found (set ARK_EBPF_BIN_DIR to include).")
+        return None
+
+    apk_bin = shutil.which("apk") or "/Users/user/.antigravity-tools-env/bin/apk" if os.path.isfile("/Users/user/.antigravity-tools-env/bin/apk") else (shutil.which("apk") or "/home/user/.local/bin/apk")
+    out_file = os.path.join(out_dir, f"ark-ebpf-engines-aarch64-{pkg_version}.apk")
+    with tempfile.TemporaryDirectory() as temp_dir:
+        payload_dir = os.path.join(temp_dir, "payload")
+        sbin_dir = os.path.join(payload_dir, "usr", "sbin")
+        os.makedirs(sbin_dir, exist_ok=True)
+        shutil.copy2(shaper_bin, os.path.join(sbin_dir, "ark-shaperd"))
+        shutil.copy2(cone_bin, os.path.join(sbin_dir, "ark-coned"))
+        os.chmod(payload_dir, 0o755)
+        os.chmod(os.path.join(payload_dir, "usr"), 0o755)
+        os.chmod(sbin_dir, 0o755)
+        os.chmod(os.path.join(sbin_dir, "ark-shaperd"), 0o755)
+        os.chmod(os.path.join(sbin_dir, "ark-coned"), 0o755)
+        pre_install = os.path.join(temp_dir, "pre-install")
+        with open(pre_install, "w", encoding="utf-8") as f:
+            f.write("""#!/bin/sh
+[ -n "${IPKG_INSTROOT:-}" ] || [ "${IPKG_NO_SCRIPT:-0}" = "1" ] && exit 0
+case "$(uname -m 2>/dev/null || true)" in
+    aarch64*|arm64*) exit 0 ;;
+    *) echo "ERROR: ark-ebpf-engines-aarch64 requires 64-bit ARM (aarch64)." >&2; exit 1 ;;
+esac
+""")
+        os.chmod(pre_install, 0o755)
+        mkpkg_prefix = []
+        if sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() != 0 and shutil.which("unshare"):
+            if subprocess.run(["unshare", "-r", "true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+                mkpkg_prefix = ["unshare", "-r"]
+        cmd = mkpkg_prefix + [
+            apk_bin, "mkpkg", "--xattrs=no",
+            "-I", "name:ark-ebpf-engines-aarch64",
+            "-I", f"version:{pkg_version}",
+            "-I", "arch:noarch",
+            "-I", "description:ARK Router eBPF Engines (ARK Shaper v2 + ARK Cone v1.0, aarch64 static)",
+            "-I", "url:https://github.com/Despensativo/ark-router",
+            "-I", "license:GPL-2.0-only",
+            "-I", "depends:kmod-sched kmod-sched-bpf tc-full",
+            "-s", f"pre-install:{pre_install}",
+            "-F", payload_dir,
+            "-o", out_file,
+        ]
+        subprocess.run(cmd, check=True)
+        shutil.copyfile(out_file, os.path.join(out_dir, "ark-ebpf-engines-aarch64.apk"))
+        print(f"  [OK] Criado pacote complementar eBPF: {out_file}")
     return out_file
 
 def main():
@@ -498,6 +567,9 @@ def main():
     # Create AP aliases
     _safe_copy(ap_file, os.path.join(out_dir, f"luci-app-ark-router-ap-{version}-r1.apk"))
     _safe_copy(ap_file, os.path.join(out_dir, "luci-app-ark-router-ap.apk"))
+
+    # 4. Build companion eBPF engines APK (aarch64 static ark-shaperd + ark-coned)
+    build_ebpf_engines_apk(pkg_version, out_dir)
 
     print("=" * 60)
     print("Todos os pacotes APK foram construídos com sucesso:")

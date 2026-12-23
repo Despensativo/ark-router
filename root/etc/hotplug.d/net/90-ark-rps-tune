@@ -122,7 +122,12 @@ if [ -z "$root_prefix" ] || [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
 				fi
 			fi
 			;;
-		pppoe*|ifb*|lan*|wan*|eth*|en*|igb*|igc*|ixgbe*|sfp*)
+		ifb*)
+			# Evita tempestade de reload completo + pre-caching (35s) toda vez que o SQM recria ifb4*:
+			# RPS/XPS/rxhash ja foram sincronizados acima; re-sincroniza apenas a topologia RPS leve.
+			command -v ark_hw_apply_rps_all >/dev/null 2>&1 && ark_hw_apply_rps_all >/dev/null 2>&1 || true
+			;;
+		pppoe*|lan*|wan*|eth*|en*|igb*|igc*|ixgbe*|sfp*)
 			if [ -x "${root_prefix}/etc/init.d/ark-hardware-tune" ]; then
 				if [ "${ARK_HOTPLUG_SYNC:-0}" = "1" ]; then
 					"${root_prefix}/etc/init.d/ark-hardware-tune" reload >/dev/null 2>&1 || true

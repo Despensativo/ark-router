@@ -351,5 +351,77 @@ class TestLedHal(unittest.TestCase):
             # Último passo da tabela é ff000d -> R=255 G=0 B=13
             self.assertEqual(mi, "255 0 13", f"Rainbow no nó rgb:status não escreveu espectro: {mi}")
 
+    def test_11_ws2812b_rainbow_safety_guard(self):
+        """P0 spi1 guard: bloqueia rainbow em leds_ws2812b sem spi_mt65xx_fix=1 e libera com fix ou allow_unsafe_ws2812b=1."""
+        node_name = "rgb_status" if os.name == "nt" else "rgb:status"
+        rgb_dir = os.path.join(self.led_sys, node_name)
+        os.makedirs(rgb_dir, exist_ok=True)
+        mi_path = os.path.join(rgb_dir, "multi_intensity")
+        with open(os.path.join(rgb_dir, "multi_index"), "w") as f:
+            f.write("red green blue\n")
+        with open(mi_path, "w") as f:
+            f.write("1 2 3\n")
+        with open(os.path.join(rgb_dir, "trigger"), "w") as f:
+            f.write("none\n")
+        with open(os.path.join(rgb_dir, "brightness"), "w") as f:
+            f.write("0\n")
+
+        mod_dir = os.path.join(self.sb.temp_dir, "sys", "module", "leds_ws2812b")
+        caps_path = os.path.join(self.sb.temp_dir, "sys", "kernel", "ark_caps")
+        os.makedirs(mod_dir, exist_ok=True)
+        os.makedirs(os.path.dirname(caps_path), exist_ok=True)
+        with open(caps_path, "w") as f:
+            f.write("ark_rev=4\ncake_mq_701_03=1\n")
+
+        self.sb.uci_set("system.led_status=led")
+        self.sb.uci_set("system.led_status.enabled=1")
+        self.sb.uci_set("system.led_status.effect=rainbow")
+
+        env = os.environ.copy()
+        env["ARK_ROOT"] = self.sb.temp_dir
+        env["ARK_TEST_SINGLE_PASS"] = "1"
+        env["ARK_TEST_WS2812B_GUARD"] = "1"
+        env["UCI_CONFIG_DIR"] = self.sb.etc_config
+        env["PATH"] = f"{self.sb.bin_dir}{os.pathsep}{env.get('PATH', '')}"
+        daemon_bin = os.path.join(REPO_DIR, "root", "usr", "sbin", "ark-rainbowd").replace("\\", "/")
+        sh_bin = self._get_sh_bin()
+
+        # 1. Sem spi_mt65xx_fix=1 -> bloqueado sem alterar multi_intensity nem UCI
+        p_blk = subprocess.run([sh_bin, daemon_bin], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.assertEqual(p_blk.returncode, 0, p_blk.stderr)
+        self.assertEqual(open(mi_path).read().strip(), "1 2 3")
+        self.assertEqual(self.sb.uci_get("system.led_status.effect"), "rainbow")
+
+        # 1b. ark_led_ws2812b_rainbow_blocked helper (led.sh) tambem bloqueia
+        r_led = self.sb.run_sh('ARK_TEST_WS2812B_GUARD=1; export ARK_TEST_WS2812B_GUARD; . "$ARK_LIB_DIR/led.sh"; ark_led_ws2812b_rainbow_blocked && echo BLOCKED || echo ALLOWED')
+        self.assertEqual(r_led.stdout.strip(), "BLOCKED")
+
+        # 1c. init.d/ark-rainbowd start_service tambem nao abre instancia procd
+        r_init = self.sb.run_sh(
+            'ARK_TEST_WS2812B_GUARD=1; export ARK_TEST_WS2812B_GUARD; '
+            'procd_open_instance() { echo OPENED; }; procd_set_param() { :; }; procd_close_instance() { :; }; '
+            'uci() { if [ "$1" = "-q" ]; then shift; fi; command uci -q -c "$ARK_ROOT/etc/config" "$@"; }; '
+            '. "$ARK_ROOT/etc/init.d/ark-rainbowd" >/dev/null 2>&1 || true; '
+            'start_service'
+        )
+        self.assertNotIn("OPENED", r_init.stdout)
+
+        # 2. Com spi_mt65xx_fix=1 em ark_caps -> liberado
+        with open(caps_path, "w") as f:
+            f.write("ark_rev=5\nspi_mt65xx_fix=1\n")
+        p_fix = subprocess.run([sh_bin, daemon_bin], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.assertEqual(p_fix.returncode, 0, p_fix.stderr)
+        self.assertEqual(open(mi_path).read().strip(), "255 0 13")
+
+        # 3. Sem spi_mt65xx_fix=1 mas com allow_unsafe_ws2812b=1 -> liberado
+        with open(caps_path, "w") as f:
+            f.write("ark_rev=4\n")
+        with open(mi_path, "w") as f:
+            f.write("4 5 6\n")
+        self.sb.uci_set("system.led_status.allow_unsafe_ws2812b=1")
+        p_ov = subprocess.run([sh_bin, daemon_bin], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.assertEqual(p_ov.returncode, 0, p_ov.stderr)
+        self.assertEqual(open(mi_path).read().strip(), "255 0 13")
+
 if __name__ == "__main__":
     unittest.main()

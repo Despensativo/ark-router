@@ -1,6 +1,6 @@
 # ARK Router — Mapa Mestre de Documentação Técnica e Navegação (`.md`)
 
-> **Versão Homologada**: [`2.2.48`](../VERSION) | **Status**: Ativo & Validado  
+> **Versão Homologada**: [`3.0.0`](../VERSION) | **Status**: Ativo & Validado  
 > **Finalidade**: Catálogo mestre e índice de navegação de alta eficiência de toda a documentação técnica do ARK Router. Organizado em **5 Camadas Estritas** para garantir que desenvolvedores e agentes de IA encontrem imediatamente as fontes de verdade canônicas sem queimar contexto com relatórios históricos ou estudos datados.
 
 ---
@@ -41,6 +41,7 @@ Para iniciar qualquer tarefa de desenvolvimento ou manutenção sem perder tempo
 | **Arquitetura & RPC** | [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) | Subsistemas, despachante RPC (`/usr/sbin/equipe-dashboard-control`), handlers e daemons. |
 | **Manual Exaustivo de Subsistemas** | [`docs/ARK_ROUTER_EXHAUSTIVE_COMMANDS_AND_SUBSYSTEMS_MANUAL.md`](ARK_ROUTER_EXHAUSTIVE_COMMANDS_AND_SUBSYSTEMS_MANUAL.md) | Referência detalhada de comandos RPC, módulos shell (`network_ipv6_mwan`, `storage_wol`, `system_hardware_leds`) e fluxos V2. |
 | **Super Manual & Estudo dos 74 Recursos (`v2.2.15`)** | [`docs/SUPER_MANUAL_ESTUDO_RECURSOS_ARK_PANEL.md`](SUPER_MANUAL_ESTUDO_RECURSOS_ARK_PANEL.md) | Estudo completo com fontes primárias (OpenWrt `19.07`–`25.12`, Linux `6.12`, RFCs), ordem mestra de execução (`uci-defaults`/`init.d`/hotplugs/locks), matriz de conflitos e backlog auditado (`P0`–`P3`). |
+| **Instalação do Zero (`v3.0.0` + `ark7`)** | [`docs/INSTALL_ZERO_TO_HERO_V3.md`](INSTALL_ZERO_TO_HERO_V3.md) | Passo a passo completo: OEM→OpenWrt, `25.12.7-ark7`, painel sobre Stock OpenWrt e modo AP/Mesh. |
 | **Compatibilidade OpenWrt** | [`docs/COMPATIBILITY_MATRIX.md`](COMPATIBILITY_MATRIX.md) | Limites oficiais entre `fw3` (`<= 21.02`) e `fw4` (`>= 22.03`), `opkg` (`<= 24.10`) e `apk` (`>= 25.12`). |
 | **Contratos e Persistência Reboot** | [`docs/FEATURE_AUDIT_AND_REBOOT.md`](FEATURE_AUDIT_AND_REBOOT.md) | Catálogo vivo dos 74 contratos funcionais (`tests/feature_contracts.yaml`), idempotência e não-interferência. |
 | **Ciclo de Vida (Install/Uninstall)** | [`docs/LIFECYCLE_INSTALL_AND_UNINSTALL_GUIDE.md`](LIFECYCLE_INSTALL_AND_UNINSTALL_GUIDE.md) | Matriz dos 23 recursos (14 removíveis com desinstalação destrutiva e rollback testados em VM), preservação de estado e snapshots UCI. |

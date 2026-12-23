@@ -652,7 +652,7 @@ nat_status_json() {
 	local eim_persistent=0 upnp_active=0 igdv1_enabled=0 ipv6_pinholes=1 dmz_active=0 dmz_dest_ip=""
 	local dmz_upnp_conflict=0 flow_offload=0 flow_offload_hw=0 offload_conflict=0
 	local wan_ip="" wan_scope="none" wan_ipv6=0 local_nat_mode="STANDARD_STRICT" effective_nat_grade="NO_WAN"
-	local einat_mode="off" kernel_btf=0 einat_bin=0 einat_sfo_coexist=0
+	local einat_mode="off" kernel_btf=0 einat_bin=0 einat_sfo_coexist=0 ark_cone_missing=""
 	local warnings_json first_w
 
 	caps="$(ark_nat_detect_capabilities)"
@@ -682,6 +682,7 @@ nat_status_json() {
 			KERNEL_BTF) kernel_btf="$_v" ;;
 			EINAT_BIN) einat_bin="$_v" ;;
 			EINAT_SFO_COEXIST) einat_sfo_coexist="$_v" ;;
+			ARK_CONE_MISSING) ark_cone_missing="$_v" ;;
 		esac
 	done <<EOF
 $caps
@@ -702,7 +703,7 @@ EOF
 	done
 	warnings_json="${warnings_json}]"
 
-	printf '{"fw_engine":"%s","kernel_fullcone_engine":"%s","kernel_fullcone_supported":%s,"kernel_fullcone_active":%s,"fw4_fullcone_mode":%s,"eim_persistent_active":%s,"upnp_active":%s,"igdv1_enabled":%s,"ipv6_pinholes":%s,"dmz_active":%s,"dmz_dest_ip":"%s","dmz_upnp_conflict":%s,"flow_offloading":%s,"flow_offloading_hw":%s,"offload_conflict":%s,"wan_ip":"%s","wan_scope":"%s","wan_ipv6":%s,"local_nat_mode":"%s","effective_nat_grade":"%s","einat_mode":"%s","kernel_btf":%s,"einat_bin":%s,"einat_sfo_coexist":%s,"warnings":%s}\n' \
+	printf '{"fw_engine":"%s","kernel_fullcone_engine":"%s","kernel_fullcone_supported":%s,"kernel_fullcone_active":%s,"fw4_fullcone_mode":%s,"eim_persistent_active":%s,"upnp_active":%s,"igdv1_enabled":%s,"ipv6_pinholes":%s,"dmz_active":%s,"dmz_dest_ip":"%s","dmz_upnp_conflict":%s,"flow_offloading":%s,"flow_offloading_hw":%s,"offload_conflict":%s,"wan_ip":"%s","wan_scope":"%s","wan_ipv6":%s,"local_nat_mode":"%s","effective_nat_grade":"%s","einat_mode":"%s","kernel_btf":%s,"einat_bin":%s,"einat_sfo_coexist":%s,"ark_cone_missing":"%s","warnings":%s}\n' \
 		"$(json_escape "$fw_eng")" \
 		"$(json_escape "$kernel_fc_engine")" \
 		"$([ "$kernel_fc_supported" = 1 ] && printf true || printf false)" \
@@ -727,6 +728,7 @@ EOF
 		"$([ "$kernel_btf" = 1 ] && printf true || printf false)" \
 		"$([ "$einat_bin" = 1 ] && printf true || printf false)" \
 		"$([ "$einat_sfo_coexist" = 1 ] && printf true || printf false)" \
+		"$(json_escape "$ark_cone_missing")" \
 		"$warnings_json"
 }
 
@@ -795,7 +797,12 @@ nat_fullcone_set() {
 	uci -q set equipe_dashboard.nat=nat
 
 	if is_fw4; then
-		if ark_has_fw4_fullcone_support; then
+		if ark_has_ark_cone; then
+			. "${ARK_LIB_DIR:-/usr/lib/ark}/ark-cone.sh"
+			[ "$mode" = "2" ] && mode="1"
+			ark_cone_apply "$mode" || exit $?
+			echo ok
+		elif ark_has_fw4_fullcone_support; then
 			saved_fc="$(uci -q get equipe_dashboard.nat.saved_fullcone 2>/dev/null || true)"
 			if [ -z "$saved_fc" ]; then
 				cur_fc="$(uci -q get firewall.@defaults[0].fullcone 2>/dev/null || true)"
@@ -821,7 +828,12 @@ nat_fullcone_set() {
 			if ! command -v ark_einat_apply >/dev/null 2>&1 && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/einat.sh" ]; then
 				. "${ARK_LIB_DIR:-/usr/lib/ark}/einat.sh"
 			fi
-			if command -v ark_einat_apply >/dev/null 2>&1 && { [ -x "${ARK_ROOT:-}/usr/bin/einat" ] || { [ -z "${ARK_ROOT:-}" ] && { command -v einat >/dev/null 2>&1 || [ -x /usr/bin/einat ]; }; }; }; then
+			if [ -x "${ARK_ROOT:-}/usr/sbin/ark-coned" ] && [ -f "${ARK_LIB_DIR:-/usr/lib/ark}/ark-cone.sh" ]; then
+				. "${ARK_LIB_DIR:-/usr/lib/ark}/ark-cone.sh"
+				[ "$mode" = "2" ] && mode="1"
+				ark_cone_apply "$mode" || exit $?
+				echo ok
+			elif command -v ark_einat_apply >/dev/null 2>&1 && { [ -x "${ARK_ROOT:-}/usr/bin/einat" ] || { [ -z "${ARK_ROOT:-}" ] && { command -v einat >/dev/null 2>&1 || [ -x /usr/bin/einat ]; }; }; }; then
 				# ARK-managed einat-ebpf (TCX): Mode 1 = Hybrid UDP-Only + SFO TCP; Mode 2 = Full TCP+UDP + SFO
 				if [ "$mode" != "0" ]; then
 					# V-P0-4: Block einat on private WAN (Double NAT) before mutating offload state
@@ -902,7 +914,13 @@ nat_fullcone_set() {
 				uci commit equipe_dashboard 2>/dev/null || true
 				echo ok
 			else
-				echo "Firmware OpenWrt oficial sem kmod-nft-fullcone nem einat-ebpf com BTF no kernel. Use o Kernel ARK (ark3+ com BTF) ou mantenha Cone EIM + UPnP/DMZ." >&2
+				local _cmiss=""
+				command -v ark_cone_missing_deps >/dev/null 2>&1 && _cmiss="$(ark_cone_missing_deps)"
+				if [ -n "$_cmiss" ]; then
+					echo "ARK Cone bloqueado — dependencias ausentes: $_cmiss" >&2
+				else
+					echo "Firmware OpenWrt oficial sem kmod-nft-fullcone nem einat-ebpf com BTF no kernel. Use o Kernel ARK (ark3+ com BTF) ou mantenha Cone EIM + UPnP/DMZ." >&2
+				fi
 				exit 2
 			fi
 		fi
@@ -2626,11 +2644,19 @@ handle_system() {
 		;;
 	asu-check-toggle)
 		case "$2" in 0|1) ;; *) echo 'Preferencia invalida' >&2; exit 2 ;; esac
-		mkdir -p /etc/config
-		[ -f /etc/config/attendedsysupgrade ] || touch /etc/config/attendedsysupgrade
-		uci -q set "attendedsysupgrade.client=client"
-		uci -q set "attendedsysupgrade.client.login_check_for_upgrades=$2"
-		uci commit attendedsysupgrade
+		if [ "$2" = "1" ] && [ ! -f "${ARK_ROOT:-}/usr/share/luci/menu.d/luci-app-attendedsysupgrade.json" ]; then
+			echo 'Attended Sysupgrade removido neste firmware para proteger o Kernel ARK.' >&2
+			exit 1
+		fi
+		if [ "$2" = "0" ] && [ ! -f "${ARK_ROOT:-}/etc/config/attendedsysupgrade" ]; then
+			echo ok
+			exit 0
+		fi
+		mkdir -p "${ARK_ROOT:-}/etc/config"
+		[ -f "${ARK_ROOT:-}/etc/config/attendedsysupgrade" ] || touch "${ARK_ROOT:-}/etc/config/attendedsysupgrade"
+		uci -q ${ARK_ROOT:+-c "${ARK_ROOT}/etc/config"} set "attendedsysupgrade.client=client"
+		uci -q ${ARK_ROOT:+-c "${ARK_ROOT}/etc/config"} set "attendedsysupgrade.client.login_check_for_upgrades=$2"
+		uci -q ${ARK_ROOT:+-c "${ARK_ROOT}/etc/config"} commit attendedsysupgrade
 		echo ok
 		;;
 	cleanup-orphan-leds)

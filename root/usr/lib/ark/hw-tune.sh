@@ -502,7 +502,7 @@ ark_hw_apply_gaming_napi_budget() {
 	case "$cores" in ''|*[!0-9]*) cores=1 ;; esac
 	if [ "$mem_kb" -gt 524288 ] && [ "$cores" -ge 2 ]; then
 		if [ -z "$root_prefix" ] || [ "${ARK_SQM_TEST_BQL:-0}" = "1" ]; then
-			sysctl -w net.core.dev_weight=256 net.core.netdev_budget=1200 >/dev/null 2>&1 || true
+			sysctl -w net.core.dev_weight=64 net.core.netdev_budget=300 >/dev/null 2>&1 || true
 		fi
 		return 0
 	fi
@@ -574,10 +574,15 @@ ark_hw_apply_iface_latency() {
 			ark_hw_apply_gso_gro_caps "$iface" "$ARK_GRO_CAP" "$ARK_GRO_CAP" 1000
 			;;
 		eth*|lan*|en*|igb*|ixgbe*|i40e*|igc*|wan*|sfp*)
-			# Bridge-enslaved LAN ports (including a remapped 2.5G/10G physical WAN moved to LAN) keep 64KB GRO/GSO for intranet wire speed
+			# Bridge-enslaved LAN ports keep 64KB GRO/GSO for intranet wire speed unless single-queue egress SQM < 1.2G caps bursts
 			if [ -e "${iface_dir}/master" ]; then
-				eff_gro=65536
-				eff_gso=65536
+				if [ "${ARK_LAT_MODE:-}" = "sqm" ] && [ "${ARK_GSO_CAP:-65536}" -lt 65536 ] 2>/dev/null && _ark_hw_has_singleq_egress_sqm; then
+					eff_gro="$ARK_GSO_CAP"
+					eff_gso="$ARK_GSO_CAP"
+				else
+					eff_gro=65536
+					eff_gso=65536
+				fi
 			fi
 			[ -w "$iface_dir/gro_flush_timeout" ] && echo "$ARK_GRO_TO" > "$iface_dir/gro_flush_timeout" 2>/dev/null || true
 			[ -w "$iface_dir/napi_defer_hard_irqs" ] && echo "$ARK_NAPI_DEF" > "$iface_dir/napi_defer_hard_irqs" 2>/dev/null || true
@@ -680,12 +685,20 @@ ark_hw_compute_rps_target() {
 					fi
 				elif [ "$wifi_active" -eq 1 ]; then
 					if [ -d "${root_prefix}/sys/class/net/ifb4${orig_iface}/queues/tx-1" ]; then
-						# Multi-queue IFB (cake_mq) on 4-core + Wi-Fi: spread across CPU0,1,3 (0xb) isolating CPU2 for Wi-Fi IRQ
-						printf 'b\n'
+						if _ark_hw_has_singleq_egress_sqm; then
+							# Single-queue egress SQM (e.g. PPPoE) pins UL to CPU0: keep DL cake_mq on CPU1,3 (0xa), isolating CPU0 (UL) and CPU2 (Wi-Fi IRQ)
+							printf 'a\n'
+						else
+							# Multi-queue IFB (cake_mq) on 4-core + Wi-Fi: spread across CPU0,1,3 (0xb) isolating CPU2 for Wi-Fi IRQ
+							printf 'b\n'
+						fi
 					else
 						# Non-SQM (or upload-only): CPU0..1 (0x3) isolates CPU2 (Wi-Fi) and CPU3 (Eth DMA RX)
 						printf '3\n'
 					fi
+				elif [ -d "${root_prefix}/sys/class/net/ifb4${orig_iface}/queues/tx-1" ] && _ark_hw_has_singleq_egress_sqm; then
+					# Wired-only 4-core + single-queue egress SQM + multi-queue IFB (cake_mq): spread DL across CPU1..3 (0xe), keeping CPU0 for UL
+					printf 'e\n'
 				else
 					# Wired-only 4-core (or Wi-Fi disabled): unlock CPU2 -> CPU0..2 (0x7)
 					printf '7\n'
@@ -721,7 +734,17 @@ ark_hw_compute_rps_target() {
 			;;
 		lan[0-9]*)
 			if [ "$cpu_cores" -le 2 ]; then
-				printf '0\n'
+				if [ "$cpu_cores" -eq 2 ] && _ark_hw_is_2c_router_sqm "$cpu_cores"; then
+					if [ "$wifi_active" -eq 0 ] && _ark_hw_is_2c_ipoe_cake_mq "$cpu_cores"; then
+						# T1 (wired-only dual-core IPoE + cake_mq): Eth IRQs dividem CPU0/CPU1, LAN upload vai para CPU0
+						printf '1\n'
+					else
+						# C (dual-core router SQM, DHCP e PPPoE): Eth IRQs/NAPI + DL CAKE em CPU0 (zero IPI), LAN upload CAKE em CPU1
+						printf '2\n'
+					fi
+				else
+					printf '0\n'
+				fi
 			elif [ "$cpu_cores" -eq 3 ]; then
 				printf '3\n'
 			elif [ "$cpu_cores" -eq 4 ]; then
@@ -851,6 +874,44 @@ ark_hw_compute_rps_target() {
 			printf '0\n'
 			;;
 	esac
+}
+
+# Detects whether dual-core runs router mode with active SQM (DHCP/IPoE or PPPoE -> Profile C)
+_ark_hw_is_2c_router_sqm() {
+	local cores="${1:-1}"
+	[ "$cores" -eq 2 ] 2>/dev/null || return 1
+	_ark_hw_is_ap_mode && return 1
+	_ark_hw_uci show sqm 2>/dev/null | grep -q "\.enabled='1'" || return 1
+	return 0
+}
+
+# Detects whether dual-core runs router IPoE/DHCP with active SQM (non-PPPoE)
+_ark_hw_is_2c_ipoe_sqm() {
+	local cores="${1:-1}" root_prefix="${ARK_ROOT:-}" p
+	_ark_hw_is_2c_router_sqm "$cores" || return 1
+	for p in "${root_prefix}/sys/class/net"/pppoe*; do
+		[ -e "$p" ] && return 1
+	done
+	if _ark_hw_uci show network 2>/dev/null | grep -qE "^network\.wan[^.]*\.proto='pppoe'"; then
+		return 1
+	fi
+	return 0
+}
+
+# Detects whether dual-core runs router IPoE/DHCP with multi-queue cake_mq IFB (eligible for T1/W3 split)
+_ark_hw_is_2c_ipoe_cake_mq() {
+	local cores="${1:-1}" root_prefix="${ARK_ROOT:-}" p _ifb_n
+	_ark_hw_is_2c_ipoe_sqm "$cores" || return 1
+	for p in "${root_prefix}/sys/class/net"/ifb4*/queues/tx-1; do
+		[ -d "$p" ] || continue
+		_ifb_n="${p#${root_prefix}/sys/class/net/}"
+		_ifb_n="${_ifb_n%%/queues/tx-1}"
+		case "$_ifb_n" in
+			ifb4pppoe*) continue ;;
+		esac
+		return 0
+	done
+	return 1
 }
 
 # Detects whether dual-core CPU0 is actively reserved for PPPoE/SQM L3 workload (router mode)
@@ -1011,7 +1072,19 @@ ark_hw_tune_irq_affinity() {
 		# - Router mode with PPPoE or SQM keeps CPU0 dedicated to PPPoE/L3/CAKE (rps=1) and Eth+Wi-Fi on CPU1.
 		# - AP/Bridge mode (or non-PPPoE without SQM) splits Ethernet onto CPU0 and Wi-Fi onto CPU1
 		#   instead of leaving CPU0 completely idle while CPU1 saturates at 100%.
-		if _ark_hw_has_pppoe_or_sqm; then
+		if _ark_hw_is_2c_router_sqm "$cores"; then
+			if [ "$wifi_active" -eq 0 ] && _ark_hw_is_2c_ipoe_cake_mq "$cores"; then
+				# T1 (wired-only dual-core IPoE/DHCP + cake_mq): divide Eth IRQs entre CPU0/CPU1 (+21-33% bidir)
+				eth_mask=1
+				eth_alt_mask=2
+			else
+				# C (dual-core router SQM, DHCP e PPPoE): Eth IRQs/NAPI + DL CAKE em CPU0 (zero IPI); UL CAKE + Wi-Fi em CPU1
+				eth_mask=1
+				eth_alt_mask=1
+			fi
+			wifi_mask=2
+			wifi_cpu=1
+		elif _ark_hw_has_pppoe_or_sqm; then
 			eth_mask=2
 			eth_alt_mask=2
 			wifi_mask=2
@@ -1124,6 +1197,13 @@ ark_hw_tune_irq_affinity() {
 					;;
 			esac
 		done
+		# Keep SPI1 (leds_ws2812b) IRQ off CPU0 on 4+ core routers to avoid starvation timeouts under upload softirq load
+		if [ "$cores" -ge 4 ] && [ "$scope" != "wifi" ] && { [ -d "${root_prefix}/sys/module/leds_ws2812b" ] || grep -q "1100b00" "$proc_int" 2>/dev/null; }; then
+			awk '/1100b00|spi1/ { sub(/:/, "", $1); print $1 }' "$proc_int" 2>/dev/null | while read -r irq; do
+				[ -n "$irq" ] && [ -w "${proc_irq}/${irq}/smp_affinity" ] || continue
+				echo "$wifi_mask" > "${proc_irq}/${irq}/smp_affinity" 2>/dev/null || true
+			done
+		fi
 	fi
 
 	# Pin threaded NAPI & mt76-tx kthreads on live systems (or when ARK_HW_TEST_TASKSET=1)
@@ -1790,7 +1870,7 @@ ark_hw_apply_xps_all() {
 ark_hw_apply_rps_all() {
 	local root_prefix="${ARK_ROOT:-}"
 	local net_base="${root_prefix}/sys/class/net"
-	local cores wifi_on=0 wan_devs="" ps_on=0 ifd ifn rps_v q
+	local cores wifi_on=0 wan_devs="" ps_on=0 ipoe_2c_mq=0 ifd ifn rps_v q _qi _qm
 
 	[ -d "$net_base" ] || return 0
 	if [ -f "${root_prefix}/proc/cpuinfo" ]; then
@@ -1804,12 +1884,29 @@ ark_hw_apply_rps_all() {
 		ps_on=1
 		ark_hw_detect_wifi_active && wifi_on=1
 		wan_devs="$(ark_hw_list_wan_phys_devs)"
+		_ark_hw_is_2c_ipoe_cake_mq "$cores" && ipoe_2c_mq=1
 	fi
 
 	for ifd in "$net_base"/*; do
 		[ -d "$ifd" ] || continue
 		ifn="${ifd##*/}"
 		[ "$ifn" = "lo" ] && continue
+		if [ "$ps_on" = "1" ] && [ "$ipoe_2c_mq" = "1" ] && [ -d "$ifd/queues/tx-1" ]; then
+			case "$ifn" in
+				ifb4pppoe*) ;;
+				ifb4*)
+					for q in "$ifd"/queues/rx-*/rps_cpus; do
+						[ -w "$q" ] || continue
+						_qi="${q%/*}"
+						_qi="${_qi##*rx-}"
+						case "$_qi" in ''|*[!0-9]*) continue ;; esac
+						_qm="$(ark_hw_cpu_bitmask $((_qi % cores)))"
+						echo "$_qm" > "$q" 2>/dev/null || true
+					done
+					continue
+					;;
+			esac
+		fi
 		if [ "$ps_on" = "1" ]; then
 			rps_v="$(ark_hw_compute_rps_target "$ifn" "$cores" "$wifi_on" "$wan_devs")"
 		else
@@ -2129,8 +2226,8 @@ _ark_sync_egress_wash() {
 			if command -v tc >/dev/null 2>&1 && [ -d /sys/class/net/br-lan ]; then
 				_ark_clear_egress_wash_tc
 				tc qdisc add dev br-lan clsact 2>/dev/null || true
-				if tc filter add dev br-lan egress protocol ip pref 49150 u32 match mark 0x0 0x01000000 action pedit ex munge ip dsfield set 0x0 retain 0x3 pipe action csum ip4h 2>/dev/null; then
-					tc filter add dev br-lan egress protocol ipv6 pref 49151 u32 match mark 0x0 0x01000000 action pedit ex munge ip6 traffic_class set 0x0 retain 0x3 2>/dev/null || true
+				if tc filter add dev br-lan egress protocol ip pref 49150 u32 match mark 0x0 0x01000000 action pedit ex munge ip dsfield set 0x0 retain 0xfc pipe action csum ip4h 2>/dev/null; then
+					tc filter add dev br-lan egress protocol ipv6 pref 49151 u32 match mark 0x0 0x01000000 action pedit ex munge ip6 traffic_class set 0x0 retain 0xfc 2>/dev/null || true
 					printf 'br-lan\n' > "$tc_state"
 				fi
 			fi

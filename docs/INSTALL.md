@@ -1,5 +1,7 @@
 # Installation Guide
 
+> **Full Step-by-Step Zero-to-Hero Guide (PT-BR, v3.0.0 + `25.12.7-ark7`):** see [`docs/INSTALL_ZERO_TO_HERO_V3.md`](INSTALL_ZERO_TO_HERO_V3.md) covering OEM unlock, full ROMs, panel-only Stock OpenWrt, and AP Satellite/Mesh.
+
 ARK Router is distributed as an OpenWrt LuCI package. It should be built with the OpenWrt SDK or buildroot that matches the target firmware.
 
 ## Requirements

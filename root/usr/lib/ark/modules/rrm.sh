@@ -549,6 +549,8 @@ ark_ap_restore_dhcp_lan() {
 	sv_v4="$(_ark_rrm_uci get "equipe_dashboard.${snap_sec}.saved_dhcp_dhcpv4" 2>/dev/null || true)"
 	if [ "$sv_v4" = "__unset__" ] || [ -z "$sv_v4" ]; then
 		_ark_rrm_uci delete dhcp.lan.dhcpv4 2>/dev/null || true
+	elif [ "$sv_v4" = "disabled" ] && [ "$sv_ign" != "1" ] && [ "$v6_mode" != "ipv6_only" ]; then
+		_ark_rrm_uci delete dhcp.lan.dhcpv4 2>/dev/null || true
 	else
 		_ark_rrm_uci set "dhcp.lan.dhcpv4=${sv_v4}"
 	fi
@@ -581,6 +583,101 @@ ark_ap_restore_dhcp_lan() {
 	fi
 
 	_ark_rrm_uci commit dhcp 2>/dev/null || true
+	return 0
+}
+
+# Suspende sqm e mwan3 no UCI ao entrar em Modo AP/HUB/Satelite, salvando snapshot para restauracao simetrica.
+ark_ap_suspend_l3_uci() {
+	local snap_sec _sq_s _mw_s _val _sqm_dirty=0 _mwan_dirty=0
+	snap_sec="${1:-mesh}"
+	mkdir -p "${ARK_ROOT:-}/etc/config" 2>/dev/null || true
+	[ -f "${ARK_ROOT:-}/etc/config/equipe_dashboard" ] || touch "${ARK_ROOT:-}/etc/config/equipe_dashboard" 2>/dev/null || true
+	_ark_rrm_uci set "equipe_dashboard.${snap_sec}=${snap_sec}" 2>/dev/null || true
+
+	if [ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/sqm ]; then
+		/etc/init.d/sqm stop >/dev/null 2>&1 || true
+		/etc/init.d/sqm disable >/dev/null 2>&1 || true
+	fi
+
+	if _ark_rrm_uci get equipe_dashboard.sqm >/dev/null 2>&1; then
+		_val="$(_ark_rrm_uci get equipe_dashboard.sqm.enabled 2>/dev/null || true)"
+		[ -z "$(_ark_rrm_uci get "equipe_dashboard.${snap_sec}.saved_dash_sqm_enabled" 2>/dev/null || true)" ] && \
+			_ark_rrm_uci set "equipe_dashboard.${snap_sec}.saved_dash_sqm_enabled=${_val:-__unset__}"
+		_ark_rrm_uci set equipe_dashboard.sqm.enabled='0'
+	fi
+
+	for _sq_s in $(_ark_rrm_uci show sqm 2>/dev/null | sed -n 's/^sqm\.\([a-zA-Z0-9_]*\)=queue$/\1/p'); do
+		_val="$(_ark_rrm_uci get "sqm.${_sq_s}.enabled" 2>/dev/null || true)"
+		[ -z "$(_ark_rrm_uci get "equipe_dashboard.${snap_sec}.saved_sqm_q_${_sq_s}" 2>/dev/null || true)" ] && \
+			_ark_rrm_uci set "equipe_dashboard.${snap_sec}.saved_sqm_q_${_sq_s}=${_val:-__unset__}"
+		_ark_rrm_uci set "sqm.${_sq_s}.enabled=0"
+		_sqm_dirty=1
+	done
+
+	for _mw_s in $(_ark_rrm_uci show mwan3 2>/dev/null | sed -n 's/^mwan3\.\([a-zA-Z0-9_]*\)=interface$/\1/p'); do
+		_val="$(_ark_rrm_uci get "mwan3.${_mw_s}.enabled" 2>/dev/null || true)"
+		[ -z "$(_ark_rrm_uci get "equipe_dashboard.${snap_sec}.saved_mwan_if_${_mw_s}" 2>/dev/null || true)" ] && \
+			_ark_rrm_uci set "equipe_dashboard.${snap_sec}.saved_mwan_if_${_mw_s}=${_val:-__unset__}"
+		_ark_rrm_uci set "mwan3.${_mw_s}.enabled=0"
+		_mwan_dirty=1
+	done
+
+	[ "$_sqm_dirty" = "1" ] && _ark_rrm_uci commit sqm 2>/dev/null || true
+	[ "$_mwan_dirty" = "1" ] && _ark_rrm_uci commit mwan3 2>/dev/null || true
+	_ark_rrm_uci commit equipe_dashboard 2>/dev/null || true
+	_ark_rrm_protect_dashboard_cfg
+	return 0
+}
+
+# Restaura sqm e mwan3 no UCI a partir dos snapshots saved_* ao retornar para Modo Roteador.
+ark_ap_restore_l3_uci() {
+	local snap_sec _line _opt _sec _val _sqm_dirty=0 _mwan_dirty=0
+	snap_sec="${1:-mesh}"
+
+	_val="$(_ark_rrm_uci get "equipe_dashboard.${snap_sec}.saved_dash_sqm_enabled" 2>/dev/null || true)"
+	if [ -n "$_val" ]; then
+		if [ "$_val" = "__unset__" ]; then
+			_ark_rrm_uci delete equipe_dashboard.sqm.enabled 2>/dev/null || true
+		elif _ark_rrm_uci get equipe_dashboard.sqm >/dev/null 2>&1; then
+			_ark_rrm_uci set "equipe_dashboard.sqm.enabled=${_val}"
+		fi
+		_ark_rrm_uci delete "equipe_dashboard.${snap_sec}.saved_dash_sqm_enabled" 2>/dev/null || true
+	fi
+
+	for _line in $(_ark_rrm_uci show equipe_dashboard 2>/dev/null | sed -n "s/^equipe_dashboard\.${snap_sec}\.\(saved_sqm_q_[a-zA-Z0-9_]*\)=/\1=/p"); do
+		_opt="${_line%%=*}"
+		_sec="${_opt#saved_sqm_q_}"
+		_val="$(_ark_rrm_uci get "equipe_dashboard.${snap_sec}.${_opt}" 2>/dev/null || true)"
+		if _ark_rrm_uci get "sqm.${_sec}" >/dev/null 2>&1; then
+			if [ "$_val" = "__unset__" ]; then
+				_ark_rrm_uci delete "sqm.${_sec}.enabled" 2>/dev/null || true
+			elif [ -n "$_val" ]; then
+				_ark_rrm_uci set "sqm.${_sec}.enabled=${_val}"
+			fi
+			_sqm_dirty=1
+		fi
+		_ark_rrm_uci delete "equipe_dashboard.${snap_sec}.${_opt}" 2>/dev/null || true
+	done
+
+	for _line in $(_ark_rrm_uci show equipe_dashboard 2>/dev/null | sed -n "s/^equipe_dashboard\.${snap_sec}\.\(saved_mwan_if_[a-zA-Z0-9_]*\)=/\1=/p"); do
+		_opt="${_line%%=*}"
+		_sec="${_opt#saved_mwan_if_}"
+		_val="$(_ark_rrm_uci get "equipe_dashboard.${snap_sec}.${_opt}" 2>/dev/null || true)"
+		if _ark_rrm_uci get "mwan3.${_sec}" >/dev/null 2>&1; then
+			if [ "$_val" = "__unset__" ]; then
+				_ark_rrm_uci delete "mwan3.${_sec}.enabled" 2>/dev/null || true
+			elif [ -n "$_val" ]; then
+				_ark_rrm_uci set "mwan3.${_sec}.enabled=${_val}"
+			fi
+			_mwan_dirty=1
+		fi
+		_ark_rrm_uci delete "equipe_dashboard.${snap_sec}.${_opt}" 2>/dev/null || true
+	done
+
+	[ "$_sqm_dirty" = "1" ] && _ark_rrm_uci commit sqm 2>/dev/null || true
+	[ "$_mwan_dirty" = "1" ] && _ark_rrm_uci commit mwan3 2>/dev/null || true
+	_ark_rrm_uci commit equipe_dashboard 2>/dev/null || true
+	_ark_rrm_protect_dashboard_cfg
 	return 0
 }
 

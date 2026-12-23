@@ -100,7 +100,7 @@ case "${INTERFACE}:${DEVICE}" in
 			*) ppp_dev="pppoe-${INTERFACE}" ;;
 		esac
 		;;
-	loopback:*|wan6*:*|xlatd*:*|*_4:*|*:464-*|wg*:*|*:wg*|zt*:*|*:zt*|tun*:*|*:tun*|tap*:*|*:tap*|guest*:*|*:br-guest|*:phy*|*:wlan*|*:ath*|*:wifi*|*:mld*|iot*:*|*:br-iot) exit 0 ;;
+	loopback:*|wan6*:*|*_modem:*|*_mgmt:*|xlatd*:*|*_4:*|*:464-*|wg*:*|*:wg*|zt*:*|*:zt*|tun*:*|*:tun*|tap*:*|*:tap*|guest*:*|*:br-guest|*:phy*|*:wlan*|*:ath*|*:wifi*|*:mld*|iot*:*|*:br-iot) exit 0 ;;
 	*)
 		if [ "$(uci -q ${root_prefix:+-c "$root_prefix/etc/config"} get "network.${INTERFACE}.proto" 2>/dev/null || echo '')" = "pppoe" ] && \
 		   [ -d "${root_prefix}/sys/class/net/pppoe-${INTERFACE}" ]; then

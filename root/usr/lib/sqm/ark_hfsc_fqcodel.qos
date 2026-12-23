@@ -139,7 +139,7 @@ ark_hfsc_build_tree() {
     local rate="$2"
     local ecn_opt="$3"
     local dir_mode="${4:-egress}"
-    local wan_net wan_prof total_ram_kb mem_rt mem_turbo raw_rate
+    local wan_net wan_prof total_ram_kb mem_rt mem_turbo mem_bulk raw_rate
     local rt_pct rt_rate rt_m1 turbo_rate bulk_rate
     local rt_d rt_quantum rt_target rt_interval
     local turbo_quantum turbo_target turbo_interval ce_thresh
@@ -153,8 +153,12 @@ ark_hfsc_build_tree() {
     local direction_budget
     direction_budget="$(ark_qos_direction_budget_bytes)" || return 1
     total_ram_kb="$(ark_qos_memory_kb)"
-    mem_rt=$((direction_budget / 4))
-    mem_turbo=$((direction_budget / 2))
+    mem_rt=$((direction_budget / 8))
+    [ "$mem_rt" -lt 1048576 ] && mem_rt=1048576
+    [ "$mem_rt" -gt 4194304 ] && mem_rt=4194304
+    mem_bulk="$mem_rt"
+    mem_turbo=$((direction_budget - mem_rt - mem_bulk))
+    [ "$mem_turbo" -lt 2097152 ] && mem_turbo=2097152
 
     # Egress: deixa o CoDel padrao (target 5ms / interval 100ms) sem ce_threshold raso instantaneo,
     # evitando que micro-rajadas da LAN marquem CE e derrubem o upload pela metade.
@@ -371,7 +375,7 @@ ark_hfsc_build_tree() {
 
     # Leaf 130: Bulk Scavenger queue
     # shellcheck disable=SC2086
-    $TC qdisc add dev "$tdev" parent 1:30 handle 130: fq_codel limit 4096 flows 512 quantum "$turbo_quantum" target 10ms interval 100ms $ecn_opt memory_limit "$mem_rt" 2>/dev/null || return 1
+    $TC qdisc add dev "$tdev" parent 1:30 handle 130: fq_codel limit 4096 flows 512 quantum "$turbo_quantum" target 10ms interval 100ms $ecn_opt memory_limit "$mem_bulk" 2>/dev/null || return 1
 
     ark_hfsc_apply_filters "$tdev" "$dir_mode" || return 1
     logger -t SQM-ARK "HFSC+FQ-CoDel Turbo [$dir_mode:$tdev] perfil=$wan_prof raw=${raw_rate}kbit rate=${rate}kbit rt_d=$rt_d rt_target=$rt_target/$rt_interval turbo_q=$turbo_quantum turbo_target=$turbo_target/$turbo_interval" 2>/dev/null || true

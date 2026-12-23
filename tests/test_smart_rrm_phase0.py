@@ -799,6 +799,19 @@ class TestSmartRrmPhase0(unittest.TestCase):
         self.assertEqual(self.sb.uci_get("dhcp.lan.dhcp_option"), "6,192.168.30.1")
         self.assertEqual(self.sb.uci_get("dhcp.lan.dns"), "fd01::1")
 
+        # Regression (WR3000 30.1/73.254): router mode without pre_bridge or with poisoned
+        # saved_dhcp_dhcpv4='disabled' must re-enable dhcpv4 when ignore=0 and ipv6.mode != ipv6_only
+        self.sb.run_sh(
+            "uci -q delete equipe_dashboard.pre_bridge; "
+            "uci set dhcp.lan.ignore='1'; uci set dhcp.lan.dhcpv4='disabled'; "
+            "uci set equipe_dashboard.ipv6=settings; uci set equipe_dashboard.ipv6.mode='dual_stack'; "
+            "uci commit equipe_dashboard; uci commit dhcp"
+        )
+        r_rtr2 = self.sb.run_control("system-network-mode-set", "router", "1")
+        self.assertEqual(r_rtr2.returncode, 0, r_rtr2.stderr)
+        self.assertIsNone(self.sb.uci_get("dhcp.lan.ignore"))
+        self.assertEqual(self.sb.uci_get("dhcp.lan.dhcpv4"), "server")
+
     # ------------------------------------------------------------------
     # 7. GTK Rekey 0 never triggers false positive; 600 / empty / >0 on isolated 2.4G warn + fix + i18n
     # ------------------------------------------------------------------

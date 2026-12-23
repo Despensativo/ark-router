@@ -567,6 +567,427 @@ if ark_feature_toggle_internal sqm 0; then exit 1; fi
         self.assertNotEqual(r_bad.returncode, 0)
         self.assertFalse((Path(self.sb.etc_config) / 'pwn').exists())
 
+    # ---- doctor_adv.sh (auditorias avançadas) -------------------------------------------------
+
+    def _run_checks(self, cmd='doctor-run'):
+        r = self.sb.run_control(cmd)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        self.assertEqual(data['warnings'], sum(c['status'] == 'WARN' for c in data['checks']))
+        self.assertEqual(data['errors'], sum(c['status'] == 'FAIL' for c in data['checks']))
+        return data['checks'], r.stdout
+
+    @staticmethod
+    def _named(checks, name):
+        return [c for c in checks if c['name'] == name]
+
+    def _write(self, rel, text, mode=None):
+        p = self.root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding='utf-8')
+        if mode is not None:
+            p.chmod(mode)
+        return p
+
+    def _mode(self, mode):
+        self.sb.run_sh(
+            "uci set equipe_dashboard.main=settings; "
+            f"uci set equipe_dashboard.main.network_mode='{mode}'; uci commit equipe_dashboard"
+        )
+
+    def test_doctor_adv_firewall_wan_accept_fails_readonly_and_fix_only_tightens_forward(self):
+        fw = (
+            "config defaults\n\toption input 'REJECT'\n\toption output 'ACCEPT'\n\toption forward 'REJECT'\n"
+            "\toption flow_offloading '0'\n\toption flow_offloading_hw '0'\n"
+            "config zone\n\toption name 'lan'\n\tlist network 'lan'\n\toption input 'ACCEPT'\n\toption forward 'ACCEPT'\n"
+            "config zone\n\toption name 'wan'\n\tlist network 'wan'\n\tlist network 'wan2'\n"
+            "\toption input 'ACCEPT'\n\toption output 'ACCEPT'\n\toption forward 'ACCEPT'\n\toption masq '1'\n"
+            "config zone\n\toption name 'wireguard'\n\tlist network 'wg0'\n\toption input 'ACCEPT'\n\toption forward 'ACCEPT'\n"
+        )
+        (Path(self.sb.etc_config) / 'firewall').write_text(fw, encoding='utf-8')
+        with open(Path(self.sb.etc_config) / 'network', 'a', encoding='utf-8') as f:
+            f.write("\nconfig interface 'wg0'\n\toption proto 'wireguard'\n")
+        before = self.state()
+        checks, _ = self._run_checks()
+        chk = self._named(checks, 'Política de Zonas do Firewall')
+        self.assertEqual([c['status'] for c in chk], ['FAIL'])
+        self.assertIn('wan.input=ACCEPT', chk[0]['message'])
+        self.assertIn('wan.forward=ACCEPT', chk[0]['message'])
+        self.assertNotIn('wireguard', chk[0]['message'])
+        self.assertEqual(before, self.state(), 'doctor-run (auto_fix=0) nao pode mutar UCI')
+
+        self._run_checks('doctor-fix')
+        self.assertEqual(self.sb.uci_get('firewall.@zone[1].forward'), 'REJECT')
+        self.assertEqual(self.sb.uci_get('firewall.@zone[1].input'), 'ACCEPT', 'anti-lockout: input nunca e alterado')
+        self.assertEqual(self.sb.uci_get('firewall.@zone[2].input'), 'ACCEPT', 'zona wireguard intocada')
+        self.assertEqual(self.sb.uci_get('firewall.@zone[0].forward'), 'ACCEPT', 'zona lan intocada')
+        self.assertEqual(self.sb.uci_get('equipe_dashboard.doctor.saved_fw_wan_forward'), 'ACCEPT')
+
+        # wan restritiva + wireguard ACCEPT intencional => OK (zero falso positivo)
+        self.sb.uci_set('firewall.@zone[1].input=REJECT')
+        checks, _ = self._run_checks()
+        self.assertEqual([c['status'] for c in self._named(checks, 'Política de Zonas do Firewall')], ['OK'])
+
+        # guest com forward=ACCEPT vaza para a LAN => WARN (sem auto-fix)
+        with open(Path(self.sb.etc_config) / 'firewall', 'a', encoding='utf-8') as f:
+            f.write("config zone\n\toption name 'guest'\n\tlist network 'guest'\n\toption input 'REJECT'\n\toption forward 'ACCEPT'\n")
+        with open(Path(self.sb.etc_config) / 'network', 'a', encoding='utf-8') as f:
+            f.write("\nconfig interface 'guest'\n\toption proto 'static'\n")
+        checks, _ = self._run_checks()
+        chk = self._named(checks, 'Política de Zonas do Firewall')
+        self.assertEqual([c['status'] for c in chk], ['WARN'])
+        self.assertIn('guest.forward=ACCEPT', chk[0]['message'])
+
+    def _wifi_cfg(self, ifaces):
+        radios = (
+            "config wifi-device 'radio0'\n\toption type 'mac80211'\n\toption band '2g'\n\toption htmode 'HE20'\n"
+            "config wifi-device 'radio1'\n\toption type 'mac80211'\n\toption band '5g'\n\toption htmode 'HE160'\n"
+        )
+        body = ''
+        for sec, dev, ssid, key, extra in ifaces:
+            body += (f"config wifi-iface '{sec}'\n\toption device '{dev}'\n\toption network 'lan'\n\toption mode 'ap'\n"
+                     f"\toption ssid '{ssid}'\n\toption encryption 'psk2'\n\toption key '{key}'\n{extra}")
+        (Path(self.sb.etc_config) / 'wireless').write_text(radios + body, encoding='utf-8')
+
+    def test_doctor_adv_wifi_same_radio_duplicate_vap_pmf_and_psk_mismatch_log(self):
+        self._wifi_cfg([
+            ('default_radio0', 'radio0', 'CASA_ARK1', 'Senha2G-Xyz', ''),
+            ('default_radio1', 'radio1', 'CASA_ARK5g1', 'SenhaA-Xyz', "\toption ieee80211w '1'\n"),
+            ('extra_gamer_r1', 'radio1', 'CASA_ARK5g1', 'SenhaB-Xyz', ''),
+        ])
+        self.spy('logread', "for i in 1 2 3 4; do echo \"Sun Dec 21 00:17:3$i 2026 daemon.info hostapd: phy1-ap1: AP-STA-POSSIBLE-PSK-MISMATCH aa:bb:cc:dd:ee:0$i\"; done")
+        before = self.state()
+        checks, out = self._run_checks()
+        self.assertEqual(before, self.state())
+        for secret in ('Senha2G-Xyz', 'SenhaA-Xyz', 'SenhaB-Xyz'):
+            self.assertNotIn(secret, out)
+        pw = self._named(checks, 'Coerencia de Senha Wi-Fi')
+        self.assertEqual([c['status'] for c in pw], ['FAIL'])
+        self.assertIn('mesmo rádio radio1 (5GHz)', pw[0]['message'])
+        self.assertIn('default_radio1 e extra_gamer_r1', pw[0]['message'])
+        self.assertIn('PMF', pw[0]['message'])
+        self.assertNotIn('entre as bandas', pw[0]['message'])
+        crypto = self._named(checks, 'Coerencia Criptografica Wi-Fi')
+        self.assertNotIn('OK', [c['status'] for c in crypto], 'nunca OK com senha divergente')
+        self.assertEqual([c['status'] for c in crypto], ['WARN'])
+        self.assertIn('default_radio1=1', crypto[0]['message'])
+        self.assertIn('extra_gamer_r1=0', crypto[0]['message'])
+        psk = self._named(checks, 'Autenticação Wi-Fi (PSK)')
+        self.assertEqual([c['status'] for c in psk], ['FAIL'])
+        self.assertIn('4 falhas', psk[0]['message'])
+        self.assertIn('phy1-ap1', psk[0]['message'])
+        self.assertNotIn('aa:bb:cc', out, 'MACs de clientes nao vazam no relatorio')
+
+        # doctor-fix nunca altera senha/PMF automaticamente
+        self._run_checks('doctor-fix')
+        self.assertEqual(self.sb.uci_get('wireless.extra_gamer_r1.key'), 'SenhaB-Xyz')
+        self.assertIsNone(self.sb.uci_get('wireless.extra_gamer_r1.ieee80211w'))
+        self.assertEqual(self.sb.uci_get('wireless.default_radio1.ieee80211w'), '1')
+
+    def test_doctor_adv_wifi_cross_band_mismatch_pmf_default_and_no_logread(self):
+        # Senhas diferentes entre bandas => mensagem historica "entre as bandas"; logread ausente => sem check PSK
+        self._wifi_cfg([
+            ('ap2', 'radio0', 'ARK', 'Chave-Um-123', ''),
+            ('ap5', 'radio1', 'ARK', 'Chave-Dois-456', ''),
+        ])
+        checks, _ = self._run_checks()
+        pw = self._named(checks, 'Coerencia de Senha Wi-Fi')
+        self.assertEqual([c['status'] for c in pw], ['FAIL'])
+        self.assertIn('entre as bandas', pw[0]['message'])
+        self.assertEqual(self._named(checks, 'VAP Wi-Fi Duplicada'), [])
+        self.assertEqual(self._named(checks, 'Autenticação Wi-Fi (PSK)'), [])
+        self.assertNotIn('OK', [c['status'] for c in self._named(checks, 'Coerencia Criptografica Wi-Fi')])
+
+        # PMF explicito 0 == default psk2 (0) => OK sem falso positivo
+        self._wifi_cfg([
+            ('ap2', 'radio0', 'ARK', 'Chave-Igual-1', "\toption ieee80211w '0'\n"),
+            ('ap5', 'radio1', 'ARK', 'Chave-Igual-1', ''),
+        ])
+        checks, _ = self._run_checks()
+        self.assertEqual([c['status'] for c in self._named(checks, 'Coerencia Criptografica Wi-Fi')], ['OK'])
+        self.assertEqual(self._named(checks, 'Coerencia de Senha Wi-Fi'), [])
+
+        # PMF opcional (1) vs desativado (0) entre bandas => WARN, sem auto-fix
+        self._wifi_cfg([
+            ('ap2', 'radio0', 'ARK', 'Chave-Igual-1', "\toption ieee80211w '1'\n"),
+            ('ap5', 'radio1', 'ARK', 'Chave-Igual-1', ''),
+        ])
+        checks, _ = self._run_checks()
+        self.assertEqual([c['status'] for c in self._named(checks, 'Coerencia Criptografica Wi-Fi')], ['WARN'])
+
+    def test_doctor_adv_beacon_rate_unit_and_sysctl_conntrack_hygiene(self):
+        self._wifi_cfg([('ap5', 'radio1', 'ARK5', 'Chave-Igual-1', '')])
+        self.sb.uci_set('wireless.radio1.beacon_rate=12000')
+        sd = 'etc/sysctl.d/'
+        self._write(sd + '99-ark-conntrack.conf', 'net.netfilter.nf_conntrack_acct=1\n')
+        self._write(sd + '99-z-ark-conntrack.conf', 'net.netfilter.nf_conntrack_max=15360\n')
+        checks, _ = self._run_checks()
+        self.assertEqual([c['status'] for c in self._named(checks, 'Higiene Sysctl (Conntrack)')], ['OK'],
+                         'pacote 99-ark + usuario 99-z e sobreposicao intencional, nao duplicata')
+        br = self._named(checks, 'Beacon Rate Wi-Fi (100 kbps)')
+        self.assertEqual([c['status'] for c in br], ['WARN'])
+        self.assertIn('radio1=12000', br[0]['message'])
+        self.assertEqual(self.sb.uci_get('wireless.radio1.beacon_rate'), '12000')
+
+        legacy = self._write(sd + '99-ark-conntrack-max.conf', 'net.netfilter.nf_conntrack_max=65536\n')
+        checks, _ = self._run_checks()
+        self.assertEqual([c['status'] for c in self._named(checks, 'Higiene Sysctl (Conntrack)')], ['WARN'])
+        self.assertTrue(legacy.exists(), 'doctor-run nao remove arquivos')
+
+        checks, _ = self._run_checks('doctor-fix')
+        self.assertFalse(legacy.exists())
+        self.assertTrue((self.root / sd / '99-ark-conntrack.conf').exists())
+        self.assertTrue((self.root / sd / '99-z-ark-conntrack.conf').exists())
+        self.assertEqual(self.sb.uci_get('wireless.radio1.beacon_rate'), '120')
+        self.assertEqual([c['status'] for c in self._named(checks, 'Beacon Rate Wi-Fi (100 kbps)')], ['FIXED'])
+
+    def _tc_spy(self, filters):
+        self.spy('tc', 'case "$*" in *"filter show dev pppoe-wan"*) cat <<\'EOF\'\n' + filters + 'EOF\n;; *) exit 0 ;; esac')
+
+    def _df_spy(self, total, free):
+        self.spy('df', f"printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/mtdblock8 {total} {total - free} {free} 13%% /overlay\\n'")
+
+    def test_doctor_adv_sqm_ingress_best_effort_guard_and_flash_advice(self):
+        be = ('filter parent ffff: protocol all pref 1 u32 chain 0\n'
+              'filter parent ffff: protocol all pref 1 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 terminal flowid not_in_hw\n'
+              '\taction order 1: skbedit  priority :2 continue\n'
+              'filter parent ffff: protocol all pref 10 u32 chain 0\n'
+              '\taction order 1: mirred (Egress Redirect to device ifb4wan) stolen\n')
+        self._tc_spy(be)
+        self._df_spy(2764, 2350)
+        before = self.state()
+        checks, _ = self._run_checks()
+        self.assertEqual(before, self.state())
+        q = self._named(checks, 'QoS Ingress (pppoe-wan)')
+        self.assertEqual([c['status'] for c in q], ['WARN'])
+        self.assertIn('NÃO instale', q[0]['message'])
+        self.assertIn('16 MB', q[0]['message'])
+        self.assertIn('2350 KB', q[0]['message'])
+
+        # Flash grande (W6x NAND/eMMC): instalação apenas opcional
+        self._df_spy(200000, 150000)
+        checks, _ = self._run_checks()
+        q = self._named(checks, 'QoS Ingress (pppoe-wan)')
+        self.assertEqual([c['status'] for c in q], ['WARN'])
+        self.assertIn('opcional', q[0]['message'])
+
+        # Politica completa (pedit/csum presentes) => sem aviso
+        self._tc_spy('filter parent ffff: protocol ip pref 2 u32 chain 0\n\taction order 2:  pedit action pipe keys 1\n'
+                     'filter parent ffff: protocol all pref 10 u32 chain 0\n')
+        checks, _ = self._run_checks()
+        self.assertEqual(self._named(checks, 'QoS Ingress (pppoe-wan)'), [])
+
+        # besteffort+wash intencional => ignorado mesmo com guard residual
+        self._tc_spy(be)
+        self.sb.uci_set('sqm.wan1.iqdisc_opts=besteffort nat wash ingress')
+        checks, _ = self._run_checks()
+        self.assertEqual(self._named(checks, 'QoS Ingress (pppoe-wan)'), [])
+
+    def _dhcp_wan_behind_pppoe_modem(self):
+        (Path(self.sb.etc_config) / 'network').write_text(
+            "config globals 'globals'\n\toption packet_steering '1'\n"
+            "config device\n\toption name 'wan'\n\toption mtu '1500'\n"
+            "config interface 'wan'\n\toption device 'wan'\n\toption proto 'dhcp'\n"
+            "config interface 'lan'\n\toption proto 'static'\n\toption ipaddr '192.168.73.1'\n",
+            encoding='utf-8')
+        self._write('sys/class/net/wan/mtu', '1492\n')
+        self._write('tmp/ark-mtu-probed-wan', '1492\n')
+        self.sb.uci_set('dhcp.lan.ra_mtu=1500')
+
+    def test_doctor_adv_mtu_split_brain_dhcp_behind_pppoe_modem_router_only(self):
+        self._dhcp_wan_behind_pppoe_modem()
+        self._mode('router')
+        before = self.state()
+        checks, _ = self._run_checks()
+        self.assertEqual(before, self.state())
+        m = self._named(checks, 'Coerência MTU WAN/RA (wan)')
+        self.assertEqual([c['status'] for c in m], ['WARN'])
+        self.assertIn('kernel wan=1492', m[0]['message'])
+        self.assertIn('ra_mtu=1500', m[0]['message'])
+        self.assertIn('overhead 44 mpu 84', m[0]['message'])
+
+        checks, _ = self._run_checks('doctor-fix')
+        self.assertEqual(self.sb.uci_get('dhcp.lan.ra_mtu'), '1492')
+        self.assertEqual(self.sb.uci_get('network.@device[0].mtu'), '1500', 'MTU da porta WAN nunca muda as cegas')
+        self.assertEqual([c['status'] for c in self._named(checks, 'Coerência MTU WAN/RA (wan)')], ['FIXED'])
+        checks, _ = self._run_checks()
+        self.assertEqual([c['status'] for c in self._named(checks, 'Coerência MTU WAN/RA (wan)')], ['OK'])
+
+    def test_doctor_adv_ap_mode_skips_mtu_ra_and_ipv6_pd(self):
+        self._dhcp_wan_behind_pppoe_modem()
+        self._mode('ap')
+        self.spy('logread', "echo 'daemon.warn odhcpd[1]: A default route is present but there is no public prefix on lan thus we announce no default route by setting ra_lifetime to 0!'")
+        checks, _ = self._run_checks()
+        self.assertEqual(self._named(checks, 'Coerência MTU WAN/RA (wan)'), [])
+        self.assertEqual(self._named(checks, 'Delegação de Prefixo IPv6 (DHCPv6-PD)'), [])
+        self.assertEqual(self.sb.uci_get('dhcp.lan.ra_mtu'), '1500')
+
+    def test_doctor_adv_ipv6_pd_missing_warns_and_relay_is_silent(self):
+        with open(Path(self.sb.etc_config) / 'network', 'a', encoding='utf-8') as f:
+            f.write("\nconfig interface 'wan6'\n\toption device '@wan'\n\toption proto 'dhcpv6'\n")
+        self._mode('router')
+        self.spy('ubus', 'case "$*" in *"network.interface.wan6 status"*) '
+                 'printf \'{"up":true,"ipv6-address":[{"address":"2804:214:d:1f2e::1","mask":64}],"ipv6-prefix":[]}\\n\' ;; '
+                 '*) printf \'{}\\n\' ;; esac')
+        checks, _ = self._run_checks()
+        pd = self._named(checks, 'Delegação de Prefixo IPv6 (DHCPv6-PD)')
+        self.assertEqual([c['status'] for c in pd], ['WARN'])
+        self.assertIn('ra_lifetime=0', pd[0]['message'])
+
+        # wan6 parado, mas odhcpd acusa ausencia de prefixo publico => WARN pela evidencia do log
+        self.spy('ubus', "printf '{}\\n'")
+        self.spy('logread', "echo 'daemon.warn odhcpd[1]: A default route is present but there is no public prefix on lan thus we announce no default route by setting ra_lifetime to 0!'")
+        checks, _ = self._run_checks()
+        pd = self._named(checks, 'Delegação de Prefixo IPv6 (DHCPv6-PD)')
+        self.assertEqual([c['status'] for c in pd], ['WARN'])
+        self.assertIn("1x 'no public prefix on lan'", pd[0]['message'])
+
+        # Modo Relay IPv6 (repasse do /64) => intencional, silencioso
+        self.sb.run_sh("uci set equipe_dashboard.ipv6=ipv6; uci set equipe_dashboard.ipv6.relay='1'; uci commit equipe_dashboard")
+        checks, _ = self._run_checks()
+        self.assertEqual(self._named(checks, 'Delegação de Prefixo IPv6 (DHCPv6-PD)'), [])
+
+    def _cpu_topology(self, cores, affinity, rps, download):
+        self._write('proc/cpuinfo', ''.join(f'processor\t: {i}\n' for i in range(cores)))
+        hdr = '           ' + ''.join(f'CPU{i}       ' for i in range(cores)) + '\n'
+        lines = ''.join(f' {irq}:   1000   2000   GICv3 229 Level     15100000.ethernet\n' for irq in affinity)
+        lines += ' 83:   968   398730   GICv3 245 Level     mt7915e\n'
+        self._write('proc/interrupts', hdr + lines)
+        for irq, mask in affinity.items():
+            self._write(f'proc/irq/{irq}/smp_affinity', mask + '\n')
+        self._write('proc/irq/83/smp_affinity', '2\n')
+        for path, mask in rps.items():
+            self._write(f'sys/class/net/{path}/rps_cpus', mask + '\n')
+        self.sb.uci_set(f'sqm.wan1.download={download}')
+
+    def test_doctor_adv_irq_rps_no_false_positive_on_t1_and_w6x_pinning(self):
+        # WR3000 T1: irq76=1, irq77=2, wan RPS=3, ifb rx-0=1/rx-1=2
+        self._cpu_topology(2, {76: '1', 77: '2'},
+                           {'wan/queues/rx-0': '3', 'ifb4wan/queues/rx-0': '1', 'ifb4wan/queues/rx-1': '2', 'lan1/queues/rx-0': '1'}, 900000)
+        checks, _ = self._run_checks()
+        irq = self._named(checks, 'Afinidade IRQ/RPS (Multicore)')
+        self.assertEqual([c['status'] for c in irq], ['OK'])
+        self.assertIn('76=1 77=2', irq[0]['message'])
+
+        # W6x 4-core: Eth 0x2/0x8, RPS LAN 0x1 (singleq IFB)
+        self._cpu_topology(4, {76: '2', 77: '8'}, {'ifb4wan/queues/rx-0': '2', 'lan1/queues/rx-0': '1'}, 900000)
+        checks, _ = self._run_checks()
+        self.assertEqual([c['status'] for c in self._named(checks, 'Afinidade IRQ/RPS (Multicore)')], ['OK'])
+
+        # Tudo em CPU1 + RPS zerado em todas as filas + SQM 900 Mbps em 2 nucleos => WARN
+        self._cpu_topology(2, {76: '2', 77: '2'},
+                           {'wan/queues/rx-0': '0', 'ifb4wan/queues/rx-0': '0', 'ifb4wan/queues/rx-1': '0', 'lan1/queues/rx-0': '00000000', 'eth0/queues/rx-0': '0'}, 900000)
+        self._write('proc/irq/76/smp_affinity', '00000002\n')
+        checks, _ = self._run_checks()
+        irq = self._named(checks, 'Afinidade IRQ/RPS (Multicore)')
+        self.assertEqual([c['status'] for c in irq], ['WARN'])
+        self.assertIn('900 Mbps', irq[0]['message'])
+
+        # Mesmo cenario com SQM de 100 Mbps => sem alarme (um nucleo basta)
+        self.sb.uci_set('sqm.wan1.download=100000')
+        checks, _ = self._run_checks()
+        self.assertEqual([c['status'] for c in self._named(checks, 'Afinidade IRQ/RPS (Multicore)')], ['OK'])
+
+    def test_doctor_adv_netdev_budget_floor_and_bridger_router_mode(self):
+        import gzip
+        self.spy('zcat', 'exec gzip -dc "$@"')
+        self._write('proc/sys/net/core/netdev_budget_usecs', '4000\n')
+        # Sem /proc/config.gz o CONFIG_HZ e desconhecido => nenhum alarme
+        checks, _ = self._run_checks()
+        self.assertEqual(self._named(checks, 'Orçamento NAPI (netdev_budget_usecs)'), [])
+        cfg = self.root / 'proc/config.gz'
+        cfg.write_bytes(gzip.compress(b'CONFIG_HZ_1000=y\nCONFIG_HZ=1000\n'))
+        checks, _ = self._run_checks()
+        self.assertEqual(self._named(checks, 'Orçamento NAPI (netdev_budget_usecs)'), [], 'HZ=1000: piso 2000us')
+        cfg.write_bytes(gzip.compress(b'CONFIG_HZ_100=y\nCONFIG_HZ=100\n'))
+        checks, _ = self._run_checks()
+        nb = self._named(checks, 'Orçamento NAPI (netdev_budget_usecs)')
+        self.assertEqual([c['status'] for c in nb], ['WARN'])
+        self.assertIn('20000 us', nb[0]['message'])
+        self._write('proc/sys/net/core/netdev_budget_usecs', '20000\n')
+        checks, _ = self._run_checks()
+        self.assertEqual(self._named(checks, 'Orçamento NAPI (netdev_budget_usecs)'), [])
+
+        self.spy('pgrep', 'case "$*" in *bridger*) echo 1418; exit 0 ;; *) exit 1 ;; esac')
+        self._mode('router')
+        checks, _ = self._run_checks()
+        br = self._named(checks, 'Aceleração L2 (bridger)')
+        self.assertEqual([c['status'] for c in br], ['OK'])
+        self.assertIn('não acelera a WAN roteada', br[0]['message'])
+        self._mode('ap')
+        checks, _ = self._run_checks()
+        self.assertEqual(self._named(checks, 'Aceleração L2 (bridger)'), [])
+
+    def test_doctor_adv_rrmd_liveness_only_when_installed_and_eligible(self):
+        log = self.root / 'state/rrmd.log'
+        self._write('etc/init.d/ark-rrmd', f'#!/bin/sh\n[ "$1" = enabled ] && exit 0\necho "rrmd:$1" >> "{log}"\n', 0o755)
+        self._write('usr/lib/ark/ark-rrmd.uc', '#!/usr/bin/ucode\n', 0o755)
+        self._write('proc/meminfo', 'MemTotal:         239000 kB\n')
+        self.spy('ucode', 'exit 0')
+        self.spy('pgrep', 'exit 1')
+        checks, _ = self._run_checks()
+        rr = self._named(checks, 'RRM Inteligente (ark-rrmd)')
+        self.assertEqual([c['status'] for c in rr], ['WARN'])
+        self.assertFalse(log.exists(), 'doctor-run nao reinicia servicos')
+        checks, _ = self._run_checks('doctor-fix')
+        self.assertEqual([c['status'] for c in self._named(checks, 'RRM Inteligente (ark-rrmd)')], ['FIXED'])
+        self.assertIn('rrmd:restart', log.read_text(encoding='utf-8'))
+        self.spy('pgrep', 'case "$*" in *ark-rrmd.uc*) echo 3199; exit 0 ;; *) exit 1 ;; esac')
+        checks, _ = self._run_checks()
+        self.assertEqual([c['status'] for c in self._named(checks, 'RRM Inteligente (ark-rrmd)')], ['OK'])
+        # Ultra-Lite (< 192 MB) ou user_disabled => daemon nao sobe pelo init.d, logo sem alarme
+        self.spy('pgrep', 'exit 1')
+        self._write('proc/meminfo', 'MemTotal:         120000 kB\n')
+        checks, _ = self._run_checks()
+        self.assertEqual(self._named(checks, 'RRM Inteligente (ark-rrmd)'), [])
+
+    def test_doctor_adv_usteer_solo_sentinel_on_segregated_ssids_and_same_radio_dup_is_not_unified(self):
+        # Live 73.254 pos-remocao: CASA_ARK1 (2.4G) + CASA_ARK5g1 (5G) segregados, usteerd vivo, ssid_list sentinela
+        self._wifi_cfg([
+            ('default_radio0', 'radio0', 'CASA_ARK1', 'Chave-2g-1', ''),
+            ('default_radio1', 'radio1', 'CASA_ARK5g1', 'Chave-Igual-1', ''),
+        ])
+        (Path(self.sb.etc_config) / 'usteer').write_text(
+            "config usteer\n\toption local_mode '1'\n\tlist ssid_list '__ark_usteer_none__'\n", encoding='utf-8')
+        self.spy('pgrep', 'case "$*" in *usteerd*) echo 6641; exit 0 ;; *) exit 1 ;; esac')
+        checks, _ = self._run_checks()
+        us = self._named(checks, 'Band Steering (usteer)')
+        self.assertEqual([c['status'] for c in us], ['OK'])
+        self.assertIn('modo Solo ativo com 0 SSIDs elegíveis', us[0]['message'])
+
+        # VAP duplicada no MESMO radio com credenciais identicas: WARN dedicado e NAO conta como rede unificada
+        self._wifi_cfg([
+            ('default_radio0', 'radio0', 'CASA_ARK1', 'Chave-2g-1', ''),
+            ('default_radio1', 'radio1', 'CASA_ARK5g1', 'Chave-Igual-1', ''),
+            ('extra_gamer_r1', 'radio1', 'CASA_ARK5g1', 'Chave-Igual-1', ''),
+        ])
+        checks, _ = self._run_checks()
+        dup = self._named(checks, 'VAP Wi-Fi Duplicada')
+        self.assertEqual([c['status'] for c in dup], ['WARN'])
+        self.assertIn('default_radio1 e extra_gamer_r1', dup[0]['message'])
+        self.assertIn('modo Solo ativo com 0 SSIDs elegíveis', self._named(checks, 'Band Steering (usteer)')[0]['message'])
+        self.assertEqual([c['status'] for c in self._named(checks, 'Coerencia Criptografica Wi-Fi')], ['OK'])
+
+        # usteerd parado => mensagem historica de redes segregadas (zero regressao)
+        self.spy('pgrep', 'exit 1')
+        checks, _ = self._run_checks()
+        self.assertIn('Redes Wi-Fi segregadas', self._named(checks, 'Band Steering (usteer)')[0]['message'])
+
+    def test_doctor_adv_sqm_overhead_44_84_accepted_for_dhcp_behind_pppoe_modem(self):
+        # 73.254: proto=dhcp, wan_media=auto atras de modem PPPoE TIM com overhead 44 / mpu 84 (decisao A/B #357)
+        self._dhcp_wan_behind_pppoe_modem()
+        self.sb.run_sh(
+            "uci -q delete equipe_dashboard.wan_profiles.wan; uci commit equipe_dashboard; "
+            "uci set sqm.wan1.interface='wan'; uci set sqm.wan1.overhead='44'; uci set sqm.wan1.mpu='84'; "
+            "uci set sqm.wan1.tcMPU='84'; uci set sqm.wan1.linklayer='ethernet'; uci commit sqm"
+        )
+        checks, _ = self._run_checks()
+        ov = self._named(checks, 'SQM Overhead wan')
+        self.assertEqual([c['status'] for c in ov], ['OK'], ov)
+        self._run_checks('doctor-fix')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.overhead'), '44')
+        self.assertEqual(self.sb.uci_get('sqm.wan1.tcMPU'), '84')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

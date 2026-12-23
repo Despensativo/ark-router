@@ -71,7 +71,7 @@ def _make_minimal_env(bin_dir: Path, root_dir: Path) -> dict:
     for tool in (
         "sh", "awk", "sed", "tr", "head", "tail", "grep", "egrep",
         "dirname", "basename", "mkdir", "rm", "mv", "cp", "chmod",
-        "mktemp", "date", "cat", "tar", "find", "uname", "id", "df",
+        "mktemp", "date", "cat", "tar", "gzip", "gunzip", "find", "uname", "id", "df",
         "printf", "test", "wc", "cut", "ls", "ln", "touch",
     ):
         for d in ("/usr/bin", "/bin", "/sbin", "/usr/sbin"):

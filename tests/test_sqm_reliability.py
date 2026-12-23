@@ -1238,6 +1238,55 @@ printf 'k72_force0=%s\\n' "$(ARK_TEST_KVER=7.2.0 ark_sqm_ifb_cake_mq_min_kbps wa
         self.assertEqual(vals['k72_eth1'], '1000000')
         self.assertEqual(vals['k72_force0'], '0')
 
+    def test_cake_mq_tin_fix_gate_in_ingress_voice_tin_filters(self):
+        """Com cake_mq_tin_fix=1 (ark5/701-08), skbedit usa handle real (8001:2); sem ele (ark4/stock), mantem 0:2."""
+        root = Path(self.sb.temp_dir)
+        (root / 'sys' / 'class' / 'net' / 'eth1').mkdir(parents=True, exist_ok=True)
+        (root / 'sys' / 'class' / 'net' / 'ifb4eth1').mkdir(parents=True, exist_ok=True)
+        caps = root / 'sys' / 'kernel' / 'ark_caps'
+        caps.parent.mkdir(parents=True, exist_ok=True)
+        tc_log = root / 'tc_tin.log'
+        tc_stub = Path(self.sb.bin_dir) / 'tc'
+        tc_stub.write_text(f'''#!/bin/sh
+echo "$*" >> "{tc_log}"
+case "$*" in
+  "qdisc show dev ifb4eth1") echo "qdisc cake_mq 8001: root refcnt 2 bandwidth 740Mbit diffserv4 dual-dsthost nat wash" ;;
+  "qdisc show dev eth1") echo "qdisc ingress ffff: parent ffff:fff1" ;;
+  "filter show dev eth1 parent ffff:") echo "" ;;
+esac
+exit 0
+''')
+        tc_stub.chmod(0o755)
+        self.sb.uci_set('sqm.wan1.enabled=1')
+        self.sb.uci_set('sqm.wan1.interface=eth1')
+        self.sb.uci_set('sqm.wan1.iqdisc_opts=diffserv4 nat dual-dsthost wash ingress')
+
+        # 1. Sem cake_mq_tin_fix=1 (ark4 / stock) -> mantem 0:2
+        caps.write_text('ark_rev=4\ncake_mq_701_03=1\n')
+        r0 = self.sb.run_sh('ARK_SQM_TEST_TC=1; export ARK_SQM_TEST_TC; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_apply_ingress_voice_tin_filters eth1')
+        self.assertEqual(r0.returncode, 0, r0.stderr)
+        log0 = tc_log.read_text()
+        self.assertIn('skbedit priority 0:2', log0)
+        self.assertNotIn('skbedit priority 8001:2', log0)
+
+        # 2. Com cake_mq_tin_fix=1 (ark5 / 701-08) -> usa handle real do pai (8001:2)
+        tc_log.write_text('')
+        caps.write_text('ark_rev=5\ncake_mq_701_03=1\ncake_mq_tin_fix=1\n')
+        r1 = self.sb.run_sh('ARK_SQM_TEST_TC=1; export ARK_SQM_TEST_TC; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_apply_ingress_voice_tin_filters eth1')
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        log1 = tc_log.read_text()
+        self.assertIn('skbedit priority 8001:2', log1)
+        self.assertNotIn('skbedit priority 0:2', log1)
+
+        # 3. Mesmo com ark_kernel_accel=off, o kernel ark5 ainda tem 701-08 -> mantem 8001:2
+        tc_log.write_text('')
+        self.sb.uci_set('equipe_perf.settings=settings')
+        self.sb.uci_set('equipe_perf.settings.ark_kernel_accel=off')
+        r2 = self.sb.run_sh('ARK_SQM_TEST_TC=1; export ARK_SQM_TEST_TC; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_apply_ingress_voice_tin_filters eth1')
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        log2 = tc_log.read_text()
+        self.assertIn('skbedit priority 8001:2', log2)
+
 
 if __name__ == '__main__':
     unittest.main()

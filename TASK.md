@@ -1,3 +1,14 @@
+# ARK Router — Homologação MT7981B PPPoE/DHCP, HFSC `memory_limit`, Prévia SQM & `doctor_adv.sh` (`v2.2.49`)
+
+- **Data**: 21/12/2026
+- **Objetivo**: Consolidar a homologação real em `Cudy WR3000 v1` (`MT7981B`, `6.12.122 ark_rev=4`), generalizar o Perfil `C` para 2-core (DHCP + PPPoE), corrigir `drop_overmemory` do HFSC Turbo, adicionar prévia visual de velocidade estimada no modal SQM, integrar `doctor_adv.sh` com autocura DHCPv4/RPS e fechar 100% da paridade i18n PT-BR/EN/ES.
+- **Etapas**:
+  1. [x] **Homologação & Datapath 2-Core (`MT7981B`)**: PPPoE VLAN 100 `400/300 Mbps` `A+` bidirecional (`500/350` balanceado) e DHCP `500/500 Mbps` `A+` (Cabo & Wi-Fi `HE160`); Perfil `C` generalizado para DHCP + PPPoE (`hw-tune.sh`), `CAKE 1Q` `16Mb` (`no-split-gso`), fallback Best Effort sem `act_pedit`/`act_csum` em flash 16 MB SPI-NOR (`sqm.sh`, `qos-resources.sh`) e alinhamento `ram_tier` `256 MB` (`system_hardware_leds.sh`).
+  2. [x] **HFSC Turbo, Prévia SQM & Doctor/Hotplug**: `memory_limit` calibrado (`mem_rt`/`mem_bulk`/`mem_turbo`: `2/12/2 MB` em 256 MB, `4/24/4 MB` em 512 MB, `4/56/4 MB` em 1 GB) em `ark_hfsc_fqcodel.qos`; prévia `arkEstimateSqmGoodputMbps` (`ex-qos-goodput-preview`) exclusiva do modal SQM (`helpers.js`, `network.js`); `doctor_adv.sh`, autocura `dhcp.lan.dhcpv4='disabled'` (`doctor.sh`), hotplugs `90-ark-rps-tune` e `98-ark-hardware-tune`.
+  3. [x] **i18n Triplo, Bump `2.2.49` & Pacotes Locais**: `doctor_adv.sh` registrado em `audit_i18n.py`, `7.445` chaves em paridade 1:1:1 (`po/{pt-br,en,es}/ark.po`) + regras dinâmicas em `formatters.js` (`0` vazamentos `--strict`), bump `2.2.48 -> 2.2.49` e compilação local `.apk`/`.ipk` + `sha256sums-v2.2.49.txt` (Git local, sem commit/push nem deploy físico).
+
+---
+
 # ARK Router — Otimizações SQM/BQL/AQL, Gate Linux 7.2 `cake_mq`, RSS 4-Core & DHCP Option 61 (`v2.2.39`)
 
 - **Data**: 15/12/2026

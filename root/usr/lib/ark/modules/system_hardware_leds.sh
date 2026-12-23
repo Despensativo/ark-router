@@ -1023,17 +1023,17 @@ detect_hardware_silicon_profile() {
 	[ -n "$silicon_mem_total_kb" ] && [ "$silicon_mem_total_kb" -gt 0 ] 2>/dev/null || silicon_mem_total_kb=262144
 	silicon_mem_total_mb=$((silicon_mem_total_kb / 1024))
 
-	# RAM Tier
-	if [ "$silicon_mem_total_mb" -lt 128 ]; then
+	# RAM Tier (alinhado aos limiares reais em KiB de hw-tune.sh: placas 256 MB reportam ~233 MB em MemTotal)
+	if [ "$silicon_mem_total_kb" -lt 114688 ]; then
 		silicon_ram_tier="ultra_low"
 		silicon_ram_tier_desc="Ultra-Leve (< 128 MB)"
-	elif [ "$silicon_mem_total_mb" -lt 256 ]; then
+	elif [ "$silicon_mem_total_kb" -le 196608 ]; then
 		silicon_ram_tier="low"
 		silicon_ram_tier_desc="Econômica (128 MB - 256 MB)"
-	elif [ "$silicon_mem_total_mb" -lt 512 ]; then
+	elif [ "$silicon_mem_total_kb" -le 393216 ]; then
 		silicon_ram_tier="standard"
 		silicon_ram_tier_desc="Padrão (256 MB - 512 MB)"
-	elif [ "$silicon_mem_total_mb" -lt 1024 ]; then
+	elif [ "$silicon_mem_total_kb" -le 1572864 ]; then
 		silicon_ram_tier="high"
 		silicon_ram_tier_desc="Alto Desempenho (512 MB - 1 GB)"
 	else

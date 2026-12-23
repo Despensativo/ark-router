@@ -3147,6 +3147,7 @@ EOF
 
 		# 1. Sanitizacao completa do DHCP local (dhcpv4/dhcpv6/ra/ndp disabled, limpa dhcp_option/dns com snapshot e remove /tmp/dhcp.leases)
 		ark_ap_sanitize_dhcp_lan mesh
+		command -v ark_ap_suspend_l3_uci >/dev/null 2>&1 && ark_ap_suspend_l3_uci mesh
 
 		# 2. Configura IP da interface LAN
 		if [ "$ip_mode" = "dhcp" ]; then
@@ -3414,7 +3415,7 @@ EOF
 				sleep 2
 				/etc/init.d/network restart
 				sleep 2
-				for ap_svc in dnsmasq odhcpd mwan3; do
+				for ap_svc in dnsmasq odhcpd mwan3 sqm miniupnpd; do
 					[ -x "/etc/init.d/$ap_svc" ] && {
 						"/etc/init.d/$ap_svc" stop >/dev/null 2>&1 || true
 						"/etc/init.d/$ap_svc" disable >/dev/null 2>&1 || true
@@ -3443,6 +3444,7 @@ EOF
 	wifi-mesh-satellite-revert)
 		# 1. Restaura DHCP local e log_size com base nos snapshots previos
 		ark_ap_restore_dhcp_lan mesh
+		command -v ark_ap_restore_l3_uci >/dev/null 2>&1 && ark_ap_restore_l3_uci mesh
 		ark_ap_restore_log_size mesh
 
 		# 2. Restaura IP e máscara da LAN do snapshot; se clean slate, usa perfil do roteador

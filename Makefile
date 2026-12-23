@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-ark-router
-PKG_VERSION:=2.2.48
+PKG_VERSION:=3.0.0
 PKG_RELEASE:=1
 PKG_MAINTAINER:=ARK Router contributors
 PKG_LICENSE:=MIT
@@ -27,7 +27,7 @@ define Package/luci-app-ark-router
   TITLE:=ARK Router Lite operational dashboard
   PKGARCH:=all
   CONFLICTS:=luci-app-ark-router-full luci-app-ark-router-ap
-  DEPENDS:=+luci-base +rpcd +nlbwmon +luci-app-nlbwmon +kmod-sched-act-police +irqbalance +luci-app-package-manager +luci-app-attendedsysupgrade +attendedsysupgrade-common +owut +luci-app-sqm +luci-app-mwan3 +luci-app-upnp +miniupnpd-nftables +kmod-tun +iwinfo +ca-bundle +curl $(ARK_QOS_DEPENDS)
+  DEPENDS:=+luci-base +rpcd +kmod-sched-act-police +luci-app-package-manager +luci-app-sqm +luci-app-upnp +miniupnpd-nftables +kmod-tun +iwinfo +ca-bundle +curl $(ARK_QOS_DEPENDS)
 endef
 
 define Package/luci-app-ark-router/description
@@ -47,7 +47,7 @@ define Package/luci-app-ark-router-full
   TITLE:=ARK Router Full operational dashboard
   PKGARCH:=all
   CONFLICTS:=luci-app-ark-router luci-app-ark-router-ap
-  DEPENDS:=+luci-base +rpcd +nlbwmon +luci-app-nlbwmon +kmod-sched-act-police +irqbalance +luci-app-sqm +luci-app-mwan3 +luci-app-upnp +miniupnpd-nftables +zerotier +kmod-tun +kmod-jool-netfilter +jool-tools-netfilter +iwinfo +luci-app-package-manager +luci-app-attendedsysupgrade +attendedsysupgrade-common +owut +ca-bundle +curl $(ARK_QOS_DEPENDS)
+  DEPENDS:=+luci-base +rpcd +nlbwmon +luci-app-nlbwmon +kmod-sched-act-police +irqbalance +luci-app-sqm +luci-app-mwan3 +luci-app-upnp +miniupnpd-nftables +zerotier +kmod-tun +kmod-jool-netfilter +jool-tools-netfilter +iwinfo +luci-app-package-manager +ca-bundle +curl $(ARK_QOS_DEPENDS)
 endef
 
 define Package/luci-app-ark-router-full/description
@@ -64,7 +64,7 @@ define Package/luci-app-ark-router-ap
   TITLE:=ARK Router AP Satellite operational dashboard (16 MB Flash)
   PKGARCH:=all
   CONFLICTS:=luci-app-ark-router luci-app-ark-router-full
-  DEPENDS:=+luci-base +rpcd +iwinfo +luci-app-package-manager +luci-app-attendedsysupgrade +attendedsysupgrade-common +owut +luci-app-uhttpd +luci-i18n-uhttpd-pt-br
+  DEPENDS:=+luci-base +rpcd +iwinfo +luci-app-package-manager +luci-app-uhttpd +luci-i18n-uhttpd-pt-br
 endef
 
 define Package/luci-app-ark-router-ap/description
@@ -80,6 +80,8 @@ define Package/luci-app-ark-router/conffiles
 /etc/config/qos_equipe
 /etc/config/equipe_perf
 /etc/config/starlink_telemetry
+/etc/config/ark_shaper
+/etc/config/ark_cone
 endef
 
 define Package/luci-app-ark-router-full/conffiles
@@ -88,6 +90,8 @@ define Package/luci-app-ark-router-full/conffiles
 /etc/config/qos_equipe
 /etc/config/equipe_perf
 /etc/config/starlink_telemetry
+/etc/config/ark_shaper
+/etc/config/ark_cone
 endef
 
 define Package/luci-app-ark-router-ap/conffiles
@@ -96,6 +100,8 @@ define Package/luci-app-ark-router-ap/conffiles
 /etc/config/qos_equipe
 /etc/config/equipe_perf
 /etc/config/starlink_telemetry
+/etc/config/ark_shaper
+/etc/config/ark_cone
 endef
 
 define Build/Compile
@@ -160,7 +166,7 @@ if [ -n "$$avail" ] && [ "$$avail" -gt 0 ]; then
 	fi
 fi
 mkdir -p "$${_ark_rp}/tmp/ark-cfg-preserve" 2>/dev/null || true
-for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry ark_shaper ark_cone; do
 	[ -f "$${_ark_rp}/etc/config/$$cfg" ] && cp -af "$${_ark_rp}/etc/config/$$cfg" "$${_ark_rp}/tmp/ark-cfg-preserve/$$cfg" 2>/dev/null || true
 done
 exit 0
@@ -186,7 +192,7 @@ if [ -n "$$avail" ] && [ "$$avail" -gt 0 ]; then
 	fi
 fi
 mkdir -p "$${_ark_rp}/tmp/ark-cfg-preserve" 2>/dev/null || true
-for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry ark_shaper ark_cone; do
 	[ -f "$${_ark_rp}/etc/config/$$cfg" ] && cp -af "$${_ark_rp}/etc/config/$$cfg" "$${_ark_rp}/tmp/ark-cfg-preserve/$$cfg" 2>/dev/null || true
 done
 exit 0
@@ -211,7 +217,7 @@ if [ -n "$$avail" ] && [ "$$avail" -gt 0 ]; then
 	fi
 fi
 mkdir -p "$${_ark_rp}/tmp/ark-cfg-preserve" 2>/dev/null || true
-for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry ark_shaper ark_cone; do
 	[ -f "$${_ark_rp}/etc/config/$$cfg" ] && cp -af "$${_ark_rp}/etc/config/$$cfg" "$${_ark_rp}/tmp/ark-cfg-preserve/$$cfg" 2>/dev/null || true
 done
 exit 0
@@ -221,7 +227,7 @@ define Package/luci-app-ark-router/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
 	_ark_pi_rp="$${ARK_ROOT:-}"
-	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry ark_shaper ark_cone; do
 		[ -f "$${_ark_pi_rp}/tmp/ark-cfg-preserve/$$cfg" ] && cp -af "$${_ark_pi_rp}/tmp/ark-cfg-preserve/$$cfg" "$${_ark_pi_rp}/etc/config/$$cfg" 2>/dev/null || true
 		rm -f "$${_ark_pi_rp}/etc/config/$$cfg.apk-new" "$${_ark_pi_rp}/etc/config/$$cfg-opkg" 2>/dev/null || true
 	done
@@ -247,7 +253,7 @@ define Package/luci-app-ark-router/postinst
 	chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-doctor /usr/sbin/equipe-traffic-history /usr/sbin/ark-* /usr/sbin/starlink-* /usr/lib/ark/ark-control /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /etc/odhcp6c.user.d/* /lib/netifd/proto/*.sh /etc/init.d/equipe-traffic-history /etc/init.d/ark-* /etc/init.d/starlink-* /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro /usr/libexec/ark-theme-led /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 	chmod 0600 /etc/config/starlink_telemetry 2>/dev/null || true
 	rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
-	for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
+	for _ucid in 99-ark-cone-rom 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi 99-ark-shaper-rom 99-ark-uhttpd-turbo; do
 		[ -f "/etc/uci-defaults/$$_ucid" ] && /bin/sh "/etc/uci-defaults/$$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$$_ucid" 2>/dev/null || true
 	done
 	[ -x /etc/init.d/ark-clock-preserver ] && /etc/init.d/ark-clock-preserver enable 2>/dev/null || true
@@ -326,7 +332,7 @@ define Package/luci-app-ark-router-full/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
 	_ark_pi_rp="$${ARK_ROOT:-}"
-	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry ark_shaper ark_cone; do
 		[ -f "$${_ark_pi_rp}/tmp/ark-cfg-preserve/$$cfg" ] && cp -af "$${_ark_pi_rp}/tmp/ark-cfg-preserve/$$cfg" "$${_ark_pi_rp}/etc/config/$$cfg" 2>/dev/null || true
 		rm -f "$${_ark_pi_rp}/etc/config/$$cfg.apk-new" "$${_ark_pi_rp}/etc/config/$$cfg-opkg" 2>/dev/null || true
 	done
@@ -352,7 +358,7 @@ define Package/luci-app-ark-router-full/postinst
 	chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-doctor /usr/sbin/equipe-traffic-history /usr/sbin/ark-* /usr/sbin/starlink-* /usr/lib/ark/ark-control /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /etc/odhcp6c.user.d/* /lib/netifd/proto/*.sh /etc/init.d/equipe-traffic-history /etc/init.d/ark-* /etc/init.d/starlink-* /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro /usr/libexec/ark-theme-led /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 	chmod 0600 /etc/config/starlink_telemetry 2>/dev/null || true
 	rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
-	for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
+	for _ucid in 99-ark-cone-rom 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi 99-ark-shaper-rom 99-ark-uhttpd-turbo; do
 		[ -f "/etc/uci-defaults/$$_ucid" ] && /bin/sh "/etc/uci-defaults/$$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$$_ucid" 2>/dev/null || true
 	done
 	[ -x /etc/init.d/ark-clock-preserver ] && /etc/init.d/ark-clock-preserver enable 2>/dev/null || true
@@ -431,7 +437,7 @@ define Package/luci-app-ark-router-ap/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
 	_ark_pi_rp="$${ARK_ROOT:-}"
-	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+	for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry ark_shaper ark_cone; do
 		[ -f "$${_ark_pi_rp}/tmp/ark-cfg-preserve/$$cfg" ] && cp -af "$${_ark_pi_rp}/tmp/ark-cfg-preserve/$$cfg" "$${_ark_pi_rp}/etc/config/$$cfg" 2>/dev/null || true
 		rm -f "$${_ark_pi_rp}/etc/config/$$cfg.apk-new" "$${_ark_pi_rp}/etc/config/$$cfg-opkg" 2>/dev/null || true
 	done
@@ -457,7 +463,7 @@ define Package/luci-app-ark-router-ap/postinst
 	chmod +x /usr/sbin/equipe-dashboard-control /usr/sbin/ark-doctor /usr/sbin/equipe-traffic-history /usr/sbin/ark-* /usr/sbin/starlink-* /usr/lib/ark/ark-control /usr/lib/ark/*.sh /usr/lib/ark/*.uc /usr/lib/ark/modules/*.sh /usr/lib/sqm/*.qos /etc/ppp/ip-up.d/* /etc/odhcp6c.user.d/* /lib/netifd/proto/*.sh /etc/init.d/equipe-traffic-history /etc/init.d/ark-* /etc/init.d/starlink-* /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* /usr/libexec/ark-starlink-telemetry /usr/libexec/ark-theme-ro /usr/libexec/ark-theme-led /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /www/cgi-bin/ark-cluster-api 2>/dev/null || true
 	chmod 0600 /etc/config/starlink_telemetry 2>/dev/null || true
 	rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
-	for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
+	for _ucid in 99-ark-cone-rom 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi 99-ark-shaper-rom 99-ark-uhttpd-turbo; do
 		[ -f "/etc/uci-defaults/$$_ucid" ] && /bin/sh "/etc/uci-defaults/$$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$$_ucid" 2>/dev/null || true
 	done
 	[ -x /etc/init.d/ark-clock-preserver ] && /etc/init.d/ark-clock-preserver enable 2>/dev/null || true
@@ -529,7 +535,7 @@ define ArkCommonPrerm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
 case "$${1:-}:$${2:-}" in *upgrade*) exit 0 ;; esac
-for svc in ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-einat ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch ark-roam-rebind ark-rrmd; do
+for svc in ark-cone ark-shaper ark-clock-preserver ark-port-ledd ark-rainbowd equipe-traffic-history ark-autowan ark-einat ark-firewall-guard ark-hardware-tune ark-pppoe-early ark-zerotier-ram ark-safe-shutdown starlink-telemetry ark-netwatch ark-roam-rebind ark-rrmd; do
 	[ -x "/etc/init.d/$$svc" ] && "/etc/init.d/$$svc" stop >/dev/null 2>&1 || true
 	[ -x "/etc/init.d/$$svc" ] && "/etc/init.d/$$svc" disable >/dev/null 2>&1 || true
 done

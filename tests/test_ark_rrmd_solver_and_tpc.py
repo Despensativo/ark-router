@@ -1756,12 +1756,14 @@ def test_al_ark_032_musl_posix_ere_regex_audit_and_mbp_proc_net_dev() -> None:
     libc = ctypes.CDLL(lib_path) if lib_path else None
 
     class _RegexT(ctypes.Structure):
-        _fields_ = [
-            ("re_magic", ctypes.c_int),
-            ("re_nsub", ctypes.c_size_t),
-            ("re_endp", ctypes.c_char_p),
-            ("re_g", ctypes.c_void_p),
-        ]
+        # 256-byte 8-byte-aligned opaque buffer covers BSD/macOS (32 B), musl (64 B), and glibc (64 B) regex_t
+        _fields_ = [("_opaque", ctypes.c_uint64 * 32)]
+
+    if libc is not None:
+        libc.regcomp.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        libc.regcomp.restype = ctypes.c_int
+        libc.regfree.argtypes = [ctypes.c_void_p]
+        libc.regfree.restype = None
 
     uc_dir = REPO_ROOT / "root" / "usr" / "lib" / "ark"
     uc_files = sorted(uc_dir.glob("*.uc"))

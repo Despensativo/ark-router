@@ -67,6 +67,28 @@ for (let dir in multi_candidates) {
 let step_count = length(rainbow_lut);
 let current_interval = 40;
 
+function ws2812b_rainbow_blocked(cursor) {
+	if (root_dir != "" && getenv("ARK_TEST_WS2812B_GUARD") != "1") {
+		return false;
+	}
+	let mod_dir = (root_dir ? root_dir + "/sys/module/leds_ws2812b" : "/sys/module/leds_ws2812b");
+	if (!fs.stat(mod_dir)) {
+		return false;
+	}
+	let allow_unsafe = cursor.get("system", "led_status", "allow_unsafe_ws2812b");
+	if (allow_unsafe == "1") {
+		return false;
+	}
+	let caps_path = (root_dir ? root_dir + "/sys/kernel/ark_caps" : "/sys/kernel/ark_caps");
+	let caps_txt = fs.readfile(caps_path) || "";
+	let caps_norm = " " + replace(replace(replace(caps_txt, "\n", " "), "\r", " "), "\t", " ") + " ";
+	if (index(caps_norm, " spi_mt65xx_fix=1 ") >= 0) {
+		return false;
+	}
+	system("logger -t ark-rainbowd 'Rainbow bloqueado por seguranca: leds_ws2812b sem spi_mt65xx_fix=1 (evita panic mtk_spi_interrupt_thread). Use system.led_status.allow_unsafe_ws2812b=1 para forcar.' >/dev/null 2>&1");
+	return true;
+}
+
 function check_uci_config() {
 	let uci_dir = getenv("UCI_CONFIG_DIR");
 	let cursor = uci_dir ? uci.cursor(uci_dir) : uci.cursor();
@@ -75,6 +97,9 @@ function check_uci_config() {
 	let speed = cursor.get("system", "led_status", "speed") || "normal";
 
 	if (enabled == "0" || effect != "rainbow") {
+		return false;
+	}
+	if (ws2812b_rainbow_blocked(cursor)) {
 		return false;
 	}
 

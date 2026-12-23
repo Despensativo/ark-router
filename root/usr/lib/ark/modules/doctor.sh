@@ -8,10 +8,12 @@ _ARK_DOCTOR_SH_LOADED=1
 
 # Ensure common and sqm libraries are loaded
 _lib="${ARK_LIB_DIR:-/usr/lib/ark}"
+[ -d "$_lib" ] || [ ! -d "root/usr/lib/ark" ] || _lib="root/usr/lib/ark"
 [ -d "$_lib" ] || _lib="$(dirname "$0")/.."
 [ -f "${_lib}/common.sh" ] && ! command -v json_escape >/dev/null 2>&1 && . "${_lib}/common.sh"
 [ -f "${_lib}/roaming.sh" ] && ! command -v ark_usteer_expected_local_mode >/dev/null 2>&1 && . "${_lib}/roaming.sh"
 [ -f "${_lib}/modules/rrm.sh" ] && ! command -v ark_ap_sanitize_dhcp_lan >/dev/null 2>&1 && . "${_lib}/modules/rrm.sh"
+[ -f "${_lib}/modules/doctor_adv.sh" ] && . "${_lib}/modules/doctor_adv.sh"
 [ -f "${_lib}/modules/sqm.sh" ] && ! command -v sqm_section_for_network >/dev/null 2>&1 && . "${_lib}/modules/sqm.sh"
 [ -f "${_lib}/modules/network.sh" ] && ! command -v ensure_mwan3_ark_config >/dev/null 2>&1 && . "${_lib}/modules/network.sh"
 unset _lib
@@ -401,7 +403,8 @@ ark_doctor_audit() {
 								case "$cur_ov" in 38|42|46|44|34) ;; *) ov_mismatch=1 ;; esac
 								;;
 							*)
-								case "$cur_ov" in 18|22|26|38|42) ;; *) ov_mismatch=1 ;; esac
+								# 44/48: IPoE/DHCP atras de modem PPPoE (TIM/GPON) usa framing PPPoE completo (44/84)
+								case "$cur_ov" in 18|22|26|38|42|44|48) ;; *) ov_mismatch=1 ;; esac
 								;;
 						esac
 					fi
@@ -757,12 +760,15 @@ ark_doctor_audit() {
 			fi
 		fi
 	done
+	# 4b. Split-brain MTU WAN (DHCP atras de modem PPPoE) vs ra_mtu + QoS ingress Best Effort (doctor_adv.sh)
+	_doc_adv_wan_mtu_ra
 	if [ "$auto_fix" = 1 ]; then
 		command -v ark_ensure_wan_mtu_fix >/dev/null 2>&1 && ark_ensure_wan_mtu_fix
 		if ! ark_is_satellite_or_ap && ! ark_is_hub_mode; then
 			command -v ark_sync_lan_ipv6_ra_mtu >/dev/null 2>&1 && ark_sync_lan_ipv6_ra_mtu
 		fi
 	fi
+	_doc_adv_sqm_ingress
 
 	has_ppe=0
 	ark_has_ppe_offload && has_ppe=1
@@ -1004,6 +1010,26 @@ ark_doctor_audit() {
 				[ -r "$_rf" ] || continue
 				grep -Eq '^[ \t]*[^#].*pkgs\.ark-router\.org' "$_rf" 2>/dev/null && _has_legacy_feed=1
 				grep -Eq "^[ \t]*https://despensativo\.github\.io/ark-router-kernel/.*/kmods/${_krel_esc}-[0-9]+-${_vm_pat}/" "$_rf" 2>/dev/null && _has_kmod_feed=1
+				if [ "$_has_kmod_feed" != "1" ] && [ -r "${ARK_ROOT:-}/usr/share/ark-local-feed/kmods/packages.adb" ] && \
+				   grep -Eq '^[ 	]*/usr/share/ark-local-feed/kmods/packages\.adb([ 	]|$)' "$_rf" 2>/dev/null; then
+					if [ -n "$_vm_doc" ]; then
+						local _kapk
+						for _kapk in "${ARK_ROOT:-}/usr/share/ark-local-feed/packages/kernel-${_krel_doc}~${_vm_doc}"*.apk \
+						             "${ARK_ROOT:-}/usr/share/ark-local-feed/kmods/kernel-${_krel_doc}~${_vm_doc}"*.apk; do
+							if [ -r "$_kapk" ]; then
+								_has_kmod_feed=1
+								break
+							fi
+						done
+						if [ "$_has_kmod_feed" != "1" ] && { \
+						   grep -Fq "${_krel_doc}~${_vm_doc}" "${ARK_ROOT:-}/usr/share/ark-local-feed/packages/index.json" 2>/dev/null || \
+						   grep -Fq "${_krel_doc}~${_vm_doc}" "${ARK_ROOT:-}/usr/share/ark-local-feed/kmods/index.json" 2>/dev/null; }; then
+							_has_kmod_feed=1
+						fi
+					else
+						_has_kmod_feed=1
+					fi
+				fi
 			done
 			if [ "$_has_legacy_feed" = "1" ]; then
 				if [ "$auto_fix" = 1 ]; then
@@ -1074,10 +1100,21 @@ ark_doctor_audit() {
 		else
 			add_check "Tabela de Clientes" "FAIL" "Servidor DHCP/DNS (dnsmasq) inativo! Clientes podem ficar sem IP."
 		fi
-	elif [ "$lan_dhcp_ignore" = "1" ]; then
+	elif [ "$lan_dhcp_ignore" = "1" ] || [ "$($uci_cmd get dhcp.lan.dhcpv4 2>/dev/null || echo '')" = "disabled" ]; then
 		doc_v6_mode="$($uci_cmd get equipe_dashboard.ipv6.mode 2>/dev/null || echo 'dual_stack')"
+		local doc_l_v4="$($uci_cmd get dhcp.lan.dhcpv4 2>/dev/null || echo '')"
 		if [ "$doc_v6_mode" = "ipv6_only" ]; then
 			add_check "Tabela de Clientes" "OK" "Modo IPv6-Only Global ativo: DHCPv4 desativado intencionalmente (endereçamento via RA/DHCPv6 + NAT64)."
+		elif [ "$lan_dhcp_ignore" != "1" ] && [ "$doc_l_v4" = "disabled" ]; then
+			if [ "$auto_fix" = 1 ]; then
+				$uci_cmd set dhcp.lan.dhcpv4='server'
+				$uci_cmd commit dhcp 2>/dev/null || true
+				[ -z "${ARK_ROOT:-}" ] && [ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+				fixes_applied=$((fixes_applied + 1))
+				add_check "Tabela de Clientes" "FIXED" "DHCPv4 reativado (dhcp.lan.dhcpv4 estava 'disabled' apesar de ignore=0) e dnsmasq reiniciado."
+			else
+				add_check "Tabela de Clientes" "WARN" "DHCPv4 desativado (dhcp.lan.dhcpv4=disabled) apesar de ignore=0 — clientes ficam sem IPv4 automatico."
+			fi
 		else
 			add_check "Tabela de Clientes" "WARN" "Servidor DHCP local desativado (dhcp.lan.ignore=1). Aparelhos locais exigem IP estatico."
 		fi
@@ -1309,6 +1346,7 @@ ark_doctor_audit() {
 	else
 		add_check "Integridade do Firewall" "WARN" "Backend nao identificado; nenhuma regra foi alterada."
 	fi
+	_doc_adv_fw_zones
 
 	# 11. Blindagem WAN6 e Processos DHCPv6
 	if ark_is_satellite_or_ap; then
@@ -1882,6 +1920,7 @@ ark_doctor_audit() {
 				add_check "Coerência IPv6 (Dashboard vs LAN)" "OK" "Modo $ipv6_mode preservado aguardando conectividade IPv6 na WAN."
 			fi
 		fi
+		_doc_adv_ipv6_pd
 
 		# 11c.2 Integridade Inteligente de Fallback NAT64 / DNS64 (Jool para IPv6 Puro)
 		nat64_per_dev_cnt=0
@@ -2099,124 +2138,10 @@ ark_doctor_audit() {
 		ap_sections="$ap_sections $sec"
 	done
 
-	local processed_ssids=""
-	local has_unified_wifi=0
-	local unified_ssids=""
-	local wifi_needs_reload=0
-	local crypto_checked_count=0
-	local crypto_mismatch_count=0
-	local crypto_key_mismatch_count=0
-	local split_enc="$($uci_cmd get equipe_dashboard.wifi.split_enc 2>/dev/null || echo 0)"
-
-	for sec1 in $ap_sections; do
-		local chk_ssid="$($uci_cmd get "wireless.$sec1.ssid" 2>/dev/null || echo '')"
-		[ -n "$chk_ssid" ] || continue
-
-		case "|${processed_ssids}|" in
-			*"|${chk_ssid}|"*) continue ;;
-		esac
-		processed_ssids="${processed_ssids}|${chk_ssid}"
-
-		local matching_secs=""
-		local matching_count=0
-		local first_enc=""
-		local first_key=""
-		local enc_mismatch=0
-		local key_mismatch=0
-		local enc_summary=""
-		local has_sae=0
-
-		for other_sec in $ap_sections; do
-			local s_ssid="$($uci_cmd get "wireless.$other_sec.ssid" 2>/dev/null || echo '')"
-			[ "$s_ssid" = "$chk_ssid" ] || continue
-
-			matching_count=$((matching_count + 1))
-			matching_secs="$matching_secs $other_sec"
-
-			local s_enc="$($uci_cmd get "wireless.$other_sec.encryption" 2>/dev/null || echo 'none')"
-			local s_key="$($uci_cmd get "wireless.$other_sec.key" 2>/dev/null || echo '')"
-			local s_dev="$($uci_cmd get "wireless.$other_sec.device" 2>/dev/null || echo "$other_sec")"
-
-			case "$s_enc" in *sae*) has_sae=1 ;; esac
-
-			local s_band="$($uci_cmd get "wireless.$s_dev.band" 2>/dev/null || echo '')"
-			[ -n "$s_band" ] || s_band="$($uci_cmd get "wireless.$s_dev.hwmode" 2>/dev/null || echo '')"
-			local s_ht="$($uci_cmd get "wireless.$s_dev.htmode" 2>/dev/null || echo '')"
-			local s_label
-			case "$s_band:$s_ht" in
-				*6g*|3:*|*:HT320|*:EHT320) s_label="6GHz" ;;
-				*5g*|*11a*|*11bea*) s_label="5GHz" ;;
-				*2g*|*11g*|*11b*|*11n*) s_label="2.4GHz" ;;
-				*) s_label="$s_dev" ;;
-			esac
-
-			enc_summary="${enc_summary} [${s_label}: ${s_enc}]"
-
-			# Em 6GHz, WPA3 puro (sae) e compativel com WPA2/WPA3 hibrido (sae-mixed) em 2.4/5GHz
-			local s_enc_norm="$s_enc"
-			if [ "$s_label" = "6GHz" ] && [ "$s_enc" = "sae" ]; then
-				s_enc_norm="sae-mixed"
-			fi
-
-			if [ -z "$first_enc" ]; then
-				first_enc="$s_enc_norm"
-				first_key="$s_key"
-			else
-				if [ "$split_enc" != "1" ] && [ "$s_enc_norm" != "$first_enc" ] && ! { [ "$s_enc_norm" = "sae" ] && [ "$first_enc" = "sae-mixed" ]; } && ! { [ "$s_enc_norm" = "sae-mixed" ] && [ "$first_enc" = "sae" ]; }; then
-					enc_mismatch=1
-				fi
-				if [ "$s_key" != "$first_key" ]; then
-					key_mismatch=1
-				fi
-			fi
-		done
-
-		# Se o mesmo SSID existe em 2 ou mais interfaces AP ativas (Rede Unificada)
-		if [ "$matching_count" -ge 2 ]; then
-			has_unified_wifi=1
-			unified_ssids="${unified_ssids} '${chk_ssid}'"
-			crypto_checked_count=$((crypto_checked_count + 1))
-
-			if [ "$key_mismatch" = 1 ]; then
-				crypto_key_mismatch_count=$((crypto_key_mismatch_count + 1))
-				add_check "Coerencia de Senha Wi-Fi" "FAIL" "SSID '${chk_ssid}' possui senhas diferentes entre as bandas. A troca de banda desconecta os clientes."
-			fi
-
-			if [ "$enc_mismatch" = 1 ]; then
-				crypto_mismatch_count=$((crypto_mismatch_count + 1))
-				if [ "$auto_fix" = 1 ]; then
-					local target_enc="sae-mixed"
-					[ "$has_sae" = 1 ] || target_enc="psk2"
-					for fix_sec in $matching_secs; do
-						local fix_dev="$($uci_cmd get "wireless.$fix_sec.device" 2>/dev/null || echo "$fix_sec")"
-						local fix_band="$($uci_cmd get "wireless.$fix_dev.band" 2>/dev/null || echo '')"
-						local fix_ht="$($uci_cmd get "wireless.$fix_dev.htmode" 2>/dev/null || echo '')"
-						case "$fix_band:$fix_ht" in
-							*6g*|3:*|*:HT320|*:EHT320)
-								$uci_cmd set "wireless.$fix_sec.encryption=sae"
-								$uci_cmd set "wireless.$fix_sec.ieee80211w=2"
-								;;
-							*)
-								$uci_cmd set "wireless.$fix_sec.encryption=$target_enc"
-								;;
-						esac
-					done
-					$uci_cmd commit wireless 2>/dev/null || true
-					wifi_needs_reload=1
-					fixes_applied=$((fixes_applied + 1))
-					add_check "Coerencia Criptografica Wi-Fi" "FIXED" "SSID '${chk_ssid}' com seguranca divergente (${enc_summary# }). Criptografia unificada para '${target_enc}' (WPA2/WPA3), restaurando o Roaming 802.11v suave."
-				else
-					add_check "Coerencia Criptografica Wi-Fi" "WARN" "SSID '${chk_ssid}' com seguranca divergente (${enc_summary# }). Prejudica a transição suave (802.11v/roaming) entre bandas."
-				fi
-			fi
-		fi
-	done
-
-	if [ "$crypto_checked_count" -gt 0 ] && [ "$crypto_mismatch_count" -eq 0 ]; then
-		add_check "Coerencia Criptografica Wi-Fi" "OK" "Criptografia e credenciais unificadas em todas as bandas dos SSIDs ativos."
-	elif [ "$crypto_checked_count" -eq 0 ]; then
-		add_check "Coerencia Criptografica Wi-Fi" "OK" "Roteador sem redes Wi-Fi unificadas multi-banda (não aplicável)."
-	fi
+	local has_unified_wifi=0 unified_ssids="" wifi_needs_reload=0
+	# Senha/criptografia/PMF/VAP duplicada no mesmo radio + PSK-MISMATCH + beacon_rate (doctor_adv.sh)
+	_doc_adv_wifi_crypto "$ap_sections"
+	_doc_adv_wifi_hygiene
 
 	# 12b. Auditoria e Autocura de Compatibilidade WPA3 vs 802.11r (FT-SAE)
 	# Em redes WPA3 (sae/sae-mixed), ft_psk_generate_local=1 quebra a associação de clientes Wi-Fi 6/6E/7
@@ -2318,7 +2243,11 @@ ark_doctor_audit() {
 		[ "$auto_fix" = 1 ] && [ -x "${root_prefix}/etc/init.d/usteer" ] && { "${root_prefix}/etc/init.d/usteer" stop >/dev/null 2>&1 || true; "${root_prefix}/etc/init.d/usteer" disable >/dev/null 2>&1 || true; }
 		add_check "Band Steering (usteer)" "OK" "Radios Wi-Fi desativados (modo HUB/usuario): Band Steering (usteer) dispensado."
 	elif [ "$has_unified_wifi" = 0 ] && [ "$exp_usteer_lm" != "0" ]; then
-		add_check "Band Steering (usteer)" "OK" "Redes Wi-Fi segregadas ou rádio único. Band Steering (usteer) não aplicável."
+		if $uci_cmd show usteer 2>/dev/null | grep -q "ssid_list=.*__ark_usteer_none__" && { pidof usteerd >/dev/null 2>&1 || pgrep -x usteerd >/dev/null 2>&1; }; then
+			add_check "Band Steering (usteer)" "OK" "Band Steering (usteer) em modo Solo ativo com 0 SSIDs elegíveis (banda única/isolado — intencional)."
+		else
+			add_check "Band Steering (usteer)" "OK" "Redes Wi-Fi segregadas ou rádio único. Band Steering (usteer) não aplicável."
+		fi
 	elif [ "$($uci_cmd get equipe_dashboard.wifi.usteer_enabled 2>/dev/null || echo '')" = "0" ] || \
 	     [ "$($uci_cmd get equipe_dashboard.usteer.user_disabled 2>/dev/null || echo 0)" = "1" ] || \
 	     [ "$($uci_cmd get equipe_dashboard.usteer.user_removed 2>/dev/null || echo 0)" = "1" ]; then
@@ -2641,6 +2570,8 @@ ark_doctor_audit() {
 			fi
 		fi
 	fi
+
+	_doc_adv_rrmd_live
 
 	# 12d. Auditoria e Autocura de Estabilidade Wi-Fi Mobile & IoT (Rekey, Low-ACK, Inatividade & TWT)
 	# Previne desconexões a cada 5min no Galaxy S24/Android e quedas de IoT em repouso
@@ -3075,6 +3006,8 @@ EOF
 		fi
 	fi
 
+	_doc_adv_sysctl_dupes
+
 	# 15. Governanca de Interrupcoes de CPU (IRQ Balance & Packet Steering vs Silicio Nativo)
 	dist_target="$(grep 'DISTRIB_TARGET' /etc/openwrt_release 2>/dev/null | cut -d"'" -f2 || echo '')"
 	[ -n "$dist_target" ] || dist_target="$(ubus call system board 2>/dev/null | grep -o '"target":"[^"]*"' | cut -d'"' -f4 || echo '')"
@@ -3105,6 +3038,8 @@ EOF
 					ark_sync_packet_steering
 					fixes_applied=$((fixes_applied + 1))
 					add_check "Packet Steering (RPS)" "FIXED" "Estado de packet_steering sincronizado com ark-hardware-tune (packet_steering=$exp_ps)."
+				else
+					add_check "Packet Steering (RPS)" "WARN" "packet_steering=$cur_ps divergente do esperado ($exp_ps) ou servico S25packet_steering em conflito com ark-hardware-tune."
 				fi
 			fi
 		else
@@ -3114,6 +3049,8 @@ EOF
 					[ "$_ht_udis" != "1" ] && [ -x /etc/init.d/ark-hardware-tune ] && /etc/init.d/ark-hardware-tune reload </dev/null >/dev/null 2>&1 || true
 					fixes_applied=$((fixes_applied + 1))
 					add_check "Packet Steering (RPS)" "FIXED" "Packet Steering desativado conforme preferencia do usuario."
+				else
+					add_check "Packet Steering (RPS)" "WARN" "Packet Steering ainda ativo (packet_steering=$cur_ps) apesar da preferencia do usuario por desativado."
 				fi
 			fi
 		fi
@@ -3175,6 +3112,8 @@ EOF
 			add_check "Governanca de CPU (IRQ Balance)" "OK" "Distribuição de interrupções alinhada com a CPU (${cpu_cores_chk} núcleos)."
 		fi
 	fi
+
+	_doc_adv_cpu_steering
 
 	# 16. Blindagem de Modo Ponto de Acesso (AP / HUB / Secundário)
 	if ark_is_satellite_or_ap || ark_is_hub_mode; then
@@ -3290,6 +3229,8 @@ EOF
 					else
 						add_check "Travessia CGNAT UPnP (STUN)" "WARN" "Leases UPnP ativos em miniupnpd.leases sem regras dnat em upnp_prerouting (recarregue o miniupnpd)."
 					fi
+				elif [ -z "$root_prefix" ] && command -v logread >/dev/null 2>&1 && logread 2>/dev/null | grep -qE 'miniupnpd.*(behind restrictive or symmetric NAT|Port forwarding is now disabled)'; then
+					add_check "Travessia CGNAT UPnP (STUN)" "WARN" "miniupnpd reportou NAT restritivo/simetrico via STUN ($cur_host) e pausou o encaminhamento de portas. Verifique DMZ/Bridge na ONT upstream."
 				else
 					add_check "Travessia CGNAT UPnP (STUN)" "OK" "STUN Anycast ativo ($cur_host) garantindo mapeamento de portas em CGNAT e IP publico."
 				fi
@@ -3319,12 +3260,14 @@ EOF
 $_nat_caps
 EOF
 		local _einat_cfg=0 _einat_run=0
-		if command -v ark_einat_configured >/dev/null 2>&1; then ark_einat_configured && _einat_cfg=1
-		elif [ "$($uci_cmd get equipe_dashboard.nat.einat_enabled 2>/dev/null || echo 0)" = "1" ]; then _einat_cfg=1; fi
-		if [ "$_einat_cfg" = "1" ]; then
-			if command -v ark_einat_running >/dev/null 2>&1; then ark_einat_running && _einat_run=1
-			elif [ -z "$root_prefix" ]; then pidof einat >/dev/null 2>&1 && _einat_run=1
-			elif [ ! -x "${root_prefix}/bin/pidof" ] || pidof einat >/dev/null 2>&1; then _einat_run=1; fi
+		if [ "$_nat_fc_eng" != "ark_cone_ebpf" ]; then
+			if command -v ark_einat_configured >/dev/null 2>&1; then ark_einat_configured && _einat_cfg=1
+			elif [ "$($uci_cmd get equipe_dashboard.nat.einat_enabled 2>/dev/null || echo 0)" = "1" ]; then _einat_cfg=1; fi
+			if [ "$_einat_cfg" = "1" ]; then
+				if command -v ark_einat_running >/dev/null 2>&1; then ark_einat_running && _einat_run=1
+				elif [ -z "$root_prefix" ]; then pidof einat >/dev/null 2>&1 && _einat_run=1
+				elif [ ! -x "${root_prefix}/bin/pidof" ] || pidof einat >/dev/null 2>&1; then _einat_run=1; fi
+			fi
 		fi
 		if [ "$_einat_cfg" = "1" ] && [ "$_einat_run" = "0" ]; then
 			if [ "$auto_fix" = 1 ]; then
@@ -3342,13 +3285,18 @@ EOF
 		elif [ "$_nat_wan_scope" = "cgnat" ]; then
 			add_check "Topologia NAT & Full Cone" "WARN" "WAN sob CGNAT ($_nat_wan_ip em 100.64.0.0/10): operadora impede NAT Aberto / Full Cone de entrada; solicite IPv4 publico ou priorize IPv6."
 		elif [ "$_nat_wan_scope" = "private" ]; then
-			add_check "Topologia NAT & Full Cone" "WARN" "Double NAT detectado (WAN privada $_nat_wan_ip): coloque a ONT/modem em modo Bridge ou configure DMZ na ONT."
+			local _dn_extra=""
+			[ "$_nat_offload_c" = "1" ] && _dn_extra="${_dn_extra} Conflito: Full Cone ($_nat_fc_eng) com Flow Offloading ativo."
+			[ "$_nat_dmz_upnp" = "1" ] && _dn_extra="${_dn_extra} Conflito: DMZ local e UPnP ativos simultaneamente."
+			add_check "Topologia NAT & Full Cone" "WARN" "Double NAT detectado (WAN privada $_nat_wan_ip): coloque a ONT/modem em modo Bridge ou configure DMZ na ONT.${_dn_extra}"
 		elif [ "$_nat_offload_c" = "1" ]; then
 			add_check "Topologia NAT & Full Cone" "WARN" "Full Cone ativo ($_nat_fc_eng) com Flow Offloading habilitado: fast-path pode contornar o mapeamento fullcone."
 		elif [ "$_nat_dmz_upnp" = "1" ]; then
 			add_check "Topologia NAT & Full Cone" "WARN" "DMZ e UPnP ativos simultaneamente: multiplos consoles podem disputar portas (ex.: UDP 3074). Prefira UPnP + IGDv1 sem DMZ."
 		elif [ "$_nat_fc_act" = "1" ]; then
-			if [ "$_nat_fc_eng" = "einat_ebpf" ] && command -v ark_einat_sfo_compatible >/dev/null 2>&1 && ark_einat_sfo_compatible; then
+			if [ "$_nat_fc_eng" = "ark_cone_ebpf" ]; then
+				add_check "Topologia NAT & Full Cone" "OK" "Full Cone NAT1 ativo via ARK Cone v1.0 eBPF (BTF=n, 1:1 + Escudo Anti-Scan + UPnP vivo)."
+			elif [ "$_nat_fc_eng" = "einat_ebpf" ] && command -v ark_einat_sfo_compatible >/dev/null 2>&1 && ark_einat_sfo_compatible; then
 				add_check "Topologia NAT & Full Cone" "OK" "Full Cone NAT1 ativo via einat-ebpf ($(ark_einat_mode 2>/dev/null || echo hybrid)) coexistindo com SFO pos-IFB e SQM/CAKE."
 			else
 				add_check "Topologia NAT & Full Cone" "OK" "Full Cone NAT1 ativo no kernel via $_nat_fc_eng."

@@ -452,6 +452,7 @@ BACKEND_ASCII_PT_LEAK_RE = re.compile(
 BACKEND_UI_MODULES = [
     "root/usr/lib/ark/modules/ezsetup.sh",
     "root/usr/lib/ark/modules/doctor.sh",
+    "root/usr/lib/ark/modules/doctor_adv.sh",
     "root/usr/lib/ark/modules/sqm.sh",
     "root/usr/lib/ark/modules/network.sh",
     "root/usr/lib/ark/modules/network_ipv6_mwan.sh",

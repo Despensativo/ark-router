@@ -335,7 +335,7 @@ system_network_mode_set() {
 				_pre_val="$(uci -q get "network.${w_extra}.auto" 2>/dev/null || true)"
 				uci -q set "equipe_dashboard.pre_bridge.saved_${w_extra}_auto=${_pre_val:-__unset__}"
 			done
-			for svc in sqm miniupnpd nlbwmon mwan3 odhcpd; do
+			for svc in sqm miniupnpd nlbwmon mwan3 odhcpd bridger; do
 				if [ -x "${_init_root}/etc/init.d/$svc" ] && "${_init_root}/etc/init.d/$svc" enabled >/dev/null 2>&1; then
 					uci -q set "equipe_dashboard.pre_bridge.saved_svc_${svc}=1"
 				else
@@ -466,6 +466,8 @@ system_network_mode_set() {
 		[ -z "$(uci -q get network.wan_mgmt)" ] || uci -q set network.wan_mgmt.auto='0'
 
 		# 6. Desativa servicos L3 irrelevantes em modo AP e HUB (SYS-05)
+		command -v ark_ap_suspend_l3_uci >/dev/null 2>&1 || [ ! -f "${ARK_LIB_DIR:-/usr/lib/ark}/modules/rrm.sh" ] || . "${ARK_LIB_DIR:-/usr/lib/ark}/modules/rrm.sh"
+		command -v ark_ap_suspend_l3_uci >/dev/null 2>&1 && ark_ap_suspend_l3_uci pre_bridge
 		[ -x "${_init_root}/etc/init.d/mwan3" ] && { "${_init_root}/etc/init.d/mwan3" stop >/dev/null 2>&1 || true; "${_init_root}/etc/init.d/mwan3" disable >/dev/null 2>&1 || true; }
 		[ -z "${ARK_ROOT:-}" ] && pkill -f ark-autowan-daemon 2>/dev/null || true
 		uci -q set network.autowan.enabled='0'
@@ -544,7 +546,29 @@ system_network_mode_set() {
 		fi
 		[ -x "${_init_root}/etc/init.d/network" ] && "${_init_root}/etc/init.d/network" reload >/dev/null 2>&1 || true
 		[ -x "${_init_root}/etc/init.d/firewall" ] && "${_init_root}/etc/init.d/firewall" reload >/dev/null 2>&1 || true
-		[ -z "${ARK_ROOT:-}" ] && (sleep 1; /usr/sbin/equipe-dashboard-control system-hardware-auto-tune >/dev/null 2>&1; ark_invalidate_caches) </dev/null >/dev/null 2>&1 &
+		if [ -x "${_init_root}/etc/init.d/bridger" ] && [ "$(uci -q get equipe_dashboard.bridger.user_disabled 2>/dev/null || echo 0)" != "1" ]; then
+			[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+			command -v ark_hw_bridger_ensure_uplink >/dev/null 2>&1 && ark_hw_bridger_ensure_uplink 2>/dev/null || true
+			"${_init_root}/etc/init.d/bridger" enable >/dev/null 2>&1 || true
+			"${_init_root}/etc/init.d/bridger" restart >/dev/null 2>&1 || true
+		fi
+		[ -z "${ARK_ROOT:-}" ] && (
+			sleep 2
+			for _ap_s in dnsmasq odhcpd mwan3 miniupnpd sqm; do
+				[ -x "/etc/init.d/$_ap_s" ] && {
+					"/etc/init.d/$_ap_s" stop >/dev/null 2>&1 || true
+					"/etc/init.d/$_ap_s" disable >/dev/null 2>&1 || true
+				}
+			done
+			if [ -x /etc/init.d/bridger ] && [ "$(uci -q get equipe_dashboard.bridger.user_disabled 2>/dev/null || echo 0)" != "1" ]; then
+				[ -f "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" ] && . "${ARK_LIB_DIR:-/usr/lib/ark}/hw-tune.sh" 2>/dev/null || true
+				command -v ark_hw_bridger_ensure_uplink >/dev/null 2>&1 && ark_hw_bridger_ensure_uplink 2>/dev/null || true
+				/etc/init.d/bridger enable >/dev/null 2>&1 || true
+				/etc/init.d/bridger restart >/dev/null 2>&1 || true
+			fi
+			/usr/sbin/equipe-dashboard-control system-hardware-auto-tune >/dev/null 2>&1 || true
+			ark_invalidate_caches >/dev/null 2>&1 || true
+		) </dev/null >/dev/null 2>&1 &
 
 		if [ "$target_mode" = "hub" ]; then
 			echo "hub_enabled"
@@ -674,6 +698,8 @@ system_network_mode_set() {
 				_sv_auto="$(uci -q get "equipe_dashboard.pre_bridge.saved_dhcp_${item}" 2>/dev/null || true)"
 				if [ "$_sv_auto" = "__unset__" ]; then
 					uci -q delete "dhcp.lan.$item" 2>/dev/null || true
+				elif [ "$item" = "dhcpv4" ] && [ "$_sv_auto" = "disabled" ] && [ "$router_dhcp_enabled" != "0" ] && [ "$router_dhcp_enabled" != "false" ] && [ "$_v6_mode" != "ipv6_only" ]; then
+					uci -q set dhcp.lan.dhcpv4='server'
 				elif [ -n "$_sv_auto" ]; then
 					uci -q set "dhcp.lan.$item=$_sv_auto"
 				fi
@@ -702,6 +728,9 @@ system_network_mode_set() {
 			[ -n "$(uci -q get dhcp.lan.dhcpv6 2>/dev/null || true)" ] || uci -q set dhcp.lan.dhcpv6='server'
 			[ -n "$(uci -q get dhcp.lan.ndp 2>/dev/null || true)" ] || uci -q set dhcp.lan.ndp='disabled'
 		fi
+		if [ "$router_dhcp_enabled" != "0" ] && [ "$router_dhcp_enabled" != "false" ] && [ "$_v6_mode" != "ipv6_only" ]; then
+			[ "$(uci -q get dhcp.lan.dhcpv4 2>/dev/null || true)" = "disabled" ] && uci -q set dhcp.lan.dhcpv4='server'
+		fi
 
 		# Captura servicos e estado LAN/NTP salvos antes de deletar snapshot pre_bridge
 		local _sv_sqm _sv_upnp _sv_nlbw _sv_mwan _sv_ip6a _sv_ntp _sv_doh _sv_hist _sv_odhcpd _init_r="${ARK_ROOT:-}"
@@ -712,6 +741,10 @@ system_network_mode_set() {
 		_sv_odhcpd="$(uci -q get equipe_dashboard.pre_bridge.saved_svc_odhcpd 2>/dev/null || echo '')"
 		_sv_doh="$(uci -q get equipe_dashboard.pre_bridge.saved_svc_https_dns_proxy 2>/dev/null || echo '')"
 		_sv_hist="$(uci -q get equipe_dashboard.pre_bridge.saved_svc_equipe_traffic_history 2>/dev/null || echo '')"
+		local _sv_bridger
+		_sv_bridger="$(uci -q get equipe_dashboard.pre_bridge.saved_svc_bridger 2>/dev/null || echo '')"
+		command -v ark_ap_restore_l3_uci >/dev/null 2>&1 || [ ! -f "${ARK_LIB_DIR:-/usr/lib/ark}/modules/rrm.sh" ] || . "${ARK_LIB_DIR:-/usr/lib/ark}/modules/rrm.sh"
+		command -v ark_ap_restore_l3_uci >/dev/null 2>&1 && ark_ap_restore_l3_uci pre_bridge
 		_sv_ip6a="$(uci -q get equipe_dashboard.pre_bridge.saved_lan_ip6assign 2>/dev/null || true)"
 		if [ "$_sv_ip6a" = "__unset__" ]; then
 			uci -q delete network.lan.ip6assign 2>/dev/null || true
@@ -759,6 +792,10 @@ system_network_mode_set() {
 				/etc/init.d/odhcpd restart >/dev/null 2>&1 || true
 			fi
 			[ -x /etc/init.d/ark-roam-rebind ] && { /etc/init.d/ark-roam-rebind stop >/dev/null 2>&1 || true; /etc/init.d/ark-roam-rebind disable >/dev/null 2>&1 || true; }
+			if [ "$_sv_bridger" != "1" ] && [ -x /etc/init.d/bridger ] && [ "$(uci -q get equipe_dashboard.bridger.router_keep 2>/dev/null || echo 0)" != "1" ]; then
+				/etc/init.d/bridger stop >/dev/null 2>&1 || true
+				/etc/init.d/bridger disable >/dev/null 2>&1 || true
+			fi
 			if [ "$_sv_sqm" = "1" ] && [ -x /etc/init.d/sqm ] && [ "$(uci -q get equipe_dashboard.sqm.user_disabled 2>/dev/null || echo 0)" != "1" ]; then
 				/etc/init.d/sqm enable >/dev/null 2>&1 || true
 				command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload >/dev/null 2>&1 || true

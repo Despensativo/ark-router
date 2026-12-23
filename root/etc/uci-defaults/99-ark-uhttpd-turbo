@@ -1,0 +1,13 @@
+#!/bin/sh
+# /etc/uci-defaults/99-ark-uhttpd-turbo - Raise uhttpd concurrency for ARK UI v3 Turbo
+
+if uci -q get uhttpd.main >/dev/null 2>&1; then
+	uci set uhttpd.main.max_requests='16'
+	uci set uhttpd.main.http_keepalive='20'
+	uci commit uhttpd
+	if [ -x /etc/init.d/uhttpd ]; then
+		/etc/init.d/uhttpd reload >/dev/null 2>&1 || true
+	fi
+fi
+
+exit 0

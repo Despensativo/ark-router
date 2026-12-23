@@ -694,6 +694,41 @@ exit 0
         self.assertEqual(r_c.returncode, 0, r_c.stderr)
         self.assertEqual((self.root / "tmp/ark-mtu-probed-wan").read_text(encoding="utf-8").strip(), "1500")
 
+    def test_08b_babyjumbo_and_probe_reject_silent_frag_traceroute(self):
+        """BusyBox 1.37 + Linux 6.12 pode fragmentar localmente com -F; auto-teste invalida traceroute mentiroso."""
+        eth1_dir = self.root / "sys/class/net/eth1"
+        ppp_dir = self.root / "sys/class/net/pppoe-wan"
+        eth1_dir.mkdir(parents=True, exist_ok=True)
+        ppp_dir.mkdir(parents=True, exist_ok=True)
+        (eth1_dir / "mtu").write_text("1508\n", encoding="utf-8")
+        (ppp_dir / "mtu").write_text("1500\n", encoding="utf-8")
+
+        self.sb.uci_set("network.wan=interface")
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1")
+        self.sb.uci_set("network.wan.mtu=1500")
+        self._spy("ping", 'for a in "$@"; do [ "$a" = "-M" ] && exit 1; done\nexit 0')
+        self._spy("ip", "exit 0")
+        # Mentiroso: responde hop 1/2 sem !F mesmo para 1600/2000 bytes
+        self._spy("traceroute", 'echo " 1  192.168.30.1  0.600 ms"\necho " 2  10.0.0.1  2.100 ms"\nexit 0')
+        r1 = self.sb.run_sh(
+            f'ARK_PPPOE_PROBE_SYNC=1 ARK_PPPOE_TR_SELFTEST=1 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan /bin/sh "{BABY_JUMBO}"'
+        )
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertEqual((self.root / "tmp/ark-mtu-probed-wan").read_text(encoding="utf-8").strip(), "1492")
+
+        # Mesmo cenario em common.sh:ark_probe_path_mtu para WAN DHCP com mtu live 1492
+        wan_dir = self.root / "sys/class/net/wan"
+        wan_dir.mkdir(parents=True, exist_ok=True)
+        (wan_dir / "mtu").write_text("1492\n", encoding="utf-8")
+        self.sb.uci_set("network.wan.proto=dhcp")
+        self.sb.uci_set("network.wan.device=wan")
+        r2 = self.sb.run_sh(
+            'ARK_MTU_PROBE_TEST=1 ARK_MTU_TR_SELFTEST=1 sh -c \'. "$ARK_LIB_DIR/common.sh"; ark_probe_path_mtu wan 1.1.1.1\''
+        )
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertEqual(r2.stdout.strip(), "1492")
+
     # ------------------------------------------------------------------
     # L3-P0-301: netwatch.sh _netwatch_probe_udp uses addrs[0].addr
     # ------------------------------------------------------------------

@@ -1,0 +1,582 @@
+#!/usr/bin/ucode
+'use strict';
+
+import * as fs from 'fs';
+
+// ---------------------------------------------------------------------------
+// Helpers (declared up front: [AL-ARK-041] no forward-refs in chained lets)
+// ---------------------------------------------------------------------------
+
+function trim_str(s) {
+	if (type(s) != 'string')
+		return '';
+	return trim(s);
+}
+
+function read_text(path) {
+	let data = fs.readfile(path);
+	if (type(data) != 'string')
+		return null;
+	return data;
+}
+
+function get_self_pid() {
+	let s = read_text('/proc/self/stat');
+	if (s != null) {
+		let f = split(s, ' ');
+		if (length(f) > 0 && match(f[0], /^[0-9]+$/))
+			return f[0];
+	}
+	return '' + int(time());
+}
+
+function write_atomic(path, content) {
+	let tmp = path + '.tmp.' + get_self_pid();
+	let rc = fs.writefile(tmp, content);
+	if (rc == null)
+		return false;
+	if (!fs.rename(tmp, path)) {
+		fs.unlink(tmp);
+		return false;
+	}
+	return true;
+}
+
+function parse_int(s, fallback) {
+	if (type(s) == 'int')
+		return s;
+	if (type(s) == 'double')
+		return int(s);
+	let t = trim_str(s);
+	if (match(t, /^-?[0-9]+$/))
+		return int(t);
+	return (fallback != null) ? fallback : 0;
+}
+
+function read_json_file(path) {
+	let raw = read_text(path);
+	if (raw == null || raw == '')
+		return null;
+	let parsed = null;
+	try {
+		parsed = json(raw);
+	} catch (e) {
+		return null;
+	}
+	if (type(parsed) != 'object')
+		return null;
+	return parsed;
+}
+
+function get_root_prefix() {
+	let r = getenv('ARK_ROOT');
+	if (type(r) != 'string' || r == '' || r == '/')
+		return '';
+	return replace(r, /\/+$/, '');
+}
+
+function file_mtime(path) {
+	let st = fs.stat(path);
+	if (type(st) != 'object' || st.mtime == null)
+		return 0;
+	return int(st.mtime);
+}
+
+function get_boot_id(root) {
+	let bid = read_text(root + '/proc/sys/kernel/random/boot_id');
+	if (bid == null && root != '')
+		bid = read_text('/proc/sys/kernel/random/boot_id');
+	return (bid != null) ? trim_str(bid) : 'no-boot-id';
+}
+
+function get_now_epoch() {
+	let t = time();
+	if (type(t) == 'int' || type(t) == 'double')
+		return int(t);
+	return 0;
+}
+
+function statvfs_kb(path) {
+	if (type(fs.statvfs) != 'function')
+		return null;
+	let sv = null;
+	try {
+		sv = fs.statvfs(path);
+	} catch (e) {
+		return null;
+	}
+	if (type(sv) != 'object')
+		return null;
+	let frsize = (sv.frsize != null && sv.frsize > 0) ? sv.frsize : ((sv.bsize != null && sv.bsize > 0) ? sv.bsize : 0);
+	if (frsize <= 0)
+		return null;
+	let total_b = (sv.totalsize != null && sv.totalsize > 0) ? sv.totalsize : (sv.blocks * frsize);
+	let avail_b = (sv.bavail != null) ? (sv.bavail * frsize) : 0;
+	let free_b = (sv.bfree != null) ? (sv.bfree * frsize) : avail_b;
+	let total_kb = int(total_b / 1024);
+	let avail_kb = int(avail_b / 1024);
+	let used_kb = total_kb - int(free_b / 1024);
+	if (used_kb < 0)
+		used_kb = 0;
+	return {
+		total_kb: total_kb,
+		used_kb: used_kb,
+		avail_kb: avail_kb,
+		avail_mb: int(avail_kb / 1024)
+	};
+}
+
+function df_k_fallback(path) {
+	let fd = fs.popen('df -k ' + path + ' 2>/dev/null');
+	if (!fd)
+		return null;
+	let out = fd.read('all');
+	fd.close();
+	if (type(out) != 'string' || out == '')
+		return null;
+	let lines = split(out, '\n');
+	if (length(lines) < 2)
+		return null;
+	let cols = split(trim_str(lines[1]), /[ \t]+/);
+	if (length(cols) < 4)
+		return null;
+	let total_kb = parse_int(cols[1], 0);
+	let used_kb = parse_int(cols[2], 0);
+	let avail_kb = parse_int(cols[3], 0);
+	return {
+		total_kb: total_kb,
+		used_kb: used_kb,
+		avail_kb: avail_kb,
+		avail_mb: int(avail_kb / 1024)
+	};
+}
+
+function read_fs_kb(root, target_path) {
+	if (root != '' && target_path == '/') {
+		let sv_root = statvfs_kb('/');
+		if (sv_root != null)
+			return sv_root;
+	}
+	let full = root + target_path;
+	let sv = statvfs_kb(full);
+	if (sv == null && root != '')
+		sv = statvfs_kb(target_path);
+	if (sv == null && target_path == '/overlay') {
+		sv = statvfs_kb(root + '/');
+		if (sv == null && root != '')
+			sv = statvfs_kb('/');
+	}
+	return sv;
+}
+
+function sample_cpu_stats(root) {
+	let stat_path = root + '/proc/stat';
+	if (root != '' && !fs.access(stat_path, 'r'))
+		stat_path = '/proc/stat';
+	let raw = read_text(stat_path);
+	if (raw == null || raw == '')
+		return { usage_pct: 0, per_core: [] };
+
+	let prev_path = root + '/tmp/ark-cpu-usage.prev';
+	let prev_map = {};
+	let has_prev = false;
+	let prev_raw = read_text(prev_path);
+	if (prev_raw != null && prev_raw != '') {
+		let plines = split(prev_raw, '\n');
+		for (let i = 0; i < length(plines); i++) {
+			let pl = trim_str(plines[i]);
+			if (pl == '')
+				continue;
+			let pf = split(pl, /[ \t]+/);
+			if (length(pf) == 2 && match(pf[0], /^[0-9]+$/) && match(pf[1], /^[0-9]+$/)) {
+				prev_map['cpu'] = { t: int(pf[0]), i: int(pf[1]) };
+				has_prev = true;
+			} else if (length(pf) >= 3 && match(pf[0], /^cpu[0-9]*$/)) {
+				prev_map[pf[0]] = { t: parse_int(pf[1], 0), i: parse_int(pf[2], 0) };
+				has_prev = true;
+			}
+		}
+	}
+
+	let usage_pct = 0;
+	let per_core = [];
+	let out_lines = [];
+	let lines = split(raw, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let line = trim_str(lines[i]);
+		if (!match(line, /^cpu[0-9]*[ \t]/))
+			continue;
+		let f = split(line, /[ \t]+/);
+		if (length(f) < 5)
+			continue;
+		let k = f[0];
+		let total = 0;
+		for (let j = 1; j <= 7 && j < length(f); j++)
+			total += parse_int(f[j], 0);
+		let idle = parse_int(f[4], 0);
+		push(out_lines, k + ' ' + total + ' ' + idle);
+
+		let pct = 0;
+		if (has_prev && prev_map[k] != null) {
+			let dt = total - prev_map[k].t;
+			let di = idle - prev_map[k].i;
+			if (dt > 0) {
+				let du = dt - di;
+				if (du < 0)
+					du = 0;
+				pct = int((du * 100) / dt);
+				if (pct > 100)
+					pct = 100;
+			}
+		}
+		if (k == 'cpu')
+			usage_pct = pct;
+		else
+			push(per_core, pct);
+	}
+
+	if (length(out_lines) > 0)
+		write_atomic(prev_path, join('\n', out_lines) + '\n');
+
+	return { usage_pct: usage_pct, per_core: per_core };
+}
+
+function read_meminfo(root) {
+	let path = root + '/proc/meminfo';
+	if (root != '' && !fs.access(path, 'r'))
+		path = '/proc/meminfo';
+	let raw = read_text(path);
+	let res = {
+		total_kb: 0,
+		free_kb: 0,
+		avail_kb: 0,
+		cached_kb: 0,
+		buffers_kb: 0,
+		total_mb: 0,
+		avail_mb: 0
+	};
+	if (raw == null || raw == '')
+		return res;
+
+	let has_avail = false;
+	let lines = split(raw, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let l = lines[i];
+		if (index(l, 'MemTotal:') == 0)
+			res.total_kb = parse_int(split(trim_str(l), /[ \t]+/)[1], 0);
+		else if (index(l, 'MemFree:') == 0)
+			res.free_kb = parse_int(split(trim_str(l), /[ \t]+/)[1], 0);
+		else if (index(l, 'MemAvailable:') == 0) {
+			res.avail_kb = parse_int(split(trim_str(l), /[ \t]+/)[1], 0);
+			has_avail = true;
+		} else if (index(l, 'Cached:') == 0)
+			res.cached_kb = parse_int(split(trim_str(l), /[ \t]+/)[1], 0);
+		else if (index(l, 'Buffers:') == 0)
+			res.buffers_kb = parse_int(split(trim_str(l), /[ \t]+/)[1], 0);
+	}
+	if (!has_avail || res.avail_kb <= 0)
+		res.avail_kb = res.free_kb + res.cached_kb + res.buffers_kb;
+	res.total_mb = int(res.total_kb / 1024);
+	res.avail_mb = int(res.avail_kb / 1024);
+	return res;
+}
+
+function read_cpu_freq(root, fallback_mhz, fallback_str) {
+	let candidates = [
+		root + '/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq',
+		root + '/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq'
+	];
+	for (let i = 0; i < length(candidates); i++) {
+		let raw = read_text(candidates[i]);
+		if (raw != null) {
+			let f_khz = parse_int(raw, 0);
+			if (f_khz > 0) {
+				let mhz = int(f_khz / 1000);
+				let fstr = (mhz >= 1000) ? sprintf('%.1f GHz', mhz / 1000.0) : (mhz + ' MHz');
+				return { freq_mhz: mhz, freq_str: fstr };
+			}
+		}
+	}
+	return {
+		freq_mhz: (fallback_mhz != null) ? int(fallback_mhz) : 0,
+		freq_str: (type(fallback_str) == 'string' && fallback_str != '') ? fallback_str : 'Padrão'
+	};
+}
+
+function run_seed_cmd(env_name, default_cmd) {
+	let cmd = getenv(env_name);
+	if (type(cmd) != 'string' || cmd == '')
+		cmd = default_cmd;
+	let fd = fs.popen(cmd + ' 2>/dev/null');
+	if (!fd)
+		return null;
+	let out = fd.read('all');
+	let rc = fd.close();
+	if (rc != 0 || type(out) != 'string' || out == '')
+		return null;
+	let parsed = null;
+	try {
+		parsed = json(out);
+	} catch (e) {
+		return null;
+	}
+	if (type(parsed) != 'object')
+		return null;
+	return parsed;
+}
+
+function refresh_hw_dynamic(root, hw) {
+	let cpu_sample = sample_cpu_stats(root);
+	if (type(hw.cpu) != 'object')
+		hw.cpu = {};
+	hw.cpu.usage_pct = cpu_sample.usage_pct;
+	hw.cpu.per_core = cpu_sample.per_core;
+
+	let freq = read_cpu_freq(root, hw.cpu.freq_mhz, hw.cpu.freq_str);
+	hw.cpu.freq_mhz = freq.freq_mhz;
+	hw.cpu.freq_str = freq.freq_str;
+
+	hw.memory = read_meminfo(root);
+
+	if (type(hw.storage) != 'object')
+		hw.storage = {};
+	let ov = read_fs_kb(root, '/overlay');
+	if (ov != null) {
+		hw.storage.overlay_total_kb = ov.total_kb;
+		hw.storage.overlay_avail_kb = ov.avail_kb;
+		hw.storage.overlay_avail_mb = ov.avail_mb;
+	}
+	let tm = read_fs_kb(root, '/tmp');
+	if (tm != null) {
+		hw.storage.tmp_total_kb = tm.total_kb;
+		hw.storage.tmp_avail_kb = tm.avail_kb;
+		hw.storage.tmp_avail_mb = tm.avail_mb;
+	}
+
+	if (type(hw.thermal_sensors) == 'array') {
+		for (let i = 0; i < length(hw.thermal_sensors); i++) {
+			let s = hw.thermal_sensors[i];
+			if (type(s) != 'object' || type(s.path) != 'string' || s.path == '')
+				continue;
+			let spath = (root != '' && index(s.path, root) != 0) ? (root + s.path) : s.path;
+			let traw = read_text(spath);
+			if (traw == null)
+				continue;
+			let tv = parse_int(traw, 0);
+			if (tv > 0)
+				s.temp_c = (tv > 1000) ? int(tv / 1000) : tv;
+		}
+	}
+
+	if (type(hw.ports) == 'object') {
+		let pnames = keys(hw.ports);
+		for (let i = 0; i < length(pnames); i++) {
+			let ifn = pnames[i];
+			let p = hw.ports[ifn];
+			if (type(p) != 'object')
+				continue;
+			let base = root + '/sys/class/net/' + ifn;
+			let craw = read_text(base + '/carrier');
+			if (craw != null) {
+				let cval = parse_int(craw, 0);
+				p.carrier = (cval > 0) ? 1 : 0;
+			}
+			let sraw = read_text(base + '/speed');
+			if (sraw != null) {
+				let sval = parse_int(sraw, -1);
+				if (p.carrier == 1 && sval > 0) {
+					p.speed_mbps = sval;
+					p.speed = '' + sval;
+				} else {
+					p.speed_mbps = 0;
+					p.speed = '';
+				}
+			} else if (p.carrier == 0) {
+				p.speed_mbps = 0;
+				p.speed = '';
+			}
+			let draw = read_text(base + '/duplex');
+			if (draw != null) {
+				let dval = lc(trim_str(draw));
+				p.duplex = (dval != '') ? dval : 'unknown';
+			}
+			let max_m = parse_int(p.max_speed_mbps, 0);
+			p.link_degraded = (p.carrier == 1 && p.speed_mbps > 0 && max_m > 0 && p.speed_mbps < max_m);
+		}
+	}
+
+	return hw;
+}
+
+function get_hw_info(root) {
+	let cache_path = root + '/tmp/ark-hw-static-v3.json';
+	let boot_id = get_boot_id(root);
+	let cache = read_json_file(cache_path);
+	let hw = null;
+
+	if (cache != null && cache.boot_id == boot_id && type(cache.hw) == 'object' && cache.hw.model != null) {
+		hw = cache.hw;
+	} else {
+		let seeded = run_seed_cmd('ARK_TURBO_HW_SEED_CMD', '/usr/sbin/equipe-dashboard-control --seed-hw-static');
+		if (seeded == null || type(seeded.cpu) != 'object' || type(seeded.ports) != 'object')
+			return null;
+		hw = seeded;
+		if (type(hw.storage) == 'object' && type(fs.statvfs) != 'function') {
+			let df_ov = df_k_fallback(root + '/overlay');
+			if (df_ov != null) {
+				hw.storage.overlay_total_kb = df_ov.total_kb;
+				hw.storage.overlay_avail_kb = df_ov.avail_kb;
+				hw.storage.overlay_avail_mb = df_ov.avail_mb;
+			}
+		}
+		write_atomic(cache_path, sprintf('%J\n', { boot_id: boot_id, hw: hw }));
+	}
+
+	return refresh_hw_dynamic(root, hw);
+}
+
+function perf_configs_newer_than(root, ts) {
+	let cfgs = [
+		root + '/etc/config/equipe_perf',
+		root + '/etc/config/dhcp',
+		root + '/etc/config/network',
+		root + '/etc/config/wireless'
+	];
+	for (let i = 0; i < length(cfgs); i++) {
+		if (file_mtime(cfgs[i]) > ts)
+			return true;
+	}
+	return false;
+}
+
+function refresh_perf_dynamic(root, perf) {
+	let cc_path = root + '/proc/sys/net/netfilter/nf_conntrack_count';
+	if (root != '' && !fs.access(cc_path, 'r'))
+		cc_path = '/proc/sys/net/netfilter/nf_conntrack_count';
+	let cc_raw = read_text(cc_path);
+	if (cc_raw != null)
+		perf.conntrack_count = parse_int(cc_raw, 0);
+
+	let cm_path = root + '/proc/sys/net/netfilter/nf_conntrack_max';
+	if (root != '' && !fs.access(cm_path, 'r'))
+		cm_path = '/proc/sys/net/netfilter/nf_conntrack_max';
+	let cm_raw = read_text(cm_path);
+	if (cm_raw != null) {
+		let cm_val = parse_int(cm_raw, 0);
+		if (cm_val > 0)
+			perf.conntrack_max = cm_val;
+	}
+
+	let mem = read_meminfo(root);
+	if (mem.total_kb > 0)
+		perf.mem_total_kb = mem.total_kb;
+	perf.mem_avail_kb = mem.avail_kb;
+
+	let rfs = read_fs_kb(root, '/');
+	if (rfs != null) {
+		perf.root_total_kb = rfs.total_kb;
+		perf.root_used_kb = rfs.used_kb;
+		perf.root_avail_kb = rfs.avail_kb;
+	}
+
+	return perf;
+}
+
+function get_perf_status(root) {
+	let cache_path = root + '/tmp/ark-perf-static-v3.json';
+	let perf_ts_path = root + '/tmp/ark-perf-cache.ts';
+	let boot_id = get_boot_id(root);
+	let now = get_now_epoch();
+	let cache = read_json_file(cache_path);
+	let perf = null;
+	let ts_exists = fs.access(perf_ts_path, 'r');
+
+	if (cache != null && cache.boot_id == boot_id && type(cache.perf) == 'object' &&
+	    cache.perf.conntrack_max != null && ts_exists &&
+	    now > 0 && parse_int(cache.ts, 0) > 0 && (now - parse_int(cache.ts, 0)) < 30 &&
+	    !perf_configs_newer_than(root, parse_int(cache.ts, 0))) {
+		perf = cache.perf;
+	} else {
+		let seeded = run_seed_cmd('ARK_TURBO_PERF_SEED_CMD', '/usr/sbin/equipe-dashboard-control --seed-perf-static');
+		if (seeded == null || seeded.conntrack_max == null)
+			return null;
+		perf = seeded;
+		if (type(fs.statvfs) != 'function') {
+			let df_r = df_k_fallback(root + '/');
+			if (df_r != null) {
+				perf.root_total_kb = df_r.total_kb;
+				perf.root_used_kb = df_r.used_kb;
+				perf.root_avail_kb = df_r.avail_kb;
+			}
+		}
+		write_atomic(cache_path, sprintf('%J\n', { boot_id: boot_id, ts: now, perf: perf }));
+		write_atomic(perf_ts_path, now + '\n');
+	}
+
+	return refresh_perf_dynamic(root, perf);
+}
+
+function pick_primary_temp(hw) {
+	if (type(hw) != 'object' || type(hw.thermal_sensors) != 'array' || length(hw.thermal_sensors) == 0)
+		return 0;
+	let sensors = hw.thermal_sensors;
+	for (let i = 0; i < length(sensors); i++) {
+		let s = sensors[i];
+		if (type(s) != 'object')
+			continue;
+		let st = lc(type(s.type) == 'string' ? s.type : '');
+		if (index(st, 'cpu') >= 0 || index(st, 'core') >= 0 || index(st, 'soc') >= 0)
+			return parse_int(s.temp_c, 0);
+	}
+	let first = sensors[0];
+	return (type(first) == 'object') ? parse_int(first.temp_c, 0) : 0;
+}
+
+function get_fast_poll(root) {
+	let hw = get_hw_info(root);
+	let perf = get_perf_status(root);
+	let doc = read_json_file(root + '/tmp/ark-doctor-last.json');
+	let temp = pick_primary_temp(hw);
+	return {
+		hardwareInfo: hw,
+		perfStatus: perf,
+		doctorLast: doc,
+		thermalTemp: temp
+	};
+}
+
+// ---------------------------------------------------------------------------
+// CLI Entrypoint
+// ---------------------------------------------------------------------------
+
+let cmd = (length(ARGV) > 0) ? ARGV[0] : '';
+let root = get_root_prefix();
+
+if (cmd == 'hw-info') {
+	let hw = get_hw_info(root);
+	if (hw == null) {
+		fs.stderr.write('ark-turbo-telemetry: failed to gather hw-info\n');
+		exit(1);
+	}
+	print(sprintf('%J\n', hw));
+	exit(0);
+} else if (cmd == 'perf-status') {
+	let perf = get_perf_status(root);
+	if (perf == null) {
+		fs.stderr.write('ark-turbo-telemetry: failed to gather perf-status\n');
+		exit(1);
+	}
+	print(sprintf('%J\n', perf));
+	exit(0);
+} else if (cmd == 'fast-poll') {
+	let out = get_fast_poll(root);
+	if (out.hardwareInfo == null && out.perfStatus == null) {
+		fs.stderr.write('ark-turbo-telemetry: failed to gather fast-poll\n');
+		exit(1);
+	}
+	print(sprintf('%J\n', out));
+	exit(0);
+} else {
+	fs.stderr.write('Usage: ark-turbo-telemetry <hw-info|perf-status|fast-poll>\n');
+	exit(2);
+}

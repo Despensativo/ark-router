@@ -4,12 +4,17 @@ const renderMethods = {
 		const self = this;
 		if (typeof window !== 'undefined') window._arkViewInstance = this;
 		this.board=loaded[0]||{}; this.countries=(loaded[1]&&loaded[1].results)||[]; this.capabilities=loaded[2]||{features:{}}; dashboardLanguage=this.capabilities.language||'pt-br';if(typeof window!=='undefined'){window.dashboardLanguage=dashboardLanguage;}this.applyAppearance();this.applyBrand(this.capabilities.title);if(typeof loadDashboardLanguage==='function'){loadDashboardLanguage(dashboardLanguage).then(enableTranslation);}else{enableTranslation();} const data=loaded[3]; if(typeof initCardStatesFromUci==='function'&&data&&data.equipeDashboardConfig){initCardStatesFromUci(data.equipeDashboardConfig);} const w=wifiConfig(data.wireless, data.equipeDashboardConfig), release=((this.board.release||{}).description||'').split(' ').slice(0,2).join(' '), panelTitle=this.capabilities.title||'ARK Router';
+		var openModalParam = '';
 		try {
 			if (typeof window !== 'undefined' && window.history && window.history.replaceState && window.location.search) {
 				var sp = new URLSearchParams(window.location.search);
-				if (sp.has('_v') || sp.has('_ts')) {
+				if (sp.get('modal') === 'kernel-ota') {
+					openModalParam = 'kernel-ota';
+				}
+				if (sp.has('_v') || sp.has('_ts') || sp.has('modal')) {
 					sp.delete('_v');
 					sp.delete('_ts');
+					sp.delete('modal');
 					var qs = sp.toString();
 					window.history.replaceState(null, document.title, window.location.pathname + (qs ? '?' + qs : '') + window.location.hash);
 				}
@@ -202,31 +207,48 @@ const renderMethods = {
 				E('span',{},[_t('Limite de velocidade')]),
 				E('strong',{id:'ex-wifi-guest-limit-val'},['—'])
 			]) : '';
-			return E('section',{class:'ex-card ex-wifi-card'},[
-				E('div',{class:'ex-card-title'},[
-					E('div',{},titleElements),
-					E('div',{style:'display:flex;align-items:center;gap:10px;'},[
-						E('span',{id:'ex-'+kind+'-wifi-status',class:'ex-pill '+runtime.pillClass},[runtime.label]),
-						E('label',{class:'ex-switch',title:_t('Ligar ou desligar Wi‑Fi %s').replace('%s', function(){ return ssid; })},[
-							E('input',{
-								id:'ex-'+kind+'-wifi-toggle',
-								type:'checkbox',
-								checked: runtime.checked ? '' : null,
-								'aria-label':_t('Ligar ou desligar Wi‑Fi %s').replace('%s', function(){ return ssid; }),
-								'change':L.bind(function(ev){ this.toggleWifiNetwork(ev.currentTarget, kind, cfg); }, this)
-							}),
-							E('span',{class:'ex-switch-slider'})
-						])
-					])
-				]),
-				E('div',{class:'ex-secret'},[
-					E('code',{id:keyId,'data-hidden':'1',style:'filter:blur(5px)'},[key||_t('sem senha')]),
-					E('button',{class:'ex-mini-button','click':function(ev){this.togglePassword(keyId,ev.currentTarget);}.bind(this)},[_t('Ver senha')])
-				]),
-				bandContent,
-				extraGuestRow,
-				E('button',{class:'ex-mini-button ex-wifi-config-button',style:'margin-top:12px;width:100%;justify-content:center;font-weight:750;padding:8px 12px;display:flex;align-items:center;gap:6px;font-size:13px;','click':L.bind(function(){this.editWifiNetwork(kind,cfg);},this)},[_t('⚙ Configurar Wi‑Fi (Nome, Senha e Status)')])
+			const isMobileDefault = (typeof window !== 'undefined' && window.innerWidth <= 854);
+			const wifiCardTitleActions = E('div',{class:'ex-card-title-actions',style:'display:flex;align-items:center;gap:8px;flex-wrap:wrap;'},[
+				E('span',{id:'ex-'+kind+'-wifi-status',class:'ex-pill '+runtime.pillClass},[runtime.label]),
+				E('label',{class:'ex-switch',title:_t('Ligar ou desligar Wi‑Fi %s').replace('%s', function(){ return ssid; })},[
+					E('input',{
+						id:'ex-'+kind+'-wifi-toggle',
+						type:'checkbox',
+						checked: runtime.checked ? '' : null,
+						'aria-label':_t('Ligar ou desligar Wi‑Fi %s').replace('%s', function(){ return ssid; }),
+						'change':L.bind(function(ev){ this.toggleWifiNetwork(ev.currentTarget, kind, cfg); }, this)
+					}),
+					E('span',{class:'ex-switch-slider'})
+				])
 			]);
+			const wifiCardTitle = E('div',{class:'ex-card-title'},[
+				E('div',{style:'min-width:0;'},titleElements),
+				wifiCardTitleActions
+			]);
+			const wifiCardBody = E('div',{class:'ex-card-collapse-body'},[
+				E('div',{class:'ex-card-collapse-inner'},[
+					E('div',{class:'ex-secret'},[
+						E('code',{id:keyId,'data-hidden':'1',style:'filter:blur(5px)'},[key||_t('sem senha')]),
+						E('button',{class:'ex-mini-button','click':function(ev){this.togglePassword(keyId,ev.currentTarget);}.bind(this)},[_t('Ver senha')])
+					]),
+					bandContent,
+					extraGuestRow,
+					E('button',{class:'ex-mini-button ex-wifi-config-button',style:'margin-top:12px;width:100%;min-height:40px;justify-content:center;font-weight:750;padding:8px 12px;display:flex;align-items:center;gap:6px;font-size:13px;','click':L.bind(function(){this.editWifiNetwork(kind,cfg);},this)},[_t('⚙ Configurar Wi‑Fi (Nome, Senha e Status)')])
+				])
+			]);
+			const wifiCardEl = E('section',{class:'ex-card ex-wifi-card'},[
+				wifiCardTitle,
+				wifiCardBody
+			]);
+			const wifiCardAccordion = setupCardAccordion({
+				id: 'wifi-' + kind,
+				cardEl: wifiCardEl,
+				titleEl: wifiCardTitle,
+				bodyEl: wifiCardBody,
+				isActive: !isMobileDefault
+			});
+			wifiCardTitleActions.appendChild(wifiCardAccordion.expandBtn);
+			return wifiCardEl;
 		},this);
 		const modeButton=L.bind(function(mode,label){return E('button',{id:'ex-mode-'+mode,class:'ex-mode-button','click':L.bind(this.setMwanMode,this,mode,label)},[label]);},this);
 		const historyCard=function(kind,title,color){return E('section',{class:'ex-card ex-history-card','style':'--history-color:'+color},[E('div',{class:'ex-card-title'},[E('div',{},[E('span',{class:'ex-kicker'},[_t('HISTÓRICO 24 HORAS')]),E('h3',{},[title])]),E('strong',{id:'ex-history-'+kind+'-peak',class:'ex-history-peak'},[_t('Coletando…')])]),E('canvas',{id:'ex-history-'+kind,class:'ex-history-chart',width:600,height:126})]);};
@@ -579,7 +601,7 @@ const renderMethods = {
 			cardEl: wpsCard,
 			titleEl: wpsTitle,
 			bodyEl: wpsBody,
-			isActive: !!w.wpsEnabled
+			isActive: (typeof window !== 'undefined' && window.innerWidth <= 854) ? false : !!w.wpsEnabled
 		});
 		wpsTitleActions.appendChild(wpsAccordion.expandBtn);
 
@@ -1060,19 +1082,27 @@ const renderMethods = {
 			(function(){
 				const isSatNode = isSatelliteOrAp(data);
 				const sqmVals = values(data.sqm);
-				const isSqmActive = !isSatNode && qosWanProfiles.some(function(profile){
-					return !!(sqmVals[profile.section] && sqmVals[profile.section].enabled === '1');
-				});
-				const isHfscEngineInit = !isSatNode && (qosWanProfiles.some(function(profile){
-					const q = sqmVals[profile.section];
-					return !!(q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
-				}) || !!(self.arkSqmAuditCache && self.arkSqmAuditCache.sqm_engine === 'hfsc_fq_codel'));
-				const sqmPill = E('span',{id:'ex-qos-status',class:'ex-pill ' + (isSatNode ? 'standby' : (isSqmActive ? 'online' : 'standby'))},[isSatNode ? _t('MESTRE GERENCIA') : (isSqmActive ? (isHfscEngineInit ? _t('ATIVO • HFSC + FQ-CoDel') : _t('ATIVO • CAKE')) : _t('DESLIGADO'))]);
+				const isSqmActive = !isSatNode && ((typeof self.isGamerSqmEnabled === 'function')
+					? self.isGamerSqmEnabled(data)
+					: qosWanProfiles.some(function(profile){
+						return !!(sqmVals[profile.section] && sqmVals[profile.section].enabled === '1');
+					}));
+				const arkShaperCapInit = !isSatNode && ((typeof self.isArkShaperCapable === 'function') ? self.isArkShaperCapable(data) : false);
+				const initSqmEngine = !isSatNode && ((typeof self.resolveSqmEngine === 'function')
+					? self.resolveSqmEngine(data)
+					: ((qosWanProfiles.some(function(profile){
+						const q = sqmVals[profile.section];
+						return !!(q && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
+					}) || !!(self.arkSqmAuditCache && self.arkSqmAuditCache.sqm_engine === 'hfsc_fq_codel')) ? 'hfsc_fq_codel' : 'cake'));
+				const isArkShaperInit = initSqmEngine === 'ark_shaper';
+				const isHfscEngineInit = initSqmEngine === 'hfsc_fq_codel';
+				const isCakeEngineInit = initSqmEngine === 'cake';
+				const sqmPill = E('span',{id:'ex-qos-status',class:'ex-pill ' + (isSatNode ? 'standby' : (isSqmActive ? 'online' : 'standby'))},[isSatNode ? _t('MESTRE GERENCIA') : (isSqmActive ? (isArkShaperInit ? _t('ATIVO • ARK Shaper v2') : (isHfscEngineInit ? _t('ATIVO • HFSC + FQ-CoDel') : _t('ATIVO • CAKE'))) : _t('DESLIGADO'))]);
 				const sqmTitleActions = E('div', { class: 'ex-card-title-actions' }, [
 					sqmPill
 				]);
 				const sqmTitle = E('div',{class:'ex-card-title'},[
-					E('div',{},[E('span',{class:'ex-kicker'},[_t('CONTROLE DE FILAS & LATÊNCIA')]),E('h3',{id:'ex-qos-card-heading'},[isHfscEngineInit ? _t('SQM / QoS (HFSC + FQ-CoDel Turbo)') : _t('SQM / QoS (CAKE Layer Cake)')]),E('small',{class:'ex-muted',style:'display:block;margin-top:2px;font-size:0.78rem;'},[isSqmActive ? _t('Filas ativas. Ajuste velocidades ou motor de QoS abaixo.') : _t('Defina a velocidade do seu plano de internet para eliminar o bufferbloat.')])]),
+					E('div',{},[E('span',{class:'ex-kicker'},[_t('CONTROLE DE FILAS & LATÊNCIA')]),E('h3',{id:'ex-qos-card-heading'},[isArkShaperInit ? _t('SQM / QoS (ARK Shaper v2 eBPF)') : (isHfscEngineInit ? _t('SQM / QoS (HFSC + FQ-CoDel Turbo)') : _t('SQM / QoS (CAKE Layer Cake)'))]),E('small',{class:'ex-muted',style:'display:block;margin-top:2px;font-size:0.78rem;'},[isSqmActive ? _t('Filas ativas. Ajuste velocidades ou motor de QoS abaixo.') : _t('Defina a velocidade do seu plano de internet para eliminar o bufferbloat.')])]),
 					sqmTitleActions
 				]);
 				const sqmToggleInput = E('input',{id:'ex-qos-toggle',type:'checkbox','change':L.bind(function(ev){self.toggleSqm(ev.currentTarget);},self)});
@@ -1153,38 +1183,38 @@ const renderMethods = {
 						]),
 						!isSatNode ? E('div', {
 							id: 'ex-qos-engine-selector-box',
-							style: 'margin: 12px 0; padding: 14px 16px; border-radius: 12px; background: var(--ex-surface, rgba(127, 127, 127, 0.08)); border: 1px solid rgba(127, 127, 127, 0.24);'
+							style: 'margin: 12px 0; padding: 14px 16px; border-radius: 12px; background: var(--ex-surface, rgba(127, 127, 127, 0.08)); border: 1px solid rgba(127, 127, 127, 0.24); min-width: 0; max-width: 100%; box-sizing: border-box;'
 						}, [
-							E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;' }, [
-								E('strong', { style: 'font-size: 13.5px; color: var(--ex-ink, inherit);' }, [_t('⚙️ Motor de QoS (Escolha entre as 2 Opções):')]),
+							E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; min-width: 0;' }, [
+								E('strong', { id: 'ex-qos-engine-selector-title', style: 'font-size: 13.5px; color: var(--ex-ink, inherit); min-width: 0;' }, [arkShaperCapInit ? _t('⚙️ Motor de QoS (Escolha entre as 3 Opções):') : _t('⚙️ Motor de QoS (Escolha entre as 2 Opções):')]),
 								E('span', {
 									id: 'ex-qos-engine-active-pill',
-									style: 'font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 999px; white-space: nowrap; background: ' + (isHfscEngineInit ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)') + '; color: ' + (isHfscEngineInit ? '#0284c7' : '#059669') + '; border: 1px solid ' + (isHfscEngineInit ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)') + ';'
-								}, [isHfscEngineInit ? _t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo') : _t('✅ MODELO ATIVO: CAKE (Layer Cake)')])
+									style: 'font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 999px; max-width: 100%; overflow-wrap: break-word; background: ' + (isArkShaperInit ? 'rgba(139, 92, 246, 0.18)' : (isHfscEngineInit ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.18)')) + '; color: ' + (isArkShaperInit ? '#a78bfa' : (isHfscEngineInit ? '#0284c7' : '#059669')) + '; border: 1px solid ' + (isArkShaperInit ? 'rgba(167, 139, 250, 0.48)' : (isHfscEngineInit ? 'rgba(56, 189, 248, 0.45)' : 'rgba(16, 185, 129, 0.45)')) + ';'
+								}, [isArkShaperInit ? _t('✅ MODELO ATIVO: ARK Shaper v2 (eBPF + Multi-Core)') : (isHfscEngineInit ? _t('✅ MODELO ATIVO: HFSC + FQ-CoDel Turbo') : _t('✅ MODELO ATIVO: CAKE (Layer Cake)'))])
 							]),
-							E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px;' }, [
+							E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; min-width: 0;' }, [
 								E('div', {
 									role: 'button',
 									tabindex: '0',
 									id: 'ex-qos-engine-btn-cake',
-									style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: var(--ex-ink, inherit); transition: all .18s ease; background: ' + (!isHfscEngineInit ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(6, 78, 59, 0.12))' : 'var(--ex-surface, rgba(127, 127, 127, 0.06))') + '; border: ' + (!isHfscEngineInit ? '2px solid #10b981' : '1px solid rgba(127, 127, 127, 0.24)') + '; box-shadow: ' + (!isHfscEngineInit ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none') + ';',
+									style: 'min-width: 0; min-height: 40px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: var(--ex-ink, inherit); transition: all .18s ease; background: ' + (isCakeEngineInit ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(6, 78, 59, 0.12))' : 'var(--ex-surface, rgba(127, 127, 127, 0.06))') + '; border: ' + (isCakeEngineInit ? '2px solid #10b981' : '1px solid rgba(127, 127, 127, 0.24)') + '; box-shadow: ' + (isCakeEngineInit ? '0 0 18px rgba(16, 185, 129, 0.18)' : 'none') + ';',
 									click: L.bind(function() { self.selectSqmEngine('cake'); }, self)
 								}, [
-									E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap;' }, [
-										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #10b981; white-space: nowrap;' }, [_t('🛡️ Opção 1: CAKE (Layer Cake)')]),
+									E('div', { style: 'display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0;' }, [
+										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #10b981; min-width: 0; overflow-wrap: break-word;' }, [_t('🛡️ Opção 1: CAKE (Layer Cake)')]),
 										E('span', {
 											id: 'ex-qos-engine-state-cake',
-											style: !isHfscEngineInit
+											style: isCakeEngineInit
 												? 'font-size: 10.5px; font-weight: 800; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: #10b981; color: #052e16;'
 												: 'font-size: 10.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: rgba(127, 127, 127, 0.14); color: var(--ex-muted, inherit);'
-										}, [!isHfscEngineInit ? _t('● ATIVO AGORA') : _t('○ Ativar')])
+										}, [isCakeEngineInit ? _t('● ATIVO AGORA') : _t('○ Ativar')])
 									]),
-									E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px;' }, [
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.14); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.30);' }, [_t('👥 Isolamento Justo por IP')]),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.25);' }, [_t('📊 4 Filas DiffServ')]),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.25);' }, [_t('👨‍👩‍👧‍👦 Ideal Residências')])
+									E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;' }, [
+										E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.14); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.30);' }, [_t('👥 Isolamento Justo por IP')]),
+										E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.25);' }, [_t('📊 4 Filas DiffServ')]),
+										E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.10); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.25);' }, [_t('👨‍👩‍👧‍👦 Ideal Residências')])
 									]),
-									E('div', { style: 'font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit);' }, [
+									E('div', { style: 'font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit); min-width: 0;' }, [
 										_t('Divide a internet cirurgicamente por aparelho da casa (dual-srchost / dual-dsthost), impedindo que um streaming 4K ou download puxe toda a banda. '),
 										E('strong', { style: 'color: #10b981;' }, [_t('Recomendado para casas com muitos usuários e dezenas de aparelhos em conexões de até ~700–800 Mbps.')])
 									])
@@ -1193,11 +1223,11 @@ const renderMethods = {
 									role: 'button',
 									tabindex: '0',
 									id: 'ex-qos-engine-btn-hfsc',
-									style: 'display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: var(--ex-ink, inherit); transition: all .18s ease; background: ' + (isHfscEngineInit ? 'linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(12, 74, 110, 0.14))' : 'var(--ex-surface, rgba(127, 127, 127, 0.06))') + '; border: ' + (isHfscEngineInit ? '2px solid #38bdf8' : '1px solid rgba(127, 127, 127, 0.24)') + '; box-shadow: ' + (isHfscEngineInit ? '0 0 18px rgba(56, 189, 248, 0.18)' : 'none') + ';',
+									style: 'min-width: 0; min-height: 40px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: var(--ex-ink, inherit); transition: all .18s ease; background: ' + (isHfscEngineInit ? 'linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(12, 74, 110, 0.14))' : 'var(--ex-surface, rgba(127, 127, 127, 0.06))') + '; border: ' + (isHfscEngineInit ? '2px solid #38bdf8' : '1px solid rgba(127, 127, 127, 0.24)') + '; box-shadow: ' + (isHfscEngineInit ? '0 0 18px rgba(56, 189, 248, 0.18)' : 'none') + ';',
 									click: L.bind(function() { self.selectSqmEngine('hfsc_fq_codel'); }, self)
 								}, [
-									E('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap;' }, [
-										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #0ea5e9; white-space: nowrap;' }, [_t('🚀 Opção 2: HFSC + FQ-CoDel Turbo')]),
+									E('div', { style: 'display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0;' }, [
+										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #0ea5e9; min-width: 0; overflow-wrap: break-word;' }, [_t('🚀 Opção 2: HFSC + FQ-CoDel Turbo')]),
 										E('span', {
 											id: 'ex-qos-engine-state-hfsc',
 											style: isHfscEngineInit
@@ -1205,36 +1235,76 @@ const renderMethods = {
 												: 'font-size: 10.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: rgba(127, 127, 127, 0.14); color: var(--ex-muted, inherit);'
 										}, [isHfscEngineInit ? _t('● ATIVO AGORA') : _t('○ Ativar')])
 									]),
-									E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px;' }, [
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.16); color: #0284c7; border: 1px solid rgba(56, 189, 248, 0.32);' }, [_t('🎮 Curva Gamer < 1 ms')]),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.10); color: #0284c7; border: 1px solid rgba(56, 189, 248, 0.25);' }, ['⚡ -40% CPU']),
-										E('span', { style: 'white-space: nowrap; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(245, 158, 11, 0.18); color: #d97706; border: 1px solid rgba(245, 158, 11, 0.40);' }, [_t('🔥 Essencial ≥ 800M / 1 Gbps')])
+									E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;' }, [
+										E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.16); color: #0284c7; border: 1px solid rgba(56, 189, 248, 0.32);' }, [_t('🎮 Curva Gamer < 1 ms')]),
+										E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(56, 189, 248, 0.10); color: #0284c7; border: 1px solid rgba(56, 189, 248, 0.25);' }, ['⚡ -40% CPU']),
+										E('span', { style: 'font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(245, 158, 11, 0.18); color: #d97706; border: 1px solid rgba(245, 158, 11, 0.40);' }, [_t('🔥 Essencial ≥ 800M / 1 Gbps')])
 									]),
-									E('div', { style: 'font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit);' }, [
+									E('div', { style: 'font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit); min-width: 0;' }, [
 										_t('Reserva canal em Tempo Real (< 1 ms) para Jogos, VoIP e Ping com zero descarte, e usa FQ-CoDel Turbo (quantum 1514). '),
 										E('strong', { style: 'color: #d97706;' }, [_t('Essencial a partir de 800 Mbps, 1 Gbps ou Multi-Gigabit')]),
 										_t(', onde o CAKE satura a CPU em 100% e causa gargalo de processamento no roteador.')
 									])
+								]),
+								E('div', {
+									role: 'button',
+									tabindex: '0',
+									id: 'ex-qos-engine-btn-arkshaper',
+									style: 'min-width: 0; min-height: 40px; box-sizing: border-box; display: ' + (arkShaperCapInit ? 'flex' : 'none') + '; flex-direction: column; justify-content: space-between; gap: 8px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: var(--ex-ink, inherit); transition: all .18s ease; background: ' + (isArkShaperInit ? 'linear-gradient(135deg, rgba(139, 92, 246, 0.20), rgba(49, 46, 129, 0.22))' : 'var(--ex-surface, rgba(127, 127, 127, 0.06))') + '; border: ' + (isArkShaperInit ? '2px solid #8b5cf6' : '1px solid rgba(127, 127, 127, 0.24)') + '; box-shadow: ' + (isArkShaperInit ? '0 0 18px rgba(139, 92, 246, 0.22)' : 'none') + ';',
+									click: L.bind(function() { self.selectSqmEngine('ark_shaper'); }, self)
+								}, [
+									E('div', { style: 'display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0;' }, [
+										E('strong', { style: 'font-size: 13.5px; font-weight: 700; color: #a78bfa; line-height: 1.3; min-width: 0; overflow-wrap: break-word;' }, [_t('⚡ Opção 3: ARK Shaper v2 (eBPF + Multi-Core)')]),
+										E('span', {
+											id: 'ex-qos-engine-state-arkshaper',
+											style: isArkShaperInit
+												? 'font-size: 10.5px; font-weight: 800; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: #a78bfa; color: #1e1b4b;'
+												: 'font-size: 10.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: rgba(127, 127, 127, 0.14); color: var(--ex-muted, inherit);'
+										}, [isArkShaperInit ? _t('● ATIVO AGORA') : _t('○ Ativar')])
+									]),
+									E('div', { style: 'display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;' }, [
+										E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(139, 92, 246, 0.18); color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.36);' }, [_t('🧠 EDT + VIP Full-MTU')]),
+										E('span', { style: 'font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: rgba(139, 92, 246, 0.12); color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.28);' }, [_t('🛡️ Anti-Torrent Swarm')]),
+										E('span', { style: 'font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(167, 139, 250, 0.18); color: #ddd6fe; border: 1px solid rgba(167, 139, 250, 0.42);' }, [_t('🚀 1G–10G (~35% CPU0)')])
+									]),
+									E('div', { style: 'font-size: 12px; line-height: 1.45; color: var(--ex-ink, inherit); min-width: 0;' }, [
+										_t('Motor híbrido em eBPF TCX + 4 filas PPPoE sem trava (lockless), com proteção VIP para jogos/chamadas até 1600 B e escudo automático contra enxames BitTorrent. '),
+										E('strong', { style: 'color: #c4b5fd;' }, [_t('Nota A+ (+0.0 ms) de 100 Mbps a 10 Gbps com NAT acelerado (EINAT) ativo.')])
+									]),
+									E('button', {
+										type: 'button',
+										class: 'btn cbi-button',
+										style: 'min-height: 40px; width: 100%; box-sizing: border-box; margin-top: 2px; padding: 8px 12px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; font-weight: 700; background: rgba(139, 92, 246, 0.22); color: #ddd6fe; border: 1px solid rgba(167, 139, 250, 0.50); cursor: pointer;',
+										click: function(ev) {
+											ev.stopPropagation();
+											ev.preventDefault();
+											window.location.href = '/cgi-bin/luci/admin/ark-shaper';
+										}
+									}, [_t('🎛️ Painel Avançado ARK Shaper (ms & Autorate)')])
 								])
 							]),
 							E('div', {
-								style: 'margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: var(--ex-surface, rgba(127, 127, 127, 0.08)); border-left: 3px solid #38bdf8; font-size: 11.5px; line-height: 1.5; color: var(--ex-ink, inherit);'
+								style: 'margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: var(--ex-surface, rgba(127, 127, 127, 0.08)); border-left: 3px solid #8b5cf6; font-size: 11.5px; line-height: 1.5; color: var(--ex-ink, inherit); min-width: 0;'
 							}, [
-								E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;' }, [
+								E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; min-width: 0;' }, [
 									E('strong', { style: 'color: var(--ex-ink, inherit); font-size: 12px;' }, [_t('💡 Guia de Engenharia: Quando escolher cada motor?')]),
-									E('span', { style: 'color: #d97706; font-weight: 700; font-size: 11px;' }, [_t('⚡ A partir de 800 Mbps / 1 Gbps: Use HFSC Turbo')])
+									E('span', { style: 'color: #c4b5fd; font-weight: 700; font-size: 11px;' }, [arkShaperCapInit ? _t('⚡ Fibra Gigabit+ / PPPoE Multi-Core: Use ARK Shaper v2') : _t('⚡ A partir de 800 Mbps / 1 Gbps: Use HFSC Turbo')])
 								]),
-								E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px;' }, [
-									E('div', {}, [
+								E('div', { style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; min-width: 0;' }, [
+									E('div', { style: 'min-width: 0;' }, [
 										E('strong', { style: 'color: #10b981;' }, ['🛡️ CAKE (Layer Cake): ']),
 										_t('Melhor para '), E('strong', {}, [_t('casas com muitos usuários')]), _t('. Divide a banda igualmente por aparelho (IP), impedindo que um único download de TV ou celular abafe os demais. Ideal em conexões de até ~700–800 Mbps.')
 									]),
-									E('div', {}, [
+									E('div', { style: 'min-width: 0;' }, [
 										E('strong', { style: 'color: #0ea5e9;' }, ['🚀 HFSC + FQ-CoDel Turbo: ']),
 										_t('Melhor para '), E('strong', {}, [_t('Jogos (< 1 ms), chamadas e velocidade pura')]), _t('. Economiza ~40% de CPU. '),
 										E('strong', { style: 'color: #d97706;' }, [_t('Essencial a partir de 800 Mbps a 1 Gbps+')]),
 										_t(', onde o cálculo do CAKE satura os núcleos do roteador em 100% e limita a velocidade da sua fibra.')
-									])
+									]),
+									arkShaperCapInit ? E('div', { style: 'min-width: 0;' }, [
+										E('strong', { style: 'color: #a78bfa;' }, ['⚡ ARK Shaper v2 (eBPF): ']),
+										_t('Melhor para '), E('strong', {}, [_t('fibra Gigabit / Multi-Gigabit, jogos competitivos e torrents intensos')]), _t('. Combina eBPF EDT no Upload + cake_mq 4 filas no Download com ~35% de CPU0, zero perda sob enxames P2P e Autorate híbrido.')
+									]) : ''
 								])
 							]),
 							E('details', {
@@ -1456,7 +1526,8 @@ const renderMethods = {
 						})(),
 						E('div',{class:'ex-grid ex-grid-3 ex-qos-grid'},qosWanRows.concat([infoRow(_t('Rede visitante'),'ex-qos-guest'),infoRow(_t('DNS do roteador'),'ex-dns')])),
 						!isSatNode ? E('p',{class:'ex-muted',style:'margin:12px 0 0 0;font-size:0.8rem;'},[_t('Informe Download e Upload contratados para ativar o controle anti-bufferbloat e liberar a vazão máxima.')]) : null,
-						E('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));margin-top:10px;gap:10px;'},[
+						E('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));margin-top:10px;gap:10px;min-width:0;'},[
+							!isSatNode ? E('a',{id:'ex-qos-open-ark-shaper-btn',href:'/cgi-bin/luci/admin/ark-shaper',class:'ex-button ex-qos-ark-shaper-cta',style:'margin-top:0;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;font-weight:750;cursor:pointer;text-align:center;'},[_t('⚡ Abrir Painel Avançado ARK Shaper QoS')]) : null,
 							!isSatNode ? E('button',{class:'ex-button cbi-button-action ex-qos-edit-button',style:'margin-top:0;min-height:40px;font-weight:750;','click':L.bind(function(){
 								Promise.resolve().then(L.bind(self.editSqmLimits, self)).catch(function(e){
 									ui.addNotification(null,E('p',{},[e.message||String(e)]),'danger');
@@ -2335,11 +2406,10 @@ const renderMethods = {
 				if (!inst) return;
 				if(!document.hidden){
 					inst._lastUserActivityAt = Date.now();
+					inst._lastHiddenPollAt = 0;
 					if (typeof inst.updateClockAndDate === 'function') inst.updateClockAndDate();
-					if(inst.refreshPaused){
-						inst.refreshPaused = false;
-						inst.scheduleAdaptiveRefresh(0);
-					}
+					inst.refreshPaused = false;
+					inst.scheduleAdaptiveRefresh(0);
 				}
 				if (!document.hidden && !Object.keys(inst._featureMutationPending || {}).length) {
 					const now = Date.now();
@@ -2371,6 +2441,11 @@ const renderMethods = {
 			window.setTimeout(L.bind(function() {
 				this.checkBackgroundUpdate();
 			}, this), 1000);
+		}
+		if (openModalParam === 'kernel-ota' && typeof this.openKernelOtaModal === 'function') {
+			window.setTimeout(L.bind(function() {
+				this.openKernelOtaModal();
+			}, this), 180);
 		}
 		return root;
 	},
@@ -2595,7 +2670,7 @@ const renderMethods = {
 			'data-ark-panels': 'always'
 		}, [
 			!isApQuick ? makePill('🛡️', 'AdBlock', 'ex-v2-pill-adblock', _t('Ativo'), L.bind(function() { self.switchV2Panel('adblock', 'ex-adblock-section'); }, self), 'adblock') : null,
-			!isApQuick ? makePill('⚡', 'QoS SQM', 'ex-v2-pill-sqm', _t('Ativo'), L.bind(function() { self.switchV2Panel('sqm_perf', 'ex-qos-section'); }, self), 'sqm') : null,
+			!isApQuick ? makePill('⚡', 'QoS SQM', 'ex-v2-pill-sqm', _t('Ativo'), L.bind(function() { self.switchV2Panel('wan', 'ex-qos-section'); }, self), 'sqm') : null,
 			makePill('📡', _t('Estabilidade'), 'ex-v2-pill-netwatch', _t('Pronto'), L.bind(function() { self.switchV2Panel('wan', 'ex-netwatch-section'); }, self), null),
 			!isApQuick ? makePill('🧠', _t('Cache DNS'), 'ex-v2-pill-dns', 'RAM 0ms', L.bind(function() { self.openDnsTurboModal(); }, self), null) : null,
 			makePill('🔒', 'WireGuard', 'ex-v2-pill-wg', _t('Standby'), L.bind(function() { self.switchV2Panel('wireguard', 'ex-wireguard-section'); }, self), 'wireguard'),
@@ -2609,7 +2684,7 @@ const renderMethods = {
 		const card = E('section', {
 			id: 'ex-v2-switch-ports-card',
 			class: 'ex-card ex-v2-switch-ports-card',
-			'data-ark-panels': 'cockpit wan all'
+			'data-ark-panels': 'cockpit all'
 		}, [
 			E('div', { class: 'ex-card-title' }, [
 				E('div', {}, [
@@ -2623,32 +2698,114 @@ const renderMethods = {
 		]);
 		return card;
 	},
-	renderV2CategoryTabs: function() {
+	renderV3SystemHubCard: function() {
 		const self = this;
-		const tabs = [
-			{ id: 'all', icon: '🌟', label: _t('Todos') },
-			{ id: 'wan', icon: '🌐', label: _t('Internet & WAN') },
-			{ id: 'wifi', icon: '📶', label: _t('Wi-Fi & Redes') },
-			{ id: 'devices', icon: '📱', label: _t('Dispositivos') },
-			{ id: 'sqm_perf', icon: '⚡', label: _t('SQM & Desempenho') },
-			{ id: 'security_usb', icon: '🛡️', label: _t('Segurança & USB') }
+		const makeTile = function(icon, title, subtitle, onClick, id) {
+			return E('button', {
+				type: 'button',
+				id: id || null,
+				class: 'ex-v3-hub-tile',
+				click: onClick
+			}, [
+				E('span', { class: 'ex-v3-hub-icon', 'aria-hidden': 'true' }, [icon]),
+				E('span', { class: 'ex-v3-hub-copy' }, [
+					E('strong', {}, [title]),
+					E('small', { class: 'ex-muted' }, [subtitle])
+				]),
+				E('span', { class: 'ex-v3-hub-arrow', 'aria-hidden': 'true' }, ['→'])
+			]);
+		};
+		return E('section', {
+			id: 'ex-v3-system-hub-card',
+			class: 'ex-card ex-v3-system-hub-card',
+			'data-ark-panels': 'security_usb all'
+		}, [
+			E('div', { class: 'ex-card-title' }, [
+				E('div', { style: 'min-width:0;' }, [
+					E('span', { class: 'ex-kicker' }, [_t('ACESSO RÁPIDO')]),
+					E('h3', {}, [_t('Central Rápida do Sistema')]),
+					E('small', { class: 'ex-muted' }, [_t('Atualizações blindadas, diagnóstico, recursos, hardware e interface nativa OpenWrt.')])
+				])
+			]),
+			E('div', { class: 'ex-v3-hub-grid' }, [
+				makeTile('🔄', _t('Atualizações & Kernel ARK'), _t('OTA blindado & OpenWrt Stock'), L.bind(function() { self.openKernelOtaModal(); }, self), 'ex-v3-hub-kernel-ota'),
+				makeTile('🩺', _t('Diagnóstico Ark Doctor'), _t('Auditoria contínua & autocura'), L.bind(function() { self.showDoctorModal('diagnosis'); }, self), 'ex-v3-hub-doctor'),
+				makeTile('⚙️', _t('Recursos & Ajustes Gerais'), _t('Tema, idioma, IPv6 & DEV Mode'), L.bind(function() { self.showFeatureCenter(); }, self), 'ex-v3-hub-features'),
+				makeTile('🔍', _t('Hardware & Silício'), _t('CPU, RAM, portas & temperaturas'), L.bind(function() { self.showHardwareModal(); }, self), 'ex-v3-hub-hardware'),
+				makeTile('🧭', _t('Interface OpenWrt Nativa'), _t('Gaveta rápida do LuCI'), L.bind(function() { self.toggleV2LuciDrawer(true); }, self), 'ex-v3-hub-luci')
+			])
+		]);
+	},
+	_resolveV3PrimaryTab: function(panelId) {
+		if (panelId === 'sqm_perf' || panelId === 'upnp_dmz') return 'wan';
+		if (panelId === 'adblock' || panelId === 'wireguard' || panelId === 'zerotier' || panelId === 'speedify' || panelId === 'ksmbd' || panelId === 'wol') return 'security_usb';
+		if (panelId === 'cockpit' || panelId === 'wan' || panelId === 'wifi' || panelId === 'devices' || panelId === 'security_usb') return panelId;
+		return panelId === 'all' ? 'all' : 'cockpit';
+	},
+	renderV3BottomNav: function() {
+		const self = this;
+		const items = [
+			{ id: 'cockpit', icon: '🏠', label: _t('Visão Geral') },
+			{ id: 'wan', icon: '🌐', label: _t('Internet') },
+			{ id: 'wifi', icon: '📶', label: _t('Wi-Fi') },
+			{ id: 'devices', icon: '📱', label: _t('Aparelhos') },
+			{ id: 'security_usb', icon: '⚙️', label: _t('Sistema') }
 		];
 		let currentActive = 'cockpit';
 		try {
 			currentActive = sessionStorage.getItem('ark_v2_active_panel') || 'cockpit';
 		} catch(e) {}
-
-		const tabButtons = tabs.map(function(t) {
-			const isAct = (t.id === currentActive) || (t.id === 'all' && currentActive === 'cockpit');
+		const activeTab = this._resolveV3PrimaryTab(currentActive);
+		return E('nav', {
+			id: 'ex-v3-bottom-nav',
+			class: 'ex-v3-bottom-nav',
+			role: 'tablist',
+			'aria-label': _t('Navegação rápida mobile')
+		}, items.map(function(it) {
+			const isAct = (it.id === activeTab);
 			return E('button', {
 				type: 'button',
-				class: 'ex-cat-tab' + (isAct ? ' is-active' : ''),
-				'data-cat': t.id,
+				role: 'tab',
+				class: 'ex-v3-bnav-btn' + (isAct ? ' is-active' : ''),
+				'data-bottom-panel': it.id,
+				'aria-selected': isAct ? 'true' : 'false',
 				click: function() {
-					self.switchV2Panel(t.id === 'all' ? 'all' : t.id);
+					self.switchV2Panel(it.id, null, true);
 				}
 			}, [
-				E('span', { class: 'ex-cat-tab-icon' }, [t.icon]),
+				E('span', { class: 'ex-v3-bnav-icon', 'aria-hidden': 'true' }, [it.icon]),
+				E('span', { class: 'ex-v3-bnav-label' }, [it.label])
+			]);
+		}));
+	},
+	renderV2CategoryTabs: function() {
+		const self = this;
+		const tabs = [
+			{ id: 'cockpit', icon: '🏠', label: _t('Visão Geral') },
+			{ id: 'wan', icon: '🌐', label: _t('Internet & Jogos') },
+			{ id: 'wifi', icon: '📶', label: _t('Wi-Fi & Mesh') },
+			{ id: 'devices', icon: '📱', label: _t('Aparelhos & LAN') },
+			{ id: 'security_usb', icon: '⚙️', label: _t('Sistema & Extras') }
+		];
+		let currentActive = 'cockpit';
+		try {
+			currentActive = sessionStorage.getItem('ark_v2_active_panel') || 'cockpit';
+		} catch(e) {}
+		const activeTab = this._resolveV3PrimaryTab(currentActive);
+
+		const tabButtons = tabs.map(function(t) {
+			const isAct = (t.id === activeTab);
+			return E('button', {
+				type: 'button',
+				role: 'tab',
+				class: 'ex-cat-tab' + (isAct ? ' is-active' : ''),
+				'data-cat': t.id,
+				'aria-selected': isAct ? 'true' : 'false',
+				click: function() {
+					self.switchV2Panel(t.id, null, true);
+				}
+			}, [
+				E('span', { class: 'ex-cat-tab-icon', 'aria-hidden': 'true' }, [t.icon]),
 				E('span', { class: 'ex-cat-tab-label' }, [t.label])
 			]);
 		});
@@ -2656,6 +2813,7 @@ const renderMethods = {
 		return E('nav', {
 			id: 'ex-v2-category-tabs',
 			class: 'ex-category-tabs',
+			role: 'tablist',
 			'data-ark-panels': 'always',
 			'aria-label': _t('Filtro de seções do painel')
 		}, tabButtons);
@@ -2669,7 +2827,7 @@ const renderMethods = {
 		sb.classList.toggle('is-mobile-open', next);
 		bd.classList.toggle('is-open', next);
 	},
-	switchV2Panel: function(panelId, scrollTargetId) {
+	switchV2Panel: function(panelId, scrollTargetId, fromUserNav) {
 		const root = this.dashboardRoot || document.querySelector('.ex-dashboard');
 		if (!root) return;
 		const targetPanel = panelId || 'cockpit';
@@ -2678,10 +2836,10 @@ const renderMethods = {
 		this.toggleV2MobileSidebar(false);
 
 		const panelLabels = {
-			'cockpit': _t('📊 Cockpit Geral'),
-			'wan': _t('🌐 Internet & Multi-WAN'),
-			'wifi': '📶 Wi-Fi',
-			'devices': _t('📱 Dispositivos'),
+			'cockpit': _t('🏠 Visão Geral'),
+			'wan': _t('🌐 Internet & Jogos'),
+			'wifi': _t('📶 Wi-Fi & Mesh'),
+			'devices': _t('📱 Aparelhos & LAN'),
 			'sqm_perf': _t('⚡ SQM CAKE & Desempenho'),
 			'adblock': _t('🛡️ Bloqueador AdBlock'),
 			'upnp_dmz': _t('🎮 NAT, Full Cone & Portas'),
@@ -2690,13 +2848,17 @@ const renderMethods = {
 			'speedify': '🚀 Speedify Bonding',
 			'ksmbd': _t('🗄️ Servidor USB (NAS)'),
 			'wol': '⚡ Wake-on-LAN (WoL)',
-			'security_usb': _t('🛡️ Segurança, VPN & USB'),
+			'security_usb': _t('⚙️ Sistema & Extras'),
 			'all': _t('📋 Todos os Painéis')
 		};
 		const mobCurEl = document.getElementById('ex-v2-mobile-active-panel');
 		if (mobCurEl && panelLabels[targetPanel]) {
 			mobCurEl.textContent = panelLabels[targetPanel];
 		}
+
+		const activePrimaryTab = (typeof this._resolveV3PrimaryTab === 'function')
+			? this._resolveV3PrimaryTab(targetPanel)
+			: targetPanel;
 
 		const navBtns = root.querySelectorAll('.ex-v2-nav-btn[data-panel]');
 		Array.prototype.forEach.call(navBtns, function(btn) {
@@ -2710,8 +2872,17 @@ const renderMethods = {
 		const catTabs = root.querySelectorAll('.ex-cat-tab[data-cat]');
 		Array.prototype.forEach.call(catTabs, function(tab) {
 			const cat = tab.getAttribute('data-cat');
-			const match = (cat === targetPanel) || (cat === 'all' && (targetPanel === 'all' || targetPanel === 'cockpit'));
+			const match = (cat === activePrimaryTab);
 			tab.classList.toggle('is-active', match);
+			tab.setAttribute('aria-selected', match ? 'true' : 'false');
+		});
+
+		const bottomTabs = root.querySelectorAll('#ex-v3-bottom-nav .ex-v3-bnav-btn[data-bottom-panel]');
+		Array.prototype.forEach.call(bottomTabs, function(tab) {
+			const bp = tab.getAttribute('data-bottom-panel');
+			const match = (bp === activePrimaryTab);
+			tab.classList.toggle('is-active', match);
+			tab.setAttribute('aria-selected', match ? 'true' : 'false');
 		});
 
 		const singleModulePanels = {
@@ -2739,6 +2910,18 @@ const renderMethods = {
 				el.classList.add('ark-v2-panel-hidden');
 			}
 		});
+		if (targetPanel === 'devices') {
+			const devSec = document.getElementById('ex-devices-section');
+			if (devSec && devSec.classList.contains('is-collapsed')) {
+				const devToggle = devSec.querySelector('.ex-accordion-toggle-btn');
+				if (devToggle) devToggle.click();
+			}
+			const devDetails = document.getElementById('ex-device-details');
+			if (devDetails && !devDetails.open) devDetails.open = true;
+		}
+		if (typeof this.hydrateLazyCardsIn === 'function') {
+			this.hydrateLazyCardsIn(mainEl, this);
+		}
 		if ((targetPanel === 'wan' || targetPanel === 'upnp_dmz' || targetPanel === 'all') && typeof this.updateNatStatus === 'function') this.updateNatStatus();
 
 		if (scrollTargetId) {
@@ -2759,6 +2942,23 @@ const renderMethods = {
 					window.setTimeout(function() {
 						targetEl.classList.remove('ex-card-target-flash');
 					}, 2400);
+				}
+			}, 40);
+		} else if (fromUserNav && typeof window !== 'undefined' && window.innerWidth <= 854) {
+			window.setTimeout(function() {
+				if (activePrimaryTab === 'cockpit') {
+					const heroEl = root.querySelector('.ex-hero');
+					if (heroEl && typeof heroEl.scrollIntoView === 'function') {
+						heroEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+					}
+					if (typeof window.scrollTo === 'function') {
+						window.scrollTo({ top: 0, behavior: 'smooth' });
+					}
+				} else {
+					const catBarEl = document.getElementById('ex-v2-category-tabs') || mainEl;
+					if (catBarEl && typeof catBarEl.scrollIntoView === 'function') {
+						catBarEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+					}
 				}
 			}, 40);
 		}
@@ -2836,7 +3036,7 @@ const renderMethods = {
 						id: 'ex-v2-stat-sqm-btn',
 						class: 'ex-v2-stat-row ex-v2-stat-row-link',
 						style: 'width:100%;background:transparent;border:none;padding:6px 0;min-height:40px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;text-align:left;color:inherit;',
-						click: L.bind(function() { self.switchV2Panel('sqm_perf', 'ex-qos-section'); }, self)
+						click: L.bind(function() { self.switchV2Panel('wan', 'ex-qos-section'); }, self)
 					}, [
 						E('span', { class: 'ex-v2-stat-k' }, [_t('Controle de Filas (SQM)')]),
 						E('span', { style: 'display:inline-flex;align-items:center;gap:6px;' }, [
@@ -2851,7 +3051,7 @@ const renderMethods = {
 						id: 'ex-v2-jump-sqm-btn',
 						class: 'ex-v2-stat-jump-btn',
 						style: 'min-height:40px;',
-						click: L.bind(function() { self.switchV2Panel('sqm_perf', 'ex-qos-section'); }, self)
+						click: L.bind(function() { self.switchV2Panel('wan', 'ex-qos-section'); }, self)
 					}, [_t('⚡ Configurar SQM →')]),
 					E('button', {
 						type: 'button',
@@ -2879,7 +3079,7 @@ const renderMethods = {
 			if (el.classList.contains('ex-hero') || el.id === 'ex-update-banner-container' || el.id === 'ex-doctor-banner' || el.classList.contains('ex-health-strip')) {
 				panels = 'always';
 			} else if (el.querySelector && (el.querySelector('#ex-perf-active-badge') || el.querySelector('#ex-dns-turbo-toggle'))) {
-				panels = 'sqm_perf all';
+				panels = 'wan sqm_perf all';
 				assignId = 'ex-perf-section';
 			} else if (el.querySelector && el.querySelector('#ex-download')) {
 				panels = 'cockpit all';
@@ -2904,24 +3104,24 @@ const renderMethods = {
 				panels = 'wan all';
 				assignId = 'ex-netwatch-section';
 			} else if (el.id === 'ex-qos-section' || el.classList.contains('ex-qos-card')) {
-				panels = 'sqm_perf all';
+				panels = 'wan sqm_perf all';
 				assignId = 'ex-qos-section';
 				featureKey = 'sqm';
 			} else if (el.classList.contains('ex-lan-config-card')) {
-				panels = 'wan all';
+				panels = 'devices all';
 				assignId = 'ex-lan-config-section';
 			} else if (el.classList.contains('ex-nat-card')) {
-				panels = 'upnp_dmz wan security_usb all';
+				panels = 'wan upnp_dmz all';
 				assignId = 'ex-nat-section';
 			} else if (el.classList.contains('ex-upnp-card')) {
-				panels = 'upnp_dmz wan security_usb all';
+				panels = 'wan upnp_dmz all';
 				assignId = 'ex-upnp-section';
 				featureKey = 'upnp';
 			} else if (el.classList.contains('ex-dmz-card')) {
-				panels = 'upnp_dmz wan security_usb all';
+				panels = 'wan upnp_dmz all';
 				assignId = 'ex-dmz-section';
 			} else if (el.classList.contains('ex-lan-block')) {
-				panels = 'wan all';
+				panels = 'devices all';
 				assignId = 'ex-lan-ports-section';
 			} else if (el.classList.contains('ex-wifi-block') || el.classList.contains('ex-wifi-card')) {
 				panels = 'wifi all';
@@ -2965,7 +3165,7 @@ const renderMethods = {
 				assignId = 'ex-speedify-section';
 				featureKey = 'speedify';
 			} else if (el.classList.contains('ex-reboot-card')) {
-				panels = 'sqm_perf security_usb all';
+				panels = 'security_usb all';
 				assignId = 'ex-reboot-section';
 			} else if (el.classList.contains('ex-adblock-card') || txt.indexOf('Bloqueador de Anúncios') !== -1 || txt.indexOf('Ad Blocker') !== -1 || txt.indexOf('Bloqueador de Anuncios') !== -1) {
 				panels = 'adblock security_usb all';
@@ -2990,7 +3190,7 @@ const renderMethods = {
 				class: 'ex-v2-mobile-menu-btn',
 				click: function() { self.toggleV2MobileSidebar(); }
 			}, [_t('☰ Menu')]),
-			E('span', { id: 'ex-v2-mobile-active-panel', class: 'ex-v2-mobile-active-panel' }, [_t('📊 Cockpit Geral')]),
+			E('span', { id: 'ex-v2-mobile-active-panel', class: 'ex-v2-mobile-active-panel' }, [_t('🏠 Visão Geral')]),
 			E('a', {
 				class: 'ex-v2-mobile-luci-btn',
 				href: luciOverviewHref,
@@ -3003,6 +3203,8 @@ const renderMethods = {
 		const categoryTabsEl = this.renderV2CategoryTabs();
 		const statusOverviewEl = this.renderV2CockpitStatusOverview(data);
 		const switchPortsCardEl = this.renderV2SwitchPortsCard(data);
+		const systemHubCardEl = this.renderV3SystemHubCard();
+		const bottomNavEl = this.renderV3BottomNav();
 
 		children.forEach(function(el) {
 			mainEl.appendChild(el);
@@ -3024,6 +3226,43 @@ const renderMethods = {
 			}
 		}
 
+		// Reorder sections inside mainEl into clean top-to-bottom logical flows per tab
+		const insertAfterNode = function(node, refNode) {
+			if (!node || !refNode || !refNode.parentNode || node === refNode) return;
+			refNode.parentNode.insertBefore(node, refNode.nextSibling);
+		};
+		const wanAnchor = mainEl.querySelector('#ex-netwatch-section') || mainEl.querySelector('#ex-mwan-section') || mainEl.querySelector('#ex-wans-grid-section') || mainEl.querySelector('#ex-autowan-section');
+		const qosNode = mainEl.querySelector('#ex-qos-section');
+		const perfNode = mainEl.querySelector('#ex-perf-section');
+		const natNode = mainEl.querySelector('#ex-nat-section');
+		const upnpNode = mainEl.querySelector('#ex-upnp-section');
+		const dmzNode = mainEl.querySelector('#ex-dmz-section');
+		let wanCursor = wanAnchor;
+		[qosNode, perfNode, natNode, upnpNode, dmzNode].forEach(function(n) {
+			if (n && wanCursor) {
+				insertAfterNode(n, wanCursor);
+				wanCursor = n;
+			}
+		});
+
+		const devNode = mainEl.querySelector('#ex-devices-section');
+		const lanPortsNode = mainEl.querySelector('#ex-lan-ports-section');
+		const lanCfgNode = mainEl.querySelector('#ex-lan-config-section');
+		let devCursor = devNode;
+		[lanPortsNode, lanCfgNode].forEach(function(n) {
+			if (n && devCursor) {
+				insertAfterNode(n, devCursor);
+				devCursor = n;
+			}
+		});
+
+		const firstExtraNode = mainEl.querySelector('#ex-adblock-section') || mainEl.querySelector('#ex-wireguard-section') || mainEl.querySelector('#ex-zerotier-section') || mainEl.querySelector('#ex-ksmbd-section') || mainEl.querySelector('#ex-speedify-section') || mainEl.querySelector('#ex-wol-section') || mainEl.querySelector('#ex-reboot-section');
+		if (firstExtraNode && firstExtraNode.parentNode) {
+			firstExtraNode.parentNode.insertBefore(systemHubCardEl, firstExtraNode);
+		} else {
+			mainEl.appendChild(systemHubCardEl);
+		}
+
 		const heroActions = mainEl.querySelector('.ex-hero-actions');
 		if (heroActions) {
 			heroActions.appendChild(E('button', {
@@ -3042,7 +3281,7 @@ const renderMethods = {
 				id: 'ex-v2-nav-' + panelId,
 				class: 'ex-v2-nav-btn' + (panelId === 'cockpit' ? ' is-active' : ''),
 				'data-panel': panelId,
-				click: L.bind(function() { self.switchV2Panel(panelId); }, self)
+				click: L.bind(function() { self.switchV2Panel(panelId, null, true); }, self)
 			};
 			if (featureKey) {
 				attrs['data-ark-menu-feature'] = featureKey;
@@ -3162,6 +3401,7 @@ const renderMethods = {
 		root.appendChild(sidebarBackdropEl);
 		root.appendChild(sidebarEl);
 		root.appendChild(mainEl);
+		root.appendChild(bottomNavEl);
 		root.appendChild(luciDrawerNodes.backdrop);
 		root.appendChild(luciDrawerNodes.drawer);
 
@@ -3409,550 +3649,6 @@ const renderMethods = {
 				}
 			}
 		});
-	},
-	renderV2LuciDrawer: function() {
-		const self = this;
-		const buildUrl = function(route) {
-			if (typeof L !== 'undefined' && typeof L.url === 'function') {
-				return L.url('admin/' + route);
-			}
-			return '/cgi-bin/luci/admin/' + route;
-		};
-		const categories = [
-			{
-				title: _t('📊 Status do Roteador'),
-				items: [
-					{ label: _t('Telemetria em Tempo Real (ARK Zero-Fork)'), route: 'status/ark-telemetry', meta: '/status/ark-telemetry' },
-					{ label: _t('Visão Geral do Sistema (LuCI)'), route: 'status/overview', meta: '/status/overview' },
-					{ label: _t('Firewall & Tabelas nftables (fw4)'), route: 'status/nftables', meta: '/status/nftables' },
-					{ label: _t('Tabela de Roteamento Kernel'), route: 'status/routes', meta: '/status/routes' },
-					{ label: _t('Registro do Sistema (Syslog)'), route: 'status/syslog', meta: '/status/syslog' },
-					{ label: _t('Registro do Kernel (Dmesg)'), route: 'status/dmesg', meta: '/status/dmesg' },
-					{ label: _t('Processos Ativos & Uso de CPU'), route: 'status/processes', meta: '/status/processes' },
-					{ label: _t('Gráficos em Tempo Real'), route: 'status/realtime', meta: '/status/realtime' },
-					{ label: _t('Análise de Canais Wi-Fi (Espectro)'), route: 'status/channel_analysis', meta: '/status/channel_analysis' }
-				]
-			},
-			{
-				title: _t('⚙️ Sistema & Administração'),
-				items: [
-					{ label: _t('Propriedades do Sistema, Fuso & Tema'), route: 'system/system', meta: '/system/system' },
-					{ label: _t('Administração, Senha & Chaves SSH'), route: 'system/admin', meta: '/system/admin' },
-					{ label: _t('Gerenciador de Pacotes (apk / opkg)'), route: 'system/opkg', meta: '/system/opkg' },
-					{ label: _t('Serviços de Inicialização (Initscripts)'), route: 'system/startup', meta: '/system/startup' },
-					{ label: _t('Tarefas Agendadas (Crontab)'), route: 'system/crontab', meta: '/system/crontab' },
-					{ label: _t('Pontos de Montagem (USB / Overlay)'), route: 'system/mounts', meta: '/system/mounts' },
-					{ label: _t('Configuração de LEDs'), route: 'system/leds', meta: '/system/leds' },
-					{ label: _t('Backup & Gravar Firmware (Sysupgrade)'), route: 'system/flash', meta: '/system/flash' },
-					{ label: _t('Reiniciar Sistema (Nativo)'), route: 'system/reboot', meta: '/system/reboot' }
-				]
-			},
-			{
-				title: _t('🌐 Rede & Firewall'),
-				items: [
-					{ label: _t('Interfaces de Rede (LAN, WAN, WAN2)'), route: 'network/network', meta: '/network/network' },
-					{ label: _t('Rádios Wi-Fi & Pontos de Acesso'), route: 'network/wireless', meta: '/network/wireless' },
-					{ label: _t('Switch / DSA VLANs (802.1Q)'), route: 'network/switch', meta: '/network/switch' },
-					{ label: _t('Servidor DHCP e DNS (dnsmasq)'), route: 'network/dhcp', meta: '/network/dhcp' },
-					{ label: _t('Firewall, Zonas & Port Forwards'), route: 'network/firewall', meta: '/network/firewall' },
-					{ label: _t('Diagnósticos de Rede (Ping / Trace / DNS)'), route: 'network/diagnostics', meta: '/network/diagnostics' },
-					{ label: _t('Multi-WAN Balanceamento (mwan3)'), route: 'network/mwan3', meta: '/network/mwan3', feature: 'mwan3' },
-					{ label: _t('Controle de Bufferbloat (SQM CAKE)'), route: 'network/sqm', meta: '/network/sqm', feature: 'sqm' }
-				]
-			},
-			{
-				title: _t('🛡️ Serviços, Armazenamento & VPN'),
-				items: [
-					{ label: 'AdBlock DNS Sinkhole', route: 'services/adblock', meta: '/services/adblock', feature: 'adblock' },
-					{ label: _t('Servidor de Arquivos USB (KSMBD)'), route: 'services/ksmbd', meta: '/services/ksmbd', feature: 'ksmbd' },
-					{ label: 'Wake-on-LAN (Magic Packet L2)', route: 'services/wol', meta: '/services/wol', feature: 'wol' },
-					{ label: 'UPnP / NAT-PMP IGD', route: 'services/upnp', meta: '/services/upnp', feature: 'upnp' },
-					{ label: 'WireGuard VPN Status', route: 'vpn/wireguard', meta: '/vpn/wireguard', feature: 'wireguard' }
-				]
-			}
-		];
-
-		const listChildren = [];
-		categories.forEach(function(cat) {
-			listChildren.push(E('div', { class: 'ex-v2-drawer-cat' }, [cat.title]));
-			cat.items.forEach(function(item) {
-				const linkAttrs = {
-					class: 'ex-v2-drawer-link',
-					href: buildUrl(item.route),
-					'data-search': (item.label + ' ' + item.meta + ' ' + cat.title).toLowerCase()
-				};
-				if (item.feature) linkAttrs['data-ark-menu-feature'] = item.feature;
-				listChildren.push(E('a', linkAttrs, [
-					E('span', { class: 'ex-v2-drawer-link-label' }, [item.label]),
-					E('code', { class: 'ex-v2-drawer-link-meta' }, [item.meta])
-				]));
-			});
-		});
-
-		const backdrop = E('div', {
-			id: 'ex-v2-luci-drawer-backdrop',
-			class: 'ex-v2-luci-drawer-backdrop',
-			click: function() { self.toggleV2LuciDrawer(false); }
-		});
-		const drawer = E('aside', {
-			id: 'ex-v2-luci-drawer',
-			class: 'ex-v2-luci-drawer',
-			'aria-label': _t('Gaveta de Navegação OpenWrt LuCI')
-		}, [
-			E('div', { class: 'ex-v2-drawer-head' }, [
-				E('div', {}, [
-					E('strong', { class: 'ex-v2-drawer-title' }, [_t('🧭 Navegação OpenWrt LuCI (Tema Ark Integrado)')]),
-					E('span', { class: 'ex-v2-drawer-sub' }, [_t('Acesso direto às telas nativas do OpenWrt estilizadas com o Tema Ark (Modo Básico / Avançado)')])
-				]),
-				E('button', {
-					type: 'button',
-					class: 'ex-v2-drawer-close',
-					click: function() { self.toggleV2LuciDrawer(false); }
-				}, ['✕'])
-			]),
-			E('div', { class: 'ex-v2-drawer-cta-bar' }, [
-				E('a', {
-					class: 'ex-v2-drawer-main-cta',
-					href: buildUrl('status/overview')
-				}, [_t('💻 Abrir Interface Nativa do OpenWrt (Visão Geral com Tema Ark) ↗')])
-			]),
-			E('div', { class: 'ex-v2-drawer-search-wrap' }, [
-				E('input', {
-					type: 'text',
-					id: 'ex-v2-drawer-search',
-					class: 'ex-v2-drawer-search',
-					placeholder: _t('🔍 Filtrar menus, rotas ou ajustes UCI (ex: firewall, dhcp, syslog, pacotes)...'),
-					input: function(ev) { self.filterV2LuciDrawer(ev.target.value); }
-				})
-			]),
-			E('div', { id: 'ex-v2-drawer-links', class: 'ex-v2-drawer-links' }, listChildren)
-		]);
-		return { backdrop: backdrop, drawer: drawer };
-	},
-	toggleV2LuciDrawer: function(forceState) {
-		const drawer = document.getElementById('ex-v2-luci-drawer');
-		const backdrop = document.getElementById('ex-v2-luci-drawer-backdrop');
-		if (!drawer || !backdrop) return;
-		const isOpen = drawer.classList.contains('is-open');
-		const next = (typeof forceState === 'boolean') ? forceState : !isOpen;
-		drawer.classList.toggle('is-open', next);
-		backdrop.classList.toggle('is-open', next);
-		if (next) {
-			const inp = document.getElementById('ex-v2-drawer-search');
-			if (inp) {
-				inp.value = '';
-				this.filterV2LuciDrawer('');
-				setTimeout(function() { try { inp.focus(); } catch(e) {} }, 60);
-			}
-		}
-	},
-	filterV2LuciDrawer: function(query) {
-		const term = String(query || '').toLowerCase().trim();
-		const links = document.querySelectorAll('#ex-v2-drawer-links .ex-v2-drawer-link');
-		const cats = document.querySelectorAll('#ex-v2-drawer-links .ex-v2-drawer-cat');
-		links.forEach(function(el) {
-			const hay = el.getAttribute('data-search') || el.textContent.toLowerCase();
-			el.style.display = (!term || hay.indexOf(term) !== -1) ? 'flex' : 'none';
-		});
-		cats.forEach(function(el) {
-			el.style.display = (!term) ? 'block' : 'none';
-		});
-	},
-	updateV2CockpitStatus: function(data) {
-		if (!data) return;
-		const self = this;
-		if (typeof this.applyFeatureVisibilityAndLifecycle === 'function') {
-			this.applyFeatureVisibilityAndLifecycle(this.dashboardRoot);
-		}
-		// 1. Update Devices, WAN and SQM badges in sidebar
-		const devCountEl = document.getElementById('ex-device-count');
-		const navDevBadge = document.getElementById('ex-v2-nav-devices-badge');
-		if (devCountEl && navDevBadge) {
-			const m = String(devCountEl.textContent || '').match(/\d+/);
-			navDevBadge.textContent = m ? m[0] : '0';
-		}
-		const isApCockpit = isSatelliteOrAp(data);
-		const isHubCockpit = isHubMode(data);
-		const navWanBadge = document.getElementById('ex-v2-nav-wan-badge');
-		if (navWanBadge) {
-			if (isHubCockpit) navWanBadge.textContent = 'HUB';
-			else if (isApCockpit) navWanBadge.textContent = 'AP';
-			else {
-				const wCount = getActiveWanList(data).length;
-				navWanBadge.textContent = wCount >= 2 ? (wCount === 2 ? 'DUAL' : (wCount + ' WAN')) : 'SINGLE';
-			}
-		}
-		const navSqmBadge = document.getElementById('ex-v2-nav-sqm-badge');
-		if (navSqmBadge) {
-			if (isApCockpit) navSqmBadge.textContent = 'L2';
-			else {
-				const sqmActiveNav = (typeof this.isGamerSqmEnabled === 'function') ? this.isGamerSqmEnabled(data) : false;
-				navSqmBadge.textContent = sqmActiveNav ? _t('ATIVO') : 'OFF';
-			}
-		}
-
-		// 2. Update Quick Status Strip Pills
-		const adblockFeat = (this.feature && this.feature('adblock')) || {};
-		const adEl = document.getElementById('ex-v2-pill-adblock');
-		if (adEl) {
-			adEl.textContent = !adblockFeat.installed ? _t('🛠️ Instalar') : (adblockFeat.active ? _t('Ativo (DNS)') : _t('Standby'));
-			adEl.className = 'ex-v2-qp-val ' + (adblockFeat.active ? 'is-online' : '');
-		}
-
-		const sqmFeat = (this.feature && this.feature('sqm')) || {};
-		const qosPill = document.getElementById('ex-qos-status');
-		const sqmEl = document.getElementById('ex-v2-pill-sqm');
-		if (sqmEl) {
-			const isSqmOn = sqmFeat.installed && ((qosPill && qosPill.classList.contains('online')) || sqmFeat.active);
-			const sqmCfg = values((data && data.sqm) || {});
-			const isHfscOn = Object.keys(sqmCfg).some(function(k) {
-				const q = sqmCfg[k];
-				return !!(q && typeof q === 'object' && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
-			}) || !!(this.arkSqmAuditCache && this.arkSqmAuditCache.sqm_engine === 'hfsc_fq_codel');
-			const activeModelLabel = isHfscOn ? _t('HFSC + FQ-CoDel (Ativo)') : _t('CAKE Layer Cake (Ativo)');
-			sqmEl.textContent = !sqmFeat.installed ? _t('🛠️ Instalar') : (isSqmOn ? activeModelLabel : _t('Standby'));
-			sqmEl.className = 'ex-v2-qp-val ' + (isSqmOn ? 'is-online' : '');
-		}
-
-		const wgFeat = (this.feature && this.feature('wireguard')) || {};
-		const wgEl = document.getElementById('ex-v2-pill-wg');
-		if (wgEl) {
-			wgEl.textContent = !wgFeat.installed ? _t('🛠️ Instalar') : (wgFeat.active ? _t('wg0 Ativo') : _t('Standby'));
-			wgEl.className = 'ex-v2-qp-val ' + (wgFeat.active ? 'is-online' : '');
-		}
-
-		const ksmbdFeat = (this.feature && this.feature('ksmbd')) || {};
-		const ksmbdEl = document.getElementById('ex-v2-pill-ksmbd');
-		if (ksmbdEl) {
-			ksmbdEl.textContent = ksmbdFeat.active ? _t('SMB 3.1.1 Ativo') : (ksmbdFeat.installed ? _t('Pronto') : _t('🛠️ Instalar'));
-			ksmbdEl.className = 'ex-v2-qp-val ' + (ksmbdFeat.active ? 'is-online' : '');
-		}
-
-		const wolFeat = (this.feature && this.feature('wol')) || {};
-		const wolEl = document.getElementById('ex-v2-pill-wol');
-		if (wolEl) {
-			wolEl.textContent = wolFeat.installed ? (wolFeat.active ? _t('Pronto') : _t('Pausado')) : _t('🛠️ Instalar');
-			wolEl.className = 'ex-v2-qp-val ' + (wolFeat.installed && wolFeat.active ? 'is-online' : '');
-		}
-
-		const hw = (data && data.hardwareInfo) || (this.capabilities && this.capabilities.hardware) || {};
-		const sil = hw.silicon || {};
-		const fwDefs = Object.values(values(data && data.firewallConfig)).find(function(s) { return s && s['.type'] === 'defaults'; }) || {};
-		const isSwOffloadOn = String(fwDefs.flow_offloading || '') === '1';
-		const isHwOffloadOn = isSwOffloadOn && String(fwDefs.flow_offloading_hw || '') === '1';
-		const off = hw.offload || {}, isPpeBound = !!(off.ppe_bound_flows > 0 || (off.ppe_present && isHwOffloadOn));
-		const isSfoPostActive = !!(off.sfo_post_ifb_active || off.ark_hybrid_ft_active), isBridgerActive = !!(isSatelliteOrAp(data) && (off.bridger_active || ((this.feature && this.feature('bridger')) || {}).active));
-		const isSqmActiveNow = !!(sqmFeat.installed && ((qosPill && qosPill.classList.contains('online')) || sqmFeat.active));
-		const accelEl = document.getElementById('ex-v2-pill-accel');
-		if (accelEl) {
-			if (isPpeBound || (isHwOffloadOn && sil.hw_offload_capable)) { accelEl.textContent = _t('PPE Hardware Ativo'); accelEl.className = 'ex-v2-qp-val is-online'; }
-			else if (isSfoPostActive) { accelEl.textContent = _t('SFO pós-IFB Ativo'); accelEl.className = 'ex-v2-qp-val is-online'; }
-			else if (isBridgerActive) { accelEl.textContent = _t('Bridger L2 Ativo'); accelEl.className = 'ex-v2-qp-val is-online'; }
-			else if (isSwOffloadOn) { accelEl.textContent = _t('Flowtable Ativo'); accelEl.className = 'ex-v2-qp-val is-online'; }
-			else if (isSqmActiveNow) { accelEl.textContent = _t('Pausado (SQM)'); accelEl.className = 'ex-v2-qp-val'; }
-			else { accelEl.textContent = _t('Desativado'); accelEl.className = 'ex-v2-qp-val'; }
-		}
-
-		// 3. Update Ark Doctor Banner in Cockpit
-		const docPillText = document.getElementById('ex-doctor-pill-text');
-		const docTitle = document.getElementById('ex-v2-doc-title');
-		if (docPillText && docTitle && docPillText.textContent) {
-			const raw = docPillText.textContent.trim();
-			docTitle.textContent = raw.indexOf('Ark Doctor') === 0 ? _t('%s • Subsistemas Auditados').replace('%s', raw) : ('Ark Doctor: ' + raw);
-		}
-
-		// 4. Update Physical Switch Ports Grid
-		const portsGrid = document.getElementById('ex-v2-switch-ports-grid');
-		if (portsGrid) {
-			const topo = getPortTopology(data);
-			const netValues = values(data.networkConfig);
-			const isWanToLan = !!(netValues.autowan && String(netValues.autowan.wan_to_lan) === '1');
-			const isWanPromoted = !!(netValues.autowan && String(netValues.autowan.wan_promoted) === '1');
-			const isAllLan = isWan1DisabledAllLan(data);
-			const isApNode = isSatelliteOrAp(data);
-			const nativeWanPort = getNativeWanPort(data);
-			const portDefs = [];
-			const seenPorts = {};
-
-			const getPortMaxSpeed = function(dev, hw) {
-				if (hw && hw.max_speed) return hw.max_speed;
-				return getPortMeta(data, dev).max_speed || '1G';
-			};
-
-			if (isApNode) {
-				let lanStatusObj = {};
-				try { lanStatusObj = JSON.parse((data.lanStatus && data.lanStatus.stdout) || '{}'); } catch(e) {}
-				const uplinkDev = lanStatusObj.uplink_dev || data.apUplink || 'eth0';
-				const dev = (data.wanDevicesMap && (data.wanDevicesMap[uplinkDev] || data.wanDevicesMap.eth0 || data.wanDevicesMap.lan)) || {};
-				const hw = getPortMeta(data, uplinkDev);
-				const isUp = !!(dev.carrier || hw.carrier || (Number(dev.speed) > 0) || (Number(hw.speed_mbps) > 0));
-				const maxSpd = getPortMaxSpeed(uplinkDev, hw);
-				seenPorts[uplinkDev] = 1;
-				portDefs.push({
-					key: uplinkDev,
-					targetId: 'ex-ap-uplink-card',
-					label: portLabel(uplinkDev, data),
-					role: 'UPLINK',
-					isWan: true,
-					isUp: isUp,
-					speed: (hw.speed_mbps > 0 ? hw.speed_mbps : dev.speed),
-					maxSpeed: maxSpd,
-					maxMbps: hw.max_speed_mbps,
-					degraded: hw.link_degraded,
-					duplex: hw.duplex || dev.duplex || 'full'
-				});
-			} else {
-				const activeWans = getActiveWanList(data);
-				activeWans.forEach(function(w) {
-					if (w.disabledAllLan) return;
-					const cfg = netValues[w.iface] || {};
-					if (w.iface === 'wan' && isWanToLan && !isWanPromoted) return;
-					const i = iface(data.interfaces, w.iface);
-					const d = (data.wanDevicesMap && data.wanDevicesMap[w.iface]) || (w.iface === 'wan' ? data.wanDevice : (w.iface === 'wan2' ? data.wan2Device : {})) || {};
-					let phy = (data.wanPhysicalDevicesMap && data.wanPhysicalDevicesMap[w.iface]) || (w.iface === 'wan' ? data.wanPhysicalDevice : (w.iface === 'wan2' ? data.wan2PhysicalDevice : d)) || d || {};
-					const rawDev = String(w.device || cfg.device || i.device || w.iface || '').replace(/@.+/, '').replace(/\.[0-9]+$/, '');
-					const hw = getPortMeta(data, rawDev || w.device);
-					const isPhysWanDev = (rawDev === nativeWanPort || rawDev === 'wan' || rawDev === 'wan1' || rawDev === 'eth1' || rawDev === 'lan5' || rawDev === 'port5' || rawDev === 'eth0.2');
-					if (hw && (hw.carrier !== undefined || hw.speed_mbps > 0)) {
-						phy = Object.assign({}, phy, {
-							carrier: (hw.carrier !== undefined ? !!hw.carrier : !!phy.carrier),
-							speed: (hw.speed_mbps > 0) ? hw.speed_mbps : phy.speed,
-							duplex: (hw.duplex && hw.duplex !== 'unknown') ? hw.duplex : phy.duplex,
-							max_speed: hw.max_speed || phy.max_speed
-						});
-					}
-					if (rawDev) seenPorts[rawDev] = 1;
-					const maxSpd = getPortMaxSpeed(rawDev, hw);
-					const physLbl = isPhysWanDev ? maxSpd : (portLabel(rawDev, data) + ' • ' + maxSpd);
-					const roleLbl = String(w.label || 'WAN').replace(/^WAN(\d+)$/i, 'WAN $1');
-					const isUp = !!(phy.carrier || (i && i.up && Number(phy.speed) > 0));
-					portDefs.push({
-						key: rawDev || w.iface,
-						targetId: 'ex-' + w.domId + '-card',
-						label: w.label + ' (' + physLbl + ')',
-						role: roleLbl,
-						isWan: true,
-						isUp: isUp,
-						speed: phy.speed,
-						maxSpeed: maxSpd,
-						maxMbps: hw.max_speed_mbps,
-						degraded: !!(isUp && Number(phy.speed) > 0 && hw.max_speed_mbps > 0 && Number(phy.speed) < hw.max_speed_mbps),
-						duplex: phy.duplex
-					});
-				});
-			}
-
-			const rawLanPorts = (data.lanPorts && data.lanPorts.length) ? data.lanPorts : lanPortsFromNetwork(data.networkConfig, data.hardwareInfo);
-			const lanPorts = isApNode ? rawLanPorts.filter(function(port) { return !seenPorts[port] && port !== 'eth0'; }) : rawLanPorts;
-			lanPorts.forEach(function(port) {
-				if (seenPorts[port]) return;
-				seenPorts[port] = 1;
-				const rawIdx = rawLanPorts.indexOf(port);
-				let dev = (rawIdx >= 0 && data.lanDevices && data.lanDevices[rawIdx]) ? data.lanDevices[rawIdx] : {};
-				const hw = getPortMeta(data, port);
-				const isWanPort = (port === nativeWanPort || port === 'lan5' || port === 'port5' || port === 'eth1' || port === 'wan' || port === 'eth0.2');
-				if (hw && (hw.carrier !== undefined || hw.speed_mbps > 0)) {
-					dev = Object.assign({}, dev, {
-						carrier: !!hw.carrier,
-						speed: hw.speed_mbps || dev.speed,
-						duplex: hw.duplex || dev.duplex,
-						max_speed: hw.max_speed || dev.max_speed
-					});
-				}
-				const maxSpd = getPortMaxSpeed(port, hw);
-				const baseLbl = portLabel(port, data);
-				const isUp = !!dev.carrier;
-				const actNumMatch = String(dev.speed || '').match(/^[0-9]+/);
-				const actMbps = actNumMatch ? Number(actNumMatch[0]) : 0;
-				portDefs.push({
-					key: port,
-					targetId: 'ex-lan-' + portDomId(port) + '-card',
-					label: baseLbl,
-					role: isWanPort ? 'WAN → LAN' : 'LAN',
-					isWan: false,
-					isUp: isUp,
-					speed: dev.speed,
-					maxSpeed: maxSpd,
-					maxMbps: hw.max_speed_mbps,
-					degraded: !!(isUp && actMbps > 0 && hw.max_speed_mbps > 0 && actMbps < hw.max_speed_mbps),
-					duplex: dev.duplex
-				});
-			});
-
-			let upCount = 0;
-			const boxes = portDefs.map(function(pd) {
-				const isUp = !!pd.isUp;
-				if (isUp) upCount++;
-				const rawSpd = String(pd.speed || '').match(/^[0-9]+/);
-				const actMbps = rawSpd ? Number(rawSpd[0]) : 0;
-				const speedStr = (actMbps > 0) ? (formatPortSpeedMbps(actMbps) || (actMbps + ' Mbps')) : _t('Conectada');
-				const rawDup = String(pd.duplex || '').trim();
-				const duplexStr = (rawDup && rawDup !== 'unknown') ? rawDup : 'Full Duplex';
-				const maxSpd = pd.maxSpeed || '1G';
-				const badgeCls = portSpeedBadgeClass(maxSpd);
-				const targetSection = pd.targetId || (pd.isWan ? 'ex-wans-grid-section' : 'ex-lan-ports-section');
-				return E('div', {
-					class: 'ex-v2-port-box ' + (isUp ? 'port-up' : 'port-down'),
-					click: L.bind(function() { self.switchV2Panel('wan', targetSection); }, self),
-					title: _t('Clique para gerenciar portas e velocidade')
-				}, [
-					E('div', { style: 'display:flex; align-items:center; justify-content:center; gap:4px; flex-wrap:wrap;' }, [
-						E('span', { class: 'ex-v2-port-role ' + (pd.isWan ? 'is-wan' : 'is-lan') }, [pd.role]),
-						E('span', { class: 'ex-port-badge ' + badgeCls }, [maxSpd])
-					]),
-					E('div', { class: 'ex-v2-port-jack' }, [
-						E('div', { class: 'ex-v2-port-leds' }, [
-							E('span', { class: 'ex-v2-led ' + (isUp ? 'led-green' : 'led-off') }),
-							E('span', { class: 'ex-v2-led ' + (isUp ? 'led-amber' : 'led-off') })
-						]),
-						E('span', { class: 'ex-v2-port-pins' }, ['||||'])
-					]),
-					E('strong', { class: 'ex-v2-port-name' }, [pd.label]),
-					E('small', {
-						class: 'ex-v2-port-speed' + (pd.degraded ? ' is-degraded' : ''),
-						title: pd.degraded ? _t('Link ativo abaixo da capacidade máxima da porta — verifique cabo ou dispositivo conectado') : ''
-					}, [isUp ? (speedStr + (pd.degraded ? ' ⚠️' : '') + ' • ' + duplexStr) : _t('Sem Cabo')]),
-					E('small', { class: 'ex-v2-port-cap' }, [_t('Máx %s').replace('%s', maxSpd)])
-				]);
-			});
-			portsGrid.replaceChildren.apply(portsGrid, boxes);
-			const sumPill = document.getElementById('ex-v2-ports-summary-pill');
-			if (sumPill) {
-				sumPill.textContent = (isAllLan ? _t('%s / %s PORTAS ATIVAS • TUDO LAN') : _t('%s / %s PORTAS ATIVAS')).replace('%s', upCount).replace('%s', portDefs.length);
-			}
-		}
-
-		// 5. Update Compact Cockpit Status Overview Cards (Read-Only Summary)
-		const setTxt = function(id, val) {
-			const el = document.getElementById(id);
-			if (el && val) el.textContent = val;
-		};
-		const wan1IpEl = document.getElementById('ex-wan1-ip') || document.getElementById('ex-wan-ip');
-		const wan1PingEl = document.getElementById('ex-wan1-latency') || document.getElementById('ex-wan-latency') || document.getElementById('ex-wan-ping');
-		const wan1PillEl = document.getElementById('ex-wan1-status') || document.getElementById('ex-wan-status');
-		const w1Status = (wan1PillEl && wan1PillEl.textContent) ? wan1PillEl.textContent.trim() : _t('ONLINE');
-		const w1Ip = (wan1IpEl && wan1IpEl.textContent) ? wan1IpEl.textContent.trim() : '';
-		const w1Ping = (wan1PingEl && wan1PingEl.textContent) ? wan1PingEl.textContent.trim().replace(/\s+/g, '\u00A0') : '';
-		setTxt('ex-v2-stat-wan1', w1Status + (w1Ip && w1Ip !== '—' ? (' • ' + w1Ip) : '') + (w1Ping && w1Ping !== '—' ? (' (' + w1Ping + ')') : ''));
-
-		const wan2IpEl = document.getElementById('ex-wan2-ip');
-		const wan2PingEl = document.getElementById('ex-wan2-latency');
-		const wan2PillEl = document.getElementById('ex-wan2-status');
-		const w2Status = (wan2PillEl && wan2PillEl.textContent) ? wan2PillEl.textContent.trim() : _t('STANDBY');
-		const w2Ip = (wan2IpEl && wan2IpEl.textContent) ? wan2IpEl.textContent.trim() : '';
-		const w2Ping = (wan2PingEl && wan2PingEl.textContent) ? wan2PingEl.textContent.trim().replace(/\s+/g, '\u00A0') : '';
-		setTxt('ex-v2-stat-wan2', w2Status + (w2Ip && w2Ip !== '—' ? (' • ' + w2Ip) : '') + (w2Ping && w2Ping !== '—' ? (' (' + w2Ping + ')') : ''));
-
-		const mwanModeSpan = document.getElementById('ex-mwan-mode');
-		const mwanTitleEl = document.querySelector('#ex-mwan-section h3');
-		if (mwanModeSpan && mwanModeSpan.textContent) {
-			setTxt('ex-v2-stat-mwan', mwanModeSpan.textContent.trim());
-		} else if (mwanTitleEl && mwanTitleEl.textContent) {
-			setTxt('ex-v2-stat-mwan', mwanTitleEl.textContent.replace(/^(?:Modo atual|Current mode|Modo actual):\s*/i, '').trim());
-		}
-
-		const wanStatPill = document.getElementById('ex-v2-stat-wan-pill');
-		if (wanStatPill) {
-			const globalPill = document.getElementById('ex-global-status');
-			const w1Online = !!(wan1PillEl && wan1PillEl.classList.contains('online'));
-			const w2Online = !!(wan2PillEl && wan2PillEl.classList.contains('online'));
-			const globOnline = !!(globalPill && globalPill.classList.contains('online'));
-			const anyStandby = !!((wan1PillEl && wan1PillEl.classList.contains('standby')) || (globalPill && globalPill.classList.contains('standby')));
-			if (w1Online || w2Online || globOnline) {
-				wanStatPill.className = 'ex-pill online';
-				wanStatPill.textContent = (w1Online && w2Online) ? _t('DUAL WAN') : _t('ONLINE');
-			} else if (anyStandby) {
-				wanStatPill.className = 'ex-pill standby';
-				wanStatPill.textContent = _t('STANDBY');
-			} else {
-				wanStatPill.className = 'ex-pill offline';
-				wanStatPill.textContent = _t('OFFLINE');
-			}
-		}
-
-		const mainSsidEl = document.getElementById('ex-main-ssid');
-		const guestSsidEl = document.getElementById('ex-guest-ssid');
-		const wifiCfgVals = values(data && data.wireless);
-		const wifiRadioCount = Object.keys(wifiCfgVals).filter(function(k) {
-			return wifiCfgVals[k] && wifiCfgVals[k]['.type'] === 'wifi-device';
-		}).length;
-		const mainWifiPill = document.getElementById('ex-main-wifi-status');
-		const wifiStatPill = document.getElementById('ex-v2-stat-wifi-pill');
-		if (wifiRadioCount === 0 && !mainWifiPill) {
-			if (wifiStatPill) {
-				wifiStatPill.className = 'ex-pill standby';
-				wifiStatPill.textContent = _t('SEM RÁDIO');
-			}
-			setTxt('ex-v2-stat-ssid', _t('Sem rádio Wi-Fi'));
-			setTxt('ex-v2-stat-guest', _t('Indisponível'));
-			setTxt('ex-v2-stat-wifi-clients', _t('%s clientes sem fio').replace('%s', 0));
-		} else {
-			if (wifiStatPill) {
-				if (mainWifiPill && mainWifiPill.classList.contains('offline')) {
-					wifiStatPill.className = 'ex-pill offline';
-					wifiStatPill.textContent = (mainWifiPill.textContent || '').trim() || _t('DESLIGADO');
-				} else if (mainWifiPill && mainWifiPill.classList.contains('standby')) {
-					wifiStatPill.className = 'ex-pill standby';
-					wifiStatPill.textContent = (mainWifiPill.textContent || '').trim() || _t('STANDBY');
-				} else if (mainWifiPill && mainWifiPill.classList.contains('online')) {
-					wifiStatPill.className = 'ex-pill online';
-					wifiStatPill.textContent = _t('ATIVO');
-				} else {
-					wifiStatPill.className = 'ex-pill standby';
-					wifiStatPill.textContent = _t('VERIFICANDO');
-				}
-			}
-			if (mainSsidEl && mainSsidEl.textContent) setTxt('ex-v2-stat-ssid', mainSsidEl.textContent.trim());
-			if (guestSsidEl && guestSsidEl.textContent) setTxt('ex-v2-stat-guest', guestSsidEl.textContent.trim());
-			let wifiClientsCount = 0;
-			if (typeof this._lastWifiClientsCount === 'number') {
-				wifiClientsCount = this._lastWifiClientsCount;
-			} else {
-				const ds = (data && data.deviceStations) || {};
-				const mAssoc = Object.keys(assocMap((data && data.mainAssoc) || [])).length;
-				const gAssoc = Object.keys(assocMap((data && data.guestAssoc) || [])).length;
-				const mWifi = (ds.main_wifi_count != null && ds.main_wifi_count > mAssoc) ? ds.main_wifi_count : mAssoc;
-				const gWifi = (ds.guest_wifi_count != null && ds.guest_wifi_count > gAssoc) ? ds.guest_wifi_count : gAssoc;
-				wifiClientsCount = mWifi + gWifi;
-			}
-			setTxt('ex-v2-stat-wifi-clients', _t('%s clientes sem fio').replace('%s', wifiClientsCount));
-		}
-
-		const lanIpEl = document.getElementById('ex-lan-ip');
-		const lanIpDom = (lanIpEl && lanIpEl.textContent) ? lanIpEl.textContent.trim() : '';
-		const lanIp = (lanIpDom && lanIpDom !== '—')
-			? lanIpDom
-			: ((data.networkConfig && data.networkConfig.values && data.networkConfig.values.lan && data.networkConfig.values.lan.ipaddr) || (data.lan && data.lan.ipaddr) || '192.168.1.1');
-		const dhcpCfgCockpit = values(data && data.dhcpConfig);
-		let lanStatCockpit = {};
-		try { lanStatCockpit = JSON.parse((data && data.lanStatus && data.lanStatus.stdout) || '{}'); } catch(e) {}
-		const dhcpOffCockpit = isApCockpit || isHubCockpit || !!(dhcpCfgCockpit && dhcpCfgCockpit.lan && String(dhcpCfgCockpit.lan.ignore) === '1') || lanStatCockpit.dhcp_enabled === false || lanStatCockpit.dhcp_disabled === true;
-		const lanStatPill = document.getElementById('ex-v2-stat-lan-pill');
-		if (lanStatPill) {
-			if (isHubCockpit) {
-				lanStatPill.className = 'ex-pill standby';
-				lanStatPill.textContent = _t('MODO HUB L2');
-			} else if (isApCockpit) {
-				lanStatPill.className = 'ex-pill standby';
-				lanStatPill.textContent = _t('PONTE L2');
-			} else if (dhcpOffCockpit) {
-				lanStatPill.className = 'ex-pill standby';
-				lanStatPill.textContent = _t('DHCP DESATIVADO');
-			} else {
-				lanStatPill.className = 'ex-pill online';
-				lanStatPill.textContent = _t('DHCP ATIVO');
-			}
-		}
-		setTxt('ex-v2-stat-lan-ip', (dhcpOffCockpit ? _t('%s (DHCP Desativado)') : _t('%s (DHCP Ativo)')).replace('%s', lanIp));
-		if (devCountEl && devCountEl.textContent) {
-			const dm = String(devCountEl.textContent).match(/\d+/);
-			setTxt('ex-v2-stat-dev-count', _t('%s dispositivos na rede').replace('%s', dm ? dm[0] : '0'));
-		}
-		if (isApCockpit) {
-			setTxt('ex-v2-stat-sqm', _t('MESTRE GERENCIA'));
-		} else if (sqmEl && sqmEl.textContent) {
-			setTxt('ex-v2-stat-sqm', sqmEl.textContent.trim());
-		}
 	},
 	applyIpv6Mode: function(mode, triggerBtn) {
 		const targetMode = String(mode || 'dual_stack').trim();

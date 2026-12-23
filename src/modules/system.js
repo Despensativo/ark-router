@@ -670,74 +670,17 @@ const systemMethods = {
 	},
 	selfUpdatePanel: function(){
 		const update=this.capabilities.update||{}, manager=update.manager||this.capabilities.package_manager||'—';
-		const asuEnabled = !!(update.asu_check);
 
-		const asuStatePill = E('strong', { class: 'ex-device-switch-state ' + (asuEnabled ? 'online' : 'standby') }, [
-			asuEnabled ? _t('LIGADA (AVISOS ATIVOS)') : _t('DESLIGADA (RECOMENDADO)')
-		]);
-
-		const asuDesc = E('small', { class: 'ex-muted', style: 'display: block; margin-top: 2px;' }, [
-			asuEnabled 
-				? _t('⚠️ O painel buscará atualizações do OpenWrt genérico a cada login. Atenção: atualizar por lá remove o ARK Router.')
-				: _t('✅ Pop-ups do OpenWrt genérico bloqueados para evitar que o ARK Router seja sobrescrito por engano.')
-		]);
-
-		const asuToggleInput = E('input', {
-			type: 'checkbox',
-			checked: asuEnabled ? '' : null,
-			change: L.bind(function(ev) {
-				const input = ev.currentTarget;
-				const desired = !!input.checked;
-				input.disabled = true;
-				asuStatePill.textContent = desired ? _t('LIGADA (AVISOS ATIVOS)') : _t('DESLIGADA (RECOMENDADO)');
-				asuStatePill.className = 'ex-device-switch-state ' + (desired ? 'online' : 'standby');
-				fs.exec('/usr/sbin/equipe-dashboard-control', ['asu-check-toggle', desired ? '1' : '0']).then(L.bind(function(r) {
-					if (r.code) throw new Error(r.stderr ? _t(r.stderr) : _t('Falha ao alterar preferência'));
-					if (this.capabilities && this.capabilities.update) {
-						this.capabilities.update.asu_check = desired;
-					}
-					input.disabled = false;
-					asuDesc.textContent = desired 
-						? _t('⚠️ O painel buscará atualizações do OpenWrt genérico a cada login. Atenção: atualizar por lá remove o ARK Router.')
-						: _t('✅ Pop-ups do OpenWrt genérico bloqueados para evitar que o ARK Router seja sobrescrito por engano.');
-					ui.addNotification(null, E('p', {}, [desired ? _t('Verificação do OpenWrt ativada. Pop-ups do OpenWrt genérico serão exibidos no login.') : _t('Verificação do OpenWrt desativada. O ARK Router está protegido contra sobrescrita.')]));
-				}, this)).catch(L.bind(function(err) {
-					input.checked = !desired;
-					input.disabled = false;
-					asuStatePill.textContent = (!desired) ? _t('LIGADA (AVISOS ATIVOS)') : _t('DESLIGADA (RECOMENDADO)');
-					asuStatePill.className = 'ex-device-switch-state ' + ((!desired) ? 'online' : 'standby');
-					ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
-				}, this));
-			}, this)
-		});
-
-		const asuSwitchControl = E('div', {
-			class: 'ex-device-switch-control',
-			style: 'cursor: pointer; user-select: none;',
-			click: function(ev) {
-				ev.preventDefault();
-				ev.stopPropagation();
-				if (asuToggleInput.disabled) return;
-				asuToggleInput.checked = !asuToggleInput.checked;
-				asuToggleInput.dispatchEvent(new Event('change', { bubbles: true }));
-			}
-		}, [
-			asuStatePill,
-			E('label', { class: 'ex-switch', style: 'pointer-events: none;' }, [
-				asuToggleInput,
-				E('span', { class: 'ex-switch-slider' })
-			])
-		]);
-
-		const asuRow = E('div', { class: 'ex-asu-toggle-row', style: 'margin-top: 14px; padding: 12px 14px; background: rgba(127,127,127,0.06); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px;' }, [
-			E('div', { style: 'flex: 1;' }, [
-				E('div', { style: 'display: flex; align-items: center; gap: 8px;' }, [
-					E('strong', {}, [_t('Verificação do OpenWrt Base')]),
-					E('span', { class: 'ex-pill standby', style: 'font-size: 0.7rem;' }, ['Attended Sysupgrade'])
+		const asuRow = E('div', { class: 'ex-asu-toggle-row', style: 'margin-top: 14px; padding: 12px 14px; background: rgba(16,185,129,0.07); border: 1px solid rgba(16,185,129,0.28); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;' }, [
+			E('div', { style: 'flex: 1; min-width: 220px;' }, [
+				E('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap;' }, [
+					E('strong', {}, [_t('Proteção Anti-Sobrescrita (OpenWrt Genérico)')]),
+					E('span', { class: 'ex-pill online', style: 'font-size: 0.7rem;' }, [_t('BLINDADO')])
 				]),
-				asuDesc
-			]),
-			asuSwitchControl
+				E('small', { class: 'ex-muted', style: 'display: block; margin-top: 3px;' }, [
+					_t('✅ Attended Sysupgrade / owut removidos. Atualizações usam exclusivamente o servidor oficial ARK Kernel & GitHub Releases.')
+				])
+			])
 		]);
 
 		return E('section',{class:'ex-update-panel'},[
@@ -1193,7 +1136,7 @@ const systemMethods = {
 			if (wanSub) wanSub.textContent = st.wan_ipv6 ? _t('IPv6 global ativo na WAN (ajuda jogos/P2P com pilha dupla)') : _t('Sem endereço IPv6 global ativo na WAN');
 
 			const engVal = document.getElementById('ex-nat-engine-val'), engSub = document.getElementById('ex-nat-engine-sub'), wanNatEl = document.getElementById('ex-wan-nat-summary'), fcEng = st.kernel_fullcone_engine || 'none', einatMode = st.einat_mode || 'off';
-			const engLabel = st.kernel_fullcone_active ? ((fcEng === 'einat_ebpf') ? ((einatMode === 'full') ? _t('Full Cone eBPF (TCP + UDP)') : _t('Full Cone eBPF (Híbrido UDP)')) : _t('Full Cone Kernel (%s)').replace('%s', fcEng)) : (st.eim_persistent_active ? _t('OpenWrt Oficial • Cone EIM (persistent)') : _t('%s • NAT Padrão').replace('%s', (st.fw_engine || 'fw4').toUpperCase()));
+			const engLabel = st.kernel_fullcone_active ? ((fcEng === 'ark_cone_ebpf') ? _t('ARK Cone v1 eBPF (NAT1 Blindado)') : (fcEng === 'einat_ebpf') ? ((einatMode === 'full') ? _t('Full Cone eBPF (TCP + UDP)') : _t('Full Cone eBPF (Híbrido UDP)')) : _t('Full Cone Kernel (%s)').replace('%s', fcEng)) : (st.eim_persistent_active ? _t('OpenWrt Oficial • Cone EIM (persistent)') : _t('%s • NAT Padrão').replace('%s', (st.fw_engine || 'fw4').toUpperCase()));
 			if (engVal) engVal.textContent = engLabel;
 			if (wanNatEl) {
 				wanNatEl.textContent = st.kernel_fullcone_active ? engLabel : (g.label + ' ↗');
@@ -1201,6 +1144,7 @@ const systemMethods = {
 			}
 			if (engSub) {
 				const parts = [];
+				if (st.kernel_fullcone_active && fcEng === 'ark_cone_ebpf') parts.push(_t('1:1 jogos/Discord + Escudo Anti-Scan + BTF=n'));
 				if (st.kernel_fullcone_active && fcEng === 'einat_ebpf' && st.einat_sfo_coexist) parts.push(_t('SFO + SQM/CAKE preservados'));
 				if (st.eim_persistent_active && !(st.kernel_fullcone_active && fcEng === 'einat_ebpf')) parts.push(_t('UDP EIM ativo'));
 				if (st.upnp_active) parts.push(st.igdv1_enabled ? _t('UPnP + IGDv1') : _t('UPnP ativo'));
@@ -1227,7 +1171,11 @@ const systemMethods = {
 					const mkBtn = function(modeVal, label) { return E('button', { type: 'button', class: 'btn cbi-button ' + (curMode === modeVal ? 'cbi-button-positive' : 'cbi-button-neutral'), style: 'min-height: 40px; font-weight: 700; border-radius: 8px; padding: 8px 14px; touch-action: manipulation; user-select: none;', click: function() { self.setNatFullconeMode(modeVal); } }, [label]); };
 					const btns = [mkBtn(0, _t('Desativado (Cone EIM)'))];
 					let fcTitle = _t('Modo Full Cone no Kernel (%s)').replace('%s', fcEng), fcDesc = '';
-					if (fcEng === 'einat_ebpf') {
+					if (fcEng === 'ark_cone_ebpf') {
+						fcTitle = _t('ARK Cone v1.0 eBPF (NAT1 + Escudo Anti-Scan)');
+						btns.push(mkBtn(1, _t('ARK Cone UDP Blindado (Recomendado)')));
+						fcDesc = _t('Motor próprio ultra-leve em Rust + eBPF (BTF=n, compatível até com roteadores 16 MB). Preserva portas 1:1 para consoles, WhatsApp e Discord (1024–65535), sincroniza UPnP/NAT-PMP em tempo real, protege câmeras/portas sensíveis e bloqueia varredura reversa (Anti-Port-Sweep).');
+					} else if (fcEng === 'einat_ebpf') {
 						fcTitle = _t('Full Cone NAT via eBPF (einat TCX)');
 						btns.push(mkBtn(1, _t('Híbrido UDP (Recomendado)')), mkBtn(2, _t('Total (TCP + UDP)')));
 						fcDesc = _t('Híbrido UDP (Recomendado): aplica Full Cone NAT1 real (RFC 4787) em todo o UDP de jogos, consoles, STUN e VoIP mantendo TCP no SFO + SQM/CAKE. Total (TCP + UDP): estende Full Cone também para TCP (ex.: Natter/natmap). No tráfego tratado pelo einat, a justiça por host no upload (dual-srchost) é delegada ao eBPF enquanto o shaping CAKE e a justiça de download (dual-dsthost) permanecem ativos; portas abaixo de 10000, redirecionamentos, WireGuard e UPnP são preservados automaticamente.');
@@ -1239,9 +1187,11 @@ const systemMethods = {
 					if (fcDesc) fcBody.push(E('p', { class: 'ex-muted', style: 'margin: 10px 0 0; font-size: 12px; line-height: 1.45;' }, [fcDesc]));
 					fcWrap.appendChild(E('div', { style: 'background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px; min-width: 0;' }, fcBody));
 				} else {
-					const missingHint = (!st.kernel_btf)
-						? _t('Full Cone NAT1 via eBPF requer kernel com suporte BTF (/sys/kernel/btf/vmlinux — disponível no ARK Kernel ark3+ para roteadores com >= 32 MB de flash) e binário einat. No kernel atual, o ARK mantém Cone EIM + UPnP IGDv1/PCP + DMZ.')
-						: _t('Este kernel já possui suporte BTF (/sys/kernel/btf/vmlinux), mas o binário /usr/bin/einat não está instalado. Instale o einat-ebpf ou use uma imagem ARK Kernel ark3+ completa para ativar o Full Cone NAT1 com SFO + SQM.');
+					const missingHint = st.ark_cone_missing
+						? (_t('ARK Cone v1.0 bloqueado — dependências ausentes:') + ' ' + st.ark_cone_missing)
+						: ((!st.kernel_btf)
+							? _t('Full Cone NAT1 via eBPF requer kernel com suporte BTF (/sys/kernel/btf/vmlinux — disponível no ARK Kernel ark3+ para roteadores com >= 32 MB de flash) e binário einat. No kernel atual, o ARK mantém Cone EIM + UPnP IGDv1/PCP + DMZ.')
+							: _t('Este kernel já possui suporte BTF (/sys/kernel/btf/vmlinux), mas o binário /usr/bin/einat não está instalado. Instale o einat-ebpf ou use uma imagem ARK Kernel ark3+ completa para ativar o Full Cone NAT1 com SFO + SQM.'));
 					fcWrap.appendChild(E('div', { style: 'padding: 10px 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.45; background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); color: #cbd5e1;' }, [missingHint]));
 				}
 			}
@@ -3558,17 +3508,41 @@ const systemMethods = {
 			])
 		]);
 
-		ui.showModal(_t('RECURSOS E COMPATIBILIDADE'),[
-			devModePanel,
-			isSat ? '' : wanOptPanel,
-			doctorPanel,
-			E('div',{class:'ex-brand-row'},[E('label',{},[_t('Nome do painel')]),brandName,E('button',{class:'ex-mini-button','click':L.bind(function(){this.setDashboardTitle(brandName.value);},this)},[_t('Salvar nome')])]),
-			E('div',{class:'ex-language-row'},[E('label',{},[_t('Idioma do painel')]),language,E('button',{class:'ex-mini-button','click':L.bind(function(){this.setDashboardLanguage(language.value);},this)},[_t('Salvar idioma')])]),
+		const fcUpdatesPane = E('div', { class: 'ex-fc-pane', 'data-fc-pane': 'updates' }, [
 			this.selfUpdatePanel(),
-			bulkPanel,
+			devModePanel
+		]);
+
+		const fcNetworkPane = E('div', { class: 'ex-fc-pane', 'data-fc-pane': 'network', style: 'display:none;' }, [
+			isSat ? '' : wanOptPanel,
 			isSat ? '' : ipv6Panel,
+			bulkPanel,
 			ntpPanel,
 			isSat ? '' : starlinkModalPanel,
+			E('details', { class: 'ex-fc-plugins-details', style: 'margin-top:12px;' }, [
+				E('summary', { style: 'cursor:pointer;font-weight:700;min-height:40px;display:flex;align-items:center;padding:8px 10px;border-radius:10px;background:var(--ex-surface,rgba(127,127,127,0.08));' }, [
+					_t('📦 Serviços Nativos & Plugins Opcionais')
+				]),
+				E('div', { class: 'ex-feature-group-head', style: 'margin:12px 0 8px;padding:8px 12px;border-radius:8px;background:rgba(59,130,246,0.1);border-left:4px solid #3b82f6;' }, [
+					E('strong', { style: 'display:block;font-size:13.5px;' }, [_t('⚙️ Serviços Nativos do ARK Router (Memória Persistente Pós-Atualização)')]),
+					E('small', { class: 'ex-muted' }, [_t('Você pode desativar qualquer serviço nativo abaixo. O ARK Router reverte os ajustes automaticamente e lembra sua escolha quando atualizado.')])
+				]),
+				E('div', { class: 'ex-feature-list' }, nativeRows),
+				E('div', { class: 'ex-feature-group-head', style: 'margin:18px 0 8px;padding:8px 12px;border-radius:8px;background:rgba(16,185,129,0.1);border-left:4px solid #10b981;' }, [
+					E('strong', { style: 'display:block;font-size:13.5px;' }, [_t('📦 Plugins, Módulos e Pacotes Opcionais (Ativar, Desativar ou Remover)')]),
+					E('small', { class: 'ex-muted' }, [_t('Ao desativar ou remover um plugin, o ARK Router limpa filas, rotas e regras dependentes para que nada fique órfão ou quebrado.')])
+				]),
+				E('div', { class: 'ex-feature-list' }, pluginRows)
+			])
+		]);
+
+		const fcDoctorPane = E('div', { class: 'ex-fc-pane', 'data-fc-pane': 'doctor', style: 'display:none;' }, [
+			doctorPanel
+		]);
+
+		const fcAppearancePane = E('div', { class: 'ex-fc-pane', 'data-fc-pane': 'appearance', style: 'display:none;' }, [
+			E('div', { class: 'ex-brand-row' }, [E('label', {}, [_t('Nome do painel')]), brandName, E('button', { class: 'ex-mini-button', 'click': L.bind(function(){ this.setDashboardTitle(brandName.value); }, this) }, [_t('Salvar nome')])]),
+			E('div', { class: 'ex-language-row' }, [E('label', {}, [_t('Idioma do painel')]), language, E('button', { class: 'ex-mini-button', 'click': L.bind(function(){ this.setDashboardLanguage(language.value); }, this) }, [_t('Salvar idioma')])]),
 			E('section', { class: 'ex-appearance-panel' }, [
 				E('div', { class: 'ex-appearance-heading' }, [
 					E('div', {}, [
@@ -3588,18 +3562,57 @@ const systemMethods = {
 				]),
 				E('div', { class: 'ex-appearance-divider' }),
 				themeRow
-			]),
-			E('div', { class: 'ex-feature-group-head', style: 'margin:16px 0 8px;padding:8px 12px;border-radius:8px;background:rgba(59,130,246,0.1);border-left:4px solid #3b82f6;' }, [
-				E('strong', { style: 'display:block;font-size:13.5px;color:#f8fafc;' }, [_t('⚙️ Serviços Nativos do ARK Router (Memória Persistente Pós-Atualização)')]),
-				E('small', { class: 'ex-muted' }, [_t('Você pode desativar qualquer serviço nativo abaixo. O ARK Router reverte os ajustes automaticamente e lembra sua escolha quando atualizado.')])
-			]),
-			E('div', { class: 'ex-feature-list' }, nativeRows),
-			E('div', { class: 'ex-feature-group-head', style: 'margin:18px 0 8px;padding:8px 12px;border-radius:8px;background:rgba(16,185,129,0.1);border-left:4px solid #10b981;' }, [
-				E('strong', { style: 'display:block;font-size:13.5px;color:#f8fafc;' }, [_t('📦 Plugins, Módulos e Pacotes Opcionais (Ativar, Desativar ou Remover)')]),
-				E('small', { class: 'ex-muted' }, [_t('Ao desativar ou remover um plugin, o ARK Router limpa filas, rotas e regras dependentes para que nada fique órfão ou quebrado.')])
-			]),
-			E('div', { class: 'ex-feature-list' }, pluginRows),
-			E('div',{class:'right'},[E('button',{class:'btn cbi-button cbi-button-neutral','click':closeModal},[_t('Fechar')])])
+			])
+		]);
+
+		const fcPanes = {
+			updates: fcUpdatesPane,
+			network: fcNetworkPane,
+			doctor: fcDoctorPane,
+			appearance: fcAppearancePane
+		};
+		const fcTabDefs = [
+			{ id: 'updates', label: _t('🔄 Atualizações & Kernel') },
+			{ id: 'network', label: _t('🌐 Rede, IPv6 & Portas') },
+			{ id: 'doctor', label: _t('🩺 Ark Doctor') },
+			{ id: 'appearance', label: _t('🎨 Painel & Idioma') }
+		];
+		const fcTabBtns = {};
+		const switchFcTab = function(tabId) {
+			Object.keys(fcPanes).forEach(function(k) {
+				const isAct = (k === tabId);
+				fcPanes[k].style.display = isAct ? '' : 'none';
+				if (fcTabBtns[k]) {
+					fcTabBtns[k].classList.toggle('is-active', isAct);
+					fcTabBtns[k].setAttribute('aria-selected', isAct ? 'true' : 'false');
+				}
+			});
+		};
+		const fcTabsBar = E('div', { id: 'ex-fc-tabs', class: 'ex-fc-tabs', role: 'tablist', 'aria-label': _t('Categorias de recursos') },
+			fcTabDefs.map(function(td) {
+				const isAct = td.id === 'updates';
+				const btn = E('button', {
+					type: 'button',
+					role: 'tab',
+					class: 'ex-fc-tab' + (isAct ? ' is-active' : ''),
+					'data-fc-tab': td.id,
+					'aria-selected': isAct ? 'true' : 'false',
+					click: function() { switchFcTab(td.id); }
+				}, [td.label]);
+				fcTabBtns[td.id] = btn;
+				return btn;
+			})
+		);
+
+		ui.showModal(_t('RECURSOS E COMPATIBILIDADE'), [
+			fcTabsBar,
+			fcUpdatesPane,
+			fcNetworkPane,
+			fcDoctorPane,
+			fcAppearancePane,
+			E('div', { class: 'right', style: 'margin-top:14px;' }, [
+				E('button', { class: 'btn cbi-button cbi-button-neutral', style: 'min-height:40px;', 'click': closeModal }, [_t('Fechar')])
+			])
 		]);
 	},
 	refreshFeatureCenterRows: function() {
@@ -3828,168 +3841,5 @@ const systemMethods = {
 				}, [_t('Confirmar Remoção Completa')])
 			])
 		]);
-	},
-	showNtpModal: function() {
-		const self = this;
-		ui.showModal(_t('⏰ Sincronização Inteligente de Horário & NTP'), [
-			E('p', { class: 'ex-muted' }, [_t('Consultando status de relógio e servidores NTP do roteador…')])
-		]);
-
-		return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-status']).then(function(r) {
-			let st = {};
-			try { st = JSON.parse(r.stdout || '{}'); } catch(e) {}
-
-			const browserTz = (Intl && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'America/Sao_Paulo';
-			const browserOffsetMin = new Date().getTimezoneOffset();
-			const curLang = (typeof dashboardLanguage !== 'undefined' && dashboardLanguage) || (self.capabilities && self.capabilities.language) || 'pt-br';
-			const browserDateStr = new Date().toLocaleString(curLang === 'en' ? 'en-US' : (curLang === 'es' ? 'es-ES' : 'pt-BR'));
-
-			const statusBox = E('div', {
-				class: 'ex-priority-desc-box',
-				style: 'margin-bottom: 16px; border: 1px solid rgba(255,255,255,.1); padding: 14px; border-radius: 10px; background: rgba(15,23,42,.6);'
-			}, [
-				E('div', { style: 'display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;' }, [
-					E('div', { style: 'display: flex; align-items: center; gap: 8px;' }, [
-						E('strong', { style: 'font-size: 0.95rem; color: #f8fafc;' }, [_t('Relógio do Roteador:')]),
-						E('span', {
-							class: 'ex-device-badge',
-							style: 'font-weight: 700; font-size: 0.85rem; padding: 3px 10px; border-radius: 8px; color: #10b981; background: rgba(16,185,129,.15); border: 1px solid rgba(16,185,129,.35);'
-						}, [ st.date_formatted || _t('Desconhecido') ])
-					]),
-					E('span', {
-						class: 'ex-pill ' + (st.server_active ? 'online' : 'standby'),
-						style: 'font-size: 0.75rem;'
-					}, [ st.server_active ? _t('Servidor NTP Local Ativo (Porta 123)') : _t('Modo Cliente Apenas') ])
-				]),
-				E('div', { class: 'ex-grid ex-grid-2', style: 'gap: 8px; font-size: 0.8rem;' }, [
-					E('div', {}, [
-						E('span', { class: 'ex-muted' }, [_t('Fuso Configurado:') + ' ']),
-						E('strong', { style: 'color: #38bdf8;' }, [ (st.zonename || 'America/Sao_Paulo') + ' (' + (st.timezone || '<-03>3') + ')' ])
-					]),
-					E('div', {}, [
-						E('span', { class: 'ex-muted' }, [_t('Fuso do seu Aparelho:') + ' ']),
-						E('strong', { style: 'color: #a78bfa;' }, [ browserTz + ' (' + browserDateStr + ')' ])
-					]),
-					((isSatelliteOrAp(self.currentData || self.capabilities) || (typeof isHubMode === 'function' && isHubMode(self.currentData || self.capabilities))) ? '' : E('div', {}, [
-						E('span', { class: 'ex-muted' }, [_t('Interceptação UDP 123:') + ' ']),
-						E('strong', { style: 'color: ' + (st.intercept_active ? '#10b981' : '#f59e0b') }, [ st.intercept_active ? _t('Ativa (1ms de resposta p/ IoT)') : _t('Desativada') ])
-					])),
-					E('div', {}, [
-						E('span', { class: 'ex-muted' }, [_t('Fake RTC Clock Preserver:') + ' ']),
-						E('strong', { style: 'color: ' + (st.clock_preserver_active ? '#10b981' : '#94a3b8') }, [ st.clock_preserver_active ? _t('Ativo (timestamp salvo)') : _t('Aguardando primeiro boot') ])
-					])
-				])
-			]);
-
-			const interceptCheckbox = E('input', {
-				type: 'checkbox',
-				checked: st.intercept_active ? '' : null,
-				change: function(ev) {
-					const el = ev.currentTarget;
-					const desired = el.checked ? '1' : '0';
-					el.disabled = true;
-					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-intercept-toggle', desired]).then(function(res) {
-						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao alterar interceptação NTP'));
-						ui.addNotification(null, E('p', {}, [desired === '1' ? _t('Interceptação NTP UDP 123 ativada.') : _t('Interceptação NTP desativada.')]));
-						self.showNtpModal();
-					}).catch(function(e) {
-						el.disabled = false;
-						el.checked = (desired !== '1');
-						ui.addNotification(null, E('p', {}, [_t(e.message)]), 'danger');
-					});
-				}
-			});
-			interceptCheckbox.checked = !!st.intercept_active;
-
-			const interceptCard = E('section', {
-				class: 'ex-cleanup-entry',
-				style: 'margin-bottom: 12px; padding: 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.02); align-items: center;'
-			}, [
-				E('div', { style: 'flex: 1 1 auto; min-width: 0;' }, [
-					E('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;' }, [
-						E('strong', { style: 'font-size: 0.92rem; color: #f8fafc;' }, [_t('🛡️ Interceptação Anycast LAN (UDP 123)')]),
-						E('span', { class: 'ex-pill ' + (st.intercept_active ? 'online' : 'standby'), style: 'font-size: 0.7rem;' }, [ st.intercept_active ? _t('REDIRECIONAMENTO ATIVO') : _t('DESLIGADO') ])
-					]),
-					E('p', { class: 'ex-muted', style: 'font-size: 0.8rem; line-height: 1.4; margin: 4px 0 0;' }, [
-						_t('Intercepta silenciosamente qualquer consulta NTP de câmeras IP, TVs e tomadas IoT na rede local e responde em menos de 1ms pelo próprio roteador. Aparelhos nunca mais perdem a hora mesmo com servidores externos bloqueados.')
-					])
-				]),
-				E('div', { style: 'flex: 0 0 auto; margin-left: 14px;' }, [
-					E('label', { class: 'ex-switch' }, [
-						interceptCheckbox,
-						E('span', { class: 'ex-switch-slider' })
-					])
-				])
-			]);
-
-			const serversList = (st.servers && st.servers.length) ? st.servers : ['a.st1.ntp.br', 'b.st1.ntp.br', 'time.cloudflare.com', 'time.google.com'];
-			const serversCard = E('div', {
-				class: 'ex-cleanup-entry',
-				style: 'margin-bottom: 16px; padding: 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.02);'
-			}, [
-				E('div', { style: 'flex: 1 1 auto;' }, [
-					E('strong', { style: 'font-size: 0.92rem; color: #f8fafc; display: block; margin-bottom: 4px;' }, [_t('🌐 Servidores Upstream em Uso (Pool Resiliente)')]),
-					E('div', { style: 'display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px;' }, serversList.map(function(srv) {
-						return E('code', { style: 'font-size: 0.78rem; padding: 3px 8px; border-radius: 6px; background: rgba(255,255,255,.06); color: #38bdf8;' }, [ srv ]);
-					}))
-				])
-			]);
-
-			const syncBrowserBtn = E('button', {
-				class: 'btn cbi-button cbi-button-positive',
-				style: 'min-height: 40px; font-weight: 700;',
-				click: function(ev) {
-					const b = ev.currentTarget;
-					b.disabled = true;
-					b.textContent = _t('Sincronizando…');
-					const nowEpoch = Math.floor(Date.now() / 1000);
-					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-sync-browser', String(nowEpoch), browserTz, String(browserOffsetMin)]).then(function(res) {
-						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao sincronizar relógio'));
-						ui.addNotification(null, E('p', {}, [_t('Relógio do roteador e fuso horário (%s) sincronizados com sucesso.').replace('%s', browserTz)]));
-						self.showNtpModal();
-					}).catch(function(err) {
-						b.disabled = false;
-						b.textContent = _t('⏱️ Sincronizar com Navegador Agora');
-						ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
-					});
-				}
-			}, [_t('⏱️ Sincronizar Fuso & Relógio com este Navegador')]);
-
-			const resetPoolBtn = E('button', {
-				class: 'btn cbi-button cbi-button-neutral',
-				style: 'min-height: 40px;',
-				click: function(ev) {
-					const b = ev.currentTarget;
-					b.disabled = true;
-					b.textContent = _t('Aplicando…');
-					return fs.exec('/usr/sbin/equipe-dashboard-control', ['ntp-configure-smart']).then(function(res) {
-						if (res.code) throw new Error(res.stderr ? _t(res.stderr) : _t('Falha ao reconfigurar pool'));
-						ui.addNotification(null, E('p', {}, [_t('Pool resiliente (NTP.br + Cloudflare + Google) e Interceptação aplicados.')]));
-						self.showNtpModal();
-					}).catch(function(err) {
-						b.disabled = false;
-						b.textContent = _t('⚡ Aplicar Pool Resiliente Padrão');
-						ui.addNotification(null, E('p', {}, [_t(err.message)]), 'danger');
-					});
-				}
-			}, [_t('⚡ Aplicar Pool Resiliente Padrão')]);
-
-			const isBridgeNtp = isSatelliteOrAp(self.currentData || self.capabilities) || (typeof isHubMode === 'function' && isHubMode(self.currentData || self.capabilities));
-			ui.showModal(_t('⏰ Sincronização Inteligente de Horário & NTP'), [
-				statusBox,
-				isBridgeNtp ? '' : interceptCard,
-				serversCard,
-				E('div', { class: 'right', style: 'display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap;' }, [
-					resetPoolBtn,
-					syncBrowserBtn,
-					E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')])
-				])
-			]);
-		}).catch(function(e) {
-			ui.showModal(_t('⏰ Sincronização de Horário'), [
-				E('p', { class: 'alert-message warning' }, [ _t(e.message) ]),
-				E('div', { class: 'right' }, [ E('button', { class: 'btn cbi-button cbi-button-neutral', click: closeModal }, [_t('Fechar')]) ])
-			]);
-		});
 	}
 };

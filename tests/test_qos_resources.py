@@ -498,11 +498,21 @@ class QosResources(unittest.TestCase):
         self.assertEqual(self.call('. "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ifb_cake_mq_min_kbps wan1'), '0')
         self.assertEqual(self.call('ark_qos_shaper_units'), '2')
 
-        # 7. 2-core Filogic 820 (MT7981B) main router on Custom Kernel (without WG) unlocks 250M PPPoE threshold
+        # 7. 2-core Filogic 820 (MT7981B) main router on Custom Kernel stays on single-queue CAKE (0)
+        # for BOTH PPPoE and DHCP/IPoE -> 2 shaper units (16M/q); 4-core W6x keeps 500M/1000M intact.
         self.sb.uci_set('network.wg0.disabled=1')
         (self.root / 'proc/cpuinfo').write_text('processor\t: 0\nprocessor\t: 1\n')
-        self.assertEqual(self.call('. "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ifb_cake_mq_min_kbps wan1'), '250000')
-        self.assertEqual(self.call('ark_qos_shaper_units'), '3')
+        self.assertEqual(self.call('. "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ifb_cake_mq_min_kbps wan1'), '0')
+        self.assertEqual(self.call('ark_qos_shaper_units'), '2')
+        self.sb.uci_set('sqm.wan1.interface=wan')
+        self.assertEqual(self.call('. "$ARK_LIB_DIR/modules/sqm.sh"; ark_sqm_ifb_cake_mq_min_kbps wan1'), '0')
+        self.assertEqual(self.call('ark_qos_shaper_units'), '2')
+        # 8. Missing act_pedit/act_csum (16MB flash) auto-falls back to besteffort in auto mode
+        self.assertEqual(
+            self.call('ARK_TEST_CHECK_INGRESS_KMODS=1; export ARK_TEST_CHECK_INGRESS_KMODS; '
+                      '. "$ARK_LIB_DIR/modules/sqm.sh"; ark_cake_use_besteffort_ingress wan1 200000 && echo turbo || echo full'),
+            'turbo',
+        )
 
 
 if __name__ == '__main__':

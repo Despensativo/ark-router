@@ -630,9 +630,16 @@ config dhcp 'lan'
 	option ra 'server'
 """)
 
+    def _sandbox_base_path(self, raw_path):
+        filtered = [
+            p for p in (raw_path or "").split(os.pathsep)
+            if p and not p.rstrip("/\\").endswith((".local/bin", ".antigravity-tools-env/bin"))
+        ]
+        return os.pathsep.join(filtered) if filtered else "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
     def run_control(self, *args, env_extra=None):
         env = os.environ.copy()
-        env["PATH"] = self.bin_dir + os.pathsep + env.get("PATH", "")
+        env["PATH"] = self.bin_dir + os.pathsep + self._sandbox_base_path(env.get("PATH", ""))
         env["UCI_CONFIG_DIR"] = self.etc_config
         env["ARK_ROOT"] = self.temp_dir
         env["ARK_LIB_DIR"] = _CACHED_ARK_LIB_DIR
@@ -663,7 +670,7 @@ config dhcp 'lan'
 
     def run_sh(self, script_str, env_extra=None):
         env = os.environ.copy()
-        env["PATH"] = self.bin_dir + os.pathsep + env.get("PATH", "")
+        env["PATH"] = self.bin_dir + os.pathsep + self._sandbox_base_path(env.get("PATH", ""))
         env["UCI_CONFIG_DIR"] = self.etc_config
         env["ARK_ROOT"] = self.temp_dir
         env["ARK_LIB_DIR"] = _CACHED_ARK_LIB_DIR

@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.0.0 (2026-12-23)
+
+- **Lançamento Oficial ARK Router v3.0.0 — Motores Próprios eBPF/Rust, UI v3 Turbo & Blindagem OTA**:
+  - **⚡ 3º Motor de QoS: `ARK Shaper v2` (C/eBPF TCX + Rust `#![no_std]`)**: pacing EDT em microssegundos, proteção VIP Full-MTU para jogos/VoIP/ACKs (configurável até `1600 B`), Escudo Anti-Torrent Swarm automático, Hybrid Autorate configurável e suporte nativo a PPPoE `4Q` lockless (`ark_rev=7`). Empacotado em `ebpf/ark-shaper/` (GPL-2.0) e distribuído como complemento automático `ark-ebpf-engines-aarch64.apk` em ARM64 Linux `>= 6.6`.
+  - **🛡️ `ARK Cone v1.0` (C/eBPF + Rust `BTF=n`)**: Full-Cone NAT1 (RFC 4787) sem exigir `BTF=y` (compatível inclusive com roteadores `16 MB` SPI-NOR), preservação 1:1 de portas para consoles/WhatsApp/Discord (`1024–65535`), Escudo Anti-Port-Sweep e sincronia dinâmica UPnP/NAT-PMP (`ebpf/ark-cone/`, GPL-2.0).
+  - **🚀 Interface UI v3 Turbo & RPC `ucode` Fast-Path**: code-splitting nativo AMD em `overview.js` + 4 chunks sob demanda (`chunk-{system,wan-adv,wifi-adv,extras}.js`), tree-shaking de dicionários `i18n.{en,es}.js`, navegação mobile-first em 5 abas inferiores, módulo `rpcd/ucode/ark.turbo` + `ark-turbo-telemetry` e `uhttpd` turbo (`max_requests=16`, `http_keepalive=20`).
+  - **🔒 Blindagem OTA & Remoção de `owut`/`attendedsysupgrade*`**: removidos de todos os perfis (`full`, `lite`, `ap`) para impedir sobrescrita acidental de kernels customizados ARK; Central Kernel OTA com trava anti-downgrade (`ahead_of_catalog`) e reconhecimento de feeds híbridos local+remoto.
+  - **🧩 Modularização Estrita (< 4.000 linhas) & Correções `25.12.7` (`apk 3.0.5`)**: extração de `ark-shaper-lib.sh`, `doctor_adv.sh` e `render_tabs.js`; correções `ark_apk_add_mwan3()` (evita sequestro de rota mid-transaction), remoção de `ksmbd-utils` (fundido em `ksmbd-server`), `kmod-sched` + `kmod-sched-bpf` integrados, guardas fail-closed de dependência na UI/backend, defaults seguros `0/0/0` em instalações limpas e auto-import de `sqm.wan1` em upgrades `v2.2.x`.
+  - **🌎 i18n Triplo (`7.518` chaves PT-BR/EN/ES, `0` vazamentos)** e guia completo [`docs/INSTALL_ZERO_TO_HERO_V3.md`](docs/INSTALL_ZERO_TO_HERO_V3.md).
+  - **Arquitetura de Kernel Complementar**: homologado junto ao **[`Despensativo/ark-router-kernel` `v25.12.7-ark7`](https://github.com/Despensativo/ark-router-kernel)** (`Acer Predator W6x -stock` e `Cudy WR3000 v1 16 MB`).
+
+## 2.2.49
+
+- **Atualização Incremental v2.2.49 (21/12/2026)**:
+  - Homologacao MT7981B 2-core PPPoE/DHCP (Perfil C + CAKE 1Q + SFO post-IFB + fallback Best Effort 16 MB), correcao memory_limit 12Mb+ no HFSC Turbo, previa visual de velocidade estimada no modal SQM, modulo doctor_adv.sh + autocura DHCPv4/RPS e paridade total i18n PT-BR/EN/ES.
+
 ## 2.2.48
 
 - **Atualização Incremental v2.2.48 (17/12/2026) — Remediação Universal em 3 Ondas (10 P0 + 23 P1)**:

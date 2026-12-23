@@ -274,7 +274,7 @@ feature_active() {
 		clock_preserver) [ "$(uci -q get equipe_dashboard.clock_preserver.enabled || echo 1)" = "1" ] ;;
 		safe_shutdown) [ "$(uci -q get equipe_dashboard.safe_shutdown.enabled || echo 1)" = "1" ] ;;
 		custom_qos) [ -f "${ARK_ROOT:-}/etc/config/qos_equipe" ] && [ "$(uci -q get qos_equipe.guest.enabled)" = 1 ] ;;
-		speedtest) [ -x "${ARK_ROOT:-}/usr/bin/speedtest-go" ] || [ -x "${ARK_ROOT:-}/tmp/ark-speedtest/speedtest-go" ] || command -v speedtest-go >/dev/null 2>&1 ;;
+		speedtest) [ -x "${ARK_ROOT:-}/usr/bin/speedtest-go" ] || [ -x "${ARK_ROOT:-}/tmp/ark-speedtest/speedtest-go" ] || { [ -z "${ARK_ROOT:-}" ] && command -v speedtest-go >/dev/null 2>&1; } ;;
 		speedify) [ -x /usr/share/speedify/speedify_cli ] || installed speedify ;;
 		zerotier) pidof zerotier-one >/dev/null 2>&1 && [ "$(uci -q get zerotier.global.enabled)" = 1 ] ;;
 		wireguard) [ -d /sys/class/net/wg0 ] || [ -d /sys/class/net/wgclient ] || [ -d "${ARK_ROOT}/sys/class/net/wg0" ] || (command -v wg >/dev/null 2>&1 && [ -n "$(wg show interfaces 2>/dev/null)" ]) ;;
@@ -995,6 +995,18 @@ ark_install_package_file() {
 		ark_remove_opposite_profile "$asset_name" "$pm"
 	fi
 	return 0
+}
+
+ark_apk_add_mwan3() {
+	# apk-tools runs each dependency's post-install mid-transaction before fetching the next package.
+	# Install mwan3 alone first (final leaf of its own dependency graph), immediately stop/disable its
+	# default policy routing so non-wan uplinks are never blackholed mid-download, then install luci-app-mwan3.
+	apk add mwan3 || return 1
+	if [ -x /etc/init.d/mwan3 ]; then
+		/etc/init.d/mwan3 stop >/dev/null 2>&1 || true
+		/etc/init.d/mwan3 disable >/dev/null 2>&1 || true
+	fi
+	apk add luci-app-mwan3
 }
 
 _ark_json_extract_tag() {
@@ -1772,7 +1784,7 @@ feature_json() {
 		return 0
 	fi
 	if [ "$key" = speedtest ]; then
-		if [ -x "${ARK_ROOT:-}/usr/bin/speedtest-go" ] || command -v speedtest-go >/dev/null 2>&1; then
+		if [ -x "${ARK_ROOT:-}/usr/bin/speedtest-go" ] || { [ -z "${ARK_ROOT:-}" ] && command -v speedtest-go >/dev/null 2>&1; }; then
 			printf '"speedtest":{"installed":true,"active":true,"hidden":false,"installable":true,"package":"speedtest-go","temporary":false,'
 			speedtest_storage_json
 			printf '}'
@@ -2461,6 +2473,19 @@ handle_ezsetup() {
 				[ -x "${ez_root}/etc/init.d/sqm" ] && "${ez_root}/etc/init.d/sqm" restart >/dev/null 2>&1 || true
 				command -v sync_sqm_flow_offload >/dev/null 2>&1 && sync_sqm_flow_offload
 				command -v ark_promote_cake_mq >/dev/null 2>&1 && ark_promote_cake_mq
+				if [ -z "$ez_root" ] && command -v ark_get_sqm_engine >/dev/null 2>&1 && \
+				   [ "$(ark_get_sqm_engine)" = "ark_shaper" ] && \
+				   command -v _ark_sync_shaper_ctl_from_sqm_section >/dev/null 2>&1; then
+					_ark_sync_shaper_ctl_from_sqm_section wan1 >/dev/null 2>&1 || true
+				fi
+			else
+				if [ -f "${ez_root}/etc/config/ark_shaper" ]; then
+					uci -q set ark_shaper.main.enabled='0'
+					uci -q commit ark_shaper 2>/dev/null || true
+				fi
+				if [ -z "$ez_root" ] && [ -x /usr/sbin/ark-shaper-ui-ctl ]; then
+					/usr/sbin/ark-shaper-ui-ctl stop >/dev/null 2>&1 || true
+				fi
 			fi
 			if [ "$(uci -q get equipe_dashboard.mwan3.user_disabled 2>/dev/null || echo 0)" != "1" ] && \
 			   [ "$(uci -q get equipe_dashboard.mwan3.user_removed 2>/dev/null || echo 0)" != "1" ] && \
@@ -2516,7 +2541,7 @@ handle_ezsetup() {
 			total_steps=$((mod_count + 2))
 			curr_step=1
 			printf '{"stage":"update","step":%d,"total":%d,"percent":10,"message":"Atualizando índice de pacotes...","package":""}\n' "$curr_step" "$total_steps" > "$stage_file"
-			if command -v apk >/dev/null 2>&1; then apk update || ok=0
+			if command -v apk >/dev/null 2>&1; then apk update || true
 			else opkg update || ok=0
 			fi
 			for key in $modules; do
@@ -2534,7 +2559,10 @@ handle_ezsetup() {
 					continue
 				fi
 				installed "$package" && continue
-				if command -v apk >/dev/null 2>&1; then apk add "$package" || ok=0
+				if command -v apk >/dev/null 2>&1; then
+					if [ "$key" = mwan3 ]; then ark_apk_add_mwan3 || ok=0
+					else apk add "$package" || ok=0
+					fi
 				else opkg install "$package" || ok=0
 				fi
 				if [ "$key" = mwan3 ] && [ -x /etc/init.d/mwan3 ]; then
@@ -3399,20 +3427,20 @@ handle_ezsetup() {
 			elif [ "$key" = zerotier ]; then zerotier_enable || ok=0
 			elif [ "$key" = wireguard ]; then
 				if command -v apk >/dev/null 2>&1; then
-					apk update && apk add wireguard-tools luci-proto-wireguard kmod-wireguard qrencode || ok=0
+					{ apk update || true; } && apk add wireguard-tools luci-proto-wireguard kmod-wireguard qrencode || ok=0
 				else
 					opkg update && opkg install wireguard-tools luci-proto-wireguard kmod-wireguard qrencode || ok=0
 				fi
 				killall -HUP netifd 2>/dev/null || true
 			elif [ "$key" = adblock ]; then
 				if command -v apk >/dev/null 2>&1; then
-					apk update && (apk add adblock luci-app-adblock || apk add adblock) || ok=0
+					{ apk update || true; } && (apk add adblock luci-app-adblock || apk add adblock) || ok=0
 				else
 					opkg update && (opkg install adblock luci-app-adblock || opkg install adblock) || ok=0
 				fi
 			elif [ "$key" = usteer ]; then
 				if command -v apk >/dev/null 2>&1; then
-					apk update && (apk add usteer luci-app-usteer || apk add usteer) || ok=0
+					{ apk update || true; } && (apk add usteer luci-app-usteer || apk add usteer) || ok=0
 					if apk info -e wpad-basic-mbedtls >/dev/null 2>&1 || apk info -e wpad-basic >/dev/null 2>&1; then
 						apk add wpad-mbedtls || true
 					fi
@@ -3426,16 +3454,17 @@ handle_ezsetup() {
 				handle_wifi wifi-usteer-toggle 1 >/dev/null 2>&1 || true
 			elif [ "$key" = upnp ] && is_fw4; then
 				if command -v apk >/dev/null 2>&1; then
-					apk update && apk add luci-app-upnp miniupnpd-nftables || ok=0
+					{ apk update || true; } && apk add luci-app-upnp miniupnpd-nftables || ok=0
 				else
 					opkg update && opkg install luci-app-upnp miniupnpd-nftables || ok=0
 				fi
 			elif [ "$key" = ksmbd ]; then
 				if command -v apk >/dev/null 2>&1; then
-					apk update && (apk add ksmbd-server ksmbd-utils block-mount kmod-fs-ksmbd kmod-usb-storage kmod-usb-storage-uas kmod-fs-ext4 kmod-fs-exfat kmod-fs-vfat e2fsprogs || apk add ksmbd-server ksmbd-utils kmod-fs-ksmbd) || ok=0
+					{ apk update || true; } && (apk add ksmbd-server block-mount kmod-fs-ksmbd kmod-usb-storage kmod-usb-storage-uas kmod-fs-ext4 kmod-fs-exfat kmod-fs-vfat kmod-fs-ntfs3 e2fsprogs || apk add ksmbd-server block-mount kmod-fs-ksmbd kmod-usb-storage kmod-usb-storage-uas kmod-fs-ext4 kmod-fs-exfat kmod-fs-vfat e2fsprogs || apk add ksmbd-server kmod-fs-ksmbd) || ok=0
+					apk add ksmbd-utils >/dev/null 2>&1 || true
 				else
 					ark_ensure_working_distfeeds 2>/dev/null || true
-					opkg update && (opkg install ksmbd-server ksmbd-utils block-mount kmod-fs-ksmbd kmod-usb-storage kmod-usb-storage-uas kmod-fs-ext4 kmod-fs-exfat kmod-fs-vfat e2fsprogs || opkg install ksmbd-server ksmbd-utils kmod-fs-ksmbd) || ok=0
+					opkg update && (opkg install ksmbd-server ksmbd-utils block-mount kmod-fs-ksmbd kmod-usb-storage kmod-usb-storage-uas kmod-fs-ext4 kmod-fs-exfat kmod-fs-vfat e2fsprogs || opkg install ksmbd-server block-mount kmod-fs-ksmbd kmod-usb-storage kmod-usb-storage-uas kmod-fs-ext4 kmod-fs-exfat kmod-fs-vfat e2fsprogs || opkg install ksmbd-server kmod-fs-ksmbd) || ok=0
 				fi
 				if [ "$ok" = "1" ]; then
 					ksmbd_sync_shares 2>/dev/null || true
@@ -3446,10 +3475,18 @@ handle_ezsetup() {
 				fi
 			elif [ "$key" = wol ]; then
 				if command -v apk >/dev/null 2>&1; then
-					apk update && apk add etherwake || ok=0
+					{ apk update || true; } && apk add etherwake || ok=0
 				else
 					ark_ensure_working_distfeeds 2>/dev/null || true
 					opkg update && opkg install etherwake || ok=0
+				fi
+			elif [ "$key" = mwan3 ]; then
+				if command -v apk >/dev/null 2>&1; then
+					{ apk update || true; } && ark_apk_add_mwan3 || ok=0
+				else
+					ark_ensure_working_distfeeds 2>/dev/null || true
+					opkg update >/dev/null 2>&1 || true
+					opkg install "$package" || ok=0
 				fi
 			elif command -v apk >/dev/null 2>&1; then
 				apk update >/dev/null 2>&1 || true
@@ -3543,7 +3580,7 @@ handle_ezsetup() {
 			curr_step=1
 			printf '{"stage":"update","step":%d,"total":%d,"percent":10,"message":"Atualizando índice de pacotes...","package":""}\n' "$curr_step" "$total_steps" > "$stage_file"
 			echo "Instalando recursos:$keys"
-			if command -v apk >/dev/null 2>&1; then apk update || ok=0
+			if command -v apk >/dev/null 2>&1; then apk update || true
 			else opkg update || ok=0
 			fi
 			for key in $keys; do
@@ -3570,6 +3607,12 @@ handle_ezsetup() {
 						fi
 					elif command -v apk >/dev/null 2>&1; then
 						installed "$package" || apk add "$package" || ok=0
+					else
+						installed "$package" || opkg install "$package" || ok=0
+					fi
+				elif [ "$key" = mwan3 ]; then
+					if command -v apk >/dev/null 2>&1; then
+						installed "$package" || ark_apk_add_mwan3 || ok=0
 					else
 						installed "$package" || opkg install "$package" || ok=0
 					fi

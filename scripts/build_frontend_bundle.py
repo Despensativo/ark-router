@@ -26,7 +26,8 @@ CORE_FILES = [
     "constants.js",
     "notifications.js",
     "formatters.js",
-    "helpers.js"
+    "helpers.js",
+    "lazy_loader.js"
 ]
 
 MODULE_FILES = [
@@ -49,6 +50,7 @@ MODULE_FILES = [
     ("storage_wol.js", "storageWolMethods"),
     ("netwatch.js", "netwatchMethods"),
     ("render.js", "renderMethods"),
+    ("render_tabs.js", "renderTabsMethods"),
 ]
 
 _PO_UNESCAPE_MAP = {

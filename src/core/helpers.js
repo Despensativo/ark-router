@@ -1960,5 +1960,53 @@ function withButtonFeedback(button, actionFn, options) {
 		});
 }
 
+function arkCreateMeshPairButton(fsRef, uiRef, checkFn, tFn, isCompact) {
+	let activeToken = null;
+	let clearTimer = null;
+	const defaultLabel = tFn(isCompact ? '🔑 Parear Ponto (3 min)' : '🔑 Gerar Código (3 min)');
+	const attrs = {
+		class: isCompact ? 'ex-mini-button' : 'btn cbi-button cbi-button-action',
+		type: 'button',
+		style: isCompact ? 'font-size: 11.5px; font-weight: 700; white-space: nowrap;' : 'font-size: 12px; font-weight: 700;',
+		title: isCompact ? tFn('Gerar código temporário (3 min) para um Ponto de Acesso / Satélite importar o Wi-Fi deste Mestre') : null,
+		click: function(ev) {
+			if (isCompact && ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+			const btn = ev.currentTarget;
+			if (activeToken) {
+				if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+					navigator.clipboard.writeText(activeToken).catch(function() {});
+				}
+				uiRef.addNotification(null, E('p', {}, [tFn('Código de pareamento copiado: %s').replace('%s', activeToken)]), 'info');
+				return;
+			}
+			btn.disabled = true;
+			btn.textContent = tFn('Gerando código…');
+			fsRef.exec('/usr/sbin/equipe-dashboard-control', ['wifi-mesh-pair-open']).then(checkFn).then(function(res) {
+				btn.disabled = false;
+				const data = JSON.parse((res && res.stdout) || '{}');
+				if (!data.ok || !data.token) throw new Error(tFn('Falha ao gerar código de pareamento'));
+				activeToken = data.token;
+				if (clearTimer) window.clearTimeout(clearTimer);
+				clearTimer = window.setTimeout(function() {
+					activeToken = null;
+					btn.textContent = defaultLabel;
+				}, (data.expires_in || 180) * 1000);
+				btn.textContent = tFn('🔑 Código ativo: %s (copiar)').replace('%s', data.token);
+				if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+					navigator.clipboard.writeText(data.token).catch(function() {});
+				}
+				uiRef.addNotification(null, E('p', {}, [tFn('Janela de pareamento aberta por 3 minutos! Código: %s').replace('%s', data.token)]), 'info');
+			}).catch(function(err) {
+				btn.disabled = false;
+				btn.textContent = defaultLabel;
+				uiRef.addNotification(null, E('p', {}, [String((err && err.message) || err)]), 'danger');
+			});
+		}
+	};
+	if (!attrs.title) delete attrs.title;
+	return E('button', attrs, [defaultLabel]);
+}
+
+
 
 

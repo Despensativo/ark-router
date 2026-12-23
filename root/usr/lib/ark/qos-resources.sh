@@ -62,6 +62,7 @@ ark_kernel_caps_load() {
 
     ARK_KCAP_RAW_CUSTOM=0
     ARK_KCAP_RAW_CAKE_MQ_SAFE=0
+    ARK_KCAP_RAW_CAKE_MQ_TIN_FIX=0
     ARK_KCAP_RAW_SFO_POST_IFB=0
     ARK_KCAP_RAW_SFO_BRIDGER_SAFE=0
     ARK_KCAP_RAW_MTK_WAN_TX_MQ=0
@@ -132,6 +133,7 @@ ark_kernel_caps_load() {
         v="${tok#*=}"
         case "$k:$v" in
             cake_mq_701_03:1)      ARK_KCAP_RAW_CAKE_MQ_SAFE=1 ;;
+            cake_mq_tin_fix:1)     ARK_KCAP_RAW_CAKE_MQ_TIN_FIX=1 ;;
             sfo_post_ifb:1)        ARK_KCAP_RAW_SFO_POST_IFB=1 ;;
             sfo_bridger_999_714:1) ARK_KCAP_RAW_SFO_BRIDGER_SAFE=1 ;;
             mtk_wan_tx_mq:1)       ARK_KCAP_RAW_MTK_WAN_TX_MQ=1 ;;
@@ -348,8 +350,6 @@ ark_qos_shaper_units() {
                         ''|*[!0-9]*)
                             if [ "$cores" -ge 4 ] 2>/dev/null; then
                                 case "$iface" in pppoe*|ppp*) pred_min=500000 ;; *) pred_min=1000000 ;; esac
-                            elif [ "${ARK_KCAP_RAW_CUSTOM:-0}" = "1" ]; then
-                                case "$iface" in pppoe*|ppp*) pred_min=250000 ;; *) pred_min=350000 ;; esac
                             fi
                             ;;
                         *) pred_min="$ov_min" ;;

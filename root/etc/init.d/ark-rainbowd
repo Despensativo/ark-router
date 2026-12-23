@@ -7,10 +7,19 @@ STOP=10
 USE_PROCD=1
 
 start_service() {
-	local pwr eff
+	local pwr eff allow_unsafe caps_f="${ARK_ROOT:-}/sys/kernel/ark_caps"
 	pwr="$(uci -q get system.led_status.enabled 2>/dev/null || echo 1)"
 	eff="$(uci -q get system.led_status.effect 2>/dev/null || true)"
 	[ "$pwr" != "0" ] && [ "$eff" = "rainbow" ] || return 0
+
+	if { [ -z "${ARK_ROOT:-}" ] || [ "${ARK_TEST_WS2812B_GUARD:-0}" = "1" ]; } && \
+	   [ -d "${ARK_ROOT:-}/sys/module/leds_ws2812b" ]; then
+		allow_unsafe="$(uci -q ${ARK_ROOT:+-c "$ARK_ROOT/etc/config"} get system.led_status.allow_unsafe_ws2812b 2>/dev/null || echo 0)"
+		if [ "$allow_unsafe" != "1" ] && ! grep -Eq '(^|[ \t])spi_mt65xx_fix=1([ \t]|$)' "$caps_f" 2>/dev/null; then
+			logger -t ark-rainbowd "Rainbow bloqueado por seguranca: leds_ws2812b sem spi_mt65xx_fix=1 (evita panic mtk_spi_interrupt_thread). Use system.led_status.allow_unsafe_ws2812b=1 para forcar." 2>/dev/null || true
+			return 0
+		fi
+	fi
 
 	procd_open_instance
 	procd_set_param command /bin/sh /usr/sbin/ark-rainbowd

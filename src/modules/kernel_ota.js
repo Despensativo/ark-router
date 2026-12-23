@@ -121,6 +121,9 @@ const kernelOtaMethods = {
 		if (state === 'up_to_date') {
 			statusLabel = _t('ARK Kernel Atualizado');
 			statusCls = 'online';
+		} else if (state === 'ahead_of_catalog') {
+			statusLabel = _t('Kernel Local Mais Recente (Protegido)');
+			statusCls = 'online';
 		} else if (state === 'update_available') {
 			statusLabel = _t('Nova Versão do ARK Kernel Disponível');
 			statusCls = 'standby';
@@ -143,6 +146,13 @@ const kernelOtaMethods = {
 				])
 			])
 		];
+
+		if (state === 'ahead_of_catalog') {
+			const localLabel = data.current_rel_tag ? ('v' + data.current_rel_tag) : ('ARK rev ' + (data.ark_rev || '?'));
+			auditItems.unshift(E('div', { style: 'margin-top: 6px; padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(16,185,129,0.35); background: rgba(16,185,129,0.08); font-size: 0.82rem;' }, [
+				_t('Este roteador já executa uma compilação mais recente (%s) que o catálogo público atual (v%s). O downgrade automático foi bloqueado para preservar suas otimizações.').replace('%s', localLabel).replace('%s', String(cat.rel_tag || '—'))
+			]));
+		}
 
 		if (Number(cat.manifest_pkg_count || 0) > 0) {
 			auditItems.push(E('div', { style: 'margin-top: 4px; font-size: 0.82rem;' }, [

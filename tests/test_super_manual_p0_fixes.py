@@ -216,7 +216,11 @@ class TestSuperManualP0Fixes(unittest.TestCase):
         self.assertNotIn("chain ark_cone_nat", nft_src)
         self.assertNotIn('{ "lo", "br-*" }', nft_src)
 
-        sqm_src = (REPO / "root/usr/lib/ark/modules/sqm.sh").read_text(encoding="utf-8")
+        sqm_src = (
+            (REPO / "root/usr/lib/ark/modules/sqm.sh").read_text(encoding="utf-8")
+            + "\n"
+            + (REPO / "root/usr/lib/ark/ark-shaper-lib.sh").read_text(encoding="utf-8")
+        )
         self.assertIn("echo 0 > \"$bql_f\"", sqm_src)
         self.assertIn("/etc/init.d/ark-hardware-tune reload", sqm_src)
         self.assertIn("ARK_IN_HARDWARE_TUNE", sqm_src)

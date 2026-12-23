@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Hotplug hook: keep ARK Cone v1.0 synced on WAN ifup/ifupdate (no-op in AP/Hub mode).
+
+case "${ACTION:-}" in
+	ifup|ifupdate|ifdown) ;;
+	*) exit 0 ;;
+esac
+
+case "${INTERFACE:-}" in
+	wan|wan2|wan3|wan4) ;;
+	*) exit 0 ;;
+esac
+
+[ -x /etc/init.d/ark-cone ] || exit 0
+. /usr/lib/ark/ark-cone.sh
+ark_cone_is_router_mode || exit 0
+[ "$(uci -q get ark_cone.main.enabled 2>/dev/null || echo 1)" = "1" ] || exit 0
+
+if [ "$ACTION" = "ifdown" ]; then
+	/etc/init.d/ark-cone stop >/dev/null 2>&1 || true
+else
+	/etc/init.d/ark-cone restart >/dev/null 2>&1 || true
+fi
+exit 0

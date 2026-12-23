@@ -233,6 +233,17 @@ _ark_led_find_rainbow_pids() {
 }
 
 # 2.2 Gerenciamento do daemon de espectro fluido Arco-Íris (Rainbow)
+ark_led_ws2812b_rainbow_blocked() {
+	local root_p="${ARK_ROOT:-}" allow_unsafe caps_f
+	{ [ -z "$root_p" ] || [ "${ARK_TEST_WS2812B_GUARD:-0}" = "1" ]; } || return 1
+	[ -d "${root_p}/sys/module/leds_ws2812b" ] || return 1
+	allow_unsafe="$(uci -q ${root_p:+-c "$root_p/etc/config"} get system.led_status.allow_unsafe_ws2812b 2>/dev/null || echo 0)"
+	[ "$allow_unsafe" = "1" ] && return 1
+	caps_f="${root_p}/sys/kernel/ark_caps"
+	grep -Eq '(^|[ \t])spi_mt65xx_fix=1([ \t]|$)' "$caps_f" 2>/dev/null && return 1
+	return 0
+}
+
 ark_led_start_rainbow() {
 	local speed="${1:-normal}"
 
@@ -244,6 +255,10 @@ ark_led_start_rainbow() {
 	uci commit system 2>/dev/null || true
 
 	[ -z "${ARK_TEST_SINGLE_PASS:-}" ] || return 0
+	if ark_led_ws2812b_rainbow_blocked; then
+		logger -t ark-rainbowd "Rainbow bloqueado por seguranca: leds_ws2812b sem spi_mt65xx_fix=1 (evita panic mtk_spi_interrupt_thread). Use system.led_status.allow_unsafe_ws2812b=1 para forcar." 2>/dev/null || true
+		return 0
+	fi
 	[ -z "${ARK_ROOT:-}" ] || return 0
 
 	if [ -x /etc/init.d/ark-rainbowd ]; then

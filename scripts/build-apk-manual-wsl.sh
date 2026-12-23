@@ -80,7 +80,7 @@ cat > "$post_install" <<'EOF'
 #!/bin/sh
 [ -n "${IPKG_INSTROOT:-}" ] || [ "${IPKG_NO_SCRIPT:-0}" = "1" ] && exit 0
 _ark_pi_rp="${ARK_ROOT:-}"
-for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry ark_shaper ark_cone; do
 	[ -f "${_ark_pi_rp}/tmp/ark-cfg-preserve/$cfg" ] && cp -af "${_ark_pi_rp}/tmp/ark-cfg-preserve/$cfg" "${_ark_pi_rp}/etc/config/$cfg" 2>/dev/null || true
 	rm -f "${_ark_pi_rp}/etc/config/$cfg.apk-new" "${_ark_pi_rp}/etc/config/$cfg-opkg" 2>/dev/null || true
 done
@@ -112,7 +112,7 @@ chmod +x /www/cgi-bin/ark-starlink-telemetry /www/cgi-bin/ark-mesh-export /www/c
 chmod +x /etc/init.d/ark-* /etc/init.d/equipe-* /etc/init.d/starlink-* 2>/dev/null || true
 chmod +x /etc/hotplug.d/iface/* /etc/hotplug.d/net/* /etc/hotplug.d/firewall/* 2>/dev/null || true
 rm -f /etc/rc.d/K98ark-safe-shutdown /etc/rc.d/S22ark-firewall-guard 2>/dev/null || true
-for _ucid in 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi; do
+for _ucid in 99-ark-cone-rom 99-ark-router-dhcp-sanitize 99-ark-router-doctor 99-ark-router-leds 99-ark-router-mwan3 99-ark-router-ntp-clock 99-ark-router-theme 99-ark-router-uhttpd 99-ark-router-upnp 99-ark-router-wifi 99-ark-shaper-rom 99-ark-uhttpd-turbo; do
 	[ -f "/etc/uci-defaults/$_ucid" ] && /bin/sh "/etc/uci-defaults/$_ucid" >/dev/null 2>&1 && rm -f "/etc/uci-defaults/$_ucid" 2>/dev/null || true
 done
 [ -x /etc/init.d/ark-clock-preserver ] && /etc/init.d/ark-clock-preserver enable >/dev/null 2>&1 || true
@@ -287,7 +287,7 @@ if [ -n "\$avail" ] && [ "\$avail" -gt 0 ]; then
 	fi
 fi
 mkdir -p /tmp/ark-cfg-preserve 2>/dev/null || true
-for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry; do
+for cfg in equipe_dashboard equipe_devices qos_equipe equipe_perf starlink_telemetry ark_shaper ark_cone; do
 	[ -f "/etc/config/\$cfg" ] && cp -af "/etc/config/\$cfg" "/tmp/ark-cfg-preserve/\$cfg" 2>/dev/null || true
 done
 exit 0
@@ -306,6 +306,8 @@ EOF
 /etc/config/qos_equipe
 /etc/config/equipe_perf
 /etc/config/starlink_telemetry
+/etc/config/ark_shaper
+/etc/config/ark_cone
 EOF
 	( cd "$pkg_root" && find . -type f,l -printf "/%P\n" | sort ) > "$pkg_root/lib/apk/packages/${pkg_name}.list"
 
@@ -334,9 +336,9 @@ EOF
 	cp -f "$out_file" "$out_dir/${pkg_name}.apk"
 }
 
-lite_depends="attendedsysupgrade-common ca-bundle curl irqbalance iwinfo kmod-ifb kmod-sched-act-police kmod-sched-cake kmod-tun luci-app-attendedsysupgrade luci-app-mwan3 luci-app-nlbwmon luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base miniupnpd-nftables nlbwmon owut rpcd tc-full"
-full_depends="attendedsysupgrade-common ca-bundle curl irqbalance iwinfo jool-tools-netfilter kmod-ifb kmod-jool-netfilter kmod-sched-act-police kmod-sched-cake kmod-tun luci-app-attendedsysupgrade luci-app-mwan3 luci-app-nlbwmon luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base miniupnpd-nftables nlbwmon owut rpcd tc-full zerotier"
-ap_depends="attendedsysupgrade-common iwinfo luci-app-attendedsysupgrade luci-app-package-manager luci-app-uhttpd luci-base luci-i18n-uhttpd-pt-br owut rpcd"
+lite_depends="ca-bundle curl iwinfo kmod-ifb kmod-sched kmod-sched-act-police kmod-sched-bpf kmod-sched-cake kmod-tun luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base miniupnpd-nftables rpcd tc-full"
+full_depends="ca-bundle curl irqbalance iwinfo jool-tools-netfilter kmod-ifb kmod-jool-netfilter kmod-sched-act-police kmod-sched-bpf kmod-sched-cake kmod-tun luci-app-mwan3 luci-app-nlbwmon luci-app-package-manager luci-app-sqm luci-app-uhttpd luci-app-upnp luci-base miniupnpd-nftables nlbwmon rpcd tc-full zerotier"
+ap_depends="iwinfo luci-app-package-manager luci-app-uhttpd luci-base luci-i18n-uhttpd-pt-br rpcd"
 
 build_variant "${PKG_BASE_NAME}" "$lite_depends" "ARK Router Lite dashboard for OpenWrt with per-device traffic and complete guest upload/download limiting. Heavy modules remain optional from the panel."
 build_variant "${PKG_BASE_NAME}-full" "$full_depends" "ARK Router Full dashboard for OpenWrt with traffic, guest limiting, SQM/CAKE, Multi-WAN, UPnP, uHTTPd, ZeroTier and VPN tunnel support."

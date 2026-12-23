@@ -1,0 +1,51 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# 99-ark-shaper-net — Preserve LAN DSA RPS mask (5 on 4-core, 1 on 2-core) on net add/bind when ARK Shaper is active.
+# Note: sourced by /sbin/hotplug-call; never invoke exit or leak set -e/-u.
+
+_ark_sn_mode="$(uci -q get equipe_dashboard.main.network_mode 2>/dev/null || true)"
+_ark_sn_role="$(uci -q get equipe_dashboard.general.role 2>/dev/null || true)"
+case "$_ark_sn_mode:$_ark_sn_role" in
+	ap:*|hub:*|*:secondary|*:hub) ;;
+	*)
+		case "${ACTION:-}" in
+			add|bind)
+				_ark_net_if="${INTERFACE:-${DEVICENAME:-}}"
+				case "$_ark_net_if" in
+					eth0|eth1)
+						if [ ! -d /sys/class/net/pppoe-wan ] && [ -d /sys/module/ppp_generic/parameters ]; then
+							_ark_txq="$(uci -q get ark_shaper.main.ppp_tx_queues 2>/dev/null || true)"
+							case "$_ark_txq" in
+								''|*[!0-9]*) ;;
+								*)
+									if [ "$_ark_txq" -ge 0 ] && [ "$_ark_txq" -le 16 ] && [ -w /sys/module/ppp_generic/parameters/tx_queues ]; then
+										printf '%s\n' "$_ark_txq" > /sys/module/ppp_generic/parameters/tx_queues 2>/dev/null || true
+									fi
+									;;
+							esac
+							_ark_fx="$(uci -q get ark_shaper.main.ppp_fast_xmit 2>/dev/null || true)"
+							if [ -w /sys/module/ppp_generic/parameters/fast_xmit ]; then
+								case "$_ark_fx" in
+									0|false|no|off|N) printf 'N\n' > /sys/module/ppp_generic/parameters/fast_xmit 2>/dev/null || true ;;
+									1|true|yes|on|Y)  printf 'Y\n' > /sys/module/ppp_generic/parameters/fast_xmit 2>/dev/null || true ;;
+								esac
+							fi
+						fi
+						;;
+					lan[0-9]*)
+						if [ "$(uci -q get ark_shaper.main.enabled 2>/dev/null || echo 1)" = "1" ] && \
+						   [ -w "/sys/class/net/${_ark_net_if}/queues/rx-0/rps_cpus" ]; then
+							if [ -d /sys/devices/system/cpu/cpu3 ]; then
+								if [ ! -d /sys/class/net/pppoe-wan ] || [ -d /sys/class/net/pppoe-wan/queues/tx-1 ]; then
+									printf '5\n' > "/sys/class/net/${_ark_net_if}/queues/rx-0/rps_cpus" 2>/dev/null || true
+								fi
+							elif [ -d /sys/devices/system/cpu/cpu1 ]; then
+								printf '1\n' > "/sys/class/net/${_ark_net_if}/queues/rx-0/rps_cpus" 2>/dev/null || true
+							fi
+						fi
+						;;
+				esac
+				;;
+		esac
+		;;
+esac

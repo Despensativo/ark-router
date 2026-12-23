@@ -77,14 +77,14 @@ class PackageQosDependencies(unittest.TestCase):
         repo = Path(__file__).resolve().parent.parent
         expected_ap_deps = {
             'luci-base', 'rpcd', 'iwinfo', 'luci-app-package-manager',
-            'luci-app-attendedsysupgrade', 'attendedsysupgrade-common',
-            'owut', 'luci-app-uhttpd', 'luci-i18n-uhttpd-pt-br',
+            'luci-app-uhttpd', 'luci-i18n-uhttpd-pt-br',
         }
         forbidden_edge_deps = set(qos_dependencies('1')) | {
             'mwan3', 'luci-app-mwan3', 'luci-app-sqm', 'miniupnpd-nftables',
             'luci-app-upnp', 'nlbwmon', 'luci-app-nlbwmon', 'irqbalance',
             'kmod-tun', 'kmod-sched-act-police', 'zerotier',
             'kmod-jool-netfilter', 'jool-tools-netfilter',
+            'luci-app-attendedsysupgrade', 'attendedsysupgrade-common', 'owut',
         }
         with tempfile.TemporaryDirectory(prefix='ark_package_make_ap_') as directory:
             root = Path(directory)

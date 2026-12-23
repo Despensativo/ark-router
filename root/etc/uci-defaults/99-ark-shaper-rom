@@ -1,0 +1,123 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# 99-ark-shaper-rom — Safe fresh-install defaults, v2.2.x SQM auto-import, v3.0 preservation,
+# dashboard engine pre-selection, and S99 init symlink on first boot / sysupgrade.
+
+_kbit_to_mbps() {
+	awk -v k="${1:-0}" 'BEGIN {
+		v = k + 0;
+		if (v <= 0) { printf "0"; exit; }
+		m = v / 1000.0;
+		if (m == int(m)) printf "%d", int(m);
+		else {
+			s = sprintf("%.3f", m);
+			sub(/0+$/, "", s);
+			sub(/\.$/, "", s);
+			printf "%s", s;
+		}
+	}'
+}
+
+_is_zero_rate() {
+	case "${1:-0}" in
+		''|0|0.0|0.00|0.000) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+if [ ! -f /etc/config/ark_shaper ] || [ -z "$(uci -q get ark_shaper.main 2>/dev/null || true)" ]; then
+	cat <<'EOF' > /etc/config/ark_shaper
+config shaper 'main'
+	option enabled '0'
+	option engine 'ark_shaper'
+	option preset 'balanced'
+	option download_mbps '0'
+	option upload_mbps '0'
+	option overhead_mode 'auto'
+	option overhead_bytes '44'
+	option target_ms '5.0'
+	option max_ms '25.0'
+	option gso_max_bytes '0'
+	option sparse_boost '1'
+	option sparse_max_pkt '1600'
+	option swarm_shield '1'
+	option ecn '1'
+	option autorate_enabled '0'
+	option autorate_min_mbps '400'
+	option autorate_base_mbps '500'
+	option autorate_max_mbps '820'
+	option autorate_interval_ms '200'
+	option autorate_delta_ms '15.0'
+	option ppp_tx_queues '0'
+	option ppp_fast_xmit '1'
+	option dsa_qtx_margin_pct '96'
+	option dsa_bql_mode 'auto'
+	option dsa_bql_max_bytes '65536'
+	option tx_dim_max_us '25'
+EOF
+	chmod 0644 /etc/config/ark_shaper 2>/dev/null || true
+fi
+
+_sh_mode="$(uci -q get equipe_dashboard.main.network_mode 2>/dev/null || true)"
+_sh_role="$(uci -q get equipe_dashboard.general.role 2>/dev/null || true)"
+if [ -f /lib/apk/packages/luci-app-ark-router-ap.list ] || [ -f /usr/lib/opkg/info/luci-app-ark-router-ap.control ]; then _sh_mode="ap"; fi
+
+case "$_sh_mode:$_sh_role" in
+	ap:*|hub:*|*:secondary|*:hub)
+		# AP/Hub satellite mode: keep ark-shaper dormant (0% CPU / 0 RAM)
+		if [ -x /etc/init.d/ark-shaper ]; then
+			/etc/init.d/ark-shaper disable >/dev/null 2>&1 || true
+		fi
+		;;
+	*)
+		# Upgrade from v2.2.x auto-import: only when ark_shaper is untouched fresh default (enabled=0, dl=0, ul=0).
+		# Existing v3.0 configs (enabled=1 or any non-zero rate) remain 100% untouched.
+		_as_en="$(uci -q get ark_shaper.main.enabled 2>/dev/null || echo 0)"
+		_as_dl="$(uci -q get ark_shaper.main.download_mbps 2>/dev/null || echo 0)"
+		_as_ul="$(uci -q get ark_shaper.main.upload_mbps 2>/dev/null || echo 0)"
+		if [ "$_as_en" = "0" ] && _is_zero_rate "$_as_dl" && _is_zero_rate "$_as_ul"; then
+			_sqm_en="$(uci -q get sqm.wan1.enabled 2>/dev/null || echo 0)"
+			_sqm_dl="$(uci -q get sqm.wan1.download 2>/dev/null || echo 0)"
+			_sqm_ul="$(uci -q get sqm.wan1.upload 2>/dev/null || echo 0)"
+			case "$_sqm_dl" in ''|*[!0-9]*) _sqm_dl=0 ;; esac
+			case "$_sqm_ul" in ''|*[!0-9]*) _sqm_ul=0 ;; esac
+			if [ "$_sqm_en" = "1" ] && { [ "$_sqm_dl" -gt 0 ] || [ "$_sqm_ul" -gt 0 ]; }; then
+				_imp_dl="$(_kbit_to_mbps "$_sqm_dl")"
+				_imp_ul="$(_kbit_to_mbps "$_sqm_ul")"
+				uci -q set "ark_shaper.main.download_mbps=$_imp_dl"
+				uci -q set "ark_shaper.main.upload_mbps=$_imp_ul"
+				_sqm_eng="$(uci -q get sqm.wan1.ark_engine 2>/dev/null || true)"
+				if [ -x /usr/sbin/ark-shaperd ] && { [ -z "$_sqm_eng" ] || [ "$_sqm_eng" = "ark_shaper" ]; }; then
+					uci -q set ark_shaper.main.enabled='1'
+				fi
+				uci -q commit ark_shaper 2>/dev/null || true
+			fi
+		fi
+
+		if [ -x /usr/sbin/ark-shaperd ]; then
+			_dash_eng="$(uci -q get equipe_dashboard.settings.sqm_engine 2>/dev/null || true)"
+			case "$_dash_eng" in
+				cake|hfsc_fq_codel) ;;
+				*)
+					if [ -f /etc/config/equipe_dashboard ] || uci -q get equipe_dashboard.settings >/dev/null 2>&1; then
+						uci -q set equipe_dashboard.settings='dashboard'
+						uci -q set equipe_dashboard.settings.sqm_engine='ark_shaper'
+						uci -q commit equipe_dashboard 2>/dev/null || true
+					fi
+					;;
+			esac
+			if [ -x /etc/init.d/ark-shaper ]; then
+				/etc/init.d/ark-shaper enable >/dev/null 2>&1 || true
+			fi
+		fi
+
+		if [ "$(uci -q get ark_shaper.main.enabled 2>/dev/null || echo 0)" = "1" ] && \
+		   [ "$(uci -q get ark_shaper.main.engine 2>/dev/null || echo ark_shaper)" = "ark_shaper" ] && \
+		   uci -q get sqm.wan1 >/dev/null 2>&1; then
+			uci -q set sqm.wan1.ark_engine='ark_shaper'
+			uci -q commit sqm 2>/dev/null || true
+		fi
+		;;
+esac
+
+exit 0

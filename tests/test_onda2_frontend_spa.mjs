@@ -292,9 +292,9 @@ function makeModuleSandbox(files, extra = {}) {
 	// Expose real WAN media/framing helpers from src/core/helpers.js when not loaded explicitly
 	if (!files.includes('src/core/helpers.js')) {
 		const helpersCode = fs.readFileSync(path.join(REPO, 'src/core/helpers.js'), 'utf8');
-		const helperCtx = vm.createContext({ _t: s => s, values: cfg => (cfg && cfg.values) || {}, Object, Array, String, Number, Boolean, Math, RegExp, JSON });
+		const helperCtx = vm.createContext({ _t: s => s, E, values: cfg => (cfg && cfg.values) || {}, Object, Array, String, Number, Boolean, Math, RegExp, JSON });
 		vm.runInContext(
-			helpersCode + '\nthis._exports = { ARK_SUPPORTED_WAN_PROTO_RE, ARK_TUNNEL_WAN_PROTO_RE, ARK_WAN_MEDIA_OPTIONS, arkNormalizeWanMedia, arkWanMediaLabel, arkWanMediaSelectItems, arkWanProtoLabel, arkDetectWanTunnel, arkResolveWanShapeDev, arkWanRecommendedFraming, arkWanAutoSummaryText };',
+			helpersCode + '\nthis._exports = { ARK_SUPPORTED_WAN_PROTO_RE, ARK_TUNNEL_WAN_PROTO_RE, ARK_WAN_MEDIA_OPTIONS, arkNormalizeWanMedia, arkWanMediaLabel, arkWanMediaSelectItems, arkWanProtoLabel, arkDetectWanTunnel, arkResolveWanShapeDev, arkWanRecommendedFraming, arkWanAutoSummaryText, arkCreateMeshPairButton };',
 			helperCtx,
 			{ filename: 'src/core/helpers.js' }
 		);
@@ -745,13 +745,13 @@ await test('L6B-P0-202: wifi-mesh-set 0 captures btn synchronously and restores 
  * 8. L6B-P0-205: system.js captures ev.currentTarget in ntp-intercept-toggle & reverts .checked
  * ===================================================================== */
 await test('L6B-P0-205: ntp-intercept-toggle captures el synchronously, re-enables and reverts .checked on failure', async () => {
-	const sb = makeModuleSandbox(['src/modules/system.js']);
+	const sb = makeModuleSandbox(['src/modules/system.js', 'src/modules/render_tabs.js']);
 	sb.fsApi.exec = async (_bin, args) => {
 		if (args[0] === 'ntp-status') return { code: 0, stdout: JSON.stringify({ intercept_active: false, clock_preserver_active: true, servers: ['pool.ntp.org'] }) };
 		if (args[0] === 'ntp-intercept-toggle') return { code: 1, stdout: '', stderr: 'fw4 reload fail' };
 		return { code: 0, stdout: '{}' };
 	};
-	const view = Object.assign(Object.create(sb.ctx.systemMethods), {
+	const view = Object.assign({}, sb.ctx.systemMethods, sb.ctx.renderTabsMethods, {
 		currentData: {},
 		capabilities: { features: {} }
 	});
@@ -1693,8 +1693,8 @@ await test('Wave 1: render.js Cockpit SQM shortcut jumps to sqm_perf/#ex-qos-sec
 	await clickEl(statSqmBtn);
 	await clickEl(jumpSqmBtn);
 	assert.deepEqual(switchCalls, [
-		{ panel: 'sqm_perf', targetId: 'ex-qos-section' },
-		{ panel: 'sqm_perf', targetId: 'ex-qos-section' }
+		{ panel: 'wan', targetId: 'ex-qos-section' },
+		{ panel: 'wan', targetId: 'ex-qos-section' }
 	]);
 	const renderSrc = fs.readFileSync(path.join(REPO, 'src/modules/render.js'), 'utf8');
 	assert.match(renderSrc, /_t\('Configurar Velocidade e SQM'\)/);

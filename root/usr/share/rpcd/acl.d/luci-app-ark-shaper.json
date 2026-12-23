@@ -1,0 +1,26 @@
+{
+	"luci-app-ark-shaper": {
+		"description": "ARK Shaper v2 QoS & Telemetria (Lab)",
+		"read": {
+			"file": {
+				"/usr/sbin/ark-shaper-ui-ctl": [ "exec" ],
+				"/usr/sbin/ark-turbo-telemetry": [ "exec" ]
+			},
+			"ubus": {
+				"ark.turbo": [ "hw_info", "perf_status", "fast_poll" ],
+				"file": [ "exec" ],
+				"uci": [ "changes", "get" ]
+			},
+			"uci": [ "ark_shaper", "sqm" ]
+		},
+		"write": {
+			"file": {
+				"/usr/sbin/ark-shaper-ui-ctl": [ "exec" ]
+			},
+			"ubus": {
+				"file": [ "exec" ]
+			},
+			"uci": [ "ark_shaper", "sqm" ]
+		}
+	}
+}

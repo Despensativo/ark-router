@@ -32,6 +32,13 @@ start_service() {
 	if command -v ark_is_satellite_or_ap >/dev/null 2>&1 && { ark_is_satellite_or_ap || ark_is_hub_mode; }; then
 		return 0
 	fi
+	if [ "${ARK_EINAT_ALLOW_DOUBLE_NAT:-0}" != "1" ] && command -v ark_wan_ipv4_get >/dev/null 2>&1 && command -v ark_classify_ipv4_scope >/dev/null 2>&1; then
+		if [ "$(ark_classify_ipv4_scope "$(ark_wan_ipv4_get 2>/dev/null || true)" 2>/dev/null || echo none)" = "private" ]; then
+			command -v ark_einat_clean_fw4_dropins >/dev/null 2>&1 && ark_einat_clean_fw4_dropins
+			command -v ark_fw4_reload_preserving_upnp >/dev/null 2>&1 && ark_fw4_reload_preserving_upnp
+			return 0
+		fi
+	fi
 
 	ark_einat_write_toml "$_mode" "$EINAT_TOML" || return 1
 	[ -s "$EINAT_TOML" ] || return 1

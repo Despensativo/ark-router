@@ -2321,9 +2321,9 @@ echo "spread0=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
         self.assertEqual(hw_info["ark_kernel"]["mtk_wan_tx_queues"], 4)
         self.assertEqual(hw_info["cpu"]["per_core"], [50, 28, 10, 57])
 
-        # 1b. 4-core + Wi-Fi + multi-queue ifb4pppoe-wan -> RPS mask 0xb (CPU0,1,3 isolating CPU2 for mt7915e)
+        # 1b. 4-core + Wi-Fi + single-queue PPPoE egress SQM + multi-queue ifb4pppoe-wan -> RPS mask 0xa (CPU1,3 keeping CPU0 for UL and CPU2 for mt7915e)
         r_rps = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_compute_rps_target pppoe-wan 4 1')
-        self.assertEqual(r_rps.stdout.strip(), "b")
+        self.assertEqual(r_rps.stdout.strip(), "a")
 
         # 1c. NetWatch skips eth1 RX fallback when ark-hybrid-sfo-post-ifb.active exists (pppoe-wan already sees 100%)
         with open(os.path.join(self.sb.sys_net, "pppoe-wan", "statistics", "rx_bytes"), "w", encoding="utf-8") as f:
@@ -2548,6 +2548,254 @@ echo "spread0=$(ark_hw_compute_rps_target lan1 4 0 eth1)"
         self.assertTrue(qchk2 and qchk2[0]["status"] == "FIXED", f"Expected FIXED for querylog file_enabled, got {qchk2}")
         with open(agh_yaml, encoding="utf-8") as f:
             self.assertIn("file_enabled: false", f.read())
+
+    def test_2c_ipoe_cake_mq_t1_split_and_pppoe_guard(self):
+        """Valida T1 automatico (CPU0/CPU1 split) apenas em dual-core roteador IPoE/DHCP + cake_mq IFB."""
+        import shutil
+        for stale_ppp in ("pppoe-wan", "pppoe-wan2"):
+            shutil.rmtree(os.path.join(self.sb.sys_net, stale_ppp), ignore_errors=True)
+        self.sb.uci_set("equipe_dashboard.main=section")
+        self.sb.uci_set("equipe_dashboard.main.network_mode=router")
+        self.sb.uci_set("equipe_dashboard.settings=settings")
+        self.sb.uci_set("equipe_dashboard.settings.sqm_packet_steering=1")
+        self.sb.uci_set("network.globals=globals")
+        self.sb.uci_set("network.globals.packet_steering=0")
+        self.sb.uci_set("network.wan=interface")
+        self.sb.uci_set("network.wan.proto=dhcp")
+        self.sb.uci_set("network.wan.device=wan")
+        self.sb.uci_set("network.wan2.proto=dhcp")
+        self.sb.uci_set("sqm.wan2.enabled=0")
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.interface=wan")
+        for dev in ("wan", "lan1", "lan2", "lan3", "phy1-ap0"):
+            qdir = os.path.join(self.sb.sys_net, dev, "queues", "rx-0")
+            os.makedirs(qdir, exist_ok=True)
+            with open(os.path.join(qdir, "rps_cpus"), "w") as f:
+                f.write("0\n")
+        for q in ("rx-0", "rx-1", "tx-0", "tx-1"):
+            qdir = os.path.join(self.sb.sys_net, "ifb4wan", "queues", q)
+            os.makedirs(qdir, exist_ok=True)
+            if q.startswith("rx-"):
+                with open(os.path.join(qdir, "rps_cpus"), "w") as f:
+                    f.write("0\n")
+        proc_dir = os.path.join(self.sb.temp_dir, "proc")
+        os.makedirs(proc_dir, exist_ok=True)
+        with open(os.path.join(proc_dir, "cpuinfo"), "w") as f:
+            f.write("processor\t: 0\nprocessor\t: 1\n")
+        with open(os.path.join(proc_dir, "interrupts"), "w") as f:
+            f.write("           CPU0       CPU1\n")
+            f.write(" 76: 0 0 GICv3 229 Level 15100000.ethernet\n")
+            f.write(" 77: 0 0 GICv3 230 Level 15100000.ethernet\n")
+            f.write(" 83: 0 0 GICv3 245 Level mt7915e\n")
+        for irq in ("76", "77", "83"):
+            idir = os.path.join(proc_dir, "irq", irq)
+            os.makedirs(idir, exist_ok=True)
+            with open(os.path.join(idir, "smp_affinity"), "w") as f:
+                f.write("2\n")
+
+        def _read(path):
+            with open(path, encoding="utf-8") as fh:
+                return fh.read().strip()
+
+        # 1. Wi-Fi ativo -> W3 (Eth IRQs=CPU0, Wi-Fi=CPU1, lan=CPU1, wan=3, ifb4wan=1/2)
+        r = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_tune_irq_affinity 2; ark_hw_apply_rps_all')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        aff = {i: _read(os.path.join(proc_dir, "irq", i, "smp_affinity")) for i in ("76", "77", "83")}
+        self.assertEqual(aff, {"76": "1", "77": "1", "83": "2"})
+        self.assertEqual(_read(os.path.join(self.sb.sys_net, "wan/queues/rx-0/rps_cpus")), "3")
+        self.assertEqual(_read(os.path.join(self.sb.sys_net, "lan1/queues/rx-0/rps_cpus")), "2")
+        self.assertEqual(_read(os.path.join(self.sb.sys_net, "ifb4wan/queues/rx-0/rps_cpus")), "1")
+        self.assertEqual(_read(os.path.join(self.sb.sys_net, "ifb4wan/queues/rx-1/rps_cpus")), "2")
+        self.assertEqual(_read(os.path.join(self.sb.sys_net, "phy1-ap0/queues/rx-0/rps_cpus")), "0")
+
+        # 2. Wired-only (sem Wi-Fi ativo) -> T1 (Eth IRQs=CPU0/CPU1, lan=CPU0, wan=3, ifb4wan=1/2)
+        shutil.rmtree(os.path.join(self.sb.sys_net, "phy1-ap0"), ignore_errors=True)
+        for rdev in ("radio0", "radio1"):
+            self.sb.uci_set(f"wireless.{rdev}.disabled=1")
+        with open(os.path.join(proc_dir, "interrupts"), "w") as f:
+            f.write("           CPU0       CPU1\n")
+            f.write(" 76: 0 0 GICv3 229 Level 15100000.ethernet\n")
+            f.write(" 77: 0 0 GICv3 230 Level 15100000.ethernet\n")
+        r_wired = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_tune_irq_affinity 2; ark_hw_apply_rps_all')
+        self.assertEqual(r_wired.returncode, 0, r_wired.stderr)
+        aff_w = {i: _read(os.path.join(proc_dir, "irq", i, "smp_affinity")) for i in ("76", "77")}
+        self.assertEqual(aff_w, {"76": "1", "77": "2"})
+        self.assertEqual(_read(os.path.join(self.sb.sys_net, "lan1/queues/rx-0/rps_cpus")), "1")
+        self.assertEqual(_read(os.path.join(self.sb.sys_net, "ifb4wan/queues/rx-0/rps_cpus")), "1")
+        self.assertEqual(_read(os.path.join(self.sb.sys_net, "ifb4wan/queues/rx-1/rps_cpus")), "2")
+
+        # 2b. Single-queue CAKE (sem tx-1 em ifb4wan) -> C (Eth IRQs=CPU0, wan=CPU0, lan=CPU1)
+        shutil.rmtree(os.path.join(self.sb.sys_net, "ifb4wan/queues/tx-1"), ignore_errors=True)
+        shutil.rmtree(os.path.join(self.sb.sys_net, "ifb4wan/queues/rx-1"), ignore_errors=True)
+        r_1q = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_tune_irq_affinity 2; ark_hw_apply_rps_all')
+        self.assertEqual(r_1q.returncode, 0, r_1q.stderr)
+        aff_1q = {i: _read(os.path.join(proc_dir, "irq", i, "smp_affinity")) for i in ("76", "77")}
+        self.assertEqual(aff_1q, {"76": "1", "77": "1"})
+        self.assertEqual(_read(os.path.join(self.sb.sys_net, "wan/queues/rx-0/rps_cpus")), "1")
+        self.assertEqual(_read(os.path.join(self.sb.sys_net, "lan1/queues/rx-0/rps_cpus")), "2")
+        self.assertEqual(_read(os.path.join(self.sb.sys_net, "ifb4wan/queues/rx-0/rps_cpus")), "0")
+
+        # 3. PPPoE + SQM ativo tambem usa Perfil C (Eth IRQs=CPU0, pppoe-wan=CPU0, lan=CPU1);
+        # PPPoE SEM SQM mantem guarda classica (Eth=CPU1, lan=0)
+        self.sb.uci_set("network.wan.proto=pppoe")
+        os.makedirs(os.path.join(self.sb.sys_net, "pppoe-wan", "queues", "rx-0"), exist_ok=True)
+        with open(os.path.join(self.sb.sys_net, "pppoe-wan/queues/rx-0/rps_cpus"), "w") as f:
+            f.write("0\n")
+        r2 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_tune_irq_affinity 2; ark_hw_apply_rps_all')
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        aff2 = {i: _read(os.path.join(proc_dir, "irq", i, "smp_affinity")) for i in ("76", "77")}
+        self.assertEqual(aff2, {"76": "1", "77": "1"})
+        self.assertEqual(_read(os.path.join(self.sb.sys_net, "pppoe-wan/queues/rx-0/rps_cpus")), "1")
+        self.assertEqual(_read(os.path.join(self.sb.sys_net, "lan1/queues/rx-0/rps_cpus")), "2")
+        self.assertEqual(_read(os.path.join(self.sb.sys_net, "ifb4wan/queues/rx-0/rps_cpus")), "0")
+
+        # 3b. PPPoE sem SQM -> Eth=CPU1 (2), lan=0
+        self.sb.uci_set("sqm.wan1.enabled=0")
+        r3 = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_tune_irq_affinity 2; ark_hw_apply_rps_all')
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        aff3 = {i: _read(os.path.join(proc_dir, "irq", i, "smp_affinity")) for i in ("76", "77")}
+        self.assertEqual(aff3, {"76": "2", "77": "2"})
+        self.assertEqual(_read(os.path.join(self.sb.sys_net, "lan1/queues/rx-0/rps_cpus")), "0")
+
+        # 4. 256 MB RAM real (~233 MB MemTotal = 238900 KiB) classifica como standard (nunca low)
+        with open(os.path.join(proc_dir, "meminfo"), "w") as f:
+            f.write("MemTotal:       238900 kB\nMemAvailable:   110000 kB\n")
+        r_ram = self.sb.run_control("system-hardware-info")
+        self.assertEqual(r_ram.returncode, 0, r_ram.stderr)
+        self.assertEqual(json.loads(r_ram.stdout)["silicon"]["ram_tier"], "standard")
+
+    def test_custom_margin_preserves_dhcp_overhead_44_84_on_save(self):
+        """Valida que sqm-save-v2 preserva overhead=44 e mpu/tcMPU=84 em DHCP quando ark_margin_mode=custom."""
+        self.sb.uci_set("network.wan=interface")
+        self.sb.uci_set("network.wan.proto=dhcp")
+        self.sb.uci_set("network.wan.device=wan")
+        self.sb.uci_set("network.wan.ark_wan_media=auto")
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.interface=wan")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.ark_margin_mode=custom")
+        self.sb.uci_set("sqm.wan1.linklayer=ethernet")
+        self.sb.uci_set("sqm.wan1.overhead=44")
+        self.sb.uci_set("sqm.wan1.mpu=84")
+        self.sb.uci_set("sqm.wan1.tcMPU=84")
+
+        res = self.sb.run_control(
+            "sqm-save-v2",
+            "wan=wan1|wan|wan|1|600000|450000|ethernet|44",
+            "waveform_aplus=1",
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.sb.uci_get("sqm.wan1.overhead"), "44")
+        self.assertEqual(self.sb.uci_get("sqm.wan1.tcMPU"), "84")
+        self.assertEqual(self.sb.uci_get("sqm.wan1.mpu"), "84")
+
+    def test_p3_a1s_turbo_w6x_rps_budget_lan_cap_and_spi1_irq(self):
+        """P3_A1s_turbo + P0 spi1: RPS a/e/b, NAPI 300/64 sob SQM, cap 16384 em lan* slave e IRQ 118 fora da CPU0."""
+        base = self.sb.temp_dir
+        for rel in (
+            "proc/irq/118",
+            "sys/module/leds_ws2812b",
+            "sys/class/net/pppoe-wan/queues/rx-0",
+            "sys/class/net/ifb4pppoe-wan/queues/tx-0",
+            "sys/class/net/ifb4pppoe-wan/queues/tx-1",
+            "sys/class/net/lan2/queues/rx-0",
+            "sys/class/net/br-lan",
+        ):
+            os.makedirs(os.path.join(base, rel), exist_ok=True)
+        master_link = os.path.join(self.sb.sys_net, "lan2", "master")
+        if not os.path.exists(master_link):
+            os.symlink(os.path.join(self.sb.sys_net, "br-lan"), master_link)
+        with open(os.path.join(base, "proc", "cpuinfo"), "w", encoding="utf-8") as f:
+            f.write("".join(f"processor\t: {i}\n" for i in range(4)))
+        with open(os.path.join(base, "proc", "meminfo"), "w", encoding="utf-8") as f:
+            f.write("MemTotal:        1005948 kB\n")
+        with open(os.path.join(base, "proc", "interrupts"), "w", encoding="utf-8") as f:
+            f.write(
+                "           CPU0       CPU1       CPU2       CPU3\n"
+                "118:       1000          0          0          0   GICv3 172 Level     1100b000.spi\n"
+                "122:          0       1000          0          0   GICv3 229 Level     15100000.ethernet\n"
+                "123:          0          0          0       1000   GICv3 230 Level     15100000.ethernet\n"
+                "130:          0          0       1000          0   GICv3 245 Level     mt7915e\n"
+            )
+        for irq in ("118", "122", "123", "130"):
+            d = os.path.join(base, "proc", "irq", irq)
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "smp_affinity"), "w", encoding="utf-8") as f:
+                f.write("f\n")
+
+        self.sb.uci_set("network.wan=interface")
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("network.wan.device=eth1")
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.interface=pppoe-wan")
+        self.sb.uci_set("sqm.wan1.download=740000")
+        self.sb.uci_set("sqm.wan1.upload=740000")
+
+        # 1. RPS: single-queue PPPoE egress + multi-queue IFB -> 0xa (Wi-Fi) / 0xe (wired-only)
+        r_a = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_compute_rps_target pppoe-wan 4 1')
+        self.assertEqual(r_a.stdout.strip(), "a")
+        r_e = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_compute_rps_target pppoe-wan 4 0')
+        self.assertEqual(r_e.stdout.strip(), "e")
+        # Non-single-queue egress keeps 0xb on Wi-Fi 4-core (IPoE/DHCP multi-TXQ cake_mq + multi-queue IFB)
+        self.sb.uci_set("network.wan.proto=dhcp")
+        self.sb.uci_set("sqm.wan1.interface=eth1")
+        self.sb.uci_set("sqm.wan1.qdisc=cake_mq")
+        os.makedirs(os.path.join(self.sb.sys_net, "eth1", "queues", "tx-1"), exist_ok=True)
+        os.makedirs(os.path.join(self.sb.sys_net, "ifb4eth1", "queues", "tx-1"), exist_ok=True)
+        r_b = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_compute_rps_target eth1 4 1 eth1')
+        self.assertEqual(r_b.stdout.strip(), "b")
+        self.sb.uci_set("network.wan.proto=pppoe")
+        self.sb.uci_set("sqm.wan1.interface=pppoe-wan")
+        self.sb.uci_set("sqm.wan1.qdisc=cake")
+
+        # 2. Gaming NAPI budget -> dev_weight=64 netdev_budget=300
+        sysctl_log = os.path.join(base, "sysctl.log")
+        sysctl_bin = os.path.join(self.sb.bin_dir, "sysctl")
+        with open(sysctl_bin, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\necho "$*" >> "{sysctl_log}"\nexit 0\n')
+        os.chmod(sysctl_bin, 0o755)
+        r_napi = self.sb.run_sh('ARK_SQM_TEST_BQL=1; export ARK_SQM_TEST_BQL; . "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_apply_gaming_napi_budget')
+        self.assertEqual(r_napi.returncode, 0, r_napi.stderr)
+        with open(sysctl_log, encoding="utf-8") as f:
+            self.assertIn("-w net.core.dev_weight=64 net.core.netdev_budget=300", f.read())
+
+        # 3. Slave lan2 cap -> 16384 in both ark_hw_apply_iface_latency and ark_sync_lan_selective_offload
+        ip_log = os.path.join(base, "ip.log")
+        ip_bin = os.path.join(self.sb.bin_dir, "ip")
+        with open(ip_bin, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\necho "$*" >> "{ip_log}"\nexit 0\n')
+        os.chmod(ip_bin, 0o755)
+        r_cap = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_latency_profile; ark_hw_apply_iface_latency lan2')
+        self.assertEqual(r_cap.returncode, 0, r_cap.stderr)
+        with open(ip_log, encoding="utf-8") as f:
+            ip_lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
+        self.assertIn("link set dev lan2 gro_max_size 16384", ip_lines)
+        self.assertIn("link set dev lan2 gso_max_size 16384", ip_lines)
+
+        with open(ip_log, "w", encoding="utf-8") as f:
+            f.write("")
+        r_sel = self.sb.run_sh('ARK_SQM_TEST_TC=1; export ARK_SQM_TEST_TC; . "$ARK_LIB_DIR/modules/sqm.sh"; ark_sync_lan_selective_offload')
+        self.assertEqual(r_sel.returncode, 0, r_sel.stderr)
+        with open(ip_log, encoding="utf-8") as f:
+            sel_lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
+        self.assertIn("link set dev lan2 gro_max_size 16384", sel_lines)
+        self.assertIn("link set dev lan2 gso_max_size 16384", sel_lines)
+
+        # 4. SPI1 IRQ 118 (1100b000.spi / leds_ws2812b) pinned to CPU2 (mask 4) on 4-core
+        r_irq = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_tune_irq_affinity 4 all')
+        self.assertEqual(r_irq.returncode, 0, r_irq.stderr)
+        with open(os.path.join(base, "proc", "irq", "118", "smp_affinity"), encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "4")
+
+        # 5. ark-hardware-tune enforces budget=300/dev_weight=64 under ARK_LAT_MODE=sqm and drops misleading RPS Mask log
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        init_txt = open(os.path.join(repo_root, "root", "etc", "init.d", "ark-hardware-tune"), encoding="utf-8").read()
+        self.assertIn('if [ "${ARK_LAT_MODE:-}" = "sqm" ]; then', init_txt)
+        self.assertIn("budget=300", init_txt)
+        self.assertIn("dev_weight=64", init_txt)
+        self.assertIn("per-iface RPS topology", init_txt)
 
 
 if __name__ == "__main__":

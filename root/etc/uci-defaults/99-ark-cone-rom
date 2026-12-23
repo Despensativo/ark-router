@@ -1,0 +1,46 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# 99-ark-cone-rom — Initialize ARK Cone v1.0 safe fail-closed defaults & S96 init symlink (dormant in AP/Hub mode).
+
+if [ ! -f /etc/config/ark_cone ] || [ -z "$(uci -q get ark_cone.main 2>/dev/null || true)" ]; then
+	cat <<'EOF' > /etc/config/ark_cone
+config ark_cone 'main'
+	option enabled '0'
+	option anti_sweep '1'
+	option sweep_threshold '6'
+	option sweep_window_s '10'
+	option sweep_ban_s '60'
+	option udp_ttl_s '300'
+	option excluded_ips ''
+	option deny_ports ''
+EOF
+	chmod 0644 /etc/config/ark_cone 2>/dev/null || true
+fi
+
+_mode="$(uci -q get equipe_dashboard.main.network_mode 2>/dev/null || true)"
+_role="$(uci -q get equipe_dashboard.general.role 2>/dev/null || true)"
+if [ -f /lib/apk/packages/luci-app-ark-router-ap.list ] || [ -f /usr/lib/opkg/info/luci-app-ark-router-ap.control ]; then _mode="ap"; fi
+
+if [ -x /etc/init.d/ark-cone ]; then
+	case "$_mode:$_role" in
+		ap:*|hub:*|*:secondary|*:hub)
+			# AP/Hub satellite mode: keep ark-cone dormant (0% CPU / 0 RAM)
+			/etc/init.d/ark-cone disable >/dev/null 2>&1 || true
+			if [ -x /etc/init.d/miniupnpd ]; then
+				uci -q set upnpd.config.enabled='0' 2>/dev/null || true
+				uci -q commit upnpd 2>/dev/null || true
+				/etc/init.d/miniupnpd stop >/dev/null 2>&1 || true
+				/etc/init.d/miniupnpd disable >/dev/null 2>&1 || true
+			fi
+			;;
+		*)
+			if [ "$(uci -q get ark_cone.main.enabled 2>/dev/null || echo 0)" = "1" ]; then
+				/etc/init.d/ark-cone enable >/dev/null 2>&1 || true
+			else
+				/etc/init.d/ark-cone disable >/dev/null 2>&1 || true
+			fi
+			;;
+	esac
+fi
+
+exit 0

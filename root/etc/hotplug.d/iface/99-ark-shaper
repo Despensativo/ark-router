@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# 99-ark-shaper — Re-apply ARK Shaper v2 + 4Q IFB cake_mq + RPS after WAN ifup hotplug.
+# Note: sourced by /sbin/hotplug-call; never invoke exit or leak set -e/-u.
+
+_ark_sh_mode="$(uci -q get equipe_dashboard.main.network_mode 2>/dev/null || true)"
+_ark_sh_role="$(uci -q get equipe_dashboard.general.role 2>/dev/null || true)"
+case "$_ark_sh_mode:$_ark_sh_role" in
+	ap:*|hub:*|*:secondary|*:hub) ;;
+	*)
+		if [ "${ACTION:-}" = "ifup" ] && [ -x /usr/sbin/ark-shaper-ui-ctl ]; then
+			case "${INTERFACE:-}:${DEVICE:-}" in
+				wan:*|*:pppoe-wan)
+					if [ "$(uci -q get ark_shaper.main.enabled 2>/dev/null || echo 1)" = "1" ]; then
+						(
+							sleep 2
+							_ark_sh_w=0
+							while [ "$_ark_sh_w" -lt 15 ]; do
+								if ! pgrep -f '11-sqm|98-ark-hardware-tune|ark-hardware-tune|layer_cake|piece_of_cake|/usr/lib/sqm' >/dev/null 2>&1; then
+									break
+								fi
+								sleep 1
+								_ark_sh_w=$((_ark_sh_w + 1))
+							done
+							/usr/sbin/ark-shaper-ui-ctl apply >/dev/null 2>&1 || true
+						) </dev/null >/dev/null 2>&1 &
+					fi
+					;;
+			esac
+		fi
+		;;
+esac

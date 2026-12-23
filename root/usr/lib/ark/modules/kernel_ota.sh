@@ -155,6 +155,73 @@ _kota_detect_local_kernel_meta() {
 	if [ -z "$KOTA_CUR_VERMAGIC" ] && [ -r "${root_p}/etc/apk/world" ]; then
 		KOTA_CUR_VERMAGIC="$(sed -n 's/^kernel=[^~]*~\([0-9a-f]\{32\}\).*/\1/p' "${root_p}/etc/apk/world" 2>/dev/null | head -n 1 || true)"
 	fi
+
+	# Fallback to fail-closed ROM capability manifest (covers embedded offline /usr/share/ark-local-feed/)
+	if [ -r "${root_p}/usr/lib/ark-kernel/caps" ]; then
+		local _caps_krel="" _caps_rev="" _caps_tag="" _caps_vm=""
+		_caps_krel="$(awk -F= '$1=="kernel_release"{print $2; exit}' "${root_p}/usr/lib/ark-kernel/caps" 2>/dev/null | tr -d ' \t\r\n' || true)"
+		if [ -z "$_caps_krel" ] || [ -z "$KOTA_KVER" ] || [ "$_caps_krel" = "$KOTA_KVER" ]; then
+			if [ -z "$KOTA_ARK_REV" ]; then
+				_caps_rev="$(awk -F= '$1=="ark_rev"{print $2; exit}' "${root_p}/usr/lib/ark-kernel/caps" 2>/dev/null | tr -d ' \t\r\n' || true)"
+				[ -n "$_caps_rev" ] && KOTA_ARK_REV="$_caps_rev"
+			fi
+			if [ -z "$KOTA_CUR_REL_TAG" ]; then
+				_caps_tag="$(awk -F= '$1=="release_tag"{print $2; exit}' "${root_p}/usr/lib/ark-kernel/caps" 2>/dev/null | tr -d ' \t\r\n' || true)"
+				[ -n "$_caps_tag" ] && KOTA_CUR_REL_TAG="$_caps_tag"
+			fi
+			if [ -z "$KOTA_CUR_VERMAGIC" ]; then
+				_caps_vm="$(awk -F= '$1=="vermagic"{print $2; exit}' "${root_p}/usr/lib/ark-kernel/caps" 2>/dev/null | tr -d ' \t\r\n' || true)"
+				[ -n "$_caps_vm" ] && KOTA_CUR_VERMAGIC="$_caps_vm"
+			fi
+		fi
+	fi
+
+	if [ -z "$KOTA_ARK_REV" ] && [ -n "$KOTA_CUR_REL_TAG" ]; then
+		KOTA_ARK_REV="$(printf '%s' "$KOTA_CUR_REL_TAG" | sed -n 's/.*-ark\([0-9][0-9]*\).*/\1/p' | head -n 1 || true)"
+	fi
+}
+
+_kota_compare_ark_ver() {
+	# Compares numeric (owrt_major, owrt_minor, owrt_patch, ark_rev) between local and catalog.
+	# Prints: 1 (local > catalog), -1 (local < catalog), 0 (equal or incomparable).
+	awk -v lowrt="$1" -v lrev="$2" -v ltag="$3" -v ctag="$4" '
+	function parse_owrt(s, out,    tmp, parts, n) {
+		tmp = s
+		if (!match(tmp, /^[0-9]+\.[0-9]+(\.[0-9]+)?/)) return 0
+		tmp = substr(tmp, RSTART, RLENGTH)
+		n = split(tmp, parts, ".")
+		out[1] = parts[1] + 0
+		out[2] = parts[2] + 0
+		out[3] = (n >= 3 ? parts[3] + 0 : 0)
+		return 1
+	}
+	function parse_rev(s,    tmp) {
+		tmp = s
+		if (match(tmp, /-ark[0-9]+/)) {
+			tmp = substr(tmp, RSTART + 4, RLENGTH - 4)
+			return tmp + 0
+		}
+		return 0
+	}
+	BEGIN {
+		lok = parse_owrt(ltag, lv)
+		if (!lok) lok = parse_owrt(lowrt, lv)
+		cok = parse_owrt(ctag, cv)
+		lr = parse_rev(ltag)
+		if (lrev ~ /^[0-9]+$/ && (lrev + 0) > lr) lr = lrev + 0
+		cr = parse_rev(ctag)
+		if (!lok || !cok || lr <= 0 || cr <= 0) {
+			print 0
+			exit
+		}
+		for (i = 1; i <= 3; i++) {
+			if (lv[i] > cv[i]) { print 1; exit }
+			if (lv[i] < cv[i]) { print -1; exit }
+		}
+		if (lr > cr) { print 1; exit }
+		if (lr < cr) { print -1; exit }
+		print 0
+	}'
 }
 
 _kota_list_installed_kmods() {
@@ -345,13 +412,21 @@ ark_kernel_ota_check_json() {
 					state="ark_available"
 				elif [ "$KOTA_LEGACY_FEED" = "1" ]; then
 					state="update_available"
-				elif [ -n "$KOTA_CUR_REL_TAG" ] && [ "$KOTA_CUR_REL_TAG" != "$rel_tag" ]; then
-					state="update_available"
-				elif { [ -n "$KOTA_CUR_VERMAGIC" ] && [ "$KOTA_CUR_VERMAGIC" = "$cat_vermagic" ]; } || \
-				     { [ -n "$KOTA_CUR_REL_TAG" ] && [ "$KOTA_CUR_REL_TAG" = "$rel_tag" ]; }; then
-					state="up_to_date"
 				else
-					state="update_available"
+					local _ver_cmp
+					_ver_cmp="$(_kota_compare_ark_ver "$KOTA_OWRT_VER" "$KOTA_ARK_REV" "$KOTA_CUR_REL_TAG" "$rel_tag")"
+					if [ "$_ver_cmp" = "1" ]; then
+						state="ahead_of_catalog"
+					elif [ "$_ver_cmp" = "-1" ]; then
+						state="update_available"
+					elif [ -n "$KOTA_CUR_REL_TAG" ] && [ "$KOTA_CUR_REL_TAG" != "$rel_tag" ]; then
+						state="update_available"
+					elif { [ -n "$KOTA_CUR_VERMAGIC" ] && [ "$KOTA_CUR_VERMAGIC" = "$cat_vermagic" ]; } || \
+					     { [ -n "$KOTA_CUR_REL_TAG" ] && [ "$KOTA_CUR_REL_TAG" = "$rel_tag" ]; }; then
+						state="up_to_date"
+					else
+						state="update_available"
+					fi
 				fi
 
 				# Audit installed kmods against published kmods-list.txt (fail-closed)
@@ -386,7 +461,7 @@ ark_kernel_ota_check_json() {
 					extra_cnt="$(wc -l < "$extra_f" | tr -d ' ')"
 				fi
 
-				[ "$space_ok" = "true" ] && [ "$anti_brick" = "false" ] && [ "$kmods_audit_ok" = "true" ] && can_ark="true"
+				[ "$space_ok" = "true" ] && [ "$anti_brick" = "false" ] && [ "$kmods_audit_ok" = "true" ] && [ "$state" != "ahead_of_catalog" ] && can_ark="true"
 				if [ "$KOTA_IS_ARK" = "1" ] && [ "$space_ok" = "true" ] && [ "$anti_brick" = "false" ] && [ -n "$stock_url" ]; then
 					case "$stock_url" in
 						https://downloads.openwrt.org/*)
@@ -643,6 +718,10 @@ handle_kernel_ota() {
 			if [ "$track" = "ark" ]; then
 				if [ "$kmods_audit_ok" != "1" ]; then
 					echo "Auditoria de kmods incompleta (kmods-list.txt inacessivel). Flash bloqueado por seguranca." >&2
+					return 1
+				fi
+				if [ "$state" = "ahead_of_catalog" ] && [ "$confirm" != "force_downgrade" ]; then
+					echo "Bloqueio anti-downgrade: este roteador ja executa um Kernel ARK mais recente que o catalogo publico." >&2
 					return 1
 				fi
 				if [ "$can_ark" != "1" ] || [ -z "$rel_tag" ] || [ -z "$bin_name" ] || [ -z "$bin_sha" ]; then

@@ -293,22 +293,22 @@ exit 0
         )
         (self.root / "proc").mkdir(parents=True, exist_ok=True)
 
-        # Low-Spec (128 MB, 1 core): MUST NOT set dev_weight=256 / netdev_budget=1200
+        # Low-Spec (128 MB, 1 core): MUST NOT emit any dev_weight sysctl
         (self.root / "proc/meminfo").write_text("MemTotal:       131072 kB\n", encoding="utf-8")
         (self.root / "proc/cpuinfo").write_text("processor\t: 0\n", encoding="utf-8")
         sysctl_log.write_text("", encoding="utf-8")
         r_low = self.sb.run_sh('ARK_SQM_TEST_BQL=1 . "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_apply_gaming_napi_budget || true')
         self.assertEqual(r_low.returncode, 0, r_low.stderr)
-        self.assertNotIn("dev_weight=256", sysctl_log.read_text(encoding="utf-8"))
+        self.assertEqual(sysctl_log.read_text(encoding="utf-8"), "")
 
-        # Mid-Spec (256 MB, 2 cores): MUST NOT clobber dev_weight=64 / budget=300
+        # Mid-Spec (256 MB, 2 cores): MUST NOT emit any dev_weight sysctl
         (self.root / "proc/meminfo").write_text("MemTotal:       262144 kB\n", encoding="utf-8")
         (self.root / "proc/cpuinfo").write_text("processor\t: 0\nprocessor\t: 1\n", encoding="utf-8")
         sysctl_log.write_text("", encoding="utf-8")
         self.sb.run_sh('ARK_SQM_TEST_BQL=1 . "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_apply_gaming_napi_budget || true')
-        self.assertNotIn("dev_weight=256", sysctl_log.read_text(encoding="utf-8"))
+        self.assertEqual(sysctl_log.read_text(encoding="utf-8"), "")
 
-        # High-Spec (1024 MB, 4 cores): MUST apply dev_weight=256 netdev_budget=1200
+        # High-Spec (1024 MB, 4 cores): MUST apply anti-jitter dev_weight=64 netdev_budget=300
         (self.root / "proc/meminfo").write_text("MemTotal:       1048576 kB\n", encoding="utf-8")
         (self.root / "proc/cpuinfo").write_text(
             "processor\t: 0\nprocessor\t: 1\nprocessor\t: 2\nprocessor\t: 3\n",
@@ -317,7 +317,7 @@ exit 0
         sysctl_log.write_text("", encoding="utf-8")
         r_hi = self.sb.run_sh('ARK_SQM_TEST_BQL=1 . "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_apply_gaming_napi_budget')
         self.assertEqual(r_hi.returncode, 0, r_hi.stderr)
-        self.assertIn("net.core.dev_weight=256 net.core.netdev_budget=1200", sysctl_log.read_text(encoding="utf-8"))
+        self.assertIn("net.core.dev_weight=64 net.core.netdev_budget=300", sysctl_log.read_text(encoding="utf-8"))
 
         # system_perf_save & network_capacity_save preserve nf_conntrack_acct=1 and Gaming UDP timeouts
         self.sb.uci_set("sqm.wan1=queue")

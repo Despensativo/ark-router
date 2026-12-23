@@ -14958,8 +14958,23 @@ msgstr "On"
 msgid "Ligar ou desligar Wi‑Fi %s"
 msgstr "Toggle Wi-Fi %s"
 
-msgid "Limpa marcações DSCP falsas da operadora (!= CS0 -> CS0) antes do Wi-Fi WMM e calibra o Airtime Queue Limit (1500/2500 us, threshold 12000 us e fq_limit 1024 em 5 GHz/6 GHz) para evitar o deadlock de fila do mac80211 e garantir +0 ms no cabo e < 5 ms no Wi-Fi."
-msgstr "Washes untrusted ISP DSCP markings (!= CS0 -> CS0) before Wi-Fi WMM and tunes Airtime Queue Limits (1500/2500 us, threshold 12000 us, fq_limit 1024 on 5/6 GHz) to prevent mac80211 queue stalls and deliver ~0 ms wired / < 5 ms Wi-Fi latency."
+msgid "Limpa marcações DSCP falsas da operadora (!= CS0 -> CS0) antes do Wi-Fi WMM e calibra o Airtime Queue Limit (1500/2500 us, threshold 3000 us e fq_limit 4096/8192 em 5 GHz/6 GHz) para evitar o deadlock de fila do mac80211 e garantir +0 ms no cabo e < 5 ms no Wi-Fi."
+msgstr "Washes untrusted ISP DSCP markings (!= CS0 -> CS0) before Wi-Fi WMM and tunes Airtime Queue Limits (1500/2500 us, threshold 3000 us, fq_limit 4096/8192 on 5/6 GHz) to prevent mac80211 queue stalls and deliver ~0 ms wired / < 5 ms Wi-Fi latency."
+
+msgid "Fila SQM (HFSC Turbo • -%s% GSO):"
+msgstr "SQM Queue (HFSC Turbo • -%s% GSO):"
+
+msgid "Fila SQM (HFSC Turbo):"
+msgstr "SQM Queue (HFSC Turbo):"
+
+msgid "Fila SQM (CAKE):"
+msgstr "SQM Queue (CAKE):"
+
+msgid "Real estimado no teste (Fast/Speedtest):"
+msgstr "Estimated real test speed (Fast/Speedtest):"
+
+msgid "Desconta cabeçalhos (%1 overhead %2 B + TCP/TLS). No modo manual, o valor digitado é no fio."
+msgstr "Accounts for framing headers (%1 overhead %2 B + TCP/TLS). In manual mode, entered rates are on the wire."
 
 msgid "Link Starlink Detectado"
 msgstr "Starlink Link Detected"
@@ -22278,3 +22293,294 @@ msgstr "The einat-ebpf daemon failed to restart; NFT drop-ins were removed to re
 
 msgid "Full Cone einat-ebpf configurado (einat_enabled=1), mas daemon einat esta parado (risco de blackhole IPv4)."
 msgstr "Full Cone einat-ebpf is configured (einat_enabled=1), but the einat daemon is stopped (IPv4 blackhole risk)."
+
+msgid "DHCPv4 reativado (dhcp.lan.dhcpv4 estava 'disabled' apesar de ignore=0) e dnsmasq reiniciado."
+msgstr "DHCPv4 re-enabled (dhcp.lan.dhcpv4 was 'disabled' despite ignore=0) and dnsmasq restarted."
+
+msgid "DHCPv4 desativado (dhcp.lan.dhcpv4=disabled) apesar de ignore=0 — clientes ficam sem IPv4 automatico."
+msgstr "DHCPv4 disabled (dhcp.lan.dhcpv4=disabled) despite ignore=0 — LAN devices receive no automatic IPv4."
+
+msgid "Band Steering (usteer) em modo Solo ativo com 0 SSIDs elegíveis (banda única/isolado — intencional)."
+msgstr "Band Steering (usteer) active in Solo topology with 0 eligible SSIDs (single-band/isolated — intentional)."
+
+msgid "Política de Zonas do Firewall"
+msgstr "Firewall Zone Policy"
+
+msgid "Zona wan com forward=ACCEPT endurecida para REJECT (valor anterior salvo em equipe_dashboard.doctor.saved_fw_wan_forward)."
+msgstr "Zone wan forward=ACCEPT hardened to REJECT (previous value saved in equipe_dashboard.doctor.saved_fw_wan_forward)."
+
+msgid "Nenhuma zona WAN/Convidados ativa com política ACCEPT (input/forward restritivos); zonas VPN preservadas."
+msgstr "No active WAN/Guest zone uses ACCEPT policy (restrictive input/forward); VPN zones preserved."
+
+msgid "VAP Wi-Fi Duplicada"
+msgstr "Duplicate Wi-Fi VAP"
+
+msgid "Autenticação Wi-Fi (PSK)"
+msgstr "Wi-Fi Authentication (PSK)"
+
+msgid "Beacon Rate Wi-Fi (100 kbps)"
+msgstr "Wi-Fi Beacon Rate (100 kbps)"
+
+msgid "Download operando com segurança em Best Effort (guard pref 1 skbedit): kmod-sched-act-pedit/act-csum ausentes. Instalação opcional apenas para limpeza DSCP/ctinfo; não aumenta velocidade nem reduz bufferbloat."
+msgstr "Download running safely in Best Effort (pref 1 skbedit guard): kmod-sched-act-pedit/act-csum missing. Optional package only needed if DSCP/ctinfo washing is desired; does not raise throughput or reduce bufferbloat."
+
+msgid "Delegação de Prefixo IPv6 (DHCPv6-PD)"
+msgstr "IPv6 Prefix Delegation (DHCPv6-PD)"
+
+msgid "Orçamento NAPI (netdev_budget_usecs)"
+msgstr "NAPI Budget (netdev_budget_usecs)"
+
+msgid "Afinidade IRQ/RPS (Multicore)"
+msgstr "IRQ/RPS Affinity (Multicore)"
+
+msgid "Aceleração L2 (bridger)"
+msgstr "L2 Acceleration (bridger)"
+
+msgid "bridger ativo em modo Roteador: acelera apenas tráfego L2 na br-lan (Wi-Fi/LAN); não acelera a WAN roteada nem o CAKE/SQM."
+msgstr "bridger active in Router topology: accelerates L2 traffic on br-lan (Wi-Fi/LAN) only; does not bypass routed WAN or CAKE/SQM."
+
+msgid "RRM Inteligente (ark-rrmd)"
+msgstr "Smart RRM (ark-rrmd)"
+
+msgid "Daemon ark-rrmd ativo (canais, potência e Neighbor Reports gerenciados)."
+msgstr "ark-rrmd daemon active (channels, TX power, and Neighbor Reports managed)."
+
+msgid "Daemon ark-rrmd habilitado, mas parado: serviço reiniciado."
+msgstr "ark-rrmd daemon enabled, but stopped: daemon restarted."
+
+msgid "Daemon ark-rrmd habilitado, mas parado: RRM, Auto-TPC e Neighbor Reports dinâmicos inativos."
+msgstr "ark-rrmd daemon enabled, but stopped: dynamic RRM, Auto-TPC, and Neighbor Reports inactive."
+
+msgid "Higiene Sysctl (Conntrack)"
+msgstr "Sysctl Hygiene (Conntrack)"
+
+msgid "Arquivo legado 99-ark-conntrack-max.conf removido (nf_conntrack_max já persiste em 99-z-ark-conntrack.conf)."
+msgstr "Legacy file 99-ark-conntrack-max.conf removed (nf_conntrack_max already persists in 99-z-ark-conntrack.conf)."
+
+msgid "Arquivo legado 99-ark-conntrack-max.conf coexiste com 99-z-ark-conntrack.conf (nf_conntrack_max duplicado); salve o perfil de Conntrack no painel para limpá-lo."
+msgstr "Legacy file 99-ark-conntrack-max.conf coexists alongside 99-z-ark-conntrack.conf (duplicate nf_conntrack_max); re-apply Conntrack settings in the dashboard to clean it up."
+
+msgid "99-z-ark-conntrack.conf (ajustes do usuário) sobrepõe o 99-ark-conntrack.conf do pacote pela ordem de carga (intencional, não é duplicata)."
+msgstr "99-z-ark-conntrack.conf (user tuning) overrides packaged 99-ark-conntrack.conf by load order (intentional, not a duplicate)."
+
+msgid "🔑 Parear Ponto (3 min)"
+msgstr "🔑 Pair AP Node (3 min)"
+
+msgid "Gerar código temporário (3 min) para um Ponto de Acesso / Satélite importar o Wi-Fi deste Mestre"
+msgstr "Create a 3-minute pairing code so a Secondary AP / Satellite can import Wi-Fi credentials from this Master"
+
+msgid "🔗 Abrir Mestre (%s)"
+msgstr "🔗 Open Master (%s)"
+
+msgid "No Mestre (%s), clique em \"🔑 Parear Ponto (3 min)\" no topo do card \"Rede Mesh & Roaming Rápido\" e cole o código acima."
+msgstr "On the Master (%s), click \"🔑 Pair AP Node (3 min)\" at the top of the \"Mesh Network & Fast Roaming\" card and paste the code above."
+
+
+# --- ARK Router v3.0.0 additions (ARK Shaper v2 / ARK Cone v1.0 / UI v3 Turbo) ---
+
+msgid ". Combina eBPF EDT no Upload + cake_mq 4 filas no Download com ~35% de CPU0, zero perda sob enxames P2P e Autorate híbrido."
+msgstr ". Combines eBPF EDT on Upload + 4-queue cake_mq on Download at ~35% CPU0, zero packet loss under P2P swarms, and hybrid Autorate."
+
+msgid "1:1 jogos/Discord + Escudo Anti-Scan + BTF=n"
+msgstr "1:1 gaming/Discord + Anti-Scan Shield + BTF=n"
+
+msgid "ARK Cone UDP Blindado (Recomendado)"
+msgstr "Hardened ARK Cone UDP (Recommended)"
+
+msgid "ARK Cone v1 eBPF (NAT1 Blindado)"
+msgstr "ARK Cone v1 eBPF (Hardened NAT1)"
+
+msgid "ARK Cone v1.0 eBPF (NAT1 + Escudo Anti-Scan)"
+msgstr "ARK Cone v1.0 eBPF (NAT1 + Anti-Scan Shield)"
+
+msgid "ARK Shaper v2"
+msgstr "ARK Shaper v2"
+
+msgid "ARK Shaper v2 (Ativo)"
+msgstr "ARK Shaper v2 (Active)"
+
+msgid "ARK Shaper v2 nao instalado neste roteador"
+msgstr "ARK Shaper v2 is not installed on this router"
+
+msgid "ATIVO • ARK Shaper v2"
+msgstr "ACTIVE • ARK Shaper v2"
+
+msgid "Limpa marcações DSCP falsas da operadora (!= CS0 -> CS0) antes do Wi-Fi WMM e calibra o Airtime Queue Limit (1500/2500 us, threshold 12000 us e fq_limit 1024 em 5 GHz/6 GHz) para evitar o deadlock de fila do mac80211 e garantir +0 ms no cabo e < 5 ms no Wi-Fi."
+msgstr "Washes untrusted ISP DSCP markings (!= CS0 -> CS0) before Wi-Fi WMM and tunes Airtime Queue Limits (1500/2500 us, threshold 12000 us, fq_limit 1024 on 5/6 GHz) to prevent mac80211 queue stalls and deliver ~0 ms wired / < 5 ms Wi-Fi latency."
+
+msgid "Motor híbrido em eBPF TCX + 4 filas PPPoE sem trava (lockless), com proteção VIP para jogos/chamadas até 1600 B e escudo automático contra enxames BitTorrent. "
+msgstr "Hybrid eBPF TCX + lockless 4-queue PPPoE engine with full-MTU VIP boost (up to 1600 B) for gaming/calls and automatic BitTorrent swarm shielding. "
+
+msgid "Motor próprio ultra-leve em Rust + eBPF (BTF=n, compatível até com roteadores 16 MB). Preserva portas 1:1 para consoles, WhatsApp e Discord (1024–65535), sincroniza UPnP/NAT-PMP em tempo real, protege câmeras/portas sensíveis e bloqueia varredura reversa (Anti-Port-Sweep)."
+msgstr "Ultra-lean in-house Rust + eBPF engine (BTF=n, fits even 16 MB routers). Preserves 1:1 ports for consoles, WhatsApp and Discord (1024–65535), syncs UPnP/NAT-PMP live, protects cameras/sensitive ports and blocks reverse scans (Anti-Port-Sweep)."
+
+msgid "Nota A+ (+0.0 ms) de 100 Mbps a 10 Gbps com NAT acelerado (EINAT) ativo."
+msgstr "A+ Grade (+0.0 ms) from 100 Mbps to 10 Gbps with hardware-friendly EINAT active."
+
+msgid "SQM / QoS (ARK Shaper v2 eBPF)"
+msgstr "SQM / QoS (ARK Shaper v2 eBPF)"
+
+msgid "fibra Gigabit / Multi-Gigabit, jogos competitivos e torrents intensos"
+msgstr "Gigabit / Multi-Gigabit fiber, competitive gaming, and heavy torrents"
+
+msgid "⚙️ Escolha o Motor de QoS (3 Opções Inteligentes):"
+msgstr "⚙️ Choose the QoS Engine (3 Smart Options):"
+
+msgid "⚙️ Motor de QoS (Escolha entre as 3 Opções):"
+msgstr "⚙️ QoS Engine (Choose Between the 3 Options):"
+
+msgid "⚡ Fibra Gigabit+ / PPPoE Multi-Core: Use ARK Shaper v2"
+msgstr "⚡ Gigabit+ Fiber / Multi-Core PPPoE: Use ARK Shaper v2"
+
+msgid "⚡ Motor ARK Shaper v2 (eBPF + Multi-Core) ativado! Pacing EDT em microssegundos, VIP Full-MTU, Escudo Anti-Torrent e cake_mq 4 filas em operação."
+msgstr "⚡ ARK Shaper v2 (eBPF + Multi-Core) engine activated! Microsecond EDT pacing, Full-MTU VIP boost, Anti-Torrent Swarm Shield, and 4-queue cake_mq operating."
+
+msgid "⚡ Opção 3: ARK Shaper v2 (eBPF + Multi-Core)"
+msgstr "⚡ Option 3: ARK Shaper v2 (eBPF + Multi-Core)"
+
+msgid "✅ MODELO ATIVO: ARK Shaper v2 (eBPF + Multi-Core)"
+msgstr "✅ ACTIVE MODEL: ARK Shaper v2 (eBPF + Multi-Core)"
+
+msgid "✅ SELECIONADO: ARK Shaper v2 (eBPF + Multi-Core)"
+msgstr "✅ SELECTED: ARK Shaper v2 (eBPF + Multi-Core)"
+
+msgid "🎛️ Painel Avançado ARK Shaper (ms & Autorate)"
+msgstr "🎛️ Advanced ARK Shaper Panel (ms & Autorate)"
+
+msgid "🚀 1G–10G (~35% CPU0)"
+msgstr "🚀 1G–10G (~35% CPU0)"
+
+msgid "🛡️ Anti-Torrent Swarm"
+msgstr "🛡️ Anti-Torrent Swarm"
+
+msgid "🧠 EDT + VIP Full-MTU"
+msgstr "🧠 EDT + Full-MTU VIP"
+
+msgid "Kernel Local Mais Recente (Protegido)"
+msgstr "Newer Local Kernel (Protected)"
+
+msgid "Este roteador já executa uma compilação mais recente (%s) que o catálogo público atual (v%s). O downgrade automático foi bloqueado para preservar suas otimizações."
+msgstr "This router is already running a newer build (%s) than the current public catalog (v%s). Automatic downgrade was blocked to preserve your optimizations."
+
+msgid "Proteção Anti-Sobrescrita (OpenWrt Genérico)"
+msgstr "Anti-Overwrite Protection (Generic OpenWrt)"
+
+msgid "BLINDADO"
+msgstr "SHIELDED"
+
+msgid "✅ Attended Sysupgrade / owut removidos. Atualizações usam exclusivamente o servidor oficial ARK Kernel & GitHub Releases."
+msgstr "✅ Attended Sysupgrade / owut removed. Updates use exclusively the official ARK Kernel server & GitHub Releases."
+
+msgid "Visão Geral"
+msgstr "Overview"
+
+msgid "Internet & Jogos"
+msgstr "Internet & Gaming"
+
+msgid "Wi-Fi & Mesh"
+msgstr "Wi-Fi & Mesh"
+
+msgid "Aparelhos & LAN"
+msgstr "Devices & LAN"
+
+msgid "Sistema & Extras"
+msgstr "System & Extras"
+
+msgid "🏠 Visão Geral"
+msgstr "🏠 Overview"
+
+msgid "🌐 Internet & Jogos"
+msgstr "🌐 Internet & Gaming"
+
+msgid "📶 Wi-Fi & Mesh"
+msgstr "📶 Wi-Fi & Mesh"
+
+msgid "📱 Aparelhos & LAN"
+msgstr "📱 Devices & LAN"
+
+msgid "⚙️ Sistema & Extras"
+msgstr "⚙️ System & Extras"
+
+msgid "Navegação rápida mobile"
+msgstr "Mobile quick navigation"
+
+msgid "Internet"
+msgstr "Internet"
+
+msgid "Aparelhos"
+msgstr "Devices"
+
+msgid "Sistema"
+msgstr "System"
+
+msgid "⚡ Abrir Painel Avançado ARK Shaper QoS"
+msgstr "⚡ Open Advanced ARK Shaper QoS Panel"
+
+msgid "ACESSO RÁPIDO"
+msgstr "QUICK ACCESS"
+
+msgid "Central Rápida do Sistema"
+msgstr "System Quick Hub"
+
+msgid "Atualizações blindadas, diagnóstico, recursos, hardware e interface nativa OpenWrt."
+msgstr "Shielded updates, diagnostics, features, hardware, and native OpenWrt interface."
+
+msgid "Atualizações & Kernel ARK"
+msgstr "Updates & ARK Kernel"
+
+msgid "OTA blindado & OpenWrt Stock"
+msgstr "Shielded OTA & Stock OpenWrt"
+
+msgid "Diagnóstico Ark Doctor"
+msgstr "Ark Doctor Diagnostics"
+
+msgid "Auditoria contínua & autocura"
+msgstr "Continuous audit & self-healing"
+
+msgid "Recursos & Ajustes Gerais"
+msgstr "Features & General Settings"
+
+msgid "Tema, idioma, IPv6 & DEV Mode"
+msgstr "Theme, language, IPv6 & DEV Mode"
+
+msgid "CPU, RAM, portas & temperaturas"
+msgstr "CPU, RAM, ports & temperatures"
+
+msgid "Interface OpenWrt Nativa"
+msgstr "Native OpenWrt Interface"
+
+msgid "Gaveta rápida do LuCI"
+msgstr "Quick LuCI drawer"
+
+msgid "Categorias de recursos"
+msgstr "Feature categories"
+
+msgid "🔄 Atualizações & Kernel"
+msgstr "🔄 Updates & Kernel"
+
+msgid "🌐 Rede, IPv6 & Portas"
+msgstr "🌐 Network, IPv6 & Ports"
+
+msgid "🩺 Ark Doctor"
+msgstr "🩺 Ark Doctor"
+
+msgid "🎨 Painel & Idioma"
+msgstr "🎨 Panel & Language"
+
+msgid "📦 Serviços Nativos & Plugins Opcionais"
+msgstr "📦 Native Services & Optional Plugins"
+
+msgid "ARK Shaper v2 bloqueado — dependências ausentes:"
+msgstr "ARK Shaper v2 locked — missing dependencies:"
+
+msgid "ARK Cone v1.0 bloqueado — dependências ausentes:"
+msgstr "ARK Cone v1.0 locked — missing dependencies:"
+
+msgid "Motor híbrido em eBPF TCX + 4 filas PPPoE sem trava (lockless), com proteção VIP para jogos/chamadas até 1600 B e escudo automático contra enxames BitTorrent."
+msgstr "Hybrid eBPF TCX engine + 4 lockless PPPoE queues, with VIP protection for gaming/calls up to 1600 B and automatic BitTorrent swarm shield."
+
+msgid "Full Cone NAT1 ativo via ARK Cone v1.0 eBPF (BTF=n, 1:1 + Escudo Anti-Scan + UPnP vivo)."
+msgstr "Full Cone NAT1 active via ARK Cone v1.0 eBPF (BTF=n, 1:1 + Anti-Scan Shield + live UPnP)."
+
+msgid "Attended Sysupgrade removido neste firmware para proteger o Kernel ARK."
+msgstr "Attended Sysupgrade is removed in this firmware to protect the ARK Kernel."

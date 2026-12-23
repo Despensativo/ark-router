@@ -108,5 +108,36 @@ class TestSatelliteShield(unittest.TestCase):
         self.assertEqual(self.sb.uci_get("equipe_dashboard.main.network_mode"), "router")
         self.assertEqual(self.sb.uci_get("equipe_dashboard.general.role"), "master")
 
+    def test_05_ap_mode_suspends_and_restores_sqm_and_mwan3(self):
+        """Verifica se Modo AP suspende sqm/mwan3 no UCI (zerando falsos positivos do Doctor) e restaura ao voltar a Roteador"""
+        self.sb.uci_set("equipe_dashboard.sqm=feature")
+        self.sb.uci_set("equipe_dashboard.sqm.enabled=1")
+        self.sb.uci_set("sqm.wan1=queue")
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("mwan3.wan=interface")
+        self.sb.uci_set("mwan3.wan.enabled=1")
+
+        r_ap = self.sb.run_control(
+            "system-network-mode-set", "ap", "static",
+            "192.168.73.10", "255.255.255.0", "192.168.73.1", "192.168.73.1"
+        )
+        self.assertEqual(r_ap.returncode, 0, r_ap.stderr)
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.sqm.enabled"), "0")
+        self.assertEqual(self.sb.uci_get("sqm.wan1.enabled"), "0")
+        self.assertEqual(self.sb.uci_get("mwan3.wan.enabled"), "0")
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.pre_bridge.saved_sqm_q_wan1"), "1")
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.pre_bridge.saved_mwan_if_wan"), "1")
+
+        r_doc = self.sb.run_control("ark-doctor")
+        self.assertEqual(r_doc.returncode, 0, r_doc.stderr)
+        self.assertNotIn("SQM ativo em Ponto de Acesso", r_doc.stdout)
+        self.assertNotIn("Multi-WAN ativo em Ponto de Acesso", r_doc.stdout)
+
+        r_rt = self.sb.run_control("system-network-mode-set", "router", "1")
+        self.assertEqual(r_rt.returncode, 0, r_rt.stderr)
+        self.assertEqual(self.sb.uci_get("equipe_dashboard.sqm.enabled"), "1")
+        self.assertEqual(self.sb.uci_get("sqm.wan1.enabled"), "1")
+        self.assertEqual(self.sb.uci_get("mwan3.wan.enabled"), "1")
+
 if __name__ == "__main__":
     unittest.main()

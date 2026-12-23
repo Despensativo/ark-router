@@ -42,6 +42,20 @@ if [ -z "${PYTHON_CMD:-}" ]; then
 		fi
 	fi
 fi
+# Remove diretorios de ferramentas de dev (apk/speedtest do host) para nao vazar nos sandboxes ARK_ROOT
+_sanitized_path=""
+_old_ifs="$IFS"
+IFS=":"
+for _p in $PATH; do
+	case "$_p" in
+		"$HOME/.local/bin"|"$HOME/.local/bin/"|"$HOME/.antigravity-tools-env/bin"|"$HOME/.antigravity-tools-env/bin/") continue ;;
+		"") continue ;;
+		*) _sanitized_path="${_sanitized_path:+$_sanitized_path:}$_p" ;;
+	esac
+done
+IFS="$_old_ifs"
+export PATH="${_sanitized_path:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
+
 # Suítes extensas (ex.: test_wan_matrix.py com 47 casos) podem exceder 180s sob carga alta no Mac
 export ANTIGRAVITY_PYTHON_TIMEOUT="${ANTIGRAVITY_PYTHON_TIMEOUT:-300}"
 
@@ -157,6 +171,8 @@ printf "${YELLOW}[3/5] Executando matriz de testes de WAN, SQM, MTU, ARK Doctor 
 "$PYTHON_CMD" "$SCRIPT_DIR/test_forensic_p0_devices_adblock.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_forensic_p0_datapath_net.py"
 "$PYTHON_CMD" "$SCRIPT_DIR/test_v2248_audit_p0_p1_regressions.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_kernel_ota_shield.py"
+"$PYTHON_CMD" "$SCRIPT_DIR/test_turbo_rpc.py"
 printf "${GREEN}✓ Todos os testes unitários e de cenários passaram com sucesso!${NC}\n\n"
 
 # 4. Auditoria de Contratos Funcionais, Preservação de Estado, Documentação e i18n

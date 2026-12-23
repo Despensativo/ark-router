@@ -1,0 +1,15 @@
+[package]
+name = "ark-shaperd"
+version = "2.2.1"
+edition = "2021"
+description = "ARK Shaper zero-dependency eBPF EDT + Sparse-Boost + COBALT-lite controller and autorate daemon"
+license = "GPL-2.0-only"
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

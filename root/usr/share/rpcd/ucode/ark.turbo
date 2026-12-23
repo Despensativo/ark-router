@@ -1,0 +1,456 @@
+'use strict';
+
+import * as fs from 'fs';
+
+function trim_str(s) {
+	if (type(s) != 'string')
+		return '';
+	return trim(s);
+}
+
+function read_text(path) {
+	let data = fs.readfile(path);
+	return (type(data) == 'string') ? data : null;
+}
+
+function get_self_pid() {
+	let s = read_text('/proc/self/stat');
+	if (s != null) {
+		let f = split(s, ' ');
+		if (length(f) > 0 && match(f[0], /^[0-9]+$/))
+			return f[0];
+	}
+	return '' + int(time());
+}
+
+function write_atomic(path, content) {
+	let tmp = path + '.tmp.' + get_self_pid();
+	if (fs.writefile(tmp, content) == null)
+		return false;
+	if (!fs.rename(tmp, path)) {
+		fs.unlink(tmp);
+		return false;
+	}
+	return true;
+}
+
+function parse_int(s, fallback) {
+	if (type(s) == 'int')
+		return s;
+	if (type(s) == 'double')
+		return int(s);
+	let t = trim_str(s);
+	if (match(t, /^-?[0-9]+$/))
+		return int(t);
+	return (fallback != null) ? fallback : 0;
+}
+
+function read_json_file(path) {
+	let raw = read_text(path);
+	if (raw == null || raw == '')
+		return null;
+	let parsed = null;
+	try {
+		parsed = json(raw);
+	} catch (e) {
+		return null;
+	}
+	return (type(parsed) == 'object') ? parsed : null;
+}
+
+function file_mtime(path) {
+	let st = fs.stat(path);
+	return (type(st) == 'object' && st.mtime != null) ? int(st.mtime) : 0;
+}
+
+function get_boot_id() {
+	let bid = read_text('/proc/sys/kernel/random/boot_id');
+	return (bid != null) ? trim_str(bid) : 'no-boot-id';
+}
+
+function statvfs_kb(path) {
+	if (type(fs.statvfs) != 'function')
+		return null;
+	let sv = null;
+	try {
+		sv = fs.statvfs(path);
+	} catch (e) {
+		return null;
+	}
+	if (type(sv) != 'object')
+		return null;
+	let frsize = (sv.frsize != null && sv.frsize > 0) ? sv.frsize : ((sv.bsize != null && sv.bsize > 0) ? sv.bsize : 0);
+	if (frsize <= 0)
+		return null;
+	let total_b = (sv.totalsize != null && sv.totalsize > 0) ? sv.totalsize : (sv.blocks * frsize);
+	let avail_b = (sv.bavail != null) ? (sv.bavail * frsize) : 0;
+	let free_b = (sv.bfree != null) ? (sv.bfree * frsize) : avail_b;
+	let total_kb = int(total_b / 1024);
+	let avail_kb = int(avail_b / 1024);
+	let used_kb = total_kb - int(free_b / 1024);
+	if (used_kb < 0)
+		used_kb = 0;
+	return {
+		total_kb: total_kb,
+		used_kb: used_kb,
+		avail_kb: avail_kb,
+		avail_mb: int(avail_kb / 1024)
+	};
+}
+
+function sample_cpu_stats() {
+	let raw = read_text('/proc/stat');
+	if (raw == null || raw == '')
+		return { usage_pct: 0, per_core: [] };
+
+	let prev_path = '/tmp/ark-cpu-usage.prev';
+	let prev_map = {};
+	let has_prev = false;
+	let prev_raw = read_text(prev_path);
+	if (prev_raw != null && prev_raw != '') {
+		let plines = split(prev_raw, '\n');
+		for (let i = 0; i < length(plines); i++) {
+			let pl = trim_str(plines[i]);
+			if (pl == '')
+				continue;
+			let pf = split(pl, /[ \t]+/);
+			if (length(pf) == 2 && match(pf[0], /^[0-9]+$/) && match(pf[1], /^[0-9]+$/)) {
+				prev_map['cpu'] = { t: int(pf[0]), i: int(pf[1]) };
+				has_prev = true;
+			} else if (length(pf) >= 3 && match(pf[0], /^cpu[0-9]*$/)) {
+				prev_map[pf[0]] = { t: parse_int(pf[1], 0), i: parse_int(pf[2], 0) };
+				has_prev = true;
+			}
+		}
+	}
+
+	let usage_pct = 0;
+	let per_core = [];
+	let out_lines = [];
+	let lines = split(raw, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let line = trim_str(lines[i]);
+		if (!match(line, /^cpu[0-9]*[ \t]/))
+			continue;
+		let f = split(line, /[ \t]+/);
+		if (length(f) < 5)
+			continue;
+		let k = f[0];
+		let total = 0;
+		for (let j = 1; j <= 7 && j < length(f); j++)
+			total += parse_int(f[j], 0);
+		let idle = parse_int(f[4], 0);
+		push(out_lines, k + ' ' + total + ' ' + idle);
+
+		let pct = 0;
+		if (has_prev && prev_map[k] != null) {
+			let dt = total - prev_map[k].t;
+			let di = idle - prev_map[k].i;
+			if (dt > 0) {
+				let du = dt - di;
+				if (du < 0)
+					du = 0;
+				pct = int((du * 100) / dt);
+				if (pct > 100)
+					pct = 100;
+			}
+		}
+		if (k == 'cpu')
+			usage_pct = pct;
+		else
+			push(per_core, pct);
+	}
+
+	if (length(out_lines) > 0)
+		write_atomic(prev_path, join('\n', out_lines) + '\n');
+
+	return { usage_pct: usage_pct, per_core: per_core };
+}
+
+function read_meminfo() {
+	let raw = read_text('/proc/meminfo');
+	let res = {
+		total_kb: 0,
+		free_kb: 0,
+		avail_kb: 0,
+		cached_kb: 0,
+		buffers_kb: 0,
+		total_mb: 0,
+		avail_mb: 0
+	};
+	if (raw == null || raw == '')
+		return res;
+
+	let has_avail = false;
+	let lines = split(raw, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let l = lines[i];
+		if (index(l, 'MemTotal:') == 0)
+			res.total_kb = parse_int(split(trim_str(l), /[ \t]+/)[1], 0);
+		else if (index(l, 'MemFree:') == 0)
+			res.free_kb = parse_int(split(trim_str(l), /[ \t]+/)[1], 0);
+		else if (index(l, 'MemAvailable:') == 0) {
+			res.avail_kb = parse_int(split(trim_str(l), /[ \t]+/)[1], 0);
+			has_avail = true;
+		} else if (index(l, 'Cached:') == 0)
+			res.cached_kb = parse_int(split(trim_str(l), /[ \t]+/)[1], 0);
+		else if (index(l, 'Buffers:') == 0)
+			res.buffers_kb = parse_int(split(trim_str(l), /[ \t]+/)[1], 0);
+	}
+	if (!has_avail || res.avail_kb <= 0)
+		res.avail_kb = res.free_kb + res.cached_kb + res.buffers_kb;
+	res.total_mb = int(res.total_kb / 1024);
+	res.avail_mb = int(res.avail_kb / 1024);
+	return res;
+}
+
+function exec_turbo_cli(subcmd) {
+	let fd = fs.popen('/usr/sbin/ark-turbo-telemetry ' + subcmd + ' 2>/dev/null');
+	if (!fd)
+		return null;
+	let out = fd.read('all');
+	let rc = fd.close();
+	if (rc != 0 || type(out) != 'string' || out == '')
+		return null;
+	let parsed = null;
+	try {
+		parsed = json(out);
+	} catch (e) {
+		return null;
+	}
+	return (type(parsed) == 'object') ? parsed : null;
+}
+
+let _hw_cache_boot = '';
+let _hw_cache_mtime = 0;
+let _hw_cache_obj = null;
+let _perf_cache_boot = '';
+let _perf_cache_mtime = 0;
+let _perf_cache_ts = 0;
+let _perf_cache_obj = null;
+let _doc_cache_mtime = 0;
+let _doc_cache_obj = null;
+
+function get_hw_info_fast() {
+	let boot_id = get_boot_id();
+	let cache_path = '/tmp/ark-hw-static-v3.json';
+	let mt = file_mtime(cache_path);
+	let hw = null;
+	if (_hw_cache_obj != null && _hw_cache_boot == boot_id && mt > 0 && mt == _hw_cache_mtime) {
+		hw = _hw_cache_obj;
+	} else {
+		let cache = read_json_file(cache_path);
+		if (cache == null || cache.boot_id != boot_id || type(cache.hw) != 'object' || cache.hw.model == null)
+			return exec_turbo_cli('hw-info');
+		hw = cache.hw;
+		_hw_cache_boot = boot_id;
+		_hw_cache_mtime = mt;
+		_hw_cache_obj = hw;
+	}
+	let cpu_sample = sample_cpu_stats();
+	if (type(hw.cpu) != 'object')
+		hw.cpu = {};
+	hw.cpu.usage_pct = cpu_sample.usage_pct;
+	hw.cpu.per_core = cpu_sample.per_core;
+
+	let freq_raw = read_text('/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq');
+	if (freq_raw != null) {
+		let f_khz = parse_int(freq_raw, 0);
+		if (f_khz > 0) {
+			let mhz = int(f_khz / 1000);
+			hw.cpu.freq_mhz = mhz;
+			hw.cpu.freq_str = (mhz >= 1000) ? sprintf('%.1f GHz', mhz / 1000.0) : (mhz + ' MHz');
+		}
+	}
+
+	hw.memory = read_meminfo();
+
+	if (type(hw.storage) != 'object')
+		hw.storage = {};
+	let ov = statvfs_kb('/overlay');
+	if (ov != null) {
+		hw.storage.overlay_total_kb = ov.total_kb;
+		hw.storage.overlay_avail_kb = ov.avail_kb;
+		hw.storage.overlay_avail_mb = ov.avail_mb;
+	}
+	let tm = statvfs_kb('/tmp');
+	if (tm != null) {
+		hw.storage.tmp_total_kb = tm.total_kb;
+		hw.storage.tmp_avail_kb = tm.avail_kb;
+		hw.storage.tmp_avail_mb = tm.avail_mb;
+	}
+
+	if (type(hw.thermal_sensors) == 'array') {
+		for (let i = 0; i < length(hw.thermal_sensors); i++) {
+			let s = hw.thermal_sensors[i];
+			if (type(s) != 'object' || type(s.path) != 'string' || s.path == '')
+				continue;
+			let traw = read_text(s.path);
+			if (traw == null)
+				continue;
+			let tv = parse_int(traw, 0);
+			if (tv > 0)
+				s.temp_c = (tv > 1000) ? int(tv / 1000) : tv;
+		}
+	}
+
+	if (type(hw.ports) == 'object') {
+		let pnames = keys(hw.ports);
+		for (let i = 0; i < length(pnames); i++) {
+			let ifn = pnames[i];
+			let p = hw.ports[ifn];
+			if (type(p) != 'object')
+				continue;
+			let base = '/sys/class/net/' + ifn;
+			let craw = read_text(base + '/carrier');
+			if (craw != null)
+				p.carrier = (parse_int(craw, 0) > 0) ? 1 : 0;
+			let sraw = read_text(base + '/speed');
+			if (sraw != null) {
+				let sval = parse_int(sraw, -1);
+				if (p.carrier == 1 && sval > 0) {
+					p.speed_mbps = sval;
+					p.speed = '' + sval;
+				} else {
+					p.speed_mbps = 0;
+					p.speed = '';
+				}
+			} else if (p.carrier == 0) {
+				p.speed_mbps = 0;
+				p.speed = '';
+			}
+			let draw = read_text(base + '/duplex');
+			if (draw != null) {
+				let dval = lc(trim_str(draw));
+				p.duplex = (dval != '') ? dval : 'unknown';
+			}
+			let max_m = parse_int(p.max_speed_mbps, 0);
+			p.link_degraded = (p.carrier == 1 && p.speed_mbps > 0 && max_m > 0 && p.speed_mbps < max_m);
+		}
+	}
+
+	return hw;
+}
+
+function perf_configs_newer_than(ts) {
+	let cfgs = [
+		'/etc/config/equipe_perf',
+		'/etc/config/dhcp',
+		'/etc/config/network',
+		'/etc/config/wireless'
+	];
+	for (let i = 0; i < length(cfgs); i++) {
+		if (file_mtime(cfgs[i]) > ts)
+			return true;
+	}
+	return false;
+}
+
+function get_perf_status_fast() {
+	let boot_id = get_boot_id();
+	let now = int(time());
+	let cache_path = '/tmp/ark-perf-static-v3.json';
+	let mt = file_mtime(cache_path);
+	if (mt <= 0 || !fs.access('/tmp/ark-perf-cache.ts', 'r'))
+		return exec_turbo_cli('perf-status');
+
+	let perf = null;
+	let ts = 0;
+	if (_perf_cache_obj != null && _perf_cache_boot == boot_id && mt == _perf_cache_mtime) {
+		perf = _perf_cache_obj;
+		ts = _perf_cache_ts;
+	} else {
+		let cache = read_json_file(cache_path);
+		if (cache == null || cache.boot_id != boot_id || type(cache.perf) != 'object' || cache.perf.conntrack_max == null)
+			return exec_turbo_cli('perf-status');
+		perf = cache.perf;
+		ts = parse_int(cache.ts, 0);
+		_perf_cache_boot = boot_id;
+		_perf_cache_mtime = mt;
+		_perf_cache_ts = ts;
+		_perf_cache_obj = perf;
+	}
+	if (now <= 0 || ts <= 0 || (now - ts) >= 30 || perf_configs_newer_than(ts))
+		return exec_turbo_cli('perf-status');
+	let cc_raw = read_text('/proc/sys/net/netfilter/nf_conntrack_count');
+	if (cc_raw != null)
+		perf.conntrack_count = parse_int(cc_raw, 0);
+	let cm_raw = read_text('/proc/sys/net/netfilter/nf_conntrack_max');
+	if (cm_raw != null) {
+		let cm_val = parse_int(cm_raw, 0);
+		if (cm_val > 0)
+			perf.conntrack_max = cm_val;
+	}
+	let mem = read_meminfo();
+	if (mem.total_kb > 0)
+		perf.mem_total_kb = mem.total_kb;
+	perf.mem_avail_kb = mem.avail_kb;
+
+	let rfs = statvfs_kb('/');
+	if (rfs != null) {
+		perf.root_total_kb = rfs.total_kb;
+		perf.root_used_kb = rfs.used_kb;
+		perf.root_avail_kb = rfs.avail_kb;
+	}
+	return perf;
+}
+
+function pick_primary_temp(hw) {
+	if (type(hw) != 'object' || type(hw.thermal_sensors) != 'array' || length(hw.thermal_sensors) == 0)
+		return 0;
+	let sensors = hw.thermal_sensors;
+	for (let i = 0; i < length(sensors); i++) {
+		let s = sensors[i];
+		if (type(s) != 'object')
+			continue;
+		let st = lc(type(s.type) == 'string' ? s.type : '');
+		if (index(st, 'cpu') >= 0 || index(st, 'core') >= 0 || index(st, 'soc') >= 0)
+			return parse_int(s.temp_c, 0);
+	}
+	return (type(sensors[0]) == 'object') ? parse_int(sensors[0].temp_c, 0) : 0;
+}
+
+const methods = {
+	hw_info: {
+		call: function() {
+			let res = get_hw_info_fast();
+			if (res == null)
+				return { error: 'hw_info unavailable' };
+			return res;
+		}
+	},
+
+	perf_status: {
+		call: function() {
+			let res = get_perf_status_fast();
+			if (res == null)
+				return { error: 'perf_status unavailable' };
+			return res;
+		}
+	},
+
+	fast_poll: {
+		call: function() {
+			let hw = get_hw_info_fast();
+			let perf = get_perf_status_fast();
+			let doc_path = '/tmp/ark-doctor-last.json';
+			let dmt = file_mtime(doc_path);
+			let doc = null;
+			if (dmt > 0 && dmt == _doc_cache_mtime && _doc_cache_obj != null) {
+				doc = _doc_cache_obj;
+			} else if (dmt > 0) {
+				doc = read_json_file(doc_path);
+				_doc_cache_mtime = dmt;
+				_doc_cache_obj = doc;
+			}
+			return {
+				hardwareInfo: hw,
+				perfStatus: perf,
+				doctorLast: doc,
+				thermalTemp: pick_primary_temp(hw)
+			};
+		}
+	}
+};
+
+return { 'ark.turbo': methods };

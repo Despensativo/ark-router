@@ -123,7 +123,7 @@ class TestBridgerAndDualCoreAp(unittest.TestCase):
         self.assertEqual(self._read_affinity(83), "2")
 
     def test_02_dual_core_router_pppoe_preserves_cpu0_for_pppoe_sqm(self):
-        """Dual-core em Modo Roteador com PPPoE ou SQM deve preservar CPU0 livre (Eth+Wi-Fi no CPU1 = mask 2)"""
+        """Dual-core em Modo Roteador com PPPoE + SQM usa Perfil C (Eth=CPU0, Wi-Fi=CPU1); sem SQM preserva CPU0 livre (Eth+Wi-Fi=CPU1)"""
         self._enable_wifi_ap()
         self.sb.uci_set("network.wan.proto=pppoe")
         self.sb.uci_set("sqm.wan1.enabled=1")
@@ -134,6 +134,14 @@ class TestBridgerAndDualCoreAp(unittest.TestCase):
         ])
         res = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_tune_irq_affinity 2')
         self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self._read_affinity(76), "1")
+        self.assertEqual(self._read_affinity(77), "1")
+        self.assertEqual(self._read_affinity(83), "2")
+
+        self.sb.uci_set("sqm.wan1.enabled=0")
+        self.sb.uci_set("sqm.wan2.enabled=0")
+        res_nosqm = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_tune_irq_affinity 2')
+        self.assertEqual(res_nosqm.returncode, 0, res_nosqm.stderr)
         self.assertEqual(self._read_affinity(76), "2")
         self.assertEqual(self._read_affinity(77), "2")
         self.assertEqual(self._read_affinity(83), "2")

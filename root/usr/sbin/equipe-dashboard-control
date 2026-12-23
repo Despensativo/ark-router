@@ -16,6 +16,38 @@ if [ -z "${ARK_LIB_DIR}" ]; then
 	fi
 fi
 
+# ARK UI v3 Turbo fast-path dispatch (ucode /proc + /sys telemetry, zero recursion on seed)
+_ark_raw_hw_seed=0
+_ark_raw_perf_seed=0
+case "${1:-}" in
+	--seed-hw-static|--raw-hw-seed)
+		_ark_raw_hw_seed=1
+		ARK_TURBO_BYPASS=1
+		shift
+		set -- system-hardware-info "$@"
+		;;
+	--seed-perf-static|--raw-perf-seed)
+		_ark_raw_perf_seed=1
+		ARK_TURBO_BYPASS=1
+		shift
+		set -- system-perf-status "$@"
+		;;
+esac
+if [ -z "${ARK_ROOT:-}" ] && [ "${ARK_TURBO_BYPASS:-0}" != "1" ] && [ -x /usr/sbin/ark-turbo-telemetry ]; then
+	case "${1:-}" in
+		system-hardware-info)
+			if /usr/sbin/ark-turbo-telemetry hw-info; then
+				exit 0
+			fi
+			;;
+		system-perf-status)
+			if /usr/sbin/ark-turbo-telemetry perf-status; then
+				exit 0
+			fi
+			;;
+	esac
+fi
+
 # Coalescencia non-blocking para hotplugs automaticos (ark-doctor --auto):
 # Se ja houver auditoria ou mutacao em andamento, encerra em 0ms sem carregar 10.000+ linhas nem enfileirar.
 case "${1:-}" in
@@ -223,7 +255,7 @@ case "${1:-}" in
 		;;
 	*) _ark_cache_name='' ;;
 esac
-if [ -n "$_ark_cache_name" ] && { [ -z "${ARK_ROOT:-}" ] || [ ! -f "${ARK_ROOT}/tmp/ark_mock_stations.json" ]; }; then
+if [ "$_ark_raw_hw_seed" != "1" ] && [ "$_ark_raw_perf_seed" != "1" ] && [ -n "$_ark_cache_name" ] && { [ -z "${ARK_ROOT:-}" ] || [ ! -f "${ARK_ROOT}/tmp/ark_mock_stations.json" ]; }; then
 	_ark_cache="${ARK_ROOT}/tmp/$_ark_cache_name"
 	_ark_cache_time=0
 	if [ -s "$_ark_cache.json" ] && [ -r "$_ark_cache.ts" ]; then
@@ -360,7 +392,13 @@ case "$action" in
 		;;
 	system-perf*|system-processes*|ram-purge-now|dmz*|upnp-*|nat-*|zram-*|dns-turbo*|network-capacity*|system-memory-purge|system-storage-purge|fast-targets|https-redirect|asu-check-*|cleanup-orphan-leds|get-led-*|set-led-*|led-*|update-led-alert|update-wan-led|system-hardware-*|hardware-tune|transmission-*|safe-storage-reboot|ntp-*|time-*|clock-*)
 		. "${ARK_LIB_DIR}/modules/system.sh"
-		handle_system "$@"
+		if [ "$_ark_raw_hw_seed" = "1" ]; then
+			get_system_hardware_info_raw
+		elif [ "$_ark_raw_perf_seed" = "1" ]; then
+			system_perf_status_raw
+		else
+			handle_system "$@"
+		fi
 		;;
 	ez-setup-*|features|feature-*|self-update-*|manual-update-*|cleanup-*|theme|language|title|profile|appearance|card-state-*|post-upgrade-hygiene)
 		. "${ARK_LIB_DIR}/modules/ezsetup.sh"

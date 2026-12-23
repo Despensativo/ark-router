@@ -51,6 +51,7 @@ except ImportError:
     yaml = None
 
 EXPECTED_9_UCI_DEFAULTS = [
+    "99-ark-cone-rom",
     "99-ark-router-dhcp-sanitize",
     "99-ark-router-doctor",
     "99-ark-router-leds",
@@ -60,6 +61,8 @@ EXPECTED_9_UCI_DEFAULTS = [
     "99-ark-router-uhttpd",
     "99-ark-router-upnp",
     "99-ark-router-wifi",
+    "99-ark-shaper-rom",
+    "99-ark-uhttpd-turbo",
 ]
 
 

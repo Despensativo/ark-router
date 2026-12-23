@@ -1,0 +1,35 @@
+{
+	"admin/ark-shaper": {
+		"title": "ARK Shaper",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "ark-shaper/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-ark-shaper" ]
+		}
+	},
+	"admin/network/ark-shaper": {
+		"title": "ARK Shaper QoS",
+		"order": 58,
+		"action": {
+			"type": "view",
+			"path": "ark-shaper/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-ark-shaper" ]
+		}
+	},
+	"admin/system/ark-kernel-ota": {
+		"title": "ARK Kernel & Update",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "ark-shaper/kernel-ota"
+		},
+		"depends": {
+			"acl": [ "luci-app-ark-shaper" ]
+		}
+	}
+}

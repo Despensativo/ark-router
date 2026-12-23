@@ -198,7 +198,7 @@ ark_hardware_tune_apply() {
 	fi
 	rps_mask="$(ark_calculate_rps_mask "$cpu_cores")"
 
-	logger -t ark-hardware-tune "Iniciando calibracao de hardware: ${cpu_cores} CPUs (RPS Mask: ${rps_mask}), $((mem_total_kb / 1024)) MB RAM."
+	logger -t ark-hardware-tune "Iniciando calibracao de hardware: ${cpu_cores} CPUs (per-iface RPS topology), $((mem_total_kb / 1024)) MB RAM."
 
 	# Distribuir interrupções de hardware (evita afunilar 100% dos pacotes no Core 0) e calibrar CPUFreq com guarda térmica
 	ark_tune_irq_affinity "$cpu_cores"
@@ -303,6 +303,10 @@ ark_hardware_tune_apply() {
 	[ "$_tt_wmem" -gt "$tcp_buf" ] && tcp_buf="$_tt_wmem"
 	sysctl -q -w "net.core.netdev_max_backlog=$backlog" 2>/dev/null || true
 	sysctl -q -w "vm.min_free_kbytes=$min_free" 2>/dev/null || true
+	if [ "${ARK_LAT_MODE:-}" = "sqm" ]; then
+		budget=300
+		dev_weight=64
+	fi
 	sysctl -q -w "net.core.dev_weight=$dev_weight" 2>/dev/null || true
 	sysctl -q -w "net.core.netdev_budget=$budget" 2>/dev/null || true
 	if command -v ark_hw_apply_budget_usecs >/dev/null 2>&1; then
