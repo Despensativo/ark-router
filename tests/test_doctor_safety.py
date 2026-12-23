@@ -988,6 +988,25 @@ if ark_feature_toggle_internal sqm 0; then exit 1; fi
         self.assertEqual(self.sb.uci_get('sqm.wan1.overhead'), '44')
         self.assertEqual(self.sb.uci_get('sqm.wan1.tcMPU'), '84')
 
+    def test_doctor_adv_napi_budget_honors_ark_caps_hz_250(self):
+        # ARK Kernel (CONFIG_HZ=250, sem /proc/config.gz): piso de 2 jiffies = 8000 us
+        self._write('sys/kernel/ark_caps', 'ark_rev=7\nhz_250=1\n')
+        self._write('proc/sys/net/core/netdev_budget_usecs', '8000\n')
+        checks, _ = self._run_checks()
+        self.assertEqual(self._named(checks, 'Orçamento NAPI (netdev_budget_usecs)'), [])
+
+        self._write('proc/sys/net/core/netdev_budget_usecs', '4000\n')
+        checks, _ = self._run_checks()
+        napi = self._named(checks, 'Orçamento NAPI (netdev_budget_usecs)')
+        self.assertEqual([c['status'] for c in napi], ['WARN'], napi)
+        self.assertIn('8000 us com CONFIG_HZ=250', napi[0]['message'])
+
+        (self.root / 'sys/kernel/ark_caps').unlink()
+        self._write('usr/lib/ark-kernel/caps', 'hz_250=1\n')
+        self._write('proc/sys/net/core/netdev_budget_usecs', '8000\n')
+        checks, _ = self._run_checks()
+        self.assertEqual(self._named(checks, 'Orçamento NAPI (netdev_budget_usecs)'), [])
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -648,7 +648,7 @@
 | `doctor_release_lock()` | `3778–3789` | 12L |
 | `handle_doctor()` | `3791–3932` | 142L |
 
-### `root/usr/lib/ark/modules/doctor_adv.sh` (471 linhas, 13 funções)
+### `root/usr/lib/ark/modules/doctor_adv.sh` (474 linhas, 13 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -662,9 +662,9 @@
 | `_doc_adv_sqm_ingress()` | `276–297` | 22L |
 | `_doc_adv_wan_mtu_ra()` | `300–349` | 50L |
 | `_doc_adv_ipv6_pd()` | `352–371` | 20L |
-| `_doc_adv_cpu_steering()` | `374–428` | 55L |
-| `_doc_adv_rrmd_live()` | `431–453` | 23L |
-| `_doc_adv_sysctl_dupes()` | `457–471` | 15L |
+| `_doc_adv_cpu_steering()` | `374–431` | 58L |
+| `_doc_adv_rrmd_live()` | `434–456` | 23L |
+| `_doc_adv_sysctl_dupes()` | `460–474` | 15L |
 
 ### `root/usr/lib/ark/modules/ezsetup.sh` (3806 linhas, 55 funções)
 

@@ -378,6 +378,9 @@ _doc_adv_cpu_steering() {
 	_hz=""
 	[ -r "${root_prefix}/proc/config.gz" ] && command -v zcat >/dev/null 2>&1 && \
 		_hz="$(zcat "${root_prefix}/proc/config.gz" 2>/dev/null | sed -n 's/^CONFIG_HZ=\([0-9][0-9]*\)$/\1/p' | head -n 1)"
+	if [ -z "$_hz" ] && { grep -qx 'hz_250=1' "${root_prefix}/sys/kernel/ark_caps" 2>/dev/null || grep -qx 'hz_250=1' "${root_prefix}/usr/lib/ark-kernel/caps" 2>/dev/null; }; then
+		_hz=250
+	fi
 	# OpenWrt desativa CONFIG_IKCONFIG_PROC: kernels ARM do OpenWrt usam HZ=100 (AL-ARK-013)
 	if [ -z "$_hz" ] && [ -z "$root_prefix" ] && [ -f /etc/openwrt_release ]; then
 		case "$(uname -m 2>/dev/null)" in aarch64*|arm*) _hz=100 ;; esac
