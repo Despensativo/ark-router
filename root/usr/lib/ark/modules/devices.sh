@@ -247,7 +247,7 @@ device_get_stations() {
 	if [ -s "$st_cache" ] && [ -f "$st_ts" ]; then
 		cache_time="$(head -n 1 "$st_ts" 2>/dev/null || echo 0)"
 		case "$cache_time" in ''|*[!0-9]*) cache_time=0 ;; esac
-		if [ "$now" -gt 0 ] && [ "$cache_time" -gt 0 ] && [ "$now" -ge "$cache_time" ] && [ $((now - cache_time)) -lt 10 ]; then
+		if [ "$now" -gt 0 ] && [ "$cache_time" -gt 0 ] && [ "$now" -ge "$cache_time" ] && [ $((now - cache_time)) -lt 30 ]; then
 			cat "$st_cache"
 			return 0
 		fi
@@ -264,31 +264,25 @@ device_get_stations() {
 }
 
 device_get_stations_raw() {
-	local s wif line m
-	local main_ssid=""
-	local guest_ssid=""
-	local r2g_ssid=""
-	local r5g_ssid=""
+	local leases_file=""
+	if [ -n "${ARK_ROOT:-}" ]; then
+		[ -f "${ARK_ROOT}/tmp/dhcp.leases" ] && leases_file="${ARK_ROOT}/tmp/dhcp.leases"
+	elif [ -f "/tmp/dhcp.leases" ]; then
+		leases_file="/tmp/dhcp.leases"
+	fi
+	local arp_file=""
+	if [ -n "${ARK_ROOT:-}" ]; then
+		[ -f "${ARK_ROOT}/proc/net/arp" ] && arp_file="${ARK_ROOT}/proc/net/arp"
+	elif [ -f "/proc/net/arp" ]; then
+		arp_file="/proc/net/arp"
+	fi
 
-	for s in $(uci -q show wireless 2>/dev/null | grep '=wifi-iface' | cut -d. -f2 | cut -d= -f1); do
-		local net="$(uci -q get "wireless.$s.network" || true)"
-		local s_ssid="$(uci -q get "wireless.$s.ssid" || true)"
-		case "$net" in
-			*guest*) [ -z "$guest_ssid" ] && guest_ssid="$s_ssid" ;;
-			*)
-				[ -z "$main_ssid" ] && main_ssid="$s_ssid"
-				local dev="$(uci -q get "wireless.$s.device" || true)"
-				local band="$(uci -q get "wireless.$dev.band" || true)"
-				[ "$band" = "5g" ] && [ -z "$r5g_ssid" ] && r5g_ssid="$s_ssid"
-				[ "$band" = "2g" ] && [ -z "$r2g_ssid" ] && r2g_ssid="$s_ssid"
-				;;
-		esac
-	done
-	[ -n "$main_ssid" ] || main_ssid="$(uci -q get equipe_dashboard.main.wifi_ssid || echo 'CASA_ARK')"
-	[ -n "$guest_ssid" ] || guest_ssid="$(uci -q get equipe_dashboard.main.guest_ssid || echo 'Visitantes')"
-
-	local leases_file="/tmp/dhcp.leases"
-	[ -n "${ARK_ROOT}" ] && [ -f "${ARK_ROOT}/tmp/dhcp.leases" ] && leases_file="${ARK_ROOT}/tmp/dhcp.leases"
+	local uci_w uci_n uci_eq uci_dev uci_dh
+	uci_w="$(uci -q show wireless 2>/dev/null || true)"
+	uci_n="$(uci -q show network 2>/dev/null || true)"
+	uci_eq="$(uci -q show equipe_dashboard 2>/dev/null || true)"
+	uci_dev="$(uci -q show equipe_devices 2>/dev/null || true)"
+	uci_dh="$(uci -q show dhcp 2>/dev/null || true)"
 
 	local ifaces=""
 	if command -v iw >/dev/null 2>&1; then
@@ -314,8 +308,8 @@ device_get_stations_raw() {
 	fi
 	if [ -z "$ifaces" ]; then
 		local sys_net="/sys/class/net"
-		[ -n "${ARK_ROOT}" ] && [ -d "${ARK_ROOT}/sys/class/net" ] && sys_net="${ARK_ROOT}/sys/class/net"
-		ifaces="$(ls "$sys_net" 2>/dev/null | grep -E '^(wlan|ath|ra|phy)')"
+		[ -n "${ARK_ROOT:-}" ] && [ -d "${ARK_ROOT}/sys/class/net" ] && sys_net="${ARK_ROOT}/sys/class/net"
+		ifaces="$(ls "$sys_net" 2>/dev/null | grep -E '^(wlan|ath|ra|phy)' || true)"
 	fi
 
 	# Mapa exato ifname -> secao UCI via ubus (resolve radios invertidos e multi-SSID/Guest sem adivinhacao)
@@ -333,403 +327,17 @@ device_get_stations_raw() {
 		' 2>/dev/null || true)"
 	fi
 
-	local seen_macs=""
-	local stations_json=""
-	local main_count=0
-	local guest_count=0
-	local first_stat=1
-
-	for wif in $ifaces; do
-		[ -n "$wif" ] || continue
-		local is_guest=0
-		local if_ssid="$main_ssid"
-		local if_band="2g"
-		local if_band_label="2,4 GHz"
-		local iw_ssid="" ubus_sec="" phy_idx="" uci_r_band=""
-
-		# WIF-14: consultar banda real do radio correspondente na UCI antes da heuristica posicional (corrige radio0=5g, radio1=2g)
-		case "$wif" in
-			phy[0-9]*|wlan[0-9]*|ath[0-9]*)
-				phy_idx="$(printf '%s' "$wif" | sed -n 's/^[a-z]*\([0-9][0-9]*\).*/\1/p')"
-				if [ -n "$phy_idx" ]; then
-					uci_r_band="$(uci -q get "wireless.radio${phy_idx}.band" 2>/dev/null || uci -q get "wireless.wifi${phy_idx}.band" 2>/dev/null || true)"
-				fi
-				;;
-		esac
-		case "$uci_r_band" in
-			2g|2.4g|2G|2.4G) if_band="2g"; if_band_label="2,4 GHz" ;;
-			5g|5G) if_band="5g"; if_band_label="5 GHz" ;;
-			6g|6G) if_band="6g"; if_band_label="6 GHz" ;;
-			*)
-				case "$wif" in
-					*5g*|*phy1*|*wlan1*|*ath1*|*rai0*) if_band="5g"; if_band_label="5 GHz" ;;
-					*6g*|*phy2*|*wlan2*|*ath2*) if_band="6g"; if_band_label="6 GHz" ;;
-				esac
-				;;
-		esac
-
-		if command -v iw >/dev/null 2>&1; then
-			iw_ssid="$(iw dev "$wif" info 2>/dev/null | awk '/^[[:space:]]*ssid /{sub(/^[[:space:]]*ssid /,""); print; exit}')"
-			[ -n "$iw_ssid" ] && if_ssid="$iw_ssid"
-		fi
-		if [ -n "$ubus_w_map" ]; then
-			ubus_sec="$(printf '%s\n' "$ubus_w_map" | awk -F= -v w="$wif" '$1==w {print $2; exit}')"
-		fi
-
-		for s in $(uci -q show wireless 2>/dev/null | grep '=wifi-iface' | cut -d. -f2 | cut -d= -f1); do
-			[ "$(uci -q get "wireless.$s.disabled" || echo 0)" = "1" ] && continue
-			[ "$(uci -q get "wireless.$s.mode" || echo ap)" = "ap" ] || continue
-			local cur_ifname="$(uci -q get "wireless.$s.ifname" || true)"
-			local s_ssid="$(uci -q get "wireless.$s.ssid" || true)"
-			local dev="$(uci -q get "wireless.$s.device" || true)"
-			local b="$(uci -q get "wireless.$dev.band" || true)"
-			local match_sec=0
-			if [ -n "$ubus_sec" ] && [ "$s" = "$ubus_sec" ]; then
-				match_sec=1
-			elif [ "$cur_ifname" = "$wif" ] || [ "$s" = "$wif" ]; then
-				match_sec=1
-			elif [ -n "$iw_ssid" ] && [ "$s_ssid" = "$iw_ssid" ]; then
-				if [ -z "$b" ] || [ "$b" = "$if_band" ]; then
-					match_sec=1
-				fi
-			fi
-			if [ "$match_sec" = 1 ]; then
-				local s_net="$(uci -q get "wireless.$s.network" || true)"
-				case "$s_net" in
-					*guest*) is_guest=1; if_ssid="${s_ssid:-$guest_ssid}" ;;
-					*) [ -n "$s_ssid" ] && if_ssid="$s_ssid" ;;
-				esac
-				case "$b" in
-					2g|2.4g|2G|2.4G) if_band="2g"; if_band_label="2,4 GHz" ;;
-					5g|5G) if_band="5g"; if_band_label="5 GHz" ;;
-					6g|6G) if_band="6g"; if_band_label="6 GHz" ;;
-				esac
-				break
-			fi
-		done
-
-		local dump_output=""
-		if command -v iw >/dev/null 2>&1; then
-			dump_output="$(iw dev "$wif" station dump 2>/dev/null || true)"
-		fi
-
-		if [ -n "$dump_output" ]; then
-			local cur_mac=""
-			local cur_sig=""
-			local cur_rx=""
-			local cur_tx=""
-			local cur_tx_bitrate=""
-			local cur_rx_bitrate=""
-			local cur_exp_thr=""
-			local cur_mld_mac=""
-
-			IFS='
-'
-			for line in $dump_output; do
-				case "$line" in
-					Station\ *)
-						if [ -n "$cur_mac" ]; then
-							case " $seen_macs " in
-								*" $cur_mac "*) ;;
-								*)
-									seen_macs="$seen_macs $cur_mac"
-									local dev_ip=""
-									local dev_name=""
-									if [ -f "$leases_file" ]; then
-										dev_ip="$(awk -v m="$(printf '%s' "$cur_mac" | tr 'A-F' 'a-f')" '$2==m {print $3; exit}' "$leases_file" 2>/dev/null || true)"
-										dev_name="$(awk -v m="$(printf '%s' "$cur_mac" | tr 'A-F' 'a-f')" '$2==m {print $4; exit}' "$leases_file" 2>/dev/null || true)"
-									fi
-									[ -z "$dev_ip" ] && [ -f /proc/net/arp ] && dev_ip="$(awk -v m="$(printf '%s' "$cur_mac" | tr 'A-F' 'a-f')" '$4==m {print $1; exit}' /proc/net/arp 2>/dev/null || true)"
-									[ -z "$dev_ip" ] && dev_ip="—"
-									[ -z "$dev_name" ] || [ "$dev_name" = "*" ] && dev_name="Dispositivo Wi-Fi"
-
-									local cur_gen="legacy"
-									local cur_gen_label="Wi-Fi Legado"
-									local cur_width="20 MHz"
-									local cur_qam=""
-									local cur_mlo=0
-									[ -n "$cur_mld_mac" ] && cur_mlo=1
-
-									case "$cur_tx_bitrate" in
-										*EHT-MCS*)
-											cur_gen="wifi7"
-											cur_gen_label="Wi-Fi 7"
-											case "$cur_tx_bitrate" in
-												*EHT-MCS\ 1[45]*) cur_qam="BPSK-DCM" ;;
-												*EHT-MCS\ 1[23]*) cur_qam="4096-QAM (4K)" ;;
-												*EHT-MCS\ 1[01]*) cur_qam="1024-QAM (1K)" ;;
-												*EHT-MCS\ [89]*)  cur_qam="256-QAM" ;;
-												*EHT-MCS\ [67]*)  cur_qam="64-QAM" ;;
-												*EHT-MCS\ [345]*) cur_qam="16-QAM" ;;
-												*EHT-MCS\ [012]*) cur_qam="BPSK/QPSK" ;;
-											esac
-											;;
-										*HE-MCS*)
-											cur_gen="wifi6"
-											cur_gen_label="Wi-Fi 6"
-											case "$cur_tx_bitrate" in
-												*HE-MCS\ 1[01]*) cur_qam="1024-QAM (1K)" ;;
-												*HE-MCS\ [89]*)  cur_qam="256-QAM" ;;
-												*HE-MCS\ [67]*)  cur_qam="64-QAM" ;;
-												*HE-MCS\ [345]*) cur_qam="16-QAM" ;;
-												*HE-MCS\ [012]*) cur_qam="BPSK/QPSK" ;;
-											esac
-											;;
-										*VHT-MCS*)
-											cur_gen="wifi5"
-											cur_gen_label="Wi-Fi 5"
-											case "$cur_tx_bitrate" in
-												*VHT-MCS\ [89]*) cur_qam="256-QAM" ;;
-												*VHT-MCS\ [67]*) cur_qam="64-QAM" ;;
-												*VHT-MCS\ [345]*) cur_qam="16-QAM" ;;
-												*VHT-MCS\ [012]*) cur_qam="BPSK/QPSK" ;;
-											esac
-											;;
-										*MCS*)
-											cur_gen="wifi4"
-											cur_gen_label="Wi-Fi 4"
-											cur_qam="64-QAM"
-											;;
-									esac
-
-									case "$cur_tx_bitrate" in
-										*320MHz*) cur_width="320 MHz" ;;
-										*160MHz*) cur_width="160 MHz" ;;
-										*80MHz*)  cur_width="80 MHz" ;;
-										*40MHz*)  cur_width="40 MHz" ;;
-										*20MHz*)  cur_width="20 MHz" ;;
-									esac
-
-									local cur_rate
-									cur_rate="$(printf '%s' "$cur_tx_bitrate" | awk '{print $1}')"
-									case "$cur_rate" in
-										''|*[!0-9.]*) cur_rate="0" ;;
-									esac
-
-									[ "$first_stat" = 1 ] && first_stat=0 || stations_json="${stations_json},"
-									stations_json="${stations_json}{\"mac\":\"$(json_escape "$cur_mac")\",\"ip\":\"$(json_escape "$dev_ip")\",\"name\":\"$(json_escape "$dev_name")\",\"ifname\":\"$(json_escape "$wif")\",\"ssid\":\"$(json_escape "$if_ssid")\",\"band\":\"$(json_escape "$if_band")\",\"band_label\":\"$(json_escape "$if_band_label")\",\"signal\":${cur_sig:-"-55"},\"is_guest\":$(bool $((is_guest == 1))),\"rx_bytes\":${cur_rx:-0},\"tx_bytes\":${cur_tx:-0},\"tx_rate\":\"$(json_escape "$cur_rate")\",\"generation\":\"$(json_escape "$cur_gen")\",\"generation_label\":\"$(json_escape "$cur_gen_label")\",\"width\":\"$(json_escape "$cur_width")\",\"qam\":\"$(json_escape "$cur_qam")\",\"mlo\":$(bool $((cur_mlo == 1))),\"raw_rate\":\"$(json_escape "$cur_tx_bitrate")\"}"
-									if [ "$is_guest" = 1 ]; then
-										guest_count=$((guest_count + 1))
-									else
-										main_count=$((main_count + 1))
-									fi
-									;;
-							esac
-						fi
-						cur_mac="$(printf '%s' "$line" | awk '{print $2}' | tr 'a-f' 'A-F')"
-						cur_sig=""
-						cur_rx=""
-						cur_tx=""
-						cur_tx_bitrate=""
-						cur_rx_bitrate=""
-						cur_exp_thr=""
-						cur_mld_mac=""
-						;;
-					*signal:*)
-						cur_sig="$(printf '%s' "$line" | grep -oE '[-][0-9]+' | head -n1 || echo "-55")"
-						;;
-					*rx\ bytes:*)
-						cur_rx="$(printf '%s' "$line" | grep -oE '[0-9]+' | head -n1 || echo 0)"
-						;;
-					*tx\ bytes:*)
-						cur_tx="$(printf '%s' "$line" | grep -oE '[0-9]+' | head -n1 || echo 0)"
-						;;
-					*tx\ bitrate:*)
-						cur_tx_bitrate="$(printf '%s' "$line" | sed 's/^[[:space:]]*tx bitrate:[[:space:]]*//')"
-						;;
-					*rx\ bitrate:*)
-						cur_rx_bitrate="$(printf '%s' "$line" | sed 's/^[[:space:]]*rx bitrate:[[:space:]]*//')"
-						;;
-					*expected\ throughput:*)
-						cur_exp_thr="$(printf '%s' "$line" | sed 's/^[[:space:]]*expected throughput:[[:space:]]*//')"
-						;;
-					*MLD\ MAC:*|*MLD\ with\ links:*)
-						cur_mld_mac="$(printf '%s' "$line" | awk '{print $NF}')"
-						;;
-					*"	Link "[0-9]*:*|*" Link "[0-9]*:*)
-						[ -n "$cur_mld_mac" ] || cur_mld_mac="mlo"
-						;;
-				esac
-			done
-			unset IFS
-
-			if [ -n "$cur_mac" ]; then
-				case " $seen_macs " in
-					*" $cur_mac "*) ;;
-					*)
-						seen_macs="$seen_macs $cur_mac"
-						local dev_ip=""
-						local dev_name=""
-						if [ -f "$leases_file" ]; then
-							dev_ip="$(awk -v m="$(printf '%s' "$cur_mac" | tr 'A-F' 'a-f')" '$2==m {print $3; exit}' "$leases_file" 2>/dev/null || true)"
-							dev_name="$(awk -v m="$(printf '%s' "$cur_mac" | tr 'A-F' 'a-f')" '$2==m {print $4; exit}' "$leases_file" 2>/dev/null || true)"
-						fi
-						[ -z "$dev_ip" ] && [ -f /proc/net/arp ] && dev_ip="$(awk -v m="$(printf '%s' "$cur_mac" | tr 'A-F' 'a-f')" '$4==m {print $1; exit}' /proc/net/arp 2>/dev/null || true)"
-						[ -z "$dev_ip" ] && dev_ip="—"
-						[ -z "$dev_name" ] || [ "$dev_name" = "*" ] && dev_name="Dispositivo Wi-Fi"
-
-						local cur_gen="legacy"
-						local cur_gen_label="Wi-Fi Legado"
-						local cur_width="20 MHz"
-						local cur_qam=""
-						local cur_mlo=0
-						[ -n "$cur_mld_mac" ] && cur_mlo=1
-
-						case "$cur_tx_bitrate" in
-							*EHT-MCS*)
-								cur_gen="wifi7"
-								cur_gen_label="Wi-Fi 7"
-								case "$cur_tx_bitrate" in
-									*EHT-MCS\ 1[45]*) cur_qam="BPSK-DCM" ;;
-									*EHT-MCS\ 1[23]*) cur_qam="4096-QAM (4K)" ;;
-									*EHT-MCS\ 1[01]*) cur_qam="1024-QAM (1K)" ;;
-									*EHT-MCS\ [89]*)  cur_qam="256-QAM" ;;
-									*EHT-MCS\ [67]*)  cur_qam="64-QAM" ;;
-									*EHT-MCS\ [345]*) cur_qam="16-QAM" ;;
-									*EHT-MCS\ [012]*) cur_qam="BPSK/QPSK" ;;
-								esac
-								;;
-							*HE-MCS*)
-								cur_gen="wifi6"
-								cur_gen_label="Wi-Fi 6"
-								case "$cur_tx_bitrate" in
-									*HE-MCS\ 1[01]*) cur_qam="1024-QAM (1K)" ;;
-									*HE-MCS\ [89]*)  cur_qam="256-QAM" ;;
-									*HE-MCS\ [67]*)  cur_qam="64-QAM" ;;
-									*HE-MCS\ [345]*) cur_qam="16-QAM" ;;
-									*HE-MCS\ [012]*) cur_qam="BPSK/QPSK" ;;
-								esac
-								;;
-							*VHT-MCS*)
-								cur_gen="wifi5"
-								cur_gen_label="Wi-Fi 5"
-								case "$cur_tx_bitrate" in
-									*VHT-MCS\ [89]*) cur_qam="256-QAM" ;;
-									*VHT-MCS\ [67]*) cur_qam="64-QAM" ;;
-									*VHT-MCS\ [345]*) cur_qam="16-QAM" ;;
-									*VHT-MCS\ [012]*) cur_qam="BPSK/QPSK" ;;
-								esac
-								;;
-							*MCS*)
-								cur_gen="wifi4"
-								cur_gen_label="Wi-Fi 4"
-								cur_qam="64-QAM"
-								;;
-						esac
-
-						case "$cur_tx_bitrate" in
-							*320MHz*) cur_width="320 MHz" ;;
-							*160MHz*) cur_width="160 MHz" ;;
-							*80MHz*)  cur_width="80 MHz" ;;
-							*40MHz*)  cur_width="40 MHz" ;;
-							*20MHz*)  cur_width="20 MHz" ;;
-						esac
-
-						local cur_rate
-						cur_rate="$(printf '%s' "$cur_tx_bitrate" | awk '{print $1}')"
-						case "$cur_rate" in
-							''|*[!0-9.]*) cur_rate="0" ;;
-						esac
-
-						[ "$first_stat" = 1 ] && first_stat=0 || stations_json="${stations_json},"
-						stations_json="${stations_json}{\"mac\":\"$(json_escape "$cur_mac")\",\"ip\":\"$(json_escape "$dev_ip")\",\"name\":\"$(json_escape "$dev_name")\",\"ifname\":\"$(json_escape "$wif")\",\"ssid\":\"$(json_escape "$if_ssid")\",\"band\":\"$(json_escape "$if_band")\",\"band_label\":\"$(json_escape "$if_band_label")\",\"signal\":${cur_sig:-"-55"},\"is_guest\":$(bool $((is_guest == 1))),\"rx_bytes\":${cur_rx:-0},\"tx_bytes\":${cur_tx:-0},\"tx_rate\":\"$(json_escape "$cur_rate")\",\"generation\":\"$(json_escape "$cur_gen")\",\"generation_label\":\"$(json_escape "$cur_gen_label")\",\"width\":\"$(json_escape "$cur_width")\",\"qam\":\"$(json_escape "$cur_qam")\",\"mlo\":$(bool $((cur_mlo == 1))),\"raw_rate\":\"$(json_escape "$cur_tx_bitrate")\"}"
-						if [ "$is_guest" = 1 ]; then
-							guest_count=$((guest_count + 1))
-						else
-							main_count=$((main_count + 1))
-						fi
-						;;
-				esac
-			fi
-		fi
-
-		if command -v iwinfo >/dev/null 2>&1; then
-			local assoc_out="$(iwinfo "$wif" assoclist 2>/dev/null || true)"
-			if [ -n "$assoc_out" ]; then
-				for m in $(printf '%s\n' "$assoc_out" | grep -oE '([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}' | tr 'a-f' 'A-F'); do
-					case " $seen_macs " in
-						*" $m "*) ;;
-						*)
-							seen_macs="$seen_macs $m"
-							local dev_ip=""
-							local dev_name=""
-							if [ -f "$leases_file" ]; then
-								dev_ip="$(awk -v mm="$(printf '%s' "$m" | tr 'A-F' 'a-f')" '$2==mm {print $3; exit}' "$leases_file" 2>/dev/null || true)"
-								dev_name="$(awk -v mm="$(printf '%s' "$m" | tr 'A-F' 'a-f')" '$2==mm {print $4; exit}' "$leases_file" 2>/dev/null || true)"
-							fi
-							[ -z "$dev_ip" ] && [ -f /proc/net/arp ] && dev_ip="$(awk -v mm="$(printf '%s' "$m" | tr 'A-F' 'a-f')" '$4==mm {print $1; exit}' /proc/net/arp 2>/dev/null || true)"
-							[ -z "$dev_ip" ] && dev_ip="—"
-							[ -z "$dev_name" ] || [ "$dev_name" = "*" ] && dev_name="Dispositivo Wi-Fi"
-
-							[ "$first_stat" = 1 ] && first_stat=0 || stations_json="${stations_json},"
-							stations_json="${stations_json}{\"mac\":\"$(json_escape "$m")\",\"ip\":\"$(json_escape "$dev_ip")\",\"name\":\"$(json_escape "$dev_name")\",\"ifname\":\"$(json_escape "$wif")\",\"ssid\":\"$(json_escape "$if_ssid")\",\"band\":\"$(json_escape "$if_band")\",\"band_label\":\"$(json_escape "$if_band_label")\",\"signal\":-55,\"is_guest\":$(bool $((is_guest == 1))),\"rx_bytes\":0,\"tx_bytes\":0}"
-							if [ "$is_guest" = 1 ]; then
-								guest_count=$((guest_count + 1))
-							else
-								main_count=$((main_count + 1))
-							fi
-							;;
-					esac
-				done
-			fi
-		fi
-	done
-
-	local wired_json=""
-	local wired_count=0
-	local first_wired=1
 	local local_macs="" _m_f _m_v
 	local sys_net_dir="${ARK_ROOT:-}/sys/class/net"
 	[ -d "$sys_net_dir" ] || sys_net_dir="/sys/class/net"
 	for _m_f in "$sys_net_dir"/*/address; do
 		[ -r "$_m_f" ] || continue
 		read -r _m_v < "$_m_f" 2>/dev/null || _m_v=""
-		[ -n "$_m_v" ] && local_macs="$local_macs $(printf '%s' "$_m_v" | tr 'a-f' 'A-F')"
-	done
-	local wan_devs="" _ws _wd
-	for _ws in wan wan2 wan6 wan2_6 wwan modem; do
-		for _wd in $(uci -q get "network.$_ws.device" 2>/dev/null || true) $(uci -q get "network.$_ws.ifname" 2>/dev/null || true); do
-			[ -n "$_wd" ] && wan_devs="$wan_devs $_wd"
-		done
+		[ -n "$_m_v" ] && local_macs="${local_macs} ${_m_v}"
 	done
 
-	local arp_file="/proc/net/arp"
-	[ -n "${ARK_ROOT}" ] && [ -f "${ARK_ROOT}/proc/net/arp" ] && arp_file="${ARK_ROOT}/proc/net/arp"
-	if [ -f "$arp_file" ]; then
-		while read -r a_ip a_hw a_flags a_mac a_mask a_dev; do
-			[ "$a_ip" = "IP" ] && continue
-			[ "$a_flags" = "0x2" ] || continue
-			case " $wan_devs " in *" $a_dev "*) continue ;; esac
-			case "$a_dev" in pppoe-*|wan*|wg*|zt*) continue ;; esac
-			local u_mac="$(printf '%s' "$a_mac" | tr 'a-f' 'A-F')"
-			[ "$u_mac" = "00:00:00:00:00:00" ] && continue
-			case " $local_macs " in *" $u_mac "*) continue ;; esac
-			case " $seen_macs " in
-				*" $u_mac "*) ;;
-				*)
-					seen_macs="$seen_macs $u_mac"
-					local dev_name=""
-					if [ -f "$leases_file" ]; then
-						dev_name="$(awk -v mm="$(printf '%s' "$u_mac" | tr 'A-F' 'a-f')" '$2==mm {print $4; exit}' "$leases_file" 2>/dev/null || true)"
-					fi
-					[ -z "$dev_name" ] || [ "$dev_name" = "*" ] && dev_name="Aparelho Cabeado"
-
-					local w_is_guest="false" guest_br_dev=""
-					guest_br_dev="$(uci -q get network.guest.device 2>/dev/null || uci -q get network.guest.ifname 2>/dev/null || echo br-guest)"
-					case "$a_dev" in
-						br-guest|br-guest.*|guest*) w_is_guest="true" ;;
-						*) [ -n "$guest_br_dev" ] && [ "$a_dev" = "$guest_br_dev" ] && w_is_guest="true" ;;
-					esac
-					[ "$first_wired" = 1 ] && first_wired=0 || wired_json="${wired_json},"
-					wired_json="${wired_json}{\"mac\":\"$u_mac\",\"ip\":\"$a_ip\",\"name\":\"$(json_escape "$dev_name")\",\"device\":\"$a_dev\",\"is_guest\":$w_is_guest}"
-					wired_count=$((wired_count + 1))
-					;;
-			esac
-		done < "$arp_file"
-	fi
-
-	# Descoberta complementar de dispositivos cabeados / bridge operando em IPv6 Puro (SLAAC / NDP sem IPv4 ARP)
-	local lan_br="$(uci -q get network.lan.device 2>/dev/null || echo br-lan)"
+	local lan_br
+	lan_br="$(printf '%s\n' "$uci_n" | awk -F= '$1=="network.lan.device"{v=$2; sub(/^'\''/,"",v); sub(/'\''$/,"",v); print v; exit}')"
 	[ -n "$lan_br" ] || lan_br="br-lan"
 	local v6_neigh_out=""
 	if [ -n "${ARK_ROOT:-}" ] && [ -f "${ARK_ROOT}/tmp/ark_mock_ip6neigh.txt" ]; then
@@ -737,55 +345,413 @@ device_get_stations_raw() {
 	elif [ -z "${ARK_ROOT:-}" ] && command -v ip >/dev/null 2>&1; then
 		v6_neigh_out="$(ip -6 neigh show dev "$lan_br" 2>/dev/null || true)"
 	fi
-	if [ -n "$v6_neigh_out" ]; then
-		local v6_candidates="" v6_line v6_mac v6_ip v6_name v6_sec
-		v6_candidates="$(printf '%s\n' "$v6_neigh_out" | awk '
-			/(REACHABLE|STALE|DELAY|PROBE)[[:space:]]*$/ && !/ router / {
-				addr = $1; mac = "";
-				for (i = 2; i <= NF; i++) {
-					if ($i == "lladdr" && i < NF) { mac = toupper($(i+1)); break }
-				}
-				if (mac == "" || mac == "00:00:00:00:00:00") next;
-				al = tolower(addr);
-				rk = (index(al, "fe80:") == 1) ? 1 : ((index(al, "fc") == 1 || index(al, "fd") == 1) ? 2 : 3);
-				if (rk > best_rk[mac]) { best_rk[mac] = rk; best_ip[mac] = addr; order[++n] = mac }
-			}
-			END {
-				for (j = 1; j <= n; j++) {
-					m = order[j];
-					if (!printed[m]++) print m " " best_ip[m];
-				}
-			}
-		')"
-		while read -r v6_mac v6_ip; do
-			[ -n "$v6_mac" ] && [ -n "$v6_ip" ] || continue
-			case " $local_macs " in *" $v6_mac "*) continue ;; esac
-			case " $seen_macs " in *" $v6_mac "*) continue ;; esac
-			seen_macs="$seen_macs $v6_mac"
-			v6_name=""
-			v6_sec="device_$(printf '%s' "$v6_mac" | tr -d ':')"
-			v6_name="$(uci -q get "equipe_devices.$v6_sec.name" 2>/dev/null || true)"
-			if [ -z "$v6_name" ]; then
-				local _dh_sec
-				for _dh_sec in $(uci -q show dhcp 2>/dev/null | grep '=host$' | cut -d. -f2 | cut -d= -f1); do
-					if [ "$(uci -q get "dhcp.$_dh_sec.mac" 2>/dev/null | tr 'a-f' 'A-F')" = "$v6_mac" ]; then
-						v6_name="$(uci -q get "dhcp.$_dh_sec.name" 2>/dev/null || true)"
-						break
-					fi
-				done
-			fi
-			[ -z "$v6_name" ] || [ "$v6_name" = "*" ] && v6_name="Dispositivo IPv6"
-			[ "$first_wired" = 1 ] && first_wired=0 || wired_json="${wired_json},"
-			wired_json="${wired_json}{\"mac\":\"$v6_mac\",\"ip\":\"$(json_escape "$v6_ip")\",\"name\":\"$(json_escape "$v6_name")\",\"device\":\"$lan_br\",\"is_guest\":false}"
-			wired_count=$((wired_count + 1))
-		done <<EOF_V6N
-$v6_candidates
-EOF_V6N
-	fi
 
-	local total_wifi=$((main_count + guest_count))
-	printf '{"main_wifi_count":%d,"guest_wifi_count":%d,"total_wifi_count":%d,"total_wired_count":%d,"stations":[%s],"wired":[%s]}\n' \
-		"$main_count" "$guest_count" "$total_wifi" "$wired_count" "$stations_json" "$wired_json"
+	local has_iw=0 has_iwinfo=0
+	command -v iw >/dev/null 2>&1 && has_iw=1
+	command -v iwinfo >/dev/null 2>&1 && has_iwinfo=1
+
+	{
+		printf '@@@UCI_W\n%s\n' "$uci_w"
+		printf '@@@UCI_N\n%s\n' "$uci_n"
+		printf '@@@UCI_EQ\n%s\n' "$uci_eq"
+		printf '@@@UCI_DEV\n%s\n' "$uci_dev"
+		printf '@@@UCI_DH\n%s\n' "$uci_dh"
+		printf '@@@UBUS_W\n%s\n' "$ubus_w_map"
+		printf '@@@LOCAL_MACS\n%s\n' "$local_macs"
+		printf '@@@LAN_BR\n%s\n' "$lan_br"
+		if [ -f "$leases_file" ]; then
+			printf '@@@LEASES\n'
+			cat "$leases_file" 2>/dev/null || true
+		fi
+		if [ -f "$arp_file" ]; then
+			printf '@@@ARP\n'
+			cat "$arp_file" 2>/dev/null || true
+		fi
+		if [ -n "$v6_neigh_out" ]; then
+			printf '@@@IP6\n%s\n' "$v6_neigh_out"
+		fi
+		for wif in $ifaces; do
+			[ -n "$wif" ] || continue
+			printf '@@@IFACE %s\n' "$wif"
+			if [ "$has_iw" = "1" ]; then
+				iw dev "$wif" info 2>/dev/null | awk '/^[ \t]*ssid /{sub(/^[ \t]*ssid /,""); print "@@@IW_SSID " $0; exit}' || true
+				printf '@@@DUMP_START\n'
+				iw dev "$wif" station dump 2>/dev/null || true
+				printf '@@@DUMP_END\n'
+			fi
+			if [ "$has_iwinfo" = "1" ]; then
+				printf '@@@ASSOC_START\n'
+				iwinfo "$wif" assoclist 2>/dev/null || true
+				printf '@@@ASSOC_END\n'
+			fi
+		done
+	} | awk '
+	function jesc(s,    r) {
+		r = s
+		gsub(/\\/, "\\\\", r)
+		gsub(/"/, "\\\"", r)
+		gsub(/\r/, "\\r", r)
+		gsub(/\t/, "\\t", r)
+		return r
+	}
+	function unq(s,    sq, r) {
+		sq = sprintf("%c", 39)
+		r = s
+		if (length(r) >= 2 && substr(r, 1, 1) == sq && substr(r, length(r), 1) == sq) {
+			r = substr(r, 2, length(r) - 2)
+			gsub(sq "\\\\" sq sq, sq, r)
+		}
+		return r
+	}
+	function parse_kv(line, arr,    pos, k, v) {
+		pos = index(line, "=")
+		if (pos <= 1) return ""
+		k = substr(line, 1, pos - 1)
+		v = unq(substr(line, pos + 1))
+		arr[k] = v
+		return k
+	}
+	function norm_band(b) {
+		if (b == "2g" || b == "2.4g" || b == "2G" || b == "2.4G") return "2g"
+		if (b == "5g" || b == "5G") return "5g"
+		if (b == "6g" || b == "6G") return "6g"
+		return ""
+	}
+	function band_lbl(b) {
+		if (b == "5g") return "5 GHz"
+		if (b == "6g") return "6 GHz"
+		return "2,4 GHz"
+	}
+	function resolve_iface_meta(wif, iw_ssid,    phy_idx, rband, i, s, dis, mode, cur_if, s_ssid, dev, b, match_sec, s_net) {
+		cur_is_guest = 0
+		cur_ssid = main_ssid
+		cur_band = "2g"
+		phy_idx = ""
+		if (match(wif, /^(phy|wlan|ath)[0-9]+/)) {
+			tmp_p = substr(wif, RSTART, RLENGTH)
+			sub(/^[a-z]+/, "", tmp_p)
+			phy_idx = tmp_p
+		}
+		rband = ""
+		if (phy_idx != "") {
+			if (("wireless.radio" phy_idx ".band") in uci_w) rband = uci_w["wireless.radio" phy_idx ".band"]
+			else if (("wireless.wifi" phy_idx ".band") in uci_w) rband = uci_w["wireless.wifi" phy_idx ".band"]
+		}
+		rband = norm_band(rband)
+		if (rband != "") {
+			cur_band = rband
+		} else if (wif ~ /(5g|phy1|wlan1|ath1|rai0)/) {
+			cur_band = "5g"
+		} else if (wif ~ /(6g|phy2|wlan2|ath2)/) {
+			cur_band = "6g"
+		}
+		if (iw_ssid != "") cur_ssid = iw_ssid
+		ubus_sec = (wif in ubus_map) ? ubus_map[wif] : ""
+		for (i = 1; i <= n_wifi_secs; i++) {
+			s = wifi_secs[i]
+			dis = (("wireless." s ".disabled") in uci_w) ? uci_w["wireless." s ".disabled"] : "0"
+			if (dis == "1") continue
+			mode = (("wireless." s ".mode") in uci_w) ? uci_w["wireless." s ".mode"] : "ap"
+			if (mode != "ap") continue
+			cur_if = uci_w["wireless." s ".ifname"]
+			s_ssid = uci_w["wireless." s ".ssid"]
+			dev = uci_w["wireless." s ".device"]
+			b = uci_w["wireless." dev ".band"]
+			match_sec = 0
+			if (ubus_sec != "" && s == ubus_sec) match_sec = 1
+			else if (cur_if == wif || s == wif) match_sec = 1
+			else if (iw_ssid != "" && s_ssid == iw_ssid && (b == "" || norm_band(b) == cur_band)) match_sec = 1
+			if (match_sec) {
+				s_net = uci_w["wireless." s ".network"]
+				if (index(s_net, "guest") > 0) {
+					cur_is_guest = 1
+					cur_ssid = (s_ssid != "") ? s_ssid : guest_ssid
+				} else if (s_ssid != "") {
+					cur_ssid = s_ssid
+				}
+				if (norm_band(b) != "") cur_band = norm_band(b)
+				break
+			}
+		}
+		cur_band_lbl = band_lbl(cur_band)
+	}
+	function emit_dump_station(mac, sig, rx, tx, txbr, mld,    lm, ip, nm, gen, glbl, width, qam, mlo, rate, mcs) {
+		if (mac == "" || (mac in seen)) return
+		seen[mac] = 1
+		lm = tolower(mac)
+		ip = (lm in lease_ip) ? lease_ip[lm] : ((lm in arp_ip) ? arp_ip[lm] : "—")
+		nm = (lm in lease_name) ? lease_name[lm] : ""
+		if (nm == "" || nm == "*") nm = "Dispositivo Wi-Fi"
+		if (sig == "") sig = "-55"
+		if (rx == "") rx = "0"
+		if (tx == "") tx = "0"
+		gen = "legacy"; glbl = "Wi-Fi Legado"; width = "20 MHz"; qam = ""
+		mlo = (mld != "") ? "true" : "false"
+		if (index(txbr, "EHT-MCS") > 0) {
+			gen = "wifi7"; glbl = "Wi-Fi 7"
+			if (match(txbr, /EHT-MCS [0-9]+/)) {
+				mcs = substr(txbr, RSTART + 8, RLENGTH - 8) + 0
+				if (mcs == 14 || mcs == 15) qam = "BPSK-DCM"
+				else if (mcs == 12 || mcs == 13) qam = "4096-QAM (4K)"
+				else if (mcs == 10 || mcs == 11) qam = "1024-QAM (1K)"
+				else if (mcs == 8 || mcs == 9) qam = "256-QAM"
+				else if (mcs == 6 || mcs == 7) qam = "64-QAM"
+				else if (mcs >= 3 && mcs <= 5) qam = "16-QAM"
+				else if (mcs >= 0 && mcs <= 2) qam = "BPSK/QPSK"
+			}
+		} else if (index(txbr, "HE-MCS") > 0) {
+			gen = "wifi6"; glbl = "Wi-Fi 6"
+			if (match(txbr, /HE-MCS [0-9]+/)) {
+				mcs = substr(txbr, RSTART + 7, RLENGTH - 7) + 0
+				if (mcs == 10 || mcs == 11) qam = "1024-QAM (1K)"
+				else if (mcs == 8 || mcs == 9) qam = "256-QAM"
+				else if (mcs == 6 || mcs == 7) qam = "64-QAM"
+				else if (mcs >= 3 && mcs <= 5) qam = "16-QAM"
+				else if (mcs >= 0 && mcs <= 2) qam = "BPSK/QPSK"
+			}
+		} else if (index(txbr, "VHT-MCS") > 0) {
+			gen = "wifi5"; glbl = "Wi-Fi 5"
+			if (match(txbr, /VHT-MCS [0-9]+/)) {
+				mcs = substr(txbr, RSTART + 8, RLENGTH - 8) + 0
+				if (mcs == 8 || mcs == 9) qam = "256-QAM"
+				else if (mcs == 6 || mcs == 7) qam = "64-QAM"
+				else if (mcs >= 3 && mcs <= 5) qam = "16-QAM"
+				else if (mcs >= 0 && mcs <= 2) qam = "BPSK/QPSK"
+			}
+		} else if (index(txbr, "MCS") > 0) {
+			gen = "wifi4"; glbl = "Wi-Fi 4"; qam = "64-QAM"
+		}
+		if (index(txbr, "320MHz") > 0) width = "320 MHz"
+		else if (index(txbr, "160MHz") > 0) width = "160 MHz"
+		else if (index(txbr, "80MHz") > 0) width = "80 MHz"
+		else if (index(txbr, "40MHz") > 0) width = "40 MHz"
+		else if (index(txbr, "20MHz") > 0) width = "20 MHz"
+		rate = "0"
+		if (match(txbr, /^[0-9.]+/)) rate = substr(txbr, RSTART, RLENGTH)
+		if (n_st > 0) st_json = st_json ","
+		st_json = st_json "{\"mac\":\"" jesc(mac) "\",\"ip\":\"" jesc(ip) "\",\"name\":\"" jesc(nm) "\",\"ifname\":\"" jesc(cur_wif) "\",\"ssid\":\"" jesc(cur_ssid) "\",\"band\":\"" jesc(cur_band) "\",\"band_label\":\"" jesc(cur_band_lbl) "\",\"signal\":" sig ",\"is_guest\":" (cur_is_guest ? "true" : "false") ",\"rx_bytes\":" rx ",\"tx_bytes\":" tx ",\"tx_rate\":\"" jesc(rate) "\",\"generation\":\"" jesc(gen) "\",\"generation_label\":\"" jesc(glbl) "\",\"width\":\"" jesc(width) "\",\"qam\":\"" jesc(qam) "\",\"mlo\":" mlo ",\"raw_rate\":\"" jesc(txbr) "\"}"
+		n_st++
+		if (cur_is_guest) guest_cnt++; else main_cnt++
+	}
+	function emit_assoc_station(mac,    lm, ip, nm) {
+		if (mac == "" || (mac in seen)) return
+		seen[mac] = 1
+		lm = tolower(mac)
+		ip = (lm in lease_ip) ? lease_ip[lm] : ((lm in arp_ip) ? arp_ip[lm] : "—")
+		nm = (lm in lease_name) ? lease_name[lm] : ""
+		if (nm == "" || nm == "*") nm = "Dispositivo Wi-Fi"
+		if (n_st > 0) st_json = st_json ","
+		st_json = st_json "{\"mac\":\"" jesc(mac) "\",\"ip\":\"" jesc(ip) "\",\"name\":\"" jesc(nm) "\",\"ifname\":\"" jesc(cur_wif) "\",\"ssid\":\"" jesc(cur_ssid) "\",\"band\":\"" jesc(cur_band) "\",\"band_label\":\"" jesc(cur_band_lbl) "\",\"signal\":-55,\"is_guest\":" (cur_is_guest ? "true" : "false") ",\"rx_bytes\":0,\"tx_bytes\":0}"
+		n_st++
+		if (cur_is_guest) guest_cnt++; else main_cnt++
+	}
+	function flush_meta(    i, s, net, ss, dev, b, ws, parts, np, j, dw) {
+		if (meta_done) return
+		meta_done = 1
+		main_ssid = ""; guest_ssid = ""
+		for (i = 1; i <= n_wifi_secs; i++) {
+			s = wifi_secs[i]
+			net = uci_w["wireless." s ".network"]
+			ss = uci_w["wireless." s ".ssid"]
+			if (index(net, "guest") > 0) {
+				if (guest_ssid == "") guest_ssid = ss
+			} else {
+				if (main_ssid == "") main_ssid = ss
+			}
+		}
+		if (main_ssid == "") main_ssid = ("equipe_dashboard.main.wifi_ssid" in uci_eq && uci_eq["equipe_dashboard.main.wifi_ssid"] != "") ? uci_eq["equipe_dashboard.main.wifi_ssid"] : "CASA_ARK"
+		if (guest_ssid == "") guest_ssid = ("equipe_dashboard.main.guest_ssid" in uci_eq && uci_eq["equipe_dashboard.main.guest_ssid"] != "") ? uci_eq["equipe_dashboard.main.guest_ssid"] : "Visitantes"
+		guest_br = ("network.guest.device" in uci_n) ? uci_n["network.guest.device"] : (("network.guest.ifname" in uci_n) ? uci_n["network.guest.ifname"] : "br-guest")
+		if (guest_br == "") guest_br = "br-guest"
+		split("wan wan2 wan6 wan2_6 wwan modem", ws_arr, " ")
+		for (i = 1; i <= 6; i++) {
+			ws = ws_arr[i]
+			dw = uci_n["network." ws ".device"] " " uci_n["network." ws ".ifname"]
+			np = split(dw, parts, /[ \t]+/)
+			for (j = 1; j <= np; j++) {
+				if (parts[j] != "") wan_devs[parts[j]] = 1
+			}
+		}
+		if (lan_br == "") lan_br = "br-lan"
+	}
+	BEGIN {
+		sec = ""; meta_done = 0; cur_wif = ""; cur_iw_ssid = ""
+		n_wifi_secs = 0; n_dh_secs = 0; n_arp = 0; n_v6 = 0
+		n_st = 0; n_wired = 0; main_cnt = 0; guest_cnt = 0
+		st_json = ""; wired_json = ""
+		st_mac = ""; st_sig = ""; st_rx = ""; st_tx = ""; st_txbr = ""; st_mld = ""
+	}
+	/^@@@UCI_W$/ { sec = "UCI_W"; next }
+	/^@@@UCI_N$/ { sec = "UCI_N"; next }
+	/^@@@UCI_EQ$/ { sec = "UCI_EQ"; next }
+	/^@@@UCI_DEV$/ { sec = "UCI_DEV"; next }
+	/^@@@UCI_DH$/ { sec = "UCI_DH"; next }
+	/^@@@UBUS_W$/ { sec = "UBUS_W"; next }
+	/^@@@LOCAL_MACS$/ { sec = "LOCAL_MACS"; next }
+	/^@@@LAN_BR$/ { sec = "LAN_BR"; next }
+	/^@@@LEASES$/ { sec = "LEASES"; next }
+	/^@@@ARP$/ { sec = "ARP"; next }
+	/^@@@IP6$/ { sec = "IP6"; next }
+	/^@@@IFACE / {
+		flush_meta()
+		if (st_mac != "") { emit_dump_station(st_mac, st_sig, st_rx, st_tx, st_txbr, st_mld); st_mac = "" }
+		cur_wif = substr($0, 10)
+		cur_iw_ssid = ""
+		resolve_iface_meta(cur_wif, "")
+		sec = "IFACE_HDR"
+		next
+	}
+	/^@@@IW_SSID / {
+		cur_iw_ssid = substr($0, 12)
+		resolve_iface_meta(cur_wif, cur_iw_ssid)
+		next
+	}
+	/^@@@DUMP_START$/ { sec = "DUMP"; st_mac = ""; next }
+	/^@@@DUMP_END$/ {
+		if (st_mac != "") { emit_dump_station(st_mac, st_sig, st_rx, st_tx, st_txbr, st_mld); st_mac = "" }
+		sec = ""
+		next
+	}
+	/^@@@ASSOC_START$/ { sec = "ASSOC"; next }
+	/^@@@ASSOC_END$/ { sec = ""; next }
+	sec == "UCI_W" {
+		if ($0 == "") next
+		k = parse_kv($0, uci_w)
+		if (k != "" && uci_w[k] == "wifi-iface" && k ~ /^wireless\.[^.]+$/) {
+			s = substr(k, 10)
+			wifi_secs[++n_wifi_secs] = s
+		}
+		next
+	}
+	sec == "UCI_N" { if ($0 != "") parse_kv($0, uci_n); next }
+	sec == "UCI_EQ" { if ($0 != "") parse_kv($0, uci_eq); next }
+	sec == "UCI_DEV" { if ($0 != "") parse_kv($0, uci_dev); next }
+	sec == "UCI_DH" {
+		if ($0 == "") next
+		k = parse_kv($0, uci_dh)
+		if (k != "" && uci_dh[k] == "host" && k ~ /^dhcp\.[^.]+$/) {
+			dh_secs[++n_dh_secs] = substr(k, 6)
+		}
+		next
+	}
+	sec == "UBUS_W" {
+		p = index($0, "=")
+		if (p > 1) ubus_map[substr($0, 1, p - 1)] = substr($0, p + 1)
+		next
+	}
+	sec == "LOCAL_MACS" {
+		for (i = 1; i <= NF; i++) {
+			if ($i != "") local_mac[toupper($i)] = 1
+		}
+		next
+	}
+	sec == "LAN_BR" { if ($0 != "") lan_br = $0; next }
+	sec == "LEASES" {
+		if (NF >= 4) {
+			lm = tolower($2)
+			if (!(lm in lease_ip)) lease_ip[lm] = $3
+			if (!(lm in lease_name)) lease_name[lm] = $4
+		}
+		next
+	}
+	sec == "ARP" {
+		if ($1 == "IP" || NF < 6) next
+		lm = tolower($4)
+		if (!(lm in arp_ip)) arp_ip[lm] = $1
+		if ($3 == "0x2") {
+			arp_lines[++n_arp] = $1 " " $4 " " $6
+		}
+		next
+	}
+	sec == "IP6" {
+		if ($0 ~ /(REACHABLE|STALE|DELAY|PROBE)[ \t]*$/ && $0 !~ / router /) {
+			addr = $1; mac = ""
+			for (i = 2; i <= NF; i++) {
+				if ($i == "lladdr" && i < NF) { mac = toupper($(i + 1)); break }
+			}
+			if (mac != "" && mac != "00:00:00:00:00:00") {
+				al = tolower(addr)
+				rk = (index(al, "fe80:") == 1) ? 1 : ((index(al, "fc") == 1 || index(al, "fd") == 1) ? 2 : 3)
+				if (rk > v6_rk[mac]) {
+					v6_rk[mac] = rk
+					v6_ip[mac] = addr
+					v6_ord[++n_v6] = mac
+				}
+			}
+		}
+		next
+	}
+	sec == "DUMP" {
+		if ($0 ~ /^Station /) {
+			if (st_mac != "") emit_dump_station(st_mac, st_sig, st_rx, st_tx, st_txbr, st_mld)
+			st_mac = toupper($2)
+			st_sig = ""; st_rx = ""; st_tx = ""; st_txbr = ""; st_mld = ""
+		} else if (index($0, "signal:") > 0) {
+			if (match($0, /-[0-9]+/)) st_sig = substr($0, RSTART, RLENGTH)
+		} else if (index($0, "rx bytes:") > 0) {
+			if (match($0, /[0-9]+/)) st_rx = substr($0, RSTART, RLENGTH)
+		} else if (index($0, "tx bytes:") > 0) {
+			if (match($0, /[0-9]+/)) st_tx = substr($0, RSTART, RLENGTH)
+		} else if (index($0, "tx bitrate:") > 0) {
+			tmp = $0
+			sub(/^[ \t]*tx bitrate:[ \t]*/, "", tmp)
+			st_txbr = tmp
+		} else if (index($0, "MLD MAC:") > 0 || index($0, "MLD with links:") > 0) {
+			st_mld = $NF
+		} else if ($0 ~ /^[ \t]+Link [0-9]+:/) {
+			if (st_mld == "") st_mld = "mlo"
+		}
+		next
+	}
+	sec == "ASSOC" {
+		if (match($0, /([0-9a-fA-F][0-9a-fA-F]:){5}[0-9a-fA-F][0-9a-fA-F]/)) {
+			emit_assoc_station(toupper(substr($0, RSTART, RLENGTH)))
+		}
+		next
+	}
+	END {
+		flush_meta()
+		if (st_mac != "") emit_dump_station(st_mac, st_sig, st_rx, st_tx, st_txbr, st_mld)
+		for (i = 1; i <= n_dh_secs; i++) {
+			ds = dh_secs[i]
+			dm = toupper(uci_dh["dhcp." ds ".mac"])
+			dn = uci_dh["dhcp." ds ".name"]
+			if (dm != "" && dn != "" && !(dm in dh_name)) dh_name[dm] = dn
+		}
+		for (i = 1; i <= n_arp; i++) {
+			split(arp_lines[i], ap, " ")
+			a_ip = ap[1]; u_mac = toupper(ap[2]); a_dev = ap[3]
+			if (a_dev in wan_devs) continue
+			if (a_dev ~ /^(pppoe-|wan|wg|zt)/) continue
+			if (u_mac == "00:00:00:00:00:00") continue
+			if (u_mac in local_mac) continue
+			if (u_mac in seen) continue
+			seen[u_mac] = 1
+			lm = tolower(u_mac)
+			nm = (lm in lease_name) ? lease_name[lm] : ""
+			if (nm == "" || nm == "*") nm = "Aparelho Cabeado"
+			w_guest = "false"
+			if (a_dev ~ /^(br-guest$|br-guest\.|guest)/ || a_dev == guest_br) w_guest = "true"
+			if (n_wired > 0) wired_json = wired_json ","
+			wired_json = wired_json "{\"mac\":\"" u_mac "\",\"ip\":\"" jesc(a_ip) "\",\"name\":\"" jesc(nm) "\",\"device\":\"" jesc(a_dev) "\",\"is_guest\":" w_guest "}"
+			n_wired++
+		}
+		for (i = 1; i <= n_v6; i++) {
+			vm = v6_ord[i]
+			if (v6_done[vm]++) continue
+			if (vm in local_mac) continue
+			if (vm in seen) continue
+			seen[vm] = 1
+			vn = vm; gsub(/:/, "", vn)
+			vname = uci_dev["equipe_devices.device_" vn ".name"]
+			if (vname == "" && (vm in dh_name)) vname = dh_name[vm]
+			if (vname == "" || vname == "*") vname = "Dispositivo IPv6"
+			if (n_wired > 0) wired_json = wired_json ","
+			wired_json = wired_json "{\"mac\":\"" vm "\",\"ip\":\"" jesc(v6_ip[vm]) "\",\"name\":\"" jesc(vname) "\",\"device\":\"" jesc(lan_br) "\",\"is_guest\":false}"
+			n_wired++
+		}
+		printf "{\"main_wifi_count\":%d,\"guest_wifi_count\":%d,\"total_wifi_count\":%d,\"total_wired_count\":%d,\"stations\":[%s],\"wired\":[%s]}\n", main_cnt, guest_cnt, (main_cnt + guest_cnt), n_wired, st_json, wired_json
+	}'
 }
 
 speedtest_history_file() {

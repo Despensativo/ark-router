@@ -717,11 +717,16 @@ mwan_status_fast() {
 		for iface in $ifaces; do
 			[ -n "$iface" ] || continue
 			local idir="$mwan_track_dir/$iface"
-			local status="offline"
+			local status="unknown"
 			local score=0 lost=0 turn=0
 			local running=false enabled=true up=false
 
-			[ -f "$idir/STATUS" ] && status="$(cat "$idir/STATUS" 2>/dev/null || echo offline)"
+			pgrep -f "mwan3track $iface" >/dev/null 2>&1 && running=true
+			if [ -f "$idir/STATUS" ]; then
+				status="$(cat "$idir/STATUS" 2>/dev/null || echo offline)"
+			elif [ "$running" = "true" ]; then
+				status="offline"
+			fi
 			[ -f "$idir/SCORE" ] && score="$(cat "$idir/SCORE" 2>/dev/null || echo 0)"
 			[ -f "$idir/LOST" ] && lost="$(cat "$idir/LOST" 2>/dev/null || echo 0)"
 			[ -f "$idir/TURN" ] && turn="$(cat "$idir/TURN" 2>/dev/null || echo 0)"
@@ -730,7 +735,6 @@ mwan_status_fast() {
 			case "$lost" in ''|*[!0-9]*) lost=0 ;; esac
 			case "$turn" in ''|*[!0-9]*) turn=0 ;; esac
 
-			pgrep -f "mwan3track $iface" >/dev/null 2>&1 && running=true
 			[ "$status" = "online" ] && up=true
 
 			local track_json=""
@@ -1070,7 +1074,7 @@ handle_network() {
 				fi
 			fi
 			uci commit network
-			rm -f "${ARK_ROOT}/tmp/ark-hw-cache.json" "${ARK_ROOT}/tmp/ark-hw-cache.ts" "${ARK_ROOT}/tmp/ark-features.cache" 2>/dev/null || true
+			rm -f "${ARK_ROOT}/tmp/ark-hw-cache.json" "${ARK_ROOT}/tmp/ark-hw-cache.ts" "${ARK_ROOT}/tmp/ark-hw-static-v3.json" "${ARK_ROOT}/tmp/ark-features.cache" 2>/dev/null || true
 			ifdown wan >/dev/null 2>&1 || true
 			if [ -z "${ARK_ROOT:-}" ] && command -v ark_sqm_purge_dev_runtime >/dev/null 2>&1; then
 				ark_sqm_purge_dev_runtime "$old_phys"
@@ -1633,7 +1637,7 @@ handle_network() {
 			[ -f "${ARK_LIB_DIR}/hw-tune.sh" ] && ! command -v ark_hw_maybe_enable_ootb_offload >/dev/null 2>&1 && . "${ARK_LIB_DIR}/hw-tune.sh" 2>/dev/null || true
 			command -v ark_hw_maybe_enable_ootb_offload >/dev/null 2>&1 && ark_hw_maybe_enable_ootb_offload || true
 		fi
-		rm -f "${ARK_ROOT}/tmp/ark-hw-cache.json" "${ARK_ROOT}/tmp/ark-hw-cache.ts" "${ARK_ROOT}/tmp/ark-features.cache" 2>/dev/null || true
+		rm -f "${ARK_ROOT}/tmp/ark-hw-cache.json" "${ARK_ROOT}/tmp/ark-hw-cache.ts" "${ARK_ROOT}/tmp/ark-hw-static-v3.json" "${ARK_ROOT}/tmp/ark-features.cache" 2>/dev/null || true
 		/etc/init.d/network reload >/dev/null 2>&1 || true
 		if [ -n "$ARK_CLEANED_VLAN_DEV" ] && [ -z "${ARK_ROOT:-}" ] && [ -e "/sys/class/net/$ARK_CLEANED_VLAN_DEV" ]; then
 			ip link del "$ARK_CLEANED_VLAN_DEV" 2>/dev/null || true

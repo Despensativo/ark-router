@@ -223,6 +223,7 @@ function exec_turbo_cli(subcmd) {
 
 let _hw_cache_boot = '';
 let _hw_cache_mtime = 0;
+let _hw_cache_ts = 0;
 let _hw_cache_obj = null;
 let _perf_cache_boot = '';
 let _perf_cache_mtime = 0;
@@ -231,22 +232,43 @@ let _perf_cache_obj = null;
 let _doc_cache_mtime = 0;
 let _doc_cache_obj = null;
 
+function hw_configs_newer_than(ts) {
+	let cfgs = [
+		'/etc/config/network',
+		'/etc/board.json'
+	];
+	for (let i = 0; i < length(cfgs); i++) {
+		let cm = file_mtime(cfgs[i]);
+		if (cm > 0 && cm > ts)
+			return true;
+	}
+	return false;
+}
+
 function get_hw_info_fast() {
 	let boot_id = get_boot_id();
 	let cache_path = '/tmp/ark-hw-static-v3.json';
 	let mt = file_mtime(cache_path);
 	let hw = null;
+	let ts = 0;
 	if (_hw_cache_obj != null && _hw_cache_boot == boot_id && mt > 0 && mt == _hw_cache_mtime) {
 		hw = _hw_cache_obj;
+		ts = _hw_cache_ts;
 	} else {
 		let cache = read_json_file(cache_path);
 		if (cache == null || cache.boot_id != boot_id || type(cache.hw) != 'object' || cache.hw.model == null)
 			return exec_turbo_cli('hw-info');
 		hw = cache.hw;
+		ts = parse_int(cache.ts, 0);
+		if (ts <= 0)
+			ts = mt;
 		_hw_cache_boot = boot_id;
 		_hw_cache_mtime = mt;
+		_hw_cache_ts = ts;
 		_hw_cache_obj = hw;
 	}
+	if (ts <= 0 || hw_configs_newer_than(ts))
+		return exec_turbo_cli('hw-info');
 	let cpu_sample = sample_cpu_stats();
 	if (type(hw.cpu) != 'object')
 		hw.cpu = {};

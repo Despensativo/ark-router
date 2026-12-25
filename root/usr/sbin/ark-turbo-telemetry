@@ -408,13 +408,33 @@ function refresh_hw_dynamic(root, hw) {
 	return hw;
 }
 
+function hw_configs_newer_than(root, ts) {
+	let cfgs = [
+		root + '/etc/config/network',
+		root + '/etc/board.json'
+	];
+	for (let i = 0; i < length(cfgs); i++) {
+		let cm = file_mtime(cfgs[i]);
+		if (cm > 0 && cm > ts)
+			return true;
+	}
+	return false;
+}
+
 function get_hw_info(root) {
 	let cache_path = root + '/tmp/ark-hw-static-v3.json';
 	let boot_id = get_boot_id(root);
 	let cache = read_json_file(cache_path);
 	let hw = null;
+	let cache_ts = 0;
+	if (cache != null) {
+		cache_ts = parse_int(cache.ts, 0);
+		if (cache_ts <= 0)
+			cache_ts = file_mtime(cache_path);
+	}
 
-	if (cache != null && cache.boot_id == boot_id && type(cache.hw) == 'object' && cache.hw.model != null) {
+	if (cache != null && cache.boot_id == boot_id && type(cache.hw) == 'object' && cache.hw.model != null &&
+	    cache_ts > 0 && !hw_configs_newer_than(root, cache_ts)) {
 		hw = cache.hw;
 	} else {
 		let seeded = run_seed_cmd('ARK_TURBO_HW_SEED_CMD', '/usr/sbin/equipe-dashboard-control --seed-hw-static');
@@ -429,7 +449,7 @@ function get_hw_info(root) {
 				hw.storage.overlay_avail_mb = df_ov.avail_mb;
 			}
 		}
-		write_atomic(cache_path, sprintf('%J\n', { boot_id: boot_id, hw: hw }));
+		write_atomic(cache_path, sprintf('%J\n', { boot_id: boot_id, ts: get_now_epoch(), hw: hw }));
 	}
 
 	return refresh_hw_dynamic(root, hw);

@@ -532,7 +532,7 @@ system_network_mode_set() {
 		uci commit dhcp
 		uci commit firewall
 		uci commit equipe_dashboard
-		rm -f "${ARK_ROOT:-}/tmp/ark-hw-cache.json" "${ARK_ROOT:-}/tmp/ark-hw-cache.ts" "${ARK_ROOT:-}/tmp/ark-features.cache" "${ARK_ROOT:-}/tmp/ark-ap-uplink" 2>/dev/null || true
+		rm -f "${ARK_ROOT:-}/tmp/ark-hw-cache.json" "${ARK_ROOT:-}/tmp/ark-hw-cache.ts" "${ARK_ROOT:-}/tmp/ark-hw-static-v3.json" "${ARK_ROOT:-}/tmp/ark-features.cache" "${ARK_ROOT:-}/tmp/ark-ap-uplink" 2>/dev/null || true
 
 		# P1-3a: parar/desabilitar https-dns-proxy ANTES do dnsmasq (evita on_stop ressuscitar dnsmasq em :53) e NUNCA reiniciar dnsmasq em AP/HUB
 		if [ -x "${_init_root}/etc/init.d/https-dns-proxy" ]; then
@@ -771,7 +771,7 @@ system_network_mode_set() {
 		uci commit dhcp
 		uci commit firewall
 		uci commit equipe_dashboard
-		rm -f "${ARK_ROOT:-}/tmp/ark-hw-cache.json" "${ARK_ROOT:-}/tmp/ark-hw-cache.ts" "${ARK_ROOT:-}/tmp/ark-features.cache" "${ARK_ROOT:-}/tmp/ark-ap-uplink" 2>/dev/null || true
+		rm -f "${ARK_ROOT:-}/tmp/ark-hw-cache.json" "${ARK_ROOT:-}/tmp/ark-hw-cache.ts" "${ARK_ROOT:-}/tmp/ark-hw-static-v3.json" "${ARK_ROOT:-}/tmp/ark-features.cache" "${ARK_ROOT:-}/tmp/ark-ap-uplink" 2>/dev/null || true
 
 		if [ -x "${_init_r}/etc/init.d/dnsmasq" ]; then
 			"${_init_r}/etc/init.d/dnsmasq" enable >/dev/null 2>&1 || true

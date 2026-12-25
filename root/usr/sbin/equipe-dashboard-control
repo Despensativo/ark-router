@@ -233,10 +233,47 @@ esac
 
 # Leituras quentes: reutiliza o mesmo TTL do módulo sem carregar suas dependências.
 # ARK_ROOT usa apenas o cache isolado do sandbox, nunca o /tmp do hospedeiro.
+if [ "${1:-}" = "features" ] && { [ "$#" -le 1 ] || [ "${2:-}" != "force" ]; } && [ -z "${ARK_MUTATION_LOCK_HELD:-}" ] && [ -z "${HTTP_ACCEPT_LANGUAGE:-}" ]; then
+	_ark_fc="${ARK_ROOT}/tmp/ark-features.cache"
+	if [ -s "$_ark_fc" ]; then
+		_ark_fc_stale=0
+		for _ark_fcfg in \
+			"${ARK_ROOT}/etc/config/equipe_dashboard" \
+			"${ARK_ROOT}/etc/config/sqm" \
+			"${ARK_ROOT}/etc/config/ark_shaper" \
+			"${ARK_ROOT}/etc/config/network" \
+			"${ARK_ROOT}/etc/config/wireless" \
+			"${ARK_ROOT}/etc/config/luci" \
+			"${ARK_ROOT}/etc/config/mwan3" \
+			"${ARK_ROOT}/etc/config/dhcp" \
+			"${ARK_ROOT}/etc/config/uhttpd" \
+			"${ARK_ROOT}/etc/config/adblock" \
+			"${ARK_ROOT}/etc/config/upnpd" \
+			"${ARK_ROOT}/etc/config/starlink_telemetry" \
+			"${ARK_ROOT}/etc/config/zerotier" \
+			"${ARK_ROOT}/etc/config/equipe_perf" \
+			"${ARK_ROOT}/etc/openwrt_release"; do
+			if [ -e "$_ark_fcfg" ] && [ "$_ark_fcfg" -nt "$_ark_fc" ]; then
+				_ark_fc_stale=1
+				break
+			fi
+		done
+		if [ "$_ark_fc_stale" = "0" ]; then
+			_ark_fc_mt="$(date -r "$_ark_fc" +%s 2>/dev/null || stat -c %Y "$_ark_fc" 2>/dev/null || stat -f %m "$_ark_fc" 2>/dev/null || echo 0)"
+			_ark_fc_now="$(date +%s 2>/dev/null || echo 0)"
+			case "$_ark_fc_mt" in ''|*[!0-9]*) _ark_fc_mt=0 ;; esac
+			case "$_ark_fc_now" in ''|*[!0-9]*) _ark_fc_now=0 ;; esac
+			if [ "$_ark_fc_mt" -gt 0 ] && [ "$_ark_fc_now" -ge "$_ark_fc_mt" ] && [ $((_ark_fc_now - _ark_fc_mt)) -lt 120 ]; then
+				cat "$_ark_fc" && exit 0
+			fi
+		fi
+	fi
+	unset _ark_fc _ark_fc_stale _ark_fcfg _ark_fc_mt _ark_fc_now
+fi
 _ark_cache_ttl=120
 case "${1:-}" in
 	device-fingerprints) _ark_cache_name=ark-fp-cache; _ark_cache_ttl=120 ;;
-	device-stations|wifi-stations) _ark_cache_name=ark-stations-cache; _ark_cache_ttl=10 ;;
+	device-stations|wifi-stations) _ark_cache_name=ark-stations-cache; _ark_cache_ttl=30 ;;
 	mwan-status-fast|mwan-status) _ark_cache_name=ark-mwan-cache; _ark_cache_ttl=3 ;;
 	lan-status)
 		if [ -z "${ARK_ROOT:-}" ]; then

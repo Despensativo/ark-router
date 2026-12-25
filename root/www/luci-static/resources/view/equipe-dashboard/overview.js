@@ -4940,45 +4940,47 @@ const lifecycleMethods = {
 					dashboardLanguage = lang;
 					if (typeof window !== 'undefined') window.dashboardLanguage = lang;
 					const cacheEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
-					fs.exec('/usr/sbin/equipe-dashboard-control', ['features']).then(function(r) {
-						try {
-							const c = JSON.parse((r && r.stdout) || '{}');
-							const currentEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
-							if (r && !r.code && c && c.features && Object.keys(c.features).length > 0 && currentEpoch === cacheEpoch && (self._capabilityGeneration || 0) === requestGeneration && !Object.keys(self._featureMutationPending || {}).length) {
-								const prevLang = (typeof dashboardLanguage !== 'undefined' && dashboardLanguage) || lang;
-								const nextLang = self._resolveEffectiveLang(c.language, c);
-								if (c.language_mode === 'auto' || c.language_explicit === false) {
-									if (nextLang !== c.language) c.language = nextLang;
-								}
-								sessionStorage.setItem('ark_caps', JSON.stringify(c));
-								if (typeof window !== 'undefined') window._arkCapabilities = c;
-								self.capabilities = c;
-								const applyRefreshed = function() {
-									if (self.dashboardRoot && self.currentData) {
-										self.applyAppearance();
-										self.update(self.currentData);
-										if (typeof self.refreshFeatureCenterRows === 'function') self.refreshFeatureCenterRows();
-										if (typeof dashboardLanguage !== 'undefined' && dashboardLanguage !== 'pt-br' && typeof document !== 'undefined' && document.body) {
-											if (typeof enableTranslation === 'function') enableTranslation();
-											else if (typeof translateTree === 'function') translateTree(document.body);
+					window.setTimeout(function() {
+						fs.exec('/usr/sbin/equipe-dashboard-control', ['features']).then(function(r) {
+							try {
+								const c = JSON.parse((r && r.stdout) || '{}');
+								const currentEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
+								if (r && !r.code && c && c.features && Object.keys(c.features).length > 0 && currentEpoch === cacheEpoch && (self._capabilityGeneration || 0) === requestGeneration && !Object.keys(self._featureMutationPending || {}).length) {
+									const prevLang = (typeof dashboardLanguage !== 'undefined' && dashboardLanguage) || lang;
+									const nextLang = self._resolveEffectiveLang(c.language, c);
+									if (c.language_mode === 'auto' || c.language_explicit === false) {
+										if (nextLang !== c.language) c.language = nextLang;
+									}
+									sessionStorage.setItem('ark_caps', JSON.stringify(c));
+									if (typeof window !== 'undefined') window._arkCapabilities = c;
+									self.capabilities = c;
+									const applyRefreshed = function() {
+										if (self.dashboardRoot && self.currentData) {
+											self.applyAppearance();
+											self.update(self.currentData);
+											if (typeof self.refreshFeatureCenterRows === 'function') self.refreshFeatureCenterRows();
+											if (typeof dashboardLanguage !== 'undefined' && dashboardLanguage !== 'pt-br' && typeof document !== 'undefined' && document.body) {
+												if (typeof enableTranslation === 'function') enableTranslation();
+												else if (typeof translateTree === 'function') translateTree(document.body);
+											}
+										}
+									};
+									if (nextLang !== prevLang) {
+										dashboardLanguage = nextLang;
+										if (typeof window !== 'undefined') window.dashboardLanguage = nextLang;
+										if (typeof document !== 'undefined' && document.documentElement && (!document.documentElement.lang || String(document.documentElement.lang).trim().toLowerCase() === 'auto')) {
+											document.documentElement.lang = nextLang;
+										}
+										if (typeof loadDashboardLanguage === 'function') {
+											loadDashboardLanguage(nextLang).then(applyRefreshed);
+											return;
 										}
 									}
-								};
-								if (nextLang !== prevLang) {
-									dashboardLanguage = nextLang;
-									if (typeof window !== 'undefined') window.dashboardLanguage = nextLang;
-									if (typeof document !== 'undefined' && document.documentElement && (!document.documentElement.lang || String(document.documentElement.lang).trim().toLowerCase() === 'auto')) {
-										document.documentElement.lang = nextLang;
-									}
-									if (typeof loadDashboardLanguage === 'function') {
-										loadDashboardLanguage(nextLang).then(applyRefreshed);
-										return;
-									}
+									applyRefreshed();
 								}
-								applyRefreshed();
-							}
-						} catch(e) {}
-					}).catch(function(){});
+							} catch(e) {}
+						}).catch(function(){});
+					}, 120);
 					if (typeof loadDashboardLanguage === 'function') {
 						return loadDashboardLanguage(lang).then(function() { return cached; });
 					}
@@ -4986,7 +4988,7 @@ const lifecycleMethods = {
 				}
 			} catch(e) {}
 		}
-		return safe(fs.exec('/usr/sbin/equipe-dashboard-control', forceRefresh ? ['features', 'force'] : ['features']), null, 15000).then(function(r){
+		return safe(fs.exec('/usr/sbin/equipe-dashboard-control', forceRefresh ? ['features', 'force'] : ['features']), null, 20000).then(function(r){
 			try{
 				if (forceRefresh && (self._capabilityGeneration || 0) !== requestGeneration) throw new Error(_t('Leitura de recursos substituída por uma mais recente'));
 				const c=JSON.parse((r&&!r.code&&r.stdout)||'{}');
@@ -4995,6 +4997,7 @@ const lifecycleMethods = {
 						window._arkCapabilities=c;
 						try { sessionStorage.setItem('ark_caps', JSON.stringify(c)); } catch(e){}
 					}
+					self._capsRetryCount = 0;
 					const lang = self._resolveEffectiveLang(c.language, c);
 					if ((c.language_mode === 'auto' || c.language_explicit === false) && lang !== c.language) {
 						c.language = lang;
@@ -5019,7 +5022,9 @@ const lifecycleMethods = {
 					return window._arkCapabilities;
 				}
 				if (forceRefresh) throw new Error(_t('Não foi possível confirmar o estado dos recursos'));
-				return c;
+				const emptyCaps = {language:self._resolveEffectiveLang('', null),package_manager:'none',features:{},_failed:true};
+				self._scheduleCapabilitiesRetry();
+				return emptyCaps;
 			}catch(e){
 				if (forceRefresh) throw e;
 				if(typeof window!=='undefined' && window._arkCapabilities && window._arkCapabilities.features){
@@ -5034,13 +5039,48 @@ const lifecycleMethods = {
 				const defaultLang = self._resolveEffectiveLang('', null);
 				dashboardLanguage = defaultLang;
 				if (typeof window !== 'undefined') window.dashboardLanguage = defaultLang;
-				const fallbackCaps = {language:defaultLang,package_manager:'none',features:{}};
+				const fallbackCaps = {language:defaultLang,package_manager:'none',features:{},_failed:true};
+				self._scheduleCapabilitiesRetry();
 				if (typeof loadDashboardLanguage === 'function') {
 					return loadDashboardLanguage(defaultLang).then(function() { return fallbackCaps; });
 				}
 				return fallbackCaps;
 			}
 		});
+	},
+	_scheduleCapabilitiesRetry: function() {
+		const self = this;
+		if (this._capsRetryTimer) return;
+		const attempts = this._capsRetryCount || 0;
+		if (attempts >= 2) return;
+		this._capsRetryCount = attempts + 1;
+		this._capsRetryTimer = window.setTimeout(function() {
+			self._capsRetryTimer = null;
+			if (self.dashboardRoot && typeof document !== 'undefined' && document.body && !document.body.contains(self.dashboardRoot)) return;
+			const reqGen = self._capabilityGeneration || 0;
+			safe(fs.exec('/usr/sbin/equipe-dashboard-control', ['features']), null, 20000).then(function(r) {
+				try {
+					const c = JSON.parse((r && !r.code && r.stdout) || '{}');
+					if (r && !r.code && c && c.features && Object.keys(c.features).length > 0 && (self._capabilityGeneration || 0) === reqGen) {
+						self._capsRetryCount = 0;
+						if (typeof window !== 'undefined') {
+							window._arkCapabilities = c;
+							try { sessionStorage.setItem('ark_caps', JSON.stringify(c)); } catch(e) {}
+						}
+						self.capabilities = c;
+						if (self.dashboardRoot && self.currentData) {
+							self.applyAppearance();
+							self.update(self.currentData);
+							if (typeof self.refreshFeatureCenterRows === 'function') self.refreshFeatureCenterRows();
+						}
+					} else {
+						self._scheduleCapabilitiesRetry();
+					}
+				} catch(e) {
+					self._scheduleCapabilitiesRetry();
+				}
+			});
+		}, attempts === 0 ? 1200 : 3000);
 	},
 	feature: function(key){
 		const f = (this.capabilities && this.capabilities.features && this.capabilities.features[key]) ||
@@ -5152,16 +5192,159 @@ const lifecycleMethods = {
 		window.setTimeout(function(){const link=document.querySelector('a[href$="/admin/equipe-dashboard"],a[href$="/admin/equipe-dashboard/"]');if(!link)return;for(let i=0;i<link.childNodes.length;i++){const node=link.childNodes[i];if(node.nodeType!==Node.TEXT_NODE||!node.nodeValue.trim())continue;const leading=(node.nodeValue.match(/^\s*/)||[''])[0],icon=(node.nodeValue.match(/[\uE000-\uF8FF]/)||[])[0]||'';node.nodeValue=leading+(icon?icon+' ':'')+title;break;}},0);
 	},
 
+	_hasValidCachedCaps: function() {
+		const expectedVer = (typeof window !== 'undefined' && window.ARK_VERSION) ? window.ARK_VERSION : (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : '');
+		if (typeof window !== 'undefined' && window._arkCapabilities && window._arkCapabilities.features && Object.keys(window._arkCapabilities.features).length > 0) {
+			const memVer = (window._arkCapabilities.update && window._arkCapabilities.update.current) || '';
+			if (!expectedVer || !memVer || memVer === expectedVer) return true;
+		}
+		if (typeof sessionStorage !== 'undefined') {
+			try {
+				const cached = JSON.parse(sessionStorage.getItem('ark_caps') || '{}');
+				const cachedVer = (cached && cached.update && cached.update.current) || '';
+				if (cached && cached.features && Object.keys(cached.features).length > 0 && (!expectedVer || !cachedVer || cachedVer === expectedVer)) return true;
+			} catch(e) {}
+		}
+		return false;
+	},
+	_safeTracked: function(promise, fallback, timeoutMs) {
+		if (!promise || typeof promise.then !== 'function') return Promise.resolve({ ok: false, value: fallback });
+		const timeout = timeoutMs || 12000;
+		let timer = null;
+		const timeoutPromise = new Promise(function(_, reject) {
+			timer = window.setTimeout(function() { reject(new Error('Operation timed out')); }, timeout);
+		});
+		return Promise.race([promise, timeoutPromise]).then(function(val) {
+			if (timer) window.clearTimeout(timer);
+			return { ok: true, value: val };
+		}).catch(function() {
+			if (timer) window.clearTimeout(timer);
+			return { ok: false, value: fallback };
+		});
+	},
+	_mergeDeviceStationsIntoAssoc: function(mainAssoc, guestAssoc, deviceStations) {
+		const stationList = (deviceStations && Array.isArray(deviceStations.stations)) ? deviceStations.stations : [];
+		if (stationList.length === 0) return;
+		stationList.forEach(function(st) {
+			if (!st || !st.mac) return;
+			const isG = !!st.is_guest;
+			const targetGroup = isG ? guestAssoc : mainAssoc;
+			if (!Array.isArray(targetGroup)) return;
+			const ifn = st.ifname || (isG ? 'wlan0-1' : 'wlan0');
+			let grp = targetGroup.find(function(g){ return g && g.ifname === ifn; });
+			if (!grp) {
+				grp = { ifname: ifn, meta: { ifname: ifn, ssid: st.ssid, band: st.band, bandLabel: st.band_label, isGuest: isG }, results: [] };
+				targetGroup.push(grp);
+			}
+			const existing = grp.results.find(function(res){ return String(res.mac).toUpperCase() === String(st.mac).toUpperCase(); });
+			if (!existing) {
+				grp.results.push({
+					mac: st.mac,
+					signal: st.signal,
+					rx: { bytes: st.rx_bytes, mhz: (st.band === '6g' ? 320 : (st.band === '5g' ? 80 : 20)) },
+					tx: { bytes: st.tx_bytes, mhz: (st.band === '6g' ? 320 : (st.band === '5g' ? 80 : 20)) }
+				});
+			}
+		});
+	},
+	_scheduleDeferredHydration: function() {
+		const self = this;
+		if (this._deferredHydrateTimer) return;
+		const reqEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
+		this._deferredHydrateTimer = window.setTimeout(function() {
+			self._deferredHydrateTimer = null;
+			if (self.dashboardRoot && typeof document !== 'undefined' && document.body && !document.body.contains(self.dashboardRoot)) return;
+			Promise.all([
+				self._safeTracked(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-stations' ]), null, 15000),
+				self._safeTracked(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-fingerprints' ]), null, 15000),
+				self._safeTracked(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'lan-status' ]), null, 10000),
+				self._safeTracked(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-perf-status' ]), null, 10000)
+			]).then(function(res) {
+				const curEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
+				if (!self.currentData || curEpoch !== reqEpoch) return;
+				let changed = false;
+				self._cachedSlowRaw = self._cachedSlowRaw || {};
+				if (res[0] && res[0].ok && res[0].value && !res[0].value.code && res[0].value.stdout) {
+					try {
+						const parsedSt = JSON.parse(res[0].value.stdout);
+						if (parsedSt && typeof parsedSt === 'object' && (Array.isArray(parsedSt.stations) || Array.isArray(parsedSt.wired))) {
+							self._cachedSlowRaw.deviceStations = res[0].value;
+							self._lastStationsSyncAt = Date.now();
+							self.currentData.deviceStations = parsedSt;
+							self._mergeDeviceStationsIntoAssoc(self.currentData.mainAssoc, self.currentData.guestAssoc, parsedSt);
+							changed = true;
+						}
+					} catch(e) {}
+				}
+				if (res[1] && res[1].ok && res[1].value && !res[1].value.code && res[1].value.stdout) {
+					try {
+						const rawFp = JSON.parse(res[1].value.stdout);
+						if (rawFp && typeof rawFp === 'object') {
+							const outFp = {};
+							Object.keys(rawFp).forEach(function(k) { outFp[String(k).toUpperCase()] = rawFp[k]; });
+							self._cachedSlowRaw.fingerprints = res[1].value;
+							self._lastFpSyncAt = Date.now();
+							self.currentData.deviceFingerprints = outFp;
+							changed = true;
+						}
+					} catch(e) {}
+				}
+				if (res[2] && res[2].ok && res[2].value && !res[2].value.code && res[2].value.stdout) {
+					try {
+						const parsedLan = JSON.parse(res[2].value.stdout);
+						if (parsedLan && typeof parsedLan === 'object') {
+							self._cachedSlowRaw.lanStatus = res[2].value;
+							self.currentData.lanStatus = res[2].value;
+							if (parsedLan.uplink_dev) self.currentData.apUplink = parsedLan.uplink_dev;
+							changed = true;
+						}
+					} catch(e) {}
+				}
+				if (res[3] && res[3].ok && res[3].value && !res[3].value.code && res[3].value.stdout) {
+					try {
+						const parsedPerf = JSON.parse(res[3].value.stdout);
+						if (parsedPerf && typeof parsedPerf === 'object') {
+							self._cachedSlowRaw.perfStatus = res[3].value;
+							self.currentData.perfStatus = parsedPerf;
+							changed = true;
+						}
+					} catch(e) {}
+				}
+				if (changed && (typeof isPollingSuppressed !== 'function' || !isPollingSuppressed())) {
+					self.update(self.currentData);
+				}
+			}).catch(function() {});
+		}, 80);
+	},
 	load: function() {
+		const self = this;
 		if (typeof installArkTransactionCoordinator === 'function') {
 			installArkTransactionCoordinator();
 		}
-		return Promise.all([
+		// Isola o lote critico rapido (ubus/uci) de chamadas file.exec pesadas (features, device-stations, device-fingerprints)
+		// para impedir que o batching automatico do LuCI rpc.js envenene todo o painel com timeout.
+		const hasCachedCaps = this._hasValidCachedCaps();
+		const fastCorePromise = Promise.all([
 			safe(callSystemBoard(), {}),
 			Promise.resolve({ results: [] }),
-			this.fetchCapabilities(),
-			this.fetchData(true)
+			this.fetchData(true, false, { deferSlowExec: true })
 		]);
+		if (hasCachedCaps) {
+			return Promise.all([fastCorePromise, this.fetchCapabilities()]).then(function(res) {
+				self._scheduleDeferredHydration();
+				return [res[0][0], res[0][1], res[1], res[0][2]];
+			});
+		}
+		return fastCorePromise.then(function(core) {
+			return new Promise(function(resolve) {
+				window.setTimeout(resolve, 0);
+			}).then(function() {
+				return self.fetchCapabilities();
+			}).then(function(caps) {
+				self._scheduleDeferredHydration();
+				return [core[0], core[1], caps, core[2]];
+			});
+		});
 	},
 	_isDevicesPanelVisible: function() {
 		if (typeof document === 'undefined') return false;
@@ -5183,21 +5366,26 @@ const lifecycleMethods = {
 		if (this._netwatchLiveTimer) { window.clearInterval(this._netwatchLiveTimer); this._netwatchLiveTimer = null; }
 		if (this.starlinkTelemetryTimer) { window.clearInterval(this.starlinkTelemetryTimer); this.starlinkTelemetryTimer = null; }
 		if (this.starlinkTelemetryStopTimer) { window.clearTimeout(this.starlinkTelemetryStopTimer); this.starlinkTelemetryStopTimer = null; }
+		if (this._capsRetryTimer) { window.clearTimeout(this._capsRetryTimer); this._capsRetryTimer = null; }
+		if (this._deferredHydrateTimer) { window.clearTimeout(this._deferredHydrateTimer); this._deferredHydrateTimer = null; }
 		if (this._lifecycleAbort) {
 			try { this._lifecycleAbort.abort(); } catch(e) {}
 			this._lifecycleAbort = null;
 		}
 	},
-	fetchData: function(isInitial, fastPollOnly) {
+	fetchData: function(isInitial, fastPollOnly, opts) {
 		const self = this;
+		const options = opts || {};
+		const deferSlowExec = !!options.deferSlowExec;
+		const retryCount = options._retryCount || 0;
 		const nowMs = Date.now();
 		const curEpoch = (typeof window !== 'undefined' && window._arkTxState && window._arkTxState.epoch) || 0;
 		const forceFull = !fastPollOnly || !!isInitial || !this.currentData || !this._cachedSlowRaw || (this._lastSlowEpoch !== curEpoch);
 		const needSlow = forceFull || !this._lastSlowSyncAt || ((nowMs - this._lastSlowSyncAt) >= 15000);
 		const devicesOpen = !!(this.devicesExpanded() || this._isDevicesPanelVisible());
 		const wifiVisible = this._isWifiPanelVisible();
-		const needFp = forceFull || !this._lastFpSyncAt || ((nowMs - this._lastFpSyncAt) >= 30000) || (devicesOpen && !this._wasDevicesOpenForFp);
-		const needStations = forceFull || devicesOpen || !this._lastStationsSyncAt || ((nowMs - this._lastStationsSyncAt) >= 15000);
+		const needFp = !deferSlowExec && (forceFull || !this._lastFpSyncAt || ((nowMs - this._lastFpSyncAt) >= 30000) || (devicesOpen && !this._wasDevicesOpenForFp));
+		const needStations = !deferSlowExec && (forceFull || devicesOpen || !this._lastStationsSyncAt || ((nowMs - this._lastStationsSyncAt) >= 15000));
 		const needSurvey = !isInitial && !this.isEconomicHardware(this.currentData) && (forceFull || wifiVisible || !this._lastSurveySyncAt || ((nowMs - this._lastSurveySyncAt) >= 30000));
 		const skipIdlePing = !!fastPollOnly && (this._getIdleMs() >= 900000);
 		const curNetVals = values((this.currentData || {}).networkConfig);
@@ -5207,100 +5395,156 @@ const lifecycleMethods = {
 			(curNetVals && curNetVals.lan && curNetVals.lan.proto === 'dhcp');
 		const activeWansList = (this.currentData && (this.currentData.activeWans || getActiveWanList(this.currentData))) || null;
 		const activeWansCount = activeWansList ? activeWansList.length : 2;
-		const mwanPromise = (!isApMode && activeWansCount > 1)
-			? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'mwan-status-fast' ]).then(function(res){
+		const mwanPromise = (!isApMode && activeWansCount > 1 && !deferSlowExec)
+			? this._safeTracked(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'mwan-status-fast' ]).then(function(res){
 				try {
 					const parsed = JSON.parse(res.stdout || '{}');
 					if (parsed && parsed.interfaces && Object.keys(parsed.interfaces).length > 0) return parsed;
 				} catch(e) {}
 				return safe(callMwanStatus(), {});
-			}), {})
-			: Promise.resolve((this.currentData && this.currentData.mwan) || {});
+			}), (this.currentData && this.currentData.mwan) || {}, 10000)
+			: Promise.resolve({ ok: true, skipped: true, value: (this.currentData && this.currentData.mwan) || {} });
 		const hasNlbwmon = !(this.capabilities && this.capabilities.features && this.capabilities.features.nlbwmon && this.capabilities.features.nlbwmon.active === false);
-		const nlbwmonPromise = (!isInitial && hasNlbwmon && (devicesOpen || needSlow))
-			? safe(fs.exec('/usr/libexec/nlbwmon-action', [ 'download', '-g', 'family,mac,ip', '-o', '-rx_bytes,-tx_bytes' ]).then(function(res) {
+		const nlbwmonPromise = (!isInitial && !deferSlowExec && hasNlbwmon && (devicesOpen || needSlow))
+			? this._safeTracked(fs.exec('/usr/libexec/nlbwmon-action', [ 'download', '-g', 'family,mac,ip', '-o', '-rx_bytes,-tx_bytes' ]).then(function(res) {
 				try { return JSON.parse(res.stdout || '{}'); } catch(e) { return { columns: [], data: [] }; }
-			}), { columns: [], data: [] })
-			: Promise.resolve((this.currentData && this.currentData.traffic) || { columns: [], data: [] });
+			}), (this.currentData && this.currentData.traffic) || { columns: [], data: [] }, 10000)
+			: Promise.resolve({ ok: true, skipped: true, value: (this.currentData && this.currentData.traffic) || { columns: [], data: [] } });
 		const mwanUciPromise = (isApMode || activeWansCount <= 1)
-			? Promise.resolve((this.currentData && this.currentData.mwanConfig) || { values: {} })
-			: (needSlow ? safe(callUciGet('mwan3'), { values: {} }) : Promise.resolve((this.currentData && this.currentData.mwanConfig) || { values: {} }));
+			? Promise.resolve({ ok: true, skipped: true, value: (this.currentData && this.currentData.mwanConfig) || { values: {} } })
+			: (needSlow ? this._safeTracked(callUciGet('mwan3'), { values: {} }) : Promise.resolve({ ok: true, skipped: true, value: (this.currentData && this.currentData.mwanConfig) || { values: {} } }));
 		const slowRaw = this._cachedSlowRaw || {};
 		const cur = this.currentData || {};
+		const hasObjKeys = function(o) { return !!(o && typeof o === 'object' && Object.keys(o).length > 0); };
+		const hasUciVals = function(o) { return !!(o && typeof o === 'object' && o.values && Object.keys(o.values).length > 0); };
+		const pickObj = function(tracked, prevVal, fallback) {
+			if (tracked && tracked.ok && hasObjKeys(tracked.value)) return tracked.value;
+			if (tracked && tracked.skipped) return prevVal || fallback;
+			return hasObjKeys(prevVal) ? prevVal : fallback;
+		};
+		const pickUci = function(tracked, prevVal) {
+			if (tracked && tracked.ok && hasUciVals(tracked.value)) return tracked.value;
+			if (tracked && tracked.skipped) return prevVal || { values: {} };
+			return hasUciVals(prevVal) ? prevVal : { values: {} };
+		};
+		const pickRaw = function(tracked, prevVal) {
+			if (tracked && tracked.ok && tracked.value && !tracked.value.code && tracked.value.stdout) return tracked.value;
+			if (tracked && tracked.skipped) return prevVal || {};
+			return (prevVal && prevVal.stdout) ? prevVal : {};
+		};
 		const hwInfoPromise = (function() {
 			const fallbackHw = function() {
-				return safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-hardware-info' ]), {});
+				if (deferSlowExec) return Promise.resolve({ ok: false, value: {} });
+				return self._safeTracked(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-hardware-info' ]), {}, 10000);
 			};
 			if (callArkTurboHwInfo) {
-				return Promise.resolve().then(function() {
+				return self._safeTracked(Promise.resolve().then(function() {
 					return callArkTurboHwInfo();
 				}).then(function(res) {
 					if (res && typeof res === 'object' && Object.keys(res).length > 0 && (res.cpu || res.model || res.ports || res.memory)) {
 						return res;
 					}
-					return fallbackHw();
-				}).catch(fallbackHw);
+					return fallbackHw().then(function(f) { return f.ok ? f.value : {}; });
+				}), {}, 8000);
 			}
 			return fallbackHw();
 		})();
 		return Promise.all([
-			safe(callSystemInfo(), {}), safe(callInterfaceDump(), { interface: [] }),
-			mwanPromise, safe(callDHCPLeases(), { dhcp_leases: [] }),
-			needSlow ? safe(callUciGet('sqm'), { values: {} }) : Promise.resolve(cur.sqm || { values: {} }),
-			needSlow ? safe(callUciGet('qos_equipe'), { values: {} }) : Promise.resolve(cur.qos || { values: {} }),
-			needSlow ? safe(callUciGet('wireless'), { values: {} }) : Promise.resolve(cur.wireless || { values: {} }),
+			this._safeTracked(callSystemInfo(), {}), this._safeTracked(callInterfaceDump(), { interface: [] }),
+			mwanPromise, this._safeTracked(callDHCPLeases(), { dhcp_leases: [] }),
+			needSlow ? this._safeTracked(callUciGet('sqm'), { values: {} }) : Promise.resolve({ ok: true, skipped: true, value: cur.sqm || { values: {} } }),
+			needSlow ? this._safeTracked(callUciGet('qos_equipe'), { values: {} }) : Promise.resolve({ ok: true, skipped: true, value: cur.qos || { values: {} } }),
+			needSlow ? this._safeTracked(callUciGet('wireless'), { values: {} }) : Promise.resolve({ ok: true, skipped: true, value: cur.wireless || { values: {} } }),
 			mwanUciPromise,
-			needSlow ? safe(callUciGet('equipe_devices'), { values: {} }) : Promise.resolve(cur.names || { values: {} }),
-			needSlow ? safe(callUciGet('network'), { values: {} }) : Promise.resolve(cur.networkConfig || { values: {} }),
-			needSlow ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'lan-status' ]), {}) : Promise.resolve(slowRaw.lanStatus || {}),
-			safe(fs.read('/sys/class/thermal/thermal_zone0/temp'), '0'),
-			needSlow ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-perf-status' ]), {}) : Promise.resolve(slowRaw.perfStatus || {}),
+			needSlow ? this._safeTracked(callUciGet('equipe_devices'), { values: {} }) : Promise.resolve({ ok: true, skipped: true, value: cur.names || { values: {} } }),
+			needSlow ? this._safeTracked(callUciGet('network'), { values: {} }) : Promise.resolve({ ok: true, skipped: true, value: cur.networkConfig || { values: {} } }),
+			(needSlow && !deferSlowExec) ? this._safeTracked(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'lan-status' ]), {}) : Promise.resolve({ ok: true, skipped: true, value: slowRaw.lanStatus || {} }),
+			this._safeTracked(fs.read('/sys/class/thermal/thermal_zone0/temp'), '0'),
+			(needSlow && !deferSlowExec) ? this._safeTracked(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'system-perf-status' ]), {}) : Promise.resolve({ ok: true, skipped: true, value: slowRaw.perfStatus || {} }),
 			nlbwmonPromise,
-			needSlow ? safe(fs.read('/tmp/equipe-traffic-history.csv'), '') : Promise.resolve(cur.history || ''),
-			(needSlow || wifiVisible) ? safe(callWirelessStatus(), {}) : Promise.resolve(cur.wirelessStatus || {}),
-			needSlow ? safe(callUciGet('dhcp'), { values: {} }) : Promise.resolve(cur.dhcpConfig || { values: {} }),
-			needSlow ? safe(callUciGet('firewall'), { values: {} }) : Promise.resolve(cur.firewallConfig || { values: {} }),
-			needSlow ? safe(fs.read('/tmp/equipe-wan-daily.csv'), '') : Promise.resolve(cur.wanDaily || ''),
-			needSlow ? safe(callHostHints(), {}) : Promise.resolve(cur.hostHints || {}),
-			needSlow ? safe(fs.read('/proc/net/arp'), '') : Promise.resolve(cur.arpTable || ''),
+			needSlow ? this._safeTracked(fs.read('/tmp/equipe-traffic-history.csv'), '') : Promise.resolve({ ok: true, skipped: true, value: cur.history || '' }),
+			(needSlow || wifiVisible) ? this._safeTracked(callWirelessStatus(), {}) : Promise.resolve({ ok: true, skipped: true, value: cur.wirelessStatus || {} }),
+			needSlow ? this._safeTracked(callUciGet('dhcp'), { values: {} }) : Promise.resolve({ ok: true, skipped: true, value: cur.dhcpConfig || { values: {} } }),
+			needSlow ? this._safeTracked(callUciGet('firewall'), { values: {} }) : Promise.resolve({ ok: true, skipped: true, value: cur.firewallConfig || { values: {} } }),
+			needSlow ? this._safeTracked(fs.read('/tmp/equipe-wan-daily.csv'), '') : Promise.resolve({ ok: true, skipped: true, value: cur.wanDaily || '' }),
+			needSlow ? this._safeTracked(callHostHints(), {}) : Promise.resolve({ ok: true, skipped: true, value: cur.hostHints || {} }),
+			needSlow ? this._safeTracked(fs.read('/proc/net/arp'), '') : Promise.resolve({ ok: true, skipped: true, value: cur.arpTable || '' }),
 			hwInfoPromise,
-			needSlow ? safe(callUciGet('equipe_dashboard'), { values: {} }) : Promise.resolve(cur.equipeDashboardConfig || { values: {} }),
-			needFp ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-fingerprints' ]), {}) : Promise.resolve(slowRaw.fingerprints || {}),
-			needStations ? safe(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-stations' ]), {}) : Promise.resolve(slowRaw.deviceStations || {}),
-			needSlow ? safe(fs.read('/tmp/ark-doctor-last.json'), '') : Promise.resolve(slowRaw.doctorLast || ''),
-			needSlow ? safe(callUciGet('ark_shaper'), { values: {} }) : Promise.resolve(cur.arkShaperConfig || { values: {} })
-		]).then(function(r) {
-			if (needSlow) {
+			needSlow ? this._safeTracked(callUciGet('equipe_dashboard'), { values: {} }) : Promise.resolve({ ok: true, skipped: true, value: cur.equipeDashboardConfig || { values: {} } }),
+			needFp ? this._safeTracked(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-fingerprints' ]), {}) : Promise.resolve({ ok: true, skipped: true, value: slowRaw.fingerprints || {} }),
+			needStations ? this._safeTracked(fs.exec('/usr/sbin/equipe-dashboard-control', [ 'device-stations' ]), {}) : Promise.resolve({ ok: true, skipped: true, value: slowRaw.deviceStations || {} }),
+			needSlow ? this._safeTracked(fs.read('/tmp/ark-doctor-last.json'), '') : Promise.resolve({ ok: true, skipped: true, value: slowRaw.doctorLast || '' }),
+			needSlow ? this._safeTracked(callUciGet('ark_shaper'), { values: {} }) : Promise.resolve({ ok: true, skipped: true, value: cur.arkShaperConfig || { values: {} } })
+		]).then(function(tr) {
+			const criticalFailed = (!tr[0].ok || !hasObjKeys(tr[0].value)) ||
+				(!tr[1].ok || !Array.isArray((tr[1].value || {}).interface)) ||
+				(!tr[9].ok && !hasUciVals(cur.networkConfig));
+			if (isInitial && criticalFailed && retryCount < 2) {
+				const delayMs = retryCount === 0 ? 300 : 700;
+				return new Promise(function(resolve) { window.setTimeout(resolve, delayMs); }).then(function() {
+					return self.fetchData(true, false, { deferSlowExec: deferSlowExec, _retryCount: retryCount + 1 });
+				});
+			}
+			const sysObj = pickObj(tr[0], cur.system, {});
+			const interfaces = (tr[1].ok && Array.isArray((tr[1].value || {}).interface)) ? tr[1].value : (cur.interfaces || { interface: [] });
+			const mwanObj = pickObj(tr[2], cur.mwan, {});
+			const leasesObj = (tr[3].ok && tr[3].value && Array.isArray(tr[3].value.dhcp_leases)) ? tr[3].value : (cur.leases || { dhcp_leases: [] });
+			const sqmCfg = pickUci(tr[4], cur.sqm);
+			const qosCfg = pickUci(tr[5], cur.qos);
+			const wirelessCfg = pickUci(tr[6], cur.wireless);
+			const mwanCfg = pickUci(tr[7], cur.mwanConfig);
+			const namesCfg = pickUci(tr[8], cur.names);
+			const networkConfig = pickUci(tr[9], cur.networkConfig);
+			const lanStatusRaw = pickRaw(tr[10], slowRaw.lanStatus);
+			const tempRaw = tr[11].ok ? tr[11].value : (cur.temperature || '0');
+			const perfRaw = pickRaw(tr[12], slowRaw.perfStatus);
+			const trafficObj = (tr[13].ok && tr[13].value && Array.isArray(tr[13].value.data)) ? tr[13].value : (cur.traffic || { columns: [], data: [] });
+			const historyRaw = tr[14].ok ? tr[14].value : (cur.history || '');
+			const wirelessStatusObj = pickObj(tr[15], cur.wirelessStatus, {});
+			const dhcpCfg = pickUci(tr[16], cur.dhcpConfig);
+			const firewallCfg = pickUci(tr[17], cur.firewallConfig);
+			const wanDailyRaw = tr[18].ok ? tr[18].value : (cur.wanDaily || '');
+			const hostHintsObj = pickObj(tr[19], cur.hostHints, {});
+			const arpRaw = tr[20].ok ? tr[20].value : (cur.arpTable || '');
+			const hwRawVal = tr[21].ok ? tr[21].value : {};
+			const equipeDashboardConfig = pickUci(tr[22], cur.equipeDashboardConfig);
+			const fpRaw = pickRaw(tr[23], slowRaw.fingerprints);
+			const stRaw = pickRaw(tr[24], slowRaw.deviceStations);
+			const docRaw = tr[25].ok ? tr[25].value : (slowRaw.doctorLast || '');
+			const arkShaperCfg = pickUci(tr[26], cur.arkShaperConfig);
+			if (needSlow && !deferSlowExec && tr[9].ok) {
 				self._lastSlowSyncAt = Date.now();
 				self._lastSlowEpoch = curEpoch;
 			}
-			if (needFp) {
+			if (needFp && tr[23].ok && !tr[23].skipped) {
 				self._lastFpSyncAt = Date.now();
 				self._wasDevicesOpenForFp = devicesOpen;
 			}
-			if (needStations) self._lastStationsSyncAt = Date.now();
+			if (needStations && tr[24].ok && !tr[24].skipped) self._lastStationsSyncAt = Date.now();
 			self._cachedSlowRaw = {
-				lanStatus: r[10],
-				perfStatus: r[12],
-				fingerprints: r[23],
-				deviceStations: r[24],
-				doctorLast: r[25]
+				lanStatus: lanStatusRaw,
+				perfStatus: perfRaw,
+				fingerprints: fpRaw,
+				deviceStations: stRaw,
+				doctorLast: docRaw
 			};
 			const hardwareInfo = (function(){
-				const rawHw = r[21];
-				if (rawHw && typeof rawHw === 'object' && typeof rawHw.stdout === 'undefined' && (rawHw.cpu || rawHw.model || rawHw.ports || rawHw.memory)) {
-					return rawHw;
+				if (hwRawVal && typeof hwRawVal === 'object' && typeof hwRawVal.stdout === 'undefined' && (hwRawVal.cpu || hwRawVal.model || hwRawVal.ports || hwRawVal.memory)) {
+					return hwRawVal;
 				}
-				try { return JSON.parse((rawHw && rawHw.stdout) || '{}'); } catch(e){ return {}; }
+				try {
+					const parsedHw = JSON.parse((hwRawVal && hwRawVal.stdout) || '{}');
+					if (hasObjKeys(parsedHw)) return parsedHw;
+				} catch(e){}
+				return hasObjKeys(cur.hardwareInfo) ? cur.hardwareInfo : {};
 			})();
-			const interfaces=r[1], networkConfig=r[9], networkValues=values(networkConfig), topology=wifiTopology(r[15], r[6]), lanPorts=lanPortsFromNetwork(networkConfig, hardwareInfo);
-			const equipeDashboardConfig=r[22] || { values: {} };
+			const networkValues=values(networkConfig), topology=wifiTopology(wirelessStatusObj, wirelessCfg), lanPorts=lanPortsFromNetwork(networkConfig, hardwareInfo);
 			const pingCfg = getPingTargetInfo({ equipeDashboardConfig: equipeDashboardConfig });
 			const activeWans=getActiveWanList({networkConfig:networkConfig, interfaces:interfaces});
 			const wanDevicesMap={}, wanPhysicalDevicesMap={}, wanPingsMap={};
 			const wanPromises=[];
 			let lanStatusObj = {};
-			try { lanStatusObj = JSON.parse((r[10] && r[10].stdout) || '{}'); } catch(e) {}
+			try { lanStatusObj = JSON.parse((lanStatusRaw && lanStatusRaw.stdout) || '{}'); } catch(e) {}
 			const apUplink = lanStatusObj.uplink_dev || '';
 			if (activeWans.length === 0) {
 				const lanLive = iface(interfaces, 'lan');
@@ -5331,9 +5575,9 @@ const lifecycleMethods = {
 			});
 			if (needSurvey) self._lastSurveySyncAt = Date.now();
 			const canQueryIwInfo = !!(needSlow || wifiVisible) && typeof callIwInfo === 'function' && typeof resolveBandLiveApIfname === 'function';
-			const live2Info = canQueryIwInfo ? resolveBandLiveApIfname('2g', r[6], r[15]) : null;
-			const live5Info = canQueryIwInfo ? resolveBandLiveApIfname('5g', r[6], r[15]) : null;
-			const live6Info = canQueryIwInfo ? resolveBandLiveApIfname('6g', r[6], r[15]) : null;
+			const live2Info = canQueryIwInfo ? resolveBandLiveApIfname('2g', wirelessCfg, wirelessStatusObj) : null;
+			const live5Info = canQueryIwInfo ? resolveBandLiveApIfname('5g', wirelessCfg, wirelessStatusObj) : null;
+			const live6Info = canQueryIwInfo ? resolveBandLiveApIfname('6g', wirelessCfg, wirelessStatusObj) : null;
 			if (!topology.survey6 && live6Info && live6Info.ifname) topology.survey6 = live6Info.ifname;
 			if (!topology.scan6 && topology.survey6) topology.scan6 = topology.survey6;
 			const survey6Dev = topology.survey6 || topology.scan6 || '';
@@ -5357,46 +5601,25 @@ const lifecycleMethods = {
 				(live6Info && live6Info.ifname) ? safe(callIwInfo(live6Info.ifname), {}) : Promise.resolve((!canQueryIwInfo && self.currentData && self.currentData.iwInfo6) || {}),
 				(survey6Dev && needSurvey) ? safe(callSurvey(survey6Dev), { results: [] }) : Promise.resolve((survey6Dev && self.currentData && self.currentData.survey6) || { results: [] })
 			]).then(function(x) {
-				const deviceStations = (function(){ try { return JSON.parse((r[24] && r[24].stdout) || '{}'); } catch(e){ return {}; } })();
-				const stationList = deviceStations.stations || [];
-				if (stationList.length > 0) {
-					stationList.forEach(function(st) {
-						const isG = !!st.is_guest;
-						const targetGroup = isG ? x[2] : x[1];
-						const ifn = st.ifname || (isG ? 'wlan0-1' : 'wlan0');
-						let grp = targetGroup.find(function(g){ return g && g.ifname === ifn; });
-						if (!grp) {
-							grp = { ifname: ifn, meta: { ifname: ifn, ssid: st.ssid, band: st.band, bandLabel: st.band_label, isGuest: isG }, results: [] };
-							targetGroup.push(grp);
-						}
-						const existing = grp.results.find(function(res){ return String(res.mac).toUpperCase() === String(st.mac).toUpperCase(); });
-						if (!existing) {
-							grp.results.push({
-								mac: st.mac,
-								signal: st.signal,
-								rx: { bytes: st.rx_bytes, mhz: (st.band === '6g' ? 320 : (st.band === '5g' ? 80 : 20)) },
-								tx: { bytes: st.tx_bytes, mhz: (st.band === '6g' ? 320 : (st.band === '5g' ? 80 : 20)) }
-							});
-						}
-					});
-				}
+				const deviceStations = (function(){ try { return JSON.parse((stRaw && stRaw.stdout) || '{}'); } catch(e){ return {}; } })();
+				self._mergeDeviceStationsIntoAssoc(x[1], x[2], deviceStations);
 				const retObj = {
-				system:r[0], interfaces:interfaces, wanDevice:wanDevicesMap.wan||{}, wan2Device:wanDevicesMap.wan2||{}, wanPhysicalDevice:wanPhysicalDevicesMap.wan||{}, wan2PhysicalDevice:wanPhysicalDevicesMap.wan2||{},
+				system:sysObj, interfaces:interfaces, wanDevice:wanDevicesMap.wan||{}, wan2Device:wanDevicesMap.wan2||{}, wanPhysicalDevice:wanPhysicalDevicesMap.wan||{}, wan2PhysicalDevice:wanPhysicalDevicesMap.wan2||{},
 				wanDevicesMap:wanDevicesMap, wanPhysicalDevicesMap:wanPhysicalDevicesMap, wanPingsMap:wanPingsMap,
 				activeWans: activeWans,
-				mwan:r[2], leases:r[3], mainAssoc:x[1], guestAssoc:x[2],
-				survey2:x[3], survey5:x[4], survey6:x[9]||{results:[]}, sqm:r[4], qos:r[5], wireless:r[6], mwanConfig:r[7], names:r[8], networkConfig:r[9], lanStatus:r[10], temperature:r[11], pingWan:wanPingsMap.wan||null, pingWan2:wanPingsMap.wan2||null,
-				perfStatus: (function(){ try { return JSON.parse((r[12] && r[12].stdout) || '{}'); } catch(e){ return {}; } })(),
-				traffic:r[13], history:r[14], wirelessStatus:r[15], wifiTopology:topology, lanPorts:lanPorts, lanDevices:x[5]||[],
+				mwan:mwanObj, leases:leasesObj, mainAssoc:x[1], guestAssoc:x[2],
+				survey2:x[3], survey5:x[4], survey6:x[9]||{results:[]}, sqm:sqmCfg, qos:qosCfg, wireless:wirelessCfg, mwanConfig:mwanCfg, names:namesCfg, networkConfig:networkConfig, lanStatus:lanStatusRaw, temperature:tempRaw, pingWan:wanPingsMap.wan||null, pingWan2:wanPingsMap.wan2||null,
+				perfStatus: (function(){ try { return JSON.parse((perfRaw && perfRaw.stdout) || '{}'); } catch(e){ return {}; } })(),
+				traffic:trafficObj, history:historyRaw, wirelessStatus:wirelessStatusObj, wifiTopology:topology, lanPorts:lanPorts, lanDevices:x[5]||[],
 				iwInfo2: x[6] || {}, iwInfo5: x[7] || {}, iwInfo6: x[8] || {},
-				dhcpConfig: r[16], firewallConfig: r[17], wanDaily: r[18],
-				hostHints: r[19] || {}, arpTable: r[20] || '',
+				dhcpConfig: dhcpCfg, firewallConfig: firewallCfg, wanDaily: wanDailyRaw,
+				hostHints: hostHintsObj, arpTable: arpRaw,
 				hardwareInfo: hardwareInfo,
 				equipeDashboardConfig: equipeDashboardConfig,
-				arkShaperConfig: r[26] || { values: {} },
+				arkShaperConfig: arkShaperCfg,
 				deviceFingerprints: (function(){
 					try {
-						const raw = JSON.parse((r[23] && r[23].stdout) || '{}');
+						const raw = JSON.parse((fpRaw && fpRaw.stdout) || '{}');
 						const out = {};
 						if (raw && typeof raw === 'object') {
 							Object.keys(raw).forEach(function(k) { out[String(k).toUpperCase()] = raw[k]; });
@@ -5406,7 +5629,7 @@ const lifecycleMethods = {
 				})(),
 				deviceStations: deviceStations,
 				apUplink: apUplink,
-				doctorStatus: (function(){ try { return (r[25] && r[25].trim()) ? JSON.parse(r[25]) : null; } catch(e){ return null; } })(),
+				doctorStatus: (function(){ try { return (docRaw && docRaw.trim()) ? JSON.parse(docRaw) : null; } catch(e){ return null; } })(),
 				_initialLoad: !!isInitial,
 				timestamp:Date.now()
 			};
@@ -34093,7 +34316,7 @@ const renderMethods = {
 		const speedWanCard=L.bind(function(wan,label,available){const attrs={class:'ex-mini-button','click':L.bind(this.startSpeedtest,this,wan,label)};if(!available)attrs.disabled=true;return E('div',{class:'ex-speedtest-wan'},[E('div',{class:'ex-card-title'},[E('h3',{},[label]),E('button',attrs,[_t('Executar teste')])]),E('div',{id:'ex-speedtest-'+wan+'-result',class:'ex-speedtest-result'},[E('span',{class:'ex-muted'},[available?_t('Sem resultado nesta sessão.'):_t('SEM CABO')])])]);},this);
 		const sortSelect=E('select',{id:'ex-device-sort-key',class:'cbi-input-select ex-device-sort-select','change':L.bind(function(ev){this.setDeviceSort(ev.currentTarget.value);},this)},[E('option',{value:'total'},[_t('Total consumido')]),E('option',{value:'now'},[_t('Agora (velocidade)')]),E('option',{value:'name'},[_t('Nome do aparelho')])]);sortSelect.value=this.deviceSortKey||'total';
 		const deviceSortControls=E('div',{class:'ex-device-sort-controls'},[E('span',{class:'ex-muted ex-device-sort-label'},[_t('Ordenar')]),sortSelect,E('button',{id:'ex-device-sort-dir',class:'ex-mini-button','click':L.bind(function(ev){this.toggleDeviceSortDirection(ev.currentTarget);},this)},[this.deviceSortKey==='name'?(this.deviceSortDir==='asc'?'A → Z':'Z → A'):(this.deviceSortDir==='desc'?_t('Maior primeiro'):_t('Menor primeiro'))])]);
-		const arkVersion=((this.capabilities.update||{}).current)||'—';
+		const arkVersion=((this.capabilities.update||{}).current)||(typeof ARK_BUILD_VERSION!=='undefined'?ARK_BUILD_VERSION:'—');
 		const mwanInterfaces=(data.mwan&&data.mwan.interfaces)||{}, mwanRunning=Object.keys(mwanInterfaces).some(function(k){return !!mwanInterfaces[k].running;});
 		const speedifyFeature=(this.capabilities.features&&this.capabilities.features.speedify)||{};
 		const mwanPaused=String(speedifyFeature.desired_state||'')==='connected'&&!mwanRunning;
@@ -36664,7 +36887,7 @@ const renderMethods = {
 			'wan': _t('🌐 Internet & Jogos'),
 			'wifi': _t('📶 Wi-Fi & Mesh'),
 			'devices': _t('📱 Aparelhos & LAN'),
-			'sqm_perf': _t('⚡ SQM CAKE & Desempenho'),
+			'sqm_perf': '⚡ ' + _t('SQM & Desempenho'),
 			'adblock': _t('🛡️ Bloqueador AdBlock'),
 			'upnp_dmz': _t('🎮 NAT, Full Cone & Portas'),
 			'wireguard': '🔒 WireGuard VPN',
@@ -36853,7 +37076,7 @@ const renderMethods = {
 					E('span', { id: 'ex-v2-stat-lan-pill', class: 'ex-pill ' + lanPillInitClass }, [lanPillInitText])
 				]),
 				E('div', { class: 'ex-v2-stat-body' }, [
-					makeRow(_t('Gateway LAN'), 'ex-v2-stat-lan-ip', '192.168.1.1'),
+					makeRow(_t('Gateway LAN'), 'ex-v2-stat-lan-ip', '—'),
 					makeRow(_t('Dispositivos Ativos'), 'ex-v2-stat-dev-count', _t('0 online')),
 					E('button', {
 						type: 'button',
@@ -36864,7 +37087,7 @@ const renderMethods = {
 					}, [
 						E('span', { class: 'ex-v2-stat-k' }, [_t('Controle de Filas (SQM)')]),
 						E('span', { style: 'display:inline-flex;align-items:center;gap:6px;' }, [
-							E('strong', { id: 'ex-v2-stat-sqm', class: 'ex-v2-stat-v' }, [_t('CAKE Ativo')]),
+							E('strong', { id: 'ex-v2-stat-sqm', class: 'ex-v2-stat-v' }, [_t('Verificando…')]),
 							E('span', { class: 'ex-muted', 'aria-hidden': 'true' }, ['→'])
 						])
 					])
@@ -37001,7 +37224,7 @@ const renderMethods = {
 			if (featureKey) el.setAttribute('data-ark-feature', featureKey);
 		});
 
-		const arkVersion = ((this.capabilities && this.capabilities.update) || {}).current || '2.0.1';
+		const arkVersion = ((this.capabilities && this.capabilities.update) || {}).current || (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : '—');
 		const luciOverviewHref = (typeof L !== 'undefined' && typeof L.url === 'function') ? L.url('admin/status/overview') : '/cgi-bin/luci/admin/status/overview';
 		const arkTelemetryHref = (typeof L !== 'undefined' && typeof L.url === 'function') ? L.url('admin/status/ark-telemetry') : '/cgi-bin/luci/admin/status/ark-telemetry';
 
@@ -37180,7 +37403,7 @@ const renderMethods = {
 			]),
 			E('div', { class: 'ex-v2-nav-group' }, [
 				E('div', { class: 'ex-v2-nav-group-title' }, [_t('OTIMIZAÇÃO, REDE & SEGURANÇA')]),
-				navBtn('sqm_perf', '⚡', _t('SQM CAKE & Desempenho'), 'ex-v2-nav-sqm-badge', isSatelliteOrAp(data) ? 'L2' : ((typeof this.isGamerSqmEnabled === 'function' && this.isGamerSqmEnabled(data)) ? _t('ATIVO') : 'OFF')),
+				navBtn('sqm_perf', '⚡', _t('SQM & Desempenho'), 'ex-v2-nav-sqm-badge', isSatelliteOrAp(data) ? 'L2' : ((typeof this.isGamerSqmEnabled === 'function' && this.isGamerSqmEnabled(data)) ? _t('ATIVO') : 'OFF')),
 				navBtn('adblock', '🛡️', _t('Bloqueador AdBlock'), 'ex-v2-nav-adblock-badge', 'DNS', 'adblock'),
 				navBtn('upnp_dmz', '🎮', _t('NAT, Full Cone & Portas'), 'ex-v2-nav-upnp-badge', 'NAT', 'upnp'),
 				navBtn('wireguard', '🔒', 'WireGuard VPN', 'ex-v2-nav-wg-badge', 'VPN', 'wireguard'),
@@ -37695,50 +37918,56 @@ const renderTabsMethods = {
 		}
 
 		// 2. Update Quick Status Strip Pills
+		const capsFailed = !!(this.capabilities && this.capabilities._failed);
 		const adblockFeat = (this.feature && this.feature('adblock')) || {};
 		const adEl = document.getElementById('ex-v2-pill-adblock');
 		if (adEl) {
-			adEl.textContent = !adblockFeat.installed ? _t('🛠️ Instalar') : (adblockFeat.active ? _t('Ativo (DNS)') : _t('Standby'));
-			adEl.className = 'ex-v2-qp-val ' + (adblockFeat.active ? 'is-online' : '');
+			adEl.textContent = capsFailed ? _t('Verificando…') : (!adblockFeat.installed ? _t('🛠️ Instalar') : (adblockFeat.active ? _t('Ativo (DNS)') : _t('Standby')));
+			adEl.className = 'ex-v2-qp-val ' + (!capsFailed && adblockFeat.active ? 'is-online' : '');
 		}
 
 		const sqmFeat = (this.feature && this.feature('sqm')) || {};
 		const qosPill = document.getElementById('ex-qos-status');
 		const sqmEl = document.getElementById('ex-v2-pill-sqm');
+		const activeEng = (typeof this.resolveSqmEngine === 'function')
+			? this.resolveSqmEngine(data)
+			: ((Object.keys(values((data && data.sqm) || {})).some(function(k) {
+				const q = values((data && data.sqm) || {})[k];
+				return !!(q && typeof q === 'object' && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
+			}) || !!(this.arkSqmAuditCache && this.arkSqmAuditCache.sqm_engine === 'hfsc_fq_codel')) ? 'hfsc_fq_codel' : 'cake');
+		const navSqmLabel = document.querySelector('#ex-v2-nav-sqm_perf .ex-v2-nav-label');
+		if (navSqmLabel) {
+			const desiredSqmLabel = activeEng === 'ark_shaper' ? _t('ARK Shaper v2') : _t('SQM & Desempenho');
+			if (navSqmLabel.textContent !== desiredSqmLabel) navSqmLabel.textContent = desiredSqmLabel;
+		}
 		if (sqmEl) {
-			const isSqmOn = sqmFeat.installed && ((typeof this.isGamerSqmEnabled === 'function' && this.isGamerSqmEnabled(data)) || (qosPill && qosPill.classList.contains('online')) || sqmFeat.active);
-			const activeEng = (typeof this.resolveSqmEngine === 'function')
-				? this.resolveSqmEngine(data)
-				: ((Object.keys(values((data && data.sqm) || {})).some(function(k) {
-					const q = values((data && data.sqm) || {})[k];
-					return !!(q && typeof q === 'object' && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
-				}) || !!(this.arkSqmAuditCache && this.arkSqmAuditCache.sqm_engine === 'hfsc_fq_codel')) ? 'hfsc_fq_codel' : 'cake');
+			const isSqmOn = ((typeof this.isGamerSqmEnabled === 'function' && this.isGamerSqmEnabled(data)) || (qosPill && qosPill.classList.contains('online')) || (sqmFeat.installed && sqmFeat.active));
 			const activeModelLabel = activeEng === 'ark_shaper'
 				? _t('ARK Shaper v2 (Ativo)')
 				: (activeEng === 'hfsc_fq_codel' ? _t('HFSC + FQ-CoDel (Ativo)') : _t('CAKE Layer Cake (Ativo)'));
-			sqmEl.textContent = !sqmFeat.installed ? _t('🛠️ Instalar') : (isSqmOn ? activeModelLabel : _t('Standby'));
+			sqmEl.textContent = (capsFailed && !isSqmOn) ? _t('Verificando…') : ((!sqmFeat.installed && !isSqmOn) ? _t('🛠️ Instalar') : (isSqmOn ? activeModelLabel : _t('Standby')));
 			sqmEl.className = 'ex-v2-qp-val ' + (isSqmOn ? 'is-online' : '');
 		}
 
 		const wgFeat = (this.feature && this.feature('wireguard')) || {};
 		const wgEl = document.getElementById('ex-v2-pill-wg');
 		if (wgEl) {
-			wgEl.textContent = !wgFeat.installed ? _t('🛠️ Instalar') : (wgFeat.active ? _t('wg0 Ativo') : _t('Standby'));
-			wgEl.className = 'ex-v2-qp-val ' + (wgFeat.active ? 'is-online' : '');
+			wgEl.textContent = capsFailed ? _t('Verificando…') : (!wgFeat.installed ? _t('🛠️ Instalar') : (wgFeat.active ? _t('wg0 Ativo') : _t('Standby')));
+			wgEl.className = 'ex-v2-qp-val ' + (!capsFailed && wgFeat.active ? 'is-online' : '');
 		}
 
 		const ksmbdFeat = (this.feature && this.feature('ksmbd')) || {};
 		const ksmbdEl = document.getElementById('ex-v2-pill-ksmbd');
 		if (ksmbdEl) {
-			ksmbdEl.textContent = ksmbdFeat.active ? _t('SMB 3.1.1 Ativo') : (ksmbdFeat.installed ? _t('Pronto') : _t('🛠️ Instalar'));
-			ksmbdEl.className = 'ex-v2-qp-val ' + (ksmbdFeat.active ? 'is-online' : '');
+			ksmbdEl.textContent = capsFailed ? _t('Verificando…') : (ksmbdFeat.active ? _t('SMB 3.1.1 Ativo') : (ksmbdFeat.installed ? _t('Pronto') : _t('🛠️ Instalar')));
+			ksmbdEl.className = 'ex-v2-qp-val ' + (!capsFailed && ksmbdFeat.active ? 'is-online' : '');
 		}
 
 		const wolFeat = (this.feature && this.feature('wol')) || {};
 		const wolEl = document.getElementById('ex-v2-pill-wol');
 		if (wolEl) {
-			wolEl.textContent = wolFeat.installed ? (wolFeat.active ? _t('Pronto') : _t('Pausado')) : _t('🛠️ Instalar');
-			wolEl.className = 'ex-v2-qp-val ' + (wolFeat.installed && wolFeat.active ? 'is-online' : '');
+			wolEl.textContent = capsFailed ? _t('Verificando…') : (wolFeat.installed ? (wolFeat.active ? _t('Pronto') : _t('Pausado')) : _t('🛠️ Instalar'));
+			wolEl.className = 'ex-v2-qp-val ' + (!capsFailed && wolFeat.installed && wolFeat.active ? 'is-online' : '');
 		}
 
 		const hw = (data && data.hardwareInfo) || (this.capabilities && this.capabilities.hardware) || {};

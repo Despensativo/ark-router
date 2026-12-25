@@ -2594,11 +2594,37 @@ handle_ezsetup() {
 	features)
 		cache="${ARK_ROOT}/tmp/ark-features.cache"
 		if [ -s "$cache" ] && [ "$2" != "force" ] && [ -z "${ARK_MUTATION_LOCK_HELD:-}" ] && [ -z "${HTTP_ACCEPT_LANGUAGE:-}" ]; then
-			now="$(date +%s)"
-			mtime="$(date -r "$cache" +%s 2>/dev/null || echo 0)"
-			if [ $((now - mtime)) -lt 20 ] 2>/dev/null; then
-				cat "$cache"
-				exit 0
+			_fc_stale=0
+			for _fc_cfg in \
+				"${ARK_ROOT}/etc/config/equipe_dashboard" \
+				"${ARK_ROOT}/etc/config/sqm" \
+				"${ARK_ROOT}/etc/config/ark_shaper" \
+				"${ARK_ROOT}/etc/config/network" \
+				"${ARK_ROOT}/etc/config/wireless" \
+				"${ARK_ROOT}/etc/config/luci" \
+				"${ARK_ROOT}/etc/config/mwan3" \
+				"${ARK_ROOT}/etc/config/dhcp" \
+				"${ARK_ROOT}/etc/config/uhttpd" \
+				"${ARK_ROOT}/etc/config/adblock" \
+				"${ARK_ROOT}/etc/config/upnpd" \
+				"${ARK_ROOT}/etc/config/starlink_telemetry" \
+				"${ARK_ROOT}/etc/config/zerotier" \
+				"${ARK_ROOT}/etc/config/equipe_perf" \
+				"${ARK_ROOT}/etc/openwrt_release"; do
+				if [ -e "$_fc_cfg" ] && [ "$_fc_cfg" -nt "$cache" ]; then
+					_fc_stale=1
+					break
+				fi
+			done
+			if [ "$_fc_stale" = "0" ]; then
+				now="$(date +%s 2>/dev/null || echo 0)"
+				mtime="$(date -r "$cache" +%s 2>/dev/null || stat -c %Y "$cache" 2>/dev/null || stat -f %m "$cache" 2>/dev/null || echo 0)"
+				case "$now" in ''|*[!0-9]*) now=0 ;; esac
+				case "$mtime" in ''|*[!0-9]*) mtime=0 ;; esac
+				if [ "$mtime" -gt 0 ] && [ "$now" -ge "$mtime" ] && [ $((now - mtime)) -lt 120 ] 2>/dev/null; then
+					cat "$cache"
+					exit 0
+				fi
 			fi
 		fi
 		features_payload() {

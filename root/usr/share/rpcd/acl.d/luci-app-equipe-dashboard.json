@@ -31,6 +31,7 @@
 				"/www/luci-static/resources/preload": [ "list" ]
 			},
 			"ubus": {
+				"ark.turbo": [ "hw_info", "perf_status", "fast_poll" ],
 				"cgi-io": [ "exec" ],
 				"file": [ "exec", "read", "list" ],
 				"iwinfo": [ "assoclist", "survey", "scan", "freqlist", "countrylist", "info", "txpowerlist", "phyname" ],
@@ -42,7 +43,7 @@
 				"system": [ "board", "info" ],
 				"uci": [ "changes", "get" ]
 			},
-			"uci": [ "attendedsysupgrade", "dhcp", "equipe_dashboard", "equipe_devices", "equipe_perf", "firewall", "luci", "mwan3", "network", "qos_equipe", "sqm", "system", "wireless" ]
+			"uci": [ "ark_shaper", "attendedsysupgrade", "dhcp", "equipe_dashboard", "equipe_devices", "equipe_perf", "firewall", "luci", "mwan3", "network", "qos_equipe", "sqm", "system", "wireless" ]
 		},
 		"write": {
 			"file": {
@@ -53,7 +54,7 @@
 				"file": [ "exec" ],
 				"uci": [ "add", "apply", "commit", "delete", "set" ]
 			},
-			"uci": [ "attendedsysupgrade", "dhcp", "equipe_dashboard", "equipe_devices", "equipe_perf", "firewall", "luci", "mwan3", "network", "qos_equipe", "sqm", "system", "wireless" ]
+			"uci": [ "ark_shaper", "attendedsysupgrade", "dhcp", "equipe_dashboard", "equipe_devices", "equipe_perf", "firewall", "luci", "mwan3", "network", "qos_equipe", "sqm", "system", "wireless" ]
 		}
 	}
 }

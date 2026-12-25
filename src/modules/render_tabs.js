@@ -193,50 +193,56 @@ const renderTabsMethods = {
 		}
 
 		// 2. Update Quick Status Strip Pills
+		const capsFailed = !!(this.capabilities && this.capabilities._failed);
 		const adblockFeat = (this.feature && this.feature('adblock')) || {};
 		const adEl = document.getElementById('ex-v2-pill-adblock');
 		if (adEl) {
-			adEl.textContent = !adblockFeat.installed ? _t('🛠️ Instalar') : (adblockFeat.active ? _t('Ativo (DNS)') : _t('Standby'));
-			adEl.className = 'ex-v2-qp-val ' + (adblockFeat.active ? 'is-online' : '');
+			adEl.textContent = capsFailed ? _t('Verificando…') : (!adblockFeat.installed ? _t('🛠️ Instalar') : (adblockFeat.active ? _t('Ativo (DNS)') : _t('Standby')));
+			adEl.className = 'ex-v2-qp-val ' + (!capsFailed && adblockFeat.active ? 'is-online' : '');
 		}
 
 		const sqmFeat = (this.feature && this.feature('sqm')) || {};
 		const qosPill = document.getElementById('ex-qos-status');
 		const sqmEl = document.getElementById('ex-v2-pill-sqm');
+		const activeEng = (typeof this.resolveSqmEngine === 'function')
+			? this.resolveSqmEngine(data)
+			: ((Object.keys(values((data && data.sqm) || {})).some(function(k) {
+				const q = values((data && data.sqm) || {})[k];
+				return !!(q && typeof q === 'object' && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
+			}) || !!(this.arkSqmAuditCache && this.arkSqmAuditCache.sqm_engine === 'hfsc_fq_codel')) ? 'hfsc_fq_codel' : 'cake');
+		const navSqmLabel = document.querySelector('#ex-v2-nav-sqm_perf .ex-v2-nav-label');
+		if (navSqmLabel) {
+			const desiredSqmLabel = activeEng === 'ark_shaper' ? _t('ARK Shaper v2') : _t('SQM & Desempenho');
+			if (navSqmLabel.textContent !== desiredSqmLabel) navSqmLabel.textContent = desiredSqmLabel;
+		}
 		if (sqmEl) {
-			const isSqmOn = sqmFeat.installed && ((typeof this.isGamerSqmEnabled === 'function' && this.isGamerSqmEnabled(data)) || (qosPill && qosPill.classList.contains('online')) || sqmFeat.active);
-			const activeEng = (typeof this.resolveSqmEngine === 'function')
-				? this.resolveSqmEngine(data)
-				: ((Object.keys(values((data && data.sqm) || {})).some(function(k) {
-					const q = values((data && data.sqm) || {})[k];
-					return !!(q && typeof q === 'object' && (q.ark_engine === 'hfsc_fq_codel' || q.script === 'ark_hfsc_fqcodel.qos'));
-				}) || !!(this.arkSqmAuditCache && this.arkSqmAuditCache.sqm_engine === 'hfsc_fq_codel')) ? 'hfsc_fq_codel' : 'cake');
+			const isSqmOn = ((typeof this.isGamerSqmEnabled === 'function' && this.isGamerSqmEnabled(data)) || (qosPill && qosPill.classList.contains('online')) || (sqmFeat.installed && sqmFeat.active));
 			const activeModelLabel = activeEng === 'ark_shaper'
 				? _t('ARK Shaper v2 (Ativo)')
 				: (activeEng === 'hfsc_fq_codel' ? _t('HFSC + FQ-CoDel (Ativo)') : _t('CAKE Layer Cake (Ativo)'));
-			sqmEl.textContent = !sqmFeat.installed ? _t('🛠️ Instalar') : (isSqmOn ? activeModelLabel : _t('Standby'));
+			sqmEl.textContent = (capsFailed && !isSqmOn) ? _t('Verificando…') : ((!sqmFeat.installed && !isSqmOn) ? _t('🛠️ Instalar') : (isSqmOn ? activeModelLabel : _t('Standby')));
 			sqmEl.className = 'ex-v2-qp-val ' + (isSqmOn ? 'is-online' : '');
 		}
 
 		const wgFeat = (this.feature && this.feature('wireguard')) || {};
 		const wgEl = document.getElementById('ex-v2-pill-wg');
 		if (wgEl) {
-			wgEl.textContent = !wgFeat.installed ? _t('🛠️ Instalar') : (wgFeat.active ? _t('wg0 Ativo') : _t('Standby'));
-			wgEl.className = 'ex-v2-qp-val ' + (wgFeat.active ? 'is-online' : '');
+			wgEl.textContent = capsFailed ? _t('Verificando…') : (!wgFeat.installed ? _t('🛠️ Instalar') : (wgFeat.active ? _t('wg0 Ativo') : _t('Standby')));
+			wgEl.className = 'ex-v2-qp-val ' + (!capsFailed && wgFeat.active ? 'is-online' : '');
 		}
 
 		const ksmbdFeat = (this.feature && this.feature('ksmbd')) || {};
 		const ksmbdEl = document.getElementById('ex-v2-pill-ksmbd');
 		if (ksmbdEl) {
-			ksmbdEl.textContent = ksmbdFeat.active ? _t('SMB 3.1.1 Ativo') : (ksmbdFeat.installed ? _t('Pronto') : _t('🛠️ Instalar'));
-			ksmbdEl.className = 'ex-v2-qp-val ' + (ksmbdFeat.active ? 'is-online' : '');
+			ksmbdEl.textContent = capsFailed ? _t('Verificando…') : (ksmbdFeat.active ? _t('SMB 3.1.1 Ativo') : (ksmbdFeat.installed ? _t('Pronto') : _t('🛠️ Instalar')));
+			ksmbdEl.className = 'ex-v2-qp-val ' + (!capsFailed && ksmbdFeat.active ? 'is-online' : '');
 		}
 
 		const wolFeat = (this.feature && this.feature('wol')) || {};
 		const wolEl = document.getElementById('ex-v2-pill-wol');
 		if (wolEl) {
-			wolEl.textContent = wolFeat.installed ? (wolFeat.active ? _t('Pronto') : _t('Pausado')) : _t('🛠️ Instalar');
-			wolEl.className = 'ex-v2-qp-val ' + (wolFeat.installed && wolFeat.active ? 'is-online' : '');
+			wolEl.textContent = capsFailed ? _t('Verificando…') : (wolFeat.installed ? (wolFeat.active ? _t('Pronto') : _t('Pausado')) : _t('🛠️ Instalar'));
+			wolEl.className = 'ex-v2-qp-val ' + (!capsFailed && wolFeat.installed && wolFeat.active ? 'is-online' : '');
 		}
 
 		const hw = (data && data.hardwareInfo) || (this.capabilities && this.capabilities.hardware) || {};

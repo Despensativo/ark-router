@@ -3500,8 +3500,8 @@ ark_release_mutation_lock() {
 ark_invalidate_caches() {
 	local pfx="${ARK_ROOT:-}"
 	rm -f \
-		"${pfx}/tmp/ark-hw-cache.ts" "${pfx}/tmp/ark-hw-cache.json" "${pfx}/tmp/ark-hw-info-cache.ts" \
-		"${pfx}/tmp/ark-perf-cache.ts" "${pfx}/tmp/ark-perf-cache.json" "${pfx}/tmp/ark-perf-status-cache.ts" \
+		"${pfx}/tmp/ark-hw-cache.ts" "${pfx}/tmp/ark-hw-cache.json" "${pfx}/tmp/ark-hw-info-cache.ts" "${pfx}/tmp/ark-hw-static-v3.json" \
+		"${pfx}/tmp/ark-perf-cache.ts" "${pfx}/tmp/ark-perf-cache.json" "${pfx}/tmp/ark-perf-status-cache.ts" "${pfx}/tmp/ark-perf-static-v3.json" \
 		"${pfx}/tmp/ark-stations-cache.ts" "${pfx}/tmp/ark-stations-cache.json" \
 		"${pfx}/tmp/ark-mwan-cache.ts" "${pfx}/tmp/ark-mwan-cache.json" \
 		"${pfx}/tmp/ark-lan-cache.ts" "${pfx}/tmp/ark-lan-cache.json" \

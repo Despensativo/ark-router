@@ -269,7 +269,7 @@ const renderMethods = {
 		const speedWanCard=L.bind(function(wan,label,available){const attrs={class:'ex-mini-button','click':L.bind(this.startSpeedtest,this,wan,label)};if(!available)attrs.disabled=true;return E('div',{class:'ex-speedtest-wan'},[E('div',{class:'ex-card-title'},[E('h3',{},[label]),E('button',attrs,[_t('Executar teste')])]),E('div',{id:'ex-speedtest-'+wan+'-result',class:'ex-speedtest-result'},[E('span',{class:'ex-muted'},[available?_t('Sem resultado nesta sessão.'):_t('SEM CABO')])])]);},this);
 		const sortSelect=E('select',{id:'ex-device-sort-key',class:'cbi-input-select ex-device-sort-select','change':L.bind(function(ev){this.setDeviceSort(ev.currentTarget.value);},this)},[E('option',{value:'total'},[_t('Total consumido')]),E('option',{value:'now'},[_t('Agora (velocidade)')]),E('option',{value:'name'},[_t('Nome do aparelho')])]);sortSelect.value=this.deviceSortKey||'total';
 		const deviceSortControls=E('div',{class:'ex-device-sort-controls'},[E('span',{class:'ex-muted ex-device-sort-label'},[_t('Ordenar')]),sortSelect,E('button',{id:'ex-device-sort-dir',class:'ex-mini-button','click':L.bind(function(ev){this.toggleDeviceSortDirection(ev.currentTarget);},this)},[this.deviceSortKey==='name'?(this.deviceSortDir==='asc'?'A → Z':'Z → A'):(this.deviceSortDir==='desc'?_t('Maior primeiro'):_t('Menor primeiro'))])]);
-		const arkVersion=((this.capabilities.update||{}).current)||'—';
+		const arkVersion=((this.capabilities.update||{}).current)||(typeof ARK_BUILD_VERSION!=='undefined'?ARK_BUILD_VERSION:'—');
 		const mwanInterfaces=(data.mwan&&data.mwan.interfaces)||{}, mwanRunning=Object.keys(mwanInterfaces).some(function(k){return !!mwanInterfaces[k].running;});
 		const speedifyFeature=(this.capabilities.features&&this.capabilities.features.speedify)||{};
 		const mwanPaused=String(speedifyFeature.desired_state||'')==='connected'&&!mwanRunning;
@@ -2840,7 +2840,7 @@ const renderMethods = {
 			'wan': _t('🌐 Internet & Jogos'),
 			'wifi': _t('📶 Wi-Fi & Mesh'),
 			'devices': _t('📱 Aparelhos & LAN'),
-			'sqm_perf': _t('⚡ SQM CAKE & Desempenho'),
+			'sqm_perf': '⚡ ' + _t('SQM & Desempenho'),
 			'adblock': _t('🛡️ Bloqueador AdBlock'),
 			'upnp_dmz': _t('🎮 NAT, Full Cone & Portas'),
 			'wireguard': '🔒 WireGuard VPN',
@@ -3029,7 +3029,7 @@ const renderMethods = {
 					E('span', { id: 'ex-v2-stat-lan-pill', class: 'ex-pill ' + lanPillInitClass }, [lanPillInitText])
 				]),
 				E('div', { class: 'ex-v2-stat-body' }, [
-					makeRow(_t('Gateway LAN'), 'ex-v2-stat-lan-ip', '192.168.1.1'),
+					makeRow(_t('Gateway LAN'), 'ex-v2-stat-lan-ip', '—'),
 					makeRow(_t('Dispositivos Ativos'), 'ex-v2-stat-dev-count', _t('0 online')),
 					E('button', {
 						type: 'button',
@@ -3040,7 +3040,7 @@ const renderMethods = {
 					}, [
 						E('span', { class: 'ex-v2-stat-k' }, [_t('Controle de Filas (SQM)')]),
 						E('span', { style: 'display:inline-flex;align-items:center;gap:6px;' }, [
-							E('strong', { id: 'ex-v2-stat-sqm', class: 'ex-v2-stat-v' }, [_t('CAKE Ativo')]),
+							E('strong', { id: 'ex-v2-stat-sqm', class: 'ex-v2-stat-v' }, [_t('Verificando…')]),
 							E('span', { class: 'ex-muted', 'aria-hidden': 'true' }, ['→'])
 						])
 					])
@@ -3177,7 +3177,7 @@ const renderMethods = {
 			if (featureKey) el.setAttribute('data-ark-feature', featureKey);
 		});
 
-		const arkVersion = ((this.capabilities && this.capabilities.update) || {}).current || '2.0.1';
+		const arkVersion = ((this.capabilities && this.capabilities.update) || {}).current || (typeof ARK_BUILD_VERSION !== 'undefined' ? ARK_BUILD_VERSION : '—');
 		const luciOverviewHref = (typeof L !== 'undefined' && typeof L.url === 'function') ? L.url('admin/status/overview') : '/cgi-bin/luci/admin/status/overview';
 		const arkTelemetryHref = (typeof L !== 'undefined' && typeof L.url === 'function') ? L.url('admin/status/ark-telemetry') : '/cgi-bin/luci/admin/status/ark-telemetry';
 
@@ -3356,7 +3356,7 @@ const renderMethods = {
 			]),
 			E('div', { class: 'ex-v2-nav-group' }, [
 				E('div', { class: 'ex-v2-nav-group-title' }, [_t('OTIMIZAÇÃO, REDE & SEGURANÇA')]),
-				navBtn('sqm_perf', '⚡', _t('SQM CAKE & Desempenho'), 'ex-v2-nav-sqm-badge', isSatelliteOrAp(data) ? 'L2' : ((typeof this.isGamerSqmEnabled === 'function' && this.isGamerSqmEnabled(data)) ? _t('ATIVO') : 'OFF')),
+				navBtn('sqm_perf', '⚡', _t('SQM & Desempenho'), 'ex-v2-nav-sqm-badge', isSatelliteOrAp(data) ? 'L2' : ((typeof this.isGamerSqmEnabled === 'function' && this.isGamerSqmEnabled(data)) ? _t('ATIVO') : 'OFF')),
 				navBtn('adblock', '🛡️', _t('Bloqueador AdBlock'), 'ex-v2-nav-adblock-badge', 'DNS', 'adblock'),
 				navBtn('upnp_dmz', '🎮', _t('NAT, Full Cone & Portas'), 'ex-v2-nav-upnp-badge', 'NAT', 'upnp'),
 				navBtn('wireguard', '🔒', 'WireGuard VPN', 'ex-v2-nav-wg-badge', 'VPN', 'wireguard'),
