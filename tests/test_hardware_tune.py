@@ -615,6 +615,32 @@ echo "8c_wifi_pppoe=$(ark_hw_compute_rps_target pppoe-wan 8 1 "$wlist")"
         with open(os.path.join(self.sb.sys_net, "pppoe-wan", "gro_flush_timeout")) as f:
             self.assertEqual(f.read().strip(), "0")
 
+    def test_15b_ark_shaper_manual_gso_max_bytes_preserved(self):
+        """hw-tune nao deve sobrescrever ark_shaper.main.gso_max_bytes manual (ex.: 6144) para 16384/8192"""
+        self.sb.uci_set("sqm.wan1.enabled=1")
+        self.sb.uci_set("sqm.wan1.download=785000")
+        self.sb.uci_set("sqm.wan1.upload=685000")
+        self.sb.uci_set("ark_shaper.main=shaper")
+        self.sb.uci_set("ark_shaper.main.enabled=1")
+        self.sb.uci_set("ark_shaper.main.engine=ark_shaper")
+        self.sb.uci_set("ark_shaper.main.gso_max_bytes=6144")
+
+        res_man = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_latency_profile; echo "$ARK_LAT_MODE|$ARK_GRO_CAP|$ARK_GSO_CAP"')
+        self.assertEqual(res_man.returncode, 0, res_man.stderr)
+        self.assertEqual(res_man.stdout.strip(), "sqm|16384|6144")
+
+        # When gso_max_bytes=0 (auto), keep speed-tier calculation (16384 for 685 Mbps)
+        self.sb.uci_set("ark_shaper.main.gso_max_bytes=0")
+        res_auto = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_latency_profile; echo "$ARK_LAT_MODE|$ARK_GRO_CAP|$ARK_GSO_CAP"')
+        self.assertEqual(res_auto.returncode, 0, res_auto.stderr)
+        self.assertEqual(res_auto.stdout.strip(), "sqm|16384|16384")
+
+        # When gso_max_bytes is invalid (<1500), ignore and keep safe speed-tier value
+        self.sb.uci_set("ark_shaper.main.gso_max_bytes=100")
+        res_bad = self.sb.run_sh('. "$ARK_LIB_DIR/hw-tune.sh"; ark_hw_latency_profile; echo "$ARK_GSO_CAP"')
+        self.assertEqual(res_bad.returncode, 0, res_bad.stderr)
+        self.assertEqual(res_bad.stdout.strip(), "16384")
+
     def test_16_cpufreq_thermal_guard_and_fixed_pll_noop(self):
         """Valida cpufreq adaptativo: no-op em SoC sem cpufreq (MT7986), performance <75C e recuo termico >=75C"""
         # 1. Sem cpufreq (como MT7986A): deve retornar 0 silenciosamente

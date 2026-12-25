@@ -441,6 +441,18 @@ ark_hw_latency_profile() {
 		else
 			ARK_GSO_CAP="$ARK_GRO_CAP"
 		fi
+		# Respect explicit manual gso_max_bytes configured in ARK Shaper v2 (do not clobber back to 16384/8192)
+		if [ "$(_ark_hw_uci get ark_shaper.main.enabled || echo '0')" = "1" ]; then
+			local _as_eng _as_gso
+			_as_eng="$(_ark_hw_uci get ark_shaper.main.engine || echo 'ark_shaper')"
+			if [ -z "$_as_eng" ] || [ "$_as_eng" = "ark_shaper" ]; then
+				_as_gso="$(_ark_hw_uci get ark_shaper.main.gso_max_bytes || echo '0')"
+				case "$_as_gso" in ''|*[!0-9]*) _as_gso=0 ;; esac
+				if [ "$_as_gso" -ge 1500 ] 2>/dev/null && [ "$_as_gso" -le 65536 ] 2>/dev/null; then
+					ARK_GSO_CAP="$_as_gso"
+				fi
+			fi
+		fi
 		ARK_GRO_TO=20000
 		ARK_NAPI_DEF=2
 		ARK_BUDGET_USECS=4000

@@ -471,7 +471,7 @@
 | `ark_fw4_gaming_ports_resync_hook()` | `42–69` | 28L |
 | `ark_fw4_doctor_auto_hook()` | `71–104` | 34L |
 
-### `root/usr/lib/ark/hw-tune.sh` (3459 linhas, 59 funções)
+### `root/usr/lib/ark/hw-tune.sh` (3471 linhas, 59 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -488,52 +488,52 @@
 | `ark_hw_has_ingress_sqm()` | `335–345` | 11L |
 | `_ark_hw_singleq_ingress_slot()` | `348–378` | 31L |
 | `_ark_hw_has_singleq_egress_sqm()` | `381–401` | 21L |
-| `ark_hw_latency_profile()` | `404–462` | 59L |
-| `ark_hw_apply_budget_usecs()` | `466–484` | 19L |
-| `ark_hw_apply_gaming_napi_budget()` | `488–510` | 23L |
-| `ark_hw_apply_gso_gro_caps()` | `515–544` | 30L |
-| `ark_hw_apply_iface_latency()` | `547–597` | 51L |
-| `ark_hw_compute_rps_target()` | `604–877` | 274L |
-| `_ark_hw_is_2c_router_sqm()` | `880–886` | 7L |
-| `_ark_hw_is_2c_ipoe_sqm()` | `889–899` | 11L |
-| `_ark_hw_is_2c_ipoe_cake_mq()` | `902–915` | 14L |
-| `_ark_hw_has_pppoe_or_sqm()` | `918–935` | 18L |
-| `_ark_hw_is_ap_mode()` | `938–955` | 18L |
-| `ark_hw_compute_ram_tier_params()` | `958–1017` | 60L |
-| `ark_hw_bridger_ensure_uplink()` | `1020–1037` | 18L |
-| `ark_hw_tune_irq_affinity()` | `1040–1257` | 218L |
-| `ark_hw_max_thermal_mc()` | `1264–1288` | 25L |
-| `ark_hw_tune_usb_nic()` | `1291–1317` | 27L |
-| `ark_hw_disable_power_saving()` | `1321–1461` | 141L |
-| `ark_hw_tune_cpufreq()` | `1464–1533` | 70L |
-| `ark_hw_is_mt7981_soc()` | `1541–1547` | 7L |
-| `ark_hw_wed_set_disabled()` | `1551–1584` | 34L |
-| `ark_hw_collect_offload_telemetry()` | `1594–1714` | 121L |
-| `ark_hw_doctor_audit_wed()` | `1718–1778` | 61L |
-| `ark_is_packet_steering_enabled()` | `1781–1793` | 13L |
-| `ark_hw_apply_xps_all()` | `1796–1867` | 72L |
-| `ark_hw_apply_rps_all()` | `1870–1922` | 53L |
-| `ark_hw_sync_pppoe_parent_rxhash()` | `1926–2009` | 84L |
-| `ark_sync_packet_steering()` | `2012–2080` | 69L |
-| `_ark_write_hybrid_ft_nft()` | `2082–2128` | 47L |
-| `_ark_write_egress_wash_nft()` | `2132–2147` | 16L |
-| `_ark_clear_egress_wash_tc()` | `2151–2162` | 12L |
-| `_ark_sync_egress_wash()` | `2164–2243` | 80L |
-| `_ark_write_wifi_tag_nft()` | `2245–2259` | 15L |
-| `_ark_sync_wifi_tag()` | `2263–2323` | 61L |
-| `ark_sync_hybrid_wifi_cake_rate()` | `2328–2419` | 92L |
-| `ark_sqm_hybrid_cutoff_kbps()` | `2422–2474` | 53L |
-| `_ark_ensure_fw3_resync_include()` | `2477–2489` | 13L |
-| `_ark_sync_hybrid_flow_offload_fw3()` | `2493–2609` | 117L |
-| `_ark_sync_priority_devices_fw3()` | `2612–2675` | 64L |
-| `_ark_hw_mark_ootb_done()` | `2677–2684` | 8L |
-| `_ark_hw_mark_ootb_deferred()` | `2686–2692` | 7L |
-| `ark_hw_maybe_enable_ootb_offload()` | `2696–2803` | 108L |
-| `ark_sync_hybrid_flow_offload()` | `2806–3144` | 339L |
-| `ark_sync_priority_devices_nft()` | `3148–3202` | 55L |
-| `_ark_hw_htmode_to_width()` | `3234–3243` | 10L |
-| `ark_hw_reset_wifi_aql_defaults()` | `3245–3266` | 22L |
-| `ark_hw_apply_wifi_aql()` | `3268–3459` | 192L |
+| `ark_hw_latency_profile()` | `404–474` | 71L |
+| `ark_hw_apply_budget_usecs()` | `478–496` | 19L |
+| `ark_hw_apply_gaming_napi_budget()` | `500–522` | 23L |
+| `ark_hw_apply_gso_gro_caps()` | `527–556` | 30L |
+| `ark_hw_apply_iface_latency()` | `559–609` | 51L |
+| `ark_hw_compute_rps_target()` | `616–889` | 274L |
+| `_ark_hw_is_2c_router_sqm()` | `892–898` | 7L |
+| `_ark_hw_is_2c_ipoe_sqm()` | `901–911` | 11L |
+| `_ark_hw_is_2c_ipoe_cake_mq()` | `914–927` | 14L |
+| `_ark_hw_has_pppoe_or_sqm()` | `930–947` | 18L |
+| `_ark_hw_is_ap_mode()` | `950–967` | 18L |
+| `ark_hw_compute_ram_tier_params()` | `970–1029` | 60L |
+| `ark_hw_bridger_ensure_uplink()` | `1032–1049` | 18L |
+| `ark_hw_tune_irq_affinity()` | `1052–1269` | 218L |
+| `ark_hw_max_thermal_mc()` | `1276–1300` | 25L |
+| `ark_hw_tune_usb_nic()` | `1303–1329` | 27L |
+| `ark_hw_disable_power_saving()` | `1333–1473` | 141L |
+| `ark_hw_tune_cpufreq()` | `1476–1545` | 70L |
+| `ark_hw_is_mt7981_soc()` | `1553–1559` | 7L |
+| `ark_hw_wed_set_disabled()` | `1563–1596` | 34L |
+| `ark_hw_collect_offload_telemetry()` | `1606–1726` | 121L |
+| `ark_hw_doctor_audit_wed()` | `1730–1790` | 61L |
+| `ark_is_packet_steering_enabled()` | `1793–1805` | 13L |
+| `ark_hw_apply_xps_all()` | `1808–1879` | 72L |
+| `ark_hw_apply_rps_all()` | `1882–1934` | 53L |
+| `ark_hw_sync_pppoe_parent_rxhash()` | `1938–2021` | 84L |
+| `ark_sync_packet_steering()` | `2024–2092` | 69L |
+| `_ark_write_hybrid_ft_nft()` | `2094–2140` | 47L |
+| `_ark_write_egress_wash_nft()` | `2144–2159` | 16L |
+| `_ark_clear_egress_wash_tc()` | `2163–2174` | 12L |
+| `_ark_sync_egress_wash()` | `2176–2255` | 80L |
+| `_ark_write_wifi_tag_nft()` | `2257–2271` | 15L |
+| `_ark_sync_wifi_tag()` | `2275–2335` | 61L |
+| `ark_sync_hybrid_wifi_cake_rate()` | `2340–2431` | 92L |
+| `ark_sqm_hybrid_cutoff_kbps()` | `2434–2486` | 53L |
+| `_ark_ensure_fw3_resync_include()` | `2489–2501` | 13L |
+| `_ark_sync_hybrid_flow_offload_fw3()` | `2505–2621` | 117L |
+| `_ark_sync_priority_devices_fw3()` | `2624–2687` | 64L |
+| `_ark_hw_mark_ootb_done()` | `2689–2696` | 8L |
+| `_ark_hw_mark_ootb_deferred()` | `2698–2704` | 7L |
+| `ark_hw_maybe_enable_ootb_offload()` | `2708–2815` | 108L |
+| `ark_sync_hybrid_flow_offload()` | `2818–3156` | 339L |
+| `ark_sync_priority_devices_nft()` | `3160–3214` | 55L |
+| `_ark_hw_htmode_to_width()` | `3246–3255` | 10L |
+| `ark_hw_reset_wifi_aql_defaults()` | `3257–3278` | 22L |
+| `ark_hw_apply_wifi_aql()` | `3280–3471` | 192L |
 
 ### `root/usr/lib/ark/led.sh` (840 linhas, 14 funções)
 

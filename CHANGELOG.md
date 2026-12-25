@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.2
+
+- **Atualização Incremental v3.0.2 (25/12/2026)**:
+  - hw-tune.sh passa a respeitar ark_shaper.main.gso_max_bytes manual (1500..65536 B) sem sobrescrever para 8192/16384/32768 em boot/hotplug/doctor, mantendo auto-escala quando gso_max_bytes=0; adicionado teste de regressão test_15b.
+
 ## 3.0.1
 
 - **Atualização Incremental v3.0.1 (25/12/2026)**:
