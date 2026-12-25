@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.1
+
+- **Atualização Incremental v3.0.1 (25/12/2026)**:
+  - Correção definitiva de timeout RPC na tela inicial, invalidação automática de ark-hw-static-v3.json ao trocar porta WAN, fast-path de features e device-stations em passada única awk, fallback unknown no mwan_status_fast, ACL ark.turbo/ark_shaper e stub protocol/amneziawg.js.
+
 ## 3.0.0 (2026-12-23)
 
 - **Lançamento Oficial ARK Router v3.0.0 — Motores Próprios eBPF/Rust, UI v3 Turbo & Blindagem OTA**:
