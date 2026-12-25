@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.3
+
+- **Atualização Incremental v3.0.3 (25/12/2026)**:
+  - Central do Kernel inteligente: detecta coluna opcional ark_ver (catalog.txt) e image.sha256 imutável mesmo com kernel/vermagic idêntico, sem sugerir downgrade quando o ARK Router local já é mais recente (ex.: W6x). Inclui UI/i18n triplo e testes regressivos.
+
 ## 3.0.2
 
 - **Atualização Incremental v3.0.2 (25/12/2026)**:

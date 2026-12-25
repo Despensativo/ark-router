@@ -69,8 +69,8 @@
 | `ipv6-relay-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/network.sh:3769` (`handle_network`) | `src/modules/network_modals.js:1179` (`showIpv6Modal`) |
 | `ipv6-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/network.sh:3762` (`handle_network`) | `src/modules/network_modals.js:971` (`showIpv6Modal`) |
 | `irqbalance-toggle` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/sqm.sh:2844` (`handle_sqm`) | `src/modules/doctor_perf.js:1045` (`systemPerfCard`)<br>`src/modules/doctor_perf.js:1072` (`systemPerfCard`) |
-| `kernel-ota-log` | 🟢 Read-Only | `root/usr/lib/ark/modules/kernel_ota.sh:676` (`handle_kernel_ota`) | `src/modules/kernel_ota.js:376` (`pollKernelOta`) |
-| `kernel-ota-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/kernel_ota.sh:673` (`handle_kernel_ota`) | `src/modules/kernel_ota.js:375` (`pollKernelOta`) |
+| `kernel-ota-log` | 🟢 Read-Only | `root/usr/lib/ark/modules/kernel_ota.sh:747` (`handle_kernel_ota`) | `src/modules/kernel_ota.js:406` (`pollKernelOta`) |
+| `kernel-ota-status` | 🟢 Read-Only | `root/usr/lib/ark/modules/kernel_ota.sh:744` (`handle_kernel_ota`) | `src/modules/kernel_ota.js:405` (`pollKernelOta`) |
 | `ksmbd-control` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/storage_wol.sh:810` (`handle_storage_wol`) | `src/modules/storage_wol.js:78` (`ksmbdCard`)<br>`src/modules/storage_wol.js:472` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:488` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:504` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:521` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:552` (`openKsmbdModal`) |
 | `ksmbd-disk-action` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/storage_wol.sh:1072` (`handle_storage_wol`) | `src/modules/storage_wol.js:309` (`openKsmbdFormatConfirmModal`)<br>`src/modules/storage_wol.js:597` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:612` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:628` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:649` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:684` (`openKsmbdModal`) |
 | `ksmbd-interface-access` | 🔒 Mutação (`ark_mutation.lock`) | `root/usr/lib/ark/modules/storage_wol.sh:940` (`handle_storage_wol`) | `src/modules/storage_wol.js:727` (`openKsmbdModal`)<br>`src/modules/storage_wol.js:742` (`openKsmbdModal`) |
@@ -726,7 +726,7 @@
 | `feature_json()` | `1718–1984` | 267L |
 | `handle_ezsetup()` | `1986–3832` | 1847L |
 
-### `root/usr/lib/ark/modules/kernel_ota.sh` (754 linhas, 18 funções)
+### `root/usr/lib/ark/modules/kernel_ota.sh` (825 linhas, 19 funções)
 
 | Função | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
@@ -735,19 +735,20 @@
 | `_kota_json_str()` | `37–56` | 20L |
 | `_kota_json_array_from_file()` | `58–71` | 14L |
 | `_kota_detect_board()` | `73–105` | 33L |
-| `_kota_detect_local_kernel_meta()` | `107–182` | 76L |
-| `_kota_compare_ark_ver()` | `184–225` | 42L |
-| `_kota_list_installed_kmods()` | `227–239` | 13L |
-| `_kota_list_world_pkgs()` | `241–251` | 11L |
-| `_kota_valid_sysupgrade_name()` | `253–266` | 14L |
-| `_kota_detect_qsdk_or_oem()` | `268–277` | 10L |
-| `_kota_mtd_firmware_bytes()` | `279–293` | 15L |
-| `_kota_branch_prefix()` | `295–298` | 4L |
-| `_kota_storage_mb()` | `300–320` | 21L |
-| `ark_kernel_ota_check_json()` | `322–496` | 175L |
-| `_kota_download_github_bin()` | `498–524` | 27L |
-| `_kota_worker_run()` | `526–645` | 120L |
-| `handle_kernel_ota()` | `647–754` | 108L |
+| `_kota_detect_local_kernel_meta()` | `107–204` | 98L |
+| `_kota_compare_semver()` | `206–228` | 23L |
+| `_kota_compare_ark_ver()` | `230–271` | 42L |
+| `_kota_list_installed_kmods()` | `273–285` | 13L |
+| `_kota_list_world_pkgs()` | `287–297` | 11L |
+| `_kota_valid_sysupgrade_name()` | `299–312` | 14L |
+| `_kota_detect_qsdk_or_oem()` | `314–323` | 10L |
+| `_kota_mtd_firmware_bytes()` | `325–339` | 15L |
+| `_kota_branch_prefix()` | `341–344` | 4L |
+| `_kota_storage_mb()` | `346–366` | 21L |
+| `ark_kernel_ota_check_json()` | `368–567` | 200L |
+| `_kota_download_github_bin()` | `569–595` | 27L |
+| `_kota_worker_run()` | `597–716` | 120L |
+| `handle_kernel_ota()` | `718–825` | 108L |
 
 ### `root/usr/lib/ark/modules/netwatch.sh` (2488 linhas, 42 funções)
 
@@ -1506,16 +1507,16 @@
 | `this.showEzSetup()` | `9–941` | 933L |
 | `this.showArkCleanup()` | `942–991` | 50L |
 
-### `src/modules/kernel_ota.js` (417 linhas, 6 métodos)
+### `src/modules/kernel_ota.js` (447 linhas, 6 métodos)
 
 | Método da View LuCI | Linhas (`StartLine`–`EndLine`) | Tamanho |
 | :--- | :--- | :--- |
 | `this.kernelOtaPanel()` | `2–37` | 36L |
 | `this.openKernelOtaModal()` | `38–49` | 12L |
 | `this.checkKernelOta()` | `50–76` | 27L |
-| `this.renderKernelOtaResult()` | `77–217` | 141L |
-| `this.openKernelOtaConfirmModal()` | `218–369` | 152L |
-| `this.pollKernelOta()` | `370–417` | 48L |
+| `this.renderKernelOtaResult()` | `77–247` | 171L |
+| `this.openKernelOtaConfirmModal()` | `248–399` | 152L |
+| `this.pollKernelOta()` | `400–447` | 48L |
 
 ### `src/modules/lifecycle.js` (1689 linhas, 35 métodos)
 

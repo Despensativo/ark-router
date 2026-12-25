@@ -22584,3 +22584,24 @@ msgstr "Full Cone NAT1 activo vía ARK Cone v1.0 eBPF (BTF=n, 1:1 + Escudo Anti-
 
 msgid "Attended Sysupgrade removido neste firmware para proteger o Kernel ARK."
 msgstr "Attended Sysupgrade fue eliminado en este firmware para proteger el Kernel ARK."
+
+msgid "Nova Imagem com ARK Router v%s"
+msgstr "Nueva Imagen con ARK Router v%s"
+
+msgid "Nova Compilação da Imagem Disponível"
+msgstr "Nueva Compilación de Imagen Disponible"
+
+msgid "O kernel é o mesmo (v%s), mas a imagem oficial traz o ARK Router v%s (instalado: v%s). Atualize para aplicar sem consumir /overlay."
+msgstr "El kernel es el mismo (v%s), pero la imagen oficial incluye ARK Router v%s (instalado: v%s). Actualice para aplicar sin consumir /overlay."
+
+msgid "O kernel e a versão são os mesmos, mas o hash SHA-256 da imagem oficial mudou. Atualize para aplicar a compilação mais recente."
+msgstr "El kernel y la versión son los mismos, pero el hash SHA-256 de la imagen oficial cambió. Actualice para aplicar la compilación más reciente."
+
+msgid "Kernel atualizado. Seu ARK Router local (v%s) já é mais recente que o embutido na imagem oficial (v%s); reinstalar voltaria o painel para v%s."
+msgstr "Kernel actualizado. Su ARK Router local (v%s) es más reciente que el incluido en la imagen oficial (v%s); reinstalar volvería el panel a v%s."
+
+msgid "Atualizar Imagem (ARK v%s)"
+msgstr "Actualizar Imagen (ARK v%s)"
+
+msgid "Atualizar para Nova Compilação"
+msgstr "Actualizar a Nueva Compilación"

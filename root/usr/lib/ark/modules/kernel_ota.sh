@@ -110,6 +110,8 @@ _kota_detect_local_kernel_meta() {
 	KOTA_ARK_REV=""
 	KOTA_CUR_REL_TAG=""
 	KOTA_CUR_VERMAGIC=""
+	KOTA_LOCAL_ARK_VER=""
+	KOTA_CUR_IMG_SHA=""
 	KOTA_LEGACY_FEED=0
 	KOTA_PKG_MGR="none"
 
@@ -179,6 +181,50 @@ _kota_detect_local_kernel_meta() {
 	if [ -z "$KOTA_ARK_REV" ] && [ -n "$KOTA_CUR_REL_TAG" ]; then
 		KOTA_ARK_REV="$(printf '%s' "$KOTA_CUR_REL_TAG" | sed -n 's/.*-ark\([0-9][0-9]*\).*/\1/p' | head -n 1 || true)"
 	fi
+
+	# Embedded ARK Router version (isolated under ARK_ROOT during tests)
+	if [ -r "${root_p}/usr/share/ark-router/VERSION" ]; then
+		KOTA_LOCAL_ARK_VER="$(head -n 1 "${root_p}/usr/share/ark-router/VERSION" 2>/dev/null | tr -d ' \t\r\n' || true)"
+	elif [ -z "$root_p" ] && command -v ark_current_version >/dev/null 2>&1; then
+		KOTA_LOCAL_ARK_VER="$(ark_current_version 2>/dev/null | head -n 1 | tr -d ' \t\r\n' || true)"
+	fi
+	if [ -n "$KOTA_LOCAL_ARK_VER" ]; then
+		KOTA_LOCAL_ARK_VER="$(printf '%s' "$KOTA_LOCAL_ARK_VER" | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\(\.[0-9][0-9]*\)\{0,1\}\).*/\1/p' | head -n 1)"
+	fi
+
+	# Immutable ROM image SHA-256 stamp (optional, written into SquashFS at build time)
+	if [ -r "${root_p}/usr/lib/ark-kernel/image.sha256" ]; then
+		local _img_sha_raw
+		_img_sha_raw="$(awk 'NR==1{print $1; exit}' "${root_p}/usr/lib/ark-kernel/image.sha256" 2>/dev/null | tr 'A-F' 'a-f' | tr -d '\r\n' || true)"
+		case "$_img_sha_raw" in
+			*[!0-9a-f]*) ;;
+			*) [ "${#_img_sha_raw}" -eq 64 ] && KOTA_CUR_IMG_SHA="$_img_sha_raw" ;;
+		esac
+	fi
+}
+
+_kota_compare_semver() {
+	# Compares numeric major.minor.patch. Prints: 1 (a > b), -1 (a < b), 0 (equal or incomparable).
+	awk -v a="$1" -v b="$2" '
+	function parse_sv(s, out,    tmp, parts, n) {
+		tmp = s
+		sub(/^v/, "", tmp)
+		if (!match(tmp, /^[0-9]+\.[0-9]+(\.[0-9]+)?/)) return 0
+		tmp = substr(tmp, RSTART, RLENGTH)
+		n = split(tmp, parts, ".")
+		out[1] = parts[1] + 0
+		out[2] = parts[2] + 0
+		out[3] = (n >= 3 ? parts[3] + 0 : 0)
+		return 1
+	}
+	BEGIN {
+		if (!parse_sv(a, av) || !parse_sv(b, bv)) { print 0; exit }
+		for (i = 1; i <= 3; i++) {
+			if (av[i] > bv[i]) { print 1; exit }
+			if (av[i] < bv[i]) { print -1; exit }
+		}
+		print 0
+	}'
 }
 
 _kota_compare_ark_ver() {
@@ -323,7 +369,8 @@ ark_kernel_ota_check_json() {
 	local root_p="${ARK_ROOT:-}" feed_base work_d cat_f match_line alt_board
 	local state="unsupported" anti_brick="false" matched="false" error_msg=""
 	local rel_tag="" cat_target="" cat_kver="" cat_vermagic="" cat_status=""
-	local bin_name="" bin_sha="" stock_url="" rel_url="" kmods_url="" kmod_feed_cnt=0
+	local bin_name="" bin_sha="" stock_url="" rel_url="" kmods_url="" kmod_feed_cnt=0 cat_ark_ver=""
+	local update_reason="" image_sha_changed="false"
 	local kmods_inst_cnt=0 kmods_miss_cnt=0 manifest_cnt=0 extra_cnt=0
 	local kmods_audit_ok="false" cat_branch="" local_branch=""
 	local need_tmp_mb=45 space_ok="false" can_ark="false" can_stock="false" is_16mb="false"
@@ -387,6 +434,8 @@ ark_kernel_ota_check_json() {
 			rel_url="$(printf '%s' "$match_line" | awk -F'|' '{print $11}')"
 			kmods_url="$(printf '%s' "$match_line" | awk -F'|' '{print $12}')"
 			kmod_feed_cnt="$(printf '%s' "$match_line" | awk -F'|' '{print $13}')"
+			cat_ark_ver="$(printf '%s' "$match_line" | awk -F'|' '{print $14}' | tr -d ' \t\r\n')"
+			cat_ark_ver="$(printf '%s' "$cat_ark_ver" | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\(\.[0-9][0-9]*\)\{0,1\}\).*/\1/p' | head -n 1)"
 			case "$kmod_feed_cnt" in ''|*[!0-9]*) kmod_feed_cnt=0 ;; esac
 			cat_branch="$(_kota_branch_prefix "$rel_tag")"
 			local_branch="$(_kota_branch_prefix "$KOTA_OWRT_VER")"
@@ -412,20 +461,41 @@ ark_kernel_ota_check_json() {
 					state="ark_available"
 				elif [ "$KOTA_LEGACY_FEED" = "1" ]; then
 					state="update_available"
+					update_reason="legacy_feed"
 				else
-					local _ver_cmp
+					local _ver_cmp _bin_sha_lc="" _ark_cmp=""
+					[ "${#bin_sha}" -eq 64 ] && _bin_sha_lc="$(printf '%s' "$bin_sha" | tr 'A-F' 'a-f')"
 					_ver_cmp="$(_kota_compare_ark_ver "$KOTA_OWRT_VER" "$KOTA_ARK_REV" "$KOTA_CUR_REL_TAG" "$rel_tag")"
 					if [ "$_ver_cmp" = "1" ]; then
 						state="ahead_of_catalog"
 					elif [ "$_ver_cmp" = "-1" ]; then
 						state="update_available"
+						update_reason="kernel_update"
 					elif [ -n "$KOTA_CUR_REL_TAG" ] && [ "$KOTA_CUR_REL_TAG" != "$rel_tag" ]; then
 						state="update_available"
+						update_reason="kernel_update"
 					elif { [ -n "$KOTA_CUR_VERMAGIC" ] && [ "$KOTA_CUR_VERMAGIC" = "$cat_vermagic" ]; } || \
 					     { [ -n "$KOTA_CUR_REL_TAG" ] && [ "$KOTA_CUR_REL_TAG" = "$rel_tag" ]; }; then
-						state="up_to_date"
+						if [ -n "$cat_ark_ver" ] && [ -n "$KOTA_LOCAL_ARK_VER" ]; then
+							_ark_cmp="$(_kota_compare_semver "$KOTA_LOCAL_ARK_VER" "$cat_ark_ver")"
+						fi
+						if [ "$_ark_cmp" = "-1" ]; then
+							state="update_available"
+							update_reason="ark_router_update"
+							[ -n "$KOTA_CUR_IMG_SHA" ] && [ -n "$_bin_sha_lc" ] && [ "$KOTA_CUR_IMG_SHA" != "$_bin_sha_lc" ] && image_sha_changed="true"
+						elif [ "$_ark_cmp" = "1" ]; then
+							state="up_to_date"
+							update_reason="local_ark_newer"
+						elif [ -n "$KOTA_CUR_IMG_SHA" ] && [ -n "$_bin_sha_lc" ] && [ "$KOTA_CUR_IMG_SHA" != "$_bin_sha_lc" ]; then
+							state="update_available"
+							update_reason="image_rebuilt"
+							image_sha_changed="true"
+						else
+							state="up_to_date"
+						fi
 					else
 						state="update_available"
+						update_reason="kernel_update"
 					fi
 				fi
 
@@ -477,9 +547,10 @@ ark_kernel_ota_check_json() {
 	extra_pkgs_json="$(_kota_json_array_from_file "$extra_f" 25)"
 	rm -rf "$work_d" 2>/dev/null || true
 
-	printf '{"ok":%s,"state":"%s","matched":%s,"anti_brick_blocked":%s,"error":"%s","board":"%s","model":"%s","target":"%s","openwrt_version":"%s","kernel":"%s","pkg_mgr":"%s","is_ark_kernel":%s,"ark_rev":"%s","current_rel_tag":"%s","current_vermagic":"%s","legacy_feed_detected":%s,"is_16mb_flash":%s,"tmp_avail_mb":%s,"need_tmp_mb":%s,"overlay_avail_mb":%s,"overlay_total_mb":%s,"space_ok":%s,"can_install_ark":%s,"can_restore_stock":%s,"catalog":{"rel_tag":"%s","target":"%s","kver":"%s","vermagic":"%s","status":"%s","bin_name":"%s","bin_sha256":"%s","stock_url":"%s","release_url":"%s","kmods_url":"%s","kmod_feed_count":%s,"manifest_pkg_count":%s},"audit":{"kmods_audit_ok":%s,"kmods_installed":%s,"kmods_missing_count":%s,"kmods_missing":%s,"extra_pkgs_count":%s,"extra_pkgs":%s},"feed_base":"%s"}\n' \
+	printf '{"ok":%s,"state":"%s","update_reason":"%s","local_ark_version":"%s","image_sha_changed":%s,"matched":%s,"anti_brick_blocked":%s,"error":"%s","board":"%s","model":"%s","target":"%s","openwrt_version":"%s","kernel":"%s","pkg_mgr":"%s","is_ark_kernel":%s,"ark_rev":"%s","current_rel_tag":"%s","current_vermagic":"%s","legacy_feed_detected":%s,"is_16mb_flash":%s,"tmp_avail_mb":%s,"need_tmp_mb":%s,"overlay_avail_mb":%s,"overlay_total_mb":%s,"space_ok":%s,"can_install_ark":%s,"can_restore_stock":%s,"catalog":{"rel_tag":"%s","target":"%s","kver":"%s","vermagic":"%s","status":"%s","bin_name":"%s","bin_sha256":"%s","stock_url":"%s","release_url":"%s","kmods_url":"%s","kmod_feed_count":%s,"manifest_pkg_count":%s,"ark_ver":"%s"},"audit":{"kmods_audit_ok":%s,"kmods_installed":%s,"kmods_missing_count":%s,"kmods_missing":%s,"extra_pkgs_count":%s,"extra_pkgs":%s},"feed_base":"%s"}\n' \
 		"$([ -z "$error_msg" ] || [ "$anti_brick" = "true" ] && printf 'true' || printf 'false')" \
-		"$(json_escape "$state")" "$matched" "$anti_brick" "$(json_escape "$error_msg")" \
+		"$(json_escape "$state")" "$(json_escape "$update_reason")" "$(json_escape "$KOTA_LOCAL_ARK_VER")" "$image_sha_changed" \
+		"$matched" "$anti_brick" "$(json_escape "$error_msg")" \
 		"$(json_escape "$KOTA_BOARD")" "$(json_escape "$KOTA_MODEL")" "$(json_escape "$KOTA_TARGET")" \
 		"$(json_escape "$KOTA_OWRT_VER")" "$(json_escape "$KOTA_KVER")" "$(json_escape "$KOTA_PKG_MGR")" \
 		"$([ "$KOTA_IS_ARK" = "1" ] && printf 'true' || printf 'false')" \
@@ -490,7 +561,7 @@ ark_kernel_ota_check_json() {
 		"$(json_escape "$rel_tag")" "$(json_escape "$cat_target")" "$(json_escape "$cat_kver")" \
 		"$(json_escape "$cat_vermagic")" "$(json_escape "$cat_status")" "$(json_escape "$bin_name")" \
 		"$(json_escape "$bin_sha")" "$(json_escape "$stock_url")" "$(json_escape "$rel_url")" \
-		"$(json_escape "$kmods_url")" "$kmod_feed_cnt" "$manifest_cnt" \
+		"$(json_escape "$kmods_url")" "$kmod_feed_cnt" "$manifest_cnt" "$(json_escape "$cat_ark_ver")" \
 		"$kmods_audit_ok" "$kmods_inst_cnt" "$kmods_miss_cnt" "$kmods_miss_json" "$extra_cnt" "$extra_pkgs_json" \
 		"$(json_escape "$feed_base")"
 }

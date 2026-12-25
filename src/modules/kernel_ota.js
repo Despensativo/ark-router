@@ -116,6 +116,9 @@ const kernelOtaMethods = {
 			return;
 		}
 
+		const updateReason = String(data.update_reason || '');
+		const localArkVer = String(data.local_ark_version || '');
+		const catArkVer = String(cat.ark_ver || '');
 		let statusLabel = _t('ARK Kernel Validado Disponível');
 		let statusCls = 'online';
 		if (state === 'up_to_date') {
@@ -125,7 +128,13 @@ const kernelOtaMethods = {
 			statusLabel = _t('Kernel Local Mais Recente (Protegido)');
 			statusCls = 'online';
 		} else if (state === 'update_available') {
-			statusLabel = _t('Nova Versão do ARK Kernel Disponível');
+			if (updateReason === 'ark_router_update' && catArkVer) {
+				statusLabel = _t('Nova Imagem com ARK Router v%s').replace('%s', catArkVer);
+			} else if (updateReason === 'image_rebuilt') {
+				statusLabel = _t('Nova Compilação da Imagem Disponível');
+			} else {
+				statusLabel = _t('Nova Versão do ARK Kernel Disponível');
+			}
 			statusCls = 'standby';
 		}
 
@@ -151,6 +160,18 @@ const kernelOtaMethods = {
 			const localLabel = data.current_rel_tag ? ('v' + data.current_rel_tag) : ('ARK rev ' + (data.ark_rev || '?'));
 			auditItems.unshift(E('div', { style: 'margin-top: 6px; padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(16,185,129,0.35); background: rgba(16,185,129,0.08); font-size: 0.82rem;' }, [
 				_t('Este roteador já executa uma compilação mais recente (%s) que o catálogo público atual (v%s). O downgrade automático foi bloqueado para preservar suas otimizações.').replace('%s', localLabel).replace('%s', String(cat.rel_tag || '—'))
+			]));
+		} else if (state === 'update_available' && updateReason === 'ark_router_update' && catArkVer) {
+			auditItems.unshift(E('div', { style: 'margin-top: 6px; padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(245,158,11,0.4); background: rgba(245,158,11,0.08); font-size: 0.82rem;' }, [
+				_t('O kernel é o mesmo (v%s), mas a imagem oficial traz o ARK Router v%s (instalado: v%s). Atualize para aplicar sem consumir /overlay.').replace('%s', String(cat.rel_tag || '—')).replace('%s', catArkVer).replace('%s', localArkVer || '—')
+			]));
+		} else if (state === 'update_available' && updateReason === 'image_rebuilt') {
+			auditItems.unshift(E('div', { style: 'margin-top: 6px; padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(245,158,11,0.4); background: rgba(245,158,11,0.08); font-size: 0.82rem;' }, [
+				_t('O kernel e a versão são os mesmos, mas o hash SHA-256 da imagem oficial mudou. Atualize para aplicar a compilação mais recente.')
+			]));
+		} else if (state === 'up_to_date' && updateReason === 'local_ark_newer' && catArkVer) {
+			auditItems.unshift(E('div', { style: 'margin-top: 6px; padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(16,185,129,0.35); background: rgba(16,185,129,0.08); font-size: 0.82rem;' }, [
+				_t('Kernel atualizado. Seu ARK Router local (v%s) já é mais recente que o embutido na imagem oficial (v%s); reinstalar voltaria o painel para v%s.').replace('%s', localArkVer || '—').replace('%s', catArkVer).replace('%s', catArkVer)
 			]));
 		}
 
@@ -179,9 +200,18 @@ const kernelOtaMethods = {
 
 		const actionButtons = [];
 		if (data.can_install_ark) {
-			const arkBtnLabel = (state === 'update_available')
-				? _t('Atualizar para ARK Kernel')
-				: (state === 'up_to_date' ? _t('Reinstalar ARK Kernel') : _t('Instalar ARK Kernel'));
+			let arkBtnLabel = _t('Instalar ARK Kernel');
+			if (state === 'update_available') {
+				if (updateReason === 'ark_router_update' && catArkVer) {
+					arkBtnLabel = _t('Atualizar Imagem (ARK v%s)').replace('%s', catArkVer);
+				} else if (updateReason === 'image_rebuilt') {
+					arkBtnLabel = _t('Atualizar para Nova Compilação');
+				} else {
+					arkBtnLabel = _t('Atualizar para ARK Kernel');
+				}
+			} else if (state === 'up_to_date') {
+				arkBtnLabel = _t('Reinstalar ARK Kernel');
+			}
 			actionButtons.push(E('button', {
 				type: 'button',
 				class: 'ex-mini-button',
@@ -294,7 +324,7 @@ const kernelOtaMethods = {
 			]),
 			E('div', { style: 'padding: 10px 12px; border-radius: 8px; background: rgba(127,127,127,0.08); font-size: 0.84rem; overflow-wrap: anywhere; word-break: break-word;' }, [
 				E('div', {}, [E('strong', {}, [_t('Placa:') + ' ']), data.board || '—']),
-				E('div', { style: 'overflow-wrap: anywhere; word-break: break-word;' }, [E('strong', {}, [_t('Destino:') + ' ']), isStock ? (cat.stock_url || 'downloads.openwrt.org') : ('v' + (cat.rel_tag || '') + ' (' + (cat.bin_name || '') + ')')]),
+				E('div', { style: 'overflow-wrap: anywhere; word-break: break-word;' }, [E('strong', {}, [_t('Destino:') + ' ']), isStock ? (cat.stock_url || 'downloads.openwrt.org') : ('v' + (cat.rel_tag || '') + (cat.ark_ver ? (' • ARK v' + cat.ark_ver) : '') + ' (' + (cat.bin_name || '') + ')')]),
 				!isStock ? E('div', { style: 'word-break: break-all;' }, [E('strong', {}, ['SHA-256: ']), cat.bin_sha256 || '—']) : null,
 				E('div', { style: 'margin-top: 4px;' }, [_t('Preservação de configurações: Keep Settings ativo (backup automático em /tmp e sysupgrade -v sem -F).')])
 			].filter(Boolean))

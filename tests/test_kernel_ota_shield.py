@@ -207,6 +207,82 @@ class TestKernelOtaShield(unittest.TestCase):
         self.assertEqual(r0.returncode, 0, r0.stderr)
         self.assertFalse((self.root / "etc" / "config" / "attendedsysupgrade").exists())
 
+    def test_07_same_kernel_detects_newer_ark_router_and_rebuilt_image(self):
+        (self.mock / "pages" / "25.12.7-ark7-wr3000").mkdir(parents=True, exist_ok=True)
+        (self.mock / "pages" / "25.12.7-ark7-wr3000" / "kmods-list.txt").write_text("kmod-ifb\n", encoding="utf-8")
+        (self.mock / "pages" / "25.12.7-ark7-wr3000" / "manifest.txt").write_text("luci\n", encoding="utf-8")
+        (self.mock / "pages" / "25.12.7-ark7-w6x-complete").mkdir(parents=True, exist_ok=True)
+        (self.mock / "pages" / "25.12.7-ark7-w6x-complete" / "kmods-list.txt").write_text("kmod-ifb\n", encoding="utf-8")
+        (self.mock / "pages" / "25.12.7-ark7-w6x-complete" / "manifest.txt").write_text("luci\n", encoding="utf-8")
+
+        cat_14 = (
+            "# board_name|rel_tag|target|subtarget|kver|vermagic|status|bin_filename|bin_sha256|stock_url|release_url|kmods_url|kmod_count|ark_ver\n"
+            f"cudy,wr3000-v1|25.12.7-ark7-wr3000|mediatek|filogic|6.12.122|c078543db2bca419bb4e14dcd392bfd6|VALIDATED_HW|openwrt-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin|{self.ark_sha}|https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/openwrt-25.12.7-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin|https://github.com/Despensativo/ark-router-kernel/releases/tag/v25.12.7-ark7-wr3000|https://despensativo.github.io/ark-router-kernel/25.12.7-ark7-wr3000/kmods-list.txt|83|3.0.2\n"
+            f"acer,predator-w6x-stock|25.12.7-ark7-w6x-complete|mediatek|filogic|6.12.122|f4c7049ef1af6e919b2b7092f7f88a2c|VALIDATED_HW|openwrt-mediatek-filogic-acer_predator-w6x-stock-squashfs-sysupgrade.bin|{self.ark_sha}|https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/openwrt-25.12.7-mediatek-filogic-acer_predator-w6x-stock-squashfs-sysupgrade.bin|https://github.com/Despensativo/ark-router-kernel/releases/tag/v25.12.7-ark7-w6x-complete|https://despensativo.github.io/ark-router-kernel/25.12.7-ark7-w6x-complete/kmods-list.txt|113|3.0.0\n"
+        )
+        (self.mock / "pages" / "catalog.txt").write_text(cat_14, encoding="utf-8")
+        (self.root / "usr" / "share" / "ark-router").mkdir(parents=True, exist_ok=True)
+        (self.root / "sys" / "kernel" / "ark_caps").write_text("ark_rev=7\n", encoding="utf-8")
+
+        # 1) WR3000: same kernel & vermagic, local 3.0.0 < catalog 3.0.2 => update_available (ark_router_update)
+        bf_wr = self._write_board("cudy,wr3000-v1")
+        (self.root / "usr" / "share" / "ark-router" / "VERSION").write_text("3.0.0\n", encoding="utf-8")
+        (self.root / "usr" / "lib" / "ark-kernel" / "caps").write_text(
+            "ark_rev=7\nrelease_tag=25.12.7-ark7-wr3000\nvermagic=c078543db2bca419bb4e14dcd392bfd6\nkernel_release=6.12.122\n",
+            encoding="utf-8",
+        )
+        d1 = json.loads(self._run(["kernel-ota-check", "--force"], {"ARK_TEST_BOARD_JSON": str(bf_wr)}).stdout)
+        self.assertEqual(d1["state"], "update_available")
+        self.assertEqual(d1["update_reason"], "ark_router_update")
+        self.assertEqual(d1["local_ark_version"], "3.0.0")
+        self.assertEqual(d1["catalog"]["ark_ver"], "3.0.2")
+        self.assertTrue(d1["can_install_ark"])
+
+        # 2) W6x: same kernel & vermagic, local 3.0.2 > catalog 3.0.0 => up_to_date (local_ark_newer)
+        bf_w6 = self._write_board("acer,predator-w6x-stock")
+        (self.root / "usr" / "share" / "ark-router" / "VERSION").write_text("3.0.2\n", encoding="utf-8")
+        (self.root / "usr" / "lib" / "ark-kernel" / "caps").write_text(
+            "ark_rev=7\nrelease_tag=25.12.7-ark7-w6x-complete\nvermagic=f4c7049ef1af6e919b2b7092f7f88a2c\nkernel_release=6.12.122\n",
+            encoding="utf-8",
+        )
+        d2 = json.loads(self._run(["kernel-ota-check", "--force"], {"ARK_TEST_BOARD_JSON": str(bf_w6)}).stdout)
+        self.assertEqual(d2["state"], "up_to_date")
+        self.assertEqual(d2["update_reason"], "local_ark_newer")
+        self.assertEqual(d2["local_ark_version"], "3.0.2")
+        self.assertEqual(d2["catalog"]["ark_ver"], "3.0.0")
+        self.assertTrue(d2["can_install_ark"])
+
+        # 3) WR3000: same kernel & same VERSION 3.0.2, but immutable image.sha256 differs => image_rebuilt
+        bf_wr = self._write_board("cudy,wr3000-v1")
+        (self.root / "usr" / "share" / "ark-router" / "VERSION").write_text("3.0.2\n", encoding="utf-8")
+        (self.root / "usr" / "lib" / "ark-kernel" / "caps").write_text(
+            "ark_rev=7\nrelease_tag=25.12.7-ark7-wr3000\nvermagic=c078543db2bca419bb4e14dcd392bfd6\nkernel_release=6.12.122\n",
+            encoding="utf-8",
+        )
+        (self.root / "usr" / "lib" / "ark-kernel" / "image.sha256").write_text("a" * 64 + "\n", encoding="utf-8")
+        d3 = json.loads(self._run(["kernel-ota-check", "--force"], {"ARK_TEST_BOARD_JSON": str(bf_wr)}).stdout)
+        self.assertEqual(d3["state"], "update_available")
+        self.assertEqual(d3["update_reason"], "image_rebuilt")
+        self.assertTrue(d3["image_sha_changed"])
+
+        # 4) Matching image.sha256 => up_to_date cleanly
+        (self.root / "usr" / "lib" / "ark-kernel" / "image.sha256").write_text(self.ark_sha + "\n", encoding="utf-8")
+        d4 = json.loads(self._run(["kernel-ota-check", "--force"], {"ARK_TEST_BOARD_JSON": str(bf_wr)}).stdout)
+        self.assertEqual(d4["state"], "up_to_date")
+        self.assertEqual(d4["update_reason"], "")
+        self.assertFalse(d4["image_sha_changed"])
+
+        # 5) Legacy 13-col catalog without ark_ver and without image.sha256 => up_to_date
+        (self.root / "usr" / "lib" / "ark-kernel" / "image.sha256").unlink()
+        cat_13 = (
+            "# board_name|rel_tag|target|subtarget|kver|vermagic|status|bin_filename|bin_sha256|stock_url|release_url|kmods_url|kmod_count\n"
+            f"cudy,wr3000-v1|25.12.7-ark7-wr3000|mediatek|filogic|6.12.122|c078543db2bca419bb4e14dcd392bfd6|VALIDATED_HW|openwrt-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin|{self.ark_sha}|https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/openwrt-25.12.7-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin|https://github.com/Despensativo/ark-router-kernel/releases/tag/v25.12.7-ark7-wr3000|https://despensativo.github.io/ark-router-kernel/25.12.7-ark7-wr3000/kmods-list.txt|83\n"
+        )
+        (self.mock / "pages" / "catalog.txt").write_text(cat_13, encoding="utf-8")
+        d5 = json.loads(self._run(["kernel-ota-check", "--force"], {"ARK_TEST_BOARD_JSON": str(bf_wr)}).stdout)
+        self.assertEqual(d5["state"], "up_to_date")
+        self.assertEqual(d5["catalog"]["ark_ver"], "")
+
 
 if __name__ == "__main__":
     unittest.main()
